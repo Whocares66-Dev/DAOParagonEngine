@@ -19,7 +19,7 @@ pub fn use_item(
     item: u32,
     target: Option<u32>,
     ability: Option<i32>,
-    point: Option<[f32; 3]>,
+    point: Option<paragon_core::math::Vec3>,
 ) -> Result<i32, String> {
     crate::scripting::with_functions(world, install, cache, talks, |f| {
         paragon_core::use_item(f, caster, item, target, ability, point)

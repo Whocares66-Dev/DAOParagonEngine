@@ -314,6 +314,7 @@ pub fn tint_slot(part: &str) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::math::Vec3;
 
     /// The byte of the conversations' line cuts, 55 (0x37), takes the helmet alone off, and 255 nothing; a bit clear takes that
     /// slot off, and the cloak is no bit's (0x007CD1C0).
@@ -393,7 +394,7 @@ mod tests {
     #[test]
     fn appearance_save_to_struct_0x00748e90_writes_the_slots_heraldry_and_the_gore_the_option_allows() {
         let (mut w, area) = crate::test_support::world();
-        let c = crate::test_support::creature(&mut w, area, 0, [0.0; 3]);
+        let c = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
         w.get_mut(c).unwrap().creature.slot_looks.set_slot_heraldry(3, 5);
         assert_eq!(
             w.get(c).unwrap().creature.slot_looks.saved_heraldry(),

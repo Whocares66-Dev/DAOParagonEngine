@@ -16,6 +16,7 @@
 use crate::combat::CastRecord;
 use crate::combat::attack::{COMMAND_PENDING, FAILED};
 use crate::commands::{Location, USE_ABILITY};
+use crate::math::Vec3;
 use crate::vm::events::{EventData, Queued};
 use crate::vm::functions::Functions;
 use crate::vm::value::OBJECT_INVALID;
@@ -661,7 +662,7 @@ pub fn use_item(
     item: u32,
     target: Option<u32>,
     ability: Option<i32>,
-    point: Option<[f32; 3]>,
+    point: Option<Vec3>,
 ) -> Result<i32, String> {
     let world = &*f.world;
     let tag = {
@@ -784,7 +785,7 @@ pub fn ability_stance(world: &World, data: &dyn Data, caster: u32, ability: i32)
 
 /// The location an ability's events carry: the target's position, else the ground point, in the
 /// caster's area.
-fn location_of(world: &World, caster: u32, target: u32, point: [f32; 3]) -> Location {
+fn location_of(world: &World, caster: u32, target: u32, point: Vec3) -> Location {
     Location {
         area: world.get(caster).map_or(OBJECT_INVALID, |o| o.area),
         position: world.get(target).map_or(point, |o| o.position),
@@ -805,7 +806,7 @@ pub fn ability_pending(
     ability: i32,
     target: u32,
     item: u32,
-    point: [f32; 3],
+    point: Vec3,
 ) -> Result<(), i32> {
     let location = location_of(f.world, caster, target, point);
     // The owner's creature absent: -3 (`LEA EAX,[ESI-3]` at 0x007A8432, the same answer as the conjure's, [`NOT_A_CREATURE`]).
@@ -886,7 +887,7 @@ pub fn get_ability_gui_info(world: &World, data: Option<&dyn Data>, who: u32, ab
 /// only for an ability whose rules column 0xD97C90C5 has bit 0, abi_base `Flags` & 1, 0x007A8752). A target that exists:
 /// `Combat::LineOfSight(caster, target, target id, 0)` (0x007A4DF3), [`attack_sight_ray`]; none: `Combat::LineOfSightToPoint(caster,
 /// point, -1)` (0x007A4DE1), [`point_sight_ray`]. Seen where the host has no collision; not where the caster is in no area or gone.
-pub fn queue_aim_fire_if_seen(f: &Functions<'_>, caster: u32, target: u32, point: [f32; 3]) -> bool {
+pub fn queue_aim_fire_if_seen(f: &Functions<'_>, caster: u32, target: u32, point: Vec3) -> bool {
     let ray = if f.world.get(target).is_some() {
         crate::combat::attack::attack_sight_ray(f, caster, target).map(|r| (r, target))
     } else {
@@ -910,7 +911,7 @@ pub fn cast_start(
     ability: i32,
     target: u32,
     item: u32,
-    point: [f32; 3],
+    point: Vec3,
 ) -> Result<(), i32> {
     // No creature (the object's slot 0x10 answers none): -3, `COMMAND_FAILED_INVALID_DATA` (0x007A747A). The exe asks no
     // health of it.
@@ -960,13 +961,7 @@ pub fn cast_start(
 /// (`CCObject::RaiseProjectileLaunched`, [`crate::end_shared::LoadedShots::launched`]), whose oldest id it answers. A weapon
 /// shot's launch has a record with no ability (0), so it raises no event and is only that clear and pop, which the attack
 /// does itself.
-pub fn projectile_launched(
-    f: &mut Functions<'_>,
-    caster: u32,
-    ability: i32,
-    target: u32,
-    point: [f32; 3],
-) -> Option<u32> {
+pub fn projectile_launched(f: &mut Functions<'_>, caster: u32, ability: i32, target: u32, point: Vec3) -> Option<u32> {
     if ability != 0 {
         let mut e = EventData::new(PROJECTILE_LAUNCHED);
         e.creator = caster;
@@ -1003,7 +998,7 @@ pub fn cast_impact(
     ability: i32,
     target: u32,
     item: u32,
-    point: [f32; 3],
+    point: Vec3,
     more: &[u32],
 ) {
     // Int 1 from the caster's cast record, as SetAbilityResult filled it (combat.rs's CastRecord; 0 for no creature).
@@ -1040,7 +1035,7 @@ pub fn cast_impact_with(
     ability: i32,
     target: u32,
     item: u32,
-    point: [f32; 3],
+    point: Vec3,
     more: &[u32],
     result: i32,
 ) {
@@ -1056,7 +1051,7 @@ fn impact_event(
     ability: i32,
     target: u32,
     item: u32,
-    point: [f32; 3],
+    point: Vec3,
     more: &[u32],
     result: i32,
 ) -> EventData {
@@ -1308,9 +1303,15 @@ mod tests {
     /// a target 10 m away, and ability_core recording what it is given.
     fn scene(result: i32) -> (World, Table, u32, u32) {
         let mut world = World::default();
-        let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
-        let caster = world.add(ObjectType::Creature, "mage", "mage", area, [0.0; 3]);
-        let target = world.add(ObjectType::Creature, "target", "target", area, [10.0, 0.0, 0.0]);
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let caster = world.add(ObjectType::Creature, "mage", "mage", area, Vec3::ZERO);
+        let target = world.add(
+            ObjectType::Creature,
+            "target",
+            "target",
+            area,
+            Vec3::new(10.0, 0.0, 0.0),
+        );
         let o = world.get_mut(caster).unwrap();
         o.script = "mage_core".into();
         o.abilities.add_ability(ARCANE_BOLT);
@@ -1524,7 +1525,7 @@ mod tests {
             Err(Some(crate::combat::REASON_RANGED))
         );
         let weapon = |w: &mut World, base: i32| {
-            let item = w.add(ObjectType::Item, "w", "w", OBJECT_INVALID, [0.0; 3]);
+            let item = w.add(ObjectType::Item, "w", "w", OBJECT_INVALID, Vec3::ZERO);
             w.get_mut(item).unwrap().item = Some(crate::items::ItemData::of(&crate::items::ItemTemplate {
                 base_item: base,
                 stack: 1,
@@ -1656,7 +1657,7 @@ mod tests {
         f.scripts = Some(&mut scripts);
         f.data = Some(&Rows);
         assert_eq!(
-            ability_pending(&mut f, caster, ARCANE_BOLT, target, OBJECT_INVALID, [0.0; 3]),
+            ability_pending(&mut f, caster, ARCANE_BOLT, target, OBJECT_INVALID, Vec3::ZERO),
             Ok(())
         );
         assert_eq!(ints(&world, caster)[..2], [USE_ABILITY, ARCANE_BOLT]);
@@ -1666,7 +1667,7 @@ mod tests {
         let mut f = Functions::new(&mut world);
         f.scripts = Some(&mut scripts);
         assert_eq!(
-            ability_pending(&mut f, caster, ARCANE_BOLT, target, OBJECT_INVALID, [0.0; 3]),
+            ability_pending(&mut f, caster, ARCANE_BOLT, target, OBJECT_INVALID, Vec3::ZERO),
             Err(FAILED)
         );
     }
@@ -1678,7 +1679,7 @@ mod tests {
         f.scripts = Some(&mut scripts);
         f.data = Some(&Rows);
         assert_eq!(
-            cast_start(&mut f, caster, ARCANE_BOLT, target, OBJECT_INVALID, [0.0; 3]),
+            cast_start(&mut f, caster, ARCANE_BOLT, target, OBJECT_INVALID, Vec3::ZERO),
             Ok(())
         );
         // ability_core, not mage_core, ran it, as the caster: object 2 the target.
@@ -1688,7 +1689,7 @@ mod tests {
         f.scripts = Some(&mut scripts);
         f.data = Some(&Rows);
         f.world.get_mut(caster).unwrap().locals.ints.clear();
-        projectile_launched(&mut f, caster, ARCANE_BOLT, target, [0.0; 3]);
+        projectile_launched(&mut f, caster, ARCANE_BOLT, target, Vec3::ZERO);
         assert_eq!(ints(&world, caster)[0], ARCANE_BOLT);
         // Object 0 the caster alone (0x006AFB07).
         // An object the event does not set reads as the array's default.
@@ -1769,25 +1770,25 @@ mod tests {
     #[test]
     fn a_cast_clips_impact_is_the_records_from_set_ability_result() {
         let (mut world, _, caster, target) = scene(RESULT_SUCCESS);
-        let item = world.add(ObjectType::Item, "i", "i", OBJECT_INVALID, [0.0; 3]);
+        let item = world.add(ObjectType::Item, "i", "i", OBJECT_INVALID, Vec3::ZERO);
         {
             let c = world.get_mut(caster).unwrap().current.as_mut().unwrap();
             c.objects.push(item);
             c.location = Some(Location {
                 area: OBJECT_INVALID,
-                position: [1.0, 2.0, 3.0],
+                position: Vec3::new(1.0, 2.0, 3.0),
                 facing: 0.0,
                 orientation: None,
             });
         }
         set_result(&mut world, caster);
         let record = world.get(caster).unwrap().creature.cast;
-        assert_eq!((record.item, record.point), (item, [1.0, 2.0, 3.0]));
+        assert_eq!((record.item, record.point), (item, Vec3::new(1.0, 2.0, 3.0)));
         assert!(animation_impact(&mut world, Some(&Rows), caster, ""));
         let (_, q) = world.next_due_to().unwrap();
         assert_eq!(q.event.ints, [ARCANE_BOLT, 3, 1]);
         assert_eq!(q.event.objects, [caster, OBJECT_INVALID, target]);
-        assert_eq!(q.event.locations[0].position, [1.0, 2.0, 3.0]);
+        assert_eq!(q.event.locations[0].position, Vec3::new(1.0, 2.0, 3.0));
     }
 
     /// The launch (0x006B6F60) hands the caster's record to the projectile and resets the caster's: the arrival's impact
@@ -1808,7 +1809,7 @@ mod tests {
             ARCANE_BOLT,
             target,
             OBJECT_INVALID,
-            [0.0; 3],
+            Vec3::ZERO,
             &[],
             taken.resistance,
         );
@@ -1825,7 +1826,7 @@ mod tests {
             ARCANE_BOLT,
             target,
             OBJECT_INVALID,
-            [10.0, 0.0, 0.0],
+            Vec3::new(10.0, 0.0, 0.0),
             &[],
         );
         let (to, q) = world.next_due_to().unwrap();
@@ -1836,7 +1837,7 @@ mod tests {
         // Int 1 is the cast record's result, 0x80000000 in the record as constructed (0x00696690) until SetAbilityResult.
         assert_eq!(q.event.ints, [ARCANE_BOLT, i32::MIN, 0, 0]);
         assert_eq!(q.event.objects, [caster, OBJECT_INVALID, target]);
-        assert_eq!(q.event.locations[0].position, [10.0, 0.0, 0.0]);
+        assert_eq!(q.event.locations[0].position, Vec3::new(10.0, 0.0, 0.0));
         // Delivered by the dispatcher to ability_core as the caster.
         cast_impact(
             &mut Functions::new(&mut world),
@@ -1844,7 +1845,7 @@ mod tests {
             ARCANE_BOLT,
             target,
             OBJECT_INVALID,
-            [10.0, 0.0, 0.0],
+            Vec3::new(10.0, 0.0, 0.0),
             &[],
         );
         let done = crate::vm::events::dispatch(&mut world, &mut scripts, Some(&Rows));
@@ -1873,7 +1874,7 @@ mod target_tests {
     use crate::world::ObjectType;
 
     fn creature(world: &mut World, group: i32, tag: &str) -> u32 {
-        let o = world.add(ObjectType::Creature, tag, tag, world.module(), [0.0; 3]);
+        let o = world.add(ObjectType::Creature, tag, tag, world.module(), Vec3::ZERO);
         world.get_mut(o).unwrap().state.insert("group", group);
         world.set_dead_for_test(o, false);
         o
@@ -1899,7 +1900,7 @@ mod target_tests {
     fn self_ground_body_and_placeable_targets() {
         let mut world = World::default();
         let hero = creature(&mut world, 0, "hero");
-        let plc = world.add(ObjectType::Placeable, "p", "p", world.module(), [0.0; 3]);
+        let plc = world.add(ObjectType::Placeable, "p", "p", world.module(), Vec3::ZERO);
         assert!(target_valid(&world, hero, hero, TARGET_SELF));
         assert!(!target_valid(&world, hero, hero, TARGET_FRIENDLY | TARGET_HOSTILE));
         assert!(target_valid(
@@ -1918,7 +1919,7 @@ mod target_tests {
         assert!(target_valid(&world, hero, corpse, TARGET_BODY));
         assert!(target_valid(&world, hero, plc, TARGET_PLACEABLE));
         assert!(!target_valid(&world, hero, plc, TARGET_HOSTILE));
-        let aoe = world.add(ObjectType::AreaOfEffect, "a", "a", world.module(), [0.0; 3]);
+        let aoe = world.add(ObjectType::AreaOfEffect, "a", "a", world.module(), Vec3::ZERO);
         assert!(target_valid(&world, hero, aoe, TARGET_AREA_OF_EFFECT));
         assert!(!target_valid(&world, hero, aoe, TARGET_HOSTILE));
     }
@@ -1961,7 +1962,7 @@ mod target_tests {
         assert_eq!(stance(&world, 3), Some(true));
         assert_eq!(stance(&world, 5), None);
         let hold = |w: &mut World, base| {
-            let item = w.add(ObjectType::Item, "w", "w", OBJECT_INVALID, [0.0; 3]);
+            let item = w.add(ObjectType::Item, "w", "w", OBJECT_INVALID, Vec3::ZERO);
             w.get_mut(item).unwrap().item = Some(crate::items::ItemData::of(&crate::items::ItemTemplate {
                 base_item: base,
                 stack: 1,
@@ -2029,14 +2030,14 @@ mod item_tests {
     /// A creature with `stack` poultices in its pack (an item tagged "gen_im_cns_pot_hlt_01"), and the item.
     fn scene(stack: i32) -> (World, u32, u32) {
         let mut world = World::default();
-        let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
-        let hero = world.add(ObjectType::Creature, "hero", "hero", area, [0.0; 3]);
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let hero = world.add(ObjectType::Creature, "hero", "hero", area, Vec3::ZERO);
         let item = world.add(
             ObjectType::Item,
             "gen_im_cns_pot_hlt_01",
             "poultice",
             OBJECT_INVALID,
-            [0.0; 3],
+            Vec3::ZERO,
         );
         world.get_mut(item).unwrap().item = Some(ItemData {
             base_item: 1,
@@ -2079,7 +2080,7 @@ mod item_tests {
         caster: u32,
         item: u32,
         ability: Option<i32>,
-        point: Option<[f32; 3]>,
+        point: Option<Vec3>,
     ) -> Result<i32, String> {
         let mut f = Functions::new(world);
         f.data = Some(&ItemRows);
@@ -2103,7 +2104,7 @@ mod item_tests {
         assert_eq!(item_for_use(&world, hero, POULTICE, "", item), Some(item));
         // The exe fetches a given item by its id alone (GetItemById, 0x0074413A): whoever holds it. A search by ability
         // looks in the caster's own items only.
-        let other = world.add(ObjectType::Creature, "other", "other", world.module(), [0.0; 3]);
+        let other = world.add(ObjectType::Creature, "other", "other", world.module(), Vec3::ZERO);
         assert_eq!(item_for_use(&world, other, POULTICE, "", item), Some(item));
         assert_eq!(item_for_use(&world, other, POULTICE, "", hero), None, "not an item");
         assert_eq!(item_for_use(&world, other, POULTICE, "", OBJECT_INVALID), None);
@@ -2183,17 +2184,17 @@ mod item_tests {
         let mut f = Functions::new(&mut world);
         f.scripts = Some(&mut scripts);
         f.data = Some(&ItemRows);
-        assert_eq!(cast_start(&mut f, hero, POULTICE, hero, item, [0.0; 3]), Ok(()));
+        assert_eq!(cast_start(&mut f, hero, POULTICE, hero, item, Vec3::ZERO), Ok(()));
         assert_eq!(objects(&world), [hero, item, hero]);
         let mut f = Functions::new(&mut world);
         f.scripts = Some(&mut scripts);
         f.data = Some(&ItemRows);
-        projectile_launched(&mut f, hero, POULTICE, hero, [0.0; 3]);
+        projectile_launched(&mut f, hero, POULTICE, hero, Vec3::ZERO);
         assert_eq!(objects(&world), [hero, u32::MAX, u32::MAX]);
         world.now = 1.0;
         let mut f = Functions::new(&mut world);
         f.data = Some(&ItemRows);
-        cast_impact(&mut f, hero, POULTICE, hero, item, [0.0; 3], &[]);
+        cast_impact(&mut f, hero, POULTICE, hero, item, Vec3::ZERO, &[]);
         let (_, q) = world.next_due_to().unwrap();
         assert_eq!(q.event.objects, [hero, item, hero]);
     }
@@ -2211,7 +2212,7 @@ mod item_tests {
         // Not an item; a creature that has no source of the ability; an item with no ability.
         let why = use_with(&mut world, hero, hero, None, None).unwrap_err();
         assert!(why.contains("not an item"), "{why}");
-        let other = world.add(ObjectType::Creature, "other", "other", world.module(), [0.0; 3]);
+        let other = world.add(ObjectType::Creature, "other", "other", world.module(), Vec3::ZERO);
         let why = use_with(&mut world, other, item, None, None).unwrap_err();
         assert!(why.contains("no source"), "{why}");
         world.get_mut(item).unwrap().item.as_mut().unwrap().ability = -1;
@@ -2220,7 +2221,7 @@ mod item_tests {
         // An ability given is checked as any.
         assert!(use_with(&mut world, hero, item, Some(POULTICE), None).is_ok());
         // At a point with no target: target -1, which an ability without the ground bit does not take.
-        let why = use_with(&mut world, hero, item, Some(POULTICE), Some([1.0, 2.0, 0.0])).unwrap_err();
+        let why = use_with(&mut world, hero, item, Some(POULTICE), Some(Vec3::new(1.0, 2.0, 0.0))).unwrap_err();
         assert!(why.contains("not valid"), "{why}");
     }
 
@@ -2282,6 +2283,7 @@ mod engine_cost_tests {
 /// 0x007A7440), and the engine event a save can hold for a creature (`CCCreature::EventHandler` 0x006A25C0).
 #[cfg(test)]
 mod abilities_tests {
+    use crate::math::Vec3;
     use crate::script_commands::{
         GET_CURRENT_EVENT, GET_EVENT_OBJECT, HAS_ABILITY, REMOVE_ABILITY, SET_LOCAL_OBJECT, UNEQUIP_ITEM,
     };
@@ -2366,14 +2368,14 @@ mod abilities_tests {
 
     /// A creature in `area`, alive (health 10).
     fn creature(w: &mut World, area: u32) -> u32 {
-        let c = crate::test_support::creature(w, area, 0, [0.0; 3]);
+        let c = crate::test_support::creature(w, area, 0, Vec3::ZERO);
         crate::test_support::set_health(w, c, 10.0);
         c
     }
 
     /// An item of `base` with `ability`, tagged `tag`, owned by `owner`, worn in `slot` where one is given.
     fn item(w: &mut World, owner: u32, base: i32, ability: i32, tag: &str, slot: Option<i32>) -> u32 {
-        let i = w.add(ObjectType::Item, tag, tag, OBJECT_INVALID, [0.0; 3]);
+        let i = w.add(ObjectType::Item, tag, tag, OBJECT_INVALID, Vec3::ZERO);
         let mut data = ItemData::of(&ItemTemplate {
             base_item: base,
             stack: 1,
@@ -2809,11 +2811,11 @@ mod abilities_tests {
         let mut f = Functions::new(&mut w);
         f.data = Some(&Rows);
         assert_eq!(
-            cast_start(&mut f, c, SPELL, c, OBJECT_INVALID, [0.0; 3]),
+            cast_start(&mut f, c, SPELL, c, OBJECT_INVALID, Vec3::ZERO),
             Err(crate::DISABLED)
         );
         assert_eq!(
-            cast_start(&mut f, c, 999, c, OBJECT_INVALID, [0.0; 3]),
+            cast_start(&mut f, c, 999, c, OBJECT_INVALID, Vec3::ZERO),
             Err(crate::FAILED)
         );
     }
@@ -2865,7 +2867,7 @@ mod abilities_tests {
         let mut f = Functions::new(&mut w);
         f.data = Some(&Rows);
         f.scripts = Some(&mut scripts);
-        cast_impact(&mut f, c, ITEM, c, potion, [0.0; 3], &[]);
+        cast_impact(&mut f, c, ITEM, c, potion, Vec3::ZERO, &[]);
         assert!(w.next_due().is_none(), "nothing queued: it ran");
         assert_eq!(w.get(c).unwrap().locals.objects.get("o0"), Some(&c));
         assert!(w.get(potion).unwrap().item.as_ref().unwrap().reservations.is_empty());
@@ -2873,20 +2875,20 @@ mod abilities_tests {
         let mut f = Functions::new(&mut w);
         f.data = Some(&Rows);
         f.scripts = Some(&mut scripts);
-        cast_impact(&mut f, c, SPELL, c, OBJECT_INVALID, [0.0; 3], &[]);
+        cast_impact(&mut f, c, SPELL, c, OBJECT_INVALID, Vec3::ZERO, &[]);
         assert_eq!(w.next_due().map(|q| q.event.kind), Some(crate::ABILITY_CAST_IMPACT));
         let other = creature(&mut w, area);
         let mut f = Functions::new(&mut w);
         f.data = Some(&Rows);
         f.scripts = Some(&mut scripts);
-        cast_impact(&mut f, other, ITEM, other, potion, [0.0; 3], &[]);
+        cast_impact(&mut f, other, ITEM, other, potion, Vec3::ZERO, &[]);
         assert_eq!(w.next_due().map(|q| q.event.kind), Some(crate::ABILITY_CAST_IMPACT));
     }
 
     /// A save's engine event 24 as `AIMaster::Load` queues it: its place, the creature it places, and the script record's own fields.
-    fn location_event(at: f64, place: [f32; 3], mover: u32) -> crate::Queued {
+    fn location_event(at: f64, place: Vec3, mover: u32) -> crate::Queued {
         let mut event = crate::EventData::new(1001);
-        event.floats = place.to_vec();
+        event.floats = place.to_array().to_vec();
         event.objects = vec![mover];
         crate::Queued {
             at,
@@ -2913,7 +2915,7 @@ mod abilities_tests {
                 script: None,
             },
         );
-        w.restore_location_event(receiver, location_event(now + 5.0, [4.0, 5.0, 6.0], mover));
+        w.restore_location_event(receiver, location_event(now + 5.0, Vec3::new(4.0, 5.0, 6.0), mover));
         let pending = w.pending_events();
         assert_eq!(pending.len(), 2, "one queue holds both");
         assert_eq!(pending[0].1.event.plain, None);
@@ -2927,7 +2929,7 @@ mod abilities_tests {
         w.now += 5.0;
         assert_eq!(w.next_due().map(|q| q.event.kind), Some(1002));
         assert!(w.next_due().is_none());
-        assert_eq!(w.get(mover).unwrap().position, [4.0, 5.0, 6.0]);
+        assert_eq!(w.get(mover).unwrap().position, Vec3::new(4.0, 5.0, 6.0));
         assert!(w.pending_events().is_empty());
     }
 
@@ -2937,29 +2939,29 @@ mod abilities_tests {
     #[test]
     fn event_handler_0x006a25c0_engine_event_24_places_the_named_creature() {
         let (mut w, area) = world();
-        let elsewhere = w.add(ObjectType::Area, "b", "b", w.module(), [0.0; 3]);
+        let elsewhere = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
         let receiver = creature(&mut w, area);
         let mover = creature(&mut w, elsewhere);
         // Restored from the save with its first entry made, so the move to another area queues no SPAWN (0x006B6C0D).
         w.mark_spawned(mover);
         w.get_mut(mover).unwrap().set_facing(90.0);
         let now = w.now;
-        w.restore_location_event(receiver, location_event(now + 1.0, [1.0, 2.0, 3.0], mover));
+        w.restore_location_event(receiver, location_event(now + 1.0, Vec3::new(1.0, 2.0, 3.0), mover));
         assert!(w.next_due().is_none());
         assert_eq!(w.get(mover).unwrap().area, elsewhere, "not due yet");
         w.now += 1.0;
         assert!(w.next_due().is_none(), "no script event");
         let m = w.get(mover).unwrap();
-        assert_eq!((m.area, m.position), (area, [1.0, 2.0, 3.0]));
+        assert_eq!((m.area, m.position), (area, Vec3::new(1.0, 2.0, 3.0)));
         assert!((m.facing() - 90.0).abs() < 1e-3, "the facing kept");
         // A mover that is not a creature, or a receiver that is not one, places nothing.
-        let placeable = w.add(ObjectType::Placeable, "p", "p", elsewhere, [0.0; 3]);
+        let placeable = w.add(ObjectType::Placeable, "p", "p", elsewhere, Vec3::ZERO);
         let now = w.now;
-        w.restore_location_event(receiver, location_event(now, [5.0, 5.0, 5.0], placeable));
-        w.restore_location_event(placeable, location_event(now, [5.0, 5.0, 5.0], mover));
+        w.restore_location_event(receiver, location_event(now, Vec3::new(5.0, 5.0, 5.0), placeable));
+        w.restore_location_event(placeable, location_event(now, Vec3::new(5.0, 5.0, 5.0), mover));
         assert!(w.next_due().is_none());
         assert_eq!(w.get(placeable).unwrap().area, elsewhere);
-        assert_eq!(w.get(mover).unwrap().position, [1.0, 2.0, 3.0]);
+        assert_eq!(w.get(mover).unwrap().position, Vec3::new(1.0, 2.0, 3.0));
     }
 
     /// The creature's handler takes event 27 to the net layer and runs nothing (0x006A25D4 not taken, the call at 0x006A25D6),
@@ -3057,7 +3059,7 @@ mod abilities_tests {
     #[test]
     fn conjure_0x007a66a0_a_conjure_of_no_creature_fails_minus_3() {
         let (mut w, area) = world();
-        let placeable = w.add(ObjectType::Placeable, "p", "p", area, [0.0; 3]);
+        let placeable = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
         assert_eq!(
             conjure_first_run(&mut w, Some(&Rows), placeable, 2, 40, 0),
             Err(NOT_A_CREATURE)
@@ -3328,7 +3330,7 @@ mod abilities_tests {
             .loaded
             .on_anim_event_projectile_load(71);
         let queued = w.queue_len();
-        let popped = crate::projectile_launched(&mut Functions::new(&mut w), caster, 0, OBJECT_INVALID, [0.0; 3]);
+        let popped = crate::projectile_launched(&mut Functions::new(&mut w), caster, 0, OBJECT_INVALID, Vec3::ZERO);
         assert_eq!(popped, Some(70));
         assert_eq!(w.queue_len(), queued, "no event for ability 0");
         assert!(!w.get(caster).unwrap().creature.loaded.look_loaded);
@@ -3346,7 +3348,7 @@ mod abilities_tests {
         let mut f = Functions::new(&mut w);
         f.data = Some(&Rows);
         f.scripts = Some(&mut scripts);
-        cast_impact(&mut f, c, SPELL, c, potion, [0.0; 3], &[]);
+        cast_impact(&mut f, c, SPELL, c, potion, Vec3::ZERO, &[]);
         let queued = w.next_due().expect("queued");
         assert_eq!(queued.event.objects[1], OBJECT_INVALID);
     }
@@ -3356,16 +3358,16 @@ mod abilities_tests {
     #[test]
     fn use_ability_0x007a7440_a_non_creature_fails_invalid_data_and_a_dead_creature_goes_on() {
         let (mut w, area) = world();
-        let door = w.add(ObjectType::Placeable, "p", "p", area, [0.0; 3]);
+        let door = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
         let c = creature(&mut w, area);
         crate::test_support::set_health(&mut w, c, 0.0);
         let mut f = Functions::new(&mut w);
         f.data = Some(&Rows);
         assert_eq!(
-            cast_start(&mut f, door, SPELL, c, OBJECT_INVALID, [0.0; 3]),
+            cast_start(&mut f, door, SPELL, c, OBJECT_INVALID, Vec3::ZERO),
             Err(crate::INVALID_DATA)
         );
-        assert_eq!(cast_start(&mut f, c, SPELL, c, OBJECT_INVALID, [0.0; 3]), Ok(()));
+        assert_eq!(cast_start(&mut f, c, SPELL, c, OBJECT_INVALID, Vec3::ZERO), Ok(()));
     }
 
     /// `EffectMatcher::VfxIs` (0x00742D10): `CDataArrays::GetInteger(2)` on the effect's engine arguments (0x00742D19), compared with
@@ -3450,8 +3452,8 @@ mod abilities_tests {
     fn remove_ability_0x0071eff6_works_out_the_tracking_only_for_a_held_ability_of_a_party_member() {
         const SURVIVAL_RANK_ONE: i32 = 100_051;
         let (mut w, area) = world();
-        let member = crate::test_support::creature(&mut w, area, 0, [0.0; 3]);
-        let outsider = crate::test_support::creature(&mut w, area, 0, [1.0, 0.0, 0.0]);
+        let member = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
+        let outsider = crate::test_support::creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
         set_follower_state(&mut w, member, 1);
         for c in [member, outsider] {
             w.get_mut(c).unwrap().abilities.add_ability(SURVIVAL_RANK_ONE);

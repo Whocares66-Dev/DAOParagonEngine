@@ -19,6 +19,7 @@
 //! The movement controller (movement/walk.rs) starts it ([`RootMotion::start`]) with the scales it chooses from the clip's
 //! [`totals`], writes no position while it holds, and takes the creature back when the component is gone (removed at the clip's end, or by a stop).
 
+use crate::vector::{ToCore, ToGlam};
 use bevy::prelude::*;
 use daolib_sys::{Gad, Index};
 use paragon_core::animation::sync_align::SyncRequest;
@@ -68,7 +69,7 @@ fn has_gob_yaw(gad: &Gad) -> bool {
     // calls `HasGobYaw` at 0x006BBA83.
     let at_length = paragon_core::movement::ms_seconds(gad_length_ms(gad));
     gad.orientation_at(at_length)
-        .is_some_and(paragon_core::movement::rotation_turns)
+        .is_some_and(|q| paragon_core::movement::rotation_turns(paragon_core::math::Quat::from_array(q)))
 }
 
 /// A clip's totals (the summary DAOLib's `SummaryOf` gives), where it moves the creature at all.
@@ -91,7 +92,12 @@ pub fn stop_clip_travel_left(has_anim: bool, speed: f32, clip: Option<(&Gad, f32
     paragon_core::movement::stop_clip_travel_left(
         has_anim,
         speed,
-        clip.map(|(gad, playhead)| (gad.travel(), gad.position_at(playhead))),
+        clip.map(|(gad, playhead)| {
+            (
+                paragon_core::math::Vec3::from_array(gad.travel()),
+                gad.position_at(playhead).map(paragon_core::math::Vec3::from_array),
+            )
+        }),
     )
 }
 
@@ -255,13 +261,7 @@ struct Lerp {
 
 /// One update's lerp of a place toward its target (`RootMotion::Update` 0x00A65ED0), the rule in paragon_core::movement.
 pub fn lerp_toward(from: Vec3, target: Vec3, ms: i32, time_ms: i32, end_ms: i32) -> Vec3 {
-    Vec3::from(paragon_core::movement::lerp_toward(
-        from.to_array(),
-        target.to_array(),
-        ms,
-        time_ms,
-        end_ms,
-    ))
+    paragon_core::movement::lerp_toward(from.core(), target.core(), ms, time_ms, end_ms).glam()
 }
 
 /// The root motion's frame in `Update`: the movement controller runs before it (its stop or turn begun or cut, its
@@ -326,13 +326,13 @@ fn apply(
         .as_deref()
         .map(|i| crate::scripting::install_data::InstallData::new(&i.0, None));
     // Where each creature stands, for the controller's step to meet them.
-    let mut positions: std::collections::HashMap<u32, [f32; 3]> = others
+    let mut positions: std::collections::HashMap<u32, paragon_core::math::Vec3> = others
         .iter()
-        .map(|(o, at)| (o.0, at.translation.to_array()))
+        .map(|(o, at)| (o.0, at.translation.core()))
         .chain(
             moved
                 .iter()
-                .filter_map(|(_, _, at, _, o, _)| o.map(|o| (o.0, at.translation.to_array()))),
+                .filter_map(|(_, _, at, _, o, _)| o.map(|o| (o.0, at.translation.core()))),
         )
         .collect();
     // What the sync-aligns' rates asked of the root motion (`SyncAlign::SetRate` 0x007C1690): the ease flags off, or the clip
@@ -436,8 +436,8 @@ fn apply(
                     continue;
                 }
                 let z = g.map_or(here.z, |g| g.walk_height(here.to_array(), [here.x, here.y]));
-                let placed = Vec3::from(plain_placement(place.to_array(), z));
-                positions.insert(object.0, placed.to_array());
+                let placed = plain_placement(place.core(), z).glam();
+                positions.insert(object.0, placed.core());
                 placed
             }
             // Whatever the clip (0x006A34BD: with +0x420 clear the target, z the ground cache's +0x1C0, goes through the
@@ -455,7 +455,7 @@ fn apply(
                     dt,
                 );
                 walker.facing = facing;
-                positions.insert(object.0, stepped.to_array());
+                positions.insert(object.0, stepped.core());
                 stepped
             }
             (_, _, walker) => {
@@ -509,9 +509,9 @@ fn apply_sync(
     let data = install
         .as_deref()
         .map(|i| crate::scripting::install_data::InstallData::new(&i.0, None));
-    let mut positions: std::collections::HashMap<u32, [f32; 3]> = creatures
+    let mut positions: std::collections::HashMap<u32, paragon_core::math::Vec3> = creatures
         .iter()
-        .map(|(o, at, ..)| (o.0, at.translation.to_array()))
+        .map(|(o, at, ..)| (o.0, at.translation.core()))
         .collect();
     for (object, mut transform, walker, gate) in &mut creatures {
         if !running.contains(&object.0) {
@@ -522,24 +522,15 @@ fn apply_sync(
         };
         let start = transform.translation;
         let facing = transform.rotation.to_euler(EulerRot::ZYX).0;
-        let model = (
-            start.to_array(),
-            paragon_core::animation::quat::Quat::from_xyzw(
-                transform.rotation.x,
-                transform.rotation.y,
-                transform.rotation.z,
-                transform.rotation.w,
-            ),
-        );
-        let Some(step) =
-            script
-                .bypass_change_detection()
-                .0
-                .sync_root_pose(object.0, dt, model, start.to_array(), facing)
+        let model = (start.core(), transform.rotation.core());
+        let Some(step) = script
+            .bypass_change_detection()
+            .0
+            .sync_root_pose(object.0, dt, model, start.core(), facing)
         else {
             continue;
         };
-        let goal = Vec3::from_array(step.goal);
+        let goal = step.goal.glam();
         let plain = paragon_core::movement::plain_placed(
             &mut script.bypass_change_detection().0,
             data.as_ref().map(|d| d as &dyn paragon_core::Data),
@@ -549,7 +540,7 @@ fn apply_sync(
         let placed = match (ground.as_deref(), walker.as_deref_mut()) {
             (g, _) if plain => {
                 let z = g.map_or(start.z, |g| g.walk_height(start.to_array(), [goal.x, goal.y]));
-                Vec3::from(plain_placement(goal.to_array(), z))
+                plain_placement(goal.core(), z).glam()
             }
             (Some(ground), Some(walker)) => crate::movement::walk::controller_move(
                 ground,
@@ -567,14 +558,14 @@ fn apply_sync(
         if let Some(walker) = walker.as_deref_mut() {
             walker.facing = step.facing;
         }
-        positions.insert(object.0, placed.to_array());
+        positions.insert(object.0, placed.core());
         transform.translation = placed;
         transform.rotation = Quat::from_rotation_z(step.facing);
         let ground_z = ground.as_deref().map_or(placed.z, |g| g.height(placed.to_array()));
         script
             .bypass_change_detection()
             .0
-            .sync_reverse_step(object.0, dt, model, start.to_array(), ground_z, facing);
+            .sync_reverse_step(object.0, dt, model, start.core(), ground_z, facing);
     }
 }
 

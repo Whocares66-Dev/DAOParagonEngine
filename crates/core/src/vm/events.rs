@@ -627,6 +627,7 @@ fn run_logged(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::math::Vec3;
     use crate::vm::machine::{Op, Script};
     use crate::world::ObjectType;
     use std::collections::HashMap;
@@ -664,10 +665,10 @@ mod tests {
         /// Fixture: an event type the scripts do not otherwise send.
         const KIND: i32 = 100;
         let mut world = World::default();
-        let area = world.add(ObjectType::Area, "a", "a", 0, [0.0; 3]);
+        let area = world.add(ObjectType::Area, "a", "a", 0, Vec3::ZERO);
         world.get_mut(area).unwrap().script = "rec".into();
         world.get_mut(area).unwrap().disabled_events.insert(KIND);
-        let listener = world.add(ObjectType::Creature, "l", "l", area, [0.0; 3]);
+        let listener = world.add(ObjectType::Creature, "l", "l", area, Vec3::ZERO);
         world.get_mut(listener).unwrap().script = "rec".into();
         world.listen(area, listener, KIND);
         world.queue_delayed(delayed(area, world.now));
@@ -686,10 +687,10 @@ mod tests {
         /// Fixture: a level the update would never leave on a creature of the area (the controlled creature's level).
         const STALE_LEVEL: i32 = 4;
         let mut world = World::default();
-        let area = world.add(ObjectType::Area, "a", "a", 0, [0.0; 3]);
+        let area = world.add(ObjectType::Area, "a", "a", 0, Vec3::ZERO);
         let hero = world.hero();
         world.get_mut(hero).unwrap().area = area;
-        let other = world.add(ObjectType::Creature, "o", "o", area, [0.0; 3]);
+        let other = world.add(ObjectType::Creature, "o", "o", area, Vec3::ZERO);
         crate::party::update_ai_level(&mut world, other);
         let fresh = crate::party::ai_level(&world, other);
         world.get_mut(other).unwrap().state.insert("ai_level", STALE_LEVEL);
@@ -707,7 +708,7 @@ mod tests {
     #[test]
     fn the_controlled_creature_leaving_its_area_exits_the_area() {
         let mut world = World::default();
-        let area = world.add(ObjectType::Area, "a", "a", 0, [0.0; 3]);
+        let area = world.add(ObjectType::Area, "a", "a", 0, Vec3::ZERO);
         world.get_mut(area).unwrap().script = "rec".into();
         let hero = world.hero();
         world.get_mut(hero).unwrap().area = area;
@@ -732,17 +733,17 @@ mod tests {
     fn the_controlled_creature_moved_by_script_exits_the_area_it_leaves() {
         let mut world = World::default();
         let (a, b) = (
-            world.add(ObjectType::Area, "a", "a", 0, [0.0; 3]),
-            world.add(ObjectType::Area, "b", "b", 0, [0.0; 3]),
+            world.add(ObjectType::Area, "a", "a", 0, Vec3::ZERO),
+            world.add(ObjectType::Area, "b", "b", 0, Vec3::ZERO),
         );
         let hero = world.hero();
         world.get_mut(hero).unwrap().area = a;
-        let other = world.add(ObjectType::Creature, "o", "o", a, [0.0; 3]);
-        crate::vm::functions::Functions::new(&mut world).set_location(other, b, [0.0; 3], None);
+        let other = world.add(ObjectType::Creature, "o", "o", a, Vec3::ZERO);
+        crate::vm::functions::Functions::new(&mut world).set_location(other, b, Vec3::ZERO, None);
         assert!(!world.has_queued(EXIT));
-        crate::vm::functions::Functions::new(&mut world).set_location(hero, a, [1.0; 3], None);
+        crate::vm::functions::Functions::new(&mut world).set_location(hero, a, Vec3::new(1.0, 1.0, 1.0), None);
         assert!(!world.has_queued(EXIT), "not leaving");
-        crate::vm::functions::Functions::new(&mut world).set_location(hero, b, [0.0; 3], None);
+        crate::vm::functions::Functions::new(&mut world).set_location(hero, b, Vec3::ZERO, None);
         assert!(world.has_queued(EXIT));
     }
 
@@ -752,19 +753,19 @@ mod tests {
     fn area_add_object_0x0068bf90_queues_enter_for_the_controlled_creature_alone() {
         let mut world = World::default();
         let (a, b) = (
-            world.add(ObjectType::Area, "a", "a", 0, [0.0; 3]),
-            world.add(ObjectType::Area, "b", "b", 0, [0.0; 3]),
+            world.add(ObjectType::Area, "a", "a", 0, Vec3::ZERO),
+            world.add(ObjectType::Area, "b", "b", 0, Vec3::ZERO),
         );
         let hero = world.hero();
         world.get_mut(hero).unwrap().area = a;
-        let other = world.add(ObjectType::Creature, "o", "o", a, [0.0; 3]);
-        crate::vm::functions::Functions::new(&mut world).set_location(other, b, [0.0; 3], None);
+        let other = world.add(ObjectType::Creature, "o", "o", a, Vec3::ZERO);
+        crate::vm::functions::Functions::new(&mut world).set_location(other, b, Vec3::ZERO, None);
         assert!(!world.has_queued(ENTER));
         world.get_mut(b).unwrap().disabled_events.insert(ENTER);
-        crate::vm::functions::Functions::new(&mut world).set_location(hero, b, [0.0; 3], None);
+        crate::vm::functions::Functions::new(&mut world).set_location(hero, b, Vec3::ZERO, None);
         assert!(!world.has_queued(ENTER), "ENTER disabled in the area");
         world.get_mut(a).unwrap().disabled_events.remove(&ENTER);
-        crate::vm::functions::Functions::new(&mut world).set_location(hero, a, [0.0; 3], None);
+        crate::vm::functions::Functions::new(&mut world).set_location(hero, a, Vec3::ZERO, None);
         let queued = world.take_due_for_test();
         let enter = queued.iter().find(|(_, e)| e.kind == ENTER).expect("ENTER queued");
         assert_eq!((enter.0, enter.1.creator, enter.1.target), (a, hero, a));
@@ -776,7 +777,7 @@ mod tests {
     fn the_party_leaving_an_area_drops_its_orders() {
         use crate::commands::{CommandData, USE_OBJECT, WAIT};
         let mut world = World::default();
-        let area = world.add(ObjectType::Area, "a", "a", 0, [0.0; 3]);
+        let area = world.add(ObjectType::Area, "a", "a", 0, Vec3::ZERO);
         let hero = world.hero();
         world.get_mut(hero).unwrap().area = area;
         let o = world.get_mut(hero).unwrap();
@@ -805,7 +806,7 @@ mod tests {
     #[test]
     fn a_pools_creatures_are_made_between_preloadexit_and_postloadexit() {
         let mut world = World::default();
-        let area = world.add(ObjectType::Area, "a", "a", 0, [0.0; 3]);
+        let area = world.add(ObjectType::Area, "a", "a", 0, Vec3::ZERO);
         let hero = world.hero();
         world.get_mut(hero).unwrap().area = area;
         crate::party::set_selection(&mut world, hero, false);
@@ -833,9 +834,9 @@ mod tests {
     #[test]
     fn the_exit_is_the_controlled_creatures_not_the_heros() {
         let mut world = World::default();
-        let area = world.add(ObjectType::Area, "a", "a", 0, [0.0; 3]);
+        let area = world.add(ObjectType::Area, "a", "a", 0, Vec3::ZERO);
         let hero = world.hero();
-        let follower = world.add(ObjectType::Creature, "f", "f", 0, [0.0; 3]);
+        let follower = world.add(ObjectType::Creature, "f", "f", 0, Vec3::ZERO);
         for o in [hero, follower] {
             world.get_mut(o).unwrap().area = area;
         }
@@ -858,8 +859,8 @@ mod tests {
     #[test]
     fn an_event_for_an_unloaded_creature_reaches_the_rebuilt_one_unless_due_while_absent() {
         let mut world = World::default();
-        let area = world.add(ObjectType::Area, "a", "a", 0, [0.0; 3]);
-        let c = world.add(ObjectType::Creature, "c", "c", area, [0.0; 3]);
+        let area = world.add(ObjectType::Area, "a", "a", 0, Vec3::ZERO);
+        let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
         world.get_mut(c).unwrap().script = "rec".into();
         // One falls due at 5 s, while the creature is away; one at 20 s, after it is back.
         world.queue(delayed(c, 5.0));
@@ -874,8 +875,8 @@ mod tests {
             "the one due while absent is dropped, the later kept"
         );
         // Back: the same ids, built from the save tree.
-        let area = world.add_as(Some(area), ObjectType::Area, "a", "a", 0, [0.0; 3]);
-        let again = world.add_as(Some(c), ObjectType::Creature, "c", "c", area, [0.0; 3]);
+        let area = world.add_as(Some(area), ObjectType::Area, "a", "a", 0, Vec3::ZERO);
+        let again = world.add_as(Some(c), ObjectType::Creature, "c", "c", area, Vec3::ZERO);
         assert_eq!(again, c);
         world.get_mut(again).unwrap().script = "rec".into();
         world.now = 25.0;
@@ -949,6 +950,7 @@ mod tests {
 // `CCObject::DeliverEventScript` (0x006985F0) tells an object's listeners.
 mod events_tests {
     use crate::Value::{Int as I, Object as O, String as S};
+    use crate::math::Vec3;
     use crate::test_support::{creature, world};
     use std::collections::HashMap;
     use std::sync::Arc;
@@ -1057,7 +1059,7 @@ mod events_tests {
     #[test]
     fn add_event_delta_time_0x0064ace0_chooses_the_end_by_the_milliseconds_alone() {
         let (mut w, area) = world();
-        let me = creature(&mut w, area, 0, [0.0; 3]);
+        let me = creature(&mut w, area, 0, Vec3::ZERO);
         assert!(w.add_event_delta_time(me, 1, 0, EventData::new(1), None));
         assert!(w.add_event_delta_time(me, 1, 0, EventData::new(2), None));
         assert!(w.add_event_delta_time(me, 0, 0, EventData::new(3), None));
@@ -1089,7 +1091,7 @@ mod events_tests {
             run(w, &mut Table::default(), me, ops);
         };
         let (mut w, area) = world();
-        let me = creature(&mut w, area, 0, [0.0; 3]);
+        let me = creature(&mut w, area, 0, Vec3::ZERO);
         let now = w.now;
         delay(&mut w, me, 1, DAY_SECONDS);
         let due: Vec<f64> = w.pending_events().iter().map(|(_, q)| q.at - now).collect();
@@ -1111,8 +1113,8 @@ mod events_tests {
     fn deliver_now_0x0064ad80_runs_a_signalled_event_inside_the_call() {
         for immediate in [1, 0] {
             let (mut w, area) = world();
-            let caller = creature(&mut w, area, 0, [0.0; 3]);
-            let target = creature(&mut w, area, 0, [1.0, 0.0, 0.0]);
+            let caller = creature(&mut w, area, 0, Vec3::ZERO);
+            let target = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
             w.get_mut(target).unwrap().script = "t".into();
             let mut scripts = Table::default().with("t", set_int(target, "heard", 1));
             let ops = vec![
@@ -1143,9 +1145,9 @@ mod events_tests {
     #[test]
     fn deliver_event_script_0x006985f0_asks_the_listener_gate_before_each_listener() {
         let (mut w, area) = world();
-        let source = creature(&mut w, area, 0, [0.0; 3]);
-        let first = creature(&mut w, area, 0, [1.0, 0.0, 0.0]);
-        let second = creature(&mut w, area, 0, [2.0, 0.0, 0.0]);
+        let source = creature(&mut w, area, 0, Vec3::ZERO);
+        let first = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
+        let second = creature(&mut w, area, 0, Vec3::new(2.0, 0.0, 0.0));
         w.get_mut(source).unwrap().script = "s".into();
         w.get_mut(first).unwrap().script = "a".into();
         w.get_mut(second).unwrap().script = "b".into();
@@ -1187,9 +1189,9 @@ mod events_tests {
     #[test]
     fn deliver_event_script_0x006985f0_tells_an_area_through_its_own_script() {
         let (mut w, area) = world();
-        let source = creature(&mut w, area, 0, [0.0; 3]);
-        let watcher = creature(&mut w, area, 0, [1.0, 0.0, 0.0]);
-        let keeper = creature(&mut w, area, 0, [2.0, 0.0, 0.0]);
+        let source = creature(&mut w, area, 0, Vec3::ZERO);
+        let watcher = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
+        let keeper = creature(&mut w, area, 0, Vec3::new(2.0, 0.0, 0.0));
         w.get_mut(source).unwrap().script = "s".into();
         w.get_mut(area).unwrap().script = "ar".into();
         w.get_mut(watcher).unwrap().script = "w".into();
@@ -1244,8 +1246,8 @@ mod events_tests {
     #[test]
     fn get_current_event_0x00658210_reads_the_running_objects_own_event() {
         let (mut w, area) = world();
-        let me = creature(&mut w, area, 0, [0.0; 3]);
-        let other = creature(&mut w, area, 0, [1.0, 0.0, 0.0]);
+        let me = creature(&mut w, area, 0, Vec3::ZERO);
+        let other = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
         w.get_mut(me).unwrap().script = "handler".into();
         // IsEventValid(GetCurrentEvent()) kept on `me` as `name`.
         let keep_valid = |name: &str| {
@@ -1311,7 +1313,7 @@ mod events_tests {
     #[test]
     fn set_tactic_preset_id_0x006516b0_load_event_names_the_creature_its_target() {
         let (mut w, area) = world();
-        let c = creature(&mut w, area, 0, [1.0, 0.0, 0.0]);
+        let c = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
         crate::restore_follower_state(&mut w, c, 1);
         w.get_mut(c).unwrap().script = "t".into();
         let mut scripts = Table::default().with("t", keep_target(c, "target"));
@@ -1339,8 +1341,8 @@ mod events_tests {
     #[test]
     fn update_cooldowns_0x006fc7b0_delivers_the_ended_cooldown_at_once() {
         let (mut w, area) = world();
-        let hero = creature(&mut w, area, 0, [0.0; 3]);
-        let target = creature(&mut w, area, 0, [1.0, 0.0, 0.0]);
+        let hero = creature(&mut w, area, 0, Vec3::ZERO);
+        let target = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
         w.party_state.selection = vec![hero];
         w.get_mut(target).unwrap().script = "t".into();
         w.plot_actions.load_table([(1, 1)]);

@@ -2,6 +2,7 @@
 //! fetched and stepped, the weapon drawn and sheathed, the overlays and evades, the deathblow, the idle twitches, the
 //! stance's pause and move, the level of detail bands, and the model's places given back to the script world.
 
+use crate::vector::{ToCore, ToGlam};
 pub(super) mod effects;
 
 use super::abilities::{MISSING_NODE_MS, cast_events};
@@ -1772,7 +1773,7 @@ pub(super) fn lod_bands(
     // The pass's point is the ChunkManager's +0x550 as the previous frame's module update left it (`ChunkOrigin`): this
     // frame's camera has set the focus already (slot 0x58), the copy comes after the pass (CCModule::Update, last, below).
     // Before any copy the focus itself stands in.
-    let origin = chunk_origin.point().map(Vec3::from_array).or(focus);
+    let origin = chunk_origin.point().glam().or(focus);
     let (dt, game_dt) = (real.delta_secs(), time.delta_secs());
     let cutscene = mode == GameMode::Cutscene;
     let cx = PassContext {
@@ -1822,7 +1823,7 @@ pub(super) fn lod_bands(
                                 .or_insert_with(|| crate::world::level::appearance_size(&install.0, appearance, gender))
                         })
                     });
-                    paragon_core::performing::band_distance(eye.to_array(), model.to_array(), size)
+                    paragon_core::performing::band_distance(eye.core(), model.core(), size)
                 }
                 _ => 1000.0,
             };
@@ -1899,7 +1900,7 @@ pub(super) fn lod_bands(
         // The layout's +0x550 (`LodManager::UpdateOrigin` 0x006170B0 reads it): a conversation camera's place (0x0068D4B0) or a
         // cutscene's LOD position (0x007D3A10), else the focus the module's update copied (`ChunkManager::Update` 0x005CA1B0).
         // `IsObjectNearCameraFocus` (0x007C4AE0) reads it from `World::layout_origin`.
-        world.0.layout_origin = Some(eye.to_array());
+        world.0.layout_origin = Some(eye.core());
         // The frame's own call, then the cut's and the line's with a thousand seconds (always due).
         manager.update(&mut world.0, game_dt, cx, |w| gather(w, eye), 0, &mut clock);
         if began || line_began {
@@ -1913,7 +1914,7 @@ pub(super) fn lod_bands(
     if matches!(mode, GameMode::Explore | GameMode::Combat)
         && let Some(f) = focus
         && {
-            let jumped = chunk_origin.copy_focus(f.to_array(), mode == GameMode::Explore);
+            let jumped = chunk_origin.copy_focus(f.core(), mode == GameMode::Explore);
             world.0.layout_origin = chunk_origin.point();
             jumped
         }
@@ -2013,13 +2014,13 @@ pub(super) fn places_to_world(
     };
     for (node, hook, global) in &hooks {
         if let Some(object) = owner(node) {
-            let at = to_level.transform_point3(global.translation()).to_array();
+            let at = to_level.transform_point3(global.translation());
             let (_, turn, _) = (to_level * global.affine()).to_scale_rotation_translation();
             nodes
                 .entry(object)
                 .or_default()
                 .crust
-                .push((i32::from(hook.0), at, turn.to_array()));
+                .push((i32::from(hook.0), at, turn));
         }
     }
     for (node, name, global) in &named {
@@ -2027,10 +2028,9 @@ pub(super) fn places_to_world(
             let places = nodes.entry(object).or_default();
             if matches!(name, NamedNode::Root) {
                 let (_, turn, _) = (to_level * global.affine()).to_scale_rotation_translation();
-                places.root.get_or_insert((
-                    to_level.transform_point3(global.translation()).to_array(),
-                    turn.to_array(),
-                ));
+                places
+                    .root
+                    .get_or_insert((to_level.transform_point3(global.translation()), turn));
                 continue;
             }
             let slot = match name {
@@ -2047,7 +2047,7 @@ pub(super) fn places_to_world(
         if placed.contains(&object.0) {
             // Its effects' emitters leave no streak along the move (SetPlaceTeleport 0x00547940).
             teleports.write(crate::render::vfx::PlaceTeleport(entity));
-            at.translation = Vec3::from_array(o.position);
+            at.translation = o.position.glam();
             at.rotation = Quat::from_rotation_z(o.facing().to_radians());
             if let Some(mut walker) = walker {
                 walker.facing = o.facing().to_radians();
@@ -2055,7 +2055,7 @@ pub(super) fn places_to_world(
             continue;
         }
         if !acting {
-            o.position = at.translation.to_array();
+            o.position = at.translation.core();
             o.set_facing(at.rotation.to_euler(EulerRot::ZYX).0.to_degrees());
         }
         let ModelPlaces {
@@ -2064,19 +2064,19 @@ pub(super) fn places_to_world(
             prop01,
             root,
         } = nodes.remove(&entity).unwrap_or_default();
-        o.creature.root_node = root;
+        o.creature.root_node = root.map(|(at, turn)| (at.core(), turn.core()));
         // Its model's crust nodes, where the animation has them (the melee rings 1 to 9 are centred on them,
         // melee_ring.rs: the node's world place as the graphics last updated it, 0x0055DDF0), by id (each reader finds
         // a hook by its id).
         crust.sort_by_key(|(id, ..)| *id);
-        o.creature.crust_nodes = crust.iter().map(|(id, at, _)| (*id, *at)).collect();
+        o.creature.crust_nodes = crust.iter().map(|(id, at, _)| (*id, at.core())).collect();
         // Their world rotations and the model's own, which the look-at's eye placement reads (`GetModelEyePlacement` 0x006CA450).
-        o.creature.crust_turns = crust.iter().map(|(_, _, turn)| *turn).collect();
-        o.creature.model_turn = Some(at.rotation.to_array());
+        o.creature.crust_turns = crust.iter().map(|(_, _, turn)| turn.core()).collect();
+        o.creature.model_turn = Some(at.rotation.core());
         // Its node `head`'s height above the model's own z (the attack's sight ends, 0x0067C750 via slot 0x1B0).
         o.creature.head = head.map(|h| h.z - at.translation.z);
         // Its node Prop01, where a plain ranged attack's arrow is held (as `crate::render::vfx::hold_point` finds it, crust 0).
-        o.creature.prop01 = prop01.map(|p| p.to_array());
+        o.creature.prop01 = prop01.core();
     }
 }
 
@@ -2110,7 +2110,7 @@ pub(super) fn place_early(
         }
         let Some(o) = world.0.get(object.0) else { continue };
         teleports.write(crate::render::vfx::PlaceTeleport(entity));
-        at.translation = Vec3::from_array(o.position);
+        at.translation = o.position.glam();
         at.rotation = Quat::from_rotation_z(o.facing().to_radians());
         if let Some(mut walker) = walker {
             walker.facing = o.facing().to_radians();
@@ -2121,12 +2121,12 @@ pub(super) fn place_early(
 /// The places of an object's model's nodes that `places_to_world` gives the script world, in the level's space.
 #[derive(Default)]
 struct ModelPlaces {
-    /// Each crust node: its id, its world place and its world rotation (x, y, z, w).
-    crust: Vec<(i32, [f32; 3], [f32; 4])>,
+    /// Each crust node: its id, its world place and its world rotation.
+    crust: Vec<(i32, Vec3, Quat)>,
     head: Option<Vec3>,
     prop01: Option<Vec3>,
-    /// The node named "root": its world place and rotation (x, y, z, w), for the sync-align (`UpdateRecord` 0x007C17C0).
-    root: Option<([f32; 3], [f32; 4])>,
+    /// The node named "root": its world place and rotation, for the sync-align (`UpdateRecord` 0x007C17C0).
+    root: Option<(Vec3, Quat)>,
 }
 
 /// A model node `places_to_world` reads by its name, marked as the node is made.
@@ -2576,9 +2576,27 @@ mod acting_places {
             .add_systems(Update, places_to_world);
         let (acting, walking) = {
             let w = &mut app.world_mut().resource_mut::<ScriptWorld>().0;
-            let area = w.add(ObjectType::Area, "area", "area", w.module(), [0.0; 3]);
-            let a = w.add(ObjectType::Creature, "teagan", "teagan", area, [1.0, 2.0, 3.0]);
-            let b = w.add(ObjectType::Creature, "perth", "perth", area, [1.0, 2.0, 3.0]);
+            let area = w.add(
+                ObjectType::Area,
+                "area",
+                "area",
+                w.module(),
+                paragon_core::math::Vec3::ZERO,
+            );
+            let a = w.add(
+                ObjectType::Creature,
+                "teagan",
+                "teagan",
+                area,
+                Vec3::new(1.0, 2.0, 3.0).core(),
+            );
+            let b = w.add(
+                ObjectType::Creature,
+                "perth",
+                "perth",
+                area,
+                Vec3::new(1.0, 2.0, 3.0).core(),
+            );
             (a, b)
         };
         let moved = Transform::from_xyz(9.0, 9.0, 0.0);
@@ -2589,16 +2607,16 @@ mod acting_places {
         app.world_mut().spawn((ScriptObject(walking), moved));
         app.update();
         let place = |app: &App, o: u32| app.world().resource::<ScriptWorld>().0.get(o).unwrap().position;
-        assert_eq!(place(&app, acting), [1.0, 2.0, 3.0]);
-        assert_eq!(place(&app, walking), [9.0, 9.0, 0.0]);
+        assert_eq!(place(&app, acting), Vec3::new(1.0, 2.0, 3.0).core());
+        assert_eq!(place(&app, walking), Vec3::new(9.0, 9.0, 0.0).core());
         // A script's SetPosition on the acting creature: its place is the script's, and its drawing goes there.
         {
             let w = &mut app.world_mut().resource_mut::<ScriptWorld>().0;
-            w.get_mut(acting).unwrap().position = [5.0, 6.0, 7.0];
+            w.get_mut(acting).unwrap().position = Vec3::new(5.0, 6.0, 7.0).core();
             w.placed.push(acting);
         }
         app.update();
-        assert_eq!(place(&app, acting), [5.0, 6.0, 7.0]);
+        assert_eq!(place(&app, acting), Vec3::new(5.0, 6.0, 7.0).core());
         assert_eq!(
             app.world().get::<Transform>(drawn).unwrap().translation,
             Vec3::new(5.0, 6.0, 7.0)
@@ -2615,8 +2633,14 @@ mod acting_places {
             .add_systems(Update, places_to_world);
         let id = {
             let w = &mut app.world_mut().resource_mut::<ScriptWorld>().0;
-            let area = w.add(ObjectType::Area, "area", "area", w.module(), [0.0; 3]);
-            w.add(ObjectType::Creature, "c", "c", area, [0.0; 3])
+            let area = w.add(
+                ObjectType::Area,
+                "area",
+                "area",
+                w.module(),
+                paragon_core::math::Vec3::ZERO,
+            );
+            w.add(ObjectType::Creature, "c", "c", area, paragon_core::math::Vec3::ZERO)
         };
         let creature = app
             .world_mut()
@@ -2634,7 +2658,10 @@ mod acting_places {
         ));
         app.update();
         let w = &app.world().resource::<ScriptWorld>().0;
-        assert_eq!(w.get(id).unwrap().creature.crust_nodes, vec![(3, [5.0, 7.0, 9.0])]);
+        assert_eq!(
+            w.get(id).unwrap().creature.crust_nodes,
+            vec![(3, Vec3::new(5.0, 7.0, 9.0).core())]
+        );
     }
 }
 
@@ -2650,8 +2677,8 @@ mod figure_tests {
     fn creature(app: &mut App) -> (Entity, u32) {
         let id = {
             let w = &mut app.world_mut().resource_mut::<ScriptWorld>().0;
-            let area = w.add(ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
-            w.add(ObjectType::Creature, "c", "c", area, [0.0; 3])
+            let area = w.add(ObjectType::Area, "a", "a", w.module(), paragon_core::math::Vec3::ZERO);
+            w.add(ObjectType::Creature, "c", "c", area, paragon_core::math::Vec3::ZERO)
         };
         let node = AnimationNodeIndex::new(1);
         let entity = app

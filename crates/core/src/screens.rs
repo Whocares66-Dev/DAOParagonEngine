@@ -440,11 +440,12 @@ pub fn death_resurrect(world: &mut World) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::math::Vec3;
     use crate::world::ObjectType;
 
     fn follower(world: &mut World, tag: &str, state: i32) -> u32 {
         let area = world.module();
-        let o = world.add(ObjectType::Creature, tag, tag, area, [0.0; 3]);
+        let o = world.add(ObjectType::Creature, tag, tag, area, Vec3::ZERO);
         crate::party::set_follower_state(world, o, state);
         o
     }
@@ -700,7 +701,7 @@ mod tests {
         let mut w = World::default();
         let hero = w.hero();
         let here = w.get(hero).unwrap().area;
-        let a = w.add(crate::world::ObjectType::Creature, "a", "", here, [0.0; 3]);
+        let a = w.add(crate::world::ObjectType::Creature, "a", "", here, Vec3::ZERO);
         assert!(crate::party::set_selection(&mut w, a, false));
         let e = module_presave_event(&w).expect("a controlled creature");
         assert_eq!((e.kind, e.creator, e.target), (MODULE_PRESAVE, a, w.module()));
@@ -765,7 +766,7 @@ mod tests {
         let mut w = World::default();
         let hero = w.hero();
         let here = w.get(hero).unwrap().area;
-        let a = w.add(ObjectType::Creature, "a", "", here, [0.0; 3]);
+        let a = w.add(ObjectType::Creature, "a", "", here, Vec3::ZERO);
         assert!(crate::party::set_selection(&mut w, a, false));
         let module = w.module();
         w.get_mut(module).unwrap().script = "module_core".into();

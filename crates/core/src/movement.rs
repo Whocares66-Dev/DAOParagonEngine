@@ -3,6 +3,8 @@
 //! (`paragon`, movement/walk.rs, scripting/approach.rs, creature/root_motion.rs) reads its components, calls these and writes
 //! the answer back; what comes from PhysX or the walk grid (a sweep's hit, a path) comes in as values it fills.
 
+use crate::math::Vec2;
+use crate::math::Vec3;
 pub mod controller;
 pub mod motion;
 pub mod path_search;
@@ -44,9 +46,9 @@ pub fn move_rate(speed: f32, walk: (f32, f32), run: (f32, f32)) -> f32 {
 
 /// `MovementController::StepPosition` (0x00A63D50): the frame's target along the desired direction by `StepLength` (0x00A63100,
 /// the speed times the frame's seconds), times the corner factor (1: see the call).
-pub fn step_position(here: [f32; 2], direction: [f32; 2], speed: f32, dt: f32) -> [f32; 2] {
+pub fn step_position(here: Vec2, direction: Vec2, speed: f32, dt: f32) -> Vec2 {
     let step = speed * dt;
-    [here[0] + direction[0] * step, here[1] + direction[1] * step]
+    Vec2::new(here.x + direction.x * step, here.y + direction.y * step)
 }
 
 /// The movement controller's frame time as a whole number of milliseconds (`CCCreature::UpdateMovement` 0x006BB890: the
@@ -169,20 +171,14 @@ pub fn advance_waypoint(next: usize, len: usize) -> Option<usize> {
     (len > 0 && next + 1 < len).then_some(next + 1)
 }
 
-/// `Vector3::Normalized` (0x00451A30) of a ground vector: (1, 0) for one whose squared length is not above 1e-6.
-fn normalized_2d(v: [f32; 2]) -> [f32; 2] {
-    let [x, y, _] = crate::math::angle::normalized([v[0], v[1], 0.0]);
-    [x, y]
-}
-
 /// What a frame of the path follower did (`MovementController::AdvanceAlongPath` 0x00A63F40, from `FollowPath` 0x00A64350,
 /// which `MoveUpdate` 0x007A9130 calls with the creature's position before `SetPosition` moves it there by its controller).
 #[derive(Debug, PartialEq)]
 pub struct Advance {
     /// The frame's target.
-    pub position: [f32; 2],
+    pub position: Vec2,
     /// The move direction (+0x80), a unit vector: `FollowPath` stores it and gives it to `SetDesiredFacing`.
-    pub direction: [f32; 2],
+    pub direction: Vec2,
     /// The waypoint was passed: `AdvanceWaypoint` (0x00A63E10) moves the index on, and at the last one is refused.
     pub passed: bool,
     /// The last waypoint was reached: the path is done (the answer `FollowPath` sets state 3 by).
@@ -208,17 +204,10 @@ pub struct Advance {
 ///   (0x00A63F99: `NextWaypoint == count`), or when it has no points (0x00A63F84).
 ///
 /// The distance is the squared ground length rounded to a float and its root (0x00A640B9 to 0x00A640F9), and every
-/// direction `Vector3::Normalized` (0x00451A30): (1, 0) for one too short ([`crate::math::angle::NO_DIRECTION_SQUARED`]). Distances
+/// direction `Vector3::Normalized` (0x00451A30): (1, 0) for one too short ([`crate::math::NO_DIRECTION_SQUARED`]). Distances
 /// and the aims past a waypoint are across the ground: the exe's aims are three-dimensional with the path's points on the
 /// creature's ground (DistanceToEnd 0x00A63E80), which Paragon's grid heights are not.
-pub fn aim_along_path(
-    here: [f32; 2],
-    path: &[[f32; 2]],
-    next: usize,
-    stop_radius: f32,
-    step: f32,
-    previous: [f32; 2],
-) -> Advance {
+pub fn aim_along_path(here: Vec2, path: &[Vec2], next: usize, stop_radius: f32, step: f32, previous: Vec2) -> Advance {
     let n = path.len();
     if n == 0 || next >= n {
         return Advance {
@@ -229,11 +218,11 @@ pub fn aim_along_path(
         };
     }
     let wp = path[next];
-    let to = [wp[0] - here[0], wp[1] - here[1]];
-    let squared = f64::from(to[0]) * f64::from(to[0]) + f64::from(to[1]) * f64::from(to[1]);
+    let to = wp - here;
+    let squared = f64::from(to.x) * f64::from(to.x) + f64::from(to.y) * f64::from(to.y);
     let distance = (squared as f32).sqrt();
     let last = next == n - 1;
-    let toward = |p: [f32; 2]| normalized_2d([p[0] - here[0], p[1] - here[1]]);
+    let toward = |p: Vec2| (Vec2::new(p.x - here.x, p.y - here.y)).normalized();
     if last && stop_radius > distance {
         return Advance {
             position: wp,
@@ -261,8 +250,8 @@ pub fn aim_along_path(
         };
     }
     // 0x00A6420A..0x00A64247: the unit direction (`Normalized`) scaled by the step (`Scale3` 0x008D8B00), added.
-    let way = normalized_2d(to);
-    let position = [here[0] + way[0] * step, here[1] + way[1] * step];
+    let way = to.normalized();
+    let position = here + way * step;
     let aim = if distance < LOOK_PAST && !last {
         path[next + 1]
     } else {
@@ -284,16 +273,18 @@ pub fn aim_along_path(
 /// waypoint as though it were a position). A path with no points writes no direction (0x00A63F84 returns before the blend):
 /// `previous` comes back as it is.
 pub fn advance_along_path(
-    here: [f32; 2],
-    path: &[[f32; 2]],
+    here: Vec2,
+    path: &[Vec2],
     next: usize,
     stop_radius: f32,
     step: f32,
-    previous: [f32; 2],
+    previous: Vec2,
     fresh: bool,
 ) -> Advance {
     let fresh_point = path.get(next).filter(|_| fresh);
-    let held = fresh_point.map_or(previous, |wp| normalized_2d([wp[0] - previous[0], wp[1] - previous[1]]));
+    let held = fresh_point.map_or(previous, |wp| {
+        (Vec2::new(wp.x - previous.x, wp.y - previous.y)).normalized()
+    });
     let mut advance = aim_along_path(here, path, next, stop_radius, step, held);
     if path.is_empty() {
         return advance;
@@ -304,10 +295,7 @@ pub fn advance_along_path(
         heading_blend(step)
     };
     let aim = advance.direction;
-    advance.direction = normalized_2d([
-        (1.0 - a) * previous[0] + a * aim[0],
-        (1.0 - a) * previous[1] + a * aim[1],
-    ]);
+    advance.direction = Vec2::new((1.0 - a) * previous.x + a * aim.x, (1.0 - a) * previous.y + a * aim.y).normalized();
     advance
 }
 
@@ -327,9 +315,9 @@ pub struct FollowPathInput<'a> {
     /// left; counted only where the guard is under the distance left.
     pub travel_left: f32,
     /// The creature's position (the controller input's +0).
-    pub here: [f32; 2],
+    pub here: Vec2,
     /// The path's points over the ground, as [`advance_along_path`] takes them.
-    pub path: &'a [[f32; 2]],
+    pub path: &'a [Vec2],
     /// The path's next waypoint.
     pub next: usize,
     /// The path's stop radius (+0x90).
@@ -340,25 +328,25 @@ pub struct FollowPathInput<'a> {
     /// otherwise.
     pub slope: f32,
     /// The move direction (+0x80) the follower blends its aim into.
-    pub previous: [f32; 2],
+    pub previous: Vec2,
     /// The path is new to the follower ([`advance_along_path`]).
     pub fresh: bool,
     /// `DirectionToTarget` (0x00A63770) where the controller has a move target (+0xF8).
-    pub target_direction: Option<[f32; 3]>,
+    pub target_direction: Option<Vec3>,
 }
 
 /// The step a frame of `MovementController::FollowPath` (0x00A64350) took.
 #[derive(Debug, PartialEq)]
 pub struct Followed {
     /// The frame's target (the input's position, written back at 0x00A64476).
-    pub position: [f32; 2],
+    pub position: Vec2,
     /// The waypoint was passed (`AdvanceAlongPath` moved the index on).
     pub passed: bool,
     /// The controller's move direction (+0x80): `Vector3::Normalized` of the follower's direction (0x00A64479).
-    pub move_dir: [f32; 2],
+    pub move_dir: Vec2,
     /// The desired facing `SetDesiredFacing` (0x00A638B0, [`desired_facing_along`]) keeps (+0x90) of the direction to the
     /// move target where the controller has one, else of the follower's direction: zero where it keeps none.
-    pub desired_facing: [f32; 2],
+    pub desired_facing: Vec2,
     /// The slope factor `SlopeFactor` left at +0xD8: the input's, or 1 on the frame the band stopped the controller.
     pub slope: f32,
 }
@@ -414,15 +402,16 @@ pub fn follow_path(input: FollowPathInput<'_>) -> FollowPath {
         input.previous,
         input.fresh,
     );
-    let [dx, dy] = advance.direction;
-    let [fx, fy, _] = desired_facing_along(input.target_direction.unwrap_or([dx, dy, 0.0])).unwrap_or([0.0; 3]);
+    let Vec2 { x: dx, y: dy } = advance.direction;
+    let Vec3 { x: fx, y: fy, z: _ } =
+        desired_facing_along(input.target_direction.unwrap_or(Vec3::new(dx, dy, 0.0))).unwrap_or(Vec3::ZERO);
     FollowPath {
         stop: banded || advance.done,
         step: Some(Followed {
             position: advance.position,
             passed: advance.passed,
-            move_dir: normalized_2d(advance.direction),
-            desired_facing: [fx, fy],
+            move_dir: advance.direction.normalized(),
+            desired_facing: Vec2::new(fx, fy),
             slope,
         }),
     }
@@ -467,9 +456,9 @@ impl MoveWeights {
 /// target, +0xF8).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct MoveInput {
-    pub move_direction: [f32; 3],
-    pub desired_facing: [f32; 3],
-    pub facing: [f32; 3],
+    pub move_direction: Vec3,
+    pub desired_facing: Vec3,
+    pub facing: Vec3,
     pub speed: f32,
     pub z: f32,
     pub previous_z: f32,
@@ -532,7 +521,6 @@ impl MoveFlags {
 /// - With it: the angle between the move direction and the facing (`Vector3::AngleBetween` 0x004D4C90) and the z of their
 ///   cross product (`Vector3::Cross` 0x00451AF0) read by [`crate::strafe::strafe`] (0x00A6A14C..0x00A6A21C).
 pub fn compute_move_flags(input: &MoveInput) -> MoveFlags {
-    use crate::math::angle::{angle_between, cross, dot3};
     let mut flags = MoveFlags {
         forward: false,
         backward: false,
@@ -543,8 +531,8 @@ pub fn compute_move_flags(input: &MoveInput) -> MoveFlags {
         height_changed: false,
         strafe_weight: 1.0,
     };
-    if dot3(input.facing, input.desired_facing) < 1.0 {
-        let [_, _, turn_z] = cross(input.facing, input.desired_facing);
+    if input.facing.dot(input.desired_facing) < 1.0 {
+        let Vec3 { x: _, y: _, z: turn_z } = input.facing.cross(input.desired_facing);
         if turn_z > 0.0 {
             flags.turn_left = true;
         } else {
@@ -555,8 +543,8 @@ pub fn compute_move_flags(input: &MoveInput) -> MoveFlags {
         return flags;
     }
     if input.strafing {
-        let angle = angle_between(input.move_direction, input.facing);
-        let [_, _, side_z] = cross(input.move_direction, input.facing);
+        let angle = input.move_direction.angle_between(input.facing);
+        let Vec3 { x: _, y: _, z: side_z } = input.move_direction.cross(input.facing);
         let st = crate::strafe::strafe(angle, side_z);
         flags.forward = st.forward;
         flags.backward = st.backward;
@@ -564,7 +552,7 @@ pub fn compute_move_flags(input: &MoveInput) -> MoveFlags {
         flags.strafe_left = st.left;
         flags.strafe_right = st.right;
     } else {
-        if 0.0 < dot3(input.move_direction, input.desired_facing) {
+        if 0.0 < input.move_direction.dot(input.desired_facing) {
             flags.forward = true;
         } else {
             flags.backward = true;
@@ -585,19 +573,19 @@ pub enum DesiredFacing {
     /// the state left.
     Cleared,
     /// The desired facing set (+0x90) and the facing already along it, to within [`TURN_ANGLE`] (0x00A63969): the state left.
-    Faced([f32; 3]),
+    Faced(Vec3),
     /// The desired facing set and the controller idle and free (0x00A6396B..0x00A63987): `SetState(4)`, a standing turn.
-    Turn([f32; 3]),
+    Turn(Vec3),
     /// The desired facing set, the state left: the controller not idle (0x00A63972), or drawn with a root-motion clip held
     /// (0x00A63987).
-    Held([f32; 3]),
+    Held(Vec3),
 }
 
 impl DesiredFacing {
     /// The desired facing the controller keeps (+0x90): zero where cleared.
-    pub fn desired(self) -> [f32; 3] {
+    pub fn desired(self) -> Vec3 {
         match self {
-            DesiredFacing::Cleared => [0.0; 3],
+            DesiredFacing::Cleared => Vec3::ZERO,
             DesiredFacing::Faced(d) | DesiredFacing::Turn(d) | DesiredFacing::Held(d) => d,
         }
     }
@@ -607,10 +595,10 @@ impl DesiredFacing {
 /// length in 3-D (z*z + (x*x + y*y), 0x00A638BF..0x00A638DF) is 1e-6 (the float at 0x00B596B8) or less, or NaN (`TEST AH,
 /// 0x41` / `JNZ` at 0x00A638EA takes the unordered compare too); else the direction on the ground normalised
 /// (`Vector3::Normalized` 0x00451A30 of (x, y, 0), 0x00A6390D), so one straight up or down is (1, 0, 0).
-pub fn desired_facing_along(direction: [f32; 3]) -> Option<[f32; 3]> {
-    let [x, y, _] = direction;
-    let long = crate::math::angle::squared_length(direction) > crate::math::angle::NO_DIRECTION_SQUARED;
-    long.then(|| crate::math::angle::normalized([x, y, 0.0])) // CALL 0x00451A30
+pub fn desired_facing_along(direction: Vec3) -> Option<Vec3> {
+    let Vec3 { x, y, z: _ } = direction;
+    let long = direction.length_squared() > crate::math::NO_DIRECTION_SQUARED;
+    long.then(|| Vec3::new(x, y, 0.0).normalized()) // CALL 0x00451A30
 }
 
 /// `MovementController::SetDesiredFacing` (0x00A638B0): a `direction` with no desired facing ([`desired_facing_along`])
@@ -624,8 +612,8 @@ pub fn desired_facing_along(direction: [f32; 3]) -> Option<[f32; 3]> {
 /// Left: the `MOVAPS` at 0x00A6391B also stores `Normalized`'s fourth lane at +0x9C, the vector's padding, which nothing
 /// reads.
 pub fn set_desired_facing(
-    direction: [f32; 3],
-    facing: [f32; 3],
+    direction: Vec3,
+    facing: Vec3,
     idle: bool,
     drawn: bool,
     root_clip_held: bool,
@@ -633,14 +621,11 @@ pub fn set_desired_facing(
     let Some(desired) = desired_facing_along(direction) else {
         return DesiredFacing::Cleared; // JNZ at 0x00A638EA
     };
-    let [fx, fy, fz] = facing;
+    let Vec3 { x: fx, y: fy, z: fz } = facing;
     // Summed y, x, then z (0x00A63922..0x00A6393D).
-    let facing_short = (fy * fy + fx * fx) + fz * fz <= crate::math::angle::NO_DIRECTION_SQUARED;
+    let facing_short = (fy * fy + fx * fx) + fz * fz <= crate::math::NO_DIRECTION_SQUARED;
     // Not over, so a NaN angle is faced as the exe's unordered compare is.
-    if !facing_short
-        && crate::math::angle::angle_between(desired, facing).partial_cmp(&TURN_ANGLE)
-            != Some(std::cmp::Ordering::Greater)
-    {
+    if !facing_short && desired.angle_between(facing).partial_cmp(&TURN_ANGLE) != Some(std::cmp::Ordering::Greater) {
         return DesiredFacing::Faced(desired); // JNZ at 0x00A63969
     }
     if idle && (!drawn || !root_clip_held) {
@@ -651,14 +636,14 @@ pub fn set_desired_facing(
 }
 
 /// `MovementController::CornerFactor` (0x00A63450, from `FollowPath` 0x00A64350; the name misleads: it reads the ground's
-/// slope): the share of a step a run out of combat takes, `d = -dot(ground normal, facing) * 0.65` (0.65, double 0x00B596D8),
+/// slope): the share of a step a run out of combat takes, `d = -(ground normal).dot(facing) * 0.65` (0.65, double 0x00B596D8),
 /// none cut where `d` is not above 0 (level ground, or downhill), else `max(0, 1 - d)`. The normal is the creature's cached
 /// ground (`RefreshGroundCache` 0x006954C0, +0x1B0, which the controller's input holds at +0x20), the facing its forward vector
 /// (+0x130, the input's +0x10): running straight up a slope of 30 degrees takes 0.675 of the step.
-pub fn slope_factor(normal: [f32; 3], facing: [f32; 3]) -> f32 {
-    let length = facing.iter().map(|x| x * x).sum::<f32>().sqrt();
+pub fn slope_factor(normal: Vec3, facing: Vec3) -> f32 {
+    let length = facing.length();
     let dot = if length > 0.0 {
-        (0..3).map(|k| normal[k] * facing[k] / length).sum::<f32>()
+        normal.x * facing.x / length + normal.y * facing.y / length + normal.z * facing.z / length
     } else {
         0.0
     };
@@ -703,12 +688,12 @@ pub fn search_block(chosen: bool, repath: bool) -> SearchBlock {
 
 /// One update's lerp of a place toward its target (`RootMotion::Update` 0x00A65ED0): while the time is before the end, the
 /// share of what is left that this step's `ms` is of the time left, at most 1.
-pub fn lerp_toward(from: [f32; 3], target: [f32; 3], ms: i32, time_ms: i32, end_ms: i32) -> [f32; 3] {
+pub fn lerp_toward(from: Vec3, target: Vec3, ms: i32, time_ms: i32, end_ms: i32) -> Vec3 {
     if time_ms >= end_ms {
         return from;
     }
     let share = (ms as f32 / (end_ms - time_ms) as f32).min(1.0);
-    [0, 1, 2].map(|k| from[k] + (target[k] - from[k]) * share)
+    from + (target - from) * share
 }
 
 /// The same for the yaw (radians): the shortest turn to the target (`Quaternion::Yaw` of target x conjugate) by the share.
@@ -723,8 +708,8 @@ pub fn lerp_yaw(from: f32, target: f32, ms: i32, time_ms: i32, end_ms: i32) -> f
 
 /// `CCObject::SetPosition` without the controller (0x006A3150's `+0x420` set branch): the root motion's x and y at the ground's z,
 /// whatever z the clip's translation gives (the new z is the ground under the place before the step).
-pub fn plain_placement(place: [f32; 3], ground_z: f32) -> [f32; 3] {
-    [place[0], place[1], ground_z]
+pub fn plain_placement(place: Vec3, ground_z: f32) -> Vec3 {
+    Vec3::new(place.x, place.y, ground_z)
 }
 
 /// The state key of a creature's controller interaction count (sub-action 53, `SetControllerInteractionCount` 0x0069EBB0):
@@ -886,9 +871,9 @@ pub const OBSTACLE_REACH: f32 = 6.0;
 pub fn obstacles(
     f: &Functions,
     object: u32,
-    positions: &HashMap<u32, [f32; 3]>,
-    toward: [f32; 2],
-) -> Vec<([f32; 3], crate::Controller)> {
+    positions: &HashMap<u32, Vec3>,
+    toward: Vec2,
+) -> Vec<(Vec3, crate::Controller)> {
     let Some(area) = f.world.get(object).map(|o| o.area) else {
         return Vec::new();
     };
@@ -908,7 +893,7 @@ pub fn obstacles(
                 return None;
             }
             let feet = positions.get(&id).copied().unwrap_or(o.position);
-            ((feet[0] - toward[0]).hypot(feet[1] - toward[1]) <= OBSTACLE_REACH).then(|| (feet, f.controller_of(id)))
+            ((feet.x - toward.x).hypot(feet.y - toward.y) <= OBSTACLE_REACH).then(|| (feet, f.controller_of(id)))
         })
         .collect()
 }
@@ -963,8 +948,8 @@ pub enum Motion {
 pub const GOB_YAW_EPSILON: f32 = 1e-6;
 
 /// The comparison of `HasGobYaw` on a sampled rotation (x, y, z, w): its yaw's absolute value above the epsilon (0x00A39540).
-pub fn rotation_turns([x, y, z, w]: [f32; 4]) -> bool {
-    crate::animation::quat::Quat::from_xyzw(x, y, z, w).yaw().abs() > GOB_YAW_EPSILON
+pub fn rotation_turns(rotation: crate::math::Quat) -> bool {
+    rotation.yaw().abs() > GOB_YAW_EPSILON
 }
 
 /// The anim controller's mode while a stop clip plays (`MovementAnimController` +0x54 against 8, `GetTransitionClipId` 0x00A69BA0).
@@ -1008,14 +993,14 @@ pub fn get_transition_clip_id(
 /// gob track. The caller picks the clip and the playhead; the controller's approach tests (ApproachGoalMoved 0x007A50F0,
 /// FollowPath 0x00A64350 through [`crate::movement`]'s stop band) take this in place of 0. The speed test is `0 < speed`
 /// (0x00A636CE `FCOMP`, `TEST AH,5; JP` past on equal, under or unordered), so a NaN speed is 0 too.
-pub fn stop_clip_travel_left(has_anim: bool, speed: f32, clip: Option<([f32; 3], Option<[f32; 3]>)>) -> f32 {
+pub fn stop_clip_travel_left(has_anim: bool, speed: f32, clip: Option<(Vec3, Option<Vec3>)>) -> f32 {
     if !has_anim || speed.is_nan() || speed <= 0.0 {
         return 0.0;
     }
     let Some((end, Some(at))) = clip else {
         return 0.0;
     };
-    let d = [end[0] - at[0], end[1] - at[1], end[2] - at[2]];
+    let d = [end.x - at.x, end.y - at.y, end.z - at.z];
     (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt()
 }
 
@@ -1023,30 +1008,30 @@ pub fn stop_clip_travel_left(has_anim: bool, speed: f32, clip: Option<([f32; 3],
 mod tests {
     use super::*;
 
-    fn norm(v: [f32; 3]) -> [f32; 3] {
-        let l = v.iter().map(|x| x * x).sum::<f32>().sqrt();
-        v.map(|x| x / l)
+    fn norm(v: Vec3) -> Vec3 {
+        let l = v.length();
+        Vec3::new(v.x / l, v.y / l, v.z / l)
     }
 
     /// A unit vector on the ground `degrees` counterclockwise from +y.
-    fn from_north(degrees: f32) -> [f32; 3] {
+    fn from_north(degrees: f32) -> Vec3 {
         let (s, c) = degrees.to_radians().sin_cos();
-        [-s, c, 0.0]
+        Vec3::new(-s, c, 0.0)
     }
 
-    const NORTH: [f32; 3] = [0.0, 1.0, 0.0];
-    const EAST: [f32; 3] = [1.0, 0.0, 0.0];
+    const NORTH: Vec3 = Vec3::new(0.0, 1.0, 0.0);
+    const EAST: Vec3 = Vec3::new(1.0, 0.0, 0.0);
 
     /// `SetDesiredFacing` (0x00A638B0): a direction of 3-D squared length 1e-6 or less clears the desired facing to zero
     /// (0x00A63999) and sets no state, even for an idle controller facing elsewhere.
     #[test]
     fn set_desired_facing_clears_for_a_short_direction() {
-        let short = [0.0005, 0.0005, 0.0005]; // squared 7.5e-7
+        let short = Vec3::new(0.0005, 0.0005, 0.0005); // squared 7.5e-7
         let r = set_desired_facing(short, NORTH, true, false, false);
         assert_eq!(r, DesiredFacing::Cleared);
-        assert_eq!(r.desired(), [0.0; 3]);
+        assert_eq!(r.desired(), Vec3::ZERO);
         assert_eq!(
-            set_desired_facing([0.0; 3], EAST, true, false, false),
+            set_desired_facing(Vec3::ZERO, EAST, true, false, false),
             DesiredFacing::Cleared
         );
     }
@@ -1055,12 +1040,12 @@ mod tests {
     /// enough to pass the test is `Normalized`'s fallback (1, 0, 0) (0x00451A30 of (0, 0, 0)).
     #[test]
     fn set_desired_facing_drops_z_and_a_vertical_direction_is_east() {
-        let d = set_desired_facing([3.0, 4.0, 12.0], NORTH, true, false, false).desired();
+        let d = set_desired_facing(Vec3::new(3.0, 4.0, 12.0), NORTH, true, false, false).desired();
         assert!(
-            (d[0] - 0.6).abs() < 1e-6 && (d[1] - 0.8).abs() < 1e-6 && d[2] == 0.0,
+            (d.x - 0.6).abs() < 1e-6 && (d.y - 0.8).abs() < 1e-6 && d.z == 0.0,
             "{d:?}"
         );
-        let up = [0.0, 0.0, 0.002]; // squared 4e-6, over 1e-6
+        let up = Vec3::new(0.0, 0.0, 0.002); // squared 4e-6, over 1e-6
         assert_eq!(
             set_desired_facing(up, NORTH, true, false, false),
             DesiredFacing::Turn(EAST)
@@ -1079,7 +1064,7 @@ mod tests {
         let r = set_desired_facing(from_north(0.5), NORTH, true, false, false);
         assert!(matches!(r, DesiredFacing::Faced(_)), "{r:?}");
         let d = r.desired();
-        assert!((d[0] - from_north(0.5)[0]).abs() < 1e-6 && (d[1] - from_north(0.5)[1]).abs() < 1e-6);
+        assert!((d.x - from_north(0.5).x).abs() < 1e-6 && (d.y - from_north(0.5).y).abs() < 1e-6);
         assert!(matches!(
             set_desired_facing(NORTH, NORTH, true, false, false),
             DesiredFacing::Faced(_)
@@ -1092,8 +1077,8 @@ mod tests {
     fn set_desired_facing_turns_only_over_the_turn_angle() {
         let under = from_north(TURN_ANGLE - 0.01);
         let over = from_north(TURN_ANGLE + 0.01);
-        assert!(crate::math::angle::angle_between(under, NORTH) <= TURN_ANGLE);
-        assert!(crate::math::angle::angle_between(over, NORTH) > TURN_ANGLE);
+        assert!(under.angle_between(NORTH) <= TURN_ANGLE);
+        assert!(over.angle_between(NORTH) > TURN_ANGLE);
         assert!(matches!(
             set_desired_facing(under, NORTH, true, false, false),
             DesiredFacing::Faced(_)
@@ -1109,11 +1094,11 @@ mod tests {
     #[test]
     fn set_desired_facing_with_no_facing_goes_to_the_state_test() {
         assert_eq!(
-            set_desired_facing(EAST, [0.0; 3], true, false, false),
+            set_desired_facing(EAST, Vec3::ZERO, true, false, false),
             DesiredFacing::Turn(EAST)
         );
         assert_eq!(
-            set_desired_facing(EAST, [0.0; 3], false, false, false),
+            set_desired_facing(EAST, Vec3::ZERO, false, false, false),
             DesiredFacing::Held(EAST)
         );
     }
@@ -1123,7 +1108,7 @@ mod tests {
     /// stored.
     #[test]
     fn set_desired_facing_with_a_nan_facing_sets_no_state() {
-        let r = set_desired_facing(EAST, [f32::NAN; 3], true, false, false);
+        let r = set_desired_facing(EAST, Vec3::new(f32::NAN, f32::NAN, f32::NAN), true, false, false);
         assert_eq!(r, DesiredFacing::Faced(EAST));
         assert_eq!(r.desired(), EAST);
     }
@@ -1133,7 +1118,11 @@ mod tests {
     /// same test, has none for it.
     #[test]
     fn set_desired_facing_clears_for_a_nan_direction() {
-        for d in [[f32::NAN, 0.0, 0.0], [0.0, 1.0, f32::NAN], [f32::NAN; 3]] {
+        for d in [
+            Vec3::new(f32::NAN, 0.0, 0.0),
+            Vec3::new(0.0, 1.0, f32::NAN),
+            Vec3::new(f32::NAN, f32::NAN, f32::NAN),
+        ] {
             assert_eq!(
                 set_desired_facing(d, NORTH, true, false, false),
                 DesiredFacing::Cleared,
@@ -1147,9 +1136,13 @@ mod tests {
     /// a longer one, (1, 0, 0) for a vertical one past the 3-D length test.
     #[test]
     fn desired_facing_along_is_what_set_desired_facing_stores() {
-        assert_eq!(desired_facing_along([0.0005, 0.0005, 0.0005]), None);
-        assert_eq!(desired_facing_along([0.0, 0.0, 0.002]), Some(EAST));
-        for d in [[3.0, 4.0, 12.0], [-2.0, 0.5, 0.0], [0.0, 0.0, -7.0]] {
+        assert_eq!(desired_facing_along(Vec3::new(0.0005, 0.0005, 0.0005)), None);
+        assert_eq!(desired_facing_along(Vec3::new(0.0, 0.0, 0.002)), Some(EAST));
+        for d in [
+            Vec3::new(3.0, 4.0, 12.0),
+            Vec3::new(-2.0, 0.5, 0.0),
+            Vec3::new(0.0, 0.0, -7.0),
+        ] {
             let whole = set_desired_facing(d, NORTH, false, true, true);
             assert_eq!(desired_facing_along(d), Some(whole.desired()), "{d:?}");
         }
@@ -1205,14 +1198,14 @@ mod tests {
     /// across the slope all of it.
     #[test]
     fn a_run_is_cut_climbing_a_slope() {
-        let level = [0.0, 0.0, 1.0];
-        assert_eq!(slope_factor(level, [0.0, 1.0, 0.0]), 1.0);
-        let slope = norm([0.0, -0.5, 0.866_025_4]);
-        assert!((slope_factor(slope, [0.0, 1.0, 0.0]) - (1.0 - 0.65 * 0.5)).abs() < 1e-5);
-        assert_eq!(slope_factor(slope, [0.0, -1.0, 0.0]), 1.0);
-        assert_eq!(slope_factor(slope, [1.0, 0.0, 0.0]), 1.0);
+        let level = Vec3::new(0.0, 0.0, 1.0);
+        assert_eq!(slope_factor(level, Vec3::new(0.0, 1.0, 0.0)), 1.0);
+        let slope = norm(Vec3::new(0.0, -0.5, 0.866_025_4));
+        assert!((slope_factor(slope, Vec3::new(0.0, 1.0, 0.0)) - (1.0 - 0.65 * 0.5)).abs() < 1e-5);
+        assert_eq!(slope_factor(slope, Vec3::new(0.0, -1.0, 0.0)), 1.0);
+        assert_eq!(slope_factor(slope, Vec3::new(1.0, 0.0, 0.0)), 1.0);
         // Straight into a wall's face: the most it cuts is 0.65 (0x00B596D8), so never to 0 with a unit facing.
-        assert!((slope_factor([0.0, -1.0, 0.0], [0.0, 1.0, 0.0]) - 0.35).abs() < 1e-6);
+        assert!((slope_factor(Vec3::new(0.0, -1.0, 0.0), Vec3::new(0.0, 1.0, 0.0)) - 0.35).abs() < 1e-6);
     }
 
     /// 0x00821A40: group 4 (table entry 0, 0x00B270E8) on either side, neither in 3, collides.
@@ -1264,11 +1257,11 @@ mod tests {
     /// path's step was cut at the metre and ended at a cell not walkable).
     #[test]
     fn a_drive_steps_along_its_direction_with_no_end() {
-        let mut at = [3.0, 4.0];
+        let mut at = Vec2::new(3.0, 4.0);
         for _ in 0..1000 {
-            at = step_position(at, [1.0, 0.0], 3.5, 0.01);
+            at = step_position(at, Vec2::new(1.0, 0.0), 3.5, 0.01);
         }
-        assert!((at[0] - 38.0).abs() < 1e-2 && (at[1] - 4.0).abs() < 1e-2, "{at:?}");
+        assert!((at.x - 38.0).abs() < 1e-2 && (at.y - 4.0).abs() < 1e-2, "{at:?}");
     }
 
     /// The speed eases at 8 m/s a second (`UpdateSpeed`): from rest to a 3.5 m/s run in 0.44 s, covering 0.77 m, not 3.5 m/s
@@ -1296,111 +1289,141 @@ mod tests {
     /// 0x00A63F84: a path with no points answers done and writes neither the position nor the direction.
     #[test]
     fn a_path_with_no_points_is_done_and_writes_nothing() {
-        let a = advance_along_path([1.0, 2.0], &[], 0, 0.0, 0.1, [0.3, 0.2], false);
+        let a = advance_along_path(Vec2::new(1.0, 2.0), &[], 0, 0.0, 0.1, Vec2::new(0.3, 0.2), false);
         assert!(a.done && !a.passed);
-        assert_eq!(a.position, [1.0, 2.0]);
-        assert_eq!(a.direction, [0.3, 0.2], "not normalised: no direction is written");
+        assert_eq!(a.position, Vec2::new(1.0, 2.0));
+        assert_eq!(
+            a.direction,
+            Vec2::new(0.3, 0.2),
+            "not normalised: no direction is written"
+        );
     }
 
     /// 0x00A63F99, 0x00A64034: an index at the count or past it steps nothing and blends the old direction with itself; done
     /// only at the count exactly.
     #[test]
     fn an_index_past_the_path_steps_nothing_and_is_done_only_at_the_count() {
-        let path = [[0.0, 0.0], [1.0, 0.0]];
-        let at = advance_along_path([0.5, 0.5], &path, 2, 0.0, 0.1, [0.0, 2.0], false);
+        let path = [Vec2::new(0.0, 0.0), Vec2::new(1.0, 0.0)];
+        let at = advance_along_path(Vec2::new(0.5, 0.5), &path, 2, 0.0, 0.1, Vec2::new(0.0, 2.0), false);
         assert!(at.done && !at.passed);
-        assert_eq!(at.position, [0.5, 0.5]);
+        assert_eq!(at.position, Vec2::new(0.5, 0.5));
         assert!(
-            at.direction[0] == 0.0 && (at.direction[1] - 1.0).abs() < 1e-6,
+            at.direction.x == 0.0 && (at.direction.y - 1.0).abs() < 1e-6,
             "the old direction, normalised"
         );
-        let past = advance_along_path([0.5, 0.5], &path, 3, 0.0, 0.1, [0.0, 2.0], false);
+        let past = advance_along_path(Vec2::new(0.5, 0.5), &path, 3, 0.0, 0.1, Vec2::new(0.0, 2.0), false);
         assert!(!past.done && !past.passed);
-        assert_eq!(past.position, [0.5, 0.5]);
-        assert!(past.direction[0] == 0.0 && (past.direction[1] - 1.0).abs() < 1e-6);
+        assert_eq!(past.position, Vec2::new(0.5, 0.5));
+        assert!(past.direction.x == 0.0 && (past.direction.y - 1.0).abs() < 1e-6);
     }
 
     /// 0x00A642E8..0x00A6433F: a waypoint no farther than the step is taken: the position on it, the index moved on, the aim
     /// at the next waypoint from the old position; at the last, `AdvanceWaypoint` refuses, the aim is at it and the path done.
     #[test]
     fn a_waypoint_within_the_step_is_taken_and_aimed_past() {
-        let path = [[0.0, 0.0], [1.1, 1.0], [5.0, 1.0]];
-        let near = aim_along_path([1.0, 1.0], &path, 1, 0.0, 0.2, [0.0, 1.0]);
-        assert_eq!(near.position, [1.1, 1.0]);
+        let path = [Vec2::new(0.0, 0.0), Vec2::new(1.1, 1.0), Vec2::new(5.0, 1.0)];
+        let near = aim_along_path(Vec2::new(1.0, 1.0), &path, 1, 0.0, 0.2, Vec2::new(0.0, 1.0));
+        assert_eq!(near.position, Vec2::new(1.1, 1.0));
         assert!(near.passed && !near.done);
-        assert_eq!(near.direction, [1.0, 0.0]);
+        assert_eq!(near.direction, Vec2::new(1.0, 0.0));
         // A step exactly the distance takes it (`step < distance` fails).
         let exact = aim_along_path(
-            [0.0, 0.0],
-            &[[0.0, 0.0], [3.0, 4.0], [3.0, 5.0]],
+            Vec2::new(0.0, 0.0),
+            &[Vec2::new(0.0, 0.0), Vec2::new(3.0, 4.0), Vec2::new(3.0, 5.0)],
             1,
             0.0,
             5.0,
-            [1.0, 0.0],
+            Vec2::new(1.0, 0.0),
         );
         assert!(exact.passed && !exact.done);
-        assert_eq!(exact.position, [3.0, 4.0]);
-        let last = aim_along_path([0.95, 0.05], &[[0.0, 0.0], [1.0, 0.0]], 1, 0.0, 0.1, [0.0, 1.0]);
-        assert_eq!(last.position, [1.0, 0.0]);
+        assert_eq!(exact.position, Vec2::new(3.0, 4.0));
+        let last = aim_along_path(
+            Vec2::new(0.95, 0.05),
+            &[Vec2::new(0.0, 0.0), Vec2::new(1.0, 0.0)],
+            1,
+            0.0,
+            0.1,
+            Vec2::new(0.0, 1.0),
+        );
+        assert_eq!(last.position, Vec2::new(1.0, 0.0));
         assert!(last.passed && last.done);
-        let [x, y, _] = crate::math::angle::normalized([1.0 - 0.95, 0.0 - 0.05, 0.0]);
-        assert_eq!(last.direction, [x, y], "at the last the aim is at the waypoint itself");
+        let Vec3 { x, y, z: _ } = Vec3::new(1.0 - 0.95, 0.0 - 0.05, 0.0).normalized();
+        assert_eq!(
+            last.direction,
+            Vec2::new(x, y),
+            "at the last the aim is at the waypoint itself"
+        );
     }
 
     /// 0x00A6420A..0x00A64247: a farther waypoint is stepped toward by the step along its unit ground direction; the index
     /// does not move and the path is not done.
     #[test]
     fn a_farther_waypoint_is_stepped_toward_by_the_step() {
-        let far = aim_along_path([0.0, 0.0], &[[0.0, 0.0], [3.0, 4.0]], 1, 0.0, 1.0, [0.0, 1.0]);
+        let far = aim_along_path(
+            Vec2::new(0.0, 0.0),
+            &[Vec2::new(0.0, 0.0), Vec2::new(3.0, 4.0)],
+            1,
+            0.0,
+            1.0,
+            Vec2::new(0.0, 1.0),
+        );
         assert!(!far.passed && !far.done);
-        let [x, y, _] = crate::math::angle::normalized([3.0, 4.0, 0.0]);
-        assert_eq!(far.position, [x * 1.0, y * 1.0]);
-        assert_eq!(far.direction, [x, y]);
+        let Vec3 { x, y, z: _ } = Vec3::new(3.0, 4.0, 0.0).normalized();
+        assert_eq!(far.position, Vec2::new(x * 1.0, y * 1.0));
+        assert_eq!(far.direction, Vec2::new(x, y));
     }
 
     /// 0x00A63F40: within half a metre of a waypoint that is not the last, the aim is at the one after (the step still goes
     /// toward the current one); at the last, or farther, at the current.
     #[test]
     fn the_follower_looks_past_a_waypoint_within_half_a_metre() {
-        let path = [[0.0, 0.0], [0.4, 0.0], [0.4, 5.0]];
-        let a = aim_along_path([0.0, 0.0], &path, 1, 0.0, 0.05, [1.0, 0.0]);
-        assert!((a.position[0] - 0.05).abs() < 1e-6 && a.position[1].abs() < 1e-6);
+        let path = [Vec2::new(0.0, 0.0), Vec2::new(0.4, 0.0), Vec2::new(0.4, 5.0)];
+        let a = aim_along_path(Vec2::new(0.0, 0.0), &path, 1, 0.0, 0.05, Vec2::new(1.0, 0.0));
+        assert!((a.position.x - 0.05).abs() < 1e-6 && a.position.y.abs() < 1e-6);
         assert!(
-            (a.direction[0] - 0.4 / (0.4_f32.hypot(5.0))).abs() < 1e-6,
+            (a.direction.x - 0.4 / (0.4_f32.hypot(5.0))).abs() < 1e-6,
             "{:?}",
             a.direction
         );
         assert!(!a.passed);
-        let far = aim_along_path([-1.0, 0.0], &path, 1, 0.0, 0.05, [1.0, 0.0]);
-        assert_eq!(far.direction, [1.0, 0.0]);
-        let last = aim_along_path([0.4, 4.8], &path, 2, 0.0, 0.05, [1.0, 0.0]);
-        assert_eq!(last.direction, [0.0, 1.0]);
+        let far = aim_along_path(Vec2::new(-1.0, 0.0), &path, 1, 0.0, 0.05, Vec2::new(1.0, 0.0));
+        assert_eq!(far.direction, Vec2::new(1.0, 0.0));
+        let last = aim_along_path(Vec2::new(0.4, 4.8), &path, 2, 0.0, 0.05, Vec2::new(1.0, 0.0));
+        assert_eq!(last.direction, Vec2::new(0.0, 1.0));
         // At exactly [`LOOK_PAST`] the aim stays on the waypoint (the test is strictly under, 0x00A6424E).
-        let edge = [[0.0, 0.0], [LOOK_PAST, 0.0], [LOOK_PAST, 5.0]];
-        let at_edge = aim_along_path([0.0, 0.0], &edge, 1, 0.0, 0.05, [0.0, 1.0]);
-        assert_eq!(at_edge.direction, [1.0, 0.0]);
+        let edge = [
+            Vec2::new(0.0, 0.0),
+            Vec2::new(LOOK_PAST, 0.0),
+            Vec2::new(LOOK_PAST, 5.0),
+        ];
+        let at_edge = aim_along_path(Vec2::new(0.0, 0.0), &edge, 1, 0.0, 0.05, Vec2::new(0.0, 1.0));
+        assert_eq!(at_edge.direction, Vec2::new(1.0, 0.0));
     }
 
     /// 0x00A64128..0x00A64157: at the last waypoint a stop radius above the distance takes it at once: the creature set on
     /// it, the path done, the aim the kept one. Not at a radius equal to the distance, nor at a waypoint that is not the last.
     #[test]
     fn the_stop_radius_takes_the_last_waypoint_early() {
-        let path = [[0.0, 0.0], [3.0, 0.0]];
-        let early = aim_along_path([2.8, 0.0], &path, 1, 0.5, 0.01, [0.0, 1.0]);
-        assert_eq!(early.position, [3.0, 0.0]);
+        let path = [Vec2::new(0.0, 0.0), Vec2::new(3.0, 0.0)];
+        let early = aim_along_path(Vec2::new(2.8, 0.0), &path, 1, 0.5, 0.01, Vec2::new(0.0, 1.0));
+        assert_eq!(early.position, Vec2::new(3.0, 0.0));
         assert!(early.passed && early.done);
-        assert_eq!(early.direction, [0.0, 1.0], "the kept aim, not toward the waypoint");
-        let none = aim_along_path([2.8, 0.0], &path, 1, 0.0, 0.01, [1.0, 0.0]);
+        assert_eq!(
+            early.direction,
+            Vec2::new(0.0, 1.0),
+            "the kept aim, not toward the waypoint"
+        );
+        let none = aim_along_path(Vec2::new(2.8, 0.0), &path, 1, 0.0, 0.01, Vec2::new(1.0, 0.0));
         assert!(!none.passed && !none.done);
-        let equal = aim_along_path([2.5, 0.0], &path, 1, 0.5, 0.01, [0.0, 1.0]);
+        let equal = aim_along_path(Vec2::new(2.5, 0.0), &path, 1, 0.5, 0.01, Vec2::new(0.0, 1.0));
         assert!(!equal.passed && !equal.done);
         let not_last = aim_along_path(
-            [2.8, 0.0],
-            &[[0.0, 0.0], [3.0, 0.0], [6.0, 0.0]],
+            Vec2::new(2.8, 0.0),
+            &[Vec2::new(0.0, 0.0), Vec2::new(3.0, 0.0), Vec2::new(6.0, 0.0)],
             1,
             0.5,
             0.01,
-            [0.0, 1.0],
+            Vec2::new(0.0, 1.0),
         );
         assert!(!not_last.passed && !not_last.done);
     }
@@ -1409,13 +1432,20 @@ mod tests {
     /// and the aim is the kept one. With the waypoint away, a step below 0 goes backward along its direction.
     #[test]
     fn a_negative_step_at_the_waypoint_stays_and_keeps_the_aim() {
-        let path = [[0.0, 0.0], [1.0, 1.0], [2.0, 1.0]];
-        let on = aim_along_path([1.0, 1.0], &path, 1, 0.0, -0.1, [0.0, 1.0]);
-        assert_eq!(on.position, [1.0, 1.0]);
-        assert_eq!(on.direction, [0.0, 1.0]);
+        let path = [Vec2::new(0.0, 0.0), Vec2::new(1.0, 1.0), Vec2::new(2.0, 1.0)];
+        let on = aim_along_path(Vec2::new(1.0, 1.0), &path, 1, 0.0, -0.1, Vec2::new(0.0, 1.0));
+        assert_eq!(on.position, Vec2::new(1.0, 1.0));
+        assert_eq!(on.direction, Vec2::new(0.0, 1.0));
         assert!(!on.passed && !on.done);
-        let away = aim_along_path([0.0, 0.0], &[[0.0, 0.0], [2.0, 0.0]], 1, 0.0, -0.1, [0.0, 1.0]);
-        assert_eq!(away.position, [-0.1, 0.0]);
+        let away = aim_along_path(
+            Vec2::new(0.0, 0.0),
+            &[Vec2::new(0.0, 0.0), Vec2::new(2.0, 0.0)],
+            1,
+            0.0,
+            -0.1,
+            Vec2::new(0.0, 1.0),
+        );
+        assert_eq!(away.position, Vec2::new(-0.1, 0.0));
         assert!(!away.passed && !away.done);
     }
 
@@ -1423,12 +1453,12 @@ mod tests {
     /// takes the waypoint, a step one float under it steps toward it.
     #[test]
     fn the_distance_is_the_root_of_the_float_squared_ground_length() {
-        let to = [0.1_f32, 0.2_f32];
-        let d = ((f64::from(to[0]) * f64::from(to[0]) + f64::from(to[1]) * f64::from(to[1])) as f32).sqrt();
-        let path = [[0.0, 0.0], to, [1.0, 1.0]];
-        assert!(aim_along_path([0.0, 0.0], &path, 1, 0.0, d, [1.0, 0.0]).passed);
+        let to = Vec2::new(0.1_f32, 0.2_f32);
+        let d = ((f64::from(to.x) * f64::from(to.x) + f64::from(to.y) * f64::from(to.y)) as f32).sqrt();
+        let path = [Vec2::new(0.0, 0.0), to, Vec2::new(1.0, 1.0)];
+        assert!(aim_along_path(Vec2::new(0.0, 0.0), &path, 1, 0.0, d, Vec2::new(1.0, 0.0)).passed);
         let under = f32::from_bits(d.to_bits() - 1);
-        assert!(!aim_along_path([0.0, 0.0], &path, 1, 0.0, under, [1.0, 0.0]).passed);
+        assert!(!aim_along_path(Vec2::new(0.0, 0.0), &path, 1, 0.0, under, Vec2::new(1.0, 0.0)).passed);
     }
 
     /// 0x00A63FD7..0x00A6401E, 0x00A64161..0x00A641E0: the move direction is `Normalized((1 - a) old + a aim)`, `a` being
@@ -1440,65 +1470,80 @@ mod tests {
         assert_eq!(heading_blend(0.075), 1.0 - BLEND_KEEP);
         assert_eq!(heading_blend(0.1), 1.0 - BLEND_KEEP * BLEND_KEEP);
         assert_eq!(heading_blend(0.0), 0.0);
-        let path = [[0.0, 0.0], [0.0, 10.0]];
-        let blended = advance_along_path([0.0, 0.0], &path, 1, 0.0, 0.05, [1.0, 0.0], false);
+        let path = [Vec2::new(0.0, 0.0), Vec2::new(0.0, 10.0)];
+        let blended = advance_along_path(Vec2::new(0.0, 0.0), &path, 1, 0.0, 0.05, Vec2::new(1.0, 0.0), false);
         let a = heading_blend(0.05);
-        let [x, y, _] = crate::math::angle::normalized([(1.0 - a) * 1.0 + a * 0.0, (1.0 - a) * 0.0 + a * 1.0, 0.0]);
-        assert_eq!(blended.direction, [x, y]);
+        let Vec3 { x, y, z: _ } = Vec3::new((1.0 - a) * 1.0 + a * 0.0, (1.0 - a) * 0.0 + a * 1.0, 0.0).normalized();
+        assert_eq!(blended.direction, Vec2::new(x, y));
         // A direction already along the aim stays.
-        let held = advance_along_path([0.0, 0.0], &path, 1, 0.0, 0.05, [0.0, 1.0], false);
-        assert!((held.direction[1] - 1.0).abs() < 1e-6 && held.direction[0].abs() < 1e-6);
+        let held = advance_along_path(Vec2::new(0.0, 0.0), &path, 1, 0.0, 0.05, Vec2::new(0.0, 1.0), false);
+        assert!((held.direction.y - 1.0).abs() < 1e-6 && held.direction.x.abs() < 1e-6);
     }
 
     /// 0x00A64045..0x00A6409E: a path's first call takes the aim whole, and the aim kept for the branches that neither step
     /// nor look on is `Normalized(waypoint - old direction)`.
     #[test]
     fn a_paths_first_call_takes_the_aim_whole() {
-        let path = [[0.0, 0.0], [0.0, 10.0]];
-        let fresh = advance_along_path([0.0, 0.0], &path, 1, 0.0, 0.05, [1.0, 0.0], true);
-        assert_eq!(fresh.direction, [0.0, 1.0]);
-        let stop = [[0.0, 0.0], [3.0, 0.0]];
-        let early = advance_along_path([2.8, 0.0], &stop, 1, 0.5, 0.01, [0.0, 1.0], true);
+        let path = [Vec2::new(0.0, 0.0), Vec2::new(0.0, 10.0)];
+        let fresh = advance_along_path(Vec2::new(0.0, 0.0), &path, 1, 0.0, 0.05, Vec2::new(1.0, 0.0), true);
+        assert_eq!(fresh.direction, Vec2::new(0.0, 1.0));
+        let stop = [Vec2::new(0.0, 0.0), Vec2::new(3.0, 0.0)];
+        let early = advance_along_path(Vec2::new(2.8, 0.0), &stop, 1, 0.5, 0.01, Vec2::new(0.0, 1.0), true);
         assert!(early.done);
-        let kept = crate::math::angle::normalized([3.0 - 0.0, 0.0 - 1.0, 0.0]);
-        let [x, y, _] = crate::math::angle::normalized(kept);
-        assert_eq!(early.direction, [x, y]);
+        let kept = Vec3::new(3.0 - 0.0, 0.0 - 1.0, 0.0).normalized();
+        let Vec3 { x, y, z: _ } = kept.normalized();
+        assert_eq!(early.direction, Vec2::new(x, y));
     }
 
     /// 0x00451A30 through the follower: a direction too short is (1, 0): standing on the last waypoint aims along x, and a
     /// blend that sums to nothing (no old direction, no weight on the aim) is x.
     #[test]
     fn a_direction_too_short_is_along_x() {
-        let on = aim_along_path([1.0, 1.0], &[[0.0, 0.0], [1.0, 1.0]], 1, 0.0, 0.1, [0.0, 1.0]);
+        let on = aim_along_path(
+            Vec2::new(1.0, 1.0),
+            &[Vec2::new(0.0, 0.0), Vec2::new(1.0, 1.0)],
+            1,
+            0.0,
+            0.1,
+            Vec2::new(0.0, 1.0),
+        );
         assert!(on.done);
-        assert_eq!(on.direction, [1.0, 0.0]);
-        let none = advance_along_path([0.0, 0.0], &[[0.0, 0.0], [0.0, 5.0]], 1, 0.0, 0.0, [0.0, 0.0], false);
-        assert_eq!(none.direction, [1.0, 0.0]);
+        assert_eq!(on.direction, Vec2::new(1.0, 0.0));
+        let none = advance_along_path(
+            Vec2::new(0.0, 0.0),
+            &[Vec2::new(0.0, 0.0), Vec2::new(0.0, 5.0)],
+            1,
+            0.0,
+            0.0,
+            Vec2::new(0.0, 0.0),
+            false,
+        );
+        assert_eq!(none.direction, Vec2::new(1.0, 0.0));
     }
 
-    const STRAIGHT: [[f32; 2]; 2] = [[0.0, 0.0], [0.0, 10.0]];
+    const STRAIGHT: [Vec2; 2] = [Vec2::new(0.0, 0.0), Vec2::new(0.0, 10.0)];
 
     /// A frame of `FollowPath` on `path` from the origin with `remaining` left: no anim controller, a step of 0.1 uncut,
     /// heading +y, no move target.
-    fn follow_input(path: &[[f32; 2]], remaining: f32) -> FollowPathInput<'_> {
+    fn follow_input(path: &[Vec2], remaining: f32) -> FollowPathInput<'_> {
         FollowPathInput {
             remaining,
             guard: None,
             travel_left: 0.0,
-            here: [0.0, 0.0],
+            here: Vec2::new(0.0, 0.0),
             path,
             next: 1,
             stop_radius: 0.0,
             step: 0.1,
             slope: 1.0,
-            previous: [0.0, 1.0],
+            previous: Vec2::new(0.0, 1.0),
             fresh: false,
             target_direction: None,
         }
     }
 
-    fn near(a: [f32; 2], b: [f32; 2]) -> bool {
-        (a[0] - b[0]).abs() < 1e-5 && (a[1] - b[1]).abs() < 1e-5
+    fn near(a: Vec2, b: Vec2) -> bool {
+        (a.x - b.x).abs() < 1e-5 && (a.y - b.y).abs() < 1e-5
     }
 
     /// 0x00A6436B, 0x00A6438D: the travel left counts only with an anim controller whose guard is under the distance left.
@@ -1568,7 +1613,7 @@ mod tests {
             ..follow_input(&STRAIGHT, 10.0)
         });
         let step = f.step.unwrap();
-        assert!(near(step.position, [0.0, 0.05]), "{:?}", step.position);
+        assert!(near(step.position, Vec2::new(0.0, 0.05)), "{:?}", step.position);
         assert_eq!(step.slope, 0.5);
         assert!(!f.stop);
     }
@@ -1584,24 +1629,24 @@ mod tests {
         });
         assert!(f.stop);
         let step = f.step.unwrap();
-        assert!(near(step.position, [0.0, 0.1]), "{:?}", step.position);
+        assert!(near(step.position, Vec2::new(0.0, 0.1)), "{:?}", step.position);
         assert_eq!(step.slope, 1.0);
     }
 
     /// 0x00A64476: the frame's target and the waypoint passed are the follower's.
     #[test]
     fn the_frames_target_is_the_followers() {
-        let path = [[0.0, 0.0], [3.0, 4.0], [6.0, 4.0]];
+        let path = [Vec2::new(0.0, 0.0), Vec2::new(3.0, 4.0), Vec2::new(6.0, 4.0)];
         let f = follow_path(FollowPathInput {
             step: 1.0,
-            previous: [1.0, 0.0],
+            previous: Vec2::new(1.0, 0.0),
             ..follow_input(&path, 7.0)
         });
-        let a = advance_along_path([0.0, 0.0], &path, 1, 0.0, 1.0, [1.0, 0.0], false);
+        let a = advance_along_path(Vec2::new(0.0, 0.0), &path, 1, 0.0, 1.0, Vec2::new(1.0, 0.0), false);
         let step = f.step.unwrap();
         assert_eq!(step.position, a.position);
         assert_eq!(step.passed, a.passed);
-        assert!(near(step.position, [0.6, 0.8]), "{:?}", step.position);
+        assert!(near(step.position, Vec2::new(0.6, 0.8)), "{:?}", step.position);
         assert!(!f.stop);
     }
 
@@ -1609,21 +1654,21 @@ mod tests {
     #[test]
     fn the_move_direction_is_the_followers_answer_normalised() {
         let input = FollowPathInput {
-            previous: [1.0, 0.0],
+            previous: Vec2::new(1.0, 0.0),
             ..follow_input(&STRAIGHT, 10.0)
         };
-        let a = advance_along_path([0.0, 0.0], &STRAIGHT, 1, 0.0, 0.1, [1.0, 0.0], false);
-        let [x, y, _] = crate::math::angle::normalized([a.direction[0], a.direction[1], 0.0]);
+        let a = advance_along_path(Vec2::new(0.0, 0.0), &STRAIGHT, 1, 0.0, 0.1, Vec2::new(1.0, 0.0), false);
+        let unit = a.direction.extend(0.0).normalized().xy();
         let own = follow_path(input).step.unwrap();
-        assert_eq!(own.move_dir, [x, y]);
-        assert!((own.move_dir[0].hypot(own.move_dir[1]) - 1.0).abs() < 1e-6);
+        assert_eq!(own.move_dir, unit);
+        assert!((own.move_dir.x.hypot(own.move_dir.y) - 1.0).abs() < 1e-6);
         assert!(
-            own.move_dir[0] > 0.0 && own.move_dir[1] > 0.0,
+            own.move_dir.x > 0.0 && own.move_dir.y > 0.0,
             "blended: {:?}",
             own.move_dir
         );
         let aimed = follow_path(FollowPathInput {
-            target_direction: Some([-1.0, 0.0, 0.0]),
+            target_direction: Some(Vec3::new(-1.0, 0.0, 0.0)),
             ..input
         });
         assert_eq!(aimed.step.unwrap().move_dir, own.move_dir);
@@ -1633,8 +1678,12 @@ mod tests {
     #[test]
     fn the_desired_facing_is_set_desired_facings_of_the_target_or_the_follower() {
         let own = follow_path(follow_input(&STRAIGHT, 10.0)).step.unwrap();
-        assert!(near(own.desired_facing, [0.0, 1.0]), "{:?}", own.desired_facing);
-        let facing = |target: [f32; 3]| {
+        assert!(
+            near(own.desired_facing, Vec2::new(0.0, 1.0)),
+            "{:?}",
+            own.desired_facing
+        );
+        let facing = |target: Vec3| {
             follow_path(FollowPathInput {
                 target_direction: Some(target),
                 ..follow_input(&STRAIGHT, 10.0)
@@ -1643,25 +1692,25 @@ mod tests {
             .unwrap()
             .desired_facing
         };
-        assert!(near(facing([-1.0, 0.0, 0.0]), [-1.0, 0.0]));
+        assert!(near(facing(Vec3::new(-1.0, 0.0, 0.0)), Vec2::new(-1.0, 0.0)));
         // A target higher up: the ground part, normalised.
         let half = 0.5_f32.sqrt();
-        assert!(near(facing([0.6, -0.6, 0.53]), [half, -half]));
+        assert!(near(facing(Vec3::new(0.6, -0.6, 0.53)), Vec2::new(half, -half)));
         // Straight up: Normalized of a zero ground part is +x.
-        assert_eq!(facing([0.0, 0.0, 1.0]), [1.0, 0.0]);
+        assert_eq!(facing(Vec3::new(0.0, 0.0, 1.0)), Vec2::new(1.0, 0.0));
         // Too short in 3-D: cleared.
-        assert_eq!(facing([0.0, 0.0, 0.0]), [0.0, 0.0]);
+        assert_eq!(facing(Vec3::new(0.0, 0.0, 0.0)), Vec2::new(0.0, 0.0));
     }
 
     /// 0x00A644B4..0x00A644BC: the follower's done stops the controller, the band apart, a waypoint passed or not.
     #[test]
     fn a_path_answered_done_stops_the_controller() {
-        let path = [[0.0, 0.0], [1.0, 0.0]];
+        let path = [Vec2::new(0.0, 0.0), Vec2::new(1.0, 0.0)];
         let at = |next: usize| {
             follow_path(FollowPathInput {
-                here: [0.95, 0.0],
+                here: Vec2::new(0.95, 0.0),
                 next,
-                previous: [1.0, 0.0],
+                previous: Vec2::new(1.0, 0.0),
                 ..follow_input(&path, 0.05)
             })
         };
@@ -1739,7 +1788,7 @@ mod tests {
         assert_eq!(w.left, 0.5);
     }
 
-    fn move_input(m: [f32; 3], d: [f32; 3], f: [f32; 3], speed: f32, strafing: bool) -> MoveInput {
+    fn move_input(m: Vec3, d: Vec3, f: Vec3, speed: f32, strafing: bool) -> MoveInput {
         MoveInput {
             move_direction: m,
             desired_facing: d,
@@ -1750,24 +1799,24 @@ mod tests {
         }
     }
 
-    const UP: [f32; 3] = [0.0, 1.0, 0.0];
+    const UP: Vec3 = Vec3::new(0.0, 1.0, 0.0);
 
     /// 0x00A6A0BD..0x00A6A127: a desired facing off the facing (their dot under 1.0) sets bit 4 for a z of facing x desired
     /// above 0, else bit 8; at the facing, or a NaN, neither; whatever the speed.
     #[test]
     fn the_turn_bits_read_the_side_of_the_desired_facing_whatever_the_speed() {
         for speed in [3.5, 0.0] {
-            let left = compute_move_flags(&move_input(UP, [-1.0, 0.0, 0.0], UP, speed, false));
+            let left = compute_move_flags(&move_input(UP, Vec3::new(-1.0, 0.0, 0.0), UP, speed, false));
             assert!(left.turn_left && !left.turn_right && left.turning());
-            let right = compute_move_flags(&move_input(UP, [1.0, 0.0, 0.0], UP, speed, false));
+            let right = compute_move_flags(&move_input(UP, Vec3::new(1.0, 0.0, 0.0), UP, speed, false));
             assert!(right.turn_right && !right.turn_left);
         }
         // Straight behind: the z is 0, not above it: bit 8.
-        let behind = compute_move_flags(&move_input(UP, [0.0, -1.0, 0.0], UP, 1.0, false));
+        let behind = compute_move_flags(&move_input(UP, Vec3::new(0.0, -1.0, 0.0), UP, 1.0, false));
         assert!(behind.turn_right && !behind.turn_left);
         let faced = compute_move_flags(&move_input(UP, UP, UP, 1.0, false));
         assert!(!faced.turning());
-        let nan = compute_move_flags(&move_input(UP, [f32::NAN, 0.0, 0.0], UP, 1.0, false));
+        let nan = compute_move_flags(&move_input(UP, Vec3::new(f32::NAN, 0.0, 0.0), UP, 1.0, false));
         assert!(!nan.turning());
     }
 
@@ -1779,11 +1828,11 @@ mod tests {
             1.0
         );
         assert_eq!(
-            compute_move_flags(&move_input([1.0, 0.0, 0.0], UP, UP, 0.0, true)).strafe_weight,
+            compute_move_flags(&move_input(Vec3::new(1.0, 0.0, 0.0), UP, UP, 0.0, true)).strafe_weight,
             1.0
         );
         assert_eq!(
-            compute_move_flags(&move_input([1.0, 0.0, 0.0], UP, UP, 3.0, true)).strafe_weight,
+            compute_move_flags(&move_input(Vec3::new(1.0, 0.0, 0.0), UP, UP, 3.0, true)).strafe_weight,
             0.0
         );
     }
@@ -1793,7 +1842,7 @@ mod tests {
     fn without_a_speed_only_the_turn_bits_are_set() {
         for speed in [0.0, -1.0, f32::NAN] {
             for strafing in [false, true] {
-                let mut input = move_input([1.0, 1.0, 0.0], [1.0, 0.0, 0.0], UP, speed, strafing);
+                let mut input = move_input(Vec3::new(1.0, 1.0, 0.0), Vec3::new(1.0, 0.0, 0.0), UP, speed, strafing);
                 input.previous_z = 5.0;
                 let f = compute_move_flags(&input);
                 assert!(f.turn_right, "{speed} {strafing}");
@@ -1809,11 +1858,11 @@ mod tests {
     fn without_the_strafe_forward_and_backward_are_the_way_against_the_desired_facing() {
         let ahead = compute_move_flags(&move_input(UP, UP, UP, 1.0, false));
         assert!(ahead.forward && !ahead.backward);
-        let across = compute_move_flags(&move_input([1.0, 0.0, 0.0], UP, UP, 1.0, false));
+        let across = compute_move_flags(&move_input(Vec3::new(1.0, 0.0, 0.0), UP, UP, 1.0, false));
         assert!(across.backward && !across.forward, "a dot of 0 is backward");
-        let back = compute_move_flags(&move_input([0.0, -1.0, 0.0], UP, UP, 1.0, false));
+        let back = compute_move_flags(&move_input(Vec3::new(0.0, -1.0, 0.0), UP, UP, 1.0, false));
         assert!(back.backward);
-        let nan = compute_move_flags(&move_input([f32::NAN, 0.0, 0.0], UP, UP, 1.0, false));
+        let nan = compute_move_flags(&move_input(Vec3::new(f32::NAN, 0.0, 0.0), UP, UP, 1.0, false));
         assert!(nan.backward && !nan.forward);
     }
 
@@ -1847,8 +1896,8 @@ mod tests {
         let ahead = compute_move_flags(&move_input(UP, UP, UP, 1.0, true));
         assert!(ahead.forward && !ahead.backward);
         assert_eq!(ahead.strafe_weight, 1.0);
-        let slant = compute_move_flags(&move_input([1.0, 1.0, 0.0], UP, UP, 1.0, true));
-        let angle = crate::math::angle::angle_between([1.0, 1.0, 0.0], UP);
+        let slant = compute_move_flags(&move_input(Vec3::new(1.0, 1.0, 0.0), UP, UP, 1.0, true));
+        let angle = Vec3::new(1.0, 1.0, 0.0).angle_between(UP);
         assert!(slant.forward && !slant.backward);
         assert_eq!(slant.strafe_weight, ramp(angle));
         assert!((slant.strafe_weight - 0.5).abs() < 1e-4);
@@ -1866,7 +1915,7 @@ mod tests {
     #[test]
     fn a_strafe_from_89_to_91_degrees_or_nan_is_neither_way_with_no_weight() {
         use crate::strafe::{STRAFE_BACKWARD_OVER, STRAFE_FORWARD_UNDER, strafe};
-        let side = compute_move_flags(&move_input([1.0, 0.0, 0.0], UP, UP, 1.0, true));
+        let side = compute_move_flags(&move_input(Vec3::new(1.0, 0.0, 0.0), UP, UP, 1.0, true));
         assert!(!side.forward && !side.backward);
         assert_eq!(side.strafe_weight, 0.0);
         for angle in [STRAFE_FORWARD_UNDER, 90.0, STRAFE_BACKWARD_OVER, f32::NAN] {
@@ -1880,11 +1929,11 @@ mod tests {
     #[test]
     fn a_strafe_over_91_degrees_is_backward_with_the_backward_ramp() {
         use crate::strafe::{STRAFE_BACK_FULL, strafe};
-        let back = compute_move_flags(&move_input([0.0, -1.0, 0.0], UP, UP, 1.0, true));
+        let back = compute_move_flags(&move_input(Vec3::new(0.0, -1.0, 0.0), UP, UP, 1.0, true));
         assert!(back.backward && !back.forward);
         assert_eq!(back.strafe_weight, 1.0);
-        let slant = compute_move_flags(&move_input([1.0, -1.0, 0.0], UP, UP, 1.0, true));
-        let angle = crate::math::angle::angle_between([1.0, -1.0, 0.0], UP);
+        let slant = compute_move_flags(&move_input(Vec3::new(1.0, -1.0, 0.0), UP, UP, 1.0, true));
+        let angle = Vec3::new(1.0, -1.0, 0.0).angle_between(UP);
         assert!(slant.backward && !slant.forward);
         assert_eq!(slant.strafe_weight, ramp(angle));
         assert!((slant.strafe_weight - 0.5).abs() < 1e-4);
@@ -1899,11 +1948,11 @@ mod tests {
     #[test]
     fn the_strafe_side_is_the_cross_products_sign_inside_the_ends() {
         use crate::strafe::{STRAFE_BACK_FULL, strafe};
-        let right = compute_move_flags(&move_input([1.0, 1.0, 0.0], UP, UP, 1.0, true));
+        let right = compute_move_flags(&move_input(Vec3::new(1.0, 1.0, 0.0), UP, UP, 1.0, true));
         assert!(right.strafe_right && !right.strafe_left);
-        let left = compute_move_flags(&move_input([-1.0, 1.0, 0.0], UP, UP, 1.0, true));
+        let left = compute_move_flags(&move_input(Vec3::new(-1.0, 1.0, 0.0), UP, UP, 1.0, true));
         assert!(left.strafe_left && !left.strafe_right);
-        let back_left = compute_move_flags(&move_input([-1.0, -1.0, 0.0], UP, UP, 1.0, true));
+        let back_left = compute_move_flags(&move_input(Vec3::new(-1.0, -1.0, 0.0), UP, UP, 1.0, true));
         assert!(back_left.strafe_left && !back_left.strafe_right && back_left.backward);
         let ahead = compute_move_flags(&move_input(UP, UP, UP, 1.0, true));
         assert!(!ahead.strafe_left && !ahead.strafe_right);
@@ -1923,7 +1972,7 @@ mod tests {
     /// 0x00A6A146: the strafe reads neither the desired facing for forward and backward nor the height.
     #[test]
     fn the_strafe_reads_neither_the_desired_facing_nor_the_height() {
-        let mut input = move_input(UP, [0.0, -1.0, 0.0], UP, 1.0, true);
+        let mut input = move_input(UP, Vec3::new(0.0, -1.0, 0.0), UP, 1.0, true);
         input.previous_z = 3.0;
         let f = compute_move_flags(&input);
         assert!(f.forward && !f.backward && !f.height_changed);
@@ -1933,13 +1982,25 @@ mod tests {
     /// ground part alone, while the dots of the turn and of the unstrafed way take the z in (0x00A6A0DC, 0x00A6A244).
     #[test]
     fn the_strafe_angle_is_over_the_ground_and_the_dots_take_the_height_in() {
-        let climbing = compute_move_flags(&move_input([0.0, 1.0, 5.0], UP, UP, 1.0, true));
+        let climbing = compute_move_flags(&move_input(Vec3::new(0.0, 1.0, 5.0), UP, UP, 1.0, true));
         assert!(climbing.forward && !climbing.strafe_left && !climbing.strafe_right);
         assert_eq!(climbing.strafe_weight, 1.0);
         // The z products decide the dots: a turn dot brought to 1 by them is no turn, a way dot brought under 0 is backward.
-        let level = compute_move_flags(&move_input(UP, [0.0, 0.5, 1.0], [0.0, 0.0, 1.0], 1.0, false));
+        let level = compute_move_flags(&move_input(
+            UP,
+            Vec3::new(0.0, 0.5, 1.0),
+            Vec3::new(0.0, 0.0, 1.0),
+            1.0,
+            false,
+        ));
         assert!(!level.turning());
-        let sinking = compute_move_flags(&move_input([0.0, 1.0, -2.0], [0.0, 1.0, 1.0], UP, 1.0, false));
+        let sinking = compute_move_flags(&move_input(
+            Vec3::new(0.0, 1.0, -2.0),
+            Vec3::new(0.0, 1.0, 1.0),
+            UP,
+            1.0,
+            false,
+        ));
         assert!(sinking.backward && !sinking.forward);
     }
 
@@ -1950,9 +2011,9 @@ mod tests {
         use crate::strafe::weights;
         let ahead = compute_move_flags(&move_input(UP, UP, UP, 1.0, true));
         assert_eq!(weights(ahead.strafe()), [1.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
-        let side = compute_move_flags(&move_input([1.0, 0.0, 0.0], UP, UP, 1.0, true));
+        let side = compute_move_flags(&move_input(Vec3::new(1.0, 0.0, 0.0), UP, UP, 1.0, true));
         assert_eq!(weights(side.strafe()), [0.0, 0.0, 1.0, 0.0, 0.0, 0.0]);
-        let slant = compute_move_flags(&move_input([-1.0, -1.0, 0.0], UP, UP, 1.0, true));
+        let slant = compute_move_flags(&move_input(Vec3::new(-1.0, -1.0, 0.0), UP, UP, 1.0, true));
         let s = slant.strafe_weight;
         assert_eq!(weights(slant.strafe()), [0.0, 0.0, 0.0, s, 1.0 - s, 0.0]);
     }
@@ -1983,7 +2044,10 @@ mod tests {
     /// the clip or a table under it gives.
     #[test]
     fn a_dead_creatures_root_motion_is_a_plain_placement_at_the_ground() {
-        assert_eq!(plain_placement([-1.5, -3.3, 0.83], 0.0), [-1.5, -3.3, 0.0]);
+        assert_eq!(
+            plain_placement(Vec3::new(-1.5, -3.3, 0.83), 0.0),
+            Vec3::new(-1.5, -3.3, 0.0)
+        );
     }
 
     /// Fixture: a frame's whole milliseconds.
@@ -2022,20 +2086,23 @@ mod tests {
 
     #[test]
     fn the_lerp_closes_on_its_target_by_the_end_time() {
-        let (from, target) = ([0.0; 3], [3.0, 0.0, 0.0]);
+        let (from, target) = (Vec3::ZERO, Vec3::new(3.0, 0.0, 0.0));
         // A step of 17 ms with 341 ms left covers a twentieth of the way; the last step, all that is left.
         let p = lerp_toward(from, target, 17, 17, 341);
-        assert!((p[0] - 3.0 * 17.0 / 324.0).abs() < 1e-5, "{p:?}");
+        assert!((p.x - 3.0 * 17.0 / 324.0).abs() < 1e-5, "{p:?}");
         assert_eq!(lerp_toward(from, target, 400, 17, 341), target);
         // Past the end it holds.
-        assert_eq!(lerp_toward([1.0, 0.0, 0.0], target, 17, 341, 341), [1.0, 0.0, 0.0]);
+        assert_eq!(
+            lerp_toward(Vec3::new(1.0, 0.0, 0.0), target, 17, 341, 341),
+            Vec3::new(1.0, 0.0, 0.0)
+        );
         // Frames of 17 ms reach the target at the end.
         let (mut at, mut ms) = (from, 0);
         while ms < 341 {
             ms += 17;
             at = lerp_toward(at, target, 17, ms, 341);
         }
-        assert!((at[0] - target[0]).abs() < 1e-4, "{at:?}");
+        assert!((at.x - target.x).abs() < 1e-4, "{at:?}");
     }
 
     #[test]
@@ -2057,11 +2124,11 @@ mod tests {
     /// The travel left is the distance from the playhead to the clip's end, 0 without an anim controller, speed, clip or track.
     #[test]
     fn the_stop_clips_travel_left_is_the_distance_to_its_end() {
-        let end = [0.0, 0.8, 0.0];
-        assert!((stop_clip_travel_left(true, 3.0, Some((end, Some([0.0, 0.0, 0.0])))) - 0.8).abs() < 1e-6);
-        assert!((stop_clip_travel_left(true, 3.0, Some((end, Some([0.0, 0.5, 0.0])))) - 0.3).abs() < 1e-6);
-        assert_eq!(stop_clip_travel_left(false, 3.0, Some((end, Some([0.0; 3])))), 0.0);
-        assert_eq!(stop_clip_travel_left(true, 0.0, Some((end, Some([0.0; 3])))), 0.0);
+        let end = Vec3::new(0.0, 0.8, 0.0);
+        assert!((stop_clip_travel_left(true, 3.0, Some((end, Some(Vec3::new(0.0, 0.0, 0.0))))) - 0.8).abs() < 1e-6);
+        assert!((stop_clip_travel_left(true, 3.0, Some((end, Some(Vec3::new(0.0, 0.5, 0.0))))) - 0.3).abs() < 1e-6);
+        assert_eq!(stop_clip_travel_left(false, 3.0, Some((end, Some(Vec3::ZERO)))), 0.0);
+        assert_eq!(stop_clip_travel_left(true, 0.0, Some((end, Some(Vec3::ZERO)))), 0.0);
         assert_eq!(stop_clip_travel_left(true, 3.0, Some((end, None))), 0.0);
         assert_eq!(stop_clip_travel_left(true, 3.0, None), 0.0);
     }
@@ -2071,7 +2138,7 @@ mod tests {
     #[test]
     fn stop_clip_travel_left_is_0_with_no_anim_controller() {
         assert_eq!(
-            stop_clip_travel_left(false, 3.0, Some(([0.0, 0.8, 0.0], Some([0.0; 3])))),
+            stop_clip_travel_left(false, 3.0, Some((Vec3::new(0.0, 0.8, 0.0), Some(Vec3::ZERO)))),
             0.0
         );
     }
@@ -2080,7 +2147,7 @@ mod tests {
     /// and NaN are 0.
     #[test]
     fn stop_clip_travel_left_is_0_unless_the_speed_is_above_0() {
-        let clip = Some(([0.0, 0.8, 0.0], Some([0.0; 3])));
+        let clip = Some((Vec3::new(0.0, 0.8, 0.0), Some(Vec3::ZERO)));
         assert_eq!(stop_clip_travel_left(true, 0.0, clip), 0.0);
         assert_eq!(stop_clip_travel_left(true, -1.0, clip), 0.0);
         assert_eq!(stop_clip_travel_left(true, f32::NAN, clip), 0.0);
@@ -2091,9 +2158,9 @@ mod tests {
     /// read further on (the held clip's own time, 0x00A6370C) leaves less.
     #[test]
     fn stop_clip_travel_left_is_the_whole_travel_at_the_start_and_less_further_on() {
-        let end = [0.0, 0.8, 0.0];
-        assert_eq!(stop_clip_travel_left(true, 3.0, Some((end, Some([0.0; 3])))), 0.8);
-        assert!((stop_clip_travel_left(true, 3.0, Some((end, Some([0.0, 0.6, 0.0])))) - 0.2).abs() < 1e-6);
+        let end = Vec3::new(0.0, 0.8, 0.0);
+        assert_eq!(stop_clip_travel_left(true, 3.0, Some((end, Some(Vec3::ZERO)))), 0.8);
+        assert!((stop_clip_travel_left(true, 3.0, Some((end, Some(Vec3::new(0.0, 0.6, 0.0))))) - 0.2).abs() < 1e-6);
     }
 
     /// `StopClipTravelLeft` (0x00A636B0): no clip (no id and not stopping, 0x00A63704; or no node, 0x00A63714) is 0, and so is
@@ -2101,14 +2168,17 @@ mod tests {
     #[test]
     fn stop_clip_travel_left_is_0_with_no_clip_or_no_gob_track() {
         assert_eq!(stop_clip_travel_left(true, 3.0, None), 0.0);
-        assert_eq!(stop_clip_travel_left(true, 3.0, Some(([0.0, 0.8, 0.0], None))), 0.0);
+        assert_eq!(
+            stop_clip_travel_left(true, 3.0, Some((Vec3::new(0.0, 0.8, 0.0), None))),
+            0.0
+        );
     }
 
     /// `StopClipTravelLeft` (0x00A636B0) measures with `Vector4f::Distance` (0x004519D0): x, y and z, so height counts.
     #[test]
     fn stop_clip_travel_left_is_a_3d_distance() {
         assert_eq!(
-            stop_clip_travel_left(true, 3.0, Some(([3.0, 0.0, 4.0], Some([0.0; 3])))),
+            stop_clip_travel_left(true, 3.0, Some((Vec3::new(3.0, 0.0, 4.0), Some(Vec3::ZERO)))),
             5.0
         );
     }
@@ -2147,18 +2217,20 @@ mod tests {
     #[test]
     fn has_gob_yaw_tests_the_absolute_rotation_at_the_length() {
         let half = std::f32::consts::FRAC_PI_4.sin_cos();
-        assert!(!rotation_turns([0.0, 0.0, 0.0, 1.0]));
+        assert!(!rotation_turns(crate::math::Quat::IDENTITY));
         assert!(
-            !rotation_turns([half.0, 0.0, 0.0, half.1]),
+            !rotation_turns(crate::math::Quat::from_xyzw(half.0, 0.0, 0.0, half.1)),
             "a pitch about x is not a yaw"
         );
-        assert!(rotation_turns([0.0, 0.0, half.0, half.1]));
+        assert!(rotation_turns(crate::math::Quat::from_xyzw(0.0, 0.0, half.0, half.1)));
     }
 }
 
 #[cfg(test)]
 // A creature's controller turned off (`CCCreature::DisableControllerCollision` 0x006A0DF0).
 mod controller_tests {
+    use crate::math::Vec2;
+    use crate::math::Vec3;
     use crate::movement::{INTERACTION_COUNT, MANUAL_PLACEMENT, disable_controller_collision, obstacles};
     use crate::test_support::{creature, world};
     use crate::{Functions, ObjectType};
@@ -2169,24 +2241,24 @@ mod controller_tests {
     #[test]
     fn obstacles_are_the_scenes_creatures() {
         let (mut w, area) = world();
-        let walker = creature(&mut w, area, 0, [0.0; 3]);
+        let walker = creature(&mut w, area, 0, Vec3::ZERO);
         let met = |w: &mut crate::World| {
             let f = Functions::new(w);
-            obstacles(&f, walker, &HashMap::new(), [1.0, 0.0])
+            obstacles(&f, walker, &HashMap::new(), Vec2::new(1.0, 0.0))
                 .iter()
                 .map(|(at, _)| *at)
                 .collect::<Vec<_>>()
         };
         // A creature made in the area is in its scene at once, before any rebuild.
-        creature(&mut w, area, 0, [1.0, 0.0, 0.0]);
-        assert!(met(&mut w).contains(&[1.0, 0.0, 0.0]));
+        creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
+        assert!(met(&mut w).contains(&Vec3::new(1.0, 0.0, 0.0)));
         // A placeable beside it is no creature of the scene.
         /// Fixture: where the placeable stands, within the walker's reach.
-        const PLACEABLE_AT: [f32; 3] = [1.5, 0.0, 0.0];
+        const PLACEABLE_AT: Vec3 = Vec3::new(1.5, 0.0, 0.0);
         w.add(crate::ObjectType::Placeable, "p", "p", area, PLACEABLE_AT);
         crate::rebuild_creature_trees(&mut w, &|_, _, _| true, &|_, _| crate::RoomMask::ALL);
         let after = met(&mut w);
-        assert!(after.contains(&[1.0, 0.0, 0.0]));
+        assert!(after.contains(&Vec3::new(1.0, 0.0, 0.0)));
         assert!(!after.contains(&PLACEABLE_AT));
     }
 
@@ -2195,12 +2267,12 @@ mod controller_tests {
     #[test]
     fn disable_controller_collision_excludes_the_controller_and_sets_manual_placement_0x006a0e02() {
         let (mut w, area) = world();
-        let walker = creature(&mut w, area, 0, [0.0; 3]);
-        let other = creature(&mut w, area, 0, [1.0, 0.0, 0.0]);
+        let walker = creature(&mut w, area, 0, Vec3::ZERO);
+        let other = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
         let blocking = |w: &mut crate::World| {
             crate::rebuild_creature_trees(w, &|_, _, _| true, &|_, _| crate::RoomMask::ALL);
             let f = Functions::new(w);
-            obstacles(&f, walker, &HashMap::new(), [1.0, 0.0]).len()
+            obstacles(&f, walker, &HashMap::new(), Vec2::new(1.0, 0.0)).len()
         };
         crate::test_support::set_health(&mut w, other, 10.0);
         // The world's own hero is shown and has a controller too (nothing reads health: only the visible byte and the count).
@@ -2212,7 +2284,7 @@ mod controller_tests {
         assert_eq!(w.get(other).unwrap().state[MANUAL_PLACEMENT], 1);
         assert_eq!(blocking(&mut w), before - 1);
         // A placeable has no controller: nothing is set.
-        let door = w.add(ObjectType::Placeable, "d", "d", area, [2.0, 0.0, 0.0]);
+        let door = w.add(ObjectType::Placeable, "d", "d", area, Vec3::new(2.0, 0.0, 0.0));
         disable_controller_collision(&mut w, door);
         assert!(!w.get(door).unwrap().state.contains_key(MANUAL_PLACEMENT));
     }
@@ -2228,12 +2300,12 @@ mod controller_tests {
         /// Fixture: a count below 0, whose low byte is 0xFF.
         const NEGATIVE: i32 = -1;
         let (mut w, area) = world();
-        let walker = creature(&mut w, area, 0, [0.0; 3]);
-        let other = creature(&mut w, area, 0, [1.0, 0.0, 0.0]);
+        let walker = creature(&mut w, area, 0, Vec3::ZERO);
+        let other = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
         let meets_other = |w: &mut crate::World| {
             let f = Functions::new(w);
             let at = f.world.get(other).unwrap().position;
-            obstacles(&f, walker, &HashMap::new(), [1.0, 0.0])
+            obstacles(&f, walker, &HashMap::new(), Vec2::new(1.0, 0.0))
                 .iter()
                 .any(|(feet, _)| *feet == at)
         };
@@ -2273,9 +2345,9 @@ mod controller_tests {
     #[test]
     fn plain_placed_follows_the_capsule_condition_0x006b1f36() {
         let (mut w, area) = world();
-        let corpse = creature(&mut w, area, 0, [3.0, 0.0, 0.0]);
-        let kept = creature(&mut w, area, 0, [4.0, 0.0, 0.0]);
-        let alive = creature(&mut w, area, 0, [5.0, 0.0, 0.0]);
+        let corpse = creature(&mut w, area, 0, Vec3::new(3.0, 0.0, 0.0));
+        let kept = creature(&mut w, area, 0, Vec3::new(4.0, 0.0, 0.0));
+        let alive = creature(&mut w, area, 0, Vec3::new(5.0, 0.0, 0.0));
         for c in [corpse, kept, alive] {
             crate::test_support::set_health(&mut w, c, if c == alive { 10.0 } else { 0.0 });
         }

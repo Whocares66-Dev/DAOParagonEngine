@@ -5,6 +5,7 @@ use super::{
     TYPE_IMPACT, TYPE_MODIFY_PROPERTY, TYPE_VISUAL_EFFECT, creator_of, effects_flags, put,
 };
 use super::{DURATION_PERMANENT, DURATION_TEMPORARY, has_top_death_effect};
+use crate::math::Vec3;
 use crate::vm::commands::{
     APPLY_EFFECT_MODIFY_PROPERTY, APPLY_EFFECT_VISUAL_EFFECT, EFFECT as EFFECT_COMMAND, EFFECT_AREA_OF_EFFECT,
     EFFECT_DAMAGE, EFFECT_IMPACT, EFFECT_MODIFY_PROPERTY, EFFECT_MODIFY_PROPERTY_HOSTILE,
@@ -231,7 +232,7 @@ impl Functions<'_> {
                     m.push(null_effect());
                     return Ok(());
                 };
-                put_at(&mut e.engine.vectors, i, [0.0; 3], v);
+                put_at(&mut e.engine.vectors, i, Vec3::ZERO, v);
                 let v = self.keep_effect(e);
                 m.push(v);
             }
@@ -706,7 +707,7 @@ impl Functions<'_> {
                 let target = m.pop_object()?;
                 let crust = m.pop_int()?;
                 let event_target = m.pop_object()?;
-                let id = self.fire_projectile(kind, source, [0.0; 3], target, crust, false, event_target);
+                let id = self.fire_projectile(kind, source, Vec3::ZERO, target, crust, false, event_target);
                 m.push(Value::Object(id));
             }
             FIRE_PROJECTILE => {
@@ -756,7 +757,7 @@ impl Functions<'_> {
                     (e.creator, e.target) = (me, me);
                     e.ints = vec![ability];
                     e.objects = vec![caster, target, l.area];
-                    e.floats = l.position.to_vec();
+                    e.floats = l.position.to_array().to_vec();
                     e.strings = vec![m.script.clone()];
                     let script = Some(m.script.clone());
                     self.world.add_event_delta_time(me, 0, delay, e, script);
@@ -826,6 +827,7 @@ pub(crate) fn arity(command: u16) -> Option<u8> {
 mod tests {
 
     mod remove_effects_by_parameters {
+        use crate::math::Vec3;
         /// The command's creator argument of -1 (`CMP EAX,-1` at 0x00673A5C) is the only one that adds no `CreatorIs`.
         const NO_CREATOR: u32 = u32::MAX;
         use crate::Value::{Int as I, Object as O};
@@ -852,7 +854,7 @@ mod tests {
         #[test]
         fn remove_effects_by_parameters_0x00673940_skips_the_creator_filter_only_for_minus_one() {
             let (mut w, area) = world();
-            let c = creature(&mut w, area, 0, [0.0; 3]);
+            let c = creature(&mut w, area, 0, Vec3::ZERO);
             /// Fixture: the id of the effect the creature made.
             const BY_C: i32 = 1;
             /// Fixture: the id of the effect with no creator.

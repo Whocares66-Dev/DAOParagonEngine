@@ -249,13 +249,14 @@ pub fn let_go(world: &mut crate::World, r: &Released) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::math::Vec3;
 
     /// BindLookAt (0x007F2460) clears with ClearAllCommands(1, 0) (0x007F25F9): the creature's static command under way (a
     /// death) and its queued static ones stay, the rest go.
     #[test]
     fn a_bind_keeps_static_commands() {
         let mut world = crate::World::default();
-        let c = world.add(crate::ObjectType::Creature, "c", "c", 0, [0.0; 3]);
+        let c = world.add(crate::ObjectType::Creature, "c", "c", 0, Vec3::ZERO);
         let command = |is_static| crate::CommandData {
             is_static,
             ..Default::default()
@@ -306,7 +307,7 @@ mod tests {
     #[test]
     fn a_released_participant_is_released_in_the_same_call() {
         let mut world = crate::World::default();
-        let c = world.add(crate::ObjectType::Creature, "c", "c", 0, [0.0; 3]);
+        let c = world.add(crate::ObjectType::Creature, "c", "c", 0, Vec3::ZERO);
         let o = world.get_mut(c).unwrap();
         o.state.insert(crate::animation::character::CUT_WORN, 1);
         o.locals.ints.insert("AMBIENT_SYSTEM_STATE".into(), 1);
@@ -334,9 +335,9 @@ mod tests {
     #[test]
     fn a_released_participant_takes_back_the_ambient_pattern_its_cut_gave() {
         let mut world = crate::World::default();
-        let given = world.add(crate::ObjectType::Creature, "g", "g", 0, [0.0; 3]);
-        let none = world.add(crate::ObjectType::Creature, "n", "n", 0, [0.0; 3]);
-        let zero = world.add(crate::ObjectType::Creature, "z", "z", 0, [0.0; 3]);
+        let given = world.add(crate::ObjectType::Creature, "g", "g", 0, Vec3::ZERO);
+        let none = world.add(crate::ObjectType::Creature, "n", "n", 0, Vec3::ZERO);
+        let zero = world.add(crate::ObjectType::Creature, "z", "z", 0, Vec3::ZERO);
         let mut list = Participants::default();
         for id in [given, none, zero] {
             list.add_participant(id);

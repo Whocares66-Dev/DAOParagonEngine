@@ -11,6 +11,7 @@
 //! builds it in mode 9 (Loading), which ends with its last load event.
 
 use crate::scripting::ScriptWorld;
+use crate::vector::{ToCore, ToGlam};
 use crate::world::level::{AreaToShow, Install, LevelBounds, LevelName, LevelRoot, StartAt};
 use bevy::camera_controller::free_camera::FreeCameraState;
 use bevy::prelude::*;
@@ -234,7 +235,7 @@ fn change_area(world: &mut World) {
         let mut script = world.resource_mut::<ScriptWorld>();
         paragon_core::transition::put_hero(
             &mut script.0,
-            at.translation.to_array(),
+            at.translation.core(),
             at.rotation.to_euler(EulerRot::ZYX).0.to_degrees(),
         );
     }
@@ -250,13 +251,13 @@ fn change_area(world: &mut World) {
         let mut script = world.resource_mut::<ScriptWorld>();
         let (at, turn) = start;
         let arrival = paragon_core::transition::Arrival {
-            at: at.to_array(),
-            right: (turn * Vec3::X).to_array(),
-            ahead: (turn * Vec3::Y).to_array(),
+            at: at.core(),
+            right: (turn * Vec3::X).core(),
+            ahead: (turn * Vec3::Y).core(),
             facing: turn.to_euler(EulerRot::ZYX).0.to_degrees(),
         };
         played = paragon_core::transition::place_party(&mut script.0, arrival, |script, member, spot| {
-            let spot = Vec3::from_array(spot);
+            let spot = spot.glam();
             let grid = grid.as_ref()?;
             // The reachable flag's ray (0x0067CFA0, creatures excluded) from the spot.
             // GetSafeLocation's reachable ray (CALL 0x0073E5A8).
@@ -281,7 +282,7 @@ fn change_area(world: &mut World) {
             if let Some(ground) = &ground {
                 spot.z = ground.height([found.x, found.y, z]);
             }
-            Some(spot.to_array())
+            Some(spot.core())
         });
         // `UpdateLightLoading` sets the loading mode's LOD gate right after `PlaceParty` (0x006C8650).
         script.0.set_loading_lod();

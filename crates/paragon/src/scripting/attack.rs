@@ -18,6 +18,7 @@ use super::move_update::reach_asked;
 use super::performer::{BLEND, MOVE_BLEND, Performer, TABLE_ANIMATIONS, TRANSITION_BLEND};
 use super::{ScriptCache, ScriptTrace, ScriptWorld, with_functions};
 use crate::creature::clipset::ClipSet;
+use crate::vector::{ToCore, ToGlam};
 use bevy::prelude::*;
 use paragon_core::cast::PROJECTILE_HEIGHT;
 use paragon_core::swing::{
@@ -78,9 +79,8 @@ pub fn swing_events(install: &daolib_sys::Index, file: &str) -> SwingEvents {
 /// 0x007CB15E; `WalkGrid::is_free_with`; the radius is the claim's `space`, passed by `MeleeRing::Claim` 0x007CC2B0 through
 /// `MeleeRing::StandPoint` 0x007CBA90). The slope from the ring's centre is core's (`paragon_core::melee_ring_spot`). None
 /// where the area has no walk grid: the circle test answers 0 for an area with none (0x00A46FE0).
-fn ring_fits(grid: Option<&crate::movement::walkgrid::WalkGrid>, p: [f32; 2], space: f32) -> Option<f32> {
+fn ring_fits(grid: Option<&crate::movement::walkgrid::WalkGrid>, at: Vec2, space: f32) -> Option<f32> {
     let g = grid?;
-    let at = Vec2::from_array(p);
     g.is_free_with(at, space, true, false).then(|| g.cell_height(at))
 }
 
@@ -113,10 +113,10 @@ pub(super) fn melee_place(
     with_own_stamp_lifted(grid, attacker, |grid| {
         with_functions(world, install, cache, talks, |f| {
             let space = paragon_core::per_space(f, attacker);
-            paragon_core::melee_ring_spot(f, attacker, target, true, &|p| ring_fits(grid, p, space))
+            paragon_core::melee_ring_spot(f, attacker, target, true, &|p| ring_fits(grid, p.glam(), space))
         })
     })
-    .map(Vec2::from_array)
+    .glam()
 }
 /// Whether a use sees its target (`Combat::LineOfSight`, 0x0067C750), shared by a ranged attack's approach (sub-action 15),
 /// a projectile ability's (the same sub-action, its flag 7), their shot and aim steps and a placeable's use: the ray
@@ -128,7 +128,9 @@ pub(super) fn shot_sight(
     ray: Option<paragon_core::SightRay>,
     target: u32,
 ) -> bool {
-    ground.is_none_or(|g| ray.is_some_and(|r| g.attack_sight(r.from, r.to, target, r.end, r.mask)))
+    ground.is_none_or(|g| {
+        ray.is_some_and(|r| g.attack_sight(r.from.to_array(), r.to.to_array(), target, r.end.to_array(), r.mask))
+    })
 }
 
 /// One run of the aim's wait, sub-action 6 (`paragon_core::swing::aim_wait_failure`, `CSSubActionHandler::AimWait` 0x007A2410), its
@@ -147,13 +149,21 @@ pub(super) fn aim_wait_failure(
         world,
         shooter,
         target,
-        point.map(|p| p.to_array()),
+        point.core(),
         facing,
         // The call at 0x007A24CD (`Combat::LineOfSight` 0x0067C750, its ray over 0x0067C610 and 0x0067C3F0 from 0x0067C8C4).
         || shot_sight(ground, ray, target),
         |r| {
             // The call at 0x007A252D (`Combat::LineOfSightToPoint` 0x0067C700, raising 0x0067C610 at 0x0067C73A): the ray to the point, nothing ignored; clear where the level has no collision.
-            ground.is_none_or(|g| g.attack_sight(r.from, r.to, paragon_core::NO_IGNORE, r.end, r.mask))
+            ground.is_none_or(|g| {
+                g.attack_sight(
+                    r.from.to_array(),
+                    r.to.to_array(),
+                    paragon_core::NO_IGNORE,
+                    r.end.to_array(),
+                    r.mask,
+                )
+            })
         },
     )
 }
@@ -392,11 +402,11 @@ impl Attacking<'_> {
                     o.creature.loaded.launched();
                 }
                 shot.arrow = self.world.0.get(object).map(|o| {
-                    paragon_core::Flying::new(o.creature.prop01.unwrap_or([
-                        o.position[0],
-                        o.position[1],
-                        o.position[2] + ARROW_LAUNCH_HEIGHT,
-                    ]))
+                    paragon_core::Flying::new(o.creature.prop01.unwrap_or(paragon_core::math::Vec3::new(
+                        o.position.x,
+                        o.position.y,
+                        o.position.z + ARROW_LAUNCH_HEIGHT,
+                    )))
                 });
                 let mut impact = s.impacts.pop().unwrap_or(Impact {
                     at: now,
@@ -423,7 +433,7 @@ impl Attacking<'_> {
                     self.world
                         .0
                         .get(id)
-                        .map(|o| Vec3::from_array(o.position) + Vec3::Z * PROJECTILE_HEIGHT)
+                        .map(|o| o.position.glam() + Vec3::Z * PROJECTILE_HEIGHT)
                 };
                 if let (Some(from), Some(to)) = (at(object), at(target)) {
                     self.shots.push(crate::audio::creature_sound::ProjectileSound {
@@ -468,7 +478,7 @@ impl Attacking<'_> {
             .0
             .get(target)
             .filter(|_| !self.world.0.creature_dead(target))
-            .map(|o| Vec3::from_array(o.position))
+            .map(|o| o.position.glam())
         else {
             self.end(object, paragon_core::TARGET_DESTROYED, body);
             return;
@@ -507,8 +517,8 @@ impl Attacking<'_> {
             // Floats 0 and 1 are the range and both spaces (float 2 = their difference); the band is about the goal, the
             // target's place with `spaces` toward the walker (0x007A6CA0), so a straight approach stops `range` from the target.
             let run = Ranged {
-                here: here.truncate().to_array(),
-                target: there.truncate().to_array(),
+                here: here.truncate().core(),
+                target: there.truncate().core(),
                 most: range,
                 least: spaces,
                 sight,
@@ -528,13 +538,13 @@ impl Attacking<'_> {
                     range,
                     spaces,
                 )
-                .to_array()
+                .core()
             });
             // The first run's immediate answer 1 (0x007AA47B) leaves no band chosen.
             let draws = first_run && state.approach.band.is_some();
             (
                 arrived,
-                state.approach.band_goal().map_or(there.truncate(), Vec2::from_array),
+                state.approach.band_goal().map_or(there.truncate(), |goal| goal.glam()),
                 draws,
             )
         } else {
@@ -565,9 +575,9 @@ impl Attacking<'_> {
             // (0x007AA893); a creature's approach ends by the band of its place alone (`on_place`).
             let in_reach = reach_asked(self.world, state.approach.begun, target)
                 && with_functions(self.world, self.install, self.cache, self.talks, |f| {
-                    paragon_core::in_melee_reach(f, object, target, place.to_array())
+                    paragon_core::in_melee_reach(f, object, target, place.core())
                 });
-            let arrived = in_reach || paragon_core::on_place(here.truncate().to_array(), place.to_array());
+            let arrived = in_reach || paragon_core::on_place(here.truncate().core(), place.core());
             (arrived, place, first_run && !in_reach)
         };
         if draws {
@@ -693,7 +703,7 @@ impl Attacking<'_> {
             self.end(object, paragon_core::FAILED, body);
             return;
         };
-        let way = Vec3::from_array(goal) - here;
+        let way = goal.glam() - here;
         // `TurnToward` 0x007A51F0: a way under the float 1e-6 at 0x00B21168 is done at once (0x007A522A).
         if way.truncate().length_squared() > 1e-6 {
             let desired = f32::atan2(-way.x, way.y);
@@ -707,7 +717,7 @@ impl Attacking<'_> {
             // creature not drawn (byte +0xAA4, `turn_toward_update`).
             let facing = body.walker.facing.to_degrees();
             let run = with_functions(self.world, self.install, self.cache, self.talks, |f| {
-                paragon_core::turn_toward_run(f, object, way.to_array(), facing)
+                paragon_core::turn_toward_run(f, object, way.core(), facing)
             });
             if run == paragon_core::TurnRun::Disabled {
                 self.end(object, paragon_core::TURN_DISABLED, body);
@@ -969,7 +979,7 @@ impl Attacking<'_> {
         let lunge = if seconds > 0.0 {
             with_own_stamp_lifted(self.grid.as_deref_mut(), object, |grid| {
                 with_functions(world, install, cache, talks, |f| {
-                    paragon_core::swing_lunge(f, object, target, &|p| ring_fits(grid, p, 0.0))
+                    paragon_core::swing_lunge(f, object, target, &|p| ring_fits(grid, p.glam(), 0.0))
                 })
             })
         } else {
@@ -984,7 +994,7 @@ impl Attacking<'_> {
                 self.say(format!("{now:.2} s: object {object} lunges to {to:.2?}"));
                 self.motions.push(MotionAsk::Lunge {
                     object,
-                    to: Vec3::from_array(to),
+                    to: to.glam(),
                     rate: speed,
                 });
             }
@@ -1056,7 +1066,11 @@ impl Attacking<'_> {
                     paragon_core::arrow_sweep_skip(&f, object)
                 };
                 let ground = self.ground;
-                let mut ray = |p: [f32; 3], q: [f32; 3], m: u32| ground.and_then(|g| g.arrow_ray(p, q, m));
+                let mut ray = |p: paragon_core::math::Vec3, q: paragon_core::math::Vec3, m: u32| {
+                    ground
+                        .and_then(|g| g.arrow_ray(p.to_array(), q.to_array(), m))
+                        .map(|(at, struck)| (paragon_core::math::Vec3::from_array(at), struck))
+                };
                 let world = &mut *self.world;
                 // `CProjectile::ComputeStuckPosition` 0x007E6A80: the C runtime's `rand()` (0x008E6A8E), taken modulo 100 there.
                 let mut roll = || world.0.random.crt_rand();
@@ -1066,7 +1080,7 @@ impl Attacking<'_> {
                 } else {
                     target
                 };
-                let before = Vec3::from_array(arrow.at);
+                let before = arrow.at.glam();
                 let (stop, arrived) = match shot.flight.as_ref().filter(|_| !due) {
                     Some(flight) => arrow.update(flight, dt, aim, skip, object, ignored, &mut roll, &mut ray),
                     // At the planned impact (or with no row read) the arrow finishes its path in one step.
@@ -1083,10 +1097,10 @@ impl Attacking<'_> {
                 shot.arrow = Some(arrow);
                 shot.arrived = arrived || due;
                 // Its drawing: turned along its flight (0x007E9170), the step's way, or toward its aim before it moves.
-                let at = Vec3::from_array(arrow.at);
+                let at = arrow.at.glam();
                 let heading = (at - before)
                     .try_normalize()
-                    .or_else(|| (Vec3::from_array(aim) - at).try_normalize())
+                    .or_else(|| (aim.glam() - at).try_normalize())
                     .unwrap_or(Vec3::Y);
                 let phase = if stop.is_some() || shot.arrived {
                     // At the arrival (0x007E90B0) it sticks into the object it ends on when there is one (0x007E79D0): a
@@ -1127,7 +1141,7 @@ impl Attacking<'_> {
                             target,
                             row: shot.row,
                             phase: crate::audio::creature_sound::ProjectilePhase::Wall {
-                                at: Vec3::from_array(stop.point),
+                                at: stop.point.glam(),
                                 surface,
                             },
                         });

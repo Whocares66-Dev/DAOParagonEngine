@@ -664,6 +664,7 @@ pub const US_PER_SECOND: i128 = 1_000_000;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::math::Vec3;
 
     fn lists(level: usize, n: u32) -> [Vec<u32>; 5] {
         let mut l: [Vec<u32>; 5] = Default::default();
@@ -884,7 +885,7 @@ mod tests {
                     &format!("c{level}_{i}"),
                     "",
                     area,
-                    [0.0; 3],
+                    Vec3::ZERO,
                 );
                 let o = w.get_mut(id).unwrap();
                 o.active = true;
@@ -998,7 +999,13 @@ mod tests {
         let area = w.get(w.hero()).unwrap().area;
         (0..n)
             .map(|i| {
-                let id = w.add(crate::world::ObjectType::Creature, &format!("u{i}"), "", area, [0.0; 3]);
+                let id = w.add(
+                    crate::world::ObjectType::Creature,
+                    &format!("u{i}"),
+                    "",
+                    area,
+                    Vec3::ZERO,
+                );
                 crate::party::clear_ai_level(w, id);
                 id
             })

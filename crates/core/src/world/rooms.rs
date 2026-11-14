@@ -490,6 +490,7 @@ pub fn tree_node(tree: &str, animation: &str) -> Option<RoomClip> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::math::Vec3;
 
     /// `CExteriorChunk`'s darkness slot (vtable 0x00AFFEF4 + 0x6C, `Stub::ReturnZeroFloat` 0x0083A430): the layout chunk
     /// `IAreaLayout::RoomAt` (0x005D1E00) falls back to is never dark, where a room's is its fade's.
@@ -790,7 +791,7 @@ mod tests {
     #[test]
     fn a_placeable_between_two_rooms_is_a_door_when_one_of_its_states_blocks_sight() {
         let mut world = crate::World::default();
-        let id = world.add(ObjectType::Placeable, "d", "d", 0, [0.0; 3]);
+        let id = world.add(ObjectType::Placeable, "d", "d", 0, Vec3::ZERO);
         let o = world.get_mut(id).unwrap();
         o.appearance = 90;
         o.state.insert(ROOM_1, 7);

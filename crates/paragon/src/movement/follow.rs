@@ -19,6 +19,7 @@
 
 use crate::input::KeyMessage;
 use crate::scripting::{ScriptObject, ScriptWorld};
+use crate::vector::ToCore;
 use crate::world::level::{Player, Walker};
 use bevy::prelude::*;
 
@@ -27,8 +28,12 @@ use bevy::prelude::*;
 /// 0x0073E7F0, `WalkGrid::nearest_free`), and makes no reachability test: its mover then finds a way, as
 /// `WalkGrid::find_route_on` does for this host's (RequestPath's ends). None where nothing is free within 2 m. On
 /// the grid's height.
-pub fn free_toward(grid: &crate::movement::walkgrid::WalkGrid, spot: [f32; 3], toward: [f32; 3]) -> Option<[f32; 3]> {
-    let (from, to) = (Vec2::new(spot[0], spot[1]), Vec2::new(toward[0], toward[1]));
+pub fn free_toward(
+    grid: &crate::movement::walkgrid::WalkGrid,
+    spot: paragon_core::math::Vec3,
+    toward: paragon_core::math::Vec3,
+) -> Option<paragon_core::math::Vec3> {
+    let (from, to) = (Vec2::new(spot.x, spot.y), Vec2::new(toward.x, toward.y));
     let mover = crate::movement::walkgrid::Mover::default();
     let at = if grid.is_free(from, mover.stamp_radius()) {
         from
@@ -38,8 +43,9 @@ pub fn free_toward(grid: &crate::movement::walkgrid::WalkGrid, spot: [f32; 3], t
     // The spot's z as the engine puts a creature there (SetPosition's snap, 0x006B1790): GroundHeight,
     // seeded by the grid's height as GetSafeLocation seeds its candidates; never the grid's alone
     // (lib-agent-2, #72).
-    let seed = [at.x, at.y, grid.ground(at)];
-    Some(crate::movement::ground::current().map_or(seed, |g| [at.x, at.y, g.height(seed)]))
+    let grid_z = grid.ground(at);
+    let z = crate::movement::ground::current().map_or(grid_z, |g| g.height([at.x, at.y, grid_z]));
+    Some(paragon_core::math::Vec3::new(at.x, at.y, z))
 }
 
 pub struct FollowPlugin;
@@ -175,8 +181,8 @@ pub(crate) fn leader_motion(walker: &Walker, at: Vec3) -> Option<paragon_core::M
     }
     if let Some(direction) = walker.driving() {
         return Some(paragon_core::Motion {
-            destination: at.to_array(),
-            direction: direction.to_array(),
+            destination: at.core(),
+            direction: direction.core(),
         });
     }
     let (destination, direction) = if walker.path.len() > 1 && walker.next < walker.path.len() {
@@ -186,8 +192,8 @@ pub(crate) fn leader_motion(walker: &Walker, at: Vec3) -> Option<paragon_core::M
         (at, Vec2::ZERO)
     };
     Some(paragon_core::Motion {
-        destination: destination.to_array(),
-        direction: direction.to_array(),
+        destination: destination.core(),
+        direction: direction.core(),
     })
 }
 
@@ -199,7 +205,8 @@ fn party_after_talk(
     mut world: ResMut<ScriptWorld>,
     mut talking: Local<bool>,
 ) {
-    let ground = |spot: [f32; 3], toward: [f32; 3]| free_toward(&grid.as_ref()?.0, spot, toward);
+    let ground =
+        |spot: paragon_core::math::Vec3, toward: paragon_core::math::Vec3| free_toward(&grid.as_ref()?.0, spot, toward);
     let ground: paragon_core::Ground = &ground;
     let playing = dialogue.is_playing();
     if *talking && !playing {
@@ -253,7 +260,8 @@ fn follow_party(
             motion.insert(object.0, m);
         }
     }
-    let ground = |spot: [f32; 3], toward: [f32; 3]| free_toward(&grid.as_ref()?.0, spot, toward);
+    let ground =
+        |spot: paragon_core::math::Vec3, toward: paragon_core::math::Vec3| free_toward(&grid.as_ref()?.0, spot, toward);
     let ground: paragon_core::Ground = &ground;
     let seconds = time.delta_secs();
     crate::scripting::with_functions(&mut world, &install.0, &mut cache, talks.as_deref(), |f| {
@@ -314,15 +322,18 @@ mod tests {
             ..Default::default()
         };
         let m = leader_motion(&walker, at).unwrap();
-        assert_eq!((m.destination, m.direction), (at.to_array(), [1.0, 0.0]));
+        assert_eq!((m.destination, m.direction), (at.core(), Vec2::X.core()));
         walker.driven = false;
         let m = leader_motion(&walker, at).unwrap();
-        assert_eq!((m.destination, m.direction), ([9.0, 2.0, 0.0], [1.0, 0.0]));
+        assert_eq!(
+            (m.destination, m.direction),
+            (Vec3::new(9.0, 2.0, 0.0).core(), Vec2::X.core())
+        );
         // Stopping with its path done is still moving to the follow (state 3), standing (0 or 4) is not.
         walker.path.clear();
         walker.motion = State::Stopping;
         let m = leader_motion(&walker, at).unwrap();
-        assert_eq!((m.destination, m.direction), (at.to_array(), [0.0, 0.0]));
+        assert_eq!((m.destination, m.direction), (at.core(), Vec2::ZERO.core()));
         for state in [State::Idle, State::Turning] {
             walker.motion = state;
             assert!(leader_motion(&walker, at).is_none());

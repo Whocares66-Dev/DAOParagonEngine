@@ -11,6 +11,7 @@ use crate::commands::{
     ATTACK, CommandData, FLAG_RUN, MOVE_TO_LOCATION, MOVE_TO_OBJECT, MOVE_TO_POINTS, START_CONVERSATION, USE_ABILITY,
     USE_OBJECT,
 };
+use crate::math::Vec3;
 use crate::swing::AIM;
 use crate::swing::AIM_LOOP;
 use crate::swing::FIRE;
@@ -550,10 +551,10 @@ pub fn waiting_commands(world: &World, object: u32) -> usize {
 /// orientation vector (+0x130) by `Vector3::AngleBetween` (CALL 0x006AAF99), which takes both on the ground. More than 30
 /// refuses (0x006AAFB4); a NaN does not.
 #[allow(clippy::neg_cmp_op_on_partial_ord)]
-pub fn evade_faces(target: [f32; 3], attacker: [f32; 3], orientation: [f32; 3]) -> bool {
-    let ([ax, ay, az], [tx, ty, tz]) = (attacker, target);
-    let to = crate::math::angle::normalized([ax - tx, ay - ty, az - tz]); // CALL 0x006AAF88
-    !(crate::math::angle::angle_between(orientation, to) > EVADE_FACING)
+pub fn evade_faces(target: Vec3, attacker: Vec3, orientation: Vec3) -> bool {
+    let (Vec3 { x: ax, y: ay, z: az }, Vec3 { x: tx, y: ty, z: tz }) = (attacker, target);
+    let to = Vec3::new(ax - tx, ay - ty, az - tz).normalized(); // CALL 0x006AAF88
+    !(orientation.angle_between(to) > EVADE_FACING)
 }
 
 /// Evade v1 (181) or v2 (176) by the parity of rand() (0x006AAFBA to 0x006AAFD2): 176 on an even draw whatever the
@@ -591,7 +592,7 @@ const LONG_PATH_LIMIT: f32 = 2.0;
 /// combat trees are on, 0x00A631D0 from 0x006A7F30), which the stance's walk and run both are here.
 /// `start` and `goal` are the walk's ends the path holds (`MovementPath::SetStart`, `SetGoal`).
 /// Byte +0xB25 is the controller's +0xF5, written only by its constructor, so it never blocks a run (DAOLib dc0d73b).
-pub fn runs<P: Copy + Into<[f32; 3]>>(flag: bool, fighting: bool, start: [f32; 3], goal: [f32; 3], path: &[P]) -> bool {
+pub fn runs<P: Copy + Into<Vec3>>(flag: bool, fighting: bool, start: Vec3, goal: Vec3, path: &[P]) -> bool {
     (flag || fighting) && is_long_path(start, goal, path, LONG_PATH_LIMIT)
 }
 
@@ -600,7 +601,7 @@ pub fn runs<P: Copy + Into<[f32; 3]>>(flag: bool, fighting: bool, start: [f32; 3
 /// on the ground (`MOVAPS` of +0x60 and +0x30 at 0x00A62E50, not the first and last waypoints), or the squares of
 /// the waypoint legs' ground lengths summed past limit squared (sic: the squares summed, 0x00A62EA8..0x00A62F16), each leg
 /// added and tested in turn.
-pub fn is_long_path<P: Copy + Into<[f32; 3]>>(start: [f32; 3], goal: [f32; 3], path: &[P], limit: f32) -> bool {
+pub fn is_long_path<P: Copy + Into<Vec3>>(start: Vec3, goal: Vec3, path: &[P], limit: f32) -> bool {
     let n = path.len();
     if n >= 5 {
         return true;
@@ -608,8 +609,8 @@ pub fn is_long_path<P: Copy + Into<[f32; 3]>>(start: [f32; 3], goal: [f32; 3], p
     if n < 2 {
         return false;
     }
-    let flat = |a: [f32; 3], b: [f32; 3]| {
-        let (dx, dy) = (a[0] - b[0], a[1] - b[1]);
+    let flat = |a: Vec3, b: Vec3| {
+        let (dx, dy) = (a.x - b.x, a.y - b.y);
         dx * dx + dy * dy
     };
     let limit = limit * limit;
@@ -678,7 +679,7 @@ impl BandCountdown {
 const JUMP_DISTANCE_SQUARED: f64 = 900.0;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
-pub struct ChunkOrigin(Option<[f32; 3]>);
+pub struct ChunkOrigin(Option<Vec3>);
 
 impl ChunkOrigin {
     /// The module update's copy of the controller's focus. Returns whether the viewer jumped: in explore (`explore`, game mode
@@ -689,11 +690,11 @@ impl ChunkOrigin {
     /// (0x005CA4C1..0x005CA51B). Paragon loads an area's rooms whole and the pending byte is never set here
     /// ([`LodManager::update`]), so the state ends in the same call that began it: the pause lasts no frame and the one
     /// thing left is the forced pass ([`LodManager::update`] with [`ChunkOrigin::JUMP_BUDGET_MS`]). A first copy has no old point to jump from.
-    pub fn copy_focus(&mut self, focus: [f32; 3], explore: bool) -> bool {
+    pub fn copy_focus(&mut self, focus: Vec3, explore: bool) -> bool {
         let old = self.0.replace(focus);
         explore
             && old.is_some_and(|o| {
-                let d: f32 = (0..3).map(|i| (o[i] - focus[i]).powi(2)).sum();
+                let d = o.distance_squared(focus);
                 f64::from(d) > JUMP_DISTANCE_SQUARED
             })
     }
@@ -702,15 +703,15 @@ impl ChunkOrigin {
     pub const JUMP_BUDGET_MS: u32 = 1;
 
     /// What the next pass measures from; `None` before any copy.
-    pub fn point(&self) -> Option<[f32; 3]> {
+    pub fn point(&self) -> Option<Vec3> {
         self.0
     }
 }
 
 /// An object's distance for the band pass (`LodManager::BandDistance` 0x006170F0): the 3-D distance from the point `eye` to its
 /// model, a creature's scaled by its size (`size`: `Some` for a creature, 0 for none known; `None` for a placeable).
-pub fn band_distance(eye: [f32; 3], model: [f32; 3], size: Option<f32>) -> f32 {
-    let d = ((eye[0] - model[0]).powi(2) + (eye[1] - model[1]).powi(2) + (eye[2] - model[2]).powi(2)).sqrt();
+pub fn band_distance(eye: Vec3, model: Vec3, size: Option<f32>) -> f32 {
+    let d = eye.distance(model);
     match size {
         Some(size) => d * size_factor(size),
         None => d,
@@ -1127,7 +1128,7 @@ mod tests {
         let hero = w.hero();
         let here = w.get(hero).unwrap().area;
         (0..n)
-            .map(|_| w.add(crate::world::ObjectType::Creature, "c", "", here, [0.0; 3]))
+            .map(|_| w.add(crate::world::ObjectType::Creature, "c", "", here, Vec3::ZERO))
             .collect()
     }
 
@@ -1390,7 +1391,7 @@ mod tests {
         use crate::world::{ObjectType, properties::TreeOrder};
         let mut world = World::default();
         let module = world.module();
-        let c = world.add(ObjectType::Creature, "c", "c", module, [0.0; 3]);
+        let c = world.add(ObjectType::Creature, "c", "c", module, Vec3::ZERO);
         let order = |kind, name: &str| TreeOrder::Apply {
             kind,
             name: name.into(),
@@ -1413,8 +1414,8 @@ mod tests {
         c
     }
 
-    fn line(points: &[(f32, f32)]) -> Vec<[f32; 3]> {
-        points.iter().map(|&(x, y)| [x, y, 0.0]).collect()
+    fn line(points: &[(f32, f32)]) -> Vec<Vec3> {
+        points.iter().map(|&(x, y)| Vec3::new(x, y, 0.0)).collect()
     }
 
     /// The cache answers for the arrangement the list is in: a row loaded for one is not another's, and after a change a known
@@ -1481,7 +1482,7 @@ mod tests {
 
     #[test]
     fn is_long_path_0x00a62e00_is_five_points_or_the_stored_ends_or_the_squared_legs_past_the_limit() {
-        let long = |p: &[[f32; 3]]| {
+        let long = |p: &[Vec3]| {
             let (start, goal) = (
                 p.first().copied().unwrap_or_default(),
                 p.last().copied().unwrap_or_default(),
@@ -1493,7 +1494,7 @@ mod tests {
         assert!(long(&line(&[(0.0, 0.0), (2.1, 0.0)])));
         assert!(!long(&line(&[(0.0, 0.0), (1.9, 0.0)])));
         // Height does not count.
-        assert!(!long(&[[0.0; 3], [1.9, 0.0, 5.0]]));
+        assert!(!long(&[Vec3::ZERO, Vec3::new(1.9, 0.0, 5.0)]));
         // Five points, however short.
         assert!(long(&line(&[
             (0.0, 0.0),
@@ -1510,10 +1511,10 @@ mod tests {
         // squares 1.44 + 0.81 = 2.25 under 4.
         let bent = line(&[(0.0, 0.0), (1.2, 0.0), (2.1, 0.0)]);
         assert!(long(&bent));
-        assert!(!is_long_path([0.0; 3], [0.5, 0.0, 0.0], &bent, 2.0));
+        assert!(!is_long_path(Vec3::ZERO, Vec3::new(0.5, 0.0, 0.0), &bent, 2.0));
         assert!(is_long_path(
-            [0.0; 3],
-            [2.5, 0.0, 0.0],
+            Vec3::ZERO,
+            Vec3::new(2.5, 0.0, 0.0),
             &line(&[(0.0, 0.0), (1.0, 0.0)]),
             2.0
         ));
@@ -1523,11 +1524,11 @@ mod tests {
     fn a_walk_runs_on_its_flag_or_in_combat_when_long() {
         let far = line(&[(0.0, 0.0), (10.0, 0.0)]);
         let near = line(&[(0.0, 0.0), (1.0, 0.0)]);
-        let (o, to) = ([0.0; 3], [10.0, 0.0, 0.0]);
+        let (o, to) = (Vec3::ZERO, Vec3::new(10.0, 0.0, 0.0));
         assert!(runs(true, false, o, to, &far));
         assert!(runs(false, true, o, to, &far));
         assert!(!runs(false, false, o, to, &far));
-        assert!(!runs(true, true, o, [1.0, 0.0, 0.0], &near));
+        assert!(!runs(true, true, o, Vec3::new(1.0, 0.0, 0.0), &near));
     }
 
     /// Vanilla's quick draw (anim_combat 177, a 1.1333 s clip) ended its command 0.93 s after its start (Eluvian, Lyna, the
@@ -1815,12 +1816,12 @@ mod tests {
     fn lod_world(n: usize) -> (World, Vec<u32>) {
         use crate::world::ObjectType;
         let mut w = World::default();
-        let area = w.add(ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
         let hero = w.hero();
         w.get_mut(hero).unwrap().area = area;
         w.get_mut(hero).unwrap().active = false;
         let ids = (0..n)
-            .map(|_| w.add(ObjectType::Creature, "c", "c", area, [0.0; 3]))
+            .map(|_| w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO))
             .collect();
         (w, ids)
     }
@@ -2063,6 +2064,7 @@ mod tests {
 // Contracts of the LodManager's pass timing, queues and origin, through core's public API (DAOLib dev/PARTY.md, "The origin is
 // ChunkManager +0x550"; the exe's address in each name).
 mod lod_tests {
+    use crate::math::Vec3;
     use crate::performing::{BandCountdown, Candidate, ChunkOrigin, LodManager, PassContext};
     use crate::test_support::{creature, world};
     use crate::{BAND_PERIOD, band};
@@ -2132,10 +2134,13 @@ mod lod_tests {
         for x in [1.0, 2.0, 3.0] {
             // The pass first, the copy after.
             frames.push(origin.point());
-            origin.copy_focus([x, 0.0, 0.0], true);
+            origin.copy_focus(Vec3::new(x, 0.0, 0.0), true);
         }
-        assert_eq!(frames, vec![None, Some([1.0, 0.0, 0.0]), Some([2.0, 0.0, 0.0])]);
-        assert_eq!(origin.point(), Some([3.0, 0.0, 0.0]));
+        assert_eq!(
+            frames,
+            vec![None, Some(Vec3::new(1.0, 0.0, 0.0)), Some(Vec3::new(2.0, 0.0, 0.0))]
+        );
+        assert_eq!(origin.point(), Some(Vec3::new(3.0, 0.0, 0.0)));
     }
 
     /// ChunkManager::Update 0x005CA1B0 (0x005CA329): in explore the viewer jumped when it moved more than 30 m (900 squared,
@@ -2144,16 +2149,22 @@ mod lod_tests {
     fn chunk_manager_update_viewer_jump_is_over_thirty_metres_in_explore() {
         let mut origin = ChunkOrigin::default();
         assert!(
-            !origin.copy_focus([0.0; 3], true),
+            !origin.copy_focus(Vec3::ZERO, true),
             "a first copy has nothing to jump from"
         );
-        assert!(!origin.copy_focus([30.0, 0.0, 0.0], true), "exactly 30 m is not over");
         assert!(
-            origin.copy_focus([30.0, 0.0, 30.5], true),
+            !origin.copy_focus(Vec3::new(30.0, 0.0, 0.0), true),
+            "exactly 30 m is not over"
+        );
+        assert!(
+            origin.copy_focus(Vec3::new(30.0, 0.0, 30.5), true),
             "3-D: over 30 m by the height"
         );
-        assert!(!origin.copy_focus([90.0, 0.0, 30.5], false), "game mode 0 only");
-        assert!(!origin.copy_focus([95.0, 0.0, 30.5], true), "a short step");
+        assert!(
+            !origin.copy_focus(Vec3::new(90.0, 0.0, 30.5), false),
+            "game mode 0 only"
+        );
+        assert!(!origin.copy_focus(Vec3::new(95.0, 0.0, 30.5), true), "a short step");
     }
 
     /// LodManager::UpdateObjectBand 0x00618A90: beyond band 2's outer edge (29.5) an object is put in band 3 at once; a class 0
@@ -2161,10 +2172,10 @@ mod lod_tests {
     #[test]
     fn lod_manager_update_object_band_puts_far_and_party_at_once_and_queues_the_rest() {
         let (mut w, area) = world();
-        let far = creature(&mut w, area, 0, [0.0; 3]);
-        let party = creature(&mut w, area, 0, [0.0; 3]);
-        let near_a = creature(&mut w, area, 0, [0.0; 3]);
-        let near_b = creature(&mut w, area, 0, [0.0; 3]);
+        let far = creature(&mut w, area, 0, Vec3::ZERO);
+        let party = creature(&mut w, area, 0, Vec3::ZERO);
+        let near_a = creature(&mut w, area, 0, Vec3::ZERO);
+        let near_b = creature(&mut w, area, 0, Vec3::ZERO);
         let list = [
             Candidate {
                 id: far,
@@ -2216,8 +2227,8 @@ mod lod_tests {
     #[test]
     fn lod_manager_classify_distances_timed_drains_class_0_before_the_others_and_stops_on_the_budget() {
         let (mut w, area) = world();
-        let a = creature(&mut w, area, 0, [0.0; 3]);
-        let b = creature(&mut w, area, 0, [0.0; 3]);
+        let a = creature(&mut w, area, 0, Vec3::ZERO);
+        let b = creature(&mut w, area, 0, Vec3::ZERO);
         let list = [
             Candidate {
                 id: b,
@@ -2243,7 +2254,7 @@ mod lod_tests {
     #[test]
     fn lod_manager_update_without_an_origin_rebuilds_nothing() {
         let (mut w, area) = world();
-        let c = creature(&mut w, area, 0, [0.0; 3]);
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
         let mut m = LodManager::default();
         let mut clock = ticking(0);
         assert!(m.update(&mut w, 0.5, cx(true), |_| None, 0, &mut clock));
@@ -2258,8 +2269,8 @@ mod lod_tests {
         use crate::performing::adjusted_distance;
         let (mut w, area) = world();
         let hero = w.hero();
-        let other = creature(&mut w, area, 1, [0.0; 3]);
-        let door = w.add(crate::ObjectType::Placeable, "d", "d", area, [0.0; 3]);
+        let other = creature(&mut w, area, 1, Vec3::ZERO);
+        let door = w.add(crate::ObjectType::Placeable, "d", "d", area, Vec3::ZERO);
         assert_eq!(adjusted_distance(&w, other, 10.0, false), 10.0);
         crate::test_support::set_health(&mut w, other, 0.0);
         crate::test_support::set_health(&mut w, hero, 0.0);

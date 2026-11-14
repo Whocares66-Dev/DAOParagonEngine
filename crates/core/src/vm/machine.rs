@@ -1,5 +1,6 @@
 //! The instructions and the machine that runs them.
 
+use crate::math::Vec3;
 use std::collections::HashMap;
 use std::fmt;
 use std::sync::Arc;
@@ -467,14 +468,14 @@ impl Machine {
     }
 
     /// A vector, its x pushed first and z on top.
-    pub fn pop_vector(&mut self) -> Result<[f32; 3], String> {
+    pub fn pop_vector(&mut self) -> Result<Vec3, String> {
         let z = self.pop_float()?;
         let y = self.pop_float()?;
         let x = self.pop_float()?;
-        Ok([x, y, z])
+        Ok(Vec3::new(x, y, z))
     }
 
-    pub fn push_vector(&mut self, [x, y, z]: [f32; 3]) {
+    pub fn push_vector(&mut self, Vec3 { x, y, z }: Vec3) {
         self.stack.extend([Value::Float(x), Value::Float(y), Value::Float(z)]);
     }
 
@@ -872,17 +873,17 @@ impl Machine {
             Pair::VectorVector if matches!(op, Arith::Add | Arith::Sub) => {
                 let b = self.pop_vector()?;
                 let a = self.pop_vector()?;
-                self.push_vector(std::array::from_fn(|i| op.floats(a[i], b[i])));
+                self.push_vector(Vec3::new(op.floats(a.x, b.x), op.floats(a.y, b.y), op.floats(a.z, b.z)));
             }
             Pair::VectorFloat if matches!(op, Arith::Mul | Arith::Div) => {
                 let b = self.pop_float()?;
                 let a = self.pop_vector()?;
-                self.push_vector(a.map(|x| op.floats(x, b)));
+                self.push_vector(Vec3::new(op.floats(a.x, b), op.floats(a.y, b), op.floats(a.z, b)));
             }
             Pair::FloatVector if op == Arith::Mul => {
                 let b = self.pop_vector()?;
                 let a = self.pop_float()?;
-                self.push_vector(b.map(|x| a * x));
+                self.push_vector(Vec3::new(a * b.x, a * b.y, a * b.z));
             }
             other => return Err(format!("{op:?} of {other:?}")),
         }

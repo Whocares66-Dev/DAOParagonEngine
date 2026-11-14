@@ -172,6 +172,7 @@ mod tests {
     use super::*;
     use crate::render::material::{DaoCharacter, DaoStatic};
     use crate::render::render_path::Vanilla;
+    use crate::vector::ToCore;
     use bevy::ecs::system::RunSystemOnce;
 
     /// Fixture: how far over its focus the camera is, more than any cutoff height.
@@ -197,8 +198,8 @@ mod tests {
         });
         let mut camera = crate::camera::GameCamera::default();
         camera.set_on(true);
-        camera.placed = Some([0.0, 0.0, OVER]);
-        camera.focus = Some([0.0; 3]);
+        camera.placed = Some(Vec3::new(0.0, 0.0, OVER).core());
+        camera.focus = Some(Vec3::ZERO.core());
         world.insert_resource(camera);
         world.write_message(crate::camera::CameraReset);
         world

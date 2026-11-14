@@ -1,6 +1,8 @@
 //! An item as a save keeps it (issue #20), and an item restored from a save.
 
 use super::{ItemData, ItemProps, ItemTemplate, WEAPON_SLOTS, active_set, stats_of};
+use crate::math::Vec2;
+use crate::math::Vec3;
 use crate::vm::functions::Functions;
 use crate::vm::value::OBJECT_INVALID;
 use crate::world::{Locals, ObjectType};
@@ -8,8 +10,8 @@ use crate::world::{Locals, ObjectType};
 /// `SlotItemLocation::PositionToLocation` (0x00797420): an equipment item's saved `Position` as its slot and weapon set. Each
 /// float is converted with the x87 rounding mode set to toward zero (`FNSTCW`, `OR 0xC00` at 0x00797432, then `FISTP` for x and,
 /// at 0x00797465 and 0x00797472, for y), so it is truncated: slot 2.7 is slot 2.
-pub fn position_to_location(position: [f32; 2]) -> (i32, i32) {
-    (position[0].trunc() as i32, position[1].trunc() as i32)
+pub fn position_to_location(position: Vec2) -> (i32, i32) {
+    (position.x.trunc() as i32, position.y.trunc() as i32)
 }
 
 /// What a save keeps of an item (issue #20), over the template's.
@@ -101,7 +103,7 @@ pub fn restore_item(f: &mut Functions<'_>, owner: u32, saved: &SavedItem, holdin
         &tag,
         &saved.resref.to_ascii_lowercase(),
         OBJECT_INVALID,
-        [0.0; 3],
+        Vec3::ZERO,
     );
     let mut data = ItemData::of(&t);
     data.no_template = no_template;

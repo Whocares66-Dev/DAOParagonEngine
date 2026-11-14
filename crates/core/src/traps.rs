@@ -125,10 +125,11 @@ pub fn raise_placeable_collision_event(world: &mut World, placeable: u32, creatu
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::math::Vec3;
 
     fn world() -> (World, u32, u32) {
         let mut world = World::default();
-        let placeable = world.add(ObjectType::Placeable, "plc", "plc", 0, [0.0; 3]);
+        let placeable = world.add(ObjectType::Placeable, "plc", "plc", 0, Vec3::ZERO);
         let hero = world.hero();
         (world, placeable, hero)
     }
@@ -160,7 +161,7 @@ mod tests {
         assert!(!trap_on_use(&mut world, p, hero), "flag 0");
         // A user that is no creature leaves the use alone.
         world.get_mut(p).unwrap().state.insert(TRAP_FLAG, 1);
-        let other = world.add(ObjectType::Placeable, "o", "o", 0, [0.0; 3]);
+        let other = world.add(ObjectType::Placeable, "o", "o", 0, Vec3::ZERO);
         assert!(!trap_on_use(&mut world, p, other));
         assert_eq!(world.waiting(), 0);
     }

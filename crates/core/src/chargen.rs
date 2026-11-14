@@ -1457,6 +1457,7 @@ pub fn create_hero_from_chargen(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::math::Vec3;
 
     /// 0x00736680: creation's start refreshes the paperdoll's creature first, then raises CHARGEN_START (0x2C) for the
     /// message's creature with its mode; without a paperdoll only the event.
@@ -1663,14 +1664,14 @@ mod tests {
     fn the_paper_creatures_voice_is_put_at_the_listener_and_stays_there() {
         let paper = paper_creature_voice_at_listener(Some(7), Some(7));
         assert_eq!(
-            crate::audio::play_voice_emitter([1.0, 2.0, 3.0], paper, [4.0, 5.0, 6.0]),
-            [4.0, 5.0, 6.0]
+            crate::audio::play_voice_emitter(Vec3::new(1.0, 2.0, 3.0), paper, Vec3::new(4.0, 5.0, 6.0)),
+            Vec3::new(4.0, 5.0, 6.0)
         );
         assert!(!crate::audio::voice_follows_model(paper));
         let other = paper_creature_voice_at_listener(Some(8), Some(7));
         assert_eq!(
-            crate::audio::play_voice_emitter([1.0, 2.0, 3.0], other, [4.0, 5.0, 6.0]),
-            [1.0, 2.0, 3.0 + crate::audio::VOICE_EMITTER_HEIGHT]
+            crate::audio::play_voice_emitter(Vec3::new(1.0, 2.0, 3.0), other, Vec3::new(4.0, 5.0, 6.0)),
+            Vec3::new(1.0, 2.0, 3.0 + crate::audio::VOICE_EMITTER_HEIGHT)
         );
         assert!(crate::audio::voice_follows_model(other));
     }
@@ -2348,7 +2349,7 @@ mod tests {
             "other",
             "other",
             crate::vm::value::OBJECT_INVALID,
-            [0.0; 3],
+            Vec3::ZERO,
         );
         // A world is made with its hero: the hero deleted leaves the party's hero id naming no creature.
         let hero = world.hero();
@@ -2369,7 +2370,7 @@ mod tests {
             "other",
             "other",
             crate::vm::value::OBJECT_INVALID,
-            [0.0; 3],
+            Vec3::ZERO,
         );
         assert!(set_portrait_background(&mut world, 8.0));
         assert_eq!(world.get(hero).unwrap().creature.portrait_background, Some(8.0));
@@ -3577,9 +3578,15 @@ mod tests {
         let mut w = crate::World::default();
         w.tick(30.0);
         let old = w.hero();
-        let follower = w.add(crate::ObjectType::Creature, "alistair", "gen00fl_alistair", 1, [0.0; 3]);
+        let follower = w.add(
+            crate::ObjectType::Creature,
+            "alistair",
+            "gen00fl_alistair",
+            1,
+            Vec3::ZERO,
+        );
         crate::restore_follower_state(&mut w, follower, 1);
-        let aoe = w.add(crate::ObjectType::AreaOfEffect, "aura", "", 1, [0.0; 3]);
+        let aoe = w.add(crate::ObjectType::AreaOfEffect, "aura", "", 1, Vec3::ZERO);
         w.get_mut(aoe).unwrap().aoe.as_mut().unwrap().owner = follower;
         let party = w.party();
         w.get_mut(party).unwrap().state.insert("money", 250);
@@ -4163,6 +4170,7 @@ mod tests {
 #[cfg(test)]
 mod chargen_tests {
     use crate::chargen::{IMPORT_HERO, SavedHero, create_hero_from_chargen, reset_for_char_gen};
+    use crate::math::Vec3;
     use crate::script_commands::{GET_BACKGROUND_DEFAULTS_INDEX, START_CHAR_GEN};
     use crate::views::{HeroEntry, SaveEntry, SaveView};
     use crate::{ObjectType, World, party_members, restore_follower_state};
@@ -4190,9 +4198,9 @@ mod chargen_tests {
         let mut w = World::default();
         w.tick(30.0);
         let old = w.hero();
-        let follower = w.add(ObjectType::Creature, "alistair", "gen00fl_alistair", 1, [0.0; 3]);
+        let follower = w.add(ObjectType::Creature, "alistair", "gen00fl_alistair", 1, Vec3::ZERO);
         restore_follower_state(&mut w, follower, 1);
-        let aoe = w.add(ObjectType::AreaOfEffect, "aura", "", 1, [0.0; 3]);
+        let aoe = w.add(ObjectType::AreaOfEffect, "aura", "", 1, Vec3::ZERO);
         w.get_mut(aoe).unwrap().aoe.as_mut().unwrap().owner = follower;
         let party = w.party();
         w.get_mut(party).unwrap().state.insert("money", 250);
@@ -4417,7 +4425,7 @@ mod chargen_tests {
         use crate::test_support::{call, creature, world};
         let (mut w, area) = world();
         let hero = w.hero();
-        let c = creature(&mut w, area, 0, [0.0; 3]);
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
         assert_eq!(call(&mut w, hero, GET_BACKGROUND_DEFAULTS_INDEX, &[O(c)]), [I(-1)]);
     }
 

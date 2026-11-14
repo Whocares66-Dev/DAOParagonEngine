@@ -315,6 +315,7 @@ pub(crate) fn on_leave_pool(world: &mut World, who: u32) {
 mod tests {
     use super::*;
     use crate::ItemData;
+    use crate::math::Vec3;
     use crate::world::ObjectType;
 
     const POULTICE: i32 = 200_011;
@@ -364,7 +365,7 @@ mod tests {
     }
 
     fn item(world: &mut World, tag: &str, ability: i32) -> u32 {
-        let id = world.add(ObjectType::Item, tag, tag, crate::vm::value::OBJECT_INVALID, [0.0; 3]);
+        let id = world.add(ObjectType::Item, tag, tag, crate::vm::value::OBJECT_INVALID, Vec3::ZERO);
         let mut data = ItemData::of(&crate::items::ItemTemplate::default());
         data.ability = ability;
         data.stack = 1;
@@ -375,10 +376,10 @@ mod tests {
     /// A world with the hero, an active follower and an available one.
     fn party() -> (World, u32, u32, u32) {
         let mut world = World::default();
-        let area = world.add(ObjectType::Area, "a", "a", 2, [0.0; 3]);
+        let area = world.add(ObjectType::Area, "a", "a", 2, Vec3::ZERO);
         let hero = world.hero();
-        let active = world.add(ObjectType::Creature, "active", "active", area, [0.0; 3]);
-        let idle = world.add(ObjectType::Creature, "idle", "idle", area, [0.0; 3]);
+        let active = world.add(ObjectType::Creature, "active", "active", area, Vec3::ZERO);
+        let idle = world.add(ObjectType::Creature, "idle", "idle", area, Vec3::ZERO);
         crate::party::restore_follower_state(&mut world, active, 1);
         crate::party::restore_follower_state(&mut world, idle, 2);
         (world, hero, active, idle)
@@ -462,8 +463,8 @@ mod tests {
         let (mut world, ..) = party();
         let it = item(&mut world, "pot", POULTICE);
         on_item_added(&mut world, it);
-        let area = world.add(ObjectType::Area, "b", "b", 2, [0.0; 3]);
-        let late = world.add(ObjectType::Creature, "late", "late", area, [0.0; 3]);
+        let area = world.add(ObjectType::Area, "b", "b", 2, Vec3::ZERO);
+        let late = world.add(ObjectType::Creature, "late", "late", area, Vec3::ZERO);
         assert!(instance_of(&world, late, POULTICE, "pot").is_none());
         crate::party::restore_follower_state(&mut world, late, crate::party::AVAILABLE);
         on_join_pool(&mut world, late);

@@ -5,18 +5,17 @@
 //! added that the exe lacks: a rule that needs an operation finds the exe's first.
 //!
 //! The exe's packed single instructions (`SUBPS`, `ADDPS`, `MULPS`) are plain `f32` arithmetic. Its x87 code keeps a result
-//! in the register until it stores it, and how wide the register rounds is the thread's precision control: the operations
-//! written here for these types are `f32` arithmetic in the exe's order of operations, and a function carried over from an
-//! earlier reading keeps that reading's widths (some hold a sum in `f64` up to the exe's float store). Where the exe takes
-//! a reciprocal or a reciprocal square root by the processor's estimate with a Newton step (`RCPSS`, `RSQRTSS`), the exact
-//! value is used and the function says so.
+//! in the register until it stores it: a sum of products is written here in `f64`, in the exe's order, and rounded to `f32`
+//! where the exe stores a float. A function whose reading is older than these types keeps that reading's widths (some sum
+//! in `f32` throughout). Where the exe takes a reciprocal or a reciprocal square root by the processor's estimate with a
+//! Newton step (`RCPSS`, `RSQRTSS`), the exact value is used and the function says so.
 //!
 //! The exe has two vector layouts, `Vector3` (three floats) and `Math::Vector4f` (four, aligned, w 1 for a point), and no
 //! two-component one: its 2D code runs the same functions over a copy with z 0 (as `Vector3::AngleBetweenRadians` does at
 //! 0x004D4C40) or reads only x and y. [`Vec3`] stands for both layouts' x, y and z, and [`Vec2`] for a vector whose z the
 //! exe zeroes or never reads.
 //!
-//! [`legacy`] holds the formulas rules were written with before these types existed and that are not the exe's. The app
+//! [`legacy`] holds the one formula still in use that is not the exe's, until its rule is compared with the exe. The app
 //! keeps glam for Bevy and converts where it calls the rules.
 
 pub mod angle;

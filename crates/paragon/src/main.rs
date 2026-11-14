@@ -18,6 +18,7 @@ mod movement;
 mod render;
 mod save;
 mod ui;
+mod vector;
 mod world;
 use paragon_convert as convert;
 #[cfg(feature = "remote")]

@@ -65,6 +65,7 @@
 //! shortest way along the map file's trails from the party's pin to the destination and splits it at the random encounter
 //! (`build_route`, `route`); the movie reads the two halves under `WorldMap.PrimaryMap.TravelPath*RandomEncounter`.
 
+use crate::math::Vec3;
 use crate::vm::commands::{
     CLOSE_PRIMARY_WORLD_MAP, OPEN_PRIMARY_WORLD_MAP, SET_WORLD_MAP_GUI_STATUS, SET_WORLD_MAP_LOCATION_LOC_NAME,
     SET_WORLD_MAP_LOCATION_STATUS, SET_WORLD_MAP_PLAYER_LOCATION, SET_WORLD_MAP_PRIMARY, SET_WORLD_MAP_SECONDARY,
@@ -406,10 +407,10 @@ impl World {
     pub fn add_world_maps(&mut self, defs: Vec<MapDef>) {
         let module = self.module();
         for def in merge_loaded_maps(defs) {
-            let map = self.add(ObjectType::Map, &def.tag, &def.tag, module, [0.0; 3]);
+            let map = self.add(ObjectType::Map, &def.tag, &def.tag, module, Vec3::ZERO);
             let mut pins = Vec::new();
             for p in def.pins {
-                let id = self.add(ObjectType::MapPatch, &p.tag, &p.tag, module, [0.0; 3]);
+                let id = self.add(ObjectType::MapPatch, &p.tag, &p.tag, module, Vec3::ZERO);
                 let (status, name) = (p.state, p.name);
                 self.interface.world_map.pins.insert(
                     id,
@@ -913,6 +914,7 @@ pub const FALLBACK_LANGUAGE: &str = "en-us";
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::math::Vec3;
     use crate::vm::commands::{
         OPEN_PRIMARY_WORLD_MAP, SET_WORLD_MAP_LOCATION_STATUS, SET_WORLD_MAP_PLAYER_LOCATION, SET_WORLD_MAP_PRIMARY,
         WORLD_MAP_COMPLETE_RANDOM_ENCOUNTER, WORLD_MAP_START_TRAVELLING,
@@ -1074,7 +1076,7 @@ mod tests {
 
     fn add_area(w: &mut World, tag: &str) {
         let module = w.module();
-        w.add(ObjectType::Area, tag, tag, module, [0.0; 3]);
+        w.add(ObjectType::Area, tag, tag, module, Vec3::ZERO);
     }
 
     fn run(w: &mut World, ops: Vec<Op>) -> Vec<Value> {
@@ -1167,7 +1169,7 @@ mod tests {
             "lot100ar_lothering",
             "lot100ar_lothering",
             w.module(),
-            [0.0; 3],
+            Vec3::ZERO,
         );
         let hero = w.hero();
         w.get_mut(hero).unwrap().area = area;
@@ -1807,7 +1809,7 @@ mod tests {
         w.interface.world_map.primary = map;
         assert!(!w.world_map_swap_maps(), "no secondary");
         assert_eq!(w.interface.world_map.primary, map, "nothing changed");
-        let other = w.add(ObjectType::Map, "wm_und", "wm_und", w.module(), [0.0; 3]);
+        let other = w.add(ObjectType::Map, "wm_und", "wm_und", w.module(), Vec3::ZERO);
         w.interface.world_map.maps.insert(
             other,
             Map {
@@ -1831,7 +1833,7 @@ mod tests {
     #[test]
     fn a_saves_secondary_map_comes_back() {
         let (mut w, map, ..) = world();
-        let other = w.add(ObjectType::Map, "wm_und", "wm_und", w.module(), [0.0; 3]);
+        let other = w.add(ObjectType::Map, "wm_und", "wm_und", w.module(), Vec3::ZERO);
         w.interface.world_map.maps.insert(
             other,
             Map {

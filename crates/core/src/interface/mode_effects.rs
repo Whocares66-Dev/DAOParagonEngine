@@ -8,6 +8,7 @@
 //! step (the load's work, the screens) stays the host's. These are the rules it follows.
 
 use super::game_mode::GameMode;
+use crate::math::Vec3;
 
 /// The loading mode's kind (`GameModeLoadingData` +0, `GameModeLoading::GetLoadKind` 0x006C58D0), which is also its state:
 /// `Update` (0x006C9680) runs the routine of the kind, then `GameMode::Update`.
@@ -571,7 +572,7 @@ pub fn fly_cam_clip_change(previous: Option<GameMode>, mode: GameMode) -> Option
 
 /// The distance in the plane from a position to the camera rig's focus point (`GameModes::DistanceToFocus2D` 0x007C4A10): 0
 /// where there is no controller or rig. `focus` is the rig's focus (its vtable +0x30), none for no rig.
-pub fn distance_to_focus_2d(position: [f32; 3], focus: Option<[f32; 3]>) -> f32 {
+pub fn distance_to_focus_2d(position: Vec3, focus: Option<Vec3>) -> f32 {
     focus.map_or(0.0, |f| crate::combat::perception::distance_2d(position, f)) // CALL 0x0067A000 at 0x007C4A4C
 }
 
@@ -957,10 +958,19 @@ mod tests {
     /// 0 with no rig (0x007C4A19).
     #[test]
     fn distance_to_focus_2d_is_distance_2d_to_the_focus() {
-        assert_eq!(distance_to_focus_2d([1.0, 2.0, 50.0], Some([-2.0, -2.0, -7.0])), 5.0);
-        assert_eq!(distance_to_focus_2d([2.0, 3.0, 0.0], Some([2.0, 3.0, 100.0])), 0.0);
-        assert_eq!(distance_to_focus_2d([3e19, 0.0, 0.0], Some([0.0; 3])), f32::INFINITY);
-        assert_eq!(distance_to_focus_2d([3e19, 0.0, 0.0], None), 0.0);
+        assert_eq!(
+            distance_to_focus_2d(Vec3::new(1.0, 2.0, 50.0), Some(Vec3::new(-2.0, -2.0, -7.0))),
+            5.0
+        );
+        assert_eq!(
+            distance_to_focus_2d(Vec3::new(2.0, 3.0, 0.0), Some(Vec3::new(2.0, 3.0, 100.0))),
+            0.0
+        );
+        assert_eq!(
+            distance_to_focus_2d(Vec3::new(3e19, 0.0, 0.0), Some(Vec3::ZERO)),
+            f32::INFINITY
+        );
+        assert_eq!(distance_to_focus_2d(Vec3::new(3e19, 0.0, 0.0), None), 0.0);
     }
 
     #[test]
@@ -969,8 +979,11 @@ mod tests {
         assert!(flags.is_finished());
         flags.active = true;
         assert!(!flags.is_finished());
-        assert_eq!(distance_to_focus_2d([3.0, 4.0, 9.0], Some([0.0, 0.0, 0.0])), 5.0);
-        assert_eq!(distance_to_focus_2d([3.0, 4.0, 9.0], None), 0.0);
+        assert_eq!(
+            distance_to_focus_2d(Vec3::new(3.0, 4.0, 9.0), Some(Vec3::new(0.0, 0.0, 0.0))),
+            5.0
+        );
+        assert_eq!(distance_to_focus_2d(Vec3::new(3.0, 4.0, 9.0), None), 0.0);
         let mut creation = CharGenMode::default();
         assert!(creation.is_interruptible());
         creation.finished = true;

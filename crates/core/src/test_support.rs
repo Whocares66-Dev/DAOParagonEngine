@@ -2,6 +2,7 @@
 //! updated), a script command run as a script runs it, and the events queued.
 #![allow(dead_code)] // the helpers serve tests in many modules; not every test build uses each
 
+use crate::math::Vec3;
 use std::sync::Arc;
 
 use crate::{Functions, Machine, ObjectType, Op, Script, Value, World};
@@ -9,7 +10,7 @@ use crate::{Functions, Machine, ObjectType, Op, Script, Value, World};
 /// A world, its area, and the hero in it, inactive (it perceives and is perceived by none, and takes no turn of its own).
 pub(crate) fn world() -> (World, u32) {
     let mut w = World::default();
-    let area = w.add(ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
+    let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
     let hero = w.hero();
     w.get_mut(hero).unwrap().area = area;
     w.get_mut(hero).unwrap().active = false;
@@ -17,7 +18,7 @@ pub(crate) fn world() -> (World, u32) {
 }
 
 /// A creature of `group` at `at` in `area`.
-pub(crate) fn creature(w: &mut World, area: u32, group: i32, at: [f32; 3]) -> u32 {
+pub(crate) fn creature(w: &mut World, area: u32, group: i32, at: Vec3) -> u32 {
     let c = w.add(ObjectType::Creature, "c", "c", area, at);
     w.get_mut(c).unwrap().state.insert("group", group);
     c

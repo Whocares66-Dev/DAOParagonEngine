@@ -14,6 +14,7 @@ use super::performer::{
 use super::route::{Searching, Then, mover_of, step_search};
 use super::{FAILED, ScriptCache, ScriptObject, ScriptTrace, ScriptWorld, creature_clock, with_functions};
 use crate::creature::clipset::{ClipSet, PAUSE_ROW};
+use crate::vector::{ToCore, ToGlam};
 use bevy::prelude::*;
 use paragon_core::carry_out::{self, Resume, resume_of};
 use paragon_core::{
@@ -584,7 +585,7 @@ pub(crate) fn carry_out(
             && (performer.moving || performer.searching.is_some())
             && world.0.get(object.0).and_then(|o| o.current.as_ref()).map(|c| c.id) == Some(follow.command)
         {
-            let target = world.0.get(follow.target).map(|t| Vec3::from_array(t.position));
+            let target = world.0.get(follow.target).map(|t| t.position.glam());
             let gone = target.is_none()
                 || move_update::target_gone(
                     world.0.is_dead(follow.target),
@@ -622,9 +623,9 @@ pub(crate) fn carry_out(
             if let Some(there) = target
                 && !matches!(performer.blocked, paragon_core::in_way::Blocked::Waiting(_))
                 && paragon_core::approach::goal_moved(
-                    Some(follow.seen.to_array()),
-                    at.translation.truncate().to_array(),
-                    there.truncate().to_array(),
+                    Some(follow.seen.core()),
+                    at.translation.truncate().core(),
+                    there.truncate().core(),
                     stop_left,
                 )
             {
@@ -706,7 +707,7 @@ pub(crate) fn carry_out(
                     .and_then(|c| c.location)
             })
         {
-            let to = Vec3::from_array(to.position);
+            let to = to.position.glam();
             // The request clears flag 3 (0x007A9307).
             if let Some(c) = world.0.get_mut(object.0).and_then(|o| o.current.as_mut()) {
                 c.set_flag(paragon_core::FLAG_REGOAL, false);
@@ -878,8 +879,8 @@ pub(crate) fn carry_out(
                 let verdict = paragon_core::in_way::step(
                     &mut f,
                     object.0,
-                    at.translation.to_array(),
-                    (next - at.translation).to_array(),
+                    at.translation.core(),
+                    (next - at.translation).core(),
                     follow,
                     in_combat,
                     &mut performer.blocked,
@@ -910,7 +911,7 @@ pub(crate) fn carry_out(
                     walker.move_target = paragon_core::strafe::within_approach_range(
                         &f,
                         object.0,
-                        goal.to_array(),
+                        goal.core(),
                         false,
                         walker.move_target.is_some(),
                     );
@@ -929,8 +930,8 @@ pub(crate) fn carry_out(
                     true,
                     Some(performer.blocked.state()),
                     object.0,
-                    [at.translation.x, at.translation.y],
-                    [forward.x, forward.y],
+                    Vec2::new(at.translation.x, at.translation.y).core(),
+                    Vec2::new(forward.x, forward.y).core(),
                     space,
                 ) {
                     performer.blocked.keep();
@@ -992,7 +993,7 @@ pub(crate) fn carry_out(
                 // (sub-action 52, 0x007A9BD0) call 0x007A9130 with the parameter 7, as `MoveToLocation` does (0x007A9BB9).
                 if (performer.band.is_some() || walker.next < walker.path.len())
                     && performer.stall.stood(
-                        at.translation.truncate().to_array(),
+                        at.translation.truncate().core(),
                         update_ms,
                         paragon_core::approach::quick_stall(&world.0, object.0),
                         paragon_core::ai_level(&world.0, object.0),
@@ -1353,11 +1354,7 @@ pub(crate) fn carry_out(
             let file = command.strings.first().cloned().unwrap_or_default();
             let Some((there, radius, facing)) = world.0.get(target).map(|o| {
                 let way = paragon_core::doors::facing_direction(o.facing());
-                (
-                    Vec3::from_array(o.position),
-                    o.interaction_radius,
-                    [way[0], way[1], 0.0],
-                )
+                (o.position.glam(), o.interaction_radius, way.extend(0.0))
             }) else {
                 // The exe faults on a missing target (no check at 0x00745355).
                 world.0.complete(object.0, FAILED);
@@ -1369,18 +1366,17 @@ pub(crate) fn carry_out(
             let here = at.translation;
             performer.talk_face = None;
             let (goal, range, follow) =
-                match carry_out::talk_approach(radius, personal_space, there.to_array(), facing, here.to_array()) {
+                match carry_out::talk_approach(radius, personal_space, there.core(), facing, here.core()) {
                     carry_out::TalkApproach::Follow { reach } => {
-                        if carry_out::within_talk_reach(here.truncate().to_array(), there.truncate().to_array(), reach)
-                        {
+                        if carry_out::within_talk_reach(here.truncate().core(), there.truncate().core(), reach) {
                             begin_talk(&mut world.0, &mut performer, target, object.0, file);
                             continue;
                         }
                         (there, (reach, 0.0), true)
                     }
                     carry_out::TalkApproach::ToSpot { spot, range, face } => {
-                        performer.talk_face = Some(Vec3::from_array(face));
-                        (Vec3::from_array(spot), (range, 0.0), false)
+                        performer.talk_face = Some(face.glam());
+                        (spot.glam(), (range, 0.0), false)
                     }
                     carry_out::TalkApproach::Here => {
                         begin_talk(&mut world.0, &mut performer, target, object.0, file);
@@ -1547,11 +1543,11 @@ pub(crate) fn carry_out(
             let mut answer = SUCCESSFUL;
             if let (true, Some(l)) = (is_creature, command.location) {
                 let mover = super::route::mover_of(&install.0, &world.0, object.0);
-                let walks = |from: [f32; 3], to: [f32; 3]| {
+                let walks = |from: paragon_core::math::Vec3, to: paragon_core::math::Vec3| {
                     // `CanWalkStraight` (0x00A46710) with flags 1 and 1 (PUSH 1, PUSH 1 at 0x007A2D40): the creature stamps and the
                     // placeable counter not minded. No grid: nothing stands in the way.
                     grid.as_deref().is_none_or(|g| {
-                        g.0.direct_flagged(Vec2::new(from[0], from[1]), Vec2::new(to[0], to[1]), mover, true, true)
+                        g.0.direct_flagged(Vec2::new(from.x, from.y), Vec2::new(to.x, to.y), mover, true, true)
                     })
                 };
                 let skip_walk_test = command.flags.first().copied().unwrap_or(false);
@@ -1571,7 +1567,7 @@ pub(crate) fn carry_out(
                     paragon_core::carry_out::Fly::Failed(code) => answer = code,
                     paragon_core::carry_out::Fly::Done => {}
                     paragon_core::carry_out::Fly::Play { .. } => {
-                        at.translation = Vec3::from_array(l.position);
+                        at.translation = l.position.glam();
                         walker.facing = l.facing.to_radians();
                         at.rotation = Quat::from_rotation_z(walker.facing);
                         walker.stop_movement(true);
@@ -1627,7 +1623,7 @@ pub(crate) fn carry_out(
                 world.0.complete(object.0, FAILED);
                 continue;
             };
-            let Some(there) = world.0.get(target).map(|o| Vec3::from_array(o.position)) else {
+            let Some(there) = world.0.get(target).map(|o| o.position.glam()) else {
                 world.0.complete(object.0, FAILED);
                 continue;
             };
@@ -1665,11 +1661,7 @@ pub(crate) fn carry_out(
                 continue;
             };
             let spot_floor = grid.as_ref().map_or(0.0, |g| g.0.grid_height_at(spot));
-            if paragon_core::approach::in_melee_reach(
-                there.to_array(),
-                here.to_array(),
-                spot.extend(spot_floor).to_array(),
-            ) {
+            if paragon_core::approach::in_melee_reach(there.core(), here.core(), spot.extend(spot_floor).core()) {
                 use_placeable(&mut world, &install.0, &mut cache, talks.as_deref(), target, object.0);
                 world.0.complete(object.0, SUCCESSFUL);
                 continue;
@@ -1712,7 +1704,7 @@ pub(crate) fn carry_out(
         if command.kind == MOVE_TO_OBJECT
             && let Some(target) = command.objects.first().and_then(|o| world.0.get(*o))
         {
-            let there = Vec3::from_array(target.position).truncate();
+            let there = target.position.glam().truncate();
             let placeable = target.kind == paragon_core::ObjectType::Placeable;
             let here = at.translation.truncate();
             // ApproachRanged (0x007AA200) clamps floats 0 and 1 first (ClampRangeFloats 0x007A2270), tests the band
@@ -1749,14 +1741,7 @@ pub(crate) fn carry_out(
             // The countdown, armed at the approach's first run where float 5 is above 0 (0x007AA6A8, 0x007AA312).
             let timer = paragon_core::approach::approach_timeout(&command)
                 .map(|t| paragon_core::approach::Approach::new(now, Some(t)));
-            if carry_out::approach_searches(
-                placeable,
-                flee.is_some(),
-                here.to_array(),
-                there.to_array(),
-                range,
-                least,
-            ) {
+            if carry_out::approach_searches(placeable, flee.is_some(), here.core(), there.core(), range, least) {
                 performer.follow = (!placeable && flee.is_none()).then_some(move_update::Follow {
                     command: command.id,
                     target: command.objects[0],
@@ -1799,17 +1784,17 @@ pub(crate) fn carry_out(
                     // walk (Direct 0x00A626F0) fails at its first sample.
                     let goal = g.0.with_lifted(object.0, |grid| {
                         paragon_core::flee_goal(
-                            here.to_array(),
-                            there.to_array(),
+                            here.core(),
+                            there.core(),
                             away,
                             space,
                             &mut |n| world.0.random_below(n),
                             // IsFree's radius, half the size (`MovementPath::IsFree` 0x00A62A90).
-                            &|p, strict| grid.is_free_with(Vec2::from_array(p), space * 0.5, false, strict),
-                            &|p| grid.direct(here, Vec2::from_array(p), mover),
+                            &|p, strict| grid.is_free_with(p.glam(), space * 0.5, false, strict),
+                            &|p| grid.direct(here, p.glam(), mover),
                         )
                     })?;
-                    let goal = Vec2::from_array(goal);
+                    let goal = goal.glam();
                     Some(vec![at.translation, goal.extend(g.0.ground(goal))])
                 } else {
                     Some(vec![at.translation])
@@ -1819,8 +1804,14 @@ pub(crate) fn carry_out(
                 Some(path) if path.len() >= 2 => {
                     // The path is the whole walk here, its start the creature's place and its goal the away goal (`SetStart` 0x00A62990,
                     // `SetGoal` 0x00A629C0 in `RequestPath` 0x0073EA80).
-                    let (start, goal) = (path[0].to_array(), path[path.len() - 1].to_array());
-                    walker.running = runs(run_flag(&command), fighting(&world.0, object.0), start, goal, &path);
+                    let (start, goal) = (path[0].core(), path[path.len() - 1].core());
+                    walker.running = runs(
+                        run_flag(&command),
+                        fighting(&world.0, object.0),
+                        start,
+                        goal,
+                        &path.iter().map(|p| p.core()).collect::<Vec<_>>(),
+                    );
                     // Away from the target: the away goal is vector 1, float 2 = float 0 - float 1 (0x007A99E5's twin, 0x007AA2B5).
                     performer.band = path
                         .last()
@@ -1849,7 +1840,7 @@ pub(crate) fn carry_out(
                     .and_then(|o| world.0.get(*o))
                     .map(|o| o.position),
             };
-            let Some(target) = target.map(Vec3::from_array) else {
+            let Some(target) = target.glam() else {
                 if trace {
                     info!(
                         "{now:.2} s: object {} has no target to move to ({:?})",
@@ -1896,22 +1887,23 @@ pub(crate) fn carry_out(
                         with_functions(&mut world, &install.0, &mut cache, talks.as_deref(), |f| {
                             match paragon_core::jump_point_of_placeable(f.world, f.data, to) {
                                 Some((spot, way)) => {
-                                    face = (way[0] != 0.0 || way[1] != 0.0).then(|| f32::atan2(-way[0], way[1]));
+                                    face = (way.x != 0.0 || way.y != 0.0).then(|| f32::atan2(-way.x, way.y));
                                     Some(spot)
                                 }
                                 None => paragon_core::jump_spot(f, object.0, to),
                             }
                         })
-                        .map_or(target, Vec3::from_array)
+                        .map_or(target, |spot| spot.glam())
                     }
                     // JumpToLocation (0x007A4100): a party member sent onto the controlled creature's own spot takes its slot
                     // of the arrival formation (0x007A426A, `PlaceInPartyFormation` 0x006AA440).
-                    (JUMP_TO_LOCATION, _) => Vec3::from_array(paragon_core::place_in_party_formation(
+                    (JUMP_TO_LOCATION, _) => paragon_core::place_in_party_formation(
                         // 0x007A426A in JumpToLocation (0x007A4100)
                         &world.0,
                         object.0,
-                        target.to_array(),
-                    )),
+                        target.core(),
+                    )
+                    .glam(),
                     _ => target,
                 };
                 let reach = carry_out::jump_reach(command.kind);
@@ -1969,7 +1961,7 @@ pub(crate) fn carry_out(
                 {
                     let orientation = command.location.map(|l| l.vector());
                     with_functions(&mut world, &install.0, &mut cache, talks.as_deref(), |f| {
-                        f.set_location(object.0, area, target.to_array(), orientation);
+                        f.set_location(object.0, area, target.core(), orientation);
                     });
                     walker.stop_movement(true);
                     world.0.complete(object.0, SUCCESSFUL);
@@ -1978,9 +1970,9 @@ pub(crate) fn carry_out(
                 // The jump ends in SetPosition, whose snap (0x006B1790, placement.rs) moves the creature off a shape or
                 // another creature's controller its capsule would overlap there.
                 let target = with_functions(&mut world, &install.0, &mut cache, talks.as_deref(), |f| {
-                    f.snap_placement(object.0, target.to_array())
+                    f.snap_placement(object.0, target.core())
                 });
-                let target = Vec3::from_array(target);
+                let target = target.glam();
                 at.translation = target;
                 // SetPositionBase stores the place at once: the next creature's jump this frame (a party sent to one
                 // waypoint) reads it among the creatures' discs.
@@ -1991,10 +1983,10 @@ pub(crate) fn carry_out(
                     && let Some(l) = command.location
                 {
                     let v = l.vector();
-                    face = Some(f32::atan2(-v[0], v[1]));
+                    face = Some(f32::atan2(-v.x, v.y));
                 }
                 if let Some(o) = world.0.get_mut(object.0) {
-                    o.position = target.to_array();
+                    o.position = target.core();
                     match (command.kind, command.location, face) {
                         (JUMP_TO_LOCATION, Some(l), _) => o.orientation = l.vector(),
                         (_, _, Some(facing)) => o.set_facing(facing.to_degrees()),
@@ -2255,7 +2247,7 @@ fn turn_run(
     facing: f32,
     target: f32,
 ) -> paragon_core::TurnRun {
-    let way = [-target.sin(), target.cos(), 0.0];
+    let way = paragon_core::math::Vec3::new(-target.sin(), target.cos(), 0.0);
     with_functions(world, install, cache, talks, |f| {
         paragon_core::turn_toward_run(f, object, way, facing.to_degrees())
     })

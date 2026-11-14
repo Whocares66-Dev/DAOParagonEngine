@@ -43,6 +43,7 @@ use crate::conversation::cutscene::{Acting, Cutscenes};
 use crate::conversation::dialogue::Dialogue;
 use crate::creature::clipset::ClipSet;
 use crate::scripting::{ScriptObject, ScriptWorld};
+use crate::vector::{ToCore, ToGlam};
 use bevy::app::AnimationSystems;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
@@ -52,7 +53,7 @@ use paragon_core::animation::look_at::{
     Slot2, Which, attack_slot, controlled_look_offset, eyes_of, model_level_at_most_2_or_null, object_eye_placement,
     pick, update_look_at,
 };
-use paragon_core::animation::quat::Quat as CoreQuat;
+use paragon_core::math::Quat as CoreQuat;
 
 /// The bones the look turns, by name in lower case: the head's, the eyes' and the body's.
 pub const BONES: [&str; 9] = [
@@ -112,13 +113,13 @@ pub(crate) fn controlled_look(
     let mut cursor_cleared = false;
     let mut offset = (0.0, 0.0);
     if let (true, Some((lead_entity, _, at)), Some(camera)) = (active, lead, camera) {
-        let view = camera.eye_and_focus().map(|(eye, focus)| (focus - eye).to_array());
+        let view = camera.eye_and_focus().map(|(eye, focus)| (focus - eye).core());
         let facing = at.rotation.to_euler(EulerRot::ZXY).0;
-        let facing = [-facing.sin(), facing.cos(), 0.0];
+        let facing = Vec3::new(-facing.sin(), facing.cos(), 0.0);
         let free_look = inputs
             .as_deref()
             .is_some_and(|i| i.is_down(crate::input::NumberedInput::FreeLookMode));
-        offset = controlled_look_offset(view, facing, free_look, camera.is_tactical_view());
+        offset = controlled_look_offset(view, facing.core(), free_look, camera.is_tactical_view());
         let globals = figures
             .iter()
             .find(|(of, _)| of.0 == lead_entity)
@@ -448,7 +449,7 @@ pub(crate) fn look_at(
                 Some(
                     object
                         .and_then(|o| eyes_of(&world.0, o, None))
-                        .map_or(at + Vec3::Z * NO_MODEL_EYES, Vec3::from_array),
+                        .map_or(at + Vec3::Z * NO_MODEL_EYES, ToGlam::glam),
                 )
             });
             (entity, (track, eyes))
@@ -516,12 +517,12 @@ pub(crate) fn look_at(
             .filter(|pose| !pose.hooks.is_empty());
         let placement = object_eye_placement(
             pose.as_ref(),
-            at.translation.to_array(),
-            [-facing_now.sin(), facing_now.cos(), 0.0],
+            at.translation.core(),
+            Vec3::new(-facing_now.sin(), facing_now.cos(), 0.0).core(),
             Some(&look.parts),
             None,
         );
-        let eye = Vec3::from_array(placement.position);
+        let eye = placement.position.glam();
         // Slot 1: set at each line with no cut, cleared for every participant at the conversation's end
         // (0x007F108A).
         let was_talking = look.talk.is_some();
@@ -599,7 +600,7 @@ pub(crate) fn look_at(
         // (`LookAt::Update` 0x006CAD80, 0x006CADFD).
         let level = object.map(|_| lods.map_or(-1, |l| l.level()));
         let far = !model_level_at_most_2_or_null(level);
-        let mut forward = Vec3::Y.to_array();
+        let mut forward = Vec3::Y.core();
         // A head-tracking actor a cut has bound is placed as `RealignOrientation` places it (0x007D0850, which `UpdateBetweenCategories`
         // calls at 0x007D871F for an actor `HasHeadtrackingAction` says has one, 0x007D86B9, and `ActionHeadtracking::Update` at
         // 0x007D0DB4): at a step that made the call only, with `GetModelPlacement` (CALL at 0x007D091A), the model's offset passed
@@ -625,13 +626,13 @@ pub(crate) fn look_at(
         let up = placement.up.unwrap_or(CoreQuat::IDENTITY);
         match realign {
             Some((realign, true)) => {
-                look.aim.realign_placement(eye.to_array(), rotation, up, realign) // GetModelPlacement 0x007D091A, Dot4 0x007D093D, SetEyePlacement 0x007D09A7
+                look.aim.realign_placement(eye.core(), rotation, up, realign) // GetModelPlacement 0x007D091A, Dot4 0x007D093D, SetEyePlacement 0x007D09A7
             }
             Some((_, false)) => {}
             // UpdateLookAt (CALL from RefreshIsInParty at 0x006BD575) runs LookAt::Update only with the byte set.
             None if look.aim.is_updating() /* CALL 0x006BD575 */ && look.aim.mode == Mode::Automatic && !dead && !far =>
             {
-                forward = look.aim.place(eye.to_array(), rotation, up); // 0x006CAE8E 0x006CAECC 0x0069EB16
+                forward = look.aim.place(eye.core(), rotation, up); // 0x006CAE8E 0x006CAECC 0x0069EB16
             }
             None => {}
         }
@@ -648,7 +649,7 @@ pub(crate) fn look_at(
         let aimed = look.aim.mode == Mode::Automatic && look.aim.is_aimed();
         let returning = look.aim.mode == Mode::Returning;
         let step = update_look_at(updating, dead, far, aimed, returning); // CALL 0x006BD575 (RefreshIsInParty)
-        let target: Option<[f32; 3]> = if step == LookStep::Hold {
+        let target: Option<paragon_core::math::Vec3> = if step == LookStep::Hold {
             hold = true;
             None
         } else if step == LookStep::Snap {
@@ -671,7 +672,7 @@ pub(crate) fn look_at(
                         look.glance.multiplier = track.speed;
                         look.parts.set_turn_speed_multiplier(track.speed);
                     }
-                    eyes.map(|e| e.to_array())
+                    eyes.core()
                 }
                 None => {
                     hold = true;
@@ -700,7 +701,7 @@ pub(crate) fn look_at(
                 (!stealthed).then(|| eyes_of(&world.0, id, Some(&filled.aim))).flatten()
             };
             let target = pick(
-                eye.to_array(),
+                eye.core(),
                 forward,
                 [
                     place(filled.slot),
@@ -796,8 +797,9 @@ mod figure_tests {
 
 #[cfg(test)]
 mod core_quat_tests {
+    use crate::vector::{ToCore, ToGlam};
     use bevy::prelude::*;
-    use paragon_core::animation::quat::Quat as Core;
+    use paragon_core::math::Quat as Core;
 
     fn lcg(seed: &mut u32) -> f32 {
         *seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
@@ -809,7 +811,7 @@ mod core_quat_tests {
     }
 
     fn core(q: Quat) -> Core {
-        Core::from_xyzw(q.x, q.y, q.z, q.w)
+        q.core()
     }
 
     fn near(a: Core, b: Quat) -> bool {
@@ -818,31 +820,27 @@ mod core_quat_tests {
         (d.abs() - 1.0).abs() < 1e-5
     }
 
-    /// The core's quaternion (paragon_core::animation::quat), which the look-at's and the tilt's rules run on, is glam's: the
-    /// product, a vector turned, the shortest arc, slerp, and the ZXY angles.
+    /// The core's quaternion (paragon_core::math::Quat), which the look-at's and the tilt's rules run on, is the exe's
+    /// (`Quaternion::Multiply` 0x004CB640, `RotateVector` 0x004CB6D0, `Slerp` 0x004CBC10), and turns as glam's does within
+    /// a tolerance: the product, a vector turned and slerp. The exe's slerp differs by design in the last digits (its own
+    /// fast sine and arctangent, and a straight-line case it does not normalise), so it is held to the same rotation, not
+    /// the same bits. Its yaw and pitch (`Quaternion::Yaw` 0x004EE310, `Pitch` 0x004EE370, degrees) are glam's ZXY angles.
     #[test]
-    fn the_cores_quaternion_is_glams() {
+    fn the_cores_quaternion_turns_as_glams() {
         let mut seed = 12345;
         for _ in 0..500 {
             let (a, b) = (unit(&mut seed), unit(&mut seed));
             assert!(near(core(a) * core(b), a * b));
             let v = Vec3::new(lcg(&mut seed), lcg(&mut seed), lcg(&mut seed));
-            let turned = core(a).rotate(v.to_array());
-            assert!(Vec3::from_array(turned).distance(a * v) < 1e-5);
-            let (x, y) = (
-                v.normalize(),
-                Vec3::new(lcg(&mut seed), lcg(&mut seed), lcg(&mut seed)).normalize(),
-            );
-            assert!(near(
-                Core::from_rotation_arc(x.to_array(), y.to_array()),
-                Quat::from_rotation_arc(x, y)
-            ));
+            let turned = core(a).rotate(v.core());
+            assert!(turned.glam().distance(a * v) < 1e-5);
             let s = lcg(&mut seed).abs();
             let slerped = core(a).slerp(core(b), s);
             assert!(near(slerped, a.slerp(b, s)), "slerp");
-            let (yaw, pitch, roll) = a.to_euler(EulerRot::ZXY);
-            let (cy, cp, cr) = core(a).to_euler_zxy();
-            assert!((cy - yaw).abs() < 1e-4 && (cp - pitch).abs() < 1e-4 && (cr - roll).abs() < 1e-4);
+            let (yaw, pitch, _) = a.to_euler(EulerRot::ZXY);
+            let radians = paragon_core::math::angle::degrees_to_radians;
+            let (cy, cp) = (radians(core(a).yaw()), radians(core(a).pitch()));
+            assert!((cy - yaw).abs() < 1e-4 && (cp - pitch).abs() < 1e-4, "yaw and pitch");
             let (y, p) = (lcg(&mut seed) * 1.5, lcg(&mut seed) * 1.5);
             assert!(near(
                 Core::from_yaw_pitch(y, p),

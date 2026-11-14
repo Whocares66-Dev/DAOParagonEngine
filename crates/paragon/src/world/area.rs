@@ -176,7 +176,7 @@ pub struct KeptAreas(pub std::collections::HashMap<u32, KeptArea>);
 pub struct KeptArea {
     pub area: Area,
     /// Its script triggers' outlines, by their objects: the regions a creature is sought in (`World::triggers`) while it is shown.
-    pub outlines: Vec<(u32, Vec<[f32; 2]>)>,
+    pub outlines: Vec<(u32, Vec<paragon_core::math::Vec2>)>,
     /// The rooms seen in it, as its struct writes them (16018, `CCArea` +0x464), kept while it is not shown.
     pub rooms_viewed: Vec<u32>,
 }

@@ -1,10 +1,12 @@
 //! The install's data for the scripts: `InstallData`, the data tables as `GetM2DA*` reads them and the talk tables, given
 //! to the script functions; a template's and a placeable's items; an appearance's body states; and an item's value.
 
+use crate::vector::{ToCore, ToGlam};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use daolib_sys::{ItemInt, ItemText};
 use paragon_core::World;
+use paragon_core::math::{Vec2 as CoreVec2, Vec3 as CoreVec3};
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -336,19 +338,20 @@ impl paragon_core::Data for InstallData<'_> {
         self.install.addin_count() as usize
     }
 
-    fn line_of_sight(&self, from: [f32; 3], to: [f32; 3]) -> Option<bool> {
-        crate::movement::ground::sight().map(|g| g.line_of_sight(from, to))
+    fn line_of_sight(&self, from: CoreVec3, to: CoreVec3) -> Option<bool> {
+        crate::movement::ground::sight().map(|g| g.line_of_sight(from.to_array(), to.to_array()))
     }
 
     fn attack_line_of_sight(
         &self,
-        from: [f32; 3],
-        to: [f32; 3],
+        from: CoreVec3,
+        to: CoreVec3,
         ignore: u32,
-        end: [f32; 3],
+        end: CoreVec3,
         mask: u32,
     ) -> Option<bool> {
-        crate::movement::ground::sight().map(|g| g.attack_sight(from, to, ignore, end, mask))
+        crate::movement::ground::sight()
+            .map(|g| g.attack_sight(from.to_array(), to.to_array(), ignore, end.to_array(), mask))
     }
 
     fn room_views(&self, world: &paragon_core::World, a: u32, b: u32) -> Option<bool> {
@@ -359,21 +362,21 @@ impl paragon_core::Data for InstallData<'_> {
         crate::movement::ground::current().map(|g| g.rooms_seen(world, id))
     }
 
-    fn ground_height(&self, at: [f32; 3]) -> Option<f32> {
-        crate::movement::ground::current().map(|g| g.height(at))
+    fn ground_height(&self, at: CoreVec3) -> Option<f32> {
+        crate::movement::ground::current().map(|g| g.height(at.to_array()))
     }
 
-    fn free_formation_spot(&self, spot: [f32; 3], toward: [f32; 3]) -> Option<[f32; 3]> {
+    fn free_formation_spot(&self, spot: CoreVec3, toward: CoreVec3) -> Option<CoreVec3> {
         // `SlotLocation`'s cleanup as the follow makes it: `IsFree` (`CircleClear`, CALL 0x00A46FC0 at 0x00A62AD4) then `NearestFree`.
         crate::movement::walk::current().and_then(|grid| crate::movement::follow::free_toward(&grid, spot, toward)) // CALL 0x0073E7F0 at 0x00760703
     }
 
     fn safe_location(
         &self,
-        at: [f32; 3],
+        at: CoreVec3,
         max_radius: f32,
         probe: &paragon_core::SafeProbe,
-    ) -> Option<Option<[f32; 3]>> {
+    ) -> Option<Option<CoreVec3>> {
         match self.safe_search(at, max_radius, probe)? {
             paragon_core::SafeSearch::Found(spot) => Some(Some(spot)),
             paragon_core::SafeSearch::Stopped(_) | paragon_core::SafeSearch::Nothing => Some(None),
@@ -382,33 +385,36 @@ impl paragon_core::Data for InstallData<'_> {
 
     fn safe_search(
         &self,
-        at: [f32; 3],
+        at: CoreVec3,
         max_radius: f32,
         probe: &paragon_core::SafeProbe,
     ) -> Option<paragon_core::SafeSearch> {
         // Reachable 1: the callers through here are a safe SetPosition, a jump and GETSAFELOCATION.
-        crate::movement::walk::current()
-            .map(|grid| crate::movement::walk::get_safe_location(&grid, at, max_radius, probe.half, true, probe))
+        crate::movement::walk::current().map(|grid| {
+            crate::movement::walk::get_safe_location(&grid, at.to_array(), max_radius, probe.half, true, probe)
+        })
     }
 
     fn snap_location(
         &self,
-        at: [f32; 3],
+        at: CoreVec3,
         max_radius: f32,
-        toward: Option<[f32; 2]>,
+        toward: Option<CoreVec2>,
         probe: &paragon_core::SafeProbe,
-    ) -> Option<Option<[f32; 3]>> {
+    ) -> Option<Option<CoreVec3>> {
         crate::movement::walk::current().map(|grid| {
-            crate::movement::walk::safe_spot(&grid, at, max_radius, false, toward.map(Vec2::from_array), probe)
+            crate::movement::walk::safe_spot(&grid, at.to_array(), max_radius, false, toward.glam(), probe)
+                .map(CoreVec3::from_array)
         })
     }
 
-    fn location_safe(&self, at: [f32; 3], probe: &paragon_core::SafeProbe) -> Option<bool> {
-        crate::movement::walk::current().map(|grid| crate::movement::walk::is_location_safe(&grid, at, probe))
+    fn location_safe(&self, at: CoreVec3, probe: &paragon_core::SafeProbe) -> Option<bool> {
+        crate::movement::walk::current()
+            .map(|grid| crate::movement::walk::is_location_safe(&grid, at.to_array(), probe))
     }
 
-    fn capsule_overlaps(&self, feet: [f32; 3], radius: f32, height: f32, above: f32) -> Option<bool> {
-        crate::movement::ground::current().map(|g| g.overlaps_capsule(feet, radius, height, above))
+    fn capsule_overlaps(&self, feet: CoreVec3, radius: f32, height: f32, above: f32) -> Option<bool> {
+        crate::movement::ground::current().map(|g| g.overlaps_capsule(feet.to_array(), radius, height, above))
     }
 
     fn controllers_overlap(&self, a: paragon_core::Placed, b: paragon_core::Placed) -> Option<bool> {
@@ -726,14 +732,15 @@ fn model_extent(
         // Only a mesh node takes part (its slot 0x1C answers 1, 0x0054927D); one with no box is passed over.
         if let Some(mesh) = node.mesh.as_ref() {
             boxes.push(paragon_core::scene_object::NodeBox {
-                bounds: bounds_of(&mesh.chunk),
-                world_translation: place.w_axis.truncate().to_array(),
+                bounds: bounds_of(&mesh.chunk)
+                    .map(|(low, high)| (CoreVec3::from_array(low), CoreVec3::from_array(high))),
+                world_translation: place.w_axis.truncate().core(),
             });
         }
     }
     // The model's own frame: the object's place is its origin.
-    let (low, high) = paragon_core::scene_object::bounds_from_mesh_nodes([0.0; 3], &boxes);
-    high[axis] - low[axis]
+    let (low, high) = paragon_core::scene_object::bounds_from_mesh_nodes(CoreVec3::ZERO, &boxes);
+    high.to_array()[axis] - low.to_array()[axis]
 }
 
 fn template_item_list(entries: Vec<daolib_sys::ItemEntry>) -> Vec<paragon_core::TemplateItem> {

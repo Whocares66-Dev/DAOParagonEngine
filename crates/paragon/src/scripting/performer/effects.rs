@@ -6,6 +6,7 @@ use crate::creature::clipset::ClipSet;
 use crate::creature::root_motion::RootMotion;
 use crate::scripting::install_data::InstallData;
 use crate::scripting::{ScriptObject, ScriptTrace, ScriptWorld, creature_clock};
+use crate::vector::ToGlam;
 use bevy::prelude::*;
 use std::time::Duration;
 
@@ -81,7 +82,7 @@ pub(in crate::scripting) fn start_motion(
     };
     let end = paragon_core::sync::end_ms(placed.map_or(0.0, |p| p.percentage), (seconds * 1000.0) as i32);
     let motion = RootMotion::start(gad, from, facing, 1.0, 1.0, 1.0).placed(
-        placed.and_then(|p| p.position).map(Vec3::from_array),
+        placed.and_then(|p| p.position).glam(),
         placed.and_then(|p| p.facing).map(f32::to_radians),
         end,
     );

@@ -33,6 +33,7 @@
 //! their own updates ([`object_update`]).
 
 use crate::combat::perception::PerceptionFrame;
+use crate::math::Vec2;
 use crate::vm::events::Dispatched;
 use crate::vm::functions::Functions;
 use crate::world::World;
@@ -53,16 +54,16 @@ pub trait CreatureHost {
         true
     }
     /// Whether a ring of `radius` about `centre` is clear of the walk grid's walls (0x00A46FC0).
-    fn ring_clear(&self, _centre: [f32; 2], _radius: f32) -> bool {
+    fn ring_clear(&self, _centre: Vec2, _radius: f32) -> bool {
         true
     }
     /// Whether a melee place's wedge is clear (0x00A471E0).
-    fn wedge_clear(&self, _wedge: [[f32; 2]; 3]) -> bool {
+    fn wedge_clear(&self, _wedge: [Vec2; 3]) -> bool {
         true
     }
     /// The height of the walk grid's cell a point is in (`Pathfinding::World::GetCellHeight` 0x00A473A0); 0 with no grid
     /// (0x00A473EA) or off it.
-    fn cell_height(&self, _at: [f32; 2]) -> f32 {
+    fn cell_height(&self, _at: Vec2) -> f32 {
         0.0
     }
     /// The creature's playing animation row (`CCObject::GetPlayingAnimation` 0x006956B0), if it has a body.
@@ -209,9 +210,9 @@ pub fn statue_block(f: &mut Functions<'_>, frame: &Frame, turn: Turn, host: &dyn
     crate::creature_update::check_roam_distance(f.world, id, ms);
     f.world.clear_target_if_gone(id);
     crate::world::properties::regenerate_one(f, id, crate::ai_slice::secs_of_ms(ms));
-    let ring_clear = |c: [f32; 2], r: f32| host.ring_clear(c, r);
-    let wedge_clear = |t: [[f32; 2]; 3]| host.wedge_clear(t);
-    let cell_height = |at: [f32; 2]| host.cell_height(at);
+    let ring_clear = |c: Vec2, r: f32| host.ring_clear(c, r);
+    let wedge_clear = |t: [Vec2; 3]| host.wedge_clear(t);
+    let cell_height = |at: Vec2| host.cell_height(at);
     let walls = crate::combat::melee_ring::RingWalls {
         ring_clear: &ring_clear,
         wedge_clear: &wedge_clear,
@@ -321,11 +322,13 @@ pub fn update_creatures(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::math::Vec2;
+    use crate::math::Vec3;
     use crate::world::ObjectType;
 
     fn creature(w: &mut World, tag: &str, level: i32) -> u32 {
         let area = w.get(w.hero()).unwrap().area;
-        let id = w.add(ObjectType::Creature, tag, "", area, [0.0; 3]);
+        let id = w.add(ObjectType::Creature, tag, "", area, Vec3::ZERO);
         let o = w.get_mut(id).unwrap();
         o.active = true;
         o.state.insert("ai_level", level);
@@ -410,7 +413,7 @@ mod tests {
     fn a_placeable_updates_in_level_zero_its_finished_command_ending_at_its_turn() {
         let mut w = World::default();
         let area = w.get(w.hero()).unwrap().area;
-        let p = w.add(ObjectType::Placeable, "lever", "", area, [0.0; 3]);
+        let p = w.add(ObjectType::Placeable, "lever", "", area, Vec3::ZERO);
         w.get_mut(p).unwrap().active = true;
         w.get_mut(p).unwrap().commands.push_back(crate::CommandData {
             kind: crate::WAIT,
@@ -461,7 +464,7 @@ mod tests {
     fn an_area_of_effect_ages_its_effects_unless_its_duration_ran_out() {
         let aoe = |w: &mut World, duration_ms: u32| {
             let area = w.get(w.hero()).unwrap().area;
-            let id = w.add(ObjectType::AreaOfEffect, "aoe", "", area, [0.0; 3]);
+            let id = w.add(ObjectType::AreaOfEffect, "aoe", "", area, Vec3::ZERO);
             let o = w.get_mut(id).unwrap();
             o.active = true;
             o.aoe = Some(crate::combat::aoe::AoeData {
@@ -477,7 +480,7 @@ mod tests {
                 flags: 0,
                 stationary: true,
                 linked: false,
-                corners: [[0.0; 2]; 4],
+                corners: [Vec2::ZERO; 4],
                 owner: crate::vm::value::OBJECT_INVALID,
                 effect: 0,
                 heartbeat_pending: false,

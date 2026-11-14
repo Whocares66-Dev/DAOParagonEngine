@@ -16,6 +16,7 @@
 //!   0x006A22D0).
 
 use crate::input::NumberedInput;
+use crate::vector::{ToCore, ToGlam};
 use bevy::input::mouse::AccumulatedMouseMotion;
 use bevy::prelude::*;
 pub use paragon_core::drive::camera_latch;
@@ -361,8 +362,8 @@ pub(crate) fn drive_leader(
                 None => give(
                     &mut walker,
                     &paragon_core::drive::Apply {
-                        direction: paragon_core::drive::from_angle(steer.heading),
-                        facing: paragon_core::drive::from_angle(steer.heading),
+                        direction: paragon_core::math::Vec3::from_angle(steer.heading).xy(),
+                        facing: paragon_core::math::Vec3::from_angle(steer.heading).xy(),
                         run: steer.run,
                     },
                 ),
@@ -401,8 +402,8 @@ pub(crate) fn drive_leader(
     paragon_core::in_way::drive(
         &mut f,
         object.0,
-        at.translation.to_array(),
-        [step.direction[0], step.direction[1], 0.0],
+        at.translation.core(),
+        step.direction.extend(0.0),
         &in_combat,
         &|w, a, b| ground.as_deref().is_none_or(|g| g.views(w, a, b)),
     );
@@ -410,15 +411,9 @@ pub(crate) fn drive_leader(
     // the point a tenth of a metre ahead along its facing, the facing checked (`IsWithinCombatApproachRange` 0x006A8380); else
     // it clears it. Only a creature with the strafe clips takes one.
     if let Some(apply) = &step.apply {
-        let ahead = at.translation + Vec2::from(apply.facing).extend(0.0) * paragon_core::strafe::DRIVE_AHEAD;
+        let ahead = at.translation + apply.facing.glam().extend(0.0) * paragon_core::strafe::DRIVE_AHEAD;
         walker.move_target = walker.strafe.and_then(|_| {
-            paragon_core::strafe::within_approach_range(
-                &f,
-                object.0,
-                ahead.to_array(),
-                true,
-                walker.move_target.is_some(),
-            )
+            paragon_core::strafe::within_approach_range(&f, object.0, ahead.core(), true, walker.move_target.is_some())
         });
     }
     if step.ended {
@@ -431,7 +426,7 @@ pub(crate) fn drive_leader(
 /// (`StopMovement`, 0x006A9430). The desired facing (`SetDesiredFacing` 0x00A638B0) is the walk's own turn toward its way
 /// (walk.rs): INFERRED (#169), a standing creature's turn to the heading before it sets off is not the controller's.
 fn give(walker: &mut crate::world::level::Walker, apply: &paragon_core::drive::Apply) {
-    let direction = Vec2::from(apply.direction);
+    let direction = apply.direction.glam();
     walker.running = apply.run;
     if !walker.driven || walker.desired != Some(direction) {
         walker.path.clear();
@@ -441,7 +436,7 @@ fn give(walker: &mut crate::world::level::Walker, apply: &paragon_core::drive::A
     // `Drive` gives the controller its direction (`SetDesiredDirection` 0x007A23C0, +0x7C) and its facing
     // (`SetDesiredFacing` 0x00A638B0, +0x8C).
     walker.move_dir = direction;
-    walker.desired_facing = Vec2::from(apply.facing);
+    walker.desired_facing = apply.facing.glam();
     walker.driven = true;
 }
 

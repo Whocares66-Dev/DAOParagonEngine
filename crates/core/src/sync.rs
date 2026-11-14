@@ -12,6 +12,7 @@
 
 use crate::effects::EffectData;
 use crate::effects::animation::{animation_priority, top_animation_effect};
+use crate::math::Vec3;
 use crate::vm::value::OBJECT_INVALID;
 use crate::world::World;
 use crate::world::game::Data;
@@ -76,10 +77,7 @@ pub fn refusal(world: &World, data: &dyn Data, holder: u32, e: &EffectData) -> O
     }
     let distance = data.m2da_float(TABLE_SYNC_ABILITIES, "Distance", e.ability, "")?;
     let (a, b) = (world.get(holder)?, world.get(partner(holder, e))?);
-    let d = (0..3)
-        .map(|i| (a.position[i] - b.position[i]).powi(2))
-        .sum::<f32>()
-        .sqrt();
+    let d = a.position.distance(b.position);
     (d > distance + DISTANCE_SLACK).then_some(("its holder is too far from its partner", false))
 }
 
@@ -95,7 +93,7 @@ pub fn refusal(world: &World, data: &dyn Data, holder: u32, e: &EffectData) -> O
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Placement {
     /// The game's coordinates, where it is moved; none where it stays.
-    pub position: Option<[f32; 3]>,
+    pub position: Option<Vec3>,
     /// The engine's facing (degrees, 0 along +y, `Object::facing`), where it is turned; none where it is not.
     pub facing: Option<f32>,
     /// The share of the clip's length the lerp takes: the sync row's `Percentage` (0.001 for a grab, 0.1 for an
@@ -120,23 +118,14 @@ const DEFAULT_PERCENTAGE: f32 = 0.25;
 /// The epsilon 0x007A5A30 compares the effect's float 2 with.
 const EPSILON: f32 = 1e-6;
 
-/// `Vector::ToAngle` (0x004EE570) of a flat vector: the engine's facing, 0 along +y, orientation (-sin a, cos a).
-fn to_angle(v: [f32; 3]) -> f32 {
-    (-v[0]).atan2(v[1]).to_degrees()
-}
-
-fn sub(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
-    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
-}
-
 /// `a + k * unit(b - a)`'s step: a point at k along the unit vector from `from` to `to`, from `to`.
-fn along_from(to: [f32; 3], from: [f32; 3], k: f32) -> [f32; 3] {
-    let v = sub(to, from);
-    let l = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+fn along_from(to: Vec3, from: Vec3, k: f32) -> Vec3 {
+    let v = to - from;
+    let l = (v.x * v.x + v.y * v.y + v.z * v.z).sqrt();
     if l < 1e-6 {
         return to;
     }
-    [to[0] + k * v[0] / l, to[1] + k * v[1] / l, to[2] + k * v[2] / l]
+    Vec3::new(to.x + k * v.x / l, to.y + k * v.y / l, to.z + k * v.z / l)
 }
 
 /// The end time of the root motion's lerp in milliseconds (`ApplyAnimationPlacement` 0x007A3370): `ftol(percentage x the
@@ -167,7 +156,7 @@ pub struct ClipRequest {
     /// +0x18: the facing, in degrees, [`Self::face_float0`] asks for.
     pub float0: f32,
     /// +0x20: the point [`Self::face_point`] asks for.
-    pub point: [f32; 3],
+    pub point: Vec3,
     /// +0x30: face float 0 (the effect's int 1 is 1).
     pub face_float0: bool,
     /// +0x31: face the point, and skip the partner's row (the effect's int 1 is 2).
@@ -188,7 +177,7 @@ impl ClipRequest {
             row,
             float2: 0.0,
             float0: 0.0,
-            point: [0.0; 3],
+            point: Vec3::ZERO,
             face_float0: false,
             face_point: false,
             percentage: 0.0,
@@ -243,17 +232,17 @@ pub fn compute_clip_placement(world: &World, data: &dyn Data, actor: u32, req: &
             percentage = pct;
             let (turn, then) = if req.initiator { (-targ, atk) } else { (atk, targ) };
             let along = (p.facing() + turn).to_radians();
-            position = [
-                p.position[0] - along.sin() * distance,
-                p.position[1] + along.cos() * distance,
-                p.position[2],
-            ];
+            position = Vec3::new(
+                p.position.x - along.sin() * distance,
+                p.position.y + along.cos() * distance,
+                p.position.z,
+            );
             moved = true;
             // The partner's orientation reversed (`Vector::ToAngle` 0x004EE570 of its negated +0x130), turned by `then`.
-            let [x, y, _] = p.orientation;
+            let Vec3 { x, y, z: _ } = p.orientation;
             facing = crate::commands::facing_from(x.atan2(-y).to_degrees() + then);
         } else {
-            facing = to_angle(sub(p.position, position));
+            facing = (p.position - position).to_angle();
         }
         turned = true;
         if float2 < -EPSILON {
@@ -266,9 +255,9 @@ pub fn compute_clip_placement(world: &World, data: &dyn Data, actor: u32, req: &
         turned = true;
     } else if req.face_point {
         if float2 >= -EPSILON {
-            facing = to_angle(sub(req.point, position));
+            facing = (req.point - position).to_angle();
         } else {
-            facing = to_angle(sub(position, req.point));
+            facing = (position - req.point).to_angle();
             position = along_from(req.point, position, float2);
             moved = true;
         }
@@ -276,11 +265,7 @@ pub fn compute_clip_placement(world: &World, data: &dyn Data, actor: u32, req: &
     }
     if float2 > EPSILON {
         let a = facing.to_radians();
-        position = [
-            position[0] + a.sin() * float2,
-            position[1] - a.cos() * float2,
-            position[2],
-        ];
+        position = Vec3::new(position.x + a.sin() * float2, position.y - a.cos() * float2, position.z);
         moved = true;
     }
     (turned || moved).then_some(Placement {
@@ -307,7 +292,7 @@ pub fn placement(world: &World, data: &dyn Data, holder: u32, e: &EffectData) ->
     let request = ClipRequest {
         float2: e.engine.floats.get(RECORD_FLOAT_DISTANCE).copied().unwrap_or(0.0),
         float0: e.engine.floats.first().copied().unwrap_or(0.0),
-        point: e.engine.vectors.get(RECORD_VECTOR_POINT).copied().unwrap_or([0.0; 3]),
+        point: e.engine.vectors.get(RECORD_VECTOR_POINT).copied().unwrap_or(Vec3::ZERO),
         face_float0: int1 == FACE_FLOAT0,
         face_point: int1 == FACE_POINT,
         ..ClipRequest::new(partner(holder, e), e.creator == holder, TABLE_SYNC_ABILITIES, e.ability)
@@ -459,9 +444,10 @@ mod tests {
         (a - b).abs() <= TOLERANCE
     }
 
-    /// An angle in degrees, in quarter turns.
+    /// An angle in degrees, in quarter turns, as `Vector3::ToAngle` (0x004EE570) gives it: by the exe's factor (the double
+    /// at 0x00AF0E50, a little over 180 / pi), so a quarter turn is 90.00008.
     fn degrees(quarter_turns: f32) -> f32 {
-        (std::f32::consts::FRAC_PI_2 * quarter_turns).to_degrees()
+        (f64::from(std::f32::consts::FRAC_PI_2 * quarter_turns) * crate::math::angle::DEGREES_PER_RADIAN) as f32
     }
     use crate::world::ObjectType;
 
@@ -505,7 +491,7 @@ mod tests {
         }
     }
 
-    fn creature(world: &mut World, at: [f32; 3], facing: f32) -> u32 {
+    fn creature(world: &mut World, at: Vec3, facing: f32) -> u32 {
         let id = world.add(ObjectType::Creature, "c", "c", OBJECT_INVALID, at);
         world.get_mut(id).unwrap().set_facing(facing);
         id
@@ -549,8 +535,8 @@ mod tests {
     #[test]
     fn the_apply_refuses_a_sync_effect_shown_over_or_out_of_reach() {
         let mut w = World::default();
-        let ogre = creature(&mut w, [0.0, 0.0, 0.0], 0.0);
-        let hero = creature(&mut w, [0.0, 2.0, 0.0], 180.0);
+        let ogre = creature(&mut w, Vec3::new(0.0, 0.0, 0.0), 0.0);
+        let hero = creature(&mut w, Vec3::new(0.0, 2.0, 0.0), 180.0);
         let grabbed = effect(TYPE_GRABBED, ogre, 90036, hero);
         assert_eq!(refusal(&w, &Rows, hero, &grabbed), None);
         // Knocked down (981) she can still be grabbed (989); an overwhelm (10) is refused.
@@ -562,7 +548,7 @@ mod tests {
         assert!(refusal(&w, &Rows, hero, &effect(TYPE_OVERWHELMED, ogre, 90133, hero)).is_some());
         // Farther than Distance and a metre (3.33 m) from the ogre.
         w.get_mut(hero).unwrap().effects.clear();
-        w.get_mut(hero).unwrap().position = [0.0, 3.4, 0.0];
+        w.get_mut(hero).unwrap().position = Vec3::new(0.0, 3.4, 0.0);
         assert!(refusal(&w, &Rows, hero, &grabbed).is_some());
         // A native type is never the sync rules'.
         assert_eq!(
@@ -574,13 +560,13 @@ mod tests {
     #[test]
     fn the_victim_is_placed_in_front_of_its_partner_and_an_effect_with_int_3_not_at_all() {
         let mut w = World::default();
-        let spider = creature(&mut w, [10.0, 10.0, 1.0], 90.0);
-        let hero = creature(&mut w, [8.0, 11.0, 1.0], 0.0);
+        let spider = creature(&mut w, Vec3::new(10.0, 10.0, 1.0), 90.0);
+        let hero = creature(&mut w, Vec3::new(8.0, 11.0, 1.0), 0.0);
         // Facing 90 is along -x (orientation (-sin a, cos a)).
         let p = placement(&w, &Rows, hero, &effect(TYPE_OVERWHELMED, spider, 90133, hero)).unwrap();
         let at = p.position.unwrap();
-        assert!((at[0] - 7.9).abs() < 1e-4 && (at[1] - 10.0).abs() < 1e-4);
-        assert_eq!(at[2], 1.0);
+        assert!((at.x - 7.9).abs() < 1e-4 && (at.y - 10.0).abs() < 1e-4);
+        assert_eq!(at.z, 1.0);
         assert!((p.facing.unwrap() - -90.0).abs() < 1e-4);
         assert!((p.percentage - 0.1).abs() < 1e-6);
         // The overwhelmer's own effect carries DONT_INTERPOLATE: it stays where it is.
@@ -593,28 +579,28 @@ mod tests {
     fn the_grab_rows_angles_go_by_role() {
         // The ogre grab's row: AngleATK 1.75, AngleTarg -1.9, Distance 2.33 (DAOLib ANIMATION.md's pseudo-code).
         let mut w = World::default();
-        let ogre = creature(&mut w, [0.0, 0.0, 0.0], 0.0);
-        let hero = creature(&mut w, [0.0, 2.0, 0.0], 0.0);
+        let ogre = creature(&mut w, Vec3::new(0.0, 0.0, 0.0), 0.0);
+        let hero = creature(&mut w, Vec3::new(0.0, 2.0, 0.0), 0.0);
         // The victim: turned +AngleATK from the ogre's facing, facing back plus AngleTarg.
         let p = placement(&w, &Rows, hero, &effect(TYPE_GRABBED, ogre, 90036, hero)).unwrap();
         let a = 1.75f32.to_radians();
         let at = p.position.unwrap();
-        assert!((at[0] - -a.sin() * 2.33).abs() < 1e-4 && (at[1] - a.cos() * 2.33).abs() < 1e-4);
+        assert!((at.x - -a.sin() * 2.33).abs() < 1e-4 && (at.y - a.cos() * 2.33).abs() < 1e-4);
         assert!((p.facing.unwrap() - crate::commands::facing_from(180.0 - 1.9)).abs() < 1e-3);
         assert_eq!(p.percentage, 0.001);
         // The attacker, were its effect without int 3: turned -AngleTarg from the victim's facing, facing back plus AngleATK.
         let p = placement(&w, &Rows, ogre, &effect(TYPE_GRABBING, ogre, 90036, hero)).unwrap();
         let a = 1.9f32.to_radians();
         let at = p.position.unwrap();
-        assert!((at[0] - -a.sin() * 2.33).abs() < 1e-4 && (at[1] - (2.0 + a.cos() * 2.33)).abs() < 1e-4);
+        assert!((at.x - -a.sin() * 2.33).abs() < 1e-4 && (at.y - (2.0 + a.cos() * 2.33)).abs() < 1e-4);
         assert!((p.facing.unwrap() - crate::commands::facing_from(180.0 + 1.75)).abs() < 1e-3);
     }
 
     #[test]
     fn a_knockdown_turns_its_victim_to_the_knocker_and_its_distance_moves_it() {
         let mut w = World::default();
-        let ogre = creature(&mut w, [0.0, 0.0, 0.0], 0.0);
-        let hero = creature(&mut w, [0.0, 3.0, 0.0], 0.0);
+        let ogre = creature(&mut w, Vec3::new(0.0, 0.0, 0.0), 0.0);
+        let hero = creature(&mut w, Vec3::new(0.0, 3.0, 0.0), 0.0);
         // No distance: turned to face the ogre (along -y, 180), not moved, over the record's 0.25 s.
         let mut knock = effect(1014, ogre, 90066, OBJECT_INVALID);
         let p = placement(&w, &Rows, hero, &knock).unwrap();
@@ -624,11 +610,11 @@ mod tests {
         // EFFECT_FLOAT_KNOCKBACK_DISTANCE 2.0: 2 m back from the ogre, along +y.
         knock.engine.floats = vec![0.0, 0.0, 2.0];
         let at = placement(&w, &Rows, hero, &knock).unwrap().position.unwrap();
-        assert!(at[0].abs() < 1e-4 && (at[1] - 5.0).abs() < 1e-4);
+        assert!(at.x.abs() < 1e-4 && (at.y - 5.0).abs() < 1e-4);
         // The revenant's pull, -0.5: half a metre from it, on the line between them.
         knock.engine.floats = vec![0.0, 0.0, -0.5];
         let at = placement(&w, &Rows, hero, &knock).unwrap().position.unwrap();
-        assert!(at[0].abs() < 1e-4 && (at[1] - 0.5).abs() < 1e-4);
+        assert!(at.x.abs() < 1e-4 && (at.y - 0.5).abs() < 1e-4);
         // Its own effect with no partner places nothing.
         assert_eq!(placement(&w, &Rows, ogre, &effect(1014, ogre, 0, OBJECT_INVALID)), None);
     }
@@ -653,12 +639,12 @@ mod tests {
             }
         }
         let mut w = World::default();
-        let placeable = creature(&mut w, [0.0, 0.0, 0.0], 0.0);
-        let hero = creature(&mut w, [3.0, 3.0, 0.0], 0.0);
+        let placeable = creature(&mut w, Vec3::new(0.0, 0.0, 0.0), 0.0);
+        let hero = creature(&mut w, Vec3::new(3.0, 3.0, 0.0), 0.0);
         // A row: one metre along the partner's facing (+y), facing back at it, over half the clip.
         let p = clip_placement(&w, &Table123, hero, placeable, true, 123, 7).unwrap();
         let at = p.position.unwrap();
-        assert!(at[0].abs() < 1e-4 && (at[1] - 1.0).abs() < 1e-4);
+        assert!(at.x.abs() < 1e-4 && (at.y - 1.0).abs() < 1e-4);
         assert!((p.facing.unwrap().abs() - 180.0).abs() < 1e-3);
         assert_eq!(p.percentage, 0.5);
         // No row: only turned to face the partner, over the record's 0.25.
@@ -675,8 +661,8 @@ mod tests {
     #[test]
     fn a_deathblows_attacker_stands_off_its_target_on_the_line_between_them() {
         let mut w = World::default();
-        let attacker = creature(&mut w, [0.0; 3], 0.0);
-        let target = creature(&mut w, [TARGET_X, 0.0, 0.0], 0.0);
+        let attacker = creature(&mut w, Vec3::ZERO, 0.0);
+        let target = creature(&mut w, Vec3::new(TARGET_X, 0.0, 0.0), 0.0);
         let spaces = SPACES;
         let request = deathblow_request(target, 0, Some(1), spaces);
         assert_eq!(request.float2, -(spaces + DEATHBLOW_STAND_OFF));
@@ -685,7 +671,7 @@ mod tests {
         let p = compute_clip_placement(&w, &Rows, attacker, &request).unwrap();
         let at = p.position.unwrap();
         assert!(
-            near(at[0], TARGET_X - (spaces + DEATHBLOW_STAND_OFF)) && near(at[1], 0.0),
+            near(at.x, TARGET_X - (spaces + DEATHBLOW_STAND_OFF)) && near(at.y, 0.0),
             "{at:?}"
         );
         assert!(near(p.facing.unwrap(), -degrees(1.0)), "faces +x: {:?}", p.facing);
@@ -719,8 +705,8 @@ mod tests {
             }
         }
         let mut w = World::default();
-        let attacker = creature(&mut w, [FAR, FAR, 0.0], 0.0);
-        let target = creature(&mut w, [0.0; 3], 0.0);
+        let attacker = creature(&mut w, Vec3::new(FAR, FAR, 0.0), 0.0);
+        let target = creature(&mut w, Vec3::ZERO, 0.0);
         let request = deathblow_request(target, PLACEMENT, Some(ROW), SPACES);
         assert_eq!(
             (request.table, request.row, request.float2),
@@ -728,7 +714,7 @@ mod tests {
         );
         let p = compute_clip_placement(&w, &Large, attacker, &request).unwrap();
         let at = p.position.unwrap();
-        assert!(near(at[0], 0.0) && near(at[1], SPOT), "{at:?}");
+        assert!(near(at.x, 0.0) && near(at.y, SPOT), "{at:?}");
         assert_eq!(p.percentage, ROW_SHARE);
         // A target with no appearance leaves the table and the row zero (0x00746371-0x00746373).
         assert_eq!(deathblow_request(target, PLACEMENT, None, SPACES).table, 0);
@@ -739,8 +725,8 @@ mod tests {
     #[test]
     fn a_record_can_face_a_degree_or_a_point() {
         let mut w = World::default();
-        let actor = creature(&mut w, [0.0; 3], 0.0);
-        let other = creature(&mut w, [FAR, FAR, 0.0], 0.0);
+        let actor = creature(&mut w, Vec3::ZERO, 0.0);
+        let other = creature(&mut w, Vec3::new(FAR, FAR, 0.0), 0.0);
         let mut r = ClipRequest::new(other, false, 0, 0);
         r.face_float0 = true;
         r.float0 = degrees(EIGHTH);
@@ -748,7 +734,7 @@ mod tests {
         assert_eq!((p.facing, p.position), (Some(r.float0), None));
         let mut r = ClipRequest::new(other, false, 0, 0);
         r.face_point = true;
-        r.point = [POINT_X, 0.0, 0.0];
+        r.point = Vec3::new(POINT_X, 0.0, 0.0);
         let p = compute_clip_placement(&w, &Rows, actor, &r).unwrap();
         assert!(near(p.facing.unwrap(), -degrees(1.0)) && p.position.is_none());
         r.float2 = -1.0;
@@ -756,7 +742,7 @@ mod tests {
         let at = p.position.unwrap();
         assert!(near(p.facing.unwrap(), degrees(1.0)), "away from the point");
         assert!(
-            near(at[0], POINT_X - 1.0),
+            near(at.x, POINT_X - 1.0),
             "1 m from the point, on the actor's side: {at:?}"
         );
         // No partner, no flags: no placement.
@@ -784,8 +770,8 @@ mod tests {
         }
         const ABILITY: i32 = 1;
         let mut w = World::default();
-        let ogre = creature(&mut w, [0.0; 3], 0.0);
-        let hero = creature(&mut w, [1.0, 0.0, 0.0], 0.0);
+        let ogre = creature(&mut w, Vec3::ZERO, 0.0);
+        let hero = creature(&mut w, Vec3::new(1.0, 0.0, 0.0), 0.0);
         let grabbed = effect(TYPE_GRABBED, ogre, ABILITY, hero);
         w.get_mut(hero).unwrap().effects.push(grabbed);
         sync_effect_shown(&mut w, &EveryRow, hero, TYPE_GRABBED);

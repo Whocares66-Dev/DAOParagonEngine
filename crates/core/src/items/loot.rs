@@ -254,6 +254,7 @@ impl Functions<'_> {
 
 #[cfg(test)]
 mod tests {
+    use crate::math::Vec3;
     use crate::test_support::{creature, world};
     use crate::vm::commands::{COUNT_ITEMS_BY_TAG, GET_CURRENT_EVENT, GET_EVENT_TYPE, INT_TO_STRING, PRINT_STRING};
     use crate::{Functions, ObjectType};
@@ -381,9 +382,9 @@ mod tests {
 
     fn scene() -> Scene {
         let mut world = World::default();
-        let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
-        let hero = world.add(ObjectType::Creature, "hero", "hero", area, [0.0; 3]);
-        let chest = world.add(ObjectType::Placeable, "chest", "chest", area, [0.0; 3]);
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let hero = world.add(ObjectType::Creature, "hero", "hero", area, Vec3::ZERO);
+        let chest = world.add(ObjectType::Placeable, "chest", "chest", area, Vec3::ZERO);
         for o in [hero, chest] {
             world.get_mut(o).unwrap().script = "rec".into();
         }
@@ -443,7 +444,9 @@ mod tests {
     fn looting_into_a_member_fills_the_party_backpack_against_its_size() {
         let mut s = scene();
         let (hero, chest) = (s.world.hero(), s.chest);
-        let follower = s.world.add(ObjectType::Creature, "f", "f", s.world.module(), [0.0; 3]);
+        let follower = s
+            .world
+            .add(ObjectType::Creature, "f", "f", s.world.module(), Vec3::ZERO);
         s.world.get_mut(hero).unwrap().script = "rec".into();
         s.world.get_mut(follower).unwrap().state.insert("follower_state", 2);
         // The hero carries 95 swords, the follower one more: the party's 96, whoever holds them.
@@ -493,7 +496,9 @@ mod tests {
         let most = s.with(|f| f.max_stack(first)).0;
         s.world.get_mut(first).unwrap().item.as_mut().unwrap().stack = most - 2;
         let second = s.give(hero, "arrows", most - 1);
-        let holder = s.world.add(ObjectType::Placeable, "h", "h", s.world.module(), [0.0; 3]);
+        let holder = s
+            .world
+            .add(ObjectType::Placeable, "h", "h", s.world.module(), Vec3::ZERO);
         let arriving = s.give(holder, "arrows", 5);
         // Two go on the first, one on the second, and two are left to be placed.
         assert!(!s.with(|f| f.merge_onto_stacks(hero, arriving)).0);
@@ -503,7 +508,9 @@ mod tests {
             (most, most, 2)
         );
         // What fits is used up.
-        let holder = s.world.add(ObjectType::Placeable, "h", "h", s.world.module(), [0.0; 3]);
+        let holder = s
+            .world
+            .add(ObjectType::Placeable, "h", "h", s.world.module(), Vec3::ZERO);
         // A count of 1 is the template's own stack (CreateItemsFromTemplate 0x00759612): one arrow is set.
         let fits = s.give(holder, "arrows", 1);
         s.world.get_mut(fits).unwrap().item.as_mut().unwrap().stack = 1;
@@ -511,7 +518,9 @@ mod tests {
         assert!(s.with(|f| f.merge_onto_stacks(hero, fits)).0);
         assert_eq!(stack(&s, first), most);
         // An infinite stack takes all and stays as it was.
-        let holder = s.world.add(ObjectType::Placeable, "h", "h", s.world.module(), [0.0; 3]);
+        let holder = s
+            .world
+            .add(ObjectType::Placeable, "h", "h", s.world.module(), Vec3::ZERO);
         let endless = s.give(holder, "arrows", 3);
         let mut infinite = s.world.get(first).unwrap().item.clone().unwrap();
         infinite.stack = most - 1;
@@ -723,7 +732,7 @@ mod tests {
         let other = |s: &mut Scene, change: &dyn Fn(&mut crate::world::Object)| {
             // Each in a holder of its own: made into the chest it would merge onto `alike`.
             let area = s.world.get(chest).unwrap().area;
-            let holder = s.world.add(ObjectType::Placeable, "h", "h", area, [0.0; 3]);
+            let holder = s.world.add(ObjectType::Placeable, "h", "h", area, Vec3::ZERO);
             let item = s.give(holder, "arrows", 5);
             change(s.world.get_mut(item).unwrap());
             s.with(|f| f.find_location_for_or_invalid(hero, item)).0
@@ -750,7 +759,7 @@ mod tests {
         let mut s = scene();
         let (hero, bag) = (s.hero, s.chest);
         let module = s.world.module();
-        let corpse = s.world.add(ObjectType::Creature, "dead", "dead", module, [0.0; 3]);
+        let corpse = s.world.add(ObjectType::Creature, "dead", "dead", module, Vec3::ZERO);
         s.world.get_mut(bag).unwrap().state.insert("body_bag_of", corpse as i32);
         s.give(bag, "sword", 1);
         s.with(|f| acquire_all_items(f, hero, bag));
@@ -758,7 +767,7 @@ mod tests {
         assert_eq!(s.world.get(corpse).unwrap().state["interactive"], 0);
         // Its decay starts at once where it may decay (0x006A93F0: SetDecayDelay(0)).
         assert!(s.world.get(corpse).unwrap().creature.decay.delay_set);
-        let coins = s.world.add(ObjectType::Placeable, "coins", "coins", module, [0.0; 3]);
+        let coins = s.world.add(ObjectType::Placeable, "coins", "coins", module, Vec3::ZERO);
         let c = s.world.get_mut(coins).unwrap();
         c.state.insert(CANNOT_ADD, 1);
         c.strings.insert("model", COIN_BAG_MODEL.to_owned());
@@ -766,7 +775,9 @@ mod tests {
         s.give(coins, "arrows", 3);
         s.with(|f| acquire_all_items(f, hero, coins));
         assert!(s.world.get(coins).is_some(), "no creature linked: not a coin bag");
-        let linked = s.world.add(ObjectType::Placeable, "linked", "linked", module, [0.0; 3]);
+        let linked = s
+            .world
+            .add(ObjectType::Placeable, "linked", "linked", module, Vec3::ZERO);
         let c = s.world.get_mut(linked).unwrap();
         c.state.insert(CANNOT_ADD, 1);
         c.state.insert("body_bag_of", corpse as i32);
@@ -777,7 +788,7 @@ mod tests {
         s.with(|f| acquire_all_items(f, hero, linked));
         assert!(s.world.get(linked).is_none());
         // A container that may be added to is not emptied.
-        let open = s.world.add(ObjectType::Placeable, "open", "open", module, [0.0; 3]);
+        let open = s.world.add(ObjectType::Placeable, "open", "open", module, Vec3::ZERO);
         s.give(open, "sword", 1);
         s.with(|f| acquire_all_items(f, hero, open));
         assert!(s.world.get(open).is_some_and(|o| !o.state.contains_key("interactive")));
@@ -788,8 +799,8 @@ mod tests {
         let mut s = scene();
         let hero = s.hero;
         let module = s.world.module();
-        let corpse = s.world.add(ObjectType::Creature, "dead", "dead", module, [0.0; 3]);
-        let bag = s.world.add(ObjectType::Placeable, "bag", "bag", module, [0.0; 3]);
+        let corpse = s.world.add(ObjectType::Creature, "dead", "dead", module, Vec3::ZERO);
+        let bag = s.world.add(ObjectType::Placeable, "bag", "bag", module, Vec3::ZERO);
         let o = s.world.get_mut(bag).unwrap();
         o.state.insert("body_bag_of", corpse as i32);
         o.state.insert(crate::doors::BODY_BAG_APPEARANCE, COIN_BAG_APPEARANCE);
@@ -798,7 +809,7 @@ mod tests {
         s.with(|f| acquire_all_items(f, hero, bag));
         assert!(s.world.get(bag).is_none());
         // Another corpse model leaves the bag.
-        let other = s.world.add(ObjectType::Placeable, "bag2", "bag2", module, [0.0; 3]);
+        let other = s.world.add(ObjectType::Placeable, "bag2", "bag2", module, Vec3::ZERO);
         let o = s.world.get_mut(other).unwrap();
         o.state.insert("body_bag_of", corpse as i32);
         o.state.insert(crate::doors::BODY_BAG_APPEARANCE, OTHER_APPEARANCE);
@@ -813,14 +824,14 @@ mod tests {
         let mut s = scene();
         let bag = s.chest;
         let module = s.world.module();
-        let corpse = s.world.add(ObjectType::Creature, "dead", "dead", module, [0.0; 3]);
+        let corpse = s.world.add(ObjectType::Creature, "dead", "dead", module, Vec3::ZERO);
         let o = s.world.get_mut(bag).unwrap();
         o.state.insert("body_bag_of", corpse as i32);
         o.state.insert(CANNOT_ADD, 1);
         s.with(|f| close_container(f, bag));
         assert_eq!(s.world.get(bag).unwrap().state["interactive"], 0);
         // A bag still holding something stays usable.
-        let full = s.world.add(ObjectType::Placeable, "full", "full", module, [0.0; 3]);
+        let full = s.world.add(ObjectType::Placeable, "full", "full", module, Vec3::ZERO);
         s.world.get_mut(full).unwrap().state.insert(CANNOT_ADD, 1);
         s.give(full, "sword", 1);
         s.with(|f| close_container(f, full));
@@ -897,7 +908,7 @@ mod tests {
         let mut s = scene();
         let bag = s.chest;
         let module = s.world.module();
-        let corpse = s.world.add(ObjectType::Creature, "dead", "dead", module, [0.0; 3]);
+        let corpse = s.world.add(ObjectType::Creature, "dead", "dead", module, Vec3::ZERO);
         s.world.get_mut(bag).unwrap().state.insert("body_bag_of", corpse as i32);
         s.world.get_mut(bag).unwrap().state.insert("interactive", 1);
         s.world.get_mut(corpse).unwrap().state.insert("body_bag", bag as i32);
@@ -935,8 +946,8 @@ mod tests {
     #[test]
     fn acquire_all_items_0x006a1fd0_flashes_for_a_missing_possessor() {
         let (mut w, area) = world();
-        let c = creature(&mut w, area, 0, [0.0; 3]);
-        let waypoint = w.add(ObjectType::Waypoint, "d", "d", area, [0.0; 3]);
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        let waypoint = w.add(ObjectType::Waypoint, "d", "d", area, Vec3::ZERO);
         let loot = acquire_all_items(&mut Functions::new(&mut w), c, waypoint);
         assert!(loot.failed);
         assert!(loot.moved.is_empty());

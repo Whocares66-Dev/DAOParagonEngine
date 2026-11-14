@@ -17,6 +17,7 @@
 //! every line as one without voice) or `tone` (a tone of 1.5 s for every line, for trying the
 //! plumbing without the game's banks).
 
+use crate::vector::{ToCore, ToGlam};
 pub(crate) mod ambience;
 pub(crate) mod audio_device;
 pub(crate) mod creature_sound;
@@ -474,11 +475,7 @@ pub(crate) fn speak(
                 .speaker
                 .and_then(|o| speakers.iter().find(|(so, _)| so.0 == o))
                 .map_or(Vec3::ZERO, |(_, g)| crate::audio::mixer::to_game(g.translation()));
-            let at = Vec3::from_array(paragon_core::audio::play_voice_emitter(
-                position.to_array(),
-                at_listener,
-                listener.at.to_array(),
-            ));
+            let at = paragon_core::audio::play_voice_emitter(position.core(), at_listener, listener.at.core()).glam();
             // `PlayVoice`, from a line, a sound set's voice (CALL 0x0069FF54) or an ambient line (CALL 0x006FE71B).
             let started = crate::audio::creature_sound::start_voice(mixer, listener, &path, at, &s.reverb); // CALL 0x0068E916
             if let Some(ids) = started {
@@ -517,7 +514,7 @@ pub(crate) fn speak(
 /// Where a speaker's voice is heard from: its position plus (0, 0, 1.8) (`PlayVO` 0x00A5DC05,
 /// [`paragon_core::audio::emitter_at`]).
 fn emitter_at(position: Vec3) -> Vec3 {
-    Vec3::from_array(paragon_core::audio::emitter_at(position.to_array()))
+    paragon_core::audio::emitter_at(position.core()).glam()
 }
 
 /// The emitter follows its speaker: `AnimBase`'s position setters (0x00A5CD50, 0x00A5CDF0) store the object's position plus

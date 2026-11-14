@@ -1038,7 +1038,7 @@ mod tests {
             "chest",
             "chest",
             world.module(),
-            [0.0; 3],
+            paragon_core::math::Vec3::ZERO,
         );
         world.interface.open_container = Some(chest);
         inventory_let_go(&mut tree, &mut world);

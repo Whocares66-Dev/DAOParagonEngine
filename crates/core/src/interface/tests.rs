@@ -4,6 +4,8 @@ use super::gui::{gui_closed, gui_opened, gui_opened_int, training_event};
 use super::quickbar::{QuickSlot, quickslot_usable, set_quickslot};
 use super::sound::{MUSIC_VOLUME_STATE, MUSIC_VOLUME_TRIGGER, SOUND_ACTIVE, SOUND_PLAYING, SoundRequest};
 use super::*;
+use crate::math::Vec2;
+use crate::math::Vec3;
 use crate::vm::commands::{
     ACTIVATE_SOUND_BY_TAG, BEGIN_SLIDESHOW, BEGIN_TRAINING_STEP, CHAR_GEN_CLEAR_ABILITY_LIST, DEBUG_CONSOLE_COMMAND,
     DISPLAY_FLOATY_MESSAGE, DISPLAY_STATUS_MESSAGE, DO_AUTO_SAVE, GET_ACHIEVEMENT_COUNT_BY_ID, GET_AUTO_LEVEL_UP,
@@ -212,8 +214,8 @@ fn addrecipe_is_reached_by_its_word_in_any_case() {
 fn set_sound_set_gives_a_creature_its_set_and_default_and_a_save_only_its_set() {
     let mut world = World::default();
     let hero = world.hero();
-    let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
-    let chest = world.add(ObjectType::Placeable, "chest", "chest", area, [0.0; 3]);
+    let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+    let chest = world.add(ObjectType::Placeable, "chest", "chest", area, Vec3::ZERO);
     // The template load: both (0x006C06F0).
     crate::world::creature::load_sound_set(&mut world, hero, "ss_pc_default");
     assert_eq!(crate::world::creature::sound_set(&world, hero), "ss_pc_default");
@@ -741,7 +743,7 @@ fn an_item_slot_keeps_its_copies_when_the_item_is_gone() {
             "gen_im_potion",
             "gen_im_cns_pot",
             OBJECT_INVALID,
-            [0.0; 3],
+            Vec3::ZERO,
         );
         let mut data = crate::items::ItemData::of(&crate::items::ItemTemplate {
             stack: 1,
@@ -803,7 +805,7 @@ fn an_item_slot_keeps_its_copies_when_the_item_is_gone() {
 fn quickbars_are_the_party_datas() {
     let mut world = World::default();
     let hero = world.hero();
-    let stranger = world.add(ObjectType::Creature, "x", "x", world.module(), [0.0; 3]);
+    let stranger = world.add(ObjectType::Creature, "x", "x", world.module(), Vec3::ZERO);
     let o = |o: u32| Op::Const(Value::Object(o));
     let set = |c: u32, slot: i32, ability: i32| {
         vec![
@@ -946,7 +948,7 @@ fn do_auto_save_asks_the_host_once_and_only_away_from_a_load() {
 #[test]
 fn popups_pickers_and_death_are_asked_of_the_host() {
     let mut world = World::default();
-    let owner = world.add(ObjectType::Placeable, "exit", "exit", world.module(), [0.0; 3]);
+    let owner = world.add(ObjectType::Placeable, "exit", "exit", world.module(), Vec3::ZERO);
     let (log, _) = run(
         &mut world,
         vec![
@@ -1048,7 +1050,7 @@ fn set_zoom_level_asks_the_camera() {
 fn setters_and_their_getters_agree() {
     let mut world = World::default();
     let hero = world.hero();
-    let pin = world.add(ObjectType::Waypoint, "mp_pin", "mp_pin", world.module(), [0.0; 3]);
+    let pin = world.add(ObjectType::Waypoint, "mp_pin", "mp_pin", world.module(), Vec3::ZERO);
     world.interface.quickbars.insert(hero, Default::default()); // the party data SetAutoLevelUp needs (0x00719B17)
     // SetCanLevelUp works the flag out from the points (UpdateCanLevelUp 0x006ACA10), its argument unused: one attribute point.
     world
@@ -1427,7 +1429,7 @@ fn load_cutscene_0x0066d230_takes_the_cut_as_a_resource() {
     use crate::combat::tests::call;
     use Value::{Int as I, Object as O, Resource as R};
     let mut w = World::default();
-    let c = w.add(ObjectType::Creature, "c", "c", w.module(), [0.0; 3]);
+    let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
     call(
         &mut w,
         c,
@@ -1587,13 +1589,13 @@ fn the_story_plot_is_kept() {
 fn sounds_kept_on_their_objects_and_queued_for_the_host() {
     let mut world = World::default();
     let hero = world.hero();
-    let area = world.add(ObjectType::Area, "here", "here", world.module(), [0.0; 3]);
+    let area = world.add(ObjectType::Area, "here", "here", world.module(), Vec3::ZERO);
     world.get_mut(hero).unwrap().area = area;
-    let other = world.add(ObjectType::Area, "other", "other", world.module(), [0.0; 3]);
-    let fire = world.add(ObjectType::Sound, "fire", "fire", area, [1.0, 2.0, 3.0]);
-    let far = world.add(ObjectType::Sound, "fire", "fire", other, [0.0; 3]);
-    let music = world.add(ObjectType::Trigger, "mus", "mus", area, [0.0; 3]);
-    let plain = world.add(ObjectType::Trigger, "mus", "mus", area, [0.0; 3]);
+    let other = world.add(ObjectType::Area, "other", "other", world.module(), Vec3::ZERO);
+    let fire = world.add(ObjectType::Sound, "fire", "fire", area, Vec3::new(1.0, 2.0, 3.0));
+    let far = world.add(ObjectType::Sound, "fire", "fire", other, Vec3::ZERO);
+    let music = world.add(ObjectType::Trigger, "mus", "mus", area, Vec3::ZERO);
+    let plain = world.add(ObjectType::Trigger, "mus", "mus", area, Vec3::ZERO);
     world.get_mut(music).unwrap().state.insert(MUSIC_VOLUME_TRIGGER, 1);
     run(
         &mut world,
@@ -1671,7 +1673,7 @@ fn sounds_kept_on_their_objects_and_queued_for_the_host() {
             SoundRequest::Play {
                 event: "amb/fire".into(),
                 area,
-                position: [1.0, 2.0, 3.0]
+                position: Vec3::new(1.0, 2.0, 3.0)
             },
             SoundRequest::Stop {
                 event: "amb/fire".into()
@@ -1711,8 +1713,8 @@ fn plot_givers_names_stores_and_the_party_picker() {
     let mut world = World::default();
     let hero = world.hero();
     let area = world.get(hero).unwrap().area;
-    let wp = world.add(ObjectType::Waypoint, "wp", "wp", area, [0.0; 3]);
-    let store = world.add(ObjectType::Store, "st", "st", area, [0.0; 3]);
+    let wp = world.add(ObjectType::Waypoint, "wp", "wp", area, Vec3::ZERO);
+    let store = world.add(ObjectType::Store, "st", "st", area, Vec3::ZERO);
     world.get_mut(hero).unwrap().strings.insert("name", "Named".into());
     let (log, _) = run(
         &mut world,
@@ -1940,7 +1942,7 @@ fn the_talk_table_answers_a_string_id() {
 fn quickslots_map_patches_and_counts_are_kept() {
     let mut world = World::default();
     let hero = world.hero();
-    let patch = world.add(ObjectType::Waypoint, "mp_patch", "mp_patch", world.module(), [0.0; 3]);
+    let patch = world.add(ObjectType::Waypoint, "mp_patch", "mp_patch", world.module(), Vec3::ZERO);
     let (log, stack) = run(
         &mut world,
         vec![
@@ -2034,7 +2036,7 @@ fn atmosphere_colours_clear_abilities_completion() {
     use crate::combat::tests::call;
     use Value::{Float as F, Int as I, Object as O};
     let mut w = World::default();
-    let c = w.add(ObjectType::Creature, "c", "c", w.module(), [0.0; 3]);
+    let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
     // SetAtmosphereRGB: the sun's colour taken; any other parameter fails the script.
     call(&mut w, c, SET_ATMOSPHERE_RGB, &[I(20), F(1.0), F(0.5), F(0.0)]);
     let ops = [I(22), F(1.0), F(0.5), F(0.0)].into_iter().rev().map(Op::Const);
@@ -2096,8 +2098,8 @@ fn map_pins_are_waypoints_and_patches_abort() {
     use crate::combat::tests::call;
     use Value::{Int as I, Object as O};
     let mut world = World::default();
-    let pin = world.add(ObjectType::Waypoint, "wp", "wp", world.module(), [0.0; 3]);
-    let c = world.add(ObjectType::Creature, "c", "c", world.module(), [0.0; 3]);
+    let pin = world.add(ObjectType::Waypoint, "wp", "wp", world.module(), Vec3::ZERO);
+    let c = world.add(ObjectType::Creature, "c", "c", world.module(), Vec3::ZERO);
     assert_eq!(call(&mut world, c, GET_MAP_PIN_STATE, &[O(pin)]), [I(0)]);
     call(&mut world, c, SET_MAP_PIN_STATE, &[O(pin), I(5)]);
     assert_eq!(call(&mut world, c, GET_MAP_PIN_STATE, &[O(pin)]), [I(1)]);
@@ -2142,9 +2144,9 @@ fn open_inventory(world: &mut World, object: u32, player: u32, can_add: i32) {
 fn open_inventory_keeps_a_container_opened_by_a_creature_as_read() {
     let mut world = World::default();
     let hero = world.hero();
-    let chest = world.add(ObjectType::Placeable, "chest", "", OBJECT_INVALID, [0.0; 3]);
-    let store = world.add(ObjectType::Store, "store", "", OBJECT_INVALID, [0.0; 3]);
-    let waypoint = world.add(ObjectType::Waypoint, "wp", "", OBJECT_INVALID, [0.0; 3]);
+    let chest = world.add(ObjectType::Placeable, "chest", "", OBJECT_INVALID, Vec3::ZERO);
+    let store = world.add(ObjectType::Store, "store", "", OBJECT_INVALID, Vec3::ZERO);
+    let waypoint = world.add(ObjectType::Waypoint, "wp", "", OBJECT_INVALID, Vec3::ZERO);
     // A placeable, by a creature, can add: kept, +0x618 = 0.
     open_inventory(&mut world, chest, hero, 1);
     assert_eq!(world.interface.open_container, Some(chest));
@@ -2187,9 +2189,9 @@ fn open_inventory_keeps_a_container_opened_by_a_creature_as_read() {
 fn for_script_open_inventory_0x0064dc00_carries_the_container_as_given() {
     let mut world = World::default();
     let hero = world.hero();
-    let chest = world.add(ObjectType::Placeable, "chest", "", OBJECT_INVALID, [0.0; 3]);
-    let store = world.add(ObjectType::Store, "store", "", OBJECT_INVALID, [0.0; 3]);
-    let other = world.add(ObjectType::Creature, "other", "", OBJECT_INVALID, [0.0; 3]);
+    let chest = world.add(ObjectType::Placeable, "chest", "", OBJECT_INVALID, Vec3::ZERO);
+    let store = world.add(ObjectType::Store, "store", "", OBJECT_INVALID, Vec3::ZERO);
+    let other = world.add(ObjectType::Creature, "other", "", OBJECT_INVALID, Vec3::ZERO);
     for container in [chest, store, other, hero] {
         open_inventory(&mut world, container, hero, 1);
         assert_eq!(world.interface.open_container, Some(container));
@@ -2202,7 +2204,7 @@ fn for_script_open_inventory_0x0064dc00_carries_the_container_as_given() {
 fn for_script_open_inventory_0x0064dc00_carries_can_add_as_any_non_zero() {
     let mut world = World::default();
     let hero = world.hero();
-    let store = world.add(ObjectType::Store, "store", "", OBJECT_INVALID, [0.0; 3]);
+    let store = world.add(ObjectType::Store, "store", "", OBJECT_INVALID, Vec3::ZERO);
     for (given, can_add) in [(1, true), (7, true), (-1, true), (256, true), (0, false)] {
         open_inventory(&mut world, store, hero, given);
         assert_eq!(world.interface.open_container_can_add, can_add, "bCanAddItems {given}");
@@ -2214,8 +2216,8 @@ fn for_script_open_inventory_0x0064dc00_carries_can_add_as_any_non_zero() {
 fn for_script_open_inventory_0x0064dc00_a_later_message_replaces_the_earlier() {
     let mut world = World::default();
     let hero = world.hero();
-    let chest = world.add(ObjectType::Placeable, "chest", "", OBJECT_INVALID, [0.0; 3]);
-    let store = world.add(ObjectType::Store, "store", "", OBJECT_INVALID, [0.0; 3]);
+    let chest = world.add(ObjectType::Placeable, "chest", "", OBJECT_INVALID, Vec3::ZERO);
+    let store = world.add(ObjectType::Store, "store", "", OBJECT_INVALID, Vec3::ZERO);
     open_inventory(&mut world, chest, hero, 1);
     open_inventory(&mut world, store, hero, 0);
     assert_eq!(world.interface.open_container, Some(store));
@@ -2246,7 +2248,7 @@ fn reveal_current_map(world: &mut World) -> Vec<Value> {
 fn revealcurrentmap_0x00665030_reveals_the_controlled_creatures_area() {
     let mut world = World::default();
     let hero = world.hero();
-    let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
+    let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
     world.get_mut(hero).unwrap().area = area;
     reveal_current_map(&mut world);
     assert_eq!(world.interface.revealed_maps, [area]);
@@ -2257,10 +2259,10 @@ fn revealcurrentmap_0x00665030_reveals_the_controlled_creatures_area() {
 fn revealcurrentmap_0x00665030_reveals_the_controlled_not_the_heros_area() {
     let mut world = World::default();
     let hero = world.hero();
-    let heros = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
-    let theirs = world.add(ObjectType::Area, "b", "b", world.module(), [0.0; 3]);
+    let heros = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+    let theirs = world.add(ObjectType::Area, "b", "b", world.module(), Vec3::ZERO);
     world.get_mut(hero).unwrap().area = heros;
-    let alf = world.add(ObjectType::Creature, "alf", "alf", theirs, [0.0; 3]);
+    let alf = world.add(ObjectType::Creature, "alf", "alf", theirs, Vec3::ZERO);
     crate::party::set_selection(&mut world, alf, false);
     assert_eq!(crate::party::controlled(&world), alf);
     reveal_current_map(&mut world);
@@ -2273,14 +2275,14 @@ fn revealcurrentmap_0x00665030_needs_a_controlled_creature_in_an_area() {
     let mut world = World::default();
     let hero = world.hero();
     // The hero's area id names a placeable: no area.
-    let chest = world.add(ObjectType::Placeable, "chest", "chest", world.module(), [0.0; 3]);
+    let chest = world.add(ObjectType::Placeable, "chest", "chest", world.module(), Vec3::ZERO);
     world.get_mut(hero).unwrap().area = chest;
     reveal_current_map(&mut world);
     // An id that is no object.
     world.get_mut(hero).unwrap().area = 9999;
     reveal_current_map(&mut world);
     // Nobody controlled.
-    let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
+    let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
     world.get_mut(hero).unwrap().area = area;
     world.party_state.selection.clear();
     assert_eq!(crate::party::controlled(&world), OBJECT_INVALID);
@@ -2313,7 +2315,7 @@ fn revealcurrentmap_0x00665030_pops_and_pushes_nothing() {
 fn revealcurrentmap_0x00665030_is_idempotent() {
     let mut world = World::default();
     let hero = world.hero();
-    let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
+    let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
     world.get_mut(hero).unwrap().area = area;
     reveal_current_map(&mut world);
     reveal_current_map(&mut world);
@@ -2513,8 +2515,8 @@ fn floaty_requests_queue_for_the_layer() {
     use crate::interface::FloatyRequest;
     let mut world = World::default();
     let hero = world.hero();
-    let foe = world.add(crate::world::ObjectType::Creature, "foe", "", 0, [0.0; 3]);
-    let chest = world.add(crate::world::ObjectType::Placeable, "chest", "", 0, [0.0; 3]);
+    let foe = world.add(crate::world::ObjectType::Creature, "foe", "", 0, Vec3::ZERO);
+    let chest = world.add(crate::world::ObjectType::Placeable, "chest", "", 0, Vec3::ZERO);
     run(
         &mut world,
         vec![
@@ -2721,7 +2723,7 @@ fn bracket_ids_are_bounded_and_a_training_step_clears_the_highlights() {
 #[test]
 fn the_sky_takes_float_parameters_only_and_a_reset_restores_it() {
     let mut w = World::default();
-    let hero = w.add(ObjectType::Creature, "hero", "hero", 5, [0.0; 3]);
+    let hero = w.add(ObjectType::Creature, "hero", "hero", 5, Vec3::ZERO);
     w.party_state.selection.push(hero);
     let set = |param: i32| {
         vec![
@@ -2762,7 +2764,7 @@ fn the_sky_takes_float_parameters_only_and_a_reset_restores_it() {
 fn request_target_asks_for_the_script_aim_in_explore_only() {
     let mut world = World::default();
     let area = world.module();
-    let receiver = world.add(ObjectType::Placeable, "r", "r", area, [0.0; 3]);
+    let receiver = world.add(ObjectType::Placeable, "r", "r", area, Vec3::ZERO);
     let ops = || {
         vec![
             // Popped last first: the string, the object, the event, the two floats, the mask.
@@ -3374,8 +3376,8 @@ fn unlock_notifications_reach_the_hosts_alerts() {
 fn a_lost_ability_is_emptied_from_the_current_quickbar_only() {
     use super::quickbar::remove_quickslots_for;
     let mut world = World::default();
-    let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
-    let hero = world.add(ObjectType::Creature, "h", "h", area, [0.0; 3]);
+    let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+    let hero = world.add(ObjectType::Creature, "h", "h", area, Vec3::ZERO);
     let bar = world.interface.quickbars.entry(hero).or_default();
     bar.current = 1;
     for key in [(1, 0), (1, 5), (0, 3)] {
@@ -3500,10 +3502,15 @@ fn the_leave_lets_the_kept_walkers_go_and_empties_the_box() {
     let mut world = World::default();
     world.switch_mode(GameMode::Explore, true);
     world.switch_mode(GameMode::Dialog, true);
-    world.keep_out.around([0.0, 0.0, 0.0], [4.0, 2.0, 0.0]);
-    assert!(world.keep_out.is_point_in_bounds([2.0, 1.0]) && world.keep_out.is_point_in_bounds([-0.9, 2.9]));
+    world
+        .keep_out
+        .around(Vec3::new(0.0, 0.0, 0.0), Vec3::new(4.0, 2.0, 0.0));
     assert!(
-        !world.keep_out.is_point_in_bounds([-1.1, 1.0]),
+        world.keep_out.is_point_in_bounds(Vec2::new(2.0, 1.0))
+            && world.keep_out.is_point_in_bounds(Vec2::new(-0.9, 2.9))
+    );
+    assert!(
+        !world.keep_out.is_point_in_bounds(Vec2::new(-1.1, 1.0)),
         "a metre wider on each side and no more"
     );
     let mut walker = Blocked::Clear;
@@ -3511,15 +3518,15 @@ fn the_leave_lets_the_kept_walkers_go_and_empties_the_box() {
         true,
         Some(walker.state()),
         7,
-        [-3.0, 1.0],
-        [1.0, 0.0],
+        Vec2::new(-3.0, 1.0),
+        Vec2::new(1.0, 0.0),
         1.5
     ));
     walker.keep();
     assert_eq!(walker, Blocked::Waiting(i32::MAX));
     world.leave_dialogue();
     assert!(
-        !world.keep_out.is_point_in_bounds([2.0, 1.0]),
+        !world.keep_out.is_point_in_bounds(Vec2::new(2.0, 1.0)),
         "the box is gone with the mode"
     );
     let released = world.take_released_walkers();
@@ -3541,7 +3548,7 @@ fn a_later_leave_answers_the_walkers_of_an_earlier_conversation() {
     world.switch_mode(GameMode::Explore, true);
     for _ in 0..2 {
         world.switch_mode(GameMode::Dialog, true);
-        world.keep_out.around([0.0; 3], [1.0; 3]);
+        world.keep_out.around(Vec3::ZERO, Vec3::new(1.0, 1.0, 1.0));
         world.keep_out.kept.insert(9);
         world.leave_dialogue();
         assert_eq!(world.take_released_walkers(), [9]);
@@ -3600,8 +3607,8 @@ fn floaty_args(object: u32, text: &str, style: i32, colour: i32, duration: f32) 
 fn display_floaty_message_names_the_object_given() {
     use crate::interface::FloatyRequest;
     let mut world = World::default();
-    let chest = world.add(ObjectType::Placeable, "chest", "", 0, [0.0; 3]);
-    let foe = world.add(ObjectType::Creature, "foe", "", 0, [0.0; 3]);
+    let chest = world.add(ObjectType::Placeable, "chest", "", 0, Vec3::ZERO);
+    let foe = world.add(ObjectType::Creature, "foe", "", 0, Vec3::ZERO);
     for o in [chest, foe] {
         let FloatyRequest::Message { object, .. } = floaty_message(&mut world, &floaty_args(o, "x", 0, 1, 1.0)) else {
             panic!("a message")
@@ -3675,7 +3682,7 @@ fn display_floaty_message_keeps_the_duration() {
 fn display_floaty_message_fields_are_not_swapped() {
     use crate::interface::FloatyRequest;
     let mut world = World::default();
-    let foe = world.add(ObjectType::Creature, "foe", "", 0, [0.0; 3]);
+    let foe = world.add(ObjectType::Creature, "foe", "", 0, Vec3::ZERO);
     assert_eq!(
         floaty_message(&mut world, &floaty_args(foe, "Ouch", 2, 7, 3.0)),
         FloatyRequest::Message {

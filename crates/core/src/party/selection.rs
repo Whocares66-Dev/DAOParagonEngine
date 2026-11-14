@@ -378,14 +378,15 @@ pub fn crust_step(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::math::Vec3;
     use crate::world::ObjectType;
 
     fn party_of_three() -> (World, u32, u32, u32) {
         let mut w = World::default();
         let hero = w.hero();
         let here = w.get(hero).unwrap().area;
-        let a = w.add(ObjectType::Creature, "a", "", here, [0.0; 3]);
-        let b = w.add(ObjectType::Creature, "b", "", here, [0.0; 3]);
+        let a = w.add(ObjectType::Creature, "a", "", here, Vec3::ZERO);
+        let b = w.add(ObjectType::Creature, "b", "", here, Vec3::ZERO);
         super::super::set_follower_state(&mut w, a, super::super::ACTIVE);
         super::super::set_follower_state(&mut w, b, super::super::ACTIVE);
         (w, hero, a, b)
@@ -425,7 +426,7 @@ mod tests {
         let (mut w, hero, _, _) = party_of_three();
         let area = w.get(hero).unwrap().area;
         assert_eq!(current_area(&w), Some(area));
-        let stage = w.add(crate::ObjectType::Area, "char_stage", "char_stage", 0, [0.0; 3]);
+        let stage = w.add(crate::ObjectType::Area, "char_stage", "char_stage", 0, Vec3::ZERO);
         w.stage_area = Some(stage);
         assert_eq!(current_area(&w), Some(stage));
         w.stage_area = None;

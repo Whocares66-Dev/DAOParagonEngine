@@ -13,6 +13,7 @@
 //! listed (`EffectsManager::AddEffect` 0x007A1920), a refused one invalid; an instant one, and any invalid one, is dropped by
 //! its holder's next age; one of duration type 2 ends at its duration; both when the host calls [`expire_effects`].
 
+use crate::math::Vec3;
 pub(crate) mod animation;
 pub(crate) mod apply;
 pub(crate) use apply::{
@@ -139,7 +140,7 @@ pub struct EngineArguments {
     pub ints: Vec<i32>,
     pub floats: Vec<f32>,
     pub objects: Vec<u32>,
-    pub vectors: Vec<[f32; 3]>,
+    pub vectors: Vec<Vec3>,
 }
 
 /// The arrays of an effect no script command or handler here reads or writes, kept as a save has them so that a saved effect is
@@ -184,7 +185,7 @@ pub struct EffectData {
     pub strings: Vec<String>,
     /// Its script vectors: an effect applied at a location has the location's position in 0 and
     /// its orientation in 1 (here `[facing, 0, 0]`, a location keeping a facing).
-    pub vectors: Vec<[f32; 3]>,
+    pub vectors: Vec<Vec3>,
     /// The arrays no script command reaches, kept as a save has them (see [`KeptArrays`]); none where all are empty.
     pub kept: Option<Box<KeptArrays>>,
     /// The engine's arguments (`SetEffectEngine*`).
@@ -247,7 +248,12 @@ impl EffectData {
         if self.engine.ints.get(VISUAL_TINT_INT).copied().unwrap_or(0) == 0 {
             return None;
         }
-        let [r, g, b] = self.engine.vectors.get(VISUAL_TINT_VECTOR).copied().unwrap_or([0.0; 3]);
+        let Vec3 { x: r, y: g, z: b } = self
+            .engine
+            .vectors
+            .get(VISUAL_TINT_VECTOR)
+            .copied()
+            .unwrap_or(Vec3::ZERO);
         Some([r, g, b, 1.0])
     }
 

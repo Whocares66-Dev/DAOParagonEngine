@@ -4,6 +4,7 @@ use super::body_bag::{body_bag, spawn_body_bag};
 use super::tactics::{LOAD_TACTICS_PRESET, Tactic};
 use super::threat::{threat_total, update_threat};
 use super::{CONJURING, INTS, MANA_STAMINA, OBJECTS, hostile_to};
+use crate::math::Vec3;
 use crate::vm::commands::{
     ADD_TACTIC_PRESET_ID, CAN_USE_CONDITIONED_ABILITY, CLEAR_CREATURE_PROPERTIES, CLEAR_ENEMY_THREAT,
     CLEAR_PERCEPTION_LIST, CLEAR_THREAT_TABLE, DEPRECATED_GET_CREATURE_STRENGTH_MODIFIER, GET_ABILITIES_DUE_TO_AOES,
@@ -882,7 +883,7 @@ impl Functions<'_> {
                     let ability = current.ints.first().copied().unwrap_or(0);
                     let target = current.objects.first().copied().unwrap_or(OBJECT_INVALID);
                     let item = current.objects.get(1).copied().unwrap_or(OBJECT_INVALID);
-                    let point = current.location.map_or([0.0; 3], |l| l.position);
+                    let point = current.location.map_or(Vec3::ZERO, |l| l.position);
                     let record = &mut x.creature.cast;
                     record.ability = ability;
                     record.target = target;

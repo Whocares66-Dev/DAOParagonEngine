@@ -1,7 +1,9 @@
 //! Using the world's rules as plain data (issue #392), moved out of the app's world/interact.rs: whether an object can be used, the use
-//! order a click or E gives, and a trigger's outline test. Positions are arrays in the game's x and y.
+//! order a click or E gives, and a trigger's outline test. Positions are the game's x and y.
 
 use crate::commands::CommandData;
+use crate::math::Vec2;
+use crate::math::Vec3;
 use crate::vm::events::EventData;
 use crate::vm::functions::Functions;
 use crate::world::Object;
@@ -9,42 +11,42 @@ use crate::world::Object;
 /// Whether a point is inside a trigger's outline (`CCTrigger::ContainsPoint` 0x00799130): the count of the outline's edges
 /// above the point, a ray along +y at the point's x, is odd. A trigger's height is not looked at. Each edge runs from vertex i
 /// to the next (the last to the first). The arithmetic is single precision, as the exe stores each intermediate (`FSTP float`).
-pub fn contains_point<P: Copy + Into<[f32; 2]>>(p: [f32; 2], outline: &[P]) -> bool {
+pub fn contains_point(p: Vec2, outline: &[Vec2]) -> bool {
     let mut count = 0u32;
     let n = outline.len();
     for i in 0..n {
-        let (cur, next): ([f32; 2], [f32; 2]) = (outline[i].into(), outline[(i + 1) % n].into());
+        let (cur, next) = (outline[i], outline[(i + 1) % n]);
         // A vertical edge is passed over (0x0079918E, FUCOMPP of the two x with JNP to 0x007992DD).
-        if cur[0] != next[0] {
+        if cur.x != next.x {
             // The edge's y at the point's x (0x007991A6 to 0x007991BA).
-            let slope = (next[1] - cur[1]) / (next[0] - cur[0]);
-            let y_at_px = cur[1] - slope * (cur[0] - p[0]);
+            let slope = (next.y - cur.y) / (next.x - cur.x);
+            let y_at_px = cur.y - slope * (cur.x - p.x);
             // Only an edge the point lies below counts (0x007991D3: JP past it for py >= yint).
-            if p[1] < y_at_px {
-                let dx = (next[0] - cur[0]).abs();
-                let dy = (next[1] - cur[1]).abs();
+            if p.y < y_at_px {
+                let dx = (next.x - cur.x).abs();
+                let dy = (next.y - cur.y).abs();
                 if dx >= dy {
                     // The x range, half open at the end the edge runs to (0x00799299, 0x007992A5, 0x007992BD, 0x007992CD).
-                    if cur[0] < next[0] {
-                        if cur[0] <= p[0] && next[0] > p[0] {
+                    if cur.x < next.x {
+                        if cur.x <= p.x && next.x > p.x {
                             count += 1;
                         }
-                    } else if next[0] < cur[0] && next[0] < p[0] && cur[0] >= p[0] {
+                    } else if next.x < cur.x && next.x < p.x && cur.x >= p.x {
                         count += 1;
                     }
-                } else if cur[1] < next[1] {
+                } else if cur.y < next.y {
                     // The y range of a steep edge running up (0x00799236, 0x00799240 to 0x007992A5).
-                    if cur[1] <= y_at_px && next[1] > y_at_px {
+                    if cur.y <= y_at_px && next.y > y_at_px {
                         count += 1;
                     }
-                } else if next[1] < cur[1] && next[1] < y_at_px && cur[1] >= y_at_px {
+                } else if next.y < cur.y && next.y < y_at_px && cur.y >= y_at_px {
                     // Running down (0x00799253, 0x00799264, 0x00799271).
                     count += 1;
                 }
             }
         }
         // The extra count when the point is level with the next vertex's x (0x007992EA, 0x007992FA, 0x0079930A).
-        if p[0] == next[0] && (p[1] < next[1] || p[1] <= cur[1]) {
+        if p.x == next.x && (p.y < next.y || p.y <= cur.y) {
             count += 1;
         }
     }
@@ -56,7 +58,7 @@ pub fn contains_point<P: Copy + Into<[f32; 2]>>(p: [f32; 2], outline: &[P]) -> b
 /// when the sum reaches pi or is NaN (an unordered compare). The angles are unsigned (acos), so the sum is the angle round the point for a point inside a convex
 /// polygon (2 pi) and twice the polygon's width as seen from outside it (below pi only for a point far enough away: one close outside is taken for inside). Under three vertices: outside. Its only caller is
 /// `CCPlaceable::Covers` 0x0074DC40 (0x0074DF66); a trigger's outline is tested by the crossing rule, [`contains_point`].
-pub fn point_in_polygon_2d(point: [f32; 2], polygon: &[[f32; 2]]) -> bool {
+pub fn point_in_polygon_2d(point: Vec2, polygon: &[Vec2]) -> bool {
     let n = polygon.len();
     if n < 3 {
         return false;
@@ -64,10 +66,11 @@ pub fn point_in_polygon_2d(point: [f32; 2], polygon: &[[f32; 2]]) -> bool {
     let sum: f32 = (0..n)
         .map(|i| {
             let (a, b) = (polygon[i], polygon[(i + 1) % n]);
-            crate::math::angle::angle_between_radians(
-                [a[0] - point[0], a[1] - point[1], 0.0],
-                [b[0] - point[0], b[1] - point[1], 0.0],
-            )
+            Vec3::new(a.x - point.x, a.y - point.y, 0.0).angle_between_radians(Vec3::new(
+                b.x - point.x,
+                b.y - point.y,
+                0.0,
+            ))
         })
         .sum();
     // FCOMP of the float |sum| with the double at 0x00AF14C8, then TEST AH, 0x5 / JNP (0x004EB218 to 0x004EB223): only a
@@ -143,78 +146,94 @@ const PLACEABLE_ONCLICK: i32 = 78;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::math::Vec3;
     use crate::world::{ObjectType, World};
 
     #[test]
     fn contains_point_counts_the_edges_above_the_point() {
-        let square = [[0.0, 0.0], [4.0, 0.0], [4.0, 4.0], [0.0, 4.0]];
-        assert!(contains_point([2.0, 2.0], &square));
-        assert!(!contains_point([5.0, 2.0], &square));
-        assert!(!contains_point([2.0, -1.0], &square));
+        let square = [
+            Vec2::new(0.0, 0.0),
+            Vec2::new(4.0, 0.0),
+            Vec2::new(4.0, 4.0),
+            Vec2::new(0.0, 4.0),
+        ];
+        assert!(contains_point(Vec2::new(2.0, 2.0), &square));
+        assert!(!contains_point(Vec2::new(5.0, 2.0), &square));
+        assert!(!contains_point(Vec2::new(2.0, -1.0), &square));
         // A concave outline: the notch is outside.
         let notch = [
-            [0.0, 0.0],
-            [6.0, 0.0],
-            [6.0, 6.0],
-            [4.0, 6.0],
-            [4.0, 2.0],
-            [2.0, 2.0],
-            [2.0, 6.0],
-            [0.0, 6.0],
+            Vec2::new(0.0, 0.0),
+            Vec2::new(6.0, 0.0),
+            Vec2::new(6.0, 6.0),
+            Vec2::new(4.0, 6.0),
+            Vec2::new(4.0, 2.0),
+            Vec2::new(2.0, 2.0),
+            Vec2::new(2.0, 6.0),
+            Vec2::new(0.0, 6.0),
         ];
-        assert!(contains_point([1.0, 5.0], &notch));
-        assert!(!contains_point([3.0, 5.0], &notch));
-        assert!(!contains_point([1.0, 1.0], &[] as &[[f32; 2]]));
+        assert!(contains_point(Vec2::new(1.0, 5.0), &notch));
+        assert!(!contains_point(Vec2::new(3.0, 5.0), &notch));
+        assert!(!contains_point(Vec2::new(1.0, 1.0), &[] as &[Vec2]));
     }
 
     /// `CCTrigger::ContainsPoint` 0x00799130: the ray runs along +y, so a point level with a vertex's x gets the extra count
     /// of 0x007992EA to 0x0079930C, and a vertical edge adds none of its own (0x0079918E).
     #[test]
     fn contains_point_ties_at_a_vertex_and_a_vertical_edge() {
-        let square = [[0.0, 0.0], [4.0, 0.0], [4.0, 4.0], [0.0, 4.0]];
+        let square = [
+            Vec2::new(0.0, 0.0),
+            Vec2::new(4.0, 0.0),
+            Vec2::new(4.0, 4.0),
+            Vec2::new(0.0, 4.0),
+        ];
         // On the left side (x = 0): the top edge is not counted (the point is not past next.x = 0) but the vertex corrections
         // at (0, 4) and (0, 0) each add one, so the count is even: outside.
-        assert!(!contains_point([0.0, 2.0], &square));
+        assert!(!contains_point(Vec2::new(0.0, 2.0), &square));
         // On the right side (x = 4): the correction at (4, 4) and the top edge's closed end (cur.x >= px) count: outside.
-        assert!(!contains_point([4.0, 2.0], &square));
-        assert!(contains_point([2.0, 2.0], &square));
+        assert!(!contains_point(Vec2::new(4.0, 2.0), &square));
+        assert!(contains_point(Vec2::new(2.0, 2.0), &square));
         // A point above the square is below no edge.
-        assert!(!contains_point([2.0, 5.0], &square));
+        assert!(!contains_point(Vec2::new(2.0, 5.0), &square));
     }
 
-    const SQUARE: [[f32; 2]; 4] = [[0.0, 0.0], [4.0, 0.0], [4.0, 4.0], [0.0, 4.0]];
+    const SQUARE: [Vec2; 4] = [
+        Vec2::new(0.0, 0.0),
+        Vec2::new(4.0, 0.0),
+        Vec2::new(4.0, 4.0),
+        Vec2::new(0.0, 4.0),
+    ];
 
     /// `Geometry::PointInPolygon2D` 0x004EB100: under three vertices (CMP ECX, 3 at 0x004EB10F) no point is inside, not even
     /// one that two vertices go round, nor a NaN point that would be inside a polygon of three.
     #[test]
     fn a_polygon_under_three_vertices_holds_nothing() {
-        assert!(!point_in_polygon_2d([2.0, 2.0], &[]));
-        assert!(!point_in_polygon_2d([0.0, 0.0], &SQUARE[..1]));
-        assert!(!point_in_polygon_2d([2.0, 0.0], &SQUARE[..2]));
-        assert!(!point_in_polygon_2d([2.0, 2.0], &SQUARE[..2]));
-        assert!(!point_in_polygon_2d([f32::NAN, 0.0], &SQUARE[..2]));
+        assert!(!point_in_polygon_2d(Vec2::new(2.0, 2.0), &[]));
+        assert!(!point_in_polygon_2d(Vec2::new(0.0, 0.0), &SQUARE[..1]));
+        assert!(!point_in_polygon_2d(Vec2::new(2.0, 0.0), &SQUARE[..2]));
+        assert!(!point_in_polygon_2d(Vec2::new(2.0, 2.0), &SQUARE[..2]));
+        assert!(!point_in_polygon_2d(Vec2::new(f32::NAN, 0.0), &SQUARE[..2]));
     }
 
     /// 0x004EB100: a point inside a convex polygon sees the angles go once round it (2 pi), which is at least pi: inside,
     /// whichever way the vertices run (the angles are unsigned).
     #[test]
     fn a_point_inside_a_convex_polygon_is_inside() {
-        assert!(point_in_polygon_2d([2.0, 2.0], &SQUARE));
-        assert!(point_in_polygon_2d([0.5, 3.5], &SQUARE));
+        assert!(point_in_polygon_2d(Vec2::new(2.0, 2.0), &SQUARE));
+        assert!(point_in_polygon_2d(Vec2::new(0.5, 3.5), &SQUARE));
         let mut reversed = SQUARE;
         reversed.reverse();
-        assert!(point_in_polygon_2d([2.0, 2.0], &reversed));
-        let triangle = [[0.0, 0.0], [6.0, 0.0], [0.0, 6.0]];
-        assert!(point_in_polygon_2d([1.0, 1.0], &triangle));
+        assert!(point_in_polygon_2d(Vec2::new(2.0, 2.0), &reversed));
+        let triangle = [Vec2::new(0.0, 0.0), Vec2::new(6.0, 0.0), Vec2::new(0.0, 6.0)];
+        assert!(point_in_polygon_2d(Vec2::new(1.0, 1.0), &triangle));
     }
 
     /// 0x004EB100: from a point far enough out the polygon spans under a quarter turn, the angles sum to twice that, under
     /// pi: outside.
     #[test]
     fn a_point_far_outside_is_outside() {
-        assert!(!point_in_polygon_2d([50.0, 2.0], &SQUARE));
-        assert!(!point_in_polygon_2d([-30.0, -30.0], &SQUARE));
-        assert!(!point_in_polygon_2d([2.0, -100.0], &SQUARE));
+        assert!(!point_in_polygon_2d(Vec2::new(50.0, 2.0), &SQUARE));
+        assert!(!point_in_polygon_2d(Vec2::new(-30.0, -30.0), &SQUARE));
+        assert!(!point_in_polygon_2d(Vec2::new(2.0, -100.0), &SQUARE));
     }
 
     /// 0x004EB100: the angles are unsigned (acos), not a winding, so a point close outside that sees the polygon span over a
@@ -222,8 +241,8 @@ mod tests {
     #[test]
     fn a_point_close_outside_is_taken_for_inside() {
         // From (5, 2) the square spans about 127 degrees.
-        assert!(point_in_polygon_2d([5.0, 2.0], &SQUARE));
-        assert!(point_in_polygon_2d([2.0, -1.0], &SQUARE));
+        assert!(point_in_polygon_2d(Vec2::new(5.0, 2.0), &SQUARE));
+        assert!(point_in_polygon_2d(Vec2::new(2.0, -1.0), &SQUARE));
     }
 
     /// 0x004EB100: the closing edge, last vertex to first ((i+1) mod n at 0x004EB19D), is summed. From the origin this
@@ -231,21 +250,21 @@ mod tests {
     /// closing edge's 101 degrees bring it over.
     #[test]
     fn the_closing_edge_from_the_last_vertex_to_the_first_counts() {
-        let triangle = [[1.0, 0.0], [1.0, 1.0], [-0.2, 1.0]];
-        assert!(point_in_polygon_2d([0.0, 0.0], &triangle));
+        let triangle = [Vec2::new(1.0, 0.0), Vec2::new(1.0, 1.0), Vec2::new(-0.2, 1.0)];
+        assert!(point_in_polygon_2d(Vec2::new(0.0, 0.0), &triangle));
         // Where the vertices start does not matter: the same edges are summed.
-        let rotated = [[1.0, 1.0], [-0.2, 1.0], [1.0, 0.0]];
-        assert!(point_in_polygon_2d([0.0, 0.0], &rotated));
+        let rotated = [Vec2::new(1.0, 1.0), Vec2::new(-0.2, 1.0), Vec2::new(1.0, 0.0)];
+        assert!(point_in_polygon_2d(Vec2::new(0.0, 0.0), &rotated));
     }
 
     /// 0x004EB100: a NaN sum (a point with a NaN or infinite coordinate, whose vectors normalise to NaN) compares unordered
     /// with pi, and TEST AH, 0x5 / JNP at 0x004EB220 takes that for inside.
     #[test]
     fn a_nan_sum_is_inside() {
-        assert!(point_in_polygon_2d([f32::NAN, 2.0], &SQUARE));
-        assert!(point_in_polygon_2d([2.0, f32::NAN], &SQUARE));
-        assert!(point_in_polygon_2d([f32::INFINITY, 2.0], &SQUARE));
-        assert!(point_in_polygon_2d([2.0, f32::NEG_INFINITY], &SQUARE));
+        assert!(point_in_polygon_2d(Vec2::new(f32::NAN, 2.0), &SQUARE));
+        assert!(point_in_polygon_2d(Vec2::new(2.0, f32::NAN), &SQUARE));
+        assert!(point_in_polygon_2d(Vec2::new(f32::INFINITY, 2.0), &SQUARE));
+        assert!(point_in_polygon_2d(Vec2::new(2.0, f32::NEG_INFINITY), &SQUARE));
     }
 
     /// 0x004EB100: a sum of exactly pi's float is inside (only a sum below the double at 0x00AF14C8 is outside). The point is
@@ -255,13 +274,16 @@ mod tests {
     fn a_sum_of_exactly_pi_is_inside() {
         assert_eq!(POINT_IN_POLYGON_HALF_TURN, f64::from(std::f32::consts::PI));
         assert_eq!(std::f32::consts::FRAC_PI_2 * 2.0, std::f32::consts::PI);
-        assert!(point_in_polygon_2d([0.0, 0.0], &[[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]]));
+        assert!(point_in_polygon_2d(
+            Vec2::new(0.0, 0.0),
+            &[Vec2::new(0.0, 0.0), Vec2::new(1.0, 0.0), Vec2::new(0.0, 1.0)]
+        ));
     }
 
     #[test]
     fn an_object_is_interactive_unless_the_script_turned_it_off() {
         let mut world = World::default();
-        let id = world.add(ObjectType::Placeable, "p", "p", 0, [0.0; 3]);
+        let id = world.add(ObjectType::Placeable, "p", "p", 0, Vec3::ZERO);
         assert!(interactive(world.get(id).unwrap()));
         world.get_mut(id).unwrap().state.insert("interactive", 0);
         assert!(!interactive(world.get(id).unwrap()));
@@ -270,8 +292,8 @@ mod tests {
     #[test]
     fn a_use_order_clears_the_users_commands_and_gives_a_use_object_with_the_action() {
         let mut world = World::default();
-        let user = world.add(ObjectType::Creature, "u", "u", 0, [0.0; 3]);
-        let door = world.add(ObjectType::Placeable, "d", "d", 0, [1.0, 0.0, 0.0]);
+        let user = world.add(ObjectType::Creature, "u", "u", 0, Vec3::ZERO);
+        let door = world.add(ObjectType::Placeable, "d", "d", 0, Vec3::new(1.0, 0.0, 0.0));
         world.add_command(
             user,
             CommandData {
@@ -296,8 +318,8 @@ mod tests {
     #[test]
     fn a_use_order_needs_an_object_and_a_creature_user() {
         let mut world = World::default();
-        let user = world.add(ObjectType::Creature, "u", "u", 0, [0.0; 3]);
-        let door = world.add(ObjectType::Placeable, "d", "d", 0, [1.0, 0.0, 0.0]);
+        let user = world.add(ObjectType::Creature, "u", "u", 0, Vec3::ZERO);
+        let door = world.add(ObjectType::Placeable, "d", "d", 0, Vec3::new(1.0, 0.0, 0.0));
         use_order(&mut Functions::new(&mut world), u32::MAX, user, 3);
         use_order(&mut Functions::new(&mut world), door, door, 3);
         assert!(world.get(user).unwrap().commands.is_empty());
@@ -309,7 +331,7 @@ mod tests {
     #[test]
     fn use_order_0x007f6550_skips_only_minus_one() {
         let mut world = World::default();
-        let user = world.add(ObjectType::Creature, "u", "u", 0, [0.0; 3]);
+        let user = world.add(ObjectType::Creature, "u", "u", 0, Vec3::ZERO);
         let mut f = Functions::new(&mut world);
         f.data = Some(&crate::commands::queue::CommandsGda);
         use_order(&mut f, crate::vm::value::OBJECT_INVALID, user, 0);

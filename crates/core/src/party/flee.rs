@@ -18,6 +18,7 @@
 //! Read in the GOG exe (Ghidra, 2026-10-20) by paragon-agent-2's helper. The doubles are 360.0
 //! (0x00AF2658) and 1.26 (0x00B211A0).
 
+use crate::math::Vec2;
 /// The step's bounds, in degrees.
 const STEP_MIN: i32 = 10;
 const STEP_MAX: i32 = 90;
@@ -38,15 +39,15 @@ pub fn fan_step(space: f32, away: f32) -> i32 {
 /// grid's `IsFree` for the mover (strict: with the crowd flag); `direct(goal)` is the straight-walk test
 /// from where the mover stands.
 pub fn flee_goal(
-    mover: [f32; 2],
-    target: [f32; 2],
+    mover: Vec2,
+    target: Vec2,
     away: f32,
     space: f32,
     random: &mut dyn FnMut(i32) -> i32,
-    free: &dyn Fn([f32; 2], bool) -> bool,
-    direct: &dyn Fn([f32; 2]) -> bool,
-) -> Option<[f32; 2]> {
-    let (dx, dy) = (mover[0] - target[0], mover[1] - target[1]);
+    free: &dyn Fn(Vec2, bool) -> bool,
+    direct: &dyn Fn(Vec2) -> bool,
+) -> Option<Vec2> {
+    let (dx, dy) = (mover.x - target.x, mover.y - target.y);
     let spin = if dx * dx + dy * dy <= SAME_SPOT {
         random(720) - 360
     } else {
@@ -54,23 +55,23 @@ pub fn flee_goal(
     };
     let length = (dx * dx + dy * dy).sqrt();
     let dir = if length > 0.0 {
-        [dx / length, dy / length]
+        Vec2::new(dx / length, dy / length)
     } else {
-        [1.0, 0.0]
+        Vec2::X
     };
     let step = fan_step(space, away);
     let mut offset = random(20) - 10;
     let (mut plus, mut minus) = (offset + spin, spin - offset);
     let at = |degrees: i32| {
         let (s, c) = (degrees as f32).to_radians().sin_cos();
-        [
-            target[0] + away * (dir[0] * c - dir[1] * s),
-            target[1] + away * (dir[0] * s + dir[1] * c),
-        ]
+        Vec2::new(
+            target.x + away * (dir.x * c - dir.y * s),
+            target.y + away * (dir.x * s + dir.y * c),
+        )
     };
-    let mut fallback: Option<[f32; 2]> = None;
+    let mut fallback: Option<Vec2> = None;
     // Tries one point: Some(goal) when it wins at once; a first fallback is noted.
-    let try_point = |p: [f32; 2], fallback: &mut Option<[f32; 2]>| -> Option<[f32; 2]> {
+    let try_point = |p: Vec2, fallback: &mut Option<Vec2>| -> Option<Vec2> {
         // The first test's flag is the fallback's existence: once one is kept, the strict count is asked
         // of the first test too.
         if !free(p, fallback.is_some()) || !direct(p) {
@@ -102,10 +103,6 @@ pub fn flee_goal(
 mod tests {
     use super::*;
 
-    fn dist(a: [f32; 2], b: [f32; 2]) -> f32 {
-        ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2)).sqrt()
-    }
-
     #[test]
     fn the_step_is_the_space_as_an_angle_at_the_distance_clamped() {
         // 0.6 m at 13 m: 0.6 * 360 / 16.38 = 13.2 degrees.
@@ -119,21 +116,46 @@ mod tests {
     fn the_goal_is_away_metres_from_the_target_on_the_far_side() {
         // The mover is 3 m east of the target; the open ground gives a goal 13 m east of the TARGET.
         let mut rng = |_| 10; // jitter 0
-        let goal = flee_goal([3.0, 0.0], [0.0, 0.0], 13.0, 0.6, &mut rng, &|_, _| true, &|_| true).unwrap();
-        assert!((goal[0] - 13.0).abs() < 1e-4 && goal[1].abs() < 1e-4, "{goal:?}");
-        assert!((dist(goal, [0.0, 0.0]) - 13.0).abs() < 1e-4);
+        let goal = flee_goal(
+            Vec2::new(3.0, 0.0),
+            Vec2::new(0.0, 0.0),
+            13.0,
+            0.6,
+            &mut rng,
+            &|_, _| true,
+            &|_| true,
+        )
+        .unwrap();
+        assert!((goal.x - 13.0).abs() < 1e-4 && goal.y.abs() < 1e-4, "{goal:?}");
+        assert!((goal.distance(Vec2::new(0.0, 0.0)) - 13.0).abs() < 1e-4);
     }
 
     #[test]
     fn no_straight_walk_is_no_goal() {
         let mut rng = |_| 0;
         assert_eq!(
-            flee_goal([3.0, 0.0], [0.0, 0.0], 13.0, 0.6, &mut rng, &|_, _| true, &|_| false),
+            flee_goal(
+                Vec2::new(3.0, 0.0),
+                Vec2::new(0.0, 0.0),
+                13.0,
+                0.6,
+                &mut rng,
+                &|_, _| true,
+                &|_| false
+            ),
             None
         );
         // Nothing free is none too.
         assert_eq!(
-            flee_goal([3.0, 0.0], [0.0, 0.0], 13.0, 0.6, &mut rng, &|_, _| false, &|_| true),
+            flee_goal(
+                Vec2::new(3.0, 0.0),
+                Vec2::new(0.0, 0.0),
+                13.0,
+                0.6,
+                &mut rng,
+                &|_, _| false,
+                &|_| true
+            ),
             None
         );
     }
@@ -142,16 +164,22 @@ mod tests {
     fn a_blocked_ray_turns_to_the_fan() {
         // Straight away (east) is blocked: only points north of the line are walkable.
         let mut rng = |_| 10;
-        let goal = flee_goal([3.0, 0.0], [0.0, 0.0], 13.0, 0.6, &mut rng, &|_, _| true, &|p| {
-            p[1] > 1.0
-        })
+        let goal = flee_goal(
+            Vec2::new(3.0, 0.0),
+            Vec2::new(0.0, 0.0),
+            13.0,
+            0.6,
+            &mut rng,
+            &|_, _| true,
+            &|p| p.y > 1.0,
+        )
         .unwrap();
         assert!(
-            goal[1] > 1.0 && (dist(goal, [0.0, 0.0]) - 13.0).abs() < 1e-3,
+            goal.y > 1.0 && (goal.distance(Vec2::new(0.0, 0.0)) - 13.0).abs() < 1e-3,
             "{goal:?}"
         );
         // The fan's first angle off the line, 13 degrees, is the one taken.
-        let angle = goal[1].atan2(goal[0]).to_degrees();
+        let angle = goal.y.atan2(goal.x).to_degrees();
         assert!(
             (angle.abs() - 13.0).abs() < 0.5 || (angle.abs() - 26.0).abs() < 0.5,
             "{angle}"
@@ -162,13 +190,31 @@ mod tests {
     fn a_point_free_only_loosely_is_the_fallback_and_a_strict_one_beats_it() {
         let mut rng = |_| 10;
         // Straight away is free loosely (not strictly); any other angle is free strictly too.
-        let strict_free = |p: [f32; 2], strict: bool| !strict || p[1].abs() > 0.5;
-        let goal = flee_goal([3.0, 0.0], [0.0, 0.0], 13.0, 0.6, &mut rng, &strict_free, &|_| true).unwrap();
-        assert!(goal[1].abs() > 0.5, "the strictly free point wins: {goal:?}");
+        let strict_free = |p: Vec2, strict: bool| !strict || p.y.abs() > 0.5;
+        let goal = flee_goal(
+            Vec2::new(3.0, 0.0),
+            Vec2::new(0.0, 0.0),
+            13.0,
+            0.6,
+            &mut rng,
+            &strict_free,
+            &|_| true,
+        )
+        .unwrap();
+        assert!(goal.y.abs() > 0.5, "the strictly free point wins: {goal:?}");
         // With only the loose one on offer, it is the answer.
-        let loose_only = |p: [f32; 2], strict: bool| !strict && p[1].abs() < 0.01;
-        let goal = flee_goal([3.0, 0.0], [0.0, 0.0], 13.0, 0.6, &mut rng, &loose_only, &|_| true).unwrap();
-        assert!((goal[0] - 13.0).abs() < 1e-3);
+        let loose_only = |p: Vec2, strict: bool| !strict && p.y.abs() < 0.01;
+        let goal = flee_goal(
+            Vec2::new(3.0, 0.0),
+            Vec2::new(0.0, 0.0),
+            13.0,
+            0.6,
+            &mut rng,
+            &loose_only,
+            &|_| true,
+        )
+        .unwrap();
+        assert!((goal.x - 13.0).abs() < 1e-3);
     }
 
     #[test]
@@ -179,7 +225,15 @@ mod tests {
             calls += 1;
             if n == 720 { 540 } else { 10 }
         };
-        let goal = flee_goal([1.0, 1.0], [1.0, 1.0], 5.0, 0.6, &mut rng, &|_, _| true, &|_| true);
+        let goal = flee_goal(
+            Vec2::new(1.0, 1.0),
+            Vec2::new(1.0, 1.0),
+            5.0,
+            0.6,
+            &mut rng,
+            &|_, _| true,
+            &|_| true,
+        );
         assert!(goal.is_some());
         assert_eq!(calls, 2, "a direction's draw, and the jitter's");
     }

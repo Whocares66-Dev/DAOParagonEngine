@@ -670,6 +670,7 @@ pub(crate) fn arity(command: u16) -> Option<u8> {
 #[cfg(test)]
 mod tests {
     use crate::Value::{Int as I, Object as O, String as S};
+    use crate::math::Vec3;
     use crate::script_commands::COUNT_ITEMS_BY_TAG;
     use crate::test_support::{call, creature, world};
     use crate::{ItemData, ItemTemplate, ObjectType};
@@ -678,8 +679,8 @@ mod tests {
     #[test]
     fn count_items_by_tag_0x006a2ea0_matches_the_tag_exactly() {
         let (mut w, area) = world();
-        let c = creature(&mut w, area, 0, [0.0; 3]);
-        let item = w.add(ObjectType::Item, "Foo", "foo", c, [0.0; 3]);
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        let item = w.add(ObjectType::Item, "Foo", "foo", c, Vec3::ZERO);
         let mut data = ItemData::of(&ItemTemplate {
             base_item: 1,
             stack: 1,

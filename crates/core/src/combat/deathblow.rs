@@ -186,10 +186,12 @@ mod tests {
     use super::*;
     use crate::combat::attack::script_placement;
     use crate::commands::{CLEARED, SUCCESSFUL};
+    use crate::math::Vec2;
+    use crate::math::Vec3;
     use crate::world::ObjectType;
 
     fn attacker(w: &mut World) -> u32 {
-        let a = w.add(ObjectType::Creature, "attacker", "attacker", 0, [0.0; 3]);
+        let a = w.add(ObjectType::Creature, "attacker", "attacker", 0, Vec3::ZERO);
         w.get_mut(a).unwrap().current = Some(CommandData {
             kind: DEATHBLOW,
             ..CommandData::default()
@@ -265,14 +267,14 @@ mod tests {
         }
         fn snap_location(
             &self,
-            at: [f32; 3],
+            at: Vec3,
             reach: f32,
-            toward: Option<[f32; 2]>,
+            toward: Option<Vec2>,
             _: &crate::SafeProbe,
-        ) -> Option<Option<[f32; 3]>> {
+        ) -> Option<Option<Vec3>> {
             assert_eq!((reach, toward), (END_SAFE_REACH, None));
             // Inside x < 1 is unsafe; elsewhere the place itself is.
-            Some(Some(if at[0] < 1.0 { [1.0, at[1], 0.0] } else { at }))
+            Some(Some(if at.x < 1.0 { Vec3::new(1.0, at.y, 0.0) } else { at }))
         }
     }
 
@@ -283,7 +285,7 @@ mod tests {
         let mut w = World::default();
         let a = attacker(&mut w);
         let b = attacker(&mut w);
-        w.get_mut(b).unwrap().position = [3.0, 0.0, 0.0];
+        w.get_mut(b).unwrap().position = Vec3::new(3.0, 0.0, 0.0);
         for c in [a, b] {
             w.deathblow_begun(c, 0);
             let done = w.get_mut(c).unwrap().current.take().unwrap();
@@ -293,8 +295,8 @@ mod tests {
         let mut f = Functions::new(&mut w);
         f.data = Some(&Unsafe);
         f.deathblow_safe_places();
-        assert_eq!(w.get(a).unwrap().position, [1.0, 0.0, 0.0]);
-        assert_eq!(w.get(b).unwrap().position, [3.0, 0.0, 0.0]);
+        assert_eq!(w.get(a).unwrap().position, Vec3::new(1.0, 0.0, 0.0));
+        assert_eq!(w.get(b).unwrap().position, Vec3::new(3.0, 0.0, 0.0));
         assert_eq!(w.placed, [a]);
         assert!(w.deathblow_ends.is_empty());
     }
@@ -330,7 +332,7 @@ mod tests {
     ) -> crate::DeathblowChoice {
         let mut w = World::default();
         let a = attacker(&mut w);
-        let t = w.add(ObjectType::Creature, "target", "target", 0, [1.0, 0.0, 0.0]);
+        let t = w.add(ObjectType::Creature, "target", "target", 0, Vec3::new(1.0, 0.0, 0.0));
         w.get_mut(t).unwrap().appearance = 1;
         w.get_mut(t).unwrap().current = target_busy.map(|(kind, is_static)| CommandData {
             kind,
@@ -412,7 +414,13 @@ mod tests {
         for (attacker_row, offset) in [(DWARF_APPEARANCE, OFFSET), (TARGET_ROW, UNSET)] {
             let mut w = World::default();
             let a = attacker(&mut w);
-            let t = w.add(ObjectType::Creature, "target", "target", 0, [TARGET_X, 0.0, 0.0]);
+            let t = w.add(
+                ObjectType::Creature,
+                "target",
+                "target",
+                0,
+                Vec3::new(TARGET_X, 0.0, 0.0),
+            );
             w.sync_align_mut(a).set_dwarf_offset(HELD);
             let mut f = Functions::new(&mut w);
             f.data = Some(&Dwarf);

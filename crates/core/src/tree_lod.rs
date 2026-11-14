@@ -9,6 +9,7 @@
 //! light weight and the wind slot's tag (moved from the app's render/trees.rs, #392).
 
 use crate::GameMode;
+use crate::math::Vec3;
 
 /// What the camera's fov turns into: 60 degrees in radians, the double at 0x00AF70A8.
 const SIXTY_DEGREES: f64 = 1.047_196_745_872_497_6;
@@ -138,9 +139,8 @@ pub fn wind_offset(seconds: u32) -> u32 {
 /// diffuse colours (0x00530E92, 0x00530F03, 0x0053126F..0x00531302), the leaf lighting adjustment (0x00531238) and the
 /// billboards' normals, binormals and tangents (0x00531087..0x0053122B), whose place the billboard quad's own frame
 /// takes.
-pub fn billboard_weight(toward_sun: [f32; 3], forward: [f32; 3]) -> f32 {
-    let dot =
-        (f64::from(toward_sun[1]) * f64::from(forward[1]) + f64::from(toward_sun[0]) * f64::from(forward[0])) as f32;
+pub fn billboard_weight(toward_sun: Vec3, forward: Vec3) -> f32 {
+    let dot = (f64::from(toward_sun.y) * f64::from(forward.y) + f64::from(toward_sun.x) * f64::from(forward.x)) as f32;
     let half = ((f64::from(dot) + 1.0) * BILLBOARD_WEIGHT_HALF) as f32;
     1.0 - half
 }
@@ -157,9 +157,8 @@ pub fn cut_alpha(cutoff: f32) -> f32 {
 /// An instance's size for its levels of detail: the length of half its box times its scale
 /// (UpdateBoundingSphere 0x0052E360 stores it at +0x110, which SetLodDistances reads at 0x0052E263; not the
 /// .spt's size token, which is 100 for grass whose box is a few metres).
-pub fn lod_size(half_extent: [f32; 3], scale: f32) -> f32 {
-    let [x, y, z] = half_extent.map(|c| c * scale);
-    (x * x + y * y + z * z).sqrt()
+pub fn lod_size(half_extent: Vec3, scale: f32) -> f32 {
+    (half_extent * scale).length()
 }
 
 /// An instance's near and far, between which its level of detail goes from 1 to 0 (0x0052E260):
@@ -285,7 +284,7 @@ mod tests {
     #[test]
     fn lod_size_is_the_scaled_half_diagonal() {
         // A box 6 x 8 x 0 across scaled by 0.5: half (3, 4, 0) x 0.5 has length 2.5, in the clamp's range.
-        let size = lod_size([3.0, 4.0, 0.0], 0.5);
+        let size = lod_size(Vec3::new(3.0, 4.0, 0.0), 0.5);
         assert!((size - 2.5).abs() < 1e-6);
         // Below 2 the near and far are the least (15 and 35 m), above 30 the most (20 and 120).
         assert_eq!(lod_distances(0.1, 0), (15.0, 35.0));
@@ -302,43 +301,64 @@ mod tests {
     /// 0x0053103C..0x00531077: 1 - f32((f32(L.y D.y + L.x D.x + 0) + 1) * 0.5), each float store where the exe has one.
     #[test]
     fn the_billboard_weight_is_rounded_as_the_exe_rounds_it() {
-        let (l, d) = ([0.3f32, 0.7, 0.0], [0.11f32, -0.9, 0.0]);
-        let dot = (f64::from(l[1]) * f64::from(d[1]) + f64::from(l[0]) * f64::from(d[0])) as f32;
+        let (l, d) = (Vec3::new(0.3, 0.7, 0.0), Vec3::new(0.11, -0.9, 0.0));
+        let dot = (f64::from(l.y) * f64::from(d.y) + f64::from(l.x) * f64::from(d.x)) as f32;
         let half = ((f64::from(dot) + 1.0) * BILLBOARD_WEIGHT_HALF) as f32;
         assert_eq!(billboard_weight(l, d).to_bits(), (1.0 - half).to_bits());
         // A dot so small that 1 + it is 1 as a float: the weight is a half exactly.
-        assert_eq!(billboard_weight([1e-9, 0.0, 0.0], [1.0, 0.0, 0.0]), 0.5);
+        assert_eq!(
+            billboard_weight(Vec3::new(1e-9, 0.0, 0.0), Vec3::new(1.0, 0.0, 0.0)),
+            0.5
+        );
     }
 
     /// 0x0053100D..0x00531024, 0x00531055: the exe copies x and y of both directions with z set to 0 (FLDZ), and adds
     /// 0 x 0 for the z term.
     #[test]
     fn the_billboard_weight_reads_only_x_and_y() {
-        let flat = billboard_weight([0.6, 0.0, 0.0], [0.5, 0.0, 0.0]);
-        assert_eq!(billboard_weight([0.6, 0.0, 0.8], [0.5, 0.0, -0.9]), flat);
+        let flat = billboard_weight(Vec3::new(0.6, 0.0, 0.0), Vec3::new(0.5, 0.0, 0.0));
+        assert_eq!(
+            billboard_weight(Vec3::new(0.6, 0.0, 0.8), Vec3::new(0.5, 0.0, -0.9)),
+            flat
+        );
         // Straight up and straight down: no x or y, a half.
-        assert_eq!(billboard_weight([0.0, 0.0, 1.0], [0.0, 0.0, -1.0]), 0.5);
+        assert_eq!(
+            billboard_weight(Vec3::new(0.0, 0.0, 1.0), Vec3::new(0.0, 0.0, -1.0)),
+            0.5
+        );
     }
 
     /// 0x00530FEB, 0x00531028, 0x00531037: the normalised copies are not what the product reads; lengths count.
     #[test]
     fn the_billboard_weight_does_not_normalise() {
         // A light of length 0.5 along x, looked along: 1 - (0.5 + 1) / 2.
-        assert_eq!(billboard_weight([0.5, 0.0, 0.0], [1.0, 0.0, 0.0]), 0.25);
+        assert_eq!(
+            billboard_weight(Vec3::new(0.5, 0.0, 0.0), Vec3::new(1.0, 0.0, 0.0)),
+            0.25
+        );
         // A light with z, whose x and y are short of 1: (0.6, 0) . (1, 0) = 0.6, not 1.
-        assert_eq!(billboard_weight([0.6, 0.0, 0.8], [1.0, 0.0, 0.0]), 1.0 - 0.8);
+        assert_eq!(
+            billboard_weight(Vec3::new(0.6, 0.0, 0.8), Vec3::new(1.0, 0.0, 0.0)),
+            1.0 - 0.8
+        );
         // Both long: 2 x 2 = 4, 1 - 2.5.
-        assert_eq!(billboard_weight([2.0, 0.0, 0.0], [2.0, 0.0, 0.0]), -1.5);
+        assert_eq!(
+            billboard_weight(Vec3::new(2.0, 0.0, 0.0), Vec3::new(2.0, 0.0, 0.0)),
+            -1.5
+        );
     }
 
     /// Looking along the light's horizontal pull: 0, against it: 1, across: a half.
     #[test]
     fn the_billboard_weight_is_0_along_1_against_a_half_across() {
-        let sun = [1.0f32, 0.0, 0.0];
+        let sun = Vec3::new(1.0, 0.0, 0.0);
         assert_eq!(billboard_weight(sun, sun), 0.0);
-        assert_eq!(billboard_weight(sun, sun.map(|c| -c)), 1.0);
-        assert_eq!(billboard_weight(sun, [0.0, 1.0, 0.0]), 0.5);
-        assert_eq!(billboard_weight([0.0, 1.0, 0.0], [0.0, -1.0, 0.0]), 1.0);
+        assert_eq!(billboard_weight(sun, -sun), 1.0);
+        assert_eq!(billboard_weight(sun, Vec3::new(0.0, 1.0, 0.0)), 0.5);
+        assert_eq!(
+            billboard_weight(Vec3::new(0.0, 1.0, 0.0), Vec3::new(0.0, -1.0, 0.0)),
+            1.0
+        );
     }
 
     /// MSVC's generator after srand(1): 41, 18467, 6334; the area's offset is its second value mod 100. A byte's alpha

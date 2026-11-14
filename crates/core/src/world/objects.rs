@@ -102,7 +102,7 @@ pub fn get_height(
         crate::world::ObjectType::Placeable if has_model => {
             // 0x0074CCC6 `PUSH 0x5d`: placeable_types.
             let table = data.and_then(|d| d.m2da_float(93, "Height", o.appearance, ""));
-            placeables::model_top_height(table, None, o.position[2])
+            placeables::model_top_height(table, None, o.position.z)
         }
         _ => 0.0,
     }

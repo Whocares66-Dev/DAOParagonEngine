@@ -1,5 +1,6 @@
 //! Tests of items: their script functions, equipping, the inventory, the weapon style and ammunition.
 
+use crate::math::Vec3;
 use crate::vm::commands::{
     ADD_ITEM_PROPERTY, ADD_ITEM_SUB_ITEM, ADD_ITEM_VISUAL_EFFECT, COUNT_ITEMS_BY_TAG, CREATE_ITEM_ON_OBJECT,
     DESTROY_OBJECT, EQUIP_ITEM, GET_CREATURE_MONEY, GET_ITEM_ABILITY_ID, GET_ITEM_ATTACK_RATING, GET_ITEM_EQUIP_SLOT,
@@ -78,7 +79,7 @@ fn stores_keep_their_values() {
     use crate::combat::tests::call;
     use Value::{Int as I, Object as O};
     let mut w = World::default();
-    let store = w.add(ObjectType::Store, "store", "store", w.module(), [0.0; 3]);
+    let store = w.add(ObjectType::Store, "store", "store", w.module(), Vec3::ZERO);
     // Infinite money and no price limit until set.
     assert_eq!(call(&mut w, store, 448, &[O(store)]), [I(-1)]);
     assert_eq!(call(&mut w, store, 450, &[O(store)]), [I(-1)]);
@@ -96,7 +97,7 @@ fn stores_keep_their_values() {
     assert_eq!(call(&mut w, store, 449, &[O(store), I(500)]), [I(500), I(-1)]);
     assert_eq!(call(&mut w, store, 448, &[O(store)]), [I(-1)]);
     // Anything not a store: the defaults, and nothing kept.
-    let chest = w.add(ObjectType::Placeable, "chest", "chest", w.module(), [0.0; 3]);
+    let chest = w.add(ObjectType::Placeable, "chest", "chest", w.module(), Vec3::ZERO);
     let made = w.get(chest).unwrap().state.clone();
     call(&mut w, store, 451, &[O(chest), I(7)]);
     assert!(w.get(chest).unwrap().state == made && w.get(chest).unwrap().store.is_none());
@@ -350,8 +351,8 @@ fn armour(w: &World, c: u32) -> f32 {
 }
 
 fn creature(w: &mut World) -> u32 {
-    let area = w.add(ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
-    w.add(ObjectType::Creature, "c", "c", area, [0.0; 3])
+    let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+    w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO)
 }
 
 /// `GuiFSCommand::GetItemStat` 0x007152F0: a movie's "<item> <stat>" answers the item's GetItemStat of the stat, as the
@@ -649,7 +650,7 @@ fn stacks_hands_and_material() {
         [I(150)]
     );
     // Moved to a chest, all of the backpack.
-    let chest = w.add(ObjectType::Placeable, "chest", "chest", w.module(), [0.0; 3]);
+    let chest = w.add(ObjectType::Placeable, "chest", "chest", w.module(), Vec3::ZERO);
     call(&mut w, &data, c, MOVE_ALL_ITEMS, &[O(c), O(chest)]);
     assert!(w.get(c).unwrap().inventory.is_empty());
     let in_chest = call(
@@ -768,8 +769,8 @@ fn removed_counted_found_and_moved() {
     assert!(w.get(worn).is_none());
     // MoveItem takes the item from wherever it is, the source only a possessor; not from
     // an item or to one.
-    let other = w.add(ObjectType::Creature, "o", "o", w.module(), [0.0; 3]);
-    let chest = w.add(ObjectType::Placeable, "chest", "chest", w.module(), [0.0; 3]);
+    let other = w.add(ObjectType::Creature, "o", "o", w.module(), Vec3::ZERO);
+    let chest = w.add(ObjectType::Placeable, "chest", "chest", w.module(), Vec3::ZERO);
     let sword = call(
         &mut w,
         &data,
@@ -817,7 +818,7 @@ fn items_in_inventory_filters_as_the_exe_does() {
     let data = Tables::new();
     let mut w = World::default();
     let c = creature(&mut w);
-    let chest = w.add(ObjectType::Placeable, "chest", "chest", w.module(), [0.0; 3]);
+    let chest = w.add(ObjectType::Placeable, "chest", "chest", w.module(), Vec3::ZERO);
     let make = |w: &mut World, who: u32, what: &str, tag: &str| {
         let v = call(
             w,
@@ -963,7 +964,7 @@ fn the_pool_join_merges_stacks_keeps_the_limit_and_events_go_to_the_party_and_th
     // The shared pack's events: the party object, then the controlled creature (the hero).
     assert_eq!(w.inventory_recipients(f), [party, hero]);
     assert_eq!(w.inventory_recipients(hero), [party, hero]);
-    let chest = w.add(ObjectType::Placeable, "chest", "", w.module(), [0.0; 3]);
+    let chest = w.add(ObjectType::Placeable, "chest", "", w.module(), Vec3::ZERO);
     assert_eq!(w.inventory_recipients(chest), [chest]);
 }
 
@@ -1046,7 +1047,7 @@ fn stored_in_a_chest_and_restored() {
     let hero = w.hero();
     let follower = creature(&mut w);
     call(&mut w, &data, hero, SET_FOLLOWER_STATE, &[O(follower), I(1)]);
-    let chest = w.add(ObjectType::Placeable, "chest", "chest", w.module(), [0.0; 3]);
+    let chest = w.add(ObjectType::Placeable, "chest", "chest", w.module(), Vec3::ZERO);
     let make = |w: &mut World, who: u32, what: &str| {
         let v = call(
             w,
@@ -1266,14 +1267,14 @@ fn a_created_creature_has_its_templates_appearance_and_items() {
     data.creatures.get_mut("mage").unwrap().backpack[0].stack = Some(4);
     data.creatures.get_mut("mage").unwrap().backpack[0].droppable = Some(true);
     let mut w = World::default();
-    let area = w.add(ObjectType::Area, "area", "area", w.module(), [0.0; 3]);
-    let hero = w.add(ObjectType::Creature, "hero", "hero", area, [500.0, 500.0, 0.0]);
+    let area = w.add(ObjectType::Area, "area", "area", w.module(), Vec3::ZERO);
+    let hero = w.add(ObjectType::Creature, "hero", "hero", area, Vec3::new(500.0, 500.0, 0.0));
     crate::party::select(&mut crate::vm::functions::Functions::new(&mut w), hero, false);
     let mut f = Functions::new(&mut w);
     f.data = Some(&data);
     let l = crate::Location {
         area,
-        position: [0.0; 3],
+        position: Vec3::ZERO,
         facing: 0.0,
         orientation: None,
     };
@@ -1291,7 +1292,7 @@ fn a_created_creature_has_its_templates_appearance_and_items() {
 fn a_placeable_takes_its_templates_items() {
     let data = Tables::new();
     let mut w = World::default();
-    let chest = w.add(ObjectType::Placeable, "chest", "chest", OBJECT_INVALID, [0.0; 3]);
+    let chest = w.add(ObjectType::Placeable, "chest", "chest", OBJECT_INVALID, Vec3::ZERO);
     let mut f = Functions::new(&mut w);
     f.data = Some(&data);
     give_placeable_items(&mut f, chest, "chest.utp");
@@ -1406,7 +1407,7 @@ fn the_ammunition_slot_is_the_engines_and_gives_the_projectile() {
     let mut w = World::default();
     let c = creature(&mut w);
     let make = |w: &mut World, base: i32| {
-        let id = w.add(ObjectType::Item, "i", "i", OBJECT_INVALID, [0.0; 3]);
+        let id = w.add(ObjectType::Item, "i", "i", OBJECT_INVALID, Vec3::ZERO);
         let t = ItemTemplate {
             base_item: base,
             stack: 1,
@@ -1530,7 +1531,7 @@ fn made_ammunition_is_made_on_adds_spent_by_real_arrows_and_never_kept() {
     let mut w = World::default();
     let c = creature(&mut w);
     let make = |w: &mut World, base: i32, stack: i32| {
-        let id = w.add(ObjectType::Item, "i", "i", OBJECT_INVALID, [0.0; 3]);
+        let id = w.add(ObjectType::Item, "i", "i", OBJECT_INVALID, Vec3::ZERO);
         let t = ItemTemplate {
             base_item: base,
             stack,
@@ -1612,9 +1613,9 @@ fn made_ammunition_takes_its_variation_from_the_launchers_row() {
     data.ints.insert((42, "defaultammovariation".to_owned(), 7), 2);
     for (row, want) in [(7, 2), (3, 1)] {
         let mut w = World::default();
-        let area = w.add(ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
-        let c = w.add(ObjectType::Creature, "c", "c", area, [0.0; 3]);
-        let bow = w.add(ObjectType::Item, "bow", "bow", OBJECT_INVALID, [0.0; 3]);
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        let bow = w.add(ObjectType::Item, "bow", "bow", OBJECT_INVALID, Vec3::ZERO);
         w.get_mut(bow).unwrap().item = Some(ItemData::of(&ItemTemplate {
             base_item: 19,
             variation: row,
@@ -1641,9 +1642,9 @@ fn made_ammunition_keeps_its_variation_where_the_worksheet_names_no_table() {
     data.ints
         .insert((BITM_BASE, "variation_worksheet".to_owned(), SHORTBOW), MISSING_TABLE);
     let mut w = World::default();
-    let area = w.add(ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
-    let c = w.add(ObjectType::Creature, "c", "c", area, [0.0; 3]);
-    let bow = w.add(ObjectType::Item, "bow", "bow", OBJECT_INVALID, [0.0; 3]);
+    let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+    let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+    let bow = w.add(ObjectType::Item, "bow", "bow", OBJECT_INVALID, Vec3::ZERO);
     w.get_mut(bow).unwrap().item = Some(ItemData::of(&ItemTemplate {
         base_item: SHORTBOW,
         stack: 1,
@@ -1669,7 +1670,7 @@ fn move_item_to_0x00762990_refuses_a_missing_destination_under_the_no_limit_flag
     let data = Tables::new();
     let mut w = World::default();
     let c = creature(&mut w);
-    let sword = w.add(ObjectType::Item, "i", "i", OBJECT_INVALID, [0.0; 3]);
+    let sword = w.add(ObjectType::Item, "i", "i", OBJECT_INVALID, Vec3::ZERO);
     w.get_mut(sword).unwrap().item = Some(ItemData::of(&ItemTemplate {
         base_item: LONGSWORD,
         stack: 1,
@@ -1689,9 +1690,9 @@ fn move_item_to_0x00762990_refuses_a_missing_destination_under_the_no_limit_flag
 fn make_ammunition_makes_nothing_under_the_switchs_flag() {
     let data = Tables::new();
     let mut w = World::default();
-    let area = w.add(ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
-    let c = w.add(ObjectType::Creature, "c", "c", area, [0.0; 3]);
-    let bow = w.add(ObjectType::Item, "bow", "bow", OBJECT_INVALID, [0.0; 3]);
+    let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+    let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+    let bow = w.add(ObjectType::Item, "bow", "bow", OBJECT_INVALID, Vec3::ZERO);
     w.get_mut(bow).unwrap().item = Some(ItemData::of(&ItemTemplate {
         base_item: 19,
         stack: 1,
@@ -2028,7 +2029,7 @@ fn an_equip_asks_the_slot_unless_the_wrappers_are_bypassed() {
 }
 
 fn made(w: &mut World, base: i32) -> u32 {
-    let id = w.add(ObjectType::Item, "i", "i", OBJECT_INVALID, [0.0; 3]);
+    let id = w.add(ObjectType::Item, "i", "i", OBJECT_INVALID, Vec3::ZERO);
     // No ability, as a template without one has (AbilityID -1).
     let t = ItemTemplate {
         base_item: base,
@@ -2085,7 +2086,7 @@ fn two_handed_is_equippable_slots_exactly_one() {
     // A greatsword (1, melee), a shortbow (1, ranged), a shield whose slots word is 1 (no Type test): two-handed.
     // A longsword (3), a staff with slots 3 and a word of 8192: not, whatever the Type.
     for (base, two) in [(5, true), (19, true), (23, true), (2, false), (22, false), (24, false)] {
-        let item = f.world.add(ObjectType::Item, "i", "i", OBJECT_INVALID, [0.0; 3]);
+        let item = f.world.add(ObjectType::Item, "i", "i", OBJECT_INVALID, Vec3::ZERO);
         f.world.get_mut(item).unwrap().item = Some(ItemData::of(&ItemTemplate {
             base_item: base,
             stack: 1,
@@ -2124,7 +2125,7 @@ fn a_stow_raises_removed_and_added_and_unequips_the_active_sets_items_only() {
     // (silenced by 0x2 alone); UNEQUIP only for the active set (the remove callback, 0x00797E20).
     let data = Tables::new();
     let (mut w, c) = rigged(&data);
-    let chest = w.add(ObjectType::Placeable, "chest", "chest", w.module(), [0.0; 3]);
+    let chest = w.add(ObjectType::Placeable, "chest", "chest", w.module(), Vec3::ZERO);
     let active = made(&mut w, 2);
     let waiting = made(&mut w, 6);
     let carried = made(&mut w, 2);
@@ -2234,7 +2235,7 @@ fn a_corpse_with_loot_in_its_bag_keeps_its_weapon_style_through_an_unequip() {
     // 0x006AB100: dead and a body bag (+0x790) with loot or items skips the recompute (0x006C1A6F).
     let data = Tables::new();
     let (mut w, c) = rigged(&data);
-    let bag = w.add(ObjectType::Placeable, "bag", "bag", w.module(), [0.0; 3]);
+    let bag = w.add(ObjectType::Placeable, "bag", "bag", w.module(), Vec3::ZERO);
     let sword = made(&mut w, 2);
     w.get_mut(sword).unwrap().item.as_mut().unwrap().droppable = false;
     let mut f = Functions::new(&mut w);
@@ -2442,8 +2443,8 @@ fn a_rune_goes_into_an_empty_slot_and_back_to_the_party() {
     let mut w = World::default();
     let hero = w.hero();
     let party = w.party();
-    let sword = w.add(ObjectType::Item, "sword", "sword", OBJECT_INVALID, [0.0; 3]);
-    let rune = w.add(ObjectType::Item, "rune", "rune", OBJECT_INVALID, [0.0; 3]);
+    let sword = w.add(ObjectType::Item, "sword", "sword", OBJECT_INVALID, Vec3::ZERO);
+    let rune = w.add(ObjectType::Item, "rune", "rune", OBJECT_INVALID, Vec3::ZERO);
     for (id, base, material) in [(sword, 2, 60), (rune, 102, 0)] {
         w.get_mut(id).unwrap().item = Some(ItemData::of(&ItemTemplate {
             base_item: base,
@@ -2537,8 +2538,8 @@ fn a_cost_is_counted_again_when_the_material_or_a_rune_changes() {
     data.floats.insert((MATERIAL_RULES, "costmultiplier".into(), 6), 10.0);
     let mut w = World::default();
     let hero = w.hero();
-    let sword = w.add(ObjectType::Item, "sword", "sword", OBJECT_INVALID, [0.0; 3]);
-    let rune = w.add(ObjectType::Item, "rune", "rune", OBJECT_INVALID, [0.0; 3]);
+    let sword = w.add(ObjectType::Item, "sword", "sword", OBJECT_INVALID, Vec3::ZERO);
+    let rune = w.add(ObjectType::Item, "rune", "rune", OBJECT_INVALID, Vec3::ZERO);
     for (id, base, cost) in [(sword, 2, 100), (rune, 102, 0)] {
         w.get_mut(id).unwrap().item = Some(ItemData::of(&ItemTemplate {
             base_item: base,
@@ -2577,7 +2578,7 @@ fn held(w: &World, o: u32, slot: i32) -> Option<u32> {
 /// Two party members (`set_follower_state` 1) beside the rigged creature, which is one of them.
 fn two_members(data: &Tables) -> (World, u32, u32) {
     let (mut w, c) = rigged(data);
-    let d = w.add(ObjectType::Creature, "d", "d", w.get(c).unwrap().area, [0.0; 3]);
+    let d = w.add(ObjectType::Creature, "d", "d", w.get(c).unwrap().area, Vec3::ZERO);
     crate::party::set_follower_state(&mut w, c, 1);
     crate::party::set_follower_state(&mut w, d, 1);
     (w, c, d)
@@ -3199,7 +3200,7 @@ fn a_followers_stored_equipment_goes_back_to_its_slot_and_is_then_forgotten() {
     // (`CCPlaceable::OnItemRemoved` 0x0074FC60 -> `ForgetStoredItem` 0x00636250): the map holds only what is still stored.
     let data = Tables::new();
     let (mut w, c) = rigged(&data);
-    let chest = w.add(ObjectType::Placeable, "chest", "chest", w.module(), [0.0; 3]);
+    let chest = w.add(ObjectType::Placeable, "chest", "chest", w.module(), Vec3::ZERO);
     let sword = made(&mut w, 2);
     {
         let mut f = Functions::new(&mut w);
@@ -3639,7 +3640,7 @@ fn script_command_moveitem_0x00665ef0_ignores_the_targets_room() {
     let data = Tables::new();
     let mut w = World::default();
     let c = creature(&mut w);
-    let other = w.add(ObjectType::Creature, "o", "o", w.module(), [0.0; 3]);
+    let other = w.add(ObjectType::Creature, "o", "o", w.module(), Vec3::ZERO);
     call(&mut w, &data, c, SET_MAX_INVENTORY_SIZE, &[I(1), O(other)]);
     let mut made = Vec::new();
     for _ in 0..2 {
@@ -3691,7 +3692,7 @@ fn attach_rune_0x00759b00_does_not_refuse_the_item_as_its_own_rune() {
     data.ints.insert((BITM_BASE, "runecount".into(), 2), 0);
     data.ints.insert((MATERIAL_RULES, "runecount".into(), 2), 2);
     let mut w = World::default();
-    let sword = w.add(ObjectType::Item, "sword", "sword", OBJECT_INVALID, [0.0; 3]);
+    let sword = w.add(ObjectType::Item, "sword", "sword", OBJECT_INVALID, Vec3::ZERO);
     w.get_mut(sword).unwrap().item = Some(ItemData::of(&ItemTemplate {
         base_item: 2,
         material: 60,
@@ -3846,7 +3847,7 @@ fn loaded_from_list(entries: &[TemplateItem]) -> Vec<ItemData> {
     let mut data = entry_tables();
     data.placeables.insert("box".into(), entries.to_vec());
     let mut w = World::default();
-    let chest = w.add(ObjectType::Placeable, "box", "box", OBJECT_INVALID, [0.0; 3]);
+    let chest = w.add(ObjectType::Placeable, "box", "box", OBJECT_INVALID, Vec3::ZERO);
     let mut f = Functions::new(&mut w);
     f.data = Some(&data);
     give_placeable_items(&mut f, chest, "box");
@@ -4025,7 +4026,7 @@ fn read_entry_fields_0x00753710_sets_the_stack_before_the_add_merges() {
 fn read_entry_fields_0x00753710_serves_a_stores_stock() {
     let data = entry_tables();
     let mut w = World::default();
-    let store = w.add(ObjectType::Store, "store", "store", w.module(), [0.0; 3]);
+    let store = w.add(ObjectType::Store, "store", "store", w.module(), Vec3::ZERO);
     let template = crate::store::StoreTemplate {
         items: vec![crate::store::StoreStock {
             resref: "quiver".into(),

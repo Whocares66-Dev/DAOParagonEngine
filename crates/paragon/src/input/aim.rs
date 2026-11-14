@@ -69,6 +69,7 @@
 
 use crate::input::controls::UnderCursor;
 use crate::scripting::ScriptWorld;
+use crate::vector::{ToCore, ToGlam};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use paragon_core::OBJECT_INVALID;
@@ -277,7 +278,7 @@ fn out_of_reach(aim: &Aim, at: Vec3, caster_at: Vec3) -> bool {
     aim.ability != 0
         && aim.script.is_none()
         // CALL 0x0067A000 at 0x007110C6.
-        && paragon_core::distance_2d(at.to_array(), caster_at.to_array()) > aim.reach.min(REACH_LIMIT)
+        && paragon_core::distance_2d(at.core(), caster_at.core()) > aim.reach.min(REACH_LIMIT)
 }
 
 /// `BeginTargeting` (0x0070BA30) and the shape and area the order then sets (0x00711E0D, `UpdateAim`'s numbers). With the
@@ -391,7 +392,7 @@ fn deliver_target_event(
     target: u32,
     point: Vec3,
 ) {
-    let event = request.build_target_event(&world.0, target, point.to_array());
+    let event = request.build_target_event(&world.0, target, point.core());
     let receiver = request.receiver;
     if let Err(e) =
         crate::scripting::event_now_with(world, install, cache, talks, receiver, event, request.own_script())
@@ -416,7 +417,7 @@ fn pick_for_aim(
     match &aim.script {
         Some(request) => {
             // An object's pick carries the object's position (+0x120); the ground's has none of an object.
-            let at = point.or_else(|| world.0.get(target).map(|o| Vec3::from(o.position)));
+            let at = point.or_else(|| world.0.get(target).map(|o| o.position.glam()));
             deliver_target_event(
                 world,
                 install,
@@ -510,21 +511,12 @@ fn use_ability(
             item,
             on,
             Some(ability),
-            point.map(|p| p.to_array()),
+            point.core(),
         ) {
             info!("item {item}: {e}");
         }
     } else {
-        crate::ui::hud::order_ability(
-            world,
-            install,
-            cache,
-            talks,
-            ability,
-            caster,
-            target,
-            point.map(|p| p.to_array()),
-        );
+        crate::ui::hud::order_ability(world, install, cache, talks, ability, caster, target, point);
     }
     targeting.end();
 }
@@ -598,7 +590,7 @@ impl PickPoint<'_> {
     fn point(&self, w: &paragon_core::World) -> Option<Vec3> {
         match *self.under {
             UnderCursor::Ground { at, .. } => Some(at),
-            UnderCursor::Object(id) => w.get(id).map(|o| Vec3::from(o.position)),
+            UnderCursor::Object(id) => w.get(id).map(|o| o.position.glam()),
             UnderCursor::Nothing => None,
         }
     }
@@ -664,9 +656,9 @@ fn click(
     }
     let Some(mut point) = pick.point(w) else { return };
     if aim.shape == Shape::Cone
-        && let Some(from) = w.get(aim.caster).map(|o| Vec3::from(o.position))
+        && let Some(from) = w.get(aim.caster).map(|o| o.position.glam())
         // CALL 0x0067A000 at 0x00711886.
-        && paragon_core::distance_2d(point.to_array(), from.to_array()) > aim.reach
+        && paragon_core::distance_2d(point.core(), from.core()) > aim.reach
     {
         point = from + (point - from).normalize_or_zero() * aim.reach;
     }
@@ -697,11 +689,11 @@ fn update_aim(
             }
             let controlled = paragon_core::controlled(w);
             let me = w.get(controlled)?;
-            let me_at = Vec3::from(me.position);
+            let me_at = me.position.glam();
             let at = pick
                 .object()
                 .and_then(|id| w.get(id))
-                .map(|o| Vec3::from(o.position))
+                .map(|o| o.position.glam())
                 .or_else(|| pick.point(w))
                 .unwrap_or_default();
             let mark = match aim.shape {
@@ -743,7 +735,7 @@ fn update_aim(
                 None => Some(paragon_core::RoomMask::ALL),
             };
             let queried = query.map_or_else(Vec::new, |query| {
-                paragon_core::creatures_near(w, area_of, query, mark.at.to_array(), reach_of_query)
+                paragon_core::creatures_near(w, area_of, query, mark.at.core(), reach_of_query)
             });
             // Pass 1 (0x00710C83) tests every object of the area that is no creature, active or not; of those only a placeable
             // ever glows (glow.rs).
@@ -755,7 +747,7 @@ fn update_aim(
             for id in candidates {
                 let Some(o) = w.get(id) else { continue };
                 let creature = o.kind == paragon_core::ObjectType::Creature;
-                let place = Vec3::from(o.position).truncate();
+                let place = o.position.glam().truncate();
                 if creature {
                     // Then +0x42C and not the controlled creature.
                     let interactive = o.state.get("interactive").copied().unwrap_or(1) != 0;
@@ -770,8 +762,8 @@ fn update_aim(
                     (Shape::Cone, Some(back)) => paragon_core::in_cone_2d(
                         o.position,
                         radius,
-                        mark.at.to_array(),
-                        (-back).extend(0.0).to_array(),
+                        mark.at.core(),
+                        (-back).extend(0.0).core(),
                         aim.size,
                         aim.length,
                     ),
@@ -795,7 +787,7 @@ fn update_aim(
 
 /// 0x004EB340 (`paragon_core::math::angle::within_radius_2d`): two discs on the ground meet.
 fn discs_meet(a: Vec2, ra: f32, b: Vec2, rb: f32) -> bool {
-    paragon_core::math::angle::within_radius_2d(a.to_array(), ra, b.to_array(), rb)
+    a.core().within_radius(ra, b.core(), rb)
 }
 
 /// The cursor's name while aiming (0x0070F600, 0x0070F7F0-0x007100E6), the pointer not over the interface: the shape's
@@ -856,7 +848,16 @@ mod tests {
     #[test]
     fn a_cone_takes_what_is_between_its_edges_or_meets_them() {
         let (apex, along) = ([0.0; 3], [1.0, 0.0, 0.0]);
-        let in_cone = |q: [f32; 3], r: f32| paragon_core::in_cone_2d(q, r, apex, along, 35.0, 10.0);
+        let in_cone = |q: [f32; 3], r: f32| {
+            paragon_core::in_cone_2d(
+                paragon_core::math::Vec3::from_array(q),
+                r,
+                paragon_core::math::Vec3::from_array(apex),
+                paragon_core::math::Vec3::from_array(along),
+                35.0,
+                10.0,
+            )
+        };
         assert!(in_cone([5.0, 0.5, 0.0], 0.0));
         assert!(!in_cone([5.0, 3.0, 0.0], 0.0));
         assert!(!in_cone([-5.0, 0.0, 0.0], 0.0));

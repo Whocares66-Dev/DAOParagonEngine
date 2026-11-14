@@ -632,12 +632,24 @@ mod tests {
     fn worn_items_are_the_item_objects() {
         use paragon_core::{ItemData, ItemTemplate, OBJECT_INVALID, ObjectType, World};
         let mut world = World::default();
-        let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
-        let creature = world.add(ObjectType::Creature, "c", "c", area, [0.0; 3]);
+        let area = world.add(
+            ObjectType::Area,
+            "a",
+            "a",
+            world.module(),
+            paragon_core::math::Vec3::ZERO,
+        );
+        let creature = world.add(ObjectType::Creature, "c", "c", area, paragon_core::math::Vec3::ZERO);
         for (slot, resref, base_item, variation, material, heraldry) in
             [(1, "shield", 6, 2, 50, 47), (2, "", 27, 1, 0, 0)]
         {
-            let item = world.add(ObjectType::Item, resref, resref, OBJECT_INVALID, [0.0; 3]);
+            let item = world.add(
+                ObjectType::Item,
+                resref,
+                resref,
+                OBJECT_INVALID,
+                paragon_core::math::Vec3::ZERO,
+            );
             world.get_mut(item).unwrap().item = Some(ItemData::of(&ItemTemplate {
                 base_item,
                 variation,
@@ -671,10 +683,22 @@ mod tests {
     fn an_item_without_a_template_is_not_worn() {
         use paragon_core::{ItemData, ItemTemplate, OBJECT_INVALID, ObjectType, World};
         let mut world = World::default();
-        let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
-        let creature = world.add(ObjectType::Creature, "c", "c", area, [0.0; 3]);
+        let area = world.add(
+            ObjectType::Area,
+            "a",
+            "a",
+            world.module(),
+            paragon_core::math::Vec3::ZERO,
+        );
+        let creature = world.add(ObjectType::Creature, "c", "c", area, paragon_core::math::Vec3::ZERO);
         for (slot, resref, no_template) in [(1, "prm000im_helmdeep", true), (2, "gen_im_sword", false)] {
-            let item = world.add(ObjectType::Item, resref, resref, OBJECT_INVALID, [0.0; 3]);
+            let item = world.add(
+                ObjectType::Item,
+                resref,
+                resref,
+                OBJECT_INVALID,
+                paragon_core::math::Vec3::ZERO,
+            );
             let mut data = ItemData::of(&ItemTemplate {
                 base_item: 27,
                 ..ItemTemplate::default()

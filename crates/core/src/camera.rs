@@ -1,5 +1,5 @@
 //! The explore camera's rules as plain data (issue #392): the zoom, pitch and orbit, the focus's ease, the pull-in, the tactical
-//! view's pan, and the roofs' fade, with places as arrays (x, y, z in the game's own space, z up) and no engine, clock or
+//! view's pan, and the roofs' fade, with places as [`Vec3`] (x, y, z in the game's own space, z up) and no engine, clock or
 //! window in them. The app crate (`paragon`, camera/) reads the input and the walked creature, calls these with the frame's
 //! seconds and writes the answer to the camera's transform; what comes from PhysX (a capsule's sweep, a ray) comes in through
 //! [`Sweeps`].
@@ -14,6 +14,7 @@
 //! the pitch goes from the close one kept to 45 degrees ([`Camera::update_pitch`]), the pivot's height to 1.8 m, the field
 //! of view from 60 to 42.5 degrees.
 
+use crate::math::{Vec2, Vec3, legacy};
 use std::f32::consts::{FRAC_1_SQRT_2, FRAC_PI_2, PI};
 
 pub const CLOSE_RADIUS: f32 = 3.0;
@@ -107,67 +108,24 @@ pub const PARTY_EASE: f32 = 0.33;
 /// The roofs' fade over this long (seconds) when the cutoff's test changes.
 pub const ROOF_FADE: f32 = 0.2;
 
-fn add(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
-    [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
-}
-fn sub(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
-    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
-}
-fn scale(a: [f32; 3], k: f32) -> [f32; 3] {
-    [a[0] * k, a[1] * k, a[2] * k]
-}
-fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-}
-fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
-    [
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
-    ]
-}
-fn length(a: [f32; 3]) -> f32 {
-    dot(a, a).sqrt()
-}
-/// The unit vector, `fallback` for one too short to have a direction (glam's `normalize_or`).
-fn normalize_or(a: [f32; 3], fallback: [f32; 3]) -> [f32; 3] {
-    let l2 = dot(a, a);
-    if l2.is_finite() && l2 > 1e-30 {
-        scale(a, 1.0 / l2.sqrt())
-    } else {
-        fallback
-    }
-}
-fn lerp3(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
-    add(a, scale(sub(b, a), t))
+fn lerp3(a: Vec3, b: Vec3, t: f32) -> Vec3 {
+    a + (b - a) * t
 }
 /// The eases' sine curve at `s` in [0, 1] (`SineEaseVector` 0x0076EE60, `SineFade` 0x005CC4D0): (1 + sin(pi s - pi/2)) / 2.
 fn sine_ease(s: f32) -> f32 {
     (1.0 + (PI * s - FRAC_PI_2).sin()) * 0.5
 }
-fn len2(a: [f32; 2]) -> f32 {
-    a[0].hypot(a[1])
-}
-fn len2_sq(a: [f32; 2]) -> f32 {
-    a[0] * a[0] + a[1] * a[1]
-}
-fn truncate(a: [f32; 3]) -> [f32; 2] {
-    [a[0], a[1]]
-}
-fn extend(a: [f32; 2], z: f32) -> [f32; 3] {
-    [a[0], a[1], z]
-}
 
 /// The camera's flat forward: from the pivot away from the camera, the horizontal direction it looks along (the yaw is the
 /// way from the pivot to the camera).
-pub fn flat_forward(yaw: f32) -> [f32; 2] {
-    [-yaw.cos(), -yaw.sin()]
+pub fn flat_forward(yaw: f32) -> Vec2 {
+    Vec2::new(-yaw.cos(), -yaw.sin())
 }
 
 /// The camera's flat right, the horizontal direction to its right.
-pub fn flat_right(yaw: f32) -> [f32; 2] {
+pub fn flat_right(yaw: f32) -> Vec2 {
     let forward = flat_forward(yaw);
-    [forward[1], -forward[0]]
+    Vec2::new(forward.y, -forward.x)
 }
 
 /// `Vector3::FromSpherical` (0x004D4990): the point at `radius` from the origin, `yaw` from +x toward +y and `pitch` from
@@ -175,14 +133,14 @@ pub fn flat_right(yaw: f32) -> [f32; 2] {
 /// r cos y then by sin p, 0x004D49E9 and 0x004D49F1; y is sin y by r then by sin p, 0x004D49FB and 0x004D49FD; z is
 /// r cos p, 0x004D4A04). The orbit's place about its pivot. The exe writes it through the caller's Vector3 (0x004D49E3);
 /// here it is returned.
-pub fn from_spherical(radius: f32, yaw: f32, pitch: f32) -> [f32; 3] {
+pub fn from_spherical(radius: f32, yaw: f32, pitch: f32) -> Vec3 {
     let (sin_yaw, cos_yaw) = yaw.sin_cos();
     let (sin_pitch, cos_pitch) = pitch.sin_cos();
-    [
+    Vec3::new(
         radius * cos_yaw * sin_pitch,
         sin_yaw * radius * sin_pitch,
         radius * cos_pitch,
-    ]
+    )
 }
 
 /// The double the frame's substep length is compared with and taken off by (0x00B10818: `CameraRig::Update` 0x006C4CDB).
@@ -542,24 +500,24 @@ pub fn read_input_tilt(rates: [f32; 2], invert: [bool; 2], home: bool, end: bool
 
 /// The party's height the tactical view looks at (0x00770030): max(the highest member's z less [`PARTY_MARGIN`], the
 /// members' mean z); none without members.
-pub fn party_height(members: &[([f32; 3], bool)]) -> Option<f32> {
+pub fn party_height(members: &[(Vec3, bool)]) -> Option<f32> {
     if members.is_empty() {
         return None;
     }
-    let top = members.iter().map(|m| m.0[2]).fold(f32::MIN, f32::max);
-    let mean = members.iter().map(|m| m.0[2]).sum::<f32>() / members.len() as f32;
+    let top = members.iter().map(|m| m.0.z).fold(f32::MIN, f32::max);
+    let mean = members.iter().map(|m| m.0.z).sum::<f32>() / members.len() as f32;
     Some((top - PARTY_MARGIN).max(mean))
 }
 
 /// What the engine's physics answers the pull-in (the scene's `camera_sweep` and `ray_clear`).
 pub trait Sweeps {
     /// A capsule of `radius` (0.1 m tall) swept from `from` to `to` under `mask`: the first touch, if any.
-    fn camera_sweep(&self, from: [f32; 3], to: [f32; 3], radius: f32, mask: u32) -> Option<[f32; 3]>;
+    fn camera_sweep(&self, from: Vec3, to: Vec3, radius: f32, mask: u32) -> Option<Vec3>;
     /// Whether the ray from `from` to `to` hits nothing under `mask`.
-    fn ray_clear(&self, from: [f32; 3], to: [f32; 3], mask: u32) -> bool;
+    fn ray_clear(&self, from: Vec3, to: Vec3, mask: u32) -> bool;
     /// Whether a sphere of `radius` at `at` meets nothing under `mask` (`World::OverlapSphereNearest` 0x006493E0, the
     /// scene's slot +0x30).
-    fn sphere_clear(&self, at: [f32; 3], radius: f32, mask: u32) -> bool;
+    fn sphere_clear(&self, at: Vec3, radius: f32, mask: u32) -> bool;
 }
 
 /// The explore camera's state: one source of truth for the game's camera (the controller's and the scene camera's fields).
@@ -601,12 +559,12 @@ pub struct Camera {
     pub zoom_event: bool,
     /// The tactical view's pan over the ground (the game's x and y), as the view's tests last kept it: the focus's offset
     /// (`GetFocusOffset` 0x0076EBB0, the controller's +0xF0 and +0x100 summed).
-    pub pan: [f32; 2],
+    pub pan: Vec2,
     /// The pan the player's input asks for this frame (an arrow, the screen's edge or the middle button's grab, without the
     /// act button): the frame's `TacticalStep` goes to `PlayerPan` with it, and takes it.
-    pub pan_wanted: Option<[f32; 2]>,
+    pub pan_wanted: Option<Vec2>,
     /// The controlled creature's place last frame (the controller's +0x80, written at the end of `UpdateFocus`).
-    pub target_was: Option<[f32; 2]>,
+    pub target_was: Option<Vec2>,
     /// `PullToParty`'s speed back toward the party (the controller's +0xEC), m/s.
     pub pull_party: f32,
     /// The pivot's height, eased to the creature's (`CameraControllerBase::GetPivotOffset` 0x007EDC40 gives it as (0, 0, h)).
@@ -620,12 +578,12 @@ pub struct Camera {
     /// The window's cursor is hidden and held for the orbit (PlatformWin32's +0x5A).
     pub cursor_held: bool,
     /// The middle button's grab of the tactical view: the pixel it was pressed at and the pan then.
-    pub grab: Option<([f32; 2], [f32; 2])>,
+    pub grab: Option<([f32; 2], Vec2)>,
     /// #34: the ease to the newly controlled creature: from where, how far through and how long.
-    pub easing: Option<([f32; 3], f32, f32)>,
+    pub easing: Option<(Vec3, f32, f32)>,
     /// The ease's place as last stepped (the controller's +0x160): where a new ease begins while one runs
     /// (`BeginFocusEase` 0x007707D0).
-    pub eased_at: Option<[f32; 3]>,
+    pub eased_at: Option<Vec3>,
     /// The ease's height ramp (the controller's `FloatRamp` +0x190, begun with the ease by `BeginFocusEase` 0x007707D0): from
     /// which height, how far through and how long; while it runs the pivot's height is its value, not [`Camera::height`]
     /// (`GetPivotOffset` 0x0076F640).
@@ -636,15 +594,15 @@ pub struct Camera {
     /// camera was last placed (+0x70).
     pub pull: f32,
     pub release: f32,
-    pub placed: Option<[f32; 3]>,
+    pub placed: Option<Vec3>,
     /// The orbit's focus this frame (the controller's +0x70, written by `UpdateFocus` 0x00771250), the followed creature's
     /// place and the pan, or the ease; the roof fade's test. `GetFocus` (0x0076EC30) hands it on.
-    pub focus: Option<[f32; 3]>,
+    pub focus: Option<Vec3>,
     /// The rig's trail behind a creature walking a path (`CameraRig` +0 and +4, [`Trail`]).
     pub trail: Trail,
     /// Where the orbit last put the camera before the pull-in (the rig's +0x80), the point the trail swings about the creature
     /// from.
-    pub orbit_place: Option<[f32; 3]>,
+    pub orbit_place: Option<Vec3>,
     /// This frame's turn of the orbit (the yaw's change [`Camera::orbit_frame`] made), which the trail adds to its own.
     pub turned: f32,
 }
@@ -707,8 +665,8 @@ impl Trail {
 
 /// The yaw of the trailing camera: the azimuth about `pivot` of the place the camera was last put at (`previous`), plus this
 /// frame's `turned` (`ToSpherical` of the old place about the new centre, the turn added, `FromSpherical`, `atan2`).
-pub fn trail_yaw(previous: [f32; 3], pivot: [f32; 3], turned: f32) -> f32 {
-    (previous[1] - pivot[1]).atan2(previous[0] - pivot[0]) + turned
+pub fn trail_yaw(previous: Vec3, pivot: Vec3, turned: f32) -> f32 {
+    (previous.y - pivot.y).atan2(previous.x - pivot.x) + turned
 }
 
 /// The controllers' constructors (`CameraControllerExplore` 0x0076F890, `CameraControllerBase` 0x007EE9B0): the state a new
@@ -731,7 +689,7 @@ impl Default for Camera {
             view_blocked: false,
             zoom_blocked: false,
             zoom_event: false,
-            pan: [0.0; 2],
+            pan: Vec2::ZERO,
             pan_wanted: None,
             target_was: None,
             pull_party: 0.0,
@@ -789,9 +747,9 @@ impl Camera {
     /// ([`Camera::pan_wanted`]), and a grab keeps the pixel it began at (+0xE0, +0xE4), its pan of then being the zero it
     /// is now.
     pub fn clear_pan(&mut self) {
-        self.pan = [0.0; 2];
+        self.pan = Vec2::ZERO;
         if let Some(grab) = &mut self.grab {
-            grab.1 = [0.0; 2];
+            grab.1 = Vec2::ZERO;
         }
     }
 
@@ -886,8 +844,8 @@ impl Camera {
         if self.room_level {
             return true;
         }
-        let pivot = add(focus, [0.0, 0.0, self.get_pivot_offset()]);
-        let place = add(pivot, from_spherical(FAR_RADIUS, self.yaw, self.pitch));
+        let pivot = focus + Vec3::new(0.0, 0.0, self.get_pivot_offset());
+        let place = pivot + from_spherical(FAR_RADIUS, self.yaw, self.pitch);
         let radius = if wide { WIDE_SCALE * PULL_RADIUS } else { PULL_RADIUS };
         scene.sphere_clear(place, radius, PULL_MASK) && (!wide || scene.ray_clear(place, pivot, TACTICAL_RAY_MASK))
     }
@@ -1014,20 +972,20 @@ impl Camera {
     /// height (+0x2C), or with an ease running from the ramp's value (+0x19C), toward the camera's height as it eases.
     /// With an ease running and the new creature beyond 15 m, the ease and its ramp stop; with none, nothing starts.
     /// The tactical view leaves a running ease and its ramp going (0x007709CE).
-    pub fn target_switched(&mut self, from: [f32; 3], live: [f32; 3]) {
+    pub fn target_switched(&mut self, from: Vec3, live: Vec3) {
         if self.is_tactical_view() {
             // The tactical branch is the pan alone (0x007709CE not taken: 0x007709D0..0x007709E7) and never begins an
             // ease; a running ease and its height ramp are not touched (+0x188, +0x190..+0x1AC). With no focus yet the
             // pan is left as it is.
             if let Some(focus) = self.focus {
-                let off = sub(focus, live);
-                self.pan = [off[0], off[1]];
+                let off = focus - live;
+                self.pan = Vec2::new(off.x, off.y);
             }
         } else {
             let running = self.easing.is_some();
             // With an ease running it starts from the eased place (+0x160), not the old creature (0x007707D0).
             let from = self.eased_at.filter(|_| running).unwrap_or(from);
-            let d = length(sub(from, live));
+            let d = (from - live).length();
             if d <= 15.0 {
                 let length = (0.6 * (1.0 - d / 15.0)).max(0.3);
                 self.easing = Some((from, 0.0, length));
@@ -1042,7 +1000,7 @@ impl Camera {
         // Both branches end at the store of the new creature's place into the controller's +0x80 (0x007709FA..0x00770A01),
         // the place the first update's focus change is taken from; `SyncZoomToScene` stores it again from the controlled
         // creature when the camera is retargeted (0x0076FD9F).
-        self.target_was = Some([live[0], live[1]]);
+        self.target_was = Some(Vec2::new(live.x, live.y));
     }
 
     /// `SnapToTarget` (0x0076FCE0): the focus at the creature at once, the pan zeroed (0x0076EC00). A running ease and its
@@ -1098,7 +1056,7 @@ impl Camera {
     }
 
     /// The party's height (0x00770030, each frame): toward the highest member's less the margin, never under the mean.
-    pub fn step_party_height(&mut self, members: &[([f32; 3], bool)], dt: f32) {
+    pub fn step_party_height(&mut self, members: &[(Vec3, bool)], dt: f32) {
         if let Some(goal) = party_height(members) {
             let z = self.party_z.unwrap_or(goal);
             let gap = goal - z;
@@ -1109,7 +1067,7 @@ impl Camera {
     /// The steps of the focus's ease (`StepFocusEase` 0x00771250's call, `VectorEase::Update` 0x0076F7F0): from where the ease
     /// began to the creature at `live`, by `SineEaseVector` (0x0076EE60). The place it is at is kept as the ease's (+0x160);
     /// it is given, as the focus, only while the ease goes on.
-    pub fn step_ease(&mut self, live: [f32; 3], dt: f32) -> Option<[f32; 3]> {
+    pub fn step_ease(&mut self, live: Vec3, dt: f32) -> Option<Vec3> {
         let eased = self.easing.map(|(from, done, length)| {
             let done = done + dt;
             let s = (done / length).min(1.0);
@@ -1141,13 +1099,13 @@ impl Camera {
     /// an overlap answers is the physics host's ([`Sweeps::camera_sweep`]), as is the trees' capsules (0x1000), which its scene
     /// holds. The camera's look is the way from the orbit's place to the pivot (the orientation +0x90, which `UpdateLookAt`
     /// 0x006C3010 sets as the unit way from the place +0x80 to the focus), the y axis of which `ApplyPullInHit` tests.
-    pub fn pull_in(&mut self, ground: Option<&dyn Sweeps>, raw: [f32; 3], pivot: [f32; 3], dt: f32) -> [f32; 3] {
+    pub fn pull_in(&mut self, ground: Option<&dyn Sweeps>, raw: Vec3, pivot: Vec3, dt: f32) -> Vec3 {
         let dt = dt.min(MANAGER_STEP);
         let close = !self.is_tactical_view();
         let band = !close && self.scene() > 0.0;
         // `CameraRig::GetOrbitDirection` (0x006C31F0): `Vector3::Normalized` of the orbit's centre less its place, the unit x
         // at a squared length of 1e-6 or under.
-        let dir = crate::math::angle::normalized(sub(pivot, raw));
+        let dir = (pivot - raw).normalized();
         // The scene's mode 3 (`UpdateCollisionMode` 0x0076F0B0: the zoom all the way out in a level that is not of rooms)
         // only asks whether the camera's place is in the level (`UpdateTacticalCollision` 0x006C3180), and flags the
         // controller for the wheel (`FlagControllerBlocked` 0x006C2930); a level of rooms (mode 0) asks nothing.
@@ -1165,7 +1123,7 @@ impl Camera {
         {
             self.pulled(ground, touch, raw, pivot, dir, dt);
         }
-        let camera = add(raw, scale(dir, self.pull));
+        let camera = raw + (dir * self.pull);
         self.placed = Some(camera);
         // The release (0x006C35A0), skipped while a switch of control's ease runs: the explore set-up clears the scene
         // camera's +0x3C then (0x0076EFA0), which the release tests (0x006C35AC).
@@ -1178,7 +1136,7 @@ impl Camera {
                 && (out - self.pull).abs() > 1e-6
                 && let Some(ground) = ground
                 && ground
-                    .camera_sweep(camera, add(raw, scale(dir, out)), PULL_RADIUS, PULL_MASK)
+                    .camera_sweep(camera, raw + (dir * out), PULL_RADIUS, PULL_MASK)
                     .is_some()
             {
                 self.release = 0.0;
@@ -1194,17 +1152,19 @@ impl Camera {
     }
 
     /// 0x006C32C0: the capsule from the pivot touched at `touch`.
-    fn pulled(&mut self, ground: &dyn Sweeps, touch: [f32; 3], raw: [f32; 3], pivot: [f32; 3], dir: [f32; 3], dt: f32) {
-        let want = length(sub(touch, raw)).min((length(sub(pivot, raw)) - PULL_RADIUS).max(0.0));
+    fn pulled(&mut self, ground: &dyn Sweeps, touch: Vec3, raw: Vec3, pivot: Vec3, dir: Vec3, dt: f32) {
+        let want = (touch - raw)
+            .length()
+            .min(((pivot - raw).length() - PULL_RADIUS).max(0.0));
         if let Some(was) = self.placed {
-            let moved = sub(add(raw, scale(dir, want)), was);
-            if dot(moved, moved) > PULL_EPSILON && dot(crate::math::angle::normalized(moved), dir) < PULL_BACK_DOT {
+            let moved = (raw + (dir * want)) - was;
+            if moved.dot(moved) > PULL_EPSILON && moved.normalized().dot(dir) < PULL_BACK_DOT {
                 return;
             }
         }
         if (want - self.pull).abs() > 1e-6 && self.pull < want {
             self.pull = (self.pull + PULL_IN * dt).min(want);
-            if !ground.ray_clear(add(raw, scale(dir, self.pull)), pivot, PULL_MASK) {
+            if !ground.ray_clear(raw + (dir * self.pull), pivot, PULL_MASK) {
                 self.pull = want;
             }
         } else {
@@ -1218,7 +1178,7 @@ impl Camera {
 #[derive(Clone, Copy, Debug)]
 pub struct View {
     /// The controlled creature's place (the game's).
-    pub at: [f32; 3],
+    pub at: Vec3,
     pub height: f32,
     pub radius: f32,
     pub pitch: f32,
@@ -1241,12 +1201,12 @@ pub struct View {
 pub struct Watched {
     /// The active party's places (party +0x234, `CollectActivePartyMembers` 0x00770E80), each with whether it is selected
     /// (party +0x184).
-    pub members: Vec<([f32; 3], bool)>,
+    pub members: Vec<(Vec3, bool)>,
     /// Each of `members`' radius for `PartyInView` (vslot 0x9C, `CCCreature::PersonalSpace` 0x006A21A0: PerSpace), in step.
     pub spaces: Vec<f32>,
     /// `IsHostileTargetInCentre`'s creatures: of the members' attack targets (combat data +4), those active (+0x70's slot
     /// 0x6C) and hostile to the controlled creature (`IsObjectHostile` 0x0064B900, `ForScript_IsObjectHostile` 0x0064BB40).
-    pub hostile_targets: Vec<[f32; 3]>,
+    pub hostile_targets: Vec<Vec3>,
 }
 
 /// `Rect::ContainsPointWithMargin` (0x0070A9B0): the point `p` is in the rect at `origin` (left +0, top +4) of `size`
@@ -1263,18 +1223,18 @@ pub fn contains_point_with_margin(origin: [f32; 2], size: [f32; 2], p: [f32; 2],
 /// A look-at camera's frame in the game's space: the eye and its right, up and forward (the look-at of Bevy's, up being z).
 #[derive(Clone, Copy, Debug)]
 pub struct Frame {
-    eye: [f32; 3],
-    right: [f32; 3],
-    up: [f32; 3],
-    forward: [f32; 3],
+    eye: Vec3,
+    right: Vec3,
+    up: Vec3,
+    forward: Vec3,
 }
 
 impl Frame {
     /// The camera at `eye` looking at `target` with z up.
-    pub fn looking_at(eye: [f32; 3], target: [f32; 3]) -> Self {
-        let forward = normalize_or(sub(target, eye), [0.0, 1.0, 0.0]);
-        let right = normalize_or(cross(forward, [0.0, 0.0, 1.0]), [1.0, 0.0, 0.0]);
-        let up = cross(right, forward);
+    pub fn looking_at(eye: Vec3, target: Vec3) -> Self {
+        let forward = legacy::normalize_or(target - eye, Vec3::new(0.0, 1.0, 0.0));
+        let right = legacy::normalize_or(forward.cross(Vec3::new(0.0, 0.0, 1.0)), Vec3::new(1.0, 0.0, 0.0));
+        let up = right.cross(forward);
         Self {
             eye,
             right,
@@ -1284,18 +1244,18 @@ impl Frame {
     }
 
     /// The game's point `p` in the camera's space (x right, y up, z back: in front is negative).
-    pub fn to_camera(&self, p: [f32; 3]) -> [f32; 3] {
-        let d = sub(p, self.eye);
-        [dot(d, self.right), dot(d, self.up), -dot(d, self.forward)]
+    pub fn to_camera(&self, p: Vec3) -> Vec3 {
+        let d = p - self.eye;
+        Vec3::new(d.dot(self.right), d.dot(self.up), -d.dot(self.forward))
     }
 }
 
 impl View {
     /// The view of the camera at the focus (x, y) `focus`. The exe's tests ask the camera as it was last drawn, with the point
     /// moved instead: the same picture.
-    pub fn camera(&self, focus: [f32; 2]) -> Frame {
-        let pivot = add(extend(focus, self.focus_z), [0.0, 0.0, self.height]);
-        let eye = add(pivot, from_spherical(self.radius, self.yaw, self.pitch));
+    pub fn camera(&self, focus: Vec2) -> Frame {
+        let pivot = focus.extend(self.focus_z) + Vec3::new(0.0, 0.0, self.height);
+        let eye = pivot + from_spherical(self.radius, self.yaw, self.pitch);
         Frame::looking_at(eye, pivot)
     }
 
@@ -1304,21 +1264,15 @@ impl View {
     /// camera moved to it, each pushed its radius and 0.5 m along the one way from the trial focus to the last.
     /// Each one's radius is its vslot 0x9C (0x00770230 calls it for the creature and for every member): `CCCreature::PersonalSpace`
     /// (0x006A21A0), the appearance row's PerSpace, from `self.space` and `spaces` (in step with `members`).
-    pub fn party_in_view(
-        &self,
-        last: [f32; 2],
-        trial: Option<[f32; 2]>,
-        members: &[([f32; 3], bool)],
-        spaces: &[f32],
-    ) -> bool {
+    pub fn party_in_view(&self, last: Vec2, trial: Option<Vec2>, members: &[(Vec3, bool)], spaces: &[f32]) -> bool {
         let view = self.camera(trial.unwrap_or(last));
         let push = |space: f32| {
             trial.map_or([0.0; 2], |t| {
-                let way = [last[0] - t[0], last[1] - t[1]];
-                let l = len2(way);
+                let way = Vec2::new(last.x - t.x, last.y - t.y);
+                let l = way.length();
                 if l > MIN_WAY {
                     let k = (space + MEMBER_MARGIN) / l;
-                    [way[0] * k, way[1] * k]
+                    [way.x * k, way.y * k]
                 } else {
                     [0.0; 2]
                 }
@@ -1328,8 +1282,8 @@ impl View {
             .chain(members.iter().zip(spaces).map(|(m, &space)| (m.0, space)))
             .any(|(m, space)| {
                 let push = push(space);
-                let [x, y, z] = m;
-                self.on_screen(&view, [x + push[0], y + push[1], z], NO_MARGIN)
+                let Vec3 { x, y, z } = m;
+                self.on_screen(&view, Vec3::new(x + push[0], y + push[1], z), NO_MARGIN)
             })
     }
 
@@ -1340,8 +1294,8 @@ impl View {
     /// least the near plane away along the view, not merely ahead of the eye. The pixel is the projection's whole one,
     /// each axis truncated toward zero (`ProjectToScreenInt` 0x00465700, `_ftol2_sse` 0x008E34F0), so a point within a
     /// pixel left of or above the client still counts.
-    pub fn on_screen(&self, view: &Frame, p: [f32; 3], margin: [f32; 2]) -> bool {
-        let [x, y, z] = view.to_camera(p);
+    pub fn on_screen(&self, view: &Frame, p: Vec3, margin: [f32; 2]) -> bool {
+        let Vec3 { x, y, z } = view.to_camera(p);
         if z.is_nan() || -z < self.near {
             return false;
         }
@@ -1363,7 +1317,7 @@ impl View {
     /// second) it holds only where the creature is off the screen.
     /// The test of a move along an axis is the length of its projection on the axis (`Vector3::ProjectOnto` 0x0076EA20, the
     /// move's z 0) being above 0 (0x00770C7A..0x00770CBE).
-    pub fn keeps_in_view(&self, focus: [f32; 2], moved: [f32; 2], watched: &Watched) -> bool {
+    pub fn keeps_in_view(&self, focus: Vec2, moved: Vec2, watched: &Watched) -> bool {
         let view = self.camera(focus);
         let margins = |fraction: f32| [(self.size[0] * fraction).trunc(), (self.size[1] * fraction).trunc()];
         let hostile = margins(HOSTILE_MARGIN);
@@ -1374,8 +1328,7 @@ impl View {
         {
             let (forward, right) = (flat_forward(self.yaw), flat_right(self.yaw));
             let quarter = margins(SELECTED_MARGIN);
-            let along =
-                |axis: [f32; 2]| length(crate::math::angle::project_onto(extend(moved, 0.0), extend(axis, 0.0))) > 0.0;
+            let along = |axis: Vec2| moved.extend(0.0).project_onto(axis.extend(0.0)).length() > 0.0;
             let margin = [
                 if along(right) { quarter[0] } else { 0.0 },
                 if along(forward) { quarter[1] } else { 0.0 },
@@ -1412,23 +1365,21 @@ impl View {
 ///   is set, which `SyncZoomToScene` (0x0076FD70) does for a level of rooms ([`Camera::room_level`]). With no scene, or before the camera
 ///   was first placed, the test passes.
 pub fn tactical_step(game: &mut Camera, view: &View, watched: &Watched, scene: Option<&dyn Sweeps>, dt: f32) {
-    let at = truncate(view.at);
+    let at = view.at.xy();
     // What the player asked of the pan this frame, and the pan as the last step kept it (what the asking moved from).
     let wanted = game.pan_wanted.take();
     let kept = game.pan;
     if game.easing.is_some() {
         return;
     }
-    let last = game.focus.map_or([at[0] + game.pan[0], at[1] + game.pan[1]], truncate);
+    let last = game.focus.map_or(at + game.pan, Vec3::xy);
     if game.setting > -1.0 {
-        if len2_sq(game.pan) > 0.0 {
+        if game.pan.length_squared() > 0.0 {
             // The distance from the focus (+0x70) to the creature (+0x120), in 3D (0x0076F4B9: the squared lengths of all three
             // lanes, `_CIsqrt` 0x008E6240); the ease starts whenever it is within 60 m (0x0076F4E3), with or without the
             // focus having been kept: before it was, the focus is where the pan puts it.
-            let focus = game
-                .focus
-                .unwrap_or_else(|| extend([at[0] + game.pan[0], at[1] + game.pan[1]], view.focus_z));
-            let d = length(sub(focus, view.at));
+            let focus = game.focus.unwrap_or_else(|| (at + game.pan).extend(view.focus_z));
+            let d = (focus - view.at).length();
             if d <= BACK_FAR {
                 game.easing = Some((focus, 0.0, (0.6 * (1.0 - d / BACK_FAR)).max(0.3)));
             }
@@ -1437,7 +1388,7 @@ pub fn tactical_step(game: &mut Camera, view: &View, watched: &Watched, scene: O
         return;
     }
     let visible = view.party_in_view(last, None, &watched.members, &watched.spaces);
-    if len2_sq(game.pan) < PAN_MIN_SQ {
+    if game.pan.length_squared() < PAN_MIN_SQ {
         game.pull_party = 0.0;
     } else if !watched.members.is_empty() {
         // `PullToParty` (0x0076FDD0): with no member to pull toward it returns before the speed is touched (0x0076FE32,
@@ -1448,16 +1399,14 @@ pub fn tactical_step(game: &mut Camera, view: &View, watched: &Watched, scene: O
             game.pull_party + PARTY_PULL * dt
         };
         // Measured from last frame's focus (+0x70); the pan takes x and y.
-        let focus = game
-            .focus
-            .unwrap_or_else(|| extend([at[0] + game.pan[0], at[1] + game.pan[1]], view.focus_z));
+        let focus = game.focus.unwrap_or_else(|| (at + game.pan).extend(view.focus_z));
         // The nearest member by x and y alone (0x0076FEAB: the z term is the 0 stored at 0x0076FE67), starting from member 0 at
         // 65505 (0x0076FE46) and replaced only by a strictly nearer one (0x0076FECA).
         let mut best = NEAREST_START;
         let mut nearest = &watched.members[0];
         for m in &watched.members {
-            let d = sub(m.0, focus);
-            let squared = d[0] * d[0] + d[1] * d[1];
+            let d = m.0 - focus;
+            let squared = d.x * d.x + d.y * d.y;
             if squared < best {
                 best = squared;
                 nearest = m;
@@ -1465,49 +1414,39 @@ pub fn tactical_step(game: &mut Camera, view: &View, watched: &Watched, scene: O
         }
         if game.pull_party > 0.0 {
             // The way is normalised in 3D (`Vector3::Normalized`, the CALL at 0x0076FFB0): (1, 0, 0) for one too short.
-            let way = crate::math::angle::normalized(sub(nearest.0, focus));
-            game.pan[0] += way[0] * game.pull_party * dt;
-            game.pan[1] += way[1] * game.pull_party * dt;
+            let way = (nearest.0 - focus).normalized();
+            game.pan.x += way.x * game.pull_party * dt;
+            game.pan.y += way.y * game.pull_party * dt;
         }
     }
     if visible {
-        let moved = game.target_was.map_or([0.0; 2], |was| [was[0] - at[0], was[1] - at[1]]);
+        let moved = game.target_was.map_or(Vec2::ZERO, |was| was - at);
         if let Some(wanted) = wanted {
-            let trial = [
-                game.pan[0] + (wanted[0] - kept[0]) + moved[0],
-                game.pan[1] + (wanted[1] - kept[1]) + moved[1],
-            ];
+            let trial = game.pan + (wanted - kept) + moved;
             // The moved camera's place: where it is, moved as the pan would move it.
             let clears = match (scene, game.placed) {
                 _ if game.room_level => true,
                 (Some(scene), Some(eye)) => scene.sphere_clear(
-                    [eye[0] + trial[0] - game.pan[0], eye[1] + trial[1] - game.pan[1], eye[2]],
+                    Vec3::new(eye.x + trial.x - game.pan.x, eye.y + trial.y - game.pan.y, eye.z),
                     CLEAR_RADIUS,
                     PULL_MASK,
                 ),
                 _ => true,
             };
-            if clears
-                && view.party_in_view(
-                    last,
-                    Some([at[0] + trial[0], at[1] + trial[1]]),
-                    &watched.members,
-                    &watched.spaces,
-                )
-            {
+            if clears && view.party_in_view(last, Some(at + trial), &watched.members, &watched.spaces) {
                 game.pan = trial;
                 if let Some(grab) = &mut game.grab {
-                    grab.1 = [grab.1[0] + moved[0], grab.1[1] + moved[1]];
+                    grab.1 += moved;
                 }
             } else {
                 game.grab = None;
             }
         } else {
             if view.keeps_in_view(last, moved, watched) {
-                game.pan = [game.pan[0] + moved[0], game.pan[1] + moved[1]];
+                game.pan += moved;
             }
-            let to_last = [last[0] - at[0], last[1] - at[1]];
-            if len2_sq(game.pan) > len2_sq(to_last) {
+            let to_last = last - at;
+            if game.pan.length_squared() > to_last.length_squared() {
                 game.pan = to_last;
             }
         }
@@ -1628,7 +1567,7 @@ pub struct CameraShake {
     time: f32,
     duration: f32,
     /// The offset of this frame (z is always 0).
-    offset: [f32; 3],
+    offset: Vec3,
 }
 
 impl CameraShake {
@@ -1664,20 +1603,20 @@ impl CameraShake {
         let p = self.time / self.duration;
         if p >= 1.0 {
             self.time = self.duration;
-            self.offset = [0.0; 3];
+            self.offset = Vec3::ZERO;
             return;
         }
         let fade = 1.0 - p;
-        self.offset = [
+        self.offset = Vec3::new(
             (self.frequency[0] * p).sin() * (self.amplitude[0] * fade),
             (self.frequency[1] * p).cos() * (self.amplitude[1] * fade),
             0.0,
-        ];
+        );
         self.time += dt;
     }
 
     /// The offset `update` last made.
-    pub fn offset(&self) -> [f32; 3] {
+    pub fn offset(&self) -> Vec3 {
         self.offset
     }
 
@@ -1688,8 +1627,8 @@ impl CameraShake {
     /// every mode.
     pub fn view_turn(&self) -> (f32, f32) {
         (
-            (SHAKE_DEGREES * self.offset[0]).to_radians(),
-            (SHAKE_DEGREES * self.offset[1]).to_radians(),
+            (SHAKE_DEGREES * self.offset.x).to_radians(),
+            (SHAKE_DEGREES * self.offset.y).to_radians(),
         )
     }
 }
@@ -1773,8 +1712,9 @@ mod tests {
     /// Fixture: a release speed in progress.
     const FIXTURE_RELEASE: f32 = 3.0;
 
-    fn near(a: [f32; 3], b: [f32; 3]) -> bool {
-        a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-5)
+    fn near(a: Vec3, b: Vec3) -> bool {
+        let d = a - b;
+        d.x.abs() < 1e-5 && d.y.abs() < 1e-5 && d.z.abs() < 1e-5
     }
 
     /// A radius, a yaw and a pitch the compiler cannot fold, so both sides of an exact comparison take their sines and
@@ -1789,7 +1729,7 @@ mod tests {
     fn from_spherical_x_is_r_cos_yaw_then_sin_pitch() {
         for (r, yaw, pitch) in [(3.0, 0.4, 1.1), (7.3, 2.9, 0.37), (11.7, -1.3, 2.2), (0.83, 5.1, 1.9)] {
             let (r, yaw, pitch) = opaque(r, yaw, pitch);
-            let x = super::from_spherical(r, yaw, pitch)[0];
+            let x = super::from_spherical(r, yaw, pitch).x;
             assert_eq!(x, r * yaw.cos() * pitch.sin(), "{r} {yaw} {pitch}");
         }
     }
@@ -1800,7 +1740,7 @@ mod tests {
     fn from_spherical_y_is_sin_yaw_r_then_sin_pitch() {
         for (r, yaw, pitch) in [(3.0, 0.4, 1.1), (7.3, 2.9, 0.37), (11.7, -1.3, 2.2), (0.83, 5.1, 1.9)] {
             let (r, yaw, pitch) = opaque(r, yaw, pitch);
-            let y = super::from_spherical(r, yaw, pitch)[1];
+            let y = super::from_spherical(r, yaw, pitch).y;
             assert_eq!(y, yaw.sin() * r * pitch.sin(), "{r} {yaw} {pitch}");
         }
     }
@@ -1810,7 +1750,7 @@ mod tests {
     fn from_spherical_z_is_r_cos_pitch_whatever_the_yaw() {
         for yaw in [0.0, 1.0, 2.5, -2.0] {
             let (r, yaw, pitch) = opaque(2.0, yaw, 0.7);
-            let z = super::from_spherical(r, yaw, pitch)[2];
+            let z = super::from_spherical(r, yaw, pitch).z;
             assert_eq!(z, r * pitch.cos(), "yaw {yaw}");
         }
     }
@@ -1821,12 +1761,21 @@ mod tests {
         use std::f32::consts::{FRAC_PI_2, PI};
         for yaw in [0.0, 1.0, 2.5, -3.0] {
             let at = super::from_spherical(5.0, yaw, 0.0);
-            assert!(near(at, [0.0, 0.0, 5.0]), "yaw {yaw}: {at:?}");
+            assert!(near(at, Vec3::new(0.0, 0.0, 5.0)), "yaw {yaw}: {at:?}");
         }
-        assert!(near(super::from_spherical(5.0, 0.0, FRAC_PI_2), [5.0, 0.0, 0.0]));
-        assert!(near(super::from_spherical(5.0, FRAC_PI_2, FRAC_PI_2), [0.0, 5.0, 0.0]));
-        assert!(near(super::from_spherical(5.0, PI, FRAC_PI_2), [-5.0, 0.0, 0.0]));
-        assert!(near(super::from_spherical(5.0, 0.0, PI), [0.0, 0.0, -5.0]));
+        assert!(near(
+            super::from_spherical(5.0, 0.0, FRAC_PI_2),
+            Vec3::new(5.0, 0.0, 0.0)
+        ));
+        assert!(near(
+            super::from_spherical(5.0, FRAC_PI_2, FRAC_PI_2),
+            Vec3::new(0.0, 5.0, 0.0)
+        ));
+        assert!(near(
+            super::from_spherical(5.0, PI, FRAC_PI_2),
+            Vec3::new(-5.0, 0.0, 0.0)
+        ));
+        assert!(near(super::from_spherical(5.0, 0.0, PI), Vec3::new(0.0, 0.0, -5.0)));
     }
 
     /// `Vector3::FromSpherical` (0x004D4990): the point scales with the radius (loaded once at 0x004D49E0 for all three
@@ -1834,12 +1783,12 @@ mod tests {
     #[test]
     fn from_spherical_scales_with_the_radius() {
         let (yaw, pitch) = (0.9, 0.6);
-        assert_eq!(super::from_spherical(0.0, yaw, pitch).map(f32::abs), [0.0; 3]);
+        assert_eq!(super::from_spherical(0.0, yaw, pitch), Vec3::ZERO);
         let one = super::from_spherical(1.0, yaw, pitch);
-        assert!((super::length(one) - 1.0).abs() < 1e-5, "{one:?}");
-        assert!(near(super::from_spherical(4.0, yaw, pitch), one.map(|v| v * 4.0)));
-        assert!(near(super::from_spherical(-2.0, yaw, pitch), one.map(|v| v * -2.0)));
-        assert!((super::length(super::from_spherical(4.0, yaw, pitch)) - 4.0).abs() < 1e-5);
+        assert!((one.length() - 1.0).abs() < 1e-5, "{one:?}");
+        assert!(near(super::from_spherical(4.0, yaw, pitch), one * 4.0));
+        assert!(near(super::from_spherical(-2.0, yaw, pitch), one * -2.0));
+        assert!((super::from_spherical(4.0, yaw, pitch).length() - 4.0).abs() < 1e-5);
     }
 
     /// `View::camera` puts the eye at the pivot plus `FromSpherical` (0x004D4990) of its radius, yaw and pitch: the eye is
@@ -1847,7 +1796,7 @@ mod tests {
     #[test]
     fn the_views_eye_is_the_pivot_plus_from_spherical() {
         let view = super::View {
-            at: [0.0; 3],
+            at: Vec3::ZERO,
             height: 1.5,
             radius: 6.0,
             pitch: 1.0,
@@ -1859,10 +1808,13 @@ mod tests {
             space: 0.5,
         };
         let place = super::from_spherical(6.0, 0.5, 1.0);
-        let eye = [3.0 + place[0], -1.0 + place[1], 3.5 + place[2]];
-        let frame = view.camera([3.0, -1.0]);
-        assert!(near(frame.to_camera(eye), [0.0; 3]), "{:?}", frame.to_camera(eye));
-        assert!(near(frame.to_camera([3.0, -1.0, 3.5]), [0.0, 0.0, -6.0]));
+        let eye = Vec3::new(3.0 + place.x, -1.0 + place.y, 3.5 + place.z);
+        let frame = view.camera(Vec2::new(3.0, -1.0));
+        assert!(near(frame.to_camera(eye), Vec3::ZERO), "{:?}", frame.to_camera(eye));
+        assert!(near(
+            frame.to_camera(Vec3::new(3.0, -1.0, 3.5)),
+            Vec3::new(0.0, 0.0, -6.0)
+        ));
     }
 
     /// `CameraRig::ClearPullIn` (0x006C2350) zeroes the pull and its release speed.
@@ -1880,7 +1832,7 @@ mod tests {
     /// Fixture: a party member's PerSpace.
     const MEMBER_SPACE: f32 = 0.35;
     /// Fixture: a focus 60 m off the screen.
-    const OFF_SCREEN: [f32; 2] = [0.0, 60.0];
+    const OFF_SCREEN: Vec2 = Vec2::new(0.0, 60.0);
     /// Fixture: a pan that a focus ease starts from, within the 60 m cut.
     const NEAR_FOCUS: f32 = 30.0;
     /// Fixture: a pan, and a height of the focus, past the 60 m cut.
@@ -1894,20 +1846,20 @@ mod tests {
     /// Fixture: the length of an ease of a focus `FOCUS_UP` away: 0.6 (1 - 10 / 60).
     const EASE_FROM_UP: f32 = 0.5;
     /// Fixture: a pan the camera holds.
-    const PAN_HELD: [f32; 2] = [3.0, 4.0];
+    const PAN_HELD: Vec2 = Vec2::new(3.0, 4.0);
     /// Fixture: a pan the player asked for.
-    const PAN_ASKED: [f32; 2] = [5.0, 6.0];
+    const PAN_ASKED: Vec2 = Vec2::new(5.0, 6.0);
     /// Fixture: the pixel a grab began at.
     const GRAB_PIXEL: [f32; 2] = [10.0, 20.0];
     /// Fixture: a member for the pull (the focus is `OFF_SCREEN`, the creature at the origin): 3 m off the focus's x, 55 m
     /// from it in y and 90 m below it.
-    const MEMBER_BELOW: ([f32; 3], bool) = ([3.0, 5.0, -90.0], true);
+    const MEMBER_BELOW: (Vec3, bool) = (Vec3::new(3.0, 5.0, -90.0), true);
     /// Fixture: a member 65 m from the focus and 5 m up.
-    const MEMBER_UP: ([f32; 3], bool) = ([0.0, -5.0, 5.0], true);
+    const MEMBER_UP: (Vec3, bool) = (Vec3::new(0.0, -5.0, 5.0), true);
     /// Fixture: a member 400 m off in x.
-    const MEMBER_FAR_X: ([f32; 3], bool) = ([400.0, 0.0, 0.0], true);
+    const MEMBER_FAR_X: (Vec3, bool) = (Vec3::new(400.0, 0.0, 0.0), true);
     /// Fixture: a member 300 m off in -y.
-    const MEMBER_FAR_Y: ([f32; 3], bool) = ([0.0, -300.0, 0.0], true);
+    const MEMBER_FAR_Y: (Vec3, bool) = (Vec3::new(0.0, -300.0, 0.0), true);
     /// Fixture: a pull speed given to the step.
     const SPEED_HELD: f32 = 7.0;
     /// Fixture: a frame of 30 Hz.
@@ -1944,13 +1896,13 @@ mod tests {
     /// place seen from the new side.
     #[test]
     fn the_trailing_yaw_is_the_azimuth_of_the_old_place_about_the_new_pivot() {
-        let behind = trail_yaw([-3.0, 0.0, 5.0], [1.0, 0.0, 1.8], 0.0);
+        let behind = trail_yaw(Vec3::new(-3.0, 0.0, 5.0), Vec3::new(1.0, 0.0, 1.8), 0.0);
         assert!((behind.abs() - PI).abs() < 1e-5, "{behind}");
         // The creature is 3 m to the +y side: the old place is (-3, -3) from it.
-        let side = trail_yaw([-3.0, 0.0, 5.0], [0.0, 3.0, 1.8], 0.0);
+        let side = trail_yaw(Vec3::new(-3.0, 0.0, 5.0), Vec3::new(0.0, 3.0, 1.8), 0.0);
         assert!((side - (-3.0_f32).atan2(-3.0)).abs() < 1e-5, "{side}");
         // This frame's turn is added.
-        let turned = trail_yaw([-3.0, 0.0, 5.0], [1.0, 0.0, 1.8], 0.1);
+        let turned = trail_yaw(Vec3::new(-3.0, 0.0, 5.0), Vec3::new(1.0, 0.0, 1.8), 0.1);
         assert!((turned - (behind + 0.1)).abs() < 1e-6);
     }
 
@@ -1964,15 +1916,15 @@ mod tests {
             ..Camera::default()
         };
         // A dwarf at 1.3 m to a human 6 m away at 1.8 m: an ease of 0.6 (1 - 6/15) = 0.36 s.
-        cam.target_switched([0.0, 0.0, 0.0], [6.0, 0.0, 0.0]);
+        cam.target_switched(Vec3::new(0.0, 0.0, 0.0), Vec3::new(6.0, 0.0, 0.0));
         let (_, _, length) = cam.easing.unwrap();
         assert!((length - 0.36).abs() < 1e-5);
         cam.height = 1.8;
         let half = cam.step_height_ramp(length / 2.0);
         assert!((half - 1.55).abs() < 1e-4, "half way on the sine curve: {half}");
         // A second switch half way starts from the ramp's value, not the camera's height.
-        cam.step_ease([6.0, 0.0, 0.0], length / 2.0);
-        cam.target_switched([6.0, 0.0, 0.0], [8.0, 0.0, 0.0]);
+        cam.step_ease(Vec3::new(6.0, 0.0, 0.0), length / 2.0);
+        cam.target_switched(Vec3::new(6.0, 0.0, 0.0), Vec3::new(8.0, 0.0, 0.0));
         assert_eq!(cam.height_ramp.map(|r| r.0), Some(half));
         // A snap neither stops the ease nor the ramp.
         cam.snap_to_target();
@@ -1987,26 +1939,26 @@ mod tests {
     #[test]
     fn a_far_switch_cuts() {
         let mut cam = Camera::default();
-        cam.target_switched([0.0; 3], [20.0, 0.0, 0.0]);
+        cam.target_switched(Vec3::ZERO, Vec3::new(20.0, 0.0, 0.0));
         assert!(cam.easing.is_none() && cam.height_ramp.is_none());
-        cam.target_switched([0.0; 3], [5.0, 0.0, 0.0]);
-        cam.step_ease([5.0, 0.0, 0.0], 0.05);
-        cam.target_switched([5.0, 0.0, 0.0], [40.0, 0.0, 0.0]);
+        cam.target_switched(Vec3::ZERO, Vec3::new(5.0, 0.0, 0.0));
+        cam.step_ease(Vec3::new(5.0, 0.0, 0.0), 0.05);
+        cam.target_switched(Vec3::new(5.0, 0.0, 0.0), Vec3::new(40.0, 0.0, 0.0));
         assert!(cam.easing.is_none() && cam.height_ramp.is_none());
     }
 
     /// Fixture: where the old creature stood.
-    const ORIGIN: [f32; 3] = [0.0; 3];
+    const ORIGIN: Vec3 = Vec3::ZERO;
     /// Fixture: the creatures' places in the switch test, the game's x and y.
-    const FIXTURE_NEAR: [f32; 3] = [5.0, 0.0, 0.0];
+    const FIXTURE_NEAR: Vec3 = Vec3::new(5.0, 0.0, 0.0);
     /// Fixture: see [`FIXTURE_NEAR`].
-    const FIXTURE_OTHER: [f32; 3] = [7.0, 3.0, 0.0];
+    const FIXTURE_OTHER: Vec3 = Vec3::new(7.0, 3.0, 0.0);
     /// Fixture: see [`FIXTURE_NEAR`].
-    const FIXTURE_THIRD: [f32; 3] = [4.0, 6.0, 0.0];
+    const FIXTURE_THIRD: Vec3 = Vec3::new(4.0, 6.0, 0.0);
     /// Fixture: the pan the camera held before the switch.
-    const FIXTURE_PAN: [f32; 2] = [1.0, 2.0];
+    const FIXTURE_PAN: Vec2 = Vec2::new(1.0, 2.0);
     /// Fixture: the focus of the second switch.
-    const FIXTURE_FOCUS: [f32; 3] = [10.0, 10.0, 0.0];
+    const FIXTURE_FOCUS: Vec3 = Vec3::new(10.0, 10.0, 0.0);
 
     /// `OnTargetChanged` 0x007709B0 in the tactical view (0x007709CE): the pan alone, a running ease and its ramp go on and
     /// none begins; with no focus the pan is left; the new creature's place is stored (0x007709FA).
@@ -2021,12 +1973,12 @@ mod tests {
         cam.target_switched(FIXTURE_NEAR, FIXTURE_OTHER);
         assert_eq!(cam.pan, FIXTURE_PAN);
         assert!(cam.easing.is_some() && cam.height_ramp.is_some());
-        assert_eq!(cam.target_was, Some([FIXTURE_OTHER[0], FIXTURE_OTHER[1]]));
+        assert_eq!(cam.target_was, Some(FIXTURE_OTHER.xy()));
         cam.focus = Some(FIXTURE_FOCUS);
         cam.target_switched(FIXTURE_OTHER, FIXTURE_THIRD);
         assert_eq!(
             cam.pan,
-            [FIXTURE_FOCUS[0] - FIXTURE_THIRD[0], FIXTURE_FOCUS[1] - FIXTURE_THIRD[1]]
+            Vec2::new(FIXTURE_FOCUS.x - FIXTURE_THIRD.x, FIXTURE_FOCUS.y - FIXTURE_THIRD.y)
         );
         assert!(cam.easing.is_some() && cam.height_ramp.is_some());
         // With none running, none begins.
@@ -2218,16 +2170,16 @@ mod tests {
     /// the members' mean; no members, none.
     #[test]
     fn the_party_height_is_the_highest_less_the_margin_never_under_the_mean() {
-        let ground = [([0.0, 0.0, 0.0], true), ([2.0, 0.0, 0.0], false)];
+        let ground = [(Vec3::new(0.0, 0.0, 0.0), true), (Vec3::new(2.0, 0.0, 0.0), false)];
         assert_eq!(party_height(&ground), Some(0.0));
-        let ledge = [([0.0; 3], true), ([2.0, 0.0, 10.0], false)];
+        let ledge = [(Vec3::ZERO, true), (Vec3::new(2.0, 0.0, 10.0), false)];
         assert!((party_height(&ledge).unwrap() - (10.0 - 3.5355)).abs() < 1e-3);
-        let step = [([0.0; 3], true), ([2.0, 0.0, 2.0], false)];
+        let step = [(Vec3::ZERO, true), (Vec3::new(2.0, 0.0, 2.0), false)];
         assert_eq!(party_height(&step), Some(1.0));
         assert_eq!(party_height(&[]), None);
     }
 
-    fn tactical_view(at: [f32; 3]) -> View {
+    fn tactical_view(at: Vec3) -> View {
         View {
             at,
             height: TACTICAL_HEIGHT,
@@ -2237,7 +2189,7 @@ mod tests {
             fov: FOV_TACTICAL.to_radians(),
             near: AREA_NEAR,
             size: [1600.0, 900.0],
-            focus_z: at[2],
+            focus_z: at.z,
             space: MEMBER_SPACE,
         }
     }
@@ -2254,9 +2206,9 @@ mod tests {
     /// off is not; with no member on the screen the pan is pulled back toward the party, faster each frame (#336).
     #[test]
     fn the_tactical_pan_comes_back_to_the_party() {
-        let view = tactical_view([0.0; 3]);
-        let party = [([0.0; 3], true)];
-        assert!(view.party_in_view([0.0; 2], None, &party, &[MEMBER_SPACE]));
+        let view = tactical_view(Vec3::ZERO);
+        let party = [(Vec3::ZERO, true)];
+        assert!(view.party_in_view(Vec2::ZERO, None, &party, &[MEMBER_SPACE]));
         assert!(!view.party_in_view(OFF_SCREEN, None, &party, &[MEMBER_SPACE]));
         let watched = Watched {
             members: party.to_vec(),
@@ -2264,20 +2216,20 @@ mod tests {
             hostile_targets: vec![],
         };
         let mut game = tactical_camera();
-        game.pan = [0.0, 60.0];
-        let mut last = len2(game.pan);
+        game.pan = Vec2::new(0.0, 60.0);
+        let mut last = game.pan.length();
         for _ in 0..30 {
-            game.focus = Some(extend(game.pan, 0.0));
+            game.focus = Some(game.pan.extend(0.0));
             tactical_step(&mut game, &view, &watched, None, 1.0 / 30.0);
-            assert!(len2(game.pan) < last);
-            last = len2(game.pan);
+            assert!(game.pan.length() < last);
+            last = game.pan.length();
         }
         // A pan that would leave every member off the screen is not kept.
         let mut game = tactical_camera();
-        game.focus = Some([0.0; 3]);
-        game.pan_wanted = Some([0.0, 80.0]);
+        game.focus = Some(Vec3::ZERO);
+        game.pan_wanted = Some(Vec2::new(0.0, 80.0));
         tactical_step(&mut game, &view, &watched, None, 1.0 / 30.0);
-        assert_eq!(game.pan, [0.0; 2]);
+        assert_eq!(game.pan, Vec2::ZERO);
     }
 
     /// `PanClearsLevel` (0x0076F420, #336): a pan is kept only where the camera, moved by it, is clear of the level; the
@@ -2287,24 +2239,24 @@ mod tests {
         /// Solid wherever y is past `from`.
         struct Cliff {
             from: f32,
-            asked: std::cell::Cell<Option<[f32; 3]>>,
+            asked: std::cell::Cell<Option<Vec3>>,
         }
         impl Sweeps for Cliff {
-            fn camera_sweep(&self, _: [f32; 3], _: [f32; 3], _: f32, _: u32) -> Option<[f32; 3]> {
+            fn camera_sweep(&self, _: Vec3, _: Vec3, _: f32, _: u32) -> Option<Vec3> {
                 None
             }
-            fn ray_clear(&self, _: [f32; 3], _: [f32; 3], _: u32) -> bool {
+            fn ray_clear(&self, _: Vec3, _: Vec3, _: u32) -> bool {
                 true
             }
-            fn sphere_clear(&self, at: [f32; 3], radius: f32, mask: u32) -> bool {
+            fn sphere_clear(&self, at: Vec3, radius: f32, mask: u32) -> bool {
                 assert_eq!((radius, mask), (CLEAR_RADIUS, PULL_MASK));
                 self.asked.set(Some(at));
-                at[1] < self.from
+                at.y < self.from
             }
         }
-        let view = tactical_view([0.0; 3]);
+        let view = tactical_view(Vec3::ZERO);
         let watched = Watched {
-            members: vec![([0.0; 3], true)],
+            members: vec![(Vec3::ZERO, true)],
             spaces: vec![MEMBER_SPACE],
             hostile_targets: vec![],
         };
@@ -2312,26 +2264,26 @@ mod tests {
             from: 5.0,
             asked: std::cell::Cell::new(None),
         };
-        let pan = |wanted: [f32; 2]| {
+        let pan = |wanted: Vec2| {
             let mut game = tactical_camera();
-            game.focus = Some([0.0; 3]);
-            game.placed = Some([0.0, -10.0, 20.0]);
+            game.focus = Some(Vec3::ZERO);
+            game.placed = Some(Vec3::new(0.0, -10.0, 20.0));
             game.pan_wanted = Some(wanted);
             tactical_step(&mut game, &view, &watched, Some(&cliff), 1.0 / 30.0);
             game.pan
         };
-        assert_eq!(pan([0.0, 3.0]), [0.0, 3.0]);
-        assert_eq!(cliff.asked.get(), Some([0.0, -7.0, 20.0]));
+        assert_eq!(pan(Vec2::new(0.0, 3.0)), Vec2::new(0.0, 3.0));
+        assert_eq!(cliff.asked.get(), Some(Vec3::new(0.0, -7.0, 20.0)));
         // Moved 16 m the camera is at y 6, in the cliff: the pan stays where it was.
-        assert_eq!(pan([0.0, 16.0]), [0.0, 0.0]);
+        assert_eq!(pan(Vec2::new(0.0, 16.0)), Vec2::new(0.0, 0.0));
     }
 
     /// `KeepInView` (0x00770BB0): with no hostile target on the screen a creature on the screen is followed (the pan stays),
     /// where the old rule brought the pan back only when it left the screen.
     #[test]
     fn the_view_follows_a_creature_on_the_screen() {
-        let was = [-1.0, 0.0];
-        let at = [0.0; 3];
+        let was = Vec2::new(-1.0, 0.0);
+        let at = Vec3::ZERO;
         let view = tactical_view(at);
         let watched = Watched {
             members: vec![(at, true)],
@@ -2339,15 +2291,15 @@ mod tests {
             hostile_targets: vec![],
         };
         let mut game = tactical_camera();
-        game.pan = [0.0, 3.0];
+        game.pan = Vec2::new(0.0, 3.0);
         game.target_was = Some(was);
-        game.focus = Some([was[0] + game.pan[0], was[1] + game.pan[1], 0.0]);
+        game.focus = Some(Vec3::new(was.x + game.pan.x, was.y + game.pan.y, 0.0));
         tactical_step(&mut game, &view, &watched, None, 1.0 / 30.0);
-        assert_eq!(game.pan, [0.0, 3.0]);
+        assert_eq!(game.pan, Vec2::new(0.0, 3.0));
     }
 
     /// Fixture: a previous-target position to be forgotten.
-    const FIXTURE_TARGET_WAS: [f32; 2] = [5.0, 5.0];
+    const FIXTURE_TARGET_WAS: Vec2 = Vec2::new(5.0, 5.0);
 
     /// `SyncZoomToScene` 0x0076FD70 #2 (0x0076FD9F): the sync leaves no previous-target position to measure a move against.
     #[test]
@@ -2362,14 +2314,14 @@ mod tests {
     /// as the creature moves; the target out toward the edge (past 33%) lets it follow again.
     #[test]
     fn a_hostile_target_in_the_centre_holds_the_view() {
-        let was = [-1.0, 0.0];
-        let view = tactical_view([0.0; 3]);
-        let step = |target: [f32; 3]| {
+        let was = Vec2::new(-1.0, 0.0);
+        let view = tactical_view(Vec3::ZERO);
+        let step = |target: Vec3| {
             let mut game = tactical_camera();
             game.target_was = Some(was);
-            game.focus = Some(extend(was, 0.0));
+            game.focus = Some(was.extend(0.0));
             let watched = Watched {
-                members: vec![([0.0; 3], true)],
+                members: vec![(Vec3::ZERO, true)],
                 spaces: vec![MEMBER_SPACE],
                 hostile_targets: vec![target],
             };
@@ -2377,51 +2329,51 @@ mod tests {
             game.pan
         };
         // On the focus: the pan takes up the move, the focus staying where it was.
-        assert_eq!(step([-1.0, 0.0, 0.0]), was);
+        assert_eq!(step(Vec3::new(-1.0, 0.0, 0.0)), was);
         // Far along the camera's right, on the screen and outside the 33% margin: followed.
-        assert_eq!(step([-1.0, 8.5, 0.0]), [0.0; 2]);
-        assert!(view.on_screen(&view.camera(was), [-1.0, 8.5, 0.0], [0.0; 2]));
+        assert_eq!(step(Vec3::new(-1.0, 8.5, 0.0)), Vec2::ZERO);
+        assert!(view.on_screen(&view.camera(was), Vec3::new(-1.0, 8.5, 0.0), [0.0; 2]));
     }
 
     /// `KeepInView`: a creature off the screen, with another member still on it, does not pull the view: the pan takes up its
     /// move, capped at its distance from where the focus was.
     #[test]
     fn a_creature_off_the_screen_leaves_the_view_where_it_is() {
-        let at = [0.0, 40.0, 0.0];
-        let was = [0.0, 39.0];
+        let at = Vec3::new(0.0, 40.0, 0.0);
+        let was = Vec2::new(0.0, 39.0);
         let view = tactical_view(at);
         let watched = Watched {
-            members: vec![(at, true), ([0.0; 3], false)],
+            members: vec![(at, true), (Vec3::ZERO, false)],
             spaces: vec![MEMBER_SPACE, MEMBER_SPACE],
             hostile_targets: vec![],
         };
         let mut game = tactical_camera();
-        game.pan = [0.0, -39.0];
+        game.pan = Vec2::new(0.0, -39.0);
         game.target_was = Some(was);
-        game.focus = Some([0.0; 3]);
+        game.focus = Some(Vec3::ZERO);
         tactical_step(&mut game, &view, &watched, None, 1.0 / 30.0);
-        assert_eq!(game.pan, [0.0, -40.0]);
+        assert_eq!(game.pan, Vec2::new(0.0, -40.0));
     }
 
     /// `EaseFocusBackToTarget`: leaving the far end gives a pan up to an ease of the focus; past 60 m it cuts.
     #[test]
     fn leaving_the_tactical_view_eases_a_pan_back() {
-        let view = tactical_view([0.0; 3]);
+        let view = tactical_view(Vec3::ZERO);
         let watched = Watched::default();
         let mut game = tactical_camera();
         game.setting = 0.5;
-        game.pan = [NEAR_FOCUS, 0.0];
-        game.focus = Some([NEAR_FOCUS, 0.0, 0.0]);
+        game.pan = Vec2::new(NEAR_FOCUS, 0.0);
+        game.focus = Some(Vec3::new(NEAR_FOCUS, 0.0, 0.0));
         tactical_step(&mut game, &view, &watched, None, FRAME);
-        assert_eq!(game.pan, [0.0; 2]);
+        assert_eq!(game.pan, Vec2::ZERO);
         let (from, _, length) = game.easing.unwrap();
-        assert_eq!(from, [NEAR_FOCUS, 0.0, 0.0]);
+        assert_eq!(from, Vec3::new(NEAR_FOCUS, 0.0, 0.0));
         assert!((length - EASE_LEAST).abs() < EPSILON);
         game.easing = None;
-        game.pan = [PAST_CUT, 0.0];
-        game.focus = Some([PAST_CUT, 0.0, 0.0]);
+        game.pan = Vec2::new(PAST_CUT, 0.0);
+        game.focus = Some(Vec3::new(PAST_CUT, 0.0, 0.0));
         tactical_step(&mut game, &view, &watched, None, FRAME);
-        assert_eq!(game.pan, [0.0; 2]);
+        assert_eq!(game.pan, Vec2::ZERO);
         assert!(game.easing.is_none());
     }
 
@@ -2429,28 +2381,28 @@ mod tests {
     /// (0x0076F4B9), and the ease starts whenever it is within 60 m, a focus kept or not (0x0076F4E3).
     #[test]
     fn ease_focus_back_to_target_measures_in_3d_and_always_eases_within_60() {
-        let view = tactical_view([0.0; 3]);
+        let view = tactical_view(Vec3::ZERO);
         let watched = Watched::default();
         let mut game = tactical_camera();
         game.setting = SETTING_CLOSER;
-        game.pan = [1.0, 0.0];
+        game.pan = Vec2::new(1.0, 0.0);
         // 10 m up: 10 m away though the pan is 1 m.
-        game.focus = Some([0.0, 0.0, FOCUS_UP]);
+        game.focus = Some(Vec3::new(0.0, 0.0, FOCUS_UP));
         tactical_step(&mut game, &view, &watched, None, FRAME);
         let (from, _, length) = game.easing.unwrap();
-        assert_eq!(from, [0.0, 0.0, FOCUS_UP]);
+        assert_eq!(from, Vec3::new(0.0, 0.0, FOCUS_UP));
         assert!((length - EASE_FROM_UP).abs() < EPSILON);
         // Past the cut up, with a 1 m pan: cut.
         game.easing = None;
-        game.pan = [1.0, 0.0];
-        game.focus = Some([0.0, 0.0, PAST_CUT]);
+        game.pan = Vec2::new(1.0, 0.0);
+        game.focus = Some(Vec3::new(0.0, 0.0, PAST_CUT));
         tactical_step(&mut game, &view, &watched, None, FRAME);
         assert!(game.easing.is_none());
         // No focus kept yet: the ease still starts, from where the pan puts the focus.
-        game.pan = [NEAR_FOCUS, 0.0];
+        game.pan = Vec2::new(NEAR_FOCUS, 0.0);
         game.focus = None;
         tactical_step(&mut game, &view, &watched, None, FRAME);
-        assert_eq!(game.easing.unwrap().0, [NEAR_FOCUS, 0.0, 0.0]);
+        assert_eq!(game.easing.unwrap().0, Vec3::new(NEAR_FOCUS, 0.0, 0.0));
     }
 
     /// `ClearPan` (0x0076EC00) zeroes the pan and the drag offset only: the pan asked this frame is not its to drop, and a
@@ -2462,17 +2414,17 @@ mod tests {
         game.pan_wanted = Some(PAN_ASKED);
         game.grab = Some((GRAB_PIXEL, PAN_HELD));
         game.clear_pan();
-        assert_eq!(game.pan, [0.0; 2]);
+        assert_eq!(game.pan, Vec2::ZERO);
         assert_eq!(game.pan_wanted, Some(PAN_ASKED));
-        assert_eq!(game.grab, Some((GRAB_PIXEL, [0.0; 2])));
+        assert_eq!(game.grab, Some((GRAB_PIXEL, Vec2::ZERO)));
     }
 
     /// `PullToParty` (0x0076FDD0): the nearest member is by x and y alone (0x0076FEAB), one 256 m or more off is never
     /// chosen over member 0 (0x0076FE46), and with no member the speed is left as it was (0x0076FE32).
     #[test]
     fn pull_to_party_picks_by_xy_from_member_zero_and_leaves_the_speed_without_members() {
-        let view = tactical_view([0.0; 3]);
-        let pulled = |members: Vec<([f32; 3], bool)>, speed: f32| {
+        let view = tactical_view(Vec3::ZERO);
+        let pulled = |members: Vec<(Vec3, bool)>, speed: f32| {
             let watched = Watched {
                 spaces: vec![MEMBER_SPACE; members.len()],
                 members,
@@ -2480,7 +2432,7 @@ mod tests {
             };
             let mut game = tactical_camera();
             game.pan = OFF_SCREEN;
-            game.focus = Some(extend(OFF_SCREEN, 0.0));
+            game.focus = Some(OFF_SCREEN.extend(0.0));
             game.pull_party = speed;
             tactical_step(&mut game, &view, &watched, None, FRAME);
             game
@@ -2488,10 +2440,10 @@ mod tests {
         // The members stand near the creature, 60 m from the focus, so none is on the screen and the pull grows. By x and y
         // alone `MEMBER_BELOW` is nearer the focus (the pan goes along x); in 3D `MEMBER_UP` would be.
         let a = pulled(vec![MEMBER_UP, MEMBER_BELOW], 1.0);
-        assert!(a.pan[0] > 0.0, "{:?}", a.pan);
+        assert!(a.pan.x > 0.0, "{:?}", a.pan);
         // Every member 256 m or more off in x and y: member 0 (along x), not the nearer second (along -y only).
         let b = pulled(vec![MEMBER_FAR_X, MEMBER_FAR_Y], 1.0);
-        assert!(b.pan[0] > 0.0, "{:?}", b.pan);
+        assert!(b.pan.x > 0.0, "{:?}", b.pan);
         // No member: the speed stays.
         assert_eq!(pulled(vec![], SPEED_HELD).pull_party, SPEED_HELD);
     }
@@ -2499,7 +2451,7 @@ mod tests {
     /// The creature alone at the origin, the tactical camera's party.
     fn alone() -> Watched {
         Watched {
-            members: vec![([0.0; 3], true)],
+            members: vec![(Vec3::ZERO, true)],
             spaces: vec![MEMBER_SPACE],
             hostile_targets: vec![],
         }
@@ -2509,15 +2461,15 @@ mod tests {
     /// and the grab stay, and the frame's asked pan is gone.
     #[test]
     fn tactical_step_leaves_everything_while_the_focus_eases() {
-        let view = tactical_view([0.0; 3]);
+        let view = tactical_view(Vec3::ZERO);
         let mut game = tactical_camera();
-        let easing = Some(([1.0, 2.0, 0.0], 0.1, 0.5));
+        let easing = Some((Vec3::new(1.0, 2.0, 0.0), 0.1, 0.5));
         game.easing = easing;
         game.pan = PAN_HELD;
         game.pull_party = SPEED_HELD;
         game.grab = Some((GRAB_PIXEL, PAN_HELD));
         game.pan_wanted = Some(PAN_ASKED);
-        game.focus = Some([0.0; 3]);
+        game.focus = Some(Vec3::ZERO);
         tactical_step(&mut game, &view, &alone(), None, FRAME);
         assert_eq!(game.pan, PAN_HELD);
         assert_eq!(game.pull_party, SPEED_HELD);
@@ -2531,9 +2483,9 @@ mod tests {
     #[test]
     fn the_party_height_eases_while_the_focus_eases() {
         let mut game = tactical_camera();
-        game.easing = Some(([0.0; 3], 0.0, 0.5));
+        game.easing = Some((Vec3::ZERO, 0.0, 0.5));
         game.party_z = Some(0.0);
-        let members = [([0.0, 0.0, 10.0], true)];
+        let members = [(Vec3::new(0.0, 0.0, 10.0), true)];
         game.step_party_height(&members, FRAME);
         let goal = party_height(&members).unwrap();
         let expected = (goal / PARTY_EASE * FRAME).min(goal);
@@ -2545,14 +2497,14 @@ mod tests {
     /// starts and nothing changes.
     #[test]
     fn tactical_step_off_the_far_end_without_a_pan_does_nothing() {
-        let view = tactical_view([0.0; 3]);
+        let view = tactical_view(Vec3::ZERO);
         let mut game = tactical_camera();
         game.setting = 0.5;
-        game.focus = Some([0.0; 3]);
+        game.focus = Some(Vec3::ZERO);
         game.pull_party = SPEED_HELD;
         tactical_step(&mut game, &view, &alone(), None, FRAME);
         assert!(game.easing.is_none());
-        assert_eq!(game.pan, [0.0; 2]);
+        assert_eq!(game.pan, Vec2::ZERO);
         assert_eq!(game.pull_party, SPEED_HELD);
     }
 
@@ -2560,17 +2512,17 @@ mod tests {
     /// speed falls 900 m/s² to nothing, off it grows 30 m/s².
     #[test]
     fn tactical_step_hands_the_party_in_view_to_the_pull() {
-        let view = tactical_view([0.0; 3]);
-        let step = |pan: [f32; 2]| {
+        let view = tactical_view(Vec3::ZERO);
+        let step = |pan: Vec2| {
             let mut game = tactical_camera();
             game.pan = pan;
-            game.focus = Some(extend(pan, 0.0));
+            game.focus = Some(pan.extend(0.0));
             game.pull_party = SPEED_HELD;
             tactical_step(&mut game, &view, &alone(), None, FRAME);
             game.pull_party
         };
         assert_eq!(
-            step([0.0, 1.0]),
+            step(Vec2::new(0.0, 1.0)),
             (SPEED_HELD - PARTY_PULL * PARTY_PULL * FRAME).max(0.0)
         );
         assert_eq!(step(OFF_SCREEN), SPEED_HELD + PARTY_PULL * FRAME);
@@ -2580,14 +2532,14 @@ mod tests {
     /// is dropped, and the pan moves by the pull alone.
     #[test]
     fn tactical_step_drops_the_asked_pan_with_no_member_on_the_screen() {
-        let view = tactical_view([0.0; 3]);
+        let view = tactical_view(Vec3::ZERO);
         let mut game = tactical_camera();
         game.pan = OFF_SCREEN;
-        game.focus = Some(extend(OFF_SCREEN, 0.0));
-        game.pan_wanted = Some([0.0; 2]);
+        game.focus = Some(OFF_SCREEN.extend(0.0));
+        game.pan_wanted = Some(Vec2::ZERO);
         tactical_step(&mut game, &view, &alone(), None, FRAME);
         let pull = PARTY_PULL * FRAME;
-        assert_eq!(game.pan, [0.0, OFF_SCREEN[1] - pull * FRAME]);
+        assert_eq!(game.pan, Vec2::new(0.0, OFF_SCREEN.y - pull * FRAME));
         assert_eq!(game.pan_wanted, None);
     }
 
@@ -2595,12 +2547,12 @@ mod tests {
     /// kept where the moved camera still shows a member.
     #[test]
     fn tactical_step_gives_an_asked_pan_to_player_pan() {
-        let view = tactical_view([0.0; 3]);
+        let view = tactical_view(Vec3::ZERO);
         let mut game = tactical_camera();
-        game.focus = Some([0.0; 3]);
-        game.pan_wanted = Some([0.0, 3.0]);
+        game.focus = Some(Vec3::ZERO);
+        game.pan_wanted = Some(Vec2::new(0.0, 3.0));
         tactical_step(&mut game, &view, &alone(), None, FRAME);
-        assert_eq!(game.pan, [0.0, 3.0]);
+        assert_eq!(game.pan, Vec2::new(0.0, 3.0));
     }
 
     /// `ReadInput` (0x007EDD17-0x007EDD46): left gives x -1 and wins over right, up gives y 1 and wins over down.
@@ -2873,15 +2825,15 @@ mod tests {
 
     /// The pull-in (#151) with a wall: the camera is pulled toward the pivot at 15 m/s while the ray is clear, never
     /// past the wanted distance, and let out again by the release when the wall is gone.
-    struct Wall(Option<[f32; 3]>);
+    struct Wall(Option<Vec3>);
     impl Sweeps for Wall {
-        fn camera_sweep(&self, _: [f32; 3], _: [f32; 3], _: f32, _: u32) -> Option<[f32; 3]> {
+        fn camera_sweep(&self, _: Vec3, _: Vec3, _: f32, _: u32) -> Option<Vec3> {
             self.0
         }
-        fn ray_clear(&self, _: [f32; 3], _: [f32; 3], _: u32) -> bool {
+        fn ray_clear(&self, _: Vec3, _: Vec3, _: u32) -> bool {
             true
         }
-        fn sphere_clear(&self, _: [f32; 3], _: f32, _: u32) -> bool {
+        fn sphere_clear(&self, _: Vec3, _: f32, _: u32) -> bool {
             true
         }
     }
@@ -2892,15 +2844,15 @@ mod tests {
             zoom: 1.0,
             ..Camera::default()
         };
-        let (pivot, raw) = ([0.0, 0.0, 1.8], [0.0, 3.0, 1.8]);
-        let wall = Wall(Some([0.0, 2.0, 1.8]));
+        let (pivot, raw) = (Vec3::new(0.0, 0.0, 1.8), Vec3::new(0.0, 3.0, 1.8));
+        let wall = Wall(Some(Vec3::new(0.0, 2.0, 1.8)));
         let mut eye = raw;
         for _ in 0..60 {
             eye = cam.pull_in(Some(&wall), raw, pivot, 1.0 / 30.0);
         }
         // Touching at 2 m from the pivot: the pull is 1 m less the capsule's 0.25 radius wanted of min(|touch - raw|, ...).
         assert!((cam.pull - 1.0).abs() < 1e-4, "{}", cam.pull);
-        assert!((eye[1] - 2.0).abs() < 1e-4);
+        assert!((eye.y - 2.0).abs() < 1e-4);
         let open = Wall(None);
         for _ in 0..120 {
             eye = cam.pull_in(Some(&open), raw, pivot, 1.0 / 30.0);
@@ -2911,52 +2863,57 @@ mod tests {
 
     /// A pull-in scene for `ApplyPullInHit` (0x006C32C0): the sweep's touch, and whether the ray back to the centre is clear.
     struct Hit {
-        touch: Option<[f32; 3]>,
+        touch: Option<Vec3>,
         clear: bool,
     }
     impl Sweeps for Hit {
-        fn camera_sweep(&self, _: [f32; 3], _: [f32; 3], _: f32, _: u32) -> Option<[f32; 3]> {
+        fn camera_sweep(&self, _: Vec3, _: Vec3, _: f32, _: u32) -> Option<Vec3> {
             self.touch
         }
-        fn ray_clear(&self, _: [f32; 3], _: [f32; 3], _: u32) -> bool {
+        fn ray_clear(&self, _: Vec3, _: Vec3, _: u32) -> bool {
             self.clear
         }
-        fn sphere_clear(&self, _: [f32; 3], _: f32, _: u32) -> bool {
+        fn sphere_clear(&self, _: Vec3, _: f32, _: u32) -> bool {
             true
         }
     }
 
     /// A close-view camera with `pull` and `release`, a switch's ease running so the release (0x006C35A0) leaves both alone.
-    fn pulling(pull: f32, release: f32, placed: Option<[f32; 3]>) -> Camera {
+    fn pulling(pull: f32, release: f32, placed: Option<Vec3>) -> Camera {
         Camera {
             zoom: 1.0,
             pull,
             release,
             placed,
-            easing: Some(([0.0; 3], 0.0, 1.0)),
+            easing: Some((Vec3::ZERO, 0.0, 1.0)),
             ..Camera::default()
         }
     }
 
-    const PIVOT: [f32; 3] = [0.0, 0.0, 0.0];
-    const PLACE: [f32; 3] = [0.0, 10.0, 0.0];
+    const PIVOT: Vec3 = Vec3::new(0.0, 0.0, 0.0);
+    const PLACE: Vec3 = Vec3::new(0.0, 10.0, 0.0);
 
     /// `ApplyPullInHit`: the want is the place's distance to the hit, at most the distance to the centre less 0.25, never
     /// under 0 (taken at once here, the pull being further in).
     #[test]
     fn the_pull_wanted_is_the_hits_distance_capped_short_of_the_centre() {
-        let touch = |at: [f32; 3]| Hit {
+        let touch = |at: Vec3| Hit {
             touch: Some(at),
             clear: true,
         };
         let mut cam = pulling(9.9, 0.0, None);
-        cam.pull_in(Some(&touch([0.0, 7.0, 0.0])), PLACE, PIVOT, 0.1);
+        cam.pull_in(Some(&touch(Vec3::new(0.0, 7.0, 0.0))), PLACE, PIVOT, 0.1);
         assert_eq!(cam.pull, 3.0);
         let mut cam = pulling(12.0, 0.0, None);
-        cam.pull_in(Some(&touch([0.0, -5.0, 0.0])), PLACE, PIVOT, 0.1);
+        cam.pull_in(Some(&touch(Vec3::new(0.0, -5.0, 0.0))), PLACE, PIVOT, 0.1);
         assert_eq!(cam.pull, 10.0 - PULL_RADIUS);
         let mut cam = pulling(0.5, 0.0, None);
-        cam.pull_in(Some(&touch([0.0, 0.05, 0.0])), [0.0, 0.1, 0.0], PIVOT, 0.1);
+        cam.pull_in(
+            Some(&touch(Vec3::new(0.0, 0.05, 0.0))),
+            Vec3::new(0.0, 0.1, 0.0),
+            PIVOT,
+            0.1,
+        );
         assert_eq!(cam.pull, 0.0);
     }
 
@@ -2965,16 +2922,16 @@ mod tests {
     #[test]
     fn a_pull_that_would_move_the_camera_back_against_its_look_changes_nothing() {
         let hit = Hit {
-            touch: Some([0.0, 7.0, 0.0]),
+            touch: Some(Vec3::new(0.0, 7.0, 0.0)),
             clear: true,
         };
-        let mut cam = pulling(1.0, 7.0, Some([0.0, 5.0, 0.0]));
+        let mut cam = pulling(1.0, 7.0, Some(Vec3::new(0.0, 5.0, 0.0)));
         cam.pull_in(Some(&hit), PLACE, PIVOT, 0.1);
         assert_eq!((cam.pull, cam.release), (1.0, 7.0));
-        let mut cam = pulling(1.0, 7.0, Some([0.0, 8.0, 0.0]));
+        let mut cam = pulling(1.0, 7.0, Some(Vec3::new(0.0, 8.0, 0.0)));
         cam.pull_in(Some(&hit), PLACE, PIVOT, 0.1);
         assert_eq!((cam.pull, cam.release), (1.0 + PULL_IN * 0.1, 0.0));
-        let mut cam = pulling(1.0, 7.0, Some([0.0, 6.9995, 0.0]));
+        let mut cam = pulling(1.0, 7.0, Some(Vec3::new(0.0, 6.9995, 0.0)));
         cam.pull_in(Some(&hit), PLACE, PIVOT, 0.1);
         assert_eq!((cam.pull, cam.release), (1.0 + PULL_IN * 0.1, 0.0));
     }
@@ -2984,7 +2941,7 @@ mod tests {
     #[test]
     fn a_nearer_want_is_eased_in_at_the_pull_rate_up_to_it() {
         let hit = Hit {
-            touch: Some([0.0, 7.0, 0.0]),
+            touch: Some(Vec3::new(0.0, 7.0, 0.0)),
             clear: true,
         };
         let mut cam = pulling(0.0, 0.0, None);
@@ -2998,7 +2955,7 @@ mod tests {
     #[test]
     fn a_blocked_ray_takes_the_want_at_once() {
         let hit = Hit {
-            touch: Some([0.0, 7.0, 0.0]),
+            touch: Some(Vec3::new(0.0, 7.0, 0.0)),
             clear: false,
         };
         let mut cam = pulling(0.0, 0.0, None);
@@ -3010,7 +2967,7 @@ mod tests {
     #[test]
     fn a_want_further_out_is_taken_at_once() {
         let hit = Hit {
-            touch: Some([0.0, 7.0, 0.0]),
+            touch: Some(Vec3::new(0.0, 7.0, 0.0)),
             clear: true,
         };
         for pull in [5.0, 3.0, 2.999_999_5] {
@@ -3027,7 +2984,7 @@ mod tests {
             let mut cam = pulling(pull, 7.0, None);
             cam.pull_in(
                 Some(&Hit {
-                    touch: Some([0.0, 7.0, 0.0]),
+                    touch: Some(Vec3::new(0.0, 7.0, 0.0)),
                     clear,
                 }),
                 PLACE,
@@ -3047,11 +3004,11 @@ mod tests {
             clear: true,
         };
         let mut cam = pulling(2.0, 0.0, None);
-        assert_eq!(cam.pull_in(Some(&open), PLACE, PIVOT, 0.1), [0.0, 8.0, 0.0]);
+        assert_eq!(cam.pull_in(Some(&open), PLACE, PIVOT, 0.1), Vec3::new(0.0, 8.0, 0.0));
         let mut cam = pulling(1.0, 0.0, None);
         assert_eq!(
-            cam.pull_in(Some(&open), [0.0, 0.0, 0.0005], PIVOT, 0.1),
-            [1.0, 0.0, 0.0005]
+            cam.pull_in(Some(&open), Vec3::new(0.0, 0.0, 0.0005), PIVOT, 0.1),
+            Vec3::new(1.0, 0.0, 0.0005)
         );
     }
 
@@ -3059,11 +3016,11 @@ mod tests {
     /// on the right.
     #[test]
     fn the_look_at_frame_has_forward_negative_and_right_positive() {
-        let frame = Frame::looking_at([0.0, -10.0, 0.0], [0.0, 0.0, 0.0]);
-        let ahead = frame.to_camera([0.0, 0.0, 0.0]);
-        assert!(ahead[0].abs() < 1e-5 && ahead[1].abs() < 1e-5 && (ahead[2] + 10.0).abs() < 1e-5);
-        assert!(frame.to_camera([1.0, 0.0, 0.0])[0] > 0.0);
-        assert!(frame.to_camera([0.0, 0.0, 1.0])[1] > 0.0);
+        let frame = Frame::looking_at(Vec3::new(0.0, -10.0, 0.0), Vec3::new(0.0, 0.0, 0.0));
+        let ahead = frame.to_camera(Vec3::new(0.0, 0.0, 0.0));
+        assert!(ahead.x.abs() < 1e-5 && ahead.y.abs() < 1e-5 && (ahead.z + 10.0).abs() < 1e-5);
+        assert!(frame.to_camera(Vec3::new(1.0, 0.0, 0.0)).x > 0.0);
+        assert!(frame.to_camera(Vec3::new(0.0, 0.0, 1.0)).y > 0.0);
     }
 
     #[test]
@@ -3171,13 +3128,13 @@ mod tests {
     /// A scene that is solid or empty everywhere (what the tactical view's clearance asks).
     struct Solid(bool);
     impl Sweeps for Solid {
-        fn camera_sweep(&self, _: [f32; 3], _: [f32; 3], _: f32, _: u32) -> Option<[f32; 3]> {
+        fn camera_sweep(&self, _: Vec3, _: Vec3, _: f32, _: u32) -> Option<Vec3> {
             None
         }
-        fn ray_clear(&self, _: [f32; 3], _: [f32; 3], _: u32) -> bool {
+        fn ray_clear(&self, _: Vec3, _: Vec3, _: u32) -> bool {
             !self.0
         }
-        fn sphere_clear(&self, _: [f32; 3], _: f32, _: u32) -> bool {
+        fn sphere_clear(&self, _: Vec3, _: f32, _: u32) -> bool {
             !self.0
         }
     }
@@ -3187,7 +3144,7 @@ mod tests {
             zoom: -1.0,
             setting: -1.0,
             tactical_view: true,
-            focus: Some([0.0; 3]),
+            focus: Some(Vec3::ZERO),
             ..Camera::default()
         }
     }
@@ -3262,7 +3219,7 @@ mod tests {
         let mut cam = Camera {
             zoom: 0.9,
             setting: 0.9,
-            focus: Some([0.0; 3]),
+            focus: Some(Vec3::ZERO),
             ..Camera::default()
         };
         cam.zoom_frame(out, Some(&Solid(true)), 1.0 / 60.0);
@@ -3270,14 +3227,14 @@ mod tests {
         let mut free = Camera {
             zoom: 0.9,
             setting: 0.9,
-            focus: Some([0.0; 3]),
+            focus: Some(Vec3::ZERO),
             ..Camera::default()
         };
         free.zoom_frame(out, Some(&Solid(false)), 1.0 / 60.0);
         assert!(free.setting < CLOSE_VIEW_ZOOM);
         let mut back = Camera {
             view_blocked: true,
-            focus: Some([0.0; 3]),
+            focus: Some(Vec3::ZERO),
             ..Camera::default()
         };
         back.zoom_frame(
@@ -3300,7 +3257,12 @@ mod tests {
                 room_level,
                 ..tactical_zoom()
             };
-            cam.pull_in(Some(scene), [0.0, 0.0, 20.0], [0.0, 0.0, 0.0], 1.0 / 60.0);
+            cam.pull_in(
+                Some(scene),
+                Vec3::new(0.0, 0.0, 20.0),
+                Vec3::new(0.0, 0.0, 0.0),
+                1.0 / 60.0,
+            );
             cam.zoom_blocked
         };
         assert!(place(false, &Solid(true)));
@@ -3375,13 +3337,13 @@ mod tests {
         shake.update(0.1);
         assert!(!shake.start([5.0, 5.0], [9.0, 9.0], 2.0), "refused while running");
         let early = shake.offset();
-        assert!(early[0].abs() + early[1].abs() > 0.0);
+        assert!(early.x.abs() + early.y.abs() > 0.0);
         for _ in 0..30 {
             shake.update(0.1);
         }
         let last = shake.offset();
         assert!(
-            !shake.running() && last[0].abs() + last[1].abs() < 0.2,
+            !shake.running() && last.x.abs() + last.y.abs() < 0.2,
             "dies away to almost nothing"
         );
         assert!(shake.start([5.0, 5.0], [9.0, 9.0], 2.0), "taken once it is over");
@@ -3409,25 +3371,25 @@ mod tests {
         assert!(shake.start([2.0, 3.0], [0.5, 0.25], 1.0));
         assert!(shake.running());
         shake.update(0.0);
-        assert_eq!(shake.offset(), [0.0, 0.25, 0.0]);
+        assert_eq!(shake.offset(), Vec3::new(0.0, 0.25, 0.0));
         shake.update(0.1);
         shake.update(0.0);
         let at = shake.offset();
-        assert!((at[0] - (0.2f32).sin() * 0.5 * 0.9).abs() < 1e-6, "{at:?}");
-        assert!((at[1] - (0.3f32).cos() * 0.25 * 0.9).abs() < 1e-6, "{at:?}");
+        assert!((at.x - (0.2f32).sin() * 0.5 * 0.9).abs() < 1e-6, "{at:?}");
+        assert!((at.y - (0.3f32).cos() * 0.25 * 0.9).abs() < 1e-6, "{at:?}");
         for _ in 0..20 {
             shake.update(0.1);
         }
         assert!(!shake.running());
         assert!(shake.start([4.0, 0.0], [1.0, 2.0], 2.0));
         shake.update(0.0);
-        assert_eq!(shake.offset(), [0.0, 2.0, 0.0]);
+        assert_eq!(shake.offset(), Vec3::new(0.0, 2.0, 0.0));
         shake.update(MANAGER_STEP);
         shake.update(0.0);
         let p = MANAGER_STEP / 2.0;
         let at = shake.offset();
-        assert!((at[0] - (4.0 * p).sin() * (1.0 - p)).abs() < 1e-6, "{at:?}");
-        assert!((at[1] - 2.0 * (1.0 - p)).abs() < 1e-6, "{at:?}");
+        assert!((at.x - (4.0 * p).sin() * (1.0 - p)).abs() < 1e-6, "{at:?}");
+        assert!((at.y - 2.0 * (1.0 - p)).abs() < 1e-6, "{at:?}");
     }
 
     /// `StartShake` sets time to 0: the new shake runs its whole length from the start and refuses others meanwhile.
@@ -3460,7 +3422,7 @@ mod tests {
         shake.update(0.1);
         let last = shake.offset();
         assert!(!shake.running());
-        assert!((last[1] - 0.5).abs() < 1e-6, "{last:?}");
+        assert!((last.y - 0.5).abs() < 1e-6, "{last:?}");
         assert!(shake.start([3.0, 3.0], [5.0, 5.0], 1.0));
         assert_eq!(shake.offset(), last);
         shake.update(0.1);
@@ -3570,7 +3532,7 @@ mod tests {
     #[test]
     fn on_screen_holds_a_pixel_on_the_margin_and_not_one_on_the_size_less_it() {
         let view = View {
-            at: [0.0; 3],
+            at: Vec3::ZERO,
             height: 0.0,
             radius: 0.0,
             pitch: 0.0,
@@ -3581,11 +3543,11 @@ mod tests {
             focus_z: 0.0,
             space: 0.0,
         };
-        let frame = Frame::looking_at([0.0; 3], [0.0, 1.0, 0.0]);
+        let frame = Frame::looking_at(Vec3::ZERO, Vec3::new(0.0, 1.0, 0.0));
         let half = (view.fov / 2.0).tan();
         // One metre ahead, at the fraction `u` of the half-width right and `k` of the half-height up: pixel
         // ((u + 1) / 2 * 800, (1 - k) / 2 * 400).
-        let at = |u: f32, k: f32| [u * (half * 2.0), 1.0, k * half];
+        let at = |u: f32, k: f32| Vec3::new(u * (half * 2.0), 1.0, k * half);
         let margin = [200.0, 100.0];
         assert!(view.on_screen(&frame, at(-0.5, 0.0), margin), "x 200");
         assert!(!view.on_screen(&frame, at(0.5, 0.0), margin), "x 600");
@@ -3596,7 +3558,7 @@ mod tests {
     /// An 800 by 400 client, a 1 radian field of view, the camera at the origin looking along +y.
     fn screen_view() -> (View, Frame) {
         let view = View {
-            at: [0.0; 3],
+            at: Vec3::ZERO,
             height: 0.0,
             radius: 0.0,
             pitch: 0.0,
@@ -3607,7 +3569,7 @@ mod tests {
             focus_z: 0.0,
             space: 0.0,
         };
-        (view, Frame::looking_at([0.0; 3], [0.0, 1.0, 0.0]))
+        (view, Frame::looking_at(Vec3::ZERO, Vec3::new(0.0, 1.0, 0.0)))
     }
 
     /// `IsObjectOnScreen` (0x007C4D20) takes the projection's in-front flag (0x007C4DD2), which is clip z at or past 0
@@ -3616,10 +3578,10 @@ mod tests {
     #[test]
     fn is_object_on_screen_drops_a_point_nearer_than_the_near_plane() {
         let (view, frame) = screen_view();
-        assert!(!view.on_screen(&frame, [0.0, AREA_NEAR / 2.0, 0.0], [0.0; 2]));
-        assert!(view.on_screen(&frame, [0.0, 1.0, 0.0], [0.0; 2]));
+        assert!(!view.on_screen(&frame, Vec3::new(0.0, AREA_NEAR / 2.0, 0.0), [0.0; 2]));
+        assert!(view.on_screen(&frame, Vec3::new(0.0, 1.0, 0.0), [0.0; 2]));
         // Behind the eye: not on the screen.
-        assert!(!view.on_screen(&frame, [0.0, -1.0, 0.0], [0.0; 2]));
+        assert!(!view.on_screen(&frame, Vec3::new(0.0, -1.0, 0.0), [0.0; 2]));
     }
 
     /// `ProjectToScreen`'s flag is set for clip z above 0 or equal to it (0x00465C5C-0x00465C67): a point on the near plane
@@ -3627,7 +3589,7 @@ mod tests {
     #[test]
     fn is_object_on_screen_holds_a_point_on_the_near_plane() {
         let (view, frame) = screen_view();
-        assert!(view.on_screen(&frame, [0.0, AREA_NEAR, 0.0], [0.0; 2]));
+        assert!(view.on_screen(&frame, Vec3::new(0.0, AREA_NEAR, 0.0), [0.0; 2]));
     }
 
     /// `IsObjectOnScreen` tests the integer pixel (`ProjectToScreenInt` 0x00465700, `_ftol2_sse` 0x008E34F0 truncating
@@ -3638,7 +3600,7 @@ mod tests {
         let (view, frame) = screen_view();
         let half = (view.fov / 2.0).tan();
         // One metre ahead at pixel (px, py): x = (px / 400 - 1) * half * 2 (the aspect), z = (1 - py / 200) * half.
-        let at = |px: f32, py: f32| [(px / 400.0 - 1.0) * half * 2.0, 1.0, (1.0 - py / 200.0) * half];
+        let at = |px: f32, py: f32| Vec3::new((px / 400.0 - 1.0) * half * 2.0, 1.0, (1.0 - py / 200.0) * half);
         assert!(view.on_screen(&frame, at(-0.5, 200.0), [0.0; 2]), "x -0.5");
         assert!(!view.on_screen(&frame, at(-1.5, 200.0), [0.0; 2]), "x -1.5");
         assert!(view.on_screen(&frame, at(400.0, -0.5), [0.0; 2]), "y -0.5");
@@ -3651,9 +3613,9 @@ mod tests {
     }
 
     /// One metre ahead of [`screen_view`] at the pixel (`px`, `py`), y down.
-    fn screen_point(view: &View, px: f32, py: f32) -> [f32; 3] {
+    fn screen_point(view: &View, px: f32, py: f32) -> Vec3 {
         let half = (view.fov / 2.0).tan();
-        [(px / 400.0 - 1.0) * half * 2.0, 1.0, (1.0 - py / 200.0) * half]
+        Vec3::new((px / 400.0 - 1.0) * half * 2.0, 1.0, (1.0 - py / 200.0) * half)
     }
 
     /// `ProjectToScreenInt` (0x00465700) gives the whole pixel of the camera's own projection (`ProjectToScreen` through
@@ -3727,14 +3689,14 @@ mod tests {
     /// does not, and so the creature on the screen makes the view follow.
     #[test]
     fn only_a_move_projecting_onto_the_right_narrows_the_selected_members_width() {
-        let view = tactical_view([0.0; 3]);
-        let frame = view.camera([0.0; 2]);
+        let view = tactical_view(Vec3::ZERO);
+        let frame = view.camera(Vec2::ZERO);
         let quarter = [
             (view.size[0] * SELECTED_MARGIN).trunc(),
             (view.size[1] * SELECTED_MARGIN).trunc(),
         ];
         let member = (0..400)
-            .map(|i| [0.0, i as f32 * 0.25, 0.0])
+            .map(|i| Vec3::new(0.0, i as f32 * 0.25, 0.0))
             .find(|&p| {
                 view.on_screen(&frame, p, [0.0, quarter[1]]) && !view.on_screen(&frame, p, [quarter[0], quarter[1]])
             })
@@ -3742,17 +3704,20 @@ mod tests {
         let watched = Watched {
             members: vec![(member, true)],
             spaces: vec![MEMBER_SPACE],
-            hostile_targets: vec![[0.0; 3]],
+            hostile_targets: vec![Vec3::ZERO],
         };
         let (forward, right) = (flat_forward(view.yaw), flat_right(view.yaw));
         assert!(
-            view.keeps_in_view([0.0; 2], forward, &watched),
+            view.keeps_in_view(Vec2::ZERO, forward, &watched),
             "along the forward only"
         );
-        assert!(view.keeps_in_view([0.0; 2], [0.0; 2], &watched), "no move");
-        assert!(!view.keeps_in_view([0.0; 2], right, &watched), "along the right");
-        let both = [forward[0] + right[0], forward[1] + right[1]];
-        assert!(!view.keeps_in_view([0.0; 2], both, &watched), "partly along the right");
+        assert!(view.keeps_in_view(Vec2::ZERO, Vec2::ZERO, &watched), "no move");
+        assert!(!view.keeps_in_view(Vec2::ZERO, right, &watched), "along the right");
+        let both = forward + right;
+        assert!(
+            !view.keeps_in_view(Vec2::ZERO, both, &watched),
+            "partly along the right"
+        );
     }
 
     use super::{CursorClip, Platform, WindowMessage};
@@ -3959,9 +3924,11 @@ mod tests {
 /// and cites the instruction that sets it.
 #[cfg(test)]
 mod camera_tests {
-    use crate::animation::quat::Quat;
     use crate::camera::{CameraShake, MANAGER_STEP, SUBSTEP, ease_zoom, lag, substeps};
     use crate::camera_rig::{LOOK_AT, LOOK_AT_KEY, Rig, sine_ease_lookup};
+    use crate::math::Quat;
+    use crate::math::Vec2;
+    use crate::math::Vec3;
 
     /// Math::SineEaseLookup 0x004EDF40: the table entry at trunc(t x 1000) (0x004EDF59 keeps an index of 0 to 1000), a negative one
     /// is entry 0 and one above 1000 is entry 1000 (0x004EDF6C), and the end entries are the table's 0 and 1.
@@ -4214,8 +4181,8 @@ mod camera_tests {
     fn camera_rig_update_look_at_0x006c3010_aims_at_an_object_of_the_world() {
         use crate::{ObjectType, World};
         let mut world = World::default();
-        let area = world.add(ObjectType::Area, "area", "", 0, [0.0; 3]);
-        let object = world.add(ObjectType::Placeable, "plc", "plc_x", area, [-10.0, 0.0, 0.0]);
+        let area = world.add(ObjectType::Area, "area", "", 0, Vec3::ZERO);
+        let object = world.add(ObjectType::Placeable, "plc", "plc_x", area, Vec3::new(-10.0, 0.0, 0.0));
         let mut rig = Rig::default();
         rig.start_look_at(object, [0.0; 4], Some([0.0, 10.0, 0.0, 0.0]));
         rig.update_in_world(0.01, &world);
@@ -4230,14 +4197,14 @@ mod camera_tests {
     struct Recorder(std::cell::RefCell<Vec<(f32, u32)>>);
 
     impl crate::camera::Sweeps for Recorder {
-        fn camera_sweep(&self, _: [f32; 3], _: [f32; 3], radius: f32, mask: u32) -> Option<[f32; 3]> {
+        fn camera_sweep(&self, _: Vec3, _: Vec3, radius: f32, mask: u32) -> Option<Vec3> {
             self.0.borrow_mut().push((radius, mask));
             None
         }
-        fn ray_clear(&self, _: [f32; 3], _: [f32; 3], _: u32) -> bool {
+        fn ray_clear(&self, _: Vec3, _: Vec3, _: u32) -> bool {
             true
         }
-        fn sphere_clear(&self, _: [f32; 3], _: f32, _: u32) -> bool {
+        fn sphere_clear(&self, _: Vec3, _: f32, _: u32) -> bool {
             true
         }
     }
@@ -4248,7 +4215,7 @@ mod camera_tests {
     #[test]
     fn camera_rig_pull_in_0x006c3710_sweeps_0x1024_and_no_hit_leaves_the_orbit_place() {
         use crate::camera::Camera;
-        let (pivot, raw) = ([0.0, 0.0, 1.8], [0.0, 3.0, 1.8]);
+        let (pivot, raw) = (Vec3::new(0.0, 0.0, 1.8), Vec3::new(0.0, 3.0, 1.8));
         let mut camera = Camera {
             zoom: 1.0,
             ..Camera::default()
@@ -4266,7 +4233,7 @@ mod camera_tests {
     fn camera_controller_explore_party_in_view_0x00770230_pushes_each_by_its_own_personal_space() {
         use crate::camera::{AREA_NEAR, FAR_RADIUS, FOV_TACTICAL, TACTICAL_HEIGHT, TACTICAL_PITCH, View};
         /// Fixture: a place far off the screen, for the controlled creature.
-        const OFF_SCREEN: [f32; 3] = [0.0, -500.0, 0.0];
+        const OFF_SCREEN: Vec3 = Vec3::new(0.0, -500.0, 0.0);
         /// Fixture: the window's size.
         const WINDOW: [f32; 2] = [1600.0, 900.0];
         /// Fixture: a narrow creature's PerSpace.
@@ -4274,7 +4241,7 @@ mod camera_tests {
         /// Fixture: a creature wide enough to be pushed off any screen.
         const WIDE: f32 = 1000.0;
         /// Fixture: the last focus, one metre from the trial.
-        const LAST: [f32; 2] = [0.0, 1.0];
+        const LAST: Vec2 = Vec2::new(0.0, 1.0);
         let view = |space: f32| View {
             // The controlled creature far off the screen, so that only the member can be seen.
             at: OFF_SCREEN,
@@ -4288,8 +4255,8 @@ mod camera_tests {
             focus_z: 0.0,
             space,
         };
-        let member = [([0.0; 3], false)];
-        let seen = |space: f32| view(NARROW).party_in_view(LAST, Some([0.0; 2]), &member, &[space]);
+        let member = [(Vec3::ZERO, false)];
+        let seen = |space: f32| view(NARROW).party_in_view(LAST, Some(Vec2::ZERO), &member, &[space]);
         assert!(seen(NARROW));
         assert!(!seen(WIDE));
     }
@@ -4300,7 +4267,7 @@ mod camera_tests {
     fn camera_controller_explore_reset_behind_0x00770ff0_leaves_a_running_ease() {
         use crate::camera::Camera;
         /// Fixture: a focus ease under way (from, time done, length).
-        const EASE: ([f32; 3], f32, f32) = ([1.0, 2.0, 3.0], 0.1, 0.5);
+        const EASE: (Vec3, f32, f32) = (Vec3::new(1.0, 2.0, 3.0), 0.1, 0.5);
         /// Fixture: a height ramp under way (from, time done, length).
         const RAMP: (f32, f32, f32) = (1.8, 0.1, 0.5);
         /// Fixture: the creature's height.

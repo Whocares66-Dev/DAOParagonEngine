@@ -430,6 +430,7 @@ pub fn select_hostile_under_cursor(f: &mut Functions<'_>, host: &dyn ActionHost,
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::math::Vec3;
 
     struct Host {
         talkers: Vec<u32>,
@@ -475,7 +476,7 @@ mod tests {
     fn party_of_one() -> (World, u32) {
         let mut w = World::default();
         let area = w.module();
-        let hero = w.add(ObjectType::Creature, "hero", "hero", area, [0.0; 3]);
+        let hero = w.add(ObjectType::Creature, "hero", "hero", area, Vec3::ZERO);
         crate::party::set_follower_state(&mut w, hero, 1);
         crate::set_selection_list(&mut w, &[hero], true);
         (w, hero)
@@ -483,7 +484,7 @@ mod tests {
 
     fn creature(w: &mut World, tag: &str, group: i32) -> u32 {
         let area = w.module();
-        let c = w.add(ObjectType::Creature, tag, tag, area, [5.0, 0.0, 0.0]);
+        let c = w.add(ObjectType::Creature, tag, tag, area, Vec3::new(5.0, 0.0, 0.0));
         w.get_mut(c).unwrap().state.insert("group", group);
         c
     }
@@ -738,8 +739,8 @@ mod tests {
         let (mut w, hero) = party_of_one();
         let npc = creature(&mut w, "npc", 0);
         let area = w.module();
-        let chest = w.add(ObjectType::Placeable, "chest", "chest", area, [1.0, 2.0, 0.0]);
-        w.layout_origin = Some([3.0, 4.0, 5.0]);
+        let chest = w.add(ObjectType::Placeable, "chest", "chest", area, Vec3::new(1.0, 2.0, 0.0));
+        w.layout_origin = Some(Vec3::new(3.0, 4.0, 5.0));
         let pose = |w: &World, id: u32| {
             let o = w.get(id).unwrap();
             (o.position, o.orientation)
@@ -747,7 +748,7 @@ mod tests {
         let before = [pose(&w, hero), pose(&w, npc), pose(&w, chest)];
         act(&mut w, npc, KIND_TALK);
         act(&mut w, chest, KIND_USE);
-        assert_eq!(w.layout_origin, Some([3.0, 4.0, 5.0]));
+        assert_eq!(w.layout_origin, Some(Vec3::new(3.0, 4.0, 5.0)));
         assert!(w.camera_shakes.is_empty());
         assert_eq!([pose(&w, hero), pose(&w, npc), pose(&w, chest)], before);
     }
@@ -757,7 +758,7 @@ mod tests {
     fn a_use_by_message_is_the_order_as_sent() {
         let (mut w, hero) = party_of_one();
         let area = w.module();
-        let chest = w.add(ObjectType::Placeable, "chest", "chest", area, [1.0, 0.0, 0.0]);
+        let chest = w.add(ObjectType::Placeable, "chest", "chest", area, Vec3::new(1.0, 0.0, 0.0));
         perform_use_object(&mut Functions::new(&mut w), hero, chest, 2);
         let c = w.get(hero).unwrap().commands.back().cloned().unwrap();
         assert_eq!(
@@ -770,6 +771,7 @@ mod tests {
 #[cfg(test)]
 // Contracts of `GameModeExplore`'s small rules, through core's public API (the exe's address in each name).
 mod explore_mode_tests {
+    use crate::math::Vec3;
     use crate::test_support::{creature, world};
 
     use crate::{
@@ -800,8 +802,8 @@ mod explore_mode_tests {
     #[test]
     fn get_object_cursor_name_0x0070cda0_shows_invalid_for_kind_minus_one_outside_the_party() {
         let (mut w, area) = world();
-        let outsider = creature(&mut w, area, 0, [0.0; 3]);
-        let member = creature(&mut w, area, 0, [1.0, 0.0, 0.0]);
+        let outsider = creature(&mut w, area, 0, Vec3::ZERO);
+        let member = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
         restore_follower_state(&mut w, member, 1);
         assert_eq!(creature_cursor_name(&w, None, outsider, KIND_INVALID), CURSOR_INVALID);
         assert_eq!(creature_cursor_name(&w, None, member, KIND_INVALID), CURSOR_STANDARD);
@@ -813,7 +815,7 @@ mod explore_mode_tests {
     #[test]
     fn perform_use_object_0x0070bc60_forwards_an_object_that_is_not_in_the_world() {
         let (mut w, area) = world();
-        let user = creature(&mut w, area, 0, [0.0; 3]);
+        let user = creature(&mut w, area, 0, Vec3::ZERO);
         perform_use_object(&mut Functions::new(&mut w), user, 0x0BAD_0001, 2);
         let queued = w.get(user).unwrap().commands.back().cloned().expect("a command queued");
         assert_eq!(queued.kind, crate::USE_OBJECT);
@@ -830,10 +832,10 @@ mod explore_mode_tests {
     fn area_objects_iterator_collect_candidates_0x007c5430_takes_only_the_controlled_creatures_area() {
         use crate::{AreaObjectsIterator, ObjectType, World, set_selection};
         let mut w = World::default();
-        let here = w.add(ObjectType::Area, "here", "here", w.module(), [0.0; 3]);
-        let there = w.add(ObjectType::Area, "there", "there", w.module(), [0.0; 3]);
-        let near = w.add(ObjectType::Creature, "near", "near", here, [0.0; 3]);
-        let far = w.add(ObjectType::Creature, "far", "far", there, [0.0; 3]);
+        let here = w.add(ObjectType::Area, "here", "here", w.module(), Vec3::ZERO);
+        let there = w.add(ObjectType::Area, "there", "there", w.module(), Vec3::ZERO);
+        let near = w.add(ObjectType::Creature, "near", "near", here, Vec3::ZERO);
+        let far = w.add(ObjectType::Creature, "far", "far", there, Vec3::ZERO);
         assert!(AreaObjectsIterator::new(&w).collect_candidates(&w).is_empty());
         set_selection(&mut w, near, false);
         let got = AreaObjectsIterator::new(&w).collect_candidates(&w);

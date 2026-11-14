@@ -245,19 +245,13 @@ pub fn find_nearest_by_tag(world: &World, reference: u32, tag: &str, include_ina
         .filter_map(|id| world.get(id))
         .filter(|o| o.area == from.area)
         .collect();
-    in_area.sort_by(|a, b| a.position[0].total_cmp(&b.position[0]).then(a.id.cmp(&b.id)));
+    in_area.sort_by(|a, b| a.position.x.total_cmp(&b.position.x).then(a.id.cmp(&b.id)));
     let mut best: Option<(f32, u32)> = None;
     for o in in_area {
         if o.tag != filtered || !(o.is_active() || include_inactive) {
             continue;
         }
-        let d = o
-            .position
-            .iter()
-            .zip(&from.position)
-            .map(|(a, b)| (a - b) * (a - b))
-            .sum::<f32>()
-            .sqrt();
+        let d = o.position.distance(from.position);
         if best.is_none_or(|(b, _)| b >= d) {
             best = Some((d, o.id));
         }
@@ -567,9 +561,9 @@ pub fn near_hero(world: &World, speaker: u32) -> bool {
     match (world.get(speaker), world.get(crate::party::controlled(world))) {
         (Some(s), Some(h)) if s.kind == crate::world::ObjectType::Creature => {
             let d = [
-                s.position[0] - h.position[0],
-                s.position[1] - h.position[1],
-                s.position[2] - h.position[2],
+                s.position.x - h.position.x,
+                s.position.y - h.position.y,
+                s.position.z - h.position.z,
             ];
             s.area == h.area && (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt() <= BARK_RANGE
         }
@@ -722,7 +716,7 @@ impl crate::vm::functions::Functions<'_> {
             o.position,
             o.locals.ints.get(AMBIENT_SYSTEM_STATE).copied().unwrap_or(0),
         );
-        let [x, y, z] = place;
+        let crate::math::Vec3 { x, y, z } = place;
         let pooled = crate::party::in_pool(self.world, creature);
         let area = crate::party::selection::controlled_area(self.world);
         if self.world.get(area).is_some() {
@@ -737,7 +731,11 @@ impl crate::vm::functions::Functions<'_> {
                     })
                     .flatten()
             } else {
-                Some([x, y, self.data.and_then(|d| d.ground_height(place)).unwrap_or(z)])
+                Some(crate::math::Vec3::new(
+                    x,
+                    y,
+                    self.data.and_then(|d| d.ground_height(place)).unwrap_or(z),
+                ))
             };
             if let Some(to) = to {
                 self.set_position(creature, to, false);
@@ -1129,6 +1127,7 @@ pub fn speaker_name_strref(world: &crate::World, speaker: u32) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::math::Vec3;
 
     /// `CAmbientDialogManager::PlayLine` (0x006FE4A0): 7.0 at the line's start (0x006FE501), 2.0 once its voice started
     /// (0x006FE72E); the voice's own length is waited on by the update, not put in the timer.
@@ -1155,9 +1154,9 @@ mod tests {
     #[test]
     fn abort_conversation_0x0068f470_resumes_the_owners_effects() {
         let mut world = World::default();
-        let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
-        let npc = world.add(ObjectType::Creature, "npc", "npc", area, [0.0; 3]);
-        let door = world.add(ObjectType::Placeable, "d", "d", area, [0.0; 3]);
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let npc = world.add(ObjectType::Creature, "npc", "npc", area, Vec3::ZERO);
+        let door = world.add(ObjectType::Placeable, "d", "d", area, Vec3::ZERO);
         abort_conversation(&mut world, None);
         abort_conversation(&mut world, Some(door));
         assert!(world.effects_requests.is_empty());
@@ -1171,8 +1170,8 @@ mod tests {
     #[test]
     fn a_release_restores_the_ambient_pattern_only_above_zero() {
         let mut world = World::default();
-        let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
-        let npc = world.add(ObjectType::Creature, "npc", "npc", area, [0.0; 3]);
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let npc = world.add(ObjectType::Creature, "npc", "npc", area, Vec3::ZERO);
         world
             .get_mut(npc)
             .unwrap()
@@ -1202,8 +1201,8 @@ mod tests {
     #[test]
     fn a_release_hands_an_ambient_creature_back_and_pauses_the_rest() {
         let mut world = World::default();
-        let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
-        let npc = world.add(ObjectType::Creature, "npc", "npc", area, [0.0; 3]);
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let npc = world.add(ObjectType::Creature, "npc", "npc", area, Vec3::ZERO);
         let hero = world.hero();
         for o in [npc, hero] {
             world
@@ -1611,7 +1610,7 @@ mod tests {
     #[test]
     fn switches_act_at_their_time() {
         let mut world = World::default();
-        let a = world.add(ObjectType::Creature, "guard", "g", 0, [0.0; 3]);
+        let a = world.add(ObjectType::Creature, "guard", "g", 0, Vec3::ZERO);
         world.get_mut(a).unwrap().active = false;
         let l = L {
             switches: vec![("guard".into(), 2), ("guard".into(), 3)],
@@ -1718,13 +1717,14 @@ mod tests {
         let mut world = World::default();
         let module = world.module();
         let hero = world.hero();
-        let a = world.add(ObjectType::Area, "a", "a", module, [0.0; 3]);
-        let b = world.add(ObjectType::Area, "b", "b", module, [0.0; 3]);
-        let mut at = |tag: &str, area: u32, x: f32| world.add(ObjectType::Creature, tag, tag, area, [x, 0.0, 0.0]);
+        let a = world.add(ObjectType::Area, "a", "a", module, Vec3::ZERO);
+        let b = world.add(ObjectType::Area, "b", "b", module, Vec3::ZERO);
+        let mut at =
+            |tag: &str, area: u32, x: f32| world.add(ObjectType::Creature, tag, tag, area, Vec3::new(x, 0.0, 0.0));
         let (near, far, other) = (at("near", a, 35.0), at("far", a, 35.5), at("other", b, 1.0));
         if let Some(h) = world.get_mut(hero) {
             h.area = a;
-            h.position = [0.0; 3];
+            h.position = Vec3::ZERO;
         }
         assert!(near_hero(&world, near));
         assert!(!near_hero(&world, far));
@@ -1735,8 +1735,8 @@ mod tests {
     #[test]
     fn a_speaker_is_the_owner_the_leader_or_the_tags_active_object() {
         let mut world = World::default();
-        let owner = world.add(ObjectType::Creature, "o", "o", 0, [0.0; 3]);
-        let guard = world.add(ObjectType::Creature, "guard", "g", 0, [0.0; 3]);
+        let owner = world.add(ObjectType::Creature, "o", "o", 0, Vec3::ZERO);
+        let guard = world.add(ObjectType::Creature, "guard", "g", 0, Vec3::ZERO);
         assert_eq!(speaker_of(&world, owner, ""), owner);
         assert_eq!(speaker_of(&world, owner, "OWNER"), owner);
         assert_eq!(speaker_of(&world, owner, "PLAYER"), crate::leader(&world));
@@ -1752,12 +1752,12 @@ mod tests {
     fn a_tag_names_the_nearest_of_its_creatures_in_the_owners_area() {
         let mut world = World::default();
         let module = world.module();
-        let here = world.add(ObjectType::Area, "here", "here", module, [0.0; 3]);
-        let there = world.add(ObjectType::Area, "there", "there", module, [0.0; 3]);
-        let owner = world.add(ObjectType::Creature, "o", "o", here, [0.0; 3]);
-        let _far = world.add(ObjectType::Creature, "guard", "g", here, [9.0, 0.0, 0.0]);
-        let near = world.add(ObjectType::Creature, "guard", "g", here, [2.0, 0.0, 0.0]);
-        let _elsewhere = world.add(ObjectType::Creature, "guard", "g", there, [0.5, 0.0, 0.0]);
+        let here = world.add(ObjectType::Area, "here", "here", module, Vec3::ZERO);
+        let there = world.add(ObjectType::Area, "there", "there", module, Vec3::ZERO);
+        let owner = world.add(ObjectType::Creature, "o", "o", here, Vec3::ZERO);
+        let _far = world.add(ObjectType::Creature, "guard", "g", here, Vec3::new(9.0, 0.0, 0.0));
+        let near = world.add(ObjectType::Creature, "guard", "g", here, Vec3::new(2.0, 0.0, 0.0));
+        let _elsewhere = world.add(ObjectType::Creature, "guard", "g", there, Vec3::new(0.5, 0.0, 0.0));
         assert_eq!(resolve_object_tag(&world, "guard", owner, false), Some(near));
         assert_eq!(
             resolve_object_tag(&world, "GUARD", owner, false),
@@ -1770,11 +1770,11 @@ mod tests {
             "'owner' is a tag, found by none"
         );
         // A placeable owner: measured from the leader, in the leader's area.
-        let sign = world.add(ObjectType::Placeable, "sign", "sign", here, [9.0, 0.0, 0.0]);
+        let sign = world.add(ObjectType::Placeable, "sign", "sign", here, Vec3::new(9.0, 0.0, 0.0));
         let leader = crate::leader(&world);
         if let Some(l) = world.get_mut(leader) {
             l.area = here;
-            l.position = [1.5, 0.0, 0.0];
+            l.position = Vec3::new(1.5, 0.0, 0.0);
         }
         assert_eq!(resolve_object_tag(&world, "guard", sign, false), Some(near));
     }
@@ -1784,8 +1784,14 @@ mod tests {
     #[test]
     fn hench_tags_name_party_members() {
         let mut world = World::default();
-        let owner = world.add(ObjectType::Creature, "o", "o", 0, [0.0; 3]);
-        let alistair = world.add(ObjectType::Creature, "gen00fl_alistair", "a", 0, [50.0, 0.0, 0.0]);
+        let owner = world.add(ObjectType::Creature, "o", "o", 0, Vec3::ZERO);
+        let alistair = world.add(
+            ObjectType::Creature,
+            "gen00fl_alistair",
+            "a",
+            0,
+            Vec3::new(50.0, 0.0, 0.0),
+        );
         crate::party::set_follower_state(&mut world, alistair, crate::party::ACTIVE);
         let party = crate::party::members_in_order(&world);
         assert_eq!(party.len(), 2);
@@ -1813,12 +1819,12 @@ mod tests {
     /// resolver's last branch finds when the tag is not taken as a party member's. Answers (world, owner, follower, decoys).
     fn starts_with_world(decoys: &[&str]) -> (World, u32, u32, Vec<u32>) {
         let mut world = World::default();
-        let owner = world.add(ObjectType::Creature, "o", "o", 0, [0.0; 3]);
-        let follower = world.add(ObjectType::Creature, "follower", "f", 0, [50.0, 0.0, 0.0]);
+        let owner = world.add(ObjectType::Creature, "o", "o", 0, Vec3::ZERO);
+        let follower = world.add(ObjectType::Creature, "follower", "f", 0, Vec3::new(50.0, 0.0, 0.0));
         crate::party::set_follower_state(&mut world, follower, crate::party::ACTIVE);
         let ids = decoys
             .iter()
-            .map(|tag| world.add(ObjectType::Creature, tag, "d", 0, [1.0, 0.0, 0.0]))
+            .map(|tag| world.add(ObjectType::Creature, tag, "d", 0, Vec3::new(1.0, 0.0, 0.0)))
             .collect();
         (world, owner, follower, ids)
     }
@@ -1897,8 +1903,8 @@ mod tests {
     #[test]
     fn a_switch_acts_on_creatures_only() {
         let mut world = World::default();
-        let owner = world.add(ObjectType::Creature, "o", "o", 0, [0.0; 3]);
-        let chest = world.add(ObjectType::Placeable, "chest", "c", 0, [1.0, 0.0, 0.0]);
+        let owner = world.add(ObjectType::Creature, "o", "o", 0, Vec3::ZERO);
+        let chest = world.add(ObjectType::Placeable, "chest", "c", 0, Vec3::new(1.0, 0.0, 0.0));
         let l = L {
             switches: vec![("chest".into(), 3)],
             ..L::default()
@@ -1927,8 +1933,8 @@ mod tests {
             !plot_holds(&mut world, &mut scripts, 0, &l),
             "the plot's answer decides"
         );
-        let owner = world.add(ObjectType::Creature, "o", "o", 0, [0.0; 3]);
-        let guard = world.add(ObjectType::Creature, "guard", "g", 0, [0.0; 3]);
+        let owner = world.add(ObjectType::Creature, "o", "o", 0, Vec3::ZERO);
+        let guard = world.add(ObjectType::Creature, "guard", "g", 0, Vec3::ZERO);
         let mut r = reply(&[2]);
         r.switches = vec![("guard".into(), 3), ("guard".into(), 4)];
         let lines = vec![Some(npc(&[1])), Some(r), Some(npc(&[]))];
@@ -1955,8 +1961,8 @@ mod tests {
     fn a_blank_opening_with_worded_replies_is_refused() {
         let mut world = World::default();
         let mut scripts = Recorder::default();
-        let owner = world.add(ObjectType::Creature, "o", "o", 0, [0.0; 3]);
-        let guard = world.add(ObjectType::Creature, "guard", "g", 0, [0.0; 3]);
+        let owner = world.add(ObjectType::Creature, "o", "o", 0, Vec3::ZERO);
+        let guard = world.add(ObjectType::Creature, "guard", "g", 0, Vec3::ZERO);
         let empty = |t: u32| t == 0;
         let worded = vec![Some(npc(&[1])), Some(reply(&[]))];
         let refused = probe_start(
@@ -1998,7 +2004,7 @@ mod tests {
     #[test]
     fn begin_conversation_asks_only_of_a_live_active_target() {
         let mut world = World::default();
-        let target = world.add(ObjectType::Creature, "t", "t", 0, [0.0; 3]);
+        let target = world.add(ObjectType::Creature, "t", "t", 0, Vec3::ZERO);
         world.set_dead_for_test(target, false);
         assert_eq!(
             begin_conversation_initiator(&world, target, target),
@@ -2033,7 +2039,7 @@ mod tests {
         // Begun before, it still answers true (0x007EED34): PlayLine shows every later line.
         assert!(begin_once(&mut entered, true).answer);
         let mut world = World::default();
-        let c = world.add(ObjectType::Creature, "c", "c", 0, [0.0; 3]);
+        let c = world.add(ObjectType::Creature, "c", "c", 0, Vec3::ZERO);
         let before = world.queue_len();
         // With no script runner the event is left due now for the dispatcher (`run_event_script`).
         send_ambient_continue(&mut crate::vm::functions::Functions::new(&mut world), c);
@@ -2228,6 +2234,8 @@ mod tests {
 #[cfg(test)]
 mod conversation_tests {
     use crate::World;
+    use crate::math::Vec2;
+    use crate::math::Vec3;
     use crate::script_commands::CLEAR_AMBIENT_DIALOGS;
     use crate::staging::{LINE_LEAD, LineTimer, cut_line_length, line_length};
     use crate::{Functions, GameMode};
@@ -2333,22 +2341,30 @@ mod conversation_tests {
         let mut w = World::default();
         w.switch_mode(GameMode::Explore, true);
         w.switch_mode(GameMode::Dialog, true);
-        w.keep_out.around([0.0; 3], [4.0, 2.0, 0.0]);
+        w.keep_out.around(Vec3::ZERO, Vec3::new(4.0, 2.0, 0.0));
         // A walker 3 m from the box's edge, walking in, is held and kept (KeepWalkerOutOfConversation 0x007A3B90); held again after its
         // state left 4 it is still one entry.
-        assert!(
-            w.keep_out
-                .keep_walker_out_of_conversation(true, Some(0), 7, [-3.0, 1.0], [1.0, 0.0], 1.5)
-        );
-        assert!(
-            w.keep_out
-                .keep_walker_out_of_conversation(true, Some(0), 7, [-3.0, 1.0], [1.0, 0.0], 1.5)
-        );
+        assert!(w.keep_out.keep_walker_out_of_conversation(
+            true,
+            Some(0),
+            7,
+            Vec2::new(-3.0, 1.0),
+            Vec2::new(1.0, 0.0),
+            1.5
+        ));
+        assert!(w.keep_out.keep_walker_out_of_conversation(
+            true,
+            Some(0),
+            7,
+            Vec2::new(-3.0, 1.0),
+            Vec2::new(1.0, 0.0),
+            1.5
+        ));
         w.leave_dialogue();
         assert_eq!(w.take_released_walkers(), [7]);
         // A later conversation keeps nobody, and its leave still answers the first one's walker.
         w.switch_mode(GameMode::Dialog, true);
-        w.keep_out.around([0.0; 3], [1.0; 3]);
+        w.keep_out.around(Vec3::ZERO, Vec3::new(1.0, 1.0, 1.0));
         w.leave_dialogue();
         assert_eq!(w.take_released_walkers(), [7]);
     }
@@ -2362,18 +2378,33 @@ mod conversation_tests {
     fn game_mode_dialog_place_dialogue_camera_takes_unit_x_for_a_degenerate_direction() {
         use crate::staging::dialogue_shot;
         let swing = 15f32.to_radians();
-        let eyes = Some([0.0, 0.0, 1.7]);
+        let eyes = Some(Vec3::new(0.0, 0.0, 1.7));
         // The partner 0.5 mm off in x: under the threshold, the unit x whatever its direction.
-        let (from, _) = dialogue_shot([0.0; 3], [0.0, 1.0, 0.0], eyes, Some([0.0005, 0.0, 0.0]));
-        assert!((from[0] - 0.9 * swing.cos()).abs() < 1e-5 && (from[1] - 0.9 * swing.sin()).abs() < 1e-5);
+        let (from, _) = dialogue_shot(
+            Vec3::ZERO,
+            Vec3::new(0.0, 1.0, 0.0),
+            eyes,
+            Some(Vec3::new(0.0005, 0.0, 0.0)),
+        );
+        assert!((from.x - 0.9 * swing.cos()).abs() < 1e-5 && (from.y - 0.9 * swing.sin()).abs() < 1e-5);
         // The partner 2 mm off in -y: over it, normalised, so the camera stands along -y.
-        let (from, _) = dialogue_shot([0.0; 3], [0.0, 1.0, 0.0], eyes, Some([0.0, -0.002, 0.0]));
-        assert!(from[1] < 0.0);
+        let (from, _) = dialogue_shot(
+            Vec3::ZERO,
+            Vec3::new(0.0, 1.0, 0.0),
+            eyes,
+            Some(Vec3::new(0.0, -0.002, 0.0)),
+        );
+        assert!(from.y < 0.0);
         // No partner: along the facing. No creature: 90 per cent of the way, from 1 m up.
-        let (from, _) = dialogue_shot([0.0; 3], [1.0, 0.0, 0.0], eyes, None);
-        assert!((from[0] - 0.9 * swing.cos()).abs() < 1e-5);
-        let (from, _) = dialogue_shot([0.0; 3], [1.0, 0.0, 0.0], None, Some([10.0, 0.0, 0.0]));
-        assert!((from[0] - 9.0 * swing.cos()).abs() < 1e-4 && (from[2] - 1.0).abs() < 1e-6);
+        let (from, _) = dialogue_shot(Vec3::ZERO, Vec3::new(1.0, 0.0, 0.0), eyes, None);
+        assert!((from.x - 0.9 * swing.cos()).abs() < 1e-5);
+        let (from, _) = dialogue_shot(
+            Vec3::ZERO,
+            Vec3::new(1.0, 0.0, 0.0),
+            None,
+            Some(Vec3::new(10.0, 0.0, 0.0)),
+        );
+        assert!((from.x - 9.0 * swing.cos()).abs() < 1e-4 && (from.z - 1.0).abs() < 1e-6);
     }
 
     /// 0x0069465D (`GameMode::Update`): the frame tail runs `LodManager::Update` only where the mode's slot 0x44 says so: the dialogue
@@ -2418,7 +2449,7 @@ mod conversation_tests {
         let hero = w.hero();
         w.get_mut(hero).unwrap().active = true;
         crate::restore_follower_state(&mut w, hero, 1);
-        let member = crate::test_support::creature(&mut w, area, 0, [2.0, 0.0, 0.0]);
+        let member = crate::test_support::creature(&mut w, area, 0, Vec3::new(2.0, 0.0, 0.0));
         crate::restore_follower_state(&mut w, member, 1);
         let order = crate::members_in_order(&w);
         let at = order
@@ -2438,12 +2469,12 @@ mod conversation_tests {
     #[test]
     fn begin_conversation_0x006913e0_faces_plus_x_on_the_partner() {
         use crate::staging::{EntryStep, entry_steps};
-        let steps = entry_steps(false, Some([0.0; 3]), Some([2e-3, 0.0, 0.0]));
-        assert!(steps.contains(&EntryStep::Face([1.0, 0.0, 0.0])));
-        let steps = entry_steps(false, Some([0.0; 3]), Some([0.0, 5e-4, 0.0]));
-        assert!(steps.contains(&EntryStep::Face([1.0, 0.0, 0.0])));
-        let steps = entry_steps(false, Some([0.0; 3]), Some([0.0, 2.0, 0.0]));
-        assert!(steps.contains(&EntryStep::Face([0.0, 1.0, 0.0])));
+        let steps = entry_steps(false, Some(Vec3::ZERO), Some(Vec3::new(2e-3, 0.0, 0.0)));
+        assert!(steps.contains(&EntryStep::Face(Vec3::new(1.0, 0.0, 0.0))));
+        let steps = entry_steps(false, Some(Vec3::ZERO), Some(Vec3::new(0.0, 5e-4, 0.0)));
+        assert!(steps.contains(&EntryStep::Face(Vec3::new(1.0, 0.0, 0.0))));
+        let steps = entry_steps(false, Some(Vec3::ZERO), Some(Vec3::new(0.0, 2.0, 0.0)));
+        assert!(steps.contains(&EntryStep::Face(Vec3::new(0.0, 1.0, 0.0))));
     }
 
     /// `CAmbientDialogManager::Arm` 0x006FF190 (0x006FF36F): a speaker that is not a creature (a placeable) is answered true unarmed,
@@ -2454,12 +2485,12 @@ mod conversation_tests {
         let mut world = World::default();
         let module = world.module();
         let hero = world.hero();
-        let area = world.add(ObjectType::Area, "a", "a", module, [0.0; 3]);
-        let creature = world.add(ObjectType::Creature, "c", "c", area, [1.0, 0.0, 0.0]);
-        let placeable = world.add(ObjectType::Placeable, "p", "p", area, [1.0, 0.0, 0.0]);
+        let area = world.add(ObjectType::Area, "a", "a", module, Vec3::ZERO);
+        let creature = world.add(ObjectType::Creature, "c", "c", area, Vec3::new(1.0, 0.0, 0.0));
+        let placeable = world.add(ObjectType::Placeable, "p", "p", area, Vec3::new(1.0, 0.0, 0.0));
         if let Some(h) = world.get_mut(hero) {
             h.area = area;
-            h.position = [0.0; 3];
+            h.position = Vec3::ZERO;
         }
         assert!(near_hero(&world, creature));
         assert!(!near_hero(&world, placeable));
@@ -2489,7 +2520,7 @@ mod conversation_tests {
         use crate::Value::{Int, Object};
         use crate::conversation::BarkClear;
         let (mut w, area) = crate::test_support::world();
-        let c = crate::test_support::creature(&mut w, area, 0, [0.0; 3]);
+        let c = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
         assert_eq!(
             crate::test_support::call(&mut w, c, CLEAR_AMBIENT_DIALOGS, &[Object(c)]),
             [Int(1)]
@@ -2529,7 +2560,7 @@ mod conversation_tests {
     fn ccobject_destructor_0x0069a140_and_remove_from_area_0x006b6e60_end_the_barks() {
         use crate::conversation::BarkClear;
         let (mut w, area) = crate::test_support::world();
-        let c = crate::test_support::creature(&mut w, area, 0, [0.0; 3]);
+        let c = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
         w.destroy(c);
         assert_eq!(w.bark_clears, [BarkClear::of(c, true)]);
         w.bark_clears.clear();
@@ -2552,8 +2583,14 @@ mod conversation_tests {
         assert_eq!(filter_tag("gu-ard_1 !"), "guard_1");
         assert_eq!(filter_tag(&"a".repeat(70)).len(), 63);
         let (mut w, area) = crate::test_support::world();
-        let me = crate::test_support::creature(&mut w, area, 0, [0.0; 3]);
-        let found = w.add(crate::ObjectType::Placeable, "guard_1", "guard", area, [3.0, 0.0, 0.0]);
+        let me = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
+        let found = w.add(
+            crate::ObjectType::Placeable,
+            "guard_1",
+            "guard",
+            area,
+            Vec3::new(3.0, 0.0, 0.0),
+        );
         assert_eq!(find_nearest_by_tag(&w, me, "gu-ard_1 !", true), Some(found));
     }
 }

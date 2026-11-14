@@ -31,6 +31,7 @@
 
 use crate::scripting::{ScriptObject, ScriptWorld};
 use crate::ui::gui::SharedTree;
+use crate::vector::{ToCore, ToGlam};
 use crate::world::level::{Install, LevelRoot};
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
@@ -241,10 +242,7 @@ fn clones(
             Some(i) => {
                 used.push(i);
                 let q = marks[i].turn;
-                (
-                    marks[i].at,
-                    Vec3::from_array(paragon_core::math::angle::y_axis([q.x, q.y, q.z, q.w])),
-                )
+                (marks[i].at, q.core().y_axis().glam())
             }
             None => (Vec3::ZERO, Vec3::ZERO),
         };

@@ -27,6 +27,8 @@
 //! are handled on the `Walker` (movement/walk.rs, transition.rs), whenever the creature has a movement tree.
 
 use crate::combat::melee_ring::within_band;
+use crate::math::Vec2;
+use crate::math::Vec3;
 
 /// The move update's parameter flags of a sub-action's own walk: its walk part (bit 2) with the search (0x007A9BD0 passes 7).
 pub const MOVE_WALK: u32 = 7;
@@ -119,7 +121,7 @@ pub trait Mover {
     /// The creature's path slots.
     fn slots(&mut self) -> &mut PathSlots<Self::Path>;
     /// The creature's place (creature +0x120).
-    fn here(&self) -> [f32; 3];
+    fn here(&self) -> Vec3;
     /// `MoveUpdate` 0x007A9130 (the data, the step 0.05 at 0x00AF88AC, `flags`: [`MOVE_WALK`] or [`MOVE_AHEAD`]) for the
     /// sub-action's data `walk` (its vector 1 is [`MultiMove::goal`], its start vector 4 with flag 8 of `flags`): 0 going on, 1
     /// arrived, a failure's answer (-4, -9). It sets and clears the sub-action's flags 0, 3 and 4 as the walk goes
@@ -133,7 +135,7 @@ pub trait Mover {
 #[derive(Clone, Debug)]
 pub struct MultiMove {
     /// The places (vectors 5 and on), each as `PlainApproachGoal` (0x007A31C0) left it at the first run.
-    pub places: Vec<[f32; 3]>,
+    pub places: Vec<Vec3>,
     /// Flag 15: after the last place the first again, for ever.
     pub looped: bool,
     /// Int 5, the place being walked to.
@@ -151,9 +153,9 @@ pub struct MultiMove {
     /// Float 2: the arrival radius, the band's most less its least (not below 0).
     pub radius: f32,
     /// Vector 1: the place the move update walks to.
-    pub goal: [f32; 3],
+    pub goal: Vec3,
     /// Vector 4: where the look-ahead's search starts, the place being walked to.
-    pub ahead_from: [f32; 3],
+    pub ahead_from: Vec3,
 }
 
 impl MultiMove {
@@ -162,7 +164,7 @@ impl MultiMove {
     /// element of the vector array that `SetCapacity` 0x0053F150 constructs and this command never sets, before it goes on to place 0;
     /// taken here as 0: INFERRED 0x007A9CF3) with `most` and `least` the floats 0 and 1.
     /// `places` are the command's own; the first run ([`MultiMove::first_run`]) gives each its approach goal.
-    pub fn new(places: Vec<[f32; 3]>, first: i32, looped: bool, most: f32, least: f32) -> Option<Self> {
+    pub fn new(places: Vec<Vec3>, first: i32, looped: bool, most: f32, least: f32) -> Option<Self> {
         if places.is_empty() {
             return None;
         }
@@ -179,14 +181,14 @@ impl MultiMove {
             searching: false,
             ahead_ready: false,
             radius: (most - least).max(0.0),
-            ahead_from: [0.0; 3],
+            ahead_from: Vec3::ZERO,
         })
     }
 
     /// The first run (flag 0 clear, 0x007A9C3B..): flags 3, 4 and 14 set, and each place made its approach goal by `goal`
     /// (`PlainApproachGoal` 0x007A31C0 with the band's floats), the arrival radius `most - least` taken from the clamped floats
     /// ([`crate::approach::clamp_range`], `ClampRangeFloats` 0x007A2270) and the alternate path let go.
-    pub fn first_run<M: Mover>(&mut self, mover: &mut M, mut goal: impl FnMut([f32; 3]) -> [f32; 3]) {
+    pub fn first_run<M: Mover>(&mut self, mover: &mut M, mut goal: impl FnMut(Vec3) -> Vec3) {
         self.new_goal = true;
         self.searching = true;
         self.ahead_ready = true;
@@ -212,7 +214,7 @@ impl MultiMove {
         }
         let walking = answer == 0;
         let here = mover.here();
-        if walking && !within_band([here[0], here[1]], [place[0], place[1]], radius, 0.0) {
+        if walking && !within_band(Vec2::new(here.x, here.y), Vec2::new(place.x, place.y), radius, 0.0) {
             return self.look_ahead(mover, answer);
         }
         // At the place: the script is told, and the next place is the one to walk to.
@@ -333,14 +335,14 @@ mod tests {
         fn slots(&mut self) -> &mut PathSlots<Vec<f32>> {
             &mut self.slots
         }
-        fn here(&self) -> [f32; 3] {
-            [self.x, 0.0, 0.0]
+        fn here(&self) -> Vec3 {
+            Vec3::new(self.x, 0.0, 0.0)
         }
         fn move_update(&mut self, walk: &mut MultiMove, flags: u32) -> i32 {
             if flags == MOVE_AHEAD {
                 // A search from the place to the next, kept in the alternate; it is ready.
-                self.aheads.push(walk.goal[0]);
-                self.slots.current().push(walk.goal[0]);
+                self.aheads.push(walk.goal.x);
+                self.slots.current().push(walk.goal.x);
                 walk.searching = false;
                 return 0;
             }
@@ -348,7 +350,7 @@ mod tests {
             // The search of a new goal gives the path at once (answer 1 in the exe's terms), and walking begins.
             walk.new_goal = false;
             walk.searching = false;
-            let to = walk.goal[0] - self.x;
+            let to = walk.goal.x - self.x;
             if to.abs() <= walk.radius + 0.05 {
                 return 1;
             }
@@ -361,7 +363,7 @@ mod tests {
     }
 
     fn walk(places: &[f32], looped: bool) -> (MultiMove, Line) {
-        let places = places.iter().map(|x| [*x, 0.0, 0.0]).collect();
+        let places = places.iter().map(|x| Vec3::new(*x, 0.0, 0.0)).collect();
         let mut walk = MultiMove::new(places, 0, looped, 0.0, 0.0).unwrap();
         let mut line = Line::new();
         walk.first_run(&mut line, |p| p);
@@ -439,9 +441,9 @@ mod tests {
     /// The arrival radius is the band's most less its least, never below 0.
     #[test]
     fn the_radius_is_the_bands_width() {
-        let w = MultiMove::new(vec![[0.0; 3]], 0, false, 3.0, 1.0).unwrap();
+        let w = MultiMove::new(vec![Vec3::ZERO], 0, false, 3.0, 1.0).unwrap();
         assert_eq!(w.radius, 2.0);
-        let w = MultiMove::new(vec![[0.0; 3]], 0, false, 0.5, 2.0).unwrap();
+        let w = MultiMove::new(vec![Vec3::ZERO], 0, false, 0.5, 2.0).unwrap();
         assert_eq!(w.radius, 0.0);
     }
 

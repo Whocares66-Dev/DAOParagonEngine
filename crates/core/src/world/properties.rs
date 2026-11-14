@@ -1031,6 +1031,7 @@ mod tests {
     use super::*;
     use crate::MANA_STAMINA;
     use crate::interface::GameMode;
+    use crate::math::Vec3;
     use crate::test_support::{events, world};
     use crate::vm::commands::{
         ADD_ABILITY, CLEAR_CREATURE_PROPERTIES, CREATE_ITEM_ON_OBJECT, ENGINE_SET_IMMORTAL, EQUIP_ITEM, IS_IMMORTAL,
@@ -1080,7 +1081,7 @@ mod tests {
         // The hero in the same area: a creature in no AI level list is not updated (creature_update.rs).
         let (hero, module) = (world.hero(), world.module());
         world.get_mut(hero).unwrap().area = module;
-        world.add(ObjectType::Creature, "c", "c", module, [0.0; 3])
+        world.add(ObjectType::Creature, "c", "c", module, Vec3::ZERO)
     }
 
     /// Fixture: a property id table 98 has no row for.
@@ -1883,7 +1884,7 @@ mod tests {
             property_rows: Some(Arc::new(rows.clone())),
             ..Default::default()
         };
-        let c = w.add(ObjectType::Creature, "c", "c", 0, [0.0; 3]);
+        let c = w.add(ObjectType::Creature, "c", "c", 0, Vec3::ZERO);
         let o = w.get_mut(c).unwrap();
         o.properties.insert((7, BASE), 100.0);
         o.properties.insert((7, CURRENT), 0.0);
@@ -2097,7 +2098,7 @@ mod tests {
     /// base, 3 the current).
     fn regenerating(rate: f32, mana: f32) -> (World, u32) {
         let (mut w, area) = world();
-        let c = crate::test_support::creature(&mut w, area, 0, [0.0; 3]);
+        let c = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
         let p = &mut w.get_mut(c).unwrap().properties;
         p.insert((7, 2), 50.0);
         p.insert((7, 3), 10.0);
@@ -2143,7 +2144,7 @@ mod tests {
         /// Fixture: the mana's base.
         const MANA: f32 = 30.0;
         let (mut w, area) = world();
-        let c = crate::test_support::creature(&mut w, area, 0, [0.0; 3]);
+        let c = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
         w.get_mut(c).unwrap().properties.insert((MANA_STAMINA, BASE), MANA);
         let mut f = Functions::new(&mut w);
         f.data = Some(&Properties);
@@ -2166,6 +2167,7 @@ mod tests {
 #[cfg(test)]
 // The passive abilities' properties: `CCCreatureStats::ApplyPassive` (0x0071B600).
 mod passives_tests {
+    use crate::math::Vec3;
     use crate::script_commands::ADD_ABILITY;
     use crate::test_support::{creature, world};
     use crate::{Data, Functions, Machine, Op, Script, Value};
@@ -2202,7 +2204,7 @@ mod passives_tests {
     #[test]
     fn apply_passive_0x0071b600_gives_nothing_past_an_empty_prop() {
         let (mut w, area) = world();
-        let c = creature(&mut w, area, 0, [0.0; 3]);
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
         // AddAbility (script command 253) on the creature.
         let ops = vec![
             Op::Const(Value::Int(0)),

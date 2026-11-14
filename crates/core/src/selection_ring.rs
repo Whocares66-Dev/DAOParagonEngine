@@ -112,6 +112,7 @@ pub fn set_location(held: Option<i64>) -> Placement {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::math::Vec3;
 
     fn seen(hostile: bool) -> RingInputs {
         RingInputs {
@@ -264,10 +265,10 @@ mod tests {
         use crate::script_commands::{GET_LOCATION, SET_LOCATION};
         use crate::test_support::{call, creature, world};
         let (mut w, area) = world();
-        let elsewhere = w.add(crate::ObjectType::Area, "b", "b", w.module(), [0.0; 3]);
-        let a = creature(&mut w, area, 0, [0.0; 3]);
-        let b = creature(&mut w, area, 0, [1.0, 0.0, 0.0]);
-        let c = creature(&mut w, elsewhere, 0, [1.0, 0.0, 0.0]);
+        let elsewhere = w.add(crate::ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
+        let a = creature(&mut w, area, 0, Vec3::ZERO);
+        let b = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
+        let c = creature(&mut w, elsewhere, 0, Vec3::new(1.0, 0.0, 0.0));
         assert!(w.located.is_empty());
         let here = call(&mut w, a, GET_LOCATION, &[Value::Object(a)]).remove(0);
         call(&mut w, b, SET_LOCATION, &[Value::Object(b), here.clone()]);

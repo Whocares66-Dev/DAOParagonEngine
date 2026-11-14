@@ -3,6 +3,7 @@
 //! heartbeat. The party is the hero and the followers whose state is active; a follower's state,
 //! sub-state and approval are kept on it (its `state`), who the player controls in the world.
 
+use crate::math::Vec3;
 pub(crate) mod flee;
 pub(crate) mod follow;
 pub mod item_abilities;
@@ -607,7 +608,7 @@ fn objects_of_area(world: &World, area: u32) -> Vec<u32> {
         })
         .collect();
     ids.sort_by(|&a, &b| {
-        let x = |id: u32| world.get(id).map_or(0.0, |o| o.position[0]);
+        let x = |id: u32| world.get(id).map_or(0.0, |o| o.position.x);
         x(a).total_cmp(&x(b)).then(a.cmp(&b))
     });
     ids
@@ -2132,7 +2133,7 @@ impl Functions<'_> {
                 let leader = controlled(self.world);
                 let data = self.data;
                 // The free-cell cleanup is `SlotLocation`'s `NearestFree` (CALL 0x0073E7F0 at 0x00760703, in `WouldBeLocation`).
-                let ground = |spot: [f32; 3], toward: [f32; 3]| data?.free_formation_spot(spot, toward); // CALL 0x0073E7F0 at 0x00760703
+                let ground = |spot: Vec3, toward: Vec3| data?.free_formation_spot(spot, toward); // CALL 0x0073E7F0 at 0x00760703
                 // CALL 0x00632640 at 0x00632BCD, which calls `PartyFollow::WouldBeLocation` (CALL 0x00760810 at 0x00632691).
                 let spot = crate::party::follow::get_follower_would_be_location(self.world, o, leader, Some(&ground)); // CALL 0x00632BB0 at 0x006666D5, 0x00632640 at 0x00632BCD, 0x00760810 at 0x00632691, 0x0073E370 at 0x0076092B
                 // The location is the controlled creature's area and orientation vector (+0x254, +0x130: `MOVAPS` at 0x00666725,
@@ -2242,7 +2243,7 @@ mod tests {
     #[test]
     fn the_script_setter_clears_stores_and_respects_the_lock() {
         let mut w = World::default();
-        let c = w.add(ObjectType::Creature, "c", "", w.module(), [0.0; 3]);
+        let c = w.add(ObjectType::Creature, "c", "", w.module(), Vec3::ZERO);
         let level = |w: &World| ai_level(w, c);
         for_script_set_ai_level(&mut w, c, 2);
         assert_eq!(level(&w), 2);
@@ -2261,7 +2262,7 @@ mod tests {
     fn an_unavailable_hero_leaves_the_active_party() {
         let mut w = World::default();
         let hero = w.hero();
-        let f = w.add(ObjectType::Creature, "f", "", w.module(), [0.0; 3]);
+        let f = w.add(ObjectType::Creature, "f", "", w.module(), Vec3::ZERO);
         call(&mut w, hero, SET_FOLLOWER_STATE, &[O(f), I(ACTIVE)]);
         assert_eq!(members(&w), [hero, f]);
         call(&mut w, hero, SET_FOLLOWER_STATE, &[O(hero), I(UNAVAILABLE)]);
@@ -2283,7 +2284,7 @@ mod tests {
     fn the_sole_member_cannot_be_parked() {
         let mut w = World::default();
         let hero = w.hero();
-        let f = w.add(ObjectType::Creature, "f", "", w.module(), [0.0; 3]);
+        let f = w.add(ObjectType::Creature, "f", "", w.module(), Vec3::ZERO);
         call(&mut w, hero, SET_FOLLOWER_STATE, &[O(f), I(ACTIVE)]);
         call(&mut w, hero, SET_FOLLOWER_STATE, &[O(hero), I(UNAVAILABLE)]);
         w.interface.level_up_notices.clear();
@@ -2304,7 +2305,7 @@ mod tests {
     fn a_non_party_follower_given_active_stays_out_of_the_party() {
         let mut w = World::default();
         let hero = w.hero();
-        let dog = w.add(ObjectType::Creature, "dog", "", w.module(), [0.0; 3]);
+        let dog = w.add(ObjectType::Creature, "dog", "", w.module(), Vec3::ZERO);
         call(&mut w, hero, ADD_NON_PARTY_FOLLOWER, &[O(dog)]);
         call(&mut w, hero, SET_FOLLOWER_STATE, &[O(dog), I(ACTIVE)]);
         assert!(in_pool(&w, dog));
@@ -2317,8 +2318,8 @@ mod tests {
     fn the_active_party_keeps_its_join_order() {
         let mut w = World::default();
         let hero = w.hero();
-        let first = w.add(ObjectType::Creature, "a", "", w.module(), [0.0; 3]);
-        let second = w.add(ObjectType::Creature, "b", "", w.module(), [0.0; 3]);
+        let first = w.add(ObjectType::Creature, "a", "", w.module(), Vec3::ZERO);
+        let second = w.add(ObjectType::Creature, "b", "", w.module(), Vec3::ZERO);
         call(&mut w, hero, SET_FOLLOWER_STATE, &[O(second), I(ACTIVE)]);
         call(&mut w, hero, SET_FOLLOWER_STATE, &[O(first), I(ACTIVE)]);
         assert_eq!(members(&w), [hero, second, first]);
@@ -2327,8 +2328,8 @@ mod tests {
         call(&mut w, hero, SET_FOLLOWER_STATE, &[O(second), I(ACTIVE)]);
         assert_eq!(members(&w), [hero, first, second]);
         let mut loaded = World::default();
-        let a = loaded.add(ObjectType::Creature, "a", "", loaded.module(), [0.0; 3]);
-        let b = loaded.add(ObjectType::Creature, "b", "", loaded.module(), [0.0; 3]);
+        let a = loaded.add(ObjectType::Creature, "a", "", loaded.module(), Vec3::ZERO);
+        let b = loaded.add(ObjectType::Creature, "b", "", loaded.module(), Vec3::ZERO);
         restore_follower_state(&mut loaded, b, ACTIVE);
         restore_follower_state(&mut loaded, a, ACTIVE);
         assert_eq!(members(&loaded), [loaded.hero(), b, a]);
@@ -2340,8 +2341,8 @@ mod tests {
     fn the_pool_keeps_the_order_of_first_states() {
         let mut w = World::default();
         let hero = w.hero();
-        let first = w.add(ObjectType::Creature, "a", "", w.module(), [0.0; 3]);
-        let second = w.add(ObjectType::Creature, "b", "", w.module(), [0.0; 3]);
+        let first = w.add(ObjectType::Creature, "a", "", w.module(), Vec3::ZERO);
+        let second = w.add(ObjectType::Creature, "b", "", w.module(), Vec3::ZERO);
         call(&mut w, hero, SET_FOLLOWER_STATE, &[O(second), I(AVAILABLE)]);
         call(&mut w, hero, SET_FOLLOWER_STATE, &[O(first), I(ACTIVE)]);
         assert_eq!(pool(&w), [hero, second, first]);
@@ -2356,7 +2357,7 @@ mod tests {
     fn hero_and_follower() -> (World, u32, u32) {
         let mut w = World::default();
         let hero = w.hero();
-        let f = w.add(ObjectType::Creature, "f", "", w.module(), [0.0; 3]);
+        let f = w.add(ObjectType::Creature, "f", "", w.module(), Vec3::ZERO);
         set_follower_state(&mut w, f, ACTIVE);
         (w, hero, f)
     }
@@ -2398,7 +2399,7 @@ mod tests {
     #[test]
     fn set_follower_state_0x0063b9a0_invalid_on_a_creature_outside_the_pool_changes_nothing() {
         let (mut w, hero, f) = hero_and_follower();
-        let g = w.add(ObjectType::Creature, "g", "", w.module(), [0.0; 3]);
+        let g = w.add(ObjectType::Creature, "g", "", w.module(), Vec3::ZERO);
         set_follower_state(&mut w, g, 0);
         assert!(!in_pool(&w, g));
         assert_eq!(follower_state(&w, g), 0);
@@ -2427,7 +2428,7 @@ mod tests {
     fn set_follower_state_0x0063b9a0_locked_active_joins_pool_and_party_like_active() {
         let mut w = World::default();
         let hero = w.hero();
-        let f = w.add(ObjectType::Creature, "f", "", w.module(), [0.0; 3]);
+        let f = w.add(ObjectType::Creature, "f", "", w.module(), Vec3::ZERO);
         set_follower_state(&mut w, f, LOCKED_ACTIVE);
         assert_eq!(follower_state(&w, f), LOCKED_ACTIVE);
         assert!(in_pool(&w, f));
@@ -2442,7 +2443,7 @@ mod tests {
     fn set_follower_state_0x0063b9a0_active_on_a_newcomer_joins_the_pool_then_the_party() {
         let mut w = World::default();
         let hero = w.hero();
-        let f = w.add(ObjectType::Creature, "f", "", w.module(), [0.0; 3]);
+        let f = w.add(ObjectType::Creature, "f", "", w.module(), Vec3::ZERO);
         assert!(!w.interface.quickbars.contains_key(&f));
         set_follower_state(&mut w, f, ACTIVE);
         assert_eq!(pool(&w), [hero, f]);
@@ -2458,7 +2459,7 @@ mod tests {
     #[test]
     fn set_follower_state_0x0063b9a0_active_on_a_member_is_not_added_twice() {
         let (mut w, hero, f) = hero_and_follower();
-        let g = w.add(ObjectType::Creature, "g", "", w.module(), [0.0; 3]);
+        let g = w.add(ObjectType::Creature, "g", "", w.module(), Vec3::ZERO);
         set_follower_state(&mut w, g, ACTIVE);
         set_follower_state(&mut w, f, ACTIVE);
         assert_eq!(members(&w), [hero, f, g]);
@@ -2501,7 +2502,7 @@ mod tests {
     fn set_follower_state_0x0063b9a0_parking_an_outsider_puts_it_in_the_pool() {
         for state in [AVAILABLE, UNAVAILABLE, SUSPENDED] {
             let (mut w, hero, f) = hero_and_follower();
-            let g = w.add(ObjectType::Creature, "g", "", w.module(), [0.0; 3]);
+            let g = w.add(ObjectType::Creature, "g", "", w.module(), Vec3::ZERO);
             set_follower_state(&mut w, g, state);
             assert_eq!(follower_state(&w, g), state);
             assert_eq!(pool(&w), [hero, f, g], "state {state}");
@@ -2515,7 +2516,7 @@ mod tests {
     fn set_follower_state_0x0063b9a0_states_4_6_and_past_7_do_nothing() {
         for state in [4, 6, 8, 100] {
             let (mut w, hero, f) = hero_and_follower();
-            let g = w.add(ObjectType::Creature, "g", "", w.module(), [0.0; 3]);
+            let g = w.add(ObjectType::Creature, "g", "", w.module(), Vec3::ZERO);
             set_follower_state(&mut w, f, state);
             set_follower_state(&mut w, g, state);
             assert_eq!(follower_state(&w, f), ACTIVE, "state {state}");
@@ -2552,8 +2553,8 @@ mod tests {
     fn approval_notices() {
         let mut w = World::default();
         let hero = w.hero();
-        let f = w.add(ObjectType::Creature, "f", "", w.module(), [0.0; 3]);
-        let stranger = w.add(ObjectType::Creature, "s", "", w.module(), [0.0; 3]);
+        let f = w.add(ObjectType::Creature, "f", "", w.module(), Vec3::ZERO);
+        let stranger = w.add(ObjectType::Creature, "s", "", w.module(), Vec3::ZERO);
         call(&mut w, hero, SET_FOLLOWER_STATE, &[O(f), I(2)]);
         // No record: nothing changes, the notice is queued all the same. No notify, no zero amount: none.
         call(&mut w, hero, ADJUST_FOLLOWER_APPROVAL, &[O(f), I(5), I(1)]);
@@ -2578,7 +2579,7 @@ mod tests {
         use crate::interface::panels::approval::Alerts;
         let mut w = World::default();
         let hero = w.hero();
-        let f = w.add(ObjectType::Creature, "f", "", w.module(), [0.0; 3]);
+        let f = w.add(ObjectType::Creature, "f", "", w.module(), Vec3::ZERO);
         call(&mut w, hero, SET_FOLLOWER_STATE, &[O(f), I(2)]);
         let mut alerts = Alerts::default();
         alerts.add_approval_change(f, String::new(), 5);
@@ -2602,9 +2603,9 @@ mod tests {
         let mut w = World::default();
         let hero = w.hero();
         let here = w.get(hero).unwrap().area;
-        let near = w.add(ObjectType::Creature, "n", "", here, [0.0; 3]);
-        let far = w.add(ObjectType::Creature, "f", "", OTHER_AREA, [0.0; 3]);
-        let member = w.add(ObjectType::Creature, "m", "", here, [0.0; 3]);
+        let near = w.add(ObjectType::Creature, "n", "", here, Vec3::ZERO);
+        let far = w.add(ObjectType::Creature, "f", "", OTHER_AREA, Vec3::ZERO);
+        let member = w.add(ObjectType::Creature, "m", "", here, Vec3::ZERO);
         call(&mut w, hero, SET_FOLLOWER_STATE, &[O(member), I(ACTIVE)]);
         assert_eq!(ai_level(&w, hero), 4);
         assert_eq!(ai_level(&w, near), 1);
@@ -2644,7 +2645,7 @@ mod tests {
         let mut w = World::default();
         let hero = w.hero();
         let here = w.get(hero).unwrap().area;
-        let c = w.add(ObjectType::Creature, "c", "", here, [0.0; 3]);
+        let c = w.add(ObjectType::Creature, "c", "", here, Vec3::ZERO);
         assert_eq!(ai_level(&w, c), 1);
         w.get_mut(c).unwrap().area = OTHER_AREA;
         assert_eq!(ai_level(&w, c), 1);
@@ -2660,7 +2661,7 @@ mod tests {
         let mut w = World::default();
         let hero = w.hero();
         let here = w.get(hero).unwrap().area;
-        let plate = w.add(ObjectType::Placeable, "plate", "", here, [0.0; 3]);
+        let plate = w.add(ObjectType::Placeable, "plate", "", here, Vec3::ZERO);
         w.get_mut(plate).unwrap().state.insert("health", 1);
         crate::world::objects::placeables::update_ai_level(&mut w, plate);
         assert_eq!(w.get(plate).unwrap().state.get("ai_level"), Some(&1));
@@ -2680,7 +2681,7 @@ mod tests {
         let mut w = World::default();
         let hero = w.hero();
         let here = w.get(hero).unwrap().area;
-        let c = w.add(ObjectType::Creature, "c", "", here, [0.0; 3]);
+        let c = w.add(ObjectType::Creature, "c", "", here, Vec3::ZERO);
         set_ai_level(&mut w, c, 0);
         set_ai_level(&mut w, c, 4);
         assert_eq!(ai_level(&w, c), 0);
@@ -2760,9 +2761,9 @@ mod tests {
     #[test]
     fn hiding_and_showing_a_creature_asks_for_its_equipped_items_effects_to_be_taken_off_and_applied() {
         let mut w = World::default();
-        let here = w.add(ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
-        let c = w.add(ObjectType::Creature, "c", "", here, [0.0; 3]);
-        let item = w.add(ObjectType::Item, "i", "", here, [0.0; 3]);
+        let here = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let c = w.add(ObjectType::Creature, "c", "", here, Vec3::ZERO);
+        let item = w.add(ObjectType::Item, "i", "", here, Vec3::ZERO);
         w.get_mut(c).unwrap().equipped.insert(3, item);
         set_visible(&mut w, c, false, 0.0, 0.0);
         assert_eq!(w.effects_requests, [(item, HolderEffects::Remove)]);
@@ -2782,8 +2783,8 @@ mod tests {
     #[test]
     fn showing_an_object_asks_for_its_effects_to_be_applied_again_unless_the_dialogue_holds_it() {
         let mut w = World::default();
-        let here = w.add(ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
-        let c = w.add(ObjectType::Creature, "c", "", here, [0.0; 3]);
+        let here = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let c = w.add(ObjectType::Creature, "c", "", here, Vec3::ZERO);
         set_visible(&mut w, c, false, 0.0, 0.0);
         assert!(w.effects_requests.is_empty(), "a hide applies nothing");
         set_visible(&mut w, c, true, 0.0, 0.0);
@@ -2813,7 +2814,7 @@ mod tests {
         let mut w = World::default();
         let hero = w.hero();
         let here = w.get(hero).unwrap().area;
-        let c = w.add(ObjectType::Creature, "c", "", here, [0.0; 3]);
+        let c = w.add(ObjectType::Creature, "c", "", here, Vec3::ZERO);
         assert!(in_scene(&w, c));
         // The detail picks the distance: 40 m is shown at the top level and not at the lowest.
         w.interface.graphics_detail_level = 3;
@@ -2855,8 +2856,8 @@ mod tests {
         let mut w = World::default();
         let hero = w.hero();
         let here = w.get(hero).unwrap().area;
-        let a = w.add(ObjectType::Creature, "a", "", here, [0.0; 3]);
-        let b = w.add(ObjectType::Creature, "b", "", here, [0.0; 3]);
+        let a = w.add(ObjectType::Creature, "a", "", here, Vec3::ZERO);
+        let b = w.add(ObjectType::Creature, "b", "", here, Vec3::ZERO);
         w.interface.graphics_detail_level = 0;
         w.get_mut(a).unwrap().creature.attack_target = Some(b);
         w.get_mut(b).unwrap().creature.attack_target = Some(a);
@@ -2880,7 +2881,7 @@ mod tests {
         w.interface.game_mode = crate::interface::GameMode::Explore;
         let hero = w.hero();
         let here = w.get(hero).unwrap().area;
-        let p = w.add(ObjectType::Placeable, "p", "", here, [0.0; 3]);
+        let p = w.add(ObjectType::Placeable, "p", "", here, Vec3::ZERO);
         set_visibility_immediate(&mut w, p, true);
         set_visible(&mut w, p, true, 0.0, 0.0);
         set_visible(&mut w, p, false, 0.0, 0.0);
@@ -2946,7 +2947,7 @@ mod tests {
         w.interface.game_mode = crate::interface::GameMode::Explore;
         let hero = w.hero();
         let here = w.get(hero).unwrap().area;
-        let p = w.add(ObjectType::Placeable, "p", "", here, [0.0; 3]);
+        let p = w.add(ObjectType::Placeable, "p", "", here, Vec3::ZERO);
         set_visibility_immediate(&mut w, p, true);
         set_visible(&mut w, p, true, 0.0, 0.0);
         set_visible(&mut w, p, false, 0.0, 0.0);
@@ -2962,8 +2963,8 @@ mod tests {
         let mut w = World::default();
         let hero = w.hero();
         let here = w.get(hero).unwrap().area;
-        let a = w.add(ObjectType::Creature, "a", "", here, [0.0; 3]);
-        let p = w.add(ObjectType::Placeable, "p", "", here, [0.0; 3]);
+        let a = w.add(ObjectType::Creature, "a", "", here, Vec3::ZERO);
+        let p = w.add(ObjectType::Placeable, "p", "", here, Vec3::ZERO);
         w.party_state.selection.clear();
         set_visibility_immediate(&mut w, a, false);
         set_visibility_immediate(&mut w, p, false);
@@ -2993,8 +2994,8 @@ mod tests {
         w.interface.game_mode = crate::interface::GameMode::Explore;
         let hero = w.hero();
         let here = w.get(hero).unwrap().area;
-        let a = w.add(ObjectType::Creature, "a", "", here, [0.0; 3]);
-        let p = w.add(ObjectType::Placeable, "p", "", here, [0.0; 3]);
+        let a = w.add(ObjectType::Creature, "a", "", here, Vec3::ZERO);
+        let p = w.add(ObjectType::Placeable, "p", "", here, Vec3::ZERO);
         assert_eq!(get_fade_target_alpha(&w, a), 1.0);
         set_visible(&mut w, a, false, 0.0, 0.0);
         assert_eq!(
@@ -3006,7 +3007,7 @@ mod tests {
         assert!(!in_scene(&w, a));
         w.party_state.selection.clear();
         assert_eq!(get_fade_target_alpha(&w, a), 1.0);
-        let b = w.add(ObjectType::Creature, "b", "", here, [0.0; 3]);
+        let b = w.add(ObjectType::Creature, "b", "", here, Vec3::ZERO);
         set_visible(&mut w, b, false, 0.0, 0.0);
         set_visible(&mut w, p, false, 0.0, 0.0);
         tick_scene(&mut w, 0.6, 0.6);
@@ -3024,7 +3025,7 @@ mod tests {
         let mut w = World::default();
         let hero = w.hero();
         let here = w.get(hero).unwrap().area;
-        let p = w.add(ObjectType::Placeable, "p", "", here, [0.0; 3]);
+        let p = w.add(ObjectType::Placeable, "p", "", here, Vec3::ZERO);
         assert!(drawn(&w, p));
         w.set_active(p, false);
         tick_scene(&mut w, 0.3, 0.3);
@@ -3036,7 +3037,7 @@ mod tests {
         assert!(w.band_pass_due, "the pass is asked for");
         assert!(!drawn(&w, p), "an activation does not show it: the pass does");
         // Loaded inactive, it is never drawn, and activated it waits for the pass the same way.
-        let q = w.add(ObjectType::Placeable, "q", "", here, [0.0; 3]);
+        let q = w.add(ObjectType::Placeable, "q", "", here, Vec3::ZERO);
         w.get_mut(q).unwrap().set_loaded_active(false);
         assert!(!drawn(&w, q));
     }
@@ -3049,7 +3050,7 @@ mod tests {
         let mut w = World::default();
         let hero = w.hero();
         let here = w.get(hero).unwrap().area;
-        let p = w.add(ObjectType::Placeable, "p", "", here, [0.0; 3]);
+        let p = w.add(ObjectType::Placeable, "p", "", here, Vec3::ZERO);
         assert!(in_scene(&w, p));
         for detail in 0..=3 {
             w.interface.graphics_detail_level = detail;
@@ -3074,7 +3075,7 @@ mod tests {
         let mut w = World::default();
         let hero = w.hero();
         let here = w.get(hero).unwrap().area;
-        let c = w.add(ObjectType::Creature, "c", "", here, [0.0; 3]);
+        let c = w.add(ObjectType::Creature, "c", "", here, Vec3::ZERO);
         w.set_paused(true);
         set_visible(&mut w, c, false, 0.0, 0.0);
         tick_scene(&mut w, 0.3, 0.0);
@@ -3089,8 +3090,8 @@ mod tests {
     fn approval_records_round_trip() {
         let mut w = World::default();
         let hero = w.hero();
-        let f = w.add(ObjectType::Creature, "f", "", w.module(), [0.0; 3]);
-        let g = w.add(ObjectType::Creature, "g", "", w.module(), [0.0; 3]);
+        let f = w.add(ObjectType::Creature, "f", "", w.module(), Vec3::ZERO);
+        let g = w.add(ObjectType::Creature, "g", "", w.module(), Vec3::ZERO);
         assert!(approval_records(&w).is_empty());
         call(&mut w, hero, SET_FOLLOWER_APPROVAL_ENABLED, &[O(f), I(1)]);
         call(&mut w, hero, ADJUST_FOLLOWER_APPROVAL, &[O(f), I(-40), I(0)]);
@@ -3099,7 +3100,7 @@ mod tests {
         assert_eq!(approval_records(&w), [(f as i32, -40, Some(1234)), (g as i32, 0, None)]);
         let saved = approval_records(&w);
         let mut fresh = World::default();
-        let f2 = fresh.add(ObjectType::Creature, "f", "", fresh.module(), [0.0; 3]);
+        let f2 = fresh.add(ObjectType::Creature, "f", "", fresh.module(), Vec3::ZERO);
         assert_eq!(f2, f);
         restore_approval(&mut fresh, &saved);
         let hero2 = fresh.hero();
@@ -3119,8 +3120,8 @@ mod tests {
     #[test]
     fn a_gift_is_an_event_to_the_follower() {
         let mut w = World::default();
-        let f = w.add(ObjectType::Creature, "f", "", w.module(), [0.0; 3]);
-        let item = w.add(ObjectType::Item, "i", "", w.module(), [0.0; 3]);
+        let f = w.add(ObjectType::Creature, "f", "", w.module(), Vec3::ZERO);
+        let item = w.add(ObjectType::Item, "i", "", w.module(), Vec3::ZERO);
         gift_item(&mut Functions::new(&mut w), f, item);
         let events = w.take_due_events_for_test();
         assert_eq!(events.len(), 1);
@@ -3143,9 +3144,9 @@ mod tests {
             }
         }
         let mut w = World::default();
-        let f = w.add(ObjectType::Creature, "f", "", w.module(), [0.0; 3]);
+        let f = w.add(ObjectType::Creature, "f", "", w.module(), Vec3::ZERO);
         w.get_mut(f).unwrap().script = "gifted".into();
-        let item = w.add(ObjectType::Item, "i", "", w.module(), [0.0; 3]);
+        let item = w.add(ObjectType::Item, "i", "", w.module(), Vec3::ZERO);
         let mut scripts = Loads(Vec::new());
         let mut functions = Functions::new(&mut w);
         functions.scripts = Some(&mut scripts);
@@ -3167,7 +3168,7 @@ mod tests {
         call(&mut w, hero, SET_CREATURE_MONEY, &[I(100), O(hero), I(1)]);
         call(&mut w, hero, SET_CREATURE_MONEY, &[I(130), O(hero), I(0)]);
         assert_eq!(take_alert_requests(&mut w), [Money(150), Money(-50)]);
-        let stranger = w.add(ObjectType::Creature, "s", "", w.module(), [0.0; 3]);
+        let stranger = w.add(ObjectType::Creature, "s", "", w.module(), Vec3::ZERO);
         call(&mut w, hero, ADD_CREATURE_MONEY, &[I(5), O(stranger), I(1)]);
         assert!(take_alert_requests(&mut w).is_empty());
     }
@@ -3190,9 +3191,9 @@ mod tests {
         call(&mut w, hero, SET_CREATURE_MONEY, &[I(-5), O(hero), I(0)]);
         assert_eq!(call(&mut w, hero, GET_CREATURE_MONEY, &[O(hero)]), [I(-5)]);
         // The party pool's purse is one; a creature outside it has its own; a placeable none.
-        let f = w.add(ObjectType::Creature, "f", "", w.module(), [0.0; 3]);
-        let stranger = w.add(ObjectType::Creature, "s", "", w.module(), [0.0; 3]);
-        let chest = w.add(ObjectType::Placeable, "chest", "", w.module(), [0.0; 3]);
+        let f = w.add(ObjectType::Creature, "f", "", w.module(), Vec3::ZERO);
+        let stranger = w.add(ObjectType::Creature, "s", "", w.module(), Vec3::ZERO);
+        let chest = w.add(ObjectType::Placeable, "chest", "", w.module(), Vec3::ZERO);
         call(&mut w, hero, SET_FOLLOWER_STATE, &[O(f), I(AVAILABLE)]);
         call(&mut w, hero, SET_CREATURE_MONEY, &[I(40), O(f), I(0)]);
         assert_eq!(call(&mut w, hero, GET_CREATURE_MONEY, &[O(hero)]), [I(40)]);
@@ -3213,7 +3214,7 @@ mod tests {
     fn followers_join_lead_and_approve() {
         let mut w = World::default();
         let hero = w.hero();
-        let f = w.add(ObjectType::Creature, "follower", "", w.module(), [0.0; 3]);
+        let f = w.add(ObjectType::Creature, "follower", "", w.module(), Vec3::ZERO);
         let party = |w: &mut World| call(w, hero, GET_PARTY_LIST, &[O(hero)]);
         assert_eq!(party(&mut w), [Value::Array(0x43, vec![O(hero)])]);
         // GETPARTYSIZE counts the same list.
@@ -3286,8 +3287,8 @@ mod tests {
     fn sub_state_locked_following_and_control() {
         let mut w = World::default();
         let hero = w.hero();
-        let a = w.add(ObjectType::Creature, "a", "", w.module(), [0.0; 3]);
-        let b = w.add(ObjectType::Creature, "b", "", w.module(), [0.0; 3]);
+        let a = w.add(ObjectType::Creature, "a", "", w.module(), Vec3::ZERO);
+        let b = w.add(ObjectType::Creature, "b", "", w.module(), Vec3::ZERO);
         // Out of the pool, it has no follower entry: nothing is kept, the getters answer 0, and
         // GetFollowPartyLeader TRUE (Party.md).
         call(&mut w, hero, SET_FOLLOWER_SUB_STATE, &[O(a), I(4)]);
@@ -3327,13 +3328,13 @@ mod tests {
     fn leader_control_and_party_ai() {
         let mut w = World::default();
         let hero = w.hero();
-        let a = w.add(ObjectType::Creature, "a", "", w.module(), [0.0; 3]);
-        let b = w.add(ObjectType::Creature, "b", "", w.module(), [0.0; 3]);
-        let door = w.add(ObjectType::Placeable, "door", "", w.module(), [0.0; 3]);
+        let a = w.add(ObjectType::Creature, "a", "", w.module(), Vec3::ZERO);
+        let b = w.add(ObjectType::Creature, "b", "", w.module(), Vec3::ZERO);
+        let door = w.add(ObjectType::Placeable, "door", "", w.module(), Vec3::ZERO);
         call(&mut w, hero, SET_FOLLOWER_STATE, &[O(a), I(ACTIVE)]);
         call(&mut w, hero, SET_FOLLOWER_STATE, &[O(b), I(ACTIVE)]);
         // SetPartyLeader: any creature leads, control unchanged; a placeable does not.
-        let stranger = w.add(ObjectType::Creature, "s", "", w.module(), [0.0; 3]);
+        let stranger = w.add(ObjectType::Creature, "s", "", w.module(), Vec3::ZERO);
         call(&mut w, hero, SET_PARTY_LEADER, &[O(stranger)]);
         assert_eq!(call(&mut w, hero, GET_PARTY_LEADER, &[]), [O(stranger)]);
         assert_eq!(call(&mut w, hero, GET_MAIN_CONTROLLED, &[]), [O(hero)]);
@@ -3373,7 +3374,7 @@ mod tests {
             "gen00fl_alistair",
             "gen00fl_alistair",
             OBJECT_INVALID,
-            [0.0; 3],
+            Vec3::ZERO,
         );
         // AddToParty, its second object unused; then RemoveFromParty: out of the party and the
         // pool, its state INVALID (0); the hero is left be.
@@ -3390,8 +3391,8 @@ mod tests {
     fn unavailable_and_suspended_followers_stay_in_the_pool() {
         let mut w = World::default();
         let hero = w.hero();
-        let jowan = w.add(ObjectType::Creature, "bhm100cr_jowan", "", w.module(), [0.0; 3]);
-        let lily = w.add(ObjectType::Creature, "bhm200cr_lily", "", w.module(), [0.0; 3]);
+        let jowan = w.add(ObjectType::Creature, "bhm100cr_jowan", "", w.module(), Vec3::ZERO);
+        let lily = w.add(ObjectType::Creature, "bhm200cr_lily", "", w.module(), Vec3::ZERO);
         call(&mut w, hero, SET_FOLLOWER_STATE, &[O(jowan), I(ACTIVE)]);
         call(&mut w, hero, SET_FOLLOWER_STATE, &[O(lily), I(ACTIVE)]);
         // JOWAN_BETRAYED: both UNAVAILABLE, out of the party, in its pool still; one SUSPENDED
@@ -3417,7 +3418,7 @@ mod tests {
         // finds enemies to fight.
         let mut w = World::default();
         let hero = w.hero();
-        let alistair = w.add(ObjectType::Creature, "gen00fl_alistair", "", w.module(), [0.0; 3]);
+        let alistair = w.add(ObjectType::Creature, "gen00fl_alistair", "", w.module(), Vec3::ZERO);
         w.set_hostile(0, 4, true);
         call(&mut w, hero, SET_FOLLOWER_STATE, &[O(alistair), I(AVAILABLE)]);
         call(&mut w, hero, SET_GROUP_ID, &[O(alistair), I(2)]);
@@ -3442,7 +3443,7 @@ mod tests {
         let here = w.get(w.hero()).unwrap().area;
         (0..n)
             .map(|i| {
-                let id = w.add(ObjectType::Creature, &format!("u{i}"), "", here, [0.0; 3]);
+                let id = w.add(ObjectType::Creature, &format!("u{i}"), "", here, Vec3::ZERO);
                 clear_ai_level(w, id);
                 id
             })
@@ -3535,7 +3536,7 @@ mod tests {
         let mut w = World::default();
         let hero = w.hero();
         let here = w.get(hero).unwrap().area;
-        let a = w.add(ObjectType::Creature, "a", "", here, [0.0; 3]);
+        let a = w.add(ObjectType::Creature, "a", "", here, Vec3::ZERO);
         call(&mut w, hero, SET_FOLLOWER_STATE, &[O(a), I(ACTIVE)]);
         assert_eq!(selection(&w), [hero]);
         w.party_state.selection_changed = false;
@@ -3552,8 +3553,8 @@ mod tests {
         let mut w = World::default();
         let hero = w.hero();
         let here = w.get(hero).unwrap().area;
-        let a = w.add(ObjectType::Creature, "a", "", here, [0.0; 3]);
-        let b = w.add(ObjectType::Creature, "b", "", here, [0.0; 3]);
+        let a = w.add(ObjectType::Creature, "a", "", here, Vec3::ZERO);
+        let b = w.add(ObjectType::Creature, "b", "", here, Vec3::ZERO);
         call(&mut w, hero, SET_FOLLOWER_STATE, &[O(a), I(ACTIVE)]);
         call(&mut w, hero, SET_FOLLOWER_STATE, &[O(b), I(ACTIVE)]);
         assert_eq!(selection(&w), [hero]);
@@ -3614,7 +3615,7 @@ mod tests {
         assert_eq!(controlled(&w), hero);
         assert_eq!(w.party_state.leader, hero);
         // A load's restore: the saved character, with none (-1) leaving the selection alone.
-        let a = w.add(ObjectType::Creature, "a", "", w.module(), [0.0; 3]);
+        let a = w.add(ObjectType::Creature, "a", "", w.module(), Vec3::ZERO);
         restore_selected(&mut w, OBJECT_INVALID, hero);
         assert_eq!(selection(&w), [hero]);
         restore_selected(&mut w, a, hero);
@@ -3630,7 +3631,7 @@ mod tests {
         let hero = w.hero();
         w.party_state.selection.clear();
         join_new_game(&mut w);
-        let jory = w.add(ObjectType::Creature, "pre100cr_jory", "", w.module(), [0.0; 3]);
+        let jory = w.add(ObjectType::Creature, "pre100cr_jory", "", w.module(), Vec3::ZERO);
         call(&mut w, hero, SET_FOLLOWER_STATE, &[O(jory), I(ACTIVE)]);
         assert_eq!(selection(&w), [hero]);
         w.set_dead_for_test(hero, true);
@@ -3644,7 +3645,7 @@ mod tests {
     fn with_everyone_dead_the_corpse_stays_selected() {
         let mut w = World::default();
         let hero = w.hero();
-        let jory = w.add(ObjectType::Creature, "pre100cr_jory", "", w.module(), [0.0; 3]);
+        let jory = w.add(ObjectType::Creature, "pre100cr_jory", "", w.module(), Vec3::ZERO);
         call(&mut w, hero, SET_FOLLOWER_STATE, &[O(jory), I(ACTIVE)]);
         // A member that is uncontrollable is passed over, so no one qualifies.
         call(&mut w, hero, SET_CONTROLLABLE, &[O(jory), I(0)]);
@@ -3667,7 +3668,7 @@ mod tests {
     fn an_empty_selection_means_nobody_is_controlled() {
         let mut w = World::default();
         let hero = w.hero();
-        let a = w.add(ObjectType::Creature, "a", "", w.module(), [0.0; 3]);
+        let a = w.add(ObjectType::Creature, "a", "", w.module(), Vec3::ZERO);
         call(&mut w, hero, SET_FOLLOWER_STATE, &[O(a), I(ACTIVE)]);
         // Both uncontrollable: the sole selected hero is kept by Deselect (it is the only one left).
         call(&mut w, hero, SET_CONTROLLABLE, &[O(a), I(0)]);
@@ -3684,7 +3685,7 @@ mod tests {
         let mut w = World::default();
         let hero = w.hero();
         w.party_state.selection = vec![hero];
-        let a = w.add(ObjectType::Creature, "a", "", w.module(), [0.0; 3]);
+        let a = w.add(ObjectType::Creature, "a", "", w.module(), Vec3::ZERO);
         call(&mut w, hero, SET_FOLLOWER_STATE, &[O(a), I(ACTIVE)]);
         call(&mut w, hero, SET_CONTROLLABLE, &[O(hero), I(0)]);
         // a is controllable and alive: it is the controlled.
@@ -3695,8 +3696,8 @@ mod tests {
     fn control_passes_on_leaving_the_party_and_dying() {
         let mut w = World::default();
         let hero = w.hero();
-        let a = w.add(ObjectType::Creature, "a", "", w.module(), [0.0; 3]);
-        let b = w.add(ObjectType::Creature, "b", "", w.module(), [0.0; 3]);
+        let a = w.add(ObjectType::Creature, "a", "", w.module(), Vec3::ZERO);
+        let b = w.add(ObjectType::Creature, "b", "", w.module(), Vec3::ZERO);
         call(&mut w, hero, SET_FOLLOWER_STATE, &[O(a), I(ACTIVE)]);
         call(&mut w, hero, SET_FOLLOWER_STATE, &[O(b), I(ACTIVE)]);
         // The controlled creature leaving the active party: the active party's first is selected.
@@ -3721,37 +3722,37 @@ mod tests {
     }
 
     /// The controlled creature's orientation vector in the test of 0x00666650.
-    const LEADER_ORIENTATION: [f32; 3] = [0.0, 0.0, 1.0];
+    const LEADER_ORIENTATION: Vec3 = Vec3::new(0.0, 0.0, 1.0);
 
     #[test]
     fn the_follower_would_be_location() {
         let mut w = World::default();
         let hero = w.hero();
-        let area = w.add(ObjectType::Area, "area", "", w.module(), [0.0; 3]);
+        let area = w.add(ObjectType::Area, "area", "", w.module(), Vec3::ZERO);
         w.get_mut(hero).unwrap().area = area;
-        let a = w.add(ObjectType::Creature, "a", "", area, [0.0; 3]);
-        let b = w.add(ObjectType::Creature, "b", "", area, [0.0; 3]);
+        let a = w.add(ObjectType::Creature, "a", "", area, Vec3::ZERO);
+        let b = w.add(ObjectType::Creature, "b", "", area, Vec3::ZERO);
         call(&mut w, hero, SET_FOLLOWER_STATE, &[O(a), I(ACTIVE)]);
         call(&mut w, hero, SET_FOLLOWER_STATE, &[O(b), I(ACTIVE)]);
         // The hero at the origin facing +y: a in slot 0, b in slot 1, behind and to each side.
-        let near = |p: [f32; 3], q: [f32; 3]| (0..3).all(|i| (p[i] - q[i]).abs() < 1e-4);
+        let near = |p: Vec3, q: Vec3| (p - q).to_array().iter().all(|d| d.abs() < 1e-4);
         let spot = crate::party::follow::get_follower_would_be_location(&w, a, hero, None).unwrap();
-        assert!(near(spot, [-1.5, -1.0, 0.0]), "{spot:?}");
+        assert!(near(spot, Vec3::new(-1.5, -1.0, 0.0)), "{spot:?}");
         let spot = crate::party::follow::get_follower_would_be_location(&w, b, hero, None).unwrap();
-        assert!(near(spot, [1.5, -1.0, 0.0]), "{spot:?}");
+        assert!(near(spot, Vec3::new(1.5, -1.0, 0.0)), "{spot:?}");
         // One in neither list: -1 (0x00631DE4), past the table, the leader's own place.
-        let stranger = w.add(ObjectType::Creature, "s", "", area, [0.0; 3]);
+        let stranger = w.add(ObjectType::Creature, "s", "", area, Vec3::ZERO);
         let spot = crate::party::follow::get_follower_would_be_location(&w, stranger, hero, None).unwrap();
-        assert!(near(spot, [0.0, 0.0, 0.0]), "{spot:?}");
+        assert!(near(spot, Vec3::new(0.0, 0.0, 0.0)), "{spot:?}");
         // The controlled creature itself: the exe answers false (0x00632640 `param_1 != param_2`).
-        w.get_mut(hero).unwrap().position = [3.0, 4.0, 0.0];
+        w.get_mut(hero).unwrap().position = Vec3::new(3.0, 4.0, 0.0);
         assert_eq!(
             crate::party::follow::get_follower_would_be_location(&w, hero, hero, None),
             None
         );
         // The host's free ground replaces the slot's spot (the cleanup of `SlotLocation`).
         let free = w.get(hero).unwrap().position;
-        let ground = |_: [f32; 3], _: [f32; 3]| Some(free);
+        let ground = |_: Vec3, _: Vec3| Some(free);
         assert_eq!(
             crate::party::follow::get_follower_would_be_location(&w, a, hero, Some(&ground)),
             Some(free)
@@ -3765,10 +3766,10 @@ mod tests {
     fn get_follower_would_be_location_0x00666650_copies_the_controlled_creatures_orientation() {
         let mut w = World::default();
         let hero = w.hero();
-        let area = w.add(ObjectType::Area, "area", "", w.module(), [0.0; 3]);
+        let area = w.add(ObjectType::Area, "area", "", w.module(), Vec3::ZERO);
         w.get_mut(hero).unwrap().area = area;
         w.get_mut(hero).unwrap().orientation = LEADER_ORIENTATION;
-        let a = w.add(ObjectType::Creature, "a", "", area, [0.0; 3]);
+        let a = w.add(ObjectType::Creature, "a", "", area, Vec3::ZERO);
         call(&mut w, hero, SET_FOLLOWER_STATE, &[O(a), I(ACTIVE)]);
         let got = call(&mut w, hero, GET_FOLLOWER_WOULD_BE_LOCATION, &[O(a)]);
         let at = crate::party::follow::get_follower_would_be_location(&w, a, hero, None).unwrap();
@@ -3796,8 +3797,8 @@ mod tests {
     fn tactics_rules() {
         let mut w = World::default();
         let hero = w.hero();
-        let f = w.add(ObjectType::Creature, "f", "", w.module(), [0.0; 3]);
-        let stranger = w.add(ObjectType::Creature, "s", "", w.module(), [0.0; 3]);
+        let f = w.add(ObjectType::Creature, "f", "", w.module(), Vec3::ZERO);
+        let stranger = w.add(ObjectType::Creature, "s", "", w.module(), Vec3::ZERO);
         call(&mut w, hero, SET_FOLLOWER_STATE, &[O(f), I(ACTIVE)]);
         // Party AI: on for a follower, false for one with no tactics.
         assert_eq!(call(&mut w, hero, IS_PARTY_AI_ENABLED, &[O(f)]), [I(1)]);
@@ -3855,7 +3856,7 @@ mod tests {
         restore_follower_state(&mut w, hero, 1);
         let m: Vec<u32> = (0..3)
             .map(|i| {
-                let c = creature(&mut w, area, 0, [i as f32, 0.0, 0.0]);
+                let c = creature(&mut w, area, 0, Vec3::new(i as f32, 0.0, 0.0));
                 restore_follower_state(&mut w, c, 1);
                 c
             })
@@ -3868,7 +3869,7 @@ mod tests {
         // Already first: the list is left alone.
         call(&mut w, hero, SET_PARTY_LEADER, &[O(m[2])]);
         assert_eq!(members_in_order(&w), [m[2], m[0], hero, m[1]]);
-        let late = creature(&mut w, area, 0, [9.0, 0.0, 0.0]);
+        let late = creature(&mut w, area, 0, Vec3::new(9.0, 0.0, 0.0));
         restore_follower_state(&mut w, late, 1);
         assert_eq!(members_in_order(&w), [m[2], m[0], hero, m[1], late]);
     }
@@ -3877,6 +3878,7 @@ mod tests {
 /// `CCParty::AddToPool` (0x0063A020): what joining the pool does to the party's names.
 #[cfg(test)]
 mod add_to_pool_tests {
+    use crate::math::Vec3;
     use crate::test_support::world;
     use crate::{ObjectType, set_follower_state};
 
@@ -3884,11 +3886,11 @@ mod add_to_pool_tests {
     #[test]
     fn add_to_pool_0x0063a020_copies_the_dogs_name() {
         let (mut w, area) = world();
-        let other = w.add(ObjectType::Creature, "gen00fl_alistair", "x", area, [0.0; 3]);
+        let other = w.add(ObjectType::Creature, "gen00fl_alistair", "x", area, Vec3::ZERO);
         w.get_mut(other).unwrap().strings.insert("name", "Alistair".to_string());
         set_follower_state(&mut w, other, 2);
         assert_eq!(w.party_state.names.dog, "");
-        let dog = w.add(ObjectType::Creature, "gen00fl_dog", "x", area, [0.0; 3]);
+        let dog = w.add(ObjectType::Creature, "gen00fl_dog", "x", area, Vec3::ZERO);
         w.get_mut(dog).unwrap().strings.insert("name", "Barkspawn".to_string());
         set_follower_state(&mut w, dog, 2);
         assert_eq!(w.party_state.names.dog, "Barkspawn");
@@ -3901,6 +3903,8 @@ mod add_to_pool_tests {
 // 0x00760980, `PartyFollow::Update` 0x00760DC0); and a player's group move (`CCParty::MoveGroupTo` 0x006389F0).
 mod party_tests {
     use crate::Value::{Int as I, Object as O};
+    use crate::math::Vec2;
+    use crate::math::Vec3;
     use crate::test_support::{call, creature, world};
 
     use crate::script_commands::{
@@ -3935,13 +3939,13 @@ mod party_tests {
     /// controlled creature is ordered whenever any mover is left, its own effects aside (0x00638A86).
     #[test]
     fn move_group_to_0x006389f0_leaves_out_the_selected_whose_effects_disable_moving() {
-        let (mut w, members) = party_of(3, [0.0, -20.0, 0.0]);
+        let (mut w, members) = party_of(3, Vec3::new(0.0, -20.0, 0.0));
         let hero = w.hero();
         select_all(&mut w);
         disable(&mut w, members[0], DISABLE_MOVEMENT);
         disable(&mut w, members[1], FLAG_DISABLE_INPUT);
         disable(&mut w, hero, FLAG_DISABLE_INPUT);
-        group_move(&mut Functions::new(&mut w), [0.0, 10.0, 0.0], true, None);
+        group_move(&mut Functions::new(&mut w), Vec3::new(0.0, 10.0, 0.0), true, None);
         assert_eq!(ordered_delay(&w, members[0]), None, "held by its effect");
         assert_eq!(ordered_delay(&w, members[1]), None, "held by its effect");
         // Slot 2, the one mover left: min(3, 1) x 300 (of all four selected it would be 900); the movers' last (itself) is
@@ -3954,12 +3958,12 @@ mod party_tests {
     /// the move orders nobody, the controlled creature neither.
     #[test]
     fn move_group_to_0x006389f0_orders_nobody_when_no_mover_is_left() {
-        let (mut w, members) = party_of(1, [0.0, -20.0, 0.0]);
+        let (mut w, members) = party_of(1, Vec3::new(0.0, -20.0, 0.0));
         let hero = w.hero();
         select_all(&mut w);
         disable(&mut w, hero, DISABLE_MOVEMENT);
         disable(&mut w, members[0], FLAG_DISABLE_INPUT);
-        group_move(&mut Functions::new(&mut w), [0.0, 10.0, 0.0], true, None);
+        group_move(&mut Functions::new(&mut w), Vec3::new(0.0, 10.0, 0.0), true, None);
         assert_eq!((ordered_delay(&w, hero), ordered_delay(&w, members[0])), (None, None));
     }
 
@@ -3967,7 +3971,7 @@ mod party_tests {
     /// creature has; whether it is active is not asked, so an inactive member far behind is still sent to its slot.
     #[test]
     fn party_follow_update_0x00760dc0_orders_an_inactive_member_too() {
-        let (mut w, members) = party_of(1, [0.0, -20.0, 0.0]);
+        let (mut w, members) = party_of(1, Vec3::new(0.0, -20.0, 0.0));
         w.get_mut(members[0]).unwrap().active = false;
         follow_update(&mut Functions::new(&mut w), None);
         let order = w.get(members[0]).unwrap().commands.front().map(|c| c.kind);
@@ -3979,10 +3983,10 @@ mod party_tests {
     /// jumped once the leader no longer perceives it.
     #[test]
     fn party_follow_should_move_0x00760980_holds_a_follower_with_an_attack_target() {
-        let (mut w, members) = party_of(1, [0.0, -20.0, 0.0]);
+        let (mut w, members) = party_of(1, Vec3::new(0.0, -20.0, 0.0));
         let (hero, m) = (w.hero(), members[0]);
         let area = w.get(hero).unwrap().area;
-        let foe = creature(&mut w, area, 0, [0.0, 30.0, 0.0]);
+        let foe = creature(&mut w, area, 0, Vec3::new(0.0, 30.0, 0.0));
         assert!(
             should_move(&Functions::new(&mut w), m, hero, 0),
             "idle and far: it follows"
@@ -4008,9 +4012,9 @@ mod party_tests {
         let hero = w.hero();
         w.get_mut(hero).unwrap().active = true;
         restore_follower_state(&mut w, hero, 1);
-        let member = creature(&mut w, area, 0, [2.0, 0.0, 0.0]);
+        let member = creature(&mut w, area, 0, Vec3::new(2.0, 0.0, 0.0));
         restore_follower_state(&mut w, member, 1);
-        let stranger = creature(&mut w, area, 0, [5.0, 5.0, 0.0]);
+        let stranger = creature(&mut w, area, 0, Vec3::new(5.0, 5.0, 0.0));
         let leader_at = w.get(hero).unwrap().position;
         assert_eq!(slot_of(&w, stranger, hero), None);
         assert_eq!(
@@ -4033,7 +4037,7 @@ mod party_tests {
         let hero = w.hero();
         w.get_mut(hero).unwrap().active = true;
         restore_follower_state(&mut w, hero, 1);
-        let member = creature(&mut w, area, 0, [10.0, 0.0, 0.0]);
+        let member = creature(&mut w, area, 0, Vec3::new(10.0, 0.0, 0.0));
         restore_follower_state(&mut w, member, 1);
         w.get_mut(hero).unwrap().creature.perceived.push(member);
         let o = w.get_mut(member).unwrap();
@@ -4061,20 +4065,20 @@ mod party_tests {
         let (mut w, area) = world();
         let hero = w.hero();
         w.get_mut(hero).unwrap().active = true;
-        w.get_mut(hero).unwrap().orientation = [0.0, 3.0, 4.0];
+        w.get_mut(hero).unwrap().orientation = Vec3::new(0.0, 3.0, 4.0);
         restore_follower_state(&mut w, hero, 1);
-        let member = creature(&mut w, area, 0, [40.0, 0.0, 0.0]);
+        let member = creature(&mut w, area, 0, Vec3::new(40.0, 0.0, 0.0));
         restore_follower_state(&mut w, member, 1);
         follow_update(&mut Functions::new(&mut w), None);
         let v = w.get(member).unwrap().orientation;
         assert!(
-            (v[0]).abs() < 1e-6 && (v[1] - 0.6).abs() < 1e-6 && (v[2] - 0.8).abs() < 1e-6,
+            (v.x).abs() < 1e-6 && (v.y - 0.6).abs() < 1e-6 && (v.z - 0.8).abs() < 1e-6,
             "{v:?}"
         );
     }
 
     /// A hero, active and in the party, at the origin facing +y, and `n` active members at `at`, each perceived by it.
-    fn party_of(n: usize, at: [f32; 3]) -> (crate::World, Vec<u32>) {
+    fn party_of(n: usize, at: Vec3) -> (crate::World, Vec<u32>) {
         let (mut w, area) = world();
         let hero = w.hero();
         w.get_mut(hero).unwrap().active = true;
@@ -4097,7 +4101,7 @@ mod party_tests {
     /// stays.
     #[test]
     fn party_follow_should_move_0x00760980_measures_a_walking_leader_from_its_paths_end() {
-        let (mut w, members) = party_of(1, [0.0, -3.0, 0.0]);
+        let (mut w, members) = party_of(1, Vec3::new(0.0, -3.0, 0.0));
         let hero = w.hero();
         assert!(
             !should_move(&Functions::new(&mut w), members[0], hero, 0),
@@ -4106,8 +4110,8 @@ mod party_tests {
         w.party_state.motion.insert(
             hero,
             Motion {
-                destination: [0.0, 10.0, 0.0],
-                direction: [0.0, 1.0],
+                destination: Vec3::new(0.0, 10.0, 0.0),
+                direction: Vec2::new(0.0, 1.0),
             },
         );
         assert!(
@@ -4121,7 +4125,7 @@ mod party_tests {
     /// finished its walk, nothing queued after it, holds it back no more.
     #[test]
     fn party_follow_should_move_0x00760980_lets_a_finished_players_move_follow() {
-        let (mut w, members) = party_of(1, [0.0, -20.0, 0.0]);
+        let (mut w, members) = party_of(1, Vec3::new(0.0, -20.0, 0.0));
         let (hero, m) = (w.hero(), members[0]);
         let mut order = CommandData {
             id: 9,
@@ -4146,7 +4150,7 @@ mod party_tests {
     /// the command under way does not.
     #[test]
     fn party_follow_should_move_0x00760980_holds_for_the_leaders_head_deathblow() {
-        let (mut w, members) = party_of(1, [0.0, -20.0, 0.0]);
+        let (mut w, members) = party_of(1, Vec3::new(0.0, -20.0, 0.0));
         let hero = w.hero();
         let deathblow = CommandData {
             kind: DEATHBLOW,
@@ -4174,11 +4178,11 @@ mod party_tests {
     /// controlled creature gets no extra of its own.
     #[test]
     fn move_group_to_0x006389f0_puts_the_groups_extra_wait_by_its_last_creature() {
-        let (mut w, members) = party_of(2, [0.0, 8.0, 0.0]);
-        w.get_mut(members[1]).unwrap().position = [0.0, -5.0, 0.0];
+        let (mut w, members) = party_of(2, Vec3::new(0.0, 8.0, 0.0));
+        w.get_mut(members[1]).unwrap().position = Vec3::new(0.0, -5.0, 0.0);
         select_all(&mut w);
         assert_eq!(selection(&w).last(), Some(&members[1]));
-        group_move(&mut Functions::new(&mut w), [0.0, 10.0, 0.0], true, None);
+        group_move(&mut Functions::new(&mut w), Vec3::new(0.0, 10.0, 0.0), true, None);
         let delay = |o: u32| {
             let c = w.get(o).unwrap();
             c.commands.front().map(|c| c.ints[MOVE_DELAY])
@@ -4190,13 +4194,13 @@ mod party_tests {
     /// creature; a point exactly where it stands takes its orientation for the way, and so is ahead and swaps nothing.
     #[test]
     fn move_group_to_0x006389f0_swaps_sides_only_behind() {
-        let (mut w, _) = party_of(1, [0.0, -20.0, 0.0]);
+        let (mut w, _) = party_of(1, Vec3::new(0.0, -20.0, 0.0));
         let hero = w.hero();
-        w.get_mut(hero).unwrap().position = [3.0, 0.0, 0.0];
+        w.get_mut(hero).unwrap().position = Vec3::new(3.0, 0.0, 0.0);
         w.party_state.follow.since_flip = 1.0;
-        group_move(&mut Functions::new(&mut w), [3.0, 0.0, 0.0], true, None);
+        group_move(&mut Functions::new(&mut w), Vec3::new(3.0, 0.0, 0.0), true, None);
         assert!(!w.party_state.follow.swapped, "its own spot");
-        group_move(&mut Functions::new(&mut w), [3.0, -5.0, 0.0], true, None);
+        group_move(&mut Functions::new(&mut w), Vec3::new(3.0, -5.0, 0.0), true, None);
         assert!(w.party_state.follow.swapped, "behind it");
     }
 
@@ -4209,7 +4213,7 @@ mod party_tests {
         let hero = w.hero();
         w.get_mut(hero).unwrap().active = true;
         restore_follower_state(&mut w, hero, 1);
-        let member = creature(&mut w, area, 0, [10.0, 0.0, 0.0]);
+        let member = creature(&mut w, area, 0, Vec3::new(10.0, 0.0, 0.0));
         restore_follower_state(&mut w, member, 1);
         w.get_mut(hero).unwrap().creature.perceived.push(member);
         w.get_mut(member).unwrap().current = Some(CommandData {
@@ -4238,12 +4242,12 @@ mod party_tests {
     /// farther off, or the controlled creature itself, is left where it is asked.
     #[test]
     fn place_in_party_formation_0x006aa440_puts_a_member_sent_onto_the_leader_in_its_slot() {
-        let (w, members) = party_of(1, [0.0, -20.0, 0.0]);
+        let (w, members) = party_of(1, Vec3::new(0.0, -20.0, 0.0));
         let hero = w.hero();
         let leader_at = w.get(hero).unwrap().position;
         let slot = crate::place_in_party_formation(&w, members[0], leader_at);
         assert_ne!(slot, leader_at, "the member does not stand on the leader");
-        let far = [leader_at[0] + 5.0, leader_at[1], leader_at[2]];
+        let far = Vec3::new(leader_at.x + 5.0, leader_at.y, leader_at.z);
         assert_eq!(crate::place_in_party_formation(&w, members[0], far), far);
         assert_eq!(crate::place_in_party_formation(&w, hero, leader_at), leader_at);
     }
@@ -4255,7 +4259,7 @@ mod party_tests {
     fn add_non_party_follower_0x006342e0_activates_the_creature_and_refuses_a_second_add() {
         let (mut w, area) = world();
         let hero = w.hero();
-        let dog = creature(&mut w, area, 0, [3.0, 0.0, 0.0]);
+        let dog = creature(&mut w, area, 0, Vec3::new(3.0, 0.0, 0.0));
         w.get_mut(dog).unwrap().active = false;
         assert_eq!(call(&mut w, hero, ADD_NON_PARTY_FOLLOWER, &[O(dog)]), [I(1)]);
         assert!(w.get(dog).unwrap().is_active(), "SetActive(1) at 0x0063436E");
@@ -4272,7 +4276,7 @@ mod party_tests {
     /// the band pass reads from the list's membership; one already active is not made active again (0x00634360).
     #[test]
     fn add_non_party_follower_0x006342e0_refuses_a_stranger_and_a_pool_member_and_gives_class_0() {
-        let (mut w, members) = party_of(1, [1.0, 0.0, 0.0]);
+        let (mut w, members) = party_of(1, Vec3::new(1.0, 0.0, 0.0));
         let hero = w.hero();
         assert_eq!(
             call(&mut w, hero, ADD_NON_PARTY_FOLLOWER, &[O(9999)]),
@@ -4286,7 +4290,7 @@ mod party_tests {
         );
         assert!(w.party_state.non_party.is_empty());
         let area = w.get(hero).unwrap().area;
-        let dog = creature(&mut w, area, 0, [3.0, 0.0, 0.0]);
+        let dog = creature(&mut w, area, 0, Vec3::new(3.0, 0.0, 0.0));
         assert!(w.get(dog).unwrap().is_active());
         assert_eq!(call(&mut w, hero, ADD_NON_PARTY_FOLLOWER, &[O(dog)]), [I(1)]);
         assert_eq!(
@@ -4302,9 +4306,9 @@ mod party_tests {
     fn set_party_leader_0x00636180_sets_the_talk_tables_gender_from_the_leader() {
         let (mut w, area) = world();
         let hero = w.hero();
-        let woman = creature(&mut w, area, 0, [1.0, 0.0, 0.0]);
+        let woman = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
         w.get_mut(woman).unwrap().state.insert("gender", 2);
-        let man = creature(&mut w, area, 0, [2.0, 0.0, 0.0]);
+        let man = creature(&mut w, area, 0, Vec3::new(2.0, 0.0, 0.0));
         w.get_mut(man).unwrap().state.insert("gender", 1);
         assert_eq!(w.party_state.talk_female, None);
         call(&mut w, hero, SET_PARTY_LEADER, &[O(woman)]);
@@ -4318,7 +4322,7 @@ mod party_tests {
     /// whether or not it is still selectable (dead here), and does nothing where it is the only one selected.
     #[test]
     fn select_0x00639e50_shift_takes_a_selected_creature_out_even_if_dead() {
-        let (mut w, members) = party_of(2, [0.0, -2.0, 0.0]);
+        let (mut w, members) = party_of(2, Vec3::new(0.0, -2.0, 0.0));
         let hero = w.hero();
         select_all(&mut w);
         assert_eq!(selection(&w).len(), 3);
@@ -4332,7 +4336,7 @@ mod party_tests {
     /// wraps to the controlled creature itself and SetSelection collapses the selection to it.
     #[test]
     fn cycle_selection_0x00636cd0_wraps_to_the_controlled_creature_and_collapses_the_selection() {
-        let (mut w, members) = party_of(1, [0.0, -2.0, 0.0]);
+        let (mut w, members) = party_of(1, Vec3::new(0.0, -2.0, 0.0));
         let hero = w.hero();
         select_all(&mut w);
         crate::test_support::set_health(&mut w, members[0], 0.0);
@@ -4347,7 +4351,7 @@ mod party_tests {
         /// Fixture: the members besides the hero.
         const MEMBERS: usize = 2;
         /// Fixture: where they stand.
-        const AT: [f32; 3] = [0.0, -2.0, 0.0];
+        const AT: Vec3 = Vec3::new(0.0, -2.0, 0.0);
         let (mut w, members) = party_of(MEMBERS, AT);
         let hero = w.hero();
         crate::select_next(&mut w, crate::CYCLE_NEXT);
@@ -4368,7 +4372,7 @@ mod party_tests {
     /// selection again is not (0x0063697E returns 0).
     #[test]
     fn set_selection_0x006368f0_resets_the_catch_up_and_answers_for_a_found_creature() {
-        let (mut w, members) = party_of(1, [0.0, -2.0, 0.0]);
+        let (mut w, members) = party_of(1, Vec3::new(0.0, -2.0, 0.0));
         let hero = w.hero();
         w.party_state.catch_up.insert(members[0], 1.0);
         let serial = w.party_state.selection_serial;
@@ -4390,7 +4394,7 @@ mod party_tests {
     #[test]
     fn ensure_party_data_0x0071cd0c_is_made_by_the_pool_join() {
         let (mut w, area) = world();
-        let other = creature(&mut w, area, 0, [1.0, 0.0, 0.0]);
+        let other = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
         assert!(!w.interface.quickbars.contains_key(&other));
         crate::set_follower_state(&mut w, other, 1);
         assert!(w.interface.quickbars.contains_key(&other));
@@ -4403,14 +4407,14 @@ mod party_tests {
     #[test]
     fn set_controlled_0x0069d540_updates_the_ai_levels_of_both_areas_when_the_area_changes() {
         let (mut w, here) = world();
-        let there = w.add(crate::ObjectType::Area, "b", "b", w.module(), [0.0; 3]);
-        let away = w.add(crate::ObjectType::Area, "c", "c", w.module(), [0.0; 3]);
+        let there = w.add(crate::ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
+        let away = w.add(crate::ObjectType::Area, "c", "c", w.module(), Vec3::ZERO);
         let hero = w.hero();
         w.get_mut(hero).unwrap().area = away;
-        let first = creature(&mut w, here, 0, [0.0; 3]);
-        let near_first = creature(&mut w, here, 0, [5.0, 0.0, 0.0]);
-        let second = creature(&mut w, there, 0, [0.0; 3]);
-        let near_second = creature(&mut w, there, 0, [5.0, 0.0, 0.0]);
+        let first = creature(&mut w, here, 0, Vec3::ZERO);
+        let near_first = creature(&mut w, here, 0, Vec3::new(5.0, 0.0, 0.0));
+        let second = creature(&mut w, there, 0, Vec3::ZERO);
+        let near_second = creature(&mut w, there, 0, Vec3::new(5.0, 0.0, 0.0));
         assert_eq!(crate::ai_level(&w, near_first), -1);
         crate::set_selection(&mut w, first, false);
         assert!(
@@ -4441,26 +4445,26 @@ mod party_tests {
     #[test]
     fn catch_up_members_0x006326c0_asks_the_members_own_range_and_the_ray() {
         let clear = |_: &crate::World, _: u32, _: u32| true;
-        let (mut w, members) = party_of(2, [0.0, -20.0, 0.0]);
-        w.get_mut(members[1]).unwrap().position = [0.0, -40.0, 0.0];
+        let (mut w, members) = party_of(2, Vec3::new(0.0, -20.0, 0.0));
+        w.get_mut(members[1]).unwrap().position = Vec3::new(0.0, -40.0, 0.0);
         let area = w.get(members[1]).unwrap().area;
         crate::party_after_conversation(&mut w, None, &clear, &clear);
         assert_eq!(
             w.get(members[0]).unwrap().position,
-            [0.0, -20.0, 0.0],
+            Vec3::new(0.0, -20.0, 0.0),
             "in its range, in sight"
         );
         let moved = w.get(members[1]).unwrap().position;
         assert!(
-            (moved[1] - -40.0).abs() > 1.0,
+            (moved.y - -40.0).abs() > 1.0,
             "40 m is past a 30 m range, though not past 60 m: {moved:?}"
         );
         assert_eq!(w.get(members[1]).unwrap().area, area);
         // The same member within its range but with no ray to the controlled creature.
-        let (mut w, members) = party_of(1, [0.0, -20.0, 0.0]);
+        let (mut w, members) = party_of(1, Vec3::new(0.0, -20.0, 0.0));
         let blocked = |_: &crate::World, _: u32, _: u32| false;
         crate::party_after_conversation(&mut w, None, &clear, &blocked);
-        assert_ne!(w.get(members[0]).unwrap().position, [0.0, -20.0, 0.0]);
+        assert_ne!(w.get(members[0]).unwrap().position, Vec3::new(0.0, -20.0, 0.0));
     }
 
     /// `CCParty::Add` 0x00637560 (0x006375E9): a creature whose CharType is 1 joins at the head of the active list, whenever it joins;
@@ -4468,9 +4472,9 @@ mod party_tests {
     #[test]
     fn add_0x00637560_puts_a_character_type_1_at_the_head() {
         let (mut w, area) = world();
-        let a = creature(&mut w, area, 0, [1.0, 0.0, 0.0]);
-        let b = creature(&mut w, area, 0, [2.0, 0.0, 0.0]);
-        let pc = creature(&mut w, area, 0, [3.0, 0.0, 0.0]);
+        let a = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
+        let b = creature(&mut w, area, 0, Vec3::new(2.0, 0.0, 0.0));
+        let pc = creature(&mut w, area, 0, Vec3::new(3.0, 0.0, 0.0));
         w.get_mut(pc).unwrap().state.insert(crate::CHAR_TYPE, 1);
         for o in [a, b, pc] {
             crate::set_follower_state(&mut w, o, 1);
@@ -4485,7 +4489,7 @@ mod party_tests {
     #[test]
     fn set_selection_0x006368f0_sends_the_training_mode_its_select_another_event() {
         let (mut w, area) = world();
-        let other = creature(&mut w, area, 0, [1.0, 0.0, 0.0]);
+        let other = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
         crate::set_follower_state(&mut w, other, 1);
         w.interface.training_mode = 2;
         w.interface.tutorials.waiting = Some(crate::tutorials::Waiting {
@@ -4536,7 +4540,7 @@ mod party_tests {
     fn is_controlled_is_the_one_controlled_creatures_id_0x006a7d30() {
         let (mut w, area) = world();
         let hero = w.hero();
-        let other = creature(&mut w, area, 0, [0.0; 3]);
+        let other = creature(&mut w, area, 0, Vec3::ZERO);
         crate::select(&mut Functions::new(&mut w), hero, false);
         let is_controlled = |w: &crate::World, id: u32| id == crate::controlled(w);
         assert!(is_controlled(&w, hero));
@@ -4549,7 +4553,7 @@ mod party_tests {
     #[test]
     fn issue_move_retargets_a_move_under_way_with_the_new_delay_0x006ae030() {
         let (mut w, area) = world();
-        let c = creature(&mut w, area, 0, [0.0; 3]);
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
         w.add_command(
             c,
             CommandData {
@@ -4561,14 +4565,17 @@ mod party_tests {
         w.start_next(c);
         let spot = crate::Location {
             area,
-            position: [5.0, 0.0, 0.0],
+            position: Vec3::new(5.0, 0.0, 0.0),
             facing: 0.0,
             orientation: None,
         };
         crate::issue_move(&mut Functions::new(&mut w), c, spot, true, true, 900);
         let current = w.get(c).unwrap().current.as_ref().unwrap();
         assert_eq!(current.ints[MOVE_DELAY], 900);
-        assert_eq!(current.location.as_ref().map(|l| l.position), Some([5.0, 0.0, 0.0]));
+        assert_eq!(
+            current.location.as_ref().map(|l| l.position),
+            Some(Vec3::new(5.0, 0.0, 0.0))
+        );
     }
 
     /// `QueueMoveToLocation` (0x0069EF30)'s player argument: the click's move is the player's (CALL 0x006AE08B, player 1), the
@@ -4577,10 +4584,10 @@ mod party_tests {
     #[test]
     fn queue_move_to_location_0x0069ef30_is_the_players_from_a_click_not_from_the_follow() {
         let (mut w, area) = world();
-        let clicked = creature(&mut w, area, 1, [0.0; 3]);
-        let follower = creature(&mut w, area, 1, [1.0, 0.0, 0.0]);
+        let clicked = creature(&mut w, area, 1, Vec3::ZERO);
+        let follower = creature(&mut w, area, 1, Vec3::new(1.0, 0.0, 0.0));
         /// Fixture: where both are sent.
-        const SPOT: [f32; 3] = [5.0, 0.0, 0.0];
+        const SPOT: Vec3 = Vec3::new(5.0, 0.0, 0.0);
         let spot = crate::Location {
             area,
             position: SPOT,
@@ -4605,7 +4612,7 @@ mod party_tests {
     /// member, is no part of either.
     #[test]
     fn rebuild_bar_0x00635b60_counts_the_bars_living_and_selected_members() {
-        let (mut w, members) = party_of(4, [0.0, -3.0, 0.0]);
+        let (mut w, members) = party_of(4, Vec3::new(0.0, -3.0, 0.0));
         let hero = w.hero();
         let bar = party_bar(&w);
         assert_eq!(
@@ -4632,7 +4639,7 @@ mod party_tests {
         let (mut w, area) = world();
         let hero = w.hero();
         let item = |w: &mut crate::World, plot: bool| {
-            let id = w.add(crate::ObjectType::Item, "i", "i", area, [0.0; 3]);
+            let id = w.add(crate::ObjectType::Item, "i", "i", area, Vec3::ZERO);
             let mut data = crate::ItemData::of(&crate::ItemTemplate {
                 base_item: 1,
                 stack: 1,
@@ -4664,7 +4671,7 @@ mod party_tests {
     fn remove_party_from_area_0x006c8720_leaves_a_non_party_follower_with_its_area() {
         let (mut w, area) = world();
         let hero = w.hero();
-        let dog = creature(&mut w, area, 0, [3.0, 0.0, 0.0]);
+        let dog = creature(&mut w, area, 0, Vec3::new(3.0, 0.0, 0.0));
         assert_eq!(call(&mut w, hero, ADD_NON_PARTY_FOLLOWER, &[O(dog)]), [I(1)]);
         assert!(!crate::party_pool(&w).contains(&dog), "never in the pool");
         w.unload(&[dog]);
@@ -4676,7 +4683,7 @@ mod party_tests {
     #[test]
     fn load_from_struct_0x006be980_lists_a_non_party_byte_by_add_non_party_follower() {
         let (mut w, area) = world();
-        let dog = creature(&mut w, area, 0, [3.0, 0.0, 0.0]);
+        let dog = creature(&mut w, area, 0, Vec3::new(3.0, 0.0, 0.0));
         w.get_mut(dog).unwrap().active = false;
         assert!(crate::add_non_party_follower(&mut w, dog));
         assert!(w.party_state.non_party.contains(&dog));
@@ -4711,7 +4718,7 @@ mod party_tests {
     #[test]
     fn update_member_gui_stats_0x0062fd60_announces_the_purse_on_a_write_once_per_pass() {
         use crate::{PARTY_MONEY_CHANGED, update_quickbars};
-        let (mut w, members) = party_of(2, [0.0; 3]);
+        let (mut w, members) = party_of(2, Vec3::ZERO);
         assert_eq!(members.len(), 2);
         let money_events = |w: &mut crate::World| {
             std::iter::from_fn(|| w.next_due_to())
@@ -4739,7 +4746,7 @@ mod party_tests {
                 (name == "sel").then(|| self.0.clone())
             }
         }
-        let (mut w, members) = party_of(1, [0.0, -2.0, 0.0]);
+        let (mut w, members) = party_of(1, Vec3::new(0.0, -2.0, 0.0));
         let member = members[0];
         // SetLocalInt(member, "picked", 1): command 64.
         let ops = vec![
@@ -4766,7 +4773,7 @@ mod party_tests {
     #[test]
     fn set_selection_0x006368f0_clicks_when_the_selection_took_a_creature() {
         use crate::{SELECTION_CLICK, SoundRequest};
-        let (mut w, members) = party_of(1, [0.0, -2.0, 0.0]);
+        let (mut w, members) = party_of(1, Vec3::new(0.0, -2.0, 0.0));
         let click = SoundRequest::Gui {
             row: SELECTION_CLICK,
             column: "Click",
@@ -4791,11 +4798,11 @@ mod party_tests {
     /// differs (0x007127A6), a dead member's counting as none (`AttackTarget` 0x0070B980), and none with no one selected.
     #[test]
     fn update_selected_target_marker_0x00712700_finds_the_target_every_selected_member_attacks() {
-        let (mut w, members) = party_of(1, [0.0, -2.0, 0.0]);
+        let (mut w, members) = party_of(1, Vec3::new(0.0, -2.0, 0.0));
         let (hero, m) = (w.hero(), members[0]);
         let area = w.get(hero).unwrap().area;
-        let foe = creature(&mut w, area, 0, [0.0, 30.0, 0.0]);
-        let other = creature(&mut w, area, 0, [5.0, 30.0, 0.0]);
+        let foe = creature(&mut w, area, 0, Vec3::new(0.0, 30.0, 0.0));
+        let other = creature(&mut w, area, 0, Vec3::new(5.0, 30.0, 0.0));
         select_all(&mut w);
         assert_eq!(crate::common_attack_target(&w, None), None, "nobody attacks");
         w.get_mut(hero).unwrap().creature.attack_target = Some(foe);
@@ -4815,7 +4822,7 @@ mod party_tests {
     /// count (CMP at 0x00636ECD): equal collapses to the first selected, else every controllable member is appended.
     #[test]
     fn toggle_full_party_select_0x00636e40_compares_sizes() {
-        let (mut w, members) = party_of(2, [0.0, -20.0, 0.0]);
+        let (mut w, members) = party_of(2, Vec3::new(0.0, -20.0, 0.0));
         let hero = w.hero();
         // Nobody selected beyond the hero: sizes differ (1 != 3), all are selected.
         select_all(&mut w);
@@ -4836,8 +4843,8 @@ mod party_tests {
     #[test]
     fn is_pickable_lets_a_party_member_through_stealth_and_non_interactive() {
         let (mut w, area) = world();
-        let foe = creature(&mut w, area, 1, [0.0; 3]);
-        let member = creature(&mut w, area, 0, [1.0; 3]);
+        let foe = creature(&mut w, area, 1, Vec3::ZERO);
+        let member = creature(&mut w, area, 0, Vec3::new(1.0, 1.0, 1.0));
         w.get_mut(member).unwrap().state.insert("follower_state", 1);
         assert!(crate::is_pickable(&w, foe));
         for o in [foe, member] {
@@ -4854,8 +4861,8 @@ mod party_tests {
     #[test]
     fn ccparty_load_0x00637d50_joins_by_adds_rank_not_the_saved_order() {
         let (mut w, area) = world();
-        let late = creature(&mut w, area, 0, [0.0; 3]);
-        let early = creature(&mut w, area, 0, [0.0; 3]);
+        let late = creature(&mut w, area, 0, Vec3::ZERO);
+        let early = creature(&mut w, area, 0, Vec3::ZERO);
         w.get_mut(late).unwrap().state.insert(crate::CHAR_TYPE, 5);
         w.get_mut(early).unwrap().state.insert(crate::CHAR_TYPE, 2);
         restore_follower_state(&mut w, late, 1);
@@ -4871,14 +4878,14 @@ mod party_tests {
     #[test]
     fn lod_class_0x00618a90_follows_the_party_and_follower_lists() {
         use crate::{LOD_CLASS_CONSTRUCTED, LOD_CLASS_LEFT, LOD_CLASS_PARTY};
-        let (mut w, members) = party_of(1, [1.0, 0.0, 0.0]);
+        let (mut w, members) = party_of(1, Vec3::new(1.0, 0.0, 0.0));
         let hero = w.hero();
         let area = w.get(hero).unwrap().area;
         let class = |w: &crate::World, o: u32| w.get(o).unwrap().lod_class;
         assert_eq!(class(&w, members[0]), LOD_CLASS_PARTY, "CCParty::Add");
         call(&mut w, hero, REMOVE_FROM_PARTY, &[O(members[0])]);
         assert_eq!(class(&w, members[0]), LOD_CLASS_LEFT, "CCParty::Remove");
-        let dog = creature(&mut w, area, 0, [3.0, 0.0, 0.0]);
+        let dog = creature(&mut w, area, 0, Vec3::new(3.0, 0.0, 0.0));
         assert_eq!(class(&w, dog), LOD_CLASS_CONSTRUCTED);
         call(&mut w, hero, ADD_NON_PARTY_FOLLOWER, &[O(dog)]);
         assert_eq!(class(&w, dog), LOD_CLASS_PARTY, "AddNonPartyFollower");

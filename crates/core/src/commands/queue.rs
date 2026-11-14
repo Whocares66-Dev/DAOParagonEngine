@@ -896,6 +896,7 @@ pub fn queue_new_command(
 #[cfg(test)]
 mod commands_tests {
     use crate::Value::{Int as I, Object as O};
+    use crate::math::Vec3;
     use crate::script_commands::{
         ADD_COMMAND, CLEAR_ALL_COMMANDS, CLEAR_CURRENT_COMMAND, COMMAND_WAIT, ENGINE_APPLY_EFFECT_ON_OBJECT,
         GET_REMAINING_COOLDOWN, LINK_AREA_MINI_MAPS, SET_COOLDOWN, SET_OBJECT_ACTIVE,
@@ -913,7 +914,7 @@ mod commands_tests {
     #[test]
     fn get_current_command_type_0x0073c600_counts_a_queued_head() {
         let (mut w, area) = world();
-        let c = creature(&mut w, area, 0, [0.0; 3]);
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
         assert_eq!(current_command_type(&w, c), 0);
         w.get_mut(c).unwrap().commands.push_back(CommandData {
             kind: ATTACK,
@@ -926,7 +927,7 @@ mod commands_tests {
     /// A creature with a command of `kind` under way, static or not, and a static and a plain one waiting.
     fn busy(kind: i32, is_static: bool) -> (World, u32) {
         let (mut w, area) = world();
-        let c = creature(&mut w, area, 0, [0.0; 3]);
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
         w.add_command(
             c,
             CommandData {
@@ -1001,7 +1002,7 @@ mod commands_tests {
     #[test]
     fn clear_current_command_a_soft_clear_ends_only_a_step_that_gives_way() {
         let (mut w, area) = world();
-        let idle = creature(&mut w, area, 0, [0.0; 3]);
+        let idle = creature(&mut w, area, 0, Vec3::ZERO);
         call(&mut w, idle, CLEAR_CURRENT_COMMAND, &[O(idle)]);
         assert!(completions(&mut w, idle).is_empty());
         for (kind, ends) in [(WAIT, true), (EXECUTE_EFFECT, false)] {
@@ -1154,7 +1155,7 @@ mod commands_tests {
         use crate::Value::{Engine as E, Float, Int, Object};
         let (mut w, area) = world();
         let hero = w.hero();
-        let c = creature(&mut w, area, 0, [1.0, 0.0, 0.0]);
+        let c = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
         let shown = |w: &mut World, on: bool| {
             w.interface.loot_shimmer = on;
             let id = w.keep(crate::EngineData::Effect(crate::EffectData {
@@ -1223,7 +1224,7 @@ mod commands_tests {
     fn play_miss_evade_reaction_0x006aae20_counts_only_the_waiting_commands() {
         use crate::performing::{evade_allowed, waiting_commands};
         let (mut w, area) = world();
-        let attacker = creature(&mut w, area, 0, [0.0; 3]);
+        let attacker = creature(&mut w, area, 0, Vec3::ZERO);
         let attack = || CommandData {
             kind: ATTACK,
             ..CommandData::default()
@@ -1245,7 +1246,7 @@ mod commands_tests {
     fn deathblow_start_0x00745e10_refused_ends_as_a_finished_success() {
         use crate::START_REFUSED_END;
         let (mut w, area) = world();
-        let c = creature(&mut w, area, 0, [0.0; 3]);
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
         w.add_command(
             c,
             CommandData {
@@ -1273,19 +1274,19 @@ mod commands_tests {
         /// Fixture: an odd rand() draw.
         const ODD: u32 = 7;
         /// Fixture: an attacker straight ahead of a target facing north, and well above it.
-        const AHEAD_ABOVE: [f32; 3] = [0.0, 2.0, 3.0];
+        const AHEAD_ABOVE: Vec3 = Vec3::new(0.0, 2.0, 3.0);
         /// Fixture: an attacker 45 degrees off to the side.
-        const AT_45: [f32; 3] = [2.0, 2.0, 0.0];
+        const AT_45: Vec3 = Vec3::new(2.0, 2.0, 0.0);
         use crate::performing::{EVADE_V1, EVADE_V2};
         assert_eq!((evade_row(EVEN), evade_row(ODD)), (EVADE_V2, EVADE_V1));
-        let north = [0.0, 1.0, 0.0];
+        let north = Vec3::new(0.0, 1.0, 0.0);
         // Straight ahead and well above: the angle on the ground is 0.
-        assert!(evade_faces([0.0; 3], AHEAD_ABOVE, north));
+        assert!(evade_faces(Vec3::ZERO, AHEAD_ABOVE, north));
         // 45 degrees off to the side refuses.
-        assert!(!evade_faces([0.0; 3], AT_45, north));
+        assert!(!evade_faces(Vec3::ZERO, AT_45, north));
         // On the target's spot the way is (1, 0, 0): 90 degrees from north, so refused; from east, faced.
-        assert!(!evade_faces([0.0; 3], [0.0; 3], north));
-        assert!(evade_faces([0.0; 3], [0.0; 3], [1.0, 0.0, 0.0]));
+        assert!(!evade_faces(Vec3::ZERO, Vec3::ZERO, north));
+        assert!(evade_faces(Vec3::ZERO, Vec3::ZERO, Vec3::new(1.0, 0.0, 0.0)));
     }
 
     /// `Commands::UseAbilityEnd` (0x00746BA0): a use that ends other than in success (its status against 1 at 0x00746BE6) has its
@@ -1296,7 +1297,7 @@ mod commands_tests {
         /// Fixture: an ability id.
         const ABILITY: i32 = 10_000;
         let (mut w, area) = world();
-        let c = creature(&mut w, area, 0, [0.0; 3]);
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
         let ends = |w: &mut World, status: i32| {
             w.add_command(
                 c,

@@ -5,6 +5,7 @@ use crate::render::material::DaoVfxMesh;
 use crate::render::vfx::emitter::fill::evaluate_age_map;
 use crate::render::vfx::emitter::{EmitterSim, life_share};
 use crate::render::vfx::playing::PartOf;
+use crate::vector::{ToCore, ToGlam};
 use bevy::camera::visibility::NoFrustumCulling;
 use bevy::prelude::*;
 use daolib_sys::Emitter;
@@ -71,8 +72,13 @@ pub(crate) fn draw_mesh_particles(
         if let Some(mut m) = materials.get_mut(material) {
             m.params.external_colour = colour;
         }
-        let [x, y, z, w] = get_orientation(p.velocity.to_array(), up, p.axes.a, p.angle).to_array();
-        let turn = Quat::from_xyzw(x, y, z, w);
+        let turn = get_orientation(
+            p.velocity.core(),
+            paragon_core::math::Vec3::from_array(up),
+            p.axes.a,
+            p.angle,
+        )
+        .glam();
         commands.entity(*slot).try_insert((
             Visibility::Inherited,
             Transform {

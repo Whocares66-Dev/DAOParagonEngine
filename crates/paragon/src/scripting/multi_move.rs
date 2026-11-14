@@ -14,11 +14,16 @@ use super::performer::{BLEND, MOVE_BLEND, run_flag, runs};
 use super::route::{PathAnswer, request_path};
 use super::{ScriptCache, ScriptWorld, with_functions};
 use crate::creature::clipset::PAUSE_ROW;
+use crate::vector::{ToCore, ToGlam};
 use bevy::prelude::*;
 use paragon_core::approach::decides_run_or_walk;
 use paragon_core::in_way::Blocked;
 use paragon_core::multi_move::{Mover, MultiMove, PathSlots, deliver_reached};
 use paragon_core::{CommandData, SUCCESSFUL};
+
+/// The move's flag that starts the search from vector 4, the look-ahead's, and not from the creature (`TEST byte ptr
+/// [EBP + 0x14], 0x8` at 0x007A91EF in `CSSubActionHandler::MoveUpdate` 0x007A9130).
+const FROM_LOOK_AHEAD: u32 = 8;
 
 /// One path slot of the controller (`MovementPath`): its waypoints and the next to walk to, its search between RequestPath's
 /// calls, and the in-the-way state the path object carries.
@@ -111,13 +116,12 @@ impl Host<'_, '_> {
             // search goes on with its ends.
             // A path this search has given grows by this call (the answers 2 and 3 keep flag 4 set, 0x007A9130).
             let growing = !fresh && !self.slots.current().path.is_empty();
-            // Bit 8 of the flags: the search starts from vector 4 (the look-ahead's), else from the creature.
-            let from = if flags & 8 != 0 {
-                Vec3::from_array(walk.ahead_from)
+            let from = if flags & FROM_LOOK_AHEAD != 0 {
+                walk.ahead_from.glam()
             } else {
                 here
             };
-            let goal = Vec3::from_array(walk.goal);
+            let goal = walk.goal.glam();
             let slot = self.slots.current();
             let answer = match self.grid.as_deref_mut() {
                 Some(g) => request_path(
@@ -168,9 +172,14 @@ impl Host<'_, '_> {
                         if decides_run_or_walk(false, self.body.walker.motion) {
                             let command = self.world.0.get(self.object).and_then(|o| o.current.as_ref());
                             let flag = command.is_some_and(run_flag);
-                            let (start, goal) = (points[0].to_array(), goal.to_array());
-                            self.body.walker.running =
-                                runs(flag, fighting(&self.world.0, self.object), start, goal, &points);
+                            let (start, goal) = (points[0].core(), goal.core());
+                            self.body.walker.running = runs(
+                                flag,
+                                fighting(&self.world.0, self.object),
+                                start,
+                                goal,
+                                &points.iter().map(|p| p.core()).collect::<Vec<_>>(),
+                            );
                         }
                         slot.next = paragon_core::movement::grown_path_next(slot.next, points.len());
                         slot.path = points;
@@ -187,9 +196,14 @@ impl Host<'_, '_> {
                         let flag = command.is_some_and(run_flag);
                         // `IsLongPath`'s start and goal are the walk's own (`SetStart` 0x00A62990, `SetGoal` 0x00A629C0 in
                         // `RequestPath` 0x0073EA80), the goal the search's.
-                        let (start, goal) = (points[0].to_array(), goal.to_array());
-                        self.body.walker.running =
-                            runs(flag, fighting(&self.world.0, self.object), start, goal, &points);
+                        let (start, goal) = (points[0].core(), goal.core());
+                        self.body.walker.running = runs(
+                            flag,
+                            fighting(&self.world.0, self.object),
+                            start,
+                            goal,
+                            &points.iter().map(|p| p.core()).collect::<Vec<_>>(),
+                        );
                     }
                     if self.body.walker.motion != crate::movement::transition::Motion::Moving {
                         self.body
@@ -211,10 +225,10 @@ impl Host<'_, '_> {
         }
         // Within the band of vector 1 and float 2 (`WithinBand` 0x007A964C): stopped (`StopMovement(true)`), 1.
         let band = paragon_core::approach::Band {
-            goal: [walk.goal[0], walk.goal[1]],
+            goal: Vec2::new(walk.goal.x, walk.goal.y).core(),
             float2: walk.radius,
         };
-        if band.holds(here.truncate().to_array()) {
+        if band.holds(here.truncate().core()) {
             self.stop_current();
             return 1;
         }
@@ -225,7 +239,7 @@ impl Host<'_, '_> {
             .body
             .performer
             .stall
-            .stood(here.truncate().to_array(), self.ms, fighting, level)
+            .stood(here.truncate().core(), self.ms, fighting, level)
         {
             self.stop_current();
             return -4;
@@ -250,8 +264,8 @@ impl Mover for Host<'_, '_> {
         self.slots
     }
 
-    fn here(&self) -> [f32; 3] {
-        self.body.at.translation.to_array()
+    fn here(&self) -> paragon_core::math::Vec3 {
+        self.body.at.translation.core()
     }
 
     fn move_update(&mut self, walk: &mut MultiMove, flags: u32) -> i32 {
@@ -291,7 +305,7 @@ pub(super) fn step(
     }
     // The first run (flag 0 clear) makes each place its approach goal (`PlainApproachGoal` 0x007A31C0 with floats 1 and 0, as
     // `move_update::plain_goal`), from where the creature stands.
-    let goals: Option<Vec<[f32; 3]>> = (!points.walk.begun).then(|| {
+    let goals: Option<Vec<paragon_core::math::Vec3>> = (!points.walk.begun).then(|| {
         let Some(g) = grid.as_deref() else {
             return points.walk.places.clone();
         };
@@ -307,12 +321,12 @@ pub(super) fn step(
                     &g.0,
                     &probe,
                     mover,
-                    Vec3::from_array(*p),
+                    (*p).glam(),
                     body.at.translation.truncate(),
                     most,
                     least,
                 )
-                .to_array()
+                .core()
             })
             .collect()
     });
@@ -394,7 +408,7 @@ mod tests {
             ints: vec![0, first, 0, 0, 3, first, first],
             locations: (0..3)
                 .map(|i| Location {
-                    position: [i as f32, 0.0, 0.0],
+                    position: Vec3::new(i as f32, 0.0, 0.0).core(),
                     ..Location::default()
                 })
                 .collect(),

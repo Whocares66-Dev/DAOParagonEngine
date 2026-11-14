@@ -1,6 +1,7 @@
 //! An emitter's births a step (`GraphicsStructures::ObjectNodeEmitter::ComputeSpawnCount`, 0x0053EC80), as a pure rule:
 //! how many particles it spawns, from its kind, its birth rate and range, its carry and its burst's arming.
 
+use crate::math::Vec3;
 /// The draws the spawn count makes, on the emitter's stream (0x00C31994).
 pub trait SpawnDraws {
     /// `RandomSignedUnitFloat` (0x0053DF30): -1 to 1, [`random_signed_unit_float`] of the stream's next bits.
@@ -73,7 +74,7 @@ pub fn compute_spawn_count(
     rates: &SpawnRates,
     carry: &mut f32,
     armed: &mut bool,
-    movement: [f32; 3],
+    movement: Vec3,
     dt: f32,
     draws: &mut impl SpawnDraws,
 ) -> i32 {
@@ -96,7 +97,7 @@ pub fn compute_spawn_count(
         return 0;
     }
     if rates.per_metre {
-        let [x, y, z] = movement.map(f64::from);
+        let [x, y, z] = movement.to_array().map(f64::from);
         // 0x0053ECDE-0x0053ECEE: x's and y's squares summed, then z's added, stored as a float.
         let squared = (x * x + y * y + z * z) as f32;
         // FastSqrt answers 0 at 0 or less; a sum of squares is never below 0.
@@ -168,18 +169,18 @@ pub fn register_physics(is_physics_emitter: bool, bounciness: f32, friction: f32
 /// Each update draws `unit` (0 to 1); only with the delay times the step (a float) at or above it (a NaN is neither,
 /// and leaves the velocity: the `FCOMPP`'s C0 at 0x0057C397-0x0057C39E) is the velocity turned
 /// about the particle's `first` axis by `signed * spread[0]`, then about its `second` by `signed * spread[1]`
-/// ([`rotate_about_axis`](crate::math::angle::rotate_about_axis), the axes as they are), each turn and its draw made only for
+/// ([`Vec3::rotate_about_axis`], the axes as they are), each turn and its draw made only for
 /// a spread other than 0 (NaN included, 0x0057C3E5-0x0057C3ED, 0x0057C45B-0x0057C463). Each angle is the draw times the
 /// spread, rounded to a float (0x0057C42C-0x0057C437).
 pub fn apply_movement_spread(
-    velocity: [f32; 3],
-    first: [f32; 3],
-    second: [f32; 3],
+    velocity: Vec3,
+    first: Vec3,
+    second: Vec3,
     delay: f32,
     spread: [f32; 2],
     dt: f32,
     draws: &mut impl SpawnDraws,
-) -> [f32; 3] {
+) -> Vec3 {
     let chance = draws.unit();
     // 0x0057C389-0x0057C39E: the delay's share of the step below the draw, or unordered with it, leaves the velocity
     // alone.
@@ -191,7 +192,7 @@ pub fn apply_movement_spread(
     for (axis, spread) in [(first, spread[0]), (second, spread[1])] {
         if spread != 0.0 {
             let angle = (f64::from(draws.signed_unit()) * f64::from(spread)) as f32;
-            v = crate::math::angle::rotate_about_axis(v, axis, angle);
+            v = v.rotate_about_axis(axis, angle);
         }
     }
     v
@@ -211,8 +212,9 @@ const CONTACT_OFFSET: f64 = 0.01;
 /// (0x00554291-0x005543D3) is never seen: the next UpdateParticles splats and removes the marked particle
 /// (0x00552486-0x0055249A) before any fill. The w lane the `ADDPS` at 0x00554410 also sums has no reader. The actor's
 /// release (ReleasePhysicsActor 0x00553F60, 0x0055441A) has no actor to free: a physics particle here is a sweep.
-pub fn on_contact(point: [f32; 3], normal: [f32; 3]) -> [f32; 3] {
-    std::array::from_fn(|i| point[i] + (f64::from(-normal[i]) * CONTACT_OFFSET) as f32)
+pub fn on_contact(point: Vec3, normal: Vec3) -> Vec3 {
+    let offset = |n: f32| (f64::from(-n) * CONTACT_OFFSET) as f32;
+    point + Vec3::new(offset(normal.x), offset(normal.y), offset(normal.z))
 }
 
 /// The engine's export tags (core's effect::Parameter) the clips drive.
@@ -489,10 +491,13 @@ mod tests {
     #[test]
     fn on_contact_puts_the_particle_off_the_point_against_the_normal() {
         assert_eq!(
-            on_contact([1.0, 2.0, 3.0], [0.0, 0.0, -1.0]),
-            [1.0, 2.0, 3.0 + 0.01_f32]
+            on_contact(Vec3::new(1.0, 2.0, 3.0), Vec3::new(0.0, 0.0, -1.0)),
+            Vec3::new(1.0, 2.0, 3.0 + 0.01_f32)
         );
-        assert_eq!(on_contact([0.0, 0.0, 0.0], [1.0, 0.0, 0.0]), [-0.01, 0.0, 0.0]);
+        assert_eq!(
+            on_contact(Vec3::new(0.0, 0.0, 0.0), Vec3::new(1.0, 0.0, 0.0)),
+            Vec3::new(-0.01, 0.0, 0.0)
+        );
     }
 
     /// `OnContact` 0x00554280 (0x005543E6-0x00554407): each component of the offset is the reversed normal's times the
@@ -502,10 +507,13 @@ mod tests {
         let normal = [-0.3_f32, -0.7, -0.9];
         let point = [10.0_f32, -20.0, 0.5];
         let expected: [f32; 3] = std::array::from_fn(|i| point[i] + (f64::from(-normal[i]) * CONTACT_OFFSET) as f32);
-        assert_eq!(on_contact(point, normal), expected);
+        assert_eq!(
+            on_contact(Vec3::from_array(point), Vec3::from_array(normal)).to_array(),
+            expected
+        );
         // The double's product, not the float 0.01's.
         assert_eq!(
-            on_contact([0.0; 3], [-0.3, 0.0, 0.0])[0],
+            on_contact(Vec3::ZERO, Vec3::new(-0.3, 0.0, 0.0)).x,
             (0.3_f32 as f64 * CONTACT_OFFSET) as f32
         );
     }
@@ -513,7 +521,10 @@ mod tests {
     /// `OnContact` 0x00554280: a zero normal leaves the particle on the contact point.
     #[test]
     fn on_contact_with_no_normal_stays_on_the_point() {
-        assert_eq!(on_contact([4.0, 5.0, 6.0], [0.0; 3]), [4.0, 5.0, 6.0]);
+        assert_eq!(
+            on_contact(Vec3::new(4.0, 5.0, 6.0), Vec3::ZERO),
+            Vec3::new(4.0, 5.0, 6.0)
+        );
     }
 
     /// The draws given in order, and how many of each were made.
@@ -595,7 +606,7 @@ mod tests {
             &rates(1, false, 5.0, 2.0),
             &mut carry,
             &mut armed,
-            [0.0; 3],
+            Vec3::ZERO,
             0.5,
             &mut draws,
         );
@@ -614,7 +625,7 @@ mod tests {
                 &rates(kind, false, 5.0, 2.0),
                 &mut carry,
                 &mut armed,
-                [1.0; 3],
+                Vec3::new(1.0, 1.0, 1.0),
                 0.5,
                 &mut draws,
             );
@@ -635,7 +646,7 @@ mod tests {
                     &rates(0, per_metre, rate, 1.0),
                     &mut carry,
                     &mut armed,
-                    [3.0, 4.0, 0.0],
+                    Vec3::new(3.0, 4.0, 0.0),
                     0.5,
                     &mut draws,
                 );
@@ -654,7 +665,7 @@ mod tests {
             &rates(0, false, 1.0, 0.0),
             &mut carry,
             &mut armed,
-            [0.0; 3],
+            Vec3::ZERO,
             -1.0,
             &mut draws,
         );
@@ -674,7 +685,7 @@ mod tests {
             &rates(0, true, 2.0, 1.0),
             &mut carry,
             &mut armed,
-            [3.0, 4.0, 0.0],
+            Vec3::new(3.0, 4.0, 0.0),
             0.5,
             &mut draws,
         );
@@ -695,7 +706,7 @@ mod tests {
                 &rates(0, true, 1.0, 2.0),
                 &mut carry,
                 &mut armed,
-                [3.0, 4.0, 0.0],
+                Vec3::new(3.0, 4.0, 0.0),
                 0.5,
                 &mut draws,
             );
@@ -716,7 +727,7 @@ mod tests {
             &rates(0, false, 10.0, 4.0),
             &mut carry,
             &mut armed,
-            [0.0; 3],
+            Vec3::ZERO,
             0.25,
             &mut draws,
         );
@@ -725,7 +736,7 @@ mod tests {
             &rates(0, false, 10.0, 4.0),
             &mut carry,
             &mut armed,
-            [0.0; 3],
+            Vec3::ZERO,
             0.375,
             &mut draws,
         );
@@ -747,7 +758,7 @@ mod tests {
                 &rates(0, false, 2.0, 1.0),
                 &mut carry,
                 &mut armed,
-                [0.0; 3],
+                Vec3::ZERO,
                 0.25,
                 &mut draws,
             );
@@ -769,7 +780,7 @@ mod tests {
                 &rates(0, false, 2.0, 1.0),
                 &mut carry,
                 &mut armed,
-                [3.0, 4.0, 0.0],
+                Vec3::new(3.0, 4.0, 0.0),
                 0.25,
                 &mut draws,
             );
@@ -786,7 +797,7 @@ mod tests {
             &rates(0, false, 4.0, 0.0),
             &mut carry,
             &mut armed,
-            [0.0; 3],
+            Vec3::ZERO,
             0.125,
             &mut draws,
         );
@@ -797,7 +808,7 @@ mod tests {
             &rates(0, false, 4.0, 0.0),
             &mut carry,
             &mut armed,
-            [0.0; 3],
+            Vec3::ZERO,
             0.25,
             &mut draws,
         );
@@ -811,7 +822,7 @@ mod tests {
         rates: SpawnRates,
         carry: f32,
         armed: bool,
-        movement: [f32; 3],
+        movement: Vec3,
         dt: f32,
         signed: &[f32],
         unit: &[f32],
@@ -830,7 +841,7 @@ mod tests {
     fn an_armed_burst_whose_range_takes_it_below_zero_spawns_a_negative_count() {
         // 1 - 1 * 4.5 = -3.5, truncated toward zero.
         assert_eq!(
-            step(rates(1, false, 1.0, 4.5), 0.0, true, [0.0; 3], 0.5, &[-1.0], &[]),
+            step(rates(1, false, 1.0, 4.5), 0.0, true, Vec3::ZERO, 0.5, &[-1.0], &[]),
             (-3, 0.0, false, 1, 0)
         );
     }
@@ -839,7 +850,7 @@ mod tests {
     fn by_the_metre_no_move_adds_nothing_and_short_moves_gather_into_a_long_ones_births() {
         // No move: the carry stays, and the signed draw is made even with no range.
         assert_eq!(
-            step(rates(0, true, 1.0, 0.0), 0.5, false, [0.0; 3], 0.5, &[0.0], &[]),
+            step(rates(0, true, 1.0, 0.0), 0.5, false, Vec3::ZERO, 0.5, &[0.0], &[]),
             (0, 0.5, false, 1, 0)
         );
         // Four quarter metres at one a metre: none, none, none, then one, nothing kept.
@@ -854,7 +865,7 @@ mod tests {
                     &rates(0, true, 1.0, 0.0),
                     &mut carry,
                     &mut armed,
-                    [0.25, 0.0, 0.0],
+                    Vec3::new(0.25, 0.0, 0.0),
                     0.5,
                     &mut draws,
                 )
@@ -863,7 +874,15 @@ mod tests {
         assert_eq!(counts, [0, 0, 0, 1]);
         assert_eq!(carry, 0.0);
         assert_eq!(
-            step(rates(0, true, 1.0, 0.0), 0.0, false, [1.0, 0.0, 0.0], 0.5, &[0.0], &[]),
+            step(
+                rates(0, true, 1.0, 0.0),
+                0.0,
+                false,
+                Vec3::new(1.0, 0.0, 0.0),
+                0.5,
+                &[0.0],
+                &[]
+            ),
             (1, 0.0, false, 1, 0)
         );
     }
@@ -872,16 +891,16 @@ mod tests {
     fn by_the_second_with_a_range_exactly_one_is_a_count_and_zero_spawns_on_a_unit_draw_of_zero() {
         // (3 - 1) * 0.5 = 1: a count, with no unit draw.
         assert_eq!(
-            step(rates(0, false, 3.0, 1.0), 0.0, false, [0.0; 3], 0.5, &[-1.0], &[]),
+            step(rates(0, false, 3.0, 1.0), 0.0, false, Vec3::ZERO, 0.5, &[-1.0], &[]),
             (1, 0.0, false, 1, 0)
         );
         // (1 - 1) * 0.5 = 0: one against a unit draw of 0, none against any above.
         assert_eq!(
-            step(rates(0, false, 1.0, 1.0), 0.0, false, [0.0; 3], 0.5, &[-1.0], &[0.0]),
+            step(rates(0, false, 1.0, 1.0), 0.0, false, Vec3::ZERO, 0.5, &[-1.0], &[0.0]),
             (1, 0.0, false, 1, 1)
         );
         assert_eq!(
-            step(rates(0, false, 1.0, 1.0), 0.0, false, [0.0; 3], 0.5, &[-1.0], &[0.5]),
+            step(rates(0, false, 1.0, 1.0), 0.0, false, Vec3::ZERO, 0.5, &[-1.0], &[0.5]),
             (0, 0.0, false, 1, 1)
         );
     }
@@ -894,7 +913,7 @@ mod tests {
                 rates(0, false, 10.0, 4.0),
                 0.3,
                 false,
-                [3.0, 4.0, 0.0],
+                Vec3::new(3.0, 4.0, 0.0),
                 0.25,
                 &[0.5],
                 &[]
@@ -907,7 +926,7 @@ mod tests {
     fn a_negative_step_with_a_range_spawns_only_on_a_unit_draw_of_zero() {
         // The step taken as 0, x is 0 whatever the drawn rate.
         assert_eq!(
-            step(rates(0, false, 2.0, 1.0), 0.5, false, [0.0; 3], -1.0, &[1.0], &[0.25]),
+            step(rates(0, false, 2.0, 1.0), 0.5, false, Vec3::ZERO, -1.0, &[1.0], &[0.25]),
             (0, 0.5, false, 1, 1)
         );
     }
@@ -930,8 +949,9 @@ mod tests {
 
     const RIGHT_ANGLE: f32 = std::f32::consts::FRAC_PI_2;
 
-    fn near(a: [f32; 3], b: [f32; 3]) -> bool {
-        a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-6)
+    fn near(a: Vec3, b: Vec3) -> bool {
+        let d = a - b;
+        d.x.abs() < 1e-6 && d.y.abs() < 1e-6 && d.z.abs() < 1e-6
     }
 
     /// `ApplyMovementSpread` 0x0057C340 (0x0057C34C-0x0057C39E): one unit draw; the delay times dt below it leaves the
@@ -943,15 +963,15 @@ mod tests {
             ..Draws::default()
         };
         let v = apply_movement_spread(
-            [1.0, 2.0, 3.0],
-            [0.0, 0.0, 1.0],
-            [1.0, 0.0, 0.0],
+            Vec3::new(1.0, 2.0, 3.0),
+            Vec3::new(0.0, 0.0, 1.0),
+            Vec3::new(1.0, 0.0, 0.0),
             1.0,
             [1.0, 1.0],
             0.25,
             &mut draws,
         );
-        assert_eq!(v, [1.0, 2.0, 3.0]);
+        assert_eq!(v, Vec3::new(1.0, 2.0, 3.0));
         assert_eq!((draws.unit_made, draws.signed_made), (1, 0));
     }
 
@@ -966,9 +986,9 @@ mod tests {
                 ..Draws::default()
             };
             apply_movement_spread(
-                [1.0, 2.0, 3.0],
-                [0.0, 0.0, 1.0],
-                [1.0, 0.0, 0.0],
+                Vec3::new(1.0, 2.0, 3.0),
+                Vec3::new(0.0, 0.0, 1.0),
+                Vec3::new(1.0, 0.0, 0.0),
                 delay,
                 spread,
                 1.0,
@@ -988,15 +1008,15 @@ mod tests {
             ..Draws::default()
         };
         let v = apply_movement_spread(
-            [1.0, 2.0, 3.0],
-            [0.0, 0.0, 1.0],
-            [1.0, 0.0, 0.0],
+            Vec3::new(1.0, 2.0, 3.0),
+            Vec3::new(0.0, 0.0, 1.0),
+            Vec3::new(1.0, 0.0, 0.0),
             f32::NAN,
             [1.0, 1.0],
             0.25,
             &mut draws,
         );
-        assert_eq!(v, [1.0, 2.0, 3.0]);
+        assert_eq!(v, Vec3::new(1.0, 2.0, 3.0));
         assert_eq!((draws.unit_made, draws.signed_made), (1, 0));
     }
 
@@ -1009,15 +1029,15 @@ mod tests {
             ..Draws::default()
         };
         let v = apply_movement_spread(
-            [1.0, 0.0, 0.0],
-            [0.0, 0.0, 1.0],
-            [1.0, 0.0, 0.0],
+            Vec3::new(1.0, 0.0, 0.0),
+            Vec3::new(0.0, 0.0, 1.0),
+            Vec3::new(1.0, 0.0, 0.0),
             1.0,
             [RIGHT_ANGLE, 0.0],
             0.5,
             &mut draws,
         );
-        assert!(near(v, [0.0, 1.0, 0.0]), "{v:?}");
+        assert!(near(v, Vec3::new(0.0, 1.0, 0.0)), "{v:?}");
         assert_eq!((draws.unit_made, draws.signed_made), (1, 1));
     }
 
@@ -1030,15 +1050,15 @@ mod tests {
             ..Draws::default()
         };
         let v = apply_movement_spread(
-            [1.0, 0.0, 0.0],
-            [0.0, 0.0, 1.0],
-            [1.0, 0.0, 0.0],
+            Vec3::new(1.0, 0.0, 0.0),
+            Vec3::new(0.0, 0.0, 1.0),
+            Vec3::new(1.0, 0.0, 0.0),
             0.0,
             [RIGHT_ANGLE, 0.0],
             0.1,
             &mut draws,
         );
-        assert!(near(v, [0.0, 1.0, 0.0]), "{v:?}");
+        assert!(near(v, Vec3::new(0.0, 1.0, 0.0)), "{v:?}");
     }
 
     /// `ApplyMovementSpread` 0x0057C340: the first axis's turn, then the second's on its result.
@@ -1051,15 +1071,15 @@ mod tests {
         };
         // X about Z is Y; Y about X is Z. The other order would give Y.
         let v = apply_movement_spread(
-            [1.0, 0.0, 0.0],
-            [0.0, 0.0, 1.0],
-            [1.0, 0.0, 0.0],
+            Vec3::new(1.0, 0.0, 0.0),
+            Vec3::new(0.0, 0.0, 1.0),
+            Vec3::new(1.0, 0.0, 0.0),
             1.0,
             [RIGHT_ANGLE, RIGHT_ANGLE],
             1.0,
             &mut draws,
         );
-        assert!(near(v, [0.0, 0.0, 1.0]), "{v:?}");
+        assert!(near(v, Vec3::new(0.0, 0.0, 1.0)), "{v:?}");
     }
 
     /// `ApplyMovementSpread` 0x0057C340 (0x0057C3E5-0x0057C3ED, 0x0057C45B-0x0057C463): a spread of 0 neither turns nor
@@ -1072,16 +1092,16 @@ mod tests {
             ..Draws::default()
         };
         let v = apply_movement_spread(
-            [1.0, 0.0, 0.0],
-            [0.0, 0.0, 1.0],
-            [0.0, 1.0, 0.0],
+            Vec3::new(1.0, 0.0, 0.0),
+            Vec3::new(0.0, 0.0, 1.0),
+            Vec3::new(0.0, 1.0, 0.0),
             1.0,
             [0.0, RIGHT_ANGLE],
             1.0,
             &mut draws,
         );
         // About Y alone: X goes to -Z.
-        assert!(near(v, [0.0, 0.0, -1.0]), "{v:?}");
+        assert!(near(v, Vec3::new(0.0, 0.0, -1.0)), "{v:?}");
         assert_eq!(draws.signed_made, 1);
         let mut draws = Draws {
             unit: vec![0.0],
@@ -1089,15 +1109,15 @@ mod tests {
             ..Draws::default()
         };
         let v = apply_movement_spread(
-            [1.0, 0.0, 0.0],
-            [0.0, 0.0, 1.0],
-            [0.0, 1.0, 0.0],
+            Vec3::new(1.0, 0.0, 0.0),
+            Vec3::new(0.0, 0.0, 1.0),
+            Vec3::new(0.0, 1.0, 0.0),
             1.0,
             [f32::NAN, 0.0],
             1.0,
             &mut draws,
         );
-        assert!(v.iter().all(|x| x.is_nan()), "{v:?}");
+        assert!(v.to_array().iter().all(|x| x.is_nan()), "{v:?}");
         assert_eq!(draws.signed_made, 1);
     }
 
@@ -1111,9 +1131,9 @@ mod tests {
             ..Draws::default()
         };
         let v = apply_movement_spread(
-            [1.0, 0.0, 0.0],
-            [0.0, 0.0, 1.0],
-            [1.0, 0.0, 0.0],
+            Vec3::new(1.0, 0.0, 0.0),
+            Vec3::new(0.0, 0.0, 1.0),
+            Vec3::new(1.0, 0.0, 0.0),
             1.0,
             [0.3, 0.0],
             1.0,
@@ -1122,7 +1142,7 @@ mod tests {
         let angle = (0.5_f64 * f64::from(0.3_f32)) as f32;
         assert_eq!(
             v,
-            crate::math::angle::rotate_about_axis([1.0, 0.0, 0.0], [0.0, 0.0, 1.0], angle)
+            Vec3::new(1.0, 0.0, 0.0).rotate_about_axis(Vec3::new(0.0, 0.0, 1.0), angle)
         );
     }
 

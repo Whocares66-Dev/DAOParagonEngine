@@ -14,6 +14,7 @@ use crate::render::material::{
     DaoStatic, DaoStaticParams, DefaultTextures, PointLight as ObjectLight, StaticVariant, vector,
 };
 use crate::render::render_path::{AreaLight, AreaLook, PathMaterials, Vanilla};
+use crate::vector::{ToCore, ToGlam};
 use bevy::asset::RenderAssetUsages;
 use bevy::image::{CompressedImageFormats, ImageAddressMode, ImageSampler, ImageSamplerDescriptor, ImageType};
 use bevy::math::Rect;
@@ -5779,7 +5780,7 @@ pub fn draw_made(
                     crate::world::area::Placed {
                         template: o.resref.clone(),
                         tag: o.tag.clone(),
-                        at: Vec3::from_array(o.position),
+                        at: o.position.glam(),
                         turn: Quat::from_rotation_z(o.facing().to_radians()),
                         active: o.active,
                         vars: Vec::new(),
@@ -6953,7 +6954,7 @@ const EVENT_ENTER: i32 = 0x8;
 /// What an area's load made of its objects ([`make_area_contents`]).
 struct MadeObjects {
     triggers: std::collections::HashMap<u32, crate::world::area::TriggerShape>,
-    outlines: Vec<(u32, Vec<[f32; 2]>)>,
+    outlines: Vec<(u32, Vec<paragon_core::math::Vec2>)>,
     placeables: usize,
     creatures: usize,
     drawn: usize,
@@ -7059,9 +7060,9 @@ fn make_area_contents(
             wp.saved.as_ref().map(|s| s.id()),
             &wp.tag,
             &wp.template,
-            wp.at.to_array(),
+            wp.at.core(),
             wp.active,
-            wp.turn.to_array(),
+            wp.turn.core(),
         );
         // Its map note, which the area map shows while it is enabled (CCWayPoint load, exe 0x007C4522).
         if let Some(o) = world.0.get_mut(id) {
@@ -7107,7 +7108,7 @@ fn make_area_contents(
             &placed.tag,
             &placed.template,
             area_object,
-            placed.at.to_array(),
+            placed.at.core(),
         );
         if let Some(o) = world.0.get_mut(object) {
             o.active = placed.active;
@@ -7119,7 +7120,7 @@ fn make_area_contents(
             // the hero's walk to the use spot. The walk grid's patch was right: `doors::placeable_patches` stamps again
             // when the facing changes (#80). INFERRED: that the engine's load sets the orientation before AddToScene
             // (the order inside CCPlaceable's load is not read).
-            o.load_rotation(placed.turn.to_array());
+            o.load_rotation(placed.turn.core());
             // Its state from the area's InitialState, as the engine's load sets it
             // (SetPlaceableState(InitialState, 1): no transition, the state's idle and patch).
             o.state.insert(paragon_core::PLACEABLE_STATE, placed.state.max(0));
@@ -7236,7 +7237,7 @@ fn make_area_contents(
                 restored: t.placed.saved.is_some(),
                 tag: &t.placed.tag,
                 template: &t.placed.template,
-                at: t.placed.at.to_array(),
+                at: t.placed.at.core(),
                 active: t.placed.active,
                 template_locals: template.map(|tt| paragon_core::area_rules::TemplateLocals {
                     script: tt.script,
@@ -7248,7 +7249,7 @@ fn make_area_contents(
         );
         // Its orientation as placed or saved (the common read 0x00698ED0), which a save writes back.
         if let Some(o) = world.0.get_mut(id) {
-            o.load_rotation(t.placed.turn.to_array());
+            o.load_rotation(t.placed.turn.core());
         }
         if let Some(saved) = &t.placed.saved {
             crate::scripting::install_data::with_install_data(&mut world.0, &install.0, |f| {
@@ -7256,7 +7257,7 @@ fn make_area_contents(
             });
         }
         if (t.kind == 5 || t.kind < 0) && t.outline.len() >= 3 {
-            made.outlines.push((id, t.outline.iter().map(Vec2::to_array).collect()));
+            made.outlines.push((id, t.outline.iter().map(|p| p.core()).collect()));
         }
         made.triggers.insert(id, t.shape());
     }
@@ -7289,7 +7290,7 @@ fn make_area_contents(
             &placed.tag,
             &placed.template,
             area_object,
-            placed.at.to_array(),
+            placed.at.core(),
         );
         // Its script and its template's variables, the instance's ints over them; then the
         // engine's EVENT_TYPE_SPAWN (3), which the creature's script (creature_core) handles.
@@ -7429,7 +7430,7 @@ fn make_area_contents(
             area_object,
             &st.tag,
             &st.template,
-            st.at.to_array(),
+            st.at.core(),
             st.active,
             crate::world::area::template_script(&install.0, &format!("{}.utm", st.template)).map(|tt| {
                 paragon_core::area_rules::TemplateLocals {

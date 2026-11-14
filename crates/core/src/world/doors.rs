@@ -3,6 +3,8 @@
 //! are arrays in the game's space (z up). The app reads the install's tables, the walk grid and the scene, calls these and acts on
 //! the answer.
 
+use crate::math::Vec2;
+use crate::math::Vec3;
 use crate::world::Object;
 
 /// A placeable's aim point, `CCPlaceable` slot 29 (`0x0074D580`, the point `Combat::LineOfSight` `0x0067C750` rays to; DAOLib
@@ -10,16 +12,16 @@ use crate::world::Object;
 /// node's world translation and w, `ObjectNode::UpdateAndGetWorldTranslation` 0x0055DE20: its world matrix's translation
 /// column), that point over its w (`Vector4f::NormalizedW` 0x00452EF0, called at 0x0074D5F1) REPLACES the place, it is not added to it
 /// ([`crate::combat::attack::placeable_strike_point`] finds the node).
-pub fn aim_point(position: [f32; 3], node: Option<[f32; 4]>) -> [f32; 3] {
+pub fn aim_point(position: Vec3, node: Option<[f32; 4]>) -> Vec3 {
     match node {
         // `Vector4f::NormalizeW` 0x004D4650: 0x004D4668 `FCOMP float [0x00b190a4]` (0.0) of -|w|, 0x004D4673 `JNZ` when below it or
         // unordered: only a w of 0 is replaced by 1 (0x004D4675 `FLD1`), so the point is kept; any other (a NaN too) scales it
         // by the float reciprocal (0x004D468B `FDIVRP`, 0x004D46AA `MULPS`).
         Some([x, y, z, w]) if w != 0.0 => {
             let k = 1.0 / w;
-            [x * k, y * k, z * k]
+            Vec3::new(x * k, y * k, z * k)
         }
-        Some([x, y, z, _]) => [x, y, z],
+        Some([x, y, z, _]) => Vec3::new(x, y, z),
         None => position,
     }
 }
@@ -48,9 +50,9 @@ pub fn patch_index(state: i32) -> Option<usize> {
 }
 
 /// A placeable's facing as a direction on the ground: GetFacing's degrees, 0 along +y turned as the models are.
-pub fn facing_direction(degrees: f32) -> [f32; 2] {
+pub fn facing_direction(degrees: f32) -> Vec2 {
     let turn = degrees.to_radians();
-    [-turn.sin(), turn.cos()]
+    Vec2::new(-turn.sin(), turn.cos())
 }
 
 /// What a detected-trap check of a placeable does to the walk grid's count: made when the trap is detected and the grid has not
@@ -163,8 +165,8 @@ pub fn body_bag_radius(bag_space: f32, personal_space: f32) -> f32 {
 
 /// Where the one spot is tried for a placeable with no patch: the user's own place within that radius of the centre, else on the line
 /// from the centre to the user at that radius.
-pub fn no_patch_spot(at: [f32; 2], user: [f32; 2], radius: f32) -> [f32; 2] {
-    let (dx, dy) = (user[0] - at[0], user[1] - at[1]);
+pub fn no_patch_spot(at: Vec2, user: Vec2, radius: f32) -> Vec2 {
+    let (dx, dy) = (user.x - at.x, user.y - at.y);
     if (dx * dx + dy * dy).sqrt() <= radius {
         return user;
     }
@@ -175,7 +177,7 @@ pub fn no_patch_spot(at: [f32; 2], user: [f32; 2], radius: f32) -> [f32; 2] {
     } else {
         (0.0, 0.0)
     };
-    [at[0] + nx * radius, at[1] + ny * radius]
+    Vec2::new(at.x + nx * radius, at.y + ny * radius)
 }
 
 /// The reach of GetSafeLocation for that one spot: 1.5 m for a door, 3 m for another placeable.
@@ -223,7 +225,7 @@ mod tests {
     #[test]
     fn a_dead_placeable_removed_when_dead_loses_its_patch() {
         let mut world = crate::World::default();
-        let id = world.add(ObjectType::Placeable, "p", "p", 0, [0.0; 3]);
+        let id = world.add(ObjectType::Placeable, "p", "p", 0, Vec3::ZERO);
         let o = world.get_mut(id).unwrap();
         o.state.insert("health", 0);
         assert!(patch_lost_dead(world.get(id).unwrap(), || true));
@@ -237,14 +239,14 @@ mod tests {
 
     #[test]
     fn the_aim_point_is_the_node_in_place_of_the_position() {
-        assert_eq!(aim_point([10.0, 20.0, 1.0], None), [10.0, 20.0, 1.0]);
+        assert_eq!(aim_point(Vec3::new(10.0, 20.0, 1.0), None), Vec3::new(10.0, 20.0, 1.0));
         assert_eq!(
-            aim_point([10.0, 20.0, 1.0], Some([1.0, 2.0, 0.5, 1.0])),
-            [1.0, 2.0, 0.5]
+            aim_point(Vec3::new(10.0, 20.0, 1.0), Some([1.0, 2.0, 0.5, 1.0])),
+            Vec3::new(1.0, 2.0, 0.5)
         );
         assert_eq!(
-            aim_point([10.0, 20.0, 1.0], Some([2.0, 4.0, 1.0, 2.0])),
-            [1.0, 2.0, 0.5]
+            aim_point(Vec3::new(10.0, 20.0, 1.0), Some([2.0, 4.0, 1.0, 2.0])),
+            Vec3::new(1.0, 2.0, 0.5)
         );
     }
 
@@ -280,15 +282,24 @@ mod tests {
     fn a_placeable_with_no_patch_tries_the_user_within_four_personal_spaces_else_the_line() {
         let radius = no_patch_radius(0.5);
         assert_eq!(radius, 2.0);
-        assert_eq!(no_patch_spot([0.0, 0.0], [1.0, 0.0], radius), [1.0, 0.0]);
-        assert_eq!(no_patch_spot([0.0, 0.0], [10.0, 0.0], radius), [2.0, 0.0]);
+        assert_eq!(
+            no_patch_spot(Vec2::new(0.0, 0.0), Vec2::new(1.0, 0.0), radius),
+            Vec2::new(1.0, 0.0)
+        );
+        assert_eq!(
+            no_patch_spot(Vec2::new(0.0, 0.0), Vec2::new(10.0, 0.0), radius),
+            Vec2::new(2.0, 0.0)
+        );
         // On the centre itself: within the radius.
-        assert_eq!(no_patch_spot([3.0, 3.0], [3.0, 3.0], radius), [3.0, 3.0]);
+        assert_eq!(
+            no_patch_spot(Vec2::new(3.0, 3.0), Vec2::new(3.0, 3.0), radius),
+            Vec2::new(3.0, 3.0)
+        );
     }
 
     #[test]
     fn facing_zero_is_along_plus_y() {
-        let [x, y] = facing_direction(0.0);
+        let Vec2 { x, y } = facing_direction(0.0);
         assert!(x.abs() < 1e-6 && (y - 1.0).abs() < 1e-6);
     }
 
@@ -302,7 +313,7 @@ mod tests {
         /// Fixture: a fade an alpha effect left on the door before its write.
         const ALPHA_EFFECT_LEFT: f32 = 0.25;
         let mut world = crate::World::default();
-        let id = world.add(ObjectType::Placeable, "d", "d", 0, [0.0; 3]);
+        let id = world.add(ObjectType::Placeable, "d", "d", 0, Vec3::ZERO);
         let o = world.get_mut(id).unwrap();
         o.fade_scale = ALPHA_EFFECT_LEFT;
         set_door_fade_scale(o, true);

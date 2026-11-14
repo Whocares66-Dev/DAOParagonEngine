@@ -3,6 +3,7 @@
 //! abilities, its tactics, its weapons and its body. The fight itself is played by the host (attack.rs, ability.rs,
 //! melee_ring.rs, aoe.rs, decay.rs and body_bag.rs are its rules); the functions here answer from that state.
 
+use crate::math::{Quat, Vec3};
 pub(crate) mod abilities;
 pub(crate) mod ability;
 pub(crate) mod aoe;
@@ -55,7 +56,7 @@ pub struct CastRecord {
     /// The impacts' counter (+0xC): an animation's impact (`0x006AF430`) gives it as int 2 and then adds 1.
     pub hits: i32,
     /// The current command's vector 0 (+0x10), by `SetAbilityResult`: an animation's impact's location 0.
-    pub point: [f32; 3],
+    pub point: Vec3,
     /// The current command's object 1, the item (+0x3C), by `SetAbilityResult`: an animation's impact's object 1 for an
     /// item ability.
     pub item: u32,
@@ -71,7 +72,7 @@ impl CastRecord {
         target: OBJECT_INVALID,
         resistance: i32::MIN,
         hits: 1,
-        point: [0.0; 3],
+        point: Vec3::ZERO,
         item: OBJECT_INVALID,
         projectile_target: 0,
     };
@@ -115,27 +116,27 @@ pub struct CreatureData {
     /// id is the node the engine finds, `0x00547D20`), in the game's space: the animated nodes' world positions as
     /// the host last placed them. The host writes them as it writes the creature's place; the melee rings 1 to 9
     /// are centred on them (melee_ring.rs, DAOLib dev/TURN_BASED.md).
-    pub crust_nodes: Vec<(i32, [f32; 3])>,
+    pub crust_nodes: Vec<(i32, Vec3)>,
     /// What its rings' centres were last made from (`CCCreature::UpdateMeleeRingCentre` 0x006A3060 stores each ring's centre at
     /// the ring's +0..+0xC): the place, orientation and crust nodes as they stood then. The rings are placed from this, not the
     /// creature's place now ([`crate::combat::melee_ring`]); none until it is first made.
     pub ring_anchor: Option<crate::combat::melee_ring::RingAnchor>,
     /// The world rotation of each of [`Self::crust_nodes`] (x, y, z, w; the node's slot 0xC, as `GetModelEyePlacement` 0x006CA450
     /// reads the hook's), in the same order; empty where the host gave none (each is then no turn).
-    pub crust_turns: Vec<[f32; 4]>,
+    pub crust_turns: Vec<Quat>,
     /// The model's own world rotation (the object's slot 0x10, which `GetModelEyePlacement` hands out as the eyes' orientation); none
     /// where the host gave none (no turn).
-    pub model_turn: Option<[f32; 4]>,
+    pub model_turn: Option<Quat>,
     /// Where its model's node `Prop01` (the right hand) is, in the game's space, as the host last posed it: where a plain
     /// ranged attack's arrow is held and leaves from (0x007E80E0, DAOLib dev/COMBAT.md:149); none where it has no such node.
-    pub prop01: Option<[f32; 3]>,
+    pub prop01: Option<Vec3>,
     /// How far its model's node `head` is above the model's own z, as the host last posed it (slot 0x1B0, 0x006A1A30 with 1;
     /// the attack's sight test raises each end by it, 0x0067C750); none with no model or no such node (then 1.75 m).
     pub head: Option<f32>,
     /// Where its model's node named "root" is, in the game's space (the node's slots 8 and 0xC asked with the identity: its world
     /// place and rotation (x, y, z, w) as the host last posed it), none with no model or no such node. The sync-align's record keeps
     /// the node (`UpdateRecord` 0x007C17C0's `FindRootNodeByName`) and `AdjustRootMotion` (0x007C1B70) reads its place.
-    pub root_node: Option<([f32; 3], [f32; 4])>,
+    pub root_node: Option<(Vec3, Quat)>,
     /// The byte at creature +0xB80: seen by the party. Set when an active party member's `AddPerceived` (0x006B3240, the
     /// APPEAR path, 0x006B3291) takes this creature into its list; cleared when the controlled creature's update loses it
     /// (`UpdatePerception` 0x006B89B0, 0x006B8C2F), and at the creature's making (`InitMembers` 0x006B4070, 0x006B4163). The

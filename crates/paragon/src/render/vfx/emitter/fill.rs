@@ -3,6 +3,7 @@
 
 use crate::render::material::ATTRIBUTE_VFX_FRAME;
 use crate::render::vfx::emitter::{EmitterSim, Particle, is_ribbon, life_share};
+use crate::vector::ToGlam;
 use bevy::camera::primitives::Aabb;
 use bevy::mesh::Indices;
 use bevy::prelude::*;
@@ -96,7 +97,7 @@ pub(crate) fn evaluate_age_map(keys: &[daolib_sys::AgeKey], t: f32) -> (Vec4, f3
 /// A particle's axes A and B (+0x40, +0x50), as its birth and its steps left them (`InitOrientation` 0x0057C520,
 /// `UpdateOrientation` 0x0057C7B0).
 fn axes_of(p: &Particle) -> (Vec3, Vec3) {
-    (Vec3::from_array(p.axes.a), Vec3::from_array(p.axes.b))
+    (p.axes.a.glam(), p.axes.b.glam())
 }
 
 /// An emitter's quads (the fill, 0x00550860): each particle's colour and two scales from the age
@@ -306,6 +307,7 @@ fn ribbon_quads(sim: &EmitterSim, emitter: &Emitter, emitter_at: Vec3, opacity: 
 mod tests {
     use super::*;
     use crate::render::vfx::emitter::Live;
+    use crate::vector::ToCore;
     use bevy::asset::RenderAssetUsages;
     use bevy::mesh::{PrimitiveTopology, VertexAttributeValues};
 
@@ -528,9 +530,9 @@ mod tests {
         let emitter = physics_emitter([1.0; 4], 1.0, 1.0);
         let mut p = particle(Vec3::ZERO, 1.0, 0.0);
         p.axes = paragon_core::particle_orientation::Axes {
-            a: Vec3::Y.to_array(),
-            b: Vec3::Z.to_array(),
-            normal: Vec3::Y.cross(Vec3::Z).to_array(),
+            a: Vec3::Y.core(),
+            b: Vec3::Z.core(),
+            normal: Vec3::Y.cross(Vec3::Z).core(),
         };
         let filled = tangent_fill(&emitter, vec![p], 1.0, 1.0).unwrap();
         for t in filled.tangents {
@@ -810,9 +812,9 @@ mod tests {
             angle,
             frame: 0.0,
             axes: paragon_core::particle_orientation::Axes {
-                a: axes.0.to_array(),
-                b: axes.1.to_array(),
-                normal: axes.0.cross(axes.1).to_array(),
+                a: axes.0.core(),
+                b: axes.1.core(),
+                normal: axes.0.cross(axes.1).core(),
             },
         }
     }
@@ -828,23 +830,23 @@ mod tests {
     /// The A and B InitOrientation (0x0057C520) gives the newborn `p` by the emitter's facing.
     fn axes_of(emitter: &Emitter, p: &Particle, eye: &Eye) -> (Vec3, Vec3) {
         let eye = paragon_core::particle_orientation::Eye {
-            at: eye.at.to_array(),
-            forward: eye.forward.to_array(),
-            up: eye.up.to_array(),
-            right: eye.right.to_array(),
+            at: eye.at.core(),
+            forward: eye.forward.core(),
+            up: eye.up.core(),
+            right: eye.right.core(),
         };
         let node = [p.axes.a, p.axes.b, p.axes.normal];
         let mut axes = p.axes;
         paragon_core::particle_orientation::sprite_particle_init_orientation(
             emitter.orientation_behavior,
             &eye,
-            p.position.to_array(),
-            p.velocity.to_array(),
+            p.position.core(),
+            p.velocity.core(),
             node,
             p.angle,
             &mut axes,
         );
-        (Vec3::from_array(axes.a), Vec3::from_array(axes.b))
+        (axes.a.glam(), axes.b.glam())
     }
 
     fn facing(orientation_behavior: u32) -> Emitter {
@@ -867,11 +869,7 @@ mod tests {
 
     /// `Vector3::RotateAboutAxis` (0x0053DFA0), as InitOrientation turns A and B (0x0057C761, 0x0057C77F).
     fn turned(v: Vec3, axis: Vec3, angle: f32) -> Vec3 {
-        Vec3::from_array(paragon_core::math::angle::rotate_about_axis(
-            v.to_array(),
-            axis.to_array(),
-            angle,
-        ))
+        v.core().rotate_about_axis(axis.core(), angle).glam()
     }
 
     /// `Vector3::NormalizedPair` (0x0057BDF0): each of the two scaled to unit length.
@@ -949,12 +947,10 @@ mod tests {
         let p = newborn(Vec3::ZERO, Vec3::X, f32::NAN, (Vec3::X, Vec3::Y));
         let (a, b) = axes_of(&facing(2), &p, &birth_eye());
         assert!(
-            Vec3::from_array(paragon_core::math::angle::rotate_about_axis(
-                [1.0, 0.0, 0.0],
-                [0.0, 0.0, 1.0],
-                f32::NAN
-            ))
-            .is_nan()
+            paragon_core::math::Vec3::X
+                .rotate_about_axis(paragon_core::math::Vec3::Z, f32::NAN)
+                .glam()
+                .is_nan()
         );
         assert!(a.is_nan() && b.is_nan(), "{a} {b}");
     }

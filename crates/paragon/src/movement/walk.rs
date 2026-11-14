@@ -12,6 +12,7 @@ use crate::movement::transition::{
     turn_rate, turn_row, turn_yaw_scale,
 };
 use crate::movement::walkgrid::WalkGrid;
+use crate::vector::{ToCore, ToGlam};
 use crate::world::level::{ClipTree, Install, LevelName, Walker};
 use bevy::asset::RenderAssetUsages;
 use bevy::mesh::{Indices, PrimitiveTopology};
@@ -167,7 +168,7 @@ pub fn safe_spot_of(
             Some([found.x, found.y, z])
         }
         None => match get_safe_location(grid, at, max_radius, mover.stamp_radius(), reachable, probe) {
-            SafeSearch::Found(spot) => Some(spot),
+            SafeSearch::Found(spot) => Some(spot.to_array()),
             SafeSearch::Stopped(_) | SafeSearch::Nothing => None,
         },
     }
@@ -202,7 +203,7 @@ pub fn get_safe_location(
         let z = if p == centre { snapped } else { grid.grid_height_at(p) }; // CALL 0x0073E5CC
         ray_clear(ground.as_ref(), probe, [p.x, p.y, z])
     };
-    let point = [x, y, snapped];
+    let point = paragon_core::math::Vec3::new(x, y, snapped);
     if grid.is_free(centre, stamp_radius) && ray(centre) {
         return SafeSearch::Found(point);
     }
@@ -231,7 +232,7 @@ pub fn get_safe_location(
         Some(found) => {
             let seed = grid.grid_height_at(found); // CALL 0x0073E675
             let z = ground.map_or(seed, |g| g.height([found.x, found.y, seed]));
-            SafeSearch::Found([found.x, found.y, z])
+            SafeSearch::Found(Vec3::new(found.x, found.y, z).core())
         }
         None => SafeSearch::Nothing,
     }
@@ -263,7 +264,7 @@ fn ray_clear(ground: Option<&crate::movement::ground::Ground>, probe: &paragon_c
         (Some(blocker), Some(own)) => own <= blocker,
         (Some(_), None) => false,
     };
-    passes && probe.creatures_clear([at[0], at[1]])
+    passes && probe.creatures_clear(Vec2::new(at[0], at[1]).core())
 }
 
 /// Part of `ScriptCommand::ISLOCATIONSAFE`: `ISLOCATIONSAFE`'s test (0x0065AF40 over `CCArea::IsLocationSafe` 0x0073DE70, creatureCheck 0): the grid's IsFree at the
@@ -475,12 +476,14 @@ pub(crate) fn click_route(
             // PlayerSteering::MoveToPoint's two filters (0x00764020: the repeat within 1000 ms and 0.1 m, and the walk's own
             // goal, B+0x30, within 0.1 m) are the core's `group_move`; the click's order received (90) and its training
             // event (1073) the core's `move_click` (0x0070C9A0, 0x0070BE80).
-            let ground = |spot: [f32; 3], toward: [f32; 3]| crate::movement::follow::free_toward(&grid.0, spot, toward);
+            let ground = |spot: paragon_core::math::Vec3, toward: paragon_core::math::Vec3| {
+                crate::movement::follow::free_toward(&grid.0, spot, toward)
+            };
             // The group move is asked with run 1, a literal (0x00764122): a click runs the party whatever the run/walk
             // toggle (+0x4A8), which only the steering reads (PlayerSteering::ReadInput 0x00763A00). Whether the walk then
             // runs is the move update's, on a long path only (`runs`, 0x007A9130).
             let run = true;
-            let point = [hit.x, hit.y, height.unwrap_or(at.translation.z)];
+            let point = Vec3::new(hit.x, hit.y, height.unwrap_or(at.translation.z)).core();
             match install.as_ref() {
                 Some(install) => {
                     crate::input::controls::order_functions(&mut world, &install.0, &mut cache, talks.as_deref(), |f| {
@@ -771,9 +774,9 @@ fn walk(
         .map(|i| crate::scripting::install_data::InstallData::new(&i.0, None));
     let frame_dt = time.delta_secs();
     // Where each drawn creature stands this frame, kept as each walker moves: the obstacles of the walkers after it.
-    let mut positions: std::collections::HashMap<u32, [f32; 3]> = walkers
+    let mut positions: std::collections::HashMap<u32, paragon_core::math::Vec3> = walkers
         .iter()
-        .filter_map(|(_, at, _, _, _, _, object, _, _, _, _)| object.map(|o| (o.0, at.translation.to_array())))
+        .filter_map(|(_, at, _, _, _, _, object, _, _, _, _)| object.map(|o| (o.0, at.translation.core())))
         .collect();
     for (
         entity,
@@ -815,10 +818,10 @@ fn walk(
                 .unwrap_or(Vec2::ZERO)
         });
         // The path's points over the ground, for the follower (`AdvanceAlongPath` 0x00A63F40).
-        let points: Vec<[f32; 2]> = if drive.is_some() {
+        let points: Vec<paragon_core::math::Vec2> = if drive.is_some() {
             Vec::new()
         } else {
-            walker.path.iter().map(|p| [p.x, p.y]).collect()
+            walker.path.iter().map(|p| p.truncate().core()).collect()
         };
         // #34: its run (speed and cycle) where its move runs and it has one, else its walk.
         let run = walker.running && walker.run.is_some();
@@ -956,17 +959,16 @@ fn walk(
             let aimed = if drive.is_some() {
                 way
             } else {
-                Vec2::from(
-                    aim_along_path(
-                        here.to_array(),
-                        &points,
-                        walker.next,
-                        0.0,
-                        pace * ms_seconds(ms),
-                        walker.move_dir.to_array(),
-                    )
-                    .direction,
+                aim_along_path(
+                    here.core(),
+                    &points,
+                    walker.next,
+                    0.0,
+                    pace * ms_seconds(ms),
+                    walker.move_dir.core(),
                 )
+                .direction
+                .glam()
             };
             // `EnterStart` (0x00A6AE30) takes the angle between the move direction and the facing with no test for a zero one.
             let angle = turn_between(walker.facing, f32::atan2(-aimed.x, aimed.y));
@@ -1015,7 +1017,7 @@ fn walk(
         {
             let along = |a: f32| {
                 let v = Vec2::from_angle(a + std::f32::consts::FRAC_PI_2);
-                [v.x, v.y, 0.0]
+                Vec3::new(v.x, v.y, 0.0).core()
             };
             let drawn = object.is_some_and(|o| paragon_core::drawn(&script.0, o.0));
             let held_clip = root.as_deref().is_some_and(RootMotion::is_root_motion_clip_held);
@@ -1026,7 +1028,7 @@ fn walk(
                 drawn,
                 held_clip,
             );
-            let [dx, dy, _] = set.desired();
+            let paragon_core::math::Vec3 { x: dx, y: dy, .. } = set.desired();
             walker.desired_facing = Vec2::new(dx, dy);
             let angle = turn_between(walker.facing, target);
             let degrees = angle.abs().to_degrees();
@@ -1139,19 +1141,16 @@ fn walk(
                 None => {
                     let first = walker.path.first().copied();
                     let fresh = walker.followed != first;
-                    let from = at.translation.to_array();
+                    let from = at.translation.core();
                     let target_direction = walker.move_target.and_then(|target| {
                         let f = paragon_core::Functions::new(&mut script.bypass_change_detection().0);
-                        paragon_core::strafe::aim_point(&f, target, from).map(|[px, py, pz]| {
-                            let [fx, fy, fz] = from;
-                            paragon_core::math::angle::normalized([px - fx, py - fy, pz - fz])
-                        })
+                        paragon_core::strafe::aim_point(&f, target, from).map(|point| (point - from).normalized())
                     });
                     let follow = follow_path(FollowPathInput {
                         remaining: distance_to_end(&walker, at.translation),
                         guard,
                         travel_left,
-                        here: here.to_array(),
+                        here: here.core(),
                         path: &points,
                         next: walker.next,
                         // The path's stop radius (`MovementPath` +0x90): no writer is known, the exe's object is not cleared
@@ -1159,7 +1158,7 @@ fn walk(
                         stop_radius: 0.0,
                         step: step_length(walker.speed, ms),
                         slope,
-                        previous: walker.move_dir.to_array(),
+                        previous: walker.move_dir.core(),
                         fresh: fresh || walker.move_dir == Vec2::ZERO,
                         target_direction,
                     });
@@ -1167,11 +1166,11 @@ fn walk(
                     match follow.step {
                         Some(followed) => {
                             walker.followed = first;
-                            walker.move_dir = Vec2::from(followed.move_dir);
-                            walker.desired_facing = Vec2::from(followed.desired_facing);
+                            walker.move_dir = followed.move_dir.glam();
+                            walker.desired_facing = followed.desired_facing.glam();
                             // `SlopeFactor` (0x00A63450) leaves 1 on the frame the band stopped the controller.
                             walker.slope = Some(followed.slope);
-                            (Vec2::from(followed.position), followed.passed)
+                            (followed.position.glam(), followed.passed)
                         }
                         // `SlopeFactor` is not called: the factor of the last frame that stepped stays.
                         None => {
@@ -1255,7 +1254,7 @@ fn walk(
         // motion (used where the clip has no turn of its own).
         let aim = walker.move_target.filter(|_| strafe.is_some()).and_then(|target| {
             let f = paragon_core::Functions::new(&mut script.bypass_change_detection().0);
-            let from = at.translation.to_array();
+            let from = at.translation.core();
             paragon_core::strafe::aim_point(&f, target, from).map(|p| paragon_core::strafe::aim_yaw(from, p))
         });
         let toward = match walker.motion {
@@ -1387,9 +1386,9 @@ fn walk(
             // in combat (+0x6F).
             let z = at.translation.z;
             let flags = compute_move_flags(&MoveInput {
-                move_direction: walker.move_dir.extend(0.0).to_array(),
-                desired_facing: walker.desired_facing.extend(0.0).to_array(),
-                facing: heading.extend(0.0).to_array(),
+                move_direction: walker.move_dir.extend(0.0).core(),
+                desired_facing: walker.desired_facing.extend(0.0).core(),
+                facing: heading.extend(0.0).core(),
                 speed: anim_speed,
                 z,
                 previous_z: walker.anim_z,
@@ -1412,7 +1411,7 @@ fn walk(
                 run_speed,
                 || {
                     if lean_asked {
-                        walker.lean.update(dt, heading.to_array())
+                        walker.lean.update(dt, heading.core())
                     } else {
                         0.0
                     }
@@ -1605,13 +1604,13 @@ fn walk(
         let stepped = (feet - at.translation).truncate();
         at.translation = feet;
         if let Some(o) = object {
-            positions.insert(o.0, feet.to_array());
+            positions.insert(o.0, feet.core());
             if stepped.length_squared() > 1e-10 {
                 script
                     .bypass_change_detection()
                     .0
                     .move_direction
-                    .insert(o.0, stepped.to_array());
+                    .insert(o.0, stepped.core());
             }
         }
     }
@@ -1619,12 +1618,7 @@ fn walk(
 
 /// `MovementController::StepPosition` (0x00A63D50), the rule in paragon_core::movement.
 pub(crate) fn step_position(here: Vec2, direction: Vec2, speed: f32, dt: f32) -> Vec2 {
-    Vec2::from(paragon_core::movement::step_position(
-        here.to_array(),
-        direction.to_array(),
-        speed,
-        dt,
-    ))
+    paragon_core::movement::step_position(here.core(), direction.core(), speed, dt).glam()
 }
 
 /// A creature's step to `next` by its controller (0x006B6880, from the creature update 0x006BBA30; the move of
@@ -1637,7 +1631,7 @@ pub(crate) fn controller_move(
     script: &mut crate::scripting::ScriptWorld,
     data: Option<&dyn paragon_core::Data>,
     object: u32,
-    positions: &std::collections::HashMap<u32, [f32; 3]>,
+    positions: &std::collections::HashMap<u32, paragon_core::math::Vec3>,
     at: Vec3,
     next: Vec2,
     walker: &mut Walker,
@@ -1646,7 +1640,7 @@ pub(crate) fn controller_move(
     let mut f = paragon_core::Functions::new(&mut script.0);
     f.data = data;
     let capsule = f.controller_of(object);
-    let others = paragon_core::movement::obstacles(&f, object, positions, next.to_array());
+    let others = paragon_core::movement::obstacles(&f, object, positions, next.core());
     // A step that found no ground left the capsule apart from the creature: it starts from there.
     let start = walker
         .capsule
@@ -1665,17 +1659,17 @@ pub(crate) fn controller_move(
             .is_some_and(|v| *v != 0)
     });
     if manual {
-        walker.capsule = Some((at, Vec3::from_array(stepped.feet)));
+        walker.capsule = Some((at, stepped.feet.glam()));
         return at;
     }
     if stepped.grounded {
-        Vec3::from_array(stepped.feet)
+        stepped.feet.glam()
     } else {
         // 0x006B2220's airborne branch (0x006B22B3..0x006B22DF): the creature takes the capsule's x and y and
         // keeps its z, and the snap (0x006B1790 with 0) puts the capsule on the ground there, or at the
         // nearest safe place where it overlaps something, which the creature then takes too.
-        let kept = Vec3::new(stepped.feet[0], stepped.feet[1], at.z);
-        let snapped = Vec3::from_array(f.snap_placement(object, kept.to_array()));
+        let kept = Vec3::new(stepped.feet.x, stepped.feet.y, at.z);
+        let snapped = f.snap_placement(object, kept.core()).glam();
         let creature = if snapped.truncate().distance(kept.truncate()) > 1e-3 {
             snapped
         } else {
@@ -1699,7 +1693,7 @@ fn route_to_walker(route: Res<Route>, mut walkers: Query<&mut Walker, With<crate
 
 /// `MovementController::CornerFactor` (0x00A63450), the rule in paragon_core::movement.
 pub(crate) fn slope_factor(normal: Vec3, facing: Vec3) -> f32 {
-    paragon_core::movement::slope_factor(normal.to_array(), facing.to_array())
+    paragon_core::movement::slope_factor(normal.core(), facing.core())
 }
 
 #[cfg(test)]
@@ -1736,7 +1730,7 @@ mod physics_tests {
             half: 0.3,
             others: vec![paragon_core::Placed {
                 controller,
-                feet: [0.0; 3],
+                feet: Vec3::ZERO.core(),
             }],
             mover: None,
             discs: vec![],
@@ -1756,9 +1750,9 @@ mod physics_tests {
     /// Fixture: its centre's height over the feet.
     const BODY_ABOVE: f32 = 0.9;
     /// Fixture: the feet of the nearer of two controllers along the ray's diagonal.
-    const NEAR_FEET: [f32; 3] = [-0.1, -0.1, 0.0];
+    const NEAR_FEET: paragon_core::math::Vec3 = paragon_core::math::Vec3::new(-0.1, -0.1, 0.0);
     /// Fixture: the feet of the farther.
-    const FAR_FEET: [f32; 3] = [0.25, 0.25, 0.0];
+    const FAR_FEET: paragon_core::math::Vec3 = paragon_core::math::Vec3::new(0.25, 0.25, 0.0);
     /// Fixture: the probe's half size.
     const PROBE_HALF: f32 = 0.35;
 
@@ -1774,11 +1768,13 @@ mod physics_tests {
             },
             feet,
         };
-        let probe = |mover: Option<[f32; 3]>, other: Option<[f32; 3]>| paragon_core::SafeProbe {
-            half: PROBE_HALF,
-            others: other.map(body).into_iter().collect(),
-            mover: mover.map(body),
-            ..Default::default()
+        let probe = |mover: Option<paragon_core::math::Vec3>, other: Option<paragon_core::math::Vec3>| {
+            paragon_core::SafeProbe {
+                half: PROBE_HALF,
+                others: other.map(body).into_iter().collect(),
+                mover: mover.map(body),
+                ..Default::default()
+            }
         };
         let at = [0.0; 3];
         assert!(ray_clear(None, &probe(None, None), at), "nothing is hit");
@@ -1830,8 +1826,14 @@ mod physics_tests {
     /// A world with one creature in an area, at `at`.
     fn one_creature(at: [f32; 3]) -> (crate::scripting::ScriptWorld, u32) {
         let mut w = paragon_core::World::default();
-        let area = w.add(paragon_core::ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
-        let id = w.add(paragon_core::ObjectType::Creature, "c", "c", area, at);
+        let area = w.add(paragon_core::ObjectType::Area, "a", "a", w.module(), Vec3::ZERO.core());
+        let id = w.add(
+            paragon_core::ObjectType::Creature,
+            "c",
+            "c",
+            area,
+            paragon_core::math::Vec3::from_array(at),
+        );
         (crate::scripting::ScriptWorld(w), id)
     }
 
@@ -1847,7 +1849,7 @@ mod physics_tests {
         fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
             None
         }
-        fn ground_height(&self, _: [f32; 3]) -> Option<f32> {
+        fn ground_height(&self, _: paragon_core::math::Vec3) -> Option<f32> {
             Some(GROUND_Z)
         }
     }

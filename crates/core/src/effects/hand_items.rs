@@ -186,13 +186,14 @@ pub(crate) fn refresh_hand_item_stealth(f: &mut Functions<'_>, creature: u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::math::Vec3;
     use crate::world::{ObjectType, World};
 
     fn setup() -> (World, u32, u32) {
         let mut w = World::default();
         let creature = w.hero();
         let area = w.get(creature).unwrap().area;
-        let item = w.add(ObjectType::Item, "i", "i", area, [0.0; 3]);
+        let item = w.add(ObjectType::Item, "i", "i", area, Vec3::ZERO);
         w.get_mut(creature).unwrap().equipped.insert(0, item);
         (w, creature, item)
     }

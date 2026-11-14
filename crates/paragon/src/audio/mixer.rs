@@ -24,6 +24,7 @@ use crate::audio::occlusion::OcclusionState;
 use crate::audio::reverb::{BusOut, NO_SEND, ReverbBuses, ReverbInstance, ReverbPresets, SendTap};
 use crate::audio::soundbank::EventRef;
 use crate::audio::soundbank::{PcmData, SoundBank, Wave};
+use crate::vector::{ToCore, ToGlam};
 use bevy::audio::{ChannelCount, Decodable, SampleRate, Source};
 use bevy::prelude::*;
 use bevy::tasks::{AsyncComputeTaskPool, Task, block_on, futures_lite::future};
@@ -833,9 +834,9 @@ fn place_listener(
     let mode = world.0.interface.game_mode;
     let place = paragon_core::audio::update_sound_listener(
         mode,
-        cam_at.map(|v| v.to_array()),
-        player.single().ok().map(|p| to_game(p.translation()).to_array()),
-        playing.and(cam_at).map(|v| v.to_array()),
+        cam_at.core(),
+        player.single().ok().map(|p| to_game(p.translation()).core()),
+        playing.and(cam_at).core(),
         mixer.settings.listener_blend,
     );
     let paragon_core::audio::ListenerPlace::At(at) = place else {
@@ -847,7 +848,7 @@ fn place_listener(
         let right = to_game(cam.right().as_vec3());
         listener.right = Vec3::new(right.x, right.y, 0.0).try_normalize().unwrap_or(Vec3::X);
     }
-    listener.at = Vec3::from_array(at);
+    listener.at = at.glam();
     listener.placed = true;
 }
 

@@ -181,8 +181,14 @@ fn is_type_error(error: &str) -> bool {
 
 fn run(f: &LdfFunction, params: &[Declared], ret: Option<Declared>, valid: bool, any: Declared) -> Outcome {
     let mut world = World::default();
-    let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
-    let creature = world.add(ObjectType::Creature, "c", "c", area, [0.0; 3]);
+    let area = world.add(
+        ObjectType::Area,
+        "a",
+        "a",
+        world.module(),
+        paragon_core::math::Vec3::ZERO,
+    );
+    let creature = world.add(ObjectType::Creature, "c", "c", area, paragon_core::math::Vec3::ZERO);
     let mut machine = Machine::default();
     machine.caller = creature;
     // The compiler pushes the last argument first, so the first is on top; a vector's z is on top of its cells.

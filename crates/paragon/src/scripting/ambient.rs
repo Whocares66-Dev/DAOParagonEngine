@@ -3,6 +3,7 @@
 //! place in a level shown with no creature walked, which the check measures from.
 
 use super::ScriptWorld;
+use crate::vector::ToCore;
 use bevy::prelude::*;
 
 /// With no creature walked, the hero stands where the camera is (Bevy's (x, y, z) is the game's (x, -z, y)), so the ambient
@@ -19,6 +20,6 @@ pub(super) fn hero_at_camera(
     let at = camera.translation();
     let hero = world.0.hero();
     if let Some(h) = world.0.get_mut(hero) {
-        h.position = [at.x, -at.z, at.y];
+        h.position = Vec3::new(at.x, -at.z, at.y).core();
     }
 }

@@ -1,5 +1,6 @@
 //! Sound and music: the sounds the scripts ask the host for, kept on their objects, and the music's volume.
 
+use crate::math::Vec3;
 use crate::vm::commands::{
     ACTIVATE_SOUND_BY_TAG, PLAY_SOUND, PLAY_SOUND_OBJECT, PLAY_SOUND_SET, SET_MUSIC_INTENSITY,
     SET_MUSIC_VOLUME_STATE_BY_TAG, STOP_SOUND, STOP_SOUND_OBJECT,
@@ -18,11 +19,7 @@ pub enum SoundRequest {
     Gui { row: i32, column: &'static str },
     /// PlaySound (0x0065CEB0): an FMOD event path started once at the position its object had at
     /// the call (it does not follow the object); an unknown event fails silently.
-    Play {
-        event: String,
-        area: u32,
-        position: [f32; 3],
-    },
+    Play { event: String, area: u32, position: Vec3 },
     /// StopSound (0x00651190): every instance PlaySound started whose full path (the event's group
     /// path and name) equals it, exactly; a sound object's own event is not among them.
     Stop { event: String },

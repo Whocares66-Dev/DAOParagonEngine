@@ -27,6 +27,7 @@
 use crate::render::render_path::AreaLook;
 use crate::render::vfx::{EffectLibrary, VfxAssets};
 use crate::scripting::{ScriptObject, ScriptWorld};
+use crate::vector::{ToCore, ToGlam};
 use crate::world::level::{Install, LevelRoot, MaterialDefinitions};
 use bevy::asset::RenderAssetUsages;
 use bevy::camera::visibility::NoFrustumCulling;
@@ -168,9 +169,9 @@ impl WeaponTrail {
     }
 }
 
-/// `Vector3::NormalizedOrXAxis` (0x004EDE50), [`paragon_core::animation::quat::normalized_or_x_axis`] on Bevy's vector.
+/// `Vector3::NormalizedOrXAxis` (0x004EDE50), [`paragon_core::math::Vec3::normalized_or_x_axis`] on Bevy's vector.
 fn normalized_or_x_axis(v: Vec3) -> Vec3 {
-    Vec3::from_array(paragon_core::animation::quat::normalized_or_x_axis(v.to_array()))
+    v.core().normalized_or_x_axis().glam()
 }
 
 /// A weapon trail's ribbon, drawn under the level's root in its space: the trail it is of.

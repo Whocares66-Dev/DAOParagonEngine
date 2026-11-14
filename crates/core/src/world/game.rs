@@ -3,6 +3,8 @@
 //! Taken in the census's order (the scripts calling each, most first) as the spawn path reaches
 //! them.
 
+use crate::math::Vec2;
+use crate::math::Vec3;
 use crate::vm::commands::{
     DEBUG_PRINT_TO_SCREEN, GET_APPEARANCE_TYPE, GET_ARRAY_SIZE, GET_CREATURE_GORE_LEVEL, GET_CREATURE_PROPERTY,
     GET_CREATURE_PROPERTY_TYPE, GET_FOLLOWER_STATE, GET_GAME_DIFFICULTY, GET_GAME_MODE, GET_HERO, GET_LOW_RES_TIMER,
@@ -151,21 +153,14 @@ pub trait Data {
     /// `CCArea::LineOfSight` (0x0067C3F0) over the area shown, between two points as given (the callers add the
     /// eye height): whether the closest hit under mask 0x24 lets sight through (none: yes; the level: no; a
     /// placeable: unless it blocks sight). None where the host has no collision.
-    fn line_of_sight(&self, _from: [f32; 3], _to: [f32; 3]) -> Option<bool> {
+    fn line_of_sight(&self, _from: Vec3, _to: Vec3) -> Option<bool> {
         None
     }
     /// The attack's sight test (`Combat::LineOfSight`, 0x0067C750 over 0x0067C610 and 0x0067C3F0): the closest hit under `mask`
     /// between two points as given (the ends already raised, `combat::attack::SightRay`) blocks, unless it is a placeable that
     /// is the `ignore` object or does not block sight (doors and base type 8, 0x0067A670), or lies within 0.1 m of `end` (the
     /// target's unraised point). None where the host has no collision.
-    fn attack_line_of_sight(
-        &self,
-        _from: [f32; 3],
-        _to: [f32; 3],
-        _ignore: u32,
-        _end: [f32; 3],
-        _mask: u32,
-    ) -> Option<bool> {
+    fn attack_line_of_sight(&self, _from: Vec3, _to: Vec3, _ignore: u32, _end: Vec3, _mask: u32) -> Option<bool> {
         None
     }
     /// The rooms' part of `CCCreature::CanPerceive` (0x006A2BB0) as `TriggerPerception` (0x0065A7B0) asks it: the
@@ -191,22 +186,22 @@ pub trait Data {
     /// the walk grid's `IsFree` at `at` with the radius 0.25 (the path's 0.5 halved) and the one ray over the level's shapes
     /// and the probe's controllers ([`crate::SafeProbe::half`] 0.5). None where the host has no walk grid: the core then
     /// takes the walk as free and tests the creatures' controllers alone.
-    fn location_safe(&self, _at: [f32; 3], _probe: &crate::SafeProbe) -> Option<bool> {
+    fn location_safe(&self, _at: Vec3, _probe: &crate::SafeProbe) -> Option<bool> {
         None
     }
-    fn ground_height(&self, _at: [f32; 3]) -> Option<f32> {
+    fn ground_height(&self, _at: Vec3) -> Option<f32> {
         None
     }
     /// The free ground a formation spot is moved to (`SlotLocation`'s cleanup, which GetFollowerWouldBeLocation's
     /// `GetFollowerWouldBeLocation` 0x00632640 reaches through `PartyFollow::WouldBeLocation` 0x00760810): the host's walk grid's
     /// ([`crate::Ground`]); None where it has none or nothing is free, and the spot stays as it is.
-    fn free_formation_spot(&self, _spot: [f32; 3], _toward: [f32; 3]) -> Option<[f32; 3]> {
+    fn free_formation_spot(&self, _spot: Vec3, _toward: Vec3) -> Option<Vec3> {
         None
     }
     /// Whether a creature's capsule at `feet` overlaps a shape of the area's collision under the snap's mask (0x006B1600,
     /// `OverlapCapsule` 0x0082EC20; see `placement.rs`): vertical, of `radius`, a cylinder `height` long, its centre `above`
     /// the feet. None where the host has no collision.
-    fn capsule_overlaps(&self, _feet: [f32; 3], _radius: f32, _height: f32, _above: f32) -> Option<bool> {
+    fn capsule_overlaps(&self, _feet: Vec3, _radius: f32, _height: f32, _above: f32) -> Option<bool> {
         None
     }
     /// The snap's overlap between two creatures' controllers (0x006B1600, mask includes 0x10).
@@ -219,11 +214,11 @@ pub trait Data {
     /// of `at`, on the ground; the outer None where the host has no walk grid, the inner None where nothing is found.
     fn snap_location(
         &self,
-        _at: [f32; 3],
+        _at: Vec3,
         _max_radius: f32,
-        _toward: Option<[f32; 2]>,
+        _toward: Option<Vec2>,
         _probe: &crate::SafeProbe,
-    ) -> Option<Option<[f32; 3]>> {
+    ) -> Option<Option<Vec3>> {
         None
     }
     /// Whether an add-in (its UID, any case) is installed, enabled in AddIns.xml and wholly readable, the
@@ -251,13 +246,13 @@ pub trait Data {
     /// safe point within `max_radius` of `at`, reachable from it, on the ground. `None` where the host
     /// has no walk grid to search (the point is then taken as given, on the ground); `Some(None)`
     /// where it searched and found nothing (the engine then leaves the creature where it is).
-    fn safe_location(&self, _at: [f32; 3], _max_radius: f32, _probe: &crate::SafeProbe) -> Option<Option<[f32; 3]>> {
+    fn safe_location(&self, _at: Vec3, _max_radius: f32, _probe: &crate::SafeProbe) -> Option<Option<Vec3>> {
         None
     }
     /// GetSafeLocation (0x0073E370) with what it wrote as well as its answer, as the script command GETSAFELOCATION
     /// (0x0065B0D0) reads it. Callers that only want a spot use [`Data::safe_location`], which a host with a search gives
     /// the [`crate::SafeSearch::Found`] of; the default is that call's answer, a host with no walk grid answering None.
-    fn safe_search(&self, at: [f32; 3], max_radius: f32, probe: &crate::SafeProbe) -> Option<crate::SafeSearch> {
+    fn safe_search(&self, at: Vec3, max_radius: f32, probe: &crate::SafeProbe) -> Option<crate::SafeSearch> {
         Some(match self.safe_location(at, max_radius, probe)? {
             Some(spot) => crate::SafeSearch::Found(spot),
             None => crate::SafeSearch::Nothing,
@@ -332,7 +327,7 @@ pub trait Data {
     /// The world positions of a placeable's model's use-point nodes (`UserPoint01`, `UserPoint02`: the nodes of kind 0xF that
     /// `GraphicsStructures::Object::GetUsePointNode` 0x00547FA0 lists), in the order the model lists them, each with its w divided out
     /// (`CCPlaceable::CollectNodePoints` 0x00751EA0); empty where it has none or the host cannot say.
-    fn use_points(&self, _object: u32) -> Vec<[f32; 3]> {
+    fn use_points(&self, _object: u32) -> Vec<Vec3> {
         Vec::new()
     }
 }
@@ -761,9 +756,9 @@ mod tests {
         fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
             None
         }
-        fn use_points(&self, object: u32) -> Vec<[f32; 3]> {
+        fn use_points(&self, object: u32) -> Vec<Vec3> {
             if object == 7 {
-                vec![[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]]
+                vec![Vec3::new(1.0, 2.0, 3.0), Vec3::new(4.0, 5.0, 6.0)]
             } else {
                 Vec::new()
             }
@@ -775,8 +770,8 @@ mod tests {
     #[test]
     fn get_use_point_node_gives_the_node_at_an_index_in_the_list() {
         let points = TwoUsePoints.use_points(7);
-        assert_eq!(points.first(), Some(&[1.0, 2.0, 3.0]));
-        assert_eq!(points.get(1), Some(&[4.0, 5.0, 6.0]));
+        assert_eq!(points.first(), Some(&Vec3::new(1.0, 2.0, 3.0)));
+        assert_eq!(points.get(1), Some(&Vec3::new(4.0, 5.0, 6.0)));
     }
 
     /// 0x00547FA0: an index at or past the count gives no node; the compare is unsigned, so no index wraps onto one.

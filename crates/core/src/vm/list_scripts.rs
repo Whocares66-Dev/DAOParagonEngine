@@ -138,6 +138,7 @@ pub(crate) fn run_due(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::math::Vec3;
     use crate::vm::events::{EventData, Queued};
     use crate::vm::machine::{Op, Script};
     use crate::world::ObjectType;
@@ -262,9 +263,9 @@ mod tests {
     fn a_new_list_runs_its_scripts_once_after_preloadexit_before_postloadexit_on_the_controlled_creature() {
         let mut world = World::default();
         world.module_name = "single player".into();
-        let a = world.add(ObjectType::Area, "a", "a", 0, [0.0; 3]);
-        let b = world.add(ObjectType::Area, "b", "b", 0, [0.0; 3]);
-        let c = world.add(ObjectType::Area, "c", "c", 0, [0.0; 3]);
+        let a = world.add(ObjectType::Area, "a", "a", 0, Vec3::ZERO);
+        let b = world.add(ObjectType::Area, "b", "b", 0, Vec3::ZERO);
+        let c = world.add(ObjectType::Area, "c", "c", 0, Vec3::ZERO);
         world.get_mut(a).unwrap().list = "list_one".into();
         world.get_mut(b).unwrap().list = "list_one".into();
         world.get_mut(c).unwrap().list = "list_two".into();
@@ -305,7 +306,7 @@ mod tests {
             [area(40), area(38), ("mem000_additem".to_owned(), hero, 0x50), area(39)]
         );
         // The creation screen's stage, even in a list of its own: no `CSAreaList`, nothing run.
-        let stage = world.add(ObjectType::Area, "char_stage", "char_stage", 0, [0.0; 3]);
+        let stage = world.add(ObjectType::Area, "char_stage", "char_stage", 0, Vec3::ZERO);
         world.get_mut(stage).unwrap().script = "area_script".into();
         world.get_mut(stage).unwrap().list = "char_stage".into();
         let ran = load(&mut world, stage);
@@ -325,9 +326,9 @@ mod tests {
     fn with_stage() -> (World, u32, u32, Scripted, Table) {
         let mut world = World::default();
         world.module_name = SINGLE_PLAYER.into();
-        let a = world.add(ObjectType::Area, "a", "a", 0, [0.0; 3]);
+        let a = world.add(ObjectType::Area, "a", "a", 0, Vec3::ZERO);
         world.get_mut(a).unwrap().list = "list_one".into();
-        let stage = world.add(ObjectType::Area, SHARED_STAGE, SHARED_STAGE, 0, [0.0; 3]);
+        let stage = world.add(ObjectType::Area, SHARED_STAGE, SHARED_STAGE, 0, Vec3::ZERO);
         world.get_mut(stage).unwrap().list = SHARED_STAGE.into();
         for area in [a, stage] {
             world.get_mut(area).unwrap().script = "area_script".into();

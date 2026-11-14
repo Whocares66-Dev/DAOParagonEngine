@@ -183,7 +183,7 @@ fn init_body_bag_from_creature(f: &mut Functions<'_>, bag: u32, creature: u32) {
     let Some(b) = f.world.get_mut(bag) else { return };
     b.set_facing(facing);
     if let Some(z) = ground {
-        b.position[2] = z;
+        b.position.z = z;
     }
 }
 
@@ -310,6 +310,7 @@ fn decay_by(f: &mut Functions<'_>, id: u32, seconds: f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::math::Vec3;
 
     struct Behaviours;
     impl crate::world::game::Data for Behaviours {
@@ -325,14 +326,14 @@ mod tests {
         fn decay_behaviour(&self, appearance: i32) -> Option<i32> {
             Some(appearance)
         }
-        fn ground_height(&self, at: [f32; 3]) -> Option<f32> {
-            Some(at[0] * 0.5 - 2.0)
+        fn ground_height(&self, at: Vec3) -> Option<f32> {
+            Some(at.x * 0.5 - 2.0)
         }
     }
 
     fn corpse(w: &mut World, appearance: i32) -> u32 {
-        let area = w.add(ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
-        let c = w.add(ObjectType::Creature, "c", "c", area, [0.0; 3]);
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
         w.get_mut(c).unwrap().appearance = appearance;
         w.set_dead_for_test(c, true);
         // Its death effect, DEATH raised (flag 3): what `HasTopDeathEffect(true)` asks before any decay (0x006BC691).
@@ -453,7 +454,7 @@ mod tests {
         assert_eq!(w.get(c).unwrap().creature.decay, before);
         w.set_dead_for_test(c, true);
         let area = w.get(c).unwrap().area;
-        let bag = w.add(ObjectType::Placeable, "bag", "gen_ip_bodybag", area, [0.0; 3]);
+        let bag = w.add(ObjectType::Placeable, "bag", "gen_ip_bodybag", area, Vec3::ZERO);
         w.get_mut(c).unwrap().state.insert("body_bag", bag as i32);
         w.get_mut(bag).unwrap().state.insert("body_bag_of", c as i32);
         crate::set_is_body_bag(&mut w, bag, 1);
@@ -611,8 +612,8 @@ mod tests {
         let mut w = World::default();
         let c = corpse(&mut w, DECAYING_APPEARANCE);
         let area = w.get(c).unwrap().area;
-        let bag = w.add(ObjectType::Placeable, "bag", "gen_ip_bodybag", area, [0.0; 3]);
-        let plain = w.add(ObjectType::Placeable, "box", "box", area, [0.0; 3]);
+        let bag = w.add(ObjectType::Placeable, "bag", "gen_ip_bodybag", area, Vec3::ZERO);
+        let plain = w.add(ObjectType::Placeable, "box", "box", area, Vec3::ZERO);
         for p in [bag, plain] {
             let o = w.get_mut(p).unwrap();
             o.state.insert("body_bag_of", c as i32);
@@ -641,7 +642,13 @@ mod tests {
         let area = w.get(c).unwrap().area;
         let mut bags = Vec::new();
         for _ in 0..2 {
-            let bag = w.add(ObjectType::Placeable, "bag", "gen_ip_bodybag", area, [4.0, 0.0, 9.0]);
+            let bag = w.add(
+                ObjectType::Placeable,
+                "bag",
+                "gen_ip_bodybag",
+                area,
+                Vec3::new(4.0, 0.0, 9.0),
+            );
             w.get_mut(bag).unwrap().state.insert("body_bag_of", c as i32);
             crate::set_is_body_bag(&mut w, bag, 1);
             bags.push(bag);
@@ -655,9 +662,9 @@ mod tests {
             init_body_bag_from_creature(&mut f, bag, c);
         }
         let (live, dying) = (w.get(bags[0]).unwrap(), w.get(bags[1]).unwrap());
-        assert_eq!((live.position, live.facing()), ([4.0, 0.0, 0.0], 1.25));
+        assert_eq!((live.position, live.facing()), (Vec3::new(4.0, 0.0, 0.0), 1.25));
         assert!(live.state.contains_key(crate::doors::BODY_BAG_APPEARANCE));
-        assert_eq!(dying.position, [4.0, 0.0, 9.0]);
+        assert_eq!(dying.position, Vec3::new(4.0, 0.0, 9.0));
         assert!(!dying.state.contains_key(crate::doors::BODY_BAG_APPEARANCE));
     }
 
@@ -669,7 +676,7 @@ mod tests {
         for flag in [1, 0] {
             let c = corpse(&mut w, 0);
             let area = w.get(c).unwrap().area;
-            let bag = w.add(ObjectType::Placeable, "bag", "gen_ip_bodybag", area, [0.0; 3]);
+            let bag = w.add(ObjectType::Placeable, "bag", "gen_ip_bodybag", area, Vec3::ZERO);
             w.get_mut(c).unwrap().state.insert("body_bag", bag as i32);
             crate::set_is_body_bag(&mut w, bag, flag);
             w.destroy(c);
@@ -685,7 +692,13 @@ mod tests {
         let mut w = World::default();
         let c = corpse(&mut w, 0);
         let area = w.get(c).unwrap().area;
-        let bag = w.add(ObjectType::Placeable, "bag", "gen_ip_bodybag", area, [1.0, 0.0, 0.0]);
+        let bag = w.add(
+            ObjectType::Placeable,
+            "bag",
+            "gen_ip_bodybag",
+            area,
+            Vec3::new(1.0, 0.0, 0.0),
+        );
         w.get_mut(bag).unwrap().active = true;
         crate::set_is_body_bag(&mut w, bag, 1);
         assert!(!crate::party::drawn(&w, bag));
@@ -724,6 +737,7 @@ mod tests {
 /// `SEffectsHolder::HasTopDeathEffect` 0x0079F4A0): when a corpse's clock runs, when it fades and when it is gone.
 #[cfg(test)]
 mod corpse_tests {
+    use crate::math::Vec3;
     use crate::test_support::{creature, set_health, world};
     use crate::{DURATION_DEATH, EffectData, Functions, World, decay_corpse_hidden, decay_corpses_shown};
 
@@ -754,7 +768,7 @@ mod corpse_tests {
 
     /// A dead creature holding `effects`.
     fn corpse(w: &mut World, area: u32, effects: Vec<EffectData>) -> u32 {
-        let c = creature(w, area, 0, [0.0; 3]);
+        let c = creature(w, area, 0, Vec3::ZERO);
         set_health(w, c, 0.0);
         w.get_mut(c).unwrap().effects = effects;
         c
@@ -884,9 +898,9 @@ mod corpse_tests {
         /// Fixture: An id no object has.
         const GONE: i32 = 0x7fff_0000;
         let (mut w, area) = world();
-        let c = creature(&mut w, area, 0, [0.0; 3]);
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
         w.get_mut(c).unwrap().appearance = MADE_AS;
-        let bag = w.add(crate::ObjectType::Placeable, "bag", "bag", area, [0.0; 3]);
+        let bag = w.add(crate::ObjectType::Placeable, "bag", "bag", area, Vec3::ZERO);
         w.get_mut(bag).unwrap().state.insert("body_bag_of", c as i32);
         assert_eq!(
             w.get(bag).unwrap().state.get(BODY_BAG_APPEARANCE),
@@ -903,7 +917,7 @@ mod corpse_tests {
             Some(&AT_FIRST_ASK),
             "kept"
         );
-        let orphan = w.add(crate::ObjectType::Placeable, "bag2", "bag2", area, [0.0; 3]);
+        let orphan = w.add(crate::ObjectType::Placeable, "bag2", "bag2", area, Vec3::ZERO);
         w.get_mut(orphan).unwrap().state.insert("body_bag_of", GONE);
         cache_body_bag_appearance_type(&mut w, orphan, None);
         assert_eq!(w.get(orphan).unwrap().state.get(BODY_BAG_APPEARANCE), Some(&0));
@@ -921,11 +935,11 @@ mod corpse_tests {
         /// Fixture: the held creature's appearance.
         const HELD: i32 = 9;
         let (mut w, area) = world();
-        let held = creature(&mut w, area, 0, [0.0; 3]);
-        let passed = creature(&mut w, area, 0, [0.0; 3]);
+        let held = creature(&mut w, area, 0, Vec3::ZERO);
+        let passed = creature(&mut w, area, 0, Vec3::ZERO);
         w.get_mut(held).unwrap().appearance = HELD;
         w.get_mut(passed).unwrap().appearance = WIDE;
-        let bag = w.add(crate::ObjectType::Placeable, "bag", "bag", area, [0.0; 3]);
+        let bag = w.add(crate::ObjectType::Placeable, "bag", "bag", area, Vec3::ZERO);
         w.get_mut(bag).unwrap().state.insert("body_bag_of", held as i32);
         cache_body_bag_appearance_type(&mut w, bag, Some(passed));
         assert_eq!(w.get(bag).unwrap().state.get(BODY_BAG_APPEARANCE), Some(&WORD));

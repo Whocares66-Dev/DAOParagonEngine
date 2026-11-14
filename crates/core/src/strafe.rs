@@ -12,6 +12,7 @@
 //!   the strafe's forward or backward flag and the weight `s`, and its side by the sign of their cross product;
 //!   `UpdateStrafeWeights` (0x00A6B9B0) sets the six leaves of the combat movement tree by them: [`weights`].
 
+use crate::math::Vec3;
 use crate::vm::functions::Functions;
 use crate::world::World;
 
@@ -32,13 +33,8 @@ fn combat_state(world: &World, o: u32) -> i32 {
         .unwrap_or(0)
 }
 
-fn distance_squared(a: [f32; 3], b: [f32; 3]) -> f32 {
-    (0..3).map(|k| (a[k] - b[k]).powi(2)).sum()
-}
-
-// `Vector3::Normalized` (0x00451A30, called at 0x006A8514): [`crate::math::angle::normalized`], which gives (1, 0, 0) for a
+// `Vector3::Normalized` (0x00451A30, called at 0x006A8514): [`Vec3::normalized`], which gives (1, 0, 0) for a
 // vector under 1e-3 m long, where the facing test's dot product then takes that vector's x.
-use crate::math::angle::normalized;
 
 /// The creature's attack target for the move target: `CCCreature::IsWithinCombatApproachRange` (0x006A8380). In combat only;
 /// its attack target (the combat data's +4) must be a creature that still stands; and only a melee fighter (no ranged
@@ -50,7 +46,7 @@ use crate::math::angle::normalized;
 pub fn within_approach_range(
     f: &Functions<'_>,
     me: u32,
-    point: [f32; 3],
+    point: Vec3,
     check_facing: bool,
     has_target: bool,
 ) -> Option<u32> {
@@ -71,21 +67,13 @@ pub fn within_approach_range(
         .unwrap_or((t.position, crate::combat::attack::per_space(f, target)));
     let extra = APPROACH_EXTRA + if has_target { APPROACH_HYSTERESIS } else { 0.0 };
     let limit = (extra + radius + crate::combat::attack::per_space(f, me)).powi(2);
-    if distance_squared(place, o.position) >= limit || distance_squared(place, point) >= limit {
+    if place.distance_squared(o.position) >= limit || place.distance_squared(point) >= limit {
         return None;
     }
     if check_facing {
-        let ahead = normalized([
-            point[0] - o.position[0],
-            point[1] - o.position[1],
-            point[2] - o.position[2],
-        ]);
-        let to = normalized([
-            place[0] - o.position[0],
-            place[1] - o.position[1],
-            place[2] - o.position[2],
-        ]);
-        if ahead.iter().zip(&to).map(|(a, b)| a * b).sum::<f32>() < 0.0 {
+        let ahead = (point - o.position).normalized();
+        let to = (place - o.position).normalized();
+        if ahead.dot(to) < 0.0 {
             return None;
         }
     }
@@ -95,18 +83,18 @@ pub fn within_approach_range(
 /// Where a creature with a move target faces and strafes toward (`MovementController::DirectionToTarget` 0x00A63770 with the
 /// aim mode the drive and the move update give, 1): the target's strike point from `from` (`CCCreature::GetStrikePoint`
 /// 0x006A4EA0: the nearest usable melee ring's centre, else its position).
-pub fn aim_point(f: &Functions<'_>, target: u32, from: [f32; 3]) -> Option<[f32; 3]> {
+pub fn aim_point(f: &Functions<'_>, target: u32, from: Vec3) -> Option<Vec3> {
     f.world.get(target)?;
     Some(crate::combat::melee_ring::striking_point(f, target, from))
 }
 
 /// The yaw (the walker's: `atan2(-x, y)`, 0 along +y) a creature faces for the direction `delta` from it to its aim point
 /// (`DirectionToTarget` 0x00A63770: the 3D delta from `from` to `to` normalised by `Vector3::Normalized`, which gives (1, 0, 0)
-/// where its squared length is at most [`crate::math::angle::NO_DIRECTION_SQUARED`], 0x00A637E2), so a creature standing on its
+/// where its squared length is at most [`crate::math::NO_DIRECTION_SQUARED`], 0x00A637E2), so a creature standing on its
 /// target's point turns to +x, and a delta that is nearly vertical keeps the direction its plane part has.
-pub fn aim_yaw(from: [f32; 3], to: [f32; 3]) -> f32 {
-    let ([fx, fy, fz], [tx, ty, tz]) = (from, to);
-    let [x, y, _] = crate::math::angle::normalized([tx - fx, ty - fy, tz - fz]);
+pub fn aim_yaw(from: Vec3, to: Vec3) -> f32 {
+    let (Vec3 { x: fx, y: fy, z: fz }, Vec3 { x: tx, y: ty, z: tz }) = (from, to);
+    let Vec3 { x, y, z: _ } = Vec3::new(tx - fx, ty - fy, tz - fz).normalized();
     f32::atan2(-x, y)
 }
 
@@ -265,9 +253,9 @@ mod tests {
         let mut w = World::default();
         let hero = w.hero();
         let area = w.module();
-        let foe = w.add(ObjectType::Creature, "foe", "", area, [2.2, 0.0, 0.0]);
+        let foe = w.add(ObjectType::Creature, "foe", "", area, Vec3::new(2.2, 0.0, 0.0));
         w.get_mut(hero).unwrap().creature.attack_target = Some(foe);
-        let toward = [0.1, 0.0, 0.0];
+        let toward = Vec3::new(0.1, 0.0, 0.0);
         {
             let f = Functions::new(&mut w);
             assert_eq!(
@@ -277,18 +265,21 @@ mod tests {
             );
         }
         w.get_mut(hero).unwrap().state.insert("combat_state", 1);
-        w.get_mut(foe).unwrap().position = [1.0, 0.0, 0.0];
+        w.get_mut(foe).unwrap().position = Vec3::new(1.0, 0.0, 0.0);
         let f = Functions::new(&mut w);
         assert_eq!(within_approach_range(&f, hero, toward, true, false), Some(foe));
         // Away from the target: the facing check fails it; unchecked (a move's goal) it holds.
-        assert_eq!(within_approach_range(&f, hero, [-0.1, 0.0, 0.0], true, false), None);
         assert_eq!(
-            within_approach_range(&f, hero, [-0.1, 0.0, 0.0], false, false),
+            within_approach_range(&f, hero, Vec3::new(-0.1, 0.0, 0.0), true, false),
+            None
+        );
+        assert_eq!(
+            within_approach_range(&f, hero, Vec3::new(-0.1, 0.0, 0.0), false, false),
             Some(foe)
         );
         drop(f);
         // Far beyond the range (the foe's ring and both radii and the 1.5 m): no, hysteresis or not.
-        w.get_mut(foe).unwrap().position = [30.0, 0.0, 0.0];
+        w.get_mut(foe).unwrap().position = Vec3::new(30.0, 0.0, 0.0);
         let f = Functions::new(&mut w);
         assert_eq!(within_approach_range(&f, hero, toward, true, true), None);
     }
@@ -301,23 +292,29 @@ mod tests {
         let mut w = World::default();
         let hero = w.hero();
         let area = w.module();
-        let foe = w.add(ObjectType::Creature, "foe", "", area, [1.0, 0.0, 0.0]);
+        let foe = w.add(ObjectType::Creature, "foe", "", area, Vec3::new(1.0, 0.0, 0.0));
         w.get_mut(foe).unwrap().state.insert("combat_state", 1);
         let f = Functions::new(&mut w);
         assert_eq!(
-            within_approach_range(&f, foe, [0.9, 0.0, 0.0], true, false),
+            within_approach_range(&f, foe, Vec3::new(0.9, 0.0, 0.0), true, false),
             None,
             "no attack target"
         );
         drop(f);
         w.get_mut(foe).unwrap().creature.attack_target = Some(hero);
         let f = Functions::new(&mut w);
-        assert_eq!(within_approach_range(&f, foe, [0.9, 0.0, 0.0], true, false), Some(hero));
+        assert_eq!(
+            within_approach_range(&f, foe, Vec3::new(0.9, 0.0, 0.0), true, false),
+            Some(hero)
+        );
         drop(f);
         // A target that is not active (0x006A83D9) is not taken.
         w.get_mut(hero).unwrap().active = false;
         let f = Functions::new(&mut w);
-        assert_eq!(within_approach_range(&f, foe, [0.9, 0.0, 0.0], true, false), None);
+        assert_eq!(
+            within_approach_range(&f, foe, Vec3::new(0.9, 0.0, 0.0), true, false),
+            None
+        );
     }
 
     /// `IsInCombat` compares the combat state with 1 (0x006A83A7): another non-zero state is no combat.
@@ -326,18 +323,21 @@ mod tests {
         let mut w = World::default();
         let hero = w.hero();
         let area = w.module();
-        let foe = w.add(ObjectType::Creature, "foe", "", area, [1.0, 0.0, 0.0]);
+        let foe = w.add(ObjectType::Creature, "foe", "", area, Vec3::new(1.0, 0.0, 0.0));
         w.get_mut(hero).unwrap().creature.attack_target = Some(foe);
         w.get_mut(hero).unwrap().state.insert("combat_state", 1);
         let f = Functions::new(&mut w);
         assert_eq!(
-            within_approach_range(&f, hero, [0.1, 0.0, 0.0], false, false),
+            within_approach_range(&f, hero, Vec3::new(0.1, 0.0, 0.0), false, false),
             Some(foe)
         );
         drop(f);
         w.get_mut(hero).unwrap().state.insert("combat_state", 2);
         let f = Functions::new(&mut w);
-        assert_eq!(within_approach_range(&f, hero, [0.1, 0.0, 0.0], false, false), None);
+        assert_eq!(
+            within_approach_range(&f, hero, Vec3::new(0.1, 0.0, 0.0), false, false),
+            None
+        );
     }
 
     /// `Vector3::Normalized` of a vector under 1e-3 m long is (1, 0, 0) (0x006A8514): a point at the creature's own place faces
@@ -347,13 +347,16 @@ mod tests {
         let mut w = World::default();
         let hero = w.hero();
         let area = w.module();
-        let foe = w.add(ObjectType::Creature, "foe", "", area, [-1.0, 0.0, 0.0]);
+        let foe = w.add(ObjectType::Creature, "foe", "", area, Vec3::new(-1.0, 0.0, 0.0));
         w.get_mut(hero).unwrap().creature.attack_target = Some(foe);
         w.get_mut(hero).unwrap().state.insert("combat_state", 1);
         let f = Functions::new(&mut w);
-        assert_eq!(within_approach_range(&f, hero, [0.0, 0.0, 0.0], true, false), None);
         assert_eq!(
-            within_approach_range(&f, hero, [0.0, 0.0, 0.0], false, false),
+            within_approach_range(&f, hero, Vec3::new(0.0, 0.0, 0.0), true, false),
+            None
+        );
+        assert_eq!(
+            within_approach_range(&f, hero, Vec3::new(0.0, 0.0, 0.0), false, false),
             Some(foe)
         );
     }

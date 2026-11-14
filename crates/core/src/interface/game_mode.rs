@@ -4,6 +4,7 @@
 //! A script sees and asks for the mode as an int (GetGameMode 529, SetGameMode 530, `EVENT_TYPE_GAMEMODE_CHANGE`'s ints);
 //! those edges convert with `as i32` and [`GameMode::try_from`]. Everything else holds the variant.
 
+use crate::math::Vec3;
 /// A game mode, `#[repr(i32)]` with script.ldf's numbers.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[repr(i32)]
@@ -194,10 +195,18 @@ impl From<GameMode> for i32 {
     }
 }
 
+/// How far up the z axis `GameModeFixed::GetCameraPose` (0x0076D350) puts the fixed camera.
+const FIXED_CAMERA_HEIGHT: f32 = 6.0;
+/// The pitch in degrees `GameModeFixed::GetCameraPose` (0x0076D350) gives the fixed camera.
+const FIXED_CAMERA_PITCH: f32 = 30.0;
+
 /// `GameModeFixed::GetCameraPose` (0x0076D350): the fixed camera's place, 6 m up the z axis, and its turn as degrees
 /// (yaw, pitch, roll) for `Quaternion::FromYawPitchRoll`: 0, 30, 0.
-pub const fn fixed_camera_pose() -> ([f32; 3], [f32; 3]) {
-    ([0.0, 0.0, 6.0], [0.0, 30.0, 0.0])
+pub const fn fixed_camera_pose() -> (Vec3, Vec3) {
+    (
+        Vec3::new(0.0, 0.0, FIXED_CAMERA_HEIGHT),
+        Vec3::new(0.0, FIXED_CAMERA_PITCH, 0.0),
+    )
 }
 
 /// The fly camera's keys (`GameModeFlyCam::Update` 0x0076DDF0; the input numbers are the game's).
@@ -231,11 +240,11 @@ impl FlyCam {
 
     /// The keys' step in the camera's own frame (x right, y forward, z 0), 15 m/s times the scale, which the update turns by the
     /// rig's orientation and adds to its position; `None` with no step key held (the update then moves nothing).
-    pub fn key_step(&self, dt: f32) -> Option<[f32; 3]> {
+    pub fn key_step(&self, dt: f32) -> Option<Vec3> {
         let d = dt * 15.0 * self.scale();
         let axis = |plus: bool, minus: bool| (if plus { d } else { 0.0 }) - (if minus { d } else { 0.0 });
-        let step = [axis(self.right, self.left), axis(self.forward, self.back), 0.0];
-        (step != [0.0; 3]).then_some(step)
+        let step = Vec3::new(axis(self.right, self.left), axis(self.forward, self.back), 0.0);
+        (step != Vec3::ZERO).then_some(step)
     }
 
     /// The look angles after a mouse move of (`dx`, `dy`) counts (`UpdateMouseLook` 0x0076D620): each count is half a degree,
@@ -311,6 +320,7 @@ impl MovieMode {
 #[cfg(test)]
 mod tests {
     use super::GameMode;
+    use crate::math::Vec3;
 
     #[test]
     fn a_mode_goes_to_its_number_and_back() {
@@ -395,7 +405,7 @@ mod tests {
         let none = FlyCam::default();
         assert_eq!(none.key_step(0.1), None);
         let fwd = FlyCam { forward: true, ..none };
-        assert_eq!(fwd.key_step(0.1), Some([0.0, 1.5, 0.0]));
+        assert_eq!(fwd.key_step(0.1), Some(Vec3::new(0.0, 1.5, 0.0)));
         let both = FlyCam {
             forward: true,
             back: true,
@@ -436,7 +446,10 @@ mod tests {
 
     #[test]
     fn the_fixed_camera_is_six_metres_up() {
-        assert_eq!(super::fixed_camera_pose(), ([0.0, 0.0, 6.0], [0.0, 30.0, 0.0]));
+        assert_eq!(
+            super::fixed_camera_pose(),
+            (Vec3::new(0.0, 0.0, 6.0), Vec3::new(0.0, 30.0, 0.0))
+        );
     }
 }
 
@@ -474,6 +487,7 @@ mod gui_host_tests {
 //
 // The game mode controller's contracts: what a request does when it is made, and what a mode's enter or leave does.
 mod game_modes_tests {
+    use crate::math::Vec3;
     use crate::mode_effects::leave_resets_camera;
     use crate::screens::saving_enabled;
     use crate::{EffectData, GameMode, ObjectType, World};
@@ -557,8 +571,8 @@ mod game_modes_tests {
             invalid,
             ..EffectData::default()
         };
-        let live = crate::test_support::creature(&mut w, area, 1, [0.0; 3]);
-        let prop = w.add(ObjectType::Placeable, "p", "p", area, [0.0; 3]);
+        let live = crate::test_support::creature(&mut w, area, 1, Vec3::ZERO);
+        let prop = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
         w.get_mut(live).unwrap().effects.push(effect(false));
         w.get_mut(prop).unwrap().effects.extend([effect(false), effect(true)]);
         w.switch_mode(GameMode::Explore, true);
@@ -578,11 +592,11 @@ mod game_modes_tests {
     fn direction_to_target_faces_plus_x_only_below_a_squared_millionth_in_three_axes() {
         use crate::strafe::aim_yaw;
         let plus_x = f32::atan2(-1.0, 0.0);
-        assert_eq!(aim_yaw([0.0; 3], [0.0; 3]), plus_x);
-        assert_eq!(aim_yaw([0.0; 3], [0.0005, 0.0, 0.0005]), plus_x);
-        assert_eq!(aim_yaw([0.0; 3], [0.0, 2.0, 0.0]), 0.0, "along +y");
+        assert_eq!(aim_yaw(Vec3::ZERO, Vec3::ZERO), plus_x);
+        assert_eq!(aim_yaw(Vec3::ZERO, Vec3::new(0.0005, 0.0, 0.0005)), plus_x);
+        assert_eq!(aim_yaw(Vec3::ZERO, Vec3::new(0.0, 2.0, 0.0)), 0.0, "along +y");
         assert_eq!(
-            aim_yaw([0.0; 3], [0.0, 0.0001, 3.0]),
+            aim_yaw(Vec3::ZERO, Vec3::new(0.0, 0.0001, 3.0)),
             0.0,
             "a delta nearly vertical keeps its plane direction"
         );

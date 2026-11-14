@@ -55,7 +55,7 @@ pub mod shake;
 // 0x007e2a70 CutscenePlayer::CutscenePlayer
 // 0x007e36b0 EC::Cutscene::Actor::Bind
 
-use crate::animation::quat::{Quat, Vec3};
+use crate::math::{Quat, Vec2, Vec3};
 
 /// An action is live this far past its interval (0x00B10B98).
 pub const NEAR: f32 = 1e-4;
@@ -743,8 +743,8 @@ pub fn slope_at(v: &[Vertex], time: f32) -> f32 {
 
 /// The heading a velocity gives (`Vector::ToAngle` 0x004EE570: degrees, 0 along +y, counter-clockwise), which
 /// `ActionOrientationFollowsCurve` (0x007CFD60) turns its actor to.
-pub fn heading_degrees(velocity: [f32; 2]) -> f32 {
-    (-velocity[0]).atan2(velocity[1]).to_degrees()
+pub fn heading_degrees(velocity: Vec2) -> f32 {
+    velocity.extend(0.0).to_angle()
 }
 
 /// `ForScript_StringToInt`: `_wcstol(str, &end, 0)` (0x004C0975), the one parse of the script world (`vm::strings::wcstol`): the C
@@ -794,9 +794,9 @@ pub const OFFSET_FADE: f32 = 3.0;
 pub fn faded_offset(incoming: Vec3, t: f32) -> Vec3 {
     if t <= OFFSET_FADE {
         let k = 1.0 - t / OFFSET_FADE;
-        [incoming[0] * k, incoming[1] * k, incoming[2] * k]
+        Vec3::new(incoming.x * k, incoming.y * k, incoming.z * k)
     } else {
-        [0.0; 3]
+        Vec3::ZERO
     }
 }
 
@@ -851,16 +851,12 @@ pub fn cross_twenty(
     extended: &[Extended],
     blend: &mut Vec<(f32, Vec3, Quat)>,
 ) {
-    let turned = |p: Vec3, scale: f32| {
-        let v = stage_turn.rotate(p);
-        [v[0] * scale, v[1] * scale, v[2] * scale]
-    };
-    let add = |a: Vec3, b: Vec3| [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+    let turned = |p: Vec3, scale: f32| stage_turn.rotate(p) * scale;
     for e in extended {
         match e.weight {
             None => {
                 if let Some(p) = placed.as_mut() {
-                    p.position = add(p.position, turned(e.position, 1.0));
+                    p.position += turned(e.position, 1.0);
                     p.orientation = e.orientation * p.orientation;
                 }
             }
@@ -873,7 +869,7 @@ pub fn cross_twenty(
         for (w, position, orientation) in list {
             let s = w / total;
             if let Some(p) = placed.as_mut() {
-                p.position = add(p.position, turned(position, s));
+                p.position += turned(position, s);
                 p.orientation = Quat::IDENTITY.slerp(orientation, s) * p.orientation;
             }
         }
@@ -892,8 +888,8 @@ pub fn cross_twenty(
 /// its state left 4) and its order (each walker's write is its own), so a set keeps one of each, in id order.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct KeepOut {
-    pub min: [f32; 2],
-    pub max: [f32; 2],
+    pub min: Vec2,
+    pub max: Vec2,
     pub kept: std::collections::BTreeSet<u32>,
 }
 
@@ -904,17 +900,17 @@ pub const KEPT_TIMER: i32 = i32::MAX;
 impl KeepOut {
     /// The box a line with no cut sets (`GameModeDialog::ShowLine` 0x0068E250, 0x0068EA0A-0x0068EA77 (not 0x0068E3A0-0x0068E43A, the speaker's name and the old cut's teardown, nor 0x0068E4A5, a string's text): MINPS, MAXPS, then 1.0 off each minimum and on each maximum): the speaker's place and
     /// the camera partner's, the least and the most of each axis, widened by 1.0 in x and y (z is stored but never tested).
-    pub fn around(&mut self, speaker: [f32; 3], partner: [f32; 3]) {
-        self.min = [speaker[0].min(partner[0]) - 1.0, speaker[1].min(partner[1]) - 1.0];
-        self.max = [speaker[0].max(partner[0]) + 1.0, speaker[1].max(partner[1]) + 1.0];
+    pub fn around(&mut self, speaker: Vec3, partner: Vec3) {
+        self.min = Vec2::new(speaker.x.min(partner.x) - 1.0, speaker.y.min(partner.y) - 1.0);
+        self.max = Vec2::new(speaker.x.max(partner.x) + 1.0, speaker.y.max(partner.y) + 1.0);
     }
 
     /// A line's cut sets it from the stage (`CutscenePlayer::GetStageBounds` 0x007D2CA0, written straight into +0x2D0 and +0x2E0
     /// at 0x0068E5A5, the call at 0x0068E5B9): [`stage_bounds`]' answer; where the stage has none (it answers false), the box stands as it was.
     pub fn from_stage(&mut self, bounds: Option<(Vec3, Vec3)>) {
         if let Some((min, max)) = bounds {
-            self.min = [min[0], min[1]];
-            self.max = [max[0], max[1]];
+            self.min = Vec2::new(min.x, min.y);
+            self.max = Vec2::new(max.x, max.y);
         }
     }
 
@@ -925,14 +921,14 @@ impl KeepOut {
     /// `GameModeDialog` function read for +0x2F0): every leave answers every walker ever kept, and a wait begun since for another
     /// reason has its timer set to 0 too (see [`KeepOut`] for why the set is kept whole).
     pub fn leave(&mut self) -> Vec<u32> {
-        self.min = [0.0; 2];
-        self.max = [0.0; 2];
+        self.min = Vec2::ZERO;
+        self.max = Vec2::ZERO;
         self.kept.iter().copied().collect()
     }
 
     /// `IsPointInBounds` (0x0068CCF0): strictly inside the box in xy.
-    pub fn is_point_in_bounds(&self, xy: [f32; 2]) -> bool {
-        self.min[0] < xy[0] && xy[0] < self.max[0] && self.min[1] < xy[1] && xy[1] < self.max[1]
+    pub fn is_point_in_bounds(&self, xy: Vec2) -> bool {
+        self.min.x < xy.x && xy.x < self.max.x && self.min.y < xy.y && xy.y < self.max.y
     }
 
     /// `CSSubActionHandler::KeepWalkerOutOfConversation` (0x007A3B90, called at 0x007A961A on every walking update): only in
@@ -944,15 +940,15 @@ impl KeepOut {
         dialogue: bool,
         movement_state: Option<i32>,
         id: u32,
-        at: [f32; 2],
-        direction: [f32; 2],
+        at: Vec2,
+        direction: Vec2,
         personal_space: f32,
     ) -> bool {
         if !dialogue || movement_state.is_none_or(|s| s == KEPT_STATE) {
             return false;
         }
         let reach = personal_space + personal_space;
-        let ahead = [at[0] + reach * direction[0], at[1] + reach * direction[1]];
+        let ahead = at + direction * reach;
         if self.is_point_in_bounds(at) || !self.is_point_in_bounds(ahead) {
             return false;
         }
@@ -968,21 +964,23 @@ impl KeepOut {
 pub fn stage_bounds(
     points: &[Vec3],
     stage_position: Vec3,
-    stage_orientation: crate::animation::quat::Quat,
+    stage_orientation: crate::math::Quat,
 ) -> Option<(Vec3, Vec3)> {
     if points.is_empty() {
         return None;
     }
     let (mut min, mut max) = ([65505.0f32; 3], [-65505.0f32; 3]);
     for p in points {
-        let r = stage_orientation.rotate(*p);
+        let moved = (stage_orientation.rotate(*p) + stage_position).to_array();
         for i in 0..3 {
-            let v = r[i] + stage_position[i];
-            min[i] = min[i].min(v);
-            max[i] = max[i].max(v);
+            min[i] = min[i].min(moved[i]);
+            max[i] = max[i].max(moved[i]);
         }
     }
-    Some((min.map(|v| v - 1.0), max.map(|v| v + 1.0)))
+    Some((
+        Vec3::from_array(min.map(|v| v - 1.0)),
+        Vec3::from_array(max.map(|v| v + 1.0)),
+    ))
 }
 
 /// The distances of a cutscene's level-of-detail bands in metres (`GameModeCutscene::SetLodBandEdges` 0x00691E70: 19 and 39,
@@ -1016,12 +1014,10 @@ pub fn undo_applied_gad(g: &AppliedGad, local_position: Vec3, local_orientation:
     if !g.play_gad || g.blend_gad || g.extend_gad {
         return None;
     }
-    let p = [
-        local_position[0] - g.position[0],
-        local_position[1] - g.position[1],
-        local_position[2] - g.position[2],
-    ];
-    Some((p, local_orientation * g.orientation.conjugate()))
+    Some((
+        local_position - g.position,
+        local_orientation * g.orientation.conjugate(),
+    ))
 }
 
 /// `ActionMakeActiveCamera::Update` (0x007D11E0): an id of -1 leaves the player's active camera as it is; any other id sets it to
@@ -1043,21 +1039,13 @@ pub fn trace_ground_height(hits: &[(f32, bool)]) -> Option<f32> {
 /// position or none where the snap failed; answers the new (base, local) places.
 pub fn snap_to_walkmesh(world: Vec3, snapped: Option<Vec3>, base: Vec3, local: Vec3) -> Option<(Vec3, Vec3)> {
     let s = snapped?;
-    let d = [s[0] - world[0], s[1] - world[1], s[2] - world[2]];
-    Some((
-        [base[0] + d[0], base[1] + d[1], base[2] + d[2]],
-        [local[0] + d[0], local[1] + d[1], local[2] + d[2]],
-    ))
+    let d = s - world;
+    Some((base + d, local + d))
 }
 
 /// `Actor::GetStageLocalPosition` (0x007CF640): the world position less the stage's, turned back by the stage's orientation.
 pub fn get_stage_local_position(world: Vec3, stage_position: Vec3, stage_orientation: Quat) -> Vec3 {
-    let d = [
-        world[0] - stage_position[0],
-        world[1] - stage_position[1],
-        world[2] - stage_position[2],
-    ];
-    stage_orientation.conjugate().rotate(d)
+    stage_orientation.conjugate().rotate(world - stage_position)
 }
 
 /// `Actor::GetStageLocalOrientation` (0x007CF6F0): `conj(stage orientation) x world orientation`.
@@ -1076,13 +1064,11 @@ pub fn link_offset(
     origin_position: Vec3,
     origin_orientation: Quat,
 ) -> (Vec3, Quat) {
-    let d = [
-        local_position[0] - origin_position[0],
-        local_position[1] - origin_position[1],
-        local_position[2] - origin_position[2],
-    ];
     let inverse = origin_orientation.conjugate();
-    (inverse.rotate(d), inverse * local_orientation)
+    (
+        inverse.rotate(local_position - origin_position),
+        inverse * local_orientation,
+    )
 }
 
 /// Whether a link is attached at a local time (`ActionLinkToActor::Update` 0x007D3CF0, `ActionLinkToActor::Unlink` 0x007D1150):
@@ -1588,43 +1574,47 @@ mod tests {
     fn blended_clips_share_the_move_by_weight() {
         let at = |x: f32| {
             Some(Placed {
-                position: [x, 0.0, 0.0],
+                position: Vec3::new(x, 0.0, 0.0),
                 orientation: Quat::IDENTITY,
             })
         };
         let mut placed = at(0.0);
         let mut blend = vec![
-            (1.0, [4.0, 0.0, 0.0], Quat::IDENTITY),
-            (3.0, [4.0, 0.0, 0.0], Quat::IDENTITY),
+            (1.0, Vec3::new(4.0, 0.0, 0.0), Quat::IDENTITY),
+            (3.0, Vec3::new(4.0, 0.0, 0.0), Quat::IDENTITY),
         ];
         cross_twenty(&mut placed, Quat::IDENTITY, &[], &mut blend);
         assert!(
-            (placed.unwrap().position[0] - 4.0).abs() < 1e-5,
+            (placed.unwrap().position.x - 4.0).abs() < 1e-5,
             "the shares add to one whole move"
         );
         assert!(blend.is_empty());
         let mut placed = at(0.0);
-        let mut blend = vec![(0.0, [9.0, 0.0, 0.0], Quat::IDENTITY)];
+        let mut blend = vec![(0.0, Vec3::new(9.0, 0.0, 0.0), Quat::IDENTITY)];
         cross_twenty(&mut placed, Quat::IDENTITY, &[], &mut blend);
-        assert_eq!(placed.unwrap().position, [0.0; 3], "a weight of nothing moves nothing");
+        assert_eq!(
+            placed.unwrap().position,
+            Vec3::ZERO,
+            "a weight of nothing moves nothing"
+        );
         let direct = Extended {
-            position: [1.0, 0.0, 0.0],
+            position: Vec3::new(1.0, 0.0, 0.0),
             orientation: Quat::IDENTITY,
             weight: None,
             future: true,
         };
         let mut placed = at(0.0);
         cross_twenty(&mut placed, Quat::IDENTITY, &[direct], &mut Vec::new());
-        assert_eq!(placed.unwrap().position, [1.0, 0.0, 0.0]);
+        assert_eq!(placed.unwrap().position, Vec3::new(1.0, 0.0, 0.0));
         assert_eq!(get_extended_gad_orientation(&[direct]), Quat::IDENTITY);
     }
 
     /// The conversation camera's incoming offset fades out over the cut's first three seconds.
     #[test]
     fn the_incoming_offset_fades_over_three_seconds() {
-        assert_eq!(faded_offset([3.0, 0.0, 0.0], 0.0), [3.0, 0.0, 0.0]);
-        assert_eq!(faded_offset([3.0, 0.0, 0.0], 1.5), [1.5, 0.0, 0.0]);
-        assert_eq!(faded_offset([3.0, 0.0, 0.0], 3.1), [0.0; 3]);
+        assert_eq!(faded_offset(Vec3::new(3.0, 0.0, 0.0), 0.0), Vec3::new(3.0, 0.0, 0.0));
+        assert_eq!(faded_offset(Vec3::new(3.0, 0.0, 0.0), 1.5), Vec3::new(1.5, 0.0, 0.0));
+        assert_eq!(faded_offset(Vec3::new(3.0, 0.0, 0.0), 3.1), Vec3::ZERO);
     }
 
     /// A line with no cut sets the box from the speaker and the camera partner, a metre wider in x and y; a line's cut sets it from
@@ -1632,18 +1622,18 @@ mod tests {
     #[test]
     fn the_box_comes_from_the_speaker_and_partner_or_the_stage() {
         let mut keep = KeepOut::default();
-        keep.around([5.0, 1.0, 9.0], [3.0, 4.0, 0.0]);
-        assert_eq!((keep.min, keep.max), ([2.0, 0.0], [6.0, 5.0]));
+        keep.around(Vec3::new(5.0, 1.0, 9.0), Vec3::new(3.0, 4.0, 0.0));
+        assert_eq!((keep.min, keep.max), (Vec2::new(2.0, 0.0), Vec2::new(6.0, 5.0)));
         keep.from_stage(None);
-        assert_eq!((keep.min, keep.max), ([2.0, 0.0], [6.0, 5.0]));
+        assert_eq!((keep.min, keep.max), (Vec2::new(2.0, 0.0), Vec2::new(6.0, 5.0)));
         keep.from_stage(stage_bounds(
-            &[[0.0, 0.0, 0.0], [4.0, 2.0, 1.0]],
-            [10.0, 0.0, 0.0],
+            &[Vec3::new(0.0, 0.0, 0.0), Vec3::new(4.0, 2.0, 1.0)],
+            Vec3::new(10.0, 0.0, 0.0),
             Quat::IDENTITY,
         ));
-        assert_eq!((keep.min, keep.max), ([9.0, -1.0], [15.0, 3.0]));
+        assert_eq!((keep.min, keep.max), (Vec2::new(9.0, -1.0), Vec2::new(15.0, 3.0)));
         assert!(
-            keep.is_point_in_bounds([12.0, 1.0]) && !keep.is_point_in_bounds([15.0, 1.0]),
+            keep.is_point_in_bounds(Vec2::new(12.0, 1.0)) && !keep.is_point_in_bounds(Vec2::new(15.0, 1.0)),
             "strictly inside"
         );
     }
@@ -1653,32 +1643,37 @@ mod tests {
     #[test]
     fn a_walker_is_kept_out_of_the_conversations_box() {
         let mut keep = KeepOut {
-            min: [0.0, 0.0],
-            max: [10.0, 10.0],
+            min: Vec2::new(0.0, 0.0),
+            max: Vec2::new(10.0, 10.0),
             kept: Default::default(),
         };
-        let toward = [1.0, 0.0];
+        let toward = Vec2::new(1.0, 0.0);
         assert!(
-            !keep.keep_walker_out_of_conversation(false, Some(0), 1, [-1.0, 5.0], toward, 1.0),
+            !keep.keep_walker_out_of_conversation(false, Some(0), 1, Vec2::new(-1.0, 5.0), toward, 1.0),
             "only in dialogue mode"
         );
         assert!(
-            !keep.keep_walker_out_of_conversation(true, Some(4), 1, [-1.0, 5.0], toward, 1.0),
+            !keep.keep_walker_out_of_conversation(true, Some(4), 1, Vec2::new(-1.0, 5.0), toward, 1.0),
             "already waiting"
         );
         assert!(
-            !keep.keep_walker_out_of_conversation(true, Some(0), 1, [-5.0, 5.0], toward, 1.0),
+            !keep.keep_walker_out_of_conversation(true, Some(0), 1, Vec2::new(-5.0, 5.0), toward, 1.0),
             "the point ahead is still outside"
         );
         assert!(
-            !keep.keep_walker_out_of_conversation(true, Some(0), 1, [5.0, 5.0], toward, 1.0),
+            !keep.keep_walker_out_of_conversation(true, Some(0), 1, Vec2::new(5.0, 5.0), toward, 1.0),
             "already inside"
         );
-        assert!(keep.keep_walker_out_of_conversation(true, Some(0), 7, [-1.5, 5.0], toward, 1.0));
+        assert!(keep.keep_walker_out_of_conversation(true, Some(0), 7, Vec2::new(-1.5, 5.0), toward, 1.0));
         assert_eq!(keep.kept, [7].into());
-        let (min, max) = stage_bounds(&[[0.0, 0.0, 0.0], [4.0, 2.0, 1.0]], [10.0, 0.0, 0.0], Quat::IDENTITY).unwrap();
-        assert_eq!((min, max), ([9.0, -1.0, -1.0], [15.0, 3.0, 2.0]));
-        assert_eq!(stage_bounds(&[], [0.0; 3], Quat::IDENTITY), None);
+        let (min, max) = stage_bounds(
+            &[Vec3::new(0.0, 0.0, 0.0), Vec3::new(4.0, 2.0, 1.0)],
+            Vec3::new(10.0, 0.0, 0.0),
+            Quat::IDENTITY,
+        )
+        .unwrap();
+        assert_eq!((min, max), (Vec3::new(9.0, -1.0, -1.0), Vec3::new(15.0, 3.0, 2.0)));
+        assert_eq!(stage_bounds(&[], Vec3::ZERO, Quat::IDENTITY), None);
     }
 
     /// The actor lists: lookups find the first match, the henchmen and the crust-parented go last in their order, a dependent
@@ -1751,31 +1746,43 @@ mod tests {
             Some(3.0)
         );
         assert_eq!(trace_ground_height(&[(5.0, true)]), None);
-        let (base, local) =
-            snap_to_walkmesh([0.0, 0.0, 5.0], Some([0.0, 0.0, 2.0]), [1.0, 1.0, 5.0], [0.0, 0.0, 5.0]).unwrap();
-        assert_eq!((base, local), ([1.0, 1.0, 2.0], [0.0, 0.0, 2.0]));
-        assert!(snap_to_walkmesh([0.0; 3], None, [0.0; 3], [0.0; 3]).is_none());
+        let (base, local) = snap_to_walkmesh(
+            Vec3::new(0.0, 0.0, 5.0),
+            Some(Vec3::new(0.0, 0.0, 2.0)),
+            Vec3::new(1.0, 1.0, 5.0),
+            Vec3::new(0.0, 0.0, 5.0),
+        )
+        .unwrap();
+        assert_eq!((base, local), (Vec3::new(1.0, 1.0, 2.0), Vec3::new(0.0, 0.0, 2.0)));
+        assert!(snap_to_walkmesh(Vec3::ZERO, None, Vec3::ZERO, Vec3::ZERO).is_none());
         let g = AppliedGad {
             play_gad: true,
             blend_gad: false,
             extend_gad: false,
-            position: [1.0, 0.0, 0.0],
+            position: Vec3::new(1.0, 0.0, 0.0),
             orientation: Quat::IDENTITY,
         };
         assert_eq!(
-            undo_applied_gad(&g, [3.0, 0.0, 0.0], Quat::IDENTITY).unwrap().0,
-            [2.0, 0.0, 0.0]
+            undo_applied_gad(&g, Vec3::new(3.0, 0.0, 0.0), Quat::IDENTITY)
+                .unwrap()
+                .0,
+            Vec3::new(2.0, 0.0, 0.0)
         );
         /// Fixture: an actor's place.
-        const PLACE: Vec3 = [3.0; 3];
+        const PLACE: Vec3 = Vec3::new(3.0, 3.0, 3.0);
         assert!(undo_applied_gad(&AppliedGad { blend_gad: true, ..g }, PLACE, Quat::IDENTITY).is_none());
-        let local = get_stage_local_position([5.0, 0.0, 0.0], [1.0, 0.0, 0.0], Quat::IDENTITY);
-        assert_eq!(local, [4.0, 0.0, 0.0]);
+        let local = get_stage_local_position(Vec3::new(5.0, 0.0, 0.0), Vec3::new(1.0, 0.0, 0.0), Quat::IDENTITY);
+        assert_eq!(local, Vec3::new(4.0, 0.0, 0.0));
         // A link's offset: the place less the origin's, turned back by the origin's orientation; a link ends at its length.
-        let quarter = Quat::from_axis_angle([0.0, 0.0, 1.0], std::f32::consts::FRAC_PI_2);
-        let (p, o) = link_offset([2.0, 1.0, 0.0], quarter * quarter, [1.0, 1.0, 0.0], quarter);
+        let quarter = Quat::from_axis_angle(Vec3::new(0.0, 0.0, 1.0), std::f32::consts::FRAC_PI_2);
+        let (p, o) = link_offset(
+            Vec3::new(2.0, 1.0, 0.0),
+            quarter * quarter,
+            Vec3::new(1.0, 1.0, 0.0),
+            quarter,
+        );
         assert!(
-            (p[0]).abs() < 1e-5 && (p[1] + 1.0).abs() < 1e-5 && p[2].abs() < 1e-5,
+            (p.x).abs() < 1e-5 && (p.y + 1.0).abs() < 1e-5 && p.z.abs() < 1e-5,
             "{p:?}"
         );
         let expect = quarter;
@@ -1889,14 +1896,10 @@ pub fn skips_when_seeking(kind: u8) -> bool {
 /// kept from the actor's own stage-local turn (`Quaternion::Roll`), all through `FromYawPitchRoll`. A target at the actor's place has
 /// no direction (`Vector3::Normalized` of zero), which the angle functions read as they are.
 pub fn camera_target_turn(own_local: Vec3, target_local: Vec3, turn_local: Quat) -> Quat {
-    let [ox, oy, oz] = own_local;
-    let [tx, ty, tz] = target_local;
-    let way = crate::math::angle::normalized([tx - ox, ty - oy, tz - oz]);
-    Quat::from_yaw_pitch_roll(
-        crate::math::angle::to_angle(way),
-        crate::math::angle::elevation(way),
-        turn_local.roll(),
-    )
+    let Vec3 { x: ox, y: oy, z: oz } = own_local;
+    let Vec3 { x: tx, y: ty, z: tz } = target_local;
+    let way = Vec3::new(tx - ox, ty - oy, tz - oz).normalized();
+    Quat::from_yaw_pitch_roll(way.to_angle(), way.elevation(), turn_local.roll())
 }
 
 /// A height the exe's `GetHeight` (0x007CE5E0) answers for an actor with no appearance, and what the look-at lifts count from
@@ -1947,20 +1950,24 @@ pub struct PitchPlaces {
 /// camera's forward (`Vector3::ProjectOnto`, the z taken as 0, 0x007DE3D1); the camera's turn is multiplied on the left
 /// by that angle about its own X axis (`FromAxisAngle` 0x004CBC40 of `GetXAxis` 0x004CBCE0, `Multiply` 0x007DE434).
 pub fn apply_look_at_pitch(position: Vec3, orientation: Quat, p: &PitchPlaces) -> (Vec3, Quat) {
-    let [px, py, pz] = position;
-    let [_, _, place_a_z] = p.place_a;
+    let Vec3 { x: px, y: py, z: pz } = position;
+    let Vec3 {
+        x: _,
+        y: _,
+        z: place_a_z,
+    } = p.place_a;
     let d = pz - place_a_z;
     let lift = d * (p.height_a / LOOK_AT_HEIGHT) - d + p.ground_delta_a;
-    let [bx, by, bz] = p.place_b;
-    let v = [bx - px, by - py, bz - pz];
-    let forward = crate::math::angle::y_axis(orientation.to_array());
-    let [hx, hy, _] = crate::math::angle::project_onto(v, forward);
+    let Vec3 { x: bx, y: by, z: bz } = p.place_b;
+    let v = Vec3::new(bx - px, by - py, bz - pz);
+    let forward = orientation.y_axis();
+    let Vec3 { x: hx, y: hy, z: _ } = v.project_onto(forward);
     let horizontal = hx.hypot(hy);
     let vertical = p.height_b - LOOK_AT_HEIGHT + p.ground_delta_b - lift;
     let angle = (vertical / horizontal).atan();
-    let right = orientation.rotate([1.0, 0.0, 0.0]);
+    let right = orientation.rotate(Vec3::new(1.0, 0.0, 0.0));
     let turned = Quat::from_axis_angle(right, angle) * orientation;
-    ([px, py, pz + lift], turned)
+    (Vec3::new(px, py, pz + lift), turned)
 }
 
 /// Contracts of the cutscene player, through core's public API (the exe's address in each name).
@@ -1970,6 +1977,7 @@ mod cutscene_tests {
         ActionKind, Clock, HENCHMAN_TARGET, actor_dependencies, animate_face_starts, apply_henchman_actions,
         bind_order, speak_line_starts, step_order,
     };
+    use crate::math::Vec3;
     use crate::shadow_maps::{CREATED_REACHES, ShadowReach};
 
     /// Fixture: a frame's seconds fed to the clock.
@@ -2176,18 +2184,18 @@ mod cutscene_tests {
     /// and pitch from the direction, its roll kept.
     #[test]
     fn update_between_categories_turns_an_actor_toward_its_camera_target() {
-        use crate::animation::quat::Quat;
         use crate::cutscene::camera_target_turn;
+        use crate::math::Quat;
         // Along +y: no yaw, no pitch.
-        let turn = camera_target_turn([0.0; 3], [0.0, 5.0, 0.0], Quat::IDENTITY);
-        assert!(turn.rotate([0.0, 1.0, 0.0])[1] > 0.9999);
+        let turn = camera_target_turn(Vec3::ZERO, Vec3::new(0.0, 5.0, 0.0), Quat::IDENTITY);
+        assert!(turn.rotate(Vec3::new(0.0, 1.0, 0.0)).y > 0.9999);
         // To -x the yaw is 90 degrees (the game's yaw 0 is +y, increasing toward -x).
-        let turn = camera_target_turn([1.0, 1.0, 1.0], [-4.0, 1.0, 1.0], Quat::IDENTITY);
-        let forward = turn.rotate([0.0, 1.0, 0.0]);
-        assert!(forward[0] < -0.9999, "{forward:?}");
+        let turn = camera_target_turn(Vec3::new(1.0, 1.0, 1.0), Vec3::new(-4.0, 1.0, 1.0), Quat::IDENTITY);
+        let forward = turn.rotate(Vec3::new(0.0, 1.0, 0.0));
+        assert!(forward.x < -0.9999, "{forward:?}");
         // Up and away: the elevation of the direction, the roll of the old turn kept.
         let rolled = Quat::from_yaw_pitch_roll(0.0, 0.0, 30.0);
-        let turn = camera_target_turn([0.0; 3], [0.0, 1.0, 1.0], rolled);
+        let turn = camera_target_turn(Vec3::ZERO, Vec3::new(0.0, 1.0, 1.0), rolled);
         assert!((turn.pitch() - 45.0).abs() < 1e-3, "{}", turn.pitch());
         assert!((turn.roll() - 30.0).abs() < 1e-3, "{}", turn.roll());
     }
@@ -2236,8 +2244,8 @@ mod cutscene_tests {
     /// z less place A's; its turn is multiplied by the pitch atan(vertical / horizontal) about its own X axis.
     #[test]
     fn apply_look_at_pitch_lifts_the_camera_and_tilts_it_toward_the_place() {
-        use crate::animation::quat::Quat;
         use crate::cutscene::{PitchPlaces, apply_look_at_pitch};
+        use crate::math::Quat;
         // A camera 2 m above place A, looking along +y; place B 10 m ahead. Actor A is as tall as the default, so the height
         // lift is only the ground delta; B's actor is 2.75 m, so the vertical part is 1 m less the lift of 0.5.
         let places = PitchPlaces {
@@ -2245,22 +2253,22 @@ mod cutscene_tests {
             ground_delta_a: 0.5,
             ground_delta_b: 0.0,
             height_b: 2.75,
-            place_a: [0.0, 0.0, 0.0],
-            place_b: [0.0, 10.0, 0.0],
+            place_a: Vec3::new(0.0, 0.0, 0.0),
+            place_b: Vec3::new(0.0, 10.0, 0.0),
         };
-        let (position, turn) = apply_look_at_pitch([0.0, 0.0, 2.0], Quat::IDENTITY, &places);
-        assert!((position[2] - 2.5).abs() < 1e-5, "{position:?}");
+        let (position, turn) = apply_look_at_pitch(Vec3::new(0.0, 0.0, 2.0), Quat::IDENTITY, &places);
+        assert!((position.z - 2.5).abs() < 1e-5, "{position:?}");
         let expected = (0.5f32 / 10.0).atan();
-        let forward = turn.rotate([0.0, 1.0, 0.0]);
-        assert!((forward[2].asin() - expected).abs() < 1e-4, "{forward:?}");
+        let forward = turn.rotate(Vec3::new(0.0, 1.0, 0.0));
+        assert!((forward.z.asin() - expected).abs() < 1e-4, "{forward:?}");
         // The height of A scales the camera's height over it: a 3.5 m actor doubles d.
         let tall = PitchPlaces {
             height_a: 3.5,
             ground_delta_a: 0.0,
             ..places
         };
-        let (position, _) = apply_look_at_pitch([0.0, 0.0, 2.0], Quat::IDENTITY, &tall);
-        assert!((position[2] - 4.0).abs() < 1e-5, "{position:?}");
+        let (position, _) = apply_look_at_pitch(Vec3::new(0.0, 0.0, 2.0), Quat::IDENTITY, &tall);
+        assert!((position.z - 4.0).abs() < 1e-5, "{position:?}");
     }
 
     /// Fixture: an action of the henchman tests, its type byte, its head-tracking target and a tag to tell it from the others.

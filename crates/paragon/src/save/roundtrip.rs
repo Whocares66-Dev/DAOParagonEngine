@@ -98,7 +98,14 @@ pub(crate) fn model_diff(
 /// The objects of a saved area made in the script world under their ids and restored from their structs, as the area load
 /// makes them from the `.are` and lays the save over them (`apply_saved`, `restore_aoe`, `apply_area_state`).
 fn put_area(world: &mut World, saved: &SavedArea, install: &daolib_sys::Index) -> u32 {
-    let area = world.add_as(Some(saved.id), ObjectType::Area, &saved.tag, &saved.tag, 2, [0.0; 3]);
+    let area = world.add_as(
+        Some(saved.id),
+        ObjectType::Area,
+        &saved.tag,
+        &saved.tag,
+        2,
+        paragon_core::math::Vec3::ZERO,
+    );
     let now = world.now;
     // The area's own variables from its `.are`, the file's over them, as the host's spawn_area does.
     let declared = crate::world::area::Area::read(install, &saved.tag)
@@ -117,24 +124,52 @@ fn put_area(world: &mut World, saved: &SavedArea, install: &daolib_sys::Index) -
         if world.get(c.id).is_some() {
             continue;
         }
-        let id = world.add_as(Some(c.id), ObjectType::Creature, &c.tag, &c.template, area, c.position);
+        let id = world.add_as(
+            Some(c.id),
+            ObjectType::Creature,
+            &c.tag,
+            &c.template,
+            area,
+            paragon_core::math::Vec3::from_array(c.position),
+        );
         savegame::apply_creature(&mut Functions::new(world), id, c);
     }
     for p in &saved.placeables {
-        let id = world.add_as(Some(p.id), ObjectType::Placeable, &p.tag, &p.template, area, p.position);
+        let id = world.add_as(
+            Some(p.id),
+            ObjectType::Placeable,
+            &p.tag,
+            &p.template,
+            area,
+            paragon_core::math::Vec3::from_array(p.position),
+        );
         if let Some(o) = world.get_mut(id) {
-            o.load_rotation(p.orientation);
+            o.load_rotation(paragon_core::math::Quat::from_array(p.orientation));
         }
         savegame::apply_placeable(&mut Functions::new(world), id, p);
     }
     for s in &saved.stores {
-        let id = world.add_as(Some(s.id), ObjectType::Store, &s.tag, &s.template, area, s.position);
+        let id = world.add_as(
+            Some(s.id),
+            ObjectType::Store,
+            &s.tag,
+            &s.template,
+            area,
+            paragon_core::math::Vec3::from_array(s.position),
+        );
         savegame::apply_store(&mut Functions::new(world), id, s);
     }
     for t in &saved.triggers {
-        let id = world.add_as(Some(t.id), ObjectType::Trigger, &t.tag, &t.template, area, t.position);
+        let id = world.add_as(
+            Some(t.id),
+            ObjectType::Trigger,
+            &t.tag,
+            &t.template,
+            area,
+            paragon_core::math::Vec3::from_array(t.position),
+        );
         if let Some(o) = world.get_mut(id) {
-            o.load_rotation(t.orientation);
+            o.load_rotation(paragon_core::math::Quat::from_array(t.orientation));
         }
         savegame::apply_saved(
             &mut Functions::new(world),
@@ -143,9 +178,16 @@ fn put_area(world: &mut World, saved: &SavedArea, install: &daolib_sys::Index) -
         );
     }
     for w in &saved.waypoints {
-        let id = world.add_as(Some(w.id), ObjectType::Waypoint, &w.tag, &w.tag, area, w.position);
+        let id = world.add_as(
+            Some(w.id),
+            ObjectType::Waypoint,
+            &w.tag,
+            &w.tag,
+            area,
+            paragon_core::math::Vec3::from_array(w.position),
+        );
         if let Some(o) = world.get_mut(id) {
-            o.load_rotation(w.orientation);
+            o.load_rotation(paragon_core::math::Quat::from_array(w.orientation));
         }
         savegame::apply_saved(
             &mut Functions::new(world),

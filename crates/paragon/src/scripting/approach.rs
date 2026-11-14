@@ -12,6 +12,7 @@ use super::move_update::clamp_range;
 use super::performer::runs;
 use super::route::{PathAnswer, mover_of, request_path};
 use super::{ScriptCache, ScriptWorld, with_functions};
+use crate::vector::{ToCore, ToGlam};
 use bevy::prelude::*;
 use paragon_core::approach::{TIMEOUT, decides_run_or_walk};
 use paragon_core::movement::search_block;
@@ -155,7 +156,7 @@ pub(super) fn walk(approach: &mut Approach, mut cx: Cx<'_>, goal: Vec2, flag: bo
     let repath = *cx.blocked == paragon_core::in_way::Blocked::Repath;
     // Flag 3: the goal was chosen this update (SetApproachGoal 0x007A6CA0: the first run's, a ranged approach's and a moved
     // target's, ApproachGoalMoved 0x007A50F0); the update's search block runs with it or with state 2 (0x007A9190, 0x007A9240).
-    let mut chosen = approach.goal_chosen(cx.here.to_array(), goal.to_array(), cx.stop_left);
+    let mut chosen = approach.goal_chosen(cx.here.core(), goal.core(), cx.stop_left);
     // `ApproachMelee` (0x007AA560) to a creature, on a later run whose ring place has moved (0x007AA9A4): after SetApproachGoal
     // the walker's path is first cut to join the new place (`MovementPath::LookAheadApproach` 0x00A62C90, at 0x007AA9FB); a cut
     // clears flag 3, so the update searches nothing and the walker walks the cut path on.
@@ -165,26 +166,26 @@ pub(super) fn walk(approach: &mut Approach, mut cx: Cx<'_>, goal: Vec2, flag: bo
         && let Some(grid) = cx.grid.as_deref()
     {
         let mover = mover_of(cx.install, cx.world, cx.object);
-        let mut path: Vec<[f32; 3]> = cx.walker.path.iter().map(|p| p.to_array()).collect();
-        let z = path.last().map_or(cx.z, |p| p[2]);
+        let mut path: Vec<paragon_core::math::Vec3> = cx.walker.path.iter().map(|p| p.core()).collect();
+        let z = path.last().map_or(cx.z, |p| p.z);
         // `Pathfinding::World::CanWalkStraightInArea` 0x00A46760 with flags 1, 1 (`Pathfinder::CanWalkStraight` 0x00A4BB80:
         // the creature stamps, kinds 5 and 6, and the placeable counter not minded). The budget's timer is a stand-in that never runs out: the grid's searches count
         // expansions, not time (`EXPANSIONS_IN_3_MS`), and these few straight walks are well within 3 ms.
         let cut = paragon_core::approach::look_ahead_approach(
             &mut path,
             cx.walker.next,
-            [cx.here.x, cx.here.y, cx.z],
-            [goal.x, goal.y, z],
+            Vec3::new(cx.here.x, cx.here.y, cx.z).core(),
+            Vec3::new(goal.x, goal.y, z).core(),
             paragon_core::approach::LOOK_AHEAD_BUDGET,
             |a, b| {
                 grid.0
-                    .direct_flagged(Vec2::new(a[0], a[1]), Vec2::new(b[0], b[1]), mover, true, true)
+                    .direct_flagged(Vec2::new(a.x, a.y), Vec2::new(b.x, b.y), mover, true, true)
             },
             || 0.0,
         );
         if cut {
-            cx.walker.path = path.into_iter().map(Vec3::from_array).collect();
-            approach.goal = Some(goal.to_array());
+            cx.walker.path = path.into_iter().map(|p| p.glam()).collect();
+            approach.goal = Some(goal.core());
             chosen = false;
         }
     }
@@ -223,7 +224,7 @@ pub(super) fn walk(approach: &mut Approach, mut cx: Cx<'_>, goal: Vec2, flag: bo
             approach.stall.restart();
         }
         let (goal, calls) = match approach.search {
-            Some((g, c)) if !block.settles => (Vec2::from_array(g), c + 1),
+            Some((g, c)) if !block.settles => (g.glam(), c + 1),
             _ => (goal, 1),
         };
         // A path this search has already given grows by this call (the answers 2 and 3 keep flag 4 set, 0x007A9130);
@@ -250,7 +251,7 @@ pub(super) fn walk(approach: &mut Approach, mut cx: Cx<'_>, goal: Vec2, flag: bo
         approach.growing = false;
         match answer {
             PathAnswer::Searching => {
-                approach.search = Some((goal.to_array(), calls));
+                approach.search = Some((goal.core(), calls));
                 // A 4 after a path was given (a long route's rest planned, `ReplanLongRoute` 0x00A4DDA0) leaves it growing.
                 approach.growing = growing;
                 // The answer 4 on the fresh call makes the held waypoint the path (`FinishDirectPath` 0x00A62C30, 0x007A9450):
@@ -265,15 +266,21 @@ pub(super) fn walk(approach: &mut Approach, mut cx: Cx<'_>, goal: Vec2, flag: bo
                 // The path as this call leaves it, the walker heading for the waypoint index it had
                 // (`paragon_core::movement::grown_path_next`).
                 if !done {
-                    approach.search = Some((goal.to_array(), calls));
+                    approach.search = Some((goal.core(), calls));
                     approach.growing = true;
                 }
                 if path.len() > 1 {
                     // A path that grows keeps the follower's index; the run or walk is decided again only when the controller
                     // is not moving (0x007A935F).
                     if decides_run_or_walk(false, cx.walker.motion) {
-                        let (start, goal) = (path[0].to_array(), goal.extend(0.0).to_array());
-                        cx.walker.running = runs(flag, fighting(cx.world, cx.object), start, goal, &path);
+                        let (start, goal) = (path[0].core(), goal.extend(0.0).core());
+                        cx.walker.running = runs(
+                            flag,
+                            fighting(cx.world, cx.object),
+                            start,
+                            goal,
+                            &path.iter().map(|p| p.core()).collect::<Vec<_>>(),
+                        );
                     }
                     cx.walker.next = paragon_core::movement::grown_path_next(cx.walker.next, path.len());
                     cx.walker.path = path;
@@ -281,7 +288,7 @@ pub(super) fn walk(approach: &mut Approach, mut cx: Cx<'_>, goal: Vec2, flag: bo
             }
             PathAnswer::Path { points: path, done } if path.len() > 1 => {
                 if !done {
-                    approach.search = Some((goal.to_array(), calls));
+                    approach.search = Some((goal.core(), calls));
                     approach.growing = true;
                 }
                 // A path a search gives for the first time is decided on whatever the walker was doing: the settling search block
@@ -291,8 +298,14 @@ pub(super) fn walk(approach: &mut Approach, mut cx: Cx<'_>, goal: Vec2, flag: bo
                 // The walk's own start and requested goal, `IsLongPath`'s first test (`SetStart` 0x00A62990 and `SetGoal` 0x00A629C0 in
                 // `RequestPath` 0x0073EA80), not the path's ends: a path still growing ends short of its goal.
                 if decides_run_or_walk(true, cx.walker.motion) {
-                    let (start, requested) = (path[0].to_array(), goal.extend(0.0).to_array());
-                    cx.walker.running = runs(flag, fighting(cx.world, cx.object), start, requested, &path);
+                    let (start, requested) = (path[0].core(), goal.extend(0.0).core());
+                    cx.walker.running = runs(
+                        flag,
+                        fighting(cx.world, cx.object),
+                        start,
+                        requested,
+                        &path.iter().map(|p| p.core()).collect::<Vec<_>>(),
+                    );
                 }
                 started = Some(Started {
                     first: approach.goal.is_none(),
@@ -300,7 +313,7 @@ pub(super) fn walk(approach: &mut Approach, mut cx: Cx<'_>, goal: Vec2, flag: bo
                     running: cx.walker.running,
                     points: path.len(),
                 });
-                approach.goal = Some(goal.to_array());
+                approach.goal = Some(goal.core());
                 cx.walker.path = path;
                 cx.walker.next = 1;
             }
@@ -322,7 +335,7 @@ pub(super) fn walk(approach: &mut Approach, mut cx: Cx<'_>, goal: Vec2, flag: bo
         cx.walker.move_target = paragon_core::strafe::within_approach_range(
             &f,
             cx.object,
-            end.to_array(),
+            end.core(),
             false,
             cx.walker.move_target.is_some(),
         );
@@ -333,15 +346,15 @@ pub(super) fn walk(approach: &mut Approach, mut cx: Cx<'_>, goal: Vec2, flag: bo
     // searches its way again (`in_way::step`, DAOLib dev/PATHFINDING.md "A creature in the walker's way").
     if let Some(next) = cx.walker.path.get(cx.walker.next).copied() {
         let data = crate::scripting::install_data::InstallData::new(cx.install, None);
-        let at = [cx.here.x, cx.here.y, cx.z];
+        let at = Vec3::new(cx.here.x, cx.here.y, cx.z);
         let fight = is_in_combat(cx.world, cx.object);
         let mut f = paragon_core::Functions::new(cx.world);
         f.data = Some(&data);
         let verdict = paragon_core::in_way::step(
             &mut f,
             cx.object,
-            at,
-            [next.x - at[0], next.y - at[1], next.z - at[2]],
+            at.core(),
+            (next - at).core(),
             false,
             fight,
             cx.blocked,
@@ -354,7 +367,7 @@ pub(super) fn walk(approach: &mut Approach, mut cx: Cx<'_>, goal: Vec2, flag: bo
     }
     // Standing too long fails the approach (0x007A9130): -4 as no path does.
     if approach.stall.stood(
-        cx.here.to_array(),
+        cx.here.core(),
         cx.ms,
         quick_stall(cx.world, cx.object),
         paragon_core::ai_level(cx.world, cx.object),
@@ -405,7 +418,7 @@ mod tests {
             ));
         }
         assert!(
-            !approach.stall.stood(here.to_array(), 0.0, true, 4),
+            !approach.stall.stood(here.core(), 0.0, true, 4),
             "the standing count did not run"
         );
         assert!(approach.search.is_none() && approach.goal.is_none());

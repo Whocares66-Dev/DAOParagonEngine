@@ -7,9 +7,9 @@
 //! Angles are radians from the creature's facing: the yaw toward +x negative as the game measures it (0 straight ahead), the
 //! pitch up positive.
 
-use super::quat::{Quat, Vec3, normalize_or_zero};
 use crate::cutscene::Realign;
-use crate::math::angle::{RADIANS_PER_DEGREE, elevation, normalized, to_angle};
+use crate::math::angle::{RADIANS_PER_DEGREE, degrees_to_radians};
+use crate::math::{Quat, Vec3};
 use crate::random::Randoms;
 use crate::world::game::Data;
 use std::f32::consts::{PI, TAU};
@@ -226,8 +226,7 @@ impl Controller {
 
     /// The yaw and the pitch of where the part is (`Quaternion::Yaw` 0x004EE310, `Pitch` 0x004EE370), radians.
     pub fn angles(&self) -> (f32, f32) {
-        let (yaw, pitch, _) = self.current.to_euler_zxy();
-        (yaw, pitch)
+        yaw_pitch(self.current)
     }
 
     /// What the part's clips were last given.
@@ -293,12 +292,15 @@ impl Controller {
             self.current = q;
             self.speed = -1.0;
         } else {
-            let to = normalize_or_zero(q.rotate([0.0, 1.0, 0.0]));
-            let from = normalize_or_zero(self.current.rotate([0.0, 1.0, 0.0]));
-            let axis = normalize_or_zero(cross(from, to));
+            // The two forward axes (`GetYAxis`, each through `Vector3::Normalized`), their cross made unit the same way
+            // (so two that are parallel turn about (1, 0, 0)), and the step about it on the left (0x007F53E0, the calls
+            // from `GetYAxis` to `Quaternion::Normalize`).
+            let to = q.y_axis().normalized();
+            let from = self.current.y_axis().normalized();
+            let axis = from.cross(to).normalized();
             self.current = (Quat::from_axis_angle(axis, step) * self.current).normalize();
         }
-        let (yaw, pitch, _) = self.current.to_euler_zxy();
+        let (yaw, pitch) = yaw_pitch(self.current);
         // The clamp's order is the exe's: the upper end wins where a range is upside down.
         let yaw = yaw.max(cfg.min_yaw).min(cfg.max_yaw);
         let pitch = pitch.max(cfg.min_pitch).min(cfg.max_pitch);
@@ -331,12 +333,11 @@ impl Controller {
     }
 }
 
-fn cross(a: Vec3, b: Vec3) -> Vec3 {
-    [
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
-    ]
+/// A rotation's yaw and pitch in radians, the controller's own measure: `Quaternion::Yaw` (0x004EE310) and `Pitch`
+/// (0x004EE370), which answer degrees, each times the double at 0x00AF14C0 as `PartLookAtController::Update` takes them
+/// (0x007F53E0).
+fn yaw_pitch(q: Quat) -> (f32, f32) {
+    (degrees_to_radians(q.yaw()), degrees_to_radians(q.pitch()))
 }
 
 /// The target limited as the controller limits it (`PartLookAtController::Update` 0x007F53E0, 0x007F5456 to 0x007F5599): one
@@ -346,17 +347,20 @@ fn cross(a: Vec3, b: Vec3) -> Vec3 {
 /// rebuilt as that angle about the same axis (`FromAxisAngle` 0x004CBC40), taken to its yaw and pitch and put together again
 /// with no roll.
 pub fn limit_target(target: Quat, cfg: &PartConfig) -> Quat {
-    let ahead = normalize_or_zero(target.rotate([0.0, 1.0, 0.0]));
-    let axis = normalize_or_zero(cross([0.0, 1.0, 0.0], ahead));
-    let a = axis[2].abs();
+    // `GetYAxis` of the target and `Vector3::Normalized` (0x00451A30) of it and of the cross: a target looking straight
+    // ahead or straight back has no cross, and its axis is (1, 0, 0).
+    let ahead = target.y_axis().normalized();
+    let axis = Vec3::Y.cross(ahead).normalized();
+    let a = axis.z.abs();
     let limit = (1.0 - a) * cfg.allowed_pitch + cfg.allowed_yaw * a;
     // Kept unless |w| is below the cosine (0x007F5528: `jp` after `test ah, 5`, so a NaN keeps it too).
     let cos = (f64::from(limit) * 0.5).cos() as f32;
     if target.w.abs().partial_cmp(&cos) != Some(std::cmp::Ordering::Less) {
         return target;
     }
-    let (yaw, pitch, _) = Quat::from_axis_angle(axis, limit).to_euler_zxy();
-    Quat::from_yaw_pitch(yaw, pitch)
+    // `Quaternion::Pitch` and `Yaw` of the rebuilt turn, in degrees as `FromYawPitchRoll` takes them.
+    let limited = Quat::from_axis_angle(axis, limit);
+    Quat::from_yaw_pitch_roll(limited.yaw(), limited.pitch(), 0.0)
 }
 
 /// A yaw and a pitch as one turn, yaw about z then pitch about x (0x004EE200).
@@ -560,21 +564,14 @@ pub struct ModelPose {
 impl ModelPose {
     /// The pose the host wrote into a creature's data; a hook with no rotation given is no turn.
     pub fn of(creature: &crate::combat::CreatureData) -> Self {
-        let quat = |[x, y, z, w]: [f32; 4]| Quat::from_xyzw(x, y, z, w);
         Self {
             hooks: creature
                 .crust_nodes
                 .iter()
                 .enumerate()
-                .map(|(i, (id, at))| {
-                    (
-                        *id,
-                        *at,
-                        creature.crust_turns.get(i).map_or(Quat::IDENTITY, |q| quat(*q)),
-                    )
-                })
+                .map(|(i, (id, at))| (*id, *at, creature.crust_turns.get(i).map_or(Quat::IDENTITY, |q| *q)))
                 .collect(),
-            turn: creature.model_turn.map_or(Quat::IDENTITY, quat),
+            turn: creature.model_turn.unwrap_or(Quat::IDENTITY),
         }
     }
 }
@@ -655,7 +652,7 @@ pub fn object_eye_placement(
 ) -> EyePlacement {
     model_eye_placement(pose, parts, aim).unwrap_or(EyePlacement {
         position,
-        rotation: Some(Quat::from_yaw_pitch_roll(to_angle(facing), elevation(facing), 0.0)),
+        rotation: Some(Quat::from_yaw_pitch_roll(facing.to_angle(), facing.elevation(), 0.0)),
         up: Some(Quat::IDENTITY),
     })
 }
@@ -666,7 +663,7 @@ pub fn eyes_of(world: &crate::world::World, object: u32, aim: Option<&AimInfo>) 
     let o = world.get(object)?;
     let pose = ModelPose::of(&o.creature);
     let (sin, cos) = o.facing().to_radians().sin_cos();
-    Some(object_eye_placement(Some(&pose), o.position, [-sin, cos, 0.0], None, aim).position)
+    Some(object_eye_placement(Some(&pose), o.position, Vec3::new(-sin, cos, 0.0), None, aim).position)
 }
 
 /// What `LookAt::FillAttackTargetSlot` (0x006CACD0) makes of a creature's attack-target slot (slot 0): `slot` the object it holds
@@ -714,8 +711,8 @@ pub fn attack_slot(world: &crate::world::World, creature: u32) -> AttackSlot {
 }
 
 /// The yaw from the creature's `facing` (radians about z) and the pitch to the point `p` seen from `eye`.
-pub fn angles(eye: [f32; 3], facing: f32, p: [f32; 3]) -> (f32, f32) {
-    let d = [p[0] - eye[0], p[1] - eye[1], p[2] - eye[2]];
+pub fn angles(eye: Vec3, facing: f32, p: Vec3) -> (f32, f32) {
+    let d = [p.x - eye.x, p.y - eye.y, p.z - eye.z];
     let yaw = (f32::atan2(-d[0], d[1]) - facing + PI).rem_euclid(TAU) - PI;
     (yaw, f32::atan2(d[2], d[0].hypot(d[1])))
 }
@@ -729,10 +726,10 @@ pub fn angles(eye: [f32; 3], facing: f32, p: [f32; 3]) -> (f32, f32) {
 pub fn pick(eye: Vec3, forward: Vec3, slots: [Option<Vec3>; 4], limits: [f32; 4]) -> Option<Vec3> {
     slots.into_iter().zip(limits).find_map(|(place, limit)| {
         let p = place?;
-        let d = [p[0] - eye[0], p[1] - eye[1], p[2] - eye[2]];
-        let near = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]) < limit;
-        let way = normalized(d);
-        let ahead = forward.iter().zip(&way).map(|(f, w)| f * w).sum::<f32>() > 0.0;
+        let d = p - eye;
+        let near = (d.x * d.x + d.y * d.y + d.z * d.z) < limit;
+        let way = d.normalized();
+        let ahead = forward.dot(way) > 0.0;
         (near && ahead).then_some(p)
     })
 }
@@ -821,7 +818,7 @@ impl Default for Aim {
             dirty: true,
             rotation: Quat::IDENTITY,
             enabled: true,
-            eye: [0.0; 3],
+            eye: Vec3::ZERO,
             orientation: Quat::IDENTITY,
             offset: Quat::IDENTITY,
             reference: Quat::IDENTITY,
@@ -894,7 +891,7 @@ impl Aim {
     pub fn place(&mut self, eye: Vec3, orientation: Quat, model_offset: Quat) -> Vec3 {
         let offset = (!self.keep_offset).then_some(model_offset);
         self.set_eye_placement(Some(eye), Some(orientation), offset);
-        (orientation * offset.unwrap_or(Quat::IDENTITY)).rotate([0.0, 1.0, 0.0])
+        (orientation * offset.unwrap_or(Quat::IDENTITY)).rotate(Vec3::new(0.0, 1.0, 0.0))
     }
 
     /// The placement `Actor::RealignOrientation` (0x007D0850) gives a cut's head tracking each step: the eyes and the orientation from
@@ -934,12 +931,10 @@ impl Aim {
         self.rotation = match (self.mode, self.target) {
             (Mode::Automatic, Some(t)) => {
                 let eye = self.eye;
-                let d = normalized(std::array::from_fn(|i| t[i] - eye[i]));
-                let aim = Quat::from_yaw_pitch_roll(to_angle(d), elevation(d), 0.0);
+                let d = (t - eye).normalized();
+                let aim = Quat::from_yaw_pitch_roll(d.to_angle(), d.elevation(), 0.0);
                 let turned = (self.reference.conjugate() * aim).normalize();
-                let (yaw, pitch, _) = turned.to_euler_zxy();
-                let degrees = |radians: f32| (f64::from(radians) * crate::math::angle::DEGREES_PER_RADIAN) as f32;
-                Quat::from_yaw_pitch_roll(clamp_degrees(degrees(yaw)), clamp_degrees(degrees(pitch)), 0.0)
+                Quat::from_yaw_pitch_roll(clamp_degrees(turned.yaw()), clamp_degrees(turned.pitch()), 0.0)
             }
             (Mode::Automatic, None) => self.neutral,
             _ => Quat::IDENTITY,
@@ -1044,19 +1039,17 @@ impl Aim {
 /// The rig quaternion's `Quaternion::Yaw` (0x004EE310) is atan2(-2(xy - wz), 1 - 2(x^2 + z^2)) times 180/pi (the doubles -2.0 at 0x00AF2660
 /// and 57.29578 at 0x00AF0E50), the y axis `GetYAxis` (0x004CBD30) gives, through `ToAngle`'s atan2(-x, y); `Pitch` (0x004EE370) is the
 /// same axis' `Elevation`: `view` is that axis.
-pub fn controlled_look_offset(view: Option<[f32; 3]>, facing: [f32; 3], free_look: bool, tactical: bool) -> (f32, f32) {
+pub fn controlled_look_offset(view: Option<Vec3>, facing: Vec3, free_look: bool, tactical: bool) -> (f32, f32) {
     let Some(view) = view.filter(|_| !free_look) else {
         return (0.0, 0.0);
     };
-    let to_angle = |v: [f32; 3]| f32::atan2(-v[0], v[1]).to_degrees();
-    let elevation = crate::math::angle::elevation;
     let pitch = crate::math::angle::wrap_degrees(
-        elevation(view) - elevation(facing),
+        view.elevation() - facing.elevation(),
         -crate::math::angle::HALF_TURN,
         crate::math::angle::HALF_TURN,
     );
     let yaw = crate::math::angle::wrap_degrees(
-        to_angle(view) - to_angle(facing),
+        view.to_angle() - facing.to_angle(),
         -crate::math::angle::HALF_TURN,
         crate::math::angle::HALF_TURN,
     );
@@ -1243,7 +1236,6 @@ pub fn update_look_at(updating: bool, dead: bool, far: bool, automatic_aimed: bo
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::math::angle::degrees_to_radians;
 
     /// Fixture: a range of 45 degrees either way.
     const RANGE: f32 = 45.0;
@@ -1288,8 +1280,8 @@ mod tests {
     #[test]
     fn the_controlled_look_follows_the_camera() {
         // The creature faces +y (0 degrees); the camera looks along -x (90 degrees: ToAngle = atan2(-x, y)) and 20 down.
-        let view = Some([-0.9397, 0.0, -0.342]);
-        let facing = [0.0, 1.0, 0.0];
+        let view = Some(Vec3::new(-0.9397, 0.0, -0.342));
+        let facing = Vec3::new(0.0, 1.0, 0.0);
         let (yaw, pitch) = controlled_look_offset(view, facing, false, false);
         assert!((yaw - 90.0).abs() < 0.1 && (pitch + 20.0).abs() < 0.1, "{yaw} {pitch}");
         assert_eq!(controlled_look_offset(view, facing, true, false), (0.0, 0.0));
@@ -1298,10 +1290,10 @@ mod tests {
         assert!((yaw - 90.0).abs() < 0.1 && pitch == 0.0);
         // 130 degrees away: both zero; a camera 10 degrees the other way wraps to -10.
         assert_eq!(
-            controlled_look_offset(Some([-0.766, -0.643, -0.2]), facing, false, false),
+            controlled_look_offset(Some(Vec3::new(-0.766, -0.643, -0.2)), facing, false, false),
             (0.0, 0.0)
         );
-        let (yaw, _) = controlled_look_offset(Some([0.1736, 0.9848, 0.0]), facing, false, false);
+        let (yaw, _) = controlled_look_offset(Some(Vec3::new(0.1736, 0.9848, 0.0)), facing, false, false);
         assert!((yaw + 10.0).abs() < 0.1, "{yaw}");
     }
 
@@ -1313,11 +1305,11 @@ mod tests {
             ..Aim::default()
         };
         aim.set_look_at_offset(30.0, 10.0);
-        let (yaw, pitch, _) = aim.recompute_target_rotation().to_euler_zxy();
+        let (yaw, pitch) = yaw_pitch(aim.recompute_target_rotation());
         assert!((yaw - 30f32.to_radians()).abs() < 1e-4 && (pitch - 10f32.to_radians()).abs() < 1e-4);
-        aim.set_target_position(Some([0.0, 5.0, 0.0]));
+        aim.set_target_position(Some(Vec3::new(0.0, 5.0, 0.0)));
         let ahead = aim.recompute_target_rotation();
-        assert!(ahead.to_euler_zxy().0.abs() < 0.2, "the target replaces the offset");
+        assert!(yaw_pitch(ahead).0.abs() < 0.2, "the target replaces the offset");
     }
 
     /// The hover: a delay of 250 to 500 ms on a new object, the look given once when it ends, a stealthed object and the ground
@@ -1525,10 +1517,10 @@ mod tests {
             mode: Mode::Automatic,
             ..Aim::default()
         };
-        aim.set_target_position(Some([0.0, 5.0, 0.0]));
+        aim.set_target_position(Some(Vec3::new(0.0, 5.0, 0.0)));
         assert_eq!(aim.recompute_target_rotation(), Quat::IDENTITY);
         // Behind the creature: the yaw is held at a quarter turn, not the half turn.
-        aim.set_target_position(Some([0.0, -5.0, 0.0]));
+        aim.set_target_position(Some(Vec3::new(0.0, -5.0, 0.0)));
         let q = aim.recompute_target_rotation();
         assert!(angle_of(q) <= std::f32::consts::FRAC_PI_2 + 1e-3);
         aim.set_neutral_offset(17.0, 0.0);
@@ -1552,23 +1544,35 @@ mod tests {
             ..Aim::default()
         };
         // Facing 0.5 rad to the left of the target straight ahead (+y): the aim turns back 0.5.
-        aim.place([0.0; 3], Quat::from_yaw_pitch(0.5, 0.0), Quat::IDENTITY);
-        aim.set_target_position(Some([0.0, 5.0, 0.0]));
-        let (yaw, pitch, _) = aim.recompute_target_rotation().to_euler_zxy();
+        aim.place(Vec3::ZERO, Quat::from_yaw_pitch(0.5, 0.0), Quat::IDENTITY);
+        aim.set_target_position(Some(Vec3::new(0.0, 5.0, 0.0)));
+        let (yaw, pitch) = yaw_pitch(aim.recompute_target_rotation());
         assert!((yaw + 0.5).abs() < 1e-4 && pitch.abs() < 1e-4);
         // An offset of 0.2 the same way adds to the reference.
-        aim.place([0.0; 3], Quat::from_yaw_pitch(0.5, 0.0), Quat::from_yaw_pitch(0.2, 0.0));
-        let (yaw, _, _) = aim.recompute_target_rotation().to_euler_zxy();
+        aim.place(
+            Vec3::ZERO,
+            Quat::from_yaw_pitch(0.5, 0.0),
+            Quat::from_yaw_pitch(0.2, 0.0),
+        );
+        let (yaw, _) = yaw_pitch(aim.recompute_target_rotation());
         assert!((yaw + 0.7).abs() < 1e-4);
         // A line's start clears it and keeps it: the model's offset is then not taken.
         aim.hold_clear_offset();
-        aim.place([0.0; 3], Quat::from_yaw_pitch(0.5, 0.0), Quat::from_yaw_pitch(0.2, 0.0));
-        let (yaw, _, _) = aim.recompute_target_rotation().to_euler_zxy();
+        aim.place(
+            Vec3::ZERO,
+            Quat::from_yaw_pitch(0.5, 0.0),
+            Quat::from_yaw_pitch(0.2, 0.0),
+        );
+        let (yaw, _) = yaw_pitch(aim.recompute_target_rotation());
         assert!((yaw + 0.5).abs() < 1e-4);
         // The conversation's end lets the model's offset in again.
         aim.release_offset();
-        aim.place([0.0; 3], Quat::from_yaw_pitch(0.5, 0.0), Quat::from_yaw_pitch(0.2, 0.0));
-        let (yaw, _, _) = aim.recompute_target_rotation().to_euler_zxy();
+        aim.place(
+            Vec3::ZERO,
+            Quat::from_yaw_pitch(0.5, 0.0),
+            Quat::from_yaw_pitch(0.2, 0.0),
+        );
+        let (yaw, _) = yaw_pitch(aim.recompute_target_rotation());
         assert!((yaw + 0.7).abs() < 1e-4);
     }
 
@@ -1646,40 +1650,50 @@ mod tests {
     /// the unit direction above 0, 0x006CB0A8) is the aim.
     #[test]
     fn the_aim_is_the_first_slot_in_front_and_in_range() {
-        let eye = [0.0, 0.0, 1.6];
-        let ahead = [0.0, 1.0, 0.0];
-        let (yaw, pitch) = angles(eye, 0.0, [0.0, 3.0, 1.6]);
+        let eye = Vec3::new(0.0, 0.0, 1.6);
+        let ahead = Vec3::new(0.0, 1.0, 0.0);
+        let (yaw, pitch) = angles(eye, 0.0, Vec3::new(0.0, 3.0, 1.6));
         assert!(yaw.abs() < 1e-6 && pitch.abs() < 1e-6);
-        let (yaw, _) = angles(eye, 0.0, [-3.0, 0.0, 1.6]);
+        let (yaw, _) = angles(eye, 0.0, Vec3::new(-3.0, 0.0, 1.6));
         assert!((yaw - std::f32::consts::FRAC_PI_2).abs() < 1e-5);
         let limits = Globals::shipped().slot_limits();
         // Slot 1 behind, slot 3 in front and near: slot 3.
         let found = pick(
             eye,
             ahead,
-            [None, Some([0.0, -2.0, 1.6]), None, Some([0.0, 3.0, 1.6])],
+            [
+                None,
+                Some(Vec3::new(0.0, -2.0, 1.6)),
+                None,
+                Some(Vec3::new(0.0, 3.0, 1.6)),
+            ],
             limits,
         );
-        assert_eq!(found, Some([0.0, 3.0, 1.6]));
+        assert_eq!(found, Some(Vec3::new(0.0, 3.0, 1.6)));
         // Slot 3 at 6 m is past its 5 m; slot 2 (the player-select's) takes 25 m.
-        assert!(pick(eye, ahead, [None, None, None, Some([0.0, 6.0, 1.6])], limits).is_none());
-        assert!(pick(eye, ahead, [None, None, Some([0.0, 6.0, 1.6]), None], limits).is_some());
+        assert!(pick(eye, ahead, [None, None, None, Some(Vec3::new(0.0, 6.0, 1.6))], limits).is_none());
+        assert!(pick(eye, ahead, [None, None, Some(Vec3::new(0.0, 6.0, 1.6)), None], limits).is_some());
         // Straight to the left the dot is 0, not above it: not in front.
         let first = pick(
             eye,
             ahead,
-            [Some([-3.0, 0.0, 1.6]), None, None, Some([0.0, 3.0, 1.6])],
+            [
+                Some(Vec3::new(-3.0, 0.0, 1.6)),
+                None,
+                None,
+                Some(Vec3::new(0.0, 3.0, 1.6)),
+            ],
             limits,
         );
-        assert_eq!(first, Some([0.0, 3.0, 1.6]));
-        let slanted = pick(eye, ahead, [Some([-3.0, 3.0, 1.6]), None, None, None], limits);
-        assert_eq!(slanted, Some([-3.0, 3.0, 1.6]));
+        assert_eq!(first, Some(Vec3::new(0.0, 3.0, 1.6)));
+        let slanted = pick(eye, ahead, [Some(Vec3::new(-3.0, 3.0, 1.6)), None, None, None], limits);
+        assert_eq!(slanted, Some(Vec3::new(-3.0, 3.0, 1.6)));
         // The forward is the aim's, 3-D: a creature looking up sees what is above it, not what is behind that.
-        let up = [0.0, 0.0, 1.0];
-        assert!(pick(eye, up, [Some([0.0, 0.5, 3.6]), None, None, None], limits).is_some());
-        assert!(pick(eye, up, [Some([0.0, 0.5, 0.6]), None, None, None], limits).is_none());
+        let up = Vec3::new(0.0, 0.0, 1.0);
+        assert!(pick(eye, up, [Some(Vec3::new(0.0, 0.5, 3.6)), None, None, None], limits).is_some());
+        assert!(pick(eye, up, [Some(Vec3::new(0.0, 0.5, 0.6)), None, None, None], limits).is_none());
         // A direction under 1 mm is the normalizer's (1, 0, 0) (0x00451A64): in front of a forward along x, not of one along y.
-        assert!(pick(eye, [1.0, 0.0, 0.0], [Some(eye), None, None, None], limits).is_some());
+        assert!(pick(eye, Vec3::new(1.0, 0.0, 0.0), [Some(eye), None, None, None], limits).is_some());
         assert!(pick(eye, ahead, [Some(eye), None, None, None], limits).is_none());
     }
 
@@ -1687,18 +1701,25 @@ mod tests {
     /// 0x006CAC26 to 0x006CAC3F); the hook `aimInfo` names is tried first, and its point beats any model (0x006CA46C).
     #[test]
     fn the_eyes_are_the_first_eye_hook_the_model_has() {
-        let at = |x| [x, 0.0, 1.7];
+        let at = |x| Vec3::new(x, 0.0, 1.7);
         let pose = |ids: &[i32]| ModelPose {
             hooks: ids.iter().map(|&i| (i, at(i as f32), Quat::IDENTITY)).collect(),
             turn: Quat::IDENTITY,
         };
         let place = |pose: &ModelPose, aim: Option<&AimInfo>| {
-            object_eye_placement(Some(pose), [9.0, 9.0, 0.0], [0.0, 1.0, 0.0], None, aim).position
+            object_eye_placement(
+                Some(pose),
+                Vec3::new(9.0, 9.0, 0.0),
+                Vec3::new(0.0, 1.0, 0.0),
+                None,
+                aim,
+            )
+            .position
         };
         assert_eq!(place(&pose(&[1, 6, 5]), None), at(5.0));
         assert_eq!(place(&pose(&[1, 6]), None), at(6.0));
         assert_eq!(place(&pose(&[1]), None), at(1.0));
-        assert_eq!(place(&pose(&[2]), None), [9.0, 9.0, 0.0]);
+        assert_eq!(place(&pose(&[2]), None), Vec3::new(9.0, 9.0, 0.0));
         let named = AimInfo { hook: 6, point: None };
         assert_eq!(place(&pose(&[1, 6, 5]), Some(&named)), at(6.0));
         assert_eq!(
@@ -1708,12 +1729,19 @@ mod tests {
         );
         let point = AimInfo {
             hook: 6,
-            point: Some([3.0, 3.0, 3.0]),
+            point: Some(Vec3::new(3.0, 3.0, 3.0)),
         };
-        assert_eq!(place(&pose(&[1, 6, 5]), Some(&point)), [3.0, 3.0, 3.0]);
+        assert_eq!(place(&pose(&[1, 6, 5]), Some(&point)), Vec3::new(3.0, 3.0, 3.0));
         assert_eq!(
-            object_eye_placement(None, [9.0, 9.0, 0.0], [0.0, 1.0, 0.0], None, Some(&point)).position,
-            [3.0, 3.0, 3.0]
+            object_eye_placement(
+                None,
+                Vec3::new(9.0, 9.0, 0.0),
+                Vec3::new(0.0, 1.0, 0.0),
+                None,
+                Some(&point)
+            )
+            .position,
+            Vec3::new(3.0, 3.0, 3.0)
         );
     }
 
@@ -1723,13 +1751,16 @@ mod tests {
     fn at_0x00544cb0_the_first_node_of_a_hook_id_is_the_one_found() {
         use crate::world::{ObjectType, World};
         let mut world = World::default();
-        let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
-        let creature = world.add(ObjectType::Creature, "c", "", area, [9.0, 9.0, 0.0]);
-        world.get_mut(creature).unwrap().creature.crust_nodes =
-            vec![(1, [1.0, 0.0, 0.0]), (5, [2.0, 0.0, 0.0]), (5, [3.0, 0.0, 0.0])];
-        assert_eq!(eyes_of(&world, creature, None), Some([2.0, 0.0, 0.0]));
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let creature = world.add(ObjectType::Creature, "c", "", area, Vec3::new(9.0, 9.0, 0.0));
+        world.get_mut(creature).unwrap().creature.crust_nodes = vec![
+            (1, Vec3::new(1.0, 0.0, 0.0)),
+            (5, Vec3::new(2.0, 0.0, 0.0)),
+            (5, Vec3::new(3.0, 0.0, 0.0)),
+        ];
+        assert_eq!(eyes_of(&world, creature, None), Some(Vec3::new(2.0, 0.0, 0.0)));
         let named = AimInfo { hook: 1, point: None };
-        assert_eq!(eyes_of(&world, creature, Some(&named)), Some([1.0, 0.0, 0.0]));
+        assert_eq!(eyes_of(&world, creature, Some(&named)), Some(Vec3::new(1.0, 0.0, 0.0)));
     }
 
     /// `ECDynArray::At` (0x00544CB0): an id with no node gives no element (JNC 0x00544CC9), so `FindCrustHookNode` finds nothing
@@ -1738,18 +1769,18 @@ mod tests {
     fn at_0x00544cb0_a_hook_id_the_model_lacks_finds_no_node() {
         let pose = ModelPose {
             hooks: vec![
-                (6, [6.0, 0.0, 0.0], Quat::IDENTITY),
-                (1, [1.0, 0.0, 0.0], Quat::IDENTITY),
+                (6, Vec3::new(6.0, 0.0, 0.0), Quat::IDENTITY),
+                (1, Vec3::new(1.0, 0.0, 0.0), Quat::IDENTITY),
             ],
             turn: Quat::IDENTITY,
         };
         let named = AimInfo { hook: 3, point: None };
         assert_eq!(
             model_eye_placement(Some(&pose), None, Some(&named)).unwrap().position,
-            [6.0, 0.0, 0.0]
+            Vec3::new(6.0, 0.0, 0.0)
         );
         let only_one = ModelPose {
-            hooks: vec![(2, [2.0, 0.0, 0.0], Quat::IDENTITY)],
+            hooks: vec![(2, Vec3::new(2.0, 0.0, 0.0), Quat::IDENTITY)],
             turn: Quat::IDENTITY,
         };
         assert_eq!(model_eye_placement(Some(&only_one), None, Some(&named)), None);
@@ -1761,15 +1792,15 @@ mod tests {
     fn at_0x00544cb0_a_model_with_no_nodes_finds_no_hook() {
         use crate::world::{ObjectType, World};
         let mut world = World::default();
-        let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
-        let creature = world.add(ObjectType::Creature, "c", "", area, [9.0, 9.0, 0.0]);
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let creature = world.add(ObjectType::Creature, "c", "", area, Vec3::new(9.0, 9.0, 0.0));
         assert!(world.get(creature).unwrap().creature.crust_nodes.is_empty());
         let empty = ModelPose::of(&world.get(creature).unwrap().creature);
         assert_eq!(
             model_eye_placement(Some(&empty), None, Some(&AimInfo { hook: 5, point: None })),
             None
         );
-        assert_eq!(eyes_of(&world, creature, None), Some([9.0, 9.0, 0.0]));
+        assert_eq!(eyes_of(&world, creature, None), Some(Vec3::new(9.0, 9.0, 0.0)));
     }
 
     /// The model's rotation is the eyes' orientation and, from hook 5 with the body part off or clipless, the offset is
@@ -1780,14 +1811,14 @@ mod tests {
         let model = Quat::from_yaw_pitch_roll(30.0, 0.0, 0.0);
         let hook = Quat::from_yaw_pitch_roll(10.0, 20.0, 5.0);
         let pose = |id: i32| ModelPose {
-            hooks: vec![(id, [1.0, 2.0, 3.0], hook)],
+            hooks: vec![(id, Vec3::new(1.0, 2.0, 3.0), hook)],
             turn: model,
         };
         let mut parts = Parts::new(PartConfig::shipped(), [Some(6.0), Some(6.0), None]);
         parts.head.update(1.0, Quat::from_yaw_pitch_roll(12.0, 0.0, 0.0));
         let head = parts.head.current();
         let got = model_eye_placement(Some(&pose(5)), Some(&parts), None).unwrap();
-        assert_eq!(got.position, [1.0, 2.0, 3.0]);
+        assert_eq!(got.position, Vec3::new(1.0, 2.0, 3.0));
         assert_eq!(got.rotation, Some(model));
         let want = model.conjugate() * ((hook * model_eye_rotation()) * head.conjugate());
         assert_eq!(got.up, Some(want));
@@ -1816,12 +1847,12 @@ mod tests {
         // The static rotation is yaw -180, roll -90.
         assert_eq!(model_eye_rotation(), Quat::from_yaw_pitch_roll(-180.0, 0.0, -90.0));
         // No model: the facing, its elevation too.
-        let tilted = normalized([0.0, 1.0, 1.0]);
-        let fallback = object_eye_placement(None, [4.0, 5.0, 6.0], tilted, None, None);
-        assert_eq!(fallback.position, [4.0, 5.0, 6.0]);
+        let tilted = Vec3::new(0.0, 1.0, 1.0).normalized();
+        let fallback = object_eye_placement(None, Vec3::new(4.0, 5.0, 6.0), tilted, None, None);
+        assert_eq!(fallback.position, Vec3::new(4.0, 5.0, 6.0));
         assert_eq!(
             fallback.rotation,
-            Some(Quat::from_yaw_pitch_roll(0.0, elevation(tilted), 0.0))
+            Some(Quat::from_yaw_pitch_roll(0.0, tilted.elevation(), 0.0))
         );
         assert_eq!(fallback.up, Some(Quat::IDENTITY));
     }
@@ -1834,9 +1865,9 @@ mod tests {
         use crate::effects::projectiles::Projectile;
         use crate::world::{ObjectType, World};
         let mut world = World::default();
-        let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
-        let archer = world.add(ObjectType::Creature, "archer", "", area, [0.0; 3]);
-        let foe = world.add(ObjectType::Creature, "foe", "", area, [5.0, 0.0, 0.0]);
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let archer = world.add(ObjectType::Creature, "archer", "", area, Vec3::ZERO);
+        let foe = world.add(ObjectType::Creature, "foe", "", area, Vec3::new(5.0, 0.0, 0.0));
         assert_eq!(attack_slot(&world, archer), AttackSlot::default());
         world.get_mut(archer).unwrap().creature.attack_target = Some(foe);
         assert_eq!(attack_slot(&world, archer).slot, Some(foe));
@@ -1845,11 +1876,11 @@ mod tests {
             "",
             "",
             crate::vm::value::OBJECT_INVALID,
-            [0.0; 3],
+            Vec3::ZERO,
         );
         let shot = |target| Projectile {
             kind: 1,
-            point: [7.0, 7.0, 1.0],
+            point: Vec3::new(7.0, 7.0, 1.0),
             target,
             crust: 0,
             hook: 6,
@@ -1860,7 +1891,7 @@ mod tests {
             launched: false,
             impact: None,
             flight: None,
-            flying: Flying::new([0.0; 3]),
+            flying: Flying::new(Vec3::ZERO),
             hits: Vec::new(),
             last: 0.0,
             landed: false,
@@ -1875,7 +1906,7 @@ mod tests {
             .on_anim_event_projectile_load(arrow);
         let point = attack_slot(&world, archer);
         assert_eq!(point.slot, Some(archer));
-        assert_eq!(point.aim.point, Some([7.0, 7.0, 1.0]));
+        assert_eq!(point.aim.point, Some(Vec3::new(7.0, 7.0, 1.0)));
         world.get_mut(arrow).unwrap().projectile = Some(shot(foe));
         let object = attack_slot(&world, archer);
         assert_eq!((object.slot, object.aim.hook, object.aim.point), (Some(foe), 6, None));
@@ -1902,15 +1933,15 @@ mod tests {
             mode: Mode::Automatic,
             ..Aim::default()
         };
-        aim.set_eye_placement(Some([0.0; 3]), Some(reference), Some(Quat::IDENTITY));
-        aim.set_target_position(Some([0.0, 5.0, 2.0]));
-        let d = normalized([0.0, 5.0, 2.0]);
-        let want = (reference.conjugate() * Quat::from_yaw_pitch_roll(to_angle(d), elevation(d), 0.0)).normalize();
-        let (yaw, pitch, _) = want.to_euler_zxy();
+        aim.set_eye_placement(Some(Vec3::ZERO), Some(reference), Some(Quat::IDENTITY));
+        aim.set_target_position(Some(Vec3::new(0.0, 5.0, 2.0)));
+        let d = Vec3::new(0.0, 5.0, 2.0).normalized();
+        let want = (reference.conjugate() * Quat::from_yaw_pitch_roll(d.to_angle(), d.elevation(), 0.0)).normalize();
+        let (yaw, pitch) = yaw_pitch(want);
         let degrees = |r: f32| (f64::from(r) * crate::math::angle::DEGREES_PER_RADIAN) as f32;
         let expected = Quat::from_yaw_pitch_roll(clamp_degrees(degrees(yaw)), clamp_degrees(degrees(pitch)), 0.0);
         assert_eq!(aim.recompute_target_rotation(), expected);
-        let wrong = (Quat::from_yaw_pitch_roll(to_angle(d), elevation(d), 0.0) * reference.conjugate()).normalize();
+        let wrong = (Quat::from_yaw_pitch_roll(d.to_angle(), d.elevation(), 0.0) * reference.conjugate()).normalize();
         assert!(
             wrong.dot(want).abs() < 0.9999,
             "the two orders differ for this reference"
@@ -1920,8 +1951,8 @@ mod tests {
             mode: Mode::Automatic,
             ..Aim::default()
         };
-        at_eyes.set_target_position(Some([0.0; 3]));
-        let (yaw, pitch, _) = at_eyes.recompute_target_rotation().to_euler_zxy();
+        at_eyes.set_target_position(Some(Vec3::ZERO));
+        let (yaw, pitch) = yaw_pitch(at_eyes.recompute_target_rotation());
         assert!((yaw + std::f32::consts::FRAC_PI_2).abs() < 1e-5 && pitch.abs() < 1e-5);
         assert_eq!(clamp_degrees(f32::NAN), -90.0);
         assert_eq!(
@@ -1942,11 +1973,11 @@ mod tests {
         let mut aim = Aim::default();
         let orientation = Quat::from_yaw_pitch_roll(90.0, 0.0, 0.0);
         let offset = Quat::from_yaw_pitch_roll(0.0, 90.0, 0.0);
-        let forward = aim.place([0.0; 3], orientation, offset);
-        assert_eq!(forward, (orientation * offset).rotate([0.0, 1.0, 0.0]));
+        let forward = aim.place(Vec3::ZERO, orientation, offset);
+        assert_eq!(forward, (orientation * offset).rotate(Vec3::new(0.0, 1.0, 0.0)));
         aim.hold_clear_offset();
-        let kept = aim.place([0.0; 3], orientation, offset);
-        assert_eq!(kept, orientation.rotate([0.0, 1.0, 0.0]));
+        let kept = aim.place(Vec3::ZERO, orientation, offset);
+        assert_eq!(kept, orientation.rotate(Vec3::new(0.0, 1.0, 0.0)));
     }
 
     /// The decision draws a roll of 100 and the time to the next from the shared stream (38, then 7719 from its launch state): a
@@ -2019,18 +2050,21 @@ mod tests {
 #[cfg(test)]
 // The look-at's contracts, through core's public API. Each test is named for the exe function whose behaviour it holds.
 mod look_at_tests {
-    use crate::animation::quat::Quat;
-    use crate::math::angle::{elevation, normalized, to_angle};
+    use crate::math::Quat;
+    use crate::math::Vec3;
     use crate::{Flying, OBJECT_INVALID, ObjectType, Projectile, World, current_area};
 
     use crate::animation::look_at::{
         Aim, AimInfo, Globals, Mode, ModelPose, PartConfig, Parts, attack_slot, clamp_degrees, eyes_of,
-        model_eye_placement, model_eye_rotation, model_level_at_most_2_or_null, object_eye_placement, pick,
+        model_eye_placement, model_eye_rotation, model_level_at_most_2_or_null, object_eye_placement, pick, yaw_pitch,
     };
 
     fn pose(ids: &[i32]) -> ModelPose {
         ModelPose {
-            hooks: ids.iter().map(|&i| (i, [i as f32, 0.0, 1.7], Quat::IDENTITY)).collect(),
+            hooks: ids
+                .iter()
+                .map(|&i| (i, Vec3::new(i as f32, 0.0, 1.7), Quat::IDENTITY))
+                .collect(),
             turn: Quat::IDENTITY,
         }
     }
@@ -2053,15 +2087,15 @@ mod look_at_tests {
             mode: Mode::Automatic,
             ..Aim::default()
         };
-        aim.set_eye_placement(Some([0.0; 3]), Some(reference), Some(Quat::IDENTITY));
-        aim.set_target_position(Some([0.0, 5.0, 2.0]));
-        let d = normalized([0.0, 5.0, 2.0]);
-        let wanted = (reference.conjugate() * Quat::from_yaw_pitch_roll(to_angle(d), elevation(d), 0.0)).normalize();
-        let wrong = (Quat::from_yaw_pitch_roll(to_angle(d), elevation(d), 0.0) * reference.conjugate()).normalize();
+        aim.set_eye_placement(Some(Vec3::ZERO), Some(reference), Some(Quat::IDENTITY));
+        aim.set_target_position(Some(Vec3::new(0.0, 5.0, 2.0)));
+        let d = Vec3::new(0.0, 5.0, 2.0).normalized();
+        let wanted = (reference.conjugate() * Quat::from_yaw_pitch_roll(d.to_angle(), d.elevation(), 0.0)).normalize();
+        let wrong = (Quat::from_yaw_pitch_roll(d.to_angle(), d.elevation(), 0.0) * reference.conjugate()).normalize();
         let got = aim.recompute_target_rotation();
-        let (yaw, _, _) = got.to_euler_zxy();
-        let (wanted_yaw, _, _) = wanted.to_euler_zxy();
-        let (wrong_yaw, _, _) = wrong.to_euler_zxy();
+        let (yaw, _) = yaw_pitch(got);
+        let (wanted_yaw, _) = yaw_pitch(wanted);
+        let (wrong_yaw, _) = yaw_pitch(wrong);
         assert!((yaw - wanted_yaw).abs() < (yaw - wrong_yaw).abs());
     }
 
@@ -2072,8 +2106,8 @@ mod look_at_tests {
             mode: Mode::Automatic,
             ..Aim::default()
         };
-        aim.set_target_position(Some([0.0; 3]));
-        let (yaw, pitch, _) = aim.recompute_target_rotation().to_euler_zxy();
+        aim.set_target_position(Some(Vec3::ZERO));
+        let (yaw, pitch) = yaw_pitch(aim.recompute_target_rotation());
         assert!((yaw + std::f32::consts::FRAC_PI_2).abs() < 1e-5 && pitch.abs() < 1e-5);
     }
 
@@ -2091,19 +2125,19 @@ mod look_at_tests {
     #[test]
     fn look_at_get_model_eye_placement_0x006ca450_tries_the_hooks_in_order() {
         let at = |p: &ModelPose, aim: Option<&AimInfo>| model_eye_placement(Some(p), None, aim).map(|e| e.position);
-        assert_eq!(at(&pose(&[1, 6, 5]), None), Some([5.0, 0.0, 1.7]));
-        assert_eq!(at(&pose(&[1, 6]), None), Some([6.0, 0.0, 1.7]));
+        assert_eq!(at(&pose(&[1, 6, 5]), None), Some(Vec3::new(5.0, 0.0, 1.7)));
+        assert_eq!(at(&pose(&[1, 6]), None), Some(Vec3::new(6.0, 0.0, 1.7)));
         assert_eq!(at(&pose(&[2]), None), None);
         let named = AimInfo { hook: 6, point: None };
-        assert_eq!(at(&pose(&[1, 6, 5]), Some(&named)), Some([6.0, 0.0, 1.7]));
+        assert_eq!(at(&pose(&[1, 6, 5]), Some(&named)), Some(Vec3::new(6.0, 0.0, 1.7)));
         let point = AimInfo {
             hook: 6,
-            point: Some([3.0; 3]),
+            point: Some(Vec3::new(3.0, 3.0, 3.0)),
         };
-        assert_eq!(at(&pose(&[1, 6, 5]), Some(&point)), Some([3.0; 3]));
+        assert_eq!(at(&pose(&[1, 6, 5]), Some(&point)), Some(Vec3::new(3.0, 3.0, 3.0)));
         assert_eq!(
             model_eye_placement(None, None, Some(&point)).map(|e| e.position),
-            Some([3.0; 3])
+            Some(Vec3::new(3.0, 3.0, 3.0))
         );
     }
 
@@ -2114,7 +2148,7 @@ mod look_at_tests {
         let model = Quat::from_yaw_pitch_roll(30.0, 0.0, 0.0);
         let hook = Quat::from_yaw_pitch_roll(10.0, 20.0, 5.0);
         let posed = |id: i32| ModelPose {
-            hooks: vec![(id, [1.0, 2.0, 3.0], hook)],
+            hooks: vec![(id, Vec3::new(1.0, 2.0, 3.0), hook)],
             turn: model,
         };
         let parts = Parts::new(PartConfig::shipped(), [Some(6.0), Some(6.0), None]);
@@ -2136,12 +2170,12 @@ mod look_at_tests {
     /// pitch included.
     #[test]
     fn look_at_get_object_eye_placement_0x006cabf0_falls_back_to_the_facing() {
-        let tilted = normalized([0.0, 1.0, 1.0]);
-        let eyes = object_eye_placement(None, [4.0, 5.0, 6.0], tilted, None, None);
-        assert_eq!(eyes.position, [4.0, 5.0, 6.0]);
+        let tilted = Vec3::new(0.0, 1.0, 1.0).normalized();
+        let eyes = object_eye_placement(None, Vec3::new(4.0, 5.0, 6.0), tilted, None, None);
+        assert_eq!(eyes.position, Vec3::new(4.0, 5.0, 6.0));
         assert_eq!(
             eyes.rotation,
-            Some(Quat::from_yaw_pitch_roll(0.0, elevation(tilted), 0.0))
+            Some(Quat::from_yaw_pitch_roll(0.0, tilted.elevation(), 0.0))
         );
         assert_eq!(eyes.up, Some(Quat::IDENTITY));
     }
@@ -2151,16 +2185,16 @@ mod look_at_tests {
     #[test]
     fn look_at_fill_attack_target_slot_0x006cacd0() {
         let mut world = World::default();
-        let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
-        let archer = world.add(ObjectType::Creature, "archer", "", area, [0.0; 3]);
-        let foe = world.add(ObjectType::Creature, "foe", "", area, [5.0, 0.0, 0.0]);
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let archer = world.add(ObjectType::Creature, "archer", "", area, Vec3::ZERO);
+        let foe = world.add(ObjectType::Creature, "foe", "", area, Vec3::new(5.0, 0.0, 0.0));
         assert_eq!(attack_slot(&world, archer).slot, None);
         world.get_mut(archer).unwrap().creature.attack_target = Some(foe);
         assert_eq!(attack_slot(&world, archer).slot, Some(foe));
-        let arrow = world.add(ObjectType::Projectile, "", "", OBJECT_INVALID, [0.0; 3]);
+        let arrow = world.add(ObjectType::Projectile, "", "", OBJECT_INVALID, Vec3::ZERO);
         let shot = |target| Projectile {
             kind: 1,
-            point: [7.0, 7.0, 1.0],
+            point: Vec3::new(7.0, 7.0, 1.0),
             target,
             crust: 0,
             hook: 6,
@@ -2171,7 +2205,7 @@ mod look_at_tests {
             launched: false,
             impact: None,
             flight: None,
-            flying: Flying::new([0.0; 3]),
+            flying: Flying::new(Vec3::ZERO),
             hits: Vec::new(),
             last: 0.0,
             landed: false,
@@ -2185,35 +2219,43 @@ mod look_at_tests {
             .loaded
             .on_anim_event_projectile_load(arrow);
         let point = attack_slot(&world, archer);
-        assert_eq!((point.slot, point.aim.point), (Some(archer), Some([7.0, 7.0, 1.0])));
+        assert_eq!(
+            (point.slot, point.aim.point),
+            (Some(archer), Some(Vec3::new(7.0, 7.0, 1.0)))
+        );
         world.get_mut(arrow).unwrap().projectile = Some(shot(foe));
         let object = attack_slot(&world, archer);
         assert_eq!((object.slot, object.aim.hook, object.aim.point), (Some(foe), 6, None));
         world.get_mut(arrow).unwrap().projectile = Some(shot(4_000));
         assert_eq!(attack_slot(&world, archer).slot, Some(4_000));
-        assert_eq!(eyes_of(&world, foe, None), Some([5.0, 0.0, 0.0]));
+        assert_eq!(eyes_of(&world, foe, None), Some(Vec3::new(5.0, 0.0, 0.0)));
     }
 
     /// LookAt::Update 0x006CAD80: a candidate is chosen when under its squared limit and in front: the dot of the forward and the unit
     /// direction above 0 (0x006CB0A8), a direction under a millimetre being (1, 0, 0).
     #[test]
     fn look_at_update_0x006cad80_picks_the_first_candidate_in_front_and_in_range() {
-        let eye = [0.0, 0.0, 1.6];
-        let ahead = [0.0, 1.0, 0.0];
+        let eye = Vec3::new(0.0, 0.0, 1.6);
+        let ahead = Vec3::new(0.0, 1.0, 0.0);
         let limits = Globals::shipped().slot_limits();
         let found = pick(
             eye,
             ahead,
-            [None, Some([0.0, -2.0, 1.6]), None, Some([0.0, 3.0, 1.6])],
+            [
+                None,
+                Some(Vec3::new(0.0, -2.0, 1.6)),
+                None,
+                Some(Vec3::new(0.0, 3.0, 1.6)),
+            ],
             limits,
         );
-        assert_eq!(found, Some([0.0, 3.0, 1.6]));
-        assert!(pick(eye, ahead, [None, None, None, Some([0.0, 6.0, 1.6])], limits).is_none());
+        assert_eq!(found, Some(Vec3::new(0.0, 3.0, 1.6)));
+        assert!(pick(eye, ahead, [None, None, None, Some(Vec3::new(0.0, 6.0, 1.6))], limits).is_none());
         assert!(
-            pick(eye, ahead, [Some([-3.0, 0.0, 1.6]), None, None, None], limits).is_none(),
+            pick(eye, ahead, [Some(Vec3::new(-3.0, 0.0, 1.6)), None, None, None], limits).is_none(),
             "dot 0 is not in front"
         );
-        assert!(pick(eye, [1.0, 0.0, 0.0], [Some(eye), None, None, None], limits).is_some());
+        assert!(pick(eye, Vec3::new(1.0, 0.0, 0.0), [Some(eye), None, None, None], limits).is_some());
     }
 
     /// LookAt::Update 0x006CAD80: the forward the candidates are tested against is (0, 1, 0) turned by orientation * eye offset; a kept
@@ -2224,13 +2266,13 @@ mod look_at_tests {
         let orientation = Quat::from_yaw_pitch_roll(90.0, 0.0, 0.0);
         let offset = Quat::from_yaw_pitch_roll(0.0, 90.0, 0.0);
         assert_eq!(
-            aim.place([0.0; 3], orientation, offset),
-            (orientation * offset).rotate([0.0, 1.0, 0.0])
+            aim.place(Vec3::ZERO, orientation, offset),
+            (orientation * offset).rotate(Vec3::new(0.0, 1.0, 0.0))
         );
         aim.hold_clear_offset();
         assert_eq!(
-            aim.place([0.0; 3], orientation, offset),
-            orientation.rotate([0.0, 1.0, 0.0])
+            aim.place(Vec3::ZERO, orientation, offset),
+            orientation.rotate(Vec3::new(0.0, 1.0, 0.0))
         );
     }
 
@@ -2241,7 +2283,7 @@ mod look_at_tests {
         let hero = world.hero();
         let area = world.get(hero).unwrap().area;
         assert_eq!(current_area(&world), Some(area));
-        let stage = world.add(ObjectType::Area, "char_stage", "char_stage", 0, [0.0; 3]);
+        let stage = world.add(ObjectType::Area, "char_stage", "char_stage", 0, Vec3::ZERO);
         world.stage_area = Some(stage);
         assert_eq!(current_area(&world), Some(stage));
         world.stage_area = None;
@@ -2255,7 +2297,7 @@ mod look_at_tests {
             mode: Mode::Automatic,
             ..Aim::default()
         };
-        aim.set_target_position(Some([0.0, 5.0, 0.0]));
+        aim.set_target_position(Some(Vec3::new(0.0, 5.0, 0.0)));
         aim.disable();
         assert_eq!(aim.mode, Mode::Returning);
         assert!(aim.is_dirty());

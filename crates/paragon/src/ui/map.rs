@@ -212,7 +212,7 @@ fn update_shared_map_creatures(
         }
         let at = update_map_icon_position(
             shown.entry(id).or_default(),
-            (o.position[0], o.position[1]),
+            (o.position.x, o.position.y),
             dt,
             w.paused(),
         );
@@ -293,8 +293,7 @@ pub fn map_view(
     if let Some(grid) = fog.grid.as_mut() {
         let place = {
             let w = &world.0;
-            w.get(paragon_core::controlled(w))
-                .map(|c| (c.position[0], c.position[1]))
+            w.get(paragon_core::controlled(w)).map(|c| (c.position.x, c.position.y))
         };
         // RevealCurrentMap (0x00665030) asked for the area: every byte of its grid 0xFF.
         let area = world.0.get(world.0.hero()).map(|h| h.area);
@@ -385,7 +384,7 @@ pub fn map_view(
     let w = &world.0;
     let hero = w.get(w.hero());
     let area = hero.map(|h| h.area);
-    let (hx, hy) = hero.map_or((0.0, 0.0), |h| (h.position[0], h.position[1]));
+    let (hx, hy) = hero.map_or((0.0, 0.0), |h| (h.position.x, h.position.y));
     // The area's `North` (`CCArea::ReadAreaFields` 0x00682A70 reads it from the .are), read once for each area.
     if batch.north.as_ref().is_none_or(|(t, _)| *t != tag) {
         let north = install
@@ -576,8 +575,8 @@ fn pins(
             id,
             MapObject {
                 name: object_name(w, o, install, talks, names),
-                x: o.position[0],
-                y: o.position[1],
+                x: o.position.x,
+                y: o.position.y,
                 visible: true,
             },
         ))
@@ -638,8 +637,8 @@ fn pins(
             NoteView {
                 at: MapObject {
                     name: format!("{text}|{icon}"),
-                    x: o.position[0],
-                    y: o.position[1],
+                    x: o.position.x,
+                    y: o.position.y,
                     visible: true,
                 },
                 text,

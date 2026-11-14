@@ -3,6 +3,8 @@
 //! stores become objects of the script world. The app reads the files (`.are`, templates), draws what is placed and applies a
 //! save's overlay; this is the script world's side of it.
 
+use crate::math::Vec2;
+use crate::math::Vec3;
 use crate::vm::events::{EventData, Queued};
 use crate::world::{Locals, ObjectType, World};
 
@@ -242,10 +244,10 @@ fn within_tolerance(a: f32, b: f32, tolerance: f32) -> bool {
 /// PlaceableList (struct type 9) whose X and Y the restored one's are within tolerance of, whatever its template; (-1, -1)
 /// where none is (`CCArea::ReadPlaceableList` 0x00683380, its save branch, 0x0068354F-0x00683633). `file` is the .are's
 /// placeables' (X, Y) and rooms, in the list's order.
-pub fn saved_placeable_rooms(at: [f32; 2], file: impl IntoIterator<Item = ([f32; 2], (i32, i32))>) -> (i32, i32) {
+pub fn saved_placeable_rooms(at: Vec2, file: impl IntoIterator<Item = (Vec2, (i32, i32))>) -> (i32, i32) {
     file.into_iter()
         .find(|(p, _)| {
-            within_tolerance(p[0], at[0], ROOM_MATCH_TOLERANCE) && within_tolerance(p[1], at[1], ROOM_MATCH_TOLERANCE)
+            within_tolerance(p.x, at.x, ROOM_MATCH_TOLERANCE) && within_tolerance(p.y, at.y, ROOM_MATCH_TOLERANCE)
         })
         .map_or((-1, -1), |(_, rooms)| rooms)
 }
@@ -301,7 +303,7 @@ pub fn add_area_object(
     name_strref: Option<i32>,
 ) -> u32 {
     let module = world.module();
-    let id = world.add_as(saved_id, ObjectType::Area, tag, tag, module, [0.0; 3]);
+    let id = world.add_as(saved_id, ObjectType::Area, tag, tag, module, Vec3::ZERO);
     if let Some(a) = world.get_mut(id) {
         a.script = script.to_owned();
         a.locals = declared.clone();
@@ -378,7 +380,7 @@ pub struct TriggerObject<'a> {
     pub restored: bool,
     pub tag: &'a str,
     pub template: &'a str,
-    pub at: [f32; 3],
+    pub at: Vec3,
     pub active: bool,
     pub template_locals: Option<TemplateLocals>,
     pub region_script: &'a str,
@@ -415,9 +417,9 @@ pub fn add_waypoint(
     saved_id: Option<u32>,
     tag: &str,
     template: &str,
-    at: [f32; 3],
+    at: Vec3,
     active: bool,
-    turn: [f32; 4],
+    turn: crate::math::Quat,
 ) -> u32 {
     let id = world.add_as(saved_id, ObjectType::Waypoint, tag, template, area_object, at);
     if let Some(o) = world.get_mut(id) {
@@ -435,7 +437,7 @@ pub fn add_store(
     area_object: u32,
     tag: &str,
     template: &str,
-    at: [f32; 3],
+    at: Vec3,
     active: bool,
     template_locals: Option<TemplateLocals>,
     vars: impl FnOnce(&mut Locals),
@@ -459,7 +461,7 @@ mod tests {
     /// A world with one placed creature, the object whose listeners `EventListener::ReadFromGff3` (0x00706290) fills.
     fn listened() -> (crate::World, u32) {
         let mut world = crate::World::default();
-        let id = world.add(crate::world::ObjectType::Creature, "c", "c", 0, [0.0; 3]);
+        let id = world.add(crate::world::ObjectType::Creature, "c", "c", 0, Vec3::ZERO);
         (world, id)
     }
 
@@ -577,12 +579,15 @@ mod tests {
     /// 0x006835C3 `JNZ 0x006836a2`, Y failing `Math::IsWithinTolerance` 0x004EDDE0 at 0x006835F1 `JZ 0x006836a2`).
     #[test]
     fn a_restored_placeables_rooms_are_the_file_placeables_at_its_place() {
-        let file = [([1.0, 2.0], (3, 4)), ([5.0, 6.0], (7, -1))];
-        assert_eq!(saved_placeable_rooms([5.0, 6.0], file), (7, -1));
-        assert_eq!(saved_placeable_rooms([5.0, 6.001], file), (-1, -1));
-        assert_eq!(saved_placeable_rooms([5.001, 6.0], file), (-1, -1));
+        let file = [(Vec2::new(1.0, 2.0), (3, 4)), (Vec2::new(5.0, 6.0), (7, -1))];
+        assert_eq!(saved_placeable_rooms(Vec2::new(5.0, 6.0), file), (7, -1));
+        assert_eq!(saved_placeable_rooms(Vec2::new(5.0, 6.001), file), (-1, -1));
+        assert_eq!(saved_placeable_rooms(Vec2::new(5.001, 6.0), file), (-1, -1));
         // The ends are inside: the tolerance itself still matches (the float 1e-6 at 0x00B0D94C).
-        assert_eq!(saved_placeable_rooms([1e-6, 0.0], [([0.0, 0.0], (2, 2))]), (2, 2));
+        assert_eq!(
+            saved_placeable_rooms(Vec2::new(1e-6, 0.0), [(Vec2::new(0.0, 0.0), (2, 2))]),
+            (2, 2)
+        );
     }
 
     /// The kinds a save keeps come back as the area's load makes them: the regions as themselves (`CCTrigger::Create` 0x0067A690
@@ -681,13 +686,14 @@ mod tests {
 // Contracts of `CCObject::ReadFields` 0x0069AAD0 on an `.are` instance's reaction block, through core's public API.
 mod object_read_fields {
     use crate::area_rules::{InstanceReactions, LAST_HOSTILE_ACTOR};
+    use crate::math::Vec3;
 
     /// 0x0069B0CB: a field the instance has replaces the object's value; one it lacks leaves it. The override pair is the
     /// `reaction_override` state (present while overridden, its value the hostility).
     #[test]
     fn read_fields_0x0069b0cb_reaction_override_and_last_hostile_actor() {
         let (mut w, area) = crate::test_support::world();
-        let c = crate::test_support::creature(&mut w, area, 1, [0.0; 3]);
+        let c = crate::test_support::creature(&mut w, area, 1, Vec3::ZERO);
         w.read_instance_reactions(c, &InstanceReactions::default());
         assert!(!w.get(c).unwrap().state.contains_key("reaction_override"));
         assert!(!w.get(c).unwrap().state.contains_key(LAST_HOSTILE_ACTOR));
@@ -724,7 +730,7 @@ mod object_read_fields {
     #[test]
     fn read_fields_0x0069b0b1_event_listeners_are_registered() {
         let (mut w, area) = crate::test_support::world();
-        let c = crate::test_support::creature(&mut w, area, 1, [0.0; 3]);
+        let c = crate::test_support::creature(&mut w, area, 1, Vec3::ZERO);
         w.read_instance_reactions(
             c,
             &InstanceReactions {
@@ -758,7 +764,7 @@ mod object_read_fields {
     #[test]
     fn read_fields_0x0069aad0_instance_values_override_the_templates() {
         let (mut w, area) = crate::test_support::world();
-        let c = crate::test_support::creature(&mut w, area, 1, [0.0; 3]);
+        let c = crate::test_support::creature(&mut w, area, 1, Vec3::ZERO);
         {
             let o = w.get_mut(c).unwrap();
             o.script = TEMPLATE_SCRIPT.into();

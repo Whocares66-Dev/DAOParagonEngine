@@ -18,6 +18,7 @@
 //! heading and lean as they were, so a run resumed after a slower stretch starts from the old heading. It is reset only
 //! on entering idle (EnterIdle 0x00A6ABF0) and stop (0x00A6AD50) (0x00A6E200).
 
+use crate::math::Vec2;
 // The run blend and motion class were the app's creature/motion.rs, the lean its creature/lean.rs (#392).
 
 /// The run blend (`ComputeRunBlend`, 0x00A69B50): 0 going backward, 1 in combat, else the speed over Game_RunSpeed once
@@ -145,20 +146,10 @@ const RATE_CAP_REVERSE: f32 = 0.05;
 /// The rate's growth a frame (0x00B03BE8).
 const GROWTH: f32 = 1.5;
 
-/// Two headings' dot product, as glam's `Vec2::dot`.
-fn dot(a: [f32; 2], b: [f32; 2]) -> f32 {
-    (a[0] * b[0]) + (a[1] * b[1])
-}
-
-/// The z of `a` x `b`, as glam's `Vec2::perp_dot`.
-fn perp_dot(a: [f32; 2], b: [f32; 2]) -> f32 {
-    (a[0] * b[1]) - (a[1] * b[0])
-}
-
 /// The lean of one creature: its last heading, the lean and the rate it moves at.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Lean {
-    heading: Option<[f32; 2]>,
+    heading: Option<Vec2>,
     value: f32,
     rate: f32,
 }
@@ -166,18 +157,18 @@ pub struct Lean {
 impl Lean {
     /// The controller's update (0x00A6DEE0) with the frame's time in seconds and the creature's heading (a unit vector
     /// in the ground's plane); with no turn this frame, its decay (0x00A6DDC0). Returns the lean.
-    pub fn update(&mut self, dt: f32, heading: [f32; 2]) -> f32 {
+    pub fn update(&mut self, dt: f32, heading: Vec2) -> f32 {
         let Some(prev) = self.heading.replace(heading) else {
             return self.value;
         };
-        let angle = dot(prev, heading).clamp(-1.0, 1.0).acos();
+        let angle = prev.dot(heading).clamp(-1.0, 1.0).acos();
         // No turn this frame (the angle in thousandths floors to 0, 0x00A6DFCC): the decay.
         if (angle * 1000.0).floor() == 0.0 {
             return self.decay(dt);
         }
         let mut target = (angle / (FULL_TURN * dt.max(1e-6))).clamp(0.0, 1.0);
         // The z of prev x cur: positive is a turn to the left, a negative lean.
-        if perp_dot(prev, heading) > 0.0 {
+        if prev.cross(heading) > 0.0 {
             target = -target;
         }
         if target == self.value {
@@ -371,9 +362,9 @@ mod tests {
     }
 
     /// A heading turned by `degrees` from +y, anticlockwise (to the left) positive.
-    fn heading(degrees: f32) -> [f32; 2] {
+    fn heading(degrees: f32) -> Vec2 {
         let a = degrees.to_radians();
-        [-a.sin(), a.cos()]
+        Vec2::new(-a.sin(), a.cos())
     }
 
     #[test]
@@ -404,9 +395,9 @@ mod tests {
         // A turn of FULL_TURN rad/s is the lean's target 1 (the rate limit then moves the lean toward it).
         let dt = 0.1;
         let mut lean = Lean::default();
-        lean.update(dt, [0.0, 1.0]);
+        lean.update(dt, Vec2::new(0.0, 1.0));
         let (s, c) = (FULL_TURN * dt).sin_cos();
-        lean.update(dt, [-s, c]);
+        lean.update(dt, Vec2::new(-s, c));
         assert!(lean.value < 0.0 && lean.value >= -1.0);
     }
 

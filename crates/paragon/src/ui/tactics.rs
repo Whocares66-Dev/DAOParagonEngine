@@ -442,8 +442,20 @@ mod tests {
     fn an_item_pick_is_the_rows_item_and_the_refresh_reaches_the_world() {
         let _queue = QUEUE.lock().unwrap_or_else(|e| e.into_inner());
         let mut world = paragon_core::World::default();
-        let area = world.add(paragon_core::ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
-        let c = world.add(paragon_core::ObjectType::Creature, "c", "c", area, [0.0; 3]);
+        let area = world.add(
+            paragon_core::ObjectType::Area,
+            "a",
+            "a",
+            world.module(),
+            paragon_core::math::Vec3::ZERO,
+        );
+        let c = world.add(
+            paragon_core::ObjectType::Creature,
+            "c",
+            "c",
+            area,
+            paragon_core::math::Vec3::ZERO,
+        );
         world.get_mut(c).unwrap().state.insert("follower_state", 2);
         let mut rows = data();
         rows.entries[0].command = TACTIC_USE_ITEM;
@@ -515,10 +527,22 @@ mod tests {
     /// A world with two pool creatures, each with a row of another command that still holds an item's strings and id.
     fn two_members() -> (paragon_core::World, Tree, u32, u32) {
         let mut world = paragon_core::World::default();
-        let area = world.add(paragon_core::ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
+        let area = world.add(
+            paragon_core::ObjectType::Area,
+            "a",
+            "a",
+            world.module(),
+            paragon_core::math::Vec3::ZERO,
+        );
         let mut ids = [0; 2];
         for id in &mut ids {
-            *id = world.add(paragon_core::ObjectType::Creature, "c", "c", area, [0.0; 3]);
+            *id = world.add(
+                paragon_core::ObjectType::Creature,
+                "c",
+                "c",
+                area,
+                paragon_core::math::Vec3::ZERO,
+            );
             world.get_mut(*id).unwrap().state.insert("follower_state", 2);
             let mut rows = data();
             rows.entries[0].command = 4;
@@ -638,10 +662,22 @@ mod tests {
     /// A world with two creatures, each alive (health 50) with a strength base of 15.
     fn world_of_two() -> (crate::scripting::ScriptWorld, u32, u32) {
         let mut world = paragon_core::World::default();
-        let area = world.add(paragon_core::ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
+        let area = world.add(
+            paragon_core::ObjectType::Area,
+            "a",
+            "a",
+            world.module(),
+            paragon_core::math::Vec3::ZERO,
+        );
         let mut made = Vec::new();
         for tag in ["c", "d"] {
-            let c = world.add(paragon_core::ObjectType::Creature, tag, tag, area, [0.0; 3]);
+            let c = world.add(
+                paragon_core::ObjectType::Creature,
+                tag,
+                tag,
+                area,
+                paragon_core::math::Vec3::ZERO,
+            );
             let o = world.get_mut(c).unwrap();
             o.properties.insert((paragon_core::HEALTH, BASE), 50.0);
             o.properties.insert((paragon_core::HEALTH, 3), 50.0);

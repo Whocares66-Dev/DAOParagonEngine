@@ -726,6 +726,8 @@ pub fn drop_item_gui(f: &mut Functions<'_>, creature: u32, item: u32) -> GuiItem
 // changed appearance lets go (`CCCreature::SetAppearance` 0x006C1400).
 mod items_tests {
     use crate::Value::{Int as I, Object as O, String as S};
+    use crate::math::Vec2;
+    use crate::math::Vec3;
     use crate::test_support::{call, creature, events, world};
     use std::collections::HashMap;
     use std::sync::Arc;
@@ -744,7 +746,7 @@ mod items_tests {
 
     /// An item held by `holder` (its location's owner), its own area left at `stale`.
     fn held_item(w: &mut World, holder: u32, stale: u32) -> u32 {
-        let item = w.add(ObjectType::Item, "i", "i", stale, [0.0; 3]);
+        let item = w.add(ObjectType::Item, "i", "i", stale, Vec3::ZERO);
         let mut data = ItemData::of(&ItemTemplate {
             base_item: 1,
             stack: 1,
@@ -761,8 +763,8 @@ mod items_tests {
     #[test]
     fn get_area_0x00655000_reads_a_held_items_own_area() {
         let (mut w, area) = world();
-        let other = w.add(ObjectType::Area, "b", "b", w.module(), [0.0; 3]);
-        let holder = creature(&mut w, area, 0, [0.0; 3]);
+        let other = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
+        let holder = creature(&mut w, area, 0, Vec3::ZERO);
         let item = held_item(&mut w, holder, area);
         w.get_mut(holder).unwrap().area = other;
         assert_eq!(call(&mut w, holder, 223, &[O(item)]), [O(area)]);
@@ -993,7 +995,7 @@ mod items_tests {
 
         /// An item of `base` with no holder.
         fn item(&mut self, base: i32) -> u32 {
-            let item = self.w.add(ObjectType::Item, "i", "i", self.area, [0.0; 3]);
+            let item = self.w.add(ObjectType::Item, "i", "i", self.area, Vec3::ZERO);
             let data = ItemData::of(&ItemTemplate {
                 base_item: base,
                 stack: 1,
@@ -1106,7 +1108,7 @@ mod items_tests {
 
         let mut r = Rig::new();
         r.training(1071, None);
-        let stranger = creature(&mut r.w, r.area, 0, [0.0; 3]);
+        let stranger = creature(&mut r.w, r.area, 0, Vec3::ZERO);
         let sword = r.item(SWORD);
         assert!(r.equip(stranger, sword, 0));
         assert_eq!(r.module_int("kind"), None, "not a party member");
@@ -1122,7 +1124,7 @@ mod items_tests {
     #[test]
     fn equip_0x006bc7f0_runs_the_ammunition_step_before_the_slot_is_asked() {
         let mut r = Rig::new();
-        let c = creature(&mut r.w, r.area, 0, [0.0; 3]);
+        let c = creature(&mut r.w, r.area, 0, Vec3::ZERO);
         let bow = r.item(BOW);
         assert!(r.equip(c, bow, 0));
         let made = r.slot(c, 2).unwrap();
@@ -1134,7 +1136,7 @@ mod items_tests {
         assert!(r.w.get(made).is_none(), "the made arrows are destroyed");
 
         let mut r = Rig::new();
-        let c = creature(&mut r.w, r.area, 0, [0.0; 3]);
+        let c = creature(&mut r.w, r.area, 0, Vec3::ZERO);
         let sword = r.item(SWORD);
         assert!(r.equip(c, sword, 0));
         let arrows = r.item(ARROWS);
@@ -1155,7 +1157,7 @@ mod items_tests {
     #[test]
     fn equip_0x006bc7f0_clears_real_ammunition_after_the_new_items_equip() {
         let mut r = Rig::new();
-        let c = creature(&mut r.w, r.area, 0, [0.0; 3]);
+        let c = creature(&mut r.w, r.area, 0, Vec3::ZERO);
         r.w.get_mut(c).unwrap().script = "listener".into();
         r.scripts = std::mem::take(&mut r.scripts).with("listener", keep_kind(c, "last"));
         let arrows = r.item(ARROWS);
@@ -1183,7 +1185,7 @@ mod items_tests {
 
         // A staff's own made bolt stays in slot 2 after the staff's equip.
         let mut r = Rig::new();
-        let c = creature(&mut r.w, r.area, 0, [0.0; 3]);
+        let c = creature(&mut r.w, r.area, 0, Vec3::ZERO);
         let staff = r.item(STAFF);
         assert!(r.equip(c, staff, 0));
         let bolt = r.slot(c, 2).expect("the staff's made bolt");
@@ -1203,7 +1205,7 @@ mod items_tests {
 
         let mut r = Rig::new();
         r.training(1070, None);
-        let stranger = creature(&mut r.w, r.area, 0, [0.0; 3]);
+        let stranger = creature(&mut r.w, r.area, 0, Vec3::ZERO);
         let sword = r.item(SWORD);
         assert!(r.equip(stranger, sword, 0));
         assert!(r.unequip(stranger, sword));
@@ -1216,8 +1218,8 @@ mod items_tests {
     #[test]
     fn unequip_0x006b7690_moves_an_item_not_worn_into_the_backpack() {
         let mut r = Rig::new();
-        let c = creature(&mut r.w, r.area, 0, [0.0; 3]);
-        let chest = r.w.add(ObjectType::Placeable, "chest", "chest", r.area, [0.0; 3]);
+        let c = creature(&mut r.w, r.area, 0, Vec3::ZERO);
+        let chest = r.w.add(ObjectType::Placeable, "chest", "chest", r.area, Vec3::ZERO);
         let sword = r.item(SWORD);
         r.w.get_mut(sword).unwrap().item.as_mut().unwrap().owner = chest;
         r.w.get_mut(chest).unwrap().inventory.push(sword);
@@ -1240,7 +1242,7 @@ mod items_tests {
         for (waits, heard) in [(255u64, true), (0, false)] {
             let mut r = Rig::new();
             let hero = r.training(1070, Some(waits));
-            let chest = r.w.add(ObjectType::Placeable, "chest", "chest", r.area, [0.0; 3]);
+            let chest = r.w.add(ObjectType::Placeable, "chest", "chest", r.area, Vec3::ZERO);
             let sword = r.item(SWORD);
             let data = r.w.get_mut(sword).unwrap().item.as_mut().unwrap();
             data.owner = chest;
@@ -1257,7 +1259,7 @@ mod items_tests {
     #[test]
     fn unequip_0x006b7690_makes_ammunition_for_the_launcher() {
         let mut r = Rig::new();
-        let c = creature(&mut r.w, r.area, 0, [0.0; 3]);
+        let c = creature(&mut r.w, r.area, 0, Vec3::ZERO);
         let bow = r.item(BOW);
         assert!(r.equip(c, bow, 0));
         let arrows = r.item(ARROWS);
@@ -1270,7 +1272,7 @@ mod items_tests {
 
         for main in [Some(SWORD), None] {
             let mut r = Rig::new();
-            let c = creature(&mut r.w, r.area, 0, [0.0; 3]);
+            let c = creature(&mut r.w, r.area, 0, Vec3::ZERO);
             if let Some(base) = main {
                 let item = r.item(base);
                 assert!(r.equip(c, item, 0));
@@ -1287,7 +1289,7 @@ mod items_tests {
     #[test]
     fn unequip_0x006b7690_refused_by_a_full_backpack_leaves_the_item_worn() {
         let mut r = Rig::new();
-        let c = creature(&mut r.w, r.area, 0, [0.0; 3]);
+        let c = creature(&mut r.w, r.area, 0, Vec3::ZERO);
         let sword = r.item(SWORD);
         assert!(r.equip(c, sword, 0));
         // SetMaxInventorySize(1) (405) and one item in the pack.
@@ -1320,7 +1322,7 @@ mod items_tests {
                 ..Default::default()
             },
         );
-        let c = creature(&mut r.w, r.area, 0, [0.0; 3]);
+        let c = creature(&mut r.w, r.area, 0, Vec3::ZERO);
         let bow = r.item(BOW);
         assert!(r.equip(c, bow, 0));
         let made = r.slot(c, 2).expect("arrows made for the bow");
@@ -1343,7 +1345,7 @@ mod items_tests {
                 ..Default::default()
             },
         );
-        let c = creature(&mut r.w, r.area, 0, [0.0; 3]);
+        let c = creature(&mut r.w, r.area, 0, Vec3::ZERO);
         let bow = r.item(BOW);
         assert!(r.equip(c, bow, 0));
         assert_eq!(
@@ -1366,7 +1368,7 @@ mod items_tests {
     #[test]
     fn destroy_made_ammo_0x006a5cd0_keeps_made_ammunition_under_a_switch() {
         let mut r = Rig::new();
-        let c = creature(&mut r.w, r.area, 0, [0.0; 3]);
+        let c = creature(&mut r.w, r.area, 0, Vec3::ZERO);
         let bow = r.item(BOW);
         assert!(r.equip(c, bow, 0));
         let made = r.slot(c, 2).unwrap();
@@ -1408,7 +1410,7 @@ mod items_tests {
                 ..Default::default()
             },
         );
-        let c = creature(&mut r.w, r.area, 0, [0.0; 3]);
+        let c = creature(&mut r.w, r.area, 0, Vec3::ZERO);
         let stack = |w: &World, i: u32| w.get(i).unwrap().item.as_ref().unwrap().stack;
         let one = r.call(
             c,
@@ -1428,7 +1430,7 @@ mod items_tests {
                 ..Default::default()
             },
         );
-        let c = creature(&mut r.w, r.area, 0, [0.0; 3]);
+        let c = creature(&mut r.w, r.area, 0, Vec3::ZERO);
         r.call(
             c,
             CREATE_ITEM_ON_OBJECT,
@@ -1447,7 +1449,7 @@ mod items_tests {
                 ..Default::default()
             },
         );
-        let d = creature(&mut r.w, r.area, 0, [0.0; 3]);
+        let d = creature(&mut r.w, r.area, 0, Vec3::ZERO);
         r.call(
             d,
             CREATE_ITEM_ON_OBJECT,
@@ -1497,7 +1499,7 @@ mod items_tests {
         assert_eq!(errors(&r.w), [crate::REASON_NO_ITEM; 3]);
 
         // Another creature's bar, neither controlled nor selected, is left as it is.
-        let other = creature(&mut r.w, r.area, 0, [0.0; 3]);
+        let other = creature(&mut r.w, r.area, 0, Vec3::ZERO);
         let mut bar = crate::Quickbar::default();
         bar.slots.insert((0, 0), QuickSlot::ability(POTION_ABILITY));
         r.w.interface.quickbars.insert(other, bar);
@@ -1519,7 +1521,7 @@ mod items_tests {
             crate::REASON_NO_ITEM
         );
         // No bars: nothing to refresh, nothing made.
-        let bare = creature(&mut r.w, r.area, 0, [0.0; 3]);
+        let bare = creature(&mut r.w, r.area, 0, Vec3::ZERO);
         r.w.interface.selected_char = Some(bare);
         r.with(|f| crate::update_quickbar_usable(f, bare));
         assert!(!r.w.interface.quickbars.contains_key(&bare));
@@ -1582,7 +1584,7 @@ mod items_tests {
     #[test]
     fn set_appearance_0x006c1400_lets_the_stuck_projectiles_go_on_a_change() {
         let mut r = Rig::new();
-        let c = creature(&mut r.w, r.area, 0, [0.0; 3]);
+        let c = creature(&mut r.w, r.area, 0, Vec3::ZERO);
         r.w.get_mut(c).unwrap().appearance = 5;
         r.call(c, SET_APPEARANCE_TYPE, &[O(c), I(5), I(0)]);
         assert!(!r.w.unstuck.contains(&c), "the same row is no change");
@@ -1599,7 +1601,7 @@ mod items_tests {
     #[test]
     fn refresh_wielded_weapons_0x006a6640_an_ammunition_equip_keeps_a_drawn_hand() {
         let mut r = Rig::new();
-        let c = creature(&mut r.w, r.area, 0, [0.0; 3]);
+        let c = creature(&mut r.w, r.area, 0, Vec3::ZERO);
         let staff = r.item(STAFF);
         assert!(r.equip(c, staff, 0));
         let bolt = r.slot(c, 2).unwrap();
@@ -1635,7 +1637,7 @@ mod items_tests {
                 ..Default::default()
             },
         );
-        let c = creature(&mut r.w, r.area, 0, [0.0; 3]);
+        let c = creature(&mut r.w, r.area, 0, Vec3::ZERO);
         let stack = |w: &World, i: u32| w.get(i).unwrap().item.as_ref().unwrap().stack;
         let first = r.call(
             c,
@@ -1729,7 +1731,7 @@ mod items_tests {
     #[test]
     fn set_item_material_type_0x00756540_re_adds_the_item_to_its_list_location() {
         let mut r = Rig::new();
-        let chest = r.w.add(ObjectType::Placeable, "chest", "chest", r.area, [0.0; 3]);
+        let chest = r.w.add(ObjectType::Placeable, "chest", "chest", r.area, Vec3::ZERO);
         let [a, b, c] = [(SWORD, 1), (SWORD, 2), (SWORD, 1)].map(|(base, material)| {
             let item = r.item(base);
             let data = r.w.get_mut(item).unwrap().item.as_mut().unwrap();
@@ -1759,7 +1761,7 @@ mod items_tests {
         /// Fixture: its power.
         const POWER: i32 = 2;
         let mut r = Rig::new();
-        let chest = r.w.add(ObjectType::Placeable, "chest", "chest", r.area, [0.0; 3]);
+        let chest = r.w.add(ObjectType::Placeable, "chest", "chest", r.area, Vec3::ZERO);
         let [a, b, c] = [SWORD; 3].map(|base| {
             let item = r.item(base);
             r.w.get_mut(item).unwrap().item.as_mut().unwrap().owner = chest;
@@ -1788,7 +1790,7 @@ mod items_tests {
             (SET_ITEM_ABILITY_ID, 0), // the value is the others' own, read below
         ] {
             let mut r = Rig::new();
-            let chest = r.w.add(ObjectType::Placeable, "chest", "chest", r.area, [0.0; 3]);
+            let chest = r.w.add(ObjectType::Placeable, "chest", "chest", r.area, Vec3::ZERO);
             let [a, b, c] = [SWORD; 3].map(|base| {
                 let item = r.item(base);
                 r.w.get_mut(item).unwrap().item.as_mut().unwrap().owner = chest;
@@ -1828,7 +1830,7 @@ mod items_tests {
     #[test]
     fn find_location_for_0x007ca5e0_places_an_arriving_item_before_the_entry_it_merges_with() {
         let mut r = Rig::new();
-        let c = creature(&mut r.w, r.area, 0, [0.0; 3]);
+        let c = creature(&mut r.w, r.area, 0, Vec3::ZERO);
         let [a, b, new] = [(SWORD, 1), (SWORD, 2), (SWORD, 2)].map(|(base, material)| {
             let item = r.item(base);
             r.w.get_mut(item).unwrap().item.as_mut().unwrap().material = material;
@@ -1903,7 +1905,7 @@ mod items_tests {
     #[test]
     fn set_item_stack_size_0x0066a8a0_does_nothing_for_the_same_size() {
         let mut r = Rig::new();
-        let c = creature(&mut r.w, r.area, 0, [0.0; 3]);
+        let c = creature(&mut r.w, r.area, 0, Vec3::ZERO);
         let stack = |w: &World, i: u32| w.get(i).and_then(|o| o.item.as_ref()).map(|i| i.stack);
 
         let empty = r.item(ARROWS);
@@ -1930,7 +1932,7 @@ mod items_tests {
         const INVENTORY_ADDED: i32 = 6;
         let mut r = Rig::new();
         let hero = r.w.hero();
-        let stranger = creature(&mut r.w, r.area, 0, [0.0; 3]);
+        let stranger = creature(&mut r.w, r.area, 0, Vec3::ZERO);
         r.rows.templates.insert(
             "sword".into(),
             ItemTemplate {
@@ -1959,7 +1961,7 @@ mod items_tests {
     #[test]
     fn consume_ammunition_0x006a6740_makes_ammunition_only_after_a_spent_real_one() {
         let mut r = Rig::new();
-        let c = creature(&mut r.w, r.area, 0, [0.0; 3]);
+        let c = creature(&mut r.w, r.area, 0, Vec3::ZERO);
         let bow = r.item(BOW);
         assert!(r.equip(c, bow, 0));
         let made = r.slot(c, 2).unwrap();
@@ -1980,7 +1982,7 @@ mod items_tests {
     fn acquire_item_0x006a70e0_plays_the_click_for_an_item_that_exists() {
         let mut r = Rig::new();
         let hero = r.w.hero();
-        let chest = r.w.add(ObjectType::Placeable, "chest", "chest", r.area, [0.0; 3]);
+        let chest = r.w.add(ObjectType::Placeable, "chest", "chest", r.area, Vec3::ZERO);
         let sword = r.item(SWORD);
         r.w.get_mut(sword).unwrap().item.as_mut().unwrap().owner = chest;
         r.w.get_mut(chest).unwrap().inventory.push(sword);
@@ -2008,7 +2010,7 @@ mod items_tests {
     #[test]
     fn can_equip_item_in_slot_0x006af630_refuses_a_missing_column_and_an_unusable_item() {
         let mut r = Rig::new();
-        let c = creature(&mut r.w, r.area, 0, [0.0; 3]);
+        let c = creature(&mut r.w, r.area, 0, Vec3::ZERO);
         let columnless = r.item(777);
         assert!(!r.equip(c, columnless, 0));
         assert!(!r.equip(c, columnless, 255));
@@ -2026,7 +2028,7 @@ mod items_tests {
     #[test]
     fn remove_items_by_tag_0x006b3410_returns_only_the_equipment_move_when_the_backpack_is_short() {
         let mut r = Rig::new();
-        let c = creature(&mut r.w, r.area, 0, [0.0; 3]);
+        let c = creature(&mut r.w, r.area, 0, Vec3::ZERO);
         let worn = r.item(SWORD);
         assert!(r.equip(c, worn, 0));
         let packed = r.item(SWORD);
@@ -2047,7 +2049,7 @@ mod items_tests {
     #[test]
     fn switch_to_set_0x007977d0_ignores_a_set_past_the_count() {
         let (mut w, area) = world();
-        let c = creature(&mut w, area, 0, [0.0; 3]);
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
         call(&mut w, c, 273, &[O(c), I(5)]);
         assert_eq!(w.get(c).unwrap().state.get("weapon_set").copied().unwrap_or(0), 0);
     }
@@ -2056,9 +2058,9 @@ mod items_tests {
     /// (`OR 0xC00` at 0x00797432): a fractional slot or set is truncated, not rounded.
     #[test]
     fn position_to_location_0x00797420_truncates_toward_zero() {
-        assert_eq!(crate::position_to_location([2.0, 1.0]), (2, 1));
-        assert_eq!(crate::position_to_location([2.7, 0.5]), (2, 0));
-        assert_eq!(crate::position_to_location([-0.9, 1.99]), (0, 1));
+        assert_eq!(crate::position_to_location(Vec2::new(2.0, 1.0)), (2, 1));
+        assert_eq!(crate::position_to_location(Vec2::new(2.7, 0.5)), (2, 0));
+        assert_eq!(crate::position_to_location(Vec2::new(-0.9, 1.99)), (0, 1));
     }
 
     /// `GetItemsInInventory` (0x00672410) lists a creature's `Inventory` by `Inventory::CreateIterator` (0x00740530), which
@@ -2068,9 +2070,9 @@ mod items_tests {
     fn get_items_in_inventory_0x00672410_never_lists_copper() {
         const COPPER: i32 = 17;
         let (mut w, area) = world();
-        let c = creature(&mut w, area, 0, [0.0; 3]);
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
         let add = |w: &mut World, base_item: i32, plot: bool| {
-            let item = w.add(ObjectType::Item, "i", "i", area, [0.0; 3]);
+            let item = w.add(ObjectType::Item, "i", "i", area, Vec3::ZERO);
             let mut data = ItemData::of(&ItemTemplate {
                 base_item,
                 stack: 1,

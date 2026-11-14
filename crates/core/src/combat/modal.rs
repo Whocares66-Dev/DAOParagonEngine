@@ -379,6 +379,7 @@ pub fn order_modal_off(
 
 #[cfg(test)]
 mod tests {
+    use crate::math::Vec3;
     use crate::vm::commands::{
         ENABLE_WEAPON_TRAIL, ENGINE_SET_MODAL_ABILITY_GUI, GET_CURRENT_EVENT, GET_EVENT_CREATOR, GET_EVENT_INTEGER,
         GET_EVENT_OBJECT, SET_APPEARANCE_TYPE, SET_LOCAL_INT, SET_LOCAL_OBJECT,
@@ -525,8 +526,8 @@ mod tests {
 
     fn scene(modes: &[i32]) -> (World, Table, u32) {
         let mut world = World::default();
-        let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
-        let c = world.add(ObjectType::Creature, "morrigan", "morrigan", area, [0.0; 3]);
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let c = world.add(ObjectType::Creature, "morrigan", "morrigan", area, Vec3::ZERO);
         let o = world.get_mut(c).unwrap();
         o.script = "form_core".into();
         o.appearance = 3;
@@ -715,7 +716,7 @@ mod tests {
     }
 
     fn hold(world: &mut World, c: u32, slot: i32, base_item: i32) {
-        let item = world.add(ObjectType::Item, "i", "i", crate::vm::value::OBJECT_INVALID, [0.0; 3]);
+        let item = world.add(ObjectType::Item, "i", "i", crate::vm::value::OBJECT_INVALID, Vec3::ZERO);
         world.get_mut(item).unwrap().item = Some(crate::items::ItemData::of(&crate::items::ItemTemplate {
             base_item,
             stack: 1,

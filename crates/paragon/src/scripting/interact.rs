@@ -22,6 +22,7 @@ use super::install_data::InstallData;
 use super::performer::{BLEND, Performer, TRANSITION_BLEND};
 use super::{FAILED, ScriptTrace, ScriptWorld};
 use crate::creature::clipset::PAUSE_ROW;
+use crate::vector::{ToCore, ToGlam};
 use bevy::prelude::*;
 use paragon_core::interact::{self, Interaction, Step};
 use paragon_core::{CommandData, LOOPING, ObjectType, SUCCESSFUL};
@@ -87,9 +88,7 @@ pub(super) fn begin(
     let per_space = paragon_core::per_space_of(Some(&data), me.appearance);
     let choice = interact::reposition(command.flag(interact::FLAG_SKIP), row, me.position, per_space);
     let (stage, turn, goal) = interact::plan_start(choice, p.position);
-    let walk = goal.map(|goal| Walk {
-        goal: Vec3::from_array(goal),
-    });
+    let walk = goal.map(|goal| Walk { goal: goal.glam() });
     let st = Interacting {
         command: command.id,
         partner,
@@ -118,7 +117,7 @@ pub(super) fn after_walk(
     performer: &mut Performer,
     walker: &mut crate::world::level::Walker,
     here: Vec3,
-    partner_goal: Option<[f32; 3]>,
+    partner_goal: Option<paragon_core::math::Vec3>,
 ) {
     let Some(st) = performer.interact.as_mut() else { return };
     match st.stage {
@@ -135,8 +134,8 @@ pub(super) fn after_walk(
             }
             // The turn to the partner is `TurnToObject`'s (0x007A69E0): its position for a ranged owner, else its strike point
             // ([`paragon_core::turn_goal`]); none where the partner is gone or the owner dead (-1).
-            let partner = partner_goal.map(|g| [g[0], g[1]]);
-            let Some(angle) = interact::turn_angle(st.turn, partner, [here.x, here.y]) else {
+            let partner = partner_goal.map(|g| g.xy());
+            let Some(angle) = interact::turn_angle(st.turn, partner, Vec2::new(here.x, here.y).core()) else {
                 // Sub-action 39: the object gone, -1.
                 world.0.complete(object, FAILED);
                 return;

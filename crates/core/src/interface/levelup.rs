@@ -278,6 +278,7 @@ fn why_not(f: &mut Functions<'_>, creature: u32, ability: i32) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::math::Vec3;
     use crate::vm::value::OBJECT_INVALID;
     use crate::world::game::Data;
     use crate::world::{ObjectType, World};
@@ -345,8 +346,8 @@ mod tests {
     /// A level 3 creature with strength 12 and 3 attribute, 2 skill, 2 talent and 1 specialization points.
     fn scene() -> (World, u32) {
         let mut world = World::default();
-        let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
-        let c = world.add(ObjectType::Creature, "hero", "hero", area, [0.0; 3]);
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let c = world.add(ObjectType::Creature, "hero", "hero", area, Vec3::ZERO);
         let o = world.get_mut(c).unwrap();
         for (p, v) in [(15, 3.0), (1, 12.0), (34, 3.0), (35, 2.0), (36, 2.0), (38, 1.0)] {
             o.properties.insert((p, crate::world::properties::BASE), v);

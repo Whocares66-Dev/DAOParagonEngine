@@ -22,6 +22,7 @@
 use crate::audio::mixer::{Listener, Mixer, VoiceId, VoiceSpec};
 use crate::audio::soundbank::{EventRef, Part, Repeat, parts};
 use crate::scripting::ScriptWorld;
+use crate::vector::{ToCore, ToGlam};
 use bevy::prelude::*;
 use paragon_core::GameMode;
 pub(crate) use paragon_core::audio::{PlayTrack, play_track};
@@ -227,7 +228,7 @@ fn commands(mut reader: MessageReader<MusicCommand>, mut music: ResMut<Music>, m
 
 /// A trigger volume holds a point by `CCTrigger::ContainsPoint` 0x00799130.
 pub(crate) fn inside(p: Vec2, outline: &[Vec2]) -> bool {
-    paragon_core::use_rules::contains_point([p.x, p.y], &outline.iter().map(|v| [v.x, v.y]).collect::<Vec<_>>())
+    paragon_core::use_rules::contains_point(p.core(), &outline.iter().map(|v| v.core()).collect::<Vec<_>>())
 }
 
 /// The controlled creature's crossing of the music regions: entering sets the state to the
@@ -255,7 +256,7 @@ fn regions(
         return;
     }
     let at = if let Some(c) = switched.then(|| w.get(paragon_core::controlled(w))).flatten() {
-        Vec3::from_array(c.position)
+        c.position.glam()
     } else {
         player
             .single()

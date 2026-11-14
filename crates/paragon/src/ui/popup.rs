@@ -235,7 +235,13 @@ mod tests {
         let mut w = paragon_core::World::default();
         let hero = w.hero();
         let here = w.get(hero).unwrap().area;
-        let a = w.add(paragon_core::ObjectType::Creature, "a", "", here, [0.0; 3]);
+        let a = w.add(
+            paragon_core::ObjectType::Creature,
+            "a",
+            "",
+            here,
+            paragon_core::math::Vec3::ZERO,
+        );
         assert!(paragon_core::set_selection(&mut w, a, false));
         (tree, ScriptWorld(w), a)
     }

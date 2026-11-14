@@ -25,6 +25,7 @@ use super::performer::effects::ability_impacts_of;
 use super::performer::{BLEND, MOVE_BLEND, Performer, TABLE_ANIMATIONS, TRANSITION_BLEND, overlay_stance, play_stance};
 use super::{ScriptCache, ScriptObject, ScriptTrace, ScriptWorld, creature_clock, with_functions};
 use crate::creature::clipset::{ClipSet, Next, PAUSE_ROW};
+use crate::vector::{ToCore, ToGlam};
 use bevy::prelude::*;
 use paragon_core::cast::{
     CAST_SECONDS, CONJURE_CLIP_SECONDS, Impacts, PROJECTILE_HEIGHT, cast_command_seconds, cast_end_row, cast_impacts,
@@ -483,7 +484,7 @@ impl Abilities<'_> {
             &self.world.0,
             command.objects.first().copied().unwrap_or(paragon_core::OBJECT_INVALID),
         );
-        let point = command.location.map_or(Vec3::ZERO, |l| Vec3::from_array(l.position));
+        let point = command.location.map_or(Vec3::ZERO, |l| l.position.glam());
         // The item an item ability is used from: the command's object 1, else found by its string 0's tag (CommandUseAbility's
         // sAbilitySourceItemTag; the UseAbility step, 0x00743F50).
         let given = command.objects.get(1).copied().unwrap_or(paragon_core::OBJECT_INVALID);
@@ -708,7 +709,7 @@ impl Abilities<'_> {
             .0
             .get(state.target)
             .filter(|_| !self.world.0.creature_dead(state.target))
-            .map(|o| Vec3::from_array(o.position))
+            .map(|o| o.position.glam())
     }
 
     /// One frame of a use: the state while it goes on, and the projectile it launched this frame.
@@ -891,7 +892,7 @@ impl Abilities<'_> {
         body: &mut Caster<'_>,
     ) -> (Option<Casting>, Option<Projectile>) {
         let now = self.now;
-        let (ability, target, point) = (state.ability, state.target, state.point.to_array());
+        let (ability, target, point) = (state.ability, state.target, state.point.core());
         let Some(there) = self.aim(&state) else {
             self.end(object, &state, paragon_core::TARGET_DESTROYED, body);
             return (None, None);
@@ -936,9 +937,9 @@ impl Abilities<'_> {
                 self.end(object, &state, NO_SPACE, body);
                 return (None, None);
             };
-            let arrived = paragon_core::on_place(here.truncate().to_array(), place.to_array())
+            let arrived = paragon_core::on_place(here.truncate().core(), place.core())
                 || (reach_asked(self.world, state.approach.begun, target)
-                    && self.with(|f| paragon_core::in_melee_reach(f, object, target, place.to_array())));
+                    && self.with(|f| paragon_core::in_melee_reach(f, object, target, place.core())));
             (arrived, place)
         } else if let Some(reach) = state.reach {
             // The same sub-action 15 as an attack's (0x007AA200, flag 7 for a projectile: DAOLib dev/ABILITIES.md; the band and its cut,
@@ -954,8 +955,8 @@ impl Abilities<'_> {
             // ability's approach that gives up for want of a sight is an arrival too"), as an attack's is.
             // Floats 0 and 1 are the reach and 0: the band is about the goal, the target's place made safe (0x007A6CA0).
             let run = Ranged {
-                here: here.truncate().to_array(),
-                target: there.truncate().to_array(),
+                here: here.truncate().core(),
+                target: there.truncate().core(),
                 most: reach,
                 least: 0.0,
                 sight: sees,
@@ -975,11 +976,11 @@ impl Abilities<'_> {
                     reach,
                     0.0,
                 )
-                .to_array()
+                .core()
             });
             (
                 arrived,
-                state.approach.band_goal().map_or(there.truncate(), Vec2::from_array),
+                state.approach.band_goal().map_or(there.truncate(), |goal| goal.glam()),
             )
         } else {
             (true, there.truncate())
@@ -1056,7 +1057,7 @@ impl Abilities<'_> {
         } else {
             Some(
                 self.with(|f| paragon_core::turn_goal(f, object, state.target))
-                    .map(Vec3::from_array),
+                    .map(|goal| goal.glam()),
             )
         };
         if let Some(None) = goal {
@@ -1072,7 +1073,7 @@ impl Abilities<'_> {
             // degree, -8 over it with the effects' bit 2 (0x007A5301), else the controller given the way to the target where it
             // now is each run (0x007A5345).
             let facing = body.walker.facing.to_degrees();
-            let run = self.with(|f| paragon_core::turn_toward_run(f, object, way.to_array(), facing));
+            let run = self.with(|f| paragon_core::turn_toward_run(f, object, way.core(), facing));
             if run == paragon_core::TurnRun::Disabled {
                 self.end(object, &state, paragon_core::TURN_DISABLED, body);
                 return (None, None);
@@ -1122,7 +1123,7 @@ impl Abilities<'_> {
         // instant impact for an aimed ability. With the bit set and the target seen the aim steps are queued (the column test at
         // 0x007A8752, `QueueAimFireIfSeen` at 0x007A876F).
         state.aim_fire = state.row.flags & 1 != 0
-            && self.with(|f| paragon_core::queue_aim_fire_if_seen(f, object, state.target, state.point.to_array())); // the call at 0x007A876F
+            && self.with(|f| paragon_core::queue_aim_fire_if_seen(f, object, state.target, state.point.core())); // the call at 0x007A876F
         // The conjure (sub-action 7), its first run (`paragon_core::conjure_first_run`): −8 for a disabling effect; with a
         // ConjureAnim its held visual effect started and the caster's walk dropped.
         let (ability_type, conjure_anim, effect) =
@@ -1193,7 +1194,7 @@ impl Abilities<'_> {
         body: &mut Caster<'_>,
     ) -> (Option<Casting>, Option<Projectile>) {
         let now = self.now;
-        let (ability, target, point) = (state.ability, state.target, state.point.to_array());
+        let (ability, target, point) = (state.ability, state.target, state.point.core());
         let mana = current_of(&self.world.0, object, 8);
         self.progress_begin(object, SUBACTION_CAST);
         // Sub-action 8's checks before CAST_START (0x007A7440; DAOLib 5996ac5 dev/ABILITIES.md, "The instant impact with
@@ -1527,7 +1528,7 @@ impl Abilities<'_> {
         let (ability, target) = (state.ability, state.target);
         let to = destination(&self.world.0, state.target, state.point, state.seen);
         if let Some(flight) = state.flight {
-            let point = to.to_array();
+            let point = to.core();
             self.with(|f| {
                 if state.row.flags & 1 != 0 {
                     // A weapon-path projectile (an archer's talent): its arrow is spent as an attack's is.
@@ -1558,7 +1559,7 @@ impl Abilities<'_> {
                 flight,
                 launched: now,
                 arrives: now + seconds,
-                flying: paragon_core::Flying::new((from + Vec3::Z * PROJECTILE_HEIGHT).to_array()),
+                flying: paragon_core::Flying::new((from + Vec3::Z * PROJECTILE_HEIGHT).core()),
                 last: now,
                 struck: None,
             });
@@ -1579,7 +1580,7 @@ impl Abilities<'_> {
         }
         // No cast clip: the use raises its impact itself (sub-action 8, 0x007A7440), nHit 0.
         let item = state.item;
-        self.with(|f| paragon_core::cast_impact(f, object, ability, target, item, to.to_array(), &[]));
+        self.with(|f| paragon_core::cast_impact(f, object, ability, target, item, to.core(), &[]));
         self.say(format!(
             "{now:.2} s: object {object}: ABILITY_CAST_IMPACT {ability} at {target} (health {health:?})"
         ));
@@ -1591,12 +1592,7 @@ impl Abilities<'_> {
 /// dead or not (the body stays and its model hook is read), else the point kept (`point` for a ground target, `seen` the
 /// target's last place for an object one). A killed target is not the origin, which is a ground target's unset point.
 fn destination(world: &World, target: u32, point: Vec3, seen: Vec3) -> Vec3 {
-    Vec3::from_array(paragon_core::cast::destination(
-        world,
-        target,
-        point.to_array(),
-        seen.to_array(),
-    ))
+    paragon_core::cast::destination(world, target, point.core(), seen.core()).glam()
 }
 
 /// The parts of `use_abilities` that are not a creature's update, each frame before the creatures' updates: the melee
@@ -1648,12 +1644,16 @@ pub(super) fn abilities_frame(
     let index = abilities.install;
     paragon_core::fly_projectiles(
         &mut abilities.world.0,
-        &mut |a, b, m| ground.and_then(|g| g.arrow_ray(a, b, m)),
+        &mut |a, b, m| {
+            ground
+                .and_then(|g| g.arrow_ray(a.to_array(), b.to_array(), m))
+                .map(|(at, struck)| (paragon_core::math::Vec3::from_array(at), struck))
+        },
         // `World::RaycastObjectIds` (0x00648FC0): the objects whose shapes the scene meets, the level's placeables' and the
         // creatures', in the order along the segment.
         &mut |world, a, b, m| {
-            let mut met = ground.map_or_else(Vec::new, |g| g.object_ids(a, b, m));
-            met.extend(shapes.object_ids(world, index, a, b, m));
+            let mut met = ground.map_or_else(Vec::new, |g| g.object_ids(a.to_array(), b.to_array(), m));
+            met.extend(shapes.object_ids(world, index, a.to_array(), b.to_array(), m));
             met.sort_by(|x, y| x.0.total_cmp(&y.0));
             met.into_iter().map(|(_, id)| id).collect()
         },
@@ -1684,23 +1684,22 @@ pub(super) fn abilities_frame(
         // arrival within a step of the aim (0x007E9170).
         let dt = (now - p.last).max(0.0);
         p.last = now;
-        let aim = abilities
-            .world
-            .0
-            .get(p.target)
-            .map_or(p.to, |o| Vec3::from_array(o.position))
-            + Vec3::Z * PROJECTILE_HEIGHT;
+        let aim = abilities.world.0.get(p.target).map_or(p.to, |o| o.position.glam()) + Vec3::Z * PROJECTILE_HEIGHT;
         let ground = abilities.ground;
-        let mut ray = |a: [f32; 3], b: [f32; 3], m: u32| ground.and_then(|g| g.arrow_ray(a, b, m));
+        let mut ray = |a: paragon_core::math::Vec3, b: paragon_core::math::Vec3, m: u32| {
+            ground
+                .and_then(|g| g.arrow_ray(a.to_array(), b.to_array(), m))
+                .map(|(at, struck)| (paragon_core::math::Vec3::from_array(at), struck))
+        };
         let (flight, caster, target) = (p.flight, p.caster, p.target);
         // The caster's space as it is now, asked at each sweep (`IsInsideCasterSpace` 0x007E6A10).
         let skip = abilities.with(|f| paragon_core::arrow_sweep_skip(f, caster));
         let mut roll = || abilities.world.0.random.crt_rand();
         let (stop, arrived) = p
             .flying
-            .update(&flight, dt, aim.to_array(), skip, caster, target, &mut roll, &mut ray);
-        at.translation = Vec3::from_array(p.flying.at);
-        let [vx, vy, _] = p.flying.velocity;
+            .update(&flight, dt, aim.core(), skip, caster, target, &mut roll, &mut ray);
+        at.translation = p.flying.at.glam();
+        let paragon_core::math::Vec3 { x: vx, y: vy, .. } = p.flying.velocity;
         if drawn_as_model && vx.hypot(vy) > 1e-3 {
             at.rotation = Quat::from_rotation_z(-vx.atan2(vy));
         }
@@ -1714,7 +1713,7 @@ pub(super) fn abilities_frame(
             // (`QueueAbilityCastImpact` 0x007E71C0 from `RaiseImpact` 0x007E89F0, called by `Arrive` 0x007E90B0 at 0x007E961E),
             // its target the cast record's (+4); what a stop hit (+0x4C0, 0x007E9170) only drives `StickInTarget`, and the
             // attack record's result 5 (0x007E94A9) is an attack's alone (`RaiseAttackImpact`).
-            let point = stop.map_or(aim - Vec3::Z * PROJECTILE_HEIGHT, |s| Vec3::from_array(s.stuck));
+            let point = stop.map_or(aim - Vec3::Z * PROJECTILE_HEIGHT, |s| s.stuck.glam());
             let health = current_of(&abilities.world.0, p.target, 7);
             paragon_core::cast_impact_with(
                 &mut abilities.world.0,
@@ -1722,7 +1721,7 @@ pub(super) fn abilities_frame(
                 p.ability,
                 p.target,
                 p.item,
-                point.to_array(),
+                point.core(),
                 &[],
                 p.result,
             );
@@ -1860,7 +1859,7 @@ pub(super) fn use_abilities(
                 crate::render::vfx::hold_point(entity, p.crust, &children, &hooks, &names, &globals, to_level)
             {
                 p.start = hold;
-                p.flying = paragon_core::Flying::new(hold.to_array());
+                p.flying = paragon_core::Flying::new(hold.core());
             }
             projectile_sounds.write(crate::audio::creature_sound::ProjectileSound {
                 shooter: p.caster,
@@ -1954,9 +1953,21 @@ mod cast_end_tests {
 
     /// A caster with Overwhelm (90129, CastAnim 0) under way at a target, its use at the cast.
     fn casting(world: &mut World) -> (u32, u32, Casting) {
-        let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
-        let caster = world.add(ObjectType::Creature, "caster", "", area, [0.0; 3]);
-        let target = world.add(ObjectType::Creature, "target", "", area, [1.0, 0.0, 0.0]);
+        let area = world.add(
+            ObjectType::Area,
+            "a",
+            "a",
+            world.module(),
+            paragon_core::math::Vec3::ZERO,
+        );
+        let caster = world.add(ObjectType::Creature, "caster", "", area, paragon_core::math::Vec3::ZERO);
+        let target = world.add(
+            ObjectType::Creature,
+            "target",
+            "",
+            area,
+            Vec3::new(1.0, 0.0, 0.0).core(),
+        );
         world.add_command(
             caster,
             CommandData {
@@ -2100,7 +2111,7 @@ mod cast_end_tests {
         let Some(install) = install() else { return };
         let mut world = ScriptWorld(World::default());
         let (caster, target, state) = casting(&mut world.0);
-        world.0.get_mut(target).unwrap().position = [10.0, 0.0, 0.0];
+        world.0.get_mut(target).unwrap().position = Vec3::new(10.0, 0.0, 0.0).core();
         let (mut cache, mut trace) = (ScriptCache::default(), ScriptTrace::default());
         let mut abilities = Abilities {
             ground: None,

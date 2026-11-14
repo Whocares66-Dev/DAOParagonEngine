@@ -74,8 +74,20 @@ fn main() {
     let index = Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).unwrap();
     let utc = Creature::parse(&index.read(&format!("{template}.utc")).unwrap()).unwrap();
     let mut world = World::default();
-    let area = world.add(ObjectType::Area, "area", "area", world.module(), [0.0; 3]);
-    let creature = world.add(ObjectType::Creature, template, template, area, [0.0; 3]);
+    let area = world.add(
+        ObjectType::Area,
+        "area",
+        "area",
+        world.module(),
+        paragon_core::math::Vec3::ZERO,
+    );
+    let creature = world.add(
+        ObjectType::Creature,
+        template,
+        template,
+        area,
+        paragon_core::math::Vec3::ZERO,
+    );
     {
         let o = world.get_mut(creature).unwrap();
         o.script = utc.text(CreatureText::EventScript).unwrap_or_default();

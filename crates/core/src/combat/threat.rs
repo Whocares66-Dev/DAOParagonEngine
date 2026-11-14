@@ -50,7 +50,7 @@ pub fn threat_update(f: &mut Functions<'_>, id: u32, ms: f32) {
                 .get(e.0)
                 .filter(|x| x.kind == ObjectType::Creature)
                 .map_or(0.0, |x| {
-                    let (dx, dy) = (x.position[0] - at[0], x.position[1] - at[1]);
+                    let (dx, dy) = (x.position.x - at.x, x.position.y - at.y);
                     let d = (dx * dx + dy * dy).sqrt();
                     if d < PROXIMITY_RANGE {
                         PROXIMITY_BONUS * (PROXIMITY_RANGE - d) / PROXIMITY_RANGE

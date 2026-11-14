@@ -18,6 +18,7 @@
 //!
 //! Moved from the app's conversation/shake.rs (#392), which keeps `tables`: the noise times each of the action's curves.
 
+use crate::math::Vec3;
 /// A float's 0.01 as the double the engine multiplies by (0x00AE7FF0).
 pub const DT: f64 = 0.009_999_999_776_482_582;
 /// The double holding pi's float (0x00AF14C8), which the cosine interpolation multiplies by.
@@ -183,10 +184,10 @@ pub fn noise(
 /// The values a shake gives at a time `local` seconds into it: the sample at `trunc(local / 0.01)` of each table, with no
 /// interpolation. The engine reads with no bounds check; a read past a table's end is clamped to its last sample here, a defined
 /// difference (it can only arise within a frame of the stop, where the engine reads whatever follows the table).
-pub fn sample(tables: &[Vec<f32>], local: f32) -> Option<[f32; 3]> {
+pub fn sample(tables: &[Vec<f32>], local: f32) -> Option<Vec3> {
     let [a, b, c] = tables else { return None };
     let at = ((f64::from(local) / DT) as usize).min(a.len().checked_sub(1)?);
-    Some([a[at], b[at.min(b.len() - 1)], c[at.min(c.len() - 1)]])
+    Some(Vec3::new(a[at], b[at.min(b.len() - 1)], c[at.min(c.len() - 1)]))
 }
 
 #[cfg(test)]
@@ -440,8 +441,8 @@ mod tests {
     #[test]
     fn a_sample_is_the_table_entry_with_no_interpolation() {
         let tables = [vec![1.0, 2.0, 3.0], vec![4.0, 5.0, 6.0], vec![7.0, 8.0, 9.0]];
-        assert_eq!(sample(&tables, 0.015), Some([2.0, 5.0, 8.0]));
-        assert_eq!(sample(&tables, 5.0), Some([3.0, 6.0, 9.0]));
+        assert_eq!(sample(&tables, 0.015), Some(Vec3::new(2.0, 5.0, 8.0)));
+        assert_eq!(sample(&tables, 5.0), Some(Vec3::new(3.0, 6.0, 9.0)));
         assert_eq!(sample(&tables[..2], 0.0), None);
     }
 }

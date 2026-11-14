@@ -203,6 +203,7 @@ pub fn craft_item(f: &mut Functions<'_>, recipe: i32, character: u32) -> bool {
 mod tests {
     use super::*;
     use crate::items::ItemTemplate;
+    use crate::math::Vec3;
     use crate::world::ObjectType;
 
     /// Recipe 1 (herbalism 1): 1 elfroot and 2 flasks make a poultice; recipe 2 has no product. Elfroot and flasks stack
@@ -274,8 +275,8 @@ mod tests {
     #[test]
     fn a_recipe_takes_its_ingredients_and_gives_its_product() {
         let mut world = World::default();
-        let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
-        let hero = world.add(ObjectType::Creature, "hero", "hero", area, [0.0; 3]);
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let hero = world.add(ObjectType::Creature, "hero", "hero", area, Vec3::ZERO);
         world.recipes = vec![1, 2];
         let mut f = Functions::new(&mut world);
         f.data = Some(&Tables);
@@ -330,8 +331,8 @@ mod tests {
     /// A world with a hero, the given known recipes, and in the backpack all recipe 1 needs (1 elfroot, 2 flasks, a trigger).
     fn stocked(recipes: Vec<i32>) -> (World, u32) {
         let mut world = World::default();
-        let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
-        let hero = world.add(ObjectType::Creature, "hero", "hero", area, [0.0; 3]);
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let hero = world.add(ObjectType::Creature, "hero", "hero", area, Vec3::ZERO);
         world.recipes = recipes;
         (world, hero)
     }
@@ -385,6 +386,7 @@ mod tests {
 /// and takes by).
 #[cfg(test)]
 mod craft_ingredients_tests {
+    use crate::math::Vec3;
     use crate::test_support::world;
     use crate::{Functions, ItemData, ItemTemplate, OBJECT_INVALID, ObjectType};
 
@@ -395,7 +397,7 @@ mod craft_ingredients_tests {
         let (mut w, _) = world();
         let party = w.party();
         for (tag, plot) in [("elfroot", true), ("elfroot", false), ("Elfroot", false)] {
-            let i = w.add(ObjectType::Item, tag, tag, OBJECT_INVALID, [0.0; 3]);
+            let i = w.add(ObjectType::Item, tag, tag, OBJECT_INVALID, Vec3::ZERO);
             let mut data = ItemData::of(&ItemTemplate {
                 base_item: 1,
                 stack: 1,

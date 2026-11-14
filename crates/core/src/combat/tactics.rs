@@ -335,6 +335,7 @@ impl Functions<'_> {
 mod tests {
     use super::{TACTIC_USE_ITEM, TACTICS_AT_FIRST, Tactic, TacticsData, restore_tactics, tactics_of};
     use crate::combat::tests::call;
+    use crate::math::Vec3;
     use crate::vm::commands::{
         GET_NUM_TACTICS, GET_TACTIC_COMMAND, GET_TACTIC_COMMAND_ITEM_TAG, GET_TACTIC_CONDITION_OBJECT,
         GET_TACTIC_TARGET_OBJECT, SET_NUM_TACTICS,
@@ -441,8 +442,8 @@ mod tests {
 
     /// A creature in the party's pool (follower state 2), with the new tactics object joining gives it.
     fn follower(w: &mut World) -> u32 {
-        let area = w.add(ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
-        let c = w.add(ObjectType::Creature, "c", "c", area, [0.0; 3]);
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
         crate::party::restore_follower_state(w, c, 2);
         c
     }

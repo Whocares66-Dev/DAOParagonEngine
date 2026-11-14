@@ -4,6 +4,7 @@ use super::animation::{TYPE_PARALYZE, animation_priority, effect_start_row, upda
 use super::apply::{ALL_ATTRIBUTES, EVENT_APPLY, EVENT_REMOVE};
 use super::death::{SPAWN_DEAD, SPAWNED_DEAD_MARK, TYPE_SIMULATE_DEATH, death_shown, play_death};
 use super::functions::null_effect;
+use crate::math::Vec3;
 use crate::vm::commands::{
     APPLY_EFFECT_MODIFY_PROPERTY, APPLY_EFFECT_VISUAL_EFFECT, EFFECT as EFFECT_COMMAND, EFFECT_AREA_OF_EFFECT,
     EFFECT_DAMAGE, EFFECT_IMPACT, EFFECT_MODIFY_PROPERTY, EFFECT_MODIFY_PROPERTY_HOSTILE,
@@ -127,7 +128,7 @@ fn the_graphics_detail_level_is_the_options() {
 #[test]
 fn visual_effects_kept_handed_over_and_taken_at_death() {
     let mut world = World::default();
-    let c = world.add(ObjectType::Creature, "c", "c", world.module(), [0.0; 3]);
+    let c = world.add(ObjectType::Creature, "c", "c", world.module(), Vec3::ZERO);
     // creature_core's ApplyEffectVisualEffect(self, self, 3006, EFFECT_DURATION_TYPE_INNATE,
     // 0.0), then an impact's ApplyEffectVisualEffect(self, self, 1514, INSTANT, 0.0, 200254).
     let call = |vfx: i32, duration_type: i32, ability: i32| {
@@ -177,8 +178,8 @@ fn visual_effects_kept_handed_over_and_taken_at_death() {
 #[test]
 fn engine_constructors_fill_the_scripts_fields() {
     let mut world = World::default();
-    let c = world.add(ObjectType::Creature, "c", "c", world.module(), [0.0; 3]);
-    let weapon = world.add(ObjectType::Item, "w", "w", world.module(), [0.0; 3]);
+    let c = world.add(ObjectType::Creature, "c", "c", world.module(), Vec3::ZERO);
+    let weapon = world.add(ObjectType::Item, "w", "w", world.module(), Vec3::ZERO);
     // EffectDamage(12.5, 3, 4, 5); EffectImpact(7.0, weapon, 8, 9, 2);
     // EffectAreaOfEffect(11, R"aoe_test", 0); EffectModifyPropertyHostile(5, 1.0, 0, 2.0, 6, 3.0).
     let stack = run(
@@ -254,7 +255,7 @@ fn engine_constructors_fill_the_scripts_fields() {
 /// then ECString::ReplaceFirst (0x004C2FC0, called at 0x00662765 with ".ncs", "" and start 0) on it.
 fn aoe_script_kept(script: &str) -> String {
     let mut world = World::default();
-    let c = world.add(ObjectType::Creature, "c", "c", world.module(), [0.0; 3]);
+    let c = world.add(ObjectType::Creature, "c", "c", world.module(), Vec3::ZERO);
     let stack = run(
         &mut world,
         c,
@@ -320,7 +321,7 @@ fn replace_first_runs_on_the_lower_cased_name() {
 #[test]
 fn modify_property_applied_and_removed() {
     let mut world = World::default();
-    let c = world.add(ObjectType::Creature, "c", "c", world.module(), [0.0; 3]);
+    let c = world.add(ObjectType::Creature, "c", "c", world.module(), Vec3::ZERO);
     world.get_mut(c).unwrap().properties.insert((5, VALUE_BASE), 10.0);
     // e = EffectModifyProperty(5, 2.0, -1000, 1.5, 0, 0.0); ApplyEffectModifyProperty(e).
     let stack = run(
@@ -415,7 +416,7 @@ fn applied_on_the_party() {
     let hero = world.hero();
     // Engine_ApplyEffectOnParty(EFFECT_DURATION_TYPE_PERMANENT, Effect(1013), 0.0, OBJECT_SELF,
     // 0, FALSE), by a creature not in the party.
-    let c = world.add(ObjectType::Creature, "c", "c", world.module(), [0.0; 3]);
+    let c = world.add(ObjectType::Creature, "c", "c", world.module(), Vec3::ZERO);
     run(
         &mut world,
         c,
@@ -453,8 +454,8 @@ fn effect_on(world: &World, o: u32) -> Vec<EffectData> {
 fn every_active_member_one_id_the_creator_left_out() {
     let mut w = World::default();
     let hero = w.hero();
-    let a = w.add(ObjectType::Creature, "a", "", w.module(), [0.0; 3]);
-    let pooled = w.add(ObjectType::Creature, "p", "", w.module(), [0.0; 3]);
+    let a = w.add(ObjectType::Creature, "a", "", w.module(), Vec3::ZERO);
+    let pooled = w.add(ObjectType::Creature, "p", "", w.module(), Vec3::ZERO);
     call(&mut w, hero, 706, &[O(a), I(1)]);
     call(&mut w, hero, 706, &[O(pooled), I(2)]);
     let e = call(&mut w, hero, 19, &[I(1013)]).remove(0);
@@ -472,7 +473,7 @@ fn every_active_member_one_id_the_creator_left_out() {
 #[test]
 fn ids_validity_and_the_engines_arguments() {
     let mut w = World::default();
-    let c = w.add(ObjectType::Creature, "c", "", w.module(), [0.0; 3]);
+    let c = w.add(ObjectType::Creature, "c", "", w.module(), Vec3::ZERO);
     let e = call(&mut w, c, 19, &[I(1013)]).remove(0);
     let e2 = call(&mut w, c, 19, &[I(1013)]).remove(0);
     let none = call(&mut w, c, 19, &[I(0)]).remove(0);
@@ -505,7 +506,7 @@ fn ids_validity_and_the_engines_arguments() {
         Op::Retn,
     ]);
     let e = run(&mut w, c, ops).remove(0);
-    assert_eq!(effect(&w, &e).engine.vectors, [[0.0; 3], [1.0, 2.0, 3.0]]);
+    assert_eq!(effect(&w, &e).engine.vectors, [Vec3::ZERO, Vec3::new(1.0, 2.0, 3.0)]);
     // Marked invalid (as a removal marks it): not valid, not seen by GetHasEffects nor
     // GetEffectsFlags.
     let mut d = effect(&w, &e);
@@ -545,10 +546,10 @@ fn held(kind: i32, duration_type: i32, ability: i32, creator: u32, id: i32) -> E
 #[test]
 fn removals_leave_equipped_innate_death_and_as_asked() {
     let mut w = World::default();
-    let area = w.add(ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
-    let elsewhere = w.add(ObjectType::Area, "b", "b", w.module(), [0.0; 3]);
-    let c = w.add(ObjectType::Creature, "c", "", area, [0.0; 3]);
-    let far = w.add(ObjectType::Creature, "f", "", elsewhere, [0.0; 3]);
+    let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+    let elsewhere = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
+    let c = w.add(ObjectType::Creature, "c", "", area, Vec3::ZERO);
+    let far = w.add(ObjectType::Creature, "f", "", elsewhere, Vec3::ZERO);
     let kinds = |w: &World, o: u32| effect_on(w, o).iter().map(|e| e.id).collect::<Vec<_>>();
     let all = |c: u32| {
         vec![
@@ -585,10 +586,10 @@ fn removals_leave_equipped_innate_death_and_as_asked() {
 #[test]
 fn effects_by_creator_come_from_the_creators_area_and_its_valid_effects() {
     let mut w = World::default();
-    let area = w.add(ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
-    let elsewhere = w.add(ObjectType::Area, "b", "b", w.module(), [0.0; 3]);
-    let c = w.add(ObjectType::Creature, "c", "", area, [0.0; 3]);
-    let far = w.add(ObjectType::Creature, "f", "", elsewhere, [0.0; 3]);
+    let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+    let elsewhere = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
+    let c = w.add(ObjectType::Creature, "c", "", area, Vec3::ZERO);
+    let far = w.add(ObjectType::Creature, "f", "", elsewhere, Vec3::ZERO);
     let mut gone = held(1013, 3, 0, c, 9);
     gone.invalid = true;
     w.get_mut(c).unwrap().effects = vec![
@@ -613,15 +614,15 @@ fn effects_by_creator_come_from_the_creators_area_and_its_valid_effects() {
 #[test]
 fn at_a_location_on_its_area() {
     let mut w = World::default();
-    let area = w.add(ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
-    let elsewhere = w.add(ObjectType::Area, "b", "b", w.module(), [0.0; 3]);
-    let c = w.add(ObjectType::Creature, "c", "", area, [0.0; 3]);
-    let far = w.add(ObjectType::Creature, "f", "", elsewhere, [0.0; 3]);
+    let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+    let elsewhere = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
+    let c = w.add(ObjectType::Creature, "c", "", area, Vec3::ZERO);
+    let far = w.add(ObjectType::Creature, "f", "", elsewhere, Vec3::ZERO);
     let e = call(&mut w, c, 19, &[I(1013)]).remove(0);
     let at = |w: &mut World| {
         let l = crate::commands::Location {
             area,
-            position: [1.0, 2.0, 3.0],
+            position: Vec3::new(1.0, 2.0, 3.0),
             facing: 90.0,
             orientation: None,
         };
@@ -637,17 +638,17 @@ fn at_a_location_on_its_area() {
     let on = effect_on(&w, area);
     assert_eq!((on[0].creator, on[0].ability), (area, 4));
     // Vector 1 is the location's orientation vector (0x0065C9AF), here a facing of 90's (-1, 0, 0).
-    assert_eq!(on[0].vectors[0], [1.0, 2.0, 3.0]);
+    assert_eq!(on[0].vectors[0], Vec3::new(1.0, 2.0, 3.0));
     let v = on[0].vectors[1];
-    assert!((v[0] + 1.0).abs() < 1e-6 && v[1].abs() < 1e-6 && v[2] == 0.0, "{v:?}");
+    assert!((v.x + 1.0).abs() < 1e-6 && v.y.abs() < 1e-6 && v.z == 0.0, "{v:?}");
 }
 
 #[test]
 fn a_visual_effect_on_any_object() {
     let mut w = World::default();
-    let area = w.add(ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
-    let c = w.add(ObjectType::Creature, "c", "", area, [0.0; 3]);
-    let wp = w.add(ObjectType::Waypoint, "wp", "", area, [4.0, 5.0, 0.0]);
+    let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+    let c = w.add(ObjectType::Creature, "c", "", area, Vec3::ZERO);
+    let wp = w.add(ObjectType::Waypoint, "wp", "", area, Vec3::new(4.0, 5.0, 0.0));
     // On a waypoint (no Prepare: duration type 258's low byte, 2).
     call(&mut w, c, 635, &[O(c), O(wp), I(77), I(258), F(3.0), I(9)]);
     let on = effect_on(&w, wp);
@@ -832,7 +833,7 @@ fn creature(world: &mut World, script: &str) -> u32 {
     // The hero in the same area: the creature is at an AI level, so its update runs and ages its effects.
     let (hero, module) = (world.hero(), world.module());
     world.get_mut(hero).unwrap().area = module;
-    let c = world.add(ObjectType::Creature, "c", "c", module, [0.0; 3]);
+    let c = world.add(ObjectType::Creature, "c", "c", module, Vec3::ZERO);
     world.get_mut(c).unwrap().script = script.into();
     c
 }
@@ -899,7 +900,7 @@ fn a_sync_effect_shown_over_is_refused_and_ends_its_makers() {
     let mut world = World::default();
     let spider = creature(&mut world, "keeper");
     let hero = creature(&mut world, "keeper");
-    world.get_mut(hero).unwrap().position = [0.0, 2.0, 0.0];
+    world.get_mut(hero).unwrap().position = Vec3::new(0.0, 2.0, 0.0);
     apply_sync(&mut world, spider, spider, 1043, hero, DURATION_TEMPORARY);
     assert_eq!(world.get(spider).unwrap().effects.len(), 1);
     apply_with_data(&mut world, spider, hero, 1014, DURATION_TEMPORARY, 5.0, Some(&SyncRows));
@@ -922,7 +923,7 @@ fn a_sync_effect_shown_over_is_refused_and_ends_its_makers() {
     assert!(world.get(hero).unwrap().effects.iter().any(|e| e.kind == 1042));
     // Too far (3.2 m against 2.1 + 1): refused.
     world.get_mut(hero).unwrap().effects.clear();
-    world.get_mut(hero).unwrap().position = [0.0, 3.2, 0.0];
+    world.get_mut(hero).unwrap().position = Vec3::new(0.0, 3.2, 0.0);
     apply_sync(&mut world, spider, hero, 1042, hero, DURATION_PERMANENT);
     assert!(world.get(hero).unwrap().effects.iter().all(|e| e.invalid));
 }
@@ -1227,7 +1228,7 @@ fn effects_without_an_animation_priority_queue_nothing() {
     assert_eq!(o.current.as_ref().map(|c| c.kind), Some(crate::commands::WAIT));
     assert!(o.commands.is_empty());
     // A placeable queues one too: every object has the effects list (`CCObject::CCObject` 0x00699A13, tested at 0x006977C3).
-    let p = world.add(ObjectType::Placeable, "p", "p", world.module(), [0.0; 3]);
+    let p = world.add(ObjectType::Placeable, "p", "p", world.module(), Vec3::ZERO);
     world.get_mut(p).unwrap().script = "keeper".into();
     apply_with_data(&mut world, p, p, OVERWHELMING, DURATION_TEMPORARY, 2.0, Some(&rows));
     let q = world.get(p).unwrap();
@@ -1664,7 +1665,7 @@ fn a_placeables_death_is_queued_written_at_the_tick_and_raised_once() {
     const APPLIED_AT: f64 = 1.0;
     let mut world = World::default();
     let killer = creature(&mut world, "");
-    let p = world.add(ObjectType::Placeable, "p", "p", world.module(), [0.0; 3]);
+    let p = world.add(ObjectType::Placeable, "p", "p", world.module(), Vec3::ZERO);
     world.get_mut(p).unwrap().script = "keeper".into();
     world.get_mut(p).unwrap().state.insert("health", HEALTH_BEFORE);
     world.now = APPLIED_AT;
@@ -1894,11 +1895,19 @@ const BROKEN_ROW: i32 = 9;
 #[test]
 fn load_model_0x007e7390_marks_a_projectile_whose_model_fails_for_removal() {
     let mut world = World::default();
-    let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
-    let me = world.add(ObjectType::Placeable, "catapult", "c", area, [0.0; 3]);
+    let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+    let me = world.add(ObjectType::Placeable, "catapult", "c", area, Vec3::ZERO);
     let mut f = Functions::new(&mut world);
     f.data = Some(&Projectiles);
-    let p = f.fire_projectile(BROKEN_ROW, [0.0; 3], [0.0, 1.0, 0.0], OBJECT_INVALID, 0, false, me);
+    let p = f.fire_projectile(
+        BROKEN_ROW,
+        Vec3::ZERO,
+        Vec3::new(0.0, 1.0, 0.0),
+        OBJECT_INVALID,
+        0,
+        false,
+        me,
+    );
     assert!(world.get(p).unwrap().projectile.as_ref().unwrap().marked_for_removal);
     crate::effects::projectiles::fly_projectiles(&mut world, &mut |_, _, _| None, &mut |_, _, _, _| Vec::new());
     assert!(world.get(p).is_none());
@@ -1912,12 +1921,12 @@ fn load_model_0x007e7390_marks_a_projectile_whose_model_fails_for_removal() {
 fn compute_stuck_position_draws_the_c_runtimes_rand_and_no_other_stream() {
     use crate::combat::attack::Struck;
     let mut world = World::default();
-    let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
-    let me = world.add(ObjectType::Placeable, "catapult", "c", area, [0.0; 3]);
+    let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+    let me = world.add(ObjectType::Placeable, "catapult", "c", area, Vec3::ZERO);
     let mut f = Functions::new(&mut world);
     f.data = Some(&Projectiles);
     // Row 5 is swept (StaticCollisions).
-    let p = f.fire_projectile(5, [0.0; 3], [0.0, 20.0, 0.0], OBJECT_INVALID, 0, false, me);
+    let p = f.fire_projectile(5, Vec3::ZERO, Vec3::new(0.0, 20.0, 0.0), OBJECT_INVALID, 0, false, me);
     let landed = |w: &World| w.get(p).unwrap().projectile.as_ref().unwrap().landed;
     let before = world.random;
     // The launch, then a step through clear air.
@@ -1956,10 +1965,10 @@ const SHAPE_RADIUS: f32 = 0.5;
 /// The host's `RaycastObjectIds` over a test scene of one round shape for each creature of `world` (alive or not): the ids of
 /// those a segment passes within [`SHAPE_RADIUS`] of in the plane, nearest the start first, and the masks and segments asked.
 fn creature_shapes(
-    asked: &std::cell::RefCell<Vec<([f32; 3], [f32; 3], u32)>>,
-) -> impl FnMut(&World, [f32; 3], [f32; 3], u32) -> Vec<u32> {
+    asked: &std::cell::RefCell<Vec<(Vec3, Vec3, u32)>>,
+) -> impl FnMut(&World, Vec3, Vec3, u32) -> Vec<u32> {
     move |world, from, to, mask| {
-        let shapes: Vec<(u32, [f32; 3])> = world
+        let shapes: Vec<(u32, Vec3)> = world
             .ids()
             .into_iter()
             .filter_map(|id| {
@@ -1973,12 +1982,12 @@ fn creature_shapes(
         let mut met: Vec<(f32, u32)> = shapes
             .iter()
             .filter_map(|&(id, at)| {
-                let d = [to[0] - from[0], to[1] - from[1]];
-                let along = (((at[0] - from[0]) * d[0] + (at[1] - from[1]) * d[1])
+                let d = [to.x - from.x, to.y - from.y];
+                let along = (((at.x - from.x) * d[0] + (at.y - from.y) * d[1])
                     / (d[0] * d[0] + d[1] * d[1]).max(MIN_SPAN))
                 .clamp(0.0, 1.0);
-                let nearest = [from[0] + d[0] * along, from[1] + d[1] * along];
-                ((nearest[0] - at[0]).hypot(nearest[1] - at[1]) <= SHAPE_RADIUS).then_some((along, id))
+                let nearest = [from.x + d[0] * along, from.y + d[1] * along];
+                ((nearest[0] - at.x).hypot(nearest[1] - at.y) <= SHAPE_RADIUS).then_some((along, id))
             })
             .collect();
         met.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -1994,8 +2003,8 @@ fn projectiles_fired_land_on_their_event_target() {
     use crate::combat::tests::call;
     use Value::{Int as I, Object as O};
     let mut world = World::default();
-    let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
-    let me = world.add(ObjectType::Placeable, "catapult", "c", area, [0.0; 3]);
+    let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+    let me = world.add(ObjectType::Placeable, "catapult", "c", area, Vec3::ZERO);
     let v = |x: f32| Value::Float(x);
     let fire = |w: &mut World, kind: i32, target: u32| {
         let ops = vec![
@@ -2041,10 +2050,10 @@ fn projectiles_fired_land_on_their_event_target() {
     assert_eq!(call(&mut world, me, 207, &[O(p)]), [I(256)]);
     // In no area (0x00679EA0 takes none).
     assert_eq!(world.get(p).unwrap().area, OBJECT_INVALID);
-    assert_eq!(world.get(p).unwrap().position, [0.0; 3]);
+    assert_eq!(world.get(p).unwrap().position, Vec3::ZERO);
     frames(&mut world, 1.0);
     assert!(world.next_due().is_none());
-    assert!((world.get(p).unwrap().position[1] - 9.5).abs() < 0.01);
+    assert!((world.get(p).unwrap().position.y - 9.5).abs() < 0.01);
     frames(&mut world, 1.9);
     assert!(world.next_due().is_none());
     frames(&mut world, 2.1);
@@ -2055,10 +2064,10 @@ fn projectiles_fired_land_on_their_event_target() {
         (impact.objects.as_slice(), impact.ints.as_slice()),
         (&[me, OBJECT_INVALID][..], &[0, -1, 0][..])
     );
-    assert_eq!(impact.locations[0].position, [0.0, 20.0, 0.0]);
+    assert_eq!(impact.locations[0].position, Vec3::new(0.0, 20.0, 0.0));
     // Location 1 is the model's Y axis: it flew along +y (0x007E87C0, GetYAxis 0x004CBD30).
     let flight = impact.locations[1].orientation.unwrap();
-    assert!((flight[1] - 1.0).abs() < 1e-3 && flight[0].abs() < 1e-3);
+    assert!((flight.y - 1.0).abs() < 1e-3 && flight.x.abs() < 1e-3);
     assert!(world.get(p).is_none());
     // No event target: nothing sent.
     fire(&mut world, 3, OBJECT_INVALID);
@@ -2072,7 +2081,7 @@ fn projectiles_fired_land_on_their_event_target() {
     let impact = world.next_due().unwrap().event;
     assert_eq!((impact.kind, impact.creator), (1234, p));
     // Homing: at the target where it stands, (0, 0, 0) its point.
-    let target = world.add(ObjectType::Creature, "t", "t", area, [3.0, 4.0, 0.0]);
+    let target = world.add(ObjectType::Creature, "t", "t", area, Vec3::new(3.0, 4.0, 0.0));
     let ops = vec![
         Op::Const(O(me)),
         Op::Const(I(0)),
@@ -2092,7 +2101,7 @@ fn projectiles_fired_land_on_their_event_target() {
     assert_eq!(world.get(h).unwrap().projectile.as_ref().unwrap().target, target);
     frames(&mut world, 30.0);
     let impact = world.next_due().unwrap().event;
-    assert_eq!(impact.locations[0].position, [3.0, 4.0, 0.0]);
+    assert_eq!(impact.locations[0].position, Vec3::new(3.0, 4.0, 0.0));
     // A ballistic row (row 5, 40 m/s) flies the arc solved at its launch onto its point and lands there.
     let shot = fire(&mut world, 5, me);
     frames(&mut world, 40.0);
@@ -2100,7 +2109,7 @@ fn projectiles_fired_land_on_their_event_target() {
     assert_eq!((impact.kind, impact.creator), (29, shot));
     let at = impact.locations[0].position;
     assert!(
-        at[0].abs() < 1e-3 && (at[1] - 20.0).abs() < 1e-3 && at[2].abs() < 1e-3,
+        at.x.abs() < 1e-3 && (at.y - 20.0).abs() < 1e-3 && at.z.abs() < 1e-3,
         "{at:?}"
     );
     // One too slow to reach its point (row 6, 10 m/s: 10.2 m of range) is removed at its launch, with no impact.
@@ -2114,12 +2123,12 @@ fn an_individual_impact_runs_the_calling_script() {
     use crate::combat::tests::call;
     use Value::{Int as I, Object as O};
     let mut world = World::default();
-    let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
-    let me = world.add(ObjectType::Creature, "me", "me", area, [0.0; 3]);
-    let them = world.add(ObjectType::Creature, "them", "them", area, [0.0; 3]);
+    let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+    let me = world.add(ObjectType::Creature, "me", "me", area, Vec3::ZERO);
+    let them = world.add(ObjectType::Creature, "them", "them", area, Vec3::ZERO);
     let l = Functions::new(&mut world).keep_location(crate::commands::Location {
         area,
-        position: [1.0, 2.0, 3.0],
+        position: Vec3::new(1.0, 2.0, 3.0),
         facing: 0.0,
         orientation: None,
     });
@@ -2143,11 +2152,11 @@ fn a_negative_individual_impact_delay_is_due_at_once_within_the_day() {
     use crate::combat::tests::call;
     use Value::{Int as I, Object as O};
     let mut world = World::default();
-    let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
-    let me = world.add(ObjectType::Creature, "me", "me", area, [0.0; 3]);
+    let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+    let me = world.add(ObjectType::Creature, "me", "me", area, Vec3::ZERO);
     let l = Functions::new(&mut world).keep_location(crate::commands::Location {
         area,
-        position: [1.0, 2.0, 3.0],
+        position: Vec3::new(1.0, 2.0, 3.0),
         facing: 0.0,
         orientation: None,
     });
@@ -2240,7 +2249,7 @@ fn a_conversations_start_stops_the_type_2_visuals_of_the_area() {
     // A placeable: a live creature's slot 0x94 answers false and keeps its visuals (tests/game_modes.rs).
     let creature = creature(&mut world, "");
     let area = world.get(creature).unwrap().area;
-    let c = world.add(ObjectType::Placeable, "p", "p", area, [0.0; 3]);
+    let c = world.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
     let two = held(2, DURATION_TEMPORARY, 0, c, 1);
     let crust = held(TYPE_VISUAL_EFFECT, DURATION_INNATE, 0, c, 2);
     world.get_mut(c).unwrap().effects = vec![two, crust];
@@ -2572,16 +2581,16 @@ fn the_upkeep_cost_is_the_sum_of_the_held_upkeep_effects() {
 #[test]
 fn a_trap_bolt_hurts_a_creature_it_passes_through_without_a_static_hit() {
     let mut world = World::default();
-    let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
+    let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
     let hero = world.hero();
     world.get_mut(hero).unwrap().area = area;
-    world.get_mut(hero).unwrap().position = [100.0, 100.0, 0.0];
-    let trap = world.add(ObjectType::Placeable, "trap", "t", area, [0.0; 3]);
-    let in_way = world.add(ObjectType::Creature, "w", "w", area, [0.0, 10.0, 0.0]);
-    let aside = world.add(ObjectType::Creature, "s", "s", area, [5.0, 10.0, 0.0]);
+    world.get_mut(hero).unwrap().position = Vec3::new(100.0, 100.0, 0.0);
+    let trap = world.add(ObjectType::Placeable, "trap", "t", area, Vec3::ZERO);
+    let in_way = world.add(ObjectType::Creature, "w", "w", area, Vec3::new(0.0, 10.0, 0.0));
+    let aside = world.add(ObjectType::Creature, "s", "s", area, Vec3::new(5.0, 10.0, 0.0));
     let mut f = Functions::new(&mut world);
     f.data = Some(&Projectiles);
-    f.fire_projectile(7, [0.0; 3], [0.0, 20.0, 0.0], OBJECT_INVALID, 0, false, trap);
+    f.fire_projectile(7, Vec3::ZERO, Vec3::new(0.0, 20.0, 0.0), OBJECT_INVALID, 0, false, trap);
     let asked = std::cell::RefCell::new(Vec::new());
     while world.now < 3.0 {
         world.now += 0.05;
@@ -2602,15 +2611,15 @@ fn a_trap_bolt_hurts_a_creature_it_passes_through_without_a_static_hit() {
 #[test]
 fn sweep_collision_drops_the_projectiles_own_target_from_the_creatures_it_passes() {
     let mut world = World::default();
-    let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
+    let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
     let hero = world.hero();
     world.get_mut(hero).unwrap().area = area;
-    world.get_mut(hero).unwrap().position = [100.0, 100.0, 0.0];
-    let trap = world.add(ObjectType::Placeable, "trap", "t", area, [0.0; 3]);
-    let target = world.add(ObjectType::Creature, "w", "w", area, [0.0, 10.0, 0.0]);
+    world.get_mut(hero).unwrap().position = Vec3::new(100.0, 100.0, 0.0);
+    let trap = world.add(ObjectType::Placeable, "trap", "t", area, Vec3::ZERO);
+    let target = world.add(ObjectType::Creature, "w", "w", area, Vec3::new(0.0, 10.0, 0.0));
     let mut f = Functions::new(&mut world);
     f.data = Some(&Projectiles);
-    f.fire_projectile(7, [0.0; 3], [0.0, 20.0, 0.0], target, 0, false, trap);
+    f.fire_projectile(7, Vec3::ZERO, Vec3::new(0.0, 20.0, 0.0), target, 0, false, trap);
     let asked = std::cell::RefCell::new(Vec::new());
     world.now += 0.05;
     let mut objects = creature_shapes(&asked);
@@ -2633,10 +2642,10 @@ fn a_sync_effect_refused_for_distance_ends_its_partners_effect_of_the_ability() 
     let mut world = World::default();
     let spider = creature(&mut world, "keeper");
     let hero = creature(&mut world, "keeper");
-    world.get_mut(hero).unwrap().position = [0.0, 2.0, 0.0];
+    world.get_mut(hero).unwrap().position = Vec3::new(0.0, 2.0, 0.0);
     apply_sync(&mut world, spider, hero, 1042, hero, DURATION_PERMANENT);
     assert!(world.get(hero).unwrap().effects.iter().any(|e| e.kind == 1042));
-    world.get_mut(hero).unwrap().position = [0.0, 3.2, 0.0];
+    world.get_mut(hero).unwrap().position = Vec3::new(0.0, 3.2, 0.0);
     apply_sync(&mut world, spider, spider, 1043, hero, DURATION_TEMPORARY);
     assert!(world.get(hero).unwrap().effects.is_empty());
     // The refused OVERWHELMING does not hold: listed invalid until the spider's next age.
@@ -2769,7 +2778,7 @@ fn a_selected_hero_stays_selected_until_the_death_event_is_raised() {
     let hero = world.hero();
     world.party_state.selection.clear();
     crate::party::join_new_game(&mut world);
-    let friend = world.add(ObjectType::Creature, "friend", "", world.module(), [0.0; 3]);
+    let friend = world.add(ObjectType::Creature, "friend", "", world.module(), Vec3::ZERO);
     call(
         &mut world,
         hero,
@@ -2823,7 +2832,7 @@ fn movement_rate_effects_multiply_into_the_animation_speed() {
 #[test]
 fn a_placeables_movement_rate_slot_changes_nothing() {
     let mut world = World::default();
-    let p = world.add(ObjectType::Placeable, "p", "p", world.module(), [0.0; 3]);
+    let p = world.add(ObjectType::Placeable, "p", "p", world.module(), Vec3::ZERO);
     let fade = world.get(p).unwrap().fade_scale;
     let mut e = held(9, DURATION_PERMANENT, 0, p, 1);
     e.engine.floats = vec![0.0, 1.5];
@@ -2842,7 +2851,7 @@ fn a_placeables_movement_rate_slot_changes_nothing() {
 #[test]
 fn a_placeables_movement_rate_slot_ignores_the_rate() {
     let mut world = World::default();
-    let p = world.add(ObjectType::Placeable, "p", "p", world.module(), [0.0; 3]);
+    let p = world.add(ObjectType::Placeable, "p", "p", world.module(), Vec3::ZERO);
     for (id, (kind, factor)) in [(9, 2.0), (11, 0.5), (9, 0.0), (11, -3.0)].into_iter().enumerate() {
         let mut e = held(kind, DURATION_PERMANENT, 0, p, id as i32 + 1);
         e.engine.floats = vec![0.0, factor];
@@ -3478,8 +3487,8 @@ fn set_effects_active_0x006a0f10_takes_off_and_applies_the_creatures_and_its_ite
     let mut world = World::default();
     let c = creature(&mut world, "");
     let area = world.get(c).unwrap().area;
-    let worn = world.add(ObjectType::Item, "i", "i", area, [0.0; 3]);
-    let beyond = world.add(ObjectType::Item, "j", "j", area, [0.0; 3]);
+    let worn = world.add(ObjectType::Item, "i", "i", area, Vec3::ZERO);
+    let beyond = world.add(ObjectType::Item, "j", "j", area, Vec3::ZERO);
     world.get_mut(c).unwrap().equipped.extend([(3, worn), (0x14, beyond)]);
     for (holder, id) in [(c, 1), (worn, 2), (beyond, 3)] {
         hold_visual(&mut world, holder, id);
@@ -3616,7 +3625,7 @@ const FRAME: f64 = 0.05;
 /// Fixture: how long the flight is run, s.
 const FLOWN: f64 = 3.0;
 /// Fixture: where the hero stands, clear of the path.
-const APART: [f32; 3] = [100.0, 100.0, 0.0];
+const APART: Vec3 = Vec3::new(100.0, 100.0, 0.0);
 /// Fixture: the prj_base row of a model as narrow as a script's.
 const NARROW_ROW: i32 = 7;
 /// Fixture: the rays a step casts for a narrow model and for a wide one (the step's own and a pair across it).
@@ -3631,16 +3640,24 @@ const WIDE_RAYS: usize = 3;
 fn sweep_collision_casts_two_side_rays_for_a_wide_model() {
     for (row, rays, expect_struck) in [(NARROW_ROW, NARROW_RAYS, false), (WIDE_ROW, WIDE_RAYS, true)] {
         let mut world = World::default();
-        let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
         let hero = world.hero();
         world.get_mut(hero).unwrap().area = area;
         world.get_mut(hero).unwrap().position = APART;
-        let trap = world.add(ObjectType::Placeable, "trap", "t", area, [0.0; 3]);
+        let trap = world.add(ObjectType::Placeable, "trap", "t", area, Vec3::ZERO);
         // Beside the path by the width: the step's own ray misses it, a side ray meets it.
-        let beside = world.add(ObjectType::Creature, "b", "b", area, [WIDE, HALFWAY, 0.0]);
+        let beside = world.add(ObjectType::Creature, "b", "b", area, Vec3::new(WIDE, HALFWAY, 0.0));
         let mut f = Functions::new(&mut world);
         f.data = Some(&Projectiles);
-        f.fire_projectile(row, [0.0; 3], [0.0, PATH_END, 0.0], OBJECT_INVALID, 0, false, trap);
+        f.fire_projectile(
+            row,
+            Vec3::ZERO,
+            Vec3::new(0.0, PATH_END, 0.0),
+            OBJECT_INVALID,
+            0,
+            false,
+            trap,
+        );
         let asked = std::cell::RefCell::new(Vec::new());
         world.now += FRAME;
         crate::effects::projectiles::fly_projectiles(&mut world, &mut |_, _, _| None, &mut |_, _, _, _| Vec::new());
@@ -3694,7 +3711,7 @@ fn get_visual_params_tint_is_vector_3_with_w_one_when_int_4_is_set() {
     let with = |tint_flag: i32| EffectData {
         engine: EngineArguments {
             ints: vec![0, 0, 0, 0, tint_flag],
-            vectors: vec![[0.0; 3], [0.0; 3], [0.0; 3], FIXTURE_TINT],
+            vectors: vec![Vec3::ZERO, Vec3::ZERO, Vec3::ZERO, Vec3::from_array(FIXTURE_TINT)],
             ..Default::default()
         },
         ..Default::default()
@@ -3758,7 +3775,7 @@ fn apply_effect_on_object_0x0065ca20_pops_the_ability_only_for_six_arguments() {
     use crate::vm::value::Value::{Engine as E, Float as F, Int as I, Object as O};
     let (mut w, area) = world();
     let hero = w.hero();
-    let c = creature(&mut w, area, 0, [1.0, 0.0, 0.0]);
+    let c = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
     let id = w.keep(crate::EngineData::Effect(crate::EffectData {
         kind: 1000,
         ..Default::default()
@@ -3793,7 +3810,7 @@ fn apply_effect_on_object_0x0065ca20_a_death_effect_clears_a_placeables_immortal
     use crate::vm::value::Value::{Engine as E, Float as F, Int as I, Object as O};
     let (mut w, area) = world();
     let hero = w.hero();
-    let p = w.add(ObjectType::Placeable, "p", "p", area, [1.0, 0.0, 0.0]);
+    let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::new(1.0, 0.0, 0.0));
     w.get_mut(p).unwrap().state.insert("immortal", 5);
     let id = w.keep(crate::EngineData::Effect(crate::EffectData {
         kind: 7,

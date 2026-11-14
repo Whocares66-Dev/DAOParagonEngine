@@ -22,7 +22,7 @@
 //! `FSTP [ESP+0x14]`, the preset 0x007C1647, the pointer pushed at 0x007C164F); the value is reloaded at 0x007C1668, compared with 1e-6
 //! and pushed at 0x007C167A. The decompiler showed that out-argument as a return-address alias.
 
-use super::quat::{Quat, Vec3};
+use crate::math::{Quat, Vec3};
 
 /// `1e-6`: the exe's "not zero" for a rate (the constant at 0x00B21F4C).
 const EPS: f32 = 1e-6;
@@ -253,8 +253,8 @@ impl SyncAlign {
         rate_scale: f32,
     ) -> (Vec3, Quat, bool) {
         let rate = self.record.as_ref().map_or(0.0, |r| r.rate);
-        let d = [goal_pos[0] - pos[0], goal_pos[1] - pos[1], goal_pos[2] - pos[2]];
-        let distance = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+        let d = goal_pos - pos;
+        let distance = d.length();
         let (mut step, mut out_rot, mut reached) = (0.0, goal_rot, true);
         if distance > GOAL_RADIUS {
             step = (rate * rate_scale * dt).min(distance);
@@ -265,22 +265,17 @@ impl SyncAlign {
         // two points: its w is 1 (`NormalizeW` 0x004D4650 on each, then the larger), and `Dot4` (0x004D4950) takes it in, so the
         // length divided by is that of (x, y, z, 1) and a step is shorter than it says (the exe's `Dot4` of w is no 3-D unit
         // vector; `AddHomogeneous` 0x004D46C0 then adds the xyz).
-        let n = normalized_xyz(d);
-        (
-            [pos[0] + n[0] * step, pos[1] + n[1] * step, pos[2] + n[2] * step],
-            out_rot,
-            reached,
-        )
+        (pos + normalized_xyz(d) * step, out_rot, reached)
     }
 }
 
 /// `Math::Vector4f::NormalizedXYZ` (0x00462060) of a difference of two points (w 1): its xyz divided by the length of (x, y, z, 1),
 /// `Dot4` (0x004D4950) with the w that `SubHomogeneous` (0x004D4750) gives it. The unit vector it falls back to under a squared
 /// length of 1e-6 (the float at 0x00AE7BD4) cannot be reached, the squared length being 1 or more.
-fn normalized_xyz(d: [f32; 3]) -> [f32; 3] {
-    let [x, y, z] = d;
+fn normalized_xyz(d: Vec3) -> Vec3 {
+    let Vec3 { x, y, z } = d;
     let length = (x * x + y * y + z * z + HOMOGENEOUS_W * HOMOGENEOUS_W).sqrt();
-    [x / length, y / length, z / length]
+    Vec3::new(x / length, y / length, z / length)
 }
 
 /// The w of a difference of two points (`NormalizeW` 0x004D4650 makes each 1, `SubHomogeneous` 0x004D4750 keeps the larger).
@@ -482,13 +477,9 @@ pub fn after_play(world: &mut crate::World, owner: u32, animation: i32, fourth: 
 pub struct SyncMove {
     /// The place the controller moves it to (`MoveTo`, vtable +0x11C), its z the ground cache's the host puts in (0x006A3492).
     pub goal: Vec3,
-    /// The facing it is set to (`CCObject::SetOrientation` of `Vector3::FromAngle(Quaternion::Yaw(rotation))`, 0x006A34F9), radians
-    /// as [`Quat::to_euler_zxy`] gives it, 0 along +y.
+    /// The facing it is set to (`CCObject::SetOrientation` of `Vector3::FromAngle(Quaternion::Yaw(rotation))`, 0x006A34F9), in
+    /// radians, 0 along +y.
     pub facing: f32,
-}
-
-fn quat_of([x, y, z, w]: [f32; 4]) -> Quat {
-    Quat::from_xyzw(x, y, z, w)
 }
 
 impl crate::World {
@@ -520,15 +511,12 @@ impl crate::World {
             let at = c.crust_nodes.iter().position(|(id, _)| *id == HOOK_ID)?;
             Some(NodePlace {
                 position: c.crust_nodes[at].1,
-                rotation: c.crust_turns.get(at).map_or(Quat::IDENTITY, |t| quat_of(*t)),
+                rotation: c.crust_turns.get(at).map_or(Quat::IDENTITY, |t| *t),
             })
         };
         let root_of = |w: &crate::World, creature: u32| -> Option<NodePlace> {
             let (position, rotation) = w.get(creature)?.creature.root_node?;
-            Some(NodePlace {
-                position,
-                rotation: quat_of(rotation),
-            })
+            Some(NodePlace { position, rotation })
         };
         if rate > EPS {
             let (own, partner) = (place_of(self, bound)?, root_of(self, owner)?);
@@ -580,7 +568,7 @@ impl crate::World {
         if !self.sync_aligns.get(&owner).is_some_and(|s| s.is_rate_negative()) {
             return;
         }
-        let to = ([start[0], start[1], ground_z], Quat::from_yaw_pitch(facing, 0.0));
+        let to = (Vec3::new(start.x, start.y, ground_z), Quat::from_yaw_pitch(facing, 0.0));
         let Some((_, _, reached)) = self
             .sync_aligns
             .get(&owner)
@@ -605,8 +593,10 @@ pub struct NodePlace {
     pub rotation: Quat,
 }
 
+/// A rotation's yaw in radians, 0 along +y: `Quaternion::Yaw` (0x004EE310), which answers degrees (`ApplyRootMotion` gives
+/// it to `Vector3::FromAngle` as it is, 0x006A34F9), turned by the exe's factor ([`degrees_to_radians`]).
 fn yaw_of(q: Quat) -> f32 {
-    q.to_euler_zxy().0
+    crate::math::angle::degrees_to_radians(q.yaw())
 }
 
 impl SyncAlign {
@@ -623,19 +613,10 @@ impl SyncAlign {
         let yaw = if r.attacker {
             yaw_of(own.rotation) - (yaw_of(partner.rotation) - yaw_of(root.1))
         } else {
-            (facing[0]).atan2(-facing[1])
+            (facing.x).atan2(-facing.y)
         };
-        let away = [
-            partner.position[0] - root.0[0],
-            partner.position[1] - root.0[1],
-            partner.position[2] - root.0[2],
-        ];
-        let at = [
-            own.position[0] - r.dwarf_offset * away[0],
-            own.position[1] - r.dwarf_offset * away[1],
-            own.position[2] - r.dwarf_offset * away[2],
-        ];
-        (at, Quat::from_yaw_pitch(yaw, 0.0))
+        let away = partner.position - root.0;
+        (own.position - away * r.dwarf_offset, Quat::from_yaw_pitch(yaw, 0.0))
     }
 
     /// `AdjustRootMotion` (0x007C1B70): the pose the root is given this frame. Once the record has reached its goal the goal is
@@ -774,12 +755,22 @@ mod tests {
         let mut s = bound(1, 2);
         s.set_rate(50.0);
         let turned = Quat::from_rotation_z(1.0);
-        let (p, _, reached) = s.step_to_goal(1.0, ([0.0; 3], Quat::IDENTITY), ([2.0, 0.0, 0.0], turned), 1.0);
+        let (p, _, reached) = s.step_to_goal(
+            1.0,
+            (Vec3::ZERO, Quat::IDENTITY),
+            (Vec3::new(2.0, 0.0, 0.0), turned),
+            1.0,
+        );
         // 0x007C19E4: the direction is divided by the length of (x, y, z, 1), so a step of 2 over a distance of 2 goes 4 / sqrt(5).
-        assert!(near(p[0], walked(GOAL_DISTANCE, GOAL_DISTANCE)), "{p:?}");
+        assert!(near(p.x, walked(GOAL_DISTANCE, GOAL_DISTANCE)), "{p:?}");
         assert!(!reached);
-        let (p, r, reached) = s.step_to_goal(0.01, ([1.95, 0.0, 0.0], Quat::IDENTITY), ([2.0, 0.0, 0.0], turned), 1.0);
-        assert_eq!(p, [1.95, 0.0, 0.0]);
+        let (p, r, reached) = s.step_to_goal(
+            0.01,
+            (Vec3::new(1.95, 0.0, 0.0), Quat::IDENTITY),
+            (Vec3::new(2.0, 0.0, 0.0), turned),
+            1.0,
+        );
+        assert_eq!(p, Vec3::new(1.95, 0.0, 0.0));
         assert_eq!(r, turned);
         assert!(reached);
     }
@@ -803,7 +794,7 @@ mod tests {
     #[test]
     fn the_root_is_walked_to_its_goal_and_then_held_on_it() {
         let node = |x: f32, yaw: f32| NodePlace {
-            position: [x, 0.0, 0.0],
+            position: Vec3::new(x, 0.0, 0.0),
             rotation: Quat::from_rotation_z(yaw),
         };
         let mut s = bound(1, 2);
@@ -811,60 +802,60 @@ mod tests {
         s.record_mut().a = Some(1);
         // The defender faces the negated facing vector.
         let (at, rot) = s.goal_pose(
-            ([0.0; 3], Quat::IDENTITY),
+            (Vec3::ZERO, Quat::IDENTITY),
             node(1.0, 0.0),
             node(3.0, 0.0),
-            [0.0, 1.0, 0.0],
+            Vec3::new(0.0, 1.0, 0.0),
         );
-        assert_eq!(at, [-2.0, 0.0, 0.0], "own - 1 * (partner - root)");
-        let forward = rot.rotate([0.0, 1.0, 0.0]);
-        assert!(forward[1] < -0.999, "turned about: {forward:?}");
+        assert_eq!(at, Vec3::new(-2.0, 0.0, 0.0), "own - 1 * (partner - root)");
+        let forward = rot.rotate(Vec3::new(0.0, 1.0, 0.0));
+        assert!(forward.y < -0.999, "turned about: {forward:?}");
         // The dwarf offset scales the way between.
         s.set_dwarf_offset(0.5);
         let (at, _) = s.goal_pose(
-            ([0.0; 3], Quat::IDENTITY),
+            (Vec3::ZERO, Quat::IDENTITY),
             node(1.0, 0.0),
             node(3.0, 0.0),
-            [0.0, 1.0, 0.0],
+            Vec3::new(0.0, 1.0, 0.0),
         );
-        assert_eq!(at, [-0.5, 0.0, 0.0]);
+        assert_eq!(at, Vec3::new(-0.5, 0.0, 0.0));
         // The attacker's yaw is its node's less the partner's plus the root's.
         s.attach_record(true, true);
         s.record_mut().a = Some(1);
         let (_, rot) = s.goal_pose(
-            ([0.0; 3], Quat::from_rotation_z(0.1)),
+            (Vec3::ZERO, Quat::from_rotation_z(0.1)),
             node(0.0, 0.5),
             node(0.0, 0.2),
-            [0.0, 1.0, 0.0],
+            Vec3::new(0.0, 1.0, 0.0),
         );
         assert!((yaw_of(rot) - 0.4).abs() < 1e-5);
         // Stepping: at the record's rate, then held at the goal.
         s.set_rate(1.0);
-        let start = ([0.0; 3], Quat::IDENTITY);
-        let (p, _) = s.adjust_root_motion(0.5, start, node(2.0, 0.0), node(0.0, 0.0), [0.0, 1.0, 0.0]);
-        assert!(near(p[0], walked(SHORT_STEP, GOAL_DISTANCE)) && !s.record().unwrap().reached);
-        let (p, r) = s.adjust_root_motion(10.0, start, node(2.0, 0.0), node(0.0, 0.0), [0.0, 1.0, 0.0]);
-        assert!(near(p[0], walked(GOAL_DISTANCE, GOAL_DISTANCE)));
+        let start = (Vec3::ZERO, Quat::IDENTITY);
+        let (p, _) = s.adjust_root_motion(0.5, start, node(2.0, 0.0), node(0.0, 0.0), Vec3::new(0.0, 1.0, 0.0));
+        assert!(near(p.x, walked(SHORT_STEP, GOAL_DISTANCE)) && !s.record().unwrap().reached);
+        let (p, r) = s.adjust_root_motion(10.0, start, node(2.0, 0.0), node(0.0, 0.0), Vec3::new(0.0, 1.0, 0.0));
+        assert!(near(p.x, walked(GOAL_DISTANCE, GOAL_DISTANCE)));
         let _ = r;
         s.record_mut().reached = true;
-        let (p, _) = s.adjust_root_motion(0.1, start, node(5.0, 0.0), node(0.0, 0.0), [0.0, 1.0, 0.0]);
-        assert_eq!(p, [5.0, 0.0, 0.0]);
+        let (p, _) = s.adjust_root_motion(0.1, start, node(5.0, 0.0), node(0.0, 0.0), Vec3::new(0.0, 1.0, 0.0));
+        assert_eq!(p, Vec3::new(5.0, 0.0, 0.0));
     }
 
     /// Two creatures, the owner bound to the partner; the partner's hook 3 at `hook` and the owner's "root" node at the origin, as the host
     /// gives them.
     fn pair(hook: Vec3) -> (crate::World, u32, u32) {
         let mut w = crate::World::default();
-        let owner = w.add(crate::ObjectType::Creature, "owner", "owner", 0, [0.0; 3]);
+        let owner = w.add(crate::ObjectType::Creature, "owner", "owner", 0, Vec3::ZERO);
         let partner = w.add(crate::ObjectType::Creature, "partner", "partner", 0, hook);
         w.get_mut(partner).unwrap().creature.crust_nodes = vec![(HOOK_ID, hook)];
-        w.get_mut(owner).unwrap().creature.root_node = Some(([0.0; 3], Quat::IDENTITY.to_array()));
+        w.get_mut(owner).unwrap().creature.root_node = Some((Vec3::ZERO, Quat::IDENTITY));
         w.sync_bind(owner, partner);
         (w, owner, partner)
     }
 
     /// The hook the pairs' partners hold, along +x.
-    const HOOK: Vec3 = [HOOK_X, 0.0, 0.0];
+    const HOOK: Vec3 = Vec3::new(HOOK_X, 0.0, 0.0);
 
     /// A rate as an event's text gives it.
     fn text(rate: f32) -> String {
@@ -899,7 +890,7 @@ mod tests {
         let record = w.sync_align(owner).unwrap().record().unwrap();
         assert!(!record.attacker && record.rate == SLOW_RATE);
         // Bound to none: nothing, not even a record.
-        let loose = w.add(crate::ObjectType::Creature, "loose", "loose", 0, [0.0; 3]);
+        let loose = w.add(crate::ObjectType::Creature, "loose", "loose", 0, Vec3::ZERO);
         on_attach_point_event(&mut w, loose, ATTACKER_ATTACH_EVENT, &text(RATE));
         assert!(w.sync_align(loose).is_none());
     }
@@ -934,8 +925,8 @@ mod tests {
     #[test]
     fn stopping_a_creature_stops_its_partner_while_the_partner_is_bound_to_it() {
         let (mut w, a, b) = pair(HOOK);
-        w.get_mut(a).unwrap().creature.crust_nodes = vec![(HOOK_ID, [0.0; 3])];
-        w.get_mut(b).unwrap().creature.root_node = Some(([0.0; 3], Quat::IDENTITY.to_array()));
+        w.get_mut(a).unwrap().creature.crust_nodes = vec![(HOOK_ID, Vec3::ZERO)];
+        w.get_mut(b).unwrap().creature.root_node = Some((Vec3::ZERO, Quat::IDENTITY));
         w.sync_bind(b, a);
         on_attach_point_event(&mut w, a, ATTACKER_ATTACH_EVENT, &text(RATE));
         on_attach_point_event(&mut w, b, VICTIM_ATTACH_EVENT, &text(RATE));
@@ -945,7 +936,7 @@ mod tests {
         assert!(!w.sync_rate_runs(b) && w.sync_rate_runs(a));
         // b bound to someone else: a's stop does not reach it.
         on_attach_point_event(&mut w, b, VICTIM_ATTACH_EVENT, &text(RATE));
-        let other = w.add(crate::ObjectType::Creature, "other", "other", 0, [0.0; 3]);
+        let other = w.add(crate::ObjectType::Creature, "other", "other", 0, Vec3::ZERO);
         w.sync_bind(b, other);
         w.sync_align_mut(b).record_mut().creature = Some(other);
         stop_partner_rate(&mut w, a);
@@ -958,17 +949,13 @@ mod tests {
     fn a_positive_rate_walks_the_creature_onto_its_partners_hook() {
         let (mut w, owner, _) = pair(HOOK);
         on_attach_point_event(&mut w, owner, ATTACKER_ATTACH_EVENT, &text(SLOW_RATE));
-        let model = ([0.0; 3], Quat::IDENTITY);
-        let step = w.sync_root_pose(owner, SECOND, model, [0.0; 3], 0.0).unwrap();
-        assert!(
-            near(step.goal[0], walked(SLOW_RATE * SECOND, HOOK_X)),
-            "{:?}",
-            step.goal
-        );
+        let model = (Vec3::ZERO, Quat::IDENTITY);
+        let step = w.sync_root_pose(owner, SECOND, model, Vec3::ZERO, 0.0).unwrap();
+        assert!(near(step.goal.x, walked(SLOW_RATE * SECOND, HOOK_X)), "{:?}", step.goal);
         // A rate over the flag's bound is at the goal at once.
         set_rate(&mut w, owner, AT_ONCE + 1.0);
-        let step = w.sync_root_pose(owner, f32::EPSILON, model, [0.0; 3], 0.0).unwrap();
-        assert!(near(step.goal[0], HOOK[0]));
+        let step = w.sync_root_pose(owner, f32::EPSILON, model, Vec3::ZERO, 0.0).unwrap();
+        assert!(near(step.goal.x, HOOK.x));
     }
 
     /// A negative rate (`ReverseIfPositive`, 0x007C1A30): the root is stepped back toward the creature's own place (`StepToGoal` at a scale of
@@ -983,14 +970,14 @@ mod tests {
         assert_eq!(w.sync_requests, [SyncRequest::RebaseRootMotion(owner)]);
         // The model is away from home; a step of `dt` seconds at the reverse's rate moves it that much nearer, and not yet home.
         let (away, dt) = (AWAY, STEP / REVERSE_RATE.abs());
-        let model = ([away, 0.0, 0.0], Quat::IDENTITY);
-        let step = w.sync_root_pose(owner, dt, model, [0.0; 3], 0.0).unwrap();
-        assert!(near(step.goal[0], away - walked(STEP, away)), "{:?}", step.goal);
-        w.sync_reverse_step(owner, dt, model, [0.0; 3], 0.0, 0.0);
+        let model = (Vec3::new(away, 0.0, 0.0), Quat::IDENTITY);
+        let step = w.sync_root_pose(owner, dt, model, Vec3::ZERO, 0.0).unwrap();
+        assert!(near(step.goal.x, away - walked(STEP, away)), "{:?}", step.goal);
+        w.sync_reverse_step(owner, dt, model, Vec3::ZERO, 0.0, 0.0);
         assert!(w.sync_align(owner).unwrap().is_rate_negative());
         // Within the goal's radius of home the step arrives and the rate is 0.
-        let home = ([GOAL_RADIUS * STEP, 0.0, 0.0], Quat::IDENTITY);
-        w.sync_reverse_step(owner, dt, home, [0.0; 3], 0.0, 0.0);
+        let home = (Vec3::new(GOAL_RADIUS * STEP, 0.0, 0.0), Quat::IDENTITY);
+        w.sync_reverse_step(owner, dt, home, Vec3::ZERO, 0.0, 0.0);
         assert!(!w.sync_rate_runs(owner));
     }
 

@@ -328,6 +328,7 @@ mod tests {
 #[cfg(test)]
 mod shake_tests {
     use super::*;
+    use crate::vector::ToCore;
 
     fn app() -> App {
         let mut app = App::new();
@@ -354,7 +355,7 @@ mod shake_tests {
         // Frequency 0: sin(0) = 0 for x, cos(0) = 1 for y, amplitude 0.1: the first update's offset is (0, 0.1).
         assert!(shake.start([0.0, 0.0], [0.5, 0.1], 1.0));
         shake.update(0.01);
-        assert_eq!(shake.offset(), [0.0, 0.1, 0.0]);
+        assert_eq!(shake.offset(), Vec3::new(0.0, 0.1, 0.0).core());
         **app.world_mut().resource_mut::<crate::camera::CameraShake>() = shake;
         app.world_mut().resource_mut::<CameraPose>().set_explore(base, 1.0);
         app.update();
@@ -392,7 +393,7 @@ mod shake_tests {
         assert!(shake.start([1.0, 0.0], [0.2, 0.0], 1.0));
         shake.update(0.1);
         shake.update(0.1);
-        let [x, y, _] = shake.offset();
+        let paragon_core::math::Vec3 { x, y, .. } = shake.offset();
         assert!(x > 0.0 && y == 0.0, "{x} {y}");
         **app.world_mut().resource_mut::<crate::camera::CameraShake>() = shake;
         app.world_mut().resource_mut::<CameraPose>().set_explore(base, 1.0);

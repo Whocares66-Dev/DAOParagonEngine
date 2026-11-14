@@ -5,6 +5,7 @@ use super::functions::{SET_LOCATION_MODE_MOVE, SET_LOCATION_MODE_READD};
 use super::queue::{TABLE_COMMANDS, move_blocked_by_hold_position, queue_player_command};
 use super::*;
 use crate::combat::tests::call;
+use crate::math::Vec3;
 use crate::vm::commands::{
     ADD_COMMAND, CLEAR_ALL_COMMANDS, COMMAND_EQUIP_ITEM, COMMAND_FLY, COMMAND_JUMP_TO_LOCATION,
     COMMAND_MOVE_TO_MULTI_LOCATIONS, COMMAND_MOVE_TO_OBJECT, COMMAND_PLAY_ANIMATION, COMMAND_SHEATHE_WEAPONS,
@@ -29,8 +30,8 @@ fn gda(w: &mut World) -> Functions<'_> {
 }
 
 fn creature(w: &mut World) -> u32 {
-    let area = w.add(ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
-    w.add(ObjectType::Creature, "c", "c", area, [0.0; 3])
+    let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+    w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO)
 }
 
 /// The COMMAND_COMPLETE events queued, each as its type and status.
@@ -165,7 +166,7 @@ fn command_complete_names_the_owner_and_the_target() {
     let mut w = World::default();
     let c = creature(&mut w);
     let area = w.get(c).unwrap().area;
-    let t = w.add(ObjectType::Creature, "t", "t", area, [1.0, 0.0, 0.0]);
+    let t = w.add(ObjectType::Creature, "t", "t", area, Vec3::new(1.0, 0.0, 0.0));
     w.add_command(
         c,
         CommandData {
@@ -247,9 +248,9 @@ fn a_finished_command_waits_out_a_held_update() {
 #[test]
 fn other_objects_end_their_finished_commands_at_the_next_step() {
     let mut w = World::default();
-    let area = w.add(ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
+    let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
     for kind in [ObjectType::Placeable, ObjectType::Trigger] {
-        let o = w.add(kind, "o", "o", area, [0.0; 3]);
+        let o = w.add(kind, "o", "o", area, Vec3::ZERO);
         let wait = CommandData {
             kind: WAIT,
             floats: vec![1.0],
@@ -301,7 +302,7 @@ fn a_restored_command_with_no_sub_action_ends_at_the_first_step() {
 fn equip_and_unequip_start_with_nothing_to_do() {
     let mut w = World::default();
     let c = creature(&mut w);
-    let item = w.add(ObjectType::Item, "i", "i", w.module(), [0.0; 3]);
+    let item = w.add(ObjectType::Item, "i", "i", w.module(), Vec3::ZERO);
     let equip = call(&mut w, c, COMMAND_EQUIP_ITEM, &[O(item), I(0), I(-1)]).remove(0);
     assert_eq!(command(&w, &equip).ints, [0, -1]);
     let unequip = call(&mut w, c, COMMAND_UNEQUIP_ITEM, &[O(item)]).remove(0);
@@ -328,7 +329,7 @@ fn equip_and_unequip_start_with_nothing_to_do() {
 fn equip_and_unequip_succeed_at_the_next_step() {
     let mut w = World::default();
     let c = creature(&mut w);
-    let item = w.add(ObjectType::Item, "i", "i", w.module(), [0.0; 3]);
+    let item = w.add(ObjectType::Item, "i", "i", w.module(), Vec3::ZERO);
     let equip = call(&mut w, c, COMMAND_EQUIP_ITEM, &[O(item), I(0), I(-1)]).remove(0);
     let unequip = call(&mut w, c, COMMAND_UNEQUIP_ITEM, &[O(item)]).remove(0);
     let wait = call(&mut w, c, COMMAND_WAIT, &[F(1.0)]).remove(0);
@@ -433,7 +434,7 @@ fn set_command_int_changes_nothing_set_command_float_returns_it() {
 fn constructors_as_the_exe_fills_them() {
     let mut w = World::default();
     let c = creature(&mut w);
-    let t = w.add(ObjectType::Creature, "t", "t", w.module(), [0.0; 3]);
+    let t = w.add(ObjectType::Creature, "t", "t", w.module(), Vec3::ZERO);
     // Sheathe 0, unsheathe 1.
     let sheathe = call(&mut w, c, COMMAND_SHEATHE_WEAPONS, &[]).remove(0);
     let draw = call(&mut w, c, COMMAND_UNSHEATHE_WEAPONS, &[]).remove(0);
@@ -475,8 +476,8 @@ fn constructors_as_the_exe_fills_them() {
 fn interaction_on_both_creatures_or_none() {
     let mut w = World::default();
     let c = creature(&mut w);
-    let t = w.add(ObjectType::Creature, "t", "t", w.module(), [0.0; 3]);
-    let chair = w.add(ObjectType::Placeable, "p", "p", w.module(), [0.0; 3]);
+    let t = w.add(ObjectType::Creature, "t", "t", w.module(), Vec3::ZERO);
+    let chair = w.add(ObjectType::Placeable, "p", "p", w.module(), Vec3::ZERO);
     let args = |a: u32, b: u32| [O(a), O(b), I(3), I(1), I(-1), I(1), I(0)];
     call(&mut w, c, INTERACT_WITH_OBJECT, &args(c, t));
     let mine = w.get(c).unwrap().commands[0].clone();
@@ -529,7 +530,7 @@ fn locations_as_the_exe_reads_them() {
     let keep = |w: &mut World, l: Location| Functions::new(w).keep_location(l);
     let at = |area: u32, facing: f32| Location {
         area,
-        position: [1.0, 2.0, 0.0],
+        position: Vec3::new(1.0, 2.0, 0.0),
         facing,
         orientation: None,
     };
@@ -542,7 +543,7 @@ fn locations_as_the_exe_reads_them() {
     let turned = keep(&mut w, at(area, 270.0));
     assert_eq!(call(&mut w, c, GET_FACING_FROM_LOCATION, &[turned]), [F(-90.0)]);
     // SetLocation to a location whose area is not an area: placed, in the area it is in.
-    let other = w.add(ObjectType::Creature, "o", "o", area, [5.0, 5.0, 0.0]);
+    let other = w.add(ObjectType::Creature, "o", "o", area, Vec3::new(5.0, 5.0, 0.0));
     let moved = keep(
         &mut w,
         Location {
@@ -552,7 +553,7 @@ fn locations_as_the_exe_reads_them() {
     );
     call(&mut w, c, SET_LOCATION, &[O(other), moved]);
     let o = w.get(other).unwrap();
-    assert_eq!((o.area, o.position, o.facing()), (area, [1.0, 2.0, 0.0], 90.0));
+    assert_eq!((o.area, o.position, o.facing()), (area, Vec3::new(1.0, 2.0, 0.0), 90.0));
 }
 
 /// `CCObject::SetLocation` (0x00696F90) for a creature moved to another area: `CCCreature::RemoveFromArea` (0x006B6E60) takes the
@@ -565,8 +566,8 @@ fn set_location_0x00696f90_applies_the_creatures_and_its_items_effects_again_in_
     let mut w = World::default();
     let c = creature(&mut w);
     let here = w.get(c).unwrap().area;
-    let there = w.add(ObjectType::Area, "b", "b", w.module(), [0.0; 3]);
-    let item = w.add(ObjectType::Item, "i", "i", here, [0.0; 3]);
+    let there = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
+    let item = w.add(ObjectType::Item, "i", "i", here, Vec3::ZERO);
     w.get_mut(c).unwrap().equipped.insert(3, item);
     for (holder, id) in [(c, 1), (item, 2)] {
         let mut vfx = crate::effects::EffectData {
@@ -581,9 +582,9 @@ fn set_location_0x00696f90_applies_the_creatures_and_its_items_effects_again_in_
         vfx.visual_stopped = true;
         w.get_mut(holder).unwrap().effects.push(vfx);
     }
-    Functions::new(&mut w).set_location(c, here, [1.0, 1.0, 0.0], None);
+    Functions::new(&mut w).set_location(c, here, Vec3::new(1.0, 1.0, 0.0), None);
     assert!(w.applied_visuals.is_empty(), "the same area");
-    Functions::new(&mut w).set_location(c, there, [1.0, 1.0, 0.0], None);
+    Functions::new(&mut w).set_location(c, there, Vec3::new(1.0, 1.0, 0.0), None);
     assert_eq!(w.applied_visuals, [(c, 1, 77), (item, 2, 77)]);
     assert!(!w.get(item).unwrap().effects[0].visual_stopped);
 }
@@ -600,15 +601,15 @@ fn set_location_0x00696f90_joins_the_team_again_at_the_back() {
     let mut w = World::default();
     let first = creature(&mut w);
     let here = w.get(first).unwrap().area;
-    let second = w.add(ObjectType::Creature, "d", "d", here, [0.0; 3]);
-    let loner = w.add(ObjectType::Creature, "e", "e", here, [0.0; 3]);
+    let second = w.add(ObjectType::Creature, "d", "d", here, Vec3::ZERO);
+    let loner = w.add(ObjectType::Creature, "e", "e", here, Vec3::ZERO);
     for (id, seq) in [(first, FIXTURE_JOINS[0]), (second, FIXTURE_JOINS[1])] {
         let o = w.get_mut(id).unwrap();
         o.state.insert("team", TEAM);
         o.state.insert("team_seq", seq);
     }
     w.get_mut(loner).unwrap().state.insert("team", -1);
-    Functions::new(&mut w).set_location(first, here, [1.0, 1.0, 0.0], None);
+    Functions::new(&mut w).set_location(first, here, Vec3::new(1.0, 1.0, 0.0), None);
     assert_eq!(
         w.get(first).unwrap().state["team_seq"],
         FIXTURE_JOINS[0],
@@ -618,7 +619,7 @@ fn set_location_0x00696f90_joins_the_team_again_at_the_back() {
         &mut Functions::new(&mut w),
         first,
         here,
-        [1.0, 1.0, 0.0],
+        Vec3::new(1.0, 1.0, 0.0),
         SET_LOCATION_MODE_MOVE,
     );
     assert!(w.get(first).unwrap().state["team_seq"] > w.get(second).unwrap().state["team_seq"]);
@@ -626,7 +627,7 @@ fn set_location_0x00696f90_joins_the_team_again_at_the_back() {
         &mut Functions::new(&mut w),
         loner,
         here,
-        [1.0, 1.0, 0.0],
+        Vec3::new(1.0, 1.0, 0.0),
         SET_LOCATION_MODE_MOVE,
     );
     assert!(
@@ -653,16 +654,16 @@ fn class_set_location_0x00696f90_applies_effects_whenever_an_area_is_given() {
     /// Fixture: the visual effects row both effects show.
     const ROW: i32 = 77;
     /// Fixture: where the first move puts it.
-    const HERE: [f32; 3] = [1.0, 1.0, 0.0];
+    const HERE: Vec3 = Vec3::new(1.0, 1.0, 0.0);
     /// Fixture: where the mode-1 move puts it.
-    const THERE: [f32; 3] = [2.0, 2.0, 0.0];
+    const THERE: Vec3 = Vec3::new(2.0, 2.0, 0.0);
     /// Fixture: where the move with no area would put it.
-    const NOWHERE: [f32; 3] = [9.0, 9.0, 0.0];
+    const NOWHERE: Vec3 = Vec3::new(9.0, 9.0, 0.0);
     let mut w = World::default();
     let c = w.hero();
-    let here = w.add(ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
+    let here = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
     crate::world::add_to_object_lists(&mut w, c, here);
-    let item = w.add(ObjectType::Item, "i", "i", here, [0.0; 3]);
+    let item = w.add(ObjectType::Item, "i", "i", here, Vec3::ZERO);
     w.get_mut(c).unwrap().equipped.insert(SLOT, item);
     for (holder, id) in [(c, IDS[0]), (item, IDS[1])] {
         let mut vfx = crate::effects::EffectData {
@@ -783,7 +784,7 @@ fn script_facing_is_180_minus_the_engine_angle() {
     let area = w.get(c).unwrap().area;
     let l = Functions::new(&mut w).keep_location(Location {
         area,
-        position: [1.0, 2.0, 0.0],
+        position: Vec3::new(1.0, 2.0, 0.0),
         facing: 180.0,
         orientation: None,
     });
@@ -798,10 +799,10 @@ fn events_locations_resources_and_scripts() {
     let mut w = World::default();
     let c = creature(&mut w);
     let area = w.get(c).unwrap().area;
-    let elsewhere = w.add(ObjectType::Area, "b", "b", w.module(), [0.0; 3]);
+    let elsewhere = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
     let l = Functions::new(&mut w).keep_location(Location {
         area: elsewhere,
-        position: [3.0, 4.0, 5.0],
+        position: Vec3::new(3.0, 4.0, 5.0),
         facing: 45.0,
         orientation: None,
     });
@@ -811,7 +812,10 @@ fn events_locations_resources_and_scripts() {
     let ev = call(&mut w, c, SET_EVENT_LOCATION, &[ev, I(0), l]).remove(0);
     let got = call(&mut w, c, GET_EVENT_LOCATION, &[ev.clone(), I(0)]).remove(0);
     let got = location(&w, &got);
-    assert_eq!((got.area, got.position, got.facing), (area, [3.0, 4.0, 5.0], -90.0));
+    assert_eq!(
+        (got.area, got.position, got.facing),
+        (area, Vec3::new(3.0, 4.0, 5.0), -90.0)
+    );
     // With a creator that is not there, area 0.
     let mut orphan = event(&w, &ev);
     orphan.creator = OBJECT_INVALID;
@@ -852,7 +856,7 @@ fn events_locations_resources_and_scripts() {
 
 /// SetEventLocation (0x006585F0) of `position` at `index` on the event `ev`, through `CDataArrays::SetVector` 0x00A5A9B0:
 /// the event it answers.
-fn set_event_vector(w: &mut World, c: u32, ev: Value, index: i32, position: [f32; 3]) -> Value {
+fn set_event_vector(w: &mut World, c: u32, ev: Value, index: i32, position: Vec3) -> Value {
     let area = w.get(c).unwrap().area;
     let l = Functions::new(w).keep_location(Location {
         area,
@@ -864,7 +868,7 @@ fn set_event_vector(w: &mut World, c: u32, ev: Value, index: i32, position: [f32
 }
 
 /// The positions an event keeps, in order.
-fn event_vectors(w: &World, ev: &Value) -> Vec<[f32; 3]> {
+fn event_vectors(w: &World, ev: &Value) -> Vec<Vec3> {
     event(w, ev).locations.iter().map(|l| l.position).collect()
 }
 
@@ -882,10 +886,10 @@ fn set_vector_makes_the_array_on_the_first_set() {
     let c = creature(&mut w);
     let ev = vectorless_event(&mut w, c);
     assert!(event_vectors(&w, &ev).is_empty());
-    let ev = set_event_vector(&mut w, c, ev, 0, [1.0, 2.0, 3.0]);
-    assert_eq!(event_vectors(&w, &ev), [[1.0, 2.0, 3.0]]);
+    let ev = set_event_vector(&mut w, c, ev, 0, Vec3::new(1.0, 2.0, 3.0));
+    assert_eq!(event_vectors(&w, &ev), [Vec3::new(1.0, 2.0, 3.0)]);
     let got = call(&mut w, c, GET_EVENT_LOCATION, &[ev, I(0)]).remove(0);
-    assert_eq!(location(&w, &got).position, [1.0, 2.0, 3.0]);
+    assert_eq!(location(&w, &got).position, Vec3::new(1.0, 2.0, 3.0));
 }
 
 /// An index inside the array replaces the vector there alone, the size kept (0x00A5AA1F JC, the store at 0x00A5AA3C).
@@ -894,13 +898,17 @@ fn set_vector_replaces_inside_the_array() {
     let mut w = World::default();
     let c = creature(&mut w);
     let ev = vectorless_event(&mut w, c);
-    let ev = set_event_vector(&mut w, c, ev, 0, [1.0, 1.0, 1.0]);
-    let ev = set_event_vector(&mut w, c, ev, 1, [2.0, 2.0, 2.0]);
-    let ev = set_event_vector(&mut w, c, ev, 2, [3.0, 3.0, 3.0]);
-    let ev = set_event_vector(&mut w, c, ev, 1, [9.0, 8.0, 7.0]);
+    let ev = set_event_vector(&mut w, c, ev, 0, Vec3::new(1.0, 1.0, 1.0));
+    let ev = set_event_vector(&mut w, c, ev, 1, Vec3::new(2.0, 2.0, 2.0));
+    let ev = set_event_vector(&mut w, c, ev, 2, Vec3::new(3.0, 3.0, 3.0));
+    let ev = set_event_vector(&mut w, c, ev, 1, Vec3::new(9.0, 8.0, 7.0));
     assert_eq!(
         event_vectors(&w, &ev),
-        [[1.0, 1.0, 1.0], [9.0, 8.0, 7.0], [3.0, 3.0, 3.0]]
+        [
+            Vec3::new(1.0, 1.0, 1.0),
+            Vec3::new(9.0, 8.0, 7.0),
+            Vec3::new(3.0, 3.0, 3.0)
+        ]
     );
 }
 
@@ -911,14 +919,21 @@ fn set_vector_grows_to_the_index_past_the_end() {
     let mut w = World::default();
     let c = creature(&mut w);
     let ev = vectorless_event(&mut w, c);
-    let ev = set_event_vector(&mut w, c, ev, 0, [1.0, 2.0, 3.0]);
-    let ev = set_event_vector(&mut w, c, ev, 1, [4.0, 5.0, 6.0]);
+    let ev = set_event_vector(&mut w, c, ev, 0, Vec3::new(1.0, 2.0, 3.0));
+    let ev = set_event_vector(&mut w, c, ev, 1, Vec3::new(4.0, 5.0, 6.0));
     let v = event_vectors(&w, &ev);
-    assert_eq!(v, [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]]);
-    let ev = set_event_vector(&mut w, c, ev, 3, [7.0, 8.0, 9.0]);
+    assert_eq!(v, [Vec3::new(1.0, 2.0, 3.0), Vec3::new(4.0, 5.0, 6.0)]);
+    let ev = set_event_vector(&mut w, c, ev, 3, Vec3::new(7.0, 8.0, 9.0));
     let v = event_vectors(&w, &ev);
     assert_eq!(v.len(), 4);
-    assert_eq!((v[0], v[1], v[3]), ([1.0, 2.0, 3.0], [4.0, 5.0, 6.0], [7.0, 8.0, 9.0]));
+    assert_eq!(
+        (v[0], v[1], v[3]),
+        (
+            Vec3::new(1.0, 2.0, 3.0),
+            Vec3::new(4.0, 5.0, 6.0),
+            Vec3::new(7.0, 8.0, 9.0)
+        )
+    );
 }
 
 /// What GetEventResource answers for an event holding `name` alone: the name where
@@ -1711,8 +1726,8 @@ fn move_to_location_end_0x00746d60_keeps_the_walk_of_an_arrival() {
 fn move_to_location_end_0x00746d60_drops_no_walk_of_an_object_not_a_creature() {
     for status in [SUCCESSFUL, -4, CLEARED] {
         let mut w = World::default();
-        let area = w.add(ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
-        let p = w.add(ObjectType::Placeable, "p", "p", area, [0.0; 3]);
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
         let done = CommandData {
             kind: MOVE_TO_LOCATION,
             ..CommandData::default()
@@ -1734,8 +1749,8 @@ fn move_to_location_end_0x00746d60_runs_the_shared_end_whatever_the_status() {
         let previous = w.get(c).unwrap().previous.as_ref().map(|p| p.kind);
         assert_eq!(previous, Some(MOVE_TO_LOCATION), "status {status}");
         assert_eq!(completions(&mut w), [(MOVE_TO_LOCATION, status)]);
-        let area = w.add(ObjectType::Area, "b", "b", w.module(), [0.0; 3]);
-        let p = w.add(ObjectType::Placeable, "p", "p", area, [0.0; 3]);
+        let area = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
+        let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
         let done = CommandData {
             kind: MOVE_TO_LOCATION,
             ..CommandData::default()
@@ -1838,9 +1853,12 @@ fn move_to_location_end_0x00746d60_only_clears_a_party_members_mark() {
     assert_eq!(o.commands.len(), 1);
 }
 
-/// Whether two vectors agree within a float's rounding of sin and cos.
-fn near(a: [f32; 3], b: [f32; 3]) -> bool {
-    a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-6)
+/// Whether two vectors agree within what `Vector3::FromAngle` (0x004EAE30) is off the exact direction: its degrees go to
+/// radians by the double at 0x00AF14C0, a little under pi / 180, so a quarter turn's cosine is 1.2e-6 and 390 degrees is
+/// 5e-6 of a radian short of 30.
+fn near(a: Vec3, b: Vec3) -> bool {
+    let d = a - b;
+    d.x.abs() < 1e-5 && d.y.abs() < 1e-5 && d.z.abs() < 1e-5
 }
 
 /// `ScriptCommand::COMMANDTURN` (0x0066E9D0) pops one float and pushes one command handle (0x0066EA10, 0x0066EADA).
@@ -1881,15 +1899,15 @@ fn command_turn_0x0066e9d0_is_not_static() {
 #[test]
 fn command_turn_0x0066e9d0_keeps_the_script_facings_direction_in_vector_0() {
     assert_eq!(command_turn(0.0).vectors.len(), 1);
-    assert!(near(command_turn(0.0).vectors[0], [0.0, -1.0, 0.0]));
-    assert!(near(command_turn(90.0).vectors[0], [-1.0, 0.0, 0.0]));
-    assert!(near(command_turn(-90.0).vectors[0], [1.0, 0.0, 0.0]));
-    assert!(near(command_turn(180.0).vectors[0], [0.0, 1.0, 0.0]));
+    assert!(near(command_turn(0.0).vectors[0], Vec3::new(0.0, -1.0, 0.0)));
+    assert!(near(command_turn(90.0).vectors[0], Vec3::new(-1.0, 0.0, 0.0)));
+    assert!(near(command_turn(-90.0).vectors[0], Vec3::new(1.0, 0.0, 0.0)));
+    assert!(near(command_turn(180.0).vectors[0], Vec3::new(0.0, 1.0, 0.0)));
     let v = command_turn(30.0).vectors[0];
-    assert!(near(v, [-0.5, -(0.75f32).sqrt(), 0.0]));
+    assert!(near(v, Vec3::new(-0.5, -(0.75f32).sqrt(), 0.0)));
     // The y is FromAngle's times the scale at 0x00AF0E48.
-    let [fx, fy] = crate::drive::from_angle(30.0);
-    assert_eq!([v[0], v[1]], [fx, fy * COMMAND_TURN_Y_SCALE]);
+    let Vec2 { x: fx, y: fy } = Vec3::from_angle(30.0).xy();
+    assert_eq!([v.x, v.y], [fx, fy * COMMAND_TURN_Y_SCALE]);
     // The script command's is the same.
     let mut w = World::default();
     let c = creature(&mut w);
@@ -1957,7 +1975,7 @@ fn command_turn_0x0066e9d0_keeps_its_direction_through_add_command() {
 fn get_object_0x00a5a2b0_answers_the_id_at_an_index_in_the_list() {
     let mut w = World::default();
     let c = creature(&mut w);
-    let t = w.add(ObjectType::Creature, "t", "t", w.module(), [0.0; 3]);
+    let t = w.add(ObjectType::Creature, "t", "t", w.module(), Vec3::ZERO);
     let attack = call(&mut w, c, crate::vm::commands::COMMAND_ATTACK, &[O(t), I(0)]).remove(0);
     assert_eq!(command(&w, &attack).objects, [t]);
     assert_eq!(
@@ -1972,7 +1990,7 @@ fn get_object_0x00a5a2b0_answers_the_id_at_an_index_in_the_list() {
 fn get_object_0x00a5a2b0_answers_invalid_past_the_end() {
     let mut w = World::default();
     let c = creature(&mut w);
-    let t = w.add(ObjectType::Creature, "t", "t", w.module(), [0.0; 3]);
+    let t = w.add(ObjectType::Creature, "t", "t", w.module(), Vec3::ZERO);
     let attack = call(&mut w, c, crate::vm::commands::COMMAND_ATTACK, &[O(t), I(0)]).remove(0);
     for index in [1, 2, 100, -1] {
         assert_eq!(

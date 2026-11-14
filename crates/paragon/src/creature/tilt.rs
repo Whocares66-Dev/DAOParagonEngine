@@ -30,6 +30,7 @@ use crate::creature::clipset::ClipSet;
 use crate::creature::root_motion::RootMotion;
 use crate::movement::ground::Ground;
 use crate::scripting::install_data::InstallData;
+use crate::vector::ToCore;
 use crate::world::level::{DrawnAs, Install, Walker};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
@@ -123,9 +124,13 @@ fn height(world: &paragon_core::World, data: &InstallData, object: Option<u32>, 
 /// are the physics scene's.
 fn target(ground: &Ground, p: Params, at: Vec3, yaw: f32, limits: (f32, f32), precision: i32) -> (f32, f32) {
     tilt_rules::target(
-        |a| ground.ground_height(a).map(|h| h.normal),
+        |a| {
+            ground
+                .ground_height(a.to_array())
+                .map(|h| paragon_core::math::Vec3::from_array(h.normal))
+        },
         p,
-        at.to_array(),
+        at.core(),
         yaw,
         limits,
         precision,

@@ -4,6 +4,7 @@
 //! sends to. The host plays; these say what to play and when.
 
 use crate::GameMode;
+use crate::math::Vec3;
 
 // --- A sound object (CCSoundObject, 0x4B0 bytes) ---------------------------------------------------------------------
 
@@ -126,25 +127,13 @@ const PANNABLE_MIN_MOVE: f32 = 0.25;
 /// The float 10000 at 0x00AFB900: the nearest distance `GetNearestPointOnOutline` starts from; no corner farther counts.
 const OUTLINE_SEARCH_START: f32 = 10000.0;
 
-/// The length of `v` as the exe sums it (y² + x², then + z², on the x87 stack; `Vector3::Magnitude` 0x00451990, and the
-/// same sequence inline elsewhere): the sum stored as a float, its root rounded to a float.
-fn magnitude(v: [f32; 3]) -> f32 {
-    let [x, y, z] = v.map(f64::from);
-    let squared = (y * y + x * x + z * z) as f32;
-    f64::from(squared).sqrt() as f32
-}
-
-fn sub(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
-    std::array::from_fn(|i| a[i] - b[i])
-}
-
 /// A sounds region's radius (`CCTriggerAudioVolume::Load` 0x0079A490, +0x530): the distance from its place (+0x120) to
 /// the farthest of its corners (`at` - corner, each distance a float; a corner not nearer than the radius so far replaces
 /// it, so a NaN does), plus [`PANNABLE_MARGIN`]; the margin alone with no corners.
-pub fn audio_volume_radius(at: [f32; 3], corners: &[[f32; 3]]) -> f32 {
+pub fn audio_volume_radius(at: Vec3, corners: &[Vec3]) -> f32 {
     let mut radius = 0.0f32;
     for &corner in corners {
-        let d = magnitude(sub(at, corner));
+        let d = (at - corner).length();
         radius = if d < radius { radius } else { d };
     }
     radius + PANNABLE_MARGIN
@@ -155,27 +144,27 @@ pub fn audio_volume_radius(at: [f32; 3], corners: &[[f32; 3]]) -> f32 {
 /// over 1 gives `a` + (`b` - `a`), under 0 gives `a`, else `a` + t (`b` - `a`); a NaN share gives a NaN point, never taken. The
 /// first point strictly nearer than any before (from [`OUTLINE_SEARCH_START`]) is the answer; none (no corners, or all
 /// 10000 or more away) gives (0, 0, 0). The trigger's cache of the last point asked (+0x4E0, +0x4F0) answers the same.
-pub fn get_nearest_point_on_outline(outline: &[[f32; 3]], point: [f32; 3]) -> [f32; 3] {
-    let mut best = (OUTLINE_SEARCH_START, [0.0f32; 3]);
+pub fn get_nearest_point_on_outline(outline: &[Vec3], point: Vec3) -> Vec3 {
+    let mut best = (OUTLINE_SEARCH_START, Vec3::ZERO);
     let n = outline.len();
     for i in 0..n {
         let (a, b) = (outline[i], outline[if i == n - 1 { 0 } else { i + 1 }]);
-        let ap = sub(point, a);
-        let ab = sub(b, a);
-        let [ax, ay, az] = ab.map(f64::from);
-        let [px, py, pz] = ap.map(f64::from);
+        let ap = point - a;
+        let ab = b - a;
+        let [ax, ay, az] = ab.to_array().map(f64::from);
+        let [px, py, pz] = ap.to_array().map(f64::from);
         let along = (ay * py + ax * px + az * pz) as f32;
         let length = (ay * ay + ax * ax + az * az) as f32;
         let t = along / length;
         let candidate = if t > 1.0 {
-            std::array::from_fn(|i| a[i] + ab[i])
+            a + ab
         } else if t < 0.0 {
             a
         } else {
             // t in [0, 1], or NaN (0x00798F28: `FLDZ; FCOMP`, an unordered compare falls to the scaling).
-            std::array::from_fn(|i| a[i] + t * ab[i])
+            a + ab * t
         };
-        let d = magnitude(sub(point, candidate));
+        let d = (point - candidate).length();
         if d < best.0 {
             best = (d, candidate);
         }
@@ -187,26 +176,26 @@ pub fn get_nearest_point_on_outline(outline: &[[f32; 3]], point: [f32; 3]) -> [f
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum PannableOrder {
     /// `SoundEventInstance::Set3DPosition` (0x005B67D0) only: the listener stands in the region.
-    Position([f32; 3]),
+    Position(Vec3),
     /// Set3DPosition to the outline's point, then `Set3DOrientation` (0x005B67F0) to the unit direction from it to the
     /// listener.
-    Panned { position: [f32; 3], orientation: [f32; 3] },
+    Panned { position: Vec3, orientation: Vec3 },
 }
 
 /// The region a pannable object belongs to, as its tick reads it: its place (+0x120), radius (+0x530,
 /// [`audio_volume_radius`]) and outline's corners in the world.
 #[derive(Clone, Copy, Debug)]
 pub struct PannableRegion<'a> {
-    pub at: [f32; 3],
+    pub at: Vec3,
     pub radius: f32,
-    pub outline: &'a [[f32; 3]],
+    pub outline: &'a [Vec3],
 }
 
 /// A sounds region's sound object's own state (`CCSoundObjectPannable`, constructor 0x007C2B20 zeroes both): the listener's
 /// place at the last placing (+0x4C0) and the seconds since (+0x4D0).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Pannable {
-    pub listener_at: [f32; 3],
+    pub listener_at: Vec3,
     pub timer: f32,
 }
 
@@ -220,14 +209,14 @@ impl Pannable {
     /// Else, once the timer is 0.06 or more or the listener has moved more than 4 since the last placing, the timer restarts
     /// at `rand() % 100` x 0.0003 - 0.005 (`rand` drawn only then), and if that move is over 0.25 the listener's place is
     /// kept, the event goes to the outline's nearest point ([`get_nearest_point_on_outline`]) at the listener's height,
-    /// facing the listener ([`crate::math::angle::normalized`]), and the timer is set to 0.06. Otherwise the event stays where it
+    /// facing the listener ([`Vec3::normalized`]), and the timer is set to 0.06. Otherwise the event stays where it
     /// was.
     #[allow(clippy::too_many_arguments)]
     pub fn ai_update(
         &mut self,
         seconds: f32,
         mode: GameMode,
-        listener: [f32; 3],
+        listener: Vec3,
         region: PannableRegion<'_>,
         max_distance: f32,
         inside: bool,
@@ -237,14 +226,14 @@ impl Pannable {
         if mode == GameMode::Loading {
             return None;
         }
-        let reach = f64::from(magnitude(sub(region.at, listener))) - f64::from(max_distance);
+        let reach = f64::from((region.at - listener).length()) - f64::from(max_distance);
         if f64::from(region.radius) < reach {
             return None;
         }
         if inside {
             return Some(PannableOrder::Position(listener));
         }
-        let moved = magnitude(sub(listener, self.listener_at));
+        let moved = (listener - self.listener_at).length();
         if !(f64::from(self.timer) >= PANNABLE_WAIT_S || PANNABLE_MARGIN < moved) {
             return None;
         }
@@ -257,10 +246,10 @@ impl Pannable {
         }
         self.listener_at = listener;
         // The outline's point at the listener's height (0x007C30B4).
-        let [x, y, _] = get_nearest_point_on_outline(region.outline, listener);
-        let [_, _, z] = listener;
-        let position = [x, y, z];
-        let orientation = crate::math::angle::normalized(sub(listener, position));
+        let Vec3 { x, y, z: _ } = get_nearest_point_on_outline(region.outline, listener);
+        let Vec3 { x: _, y: _, z } = listener;
+        let position = Vec3::new(x, y, z);
+        let orientation = (listener - position).normalized();
         self.timer = PANNABLE_WAIT_AFTER_MOVE_S;
         Some(PannableOrder::Panned { position, orientation })
     }
@@ -963,7 +952,7 @@ pub fn limited_fade_out_ms(is_3d: bool, head_relative: bool, fade_out_ms: i32) -
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LimitedVoice {
     /// Where it is (`GetPosition` 0x005B67A0, the content's 3-D position; the origin without content).
-    pub at: [f32; 3],
+    pub at: Vec3,
     /// The event's maximum distance (instance +0x10).
     pub max_distance: f32,
     /// The event's maximum playbacks (instance +0x14); read from the last instance of the group that has one above 0.
@@ -1006,16 +995,12 @@ const LIMIT_START_SLACK: f64 = 2.0;
 /// the same distance is nearer is the exe's: the group's order up to 32 instances, the introsort's beyond. The distance
 /// (instance +0xC4) is the square root of the squared offsets summed at the x87's double precision (0x005BC0E3..0x005BC0FD)
 /// and stored as a float (0x005BC0FF) before `_CIsqrt`.
-pub fn update_playback_limits(group: &mut [LimitedVoice], listener: [f32; 3]) -> Vec<LimitOrder> {
+pub fn update_playback_limits(group: &mut [LimitedVoice], listener: Vec3) -> Vec<LimitOrder> {
     let mut limit = 0;
     let mut by_distance: Vec<(f32, LimitedVoice)> = Vec::with_capacity(group.len());
     for v in group.iter() {
-        let squared =
-            v.at.iter()
-                .zip(listener)
-                .map(|(&a, l)| f64::from(a - l))
-                .map(|d| d * d)
-                .sum::<f64>() as f32;
+        let [dx, dy, dz] = (v.at - listener).to_array().map(f64::from);
+        let squared = (dx * dx + dy * dy + dz * dz) as f32;
         by_distance.push((squared.sqrt(), *v));
         if v.max_playbacks > 0 {
             limit = v.max_playbacks;
@@ -1100,7 +1085,7 @@ pub enum ListenerPlace {
     /// placing it).
     Keep,
     /// At this point, the game's space.
-    At([f32; 3]),
+    At(Vec3),
 }
 
 /// `CClientExoApp::UpdateSoundListener` (0x005D6610), each frame, with a cut's own placing (`CutscenePlayer::Update`
@@ -1116,24 +1101,24 @@ pub enum ListenerPlace {
 ///   `SetListenerPosition` (0x005B6390) puts it at `player + (camera - player) * blend`.
 pub fn update_sound_listener(
     mode: GameMode,
-    camera: Option<[f32; 3]>,
-    controlled: Option<[f32; 3]>,
-    cut: Option<[f32; 3]>,
+    camera: Option<Vec3>,
+    controlled: Option<Vec3>,
+    cut: Option<Vec3>,
     blend: Option<f32>,
 ) -> ListenerPlace {
     match mode {
-        GameMode::Loading | GameMode::Pregame | GameMode::Invalid => ListenerPlace::At([0.0; 3]),
+        GameMode::Loading | GameMode::Pregame | GameMode::Invalid => ListenerPlace::At(Vec3::ZERO),
         GameMode::Dialog | GameMode::Cutscene => cut.map_or(ListenerPlace::Keep, ListenerPlace::At),
         _ => {
             let Some(camera) = camera else {
-                return ListenerPlace::At([0.0; 3]);
+                return ListenerPlace::At(Vec3::ZERO);
             };
             let player = match mode {
                 GameMode::FlyCam | GameMode::PartyPicker => None,
-                _ => controlled.map(|[x, y, z]| [x, y, z + LISTENER_PLAYER_HEIGHT]),
+                _ => controlled.map(|Vec3 { x, y, z }| Vec3::new(x, y, z + LISTENER_PLAYER_HEIGHT)),
             };
             ListenerPlace::At(match (player, blend) {
-                (Some(p), Some(b)) => std::array::from_fn(|i| p[i] + (camera[i] - p[i]) * b),
+                (Some(p), Some(b)) => p + (camera - p) * b,
                 _ => camera,
             })
         }
@@ -1732,7 +1717,7 @@ pub fn occlusion_passes_gates(enabled: bool, occludable: bool, mode: GameMode, s
 
 /// The ends of the ray `SoundOcclusionCache::Query` casts: from its first argument, the sound's position, to its second, the
 /// listener's (0x00A2C852: `World::CollectRayHits` from = the sound, to = the listener; the caller 0x005B7220 passes them so).
-pub fn occlusion_ray_ends(sound: [f32; 3], listener: [f32; 3]) -> ([f32; 3], [f32; 3]) {
+pub fn occlusion_ray_ends(sound: Vec3, listener: Vec3) -> (Vec3, Vec3) {
     (sound, listener)
 }
 
@@ -1964,9 +1949,9 @@ mod occlusion_tests {
     // 0x00A2C852: CollectRayHits(from = the sound, to = the listener), not the other way.
     #[test]
     fn the_ray_runs_from_the_sound_to_the_listener() {
-        let (from, to) = occlusion_ray_ends([1.0, 2.0, 3.0], [4.0, 5.0, 6.0]);
-        assert_eq!(from, [1.0, 2.0, 3.0]);
-        assert_eq!(to, [4.0, 5.0, 6.0]);
+        let (from, to) = occlusion_ray_ends(Vec3::new(1.0, 2.0, 3.0), Vec3::new(4.0, 5.0, 6.0));
+        assert_eq!(from, Vec3::new(1.0, 2.0, 3.0));
+        assert_eq!(to, Vec3::new(4.0, 5.0, 6.0));
     }
 }
 
@@ -1983,15 +1968,15 @@ pub fn voice_event_path(clip: &str) -> Option<String> {
 }
 
 /// Where a speaker's voice is heard from: its position plus (0, 0, 1.8) (`PlayVO` 0x00A5DC05), in the game's z.
-pub fn emitter_at(position: [f32; 3]) -> [f32; 3] {
-    [position[0], position[1], position[2] + VOICE_EMITTER_HEIGHT]
+pub fn emitter_at(position: Vec3) -> Vec3 {
+    Vec3::new(position.x, position.y, position.z + VOICE_EMITTER_HEIGHT)
 }
 
 /// Where `AnimBase::PlayVoice` (0x00A5DA60) puts a model's voice's emitter as it is made: a model whose voice-at-listener
 /// byte (+0x1A8, tested at 0x00A5DBD7) is set has it at the listener's position (`SoundManager::GetListenerPosition`
 /// 0x005B5E70, CALL at 0x00A5DBEC), any other at its own position plus (0, 0, 1.8) ([`emitter_at`]). The byte is set on a
 /// paperdoll's paper creature alone ([`crate::chargen::paper_creature_voice_at_listener`]).
-pub fn play_voice_emitter(position: [f32; 3], voice_at_listener: bool, listener: [f32; 3]) -> [f32; 3] {
+pub fn play_voice_emitter(position: Vec3, voice_at_listener: bool, listener: Vec3) -> Vec3 {
     if voice_at_listener {
         listener
     } else {
@@ -2023,7 +2008,7 @@ mod voice_tests {
     // PlayVO 0x00A5DC05: the emitter is 1.8 m above the speaker (the double at 0x00AFEBA0), in the game's z.
     #[test]
     fn a_voices_emitter_sits_1_8_metres_above_its_speaker() {
-        assert_eq!(emitter_at([1.0, 2.0, 3.0]), [1.0, 2.0, 4.8]);
+        assert_eq!(emitter_at(Vec3::new(1.0, 2.0, 3.0)), Vec3::new(1.0, 2.0, 4.8));
     }
 }
 
@@ -2891,8 +2876,8 @@ mod tests {
     #[test]
     fn a_voice_at_the_listener_is_put_where_the_listener_is() {
         assert_eq!(
-            play_voice_emitter([1.0, 2.0, 3.0], true, [4.0, 5.0, 6.0]),
-            [4.0, 5.0, 6.0]
+            play_voice_emitter(Vec3::new(1.0, 2.0, 3.0), true, Vec3::new(4.0, 5.0, 6.0)),
+            Vec3::new(4.0, 5.0, 6.0)
         );
     }
 
@@ -2901,8 +2886,8 @@ mod tests {
     #[test]
     fn a_voice_not_at_the_listener_is_above_its_speaker() {
         assert_eq!(
-            play_voice_emitter([1.0, 2.0, 3.0], false, [4.0, 5.0, 6.0]),
-            [1.0, 2.0, 3.0 + VOICE_EMITTER_HEIGHT]
+            play_voice_emitter(Vec3::new(1.0, 2.0, 3.0), false, Vec3::new(4.0, 5.0, 6.0)),
+            Vec3::new(1.0, 2.0, 3.0 + VOICE_EMITTER_HEIGHT)
         );
     }
 
@@ -4193,7 +4178,7 @@ mod tests {
 
     fn limited(x: f32, playing: bool) -> LimitedVoice {
         LimitedVoice {
-            at: [x, 0.0, 0.0],
+            at: Vec3::new(x, 0.0, 0.0),
             max_distance: 20.0,
             max_playbacks: 2,
             playing,
@@ -4212,7 +4197,7 @@ mod tests {
             limited(10.0, true),
             limited(4.0, false),
         ];
-        let orders = update_playback_limits(&mut group, [0.0; 3]);
+        let orders = update_playback_limits(&mut group, Vec3::ZERO);
         // Sorted in place: 2, 4, 10, 30 m. The 10 m and 30 m instances are past the limit of 2 (the 4 m one is second);
         // the 10 m is 6 m beyond it.
         assert!(
@@ -4234,11 +4219,11 @@ mod tests {
         let mut far = limited(30.0, true);
         far.stopped = true;
         let mut group = [limited(1.0, true), limited(2.0, true), far, limited(2.3, true)];
-        assert!(update_playback_limits(&mut group, [0.0; 3]).is_empty());
+        assert!(update_playback_limits(&mut group, Vec3::ZERO).is_empty());
         // A stopped near instance is not restarted either.
         let mut near = limited(1.0, false);
         near.stopped = true;
-        assert!(update_playback_limits(&mut [near], [0.0; 3]).is_empty());
+        assert!(update_playback_limits(&mut [near], Vec3::ZERO).is_empty());
         assert_eq!(limited_fade_out_ms(true, false, 34), 100);
         assert_eq!(limited_fade_out_ms(true, true, 34), 34);
         assert_eq!(limited_fade_out_ms(false, false, 34), 34);
@@ -4255,7 +4240,7 @@ mod tests {
         // The nearer comes first whichever order the group had; the farther, 2 m beyond it, is past the limit of 1.
         for mut group in [[far, near], [near, far]] {
             assert_eq!(
-                update_playback_limits(&mut group, [0.0; 3]),
+                update_playback_limits(&mut group, Vec3::ZERO),
                 vec![LimitOrder::Stop(1), LimitOrder::Start(0)]
             );
             assert_eq!(group, [near, far]);
@@ -4266,12 +4251,15 @@ mod tests {
         other.max_playbacks = 1;
         for (a, b) in [(far, other), (other, far)] {
             let mut group = [a, b];
-            assert_eq!(update_playback_limits(&mut group, [0.0; 3]), vec![LimitOrder::Start(0)]);
+            assert_eq!(
+                update_playback_limits(&mut group, Vec3::ZERO),
+                vec![LimitOrder::Start(0)]
+            );
             assert_eq!(group, [a, b]);
         }
     }
 
-    fn at(p: [f32; 3], max_playbacks: i32, playing: bool) -> LimitedVoice {
+    fn at(p: Vec3, max_playbacks: i32, playing: bool) -> LimitedVoice {
         LimitedVoice {
             at: p,
             max_distance: 20.0,
@@ -4287,15 +4275,15 @@ mod tests {
     // stops; seen from the origin they would be 7.35 m and 7.81 m, under 0.5 m apart, and none would.
     #[test]
     fn the_distance_is_from_the_listener_in_three_dimensions() {
-        let near = at([1.0, 2.0, 7.0], 1, true);
-        let far = at([4.0, 6.0, 3.0], 1, true);
+        let near = at(Vec3::new(1.0, 2.0, 7.0), 1, true);
+        let far = at(Vec3::new(4.0, 6.0, 3.0), 1, true);
         let mut group = [far, near];
         assert_eq!(
-            update_playback_limits(&mut group, [1.0, 2.0, 3.0]),
+            update_playback_limits(&mut group, Vec3::new(1.0, 2.0, 3.0)),
             vec![LimitOrder::Stop(1)]
         );
         assert_eq!(group, [near, far]);
-        assert!(update_playback_limits(&mut [far, near], [0.0; 3]).is_empty());
+        assert!(update_playback_limits(&mut [far, near], Vec3::ZERO).is_empty());
     }
 
     // The exe sorts the group's own vector, nearest first, and leaves it so: the next pass starts from that order.
@@ -4308,18 +4296,18 @@ mod tests {
             limited(10.0, true),
             limited(4.0, true),
         ];
-        update_playback_limits(&mut group, [0.0; 3]);
-        assert_eq!(group.map(|v| v.at[0]), [2.0, 4.0, 10.0, 30.0]);
+        update_playback_limits(&mut group, Vec3::ZERO);
+        assert_eq!(group.map(|v| v.at.x), [2.0, 4.0, 10.0, 30.0]);
         let (a, b) = (limited(5.0, true), limited(-5.0, true));
         let mut tie = [a, b];
-        update_playback_limits(&mut tie, [0.0; 3]);
+        update_playback_limits(&mut tie, Vec3::ZERO);
         assert_eq!(tie, [a, b]);
         let mut tie = [b, a];
-        update_playback_limits(&mut tie, [0.0; 3]);
+        update_playback_limits(&mut tie, Vec3::ZERO);
         assert_eq!(tie, [b, a]);
         // The sorted group is what the next pass takes, and it stays as it is.
         let mut again = group;
-        update_playback_limits(&mut again, [0.0; 3]);
+        update_playback_limits(&mut again, Vec3::ZERO);
         assert_eq!(again, group);
     }
 
@@ -4328,20 +4316,23 @@ mod tests {
     fn the_limit_is_the_last_positive_max_playbacks_before_the_sort() {
         // In the vector's order: 3 (at 1 m), 1 (at 2 m), 0 and -1: the limit is 1, and all but the nearest stop.
         let mut group = [
-            at([1.0, 0.0, 0.0], 3, true),
-            at([2.0, 0.0, 0.0], 1, true),
-            at([3.0, 0.0, 0.0], 0, true),
-            at([4.0, 0.0, 0.0], -1, true),
+            at(Vec3::new(1.0, 0.0, 0.0), 3, true),
+            at(Vec3::new(2.0, 0.0, 0.0), 1, true),
+            at(Vec3::new(3.0, 0.0, 0.0), 0, true),
+            at(Vec3::new(4.0, 0.0, 0.0), -1, true),
         ];
         assert_eq!(
-            update_playback_limits(&mut group, [0.0; 3]),
+            update_playback_limits(&mut group, Vec3::ZERO),
             vec![LimitOrder::Stop(3), LimitOrder::Stop(2), LimitOrder::Stop(1)]
         );
         // Before the sort the 3 is last (the sorted group would end on the 1): with a limit of 3 none is past it.
         assert!(
             update_playback_limits(
-                &mut [at([2.0, 0.0, 0.0], 1, true), at([1.0, 0.0, 0.0], 3, true)],
-                [0.0; 3]
+                &mut [
+                    at(Vec3::new(2.0, 0.0, 0.0), 1, true),
+                    at(Vec3::new(1.0, 0.0, 0.0), 3, true)
+                ],
+                Vec3::ZERO
             )
             .is_empty()
         );
@@ -4350,49 +4341,61 @@ mod tests {
     // With no max playbacks above 0 the limit is 0: every instance is past it, measured from 0 m.
     #[test]
     fn without_a_positive_max_playbacks_every_instance_is_past_a_limit_of_nought() {
-        let mut group = [at([0.3, 0.0, 0.0], 0, true), at([1.0, 0.0, 0.0], 0, true)];
-        assert_eq!(update_playback_limits(&mut group, [0.0; 3]), vec![LimitOrder::Stop(1)]);
+        let mut group = [
+            at(Vec3::new(0.3, 0.0, 0.0), 0, true),
+            at(Vec3::new(1.0, 0.0, 0.0), 0, true),
+        ];
+        assert_eq!(
+            update_playback_limits(&mut group, Vec3::ZERO),
+            vec![LimitOrder::Stop(1)]
+        );
         // Not playing and near, but past a limit of 0: not started.
-        assert!(update_playback_limits(&mut [at([0.1, 0.0, 0.0], 0, false)], [0.0; 3]).is_empty());
+        assert!(update_playback_limits(&mut [at(Vec3::new(0.1, 0.0, 0.0), 0, false)], Vec3::ZERO).is_empty());
     }
 
     // The reference distance is the limit-th nearest's; with a limit above the group's size nothing is past it.
     #[test]
     fn the_reference_distance_is_the_limit_th_nearest_instance() {
         let mut group = [
-            at([1.0, 0.0, 0.0], 2, true),
-            at([3.0, 0.0, 0.0], 2, true),
-            at([3.0 + LIMIT_STOP_MARGIN, 0.0, 0.0], 2, true),
-            at([3.6, 0.0, 0.0], 2, true),
+            at(Vec3::new(1.0, 0.0, 0.0), 2, true),
+            at(Vec3::new(3.0, 0.0, 0.0), 2, true),
+            at(Vec3::new(3.0 + LIMIT_STOP_MARGIN, 0.0, 0.0), 2, true),
+            at(Vec3::new(3.6, 0.0, 0.0), 2, true),
         ];
-        assert_eq!(update_playback_limits(&mut group, [0.0; 3]), vec![LimitOrder::Stop(3)]);
-        let mut few = [at([1.0, 0.0, 0.0], 5, true), at([30.0, 0.0, 0.0], 5, true)];
-        assert!(update_playback_limits(&mut few, [0.0; 3]).is_empty());
+        assert_eq!(
+            update_playback_limits(&mut group, Vec3::ZERO),
+            vec![LimitOrder::Stop(3)]
+        );
+        let mut few = [
+            at(Vec3::new(1.0, 0.0, 0.0), 5, true),
+            at(Vec3::new(30.0, 0.0, 0.0), 5, true),
+        ];
+        assert!(update_playback_limits(&mut few, Vec3::ZERO).is_empty());
     }
 
     // Past the limit an instance is stopped only when it is more than 0.5 m beyond the nth (exactly 0.5 m is left), not
     // stopped on purpose, and valid (IsValid 0x005B6580: it has an event to stop).
     #[test]
     fn past_the_limit_only_a_valid_instance_beyond_the_margin_is_stopped() {
-        let nth = at([2.0, 0.0, 0.0], 1, true);
-        let edge = at([2.0 + LIMIT_STOP_MARGIN, 0.0, 0.0], 1, true);
-        assert!(update_playback_limits(&mut [nth, edge], [0.0; 3]).is_empty());
-        let beyond = at([3.0, 0.0, 0.0], 1, true);
+        let nth = at(Vec3::new(2.0, 0.0, 0.0), 1, true);
+        let edge = at(Vec3::new(2.0 + LIMIT_STOP_MARGIN, 0.0, 0.0), 1, true);
+        assert!(update_playback_limits(&mut [nth, edge], Vec3::ZERO).is_empty());
+        let beyond = at(Vec3::new(3.0, 0.0, 0.0), 1, true);
         assert_eq!(
-            update_playback_limits(&mut [nth, beyond], [0.0; 3]),
+            update_playback_limits(&mut [nth, beyond], Vec3::ZERO),
             vec![LimitOrder::Stop(1)]
         );
         let mut invalid = beyond;
         invalid.valid = false;
-        assert!(update_playback_limits(&mut [nth, invalid], [0.0; 3]).is_empty());
+        assert!(update_playback_limits(&mut [nth, invalid], Vec3::ZERO).is_empty());
         let mut kept = beyond;
         kept.stopped = true;
-        assert!(update_playback_limits(&mut [nth, kept], [0.0; 3]).is_empty());
+        assert!(update_playback_limits(&mut [nth, kept], Vec3::ZERO).is_empty());
         // Not playing does not spare it: a stop goes to every valid one past the limit.
         let mut silent = beyond;
         silent.playing = false;
         assert_eq!(
-            update_playback_limits(&mut [nth, silent], [0.0; 3]),
+            update_playback_limits(&mut [nth, silent], Vec3::ZERO),
             vec![LimitOrder::Stop(1)]
         );
     }
@@ -4401,13 +4404,16 @@ mod tests {
     // does not stop it by the limit, however far past the limit it is, playing or not.
     #[test]
     fn an_instance_with_no_content_is_never_stopped_by_the_limit() {
-        let nth = at([2.0, 0.0, 0.0], 1, true);
+        let nth = at(Vec3::new(2.0, 0.0, 0.0), 1, true);
         for playing in [true, false] {
             for x in [3.0, 10.0, 1000.0] {
-                let mut bare = at([x, 0.0, 0.0], 1, playing);
+                let mut bare = at(Vec3::new(x, 0.0, 0.0), 1, playing);
                 bare.valid = false;
                 let mut group = [bare, nth];
-                assert!(update_playback_limits(&mut group, [0.0; 3]).is_empty(), "{x} {playing}");
+                assert!(
+                    update_playback_limits(&mut group, Vec3::ZERO).is_empty(),
+                    "{x} {playing}"
+                );
                 assert_eq!(group, [nth, bare]);
             }
         }
@@ -4418,25 +4424,29 @@ mod tests {
     // the limit is started whatever its validity.
     #[test]
     fn each_instance_past_the_limit_is_stopped_by_its_own_validity_alone() {
-        let mut near = at([2.0, 0.0, 0.0], 1, true);
+        let mut near = at(Vec3::new(2.0, 0.0, 0.0), 1, true);
         near.valid = false;
-        let valid = at([10.0, 0.0, 0.0], 1, true);
-        let mut farthest = at([30.0, 0.0, 0.0], 1, true);
+        let valid = at(Vec3::new(10.0, 0.0, 0.0), 1, true);
+        let mut farthest = at(Vec3::new(30.0, 0.0, 0.0), 1, true);
         farthest.valid = false;
         // Neither the invalid nth nor the invalid farthest decides the valid one's stop.
         assert_eq!(
-            update_playback_limits(&mut [near, valid, farthest], [0.0; 3]),
+            update_playback_limits(&mut [near, valid, farthest], Vec3::ZERO),
             vec![LimitOrder::Stop(1)]
         );
-        let mut all_valid = [at([2.0, 0.0, 0.0], 1, true), valid, at([30.0, 0.0, 0.0], 1, true)];
+        let mut all_valid = [
+            at(Vec3::new(2.0, 0.0, 0.0), 1, true),
+            valid,
+            at(Vec3::new(30.0, 0.0, 0.0), 1, true),
+        ];
         assert_eq!(
-            update_playback_limits(&mut all_valid, [0.0; 3]),
+            update_playback_limits(&mut all_valid, Vec3::ZERO),
             vec![LimitOrder::Stop(2), LimitOrder::Stop(1)]
         );
         // Within the limit and not playing: started, valid or not.
         near.playing = false;
         assert_eq!(
-            update_playback_limits(&mut [near, valid], [0.0; 3]),
+            update_playback_limits(&mut [near, valid], Vec3::ZERO),
             vec![LimitOrder::Stop(1), LimitOrder::Start(0)]
         );
     }
@@ -4445,63 +4455,72 @@ mod tests {
     // nearest again (and not playing) the next pass starts it.
     #[test]
     fn an_instance_the_limit_stopped_is_started_again_once_it_is_near() {
-        let mut group = [at([1.0, 0.0, 0.0], 1, true), at([5.0, 0.0, 0.0], 1, true)];
-        assert_eq!(update_playback_limits(&mut group, [0.0; 3]), vec![LimitOrder::Stop(1)]);
+        let mut group = [
+            at(Vec3::new(1.0, 0.0, 0.0), 1, true),
+            at(Vec3::new(5.0, 0.0, 0.0), 1, true),
+        ];
+        assert_eq!(
+            update_playback_limits(&mut group, Vec3::ZERO),
+            vec![LimitOrder::Stop(1)]
+        );
         group[1].playing = false;
         assert!(!group[1].stopped);
         // The listener walks over to it: it is now the nearest, and the other one is 4 m beyond it.
         assert_eq!(
-            update_playback_limits(&mut group, [5.0, 0.0, 0.0]),
+            update_playback_limits(&mut group, Vec3::new(5.0, 0.0, 0.0)),
             vec![LimitOrder::Stop(1), LimitOrder::Start(0)]
         );
-        assert_eq!(group[0].at, [5.0, 0.0, 0.0]);
+        assert_eq!(group[0].at, Vec3::new(5.0, 0.0, 0.0));
     }
 
     // Within the limit an instance not playing (IsPlaying 0x005B6560 with 0) is started when strictly nearer than its
     // maximum distance times 1.1 plus 2 m.
     #[test]
     fn within_the_limit_a_silent_instance_starts_only_inside_its_widened_maximum_distance() {
-        let mut v = at([LIMIT_START_SLACK as f32, 0.0, 0.0], 1, false);
+        let mut v = at(Vec3::new(LIMIT_START_SLACK as f32, 0.0, 0.0), 1, false);
         v.max_distance = 0.0;
-        assert!(update_playback_limits(&mut [v], [0.0; 3]).is_empty());
-        v.at = [1.9, 0.0, 0.0];
-        assert_eq!(update_playback_limits(&mut [v], [0.0; 3]), vec![LimitOrder::Start(0)]);
+        assert!(update_playback_limits(&mut [v], Vec3::ZERO).is_empty());
+        v.at = Vec3::new(1.9, 0.0, 0.0);
+        assert_eq!(update_playback_limits(&mut [v], Vec3::ZERO), vec![LimitOrder::Start(0)]);
         v.max_distance = 10.0;
-        v.at = [12.9, 0.0, 0.0];
-        assert_eq!(update_playback_limits(&mut [v], [0.0; 3]), vec![LimitOrder::Start(0)]);
-        v.at = [13.1, 0.0, 0.0];
-        assert!(update_playback_limits(&mut [v], [0.0; 3]).is_empty());
+        v.at = Vec3::new(12.9, 0.0, 0.0);
+        assert_eq!(update_playback_limits(&mut [v], Vec3::ZERO), vec![LimitOrder::Start(0)]);
+        v.at = Vec3::new(13.1, 0.0, 0.0);
+        assert!(update_playback_limits(&mut [v], Vec3::ZERO).is_empty());
     }
 
     // A playing instance within the limit is left as it is, however far it is.
     #[test]
     fn a_playing_instance_within_the_limit_is_left_alone() {
-        let mut group = [at([1.0, 0.0, 0.0], 2, true), at([500.0, 0.0, 0.0], 2, true)];
-        assert!(update_playback_limits(&mut group, [0.0; 3]).is_empty());
+        let mut group = [
+            at(Vec3::new(1.0, 0.0, 0.0), 2, true),
+            at(Vec3::new(500.0, 0.0, 0.0), 2, true),
+        ];
+        assert!(update_playback_limits(&mut group, Vec3::ZERO).is_empty());
     }
 
     // An instance stopped on purpose (+0xC0) is neither stopped past the limit nor started within it.
     #[test]
     fn the_limits_never_touch_an_instance_stopped_on_purpose() {
-        let mut near = at([1.0, 0.0, 0.0], 1, false);
+        let mut near = at(Vec3::new(1.0, 0.0, 0.0), 1, false);
         near.stopped = true;
-        let mut far = at([30.0, 0.0, 0.0], 1, true);
+        let mut far = at(Vec3::new(30.0, 0.0, 0.0), 1, true);
         far.stopped = true;
-        assert!(update_playback_limits(&mut [far, near], [0.0; 3]).is_empty());
+        assert!(update_playback_limits(&mut [far, near], Vec3::ZERO).is_empty());
     }
 
     // The pass walks the sorted group from the farthest to the nearest, and its orders come in that order.
     #[test]
     fn the_orders_come_from_the_farthest_instance_to_the_nearest() {
         let mut group = [
-            at([20.0, 0.0, 0.0], 2, true),
-            at([1.0, 0.0, 0.0], 2, false),
-            at([30.0, 0.0, 0.0], 2, true),
-            at([2.0, 0.0, 0.0], 2, false),
-            at([10.0, 0.0, 0.0], 2, true),
+            at(Vec3::new(20.0, 0.0, 0.0), 2, true),
+            at(Vec3::new(1.0, 0.0, 0.0), 2, false),
+            at(Vec3::new(30.0, 0.0, 0.0), 2, true),
+            at(Vec3::new(2.0, 0.0, 0.0), 2, false),
+            at(Vec3::new(10.0, 0.0, 0.0), 2, true),
         ];
         assert_eq!(
-            update_playback_limits(&mut group, [0.0; 3]),
+            update_playback_limits(&mut group, Vec3::ZERO),
             vec![
                 LimitOrder::Stop(4),
                 LimitOrder::Stop(3),
@@ -4515,11 +4534,17 @@ mod tests {
     // Each event name's group is limited on its own: one event's instances do not count against another's.
     #[test]
     fn each_event_group_is_limited_on_its_own() {
-        let mut first = [at([1.0, 0.0, 0.0], 1, true), at([5.0, 0.0, 0.0], 1, true)];
-        let mut second = [at([3.0, 0.0, 0.0], 1, false)];
-        assert_eq!(update_playback_limits(&mut first, [0.0; 3]), vec![LimitOrder::Stop(1)]);
+        let mut first = [
+            at(Vec3::new(1.0, 0.0, 0.0), 1, true),
+            at(Vec3::new(5.0, 0.0, 0.0), 1, true),
+        ];
+        let mut second = [at(Vec3::new(3.0, 0.0, 0.0), 1, false)];
         assert_eq!(
-            update_playback_limits(&mut second, [0.0; 3]),
+            update_playback_limits(&mut first, Vec3::ZERO),
+            vec![LimitOrder::Stop(1)]
+        );
+        assert_eq!(
+            update_playback_limits(&mut second, Vec3::ZERO),
             vec![LimitOrder::Start(0)]
         );
     }
@@ -4527,11 +4552,11 @@ mod tests {
     // --- CCSoundObjectPannable::AIUpdate 0x007C2EE0 and what it calls ---
 
     /// Fixture: a 20 by 20 square region on the ground about the origin, corners in order.
-    const SQUARE: [[f32; 3]; 4] = [
-        [-10.0, -10.0, 0.0],
-        [10.0, -10.0, 0.0],
-        [10.0, 10.0, 0.0],
-        [-10.0, 10.0, 0.0],
+    const SQUARE: [Vec3; 4] = [
+        Vec3::new(-10.0, -10.0, 0.0),
+        Vec3::new(10.0, -10.0, 0.0),
+        Vec3::new(10.0, 10.0, 0.0),
+        Vec3::new(-10.0, 10.0, 0.0),
     ];
 
     /// Fixture: the event's max distance, long enough that the listeners below are within reach.
@@ -4539,7 +4564,7 @@ mod tests {
 
     fn square_region(radius: f32) -> PannableRegion<'static> {
         PannableRegion {
-            at: [0.0; 3],
+            at: Vec3::ZERO,
             radius,
             outline: &SQUARE,
         }
@@ -4557,7 +4582,7 @@ mod tests {
             loading.ai_update(
                 0.25,
                 GameMode::Loading,
-                [20.0, 0.0, 0.0],
+                Vec3::new(20.0, 0.0, 0.0),
                 square_region(18.0),
                 REACH,
                 false,
@@ -4571,7 +4596,7 @@ mod tests {
             far.ai_update(
                 0.5,
                 GameMode::Explore,
-                [1000.0, 0.0, 0.0],
+                Vec3::new(1000.0, 0.0, 0.0),
                 square_region(18.0),
                 REACH,
                 false,
@@ -4590,7 +4615,7 @@ mod tests {
             p.ai_update(
                 1.0,
                 GameMode::Loading,
-                [20.0, 0.0, 0.0],
+                Vec3::new(20.0, 0.0, 0.0),
                 square_region(18.0),
                 REACH,
                 true,
@@ -4602,7 +4627,7 @@ mod tests {
             p.ai_update(
                 1.0,
                 GameMode::Loading,
-                [20.0, 0.0, 0.0],
+                Vec3::new(20.0, 0.0, 0.0),
                 square_region(18.0),
                 REACH,
                 false,
@@ -4610,7 +4635,7 @@ mod tests {
             ),
             None
         );
-        assert_eq!(p.listener_at, [0.0; 3]);
+        assert_eq!(p.listener_at, Vec3::ZERO);
     }
 
     /// 0x007C2F8C-0x007C2FA2: the distance to the region's place less the event's max distance must not be above the
@@ -4622,20 +4647,20 @@ mod tests {
             edge.ai_update(
                 0.0,
                 GameMode::Explore,
-                [30.0, 0.0, 0.0],
+                Vec3::new(30.0, 0.0, 0.0),
                 square_region(10.0),
                 20.0,
                 true,
                 no_rand
             ),
-            Some(PannableOrder::Position([30.0, 0.0, 0.0]))
+            Some(PannableOrder::Position(Vec3::new(30.0, 0.0, 0.0)))
         );
         let mut beyond = Pannable::default();
         assert_eq!(
             beyond.ai_update(
                 0.0,
                 GameMode::Explore,
-                [30.5, 0.0, 0.0],
+                Vec3::new(30.5, 0.0, 0.0),
                 square_region(10.0),
                 20.0,
                 true,
@@ -4647,7 +4672,7 @@ mod tests {
             beyond.ai_update(
                 0.0,
                 GameMode::Explore,
-                [30.5, 0.0, 0.0],
+                Vec3::new(30.5, 0.0, 0.0),
                 square_region(10.0),
                 20.0,
                 false,
@@ -4656,60 +4681,60 @@ mod tests {
             None,
             "out of reach the timer is not restarted however far the listener moved"
         );
-        assert_eq!(beyond.listener_at, [0.0; 3]);
+        assert_eq!(beyond.listener_at, Vec3::ZERO);
     }
 
     /// 0x007C2FC7-0x007C2FF9: inside the region the event is at the listener every tick; timer and kept place untouched.
     #[test]
     fn inside_its_region_a_pannable_object_is_at_the_listener() {
         let mut p = Pannable {
-            listener_at: [1.0, 2.0, 3.0],
+            listener_at: Vec3::new(1.0, 2.0, 3.0),
             timer: 0.5,
         };
         assert_eq!(
             p.ai_update(
                 0.1,
                 GameMode::Explore,
-                [2.0, -3.0, 1.5],
+                Vec3::new(2.0, -3.0, 1.5),
                 square_region(18.0),
                 REACH,
                 true,
                 no_rand
             ),
-            Some(PannableOrder::Position([2.0, -3.0, 1.5]))
+            Some(PannableOrder::Position(Vec3::new(2.0, -3.0, 1.5)))
         );
         assert_eq!(p.timer, 0.5 + 0.1);
-        assert_eq!(p.listener_at, [1.0, 2.0, 3.0]);
+        assert_eq!(p.listener_at, Vec3::new(1.0, 2.0, 3.0));
     }
 
     /// 0x007C3027-0x007C3043: outside, a timer under 0.06 and a move of 4 or less (exactly 4 included) do nothing.
     #[test]
     fn outside_a_pannable_object_waits_for_its_time_or_a_move_over_4() {
         let mut p = Pannable {
-            listener_at: [20.0, 0.0, 0.0],
+            listener_at: Vec3::new(20.0, 0.0, 0.0),
             timer: 0.0,
         };
-        let at = [20.0 + PANNABLE_MARGIN, 0.0, 0.0];
+        let at = Vec3::new(20.0 + PANNABLE_MARGIN, 0.0, 0.0);
         assert_eq!(
             p.ai_update(0.01, GameMode::Explore, at, square_region(18.0), REACH, false, no_rand),
             None
         );
         assert_eq!(p.timer, 0.01);
-        assert_eq!(p.listener_at, [20.0, 0.0, 0.0]);
+        assert_eq!(p.listener_at, Vec3::new(20.0, 0.0, 0.0));
     }
 
     /// 0x007C3049-0x007C306A: the time reached, the timer restarts at rand() % 100 x 0.0003 - 0.005.
     #[test]
     fn a_pannable_timer_restarts_at_a_random_hundredth_step() {
         let mut p = Pannable {
-            listener_at: [20.0, 0.0, 0.0],
+            listener_at: Vec3::new(20.0, 0.0, 0.0),
             timer: 0.0,
         };
         assert_eq!(
             p.ai_update(
                 0.07,
                 GameMode::Explore,
-                [20.0, 0.0, 0.0],
+                Vec3::new(20.0, 0.0, 0.0),
                 square_region(18.0),
                 REACH,
                 false,
@@ -4722,13 +4747,13 @@ mod tests {
         assert_eq!(p.timer, want);
         assert!((p.timer - 0.01).abs() < 1e-6);
         let mut zero = Pannable {
-            listener_at: [20.0, 0.0, 0.0],
+            listener_at: Vec3::new(20.0, 0.0, 0.0),
             timer: 0.0,
         };
         zero.ai_update(
             0.07,
             GameMode::Explore,
-            [20.0, 0.0, 0.0],
+            Vec3::new(20.0, 0.0, 0.0),
             square_region(18.0),
             REACH,
             false,
@@ -4741,35 +4766,35 @@ mod tests {
     #[test]
     fn a_move_over_4_restarts_the_pannable_timer_before_its_time() {
         let mut p = Pannable {
-            listener_at: [20.0, 0.0, 0.0],
+            listener_at: Vec3::new(20.0, 0.0, 0.0),
             timer: 0.0,
         };
         let order = p.ai_update(
             0.0,
             GameMode::Explore,
-            [20.0, 4.5, 0.0],
+            Vec3::new(20.0, 4.5, 0.0),
             square_region(18.0),
             REACH,
             false,
             || 0,
         );
         assert!(matches!(order, Some(PannableOrder::Panned { .. })));
-        assert_eq!(p.listener_at, [20.0, 4.5, 0.0]);
+        assert_eq!(p.listener_at, Vec3::new(20.0, 4.5, 0.0));
     }
 
     /// 0x007C3070-0x007C307F: after the restart, a move of 0.25 or less leaves the event and the kept place.
     #[test]
     fn a_move_of_a_quarter_or_less_leaves_a_pannable_object_where_it_was() {
         let mut p = Pannable {
-            listener_at: [20.0, 0.0, 0.0],
+            listener_at: Vec3::new(20.0, 0.0, 0.0),
             timer: 0.0,
         };
-        let at = [20.0 + PANNABLE_MIN_MOVE, 0.0, 0.0];
+        let at = Vec3::new(20.0 + PANNABLE_MIN_MOVE, 0.0, 0.0);
         assert_eq!(
             p.ai_update(0.07, GameMode::Explore, at, square_region(18.0), REACH, false, || 0),
             None
         );
-        assert_eq!(p.listener_at, [20.0, 0.0, 0.0]);
+        assert_eq!(p.listener_at, Vec3::new(20.0, 0.0, 0.0));
         assert_eq!(
             p.timer, -PANNABLE_JITTER_OFFSET_S as f32,
             "the timer restarted all the same"
@@ -4781,10 +4806,10 @@ mod tests {
     #[test]
     fn a_pannable_object_moves_to_its_outlines_nearest_point_facing_the_listener() {
         let mut p = Pannable {
-            listener_at: [20.0, 0.0, 0.0],
+            listener_at: Vec3::new(20.0, 0.0, 0.0),
             timer: 0.0,
         };
-        let listener = [20.0, 0.0, 5.0];
+        let listener = Vec3::new(20.0, 0.0, 5.0);
         assert_eq!(
             p.ai_update(
                 0.07,
@@ -4796,8 +4821,8 @@ mod tests {
                 || 0
             ),
             Some(PannableOrder::Panned {
-                position: [10.0, 0.0, 5.0],
-                orientation: [1.0, 0.0, 0.0],
+                position: Vec3::new(10.0, 0.0, 5.0),
+                orientation: Vec3::new(1.0, 0.0, 0.0),
             })
         );
         assert_eq!(p.listener_at, listener);
@@ -4809,10 +4834,10 @@ mod tests {
     #[test]
     fn after_a_placing_the_next_tick_with_time_looks_again() {
         let mut p = Pannable {
-            listener_at: [20.0, 3.0, 5.0],
+            listener_at: Vec3::new(20.0, 3.0, 5.0),
             timer: PANNABLE_WAIT_AFTER_MOVE_S,
         };
-        let listener = [20.0, 3.0, 5.0];
+        let listener = Vec3::new(20.0, 3.0, 5.0);
         assert_eq!(
             p.ai_update(
                 0.0,
@@ -4850,7 +4875,7 @@ mod tests {
         assert_eq!(
             p,
             Pannable {
-                listener_at: [0.0; 3],
+                listener_at: Vec3::ZERO,
                 timer: 0.0
             }
         );
@@ -4858,15 +4883,15 @@ mod tests {
             p.ai_update(
                 0.0,
                 GameMode::Explore,
-                [20.0, 0.0, 0.0],
+                Vec3::new(20.0, 0.0, 0.0),
                 square_region(18.0),
                 REACH,
                 false,
                 || 0
             ),
             Some(PannableOrder::Panned {
-                position: [10.0, 0.0, 0.0],
-                orientation: [1.0, 0.0, 0.0],
+                position: Vec3::new(10.0, 0.0, 0.0),
+                orientation: Vec3::new(1.0, 0.0, 0.0),
             })
         );
     }
@@ -4877,47 +4902,57 @@ mod tests {
     fn the_nearest_point_on_an_outline_is_sought_on_every_edge_in_3d() {
         // The closing edge (the last corner to the first) is an edge.
         assert_eq!(
-            get_nearest_point_on_outline(&SQUARE, [-20.0, 0.0, 0.0]),
-            [-10.0, 0.0, 0.0]
+            get_nearest_point_on_outline(&SQUARE, Vec3::new(-20.0, 0.0, 0.0)),
+            Vec3::new(-10.0, 0.0, 0.0)
         );
         // Past both edges at a corner: the corner, from the edge ending there.
         assert_eq!(
-            get_nearest_point_on_outline(&SQUARE, [20.0, 20.0, 0.0]),
-            [10.0, 10.0, 0.0]
+            get_nearest_point_on_outline(&SQUARE, Vec3::new(20.0, 20.0, 0.0)),
+            Vec3::new(10.0, 10.0, 0.0)
         );
         // Equally near all four edges: the first edge's point.
         assert_eq!(
-            get_nearest_point_on_outline(&SQUARE, [0.0, 0.0, 0.0]),
-            [0.0, -10.0, 0.0]
+            get_nearest_point_on_outline(&SQUARE, Vec3::new(0.0, 0.0, 0.0)),
+            Vec3::new(0.0, -10.0, 0.0)
         );
         // Height counts: an upright edge.
-        let upright = [[0.0, 0.0, 0.0], [0.0, 0.0, 10.0]];
-        assert_eq!(get_nearest_point_on_outline(&upright, [1.0, 0.0, 5.0]), [0.0, 0.0, 5.0]);
+        let upright = [Vec3::new(0.0, 0.0, 0.0), Vec3::new(0.0, 0.0, 10.0)];
         assert_eq!(
-            get_nearest_point_on_outline(&upright, [1.0, 0.0, -5.0]),
-            [0.0, 0.0, 0.0]
+            get_nearest_point_on_outline(&upright, Vec3::new(1.0, 0.0, 5.0)),
+            Vec3::new(0.0, 0.0, 5.0)
+        );
+        assert_eq!(
+            get_nearest_point_on_outline(&upright, Vec3::new(1.0, 0.0, -5.0)),
+            Vec3::new(0.0, 0.0, 0.0)
         );
     }
 
     /// 0x00798DE0: from 10000 with nothing found, (0, 0, 0): no corners, or every edge 10000 or more away.
     #[test]
     fn an_outline_with_nothing_within_10000_gives_the_origin() {
-        assert_eq!(get_nearest_point_on_outline(&[], [5.0, 5.0, 5.0]), [0.0; 3]);
+        assert_eq!(get_nearest_point_on_outline(&[], Vec3::new(5.0, 5.0, 5.0)), Vec3::ZERO);
         let far = [
-            [OUTLINE_SEARCH_START + 100.0, 0.0, 0.0],
-            [OUTLINE_SEARCH_START + 100.0, 10.0, 0.0],
+            Vec3::new(OUTLINE_SEARCH_START + 100.0, 0.0, 0.0),
+            Vec3::new(OUTLINE_SEARCH_START + 100.0, 10.0, 0.0),
         ];
-        assert_eq!(get_nearest_point_on_outline(&far, [0.0; 3]), [0.0; 3]);
+        assert_eq!(get_nearest_point_on_outline(&far, Vec3::ZERO), Vec3::ZERO);
     }
 
     /// CCTriggerAudioVolume::Load 0x0079A490 with +0x534 (0x0079B550): the farthest corner's distance plus 4.
     #[test]
     fn a_sounds_regions_radius_is_its_farthest_corner_plus_4() {
         assert_eq!(
-            audio_volume_radius([1.0, 1.0, 1.0], &[[4.0, 5.0, 1.0], [1.0, 1.0, 13.0], [0.0, 1.0, 1.0]]),
+            audio_volume_radius(
+                Vec3::new(1.0, 1.0, 1.0),
+                &[
+                    Vec3::new(4.0, 5.0, 1.0),
+                    Vec3::new(1.0, 1.0, 13.0),
+                    Vec3::new(0.0, 1.0, 1.0)
+                ]
+            ),
             12.0 + PANNABLE_MARGIN
         );
-        assert_eq!(audio_volume_radius([1.0, 1.0, 1.0], &[]), PANNABLE_MARGIN);
+        assert_eq!(audio_volume_radius(Vec3::new(1.0, 1.0, 1.0), &[]), PANNABLE_MARGIN);
     }
 
     // 0x005B6110: between the floors the gain is 10^(dB/20), the exponent dB / 20 taken in doubles.
@@ -4964,6 +4999,7 @@ mod tests {
 mod audio_tests {
     use crate::GameMode;
     use crate::audio::{ChannelGroup, CutsceneStart, channel_group_position_ms, cutscene_start, scale_after_cutscene};
+    use crate::math::Vec3;
 
     /// SoundEventInstance::Start 0x005BAC80, the cutscene block: in a conversation or a cutscene, an event whose category has no
     /// VO in it is widened by the conversation scale and gets the `cutscene` parameter; three categories get the parameter only.
@@ -5103,16 +5139,16 @@ mod audio_tests {
     fn vegetation_rustle_is_due_by_the_squared_3d_distance_0x006a55c9() {
         use crate::Rustle;
         let mut r = Rustle::default();
-        r.rustled([0.0; 3], 50); // threshold 0.8 + 0.004 * 50 = 1.0
+        r.rustled(Vec3::ZERO, 50); // threshold 0.8 + 0.004 * 50 = 1.0
         assert!((r.threshold - 1.0).abs() < 1e-6);
         // 0.9 m along the ground: squared 0.81, not past 1.0; the same by the horizontal distance a path would have summed to 1.2.
-        assert!(!r.due([0.9, 0.0, 0.0], 3));
+        assert!(!r.due(Vec3::new(0.9, 0.0, 0.0), 3));
         // 0.9 m horizontally and 0.5 m up: squared 1.06, past it (the 2-D distance would not have been).
-        assert!(r.due([0.9, 0.0, 0.5], 3));
+        assert!(r.due(Vec3::new(0.9, 0.0, 0.5), 3));
         // Equal is not past it (the compare takes the return when the threshold is not below the squared distance).
-        assert!(!r.due([1.0, 0.0, 0.0], 3));
+        assert!(!r.due(Vec3::new(1.0, 0.0, 0.0), 3));
         // Away and back: the place is what counts, not the path.
-        assert!(!r.due([0.0; 3], 3));
+        assert!(!r.due(Vec3::ZERO, 3));
     }
 
     /// A vegetation row of 0 or less ends the call before anything is renewed (0x006A55DA): the place and the threshold stay, so the
@@ -5124,11 +5160,14 @@ mod audio_tests {
     fn vegetation_rustle_renews_only_in_vegetation_0x006a55da() {
         use crate::Rustle;
         let mut r = Rustle::default();
-        assert!(!r.due([5.0, 0.0, 0.0], 0), "bare ground: no rustle, nothing renewed");
+        assert!(
+            !r.due(Vec3::new(5.0, 0.0, 0.0), 0),
+            "bare ground: no rustle, nothing renewed"
+        );
         assert_eq!(r, Rustle::default());
-        assert!(r.due([5.0, 0.0, 0.0], 2), "the first step in vegetation");
-        r.rustled([5.0, 0.0, 0.0], 32767 + 7); // 32774 % 100 = 74
-        assert_eq!(r.last, [5.0, 0.0, 0.0]);
+        assert!(r.due(Vec3::new(5.0, 0.0, 0.0), 2), "the first step in vegetation");
+        r.rustled(Vec3::new(5.0, 0.0, 0.0), 32767 + 7); // 32774 % 100 = 74
+        assert_eq!(r.last, Vec3::new(5.0, 0.0, 0.0));
         assert!((r.threshold - (0.8 + 0.004 * 74.0)).abs() < 1e-6);
     }
 
@@ -5140,16 +5179,20 @@ mod audio_tests {
     fn update_sound_listener_0x005d6610() {
         use crate::audio::{LISTENER_PLAYER_HEIGHT, ListenerPlace, update_sound_listener};
         /// Fixture: a camera 10 m up over the origin.
-        const CAMERA: [f32; 3] = [0.0, 0.0, 10.0];
+        const CAMERA: Vec3 = Vec3::new(0.0, 0.0, 10.0);
         /// Fixture: the controlled creature on the ground at the origin.
-        const PLAYER: [f32; 3] = [0.0, 0.0, 0.0];
+        const PLAYER: Vec3 = Vec3::new(0.0, 0.0, 0.0);
         /// Fixture: a share of the way to the camera.
         const BLEND: f32 = 0.5;
-        let [_, _, camera_z] = CAMERA;
+        let Vec3 {
+            x: _,
+            y: _,
+            z: camera_z,
+        } = CAMERA;
         let drawn = LISTENER_PLAYER_HEIGHT + (camera_z - LISTENER_PLAYER_HEIGHT) * BLEND;
         assert_eq!(
             update_sound_listener(GameMode::Explore, Some(CAMERA), Some(PLAYER), None, Some(BLEND)),
-            ListenerPlace::At([0.0, 0.0, drawn])
+            ListenerPlace::At(Vec3::new(0.0, 0.0, drawn))
         );
         assert_eq!(
             update_sound_listener(GameMode::FlyCam, Some(CAMERA), Some(PLAYER), None, Some(BLEND)),
@@ -5167,7 +5210,7 @@ mod audio_tests {
         }
         assert_eq!(
             update_sound_listener(GameMode::Loading, Some(CAMERA), Some(PLAYER), None, Some(BLEND)),
-            ListenerPlace::At([0.0; 3])
+            ListenerPlace::At(Vec3::ZERO)
         );
     }
 }

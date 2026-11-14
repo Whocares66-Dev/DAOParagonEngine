@@ -2,16 +2,17 @@
 
 use crate::combat::ability::Flight;
 use crate::combat::attack::{Flying, Struck};
+use crate::math::Vec3;
 use crate::vm::events::EventData;
 use crate::vm::functions::Functions;
 use crate::vm::value::OBJECT_INVALID;
 use crate::world::{ObjectType, World};
 
 /// The source position (+0x4D0..+0x4D8) the constructor (0x007E8410) leaves: 0.0 each, the stores at 0x007E84A6..0x007E84B9.
-pub(crate) const CONSTRUCTED_SOURCE: [f32; 3] = [0.0; 3];
+pub(crate) const CONSTRUCTED_SOURCE: Vec3 = Vec3::ZERO;
 
 /// The target point (+0x4E0..+0x4E8) the constructor (0x007E8410) leaves: 0.0 each, the stores at 0x007E84C4..0x007E84D0.
-const CONSTRUCTED_POINT: [f32; 3] = [0.0; 3];
+const CONSTRUCTED_POINT: Vec3 = Vec3::ZERO;
 
 impl Functions<'_> {
     /// A projectile a script fires (FireProjectile, FireHomingProjectile: the shared handler
@@ -28,8 +29,8 @@ impl Functions<'_> {
     pub(super) fn fire_projectile(
         &mut self,
         kind: i32,
-        source: [f32; 3],
-        point: [f32; 3],
+        source: Vec3,
+        point: Vec3,
         target: u32,
         crust: i32,
         wide_angle: bool,
@@ -58,7 +59,7 @@ impl Functions<'_> {
         &mut self,
         kind: i32,
         area: u32,
-        source: [f32; 3],
+        source: Vec3,
         set: impl FnOnce(&mut Projectile),
     ) -> u32 {
         let flight = self.data.and_then(|d| Flight::read(d, kind));
@@ -105,7 +106,7 @@ impl Functions<'_> {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Projectile {
     pub kind: i32,
-    pub point: [f32; 3],
+    pub point: Vec3,
     pub target: u32,
     pub crust: i32,
     /// The crust hook it sticks to (+0x4A8): 0 as the constructor leaves it (0x007E8522, EBX zeroed at 0x007E847C), written when its
@@ -146,8 +147,8 @@ pub struct Projectile {
 /// stands.
 pub fn fly_projectiles(
     world: &mut World,
-    ray: &mut dyn FnMut([f32; 3], [f32; 3], u32) -> Option<([f32; 3], Struck)>,
-    objects: &mut dyn FnMut(&World, [f32; 3], [f32; 3], u32) -> Vec<u32>,
+    ray: &mut dyn FnMut(Vec3, Vec3, u32) -> Option<(Vec3, Struck)>,
+    objects: &mut dyn FnMut(&World, Vec3, Vec3, u32) -> Vec<u32>,
 ) {
     let now = world.now;
     for id in world.ids() {
@@ -219,22 +220,22 @@ pub fn fly_projectiles(
 /// 0x007E8C10, part 2): `World::RaycastObjectIds` (0x00648FC0, called with the mask pushed at 0x007E8D5A and the
 /// segment at 0x007E8D5F) under [`DYNAMIC_MASK`] along the step (0x007E8D71), and, for a
 /// model wider than [`SIDE_RAYS_OVER`] (0x007E8D87), along two more, each shifted `width` to either side of the step
-/// across its direction (`normalize(cross(direction, UnitZ))`, 0x007E8DA5 and 0x007E8DFB), the ids merged without repeats
+/// across its direction (`normalize(direction.cross(UnitZ))`, 0x007E8DA5 and 0x007E8DFB), the ids merged without repeats
 /// (0x00648FC0 appends one only where `VectorIndexOf` does not find it). Then the ids in the hit list (`skip`), the object
 /// at +0x4C0 (`target`) and the caster at +0x4BC are taken out (`VectorRemoveValue`, 0x007E8FE4 and 0x007E8FF4); a script
 /// projectile has no caster (-1, which no object is). `objects` is the host's `RaycastObjectIds`: the ids of the objects whose
 /// shapes the mask meets along the segment, in the order the scene reports them.
 fn raycast_object_ids(
-    objects: &mut dyn FnMut(&World, [f32; 3], [f32; 3], u32) -> Vec<u32>,
+    objects: &mut dyn FnMut(&World, Vec3, Vec3, u32) -> Vec<u32>,
     world: &World,
-    from: [f32; 3],
-    to: [f32; 3],
+    from: Vec3,
+    to: Vec3,
     width: f32,
     skip: &[u32],
     target: u32,
 ) -> Vec<u32> {
     let mut found: Vec<u32> = Vec::new();
-    let mut cast = |a: [f32; 3], b: [f32; 3], found: &mut Vec<u32>| {
+    let mut cast = |a: Vec3, b: Vec3, found: &mut Vec<u32>| {
         for id in objects(world, a, b, DYNAMIC_MASK) {
             if !found.contains(&id) {
                 found.push(id);
@@ -243,21 +244,17 @@ fn raycast_object_ids(
     };
     cast(from, to, &mut found);
     if width > SIDE_RAYS_OVER {
-        // cross(direction, UnitZ) = (y, -x, 0), normalized: across the step, level.
-        let step: [f32; 3] = std::array::from_fn(|i| to[i] - from[i]);
-        let length = step[0].hypot(step[1]);
+        // direction.cross(UnitZ) = (y, -x, 0), normalized: across the step, level.
+        let step = to - from;
+        let length = step.x.hypot(step.y);
         let side = if length > 0.0 {
-            [step[1] / length * width, -step[0] / length * width, 0.0]
+            Vec3::new(step.y / length * width, -step.x / length * width, 0.0)
         } else {
-            [0.0; 3]
+            Vec3::ZERO
         };
         for sign in [1.0, -1.0] {
-            let shift: [f32; 3] = side.map(|c| c * sign);
-            cast(
-                std::array::from_fn(|i| from[i] + shift[i]),
-                std::array::from_fn(|i| to[i] + shift[i]),
-                &mut found,
-            );
+            let shift = side * sign;
+            cast(from + shift, to + shift, &mut found);
         }
     }
     found.retain(|id| !skip.contains(id) && *id != target && *id != OBJECT_INVALID);
@@ -296,7 +293,7 @@ fn raise_impact(world: &mut World, projectile: u32, struck: &[u32]) {
 /// The default impact event of a script projectile at `at` (see [`land_projectiles`]): objects 1 and up the ids `struck`, or with
 /// no hit list (a landing, not a sweep's hits) the attack record's target (`JNZ` at 0x007E88A8 on the list pointer; 0x007E88AA
 /// pushes record[1]), which a script projectile's record is born with as -1 (0x00697254-0x00697264).
-fn impact_event(id: u32, p: &Projectile, area: u32, at: [f32; 3], struck: Option<&[u32]>) -> EventData {
+fn impact_event(id: u32, p: &Projectile, area: u32, at: Vec3, struck: Option<&[u32]>) -> EventData {
     let mut e = EventData::new(ATTACK_IMPACT);
     e.creator = id;
     e.target = p.event_target;

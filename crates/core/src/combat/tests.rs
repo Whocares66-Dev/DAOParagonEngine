@@ -54,11 +54,11 @@ pub(crate) fn call(world: &mut World, caller: u32, command: u16, args: &[Value])
 }
 
 fn creature(world: &mut World) -> u32 {
-    let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
+    let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
     // The hero in the same area: a creature in no AI level list is not updated (creature_update.rs).
     let hero = world.hero();
     world.get_mut(hero).unwrap().area = area;
-    let c = world.add(ObjectType::Creature, "c", "c", area, [0.0; 3]);
+    let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
     // The player's group, as a template gives it (a creature with none has -1).
     world.get_mut(c).unwrap().state.insert("group", 0);
     c
@@ -401,7 +401,7 @@ fn abilities_available_counted_removed_and_conditioned() {
     assert_eq!(left, [100, 102, 103]);
     // GetCreaturePropertyType: the store's class; 0 for a property it has not, or no creature.
     let area = w.get(c).unwrap().area;
-    let p = w.add(ObjectType::Placeable, "p", "p", area, [0.0; 3]);
+    let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
     let kind = |w: &mut World, o, property| call_abi(w, GET_CREATURE_PROPERTY_TYPE, &[O(o), I(property)]);
     assert_eq!(kind(&mut w, c, 1), [I(1)]);
     assert_eq!(kind(&mut w, c, 15), [I(2)]);
@@ -439,8 +439,8 @@ fn appearance_gender_race_gore_and_death_effect() {
     assert_eq!(w.additive_animations, [(c, 103, false)]);
     w.additive_animations.clear();
     let area = w.get(c).unwrap().area;
-    let p = w.add(ObjectType::Placeable, "p", "p", area, [0.0; 3]);
-    let wp = w.add(ObjectType::Waypoint, "w", "w", area, [0.0; 3]);
+    let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+    let wp = w.add(ObjectType::Waypoint, "w", "w", area, Vec3::ZERO);
     // SetAppearanceType: -1 or a row above 0, its low 16 bits.
     call(&mut w, c, SET_APPEARANCE_TYPE, &[O(c), I(42), I(0)]);
     assert_eq!(call(&mut w, c, GET_APPEARANCE_TYPE, &[O(c)]), [I(42)]);
@@ -579,9 +579,9 @@ fn health_of_placeables_waypoints_and_the_rest() {
     let mut w = World::default();
     let c = creature(&mut w);
     let area = w.get(c).unwrap().area;
-    let p = w.add(ObjectType::Placeable, "p", "p", area, [0.0; 3]);
-    let wp = w.add(ObjectType::Waypoint, "w", "w", area, [0.0; 3]);
-    let item = w.add(ObjectType::Item, "i", "i", area, [0.0; 3]);
+    let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+    let wp = w.add(ObjectType::Waypoint, "w", "w", area, Vec3::ZERO);
+    let item = w.add(ObjectType::Item, "i", "i", area, Vec3::ZERO);
     // A placeable's maximum is SetMaxHealth's, its health left as it is.
     assert_eq!(call(&mut w, c, GET_HEALTH, &[O(p)]), [I(0)]);
     call(&mut w, c, SET_MAX_HEALTH, &[O(p), I(70)]);
@@ -614,9 +614,9 @@ fn is_dead_and_get_health_agree() {
     let mut w = World::default();
     let c = creature(&mut w);
     let area = w.get(c).unwrap().area;
-    let p = w.add(ObjectType::Placeable, "p", "p", area, [0.0; 3]);
-    let wp = w.add(ObjectType::Waypoint, "w", "w", area, [0.0; 3]);
-    let item = w.add(ObjectType::Item, "i", "i", area, [0.0; 3]);
+    let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+    let wp = w.add(ObjectType::Waypoint, "w", "w", area, Vec3::ZERO);
+    let item = w.add(ObjectType::Item, "i", "i", area, Vec3::ZERO);
     let check = |w: &mut World, o: u32| {
         let health = call(w, c, GET_HEALTH, &[O(o)]);
         let Value::Int(h) = health[0] else { panic!() };
@@ -714,8 +714,8 @@ fn stamina_cleared_and_dead() {
 fn threat_table() {
     let mut w = World::default();
     let c = creature(&mut w);
-    let a = w.add(ObjectType::Creature, "a", "a", w.module(), [0.0; 3]);
-    let b = w.add(ObjectType::Creature, "b", "b", w.module(), [0.0; 3]);
+    let a = w.add(ObjectType::Creature, "a", "a", w.module(), Vec3::ZERO);
+    let b = w.add(ObjectType::Creature, "b", "b", w.module(), Vec3::ZERO);
     call(&mut w, c, UPDATE_THREAT_TABLE, &[O(c), O(a), F(5.0)]);
     call(&mut w, c, UPDATE_THREAT_TABLE, &[O(c), O(b), F(3.0)]);
     call(&mut w, c, UPDATE_THREAT_TABLE, &[O(c), O(b), F(4.0)]);
@@ -780,8 +780,8 @@ fn perceiving_hostiles_alone_and_as_a_party() {
     let area = w.get(c).unwrap().area;
     let hero = w.hero();
     w.get_mut(hero).unwrap().area = area;
-    let foe = w.add(ObjectType::Creature, "foe", "foe", area, [5.0, 0.0, 0.0]);
-    let thing = w.add(ObjectType::Placeable, "p", "p", area, [0.0; 3]);
+    let foe = w.add(ObjectType::Creature, "foe", "foe", area, Vec3::new(5.0, 0.0, 0.0));
+    let thing = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
     w.get_mut(foe).unwrap().state.insert("group", 1);
     w.set_dead_for_test(foe, true);
     w.get_mut(hero).unwrap().creature.perceived.push(foe);
@@ -802,13 +802,13 @@ fn perception_tactics_and_appearance() {
     // #34: tactics are a follower's: in the pool, no rows yet.
     w.get_mut(c).unwrap().state.insert("follower_state", 2);
     let area = w.get(c).unwrap().area;
-    let near = w.add(ObjectType::Creature, "n", "n", area, [10.0, 0.0, 0.0]);
-    let far = w.add(ObjectType::Creature, "f", "f", area, [100.0, 0.0, 0.0]);
+    let near = w.add(ObjectType::Creature, "n", "n", area, Vec3::new(10.0, 0.0, 0.0));
+    let far = w.add(ObjectType::Creature, "f", "f", area, Vec3::new(100.0, 0.0, 0.0));
     w.get_mut(near).unwrap().state.insert("group", 1);
     assert_eq!(call(&mut w, c, TRIGGER_PERCEPTION, &[O(c), O(far)]), [I(0)]);
     // Flat distance: 59 m away and 100 m up is still seen; 61 m is not; one inactive is not.
-    let high = w.add(ObjectType::Creature, "h", "h", area, [59.0, 0.0, 100.0]);
-    let edge = w.add(ObjectType::Creature, "e", "e", area, [61.0, 0.0, 0.0]);
+    let high = w.add(ObjectType::Creature, "h", "h", area, Vec3::new(59.0, 0.0, 100.0));
+    let edge = w.add(ObjectType::Creature, "e", "e", area, Vec3::new(61.0, 0.0, 0.0));
     assert_eq!(call(&mut w, c, TRIGGER_PERCEPTION, &[O(c), O(edge)]), [I(0)]);
     assert_eq!(call(&mut w, c, TRIGGER_PERCEPTION, &[O(c), O(high)]), [I(1)]);
     w.get_mut(high).unwrap().active = false;
@@ -1453,7 +1453,7 @@ fn set_tactic_entry_validity() {
 
 fn item(world: &mut World, holder: u32, droppable: bool) -> u32 {
     let area = world.get(holder).unwrap().area;
-    let id = world.add(ObjectType::Item, "i", "i", area, [0.0; 3]);
+    let id = world.add(ObjectType::Item, "i", "i", area, Vec3::ZERO);
     world.get_mut(id).unwrap().item = Some(crate::items::ItemData {
         base_item: 1,
         variation: 0,
@@ -1491,7 +1491,7 @@ fn item(world: &mut World, holder: u32, droppable: bool) -> u32 {
 fn body_bag_spawned_for_the_dead_with_loot() {
     let mut w = World::default();
     let c = creature(&mut w);
-    w.get_mut(c).unwrap().position = [3.0, 4.0, 5.0];
+    w.get_mut(c).unwrap().position = Vec3::new(3.0, 4.0, 5.0);
     // Alive, or dead with nothing to loot: no bag (unless forced).
     call(&mut w, c, SPAWN_BODY_BAG, &[O(c), I(0)]);
     w.set_dead_for_test(c, true);
@@ -1508,7 +1508,7 @@ fn body_bag_spawned_for_the_dead_with_loot() {
     let b = w.get(bag).unwrap();
     assert_eq!(
         (b.kind, b.resref.as_str(), b.position),
-        (ObjectType::Placeable, BODY_BAG, [3.0, 4.0, 5.0])
+        (ObjectType::Placeable, BODY_BAG, Vec3::new(3.0, 4.0, 5.0))
     );
     assert!(b.inventory.is_empty());
     // The bag is plot (its slot 0x164, `ForScript_SetPlot` 0x00699FD0, at 0x006A9343): IsPlot answers TRUE.
@@ -1594,8 +1594,20 @@ fn the_threat_tables_cap_and_floor() {
 fn threat_decays_and_nears_each_frame() {
     let mut w = World::default();
     let c = creature(&mut w);
-    let far = w.add(ObjectType::Creature, "far", "far", w.module(), [90.0, 0.0, 0.0]);
-    let near = w.add(ObjectType::Creature, "near", "near", w.module(), [30.0, 0.0, 5.0]);
+    let far = w.add(
+        ObjectType::Creature,
+        "far",
+        "far",
+        w.module(),
+        Vec3::new(90.0, 0.0, 0.0),
+    );
+    let near = w.add(
+        ObjectType::Creature,
+        "near",
+        "near",
+        w.module(),
+        Vec3::new(30.0, 0.0, 5.0),
+    );
     call(&mut w, c, UPDATE_THREAT_TABLE, &[O(c), O(far), F(20.0)]);
     call(&mut w, c, UPDATE_THREAT_TABLE, &[O(c), O(near), F(10.0)]);
     w.get_mut(c).unwrap().properties.insert((40, BASE), -0.5);
@@ -1628,7 +1640,7 @@ fn threat_decays_and_nears_each_frame() {
 fn threat_on_a_creature_alone_the_enemy_unchecked() {
     let mut w = World::default();
     let c = creature(&mut w);
-    let p = w.add(ObjectType::Placeable, "p", "p", w.module(), [0.0; 3]);
+    let p = w.add(ObjectType::Placeable, "p", "p", w.module(), Vec3::ZERO);
     call(&mut w, c, UPDATE_THREAT_TABLE, &[O(c), O(OBJECT_INVALID), F(2.0)]);
     assert_eq!(call(&mut w, c, GET_THREAT_TABLE_SIZE, &[O(c)]), [I(1)]);
     assert_eq!(
@@ -1682,7 +1694,7 @@ fn tactics_counted_from_one_presets_loaded() {
     assert_eq!(call(&mut w, c, IS_TACTIC_ENABLED, &[O(c), I(1)]), [I(0)]);
     assert_eq!(call(&mut w, c, GET_TACTIC_CONDITION, &[O(c), I(1)]), [I(0)]);
     // A placeable has none.
-    let p = w.add(ObjectType::Placeable, "p", "p", w.module(), [0.0; 3]);
+    let p = w.add(ObjectType::Placeable, "p", "p", w.module(), Vec3::ZERO);
     call(&mut w, c, SET_NUM_TACTICS, &[O(p), I(3), I(0)]);
     assert_eq!(call(&mut w, c, GET_NUM_TACTICS, &[O(p)]), [I(0)]);
 }
@@ -1794,7 +1806,7 @@ fn row_read(w: &mut World, c: u32, o: u32, i: i32) -> Vec<Value> {
 #[test]
 fn entry_of_an_object_not_a_creature_has_none() {
     let (mut w, c) = tactics_rows(2);
-    let p = w.add(ObjectType::Placeable, "p", "p", w.module(), [0.0; 3]);
+    let p = w.add(ObjectType::Placeable, "p", "p", w.module(), Vec3::ZERO);
     w.get_mut(p).unwrap().state.insert("follower_state", 2);
     for o in [p, 9999, OBJECT_INVALID] {
         for i in [0, 1, 2] {
@@ -1851,7 +1863,7 @@ fn entry_of_reaches_the_rows_one_to_the_count_for_every_command() {
 fn rank_strength_permanent_death_and_the_cast_record() {
     let mut w = World::default();
     let c = creature(&mut w);
-    let p = w.add(ObjectType::Placeable, "p", "p", w.module(), [0.0; 3]);
+    let p = w.add(ObjectType::Placeable, "p", "p", w.module(), Vec3::ZERO);
     assert_eq!(
         call(&mut w, c, DEPRECATED_GET_CREATURE_STRENGTH_MODIFIER, &[O(c)]),
         [I(0)]
@@ -1901,7 +1913,15 @@ fn rank_strength_permanent_death_and_the_cast_record() {
             ..CastRecord::RESET
         }
     );
-    crate::combat::ability::cast_impact(&mut Functions::new(&mut w), c, 10500, c, OBJECT_INVALID, [0.0; 3], &[]);
+    crate::combat::ability::cast_impact(
+        &mut Functions::new(&mut w),
+        c,
+        10500,
+        c,
+        OBJECT_INVALID,
+        Vec3::ZERO,
+        &[],
+    );
     let (_, q) = w.next_due_to().unwrap();
     assert_eq!(q.event.ints, [10500, 3, 0, 0]);
 }
@@ -1971,7 +1991,7 @@ fn abilities_due_to_the_areas_of_effect_the_creature_stands_in() {
     let c = creature(&mut w);
     let area = w.get(c).unwrap().area;
     let aoe = |w: &mut World, ability: i32| {
-        let id = w.add(ObjectType::Placeable, "a", "a", area, [0.0; 3]);
+        let id = w.add(ObjectType::Placeable, "a", "a", area, Vec3::ZERO);
         w.get_mut(id).unwrap().aoe = Some(crate::combat::aoe::AoeData {
             ability,
             ..Default::default()
@@ -1979,7 +1999,7 @@ fn abilities_due_to_the_areas_of_effect_the_creature_stands_in() {
         id
     };
     let (first, none, last) = (aoe(&mut w, 11), aoe(&mut w, 0), aoe(&mut w, 22));
-    let trigger = w.add(ObjectType::Trigger, "t", "t", area, [0.0; 3]);
+    let trigger = w.add(ObjectType::Trigger, "t", "t", area, Vec3::ZERO);
     w.get_mut(c).unwrap().creature.regions = vec![first, trigger, none, last];
     assert_eq!(
         call(&mut w, c, GET_ABILITIES_DUE_TO_AOES, &[O(c)]),
@@ -2072,7 +2092,7 @@ fn tactics_slots_and_abilities_tell_the_party_when_asked() {
     call_abi(&mut w, ADD_ABILITY, &[O(hero), I(101), I(1)]);
     call_abi(&mut w, ADD_ABILITY, &[O(hero), I(102), I(1)]);
     call_abi(&mut w, ADD_ABILITY, &[O(hero), I(103), I(1)]);
-    let stranger = w.add(ObjectType::Creature, "s", "s", w.module(), [0.0; 3]);
+    let stranger = w.add(ObjectType::Creature, "s", "s", w.module(), Vec3::ZERO);
     call_abi(&mut w, ADD_ABILITY, &[O(stranger), I(110), I(1)]);
     let banners = crate::take_alert_requests(&mut w);
     assert!(
@@ -2257,7 +2277,7 @@ fn has_ability_pre_requisites_0x00715e10_without_a_creature_answers_nothing() {
     let mut w = World::default();
     let c = level_three(&mut w);
     let area = w.get(c).unwrap().area;
-    let placeable = w.add(ObjectType::Placeable, "p", "p", area, [0.0; 3]);
+    let placeable = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
     assert_eq!(pre_requisites(&mut w, &AbilityRows, "999999 100"), None);
     assert_eq!(pre_requisites(&mut w, &AbilityRows, &format!("{placeable} 100")), None);
 }
@@ -2334,7 +2354,7 @@ fn set_ability_result_0x0065e050_pops_the_projectile_target_only_for_three_argum
     use crate::vm::value::Value::{Int as I, Object as O};
     let (mut w, area) = world();
     let hero = w.hero();
-    let c = creature(&mut w, area, 0, [1.0, 0.0, 0.0]);
+    let c = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
     assert!(call(&mut w, hero, SET_ABILITY_RESULT, &[O(c), I(4)]).is_empty());
 }
 
@@ -2347,7 +2367,7 @@ fn play_overlay_animation_0x00659300_asks_the_host_with_the_force_flag() {
     use crate::vm::value::Value::{Int as I, Object as O};
     let (mut w, area) = world();
     let hero = w.hero();
-    let c = creature(&mut w, area, 0, [1.0, 0.0, 0.0]);
+    let c = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
     call(&mut w, hero, PLAY_ADDITIVE_ANIMATION, &[O(c), I(103), I(1)]);
     call(&mut w, hero, PLAY_ADDITIVE_ANIMATION, &[O(0x7F00_0001), I(103), I(1)]);
     assert_eq!(w.additive_animations, [(c, 103, true)]);

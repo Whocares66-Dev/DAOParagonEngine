@@ -587,6 +587,7 @@ pub fn edges(was: &mut [bool], now: &[bool]) -> (Vec<usize>, Vec<usize>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::math::Vec3;
 
     /// 0x00714024: the id is the number truncated toward zero, not rounded, its low 32 bits a negative one's wrap.
     #[test]
@@ -1527,8 +1528,8 @@ mod tests {
     fn containers() -> (crate::World, u32, u32, u32) {
         let mut w = crate::World::default();
         let hero = w.hero();
-        let chest = w.add(crate::ObjectType::Placeable, "chest", "", 0, [0.0; 3]);
-        let store = w.add(crate::ObjectType::Store, "store", "", 0, [0.0; 3]);
+        let chest = w.add(crate::ObjectType::Placeable, "chest", "", 0, Vec3::ZERO);
+        let store = w.add(crate::ObjectType::Store, "store", "", 0, Vec3::ZERO);
         (w, hero, chest, store)
     }
 

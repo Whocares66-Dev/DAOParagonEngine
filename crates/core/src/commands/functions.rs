@@ -7,6 +7,7 @@ use super::{
     PLAY_ANIMATION, SHEATHING, START_CONVERSATION, SWITCH_WEAPON_SETS, UNEQUIP_ITEM, USE_ABILITY, USE_OBJECT, WAIT,
     facing_from, mirror_facing, put,
 };
+use crate::math::Vec3;
 use crate::vm::commands::{
     ADD_COMMAND, CLEAR_ALL_COMMANDS, CLEAR_CURRENT_COMMAND, COMMAND_ATTACK, COMMAND_DEATH_BLOW, COMMAND_EQUIP_ITEM,
     COMMAND_FLY, COMMAND_JUMP_TO_LOCATION, COMMAND_JUMP_TO_OBJECT, COMMAND_MOVE_AWAY_FROM_OBJECT,
@@ -55,7 +56,7 @@ impl Functions<'_> {
     /// Every object then has its position set (`CCObject::SetPosition` force 0, CALL 0x0065B47E) and its orientation vector
     /// (+0x130) where one is given, stored as it is (`SetOrientation`, CALL 0x0065B4A3). A move within the area it is in, or
     /// to a location whose area is not one (OBJECT_INVALID, a creature's id), is the position and the orientation alone.
-    pub fn set_location(&mut self, object: u32, area: u32, position: [f32; 3], orientation: Option<[f32; 3]>) {
+    pub fn set_location(&mut self, object: u32, area: u32, position: Vec3, orientation: Option<Vec3>) {
         let Some(current) = self.world.get(object).map(|o| o.area) else {
             return;
         };
@@ -148,20 +149,20 @@ impl Functions<'_> {
                 // more (Ballista 2's 20) it turns on each frame's update (`object_update`).
                 // Slot 0x6C of the holder at +0x70 is `IsActive` (0x00699FA0), the not-active branch above.
                 let (s, c) = angle.to_radians().sin_cos();
-                crate::world::objects::shapes::apply_facing(self.world, self.data, object, [-s, c, 0.0]); // SETFACING's call, 0x00655272
+                crate::world::objects::shapes::apply_facing(self.world, self.data, object, Vec3::new(-s, c, 0.0)); // SETFACING's call, 0x00655272
                 self.world.place(object);
             }
             // GetPosition 0x00655400: handler (DAOLib dev/script_commands)
             GET_POSITION => {
                 let object = m.pop_object()?;
-                m.push_vector(self.world.get(object).map_or([0.0; 3], |o| o.position));
+                m.push_vector(self.world.get(object).map_or(Vec3::ZERO, |o| o.position));
             }
             // Vector 0x0064F0A0: pops x, y, z and pushes them as they are.
             VECTOR => {
                 let x = m.pop_float()?;
                 let y = m.pop_float()?;
                 let z = m.pop_float()?;
-                m.push_vector([x, y, z]);
+                m.push_vector(Vec3::new(x, y, z));
             }
             // Location 0x0065ACE0: handler (DAOLib dev/script_commands)
             LOCATION_COMMAND => {
@@ -185,7 +186,7 @@ impl Functions<'_> {
                 // (`Location::empty`, a default one, GetEventLocation's) has that, and a nonzero position or any facing
                 // does not.
                 let l = self.pop_location(m)?;
-                let empty = l.position == [0.0; 3] && l.orientation == Some([0.0; 3]);
+                let empty = l.position == Vec3::ZERO && l.orientation == Some(Vec3::ZERO);
                 let valid = !empty && self.world.get(l.area).is_some_and(|a| a.kind == ObjectType::Area);
                 m.push(Value::Int(valid.into()));
             }
@@ -787,7 +788,7 @@ impl Functions<'_> {
                     // creator is now, 0 (not OBJECT_INVALID) for a creator that is not there; the
                     // orientation (0, 0, 0, w) the empty one, which GetFacingFromLocation reads back as -90 (0x00658577).
                     let area = self.world.get(e.creator).map_or(0, |o| o.area);
-                    let position = e.locations.get(i).map_or([0.0; 3], |l| l.position);
+                    let position = e.locations.get(i).map_or(Vec3::ZERO, |l| l.position);
                     let v = self.keep_location(Location {
                         area,
                         position,
@@ -981,7 +982,7 @@ pub(crate) fn remove_from_area(f: &mut Functions<'_>, creature: u32) -> bool {
 /// `CCObject::SetLocation` (0x00696F90) as every class has it. `mode` is its third argument: 1 takes the object out of its
 /// area and puts it back even where the area is the same ([`SET_LOCATION_MODE_READD`]); the script's command and the
 /// LOCATION event pass 0 ([`SET_LOCATION_MODE_MOVE`]: 0x0065B446, 0x006A26AF).
-pub(crate) fn set_location(f: &mut Functions<'_>, object: u32, area: u32, position: [f32; 3], mode: i32) {
+pub(crate) fn set_location(f: &mut Functions<'_>, object: u32, area: u32, position: Vec3, mode: i32) {
     let Some((kind, current)) = f.world.get(object).map(|o| (o.kind, o.area)) else {
         return;
     };

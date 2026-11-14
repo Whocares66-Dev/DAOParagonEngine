@@ -81,12 +81,13 @@ use crate::conversation::participants::{
 };
 use crate::creature::clipset::ClipSet;
 use crate::scripting::{ScriptCache, ScriptObject, ScriptWorld};
+use crate::vector::{ToCore, ToGlam};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use daolib_sys::{ConversationLine, Cutscene, CutsceneAction, CutsceneActor};
 
-use paragon_core::animation::quat::Quat as CoreQuat;
 use paragon_core::cutscene::{self as rules, ActionKind, DEFAULT_FPS, NEAR, release_rows};
+use paragon_core::math::Quat as CoreQuat;
 /// The field of view of a camera with no CameraFOV, in degrees (a conversation's camera's, 0x0068D74E).
 const DEFAULT_FOV: f32 = 40.0;
 /// An actor's height with no appearance (0x00B0F44C), and what the lift counts from.
@@ -417,7 +418,7 @@ struct Acted {
     bound_at: Option<Transform>,
     /// Its creature's own place and facing when bound, as the world held them (the bind record's +4 and +0x10,
     /// 0x007F2460): a line cut's release leaves a creature a script has moved since (0x007E10A0).
-    bound_place: Option<([f32; 3], f32)>,
+    bound_place: Option<(paragon_core::math::Vec3, f32)>,
     position: Option<Vec3>,
     /// The light subset its model holds (`Actor::SetModelPlace` 0x007CF450).
     subset: paragon_core::light_group::CutActorSubset,
@@ -573,7 +574,7 @@ fn shake(
     if local > x.stop - x.start {
         return;
     }
-    let Some([a, b, c]) = crate::conversation::shake::sample(tables, local) else {
+    let Some(paragon_core::math::Vec3 { x: a, y: b, z: c }) = crate::conversation::shake::sample(tables, local) else {
         return;
     };
     match x.shake_type {
@@ -642,23 +643,10 @@ fn step_times(cut: &Cutscene, acted: &[Acted], seeking: bool, before: f32, t: f3
     rules::step_times(intervals, pose_ends, &substeps, before, t)
 }
 
-/// The core's quaternion from Bevy's, and back (both x, y, z, w in the game's space).
-fn to_core(q: Quat) -> CoreQuat {
-    CoreQuat::from_xyzw(q.x, q.y, q.z, q.w)
-}
-
-fn core_quat(q: Quat) -> CoreQuat {
-    CoreQuat::from_xyzw(q.x, q.y, q.z, q.w)
-}
-
-fn from_core(q: CoreQuat) -> Quat {
-    Quat::from_xyzw(q.x, q.y, q.z, q.w)
-}
-
 fn core_extended(e: &Extended) -> rules::Extended {
     rules::Extended {
-        position: e.position.to_array(),
-        orientation: to_core(e.orientation),
+        position: e.position.core(),
+        orientation: e.orientation.core(),
         weight: e.weight,
         future: e.future,
     }
@@ -749,7 +737,7 @@ fn jump_to_place_pose(
         && let Some(look) = file.place(look_at)
     {
         let offset = Vec3::from_array(look.position) - place;
-        let yaw = paragon_core::math::angle::degrees_to_radians(paragon_core::math::angle::to_angle(offset.to_array()));
+        let yaw = paragon_core::math::angle::degrees_to_radians(offset.core().to_angle());
         turn = Quat::from_rotation_z(yaw);
     }
     (snap(s + q * place), q * turn)
@@ -880,9 +868,7 @@ fn rotate_gad_delta(ctx: &Ctx, a: usize, acted: &Acted, delta: Vec3) -> Vec3 {
 /// ApplyFutureGads (+0x20, 0x007D3B65), each new one on the left: `entry x product` (`Quaternion::Multiply(out, entry, product)`,
 /// 0x007D3B80). An entry that does not set it still turns the actor itself (`ApplyExtendedGads`), but not the clips after it.
 fn get_extended_gad_orientation(extended: &[Extended]) -> Quat {
-    from_core(rules::get_extended_gad_orientation(
-        &extended.iter().map(core_extended).collect::<Vec<_>>(),
-    ))
+    rules::get_extended_gad_orientation(&extended.iter().map(core_extended).collect::<Vec<_>>()).glam()
 }
 
 /// An AANI with PlayGad (`AnimatedAction::Update` 0x007DB400, normally category 20): the clip's travel.
@@ -937,18 +923,18 @@ fn remove_animations_not_covering(ctx: &Ctx, a: usize, acted: &mut Acted, t: f32
             play_gad: y.play_gad,
             blend_gad: y.blend_gad,
             extend_gad: y.extend_gad,
-            position: delta.to_array(),
-            orientation: to_core(turn),
+            position: delta.core(),
+            orientation: turn.core(),
         };
         let place = acted.position.unwrap_or(Vec3::ZERO);
         let orientation = acted.orientation.unwrap_or(Quat::IDENTITY);
-        if let Some((p, o)) = rules::undo_applied_gad(&g, place.to_array(), to_core(orientation)) {
+        if let Some((p, o)) = rules::undo_applied_gad(&g, place.core(), orientation.core()) {
             if let Some(at) = acted.position.as_mut() {
-                *at = Vec3::from_array(p);
+                *at = p.glam();
                 set_model_place(ctx, acted); // UndoAppliedGad's SetStagePlace
             }
             if let Some(at) = acted.orientation.as_mut() {
-                *at = from_core(o);
+                *at = o.glam();
             }
         }
     }
@@ -1004,22 +990,22 @@ fn gad_update(ctx: &Ctx, a: usize, n: usize, x: &CutsceneAction, t: f32, acted: 
 /// turn change independently there).
 fn cross_twenty(ctx: &Ctx, acted: &mut Acted) {
     let extended: Vec<rules::Extended> = acted.extended.iter().map(core_extended).collect();
-    let mut blend: Vec<(f32, [f32; 3], CoreQuat)> = std::mem::take(&mut acted.blend)
+    let mut blend: Vec<(f32, paragon_core::math::Vec3, CoreQuat)> = std::mem::take(&mut acted.blend)
         .into_iter()
-        .map(|(w, p, q)| (w, p.to_array(), to_core(q)))
+        .map(|(w, p, q)| (w, p.core(), q.core()))
         .collect();
     let mut placed = Some(rules::Placed {
-        position: acted.position.unwrap_or(Vec3::ZERO).to_array(),
-        orientation: to_core(acted.orientation.unwrap_or(Quat::IDENTITY)),
+        position: acted.position.unwrap_or(Vec3::ZERO).core(),
+        orientation: acted.orientation.unwrap_or(Quat::IDENTITY).core(),
     });
-    rules::cross_twenty(&mut placed, to_core(ctx.stage.1), &extended, &mut blend);
+    rules::cross_twenty(&mut placed, ctx.stage.1.core(), &extended, &mut blend);
     if let Some(placed) = placed {
         if let Some(p) = acted.position.as_mut() {
-            *p = Vec3::from_array(placed.position);
+            *p = placed.position.glam();
             set_model_place(ctx, acted); // ApplyExtendedGads' SetStagePlace CALL 0x007D859C, ApplyBlendGads' 0x007D8448
         }
         if let Some(o) = acted.orientation.as_mut() {
-            *o = from_core(placed.orientation);
+            *o = placed.orientation.glam();
         }
     }
 }
@@ -1042,27 +1028,22 @@ fn cross_fifty(ctx: &Ctx, a: usize, t: f32, positions: &[Option<Vec3>], acted: &
         .and_then(|id| ctx.cut.actors.iter().position(|x| x.id == id))
         .and_then(|i| positions[i]);
     if let (Some(target), Some(own)) = (target, acted.position) {
-        let local = |world: Vec3| {
-            Vec3::from_array(rules::get_stage_local_position(
-                world.to_array(),
-                stage_at.to_array(),
-                core_quat(stage_turn),
-            ))
-        };
+        let local =
+            |world: Vec3| rules::get_stage_local_position(world.core(), stage_at.core(), stage_turn.core()).glam();
         let current = acted.orientation.unwrap_or(stage_turn);
         let turn = rules::camera_target_turn(
-            local(own).to_array(),
-            local(target).to_array(),
-            rules::get_stage_local_orientation(core_quat(current), core_quat(stage_turn)),
+            local(own).core(),
+            local(target).core(),
+            rules::get_stage_local_orientation(current.core(), stage_turn.core()),
         );
-        acted.orientation = Some(stage_turn * from_core(turn));
+        acted.orientation = Some(stage_turn * turn.glam());
     }
     if !ctx.conversation || player.camera_id != Some(ctx.cut.actors[a].id) {
         return;
     }
     player.offset = Vec3::ZERO;
     if t <= rules::OFFSET_FADE {
-        let v = Vec3::from_array(rules::faded_offset(ctx.incoming.to_array(), t));
+        let v = rules::faded_offset(ctx.incoming.core(), t).glam();
         if let Some(o) = acted.orientation.as_mut() {
             *o *= euler(v.x, v.y, v.z);
         }
@@ -1201,18 +1182,18 @@ fn update_action(ctx: &Ctx, a: usize, n: usize, t: f32, acted: &mut Acted, playe
             if rules::link_attached(x.start, x.stop, t - x.start) {
                 let offset = x.link_use_offset.then(|| {
                     let world = acted.position.unwrap_or(Vec3::ZERO);
-                    let local = rules::get_stage_local_position(world.to_array(), s.to_array(), core_quat(q));
+                    let local = rules::get_stage_local_position(world.core(), s.core(), q.core());
                     let turn = rules::get_stage_local_orientation(
-                        core_quat(acted.orientation.unwrap_or(Quat::IDENTITY)),
-                        core_quat(q),
+                        acted.orientation.unwrap_or(Quat::IDENTITY).core(),
+                        q.core(),
                     );
                     let (p, o) = rules::link_offset(
                         local,
                         turn,
-                        actor.origin_position,
-                        core_quat(quat(actor.origin_orientation)),
+                        paragon_core::math::Vec3::from_array(actor.origin_position),
+                        quat(actor.origin_orientation).core(),
                     );
-                    (Vec3::from_array(p), from_core(o))
+                    (p.glam(), o.glam())
                 });
                 acted.link = Some(Link {
                     target: x.actor,
@@ -1276,7 +1257,12 @@ fn track_velocity(track: &CutsceneAction, time: f32) -> Vec3 {
 /// counter-clockwise) of the velocity the actor's position track stored (zero before one has: yaw 0, inferred, #169), in the
 /// stage's frame.
 pub fn heading_turn(velocity: Vec3, stage: (Vec3, Quat)) -> Quat {
-    stage.1 * euler(rules::heading_degrees([velocity.x, velocity.y]), 0.0, 0.0)
+    stage.1
+        * euler(
+            rules::heading_degrees(Vec2::new(velocity.x, velocity.y).core()),
+            0.0,
+            0.0,
+        )
 }
 
 /// Where a position track puts its actor at a time (0x007D0660).
@@ -1289,7 +1275,7 @@ pub fn position_at(actor: &CutsceneActor, track: &CutsceneAction, time: f32, sta
 /// A turn of a yaw about z, a pitch about x and a roll about y, in degrees, in that order
 /// (0x004EE200).
 fn euler(yaw: f32, pitch: f32, roll: f32) -> Quat {
-    from_core(rules::euler(yaw, pitch, roll))
+    rules::euler(yaw, pitch, roll).glam()
 }
 
 /// How an orientation track turns its actor at a time (0x007CF6B0).
@@ -1992,18 +1978,18 @@ impl StageView<'_> {
                     return (position, orientation);
                 };
                 let (position, turn) = rules::apply_look_at_pitch(
-                    position.to_array(),
-                    core_quat(orientation),
+                    position.core(),
+                    orientation.core(),
                     &rules::PitchPlaces {
                         height_a,
                         ground_delta_a: self.get_ground_delta(a),
                         ground_delta_b: self.get_ground_delta(b),
                         height_b,
-                        place_a: self.get_stage_place_position(a).to_array(),
-                        place_b: self.get_stage_place_position(b).to_array(),
+                        place_a: self.get_stage_place_position(a).core(),
+                        place_b: self.get_stage_place_position(b).core(),
                     },
                 );
-                (Vec3::from_array(position), from_core(turn))
+                (position.glam(), turn.glam())
             }
             1 | 3 => {
                 let places: Vec<rules::LookPlace> = std::iter::once(camera.looking_at.as_str())
@@ -2071,8 +2057,8 @@ fn set_stage_by_tag(
     }
     let nearest = area.and_then(|a| {
         let named: Vec<_> = a.stages.iter().filter(|s| s.tag == line.stage).collect();
-        let at: Vec<[f32; 3]> = named.iter().map(|s| s.at.to_array()).collect();
-        paragon_core::staging::nearest_entry_xy(&at, hero.to_array()).map(|i| named[i])
+        let at: Vec<paragon_core::math::Vec3> = named.iter().map(|s| s.at.core()).collect();
+        paragon_core::staging::nearest_entry_xy(&at, hero.core()).map(|i| named[i])
     });
     match nearest {
         Some(s) => {
@@ -2435,7 +2421,7 @@ fn release(
             acted.bound_at
         } else if let Some((p, facing)) = moved {
             acted.bound_at.map(|b| {
-                b.with_translation(Vec3::from_array(p))
+                b.with_translation(p.glam())
                     .with_rotation(Quat::from_rotation_z(facing.to_radians()))
             })
         } else if acted.position.is_some() {
@@ -2467,7 +2453,7 @@ fn release(
                 // Kept by the world as a script's place is, so the drawn one follows.
                 world.0.placed.push(object);
                 if let Some(o) = world.0.get_mut(object) {
-                    o.position = back.translation.to_array();
+                    o.position = back.translation.core();
                     o.set_facing(back.rotation.to_euler(EulerRot::ZYX).0.to_degrees());
                 }
             }
@@ -2735,7 +2721,7 @@ fn follow_dialogue(
         };
         match cut {
             Ok(cut) => {
-                let place = |id: u32| world.0.get(id).map(|o| Vec3::from_array(o.position));
+                let place = |id: u32| world.0.get(id).map(|o| o.position.glam());
                 // The party leader (+0x1E8): the stage's nearest entry is measured from it, and a stage at the speaker's place faces it
                 // (SetStageByTag 0x007D2AA0).
                 let hero = place(paragon_core::leader(&world.0)).unwrap_or(Vec3::ZERO);
@@ -2810,14 +2796,15 @@ fn follow_dialogue(
                 // 0x007D2CA0 into +0x2D0/+0x2E0, 0x0068E4A5): its places' and cameras' points turned by the stage's heading and moved
                 // to its place, widened by a metre. A stage with no file leaves the box as it was.
                 if let Some(file) = &playing.stage_file {
-                    let points: Vec<[f32; 3]> = file
+                    let points: Vec<paragon_core::math::Vec3> = file
                         .places
                         .iter()
                         .map(|p| p.position)
                         .chain(file.cameras.iter().map(|c| c.position))
+                        .map(paragon_core::math::Vec3::from_array)
                         .collect();
                     let (at, turn) = playing.stage;
-                    let turn = paragon_core::animation::quat::Quat {
+                    let turn = paragon_core::math::Quat {
                         x: turn.x,
                         y: turn.y,
                         z: turn.z,
@@ -2826,7 +2813,7 @@ fn follow_dialogue(
                     world
                         .0
                         .keep_out
-                        .from_stage(paragon_core::cutscene::stage_bounds(&points, at.to_array(), turn));
+                        .from_stage(paragon_core::cutscene::stage_bounds(&points, at.core(), turn));
                 }
                 cutscenes.playing = Some(playing);
             }
@@ -4109,13 +4096,13 @@ mod tests {
             "area",
             "area",
             world.0.module(),
-            [0.0; 3],
+            Vec3::ZERO.core(),
         );
         let hero = world.0.hero();
         let mut follower = |tag: &str| {
             let o = world
                 .0
-                .add(paragon_core::ObjectType::Creature, tag, tag, area, [0.0; 3]);
+                .add(paragon_core::ObjectType::Creature, tag, tag, area, Vec3::ZERO.core());
             paragon_core::set_follower_state(&mut world.0, o, 1);
             o
         };
@@ -4217,7 +4204,7 @@ mod tests {
                 "area",
                 "area",
                 world.0.module(),
-                [0.0; 3],
+                Vec3::ZERO.core(),
             );
             let bound = Transform::from_xyz(1.0, 2.0, 0.0);
             let actor = CutsceneActor {
@@ -4232,9 +4219,13 @@ mod tests {
             let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), line);
             let mut entities = Vec::new();
             for (i, tag) in ["teagan", "perth"].into_iter().enumerate() {
-                let object = world
-                    .0
-                    .add(paragon_core::ObjectType::Creature, tag, tag, area, [1.0, 2.0, 0.0]);
+                let object = world.0.add(
+                    paragon_core::ObjectType::Creature,
+                    tag,
+                    tag,
+                    area,
+                    Vec3::new(1.0, 2.0, 0.0).core(),
+                );
                 let entity = ecs.spawn(bound).id();
                 let acted = &mut playing.actors[i];
                 acted.entity = Some(entity);
@@ -4246,7 +4237,7 @@ mod tests {
                 entities.push((entity, object));
             }
             // A script's SetPosition on the first during the cut (UT_LocalJump).
-            world.0.get_mut(entities[0].1).unwrap().position = [350.0, 332.0, 37.0];
+            world.0.get_mut(entities[0].1).unwrap().position = Vec3::new(350.0, 332.0, 37.0).core();
             let mut queue = bevy::ecs::world::CommandQueue::default();
             let mut commands = Commands::new(&mut queue, &ecs);
             release(&mut commands, playing, &mut world, None);
@@ -4262,8 +4253,11 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         let line = release_with(Some(("arl110cr_teagan".into(), 173)));
-        assert_eq!(line[0], (Vec3::new(350.0, 332.0, 37.0), [350.0, 332.0, 37.0]));
-        assert_eq!(line[1], (Vec3::new(10.0, 0.0, 0.0), [10.0, 0.0, 0.0]));
+        assert_eq!(
+            line[0],
+            (Vec3::new(350.0, 332.0, 37.0), Vec3::new(350.0, 332.0, 37.0).core())
+        );
+        assert_eq!(line[1], (Vec3::new(10.0, 0.0, 0.0), Vec3::new(10.0, 0.0, 0.0).core()));
         let script = release_with(None);
         assert_eq!(script[0].0, Vec3::new(1.0, 2.0, 0.0));
         assert_eq!(script[1].0, Vec3::new(1.0, 2.0, 0.0));
@@ -4282,7 +4276,7 @@ mod tests {
             "area",
             "area",
             world.0.module(),
-            [0.0; 3],
+            Vec3::ZERO.core(),
         );
         let cut = Cutscene {
             actors: vec![CutsceneActor::default(), CutsceneActor::default()],
@@ -4294,7 +4288,7 @@ mod tests {
         for (i, tag) in ["listed", "unlisted"].into_iter().enumerate() {
             let object = world
                 .0
-                .add(paragon_core::ObjectType::Creature, tag, tag, area, [0.0; 3]);
+                .add(paragon_core::ObjectType::Creature, tag, tag, area, Vec3::ZERO.core());
             let entity = ecs
                 .spawn((
                     Transform::default(),
@@ -4861,7 +4855,7 @@ mod tests {
         };
         let hide = |actors: &[CutsceneActor]| {
             let mut world = paragon_core::World::default();
-            let creature = world.add(ObjectType::Creature, "c", "c", 0, [0.0; 3]);
+            let creature = world.add(ObjectType::Creature, "c", "c", 0, Vec3::ZERO.core());
             let mut acted = Acted {
                 object: Some(creature),
                 entity: Some(bevy::prelude::World::new().spawn_empty().id()),
@@ -5912,8 +5906,8 @@ mod tests {
         const RUN: f32 = 100.0;
         let mut world = paragon_core::World::default();
         let area = world.module();
-        let ran = world.add(paragon_core::ObjectType::Creature, "a", "a", area, [0.0; 3]);
-        let waiting = world.add(paragon_core::ObjectType::Creature, "b", "b", area, [0.0; 3]);
+        let ran = world.add(paragon_core::ObjectType::Creature, "a", "a", area, Vec3::ZERO.core());
+        let waiting = world.add(paragon_core::ObjectType::Creature, "b", "b", area, Vec3::ZERO.core());
         world.get_mut(waiting).unwrap().gore = BEFORE;
         let mut app = App::new();
         app.insert_resource(crate::scripting::ScriptWorld(world))

@@ -4,6 +4,7 @@ use super::shapes::{apply_facing, facing_along};
 use super::{MAX_HEALTH, PLACEABLE_ACTION, PLACEABLE_STATE};
 use crate::commands::{CommandData, JUMP_TO_LOCATION, Location};
 use crate::effects::EFFECT;
+use crate::math::Vec3;
 use crate::vm::commands::{
     BEGIN_CONVERSATION, CHECK_LINE_OF_SIGHT_OBJECT, CHECK_LINE_OF_SIGHT_VECTOR, CLEAR_AMBIENT_DIALOGS, CREATE_OBJECT,
     DEPRECATED_GET_MAX_HEALTH, DESTROY_OBJECT, DIALOG_IS_AMBIENT, DO_AREA_TRANSITION, FILTER_OBJECTS_IN_SHAPE,
@@ -610,7 +611,7 @@ impl Functions<'_> {
             GET_ORIENTATION => {
                 let o = m.pop_object()?;
                 // Its +0x130 as it is (not normalized, z kept); (0, 0, 0) for no object.
-                let v = self.world.get(o).map_or([0.0; 3], |o| o.orientation);
+                let v = self.world.get(o).map_or(Vec3::ZERO, |o| o.orientation);
                 m.push_vector(v);
             }
             SET_ORIENTATION => {
@@ -618,7 +619,7 @@ impl Functions<'_> {
                 // SetOrientation 0x00655340 stores normalize(v) (0x00451A30) through `CCObject::SetOrientation` (0x006553EC),
                 // for any object, active or not, at once: a vector of squared length 1e-6 or less is (1, 0, 0), east; a z is
                 // kept, so a tilted or vertical one stays so.
-                let v = crate::math::angle::normalized(m.pop_vector()?);
+                let v = (m.pop_vector()?).normalized();
                 // An id that is no object does nothing (0x006553A0).
                 if let Some(x) = self.world.get_mut(o) {
                     x.orientation = v;
@@ -640,11 +641,11 @@ impl Functions<'_> {
                 let b = m.pop_object()?;
                 let angle = match (self.world.get(a), self.world.get(b)) {
                     (Some(a), Some(b)) => {
-                        let d = crate::math::angle::normalized(std::array::from_fn(|i| a.position[i] - b.position[i]));
+                        let d = (a.position - b.position).normalized();
                         // SignedAngleBetween 0x004D4D10 (core's `angle`, 0x004D4CC0 and AngleBetweenUnit 0x004D4B80), A's
                         // +0x130 as it is: a tilted or short vector, or (0, 0, 0), gives another angle than its yaw. Then + 180.0,
                         // the double at 0x00AF7ED8 (0x00655910).
-                        crate::math::angle::signed_angle_between(a.orientation, d) + 180.0
+                        a.orientation.signed_angle_between(d) + 180.0
                     }
                     _ => 0.0,
                 };
@@ -656,7 +657,7 @@ impl Functions<'_> {
                 // SetFacingPosition 0x006556B0: the 3D direction normalized (0x00451A30), so a point within 1e-3 m of the
                 // object is east; then the facing apply.
                 if let Some(at) = self.world.get(o).map(|o| o.position) {
-                    let d = crate::math::angle::normalized(std::array::from_fn(|i| p[i] - at[i]));
+                    let d = (p - at).normalized();
                     apply_facing(self.world, self.data, o, d); // SETFACINGPOSITION's call, 0x00655778
                 }
                 self.world.place(o);
@@ -670,9 +671,9 @@ impl Functions<'_> {
                 // SetFacingObject 0x00655790, as SetFacingPosition; the same spot is east, or west when facing away.
                 let at = self.world.get(target).map(|t| t.position);
                 if let (Some(at), Some(from)) = (at, self.world.get(o).map(|o| o.position)) {
-                    let mut d = crate::math::angle::normalized(std::array::from_fn(|i| at[i] - from[i]));
+                    let mut d = (at - from).normalized();
                     if !toward {
-                        d = d.map(|c| -c);
+                        d = -d;
                     }
                     apply_facing(self.world, self.data, o, d); // SETFACINGOBJECT's call, 0x006558F7
                 }
@@ -708,7 +709,7 @@ impl Functions<'_> {
                 // the ground (a vertical one -180, as the exe reads (0, 0, 1) back); a z is kept in
                 // `orientation` (the vector normalized), the length is not.
                 let mut l = self.pop_location(m)?;
-                let [x, y, z] = m.pop_vector()?;
+                let Vec3 { x, y, z } = m.pop_vector()?;
                 let length = (x * x + y * y + z * z).sqrt();
                 l.orientation = None;
                 l.facing = if x * x + y * y + z * z <= 1e-6 {
@@ -716,7 +717,7 @@ impl Functions<'_> {
                 } else {
                     // The vector normalized with its z kept, where it has one (locations.md).
                     if z != 0.0 {
-                        l.orientation = Some([x / length, y / length, z / length]);
+                        l.orientation = Some(Vec3::new(x / length, y / length, z / length));
                     }
                     facing_along(x, y)
                 };
@@ -754,7 +755,7 @@ impl Functions<'_> {
                         .and_then(|d| d.safe_search(l.position, GET_SAFE_LOCATION_RADIUS, &probe))
                     {
                         Some(crate::SafeSearch::Stopped(out)) => l.position = out,
-                        Some(crate::SafeSearch::Nothing) => l.position = [0.0; 3],
+                        Some(crate::SafeSearch::Nothing) => l.position = Vec3::ZERO,
                         Some(crate::SafeSearch::Found(_)) | None => {}
                     }
                 }
@@ -777,7 +778,7 @@ impl Functions<'_> {
                             .get(ring as u32 as usize)
                             .map(|g| g.centre)
                     })
-                    .unwrap_or([0.0; 3]);
+                    .unwrap_or(Vec3::ZERO);
                 m.push_vector(v);
             }
             GET_VISUAL_EFFECT_LOCATION => {
@@ -847,7 +848,7 @@ impl Functions<'_> {
                 let seen = match (self.world.get(a), self.world.get(b)) {
                     // 0x00668ECB: a source in no area (the area lookup null) skips the area test and the ray: FALSE.
                     (Some(a), Some(b)) if a.area == b.area && a.area != OBJECT_INVALID => {
-                        let eye = |p: [f32; 3]| [p[0], p[1], p[2] + crate::combat::perception::EYE_HEIGHT];
+                        let eye = |p: Vec3| Vec3::new(p.x, p.y, p.z + crate::combat::perception::EYE_HEIGHT);
                         self.data
                             .and_then(|d| d.line_of_sight(eye(a.position), eye(b.position)))
                             .unwrap_or(true)
@@ -861,7 +862,7 @@ impl Functions<'_> {
                 // added to each z, in OBJECT_SELF's area; FALSE for a caller in no area.
                 let from = m.pop_vector()?;
                 let to = m.pop_vector()?;
-                let eye = |p: [f32; 3]| [p[0], p[1], p[2] + crate::combat::perception::EYE_HEIGHT];
+                let eye = |p: Vec3| Vec3::new(p.x, p.y, p.z + crate::combat::perception::EYE_HEIGHT);
                 let in_area = self
                     .world
                     .get(m.caller)
@@ -1241,7 +1242,7 @@ impl World {
         &mut self,
         data: Option<&dyn crate::world::game::Data>,
         object: u32,
-        position: [f32; 3],
+        position: Vec3,
         area: u32,
         reachable: bool,
         front: bool,
@@ -1474,6 +1475,7 @@ const DOG_TAG: &str = "gen00fl_dog";
 
 #[cfg(test)]
 mod tests {
+    use crate::math::Vec3;
     // The contracts of the script command GETSAFELOCATION (`ScriptCommand::GETSAFELOCATION` 0x0065B0D0) over
     // `CCArea::GetSafeLocation` 0x0073E370, through core's public API alone (#440, confirmed in the running game).
     //
@@ -1505,7 +1507,7 @@ mod tests {
         fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
             None
         }
-        fn safe_search(&self, _: [f32; 3], reach: f32, probe: &SafeProbe) -> Option<SafeSearch> {
+        fn safe_search(&self, _: Vec3, reach: f32, probe: &SafeProbe) -> Option<SafeSearch> {
             assert_eq!(reach, 20.0);
             assert_eq!(probe.half, 0.5);
             assert!(probe.discs.is_empty());
@@ -1514,8 +1516,8 @@ mod tests {
     }
 
     /// GetPositionFromLocation(GetSafeLocation(Location(area, at, 0))) as a script runs it, the host answering `host`.
-    fn get_safe_location(w: &mut World, area: u32, at: [f32; 3], host: &dyn Data) -> [f32; 3] {
-        let mut ops: Vec<Op> = [0.0, at[0], at[1], at[2]].map(|f| Op::Const(Value::Float(f))).into();
+    fn get_safe_location(w: &mut World, area: u32, at: Vec3, host: &dyn Data) -> Vec3 {
+        let mut ops: Vec<Op> = [0.0, at.x, at.y, at.z].map(|f| Op::Const(Value::Float(f))).into();
         ops.push(Op::Const(Value::Object(area)));
         ops.push(Op::Action {
             command: LOCATION_COMMAND,
@@ -1537,7 +1539,7 @@ mod tests {
         f.data = Some(host);
         machine.run(&script, &mut f).unwrap();
         match machine.stack() {
-            [Value::Float(x), Value::Float(y), Value::Float(z)] => [*x, *y, *z],
+            [Value::Float(x), Value::Float(y), Value::Float(z)] => Vec3::new(*x, *y, *z),
             s => panic!("{s:?}"),
         }
     }
@@ -1547,8 +1549,8 @@ mod tests {
     #[test]
     fn get_safe_location_0x0065b0d0_gives_back_the_input_when_the_search_finds() {
         let (mut w, area) = world();
-        let at = [45.59, 146.49, -14.43];
-        for found in [at, [45.59, 149.49, 7.01]] {
+        let at = Vec3::new(45.59, 146.49, -14.43);
+        for found in [at, Vec3::new(45.59, 149.49, 7.01)] {
             assert_eq!(
                 get_safe_location(&mut w, area, at, &Search(SafeSearch::Found(found))),
                 at
@@ -1562,15 +1564,15 @@ mod tests {
     #[test]
     fn get_safe_location_0x0065b0d0_gives_back_the_searchs_out_on_an_answer_of_zero() {
         let (mut w, area) = world();
-        let at = [54.59, 152.49, -14.43];
-        let stopped = [54.59, 152.49, 7.01];
+        let at = Vec3::new(54.59, 152.49, -14.43);
+        let stopped = Vec3::new(54.59, 152.49, 7.01);
         assert_eq!(
             get_safe_location(&mut w, area, at, &Search(SafeSearch::Stopped(stopped))),
             stopped
         );
         assert_eq!(
             get_safe_location(&mut w, area, at, &Search(SafeSearch::Nothing)),
-            [0.0; 3]
+            Vec3::ZERO
         );
     }
 
@@ -1578,7 +1580,7 @@ mod tests {
     #[test]
     fn get_safe_location_0x0065b0d0_leaves_a_location_in_no_area_as_it_was() {
         let (mut w, _) = world();
-        let at = [1.0, 2.0, 3.0];
+        let at = Vec3::new(1.0, 2.0, 3.0);
         let nowhere = crate::OBJECT_INVALID;
         assert_eq!(get_safe_location(&mut w, nowhere, at, &Search(SafeSearch::Nothing)), at);
     }
@@ -1616,8 +1618,8 @@ mod tests {
     #[test]
     fn check_line_of_sight_object_0x00668db0_is_false_for_a_source_in_no_area() {
         let (mut w, area) = crate::test_support::world();
-        let a = w.add(ObjectType::Creature, "a", "a", area, [0.0; 3]);
-        let b = w.add(ObjectType::Creature, "b", "b", area, [1.0, 0.0, 0.0]);
+        let a = w.add(ObjectType::Creature, "a", "a", area, Vec3::ZERO);
+        let b = w.add(ObjectType::Creature, "b", "b", area, Vec3::new(1.0, 0.0, 0.0));
         w.get_mut(a).unwrap().area = OBJECT_INVALID;
         w.get_mut(b).unwrap().area = OBJECT_INVALID;
         let out = crate::test_support::call(
@@ -1633,8 +1635,8 @@ mod tests {
     #[test]
     fn on_anim_event_vfx_instant_0x00696de0_gives_an_area_of_effect_its_creator() {
         let (mut w, area) = world();
-        let owner = creature(&mut w, area, 0, [0.0; 3]);
-        let aoe = w.add(ObjectType::AreaOfEffect, "aoe", "aoe", area, [0.0; 3]);
+        let owner = creature(&mut w, area, 0, Vec3::ZERO);
+        let aoe = w.add(ObjectType::AreaOfEffect, "aoe", "aoe", area, Vec3::ZERO);
         w.get_mut(aoe).unwrap().aoe = Some(AoeData {
             creator: owner,
             ..AoeData::default()
@@ -1651,6 +1653,7 @@ mod tests {
 // (DAOLib dev/script_commands/posorient.md, "Who can leave a creature's +0x130 tilted or not unit"; dev/TURN_BASED.md,
 // "The angle's sign").
 mod orientation_tests {
+    use crate::math::Vec3;
     use crate::test_support::{call, creature, world};
     use crate::{Data, Functions, Machine, ObjectType, Op, Script, Value, placeable_update_turn, ring_facing};
     use std::sync::Arc;
@@ -1662,8 +1665,8 @@ mod orientation_tests {
 
     /// A command of (object, vector) run by `o`, as a script's ACTION runs it: the vector one argument of three floats, x pushed
     /// first, then the object on top.
-    fn call_with_vector(w: &mut crate::World, o: u32, command: u16, v: [f32; 3]) {
-        let mut ops: Vec<Op> = v.iter().map(|&c| Op::Const(Value::Float(c))).collect();
+    fn call_with_vector(w: &mut crate::World, o: u32, command: u16, v: Vec3) {
+        let mut ops: Vec<Op> = v.to_array().iter().map(|&c| Op::Const(Value::Float(c))).collect();
         ops.push(Op::Const(Value::Object(o)));
         ops.push(Op::Action { command, args: 2 });
         ops.push(Op::Retn);
@@ -1673,14 +1676,15 @@ mod orientation_tests {
         machine.run(&script, &mut Functions::new(w)).unwrap();
     }
 
-    fn near(a: [f32; 3], b: [f32; 3]) -> bool {
-        (0..3).all(|i| (a[i] - b[i]).abs() < 1e-5)
+    fn near(a: Vec3, b: Vec3) -> bool {
+        let d = a - b;
+        d.x.abs() < 1e-5 && d.y.abs() < 1e-5 && d.z.abs() < 1e-5
     }
 
     /// What `GetOrientation` (0x00655290) gives: +0x130 as it is.
-    fn orientation(w: &mut crate::World, o: u32) -> [f32; 3] {
+    fn orientation(w: &mut crate::World, o: u32) -> Vec3 {
         match call(w, o, GET_ORIENTATION, &[Value::Object(o)])[..] {
-            [Value::Float(x), Value::Float(y), Value::Float(z)] => [x, y, z],
+            [Value::Float(x), Value::Float(y), Value::Float(z)] => Vec3::new(x, y, z),
             ref other => panic!("{other:?}"),
         }
     }
@@ -1692,25 +1696,28 @@ mod orientation_tests {
     #[test]
     fn refresh_melee_ring_takes_its_facing_from_the_vector_in_3d() {
         let (mut w, area) = world();
-        let c = creature(&mut w, area, 0, [0.0; 3]);
-        let mut facing = |v: [f32; 3]| {
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        let mut facing = |v: Vec3| {
             w.get_mut(c).unwrap().orientation = v;
             ring_facing(w.get(c).unwrap())
         };
         let (s, k) = 45f32.to_radians().sin_cos();
         assert!(
-            (facing([s, k, 0.0]) - 45.0).abs() < 1e-3,
+            (facing(Vec3::new(s, k, 0.0)) - 45.0).abs() < 1e-3,
             "horizontal and unit: the yaw"
         );
         // Yawed 45 to +x and pitched 45 up: its yaw is still 45, the ring's angle acos(cos 45 cos 45) = 60.
-        assert!((facing([s * k, k * k, s]) - 60.0).abs() < 1e-3, "tilted");
+        assert!((facing(Vec3::new(s * k, k * k, s)) - 60.0).abs() < 1e-3, "tilted");
         assert!(
-            (facing([0.0, 0.5, 0.0]) - 60.0).abs() < 1e-3,
+            (facing(Vec3::new(0.0, 0.5, 0.0)) - 60.0).abs() < 1e-3,
             "short: acos(0.5), where the yaw is 0"
         );
-        assert!(facing([0.0, 2.0, 0.0]).abs() < 1e-3, "long: the dot clamped at 1");
         assert!(
-            (facing([0.0; 3]) - 90.0).abs() < 1e-3,
+            facing(Vec3::new(0.0, 2.0, 0.0)).abs() < 1e-3,
+            "long: the dot clamped at 1"
+        );
+        assert!(
+            (facing(Vec3::ZERO) - 90.0).abs() < 1e-3,
             "zero: acos(0), the sign's cross 0 so positive"
         );
     }
@@ -1720,9 +1727,9 @@ mod orientation_tests {
     #[test]
     fn get_angle_between_objects_reads_the_vector_unnormalized() {
         let (mut w, area) = world();
-        let a = creature(&mut w, area, 0, [0.0; 3]);
-        let b = creature(&mut w, area, 0, [0.0, 5.0, 0.0]);
-        w.get_mut(a).unwrap().orientation = [0.0; 3];
+        let a = creature(&mut w, area, 0, Vec3::ZERO);
+        let b = creature(&mut w, area, 0, Vec3::new(0.0, 5.0, 0.0));
+        w.get_mut(a).unwrap().orientation = Vec3::ZERO;
         let angle = call(
             &mut w,
             a,
@@ -1741,20 +1748,23 @@ mod orientation_tests {
     #[test]
     fn set_orientation_stores_the_normalized_vector_with_its_tilt() {
         let (mut w, area) = world();
-        let c = creature(&mut w, area, 0, [0.0; 3]);
-        let set = |w: &mut crate::World, v: [f32; 3]| call_with_vector(w, c, SET_ORIENTATION, v);
-        set(&mut w, [0.0, 3.0, 4.0]);
-        assert!(near(orientation(&mut w, c), [0.0, 0.6, 0.8]));
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        let set = |w: &mut crate::World, v: Vec3| call_with_vector(w, c, SET_ORIENTATION, v);
+        set(&mut w, Vec3::new(0.0, 3.0, 4.0));
+        assert!(near(orientation(&mut w, c), Vec3::new(0.0, 0.6, 0.8)));
         // Its yaw is north, the engine angle 0, the script's 180.
         let facing = call(&mut w, c, GET_FACING, &[Value::Object(c), Value::Int(1)]);
         assert!(
             matches!(facing[..], [Value::Float(f)] if (f.abs() - 180.0).abs() < 1e-3),
             "{facing:?}"
         );
-        set(&mut w, [0.0, 0.0, -2.0]);
-        assert!(near(orientation(&mut w, c), [0.0, 0.0, -1.0]), "vertical, kept");
-        set(&mut w, [0.0, 0.0, 0.0]);
-        assert!(near(orientation(&mut w, c), [1.0, 0.0, 0.0]), "tiny: east");
+        set(&mut w, Vec3::new(0.0, 0.0, -2.0));
+        assert!(
+            near(orientation(&mut w, c), Vec3::new(0.0, 0.0, -1.0)),
+            "vertical, kept"
+        );
+        set(&mut w, Vec3::new(0.0, 0.0, 0.0));
+        assert!(near(orientation(&mut w, c), Vec3::new(1.0, 0.0, 0.0)), "tiny: east");
     }
 
     /// `SetLocation` (0x0065B3B0, `CCObject::SetOrientation` at 0x0065B4A3): the location's orientation vector stored as it is,
@@ -1763,18 +1773,18 @@ mod orientation_tests {
     #[test]
     fn set_location_copies_the_locations_vector_raw() {
         let (mut w, area) = world();
-        let a = creature(&mut w, area, 0, [0.0; 3]);
-        let b = creature(&mut w, area, 0, [1.0, 0.0, 0.0]);
-        w.get_mut(a).unwrap().orientation = [0.0, 0.6, 0.8];
+        let a = creature(&mut w, area, 0, Vec3::ZERO);
+        let b = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
+        w.get_mut(a).unwrap().orientation = Vec3::new(0.0, 0.6, 0.8);
         let here = call(&mut w, a, GET_LOCATION, &[Value::Object(a)]).remove(0);
         call(&mut w, b, SET_LOCATION, &[Value::Object(b), here]);
         assert!(
-            near(orientation(&mut w, b), [0.0, 0.6, 0.8]),
+            near(orientation(&mut w, b), Vec3::new(0.0, 0.6, 0.8)),
             "the tilt goes with the location"
         );
         let nowhere = call(&mut w, a, GET_LOCATION, &[Value::Object(crate::OBJECT_INVALID)]).remove(0);
         call(&mut w, b, SET_LOCATION, &[Value::Object(b), nowhere]);
-        assert_eq!(orientation(&mut w, b), [0.0; 3]);
+        assert_eq!(orientation(&mut w, b), Vec3::ZERO);
         assert!((ring_facing(w.get(b).unwrap()) - 90.0).abs() < 1e-3);
     }
 
@@ -1784,11 +1794,12 @@ mod orientation_tests {
     #[test]
     fn set_facing_position_tilts_only_an_inactive_object() {
         let (mut w, area) = world();
-        let c = creature(&mut w, area, 0, [0.0; 3]);
-        let face_up_north = |w: &mut crate::World| call_with_vector(w, c, SET_FACING_POSITION, [0.0, 3.0, 4.0]);
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        let face_up_north =
+            |w: &mut crate::World| call_with_vector(w, c, SET_FACING_POSITION, Vec3::new(0.0, 3.0, 4.0));
         face_up_north(&mut w);
         assert!(
-            near(orientation(&mut w, c), [0.0, 1.0, 0.0]),
+            near(orientation(&mut w, c), Vec3::new(0.0, 1.0, 0.0)),
             "active: horizontal and unit"
         );
         call(
@@ -1800,7 +1811,7 @@ mod orientation_tests {
         assert!(!w.get(c).unwrap().active);
         face_up_north(&mut w);
         assert!(
-            near(orientation(&mut w, c), [0.0, 0.6, 0.8]),
+            near(orientation(&mut w, c), Vec3::new(0.0, 0.6, 0.8)),
             "inactive: the direction itself"
         );
     }
@@ -1812,11 +1823,11 @@ mod orientation_tests {
     fn the_loaders_take_the_quaternions_y_axis() {
         let half = 45f32.to_radians();
         // 90 degrees about +z: +Y turned to -X, the engine angle 90.
-        let yaw = crate::math::angle::y_axis([0.0, 0.0, half.sin(), half.cos()]);
-        assert!(near(yaw, [-1.0, 0.0, 0.0]));
+        let yaw = crate::math::Quat::from_xyzw(0.0, 0.0, half.sin(), half.cos()).y_axis();
+        assert!(near(yaw, Vec3::new(-1.0, 0.0, 0.0)));
         // 90 degrees about +x: +Y turned to +Z.
-        let pitch = crate::math::angle::y_axis([half.sin(), 0.0, 0.0, half.cos()]);
-        assert!(near(pitch, [0.0, 0.0, 1.0]));
+        let pitch = crate::math::Quat::from_xyzw(half.sin(), 0.0, 0.0, half.cos()).y_axis();
+        assert!(near(pitch, Vec3::new(0.0, 0.0, 1.0)));
     }
 
     /// `ScriptBackend::SetFacing` (0x00655170) to `MovementController::SetDesiredFacing` (0x00A638B0): the length test is of
@@ -1825,10 +1836,10 @@ mod orientation_tests {
     #[test]
     fn set_facing_position_straight_above_turns_an_active_creature_east() {
         let (mut w, area) = world();
-        let c = creature(&mut w, area, 0, [0.0; 3]);
-        call_with_vector(&mut w, c, SET_FACING_POSITION, [0.0, 0.0, 5.0]);
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        call_with_vector(&mut w, c, SET_FACING_POSITION, Vec3::new(0.0, 0.0, 5.0));
         assert!(
-            near(orientation(&mut w, c), [1.0, 0.0, 0.0]),
+            near(orientation(&mut w, c), Vec3::new(1.0, 0.0, 0.0)),
             "{:?}",
             orientation(&mut w, c)
         );
@@ -1836,8 +1847,8 @@ mod orientation_tests {
 
     /// A placement saved and read again, as a save writes field 5 (`CCObject::SaveToStruct` 0x00697EE0, 0x00697F34 to
     /// 0x00697FAD) and a load reads it (`LoadPlacementFromStruct` 0x00697B50: `GetYAxis` 0x004CBD30 into +0x130).
-    fn saved_and_read(o: &crate::Object) -> [f32; 3] {
-        crate::math::angle::y_axis(o.saved_rotation())
+    fn saved_and_read(o: &crate::Object) -> Vec3 {
+        o.saved_rotation().y_axis()
     }
 
     /// An object with no model (a waypoint, a trigger) is saved as `FromYawPitchRoll(ToAngle(v), Elevation(v), 0)`
@@ -1846,15 +1857,15 @@ mod orientation_tests {
     #[test]
     fn save_to_struct_0x00697ee0_keeps_a_modelless_objects_vector_through_a_save() {
         let (mut w, area) = world();
-        let wp = w.add(crate::ObjectType::Waypoint, "wp", "wp", area, [0.0; 3]);
+        let wp = w.add(crate::ObjectType::Waypoint, "wp", "wp", area, Vec3::ZERO);
         let (s, k) = 30f32.to_radians().sin_cos();
-        for v in [[-s, k, 0.0], [-s * 0.6, k * 0.6, 0.8]] {
+        for v in [Vec3::new(-s, k, 0.0), Vec3::new(-s * 0.6, k * 0.6, 0.8)] {
             w.get_mut(wp).unwrap().orientation = v;
             let back = saved_and_read(w.get(wp).unwrap());
             assert!(near(back, v), "{v:?} came back as {back:?}");
         }
-        w.get_mut(wp).unwrap().orientation = [0.0; 3];
-        assert!(near(saved_and_read(w.get(wp).unwrap()), [0.0, 1.0, 0.0]));
+        w.get_mut(wp).unwrap().orientation = Vec3::ZERO;
+        assert!(near(saved_and_read(w.get(wp).unwrap()), Vec3::new(0.0, 1.0, 0.0)));
     }
 
     /// A creature is saved by its model's turn (`AnimBase::GetOrientation` 0x00A5CD00), which takes the yaw of +0x130 alone
@@ -1863,9 +1874,9 @@ mod orientation_tests {
     #[test]
     fn save_to_struct_0x00697ee0_writes_a_creatures_yaw_alone() {
         let (mut w, area) = world();
-        let c = creature(&mut w, area, 0, [0.0; 3]);
-        w.get_mut(c).unwrap().orientation = [0.0, 0.6, 0.8];
-        assert!(near(saved_and_read(w.get(c).unwrap()), [0.0, 1.0, 0.0]));
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        w.get_mut(c).unwrap().orientation = Vec3::new(0.0, 0.6, 0.8);
+        assert!(near(saved_and_read(w.get(c).unwrap()), Vec3::new(0.0, 1.0, 0.0)));
     }
 
     /// A placeable's model is made with the quaternion it was loaded with (`CCPlaceable::OnModelReady` 0x00751FB0 at
@@ -1873,15 +1884,14 @@ mod orientation_tests {
     /// and roll under the new yaw (`CCObject::OnOrientationChanged` 0x006955C0).
     #[test]
     fn save_to_struct_0x00697ee0_writes_a_placeables_model_turn() {
-        use crate::animation::quat::Quat;
+        use crate::math::Quat;
         let (mut w, area) = world();
-        let p = w.add(crate::ObjectType::Placeable, "p", "p", area, [0.0; 3]);
-        let loaded = Quat::from_yaw_pitch_roll(40.0, 10.0, 20.0).to_array();
+        let p = w.add(crate::ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        let loaded = Quat::from_yaw_pitch_roll(40.0, 10.0, 20.0);
         w.get_mut(p).unwrap().load_rotation(loaded);
         assert_eq!(w.get(p).unwrap().saved_rotation(), loaded, "untouched: the file's bits");
         w.get_mut(p).unwrap().set_facing(-70.0);
-        let [x, y, z, q] = w.get(p).unwrap().saved_rotation();
-        let turned = Quat::from_xyzw(x, y, z, q);
+        let turned = w.get(p).unwrap().saved_rotation();
         assert!((turned.yaw() + 70.0).abs() < 1e-3, "the new yaw: {}", turned.yaw());
         assert!((turned.pitch() - 10.0).abs() < 1e-3 && (turned.roll() - 20.0).abs() < 1e-3);
     }
@@ -1909,7 +1919,7 @@ mod orientation_tests {
     fn set_facing_turns_a_placeable_over_time_at_its_turn_rate() {
         for (rate, after_one_second) in [(20.0, 20.0), (0.0, 90.0)] {
             let (mut w, area) = world();
-            let p = w.add(ObjectType::Placeable, "p", "p", area, [0.0; 3]);
+            let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
             let data = Turner(rate);
             let script = Arc::new(Script::assemble(
                 "test",

@@ -2,17 +2,19 @@
 //! (with the exe's reading) is `paragon_core::camera::Camera::pull_in`; what is here is the physics scene answering it.
 
 use paragon_core::camera::Sweeps;
+use paragon_core::math::Vec3;
 
 impl Sweeps for crate::movement::ground::Ground {
-    fn camera_sweep(&self, from: [f32; 3], to: [f32; 3], radius: f32, mask: u32) -> Option<[f32; 3]> {
-        crate::movement::ground::Ground::camera_sweep(self, from, to, radius, mask)
+    fn camera_sweep(&self, from: Vec3, to: Vec3, radius: f32, mask: u32) -> Option<Vec3> {
+        crate::movement::ground::Ground::camera_sweep(self, from.to_array(), to.to_array(), radius, mask)
+            .map(Vec3::from_array)
     }
 
-    fn ray_clear(&self, from: [f32; 3], to: [f32; 3], mask: u32) -> bool {
-        crate::movement::ground::Ground::ray_clear(self, from, to, mask)
+    fn ray_clear(&self, from: Vec3, to: Vec3, mask: u32) -> bool {
+        crate::movement::ground::Ground::ray_clear(self, from.to_array(), to.to_array(), mask)
     }
 
-    fn sphere_clear(&self, at: [f32; 3], radius: f32, mask: u32) -> bool {
-        crate::movement::ground::Ground::sphere_clear(self, at, radius, mask)
+    fn sphere_clear(&self, at: Vec3, radius: f32, mask: u32) -> bool {
+        crate::movement::ground::Ground::sphere_clear(self, at.to_array(), radius, mask)
     }
 }

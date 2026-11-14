@@ -141,6 +141,7 @@ pub fn mark_newly_acquired(world: &mut World, entries: &[ItemView]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::math::Vec3;
 
     fn item(id: u32, group: i32) -> ItemView {
         ItemView {
@@ -270,7 +271,7 @@ mod tests {
     fn a_new_folded_item_marks_the_entrys_item_new_in_the_world() {
         let mut world = World::default();
         let add = |w: &mut World, new: bool| {
-            let id = w.add(crate::ObjectType::Item, "gem", "gem", crate::OBJECT_INVALID, [0.0; 3]);
+            let id = w.add(crate::ObjectType::Item, "gem", "gem", crate::OBJECT_INVALID, Vec3::ZERO);
             let mut data = crate::ItemData::of(&crate::ItemTemplate::default());
             data.newly_acquired = new;
             w.get_mut(id).unwrap().item = Some(data);

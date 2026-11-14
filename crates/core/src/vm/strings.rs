@@ -2,6 +2,8 @@
 //! of their arguments, by their script.ldf numbers. Angles are in degrees (NWN's; Dragon Age's
 //! not read).
 
+use crate::math::Vec3;
+use crate::math::angle::{DEGREES_PER_RADIAN, RADIANS_PER_DEGREE};
 use crate::vm::commands::{
     // The exe's pi/180 (double 0x00AF14C0, a little short of the true value) and 180/pi (0x00AF0E50).
     // FeetToMeters's command id, from script.ldf (handler ScriptCommand::FEETTOMETERS 0x0064FD70; registered by the PUSH at 0x006758FE, its immediate at 0x006758FF).
@@ -269,11 +271,6 @@ pub(crate) fn msvc_fixed(f: f32) -> String {
 /// The type byte of a string array.
 const STRINGS: u8 = 0x42;
 
-const DEGREE: u64 = 0x3F91_DF45_C000_0000;
-const RADIAN: u64 = 0x404C_A5DD_A000_0000;
-
-use crate::math::angle::normalized as normalize;
-
 impl Functions<'_> {
     pub(crate) fn string_function(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
         match command {
@@ -289,7 +286,7 @@ impl Functions<'_> {
                 // script.ldf says radians), their results in radians; log 0x0064EE90 and sqrt 0x0064EFA0 answer 0.0 unless
                 // the argument is greater than 0 (a NaN too). The x87 works in double and the result is stored as a float.
                 let d = f64::from(f);
-                let (k, positive) = (f64::from_bits(DEGREE), f > 0.0);
+                let (k, positive) = (RADIANS_PER_DEGREE, f > 0.0);
                 m.push(Value::Float(match command {
                     FABS => f.abs(),
                     COS => f.cos(),
@@ -337,42 +334,43 @@ impl Functions<'_> {
             GET_DISTANCE_BETWEEN_LOCATIONS => {
                 let a = self.pop_location(m)?;
                 let b = self.pop_location(m)?;
-                let d = (0..3)
-                    .map(|i| (a.position[i] - b.position[i]).powi(2))
-                    .sum::<f32>()
-                    .sqrt();
+                let d = a.position.distance(b.position);
                 m.push(Value::Float(if a.area == b.area { d } else { -1.0 }));
             }
             // IsVectorEmpty 0x0064F010: each component exactly 0.0, no tolerance.
             IS_VECTOR_EMPTY => {
                 let v = m.pop_vector()?;
-                m.push(Value::Int((v == [0.0; 3]).into()));
+                m.push(Value::Int((v == Vec3::ZERO).into()));
             }
             // GetVectorMagnitude 0x0064F120.
             GET_VECTOR_MAGNITUDE => {
                 let v = m.pop_vector()?;
-                m.push(Value::Float(v.iter().map(|c| c * c).sum::<f32>().sqrt()));
+                m.push(Value::Float(v.length()));
             }
             GET_VECTOR_NORMALIZE => {
                 let v = m.pop_vector()?;
                 // GetVectorNormalize 0x0064F1B0 normalizes only when x, y and z are ALL non-zero (the exe's test is
                 // `!= 0` on each, so (3, 4, 0) answers the zero vector); the normalize is 0x00451A30.
-                m.push_vector(if v.contains(&0.0) { [0.0; 3] } else { normalize(v) });
+                m.push_vector(if v.x == 0.0 || v.y == 0.0 || v.z == 0.0 {
+                    Vec3::ZERO
+                } else {
+                    v.normalized()
+                });
             }
             ANGLE_TO_VECTOR => {
                 // AngleToVector 0x0064F260: a' = -angle * k (degrees), the vector (sin a', cos a', 0): 0 degrees is +Y
                 // and 90 is -X, counter-clockwise.
                 // The product is stored to a float before `FSINCOS` (`FSTP dword ptr` at 0x0064F2B4), so the angle is rounded to f32.
-                let a = f64::from((-f64::from(m.pop_float()?) * f64::from_bits(DEGREE)) as f32);
-                m.push_vector([a.sin() as f32, a.cos() as f32, 0.0]);
+                let a = f64::from((-f64::from(m.pop_float()?) * RADIANS_PER_DEGREE) as f32);
+                m.push_vector(Vec3::new(a.sin() as f32, a.cos() as f32, 0.0));
             }
             VECTOR_TO_ANGLE => {
                 let v = m.pop_vector()?;
                 // VectorToAngle 0x0064F310: the normalized vector's atan2(-x, y) in degrees (times 57.295826,
                 // 0x00AF0E50), 0 degrees being +Y; the range is (-180, 180], not 0..360.
-                let n = normalize(v);
-                let a = f64::from(-n[0]).atan2(f64::from(n[1]));
-                m.push(Value::Float((a * f64::from_bits(RADIAN)) as f32));
+                let n = v.normalized();
+                let a = f64::from(-n.x).atan2(f64::from(n.y));
+                m.push(Value::Float((a * DEGREES_PER_RADIAN) as f32));
             }
             // StringToFloat 0x0064F7C0: handler (DAOLib dev/script_commands)
             STRING_TO_FLOAT => {
@@ -388,14 +386,14 @@ impl Functions<'_> {
                 // VectorToString 0x0064F9D0: "%f %f %f", six decimals each.
                 let v = m.pop_vector()?;
                 // "%f %f %f" of the three floats widened to double, the CRT's %f (`msvc_fixed`).
-                let [x, y, z] = v.map(msvc_fixed); // 0x0064FA6F
+                let [x, y, z] = v.to_array().map(msvc_fixed); // 0x0064FA6F
                 m.push(text(format!("{x} {y} {z}")));
             }
             STRING_TO_VECTOR => {
                 // StringToVector 0x0064FAD0 always pushes (0, 0, 0): the exe's handler formats into the popped string with
                 // printf where it meant scanf, and pushes its untouched zero vector (DAOLib conversions.md). Kept.
                 m.pop_string()?;
-                m.push_vector([0.0; 3]);
+                m.push_vector(Vec3::ZERO);
             }
             EC_SPLIT_STRING => {
                 // ECSplitString (COMMAND_SPLITSTRING 0x00672EA0): pops the string and splits it at ',' (the delimiter at

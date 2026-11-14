@@ -20,14 +20,14 @@
 //! through the instance's vtable (0x00B593C0 is `CSpeedTreeWind::Advance`, 0x00B593E0 `GetLeafAngleMatrix`): nothing in the exe's
 //! own code calls them directly.
 
-use crate::math::angle::normalized;
+use crate::math::Vec3;
 
 /// The area's wind as `LoadWinds` is given it (core's `wind::WindOf`, `dl_wind_read`): strength, direction, the gusts'
 /// strengths, the frequency a second, the gusts' durations.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct AreaWind {
     pub strength: f32,
-    pub direction: [f32; 3],
+    pub direction: Vec3,
     pub gust_strength: [f32; 2],
     pub gust_frequency: f32,
     pub gust_duration: [f32; 2],
@@ -36,12 +36,23 @@ pub struct AreaWind {
 impl AreaWind {
     /// From the nine numbers `wind_read` gives: strength, direction, gust min and max, frequency, duration min and max.
     pub fn from_values(v: &[f32; 9]) -> Self {
+        let [
+            strength,
+            direction_x,
+            direction_y,
+            direction_z,
+            gust_low,
+            gust_high,
+            gust_frequency,
+            duration_low,
+            duration_high,
+        ] = *v;
         Self {
-            strength: v[0],
-            direction: [v[1], v[2], v[3]],
-            gust_strength: [v[4], v[5]],
-            gust_frequency: v[6],
-            gust_duration: [v[7], v[8]],
+            strength,
+            direction: Vec3::new(direction_x, direction_y, direction_z),
+            gust_strength: [gust_low, gust_high],
+            gust_frequency,
+            gust_duration: [duration_low, duration_high],
         }
     }
 }
@@ -142,7 +153,7 @@ pub struct WindProxy {
     /// The instance of the world's wind picked (+0x8), an index into its instances: none until a pick.
     pub wind: Option<usize>,
     /// The position it was made at (+0x10, +0x14, +0x18).
-    pub position: [f32; 3],
+    pub position: Vec3,
     /// The fraction it picks by (+0x20), 0 to 1.
     pub fraction: f32,
 }
@@ -152,7 +163,7 @@ impl WindProxy {
     /// 0x0052E644) and the fraction one draw of the C runtime's `rand()` (0x008E6A8E, `rand`: the shared stream,
     /// [`crate::random::Randoms::crt_rand`]) over [`WIND_PROXY_RAND_SCALE`] (FILD, FDIV, FSTP at 0x0052E665 to
     /// 0x0052E671).
-    pub fn new(position: [f32; 3], rand: &mut dyn FnMut() -> u32) -> Self {
+    pub fn new(position: Vec3, rand: &mut dyn FnMut() -> u32) -> Self {
         let draw = rand() as i32;
         Self {
             wind: None,
@@ -236,7 +247,7 @@ pub trait WndFields {
     /// `StructReader::ReadByte` 0x004EBFC0.
     fn byte(&self, id: u32) -> Option<u8>;
     /// `StructReader::ReadFloatVector3` 0x00587F20.
-    fn vector3(&self, id: u32) -> Option<[f32; 3]>;
+    fn vector3(&self, id: u32) -> Option<Vec3>;
     /// `StructReader::ReadFloatVector4` 0x0057E6E0.
     fn vector4(&self, id: u32) -> Option<[f32; 4]>;
 }
@@ -518,7 +529,7 @@ impl Wind {
     /// bend and phase accumulator 0, its matrices [`DEFAULT_MATRIX`]), its counts set as `SetNumWindMatricesAndLeafAngles`
     /// 0x00A571F0 sets them after, and its strength and direction set by [`Wind::set_strength_and_direction`] with
     /// `all`, as `LoadWnd` 0x00A57680 sets them (0x00A57807).
-    pub fn new(parameters: WindParameters, direction: [f32; 3]) -> Self {
+    pub fn new(parameters: WindParameters, direction: Vec3) -> Self {
         let strength = parameters.strength;
         let mut wind = Self::at_rest(parameters);
         wind.set_strength_and_direction(strength, direction, true);
@@ -580,7 +591,7 @@ impl Wind {
         winds: Option<&mut [Self]>,
         last_time: &mut f32,
         time: f32,
-        camera: [f32; 3],
+        camera: Vec3,
         rand: &mut dyn FnMut() -> u32,
     ) {
         // A NaN difference is unordered, so not past the step.
@@ -616,7 +627,7 @@ impl Wind {
     pub fn create_wind_proxy(
         winds: Option<&[Self]>,
         proxies: &mut Vec<WindProxy>,
-        position: [f32; 3],
+        position: Vec3,
         rand: &mut dyn FnMut() -> u32,
     ) -> usize {
         let mut proxy = WindProxy::new(position, rand);
@@ -677,7 +688,7 @@ impl Wind {
     /// than 0x1C bytes and begin `GFF V4.0` (0x00A5771C to 0x00A57732). Otherwise nothing is read, the wind is as it
     /// was and the answer is false. `fields` gives the reader of the file's root struct, asked only for a file taken.
     /// Then, a float the file lacks being 0 and a byte 0 unless said:
-    /// - `WndStrength` (0x55F3) and `WndDirection` (0x55F4, a vector3), the direction [`normalized`] (0x00A577E6), go
+    /// - `WndStrength` (0x55F3) and `WndDirection` (0x55F4, a vector3), the direction [`Vec3::normalized`] (0x00A577E6), go
     ///   to [`Wind::set_strength_and_direction`] with `all` (0x00A57807), which normalises it once more;
     /// - the gusts' strength, least and greatest (0x55FA, 0x55FB to +0x10, +0x14: `Stub::SetFloatPair_0x10` 0x005BDE60),
     ///   their duration (0x55FC, 0x55FD to +0x18, +0x1C: `SetGustDurationMinMax` 0x00A55D40) and their frequency
@@ -715,7 +726,7 @@ impl Wind {
             OscillationParameters::new(la, ls, ha, hs)
         };
         let strength = float(WND_STRENGTH);
-        let direction = normalized(root.vector3(WND_DIRECTION).unwrap_or([0.0; 3]));
+        let direction = root.vector3(WND_DIRECTION).unwrap_or(Vec3::ZERO).normalized();
         let gust_strength = [float(WND_GUST_STRENGTH_MIN), float(WND_GUST_STRENGTH_MAX)];
         let gust_duration = [float(WND_GUST_DURATION_MIN), float(WND_GUST_DURATION_MAX)];
         let per_minute = root.float(WND_GUST_FREQUENCY).unwrap_or(WND_GUST_FREQUENCY_DEFAULT);
@@ -750,15 +761,15 @@ impl Wind {
 
     /// `SetStrengthAndDirection` 0x00A56450: the strength clamped to 0 to 1 (above 1 is 1, below 0 is 0, a NaN kept:
     /// 0x00A56467, 0x00A5647D) becomes the wind's (+0x34) and its strength smoother's target (+0x44); the direction,
-    /// [`normalized`] (`Vector3::Normalized` 0x00451A30 at 0x00A56498, so one too short is (1, 0, 0)), the direction
+    /// [`Vec3::normalized`] (`Vector3::Normalized` 0x00451A30 at 0x00A56498, so one too short is (1, 0, 0)), the direction
     /// smoothers' targets (+0x54, +0x64, +0x74). With `all` the smoothers' values (+0x48, +0x58, +0x68, +0x78) take
     /// them too, so the wind is there at once; without, it moves toward them as it advances.
-    pub fn set_strength_and_direction(&mut self, strength: f32, direction: [f32; 3], all: bool) {
+    pub fn set_strength_and_direction(&mut self, strength: f32, direction: Vec3, all: bool) {
         let strength = strength.clamp(0.0, 1.0);
         self.parameters.strength = strength;
-        let unit = normalized(direction);
+        let unit = direction.normalized();
         let smoothers = std::iter::once(&mut self.strength).chain(&mut self.direction);
-        for (smoother, v) in smoothers.zip(std::iter::once(strength).chain(unit)) {
+        for (smoother, v) in smoothers.zip(std::iter::once(strength).chain(unit.to_array())) {
             smoother.target = v;
             if all {
                 smoother.value = v;
@@ -769,7 +780,7 @@ impl Wind {
     /// `WindInstance::Advance` 0x00A56BC0 to `time` (seconds). `rand` is the C runtime's `rand()`, 0 to 32767, drawn for the
     /// gusts: none while the frequency is 0. Given the camera's direction (the `b` flag, 0x00A56FF1) the leaf angle matrices are
     /// made as well, turned toward it; without it only the wind matrices are.
-    pub fn advance(&mut self, time: f32, rand: &mut dyn FnMut() -> u32, camera_direction: Option<[f32; 3]>) {
+    pub fn advance(&mut self, time: f32, rand: &mut dyn FnMut() -> u32, camera_direction: Option<Vec3>) {
         let p = &self.parameters;
         let dt = time - self.time;
         self.time = time;
@@ -806,7 +817,7 @@ impl Wind {
         }
         if let Some(direction) = camera_direction {
             // 0x00A57006 to 0x00A5702A: the azimuth `atan2(y, x)` and the elevation `-asin(z)`, in degrees.
-            let [x, y, z] = direction;
+            let Vec3 { x, y, z } = direction;
             let azimuth = (f64::from(y.atan2(x)) * DEGREES_PER_RADIAN) as f32;
             let elevation = -((f64::from(z.asin()) * DEGREES_PER_RADIAN) as f32);
             for (i, matrix) in self.leaf_matrices.iter_mut().enumerate() {
@@ -870,8 +881,11 @@ impl Wind {
 
     /// The smoothed strength (0 to 1) and direction (`GetSmoothedOscillationValues` 0x00A55CC0 gives the direction's three,
     /// the smoother's value at +0x54, +0x64 and +0x74), as the cloth's `SampleWorldWind` reads them.
-    pub fn strength_and_direction(&self) -> (f32, [f32; 3]) {
-        (self.strength.value, self.direction.each_ref().map(|d| d.value))
+    pub fn strength_and_direction(&self) -> (f32, Vec3) {
+        (
+            self.strength.value,
+            Vec3::from_array(self.direction.each_ref().map(|d| d.value)),
+        )
     }
 }
 
@@ -905,7 +919,13 @@ mod tests {
         let rest = matrices(&winds[0]);
         let mut last = 2.0;
         for time in [2.0, 2.0 + WORLD_UPDATE_STEP / 2.0, 1.0] {
-            Wind::update(Some(&mut winds), &mut last, time, [1.0, 0.0, 0.0], &mut no_rand);
+            Wind::update(
+                Some(&mut winds),
+                &mut last,
+                time,
+                Vec3::new(1.0, 0.0, 0.0),
+                &mut no_rand,
+            );
             assert_eq!(last, 2.0);
             assert_eq!(matrices(&winds[0]), rest);
         }
@@ -914,12 +934,12 @@ mod tests {
             Some(&mut winds),
             &mut last,
             WORLD_UPDATE_STEP,
-            [1.0, 0.0, 0.0],
+            Vec3::new(1.0, 0.0, 0.0),
             &mut no_rand,
         );
         assert_eq!(last, 0.0);
         assert_eq!(matrices(&winds[0]), rest);
-        Wind::update(Some(&mut winds), &mut last, 0.5, [1.0, 0.0, 0.0], &mut no_rand);
+        Wind::update(Some(&mut winds), &mut last, 0.5, Vec3::new(1.0, 0.0, 0.0), &mut no_rand);
         assert_eq!(last, 0.5);
         assert_ne!(matrices(&winds[0]), rest);
     }
@@ -930,7 +950,13 @@ mod tests {
         let mut winds = world_winds();
         let rest = matrices(&winds[0]);
         let mut last = 0.0;
-        Wind::update(Some(&mut winds), &mut last, f32::NAN, [1.0, 0.0, 0.0], &mut no_rand);
+        Wind::update(
+            Some(&mut winds),
+            &mut last,
+            f32::NAN,
+            Vec3::new(1.0, 0.0, 0.0),
+            &mut no_rand,
+        );
         assert_eq!(last, 0.0);
         assert_eq!(matrices(&winds[0]), rest);
     }
@@ -939,7 +965,7 @@ mod tests {
     #[test]
     fn update_without_a_wind_keeps_the_last_time() {
         let mut last = 0.0;
-        Wind::update(None, &mut last, 1.0, [1.0, 0.0, 0.0], &mut no_rand);
+        Wind::update(None, &mut last, 1.0, Vec3::new(1.0, 0.0, 0.0), &mut no_rand);
         assert_eq!(last, 0.0);
     }
 
@@ -948,7 +974,7 @@ mod tests {
     /// waits for the time to pass it by more than 0.001.
     #[test]
     fn update_advances_every_instance_to_the_time_and_keeps_it() {
-        let camera = [0.0, 0.6, 0.8];
+        let camera = Vec3::new(0.0, 0.6, 0.8);
         let mut winds = world_winds();
         let mut expected = world_winds();
         for wind in &mut expected {
@@ -987,10 +1013,10 @@ mod tests {
         let rest = matrices(&winds[0]);
         let mut last = 0.0;
         for _ in 0..10 {
-            Wind::update(Some(&mut winds), &mut last, 0.0, [1.0, 0.0, 0.0], &mut no_rand);
+            Wind::update(Some(&mut winds), &mut last, 0.0, Vec3::new(1.0, 0.0, 0.0), &mut no_rand);
         }
         for wind in &winds {
-            assert_eq!(wind.strength_and_direction(), (0.5, [1.0, 0.0, 0.0]));
+            assert_eq!(wind.strength_and_direction(), (0.5, Vec3::new(1.0, 0.0, 0.0)));
             assert_eq!(matrices(wind), rest);
         }
         assert_eq!(last, 0.0);
@@ -1019,12 +1045,12 @@ mod tests {
     fn load_winds_gives_the_areas_strength_and_direction() {
         let area = AreaWind::from_values(&[0.6, 0.0, 2.0, 0.0, 0.25, 1.0, 0.0, 2.0, 5.0]);
         assert_eq!(area.strength, 0.6);
-        assert_eq!(area.direction, [0.0, 2.0, 0.0]);
+        assert_eq!(area.direction, Vec3::new(0.0, 2.0, 0.0));
         let p = WindParameters::text_defaults(&area);
         assert_eq!(p.strength, 0.6);
         let (strength, direction) = Wind::new(p, area.direction).strength_and_direction();
         assert_eq!(strength, 0.6);
-        assert_eq!(direction, [0.0, 1.0, 0.0]);
+        assert_eq!(direction, Vec3::new(0.0, 1.0, 0.0));
     }
 
     /// `SetGusting`'s first two (0x00536BBD to 0x00536BD4): the area's minimum, and its maximum unless that is below
@@ -1097,7 +1123,7 @@ mod tests {
     fn get_smoothed_oscillation_values_gives_x_y_z_in_order() {
         let area = AreaWind::from_values(&[0.5, 2.0, 3.0, 6.0, 0.25, 1.0, 0.0, 2.0, 5.0]);
         let wind = Wind::new(WindParameters::text_defaults(&area), area.direction);
-        let (_, [x, y, z]) = wind.strength_and_direction();
+        let (_, Vec3 { x, y, z }) = wind.strength_and_direction();
         assert!((x - 2.0 / 7.0).abs() < 1e-6, "{x}");
         assert!((y - 3.0 / 7.0).abs() < 1e-6, "{y}");
         assert!((z - 6.0 / 7.0).abs() < 1e-6, "{z}");
@@ -1110,9 +1136,9 @@ mod tests {
     fn get_smoothed_oscillation_values_gives_the_normalised_smoothed_direction() {
         let area = AreaWind::from_values(&[0.5, 0.0, 0.0, 4.0, 0.25, 1.0, 0.0, 2.0, 5.0]);
         let mut wind = Wind::new(WindParameters::text_defaults(&area), area.direction);
-        assert_eq!(wind.strength_and_direction().1, [0.0, 0.0, 1.0]);
+        assert_eq!(wind.strength_and_direction().1, Vec3::new(0.0, 0.0, 1.0));
         wind.advance(1.0, &mut no_rand, None);
-        assert_eq!(wind.strength_and_direction().1, [0.0, 0.0, 1.0]);
+        assert_eq!(wind.strength_and_direction().1, Vec3::new(0.0, 0.0, 1.0));
     }
 
     #[test]
@@ -1126,9 +1152,9 @@ mod tests {
             matrices: 40,
             ..WindParameters::text_defaults(&area)
         };
-        assert!(Wind::new(many, [0.0, 1.0, 0.0]).get_wind_matrix(6).is_some());
+        assert!(Wind::new(many, Vec3::new(0.0, 1.0, 0.0)).get_wind_matrix(6).is_some());
         assert!(
-            Wind::new(WindParameters::text_defaults(&area), [0.0; 3])
+            Wind::new(WindParameters::text_defaults(&area), Vec3::ZERO)
                 .get_wind_matrix(0)
                 .is_some()
         );
@@ -1169,11 +1195,11 @@ mod tests {
             "as the constructor made it (0x00A55F00)"
         );
         // The camera looking along +x: azimuth 0, elevation 0; the leaves here do not rustle or rock.
-        wind.advance(2.0, &mut no_rand, Some([1.0, 0.0, 0.0]));
+        wind.advance(2.0, &mut no_rand, Some(Vec3::new(1.0, 0.0, 0.0)));
         let m = wind.get_leaf_angle_matrix(0).unwrap();
         assert!((m[0] - 1.0).abs() < 1e-6 && (m[5] - 1.0).abs() < 1e-6 && (m[10] - LEAF_MATRIX_SCALE).abs() < 1e-6);
         // Looking along +y: the azimuth is 90 degrees, a turn of the first two axes by `rotate_z`.
-        wind.advance(3.0, &mut no_rand, Some([0.0, 1.0, 0.0]));
+        wind.advance(3.0, &mut no_rand, Some(Vec3::new(0.0, 1.0, 0.0)));
         let m = wind.get_leaf_angle_matrix(0).unwrap();
         assert!(m[0].abs() < 1e-6 && (m[1] - 1.0).abs() < 1e-6 && (m[4] + 1.0).abs() < 1e-6);
         assert!(wind.get_leaf_angle_matrix(7).is_none());
@@ -1192,14 +1218,14 @@ mod tests {
 
     /// A plain angle and an axis of no special length, for the elements' tests.
     const ANGLE: f32 = 37.0;
-    const AXIS: [f32; 3] = [0.3, -0.7, 0.6];
+    const AXIS: Vec3 = Vec3::new(0.3, -0.7, 0.6);
 
     fn axis() -> (f64, f64, f64) {
-        (f64::from(AXIS[0]), f64::from(AXIS[1]), f64::from(AXIS[2]))
+        (f64::from(AXIS.x), f64::from(AXIS.y), f64::from(AXIS.z))
     }
 
     fn rotated() -> [f32; 16] {
-        rotate_axis(ANGLE, AXIS[0], AXIS[1], AXIS[2])
+        rotate_axis(ANGLE, AXIS.x, AXIS.y, AXIS.z)
     }
 
     /// The angle is degrees, over 57.29578, made a float, then its sine and cosine floats: about the unit z axis
@@ -1296,8 +1322,8 @@ mod tests {
     /// whatever the angle and axis.
     #[test]
     fn rotate_axis_fills_the_last_row_and_column_with_the_identitys() {
-        for (degrees, axis) in [(ANGLE, AXIS), (-200.0, [5.0, 0.0, -3.0]), (0.0, [0.0; 3])] {
-            let m = rotate_axis(degrees, axis[0], axis[1], axis[2]);
+        for (degrees, axis) in [(ANGLE, AXIS), (-200.0, Vec3::new(5.0, 0.0, -3.0)), (0.0, Vec3::ZERO)] {
+            let m = rotate_axis(degrees, axis.x, axis.y, axis.z);
             for i in [3, 7, 11, 12, 13, 14] {
                 assert_eq!(m[i], 0.0, "element {i}");
             }
@@ -1689,7 +1715,7 @@ mod tests {
             leaf_angles: 0,
             ..WindParameters::text_defaults(&AreaWind::from_values(&[1.0, 0.0, 1.0, 0.0, 0.25, 1.0, 0.0, 2.0, 5.0]))
         };
-        let wind = Wind::new(parameters, [0.0, 1.0, 0.0]);
+        let wind = Wind::new(parameters, Vec3::new(0.0, 1.0, 0.0));
         let mut empty: [f32; 0] = [];
         assert!(!wind.get_rustle_angles(&mut empty));
         let mut one = [9.0];
@@ -1744,8 +1770,8 @@ mod tests {
         fn byte(&self, id: u32) -> Option<u8> {
             self.bytes.get(&id).copied()
         }
-        fn vector3(&self, id: u32) -> Option<[f32; 3]> {
-            self.floats.get(&id).map(|v| [v[0], v[1], v[2]])
+        fn vector3(&self, id: u32) -> Option<Vec3> {
+            self.floats.get(&id).map(|v| Vec3::new(v[0], v[1], v[2]))
         }
         fn vector4(&self, id: u32) -> Option<[f32; 4]> {
             self.floats.get(&id).map(|v| [v[0], v[1], v[2], v[3]])
@@ -1772,7 +1798,7 @@ mod tests {
         let mut winds = Wind::create(1);
         assert!(!Wind::load_wnd(&mut winds, None, |_| -> Wnd { panic!("read") }));
         assert_eq!(winds[0].parameters(), Wind::create(1)[0].parameters());
-        assert_eq!(winds[0].strength_and_direction(), (0.0, [0.0; 3]));
+        assert_eq!(winds[0].strength_and_direction(), (0.0, Vec3::ZERO));
     }
 
     /// 0x00A5771E to 0x00A57732: more than 0x1C bytes headed `GFF ` then `V4.0`, or false and nothing read.
@@ -1792,7 +1818,7 @@ mod tests {
             let mut winds = Wind::create(1);
             assert!(!Wind::load_wnd(&mut winds, Some(&data), |_| -> Wnd { panic!("read") }));
             assert_eq!(winds[0].parameters(), Wind::create(1)[0].parameters());
-            assert_eq!(winds[0].strength_and_direction(), (0.0, [0.0; 3]));
+            assert_eq!(winds[0].strength_and_direction(), (0.0, Vec3::ZERO));
         }
         let mut winds = Wind::create(1);
         assert!(Wind::load_wnd(&mut winds, Some(&wnd_file()), |_| Wnd::default()));
@@ -1807,14 +1833,14 @@ mod tests {
                 .with(WND_STRENGTH, &[0.5])
                 .with(WND_DIRECTION, &[0.0, 3.0, 4.0]),
         );
-        let twice = normalized(normalized([0.0, 3.0, 4.0]));
+        let twice = Vec3::new(0.0, 3.0, 4.0).normalized().normalized();
         assert_eq!(winds[0].strength_and_direction(), (0.5, twice));
         assert_eq!(winds[0].parameters().strength, 0.5);
         let winds = loaded(Wnd::default().with(WND_STRENGTH, &[2.0]));
-        assert_eq!(winds[0].strength_and_direction(), (1.0, [1.0, 0.0, 0.0]));
+        assert_eq!(winds[0].strength_and_direction(), (1.0, Vec3::new(1.0, 0.0, 0.0)));
         assert_eq!(winds[0].parameters().strength, 1.0);
         let winds = loaded(Wnd::default());
-        assert_eq!(winds[0].strength_and_direction(), (0.0, [1.0, 0.0, 0.0]));
+        assert_eq!(winds[0].strength_and_direction(), (0.0, Vec3::new(1.0, 0.0, 0.0)));
     }
 
     /// 0x00A57929 and `SetGustDurationMinMax` 0x00A55D40 (0x00A57940): the gusts' strength and duration, least and
@@ -1957,7 +1983,7 @@ mod tests {
         assert!(Wind::load_wnd(&mut winds, Some(&wnd_file()), |_| wnd));
         assert_eq!(winds.len(), 5);
         for wind in &winds {
-            assert_eq!(wind.strength_and_direction(), (0.25, [0.0, 1.0, 0.0]));
+            assert_eq!(wind.strength_and_direction(), (0.25, Vec3::new(0.0, 1.0, 0.0)));
             assert_eq!(wind.parameters(), winds[0].parameters());
             assert_eq!(wind.parameters().response, 0.5);
             assert_eq!(wind.parameters().leaf_rustling.high_speed, 4.0);
@@ -1976,7 +2002,7 @@ mod tests {
                 .with_byte(WND_MATRICES, 6)
                 .with_byte(WND_LEAF_ANGLES, 8),
         );
-        assert_eq!(winds[0].strength_and_direction(), (0.5, [0.0, 0.0, 1.0]));
+        assert_eq!(winds[0].strength_and_direction(), (0.5, Vec3::new(0.0, 0.0, 1.0)));
         assert!(winds[0].get_wind_matrix(5).is_some());
     }
 
@@ -2029,7 +2055,7 @@ mod tests {
     #[test]
     fn create_leaves_each_instance_at_rest_with_zero_smoothers() {
         for wind in Wind::create(2) {
-            assert_eq!(wind.strength_and_direction(), (0.0, [0.0; 3]));
+            assert_eq!(wind.strength_and_direction(), (0.0, Vec3::ZERO));
             assert_eq!(wind.get_elapsed_time(), 0.0);
         }
     }
@@ -2041,14 +2067,14 @@ mod tests {
     fn create_smooths_at_response_0_4_and_limit_0_01() {
         assert_eq!((CONSTRUCTED_RESPONSE, CONSTRUCTED_LIMIT), (0.4, 0.01));
         let mut wind = Wind::create(1).remove(0);
-        wind.set_strength_and_direction(1.0, [1.0, 0.0, 0.0], false);
+        wind.set_strength_and_direction(1.0, Vec3::new(1.0, 0.0, 0.0), false);
         wind.advance(0.25, &mut no_rand, None);
         let first = (0.25 * f64::from(CONSTRUCTED_RESPONSE)) as f32;
-        assert_eq!(wind.strength_and_direction().1, [first, 0.0, 0.0]);
-        wind.set_strength_and_direction(1.0, [0.0, 1.0, 0.0], false);
+        assert_eq!(wind.strength_and_direction().1, Vec3::new(first, 0.0, 0.0));
+        wind.set_strength_and_direction(1.0, Vec3::new(0.0, 1.0, 0.0), false);
         wind.advance(0.75, &mut no_rand, None);
         let limited = (f64::from(CONSTRUCTED_LIMIT) * 0.5) as f32;
-        assert_eq!(wind.strength_and_direction().1[1], limited);
+        assert_eq!(wind.strength_and_direction().1.y, limited);
     }
 
     /// 0x00A57508: the strength before gusts is 1 (+0x34), so an advance that draws no gust smooths the strength from
@@ -2086,7 +2112,7 @@ mod tests {
         for (draw, target, draws_by_half, draws_by_end, draws_after) in [(0, 0.25_f32, 3, 3, 3), (32767, 0.5, 0, 0, 3)]
         {
             let mut wind = Wind::create(1).remove(0);
-            wind.set_strength_and_direction(0.25, [1.0, 0.0, 0.0], true);
+            wind.set_strength_and_direction(0.25, Vec3::new(1.0, 0.0, 0.0), true);
             let mut count = 0;
             wind.advance(
                 0.25,
@@ -2121,7 +2147,7 @@ mod tests {
     fn create_bends_35_with_exponents_1() {
         assert_eq!(CONSTRUCTED_MAX_BEND_ANGLE, 35.0);
         let mut wind = Wind::create(1).remove(0);
-        wind.set_strength_and_direction(0.25, [0.0, 1.0, 0.0], true);
+        wind.set_strength_and_direction(0.25, Vec3::new(0.0, 1.0, 0.0), true);
         wind.advance(0.0, &mut no_rand, None);
         let want = rotate_axis(0.25 * CONSTRUCTED_MAX_BEND_ANGLE, -1.0, 0.0, 0.0);
         assert_eq!(wind.get_wind_matrix(0).unwrap(), &want);
@@ -2139,7 +2165,7 @@ mod tests {
             (1.0, CONSTRUCTED_HIGH_AMPLITUDE, CONSTRUCTED_HIGH_SPEED),
         ] {
             let mut wind = Wind::create(1).remove(0);
-            wind.set_strength_and_direction(strength, [0.0, 1.0, 0.0], true);
+            wind.set_strength_and_direction(strength, Vec3::new(0.0, 1.0, 0.0), true);
             wind.advance(0.5, &mut no_rand, None);
             let phase = (f64::from(speed) * 0.5) as f32;
             let value = oscillation_value(0, 1, phase, amplitude);
@@ -2212,7 +2238,7 @@ mod tests {
             leaf_angles: 0,
             ..WindParameters::text_defaults(&AreaWind::from_values(&[1.0, 0.0, 1.0, 0.0, 0.25, 1.0, 0.0, 2.0, 5.0]))
         };
-        let wind = Wind::new(parameters, [0.0, 1.0, 0.0]);
+        let wind = Wind::new(parameters, Vec3::new(0.0, 1.0, 0.0));
         let mut empty: [f32; 0] = [];
         assert!(!wind.get_rock_angles(&mut empty));
         let mut one = [9.0];
@@ -2259,10 +2285,10 @@ mod tests {
     fn set_strength_and_direction_clamps_the_strength_to_0_to_1() {
         let mut wind = settable_wind(1.0, 0.0);
         for (given, kept) in [(2.0, 1.0), (1.0, 1.0), (-0.5, 0.0), (0.0, 0.0), (0.3, 0.3)] {
-            wind.set_strength_and_direction(given, [1.0, 0.0, 0.0], true);
+            wind.set_strength_and_direction(given, Vec3::new(1.0, 0.0, 0.0), true);
             assert_eq!(wind.strength_and_direction().0, kept, "strength {given}");
         }
-        wind.set_strength_and_direction(f32::NAN, [1.0, 0.0, 0.0], true);
+        wind.set_strength_and_direction(f32::NAN, Vec3::new(1.0, 0.0, 0.0), true);
         assert!(wind.strength_and_direction().0.is_nan());
     }
 
@@ -2272,7 +2298,7 @@ mod tests {
     #[test]
     fn set_strength_and_direction_sets_the_strength_advance_builds_on() {
         let mut wind = settable_wind(1.0, 2.0);
-        wind.set_strength_and_direction(0.25, [1.0, 0.0, 0.0], false);
+        wind.set_strength_and_direction(0.25, Vec3::new(1.0, 0.0, 0.0), false);
         wind.advance(1.0, &mut no_rand, None);
         assert_eq!(wind.strength_and_direction().0, 0.5);
     }
@@ -2282,17 +2308,17 @@ mod tests {
     #[test]
     fn set_strength_and_direction_normalises_the_direction() {
         let mut wind = settable_wind(1.0, 0.0);
-        wind.set_strength_and_direction(0.5, [3.0, 4.0, 0.0], true);
+        wind.set_strength_and_direction(0.5, Vec3::new(3.0, 4.0, 0.0), true);
         let k = 1.0 / 5.0_f32;
-        assert_eq!(wind.strength_and_direction().1, [k * 3.0, k * 4.0, 0.0]);
-        wind.set_strength_and_direction(0.5, [0.0, 0.0, -4.0], true);
-        assert_eq!(wind.strength_and_direction().1, [0.0, 0.0, -1.0]);
-        wind.set_strength_and_direction(0.5, [0.0, 0.0, 0.0], true);
-        assert_eq!(wind.strength_and_direction().1, [1.0, 0.0, 0.0]);
-        wind.set_strength_and_direction(0.5, [0.0, 5e-4, 0.0], true);
+        assert_eq!(wind.strength_and_direction().1, Vec3::new(k * 3.0, k * 4.0, 0.0));
+        wind.set_strength_and_direction(0.5, Vec3::new(0.0, 0.0, -4.0), true);
+        assert_eq!(wind.strength_and_direction().1, Vec3::new(0.0, 0.0, -1.0));
+        wind.set_strength_and_direction(0.5, Vec3::new(0.0, 0.0, 0.0), true);
+        assert_eq!(wind.strength_and_direction().1, Vec3::new(1.0, 0.0, 0.0));
+        wind.set_strength_and_direction(0.5, Vec3::new(0.0, 5e-4, 0.0), true);
         assert_eq!(
             wind.strength_and_direction().1,
-            [1.0, 0.0, 0.0],
+            Vec3::new(1.0, 0.0, 0.0),
             "squared length 2.5e-7"
         );
     }
@@ -2306,8 +2332,8 @@ mod tests {
             strength: 2.0,
             ..WindParameters::text_defaults(&area)
         };
-        let wind = Wind::new(parameters, [0.0; 3]);
-        assert_eq!(wind.strength_and_direction(), (1.0, [1.0, 0.0, 0.0]));
+        let wind = Wind::new(parameters, Vec3::ZERO);
+        assert_eq!(wind.strength_and_direction(), (1.0, Vec3::new(1.0, 0.0, 0.0)));
     }
 
     /// 0x00A5666D to 0x00A5667C: with `all` or without, the smoothers' targets (+0x44, +0x54, +0x64, +0x74) take the
@@ -2316,9 +2342,13 @@ mod tests {
     fn set_strength_and_direction_sets_the_targets_with_all_or_without() {
         for all in [false, true] {
             let mut wind = settable_wind(1.0, 0.0);
-            wind.set_strength_and_direction(0.5, [0.0, 2.0, 0.0], all);
+            wind.set_strength_and_direction(0.5, Vec3::new(0.0, 2.0, 0.0), all);
             wind.advance(1.0, &mut no_rand, None);
-            assert_eq!(wind.strength_and_direction(), (0.5, [0.0, 1.0, 0.0]), "all {all}");
+            assert_eq!(
+                wind.strength_and_direction(),
+                (0.5, Vec3::new(0.0, 1.0, 0.0)),
+                "all {all}"
+            );
         }
     }
 
@@ -2327,10 +2357,10 @@ mod tests {
     #[test]
     fn set_strength_and_direction_with_all_sets_the_values_at_once() {
         let mut wind = settable_wind(0.5, 0.0);
-        wind.set_strength_and_direction(0.5, [0.0, 0.0, 3.0], true);
-        assert_eq!(wind.strength_and_direction(), (0.5, [0.0, 0.0, 1.0]));
+        wind.set_strength_and_direction(0.5, Vec3::new(0.0, 0.0, 3.0), true);
+        assert_eq!(wind.strength_and_direction(), (0.5, Vec3::new(0.0, 0.0, 1.0)));
         wind.advance(1.0, &mut no_rand, None);
-        assert_eq!(wind.strength_and_direction(), (0.5, [0.0, 0.0, 1.0]));
+        assert_eq!(wind.strength_and_direction(), (0.5, Vec3::new(0.0, 0.0, 1.0)));
     }
 
     /// JZ at 0x00A5667F: without `all` the values stay as they were, and an advance at response 0.5 moves them half
@@ -2338,10 +2368,10 @@ mod tests {
     #[test]
     fn set_strength_and_direction_without_all_leaves_the_values_to_follow() {
         let mut wind = settable_wind(0.5, 0.0);
-        wind.set_strength_and_direction(0.5, [0.0, 1.0, 0.0], false);
-        assert_eq!(wind.strength_and_direction(), (1.0, [1.0, 0.0, 0.0]));
+        wind.set_strength_and_direction(0.5, Vec3::new(0.0, 1.0, 0.0), false);
+        assert_eq!(wind.strength_and_direction(), (1.0, Vec3::new(1.0, 0.0, 0.0)));
         wind.advance(1.0, &mut no_rand, None);
-        assert_eq!(wind.strength_and_direction(), (0.75, [0.5, 0.5, 0.0]));
+        assert_eq!(wind.strength_and_direction(), (0.75, Vec3::new(0.5, 0.5, 0.0)));
     }
 
     /// 0x00A56450 to 0x00A566B2 writes only the strength and the smoothers: the phase accumulator, the wind matrices and
@@ -2355,7 +2385,7 @@ mod tests {
         let matrix = *wind.get_wind_matrix(0).unwrap();
         let mut rock = [0.0; 8];
         assert!(wind.get_rock_angles(&mut rock));
-        wind.set_strength_and_direction(0.1, [0.0, 1.0, 0.0], true);
+        wind.set_strength_and_direction(0.1, Vec3::new(0.0, 1.0, 0.0), true);
         assert_eq!(wind.get_elapsed_time(), elapsed);
         assert_eq!(*wind.get_wind_matrix(0).unwrap(), matrix);
         let mut after = [0.0; 8];
@@ -2376,7 +2406,7 @@ mod tests {
             assert_eq!(*v, oscillation_value(i, 3, 3.0, 30.0), "angle {i}");
         }
         let mut wind = settable_wind(1.0, 2.0);
-        wind.set_strength_and_direction(0.25, [1.0, 0.0, 0.0], true);
+        wind.set_strength_and_direction(0.25, Vec3::new(1.0, 0.0, 0.0), true);
         let mut draws = 0;
         wind.advance(
             1.0,
@@ -2418,9 +2448,9 @@ mod tests {
             ..WindParameters::text_defaults(&area)
         };
         let mut wind = Wind::new(parameters, area.direction);
-        wind.set_strength_and_direction(0.5, [0.0, 1.0, 0.0], false);
+        wind.set_strength_and_direction(0.5, Vec3::new(0.0, 1.0, 0.0), false);
         wind.advance(1.0, &mut no_rand, None);
-        assert_eq!(wind.strength_and_direction(), (0.75, [0.5, 0.5, 0.0]));
+        assert_eq!(wind.strength_and_direction(), (0.75, Vec3::new(0.5, 0.5, 0.0)));
     }
 
     /// 0x00A573C1: the phase accumulator (+0x98) is 0, and stays 0 through an advance whose strength takes no step.
@@ -2485,7 +2515,7 @@ mod tests {
     fn a_new_wind_advances_by_its_owners_parameters() {
         for (frequency, draws_made, strength) in [(0.0, 1, 0.25), (2.0, 3, 0.5)] {
             let mut wind = settable_wind(1.0, frequency);
-            wind.set_strength_and_direction(0.25, [1.0, 0.0, 0.0], true);
+            wind.set_strength_and_direction(0.25, Vec3::new(1.0, 0.0, 0.0), true);
             let mut draws = 0;
             wind.advance(
                 1.0,
@@ -2699,23 +2729,23 @@ mod tests {
     #[test]
     fn get_wind_by_fraction_picks_the_loaded_instance() {
         let mut winds = Wind::create(5);
-        winds[3].set_strength_and_direction(0.75, [0.0, 1.0, 0.0], true);
+        winds[3].set_strength_and_direction(0.75, Vec3::new(0.0, 1.0, 0.0), true);
         let wind = Wind::get_wind_by_fraction(Some(&winds), 0.7).unwrap();
-        assert_eq!(wind.strength_and_direction(), (0.75, [0.0, 1.0, 0.0]));
+        assert_eq!(wind.strength_and_direction(), (0.75, Vec3::new(0.0, 1.0, 0.0)));
     }
 
     /// A new proxy has picked no instance (0 at +0x8, 0x0052E644).
     #[test]
     fn wind_proxy_0x0052e630_picks_no_instance() {
-        let proxy = WindProxy::new([1.0, 2.0, 3.0], &mut || 100);
+        let proxy = WindProxy::new(Vec3::new(1.0, 2.0, 3.0), &mut || 100);
         assert_eq!(proxy.wind, None);
     }
 
     /// The position is kept as given, x, y, z (+0x10, +0x14, +0x18).
     #[test]
     fn wind_proxy_0x0052e630_keeps_its_position() {
-        let proxy = WindProxy::new([-4.5, 0.25, 1e6], &mut || 0);
-        assert_eq!(proxy.position, [-4.5, 0.25, 1e6]);
+        let proxy = WindProxy::new(Vec3::new(-4.5, 0.25, 1e6), &mut || 0);
+        assert_eq!(proxy.position, Vec3::new(-4.5, 0.25, 1e6));
     }
 
     /// One `rand()` is drawn from the C runtime's shared stream (CALL 0x008E6A8E at 0x0052E65C), no more.
@@ -2724,7 +2754,7 @@ mod tests {
         let mut stream = crate::random::Randoms::default();
         let mut other = stream;
         let want = other.crt_rand();
-        let proxy = WindProxy::new([0.0; 3], &mut || stream.crt_rand());
+        let proxy = WindProxy::new(Vec3::ZERO, &mut || stream.crt_rand());
         assert_eq!(stream, other, "one draw");
         assert_eq!(proxy.fraction, (f64::from(want) / WIND_PROXY_RAND_SCALE) as f32);
     }
@@ -2732,18 +2762,18 @@ mod tests {
     /// The fraction is the draw over 32767 (0x00AF7078): 0 gives 0, 32767 gives 1, the middle half.
     #[test]
     fn wind_proxy_0x0052e630_fraction_is_the_draw_over_32767() {
-        assert_eq!(WindProxy::new([0.0; 3], &mut || 0).fraction, 0.0);
-        assert_eq!(WindProxy::new([0.0; 3], &mut || 32767).fraction, 1.0);
+        assert_eq!(WindProxy::new(Vec3::ZERO, &mut || 0).fraction, 0.0);
+        assert_eq!(WindProxy::new(Vec3::ZERO, &mut || 32767).fraction, 1.0);
         assert_eq!(
-            WindProxy::new([0.0; 3], &mut || 1).fraction,
+            WindProxy::new(Vec3::ZERO, &mut || 1).fraction,
             (1.0 / WIND_PROXY_RAND_SCALE) as f32
         );
         assert_eq!(
-            WindProxy::new([0.0; 3], &mut || 16384).fraction,
+            WindProxy::new(Vec3::ZERO, &mut || 16384).fraction,
             (16384.0 / WIND_PROXY_RAND_SCALE) as f32
         );
         assert_eq!(
-            WindProxy::new([0.0; 3], &mut || 41).fraction,
+            WindProxy::new(Vec3::ZERO, &mut || 41).fraction,
             (41.0f64 / WIND_PROXY_RAND_SCALE) as f32
         );
     }
@@ -2754,8 +2784,8 @@ mod tests {
         let mut stream = crate::random::Randoms::default();
         let mut other = stream;
         let (first, second) = (other.crt_rand(), other.crt_rand());
-        let a = WindProxy::new([0.0; 3], &mut || stream.crt_rand());
-        let b = WindProxy::new([0.0; 3], &mut || stream.crt_rand());
+        let a = WindProxy::new(Vec3::ZERO, &mut || stream.crt_rand());
+        let b = WindProxy::new(Vec3::ZERO, &mut || stream.crt_rand());
         assert_eq!(a.fraction, (f64::from(first) / WIND_PROXY_RAND_SCALE) as f32);
         assert_eq!(b.fraction, (f64::from(second) / WIND_PROXY_RAND_SCALE) as f32);
         assert_ne!(a.fraction, b.fraction);
@@ -2766,21 +2796,21 @@ mod tests {
     #[test]
     fn wind_proxy_0x0052e630_fraction_picks_by_get_wind_by_fraction() {
         let mut winds = Wind::create(5);
-        winds[0].set_strength_and_direction(0.25, [1.0, 0.0, 0.0], true);
-        winds[4].set_strength_and_direction(0.5, [0.0, 0.0, 1.0], true);
-        let last = WindProxy::new([0.0; 3], &mut || 32767);
-        let first = WindProxy::new([0.0; 3], &mut || 0);
+        winds[0].set_strength_and_direction(0.25, Vec3::new(1.0, 0.0, 0.0), true);
+        winds[4].set_strength_and_direction(0.5, Vec3::new(0.0, 0.0, 1.0), true);
+        let last = WindProxy::new(Vec3::ZERO, &mut || 32767);
+        let first = WindProxy::new(Vec3::ZERO, &mut || 0);
         let picked = Wind::get_wind_by_fraction(Some(&winds), last.fraction).unwrap();
-        assert_eq!(picked.strength_and_direction(), (0.5, [0.0, 0.0, 1.0]));
+        assert_eq!(picked.strength_and_direction(), (0.5, Vec3::new(0.0, 0.0, 1.0)));
         let picked = Wind::get_wind_by_fraction(Some(&winds), first.fraction).unwrap();
-        assert_eq!(picked.strength_and_direction(), (0.25, [1.0, 0.0, 0.0]));
+        assert_eq!(picked.strength_and_direction(), (0.25, Vec3::new(1.0, 0.0, 0.0)));
     }
 
     /// A proxy with the given fraction, picking nothing yet.
     fn proxy(fraction: f32) -> WindProxy {
         WindProxy {
             wind: None,
-            position: [1.0, 2.0, 3.0],
+            position: Vec3::new(1.0, 2.0, 3.0),
             fraction,
         }
     }
@@ -2803,11 +2833,11 @@ mod tests {
     #[test]
     fn update_wind_proxies_0x005324e0_the_pick_is_the_loaded_instance() {
         let mut winds = Wind::create(5);
-        winds[3].set_strength_and_direction(0.75, [0.0, 1.0, 0.0], true);
+        winds[3].set_strength_and_direction(0.75, Vec3::new(0.0, 1.0, 0.0), true);
         let mut proxies = [proxy(0.7)];
         Wind::update_wind_proxies(Some(&winds), &mut proxies);
         let index = proxies[0].wind.unwrap();
-        assert_eq!(winds[index].strength_and_direction(), (0.75, [0.0, 1.0, 0.0]));
+        assert_eq!(winds[index].strength_and_direction(), (0.75, Vec3::new(0.0, 1.0, 0.0)));
     }
 
     /// A pick from an earlier wind is replaced by the pick from the world's current wind, whatever it was.
@@ -2880,10 +2910,10 @@ mod tests {
     #[test]
     fn update_wind_proxies_0x005324e0_without_proxies_does_nothing() {
         let mut winds = Wind::create(5);
-        winds[1].set_strength_and_direction(0.5, [0.0, 0.0, 1.0], true);
+        winds[1].set_strength_and_direction(0.5, Vec3::new(0.0, 0.0, 1.0), true);
         Wind::update_wind_proxies(Some(&winds), &mut []);
         Wind::update_wind_proxies(None, &mut []);
-        assert_eq!(winds[1].strength_and_direction(), (0.5, [0.0, 0.0, 1.0]));
+        assert_eq!(winds[1].strength_and_direction(), (0.5, Vec3::new(0.0, 0.0, 1.0)));
     }
 
     /// `UpdateWind` 0x0052D0E0 writes only +0x8: each proxy keeps its fraction and position, and the instances read
@@ -2892,18 +2922,18 @@ mod tests {
     fn update_wind_proxies_0x005324e0_changes_only_the_pick() {
         let mut winds = Wind::create(5);
         for (i, wind) in winds.iter_mut().enumerate() {
-            wind.set_strength_and_direction(i as f32 * 0.25, [1.0, 0.0, 0.0], true);
+            wind.set_strength_and_direction(i as f32 * 0.25, Vec3::new(1.0, 0.0, 0.0), true);
         }
         let before: Vec<_> = winds.iter().map(|w| w.strength_and_direction()).collect();
         let mut proxies = [
             WindProxy {
                 wind: None,
-                position: [-4.5, 0.25, 1e6],
+                position: Vec3::new(-4.5, 0.25, 1e6),
                 fraction: 0.3,
             },
             WindProxy {
                 wind: Some(0),
-                position: [7.0, -8.0, 9.0],
+                position: Vec3::new(7.0, -8.0, 9.0),
                 fraction: 0.95,
             },
         ];
@@ -2913,12 +2943,12 @@ mod tests {
             [
                 WindProxy {
                     wind: Some(1),
-                    position: [-4.5, 0.25, 1e6],
+                    position: Vec3::new(-4.5, 0.25, 1e6),
                     fraction: 0.3,
                 },
                 WindProxy {
                     wind: Some(4),
-                    position: [7.0, -8.0, 9.0],
+                    position: Vec3::new(7.0, -8.0, 9.0),
                     fraction: 0.95,
                 },
             ]
@@ -2934,11 +2964,11 @@ mod tests {
         let winds = Wind::create(5);
         let mut proxies = [
             WindProxy {
-                position: [0.0; 3],
+                position: Vec3::ZERO,
                 ..proxy(0.5)
             },
             WindProxy {
-                position: [1e6, -1e6, 3.0],
+                position: Vec3::new(1e6, -1e6, 3.0),
                 ..proxy(0.5)
             },
         ];
@@ -2951,8 +2981,8 @@ mod tests {
     fn create_wind_proxy_0x00536570_keeps_the_position() {
         let winds = Wind::create(5);
         let mut proxies = Vec::new();
-        let at = Wind::create_wind_proxy(Some(&winds), &mut proxies, [-4.5, 0.25, 1e6], &mut || 7);
-        assert_eq!(proxies[at].position, [-4.5, 0.25, 1e6]);
+        let at = Wind::create_wind_proxy(Some(&winds), &mut proxies, Vec3::new(-4.5, 0.25, 1e6), &mut || 7);
+        assert_eq!(proxies[at].position, Vec3::new(-4.5, 0.25, 1e6));
     }
 
     /// One `rand()` of the shared stream is drawn, and the fraction is it over 32767.
@@ -2963,7 +2993,7 @@ mod tests {
         let mut other = stream;
         let want = other.crt_rand();
         let mut proxies = Vec::new();
-        let at = Wind::create_wind_proxy(Some(&winds), &mut proxies, [0.0; 3], &mut || stream.crt_rand());
+        let at = Wind::create_wind_proxy(Some(&winds), &mut proxies, Vec3::ZERO, &mut || stream.crt_rand());
         assert_eq!(stream, other, "one draw");
         assert_eq!(proxies[at].fraction, (f64::from(want) / WIND_PROXY_RAND_SCALE) as f32);
     }
@@ -2975,7 +3005,7 @@ mod tests {
         let winds = Wind::create(5);
         let mut proxies = Vec::new();
         for draw in [0u32, 16384, 32767, 13000] {
-            let at = Wind::create_wind_proxy(Some(&winds), &mut proxies, [0.0; 3], &mut || draw);
+            let at = Wind::create_wind_proxy(Some(&winds), &mut proxies, Vec3::ZERO, &mut || draw);
             let fraction = (f64::from(draw) / WIND_PROXY_RAND_SCALE) as f32;
             assert_eq!(proxies[at].wind, picked(&winds, fraction));
         }
@@ -2987,20 +3017,20 @@ mod tests {
     #[test]
     fn create_wind_proxy_0x00536570_the_pick_is_the_loaded_instance() {
         let mut winds = Wind::create(5);
-        winds[4].set_strength_and_direction(0.5, [0.0, 0.0, 1.0], true);
+        winds[4].set_strength_and_direction(0.5, Vec3::new(0.0, 0.0, 1.0), true);
         let mut proxies = Vec::new();
-        let at = Wind::create_wind_proxy(Some(&winds), &mut proxies, [0.0; 3], &mut || 32767);
+        let at = Wind::create_wind_proxy(Some(&winds), &mut proxies, Vec3::ZERO, &mut || 32767);
         let index = proxies[at].wind.unwrap();
-        assert_eq!(winds[index].strength_and_direction(), (0.5, [0.0, 0.0, 1.0]));
+        assert_eq!(winds[index].strength_and_direction(), (0.5, Vec3::new(0.0, 0.0, 1.0)));
     }
 
     /// Without a wind, or with one of no instances, the new proxy picks none, and is still kept.
     #[test]
     fn create_wind_proxy_0x00536570_without_a_wind_picks_none() {
         let mut proxies = Vec::new();
-        let at = Wind::create_wind_proxy(None, &mut proxies, [0.0; 3], &mut || 100);
+        let at = Wind::create_wind_proxy(None, &mut proxies, Vec3::ZERO, &mut || 100);
         assert_eq!(proxies[at].wind, None);
-        let at = Wind::create_wind_proxy(Some(&[]), &mut proxies, [0.0; 3], &mut || 100);
+        let at = Wind::create_wind_proxy(Some(&[]), &mut proxies, Vec3::ZERO, &mut || 100);
         assert_eq!(proxies[at].wind, None);
         assert_eq!(proxies.len(), 2);
     }
@@ -3017,10 +3047,10 @@ mod tests {
             proxy(0.9),
         ];
         let mut proxies = earlier.to_vec();
-        Wind::create_wind_proxy(Some(&winds), &mut proxies, [5.0, 6.0, 7.0], &mut || 0);
+        Wind::create_wind_proxy(Some(&winds), &mut proxies, Vec3::new(5.0, 6.0, 7.0), &mut || 0);
         assert_eq!(proxies.len(), 3);
         assert_eq!(proxies[..2], earlier);
-        assert_eq!(proxies[2].position, [5.0, 6.0, 7.0]);
+        assert_eq!(proxies[2].position, Vec3::new(5.0, 6.0, 7.0));
         assert_eq!(proxies[2].wind, Some(0));
     }
 
@@ -3029,9 +3059,9 @@ mod tests {
     fn create_wind_proxy_0x00536570_returns_the_new_proxy() {
         let winds = Wind::create(5);
         let mut proxies = vec![proxy(0.2), proxy(0.4)];
-        let at = Wind::create_wind_proxy(Some(&winds), &mut proxies, [9.0, 8.0, 7.0], &mut || 32767);
+        let at = Wind::create_wind_proxy(Some(&winds), &mut proxies, Vec3::new(9.0, 8.0, 7.0), &mut || 32767);
         assert_eq!(at, 2);
-        assert_eq!(proxies[at].position, [9.0, 8.0, 7.0]);
+        assert_eq!(proxies[at].position, Vec3::new(9.0, 8.0, 7.0));
         assert_eq!(proxies[at].fraction, 1.0);
     }
 
@@ -3041,7 +3071,7 @@ mod tests {
         let five = Wind::create(5);
         let two = Wind::create(2);
         let mut proxies = Vec::new();
-        let at = Wind::create_wind_proxy(Some(&five), &mut proxies, [0.0; 3], &mut || 32767);
+        let at = Wind::create_wind_proxy(Some(&five), &mut proxies, Vec3::ZERO, &mut || 32767);
         assert_eq!(proxies[at].wind, Some(4));
         Wind::update_wind_proxies(Some(&two), &mut proxies);
         assert_eq!(proxies[at].wind, Some(1));

@@ -3,30 +3,24 @@
 //! A mesh particle's step (`MeshParticle::Update` 0x005AC5E0, from `ObjectNodeEmitterMesh<MeshParticle>::Update`
 //! 0x00583F80 after the particle has aged).
 
-use crate::animation::quat::{Quat, Vec3};
-
-/// The axis a particle with no velocity turns onto its emitter's up axis: `Vector3::UnitZ`'s static at 0x00C1EED0,
-/// (0, 0, 1) as `GetOrientation` itself fills it (0x005ACA75-0x005ACA83).
-pub const UNIT_Z: Vec3 = [0.0, 0.0, 1.0];
+use crate::math::{Quat, Vec3};
 
 /// `GraphicsStructures::MeshParticle::GetOrientation` (0x005ACA20): the turn of a mesh particle's model. Where its velocity's
 /// squared length (y² + x² + z² on the x87 stack, stored as a float, 0x005ACA3E) is over 0 the emitter's up axis is turned
 /// onto the velocity (`Quaternion::FromTo` 0x004EDF80 from the up axis to the velocity, the call at 0x005ACA9C); at 0 or a
-/// NaN (the `jp` at 0x005ACA51) it is [`UNIT_Z`] turned onto the up axis instead. That turn is then multiplied by the roll,
+/// NaN (the `jp` at 0x005ACA51) it is [`Vec3::Z`] turned onto the up axis instead. That turn is then multiplied by the roll,
 /// `FromAxisAngle` (0x004CBC40) of the roll axis as it is, not made unit, and the angle (`Multiply` 0x004CB640: turn * roll,
 /// 0x005ACAD9).
 pub fn get_orientation(velocity: Vec3, up_axis: Vec3, roll_axis: Vec3, angle: f32) -> Quat {
-    let [x, y, z] = velocity.map(f64::from);
+    let [x, y, z] = velocity.to_array().map(f64::from);
     let squared = ((y * y + x * x) + z * z) as f32;
     let turn = if squared > 0.0 {
         Quat::from_to(up_axis, velocity)
     } else {
-        Quat::from_to(UNIT_Z, up_axis)
+        Quat::from_to(Vec3::Z, up_axis)
     };
     turn * Quat::from_axis_angle(roll_axis, angle)
 }
-
-use crate::math::angle::{normalized, rotate_about_axis};
 
 /// The double at 0x00AF7EB0 (`FMUL` at 0x005ACB38): 1/32767 as a float, widened; a draw's scale to [0, 1].
 pub const MESH_PARTICLE_UNIT_SCALE: f64 = 3.051_850_944_757_461_5e-5;
@@ -49,8 +43,8 @@ pub const MESH_PARTICLE_SIGNED_SHIFT: f64 = 1.0;
 ///   s x spread (`RotateAboutAxis` 0x0053DFA0, at 0x005ACC50).
 /// - Then the same for the spread in y (+0x48) about c2 (0x005ACC64-0x005ACCCC), turning the turned v.
 pub fn mesh_particle_apply_movement_spread(
-    velocity: &mut [f32; 3],
-    forward: [f32; 3],
+    velocity: &mut Vec3,
+    forward: Vec3,
     spread: [f32; 2],
     delay: f32,
     dt: f32,
@@ -64,23 +58,23 @@ pub fn mesh_particle_apply_movement_spread(
     }
     let product_difference =
         |a: f32, b: f32, c: f32, d: f32| (f64::from(a) * f64::from(b) - f64::from(c) * f64::from(d)) as f32;
-    let [vx, vy, vz] = *velocity;
-    let [ox, oy, oz] = forward;
-    let c1 = [
+    let Vec3 { x: vx, y: vy, z: vz } = *velocity;
+    let Vec3 { x: ox, y: oy, z: oz } = forward;
+    let c1 = Vec3::new(
         product_difference(oy, vz, oz, vy),
         product_difference(vx, oz, vz, ox),
         product_difference(vy, ox, vx, oy),
-    ];
-    let [c1x, c1y, c1z] = c1;
-    let c2 = [
+    );
+    let Vec3 { x: c1x, y: c1y, z: c1z } = c1;
+    let c2 = Vec3::new(
         product_difference(vy, c1z, vz, c1y),
         product_difference(vz, c1x, vx, c1z),
         product_difference(vx, c1y, vy, c1x),
-    ];
+    );
     for (spread, axis) in [(spread[0], c1), (spread[1], c2)] {
         if spread != 0.0 {
             let s = (f64::from(draw()) * MESH_PARTICLE_SIGNED_SCALE - MESH_PARTICLE_SIGNED_SHIFT) as f32;
-            *velocity = rotate_about_axis(*velocity, axis, s * spread);
+            *velocity = (*velocity).rotate_about_axis(axis, s * spread);
         }
     }
 }
@@ -100,10 +94,10 @@ pub const MESH_PARTICLE_TWO_PI: f32 = std::f32::consts::TAU;
 ///   (0x005ACD34-0x005ACD41).
 #[allow(clippy::too_many_arguments)]
 pub fn mesh_particle_update_spin_and_movement_spread(
-    velocity: &mut [f32; 3],
+    velocity: &mut Vec3,
     spin: &mut f32,
     angle: &mut f32,
-    forward: [f32; 3],
+    forward: Vec3,
     spread: [f32; 2],
     delay: f32,
     spin_acceleration: f32,
@@ -144,7 +138,7 @@ pub const MESH_PARTICLE_EVERYWHERE: f32 = -1.0;
 /// and whether a hit kills (params byte +2 bit 1). Present only with the target bit (params byte +1 bit 0x40).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MeshParticleTarget {
-    pub position: [f32; 3],
+    pub position: Vec3,
     pub attraction: f32,
     pub radius: f32,
     pub kill_when_hit: bool,
@@ -165,11 +159,11 @@ pub fn mesh_particle_update_carries(inherits: bool, dt: f32) -> bool {
 /// velocity, the position moved by the new velocity and half the change, then the fall (`gravity`, +0x28) between the
 /// age less `dt` and the age, then the pull toward the target and its hit test.
 pub fn mesh_particle_update(
-    position: &mut [f32; 3],
-    velocity: &mut [f32; 3],
+    position: &mut Vec3,
+    velocity: &mut Vec3,
     age: &mut f32,
     acceleration: f32,
-    world_acceleration: [f32; 3],
+    world_acceleration: Vec3,
     gravity: f32,
     target: Option<MeshParticleTarget>,
     dt: f32,
@@ -178,45 +172,43 @@ pub fn mesh_particle_update(
     let ad = acceleration * dt;
     let half_ad = (MESH_PARTICLE_HALF * f64::from(ad)) as f32;
     // 0x005AC6C3-0x005AC701: the world acceleration's step, and its half.
-    let world = world_acceleration.map(|c| c * dt);
-    let half_world = world.map(|c| (MESH_PARTICLE_HALF * f64::from(c)) as f32);
+    let world = world_acceleration * dt;
+    let half = |c: f32| (MESH_PARTICLE_HALF * f64::from(c)) as f32;
+    let half_world = Vec3::new(half(world.x), half(world.y), half(world.z));
     let v = *velocity;
     // 0x005AC719-0x005AC762: v + v a dt, then the world's step (two ADDPS).
-    let new_v: [f32; 3] = std::array::from_fn(|i| (v[i] + v[i] * ad) + world[i]);
+    let new_v = (v + v * ad) + world;
     // 0x005AC765-0x005AC77B: the half change, v (a dt / 2) + the world's half step.
-    let half_dv: [f32; 3] = std::array::from_fn(|i| v[i] * half_ad + half_world[i]);
+    let half_dv = v * half_ad + half_world;
     // 0x005AC780-0x005AC7E4: the position moved by (v' + half change x dt) x dt.
-    let moved: [f32; 3] = std::array::from_fn(|i| {
-        let along = new_v[i] + half_dv[i] * dt;
-        position[i] + along * dt
-    });
+    let moved = *position + (new_v + half_dv * dt) * dt;
     *velocity = new_v;
     // 0x005AC7D1-0x005AC81E: the fall, (t^2 - (t - dt)^2) / 2 x -9.8 x gravity on the x87, t - dt rounded to a float.
     let t = f64::from(*age);
     let before = f64::from(*age - dt);
     let fall = ((t * t - before * before) * MESH_PARTICLE_HALF * MESH_PARTICLE_FALL * f64::from(gravity)) as f32;
-    let [mx, my, mz] = moved;
-    *position = [
+    let Vec3 { x: mx, y: my, z: mz } = moved;
+    *position = Vec3::new(
         mx + MESH_PARTICLE_FALL_ACROSS,
         my + MESH_PARTICLE_FALL_ACROSS,
         mz + fall,
-    ];
+    );
     let Some(target) = target else {
         return;
     };
     // 0x005AC82B-0x005AC868: the distance, ((dx^2 + dy^2) + dz^2) rounded to a float, then its root.
-    let d: [f32; 3] = std::array::from_fn(|i| target.position[i] - position[i]);
-    let [dx, dy, dz] = d.map(f64::from);
+    let d = target.position - *position;
+    let [dx, dy, dz] = d.to_array().map(f64::from);
     let distance = ((dx * dx + dy * dy + dz * dz) as f32).sqrt();
     // 0x005AC86C-0x005AC8B9: nearer than 1e-6 the pull runs along the velocity normalised (CALL 0x00451A30 at
     // 0x005AC889); from it on (and for a NaN, `TEST AH, 0x5` / `JP` at 0x005AC87C) along d times the float reciprocal
     // of the distance.
     let near = distance < MESH_PARTICLE_NEAR;
     let direction = if near {
-        normalized(*velocity)
+        (*velocity).normalized()
     } else {
         let k = 1.0 / distance;
-        d.map(|c| k * c)
+        d * k
     };
     // 0x005AC8BE-0x005AC912: radius -1 pulls by the attraction, else only within the radius (not at it), falling off
     // linearly to it, all on the x87 and rounded once; either times dt.
@@ -230,12 +222,12 @@ pub fn mesh_particle_update(
     };
     // 0x005AC916-0x005AC937: the position moved by the pull.
     if let Some(s) = pull {
-        *position = std::array::from_fn(|i| position[i] + s * direction[i]);
+        *position += direction * s;
     }
     // 0x005AC93A-0x005AC985: a hit is the speed's step (the length rounded to a float, times dt on the x87) past the
     // distance; the particle is then aged -1.
     if target.kill_when_hit {
-        let [vx, vy, vz] = velocity.map(f64::from);
+        let [vx, vy, vz] = velocity.to_array().map(f64::from);
         let speed = ((vx * vx + vy * vy + vz * vz) as f32).sqrt();
         if f64::from(speed) * f64::from(dt) > f64::from(distance) {
             *age = MESH_PARTICLE_EVERYWHERE;
@@ -246,14 +238,13 @@ pub fn mesh_particle_update(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::animation::quat::{
-        FROM_TO_OPPOSITE_DOT, FROM_TO_OPPOSITE_TOLERANCE, NORMALIZE_MIN_LENGTH_SQUARED, normalized_or_x_axis,
-    };
+    use crate::math::{FROM_TO_OPPOSITE_DOT, FROM_TO_OPPOSITE_TOLERANCE, NORMALIZE_MIN_LENGTH_SQUARED};
 
-    const NO_ROLL_AXIS: Vec3 = [0.0, 0.0, 1.0];
+    const NO_ROLL_AXIS: Vec3 = Vec3::new(0.0, 0.0, 1.0);
 
     fn near(a: Vec3, b: Vec3) -> bool {
-        (0..3).all(|i| (a[i] - b[i]).abs() < 1e-5)
+        let d = a - b;
+        d.x.abs() < 1e-5 && d.y.abs() < 1e-5 && d.z.abs() < 1e-5
     }
 
     fn close(a: Quat, b: Quat) -> bool {
@@ -264,21 +255,24 @@ mod tests {
     /// points along the velocity.
     #[test]
     fn a_moving_particle_turns_the_up_axis_onto_its_velocity() {
-        let q = get_orientation([3.0, 0.0, 0.0], [0.0, 0.0, 1.0], NO_ROLL_AXIS, 0.0);
-        assert!(near(q.rotate([0.0, 0.0, 1.0]), [1.0, 0.0, 0.0]), "{q:?}");
-        let q = get_orientation([0.0, -2.0, 2.0], [1.0, 0.0, 0.0], NO_ROLL_AXIS, 0.0);
+        let q = get_orientation(Vec3::new(3.0, 0.0, 0.0), Vec3::new(0.0, 0.0, 1.0), NO_ROLL_AXIS, 0.0);
+        assert!(
+            near(q.rotate(Vec3::new(0.0, 0.0, 1.0)), Vec3::new(1.0, 0.0, 0.0)),
+            "{q:?}"
+        );
+        let q = get_orientation(Vec3::new(0.0, -2.0, 2.0), Vec3::new(1.0, 0.0, 0.0), NO_ROLL_AXIS, 0.0);
         let s = std::f32::consts::FRAC_1_SQRT_2;
-        assert!(near(q.rotate([1.0, 0.0, 0.0]), [0.0, -s, s]), "{q:?}");
+        assert!(near(q.rotate(Vec3::new(1.0, 0.0, 0.0)), Vec3::new(0.0, -s, s)), "{q:?}");
     }
 
     /// 0x005ACA62-0x005ACA9C: with no velocity `FromTo` runs from (0, 0, 1) to the up axis: (0, 0, 1)
     /// turned points along the up axis, and the up axis is not turned onto (0, 0, 1).
     #[test]
     fn a_still_particle_turns_unit_z_onto_the_up_axis() {
-        let q = get_orientation([0.0; 3], [1.0, 0.0, 0.0], NO_ROLL_AXIS, 0.0);
-        assert!(near(q.rotate(UNIT_Z), [1.0, 0.0, 0.0]), "{q:?}");
+        let q = get_orientation(Vec3::ZERO, Vec3::new(1.0, 0.0, 0.0), NO_ROLL_AXIS, 0.0);
+        assert!(near(q.rotate(Vec3::Z), Vec3::new(1.0, 0.0, 0.0)), "{q:?}");
         assert!(
-            near(q.rotate([1.0, 0.0, 0.0]), [0.0, 0.0, -1.0]),
+            near(q.rotate(Vec3::new(1.0, 0.0, 0.0)), Vec3::new(0.0, 0.0, -1.0)),
             "not the up axis onto +z: {q:?}"
         );
     }
@@ -286,9 +280,9 @@ mod tests {
     /// 0x005ACA51: a NaN squared length is unordered against 0 and takes the `jp`, the no-velocity case.
     #[test]
     fn a_nan_velocity_is_no_velocity() {
-        let up = [1.0, 0.0, 0.0];
-        let nan = get_orientation([f32::NAN, 0.0, 0.0], up, NO_ROLL_AXIS, 0.5);
-        assert_eq!(nan, get_orientation([0.0; 3], up, NO_ROLL_AXIS, 0.5));
+        let up = Vec3::new(1.0, 0.0, 0.0);
+        let nan = get_orientation(Vec3::new(f32::NAN, 0.0, 0.0), up, NO_ROLL_AXIS, 0.5);
+        assert_eq!(nan, get_orientation(Vec3::ZERO, up, NO_ROLL_AXIS, 0.5));
         assert!(nan.to_array().iter().all(|c| c.is_finite()), "{nan:?}");
     }
 
@@ -297,43 +291,62 @@ mod tests {
     #[test]
     fn normalized_or_x_axis_scales_a_nan_and_gives_x_only_for_a_short_vector() {
         let least = NORMALIZE_MIN_LENGTH_SQUARED.sqrt();
-        assert_eq!(normalized_or_x_axis([0.0, least * 0.9, 0.0]), [1.0, 0.0, 0.0]);
-        assert_eq!(normalized_or_x_axis([0.0; 3]), [1.0, 0.0, 0.0]);
-        assert!(near(normalized_or_x_axis([0.0, least * 2.0, 0.0]), [0.0, 1.0, 0.0]));
-        let nan = normalized_or_x_axis([f32::NAN, 1.0, 0.0]);
-        assert!(nan.iter().all(|c| c.is_nan()), "{nan:?}");
+        assert_eq!(
+            Vec3::new(0.0, least * 0.9, 0.0).normalized_or_x_axis(),
+            Vec3::new(1.0, 0.0, 0.0)
+        );
+        assert_eq!(Vec3::ZERO.normalized_or_x_axis(), Vec3::new(1.0, 0.0, 0.0));
+        assert!(near(
+            Vec3::new(0.0, least * 2.0, 0.0).normalized_or_x_axis(),
+            Vec3::new(0.0, 1.0, 0.0)
+        ));
+        let nan = Vec3::new(f32::NAN, 1.0, 0.0).normalized_or_x_axis();
+        assert!(nan.to_array().iter().all(|c| c.is_nan()), "{nan:?}");
     }
 
     /// 0x005ACA3E: a velocity squaring to 0 as a float is no velocity; one squaring past 0 but 0.001 long or less is
     /// made +X by `NormalizedOrXAxis` (0x004EDE50) inside `FromTo`.
     #[test]
     fn a_tiny_velocity_is_none_or_the_x_axis() {
-        let up = [0.0, 1.0, 0.0];
-        let none = get_orientation([0.0, 1e-30, 0.0], up, NO_ROLL_AXIS, 0.0);
-        assert_eq!(none, get_orientation([0.0; 3], up, NO_ROLL_AXIS, 0.0));
-        assert!(near(none.rotate(UNIT_Z), up));
-        let short = get_orientation([0.0, 0.0, 0.0005], [0.0, 0.0, 1.0], NO_ROLL_AXIS, 0.0);
-        assert!(near(short.rotate([0.0, 0.0, 1.0]), [1.0, 0.0, 0.0]), "{short:?}");
+        let up = Vec3::new(0.0, 1.0, 0.0);
+        let none = get_orientation(Vec3::new(0.0, 1e-30, 0.0), up, NO_ROLL_AXIS, 0.0);
+        assert_eq!(none, get_orientation(Vec3::ZERO, up, NO_ROLL_AXIS, 0.0));
+        assert!(near(none.rotate(Vec3::Z), up));
+        let short = get_orientation(Vec3::new(0.0, 0.0, 0.0005), Vec3::new(0.0, 0.0, 1.0), NO_ROLL_AXIS, 0.0);
+        assert!(
+            near(short.rotate(Vec3::new(0.0, 0.0, 1.0)), Vec3::new(1.0, 0.0, 0.0)),
+            "{short:?}"
+        );
     }
 
     /// 0x005ACAD2-0x005ACAD9: `Multiply` (0x004CB640) of the turn by the roll, turn on the left; with the velocity along
     /// the up axis there is no turn and the result is the roll.
     #[test]
     fn the_roll_is_multiplied_on_the_right_of_the_turn() {
-        let (velocity, up, axis, angle) = ([1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0], 0.8);
+        let (velocity, up, axis, angle) = (
+            Vec3::new(1.0, 0.0, 0.0),
+            Vec3::new(0.0, 0.0, 1.0),
+            Vec3::new(1.0, 0.0, 0.0),
+            0.8,
+        );
         let turn = Quat::from_to(up, velocity);
         let roll = Quat::from_axis_angle(axis, angle);
         let q = get_orientation(velocity, up, axis, angle);
         assert!(close(q, turn * roll), "{q:?}");
         assert!(!close(q, roll * turn), "not the roll on the left");
-        let alone = get_orientation([0.0, 0.0, 4.0], up, axis, angle);
+        let alone = get_orientation(Vec3::new(0.0, 0.0, 4.0), up, axis, angle);
         assert!(close(alone, roll), "{alone:?}");
     }
 
     /// 0x004CBC40: the roll axis is scaled by sin(angle / 2) as it is, not made unit.
     #[test]
     fn the_roll_axis_is_not_made_unit() {
-        let q = get_orientation([0.0, 0.0, 1.0], [0.0, 0.0, 1.0], [0.0, 0.0, 2.0], 1.0);
+        let q = get_orientation(
+            Vec3::new(0.0, 0.0, 1.0),
+            Vec3::new(0.0, 0.0, 1.0),
+            Vec3::new(0.0, 0.0, 2.0),
+            1.0,
+        );
         assert!((q.z - 2.0 * 0.5f32.sin()).abs() < 1e-6, "{q:?}");
         assert!((q.w - 0.5f32.cos()).abs() < 1e-6, "{q:?}");
         assert_eq!((q.x, q.y), (0.0, 0.0));
@@ -342,12 +355,12 @@ mod tests {
     /// 0x004EE000, 0x004EE015: `FromTo` makes both vectors unit, so their lengths do not change the turn.
     #[test]
     fn the_lengths_of_the_up_axis_and_velocity_do_not_matter() {
-        let axis = [1.0, 0.0, 0.0];
-        let unit = get_orientation([0.6, 0.8, 0.0], [0.0, 0.0, 1.0], axis, 0.4);
-        let long = get_orientation([3.0, 4.0, 0.0], [0.0, 0.0, 7.0], axis, 0.4);
+        let axis = Vec3::new(1.0, 0.0, 0.0);
+        let unit = get_orientation(Vec3::new(0.6, 0.8, 0.0), Vec3::new(0.0, 0.0, 1.0), axis, 0.4);
+        let long = get_orientation(Vec3::new(3.0, 4.0, 0.0), Vec3::new(0.0, 0.0, 7.0), axis, 0.4);
         assert!(close(unit, long), "{unit:?} {long:?}");
-        let still_unit = get_orientation([0.0; 3], [0.0, 1.0, 0.0], axis, 0.4);
-        let still_long = get_orientation([0.0; 3], [0.0, 9.0, 0.0], axis, 0.4);
+        let still_unit = get_orientation(Vec3::ZERO, Vec3::new(0.0, 1.0, 0.0), axis, 0.4);
+        let still_long = get_orientation(Vec3::ZERO, Vec3::new(0.0, 9.0, 0.0), axis, 0.4);
         assert!(close(still_unit, still_long));
     }
 
@@ -358,20 +371,20 @@ mod tests {
         let half_z = Quat::from_xyzw(0.0, 0.0, 1.0, 0.0);
         let half_y = Quat::from_xyzw(0.0, 1.0, 0.0, 0.0);
         assert_eq!(
-            get_orientation([0.0, -2.0, 0.0], [0.0, 1.0, 0.0], NO_ROLL_AXIS, 0.0),
+            get_orientation(Vec3::new(0.0, -2.0, 0.0), Vec3::new(0.0, 1.0, 0.0), NO_ROLL_AXIS, 0.0),
             half_z
         );
         assert_eq!(
-            get_orientation([0.0, -2.0, 0.0], [0.0, 2.0, 0.0], NO_ROLL_AXIS, 0.0),
+            get_orientation(Vec3::new(0.0, -2.0, 0.0), Vec3::new(0.0, 2.0, 0.0), NO_ROLL_AXIS, 0.0),
             half_y,
             "not exactly UnitY"
         );
         assert_eq!(
-            get_orientation([-1.0, 0.0, 0.0], [1.0, 0.0, 0.0], NO_ROLL_AXIS, 0.0),
+            get_orientation(Vec3::new(-1.0, 0.0, 0.0), Vec3::new(1.0, 0.0, 0.0), NO_ROLL_AXIS, 0.0),
             half_y
         );
         assert_eq!(
-            get_orientation([-1.0, 0.0, 0.0], [0.0; 3], NO_ROLL_AXIS, 0.0),
+            get_orientation(Vec3::new(-1.0, 0.0, 0.0), Vec3::ZERO, NO_ROLL_AXIS, 0.0),
             half_y,
             "a zero up axis is +X, opposite the velocity"
         );
@@ -382,16 +395,16 @@ mod tests {
     #[test]
     fn opposite_is_within_the_tolerance() {
         assert_eq!(FROM_TO_OPPOSITE_DOT, -1.0);
-        let up = [1.0, 0.0, 0.0];
+        let up = Vec3::new(1.0, 0.0, 0.0);
         let half_y = Quat::from_xyzw(0.0, 1.0, 0.0, 0.0);
-        let nearly = get_orientation([-1.0, 1e-4, 0.0], up, NO_ROLL_AXIS, 0.0);
+        let nearly = get_orientation(Vec3::new(-1.0, 1e-4, 0.0), up, NO_ROLL_AXIS, 0.0);
         assert_eq!(nearly, half_y);
         let off = (2.0 * (FROM_TO_OPPOSITE_TOLERANCE * 100.0)).sqrt() as f32;
-        let q = get_orientation([-1.0, off, 0.0], up, NO_ROLL_AXIS, 0.0);
+        let q = get_orientation(Vec3::new(-1.0, off, 0.0), up, NO_ROLL_AXIS, 0.0);
         assert_ne!(q, half_y);
         let turned = q.rotate(up);
         assert!(
-            turned[0] < -0.99 && turned[1] > 0.0 && turned[2].abs() < 1e-3,
+            turned.x < -0.99 && turned.y > 0.0 && turned.z.abs() < 1e-3,
             "{turned:?}"
         );
     }
@@ -400,9 +413,19 @@ mod tests {
     /// the same for the same inputs.
     #[test]
     fn the_result_depends_on_the_inputs_alone() {
-        let (velocity, up, axis, angle) = ([0.3, -0.5, 0.8], [0.1, 0.2, 0.9], [0.0, 1.0, 0.0], 1.3);
+        let (velocity, up, axis, angle) = (
+            Vec3::new(0.3, -0.5, 0.8),
+            Vec3::new(0.1, 0.2, 0.9),
+            Vec3::new(0.0, 1.0, 0.0),
+            1.3,
+        );
         let first = get_orientation(velocity, up, axis, angle);
-        let _other = get_orientation([1.0, 1.0, 1.0], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0], -2.0);
+        let _other = get_orientation(
+            Vec3::new(1.0, 1.0, 1.0),
+            Vec3::new(0.0, 1.0, 0.0),
+            Vec3::new(1.0, 0.0, 0.0),
+            -2.0,
+        );
         assert_eq!(first, get_orientation(velocity, up, axis, angle));
         assert!((first.dot(first) - 1.0).abs() < 1e-5, "{first:?}");
     }
@@ -410,15 +433,15 @@ mod tests {
     /// One step: the position, velocity and age after.
     #[allow(clippy::too_many_arguments)]
     fn step(
-        position: [f32; 3],
-        velocity: [f32; 3],
+        position: Vec3,
+        velocity: Vec3,
         age: f32,
         acceleration: f32,
-        world: [f32; 3],
+        world: Vec3,
         gravity: f32,
         target: Option<MeshParticleTarget>,
         dt: f32,
-    ) -> ([f32; 3], [f32; 3], f32) {
+    ) -> (Vec3, Vec3, f32) {
         let (mut p, mut v, mut a) = (position, velocity, age);
         mesh_particle_update(&mut p, &mut v, &mut a, acceleration, world, gravity, target, dt);
         (p, v, a)
@@ -427,13 +450,13 @@ mod tests {
     /// One spread of `velocity` under the camera's `forward`, the draws given in turn: the velocity after and how many were
     /// drawn.
     fn spread_with(
-        velocity: [f32; 3],
-        forward: [f32; 3],
+        velocity: Vec3,
+        forward: Vec3,
         spread: [f32; 2],
         delay: f32,
         dt: f32,
         draws: &[u32],
-    ) -> ([f32; 3], usize) {
+    ) -> (Vec3, usize) {
         let mut v = velocity;
         let mut used = 0;
         mesh_particle_apply_movement_spread(&mut v, forward, spread, delay, dt, &mut || {
@@ -452,8 +475,8 @@ mod tests {
     /// the velocity is left, that one draw made. A delay of 0 still passes a draw of 0.
     #[test]
     fn the_spread_runs_when_its_draw_is_at_or_under_the_delay_times_dt() {
-        let v = [2.0, 0.0, 0.0];
-        let forward = [0.0, 0.0, 1.0];
+        let v = Vec3::new(2.0, 0.0, 0.0);
+        let forward = Vec3::new(0.0, 0.0, 1.0);
         let under = (0.5 / MESH_PARTICLE_UNIT_SCALE) as u32;
         assert!(((f64::from(under) * MESH_PARTICLE_UNIT_SCALE) as f32) <= 0.5);
         assert!(((f64::from(under + 1) * MESH_PARTICLE_UNIT_SCALE) as f32) > 0.5);
@@ -469,23 +492,23 @@ mod tests {
     /// forward +z gives c1 = (0, 2, 0) and c2 = (0, 0, 4).
     #[test]
     fn the_axes_are_forward_cross_v_and_v_cross_that_not_made_unit() {
-        let v = [2.0, 0.0, 0.0];
-        let forward = [0.0, 0.0, 1.0];
+        let v = Vec3::new(2.0, 0.0, 0.0);
+        let forward = Vec3::new(0.0, 0.0, 1.0);
         let (x, _) = spread_with(v, forward, [0.5, 0.0], 1.0, 1.0, &[0, 30000]);
-        assert_eq!(x, rotate_about_axis(v, [0.0, 2.0, 0.0], share(30000) * 0.5));
+        assert_eq!(x, v.rotate_about_axis(Vec3::new(0.0, 2.0, 0.0), share(30000) * 0.5));
         let (y, _) = spread_with(v, forward, [0.0, 0.5], 1.0, 1.0, &[0, 30000]);
-        assert_eq!(y, rotate_about_axis(v, [0.0, 0.0, 4.0], share(30000) * 0.5));
+        assert_eq!(y, v.rotate_about_axis(Vec3::new(0.0, 0.0, 4.0), share(30000) * 0.5));
     }
 
     /// 0x005ACBEE-0x005ACC61: with spread x not 0, one draw's share s and v turned about c1 by s x spread x.
     #[test]
     fn the_x_spread_turns_about_c1_by_its_drawn_share() {
-        let v = [1.0, 0.0, 0.0];
-        let forward = [0.0, 0.0, 1.0];
+        let v = Vec3::new(1.0, 0.0, 0.0);
+        let forward = Vec3::new(0.0, 0.0, 1.0);
         for draw in [0, 9000, 32767] {
             let (x, used) = spread_with(v, forward, [0.25, 0.0], 1.0, 1.0, &[0, draw]);
             assert_eq!(used, 2);
-            assert_eq!(x, rotate_about_axis(v, [0.0, 1.0, 0.0], share(draw) * 0.25));
+            assert_eq!(x, v.rotate_about_axis(Vec3::new(0.0, 1.0, 0.0), share(draw) * 0.25));
         }
         assert_eq!(share(0), -1.0);
     }
@@ -493,30 +516,33 @@ mod tests {
     /// 0x005ACC64-0x005ACCCC: spread y's own draw turns the already turned v, about c2 made from the unturned v.
     #[test]
     fn the_y_spread_turns_the_turned_velocity_about_the_unturned_c2() {
-        let v = [1.0, 0.0, 0.0];
-        let forward = [0.0, 0.0, 1.0];
+        let v = Vec3::new(1.0, 0.0, 0.0);
+        let forward = Vec3::new(0.0, 0.0, 1.0);
         let (both, used) = spread_with(v, forward, [0.5, 0.75], 1.0, 1.0, &[0, 5000, 25000]);
         assert_eq!(used, 3);
-        let first = rotate_about_axis(v, [0.0, 1.0, 0.0], share(5000) * 0.5);
-        assert_eq!(both, rotate_about_axis(first, [0.0, 0.0, 1.0], share(25000) * 0.75));
+        let first = v.rotate_about_axis(Vec3::new(0.0, 1.0, 0.0), share(5000) * 0.5);
+        assert_eq!(
+            both,
+            first.rotate_about_axis(Vec3::new(0.0, 0.0, 1.0), share(25000) * 0.75)
+        );
     }
 
     /// 0x005ACBFD, 0x005ACC6E: a spread of exactly 0 draws nothing and turns nothing; a NaN one is not 0 and turns.
     #[test]
     fn a_zero_spread_draws_nothing_and_a_nan_one_turns() {
-        let v = [1.0, 0.0, 0.0];
-        let forward = [0.0, 0.0, 1.0];
+        let v = Vec3::new(1.0, 0.0, 0.0);
+        let forward = Vec3::new(0.0, 0.0, 1.0);
         assert_eq!(spread_with(v, forward, [0.0, 0.0], 1.0, 1.0, &[0]), (v, 1));
         let (nan, used) = spread_with(v, forward, [f32::NAN, 0.0], 1.0, 1.0, &[0, 100]);
         assert_eq!(used, 2);
-        assert!(nan.iter().any(|c| c.is_nan()));
+        assert!(nan.to_array().iter().any(|c| c.is_nan()));
     }
 
     /// One `UpdateSpinAndMovementSpread` of a particle moving at `velocity` with `spin` and `angle`, under the camera's
     /// forward +z, the draws given in turn: the velocity, spin and angle after, and how many were drawn.
     #[allow(clippy::too_many_arguments)]
     fn spin_step(
-        velocity: [f32; 3],
+        velocity: Vec3,
         spin: f32,
         angle: f32,
         spread: [f32; 2],
@@ -524,14 +550,14 @@ mod tests {
         spin_acceleration: f32,
         dt: f32,
         draws: &[u32],
-    ) -> ([f32; 3], f32, f32, usize) {
+    ) -> (Vec3, f32, f32, usize) {
         let (mut v, mut s, mut a) = (velocity, spin, angle);
         let mut used = 0;
         mesh_particle_update_spin_and_movement_spread(
             &mut v,
             &mut s,
             &mut a,
-            [0.0, 0.0, 1.0],
+            Vec3::new(0.0, 0.0, 1.0),
             spread,
             delay,
             spin_acceleration,
@@ -548,22 +574,26 @@ mod tests {
     /// not even its chance draw, and the velocity is left, however sure the delay makes the spread.
     #[test]
     fn a_zero_spread_in_x_and_y_calls_no_spread_and_draws_nothing() {
-        let (v, _, _, used) = spin_step([1.0, 2.0, 3.0], 0.0, 0.0, [0.0, 0.0], 1000.0, 0.0, 0.5, &[]);
+        let (v, _, _, used) = spin_step(Vec3::new(1.0, 2.0, 3.0), 0.0, 0.0, [0.0, 0.0], 1000.0, 0.0, 0.5, &[]);
         assert_eq!(used, 0);
-        assert_eq!(v, [1.0, 2.0, 3.0]);
+        assert_eq!(v, Vec3::new(1.0, 2.0, 3.0));
     }
 
     /// 0x005ACD08-0x005ACD14: a spread in x or in y, a NaN one too, calls ApplyMovementSpread with the velocity, forward,
     /// spreads, delay and dt; its velocity is the particle's, its chance draw over the delay included.
     #[test]
     fn a_spread_in_x_or_y_calls_the_spread_with_the_particles_values() {
-        let v = [1.0, 0.0, 0.0];
+        let v = Vec3::new(1.0, 0.0, 0.0);
         let draws = [0, 5000, 25000];
         for spread in [[0.5, 0.0], [0.0, 0.75], [0.5, 0.75], [f32::NAN, 0.0], [0.0, f32::NAN]] {
             let (got, _, _, used) = spin_step(v, 0.0, 0.0, spread, 1.0, 0.0, 0.5, &draws);
-            let (want, want_used) = spread_with(v, [0.0, 0.0, 1.0], spread, 1.0, 0.5, &draws);
+            let (want, want_used) = spread_with(v, Vec3::new(0.0, 0.0, 1.0), spread, 1.0, 0.5, &draws);
             assert_eq!(used, want_used, "{spread:?}");
-            assert_eq!(got.map(f32::to_bits), want.map(f32::to_bits), "{spread:?}");
+            assert_eq!(
+                got.to_array().map(f32::to_bits),
+                want.to_array().map(f32::to_bits),
+                "{spread:?}"
+            );
             assert!(used >= 1);
         }
         // The chance draw over delay x dt: the one draw made, the velocity left.
@@ -578,9 +608,9 @@ mod tests {
     /// acceleration; the spin's step changes no velocity.
     #[test]
     fn the_spread_runs_first_and_the_spin_never_moves_the_velocity() {
-        let v = [1.0, 0.0, 0.0];
+        let v = Vec3::new(1.0, 0.0, 0.0);
         let draws = [0, 9000];
-        let (want, _) = spread_with(v, [0.0, 0.0, 1.0], [0.25, 0.0], 1.0, 0.5, &draws);
+        let (want, _) = spread_with(v, Vec3::new(0.0, 0.0, 1.0), [0.25, 0.0], 1.0, 0.5, &draws);
         let (still, ..) = spin_step(v, 0.0, 0.0, [0.25, 0.0], 1.0, 0.0, 0.5, &draws);
         let (spun, ..) = spin_step(v, 3.0, 1.0, [0.25, 0.0], 1.0, 4.0, 0.5, &draws);
         assert_eq!(still, want);
@@ -593,27 +623,27 @@ mod tests {
     /// leaves it as it was, bit for bit (-0 stays -0).
     #[test]
     fn the_spin_gains_its_acceleration_times_dt_unless_that_is_0() {
-        let (_, spin, ..) = spin_step([1.0, 0.0, 0.0], 0.5, 0.0, [0.0, 0.0], 0.0, 2.0, 0.25, &[]);
+        let (_, spin, ..) = spin_step(Vec3::new(1.0, 0.0, 0.0), 0.5, 0.0, [0.0, 0.0], 0.0, 2.0, 0.25, &[]);
         assert_eq!(spin, 1.0);
-        let (_, spin, ..) = spin_step([1.0, 0.0, 0.0], 0.5, 0.0, [0.0, 0.0], 0.0, -4.0, 0.25, &[]);
+        let (_, spin, ..) = spin_step(Vec3::new(1.0, 0.0, 0.0), 0.5, 0.0, [0.0, 0.0], 0.0, -4.0, 0.25, &[]);
         assert_eq!(spin, -0.5);
-        let (_, spin, ..) = spin_step([1.0, 0.0, 0.0], -0.0, 0.0, [0.0, 0.0], 0.0, 0.0, 0.25, &[]);
+        let (_, spin, ..) = spin_step(Vec3::new(1.0, 0.0, 0.0), -0.0, 0.0, [0.0, 0.0], 0.0, 0.0, 0.25, &[]);
         assert_eq!(spin.to_bits(), (-0.0f32).to_bits());
-        let (_, spin, ..) = spin_step([1.0, 0.0, 0.0], 0.5, 0.0, [0.0, 0.0], 0.0, f32::NAN, 0.25, &[]);
+        let (_, spin, ..) = spin_step(Vec3::new(1.0, 0.0, 0.0), 0.5, 0.0, [0.0, 0.0], 0.0, f32::NAN, 0.25, &[]);
         assert!(spin.is_nan());
     }
 
     /// 0x005ACD34-0x005ACD41: the angle gains dt x the spin after its acceleration x [`MESH_PARTICLE_TWO_PI`].
     #[test]
     fn the_angle_gains_dt_times_the_new_spin_times_two_pi() {
-        let (_, spin, angle, _) = spin_step([1.0, 0.0, 0.0], 0.5, 1.0, [0.0, 0.0], 0.0, 2.0, 0.25, &[]);
+        let (_, spin, angle, _) = spin_step(Vec3::new(1.0, 0.0, 0.0), 0.5, 1.0, [0.0, 0.0], 0.0, 2.0, 0.25, &[]);
         assert_eq!(spin, 1.0);
         let want = (0.25 * 1.0 * f64::from(MESH_PARTICLE_TWO_PI) + 1.0) as f32;
         assert_eq!(angle, want);
         // With the spin before its acceleration it would be a half of that turn.
         let old = (0.25 * 0.5 * f64::from(MESH_PARTICLE_TWO_PI) + 1.0) as f32;
         assert_ne!(angle, old);
-        let (_, _, angle, _) = spin_step([1.0, 0.0, 0.0], -2.0, 0.5, [0.0, 0.0], 0.0, 0.0, 0.5, &[]);
+        let (_, _, angle, _) = spin_step(Vec3::new(1.0, 0.0, 0.0), -2.0, 0.5, [0.0, 0.0], 0.0, 0.0, 0.5, &[]);
         assert_eq!(angle, (0.5 * -2.0 * f64::from(MESH_PARTICLE_TWO_PI) + 0.5) as f32);
         assert_eq!(MESH_PARTICLE_TWO_PI, std::f32::consts::TAU);
     }
@@ -621,12 +651,12 @@ mod tests {
     /// 0x005ACD1F-0x005ACD41: no spin and no acceleration leave both the spin and the angle.
     #[test]
     fn no_spin_and_no_acceleration_leave_the_spin_and_the_angle() {
-        let (v, spin, angle, used) = spin_step([1.0, 0.0, 0.0], 0.0, 0.75, [0.0, 0.0], 1.0, 0.0, 0.5, &[]);
-        assert_eq!((v, spin, angle, used), ([1.0, 0.0, 0.0], 0.0, 0.75, 0));
+        let (v, spin, angle, used) = spin_step(Vec3::new(1.0, 0.0, 0.0), 0.0, 0.75, [0.0, 0.0], 1.0, 0.0, 0.5, &[]);
+        assert_eq!((v, spin, angle, used), (Vec3::new(1.0, 0.0, 0.0), 0.0, 0.75, 0));
     }
 
     /// A target at `position`, its pull `attraction` within `radius`, killing on a hit or not.
-    fn aim(position: [f32; 3], attraction: f32, radius: f32, kill_when_hit: bool) -> Option<MeshParticleTarget> {
+    fn aim(position: Vec3, attraction: f32, radius: f32, kill_when_hit: bool) -> Option<MeshParticleTarget> {
         Some(MeshParticleTarget {
             position,
             attraction,
@@ -650,54 +680,90 @@ mod tests {
     fn the_hit_reads_the_distance_from_before_the_pull() {
         // Moved to 0.5, the target 1 m on; pulled 0.75 m, 0.25 m left; the step of 0.5 m passes that but not the 1 m.
         let (p, v, age) = step(
-            [0.0; 3],
-            [4.0, 0.0, 0.0],
+            Vec3::ZERO,
+            Vec3::new(4.0, 0.0, 0.0),
             0.5,
             0.0,
-            [0.0; 3],
+            Vec3::ZERO,
             0.0,
-            aim([1.5, 0.0, 0.0], 6.0, MESH_PARTICLE_EVERYWHERE, true),
+            aim(Vec3::new(1.5, 0.0, 0.0), 6.0, MESH_PARTICLE_EVERYWHERE, true),
             0.125,
         );
-        assert_eq!(p, [1.25, 0.0, 0.0]);
-        assert_eq!(v, [4.0, 0.0, 0.0]);
+        assert_eq!(p, Vec3::new(1.25, 0.0, 0.0));
+        assert_eq!(v, Vec3::new(4.0, 0.0, 0.0));
         assert_eq!(age, 0.5);
     }
 
     /// 0x005AC69A-0x005AC762: v' = (v + v a dt) + A dt, the two additions in that order.
     #[test]
     fn the_velocity_takes_its_own_acceleration_then_the_worlds() {
-        let (_, v, _) = step([0.0; 3], [1.0, 2.0, 4.0], 0.25, 0.5, [1.0, 0.0, -2.0], 0.0, None, 0.25);
-        assert_eq!(v, [1.375, 2.25, 4.0]);
+        let (_, v, _) = step(
+            Vec3::ZERO,
+            Vec3::new(1.0, 2.0, 4.0),
+            0.25,
+            0.5,
+            Vec3::new(1.0, 0.0, -2.0),
+            0.0,
+            None,
+            0.25,
+        );
+        assert_eq!(v, Vec3::new(1.375, 2.25, 4.0));
         // 1 + 2^-24 rounds back to 1 before the world's 2^-24 is added; the other order would reach 1 + 2^-23.
         let tiny = f32::EPSILON / 2.0;
-        let (_, v, _) = step([0.0; 3], [1.0, 0.0, 0.0], 1.0, tiny, [tiny, 0.0, 0.0], 0.0, None, 1.0);
-        assert_eq!(v[0], 1.0);
+        let (_, v, _) = step(
+            Vec3::ZERO,
+            Vec3::new(1.0, 0.0, 0.0),
+            1.0,
+            tiny,
+            Vec3::new(tiny, 0.0, 0.0),
+            0.0,
+            None,
+            1.0,
+        );
+        assert_eq!(v.x, 1.0);
     }
 
     /// 0x005AC765-0x005AC7E4: the position moves by (v' + (v a dt / 2 + A dt / 2) dt) dt.
     #[test]
     fn the_position_moves_by_the_new_velocity_and_half_the_change() {
-        let (p, _, _) = step([0.0; 3], [1.0, 2.0, 4.0], 0.25, 0.5, [1.0, 0.0, -2.0], 0.0, None, 0.25);
-        assert_eq!(p, [0.355_468_75, 0.570_312_5, 1.0]);
+        let (p, _, _) = step(
+            Vec3::ZERO,
+            Vec3::new(1.0, 2.0, 4.0),
+            0.25,
+            0.5,
+            Vec3::new(1.0, 0.0, -2.0),
+            0.0,
+            None,
+            0.25,
+        );
+        assert_eq!(p, Vec3::new(0.355_468_75, 0.570_312_5, 1.0));
     }
 
     /// 0x005AC7D1-0x005AC81E: z falls by (t^2 - (t - dt)^2) / 2 x -9.8 x gravity, t being the age given (already aged);
     /// the velocity is left.
     #[test]
     fn gravity_drops_the_place_between_the_age_less_dt_and_the_age() {
-        let (p, v, _) = step([0.0; 3], [0.0; 3], 1.0, 0.0, [0.0; 3], 2.0, None, 0.5);
+        let (p, v, _) = step(Vec3::ZERO, Vec3::ZERO, 1.0, 0.0, Vec3::ZERO, 2.0, None, 0.5);
         let fall = ((1.0 - 0.25) * MESH_PARTICLE_HALF * MESH_PARTICLE_FALL * 2.0) as f32;
-        assert_eq!(p, [0.0, 0.0, fall]);
-        assert_eq!(v, [0.0; 3]);
+        assert_eq!(p, Vec3::new(0.0, 0.0, fall));
+        assert_eq!(v, Vec3::ZERO);
     }
 
     /// 0x005AC821: without a target there is neither a pull nor a hit.
     #[test]
     fn without_a_target_there_is_no_pull_and_no_hit() {
-        let (p, v, age) = step([0.0; 3], [8.0, 0.0, 0.0], 0.5, 0.0, [0.0; 3], 0.0, None, 0.5);
-        assert_eq!(p, [4.0, 0.0, 0.0]);
-        assert_eq!(v, [8.0, 0.0, 0.0]);
+        let (p, v, age) = step(
+            Vec3::ZERO,
+            Vec3::new(8.0, 0.0, 0.0),
+            0.5,
+            0.0,
+            Vec3::ZERO,
+            0.0,
+            None,
+            0.5,
+        );
+        assert_eq!(p, Vec3::new(4.0, 0.0, 0.0));
+        assert_eq!(v, Vec3::new(8.0, 0.0, 0.0));
         assert_eq!(age, 0.5);
     }
 
@@ -706,40 +772,40 @@ mod tests {
     #[test]
     fn the_pull_runs_along_the_target_or_nearer_along_the_velocity() {
         let (p, _, _) = step(
-            [0.0; 3],
-            [0.0; 3],
+            Vec3::ZERO,
+            Vec3::ZERO,
             0.5,
             0.0,
-            [0.0; 3],
+            Vec3::ZERO,
             0.0,
-            aim([3.0, 4.0, 0.0], 10.0, -1.0, false),
+            aim(Vec3::new(3.0, 4.0, 0.0), 10.0, -1.0, false),
             0.5,
         );
         let k = 1.0f32 / 5.0;
-        assert_eq!(p, [5.0 * (k * 3.0), 5.0 * (k * 4.0), 0.0]);
+        assert_eq!(p, Vec3::new(5.0 * (k * 3.0), 5.0 * (k * 4.0), 0.0));
         // Moved onto the target by its velocity: the pull goes on along the velocity.
         let (p, _, _) = step(
-            [0.0; 3],
-            [0.0, 2.0, 0.0],
+            Vec3::ZERO,
+            Vec3::new(0.0, 2.0, 0.0),
             0.5,
             0.0,
-            [0.0; 3],
+            Vec3::ZERO,
             0.0,
-            aim([0.0, 1.0, 0.0], 2.0, -1.0, false),
+            aim(Vec3::new(0.0, 1.0, 0.0), 2.0, -1.0, false),
             0.5,
         );
-        assert_eq!(p, [0.0, 2.0, 0.0]);
+        assert_eq!(p, Vec3::new(0.0, 2.0, 0.0));
         let (p, _, _) = step(
-            [0.0; 3],
-            [0.0; 3],
+            Vec3::ZERO,
+            Vec3::ZERO,
             0.5,
             0.0,
-            [0.0; 3],
+            Vec3::ZERO,
             0.0,
-            aim([0.0; 3], 2.0, -1.0, false),
+            aim(Vec3::ZERO, 2.0, -1.0, false),
             0.5,
         );
-        assert_eq!(p, [1.0, 0.0, 0.0]);
+        assert_eq!(p, Vec3::new(1.0, 0.0, 0.0));
     }
 
     /// 0x005AC8BE-0x005AC937: radius -1 pulls by attraction x dt anywhere; else only strictly within the radius (never for
@@ -748,23 +814,23 @@ mod tests {
     fn the_pull_falls_off_to_the_radius_and_reaches_everywhere_at_minus_1() {
         let pulled = |radius: f32, attraction: f32| {
             step(
-                [0.0; 3],
-                [0.0; 3],
+                Vec3::ZERO,
+                Vec3::ZERO,
                 0.5,
                 0.0,
-                [0.0; 3],
+                Vec3::ZERO,
                 0.0,
-                aim([2.0, 0.0, 0.0], attraction, radius, false),
+                aim(Vec3::new(2.0, 0.0, 0.0), attraction, radius, false),
                 0.5,
             )
         };
-        assert_eq!(pulled(4.0, 2.0).0, [0.5, 0.0, 0.0]);
-        assert_eq!(pulled(4.0, 2.0).1, [0.0; 3]);
-        assert_eq!(pulled(2.0, 2.0).0, [0.0; 3], "at the radius: none");
-        assert_eq!(pulled(-3.0, 2.0).0, [0.0; 3], "a negative radius: none");
-        assert_eq!(pulled(0.0, 2.0).0, [0.0; 3]);
-        assert_eq!(pulled(MESH_PARTICLE_EVERYWHERE, 2.0).0, [1.0, 0.0, 0.0]);
-        assert_eq!(pulled(MESH_PARTICLE_EVERYWHERE, -2.0).0, [-1.0, 0.0, 0.0]);
+        assert_eq!(pulled(4.0, 2.0).0, Vec3::new(0.5, 0.0, 0.0));
+        assert_eq!(pulled(4.0, 2.0).1, Vec3::ZERO);
+        assert_eq!(pulled(2.0, 2.0).0, Vec3::ZERO, "at the radius: none");
+        assert_eq!(pulled(-3.0, 2.0).0, Vec3::ZERO, "a negative radius: none");
+        assert_eq!(pulled(0.0, 2.0).0, Vec3::ZERO);
+        assert_eq!(pulled(MESH_PARTICLE_EVERYWHERE, 2.0).0, Vec3::new(1.0, 0.0, 0.0));
+        assert_eq!(pulled(MESH_PARTICLE_EVERYWHERE, -2.0).0, Vec3::new(-1.0, 0.0, 0.0));
     }
 
     /// 0x005AC93A-0x005AC985: with the kill flag, a speed x dt past the distance (taken before the pull) ages the particle
@@ -774,13 +840,13 @@ mod tests {
         // Moved to -1, the target 0.5 on: 1 m in the step passes it.
         let hit = |target: f32, kill: bool| {
             step(
-                [0.0; 3],
-                [-1.0, 0.0, 0.0],
+                Vec3::ZERO,
+                Vec3::new(-1.0, 0.0, 0.0),
                 0.5,
                 0.0,
-                [0.0; 3],
+                Vec3::ZERO,
                 0.0,
-                aim([target, 0.0, 0.0], 0.0, 0.0, kill),
+                aim(Vec3::new(target, 0.0, 0.0), 0.0, 0.0, kill),
                 1.0,
             )
             .2

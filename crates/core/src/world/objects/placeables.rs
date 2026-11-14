@@ -1,6 +1,8 @@
 //! A placeable's state controller: its row for a state, the state set, and a dead placeable removed by its type.
 
 use super::{PLACEABLE_STATE, PLACEABLE_STATE_BEFORE, PLACEABLE_TRANSITION};
+use crate::math::Vec2;
+use crate::math::Vec3;
 use crate::vm::functions::Functions;
 use crate::world::ObjectType;
 
@@ -425,11 +427,11 @@ pub fn placeable_update_turn(
 
 /// `CCPlaceable::GetNearestPointInList` (0x0074F650): of the model's use points (`CollectNodePoints` 0x00751EA0, the host's
 /// [`Data::use_points`](crate::world::game::Data::use_points)) the one nearest `from`; with none, the placeable's own place.
-pub fn nearest_use_point(placeable_at: [f32; 3], points: &[[f32; 3]], from: [f32; 3]) -> [f32; 3] {
+pub fn nearest_use_point(placeable_at: Vec3, points: &[Vec3], from: Vec3) -> Vec3 {
     points
         .iter()
         .copied()
-        .map(|p| (p, (0..3).map(|i| (p[i] - from[i]).powi(2)).sum::<f32>()))
+        .map(|p| (p, p.distance_squared(from)))
         .min_by(|a, b| a.1.total_cmp(&b.1))
         .map_or(placeable_at, |(p, _)| p)
 }
@@ -442,20 +444,16 @@ pub fn jump_point_of_placeable(
     world: &crate::world::World,
     data: Option<&dyn crate::world::game::Data>,
     target: u32,
-) -> Option<([f32; 3], [f32; 3])> {
+) -> Option<(Vec3, Vec3)> {
     let t = world.get(target).filter(|t| t.kind == ObjectType::Placeable)?;
     let points = data.map(|d| d.use_points(target)).unwrap_or_default();
     let spot = nearest_use_point(t.position, &points, t.position);
-    let d = [
-        t.position[0] - spot[0],
-        t.position[1] - spot[1],
-        t.position[2] - spot[2],
-    ];
-    let len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+    let d = t.position - spot;
+    let len = d.length();
     let face = if len > 0.0 {
-        [d[0] / len, d[1] / len, d[2] / len]
+        Vec3::new(d.x / len, d.y / len, d.z / len)
     } else {
-        [0.0; 3]
+        Vec3::ZERO
     };
     Some((spot, face))
 }
@@ -535,17 +533,14 @@ pub fn model_top_height(table: Option<f32>, corner_z: Option<[f32; 8]>, z: f32) 
 /// (max, 0), (max, max), (0, max)) grown by half a cell (+0x30 * 0.5) outward, turned by the facing (`Quaternion::FromTo`
 /// of +y to the facing) and moved to the placeable's place, then tested as a polygon in x and y (`Geometry::PointInPolygon2D`).
 /// A placeable with no patch for its state covers nothing.
-pub fn patch_covers(corners: &[[f32; 2]; 4], cell: f32, facing: [f32; 2], at: [f32; 2], point: [f32; 2]) -> bool {
+pub fn patch_covers(corners: &[Vec2; 4], cell: f32, facing: Vec2, at: Vec2, point: Vec2) -> bool {
     let h = cell * 0.5;
     let grow = [[-h, -h], [h, -h], [h, h], [-h, h]];
-    let poly: Vec<[f32; 2]> = (0..4)
+    let poly: Vec<Vec2> = (0..4)
         .map(|i| {
-            let (x, y) = (corners[i][0] + grow[i][0], corners[i][1] + grow[i][1]);
+            let (x, y) = (corners[i].x + grow[i][0], corners[i].y + grow[i][1]);
             // The rotation taking (0, 1) to the facing.
-            [
-                x * facing[1] + y * facing[0] + at[0],
-                -x * facing[0] + y * facing[1] + at[1],
-            ]
+            Vec2::new(x * facing.y + y * facing.x + at.x, -x * facing.x + y * facing.y + at.y)
         })
         .collect();
     crate::world::interact::contains_point(point, &poly)
@@ -582,8 +577,8 @@ mod rules {
     use crate::world::World;
 
     fn placeable(w: &mut World) -> u32 {
-        let area = w.add(ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
-        w.add(ObjectType::Placeable, "p", "p", area, [0.0; 3])
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO)
     }
 
     /// A container emptied and killed goes quiet, and answers to a use again once something is put in it (0x0074E8E0, 0x0074BE00).
@@ -622,7 +617,7 @@ mod rules {
 
     /// An item of a base item put in a placeable's inventory, at its end.
     fn give(w: &mut World, p: u32, base: i32) -> u32 {
-        let id = w.add(ObjectType::Item, "i", "i", crate::vm::value::OBJECT_INVALID, [0.0; 3]);
+        let id = w.add(ObjectType::Item, "i", "i", crate::vm::value::OBJECT_INVALID, Vec3::ZERO);
         let t = crate::items::ItemTemplate {
             base_item: base,
             stack: 1,
@@ -835,17 +830,17 @@ mod rules {
             fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
                 None
             }
-            fn use_points(&self, _: u32) -> Vec<[f32; 3]> {
-                vec![[5.0, 0.0, 0.0], [0.0, 2.0, 0.0]]
+            fn use_points(&self, _: u32) -> Vec<Vec3> {
+                vec![Vec3::new(5.0, 0.0, 0.0), Vec3::new(0.0, 2.0, 0.0)]
             }
         }
         let mut w = World::default();
         let p = placeable(&mut w);
         let (spot, face) = jump_point_of_placeable(&w, Some(&Points), p).unwrap();
-        assert_eq!(spot, [0.0, 2.0, 0.0]);
-        assert_eq!(face, [0.0, -1.0, 0.0]);
+        assert_eq!(spot, Vec3::new(0.0, 2.0, 0.0));
+        assert_eq!(face, Vec3::new(0.0, -1.0, 0.0));
         let (spot, face) = jump_point_of_placeable(&w, None, p).unwrap();
-        assert_eq!((spot, face), ([0.0; 3], [0.0; 3]));
+        assert_eq!((spot, face), (Vec3::ZERO, Vec3::ZERO));
     }
 
     /// The interactive sparkle is for a usable container with something in it (0x0074E940).
@@ -898,14 +893,43 @@ mod rules {
     #[test]
     fn a_patch_covers_its_cells_and_their_margin_turned_with_the_placeable() {
         // A 2 by 1 cell patch of 1 m cells: cell centres at x 0 and 1, y 0.
-        let corners = [[0.0, 0.0], [1.0, 0.0], [1.0, 0.0], [0.0, 0.0]];
-        let up = [0.0, 1.0];
-        assert!(patch_covers(&corners, 1.0, up, [10.0, 10.0], [10.2, 10.1]));
-        assert!(!patch_covers(&corners, 1.0, up, [10.0, 10.0], [10.0, 10.8]));
+        let corners = [
+            Vec2::new(0.0, 0.0),
+            Vec2::new(1.0, 0.0),
+            Vec2::new(1.0, 0.0),
+            Vec2::new(0.0, 0.0),
+        ];
+        let up = Vec2::new(0.0, 1.0);
+        assert!(patch_covers(
+            &corners,
+            1.0,
+            up,
+            Vec2::new(10.0, 10.0),
+            Vec2::new(10.2, 10.1)
+        ));
+        assert!(!patch_covers(
+            &corners,
+            1.0,
+            up,
+            Vec2::new(10.0, 10.0),
+            Vec2::new(10.0, 10.8)
+        ));
         // Turned to face +x, the long side lies along y.
-        let east = [1.0, 0.0];
-        assert!(patch_covers(&corners, 1.0, east, [10.0, 10.0], [10.0, 9.0]));
-        assert!(!patch_covers(&corners, 1.0, east, [10.0, 10.0], [11.2, 10.0]));
+        let east = Vec2::new(1.0, 0.0);
+        assert!(patch_covers(
+            &corners,
+            1.0,
+            east,
+            Vec2::new(10.0, 10.0),
+            Vec2::new(10.0, 9.0)
+        ));
+        assert!(!patch_covers(
+            &corners,
+            1.0,
+            east,
+            Vec2::new(10.0, 10.0),
+            Vec2::new(11.2, 10.0)
+        ));
     }
 
     /// The `placeable_types` (table 93) `Height` of row 4 only.
@@ -945,8 +969,8 @@ mod rules {
     #[test]
     fn a_modelled_placeables_height_is_its_types_row() {
         let mut w = World::default();
-        let area = w.add(ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
-        let p = w.add(ObjectType::Placeable, "p", "p", area, [0.0, 0.0, 5.0]);
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::new(0.0, 0.0, 5.0));
         w.get_mut(p).unwrap().appearance = 4;
         assert_eq!(super::super::get_height(&w, Some(&TopHeight(2.5)), p, true), 2.5);
         w.get_mut(p).unwrap().appearance = 5;
@@ -1008,6 +1032,7 @@ mod rules {
 /// (0x00750B10) and what the pointer meets (0x006A8860).
 #[cfg(test)]
 mod placeable_rule_tests {
+    use crate::math::Vec3;
     use crate::script_commands::SET_PLACEABLE_STATE;
     use crate::test_support::world;
     use crate::{
@@ -1075,7 +1100,7 @@ mod placeable_rule_tests {
 
     /// A placeable of an appearance, in a world.
     fn placeable(w: &mut World, area: u32, appearance: i32) -> u32 {
-        let p = w.add(ObjectType::Placeable, "p", "p", area, [0.0; 3]);
+        let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
         w.get_mut(p).unwrap().appearance = appearance;
         p
     }
@@ -1195,8 +1220,8 @@ mod placeable_rule_tests {
     /// A creature outside the party (its own backpack), a locked placeable needing a key tagged `key`, and the Unlock action (3).
     fn lock() -> (World, u32, u32) {
         let mut w = World::default();
-        let creature = w.add(ObjectType::Creature, "c", "c", w.module(), [0.0; 3]);
-        let chest = w.add(ObjectType::Placeable, "chest", "chest", w.module(), [0.0; 3]);
+        let creature = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
+        let chest = w.add(ObjectType::Placeable, "chest", "chest", w.module(), Vec3::ZERO);
         let o = w.get_mut(chest).unwrap();
         o.state.insert("key_required", 1);
         o.strings.insert("key_tag", "key".into());
@@ -1210,13 +1235,13 @@ mod placeable_rule_tests {
         let (mut w, creature, chest) = lock();
         assert!(can_perform_placeable_action(&mut w, None, creature, chest, 1));
         assert!(!can_perform_placeable_action(&mut w, None, creature, chest, 3));
-        let key = w.add(ObjectType::Item, "key", "key", w.module(), [0.0; 3]);
+        let key = w.add(ObjectType::Item, "key", "key", w.module(), Vec3::ZERO);
         w.get_mut(creature).unwrap().inventory.push(key);
         assert!(can_perform_placeable_action(&mut w, None, creature, chest, 3));
         // No key tag at all is the empty tag: an item with an empty tag opens it.
         w.get_mut(chest).unwrap().strings.remove("key_tag");
         assert!(!can_perform_placeable_action(&mut w, None, creature, chest, 3));
-        let blank = w.add(ObjectType::Item, "", "blank", w.module(), [0.0; 3]);
+        let blank = w.add(ObjectType::Item, "", "blank", w.module(), Vec3::ZERO);
         w.get_mut(creature).unwrap().inventory.push(blank);
         assert!(can_perform_placeable_action(&mut w, None, creature, chest, 3));
     }
@@ -1258,7 +1283,7 @@ mod placeable_rule_tests {
         assert!(w.get(p).is_none());
         assert_eq!(destroy::due_at(&w, p), Some(DESTROY_DUE), "the event stays queued");
         // The area comes back before it falls due: the object of that id is destroyed when it is due.
-        let back = w.add_as(Some(p), ObjectType::Placeable, "p", "", area, [0.0; 3]);
+        let back = w.add_as(Some(p), ObjectType::Placeable, "p", "", area, Vec3::ZERO);
         assert_eq!(back, p);
         w.now = DESTROY_DUE;
         w.destroy_due();
@@ -1272,7 +1297,7 @@ mod placeable_rule_tests {
         w.now += DESTROY_DELAY;
         w.destroy_due();
         assert_eq!(destroy::due_at(&w, q), None);
-        let later = w.add_as(Some(q), ObjectType::Placeable, "q", "", area, [0.0; 3]);
+        let later = w.add_as(Some(q), ObjectType::Placeable, "q", "", area, Vec3::ZERO);
         w.destroy_due();
         assert!(w.get(later).is_some());
     }

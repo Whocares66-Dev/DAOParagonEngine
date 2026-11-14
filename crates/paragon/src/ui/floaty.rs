@@ -42,6 +42,7 @@ use crate::render::glow::ObjectGlow;
 use crate::render::render_path::PathCamera;
 use crate::scripting::ScriptWorld;
 use crate::ui::gui::SharedTree;
+use crate::vector::ToGlam;
 use crate::world::level::{Install, LevelRoot};
 use bevy::prelude::*;
 use paragon_core::cast::{ActionBarSent, SubActionProgress, wants_action_bar};
@@ -874,7 +875,7 @@ impl Frame<'_> {
     fn raised(&self, owner: u32) -> Option<Vec3> {
         let o = self.w.get(owner)?;
         self.in_world(o)
-            .then(|| Vec3::from_array(o.position) + Vec3::Z * (self.height(o) + ABOVE))
+            .then(|| o.position.glam() + Vec3::Z * (self.height(o) + ABOVE))
     }
 
     /// The creature's cached IsHostile (+0x4E8): hostile to the party's group (`OnGroupChanged` 0x006B8250 sets it from the party's
@@ -944,7 +945,7 @@ impl Scene for Frame<'_> {
         let o = self.w.get(owner).filter(|o| o.kind == ObjectType::Creature)?;
         let (kind, shows) = creature_arrow(o, self.area, self.members.contains(&owner), self.mode, self.tactical);
         // The owner's place raised by its height (0x00696152; the fit to the running game's arrow says the same).
-        let at = Vec3::from_array(o.position) + Vec3::Z * self.height(o);
+        let at = o.position.glam() + Vec3::Z * self.height(o);
         Some((kind, shows, self.view.get_offscreen_indicator_position(at)))
     }
 }
@@ -1171,8 +1172,8 @@ fn requests_taken(layer: &mut FloatyLayer, f: &Frame, options: &Choices, request
                 };
                 if f.members.contains(&target)
                     && f.hostile(damager)
-                    && f.view.on_screen(Vec3::from_array(t.position))
-                    && !f.view.on_screen(Vec3::from_array(d.position))
+                    && f.view.on_screen(t.position.glam())
+                    && !f.view.on_screen(d.position.glam())
                 {
                     layer.signal_damage(damager, paragon_core::is_hostile(f.w, damager));
                 }
@@ -1219,7 +1220,7 @@ fn markers(layer: &mut FloatyLayer, f: &Frame, glow: &ObjectGlow, highlighted: O
             continue;
         }
         let in_world = f.in_world(o);
-        let to_camera = Vec3::from_array(o.position).distance(eye);
+        let to_camera = o.position.glam().distance(eye);
         let interactive = o.state.get("interactive").copied().unwrap_or(1) != 0;
         let lit = glow.key || highlighted == Some(id);
         if explore {
@@ -3022,7 +3023,15 @@ mod tests {
     /// A world with `n` creatures in area 1, their ids.
     fn area_creatures(w: &mut paragon_core::World, n: usize) -> Vec<u32> {
         (0..n)
-            .map(|i| w.add(ObjectType::Creature, &format!("c{i}"), "", 1, [0.0; 3]))
+            .map(|i| {
+                w.add(
+                    ObjectType::Creature,
+                    &format!("c{i}"),
+                    "",
+                    1,
+                    paragon_core::math::Vec3::ZERO,
+                )
+            })
             .collect()
     }
 
@@ -3069,7 +3078,7 @@ mod tests {
     fn on_show_0x00725200_other_areas_objects_are_left_alone() {
         let mut w = paragon_core::World::default();
         let here = area_creatures(&mut w, 1)[0];
-        let there = w.add(ObjectType::Creature, "far", "", 2, [0.0; 3]);
+        let there = w.add(ObjectType::Creature, "far", "", 2, paragon_core::math::Vec3::ZERO);
         let mut layer = FloatyLayer::default();
         layer.show_floaty_icon(there, "PlotGiver");
         let kept = icons_of(&layer, there);
@@ -3084,7 +3093,7 @@ mod tests {
     fn on_show_0x00725200_every_object_of_the_area_is_given_its_marker() {
         let mut w = paragon_core::World::default();
         let all = area_creatures(&mut w, 4);
-        let placeable = w.add(ObjectType::Placeable, "chest", "", 1, [0.0; 3]);
+        let placeable = w.add(ObjectType::Placeable, "chest", "", 1, paragon_core::math::Vec3::ZERO);
         let mut layer = FloatyLayer::default();
         layer.on_show(&w, Some(1), |_, _| "PlotGiver");
         for id in all.iter().chain([&placeable]) {

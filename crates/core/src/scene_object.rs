@@ -17,6 +17,7 @@
 //! - `Object::SetUniformScale` (0x00545330): a scale other than the one held is kept, and the object's box is made again
 //!   as its model's box times that scale.
 
+use crate::math::Vec3;
 /// The object's flag 1: shown (SCENE.md; 0x00543B40's proxy and the node flag read it).
 pub const SHOWN: u32 = 0x1;
 /// The object's flag 2: the second half of the node-visible test of `OnFlagsChanged` (set, the nodes are hidden).
@@ -179,8 +180,8 @@ impl ObjectTint {
 /// world translation.
 #[derive(Debug, Clone, Copy)]
 pub struct NodeBox {
-    pub bounds: Option<([f32; 3], [f32; 3])>,
-    pub world_translation: [f32; 3],
+    pub bounds: Option<(Vec3, Vec3)>,
+    pub world_translation: Vec3,
 }
 
 /// `ComputeBoundsFromMeshNodes` (0x00549140): the least box holding every node's box moved to the node's place, relative to
@@ -190,9 +191,14 @@ pub struct NodeBox {
 /// stack, rounded to a float once (0x005493A9). The fold keeps the held corner unless the moved one is strictly beyond it:
 /// min takes the node's only when the held is greater (`TEST AH, 0x41`, `JZ` at 0x005493DE), max only when the held is less
 /// (`TEST AH, 0x5`, `JNP` at 0x0054946E), so an equal or unordered compare keeps the held value.
-pub fn bounds_from_mesh_nodes(place: [f32; 3], nodes: &[NodeBox]) -> ([f32; 3], [f32; 3]) {
-    let moved = |corner: [f32; 3], at: [f32; 3]| -> [f32; 3] {
-        std::array::from_fn(|i| ((f64::from(corner[i]) + f64::from(at[i])) - f64::from(place[i])) as f32)
+pub fn bounds_from_mesh_nodes(place: Vec3, nodes: &[NodeBox]) -> (Vec3, Vec3) {
+    let moved = |corner: Vec3, at: Vec3| -> [f32; 3] {
+        let one = |corner: f32, at: f32, place: f32| ((f64::from(corner) + f64::from(at)) - f64::from(place)) as f32;
+        [
+            one(corner.x, at.x, place.x),
+            one(corner.y, at.y, place.y),
+            one(corner.z, at.z, place.z),
+        ]
     };
     let mut min = [0.0f32; 3];
     let mut max = [0.0f32; 3];
@@ -215,7 +221,7 @@ pub fn bounds_from_mesh_nodes(place: [f32; 3], nodes: &[NodeBox]) -> ([f32; 3], 
             }
         }
     }
-    (min, max)
+    (Vec3::from_array(min), Vec3::from_array(max))
 }
 
 /// The uniform scale an object is made with: `Object::Object` 0x0054F990 stores 1.0 (`FLD1` at 0x0054FA46, the store at
@@ -992,7 +998,7 @@ mod tests {
         assert_eq!(t.set_tint_alpha(0.25), [1.0, 0.0, 0.0, 0.25]);
     }
 
-    fn node(lo: [f32; 3], hi: [f32; 3], at: [f32; 3]) -> NodeBox {
+    fn node(lo: Vec3, hi: Vec3, at: Vec3) -> NodeBox {
         NodeBox {
             bounds: Some((lo, hi)),
             world_translation: at,
@@ -1002,34 +1008,56 @@ mod tests {
     /// With no node that has a box, both corners are the out-parameters' initial zeros (0x0054922F).
     #[test]
     fn bounds_without_a_box_are_zero() {
-        assert_eq!(bounds_from_mesh_nodes([5.0, 6.0, 7.0], &[]), ([0.0; 3], [0.0; 3]));
+        assert_eq!(
+            bounds_from_mesh_nodes(Vec3::new(5.0, 6.0, 7.0), &[]),
+            (Vec3::ZERO, Vec3::ZERO)
+        );
         let boxless = [NodeBox {
             bounds: None,
-            world_translation: [1.0, 2.0, 3.0],
+            world_translation: Vec3::new(1.0, 2.0, 3.0),
         }];
-        assert_eq!(bounds_from_mesh_nodes([5.0, 6.0, 7.0], &boxless), ([0.0; 3], [0.0; 3]));
+        assert_eq!(
+            bounds_from_mesh_nodes(Vec3::new(5.0, 6.0, 7.0), &boxless),
+            (Vec3::ZERO, Vec3::ZERO)
+        );
     }
 
     /// Each box is moved by its node's translation and by minus the object's place: (box + translation) - place.
     #[test]
     fn bounds_move_each_box_by_its_translation_less_the_place() {
-        let nodes = [node([-1.0, -2.0, -3.0], [1.0, 2.0, 3.0], [10.0, 20.0, 30.0])];
-        let (min, max) = bounds_from_mesh_nodes([4.0, 5.0, 6.0], &nodes);
-        assert_eq!(min, [5.0, 13.0, 21.0]);
-        assert_eq!(max, [7.0, 17.0, 27.0]);
+        let nodes = [node(
+            Vec3::new(-1.0, -2.0, -3.0),
+            Vec3::new(1.0, 2.0, 3.0),
+            Vec3::new(10.0, 20.0, 30.0),
+        )];
+        let (min, max) = bounds_from_mesh_nodes(Vec3::new(4.0, 5.0, 6.0), &nodes);
+        assert_eq!(min, Vec3::new(5.0, 13.0, 21.0));
+        assert_eq!(max, Vec3::new(7.0, 17.0, 27.0));
     }
 
     /// The bounds are the per-axis union of the moved boxes: least min, greatest max, each axis on its own.
     #[test]
     fn bounds_are_the_union_of_the_moved_boxes() {
         let nodes = [
-            node([-1.0, -1.0, 0.0], [1.0, 1.0, 2.0], [10.0, 0.0, 0.0]),
-            node([0.0, 0.0, 0.0], [1.0, 3.0, 1.0], [10.0, 0.0, 1.0]),
-            node([-4.0, 0.0, 0.0], [0.0, 0.0, 5.0], [10.0, 0.0, 0.0]),
+            node(
+                Vec3::new(-1.0, -1.0, 0.0),
+                Vec3::new(1.0, 1.0, 2.0),
+                Vec3::new(10.0, 0.0, 0.0),
+            ),
+            node(
+                Vec3::new(0.0, 0.0, 0.0),
+                Vec3::new(1.0, 3.0, 1.0),
+                Vec3::new(10.0, 0.0, 1.0),
+            ),
+            node(
+                Vec3::new(-4.0, 0.0, 0.0),
+                Vec3::new(0.0, 0.0, 5.0),
+                Vec3::new(10.0, 0.0, 0.0),
+            ),
         ];
-        let (min, max) = bounds_from_mesh_nodes([10.0, 0.0, 0.0], &nodes);
-        assert_eq!(min, [-4.0, -1.0, 0.0]);
-        assert_eq!(max, [1.0, 3.0, 5.0]);
+        let (min, max) = bounds_from_mesh_nodes(Vec3::new(10.0, 0.0, 0.0), &nodes);
+        assert_eq!(min, Vec3::new(-4.0, -1.0, 0.0));
+        assert_eq!(max, Vec3::new(1.0, 3.0, 5.0));
     }
 
     /// A node with no box (its slot 0x84 answers no, 0x005492A2) adds nothing, wherever it stands.
@@ -1038,30 +1066,37 @@ mod tests {
         let nodes = [
             NodeBox {
                 bounds: None,
-                world_translation: [-99.0, -99.0, -99.0],
+                world_translation: Vec3::new(-99.0, -99.0, -99.0),
             },
-            node([1.0, 1.0, 1.0], [2.0, 2.0, 2.0], [0.0; 3]),
+            node(Vec3::new(1.0, 1.0, 1.0), Vec3::new(2.0, 2.0, 2.0), Vec3::ZERO),
             NodeBox {
                 bounds: None,
-                world_translation: [99.0, 99.0, 99.0],
+                world_translation: Vec3::new(99.0, 99.0, 99.0),
             },
         ];
-        assert_eq!(bounds_from_mesh_nodes([0.0; 3], &nodes), ([1.0; 3], [2.0; 3]));
+        assert_eq!(
+            bounds_from_mesh_nodes(Vec3::ZERO, &nodes),
+            (Vec3::new(1.0, 1.0, 1.0), Vec3::new(2.0, 2.0, 2.0))
+        );
     }
 
     /// The first node with a box sets both corners (0x0054931B): a box wholly away from the place is not stretched to the
     /// initial zeros, on either side.
     #[test]
     fn bounds_start_from_the_first_box_not_from_zero() {
-        let above = [node([1.0, 2.0, 3.0], [4.0, 5.0, 6.0], [0.0; 3])];
+        let above = [node(Vec3::new(1.0, 2.0, 3.0), Vec3::new(4.0, 5.0, 6.0), Vec3::ZERO)];
         assert_eq!(
-            bounds_from_mesh_nodes([0.0; 3], &above),
-            ([1.0, 2.0, 3.0], [4.0, 5.0, 6.0])
+            bounds_from_mesh_nodes(Vec3::ZERO, &above),
+            (Vec3::new(1.0, 2.0, 3.0), Vec3::new(4.0, 5.0, 6.0))
         );
-        let below = [node([-6.0, -5.0, -4.0], [-3.0, -2.0, -1.0], [0.0; 3])];
+        let below = [node(
+            Vec3::new(-6.0, -5.0, -4.0),
+            Vec3::new(-3.0, -2.0, -1.0),
+            Vec3::ZERO,
+        )];
         assert_eq!(
-            bounds_from_mesh_nodes([0.0; 3], &below),
-            ([-6.0, -5.0, -4.0], [-3.0, -2.0, -1.0])
+            bounds_from_mesh_nodes(Vec3::ZERO, &below),
+            (Vec3::new(-6.0, -5.0, -4.0), Vec3::new(-3.0, -2.0, -1.0))
         );
     }
 
@@ -1071,32 +1106,47 @@ mod tests {
     fn bounds_keep_the_held_corner_on_a_tie_or_nan() {
         // A -0 translation keeps each corner's sign through the place's sum (-0 + +0 would be +0, as on the x87).
         let zero_then_negative_zero = [
-            node([0.0; 3], [-0.0; 3], [-0.0; 3]),
-            node([-0.0; 3], [0.0; 3], [-0.0; 3]),
+            node(Vec3::ZERO, Vec3::new(-0.0, -0.0, -0.0), Vec3::new(-0.0, -0.0, -0.0)),
+            node(Vec3::new(-0.0, -0.0, -0.0), Vec3::ZERO, Vec3::new(-0.0, -0.0, -0.0)),
         ];
-        let (min, max) = bounds_from_mesh_nodes([0.0; 3], &zero_then_negative_zero);
-        assert!(min.iter().all(|v| v.to_bits() == 0.0f32.to_bits()));
-        assert!(max.iter().all(|v| v.to_bits() == (-0.0f32).to_bits()));
+        let (min, max) = bounds_from_mesh_nodes(Vec3::ZERO, &zero_then_negative_zero);
+        assert!(min.to_array().iter().all(|v| v.to_bits() == 0.0f32.to_bits()));
+        assert!(max.to_array().iter().all(|v| v.to_bits() == (-0.0f32).to_bits()));
 
         let nan = f32::NAN;
-        let number_then_nan = [node([1.0; 3], [2.0; 3], [0.0; 3]), node([nan; 3], [nan; 3], [0.0; 3])];
-        assert_eq!(bounds_from_mesh_nodes([0.0; 3], &number_then_nan), ([1.0; 3], [2.0; 3]));
+        let number_then_nan = [
+            node(Vec3::new(1.0, 1.0, 1.0), Vec3::new(2.0, 2.0, 2.0), Vec3::ZERO),
+            node(Vec3::new(nan, nan, nan), Vec3::new(nan, nan, nan), Vec3::ZERO),
+        ];
+        assert_eq!(
+            bounds_from_mesh_nodes(Vec3::ZERO, &number_then_nan),
+            (Vec3::new(1.0, 1.0, 1.0), Vec3::new(2.0, 2.0, 2.0))
+        );
 
-        let nan_then_number = [node([nan; 3], [nan; 3], [0.0; 3]), node([-5.0; 3], [5.0; 3], [0.0; 3])];
-        let (min, max) = bounds_from_mesh_nodes([0.0; 3], &nan_then_number);
-        assert!(min.iter().chain(max.iter()).all(|v| v.is_nan()));
+        let nan_then_number = [
+            node(Vec3::new(nan, nan, nan), Vec3::new(nan, nan, nan), Vec3::ZERO),
+            node(Vec3::new(-5.0, -5.0, -5.0), Vec3::new(5.0, 5.0, 5.0), Vec3::ZERO),
+        ];
+        let (min, max) = bounds_from_mesh_nodes(Vec3::ZERO, &nan_then_number);
+        assert!(min.to_array().iter().chain(max.to_array().iter()).all(|v| v.is_nan()));
     }
 
     /// Min and max fold apart, each from its own corner of each box: an inverted box is taken as given, no swap.
     #[test]
     fn bounds_fold_min_and_max_apart() {
-        let inverted = [node([3.0, 3.0, 3.0], [1.0, 1.0, 1.0], [0.0; 3])];
-        assert_eq!(bounds_from_mesh_nodes([0.0; 3], &inverted), ([3.0; 3], [1.0; 3]));
+        let inverted = [node(Vec3::new(3.0, 3.0, 3.0), Vec3::new(1.0, 1.0, 1.0), Vec3::ZERO)];
+        assert_eq!(
+            bounds_from_mesh_nodes(Vec3::ZERO, &inverted),
+            (Vec3::new(3.0, 3.0, 3.0), Vec3::new(1.0, 1.0, 1.0))
+        );
         let nodes = [
-            node([3.0, 3.0, 3.0], [1.0, 1.0, 1.0], [0.0; 3]),
-            node([2.0, 2.0, 2.0], [0.0, 0.0, 0.0], [0.0; 3]),
+            node(Vec3::new(3.0, 3.0, 3.0), Vec3::new(1.0, 1.0, 1.0), Vec3::ZERO),
+            node(Vec3::new(2.0, 2.0, 2.0), Vec3::new(0.0, 0.0, 0.0), Vec3::ZERO),
         ];
-        assert_eq!(bounds_from_mesh_nodes([0.0; 3], &nodes), ([2.0; 3], [1.0; 3]));
+        assert_eq!(
+            bounds_from_mesh_nodes(Vec3::ZERO, &nodes),
+            (Vec3::new(2.0, 2.0, 2.0), Vec3::new(1.0, 1.0, 1.0))
+        );
     }
 
     /// 0x005464C1, 0x005464CC: no effect given, nothing is removed and the material laid stays.

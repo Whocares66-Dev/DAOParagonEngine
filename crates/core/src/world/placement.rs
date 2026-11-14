@@ -31,6 +31,8 @@
 //! creatures' controllers are tested as capsules of the same size at their positions (dead ones not: a corpse's
 //! controller is taken as gone).
 
+use crate::math::Vec2;
+use crate::math::Vec3;
 use crate::vm::functions::Functions;
 use crate::vm::value::OBJECT_INVALID;
 use crate::world::ObjectType;
@@ -72,14 +74,14 @@ impl Controller {
     /// Whether this controller at `feet` and another at theirs share a point: two vertical capsules, the distance between
     /// their segments within the radii's sum. Standalone reference for hosts without physics; Paragon supplies PhysX
     /// through `Data::controllers_overlap`.
-    pub fn overlaps(&self, feet: [f32; 3], other: &Controller, other_feet: [f32; 3]) -> bool {
-        let span = |c: &Controller, f: [f32; 3]| {
-            let mid = f[2] + c.above;
+    pub fn overlaps(&self, feet: Vec3, other: &Controller, other_feet: Vec3) -> bool {
+        let span = |c: &Controller, f: Vec3| {
+            let mid = f.z + c.above;
             (mid - c.height * 0.5, mid + c.height * 0.5)
         };
         let (a, b) = (span(self, feet), span(other, other_feet));
         let gap = (a.0 - b.1).max(b.0 - a.1).max(0.0);
-        let flat = (feet[0] - other_feet[0]).hypot(feet[1] - other_feet[1]);
+        let flat = (feet.x - other_feet.x).hypot(feet.y - other_feet.y);
         flat.hypot(gap) <= self.radius + other.radius
     }
 }
@@ -88,17 +90,17 @@ impl Controller {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Placed {
     pub controller: Controller,
-    pub feet: [f32; 3],
+    pub feet: Vec3,
 }
 
 impl Placed {
     /// Whether the segment `from` to `to` touches the capsule: the distance between it and the capsule's vertical segment
     /// within the radius.
-    pub fn meets_segment(&self, from: [f32; 3], to: [f32; 3]) -> bool {
-        let mid = self.feet[2] + self.controller.above;
+    pub fn meets_segment(&self, from: Vec3, to: Vec3) -> bool {
+        let mid = self.feet.z + self.controller.above;
         let half = self.controller.height * 0.5;
-        let base = [self.feet[0], self.feet[1], mid - half];
-        let top = [self.feet[0], self.feet[1], mid + half];
+        let base = Vec3::new(self.feet.x, self.feet.y, mid - half);
+        let top = Vec3::new(self.feet.x, self.feet.y, mid + half);
         segment_distance(from, to, base, top) <= self.controller.radius
     }
 }
@@ -108,7 +110,7 @@ impl Placed {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Disc {
     pub id: u32,
-    pub centre: [f32; 2],
+    pub centre: Vec2,
     pub radius: f32,
 }
 
@@ -120,18 +122,18 @@ pub struct Contact {
     pub limit_to_start_radii: bool,
     /// `testWalkTarget` with the mover's walk target creature (mover+0x94): its xy and radius; a blocker whose centre is
     /// within the two radii of it is no block, being what the mover walks to.
-    pub walk_target: Option<([f32; 2], f32)>,
+    pub walk_target: Option<(Vec2, f32)>,
 }
 
 /// `CreatureContactTest` (0x0073D570) for a creature the segment met: whether it is no block, with `radius` the sum of the
 /// mover's and the creature's plus 0.01 (`IsSegmentClearOfCreatures` 0x0073D780 passes the `radius` it computed at 0x0073D780's
 /// decompile, the creature's movement radius + the mover's + 0.01, to the test at 0x0073DC34 and 0x0073DCA2, as it uses it for the circle).
-fn contact_allows(contact: &Contact, start: [f32; 2], creature: &Disc, radius: f32) -> bool {
-    if contact.limit_to_start_radii && (start[0] - creature.centre[0]).hypot(start[1] - creature.centre[1]) <= radius {
+fn contact_allows(contact: &Contact, start: Vec2, creature: &Disc, radius: f32) -> bool {
+    if contact.limit_to_start_radii && (start.x - creature.centre.x).hypot(start.y - creature.centre.y) <= radius {
         return true;
     }
     if let Some((target, target_radius)) = contact.walk_target {
-        let d = (target[0] - creature.centre[0]).powi(2) + (target[1] - creature.centre[1]).powi(2);
+        let d = target.distance_squared(creature.centre);
         if d < (target_radius + creature.radius).powi(2) {
             return true;
         }
@@ -139,29 +141,33 @@ fn contact_allows(contact: &Contact, start: [f32; 2], creature: &Disc, radius: f
     false
 }
 
+/// How near in x and in y a segment's ends are for `CCArea::IsSegmentClearOfCreatures` (0x0073D780) to take it as of no
+/// length.
+const NO_LENGTH: f32 = 1e-6;
+
 /// `CCArea::IsSegmentClearOfCreatures` (0x0073D780): whether the xy segment `from` to `to`, walked by a mover of
 /// `mover_radius` + 0.01 (0xAE7FF0), meets no creature of `discs` that blocks. A segment of no length is clear. Each disc is
 /// the circle of its radius plus the mover's; the contact test ([`Contact`]) lets a met creature through. Answers the first
 /// blocker's id, as the exe's out argument has it. The list is the caller's candidates after the exe's filters (the mover,
 /// the dead, those not shown or not active: [`Functions::safe_probe`]); the exe's x-sorted +-6 m window is only a cull.
 pub fn segment_clear_of_creatures(
-    from: [f32; 2],
-    to: [f32; 2],
+    from: Vec2,
+    to: Vec2,
     mover_radius: f32,
     discs: &[Disc],
     contact: &Contact,
 ) -> Result<(), u32> {
-    if (from[0] - to[0]).abs() < 1e-6 && (from[1] - to[1]).abs() < 1e-6 {
+    if (from.x - to.x).abs() < NO_LENGTH && (from.y - to.y).abs() < NO_LENGTH {
         return Ok(());
     }
     let mover = mover_radius + 0.01;
     for d in discs {
         let reach = d.radius + mover;
         let distance = segment_distance(
-            [from[0], from[1], 0.0],
-            [to[0], to[1], 0.0],
-            [d.centre[0], d.centre[1], 0.0],
-            [d.centre[0], d.centre[1], 0.0],
+            Vec3::new(from.x, from.y, 0.0),
+            Vec3::new(to.x, to.y, 0.0),
+            Vec3::new(d.centre.x, d.centre.y, 0.0),
+            Vec3::new(d.centre.x, d.centre.y, 0.0),
         );
         if distance <= reach && !contact_allows(contact, from, d, reach) {
             return Err(d.id);
@@ -175,10 +181,10 @@ pub fn segment_clear_of_creatures(
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum SafeSearch {
     /// Answer 1, `out` written: the point itself if it is safe, else the first safe point of the rings about it.
-    Found([f32; 3]),
+    Found(Vec3),
     /// Answer 0, `out` written: the point on the ground, where the search ended before the rings (the point is blocked by
     /// the level's geometry under the reachable flag's sphere test, returned at 0x0073E496; or the grid has no cell size, returned at 0x0073E4D1).
-    Stopped([f32; 3]),
+    Stopped(Vec3),
     /// Answer 0, `out` left as the caller had it: the rings held no safe point.
     Nothing,
 }
@@ -202,11 +208,11 @@ pub struct SafeProbe {
 impl SafeProbe {
     /// 0x0073D780 for the spot: the segment (x - s, y - s) to (x + s, y + s) in xy against each disc
     /// ([`segment_clear_of_creatures`], the mover's radius s); true when none blocks.
-    pub fn creatures_clear(&self, at: [f32; 2]) -> bool {
+    pub fn creatures_clear(&self, at: Vec2) -> bool {
         let s = self.half;
         segment_clear_of_creatures(
-            [at[0] - s, at[1] - s],
-            [at[0] + s, at[1] + s],
+            Vec2::new(at.x - s, at.y - s),
+            Vec2::new(at.x + s, at.y + s),
             s,
             &self.discs,
             &self.contact,
@@ -219,23 +225,18 @@ impl SafeProbe {
     /// Whether the ray's hit test meets none of the other creatures' controllers (`IsSegmentClearExceptMover` 0x0067CFA0 over
     /// 0x0073DE70's ray): from (x - s, y - s, z) to (x + s, y + s, z + 2 s) about `at`, both ends lifted by [`RAY_LIFT`].
     /// Standalone reference for hosts without physics, which test the level's shapes in the same ray.
-    pub fn controllers_clear_of_ray(&self, at: [f32; 3]) -> bool {
+    pub fn controllers_clear_of_ray(&self, at: Vec3) -> bool {
         let s = self.half;
-        let from = [at[0] - s, at[1] - s, at[2] + RAY_LIFT];
-        let to = [at[0] + s, at[1] + s, at[2] + 2.0 * s + RAY_LIFT];
+        let from = Vec3::new(at.x - s, at.y - s, at.z + RAY_LIFT);
+        let to = Vec3::new(at.x + s, at.y + s, at.z + 2.0 * s + RAY_LIFT);
         !self.others.iter().any(|c| c.meets_segment(from, to))
     }
 }
 
-fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-}
-
 /// The least distance between two segments (Ericson, Real-Time Collision Detection, 5.1.9).
-fn segment_distance(p1: [f32; 3], q1: [f32; 3], p2: [f32; 3], q2: [f32; 3]) -> f32 {
-    let sub = |a: [f32; 3], b: [f32; 3]| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
-    let (d1, d2, r) = (sub(q1, p1), sub(q2, p2), sub(p1, p2));
-    let (a, e, f) = (dot(d1, d1), dot(d2, d2), dot(d2, r));
+fn segment_distance(p1: Vec3, q1: Vec3, p2: Vec3, q2: Vec3) -> f32 {
+    let (d1, d2, r) = (q1 - p1, q2 - p2, p1 - p2);
+    let (a, e, f) = (d1.dot(d1), d2.dot(d2), d2.dot(r));
     let eps = 1e-9;
     let (s, t);
     if a <= eps && e <= eps {
@@ -243,11 +244,11 @@ fn segment_distance(p1: [f32; 3], q1: [f32; 3], p2: [f32; 3], q2: [f32; 3]) -> f
     } else if a <= eps {
         (s, t) = (0.0, (f / e).clamp(0.0, 1.0));
     } else {
-        let c = dot(d1, r);
+        let c = d1.dot(r);
         if e <= eps {
             (s, t) = ((-c / a).clamp(0.0, 1.0), 0.0);
         } else {
-            let b = dot(d1, d2);
+            let b = d1.dot(d2);
             let denom = a * e - b * b;
             let mut sv = if denom > eps {
                 ((b * f - c * e) / denom).clamp(0.0, 1.0)
@@ -265,9 +266,9 @@ fn segment_distance(p1: [f32; 3], q1: [f32; 3], p2: [f32; 3], q2: [f32; 3]) -> f
             (s, t) = (sv, tv);
         }
     }
-    let c1 = [p1[0] + d1[0] * s, p1[1] + d1[1] * s, p1[2] + d1[2] * s];
-    let c2 = [p2[0] + d2[0] * t, p2[1] + d2[1] * t, p2[2] + d2[2] * t];
-    dot(sub(c1, c2), sub(c1, c2)).sqrt()
+    let c1 = p1 + d1 * s;
+    let c2 = p2 + d2 * t;
+    (c1 - c2).dot(c1 - c2).sqrt()
 }
 
 impl Functions<'_> {
@@ -351,7 +352,7 @@ impl Functions<'_> {
                         let space = crate::combat::attack::per_space_of(self.data, o.appearance);
                         Disc {
                             id,
-                            centre: [o.position[0], o.position[1]],
+                            centre: Vec2::new(o.position.x, o.position.y),
                             radius: (0.6 * space).max(0.1),
                         }
                     })
@@ -362,7 +363,7 @@ impl Functions<'_> {
         };
         let mover = self.has_controller(object).then(|| Placed {
             controller: self.controller_of(object),
-            feet: self.world.get(object).map_or([0.0; 3], |o| o.position),
+            feet: self.world.get(object).map_or(Vec3::ZERO, |o| o.position),
         });
         SafeProbe {
             half,
@@ -375,7 +376,7 @@ impl Functions<'_> {
 
     /// Whether the creature's capsule at `feet` overlaps a shape of the level or another creature's controller (its own is
     /// excluded by id): 0x006B1600.
-    pub fn placement_overlaps(&self, object: u32, feet: [f32; 3]) -> bool {
+    pub fn placement_overlaps(&self, object: u32, feet: Vec3) -> bool {
         let me = self.controller_of(object);
         if self
             .data
@@ -396,7 +397,7 @@ impl Functions<'_> {
                     let a = Placed { controller: me, feet };
                     let b = Placed {
                         controller: self.controller_of(id),
-                        feet: self.world.get(id).map_or([0.0; 3], |o| o.position),
+                        feet: self.world.get(id).map_or(Vec3::ZERO, |o| o.position),
                     };
                     self.data
                         .and_then(|d| d.controllers_overlap(a, b))
@@ -407,7 +408,7 @@ impl Functions<'_> {
 
     /// A creature put at `at` through the snap, kept for the host to move: SetPosition's end for a plain move (the remote
     /// control's `paragon/setposition`). Answers where it landed.
-    pub fn put_with_snap(&mut self, object: u32, at: [f32; 3]) -> [f32; 3] {
+    pub fn put_with_snap(&mut self, object: u32, at: Vec3) -> Vec3 {
         let landed = self.snap_placement(object, at);
         if let Some(o) = self.world.get_mut(object) {
             o.position = landed;
@@ -425,7 +426,7 @@ impl Functions<'_> {
     /// left and the flag 0: for a creature the snap (0x006B1790, [`Self::snap_placement`]) for a move over 0.05 m (0xAF70B0)
     /// outside the loading mode (0x006B5F76), else the place as given, and its regions refreshed; kept for
     /// the host to move. The ground cache the store clears (+0x1C4, 0x006955A0) is not kept: the ground is asked afresh.
-    pub(crate) fn set_position(&mut self, object: u32, p: [f32; 3], force: bool) {
+    pub(crate) fn set_position(&mut self, object: u32, p: Vec3, force: bool) {
         let Some(was) = self.world.get(object).map(|o| o.position) else {
             return;
         };
@@ -474,33 +475,33 @@ impl Functions<'_> {
     /// direction (`Vector3::Normalized(creature+0xAB0)` 0x00451A30 at 0x006B1850, scaled by the double at 0x00AF0E48, the
     /// controller's move direction, [`World::move_direction`], flat here), a zero one being the normalizer's (1, 0, 0). None for a
     /// creature that is not moving (0x00A630E0: a movement state, and not held by a scene): GetSafeLocation.
-    fn toward(&self, object: u32) -> Option<[f32; 2]> {
+    fn toward(&self, object: u32) -> Option<Vec2> {
         if !self.world.moving.contains(&object) || self.world.is_frozen(object) {
             return None;
         }
-        let [x, y] = self.world.move_direction.get(&object).copied().unwrap_or([0.0; 2]);
-        let [x, y, _] = crate::math::angle::normalized([x, y, 0.0]);
-        Some([-x, -y])
+        let Vec2 { x, y } = self.world.move_direction.get(&object).copied().unwrap_or(Vec2::ZERO);
+        let Vec3 { x, y, z: _ } = Vec3::new(x, y, 0.0).normalized();
+        Some(Vec2::new(-x, -y))
     }
 
     /// The snap (0x006B1790) for a creature put at `at`: the ground's z there, and where its capsule overlaps something
     /// there the nearest safe place (GetSafeLocation, [`SNAP_REACH`]) when the host finds one, else the ground point.
-    pub fn snap_placement(&self, object: u32, at: [f32; 3]) -> [f32; 3] {
+    pub fn snap_placement(&self, object: u32, at: Vec3) -> Vec3 {
         self.snap_to_ground(object, at, false)
     }
 
     /// The snap CreatePhysicsController (0x006B1ED0) makes when a creature is put into an area outside the loading mode:
     /// `SnapToGround(1)` (0x006B1790), whose flag skips the overlap test, so GetSafeLocation always runs and the creature
     /// is moved from any spot that is not itself safe (the walk grid's IsFree and the ray), as a spot in the void.
-    pub fn snap_placement_forced(&self, object: u32, at: [f32; 3]) -> [f32; 3] {
+    pub fn snap_placement_forced(&self, object: u32, at: Vec3) -> Vec3 {
         self.snap_to_ground(object, at, true)
     }
 
     /// 0x006B1790 with its `forced` flag: unforced the search runs only on an overlap (ControllerOverlaps 0x006B1600).
-    fn snap_to_ground(&self, object: u32, at: [f32; 3], forced: bool) -> [f32; 3] {
+    fn snap_to_ground(&self, object: u32, at: Vec3, forced: bool) -> Vec3 {
         let mut ground = at;
         if let Some(z) = self.data.and_then(|d| d.ground_height(at)) {
-            ground[2] = z;
+            ground.z = z;
         }
         if (forced || self.placement_overlaps(object, ground))
             && let Some(Some(spot)) = self.data.and_then(|d| {
@@ -526,7 +527,7 @@ impl Functions<'_> {
 /// more than [`crate::world::objects::functions::SNAP_MOVE_SQUARED`] squared from the controller's (its position less the +0x784 lift, 0x006B5F36: the
 /// creature's place before the move, as each OnPositionChanged leaves the controller), or `force` (the call's flag,
 /// 0x006B5F61). The squared distance is `DistanceSquared` (0x0045B080): x, y and z summed as a float; a NaN goes to the flag.
-pub(crate) fn on_position_changed(f: &Functions<'_>, object: u32, was: [f32; 3], to: [f32; 3], force: bool) -> bool {
+pub(crate) fn on_position_changed(f: &Functions<'_>, object: u32, was: Vec3, to: Vec3, force: bool) -> bool {
     let manual = f
         .world
         .get(object)
@@ -534,7 +535,7 @@ pub(crate) fn on_position_changed(f: &Functions<'_>, object: u32, was: [f32; 3],
     if !f.has_controller(object) || manual {
         return false;
     }
-    let ([tx, ty, tz], [wx, wy, wz]) = (to, was);
+    let (Vec3 { x: tx, y: ty, z: tz }, Vec3 { x: wx, y: wy, z: wz }) = (to, was);
     let [dx, dy, dz] = [tx - wx, ty - wy, tz - wz];
     let squared = dz * dz + (dy * dy + dx * dx);
     f64::from(squared) > crate::world::objects::functions::SNAP_MOVE_SQUARED || force
@@ -549,28 +550,28 @@ mod tests {
     #[test]
     fn on_position_change_snaps_past_the_squared_move_with_a_controller_and_no_manual_placement() {
         /// Fixture: a move whose square (0.04) is under the threshold.
-        const SHORT: [f32; 3] = [0.2, 0.0, 0.0];
+        const SHORT: Vec3 = Vec3::new(0.2, 0.0, 0.0);
         /// Fixture: a move whose square (0.09) is over it.
-        const LONG: [f32; 3] = [0.3, 0.0, 0.0];
+        const LONG: Vec3 = Vec3::new(0.3, 0.0, 0.0);
         /// Fixture: a move well past it.
-        const FAR: [f32; 3] = [5.0, 0.0, 0.0];
+        const FAR: Vec3 = Vec3::new(5.0, 0.0, 0.0);
         let mut w = crate::world::World::default();
         let area = w.module();
-        let c = w.add(ObjectType::Creature, "c", "c", area, [0.0; 3]);
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
         w.get_mut(c).unwrap().active = true;
         let f = Functions::new(&mut w);
-        assert!(!on_position_changed(&f, c, [0.0; 3], SHORT, false));
-        assert!(on_position_changed(&f, c, [0.0; 3], LONG, false));
-        assert!(on_position_changed(&f, c, [0.0; 3], [0.0; 3], true));
+        assert!(!on_position_changed(&f, c, Vec3::ZERO, SHORT, false));
+        assert!(on_position_changed(&f, c, Vec3::ZERO, LONG, false));
+        assert!(on_position_changed(&f, c, Vec3::ZERO, Vec3::ZERO, true));
         drop(f);
         w.get_mut(c).unwrap().state.insert(crate::movement::MANUAL_PLACEMENT, 1);
         let f = Functions::new(&mut w);
-        assert!(!on_position_changed(&f, c, [0.0; 3], FAR, true));
+        assert!(!on_position_changed(&f, c, Vec3::ZERO, FAR, true));
         drop(f);
         w.get_mut(c).unwrap().state.remove(crate::movement::MANUAL_PLACEMENT);
         w.get_mut(c).unwrap().active = false;
         let f = Functions::new(&mut w);
-        assert!(!on_position_changed(&f, c, [0.0; 3], FAR, true), "no controller");
+        assert!(!on_position_changed(&f, c, Vec3::ZERO, FAR, true), "no controller");
     }
 
     #[test]
@@ -587,17 +588,17 @@ mod tests {
         let c = Controller::new(1.7, 0.5);
         let here = Placed {
             controller: c,
-            feet: [0.0; 3],
+            feet: Vec3::ZERO,
         };
         // s = 0.3: from (-0.3, -0.3) to (0.3, 0.3), rising 0.6, about a spot standing 0.5 m above its feet.
-        assert!(here.meets_segment([-0.3, -0.3, 0.5], [0.3, 0.3, 1.1]));
+        assert!(here.meets_segment(Vec3::new(-0.3, -0.3, 0.5), Vec3::new(0.3, 0.3, 1.1)));
         let beside = Placed {
             controller: c,
-            feet: [2.0, 0.0, 0.0],
+            feet: Vec3::new(2.0, 0.0, 0.0),
         };
-        assert!(!beside.meets_segment([-0.3, -0.3, 0.5], [0.3, 0.3, 1.1]));
+        assert!(!beside.meets_segment(Vec3::new(-0.3, -0.3, 0.5), Vec3::new(0.3, 0.3, 1.1)));
         // Over its head.
-        assert!(!here.meets_segment([-0.3, -0.3, 3.0], [0.3, 0.3, 3.6]));
+        assert!(!here.meets_segment(Vec3::new(-0.3, -0.3, 3.0), Vec3::new(0.3, 0.3, 3.6)));
     }
 
     #[test]
@@ -608,15 +609,15 @@ mod tests {
             mover: None,
             discs: vec![Disc {
                 id: 9,
-                centre: [0.5, 0.0],
+                centre: Vec2::new(0.5, 0.0),
                 radius: 0.3,
             }],
             contact: Contact::default(),
         };
         // The segment's nearest point is 0.35 from the disc's centre, inside the radii summed (0.3 + 0.3 + 0.01).
-        assert!(!near.creatures_clear([0.0, 0.0]));
-        assert!(near.creatures_clear([-2.0, 0.0]));
-        assert!(SafeProbe::default().creatures_clear([0.0, 0.0]));
+        assert!(!near.creatures_clear(Vec2::new(0.0, 0.0)));
+        assert!(near.creatures_clear(Vec2::new(-2.0, 0.0)));
+        assert!(SafeProbe::default().creatures_clear(Vec2::new(0.0, 0.0)));
     }
 
     /// 0x0073D780 and 0x0073D570: a zero-length segment is clear; a creature the segment starts within the radii of is let
@@ -625,18 +626,18 @@ mod tests {
     fn the_contact_test_lets_a_mover_through_what_it_overlaps_or_walks_to() {
         let disc = |id, x: f32| Disc {
             id,
-            centre: [x, 0.0],
+            centre: Vec2::new(x, 0.0),
             radius: 0.3,
         };
         let discs = [disc(1, 0.2), disc(2, 3.0)];
         let plain = Contact::default();
         assert_eq!(
-            segment_clear_of_creatures([0.0, 0.0], [0.0, 0.0], 0.3, &discs, &plain),
+            segment_clear_of_creatures(Vec2::new(0.0, 0.0), Vec2::new(0.0, 0.0), 0.3, &discs, &plain),
             Ok(())
         );
         // Along x from 0 to 4 the first creature is met at once, the first in the list is the one answered.
         assert_eq!(
-            segment_clear_of_creatures([0.0, 0.0], [4.0, 0.0], 0.3, &discs, &plain),
+            segment_clear_of_creatures(Vec2::new(0.0, 0.0), Vec2::new(4.0, 0.0), 0.3, &discs, &plain),
             Err(1)
         );
         // Starting within the first's radii (0.2 <= 0.3 + 0.31) and limited to them: through it, but the second blocks.
@@ -645,26 +646,26 @@ mod tests {
             walk_target: None,
         };
         assert_eq!(
-            segment_clear_of_creatures([0.0, 0.0], [4.0, 0.0], 0.3, &discs, &limited),
+            segment_clear_of_creatures(Vec2::new(0.0, 0.0), Vec2::new(4.0, 0.0), 0.3, &discs, &limited),
             Err(2)
         );
         // Walking to the second: both let through.
         let to_second = Contact {
             limit_to_start_radii: true,
-            walk_target: Some(([3.0, 0.0], 0.3)),
+            walk_target: Some((Vec2::new(3.0, 0.0), 0.3)),
         };
         assert_eq!(
-            segment_clear_of_creatures([0.0, 0.0], [4.0, 0.0], 0.3, &discs, &to_second),
+            segment_clear_of_creatures(Vec2::new(0.0, 0.0), Vec2::new(4.0, 0.0), 0.3, &discs, &to_second),
             Ok(())
         );
         // A creature off the line by more than the radii sum does not block.
         let off = [Disc {
             id: 3,
-            centre: [1.0, 1.0],
+            centre: Vec2::new(1.0, 1.0),
             radius: 0.3,
         }];
         assert_eq!(
-            segment_clear_of_creatures([0.0, 0.0], [4.0, 0.0], 0.3, &off, &plain),
+            segment_clear_of_creatures(Vec2::new(0.0, 0.0), Vec2::new(4.0, 0.0), 0.3, &off, &plain),
             Ok(())
         );
     }
@@ -675,8 +676,8 @@ mod tests {
         let mut world = crate::World::default();
         let hero = world.hero();
         let area = world.get(hero).unwrap().area;
-        let a = world.add(ObjectType::Creature, "a", "a", area, [1.0, 0.0, 0.0]);
-        let b = world.add(ObjectType::Creature, "b", "b", area, [2.0, 0.0, 0.0]);
+        let a = world.add(ObjectType::Creature, "a", "a", area, Vec3::new(1.0, 0.0, 0.0));
+        let b = world.add(ObjectType::Creature, "b", "b", area, Vec3::new(2.0, 0.0, 0.0));
         world.get_mut(a).unwrap().active = true;
         world.get_mut(b).unwrap().active = true;
         // The client update has put both in a room in view (the shown-in-room flag, 0x006BD591).
@@ -709,11 +710,11 @@ mod tests {
     #[test]
     fn two_controllers_overlap_within_their_radii_and_not_beyond() {
         let c = Controller::new(1.7, 0.5);
-        assert!(c.overlaps([0.0; 3], &c, [0.5, 0.0, 0.0]));
-        assert!(!c.overlaps([0.0; 3], &c, [0.7, 0.0, 0.0]));
+        assert!(c.overlaps(Vec3::ZERO, &c, Vec3::new(0.5, 0.0, 0.0)));
+        assert!(!c.overlaps(Vec3::ZERO, &c, Vec3::new(0.7, 0.0, 0.0)));
         // One stood on the other's head: the segments are apart by more than the radii.
-        assert!(!c.overlaps([0.0; 3], &c, [0.0, 0.0, 3.0]));
-        assert!(c.overlaps([0.0; 3], &c, [0.0, 0.0, 0.5]));
+        assert!(!c.overlaps(Vec3::ZERO, &c, Vec3::new(0.0, 0.0, 3.0)));
+        assert!(c.overlaps(Vec3::ZERO, &c, Vec3::new(0.0, 0.0, 0.5)));
     }
 
     /// 0x006B1790 for a moving creature: minus the normalised movement direction (`Vector3::Normalized` 0x00451A30, which makes a zero
@@ -726,9 +727,9 @@ mod tests {
         assert_eq!(Functions::new(&mut world).toward(hero), None);
         world.moving.insert(hero);
         // Moving with no direction known: the normalizer's (1, 0, 0) negated, not the facing.
-        assert_eq!(Functions::new(&mut world).toward(hero), Some([-1.0, 0.0]));
-        world.move_direction.insert(hero, [0.0, 4.0]);
-        assert_eq!(Functions::new(&mut world).toward(hero), Some([0.0, -1.0]));
+        assert_eq!(Functions::new(&mut world).toward(hero), Some(Vec2::new(-1.0, 0.0)));
+        world.move_direction.insert(hero, Vec2::new(0.0, 4.0));
+        assert_eq!(Functions::new(&mut world).toward(hero), Some(Vec2::new(0.0, -1.0)));
         world.frozen.insert(hero);
         assert_eq!(Functions::new(&mut world).toward(hero), None);
         assert_eq!(NEAREST_FREE_REACH, 1.0);
@@ -741,14 +742,14 @@ mod tests {
         let mut world = crate::World::default();
         let hero = world.hero();
         let area = world.get(hero).unwrap().area;
-        let other = world.add(ObjectType::Creature, "other", "other", area, [0.0; 3]);
+        let other = world.add(ObjectType::Creature, "other", "other", area, Vec3::ZERO);
         world.get_mut(other).unwrap().active = true;
         assert!(Functions::new(&mut world).has_controller(other));
         assert_eq!(Functions::new(&mut world).safe_probe(hero, false).others.len(), 1);
         world.get_mut(other).unwrap().active = false;
         assert!(!Functions::new(&mut world).has_controller(other));
         assert!(Functions::new(&mut world).safe_probe(hero, false).others.is_empty());
-        assert!(!Functions::new(&mut world).placement_overlaps(hero, [0.0; 3]));
+        assert!(!Functions::new(&mut world).placement_overlaps(hero, Vec3::ZERO));
         // Pending deactivation also answers inactive (+0x421).
         world.get_mut(other).unwrap().active = true;
         world.get_mut(other).unwrap().deactivating = true;
@@ -794,13 +795,13 @@ mod tests {
         let mut world = crate::World::default();
         let hero = world.hero();
         let area = world.get(hero).unwrap().area;
-        world.add(ObjectType::Creature, "other", "other", area, [0.0; 3]);
+        world.add(ObjectType::Creature, "other", "other", area, Vec3::ZERO);
         let mut f = Functions::new(&mut world);
-        assert!(f.placement_overlaps(hero, [0.0; 3]));
+        assert!(f.placement_overlaps(hero, Vec3::ZERO));
         f.data = Some(&Physics(false));
-        assert!(!f.placement_overlaps(hero, [0.0; 3]));
+        assert!(!f.placement_overlaps(hero, Vec3::ZERO));
         f.data = Some(&Physics(true));
-        assert!(f.placement_overlaps(hero, [20.0; 3]));
+        assert!(f.placement_overlaps(hero, Vec3::new(20.0, 20.0, 20.0)));
     }
 
     /// A host whose level shapes and controllers answer as given: the overlap test's two kinds of shape.
@@ -818,7 +819,7 @@ mod tests {
         fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
             None
         }
-        fn capsule_overlaps(&self, _: [f32; 3], _: f32, _: f32, _: f32) -> Option<bool> {
+        fn capsule_overlaps(&self, _: Vec3, _: f32, _: f32, _: f32) -> Option<bool> {
             Some(self.statics)
         }
         fn controllers_overlap(&self, _: Placed, _: Placed) -> Option<bool> {
@@ -838,12 +839,12 @@ mod tests {
             statics: true,
             controllers: false,
         });
-        assert!(f.placement_overlaps(hero, [0.0; 3]));
+        assert!(f.placement_overlaps(hero, Vec3::ZERO));
         f.data = Some(&Shapes {
             statics: false,
             controllers: false,
         });
-        assert!(!f.placement_overlaps(hero, [0.0; 3]));
+        assert!(!f.placement_overlaps(hero, Vec3::ZERO));
     }
 
     /// GetActorObjectId (0x0081C970) gives an owned actor its owner's id (0x0081C99A, or the attribute 0x0081C995): another
@@ -854,11 +855,11 @@ mod tests {
         let hero = world.hero();
         let area = world.get(hero).unwrap().area;
         world.get_mut(hero).unwrap().active = true;
-        let other = world.add(ObjectType::Creature, "other", "other", area, [3.0, 0.0, 0.0]);
+        let other = world.add(ObjectType::Creature, "other", "other", area, Vec3::new(3.0, 0.0, 0.0));
         world.get_mut(other).unwrap().active = true;
         let f = Functions::new(&mut world);
-        assert!(f.placement_overlaps(hero, [3.0, 0.0, 0.0]));
-        assert!(!f.placement_overlaps(hero, [9.0, 0.0, 0.0]));
+        assert!(f.placement_overlaps(hero, Vec3::new(3.0, 0.0, 0.0)));
+        assert!(!f.placement_overlaps(hero, Vec3::new(9.0, 0.0, 0.0)));
     }
 
     /// OverlapCapsule's report (0x008276B0) skips a shape whose GetActorObjectId (0x0081C970) is on the exclusion list
@@ -876,15 +877,15 @@ mod tests {
         };
         let mut f = Functions::new(&mut world);
         f.data = Some(&all);
-        assert!(!f.placement_overlaps(hero, [0.0; 3]));
+        assert!(!f.placement_overlaps(hero, Vec3::ZERO));
         let here = f.world.get(hero).unwrap().position;
         assert!(!f.placement_overlaps(hero, here));
         drop(f);
-        let other = world.add(ObjectType::Creature, "other", "other", area, [0.0; 3]);
+        let other = world.add(ObjectType::Creature, "other", "other", area, Vec3::ZERO);
         world.get_mut(other).unwrap().active = true;
         let mut f = Functions::new(&mut world);
         f.data = Some(&all);
-        assert!(f.placement_overlaps(hero, [0.0; 3]));
+        assert!(f.placement_overlaps(hero, Vec3::ZERO));
     }
 
     /// The report 0x008276B0 with no exclusion list (+0x14 null, 0x008276D5) keeps every shape it meets, the mover's own
@@ -895,19 +896,22 @@ mod tests {
         let hero = world.hero();
         let area = world.get(hero).unwrap().area;
         world.get_mut(hero).unwrap().active = true;
-        let other = world.add(ObjectType::Creature, "other", "other", area, [2.0, 0.0, 0.0]);
+        let other = world.add(ObjectType::Creature, "other", "other", area, Vec3::new(2.0, 0.0, 0.0));
         world.get_mut(other).unwrap().active = true;
         let hero_at = world.get(hero).unwrap().position;
         let f = Functions::new(&mut world);
         let feet = |p: &SafeProbe| {
-            let mut v: Vec<[f32; 3]> = p.others.iter().map(|o| o.feet).collect();
-            v.sort_by(|a, b| a.partial_cmp(b).unwrap());
+            let mut v: Vec<Vec3> = p.others.iter().map(|o| o.feet).collect();
+            v.sort_by(|a, b| a.to_array().partial_cmp(&b.to_array()).unwrap());
             v
         };
-        let mut both = vec![hero_at, [2.0, 0.0, 0.0]];
-        both.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        let mut both = vec![hero_at, Vec3::new(2.0, 0.0, 0.0)];
+        both.sort_by(|a, b| a.to_array().partial_cmp(&b.to_array()).unwrap());
         assert_eq!(feet(&f.safe_probe_at(area, 0.3, None)), both);
-        assert_eq!(feet(&f.safe_probe_at(area, 0.3, Some(hero))), vec![[2.0, 0.0, 0.0]]);
+        assert_eq!(
+            feet(&f.safe_probe_at(area, 0.3, Some(hero))),
+            vec![Vec3::new(2.0, 0.0, 0.0)]
+        );
     }
 
     /// 0x008276D9 clears the found flag for every shape: the mover's own controller, dropped, does not carry over to
@@ -918,11 +922,11 @@ mod tests {
         let hero = world.hero();
         let area = world.get(hero).unwrap().area;
         world.get_mut(hero).unwrap().active = true;
-        world.get_mut(hero).unwrap().position = [5.0, 0.0, 0.0];
-        let other = world.add(ObjectType::Creature, "other", "other", area, [5.0, 0.0, 0.0]);
+        world.get_mut(hero).unwrap().position = Vec3::new(5.0, 0.0, 0.0);
+        let other = world.add(ObjectType::Creature, "other", "other", area, Vec3::new(5.0, 0.0, 0.0));
         world.get_mut(other).unwrap().active = true;
         let f = Functions::new(&mut world);
-        assert!(f.placement_overlaps(hero, [5.0, 0.0, 0.0]));
+        assert!(f.placement_overlaps(hero, Vec3::new(5.0, 0.0, 0.0)));
     }
 
     /// 0x008277BD: the report always answers true, so the query goes on through every shape: with the mover's own
@@ -933,16 +937,16 @@ mod tests {
         let hero = world.hero();
         let area = world.get(hero).unwrap().area;
         world.get_mut(hero).unwrap().active = true;
-        world.get_mut(hero).unwrap().position = [5.0, 0.0, 0.0];
-        let far = world.add(ObjectType::Creature, "far", "far", area, [20.0, 0.0, 0.0]);
+        world.get_mut(hero).unwrap().position = Vec3::new(5.0, 0.0, 0.0);
+        let far = world.add(ObjectType::Creature, "far", "far", area, Vec3::new(20.0, 0.0, 0.0));
         world.get_mut(far).unwrap().active = true;
         let f = Functions::new(&mut world);
-        assert!(!f.placement_overlaps(hero, [5.0, 0.0, 0.0]));
+        assert!(!f.placement_overlaps(hero, Vec3::new(5.0, 0.0, 0.0)));
         drop(f);
-        let last = world.add(ObjectType::Creature, "last", "last", area, [5.0, 0.0, 0.0]);
+        let last = world.add(ObjectType::Creature, "last", "last", area, Vec3::new(5.0, 0.0, 0.0));
         world.get_mut(last).unwrap().active = true;
         let f = Functions::new(&mut world);
-        assert!(f.placement_overlaps(hero, [5.0, 0.0, 0.0]));
+        assert!(f.placement_overlaps(hero, Vec3::new(5.0, 0.0, 0.0)));
     }
 
     /// CreatePhysicsController's SnapToGround(1) skips the overlap test: a spot that overlaps nothing but is not safe
@@ -960,46 +964,54 @@ mod tests {
             fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
                 None
             }
-            fn capsule_overlaps(&self, _: [f32; 3], _: f32, _: f32, _: f32) -> Option<bool> {
+            fn capsule_overlaps(&self, _: Vec3, _: f32, _: f32, _: f32) -> Option<bool> {
                 Some(false)
             }
             fn controllers_overlap(&self, _: Placed, _: Placed) -> Option<bool> {
                 Some(false)
             }
-            fn snap_location(
-                &self,
-                _: [f32; 3],
-                _: f32,
-                _: Option<[f32; 2]>,
-                _: &SafeProbe,
-            ) -> Option<Option<[f32; 3]>> {
-                Some(Some([1.0, 2.0, 0.0]))
+            fn snap_location(&self, _: Vec3, _: f32, _: Option<Vec2>, _: &SafeProbe) -> Option<Option<Vec3>> {
+                Some(Some(Vec3::new(1.0, 2.0, 0.0)))
             }
         }
         let mut world = crate::World::default();
         let hero = world.hero();
         let mut f = Functions::new(&mut world);
         f.data = Some(&Void);
-        assert_eq!(f.snap_placement(hero, [9.0, 9.0, 0.0]), [9.0, 9.0, 0.0]);
-        assert_eq!(f.snap_placement_forced(hero, [9.0, 9.0, 0.0]), [1.0, 2.0, 0.0]);
+        assert_eq!(
+            f.snap_placement(hero, Vec3::new(9.0, 9.0, 0.0)),
+            Vec3::new(9.0, 9.0, 0.0)
+        );
+        assert_eq!(
+            f.snap_placement_forced(hero, Vec3::new(9.0, 9.0, 0.0)),
+            Vec3::new(1.0, 2.0, 0.0)
+        );
     }
 
     /// Fixture: a place inside the plate trigger of [`plate`].
-    const INSIDE: [f32; 3] = [0.5, 0.0, 0.0];
+    const INSIDE: Vec3 = Vec3::new(0.5, 0.0, 0.0);
     /// Fixture: a place outside it.
-    const OUTSIDE: [f32; 3] = [5.0, 0.0, 0.0];
+    const OUTSIDE: Vec3 = Vec3::new(5.0, 0.0, 0.0);
 
     /// A world with a plate trigger over (-1..1, -1..1) and a living, active creature at `at`, its trigger set as `regions`
     /// says (not refreshed from its place): what a SetPosition's handler would change is seen against it.
-    fn plate(at: [f32; 3], regions: bool) -> (crate::World, u32, u32) {
+    fn plate(at: Vec3, regions: bool) -> (crate::World, u32, u32) {
         let mut w = crate::World::default();
-        let area = w.add(ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
         let hero = w.hero();
         w.get_mut(hero).unwrap().area = area;
         w.get_mut(hero).unwrap().active = false;
-        let trigger = w.add(ObjectType::Trigger, "t", "t", area, [0.0; 3]);
+        let trigger = w.add(ObjectType::Trigger, "t", "t", area, Vec3::ZERO);
         w.get_mut(trigger).unwrap().script = "plate".into();
-        w.triggers = vec![(trigger, vec![[-1.0, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0]])];
+        w.triggers = vec![(
+            trigger,
+            vec![
+                Vec2::new(-1.0, -1.0),
+                Vec2::new(1.0, -1.0),
+                Vec2::new(1.0, 1.0),
+                Vec2::new(-1.0, 1.0),
+            ],
+        )];
         let c = w.add(ObjectType::Creature, "c", "c", area, at);
         let o = w.get_mut(c).unwrap();
         o.active = true;
@@ -1047,8 +1059,9 @@ mod tests {
         let step = |v: f32| f32::from_bits(v.to_bits() + 1);
         for axis in 0..3 {
             let (mut w, trigger, c) = plate(INSIDE, false);
-            let mut to = INSIDE;
+            let mut to = INSIDE.to_array();
             to[axis] = step(to[axis]);
+            let to = Vec3::from_array(to);
             assert_ne!(to, INSIDE);
             Functions::new(&mut w).set_position(c, to, false);
             assert_eq!(w.get(c).unwrap().position, to, "axis {axis}: stored as given");
@@ -1061,16 +1074,16 @@ mod tests {
     /// same NaN place is still stored and its handler run: its stale set emptied, the EXIT queued.
     #[test]
     fn a_nan_place_is_never_equal_so_set_position_always_runs_the_handler() {
-        let nan = [f32::NAN, 0.0, 0.0];
+        let nan = Vec3::new(f32::NAN, 0.0, 0.0);
         let (mut w, trigger, c) = plate(nan, true);
         Functions::new(&mut w).set_position(c, nan, false);
-        assert!(w.get(c).unwrap().position[0].is_nan());
+        assert!(w.get(c).unwrap().position.x.is_nan());
         assert!(regions(&w, c).is_empty(), "the handler ran");
         assert_eq!(kinds(&mut w, trigger), [crate::combat::aoe::EXIT]);
         // A NaN asked of a creature at a plain place: stored too.
         let (mut w, trigger, c) = plate(INSIDE, true);
         Functions::new(&mut w).set_position(c, nan, false);
-        assert!(w.get(c).unwrap().position[0].is_nan());
+        assert!(w.get(c).unwrap().position.x.is_nan());
         assert!(regions(&w, c).is_empty());
         assert_eq!(kinds(&mut w, trigger), [crate::combat::aoe::EXIT]);
     }
@@ -1080,10 +1093,10 @@ mod tests {
     #[test]
     fn a_place_differing_only_in_the_sign_of_a_zero_is_equal_so_set_position_does_nothing() {
         let (mut w, trigger, c) = plate(OUTSIDE, true);
-        Functions::new(&mut w).set_position(c, [5.0, -0.0, -0.0], false);
+        Functions::new(&mut w).set_position(c, Vec3::new(5.0, -0.0, -0.0), false);
         let at = w.get(c).unwrap().position;
-        assert_eq!(at[1].to_bits(), 0.0f32.to_bits(), "the +0 kept, the -0 not stored");
-        assert_eq!(at[2].to_bits(), 0.0f32.to_bits());
+        assert_eq!(at.y.to_bits(), 0.0f32.to_bits(), "the +0 kept, the -0 not stored");
+        assert_eq!(at.z.to_bits(), 0.0f32.to_bits());
         assert_eq!(regions(&w, c), [trigger], "the handler did not run");
         assert!(kinds(&mut w, trigger).is_empty());
     }
@@ -1117,10 +1130,10 @@ mod tests {
         fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
             None
         }
-        fn ground_height(&self, _: [f32; 3]) -> Option<f32> {
+        fn ground_height(&self, _: Vec3) -> Option<f32> {
             Some(GROUND_Z)
         }
-        fn capsule_overlaps(&self, _: [f32; 3], _: f32, _: f32, _: f32) -> Option<bool> {
+        fn capsule_overlaps(&self, _: Vec3, _: f32, _: f32, _: f32) -> Option<bool> {
             Some(false)
         }
         fn controllers_overlap(&self, _: Placed, _: Placed) -> Option<bool> {
@@ -1133,25 +1146,25 @@ mod tests {
     /// it, is not snapped (CCCreature::OnPositionChanged 0x006B5EF0's gate), while a move past it is put on the ground.
     #[test]
     fn force_does_not_force_the_snap_the_handler_gets_flag_0_at_0x00695577() {
-        let (mut w, _, c) = plate([0.0; 3], false);
+        let (mut w, _, c) = plate(Vec3::ZERO, false);
         let mut f = Functions::new(&mut w);
         f.data = Some(&Ground);
-        f.set_position(c, [0.0; 3], true);
+        f.set_position(c, Vec3::ZERO, true);
         assert_eq!(
             f.world.get(c).unwrap().position,
-            [0.0; 3],
+            Vec3::ZERO,
             "its own place, forced: not snapped"
         );
-        f.set_position(c, [0.1, 0.0, 0.0], true);
+        f.set_position(c, Vec3::new(0.1, 0.0, 0.0), true);
         assert_eq!(
             f.world.get(c).unwrap().position,
-            [0.1, 0.0, 0.0],
+            Vec3::new(0.1, 0.0, 0.0),
             "a short move, forced: not snapped"
         );
-        f.set_position(c, [3.0, 0.0, 0.0], false);
+        f.set_position(c, Vec3::new(3.0, 0.0, 0.0), false);
         assert_eq!(
             f.world.get(c).unwrap().position,
-            [3.0, 0.0, GROUND_Z],
+            Vec3::new(3.0, 0.0, GROUND_Z),
             "a long move: on the ground"
         );
     }

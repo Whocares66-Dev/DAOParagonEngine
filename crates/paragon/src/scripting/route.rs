@@ -7,6 +7,7 @@ use super::install_data::InstallData;
 use super::move_update::Band;
 use super::performer::{run_flag, runs};
 use super::{ScriptCache, ScriptWorld, with_functions};
+use crate::vector::{ToCore, ToGlam};
 use bevy::prelude::*;
 use paragon_core::SUCCESSFUL;
 
@@ -124,7 +125,7 @@ pub(super) fn step_search(
     if let Then::Move {
         location: true, asked, ..
     } = &mut search.then
-        && let Some(to) = command.location.map(|l| Vec3::from_array(l.position))
+        && let Some(to) = command.location.map(|l| l.position.glam())
         && to.truncate().distance(asked.truncate()) > 0.01
     {
         *asked = to;
@@ -289,7 +290,13 @@ pub(super) fn step_search(
                     // (0x00A625E0) is 0 and the move update's SetMoving runs (0x007A9370, 0x007A935F).
                     // `IsLongPath`'s start and goal are the walk's own (`SetStart` 0x00A62990, `SetGoal` 0x00A629C0 in `RequestPath`
                     // 0x0073EA80): the search's goal, not the path's last waypoint.
-                    walker.running = runs(flag, fighting, points[0].to_array(), search.goal.to_array(), &points);
+                    walker.running = runs(
+                        flag,
+                        fighting,
+                        points[0].core(),
+                        search.goal.core(),
+                        &points.iter().map(|p| p.core()).collect::<Vec<_>>(),
+                    );
                     walker.path = points;
                     walker.next = 1;
                     // A new path starts the standing count again (0x007A9130).
@@ -302,7 +309,13 @@ pub(super) fn step_search(
                 world.0.complete(object, SUCCESSFUL);
                 return;
             }
-            walker.running = runs(flag, fighting, points[0].to_array(), search.goal.to_array(), &points);
+            walker.running = runs(
+                flag,
+                fighting,
+                points[0].core(),
+                search.goal.core(),
+                &points.iter().map(|p| p.core()).collect::<Vec<_>>(),
+            );
             walker.path = points;
             walker.next = 1;
             performer.moving = true;
@@ -321,7 +334,13 @@ pub(super) fn step_search(
                 world.0.complete(object, SUCCESSFUL);
                 return;
             }
-            walker.running = runs(flag, fighting, points[0].to_array(), search.goal.to_array(), &points);
+            walker.running = runs(
+                flag,
+                fighting,
+                points[0].core(),
+                search.goal.core(),
+                &points.iter().map(|p| p.core()).collect::<Vec<_>>(),
+            );
             walker.path = points;
             walker.next = 1;
             performer.moving = true;
@@ -338,7 +357,13 @@ pub(super) fn step_search(
         Then::Talk { target, file } => {
             // #277: decided on the path to the goal; the band, not a cut path, stops the walk (the engine's goal,
             // MovementPath +0x30, is the chooser's).
-            walker.running = runs(flag, fighting, points[0].to_array(), search.goal.to_array(), &points);
+            walker.running = runs(
+                flag,
+                fighting,
+                points[0].core(),
+                search.goal.core(),
+                &points.iter().map(|p| p.core()).collect::<Vec<_>>(),
+            );
             if points.len() < 2 {
                 begin_talk(&mut world.0, performer, target, object, file);
                 return;
@@ -352,7 +377,13 @@ pub(super) fn step_search(
         }
         Then::Object { timer } => {
             // #277: decided on the path to the goal; the band stops the walk.
-            walker.running = runs(flag, fighting, points[0].to_array(), search.goal.to_array(), &points);
+            walker.running = runs(
+                flag,
+                fighting,
+                points[0].core(),
+                search.goal.core(),
+                &points.iter().map(|p| p.core()).collect::<Vec<_>>(),
+            );
             if points.len() < 2 {
                 world.0.complete(object, SUCCESSFUL);
                 return;
@@ -366,7 +397,13 @@ pub(super) fn step_search(
             performer.begin_move(walker, body.player, body.transitions);
         }
         Then::Interact => {
-            walker.running = runs(flag, fighting, points[0].to_array(), search.goal.to_array(), &points);
+            walker.running = runs(
+                flag,
+                fighting,
+                points[0].core(),
+                search.goal.core(),
+                &points.iter().map(|p| p.core()).collect::<Vec<_>>(),
+            );
             // Debug: the path's end against the spot (#376, the 0.25 m question).
             debug!(
                 "interaction path: object {object} from {:?}, goal {:?}, path end {:?}, {} points",
@@ -392,7 +429,13 @@ pub(super) fn step_search(
                 walker.path.clear();
                 walker.next = 0;
             } else {
-                walker.running = runs(flag, fighting, points[0].to_array(), search.goal.to_array(), &points);
+                walker.running = runs(
+                    flag,
+                    fighting,
+                    points[0].core(),
+                    search.goal.core(),
+                    &points.iter().map(|p| p.core()).collect::<Vec<_>>(),
+                );
                 walker.path = points;
                 walker.next = 1;
                 performer.stall.restart();
@@ -407,7 +450,13 @@ pub(super) fn step_search(
             }
             // #277: a search afresh (state 2's forced flag 3, whose block resets the path as a retarget's does) decides again,
             // as a retarget does (0x007A935F).
-            walker.running = runs(flag, fighting, points[0].to_array(), search.goal.to_array(), &points);
+            walker.running = runs(
+                flag,
+                fighting,
+                points[0].core(),
+                search.goal.core(),
+                &points.iter().map(|p| p.core()).collect::<Vec<_>>(),
+            );
             walker.path = points;
             walker.next = 1;
             performer.begin_move(walker, body.player, body.transitions);
@@ -638,7 +687,7 @@ pub(super) fn request_path(
         &|goal| {
             paragon_core::approach::goal_far_from_camera_focus(
                 level.unwrap_or(-1),
-                [goal.x, goal.y, 0.0],
+                Vec3::new(goal.x, goal.y, 0.0).core(),
                 crate::camera::focus(),
             )
         },
@@ -653,7 +702,7 @@ pub(super) fn request_path(
     drop(lift);
     if let Some(start) = request.moved_start {
         if let Some(o) = world.get_mut(object) {
-            o.position = [start.x, start.y, grid.0.ground(start)];
+            o.position = Vec3::new(start.x, start.y, grid.0.ground(start)).core();
         }
         if !world.placed.contains(&object) {
             world.placed.push(object);

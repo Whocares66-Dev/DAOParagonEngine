@@ -1282,6 +1282,7 @@ fn body_hit(ray: Ray3d, a: Vec3, b: Vec3, radius: f32) -> Option<f32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::vector::ToCore;
 
     /// `GUISystem::GUISystem` 0x00524240 makes the selection box with 0xFF, 0xCC, 0, 0xFF (0x005243CD-0x005243DF): the drag
     /// box's outline is an opaque gold, and is hidden until a drag.
@@ -1449,7 +1450,13 @@ mod tests {
     #[test]
     fn a_ray_beside_a_follower_or_through_the_excepted_or_hidden_picks_nobody() {
         let (mut w, hero, area) = with_hero();
-        let friend = w.add(ObjectType::Creature, "friend", "friend", area, [2.0, 0.0, 0.0]);
+        let friend = w.add(
+            ObjectType::Creature,
+            "friend",
+            "friend",
+            area,
+            Vec3::new(2.0, 0.0, 0.0).core(),
+        );
         let (object, place) = (ScriptObject(friend), GlobalTransform::from(Transform::IDENTITY));
         let size = |_: &paragon_core::Object| (0.4, 1.8);
         let ray = |x: f32| Ray3d::new(Vec3::new(x, 1.0, 10.0), Dir3::NEG_Z);

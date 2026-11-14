@@ -174,6 +174,7 @@ mod tests {
 /// effects are written and the animation priority each is written with (`CGameEffect::GetAnimationPriority` 0x00A65380).
 #[cfg(test)]
 mod effects_save_game7_tests {
+    use crate::math::Vec3;
     use crate::{
         DURATION_DEATH, DURATION_INSTANT, DURATION_TEMPORARY, EffectData, TYPE_VISUAL_EFFECT, animation_priority,
         saved_effects,
@@ -238,8 +239,8 @@ mod effects_save_game7_tests {
     fn set_visible_0x0069a950_applies_the_effects_again_once_the_host_drains_the_request() {
         use crate::{Functions, HolderEffects, ObjectType, World, set_visible};
         let mut w = World::default();
-        let area = w.add(ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
-        let c = w.add(ObjectType::Creature, "c", "", area, [0.0; 3]);
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let c = w.add(ObjectType::Creature, "c", "", area, Vec3::ZERO);
         let mut vfx = effect(1, TYPE_VISUAL_EFFECT, DURATION_TEMPORARY, false);
         vfx.ints = vec![77];
         vfx.visual_stopped = true;

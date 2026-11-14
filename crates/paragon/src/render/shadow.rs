@@ -67,6 +67,7 @@
 //! faces, the game's front (CULL_CW). PARAGON_NO_SUN_SHADOWS leaves them out.
 
 use crate::camera::projection::SplitBlend;
+use crate::vector::ToCore;
 use crate::world::level::{DrawnAs, LevelRoot, Player};
 use bevy::asset::embedded_asset;
 use bevy::camera::primitives::Aabb;
@@ -612,15 +613,15 @@ fn fit(
                 let [.., toward_sun] = axes;
                 let [_, _, _, _, far_corner, ..] = corners;
                 let camera = paragon_core::light_camera::set_up_light_camera(
-                    (-toward_sun).to_array(),
-                    middle_level.to_array(),
-                    far_corner.to_array(),
+                    (-toward_sun).core(),
+                    middle_level.core(),
+                    far_corner.core(),
                 );
                 let mut box_ = EMPTY;
                 let mut cast = false;
                 for &(centre, radius) in &spheres {
                     let at = to_sun(centre);
-                    if !camera.meets_sphere(centre.to_array(), radius) {
+                    if !camera.meets_sphere(centre.core(), radius) {
                         continue;
                     }
                     add_sphere(&mut box_, &hull, margin, at, radius);

@@ -12,6 +12,7 @@
 //! view are written; `projection` is the game's projection, the pixel-aspect factor and the pick's segment. Here: the state
 //! ([`GameCamera`]), the messages of the follow, the plugins and what several of the parts share.
 
+use crate::vector::ToGlam;
 pub(crate) mod cutoff;
 pub(crate) mod explore;
 pub(crate) mod near_fade;
@@ -37,15 +38,15 @@ pub struct GameCamera(CameraState);
 /// The camera rig's focus as the explore update last set it ([`GameCamera`]'s `focus`), for the path search's far-goal byte
 /// (`GameModes::DistanceToFocus2D` 0x007C4A10 reads the game modes' rig, `[[0x00C327EC]+0x114]+0x60`, slot 12, from anywhere):
 /// none before the explore camera has run.
-static FOCUS: std::sync::RwLock<Option<[f32; 3]>> = std::sync::RwLock::new(None);
+static FOCUS: std::sync::RwLock<Option<paragon_core::math::Vec3>> = std::sync::RwLock::new(None);
 
 /// The camera rig's focus ([`FOCUS`]).
-pub fn focus() -> Option<[f32; 3]> {
+pub fn focus() -> Option<paragon_core::math::Vec3> {
     FOCUS.read().ok().and_then(|f| *f)
 }
 
 /// Sets the focus [`focus`] answers.
-pub(crate) fn publish_focus(focus: Option<[f32; 3]>) {
+pub(crate) fn publish_focus(focus: Option<paragon_core::math::Vec3>) {
     if let Ok(mut f) = FOCUS.write() {
         *f = focus;
     }
@@ -104,7 +105,7 @@ impl GameCamera {
         self.on
             .then_some(self.placed.zip(self.focus))
             .flatten()
-            .map(|(eye, focus)| (Vec3::from(eye), Vec3::from(focus)))
+            .map(|(eye, focus)| (eye.glam(), focus.glam()))
     }
 
     /// The middle button's grab of the tactical view is under way.
@@ -116,17 +117,17 @@ impl GameCamera {
 /// The camera's flat forward: from the pivot away from the camera, the horizontal direction it looks along (the rule is
 /// core's).
 pub(crate) fn flat_forward(yaw: f32) -> Vec2 {
-    paragon_core::camera::flat_forward(yaw).into()
+    paragon_core::camera::flat_forward(yaw).glam()
 }
 
 /// The camera's flat right, the horizontal direction to its right.
 pub(crate) fn flat_right(yaw: f32) -> Vec2 {
-    paragon_core::camera::flat_right(yaw).into()
+    paragon_core::camera::flat_right(yaw).glam()
 }
 
 /// The camera's place about the pivot on the orbit, the game's axes (`Vector3::FromSpherical` 0x004D4990).
 pub(crate) fn from_spherical(radius: f32, yaw: f32, pitch: f32) -> Vec3 {
-    paragon_core::camera::from_spherical(radius, yaw, pitch).into()
+    paragon_core::camera::from_spherical(radius, yaw, pitch).glam()
 }
 
 /// What the player's controlled creature did to the camera's target, sent by the follow (`mark_controlled`) and the double
@@ -306,6 +307,7 @@ pub(crate) fn bone_under(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::vector::ToCore;
     use paragon_core::EffectData;
 
     /// The world, the rig's shake and a still render clock (its step 0), with the shake's system.
@@ -341,7 +343,7 @@ mod tests {
         let mut s = shake(app);
         s.update(dt);
         s.update(0.0);
-        s.offset()
+        s.offset().to_array()
     }
 
     fn close(a: f32, b: f32) -> bool {
@@ -358,7 +360,7 @@ mod tests {
         assert!(shake(&mut app).running());
         assert_eq!(
             shake(&mut app).offset(),
-            [0.0, 0.25, 0.0],
+            Vec3::new(0.0, 0.25, 0.0).core(),
             "at time 0: sin 0 by amplitude x, cos 0 by amplitude y"
         );
         let at = offset_after(&mut app, 0.1);
@@ -372,7 +374,7 @@ mod tests {
         let mut app = app();
         shake_effect(&mut app, [-4.0, 7.0, -2.0, 30.0], 1.0);
         app.update();
-        assert_eq!(shake(&mut app).offset(), [0.0, 30.0, 0.0]);
+        assert_eq!(shake(&mut app).offset(), Vec3::new(0.0, 30.0, 0.0).core());
         let at = offset_after(&mut app, 0.1);
         assert!(close(at[0], (-4.0f32 * 0.1).sin() * -2.0 * 0.9), "{at:?}");
         assert!(close(at[1], (7.0f32 * 0.1).cos() * 30.0 * 0.9), "{at:?}");
@@ -432,7 +434,7 @@ mod tests {
         shake_effect(&mut app, [2.0, 3.0, 0.5, 0.25], 1.0);
         shake_effect(&mut app, [5.0, 6.0, 9.0, 8.0], 2.0);
         app.update();
-        assert_eq!(shake(&mut app).offset(), [0.0, 0.25, 0.0]);
+        assert_eq!(shake(&mut app).offset(), Vec3::new(0.0, 0.25, 0.0).core());
         for _ in 0..10 {
             shake(&mut app).update(0.1);
         }

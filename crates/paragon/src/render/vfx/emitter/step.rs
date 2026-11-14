@@ -6,6 +6,7 @@ use crate::render::vfx::emitter::birth::{birth, sample_shape};
 use crate::render::vfx::emitter::fill::evaluate_age_map;
 use crate::render::vfx::emitter::splats::{spawn_splat, update_splats};
 use crate::render::vfx::emitter::{EmitterSim, Lcg, Particle, Ribbon, is_ribbon, life_share};
+use crate::vector::{ToCore, ToGlam};
 use bevy::math::Affine3A;
 use bevy::prelude::*;
 use daolib_sys::Emitter;
@@ -209,15 +210,15 @@ pub(crate) fn step_emitter_over(
                 spin_acceleration,
                 h,
                 eye,
-                p.position.to_array(),
-                p.velocity.to_array(),
+                p.position.core(),
+                p.velocity.core(),
                 &mut p.spin,
                 &mut p.angle,
                 &mut p.axes,
             );
         } else {
             // A physics particle's: its spin without a spread (UpdateSpinAndMovementSpread 0x005ACCE0).
-            let mut velocity = p.velocity.to_array();
+            let mut velocity = p.velocity.core();
             mesh_particle_update_spin_and_movement_spread(
                 &mut velocity,
                 &mut p.spin,
@@ -290,24 +291,24 @@ pub(crate) fn step_emitter_over(
         if !sprite {
             // A mesh particle's motion, fall, pull toward the target and hit (MeshParticle::Update 0x005AC5E0, after its
             // carry above).
-            let mut position = p.position.to_array();
-            let mut velocity = p.velocity.to_array();
+            let mut position = p.position.core();
+            let mut velocity = p.velocity.core();
             mesh_particle_update(
                 &mut position,
                 &mut velocity,
                 &mut p.age,
                 live.acceleration,
-                acceleration.to_array(),
+                acceleration.core(),
                 live.gravity,
                 target.map(|t| MeshParticleTarget {
-                    position: t.to_array(),
+                    position: t.core(),
                     attraction: live.attraction,
                     radius: live.radius,
                     kill_when_hit: emitter.kill_particle_when_target_hit,
                 }),
                 h,
             );
-            p.position = Vec3::from_array(position);
+            p.position = position.glam();
             // The velocity turned now and then by the movement spread, only with a spread in x or y
             // (UpdateSpinAndMovementSpread 0x005ACCF4-0x005ACD06), about the camera's forward x v and v x that
             // (ApplyMovementSpread 0x005ACB00); the spin and angle step after it, in the same call.
@@ -322,7 +323,7 @@ pub(crate) fn step_emitter_over(
                 h,
                 &mut || random.raw(),
             );
-            p.velocity = Vec3::from_array(velocity);
+            p.velocity = velocity.glam();
             return;
         }
         // SpriteParticle::Update: acceleration along the velocity and the world axis' into dv;
@@ -349,7 +350,7 @@ pub(crate) fn step_emitter_over(
                 0.0
             };
             // Within 1e-6 of the target the pull goes along the particle's velocity (0x0057C19C, 0x0057C1A8).
-            let direction = Vec3::from(target_pull_direction(d.to_array(), p.velocity.to_array()));
+            let direction = target_pull_direction(d.core(), p.velocity.core()).glam();
             p.position += direction * s * h;
             if emitter.kill_particle_when_target_hit && distance * distance < p.velocity.length_squared() * h * h {
                 p.age = -1.0;
@@ -365,17 +366,18 @@ pub(crate) fn step_emitter_over(
             let (first, second) = match SPREAD_FIRST_AXIS.get(emitter.orientation_behavior as usize) {
                 Some(SpreadAxis::A) => (a, b),
                 Some(SpreadAxis::Facing) => (normal, b),
-                None => ([0.0; 3], [0.0; 3]),
+                None => (paragon_core::math::Vec3::ZERO, paragon_core::math::Vec3::ZERO),
             };
-            p.velocity = Vec3::from(apply_movement_spread(
-                p.velocity.to_array(),
+            p.velocity = apply_movement_spread(
+                p.velocity.core(),
                 first,
                 second,
                 live.movement_delay,
                 live.movement_spread.to_array(),
                 h,
                 random,
-            ));
+            )
+            .glam();
         }
         orient(p);
     };
@@ -460,7 +462,7 @@ pub(crate) fn step_emitter_over(
         },
         &mut sim.carry,
         &mut sim.armed,
-        (to - from).to_array(),
+        (to - from).core(),
         h,
         random,
     )
@@ -523,7 +525,7 @@ pub(crate) fn step_emitter_over(
         // the divisor's reciprocal rounded to a float.
         let inherited = if emitter.inherit_velocity_instead_of_pos && emitter.particle_inheritance != 0 {
             let moved = Vec3::from(frame.translation) - Vec3::from(previous_frame.translation);
-            Vec3::from_array(paragon_core::math::angle::divide_scalar(moved.to_array(), h))
+            moved.core().divide_scalar(h).glam()
         } else {
             Vec3::ZERO
         };
@@ -544,7 +546,7 @@ pub(crate) fn step_emitter_over(
         // A mesh particle's roll axis, turned by the emitter's rotation at its birth (`InitRoll` 0x005AC9A0).
         if mesh {
             let rotation = now.to_scale_rotation_translation().1;
-            p.axes.a = (rotation * Vec3::from_array(emitter.mesh_roll_axis)).to_array();
+            p.axes.a = (rotation * Vec3::from_array(emitter.mesh_roll_axis)).core();
         }
         sim.particles.push(p);
     }
@@ -558,7 +560,7 @@ pub(crate) fn step_emitter_over(
 /// reversed, so the particle lands 0.01 clear of the surface.
 pub(crate) fn landing(centre: Vec3, outward: Vec3, radius: f32) -> Vec3 {
     let contact = centre - outward * radius;
-    Vec3::from(on_contact(contact.to_array(), (-outward).to_array()))
+    on_contact(contact.core(), (-outward).core()).glam()
 }
 
 /// The axis a movement spread turns about first, then B (+0x50).
@@ -658,10 +660,10 @@ mod tests {
 
     /// Fixture: a camera at the origin looking along -y, z up.
     const EYE: Eye = Eye {
-        at: [0.0, 0.0, 0.0],
-        forward: [0.0, -1.0, 0.0],
-        up: [0.0, 0.0, 1.0],
-        right: [1.0, 0.0, 0.0],
+        at: paragon_core::math::Vec3::new(0.0, 0.0, 0.0),
+        forward: paragon_core::math::Vec3::new(0.0, -1.0, 0.0),
+        up: paragon_core::math::Vec3::new(0.0, 0.0, 1.0),
+        right: paragon_core::math::Vec3::new(1.0, 0.0, 0.0),
     };
 
     #[test]
@@ -1762,13 +1764,13 @@ mod tests {
     #[test]
     fn init_roll_turns_the_roll_axis_by_the_emitters_rotation() {
         let (p, _) = born_once([1.0, 0.0, 0.0], "spark", Affine3A::IDENTITY);
-        assert_eq!(Vec3::from_array(p.axes.a), Vec3::X);
+        assert_eq!(p.axes.a.glam(), Vec3::X);
         let quarter = Affine3A::from_rotation_z(std::f32::consts::FRAC_PI_2);
         let (p, _) = born_once([1.0, 0.0, 0.0], "spark", quarter);
-        assert!((Vec3::from_array(p.axes.a) - Vec3::Y).length() < 1e-5, "{:?}", p.axes.a);
+        assert!((p.axes.a.glam() - Vec3::Y).length() < 1e-5, "{:?}", p.axes.a);
         let (p, _) = born_once([2.0, 0.0, 0.0], "spark", quarter);
         assert!(
-            (Vec3::from_array(p.axes.a) - Vec3::new(0.0, 2.0, 0.0)).length() < 1e-5,
+            (p.axes.a.glam() - Vec3::new(0.0, 2.0, 0.0)).length() < 1e-5,
             "{:?}",
             p.axes.a
         );
@@ -2756,7 +2758,10 @@ mod tests {
     #[test]
     fn on_contact_a_start_touch_lands_off_the_touch_below_the_centre() {
         let at = landing(Vec3::new(1.0, 2.0, 3.0), Vec3::Z, 0.5);
-        assert_eq!(at, Vec3::from(on_contact([1.0, 2.0, 2.5], [0.0, 0.0, -1.0])));
+        assert_eq!(
+            at,
+            on_contact(Vec3::new(1.0, 2.0, 2.5).core(), Vec3::new(0.0, 0.0, -1.0).core()).glam()
+        );
         assert!((at.z - 2.51).abs() < 1e-6, "{}", at.z);
         assert_eq!((at.x, at.y), (1.0, 2.0));
     }
@@ -2765,7 +2770,10 @@ mod tests {
     #[test]
     fn on_contact_a_swept_touch_lands_off_the_touch_along_its_normal() {
         let at = landing(Vec3::new(2.0, 0.0, 0.0), Vec3::X, 0.25);
-        assert_eq!(at, Vec3::from(on_contact([1.75, 0.0, 0.0], [-1.0, 0.0, 0.0])));
+        assert_eq!(
+            at,
+            on_contact(Vec3::new(1.75, 0.0, 0.0).core(), Vec3::new(-1.0, 0.0, 0.0).core()).glam()
+        );
         assert!((at.x - 1.76).abs() < 1e-6, "{}", at.x);
         assert_eq!((at.y, at.z), (0.0, 0.0));
     }
@@ -2788,15 +2796,15 @@ mod tests {
         let sim = sprite_step(emitter, vec![p], STEP);
         let live = &sim.live;
         let expected = apply_movement_spread(
-            p.velocity.to_array(),
-            first.to_array(),
-            second.to_array(),
+            p.velocity.core(),
+            first.core(),
+            second.core(),
             live.movement_delay,
             live.movement_spread.to_array(),
             STEP,
             &mut Lcg::default(),
         );
-        (sim.particles[0].velocity, Vec3::from(expected))
+        (sim.particles[0].velocity, expected.glam())
     }
 
     /// `ApplyMovementSpread` 0x0057C340 (0x0057C3A6-0x0057C3E0): the velocity turns about the particle's stored axes
@@ -2813,9 +2821,9 @@ mod tests {
             Vec3::new(0.8, 0.0, 0.6),
         );
         p.axes = paragon_core::particle_orientation::Axes {
-            a: a.to_array(),
-            b: b.to_array(),
-            normal: normal.to_array(),
+            a: a.core(),
+            b: b.core(),
+            normal: normal.core(),
         };
         for facing in [0, 1, 2] {
             let (got, expected) = spread_against(&spreading(facing), p, a, b);
@@ -3019,15 +3027,16 @@ mod tests {
         let expected: Vec<Vec3> = [older, younger]
             .iter()
             .map(|p| {
-                Vec3::from(apply_movement_spread(
-                    p.velocity.to_array(),
-                    Vec3::X.to_array(),
-                    Vec3::Y.to_array(),
+                apply_movement_spread(
+                    p.velocity.core(),
+                    Vec3::X.core(),
+                    Vec3::Y.core(),
                     live.movement_delay,
                     live.movement_spread.to_array(),
                     STEP,
                     &mut random,
-                ))
+                )
+                .glam()
             })
             .collect();
         let got: Vec<Vec3> = sim.particles.iter().map(|p| p.velocity).collect();
@@ -3118,9 +3127,9 @@ mod tests {
             angle: 0.0,
             frame: 0.0,
             axes: Axes {
-                a: [1.0, 0.0, 0.0],
-                b: [0.0, 1.0, 0.0],
-                normal: [0.0, 0.0, 1.0],
+                a: Vec3::new(1.0, 0.0, 0.0).core(),
+                b: Vec3::new(0.0, 1.0, 0.0).core(),
+                normal: Vec3::new(0.0, 0.0, 1.0).core(),
             },
         }
     }
@@ -3131,10 +3140,10 @@ mod tests {
         sim.particles = vec![p];
         let a = Affine3A::IDENTITY;
         let eye = Eye {
-            at: [1.0, -5.0, 2.0],
-            forward: [0.0, 1.0, 0.0],
-            up: [0.0, 0.0, 1.0],
-            right: [1.0, 0.0, 0.0],
+            at: Vec3::new(1.0, -5.0, 2.0).core(),
+            forward: Vec3::new(0.0, 1.0, 0.0).core(),
+            up: Vec3::new(0.0, 0.0, 1.0).core(),
+            right: Vec3::new(1.0, 0.0, 0.0).core(),
         };
         let mut random = Lcg::default();
         step_emitter(
@@ -3188,7 +3197,7 @@ mod tests {
         };
         let (p, _) = one_step(&emitter, spinner(0.0));
         assert!(p.velocity.distance(Vec3::Z) > 1e-3, "turned: {}", p.velocity);
-        let a = Vec3::from_array(p.axes.a);
+        let a = p.axes.a.glam();
         assert!(a.distance(-p.velocity.normalize()) < 1e-5, "{a} against {}", p.velocity);
     }
 
@@ -3233,9 +3242,9 @@ mod tests {
         };
         let (p, _) = one_step(&emitter, spinner(0.5));
         let turn = 0.5 * 0.1 * std::f32::consts::TAU;
-        let a = Vec3::from_array(p.axes.a);
+        let a = p.axes.a.glam();
         assert!(a.distance(Vec3::new(turn.cos(), turn.sin(), 0.0)) < 1e-5, "{a}");
-        assert_eq!(p.axes.normal, [0.0, 0.0, 1.0]);
+        assert_eq!(p.axes.normal, Vec3::new(0.0, 0.0, 1.0).core());
     }
 
     /// A live mesh particle at `position` moving at `velocity`, aged `age`.
@@ -3348,7 +3357,7 @@ mod tests {
         };
         let a = Affine3A::IDENTITY;
         let eye = Eye {
-            forward: [0.0, 1.0, 0.0],
+            forward: Vec3::new(0.0, 1.0, 0.0).core(),
             ..Eye::default()
         };
         let run = |emitter: &Emitter| {

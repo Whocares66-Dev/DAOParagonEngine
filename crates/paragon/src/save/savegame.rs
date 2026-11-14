@@ -19,6 +19,7 @@
 //! timer, the time played) too. Not restored: the queue's engine events (no consumer), a command's sub-actions, a heroic
 //! list and an item's properties are kept as saved, not interpreted.
 
+use crate::vector::ToCore;
 use crate::world::area::{Area, Placed};
 use bevy::prelude::*;
 use daolib_sys::save::{
@@ -219,7 +220,12 @@ fn kept_arrays(e: &SavedEffect) -> Option<Box<paragon_core::KeptArrays>> {
 }
 
 fn effect_of(e: &SavedEffect, now: f64) -> EffectData {
-    let vectors = |v: &[[f32; 3]]| v.to_vec();
+    let vectors = |v: &[[f32; 3]]| {
+        v.iter()
+            .copied()
+            .map(paragon_core::math::Vec3::from_array)
+            .collect::<Vec<_>>()
+    };
     EffectData {
         id: e.id,
         kind: e.kind,
@@ -453,8 +459,8 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
     let data = f.data;
     if let Some(o) = f.world.get_mut(id) {
         o.set_loaded_active(c.active);
-        o.position = c.position;
-        o.load_rotation(c.orientation);
+        o.position = paragon_core::math::Vec3::from_array(c.position);
+        o.load_rotation(paragon_core::math::Quat::from_array(c.orientation));
         for (key, value) in [
             ("group", c.group),
             ("team", c.team),
@@ -523,7 +529,7 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
         if c.roam_radius > 0.0 {
             o.roam = Some(paragon_core::Location {
                 area: 0,
-                position: c.roam_center,
+                position: paragon_core::math::Vec3::from_array(c.roam_center),
                 facing: 0.0,
                 orientation: None,
             });
@@ -583,7 +589,7 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
     }
     for item in &c.equipment {
         // `SlotItemLocation::PositionToLocation` (0x00797420): the Position's x and y truncated to the slot and the weapon set.
-        let (slot, set) = paragon_core::position_to_location([item.position[0], item.position[1]]); // 0x00797420
+        let (slot, set) = paragon_core::position_to_location(Vec2::new(item.position[0], item.position[1]).core()); // 0x00797420
         let holding = Holding::Slot { slot, set };
         let saved = item_of(item, f.world.now);
         paragon_core::restore_item(f, id, &saved, holding);
@@ -662,8 +668,8 @@ pub fn apply_placeable(f: &mut Functions<'_>, id: u32, p: &SavedPlaceable) {
     let now = f.world.now;
     if let Some(o) = f.world.get_mut(id) {
         o.set_loaded_active(p.active);
-        o.position = p.position;
-        o.load_rotation(p.orientation);
+        o.position = paragon_core::math::Vec3::from_array(p.position);
+        o.load_rotation(paragon_core::math::Quat::from_array(p.orientation));
         o.state.insert(paragon_core::PLACEABLE_STATE, p.state.max(0));
         o.state.insert("plot", p.plot.into());
         o.state.insert("plot_giver", p.plot_giver.into());
@@ -1015,7 +1021,7 @@ pub fn world_from_save(
                 &paragon_core::area_rules::names(&m.template, &m.tag).1,
                 &m.template,
                 paragon_core::OBJECT_INVALID,
-                m.position,
+                paragon_core::math::Vec3::from_array(m.position),
             );
             let template = crate::world::area::template_script(install, &format!("{}.utc", m.template));
             // The template load's sound set (0x006C06F0), the save's laid over it by `apply_creature`.
@@ -1412,8 +1418,8 @@ pub fn overlay_area(area: &mut Area, saved: &daolib_sys::save::SavedArea, detail
             state: p.state.max(0),
             // A save keeps no RoomIDs: the file's placeable at its X and Y gives them (core's `saved_placeable_rooms`).
             rooms: paragon_core::area_rules::saved_placeable_rooms(
-                [p.position[0], p.position[1]],
-                area.placeables.iter().map(|f| ([f.at.x, f.at.y], f.rooms)),
+                paragon_core::math::Vec2::new(p.position[0], p.position[1]),
+                area.placeables.iter().map(|f| (f.at.truncate().core(), f.rooms)),
             ),
             map_note: None,
             // Its InteractRadius as saved (`CCObject::LoadFromStruct` 0x00698ED0 reads 0x3F86 where the record has it, 0x006993D5),
@@ -1996,8 +2002,8 @@ pub fn aoe_of(o: &paragon_core::Object) -> Option<daolib_sys::save::SavedAoe> {
     let a = o.aoe.as_ref()?;
     Some(daolib_sys::save::SavedAoe {
         id: o.id,
-        position: o.position,
-        orientation: o.saved_rotation(),
+        position: o.position.to_array(),
+        orientation: o.saved_rotation().to_array(),
         event_script: o.script.clone(),
         tag: o.tag.clone(),
         row: a.row,
@@ -2023,7 +2029,14 @@ pub fn aoe_of(o: &paragon_core::Object) -> Option<daolib_sys::save::SavedAoe> {
 /// the tag's setter 0x00696590 (as SETTAG, 0x006693E0) and the save kept. The creatures inside are found by their next crossing (`creatures_moved`), each sent ENTER again, as nothing kept
 /// them.
 pub fn restore_aoe(world: &mut World, area: u32, s: &daolib_sys::save::SavedAoe) -> u32 {
-    let id = world.add_as(Some(s.id), ObjectType::AreaOfEffect, &s.tag, "", area, s.position);
+    let id = world.add_as(
+        Some(s.id),
+        ObjectType::AreaOfEffect,
+        &s.tag,
+        "",
+        area,
+        paragon_core::math::Vec3::from_array(s.position),
+    );
     let mut a = paragon_core::AoeData {
         row: s.row,
         shape: s.shape,
@@ -2042,9 +2055,9 @@ pub fn restore_aoe(world: &mut World, area: u32, s: &daolib_sys::save::SavedAoe)
     };
     a.set_shape();
     if let Some(o) = world.get_mut(id) {
-        o.load_rotation(s.orientation);
+        o.load_rotation(paragon_core::math::Quat::from_array(s.orientation));
         // Added to its area as the load builds it (slot 62, 0x007E60D0), its corners laid there.
-        a.place_corners(s.position, o.facing());
+        a.place_corners(paragon_core::math::Vec3::from_array(s.position), o.facing());
         o.script = s.event_script.clone();
         o.aoe = Some(a);
     }
@@ -2089,7 +2102,13 @@ mod tests {
     #[test]
     fn items_scaled_comes_back() {
         let mut world = World::default();
-        let id = world.add(ObjectType::Creature, "c", "c", paragon_core::OBJECT_INVALID, [0.0; 3]);
+        let id = world.add(
+            ObjectType::Creature,
+            "c",
+            "c",
+            paragon_core::OBJECT_INVALID,
+            paragon_core::math::Vec3::ZERO,
+        );
         for scaled in [true, false] {
             let saved = SavedCreature {
                 items_scaled: scaled,
@@ -2105,7 +2124,13 @@ mod tests {
     #[test]
     fn the_original_appearance_comes_back() {
         let mut world = World::default();
-        let id = world.add(ObjectType::Creature, "c", "c", paragon_core::OBJECT_INVALID, [0.0; 3]);
+        let id = world.add(
+            ObjectType::Creature,
+            "c",
+            "c",
+            paragon_core::OBJECT_INVALID,
+            paragon_core::math::Vec3::ZERO,
+        );
         let saved = SavedCreature {
             appearance: daolib_sys::save::SavedAppearance {
                 kind: Some(9),
@@ -2147,7 +2172,13 @@ mod tests {
         }
         let load = |race: i32, original: Option<i32>| {
             let mut world = World::default();
-            let id = world.add(ObjectType::Creature, "c", "c", paragon_core::OBJECT_INVALID, [0.0; 3]);
+            let id = world.add(
+                ObjectType::Creature,
+                "c",
+                "c",
+                paragon_core::OBJECT_INVALID,
+                paragon_core::math::Vec3::ZERO,
+            );
             let saved = SavedCreature {
                 race,
                 appearance: daolib_sys::save::SavedAppearance {
@@ -2176,7 +2207,7 @@ mod tests {
             "player",
             "player",
             paragon_core::OBJECT_INVALID,
-            [0.0; 3],
+            paragon_core::math::Vec3::ZERO,
         );
         let slot = |bar, number, ability, tag: &str| daolib_sys::save::Quickslot {
             ability,
@@ -2237,7 +2268,7 @@ mod tests {
             "c",
             "c",
             paragon_core::OBJECT_INVALID,
-            [0.0; 3],
+            paragon_core::math::Vec3::ZERO,
         );
         restore_quickbars(&mut world, other, &SavedCreature::default());
         assert!(!world.interface.quickbars.contains_key(&other));
@@ -2373,11 +2404,23 @@ mod tests {
         let area_id;
         {
             let w = &mut bevy_world.resource_mut::<crate::scripting::ScriptWorld>().0;
-            let area = w.add(ObjectType::Area, "tst_area", "tst_area", 0, [0.0; 3]);
+            let area = w.add(
+                ObjectType::Area,
+                "tst_area",
+                "tst_area",
+                0,
+                paragon_core::math::Vec3::ZERO,
+            );
             area_id = area;
             let hero = w.hero();
             w.get_mut(hero).unwrap().area = area;
-            w.add(ObjectType::Store, "store_tst", "store_tst", area, [4.0, 5.0, 0.0]);
+            w.add(
+                ObjectType::Store,
+                "store_tst",
+                "store_tst",
+                area,
+                Vec3::new(4.0, 5.0, 0.0).core(),
+            );
         }
         assert_eq!(leave_areas(&mut bevy_world, &[area_id]), ["tst_area"]);
         let tree = bevy_world.resource::<SaveTree>();
@@ -2530,7 +2573,7 @@ mod tests {
             "player",
             &save.hero.template,
             paragon_core::OBJECT_INVALID,
-            save.hero.position,
+            paragon_core::math::Vec3::from_array(save.hero.position),
         );
         crate::scripting::install_data::with_install_data(&mut world, &install, |f| {
             apply_creature(f, hero, &save.hero)
@@ -3160,8 +3203,20 @@ mod tests {
     #[test]
     fn a_regions_shape_survives_a_save_of_paragons() {
         let mut world = paragon_core::World::default();
-        let area = world.add(ObjectType::Area, "area", "area", world.module(), [0.0; 3]);
-        let id = world.add(ObjectType::Trigger, "music", "", area, [10.0, 20.0, 0.0]);
+        let area = world.add(
+            ObjectType::Area,
+            "area",
+            "area",
+            world.module(),
+            paragon_core::math::Vec3::ZERO,
+        );
+        let id = world.add(
+            ObjectType::Trigger,
+            "music",
+            "",
+            area,
+            Vec3::new(10.0, 20.0, 0.0).core(),
+        );
         let shape = crate::world::area::TriggerShape {
             trigger_type: 5,
             geometry: vec![[-1.0, -1.0, 0.5], [1.0, -1.0, 0.5], [0.0, 1.0, 0.5]],

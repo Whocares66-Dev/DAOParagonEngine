@@ -4,6 +4,7 @@
 //! trees, calls these, and plays the clips.
 
 use crate::World;
+use crate::math::Vec3;
 use crate::swing::IMPACT_AT;
 
 /// A clip's length when the creature has none loaded for it (the hero's are not loaded): the
@@ -149,7 +150,7 @@ pub fn plan_aimed(
 /// Where a projectile flies to (`CProjectile::GetDestination` 0x007E7120): the target's place while its object exists,
 /// dead or not (the body stays and its model hook is read), else the point kept (`point` for a ground target, `seen` the
 /// target's last place for an object one). A killed target is not the origin, which is a ground target's unset point.
-pub fn destination(world: &World, target: u32, point: [f32; 3], seen: [f32; 3]) -> [f32; 3] {
+pub fn destination(world: &World, target: u32, point: Vec3, seen: Vec3) -> Vec3 {
     if target == crate::OBJECT_INVALID {
         return point;
     }
@@ -358,15 +359,15 @@ mod tests {
     #[test]
     fn a_projectile_whose_target_is_killed_does_not_fly_to_the_origin() {
         let mut w = World::default();
-        let area = w.add(ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
-        let target = w.add(ObjectType::Creature, "t", "", area, [40.0, 25.0, 0.0]);
-        let seen = [40.0, 25.0, 0.0];
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let target = w.add(ObjectType::Creature, "t", "", area, Vec3::new(40.0, 25.0, 0.0));
+        let seen = Vec3::new(40.0, 25.0, 0.0);
         // Killed: the body is still an object, so it is where it lies (the destination does not look at its health).
-        let lies = [41.0, 25.0, 0.0];
+        let lies = Vec3::new(41.0, 25.0, 0.0);
         w.get_mut(target).unwrap().position = lies;
-        assert_eq!(destination(&w, target, [0.0; 3], seen), lies);
+        assert_eq!(destination(&w, target, Vec3::ZERO, seen), lies);
         w.destroy(target);
-        assert_eq!(destination(&w, target, [0.0; 3], seen), seen);
+        assert_eq!(destination(&w, target, Vec3::ZERO, seen), seen);
     }
 
     /// An aimed ability goes Aim, its wait, Fire, Withdraw in that order, the impact at Fire's own launch event inside Fire's
@@ -457,8 +458,8 @@ mod tests {
     #[test]
     fn a_new_use_clears_a_bar_left_partway() {
         let mut w = World::default();
-        let area = w.add(ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
-        let c = w.add(ObjectType::Creature, "c", "", area, [0.0; 3]);
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let c = w.add(ObjectType::Creature, "c", "", area, Vec3::ZERO);
         sub_action_begin(&mut w, c, crate::commands::SUBACTION_CONJURE, 0);
         sub_action_end(&mut w, c, crate::commands::SUBACTION_CONJURE, 400, 1000, 0);
         sub_action_begin(&mut w, c, crate::commands::SUBACTION_PENDING, 0);
@@ -476,9 +477,9 @@ mod tests {
     #[test]
     fn a_conjure_fills_the_casters_bar_only() {
         let mut w = World::default();
-        let area = w.add(ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
-        let a = w.add(ObjectType::Creature, "a", "", area, [0.0; 3]);
-        let b = w.add(ObjectType::Creature, "b", "", area, [1.0, 0.0, 0.0]);
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let a = w.add(ObjectType::Creature, "a", "", area, Vec3::ZERO);
+        let b = w.add(ObjectType::Creature, "b", "", area, Vec3::new(1.0, 0.0, 0.0));
         sub_action_begin(&mut w, a, crate::commands::SUBACTION_CONJURE, 0);
         sub_action_end(&mut w, a, crate::commands::SUBACTION_CONJURE, 500, 1000, 0);
         assert_eq!(w.get(a).unwrap().progress.value, 0.5);

@@ -25,6 +25,7 @@
 
 use super::{ScriptCache, ScriptObject, ScriptTrace, ScriptWorld, log_slice, trace_ran, with_functions};
 use crate::scripting::performer::Performer;
+use crate::vector::ToGlam;
 use bevy::ecs::schedule::ScheduleLabel;
 use bevy::ecs::system::{SystemParam, SystemState};
 use bevy::platform::collections::HashMap;
@@ -136,18 +137,17 @@ impl CreatureHost for Host<'_> {
     // clear (0x00A46FC0 with the ring's radius and flags 0 and 0) and a place's wedge clear (0x00A471E0); neither is clear
     // where the area has no walk grid (0x00A46FE0, 0x00A4720E: no entry in the area's grid map), so every open place is
     // near-only there.
-    fn ring_clear(&self, centre: [f32; 2], radius: f32) -> bool {
+    fn ring_clear(&self, centre: paragon_core::math::Vec2, radius: f32) -> bool {
         self.grid
-            .is_some_and(|g| g.0.is_free_with(Vec2::from_array(centre), radius, false, false))
+            .is_some_and(|g| g.0.is_free_with(centre.glam(), radius, false, false))
     }
-    fn wedge_clear(&self, wedge: [[f32; 2]; 3]) -> bool {
-        self.grid
-            .is_some_and(|g| g.0.triangle_clear(wedge.map(Vec2::from_array)))
+    fn wedge_clear(&self, wedge: [paragon_core::math::Vec2; 3]) -> bool {
+        self.grid.is_some_and(|g| g.0.triangle_clear(wedge.map(|p| p.glam())))
     }
     // `GetCellHeight` (0x00A473A0): the cell the point is in (`RowOfPoint`, `ColumnOfPoint`) and its height (`CellHeight`);
     // 0 where the area has no walk grid (0x00A473EA).
-    fn cell_height(&self, at: [f32; 2]) -> f32 {
-        self.grid.map_or(0.0, |g| g.0.cell_height(Vec2::from_array(at)))
+    fn cell_height(&self, at: paragon_core::math::Vec2) -> f32 {
+        self.grid.map_or(0.0, |g| g.0.cell_height(at.glam()))
     }
     fn playing(&self, _id: u32) -> Option<i32> {
         self.playing
@@ -334,6 +334,7 @@ pub(crate) fn update_creatures(world: &mut World, core: &mut SystemState<Core>) 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::vector::ToCore;
 
     /// Where the area has no walk grid, `CircleClear` and `TriangleClear` are not clear (0x00A46FE0 and 0x00A46FEA, no entry or
     /// no grid in the area's grid map; 0x00A4720E and 0x00A47218), so a melee ring there has every open place near-only.
@@ -346,7 +347,11 @@ mod tests {
             grid: None,
             playing: None,
         };
-        assert!(!host.ring_clear([0.0, 0.0], 1.0));
-        assert!(!host.wedge_clear([[0.0, 0.0], [0.0, 1.0], [1.0, 0.0]]));
+        assert!(!host.ring_clear(Vec2::new(0.0, 0.0).core(), 1.0));
+        assert!(!host.wedge_clear([
+            Vec2::new(0.0, 0.0).core(),
+            Vec2::new(0.0, 1.0).core(),
+            Vec2::new(1.0, 0.0).core()
+        ]));
     }
 }

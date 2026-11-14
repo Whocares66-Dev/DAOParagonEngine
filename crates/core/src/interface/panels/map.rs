@@ -478,6 +478,7 @@ mod batch_clock_tests {
 #[cfg(test)]
 mod creature_list_tests {
     use super::*;
+    use crate::math::Vec3;
     use crate::vm::commands::SHOW_AS_ALLY_ON_MAP;
     use crate::{ObjectType, World};
 
@@ -487,9 +488,9 @@ mod creature_list_tests {
     #[test]
     fn a_hostile_is_listed_only_once_a_member_perceives_it() {
         let mut w = World::default();
-        let area = w.add(ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
         let hero = w.hero();
-        let foe = w.add(ObjectType::Creature, "f", "f", area, [10.0, 0.0, 0.0]);
+        let foe = w.add(ObjectType::Creature, "f", "f", area, Vec3::new(10.0, 0.0, 0.0));
         w.get_mut(foe).unwrap().state.insert("group", 1);
         assert_eq!(map_creatures(&w, &[hero], hero), [hero]);
         w.get_mut(hero).unwrap().creature.perceived.push(foe);
@@ -502,11 +503,11 @@ mod creature_list_tests {
     fn each_member_is_followed_by_what_it_perceives_and_an_ally_flag_lists_a_friend() {
         use crate::vm::value::Value;
         let mut w = World::default();
-        let area = w.add(ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
         let hero = w.hero();
-        let b = w.add(ObjectType::Creature, "b", "b", area, [0.0; 3]);
-        let foe = w.add(ObjectType::Creature, "f", "f", area, [10.0, 0.0, 0.0]);
-        let friend = w.add(ObjectType::Creature, "g", "g", area, [10.0, 0.0, 0.0]);
+        let b = w.add(ObjectType::Creature, "b", "b", area, Vec3::ZERO);
+        let foe = w.add(ObjectType::Creature, "f", "f", area, Vec3::new(10.0, 0.0, 0.0));
+        let friend = w.add(ObjectType::Creature, "g", "g", area, Vec3::new(10.0, 0.0, 0.0));
         w.get_mut(foe).unwrap().state.insert("group", 1);
         w.get_mut(hero).unwrap().creature.perceived = vec![foe, friend];
         assert_eq!(map_creatures(&w, &[hero, b], b), [hero, foe, b]);
@@ -524,10 +525,10 @@ mod creature_list_tests {
     #[test]
     fn a_creature_the_party_tracks_is_listed_without_being_perceived() {
         let mut w = World::default();
-        let area = w.add(ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
         let hero = w.hero();
-        let far = w.add(ObjectType::Creature, "f", "f", area, [40.0, 0.0, 0.0]);
-        let near = w.add(ObjectType::Creature, "n", "n", area, [10.0, 0.0, 0.0]);
+        let far = w.add(ObjectType::Creature, "f", "f", area, Vec3::new(40.0, 0.0, 0.0));
+        let near = w.add(ObjectType::Creature, "n", "n", area, Vec3::new(10.0, 0.0, 0.0));
         w.get_mut(near).unwrap().state.insert("group", 1);
         w.get_mut(hero).unwrap().creature.perceived.push(near);
         w.tracked = vec![far, near];

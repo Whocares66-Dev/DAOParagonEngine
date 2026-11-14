@@ -1,5 +1,5 @@
 //! A creature's animation rules as plain data (issue #392): the clip set's weights, the look-at's parts, the face's hold and
-//! fade, the body tilt and the animation step length, with rotations as [`quat::Quat`] (x, y, z, w) and places as arrays (the
+//! fade, the body tilt and the animation step length, with rotations as [`crate::math::Quat`] (x, y, z, w) and places as [`crate::math::Vec3`] (the
 //! game's own space, z up) and no engine, asset or clock in them. The app crate (`paragon`, creature/) reads its components,
 //! calls these with the frame's seconds and writes the answer to the bones and the players.
 
@@ -9,7 +9,6 @@ pub mod clip_set;
 pub mod face;
 pub mod look_at;
 pub mod play;
-pub mod quat;
 pub mod rows;
 pub mod sync_align;
 pub mod tilt;
@@ -284,6 +283,7 @@ mod tests {
 mod animation_tests {
     use crate::animation::play::{Animation, Played, RequestStep, Requests, play};
     use crate::animation::{StepRows, animation_step_length, event_time_ms};
+    use crate::math::Vec3;
     use crate::staging::eyes_local;
     use crate::test_support::{creature, world};
     use crate::{Data, EffectData, ObjectType, World};
@@ -322,8 +322,8 @@ mod animation_tests {
 
     /// A creature with a death effect made by `killer`, and the weapon-set record each of the two holds.
     fn victim_and_killer(w: &mut World, area: u32, victim_record: i32, killer_record: i32) -> (u32, u32) {
-        let victim = creature(w, area, 0, [0.0; 3]);
-        let killer = creature(w, area, 0, [1.0, 0.0, 0.0]);
+        let victim = creature(w, area, 0, Vec3::ZERO);
+        let killer = creature(w, area, 0, Vec3::new(1.0, 0.0, 0.0));
         w.get_mut(victim).unwrap().state.insert("weapon_record", victim_record);
         w.get_mut(killer).unwrap().state.insert("weapon_record", killer_record);
         w.get_mut(victim).unwrap().effects = vec![EffectData {
@@ -401,7 +401,7 @@ mod animation_tests {
         assert_eq!(crate::killer_rows(&w, victim), Some((0x150, 0x16C)));
         w.get_mut(victim).unwrap().effects.clear();
         assert_eq!(crate::killer_rows(&w, victim), Some((0x150, 0)));
-        let door = w.add(ObjectType::Placeable, "d", "d", area, [0.0; 3]);
+        let door = w.add(ObjectType::Placeable, "d", "d", area, Vec3::ZERO);
         assert_eq!(crate::killer_rows(&w, door), None);
         // GetEventTimeMs 0x00A38780: the first event of the id, in whole milliseconds.
         assert_eq!(event_time_ms([(5, 0.1), (31, 1.2349), (31, 2.0)], 31), Some(1234));
@@ -430,7 +430,7 @@ mod animation_tests {
     #[test]
     fn ccobject_play_queues_the_rows_with_type_bit_2() {
         let (mut w, area) = world();
-        let c = creature(&mut w, area, 0, [0.0; 3]);
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
         let rows = Rows(vec![(20, 2, 0, 0), (21, 3, 0, 0), (22, 0, 0, 0)]);
         assert_eq!(play_row(&mut w, &rows, c, 20, -1.0), None);
         assert_eq!(play_row(&mut w, &rows, c, 21, -1.0), None);
@@ -451,7 +451,7 @@ mod animation_tests {
     #[test]
     fn ccobject_play_fades_a_blend_code_over_the_step_length() {
         let (mut w, area) = world();
-        let c = creature(&mut w, area, 0, [0.0; 3]);
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
         let rows = Rows(vec![(30, 0, 0, 0)]);
         let fifth = play_row(&mut w, &rows, c, 30, -2.0).unwrap();
         assert_eq!(fifth.blend, 1000.0 / 200.0);
@@ -464,7 +464,7 @@ mod animation_tests {
     #[test]
     fn ccobject_play_jitters_the_pauses_speed_from_the_c_runtime_stream() {
         let (mut w, area) = world();
-        let c = creature(&mut w, area, 0, [0.0; 3]);
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
         let (mut other, _) = world();
         let rows = Rows(vec![(1, 1, 0, 0), (5, 0, 0, 0)]);
         let draw = other.random.crt_rand();
@@ -483,8 +483,8 @@ mod animation_tests {
     #[test]
     fn ccobject_play_falls_back_to_a_creatures_replacement() {
         let (mut w, area) = world();
-        let c = creature(&mut w, area, 0, [0.0; 3]);
-        let door = w.add(ObjectType::Placeable, "d", "d", area, [0.0; 3]);
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        let door = w.add(ObjectType::Placeable, "d", "d", area, Vec3::ZERO);
         let rows = Rows(vec![(150, 0, 60, 0), (151, 0, 170, 0)]);
         let ask = |w: &mut World, object: u32, row: i32, base: bool| {
             play(
@@ -516,8 +516,8 @@ mod animation_tests {
     #[test]
     fn ccreature_clear_byte_0x250_resumes_the_look_at_at_every_play() {
         let (mut w, area) = world();
-        let c = creature(&mut w, area, 0, [0.0; 3]);
-        let door = w.add(ObjectType::Placeable, "d", "d", area, [0.0; 3]);
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        let door = w.add(ObjectType::Placeable, "d", "d", area, Vec3::ZERO);
         let rows = Rows(vec![(7, 0, 0, 0)]);
         play_row(&mut w, &rows, c, 7, -1.0);
         play_row(&mut w, &rows, door, 7, -1.0);
@@ -558,27 +558,30 @@ mod animation_tests {
     /// `Head` (0x006A1E77), and (0, 0, 1.75) with none (0x006A1C2F, 0x006A1C3D, 0x006A1C4E: no animation host, model or nodes).
     #[test]
     fn ccreature_eyes_local_reads_the_bind_places() {
-        fn nodes(names: &'static [(&'static str, [f32; 3])]) -> impl Fn(&str) -> Option<[f32; 3]> {
+        fn nodes(names: Vec<(&'static str, Vec3)>) -> impl Fn(&str) -> Option<Vec3> {
             move |n| names.iter().find(|x| x.0 == n).map(|x| x.1)
         }
-        let all = nodes(&[
-            ("eye_left", [-0.03, 0.1, 1.6]),
-            ("eye_right", [0.03, 0.1, 1.7]),
-            ("lefteye", [9.0, 9.0, 9.0]),
-            ("righteye", [9.0, 9.0, 9.0]),
-            ("head", [0.0, 0.0, 1.5]),
+        let all = nodes(vec![
+            ("eye_left", Vec3::new(-0.03, 0.1, 1.6)),
+            ("eye_right", Vec3::new(0.03, 0.1, 1.7)),
+            ("lefteye", Vec3::new(9.0, 9.0, 9.0)),
+            ("righteye", Vec3::new(9.0, 9.0, 9.0)),
+            ("head", Vec3::new(0.0, 0.0, 1.5)),
         ]);
         let eyes = eyes_local(all);
-        assert!(eyes[0].abs() < 1e-6 && (eyes[1] - 0.1).abs() < 1e-6 && (eyes[2] - 1.65).abs() < 1e-6);
-        let one_eye = nodes(&[
-            ("eye_left", [1.0, 1.0, 1.0]),
-            ("lefteye", [-1.0, 0.0, 2.0]),
-            ("righteye", [1.0, 0.0, 2.0]),
+        assert!(eyes.x.abs() < 1e-6 && (eyes.y - 0.1).abs() < 1e-6 && (eyes.z - 1.65).abs() < 1e-6);
+        let one_eye = nodes(vec![
+            ("eye_left", Vec3::new(1.0, 1.0, 1.0)),
+            ("lefteye", Vec3::new(-1.0, 0.0, 2.0)),
+            ("righteye", Vec3::new(1.0, 0.0, 2.0)),
         ]);
-        assert_eq!(eyes_local(one_eye), [0.0, 0.0, 2.0]);
-        let head = nodes(&[("lefteye", [1.0, 1.0, 1.0]), ("head", [0.0, 0.2, 1.5])]);
-        assert_eq!(eyes_local(head), [0.0, 0.2, 1.5]);
-        assert_eq!(eyes_local(nodes(&[])), [0.0, 0.0, 1.75]);
+        assert_eq!(eyes_local(one_eye), Vec3::new(0.0, 0.0, 2.0));
+        let head = nodes(vec![
+            ("lefteye", Vec3::new(1.0, 1.0, 1.0)),
+            ("head", Vec3::new(0.0, 0.2, 1.5)),
+        ]);
+        assert_eq!(eyes_local(head), Vec3::new(0.0, 0.2, 1.5));
+        assert_eq!(eyes_local(nodes(vec![])), Vec3::new(0.0, 0.0, 1.75));
     }
 
     /// `CCCreature::SkipToStateLoop` (0x00696060): a row with no State is -1 (`GetAnimState`), so two such rows share a
@@ -602,7 +605,7 @@ mod animation_tests {
     #[test]
     fn on_anim_event_deathblow_damage_0x006a62f0_paints_the_blood_effect() {
         let (mut w, area) = world();
-        let c = creature(&mut w, area, 0, [0.0; 3]);
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
         crate::on_anim_event_deathblow_damage(&mut crate::Functions::new(&mut w), c, "");
         crate::on_anim_event_deathblow_damage(&mut crate::Functions::new(&mut w), c, "12");
         let rows: Vec<_> = w.instant_visuals.iter().map(|(o, e)| (*o, e.ints[0])).collect();
@@ -631,8 +634,9 @@ mod animation_tests {
     /// (`SyncAlign::SetRate` 0x007C1690), `ApplyRootMotion` (0x006A3150) walks the root by it (`AdjustRootMotion` 0x007C1B70, `StepToGoal`
     /// 0x007C1880), and the deathblow's end (`Commands::DeathblowEnd` 0x00747360) reverses it.
     mod paired_animation {
-        use crate::animation::quat::Quat;
         use crate::animation::sync_align::{ATTACKER_ATTACH_EVENT, HOOK_ID, SyncRequest, VICTIM_ATTACH_EVENT};
+        use crate::math::Quat;
+        use crate::math::Vec3;
         use crate::movement::MANUAL_PLACEMENT;
         use crate::test_support::{creature, world};
         use crate::{CommandData, DEATHBLOW, Data, Functions, World, ranged_spaces};
@@ -660,7 +664,7 @@ mod animation_tests {
         }
 
         /// Fixture: where the victim stands, along +x.
-        const VICTIM_AT: [f32; 3] = [4.0, 0.0, 0.0];
+        const VICTIM_AT: Vec3 = Vec3::new(4.0, 0.0, 0.0);
         /// Fixture: the victim's group.
         const VICTIM_GROUP: i32 = 2;
         /// Fixture: one second.
@@ -671,10 +675,10 @@ mod animation_tests {
         /// An attacker at the origin and a victim along +x, each with the node the other's record asks for.
         fn deathblow_pair() -> (World, u32, u32) {
             let (mut w, area) = world();
-            let attacker = creature(&mut w, area, 1, [0.0; 3]);
+            let attacker = creature(&mut w, area, 1, Vec3::ZERO);
             let victim = creature(&mut w, area, VICTIM_GROUP, VICTIM_AT);
             w.get_mut(victim).unwrap().creature.crust_nodes = vec![(HOOK_ID, VICTIM_AT)];
-            w.get_mut(attacker).unwrap().creature.root_node = Some(([0.0; 3], Quat::IDENTITY.to_array()));
+            w.get_mut(attacker).unwrap().creature.root_node = Some((Vec3::ZERO, Quat::IDENTITY));
             (w, attacker, victim)
         }
 
@@ -690,13 +694,10 @@ mod animation_tests {
             let placed = crate::deathblow_bind(&mut f, attacker, victim, 0, Some(1), Some(1)).unwrap();
             let at = placed.position.unwrap();
             assert!(
-                near(at[0], VICTIM_AT[0] - stand_off) && near(at[1], 0.0),
+                near(at.x, VICTIM_AT.x - stand_off) && near(at.y, 0.0),
                 "{at:?} for a stand-off of {stand_off}"
             );
-            assert!(
-                near(placed.facing.unwrap(), -std::f32::consts::FRAC_PI_2.to_degrees()),
-                "faces the victim"
-            );
+            assert!(near(placed.facing.unwrap(), Vec3::X.to_angle()), "faces the victim");
             assert_eq!(placed.percentage, crate::sync::DEATHBLOW_SLIDE_SHARE);
             // Bound to the victim, its controller off (+0x420).
             assert_eq!(w.sync_align(attacker).unwrap().bound, Some(victim));
@@ -714,12 +715,12 @@ mod animation_tests {
                 w.sync_rate_runs(attacker),
                 "the victim is bound only once its death is shown"
             );
-            let model = ([0.0; 3], Quat::IDENTITY);
-            let step = w.sync_root_pose(attacker, SECOND, model, [0.0; 3], 0.0).unwrap();
+            let model = (Vec3::ZERO, Quat::IDENTITY);
+            let step = w.sync_root_pose(attacker, SECOND, model, Vec3::ZERO, 0.0).unwrap();
             // `StepToGoal` (0x007C1880) moves by the step times the direction over the length of (x, y, z, 1) (CALL 0x007C1984).
-            let hook = VICTIM_AT[0];
+            let hook = VICTIM_AT.x;
             assert!(
-                near(step.goal[0], RATE * SECOND * hook / (hook * hook + 1.0).sqrt()),
+                near(step.goal.x, RATE * SECOND * hook / (hook * hook + 1.0).sqrt()),
                 "{:?}",
                 step.goal
             );
@@ -813,11 +814,11 @@ mod animation_tests {
         /// Fixture: the partner's group.
         const PARTNER_GROUP: i32 = 2;
         /// Fixture: where the partner stands, along +x.
-        const PARTNER_AT: [f32; 3] = [1.0, 0.0, 0.0];
+        const PARTNER_AT: Vec3 = Vec3::new(1.0, 0.0, 0.0);
         let (mut w, area) = world();
         let partner = creature(&mut w, area, PARTNER_GROUP, PARTNER_AT);
-        let good = creature(&mut w, area, OWNER_GROUP, [0.0; 3]);
-        let bad = creature(&mut w, area, OWNER_GROUP, [0.0; 3]);
+        let good = creature(&mut w, area, OWNER_GROUP, Vec3::ZERO);
+        let bad = creature(&mut w, area, OWNER_GROUP, Vec3::ZERO);
         w.sync_bind(good, partner);
         w.sync_bind(bad, partner);
         on_attach_point_event(&mut w, good, ATTACKER_ATTACH_EVENT, "2.5e0 metres");
@@ -840,6 +841,7 @@ mod animation_tests {
     /// the holder's slot 0x70, `CCCreature::SEffectsHolder_OnSyncEffectApplied` 0x006B9170) and its give-back at the 32's end
     /// (`Commands::ExecuteEffectEnd` 0x00747250).
     mod sync_effect_start {
+        use crate::math::Vec3;
         use crate::movement::{INTERACTION_COUNT, MANUAL_PLACEMENT};
         use crate::script_commands::ENGINE_APPLY_EFFECT_ON_OBJECT;
         use crate::test_support::{creature, world};
@@ -937,8 +939,8 @@ mod animation_tests {
         #[test]
         fn on_sync_effect_applied_0x006b9170_marks_the_start_and_uncollides_the_holder() {
             let (mut w, area) = world();
-            let attacker = creature(&mut w, area, 0, [0.0; 3]);
-            let victim = creature(&mut w, area, 1, [1.0, 0.0, 0.0]);
+            let attacker = creature(&mut w, area, 0, Vec3::ZERO);
+            let victim = creature(&mut w, area, 1, Vec3::new(1.0, 0.0, 0.0));
             w.get_mut(attacker).unwrap().appearance = ATTACKER_APPEARANCE;
             apply(&mut w, attacker, victim, UNCOLLIDE);
             let e = listed(&w, victim);
@@ -954,8 +956,8 @@ mod animation_tests {
         #[test]
         fn on_sync_effect_applied_0x006b92d7_leaves_the_controller_without_int_0() {
             let (mut w, area) = world();
-            let attacker = creature(&mut w, area, 0, [0.0; 3]);
-            let victim = creature(&mut w, area, 1, [1.0, 0.0, 0.0]);
+            let attacker = creature(&mut w, area, 0, Vec3::ZERO);
+            let victim = creature(&mut w, area, 1, Vec3::new(1.0, 0.0, 0.0));
             apply(&mut w, attacker, victim, 0);
             let e = listed(&w, victim);
             assert_eq!(e.marks.get(SYNC_FLAG_STARTED), Some(&1));
@@ -971,8 +973,8 @@ mod animation_tests {
         #[test]
         fn execute_effect_end_0x00747250_gives_the_controller_back() {
             let (mut w, area) = world();
-            let attacker = creature(&mut w, area, 0, [0.0; 3]);
-            let victim = creature(&mut w, area, 1, [1.0, 0.0, 0.0]);
+            let attacker = creature(&mut w, area, 0, Vec3::ZERO);
+            let victim = creature(&mut w, area, 1, Vec3::new(1.0, 0.0, 0.0));
             apply(&mut w, attacker, victim, UNCOLLIDE);
             w.get_mut(victim).unwrap().current = Some(CommandData {
                 kind: EXECUTE_EFFECT,

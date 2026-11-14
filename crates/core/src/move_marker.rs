@@ -10,6 +10,7 @@
 //! slot is a serial the host draws a visual by, and Bevy's entities need no pool.
 
 use crate::commands::{FLAG_PLAYER, MOVE_TO_LOCATION};
+use crate::math::Vec3;
 use crate::world::World;
 use std::collections::HashMap;
 
@@ -19,7 +20,7 @@ pub const MOVEMENT_INDICATOR: i32 = 30000;
 /// `CCCreature::GetMoveToLocationTarget` (0x006AD9A0): the place of the creature's last queued move to a location (command
 /// type 0x14), the queue walked from its newest back, else the command under way if it is one; true only where that command
 /// is the player's (flag 6, `FLAG_PLAYER`).
-pub fn get_move_to_location_target(world: &World, creature: u32) -> Option<[f32; 3]> {
+pub fn get_move_to_location_target(world: &World, creature: u32) -> Option<Vec3> {
     let o = world.get(creature)?;
     let command = o
         .commands
@@ -44,7 +45,7 @@ pub struct AreaSlots {
 pub struct Slot {
     /// Which reservation: a new one each time the target changes.
     pub serial: u32,
-    pub at: [f32; 3],
+    pub at: Vec3,
 }
 
 impl AreaSlots {
@@ -94,7 +95,7 @@ mod tests {
     use super::*;
     use crate::commands::{CommandData, Location};
 
-    fn order(w: &mut World, creature: u32, at: [f32; 3], player: bool) {
+    fn order(w: &mut World, creature: u32, at: Vec3, player: bool) {
         let mut c = CommandData {
             kind: MOVE_TO_LOCATION,
             location: Some(Location {
@@ -117,12 +118,12 @@ mod tests {
         let mut w = World::default();
         let hero = w.hero();
         let mut slots = AreaSlots::default();
-        order(&mut w, hero, [1.0, 2.0, 0.0], false);
+        order(&mut w, hero, Vec3::new(1.0, 2.0, 0.0), false);
         assert_eq!(slots.update(&w, hero), None);
-        order(&mut w, hero, [1.0, 2.0, 0.0], true);
+        order(&mut w, hero, Vec3::new(1.0, 2.0, 0.0), true);
         let first = slots.update(&w, hero).expect("a marker");
         assert_eq!(slots.update(&w, hero), Some(first), "the same place keeps its slot");
-        order(&mut w, hero, [5.0, 2.0, 0.0], true);
+        order(&mut w, hero, Vec3::new(5.0, 2.0, 0.0), true);
         let moved = slots.update(&w, hero).unwrap();
         assert_ne!(moved.serial, first.serial);
         // Dialogue mode's enter lets a member's slot go (`RemoveMembersAreaEntries` 0x006300B0); its next update reserves anew.

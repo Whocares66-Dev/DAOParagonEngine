@@ -253,6 +253,7 @@ impl Functions<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::math::Vec3;
 
     fn actions() -> PlotActions {
         let mut a = PlotActions::default();
@@ -278,7 +279,7 @@ mod tests {
     fn a_cooldown_ends_once_and_stops_while_paused() {
         use crate::world::{ObjectType, World};
         let mut w = World::default();
-        let hero = w.add(ObjectType::Creature, "hero", "hero", 0, [0.0; 3]);
+        let hero = w.add(ObjectType::Creature, "hero", "hero", 0, Vec3::ZERO);
         w.party_state.selection = vec![hero];
         let mut a = actions();
         a.set_plot_action_cooldown(1, 1.0, 7, 0, 0, "");

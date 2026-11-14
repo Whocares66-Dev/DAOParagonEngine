@@ -7,6 +7,7 @@ use super::{
     TABLE_AREA_DATA, TS_MATERIAL, WEAPON_SLOTS, active_set, hands_of, in_slot, resolve_set, stat_of, stats_of,
 };
 use crate::combat::attack::RANGED_CAP;
+use crate::math::Vec3;
 use crate::vm::commands::{GET_WEAPON_ATTACK_RATING, GET_WEAPON_BASE_DAMAGE};
 
 /// `CanEquipItemInSlot`'s answers (its reason byte).
@@ -194,7 +195,7 @@ impl Functions<'_> {
             self.make_item(&resource)
         };
         let id = loaded.unwrap_or_else(|| {
-            let id = self.world.add(ObjectType::Item, "", "", OBJECT_INVALID, [0.0; 3]);
+            let id = self.world.add(ObjectType::Item, "", "", OBJECT_INVALID, Vec3::ZERO);
             let data = ItemData::of(&ItemTemplate {
                 base_item,
                 stack: 1,

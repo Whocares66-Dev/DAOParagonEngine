@@ -17,8 +17,8 @@
 //! camera's field of view (`UpdateFieldOfView` 0x0076F120) and the free camera passes 0 seconds, so the camera is set at once;
 //! the timed ones are the paperdoll's (`GUIPaperdoll` 0x007B2430, 0x007B38A0, 0x007B4BB0).
 
-use crate::animation::quat::Quat;
-use crate::math::angle::{elevation, normalized, to_angle};
+use crate::math::Quat;
+use crate::math::Vec3;
 
 /// The sine ease's table size less one: the table has 1001 entries (0x00AF16A8).
 const TABLE_STEPS: usize = 1000;
@@ -311,7 +311,7 @@ impl Rig {
     pub fn update_in_world(&mut self, dt: f32, world: &crate::world::World) {
         self.update(dt, &|id| {
             world.object(id).map(|o| {
-                let [x, y, z] = o.position;
+                let Vec3 { x, y, z } = o.position;
                 [x, y, z, 0.0]
             })
         });
@@ -407,9 +407,9 @@ impl Rig {
                 // place (else the record's focus) plus the offset, (1, 0, 0) when it is of no length (`normalized`), turns the
                 // rig: yaw its bearing, pitch its elevation, no roll, the quaternion normalized (0x006C309E). Never over.
                 let at = find(look.object).unwrap_or(look.focus);
-                let aim: [f32; 3] = std::array::from_fn(|i| at[i] + look.offset[i] - self.blended[i]);
-                let unit = normalized(aim);
-                self.orientation = Quat::from_yaw_pitch_roll(to_angle(unit), elevation(unit), 0.0).normalize();
+                let aim = Vec3::from_array(std::array::from_fn(|i| at[i] + look.offset[i] - self.blended[i]));
+                let unit = aim.normalized();
+                self.orientation = Quat::from_yaw_pitch_roll(unit.to_angle(), unit.elevation(), 0.0).normalize();
                 false
             }
             Data::Other => false,

@@ -11,6 +11,7 @@ use super::{
     OPTION_BACKPACK, OPTION_EQUIPPED, TemplateItem,
 };
 use crate::interface::GameMode;
+use crate::math::Vec3;
 use crate::vm::events::{EventData, Queued, gated};
 use crate::vm::functions::Functions;
 use crate::vm::value::OBJECT_INVALID;
@@ -98,7 +99,9 @@ impl Functions<'_> {
         let resref = resref.strip_suffix(".uti").unwrap_or(&resref);
         let t = self.data?.item_template(resref)?;
         let tag = if t.tag.is_empty() { resref } else { &t.tag };
-        let id = self.world.add(ObjectType::Item, tag, resref, OBJECT_INVALID, [0.0; 3]);
+        let id = self
+            .world
+            .add(ObjectType::Item, tag, resref, OBJECT_INVALID, Vec3::ZERO);
         let o = self.world.get_mut(id)?;
         o.item = Some(ItemData::of(&t));
         o.script = t.script;
@@ -169,7 +172,7 @@ impl Functions<'_> {
         let (area, position) = self
             .world
             .get(to)
-            .map_or((OBJECT_INVALID, [0.0; 3]), |o| (o.area, o.position));
+            .map_or((OBJECT_INVALID, Vec3::ZERO), |o| (o.area, o.position));
         if let Some(o) = self.world.get_mut(item) {
             o.area = area;
             o.position = position;
@@ -531,7 +534,7 @@ impl Functions<'_> {
         data.runes.clear();
         let id = self
             .world
-            .add(ObjectType::Item, &tag, &resref, OBJECT_INVALID, [0.0; 3]);
+            .add(ObjectType::Item, &tag, &resref, OBJECT_INVALID, Vec3::ZERO);
         let c = self.world.get_mut(id)?;
         c.item = Some(data);
         c.script = script;

@@ -10,6 +10,7 @@ use crate::audio::mixer::{Mixer, MixerPlugin, Spatial, VoiceId, VoiceSpec};
 use crate::audio::music::{MusicCommand, MusicPlugin};
 use crate::audio::soundbank::{Repeat, SoundBank, parts};
 use crate::scripting::ScriptWorld;
+use crate::vector::ToGlam;
 use bevy::prelude::*;
 use paragon_core::SoundRequest;
 use paragon_core::sound_set::disables_2da_probabilities;
@@ -444,7 +445,7 @@ fn script_requests(
                     spec.fade_out = (e.event().fade_out_ms as f32 / 1000.0).max(crate::audio::mixer::MIN_FADE_OUT);
                     spec.looping = part.repeat == Repeat::Loop;
                     spec.spatial = Some(Spatial {
-                        at: Vec3::from_array(position),
+                        at: position.glam(),
                         min: e.event().min_distance,
                         max,
                         envelope: part.distance_envelope().cloned(),

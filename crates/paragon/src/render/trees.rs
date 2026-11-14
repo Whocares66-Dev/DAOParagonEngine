@@ -29,6 +29,7 @@ use crate::render::material::{
     BILLBOARD_IMAGES, DaoTree, DaoTreeParams, TreePart,
 };
 use crate::render::render_path::{AreaLook, PathCamera, PathMaterials, Vanilla};
+use crate::vector::ToCore;
 use bevy::asset::RenderAssetUsages;
 use bevy::camera::visibility::VisibilitySystems;
 use bevy::mesh::{Indices, MeshTag, PrimitiveTopology};
@@ -979,7 +980,7 @@ fn tree_billboard_light(cameras: Query<&GlobalTransform, With<PathCamera>>, mut 
         .iter()
         .filter(|(_, m)| m.params.variant.x == TreePart::Billboard as u8 as f32)
         .filter_map(|(id, m)| {
-            let weight = billboard_weight((-to_game(m.params.sun_direction.xyz())).to_array(), forward.to_array());
+            let weight = billboard_weight((-to_game(m.params.sun_direction.xyz())).core(), forward.core());
             ((m.params.sun_color.w - weight).abs() > 1e-4).then_some((id, weight))
         })
         .collect();
@@ -1218,10 +1219,7 @@ pub fn spawn(
             });
         }
         let tint = Vec4::from_array(tree.tint);
-        let (near, far) = lod_distances(
-            lod_size(tree_parts.half_extent.to_array(), tree.scale),
-            tree.draw_distance,
-        );
+        let (near, far) = lod_distances(lod_size(tree_parts.half_extent.core(), tree.scale), tree.draw_distance);
         let levels = &tree_parts.levels;
         let wind = wind_tag(WIND_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed), offset);
         for (part, slot) in &tree_parts.slots {

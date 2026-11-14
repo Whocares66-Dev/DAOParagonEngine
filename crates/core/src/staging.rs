@@ -15,6 +15,8 @@
 //! 0xB0 called as (1, 1.0, -1.0, 1) (`BeginConversation` 0x006913E0: 0x0069177E `fld [0x00ae2e00]`, 0x00691797 `fld1`,
 //! 0x0069179C `push 1`, 0x00691786 `mov edx, [eax+0xb0]`, 0x0069179E `call edx`), [`EntryStep::PlayPause`].
 
+use crate::math::Vec2;
+use crate::math::Vec3;
 /// A line's timer is its voice's (or cut's) length less this (`s_replyLeadSeconds`, 0x00C01810), none below 0
 /// (`ShowLine` 0x0068E250's common tail).
 pub const LINE_LEAD: f32 = 0.3;
@@ -125,52 +127,31 @@ impl LineTimer {
 /// along the normalised line, anything else's 90% of the way unnormalised, swung [`SHOT_SWING`] degrees about z. With none: the
 /// eyes taken as `(0, 0)` offset and the camera 0.9 m along the speaker's facing (`v = 0.9 * facing`, 0x0068D4B0), swung the
 /// same. The look is the way back to the eyes, turned [`SHOT_AIM`] degrees, [`SHOT_DROP`] low.
-pub fn dialogue_shot(
-    at: [f32; 3],
-    facing: [f32; 3],
-    eyes: Option<[f32; 3]>,
-    partner: Option<[f32; 3]>,
-) -> ([f32; 3], [f32; 3]) {
+pub fn dialogue_shot(at: Vec3, facing: Vec3, eyes: Option<Vec3>, partner: Option<Vec3>) -> (Vec3, Vec3) {
     let creature = eyes.is_some();
     let (off, v) = match partner {
         Some(p) => {
-            let off = eyes.unwrap_or([0.0, 0.0, 1.0]);
-            let d = [p[0] - at[0] - off[0], p[1] - at[1] - off[1]];
-            let length = (d[0] * d[0] + d[1] * d[1]).sqrt();
+            let off = eyes.unwrap_or(Vec3::new(0.0, 0.0, 1.0));
+            let d = Vec2::new(p.x - at.x - off.x, p.y - at.y - off.y);
             let v = if creature {
-                // `Vector3::Normalized` (0x00451A30, 0x00451A64; called at 0x0068D641): a squared length below 1e-6 (0x00AE7094) gives the unit x.
-                if d[0] * d[0] + d[1] * d[1] < 1e-6 {
-                    [SHOT_DISTANCE, 0.0, 0.0]
-                } else {
-                    [SHOT_DISTANCE * d[0] / length, SHOT_DISTANCE * d[1] / length, 0.0]
-                }
+                // `Vector3::Normalized` (0x00451A30, 0x00451A64; called at 0x0068D641): one too short gives the unit x.
+                d.extend(0.0).normalized() * SHOT_DISTANCE
             } else {
-                [SHOT_DISTANCE * d[0], SHOT_DISTANCE * d[1], 0.0]
+                Vec3::new(SHOT_DISTANCE * d.x, SHOT_DISTANCE * d.y, 0.0)
             };
             (off, v)
         }
-        None => (
-            [0.0; 3],
-            [
-                SHOT_DISTANCE * facing[0],
-                SHOT_DISTANCE * facing[1],
-                SHOT_DISTANCE * facing[2],
-            ],
-        ),
+        None => (Vec3::ZERO, facing * SHOT_DISTANCE),
     };
-    let turn = |v: [f32; 3], degrees: f32| {
+    let turn = |v: Vec3, degrees: f32| {
         let (s, c) = degrees.to_radians().sin_cos();
-        [v[0] * c - v[1] * s, v[0] * s + v[1] * c, v[2]]
+        Vec3::new(v.x * c - v.y * s, v.x * s + v.y * c, v.z)
     };
     let swung = turn(v, SHOT_SWING);
     let aim = turn(swung, SHOT_AIM);
     (
-        [
-            at[0] + off[0] + swung[0],
-            at[1] + off[1] + swung[1],
-            at[2] + off[2] + swung[2],
-        ],
-        [-aim[0], -aim[1], -aim[2] - SHOT_DROP],
+        Vec3::new(at.x + off.x + swung.x, at.y + off.y + swung.y, at.z + off.z + swung.z),
+        Vec3::new(-aim.x, -aim.y, -aim.z - SHOT_DROP),
     )
 }
 
@@ -182,18 +163,18 @@ pub const EYE_NODES: [&str; 5] = ["eye_left", "eye_right", "lefteye", "righteye"
 /// `eye_Right` (0x006A1DAB, each the translation of the node's bind matrix, `GetBindMatrices` 0x0055DD70, times unit w), where
 /// either is missing the midpoint of `LeftEye` and `RightEye`, where either is missing the place of `Head` (0x006A1E90), and
 /// where there is none (0, 0, 1.75). `bind` answers for a node by its name in lower case.
-pub fn eyes_local(bind: impl Fn(&str) -> Option<[f32; 3]>) -> [f32; 3] {
+pub fn eyes_local(bind: impl Fn(&str) -> Option<Vec3>) -> Vec3 {
     let middle = |a: &str, b: &str| {
         let (a, b) = (bind(a)?, bind(b)?);
         // The midpoint of each axis (the exe halves each sum).
-        let ([ax, ay, az], [bx, by, bz]) = (a, b);
-        Some([ax.midpoint(bx), ay.midpoint(by), az.midpoint(bz)])
+        let (Vec3 { x: ax, y: ay, z: az }, Vec3 { x: bx, y: by, z: bz }) = (a, b);
+        Some(Vec3::new(ax.midpoint(bx), ay.midpoint(by), az.midpoint(bz)))
     };
     middle("eye_left", "eye_right")
         .or_else(|| middle("lefteye", "righteye"))
         .or_else(|| bind("head"))
         // The default height is the float 0x00B0F44C (1.75).
-        .unwrap_or([0.0, 0.0, 1.75])
+        .unwrap_or(Vec3::new(0.0, 0.0, 1.75))
 }
 
 /// The close-up's vertical field of view, degrees, for the renderer's aspect (`40 / aspect`, 0x0068D4B0).
@@ -334,29 +315,22 @@ pub enum EntryStep {
     /// The owner's movement controller idle at once (`HardStop` 0x00A63AF0).
     HardStop,
     /// The owner turned on its feet toward this direction (`SetDesiredFacing` 0x00A638B0, the standing turn, no snap).
-    Face([f32; 3]),
+    Face(Vec3),
 }
 
 /// What the dialogue mode's entry does to the people in it: the controlled creature stopped, and, with the owner and the camera
 /// partner both existing, the owner's commands cleared, the pause played, the controller hard-stopped, and the owner turned to
 /// the partner. The partner is not turned. The owner standing on the partner faces +x (`Normalized`'s fallback).
-pub fn entry_steps(controlled: bool, owner: Option<[f32; 3]>, partner: Option<[f32; 3]>) -> Vec<EntryStep> {
+pub fn entry_steps(controlled: bool, owner: Option<Vec3>, partner: Option<Vec3>) -> Vec<EntryStep> {
     let mut steps = Vec::new();
     if controlled {
         steps.push(EntryStep::StopControlled);
     }
     if let (Some(o), Some(p)) = (owner, partner) {
         steps.extend([EntryStep::ClearCommands, EntryStep::PlayPause, EntryStep::HardStop]);
-        let d = [p[0] - o[0], p[1] - o[1], p[2] - o[2]];
         // `Vector3::Normalized` (0x00451A30, 0x00451A61 `test ah, 0x41; jp`) answers (1, 0, 0) for a squared length of 1e-6 or
         // less, and `SetDesiredFacing` turns the owner to what it is given (0x006917D6): standing on the partner it faces +x.
-        let squared = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
-        if squared > 1e-6 {
-            let length = squared.sqrt();
-            steps.push(EntryStep::Face([d[0] / length, d[1] / length, d[2] / length]));
-        } else {
-            steps.push(EntryStep::Face([1.0, 0.0, 0.0]));
-        }
+        steps.push(EntryStep::Face((p - o).normalized()));
     }
     steps
 }
@@ -382,8 +356,8 @@ pub fn turn_left_at_bind(angle: f32, updates: &[f32]) -> f32 {
 /// The area's stage entry a line's cut stands on: of those with the line's name, the nearest to the party leader in xy, the z
 /// term zeroed (`CCArea::FindNearestNamedEntry` 0x0067CDD0, `fldz; fmul` at 0x0067CEB6). The leader is the party's +0x1E8
 /// (`SetStageByTag` 0x007D2AA0), not the hero. The first of equals.
-pub fn nearest_entry_xy(entries: &[[f32; 3]], leader: [f32; 3]) -> Option<usize> {
-    let far = |e: &[f32; 3]| (e[0] - leader[0]).powi(2) + (e[1] - leader[1]).powi(2);
+pub fn nearest_entry_xy(entries: &[Vec3], leader: Vec3) -> Option<usize> {
+    let far = |e: &Vec3| e.xy().distance_squared(leader.xy());
     let mut best: Option<usize> = None;
     for (i, e) in entries.iter().enumerate() {
         if best.is_none_or(|b| far(e) < far(&entries[b])) {
@@ -397,46 +371,65 @@ pub fn nearest_entry_xy(entries: &[[f32; 3]], leader: [f32; 3]) -> Option<usize>
 mod tests {
     use super::*;
 
-    fn close(a: [f32; 3], b: [f32; 3]) -> bool {
-        (0..3).all(|i| (a[i] - b[i]).abs() < 1e-5)
+    fn close(a: Vec3, b: Vec3) -> bool {
+        let d = a - b;
+        d.x.abs() < 1e-5 && d.y.abs() < 1e-5 && d.z.abs() < 1e-5
     }
 
     /// 0x0068D4B0: from the eyes, 0.9 m toward the partner's feet, swung 15 degrees; looking back at the eyes, 6 cm low, 2
     /// degrees off.
     #[test]
     fn a_line_is_shot_from_the_speakers_eyes_toward_the_partners_feet() {
-        let eyes = [0.0, 0.0, 1.7];
-        let (from, look) = dialogue_shot([0.0; 3], [0.0, 1.0, 0.0], Some(eyes), Some([5.0, 0.0, 0.0]));
+        let eyes = Vec3::new(0.0, 0.0, 1.7);
+        let (from, look) = dialogue_shot(
+            Vec3::ZERO,
+            Vec3::new(0.0, 1.0, 0.0),
+            Some(eyes),
+            Some(Vec3::new(5.0, 0.0, 0.0)),
+        );
         let turned = 15f32.to_radians();
-        assert!(close(from, [0.9 * turned.cos(), 0.9 * turned.sin(), 1.7]));
+        assert!(close(from, Vec3::new(0.9 * turned.cos(), 0.9 * turned.sin(), 1.7)));
         let aim = 17f32.to_radians();
-        assert!(close(look, [-0.9 * aim.cos(), -0.9 * aim.sin(), -0.06]));
+        assert!(close(look, Vec3::new(-0.9 * aim.cos(), -0.9 * aim.sin(), -0.06)));
         // The eyes' offset is taken off the way to the partner on the flat.
         let (from, _) = dialogue_shot(
-            [1.0, 1.0, 0.0],
-            [0.0, 1.0, 0.0],
-            Some([0.0, 2.0, 1.7]),
-            Some([1.0, 6.0, 0.0]),
+            Vec3::new(1.0, 1.0, 0.0),
+            Vec3::new(0.0, 1.0, 0.0),
+            Some(Vec3::new(0.0, 2.0, 1.7)),
+            Some(Vec3::new(1.0, 6.0, 0.0)),
         );
         let (s, c) = turned.sin_cos();
-        assert!(close(from, [1.0 - 0.9 * s, 3.0 + 0.9 * c, 1.7]));
+        assert!(close(from, Vec3::new(1.0 - 0.9 * s, 3.0 + 0.9 * c, 1.7)));
         // A placeable's: 90% of the way, unnormalised, from 1 m up (the caller gives it no eyes: the (0, 0, 1) default).
-        let (from, _) = dialogue_shot([0.0; 3], [0.0, 1.0, 0.0], None, Some([10.0, 0.0, 0.0]));
-        assert!(close(from, [9.0 * turned.cos(), 9.0 * turned.sin(), 1.0]));
+        let (from, _) = dialogue_shot(
+            Vec3::ZERO,
+            Vec3::new(0.0, 1.0, 0.0),
+            None,
+            Some(Vec3::new(10.0, 0.0, 0.0)),
+        );
+        assert!(close(from, Vec3::new(9.0 * turned.cos(), 9.0 * turned.sin(), 1.0)));
     }
 
     /// 0x0068D4B0 with no partner: 0.9 m along the speaker's facing, no eyes' offset, swung the same.
     #[test]
     fn with_no_partner_the_camera_is_09_m_along_the_speakers_facing() {
-        let (from, look) = dialogue_shot([2.0, 3.0, 0.0], [0.0, 1.0, 0.0], Some([0.0, 0.0, 1.7]), None);
+        let (from, look) = dialogue_shot(
+            Vec3::new(2.0, 3.0, 0.0),
+            Vec3::new(0.0, 1.0, 0.0),
+            Some(Vec3::new(0.0, 0.0, 1.7)),
+            None,
+        );
         let turned = 15f32.to_radians();
-        assert!(close(from, [2.0 - 0.9 * turned.sin(), 3.0 + 0.9 * turned.cos(), 0.0]));
+        assert!(close(
+            from,
+            Vec3::new(2.0 - 0.9 * turned.sin(), 3.0 + 0.9 * turned.cos(), 0.0)
+        ));
         // It looks back along the swung line, 6 cm low.
         let aim = 17f32.to_radians();
-        assert!(close(look, [0.9 * aim.sin(), -0.9 * aim.cos(), -0.06]));
+        assert!(close(look, Vec3::new(0.9 * aim.sin(), -0.9 * aim.cos(), -0.06)));
         // On the spot (a partner standing on its eyes' foot), a creature is looked at from straight ahead, not from NaN.
-        let (from, _) = dialogue_shot([0.0; 3], [0.0, 1.0, 0.0], Some([0.0; 3]), Some([0.0; 3]));
-        assert!(from.iter().all(|v| v.is_finite()));
+        let (from, _) = dialogue_shot(Vec3::ZERO, Vec3::new(0.0, 1.0, 0.0), Some(Vec3::ZERO), Some(Vec3::ZERO));
+        assert!(from.to_array().iter().all(|v| v.is_finite()));
     }
 
     #[test]
@@ -491,7 +484,7 @@ mod tests {
     /// the owner turned to the partner (not the partner to the owner).
     #[test]
     fn the_owner_stops_and_turns_to_the_partner_at_the_start() {
-        let steps = entry_steps(true, Some([0.0, 0.0, 0.0]), Some([0.0, -2.0, 0.0]));
+        let steps = entry_steps(true, Some(Vec3::new(0.0, 0.0, 0.0)), Some(Vec3::new(0.0, -2.0, 0.0)));
         assert_eq!(
             steps,
             [
@@ -499,19 +492,19 @@ mod tests {
                 EntryStep::ClearCommands,
                 EntryStep::PlayPause,
                 EntryStep::HardStop,
-                EntryStep::Face([0.0, -1.0, 0.0]),
+                EntryStep::Face(Vec3::new(0.0, -1.0, 0.0)),
             ]
         );
         // No partner or no owner: only the controlled creature stops. On the partner's spot: faced +x, `Normalized`'s fallback (0x00451A30).
-        assert_eq!(entry_steps(true, Some([0.0; 3]), None), [EntryStep::StopControlled]);
-        assert!(entry_steps(false, None, Some([0.0; 3])).is_empty());
+        assert_eq!(entry_steps(true, Some(Vec3::ZERO), None), [EntryStep::StopControlled]);
+        assert!(entry_steps(false, None, Some(Vec3::ZERO)).is_empty());
         assert_eq!(
-            entry_steps(false, Some([1.0; 3]), Some([1.0; 3])),
+            entry_steps(false, Some(Vec3::new(1.0, 1.0, 1.0)), Some(Vec3::new(1.0, 1.0, 1.0))),
             [
                 EntryStep::ClearCommands,
                 EntryStep::PlayPause,
                 EntryStep::HardStop,
-                EntryStep::Face([1.0, 0.0, 0.0])
+                EntryStep::Face(Vec3::new(1.0, 0.0, 0.0))
             ]
         );
     }
@@ -519,10 +512,14 @@ mod tests {
     /// 0x0067CEB6: the entry nearest the leader in xy, the height ignored.
     #[test]
     fn the_stage_is_the_entry_nearest_the_leader_on_the_flat() {
-        let entries = [[10.0, 0.0, 0.0], [3.0, 4.0, 50.0], [0.0, 6.0, 0.0]];
+        let entries = [
+            Vec3::new(10.0, 0.0, 0.0),
+            Vec3::new(3.0, 4.0, 50.0),
+            Vec3::new(0.0, 6.0, 0.0),
+        ];
         // Entry 1 is 5 m away on the flat (50 m up, which does not count); entry 2 is 6.
-        assert_eq!(nearest_entry_xy(&entries, [0.0; 3]), Some(1));
-        assert_eq!(nearest_entry_xy(&[], [0.0; 3]), None);
+        assert_eq!(nearest_entry_xy(&entries, Vec3::ZERO), Some(1));
+        assert_eq!(nearest_entry_xy(&[], Vec3::ZERO), None);
     }
 
     /// 0x00A63B20 and 0x007F2460: in the running game (Redcliffe, Ladder/Slot_11) Alistair's 43 degree turn was left at 3.4 degrees
@@ -548,20 +545,21 @@ mod tests {
     /// of 22.5. Read from the rig (`CClientExoApp::GetCamera` 0x005D5000, +0x70, +0x90, +0xA0) through Eluvian.
     #[test]
     fn a_line_is_shot_as_the_running_game_shot_it() {
-        let facing = [-(67.158_f32.to_radians().sin()), -(67.158_f32.to_radians().cos()), 0.0];
-        let eyes = [facing[0] * 0.091, facing[1] * 0.091, 1.7381];
+        let facing = Vec3::new(-(67.158_f32.to_radians().sin()), -(67.158_f32.to_radians().cos()), 0.0);
+        let eyes = Vec3::new(facing.x * 0.091, facing.y * 0.091, 1.7381);
         let (from, look) = dialogue_shot(
-            [271.3933, 300.8003, 1.1725],
+            Vec3::new(271.3933, 300.8003, 1.1725),
             facing,
             Some(eyes),
-            Some([270.0582, 300.2379, 1.2033]),
+            Some(Vec3::new(270.0582, 300.2379, 1.2033)),
         );
+        let off = from - Vec3::new(270.5984, 300.2127, 2.9106);
         assert!(
-            (0..3).all(|i| (from[i] - [270.5984, 300.2127, 2.9106][i]).abs() < 2e-3),
+            off.x.abs() < 2e-3 && off.y.abs() < 2e-3 && off.z.abs() < 2e-3,
             "{from:?}"
         );
-        let length = (look[0] * look[0] + look[1] * look[1] + look[2] * look[2]).sqrt();
-        let aim = [look[0] / length, look[1] / length, look[2] / length];
+        let length = (look.x * look.x + look.y * look.y + look.z * look.z).sqrt();
+        let aim = [look.x / length, look.y / length, look.z / length];
         assert!(
             (0..3).all(|i| (aim[i] - [0.7661, 0.6393, -0.0665][i]).abs() < 1e-3),
             "{aim:?}"

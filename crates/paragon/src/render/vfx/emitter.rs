@@ -2,6 +2,7 @@
 //! values, and the system that runs them all each frame (`simulate_emitters`); below it, the steps, births and quads of
 //! the particles, and the splats and mesh particles they leave.
 
+use crate::vector::{ToCore, ToGlam};
 pub(crate) mod birth;
 pub(crate) mod fill;
 pub(crate) mod mesh_particles;
@@ -581,10 +582,10 @@ pub(crate) fn simulate_emitters(
     let to_level = root.affine().inverse();
     let eye_affine = to_level * camera.affine();
     let eye = Eye {
-        at: Vec3::from(eye_affine.translation).to_array(),
-        forward: eye_affine.transform_vector3(Vec3::NEG_Z).normalize_or_zero().to_array(),
-        up: eye_affine.transform_vector3(Vec3::Y).normalize_or_zero().to_array(),
-        right: eye_affine.transform_vector3(Vec3::X).normalize_or_zero().to_array(),
+        at: Vec3::from(eye_affine.translation).core(),
+        forward: eye_affine.transform_vector3(Vec3::NEG_Z).normalize_or_zero().core(),
+        up: eye_affine.transform_vector3(Vec3::Y).normalize_or_zero().core(),
+        right: eye_affine.transform_vector3(Vec3::X).normalize_or_zero().core(),
     };
     for (effect_entity, mut effect) in &mut effects {
         let effect = &mut *effect;
@@ -744,7 +745,7 @@ pub(crate) fn simulate_emitters(
                 .copied()
                 .unwrap_or_default();
             sim.fade.update_distance_fade(real_step.min(MOST_STEP));
-            if at.distance_squared(Vec3::from_array(eye.at)) < reach * reach {
+            if at.distance_squared(eye.at.glam()) < reach * reach {
                 sim.fade.fade_in();
             } else {
                 sim.fade.fade_out();

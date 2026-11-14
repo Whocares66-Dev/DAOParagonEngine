@@ -2,6 +2,7 @@
 //! emitter's move, in a spawn volume or on the owner's shapes, and the direction and speed it leaves with.
 
 use crate::render::vfx::emitter::{Lcg, Live, Particle, WorldShape};
+use crate::vector::{ToCore, ToGlam};
 use bevy::math::Affine3A;
 use bevy::prelude::*;
 use daolib_sys::Emitter;
@@ -18,28 +19,32 @@ pub(crate) fn sample_shape(shape: &WorldShape, surface: bool, random: &mut Lcg) 
     };
     let inside = match shape.kind {
         daolib_sys::ShapeKind::Capsule => Inside::Capsule {
-            p0: shape.a.to_array(),
-            p1: shape.b.to_array(),
+            p0: shape.a.core(),
+            p1: shape.b.core(),
             radius: shape.radius,
         },
         daolib_sys::ShapeKind::Sphere => Inside::Sphere {
-            centre: shape.a.to_array(),
+            centre: shape.a.core(),
             radius: shape.radius,
         },
         daolib_sys::ShapeKind::Box => Inside::Box {
-            centre: shape.a.to_array(),
-            half: shape.half.to_array(),
-            axes: shape.axes.to_cols_array_2d(),
+            centre: shape.a.core(),
+            half: shape.half.core(),
+            axes: [
+                shape.axes.x_axis.core(),
+                shape.axes.y_axis.core(),
+                shape.axes.z_axis.core(),
+            ],
         },
         daolib_sys::ShapeKind::Other => Inside::Other,
     };
     if !surface {
         let p = get_random_point_in_shape(&inside, || random.raw(), paragon_core::geodesic::random_direction);
-        return (Vec3::from_array(p), Vec3::ZERO);
+        return (p.glam(), Vec3::ZERO);
     }
     let (p, n) =
         get_random_point_and_normal_in_shape(&inside, || random.raw(), paragon_core::geodesic::random_direction);
-    (Vec3::from_array(p), Vec3::from_array(n))
+    (p.glam(), n.glam())
 }
 
 /// The sphere's yaw span in degrees (the double at 0x00AF2658, `FMUL` at 0x0053E420).
@@ -57,15 +62,14 @@ fn spawn_volume_sphere_sample(
     random: &mut Lcg,
     as_direction: impl Fn(Vec3) -> Vec3,
 ) -> (Vec3, Vec3) {
-    use paragon_core::math::angle;
     let mut r = v.radius;
     if v.within {
         r *= random.u();
     }
     let yaw = (f64::from(random.u()) * SPHERE_YAW_SPAN) as f32;
     let pitch = (f64::from(random.u()) * SPHERE_PITCH_SPAN) as f32;
-    let turn = paragon_core::animation::quat::Quat::from_yaw_pitch_roll(yaw, pitch, 0.0);
-    let n = Vec3::from_array(angle::normalized(turn.rotate(angle::UNIT_Z)));
+    let turn = paragon_core::math::Quat::from_yaw_pitch_roll(yaw, pitch, 0.0);
+    let n = turn.rotate(paragon_core::math::Vec3::Z).normalized().glam();
     (n * r, as_direction(n))
 }
 
@@ -96,7 +100,6 @@ fn spawn_volume_cylinder_sample(
     random: &mut Lcg,
     as_direction: impl Fn(Vec3) -> Vec3,
 ) -> (Vec3, Vec3) {
-    use paragon_core::math::angle;
     let axis = v.cylinder_axis;
     let s = (f64::from(random.raw()) * SIGNED_SCALE - SIGNED_SHIFT) as f32;
     let h = (f64::from(s) * f64::from(v.cylinder_length) * CYLINDER_HALF) as f32;
@@ -107,9 +110,11 @@ fn spawn_volume_cylinder_sample(
     let u = (f64::from(random.raw()) * CYLINDER_UNIT_SCALE) as f32;
     // `FADD ST0, ST0` (0x0053E608): the draw doubled, then times pi.
     let theta = (f64::from(u + u) * CYLINDER_PI) as f32;
-    let across = angle::normalized(angle::cross(angle::UNIT_Z, axis));
-    let turn = paragon_core::animation::quat::Quat::from_axis_angle(axis, theta);
-    let n = Vec3::from_array(angle::normalized(turn.rotate(across)));
+    let across = paragon_core::math::Vec3::Z
+        .cross(paragon_core::math::Vec3::from_array(axis))
+        .normalized();
+    let turn = paragon_core::math::Quat::from_axis_angle(paragon_core::math::Vec3::from_array(axis), theta);
+    let n = turn.rotate(across).normalized().glam();
     (Vec3::from_array(axis) * h + n * r, as_direction(n))
 }
 
@@ -240,7 +245,7 @@ fn spawn_volume_mesh_sample(
         let j = (random.raw() as usize) % (n - 1);
         let t = unit(random);
         let (a, b) = (Vec3::from_array(points[j]), Vec3::from_array(points[i]));
-        let direction = Vec3::from_array(paragon_core::math::angle::normalized((a - b).to_array()));
+        let direction = ((a - b).core().normalized()).glam();
         return (b * t + a * (1.0 - t), as_direction(direction));
     }
     // Whole triples only (the byte span over 6, `IMUL` by 0x2AAAAAAB at 0x0053F5C7).
@@ -329,13 +334,10 @@ fn object_node_emitter_birth(
         (None, Some((p, d))) => (p, d),
         (None, None) => (at, now.transform_vector3(Vec3::Z)),
     };
-    use paragon_core::math::angle::{normalized, rotate_about_axis};
-    let mut direction = aim.map_or(direction, |target| {
-        Vec3::from_array(normalized((target - position).to_array()))
-    });
+    let mut direction = aim.map_or(direction, |target| (target - position).core().normalized().glam());
     let mut spread = |direction: Vec3, axis: Vec3, by: f32| {
         let angle = birth_signed(random) * by;
-        Vec3::from_array(rotate_about_axis(direction.to_array(), axis.to_array(), angle))
+        direction.core().rotate_about_axis(axis.core(), angle).glam()
     };
     if live.spawn_spread.x != 0.0 {
         direction = spread(direction, x_axis, live.spawn_spread.x);
@@ -492,9 +494,9 @@ fn object_node_emitter_sprite_spawn_particle(
     paragon_core::particle_orientation::sprite_particle_init_orientation(
         emitter.orientation_behavior,
         eye,
-        position.to_array(),
-        velocity.to_array(),
-        [x_axis.to_array(), y_axis.to_array(), z_axis.to_array()],
+        position.core(),
+        velocity.core(),
+        [x_axis.core(), y_axis.core(), z_axis.core()],
         angle,
         &mut axes,
     );
@@ -1459,8 +1461,8 @@ mod tests {
             assert_eq!(random.0, expected.0, "the spread's draw and the speed's");
             let want = Vec3::new(0.0, -a.sin(), a.cos());
             assert!((v - want).length() < 1e-5, "{v} against {want}");
-            let exact = paragon_core::math::angle::rotate_about_axis([0.0, 0.0, 1.0], [1.0, 0.0, 0.0], a);
-            assert_eq!(v.to_array(), exact, "by RotateAboutAxis (0x0053DFA0), the speed 1");
+            let exact = paragon_core::math::Vec3::Z.rotate_about_axis(paragon_core::math::Vec3::X, a);
+            assert_eq!(v.core(), exact, "by RotateAboutAxis (0x0053DFA0), the speed 1");
         }
     }
 

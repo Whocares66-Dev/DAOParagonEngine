@@ -14,6 +14,7 @@
 //! `ForScript_GetClassRank` 0x006B1560 and `ForScript_SetClassRank` 0x006B6120 are the arms 623 and 325 below.
 
 use crate::interface::GameMode;
+use crate::math::Vec3;
 use crate::vm::commands::{
     ADD_ABILITY,
     ENGINE_SET_IMMORTAL,
@@ -579,7 +580,7 @@ pub fn area_by_x(world: &crate::World, area: u32) -> Vec<u32> {
         .into_iter()
         .filter_map(|id| world.get(id))
         .filter(|o| o.area == area)
-        .map(|o| (o.position[0], o.area_joined, o.id))
+        .map(|o| (o.position.x, o.area_joined, o.id))
         .collect();
     sorted.sort_by(|a, b| a.0.total_cmp(&b.0).then(b.1.cmp(&a.1)).then(a.2.cmp(&b.2)));
     sorted.into_iter().map(|(_, _, id)| id).collect()
@@ -637,7 +638,7 @@ impl Functions<'_> {
     pub(crate) fn get_nearest_objects(
         &self,
         area: u32,
-        at: [f32; 3],
+        at: Vec3,
         from: u32,
         kind: i32,
         count: i32,
@@ -975,10 +976,7 @@ impl Functions<'_> {
                 let d = match (self.world.get(a), self.world.get(b)) {
                     // No area test: two objects in different areas give the plain difference of their
                     // coordinates (DAOLib dev/script_commands/math.md, GetDistanceBetween 0x00655A50).
-                    (Some(a), Some(b)) => {
-                        let (p, q) = (a.position, b.position);
-                        ((p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2) + (p[2] - q[2]).powi(2)).sqrt()
-                    }
+                    (Some(a), Some(b)) => a.position.distance(b.position),
                     _ => -1.0,
                 };
                 m.push(Value::Float(d));
@@ -1101,7 +1099,7 @@ impl Functions<'_> {
                 let living = m.pop_int()? != 0;
                 let perceived = m.pop_int()? != 0;
                 let include_self = m.pop_int()? != 0;
-                let (area, at) = self.world.get(from).map_or((0, [0.0; 3]), |o| (o.area, o.position));
+                let (area, at) = self.world.get(from).map_or((0, Vec3::ZERO), |o| (o.area, o.position));
                 let found =
                     self.get_nearest_objects(area, at, from, kind, count, living, perceived, include_self, &what); // 0x00671800
                 m.push(Value::Array(0x43, found));
@@ -1126,7 +1124,7 @@ impl Functions<'_> {
                             pos: o.position,
                         })
                     },
-                    |id| world.get(id).map(|o| o.position[0]),
+                    |id| world.get(id).map(|o| o.position.x),
                 );
                 let found: Vec<Value> = found.into_iter().take(count).map(Value::Object).collect();
                 m.push(Value::Array(crate::combat::OBJECTS, found)); // StackPushArray called at 0x00671900
@@ -1195,7 +1193,7 @@ impl Functions<'_> {
                         .get(o)
                         .map_or_else(crate::commands::Location::empty, |c| crate::commands::Location {
                             area: c.area,
-                            position: c.roam.map_or([0.0; 3], |r| r.position),
+                            position: c.roam.map_or(Vec3::ZERO, |r| r.position),
                             ..crate::commands::Location::empty() // the constructor's CALL at 0x00666916
                         });
                 let v = self.keep_location(l);
@@ -1456,6 +1454,7 @@ pub fn appearance_has_turn_attacks(data: &dyn crate::world::game::Data, appearan
 #[cfg(test)]
 mod tests {
     use crate::combat::tests::call;
+    use crate::math::Vec3;
     use crate::script_commands::GET_ITEM_IN_EQUIP_SLOT;
     use crate::vm::commands::{
         ENGINE_SET_IMMORTAL,
@@ -1510,9 +1509,9 @@ mod tests {
     #[test]
     fn set_team_id_writes_only_in_an_area() {
         let mut w = World::default();
-        let area = w.add(ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
-        let inside = w.add(ObjectType::Creature, "in", "in", area, [0.0; 3]);
-        let outside = w.add(ObjectType::Creature, "out", "out", w.module(), [0.0; 3]);
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let inside = w.add(ObjectType::Creature, "in", "in", area, Vec3::ZERO);
+        let outside = w.add(ObjectType::Creature, "out", "out", w.module(), Vec3::ZERO);
         /// A team: any int, which SetTeamID stores raw at +0x3C4 (0x0065BCB6).
         const TEAM: i32 = 0x3C4;
         call(&mut w, inside, SET_TEAM_ID, &[O(inside), I(TEAM)]);
@@ -1528,7 +1527,7 @@ mod tests {
     #[test]
     fn for_script_set_sound_set_loads_each_set_at_assignment() {
         let mut w = World::default();
-        let c = w.add(ObjectType::Creature, "c", "c", w.module(), [0.0; 3]);
+        let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
         super::set_sound_set(&mut w, c, "ss_first", false);
         super::set_sound_set(&mut w, c, "ss_first", false);
         super::set_sound_set(&mut w, c, "ss_second", true);
@@ -1560,7 +1559,7 @@ mod tests {
             }
         }
         let mut w = World::default();
-        let c = w.add(ObjectType::Creature, "c", "c", w.module(), [0.0; 3]);
+        let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
         super::set_sound_set(&mut w, c, "ss_own", true);
         super::set_sound_set(&mut w, c, "ss_scripted", false);
         w.get_mut(c).unwrap().appearance = OTHER_ROW;
@@ -1577,7 +1576,7 @@ mod tests {
 
     /// A creature with a stats object (a property set on it: +0x7C4 not null).
     fn creature_with_stats(w: &mut World) -> u32 {
-        let c = w.add(ObjectType::Creature, "c", "c", w.module(), [0.0; 3]);
+        let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
         call(
             w,
             c,
@@ -1603,7 +1602,7 @@ mod tests {
     #[test]
     fn get_racial_type_without_stats_answers_the_appearance_race() {
         let mut w = World::default();
-        let c = w.add(ObjectType::Creature, "c", "c", w.module(), [0.0; 3]);
+        let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
         assert!(w.get(c).unwrap().properties.is_empty());
         call(&mut w, c, SET_CREATURE_RACIAL_TYPE, &[O(c), I(2)]);
         assert_eq!(call(&mut w, c, GET_CREATURE_RACIAL_TYPE, &[O(c)]), [I(2)]);
@@ -1615,7 +1614,7 @@ mod tests {
     fn get_racial_type_reads_back_each_race_set() {
         let mut w = World::default();
         let with = creature_with_stats(&mut w);
-        let without = w.add(ObjectType::Creature, "d", "d", w.module(), [0.0; 3]);
+        let without = w.add(ObjectType::Creature, "d", "d", w.module(), Vec3::ZERO);
         for c in [with, without] {
             for race in [1, 4, 0, 1] {
                 call(&mut w, c, SET_CREATURE_RACIAL_TYPE, &[O(c), I(race)]);
@@ -1629,7 +1628,7 @@ mod tests {
         // Engine_SetModalAbilityGUI(creature, ability, on), as the upkeep effect's apply and
         // removal call it; IsModalAbilityActive reads it (the Rage demon's MONSTER_AURA_FIRE).
         let mut w = World::default();
-        let c = w.add(ObjectType::Creature, "c", "c", w.module(), [0.0; 3]);
+        let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
         assert_eq!(call(&mut w, c, IS_MODAL_ABILITY_ACTIVE, &[O(c), I(90151)]), [I(0)]);
         call(&mut w, c, ENGINE_SET_MODAL_ABILITY_GUI, &[O(c), I(90151), I(1)]);
         assert_eq!(call(&mut w, c, IS_MODAL_ABILITY_ACTIVE, &[O(c), I(90151)]), [I(1)]);
@@ -1644,9 +1643,9 @@ mod tests {
     #[test]
     fn immortal_plot_and_always_visible_flags() {
         let mut w = World::default();
-        let area = w.add(ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
-        let c = w.add(ObjectType::Creature, "c", "c", area, [0.0; 3]);
-        let p = w.add(ObjectType::Placeable, "p", "p", area, [0.0; 3]);
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
         call(&mut w, c, ENGINE_SET_IMMORTAL, &[O(p), I(5)]);
         assert_eq!(call(&mut w, c, IS_IMMORTAL, &[O(p)]), [I(5)]);
         call(&mut w, c, ENGINE_SET_IMMORTAL, &[O(c), I(5)]);
@@ -1677,8 +1676,8 @@ mod tests {
     #[test]
     fn a_restored_immortal_keeps_no_health_minimum() {
         let mut w = World::default();
-        let area = w.add(ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
-        let c = w.add(ObjectType::Creature, "c", "c", area, [0.0; 3]);
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
         super::restore_immortal(&mut w, c, 1);
         assert_eq!(call(&mut w, c, IS_IMMORTAL, &[O(c)]), [I(1)]);
         call(
@@ -1704,9 +1703,9 @@ mod tests {
         // bhm000pt_tranquility shows the inactive bookcase_2 it finds); GetNearestObject (433)
         // finds active ones only.
         let mut w = World::default();
-        let area = w.add(ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
-        let me = w.add(ObjectType::Creature, "me", "me", area, [0.0; 3]);
-        let case = w.add(ObjectType::Placeable, "bookcase_2", "b", area, [3.0, 0.0, 0.0]);
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let me = w.add(ObjectType::Creature, "me", "me", area, Vec3::ZERO);
+        let case = w.add(ObjectType::Placeable, "bookcase_2", "b", area, Vec3::new(3.0, 0.0, 0.0));
         w.get_mut(case).unwrap().active = false;
         let by_tag = |w: &mut World| {
             let args = [O(me), Value::String("bookcase_2".into()), I(-1), I(1), I(0), I(0), I(0)];
@@ -1720,7 +1719,7 @@ mod tests {
     #[test]
     fn class_ranks_reaction_and_tracking() {
         let mut w = World::default();
-        let c = w.add(ObjectType::Creature, "c", "c", w.module(), [0.0; 3]);
+        let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
         let hero = w.hero();
         // Ranks by class.
         call(&mut w, c, SET_CLASS_RANK, &[O(c), I(2), I(5)]);
@@ -1729,7 +1728,7 @@ mod tests {
         // A rank of 0 takes the class off; a placeable keeps no classes.
         call(&mut w, c, SET_CLASS_RANK, &[O(c), I(2), I(0)]);
         assert!(w.get(c).unwrap().creature.class_ranks.is_empty());
-        let p = w.add(ObjectType::Placeable, "p", "p", w.module(), [0.0; 3]);
+        let p = w.add(ObjectType::Placeable, "p", "p", w.module(), Vec3::ZERO);
         call(&mut w, c, SET_CLASS_RANK, &[O(p), I(2), I(5)]);
         assert_eq!(call(&mut w, c, GET_CLASS_RANK, &[O(p), I(2)]), [I(0)]);
         // Of another group (2, friendly: not hostile to the player's), overridden hostile, then
@@ -1764,7 +1763,7 @@ mod tests {
         /// Fixture: another rank.
         const OTHER_RANK: i32 = 7;
         let mut w = World::default();
-        let c = w.add(ObjectType::Creature, "c", "c", w.module(), [0.0; 3]);
+        let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
         w.get_mut(c).unwrap().creature.class_ranks = vec![(ROGUE, RANK), (WARRIOR, RANK), (MAGE, RANK)];
         call(&mut w, c, SET_CLASS_RANK, &[O(c), I(WARRIOR), I(OTHER_RANK)]);
         call(&mut w, c, SET_CLASS_RANK, &[O(c), I(ROGUE), I(0)]);
@@ -1781,8 +1780,8 @@ mod tests {
         // The shared getter answers 0 and the setter does nothing for a placeable (Party.md,
         // spells_combat.md); a creature's are kept as given, raw.
         let mut w = World::default();
-        let c = w.add(ObjectType::Creature, "c", "c", w.module(), [0.0; 3]);
-        let p = w.add(ObjectType::Placeable, "p", "p", w.module(), [0.0; 3]);
+        let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
+        let p = w.add(ObjectType::Placeable, "p", "p", w.module(), Vec3::ZERO);
         assert_eq!(call(&mut w, c, GET_CREATURE_CAN_BE_TRACKED, &[O(p)]), [I(0)]);
         for (set, get) in [(758, 759), (764, 765)] {
             call(&mut w, c, set, &[O(p), I(3)]);
@@ -1806,12 +1805,12 @@ mod tests {
     #[test]
     fn the_nearest_searches_filters() {
         let mut w = World::default();
-        let area = w.add(ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
-        let me = w.add(ObjectType::Creature, "me", "", area, [0.0; 3]);
-        let foe = w.add(ObjectType::Creature, "wolf", "", area, [5.0, 0.0, 0.0]);
-        let far_foe = w.add(ObjectType::Creature, "wolf", "", area, [9.0, 0.0, 0.0]);
-        let friend = w.add(ObjectType::Creature, "Wolf", "", area, [1.0, 0.0, 0.0]);
-        let item = w.add(ObjectType::Item, "wolf", "", area, [0.5, 0.0, 0.0]);
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let me = w.add(ObjectType::Creature, "me", "", area, Vec3::ZERO);
+        let foe = w.add(ObjectType::Creature, "wolf", "", area, Vec3::new(5.0, 0.0, 0.0));
+        let far_foe = w.add(ObjectType::Creature, "wolf", "", area, Vec3::new(9.0, 0.0, 0.0));
+        let friend = w.add(ObjectType::Creature, "Wolf", "", area, Vec3::new(1.0, 0.0, 0.0));
+        let item = w.add(ObjectType::Item, "wolf", "", area, Vec3::new(0.5, 0.0, 0.0));
         for (o, g) in [(me, 0), (foe, 4), (far_foe, 4), (friend, 0)] {
             w.get_mut(o).unwrap().state.insert("group", g);
         }
@@ -1872,7 +1871,7 @@ mod tests {
     #[test]
     fn a_statue_ends_what_the_creature_was_doing() {
         let mut w = World::default();
-        let c = w.add(ObjectType::Creature, "c", "c", w.module(), [0.0; 3]);
+        let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
         w.get_mut(c).unwrap().current = Some(crate::commands::CommandData {
             kind: crate::commands::PLAY_ANIMATION,
             ..Default::default()
@@ -1900,7 +1899,7 @@ mod tests {
     fn the_minimap_flags_say_what_the_dot_is() {
         let mut w = World::default();
         let hero = w.hero();
-        let other = w.add(ObjectType::Creature, "o", "o", w.module(), [0.0; 3]);
+        let other = w.add(ObjectType::Creature, "o", "o", w.module(), Vec3::ZERO);
         assert_eq!(
             super::get_minimap_flags(&w, hero, hero),
             super::MINIMAP_PARTY | super::MINIMAP_CONTROLLED
@@ -1925,8 +1924,8 @@ mod tests {
     fn a_creature_outside_the_party_is_not_told_of_a_removal() {
         let mut w = World::default();
         let hero = w.hero();
-        let stranger = w.add(ObjectType::Creature, "s", "s", w.module(), [0.0; 3]);
-        let chest = w.add(ObjectType::Placeable, "p", "p", w.module(), [0.0; 3]);
+        let stranger = w.add(ObjectType::Creature, "s", "s", w.module(), Vec3::ZERO);
+        let chest = w.add(ObjectType::Placeable, "p", "p", w.module(), Vec3::ZERO);
         assert!(super::raises_item_removed(&w, hero));
         assert!(!super::raises_item_removed(&w, stranger));
         assert!(super::raises_item_removed(&w, chest));
@@ -1937,7 +1936,7 @@ mod tests {
     fn what_a_creature_shows_and_when() {
         let mut w = World::default();
         let hero = w.hero();
-        let other = w.add(ObjectType::Creature, "o", "o", w.module(), [0.0; 3]);
+        let other = w.add(ObjectType::Creature, "o", "o", w.module(), Vec3::ZERO);
         // A stealthed creature is hidden unless it is in the party, in a room in view.
         w.get_mut(other).unwrap().state.insert("stealth", 1);
         w.get_mut(hero).unwrap().state.insert("stealth", 1);
@@ -1970,7 +1969,7 @@ mod tests {
     /// A creature, its weapon-set record 0 (one weapon, drawn with the main hand), with one queued command that is not static.
     fn loaded_creature() -> (World, u32) {
         let mut w = World::default();
-        let c = w.add(ObjectType::Creature, "c", "c", w.module(), [0.0; 3]);
+        let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
         w.get_mut(c).unwrap().state.insert(super::WEAPON_RECORD, 0);
         w.add_command(
             c,
@@ -1987,7 +1986,7 @@ mod tests {
     #[test]
     fn on_model_loaded_answers_a_creature_alone() {
         let mut w = World::default();
-        let p = w.add(ObjectType::Placeable, "p", "p", w.module(), [0.0; 3]);
+        let p = w.add(ObjectType::Placeable, "p", "p", w.module(), Vec3::ZERO);
         w.get_mut(p).unwrap().state.insert(super::TEMPLATE_DRAWN, 1);
         w.get_mut(p).unwrap().state.insert("statue", 1);
         for mode in [super::MODEL_LOADED, super::MODEL_LEVEL_SWAPPED] {
@@ -2089,7 +2088,7 @@ mod tests {
     fn on_model_loaded_refreshes_the_synced_partner_and_its_own_record() {
         use crate::animation::sync_align::{HOOK_ID, attach_record};
         let (mut w, a) = loaded_creature();
-        let b = w.add(ObjectType::Creature, "b", "b", w.module(), [0.0; 3]);
+        let b = w.add(ObjectType::Creature, "b", "b", w.module(), Vec3::ZERO);
         // a's record bound to b (b's link is a), then b's bound to a: both made before either model has its hook.
         w.sync_bind(a, b);
         attach_record(&mut w, a, true);
@@ -2097,8 +2096,8 @@ mod tests {
         attach_record(&mut w, b, false);
         let slot = |w: &World, o: u32| w.sync_align(o).and_then(|s| s.record()).and_then(|r| r.a);
         assert_eq!((slot(&w, a), slot(&w, b)), (None, None));
-        w.get_mut(a).unwrap().creature.crust_nodes = vec![(HOOK_ID, [0.0; 3])];
-        w.get_mut(b).unwrap().creature.crust_nodes = vec![(HOOK_ID, [0.0; 3])];
+        w.get_mut(a).unwrap().creature.crust_nodes = vec![(HOOK_ID, Vec3::ZERO)];
+        w.get_mut(b).unwrap().creature.crust_nodes = vec![(HOOK_ID, Vec3::ZERO)];
         super::on_model_loaded(&mut w, b, super::MODEL_LEVEL_SWAPPED);
         assert_eq!(slot(&w, a), Some(HOOK_ID as u32), "the partner's record, bound to b");
         assert_eq!(slot(&w, b), Some(HOOK_ID as u32), "its own");
@@ -2164,9 +2163,9 @@ mod tests {
     fn get_nearest_objects_0x00684d2f_orders_ties_by_the_walk() {
         let (mut w, area) = crate::test_support::world();
         let hero = w.hero();
-        let left = crate::test_support::creature(&mut w, area, 0, [-1.0, 0.0, 0.0]); // the lower id, the lower x
-        let source = crate::test_support::creature(&mut w, area, 0, [0.0, 0.0, 0.0]);
-        let right = crate::test_support::creature(&mut w, area, 0, [1.0, 0.0, 0.0]);
+        let left = crate::test_support::creature(&mut w, area, 0, Vec3::new(-1.0, 0.0, 0.0)); // the lower id, the lower x
+        let source = crate::test_support::creature(&mut w, area, 0, Vec3::new(0.0, 0.0, 0.0));
+        let right = crate::test_support::creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
         let found = crate::test_support::call(&mut w, hero, 433, &[O(source), I(-1), I(5), I(0), I(0), I(0)]);
         let [Value::Array(_, ids)] = &found[..] else {
             panic!("{found:?}")
@@ -2181,10 +2180,10 @@ mod tests {
         // The walk goes -2 before +2: two at one distance on the far sides come back left first, though the right's id is lower.
         let (mut w, area) = crate::test_support::world();
         let hero = w.hero();
-        let right = crate::test_support::creature(&mut w, area, 0, [2.0, 0.0, 0.0]);
-        let near = crate::test_support::creature(&mut w, area, 0, [-1.0, 0.0, 0.0]);
-        let far = crate::test_support::creature(&mut w, area, 0, [-2.0, 0.0, 0.0]);
-        let source = crate::test_support::creature(&mut w, area, 0, [0.0, 0.0, 0.0]);
+        let right = crate::test_support::creature(&mut w, area, 0, Vec3::new(2.0, 0.0, 0.0));
+        let near = crate::test_support::creature(&mut w, area, 0, Vec3::new(-1.0, 0.0, 0.0));
+        let far = crate::test_support::creature(&mut w, area, 0, Vec3::new(-2.0, 0.0, 0.0));
+        let source = crate::test_support::creature(&mut w, area, 0, Vec3::new(0.0, 0.0, 0.0));
         let found = crate::test_support::call(&mut w, hero, 433, &[O(source), I(-1), I(5), I(0), I(0), I(0)]);
         let [Value::Array(_, ids)] = &found[..] else {
             panic!("{found:?}")
@@ -2198,14 +2197,14 @@ mod tests {
     fn get_nearest_objects_0x00684aee_needs_the_source_in_the_area() {
         use crate::vm::functions::Functions;
         let (mut w, area) = crate::test_support::world();
-        let elsewhere = w.add(ObjectType::Area, "b", "b", w.module(), [0.0; 3]);
-        let source = crate::test_support::creature(&mut w, area, 0, [0.0, 0.0, 0.0]);
-        crate::test_support::creature(&mut w, area, 0, [1.0, 0.0, 0.0]);
+        let elsewhere = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
+        let source = crate::test_support::creature(&mut w, area, 0, Vec3::new(0.0, 0.0, 0.0));
+        crate::test_support::creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
         let f = Functions::new(&mut w);
         let ask = |area| {
             f.get_nearest_objects(
                 area,
-                [0.0; 3],
+                Vec3::ZERO,
                 source,
                 -1,
                 5,
@@ -2252,10 +2251,10 @@ mod tests {
         use super::{shown_in_room, suspend_for_cutscene};
         use crate::test_support::{creature, world};
         let (mut w, area) = world();
-        let other_area = w.add(ObjectType::Area, "b", "b", w.module(), [0.0; 3]);
-        let c = creature(&mut w, area, 1, [0.0; 3]);
-        let p = w.add(ObjectType::Placeable, "p", "p", area, [0.0; 3]);
-        let far = creature(&mut w, other_area, 1, [0.0; 3]);
+        let other_area = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
+        let c = creature(&mut w, area, 1, Vec3::ZERO);
+        let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        let far = creature(&mut w, other_area, 1, Vec3::ZERO);
         suspend_for_cutscene(&mut w, area, true);
         assert!(shown_in_room(&w, c) && shown_in_room(&w, p));
         assert!(!shown_in_room(&w, far));
@@ -2273,12 +2272,12 @@ mod tests {
         use crate::vm::value::Value::{Int as I, Object as O};
         let (mut w, area) = world();
         let hero = w.hero();
-        let p = w.add(ObjectType::Placeable, "p", "p", area, [0.0; 3]);
+        let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
         call(&mut w, hero, SET_COMBAT_STATE, &[O(p), I(1)]);
         assert!(!w.get(p).unwrap().state.contains_key("combat_state"));
         w.get_mut(p).unwrap().state.insert("combat_state", 1);
         assert_eq!(call(&mut w, hero, GET_COMBAT_STATE, &[O(p)]), [I(0)]);
-        let c = creature(&mut w, area, 0, [1.0, 0.0, 0.0]);
+        let c = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
         call(&mut w, hero, SET_COMBAT_STATE, &[O(c), I(1)]);
         assert_eq!(call(&mut w, hero, GET_COMBAT_STATE, &[O(c)]), [I(1)]);
     }
@@ -2292,10 +2291,10 @@ mod tests {
         use crate::vm::value::Value::{Int as I, Object as O};
         let (mut w, area) = world();
         let hero = w.hero();
-        let p = w.add(ObjectType::Placeable, "p", "p", area, [0.0; 3]);
+        let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
         w.get_mut(p).unwrap().state.insert("treasure_category", 7);
         assert_eq!(call(&mut w, hero, GET_CREATURE_TREASURE_CATEGORY, &[O(p)]), [I(0)]);
-        let c = creature(&mut w, area, 0, [1.0, 0.0, 0.0]);
+        let c = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
         w.get_mut(c).unwrap().state.insert("treasure_category", 7);
         assert_eq!(call(&mut w, hero, GET_CREATURE_TREASURE_CATEGORY, &[O(c)]), [I(7)]);
     }
@@ -2309,9 +2308,9 @@ mod tests {
         /// Fixture: script.ldf's EVENT_TYPE_SPAWN, the type the world queues for the first entry.
         const SPAWN: i32 = 3;
         let (mut w, area) = crate::test_support::world();
-        let elsewhere = w.add(crate::ObjectType::Area, "b", "b", w.module(), [0.0; 3]);
-        let marker = crate::test_support::creature(&mut w, area, 0, [0.0; 3]);
-        let c = crate::test_support::creature(&mut w, elsewhere, 0, [1.0, 0.0, 0.0]);
+        let elsewhere = w.add(crate::ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
+        let marker = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
+        let c = crate::test_support::creature(&mut w, elsewhere, 0, Vec3::new(1.0, 0.0, 0.0));
         let here = crate::test_support::call(&mut w, marker, GET_LOCATION, &[O(marker)]).remove(0);
         assert!(!w.has_queued(SPAWN));
         crate::test_support::call(&mut w, c, SET_LOCATION, &[O(c), here]);
@@ -2330,7 +2329,7 @@ mod hands {
 
     fn creature(record: i32) -> (World, u32) {
         let mut w = World::default();
-        let c = w.add(ObjectType::Creature, "c", "c", w.module(), [0.0; 3]);
+        let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
         w.get_mut(c).unwrap().state.insert(WEAPON_RECORD, record);
         (w, c)
     }
@@ -2425,11 +2424,12 @@ mod hands {
 /// name). A refactor that breaks one changes what scripts read or what is drawn.
 #[cfg(test)]
 mod creature_tests {
+    use crate::math::Vec3;
     use crate::script_commands::{GET_NAME, SET_LOC_NAME, SET_NAME, SET_STEALTH_ENABLED, UT_GET_NEAREST_OBJECT_BY_TAG};
     use crate::{ObjectType, World, refresh_shown_in_room, set_shown_in_room, shown_in_room, within_camera_range};
 
     fn creature(w: &mut World) -> u32 {
-        w.add(ObjectType::Creature, "c", "c", w.module(), [0.0; 3])
+        w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO)
     }
 
     /// CCCreature::RefreshIsInParty 0x006BD4D0 (0x006BD591-0x006BD5D0), CRoom::GetDarknessLevel 0x005D33E0: an automatic creature's
@@ -2488,10 +2488,10 @@ mod creature_tests {
         use std::sync::Arc;
         let (mut w, area) = world();
         let hero = w.hero();
-        let other = creature(&mut w, area, 0, [0.0; 3]);
+        let other = creature(&mut w, area, 0, Vec3::ZERO);
         call(&mut w, hero, SET_NAME, &[O(other), S(Arc::from("Rex"))]);
         assert_ne!(w.party_state.names.dog, "Rex");
-        let dog = w.add(ObjectType::Creature, "gen00fl_dog", "gen00fl_dog", area, [0.0; 3]);
+        let dog = w.add(ObjectType::Creature, "gen00fl_dog", "gen00fl_dog", area, Vec3::ZERO);
         call(&mut w, hero, SET_NAME, &[O(dog), S(Arc::from("Barkspawn"))]);
         assert_eq!(w.party_state.names.dog, "Barkspawn");
         assert_eq!(call(&mut w, hero, GET_NAME, &[O(dog)]), [S(Arc::from("Barkspawn"))]);
@@ -2505,7 +2505,7 @@ mod creature_tests {
         use crate::{Functions, Machine, Op, Script};
         use std::sync::Arc;
         let (mut w, area) = world();
-        let c = creature(&mut w, area, 0, [0.0; 3]);
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
         let run = |w: &mut crate::World, command: u16, count: u8, args: &[crate::Value]| {
             let mut ops: Vec<Op> = args.iter().rev().cloned().map(Op::Const).collect();
             ops.push(Op::Action { command, args: count });
@@ -2588,8 +2588,8 @@ mod creature_tests {
         use crate::test_support::world;
         let (mut w, area) = world();
         let hero = w.hero();
-        let lower = w.add(ObjectType::Placeable, "t", "t", area, [-3.0, 0.0, 0.0]);
-        let upper = w.add(ObjectType::Placeable, "t", "t", area, [3.0, 0.0, 0.0]);
+        let lower = w.add(ObjectType::Placeable, "t", "t", area, Vec3::new(-3.0, 0.0, 0.0));
+        let upper = w.add(ObjectType::Placeable, "t", "t", area, Vec3::new(3.0, 0.0, 0.0));
         assert!(lower < upper);
         let found = crate::test_support::call(
             &mut w,
@@ -2637,7 +2637,7 @@ mod creature_tests {
     fn refresh_hand_item_stealth_runs_at_the_update_not_at_the_change() {
         let (mut w, area) = crate::test_support::world();
         let hero = w.hero();
-        let item = w.add(crate::ObjectType::Item, "i", "i", area, [0.0; 3]);
+        let item = w.add(crate::ObjectType::Item, "i", "i", area, Vec3::ZERO);
         w.get_mut(hero).unwrap().equipped.insert(0, item);
         w.get_mut(hero).unwrap().state.insert("follower_state", 1);
         w.get_mut(hero).unwrap().active = true;

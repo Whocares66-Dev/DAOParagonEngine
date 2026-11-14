@@ -207,6 +207,7 @@ impl Functions<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::math::Vec3;
     use crate::world::game::Data;
     use crate::world::{ObjectType, World};
 
@@ -238,7 +239,7 @@ mod tests {
     fn worn(w: &mut World, base: i32, props: &[(i32, i32)]) -> (u32, u32) {
         let creature = w.hero();
         let area = w.get(creature).unwrap().area;
-        let id = w.add(ObjectType::Item, "i", "i", area, [0.0; 3]);
+        let id = w.add(ObjectType::Item, "i", "i", area, Vec3::ZERO);
         let mut data = crate::items::ItemData::of(&Default::default());
         data.base_item = base;
         data.owner = creature;

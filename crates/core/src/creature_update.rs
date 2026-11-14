@@ -19,6 +19,7 @@
 //! last the fade and the controller's extents. The attribute reads are the world's own state here; the rest are the host's.
 
 use crate::commands::Location;
+use crate::math::Vec3;
 use crate::vm::events::{EventData, Queued};
 use crate::world::{ObjectType, World};
 
@@ -205,7 +206,7 @@ pub(crate) fn check_roam_distance(world: &mut World, id: u32, ms: f32) {
     let Some(o) = world.get_mut(id) else { return };
     let (radius, centre, at) = (
         o.roam_radius,
-        o.roam.as_ref().map_or([0.0; 3], |l: &Location| l.position),
+        o.roam.as_ref().map_or(Vec3::ZERO, |l: &Location| l.position),
         o.position,
     );
     if radius == 0.0 {
@@ -214,12 +215,7 @@ pub(crate) fn check_roam_distance(world: &mut World, id: u32, ms: f32) {
     let t = &mut o.creature.timers;
     let mut out = false;
     if t.roam_ms > ROAM_CHECK_MS {
-        let d = centre
-            .iter()
-            .zip(at)
-            .map(|(c, a)| (c - a) * (c - a))
-            .sum::<f32>()
-            .sqrt();
+        let d = centre.distance(at);
         if d <= radius {
             t.roam_out = false;
         } else if !t.roam_out {
@@ -290,11 +286,11 @@ const AMBIENT_RANGE_SQUARED: f32 = 2500.0;
 
 /// `CCParty::FindMemberWithinRange2D` (0x00630120): the first creature of the active party, in its order (+0x234, the order
 /// they joined), whose flat squared distance from `at` is strictly below `range_squared`; any area, alive or dead.
-pub fn member_within_range_2d(world: &World, at: [f32; 3], range_squared: f32) -> Option<u32> {
+pub fn member_within_range_2d(world: &World, at: Vec3, range_squared: f32) -> Option<u32> {
     crate::party::members(world).into_iter().find(|&m| {
         world.get(m).is_some_and(|m| {
             // 0x00630120: `dx * dx + dy * dy + 0.0 < rangeSquared` (the update's 2500.0, 0x00B0FC58).
-            let (dx, dy) = (at[0] - m.position[0], at[1] - m.position[1]);
+            let (dx, dy) = (at.x - m.position.x, at.y - m.position.y);
             dx * dx + dy * dy < range_squared
         })
     })
@@ -377,14 +373,14 @@ const RUSTLE_BASE: f64 = 0.8;
 /// the origin and 1.0, so the first step in vegetation far from the origin rustles.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Rustle {
-    pub last: [f32; 3],
+    pub last: Vec3,
     pub threshold: f32,
 }
 
 impl Default for Rustle {
     fn default() -> Self {
         Self {
-            last: [0.0; 3],
+            last: Vec3::ZERO,
             threshold: 1.0,
         }
     }
@@ -398,16 +394,14 @@ impl Rustle {
     ///   the horizontal distance alone, so a climb counts and a creature going to and fro rustles nowhere.
     /// - A row of 0 or less (0x006A55DA) ends the call with the place and the threshold as they were: on bare ground the
     ///   next step asks again, and the first one in vegetation rustles.
-    pub fn due(&self, position: [f32; 3], row: i32) -> bool {
-        let squared: f32 = (0..3)
-            .map(|k| (position[k] - self.last[k]) * (position[k] - self.last[k]))
-            .sum(); // 0x006A55C9
+    pub fn due(&self, position: Vec3, row: i32) -> bool {
+        let squared = position.distance_squared(self.last); // 0x006A55C9
         squared > self.threshold && row > 0
     }
 
     /// The end of a call that went on (0x006A5655), whether the table had a sound for the row or not: the place stored and the
     /// threshold drawn from the C runtime's `rand() % 100` (`draw`, the shared stream, `crt_rand`) as `0.8 + 0.004 * n`.
-    pub fn rustled(&mut self, position: [f32; 3], draw: u32) {
+    pub fn rustled(&mut self, position: Vec3, draw: u32) {
         self.last = position;
         self.threshold = (f64::from(draw % RUSTLE_DRAWS) * RUSTLE_STEP + RUSTLE_BASE) as f32;
     }
@@ -514,7 +508,7 @@ mod tests {
         let mut w = World::default();
         let hero = w.hero();
         let area = w.get(hero).unwrap().area;
-        let c = w.add(ObjectType::Creature, "c", "", area, [0.0; 3]);
+        let c = w.add(ObjectType::Creature, "c", "", area, Vec3::ZERO);
         (w, c)
     }
 
@@ -630,7 +624,7 @@ mod tests {
         {
             let o = w.get_mut(c).unwrap();
             o.roam_radius = 5.0;
-            o.position = [10.0, 0.0, 0.0];
+            o.position = Vec3::new(10.0, 0.0, 0.0);
         }
         // The timer passes 2,000 ms on the third frame; the check runs on the fourth.
         for _ in 0..3 {
@@ -643,11 +637,11 @@ mod tests {
             raise_update_events(&mut w, 1000.0);
         }
         assert!(drained(&mut w).is_empty(), "once until back inside");
-        w.get_mut(c).unwrap().position = [1.0, 0.0, 0.0];
+        w.get_mut(c).unwrap().position = Vec3::new(1.0, 0.0, 0.0);
         for _ in 0..4 {
             raise_update_events(&mut w, 1000.0);
         }
-        w.get_mut(c).unwrap().position = [10.0, 0.0, 0.0];
+        w.get_mut(c).unwrap().position = Vec3::new(10.0, 0.0, 0.0);
         for _ in 0..4 {
             raise_update_events(&mut w, 1000.0);
         }
@@ -657,7 +651,7 @@ mod tests {
     #[test]
     fn a_statue_a_non_combatant_or_a_creature_in_no_level_list_runs_nothing() {
         let (mut w, c) = setup();
-        let far = w.add(ObjectType::Creature, "f", "", 99_999, [0.0; 3]);
+        let far = w.add(ObjectType::Creature, "f", "", 99_999, Vec3::ZERO);
         let statue_block = |w: &World| crate::world_update::turn_of(w, c).is_some_and(|t| t.statue_block);
         assert!(statue_block(&w) && !updates(&w, far));
         w.get_mut(c).unwrap().state.insert("statue", 1);
@@ -791,7 +785,7 @@ mod tests {
         }
     }
 
-    fn member(w: &mut World, at: [f32; 3]) -> u32 {
+    fn member(w: &mut World, at: Vec3) -> u32 {
         let area = w.get(w.hero()).unwrap().area;
         let m = w.add(ObjectType::Creature, "m", "", area, at);
         w.get_mut(m).unwrap().state.insert("follower_state", 1);
@@ -851,23 +845,23 @@ mod tests {
     fn the_ambient_partner_is_the_first_member_near_in_party_order() {
         let (mut w, _) = setup();
         let hero = w.hero();
-        w.get_mut(hero).unwrap().position = [100.0, 0.0, 0.0];
-        let first = member(&mut w, [10.0, 0.0, 50.0]);
-        let second = member(&mut w, [5.0, 0.0, 0.0]);
+        w.get_mut(hero).unwrap().position = Vec3::new(100.0, 0.0, 0.0);
+        let first = member(&mut w, Vec3::new(10.0, 0.0, 50.0));
+        let second = member(&mut w, Vec3::new(5.0, 0.0, 0.0));
         w.party_state.joined = vec![hero, first, second];
         assert_eq!(
-            member_within_range_2d(&w, [0.0; 3], 2500.0),
+            member_within_range_2d(&w, Vec3::ZERO, 2500.0),
             Some(first),
             "the height does not count"
         );
-        w.get_mut(first).unwrap().position = [50.0, 0.0, 0.0];
+        w.get_mut(first).unwrap().position = Vec3::new(50.0, 0.0, 0.0);
         assert_eq!(
-            member_within_range_2d(&w, [0.0; 3], 2500.0),
+            member_within_range_2d(&w, Vec3::ZERO, 2500.0),
             Some(second),
             "50 m is not within"
         );
-        w.get_mut(second).unwrap().position = [60.0, 0.0, 0.0];
-        assert_eq!(member_within_range_2d(&w, [0.0; 3], 2500.0), None);
+        w.get_mut(second).unwrap().position = Vec3::new(60.0, 0.0, 0.0);
+        assert_eq!(member_within_range_2d(&w, Vec3::ZERO, 2500.0), None);
     }
 
     /// The per-creature phases run in the world pass's order (`World_Update` 0x0064B010, levels 4 to 0): what they queue,
@@ -877,8 +871,8 @@ mod tests {
         let mut w = World::default();
         let hero = w.hero();
         let area = w.get(hero).unwrap().area;
-        let stranger = w.add(ObjectType::Creature, "s", "", area, [0.0; 3]);
-        let m = member(&mut w, [0.0; 3]);
+        let stranger = w.add(ObjectType::Creature, "s", "", area, Vec3::ZERO);
+        let m = member(&mut w, Vec3::ZERO);
         crate::party::restore_selected(&mut w, hero, hero);
         crate::party::update_all_ai_levels(&mut w);
         for c in [hero, stranger, m] {
@@ -898,7 +892,7 @@ mod tests {
     #[test]
     fn the_party_byte_is_made_in_the_statue_block_and_kept_by_a_statue() {
         let (mut w, c) = setup();
-        let escort = member(&mut w, [0.0; 3]);
+        let escort = member(&mut w, Vec3::ZERO);
         w.get_mut(escort).unwrap().state.insert("follower_state", 0);
         w.party_state.non_party.push(escort);
         raise_update_events(&mut w, 16.0);

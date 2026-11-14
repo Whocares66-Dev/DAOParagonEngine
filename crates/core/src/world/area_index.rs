@@ -2,6 +2,7 @@
 //! walk, the team maps, the door pairs between rooms, the importance filter, and a world database's id pool. The host keeps the
 //! objects; these take what they need to read of them (an object's X, whether an id still names one) as closures.
 
+use crate::math::Vec3;
 use std::collections::HashMap;
 
 /// The first index whose object's X is not below `x` (`CCArea::FindObjectIndexByX` 0x0067CD00: a binary search over the list at
@@ -53,7 +54,7 @@ pub fn resort_by_x(ids: &mut [u32], id: u32, x_of: impl Fn(u32) -> Option<f32>) 
 pub struct Spatial {
     /// The object's type number (+0x14), 1-based: the mask has bit `type - 1`.
     pub kind: u8,
-    pub pos: [f32; 3],
+    pub pos: Vec3,
 }
 
 /// The objects of the kinds in `mask` nearest `at`, nearest first (`CCArea::GetNearestObjectsToLocation` 0x00684DD0, read whole):
@@ -68,13 +69,13 @@ pub struct Spatial {
 /// three axes, after those at the same distance.
 pub fn nearest_objects(
     sorted: &[u32],
-    at: [f32; 3],
+    at: Vec3,
     mask: u32,
     count: usize,
     info: impl Fn(u32) -> Option<Spatial>,
     x_of: impl Fn(u32) -> Option<f32>,
 ) -> Vec<u32> {
-    let Some(start) = find_index_by_x(sorted, at[0], x_of) else {
+    let Some(start) = find_index_by_x(sorted, at.x, x_of) else {
         return Vec::new();
     };
     let wanted = |id: u32| {
@@ -101,10 +102,10 @@ pub fn nearest_objects(
 pub fn walk_nearest(
     sorted: &[u32],
     start: usize,
-    at: [f32; 3],
+    at: Vec3,
     count: usize,
     mut out: Vec<(f32, u32)>,
-    wanted: impl Fn(u32) -> Option<[f32; 3]>,
+    wanted: impl Fn(u32) -> Option<Vec3>,
 ) -> Vec<(f32, u32)> {
     let (mut left_done, mut right_done) = (false, false);
     let mut offset: i64 = 1;
@@ -125,8 +126,8 @@ pub fn walk_nearest(
         if !out.iter().any(|&(_, o)| o == id)
             && let Some(pos) = wanted(id)
         {
-            let [ax, ay, az] = at;
-            let [px, py, pz] = pos;
+            let Vec3 { x: ax, y: ay, z: az } = at;
+            let Vec3 { x: px, y: py, z: pz } = pos;
             let (dx, dy, dz) = (px - ax, py - ay, pz - az);
             let d = dx * dx + dy * dy + dz * dz;
             if out.len() >= count && count > 0 && f64::from(out[count - 1].0) < f64::from(dx) * f64::from(dx) {
@@ -450,19 +451,19 @@ mod tests {
                     i,
                     Spatial {
                         kind: if i % 2 == 0 { 5 } else { 9 },
-                        pos: [i as f32, (i * 7 % 5) as f32, 0.0],
+                        pos: Vec3::new(i as f32, (i * 7 % 5) as f32, 0.0),
                     },
                 )
             })
             .collect();
         let info = |id: u32| objs.iter().find(|(i, _)| *i == id).map(|(_, s)| *s);
-        let x_of = |id: u32| info(id).map(|s| s.pos[0]);
+        let x_of = |id: u32| info(id).map(|s| s.pos.x);
         let sorted: Vec<u32> = (0..20).collect();
-        let at = [10.2, 0.0, 0.0];
+        let at = Vec3::new(10.2, 0.0, 0.0);
         let got = nearest_objects(&sorted, at, 1 << 4, 3, info, x_of);
         let d = |id: u32| {
             let p = info(id).unwrap().pos;
-            (p[0] - at[0]).powi(2) + (p[1] - at[1]).powi(2) + p[2].powi(2)
+            (p.x - at.x).powi(2) + (p.y - at.y).powi(2) + p.z.powi(2)
         };
         assert!(got.iter().all(|&i| info(i).unwrap().kind == 5));
         assert!(got.windows(2).all(|w| d(w[0]) <= d(w[1])));
@@ -542,15 +543,15 @@ mod tests {
         let info = |id: u32| {
             Some(Spatial {
                 kind: 1,
-                pos: [id as f32, 0.0, 0.0],
+                pos: Vec3::new(id as f32, 0.0, 0.0),
             })
         };
         let x_of = |id: u32| Some(id as f32);
         // X 4.5 falls at index 5: offset 1 is id 6, -1 is id 4, -2 is id 3 (stopper on the left), then 3 skips id 7 for id 8.
-        let got = nearest_objects(&sorted, [4.5, 0.0, 0.0], 1, 1, info, x_of);
+        let got = nearest_objects(&sorted, Vec3::new(4.5, 0.0, 0.0), 1, 1, info, x_of);
         assert_eq!(got, [4, 6, 3, 8]);
         // A kind the mask lacks is stepped past without tripping the stop rule.
-        let got = nearest_objects(&sorted, [4.5, 0.0, 0.0], 2, 1, info, x_of);
+        let got = nearest_objects(&sorted, Vec3::new(4.5, 0.0, 0.0), 2, 1, info, x_of);
         assert!(got.is_empty());
     }
 }

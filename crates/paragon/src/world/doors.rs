@@ -15,6 +15,7 @@
 use crate::render::material_fade::{CameraFaded, FadeAssets, FadeMode};
 use crate::render::render_path::PathMaterials;
 use crate::scripting::{ScriptObject, ScriptWorld};
+use crate::vector::{ToCore, ToGlam};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use paragon_core::doors::{
@@ -283,8 +284,8 @@ fn trap_counts(
         // `StampTrapPatch` (0x0074E5E0) and `UnstampTrapPatch` (0x0074E640, 0x0074E65C) alike.
         let state = o.state.get(paragon_core::PLACEABLE_STATE).copied().unwrap_or(0);
         let patch = patch_of(o.appearance, state);
-        let at = Vec2::new(o.position[0], o.position[1]);
-        let facing = Vec2::from_array(facing_direction(o.facing()));
+        let at = Vec2::new(o.position.x, o.position.y);
+        let facing = facing_direction(o.facing()).glam();
         if step == TrapStep::Count {
             grid.0.count_trap(object.0, patch.as_ref(), at, facing);
         } else {
@@ -348,9 +349,9 @@ fn placeable_patches(
         }
         let state = o.state.get(paragon_core::PLACEABLE_STATE).copied().unwrap_or(0);
         let before = grid.0.placeable_stamp(object.0);
-        let at = Vec2::new(o.position[0], o.position[1]);
+        let at = Vec2::new(o.position.x, o.position.y);
         // Its facing as a direction: GetFacing's degrees, 0 along +y turned as the models are.
-        let facing = Vec2::from_array(facing_direction(o.facing()));
+        let facing = facing_direction(o.facing()).glam();
         // Stamped again when its place or facing changes too (the area's placeables are added to the script world
         // before their facings are set, issue #80: a door stamped square to the grid blocked the wrong cells).
         // A dead placeable of a type removed when dead has its patch taken out (SetCurrentHealth 0x0074E8E0, health <= 0
@@ -424,8 +425,8 @@ pub fn use_spot(
         area_transition: paragon_core::has_los_mask(target),
         retry,
     };
-    let at = Vec2::new(target.position[0], target.position[1]);
-    let facing = Vec2::from_array(facing_direction(target.facing()));
+    let at = Vec2::new(target.position.x, target.position.y);
+    let facing = facing_direction(target.facing()).glam();
     let state = target.state.get(paragon_core::PLACEABLE_STATE).copied().unwrap_or(0);
     let mover = crate::movement::walkgrid::Mover::default();
     // Combat::LineOfSight (0x0067C750) from a spot to the placeable, the spot given as its start (0x0074F240 with the spot's
@@ -435,8 +436,14 @@ pub fn use_spot(
     let sees = |p: Vec2| {
         let Some(ground) = ground else { return true };
         let (row, column) = grid.cell_of(p);
-        let ray = paragon_core::sight_ray_from([p.x, p.y, grid.height(row, column) + eye], target);
-        ground.attack_sight(ray.from, ray.to, target.id, ray.end, ray.mask)
+        let ray = paragon_core::sight_ray_from(Vec3::new(p.x, p.y, grid.height(row, column) + eye).core(), target);
+        ground.attack_sight(
+            ray.from.to_array(),
+            ray.to.to_array(),
+            target.id,
+            ray.end.to_array(),
+            ray.mask,
+        )
     };
     let patch = patches_of(install, target.appearance).and_then(|p| patch_index(state).and_then(|i| p.get(i).cloned()));
     let user_at = user.truncate();
@@ -446,15 +453,15 @@ pub fn use_spot(
             at,
             facing,
             user_at,
-            user.z - target.position[2],
+            user.z - target.position.z,
             ring,
             mover,
             &sees,
         ),
         None => {
-            let spot = Vec2::from_array(no_patch_spot(
-                at.to_array(),
-                user_at.to_array(),
+            let spot = no_patch_spot(
+                at.core(),
+                user_at.core(),
                 match target.state.get("body_bag_of") {
                     // A body bag with its creature (0x0074F2AB: +0x664 not -1): the creature's PerSpace by the appearance it cached
                     // (`GetBodyBagPersonalSpace`, the call at 0x0074F305: 0.0 where the cell is not found).
@@ -471,7 +478,8 @@ pub fn use_spot(
                     ),
                     None => no_patch_radius(personal_space),
                 },
-            ));
+            )
+            .glam();
             (!retry && grid.is_free(spot, mover.stamp_radius()) && (!door || sees(spot)))
                 .then(|| {
                     // The reachable flag's ray (0x0067CFA0, creatures excluded) from the spot.
@@ -570,7 +578,7 @@ mod tests {
                 .filter_map(|id| world.get(id))
                 .find(|o| {
                     o.resref == "genip_door_tev_lrg"
-                        && Vec2::new(o.position[0], o.position[1]).distance(Vec2::new(-19.2, -12.0)) < 0.5
+                        && Vec2::new(o.position.x, o.position.y).distance(Vec2::new(-19.2, -12.0)) < 0.5
                 })
                 .expect("the door")
                 .id
@@ -654,7 +662,7 @@ mod tests {
             &stairs.tag,
             &stairs.template,
             0,
-            stairs.at.to_array(),
+            stairs.at.core(),
         );
         let object = world.get_mut(id).expect("object");
         object.appearance = appearance;
@@ -757,13 +765,7 @@ mod tests {
         let appearance = crate::world::area::placeable_appearance(&install, &p.template).expect("appearance");
         let (_, _, z) = p.turn.to_euler(EulerRot::XYZ);
         let mut world = paragon_core::World::default();
-        let id = world.add(
-            paragon_core::ObjectType::Placeable,
-            &p.tag,
-            &p.template,
-            0,
-            p.at.to_array(),
-        );
+        let id = world.add(paragon_core::ObjectType::Placeable, &p.tag, &p.template, 0, p.at.core());
         let object = world.get_mut(id).expect("object");
         object.appearance = appearance;
         object.set_facing(z.to_degrees());
@@ -1037,13 +1039,7 @@ mod tests {
         let mut ids = HashMap::default();
         let mut app = App::new();
         for p in &area.placeables {
-            let id = world.add(
-                paragon_core::ObjectType::Placeable,
-                &p.tag,
-                &p.template,
-                0,
-                p.at.to_array(),
-            );
+            let id = world.add(paragon_core::ObjectType::Placeable, &p.tag, &p.template, 0, p.at.core());
             let object = world.get_mut(id).expect("object");
             object.appearance = crate::world::area::placeable_appearance(&install, &p.template).unwrap_or(0);
             object.active = p.active;
@@ -1090,7 +1086,14 @@ mod tests {
         };
         for (tag, from, to, y) in doors {
             let id = ids[tag];
-            let door = app.world().resource::<ScriptWorld>().0.get(id).expect("door").position[0];
+            let door = app
+                .world()
+                .resource::<ScriptWorld>()
+                .0
+                .get(id)
+                .expect("door")
+                .position
+                .x;
             assert!(
                 !holds(&bare, door, from, to, y),
                 "{tag}: the bare grid lets the walker through"
@@ -1104,7 +1107,14 @@ mod tests {
             for (tag, from, to, y) in doors {
                 let id = ids[tag];
                 assert_eq!(grid.placeable_stamp(id).map(|s| s.state), Some(1), "{pass}: {tag}");
-                let door = app.world().resource::<ScriptWorld>().0.get(id).expect("door").position[0];
+                let door = app
+                    .world()
+                    .resource::<ScriptWorld>()
+                    .0
+                    .get(id)
+                    .expect("door")
+                    .position
+                    .x;
                 assert!(holds(grid, door, from, to, y), "{pass}: {tag} lets the walker through");
             }
             let urn = grid
@@ -1131,10 +1141,10 @@ mod tests {
                 .filter_map(|id| world.get(id))
                 .find(|o| {
                     o.resref == "genip_door_tev_lrg"
-                        && Vec2::new(o.position[0], o.position[1]).distance(Vec2::new(-19.2, -12.0)) < 0.5
+                        && Vec2::new(o.position.x, o.position.y).distance(Vec2::new(-19.2, -12.0)) < 0.5
                 })
                 .expect("the door");
-            (door.id, Vec2::new(door.position[0], door.position[1]))
+            (door.id, Vec2::new(door.position.x, door.position.y))
         };
         let (from, to) = (Vec2::new(-19.2, -14.5), Vec2::new(-19.2, -9.5));
         assert!(
@@ -1180,13 +1190,7 @@ mod tests {
                 continue;
             };
             let (_, _, z) = p.turn.to_euler(EulerRot::XYZ);
-            let id = world.add(
-                paragon_core::ObjectType::Placeable,
-                &p.tag,
-                &p.template,
-                0,
-                p.at.to_array(),
-            );
+            let id = world.add(paragon_core::ObjectType::Placeable, &p.tag, &p.template, 0, p.at.core());
             let object = world.get_mut(id).expect("object");
             object.appearance = appearance;
             object.set_facing(z.to_degrees());
@@ -1220,7 +1224,7 @@ mod tests {
             }
         }
         let door = world.get(door.expect("the tower door")).expect("object");
-        let user = Vec3::new(648.0, 278.0, door.position[2]);
+        let user = Vec3::new(648.0, 278.0, door.position.z);
         let spot = use_spot(
             &install,
             &grid,
@@ -1232,7 +1236,7 @@ mod tests {
             false,
         )
         .expect("a spot");
-        Some((grid, Vec3::from_array(door.position), spot))
+        Some((grid, door.position.glam(), spot))
     }
 
     /// The ring as 0x0074F240 makes it for that door: the line from the user enters the rectangle at its west end, where the
@@ -1413,7 +1417,8 @@ mod haven_doorway_tests {
                 let step = here + (waypoint - here).clamp_length_max(0.2);
                 feet = ground
                     .controller_step(feet, step.to_array(), capsule, &[], &mut slide, 1.0 / 30.0)
-                    .feet;
+                    .feet
+                    .to_array();
                 if Vec2::new(feet[0], feet[1]).distance(waypoint) < 0.01 {
                     next += 1;
                 }
@@ -1521,7 +1526,8 @@ mod open_doorway_tests {
                 let step = here + (waypoint - here).clamp_length_max(0.2);
                 feet = ground
                     .controller_step(feet, step.to_array(), capsule, &[], &mut slide, 1.0 / 30.0)
-                    .feet;
+                    .feet
+                    .to_array();
                 if Vec2::new(feet[0], feet[1]).distance(waypoint) < 0.01 {
                     next += 1;
                 }
@@ -1582,7 +1588,7 @@ mod haven_walk_tests {
                 id,
                 &phy,
                 &mmh,
-                o.position,
+                o.position.to_array(),
                 [0.0, 0.0, half.sin(), half.cos()],
                 on,
                 false,
@@ -1595,18 +1601,25 @@ mod haven_walk_tests {
             let mut slide = crate::movement::ground::controller::Slide(0.0);
             let mut feet = points[0].to_array();
             let mut next = 1;
-            let flat: Vec<[f32; 2]> = points.iter().map(|p| [p.x, p.y]).collect();
+            let flat: Vec<paragon_core::math::Vec2> = points.iter().map(|p| p.truncate().core()).collect();
             for _ in 0..3000 {
                 let Some(waypoint) = points.get(next).map(|p| p.truncate()) else {
                     break;
                 };
                 let here = Vec2::new(feet[0], feet[1]);
-                let advance =
-                    paragon_core::movement::aim_along_path(here.to_array(), &flat, next, 0.0, 0.2, [0.0, 0.0]);
-                let (target, passed) = (Vec2::from(advance.position), advance.passed);
+                let advance = paragon_core::movement::aim_along_path(
+                    here.core(),
+                    &flat,
+                    next,
+                    0.0,
+                    0.2,
+                    Vec2::new(0.0, 0.0).core(),
+                );
+                let (target, passed) = (advance.position.glam(), advance.passed);
                 feet = ground
                     .controller_step(feet, target.to_array(), capsule, &[], &mut slide, 1.0 / 30.0)
-                    .feet;
+                    .feet
+                    .to_array();
                 let stood = Vec2::new(feet[0], feet[1]).distance(waypoint) < 0.01;
                 if if on_it { stood } else { passed } {
                     next += 1;
@@ -1616,7 +1629,7 @@ mod haven_walk_tests {
         };
         let from = Vec2::new(334.0, 135.0);
         let door = world.get(ids["urn100ip_to_chantry"]).expect("the chantry door");
-        for to in [Vec2::new(300.0, 180.0), Vec2::new(door.position[0], door.position[1])] {
+        for to in [Vec2::new(300.0, 180.0), Vec2::new(door.position.x, door.position.y)] {
             let route = grid.find_route(from, to, Mover::default()).expect("a route");
             assert!(route.barred.is_none(), "{route:?}");
             let end = route.points.last().expect("an end").truncate();

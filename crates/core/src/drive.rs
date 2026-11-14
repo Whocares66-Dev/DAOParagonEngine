@@ -19,6 +19,7 @@
 //! - `CSSubActionHandler::Drive` 0x007A8C20, each frame: [`step`].
 
 use crate::commands::{CommandData, FLAG_RUN, SUCCESSFUL};
+use crate::math::{Vec2, Vec3};
 use crate::vm::functions::Functions;
 use crate::world::World;
 
@@ -60,12 +61,6 @@ pub fn wrap(angle: f32) -> f32 {
     crate::math::angle::wrap_degrees(angle, -crate::math::angle::HALF_TURN, crate::math::angle::HALF_TURN)
 }
 
-/// The unit direction of an engine angle (`Vector3::FromAngle`): (-sin, cos).
-pub fn from_angle(degrees: f32) -> [f32; 2] {
-    let a = degrees.to_radians();
-    [-a.sin(), a.cos()]
-}
-
 /// `CCCreature::SteerDrive` (0x006ADCF0). `creature_facing` is the creature's own, in engine degrees (its orientation +0x130).
 /// The party's formation changes its side when that is more than 90 degrees from the heading (`CCParty::FlipFormationSide`,
 /// rate-limited as [`crate::party::follow::flip_sides`] is); then the drive under way is refreshed in place, or a new one is
@@ -100,7 +95,7 @@ pub fn steer_drive(world: &mut World, object: u32, creature_facing: f32, steer: 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Step {
     /// The direction of the heading (`FromAngle`), which the creatures in its way are asked about every frame (0x007A8F3A).
-    pub direction: [f32; 2],
+    pub direction: Vec2,
     /// The controller's desired direction and facing and whether it runs, to be given it (`SetDesiredDirection` 0x007A23C0,
     /// `SetDesiredFacing`, `SetMoving`): where the drive sets them, as it does the frame it is refreshed or first run and
     /// while the controller moves; the controlled creature's alone where the party has it. With them the creature is driven
@@ -124,8 +119,8 @@ pub fn movement_mode(fighting: bool, template_drawn: bool) -> i32 {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Apply {
-    pub direction: [f32; 2],
-    pub facing: [f32; 2],
+    pub direction: Vec2,
+    pub facing: Vec2,
     pub run: bool,
 }
 
@@ -176,10 +171,10 @@ pub fn drive(f: &mut Functions<'_>, object: u32, mover: Mover) -> Option<Step> {
     }
     let heading = live.floats.get(HEADING).copied().unwrap_or(0.0);
     let facing = live.floats.get(FACING).copied().unwrap_or(heading);
-    let direction = from_angle(heading);
+    let direction = Vec3::from_angle(heading).xy();
     let apply = apply.then(|| Apply {
         direction,
-        facing: from_angle(facing),
+        facing: Vec3::from_angle(facing).xy(),
         run: live.flag(FLAG_RUN),
     });
     // `SetMoving` (0x007A8E7E) has made the controller move in the same call where the direction was given.
@@ -201,18 +196,18 @@ pub fn drive(f: &mut Functions<'_>, object: u32, mover: Mover) -> Option<Step> {
 /// The steering's analog axes (`PlayerSteering::ReadAnalogAxes` 0x00763C10): the lateral and forward values of inputs 0
 /// (`AccelerateCharacterLateral`) and 1 (`AccelerateCharacterForward`) as x and y, nothing while input 57
 /// (`DisableMovement`) is down.
-pub fn analog_axes(movement_disabled: bool, lateral: f32, forward: f32) -> [f32; 3] {
+pub fn analog_axes(movement_disabled: bool, lateral: f32, forward: f32) -> Vec3 {
     if movement_disabled {
-        [0.0; 3]
+        Vec3::ZERO
     } else {
-        [lateral, forward, 0.0]
+        Vec3::new(lateral, forward, 0.0)
     }
 }
 
 /// The direction the steering takes (`PlayerSteering::UpdateDirection` 0x00763CD0): what the keys give (`ReadInput`
 /// 0x00763A00), and only where that is nothing, the analog axes ([`analog_axes`]).
-pub fn steering_input(keys: [f32; 3], analog: [f32; 3]) -> [f32; 3] {
-    if keys == [0.0; 3] { analog } else { keys }
+pub fn steering_input(keys: Vec3, analog: Vec3) -> Vec3 {
+    if keys == Vec3::ZERO { analog } else { keys }
 }
 
 /// The creature standing turns to the camera's way when it faces farther than this from it, degrees (0x00B00618).
@@ -301,8 +296,8 @@ mod tests {
     use crate::world::{ObjectType, World};
 
     fn creature(world: &mut World) -> u32 {
-        let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
-        world.add(ObjectType::Creature, "c", "c", area, [1.0, 2.0, 0.0])
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        world.add(ObjectType::Creature, "c", "c", area, Vec3::new(1.0, 2.0, 0.0))
     }
 
     fn steer(heading: f32, run: bool) -> Steer {
@@ -349,7 +344,7 @@ mod tests {
         let first = drive(&mut f, a, Mover::Idle).unwrap();
         let apply = first.apply.expect("the first run gives the direction");
         assert!(
-            (apply.direction[0] + 1.0).abs() < 1e-5 && apply.direction[1].abs() < 1e-5,
+            (apply.direction.x + 1.0).abs() < 1e-5 && apply.direction.y.abs() < 1e-5,
             "{apply:?}"
         );
         assert!(apply.run && !first.ended);
@@ -361,7 +356,7 @@ mod tests {
         steer_drive(w, a, 90.0, steer(0.0, false));
         let mut f = Functions::new(&mut world);
         let refreshed = drive(&mut f, a, Mover::Stopping).unwrap();
-        assert!((refreshed.apply.unwrap().direction[1] - 1.0).abs() < 1e-5);
+        assert!((refreshed.apply.unwrap().direction.y - 1.0).abs() < 1e-5);
         assert!(drive(&mut f, a, Mover::Stopping).unwrap().apply.is_none());
         // Idle ends it with success.
         let last = drive(&mut f, a, Mover::Idle).unwrap();
@@ -403,9 +398,12 @@ mod tests {
     #[test]
     fn the_analog_axes_steer_only_where_no_key_does() {
         let stick = analog_axes(false, 0.5, -1.0);
-        assert_eq!(steering_input([0.0; 3], stick), [0.5, -1.0, 0.0]);
-        assert_eq!(steering_input([0.0, 1.0, 0.0], stick), [0.0, 1.0, 0.0]);
-        assert_eq!(steering_input([0.0; 3], analog_axes(true, 0.5, -1.0)), [0.0; 3]);
+        assert_eq!(steering_input(Vec3::ZERO, stick), Vec3::new(0.5, -1.0, 0.0));
+        assert_eq!(
+            steering_input(Vec3::new(0.0, 1.0, 0.0), stick),
+            Vec3::new(0.0, 1.0, 0.0)
+        );
+        assert_eq!(steering_input(Vec3::ZERO, analog_axes(true, 0.5, -1.0)), Vec3::ZERO);
     }
 
     /// 0x00763E71..0x00763F0B: the act button without free look and a mouse x not 0, or input 26 or 27.
@@ -491,18 +489,19 @@ mod tests {
 
     fn turn_world() -> (crate::World, u32) {
         let mut w = crate::World::default();
-        let area = w.add(crate::ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
-        let c = w.add(crate::ObjectType::Creature, "c", "c", area, [0.0; 3]);
+        let area = w.add(crate::ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let c = w.add(crate::ObjectType::Creature, "c", "c", area, Vec3::ZERO);
         (w, c)
     }
 
-    fn camera_way(angle: f32) -> [f32; 3] {
+    fn camera_way(angle: f32) -> Vec3 {
         let a = angle.to_radians();
-        [-a.sin(), a.cos(), 0.0]
+        Vec3::new(-a.sin(), a.cos(), 0.0)
     }
 
-    fn near(a: [f32; 3], b: [f32; 3]) -> bool {
-        a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-5)
+    fn near(a: Vec3, b: Vec3) -> bool {
+        let d = a - b;
+        d.x.abs() < 1e-5 && d.y.abs() < 1e-5 && d.z.abs() < 1e-5
     }
 
     /// 0x00763FD7..0x00764008: past 90 degrees with the mover not idle (+0xB20) the latch is set again, and the creature is

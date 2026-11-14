@@ -1,7 +1,7 @@
 //! The area map's fog of war (issue #19): the explored grid, the mask picture the map movie erases the map with. Moved from the app's
 //! ui/fog.rs (#392), whose head says what was taken from where; the app keeps the map notes on their objects.
 
-use crate::animation::quat::Quat;
+use crate::math::Quat;
 
 /// A cell's side in metres (the double at 0xB1B7C0).
 const CELL: f64 = 6.0;
@@ -195,7 +195,7 @@ impl Grid {
     /// names no object gives none (`GetObjectById` 0x005D5BE0 null, the JZ at 0x007C9C08).
     pub fn update_map_note_visible(&self, world: &crate::World, id: u32) -> Option<bool> {
         let o = world.get(id)?;
-        Some(!self.no_explored_cell_near(o.position[0], o.position[1]))
+        Some(!self.no_explored_cell_near(o.position.x, o.position.y))
     }
 
     /// `ExploredAreaMap::UpdateMapNoteVisibility` (0x007C9E30): the `MapNoteVisible` of every object the map pins, one flag
@@ -410,6 +410,7 @@ pub fn stamp_brush(pos: [f32; 2], scale: f32) -> [[f32; 3]; 2] {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::math::Vec3;
 
     /// West Brecilian Forest's rectangle (dev/FEASIBILITY.md): 264 by 217 m, 44 by 36 cells.
     fn forest() -> Grid {
@@ -658,7 +659,7 @@ mod tests {
             Quat::from_rotation_z(crate::math::angle::degrees_to_radians(a as f32))
         );
         let r = f64::from(crate::math::angle::degrees_to_radians(a as f32));
-        let [x, y, z] = turn.rotate([1.0, 0.0, 0.0]);
+        let Vec3 { x, y, z } = turn.rotate(Vec3::new(1.0, 0.0, 0.0));
         assert!((f64::from(x) - r.cos()).abs() < 1e-6 && (f64::from(y) - r.sin()).abs() < 1e-6 && z.abs() < 1e-6);
     }
 
@@ -1326,9 +1327,9 @@ mod tests {
     }
 
     /// A world with one waypoint at `at` and a 60 by 30 m grid whose cell (5, 2), corner (30, 12), is explored.
-    fn noted(at: [f32; 3]) -> (crate::World, u32, Grid) {
+    fn noted(at: Vec3) -> (crate::World, u32, Grid) {
         let mut w = crate::World::default();
-        let area = w.add(crate::ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
+        let area = w.add(crate::ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
         let note = w.add(crate::ObjectType::Waypoint, "n", "n", area, at);
         let mut g = Grid::new(0.0, 0.0, 60.0, 30.0);
         assert!(g.mark_position(30.0, 12.0));
@@ -1339,7 +1340,7 @@ mod tests {
     #[test]
     fn an_object_near_an_explored_cell_is_visible() {
         // 34 m right of the corner, within SEEN.
-        let (w, note, g) = noted([64.0, 12.0, 0.0]);
+        let (w, note, g) = noted(Vec3::new(64.0, 12.0, 0.0));
         assert_eq!(g.update_map_note_visible(&w, note), Some(true));
     }
 
@@ -1347,10 +1348,10 @@ mod tests {
     #[test]
     fn an_object_with_no_explored_cell_near_is_not_visible() {
         // 34.5 m right of the corner, past SEEN.
-        let (w, note, g) = noted([64.5, 12.0, 0.0]);
+        let (w, note, g) = noted(Vec3::new(64.5, 12.0, 0.0));
         assert_eq!(g.update_map_note_visible(&w, note), Some(false));
         // A grid with nothing explored has no cell near anything.
-        let (w, note, _) = noted([30.0, 12.0, 0.0]);
+        let (w, note, _) = noted(Vec3::new(30.0, 12.0, 0.0));
         let empty = Grid::new(0.0, 0.0, 60.0, 30.0);
         assert_eq!(empty.update_map_note_visible(&w, note), Some(false));
     }
@@ -1358,33 +1359,33 @@ mod tests {
     /// 0x007C9C0A: the place tested is the object's own (+0x120), as it is now.
     #[test]
     fn an_object_is_tested_where_it_stands() {
-        let (mut w, note, g) = noted([30.0, 12.0, 0.0]);
+        let (mut w, note, g) = noted(Vec3::new(30.0, 12.0, 0.0));
         assert_eq!(g.update_map_note_visible(&w, note), Some(true));
-        w.get_mut(note).unwrap().position = [30.0, 50.0, 0.0];
+        w.get_mut(note).unwrap().position = Vec3::new(30.0, 50.0, 0.0);
         assert_eq!(g.update_map_note_visible(&w, note), Some(false));
-        w.get_mut(note).unwrap().position = [31.0, 13.0, 0.0];
+        w.get_mut(note).unwrap().position = Vec3::new(31.0, 13.0, 0.0);
         assert_eq!(g.update_map_note_visible(&w, note), Some(true));
     }
 
     /// 0x007C9A50 reads only x and y of the place 0x007C9C0A passes: the height plays no part.
     #[test]
     fn an_objects_height_does_not_hide_it() {
-        let (w, note, g) = noted([30.0, 12.0, 500.0]);
+        let (w, note, g) = noted(Vec3::new(30.0, 12.0, 500.0));
         assert_eq!(g.update_map_note_visible(&w, note), Some(true));
     }
 
     /// 0x007C9C08: an id naming no object sets nothing.
     #[test]
     fn an_id_naming_no_object_gives_nothing() {
-        let (w, _, g) = noted([30.0, 12.0, 0.0]);
+        let (w, _, g) = noted(Vec3::new(30.0, 12.0, 0.0));
         assert_eq!(g.update_map_note_visible(&w, crate::OBJECT_INVALID), None);
     }
 
     /// The world of [`noted`] with a second object, far (40 m above the explored corner, past SEEN): (world, near, far, grid).
     fn near_and_far() -> (crate::World, u32, u32, Grid) {
-        let (mut w, near, g) = noted([31.0, 13.0, 0.0]);
+        let (mut w, near, g) = noted(Vec3::new(31.0, 13.0, 0.0));
         let area = w.get(near).unwrap().area;
-        let far = w.add(crate::ObjectType::Placeable, "f", "f", area, [30.0, 52.0, 0.0]);
+        let far = w.add(crate::ObjectType::Placeable, "f", "f", area, Vec3::new(30.0, 52.0, 0.0));
         (w, near, far, g)
     }
 

@@ -88,7 +88,7 @@ pub fn sync(
             personal_space: paragon_core::per_space_of(Some(&data), o.appearance),
             decay: data.decay_behaviour(o.appearance).unwrap_or(0),
         });
-        let position = Vec2::new(o.position[0], o.position[1]);
+        let position = Vec2::new(o.position.x, o.position.y);
         let dead = world.0.creature_dead(id);
         let placed = grid.creature_stamp(id).copied();
         // A creature playing dead (a held SimulateDeath) has its stamp lifted by the death hook (`SEffectsHolder_OnDeath` 0x006B3620,

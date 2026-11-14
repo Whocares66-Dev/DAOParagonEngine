@@ -9,6 +9,8 @@ use crate::combat::perception::rebuild_creature_trees;
 use crate::commands::Location;
 use crate::effects::EFFECT;
 use crate::interface::GameMode;
+use crate::math::Vec2;
+use crate::math::Vec3;
 use crate::vm::commands::{
     APPLY_EFFECT_VISUAL_EFFECT, BEGIN_CONVERSATION, CHECK_LINE_OF_SIGHT_OBJECT, CHECK_LINE_OF_SIGHT_VECTOR,
     CREATE_OBJECT, DESTROY_OBJECT, FILTER_OBJECTS_IN_SHAPE, GET_ANGLE_BETWEEN_OBJECTS, GET_LOCAL_ITEM_PROPERTY,
@@ -92,8 +94,8 @@ impl crate::world::game::Data for AppearClips {
 fn deactivating_ends_a_death_under_way() {
     let mut world = World::default();
     let area = area_with(&mut world);
-    let ghost = world.add(ObjectType::Creature, "ghost", "g", area, [0.0; 3]);
-    let other = world.add(ObjectType::Creature, "other", "o", area, [0.0; 3]);
+    let ghost = world.add(ObjectType::Creature, "ghost", "g", area, Vec3::ZERO);
+    let other = world.add(ObjectType::Creature, "other", "o", area, Vec3::ZERO);
     let dying = |creature, killer| crate::world::Dying {
         creature,
         killer,
@@ -146,9 +148,9 @@ fn deactivating_ends_a_death_under_way() {
 fn activating_with_an_animation_queues_a_static_wait() {
     let mut world = World::default();
     let area = area_with(&mut world);
-    let wisp = world.add(ObjectType::Creature, "wisp", "w", area, [0.0; 3]);
-    let demon = world.add(ObjectType::Creature, "demon", "d", area, [0.0; 3]);
-    let plain = world.add(ObjectType::Creature, "plain", "p", area, [0.0; 3]);
+    let wisp = world.add(ObjectType::Creature, "wisp", "w", area, Vec3::ZERO);
+    let demon = world.add(ObjectType::Creature, "demon", "d", area, Vec3::ZERO);
+    let plain = world.add(ObjectType::Creature, "plain", "p", area, Vec3::ZERO);
     for c in [wisp, demon, plain] {
         world.get_mut(c).unwrap().active = false;
     }
@@ -193,14 +195,14 @@ fn activating_with_an_animation_queues_a_static_wait() {
 }
 
 fn area_with(world: &mut World) -> u32 {
-    let area = world.add(ObjectType::Area, "area", "area", world.module(), [0.0; 3]);
+    let area = world.add(ObjectType::Area, "area", "area", world.module(), Vec3::ZERO);
     controlled_in(world, area);
     area
 }
 
 /// The party's controlled creature in an area, as CreateObject needs one for its area (0x00669550 makes nothing without).
 fn controlled_in(world: &mut World, area: u32) -> u32 {
-    let hero = world.add(ObjectType::Creature, "hero", "hero", area, [500.0, 500.0, 0.0]);
+    let hero = world.add(ObjectType::Creature, "hero", "hero", area, Vec3::new(500.0, 500.0, 0.0));
     crate::party::select(&mut crate::vm::functions::Functions::new(world), hero, false);
     hero
 }
@@ -220,22 +222,22 @@ impl crate::world::game::Data for Terrain {
     fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
         None
     }
-    fn ground_height(&self, _: [f32; 3]) -> Option<f32> {
+    fn ground_height(&self, _: Vec3) -> Option<f32> {
         Some(7.0)
     }
-    fn safe_location(&self, _: [f32; 3], reach: f32, _: &crate::SafeProbe) -> Option<Option<[f32; 3]>> {
+    fn safe_location(&self, _: Vec3, reach: f32, _: &crate::SafeProbe) -> Option<Option<Vec3>> {
         assert_eq!(reach, SAFE_POSITION_REACH);
-        Some(self.finds.then_some([1.0, 1.0, 7.0]))
+        Some(self.finds.then_some(Vec3::new(1.0, 1.0, 7.0)))
     }
 }
 
 /// SetPosition(o, [x, y, z], safe) with `data` as the host.
-fn set_position(world: &mut World, data: &Terrain, o: u32, to: [f32; 3], safe: bool) {
+fn set_position(world: &mut World, data: &Terrain, o: u32, to: Vec3, safe: bool) {
     let ops = vec![
         int(safe.into()),
-        float(to[0]),
-        float(to[1]),
-        float(to[2]),
+        float(to.x),
+        float(to.y),
+        float(to.z),
         object(o),
         Op::Action {
             command: SET_POSITION,
@@ -250,7 +252,7 @@ fn set_position(world: &mut World, data: &Terrain, o: u32, to: [f32; 3], safe: b
 }
 
 /// A host whose ray answers by the height of its start, and keeps the points it was asked.
-struct Rays(std::cell::RefCell<Vec<([f32; 3], [f32; 3])>>);
+struct Rays(std::cell::RefCell<Vec<(Vec3, Vec3)>>);
 
 impl crate::world::game::Data for Rays {
     fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
@@ -262,9 +264,9 @@ impl crate::world::game::Data for Rays {
     fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
         None
     }
-    fn line_of_sight(&self, from: [f32; 3], to: [f32; 3]) -> Option<bool> {
+    fn line_of_sight(&self, from: Vec3, to: Vec3) -> Option<bool> {
         self.0.borrow_mut().push((from, to));
-        Some(from[0] < 5.0)
+        Some(from.x < 5.0)
     }
 }
 
@@ -274,10 +276,10 @@ impl crate::world::game::Data for Rays {
 fn line_of_sight_commands_cast_from_eye_to_eye() {
     let mut w = World::default();
     let area = area_with(&mut w);
-    let other = w.add(ObjectType::Area, "o", "o", w.module(), [0.0; 3]);
-    let a = w.add(ObjectType::Creature, "a", "a", area, [1.0, 2.0, 0.5]);
-    let b = w.add(ObjectType::Creature, "b", "b", area, [8.0, 9.0, 0.5]);
-    let far = w.add(ObjectType::Creature, "f", "f", other, [1.0, 2.0, 0.5]);
+    let other = w.add(ObjectType::Area, "o", "o", w.module(), Vec3::ZERO);
+    let a = w.add(ObjectType::Creature, "a", "a", area, Vec3::new(1.0, 2.0, 0.5));
+    let b = w.add(ObjectType::Creature, "b", "b", area, Vec3::new(8.0, 9.0, 0.5));
+    let far = w.add(ObjectType::Creature, "f", "f", other, Vec3::new(1.0, 2.0, 0.5));
     let rays = Rays(Default::default());
     let run = |w: &mut World, caller: u32, ops: Vec<Op>| {
         let script = Arc::new(Script::assemble("test", ops));
@@ -302,17 +304,17 @@ fn line_of_sight_commands_cast_from_eye_to_eye() {
     assert_eq!(run(&mut w, a, los(a, b)), [Value::Int(1)]);
     assert_eq!(
         rays.0.borrow().last().copied(),
-        Some(([1.0, 2.0, 2.3], [8.0, 9.0, 2.3]))
+        Some((Vec3::new(1.0, 2.0, 2.3), Vec3::new(8.0, 9.0, 2.3)))
     );
     assert_eq!(run(&mut w, a, los(b, a)), [Value::Int(0)]);
     let asked = rays.0.borrow().len();
     assert_eq!(run(&mut w, a, los(a, far)), [Value::Int(0)]);
     assert_eq!(rays.0.borrow().len(), asked);
     // The Vector form: ground points, 1.8 m added, in OBJECT_SELF's area.
-    let vector = |from: [f32; 3], to: [f32; 3]| {
+    let vector = |from: Vec3, to: Vec3| {
         let mut ops = Vec::new();
         for v in [to, from] {
-            ops.extend(v.map(float));
+            ops.extend(v.to_array().map(float));
         }
         ops.push(Op::Action {
             command: CHECK_LINE_OF_SIGHT_VECTOR,
@@ -321,19 +323,19 @@ fn line_of_sight_commands_cast_from_eye_to_eye() {
         ops.push(Op::Retn);
         ops
     };
-    let r = run(&mut w, a, vector([1.0, 2.0, 0.0], [3.0, 4.0, 0.0]));
+    let r = run(&mut w, a, vector(Vec3::new(1.0, 2.0, 0.0), Vec3::new(3.0, 4.0, 0.0)));
     assert_eq!(r, [Value::Int(1)]);
     let (from, to) = rays.0.borrow().last().copied().unwrap();
-    assert_eq!((from[2], to[2]), (1.8, 1.8));
+    assert_eq!((from.z, to.z), (1.8, 1.8));
     assert_eq!(
-        run(&mut w, a, vector([9.0, 2.0, 0.0], [3.0, 4.0, 0.0])),
+        run(&mut w, a, vector(Vec3::new(9.0, 2.0, 0.0), Vec3::new(3.0, 4.0, 0.0))),
         [Value::Int(0)]
     );
     // A caller in no area: FALSE, with no ray cast.
-    let lost = w.add(ObjectType::Creature, "l", "l", OBJECT_INVALID, [0.0; 3]);
+    let lost = w.add(ObjectType::Creature, "l", "l", OBJECT_INVALID, Vec3::ZERO);
     let asked = rays.0.borrow().len();
     assert_eq!(
-        run(&mut w, lost, vector([1.0, 2.0, 0.0], [3.0, 4.0, 0.0])),
+        run(&mut w, lost, vector(Vec3::new(1.0, 2.0, 0.0), Vec3::new(3.0, 4.0, 0.0))),
         [Value::Int(0)]
     );
     assert_eq!(rays.0.borrow().len(), asked);
@@ -343,28 +345,28 @@ fn line_of_sight_commands_cast_from_eye_to_eye() {
 fn set_position_puts_a_creature_on_the_ground() {
     let mut w = World::default();
     let area = area_with(&mut w);
-    let c = w.add(ObjectType::Creature, "c", "c", area, [0.0; 3]);
-    let p = w.add(ObjectType::Placeable, "p", "p", area, [0.0; 3]);
+    let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+    let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
     let finds = Terrain { finds: true };
     // A plain move: the script's z of 0 is the ground's.
-    set_position(&mut w, &finds, c, [5.0, 5.0, 0.0], false);
-    assert_eq!(w.get(c).unwrap().position, [5.0, 5.0, 7.0]);
+    set_position(&mut w, &finds, c, Vec3::new(5.0, 5.0, 0.0), false);
+    assert_eq!(w.get(c).unwrap().position, Vec3::new(5.0, 5.0, 7.0));
     // Within 0.05 m: kept as given.
-    set_position(&mut w, &finds, c, [5.0, 5.0, 7.04], false);
-    assert_eq!(w.get(c).unwrap().position, [5.0, 5.0, 7.04]);
+    set_position(&mut w, &finds, c, Vec3::new(5.0, 5.0, 7.04), false);
+    assert_eq!(w.get(c).unwrap().position, Vec3::new(5.0, 5.0, 7.04));
     // Loading: kept as given.
     w.interface.game_mode = GameMode::Loading;
-    set_position(&mut w, &finds, c, [6.0, 6.0, 0.0], false);
-    assert_eq!(w.get(c).unwrap().position, [6.0, 6.0, 0.0]);
+    set_position(&mut w, &finds, c, Vec3::new(6.0, 6.0, 0.0), false);
+    assert_eq!(w.get(c).unwrap().position, Vec3::new(6.0, 6.0, 0.0));
     w.interface.game_mode = GameMode::Explore;
     // Safe: GetSafeLocation's point; none found, not moved.
-    set_position(&mut w, &finds, c, [9.0, 9.0, 0.0], true);
-    assert_eq!(w.get(c).unwrap().position, [1.0, 1.0, 7.0]);
-    set_position(&mut w, &Terrain { finds: false }, c, [9.0, 9.0, 0.0], true);
-    assert_eq!(w.get(c).unwrap().position, [1.0, 1.0, 7.0]);
+    set_position(&mut w, &finds, c, Vec3::new(9.0, 9.0, 0.0), true);
+    assert_eq!(w.get(c).unwrap().position, Vec3::new(1.0, 1.0, 7.0));
+    set_position(&mut w, &Terrain { finds: false }, c, Vec3::new(9.0, 9.0, 0.0), true);
+    assert_eq!(w.get(c).unwrap().position, Vec3::new(1.0, 1.0, 7.0));
     // Not a creature: as given, safe or not.
-    set_position(&mut w, &finds, p, [3.0, 3.0, 0.0], true);
-    assert_eq!(w.get(p).unwrap().position, [3.0, 3.0, 0.0]);
+    set_position(&mut w, &finds, p, Vec3::new(3.0, 3.0, 0.0), true);
+    assert_eq!(w.get(p).unwrap().position, Vec3::new(3.0, 3.0, 0.0));
 }
 
 /// RootMotion::Reset (0x00A65CF0) is asked only by SETPOSITION's safe branch once GetSafeLocation found a place (0x00655671):
@@ -373,12 +375,12 @@ fn set_position_puts_a_creature_on_the_ground() {
 fn only_a_safe_set_position_that_found_a_place_resets_the_root_motion() {
     let mut w = World::default();
     let area = area_with(&mut w);
-    let c = w.add(ObjectType::Creature, "c", "c", area, [0.0; 3]);
+    let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
     let finds = Terrain { finds: true };
-    set_position(&mut w, &finds, c, [5.0, 5.0, 0.0], false);
-    set_position(&mut w, &Terrain { finds: false }, c, [9.0, 9.0, 0.0], true);
+    set_position(&mut w, &finds, c, Vec3::new(5.0, 5.0, 0.0), false);
+    set_position(&mut w, &Terrain { finds: false }, c, Vec3::new(9.0, 9.0, 0.0), true);
     assert!(w.root_motion_resets.is_empty());
-    set_position(&mut w, &finds, c, [9.0, 9.0, 0.0], true);
+    set_position(&mut w, &finds, c, Vec3::new(9.0, 9.0, 0.0), true);
     assert_eq!(w.root_motion_resets, [c]);
 }
 
@@ -396,28 +398,22 @@ impl crate::world::game::Data for Crate {
     fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
         None
     }
-    fn ground_height(&self, _: [f32; 3]) -> Option<f32> {
+    fn ground_height(&self, _: Vec3) -> Option<f32> {
         Some(7.0)
     }
-    fn capsule_overlaps(&self, feet: [f32; 3], radius: f32, _: f32, _: f32) -> Option<bool> {
-        Some((feet[0] - 5.0).abs() < 1.0 + radius && feet[1].abs() < 1.0 + radius)
+    fn capsule_overlaps(&self, feet: Vec3, radius: f32, _: f32, _: f32) -> Option<bool> {
+        Some((feet.x - 5.0).abs() < 1.0 + radius && feet.y.abs() < 1.0 + radius)
     }
-    fn snap_location(
-        &self,
-        _: [f32; 3],
-        reach: f32,
-        toward: Option<[f32; 2]>,
-        _: &crate::SafeProbe,
-    ) -> Option<Option<[f32; 3]>> {
+    fn snap_location(&self, _: Vec3, reach: f32, toward: Option<Vec2>, _: &crate::SafeProbe) -> Option<Option<Vec3>> {
         // A walker's search is NearestFree, along the way it goes; a creature standing, GetSafeLocation.
         // The moving search goes backwards (minus the movement direction, +x here: it came from -x) up to one metre.
         if let Some(dir) = toward {
             assert_eq!(reach, crate::world::placement::NEAREST_FREE_REACH);
-            assert_eq!(dir, [-1.0, 0.0]);
-            return Some(Some([8.5, 0.0, 7.0]));
+            assert_eq!(dir, Vec2::new(-1.0, 0.0));
+            return Some(Some(Vec3::new(8.5, 0.0, 7.0)));
         }
         assert_eq!(reach, crate::world::placement::SNAP_REACH);
-        Some(Some([6.5, 0.0, 7.0]))
+        Some(Some(Vec3::new(6.5, 0.0, 7.0)))
     }
 }
 
@@ -427,13 +423,13 @@ impl crate::world::game::Data for Crate {
 fn a_creature_put_inside_a_shape_lands_at_the_nearest_safe_place() {
     let mut w = World::default();
     let area = area_with(&mut w);
-    let c = w.add(ObjectType::Creature, "c", "c", area, [20.0, 20.0, 0.0]);
-    let run = |w: &mut World, to: [f32; 3]| {
+    let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::new(20.0, 20.0, 0.0));
+    let run = |w: &mut World, to: Vec3| {
         let ops = vec![
             int(0),
-            float(to[0]),
-            float(to[1]),
-            float(to[2]),
+            float(to.x),
+            float(to.y),
+            float(to.z),
             object(c),
             Op::Action {
                 command: SET_POSITION,
@@ -446,33 +442,33 @@ fn a_creature_put_inside_a_shape_lands_at_the_nearest_safe_place() {
         f.data = Some(&Crate);
         Machine::default().run(&script, &mut f).unwrap();
     };
-    run(&mut w, [5.0, 0.0, 0.0]);
-    assert_eq!(w.get(c).unwrap().position, [6.5, 0.0, 7.0]);
-    run(&mut w, [15.0, 0.0, 0.0]);
-    assert_eq!(w.get(c).unwrap().position, [15.0, 0.0, 7.0]);
+    run(&mut w, Vec3::new(5.0, 0.0, 0.0));
+    assert_eq!(w.get(c).unwrap().position, Vec3::new(6.5, 0.0, 7.0));
+    run(&mut w, Vec3::new(15.0, 0.0, 0.0));
+    assert_eq!(w.get(c).unwrap().position, Vec3::new(15.0, 0.0, 7.0));
     // A short move onto free ground: the mover's own controller, where it stood, never counts (0x006B1600 excludes
     // its id), so no search runs and the ground's z alone is taken.
-    run(&mut w, [15.2, 0.0, 0.0]);
-    assert_eq!(w.get(c).unwrap().position, [15.2, 0.0, 7.0]);
+    run(&mut w, Vec3::new(15.2, 0.0, 0.0));
+    assert_eq!(w.get(c).unwrap().position, Vec3::new(15.2, 0.0, 7.0));
     // Another creature's controller is in the mask too: put onto it, the creature takes the search's point.
-    w.add(ObjectType::Creature, "o", "o", area, [30.0, 0.0, 7.0]);
-    run(&mut w, [30.1, 0.0, 0.0]);
-    assert_eq!(w.get(c).unwrap().position, [6.5, 0.0, 7.0]);
+    w.add(ObjectType::Creature, "o", "o", area, Vec3::new(30.0, 0.0, 7.0));
+    run(&mut w, Vec3::new(30.1, 0.0, 0.0));
+    assert_eq!(w.get(c).unwrap().position, Vec3::new(6.5, 0.0, 7.0));
     // A moving creature's search is NearestFree (0x00A630E0), a standing one's GetSafeLocation, and one held by a scene
     // (frozen) counts as standing.
     w.moving.insert(c);
-    w.move_direction.insert(c, [3.0, 0.0]);
-    run(&mut w, [5.0, 0.0, 0.0]);
-    assert_eq!(w.get(c).unwrap().position, [8.5, 0.0, 7.0]);
+    w.move_direction.insert(c, Vec2::new(3.0, 0.0));
+    run(&mut w, Vec3::new(5.0, 0.0, 0.0));
+    assert_eq!(w.get(c).unwrap().position, Vec3::new(8.5, 0.0, 7.0));
     w.frozen.insert(c);
-    run(&mut w, [5.0, 0.0, 0.0]);
-    assert_eq!(w.get(c).unwrap().position, [6.5, 0.0, 7.0]);
+    run(&mut w, Vec3::new(5.0, 0.0, 0.0));
+    assert_eq!(w.get(c).unwrap().position, Vec3::new(6.5, 0.0, 7.0));
     w.frozen.clear();
     w.moving.clear();
     // Loading: as given.
     w.interface.game_mode = GameMode::Loading;
-    run(&mut w, [5.0, 0.0, 0.0]);
-    assert_eq!(w.get(c).unwrap().position, [5.0, 0.0, 0.0]);
+    run(&mut w, Vec3::new(5.0, 0.0, 0.0));
+    assert_eq!(w.get(c).unwrap().position, Vec3::new(5.0, 0.0, 0.0));
 }
 
 /// CreateObject's creature is snapped by AddToArea's CreatePhysicsController (0x006B1ED0), which calls SnapToGround(1)
@@ -492,22 +488,22 @@ fn a_created_creature_is_snapped_like_a_placed_one() {
         fn m2da_string(&self, t: i32, c: &str, r: i32, f: &str) -> Option<String> {
             Crate.m2da_string(t, c, r, f)
         }
-        fn ground_height(&self, at: [f32; 3]) -> Option<f32> {
+        fn ground_height(&self, at: Vec3) -> Option<f32> {
             Crate.ground_height(at)
         }
-        fn capsule_overlaps(&self, feet: [f32; 3], r: f32, h: f32, a: f32) -> Option<bool> {
+        fn capsule_overlaps(&self, feet: Vec3, r: f32, h: f32, a: f32) -> Option<bool> {
             Crate.capsule_overlaps(feet, r, h, a)
         }
         fn snap_location(
             &self,
-            at: [f32; 3],
+            at: Vec3,
             reach: f32,
-            toward: Option<[f32; 2]>,
+            toward: Option<Vec2>,
             probe: &crate::SafeProbe,
-        ) -> Option<Option<[f32; 3]>> {
+        ) -> Option<Option<Vec3>> {
             // GetSafeLocation answers a spot that is itself safe as it is; the void from x = 40 is not safe though no
             // shape overlaps it.
-            let unsafe_spot = at[0] >= 40.0 || Crate.capsule_overlaps(at, 0.3, 0.0, 0.0) == Some(true);
+            let unsafe_spot = at.x >= 40.0 || Crate.capsule_overlaps(at, 0.3, 0.0, 0.0) == Some(true);
             if unsafe_spot {
                 Crate.snap_location(at, reach, toward, probe)
             } else {
@@ -522,7 +518,7 @@ fn a_created_creature_is_snapped_like_a_placed_one() {
     let area = area_with(&mut w);
     let at = |x: f32| crate::commands::Location {
         area,
-        position: [x, 0.0, 0.0],
+        position: Vec3::new(x, 0.0, 0.0),
         facing: 0.0,
         orientation: None,
     };
@@ -532,14 +528,14 @@ fn a_created_creature_is_snapped_like_a_placed_one() {
         f.create_object(32, "hurlock", at(x), "", true, NO_PERM_DEATH_CLEAR)
     };
     let inside = make(&mut w, 5.0);
-    assert_eq!(w.get(inside).unwrap().position, [6.5, 0.0, 7.0]);
+    assert_eq!(w.get(inside).unwrap().position, Vec3::new(6.5, 0.0, 7.0));
     let clear = make(&mut w, 15.0);
-    assert_eq!(w.get(clear).unwrap().position, [15.0, 0.0, 7.0]);
+    assert_eq!(w.get(clear).unwrap().position, Vec3::new(15.0, 0.0, 7.0));
     let void = make(&mut w, 45.0);
-    assert_eq!(w.get(void).unwrap().position, [6.5, 0.0, 7.0]);
+    assert_eq!(w.get(void).unwrap().position, Vec3::new(6.5, 0.0, 7.0));
     w.interface.game_mode = GameMode::Loading;
     let loading = make(&mut w, 5.0);
-    assert_eq!(w.get(loading).unwrap().position, [5.0, 0.0, 7.0]);
+    assert_eq!(w.get(loading).unwrap().position, Vec3::new(5.0, 0.0, 7.0));
 }
 
 /// A pool of two hurlocks parked and available (what `CreatePoolCreatures` 0x00687570 leaves), in an area.
@@ -566,7 +562,7 @@ fn pooled(w: &mut World) -> (u32, u32, u32) {
 fn here(area: u32) -> crate::commands::Location {
     crate::commands::Location {
         area,
-        position: [3.0, 4.0, 0.0],
+        position: Vec3::new(3.0, 4.0, 0.0),
         facing: 90.0,
         orientation: None,
     }
@@ -585,7 +581,7 @@ fn a_pooled_template_is_taken_from_its_pool() {
         first
     );
     assert!(f.world.get(first).unwrap().active);
-    assert_eq!(f.world.get(first).unwrap().position, [3.0, 4.0, 0.0]);
+    assert_eq!(f.world.get(first).unwrap().position, Vec3::new(3.0, 4.0, 0.0));
     assert!(!f.world.get_pool_available(first));
     // A resource name is lower case in the exe (`CResRef::SetFromWString` 0x00A2A220), so the case asked does not matter.
     assert_eq!(
@@ -626,7 +622,7 @@ fn create_object_0x0068789f_looks_the_pool_up_for_any_type() {
 fn create_object_0x0068793b_makes_the_object_in_the_controlled_creatures_area() {
     let mut w = World::default();
     let area = area_with(&mut w);
-    let other = w.add(ObjectType::Area, "other", "other", w.module(), [0.0; 3]);
+    let other = w.add(ObjectType::Area, "other", "other", w.module(), Vec3::ZERO);
     let mut f = Functions::new(&mut w);
     let id = f.create_object(CREATURE_TYPE, "hurlock", here(other), "", true, NO_PERM_DEATH_CLEAR);
     assert_ne!(id, OBJECT_INVALID);
@@ -774,9 +770,27 @@ fn a_pool_is_opened_empty_and_filled_at_the_load() {
 fn a_saves_pool_is_restored_with_its_availability() {
     let mut w = World::default();
     let area = area_with(&mut w);
-    let a = w.add(ObjectType::Creature, "pool_ghoul0", "ghoul", area, [1.0, 1.0, 0.0]);
-    let b = w.add(ObjectType::Creature, "pool_ghoul1", "ghoul", area, [2.0, 1.0, 0.0]);
-    let c = w.add(ObjectType::Creature, "pool_ghoul2", "ghoul", area, [3.0, 1.0, 0.0]);
+    let a = w.add(
+        ObjectType::Creature,
+        "pool_ghoul0",
+        "ghoul",
+        area,
+        Vec3::new(1.0, 1.0, 0.0),
+    );
+    let b = w.add(
+        ObjectType::Creature,
+        "pool_ghoul1",
+        "ghoul",
+        area,
+        Vec3::new(2.0, 1.0, 0.0),
+    );
+    let c = w.add(
+        ObjectType::Creature,
+        "pool_ghoul2",
+        "ghoul",
+        area,
+        Vec3::new(3.0, 1.0, 0.0),
+    );
     for (id, available) in [(a, Some(false)), (b, None), (c, Some(true))] {
         w.ensure_pool_ref(id, "ghoul");
         if let Some(available) = available {
@@ -830,8 +844,8 @@ fn a_pooled_corpse_is_freed_at_the_end_of_its_decay_and_not_destroyed() {
 fn a_pooled_creatures_resref_is_its_pools_resource() {
     let mut w = World::default();
     let area = area_with(&mut w);
-    let plain = w.add(ObjectType::Creature, "t", "hurlock", area, [0.0; 3]);
-    let pooled = w.add(ObjectType::Creature, "pool_hurlock0", "hurlock", area, [0.0; 3]);
+    let plain = w.add(ObjectType::Creature, "t", "hurlock", area, Vec3::ZERO);
+    let pooled = w.add(ObjectType::Creature, "pool_hurlock0", "hurlock", area, Vec3::ZERO);
     w.ensure_pool_ref(pooled, "hurlock.utc");
     let answer = |w: &mut World, o: u32| crate::combat::tests::call(w, plain, 208, &[Value::Object(o)]);
     assert_eq!(answer(&mut w, plain), [Value::String("hurlock".into())]);
@@ -842,10 +856,16 @@ fn a_pooled_creatures_resref_is_its_pools_resource() {
 fn nearest_by_tag() {
     let mut world = World::default();
     let area = area_with(&mut world);
-    let me = world.add(ObjectType::Creature, "guard", "guard", area, [0.0; 3]);
-    let far = world.add(ObjectType::Placeable, "guard", "guard", area, [9.0, 0.0, 0.0]);
-    let near = world.add(ObjectType::Creature, "GUARD", "guard", area, [2.0, 0.0, 0.0]);
-    world.add(ObjectType::Creature, "guard", "guard", world.module(), [1.0, 0.0, 0.0]);
+    let me = world.add(ObjectType::Creature, "guard", "guard", area, Vec3::ZERO);
+    let far = world.add(ObjectType::Placeable, "guard", "guard", area, Vec3::new(9.0, 0.0, 0.0));
+    let near = world.add(ObjectType::Creature, "GUARD", "guard", area, Vec3::new(2.0, 0.0, 0.0));
+    world.add(
+        ObjectType::Creature,
+        "guard",
+        "guard",
+        world.module(),
+        Vec3::new(1.0, 0.0, 0.0),
+    );
     let ops = |include| {
         vec![
             int(include),
@@ -870,8 +890,8 @@ fn nearest_by_tag() {
 fn facing_orientation_and_angles() {
     let mut world = World::default();
     let area = area_with(&mut world);
-    let a = world.add(ObjectType::Creature, "a", "a", area, [0.0; 3]);
-    let b = world.add(ObjectType::Creature, "b", "b", area, [0.0, 5.0, 0.0]);
+    let a = world.add(ObjectType::Creature, "a", "a", area, Vec3::ZERO);
+    let b = world.add(ObjectType::Creature, "b", "b", area, Vec3::new(0.0, 5.0, 0.0));
     // SetFacingObject(a, b): b is north, the engine angle 0 (the script's 180).
     run(
         &mut world,
@@ -903,7 +923,7 @@ fn facing_orientation_and_angles() {
         )
     };
     assert!(matches!(angle(&mut world)[..], [Value::Float(f)] if f.abs() < 1e-3 || (f - 360.0).abs() < 1e-3));
-    world.get_mut(b).unwrap().position = [-5.0, 0.0, 0.0];
+    world.get_mut(b).unwrap().position = Vec3::new(-5.0, 0.0, 0.0);
     assert!(matches!(angle(&mut world)[..], [Value::Float(f)] if (f - 90.0).abs() < 1e-3));
     // SetFacingPosition toward the east (270, read back as -90), and its orientation.
     run(
@@ -966,7 +986,7 @@ fn facing_orientation_and_angles() {
             },
         ],
     );
-    assert_eq!(world.get(b).unwrap().position, [1.0, 2.0, 3.0]);
+    assert_eq!(world.get(b).unwrap().position, Vec3::new(1.0, 2.0, 3.0));
     assert_eq!(world.placed, [a, b]);
 }
 
@@ -976,60 +996,69 @@ fn facing_orientation_and_angles() {
 fn the_shapes_as_the_exe_measures_them() {
     let l = Location {
         area: 1,
-        position: [0.0; 3],
+        position: Vec3::ZERO,
         facing: 0.0,
         orientation: None,
     };
     // A sphere: z is not read, the space is added, the bound kept.
-    assert!(in_shape([0.0, 5.0, 40.0], 0.0, SHAPE_SPHERE, &l, 5.0, 0.0));
-    assert!(in_shape([0.0, 5.3, 0.0], 0.35, SHAPE_SPHERE, &l, 5.0, 0.0));
-    assert!(!in_shape([0.0, 5.4, 0.0], 0.35, SHAPE_SPHERE, &l, 5.0, 0.0));
+    assert!(in_shape(Vec3::new(0.0, 5.0, 40.0), 0.0, SHAPE_SPHERE, &l, 5.0, 0.0));
+    assert!(in_shape(Vec3::new(0.0, 5.3, 0.0), 0.35, SHAPE_SPHERE, &l, 5.0, 0.0));
+    assert!(!in_shape(Vec3::new(0.0, 5.4, 0.0), 0.35, SHAPE_SPHERE, &l, 5.0, 0.0));
     // A cone along facing 0 (+y), 60 degrees wide, 10 long.
-    assert!(in_shape([0.0, 10.3, 0.0], 0.35, SHAPE_CONE, &l, 60.0, 10.0));
-    assert!(!in_shape([0.0, -1.0, 0.0], 0.35, SHAPE_CONE, &l, 60.0, 10.0));
+    assert!(in_shape(Vec3::new(0.0, 10.3, 0.0), 0.35, SHAPE_CONE, &l, 60.0, 10.0));
+    assert!(!in_shape(Vec3::new(0.0, -1.0, 0.0), 0.35, SHAPE_CONE, &l, 60.0, 10.0));
     // Just outside the 30-degree edge, at 5 m: in by its space, out without one.
     let (s, c) = 32.0f32.to_radians().sin_cos();
-    let beside = [5.0 * s, 5.0 * c, 0.0];
+    let beside = Vec3::new(5.0 * s, 5.0 * c, 0.0);
     assert!(in_shape(beside, 0.35, SHAPE_CONE, &l, 60.0, 10.0));
     assert!(!in_shape(beside, 0.0, SHAPE_CONE, &l, 60.0, 10.0));
     // At the apex: in, with a space or without (the foot on an edge is the point itself, 0 from it).
-    assert!(in_shape([0.0; 3], 0.35, SHAPE_CONE, &l, 60.0, 10.0));
-    assert!(in_shape([0.0; 3], 0.0, SHAPE_CONE, &l, 60.0, 10.0));
+    assert!(in_shape(Vec3::ZERO, 0.35, SHAPE_CONE, &l, 60.0, 10.0));
+    assert!(in_shape(Vec3::ZERO, 0.0, SHAPE_CONE, &l, 60.0, 10.0));
     // Behind the apex, by more than a space: out.
-    assert!(!in_shape([0.0, -0.5, 0.0], 0.35, SHAPE_CONE, &l, 60.0, 10.0));
+    assert!(!in_shape(Vec3::new(0.0, -0.5, 0.0), 0.35, SHAPE_CONE, &l, 60.0, 10.0));
     // Wider than 180 holds nothing; the location's orientation vector turns it (along +x is the angle -90).
-    assert!(!in_shape([0.0, 5.0, 0.0], 0.35, SHAPE_CONE, &l, 200.0, 10.0));
+    assert!(!in_shape(Vec3::new(0.0, 5.0, 0.0), 0.35, SHAPE_CONE, &l, 200.0, 10.0));
     let east = Location {
-        orientation: Some([1.0, 0.0, 0.0]),
+        orientation: Some(Vec3::new(1.0, 0.0, 0.0)),
         ..l
     };
-    assert!(in_shape([5.0, 0.0, 0.0], 0.0, SHAPE_CONE, &east, 60.0, 10.0));
-    assert!(!in_shape([0.0, 5.0, 0.0], 0.0, SHAPE_CONE, &east, 60.0, 10.0));
-    assert!(!in_shape([0.0, 5.0, 0.0], 0.0, 3, &l, 60.0, 10.0));
+    assert!(in_shape(Vec3::new(5.0, 0.0, 0.0), 0.0, SHAPE_CONE, &east, 60.0, 10.0));
+    assert!(!in_shape(Vec3::new(0.0, 5.0, 0.0), 0.0, SHAPE_CONE, &east, 60.0, 10.0));
+    assert!(!in_shape(Vec3::new(0.0, 5.0, 0.0), 0.0, 3, &l, 60.0, 10.0));
 }
 
 /// 0x004EAF10: a foot strictly inside the segment is on it, at the perpendicular's squared length on the ground.
 #[test]
 fn foot_on_segment_inside_is_on_it_at_the_perpendicular() {
-    assert_eq!(foot_on_segment([1.0, 2.0, 0.0], [0.0; 3], [4.0, 0.0, 0.0]), (true, 4.0));
+    assert_eq!(
+        foot_on_segment(Vec3::new(1.0, 2.0, 0.0), Vec3::ZERO, Vec3::new(4.0, 0.0, 0.0)),
+        (true, 4.0)
+    );
 }
 
 /// 0x004EAF10: both ends are kept (a dot product of 0, and one equal to the squared length).
 #[test]
 fn foot_on_segment_keeps_both_ends() {
-    assert_eq!(foot_on_segment([0.0, 3.0, 0.0], [0.0; 3], [4.0, 0.0, 0.0]), (true, 9.0));
-    assert_eq!(foot_on_segment([4.0, 3.0, 0.0], [0.0; 3], [4.0, 0.0, 0.0]), (true, 9.0));
+    assert_eq!(
+        foot_on_segment(Vec3::new(0.0, 3.0, 0.0), Vec3::ZERO, Vec3::new(4.0, 0.0, 0.0)),
+        (true, 9.0)
+    );
+    assert_eq!(
+        foot_on_segment(Vec3::new(4.0, 3.0, 0.0), Vec3::ZERO, Vec3::new(4.0, 0.0, 0.0)),
+        (true, 9.0)
+    );
 }
 
 /// 0x004EAF10: a foot before the start or past the end is off, its distance to the foot on the line still given.
 #[test]
 fn foot_on_segment_off_either_end_still_gives_the_distance() {
     assert_eq!(
-        foot_on_segment([-1.0, 2.0, 0.0], [0.0; 3], [4.0, 0.0, 0.0]),
+        foot_on_segment(Vec3::new(-1.0, 2.0, 0.0), Vec3::ZERO, Vec3::new(4.0, 0.0, 0.0)),
         (false, 4.0)
     );
     assert_eq!(
-        foot_on_segment([5.0, 2.0, 0.0], [0.0; 3], [4.0, 0.0, 0.0]),
+        foot_on_segment(Vec3::new(5.0, 2.0, 0.0), Vec3::ZERO, Vec3::new(4.0, 0.0, 0.0)),
         (false, 4.0)
     );
 }
@@ -1039,11 +1068,11 @@ fn foot_on_segment_off_either_end_still_gives_the_distance() {
 #[test]
 fn foot_on_segment_dot_product_takes_z_the_lengths_do_not() {
     assert_eq!(
-        foot_on_segment([1.0, 2.0, 3.0], [0.0; 3], [4.0, 0.0, 4.0]),
+        foot_on_segment(Vec3::new(1.0, 2.0, 3.0), Vec3::ZERO, Vec3::new(4.0, 0.0, 4.0)),
         (true, 13.0)
     );
     assert_eq!(
-        foot_on_segment([1.0, 2.0, 4.0], [0.0; 3], [4.0, 0.0, 4.0]),
+        foot_on_segment(Vec3::new(1.0, 2.0, 4.0), Vec3::ZERO, Vec3::new(4.0, 0.0, 4.0)),
         (false, 20.0)
     );
 }
@@ -1051,16 +1080,20 @@ fn foot_on_segment_dot_product_takes_z_the_lengths_do_not() {
 /// 0x004EAF10: a NaN dot product is off the segment, as is an infinite height against no rise (0 times infinity).
 #[test]
 fn foot_on_segment_nan_is_off() {
-    let (on, squared) = foot_on_segment([1.0, 2.0, f32::NAN], [0.0; 3], [4.0, 0.0, 1.0]);
+    let (on, squared) = foot_on_segment(Vec3::new(1.0, 2.0, f32::NAN), Vec3::ZERO, Vec3::new(4.0, 0.0, 1.0));
     assert!(!on && squared.is_nan());
-    let (on, squared) = foot_on_segment([1.0, 2.0, f32::INFINITY], [0.0; 3], [4.0, 0.0, 0.0]);
+    let (on, squared) = foot_on_segment(Vec3::new(1.0, 2.0, f32::INFINITY), Vec3::ZERO, Vec3::new(4.0, 0.0, 0.0));
     assert!(!on && squared.is_nan());
 }
 
 /// 0x004EAF10: a segment of no length is on (0 <= 0 <= 0), its distance NaN (the share 0/0).
 #[test]
 fn foot_on_segment_of_no_length_is_on_with_no_distance() {
-    let (on, squared) = foot_on_segment([3.0, 4.0, 5.0], [1.0; 3], [1.0; 3]);
+    let (on, squared) = foot_on_segment(
+        Vec3::new(3.0, 4.0, 5.0),
+        Vec3::new(1.0, 1.0, 1.0),
+        Vec3::new(1.0, 1.0, 1.0),
+    );
     assert!(on && squared.is_nan());
 }
 
@@ -1070,14 +1103,21 @@ fn foot_on_segment_of_no_length_is_on_with_no_distance() {
 fn cone_edge_touch_reads_the_objects_height_only_when_infinite() {
     let l = Location {
         area: 1,
-        position: [0.0; 3],
+        position: Vec3::ZERO,
         facing: 0.0,
         orientation: None,
     };
     let (s, c) = 32.0f32.to_radians().sin_cos();
-    assert!(in_shape([5.0 * s, 5.0 * c, 40.0], 0.35, SHAPE_CONE, &l, 60.0, 10.0));
+    assert!(in_shape(
+        Vec3::new(5.0 * s, 5.0 * c, 40.0),
+        0.35,
+        SHAPE_CONE,
+        &l,
+        60.0,
+        10.0
+    ));
     assert!(!in_shape(
-        [5.0 * s, 5.0 * c, f32::INFINITY],
+        Vec3::new(5.0 * s, 5.0 * c, f32::INFINITY),
         0.35,
         SHAPE_CONE,
         &l,
@@ -1087,14 +1127,14 @@ fn cone_edge_touch_reads_the_objects_height_only_when_infinite() {
 }
 
 /// Fixture: a cone's apex.
-const APEX: [f32; 3] = [0.0; 3];
+const APEX: Vec3 = Vec3::ZERO;
 /// Fixture: along +y, the bearing 0.
-const NORTH: [f32; 3] = [0.0, 1.0, 0.0];
+const NORTH: Vec3 = Vec3::new(0.0, 1.0, 0.0);
 
 /// 0x004EB3B0: a width below 0, above 180 or NaN holds nothing; 0 and 180 are taken.
 #[test]
 fn in_cone_2d_takes_widths_from_0_to_180_only() {
-    let ahead = [0.0, 5.0, 0.0];
+    let ahead = Vec3::new(0.0, 5.0, 0.0);
     assert!(!in_cone_2d(ahead, 0.0, APEX, NORTH, -1.0, 10.0));
     assert!(!in_cone_2d(ahead, 0.0, APEX, NORTH, CONE_WIDEST + 1.0, 10.0));
     assert!(!in_cone_2d(ahead, 0.0, APEX, NORTH, f32::NAN, 10.0));
@@ -1105,8 +1145,8 @@ fn in_cone_2d_takes_widths_from_0_to_180_only() {
 /// 0x004EB3B0: in reach when within the length plus the space of the apex, the bound kept.
 #[test]
 fn in_cone_2d_reach_is_length_plus_space_bound_kept() {
-    assert!(in_cone_2d([0.0, 10.5, 0.0], 0.5, APEX, NORTH, 60.0, 10.0));
-    assert!(!in_cone_2d([0.0, 10.6, 0.0], 0.5, APEX, NORTH, 60.0, 10.0));
+    assert!(in_cone_2d(Vec3::new(0.0, 10.5, 0.0), 0.5, APEX, NORTH, 60.0, 10.0));
+    assert!(!in_cone_2d(Vec3::new(0.0, 10.6, 0.0), 0.5, APEX, NORTH, 60.0, 10.0));
 }
 
 /// 0x004EB3B0: a centre strictly between the edges is in with no space; the left edge is at the bearing plus the half.
@@ -1114,7 +1154,7 @@ fn in_cone_2d_reach_is_length_plus_space_bound_kept() {
 fn in_cone_2d_takes_a_centre_between_its_edges() {
     let at = |degrees: f32| {
         let (s, c) = degrees.to_radians().sin_cos();
-        [-5.0 * s, 5.0 * c, 0.0]
+        Vec3::new(-5.0 * s, 5.0 * c, 0.0)
     };
     assert!(in_cone_2d(at(0.0), 0.0, APEX, NORTH, 60.0, 10.0));
     assert!(in_cone_2d(at(20.0), 0.0, APEX, NORTH, 60.0, 10.0));
@@ -1122,17 +1162,52 @@ fn in_cone_2d_takes_a_centre_between_its_edges() {
     assert!(!in_cone_2d(at(40.0), 0.0, APEX, NORTH, 60.0, 10.0));
     assert!(!in_cone_2d(at(-40.0), 0.0, APEX, NORTH, 60.0, 10.0));
     // Along +x (the bearing -90).
-    assert!(in_cone_2d([5.0, 0.0, 0.0], 0.0, APEX, [1.0, 0.0, 0.0], 60.0, 10.0));
-    assert!(!in_cone_2d([0.0, 5.0, 0.0], 0.0, APEX, [1.0, 0.0, 0.0], 60.0, 10.0));
+    assert!(in_cone_2d(
+        Vec3::new(5.0, 0.0, 0.0),
+        0.0,
+        APEX,
+        Vec3::new(1.0, 0.0, 0.0),
+        60.0,
+        10.0
+    ));
+    assert!(!in_cone_2d(
+        Vec3::new(0.0, 5.0, 0.0),
+        0.0,
+        APEX,
+        Vec3::new(1.0, 0.0, 0.0),
+        60.0,
+        10.0
+    ));
 }
 
 /// 0x004EB3B0: the bearing is ToAngle of the vector as given: its length and height do not matter, a zero vector bears 0.
 #[test]
 fn in_cone_2d_bears_along_the_vector_as_given() {
-    assert!(in_cone_2d([5.0, 0.0, 0.0], 0.0, APEX, [3.0, 0.0, 0.0], 60.0, 10.0));
-    assert!(in_cone_2d([0.0, 5.0, 0.0], 0.0, APEX, [0.0, 7.0, 2.0], 60.0, 10.0));
-    assert!(in_cone_2d([0.0, 5.0, 0.0], 0.0, APEX, [0.0; 3], 60.0, 10.0));
-    assert!(!in_cone_2d([0.0, -5.0, 0.0], 0.0, APEX, [0.0; 3], 60.0, 10.0));
+    assert!(in_cone_2d(
+        Vec3::new(5.0, 0.0, 0.0),
+        0.0,
+        APEX,
+        Vec3::new(3.0, 0.0, 0.0),
+        60.0,
+        10.0
+    ));
+    assert!(in_cone_2d(
+        Vec3::new(0.0, 5.0, 0.0),
+        0.0,
+        APEX,
+        Vec3::new(0.0, 7.0, 2.0),
+        60.0,
+        10.0
+    ));
+    assert!(in_cone_2d(Vec3::new(0.0, 5.0, 0.0), 0.0, APEX, Vec3::ZERO, 60.0, 10.0));
+    assert!(!in_cone_2d(
+        Vec3::new(0.0, -5.0, 0.0),
+        0.0,
+        APEX,
+        Vec3::ZERO,
+        60.0,
+        10.0
+    ));
 }
 
 /// 0x004EB3B0 through 0x004EB240: a centre outside the edges is in by its space meeting one, out without.
@@ -1140,7 +1215,7 @@ fn in_cone_2d_bears_along_the_vector_as_given() {
 fn in_cone_2d_takes_a_space_meeting_an_edge() {
     // 2 degrees outside the 30-degree edge at 5 m: about 0.17 from it.
     let (s, c) = 32.0f32.to_radians().sin_cos();
-    let beside = [-5.0 * s, 5.0 * c, 0.0];
+    let beside = Vec3::new(-5.0 * s, 5.0 * c, 0.0);
     assert!(in_cone_2d(beside, 0.2, APEX, NORTH, 60.0, 10.0));
     assert!(!in_cone_2d(beside, 0.1, APEX, NORTH, 60.0, 10.0));
     assert!(!in_cone_2d(beside, 0.0, APEX, NORTH, 60.0, 10.0));
@@ -1150,33 +1225,61 @@ fn in_cone_2d_takes_a_space_meeting_an_edge() {
 /// its far end too.
 #[test]
 fn in_cone_2d_takes_a_centre_on_an_edge() {
-    assert!(in_cone_2d([0.0, 5.0, 0.0], 0.0, APEX, NORTH, 0.0, 10.0));
-    assert!(in_cone_2d([0.0, 10.0, 0.0], 0.0, APEX, NORTH, 0.0, 10.0));
+    assert!(in_cone_2d(Vec3::new(0.0, 5.0, 0.0), 0.0, APEX, NORTH, 0.0, 10.0));
+    assert!(in_cone_2d(Vec3::new(0.0, 10.0, 0.0), 0.0, APEX, NORTH, 0.0, 10.0));
 }
 
 /// 0x004EB3B0: behind the apex only a circle with the apex strictly inside it is in.
 #[test]
 fn in_cone_2d_behind_the_apex_only_by_reaching_past_it() {
-    assert!(in_cone_2d([0.0, -0.3, 0.0], 0.35, APEX, NORTH, 60.0, 10.0));
-    assert!(!in_cone_2d([0.0, -0.35, 0.0], 0.35, APEX, NORTH, 60.0, 10.0));
-    assert!(!in_cone_2d([0.0, -0.5, 0.0], 0.35, APEX, NORTH, 60.0, 10.0));
+    assert!(in_cone_2d(Vec3::new(0.0, -0.3, 0.0), 0.35, APEX, NORTH, 60.0, 10.0));
+    assert!(!in_cone_2d(Vec3::new(0.0, -0.35, 0.0), 0.35, APEX, NORTH, 60.0, 10.0));
+    assert!(!in_cone_2d(Vec3::new(0.0, -0.5, 0.0), 0.35, APEX, NORTH, 60.0, 10.0));
 }
 
 /// 0x004EB3B0: a width of 0 is a line: beside it is in only by the space.
 #[test]
 fn in_cone_2d_of_no_width_is_a_line() {
-    assert!(!in_cone_2d([1.0, 5.0, 0.0], 0.0, APEX, NORTH, 0.0, 10.0));
-    assert!(!in_cone_2d([1.0, 5.0, 0.0], 0.5, APEX, NORTH, 0.0, 10.0));
-    assert!(in_cone_2d([1.0, 5.0, 0.0], 1.0, APEX, NORTH, 0.0, 10.0));
+    assert!(!in_cone_2d(Vec3::new(1.0, 5.0, 0.0), 0.0, APEX, NORTH, 0.0, 10.0));
+    assert!(!in_cone_2d(Vec3::new(1.0, 5.0, 0.0), 0.5, APEX, NORTH, 0.0, 10.0));
+    assert!(in_cone_2d(Vec3::new(1.0, 5.0, 0.0), 1.0, APEX, NORTH, 0.0, 10.0));
 }
 
 /// 0x004EB3B0: the widest cone is the half-disc in front of the apex.
 #[test]
 fn in_cone_2d_widest_is_the_half_disc_ahead() {
-    assert!(in_cone_2d([9.0, 1.0, 0.0], 0.0, APEX, NORTH, CONE_WIDEST, 10.0));
-    assert!(in_cone_2d([-9.0, 1.0, 0.0], 0.0, APEX, NORTH, CONE_WIDEST, 10.0));
-    assert!(!in_cone_2d([9.0, -1.0, 0.0], 0.0, APEX, NORTH, CONE_WIDEST, 10.0));
-    assert!(!in_cone_2d([0.0, -5.0, 0.0], 0.0, APEX, NORTH, CONE_WIDEST, 10.0));
+    assert!(in_cone_2d(
+        Vec3::new(9.0, 1.0, 0.0),
+        0.0,
+        APEX,
+        NORTH,
+        CONE_WIDEST,
+        10.0
+    ));
+    assert!(in_cone_2d(
+        Vec3::new(-9.0, 1.0, 0.0),
+        0.0,
+        APEX,
+        NORTH,
+        CONE_WIDEST,
+        10.0
+    ));
+    assert!(!in_cone_2d(
+        Vec3::new(9.0, -1.0, 0.0),
+        0.0,
+        APEX,
+        NORTH,
+        CONE_WIDEST,
+        10.0
+    ));
+    assert!(!in_cone_2d(
+        Vec3::new(0.0, -5.0, 0.0),
+        0.0,
+        APEX,
+        NORTH,
+        CONE_WIDEST,
+        10.0
+    ));
 }
 
 /// 0x004EB3B0: heights do not count while finite; an infinite one makes the edge's foot NaN, so a circle in only by
@@ -1184,17 +1287,31 @@ fn in_cone_2d_widest_is_the_half_disc_ahead() {
 #[test]
 fn in_cone_2d_reads_heights_only_when_infinite() {
     let (s, c) = 32.0f32.to_radians().sin_cos();
-    let low = [0.0, 0.0, -3.0];
-    assert!(in_cone_2d([-5.0 * s, 5.0 * c, 40.0], 0.35, low, NORTH, 60.0, 10.0));
-    assert!(!in_cone_2d(
-        [-5.0 * s, 5.0 * c, f32::INFINITY],
+    let low = Vec3::new(0.0, 0.0, -3.0);
+    assert!(in_cone_2d(
+        Vec3::new(-5.0 * s, 5.0 * c, 40.0),
         0.35,
         low,
         NORTH,
         60.0,
         10.0
     ));
-    assert!(in_cone_2d([0.0, 5.0, f32::INFINITY], 0.0, low, NORTH, 60.0, 10.0));
+    assert!(!in_cone_2d(
+        Vec3::new(-5.0 * s, 5.0 * c, f32::INFINITY),
+        0.35,
+        low,
+        NORTH,
+        60.0,
+        10.0
+    ));
+    assert!(in_cone_2d(
+        Vec3::new(0.0, 5.0, f32::INFINITY),
+        0.0,
+        low,
+        NORTH,
+        60.0,
+        10.0
+    ));
 }
 
 /// 0x00670EB0 to 0x004EB3B0: a location with no vector bears along its facing's (turned to a vector and back).
@@ -1202,28 +1319,28 @@ fn in_cone_2d_reads_heights_only_when_infinite() {
 fn in_shape_cone_bears_along_the_locations_vector() {
     let west = Location {
         area: 1,
-        position: [0.0; 3],
+        position: Vec3::ZERO,
         facing: 90.0,
         orientation: None,
     };
-    assert!(in_shape([-5.0, 0.0, 0.0], 0.0, SHAPE_CONE, &west, 60.0, 10.0));
-    assert!(!in_shape([5.0, 0.0, 0.0], 0.0, SHAPE_CONE, &west, 60.0, 10.0));
+    assert!(in_shape(Vec3::new(-5.0, 0.0, 0.0), 0.0, SHAPE_CONE, &west, 60.0, 10.0));
+    assert!(!in_shape(Vec3::new(5.0, 0.0, 0.0), 0.0, SHAPE_CONE, &west, 60.0, 10.0));
     let south = Location {
-        orientation: Some([0.0, -2.0, 0.0]),
+        orientation: Some(Vec3::new(0.0, -2.0, 0.0)),
         ..west
     };
-    assert!(in_shape([0.0, -5.0, 0.0], 0.0, SHAPE_CONE, &south, 60.0, 10.0));
+    assert!(in_shape(Vec3::new(0.0, -5.0, 0.0), 0.0, SHAPE_CONE, &south, 60.0, 10.0));
 }
 
 #[test]
 fn shapes() {
     let mut world = World::default();
     let area = area_with(&mut world);
-    let at = world.add(ObjectType::Creature, "c", "c", area, [0.0; 3]);
-    let south = world.add(ObjectType::Creature, "s", "s", area, [0.0, -4.0, 0.0]);
-    let north = world.add(ObjectType::Creature, "n", "n", area, [0.0, 4.0, 0.0]);
-    let far = world.add(ObjectType::Creature, "f", "f", area, [0.0, -20.0, 0.0]);
-    let thing = world.add(ObjectType::Placeable, "p", "p", area, [1.0, 0.0, 0.0]);
+    let at = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+    let south = world.add(ObjectType::Creature, "s", "s", area, Vec3::new(0.0, -4.0, 0.0));
+    let north = world.add(ObjectType::Creature, "n", "n", area, Vec3::new(0.0, 4.0, 0.0));
+    let far = world.add(ObjectType::Creature, "f", "f", area, Vec3::new(0.0, -20.0, 0.0));
+    let thing = world.add(ObjectType::Placeable, "p", "p", area, Vec3::new(1.0, 0.0, 0.0));
     world.set_dead_for_test(north, true);
     // Facing south: the engine angle 180.
     world.get_mut(at).unwrap().set_facing(180.0);
@@ -1296,7 +1413,7 @@ fn objects_in_shape(
     among: Option<&[u32]>,
     (kind, shape): (i32, i32),
     (area, x, y, facing): (u32, f32, f32, f32),
-    [a, b, c]: [f32; 3],
+    Vec3 { x: a, y: b, z: c }: Vec3,
     dead: i32,
 ) -> Vec<u32> {
     let mut ops = vec![int(dead), float(c), float(b), float(a)];
@@ -1337,17 +1454,17 @@ fn objects_in_shape_walks_the_areas_list_in_x_order() {
     let mut world = World::default();
     let area = area_with(&mut world);
     let other = area_with(&mut world);
-    let three = world.add(ObjectType::Placeable, "a", "a", area, [3.0, 0.0, 0.0]);
-    let one = world.add(ObjectType::Placeable, "b", "b", area, [1.0, 0.0, 0.0]);
-    let two = world.add(ObjectType::Placeable, "c", "c", area, [2.0, 0.0, 0.0]);
-    let one_later = world.add(ObjectType::Placeable, "d", "d", area, [1.0, 1.0, 0.0]);
-    let _away = world.add(ObjectType::Placeable, "e", "e", other, [0.0; 3]);
+    let three = world.add(ObjectType::Placeable, "a", "a", area, Vec3::new(3.0, 0.0, 0.0));
+    let one = world.add(ObjectType::Placeable, "b", "b", area, Vec3::new(1.0, 0.0, 0.0));
+    let two = world.add(ObjectType::Placeable, "c", "c", area, Vec3::new(2.0, 0.0, 0.0));
+    let one_later = world.add(ObjectType::Placeable, "d", "d", area, Vec3::new(1.0, 1.0, 0.0));
+    let _away = world.add(ObjectType::Placeable, "e", "e", other, Vec3::ZERO);
     let found = objects_in_shape(
         &mut world,
         None,
         (PLACEABLES, SHAPE_SPHERE),
         (area, 0.0, 0.0, 0.0),
-        [10.0, 0.0, 0.0],
+        Vec3::new(10.0, 0.0, 0.0),
         0,
     );
     assert_eq!(found, [one_later, one, two, three]);
@@ -1358,7 +1475,7 @@ fn objects_in_shape_walks_the_areas_list_in_x_order() {
 fn objects_in_shape_of_no_area_is_empty() {
     let mut world = World::default();
     let area = area_with(&mut world);
-    let thing = world.add(ObjectType::Placeable, "a", "a", area, [0.0; 3]);
+    let thing = world.add(ObjectType::Placeable, "a", "a", area, Vec3::ZERO);
     let shape = (PLACEABLES, SHAPE_SPHERE);
     assert!(
         objects_in_shape(
@@ -1366,12 +1483,22 @@ fn objects_in_shape_of_no_area_is_empty() {
             None,
             shape,
             (OBJECT_INVALID, 0.0, 0.0, 0.0),
-            [10.0, 0.0, 0.0],
+            Vec3::new(10.0, 0.0, 0.0),
             0
         )
         .is_empty()
     );
-    assert!(objects_in_shape(&mut world, None, shape, (thing, 0.0, 0.0, 0.0), [10.0, 0.0, 0.0], 0).is_empty());
+    assert!(
+        objects_in_shape(
+            &mut world,
+            None,
+            shape,
+            (thing, 0.0, 0.0, 0.0),
+            Vec3::new(10.0, 0.0, 0.0),
+            0
+        )
+        .is_empty()
+    );
 }
 
 /// 0x00670EB0: FilterObjectsInShape keeps the array's order and repeats, whatever area each is in, with no area asked.
@@ -1380,15 +1507,15 @@ fn filter_objects_in_shape_keeps_the_arrays_order_in_any_area() {
     let mut world = World::default();
     let area = area_with(&mut world);
     let other = area_with(&mut world);
-    let a = world.add(ObjectType::Placeable, "a", "a", area, [1.0, 0.0, 0.0]);
-    let b = world.add(ObjectType::Placeable, "b", "b", other, [-1.0, 0.0, 0.0]);
+    let a = world.add(ObjectType::Placeable, "a", "a", area, Vec3::new(1.0, 0.0, 0.0));
+    let b = world.add(ObjectType::Placeable, "b", "b", other, Vec3::new(-1.0, 0.0, 0.0));
     let among = [b, a, b];
     let found = objects_in_shape(
         &mut world,
         Some(&among),
         (PLACEABLES, SHAPE_SPHERE),
         (OBJECT_INVALID, 0.0, 0.0, 0.0),
-        [10.0, 0.0, 0.0],
+        Vec3::new(10.0, 0.0, 0.0),
         0,
     );
     assert_eq!(found, [b, a, b]);
@@ -1399,14 +1526,14 @@ fn filter_objects_in_shape_keeps_the_arrays_order_in_any_area() {
 fn filter_objects_in_shape_leaves_out_an_id_of_nothing() {
     let mut world = World::default();
     let area = area_with(&mut world);
-    let a = world.add(ObjectType::Placeable, "a", "a", area, [0.0; 3]);
+    let a = world.add(ObjectType::Placeable, "a", "a", area, Vec3::ZERO);
     let among = [a, 0x7FFF_0000, a];
     let found = objects_in_shape(
         &mut world,
         Some(&among),
         (PLACEABLES, SHAPE_SPHERE),
         (area, 0.0, 0.0, 0.0),
-        [10.0, 0.0, 0.0],
+        Vec3::new(10.0, 0.0, 0.0),
         0,
     );
     assert_eq!(found, [a, a]);
@@ -1418,9 +1545,9 @@ fn filter_objects_in_shape_leaves_out_an_id_of_nothing() {
 fn objects_in_shape_leaves_out_the_inactive() {
     let mut world = World::default();
     let area = area_with(&mut world);
-    let on = world.add(ObjectType::Placeable, "a", "a", area, [0.0; 3]);
-    let off = world.add(ObjectType::Placeable, "b", "b", area, [1.0, 0.0, 0.0]);
-    let going = world.add(ObjectType::Placeable, "c", "c", area, [2.0, 0.0, 0.0]);
+    let on = world.add(ObjectType::Placeable, "a", "a", area, Vec3::ZERO);
+    let off = world.add(ObjectType::Placeable, "b", "b", area, Vec3::new(1.0, 0.0, 0.0));
+    let going = world.add(ObjectType::Placeable, "c", "c", area, Vec3::new(2.0, 0.0, 0.0));
     world.get_mut(off).unwrap().active = false;
     world.get_mut(going).unwrap().deactivating = true;
     assert!(world.get(going).unwrap().active);
@@ -1431,7 +1558,7 @@ fn objects_in_shape_leaves_out_the_inactive() {
             among,
             (PLACEABLES, SHAPE_SPHERE),
             (area, 0.0, 0.0, 0.0),
-            [10.0, 0.0, 0.0],
+            Vec3::new(10.0, 0.0, 0.0),
             0,
         );
         assert_eq!(found, [on], "{among:?}");
@@ -1446,15 +1573,15 @@ fn objects_in_shape_sphere_takes_the_objects_personal_space() {
     let mut world = World::default();
     let area = area_with(&mut world);
     let past = 5.0 + crate::combat::attack::APPEARANCE_RADIUS / 2.0;
-    let creature = world.add(ObjectType::Creature, "a", "a", area, [0.0, past, 0.0]);
-    let placeable = world.add(ObjectType::Placeable, "b", "b", area, [0.0, past, 0.0]);
+    let creature = world.add(ObjectType::Creature, "a", "a", area, Vec3::new(0.0, past, 0.0));
+    let placeable = world.add(ObjectType::Placeable, "b", "b", area, Vec3::new(0.0, past, 0.0));
     let among = [creature, placeable];
     let found = objects_in_shape(
         &mut world,
         Some(&among),
         (CREATURES | PLACEABLES, SHAPE_SPHERE),
         (area, 0.0, 0.0, 0.0),
-        [5.0, 0.0, 0.0],
+        Vec3::new(5.0, 0.0, 0.0),
         0,
     );
     assert_eq!(found, [creature]);
@@ -1465,10 +1592,11 @@ fn objects_in_shape_sphere_takes_the_objects_personal_space() {
 fn objects_in_shape_keeps_the_types_of_the_mask() {
     let mut world = World::default();
     let area = area_with(&mut world);
-    let placeable = world.add(ObjectType::Placeable, "a", "a", area, [0.0; 3]);
-    let creature = world.add(ObjectType::Creature, "b", "b", area, [1.0, 0.0, 0.0]);
+    let placeable = world.add(ObjectType::Placeable, "a", "a", area, Vec3::ZERO);
+    let creature = world.add(ObjectType::Creature, "b", "b", area, Vec3::new(1.0, 0.0, 0.0));
     let at = (area, 0.0, 0.0, 0.0);
-    let kind = |world: &mut World, mask| objects_in_shape(world, None, (mask, SHAPE_SPHERE), at, [10.0, 0.0, 0.0], 0);
+    let kind =
+        |world: &mut World, mask| objects_in_shape(world, None, (mask, SHAPE_SPHERE), at, Vec3::new(10.0, 0.0, 0.0), 0);
     assert_eq!(kind(&mut world, PLACEABLES), [placeable]);
     assert_eq!(kind(&mut world, CREATURES), [creature]);
     assert_eq!(kind(&mut world, PLACEABLES | CREATURES), [placeable, creature]);
@@ -1481,22 +1609,22 @@ fn objects_in_shape_keeps_the_types_of_the_mask() {
 fn objects_in_shape_excludes_whatever_is_dead() {
     let mut world = World::default();
     let area = area_with(&mut world);
-    let dead = world.add(ObjectType::Creature, "a", "a", area, [0.0; 3]);
-    let living = world.add(ObjectType::Creature, "b", "b", area, [1.0, 0.0, 0.0]);
-    let broken = world.add(ObjectType::Placeable, "c", "c", area, [2.0, 0.0, 0.0]);
-    let whole = world.add(ObjectType::Placeable, "d", "d", area, [3.0, 0.0, 0.0]);
-    let item = world.add(ObjectType::Item, "e", "e", area, [4.0, 0.0, 0.0]);
+    let dead = world.add(ObjectType::Creature, "a", "a", area, Vec3::ZERO);
+    let living = world.add(ObjectType::Creature, "b", "b", area, Vec3::new(1.0, 0.0, 0.0));
+    let broken = world.add(ObjectType::Placeable, "c", "c", area, Vec3::new(2.0, 0.0, 0.0));
+    let whole = world.add(ObjectType::Placeable, "d", "d", area, Vec3::new(3.0, 0.0, 0.0));
+    let item = world.add(ObjectType::Item, "e", "e", area, Vec3::new(4.0, 0.0, 0.0));
     world.set_dead_for_test(dead, true);
     world.set_dead_for_test(living, false);
     world.get_mut(whole).unwrap().state.insert("health", 5);
     let mask = (CREATURES | PLACEABLES | ITEMS, SHAPE_SPHERE);
     let at = (area, 0.0, 0.0, 0.0);
     assert_eq!(
-        objects_in_shape(&mut world, None, mask, at, [10.0, 0.0, 0.0], 1),
+        objects_in_shape(&mut world, None, mask, at, Vec3::new(10.0, 0.0, 0.0), 1),
         [living, whole]
     );
     assert_eq!(
-        objects_in_shape(&mut world, None, mask, at, [10.0, 0.0, 0.0], 0),
+        objects_in_shape(&mut world, None, mask, at, Vec3::new(10.0, 0.0, 0.0), 0),
         [dead, living, broken, whole, item]
     );
 }
@@ -1506,15 +1634,15 @@ fn objects_in_shape_excludes_whatever_is_dead() {
 fn objects_in_shape_sphere_is_fa_about_the_location_on_the_ground() {
     let mut world = World::default();
     let area = area_with(&mut world);
-    let edge = world.add(ObjectType::Placeable, "a", "a", area, [5.0, 2.0, 0.0]);
-    let _beyond = world.add(ObjectType::Placeable, "b", "b", area, [5.1, 2.0, 0.0]);
-    let high = world.add(ObjectType::Placeable, "c", "c", area, [0.0, 3.0, 40.0]);
+    let edge = world.add(ObjectType::Placeable, "a", "a", area, Vec3::new(5.0, 2.0, 0.0));
+    let _beyond = world.add(ObjectType::Placeable, "b", "b", area, Vec3::new(5.1, 2.0, 0.0));
+    let high = world.add(ObjectType::Placeable, "c", "c", area, Vec3::new(0.0, 3.0, 40.0));
     let found = objects_in_shape(
         &mut world,
         None,
         (PLACEABLES, SHAPE_SPHERE),
         (area, 0.0, 2.0, 0.0),
-        [5.0, 0.0, 0.0],
+        Vec3::new(5.0, 0.0, 0.0),
         0,
     );
     assert_eq!(found, [high, edge]);
@@ -1525,19 +1653,19 @@ fn objects_in_shape_sphere_is_fa_about_the_location_on_the_ground() {
 fn objects_in_shape_cone_is_fa_wide_and_fb_long_along_the_location() {
     let mut world = World::default();
     let area = area_with(&mut world);
-    let off_axis = world.add(ObjectType::Placeable, "a", "a", area, [-5.0, 2.0, 0.0]);
-    let ahead = world.add(ObjectType::Placeable, "b", "b", area, [-5.0, 0.0, 0.0]);
-    let far = world.add(ObjectType::Placeable, "c", "c", area, [-11.0, 0.0, 0.0]);
-    let _behind = world.add(ObjectType::Placeable, "d", "d", area, [5.0, 0.0, 0.0]);
+    let off_axis = world.add(ObjectType::Placeable, "a", "a", area, Vec3::new(-5.0, 2.0, 0.0));
+    let ahead = world.add(ObjectType::Placeable, "b", "b", area, Vec3::new(-5.0, 0.0, 0.0));
+    let far = world.add(ObjectType::Placeable, "c", "c", area, Vec3::new(-11.0, 0.0, 0.0));
+    let _behind = world.add(ObjectType::Placeable, "d", "d", area, Vec3::new(5.0, 0.0, 0.0));
     // Facing 90: west, along -x. Equal x come newest first.
     let west = (area, 0.0, 0.0, 90.0);
     let cone = (PLACEABLES, SHAPE_CONE);
     assert_eq!(
-        objects_in_shape(&mut world, None, cone, west, [60.0, 10.0, 0.0], 0),
+        objects_in_shape(&mut world, None, cone, west, Vec3::new(60.0, 10.0, 0.0), 0),
         [ahead, off_axis]
     );
     assert_eq!(
-        objects_in_shape(&mut world, None, cone, west, [10.0, 60.0, 0.0], 0),
+        objects_in_shape(&mut world, None, cone, west, Vec3::new(10.0, 60.0, 0.0), 0),
         [far, ahead]
     );
 }
@@ -1547,14 +1675,14 @@ fn objects_in_shape_cone_is_fa_wide_and_fb_long_along_the_location() {
 fn objects_in_shape_of_another_shape_keeps_nothing() {
     let mut world = World::default();
     let area = area_with(&mut world);
-    let _a = world.add(ObjectType::Placeable, "a", "a", area, [0.0; 3]);
+    let _a = world.add(ObjectType::Placeable, "a", "a", area, Vec3::ZERO);
     for shape in [0, 3] {
         let found = objects_in_shape(
             &mut world,
             None,
             (PLACEABLES, shape),
             (area, 0.0, 0.0, 0.0),
-            [10.0, 10.0, 10.0],
+            Vec3::new(10.0, 10.0, 10.0),
             0,
         );
         assert!(found.is_empty());
@@ -1566,7 +1694,7 @@ fn objects_in_shape_of_another_shape_keeps_nothing() {
 fn objects_in_shape_reads_no_fc() {
     let mut world = World::default();
     let area = area_with(&mut world);
-    let a = world.add(ObjectType::Placeable, "a", "a", area, [-3.0, 0.0, 0.0]);
+    let a = world.add(ObjectType::Placeable, "a", "a", area, Vec3::new(-3.0, 0.0, 0.0));
     for shape in [SHAPE_SPHERE, SHAPE_CONE] {
         for c in [0.0, -1.0, 1000.0] {
             let found = objects_in_shape(
@@ -1574,7 +1702,7 @@ fn objects_in_shape_reads_no_fc() {
                 None,
                 (PLACEABLES, shape),
                 (area, 0.0, 0.0, 90.0),
-                [60.0, 10.0, c],
+                Vec3::new(60.0, 10.0, c),
                 0,
             );
             assert_eq!(found, [a], "{shape} {c}");
@@ -1614,10 +1742,10 @@ fn get_objects_in_area_by_the_exes_lists() {
     let mut world = World::default();
     let area = area_with(&mut world);
     let other = area_with(&mut world);
-    let a = world.add(ObjectType::Placeable, "tag", "a", area, [3.0, 0.0, 0.0]);
-    let b = world.add(ObjectType::Placeable, "x", "b", area, [1.0, 0.0, 0.0]);
-    let c = world.add(ObjectType::Placeable, "tag", "c", area, [1.0, 0.0, 0.0]);
-    let _away = world.add(ObjectType::Placeable, "tag", "d", other, [0.0; 3]);
+    let a = world.add(ObjectType::Placeable, "tag", "a", area, Vec3::new(3.0, 0.0, 0.0));
+    let b = world.add(ObjectType::Placeable, "x", "b", area, Vec3::new(1.0, 0.0, 0.0));
+    let c = world.add(ObjectType::Placeable, "tag", "c", area, Vec3::new(1.0, 0.0, 0.0));
+    let _away = world.add(ObjectType::Placeable, "tag", "d", other, Vec3::ZERO);
     let ids = |v: Vec<Value>| match &v[..] {
         [Value::Array(_, e)] => e.iter().filter_map(Value::object).collect::<Vec<_>>(),
         _ => panic!("{v:?}"),
@@ -1652,8 +1780,8 @@ fn destroy_by_its_event() {
     use Value::{Int as I, Object as O};
     let mut world = World::default();
     let area = area_with(&mut world);
-    let a = world.add(ObjectType::Placeable, "a", "a", area, [0.0; 3]);
-    let b = world.add(ObjectType::Placeable, "b", "b", area, [0.0; 3]);
+    let a = world.add(ObjectType::Placeable, "a", "a", area, Vec3::ZERO);
+    let b = world.add(ObjectType::Placeable, "b", "b", area, Vec3::ZERO);
     // Still valid in the script that destroyed it.
     let got = run(
         &mut world,
@@ -1698,7 +1826,7 @@ fn destroy_by_its_event() {
     assert_eq!(world.destroyed, [a, b]);
 
     // Not destroyable: the event is dropped and the destroy stays pending.
-    let c = world.add(ObjectType::Placeable, "c", "c", area, [0.0; 3]);
+    let c = world.add(ObjectType::Placeable, "c", "c", area, Vec3::ZERO);
     assert_eq!(call(&mut world, c, 215, &[O(c)]), [I(1)]);
     call(&mut world, c, 216, &[O(c), I(7)]);
     assert_eq!(world.get(c).unwrap().state["destroyable"], 1);
@@ -1720,7 +1848,7 @@ fn destroy_by_its_event() {
     assert!(world.get(hero).is_some());
 
     // The first delay wins.
-    let d = world.add(ObjectType::Placeable, "d", "d", area, [0.0; 3]);
+    let d = world.add(ObjectType::Placeable, "d", "d", area, Vec3::ZERO);
     call(&mut world, d, 214, &[O(d), I(5000)]);
     call(&mut world, d, 214, &[O(d), I(0)]);
     world.next_due();
@@ -1745,8 +1873,8 @@ fn destroy_by_its_event() {
 fn a_creature_destroyed_takes_its_body_bag() {
     let mut world = World::default();
     let area = area_with(&mut world);
-    let c = world.add(ObjectType::Creature, "c", "c", area, [0.0; 3]);
-    let bag = world.add(ObjectType::Placeable, "bag", "gen_ip_bodybag", area, [0.0; 3]);
+    let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+    let bag = world.add(ObjectType::Placeable, "bag", "gen_ip_bodybag", area, Vec3::ZERO);
     world.get_mut(c).unwrap().state.insert("body_bag", bag as i32);
     crate::set_is_body_bag(&mut world, bag, 1);
     world.destroy(c);
@@ -1763,8 +1891,8 @@ fn tags_by_the_modules_index() {
     let area = area_with(&mut world);
     let hero = world.hero();
     world.get_mut(hero).unwrap().area = area;
-    let a = world.add(ObjectType::Creature, "guard", "a", area, [0.0; 3]);
-    let b = world.add(ObjectType::Creature, "guard", "b", area, [0.0; 3]);
+    let a = world.add(ObjectType::Creature, "guard", "a", area, Vec3::ZERO);
+    let b = world.add(ObjectType::Creature, "guard", "b", area, Vec3::ZERO);
     let tag = |t: &str| Value::String(Arc::from(t));
     // The latest made first.
     assert_eq!(call(&mut world, a, 211, &[tag("guard"), I(0)]), [O(b)]);
@@ -1787,7 +1915,7 @@ fn tags_by_the_modules_index() {
     assert_eq!(world.get(hero).unwrap().tag, "player");
     // Cut at 64 characters on both sides.
     let long = "x".repeat(64);
-    let c = world.add(ObjectType::Placeable, &format!("{long}a"), "c", area, [0.0; 3]);
+    let c = world.add(ObjectType::Placeable, &format!("{long}a"), "c", area, Vec3::ZERO);
     assert_eq!(call(&mut world, a, 211, &[tag(&format!("{long}b")), I(0)]), [O(c)]);
 }
 
@@ -1799,7 +1927,7 @@ fn areas_are_not_objects_to_these() {
     use Value::{Int as I, Object as O};
     let mut world = World::default();
     let area = area_with(&mut world);
-    let c = world.add(ObjectType::Creature, "c", "c", area, [0.0; 3]);
+    let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
     assert_eq!(call(&mut world, c, 223, &[O(c)]), [O(area)]);
     assert_eq!(call(&mut world, c, 223, &[O(area)]), [O(OBJECT_INVALID)]);
     assert_eq!(call(&mut world, c, 838, &[O(c)]), [I(-1)]);
@@ -1819,8 +1947,8 @@ fn areas_are_not_objects_to_these() {
 fn melee_ring_centres() {
     let mut world = World::default();
     let area = area_with(&mut world);
-    let c = world.add(ObjectType::Creature, "c", "c", area, [1.0, 2.0, 3.0]);
-    let p = world.add(ObjectType::Placeable, "p", "p", area, [4.0, 5.0, 6.0]);
+    let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::new(1.0, 2.0, 3.0));
+    let p = world.add(ObjectType::Placeable, "p", "p", area, Vec3::new(4.0, 5.0, 6.0));
     let ring = |w: &mut World, o: u32, i: i32| {
         run(
             w,
@@ -1968,7 +2096,7 @@ fn create_reads_its_template_and_spawns() {
 fn spawn_on_the_first_entry_alone() {
     let mut world = World::default();
     let area = area_with(&mut world);
-    let c = world.add(ObjectType::Creature, "c", "c", area, [0.0; 3]);
+    let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
     let waiting = world.waiting();
     world.add_to_area(c);
     world.add_to_area(c);
@@ -1980,15 +2108,15 @@ fn spawn_on_the_first_entry_alone() {
         .collect();
     assert_eq!(spawns.len(), 1);
     assert_eq!((spawns[0].1.target, spawns[0].1.creator), (c, c));
-    let off = world.add(ObjectType::Placeable, "p", "p", area, [0.0; 3]);
+    let off = world.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
     world.get_mut(off).unwrap().disabled_events.insert(3);
     world.add_to_area(off);
     world.get_mut(off).unwrap().disabled_events.clear();
     world.add_to_area(off);
-    let restored = world.add(ObjectType::Trigger, "t", "t", area, [0.0; 3]);
+    let restored = world.add(ObjectType::Trigger, "t", "t", area, Vec3::ZERO);
     world.mark_spawned(restored);
     world.add_to_area(restored);
-    let item = world.add(ObjectType::Item, "i", "i", area, [0.0; 3]);
+    let item = world.add(ObjectType::Item, "i", "i", area, Vec3::ZERO);
     world.add_to_area(item);
     assert!(world.take_due_for_test().iter().all(|(_, e)| e.kind != 3));
     assert_eq!(world.get(off).unwrap().state.get(crate::world::SPAWNED), Some(&1));
@@ -2025,7 +2153,7 @@ fn create_name_tag_and_resources() {
     let o = world.get(dog).unwrap();
     assert_eq!(
         (o.kind, o.tag.as_str(), o.position, o.facing()),
-        (ObjectType::Creature, "gen00fl_dog", [1.0, 2.0, 0.0], 90.0)
+        (ObjectType::Creature, "gen00fl_dog", Vec3::new(1.0, 2.0, 0.0), 90.0)
     );
     run(
         &mut world,
@@ -2136,8 +2264,8 @@ fn the_shown_plot_actions() {
 fn placeables_teams_and_plot_actions() {
     let mut world = World::default();
     let area = area_with(&mut world);
-    let door = world.add(ObjectType::Placeable, "door", "door", area, [0.0; 3]);
-    let c = world.add(ObjectType::Creature, "c", "c", area, [0.0; 3]);
+    let door = world.add(ObjectType::Placeable, "door", "door", area, Vec3::ZERO);
+    let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
     world.get_mut(c).unwrap().state.insert("team", 7);
     run(
         &mut world,
@@ -2229,8 +2357,8 @@ fn placeables_teams_and_plot_actions() {
 fn a_team_is_listed_in_the_order_of_its_joins() {
     let mut world = World::default();
     let area = area_with(&mut world);
-    let [a, b, c] = [1, 2, 3].map(|n| world.add(ObjectType::Creature, &format!("c{n}"), "c", area, [0.0; 3]));
-    let door = world.add(ObjectType::Placeable, "door", "door", area, [0.0; 3]);
+    let [a, b, c] = [1, 2, 3].map(|n| world.add(ObjectType::Creature, &format!("c{n}"), "c", area, Vec3::ZERO));
+    let door = world.add(ObjectType::Placeable, "door", "door", area, Vec3::ZERO);
     for id in [a, b, c, door] {
         world.get_mut(id).unwrap().state.insert("team", 7);
     }
@@ -2303,8 +2431,8 @@ fn location(area: u32, x: f32, y: f32, facing: f32) -> Vec<Op> {
 fn locations_kept_in_locals_and_changed() {
     let mut world = World::default();
     let area = area_with(&mut world);
-    let other = world.add(ObjectType::Area, "other", "other", world.module(), [0.0; 3]);
-    let c = world.add(ObjectType::Creature, "c", "c", area, [5.0, 5.0, 0.0]);
+    let other = world.add(ObjectType::Area, "other", "other", world.module(), Vec3::ZERO);
+    let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::new(5.0, 5.0, 0.0));
     // SetLocalLocation(c, "L", Location(area, [1, 2, 0], 90)).
     let mut ops = location(area, 1.0, 2.0, 90.0);
     ops.extend([
@@ -2316,7 +2444,10 @@ fn locations_kept_in_locals_and_changed() {
         },
     ]);
     run(&mut world, c, ops);
-    assert_eq!(world.get(c).unwrap().locals.locations["L"].position, [1.0, 2.0, 0.0]);
+    assert_eq!(
+        world.get(c).unwrap().locals.locations["L"].position,
+        Vec3::new(1.0, 2.0, 0.0)
+    );
     // SetLocationOrientation(SetLocationArea(GetLocalLocation(c, "L"), other), east), and a
     // local never set.
     let got = run(
@@ -2350,7 +2481,7 @@ fn locations_kept_in_locals_and_changed() {
         ],
     );
     let l = location_of(&world, &got[0]);
-    assert_eq!((l.area, l.position, l.facing), (other, [1.0, 2.0, 0.0], -90.0));
+    assert_eq!((l.area, l.position, l.facing), (other, Vec3::new(1.0, 2.0, 0.0), -90.0));
     assert_eq!(location_of(&world, &got[1]).area, OBJECT_INVALID);
     // The local itself is unchanged: a location is a value.
     assert_eq!(world.get(c).unwrap().locals.locations["L"].area, area);
@@ -2369,10 +2500,10 @@ impl crate::world::game::Data for Walled {
     fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
         None
     }
-    fn location_safe(&self, at: [f32; 3], probe: &crate::SafeProbe) -> Option<bool> {
+    fn location_safe(&self, at: Vec3, probe: &crate::SafeProbe) -> Option<bool> {
         // The command's own radius reaches the host as the probe's half.
         assert_eq!(probe.half, 0.5);
-        Some(at[0] < 10.0)
+        Some(at.x < 10.0)
     }
 }
 
@@ -2383,7 +2514,7 @@ fn a_location_is_unsafe_when_a_creature_stands_across_its_ray_not_merely_near_it
     // place whose creature stands past the ray's end is safe. No object is asked: any caller gives the same answers.
     let mut world = World::default();
     let area = area_with(&mut world);
-    let c = world.add(ObjectType::Creature, "c", "c", area, [5.0, 5.0, 0.0]);
+    let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::new(5.0, 5.0, 0.0));
     let mut ops = Vec::new();
     for (a, x, y) in [
         (area, 5.4, 5.4),           // the creature lies on the diagonal, 0.57 m from the centre: blocked
@@ -2400,7 +2531,7 @@ fn a_location_is_unsafe_when_a_creature_stands_across_its_ray_not_merely_near_it
     }
     let want = [0, 1, 1, 1, 0].map(Value::Int);
     assert_eq!(run(&mut world, c, ops.clone()), want);
-    let other = world.add(ObjectType::Placeable, "p", "p", area, [0.0; 3]);
+    let other = world.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
     assert_eq!(run(&mut world, other, ops.clone()), want);
     // A dead creature's controller is gone from the ray.
     world.set_dead_for_test(c, true);
@@ -2430,7 +2561,7 @@ fn a_location_is_unsafe_when_a_creature_stands_across_its_ray_not_merely_near_it
 fn players_and_item_properties_kept_in_locals() {
     let mut world = World::default();
     let area = area_with(&mut world);
-    let c = world.add(ObjectType::Creature, "c", "c", area, [0.0; 3]);
+    let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
     let player = Value::Engine(Engine { kind: PLAYER, id: 9 });
     let property = Value::Engine(Engine {
         kind: ITEM_PROPERTY,
@@ -2529,8 +2660,8 @@ impl crate::world::game::Data for Labelled {
 #[test]
 fn a_placeable_states_change_refreshes_its_action_labels_and_the_same_state_does_nothing() {
     let mut world = World::default();
-    let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
-    let door = world.add(ObjectType::Placeable, "door", "genip_door", area, [0.0; 3]);
+    let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+    let door = world.add(ObjectType::Placeable, "door", "genip_door", area, Vec3::ZERO);
     world.get_mut(door).unwrap().appearance = 1;
     let set = |world: &mut World, state: i32| {
         let mut f = Functions::new(world);
@@ -2575,9 +2706,9 @@ const REMOVAL_DELAY_MS: f64 = 3000.0;
 #[test]
 fn a_dead_placeable_of_a_type_removed_when_dead_goes() {
     let mut world = World::default();
-    let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
-    let gate = world.add(ObjectType::Placeable, "gate", "cli600ip_closed_gate", area, [0.0; 3]);
-    let kept = world.add(ObjectType::Placeable, "door", "genip_door", area, [0.0; 3]);
+    let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+    let gate = world.add(ObjectType::Placeable, "gate", "cli600ip_closed_gate", area, Vec3::ZERO);
+    let kept = world.add(ObjectType::Placeable, "door", "genip_door", area, Vec3::ZERO);
     world.get_mut(gate).unwrap().appearance = 404;
     world.get_mut(kept).unwrap().appearance = 1;
     world.now = 10.0;
@@ -2614,7 +2745,7 @@ fn a_dead_placeable_of_a_type_removed_when_dead_goes() {
 fn a_placeable_with_no_health_is_at_zero_and_dead() {
     let mut world = World::default();
     let area = area_with(&mut world);
-    let bench = world.add(ObjectType::Placeable, "bench", "bench", area, [0.0; 3]);
+    let bench = world.add(ObjectType::Placeable, "bench", "bench", area, Vec3::ZERO);
     assert_eq!(world.health_of(bench), 0);
     assert!(world.is_dead(bench));
 }
@@ -2624,11 +2755,11 @@ fn a_placeable_with_no_health_is_at_zero_and_dead() {
 #[test]
 fn create_object_without_a_controlled_creature_makes_nothing() {
     let mut world = World::default();
-    let area = world.add(ObjectType::Area, "area", "area", world.module(), [0.0; 3]);
+    let area = world.add(ObjectType::Area, "area", "area", world.module(), Vec3::ZERO);
     let before = world.ids().len();
     let l = crate::commands::Location {
         area,
-        position: [0.0; 3],
+        position: Vec3::ZERO,
         facing: 0.0,
         orientation: None,
     };
@@ -2643,8 +2774,8 @@ fn create_object_without_a_controlled_creature_makes_nothing() {
 fn is_in_trigger_reads_the_creatures_region_list() {
     let mut world = World::default();
     let area = area_with(&mut world);
-    let c = world.add(ObjectType::Creature, "c", "c", area, [0.0; 3]);
-    let trigger = world.add(ObjectType::Trigger, "t", "t", area, [0.0; 3]);
+    let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+    let trigger = world.add(ObjectType::Trigger, "t", "t", area, Vec3::ZERO);
     let asked = |world: &mut World, who: u32| {
         run(
             world,
@@ -2670,8 +2801,8 @@ fn is_in_trigger_reads_the_creatures_region_list() {
 #[test]
 fn a_door_opens_and_closes_by_its_state_controller() {
     let mut world = World::default();
-    let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
-    let door = world.add(ObjectType::Placeable, "door", "genip_door", area, [0.0; 3]);
+    let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+    let door = world.add(ObjectType::Placeable, "door", "genip_door", area, Vec3::ZERO);
     world.get_mut(door).unwrap().appearance = 1;
     world.get_mut(door).unwrap().state.insert(PLACEABLE_STATE, 0);
     let result = |world: &mut World, action: i32, success: i32, variation: i32| {
@@ -2738,21 +2869,21 @@ impl crate::world::game::Data for Areas {
 #[test]
 fn the_cluster_of_enemies_an_area_takes() {
     let mut world = World::default();
-    let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
-    let me = world.add(ObjectType::Creature, "me", "me", area, [0.0; 3]);
+    let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+    let me = world.add(ObjectType::Creature, "me", "me", area, Vec3::ZERO);
     world.get_mut(me).unwrap().state.insert("group", 0);
     // The creator is the controlled creature: World_Update rebuilds that creature's area's tree alone (0x00686C31).
     world.party_state.selection = vec![me];
-    let mut add = |at: [f32; 3], group: i32| {
+    let mut add = |at: Vec3, group: i32| {
         let o = world.add(ObjectType::Creature, "c", "c", area, at);
         world.get_mut(o).unwrap().state.insert("group", group);
         o
     };
-    add([10.0, 0.0, 0.0], 1);
-    add([10.5, 1.0, 0.0], 0);
-    add([11.0, 0.0, 0.0], 1);
+    add(Vec3::new(10.0, 0.0, 0.0), 1);
+    add(Vec3::new(10.5, 1.0, 0.0), 0);
+    add(Vec3::new(11.0, 0.0, 0.0), 1);
     // Far off and out of the perception range: no cluster of its own counts.
-    add([50.0, 0.0, 0.0], 1);
+    add(Vec3::new(50.0, 0.0, 0.0), 1);
     let cluster = |world: &mut World, size: i32, fail: i32| {
         rebuild_creature_trees(world, &|_, _, _| true, &|_, _| crate::RoomMask::ALL);
         let mut f = Functions::new(world);
@@ -2763,13 +2894,13 @@ fn the_cluster_of_enemies_an_area_takes() {
     // (10.5, 1): the best cluster (the later seed's, a tie) has the three in that order, its ally flag set at candidate
     // index 3, so its three slots are all summed (0x00672085) and divided by its two enemies (0x006720C2).
     let l = cluster(&mut world, 2, 0);
-    assert_eq!((l.area, l.position, l.facing), (area, [15.75, 0.5, 0.0], 0.0));
+    assert_eq!((l.area, l.position, l.facing), (area, Vec3::new(15.75, 0.5, 0.0), 0.0));
     // Three enemies wanted: none.
     assert_eq!(cluster(&mut world, 3, 0).area, OBJECT_INVALID);
     // An ally with a fail chance of 100: always refused.
     assert_eq!(cluster(&mut world, 2, 100).area, OBJECT_INVALID);
     // A placeable asks for none.
-    let p = world.add(ObjectType::Placeable, "p", "p", area, [0.0; 3]);
+    let p = world.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
     rebuild_creature_trees(&mut world, &|_, _, _| true, &|_, _| crate::RoomMask::ALL);
     let mut f = Functions::new(&mut world);
     f.data = Some(&Areas);
@@ -2781,12 +2912,17 @@ fn the_cluster_of_enemies_an_area_takes() {
 #[test]
 fn the_cluster_centre_is_where_the_most_enemies_stand() {
     let mut world = World::default();
-    let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
-    let me = world.add(ObjectType::Creature, "me", "me", area, [0.0; 3]);
+    let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+    let me = world.add(ObjectType::Creature, "me", "me", area, Vec3::ZERO);
     world.get_mut(me).unwrap().state.insert("group", 0);
     // The creator is the controlled creature: World_Update rebuilds that creature's area's tree alone (0x00686C31).
     world.party_state.selection = vec![me];
-    for at in [[5.0, 0.0, 0.0], [5.0, 20.0, 0.0], [5.0, 21.0, 0.0], [6.0, 20.5, 0.0]] {
+    for at in [
+        Vec3::new(5.0, 0.0, 0.0),
+        Vec3::new(5.0, 20.0, 0.0),
+        Vec3::new(5.0, 21.0, 0.0),
+        Vec3::new(6.0, 20.5, 0.0),
+    ] {
         let o = world.add(ObjectType::Creature, "c", "c", area, at);
         world.get_mut(o).unwrap().state.insert("group", 1);
     }
@@ -2796,7 +2932,7 @@ fn the_cluster_centre_is_where_the_most_enemies_stand() {
     let l = f.cluster_center(me, 10, 2, 0);
     assert_eq!(l.area, area);
     assert!(
-        l.position[1] > 19.0,
+        l.position.y > 19.0,
         "the three together, not the lone one near: {:?}",
         l.position
     );
@@ -2810,12 +2946,12 @@ fn the_cluster_centre_is_where_the_most_enemies_stand() {
 #[test]
 fn the_cluster_asks_the_trees_of_the_frame_not_the_creatures_as_they_stand() {
     let mut world = World::default();
-    let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
-    let me = world.add(ObjectType::Creature, "me", "me", area, [0.0; 3]);
+    let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+    let me = world.add(ObjectType::Creature, "me", "me", area, Vec3::ZERO);
     world.get_mut(me).unwrap().state.insert("group", 0);
     // The creator is the controlled creature: World_Update rebuilds that creature's area's tree alone (0x00686C31).
     world.party_state.selection = vec![me];
-    let enemy = |world: &mut World, at: [f32; 3]| {
+    let enemy = |world: &mut World, at: Vec3| {
         let o = world.add(ObjectType::Creature, "c", "c", area, at);
         world.get_mut(o).unwrap().state.insert("group", 1);
         o
@@ -2825,15 +2961,15 @@ fn the_cluster_asks_the_trees_of_the_frame_not_the_creatures_as_they_stand() {
         f.data = Some(&Areas);
         f.cluster_center(me, 10, 2, 0).area != OBJECT_INVALID
     };
-    let a = enemy(&mut world, [10.0, 0.0, 0.0]);
-    let b = enemy(&mut world, [10.5, 0.5, 0.0]);
+    let a = enemy(&mut world, Vec3::new(10.0, 0.0, 0.0));
+    let b = enemy(&mut world, Vec3::new(10.5, 0.5, 0.0));
     // Before any rebuild there is no tree to ask; after one the pair is a cluster.
     assert!(!cluster(&mut world));
     rebuild_creature_trees(&mut world, &|_, _, _| true, &|_, _| crate::RoomMask::ALL);
     assert!(cluster(&mut world));
     // One made since is not in the tree, so a third enemy (made dead too) changes nothing; one killed since is met as it
     // was but joins no cluster.
-    let c = enemy(&mut world, [11.0, 0.0, 0.0]);
+    let c = enemy(&mut world, Vec3::new(11.0, 0.0, 0.0));
     world.set_dead_for_test(c, true);
     assert!(cluster(&mut world));
     world.set_dead_for_test(a, true);
@@ -2843,13 +2979,13 @@ fn the_cluster_asks_the_trees_of_the_frame_not_the_creatures_as_they_stand() {
     rebuild_creature_trees(&mut world, &|_, id, _| id != b, &|_, _| crate::RoomMask::ALL);
     assert!(!cluster(&mut world), "b is in no room");
     // A stealthed enemy counts only within its StealthRadius of the creator.
-    let stealthy = |at: [f32; 3]| {
+    let stealthy = |at: Vec3| {
         let mut world = World::default();
-        let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
-        let me = world.add(ObjectType::Creature, "me", "me", area, [0.0; 3]);
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let me = world.add(ObjectType::Creature, "me", "me", area, Vec3::ZERO);
         world.get_mut(me).unwrap().state.insert("group", 0);
         world.party_state.selection = vec![me];
-        for at in [at, [at[0] + 0.5, at[1], at[2]]] {
+        for at in [at, Vec3::new(at.x + 0.5, at.y, at.z)] {
             let o = world.add(ObjectType::Creature, "c", "c", area, at);
             let state = &mut world.get_mut(o).unwrap().state;
             state.insert("group", 1);
@@ -2860,8 +2996,8 @@ fn the_cluster_asks_the_trees_of_the_frame_not_the_creatures_as_they_stand() {
         f.data = Some(&Areas);
         f.cluster_center(me, 10, 2, 0).area != OBJECT_INVALID
     };
-    assert!(stealthy([2.0, 0.0, 0.0]), "a pair within the radius is seen");
-    assert!(!stealthy([8.0, 0.0, 0.0]), "beyond the radius they are not");
+    assert!(stealthy(Vec3::new(2.0, 0.0, 0.0)), "a pair within the radius is seen");
+    assert!(!stealthy(Vec3::new(8.0, 0.0, 0.0)), "beyond the radius they are not");
 }
 
 /// abi_base's row 10 (AOE_Idx, AOE_Type, AOE_Param1) as given, and persistent.gda's (96) Radius at the row AOE_Idx names.
@@ -2906,11 +3042,11 @@ const fn param1(r: f32) -> Aoe {
 /// (position, group), the area's tree rebuilt with the creator in it or not. Each test's places rise on x and y from the
 /// origin, so the walk from the creator meets them in `places`' order after the creator (checked here). Returns the
 /// world, the area, the creator and the creatures in `places`' order.
-fn cluster_world(places: &[([f32; 3], i32)], creator_in_tree: bool) -> (World, u32, u32, Vec<u32>) {
+fn cluster_world(places: &[(Vec3, i32)], creator_in_tree: bool) -> (World, u32, u32, Vec<u32>) {
     use crate::combat::perception::{DEFAULT_RANGE, creatures_near};
     let mut world = World::default();
-    let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
-    let me = world.add(ObjectType::Creature, "me", "me", area, [0.0; 3]);
+    let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+    let me = world.add(ObjectType::Creature, "me", "me", area, Vec3::ZERO);
     world.get_mut(me).unwrap().state.insert("group", 0);
     world.party_state.selection = vec![me];
     let ids: Vec<u32> = places
@@ -2926,7 +3062,7 @@ fn cluster_world(places: &[([f32; 3], i32)], creator_in_tree: bool) -> (World, u
     });
     let within = |&&o: &&u32| {
         let p = world.get(o).unwrap().position;
-        p[0] * p[0] + p[1] * p[1] + p[2] * p[2] <= DEFAULT_RANGE * DEFAULT_RANGE
+        p.x * p.x + p.y * p.y + p.z * p.z <= DEFAULT_RANGE * DEFAULT_RANGE
     };
     let walk: Vec<u32> = creator_in_tree
         .then_some(me)
@@ -2935,7 +3071,7 @@ fn cluster_world(places: &[([f32; 3], i32)], creator_in_tree: bool) -> (World, u
         .copied()
         .collect();
     assert_eq!(
-        creatures_near(&world, area, crate::RoomMask::ALL, [0.0; 3], DEFAULT_RANGE),
+        creatures_near(&world, area, crate::RoomMask::ALL, Vec3::ZERO, DEFAULT_RANGE),
         walk
     );
     (world, area, me, ids)
@@ -2961,7 +3097,7 @@ fn no_cluster() -> Location {
 #[test]
 fn get_cluster_center_pops_five_and_pushes_one_location() {
     use crate::vm::commands::GET_CLUSTER_CENTER;
-    let (mut world, area, me, _) = cluster_world(&[([5.0, 5.0, 0.0], 1)], true);
+    let (mut world, area, me, _) = cluster_world(&[(Vec3::new(5.0, 5.0, 0.0), 1)], true);
     // No tables: the radius is 0, so the enemy is a cluster of one.
     let args = [
         Value::Object(me),
@@ -2980,15 +3116,15 @@ fn get_cluster_center_pops_five_and_pushes_one_location() {
     assert_eq!(stack.len(), 2);
     assert_eq!(stack[0], Value::Int(7));
     let l = location_of(&world, &stack[1]);
-    assert_eq!((l.area, l.position, l.facing), (area, [5.0, 5.0, 0.0], 0.0));
+    assert_eq!((l.area, l.position, l.facing), (area, Vec3::new(5.0, 5.0, 0.0), 0.0));
 }
 
 /// A creator that is no creature (0x005D58C0 finds creatures only) or that has no area (0x00695180) gets the default
 /// location, area invalid.
 #[test]
 fn no_creature_or_no_area_gets_the_default_location() {
-    let (mut world, area, me, _) = cluster_world(&[([5.0, 5.0, 0.0], 1), ([6.0, 6.0, 0.0], 1)], true);
-    let p = world.add(ObjectType::Placeable, "p", "p", area, [0.0; 3]);
+    let (mut world, area, me, _) = cluster_world(&[(Vec3::new(5.0, 5.0, 0.0), 1), (Vec3::new(6.0, 6.0, 0.0), 1)], true);
+    let p = world.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
     assert_eq!(cluster_with(&mut world, &Areas, p, 1, 0), no_cluster());
     assert_eq!(cluster_with(&mut world, &Areas, me, 1, 0).area, area);
     world.get_mut(me).unwrap().area = 9_999;
@@ -3000,7 +3136,7 @@ fn no_creature_or_no_area_gets_the_default_location() {
 #[test]
 fn the_candidates_are_within_the_perception_range_and_a_stealthed_one_within_its_stealth_radius() {
     // (15, 20) and (18, 24): 25 and 30 m from the creator, 5 m apart.
-    let pair = [([15.0, 20.0, 0.0], 1), ([18.0, 24.0, 0.0], 1)];
+    let pair = [(Vec3::new(15.0, 20.0, 0.0), 1), (Vec3::new(18.0, 24.0, 0.0), 1)];
     let (mut world, area, me, _) = cluster_world(&pair, true);
     assert_eq!(cluster_with(&mut world, &param1(5.0), me, 2, 0).area, area);
     world.get_mut(me).unwrap().creature.perception_range = 29.0;
@@ -3008,7 +3144,8 @@ fn the_candidates_are_within_the_perception_range_and_a_stealthed_one_within_its
 
     // A stealthed enemy at its StealthRadius exactly, and a plain one beside it.
     let stealthed_at = |x: f32| {
-        let (mut world, area, me, ids) = cluster_world(&[([x, 0.0, 0.0], 1), ([3.5, 0.5, 0.0], 1)], true);
+        let (mut world, area, me, ids) =
+            cluster_world(&[(Vec3::new(x, 0.0, 0.0), 1), (Vec3::new(3.5, 0.5, 0.0), 1)], true);
         world.get_mut(ids[0]).unwrap().state.insert("stealth", 1);
         (cluster_with(&mut world, &param1(1.0), me, 2, 0).area, area)
     };
@@ -3022,7 +3159,7 @@ fn the_candidates_are_within_the_perception_range_and_a_stealthed_one_within_its
 /// for an AOE_Type of 1 (0x00671B6F); a pair 5 m apart is one cluster only within a radius of 5 or more.
 #[test]
 fn the_radius_is_the_abilitys_area() {
-    let pair = [([6.0, 8.0, 0.0], 1), ([9.0, 12.0, 0.0], 1)];
+    let pair = [(Vec3::new(6.0, 8.0, 0.0), 1), (Vec3::new(9.0, 12.0, 0.0), 1)];
     let found = |data: &Aoe| {
         let (mut world, area, me, _) = cluster_world(&pair, true);
         cluster_with(&mut world, data, me, 2, 0).area == area
@@ -3054,15 +3191,16 @@ fn the_radius_is_the_abilitys_area() {
 #[test]
 fn only_a_living_hostile_seeds_and_the_dead_join_none() {
     // Two allies: no seed, so not even a size of 0 finds a cluster.
-    let (mut world, _, me, _) = cluster_world(&[([5.0, 5.0, 0.0], 0), ([6.0, 6.0, 0.0], 0)], true);
+    let (mut world, _, me, _) = cluster_world(&[(Vec3::new(5.0, 5.0, 0.0), 0), (Vec3::new(6.0, 6.0, 0.0), 0)], true);
     assert_eq!(cluster_with(&mut world, &Areas, me, 0, 0), no_cluster());
     // Two enemies; the second killed after the rebuild.
-    let (mut world, area, me, ids) = cluster_world(&[([5.0, 5.0, 0.0], 1), ([6.0, 6.0, 0.0], 1)], true);
+    let (mut world, area, me, ids) =
+        cluster_world(&[(Vec3::new(5.0, 5.0, 0.0), 1), (Vec3::new(6.0, 6.0, 0.0), 1)], true);
     assert_eq!(cluster_with(&mut world, &Areas, me, 2, 0).area, area);
     world.set_dead_for_test(ids[1], true);
     assert_eq!(cluster_with(&mut world, &Areas, me, 2, 0), no_cluster());
     let l = cluster_with(&mut world, &Areas, me, 1, 0);
-    assert_eq!((l.area, l.position), (area, [5.0, 5.0, 0.0]));
+    assert_eq!((l.area, l.position), (area, Vec3::new(5.0, 5.0, 0.0)));
 }
 
 /// A candidate joins at a distance not above the radius (5 m apart joins at a radius of 5, in
@@ -3071,25 +3209,29 @@ fn only_a_living_hostile_seeds_and_the_dead_join_none() {
 /// 0/0 (0x006720C2).
 #[test]
 fn a_nan_radius_takes_no_member_not_even_the_seed() {
-    let (mut world, _, me, _) = cluster_world(&[([5.0, 5.0, 0.0], 1)], true);
+    let (mut world, _, me, _) = cluster_world(&[(Vec3::new(5.0, 5.0, 0.0), 1)], true);
     assert_eq!(cluster_with(&mut world, &param1(f32::NAN), me, 1, 0), no_cluster());
-    let (mut world, area, me, _) = cluster_world(&[([5.0, 5.0, 0.0], 1)], true);
+    let (mut world, area, me, _) = cluster_world(&[(Vec3::new(5.0, 5.0, 0.0), 1)], true);
     let l = cluster_with(&mut world, &param1(f32::NAN), me, 0, 0);
     assert_eq!(l.area, area);
-    assert!(l.position.iter().all(|c| c.is_nan()), "{:?}", l.position);
+    assert!(l.position.to_array().iter().all(|c| c.is_nan()), "{:?}", l.position);
 }
 
 /// The hold test (0x00671EAD-0x00671F64): a member after the seed is held to the new candidate by its distance from the
 /// seed, not from the candidate. S, then B and A within 5 m of S but 6.08 m from each other: S's cluster takes all three.
 #[test]
 fn a_member_after_the_seed_holds_by_its_distance_from_the_seed() {
-    let places = [([10.0, 10.0, 0.0], 1), ([14.8, 10.5, 0.0], 1), ([10.5, 14.8, 0.0], 1)];
+    let places = [
+        (Vec3::new(10.0, 10.0, 0.0), 1),
+        (Vec3::new(14.8, 10.5, 0.0), 1),
+        (Vec3::new(10.5, 14.8, 0.0), 1),
+    ];
     let (mut world, area, me, _) = cluster_world(&places, true);
     let l = cluster_with(&mut world, &param1(5.0), me, 3, 0);
     assert_eq!(l.area, area);
     assert_eq!(
         l.position,
-        [(10.0f32 + 14.8 + 10.5) / 3.0, (10.0f32 + 10.5 + 14.8) / 3.0, 0.0]
+        Vec3::new((10.0f32 + 14.8 + 10.5) / 3.0, (10.0f32 + 10.5 + 14.8) / 3.0, 0.0)
     );
 }
 
@@ -3097,25 +3239,25 @@ fn a_member_after_the_seed_holds_by_its_distance_from_the_seed() {
 #[test]
 fn the_score_is_enemies_less_allies_and_a_tie_goes_to_the_later() {
     // Three enemies and two allies together (score 1), then a pair of enemies (score 2): the pair, though it has fewer.
-    let mut places: Vec<([f32; 3], i32)> = [5.0f32, 5.4, 5.8, 6.2, 6.6]
+    let mut places: Vec<(Vec3, i32)> = [5.0f32, 5.4, 5.8, 6.2, 6.6]
         .iter()
         .zip([1, 0, 1, 0, 1])
-        .map(|(&x, g)| ([x, x, 0.0], g))
+        .map(|(&x, g)| (Vec3::new(x, x, 0.0), g))
         .collect();
-    places.extend([([12.0, 12.0, 0.0], 1), ([13.0, 13.0, 0.0], 1)]);
+    places.extend([(Vec3::new(12.0, 12.0, 0.0), 1), (Vec3::new(13.0, 13.0, 0.0), 1)]);
     let (mut world, area, me, _) = cluster_world(&places, true);
     let l = cluster_with(&mut world, &Areas, me, 2, 0);
-    assert_eq!((l.area, l.position), (area, [12.5, 12.5, 0.0]));
+    assert_eq!((l.area, l.position), (area, Vec3::new(12.5, 12.5, 0.0)));
     // Two pairs of enemies, each of score 2: the later.
     let pairs = [
-        ([5.0, 5.0, 0.0], 1),
-        ([6.0, 6.0, 0.0], 1),
-        ([12.0, 12.0, 0.0], 1),
-        ([13.0, 13.0, 0.0], 1),
+        (Vec3::new(5.0, 5.0, 0.0), 1),
+        (Vec3::new(6.0, 6.0, 0.0), 1),
+        (Vec3::new(12.0, 12.0, 0.0), 1),
+        (Vec3::new(13.0, 13.0, 0.0), 1),
     ];
     let (mut world, area, me, _) = cluster_world(&pairs, true);
     let l = cluster_with(&mut world, &Areas, me, 2, 0);
-    assert_eq!((l.area, l.position), (area, [12.5, 12.5, 0.0]));
+    assert_eq!((l.area, l.position), (area, Vec3::new(12.5, 12.5, 0.0)));
 }
 
 /// A cluster that would be best draws `Random(100)` (0x00671FFF) and is refused when the draw is below allies * ally fail,
@@ -3123,7 +3265,7 @@ fn the_score_is_enemies_less_allies_and_a_tie_goes_to_the_later() {
 #[test]
 fn an_ally_refuses_a_cluster_when_the_draw_is_below_allies_times_the_fail() {
     // One enemy and one ally beside it: one cluster, one draw.
-    let one = [([5.0, 5.0, 0.0], 1), ([6.0, 6.0, 0.0], 0)];
+    let one = [(Vec3::new(5.0, 5.0, 0.0), 1), (Vec3::new(6.0, 6.0, 0.0), 0)];
     let (mut twin, ..) = cluster_world(&one, true);
     let draw = twin.random_below(100);
     let found = |fail: i32| {
@@ -3133,7 +3275,11 @@ fn an_ally_refuses_a_cluster_when_the_draw_is_below_allies_times_the_fail() {
     assert!(found(draw));
     assert!(!found(draw + 1));
     // Two allies: 2 * 2^30 wraps to i32::MIN, below every draw; one less is above every draw.
-    let two = [([5.0, 5.0, 0.0], 1), ([5.5, 5.5, 0.0], 0), ([6.0, 6.0, 0.0], 0)];
+    let two = [
+        (Vec3::new(5.0, 5.0, 0.0), 1),
+        (Vec3::new(5.5, 5.5, 0.0), 0),
+        (Vec3::new(6.0, 6.0, 0.0), 0),
+    ];
     let found = |fail: i32| {
         let (mut world, area, me, _) = cluster_world(&two, true);
         cluster_with(&mut world, &Areas, me, 1, fail).area == area
@@ -3147,10 +3293,14 @@ fn an_ally_refuses_a_cluster_when_the_draw_is_below_allies_times_the_fail() {
 #[test]
 fn no_best_or_a_best_seeded_by_the_first_candidate_gives_the_default() {
     // E1 alone (score 1), then E2 with an ally (score 0): E1's is best.
-    let places = [([5.0, 5.0, 0.0], 1), ([9.0, 9.0, 0.0], 0), ([10.0, 10.0, 0.0], 1)];
+    let places = [
+        (Vec3::new(5.0, 5.0, 0.0), 1),
+        (Vec3::new(9.0, 9.0, 0.0), 0),
+        (Vec3::new(10.0, 10.0, 0.0), 1),
+    ];
     let (mut world, area, me, _) = cluster_world(&places, true);
     let l = cluster_with(&mut world, &Areas, me, 1, 0);
-    assert_eq!((l.area, l.position), (area, [5.0, 5.0, 0.0]));
+    assert_eq!((l.area, l.position), (area, Vec3::new(5.0, 5.0, 0.0)));
     // Two enemies wanted: none.
     assert_eq!(cluster_with(&mut world, &Areas, me, 2, 0), no_cluster());
     // The creator in no room is not in the tree, so E1 is the first candidate met.
@@ -3163,17 +3313,21 @@ fn no_best_or_a_best_seeded_by_the_first_candidate_gives_the_default() {
 /// E2 (candidates 1 to 3) sum slots 0 and 1, E1 and A, over 2.
 #[test]
 fn the_centre_sums_by_slot_leaving_out_ally_candidate_indices_over_the_enemies() {
-    let places = [([5.0, 5.0, 0.0], 1), ([5.5, 5.5, 0.0], 0), ([6.0, 6.0, 0.0], 1)];
+    let places = [
+        (Vec3::new(5.0, 5.0, 0.0), 1),
+        (Vec3::new(5.5, 5.5, 0.0), 0),
+        (Vec3::new(6.0, 6.0, 0.0), 1),
+    ];
     let (mut world, area, me, _) = cluster_world(&places, true);
     let l = cluster_with(&mut world, &Areas, me, 2, 0);
-    assert_eq!((l.area, l.position, l.facing), (area, [5.25, 5.25, 0.0], 0.0));
+    assert_eq!((l.area, l.position, l.facing), (area, Vec3::new(5.25, 5.25, 0.0), 0.0));
 }
 
 /// The only state it changes is the random stream: one draw for each cluster that reaches the ally test, an ally fail of
 /// 0 too, and none where no cluster has the size.
 #[test]
 fn it_draws_once_for_each_cluster_that_reaches_the_ally_test() {
-    let pair = [([5.0, 5.0, 0.0], 1), ([6.0, 6.0, 0.0], 1)];
+    let pair = [(Vec3::new(5.0, 5.0, 0.0), 1), (Vec3::new(6.0, 6.0, 0.0), 1)];
     let (mut twin, ..) = cluster_world(&pair, true);
     let draws: Vec<i32> = (0..3).map(|_| twin.random_below(100)).collect();
     let (mut world, _, me, ids) = cluster_world(&pair, true);
@@ -3190,9 +3344,9 @@ fn it_draws_once_for_each_cluster_that_reaches_the_ally_test() {
 #[test]
 fn a_visual_effects_location_and_the_traps() {
     let mut world = World::default();
-    let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
-    let me = world.add(ObjectType::Creature, "me", "me", area, [1.0, 2.0, 0.0]);
-    world.get_mut(me).unwrap().orientation = [0.0, 0.6, 0.8];
+    let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+    let me = world.add(ObjectType::Creature, "me", "me", area, Vec3::new(1.0, 2.0, 0.0));
+    world.get_mut(me).unwrap().orientation = Vec3::new(0.0, 0.6, 0.8);
     // ApplyEffectVisualEffect(me, me, 77, PERMANENT, 0.0, 0); then where it is, with the
     // effect GetEffects finds on it.
     run(
@@ -3228,7 +3382,7 @@ fn a_visual_effects_location_and_the_traps() {
         ],
     );
     let l = location_of(&world, &at[0]);
-    assert_eq!((l.area, l.position), (area, [1.0, 2.0, 0.0]));
+    assert_eq!((l.area, l.position), (area, Vec3::new(1.0, 2.0, 0.0)));
     // Its holder's +0x130 as it is (0x006647B4), a tilt kept.
     assert_eq!(l.orientation, Some(world.get(me).unwrap().orientation));
     // Held by an area (applied at a location): vectors 0 and 1 as position and orientation (0x00664768 to 0x00664786).
@@ -3236,7 +3390,7 @@ fn a_visual_effects_location_and_the_traps() {
         kind: EFFECT,
         id: world.keep(EngineData::Effect(crate::effects::EffectData {
             objects: vec![area],
-            vectors: vec![[3.0, 4.0, 5.0], [0.0, 0.6, 0.8]],
+            vectors: vec![Vec3::new(3.0, 4.0, 5.0), Vec3::new(0.0, 0.6, 0.8)],
             ..e.clone()
         })),
     });
@@ -3254,7 +3408,7 @@ fn a_visual_effects_location_and_the_traps() {
     let l = location_of(&world, &at[0]);
     assert_eq!(
         (l.area, l.position, l.orientation),
-        (area, [3.0, 4.0, 5.0], Some([0.0, 0.6, 0.8]))
+        (area, Vec3::new(3.0, 4.0, 5.0), Some(Vec3::new(0.0, 0.6, 0.8)))
     );
     // Not a visual effect: the default location.
     let other = Value::Engine(Engine {
@@ -3278,8 +3432,8 @@ fn a_visual_effects_location_and_the_traps() {
         "area none, both vectors zero (0x007ABD00)"
     );
     // The trap fields are a placeable's alone.
-    let trap = world.add(ObjectType::Placeable, "t", "t", area, [0.0; 3]);
-    let trigger = world.add(ObjectType::Trigger, "g", "g", area, [0.0; 3]);
+    let trap = world.add(ObjectType::Placeable, "t", "t", area, Vec3::ZERO);
+    let trigger = world.add(ObjectType::Trigger, "g", "g", area, Vec3::ZERO);
     for o in [trap, trigger] {
         world.get_mut(o).unwrap().state.insert("trap_detection_difficulty", 12);
         run(
@@ -3337,8 +3491,8 @@ fn placeable_and_aoe_fields_by_the_objects_kind() {
     use Value::{Int as I, Object as O};
     let mut world = World::default();
     let area = area_with(&mut world);
-    let chest = world.add(ObjectType::Placeable, "chest", "chest", area, [0.0; 3]);
-    let c = world.add(ObjectType::Creature, "c", "c", area, [0.0; 3]);
+    let chest = world.add(ObjectType::Placeable, "chest", "chest", area, Vec3::ZERO);
+    let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
     for o in [chest, c] {
         let w = world.get_mut(o).unwrap();
         w.state.insert("pick_lock_level", 30);
@@ -3426,7 +3580,7 @@ fn the_conversation_globals_are_the_last_actions() {
     use Value::Int as I;
     let mut world = World::default();
     let area = area_with(&mut world);
-    let c = world.add(ObjectType::Creature, "c", "c", area, [0.0; 3]);
+    let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
     assert_eq!(call(&mut world, c, 344, &[]), [I(0)]);
     assert_eq!(call(&mut world, c, 443, &[]), [I(0)]);
     world.conversation_globals = crate::world::ConversationGlobals {
@@ -3448,7 +3602,7 @@ fn dialogue_mode_deactivates_those_grouped_hostile_and_reactivates_exactly_them(
     let mut world = World::default();
     let area = area_with(&mut world);
     let creature = |world: &mut World, tag: &str, group: i32| {
-        let c = world.add(ObjectType::Creature, tag, tag, area, [0.0; 3]);
+        let c = world.add(ObjectType::Creature, tag, tag, area, Vec3::ZERO);
         world.get_mut(c).unwrap().state.insert("group", group);
         crate::combat::perception::cache_hostility(world, c);
         world.set_dead_for_test(c, false);
@@ -3462,7 +3616,7 @@ fn dialogue_mode_deactivates_those_grouped_hostile_and_reactivates_exactly_them(
     // Grouped friendly (group 3), then made hostile in the matrix: the exe's cache does not follow, but for a creature
     // of the controlled creature's area, whose cache the change refreshes.
     let later = creature(&mut world, "later", 3);
-    let far_area = world.add(ObjectType::Area, "far", "far", world.module(), [0.0; 3]);
+    let far_area = world.add(ObjectType::Area, "far", "far", world.module(), Vec3::ZERO);
     let afar = creature(&mut world, "afar", 3);
     world.get_mut(afar).unwrap().area = far_area;
     world.set_hostile(0, 3, true);
@@ -3499,8 +3653,8 @@ fn dialogue_mode_deactivates_those_grouped_hostile_and_reactivates_exactly_them(
 fn the_visible_list_keeps_registration_order_and_drops_what_has_faded_out() {
     let mut world = World::default();
     let area = area_with(&mut world);
-    let a = world.add(ObjectType::Creature, "a", "a", area, [0.0; 3]);
-    let b = world.add(ObjectType::Creature, "b", "b", area, [0.0; 3]);
+    let a = world.add(ObjectType::Creature, "a", "a", area, Vec3::ZERO);
+    let b = world.add(ObjectType::Creature, "b", "b", area, Vec3::ZERO);
     let position = |w: &World, id| w.visible_order().iter().position(|&x| x == id).unwrap();
     assert!(position(&world, a) < position(&world, b));
     crate::party::set_visible(&mut world, a, false, 0.0, 0.0);
@@ -3538,7 +3692,7 @@ fn a_made_creature_fades_in_when_the_band_pass_shows_it() {
 fn a_queued_jump_goes_to_the_place_reachable_and_in_front() {
     let mut world = World::default();
     let area = area_with(&mut world);
-    let c = world.add(ObjectType::Creature, "c", "c", area, [0.0; 3]);
+    let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
     world.get_mut(c).unwrap().set_facing(40.0);
     let wait = crate::commands::CommandData {
         kind: crate::commands::WAIT,
@@ -3547,7 +3701,7 @@ fn a_queued_jump_goes_to_the_place_reachable_and_in_front() {
     };
     world.add_command(c, wait);
     let gda = Some(&crate::commands::queue::CommandsGda as &dyn crate::world::game::Data);
-    assert!(world.queue_jump_to_location(gda, c, [3.0, 4.0, 0.0], area, true, true));
+    assert!(world.queue_jump_to_location(gda, c, Vec3::new(3.0, 4.0, 0.0), area, true, true));
     let queue = &world.get(c).unwrap().commands;
     assert_eq!(queue.len(), 2);
     let first = &queue[0];
@@ -3555,18 +3709,18 @@ fn a_queued_jump_goes_to_the_place_reachable_and_in_front() {
     assert!(first.flag(0));
     let at = first.location.unwrap();
     // The second vector is the object's +0x130 as it is (0x0073D080).
-    assert_eq!((at.area, at.position), (area, [3.0, 4.0, 0.0]));
+    assert_eq!((at.area, at.position), (area, Vec3::new(3.0, 4.0, 0.0)));
     assert_eq!(at.vector(), world.get(c).unwrap().orientation);
     assert!((at.facing - 40.0).abs() < 1e-3);
     assert_eq!(queue[1].kind, crate::commands::WAIT);
-    assert!(world.queue_jump_to_location(gda, c, [5.0, 6.0, 0.0], area, false, false));
+    assert!(world.queue_jump_to_location(gda, c, Vec3::new(5.0, 6.0, 0.0), area, false, false));
     let queue = &world.get(c).unwrap().commands;
     assert_eq!(
         queue.iter().map(|q| q.kind).collect::<Vec<_>>(),
         [crate::commands::WAIT, crate::commands::JUMP_TO_LOCATION]
     );
     assert!(!queue[1].flag(0), "the flag is the caller's");
-    assert!(!world.queue_jump_to_location(gda, OBJECT_INVALID, [0.0; 3], area, true, true));
+    assert!(!world.queue_jump_to_location(gda, OBJECT_INVALID, Vec3::ZERO, area, true, true));
 }
 
 /// `EnablevEvent` (`CCObject::SetEventEnabled` 0x00698C00) switches one event type off and on for one object; the others pass.
@@ -3574,8 +3728,8 @@ fn a_queued_jump_goes_to_the_place_reachable_and_in_front() {
 fn an_event_type_switched_off_stays_off_for_that_object_alone() {
     let mut world = World::default();
     let area = area_with(&mut world);
-    let a = world.add(ObjectType::Creature, "a", "a", area, [0.0; 3]);
-    let b = world.add(ObjectType::Creature, "b", "b", area, [0.0; 3]);
+    let a = world.add(ObjectType::Creature, "a", "a", area, Vec3::ZERO);
+    let b = world.add(ObjectType::Creature, "b", "b", area, Vec3::ZERO);
     world.set_event_enabled(a, 7, false);
     assert!(world.get(a).unwrap().disabled_events.contains(&7));
     assert!(world.get(b).unwrap().disabled_events.is_empty());
@@ -3591,8 +3745,8 @@ fn an_event_type_switched_off_stays_off_for_that_object_alone() {
 fn what_was_attached_to_a_destroyed_object_loses_its_owner() {
     let mut world = World::default();
     let area = area_with(&mut world);
-    let owner = world.add(ObjectType::Creature, "o", "o", area, [0.0; 3]);
-    let aoe = world.add(ObjectType::AreaOfEffect, "a", "", area, [0.0; 3]);
+    let owner = world.add(ObjectType::Creature, "o", "o", area, Vec3::ZERO);
+    let aoe = world.add(ObjectType::AreaOfEffect, "a", "", area, Vec3::ZERO);
     world.get_mut(aoe).unwrap().aoe.as_mut().unwrap().owner = owner;
     world.destroy(owner);
     assert_eq!(world.get(aoe).unwrap().aoe.as_ref().unwrap().owner, OBJECT_INVALID);
@@ -3604,7 +3758,7 @@ fn what_was_attached_to_a_destroyed_object_loses_its_owner() {
 fn a_vfx_instant_event_plays_its_row_once_and_keeps_nothing() {
     let mut world = World::default();
     let area = area_with(&mut world);
-    let c = world.add(ObjectType::Creature, "c", "c", area, [0.0; 3]);
+    let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
     {
         let mut f = Functions::new(&mut world);
         f.anim_event_vfx_instant(c, "0", true);
@@ -3627,9 +3781,9 @@ fn a_vfx_instant_event_plays_its_row_once_and_keeps_nothing() {
 fn an_object_without_a_group_has_the_constructors_minus_one() {
     let mut world = World::default();
     let area = area_with(&mut world);
-    let item = world.add(ObjectType::Item, "i", "i", area, [0.0; 3]);
-    let loner = world.add(ObjectType::Creature, "l", "l", area, [0.0; 3]);
-    let foe = world.add(ObjectType::Creature, "f", "f", area, [1.0, 0.0, 0.0]);
+    let item = world.add(ObjectType::Item, "i", "i", area, Vec3::ZERO);
+    let loner = world.add(ObjectType::Creature, "l", "l", area, Vec3::ZERO);
+    let foe = world.add(ObjectType::Creature, "f", "f", area, Vec3::new(1.0, 0.0, 0.0));
     world.get_mut(foe).unwrap().state.insert("group", 1);
     assert_eq!(crate::combat::perception::group(&world, item), -1);
     assert_eq!(crate::combat::perception::group(&world, loner), -1);
@@ -3659,7 +3813,7 @@ fn a_plot_summary_with_the_close_marker_first_is_the_rest_after_the_open_one() {
 fn a_visibility_target_of_hidden_fades_the_object_out() {
     let mut w = World::default();
     let area = area_with(&mut w);
-    let id = w.add(ObjectType::Placeable, "p", "p", area, [0.0; 3]);
+    let id = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
     assert_eq!(crate::party::scene_alpha(&w, id), 1.0);
     crate::party::set_visibility_target(&mut w, id, false);
     crate::party::tick_scene(&mut w, 0.25, 0.25);
@@ -3694,7 +3848,7 @@ impl crate::world::game::Data for Conversations {
 fn begin_conversation_answers_whether_the_file_opens() {
     let mut world = World::default();
     let area = area_with(&mut world);
-    let talker = world.add(ObjectType::Creature, "talker", "talker", area, [0.0; 3]);
+    let talker = world.add(ObjectType::Creature, "talker", "talker", area, Vec3::ZERO);
     world.set_dead_for_test(talker, false);
     let hero = world.hero();
     let data = Conversations(&["talker_own"]);
@@ -3736,8 +3890,8 @@ fn begin_conversation_answers_whether_the_file_opens() {
 #[test]
 fn a_destroyed_object_asks_for_its_visual_effects_to_stop_gracefully() {
     let mut world = World::default();
-    let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
-    let c = world.add(ObjectType::Creature, "c", "c", area, [0.0; 3]);
+    let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+    let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
     assert!(world.vfx_removals.is_empty());
     world.destroy(c);
     assert_eq!(world.vfx_removals, [c]);
@@ -3771,16 +3925,16 @@ impl crate::Data for Heights {
 fn update_room_starts_the_ray_at_the_objects_height() {
     use crate::test_support::{creature, world};
     let (mut w, area) = world();
-    let man = creature(&mut w, area, 0, [0.0; 3]);
+    let man = creature(&mut w, area, 0, Vec3::ZERO);
     w.get_mut(man).unwrap().appearance = 1;
-    let woman = creature(&mut w, area, 0, [0.0; 3]);
+    let woman = creature(&mut w, area, 0, Vec3::ZERO);
     w.get_mut(woman).unwrap().appearance = 1;
     w.get_mut(woman).unwrap().state.insert("gender", 2);
-    let unknown = creature(&mut w, area, 0, [0.0; 3]);
+    let unknown = creature(&mut w, area, 0, Vec3::ZERO);
     w.get_mut(unknown).unwrap().appearance = 99;
-    let chest = w.add(ObjectType::Placeable, "p", "p", area, [0.0, 0.0, 3.0]);
+    let chest = w.add(ObjectType::Placeable, "p", "p", area, Vec3::new(0.0, 0.0, 3.0));
     w.get_mut(chest).unwrap().appearance = 7;
-    let waypoint = w.add(ObjectType::Waypoint, "w", "w", area, [0.0; 3]);
+    let waypoint = w.add(ObjectType::Waypoint, "w", "w", area, Vec3::ZERO);
     let d: Option<&dyn crate::Data> = Some(&Heights);
     assert_eq!(get_height(&w, d, man, true), 1.75);
     assert_eq!(get_height(&w, d, woman, true), 1.6);
@@ -3822,7 +3976,7 @@ fn get_placeable_popup_text_0x0065f2e0_resolves_the_loc_string() {
     use crate::{Functions, Machine, Op, Script, Value};
     let (mut w, area) = world();
     let hero = w.hero();
-    let p = w.add(ObjectType::Placeable, "p", "p", area, [0.0; 3]);
+    let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
     w.get_mut(p).unwrap().state.insert("popup_strref", 77);
     let ops = vec![
         Op::Const(O(p)),
@@ -3843,6 +3997,7 @@ fn get_placeable_popup_text_0x0065f2e0_resolves_the_loc_string() {
 
 // A pooled creature taken for a created object (`CCCreature::ResetPooledCreature` 0x006AB900, from `CCArea::CreateObject` and the CREATEOBJECT handler).
 mod pooled_creature {
+    use crate::math::Vec3;
     use crate::test_support::world;
     use crate::{Functions, Location, ObjectType};
 
@@ -3856,7 +4011,7 @@ mod pooled_creature {
             "pool_hurlock0",
             "hurlock",
             area,
-            [65505.0, 65505.0, 0.0],
+            Vec3::new(65505.0, 65505.0, 0.0),
         );
         w.get_mut(id).unwrap().active = false;
         w.ensure_pool_ref(id, "hurlock.utc");
@@ -3867,7 +4022,7 @@ mod pooled_creature {
     fn here(area: u32) -> Location {
         Location {
             area,
-            position: [3.0, 4.0, 0.0],
+            position: Vec3::new(3.0, 4.0, 0.0),
             facing: 90.0,
             orientation: None,
         }
@@ -3889,7 +4044,7 @@ mod pooled_creature {
     #[test]
     fn reset_pooled_creature_renews_its_place_in_its_team_0x006ab9f6() {
         let (mut w, area, id) = pooled_world();
-        let other = w.add(ObjectType::Creature, "other", "other", area, [0.0; 3]);
+        let other = w.add(ObjectType::Creature, "other", "other", area, Vec3::ZERO);
         for (o, seq) in [(id, 1), (other, 2)] {
             let x = w.get_mut(o).unwrap();
             x.state.insert("team", 2);

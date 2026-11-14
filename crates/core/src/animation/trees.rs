@@ -892,6 +892,7 @@ mod ability_animation_tests {
 mod weapon_tree_tests {
     use super::*;
     use crate::TreeOrder;
+    use crate::math::Vec3;
     use crate::script_commands::{EQUIP_ITEM, UNEQUIP_ITEM};
     use crate::{Data, DrawnHand, ObjectType, World};
     use std::collections::HashMap;
@@ -1059,7 +1060,7 @@ mod weapon_tree_tests {
     fn update_weapon_trees_sets_the_hands_and_asks_for_the_move_0x006a590d() {
         let mut w = World::default();
         let module = w.module();
-        let c = w.add(ObjectType::Creature, "c", "c", module, [0.0; 3]);
+        let c = w.add(ObjectType::Creature, "c", "c", module, Vec3::ZERO);
         let orders = |w: &mut World| std::mem::take(&mut w.get_mut(c).unwrap().creature.tree_orders);
         crate::equip_animation_event(w.get_mut(c).unwrap(), 3);
         assert!(crate::hand_drawn(w.get(c).unwrap(), true) && !crate::hand_drawn(w.get(c).unwrap(), false));
@@ -1086,7 +1087,7 @@ mod weapon_tree_tests {
     fn refresh_wielded_weapons_asks_the_trees_0x006a6640() {
         let mut w = World::default();
         let module = w.module();
-        let c = w.add(ObjectType::Creature, "c", "c", module, [0.0; 3]);
+        let c = w.add(ObjectType::Creature, "c", "c", module, Vec3::ZERO);
         let orders = |w: &mut World| std::mem::take(&mut w.get_mut(c).unwrap().creature.tree_orders);
         crate::equip_animation_event(w.get_mut(c).unwrap(), 3);
         orders(&mut w);
@@ -1216,9 +1217,9 @@ mod weapon_tree_tests {
     fn wearer(w: &mut World, base_item: i32, appearance: i32) -> (u32, u32) {
         use crate::{ItemData, ItemTemplate};
         let module = w.module();
-        let c = w.add(ObjectType::Creature, "c", "c", module, [0.0; 3]);
+        let c = w.add(ObjectType::Creature, "c", "c", module, Vec3::ZERO);
         w.get_mut(c).unwrap().appearance = appearance;
-        let item = w.add(ObjectType::Item, "i", "i", module, [0.0; 3]);
+        let item = w.add(ObjectType::Item, "i", "i", module, Vec3::ZERO);
         let mut data = ItemData::of(&ItemTemplate {
             base_item,
             stack: 1,
@@ -1315,7 +1316,7 @@ mod weapon_tree_tests {
     fn only_the_equip_events_move_the_hands_0x006aac00() {
         let mut w = World::default();
         let module = w.module();
-        let c = w.add(ObjectType::Creature, "c", "c", module, [0.0; 3]);
+        let c = w.add(ObjectType::Creature, "c", "c", module, Vec3::ZERO);
         crate::equip_animation_event(w.get_mut(c).unwrap(), 3);
         let orders = w.get(c).unwrap().creature.tree_orders.clone();
         for id in [0, 1, 2, 7, 11, 13] {
@@ -1339,7 +1340,7 @@ mod weapon_tree_tests {
         cells.put(ABILITIES, MODE, "BlendTree", "mode");
         let mut w = World::default();
         let module = w.module();
-        let c = w.add(ObjectType::Creature, "c", "c", module, [0.0; 3]);
+        let c = w.add(ObjectType::Creature, "c", "c", module, Vec3::ZERO);
         let mut f = crate::Functions::new(&mut w);
         f.data = Some(&cells);
         f.set_modal_ability(c, MODE, true, false);

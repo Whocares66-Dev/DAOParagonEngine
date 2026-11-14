@@ -14,6 +14,7 @@
 //!   (CCCreature::vfunction69 0x006BB890, [`Blocked::tick`]).
 
 use crate::commands::{CommandData, FLAG_RUN, Location, MOVE_TO_LOCATION, PLAY_ANIMATION, WAIT};
+use crate::math::Vec3;
 use crate::vm::functions::Functions;
 use crate::world::World;
 
@@ -134,37 +135,11 @@ fn radius(f: &Functions<'_>, o: u32) -> f32 {
     (0.6 * crate::combat::attack::per_space(f, o)).max(0.1)
 }
 
-fn sub(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
-    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
-}
-
-fn add(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
-    [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
-}
-
-fn scale(a: [f32; 3], s: f32) -> [f32; 3] {
-    [a[0] * s, a[1] * s, a[2] * s]
-}
-
-fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-}
-
-/// Vector4::Normalized (0x00451A30): a vector of squared length 1e-6 or less gives (1, 0, 0) (DAOLib 1e13674).
-fn normalized(a: [f32; 3]) -> [f32; 3] {
-    let l2 = dot(a, a);
-    if l2 <= 1e-6 {
-        [1.0, 0.0, 0.0]
-    } else {
-        scale(a, 1.0 / l2.sqrt())
-    }
-}
-
 /// The point of the line through `a` and `b` nearest `p`: `Geometry::ProjectOnLine` (0x004EE610), t not clamped.
 /// `a` + t * (`b` - `a`) with t = (`p` - `a`) . (`b` - `a`) / |`b` - `a`|², 0 where that length is 0 (the `FUCOM` at
 /// 0x004EE6AE; a NaN divides).
-pub fn project_on_line(a: [f32; 3], b: [f32; 3], p: [f32; 3]) -> [f32; 3] {
-    let ([ax, ay, az], [bx, by, bz], [px, py, pz]) = (a, b, p);
+pub fn project_on_line(a: Vec3, b: Vec3, p: Vec3) -> Vec3 {
+    let (Vec3 { x: ax, y: ay, z: az }, Vec3 { x: bx, y: by, z: bz }, Vec3 { x: px, y: py, z: pz }) = (a, b, p);
     // b - a by SUBPS (0x004EE654).
     let (abx, aby, abz) = (bx - ax, by - ay, bz - az);
     let wide = |v: f32| f64::from(v);
@@ -183,33 +158,33 @@ pub fn project_on_line(a: [f32; 3], b: [f32; 3], p: [f32; 3]) -> [f32; 3] {
         len2
     };
     // Each t * (b - a) stored as a float (0x004EE700-0x004EE710), added to `a` by ADDPS (0x004EE719).
-    [ax + t * abx, ay + t * aby, az + t * abz]
+    Vec3::new(ax + t * abx, ay + t * aby, az + t * abz)
 }
 
 /// `v`'s length in x and y, z ignored: `Vector3::Length2D` (0x00679FB0). The squares and their sum kept on the x87 stack
 /// (wider than a float, done in f64 here), the sum stored as a float (0x00679FDF), so one past a float's range is
 /// infinite, then its root stored as a float (0x00679FEC). A NaN in x or y gives NaN.
-pub fn length_2d(v: [f32; 3]) -> f32 {
+pub fn length_2d(v: Vec3) -> f32 {
     let wide = |c: f32| f64::from(c);
-    ((wide(v[1]) * wide(v[1]) + wide(v[0]) * wide(v[0])) as f32).sqrt()
+    ((wide(v.y) * wide(v.y) + wide(v.x) * wide(v.x)) as f32).sqrt()
 }
 
 /// The probe (0x007A3810's head, 0x007A3854-0x007A38C7): the walker's place moved along `delta`'s 3-D direction by
 /// its length in x and y (0x00679FB0), at most [`PROBE_REACH`]; so the probe's z moves too (DAOLib 1e13674).
-pub fn probe(at: [f32; 3], delta: [f32; 3]) -> [f32; 3] {
+pub fn probe(at: Vec3, delta: Vec3) -> Vec3 {
     let d = length_2d(delta).min(PROBE_REACH);
-    add(at, scale(normalized(delta), d))
+    at + (delta.normalized() * d)
 }
 
 /// How many points of the segment `a`-`b` lie on the sphere about `centre`: `Geometry::SegmentSphereIntersections`
 /// (0x004EE730), the roots t of |`a` + t (`b` - `a`) - `centre`|² = r² with t in [0, 1] (a NaN in neither). A
 /// discriminant of exactly 0 counts its one root once; one under 0, or NaN, none. The points it writes are not kept:
 /// its one caller (`CCArea::CreaturesInTheWay` 0x0073F230) reads only the count.
-pub fn segment_meets_sphere(centre: [f32; 3], r: f32, a: [f32; 3], b: [f32; 3]) -> usize {
+pub fn segment_meets_sphere(centre: Vec3, r: f32, a: Vec3, b: Vec3) -> usize {
     let wide = |v: f32| f64::from(v);
     // b - a and a - centre by SUBPS (0x004EE74D, 0x004EE762).
-    let [dx, dy, dz] = sub(b, a);
-    let [mx, my, mz] = sub(a, centre);
+    let Vec3 { x: dx, y: dy, z: dz } = b - a;
+    let Vec3 { x: mx, y: my, z: mz } = a - centre;
     // Each product and sum kept on the x87 stack (the sums wider than a float, done in f64 here), each dot stored as a
     // float: d.d (0x004EE796), m.d (0x004EE7BA), m.m (0x004EE7E7).
     let qa = ((wide(dy) * wide(dy) + wide(dx) * wide(dx)) + wide(dz) * wide(dz)) as f32;
@@ -241,31 +216,31 @@ pub fn segment_meets_sphere(centre: [f32; 3], r: f32, a: [f32; 3], b: [f32; 3]) 
 #[derive(Clone, Copy, Debug)]
 pub struct Near {
     pub id: u32,
-    pub at: [f32; 3],
+    pub at: Vec3,
     pub radius: f32,
 }
 
 /// Which of `near` are in the way of a walker at `at` of stamp radius `r` toward `probe` (0x0073F230's test, in the
 /// list's order).
-pub fn in_the_way(at: [f32; 3], r: f32, probe: [f32; 3], near: &[Near]) -> Vec<u32> {
-    let dir = normalized(sub(probe, at));
-    let side = [r * dir[1], -dir[0] * r, 0.0];
-    let end = add(probe, scale(dir, r));
+pub fn in_the_way(at: Vec3, r: f32, probe: Vec3, near: &[Near]) -> Vec<u32> {
+    let dir = (probe - at).normalized();
+    let side = Vec3::new(r * dir.y, -dir.x * r, 0.0);
+    let end = probe + dir * r;
     near.iter()
         .filter(|b| {
-            let ahead = dot(sub(b.at, at), dir);
+            let ahead = (b.at - at).dot(dir);
             // Ahead (a NaN goes the behind way: the JP at 0x0073F3D0): the stretch's centre line, then, for a walker
             // wider than 0.2 m, its sides.
             if ahead >= 0.0
                 && (segment_meets_sphere(b.at, b.radius, at, end) > 0
                     || r > NARROW
-                        && (segment_meets_sphere(b.at, b.radius, add(at, side), add(end, side)) > 0
-                            || segment_meets_sphere(b.at, b.radius, sub(at, side), sub(end, side)) > 0))
+                        && (segment_meets_sphere(b.at, b.radius, at + side, end + side) > 0
+                            || segment_meets_sphere(b.at, b.radius, at - side, end - side) > 0))
             {
                 return true;
             }
             // The near test (0x0073F4F2), in x and y: kept while the walker or the probe is on its disc.
-            let flat = |p: [f32; 3]| (b.at[0] - p[0]).powi(2) + (b.at[1] - p[1]).powi(2);
+            let flat = |p: Vec3| (b.at.x - p.x).powi(2) + (b.at.y - p.y).powi(2);
             let r2 = b.radius * b.radius;
             !(r2 < flat(at) && r2 < flat(probe))
         })
@@ -361,8 +336,8 @@ fn pushable(f: &Functions<'_>, b: u32, in_combat: &dyn Fn(&World, u32) -> bool) 
 fn push(
     f: &mut Functions<'_>,
     mover: u32,
-    at: [f32; 3],
-    probe: [f32; 3],
+    at: Vec3,
+    probe: Vec3,
     b: u32,
     in_combat: &dyn Fn(&World, u32) -> bool,
 ) -> bool {
@@ -373,9 +348,9 @@ fn push(
         return false;
     };
     let p = project_on_line(at, probe, there);
-    let away = normalized(add(normalized(sub(there, p)), normalized(sub(there, at))));
+    let away = ((there - p).normalized() + (there - at).normalized()).normalized();
     let spaces = crate::combat::attack::per_space(f, mover) + crate::combat::attack::per_space(f, b);
-    let spot = add(p, scale(away, spaces));
+    let spot = p + (away * spaces);
     let reach = PUSH_REACH * crate::combat::attack::per_space(f, b);
     let probe_b = f.safe_probe(b, false);
     let Some(Some(found)) = f.data.and_then(|d| d.snap_location(spot, reach, None, &probe_b)) else {
@@ -415,8 +390,8 @@ fn push(
 pub fn judge(
     f: &mut Functions<'_>,
     mover: u32,
-    at: [f32; 3],
-    probe: [f32; 3],
+    at: Vec3,
+    probe: Vec3,
     list: &[u32],
     follow: bool,
     in_combat: &dyn Fn(&World, u32) -> bool,
@@ -493,8 +468,8 @@ pub fn react(world: &mut World, blocked: &mut Blocked, mover: u32, list: &[u32])
 pub fn step(
     f: &mut Functions<'_>,
     mover: u32,
-    at: [f32; 3],
-    delta: [f32; 3],
+    at: Vec3,
+    delta: Vec3,
     follow: bool,
     fighting: bool,
     blocked: &mut Blocked,
@@ -530,8 +505,8 @@ pub fn step(
 pub fn drive(
     f: &mut Functions<'_>,
     mover: u32,
-    at: [f32; 3],
-    direction: [f32; 3],
+    at: Vec3,
+    direction: Vec3,
     in_combat: &dyn Fn(&World, u32) -> bool,
     view: &dyn Fn(&World, u32, u32) -> bool,
 ) {
@@ -547,60 +522,67 @@ pub fn drive(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::math::Vec2;
     use crate::world::ObjectType;
 
-    fn disc(id: u32, at: [f32; 3], radius: f32) -> Near {
+    fn disc(id: u32, at: Vec3, radius: f32) -> Near {
         Near { id, at, radius }
     }
 
     #[test]
     fn the_probe_goes_a_quarter_metre_at_most() {
-        assert_eq!(probe([0.0; 3], [0.0, 3.0, 0.0]), [0.0, 0.25, 0.0]);
+        assert_eq!(probe(Vec3::ZERO, Vec3::new(0.0, 3.0, 0.0)), Vec3::new(0.0, 0.25, 0.0));
         // The step is the xy length's, the direction 3-D: a waypoint 0.1 m away and 0.1 m up moves the probe 0.1 m along
         // the slope.
-        let p = probe([0.0; 3], [0.1, 0.0, 0.1]);
+        let p = probe(Vec3::ZERO, Vec3::new(0.1, 0.0, 0.1));
         assert!(
-            (p[0] - 0.1 / 2f32.sqrt()).abs() < 1e-6 && (p[2] - 0.1 / 2f32.sqrt()).abs() < 1e-6,
+            (p.x - 0.1 / 2f32.sqrt()).abs() < 1e-6 && (p.z - 0.1 / 2f32.sqrt()).abs() < 1e-6,
             "{p:?}"
         );
         // On the waypoint: Normalized's (1, 0, 0), a step of 0.
-        assert_eq!(probe([1.0, 2.0, 0.0], [0.0; 3]), [1.0, 2.0, 0.0]);
-        assert_eq!(normalized([0.0, 0.0005, 0.0]), [1.0, 0.0, 0.0]);
-        let p = probe([1.0, 1.0, 0.0], [0.1, 0.0, 0.0]);
-        assert!((p[0] - 1.1).abs() < 1e-6 && p[1] == 1.0);
+        assert_eq!(probe(Vec3::new(1.0, 2.0, 0.0), Vec3::ZERO), Vec3::new(1.0, 2.0, 0.0));
+        assert_eq!(Vec3::new(0.0, 0.0005, 0.0).normalized(), Vec3::new(1.0, 0.0, 0.0));
+        let p = probe(Vec3::new(1.0, 1.0, 0.0), Vec3::new(0.1, 0.0, 0.0));
+        assert!((p.x - 1.1).abs() < 1e-6 && p.y == 1.0);
     }
 
     #[test]
     fn a_creature_on_the_stretch_ahead_is_in_the_way() {
-        let at = [0.0; 3];
-        let p = probe(at, [0.0, 2.0, 0.0]);
+        let at = Vec3::ZERO;
+        let p = probe(at, Vec3::new(0.0, 2.0, 0.0));
         // The stretch runs to the probe and the walker's radius beyond, 0.25 + 0.21 = 0.46; a human's disc of 0.21 meets
         // it from 0.6 m, not from 0.8 m.
         let list = in_the_way(
             at,
             0.21,
             p,
-            &[disc(5, [0.0, 0.6, 0.0], 0.21), disc(6, [0.0, 0.8, 0.0], 0.21)],
+            &[
+                disc(5, Vec3::new(0.0, 0.6, 0.0), 0.21),
+                disc(6, Vec3::new(0.0, 0.8, 0.0), 0.21),
+            ],
         );
         assert_eq!(list, vec![5]);
     }
 
     #[test]
     fn a_wide_walker_minds_its_sides_a_narrow_one_does_not() {
-        let at = [0.0; 3];
-        let p = probe(at, [0.0, 2.0, 0.0]);
+        let at = Vec3::ZERO;
+        let p = probe(at, Vec3::new(0.0, 2.0, 0.0));
         // 0.3 m off the line, its disc 0.15: the centre line misses it; the side lines, 0.21 off, meet it.
-        let off = disc(5, [0.3, 0.3, 0.0], 0.15);
+        let off = disc(5, Vec3::new(0.3, 0.3, 0.0), 0.15);
         assert_eq!(in_the_way(at, 0.21, p, &[off]), vec![5]);
         assert!(in_the_way(at, 0.2, p, &[off]).is_empty());
     }
 
     #[test]
     fn behind_only_an_overlap_counts() {
-        let at = [0.0; 3];
-        let p = probe(at, [0.0, 2.0, 0.0]);
-        assert!(in_the_way(at, 0.21, p, &[disc(5, [0.0, -0.5, 0.0], 0.21)]).is_empty());
-        assert_eq!(in_the_way(at, 0.21, p, &[disc(5, [0.0, -0.1, 0.0], 0.21)]), vec![5]);
+        let at = Vec3::ZERO;
+        let p = probe(at, Vec3::new(0.0, 2.0, 0.0));
+        assert!(in_the_way(at, 0.21, p, &[disc(5, Vec3::new(0.0, -0.5, 0.0), 0.21)]).is_empty());
+        assert_eq!(
+            in_the_way(at, 0.21, p, &[disc(5, Vec3::new(0.0, -0.1, 0.0), 0.21)]),
+            vec![5]
+        );
     }
 
     #[test]
@@ -622,13 +604,13 @@ mod tests {
         assert_eq!(b, Blocked::Clear);
     }
 
-    fn creature(world: &mut World, at: [f32; 3]) -> u32 {
+    fn creature(world: &mut World, at: Vec3) -> u32 {
         let o = world.add(ObjectType::Creature, "c", "c", 1, at);
         world.get_mut(o).unwrap().active = true;
         o
     }
 
-    fn member(world: &mut World, at: [f32; 3]) -> u32 {
+    fn member(world: &mut World, at: Vec3) -> u32 {
         let o = creature(world, at);
         crate::party::restore_follower_state(world, o, 1);
         // Its party byte (+0xC95), as its update makes it.
@@ -639,7 +621,7 @@ mod tests {
     #[test]
     fn strangers_roll_to_wait_or_search_again_by_how_many_are_in_the_way() {
         let mut world = World::default();
-        let [a, b, c, d, e] = [(); 5].map(|_| creature(&mut world, [0.0; 3]));
+        let [a, b, c, d, e] = [(); 5].map(|_| creature(&mut world, Vec3::ZERO));
         // Four or more in the way: 50 - 60 < 0, never a re-path.
         for _ in 0..50 {
             let mut blocked = Blocked::Clear;
@@ -667,14 +649,22 @@ mod tests {
     #[test]
     fn a_ghost_neither_minds_nor_is_minded() {
         let mut world = World::default();
-        let (a, b) = (creature(&mut world, [0.0; 3]), creature(&mut world, [0.0; 3]));
+        let (a, b) = (creature(&mut world, Vec3::ZERO), creature(&mut world, Vec3::ZERO));
         world.get_mut(b).unwrap().state.insert("ghost", 1);
         let mut blocked = Blocked::Clear;
         react(&mut world, &mut blocked, a, &[b]);
         assert_eq!(blocked, Blocked::Clear);
         let mut f = Functions::new(&mut world);
         assert_eq!(
-            judge(&mut f, a, [0.0; 3], [0.0, 0.25, 0.0], &[b], false, &|_, _| false),
+            judge(
+                &mut f,
+                a,
+                Vec3::ZERO,
+                Vec3::new(0.0, 0.25, 0.0),
+                &[b],
+                false,
+                &|_, _| false
+            ),
             Verdict::Clear
         );
     }
@@ -683,11 +673,11 @@ mod tests {
     fn a_stranger_blocks_and_a_follow_move_meeting_the_controlled_one_is_done() {
         let mut world = World::default();
         let hero = world.hero();
-        let follower = member(&mut world, [0.0; 3]);
-        let stranger = creature(&mut world, [0.0, 0.5, 0.0]);
+        let follower = member(&mut world, Vec3::ZERO);
+        let stranger = creature(&mut world, Vec3::new(0.0, 0.5, 0.0));
         crate::party::restore_selected(&mut world, hero, hero);
         let mut f = Functions::new(&mut world);
-        let (at, p) = ([0.0; 3], [0.0, 0.25, 0.0]);
+        let (at, p) = (Vec3::ZERO, Vec3::new(0.0, 0.25, 0.0));
         assert_eq!(
             judge(&mut f, follower, at, p, &[stranger], true, &|_, _| false),
             Verdict::Blocked
@@ -713,8 +703,8 @@ mod tests {
     fn between_party_members_control_then_slot_decide() {
         let mut world = World::default();
         let hero = world.hero();
-        let one = member(&mut world, [0.0; 3]);
-        let two = member(&mut world, [0.0; 3]);
+        let one = member(&mut world, Vec3::ZERO);
+        let two = member(&mut world, Vec3::ZERO);
         crate::party::restore_selected(&mut world, hero, hero);
         let mut blocked = Blocked::Clear;
         react(&mut world, &mut blocked, hero, &[one]);
@@ -753,11 +743,11 @@ mod tests {
         }
         fn snap_location(
             &self,
-            at: [f32; 3],
+            at: Vec3,
             reach: f32,
-            toward: Option<[f32; 2]>,
+            toward: Option<Vec2>,
             _: &crate::SafeProbe,
-        ) -> Option<Option<[f32; 3]>> {
+        ) -> Option<Option<Vec3>> {
             assert!(toward.is_none());
             self.0.set(reach);
             Some(Some(at))
@@ -769,12 +759,12 @@ mod tests {
         let mut world = World::default();
         let hero = world.hero();
         world.get_mut(hero).unwrap().active = true;
-        let one = member(&mut world, [0.1, 0.5, 0.0]);
+        let one = member(&mut world, Vec3::new(0.1, 0.5, 0.0));
         crate::party::restore_selected(&mut world, hero, hero);
         let tables = Tables(std::cell::Cell::new(0.0));
         let mut f = Functions::new(&mut world);
         f.data = Some(&tables);
-        let (at, p) = ([0.0; 3], [0.0, 0.25, 0.0]);
+        let (at, p) = (Vec3::ZERO, Vec3::new(0.0, 0.25, 0.0));
         // The controlled hero walking into an idle member: pushed, so nothing blocks.
         assert_eq!(judge(&mut f, hero, at, p, &[one], false, &|_, _| false), Verdict::Clear);
         assert!((tables.0.get() - 5.0 * 0.35).abs() < 1e-6);
@@ -790,7 +780,7 @@ mod tests {
         let l = away[0].hypot(away[1]);
         let want = [0.7 * away[0] / l, 0.5 + 0.7 * away[1] / l];
         assert!(
-            (spot[0] - want[0]).abs() < 1e-5 && (spot[1] - want[1]).abs() < 1e-5,
+            (spot.x - want[0]).abs() < 1e-5 && (spot.y - want[1]).abs() < 1e-5,
             "{spot:?} {want:?}"
         );
     }
@@ -798,132 +788,176 @@ mod tests {
     #[test]
     fn a_point_projects_to_the_foot_of_its_perpendicular_on_the_line() {
         assert_eq!(
-            project_on_line([0.0; 3], [2.0, 0.0, 0.0], [1.0, 3.0, 0.0]),
-            [1.0, 0.0, 0.0]
+            project_on_line(Vec3::ZERO, Vec3::new(2.0, 0.0, 0.0), Vec3::new(1.0, 3.0, 0.0)),
+            Vec3::new(1.0, 0.0, 0.0)
         );
         assert_eq!(
-            project_on_line([1.0, 1.0, 1.0], [1.0, 1.0, 3.0], [4.0, 5.0, 2.0]),
-            [1.0, 1.0, 2.0]
+            project_on_line(
+                Vec3::new(1.0, 1.0, 1.0),
+                Vec3::new(1.0, 1.0, 3.0),
+                Vec3::new(4.0, 5.0, 2.0)
+            ),
+            Vec3::new(1.0, 1.0, 2.0)
         );
         // A point on the line comes back as itself.
         assert_eq!(
-            project_on_line([0.0; 3], [2.0, 0.0, 0.0], [0.5, 0.0, 0.0]),
-            [0.5, 0.0, 0.0]
+            project_on_line(Vec3::ZERO, Vec3::new(2.0, 0.0, 0.0), Vec3::new(0.5, 0.0, 0.0)),
+            Vec3::new(0.5, 0.0, 0.0)
         );
     }
 
     #[test]
     fn the_projection_runs_past_either_end_of_the_segment() {
         assert_eq!(
-            project_on_line([0.0; 3], [2.0, 0.0, 0.0], [5.0, 1.0, 0.0]),
-            [5.0, 0.0, 0.0]
+            project_on_line(Vec3::ZERO, Vec3::new(2.0, 0.0, 0.0), Vec3::new(5.0, 1.0, 0.0)),
+            Vec3::new(5.0, 0.0, 0.0)
         );
         assert_eq!(
-            project_on_line([0.0; 3], [2.0, 0.0, 0.0], [-3.0, 2.0, 0.0]),
-            [-3.0, 0.0, 0.0]
+            project_on_line(Vec3::ZERO, Vec3::new(2.0, 0.0, 0.0), Vec3::new(-3.0, 2.0, 0.0)),
+            Vec3::new(-3.0, 0.0, 0.0)
         );
     }
 
     #[test]
     fn a_line_of_no_length_projects_everything_onto_its_start() {
         assert_eq!(
-            project_on_line([1.0, 2.0, 3.0], [1.0, 2.0, 3.0], [7.0, 8.0, 9.0]),
-            [1.0, 2.0, 3.0]
+            project_on_line(
+                Vec3::new(1.0, 2.0, 3.0),
+                Vec3::new(1.0, 2.0, 3.0),
+                Vec3::new(7.0, 8.0, 9.0)
+            ),
+            Vec3::new(1.0, 2.0, 3.0)
         );
     }
 
     #[test]
     fn a_nan_length_divides_rather_than_falling_back_to_the_start() {
         // |b - a|² is NaN: the zero test fails, t = NaN, and x (whose direction is 1) is NaN, not a's 0.
-        let p = project_on_line([0.0; 3], [1.0, f32::NAN, 0.0], [1.0, 0.0, 0.0]);
-        assert!(p[0].is_nan(), "{p:?}");
+        let p = project_on_line(Vec3::ZERO, Vec3::new(1.0, f32::NAN, 0.0), Vec3::new(1.0, 0.0, 0.0));
+        assert!(p.x.is_nan(), "{p:?}");
     }
 
     #[test]
     fn the_2d_length_is_x_and_y_alone() {
-        assert_eq!(length_2d([3.0, 4.0, 0.0]), 5.0);
-        assert_eq!(length_2d([3.0, 4.0, 100.0]), 5.0);
-        assert_eq!(length_2d([3.0, 4.0, f32::NAN]), 5.0);
+        assert_eq!(length_2d(Vec3::new(3.0, 4.0, 0.0)), 5.0);
+        assert_eq!(length_2d(Vec3::new(3.0, 4.0, 100.0)), 5.0);
+        assert_eq!(length_2d(Vec3::new(3.0, 4.0, f32::NAN)), 5.0);
     }
 
     #[test]
     fn the_2d_length_ignores_signs() {
-        assert_eq!(length_2d([-3.0, -4.0, 0.0]), 5.0);
-        assert_eq!(length_2d([3.0, -4.0, 0.0]), 5.0);
+        assert_eq!(length_2d(Vec3::new(-3.0, -4.0, 0.0)), 5.0);
+        assert_eq!(length_2d(Vec3::new(3.0, -4.0, 0.0)), 5.0);
     }
 
     #[test]
     fn the_zero_vector_has_no_2d_length() {
-        assert_eq!(length_2d([0.0; 3]), 0.0);
+        assert_eq!(length_2d(Vec3::ZERO), 0.0);
     }
 
     #[test]
     fn a_sum_of_squares_past_a_float_is_infinite() {
         // 4e38 is past f32::MAX: the sum is stored as a float before the root.
-        assert_eq!(length_2d([2e19, 0.0, 0.0]), f32::INFINITY);
-        assert_eq!(length_2d([0.0, -2e19, 0.0]), f32::INFINITY);
+        assert_eq!(length_2d(Vec3::new(2e19, 0.0, 0.0)), f32::INFINITY);
+        assert_eq!(length_2d(Vec3::new(0.0, -2e19, 0.0)), f32::INFINITY);
     }
 
     #[test]
     fn a_nan_in_x_or_y_is_a_nan_length_even_beside_an_infinity() {
-        assert!(length_2d([f32::NAN, 1.0, 0.0]).is_nan());
-        assert!(length_2d([1.0, f32::NAN, 0.0]).is_nan());
-        assert!(length_2d([f32::INFINITY, f32::NAN, 0.0]).is_nan());
+        assert!(length_2d(Vec3::new(f32::NAN, 1.0, 0.0)).is_nan());
+        assert!(length_2d(Vec3::new(1.0, f32::NAN, 0.0)).is_nan());
+        assert!(length_2d(Vec3::new(f32::INFINITY, f32::NAN, 0.0)).is_nan());
     }
 
-    const O: [f32; 3] = [0.0; 3];
+    const O: Vec3 = Vec3::ZERO;
 
     #[test]
     fn a_segment_through_the_sphere_meets_it_twice() {
-        assert_eq!(segment_meets_sphere(O, 1.0, [-2.0, 0.0, 0.0], [2.0, 0.0, 0.0]), 2);
+        assert_eq!(
+            segment_meets_sphere(O, 1.0, Vec3::new(-2.0, 0.0, 0.0), Vec3::new(2.0, 0.0, 0.0)),
+            2
+        );
     }
 
     #[test]
     fn a_segment_from_inside_to_outside_meets_it_once_either_way() {
-        assert_eq!(segment_meets_sphere(O, 1.0, [0.0; 3], [2.0, 0.0, 0.0]), 1);
-        assert_eq!(segment_meets_sphere(O, 1.0, [2.0, 0.0, 0.0], [0.0; 3]), 1);
+        assert_eq!(segment_meets_sphere(O, 1.0, Vec3::ZERO, Vec3::new(2.0, 0.0, 0.0)), 1);
+        assert_eq!(segment_meets_sphere(O, 1.0, Vec3::new(2.0, 0.0, 0.0), Vec3::ZERO), 1);
     }
 
     #[test]
     fn roots_off_the_segment_do_not_count() {
         // Wholly inside.
-        assert_eq!(segment_meets_sphere(O, 1.0, [-0.5, 0.0, 0.0], [0.5, 0.0, 0.0]), 0);
+        assert_eq!(
+            segment_meets_sphere(O, 1.0, Vec3::new(-0.5, 0.0, 0.0), Vec3::new(0.5, 0.0, 0.0)),
+            0
+        );
         // The line crosses only before a, or only beyond b.
-        assert_eq!(segment_meets_sphere(O, 1.0, [2.0, 0.0, 0.0], [3.0, 0.0, 0.0]), 0);
-        assert_eq!(segment_meets_sphere(O, 1.0, [-3.0, 0.0, 0.0], [-2.0, 0.0, 0.0]), 0);
+        assert_eq!(
+            segment_meets_sphere(O, 1.0, Vec3::new(2.0, 0.0, 0.0), Vec3::new(3.0, 0.0, 0.0)),
+            0
+        );
+        assert_eq!(
+            segment_meets_sphere(O, 1.0, Vec3::new(-3.0, 0.0, 0.0), Vec3::new(-2.0, 0.0, 0.0)),
+            0
+        );
     }
 
     #[test]
     fn a_line_that_misses_meets_it_nowhere() {
-        assert_eq!(segment_meets_sphere(O, 1.0, [-2.0, 2.0, 0.0], [2.0, 2.0, 0.0]), 0);
+        assert_eq!(
+            segment_meets_sphere(O, 1.0, Vec3::new(-2.0, 2.0, 0.0), Vec3::new(2.0, 2.0, 0.0)),
+            0
+        );
     }
 
     #[test]
     fn a_tangent_counts_once_where_its_touch_is_on_the_segment() {
-        assert_eq!(segment_meets_sphere(O, 1.0, [-2.0, 1.0, 0.0], [2.0, 1.0, 0.0]), 1);
+        assert_eq!(
+            segment_meets_sphere(O, 1.0, Vec3::new(-2.0, 1.0, 0.0), Vec3::new(2.0, 1.0, 0.0)),
+            1
+        );
         // The touch at t = -1, before a.
-        assert_eq!(segment_meets_sphere(O, 1.0, [1.0, 1.0, 0.0], [2.0, 1.0, 0.0]), 0);
+        assert_eq!(
+            segment_meets_sphere(O, 1.0, Vec3::new(1.0, 1.0, 0.0), Vec3::new(2.0, 1.0, 0.0)),
+            0
+        );
     }
 
     #[test]
     fn the_segment_ends_are_on_it() {
         // a on the sphere: t = 0 counts (the other root, t = -2, does not).
-        assert_eq!(segment_meets_sphere(O, 1.0, [1.0, 0.0, 0.0], [3.0, 0.0, 0.0]), 1);
+        assert_eq!(
+            segment_meets_sphere(O, 1.0, Vec3::new(1.0, 0.0, 0.0), Vec3::new(3.0, 0.0, 0.0)),
+            1
+        );
         // b on the sphere: t = 1 counts (the other, t = 2, does not).
-        assert_eq!(segment_meets_sphere(O, 1.0, [3.0, 0.0, 0.0], [1.0, 0.0, 0.0]), 1);
+        assert_eq!(
+            segment_meets_sphere(O, 1.0, Vec3::new(3.0, 0.0, 0.0), Vec3::new(1.0, 0.0, 0.0)),
+            1
+        );
         // Both: t = 0 and t = 1.
-        assert_eq!(segment_meets_sphere(O, 1.0, [-1.0, 0.0, 0.0], [1.0, 0.0, 0.0]), 2);
+        assert_eq!(
+            segment_meets_sphere(O, 1.0, Vec3::new(-1.0, 0.0, 0.0), Vec3::new(1.0, 0.0, 0.0)),
+            2
+        );
     }
 
     #[test]
     fn a_segment_of_no_length_meets_nothing_even_on_or_in_the_sphere() {
-        assert_eq!(segment_meets_sphere(O, 1.0, [0.0; 3], [0.0; 3]), 0);
-        assert_eq!(segment_meets_sphere(O, 1.0, [1.0, 0.0, 0.0], [1.0, 0.0, 0.0]), 0);
+        assert_eq!(segment_meets_sphere(O, 1.0, Vec3::ZERO, Vec3::ZERO), 0);
+        assert_eq!(
+            segment_meets_sphere(O, 1.0, Vec3::new(1.0, 0.0, 0.0), Vec3::new(1.0, 0.0, 0.0)),
+            0
+        );
     }
 
     #[test]
     fn a_nan_discriminant_meets_nothing() {
-        assert_eq!(segment_meets_sphere(O, f32::NAN, [-2.0, 0.0, 0.0], [2.0, 0.0, 0.0]), 0);
+        assert_eq!(
+            segment_meets_sphere(O, f32::NAN, Vec3::new(-2.0, 0.0, 0.0), Vec3::new(2.0, 0.0, 0.0)),
+            0
+        );
     }
 
     #[test]
@@ -931,14 +965,14 @@ mod tests {
         let mut world = World::default();
         let hero = world.hero();
         world.get_mut(hero).unwrap().active = true;
-        let one = member(&mut world, [0.3, 0.4, 0.0]);
+        let one = member(&mut world, Vec3::new(0.3, 0.4, 0.0));
         crate::party::restore_selected(&mut world, hero, hero);
         let tables = Tables(std::cell::Cell::new(0.0));
         let mut f = Functions::new(&mut world);
         f.data = Some(&tables);
         // The line has no length: the projection is the walker's place, and the spot both personal spaces (0.7) from it
         // along (0.6, 0.8).
-        let at = [0.0; 3];
+        let at = Vec3::ZERO;
         assert_eq!(
             judge(&mut f, hero, at, at, &[one], false, &|_, _| false),
             Verdict::Clear
@@ -953,7 +987,7 @@ mod tests {
             .unwrap()
             .position;
         assert!(
-            (spot[0] - 0.42).abs() < 1e-5 && (spot[1] - 0.56).abs() < 1e-5 && spot[2] == 0.0,
+            (spot.x - 0.42).abs() < 1e-5 && (spot.y - 0.56).abs() < 1e-5 && spot.z == 0.0,
             "{spot:?}"
         );
     }
@@ -964,17 +998,17 @@ mod tests {
         let mut world = World::default();
         let hero = world.hero();
         world.get_mut(hero).unwrap().active = true;
-        let one = member(&mut world, [0.0, 0.5, 0.0]);
+        let one = member(&mut world, Vec3::new(0.0, 0.5, 0.0));
         crate::party::restore_selected(&mut world, hero, hero);
         let tables = Tables(std::cell::Cell::new(0.0));
         let mut f = Functions::new(&mut world);
         f.data = Some(&tables);
         // The member stands in the hero's near list: the drive's own search is the world's, so the list is given to `judge`
         // as `drive` makes it; the push is the same call.
-        let p = probe([0.0; 3], [0.0, 1.0, 0.0]);
-        assert_eq!(p, [0.0, 0.25, 0.0]);
+        let p = probe(Vec3::ZERO, Vec3::new(0.0, 1.0, 0.0));
+        assert_eq!(p, Vec3::new(0.0, 0.25, 0.0));
         assert_eq!(
-            judge(&mut f, hero, [0.0; 3], p, &[one], false, &|_, _| false),
+            judge(&mut f, hero, Vec3::ZERO, p, &[one], false, &|_, _| false),
             Verdict::Clear
         );
         assert_eq!(
@@ -987,17 +1021,17 @@ mod tests {
     fn a_stranger_pushes_a_member_only_from_an_equal_or_higher_bump_level() {
         let mut world = World::default();
         let hero = world.hero();
-        let one = member(&mut world, [0.1, 0.5, 0.0]);
-        let ogre = creature(&mut world, [0.0; 3]);
+        let one = member(&mut world, Vec3::new(0.1, 0.5, 0.0));
+        let ogre = creature(&mut world, Vec3::ZERO);
         world.get_mut(ogre).unwrap().appearance = 2;
         world.get_mut(one).unwrap().appearance = 1;
-        let wolf = creature(&mut world, [0.0; 3]);
+        let wolf = creature(&mut world, Vec3::ZERO);
         world.get_mut(wolf).unwrap().appearance = 1;
         crate::party::restore_selected(&mut world, hero, hero);
         let tables = Tables(std::cell::Cell::new(0.0));
         let mut f = Functions::new(&mut world);
         f.data = Some(&tables);
-        let (at, p) = ([0.0; 3], [0.0, 0.25, 0.0]);
+        let (at, p) = (Vec3::ZERO, Vec3::new(0.0, 0.25, 0.0));
         assert_eq!(judge(&mut f, ogre, at, p, &[one], false, &|_, _| false), Verdict::Clear);
         // Pushed once: a member with a move queued is no longer pushable, and blocks the next.
         assert_eq!(
@@ -1006,9 +1040,9 @@ mod tests {
         );
         let mut world2 = World::default();
         let hero2 = world2.hero();
-        let member2 = member(&mut world2, [0.1, 0.5, 0.0]);
+        let member2 = member(&mut world2, Vec3::new(0.1, 0.5, 0.0));
         world2.get_mut(member2).unwrap().appearance = 2;
-        let man = creature(&mut world2, [0.0; 3]);
+        let man = creature(&mut world2, Vec3::ZERO);
         world2.get_mut(man).unwrap().appearance = 1;
         crate::party::restore_selected(&mut world2, hero2, hero2);
         let mut f = Functions::new(&mut world2);
@@ -1023,19 +1057,19 @@ mod tests {
     #[test]
     fn the_near_ones_are_within_reach_in_a_seen_room_and_not_placed_dead() {
         let mut world = World::default();
-        let a = creature(&mut world, [0.0; 3]);
+        let a = creature(&mut world, Vec3::ZERO);
         // The walker is the controlled creature: its area's tree is the one World_Update rebuilds (0x00686C31).
         world.party_state.selection = vec![a];
-        let b = creature(&mut world, [0.0, 1.0, 0.0]);
-        let far = creature(&mut world, [0.0, 2.0, 0.0]);
-        let dead = creature(&mut world, [0.5, 0.0, 0.0]);
+        let b = creature(&mut world, Vec3::new(0.0, 1.0, 0.0));
+        let far = creature(&mut world, Vec3::new(0.0, 2.0, 0.0));
+        let dead = creature(&mut world, Vec3::new(0.5, 0.0, 0.0));
         world
             .get_mut(dead)
             .unwrap()
             .locals
             .ints
             .insert(crate::effects::death::SPAWN_DEAD.into(), 1);
-        let hidden = creature(&mut world, [-0.5, 0.0, 0.0]);
+        let hidden = creature(&mut world, Vec3::new(-0.5, 0.0, 0.0));
         crate::combat::perception::rebuild_creature_trees(&mut world, &|_, _, o| o != hidden, &|_, _| {
             crate::RoomMask::ALL
         });
@@ -1053,9 +1087,9 @@ mod tests {
     fn only_an_idle_party_member_can_be_pushed() {
         let mut world = World::default();
         let hero = world.hero();
-        let one = member(&mut world, [0.0; 3]);
-        let stranger = creature(&mut world, [0.0; 3]);
-        let escort = creature(&mut world, [0.0; 3]);
+        let one = member(&mut world, Vec3::ZERO);
+        let stranger = creature(&mut world, Vec3::ZERO);
+        let escort = creature(&mut world, Vec3::ZERO);
         world.party_state.non_party.push(escort);
         crate::party::restore_selected(&mut world, hero, hero);
         // The party byte (+0xC95) is made by each creature's update (0x006BE7BF): the party and the non-party followers.

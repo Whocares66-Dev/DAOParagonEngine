@@ -6,6 +6,7 @@
 //! first met. A draw is `table[rand % 162]` from the table's own generator, `s = s * 0x343FD + 0x269EC3` and
 //! `(s >> 16) & 0x7FFF`, the seed a static (0x00C4BF74) that starts at 0 and is never set.
 
+use crate::math::Vec3;
 use std::sync::{Mutex, OnceLock};
 
 /// The icosahedron's faces (0x00C1CBD0), three vertex indices each.
@@ -21,14 +22,11 @@ pub const LEVELS: u32 = 2;
 /// 0x00B58D38, compared at 0x00A3CA65, 0x00A3CA85 and 0x00A3CAA5).
 pub const SAME_VERTEX: f32 = 1e-6;
 
-type V3 = [f32; 3];
-
 // `Vector3::Normalized` (0x00451A30), which the constructor (0x00A3CDFB on) and `AddUniqueVertex` (0x00A3CA26) call.
-use crate::math::angle::normalized;
 
 /// The table of unit vectors.
 pub struct GeodesicSphere {
-    vertices: Vec<V3>,
+    vertices: Vec<Vec3>,
 }
 
 impl GeodesicSphere {
@@ -37,20 +35,20 @@ impl GeodesicSphere {
         let g = (5.0f32.sqrt() + 1.0) * 0.5;
         let mut sphere = Self {
             vertices: [
-                [0.0, 1.0, g],
-                [0.0, 1.0, -g],
-                [0.0, -1.0, g],
-                [0.0, -1.0, -g],
-                [1.0, g, 0.0],
-                [1.0, -g, 0.0],
-                [-1.0, g, 0.0],
-                [-1.0, -g, 0.0],
-                [g, 0.0, 1.0],
-                [g, 0.0, -1.0],
-                [-g, 0.0, 1.0],
-                [-g, 0.0, -1.0],
+                Vec3::new(0.0, 1.0, g),
+                Vec3::new(0.0, 1.0, -g),
+                Vec3::new(0.0, -1.0, g),
+                Vec3::new(0.0, -1.0, -g),
+                Vec3::new(1.0, g, 0.0),
+                Vec3::new(1.0, -g, 0.0),
+                Vec3::new(-1.0, g, 0.0),
+                Vec3::new(-1.0, -g, 0.0),
+                Vec3::new(g, 0.0, 1.0),
+                Vec3::new(g, 0.0, -1.0),
+                Vec3::new(-g, 0.0, 1.0),
+                Vec3::new(-g, 0.0, -1.0),
             ]
-            .map(normalized)
+            .map(Vec3::normalized)
             .to_vec(),
         };
         let mut faces = FACES.to_vec();
@@ -70,11 +68,11 @@ impl GeodesicSphere {
     pub fn subdivide_triangle(&mut self, i0: u32, i1: u32, i2: u32, out: &mut Vec<u32>) {
         let mid = |s: &mut Self, a: u32, b: u32| {
             let (a, b) = (s.vertices[a as usize], s.vertices[b as usize]);
-            s.add_unique_vertex([
-                a[0] * 0.5 + b[0] * 0.5,
-                a[1] * 0.5 + b[1] * 0.5,
-                a[2] * 0.5 + b[2] * 0.5,
-            ])
+            s.add_unique_vertex(Vec3::new(
+                a.x * 0.5 + b.x * 0.5,
+                a.y * 0.5 + b.y * 0.5,
+                a.z * 0.5 + b.z * 0.5,
+            ))
         };
         let m01 = mid(self, i0, i1);
         let m02 = mid(self, i0, i2);
@@ -86,25 +84,24 @@ impl GeodesicSphere {
     /// to have a direction is (1, 0, 0)), and the index of the first vertex within [`SAME_VERTEX`] of it on all three
     /// axes (the float difference's magnitude, strictly under; a NaN is never the same). With none, it is added at the
     /// end and its index is the old count.
-    pub fn add_unique_vertex(&mut self, point: V3) -> u32 {
-        let p = normalized(point);
-        if let Some(at) = self
-            .vertices
-            .iter()
-            .position(|v| (0..3).all(|k| (p[k] - v[k]).abs() < SAME_VERTEX))
-        {
+    pub fn add_unique_vertex(&mut self, point: Vec3) -> u32 {
+        let p = point.normalized();
+        if let Some(at) = self.vertices.iter().position(|&v| {
+            let d = p - v;
+            d.x.abs() < SAME_VERTEX && d.y.abs() < SAME_VERTEX && d.z.abs() < SAME_VERTEX
+        }) {
             return at as u32;
         }
         self.vertices.push(p);
         (self.vertices.len() - 1) as u32
     }
 
-    pub fn vertices(&self) -> &[V3] {
+    pub fn vertices(&self) -> &[Vec3] {
         &self.vertices
     }
 
     /// 0x00A3C9E0: the vertex a draw of the generator `seed` (advanced here) picks.
-    pub fn random_vertex(&self, seed: &mut u32) -> V3 {
+    pub fn random_vertex(&self, seed: &mut u32) -> Vec3 {
         *seed = seed.wrapping_mul(0x343FD).wrapping_add(0x0026_9EC3);
         self.vertices[((*seed >> 16) & 0x7FFF) as usize % self.vertices.len()]
     }
@@ -117,7 +114,7 @@ pub fn get_geodesic_sphere() -> &'static GeodesicSphere {
 }
 
 /// A random unit vector from the game's table and the one seed all its draws share (0x00C4BF74; 0 at the start).
-pub fn random_direction() -> V3 {
+pub fn random_direction() -> Vec3 {
     static SEED: Mutex<u32> = Mutex::new(0);
     let mut seed = SEED.lock().unwrap_or_else(|e| e.into_inner());
     get_geodesic_sphere().random_vertex(&mut seed)
@@ -134,7 +131,7 @@ mod tests {
         assert_eq!(GeodesicSphere::new(0).vertices().len(), 12);
         assert_eq!(GeodesicSphere::new(1).vertices().len(), 42);
         for v in s.vertices() {
-            let l = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+            let l = (v.x * v.x + v.y * v.y + v.z * v.z).sqrt();
             assert!((l - 1.0).abs() < 1e-5);
         }
         assert_eq!(s.vertices()[..12], GeodesicSphere::new(0).vertices()[..]);
@@ -182,46 +179,46 @@ mod tests {
     fn an_added_point_is_normalised_by_vector3_normalized() {
         let mut s = GeodesicSphere::new(0);
         // Too short to have a direction: (1, 0, 0).
-        assert_eq!(s.add_unique_vertex([0.0, 0.0, 0.0]), 12);
-        assert_eq!(s.vertices()[12], [1.0, 0.0, 0.0]);
+        assert_eq!(s.add_unique_vertex(Vec3::new(0.0, 0.0, 0.0)), 12);
+        assert_eq!(s.vertices()[12], Vec3::new(1.0, 0.0, 0.0));
         // Scaled by the float reciprocal of the length, multiplied in.
-        assert_eq!(s.add_unique_vertex([1.0, 2.0, 3.0]), 13);
+        assert_eq!(s.add_unique_vertex(Vec3::new(1.0, 2.0, 3.0)), 13);
         let k = 1.0 / 14.0f32.sqrt();
-        assert_eq!(s.vertices()[13], [k * 1.0, k * 2.0, k * 3.0]);
-        assert_eq!(s.vertices()[13], crate::math::angle::normalized([1.0, 2.0, 3.0]));
+        assert_eq!(s.vertices()[13], Vec3::new(k * 1.0, k * 2.0, k * 3.0));
+        assert_eq!(s.vertices()[13], Vec3::new(1.0, 2.0, 3.0).normalized());
         // A longer point along the same direction is that vertex.
-        assert_eq!(s.add_unique_vertex([2.0, 0.0, 0.0]), 12);
+        assert_eq!(s.add_unique_vertex(Vec3::new(2.0, 0.0, 0.0)), 12);
         assert_eq!(s.vertices().len(), 14);
     }
 
     #[test]
     fn a_vertex_is_the_same_only_strictly_within_the_tolerance_on_every_axis() {
         let mut s = GeodesicSphere::new(0);
-        assert_eq!(s.add_unique_vertex([1.0, 0.0, 0.0]), 12);
+        assert_eq!(s.add_unique_vertex(Vec3::new(1.0, 0.0, 0.0)), 12);
         // Exactly the tolerance apart on y: not the same.
-        assert_eq!(s.add_unique_vertex([1.0, SAME_VERTEX, 0.0]), 13);
-        assert_eq!(s.vertices()[13], [1.0, SAME_VERTEX, 0.0]);
+        assert_eq!(s.add_unique_vertex(Vec3::new(1.0, SAME_VERTEX, 0.0)), 13);
+        assert_eq!(s.vertices()[13], Vec3::new(1.0, SAME_VERTEX, 0.0));
         // Half of it on z: the same.
-        assert_eq!(s.add_unique_vertex([1.0, 0.0, -SAME_VERTEX * 0.5]), 12);
+        assert_eq!(s.add_unique_vertex(Vec3::new(1.0, 0.0, -SAME_VERTEX * 0.5)), 12);
         assert_eq!(s.vertices().len(), 14);
     }
 
     #[test]
     fn a_nan_point_is_never_the_same_and_is_always_added() {
         let mut s = GeodesicSphere::new(0);
-        assert_eq!(s.add_unique_vertex([f32::NAN, 0.0, 0.0]), 12);
-        assert_eq!(s.add_unique_vertex([f32::NAN, 0.0, 0.0]), 13);
+        assert_eq!(s.add_unique_vertex(Vec3::new(f32::NAN, 0.0, 0.0)), 12);
+        assert_eq!(s.add_unique_vertex(Vec3::new(f32::NAN, 0.0, 0.0)), 13);
         assert_eq!(s.vertices().len(), 14);
-        assert!(s.vertices()[12].iter().all(|c| c.is_nan()));
+        assert!(s.vertices()[12].to_array().iter().all(|c| c.is_nan()));
     }
 
     #[test]
     fn the_first_vertex_that_matches_is_returned_not_the_nearest() {
         let mut s = GeodesicSphere::new(0);
-        assert_eq!(s.add_unique_vertex([1.0, 0.0, 0.0]), 12);
-        assert_eq!(s.add_unique_vertex([1.0, 1.5e-6, 0.0]), 13);
+        assert_eq!(s.add_unique_vertex(Vec3::new(1.0, 0.0, 0.0)), 12);
+        assert_eq!(s.add_unique_vertex(Vec3::new(1.0, 1.5e-6, 0.0)), 13);
         // 0.9e-6 from vertex 12 and 0.6e-6 from vertex 13: both match, the first wins.
-        assert_eq!(s.add_unique_vertex([1.0, 0.9e-6, 0.0]), 12);
+        assert_eq!(s.add_unique_vertex(Vec3::new(1.0, 0.9e-6, 0.0)), 12);
         assert_eq!(s.vertices().len(), 14);
     }
 
@@ -230,7 +227,7 @@ mod tests {
         let mut s = GeodesicSphere::new(0);
         let before = s.vertices().to_vec();
         let v = before[5];
-        assert_eq!(s.add_unique_vertex([v[0] * 3.0, v[1] * 3.0, v[2] * 3.0]), 5);
+        assert_eq!(s.add_unique_vertex(Vec3::new(v.x * 3.0, v.y * 3.0, v.z * 3.0)), 5);
         assert_eq!(s.vertices(), &before[..]);
     }
 
@@ -238,12 +235,12 @@ mod tests {
     fn with_no_match_the_point_is_added_at_the_end_and_its_index_is_the_old_count() {
         let mut s = GeodesicSphere::new(0);
         let before = s.vertices().to_vec();
-        assert_eq!(s.add_unique_vertex([0.0, 0.0, 4.0]), 12);
+        assert_eq!(s.add_unique_vertex(Vec3::new(0.0, 0.0, 4.0)), 12);
         assert_eq!(s.vertices().len(), 13);
         assert_eq!(s.vertices()[..12], before[..]);
-        assert_eq!(s.vertices()[12], [0.0, 0.0, 1.0]);
-        assert_eq!(s.add_unique_vertex([0.0, -3.0, 0.0]), 13);
-        assert_eq!(s.vertices()[13], [0.0, -1.0, 0.0]);
+        assert_eq!(s.vertices()[12], Vec3::new(0.0, 0.0, 1.0));
+        assert_eq!(s.add_unique_vertex(Vec3::new(0.0, -3.0, 0.0)), 13);
+        assert_eq!(s.vertices()[13], Vec3::new(0.0, -1.0, 0.0));
     }
 
     #[test]
@@ -254,17 +251,14 @@ mod tests {
         let s = GeodesicSphere::new(LEVELS);
         for (i, a) in s.vertices().iter().enumerate() {
             for b in &s.vertices()[..i] {
-                assert!((0..3).any(|k| (a[k] - b[k]).abs() >= SAME_VERTEX));
+                let d = *a - *b;
+                assert!(d.x.abs() >= SAME_VERTEX || d.y.abs() >= SAME_VERTEX || d.z.abs() >= SAME_VERTEX);
             }
         }
     }
 
-    fn half_sum(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
-        [
-            a[0] * 0.5 + b[0] * 0.5,
-            a[1] * 0.5 + b[1] * 0.5,
-            a[2] * 0.5 + b[2] * 0.5,
-        ]
+    fn half_sum(a: Vec3, b: Vec3) -> Vec3 {
+        Vec3::new(a.x * 0.5 + b.x * 0.5, a.y * 0.5 + b.y * 0.5, a.z * 0.5 + b.z * 0.5)
     }
 
     #[test]
@@ -273,11 +267,11 @@ mod tests {
         let v = s.vertices().to_vec();
         let mut out = Vec::new();
         s.subdivide_triangle(1, 4, 6, &mut out);
-        assert_eq!(s.vertices()[12], crate::math::angle::normalized(half_sum(v[1], v[4])));
-        assert_eq!(s.vertices()[13], crate::math::angle::normalized(half_sum(v[1], v[6])));
-        assert_eq!(s.vertices()[14], crate::math::angle::normalized(half_sum(v[6], v[4])));
+        assert_eq!(s.vertices()[12], half_sum(v[1], v[4]).normalized());
+        assert_eq!(s.vertices()[13], half_sum(v[1], v[6]).normalized());
+        assert_eq!(s.vertices()[14], half_sum(v[6], v[4]).normalized());
         let m = s.vertices()[12];
-        assert!(((m[0] * m[0] + m[1] * m[1] + m[2] * m[2]).sqrt() - 1.0).abs() < 1e-6);
+        assert!(((m.x * m.x + m.y * m.y + m.z * m.z).sqrt() - 1.0).abs() < 1e-6);
     }
 
     #[test]
@@ -328,34 +322,34 @@ mod tests {
     fn the_golden_ratio_is_sqrt5_plus_1_halved() {
         let g = exe_golden_ratio();
         let s = GeodesicSphere::new(0);
-        assert_eq!(s.vertices()[0], crate::math::angle::normalized([0.0, 1.0, g]));
+        assert_eq!(s.vertices()[0], Vec3::new(0.0, 1.0, g).normalized());
     }
 
     #[test]
     fn with_no_levels_the_sphere_is_the_12_normalised_icosahedron_vertices_in_order() {
         let g = exe_golden_ratio();
         let expected = [
-            [0.0, 1.0, g],
-            [0.0, 1.0, -g],
-            [0.0, -1.0, g],
-            [0.0, -1.0, -g],
-            [1.0, g, 0.0],
-            [1.0, -g, 0.0],
-            [-1.0, g, 0.0],
-            [-1.0, -g, 0.0],
-            [g, 0.0, 1.0],
-            [g, 0.0, -1.0],
-            [-g, 0.0, 1.0],
-            [-g, 0.0, -1.0],
+            Vec3::new(0.0, 1.0, g),
+            Vec3::new(0.0, 1.0, -g),
+            Vec3::new(0.0, -1.0, g),
+            Vec3::new(0.0, -1.0, -g),
+            Vec3::new(1.0, g, 0.0),
+            Vec3::new(1.0, -g, 0.0),
+            Vec3::new(-1.0, g, 0.0),
+            Vec3::new(-1.0, -g, 0.0),
+            Vec3::new(g, 0.0, 1.0),
+            Vec3::new(g, 0.0, -1.0),
+            Vec3::new(-g, 0.0, 1.0),
+            Vec3::new(-g, 0.0, -1.0),
         ]
-        .map(crate::math::angle::normalized);
+        .map(Vec3::normalized);
         assert_eq!(GeodesicSphere::new(0).vertices(), &expected[..]);
     }
 
     #[test]
     fn the_icosahedron_vertices_are_unit_vectors() {
         for v in GeodesicSphere::new(0).vertices() {
-            let l = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+            let l = (v.x * v.x + v.y * v.y + v.z * v.z).sqrt();
             assert!((l - 1.0).abs() < 1e-6);
         }
     }

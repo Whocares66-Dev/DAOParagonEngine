@@ -26,6 +26,7 @@
 //! readers here ([`Mover::class`], the kind 5 and 6 tests, the ring) see them. Not ported: the physics rays (stand-ins are marked).
 
 use crate::movement::ground::Ground;
+use crate::vector::ToCore;
 use bevy::prelude::*;
 use daolib_sys::{Grid, GridLevel};
 use paragon_core::random::Randoms;
@@ -443,7 +444,7 @@ impl WalkGrid {
             return true;
         }
         // `Geometry::PointInTriangle` (0x004EB070) of the cell's middle and a, b, c (0x00A47346-0x00A47353).
-        let inside = |p: Vec2| paragon_core::point_in_triangle(p.to_array(), a.to_array(), b.to_array(), c.to_array());
+        let inside = |p: Vec2| paragon_core::point_in_triangle(p.core(), a.core(), b.core(), c.core());
         let (row_lo, column_lo) = self.point_cell(min);
         let (row_hi, column_hi) = self.point_cell(max);
         for row in row_lo..=row_hi {
@@ -578,7 +579,7 @@ impl WalkGrid {
     ) -> Option<Vec2> {
         // The direction is flattened and made a unit by `Vector3::Normalized` (0x00451A30, called from 0x0073E7F0): one of
         // squared length 1e-6 or less is (1, 0, 0), so a zero direction still probes and scans along +x.
-        let [x, y, _] = paragon_core::math::angle::normalized([dir.x, dir.y, 0.0]);
+        let paragon_core::math::Vec3 { x, y, .. } = Vec3::new(dir.x, dir.y, 0.0).core().normalized();
         let dir = Vec2::new(x, y);
         let step = self.cell * HALF;
         let first = at + dir * step;
@@ -3270,7 +3271,7 @@ pub(crate) mod tests {
         let SafeSearch::Found(own) = search(&g, 20.0) else {
             panic!("a safe point is found");
         };
-        assert_eq!(Vec2::new(own[0], own[1]), at.truncate());
+        assert_eq!(Vec2::new(own.x, own.y), at.truncate());
         for r in 8..=12 {
             for c in 8..=12 {
                 g.set_kind(r, c, 8);
@@ -3279,8 +3280,8 @@ pub(crate) mod tests {
         let SafeSearch::Found(spot) = search(&g, 20.0) else {
             panic!("free ground lies past the box");
         };
-        assert!(g.is_free(Vec2::new(spot[0], spot[1]), 0.5));
-        assert_ne!(Vec2::new(spot[0], spot[1]), at.truncate());
+        assert!(g.is_free(Vec2::new(spot.x, spot.y), 0.5));
+        assert_ne!(Vec2::new(spot.x, spot.y), at.truncate());
         assert_eq!(search(&g, 1.0), SafeSearch::Nothing);
     }
 

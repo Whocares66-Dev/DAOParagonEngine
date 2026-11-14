@@ -516,6 +516,7 @@ const CLOSE_FLAGS: u32 = crate::items::NO_EVENTS | crate::items::NO_ALERT;
 mod tests {
     use super::*;
     use crate::items::ItemTemplate;
+    use crate::math::Vec3;
     use crate::world::game::Data;
 
     /// bitm_base StackSize: row 27 arrows 99, the rest 1.
@@ -557,9 +558,9 @@ mod tests {
 
     fn scene(template: StoreTemplate) -> Scene {
         let mut world = World::default();
-        let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
-        let hero = world.add(ObjectType::Creature, "hero", "hero", area, [0.0; 3]);
-        let store = world.add(ObjectType::Store, "store", "store", area, [0.0; 3]);
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let hero = world.add(ObjectType::Creature, "hero", "hero", area, Vec3::ZERO);
+        let store = world.add(ObjectType::Store, "store", "store", area, Vec3::ZERO);
         world.get_mut(hero).unwrap().state.insert("money", 1000);
         let mut s = Scene { world, hero, store };
         s.with(|f| stock(f, store, &template));

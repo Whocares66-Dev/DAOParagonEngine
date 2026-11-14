@@ -3,6 +3,8 @@
 //! it from what it loads (the module, its areas and what they place) and keeps it beside Bevy's
 //! entities; the script functions read and change it.
 
+use crate::math::Vec2;
+use crate::math::Vec3;
 pub mod area;
 pub mod area_index;
 pub mod codex;
@@ -565,7 +567,7 @@ pub struct Object {
     /// The area it is in; the module's own id for an area, none for the module.
     pub area: u32,
     /// Where it is, in the game's axes (z up).
-    pub position: [f32; 3],
+    pub position: Vec3,
     /// Its orientation vector, `CCObject` +0x130, in the game's axes: the one stored truth of where it faces, written raw by
     /// `CCObject::SetOrientation` (0x00694CE0), neither normalized nor flattened. The constructor's is (0, 1, 0) (0x006999E8).
     /// Movement, root motion and `SetFacingAngle` write it horizontal and unit ([`Object::set_facing`]); `SetLocation`,
@@ -573,12 +575,12 @@ pub struct Object {
     /// never set; `SetOrientation`, `SetFacing` on an inactive object and the loaders leave it unit but possibly tilted
     /// (DAOLib dev/script_commands/posorient.md, "Who can leave a creature's +0x130 tilted or not unit"). The model takes its
     /// yaw alone ([`Object::facing`]); the melee ring and `GetAngleBetweenObjects` read it in 3-D.
-    pub orientation: [f32; 3],
+    pub orientation: Vec3,
     /// The quaternion its placement was read with, `CCObject` +0x140 (x, y, z, w): field 5 of the struct it was loaded from
     /// (`CCObject::LoadPlacementFromStruct` 0x00697B50, which then gives +0x130 its Y axis), the constructor's identity
     /// (0x006997E3 to 0x006997F7) for one never loaded. A placeable's model is turned by it when it is made
     /// (`CCPlaceable::OnModelReady` 0x00751FB0, its `AnimBase::SetOrientation` at 0x00752015), so its pitch and roll are what the save writes ([`Object::saved_rotation`]).
-    pub rotation: [f32; 4],
+    pub rotation: crate::math::Quat,
     pub active: bool,
     /// A deactivation pending: the exe's creature byte +0x421, set by a CommandMoveToLocation with
     /// bDeactivateAtEnd when it starts (0x00745770, lib-agent-2's reading) and cleared by
@@ -741,7 +743,7 @@ impl Object {
     /// `Vector::ToAngle` (0x004EE570) atan2(-x, y), which ignores z and length, as the model's turn takes it (slot +0x80,
     /// 0x00A5CBE0) and `GetFacing` (0x00655090) reads it.
     pub fn facing(&self) -> f32 {
-        let [x, y, _] = self.orientation;
+        let Vec3 { x, y, z: _ } = self.orientation;
         (-x).atan2(y).to_degrees()
     }
 
@@ -750,15 +752,15 @@ impl Object {
     /// placeable's turn do.
     pub fn set_facing(&mut self, facing: f32) {
         let (s, c) = facing.to_radians().sin_cos();
-        self.orientation = [-s, c, 0.0];
+        self.orientation = Vec3::new(-s, c, 0.0);
     }
 
     /// Placed as a loader places it (`CCObject::LoadPlacementFromStruct` 0x00697B50, `ReadFields` 0x0069AC75, `LoadFromStruct`
     /// 0x00698F84): the file's quaternion kept (+0x140) and its Y axis the orientation vector (`Quaternion::GetYAxis`
     /// 0x004CBD30 into `SetOrientation`).
-    pub fn load_rotation(&mut self, q: [f32; 4]) {
+    pub fn load_rotation(&mut self, q: crate::math::Quat) {
         self.rotation = q;
-        self.orientation = crate::math::angle::y_axis(q);
+        self.orientation = q.y_axis();
     }
 
     /// The quaternion a save writes for it, field 5 (`CCObject::SaveToStruct` 0x00697EE0, 0x00697F34 to 0x00697FAD): its model's
@@ -774,22 +776,21 @@ impl Object {
     /// new yaw. The model is not kept here: a placeable whose vector is still its loaded quaternion's Y axis has not been
     /// turned since, which is what the save can see (a turn to the very same vector gives back the same quaternion to a
     /// rounding). Whether the holder answers an object (the `CALL EAX` of slot 0x60 at 0x00697F4A, `CCObject::GetAnimation` 0x0069A000, the pointer the model's load stores) is the model's being made: a placeable whose appearance has no model (an empty ModelName, a body bag) never has one, which the host marks with [`NO_MODEL`] and which is saved as any object without a model; one that has is saved after its area's load, in the explore mode, with its model (the orientation enters at 0x00752015, when `OnModelReady`'s callback says it loaded).
-    pub fn saved_rotation(&self) -> [f32; 4] {
-        use crate::animation::quat::Quat;
+    pub fn saved_rotation(&self) -> crate::math::Quat {
+        use crate::math::Quat;
         let v = self.orientation;
-        let yaw = crate::math::angle::to_angle(v);
+        let yaw = v.to_angle();
         match self.kind {
-            ObjectType::Creature => Quat::from_yaw_pitch_roll(yaw, 0.0, 0.0).to_array(),
+            ObjectType::Creature => Quat::from_yaw_pitch_roll(yaw, 0.0, 0.0),
             ObjectType::Placeable if self.state.contains_key(NO_MODEL) => {
-                Quat::from_yaw_pitch_roll(yaw, crate::math::angle::elevation(v), 0.0).to_array()
+                Quat::from_yaw_pitch_roll(yaw, v.elevation(), 0.0)
             }
-            ObjectType::Placeable if crate::math::angle::y_axis(self.rotation) == v => self.rotation,
+            ObjectType::Placeable if self.rotation.y_axis() == v => self.rotation,
             ObjectType::Placeable => {
-                let [x, y, z, w] = self.rotation;
-                let model = Quat::from_xyzw(x, y, z, w);
-                Quat::from_yaw_pitch_roll(yaw, model.pitch(), model.roll()).to_array()
+                let model = self.rotation;
+                Quat::from_yaw_pitch_roll(yaw, model.pitch(), model.roll())
             }
-            _ => Quat::from_yaw_pitch_roll(yaw, crate::math::angle::elevation(v), 0.0).to_array(),
+            _ => Quat::from_yaw_pitch_roll(yaw, v.elevation(), 0.0),
         }
     }
 
@@ -1334,7 +1335,7 @@ pub struct World {
     /// The area's script triggers and their outlines in x and y, as the host read them from its layout (the area's +0x1C0
     /// triggers, `CCTrigger::SetLocation` 0x0079B6B0; the containment 0x00799130): what a creature's regions are sought
     /// among (aoe.rs `regions_at`), each frame and inside `SetActive` (`RefreshTriggerMembership` 0x006B2F70).
-    pub triggers: Vec<(u32, Vec<[f32; 2]>)>,
+    pub triggers: Vec<(u32, Vec<Vec2>)>,
     /// Each creature's path blocker (CCCreature::PathBlocker, 0x006A7E10): the placeable over the cell its last
     /// path search barred (answer 6), set by the host when RequestPath answers 6; COMMAND_COMPLETE with status -9
     /// (`PATH_ACTION_REQUIRED`) carries it as object 2 (0x00743DD0, DAOLib dev/COMBAT.md).
@@ -1453,7 +1454,7 @@ pub struct World {
     pub moving: std::collections::HashSet<u32>,
     /// Each moving creature's movement direction in x and y (the controller's +0x80, `creature+0xAB0`, which `SnapToGround`
     /// 0x006B1790 negates for NearestFree's direction); the host keeps it with [`World::moving`].
-    pub move_direction: std::collections::HashMap<u32, [f32; 2]>,
+    pub move_direction: std::collections::HashMap<u32, Vec2>,
     /// What each command's end asks of the host for a creature (`Commands::EndShared` 0x00746900: the movement stop, the
     /// root motion's ease flags, the loaded projectiles to destroy); the host drains it.
     pub command_ends: Vec<crate::end_shared::CommandEnd>,
@@ -1613,7 +1614,7 @@ pub struct World {
     /// (`LodManager::UpdateOrigin` 0x006170B0) and `IsObjectNearCameraFocus` (0x007C4AE0) measures a floaty's range from: the
     /// explore camera's focus, a conversation camera's or a cutscene's LOD position, whichever wrote it last. None: no layout
     /// (the exe's null at 0x007C4B2D). The host writes it.
-    pub layout_origin: Option<[f32; 3]>,
+    pub layout_origin: Option<Vec3>,
     /// The model level of detail each object with a model is drawn at, as `CCObject::GetModelLodLevel` (0x00695DE0) answers it (the
     /// dword at model +0x150, which the band the object was handed chooses): the host writes it from its figures. An object not
     /// here has no model, and the exe's answer is -1.
@@ -1758,7 +1759,7 @@ impl Default for World {
             layout_origin: None,
             model_levels: HashMap::new(),
         };
-        world.module = world.add(ObjectType::Module, "", "", OBJECT_INVALID, [0.0; 3]);
+        world.module = world.add(ObjectType::Module, "", "", OBJECT_INVALID, Vec3::ZERO);
         // The hero (the player's creature, tag "player") and the party, which exist from the
         // start; the hero is placed where the player is.
         world.create_party();
@@ -1780,7 +1781,7 @@ impl World {
 
     /// Adds an object and returns its id. Ids start at 2: the compiler's `OBJECT_SELF` and
     /// `OBJECT_INVALID` constants are 0 and 1 (NWN's).
-    pub fn add(&mut self, kind: ObjectType, tag: &str, resref: &str, area: u32, position: [f32; 3]) -> u32 {
+    pub fn add(&mut self, kind: ObjectType, tag: &str, resref: &str, area: u32, position: Vec3) -> u32 {
         self.add_as(None, kind, tag, resref, area, position)
     }
 
@@ -1794,7 +1795,7 @@ impl World {
         tag: &str,
         resref: &str,
         area: u32,
-        position: [f32; 3],
+        position: Vec3,
     ) -> u32 {
         let objects = &self.objects;
         let Some(id) = self.ids.take(wanted, |i| objects.contains_key(&i)) else {
@@ -1818,8 +1819,8 @@ impl World {
                 resref: resref.to_owned(),
                 area,
                 position,
-                orientation: [0.0, 1.0, 0.0],
-                rotation: [0.0, 0.0, 0.0, 1.0],
+                orientation: Vec3::new(0.0, 1.0, 0.0),
+                rotation: crate::math::Quat::IDENTITY,
                 active: true,
                 deactivating: false,
                 finished: None,
@@ -1985,7 +1986,7 @@ impl World {
         if self.get(area).is_none_or(|a| a.kind != ObjectType::Area) {
             return;
         }
-        let place = std::array::from_fn(float);
+        let place = Vec3::from_array(std::array::from_fn(float));
         crate::commands::functions::set_location(
             &mut crate::vm::functions::Functions::new(self),
             mover,
@@ -3079,7 +3080,7 @@ impl World {
             "player",
             "default_player",
             OBJECT_INVALID,
-            [0.0; 3],
+            Vec3::ZERO,
         );
         // #34: the hero is in the party's pool from the start, so it has tactics, a new object's
         // (combat.rs's `fresh_tactics`).
@@ -3100,7 +3101,7 @@ impl World {
     /// manager it makes afresh (`EnsurePlotManager` 0x0062EBC0: +0x210 is 0 from the constructor), and the player's MapZoom
     /// 1.0 and LegendVisible false (the Set calls through slot 0x54 after it).
     pub(crate) fn create_party(&mut self) {
-        self.party = self.add(ObjectType::Party, "", "", OBJECT_INVALID, [0.0; 3]);
+        self.party = self.add(ObjectType::Party, "", "", OBJECT_INVALID, Vec3::ZERO);
         self.party_state = crate::party::PartyData::default();
         self.recipes.clear();
         self.survival = Default::default();
@@ -3847,11 +3848,11 @@ mod clock_tests {
         use crate::vm::value::Value::{Int as I, Object as O};
         let mut w = World::default();
         let hero = w.hero();
-        let area = w.add(ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
-        let other = w.add(ObjectType::Creature, "c", "c", area, [0.0; 3]);
-        let star = w.add(ObjectType::Creature, "star", "aluviandarkstar", area, [0.0; 3]);
-        let odd = w.add(ObjectType::Creature, "odd", "odd", area, [0.0; 3]);
-        let chest = w.add(ObjectType::Placeable, "p", "p", area, [0.0; 3]);
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let other = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        let star = w.add(ObjectType::Creature, "star", "aluviandarkstar", area, Vec3::ZERO);
+        let odd = w.add(ObjectType::Creature, "odd", "odd", area, Vec3::ZERO);
+        let chest = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
         w.get_mut(star).unwrap().state.insert(CHAR_TYPE, 1);
         w.get_mut(odd).unwrap().state.insert(CHAR_TYPE, 2);
         w.get_mut(chest).unwrap().state.insert(CHAR_TYPE, 1);
@@ -4070,8 +4071,8 @@ mod clock_tests {
     #[test]
     fn a_conversation_holds_nothing() {
         let mut w = World::default();
-        let c = w.add(ObjectType::Creature, "c", "c", OBJECT_INVALID, [0.0; 3]);
-        let other = w.add(ObjectType::Creature, "o", "o", OBJECT_INVALID, [0.0; 3]);
+        let c = w.add(ObjectType::Creature, "c", "c", OBJECT_INVALID, Vec3::ZERO);
+        let other = w.add(ObjectType::Creature, "o", "o", OBJECT_INVALID, Vec3::ZERO);
         w.tick(10.0);
         w.switch_mode(GameMode::Dialog, true);
         w.frozen.insert(c);
@@ -4765,8 +4766,8 @@ mod tests {
     #[test]
     fn update_denominations_0x007c9f50_follows_every_write_of_the_purse() {
         let mut w = World::default();
-        let area = w.add(ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
-        let c = w.add(ObjectType::Creature, "c", "c", area, [0.0; 3]);
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
         w.set_money(c, 10_203);
         assert_eq!(
             update_denominations(w.money(c)),
@@ -5971,7 +5972,7 @@ mod tests {
     #[test]
     fn an_engine_write_sets_the_changed_byte() {
         let mut world = World::default();
-        let c = world.add(ObjectType::Creature, "c", "c", 0, [0.0; 3]);
+        let c = world.add(ObjectType::Creature, "c", "c", 0, Vec3::ZERO);
         assert!(crate::conversation::restore_ambient(&mut world, c, 4));
         let l = &world.get(c).unwrap().locals;
         assert!(l.is_changed(LocalKind::Int, "AMBIENT_ANIM_PATTERN"));
@@ -5983,6 +5984,7 @@ mod tests {
 #[cfg(test)]
 mod object_rule_tests {
     use crate::ObjectType;
+    use crate::math::Vec3;
     use crate::test_support::world;
 
     /// `CCObject::SaveToStruct` (0x00697EE0): a model's orientation (`AnimBase::GetOrientation` 0x00A5CD00, called at 0x00697F57) where the
@@ -5990,10 +5992,10 @@ mod object_rule_tests {
     #[test]
     fn a_placeable_without_a_model_is_saved_without_the_files_roll() {
         let (mut w, area) = world();
-        let p = w.add(ObjectType::Placeable, "bag", "bag", area, [0.0; 3]);
+        let p = w.add(ObjectType::Placeable, "bag", "bag", area, Vec3::ZERO);
         /// Fixture: a 30 degree roll about the model's forward axis (sin and cos of 15 degrees); the vector is the file's
         /// quaternion's Y axis.
-        const ROLL_30_DEGREES: [f32; 4] = [0.0, 0.2588, 0.0, 0.9659];
+        const ROLL_30_DEGREES: crate::math::Quat = crate::math::Quat::from_xyzw(0.0, 0.2588, 0.0, 0.9659);
         let roll = ROLL_30_DEGREES;
         w.get_mut(p).unwrap().load_rotation(roll);
         assert_eq!(
@@ -6005,7 +6007,7 @@ mod object_rule_tests {
         let saved = w.get(p).unwrap().saved_rotation();
         /// Fixture: the largest Y component taken as no roll.
         const NO_ROLL: f32 = 1e-3;
-        assert!(saved[1].abs() < NO_ROLL, "no model: no roll, {saved:?}");
+        assert!(saved.y.abs() < NO_ROLL, "no model: no roll, {saved:?}");
     }
 
     /// `CAppearance::SetGore` (0x00747C40): a creature's gore is kept within 0 and 1, a NaN taken as 1.0; anything but a creature
@@ -6015,8 +6017,8 @@ mod object_rule_tests {
         /// Fixture: a gore past the top.
         const PAST_THE_TOP: f32 = 2.0;
         let (mut w, area) = world();
-        let c = w.add(ObjectType::Creature, "c", "c", area, [0.0; 3]);
-        let p = w.add(ObjectType::Placeable, "p", "p", area, [0.0; 3]);
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
         w.get_mut(c).unwrap().set_gore(PAST_THE_TOP);
         assert_eq!(w.get(c).unwrap().gore, 1.0);
         w.get_mut(c).unwrap().set_gore(-1.0);

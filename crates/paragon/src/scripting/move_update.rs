@@ -4,6 +4,7 @@
 //! drawn world's `Vec2`s, and the goal's choice over the walk grid.
 
 use super::ScriptWorld;
+use crate::vector::ToCore;
 use bevy::prelude::*;
 
 pub(super) use paragon_core::approach::{clamp_range, target_gone};
@@ -18,7 +19,7 @@ pub(super) struct Band {
 impl Band {
     /// The band of a walk to `goal` whose floats 0 and 1 are `most` and `least` (`paragon_core::approach::Band::ranged`).
     pub(super) fn ranged(goal: Vec2, most: f32, least: f32) -> Self {
-        let band = paragon_core::approach::Band::ranged(goal.to_array(), most, least);
+        let band = paragon_core::approach::Band::ranged(goal.core(), most, least);
         Self {
             goal,
             float2: band.float2,
@@ -28,10 +29,10 @@ impl Band {
     /// Whether `here` is in it: the walk's one end.
     pub(super) fn holds(&self, here: Vec2) -> bool {
         paragon_core::approach::Band {
-            goal: self.goal.to_array(),
+            goal: self.goal.core(),
             float2: self.float2,
         }
-        .holds(here.to_array())
+        .holds(here.core())
     }
 }
 
@@ -93,7 +94,7 @@ pub(super) struct Follow {
 
 /// Slot 33's arrival of a use (`paragon_core::approach::use_arrived`).
 pub(super) fn use_arrived(world: &ScriptWorld, target: u32, here: Vec3, spot: Vec3) -> bool {
-    paragon_core::approach::use_arrived(&world.0, target, here.to_array(), spot.to_array())
+    paragon_core::approach::use_arrived(&world.0, target, here.core(), spot.core())
 }
 
 /// Whether ApproachMelee asks slot 33 of the walker on this run (`paragon_core::approach::reach_asked`).

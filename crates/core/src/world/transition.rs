@@ -3,6 +3,7 @@
 //! loads the area, reads the walk grid and the ground and moves the camera; what it finds of them comes in as values or as the
 //! `safe` closure of [`place_party`].
 
+use crate::math::Vec3;
 use crate::world::{World, add_to_object_lists};
 
 /// A transition to the area the party is already in is dropped: the loading mode's state 7 (0x006C7236) finds the target's id
@@ -150,15 +151,15 @@ pub fn areas_to_let_go(world: &World, target: &str) -> Vec<u32> {
 /// and facing in the game's degrees.
 #[derive(Clone, Copy, Debug)]
 pub struct Arrival {
-    pub at: [f32; 3],
-    pub right: [f32; 3],
-    pub ahead: [f32; 3],
+    pub at: Vec3,
+    pub right: Vec3,
+    pub ahead: Vec3,
     pub facing: f32,
 }
 
 /// The hero where the transition put it: a place a script or a cutscene's end left queued for it (`World::placed`, applied in the
 /// next frame) belongs to the area left, and would pull it back.
-pub fn put_hero(world: &mut World, position: [f32; 3], facing: f32) {
+pub fn put_hero(world: &mut World, position: Vec3, facing: f32) {
     let hero = world.hero();
     world.placed.retain(|o| *o != hero);
     if let Some(o) = world.get_mut(hero) {
@@ -190,7 +191,7 @@ pub fn put_hero(world: &mut World, position: [f32; 3], facing: f32) {
 pub fn place_party(
     world: &mut World,
     arrival: Arrival,
-    mut safe: impl FnMut(&World, u32, [f32; 3]) -> Option<[f32; 3]>,
+    mut safe: impl FnMut(&World, u32, Vec3) -> Option<Vec3>,
 ) -> Vec<u32> {
     let hero = world.hero();
     let Some(area) = world.get(hero).map(|h| h.area) else {
@@ -228,10 +229,7 @@ pub fn place_party(
         } else {
             crate::party::follow::slot_offset(slot, true, swapped)
         };
-        let mut spot = [0.0; 3];
-        for (i, s) in spot.iter_mut().enumerate() {
-            *s = arrival.at[i] + arrival.right[i] * x + arrival.ahead[i] * y;
-        }
+        let mut spot = arrival.at + arrival.right * x + arrival.ahead * y;
         // `GetSafeLocation` is run for a creature that `IsActive` (slot 0x6C, 0x006C762F).
         let mut moved = member != hero;
         if world.get(member).is_some_and(|o| o.is_active())
@@ -315,22 +313,22 @@ mod tests {
         let mut world = World::default();
         let hero = world.hero();
         world.placed.push(hero);
-        put_hero(&mut world, [1.0, 2.0, 3.0], 90.0);
+        put_hero(&mut world, Vec3::new(1.0, 2.0, 3.0), 90.0);
         assert!(world.placed.is_empty());
         let o = world.get(hero).unwrap();
-        assert_eq!((o.position, o.facing()), ([1.0, 2.0, 3.0], 90.0));
+        assert_eq!((o.position, o.facing()), (Vec3::new(1.0, 2.0, 3.0), 90.0));
     }
 
     #[test]
     fn the_party_arrives_about_the_waypoint_with_the_controlled_creature_on_it() {
         let mut world = World::default();
         let hero = world.hero();
-        let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
         world.get_mut(hero).unwrap().area = area;
         let arrival = Arrival {
-            at: [10.0, 20.0, 0.5],
-            right: [1.0, 0.0, 0.0],
-            ahead: [0.0, 1.0, 0.0],
+            at: Vec3::new(10.0, 20.0, 0.5),
+            right: Vec3::new(1.0, 0.0, 0.0),
+            ahead: Vec3::new(0.0, 1.0, 0.0),
             facing: 0.0,
         };
         let mut asked = Vec::new();
@@ -340,7 +338,7 @@ mod tests {
         });
         // No member beyond the hero, which is run through the safe search at the arrival point (0x006C762F) and, finding none,
         // is left where the transition put it.
-        assert_eq!(asked, [(hero, [10.0, 20.0, 0.5])]);
+        assert_eq!(asked, [(hero, Vec3::new(10.0, 20.0, 0.5))]);
         assert!(world.placed.is_empty());
     }
 
@@ -351,12 +349,12 @@ mod tests {
     fn a_pool_member_arrives_with_every_property_it_left_with() {
         let mut world = World::default();
         let hero = world.hero();
-        let old = world.add(ObjectType::Area, "old", "old", world.module(), [0.0; 3]);
-        let new = world.add(ObjectType::Area, "new", "new", world.module(), [0.0; 3]);
+        let old = world.add(ObjectType::Area, "old", "old", world.module(), Vec3::ZERO);
+        let new = world.add(ObjectType::Area, "new", "new", world.module(), Vec3::ZERO);
         world.get_mut(hero).unwrap().area = old;
         let mut ids = Vec::new();
         for (tag, state) in [("active", 1), ("away", 3)] {
-            let id = world.add(ObjectType::Creature, tag, tag, old, [5.0, 5.0, 0.0]);
+            let id = world.add(ObjectType::Creature, tag, tag, old, Vec3::new(5.0, 5.0, 0.0));
             let o = world.get_mut(id).unwrap();
             o.state.insert("immortal", 1);
             o.state.insert("plot", 1);
@@ -366,9 +364,9 @@ mod tests {
         }
         world.get_mut(hero).unwrap().area = new;
         let arrival = Arrival {
-            at: [10.0, 20.0, 0.0],
-            right: [1.0, 0.0, 0.0],
-            ahead: [0.0, 1.0, 0.0],
+            at: Vec3::new(10.0, 20.0, 0.0),
+            right: Vec3::new(1.0, 0.0, 0.0),
+            ahead: Vec3::new(0.0, 1.0, 0.0),
             facing: 0.0,
         };
         place_party(&mut world, arrival, |_, _, spot| Some(spot));
@@ -384,10 +382,10 @@ mod tests {
     fn world_with_party() -> (World, u32, u32) {
         let mut world = World::default();
         let hero = world.hero();
-        let old = world.add(ObjectType::Area, "old", "old", world.module(), [0.0; 3]);
-        let new = world.add(ObjectType::Area, "new", "new", world.module(), [0.0; 3]);
+        let old = world.add(ObjectType::Area, "old", "old", world.module(), Vec3::ZERO);
+        let new = world.add(ObjectType::Area, "new", "new", world.module(), Vec3::ZERO);
         world.get_mut(hero).unwrap().area = old;
-        let ally = world.add(ObjectType::Creature, "ally", "ally", old, [5.0, 5.0, 0.0]);
+        let ally = world.add(ObjectType::Creature, "ally", "ally", old, Vec3::new(5.0, 5.0, 0.0));
         crate::party::set_follower_state(&mut world, ally, 1);
         world.get_mut(hero).unwrap().area = new;
         (world, hero, ally)
@@ -395,9 +393,9 @@ mod tests {
 
     fn arrival() -> Arrival {
         Arrival {
-            at: [10.0, 20.0, 0.0],
-            right: [1.0, 0.0, 0.0],
-            ahead: [0.0, 1.0, 0.0],
+            at: Vec3::new(10.0, 20.0, 0.0),
+            right: Vec3::new(1.0, 0.0, 0.0),
+            ahead: Vec3::new(0.0, 1.0, 0.0),
             facing: 0.0,
         }
     }
@@ -408,7 +406,7 @@ mod tests {
     fn place_party_plays_the_pause_row_on_the_party() {
         let (mut world, hero, ally) = world_with_party();
         let area = world.get(hero).unwrap().area;
-        let away = world.add(ObjectType::Creature, "away", "away", area, [1.0, 1.0, 0.0]);
+        let away = world.add(ObjectType::Creature, "away", "away", area, Vec3::new(1.0, 1.0, 0.0));
         crate::party::set_follower_state(&mut world, away, 3);
         let mut plays = place_party(&mut world, arrival(), |_, _, spot| Some(spot));
         plays.sort_unstable();
@@ -424,14 +422,14 @@ mod tests {
     #[test]
     fn place_party_leaves_a_non_party_follower_out() {
         let (mut world, _, _) = world_with_party();
-        let old = world.add(ObjectType::Area, "old2", "old2", world.module(), [0.0; 3]);
-        let follower = world.add(ObjectType::Creature, "f", "f", old, [3.0, 4.0, 0.0]);
+        let old = world.add(ObjectType::Area, "old2", "old2", world.module(), Vec3::ZERO);
+        let follower = world.add(ObjectType::Creature, "f", "f", old, Vec3::new(3.0, 4.0, 0.0));
         world.party_state.non_party.push(follower);
         place_party(&mut world, arrival(), |_, _, spot| {
-            Some([spot[0] + 100.0, spot[1], spot[2]])
+            Some(Vec3::new(spot.x + 100.0, spot.y, spot.z))
         });
         let o = world.get(follower).unwrap();
-        assert_eq!((o.area, o.position), (old, [3.0, 4.0, 0.0]));
+        assert_eq!((o.area, o.position), (old, Vec3::new(3.0, 4.0, 0.0)));
     }
 
     /// `place_party_asks_the_safe_place_for_an_active_member_only`: 0x006C762F, `IsActive` false skips `GetSafeLocation`.
@@ -453,20 +451,20 @@ mod tests {
     fn place_party_0x006c73c0_runs_the_controlled_creature_through_the_safe_search() {
         let mut world = World::default();
         let hero = world.hero();
-        let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
         world.get_mut(hero).unwrap().area = area;
         let arrival = Arrival {
-            at: [10.0, 20.0, 0.5],
-            right: [1.0, 0.0, 0.0],
-            ahead: [0.0, 1.0, 0.0],
+            at: Vec3::new(10.0, 20.0, 0.5),
+            right: Vec3::new(1.0, 0.0, 0.0),
+            ahead: Vec3::new(0.0, 1.0, 0.0),
             facing: 0.0,
         };
         place_party(&mut world, arrival, |_, member, spot| {
             assert_eq!(member, hero);
-            assert_eq!(spot, [10.0, 20.0, 0.5], "asked at the arrival point itself");
-            Some([13.0, 20.0, 0.5])
+            assert_eq!(spot, Vec3::new(10.0, 20.0, 0.5), "asked at the arrival point itself");
+            Some(Vec3::new(13.0, 20.0, 0.5))
         });
-        assert_eq!(world.get(hero).unwrap().position, [13.0, 20.0, 0.5]);
+        assert_eq!(world.get(hero).unwrap().position, Vec3::new(13.0, 20.0, 0.5));
         assert!(world.placed.contains(&hero), "the app moves the drawn hero to it");
     }
 }
@@ -476,13 +474,14 @@ mod tests {
 /// effects holder (`CCArea::UpdateTimerAndEffects` 0x0067A050), the cursor back to 0 after the last.
 #[cfg(test)]
 mod area_list_step_tests {
+    use crate::math::Vec3;
     use crate::{EffectData, Functions, ObjectType, World, world_update::update_step};
 
     /// A world with two areas of the list "l", the party in the first, the second holding a timed effect that is due.
     fn two_areas() -> (World, u32, u32) {
         let mut w = World::default();
-        let a = w.add(ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
-        let b = w.add(ObjectType::Area, "b", "b", w.module(), [0.0; 3]);
+        let a = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let b = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
         w.set_area_lists([("a".into(), "l".into()), ("b".into(), "l".into())]);
         w.enter(a);
         (w, a, b)
@@ -526,7 +525,7 @@ mod area_list_step_tests {
         w.list_order =
             crate::transition::ListOrder(areas.iter().map(|(a, l)| (a.to_string(), l.to_string())).collect());
         w.set_area_lists(areas.iter().map(|(a, l)| (a.to_string(), l.to_string())));
-        let a = w.add(ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
+        let a = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
         crate::area_rules::enter_area(&mut w, a);
         (w, a)
     }
@@ -537,7 +536,7 @@ mod area_list_step_tests {
     fn csarealist_load_areas_0x006fabb0_builds_the_lists_other_areas_in_order() {
         let (mut w, _) = campaign();
         assert_eq!(crate::transition::areas_to_build(&w), ["b", "c"]);
-        w.add(ObjectType::Area, "B", "b", w.module(), [0.0; 3]);
+        w.add(ObjectType::Area, "B", "b", w.module(), Vec3::ZERO);
         assert_eq!(
             crate::transition::areas_to_build(&w),
             ["c"],
@@ -550,10 +549,10 @@ mod area_list_step_tests {
     #[test]
     fn an_object_of_an_area_of_the_list_not_entered_is_found_by_tag() {
         let (mut w, _) = campaign();
-        let b = w.add(ObjectType::Area, "b", "b", w.module(), [0.0; 3]);
-        let d = w.add(ObjectType::Area, "d", "d", w.module(), [0.0; 3]);
-        let in_b = w.add(ObjectType::Creature, "keeper", "keeper", b, [0.0; 3]);
-        w.add(ObjectType::Creature, "far", "far", d, [0.0; 3]);
+        let b = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
+        let d = w.add(ObjectType::Area, "d", "d", w.module(), Vec3::ZERO);
+        let in_b = w.add(ObjectType::Creature, "keeper", "keeper", b, Vec3::ZERO);
+        w.add(ObjectType::Creature, "far", "far", d, Vec3::ZERO);
         assert_eq!(w.by_tag("keeper", 0), Some(in_b));
         assert_eq!(w.by_tag("far", 0), None, "another list's object is not in the index");
     }
@@ -562,7 +561,7 @@ mod area_list_step_tests {
     #[test]
     fn a_transition_within_the_list_lets_no_area_go_0x006c7080() {
         let (mut w, _) = campaign();
-        w.add(ObjectType::Area, "b", "b", w.module(), [0.0; 3]);
+        w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
         assert!(crate::transition::areas_to_let_go(&w, "b").is_empty());
     }
 
@@ -571,7 +570,7 @@ mod area_list_step_tests {
     #[test]
     fn a_swap_lets_go_every_area_of_the_list_0x006fbee0() {
         let (mut w, a) = campaign();
-        let b = w.add(ObjectType::Area, "b", "b", w.module(), [0.0; 3]);
+        let b = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
         assert_eq!(crate::transition::areas_to_let_go(&w, "d"), [a, b]);
     }
 }

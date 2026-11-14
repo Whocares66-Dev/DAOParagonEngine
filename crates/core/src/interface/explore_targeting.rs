@@ -19,6 +19,7 @@
 //! (0x0070D97A, the argument pushed first), which the script event does not carry.
 
 use crate::commands::Location;
+use crate::math::Vec3;
 use crate::vm::events::EventData;
 use crate::world::World;
 
@@ -42,7 +43,7 @@ pub struct ScriptTarget {
 impl ScriptTarget {
     /// Part of `GameModeExplore::DeliverTargetEvent`: `DeliverTargetEvent` (0x0070D8D0): the event for a pick of `target` (an object, or none for the ground) at `point`, made by
     /// the controlled creature and sent to the receiver.
-    pub fn build_target_event(&self, world: &World, target: u32, point: [f32; 3]) -> EventData {
+    pub fn build_target_event(&self, world: &World, target: u32, point: Vec3) -> EventData {
         let mut e = EventData::new(self.event);
         e.creator = crate::party::controlled(world);
         e.target = self.receiver;
@@ -225,10 +226,10 @@ mod tests {
     fn a_pick_is_the_asked_event_to_its_receiver() {
         let mut w = World::default();
         let area = w.module();
-        let hero = w.add(ObjectType::Creature, "hero", "hero", area, [0.0; 3]);
+        let hero = w.add(ObjectType::Creature, "hero", "hero", area, Vec3::ZERO);
         crate::party::set_follower_state(&mut w, hero, 1);
         crate::set_selection_list(&mut w, &[hero], true);
-        let foe = w.add(ObjectType::Creature, "foe", "foe", area, [3.0, 0.0, 0.0]);
+        let foe = w.add(ObjectType::Creature, "foe", "foe", area, Vec3::new(3.0, 0.0, 0.0));
         let ask = ScriptTarget {
             target_type: 4,
             event: 1001,
@@ -237,10 +238,10 @@ mod tests {
             text: "tag".into(),
             size: 0.0,
         };
-        let e = ask.build_target_event(&w, foe, [3.0, 0.0, 0.0]);
+        let e = ask.build_target_event(&w, foe, Vec3::new(3.0, 0.0, 0.0));
         assert_eq!((e.kind, e.creator, e.target), (1001, hero, area));
         assert_eq!(e.objects, vec![foe]);
-        assert_eq!(e.locations[0].position, [3.0, 0.0, 0.0]);
+        assert_eq!(e.locations[0].position, Vec3::new(3.0, 0.0, 0.0));
         // The string is the event's own script (+0x2C, 0x0070D966), not string 0 of its data arrays.
         assert!(e.strings.is_empty());
         assert_eq!(ask.own_script(), Some("tag"));
@@ -258,7 +259,7 @@ mod tests {
         let mut w = World::default();
         let area = w.module();
         let mut member = |tag: &str| {
-            let c = w.add(ObjectType::Creature, tag, tag, area, [0.0; 3]);
+            let c = w.add(ObjectType::Creature, tag, tag, area, Vec3::ZERO);
             crate::party::set_follower_state(&mut w, c, 1);
             c
         };
@@ -286,7 +287,7 @@ mod tests {
     #[test]
     fn valid_target_takes_an_area_of_effect_object_only_by_the_0x10_bit() {
         let mut w = crate::World::default();
-        let aoe = w.add(crate::ObjectType::AreaOfEffect, "a", "a", w.module(), [0.0; 3]);
+        let aoe = w.add(crate::ObjectType::AreaOfEffect, "a", "a", w.module(), Vec3::ZERO);
         assert!(valid_target(&w, aoe, TARGET_AREA_OF_EFFECT));
         assert!(!valid_target(&w, aoe, TARGET_AREA_OF_EFFECT - 1));
     }
@@ -297,8 +298,8 @@ mod tests {
     fn perform_ability_message_0x00711b50_selected_target_and_missing_caster() {
         let mut w = crate::World::default();
         let module = w.module();
-        let caster = w.add(crate::ObjectType::Creature, "c", "c", module, [0.0; 3]);
-        let friend = w.add(crate::ObjectType::Creature, "f", "f", module, [1.0, 0.0, 0.0]);
+        let caster = w.add(crate::ObjectType::Creature, "c", "c", module, Vec3::ZERO);
+        let friend = w.add(crate::ObjectType::Creature, "f", "f", module, Vec3::new(1.0, 0.0, 0.0));
         let placeable = w.add(crate::ObjectType::Placeable, "p", "p", module, PLACEABLE_AT);
         // The selection is taken: the placeable is valid for the placeable bit, and AutoTarget is not asked.
         assert!(matches!(
@@ -332,5 +333,5 @@ mod tests {
     }
 
     /// Fixture: where the test's placeable stands.
-    const PLACEABLE_AT: [f32; 3] = [2.0, 0.0, 0.0];
+    const PLACEABLE_AT: Vec3 = Vec3::new(2.0, 0.0, 0.0);
 }

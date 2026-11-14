@@ -6,6 +6,8 @@
 
 use crate::effects::EffectData;
 use crate::interface::GameMode;
+use crate::math::Vec2;
+use crate::math::Vec3;
 use crate::vm::events::{EventData, Queued};
 use crate::vm::functions::Functions;
 use crate::vm::value::OBJECT_INVALID;
@@ -53,7 +55,7 @@ pub struct AoeData {
     /// The rectangle's four corners in the area's axes, laid by the add to the area (+0x4C8, 0x007E60D0) and not again:
     /// the containment test reads them where they were laid, though the area of effect has been moved since
     /// ([`Self::place_corners`]).
-    pub corners: [[f32; 2]; 4],
+    pub corners: [Vec2; 4],
     /// What holds its effect and what it is attached to: one field, +0x118 (read: the event-11 handler 0x007E4A50, the
     /// update 0x007E4AF0, slot 87 0x007E6410, the re-attach 0x007E5D80 and the attach 0x007E64D0, which writes it, all
     /// use +0x118; the decompiler's `offset_0x114`, which DAOLib's aoe.md copies, is the same word, its member offsets
@@ -83,7 +85,7 @@ impl Default for AoeData {
             flags: 0,
             stationary: false,
             linked: false,
-            corners: [[0.0; 2]; 4],
+            corners: [Vec2::ZERO; 4],
             owner: OBJECT_INVALID,
             effect: -1,
             heartbeat_pending: true,
@@ -139,13 +141,13 @@ impl AoeData {
     /// (length / 2, -width / 2, 0), (-length / 2, -width / 2, 0) and (-length / 2, width / 2, 0). So the length lies
     /// across the facing, to its right (the local x, (cos a, sin a)), and the width along it (the local y). Only a
     /// rectangle with its corners (+0x4C8) is laid.
-    pub fn place_corners(&mut self, centre: [f32; 3], facing: f32) {
+    pub fn place_corners(&mut self, centre: Vec3, facing: f32) {
         if self.shape != b'R' {
             return;
         }
-        let [fx, fy] = crate::party::follow::forward(facing);
+        let Vec2 { x: fx, y: fy } = crate::party::follow::forward(facing);
         let (l, w) = (self.length * 0.5, self.width * 0.5);
-        let corner = |x: f32, y: f32| [centre[0] + fy * x + fx * y, centre[1] - fx * x + fy * y];
+        let corner = |x: f32, y: f32| Vec2::new(centre.x + fy * x + fx * y, centre.y - fx * x + fy * y);
         self.corners = [corner(l, w), corner(l, -w), corner(-l, -w), corner(-l, w)];
     }
 
@@ -153,8 +155,8 @@ impl AoeData {
     /// then a sphere is, and a rectangle is when the point is on the inner side of its four edges (the 2D cross
     /// product of each corner to the next with the point not above 0), the corners where [`Self::place_corners`] laid
     /// them; no shape never.
-    pub fn contains(&self, centre: [f32; 3], at: [f32; 3]) -> bool {
-        let d = [at[0] - centre[0], at[1] - centre[1], at[2] - centre[2]];
+    pub fn contains(&self, centre: Vec3, at: Vec3) -> bool {
+        let d = [at.x - centre.x, at.y - centre.y, at.z - centre.z];
         if d[0] * d[0] + d[1] * d[1] + d[2] * d[2] > self.radius * self.radius {
             return false;
         }
@@ -162,19 +164,11 @@ impl AoeData {
             b'S' => true,
             b'R' => (0..4).all(|i| {
                 let (p, q) = (self.corners[i], self.corners[(i + 1) % 4]);
-                (at[1] - p[1]) * (q[0] - p[0]) - (q[1] - p[1]) * (at[0] - p[0]) <= 0.0
+                (at.y - p.y) * (q.x - p.x) - (q.y - p.y) * (at.x - p.x) <= 0.0
             }),
             _ => false,
         }
     }
-}
-
-fn add(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
-    [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
-}
-
-fn distance(a: [f32; 3], b: [f32; 3]) -> f32 {
-    ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
 }
 
 /// The top of the segment's share: the double 1.0 at 0x00ADE218 (`FCOM` at 0x004EEE5F).
@@ -186,11 +180,11 @@ const SHARE_MIN: f32 = 0.0;
 /// are equal in x, y and z (`Vector3::Equals` 0x004D4EB0, exact; a NaN is never equal), else `a` + t * (`b` - `a`) with
 /// t = (`p` - `a`) . (`b` - `a`) / |`b` - `a`|², 0 where that length is 0 (the `FUCOM` at 0x004EEE1C; a NaN divides),
 /// over 1 taken as 1 and under 0 as 0 (a NaN kept).
-fn nearest_point_on_segment(a: [f32; 3], b: [f32; 3], p: [f32; 3]) -> [f32; 3] {
+fn nearest_point_on_segment(a: Vec3, b: Vec3, p: Vec3) -> Vec3 {
     if a == b {
         return a;
     }
-    let ([ax, ay, az], [bx, by, bz], [px, py, pz]) = (a, b, p);
+    let (Vec3 { x: ax, y: ay, z: az }, Vec3 { x: bx, y: by, z: bz }, Vec3 { x: px, y: py, z: pz }) = (a, b, p);
     // b - a by SUBPS (0x004EEDC0).
     let (abx, aby, abz) = (bx - ax, by - ay, bz - az);
     let wide = |v: f32| f64::from(v);
@@ -210,7 +204,7 @@ fn nearest_point_on_segment(a: [f32; 3], b: [f32; 3], p: [f32; 3]) -> [f32; 3] {
     // Over 1 taken as 1 (0x004EEE5F), under 0 as 0 (0x004EEE78); a NaN fails both compares and is kept, as clamp keeps it.
     let t = t.clamp(SHARE_MIN, SHARE_MAX);
     // Each t * (b - a) stored as a float (0x004EEE9E-0x004EEEAE), added to `a` by ADDPS (0x004EEEB7).
-    [ax + t * abx, ay + t * aby, az + t * abz]
+    Vec3::new(ax + t * abx, ay + t * aby, az + t * abz)
 }
 
 /// Whether the creature is listed in the area of effect or trigger (IsInAOE, 0x006AE2B0 on its +0xBA8).
@@ -311,7 +305,7 @@ pub fn regions_at(world: &World, creature: u32) -> Vec<u32> {
 }
 
 /// The outline of a trigger the host walks, none for any other id.
-fn trigger_outline(world: &World, id: u32) -> Option<&[[f32; 2]]> {
+fn trigger_outline(world: &World, id: u32) -> Option<&[Vec2]> {
     world.triggers.iter().find(|t| t.0 == id).map(|t| t.1.as_slice())
 }
 
@@ -349,7 +343,9 @@ fn regions_among(world: &World, creature: u32, candidates: &[u32]) -> Vec<u32> {
                             o.kind == ObjectType::Trigger
                                 && trigger_outline(world, id)
                                     // The call through slot 0x180 of the trigger's vftable.
-                                    .is_some_and(|outline| crate::use_rules::contains_point([at[0], at[1]], outline)) // 0x0073F07B
+                                    .is_some_and(|outline| {
+                                        crate::use_rules::contains_point(Vec2::new(at.x, at.y), outline)
+                                    }) // 0x0073F07B
                         }
                     }
             })
@@ -448,7 +444,7 @@ pub(crate) fn position_set(world: &mut World, object: u32) {
 
 /// `CCObject::SetPosition(aoe, at, false)` (0x00695540) of an area of effect: nothing where it stands at `at`
 /// already, else its position set and its own scan run with the centre it is at and the one it left (slot 31).
-fn set_position(world: &mut World, aoe: u32, at: [f32; 3]) {
+fn set_position(world: &mut World, aoe: u32, at: Vec3) {
     if let Some(left) = world.get(aoe).map(|o| o.position).filter(|&p| p != at) {
         if let Some(o) = world.get_mut(aoe) {
             o.position = at;
@@ -531,8 +527,8 @@ impl Functions<'_> {
         let Some(h) = self.world.get(holder) else { return };
         let at_location = h.kind == ObjectType::Area;
         let (area, centre, facing) = if at_location {
-            let v = |i: usize| e.vectors.get(i).copied().unwrap_or([0.0; 3]);
-            (holder, v(0), v(1)[0])
+            let v = |i: usize| e.vectors.get(i).copied().unwrap_or(Vec3::ZERO);
+            (holder, v(0), v(1).x)
         } else {
             (h.area, h.position, h.facing())
         };
@@ -665,6 +661,9 @@ pub(crate) fn area_of_effect_effect_ended(world: &mut World, aoe: u32) {
     crate::world::destroy::queue(world, aoe, now);
 }
 
+/// What the enter and exit scan (0x007E5950) starts short of the least x by, beside the radius.
+const SCAN_MARGIN: f32 = 0.5;
+
 /// The enter and exit scan (0x007E5950), run when an area of effect joins its area (0x007E63F9), moves (slot 31, +0x7C,
 /// 0x007E64A0, which `CCObject::SetPosition` 0x00695540 calls with the centre it left) and is attached again
 /// (0x007E5E46). It walks the area's objects by x
@@ -674,7 +673,7 @@ pub(crate) fn area_of_effect_effect_ended(world: &mut World, aoe: u32) {
 /// (param_2: for a move the sphere's current centre, the move's slot pushing its own +0x120) and `centre`, the override
 /// (param_3, tested against null at 0x007E597F: the centre it left; null for the others, and then the object's own +0x120, `MOVAPS XMM0,[ESI+0x120]` at 0x007E5986,
 /// else `MOVAPS XMM0,[EDI]` at 0x007E5981).
-pub(crate) fn scan_area_of_effect(world: &mut World, aoe: u32, from: Option<[f32; 3]>, centre: Option<[f32; 3]>) {
+pub(crate) fn scan_area_of_effect(world: &mut World, aoe: u32, from: Option<Vec3>, centre: Option<Vec3>) {
     let Some((area, own, radius)) = world
         .get(aoe)
         .and_then(|o| o.aoe.as_ref().map(|a| (o.area, o.position, a.radius)))
@@ -682,13 +681,13 @@ pub(crate) fn scan_area_of_effect(world: &mut World, aoe: u32, from: Option<[f32
         return;
     };
     let centre = centre.unwrap_or(own);
-    let (low, high) = from.map_or((centre[0], centre[0]), |f| (f[0].min(centre[0]), f[0].max(centre[0])));
+    let (low, high) = from.map_or((centre.x, centre.x), |f| (f.x.min(centre.x), f.x.max(centre.x)));
     let mut walk: Vec<(f32, u32)> = world
         .ids()
         .into_iter()
         .filter_map(|id| world.get(id).map(|o| (o, id)))
-        .filter(|(o, _)| o.area == area && o.kind.is_object() && o.position[0] >= low - radius - 0.5)
-        .map(|(o, id)| (o.position[0], id))
+        .filter(|(o, _)| o.area == area && o.kind.is_object() && o.position.x >= low - radius - SCAN_MARGIN)
+        .map(|(o, id)| (o.position.x, id))
         .collect();
     walk.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
     for (x, id) in walk {
@@ -712,13 +711,7 @@ pub(crate) fn scan_area_of_effect(world: &mut World, aoe: u32, from: Option<[f32
 /// or to the centre where there is no `from`, 0x007E5CBE; anything else: slot 0x180, [`AoeData::contains`]) and not listed: pushed
 /// onto the creature's +0xBA8 (0x0076B540) and sent ENTER unless withheld ([`enter_withheld`]). Outside and listed:
 /// taken off (0x004E9640) and sent EXIT. All queued.
-fn area_of_effect_membership(
-    world: &mut World,
-    aoe: u32,
-    creature: u32,
-    from: Option<[f32; 3]>,
-    centre: [f32; 3],
-) -> bool {
+fn area_of_effect_membership(world: &mut World, aoe: u32, creature: u32, from: Option<Vec3>, centre: Vec3) -> bool {
     let Some((a, own)) = world.get(aoe).and_then(|o| o.aoe.clone().map(|a| (a, o.position))) else {
         return false;
     };
@@ -729,15 +722,15 @@ fn area_of_effect_membership(
     let inside = if a.shape == b'S' {
         if let Some(from) = from
             && !was
-            && distance(at, nearest_point_on_segment(centre, from, add(at, centre))) <= a.radius // 0x007E5B4D, 0x007E5B95
-            && distance(at, from) > a.radius
+            && at.distance(nearest_point_on_segment(centre, from, at + centre)) <= a.radius // 0x007E5B4D, 0x007E5B95
+            && at.distance(from) > a.radius
         // 0x007E5BC5
         {
             list_in(world, creature, aoe, true);
             queue_region_event(world, aoe, true, creature);
             was = true;
         }
-        distance(at, from.unwrap_or(centre)) <= a.radius // 0x007E5C17 (`from`), 0x007E5CBE (null `from`)
+        at.distance(from.unwrap_or(centre)) <= a.radius // 0x007E5C17 (`from`), 0x007E5CBE (null `from`)
     } else {
         a.contains(own, at)
     };
@@ -881,7 +874,7 @@ impl Functions<'_> {
     /// (its id is among the area's objects, 0x007E6100). Else it leaves its old area (`CCObject::SetLocation`'s slot
     /// 64, 0x007E5670: EXIT now to those listed and inside) and takes the place, its rectangle's corners laid again, and
     /// the join's scan runs (ENTER to those inside).
-    fn join_area(&mut self, aoe: u32, area: u32, at: [f32; 3]) {
+    fn join_area(&mut self, aoe: u32, area: u32, at: Vec3) {
         if self.world.get(aoe).is_none_or(|o| o.area == area) {
             return;
         }
@@ -981,23 +974,39 @@ mod tests {
     #[test]
     fn nearest_point_on_segment_with_equal_ends_is_the_first_end() {
         assert_eq!(
-            nearest_point_on_segment([1.0, 2.0, 3.0], [1.0, 2.0, 3.0], [7.0, 7.0, 7.0]),
-            [1.0, 2.0, 3.0]
+            nearest_point_on_segment(
+                Vec3::new(1.0, 2.0, 3.0),
+                Vec3::new(1.0, 2.0, 3.0),
+                Vec3::new(7.0, 7.0, 7.0)
+            ),
+            Vec3::new(1.0, 2.0, 3.0)
         );
-        let got = nearest_point_on_segment([-0.0, 0.0, 0.0], [0.0, 0.0, 0.0], [5.0, 5.0, 5.0]);
-        assert_eq!(got[0].to_bits(), (-0.0f32).to_bits(), "a's -0 kept");
+        let got = nearest_point_on_segment(
+            Vec3::new(-0.0, 0.0, 0.0),
+            Vec3::new(0.0, 0.0, 0.0),
+            Vec3::new(5.0, 5.0, 5.0),
+        );
+        assert_eq!(got.x.to_bits(), (-0.0f32).to_bits(), "a's -0 kept");
     }
 
     /// 0x004EEE27-0x004EEEBA: a point whose projection falls inside gives a + t * (b - a), t its share of the length.
     #[test]
     fn nearest_point_on_segment_projects_onto_the_segment() {
         assert_eq!(
-            nearest_point_on_segment([0.0, 0.0, 0.0], [4.0, 0.0, 0.0], [1.0, 3.0, 0.0]),
-            [1.0, 0.0, 0.0]
+            nearest_point_on_segment(
+                Vec3::new(0.0, 0.0, 0.0),
+                Vec3::new(4.0, 0.0, 0.0),
+                Vec3::new(1.0, 3.0, 0.0)
+            ),
+            Vec3::new(1.0, 0.0, 0.0)
         );
         assert_eq!(
-            nearest_point_on_segment([2.0, 2.0, 0.0], [2.0, 6.0, 0.0], [-1.0, 5.0, 4.0]),
-            [2.0, 5.0, 0.0]
+            nearest_point_on_segment(
+                Vec3::new(2.0, 2.0, 0.0),
+                Vec3::new(2.0, 6.0, 0.0),
+                Vec3::new(-1.0, 5.0, 4.0)
+            ),
+            Vec3::new(2.0, 5.0, 0.0)
         );
     }
 
@@ -1005,8 +1014,12 @@ mod tests {
     #[test]
     fn nearest_point_on_segment_counts_z() {
         assert_eq!(
-            nearest_point_on_segment([0.0, 0.0, 0.0], [0.0, 0.0, 2.0], [5.0, 5.0, 1.0]),
-            [0.0, 0.0, 1.0]
+            nearest_point_on_segment(
+                Vec3::new(0.0, 0.0, 0.0),
+                Vec3::new(0.0, 0.0, 2.0),
+                Vec3::new(5.0, 5.0, 1.0)
+            ),
+            Vec3::new(0.0, 0.0, 1.0)
         );
     }
 
@@ -1014,8 +1027,12 @@ mod tests {
     #[test]
     fn nearest_point_on_segment_past_the_second_end_is_the_second_end() {
         assert_eq!(
-            nearest_point_on_segment([0.0, 0.0, 0.0], [4.0, 0.0, 0.0], [9.0, 1.0, 0.0]),
-            [4.0, 0.0, 0.0]
+            nearest_point_on_segment(
+                Vec3::new(0.0, 0.0, 0.0),
+                Vec3::new(4.0, 0.0, 0.0),
+                Vec3::new(9.0, 1.0, 0.0)
+            ),
+            Vec3::new(4.0, 0.0, 0.0)
         );
     }
 
@@ -1023,8 +1040,12 @@ mod tests {
     #[test]
     fn nearest_point_on_segment_before_the_first_end_is_the_first_end() {
         assert_eq!(
-            nearest_point_on_segment([1.0, 1.0, 0.0], [4.0, 1.0, 0.0], [-3.0, 2.0, 0.0]),
-            [1.0, 1.0, 0.0]
+            nearest_point_on_segment(
+                Vec3::new(1.0, 1.0, 0.0),
+                Vec3::new(4.0, 1.0, 0.0),
+                Vec3::new(-3.0, 2.0, 0.0)
+            ),
+            Vec3::new(1.0, 1.0, 0.0)
         );
     }
 
@@ -1032,28 +1053,39 @@ mod tests {
     /// a's -0 into +0 (where the equal ends keep it).
     #[test]
     fn nearest_point_on_segment_of_no_length_but_unequal_ends_adds_zero() {
-        let got = nearest_point_on_segment([-0.0, 0.0, 0.0], [1.0e-30, 0.0, 0.0], [5.0, 5.0, 5.0]);
-        assert_eq!(got, [0.0, 0.0, 0.0]);
-        assert_eq!(got[0].to_bits(), 0.0f32.to_bits(), "+0, not a's -0");
+        let got = nearest_point_on_segment(
+            Vec3::new(-0.0, 0.0, 0.0),
+            Vec3::new(1.0e-30, 0.0, 0.0),
+            Vec3::new(5.0, 5.0, 5.0),
+        );
+        assert_eq!(got, Vec3::new(0.0, 0.0, 0.0));
+        assert_eq!(got.x.to_bits(), 0.0f32.to_bits(), "+0, not a's -0");
     }
 
     /// Vector3::Equals 0x004D4EB0 compares exactly: ends one float step apart are unequal, so the share is worked and a
     /// point far past `b` gives `b`, not `a`.
     #[test]
     fn nearest_point_on_segment_with_ends_one_float_step_apart_projects() {
-        let b = [f32::from_bits(1.0f32.to_bits() + 1), 1.0, 1.0];
-        assert_eq!(nearest_point_on_segment([1.0, 1.0, 1.0], b, [5.0, 1.0, 1.0]), b);
+        let b = Vec3::new(f32::from_bits(1.0f32.to_bits() + 1), 1.0, 1.0);
+        assert_eq!(
+            nearest_point_on_segment(Vec3::new(1.0, 1.0, 1.0), b, Vec3::new(5.0, 1.0, 1.0)),
+            b
+        );
     }
 
     /// 0x004EEE6A, 0x004EEE83: a NaN share is held to neither 1 nor 0, so the result is NaN; NaN ends are never equal
     /// (Vector3::Equals' JP), so they too are worked through to NaN rather than giving `a`.
     #[test]
     fn nearest_point_on_segment_keeps_a_nan() {
-        let got = nearest_point_on_segment([0.0, 0.0, 0.0], [4.0, 0.0, 0.0], [f32::NAN, 0.0, 0.0]);
-        assert!(got.iter().all(|v| v.is_nan()), "{got:?}");
-        let nan = [f32::NAN, 0.0, 0.0];
-        let got = nearest_point_on_segment(nan, nan, [1.0, 1.0, 1.0]);
-        assert!(got.iter().all(|v| v.is_nan()), "{got:?}");
+        let got = nearest_point_on_segment(
+            Vec3::new(0.0, 0.0, 0.0),
+            Vec3::new(4.0, 0.0, 0.0),
+            Vec3::new(f32::NAN, 0.0, 0.0),
+        );
+        assert!(got.to_array().iter().all(|v| v.is_nan()), "{got:?}");
+        let nan = Vec3::new(f32::NAN, 0.0, 0.0);
+        let got = nearest_point_on_segment(nan, nan, Vec3::new(1.0, 1.0, 1.0));
+        assert!(got.to_array().iter().all(|v| v.is_nan()), "{got:?}");
     }
 
     /// persistent.gda's rows the tests use: 10 the dwarven pressure plate (a 1.5 by 1.5 rectangle), 1 a sphere of 3.
@@ -1261,7 +1293,7 @@ mod tests {
             .find(|&id| world.get(id).is_some_and(|o| o.kind == ObjectType::AreaOfEffect))
     }
 
-    fn walk(world: &mut World, creature: u32, to: [f32; 3]) {
+    fn walk(world: &mut World, creature: u32, to: Vec3) {
         world.get_mut(creature).unwrap().position = to;
     }
 
@@ -1273,10 +1305,10 @@ mod tests {
     #[test]
     fn a_floor_plate_enters_exits_beats_and_ends_with_its_effect() {
         let mut w = World::default();
-        let area = w.add(ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
-        let plate = w.add(ObjectType::Placeable, "pad", "pad", area, [10.0, 10.0, 0.0]);
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let plate = w.add(ObjectType::Placeable, "pad", "pad", area, Vec3::new(10.0, 10.0, 0.0));
         w.get_mut(plate).unwrap().state.insert("health", 1);
-        let c = w.add(ObjectType::Creature, "c", "c", area, [0.0, 0.0, 0.0]);
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::new(0.0, 0.0, 0.0));
         w.set_dead_for_test(c, false);
 
         assert!(apply_on(&mut w, plate, plate, 10, 2, 30.0).is_empty());
@@ -1285,7 +1317,7 @@ mod tests {
         let a = o.aoe.as_ref().unwrap();
         assert_eq!(
             (o.area, o.position, o.script.as_str(), o.tag.as_str()),
-            (area, [10.0, 10.0, 0.0], "plate", "AOE_PRESSURE_PLATE_SQR_DWF")
+            (area, Vec3::new(10.0, 10.0, 0.0), "plate", "AOE_PRESSURE_PLATE_SQR_DWF")
         );
         assert_eq!(
             (a.shape, a.width, a.length, a.creator, a.owner),
@@ -1304,7 +1336,7 @@ mod tests {
         assert!(frame(&mut w, 16).is_empty());
 
         // Onto the plate: listed, then ENTER.
-        walk(&mut w, c, [10.5, 10.6, 0.1]);
+        walk(&mut w, c, Vec3::new(10.5, 10.6, 0.1));
         assert_eq!(frame(&mut w, 16), printed(ENTER, plate, c, 0, aoe, true));
         assert_eq!(call(&mut w, c, IS_IN_AOE, &[O(c), O(aoe)]), [I(1)]);
         assert_eq!(
@@ -1315,13 +1347,13 @@ mod tests {
         assert!(frame(&mut w, 16).is_empty());
 
         // Off it, past its edge though within its radius: EXIT.
-        walk(&mut w, c, [10.8, 10.0, 0.0]);
+        walk(&mut w, c, Vec3::new(10.8, 10.0, 0.0));
         assert_eq!(frame(&mut w, 16), printed(EXIT, plate, c, 0, aoe, false));
         assert_eq!(call(&mut w, c, IS_IN_AOE, &[O(c), O(aoe)]), [I(0)]);
 
         // Back on, then the effect runs out: the effect goes first, then the destroy's EXIT at once, the area of
         // effect gone.
-        walk(&mut w, c, [9.5, 9.5, 0.0]);
+        walk(&mut w, c, Vec3::new(9.5, 9.5, 0.0));
         assert_eq!(frame(&mut w, 16), printed(ENTER, plate, c, 0, aoe, true));
         w.now = 31.0;
         assert!(expire(&mut w).is_empty());
@@ -1337,8 +1369,8 @@ mod tests {
     #[test]
     fn a_destroyed_holder_ends_its_area_of_effect() {
         let mut w = World::default();
-        let area = w.add(ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
-        let plate = w.add(ObjectType::Placeable, "pad", "pad", area, [10.0, 10.0, 0.0]);
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let plate = w.add(ObjectType::Placeable, "pad", "pad", area, Vec3::new(10.0, 10.0, 0.0));
         w.get_mut(plate).unwrap().state.insert("health", 1);
         assert!(apply_on(&mut w, plate, plate, 10, 3, 0.0).is_empty());
         let aoe = the_aoe(&w).expect("an area of effect made");
@@ -1355,8 +1387,8 @@ mod tests {
     #[test]
     fn area_of_effect_event_handler_with_an_owner_gone_destroys_it() {
         let mut w = World::default();
-        let area = w.add(ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
-        let plate = w.add(ObjectType::Placeable, "pad", "pad", area, [10.0, 10.0, 0.0]);
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let plate = w.add(ObjectType::Placeable, "pad", "pad", area, Vec3::new(10.0, 10.0, 0.0));
         assert!(apply_on(&mut w, plate, plate, 10, 3, 0.0).is_empty());
         let aoe = the_aoe(&w).expect("an area of effect made");
         let gone = 0x7fff_0000;
@@ -1377,10 +1409,10 @@ mod tests {
     #[test]
     fn area_of_effect_remove_from_area_without_an_area_raises_no_exit() {
         let mut w = World::default();
-        let area = w.add(ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
-        let plate = w.add(ObjectType::Placeable, "pad", "pad", area, [10.0, 10.0, 0.0]);
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let plate = w.add(ObjectType::Placeable, "pad", "pad", area, Vec3::new(10.0, 10.0, 0.0));
         w.get_mut(plate).unwrap().state.insert("health", 1);
-        let c = w.add(ObjectType::Creature, "c", "c", area, [10.0, 10.0, 0.0]);
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::new(10.0, 10.0, 0.0));
         w.set_dead_for_test(c, false);
         assert!(apply_on(&mut w, plate, plate, 10, 2, 30.0).is_empty());
         let aoe = the_aoe(&w).expect("an area of effect made");
@@ -1399,11 +1431,17 @@ mod tests {
     #[test]
     fn a_sphere_at_a_location_and_its_destroy() {
         let mut w = World::default();
-        let area = w.add(ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
-        let inside = w.add(ObjectType::Creature, "in", "in", area, [1.0, 1.0, 1.0]);
-        let outside = w.add(ObjectType::Creature, "out", "out", area, [3.0, 1.0, 0.0]);
-        let dead = w.add(ObjectType::Creature, "dead", "dead", area, [0.0, 0.0, 0.0]);
-        let asleep = w.add(ObjectType::Creature, "inactive", "inactive", area, [0.5, 0.0, 0.0]);
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let inside = w.add(ObjectType::Creature, "in", "in", area, Vec3::new(1.0, 1.0, 1.0));
+        let outside = w.add(ObjectType::Creature, "out", "out", area, Vec3::new(3.0, 1.0, 0.0));
+        let dead = w.add(ObjectType::Creature, "dead", "dead", area, Vec3::new(0.0, 0.0, 0.0));
+        let asleep = w.add(
+            ObjectType::Creature,
+            "inactive",
+            "inactive",
+            area,
+            Vec3::new(0.5, 0.0, 0.0),
+        );
         for c in [inside, outside, asleep] {
             w.set_dead_for_test(c, false);
         }
@@ -1411,7 +1449,7 @@ mod tests {
         w.get_mut(asleep).unwrap().active = false;
         let l = Functions::new(&mut w).keep_location(crate::commands::Location {
             area,
-            position: [0.0; 3],
+            position: Vec3::ZERO,
             facing: 0.0,
             orientation: None,
         });
@@ -1483,10 +1521,10 @@ mod tests {
         };
         a.set_shape();
         assert_eq!(a.radius, 4.25f32.sqrt());
-        let at = |x, y| [x, y, 0.0];
+        let at = |x, y| Vec3::new(x, y, 0.0);
         let laid = |facing| {
             let mut a = a.clone();
-            a.place_corners([0.0; 3], facing);
+            a.place_corners(Vec3::ZERO, facing);
             a
         };
         // Facing 0 looks along +y: the width (1) along it, the length (4) along +x.
@@ -1500,7 +1538,7 @@ mod tests {
         assert!(f90.contains(at(0.0, 0.0), at(-0.4, 0.0)));
         assert!(!f90.contains(at(0.0, 0.0), at(-0.6, 0.0)));
         // Above the radius: out.
-        assert!(!f0.contains(at(0.0, 0.0), [0.0, 0.0, 3.0]));
+        assert!(!f0.contains(at(0.0, 0.0), Vec3::new(0.0, 0.0, 3.0)));
         // Moved, the corners stay where they were laid: the centre's radius moves, the edges do not.
         assert!(!f0.contains(at(5.0, 0.0), at(5.0, 0.0)));
         assert!(f0.contains(at(1.0, 0.0), at(1.5, 0.0)));
@@ -1511,13 +1549,13 @@ mod tests {
     #[test]
     fn a_moved_sphere_sweeps() {
         let mut w = World::default();
-        let area = w.add(ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
-        let passed = w.add(ObjectType::Creature, "p", "p", area, [5.0, 0.0, 0.0]);
-        let there = w.add(ObjectType::Creature, "t", "t", area, [10.0, 0.0, 0.0]);
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let passed = w.add(ObjectType::Creature, "p", "p", area, Vec3::new(5.0, 0.0, 0.0));
+        let there = w.add(ObjectType::Creature, "t", "t", area, Vec3::new(10.0, 0.0, 0.0));
         for c in [passed, there] {
             w.set_dead_for_test(c, false);
         }
-        let aoe = w.add(ObjectType::AreaOfEffect, "", "", area, [10.0, 0.0, 0.0]);
+        let aoe = w.add(ObjectType::AreaOfEffect, "", "", area, Vec3::new(10.0, 0.0, 0.0));
         w.get_mut(aoe).unwrap().script = "plate".into();
         w.get_mut(aoe).unwrap().aoe = Some(AoeData {
             shape: b'S',
@@ -1525,7 +1563,7 @@ mod tests {
             ..AoeData::default()
         });
         let now = w.get(aoe).unwrap().position;
-        scan_area_of_effect(&mut w, aoe, Some(now), Some([0.0, 0.0, 0.0]));
+        scan_area_of_effect(&mut w, aoe, Some(now), Some(Vec3::new(0.0, 0.0, 0.0)));
         let log = crate::vm::events::dispatch(&mut w, &mut Table, None).log;
         let mut want = printed(ENTER, OBJECT_INVALID, passed, 0, aoe, false);
         want.extend(printed(EXIT, OBJECT_INVALID, passed, 0, aoe, false));
@@ -1538,13 +1576,13 @@ mod tests {
     #[test]
     fn a_sphere_moved_far_from_the_origin_misses_what_it_passed() {
         let mut w = World::default();
-        let area = w.add(ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
-        let passed = w.add(ObjectType::Creature, "p", "p", area, [105.0, 0.0, 0.0]);
-        let there = w.add(ObjectType::Creature, "t", "t", area, [110.0, 0.0, 0.0]);
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let passed = w.add(ObjectType::Creature, "p", "p", area, Vec3::new(105.0, 0.0, 0.0));
+        let there = w.add(ObjectType::Creature, "t", "t", area, Vec3::new(110.0, 0.0, 0.0));
         for c in [passed, there] {
             w.set_dead_for_test(c, false);
         }
-        let aoe = w.add(ObjectType::AreaOfEffect, "", "", area, [110.0, 0.0, 0.0]);
+        let aoe = w.add(ObjectType::AreaOfEffect, "", "", area, Vec3::new(110.0, 0.0, 0.0));
         w.get_mut(aoe).unwrap().script = "plate".into();
         w.get_mut(aoe).unwrap().aoe = Some(AoeData {
             shape: b'S',
@@ -1564,14 +1602,14 @@ mod tests {
     #[test]
     fn an_area_of_effect_follows_its_owner_when_the_owner_walks_and_is_placed() {
         let mut w = World::default();
-        let area = w.add(ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
-        let elsewhere = w.add(ObjectType::Area, "b", "b", w.module(), [0.0; 3]);
-        let owner = w.add(ObjectType::Creature, "o", "o", area, [0.0, 0.0, 0.0]);
-        let near = w.add(ObjectType::Creature, "n", "n", area, [11.0, 0.0, 0.0]);
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let elsewhere = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
+        let owner = w.add(ObjectType::Creature, "o", "o", area, Vec3::new(0.0, 0.0, 0.0));
+        let near = w.add(ObjectType::Creature, "n", "n", area, Vec3::new(11.0, 0.0, 0.0));
         for c in [owner, near] {
             w.set_dead_for_test(c, false);
         }
-        let aoe = w.add(ObjectType::AreaOfEffect, "", "", area, [0.0, 0.0, 0.0]);
+        let aoe = w.add(ObjectType::AreaOfEffect, "", "", area, Vec3::new(0.0, 0.0, 0.0));
         w.get_mut(aoe).unwrap().script = "plate".into();
         w.get_mut(aoe).unwrap().aoe = Some(AoeData {
             shape: b'S',
@@ -1586,9 +1624,9 @@ mod tests {
 
         // Walking: it follows (`MoveLinkedObjects` 0x006969F0, from `OnPositionChanged` for every position change),
         // entering the one near.
-        walk(&mut w, owner, [10.0, 0.0, 0.0]);
+        walk(&mut w, owner, Vec3::new(10.0, 0.0, 0.0));
         let walked = frame(&mut w, 16);
-        assert_eq!(w.get(aoe).unwrap().position, [10.0, 0.0, 0.0]);
+        assert_eq!(w.get(aoe).unwrap().position, Vec3::new(10.0, 0.0, 0.0));
         assert_eq!(walked, printed(ENTER, OBJECT_INVALID, near, 0, aoe, true));
 
         // Placed there as well (a jump): it is where the owner is already, listed on it, the owner's own listing
@@ -1602,7 +1640,7 @@ mod tests {
             // The jump's re-attaching (0x007E5D80) sends EXIT at once to those inside, the one near.
             assert_eq!(f.log, printed(EXIT, OBJECT_INVALID, near, 0, aoe, false));
         }
-        assert_eq!(w.get(aoe).unwrap().position, [10.0, 0.0, 0.0]);
+        assert_eq!(w.get(aoe).unwrap().position, Vec3::new(10.0, 0.0, 0.0));
         assert!(listed(&w, owner, aoe) && listed(&w, near, aoe));
         let entered = crate::vm::events::dispatch(&mut w, &mut Table, Some(&Persistent)).log;
         let mut got: Vec<Vec<String>> = entered.chunks(6).map(<[String]>::to_vec).collect();
@@ -1649,26 +1687,34 @@ mod tests {
     #[test]
     fn triggers_and_the_one_record() {
         let mut w = World::default();
-        let area = w.add(ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
-        let trigger = w.add(ObjectType::Trigger, "t", "t", area, [0.0; 3]);
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let trigger = w.add(ObjectType::Trigger, "t", "t", area, Vec3::ZERO);
         w.get_mut(trigger).unwrap().script = "plate".into();
         w.get_mut(trigger).unwrap().active = false;
-        let c = w.add(ObjectType::Creature, "c", "c", area, [5.0, 0.0, 0.0]);
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::new(5.0, 0.0, 0.0));
         w.set_dead_for_test(c, false);
-        w.triggers = vec![(trigger, vec![[-1.0, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0]])];
+        w.triggers = vec![(
+            trigger,
+            vec![
+                Vec2::new(-1.0, -1.0),
+                Vec2::new(1.0, -1.0),
+                Vec2::new(1.0, 1.0),
+                Vec2::new(-1.0, 1.0),
+            ],
+        )];
         let step = |w: &mut World| {
             creatures_moved(w);
             crate::vm::events::dispatch(w, &mut Table, None).log
         };
         assert!(step(&mut w).is_empty());
-        walk(&mut w, c, [0.5, 0.0, 0.0]);
+        walk(&mut w, c, Vec3::new(0.5, 0.0, 0.0));
         assert_eq!(step(&mut w), printed(ENTER, c, c, 0, trigger, true));
-        walk(&mut w, c, [2.0, 0.0, 0.0]);
+        walk(&mut w, c, Vec3::new(2.0, 0.0, 0.0));
         assert_eq!(step(&mut w), printed(EXIT, c, c, 0, trigger, false));
-        walk(&mut w, c, [0.0, 0.0, 0.0]);
+        walk(&mut w, c, Vec3::new(0.0, 0.0, 0.0));
         assert_eq!(step(&mut w), printed(ENTER, c, c, 0, trigger, true));
         // In the running conversation, onto an area of effect as well: no ENTER, and not listed until it has had one.
-        let aoe = w.add(ObjectType::AreaOfEffect, "", "", area, [0.0; 3]);
+        let aoe = w.add(ObjectType::AreaOfEffect, "", "", area, Vec3::ZERO);
         w.get_mut(aoe).unwrap().script = "plate".into();
         w.get_mut(aoe).unwrap().aoe = Some(AoeData {
             shape: b'S',
@@ -1696,6 +1742,8 @@ mod tests {
 /// refresh them inside the call (DAOLib dev/PARTY.md, "A creature's triggers are refreshed in the call").
 #[cfg(test)]
 mod trigger_membership_tests {
+    use crate::math::Vec2;
+    use crate::math::Vec3;
     use crate::script_commands::{IS_IN_TRIGGER, SET_CREATURE_PROPERTY, SET_OBJECT_ACTIVE, SET_POSITION};
     use crate::test_support::{call, call_counted, creature, events, set_health, world};
     use crate::{ObjectType, Value};
@@ -1710,10 +1758,18 @@ mod trigger_membership_tests {
     #[test]
     fn set_active_refreshes_the_trigger_set_inside_the_call() {
         let (mut w, area) = world();
-        let trigger = w.add(ObjectType::Trigger, "t", "t", area, [0.0; 3]);
+        let trigger = w.add(ObjectType::Trigger, "t", "t", area, Vec3::ZERO);
         w.get_mut(trigger).unwrap().script = "plate".into();
-        w.triggers = vec![(trigger, vec![[-1.0, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0]])];
-        let c = creature(&mut w, area, 0, [0.5, 0.0, 0.0]);
+        w.triggers = vec![(
+            trigger,
+            vec![
+                Vec2::new(-1.0, -1.0),
+                Vec2::new(1.0, -1.0),
+                Vec2::new(1.0, 1.0),
+                Vec2::new(-1.0, 1.0),
+            ],
+        )];
+        let c = creature(&mut w, area, 0, Vec3::new(0.5, 0.0, 0.0));
         w.get_mut(c).unwrap().active = false;
         let inside = |w: &mut crate::World| {
             call(w, c, IS_IN_TRIGGER, &[Value::Object(c), Value::Object(trigger)]) == [Value::Int(1)]
@@ -1742,11 +1798,19 @@ mod trigger_membership_tests {
     const CURRENT: i32 = 3;
 
     /// A world with a plate trigger over (-1..1, -1..1) and a living, active creature at `at`, its trigger set not yet refreshed.
-    fn plate(at: [f32; 3]) -> (crate::World, u32, u32) {
+    fn plate(at: Vec3) -> (crate::World, u32, u32) {
         let (mut w, area) = world();
-        let trigger = w.add(ObjectType::Trigger, "t", "t", area, [0.0; 3]);
+        let trigger = w.add(ObjectType::Trigger, "t", "t", area, Vec3::ZERO);
         w.get_mut(trigger).unwrap().script = "plate".into();
-        w.triggers = vec![(trigger, vec![[-1.0, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0]])];
+        w.triggers = vec![(
+            trigger,
+            vec![
+                Vec2::new(-1.0, -1.0),
+                Vec2::new(1.0, -1.0),
+                Vec2::new(1.0, 1.0),
+                Vec2::new(-1.0, 1.0),
+            ],
+        )];
         let c = creature(&mut w, area, 0, at);
         set_health(&mut w, c, 10.0);
         (w, trigger, c)
@@ -1777,7 +1841,7 @@ mod trigger_membership_tests {
     #[test]
     fn set_position_refreshes_the_trigger_set_inside_the_call_0x006b610a() {
         // `RefreshTriggerMembership` 0x006B2F70, called in place from the position set, a health change and a death.
-        let (mut w, trigger, c) = plate([5.0, 0.0, 0.0]);
+        let (mut w, trigger, c) = plate(Vec3::new(5.0, 0.0, 0.0));
         // Away from it (the old set empty and nothing found, 0x006B301F): nothing raised.
         set_position(&mut w, c, 6.0);
         assert!(kinds(&mut w, trigger).is_empty());
@@ -1793,7 +1857,7 @@ mod trigger_membership_tests {
     /// own returns at 0x0069555E before OnPositionChanged, so a stale trigger set is not refreshed and nothing is queued.
     #[test]
     fn script_set_position_to_its_own_place_refreshes_nothing_0x0069555e() {
-        let (mut w, trigger, c) = plate([5.0, 0.0, 0.0]);
+        let (mut w, trigger, c) = plate(Vec3::new(5.0, 0.0, 0.0));
         w.get_mut(c).unwrap().creature.regions.push(trigger);
         set_position(&mut w, c, 5.0);
         assert_eq!(w.get(c).unwrap().creature.regions, [trigger], "the set left as it was");
@@ -1809,7 +1873,7 @@ mod trigger_membership_tests {
     /// queues its EXIT inside the health write; the revive (0x006BC5E4) finds the set again, its ENTER queued, in the call.
     #[test]
     fn a_death_and_a_revive_refresh_the_trigger_set_in_the_call_0x006b367d() {
-        let (mut w, trigger, c) = plate([0.5, 0.0, 0.0]);
+        let (mut w, trigger, c) = plate(Vec3::new(0.5, 0.0, 0.0));
         w.get_mut(c).unwrap().active = false;
         // Active where it stands: the set is found (0x006B2FF2 not taken, 0x006B302F: an event was raised, the set stored).
         call(
@@ -1853,7 +1917,7 @@ mod trigger_membership_tests {
     /// `RefreshTriggerMembership` returns at once for a creature with no area (0x006B2FA6): nothing is raised and no set kept.
     #[test]
     fn refresh_trigger_membership_does_nothing_without_an_area_0x006b2fa6() {
-        let (mut w, trigger, c) = plate([0.5, 0.0, 0.0]);
+        let (mut w, trigger, c) = plate(Vec3::new(0.5, 0.0, 0.0));
         w.get_mut(c).unwrap().area = crate::OBJECT_INVALID;
         set_position(&mut w, c, 0.4);
         assert!(kinds(&mut w, trigger).is_empty());
@@ -1861,9 +1925,9 @@ mod trigger_membership_tests {
     }
 
     /// Fixture: The one safe place the walk grid below finds, inside the plate trigger of [`plate`].
-    const SAFE: [f32; 3] = [0.5, 0.0, 0.0];
+    const SAFE: Vec3 = Vec3::new(0.5, 0.0, 0.0);
     /// Fixture: Where the creature stands before the deathblow ends, outside the plate.
-    const OUTSIDE: [f32; 3] = [3.0, 0.0, 0.0];
+    const OUTSIDE: Vec3 = Vec3::new(3.0, 0.0, 0.0);
 
     /// A walk grid that finds the one safe place [`SAFE`].
     struct SafePlace;
@@ -1878,13 +1942,7 @@ mod trigger_membership_tests {
         fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
             None
         }
-        fn snap_location(
-            &self,
-            _: [f32; 3],
-            _: f32,
-            _: Option<[f32; 2]>,
-            _: &crate::SafeProbe,
-        ) -> Option<Option<[f32; 3]>> {
+        fn snap_location(&self, _: Vec3, _: f32, _: Option<Vec2>, _: &crate::SafeProbe) -> Option<Option<Vec3>> {
             Some(Some(SAFE))
         }
     }

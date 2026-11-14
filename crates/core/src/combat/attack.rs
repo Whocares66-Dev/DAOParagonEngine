@@ -10,6 +10,8 @@
 
 use crate::combat::ability::Flight;
 use crate::effects::{EFFECT, EffectData};
+use crate::math::Vec2;
+use crate::math::Vec3;
 use crate::vm::commands::{
     GET_ATTACK_IMPACT_DAMAGE_EFFECT, SET_AIM_LOOP_DURATION, SET_ATTACK_DURATION, SET_ATTACK_RESULT,
 };
@@ -70,9 +72,9 @@ pub enum Struck {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ArrowStop {
     /// Where the ray met the shape: the surface sound's place (0x007E8CCE).
-    pub point: [f32; 3],
+    pub point: Vec3,
     /// Where the projectile sits: the contact moved along its forward axis by part of its model's length ([`stuck_depth`]).
-    pub stuck: [f32; 3],
+    pub stuck: Vec3,
     pub object: Option<u32>,
     pub surface: Option<i32>,
 }
@@ -110,7 +112,7 @@ pub fn arrow_sweep_skip(f: &Functions<'_>, caster: u32) -> f32 {
 
 /// The ground a ballistic flight falls on, the three floats at 0x00C11840 (0, 0, -9.81: read 2026-11-02), m/s². A `Simulation`
 /// row's velocity gains `Mass` x this x dt (0x007E9170); the mass scales the fall, it is not a force.
-const GRAVITY: [f32; 3] = [0.0, 0.0, -9.81];
+const GRAVITY: Vec3 = Vec3::new(0.0, 0.0, -9.81);
 
 /// A flight ends within this of its destination (0x00B23A4C, 0.01 m), and a step shorter than [`SHORTEST_STEP`] ends it too.
 const ARRIVED_WITHIN: f32 = 0.01;
@@ -128,16 +130,16 @@ pub const LONGEST_FLIGHT: f32 = 1000.0;
 /// (`Simulation` 1) flies the arc solved at its launch (`launch_angle`), gaining the fall; it ends clamped onto its aim, swept, or past 1000 m. The host supplies the aim and the ray.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Flying {
-    pub at: [f32; 3],
+    pub at: Vec3,
     /// The velocity (+0x450), m/s: its length is the running speed, its direction the model's.
-    pub velocity: [f32; 3],
+    pub velocity: Vec3,
     /// The distance flown (+0x468), added after a step's sweep.
     pub flown: f32,
     /// `FireProjectile`'s `bWideAngle` (+0x4B9): a ballistic launch takes the high arc. The constructor clears it (0x007E8550).
     pub wide_angle: bool,
     /// The model's forward axis (its orientation's Y): the velocity's direction at the launch and after each update that does
     /// not end the flight (0x007E9170 turns the model along it), zero until launched.
-    heading: [f32; 3],
+    heading: Vec3,
     launched: bool,
     /// A ballistic launch whose arc cannot reach the aim: marked for removal at the launch (0x007E6850), never flown.
     unreachable: bool,
@@ -186,7 +188,7 @@ pub fn launch_angle(speed: f32, mass: f32, x: f32, y: f32, wide: bool) -> Option
     Some((f64::from(chosen) * LAUNCH_DEGREES) as f32)
 }
 
-type Ray<'a> = &'a mut dyn FnMut([f32; 3], [f32; 3], u32) -> Option<([f32; 3], Struck)>;
+type Ray<'a> = &'a mut dyn FnMut(Vec3, Vec3, u32) -> Option<(Vec3, Struck)>;
 
 /// The C runtime's `rand()` (0x008E6A8E, `Randoms::crt_rand`), which a stop draws once (0x007E6A90); [`stuck_depth`] takes
 /// it modulo 100, so the script's `Random` stream is left where it stood.
@@ -213,19 +215,20 @@ const STUCK_ROLL_SCALE: f64 = 100.0;
 /// 0x007E6ABD).
 const STUCK_SHARE: f64 = 0.25;
 
-fn distance(a: [f32; 3], b: [f32; 3]) -> f32 {
-    (0..3).map(|i| (b[i] - a[i]).powi(2)).sum::<f32>().sqrt()
+/// `v` with each component divided by `s`: a division of each, not `Vector3::DivideScalar`'s product with the reciprocal.
+fn divided(v: Vec3, s: f32) -> Vec3 {
+    Vec3::new(v.x / s, v.y / s, v.z / s)
 }
 
 impl Flying {
     /// A projectile held at `at`, to be launched by its first update.
-    pub fn new(at: [f32; 3]) -> Self {
+    pub fn new(at: Vec3) -> Self {
         Self {
             at,
-            velocity: [0.0; 3],
+            velocity: Vec3::ZERO,
             flown: 0.0,
             wide_angle: false,
-            heading: [0.0; 3],
+            heading: Vec3::ZERO,
             launched: false,
             unreachable: false,
         }
@@ -239,13 +242,13 @@ impl Flying {
 
     /// The model's forward axis (its orientation's Y, `GetYAxis` of `GetModelRotation` 0x007E6D80): the flight's direction, zero
     /// before the launch.
-    pub fn heading(&self) -> [f32; 3] {
+    pub fn heading(&self) -> Vec3 {
         self.heading
     }
 
     /// The running speed (the velocity's length).
     pub fn speed(&self) -> f32 {
-        distance([0.0; 3], self.velocity)
+        Vec3::ZERO.distance(self.velocity)
     }
 
     /// Whether it is to be removed with no impact: flown past [`LONGEST_FLIGHT`] (0x007E9630), or a ballistic launch out of range.
@@ -263,7 +266,7 @@ impl Flying {
         &mut self,
         flight: &Flight,
         dt: f32,
-        aim: [f32; 3],
+        aim: Vec3,
         skip: f32,
         shooter: u32,
         target: u32,
@@ -272,59 +275,61 @@ impl Flying {
     ) -> (Option<ArrowStop>, bool) {
         // The unit direction to the aim, `Vector3::Normalized` (0x00451A30) as `GetLaunchRotation` (the call at 0x007E7F56) and
         // `UpdateFlying` (0x007E92EF) take it: (1, 0, 0) within a millimetre of it.
-        let toward = |from: [f32; 3]| crate::math::angle::normalized(std::array::from_fn(|i| aim[i] - from[i]));
+        let toward = |from: Vec3| (aim - from).normalized();
         if !self.launched {
             self.launched = true;
-            if flight.simulation {
+            let forward = if flight.simulation {
                 // A solved arc (GetLaunchRotation 0x007E7F20): the yaw toward the aim, the pitch from ComputeLaunchAngle.
-                let d: [f32; 3] = std::array::from_fn(|i| aim[i] - self.at[i]);
-                let x = d[0].hypot(d[1]);
-                let Some(pitch) = launch_angle(flight.initial, flight.mass, x, d[2], self.wide_angle) else {
+                let d = aim - self.at;
+                let x = d.x.hypot(d.y);
+                let Some(pitch) = launch_angle(flight.initial, flight.mass, x, d.z, self.wide_angle) else {
                     self.unreachable = true;
                     return (None, true);
                 };
                 let (sin, cos) = pitch.to_radians().sin_cos();
                 // The yaw is `ToAngle` of the normalized direction (0x007E7F56): (1, 0, 0) within a millimetre of the aim, else
                 // its level part; one straight above or below has none, which `ToAngle` answers 0, along +y.
-                let n = crate::math::angle::normalized(d);
-                let level = n[0].hypot(n[1]);
+                let n = d.normalized();
+                let level = n.x.hypot(n.y);
                 let (hx, hy) = if level > 0.0 {
-                    (n[0] / level, n[1] / level)
+                    (n.x / level, n.y / level)
                 } else {
                     (0.0, 1.0)
                 };
-                self.velocity = [hx * cos, hy * cos, sin].map(|v| v * flight.initial);
+                Vec3::new(hx * cos, hy * cos, sin)
             } else {
-                self.velocity = toward(self.at).map(|v| v * flight.initial);
-            }
-            self.heading = self.velocity.map(|v| v / self.speed().max(1e-6));
+                toward(self.at)
+            };
+            // The model leaves along the launch's direction (`GetLaunchRotation` 0x007E7F20), whatever its speed.
+            self.velocity = forward * flight.initial;
+            self.heading = forward;
             return (None, false);
         }
         if dt <= 0.0 {
             return (None, false);
         }
         if flight.simulation {
-            for (v, g) in self.velocity.iter_mut().zip(GRAVITY) {
-                *v += g * flight.mass * dt;
-            }
+            self.velocity += GRAVITY * flight.mass * dt;
         } else {
             let speed = flight.step(self.speed(), dt);
-            self.velocity = toward(self.at).map(|v| v * speed);
+            self.velocity = toward(self.at) * speed;
         }
-        let delta = self.velocity.map(|v| v * dt);
-        let to = if distance(self.at, aim) < distance([0.0; 3], delta) {
+        let delta = self.velocity * dt;
+        let to = if self.at.distance(aim) < Vec3::ZERO.distance(delta) {
             aim
         } else {
-            std::array::from_fn(|i| self.at[i] + delta[i])
+            self.at + delta
         };
         let sweep = flight
             .static_collisions
             .then_some(if flight.simulation { 0.0 } else { skip });
         let (stop, moved) = self.travel(to, sweep, flight.length, shooter, target, roll, ray);
         let arrived =
-            moved < SHORTEST_STEP || (!flight.simulation && distance(self.at, aim) < ARRIVED_WITHIN) || self.lost();
+            moved < SHORTEST_STEP || (!flight.simulation && self.at.distance(aim) < ARRIVED_WITHIN) || self.lost();
         if stop.is_none() && !arrived {
-            self.heading = self.velocity.map(|v| v / self.speed().max(1e-6));
+            // The model's turn is the yaw and pitch of the velocity made unit (`Vector3::Normalized`, the call at 0x007E95CE,
+            // then `Elevation`, `ToAngle` and `FromYawPitchRoll`, 0x007E95E0 to 0x007E95FA).
+            self.heading = self.velocity.normalized();
         }
         (stop, arrived)
     }
@@ -333,7 +338,7 @@ impl Flying {
     /// impact's finish of a shot, and a row not read. Answers as [`Flying::update`] does.
     pub fn finish(
         &mut self,
-        aim: [f32; 3],
+        aim: Vec3,
         sweep: Option<f32>,
         length: f32,
         shooter: u32,
@@ -352,7 +357,7 @@ impl Flying {
     #[allow(clippy::too_many_arguments)]
     fn travel(
         &mut self,
-        to: [f32; 3],
+        to: Vec3,
         sweep: Option<f32>,
         length: f32,
         shooter: u32,
@@ -360,20 +365,19 @@ impl Flying {
         roll: Roll<'_>,
         ray: Ray<'_>,
     ) -> (Option<ArrowStop>, f32) {
-        let moved = distance(self.at, to);
+        let moved = self.at.distance(to);
         let swept = sweep
             .filter(|skip| self.flown >= *skip && moved > 0.0)
             .and_then(|_| ray(self.at, to, ARROW_MASK))
             .filter(|(_, struck)| arrow_stopped_by(*struck, shooter, target));
         if let Some((point, struck)) = swept {
-            let forward = if self.heading == [0.0; 3] {
-                let d: [f32; 3] = std::array::from_fn(|i| to[i] - self.at[i]);
-                d.map(|v| v / moved)
+            let forward = if self.heading == Vec3::ZERO {
+                divided(to - self.at, moved)
             } else {
                 self.heading
             };
             let depth = stuck_depth(length, roll());
-            let stuck = std::array::from_fn(|i| point[i] + forward[i] * depth);
+            let stuck = point + forward * depth;
             self.at = stuck;
             let (object, surface) = match struck {
                 Struck::Wall { surface } => (None, surface),
@@ -411,27 +415,19 @@ const MISS_DISTANCE: f32 = LONGEST_FLIGHT;
 /// 0x00AF14C0; `RotateVector` 0x004CB6D0, the standard rotation), the same as about dn by +angle; its length is `unit` x
 /// min(|d| / 10, 1), at least 0.2 m (0x007E78E9). The destination is p + normalize(a + offset - p) x 1000 (0x007E7941): a fixed
 /// point, never re-aimed.
-pub fn miss_destination(p: [f32; 3], a: [f32; 3], angle_degrees: f32, unit: f32) -> [f32; 3] {
-    use crate::math::angle::normalized;
-    let cross = |u: [f32; 3], v: [f32; 3]| {
-        [
-            u[1] * v[2] - u[2] * v[1],
-            u[2] * v[0] - u[0] * v[2],
-            u[0] * v[1] - u[1] * v[0],
-        ]
-    };
-    let d: [f32; 3] = std::array::from_fn(|i| a[i] - p[i]);
-    let dn = normalized(d);
-    let across = normalized(cross(dn.map(|v| -v), [0.0, 0.0, 1.0]));
+pub fn miss_destination(p: Vec3, a: Vec3, angle_degrees: f32, unit: f32) -> Vec3 {
+    let d = a - p;
+    let dn = d.normalized();
+    let across = (-dn).cross(Vec3::Z).normalized();
     // About dn by +angle: across stays at right angles to dn, so the turn is cos t across + sin t (dn x across).
-    let turned = cross(dn, across);
+    let turned = dn.cross(across);
     let angle = crate::math::angle::degrees_to_radians(angle_degrees);
     let (sin, cos) = angle.sin_cos();
-    let length = d.iter().map(|x| x * x).sum::<f32>().sqrt();
+    let length = d.length();
     let size = (unit * (length / MISS_SCATTER_SPAN).min(1.0)).max(MISS_SCATTER_LEAST);
-    let aim: [f32; 3] = std::array::from_fn(|i| a[i] + size * (cos * across[i] + sin * turned[i]));
-    let to = normalized(std::array::from_fn(|i| aim[i] - p[i]));
-    std::array::from_fn(|i| p[i] + to[i] * MISS_DISTANCE)
+    let aim = a + (across * cos + turned * sin) * size;
+    let to = (aim - p).normalized();
+    p + to * MISS_DISTANCE
 }
 
 /// A stop applied to the swing the arrow carries (0x007E94AB): each hand's result becomes BLOCKED unless it is a miss (3); a
@@ -605,7 +601,7 @@ pub fn in_ranged_reach(f: &Functions<'_>, attacker: u32, target: u32, range: f32
         return false;
     };
     let spaces = per_space(f, attacker) + space_of_target(f, target);
-    let d = (a.position[0] - t.position[0]).hypot(a.position[1] - t.position[1]);
+    let d = (a.position.x - t.position.x).hypot(a.position.y - t.position.y);
     (spaces..=range).contains(&d)
 }
 
@@ -618,7 +614,7 @@ pub fn ranged_flight_seconds(f: &Functions<'_>, attacker: u32, target: u32) -> f
     let (Some(a), Some(t)) = (f.world.get(attacker), f.world.get(target)) else {
         return 0.0;
     };
-    let d = (a.position[0] - t.position[0]).hypot(a.position[1] - t.position[1]);
+    let d = (a.position.x - t.position.x).hypot(a.position.y - t.position.y);
     ranged_flight(f, attacker).map_or(0.0, |flight| flight.seconds_to(d))
 }
 
@@ -701,7 +697,7 @@ pub fn in_striking_reach(f: &Functions<'_>, attacker: u32, target: u32) -> bool 
         return true;
     }
     let point = crate::combat::melee_ring::striking_point(f, target, a.position);
-    let d = (a.position[0] - point[0]).hypot(a.position[1] - point[1]);
+    let d = (a.position.x - point.x).hypot(a.position.y - point.y);
     d <= reach(f, attacker, target) + STRIKING_EXTRA
 }
 
@@ -743,12 +739,12 @@ pub enum TurnRun {
 /// the controller's move target is cleared and its turn stopped); over it, a creature whose effects' flags have bit 2 fails
 /// (0x007A52F5 not taken, 0x007A5301: `TURN_DISABLED`) on every run, else it turns on. The run's turn step itself (0x007A534E,
 /// a creature not drawn) is the host's.
-pub fn turn_toward_run(f: &mut Functions<'_>, object: u32, way: [f32; 3], facing: f32) -> TurnRun {
+pub fn turn_toward_run(f: &mut Functions<'_>, object: u32, way: Vec3, facing: f32) -> TurnRun {
     // 0x007A522A `FCOMP float [0x00b21168]`: the squared length below 1e-6.
-    if way.iter().map(|v| v * v).sum::<f32>() < 1e-6 {
+    if way.length_squared() < 1e-6 {
         return TurnRun::Done;
     }
-    let desired = crate::math::angle::to_angle(crate::math::angle::normalized([way[0], way[1], 0.0]));
+    let desired = Vec3::new(way.x, way.y, 0.0).normalized().to_angle();
     // `TurnToward` 0x007A51F0: `Angle::Wrap` (0x004EDD70) of the difference to -180 and 180, made absolute.
     let angle = crate::math::angle::wrap_degrees(
         desired - facing,
@@ -770,7 +766,7 @@ pub fn turn_toward_run(f: &mut Functions<'_>, object: u32, way: [f32; 3], facing
 /// [`crate::combat::melee_ring::striking_point`]). None where the owner is not a live creature or the target is gone (the
 /// answer -1). The ranged test is the owner's `HasRangedWeapon` (0x007A6A76 `JNZ` on its answer). `TurnToPoint` (40, 0x007A6AF0) turns
 /// toward its data's point.
-pub fn turn_goal(f: &Functions<'_>, owner: u32, target: u32) -> Option<[f32; 3]> {
+pub fn turn_goal(f: &Functions<'_>, owner: u32, target: u32) -> Option<Vec3> {
     let o = f.world.get(owner)?;
     if o.kind != crate::world::ObjectType::Creature || f.world.is_dead(owner) {
         return None;
@@ -813,7 +809,6 @@ pub struct PendingTurn {
 /// (0x007A3614 `FLDZ; FCOMP`, `TEST AH, 0x5; JP`) picks 179 and `Cross(UnitZ, d)`; zero, less or NaN picks 180 and
 /// `Cross(d, UnitZ)` (0x007A363B).
 pub fn attack_pending_turn(f: &mut Functions<'_>, owner: u32, target: u32) -> Result<PendingTurn, i32> {
-    use crate::math::angle::{UNIT_Z, cross, dot3, normalized, to_angle};
     use crate::world::ObjectType;
     if f.world.get(owner).is_none_or(|o| o.kind != ObjectType::Creature) {
         return Err(-3);
@@ -842,16 +837,16 @@ pub fn attack_pending_turn(f: &mut Functions<'_>, owner: u32, target: u32) -> Re
         return Err(FAILED);
     };
     let aim = crate::combat::melee_ring::striking_point(f, target, here);
-    let d = normalized(std::array::from_fn(|i| aim[i] - here[i]));
-    let right = cross(orientation, UNIT_Z);
-    let (clip, out) = if dot3(d, right) > 0.0 {
-        (PENDING_TURN_RIGHT, cross(UNIT_Z, d))
+    let d = (aim - here).normalized();
+    let right = orientation.cross(Vec3::Z);
+    let (clip, out) = if d.dot(right) > 0.0 {
+        (PENDING_TURN_RIGHT, Vec3::Z.cross(d))
     } else {
-        (PENDING_TURN_LEFT, cross(d, UNIT_Z))
+        (PENDING_TURN_LEFT, d.cross(Vec3::Z))
     };
     Ok(PendingTurn {
         clip,
-        facing: to_angle(out),
+        facing: out.to_angle(),
     })
 }
 
@@ -1047,8 +1042,8 @@ pub fn swing_lunge(
     f: &mut Functions<'_>,
     attacker: u32,
     target: u32,
-    fits: &dyn Fn([f32; 2]) -> Option<f32>,
-) -> Result<Option<[f32; 3]>, i32> {
+    fits: &dyn Fn(Vec2) -> Option<f32>,
+) -> Result<Option<Vec3>, i32> {
     let (Some(a), Some(t)) = (f.world.get(attacker), f.world.get(target)) else {
         return Ok(None);
     };
@@ -1065,24 +1060,22 @@ pub fn swing_lunge(
     let Some(spot) = crate::combat::melee_ring::melee_ring_place(f, attacker, target, true, fits) else {
         return Err(crate::swing::NO_SPACE);
     };
-    let off: [f32; 3] = std::array::from_fn(|i| here[i] - spot[i]);
+    let off = here - spot;
     // 0x007A8B31 `Vector3::Magnitude`, 0x007A8B36 `FCOMP float [0x00aff3e8]`, 0x007A8B41 `TEST AH, 0x41; JNZ 0x007a8bac`: no
     // lunge at 0.25 m or nearer.
-    if off.iter().map(|v| v * v).sum::<f32>().sqrt() <= LUNGE_LEAST {
+    if off.length() <= LUNGE_LEAST {
         return Ok(None);
     }
     let strike = crate::combat::melee_ring::striking_point(f, target, here);
-    let way: [f32; 3] = std::array::from_fn(|i| strike[i] - spot[i]);
-    let length = way.iter().map(|v| v * v).sum::<f32>().sqrt();
+    let way = strike - spot;
+    let length = way.length();
     if length <= 0.0 {
         return Ok(None);
     }
     // The facing vector (+0x130) of the world's facing: (-sin, cos, 0).
-    let forward = [-facing.sin(), facing.cos(), 0.0];
-    let cosine = (0..3)
-        .map(|i| forward[i] * way[i] / length)
-        .sum::<f32>()
-        .clamp(-1.0, 1.0);
+    let forward = Vec3::new(-facing.sin(), facing.cos(), 0.0);
+    let cosine =
+        (forward.x * way.x / length + forward.y * way.y / length + forward.z * way.z / length).clamp(-1.0, 1.0);
     // 0x007A8B89 `AngleBetween(+0x130, ..)`, 0x007A8B8E `FCOMP double [0x00af7068]`, 0x007A8B99 `TEST AH, 0x5; JP 0x007a8bac`:
     // the lunge only below 30 degrees.
     if cosine.acos().to_degrees() >= LUNGE_CONE {
@@ -1123,13 +1116,13 @@ pub fn turn_attack_wanted(f: &Functions<'_>, attacker: u32, target: u32) -> bool
     }
     let (here, facing) = (a.position, a.facing().to_radians());
     let aim = crate::combat::melee_ring::striking_point(f, target, here);
-    let d: [f32; 3] = std::array::from_fn(|i| aim[i] - here[i]);
-    let length = d.iter().map(|v| v * v).sum::<f32>().sqrt();
+    let d = aim - here;
+    let length = d.length();
     if length <= 0.0 {
         return false;
     }
-    let forward = [-facing.sin(), facing.cos(), 0.0];
-    let cosine = (0..3).map(|i| forward[i] * d[i] / length).sum::<f32>().clamp(-1.0, 1.0);
+    let forward = Vec3::new(-facing.sin(), facing.cos(), 0.0);
+    let cosine = (forward.x * d.x / length + forward.y * d.y / length + forward.z * d.z / length).clamp(-1.0, 1.0);
     // 0x007A630F `AngleBetweenUnitDegrees(+0x130, ..)`, 0x007A631F `FSUB double [0x00b02cc0]` (90), `FABS`, 0x007A6337 `FCOMP
     // float [0x00b1d57c]` (45), 0x007A633F `TEST AH, 0x41; JNP 0x007a640c` (the side attack when below or equal).
     (cosine.acos().to_degrees() - 90.0).abs() <= 45.0
@@ -1168,9 +1161,9 @@ pub fn has_los_mask(o: &crate::world::Object) -> bool {
 /// target (its argument 3, which every caller passes as the target's id).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SightRay {
-    pub from: [f32; 3],
-    pub to: [f32; 3],
-    pub end: [f32; 3],
+    pub from: Vec3,
+    pub to: Vec3,
+    pub end: Vec3,
     pub mask: u32,
 }
 
@@ -1191,7 +1184,7 @@ pub struct SightRay {
 pub fn sight_ray(
     attacker: &crate::world::Object,
     target: &crate::world::Object,
-    start: Option<[f32; 3]>,
+    start: Option<Vec3>,
     shift: f32,
 ) -> SightRay {
     use crate::world::ObjectType;
@@ -1200,24 +1193,24 @@ pub fn sight_ray(
         if attacker.kind != ObjectType::Creature {
             return a;
         }
-        let d = crate::math::angle::normalized(std::array::from_fn(|i| target.position[i] - a[i]));
+        let d = (target.position - a).normalized();
         // d x (0, 0, 1) = (d.y, -d.x, 0).
-        let right = crate::math::angle::normalized([d[1], -d[0], 0.0]);
-        std::array::from_fn(|i| a[i] + right[i] * shift)
+        let right = Vec3::new(d.y, -d.x, 0.0).normalized();
+        a + right * shift
     });
-    let ([x, y, z], head) = (from, head_height(attacker));
-    sight_ray_from([x, y, z + head], target)
+    let (Vec3 { x, y, z }, head) = (from, head_height(attacker));
+    sight_ray_from(Vec3::new(x, y, z + head), target)
 }
 
 /// [`sight_ray`] from a start already raised by the attacker's `GetHeight(1)`: the target's end, its unraised end and the
 /// mask, by what the target is (0x0067C88C, 0x0067C8E1, 0x0067C8EC).
-pub fn sight_ray_from(from: [f32; 3], target: &crate::world::Object) -> SightRay {
+pub fn sight_ray_from(from: Vec3, target: &crate::world::Object) -> SightRay {
     use crate::world::ObjectType;
     if target.kind == ObjectType::Creature {
-        let [x, y, z] = target.position;
+        let Vec3 { x, y, z } = target.position;
         return SightRay {
             from,
-            to: [x, y, z + head_height(target)],
+            to: Vec3::new(x, y, z + head_height(target)),
             end: target.position,
             mask: CREATURE_SIGHT_MASK,
         };
@@ -1255,13 +1248,13 @@ pub fn head_height(o: &crate::world::Object) -> f32 {
 /// hook 1 (`Object::FindCrustHookNode(1)`, slot 0x7C at 0x0074D5C2: the first node of the hook), whose world place then
 /// replaces it ([`crate::world::doors::aim_point`]). The nodes are the host's (`CreatureData::crust_nodes`, as it last posed
 /// the model, by hook id in the model's order); with no model there are none (0x0074D5AF, 0x0074D5B9).
-pub fn placeable_strike_point(o: &crate::world::Object) -> [f32; 3] {
+pub fn placeable_strike_point(o: &crate::world::Object) -> Vec3 {
     let node = o
         .creature
         .crust_nodes
         .iter()
         .find(|(hook, _)| *hook == 1)
-        .map(|&(_, [x, y, z])| [x, y, z, 1.0]);
+        .map(|&(_, Vec3 { x, y, z })| [x, y, z, 1.0]);
     crate::world::doors::aim_point(o.position, node)
 }
 
@@ -1299,10 +1292,10 @@ pub fn attack_sight_ray(f: &Functions<'_>, attacker: u32, target: u32) -> Option
 /// both ends raised by 1.8 (the float at 0x00AFEBA0, passed twice to `CCArea::LineOfSightRaised` 0x0067C610 at 0x0067C73A),
 /// under mask 0x24, the point the unraised end a hit near which is let through. None where the creature is gone or in no area
 /// (its slot 0xA0 null, 0x0067C713: false). The ignore id is the caller's; [`NO_IGNORE`] is the -1 of AimWait (0x007A252D).
-pub fn point_sight_ray(world: &crate::world::World, creature: u32, point: [f32; 3]) -> Option<SightRay> {
+pub fn point_sight_ray(world: &crate::world::World, creature: u32, point: Vec3) -> Option<SightRay> {
     let a = world.get(creature)?;
     world.get(a.area)?;
-    let raised = |[x, y, z]: [f32; 3]| [x, y, z + crate::EYE_HEIGHT];
+    let raised = |Vec3 { x, y, z }: Vec3| Vec3::new(x, y, z + crate::EYE_HEIGHT);
     Some(SightRay {
         from: raised(a.position),
         to: raised(point),
@@ -1315,8 +1308,8 @@ pub fn point_sight_ray(world: &crate::world::World, creature: u32, point: [f32; 
 pub const NO_IGNORE: u32 = u32::MAX;
 
 /// `Vector::Elevation` (0x004EE5A0) of `to - from`, in degrees, signed ([`crate::math::angle::elevation`]).
-fn elevation(from: [f32; 3], to: [f32; 3]) -> f32 {
-    crate::math::angle::elevation(std::array::from_fn(|i| to[i] - from[i]))
+fn elevation(from: Vec3, to: Vec3) -> f32 {
+    (to - from).elevation()
 }
 
 /// The swing's first-run tests after the target is found: striking reach, then the elevation, then `Combat::LineOfSight`
@@ -1649,10 +1642,10 @@ const TABLE_SYNC_PLACEMENT: i32 = 118;
 /// positive yaw a counter-clockwise turn (its +Y goes to (-sin, cos), as `Quaternion::Yaw` 0x004EE310 reads it), so -`AngleTarg`
 /// turns clockwise by `AngleTarg`, `RotateVector` (0x004CB6D0) being the standard rotation.
 pub fn deathblow_position(
-    attacker: [f32; 3],
+    attacker: Vec3,
     radius: f32,
-    target: [f32; 3],
-    orientation: [f32; 3],
+    target: Vec3,
+    orientation: Vec3,
     rows: [Option<SyncRow>; 5],
 ) -> u8 {
     let (mut best, mut result) = (DEATHBLOW_SYNC_FIRST_BEST, 0);
@@ -1661,14 +1654,12 @@ pub fn deathblow_position(
             return result;
         };
         let (sin, cos) = (-row.angle_targ).to_radians().sin_cos();
-        let turned = [
-            orientation[0] * cos - orientation[1] * sin,
-            orientation[0] * sin + orientation[1] * cos,
-            orientation[2],
-        ];
-        let d2: f32 = (0..3)
-            .map(|k| (target[k] + row.distance * turned[k] - attacker[k]).powi(2))
-            .sum();
+        let turned = Vec3::new(
+            orientation.x * cos - orientation.y * sin,
+            orientation.x * sin + orientation.y * cos,
+            orientation.z,
+        );
+        let d2 = (target + turned * row.distance).distance_squared(attacker);
         if d2 < DEATHBLOW_SYNC_MAX_DISTANCE * DEATHBLOW_SYNC_MAX_DISTANCE && d2 < best {
             (best, result) = (d2, i as u8 + 1);
             if d2 < radius * radius {
@@ -1699,7 +1690,7 @@ fn deathblow_position_of(f: &Functions<'_>, attacker: u32, target: u32, appearan
         a.position,
         per_space(f, attacker),
         t.position,
-        [-facing.sin(), facing.cos(), 0.0],
+        Vec3::new(-facing.sin(), facing.cos(), 0.0),
         rows,
     ))
 }
@@ -1859,9 +1850,9 @@ mod tests {
     /// impact 5, result2, impact 9) and SetAttackDuration(self, 1.25); and its target.
     fn fight(result1: i32, result2: i32) -> (World, Table, u32, u32) {
         let mut world = World::default();
-        let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
-        let attacker = world.add(ObjectType::Creature, "attacker", "attacker", area, [0.0; 3]);
-        let target = world.add(ObjectType::Creature, "target", "target", area, [2.0, 0.0, 0.0]);
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let attacker = world.add(ObjectType::Creature, "attacker", "attacker", area, Vec3::ZERO);
+        let target = world.add(ObjectType::Creature, "target", "target", area, Vec3::new(2.0, 0.0, 0.0));
         world.get_mut(attacker).unwrap().script = "attacker_core".into();
         world.get_mut(target).unwrap().appearance = 7;
         // The attack command under way, as the host has it while it swings.
@@ -1933,7 +1924,7 @@ mod tests {
     };
 
     /// A projectile launched by its first update (nothing moves on it) at `aim`.
-    fn launched(at: [f32; 3], flight: &Flight, aim: [f32; 3]) -> Flying {
+    fn launched(at: Vec3, flight: &Flight, aim: Vec3) -> Flying {
         let mut flying = Flying::new(at);
         assert_eq!(
             flying.update(flight, 0.1, aim, 0.0, 1, 2, &mut || 0, &mut |_, _, _| panic!("swept")),
@@ -1948,25 +1939,25 @@ mod tests {
 
     #[test]
     fn an_arrow_is_blocked_by_a_wall_but_a_miss_stays() {
-        let mut arrow = launched([0.0; 3], &ARROW, [10.0, 0.0, 0.0]);
-        assert_eq!(arrow.velocity, [60.0, 0.0, 0.0]);
+        let mut arrow = launched(Vec3::ZERO, &ARROW, Vec3::new(10.0, 0.0, 0.0));
+        assert_eq!(arrow.velocity, Vec3::new(60.0, 0.0, 0.0));
         arrow.flown = 2.0;
         let (stop, _) = arrow.update(
             &ARROW,
             5.0 / 60.0,
-            [10.0, 0.0, 0.0],
+            Vec3::new(10.0, 0.0, 0.0),
             CASTER_SPACE + ARROW_SWEEP_BEYOND_SPACE,
             1,
             2,
             &mut || 0,
             &mut |_, _, mask| {
                 assert_eq!(mask, 0x1024);
-                Some(([3.0, 0.0, 0.0], Struck::Wall { surface: Some(5) }))
+                Some((Vec3::new(3.0, 0.0, 0.0), Struck::Wall { surface: Some(5) }))
             },
         );
         // A wall writes no object; its surface's sound row rides the stop (0x007E67F0 plays it there).
         assert_eq!((stop.unwrap().object, stop.unwrap().surface), (None, Some(5)));
-        assert_eq!(arrow.at, [3.0, 0.0, 0.0]);
+        assert_eq!(arrow.at, Vec3::new(3.0, 0.0, 0.0));
         let mut hit = swing_of(1);
         block_arrow(&mut hit);
         assert_eq!(hit.hands[0].result, RESULT_BLOCKED);
@@ -1981,41 +1972,41 @@ mod tests {
     #[test]
     fn the_caster_and_the_target_never_block_and_the_start_is_skipped() {
         for id in [1, 2] {
-            let mut arrow = launched([0.0; 3], &ARROW, [10.0, 0.0, 0.0]);
+            let mut arrow = launched(Vec3::ZERO, &ARROW, Vec3::new(10.0, 0.0, 0.0));
             arrow.flown = 5.0;
             let (stop, _) = arrow.update(
                 &ARROW,
                 1.0 / 60.0,
-                [10.0, 0.0, 0.0],
+                Vec3::new(10.0, 0.0, 0.0),
                 1.6,
                 1,
                 2,
                 &mut || 0,
-                &mut |_, _, _| Some(([5.0; 3], Struck::Object(id))),
+                &mut |_, _, _| Some((Vec3::new(5.0, 5.0, 5.0), Struck::Object(id))),
             );
             assert_eq!(stop, None);
             assert!((arrow.flown - 6.0).abs() < 1e-4);
         }
         // Another object blocks and is the one struck.
-        let mut arrow = launched([0.0; 3], &ARROW, [10.0, 0.0, 0.0]);
+        let mut arrow = launched(Vec3::ZERO, &ARROW, Vec3::new(10.0, 0.0, 0.0));
         arrow.flown = 5.0;
         let (stop, _) = arrow.update(
             &ARROW,
             1.0 / 60.0,
-            [10.0, 0.0, 0.0],
+            Vec3::new(10.0, 0.0, 0.0),
             1.6,
             1,
             2,
             &mut || 0,
-            &mut |_, _, _| Some(([0.5; 3], Struck::Object(9))),
+            &mut |_, _, _| Some((Vec3::new(0.5, 0.5, 0.5), Struck::Object(9))),
         );
         assert_eq!((stop.unwrap().object, stop.unwrap().surface), (Some(9), None));
         // Under the skip nothing is swept at all (the ray is never asked), and the distance flown grows.
-        let mut arrow = launched([0.0; 3], &ARROW, [1.0, 0.0, 0.0]);
+        let mut arrow = launched(Vec3::ZERO, &ARROW, Vec3::new(1.0, 0.0, 0.0));
         let (stop, arrived) = arrow.update(
             &ARROW,
             5.0 / 60.0,
-            [1.0, 0.0, 0.0],
+            Vec3::new(1.0, 0.0, 0.0),
             1.6,
             1,
             2,
@@ -2029,12 +2020,12 @@ mod tests {
             dynamic_collisions: false,
             ..ARROW
         };
-        let mut bolt = launched([0.0; 3], &spell, [10.0, 0.0, 0.0]);
+        let mut bolt = launched(Vec3::ZERO, &spell, Vec3::new(10.0, 0.0, 0.0));
         bolt.flown = 5.0;
         let (stop, _) = bolt.update(
             &spell,
             1.0 / 60.0,
-            [10.0, 0.0, 0.0],
+            Vec3::new(10.0, 0.0, 0.0),
             1.6,
             1,
             2,
@@ -2050,11 +2041,11 @@ mod tests {
     #[test]
     fn scatter_miss_aim_turns_its_offset_from_z_cross_the_aim() {
         /// Fixture: where the shot leaves from.
-        const P: [f32; 3] = [0.0, 0.0, 0.0];
+        const P: Vec3 = Vec3::new(0.0, 0.0, 0.0);
         /// Fixture: an aim 10 m along +x, where the offset is full size.
-        const A: [f32; 3] = [10.0, 0.0, 0.0];
+        const A: Vec3 = Vec3::new(10.0, 0.0, 0.0);
         /// Fixture: an aim 10 m straight above.
-        const ABOVE: [f32; 3] = [0.0, 0.0, 10.0];
+        const ABOVE: Vec3 = Vec3::new(0.0, 0.0, 10.0);
         /// Fixture: the rand() / 32767 that gives the full 1 m offset at 10 m.
         const FULL: f32 = 1.0;
         /// Fixture: rand() % 180 of no turn.
@@ -2063,27 +2054,24 @@ mod tests {
         const QUARTER_TURN: f32 = 90.0;
         /// Fixture: how near 0 a component the turn leaves out comes, after the 1000 m stretch.
         const NEAR_ZERO: f32 = 1e-2;
-        let [_, y, z] = miss_destination(P, A, NO_TURN, FULL);
+        let Vec3 { x: _, y, z } = miss_destination(P, A, NO_TURN, FULL);
         assert!(y > 0.0 && z.abs() < NEAR_ZERO, "{y} {z}");
-        let [_, y, z] = miss_destination(P, A, QUARTER_TURN, FULL);
+        let Vec3 { x: _, y, z } = miss_destination(P, A, QUARTER_TURN, FULL);
         assert!(z > 0.0 && y.abs() < NEAR_ZERO, "{y} {z}");
         let above = miss_destination(P, ABOVE, NO_TURN, FULL);
-        assert!(above[0] > 0.0 && above[1].abs() < NEAR_ZERO, "{above:?}");
+        assert!(above.x > 0.0 && above.y.abs() < NEAR_ZERO, "{above:?}");
     }
 
     #[test]
     fn a_miss_flies_straight_past_the_target_and_is_removed_at_1000_m() {
-        let p = [0.0, 0.0, 1.0];
-        let a = [10.0, 0.0, 1.0];
+        let p = Vec3::new(0.0, 0.0, 1.0);
+        let a = Vec3::new(10.0, 0.0, 1.0);
         let dest = miss_destination(p, a, 90.0, 0.5);
-        let length = (0..3).map(|i| (dest[i] - p[i]).powi(2)).sum::<f32>().sqrt();
+        let length = dest.distance(p);
         assert!((length - 1000.0).abs() < 0.01);
         // At 10 m the offset is 0.5 m: the line passes the aim within 0.5 m but not through it.
-        let along = (a[0] - p[0]) / (dest[0] - p[0]);
-        let off = (0..3)
-            .map(|i| (p[i] + (dest[i] - p[i]) * along - a[i]).powi(2))
-            .sum::<f32>()
-            .sqrt();
+        let along = (a.x - p.x) / (dest.x - p.x);
+        let off = (p + (dest - p) * along).distance(a);
         assert!((off - 0.5).abs() < 0.01, "{off}");
         // It flies on to the fixed point with no wall in the way: never stopped, arrived only at the 1000 m cap.
         let mut arrow = launched(p, &ARROW, dest);
@@ -2102,7 +2090,7 @@ mod tests {
         let mut arrow = launched(p, &ARROW, dest);
         arrow.flown = 5.0;
         let (stop, _) = arrow.update(&ARROW, 1.0, dest, 1.6, 1, 2, &mut || 0, &mut |_, _, _| {
-            Some(([20.0, 0.0, 1.0], Struck::Wall { surface: Some(5) }))
+            Some((Vec3::new(20.0, 0.0, 1.0), Struck::Wall { surface: Some(5) }))
         });
         assert!(stop.is_some());
         let mut miss = swing_of(RESULT_MISS);
@@ -2113,16 +2101,32 @@ mod tests {
 
     #[test]
     fn a_straight_flight_homes_on_its_moving_aim_and_arrives_within_a_centimetre() {
-        let mut bolt = launched([0.0; 3], &ARROW, [10.0, 0.0, 0.0]);
+        let mut bolt = launched(Vec3::ZERO, &ARROW, Vec3::new(10.0, 0.0, 0.0));
         // The aim moves each update: the velocity turns to it, its length the row's.
-        bolt.update(&ARROW, 0.01, [0.0, 10.0, 0.0], 0.0, 1, 2, &mut || 0, &mut |_, _, _| {
-            None
-        });
-        assert!(bolt.at[0].abs() < 1e-6 && (bolt.at[1] - 0.6).abs() < 1e-5);
+        bolt.update(
+            &ARROW,
+            0.01,
+            Vec3::new(0.0, 10.0, 0.0),
+            0.0,
+            1,
+            2,
+            &mut || 0,
+            &mut |_, _, _| None,
+        );
+        assert!(bolt.at.x.abs() < 1e-6 && (bolt.at.y - 0.6).abs() < 1e-5);
         assert!((bolt.speed() - 60.0).abs() < 1e-3);
         // Within a step of the aim it is put there and has arrived.
-        let (_, arrived) = bolt.update(&ARROW, 1.0, [0.0, 10.0, 0.0], 0.0, 1, 2, &mut || 0, &mut |_, _, _| None);
-        assert!(arrived && bolt.at == [0.0, 10.0, 0.0]);
+        let (_, arrived) = bolt.update(
+            &ARROW,
+            1.0,
+            Vec3::new(0.0, 10.0, 0.0),
+            0.0,
+            1,
+            2,
+            &mut || 0,
+            &mut |_, _, _| None,
+        );
+        assert!(arrived && bolt.at == Vec3::new(0.0, 10.0, 0.0));
     }
 
     fn trap() -> Flight {
@@ -2136,9 +2140,9 @@ mod tests {
 
     /// An arrow of model length `length` launched from the origin toward `aim`, stopped by a wall at `point` on its next update
     /// with each `rand()` answering `roll`. Answers the stop, the arrow and how many rolls were drawn.
-    fn stopped_at(length: f32, aim: [f32; 3], point: [f32; 3], roll: u32) -> (ArrowStop, Flying, u32) {
+    fn stopped_at(length: f32, aim: Vec3, point: Vec3, roll: u32) -> (ArrowStop, Flying, u32) {
         let flight = Flight { length, ..ARROW };
-        let mut arrow = launched([0.0; 3], &flight, aim);
+        let mut arrow = launched(Vec3::ZERO, &flight, aim);
         arrow.flown = 2.0;
         let mut drawn = 0;
         let (stop, _) = arrow.update(
@@ -2160,16 +2164,22 @@ mod tests {
     /// `CProjectile::ComputeStuckPosition` (0x007E6A80): the hit point plus the forward axis times the depth, on x, y and z.
     #[test]
     fn compute_stuck_position_is_the_hit_point_moved_along_the_forward_axis_by_the_depth() {
-        let (stop, arrow, _) = stopped_at(2.0, [0.0, 10.0, 0.0], [0.5, 3.0, -0.25], 0);
-        assert_eq!(arrow.heading(), [0.0, 1.0, 0.0]);
+        let (stop, arrow, _) = stopped_at(2.0, Vec3::new(0.0, 10.0, 0.0), Vec3::new(0.5, 3.0, -0.25), 0);
+        assert_eq!(arrow.heading(), Vec3::new(0.0, 1.0, 0.0));
         // Depth 1.5 (0.75 of 2 m) along +y.
-        assert_eq!(stop.point, [0.5, 3.0, -0.25]);
-        assert_eq!(stop.stuck, [0.5, 4.5, -0.25]);
+        assert_eq!(stop.point, Vec3::new(0.5, 3.0, -0.25));
+        assert_eq!(stop.stuck, Vec3::new(0.5, 4.5, -0.25));
         assert_eq!(arrow.at, stop.stuck);
         // Along a slanted axis each component moves by its share.
-        let (stop, arrow, _) = stopped_at(2.0, [3.0, 4.0, 0.0], [1.0, 1.0, 1.0], 0);
+        let (stop, arrow, _) = stopped_at(2.0, Vec3::new(3.0, 4.0, 0.0), Vec3::new(1.0, 1.0, 1.0), 0);
         let h = arrow.heading();
-        for ((s, p), h) in stop.stuck.iter().zip(stop.point).zip(h) {
+        for ((s, p), h) in stop
+            .stuck
+            .to_array()
+            .iter()
+            .zip(stop.point.to_array())
+            .zip(h.to_array())
+        {
             assert!((s - (p + h * 1.5)).abs() < 1e-6, "{:?}", stop.stuck);
         }
     }
@@ -2178,9 +2188,9 @@ mod tests {
     #[test]
     fn compute_stuck_position_follows_the_models_facing_not_the_hit_points_direction() {
         // Flying along +x, the hit point off to the side at +y: the arrow moves on along +x only.
-        let (stop, arrow, _) = stopped_at(2.0, [10.0, 0.0, 0.0], [3.0, 1.0, 0.0], 0);
-        assert_eq!(arrow.heading(), [1.0, 0.0, 0.0]);
-        assert_eq!(stop.stuck, [4.5, 1.0, 0.0]);
+        let (stop, arrow, _) = stopped_at(2.0, Vec3::new(10.0, 0.0, 0.0), Vec3::new(3.0, 1.0, 0.0), 0);
+        assert_eq!(arrow.heading(), Vec3::new(1.0, 0.0, 0.0));
+        assert_eq!(stop.stuck, Vec3::new(4.5, 1.0, 0.0));
     }
 
     /// At a roll of 0 the depth is 0.75 of the model's length (+0x46C): len - (0.25 x len + 0).
@@ -2188,9 +2198,9 @@ mod tests {
     fn compute_stuck_position_at_roll_0_sits_three_quarters_of_the_length_in() {
         assert_eq!(stuck_depth(2.0, 0), 1.5);
         assert_eq!(stuck_depth(0.9126, 0), 0.9126 - 0.9126 * 0.25);
-        let (stop, _, _) = stopped_at(0.8, [10.0, 0.0, 0.0], [3.0, 0.0, 0.0], 0);
-        assert_eq!(stop.stuck, [3.0 + stuck_depth(0.8, 0), 0.0, 0.0]);
-        assert!((stop.stuck[0] - 3.6).abs() < 1e-6);
+        let (stop, _, _) = stopped_at(0.8, Vec3::new(10.0, 0.0, 0.0), Vec3::new(3.0, 0.0, 0.0), 0);
+        assert_eq!(stop.stuck, Vec3::new(3.0 + stuck_depth(0.8, 0), 0.0, 0.0));
+        assert!((stop.stuck.x - 3.6).abs() < 1e-6);
     }
 
     /// depth = len - (0.25 x len + 0.25 x len x roll / 100): 0.0025 x len less per roll unit, 0.5025 x len at roll 99.
@@ -2240,9 +2250,9 @@ mod tests {
         assert_eq!(stuck_depth(2.0, 150), stuck_depth(2.0, 50));
         assert_eq!(stuck_depth(2.0, 100), stuck_depth(2.0, 0));
         assert_eq!(stuck_depth(2.0, 32767), stuck_depth(2.0, 67));
-        let (stop, _, drawn) = stopped_at(2.0, [10.0, 0.0, 0.0], [3.0, 0.0, 0.0], 150);
+        let (stop, _, drawn) = stopped_at(2.0, Vec3::new(10.0, 0.0, 0.0), Vec3::new(3.0, 0.0, 0.0), 150);
         assert_eq!(drawn, 1);
-        assert!((stop.stuck[0] - (3.0 + 1.25)).abs() < 1e-6);
+        assert!((stop.stuck.x - (3.0 + 1.25)).abs() < 1e-6);
     }
 
     /// The axis is the model's rotation as `UpdateFlying` (0x007E9170) last set it, before the stopping step: a falling shot is
@@ -2250,21 +2260,21 @@ mod tests {
     #[test]
     fn compute_stuck_position_takes_the_heading_the_model_had_going_into_the_step() {
         let flight = Flight { length: 2.0, ..trap() };
-        let aim = [30.0, 0.0, 0.0];
-        let mut arrow = launched([0.0; 3], &flight, aim);
+        let aim = Vec3::new(30.0, 0.0, 0.0);
+        let mut arrow = launched(Vec3::ZERO, &flight, aim);
         let clear = arrow.update(&flight, 0.1, aim, 0.0, 1, 2, &mut || 0, &mut |_, _, _| None);
         assert_eq!(clear, (None, false));
         let before = arrow.heading();
         let (stop, _) = arrow.update(&flight, 0.1, aim, 0.0, 1, 2, &mut || 0, &mut |_, _, _| {
-            Some(([5.0, 0.0, 1.0], Struck::Wall { surface: None }))
+            Some((Vec3::new(5.0, 0.0, 1.0), Struck::Wall { surface: None }))
         });
         let stop = stop.expect("stopped");
-        let bent = arrow.velocity.map(|v| v / arrow.speed());
+        let bent = divided(arrow.velocity, arrow.speed());
         assert!(
-            (bent[2] - before[2]).abs() > 1e-3,
+            (bent.z - before.z).abs() > 1e-3,
             "gravity bent the step: {before:?} {bent:?}"
         );
-        let want: [f32; 3] = std::array::from_fn(|i| [5.0, 0.0, 1.0][i] + before[i] * 1.5);
+        let want = Vec3::new(5.0, 0.0, 1.0) + before * 1.5;
         assert_eq!(stop.stuck, want);
     }
 
@@ -2273,9 +2283,9 @@ mod tests {
     fn compute_stuck_position_with_no_length_stays_at_the_hit_point() {
         for roll in [0, 37, 99] {
             assert_eq!(stuck_depth(0.0, roll), 0.0);
-            let (stop, arrow, _) = stopped_at(0.0, [10.0, 0.0, 0.0], [3.0, 0.5, 0.0], roll);
+            let (stop, arrow, _) = stopped_at(0.0, Vec3::new(10.0, 0.0, 0.0), Vec3::new(3.0, 0.5, 0.0), roll);
             assert_eq!(stop.stuck, stop.point);
-            assert_eq!(arrow.at, [3.0, 0.5, 0.0]);
+            assert_eq!(arrow.at, Vec3::new(3.0, 0.5, 0.0));
         }
     }
 
@@ -2324,13 +2334,13 @@ mod tests {
     #[test]
     fn a_ballistic_flight_lands_on_its_aim_and_ends_there() {
         for (aim, wide) in [
-            ([30.0, 0.0, 0.0], false),
-            ([20.0, 20.0, 3.0], true),
-            ([25.0, 0.0, -6.0], false),
+            (Vec3::new(30.0, 0.0, 0.0), false),
+            (Vec3::new(20.0, 20.0, 3.0), true),
+            (Vec3::new(25.0, 0.0, -6.0), false),
         ] {
             let mut shot = Flying {
                 wide_angle: wide,
-                ..Flying::new([0.0; 3])
+                ..Flying::new(Vec3::ZERO)
             };
             assert_eq!(
                 shot.update(&trap(), 0.0, aim, 0.0, 1, 2, &mut || 0, &mut |_, _, _| None),
@@ -2341,7 +2351,7 @@ mod tests {
             for _ in 0..4000 {
                 let (stop, arrived) = shot.update(&trap(), 0.002, aim, 0.0, 1, 2, &mut || 0, &mut |_, _, _| None);
                 assert_eq!(stop, None);
-                peak = peak.max(shot.at[2]);
+                peak = peak.max(shot.at.z);
                 if arrived {
                     ended = true;
                     break;
@@ -2349,36 +2359,43 @@ mod tests {
             }
             // Integrated by velocity (not exactly), the path ends clamped on the aim, within a step of the true arc.
             assert!(ended && !shot.lost());
-            assert!(distance(shot.at, aim) < 1e-4, "{:?}", shot.at);
+            assert!(shot.at.distance(aim) < 1e-4, "{:?}", shot.at);
             assert!(peak > 0.0);
         }
     }
 
     #[test]
     fn a_ballistic_flight_falls_by_its_mass_and_is_swept_from_its_first_step() {
-        let aim = [30.0, 0.0, 0.0];
-        let mut shot = launched([0.0; 3], &trap(), aim);
+        let aim = Vec3::new(30.0, 0.0, 0.0);
+        let mut shot = launched(Vec3::ZERO, &trap(), aim);
         let v0 = shot.velocity;
         // The velocity gains Mass x (0, 0, -9.81) x dt each update, and nothing re-aims it.
         for _ in 0..5 {
             shot.update(&trap(), 0.1, aim, 1.6, 1, 2, &mut || 0, &mut |_, _, _| None);
         }
-        assert!((shot.velocity[2] - (v0[2] - 9.81)).abs() < 1e-3);
-        assert_eq!(shot.velocity[0], v0[0]);
+        assert!((shot.velocity.z - (v0.z - 9.81)).abs() < 1e-3);
+        assert_eq!(shot.velocity.x, v0.x);
         // The sweep never skips: the first step is swept.
-        let mut shot = launched([0.0; 3], &trap(), aim);
+        let mut shot = launched(Vec3::ZERO, &trap(), aim);
         let mut asked = 0;
         let (stop, _) = shot.update(&trap(), 0.1, aim, 1.6, 1, 2, &mut || 0, &mut |_, _, _| {
             asked += 1;
-            Some(([2.0, 0.0, -0.1], Struck::Wall { surface: None }))
+            Some((Vec3::new(2.0, 0.0, -0.1), Struck::Wall { surface: None }))
         });
         assert!(stop.is_some() && asked == 1);
         // Out of range it is removed at the launch and never flies.
-        let mut far = Flying::new([0.0; 3]);
-        let (_, arrived) = far.update(&trap(), 0.1, [80.0, 0.0, 0.0], 0.0, 1, 2, &mut || 0, &mut |_, _, _| {
-            None
-        });
-        assert!(arrived && far.lost() && far.velocity == [0.0; 3]);
+        let mut far = Flying::new(Vec3::ZERO);
+        let (_, arrived) = far.update(
+            &trap(),
+            0.1,
+            Vec3::new(80.0, 0.0, 0.0),
+            0.0,
+            1,
+            2,
+            &mut || 0,
+            &mut |_, _, _| None,
+        );
+        assert!(arrived && far.lost() && far.velocity == Vec3::ZERO);
     }
 
     #[test]
@@ -2497,7 +2514,7 @@ mod tests {
     fn ranged_reach_is_a_band() {
         let (mut world, _, attacker, target) = fight(1, 0);
         let mut at = |x: f32, z: f32| {
-            world.get_mut(target).unwrap().position = [x, 0.0, z];
+            world.get_mut(target).unwrap().position = Vec3::new(x, 0.0, z);
             let f = Functions::new(&mut world);
             in_ranged_reach(&f, attacker, target, 45.0)
         };
@@ -2519,9 +2536,9 @@ mod tests {
             &f,
             attacker,
             target,
-            [2.0, 0.0]
+            Vec2::new(2.0, 0.0)
         ));
-        world.get_mut(target).unwrap().position = [3.0, 0.0, 0.0];
+        world.get_mut(target).unwrap().position = Vec3::new(3.0, 0.0, 0.0);
         assert!(!in_striking_reach(
             &crate::world::game::human_spaces(&mut world),
             attacker,
@@ -2555,7 +2572,7 @@ mod tests {
     fn striking_reach_is_to_the_rings_centre() {
         let (mut world, _, attacker, target) = fight(1, 0);
         world.get_mut(target).unwrap().appearance = 9;
-        world.get_mut(target).unwrap().position = [3.2, 0.0, 0.0];
+        world.get_mut(target).unwrap().position = Vec3::new(3.2, 0.0, 0.0);
         let mut reaches = |facing: f32| {
             world.get_mut(target).unwrap().set_facing(facing);
             let mut f = Functions::new(&mut world);
@@ -2587,7 +2604,9 @@ mod tests {
         assert!(!in_striking_reach(&f, attacker, target));
         // A target that is not a creature has a space of 0.0 (CCObject slot 39, 0x0083A430), and is always in reach.
         let area = f.world.get(attacker).unwrap().area;
-        let door = f.world.add(ObjectType::Placeable, "d", "d", area, [9.0, 0.0, 0.0]);
+        let door = f
+            .world
+            .add(ObjectType::Placeable, "d", "d", area, Vec3::new(9.0, 0.0, 0.0));
         assert!(in_striking_reach(&f, attacker, door));
         assert!((reach(&f, attacker, door) - 1.55).abs() < 1e-6);
     }
@@ -2608,7 +2627,7 @@ mod tests {
         ]
         .into_iter()
         .map(|kind| {
-            let o = world.add(kind, "o", "o", area, [1.0, 0.0, 0.0]);
+            let o = world.add(kind, "o", "o", area, Vec3::new(1.0, 0.0, 0.0));
             world.get_mut(o).unwrap().appearance = 9;
             o
         })
@@ -2627,7 +2646,7 @@ mod tests {
     fn a_non_creatures_personal_space_changes_nothing() {
         let (mut world, _, attacker, _) = fight(1, 0);
         let area = world.get(attacker).unwrap().area;
-        let door = world.add(ObjectType::Placeable, "d", "d", area, [1.0, 0.0, 0.0]);
+        let door = world.add(ObjectType::Placeable, "d", "d", area, Vec3::new(1.0, 0.0, 0.0));
         let before = format!("{:?}", world.get(door).unwrap());
         let f = Functions::new(&mut world);
         let first = ranged_spaces(&f, attacker, door);
@@ -2652,11 +2671,11 @@ mod tests {
             fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
                 None
             }
-            fn line_of_sight(&self, _: [f32; 3], _: [f32; 3]) -> Option<bool> {
+            fn line_of_sight(&self, _: Vec3, _: Vec3) -> Option<bool> {
                 Some(self.0)
             }
             // The swing's first run asks the attack's own sight test at a creature (0x0067C750).
-            fn attack_line_of_sight(&self, _: [f32; 3], _: [f32; 3], _: u32, _: [f32; 3], _: u32) -> Option<bool> {
+            fn attack_line_of_sight(&self, _: Vec3, _: Vec3, _: u32, _: Vec3, _: u32) -> Option<bool> {
                 Some(self.0)
             }
         }
@@ -2670,11 +2689,11 @@ mod tests {
         let (mut world, mut scripts, attacker, target) = fight(1, 0);
         assert!(run(&mut world, &mut scripts, true, attacker, target).is_ok());
         assert_eq!(run(&mut world, &mut scripts, false, attacker, target), Err(FAILED));
-        world.get_mut(target).unwrap().position = [2.0, 0.0, 10.0];
+        world.get_mut(target).unwrap().position = Vec3::new(2.0, 0.0, 10.0);
         assert_eq!(run(&mut world, &mut scripts, true, attacker, target), Err(FAILED));
-        world.get_mut(target).unwrap().position = [2.0, 0.0, 1.0];
+        world.get_mut(target).unwrap().position = Vec3::new(2.0, 0.0, 1.0);
         assert!(run(&mut world, &mut scripts, true, attacker, target).is_ok());
-        world.get_mut(target).unwrap().position = [30.0, 0.0, 0.0];
+        world.get_mut(target).unwrap().position = Vec3::new(30.0, 0.0, 0.0);
         assert_eq!(run(&mut world, &mut scripts, true, attacker, target), Err(FAILED));
         world.set_dead_for_test(target, true);
         assert_eq!(
@@ -2696,9 +2715,9 @@ mod tests {
     /// lunge: the host's play.
     #[test]
     fn the_lunge_spares_a_target_lunging_back() {
-        let open = |_: [f32; 2]| Some(0.0);
+        let open = |_: Vec2| Some(0.0);
         let (mut world, _, attacker, target) = fight(1, 0);
-        world.get_mut(attacker).unwrap().position = [-1.9, 0.0, 0.0];
+        world.get_mut(attacker).unwrap().position = Vec3::new(-1.9, 0.0, 0.0);
         world.get_mut(attacker).unwrap().set_facing(-90.0);
         world.get_mut(target).unwrap().creature.attack_target = Some(attacker);
         world.get_mut(target).unwrap().creature.lunging = true;
@@ -2713,7 +2732,7 @@ mod tests {
                 .is_some()
         );
         let area = world.get(attacker).unwrap().area;
-        let chest = world.add(ObjectType::Placeable, "chest", "chest", area, [2.0, 0.0, 0.0]);
+        let chest = world.add(ObjectType::Placeable, "chest", "chest", area, Vec3::new(2.0, 0.0, 0.0));
         assert_eq!(
             swing_lunge(&mut Functions::new(&mut world), attacker, chest, &open),
             Ok(None)
@@ -2724,9 +2743,9 @@ mod tests {
     /// height, compared by its size.
     #[test]
     fn the_swings_elevation_is_position_to_position() {
-        assert!((elevation([0.0; 3], [1.0, 0.0, 1.0]) - 45.0).abs() < 1e-4);
-        assert!((elevation([0.0; 3], [1.0, 0.0, -1.0]) + 45.0).abs() < 1e-4);
-        assert!((elevation([1.0, 1.0, 0.0], [1.0, 1.0, 2.0]) - 90.0).abs() < 1e-4);
+        assert!((elevation(Vec3::ZERO, Vec3::new(1.0, 0.0, 1.0)) - 45.0).abs() < 1e-4);
+        assert!((elevation(Vec3::ZERO, Vec3::new(1.0, 0.0, -1.0)) + 45.0).abs() < 1e-4);
+        assert!((elevation(Vec3::new(1.0, 1.0, 0.0), Vec3::new(1.0, 1.0, 2.0)) - 90.0).abs() < 1e-4);
     }
 
     /// The attack's sight ray starts 0.35 m to a bow's right only with its weapons drawn (0x007C34C0 on the combat
@@ -2746,8 +2765,8 @@ mod tests {
             }
         }
         let (mut world, _, attacker, target) = fight(1, 0);
-        world.get_mut(target).unwrap().position = [3.0, 0.0, 4.0];
-        let bow = world.add(ObjectType::Item, "bow", "bow", OBJECT_INVALID, [0.0; 3]);
+        world.get_mut(target).unwrap().position = Vec3::new(3.0, 0.0, 4.0);
+        let bow = world.add(ObjectType::Item, "bow", "bow", OBJECT_INVALID, Vec3::ZERO);
         world.get_mut(bow).unwrap().item = Some(crate::items::ItemData::of(&crate::items::ItemTemplate {
             base_item: 9,
             stack: 1,
@@ -2764,7 +2783,7 @@ mod tests {
             attack_sight_ray(&f, attacker, target).unwrap().from
         };
         let sheathed = start(&mut world);
-        assert_eq!([sheathed[0], sheathed[1]], [0.0, 0.0]);
+        assert_eq!([sheathed.x, sheathed.y], [0.0, 0.0]);
         crate::world::creature::set_weapons_drawn(
             world.get_mut(attacker).unwrap(),
             true,
@@ -2772,7 +2791,7 @@ mod tests {
         );
         let drawn = start(&mut world);
         // Along +x the right is -y, a whole 0.35 m though the target is 4 m up.
-        assert!(drawn[0].abs() < 1e-6 && (drawn[1] + 0.35).abs() < 1e-6, "{drawn:?}");
+        assert!(drawn.x.abs() < 1e-6 && (drawn.y + 0.35).abs() < 1e-6, "{drawn:?}");
     }
 
     #[test]
@@ -2837,7 +2856,15 @@ mod tests {
                 angle_targ: 0.0,
             })
         };
-        let at = |rows, radius| deathblow_position([0.0, 2.0, 0.0], radius, [0.0; 3], [0.0, 1.0, 0.0], rows);
+        let at = |rows, radius| {
+            deathblow_position(
+                Vec3::new(0.0, 2.0, 0.0),
+                radius,
+                Vec3::ZERO,
+                Vec3::new(0.0, 1.0, 0.0),
+                rows,
+            )
+        };
         let none = Some(SyncRow {
             percentage: 0.0,
             distance: 2.0,
@@ -2934,15 +2961,15 @@ mod tests {
     /// 0x007A8B41 (0.25 m), 0x007A8B9C (30 degrees), 0x006A3C66 (DISABLE_MOVEMENT), 0x007A8B0C (−5).
     #[test]
     fn a_swing_lunges_to_its_ring_place_only_when_off_it_and_facing_the_target() {
-        let open = |_: [f32; 2]| Some(0.0);
+        let open = |_: Vec2| Some(0.0);
         let (mut world, _, attacker, target) = fight(1, 0);
         // The target at (2, 0); the attacker 1.9 m off along -x, facing +x (the engine angle -90).
-        world.get_mut(attacker).unwrap().position = [-1.9, 0.0, 0.0];
+        world.get_mut(attacker).unwrap().position = Vec3::new(-1.9, 0.0, 0.0);
         world.get_mut(attacker).unwrap().set_facing(-90.0);
         let mut f = crate::world::game::human_spaces(&mut world);
         let spot = swing_lunge(&mut f, attacker, target, &open).unwrap().expect("a lunge");
         assert!(
-            (spot[0] - 2.0).hypot(spot[1]) < 2.0,
+            (spot.x - 2.0).hypot(spot.y) < 2.0,
             "the place is on the target's ring: {spot:?}"
         );
         assert!(world.get(attacker).unwrap().creature.lunging);
@@ -2987,7 +3014,7 @@ mod tests {
             Ok(None)
         );
         // No room on the ring.
-        world.get_mut(attacker).unwrap().position = [-1.9, 0.0, 0.0];
+        world.get_mut(attacker).unwrap().position = Vec3::new(-1.9, 0.0, 0.0);
         assert_eq!(
             swing_lunge(
                 &mut crate::world::game::human_spaces(&mut world),
@@ -3064,10 +3091,10 @@ mod tests {
     }
 
     /// A placeable at (5, 6, 7) whose model's crust nodes are `nodes`, in the model's order.
-    fn placeable_with(nodes: Vec<(i32, [f32; 3])>) -> crate::world::Object {
+    fn placeable_with(nodes: Vec<(i32, Vec3)>) -> crate::world::Object {
         let mut world = World::default();
-        let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
-        let lever = world.add(ObjectType::Placeable, "lever", "lever", area, [5.0, 6.0, 7.0]);
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let lever = world.add(ObjectType::Placeable, "lever", "lever", area, Vec3::new(5.0, 6.0, 7.0));
         let mut o = world.get(lever).unwrap().clone();
         o.creature.crust_nodes = nodes;
         o
@@ -3077,8 +3104,8 @@ mod tests {
     /// nodes of hook 1, the first in the model's order is the one found.
     #[test]
     fn find_crust_hook_node_answers_the_first_node_of_the_hook() {
-        let o = placeable_with(vec![(1, [1.0, 2.0, 3.0]), (1, [9.0, 9.0, 9.0])]);
-        assert_eq!(placeable_strike_point(&o), [1.0, 2.0, 3.0]);
+        let o = placeable_with(vec![(1, Vec3::new(1.0, 2.0, 3.0)), (1, Vec3::new(9.0, 9.0, 9.0))]);
+        assert_eq!(placeable_strike_point(&o), Vec3::new(1.0, 2.0, 3.0));
     }
 
     /// `Object::FindCrustHookNode` (0x00547D20) answers null where the hook has no node (0x00547D57): with no crust nodes at
@@ -3086,17 +3113,17 @@ mod tests {
     #[test]
     fn find_crust_hook_node_answers_nothing_without_a_node_of_the_hook() {
         let o = placeable_with(Vec::new());
-        assert_eq!(placeable_strike_point(&o), [5.0, 6.0, 7.0]);
+        assert_eq!(placeable_strike_point(&o), Vec3::new(5.0, 6.0, 7.0));
     }
 
     /// `Object::FindCrustHookNode` (0x00547D20) reads only the asked hook's slot (`FindSlot` 0x00562E00): nodes of other hooks,
     /// even ahead of it in the model's order, are never answered, and with only those the answer is none.
     #[test]
     fn find_crust_hook_node_never_answers_another_hooks_node() {
-        let o = placeable_with(vec![(4, [9.0, 9.0, 9.0]), (1, [1.0, 2.0, 3.0])]);
-        assert_eq!(placeable_strike_point(&o), [1.0, 2.0, 3.0]);
-        let o = placeable_with(vec![(4, [9.0, 9.0, 9.0]), (2, [8.0, 8.0, 8.0])]);
-        assert_eq!(placeable_strike_point(&o), [5.0, 6.0, 7.0]);
+        let o = placeable_with(vec![(4, Vec3::new(9.0, 9.0, 9.0)), (1, Vec3::new(1.0, 2.0, 3.0))]);
+        assert_eq!(placeable_strike_point(&o), Vec3::new(1.0, 2.0, 3.0));
+        let o = placeable_with(vec![(4, Vec3::new(9.0, 9.0, 9.0)), (2, Vec3::new(8.0, 8.0, 8.0))]);
+        assert_eq!(placeable_strike_point(&o), Vec3::new(5.0, 6.0, 7.0));
     }
 
     /// The current event stored on OBJECT_SELF as locals: ints 0 and 1 as "i0" and "i1", objects 0 and 1 as "o0" and "o1",
@@ -3164,14 +3191,14 @@ mod tests {
 
     /// An owner creature at the origin with the orientation vector +y (its right +x), whose script records COMMAND_PENDING
     /// and then runs `tail`; a creature target at `at`.
-    fn turn_scene(at: [f32; 3], tail: Vec<Op>) -> (World, Table, u32, u32) {
+    fn turn_scene(at: Vec3, tail: Vec<Op>) -> (World, Table, u32, u32) {
         let mut world = World::default();
-        let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
-        let owner = world.add(ObjectType::Creature, "owner", "owner", area, [0.0; 3]);
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let owner = world.add(ObjectType::Creature, "owner", "owner", area, Vec3::ZERO);
         let target = world.add(ObjectType::Creature, "target", "target", area, at);
         let o = world.get_mut(owner).unwrap();
         o.script = "owner_core".into();
-        o.orientation = [0.0, 1.0, 0.0];
+        o.orientation = Vec3::new(0.0, 1.0, 0.0);
         o.command_result = 0;
         let scripts = Table(HashMap::from([("owner_core".to_owned(), pending_turn_recorder(tail))]));
         (world, scripts, owner, target)
@@ -3196,9 +3223,9 @@ mod tests {
     /// 0x007A347B: an owner that is not a creature (slot +0x10 null) answers -3 and runs no event.
     #[test]
     fn a_pending_turn_of_an_owner_not_a_creature_is_minus_three_without_an_event() {
-        let (mut world, mut scripts, _, target) = turn_scene([2.0, 0.0, 0.0], command_result(1));
+        let (mut world, mut scripts, _, target) = turn_scene(Vec3::new(2.0, 0.0, 0.0), command_result(1));
         let area = world.get(target).unwrap().area;
-        let post = world.add(ObjectType::Placeable, "post", "post", area, [0.0; 3]);
+        let post = world.add(ObjectType::Placeable, "post", "post", area, Vec3::ZERO);
         world.get_mut(post).unwrap().script = "owner_core".into();
         assert_eq!(turn(&mut world, &mut scripts, post, target), Err(-3));
         assert!(!pending_ran(&world, post));
@@ -3210,7 +3237,7 @@ mod tests {
     #[test]
     fn a_pending_turn_of_an_owner_that_cannot_swing_or_turn_is_minus_eight_first() {
         for flags in [FLAG_SWING_DISABLED, FLAG_TURN_DISABLED] {
-            let (mut world, mut scripts, owner, target) = turn_scene([2.0, 0.0, 0.0], command_result(1));
+            let (mut world, mut scripts, owner, target) = turn_scene(Vec3::new(2.0, 0.0, 0.0), command_result(1));
             world.get_mut(owner).unwrap().effects.push(EffectData {
                 flags,
                 ..EffectData::default()
@@ -3232,7 +3259,7 @@ mod tests {
     /// 0x007A34E9: a target that is gone answers -7, and no event runs.
     #[test]
     fn a_pending_turn_at_a_target_gone_is_minus_seven_without_an_event() {
-        let (mut world, mut scripts, owner, target) = turn_scene([2.0, 0.0, 0.0], command_result(1));
+        let (mut world, mut scripts, owner, target) = turn_scene(Vec3::new(2.0, 0.0, 0.0), command_result(1));
         world.destroy(target);
         assert_eq!(turn(&mut world, &mut scripts, owner, target), Err(TARGET_DESTROYED));
         assert!(!pending_ran(&world, owner));
@@ -3242,7 +3269,7 @@ mod tests {
     /// owner and the target.
     #[test]
     fn a_pending_turn_runs_command_pending_with_ints_one_one_and_owner_then_target() {
-        let (mut world, mut scripts, owner, target) = turn_scene([2.0, 0.0, 0.0], command_result(1));
+        let (mut world, mut scripts, owner, target) = turn_scene(Vec3::new(2.0, 0.0, 0.0), command_result(1));
         assert!(turn(&mut world, &mut scripts, owner, target).is_ok());
         let locals = &world.get(owner).unwrap().locals;
         assert_eq!(locals.ints.get("kind"), Some(&COMMAND_PENDING));
@@ -3261,7 +3288,7 @@ mod tests {
     /// from before and not changed by the script passes.
     #[test]
     fn a_pending_turn_fails_minus_one_unless_the_command_result_is_one_and_never_resets_it() {
-        let (mut world, mut scripts, owner, target) = turn_scene([2.0, 0.0, 0.0], command_result(0));
+        let (mut world, mut scripts, owner, target) = turn_scene(Vec3::new(2.0, 0.0, 0.0), command_result(0));
         world.get_mut(owner).unwrap().command_result = 1;
         assert_eq!(
             turn(&mut world, &mut scripts, owner, target),
@@ -3269,7 +3296,7 @@ mod tests {
             "the script answers 0"
         );
         assert!(pending_ran(&world, owner));
-        let (mut world, mut scripts, owner, target) = turn_scene([2.0, 0.0, 0.0], Vec::new());
+        let (mut world, mut scripts, owner, target) = turn_scene(Vec3::new(2.0, 0.0, 0.0), Vec::new());
         assert_eq!(
             turn(&mut world, &mut scripts, owner, target),
             Err(FAILED),
@@ -3281,7 +3308,7 @@ mod tests {
             "1 left, none set"
         );
         assert_eq!(world.get(owner).unwrap().command_result, 1);
-        let (mut world, mut scripts, owner, target) = turn_scene([2.0, 0.0, 0.0], command_result(2));
+        let (mut world, mut scripts, owner, target) = turn_scene(Vec3::new(2.0, 0.0, 0.0), command_result(2));
         assert_eq!(
             turn(&mut world, &mut scripts, owner, target),
             Err(FAILED),
@@ -3304,7 +3331,7 @@ mod tests {
             },
         ];
         tail.extend(command_result(1));
-        let (mut world, mut scripts, owner, target) = turn_scene([2.0, 0.0, 0.0], tail);
+        let (mut world, mut scripts, owner, target) = turn_scene(Vec3::new(2.0, 0.0, 0.0), tail);
         let turned = turn(&mut world, &mut scripts, owner, target).unwrap();
         assert_eq!(
             turned.clip, PENDING_TURN_LEFT,
@@ -3316,29 +3343,26 @@ mod tests {
     /// and the facing ToAngle(Cross(UnitZ, d)), here 45 degrees for a target ahead and to the right.
     #[test]
     fn a_pending_turn_at_a_target_on_the_right_plays_179_and_faces_up_cross_the_direction() {
-        let (mut world, mut scripts, owner, target) = turn_scene([2.0, 2.0, 0.0], command_result(1));
+        let (mut world, mut scripts, owner, target) = turn_scene(Vec3::new(2.0, 2.0, 0.0), command_result(1));
         let turned = turn(&mut world, &mut scripts, owner, target).unwrap();
         close(turned, PENDING_TURN_RIGHT, 45.0);
         // Cross(UnitZ, d) is d turned a quarter counter-clockwise: (-k, k), whose ToAngle atan2(k, k) is 45.
         let k = std::f32::consts::FRAC_1_SQRT_2;
-        assert_eq!(
-            turned.facing,
-            crate::math::angle::to_angle(crate::math::angle::cross(crate::math::angle::UNIT_Z, [k, k, 0.0]))
-        );
+        assert_eq!(turned.facing, Vec3::Z.cross(Vec3::new(k, k, 0.0)).to_angle());
     }
 
     /// 0x007A363B: a target on the left (the Dot3 under 0) picks 180 and the facing ToAngle(Cross(d, UnitZ)), here -45 degrees
     /// for a target ahead and to the left.
     #[test]
     fn a_pending_turn_at_a_target_on_the_left_plays_180_and_faces_the_direction_cross_up() {
-        let (mut world, mut scripts, owner, target) = turn_scene([-2.0, 2.0, 0.0], command_result(1));
+        let (mut world, mut scripts, owner, target) = turn_scene(Vec3::new(-2.0, 2.0, 0.0), command_result(1));
         close(
             turn(&mut world, &mut scripts, owner, target).unwrap(),
             PENDING_TURN_LEFT,
             -45.0,
         );
         // Behind and to the left: d (-k, -k), Cross(d, UnitZ) (-k, k), 45 degrees.
-        let (mut world, mut scripts, owner, target) = turn_scene([-2.0, -2.0, 0.0], command_result(1));
+        let (mut world, mut scripts, owner, target) = turn_scene(Vec3::new(-2.0, -2.0, 0.0), command_result(1));
         close(
             turn(&mut world, &mut scripts, owner, target).unwrap(),
             PENDING_TURN_LEFT,
@@ -3350,13 +3374,13 @@ mod tests {
     /// the right turns to 0 (+y), not 180; one behind and to the right, d (k, -k) and Cross(UnitZ, d) (k, k), to -45, not -135.
     #[test]
     fn a_pending_turns_facing_is_to_angle_atan2_of_minus_x_and_y() {
-        let (mut world, mut scripts, owner, target) = turn_scene([2.0, 0.0, 0.0], command_result(1));
+        let (mut world, mut scripts, owner, target) = turn_scene(Vec3::new(2.0, 0.0, 0.0), command_result(1));
         close(
             turn(&mut world, &mut scripts, owner, target).unwrap(),
             PENDING_TURN_RIGHT,
             0.0,
         );
-        let (mut world, mut scripts, owner, target) = turn_scene([2.0, -2.0, 0.0], command_result(1));
+        let (mut world, mut scripts, owner, target) = turn_scene(Vec3::new(2.0, -2.0, 0.0), command_result(1));
         close(
             turn(&mut world, &mut scripts, owner, target).unwrap(),
             PENDING_TURN_RIGHT,
@@ -3368,7 +3392,7 @@ mod tests {
     /// ToAngle(Cross((0, 1, 0), UnitZ)) = ToAngle((1, 0, 0)) = -90.
     #[test]
     fn a_pending_turn_at_a_target_straight_ahead_plays_180() {
-        let (mut world, mut scripts, owner, target) = turn_scene([0.0, 2.0, 0.0], command_result(1));
+        let (mut world, mut scripts, owner, target) = turn_scene(Vec3::new(0.0, 2.0, 0.0), command_result(1));
         close(
             turn(&mut world, &mut scripts, owner, target).unwrap(),
             PENDING_TURN_LEFT,
@@ -3380,14 +3404,14 @@ mod tests {
     /// none, which is on the right of +y: 179, the facing ToAngle((0, 1, 0)) = 0.
     #[test]
     fn a_pending_turn_at_a_strike_point_on_the_owner_takes_the_direction_plus_x() {
-        let (mut world, mut scripts, owner, target) = turn_scene([0.0, 0.0, 0.0], command_result(1));
+        let (mut world, mut scripts, owner, target) = turn_scene(Vec3::new(0.0, 0.0, 0.0), command_result(1));
         close(
             turn(&mut world, &mut scripts, owner, target).unwrap(),
             PENDING_TURN_RIGHT,
             0.0,
         );
         // Facing -x, the right is (0, 1, 0) and (1, 0, 0) is straight behind: a Dot3 of 0, so 180.
-        world.get_mut(owner).unwrap().orientation = [-1.0, 0.0, 0.0];
+        world.get_mut(owner).unwrap().orientation = Vec3::new(-1.0, 0.0, 0.0);
         world.get_mut(owner).unwrap().command_result = 1;
         assert_eq!(
             turn(&mut world, &mut scripts, owner, target).unwrap().clip,
@@ -3399,15 +3423,15 @@ mod tests {
     /// 180 even for a target to the side; a long or tilted vector keeps its side.
     #[test]
     fn a_pending_turn_of_an_owner_with_an_upright_orientation_plays_180() {
-        let (mut world, mut scripts, owner, target) = turn_scene([2.0, 2.0, 0.0], command_result(1));
-        world.get_mut(owner).unwrap().orientation = [0.0, 0.0, 1.0];
+        let (mut world, mut scripts, owner, target) = turn_scene(Vec3::new(2.0, 2.0, 0.0), command_result(1));
+        world.get_mut(owner).unwrap().orientation = Vec3::new(0.0, 0.0, 1.0);
         // d (k, k) on the right of +y, but no right: Cross(d, UnitZ) (k, -k), ToAngle -135.
         close(
             turn(&mut world, &mut scripts, owner, target).unwrap(),
             PENDING_TURN_LEFT,
             -135.0,
         );
-        world.get_mut(owner).unwrap().orientation = [0.0, 3.0, 0.5];
+        world.get_mut(owner).unwrap().orientation = Vec3::new(0.0, 3.0, 0.5);
         assert_eq!(
             turn(&mut world, &mut scripts, owner, target).unwrap().clip,
             PENDING_TURN_RIGHT
@@ -3418,10 +3442,10 @@ mod tests {
     /// door placed on the right whose hook is on the left is turned to on the left.
     #[test]
     fn a_pending_turn_aims_at_the_targets_strike_point_not_its_place() {
-        let (mut world, mut scripts, owner, _) = turn_scene([2.0, 0.0, 0.0], command_result(1));
+        let (mut world, mut scripts, owner, _) = turn_scene(Vec3::new(2.0, 0.0, 0.0), command_result(1));
         let area = world.get(owner).unwrap().area;
-        let door = world.add(ObjectType::Placeable, "door", "door", area, [2.0, 0.0, 0.0]);
-        world.get_mut(door).unwrap().creature.crust_nodes = vec![(1, [-2.0, 2.0, 0.0])];
+        let door = world.add(ObjectType::Placeable, "door", "door", area, Vec3::new(2.0, 0.0, 0.0));
+        world.get_mut(door).unwrap().creature.crust_nodes = vec![(1, Vec3::new(-2.0, 2.0, 0.0))];
         close(
             turn(&mut world, &mut scripts, owner, door).unwrap(),
             PENDING_TURN_LEFT,
@@ -3444,6 +3468,7 @@ mod tests {
 /// the melee ring's claim (`CCCreature::MeleeRingSpot` 0x006A8EE0).
 #[cfg(test)]
 mod combat_tests {
+    use crate::math::Vec3;
     use crate::script_commands::{
         ADD_TACTIC_PRESET_ID, ENGINE_APPLY_EFFECT_ON_OBJECT, GET_CREATURE_PROPERTY, SET_TACTIC_PRESET_ID,
     };
@@ -3488,11 +3513,11 @@ mod combat_tests {
 
     /// A creature of `appearance` holding an item of `base_item` in its main hand (none for none), alive.
     fn armed(w: &mut World, area: u32, appearance: i32, base_item: Option<i32>) -> u32 {
-        let c = creature(w, area, 0, [0.0; 3]);
+        let c = creature(w, area, 0, Vec3::ZERO);
         w.get_mut(c).unwrap().appearance = appearance;
         set_health(w, c, 10.0);
         if let Some(base_item) = base_item {
-            let item = w.add(ObjectType::Item, "i", "i", crate::OBJECT_INVALID, [0.0; 3]);
+            let item = w.add(ObjectType::Item, "i", "i", crate::OBJECT_INVALID, Vec3::ZERO);
             w.get_mut(item).unwrap().item = Some(ItemData::of(&ItemTemplate {
                 base_item,
                 stack: 1,
@@ -3538,8 +3563,8 @@ mod combat_tests {
     fn attack_start_chooses_the_approach_once() {
         let (mut w, area) = world();
         let me = armed(&mut w, area, 1, Some(10));
-        let foe = creature(&mut w, area, 1, [10.0, 0.0, 0.0]);
-        let chest = w.add(ObjectType::Placeable, "chest", "chest", area, [1.0, 0.0, 0.0]);
+        let foe = creature(&mut w, area, 1, Vec3::new(10.0, 0.0, 0.0));
+        let chest = w.add(ObjectType::Placeable, "chest", "chest", area, Vec3::new(1.0, 0.0, 0.0));
         let command = CommandData::default();
         let start = |w: &mut World, attacker: u32, target: u32| {
             let mut f = Functions::new(w);
@@ -3575,19 +3600,19 @@ mod combat_tests {
         let me = armed(&mut w, area, 1, None);
         let held = armed(&mut w, area, 4, None);
         let disabled = Tables { flags: 2 };
-        let run = |w: &mut World, c: u32, facing: f32, way: [f32; 3]| {
+        let run = |w: &mut World, c: u32, facing: f32, way: Vec3| {
             let mut f = Functions::new(w);
             f.data = Some(&disabled);
             turn_toward_run(&mut f, c, way, facing)
         };
-        let ahead = [0.0, 1.0, 0.0];
+        let ahead = Vec3::new(0.0, 1.0, 0.0);
         assert_eq!(run(&mut w, me, -1.0, ahead), TurnRun::Done);
         assert_eq!(run(&mut w, me, -1.5, ahead), TurnRun::Turning);
-        assert_eq!(run(&mut w, me, 90.0, [0.0; 3]), TurnRun::Done);
+        assert_eq!(run(&mut w, me, 90.0, Vec3::ZERO), TurnRun::Done);
         assert_eq!(run(&mut w, held, -0.5, ahead), TurnRun::Done);
         assert_eq!(run(&mut w, held, -1.5, ahead), TurnRun::Disabled);
         // The target moved round to the left: the same facing is now off by 90 degrees.
-        assert_eq!(run(&mut w, me, 0.0, [-1.0, 0.0, 0.0]), TurnRun::Turning);
+        assert_eq!(run(&mut w, me, 0.0, Vec3::new(-1.0, 0.0, 0.0)), TurnRun::Turning);
         assert_eq!(TURN_DISABLED, -8);
     }
 
@@ -3599,7 +3624,7 @@ mod combat_tests {
         let (mut w, area) = world();
         let me = armed(&mut w, area, 1, None);
         let held = armed(&mut w, area, 4, None);
-        let chest = w.add(ObjectType::Placeable, "chest", "chest", area, [1.0, 0.0, 0.0]);
+        let chest = w.add(ObjectType::Placeable, "chest", "chest", area, Vec3::new(1.0, 0.0, 0.0));
         let disabled = Tables { flags: 4 };
         let ask = |w: &mut World, c: u32| {
             let mut f = Functions::new(w);
@@ -3618,7 +3643,7 @@ mod combat_tests {
     #[test]
     fn melee_ring_spot_needs_its_attacker() {
         let (mut w, area) = world();
-        let target = creature(&mut w, area, 1, [0.0; 3]);
+        let target = creature(&mut w, area, 1, Vec3::ZERO);
         /// Fixture: an id no object has.
         const NO_CREATURE: u32 = 9999;
         assert!(melee_ring_spot(&mut Functions::new(&mut w), NO_CREATURE, target, true, &|_| Some(0.0)).is_none());
@@ -3631,9 +3656,9 @@ mod combat_tests {
         use crate::Value::{Float, Int, Object};
         let (mut w, area) = world();
         let hero = w.hero();
-        let c = creature(&mut w, area, 0, [1.0, 0.0, 0.0]);
+        let c = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
         set_health(&mut w, c, 25.0);
-        let placeable = w.add(crate::ObjectType::Placeable, "p", "p", area, [2.0, 0.0, 0.0]);
+        let placeable = w.add(crate::ObjectType::Placeable, "p", "p", area, Vec3::new(2.0, 0.0, 0.0));
         let ask = |w: &mut World, o: u32, kind: i32| {
             call(
                 w,
@@ -3656,8 +3681,8 @@ mod combat_tests {
         use crate::Value::{Engine as E, Float, Int, Object};
         let (mut w, area) = world();
         let hero = w.hero();
-        let c = creature(&mut w, area, 0, [1.0, 0.0, 0.0]);
-        let item = w.add(crate::ObjectType::Item, "i", "i", area, [2.0, 0.0, 0.0]);
+        let c = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
+        let item = w.add(crate::ObjectType::Item, "i", "i", area, Vec3::new(2.0, 0.0, 0.0));
         let apply = |w: &mut World, target: u32| {
             let id = w.keep(crate::EngineData::Effect(crate::EffectData {
                 kind: 1000,
@@ -3688,7 +3713,7 @@ mod combat_tests {
         use crate::Value::Int;
         let (mut w, area) = world();
         let hero = w.hero();
-        let c = creature(&mut w, area, 0, [1.0, 0.0, 0.0]);
+        let c = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
         crate::restore_follower_state(&mut w, c, 1);
         call(&mut w, hero, ADD_TACTIC_PRESET_ID, &[crate::Value::Object(c), Int(7)]);
         w.get_mut(c).unwrap().creature.tactic_dirty = true;
@@ -3704,7 +3729,7 @@ mod combat_tests {
     #[test]
     fn party_tactics_ctor_0x007b1247_is_clean_and_load_0x007afde0_keeps_three_custom_slots() {
         let (mut w, area) = world();
-        let c = creature(&mut w, area, 0, [1.0, 0.0, 0.0]);
+        let c = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
         crate::restore_follower_state(&mut w, c, 1);
         let fresh = crate::tactics_of(&w, c).expect("a follower has tactics");
         assert!(!fresh.dirty, "Dirty 0 at 0x007B1247");
@@ -3723,8 +3748,8 @@ mod combat_tests {
     #[test]
     fn aim_wait_0x007a2410_fails_an_unseen_point() {
         let (mut w, area) = world();
-        let shooter = creature(&mut w, area, 0, [0.0; 3]);
-        let point = [0.0, 5.0, 0.0];
+        let shooter = creature(&mut w, area, 0, Vec3::ZERO);
+        let point = Vec3::new(0.0, 5.0, 0.0);
         let run = |w: &World, sees: bool| {
             aim_wait_failure(
                 w,
@@ -3734,8 +3759,8 @@ mod combat_tests {
                 0.0,
                 || true,
                 |ray| {
-                    assert_eq!(ray.from, [0.0, 0.0, 1.8]);
-                    assert_eq!(ray.to, [0.0, 5.0, 1.8]);
+                    assert_eq!(ray.from, Vec3::new(0.0, 0.0, 1.8));
+                    assert_eq!(ray.to, Vec3::new(0.0, 5.0, 1.8));
                     sees
                 },
             )
@@ -3762,7 +3787,7 @@ mod combat_tests {
     #[test]
     fn aim_wait_0x007a2410_tests_the_origin_where_no_point_is_kept() {
         let (mut w, area) = world();
-        let shooter = creature(&mut w, area, 0, [0.0, 5.0, 0.0]);
+        let shooter = creature(&mut w, area, 0, Vec3::new(0.0, 5.0, 0.0));
         let got = aim_wait_failure(
             &w,
             shooter,
@@ -3771,7 +3796,7 @@ mod combat_tests {
             std::f32::consts::PI,
             || true,
             |ray| {
-                assert_eq!(ray.to, [0.0, 0.0, 1.8]);
+                assert_eq!(ray.to, Vec3::new(0.0, 0.0, 1.8));
                 false
             },
         );
@@ -3780,6 +3805,7 @@ mod combat_tests {
 
     // An area of effect and the creatures in it: what a creature's placing does to the areas of effect attached to it (`CCCreature::ReattachAreasOfEffect` 0x006B3070).
     mod aoe {
+        use crate::math::Vec3;
         use crate::script_commands::GET_CREATURES_IN_AOE;
         use crate::test_support::{creature, set_health, world};
         use crate::{AoeData, Functions, ObjectType, World};
@@ -3787,16 +3813,16 @@ mod combat_tests {
         /// An owner at the origin with a spherical area of effect of its own attached at `[0, 0, 0]`, the owner then standing at 10.
         fn owner_with_area_of_effect() -> (World, u32, u32) {
             let (mut w, area) = world();
-            let owner = creature(&mut w, area, 0, [0.0; 3]);
+            let owner = creature(&mut w, area, 0, Vec3::ZERO);
             set_health(&mut w, owner, 10.0);
-            let aoe = w.add(ObjectType::AreaOfEffect, "", "", area, [0.0; 3]);
+            let aoe = w.add(ObjectType::AreaOfEffect, "", "", area, Vec3::ZERO);
             w.get_mut(aoe).unwrap().aoe = Some(AoeData {
                 shape: b'S',
                 radius: 3.0,
                 owner,
                 ..AoeData::default()
             });
-            w.get_mut(owner).unwrap().position = [10.0, 0.0, 0.0];
+            w.get_mut(owner).unwrap().position = Vec3::new(10.0, 0.0, 0.0);
             (w, owner, aoe)
         }
 
@@ -3807,14 +3833,14 @@ mod combat_tests {
             let (mut w, owner, aoe) = owner_with_area_of_effect();
             w.get_mut(owner).unwrap().active = false;
             Functions::new(&mut w).carry_attached(owner);
-            assert_eq!(w.get(aoe).unwrap().position, [0.0; 3], "inactive");
+            assert_eq!(w.get(aoe).unwrap().position, Vec3::ZERO, "inactive");
             w.get_mut(owner).unwrap().active = true;
             set_health(&mut w, owner, 0.0);
             Functions::new(&mut w).carry_attached(owner);
-            assert_eq!(w.get(aoe).unwrap().position, [0.0; 3], "dead");
+            assert_eq!(w.get(aoe).unwrap().position, Vec3::ZERO, "dead");
             set_health(&mut w, owner, 10.0);
             Functions::new(&mut w).carry_attached(owner);
-            assert_eq!(w.get(aoe).unwrap().position, [10.0, 0.0, 0.0]);
+            assert_eq!(w.get(aoe).unwrap().position, Vec3::new(10.0, 0.0, 0.0));
         }
 
         /// `CCCreature::RemoveFromArea` 0x006B6E60 (slot 0xFC, reached by a script's SetLocation to another area through
@@ -3828,12 +3854,12 @@ mod combat_tests {
             const HEALTH: f32 = 10.0;
             let (mut w, owner, aoe) = owner_with_area_of_effect();
             let area = w.get(aoe).unwrap().area;
-            let inside = creature(&mut w, area, 0, [1.0, 0.0, 0.0]);
+            let inside = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
             set_health(&mut w, inside, HEALTH);
             crate::enter_regions(&mut w, inside, vec![aoe]);
             assert!(w.get(inside).unwrap().creature.regions.contains(&aoe));
-            let elsewhere = w.add(ObjectType::Area, "", "", crate::OBJECT_INVALID, [0.0; 3]);
-            Functions::new(&mut w).set_location(owner, elsewhere, [0.0; 3], None);
+            let elsewhere = w.add(ObjectType::Area, "", "", crate::OBJECT_INVALID, Vec3::ZERO);
+            Functions::new(&mut w).set_location(owner, elsewhere, Vec3::ZERO, None);
             assert!(w.bark_clears.contains(&BarkClear::of(owner, true)));
             assert_eq!(w.path_clears, [owner]);
             // CALL 0x006B6F52: `ResetRootMotion` (0x006A2150), the host's to carry out for the creature.
@@ -3853,15 +3879,15 @@ mod combat_tests {
         fn get_creatures_inside_0x007e5e90_lists_in_the_order_the_creatures_joined_the_area() {
             use crate::Value;
             let (mut w, area) = world();
-            let aoe = w.add(ObjectType::AreaOfEffect, "", "", area, [0.0; 3]);
+            let aoe = w.add(ObjectType::AreaOfEffect, "", "", area, Vec3::ZERO);
             w.get_mut(aoe).unwrap().aoe = Some(AoeData {
                 shape: b'S',
                 radius: 3.0,
                 ..AoeData::default()
             });
-            let first = creature(&mut w, area, 0, [0.0; 3]);
-            let second = creature(&mut w, area, 0, [0.0; 3]);
-            let elsewhere = w.add(ObjectType::Area, "", "", crate::OBJECT_INVALID, [0.0; 3]);
+            let first = creature(&mut w, area, 0, Vec3::ZERO);
+            let second = creature(&mut w, area, 0, Vec3::ZERO);
+            let elsewhere = w.add(ObjectType::Area, "", "", crate::OBJECT_INVALID, Vec3::ZERO);
             crate::add_to_object_lists(&mut w, first, elsewhere);
             crate::add_to_object_lists(&mut w, first, area);
             for c in [first, second] {
@@ -3881,7 +3907,7 @@ mod combat_tests {
             let (mut w, owner, aoe) = owner_with_area_of_effect();
             w.get_mut(owner).unwrap().active = false;
             crate::creatures_moved(&mut w);
-            assert_eq!(w.get(aoe).unwrap().position, [10.0, 0.0, 0.0]);
+            assert_eq!(w.get(aoe).unwrap().position, Vec3::new(10.0, 0.0, 0.0));
         }
     }
 
@@ -3892,7 +3918,7 @@ mod combat_tests {
         use crate::Value::{Engine as E, Float, Int, Object};
         let (mut w, area) = world();
         let hero = w.hero();
-        let c = creature(&mut w, area, 0, [1.0, 0.0, 0.0]);
+        let c = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
         let apply = |w: &mut World, creator: u32| {
             let id = w.keep(crate::EngineData::Effect(crate::EffectData {
                 kind: 5,
@@ -3936,9 +3962,9 @@ mod combat_tests {
         const CURRENT: i32 = 3;
         /// Fixture: health before.
         const HEALTH_BEFORE: f32 = 25.0;
-        const QUIET_AT: [f32; 3] = [1.0, 0.0, 0.0];
+        const QUIET_AT: Vec3 = Vec3::new(1.0, 0.0, 0.0);
         /// Fixture: killed at.
-        const KILLED_AT: [f32; 3] = [2.0, 0.0, 0.0];
+        const KILLED_AT: Vec3 = Vec3::new(2.0, 0.0, 0.0);
         let (mut w, area) = world();
         let hero = w.hero();
         let quiet = creature(&mut w, area, 0, QUIET_AT);
@@ -3969,7 +3995,7 @@ mod combat_tests {
     /// along +x, and a spot over 1.5 m from the attacker (`s_deathblowSyncMaxDistance`, 0x00C02208) is none.
     #[test]
     fn find_deathblow_sync_placement_0x006a3780_turns_the_orientation_by_minus_angle_targ() {
-        use crate::animation::quat::Quat;
+        use crate::math::Quat;
         use crate::{SyncRow, deathblow_position};
         /// Fixture: angle targ.
         const ANGLE_TARG: f32 = 90.0;
@@ -3977,9 +4003,9 @@ mod combat_tests {
         const TOLERANCE: f32 = 1e-5;
         /// Fixture: attacker radius.
         const ATTACKER_RADIUS: f32 = 0.5;
-        const EAST: [f32; 3] = [1.0, 0.0, 0.0];
-        const WEST: [f32; 3] = [-1.0, 0.0, 0.0];
-        const NORTH: [f32; 3] = [0.0, 1.0, 0.0];
+        const EAST: Vec3 = Vec3::new(1.0, 0.0, 0.0);
+        const WEST: Vec3 = Vec3::new(-1.0, 0.0, 0.0);
+        const NORTH: Vec3 = Vec3::new(0.0, 1.0, 0.0);
         let row = SyncRow {
             percentage: 1.0,
             distance: 1.0,
@@ -3988,11 +4014,11 @@ mod combat_tests {
         let rows = [Some(row), None, None, None, None];
         let expected = Quat::from_yaw_pitch_roll(-ANGLE_TARG, 0.0, 0.0).rotate(NORTH);
         assert!(
-            (expected[0] - 1.0).abs() < TOLERANCE && expected[1].abs() < TOLERANCE,
+            (expected.x - 1.0).abs() < TOLERANCE && expected.y.abs() < TOLERANCE,
             "{expected:?}"
         );
-        assert_eq!(deathblow_position(EAST, ATTACKER_RADIUS, [0.0; 3], NORTH, rows), 1);
-        assert_eq!(deathblow_position(WEST, ATTACKER_RADIUS, [0.0; 3], NORTH, rows), 0);
+        assert_eq!(deathblow_position(EAST, ATTACKER_RADIUS, Vec3::ZERO, NORTH, rows), 1);
+        assert_eq!(deathblow_position(WEST, ATTACKER_RADIUS, Vec3::ZERO, NORTH, rows), 0);
     }
 
     /// A dual wielder's off-hand swing (its swing record's off hand alone attacking) lands at its clip's "|Left" impact with the
@@ -4064,17 +4090,18 @@ mod sight_tests {
     #[test]
     fn line_of_sight_0x0067c3f0_is_clear_with_no_scene() {
         let (mut w, area) = world();
-        let a = creature(&mut w, area, 0, [0.0; 3]);
-        let b = creature(&mut w, area, 0, [5.0, 0.0, 0.0]);
+        let a = creature(&mut w, area, 0, Vec3::ZERO);
+        let b = creature(&mut w, area, 0, Vec3::new(5.0, 0.0, 0.0));
         assert_eq!(call(&mut w, a, CHECK_LINE_OF_SIGHT_OBJECT, &[O(a), O(b)]), [I(1)]);
     }
 
-    fn close(a: [f32; 3], b: [f32; 3]) -> bool {
-        (0..3).all(|i| (a[i] - b[i]).abs() < 1e-5)
+    fn close(a: Vec3, b: Vec3) -> bool {
+        let d = a - b;
+        d.x.abs() < 1e-5 && d.y.abs() < 1e-5 && d.z.abs() < 1e-5
     }
 
     /// A door at `at` (BaseType 1, the `base_type` state), its local `PLC_AT_DEST_AREA_TAG` set to `tag` where given.
-    fn door(w: &mut World, area: u32, at: [f32; 3], tag: Option<&str>) -> u32 {
+    fn door(w: &mut World, area: u32, at: Vec3, tag: Option<&str>) -> u32 {
         let d = w.add(ObjectType::Placeable, "door", "door", area, at);
         let o = w.get_mut(d).unwrap();
         o.state.insert("base_type", 1);
@@ -4091,17 +4118,17 @@ mod sight_tests {
     #[test]
     fn line_of_sight_rays_to_a_placeables_strike_point_unraised() {
         let (mut w, area) = world();
-        let me = creature(&mut w, area, 0, [0.0, 0.0, 1.0]);
+        let me = creature(&mut w, area, 0, Vec3::new(0.0, 0.0, 1.0));
         w.get_mut(me).unwrap().creature.head = Some(1.6);
-        let plain = door(&mut w, area, [3.0, 0.0, 0.0], None);
+        let plain = door(&mut w, area, Vec3::new(3.0, 0.0, 0.0), None);
         let ray = attack_sight_ray(&Functions::new(&mut w), me, plain).unwrap();
-        assert!(close(ray.from, [0.0, 0.0, 2.6]), "{ray:?}");
-        assert!(close(ray.to, [3.0, 0.0, 0.0]) && ray.end == ray.to, "{ray:?}");
+        assert!(close(ray.from, Vec3::new(0.0, 0.0, 2.6)), "{ray:?}");
+        assert!(close(ray.to, Vec3::new(3.0, 0.0, 0.0)) && ray.end == ray.to, "{ray:?}");
         assert_eq!(ray.mask, PLACEABLE_SIGHT_MASK);
-        let foe = creature(&mut w, area, 1, [3.0, 0.0, 0.0]);
+        let foe = creature(&mut w, area, 1, Vec3::new(3.0, 0.0, 0.0));
         let ray = attack_sight_ray(&Functions::new(&mut w), me, foe).unwrap();
         assert!(
-            close(ray.to, [3.0, 0.0, DEFAULT_HEAD]) && close(ray.end, [3.0, 0.0, 0.0]),
+            close(ray.to, Vec3::new(3.0, 0.0, DEFAULT_HEAD)) && close(ray.end, Vec3::new(3.0, 0.0, 0.0)),
             "{ray:?}"
         );
         assert_eq!(ray.mask, CREATURE_SIGHT_MASK);
@@ -4111,8 +4138,8 @@ mod sight_tests {
     #[test]
     fn line_of_sight_needs_the_attackers_area() {
         let (mut w, area) = world();
-        let me = creature(&mut w, area, 0, [0.0; 3]);
-        let foe = creature(&mut w, area, 1, [3.0, 0.0, 0.0]);
+        let me = creature(&mut w, area, 0, Vec3::ZERO);
+        let foe = creature(&mut w, area, 1, Vec3::new(3.0, 0.0, 0.0));
         w.get_mut(me).unwrap().area = OBJECT_INVALID;
         assert!(attack_sight_ray(&Functions::new(&mut w), me, foe).is_none());
     }
@@ -4124,22 +4151,31 @@ mod sight_tests {
     #[test]
     fn line_of_sight_shifts_a_degenerate_start_as_the_exe_normalizes() {
         let (mut w, area) = world();
-        let me = creature(&mut w, area, 0, [0.0; 3]);
-        let above = creature(&mut w, area, 1, [0.0, 0.0, 5.0]);
-        let here = creature(&mut w, area, 1, [0.0; 3]);
-        let ahead = creature(&mut w, area, 1, [0.0, 4.0, 0.0]);
+        let me = creature(&mut w, area, 0, Vec3::ZERO);
+        let above = creature(&mut w, area, 1, Vec3::new(0.0, 0.0, 5.0));
+        let here = creature(&mut w, area, 1, Vec3::ZERO);
+        let ahead = creature(&mut w, area, 1, Vec3::new(0.0, 4.0, 0.0));
         let (a, up, same, front) = (
             w.get(me).unwrap(),
             w.get(above).unwrap(),
             w.get(here).unwrap(),
             w.get(ahead).unwrap(),
         );
-        assert!(close(sight_ray(a, up, None, 0.5).from, [0.5, 0.0, DEFAULT_HEAD]));
-        assert!(close(sight_ray(a, same, None, 0.5).from, [0.0, -0.5, DEFAULT_HEAD]));
+        assert!(close(
+            sight_ray(a, up, None, 0.5).from,
+            Vec3::new(0.5, 0.0, DEFAULT_HEAD)
+        ));
+        assert!(close(
+            sight_ray(a, same, None, 0.5).from,
+            Vec3::new(0.0, -0.5, DEFAULT_HEAD)
+        ));
         // Facing +y the right is +x.
-        assert!(close(sight_ray(a, front, None, 0.35).from, [0.35, 0.0, DEFAULT_HEAD]));
-        let given = sight_ray(a, front, Some([7.0, 8.0, 0.5]), 0.35);
-        assert!(close(given.from, [7.0, 8.0, 0.5 + DEFAULT_HEAD]), "{given:?}");
+        assert!(close(
+            sight_ray(a, front, None, 0.35).from,
+            Vec3::new(0.35, 0.0, DEFAULT_HEAD)
+        ));
+        let given = sight_ray(a, front, Some(Vec3::new(7.0, 8.0, 0.5)), 0.35);
+        assert!(close(given.from, Vec3::new(7.0, 8.0, 0.5 + DEFAULT_HEAD)), "{given:?}");
     }
 
     /// `CCCreature::GetHeight(1)` (0x006A1A30): the argument 1 (0x006A1A69 taken) passes the appearance's height (0x006A1A63) by
@@ -4148,7 +4184,7 @@ mod sight_tests {
     #[test]
     fn get_height_one_is_the_head_node_else_one_seventy_five() {
         let (mut w, area) = world();
-        let ogre = creature(&mut w, area, 0, [0.0; 3]);
+        let ogre = creature(&mut w, area, 0, Vec3::ZERO);
         assert_eq!(head_height(w.get(ogre).unwrap()), 1.75);
         w.get_mut(ogre).unwrap().creature.head = Some(2.9);
         assert_eq!(head_height(w.get(ogre).unwrap()), 2.9);
@@ -4161,11 +4197,11 @@ mod sight_tests {
     #[test]
     fn has_los_mask_is_an_area_transition_door() {
         let (mut w, area) = world();
-        let me = creature(&mut w, area, 0, [0.0; 3]);
-        let transition = door(&mut w, area, [3.0, 0.0, 0.0], Some("lak100ar"));
-        let none = door(&mut w, area, [3.0, 0.0, 0.0], Some("NONE"));
-        let empty = door(&mut w, area, [3.0, 0.0, 0.0], Some(""));
-        let chest = door(&mut w, area, [3.0, 0.0, 0.0], Some("lak100ar"));
+        let me = creature(&mut w, area, 0, Vec3::ZERO);
+        let transition = door(&mut w, area, Vec3::new(3.0, 0.0, 0.0), Some("lak100ar"));
+        let none = door(&mut w, area, Vec3::new(3.0, 0.0, 0.0), Some("NONE"));
+        let empty = door(&mut w, area, Vec3::new(3.0, 0.0, 0.0), Some(""));
+        let chest = door(&mut w, area, Vec3::new(3.0, 0.0, 0.0), Some("lak100ar"));
         w.get_mut(chest).unwrap().state.insert("base_type", 2);
         let answers: Vec<bool> = [transition, none, empty, chest]
             .iter()
@@ -4183,16 +4219,23 @@ mod sight_tests {
     #[test]
     fn get_strike_point_is_crust_hook_one() {
         let (mut w, area) = world();
-        let me = creature(&mut w, area, 0, [0.0; 3]);
-        let lever = w.add(ObjectType::Placeable, "lever", "lever", area, [3.0, 0.0, 0.0]);
+        let me = creature(&mut w, area, 0, Vec3::ZERO);
+        let lever = w.add(ObjectType::Placeable, "lever", "lever", area, Vec3::new(3.0, 0.0, 0.0));
         assert!(close(
             attack_sight_ray(&Functions::new(&mut w), me, lever).unwrap().to,
-            [3.0, 0.0, 0.0]
+            Vec3::new(3.0, 0.0, 0.0)
         ));
-        w.get_mut(lever).unwrap().creature.crust_nodes = vec![(4, [9.0, 9.0, 9.0]), (1, [3.0, 0.5, 1.2])];
+        w.get_mut(lever).unwrap().creature.crust_nodes =
+            vec![(4, Vec3::new(9.0, 9.0, 9.0)), (1, Vec3::new(3.0, 0.5, 1.2))];
         let ray = attack_sight_ray(&Functions::new(&mut w), me, lever).unwrap();
-        assert!(close(ray.to, [3.0, 0.5, 1.2]) && ray.end == ray.to, "{ray:?}");
-        assert_eq!(doors::aim_point([1.0; 3], Some([2.0, 4.0, 6.0, 2.0])), [1.0, 2.0, 3.0]);
-        assert_eq!(doors::aim_point([1.0; 3], Some([2.0, 4.0, 6.0, 0.0])), [2.0, 4.0, 6.0]);
+        assert!(close(ray.to, Vec3::new(3.0, 0.5, 1.2)) && ray.end == ray.to, "{ray:?}");
+        assert_eq!(
+            doors::aim_point(Vec3::new(1.0, 1.0, 1.0), Some([2.0, 4.0, 6.0, 2.0])),
+            Vec3::new(1.0, 2.0, 3.0)
+        );
+        assert_eq!(
+            doors::aim_point(Vec3::new(1.0, 1.0, 1.0), Some([2.0, 4.0, 6.0, 0.0])),
+            Vec3::new(2.0, 4.0, 6.0)
+        );
     }
 }

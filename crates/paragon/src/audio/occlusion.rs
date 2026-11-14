@@ -17,6 +17,7 @@
 use crate::audio::mixer::{Listener, Mixer, Spatial};
 use crate::movement::ground::RayScene;
 use crate::scripting::ScriptWorld;
+use crate::vector::ToCore;
 use crate::world::level::Install;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
@@ -100,8 +101,10 @@ fn occlude(
             Verdict::Return => return,
             Verdict::Clear => 0.0,
             Verdict::Query => {
-                let (from, to) = occlusion_ray_ends(spec.at.to_array(), listener.at.to_array());
-                let hits = ground.get().map_or_else(Vec::new, |g| g.sound_ray(from, to));
+                let (from, to) = occlusion_ray_ends(spec.at.core(), listener.at.core());
+                let hits = ground
+                    .get()
+                    .map_or_else(Vec::new, |g| g.sound_ray(from.to_array(), to.to_array()));
                 let kinds: Vec<Occluder> = hits
                     .iter()
                     .map(|(hit, owner)| match hit.bits0 {

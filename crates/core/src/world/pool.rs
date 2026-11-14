@@ -18,12 +18,13 @@
 //! Slots are compared as the exe does: ids, -1 for none.
 
 use super::{ObjectType, World};
+use crate::math::Vec3;
 
 /// A pool's slot not yet filled (`CCArea::CreatePool` writes -1).
 pub const EMPTY_SLOT: u32 = u32::MAX;
 
-/// Where `CreatePoolCreatures` makes its creatures (65505, 65505, 0): away from every area.
-pub const PARKING: [f32; 3] = [65505.0, 65505.0, 0.0];
+/// Where `CCArea::CreatePoolCreatures` (0x00687570) makes its creatures (65505, 65505, 0): away from every area.
+pub const PARKING: Vec3 = Vec3::new(65505.0, 65505.0, 0.0);
 
 /// A creature's pool reference (`CCCreature` +0xB60, a `CreaturePool`): its pool's name, the resource as `CreatePool` was given it
 /// (`arl101cr_undead.utc`; a save keeps it, 0x405E, and so does `GetResRef` of a pooled creature, whose +0x1CC is the resref
@@ -292,7 +293,7 @@ mod tests {
     #[test]
     fn set_pool_available_without_a_pool_reference_does_nothing() {
         let mut w = World::default();
-        let id = w.add(ObjectType::Creature, "hurlock", "hurlock", 0, [0.0; 3]);
+        let id = w.add(ObjectType::Creature, "hurlock", "hurlock", 0, Vec3::ZERO);
         w.set_pool_available(id, true);
         assert_eq!(w.get(id).unwrap().creature.pool, None);
         assert!(!w.get_pool_available(id));
@@ -318,7 +319,7 @@ mod tests {
     #[test]
     fn get_pool_available_without_a_pool_reference_is_false() {
         let mut w = World::default();
-        let id = w.add(ObjectType::Creature, "hurlock", "hurlock", 0, [0.0; 3]);
+        let id = w.add(ObjectType::Creature, "hurlock", "hurlock", 0, Vec3::ZERO);
         assert!(w.get(id).unwrap().active);
         assert!(!w.get_pool_available(id));
         w.get_mut(id).unwrap().active = false;
@@ -330,7 +331,7 @@ mod tests {
     #[test]
     fn ensure_pool_ref_makes_a_named_available_reference() {
         let mut w = World::default();
-        let id = w.add(ObjectType::Creature, "hurlock", "hurlock", 0, [0.0; 3]);
+        let id = w.add(ObjectType::Creature, "hurlock", "hurlock", 0, Vec3::ZERO);
         assert_eq!(w.get(id).unwrap().creature.pool, None);
         w.ensure_pool_ref(id, "arl101cr_undead.utc");
         assert_eq!(
@@ -347,7 +348,7 @@ mod tests {
     #[test]
     fn ensure_pool_ref_keeps_an_existing_reference() {
         let mut w = World::default();
-        let id = w.add(ObjectType::Creature, "hurlock", "hurlock", 0, [0.0; 3]);
+        let id = w.add(ObjectType::Creature, "hurlock", "hurlock", 0, Vec3::ZERO);
         w.ensure_pool_ref(id, "hurlock");
         w.set_pool_available(id, false);
         w.ensure_pool_ref(id, "genlock");
@@ -380,8 +381,8 @@ mod tests {
     }
 
     fn creature(w: &mut World) -> u32 {
-        let area = w.add(ObjectType::Area, "area", "area", w.module(), [0.0; 3]);
-        w.add(ObjectType::Creature, "ghoul", "ghoul", area, [1.0, 1.0, 0.0])
+        let area = w.add(ObjectType::Area, "area", "area", w.module(), Vec3::ZERO);
+        w.add(ObjectType::Creature, "ghoul", "ghoul", area, Vec3::new(1.0, 1.0, 0.0))
     }
 
     /// `CreaturePool::CreaturePool` (0x0069F870) copies the name it is given into the reference (0x0069F8AC), unchanged.

@@ -737,7 +737,7 @@ fn entry_acts(
                     continue;
                 };
                 match act.step {
-                    EntryStep::Face(way) => walker.turning = Some(f32::atan2(-way[0], way[1])),
+                    EntryStep::Face(way) => walker.turning = Some(f32::atan2(-way.x, way.y)),
                     // `MovementController::SetState(0)` alone (0x006913E0, step 5): the controller idle with its target and speed
                     // zeroed, and the animation controller told, which plays its own stop; no clip is cut (`Walker::drop_walk`).
                     EntryStep::StopControlled => {
@@ -2728,6 +2728,7 @@ fn bark_place(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::vector::ToCore;
 
     /// #355: a reply's text as AddResponse (0x00690810) gives it, against the install's tables: a Persuade reply (icon 3,
     /// toolset_dlgicons) prefixed "(Persuade) ", an empty one "(Continue.)" after a line with no voice in game, else
@@ -2765,15 +2766,19 @@ mod tests {
     #[test]
     fn a_player_line_is_the_party_leaders() {
         let mut world = ScriptWorld(paragon_core::World::default());
-        let area = world
-            .0
-            .add(paragon_core::ObjectType::Area, "a", "a", world.0.module(), [0.0; 3]);
+        let area = world.0.add(
+            paragon_core::ObjectType::Area,
+            "a",
+            "a",
+            world.0.module(),
+            Vec3::ZERO.core(),
+        );
         let sten = world.0.add(
             paragon_core::ObjectType::Creature,
             "gen00fl_sten",
             "gen00fl_sten",
             area,
-            [0.0; 3],
+            Vec3::ZERO.core(),
         );
         let line = |speaker: &str| daolib_sys::ConversationLine {
             speaker: speaker.into(),
@@ -2794,12 +2799,16 @@ mod tests {
     #[test]
     fn build_voice_over_name_0x007f2b70_follows_the_party_leaders_gender() {
         let mut world = ScriptWorld(paragon_core::World::default());
-        let area = world
-            .0
-            .add(paragon_core::ObjectType::Area, "a", "a", world.0.module(), [0.0; 3]);
+        let area = world.0.add(
+            paragon_core::ObjectType::Area,
+            "a",
+            "a",
+            world.0.module(),
+            Vec3::ZERO.core(),
+        );
         let leader = world
             .0
-            .add(paragon_core::ObjectType::Creature, "l", "l", area, [0.0; 3]);
+            .add(paragon_core::ObjectType::Creature, "l", "l", area, Vec3::ZERO.core());
         assert!(!voice_female(&world), "no leader object: _m");
         world.0.party_state.leader = leader;
         world
@@ -3033,18 +3042,22 @@ mod tests {
     #[test]
     fn a_lines_speaker_is_frozen_as_a_participant() {
         let mut world = ScriptWorld(paragon_core::World::default());
-        let area = world
-            .0
-            .add(paragon_core::ObjectType::Area, "a", "a", world.0.module(), [0.0; 3]);
+        let area = world.0.add(
+            paragon_core::ObjectType::Area,
+            "a",
+            "a",
+            world.0.module(),
+            Vec3::ZERO.core(),
+        );
         let owner = world
             .0
-            .add(paragon_core::ObjectType::Creature, "o", "o", area, [0.0; 3]);
+            .add(paragon_core::ObjectType::Creature, "o", "o", area, Vec3::ZERO.core());
         let alistair = world.0.add(
             paragon_core::ObjectType::Creature,
             "alistair",
             "alistair",
             area,
-            [2.0, 0.0, 0.0],
+            Vec3::new(2.0, 0.0, 0.0).core(),
         );
         // Its name's strref now, as SetLocName left it (ShowLine 0x0068E381 reads the object's +0xD4).
         world.0.get_mut(alistair).unwrap().state.insert("name_strref", 4242);

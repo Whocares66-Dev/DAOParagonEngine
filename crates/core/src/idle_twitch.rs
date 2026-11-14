@@ -357,6 +357,7 @@ mod tests {
 // how the C runtime's `rand()` stream is drawn for it, which later draws of the same stream depend on.
 mod idle_twitch_tests {
     use crate::idle_twitch::{Frame, Party, TWITCH_FIRST, base_ms, countdown_ms, update};
+    use crate::math::Vec3;
     use crate::random::Randoms;
     use crate::test_support::{creature, world};
     use crate::{GameMode, PLAY_ANIMATION};
@@ -398,7 +399,7 @@ mod idle_twitch_tests {
     /// template has them (0x006AB7C9) and sheathed (0x006AB7DC), the combat trees off (0x006AB7EA).
     fn expire(mode: GameMode) -> Expired {
         let (mut w, area) = world();
-        let c = creature(&mut w, area, 0, [0.0; 3]);
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
         let hero = w.hero();
         let party = Party { controlled: hero, mode };
         let frame = Frame {
@@ -467,7 +468,7 @@ mod idle_twitch_tests {
         const DEATH_ROW: i32 = 250;
         for playing in [None, Some(0), Some(DEATH_ROW)] {
             let (mut w, area) = world();
-            let c = creature(&mut w, area, 0, [0.0; 3]);
+            let c = creature(&mut w, area, 0, Vec3::ZERO);
             let party = Party {
                 controlled: w.hero(),
                 mode: GameMode::Explore,

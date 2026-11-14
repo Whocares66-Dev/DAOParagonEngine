@@ -2,6 +2,7 @@
 //! cluster of enemies an ability's area would take.
 
 use crate::commands::Location;
+use crate::math::Vec3;
 use crate::vm::functions::Functions;
 use crate::vm::value::{OBJECT_INVALID, Value};
 use crate::world::ObjectType;
@@ -37,9 +38,9 @@ fn ability_radius(data: Option<&dyn crate::world::game::Data>, ability: i32) -> 
 /// An engine angle's direction on the ground, `Vector3::FromAngle` (0x004EAE30): the angle negated (`FCHS`) times the double
 /// [`crate::math::angle::RADIANS_PER_DEGREE`], rounded to a float (0x004EAE4F); its sine and cosine (`FSINCOS`) each rounded to a
 /// float, as (sin, cos, 0): (-sin a, cos a, 0).
-pub(crate) fn direction(facing: f32) -> [f32; 3] {
+pub(crate) fn direction(facing: f32) -> Vec3 {
     let radians = f64::from((-f64::from(facing) * crate::math::angle::RADIANS_PER_DEGREE) as f32);
-    [radians.sin() as f32, radians.cos() as f32, 0.0]
+    Vec3::new(radians.sin() as f32, radians.cos() as f32, 0.0)
 }
 
 /// The widest cone `Geometry::InCone2D` takes, in degrees: the float at 0x00AF14D0.
@@ -71,7 +72,7 @@ pub(crate) fn apply_facing(
     world: &mut crate::world::World,
     data: Option<&dyn crate::world::game::Data>,
     id: u32,
-    d: [f32; 3],
+    d: Vec3,
 ) {
     let Some(o) = world.get_mut(id) else { return };
     if !o.is_active() {
@@ -80,16 +81,16 @@ pub(crate) fn apply_facing(
     }
     match o.kind {
         ObjectType::Creature => {
-            let Some([x, y, _]) = crate::movement::desired_facing_along(d) else {
+            let Some(Vec3 { x, y, z: _ }) = crate::movement::desired_facing_along(d) else {
                 return;
             };
             o.set_facing(facing_along(x, y));
         }
         ObjectType::Placeable => {
-            super::placeables::placeable_set_facing_angle(world, id, facing_along(d[0], d[1]));
+            super::placeables::placeable_set_facing_angle(world, id, facing_along(d.x, d.y));
             super::placeables::placeable_update_turn(world, data, id, 0.0);
         }
-        _ => o.set_facing(facing_along(d[0], d[1])),
+        _ => o.set_facing(facing_along(d.x, d.y)),
     }
 }
 
@@ -97,7 +98,7 @@ pub(crate) fn apply_facing(
 /// 0x00670EB0, its test at 0x00671101; DAOLib dev/script_commands/get_nearest.md, 8cc56dc): a sphere (0x004EB340, the
 /// object's slot 39 its space) or a cone ([`in_cone_2d`] along the location's orientation vector); any other shape holds
 /// nothing. Measured on the ground. Whether the object is active, of the type and (with bExcludeDead) living is the caller's.
-pub(super) fn in_shape(at: [f32; 3], space: f32, shape: i32, l: &Location, a: f32, b: f32) -> bool {
+pub(super) fn in_shape(at: Vec3, space: f32, shape: i32, l: &Location, a: f32, b: f32) -> bool {
     match shape {
         SHAPE_SPHERE => within(at, space, l.position, a),
         SHAPE_CONE => in_cone_2d(at, space, l.position, l.vector(), a, b),
@@ -105,9 +106,9 @@ pub(super) fn in_shape(at: [f32; 3], space: f32, shape: i32, l: &Location, a: f3
     }
 }
 
-/// 0x004EB340 ([`crate::math::angle::within_radius_2d`]) of the object's circle and the shape's, on the ground.
-fn within(at: [f32; 3], space: f32, centre: [f32; 3], reach: f32) -> bool {
-    crate::math::angle::within_radius_2d([at[0], at[1]], space, [centre[0], centre[1]], reach)
+/// 0x004EB340 ([`crate::math::Vec2::within_radius`]) of the object's circle and the shape's, on the ground.
+fn within(at: Vec3, space: f32, centre: Vec3, reach: f32) -> bool {
+    at.xy().within_radius(space, centre.xy(), reach)
 }
 
 /// `Geometry::InCone2D` (0x004EB3B0): whether a circle of `space` about `q` is in the cone from `apex` along `orientation`,
@@ -120,23 +121,19 @@ fn within(at: [f32; 3], space: f32, centre: [f32; 3], reach: f32) -> bool {
 /// side of both edges, each cross product worked on the x87 stack (the right edge's first, 0x004EB4B6 to 0x004EB4F1; the
 /// left's at 0x004EB4F3 to 0x004EB517; a NaN is not in), else when the circle meets the left edge, then the right
 /// ([`touches_edge`], 0x004EB531 and 0x004EB54B).
-pub fn in_cone_2d(q: [f32; 3], space: f32, apex: [f32; 3], orientation: [f32; 3], angle: f32, length: f32) -> bool {
+pub fn in_cone_2d(q: Vec3, space: f32, apex: Vec3, orientation: Vec3, angle: f32, length: f32) -> bool {
     if !(0.0..=CONE_WIDEST).contains(&angle) || !within(q, space, apex, length) {
         return false;
     }
     let p = apex;
-    let heading = crate::math::angle::to_angle(orientation);
+    let heading = orientation.to_angle();
     let half = (f64::from(angle) * CONE_HALF) as f32;
-    let edge = |a: f32| {
-        let ([px, py, pz], [dx, dy, dz]) = (p, direction(a));
-        [px + length * dx, py + length * dy, pz + length * dz]
-    };
+    let edge = |a: f32| p + direction(a) * length;
     // The edges by get_nearest.md's names: Lft at the angle plus the half, Rgt minus.
     let (left, right) = (edge(half + heading), edge(heading - half));
     let w = f64::from;
-    let inside_right =
-        (w(p[1]) - w(right[1])) * (w(q[0]) - w(right[0])) - (w(p[0]) - w(right[0])) * (w(q[1]) - w(right[1]));
-    let inside_left = (w(q[0]) - w(p[0])) * (w(left[1]) - w(p[1])) - (w(left[0]) - w(p[0])) * (w(q[1]) - w(p[1]));
+    let inside_right = (w(p.y) - w(right.y)) * (w(q.x) - w(right.x)) - (w(p.x) - w(right.x)) * (w(q.y) - w(right.y));
+    let inside_left = (w(q.x) - w(p.x)) * (w(left.y) - w(p.y)) - (w(left.x) - w(p.x)) * (w(q.y) - w(p.y));
     if inside_right > 0.0 && inside_left > 0.0 {
         return true;
     }
@@ -145,10 +142,10 @@ pub fn in_cone_2d(q: [f32; 3], space: f32, apex: [f32; 3], orientation: [f32; 3]
 
 /// 0x004EB240: whether a circle of `radius` at `q` touches the segment from `p` to `end`: either end strictly inside it,
 /// or the foot of `q` on the segment ([`foot_on_segment`]) at most `radius` from it.
-fn touches_edge(p: [f32; 3], end: [f32; 3], q: [f32; 3], radius: f32) -> bool {
+fn touches_edge(p: Vec3, end: Vec3, q: Vec3, radius: f32) -> bool {
     let r2 = radius * radius;
-    let (wx, wy) = (q[0] - p[0], q[1] - p[1]);
-    if wx * wx + wy * wy < r2 || (end[0] - q[0]).powi(2) + (end[1] - q[1]).powi(2) < r2 {
+    let (wx, wy) = (q.x - p.x, q.y - p.y);
+    if wx * wx + wy * wy < r2 || end.xy().distance_squared(q.xy()) < r2 {
         return true;
     }
     let (within, squared) = foot_on_segment(q, p, end);
@@ -164,8 +161,8 @@ fn touches_edge(p: [f32; 3], end: [f32; 3], q: [f32; 3], radius: f32) -> bool {
 /// squared distance is fy² + fx² plus the 0², stored as a float (0x004EAFDA). On the segment when 0 is at most the dot
 /// product (0x004EAFDC to 0x004EAFE5) and the dot product at most the whole (`FCOMPP`, 0x004EAFE7 to 0x004EAFEE): a NaN is
 /// off it.
-pub(crate) fn foot_on_segment(q: [f32; 3], p: [f32; 3], end: [f32; 3]) -> (bool, f32) {
-    let ([px, py, pz], [ex, ey, ez], [qx, qy, qz]) = (p, end, q);
+pub(crate) fn foot_on_segment(q: Vec3, p: Vec3, end: Vec3) -> (bool, f32) {
+    let (Vec3 { x: px, y: py, z: pz }, Vec3 { x: ex, y: ey, z: ez }, Vec3 { x: qx, y: qy, z: qz }) = (p, end, q);
     let [dx, dy, dz] = [ex - px, ey - py, ez - pz];
     let [wx, wy, wz] = [qx - px, qy - py, qz - pz];
     let wide = |a: f32, b: f32| f64::from(a) * f64::from(b);
@@ -263,7 +260,6 @@ impl Functions<'_> {
             _ => crate::combat::perception::DEFAULT_RANGE,
         };
         let radius = ability_radius(self.data, ability);
-        let dist = |a: [f32; 3], b: [f32; 3]| (0..3).map(|i| (a[i] - b[i]).powi(2)).sum::<f32>().sqrt();
         // (id, position, hostile to the creator, dead now): what the tree's walk meets, those alive and active when it was
         // rebuilt (the query's flags), a stealthed one (+0x7F0) only within its StealthRadius of the creator (+0x7F4).
         // One killed since the rebuild is in the list, and held out of the clusters below as the exe holds it (slot 0x1D0).
@@ -272,12 +268,12 @@ impl Functions<'_> {
             .data
             .and_then(|d| d.rooms_seen(self.world, creator))
             .unwrap_or(crate::RoomMask::ALL);
-        let found: Vec<(u32, [f32; 3], bool, bool)> =
+        let found: Vec<(u32, Vec3, bool, bool)> =
             crate::combat::perception::creatures_near(self.world, area, query, at, range)
                 .into_iter()
                 .filter_map(|id| self.world.get(id).map(|o| (id, o)))
                 .filter(|&(_, o)| {
-                    o.state.get("stealth").copied().unwrap_or(0) == 0 || dist(at, o.position) <= STEALTH_RADIUS
+                    o.state.get("stealth").copied().unwrap_or(0) == 0 || at.distance(o.position) <= STEALTH_RADIUS
                 })
                 .map(|(id, o)| {
                     let hostile = crate::combat::hostile_to(self.world, creator, id);
@@ -306,7 +302,7 @@ impl Functions<'_> {
                     j if j == seed => 0.0,
                     j if j < seed && seen[j][seed] != 0.0 => seen[j][seed],
                     j => {
-                        let d = dist(s.1, c.1);
+                        let d = s.1.distance(c.1);
                         seen[seed][j] = d;
                         d
                     }
@@ -317,7 +313,7 @@ impl Functions<'_> {
                 }
                 if d > 0.0
                     && members.iter().any(|&m| {
-                        let held = if seed < m { dist(s.1, found[m].1) } else { seen[m][j] };
+                        let held = if seed < m { s.1.distance(found[m].1) } else { seen[m][j] };
                         held > radius
                     })
                 {
@@ -348,11 +344,11 @@ impl Functions<'_> {
                     .enumerate()
                     .filter(|&(k, _)| !ally[k])
                     .map(|(_, &m)| found[m].1)
-                    .fold([0.0; 3], |s, p| [s[0] + p[0], s[1] + p[1], s[2] + p[2]]);
+                    .fold(Vec3::ZERO, |s, p| s + p);
                 let n = (members.len() - ally.iter().filter(|&&a| a).count()) as f32;
                 Location {
                     area,
-                    position: sum.map(|c| c / n),
+                    position: Vec3::new(sum.x / n, sum.y / n, sum.z / n),
                     facing: 0.0,
                     orientation: None,
                 }

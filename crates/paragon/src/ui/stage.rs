@@ -133,11 +133,8 @@ impl PaperdollCamera {
     fn put(&mut self, place: Vec3, orientation: Quat) {
         self.rig.set_position([place.x, place.y, place.z, 0.0], 0.0, 0);
         let q = orientation;
-        self.rig.set_orientation(
-            paragon_core::animation::quat::Quat::from_xyzw(q.x, q.y, q.z, q.w),
-            0.0,
-            true,
-        );
+        self.rig
+            .set_orientation(paragon_core::math::Quat::from_xyzw(q.x, q.y, q.z, q.w), 0.0, true);
     }
 
     /// The place the rig holds, and the direction it looks along, in the game's frame.

@@ -6,6 +6,8 @@
 //!
 //! The rules were moved from the app as they were; each keeps the reading it was ported from.
 
+use crate::math::Vec2;
+use crate::math::Vec3;
 use crate::{
     ATTACK, CommandData, EventData, JUMP_TO_LOCATION, MOVE_TO_LOCATION, MOVE_TO_OBJECT, MOVE_TO_POINTS, PLAY_ANIMATION,
     PlayingAnimation, Queued, SHEATHING, SUBACTION_ANIMATION, SUBACTION_CONJURE, SUBACTION_MOVE_POINTS,
@@ -190,8 +192,8 @@ pub fn sheathing_command(fighting: bool, random: u32) -> CommandData {
 
 /// Whether the speaker is near enough to the object it talks to to speak at once, not walk: within the reach of a
 /// [`TalkApproach::Follow`] (sub-action 15 within its float 0 answers done at once).
-pub fn within_talk_reach(here: [f32; 2], there: [f32; 2], reach: f32) -> bool {
-    distance(here, there) <= reach
+pub fn within_talk_reach(here: Vec2, there: Vec2, reach: f32) -> bool {
+    here.distance(there) <= reach
 }
 
 /// What a conversation's start walks before it speaks (`Commands::StartConversationStart` 0x007452A0).
@@ -203,7 +205,7 @@ pub enum TalkApproach {
     /// The target has one, and the speaker is farther from it than its spot: sub-action 14 to `spot`, the target's place
     /// plus its facing times (radius + the speaker's PerSpace, `CCCreature::PersonalSpace`, slot 0x9C), float 0 the speaker's
     /// PerSpace (`range`); then sub-action 40, the speaker turned to face the target's place (`face`).
-    ToSpot { spot: [f32; 3], range: f32, face: [f32; 3] },
+    ToSpot { spot: Vec3, range: f32, face: Vec3 },
     /// The target has one and the speaker is no farther from it than its spot: no walk and no turn, it speaks where it
     /// stands.
     Here,
@@ -212,13 +214,7 @@ pub enum TalkApproach {
 /// [`TalkApproach`] from the target's interaction radius (`GetInteractionRadius` 0x006953D0), the speaker's PerSpace, the
 /// target's place and facing (a direction, normalised as the exe does its +0x12C), and the speaker's place. The distances
 /// compared are squared and in 3D.
-pub fn talk_approach(
-    radius: f32,
-    personal_space: f32,
-    target: [f32; 3],
-    facing: [f32; 3],
-    speaker: [f32; 3],
-) -> TalkApproach {
+pub fn talk_approach(radius: f32, personal_space: f32, target: Vec3, facing: Vec3, speaker: Vec3) -> TalkApproach {
     // 0x00745357 `call GetInteractionRadius`; 0x00745368 `test ah, 0x44; jp radius_branch`: a radius of 0 follows.
     // 0x0074537A `fld [0x00b0f268]` (1.0) `fadd` PerSpace (+0x7B0 -> +0x60); 0x00745386 `fld double [0x00af0c38]` (3.0),
     // `fcom`, 0x00745392 `test ah, 0x41`: the larger is float 0.
@@ -229,12 +225,12 @@ pub fn talk_approach(
     }
     // `Vector3::Normalized` of the facing (+0x12C), times (radius + PersonalSpace), from the target's place.
     // A facing too short to have a direction is (1, 0, 0) (0x00451A64), not zero.
-    let way = crate::math::angle::normalized(facing);
+    let way = facing.normalized();
     let out = radius + personal_space;
-    let spot: [f32; 3] = std::array::from_fn(|i| target[i] + way[i] * out);
+    let spot = target + way * out;
     // 0x00745512 `fcompp`, 0x00745516 `test ah, 5; jp 0x007455ae` (no walk): the spot's squared distance to the target
     // below the speaker's walks (sub-action 14, then 0x28).
-    let far = |p: [f32; 3]| p.iter().zip(&target).map(|(a, b)| (a - b) * (a - b)).sum::<f32>();
+    let far = |p: Vec3| p.distance_squared(target);
     if far(spot) < far(speaker) {
         TalkApproach::ToSpot {
             spot,
@@ -407,7 +403,7 @@ pub fn fly_at(
     place: &crate::Location,
     skip_walk_test: bool,
     personal_space: f32,
-    walks: &dyn Fn([f32; 3], [f32; 3]) -> bool,
+    walks: &dyn Fn(Vec3, Vec3) -> bool,
     has_clip: &dyn Fn(i32) -> bool,
     clip_events: &dyn Fn(i32) -> Option<FlyClip>,
 ) -> Fly {
@@ -415,12 +411,12 @@ pub fn fly_at(
         return Fly::Failed(FLY_NOT_A_CREATURE); // 0x007A3075
     };
     let point = place.position;
-    let to_facing = crate::math::angle::to_angle(place.vector()); // CALL 0x004EE570 at 0x007A2BEA
-    let (dx, dy) = (o.position[0] - point[0], o.position[1] - point[1]);
+    let to_facing = place.vector().to_angle(); // CALL 0x004EE570 at 0x007A2BEA
+    let (dx, dy) = (o.position.x - point.x, o.position.y - point.y);
     let distance = (dx * dx + dy * dy + 0.0 * 0.0).sqrt(); // 0x007A2C12 to 0x007A2C28
     let radians = (-f64::from(to_facing) * crate::math::angle::RADIANS_PER_DEGREE) as f32; // FCHS, FMUL double [0x00AF14C0]
     let (sin, cos) = radians.sin_cos(); // FSINCOS at 0x007A2C5D
-    let angle = crate::math::angle::signed_angle_between([sin, cos, 0.0], o.orientation); // CALL 0x004D4D10 at 0x007A2C8D
+    let angle = Vec3::new(sin, cos, 0.0).signed_angle_between(o.orientation); // CALL 0x004D4D10 at 0x007A2C8D
     let walk_test = !skip_walk_test; // CALL 0x00A5A280 (GetFlag(0)) at 0x007A2D19
     let straight = walk_test && walks(o.position, point); // CALL 0x00A46710 at 0x007A2D84
     fly(
@@ -529,7 +525,7 @@ pub fn use_object(
         (Some(p), Some(u)) => {
             let facing = p.facing().to_radians();
             let ahead = [-facing.sin(), facing.cos()];
-            let to_user = [u.position[0] - p.position[0], u.position[1] - p.position[1]];
+            let to_user = [u.position.x - p.position.x, u.position.y - p.position.y];
             ahead[0] * to_user[0] + ahead[1] * to_user[1] >= 0.0
         }
         _ => true,
@@ -563,14 +559,7 @@ pub fn no_target_status(kind: i32) -> i32 {
 /// Whether a move to an object searches for its way at its start: to a placeable always, to anything else unless the creature is in
 /// range already or flees (0x007A5450's straight walk: the goal's RequestPath answers 1 at once). The approach (sub-action 4 to a
 /// placeable, 15 to anything else: 0x00746F00) runs the move update 0x007A9130 from its first run (0x007AA7BA, 0x007AA200).
-pub fn approach_searches(
-    placeable: bool,
-    flees: bool,
-    here: [f32; 2],
-    there: [f32; 2],
-    range: f32,
-    least: f32,
-) -> bool {
+pub fn approach_searches(placeable: bool, flees: bool, here: Vec2, there: Vec2, range: f32, least: f32) -> bool {
     placeable || (!flees && !crate::within_band(here, there, range, least))
 }
 
@@ -595,7 +584,7 @@ pub fn move_start_at(command: &CommandData, now: f32) -> Option<f32> {
 /// A turn to a facing: the engine angle, in radians, of CommandTurn's vector 0 (0x0066E9D0 builds (-sin a, -cos a) of the
 /// script facing, [`crate::commands::command_turn`]), as `Vector::ToAngle` (0x004EE570) reads it, atan2(-x, y).
 pub fn turn_to(command: &CommandData) -> f32 {
-    let [x, y, _] = command.vectors.first().copied().unwrap_or_default();
+    let Vec3 { x, y, z: _ } = command.vectors.first().copied().unwrap_or_default();
     (-x).atan2(y)
 }
 
@@ -627,16 +616,12 @@ pub fn test_move_command(area: u32, x: f32, y: f32) -> CommandData {
         ints: vec![0, 0],
         location: Some(crate::Location {
             area,
-            position: [x, y, 0.0],
+            position: Vec3::new(x, y, 0.0),
             facing: 0.0,
-            orientation: Some([0.0; 3]),
+            orientation: Some(Vec3::ZERO),
         }),
         ..CommandData::default()
     }
-}
-
-fn distance(a: [f32; 2], b: [f32; 2]) -> f32 {
-    ((a[0] - b[0]) * (a[0] - b[0]) + (a[1] - b[1]) * (a[1] - b[1])).sqrt()
 }
 
 /// What a command put back by a load does at its first step. (A saved list that is empty ends the command with success
@@ -840,9 +825,9 @@ mod tests {
     fn door_and_user() -> (World, u32, u32) {
         let mut w = World::default();
         let area = w.module();
-        let door = w.add(ObjectType::Placeable, "door", "door", area, [0.0, 1.0, 0.0]);
+        let door = w.add(ObjectType::Placeable, "door", "door", area, Vec3::new(0.0, 1.0, 0.0));
         w.get_mut(door).unwrap().state.insert("health", 1);
-        let user = w.add(ObjectType::Creature, "user", "user", area, [0.0; 3]);
+        let user = w.add(ObjectType::Creature, "user", "user", area, Vec3::ZERO);
         w.set_dead_for_test(user, false);
         (w, door, user)
     }
@@ -879,7 +864,7 @@ mod tests {
         w.get_mut(door).unwrap().state.insert("health", 0);
         assert_eq!(use_check(&w, door, user, true), Err(USE_INVALID_DATA));
         let area = w.module();
-        let item = w.add(ObjectType::Item, "loot", "loot", area, [0.0; 3]);
+        let item = w.add(ObjectType::Item, "loot", "loot", area, Vec3::ZERO);
         w.get_mut(door).unwrap().inventory.push(item);
         assert_eq!(use_check(&w, door, user, true), Ok(true));
     }
@@ -890,23 +875,23 @@ mod tests {
     #[test]
     fn a_talk_walks_to_its_reach_or_to_the_spot_before_the_object() {
         assert_eq!(
-            talk_approach(0.0, 0.5, [0.0; 3], [0.0, 1.0, 0.0], [9.0, 0.0, 0.0]),
+            talk_approach(0.0, 0.5, Vec3::ZERO, Vec3::new(0.0, 1.0, 0.0), Vec3::new(9.0, 0.0, 0.0)),
             TalkApproach::Follow { reach: 3.0 }
         );
         assert_eq!(
-            talk_approach(0.0, 2.5, [0.0; 3], [0.0, 1.0, 0.0], [9.0, 0.0, 0.0]),
+            talk_approach(0.0, 2.5, Vec3::ZERO, Vec3::new(0.0, 1.0, 0.0), Vec3::new(9.0, 0.0, 0.0)),
             TalkApproach::Follow { reach: 3.5 }
         );
-        let bookcase = [10.0, 0.0, 0.0];
-        match talk_approach(1.0, 0.5, bookcase, [0.0, 2.0, 0.0], [10.0, 9.0, 0.0]) {
+        let bookcase = Vec3::new(10.0, 0.0, 0.0);
+        match talk_approach(1.0, 0.5, bookcase, Vec3::new(0.0, 2.0, 0.0), Vec3::new(10.0, 9.0, 0.0)) {
             TalkApproach::ToSpot { spot, range, face } => {
-                assert!((spot[1] - 1.5).abs() < 1e-6 && spot[0] == 10.0, "{spot:?}");
+                assert!((spot.y - 1.5).abs() < 1e-6 && spot.x == 10.0, "{spot:?}");
                 assert_eq!((range, face), (0.5, bookcase));
             }
             other => panic!("{other:?}"),
         }
         assert_eq!(
-            talk_approach(1.0, 0.5, bookcase, [0.0, 1.0, 0.0], [10.0, 1.0, 0.0]),
+            talk_approach(1.0, 0.5, bookcase, Vec3::new(0.0, 1.0, 0.0), Vec3::new(10.0, 1.0, 0.0)),
             TalkApproach::Here
         );
     }
@@ -1131,7 +1116,7 @@ mod tests {
     }
 
     /// A creature at `at` whose orientation vector is `facing`, in a world of its own.
-    fn flyer(at: [f32; 3], facing: [f32; 3]) -> (World, u32) {
+    fn flyer(at: Vec3, facing: Vec3) -> (World, u32) {
         let mut w = World::default();
         let c = w.add(ObjectType::Creature, "c", "c", w.module(), at);
         let o = w.get_mut(c).unwrap();
@@ -1141,7 +1126,7 @@ mod tests {
     }
 
     /// A place at `position` with the bearing `facing` (degrees).
-    fn place(position: [f32; 3], facing: f32) -> crate::Location {
+    fn place(position: Vec3, facing: f32) -> crate::Location {
         crate::Location {
             position,
             facing,
@@ -1182,8 +1167,8 @@ mod tests {
     #[test]
     fn fly_answers_minus_one_for_an_owner_not_a_creature() {
         let mut w = World::default();
-        let p = w.add(ObjectType::Placeable, "p", "p", w.module(), [0.0; 3]);
-        let to = place([5.0, 0.0, 0.0], 0.0);
+        let p = w.add(ObjectType::Placeable, "p", "p", w.module(), Vec3::ZERO);
+        let to = place(Vec3::new(5.0, 0.0, 0.0), 0.0);
         assert_eq!(fly_with(&w, p, &to, true, 1.0, true), Fly::Failed(FLY_NOT_A_CREATURE));
         assert_eq!(
             fly_with(&w, 999_999, &to, true, 1.0, true),
@@ -1195,10 +1180,10 @@ mod tests {
     /// bearing, is there; one at (3, 4) and 100 m up is 5 m off, within a personal space of 6 and beyond one of 4.
     #[test]
     fn fly_measures_the_distance_on_the_ground() {
-        let (w, c) = flyer([0.0, 0.0, 5.0], [0.0, 1.0, 0.0]);
-        assert_eq!(fly_with(&w, c, &place([0.0; 3], 0.0), true, 1.0, true), Fly::Done);
-        let (w, c) = flyer([3.0, 4.0, 100.0], [0.0, 1.0, 0.0]);
-        let to = place([0.0; 3], 0.0);
+        let (w, c) = flyer(Vec3::new(0.0, 0.0, 5.0), Vec3::new(0.0, 1.0, 0.0));
+        assert_eq!(fly_with(&w, c, &place(Vec3::ZERO, 0.0), true, 1.0, true), Fly::Done);
+        let (w, c) = flyer(Vec3::new(3.0, 4.0, 100.0), Vec3::new(0.0, 1.0, 0.0));
+        let to = place(Vec3::ZERO, 0.0);
         assert_eq!(clip_and_facing(fly_with(&w, c, &to, true, 4.0, true)).0, FLY_TURN_CLIP);
         assert_eq!(
             clip_and_facing(fly_with(&w, c, &to, true, 6.0, true)).0,
@@ -1211,9 +1196,9 @@ mod tests {
     /// flag 0 clear does not fail it.
     #[test]
     fn fly_is_done_at_the_point_facing_the_bearing_before_the_walk_test() {
-        let (w, c) = flyer([2.0, 3.0, 0.0], [0.0, 1.0, 0.0]);
+        let (w, c) = flyer(Vec3::new(2.0, 3.0, 0.0), Vec3::new(0.0, 1.0, 0.0));
         assert_eq!(
-            fly_with(&w, c, &place([2.0, 3.0, 0.0], 0.0), false, 1.0, false),
+            fly_with(&w, c, &place(Vec3::new(2.0, 3.0, 0.0), 0.0), false, 1.0, false),
             Fly::Done
         );
     }
@@ -1221,17 +1206,17 @@ mod tests {
     /// At the point but turned away from the bearing (the angle not under 1e-6): not done, the turn in place plays.
     #[test]
     fn fly_at_the_point_turned_away_turns() {
-        let (w, c) = flyer([0.0; 3], [-1.0, 0.0, 0.0]);
-        let (clip, facing) = clip_and_facing(fly_with(&w, c, &place([0.0; 3], 0.0), true, 1.0, true));
+        let (w, c) = flyer(Vec3::ZERO, Vec3::new(-1.0, 0.0, 0.0));
+        let (clip, facing) = clip_and_facing(fly_with(&w, c, &place(Vec3::ZERO, 0.0), true, 1.0, true));
         assert_eq!((clip, facing), (0x120, 90.0));
     }
 
     /// Past s_flyMaxDistance (30 m, 0x00C0F6AC) on the ground: -4. Exactly 30 m is flown, with the flight's clip.
     #[test]
     fn fly_fails_past_its_range_and_flies_at_it() {
-        let (w, c) = flyer([0.0; 3], [0.0, 1.0, 0.0]);
+        let (w, c) = flyer(Vec3::ZERO, Vec3::new(0.0, 1.0, 0.0));
         assert_eq!(
-            fly_with(&w, c, &place([0.0, 31.0, 0.0], 0.0), true, 1.0, true),
+            fly_with(&w, c, &place(Vec3::new(0.0, 31.0, 0.0), 0.0), true, 1.0, true),
             Fly::Failed(-4)
         );
         assert_eq!(
@@ -1240,7 +1225,14 @@ mod tests {
             }),
             Fly::Failed(-4)
         );
-        let at_range = fly_with(&w, c, &place([FLY_MAX_DISTANCE, 0.0, 0.0], 0.0), true, 1.0, true);
+        let at_range = fly_with(
+            &w,
+            c,
+            &place(Vec3::new(FLY_MAX_DISTANCE, 0.0, 0.0), 0.0),
+            true,
+            1.0,
+            true,
+        );
         assert_eq!(clip_and_facing(at_range), (FLY_CLIP, 0.0));
     }
 
@@ -1248,16 +1240,19 @@ mod tests {
     /// asked from the creature's position to the point. With flag 0 set it is not asked.
     #[test]
     fn fly_asks_the_straight_walk_only_with_flag_0_clear() {
-        let (w, c) = flyer([1.0, 2.0, 3.0], [0.0, 1.0, 0.0]);
-        let to = place([1.0, 12.0, 0.0], 0.0);
+        let (w, c) = flyer(Vec3::new(1.0, 2.0, 3.0), Vec3::new(0.0, 1.0, 0.0));
+        let to = place(Vec3::new(1.0, 12.0, 0.0), 0.0);
         let asked = std::cell::RefCell::new(Vec::new());
-        let refuse = |a: [f32; 3], b: [f32; 3]| {
+        let refuse = |a: Vec3, b: Vec3| {
             asked.borrow_mut().push((a, b));
             false
         };
         let failed = fly_at(&w, c, &to, false, 1.0, &refuse, &|_| true, &|_| None);
         assert_eq!(failed, Fly::Failed(-4));
-        assert_eq!(asked.borrow().as_slice(), [([1.0, 2.0, 3.0], [1.0, 12.0, 0.0])]);
+        assert_eq!(
+            asked.borrow().as_slice(),
+            [(Vec3::new(1.0, 2.0, 3.0), Vec3::new(1.0, 12.0, 0.0))]
+        );
         asked.borrow_mut().clear();
         let flown = fly_at(&w, c, &to, true, 1.0, &refuse, &|_| true, &|_| None);
         assert_eq!(clip_and_facing(flown), (FLY_TURN_CLIP, 0.0));
@@ -1329,14 +1324,14 @@ mod tests {
     /// degrees left of the bearing turns by the positive clip, right of it by the negative.
     #[test]
     fn fly_reads_the_angle_counter_clockwise_from_the_bearing() {
-        let to = place([0.0; 3], 0.0);
-        let (w, c) = flyer([0.0; 3], [-1.0, 0.0, 0.0]);
+        let to = place(Vec3::ZERO, 0.0);
+        let (w, c) = flyer(Vec3::ZERO, Vec3::new(-1.0, 0.0, 0.0));
         assert_eq!(clip_and_facing(fly_with(&w, c, &to, true, 1.0, true)), (0x120, 90.0));
-        let (w, c) = flyer([0.0; 3], [1.0, 0.0, 0.0]);
+        let (w, c) = flyer(Vec3::ZERO, Vec3::new(1.0, 0.0, 0.0));
         assert_eq!(clip_and_facing(fly_with(&w, c, &to, true, 1.0, true)), (0x121, -90.0));
         // The bearing is the place's: facing 90 (toward -x), a creature facing +y is 90 degrees right of it.
-        let (w, c) = flyer([0.0; 3], [0.0, 1.0, 0.0]);
-        let (clip, _) = clip_and_facing(fly_with(&w, c, &place([0.0; 3], 90.0), true, 1.0, true));
+        let (w, c) = flyer(Vec3::ZERO, Vec3::new(0.0, 1.0, 0.0));
+        let (clip, _) = clip_and_facing(fly_with(&w, c, &place(Vec3::ZERO, 90.0), true, 1.0, true));
         assert_eq!(clip, 0x121);
     }
 
@@ -1448,8 +1443,8 @@ mod subaction_tests {
     fn a_talk_to_the_dead_fails_and_waits_one_step_otherwise() {
         // 0x007A3700.
         let mut w = World::default();
-        let area = w.add(crate::ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
-        let c = w.add(crate::ObjectType::Creature, "c", "c", area, [0.0; 3]);
+        let area = w.add(crate::ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let c = w.add(crate::ObjectType::Creature, "c", "c", area, Vec3::ZERO);
         let mut started = false;
         assert_eq!(talk_waits(&w, c, &mut started), Ok(true));
         assert_eq!(talk_waits(&w, c, &mut started), Ok(false));

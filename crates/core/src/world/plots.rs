@@ -830,6 +830,7 @@ pub fn sorted(plots: &BTreeMap<String, Arc<PlotData>>) -> Vec<Arc<PlotData>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::math::Vec3;
     use crate::vm::commands::{
         GET_CURRENT_EVENT, GET_EVENT_INTEGER, GET_EVENT_STRING, GET_EVENT_TYPE, GET_PARTY_PLOT_FLAG,
         GET_PLOT_ENTRY_NAME, GET_PLOT_FLAG_NAME, GET_PLOT_FLAG_REWARD_ID, GET_PLOT_GUID, GET_PLOT_RES_REF,
@@ -1340,7 +1341,7 @@ mod tests {
 
     fn setup() -> (World, Table) {
         let mut world = World::default();
-        world.add(ObjectType::Creature, "owner", "owner", OBJECT_INVALID, [0.0; 3]);
+        world.add(ObjectType::Creature, "owner", "owner", OBJECT_INVALID, Vec3::ZERO);
         let scripts = Table([("plot_test".to_owned(), Arc::new(plot_test()))].into_iter().collect());
         (world, scripts)
     }

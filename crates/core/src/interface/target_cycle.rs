@@ -118,6 +118,7 @@ pub fn get_targeting_start_object_id(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::math::Vec3;
 
     /// 0x007C5430: only the controlled creature's area's objects are collected; none with nobody controlled or in no area.
     #[test]
@@ -125,12 +126,12 @@ mod tests {
         use crate::world::ObjectType;
         let mut w = crate::World::default();
         let (a, b) = (
-            w.add(ObjectType::Area, "a", "a", 0, [0.0; 3]),
-            w.add(ObjectType::Area, "b", "b", 0, [0.0; 3]),
+            w.add(ObjectType::Area, "a", "a", 0, Vec3::ZERO),
+            w.add(ObjectType::Area, "b", "b", 0, Vec3::ZERO),
         );
         let hero = w.hero();
-        let here = w.add(ObjectType::Creature, "h", "h", a, [0.0; 3]);
-        let there = w.add(ObjectType::Creature, "t", "t", b, [0.0; 3]);
+        let here = w.add(ObjectType::Creature, "h", "h", a, Vec3::ZERO);
+        let there = w.add(ObjectType::Creature, "t", "t", b, Vec3::ZERO);
         assert!(
             AreaObjectsIterator::new(&w).collect_candidates(&w).is_empty(),
             "the hero is in no area"

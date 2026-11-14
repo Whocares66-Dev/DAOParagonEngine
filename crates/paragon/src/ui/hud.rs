@@ -13,6 +13,7 @@
 //! properties.rs), so a health or mana maximum that grows with a level or an item shows at once.
 
 use crate::scripting::{ScriptObject, ScriptWorld};
+use crate::vector::ToCore;
 use bevy::prelude::*;
 use paragon_core::gui_rules::{bar_value, pick_skips};
 
@@ -476,7 +477,7 @@ pub fn order_ability(
     ability: i32,
     caster: u32,
     target: u32,
-    point: Option<[f32; 3]>,
+    point: Option<Vec3>,
 ) {
     // Nothing for a caster gone or dead (its slot 0x1D0, `CCCreature::IsDead` 0x006A3660, answering 1: no stats, or health below 1).
     if world.0.get(caster).is_none() || world.0.creature_dead(caster) {
@@ -509,7 +510,7 @@ pub fn order_ability(
         strings: vec![String::new()],
         location: point.map(|position| paragon_core::Location {
             area,
-            position,
+            position: position.core(),
             ..paragon_core::Location::default()
         }),
         ..paragon_core::CommandData::default()

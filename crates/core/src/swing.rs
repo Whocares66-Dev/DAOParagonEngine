@@ -4,6 +4,7 @@
 //! these, plays the clips and draws the arrows.
 
 use crate::World;
+use crate::math::Vec3;
 use crate::math::angle::acos_approx;
 use std::time::Duration;
 
@@ -399,7 +400,7 @@ pub struct Shot {
     pub stuck: Option<crate::ArrowStop>,
     /// A miss's fixed destination (`paragon_core::miss_destination`, 0x007E76D0): the arrow flies straight at it, not at the
     /// target, and its impact comes where a wall stops it (DAOLib dev/COMBAT.md:177).
-    pub miss: Option<[f32; 3]>,
+    pub miss: Option<Vec3>,
     /// When the arrow is made and held at the shooter's Prop01 (the shot's ProjectileLoad, 0x007E6F70), and whether it is:
     /// drawn from then (arrows.rs).
     pub load_at: Option<f32>,
@@ -420,7 +421,7 @@ impl Shot {
 /// target's crust node of the arrow's own hook (`hook`, +0x4A8, 0x007E6F38) as the host last posed it, else its CrustHook1
 /// (0x007E6F4A), else its feet raised by [`ARROW_AIM_HEIGHT`] where the host has posed no node. The exe stores 1 in +0x4A8
 /// when the first lookup misses (0x007E6F4A) and looks again; that store is not made here. None where the target is gone.
-pub fn arrow_aim_of(world: &World, target: u32, hook: Option<u32>) -> Option<[f32; 3]> {
+pub fn arrow_aim_of(world: &World, target: u32, hook: Option<u32>) -> Option<Vec3> {
     world.get(target).map(|o| {
         let node = |wanted: i32| {
             o.creature
@@ -429,25 +430,25 @@ pub fn arrow_aim_of(world: &World, target: u32, hook: Option<u32>) -> Option<[f3
                 .find(|(id, _)| *id == wanted)
                 .map(|(_, at)| *at)
         };
-        let [x, y, z] = o.position;
+        let Vec3 { x, y, z } = o.position;
         hook.and_then(|h| node(h as i32))
             .or_else(|| node(1))
-            .unwrap_or([x, y, z + ARROW_AIM_HEIGHT])
+            .unwrap_or(Vec3::new(x, y, z + ARROW_AIM_HEIGHT))
     })
 }
 
 /// Whether what lies `to` from a creature of this facing is past the aim's cone (`CSSubActionHandler::AimWait` 0x007A2410: the
 /// direction is three-dimensional, the facing flat). The walker's facing, in radians: `atan2(-x, y)`.
-pub fn past_aim_cone(facing: f32, to: [f32; 3]) -> bool {
-    let facing = [-facing.sin(), facing.cos(), 0.0];
+pub fn past_aim_cone(facing: f32, to: Vec3) -> bool {
+    let facing = Vec3::new(-facing.sin(), facing.cos(), 0.0);
     // As glam's `normalize_or_zero` and `angle_between` do it (glam 0.33, as Bevy 0.20 uses), step by step, so the angle is
     // the same to the bit.
-    let dot = |a: [f32; 3], b: [f32; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    let dot = |a: Vec3, b: Vec3| a.x * b.x + a.y * b.y + a.z * b.z;
     let rcp = 1.0 / dot(to, to).sqrt();
     let unit = if rcp.is_finite() && rcp > 0.0 {
-        [to[0] * rcp, to[1] * rcp, to[2] * rcp]
+        to * rcp
     } else {
-        [0.0; 3]
+        Vec3::ZERO
     };
     let cosine = dot(facing, unit) / (dot(facing, facing) * dot(unit, unit)).sqrt();
     acos_approx(cosine).to_degrees() > AIM_CONE
@@ -465,7 +466,7 @@ pub fn aim_wait_failure(
     world: &World,
     shooter: u32,
     target: u32,
-    point: Option<[f32; 3]>,
+    point: Option<Vec3>,
     facing: f32,
     sees: impl FnOnce() -> bool,
     sees_point: impl FnOnce(crate::SightRay) -> bool,
@@ -482,14 +483,14 @@ pub fn aim_wait_failure(
             t.position
         }
         None => {
-            let point = point.unwrap_or([0.0; 3]);
+            let point = point.unwrap_or(Vec3::ZERO);
             match crate::combat::attack::point_sight_ray(world, shooter, point) {
                 Some(ray) if sees_point(ray) => point,
                 _ => return Some(crate::FAILED),
             }
         }
     };
-    past_aim_cone(facing, [there[0] - here[0], there[1] - here[1], there[2] - here[2]]).then_some(crate::FAILED)
+    past_aim_cone(facing, Vec3::new(there.x - here.x, there.y - here.y, there.z - here.z)).then_some(crate::FAILED)
 }
 
 /// The clips a ranged shot has to play, by their lengths in seconds (none: the creature has no such clip).
@@ -926,7 +927,7 @@ mod tests {
         // Facing +y, as a walker's atan2(-x, y) of 0 is.
         let at = |degrees: f32| {
             let r = degrees.to_radians();
-            [r.sin(), r.cos(), 0.0]
+            Vec3::new(r.sin(), r.cos(), 0.0)
         };
         assert!(!past_aim_cone(0.0, at(0.0)));
         assert!(!past_aim_cone(0.0, at(67.0)));
@@ -934,18 +935,18 @@ mod tests {
         assert!(past_aim_cone(0.0, at(68.0)));
         assert!(past_aim_cone(0.0, at(-68.0)));
         // Three-dimensional: straight ahead and far up is past it.
-        assert!(past_aim_cone(0.0, [0.0, 1.0, 3.0]));
+        assert!(past_aim_cone(0.0, Vec3::new(0.0, 1.0, 3.0)));
         // A facing of 90 degrees, atan2(-x, y) of (-1, 0).
-        assert!(!past_aim_cone(std::f32::consts::FRAC_PI_2, [-1.0, 0.0, 0.0]));
-        assert!(past_aim_cone(std::f32::consts::FRAC_PI_2, [1.0, 0.0, 0.0]));
+        assert!(!past_aim_cone(std::f32::consts::FRAC_PI_2, Vec3::new(-1.0, 0.0, 0.0)));
+        assert!(past_aim_cone(std::f32::consts::FRAC_PI_2, Vec3::new(1.0, 0.0, 0.0)));
     }
 
     #[test]
     fn the_wait_fails_on_a_dead_target_and_past_the_cone_and_a_gone_one_falls_to_the_point() {
         let mut world = World::default();
-        let area = world.add(crate::ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
-        let shooter = world.add(crate::ObjectType::Creature, "s", "", area, [0.0; 3]);
-        let target = world.add(crate::ObjectType::Creature, "t", "", area, [0.0, 5.0, 0.0]);
+        let area = world.add(crate::ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let shooter = world.add(crate::ObjectType::Creature, "s", "", area, Vec3::ZERO);
+        let target = world.add(crate::ObjectType::Creature, "t", "", area, Vec3::new(0.0, 5.0, 0.0));
         // Dead is current health (property 7, kind 3) at or below 0: there is no flag.
         let health = (7, 3);
         world.get_mut(target).unwrap().properties.insert(health, 10.0);
@@ -958,11 +959,14 @@ mod tests {
         for facing in [0.0, std::f32::consts::PI] {
             assert_eq!(
                 failure(&world, gone, None, facing),
-                failure(&world, gone, Some([0.0; 3]), facing)
+                failure(&world, gone, Some(Vec3::ZERO), facing)
             );
         }
-        assert_eq!(failure(&world, gone, Some([0.0, 1.0, 0.0]), 0.0), None);
-        assert_eq!(failure(&world, gone, Some([0.0, -1.0, 0.0]), 0.0), Some(crate::FAILED));
+        assert_eq!(failure(&world, gone, Some(Vec3::new(0.0, 1.0, 0.0)), 0.0), None);
+        assert_eq!(
+            failure(&world, gone, Some(Vec3::new(0.0, -1.0, 0.0)), 0.0),
+            Some(crate::FAILED)
+        );
         world.get_mut(target).unwrap().properties.insert(health, 0.0);
         assert_eq!(failure(&world, target, None, 0.0), Some(crate::TARGET_DESTROYED));
     }
@@ -1139,12 +1143,13 @@ mod tests {
     #[test]
     fn get_target_hook_node_0x007e6f00_tries_the_projectiles_hook_before_hook_one() {
         let (mut w, area) = crate::test_support::world();
-        let target = crate::test_support::creature(&mut w, area, 0, [1.0, 2.0, 0.0]);
-        w.get_mut(target).unwrap().creature.crust_nodes = vec![(1, [1.0, 2.0, 1.0]), (3, [1.0, 2.0, 1.5])];
+        let target = crate::test_support::creature(&mut w, area, 0, Vec3::new(1.0, 2.0, 0.0));
+        w.get_mut(target).unwrap().creature.crust_nodes =
+            vec![(1, Vec3::new(1.0, 2.0, 1.0)), (3, Vec3::new(1.0, 2.0, 1.5))];
         let aim = |hook| arrow_aim_of(&w, target, hook);
-        assert_eq!(aim(Some(3)), Some([1.0, 2.0, 1.5]));
-        assert_eq!(aim(Some(9)), Some([1.0, 2.0, 1.0]), "no such hook: hook 1");
-        assert_eq!(aim(None), Some([1.0, 2.0, 1.0]));
+        assert_eq!(aim(Some(3)), Some(Vec3::new(1.0, 2.0, 1.5)));
+        assert_eq!(aim(Some(9)), Some(Vec3::new(1.0, 2.0, 1.0)), "no such hook: hook 1");
+        assert_eq!(aim(None), Some(Vec3::new(1.0, 2.0, 1.0)));
         assert_eq!(arrow_aim_of(&w, crate::OBJECT_INVALID, None), None);
     }
 }

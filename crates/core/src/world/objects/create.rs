@@ -84,7 +84,7 @@ impl Functions<'_> {
                 // ground's (GroundHeight, 0x00685430).
                 let mut position = l.position;
                 if let Some(z) = self.data.and_then(|d| d.ground_height(position)) {
-                    position[2] = z;
+                    position.z = z;
                 }
                 let id = self.world.add(k, tag, &name, l.area, position);
                 // The template load's sound set (0x006C06F0): its default and its set.
@@ -177,9 +177,9 @@ impl Functions<'_> {
         };
         self.log.push(format!(
             "create_object: pooled {name} -> {id:x} given location ({:.2}, {:.2}, {:.2}) area {:x} (from {:?})",
-            l.position[0],
-            l.position[1],
-            l.position[2],
+            l.position.x,
+            l.position.y,
+            l.position.z,
             l.area,
             self.world.get(id).map(|o| o.position)
         ));

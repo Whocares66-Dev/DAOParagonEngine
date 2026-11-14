@@ -9,6 +9,7 @@
 
 use crate::conversation::dialogue::{Dialogue, DialogueInput, StartConversation, Talks};
 use crate::scripting::{ScriptObject, ScriptTrace, ScriptWorld};
+use crate::vector::ToCore;
 use bevy::camera_controller::free_camera::FreeCameraState;
 use bevy::prelude::*;
 use bevy::remote::{BrpError, BrpResult, RemotePlugin, http::RemoteHttpPlugin};
@@ -411,7 +412,7 @@ fn spawn(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
             .map(|h| (h.area, h.position))
             .ok_or_else(|| bad("no hero"))?
     };
-    let at = float3(param(&params, "at")).unwrap_or(here);
+    let at = float3(param(&params, "at")).unwrap_or(here.to_array());
     let kind = if placeable { 512 } else { 32 };
     let install = world.resource::<crate::world::level::Install>().0.clone();
     let id = world.resource_scope(|world, mut cache: Mut<crate::scripting::ScriptCache>| {
@@ -420,7 +421,7 @@ fn spawn(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
             crate::scripting::with_functions(&mut script, &install, &mut cache, Some(&talks), |f| {
                 let l = paragon_core::Location {
                     area,
-                    position: at,
+                    position: paragon_core::math::Vec3::from_array(at),
                     facing,
                     orientation: None,
                 };
@@ -624,14 +625,17 @@ fn creatures(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
         let room = ground.as_ref().and_then(|g| g.room_of(script, id));
         let seen = room.and_then(|r| rooms.state_of(r));
         if let (Some(c), Some(r)) = (near, radius)
-            && (0..2).map(|i| (o.position[i] - c[i]).powi(2)).sum::<f32>() > r * r
+            && o.position
+                .xy()
+                .distance_squared(paragon_core::math::Vec2::new(c[0], c[1]))
+                > r * r
         {
             continue;
         }
         out.push(json!({
             "id": id,
             "tag": o.tag,
-            "position": o.position,
+            "position": o.position.to_array(),
             "facing": script_facing(o.facing()),
             "active": o.active,
             "script": o.script,
@@ -703,11 +707,12 @@ fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
         let run = param(&params, "run")
             .and_then(Value::as_bool)
             .unwrap_or(script.party_state.run);
-        let ground =
-            |spot: [f32; 3], toward: [f32; 3]| crate::movement::follow::free_toward(grid.as_ref()?, spot, toward);
-        let z = script.get(object).map_or(0.0, |o| o.position[2]);
+        let ground = |spot: paragon_core::math::Vec3, toward: paragon_core::math::Vec3| {
+            crate::movement::follow::free_toward(grid.as_ref()?, spot, toward)
+        };
+        let z = script.get(object).map_or(0.0, |o| o.position.z);
         with_orders(world, |f| {
-            paragon_core::group_move(f, [to[0], to[1], z], run, Some(&ground))
+            paragon_core::group_move(f, Vec3::new(to[0], to[1], z).core(), run, Some(&ground))
         });
         return Ok(json!({ "object": object }));
     }
@@ -715,7 +720,7 @@ fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let place = || {
         float3(param(&params, "to")).map(|p| Location {
             area,
-            position: p,
+            position: paragon_core::math::Vec3::from_array(p),
             facing: 0.0,
             orientation: None,
         })
@@ -859,7 +864,7 @@ fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
                 ints: vec![ability],
                 floats: vec![-1.0],
                 location: Some(paragon_core::Location {
-                    position: point,
+                    position: paragon_core::math::Vec3::from_array(point),
                     ..Default::default()
                 }),
                 objects: vec![target.unwrap_or(paragon_core::OBJECT_INVALID)],
@@ -961,12 +966,13 @@ fn party(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
         // What each mover was doing is hard-cleared by its new move's add behaviour (issue_move, commands.gda row 20).
         let z = script
             .get(paragon_core::controlled(script))
-            .map_or(0.0, |o| o.position[2]);
-        let ground =
-            |spot: [f32; 3], toward: [f32; 3]| crate::movement::follow::free_toward(grid.as_ref()?, spot, toward);
+            .map_or(0.0, |o| o.position.z);
+        let ground = |spot: paragon_core::math::Vec3, toward: paragon_core::math::Vec3| {
+            crate::movement::follow::free_toward(grid.as_ref()?, spot, toward)
+        };
         let run = script.party_state.run;
         with_orders(world, |f| {
-            paragon_core::move_click(f, [point[0], point[1], z], run, Some(&ground))
+            paragon_core::move_click(f, Vec3::new(point[0], point[1], z).core(), run, Some(&ground))
         });
     }
     if let Some(target) = attack {
@@ -998,10 +1004,10 @@ fn party(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
                 "id": m,
                 "tag": o.tag,
                 "slot": (m != controlled).then(|| paragon_core::slot_of(script, m, controlled)).flatten(),
-                "position": o.position,
+                "position": o.position.to_array(),
                 "facing": script_facing(o.facing()),
                 "command": o.current.as_ref().map(|c| json!({ "kind": c.kind, "ints": c.ints,
-                    "to": c.location.map(|l| l.position), "player": c.player_issued })),
+                    "to": c.location.map(|l| l.position.to_array()), "player": c.player_issued })),
                 "queued": o.commands.len(),
                 "perceived": perceived.contains(&m),
                 "follow": o.state.get("follow_party_leader"),
@@ -1016,7 +1022,7 @@ fn party(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
         "hold": script.party_state.hold,
         "run": script.party_state.run,
         "swapped": script.party_state.follow.swapped,
-        "moving": script.party_state.motion.get(&controlled).map(|m| m.destination),
+        "moving": script.party_state.motion.get(&controlled).map(|m| m.destination.to_array()),
         "members": members,
     }))
 }
@@ -1758,7 +1764,7 @@ fn object(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     if let Some(at) = float3(param(&params, "at")) {
         let script = &mut world.resource_mut::<ScriptWorld>().0;
         if let Some(o) = script.get_mut(id) {
-            o.position = at;
+            o.position = paragon_core::math::Vec3::from_array(at);
             script.placed.push(id);
         }
     }
@@ -1785,7 +1791,7 @@ fn object_json(world: &World, id: u32) -> Value {
         "tag": o.tag,
         "template": o.resref,
         "area": o.area,
-        "position": o.position,
+        "position": o.position.to_array(),
         "appearance": o.appearance,
         "active": o.active,
         "script": o.script,
@@ -1954,7 +1960,7 @@ fn snapshot(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
                 "tag": o.tag,
                 "template": o.resref,
                 "name": o.strings.get("name"),
-                "position": { "x": o.position[0], "y": o.position[1], "z": o.position[2] },
+                "position": { "x": o.position.x, "y": o.position.y, "z": o.position.z },
                 // As Eluvian reads it, GetFacing's default (bMirrorYAxis TRUE): script facing, 180 minus the engine angle
                 // that Object::facing holds, in (-180, 180] (DAOLib dev/script_commands/posorient.md, GetFacing).
                 "facingDegrees": script_facing(o.facing()),
@@ -2231,11 +2237,11 @@ fn set_position(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
         world.resource_scope(|world, talks: Mut<Talks>| {
             let mut script = world.resource_mut::<ScriptWorld>();
             crate::scripting::with_functions(&mut script, &install, &mut cache, Some(&talks), |f| {
-                f.put_with_snap(object, to)
+                f.put_with_snap(object, paragon_core::math::Vec3::from_array(to))
             })
         })
     });
-    Ok(json!({ "object": object, "position": landed }))
+    Ok(json!({ "object": object, "position": landed.to_array() }))
 }
 
 /// sf-valor, debug: an object made immortal or not (its `Immortal`, as `SetImmortal` sets it:
@@ -2302,7 +2308,9 @@ fn effect(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
             animation,
             // With `row`, a visual effect of that row: permanent, or for `seconds`.
             ints: row.map(|r| vec![r]).unwrap_or_default(),
-            vectors: at.map(|a| vec![a]).unwrap_or_default(),
+            vectors: at
+                .map(|a| vec![paragon_core::math::Vec3::from_array(a)])
+                .unwrap_or_default(),
             duration_type: if seconds.is_some() {
                 paragon_core::DURATION_TEMPORARY
             } else {

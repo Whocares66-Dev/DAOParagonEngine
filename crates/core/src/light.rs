@@ -13,6 +13,7 @@
 //!   position by `CCCreature::OnPositionChanged` 0x006B6040); any other w gives the vector over its w;
 //! - no layout: the last direction, which starts straight down (0, 0, -1).
 
+use crate::math::Vec3;
 /// A four-lane vector as the engine keeps it (x, y, z, w).
 pub type Vec4 = [f32; 4];
 
@@ -74,21 +75,21 @@ pub fn normalized_xyz(v: Vec4) -> Vec4 {
 pub fn low_detail_sun(
     detail_level: i32,
     sun_colour: [f32; 3],
-    lamps: &[([f32; 3], [f32; 3])],
-    centre: [f32; 3],
-) -> Option<([f32; 3], [f32; 3])> {
+    lamps: &[(Vec3, [f32; 3])],
+    centre: Vec3,
+) -> Option<(Vec3, [f32; 3])> {
     if detail_level != 0 || lamps.len() <= 1 || sun_colour != [0.0; 3] {
         return None;
     }
-    let ([lx, ly, lz], colour) = lamps[1];
-    let [cx, cy, cz] = centre;
+    let (Vec3 { x: lx, y: ly, z: lz }, colour) = lamps[1];
+    let Vec3 { x: cx, y: cy, z: cz } = centre;
     let (x, y, z) = (cx - lx, cy - ly, cz - lz);
     // The epsilon at 0x00AE7110 (0x00464809, 0x0046482C, 0x0046484D).
     let direction = if [x, y, z].iter().any(|c| c.abs() > 0.001) {
         let n = (x * x + y * y + z * z).sqrt();
-        [x / n, y / n, z / n]
+        Vec3::new(x / n, y / n, z / n)
     } else {
-        [0.0, 1.0, 0.0]
+        Vec3::Y
     };
     Some((direction, colour))
 }
@@ -273,22 +274,28 @@ mod tests {
     /// only for a node that uses one, 0x0053CD97; a layout lamp has none).
     #[test]
     fn choose_for_moving_0x00464560_at_detail_zero_the_second_lamp_is_the_sun() {
-        let lamps = [([0.0; 3], [9.0; 3]), ([0.0, 0.0, 10.0], [1.0, 0.5, 0.25])];
-        let (direction, colour) = low_detail_sun(0, [0.0; 3], &lamps, [0.0, 0.0, 0.0]).expect("a sun");
+        let lamps = [
+            (Vec3::ZERO, [9.0, 9.0, 9.0]),
+            (Vec3::new(0.0, 0.0, 10.0), [1.0, 0.5, 0.25]),
+        ];
+        let (direction, colour) = low_detail_sun(0, [0.0; 3], &lamps, Vec3::new(0.0, 0.0, 0.0)).expect("a sun");
         assert_eq!(colour, [1.0, 0.5, 0.25]);
-        assert_eq!(direction, [0.0, 0.0, -1.0]);
+        assert_eq!(direction, Vec3::new(0.0, 0.0, -1.0));
     }
 
     /// 0x00464560: any other detail (0x00464724), a list of one or none (0x00464732, 0x00464743) and a sun that is not black
     /// (0x00464758, 0x00464766, 0x00464774) leave the sun alone.
     #[test]
     fn choose_for_moving_0x00464560_leaves_the_sun_unless_all_three_hold() {
-        let lamps = [([0.0; 3], [9.0; 3]), ([0.0, 0.0, 10.0], [1.0; 3])];
-        assert!(low_detail_sun(1, [0.0; 3], &lamps, [0.0; 3]).is_none());
-        assert!(low_detail_sun(0, [0.0; 3], &lamps[..1], [0.0; 3]).is_none());
-        assert!(low_detail_sun(0, [0.0; 3], &[], [0.0; 3]).is_none());
+        let lamps = [
+            (Vec3::ZERO, [9.0, 9.0, 9.0]),
+            (Vec3::new(0.0, 0.0, 10.0), [1.0, 1.0, 1.0]),
+        ];
+        assert!(low_detail_sun(1, [0.0; 3], &lamps, Vec3::ZERO).is_none());
+        assert!(low_detail_sun(0, [0.0; 3], &lamps[..1], Vec3::ZERO).is_none());
+        assert!(low_detail_sun(0, [0.0; 3], &[], Vec3::ZERO).is_none());
         for sun in [[0.1, 0.0, 0.0], [0.0, 0.1, 0.0], [0.0, 0.0, 0.1]] {
-            assert!(low_detail_sun(0, sun, &lamps, [0.0; 3]).is_none());
+            assert!(low_detail_sun(0, sun, &lamps, Vec3::ZERO).is_none());
         }
     }
 
@@ -296,10 +303,13 @@ mod tests {
     /// +y; one that differs by more on any axis takes the normalised difference.
     #[test]
     fn choose_for_moving_0x00464560_a_mesh_at_the_lamp_is_lit_along_y() {
-        let lamps = [([0.0; 3], [1.0; 3]), ([1.0, 2.0, 3.0], [1.0; 3])];
-        let (at, _) = low_detail_sun(0, [0.0; 3], &lamps, [1.0005, 2.0, 3.0005]).expect("a sun");
-        assert_eq!(at, [0.0, 1.0, 0.0]);
-        let (off, _) = low_detail_sun(0, [0.0; 3], &lamps, [1.0 + 0.002, 2.0, 3.0]).expect("a sun");
-        assert!((off[0] - 1.0).abs() < 1e-6 && off[1] == 0.0 && off[2] == 0.0);
+        let lamps = [
+            (Vec3::ZERO, [1.0, 1.0, 1.0]),
+            (Vec3::new(1.0, 2.0, 3.0), [1.0, 1.0, 1.0]),
+        ];
+        let (at, _) = low_detail_sun(0, [0.0; 3], &lamps, Vec3::new(1.0005, 2.0, 3.0005)).expect("a sun");
+        assert_eq!(at, Vec3::new(0.0, 1.0, 0.0));
+        let (off, _) = low_detail_sun(0, [0.0; 3], &lamps, Vec3::new(1.0 + 0.002, 2.0, 3.0)).expect("a sun");
+        assert!((off.x - 1.0).abs() < 1e-6 && off.y == 0.0 && off.z == 0.0);
     }
 }

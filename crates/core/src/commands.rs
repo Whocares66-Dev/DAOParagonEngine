@@ -8,6 +8,7 @@
 //!
 //! A location is ENGINE_STRUCTURE_1: an area, a position and a facing.
 
+use crate::math::{Vec2, Vec3};
 pub(crate) mod animation;
 pub(crate) mod functions;
 pub mod interact;
@@ -72,13 +73,13 @@ pub const START_REFUSED_END: i32 = SUCCESSFUL;
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Location {
     pub area: u32,
-    pub position: [f32; 3],
+    pub position: Vec3,
     pub facing: f32,
     /// The orientation vector where it is not the flat unit direction of `facing`, which is all a place made from a facing has
     /// (the exe's `CScriptLocation` holds a vector, DAOLib dev/script_commands/locations.md): `Some` for the default location's
     /// empty vector (0, 0, 0: `IsLocationValid` reads it, `GetOrientationFromLocation` gives it) and for a normalized one with a
     /// z (`SetLocationOrientation`). Every writer of `facing` clears it.
-    pub orientation: Option<[f32; 3]>,
+    pub orientation: Option<Vec3>,
 }
 
 impl Location {
@@ -87,9 +88,9 @@ impl Location {
     pub fn empty() -> Self {
         Self {
             area: OBJECT_INVALID,
-            position: [0.0; 3],
+            position: Vec3::ZERO,
             facing: -90.0,
-            orientation: Some([0.0; 3]),
+            orientation: Some(Vec3::ZERO),
         }
     }
 
@@ -97,7 +98,7 @@ impl Location {
     /// aside's, sets vector 0 alone, as real saves show.
     pub fn unoriented(self) -> Self {
         Self {
-            orientation: Some([0.0; 3]),
+            orientation: Some(Vec3::ZERO),
             ..self
         }
     }
@@ -115,8 +116,8 @@ impl Location {
     }
 
     /// The same place with the orientation vector `v`, kept as it is.
-    pub fn with_vector(self, v: [f32; 3]) -> Self {
-        let [x, y, _] = crate::math::angle::normalized(v);
+    pub fn with_vector(self, v: Vec3) -> Self {
+        let Vec3 { x, y, z: _ } = v.normalized();
         Self {
             facing: (-x).atan2(y).to_degrees(),
             orientation: Some(v),
@@ -128,10 +129,10 @@ impl Location {
     /// direction of its facing (`Vector::FromAngle` 0x004EAE30, (-sin a, cos a, 0)). `SetLocation`, `CreateObject` and
     /// `JumpToLocation` copy it to an object raw (`CCObject::SetOrientation` 0x00694CE0 at 0x0065B4A3, 0x00669734,
     /// 0x007A4359), so a default location's (0, 0, 0) is stored as (0, 0, 0).
-    pub fn vector(&self) -> [f32; 3] {
+    pub fn vector(&self) -> Vec3 {
         self.orientation.unwrap_or_else(|| {
             let (s, c) = self.facing.to_radians().sin_cos();
-            [-s, c, 0.0]
+            Vec3::new(-s, c, 0.0)
         })
     }
 
@@ -140,8 +141,8 @@ impl Location {
     pub fn turn(&self) -> Option<f32> {
         match self.orientation {
             None => Some(self.facing.to_radians()),
-            Some(v) if v[0] == 0.0 && v[1] == 0.0 => None,
-            Some(v) => Some((-v[0]).atan2(v[1])),
+            Some(v) if v.x == 0.0 && v.y == 0.0 => None,
+            Some(v) => Some((-v.x).atan2(v.y)),
         }
     }
 }
@@ -167,7 +168,7 @@ pub struct Subaction {
     pub floats: Vec<f32>,
     pub objects: Vec<u32>,
     pub strings: Vec<String>,
-    pub vectors: Vec<[f32; 3]>,
+    pub vectors: Vec<Vec3>,
     pub quaternions: Vec<[f32; 4]>,
 }
 
@@ -231,7 +232,7 @@ pub struct CommandData {
     pub player_issued: bool,
     /// The data's vectors (`CDataArrays::SetVector` 0x00A5A9B0), where a constructor keeps one apart from its location: a
     /// turn's direction ([`command_turn`]).
-    pub vectors: Vec<[f32; 3]>,
+    pub vectors: Vec<Vec3>,
 }
 
 /// What `ScriptCommand::COMMANDTURN` (0x0066E9D0) multiplies the direction's y by (`FMUL double ptr [0x00AF0E48]` at
@@ -243,10 +244,10 @@ pub const COMMAND_TURN_Y_SCALE: f32 = -1.0;
 /// `Vector3::FromAngle(fFacing)` (0x004EAE30, (-sin a, cos a, 0)) with its y times -1 (0x0066EAA3), so (-sin a, -cos a, 0).
 /// No float is kept: GetCommandFloat of it answers 0.
 pub fn command_turn(facing: f32) -> CommandData {
-    let [x, y] = crate::drive::from_angle(facing);
+    let Vec2 { x, y } = Vec3::from_angle(facing).xy();
     CommandData {
         kind: TURN,
-        vectors: vec![[x, y * COMMAND_TURN_Y_SCALE, 0.0]],
+        vectors: vec![Vec3::new(x, y * COMMAND_TURN_Y_SCALE, 0.0)],
         ..CommandData::default()
     }
 }
@@ -314,17 +315,17 @@ pub const INVALID_DATA: i32 = -3;
 
 /// A SCRIPT facing in degrees as an orientation vector (DAOLib dev/script_commands/locations.md): 0 is -y. A location's
 /// facing here is the engine angle, so it goes through `crate::mirror_facing` on the way.
-pub fn direction(facing: f32) -> [f32; 3] {
+pub fn direction(facing: f32) -> Vec3 {
     let a = facing.to_radians();
-    [-a.sin(), -a.cos(), 0.0]
+    Vec3::new(-a.sin(), -a.cos(), 0.0)
 }
 
 /// The facing of an orientation vector: atan2(-x, -y) in degrees, a zero vector as (1, 0, 0).
-pub fn facing_of_direction(v: [f32; 3]) -> f32 {
-    let (x, y) = if v[0] * v[0] + v[1] * v[1] <= 1e-6 {
+pub fn facing_of_direction(v: Vec3) -> f32 {
+    let (x, y) = if v.x * v.x + v.y * v.y <= crate::math::NO_DIRECTION_SQUARED {
         (1.0, 0.0)
     } else {
-        (v[0], v[1])
+        (v.x, v.y)
     };
     (-x).atan2(-y).to_degrees()
 }

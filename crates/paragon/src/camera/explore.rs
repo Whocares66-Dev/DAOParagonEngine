@@ -13,6 +13,7 @@ use super::{CameraPose, CameraReset, CameraTarget, GameCamera, bone_under, flat_
 use crate::coords::to_bevy;
 use crate::input::{KeyMessage, NumberedInput};
 use crate::scripting::install_data::InstallData;
+use crate::vector::{ToCore, ToGlam};
 use bevy::camera_controller::free_camera::FreeCameraState;
 use bevy::input::mouse::AccumulatedMouseMotion;
 use bevy::platform::collections::HashMap;
@@ -180,30 +181,28 @@ pub(super) fn controls(
     }
     if way != Vec2::ZERO {
         game.grab = None;
-        game.pan_wanted = Some((Vec2::from(game.pan) + (right * way.x + forward * way.y) * PAN_SPEED * dt).into());
+        game.pan_wanted = Some((game.pan.glam() + (right * way.x + forward * way.y) * PAN_SPEED * dt).core());
         return;
     }
     if !(middle && orbit.latched) {
         game.grab = None;
         return;
     }
-    let (Some(at), Some((camera, eye)), Some(focus)) = (
-        at,
-        cameras.iter().find(|(c, _)| c.is_active),
-        game.focus.map(Vec3::from),
-    ) else {
+    let (Some(at), Some((camera, eye)), Some(focus)) =
+        (at, cameras.iter().find(|(c, _)| c.is_active), game.focus.glam())
+    else {
         return;
     };
     let pan = game.pan;
     let (anchor, from) = *game.grab.get_or_insert((at.into(), pan));
-    let (anchor, from) = (Vec2::from(anchor), Vec2::from(from));
+    let (anchor, from) = (Vec2::from(anchor), from.glam());
     // Both points unprojected by the camera as it stands: the pan moved since the press moves both alike, so their
     // difference is the grab's whole offset from where the press found the pan.
     if let (Some(a), Some(b)) = (
         ground_under(camera, eye, anchor, focus.z),
         ground_under(camera, eye, at, focus.z),
     ) {
-        game.pan_wanted = Some((from + (a - b)).into());
+        game.pan_wanted = Some((from + (a - b)).core());
     }
 }
 
@@ -314,7 +313,7 @@ pub(crate) fn place(
         match target {
             // #34: control switched (0x00637220's FocusCameraOnObject, SetTarget; `OnTargetChanged` 0x007709B0): the rule is
             // `Camera::target_switched`.
-            CameraTarget::Switched { from } => game.target_switched(from.into(), live.into()),
+            CameraTarget::Switched { from } => game.target_switched(from.core(), live.core()),
             // `SnapToTarget` (0x0076FCE0).
             CameraTarget::Snap => game.snap_to_target(),
             // `CameraRig::ClearPullIn` (0x006C2350), from `SetCollisionMode` (called by `GameModeLoading::Enter` at 0x006C596D).
@@ -354,7 +353,7 @@ pub(crate) fn place(
     let selected = paragon_core::selection(&world.0);
     let controlled = paragon_core::controlled(&world.0);
     // The party in order, each with whether it is selected (party +0x234, +0x184).
-    let members: Vec<([f32; 3], bool)> = party
+    let members: Vec<(paragon_core::math::Vec3, bool)> = party
         .iter()
         .filter_map(|&m| Some((world.0.get(m)?.position, selected.contains(&m))))
         .collect();
@@ -389,7 +388,7 @@ pub(crate) fn place(
     // The focus's height blended toward the party's as the view goes tactical (`UpdateFocus` 0x00771250).
     let focus_z = game.party_z.map_or(live.z, |z| live.z + (z - live.z) * t);
     let view = View {
-        at: live.into(),
+        at: live.core(),
         height,
         radius,
         pitch,
@@ -404,12 +403,12 @@ pub(crate) fn place(
     tactical_step(&mut game, &view, &watched, ground.sweeps(), dt);
     // While the focus's ease runs that is the focus, with no pan or party's height.
     let focus = game
-        .step_ease(live.into(), dt)
-        .unwrap_or([live.x + game.pan[0], live.y + game.pan[1], focus_z]);
+        .step_ease(live.core(), dt)
+        .unwrap_or(Vec3::new(live.x + game.pan.x, live.y + game.pan.y, focus_z).core());
     game.focus = Some(focus);
     crate::camera::publish_focus(game.focus);
-    game.target_was = Some([live.x, live.y]);
-    let focus = Vec3::from(focus);
+    game.target_was = Some(Vec2::new(live.x, live.y).core());
+    let focus = focus.glam();
     // The explore update's last step before the rig's: a blocked tactical view lets go (`ReleaseBlockedTactical` 0x0076FBC0).
     game.release_blocked_tactical(ground.sweeps());
     let pivot = focus + Vec3::Z * height;
@@ -420,11 +419,11 @@ pub(crate) fn place(
     if game.trail.step(dt.min(paragon_core::camera::MANAGER_STEP))
         && let Some(previous) = game.orbit_place
     {
-        game.yaw = paragon_core::camera::trail_yaw(previous, pivot.into(), turned);
+        game.yaw = paragon_core::camera::trail_yaw(previous, pivot.core(), turned);
     }
     let raw = pivot + from_spherical(radius, game.yaw, pitch);
-    game.orbit_place = Some(raw.into());
-    let eye = Vec3::from(game.pull_in(ground.sweeps(), raw.into(), pivot.into(), dt));
+    game.orbit_place = Some(raw.core());
+    let eye = game.pull_in(ground.sweeps(), raw.core(), pivot.core(), dt).glam();
     pose.set_explore(
         Transform::from_translation(to_bevy(eye)).looking_at(to_bevy(pivot), Vec3::Y),
         fov,

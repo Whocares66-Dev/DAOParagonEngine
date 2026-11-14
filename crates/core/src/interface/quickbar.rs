@@ -517,6 +517,7 @@ impl Functions<'_> {
 mod tests {
     use super::*;
     use crate::Value::{Object as O, String as S};
+    use crate::math::Vec3;
     use crate::script_commands::{GET_CURRENT_EVENT, GET_EVENT_TYPE, SET_LOCAL_INT};
     use crate::test_support::world;
     use crate::{
@@ -621,9 +622,9 @@ mod tests {
     #[test]
     fn ensure_party_data_0x0071ccd0_makes_it_once_and_only_at_the_join() {
         let mut w = crate::World::default();
-        let area = w.add(ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
-        let c = w.add(ObjectType::Creature, "c", "c", area, [0.0; 3]);
-        let chest = w.add(ObjectType::Placeable, "p", "p", area, [0.0; 3]);
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        let chest = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
         assert!(!has_party_data(&w, c), "in no pool: none");
         ensure_party_data(&mut w, chest);
         assert!(!has_party_data(&w, chest));
@@ -820,7 +821,7 @@ mod tests {
         assert!(r.slot(5).is_none(), "no template, no item in the backpack");
         // An item of the tag in the backpack gives its template.
         let item =
-            r.w.add(ObjectType::Item, "potion", "gen_im_potion", OBJECT_INVALID, [0.0; 3]);
+            r.w.add(ObjectType::Item, "potion", "gen_im_potion", OBJECT_INVALID, Vec3::ZERO);
         let mut data = ItemData::of(&ItemTemplate {
             stack: 1,
             ..Default::default()
@@ -890,7 +891,7 @@ mod tests {
     #[test]
     fn set_quickslot_0x0071f230_keeps_a_replaced_ability_that_has_a_source_or_is_not_an_items() {
         let mut r = Rig::new();
-        let item = r.w.add(ObjectType::Item, "p", "p", OBJECT_INVALID, [0.0; 3]);
+        let item = r.w.add(ObjectType::Item, "p", "p", OBJECT_INVALID, Vec3::ZERO);
         r.put_item_slot(7, "p");
         r.hold_instance("p", item);
         r.set(7, SPELL, "", "");

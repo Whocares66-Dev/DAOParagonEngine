@@ -18,6 +18,7 @@ use crate::audio::mixer::{Listener, Mixer, Spatial, VoiceId, VoiceSpec, to_game}
 use crate::audio::soundbank::parts;
 use crate::creature::clipset::ClipSet;
 use crate::scripting::{ScriptObject, ScriptWorld};
+use crate::vector::{ToCore, ToGlam};
 use crate::world::level::Install;
 use bevy::animation::graph::{AnimationGraph, AnimationNodeType};
 use bevy::camera::primitives::Aabb;
@@ -622,7 +623,7 @@ fn gait_and_vegetation(
         v.gait = paragon_core::movement_sound_gait(state, v.gait, dt);
         let veg = i32::from(surface_byte(grid.as_deref(), at) >> 4); // the high nibble of +0xB6C, 0x006A5510
         let rustle = v.rustle.get_or_insert_with(paragon_core::Rustle::default);
-        if !rustle.due(at.to_array(), veg) {
+        if !rustle.due(at.core(), veg) {
             continue;
         }
         let Some(m) = materials(&install.0, &world.0, so.0) else {
@@ -632,7 +633,7 @@ fn gait_and_vegetation(
             continue;
         }
         // 0x006A5655: the place and the threshold are renewed whether or not the table has a sound for the row.
-        rustle.rustled(at.to_array(), world.0.random.crt_rand());
+        rustle.rustled(at.core(), world.0.random.crt_rand());
         if let Some(path) = cell_text(&install.0, "sound_vegetation_type.gda", veg, &m.size) {
             let controlled = so.0 == world.0.hero();
             play_event(&mut mixer, &listener, &path, at, !controlled, &[], "vegetation");
@@ -1017,8 +1018,7 @@ fn projectile_sounds(
                 if !hit {
                     continue;
                 }
-                let Some(at) = at.or_else(|| world.0.get(ev.target).map(|o| Vec3::from_array(o.position) + Vec3::Z))
-                else {
+                let Some(at) = at.or_else(|| world.0.get(ev.target).map(|o| o.position.glam() + Vec3::Z)) else {
                     continue;
                 };
                 let material = install

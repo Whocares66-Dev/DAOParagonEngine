@@ -21,7 +21,13 @@ fn plain_events_of_every_type_survive_a_save() {
         let mut w = World::default();
         w.set_clocks(TIMER.0, TIMER.1, 10.0);
         w.now = now;
-        let area = w.add(ObjectType::Area, "tst100ar", "tst100ar", 2, [0.0; 3]);
+        let area = w.add(
+            ObjectType::Area,
+            "tst100ar",
+            "tst100ar",
+            2,
+            paragon_core::math::Vec3::ZERO,
+        );
         savegame::adopt_party(&mut w, area);
         w
     };

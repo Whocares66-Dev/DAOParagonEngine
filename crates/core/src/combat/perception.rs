@@ -5,6 +5,7 @@
 //! the running game holds is registered in dev/inferences.csv with the Eluvian tool that shows it.
 
 use crate::combat::hostile_to;
+use crate::math::Vec3;
 use crate::vm::events::{EventData, Queued};
 use crate::world::rooms::RoomMask;
 use crate::world::{ObjectType, World};
@@ -29,22 +30,18 @@ pub const KEEP_RANGE: f32 = 60.0;
 /// The eyes' height above a creature's position, for the line of sight (read).
 pub const EYE_HEIGHT: f32 = 1.8;
 
-fn distance_squared(a: [f32; 3], b: [f32; 3]) -> f32 {
-    (0..3).map(|i| (a[i] - b[i]).powi(2)).sum()
-}
-
 /// `Math::Vector4f::Distance2D` (0x0067A000): the distance on the ground alone, x and y, that perception measures (its z
 /// term is `FLDZ` squared, 0x0067A02D, so the 60 m is horizontal). The difference is taken in single precision (`SUBPS`,
 /// 0x0067A015), the two squares summed on the x87 stack, where they are exact, and the sum stored as a float (0x0067A033)
 /// before its square root (`_CIsqrt` 0x008E6240), itself stored as a float (0x0067A040).
-pub fn distance_2d(a: [f32; 3], b: [f32; 3]) -> f32 {
-    let (dx, dy) = (f64::from(a[0] - b[0]), f64::from(a[1] - b[1]));
+pub fn distance_2d(a: Vec3, b: Vec3) -> f32 {
+    let (dx, dy) = (f64::from(a.x - b.x), f64::from(a.y - b.y));
     let sum = (dx * dx + dy * dy) as f32;
     f64::from(sum).sqrt() as f32
 }
 
 /// A creature in the tree's build: its id, its place and whether the walk may take it.
-type Member = (u32, [f32; 3], bool);
+type Member = (u32, Vec3, bool);
 
 /// `KDCreatureList::PartitionAt` 0x0067B580: a list split at `split` on `axis`, walked in its own order while fewer than `limit`
 /// have gone left: a member above the split goes right, any other left; what is left unwalked goes right as it stands.
@@ -53,7 +50,7 @@ fn partition_at(list: &[Member], axis: usize, split: f32, limit: usize) -> (Vec<
     let mut at = 0;
     while at < list.len() && left.len() < limit {
         // `fVar1 < param_3 == (fVar1 == param_3)`: true only above the split (0x0067B5C8).
-        if list[at].1[axis] > split {
+        if list[at].1.to_array()[axis] > split {
             right.push(list[at]);
         } else {
             left.push(list[at]);
@@ -75,7 +72,7 @@ fn partition_at(list: &[Member], axis: usize, split: f32, limit: usize) -> (Vec<
 enum KdTree {
     /// A creature's id, its place and whether the walk may take it: the flags the rebuild kept (dead, bit 0, and active,
     /// bit 2; the leaf is taken with bit 0 clear and bit 2 set, 0x00685B50), as they were then, not as they are now.
-    Leaf(u32, [f32; 3], bool),
+    Leaf(u32, Vec3, bool),
     Branch {
         axis: usize,
         split: f32,
@@ -104,7 +101,9 @@ impl KdTree {
         // The two lists the exe keeps, each in its own sort order (0x00686C10), sorted from the member vector's order.
         let sorted = |axis: usize| {
             let mut list = items.clone();
-            crate::msvc_sort::sort(&mut list, |a: &Member, b: &Member| a.1[axis] < b.1[axis]); // CALL 0x00680C00, 0x00680CF0
+            crate::msvc_sort::sort(&mut list, |a: &Member, b: &Member| {
+                a.1.to_array()[axis] < b.1.to_array()[axis]
+            }); // CALL 0x00680C00, 0x00680CF0
             list
         };
         KdTree::build_creature_tree_node(sorted(1), sorted(0), axis, room)
@@ -129,10 +128,10 @@ impl KdTree {
             0 => None,
             1 => Some(KdTree::Leaf(work[0].0, work[0].1, work[0].2)),
             _ => {
-                let (first, last) = (work[0].1[axis], work[work.len() - 1].1[axis]);
+                let (first, last) = (work[0].1.to_array()[axis], work[work.len() - 1].1.to_array()[axis]);
                 let middle = (last - first) * 0.5 + first;
-                let n = 1 + work[1..].iter().take_while(|i| i.1[axis] < middle).count();
-                let split = work[n - 1].1[axis];
+                let n = 1 + work[1..].iter().take_while(|i| i.1.to_array()[axis] < middle).count();
+                let split = work[n - 1].1.to_array()[axis];
                 let (left_work, right_work) = (work[..n].to_vec(), work[n..].to_vec());
                 let other = if axis == 0 { &ylist } else { &xlist };
                 let (left_other, right_other) = partition_at(other, axis, split, n);
@@ -174,10 +173,10 @@ impl KdTree {
     /// room sees (the second halves of both, `RoomMask::IntersectsRoomMask` 0x0067A400 at 0x00685C10), is passed by with
     /// all under it (0x00685C17), before its split is looked at. A leaf's own room test (0x0067A3C0, on the creature's
     /// room as it is now) is the callers' `view`.
-    fn walk(&self, query: RoomMask, centre: [f32; 3], radius: f32, out: &mut Vec<u32>) {
+    fn walk(&self, query: RoomMask, centre: Vec3, radius: f32, out: &mut Vec<u32>) {
         match self {
             KdTree::Leaf(id, at, live) => {
-                if *live && distance_squared(*at, centre) <= radius * radius {
+                if *live && at.distance_squared(centre) <= radius * radius {
                     out.push(*id);
                 }
             }
@@ -191,7 +190,7 @@ impl KdTree {
                 if rooms.0 & query.0 == 0 {
                     return;
                 }
-                let gap = split - centre[*axis];
+                let gap = split - centre.to_array()[*axis];
                 let (near, far) = if gap < 0.0 { (right, left) } else { (left, right) };
                 near.walk(query, centre, radius, out);
                 if gap * gap <= radius * radius {
@@ -285,7 +284,7 @@ pub fn rebuild_creature_trees(world: &mut World, view: &dyn Fn(&World, u32, u32)
 /// 0x00686F70: the leaves alive and active when the tree was rebuilt), for the commands that ask the area directly
 /// (`GetClusterCenter` 0x00671980). None where the area has no tree (0x00686F70 walks only a set root). `query` is the
 /// mask of the room the query is made from (its first argument, a room's +0x278: [`RoomsSeen`]'s answer for it).
-pub fn creatures_near(world: &World, area: u32, query: RoomMask, centre: [f32; 3], radius: f32) -> Vec<u32> {
+pub fn creatures_near(world: &World, area: u32, query: RoomMask, centre: Vec3, radius: f32) -> Vec<u32> {
     let mut met = Vec::new();
     if let Some(tree) = world.creature_trees.0.get(&area) {
         tree.walk(query, centre, radius, &mut met);
@@ -1002,7 +1001,7 @@ fn update(
             continue;
         }
         let Some(x) = world.get(o) else { continue };
-        let d2 = distance_squared(at, x.position);
+        let d2 = at.distance_squared(x.position);
         if x.area != area || d2 > query_range * query_range || !view(world, perceiver, o) {
             continue;
         }
@@ -1073,15 +1072,15 @@ mod tests {
     const BLIND: &dyn Fn(&World, u32, u32) -> bool = &|_, _, _| false;
 
     /// An area, a perceiver at its origin (group 0) and a creature `at` of `group`.
-    fn setup(group: i32, at: [f32; 3]) -> (World, u32, u32, u32) {
+    fn setup(group: i32, at: Vec3) -> (World, u32, u32, u32) {
         let mut w = World::default();
         // The hero is in the area, or nothing in it is in an AI level list (level -1: not updated).
-        let area = w.add(ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
         let hero = w.hero();
         // (Inactive, so that it perceives and is perceived by none: the cases are the two creatures'.)
         w.get_mut(hero).unwrap().area = area;
         w.get_mut(hero).unwrap().active = false;
-        let me = w.add(ObjectType::Creature, "me", "me", area, [0.0; 3]);
+        let me = w.add(ObjectType::Creature, "me", "me", area, Vec3::ZERO);
         w.get_mut(me).unwrap().state.insert("group", 0);
         let other = w.add(ObjectType::Creature, "o", "o", area, at);
         w.get_mut(other).unwrap().state.insert("group", group);
@@ -1107,7 +1106,7 @@ mod tests {
 
     #[test]
     fn appear_in_range_hostile_or_not_once() {
-        let (mut w, _, me, foe) = setup(1, [10.0, 0.0, 0.0]);
+        let (mut w, _, me, foe) = setup(1, Vec3::new(10.0, 0.0, 0.0));
         perceive(&mut w, SEE);
         // Each sees the other: the foe is hostile both ways.
         assert_eq!(
@@ -1120,7 +1119,7 @@ mod tests {
         assert!(events(&mut w).is_empty());
 
         // A friend needs no line of sight; a hostile does.
-        let (mut w, _, me, friend) = setup(0, [5.0, 0.0, 5.0]);
+        let (mut w, _, me, friend) = setup(0, Vec3::new(5.0, 0.0, 5.0));
         perceive(&mut w, BLIND);
         assert_eq!(
             events(&mut w),
@@ -1129,7 +1128,7 @@ mod tests {
                 (friend, APPEAR, me, vec![0, 0, 0, 0])
             ]
         );
-        let (mut w, _, me, foe) = setup(1, [5.0, 0.0, 0.0]);
+        let (mut w, _, me, foe) = setup(1, Vec3::new(5.0, 0.0, 0.0));
         perceive(&mut w, BLIND);
         assert!(events(&mut w).is_empty());
         assert!(!perceives(&w, me, foe));
@@ -1138,7 +1137,7 @@ mod tests {
     #[test]
     fn range_default_and_own() {
         // 35 m: out of the default 30 m (3D), in a range of 40.
-        let (mut w, _, me, foe) = setup(1, [0.0, 28.0, 21.0]);
+        let (mut w, _, me, foe) = setup(1, Vec3::new(0.0, 28.0, 21.0));
         perceive(&mut w, SEE);
         assert!(events(&mut w).is_empty());
         w.get_mut(me).unwrap().creature.perception_range = 40.0;
@@ -1152,10 +1151,10 @@ mod tests {
 
     #[test]
     fn the_hero_sees_35_m_and_only_exploring_or_fighting() {
-        let (mut w, area, me, foe) = setup(1, [0.0, 0.0, 0.0]);
+        let (mut w, area, me, foe) = setup(1, Vec3::new(0.0, 0.0, 0.0));
         let hero = w.hero();
         w.get_mut(me).unwrap().active = false;
-        w.get_mut(foe).unwrap().position = [33.0, 0.0, 0.0];
+        w.get_mut(foe).unwrap().position = Vec3::new(33.0, 0.0, 0.0);
         w.get_mut(hero).unwrap().area = area;
         w.get_mut(hero).unwrap().active = true;
         // In a conversation: nothing.
@@ -1173,7 +1172,7 @@ mod tests {
         // update runs only for GameModeExplore and GameModeCombat), so what the party and a hostile
         // already stand in sight of at the end of an opening cutscene (the Tower of Ishal's ogre,
         // #82) is announced when the game goes back to exploring, as the first sighting.
-        let (mut w, _, me, foe) = setup(1, [5.0, 0.0, 0.0]);
+        let (mut w, _, me, foe) = setup(1, Vec3::new(5.0, 0.0, 0.0));
         for mode in [GameMode::Loading, GameMode::Cutscene] {
             w.interface.game_mode = mode;
             perceive(&mut w, SEE);
@@ -1188,7 +1187,7 @@ mod tests {
 
     #[test]
     fn stealthed_hostile_not_added_friend_is() {
-        let (mut w, _, me, foe) = setup(1, [5.0, 0.0, 0.0]);
+        let (mut w, _, me, foe) = setup(1, Vec3::new(5.0, 0.0, 0.0));
         w.get_mut(foe).unwrap().state.insert("stealth", 1);
         perceive(&mut w, SEE);
         // The engine rolls nothing: the first sighting raises APPEAR with bStealthed = 1 (int 0 its hostility, 0x006B8952), the foe
@@ -1198,7 +1197,7 @@ mod tests {
             [(me, APPEAR, foe, vec![1, 1, 0, 0]), (foe, APPEAR, me, vec![1, 0, 0, 0])]
         );
         assert!(!perceives(&w, me, foe));
-        let (mut w, _, me, friend) = setup(0, [5.0, 0.0, 0.0]);
+        let (mut w, _, me, friend) = setup(0, Vec3::new(5.0, 0.0, 0.0));
         w.get_mut(friend).unwrap().state.insert("stealth", 1);
         perceive(&mut w, SEE);
         assert_eq!(
@@ -1214,15 +1213,15 @@ mod tests {
 
     #[test]
     fn disappear_past_60_m_on_death_leaving_and_destroyed() {
-        let (mut w, area, me, foe) = setup(1, [10.0, 0.0, 0.0]);
+        let (mut w, area, me, foe) = setup(1, Vec3::new(10.0, 0.0, 0.0));
         perceive(&mut w, SEE);
         events(&mut w);
         // Out of the perception range but within 60 m on the ground: still perceived, however
         // far above (the distance is x and y alone).
-        w.get_mut(foe).unwrap().position = [59.0, 0.0, 30.0];
+        w.get_mut(foe).unwrap().position = Vec3::new(59.0, 0.0, 30.0);
         perceive(&mut w, SEE);
         assert!(events(&mut w).is_empty());
-        w.get_mut(foe).unwrap().position = [60.0, 0.0, 0.0];
+        w.get_mut(foe).unwrap().position = Vec3::new(60.0, 0.0, 0.0);
         perceive(&mut w, SEE);
         assert_eq!(
             events(&mut w),
@@ -1231,7 +1230,7 @@ mod tests {
         assert!(!perceives(&w, me, foe));
 
         // Dead: lost to the living; the dead perceives nothing more.
-        w.get_mut(foe).unwrap().position = [10.0, 0.0, 0.0];
+        w.get_mut(foe).unwrap().position = Vec3::new(10.0, 0.0, 0.0);
         perceive(&mut w, SEE);
         events(&mut w);
         w.set_dead_for_test(foe, true);
@@ -1244,7 +1243,7 @@ mod tests {
         w.get_mut(foe).unwrap().creature.perceived.clear();
         perceive(&mut w, SEE);
         events(&mut w);
-        let elsewhere = w.add(ObjectType::Area, "b", "b", w.module(), [0.0; 3]);
+        let elsewhere = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
         w.get_mut(foe).unwrap().area = elsewhere;
         perceive(&mut w, SEE);
         assert_eq!(
@@ -1270,14 +1269,14 @@ mod tests {
     /// party's sets) does not start; a put past 60 m loses it with DISAPPEAR to each side.
     #[test]
     fn a_teleport_keeps_perception_to_60_m_and_loses_it_past() {
-        let (mut w, _, me, foe) = setup(1, [10.0, 0.0, 0.0]);
+        let (mut w, _, me, foe) = setup(1, Vec3::new(10.0, 0.0, 0.0));
         perceive(&mut w, SEE);
         events(&mut w);
-        crate::vm::functions::Functions::new(&mut w).put_with_snap(me, [-21.0, 0.0, 0.0]);
+        crate::vm::functions::Functions::new(&mut w).put_with_snap(me, Vec3::new(-21.0, 0.0, 0.0));
         assert!(events(&mut w).is_empty() && perceives(&w, me, foe) && perceives(&w, foe, me));
         perceive(&mut w, BLIND);
         assert!(events(&mut w).is_empty() && perceives(&w, me, foe));
-        crate::vm::functions::Functions::new(&mut w).put_with_snap(me, [-51.0, 5.0, 0.0]);
+        crate::vm::functions::Functions::new(&mut w).put_with_snap(me, Vec3::new(-51.0, 5.0, 0.0));
         assert!(events(&mut w).is_empty() && perceives(&w, me, foe));
         perceive(&mut w, SEE);
         assert_eq!(
@@ -1295,7 +1294,7 @@ mod tests {
     #[test]
     fn the_party_leaves_combat_when_its_last_hostile_is_dead_or_past_60_m_and_not_before() {
         for dies in [true, false] {
-            let (mut w, area, me, foe) = setup(1, [10.0, 0.0, 0.0]);
+            let (mut w, area, me, foe) = setup(1, Vec3::new(10.0, 0.0, 0.0));
             let hero = w.hero();
             w.get_mut(me).unwrap().active = false;
             w.get_mut(hero).unwrap().area = area;
@@ -1304,14 +1303,14 @@ mod tests {
             let held = |w: &mut World| call(w, hero, IS_PARTY_PERCEIVING_HOSTILES, &[O(hero)]) == [I(1)];
             perceive(&mut w, SEE);
             assert!(held(&mut w));
-            w.get_mut(foe).unwrap().position = [48.0, 0.0, 0.0];
+            w.get_mut(foe).unwrap().position = Vec3::new(48.0, 0.0, 0.0);
             events(&mut w);
             perceive(&mut w, SEE);
             assert!(held(&mut w) && events(&mut w).iter().all(|e| e.1 != DISAPPEAR));
             if dies {
                 w.set_dead_for_test(foe, true);
             } else {
-                w.get_mut(foe).unwrap().position = [60.5, 0.0, 0.0];
+                w.get_mut(foe).unwrap().position = Vec3::new(60.5, 0.0, 0.0);
             }
             perceive(&mut w, SEE);
             assert!(
@@ -1335,7 +1334,7 @@ mod tests {
                 (name == "a_handler").then(|| self.0.clone())
             }
         }
-        let (mut w, _, b, a) = setup(0, [5.0, 0.0, 0.0]);
+        let (mut w, _, b, a) = setup(0, Vec3::new(5.0, 0.0, 0.0));
         w.get_mut(a).unwrap().state.insert("ai_level", 4);
         w.get_mut(b).unwrap().state.insert("ai_level", 3);
         w.get_mut(a).unwrap().script = "a_handler".into();
@@ -1376,7 +1375,7 @@ mod tests {
 
     #[test]
     fn hostility_change_reannounced() {
-        let (mut w, _, me, other) = setup(0, [5.0, 0.0, 0.0]);
+        let (mut w, _, me, other) = setup(0, Vec3::new(5.0, 0.0, 0.0));
         perceive(&mut w, SEE);
         events(&mut w);
         // SetGroupHostility(0, 2, TRUE) and other to group 2.
@@ -1409,7 +1408,7 @@ mod tests {
     /// equals (2) still refreshes the controlled area's cached IsHostile and perception (0x0064C060 tests the raw int).
     #[test]
     fn a_creature_is_hostile_to_a_group_by_its_override_or_the_matrix() {
-        let (mut w, _, me, other) = setup(2, [5.0, 0.0, 0.0]);
+        let (mut w, _, me, other) = setup(2, Vec3::new(5.0, 0.0, 0.0));
         assert!(!crate::combat::hostile_to_group(&w, 2, other), "never its own group");
         assert!(!crate::combat::hostile_to_group(&w, 0, other));
         w.set_hostile(0, 2, true);
@@ -1433,8 +1432,8 @@ mod tests {
     /// `setup`'s two creatures (`me` of group 0, `other` of `group`) each perceiving the other, and a third of group 5 in
     /// the same area perceiving both and perceived by both.
     fn perceiving(group: i32) -> (World, u32, u32, u32, u32) {
-        let (mut w, area, me, other) = setup(group, [5.0, 0.0, 0.0]);
-        let third = w.add(ObjectType::Creature, "t", "t", area, [0.0, 5.0, 0.0]);
+        let (mut w, area, me, other) = setup(group, Vec3::new(5.0, 0.0, 0.0));
+        let third = w.add(ObjectType::Creature, "t", "t", area, Vec3::new(0.0, 5.0, 0.0));
         w.get_mut(third).unwrap().state.insert("group", 5);
         w.get_mut(me).unwrap().creature.perceived = vec![other, third];
         w.get_mut(other).unwrap().creature.perceived = vec![me, third];
@@ -1496,8 +1495,8 @@ mod tests {
     #[test]
     fn refresh_perception_for_group_change_0x0064b750_other_areas_are_not_visited() {
         let (mut w, _, _, other, _) = perceiving(2);
-        let elsewhere = w.add(ObjectType::Area, "b", "b", w.module(), [0.0; 3]);
-        let far = w.add(ObjectType::Creature, "f", "f", elsewhere, [0.0; 3]);
+        let elsewhere = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
+        let far = w.add(ObjectType::Creature, "f", "f", elsewhere, Vec3::ZERO);
         w.get_mut(far).unwrap().state.insert("group", 0);
         w.get_mut(far).unwrap().creature.perceived = vec![other];
         group_hostility_changed(&mut w, 0, 2);
@@ -1536,7 +1535,7 @@ mod tests {
     #[test]
     fn refresh_perception_for_group_change_0x0064b750_passes_over_what_is_no_creature() {
         let (mut w, area, me, other, _) = perceiving(2);
-        let thing = w.add(ObjectType::Placeable, "p", "p", area, [0.0; 3]);
+        let thing = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
         w.get_mut(thing).unwrap().state.insert("group", 0);
         w.get_mut(thing).unwrap().creature.perceived = vec![other];
         group_hostility_changed(&mut w, 0, 2);
@@ -1546,10 +1545,10 @@ mod tests {
 
     #[test]
     fn group_hostility_tells_the_controlled_creatures_area_alone() {
-        let (mut w, area, me, other) = setup(2, [5.0, 0.0, 0.0]);
+        let (mut w, area, me, other) = setup(2, Vec3::new(5.0, 0.0, 0.0));
         // The hero, whom the player controls, stands in another area (inactive: it perceives
         // no one and no one it).
-        let elsewhere = w.add(ObjectType::Area, "b", "b", w.module(), [0.0; 3]);
+        let elsewhere = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
         let hero = w.hero();
         w.get_mut(hero).unwrap().area = elsewhere;
         w.get_mut(hero).unwrap().active = false;
@@ -1578,7 +1577,7 @@ mod tests {
 
     #[test]
     fn overrides_either_side_between_groups_alone() {
-        let (mut w, _, me, other) = setup(1, [5.0, 0.0, 0.0]);
+        let (mut w, _, me, other) = setup(1, Vec3::new(5.0, 0.0, 0.0));
         let hostile = |w: &World| (hostile_to(w, me, other), hostile_to(w, other, me));
         assert_eq!(hostile(&w), (true, true));
         // Either side's override, of 0, beats the matrix; both ways.
@@ -1594,14 +1593,14 @@ mod tests {
         call(&mut w, me, SET_REACTION_OVERRIDE, &[O(other), I(1)]);
         assert_eq!(hostile(&w), (false, false));
         // A placeable is hostile to no one.
-        let door = w.add(ObjectType::Placeable, "d", "d", w.module(), [0.0; 3]);
+        let door = w.add(ObjectType::Placeable, "d", "d", w.module(), Vec3::ZERO);
         w.get_mut(door).unwrap().state.insert("group", 1);
         assert!(!hostile_to(&w, me, door));
     }
 
     #[test]
     fn trigger_perception_announces() {
-        let (mut w, _, me, foe) = setup(1, [40.0, 0.0, 0.0]);
+        let (mut w, _, me, foe) = setup(1, Vec3::new(40.0, 0.0, 0.0));
         // Out of the 20 m range, within TriggerPerception's 60.
         assert_eq!(call(&mut w, me, TRIGGER_PERCEPTION, &[O(me), O(foe)]), [I(1)]);
         assert_eq!(events(&mut w), [(me, APPEAR, foe, vec![1, 0, 0, 0])]);
@@ -1619,7 +1618,7 @@ mod tests {
     /// the other having to be alive too.
     #[test]
     fn trigger_perception_refuses_a_dead_perceiver() {
-        let (mut w, _, me, foe) = setup(1, [10.0, 0.0, 0.0]);
+        let (mut w, _, me, foe) = setup(1, Vec3::new(10.0, 0.0, 0.0));
         w.set_dead_for_test(me, true);
         assert_eq!(call(&mut w, me, TRIGGER_PERCEPTION, &[O(me), O(foe)]), [I(0)]);
         assert_eq!(call(&mut w, foe, TRIGGER_PERCEPTION, &[O(foe), O(me)]), [I(0)]);
@@ -1634,7 +1633,7 @@ mod tests {
     /// TriggerPerception's add (0x006B3240): APPEAR is raised for a stealthed hostile, which is not put in the set.
     #[test]
     fn trigger_perception_raises_appear_but_keeps_a_stealthed_hostile_out_of_the_set() {
-        let (mut w, _, me, foe) = setup(1, [40.0, 0.0, 0.0]);
+        let (mut w, _, me, foe) = setup(1, Vec3::new(40.0, 0.0, 0.0));
         w.get_mut(foe).unwrap().state.insert("stealth", 1);
         assert_eq!(call(&mut w, me, TRIGGER_PERCEPTION, &[O(me), O(foe)]), [I(1)]);
         assert_eq!(events(&mut w), [(me, APPEAR, foe, vec![1, 1, 0, 0])]);
@@ -1643,7 +1642,7 @@ mod tests {
         assert_eq!(call(&mut w, me, TRIGGER_PERCEPTION, &[O(me), O(foe)]), [I(1)]);
         assert_eq!(events(&mut w).len(), 1);
         // A stealthed friend is put in the set.
-        let (mut w, _, me, friend) = setup(0, [40.0, 0.0, 0.0]);
+        let (mut w, _, me, friend) = setup(0, Vec3::new(40.0, 0.0, 0.0));
         w.get_mut(friend).unwrap().state.insert("stealth", 1);
         call(&mut w, me, TRIGGER_PERCEPTION, &[O(me), O(friend)]);
         assert!(perceives(&w, me, friend));
@@ -1660,7 +1659,7 @@ mod tests {
 
     #[test]
     fn the_list_is_updated_when_the_event_is_handled() {
-        let (mut w, _, me, foe) = setup(1, [10.0, 0.0, 0.0]);
+        let (mut w, _, me, foe) = setup(1, Vec3::new(10.0, 0.0, 0.0));
         w.get_mut(me).unwrap().script = "seen".into();
         // seen: prints the event's type and IsPerceiving(OBJECT_SELF, GetEventObject(ev, 0)).
         let seen = Script::assemble(
@@ -1714,7 +1713,7 @@ mod tests {
         let done = crate::vm::events::dispatch(&mut w, &mut scripts, None);
         assert!(done.ran.iter().all(|r| r.3.is_ok()), "{:?}", done.ran);
         assert_eq!(done.log, ["25", "1"]);
-        w.get_mut(foe).unwrap().position = [70.0, 0.0, 0.0];
+        w.get_mut(foe).unwrap().position = Vec3::new(70.0, 0.0, 0.0);
         perceive(&mut w, SEE);
         let done = crate::vm::events::dispatch(&mut w, &mut scripts, None);
         assert_eq!(done.log, ["26", "0"]);
@@ -1723,7 +1722,7 @@ mod tests {
     #[test]
     fn a_newcomer_out_of_the_rooms_view_is_not_perceived_friend_or_foe() {
         // A friend (group 0) in range but in a room the perceiver's room does not see.
-        let (mut w, _, me, friend) = setup(0, [10.0, 0.0, 0.0]);
+        let (mut w, _, me, friend) = setup(0, Vec3::new(10.0, 0.0, 0.0));
         perceive_with(&mut w, &|_, _, _| false, SEE);
         assert!(events(&mut w).is_empty());
         assert!(!perceives(&w, me, friend));
@@ -1737,20 +1736,20 @@ mod tests {
     fn newcomers_are_met_in_the_area_trees_walk_order() {
         let tree = KdTree::build(
             vec![
-                (1, [0.0, 0.0, 0.0], true),
-                (2, [10.0, 0.0, 0.0], true),
-                (3, [4.0, 0.0, 0.0], true),
+                (1, Vec3::new(0.0, 0.0, 0.0), true),
+                (2, Vec3::new(10.0, 0.0, 0.0), true),
+                (3, Vec3::new(4.0, 0.0, 0.0), true),
             ],
             0,
             &|_| RoomMask::ALL,
         )
         .unwrap();
         let mut met = Vec::new();
-        tree.walk(RoomMask::ALL, [6.0, 0.0, 0.0], 20.0, &mut met);
+        tree.walk(RoomMask::ALL, Vec3::new(6.0, 0.0, 0.0), 20.0, &mut met);
         assert_eq!(met, [2, 1, 3]);
         // The far side is left when its split is beyond the radius, and a leaf beyond it is not taken.
         met.clear();
-        tree.walk(RoomMask::ALL, [9.0, 0.0, 0.0], 4.5, &mut met);
+        tree.walk(RoomMask::ALL, Vec3::new(9.0, 0.0, 0.0), 4.5, &mut met);
         assert_eq!(met, [2]);
     }
 
@@ -1762,9 +1761,9 @@ mod tests {
     #[test]
     fn partition_at_gives_the_other_list_its_own_first_nodes_on_a_tie() {
         let items: Vec<Member> = vec![
-            (1, [5.0, 3.0, 0.0], true),
-            (2, [5.0, 9.0, 0.0], true),
-            (3, [5.0, 1.0, 0.0], true),
+            (1, Vec3::new(5.0, 3.0, 0.0), true),
+            (2, Vec3::new(5.0, 9.0, 0.0), true),
+            (3, Vec3::new(5.0, 1.0, 0.0), true),
         ];
         let tree = KdTree::build(items, 0, &|_| RoomMask::ALL).unwrap();
         // x ties: the first of the x list (1) goes left, the others right. The y list's first (3) goes left in its own list, so
@@ -1780,11 +1779,11 @@ mod tests {
         /// Fixture: an area id other than the hero's.
         const OTHER_AREA: u32 = 1000;
         /// Fixture: where the two creatures stand, each in its own area.
-        const SPOT: [f32; 3] = [1.0, 0.0, 0.0];
+        const SPOT: Vec3 = Vec3::new(1.0, 0.0, 0.0);
         /// Fixture: a query radius that takes in the spot alone.
         const REACH: f32 = 5.0;
         /// Fixture: a place far from the spot, beyond the reach.
-        const AWAY: [f32; 3] = [40.0, 0.0, 0.0];
+        const AWAY: Vec3 = Vec3::new(40.0, 0.0, 0.0);
         let mut w = World::default();
         let hero = w.hero();
         let here = w.get(hero).unwrap().area;
@@ -1814,7 +1813,7 @@ mod tests {
         /// Fixture: an area id other than the hero's, where the first creature waits before it joins.
         const ELSEWHERE: u32 = 1000;
         /// Fixture: the one place both creatures stand at, a tie on every axis.
-        const SPOT: [f32; 3] = [1.0, 0.0, 0.0];
+        const SPOT: Vec3 = Vec3::new(1.0, 0.0, 0.0);
         /// Fixture: a query radius that takes in the spot alone.
         const REACH: f32 = 5.0;
         let mut w = World::default();
@@ -1824,7 +1823,7 @@ mod tests {
         let second_id = w.add(ObjectType::Creature, "b", "b", here, SPOT);
         crate::world::add_to_object_lists(&mut w, first_id, here);
         /// Fixture: the hero's place, far from the two so the tree's split puts them alone on one side.
-        const HERO_AWAY: [f32; 3] = [100.0, 0.0, 0.0];
+        const HERO_AWAY: Vec3 = Vec3::new(100.0, 0.0, 0.0);
         w.get_mut(hero).unwrap().position = HERO_AWAY;
         for c in [first_id, second_id] {
             w.get_mut(c).unwrap().active = true;
@@ -1849,18 +1848,18 @@ mod tests {
     fn two_pairs() -> (World, u32, [u32; 2], [u32; 2]) {
         let mut w = World::default();
         let here = w.get(w.hero()).unwrap().area;
-        let mut at = |place: [f32; 3]| {
+        let mut at = |place: Vec3| {
             let c = w.add(ObjectType::Creature, "c", "c", here, place);
             w.get_mut(c).unwrap().active = true;
             c
         };
-        let near = [at([0.0, 0.0, 0.0]), at([1.0, 1.0, 0.0])];
-        let far = [at([10.0, 0.0, 0.0]), at([11.0, 1.0, 0.0])];
+        let near = [at(Vec3::new(0.0, 0.0, 0.0)), at(Vec3::new(1.0, 1.0, 0.0))];
+        let far = [at(Vec3::new(10.0, 0.0, 0.0)), at(Vec3::new(11.0, 1.0, 0.0))];
         (w, here, near, far)
     }
 
     /// Fixture: the middle of the four of [`two_pairs`], and a reach over them all.
-    const AMID: [f32; 3] = [5.0, 0.0, 0.0];
+    const AMID: Vec3 = Vec3::new(5.0, 0.0, 0.0);
     const OVER_ALL: f32 = 100.0;
 
     /// The tree of [`two_pairs`] rebuilt with each creature's room's mask from `rooms`, every creature but the hero in a room.
@@ -1949,8 +1948,8 @@ mod tests {
     #[test]
     fn get_node_masks_0x0067e420_a_perceivers_query_passes_by_a_branch_of_unseen_rooms() {
         // The hero and me at x 0, the two friends at x 10 and 11: the root's split puts the friends alone on its right.
-        let (mut w, area, me, friend) = setup(0, [10.0, 0.0, 0.0]);
-        let second = w.add(ObjectType::Creature, "s", "s", area, [11.0, 1.0, 0.0]);
+        let (mut w, area, me, friend) = setup(0, Vec3::new(10.0, 0.0, 0.0));
+        let second = w.add(ObjectType::Creature, "s", "s", area, Vec3::new(11.0, 1.0, 0.0));
         w.get_mut(second).unwrap().state.insert("group", 0);
         let (hall, cellar) = (RoomMask::from_index(0), RoomMask::from_index(1));
         let apart = move |_: &World, id: u32| if id == friend || id == second { cellar } else { hall };
@@ -1966,7 +1965,7 @@ mod tests {
     /// Creatures at `places`, joining the hero's area in that order, the tree rebuilt without the hero (in no room), and the
     /// walk from far below on x and y with a reach over all: every branch takes its left side first, so the walk meets the
     /// leaves left to right. Returns the creatures in `places`' order and the walk's.
-    fn walked_from_below(places: &[[f32; 3]]) -> (Vec<u32>, Vec<u32>) {
+    fn walked_from_below(places: &[Vec3]) -> (Vec<u32>, Vec<u32>) {
         let mut w = World::default();
         let hero = w.hero();
         let here = w.get(hero).unwrap().area;
@@ -1979,7 +1978,7 @@ mod tests {
             })
             .collect();
         rebuild_creature_trees(&mut w, &move |_, id, _| id != hero, &|_, _| RoomMask::ALL);
-        let met = creatures_near(&w, here, RoomMask::ALL, [-100.0, -100.0, 0.0], 1000.0);
+        let met = creatures_near(&w, here, RoomMask::ALL, Vec3::new(-100.0, -100.0, 0.0), 1000.0);
         (ids, met)
     }
 
@@ -1987,7 +1986,7 @@ mod tests {
     /// that order, the lowest x left, whatever the join order and the y order (here the reverse of both).
     #[test]
     fn link_sorted_0x0067a270_axis_0_links_in_x_order() {
-        let (ids, met) = walked_from_below(&[[5.0, 0.0, 0.0], [1.0, 9.0, 0.0]]);
+        let (ids, met) = walked_from_below(&[Vec3::new(5.0, 0.0, 0.0), Vec3::new(1.0, 9.0, 0.0)]);
         assert_eq!(met, [ids[1], ids[0]]);
     }
 
@@ -1995,7 +1994,11 @@ mod tests {
     /// branch on y puts the lowest y left. A (0, 10) and B (1, 0) go left of C (100, 5) on x; on y, B before A.
     #[test]
     fn link_sorted_0x0067a270_axis_1_links_in_y_order() {
-        let (ids, met) = walked_from_below(&[[100.0, 5.0, 0.0], [0.0, 10.0, 0.0], [1.0, 0.0, 0.0]]);
+        let (ids, met) = walked_from_below(&[
+            Vec3::new(100.0, 5.0, 0.0),
+            Vec3::new(0.0, 10.0, 0.0),
+            Vec3::new(1.0, 0.0, 0.0),
+        ]);
         let (c, a, b) = (ids[0], ids[1], ids[2]);
         assert_eq!(met, [b, a, c]);
     }
@@ -2004,14 +2007,18 @@ mod tests {
     /// the order once and the last in x is met last.
     #[test]
     fn link_sorted_0x0067a270_the_chain_ends_at_the_last_node() {
-        let (ids, met) = walked_from_below(&[[3.0, 3.0, 0.0], [2.0, 2.0, 0.0], [1.0, 1.0, 0.0]]);
+        let (ids, met) = walked_from_below(&[
+            Vec3::new(3.0, 3.0, 0.0),
+            Vec3::new(2.0, 2.0, 0.0),
+            Vec3::new(1.0, 1.0, 0.0),
+        ]);
         assert_eq!(met, [ids[2], ids[1], ids[0]]);
     }
 
     /// One node gets no link (`LinkSorted` 0x0067A270, JBE at 0x0067A283): the tree is that one creature.
     #[test]
     fn link_sorted_0x0067a270_one_node_is_the_tree() {
-        let (ids, met) = walked_from_below(&[[1.0, 2.0, 0.0]]);
+        let (ids, met) = walked_from_below(&[Vec3::new(1.0, 2.0, 0.0)]);
         assert_eq!(met, ids);
     }
 
@@ -2020,18 +2027,23 @@ mod tests {
     /// S (100, 50) on x; on y P and Q below R; on x again Q before P, though P comes first on y.
     #[test]
     fn link_sorted_0x0067a270_each_axis_keeps_its_own_order() {
-        let (ids, met) = walked_from_below(&[[100.0, 50.0, 0.0], [1.0, 100.0, 0.0], [2.0, 0.0, 0.0], [0.0, 1.0, 0.0]]);
+        let (ids, met) = walked_from_below(&[
+            Vec3::new(100.0, 50.0, 0.0),
+            Vec3::new(1.0, 100.0, 0.0),
+            Vec3::new(2.0, 0.0, 0.0),
+            Vec3::new(0.0, 1.0, 0.0),
+        ]);
         let (s, r, p, q) = (ids[0], ids[1], ids[2], ids[3]);
         assert_eq!(met, [q, p, r, s]);
     }
 
     #[test]
     fn a_perceiver_in_no_room_keeps_its_list() {
-        let (mut w, _, me, friend) = setup(0, [10.0, 0.0, 0.0]);
+        let (mut w, _, me, friend) = setup(0, Vec3::new(10.0, 0.0, 0.0));
         perceive_with(&mut w, &|_, _, _| true, BLIND);
         assert!(perceives(&w, me, friend));
         events(&mut w);
-        w.get_mut(friend).unwrap().position = [500.0, 0.0, 0.0];
+        w.get_mut(friend).unwrap().position = Vec3::new(500.0, 0.0, 0.0);
         let roomless = move |_: &World, a: u32, _: u32| a != me;
         perceive_with(&mut w, &roomless, BLIND);
         assert!(perceives(&w, me, friend));
@@ -2060,8 +2072,8 @@ mod tests {
     #[test]
     fn a_door_blocks_sight_while_closed_and_active() {
         let mut w = World::default();
-        let area = w.add(ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
-        let door = w.add(ObjectType::Placeable, "door", "door", area, [0.0; 3]);
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let door = w.add(ObjectType::Placeable, "door", "door", area, Vec3::ZERO);
         assert!(blocks_sight(&w, &Door, door));
         w.get_mut(door)
             .unwrap()
@@ -2092,7 +2104,7 @@ mod tests {
     #[test]
     fn a_stealthed_hostile_in_sight_raises_appear_when_the_6_s_countdown_runs_out() {
         // Neither side is in the party: nothing arms the countdown, so it is raised at every update.
-        let (mut w, _, me, foe) = setup(1, [5.0, 0.0, 0.0]);
+        let (mut w, _, me, foe) = setup(1, Vec3::new(5.0, 0.0, 0.0));
         w.get_mut(foe).unwrap().state.insert("stealth", 1);
         w.now = 10.0;
         w.perceive_clock = 10.0;
@@ -2102,7 +2114,7 @@ mod tests {
         assert_eq!(stealth_appears_to(&mut w, me), 1);
 
         // A party member perceiving a stealthed hostile: first sighting at once, then every 6 s.
-        let (mut w, _, me, foe) = setup(1, [5.0, 0.0, 0.0]);
+        let (mut w, _, me, foe) = setup(1, Vec3::new(5.0, 0.0, 0.0));
         w.get_mut(me).unwrap().state.insert("follower_state", 1); // party.rs ACTIVE
         w.get_mut(foe).unwrap().state.insert("stealth", 1);
         tick(&mut w, 100.0);
@@ -2158,9 +2170,9 @@ mod tests {
     }
 
     /// A world with the hero (the party's leader) at the origin of an area, and a hostile creature `at`, of `level`.
-    fn tracking_world(at: [f32; 3], level: f32) -> (World, u32, u32) {
+    fn tracking_world(at: Vec3, level: f32) -> (World, u32, u32) {
         let mut w = World::default();
-        let area = w.add(ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
         let hero = w.hero();
         w.get_mut(hero).unwrap().area = area;
         let foe = w.add(ObjectType::Creature, "o", "o", area, at);
@@ -2197,9 +2209,9 @@ mod tests {
     /// well the party tracks: the leader takes it silently, a follower beside it not at all.
     #[test]
     fn only_the_leader_tracks_a_hostile_out_of_sight() {
-        let (mut w, hero, foe) = tracking_world([20.0, 0.0, 0.0], 8.0);
+        let (mut w, hero, foe) = tracking_world(Vec3::new(20.0, 0.0, 0.0), 8.0);
         let area = w.get(hero).unwrap().area;
-        let follower = w.add(ObjectType::Creature, "f", "f", area, [0.0; 3]);
+        let follower = w.add(ObjectType::Creature, "f", "f", area, Vec3::ZERO);
         w.get_mut(follower).unwrap().state.insert("group", 0);
         hero_has(&mut w, 10.0, &[100_054]);
         perceive(&mut w, BLIND);
@@ -2217,16 +2229,16 @@ mod tests {
         // A follower's only range is the area query's sphere, its own 30 m (0x006B874B skips the own-range test for
         // any perceiver but the leader): at 40 m, in sight, the follower does not take it; the leader, whose query
         // is the party's 71 m and whose own range is 35 m, takes it silently as tracked.
-        let (mut w, hero, foe) = tracking_world([40.0, 0.0, 0.0], 8.0);
+        let (mut w, hero, foe) = tracking_world(Vec3::new(40.0, 0.0, 0.0), 8.0);
         let area = w.get(hero).unwrap().area;
-        let follower = w.add(ObjectType::Creature, "f", "f", area, [0.0; 3]);
+        let follower = w.add(ObjectType::Creature, "f", "f", area, Vec3::ZERO);
         w.get_mut(follower).unwrap().state.insert("group", 0);
         hero_has(&mut w, 10.0, &[100_054]);
         perceive(&mut w, SEE);
         assert!(tracked_by_party(&w, foe) && !perceives(&w, hero, foe));
         assert!(!perceives(&w, follower, foe));
         assert!(!events(&mut w).iter().any(|e| e.2 == foe && e.0 == hero));
-        w.get_mut(foe).unwrap().position = [29.0, 0.0, 0.0];
+        w.get_mut(foe).unwrap().position = Vec3::new(29.0, 0.0, 0.0);
         perceive(&mut w, SEE);
         assert!(perceives(&w, follower, foe));
     }
@@ -2234,11 +2246,11 @@ mod tests {
     #[test]
     fn survival_tracks_trackable_creatures_by_level_past_range_and_sight_for_the_leader() {
         // Survival 1 at level 10: Level 8 or less, out to 42.6 m, with no sight (BLIND), and silently.
-        let (mut w, hero, foe) = tracking_world([50.0, 0.0, 0.0], 8.0);
+        let (mut w, hero, foe) = tracking_world(Vec3::new(50.0, 0.0, 0.0), 8.0);
         hero_has(&mut w, 10.0, &[100_051]);
         perceive(&mut w, BLIND);
         assert!(!tracked_by_party(&w, foe)); // beyond 42.6 m
-        w.get_mut(foe).unwrap().position = [40.0, 0.0, 0.0];
+        w.get_mut(foe).unwrap().position = Vec3::new(40.0, 0.0, 0.0);
         perceive(&mut w, BLIND);
         assert!(tracked_by_party(&w, foe));
         assert!(!events(&mut w).iter().any(|e| e.0 == hero));
@@ -2248,11 +2260,11 @@ mod tests {
 
         // A hostile's level does not matter: the Attributes mirror 0x006B87DD reads is 0.0 for a creature outside the party (only
         // `RefreshCreatureAttributes` 0x0071E300 writes it), so Level 9 is tracked at rank 1; one not Trackable is never tracked.
-        let (mut w, _hero, foe) = tracking_world([40.0, 0.0, 0.0], 9.0);
+        let (mut w, _hero, foe) = tracking_world(Vec3::new(40.0, 0.0, 0.0), 9.0);
         hero_has(&mut w, 10.0, &[100_051]);
         perceive(&mut w, BLIND);
         assert!(tracked_by_party(&w, foe));
-        let (mut w, _hero, foe) = tracking_world([40.0, 0.0, 0.0], 8.0);
+        let (mut w, _hero, foe) = tracking_world(Vec3::new(40.0, 0.0, 0.0), 8.0);
         hero_has(&mut w, 10.0, &[100_051]);
         w.get_mut(foe).unwrap().state.insert("can_be_tracked", 0);
         perceive(&mut w, BLIND);
@@ -2262,7 +2274,7 @@ mod tests {
         const CASES: [(i32, f32); 4] = [(100_052, 10.0), (100_052, 11.0), (100_053, 12.0), (100_054, 60.0)];
         for (ability, level) in CASES {
             let tracked = true;
-            let (mut w, _hero, foe) = tracking_world([40.0, 0.0, 0.0], level);
+            let (mut w, _hero, foe) = tracking_world(Vec3::new(40.0, 0.0, 0.0), level);
             hero_has(&mut w, 10.0, &[ability]);
             perceive(&mut w, BLIND);
             assert_eq!(tracked_by_party(&w, foe), tracked, "{ability} {level}");
@@ -2276,7 +2288,7 @@ mod tests {
     #[test]
     fn a_members_level_total_is_read_as_is_and_truncated() {
         for (level, tracked) in [(8.9, true), (9.0, false)] {
-            let (mut w, _hero, member) = tracking_world([40.0, 0.0, 0.0], level);
+            let (mut w, _hero, member) = tracking_world(Vec3::new(40.0, 0.0, 0.0), level);
             w.get_mut(member)
                 .unwrap()
                 .state
@@ -2294,9 +2306,9 @@ mod tests {
 
     #[test]
     fn sense_darkspawn_tracks_race_7_at_42_6_m() {
-        let (mut w, hero, ogre) = tracking_world([40.0, 0.0, 0.0], 30.0);
+        let (mut w, hero, ogre) = tracking_world(Vec3::new(40.0, 0.0, 0.0), 30.0);
         let area = w.get(ogre).unwrap().area;
-        let other = w.add(ObjectType::Creature, "e", "e", area, [41.0, 0.0, 0.0]);
+        let other = w.add(ObjectType::Creature, "e", "e", area, Vec3::new(41.0, 0.0, 0.0));
         w.get_mut(other).unwrap().state.insert("group", 1);
         w.get_mut(ogre).unwrap().state.insert("race", 7);
         hero_has(&mut w, 5.0, &[4050]);
@@ -2309,7 +2321,7 @@ mod tests {
 
     #[test]
     fn survival_4_raises_appear_for_a_seen_stealthed_every_update() {
-        let (mut w, hero, foe) = tracking_world([5.0, 0.0, 0.0], 1.0);
+        let (mut w, hero, foe) = tracking_world(Vec3::new(5.0, 0.0, 0.0), 1.0);
         w.get_mut(foe).unwrap().state.insert("stealth", 1);
         hero_has(&mut w, 1.0, &[100_054]);
         perceive(&mut w, SEE);
@@ -2325,7 +2337,7 @@ mod tests {
     #[test]
     fn the_tracking_is_stored_and_worked_out_again_only_where_the_exe_does() {
         // 0x00631F30's six callers (COMBAT.md, "When 0x00631F30 runs"); nothing else refreshes it, a level-up not.
-        let (mut w, hero, _) = tracking_world([40.0, 0.0, 0.0], 8.0);
+        let (mut w, hero, _) = tracking_world(Vec3::new(40.0, 0.0, 0.0), 8.0);
         hero_has(&mut w, 10.0, &[100_051]);
         assert_eq!(survival(&w).detect, 8);
         // A level-up is not a caller: the stored threshold stays what it was.
@@ -2373,17 +2385,17 @@ mod tests {
     /// neutral 40 m away, tracked by Survival, is not in the hero's `IsPerceiving`.
     #[test]
     fn a_creature_the_party_tracks_is_not_perceived_by_the_leader_until_in_its_own_range() {
-        let (mut w, hero, foe) = tracking_world([40.0, 0.0, 0.0], 8.0);
+        let (mut w, hero, foe) = tracking_world(Vec3::new(40.0, 0.0, 0.0), 8.0);
         hero_has(&mut w, 10.0, &[100_054]);
         perceive(&mut w, SEE);
         assert!(tracked_by_party(&w, foe) && !perceives(&w, hero, foe));
         assert!(events(&mut w).is_empty());
         // The set is made afresh each pass: out of the party's range it is let go.
-        w.get_mut(foe).unwrap().position = [75.0, 0.0, 0.0];
+        w.get_mut(foe).unwrap().position = Vec3::new(75.0, 0.0, 0.0);
         perceive(&mut w, SEE);
         assert!(!tracked_by_party(&w, foe));
         // In the leader's own range it is perceived, with its APPEAR.
-        w.get_mut(foe).unwrap().position = [20.0, 0.0, 0.0];
+        w.get_mut(foe).unwrap().position = Vec3::new(20.0, 0.0, 0.0);
         perceive(&mut w, SEE);
         assert!(perceives(&w, hero, foe));
     }
@@ -2391,7 +2403,7 @@ mod tests {
     #[test]
     fn a_creature_out_of_the_perceivers_rooms_view_is_let_go() {
         // IsStillPerceived (0x006A8D60) asks `CRoom::SeesRoom` first: out of the rooms' view, lost within 60 m.
-        let (mut w, _, me, foe) = setup(1, [10.0, 0.0, 0.0]);
+        let (mut w, _, me, foe) = setup(1, Vec3::new(10.0, 0.0, 0.0));
         perceive(&mut w, SEE);
         assert!(perceives(&w, me, foe));
         events(&mut w);
@@ -2405,10 +2417,10 @@ mod tests {
     /// controlled creature's losing it clears the mark; a creature taken by one outside the party is not marked.
     #[test]
     fn the_party_marks_what_it_perceives() {
-        let (mut w, _, me, foe) = setup(1, [10.0, 0.0, 0.0]);
+        let (mut w, _, me, foe) = setup(1, Vec3::new(10.0, 0.0, 0.0));
         perceive(&mut w, SEE);
         assert!(perceives(&w, me, foe) && !w.get(foe).unwrap().creature.seen_by_party);
-        let (mut w, _, me, foe) = setup(1, [10.0, 0.0, 0.0]);
+        let (mut w, _, me, foe) = setup(1, Vec3::new(10.0, 0.0, 0.0));
         w.get_mut(me)
             .unwrap()
             .state
@@ -2416,7 +2428,7 @@ mod tests {
         w.party_state.selection = vec![me];
         perceive(&mut w, SEE);
         assert!(w.get(foe).unwrap().creature.seen_by_party);
-        w.get_mut(foe).unwrap().position = [90.0, 0.0, 0.0];
+        w.get_mut(foe).unwrap().position = Vec3::new(90.0, 0.0, 0.0);
         perceive(&mut w, SEE);
         assert!(!perceives(&w, me, foe));
         assert!(!w.get(foe).unwrap().creature.seen_by_party);
@@ -2426,12 +2438,12 @@ mod tests {
     fn a_non_combatant_raises_and_hears_no_appear_unless_the_other_is_in_the_party() {
         // UpdatePerception is skipped for `Combatant` 1 (0x006BE4B0), and SendPerceptionAppear (0x006AFCF0) sends nothing
         // when either has it, the other not being an active party member, nor when the perceiver switched type 25 off.
-        let (mut w, _, me, foe) = setup(1, [10.0, 0.0, 0.0]);
+        let (mut w, _, me, foe) = setup(1, Vec3::new(10.0, 0.0, 0.0));
         w.get_mut(foe).unwrap().state.insert("combatant", 1);
         perceive(&mut w, SEE);
         assert!(perceives(&w, me, foe), "kept in the list all the same");
         assert!(events(&mut w).iter().all(|e| e.1 != APPEAR));
-        let (mut w, _, me, _) = setup(1, [10.0, 0.0, 0.0]);
+        let (mut w, _, me, _) = setup(1, Vec3::new(10.0, 0.0, 0.0));
         w.get_mut(me).unwrap().disabled_events.insert(APPEAR);
         perceive(&mut w, SEE);
         assert!(events(&mut w).iter().all(|e| e.0 != me));
@@ -2442,11 +2454,11 @@ mod tests {
         // 0x006B8B3B-0x006B8B88: not built for a lost creature that is not ACTIVE in the party when the perceiver's or
         // its own `Combatant` (+0xBD4) is 1, nor when the perceiver has type 26 switched off (0x00698490).
         let lose = |change: &dyn Fn(&mut World, u32, u32)| {
-            let (mut w, _, me, foe) = setup(1, [10.0, 0.0, 0.0]);
+            let (mut w, _, me, foe) = setup(1, Vec3::new(10.0, 0.0, 0.0));
             perceive(&mut w, SEE);
             events(&mut w);
             change(&mut w, me, foe);
-            w.get_mut(foe).unwrap().position = [60.0, 0.0, 0.0];
+            w.get_mut(foe).unwrap().position = Vec3::new(60.0, 0.0, 0.0);
             perceive(&mut w, SEE);
             let lost = !perceives(&w, me, foe);
             (lost, events(&mut w).iter().any(|e| e.0 == me && e.1 == DISAPPEAR))
@@ -2477,22 +2489,25 @@ mod tests {
     /// `Distance2D` (0x0067A000) is the root of dx² + dy², the difference's lanes 0 and 1 (0x0067A01D, 0x0067A021).
     #[test]
     fn distance_2d_is_the_ground_distance() {
-        assert_eq!(distance_2d([0.0, 0.0, 0.0], [3.0, 4.0, 0.0]), 5.0);
-        assert_eq!(distance_2d([1.0, 2.0, 0.0], [-2.0, -2.0, 0.0]), 5.0);
-        assert_eq!(distance_2d([7.0, -1.0, 0.0], [7.0, -1.0, 0.0]), 0.0);
+        assert_eq!(distance_2d(Vec3::new(0.0, 0.0, 0.0), Vec3::new(3.0, 4.0, 0.0)), 5.0);
+        assert_eq!(distance_2d(Vec3::new(1.0, 2.0, 0.0), Vec3::new(-2.0, -2.0, 0.0)), 5.0);
+        assert_eq!(distance_2d(Vec3::new(7.0, -1.0, 0.0), Vec3::new(7.0, -1.0, 0.0)), 0.0);
     }
 
     /// The z term is 0 squared (`FLDZ`, 0x0067A02D to 0x0067A031): height never counts.
     #[test]
     fn distance_2d_ignores_height() {
-        assert_eq!(distance_2d([2.0, 3.0, 0.0], [2.0, 3.0, 100.0]), 0.0);
-        assert_eq!(distance_2d([0.0, 0.0, -50.0], [3.0, 4.0, 1000.0]), 5.0);
+        assert_eq!(distance_2d(Vec3::new(2.0, 3.0, 0.0), Vec3::new(2.0, 3.0, 100.0)), 0.0);
+        assert_eq!(
+            distance_2d(Vec3::new(0.0, 0.0, -50.0), Vec3::new(3.0, 4.0, 1000.0)),
+            5.0
+        );
     }
 
     /// Each difference is squared (0x0067A025, 0x0067A029), so the order of the points does not matter.
     #[test]
     fn distance_2d_is_symmetric() {
-        let (a, b) = ([1.25, -7.5, 3.0], [-40.0, 12.125, -9.0]);
+        let (a, b) = (Vec3::new(1.25, -7.5, 3.0), Vec3::new(-40.0, 12.125, -9.0));
         assert_eq!(distance_2d(a, b), distance_2d(b, a));
     }
 
@@ -2501,30 +2516,39 @@ mod tests {
     /// rounded to a float first (4097² to 16785408) would give a sum of 16785410 and a distance of 4097.0.
     #[test]
     fn distance_2d_rounds_the_exact_sum_once_then_the_root() {
-        assert_eq!(distance_2d([0.0, 0.0, 0.0], [4097.0, 1.5, 0.0]), 4097.0 + 1.0 / 2048.0);
+        assert_eq!(
+            distance_2d(Vec3::new(0.0, 0.0, 0.0), Vec3::new(4097.0, 1.5, 0.0)),
+            4097.0 + 1.0 / 2048.0
+        );
     }
 
     /// A sum past a float's range is infinite once stored (0x0067A033), though the difference fits a float.
     #[test]
     fn distance_2d_overflows_to_infinity() {
-        assert_eq!(distance_2d([0.0, 0.0, 0.0], [3e19, 0.0, 0.0]), f32::INFINITY);
+        assert_eq!(
+            distance_2d(Vec3::new(0.0, 0.0, 0.0), Vec3::new(3e19, 0.0, 0.0)),
+            f32::INFINITY
+        );
     }
 
     /// A NaN in x or y gives NaN, which no "closer than" test passes (CanPerceive's `JP`, 0x006A2C9B); z is never read.
     #[test]
     fn distance_2d_nan_in_the_plane_only() {
-        assert!(distance_2d([f32::NAN, 0.0, 0.0], [1.0, 0.0, 0.0]).is_nan());
-        assert!(distance_2d([0.0, 0.0, 0.0], [1.0, f32::NAN, 0.0]).is_nan());
-        assert_eq!(distance_2d([0.0, 0.0, f32::NAN], [3.0, 4.0, 0.0]), 5.0);
+        assert!(distance_2d(Vec3::new(f32::NAN, 0.0, 0.0), Vec3::new(1.0, 0.0, 0.0)).is_nan());
+        assert!(distance_2d(Vec3::new(0.0, 0.0, 0.0), Vec3::new(1.0, f32::NAN, 0.0)).is_nan());
+        assert_eq!(
+            distance_2d(Vec3::new(0.0, 0.0, f32::NAN), Vec3::new(3.0, 4.0, 0.0)),
+            5.0
+        );
     }
 
     /// TriggerPerception's `CanPerceive` (0x006A2BB0) takes the other only strictly under 60.0 (0x006A2C8D) by
     /// `Distance2D`: however far above, within it on the ground is in; 60 on the ground is out.
     #[test]
     fn trigger_perception_measures_60_on_the_ground_alone() {
-        let (mut w, _, me, foe) = setup(1, [59.0, 0.0, 200.0]);
+        let (mut w, _, me, foe) = setup(1, Vec3::new(59.0, 0.0, 200.0));
         assert_eq!(call(&mut w, me, TRIGGER_PERCEPTION, &[O(me), O(foe)]), [I(1)]);
-        let (mut w, _, me, foe) = setup(1, [36.0, 48.0, 0.0]);
+        let (mut w, _, me, foe) = setup(1, Vec3::new(36.0, 48.0, 0.0));
         assert_eq!(call(&mut w, me, TRIGGER_PERCEPTION, &[O(me), O(foe)]), [I(0)]);
         assert!(!perceives(&w, me, foe));
     }
@@ -2533,14 +2557,14 @@ mod tests {
     /// `Distance2D` whatever the height, and lost at exactly that distance on the ground.
     #[test]
     fn staying_perceived_measures_keep_range_on_the_ground() {
-        let (mut w, _, me, foe) = setup(1, [10.0, 0.0, 0.0]);
+        let (mut w, _, me, foe) = setup(1, Vec3::new(10.0, 0.0, 0.0));
         perceive(&mut w, SEE);
         events(&mut w);
-        w.get_mut(foe).unwrap().position = [36.0, 47.0, -300.0];
+        w.get_mut(foe).unwrap().position = Vec3::new(36.0, 47.0, -300.0);
         perceive(&mut w, SEE);
         assert!(events(&mut w).is_empty() && perceives(&w, me, foe));
-        w.get_mut(foe).unwrap().position = [36.0, 48.0, 0.0];
-        assert_eq!(distance_2d([0.0; 3], [36.0, 48.0, 0.0]), KEEP_RANGE);
+        w.get_mut(foe).unwrap().position = Vec3::new(36.0, 48.0, 0.0);
+        assert_eq!(distance_2d(Vec3::ZERO, Vec3::new(36.0, 48.0, 0.0)), KEEP_RANGE);
         perceive(&mut w, SEE);
         assert_eq!(
             events(&mut w),
@@ -2552,11 +2576,11 @@ mod tests {
     /// strictly (0x006A8E5C-0x006A8E65): height does not count, and exactly the range is out.
     #[test]
     fn still_perceived_in_own_range_by_the_ground_distance() {
-        let (mut w, _, me, foe) = setup(1, [10.0, 0.0, 0.0]);
+        let (mut w, _, me, foe) = setup(1, Vec3::new(10.0, 0.0, 0.0));
         w.get_mut(me).unwrap().creature.perception_range = 20.0;
-        w.get_mut(foe).unwrap().position = [12.0, 16.0, 500.0];
+        w.get_mut(foe).unwrap().position = Vec3::new(12.0, 16.0, 500.0);
         assert!(!still_perceived_in_own_range(&w, me, foe, SEE, SEE));
-        w.get_mut(foe).unwrap().position = [11.0, 16.0, 500.0];
+        w.get_mut(foe).unwrap().position = Vec3::new(11.0, 16.0, 500.0);
         assert!(still_perceived_in_own_range(&w, me, foe, SEE, SEE));
     }
 
@@ -2582,9 +2606,9 @@ mod tests {
 
     /// A party member (state `follower_state` 1, the party's ACTIVE) of group 0 at the origin and a creature of group 1, which
     /// the default matrix makes hostile to it, `at`.
-    fn member_and_foe(at: [f32; 3]) -> (World, u32, u32) {
+    fn member_and_foe(at: Vec3) -> (World, u32, u32) {
         let (mut w, area) = crate::test_support::world();
-        let me = crate::test_support::creature(&mut w, area, 0, [0.0; 3]);
+        let me = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
         w.get_mut(me).unwrap().state.insert("follower_state", 1);
         let foe = crate::test_support::creature(&mut w, area, 1, at);
         (w, me, foe)
@@ -2595,15 +2619,15 @@ mod tests {
     #[test]
     fn update_perception_announces_a_pending_creature_before_it_is_lost() {
         let (mut w, area) = crate::test_support::world();
-        let me = crate::test_support::creature(&mut w, area, 0, [0.0; 3]);
-        let other = crate::test_support::creature(&mut w, area, 0, [5.0, 0.0, 0.0]);
+        let me = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
+        let other = crate::test_support::creature(&mut w, area, 0, Vec3::new(5.0, 0.0, 0.0));
         perceive_all(&mut w);
         crate::test_support::events(&mut w);
         // SetGroupHostility(0, 2, TRUE), then `other` into group 2 (SetGroupId): it goes on `me`'s pending list.
         crate::test_support::call(&mut w, me, SET_GROUP_HOSTILITY, &[I(0), I(2), I(1)]);
         crate::test_support::call(&mut w, me, SET_GROUP_ID, &[O(other), I(2)]);
         // And it walks off past the 60 m kept range (0x006A8E65) before `me`'s next update.
-        w.get_mut(other).unwrap().position = [70.0, 0.0, 0.0];
+        w.get_mut(other).unwrap().position = Vec3::new(70.0, 0.0, 0.0);
         perceive_all(&mut w);
         let mine: Vec<_> = crate::test_support::events(&mut w)
             .into_iter()
@@ -2620,9 +2644,9 @@ mod tests {
     #[test]
     fn update_perception_loses_several_in_ascending_id() {
         let (mut w, area) = crate::test_support::world();
-        let me = crate::test_support::creature(&mut w, area, 0, [0.0; 3]);
-        let low = crate::test_support::creature(&mut w, area, 0, [70.0, 0.0, 0.0]);
-        let high = crate::test_support::creature(&mut w, area, 0, [0.0, 70.0, 0.0]);
+        let me = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
+        let low = crate::test_support::creature(&mut w, area, 0, Vec3::new(70.0, 0.0, 0.0));
+        let high = crate::test_support::creature(&mut w, area, 0, Vec3::new(0.0, 70.0, 0.0));
         w.get_mut(me).unwrap().creature.perceived = vec![high, low];
         perceive_all(&mut w);
         let lost: Vec<u32> = crate::test_support::events(&mut w)
@@ -2637,12 +2661,12 @@ mod tests {
     #[test]
     fn add_perceived_keeps_the_set_in_ascending_id() {
         let (mut w, area) = crate::test_support::world();
-        let me = crate::test_support::creature(&mut w, area, 0, [0.0; 3]);
-        let low = crate::test_support::creature(&mut w, area, 0, [70.0, 0.0, 0.0]);
-        let high = crate::test_support::creature(&mut w, area, 0, [5.0, 0.0, 0.0]);
+        let me = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
+        let low = crate::test_support::creature(&mut w, area, 0, Vec3::new(70.0, 0.0, 0.0));
+        let high = crate::test_support::creature(&mut w, area, 0, Vec3::new(5.0, 0.0, 0.0));
         perceive_all(&mut w);
         assert_eq!(w.get(me).unwrap().creature.perceived, [high]);
-        w.get_mut(low).unwrap().position = [6.0, 0.0, 0.0];
+        w.get_mut(low).unwrap().position = Vec3::new(6.0, 0.0, 0.0);
         perceive_all(&mut w);
         let set = &w.get(me).unwrap().creature.perceived;
         assert!(set.contains(&low) && set.windows(2).all(|p| p[0] < p[1]));
@@ -2652,7 +2676,7 @@ mod tests {
     /// longer exists (0x006B8B4F: the id resolves to none; `IsCreatureHostile` 0x0064B900 answers 0 for a null one).
     #[test]
     fn update_perception_reports_a_destroyed_hostile_as_not_hostile() {
-        let (mut w, me, foe) = member_and_foe([5.0, 0.0, 0.0]);
+        let (mut w, me, foe) = member_and_foe(Vec3::new(5.0, 0.0, 0.0));
         perceive_all(&mut w);
         crate::test_support::events(&mut w);
         assert!(w.get(me).unwrap().creature.perceived.contains(&foe));
@@ -2667,7 +2691,7 @@ mod tests {
     #[test]
     fn update_perception_arms_the_stealth_countdown_only_for_one_lost_to_stealth() {
         for (x, armed) in [(5.0, true), (70.0, false)] {
-            let (mut w, me, foe) = member_and_foe([x, 0.0, 0.0]);
+            let (mut w, me, foe) = member_and_foe(Vec3::new(x, 0.0, 0.0));
             w.get_mut(me).unwrap().creature.perceived = vec![foe];
             w.get_mut(foe).unwrap().state.insert("stealth", 1);
             perceive_all(&mut w);
@@ -2682,7 +2706,7 @@ mod tests {
     /// takes this path (0x006B887A), and int 1 its stealth (+0x7F0), while it stays out of the perceived set (0x006B890D).
     #[test]
     fn find_perception_newcomers_tells_a_stealthed_hostile_as_hostile() {
-        let (mut w, me, foe) = member_and_foe([5.0, 0.0, 0.0]);
+        let (mut w, me, foe) = member_and_foe(Vec3::new(5.0, 0.0, 0.0));
         w.get_mut(foe).unwrap().state.insert("stealth", 1);
         perceive_all(&mut w);
         let mine: Vec<_> = crate::test_support::events(&mut w)
@@ -2698,7 +2722,7 @@ mod tests {
     /// (0x006B324D) and still marks it, so its selection ring is drawn.
     #[test]
     fn add_perceived_0x006b3240_marks_a_stealthed_hostile_seen_by_the_party() {
-        let (mut w, me, foe) = member_and_foe([5.0, 0.0, 0.0]);
+        let (mut w, me, foe) = member_and_foe(Vec3::new(5.0, 0.0, 0.0));
         w.get_mut(foe).unwrap().state.insert("stealth", 1);
         crate::test_support::set_health(&mut w, me, 10.0);
         crate::test_support::set_health(&mut w, foe, 10.0);
@@ -2724,7 +2748,7 @@ mod tests {
             let hero = w.hero();
             w.get_mut(hero).unwrap().active = true;
             crate::test_support::set_health(&mut w, hero, 10.0);
-            let ogre = crate::test_support::creature(&mut w, area, 1, [40.0, 0.0, 0.0]);
+            let ogre = crate::test_support::creature(&mut w, area, 1, Vec3::new(40.0, 0.0, 0.0));
             crate::test_support::set_health(&mut w, ogre, 10.0);
             w.get_mut(ogre).unwrap().state.insert("race", 7);
             w.get_mut(ogre).unwrap().state.insert("can_be_tracked", trackable);
@@ -2745,7 +2769,7 @@ mod tests {
     /// one already there, so two changes of the groups' hostility before the creature's update announce it twice.
     #[test]
     fn queue_perceived_of_group_pushes_without_a_contains_check() {
-        let (mut w, me, foe) = member_and_foe([5.0, 0.0, 0.0]);
+        let (mut w, me, foe) = member_and_foe(Vec3::new(5.0, 0.0, 0.0));
         perceive_all(&mut w);
         crate::test_support::events(&mut w);
         crate::test_support::call(&mut w, me, SET_GROUP_HOSTILITY, &[I(0), I(1), I(0)]);
@@ -2764,8 +2788,8 @@ mod tests {
     fn get_perceived_creature_list_0x006b33c4_takes_only_filters_0_and_1() {
         let (mut w, area) = crate::test_support::world();
         let hero = w.hero();
-        let seer = crate::test_support::creature(&mut w, area, 0, [0.0; 3]);
-        let seen = crate::test_support::creature(&mut w, area, 0, [2.0, 0.0, 0.0]);
+        let seer = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
+        let seen = crate::test_support::creature(&mut w, area, 0, Vec3::new(2.0, 0.0, 0.0));
         let gone = 0x7777;
         w.get_mut(seer).unwrap().creature.perceived = vec![gone, seen];
         let list = |w: &mut World, filter| match &crate::test_support::call(w, hero, 169, &[O(seer), I(filter)])[..] {
@@ -2781,6 +2805,7 @@ mod tests {
 #[cfg(test)]
 // Contracts of the explore mode's marking of the aimed area, through core's public API (the exe's address in each name).
 mod mark_aimed_area_tests {
+    use crate::math::Vec3;
     use crate::{ObjectType, RoomMask, World, creatures_near, rebuild_creature_trees};
 
     /// GameModeExplore::MarkAimedArea 0x00710B90 (0x00710E09): the creatures of the second pass come only from the area's room query
@@ -2789,18 +2814,24 @@ mod mark_aimed_area_tests {
     #[test]
     fn game_mode_explore_mark_aimed_area_0x00710b90_meets_only_the_creatures_the_room_query_returns() {
         let mut w = World::default();
-        let area = w.add(ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
-        let near = w.add(ObjectType::Creature, "near", "near", area, [3.0, 0.0, 0.0]);
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let near = w.add(ObjectType::Creature, "near", "near", area, Vec3::new(3.0, 0.0, 0.0));
         // The aiming creature is the controlled one: its area's tree is the one World_Update rebuilds (0x00686C31).
         w.party_state.selection = vec![near];
-        let high = w.add(ObjectType::Creature, "high", "high", area, [0.0, 0.0, 9.0]);
-        let homeless = w.add(ObjectType::Creature, "homeless", "homeless", area, [1.0, 0.0, 0.0]);
+        let high = w.add(ObjectType::Creature, "high", "high", area, Vec3::new(0.0, 0.0, 9.0));
+        let homeless = w.add(
+            ObjectType::Creature,
+            "homeless",
+            "homeless",
+            area,
+            Vec3::new(1.0, 0.0, 0.0),
+        );
         assert!(
-            creatures_near(&w, area, RoomMask::ALL, [0.0; 3], 6.0).is_empty(),
+            creatures_near(&w, area, RoomMask::ALL, Vec3::ZERO, 6.0).is_empty(),
             "no tree built"
         );
         rebuild_creature_trees(&mut w, &|_, _, id| id != homeless, &|_, _| RoomMask::ALL);
-        let met = creatures_near(&w, area, RoomMask::ALL, [0.0; 3], 6.0);
+        let met = creatures_near(&w, area, RoomMask::ALL, Vec3::ZERO, 6.0);
         assert!(met.contains(&near));
         assert!(!met.contains(&high), "the distance is the sphere's, not the ground's");
         assert!(!met.contains(&homeless), "a creature in no room is not in the tree");

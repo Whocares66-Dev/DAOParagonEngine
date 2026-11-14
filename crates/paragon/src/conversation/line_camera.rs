@@ -3,16 +3,17 @@
 //! pose (camera/rig.rs) when the line's rig holds the camera.
 
 use crate::coords::to_bevy;
+use crate::vector::{ToCore, ToGlam};
 use bevy::prelude::*;
 
 /// Where a creature's eyes are from its feet (`CCCreature::EyesLocal` 0x006A1BF0, `paragon_core::staging::eyes_local`): the
 /// bind places of its eye nodes in the model, not the bones' places as animated, turned about z by its facing (the rotation
 /// `PlaceDialogueCamera` 0x0068D4B0 puts them through; a creature stands upright, so only its yaw).
 fn eyes_from(bind: &crate::world::level::EyeBind, facing: Vec3) -> Vec3 {
-    let eyes = paragon_core::staging::eyes_local(|name| bind.0.get(name).map(|p| p.to_array()));
+    let eyes = paragon_core::staging::eyes_local(|name| bind.0.get(name).map(|p| p.core()));
     let flat = facing.truncate().normalize_or(Vec2::Y);
     // The model faces +y: x goes to (fy, -fx) and y to (fx, fy).
-    let [x, y, z] = eyes;
+    let paragon_core::math::Vec3 { x, y, z } = eyes;
     Vec3::new(x * flat.y + y * flat.x, -x * flat.x + y * flat.y, z)
 }
 
@@ -100,13 +101,9 @@ pub(crate) fn dialogue_view(
         .is_some_and(|o| o.kind == paragon_core::ObjectType::Creature);
     // A creature's eyes (its nodes' bind places, turned by its facing); anything else is given none (its (0, 0, 1)).
     let eyes = creature.then(|| eyes_from(binds.get(speaker_entity).unwrap_or(&Default::default()), facing));
-    let (from, look) = paragon_core::staging::dialogue_shot(
-        at.to_array(),
-        facing.to_array(),
-        eyes.map(|e| e.to_array()),
-        partner.map(|(_, p)| p.to_array()),
-    );
-    let (from, look) = (Vec3::from_array(from), Vec3::from_array(look));
+    let (from, look) =
+        paragon_core::staging::dialogue_shot(at.core(), facing.core(), eyes.core(), partner.map(|(_, p)| p.core()));
+    let (from, look) = (from.glam(), look.glam());
     origin.0 = dialogue.current_line().map(|(file, line, ..)| (file, line, from));
     // No window with a size yet: nothing is drawn, and the camera has no aspect to divide by.
     let Some(aspect) = pillarbox.aspect() else { return };

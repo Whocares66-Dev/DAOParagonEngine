@@ -594,6 +594,7 @@ mod tests {
     use super::*;
     use crate::commands::{CommandData, EXECUTE_EFFECT};
     use crate::effects::{DURATION_DEATH, DURATION_TEMPORARY, EffectData};
+    use crate::math::Vec3;
 
     /// anim_base rows of the tests: a loop and a one-shot (`Type` bit 0).
     const LOOP_ROW: i32 = 600;
@@ -645,7 +646,7 @@ mod tests {
         /// Fixture: the animation of both.
         const ANIMATION: i32 = 250;
         let mut world = World::default();
-        let holder = world.add(crate::ObjectType::Creature, "h", "", 0, [0.0; 3]);
+        let holder = world.add(crate::ObjectType::Creature, "h", "", 0, Vec3::ZERO);
         let listed = effect(LISTED, KIND, ANIMATION);
         let refused = EffectData {
             invalid: true,
@@ -675,7 +676,7 @@ mod tests {
         /// Fixture: the animation of every effect.
         const ANIMATION: i32 = 250;
         let mut world = World::default();
-        let holder = world.add(crate::ObjectType::Creature, "h", "", 0, [0.0; 3]);
+        let holder = world.add(crate::ObjectType::Creature, "h", "", 0, Vec3::ZERO);
         let o = world.get_mut(holder).unwrap();
         o.effects.push(effect(1, LOW, ANIMATION));
         o.effects.push(effect(2, HIGH, ANIMATION));
@@ -692,7 +693,7 @@ mod tests {
         /// Fixture: the animation.
         const ANIMATION: i32 = 250;
         let mut world = World::default();
-        let holder = world.add(crate::ObjectType::Creature, "h", "", 0, [0.0; 3]);
+        let holder = world.add(crate::ObjectType::Creature, "h", "", 0, Vec3::ZERO);
         let o = world.get_mut(holder).unwrap();
         assert!(top_animation_effect(o).is_none());
         o.effects.push(effect(1, NO_ROW, ANIMATION));
@@ -710,7 +711,7 @@ mod tests {
         /// Fixture: the animation.
         const ANIMATION: i32 = 250;
         let mut world = World::default();
-        let c = world.add(ObjectType::Creature, "c", "", 0, [0.0; 3]);
+        let c = world.add(ObjectType::Creature, "c", "", 0, Vec3::ZERO);
         let e = EffectData {
             duration_type: DURATION_INSTANT,
             ..effect(1, KIND, ANIMATION)
@@ -734,7 +735,7 @@ mod tests {
         assert!(e.priority > 0);
         assert_eq!(animation_priority(&e), 0);
         let mut world = World::default();
-        let c = world.add(ObjectType::Creature, "c", "", 0, [0.0; 3]);
+        let c = world.add(ObjectType::Creature, "c", "", 0, Vec3::ZERO);
         world.get_mut(c).unwrap().effects.push(e);
         assert!(top_animation_effect(world.get(c).unwrap()).is_none());
         assert!(!update_execute_effect(&mut world, c));
@@ -750,7 +751,7 @@ mod tests {
         /// Fixture: the animation.
         const ANIMATION: i32 = 250;
         let mut world = World::default();
-        let holder = world.add(crate::ObjectType::Creature, "h", "", 0, [0.0; 3]);
+        let holder = world.add(crate::ObjectType::Creature, "h", "", 0, Vec3::ZERO);
         let o = world.get_mut(holder).unwrap();
         o.effects.push(effect(1, HIGH, ANIMATION));
         o.effects.push(effect(2, LOW, ANIMATION));
@@ -793,8 +794,8 @@ mod tests {
             ..effect(id, EFFECT_KNOCKDOWN, LOOP_ROW)
         };
         let mut world = World::default();
-        let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
-        let holder = world.add(ObjectType::Creature, "c", "c", area, [0.0; 3]);
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let holder = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
         let new = sync(NEW, PRIORITY);
         assert!(try_start_effect_animation(&world, &Sync, holder, &new));
         // Not sync: no ability.
@@ -828,8 +829,8 @@ mod tests {
     #[test]
     fn a_32_is_saved_with_its_sub_action_51() {
         let mut world = World::default();
-        let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
-        let c = world.add(ObjectType::Creature, "c", "", area, [0.0; 3]);
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let c = world.add(ObjectType::Creature, "c", "", area, Vec3::ZERO);
         assert!(execute_effect_subaction(&world, c).is_none());
         let mut shown = effect(1, 1041, 250);
         shown.ability = 13002;
@@ -847,8 +848,8 @@ mod tests {
     #[test]
     fn a_raised_death_is_saved_with_flags_1_and_3() {
         let mut world = World::default();
-        let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
-        let c = world.add(ObjectType::Creature, "c", "", area, [0.0; 3]);
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let c = world.add(ObjectType::Creature, "c", "", area, Vec3::ZERO);
         /// Fixture: the death effect's type (EFFECT_TYPE_DEATH).
         const DEATH_TYPE: i32 = 7;
         /// Fixture: the death effect's id.
@@ -873,11 +874,11 @@ mod tests {
     #[test]
     fn a_32_under_way_is_begun_once() {
         let mut world = World::default();
-        let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
         // The hero in the area: the creature is at an AI level, so its update runs.
         let hero = world.hero();
         world.get_mut(hero).unwrap().area = area;
-        let c = world.add(ObjectType::Creature, "c", "", area, [0.0; 3]);
+        let c = world.add(ObjectType::Creature, "c", "", area, Vec3::ZERO);
         world.get_mut(c).unwrap().effects.push(effect(1, 1041, 250));
         assert!(start_execute_effect(&mut world, c, &Rows, None));
         for _ in 0..5 {
@@ -893,11 +894,11 @@ mod tests {
     #[test]
     fn execute_effect_ends_when_no_effect_is_left_to_show() {
         let mut world = World::default();
-        let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
         // The hero in the area: the creature is at an AI level, so its update runs.
         let hero = world.hero();
         world.get_mut(hero).unwrap().area = area;
-        let c = world.add(ObjectType::Creature, "c", "", area, [0.0; 3]);
+        let c = world.add(ObjectType::Creature, "c", "", area, Vec3::ZERO);
         world.add_command(
             c,
             CommandData {
@@ -1005,7 +1006,7 @@ mod tests {
     #[test]
     fn a_living_body_under_a_death_effect_is_put_to_death_at_its_update() {
         let mut world = World::default();
-        let c = world.add(ObjectType::Creature, "c", "", world.module(), [0.0; 3]);
+        let c = world.add(ObjectType::Creature, "c", "", world.module(), Vec3::ZERO);
         world.set_dead_for_test(c, false);
         let mut death = effect(1, 1027, 271);
         death.duration_type = DURATION_DEATH;
@@ -1016,7 +1017,7 @@ mod tests {
         assert!(death_hold(&mut world, c, &Rows, Some(LOOP_ROW)));
         assert!(world.creature_dead(c));
         // Without the death effect on top, nothing.
-        let other = world.add(ObjectType::Creature, "o", "", world.module(), [0.0; 3]);
+        let other = world.add(ObjectType::Creature, "o", "", world.module(), Vec3::ZERO);
         world.set_dead_for_test(other, false);
         world.get_mut(other).unwrap().effects.push(effect(2, 1027, 271));
         assert!(!death_hold(&mut world, other, &Rows, Some(LOOP_ROW)));

@@ -23,6 +23,7 @@
 
 use crate::audio::mixer::{Listener, Mixer, Spatial, VoiceId, VoiceSpec};
 use crate::audio::soundbank::{EventRef, Part, Repeat, parts, rand};
+use crate::vector::{ToCore, ToGlam};
 use bevy::prelude::*;
 use daolib_sys::AreaSound;
 use paragon_core::GameMode;
@@ -44,9 +45,9 @@ struct Region {
     /// Its outline on the ground, which `inside` tests.
     outline: Vec<Vec2>,
     /// Its corners in the world, x, y and z (+0x490).
-    corners: Vec<[f32; 3]>,
+    corners: Vec<paragon_core::math::Vec3>,
     /// Its place (+0x120).
-    at: [f32; 3],
+    at: paragon_core::math::Vec3,
     /// Its radius (+0x530, core's `audio_volume_radius`).
     radius: f32,
 }
@@ -104,7 +105,7 @@ impl Object {
         let order = self.pannable.ai_update(
             seconds,
             mode,
-            listener.at.to_array(),
+            listener.at.core(),
             PannableRegion {
                 at: region.at,
                 radius: region.radius,
@@ -116,7 +117,7 @@ impl Object {
         );
         match order {
             Some(PannableOrder::Position(at) | PannableOrder::Panned { position: at, .. }) => {
-                self.heard = Vec3::from_array(at);
+                self.heard = at.glam();
             }
             None => {}
         }
@@ -136,7 +137,7 @@ impl Object {
 
 /// A trigger volume holds a point by `CCTrigger::ContainsPoint` 0x00799130.
 fn inside(p: Vec2, outline: &[Vec2]) -> bool {
-    paragon_core::use_rules::contains_point([p.x, p.y], &outline.iter().map(|v| [v.x, v.y]).collect::<Vec<_>>())
+    paragon_core::use_rules::contains_point(p.core(), &outline.iter().map(|v| v.core()).collect::<Vec<_>>())
 }
 
 /// A sound object's flags as `play_sounds` knows them: in the world (the area is shown), with an instance.
@@ -346,11 +347,11 @@ fn area_sounds(shown: Res<crate::world::level::AreaToShow>, mut ambience: ResMut
     }
     for (i, t) in area.triggers.iter().enumerate().filter(|(_, t)| t.kind == 4) {
         // Its corners as the outline places them (its place added, not turned), with their heights.
-        let at = t.placed.at.to_array();
-        let corners: Vec<[f32; 3]> = t
+        let at = t.placed.at.core();
+        let corners: Vec<paragon_core::math::Vec3> = t
             .geometry
             .iter()
-            .map(|p| (t.placed.at + Vec3::from_array(*p)).to_array())
+            .map(|p| (t.placed.at + Vec3::from_array(*p)).core())
             .collect();
         let region = || Region {
             outline: t.outline.clone(),

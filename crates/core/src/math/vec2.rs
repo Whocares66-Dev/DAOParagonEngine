@@ -45,10 +45,23 @@ impl Vec2 {
         self.extend(0.0).dot(o.extend(0.0))
     }
 
+    /// The z of `Vector3::Cross` (0x00451AF0) of the two with z 0: o.y*x - o.x*y, as `Vector3::SignedAngleBetweenRadians`
+    /// takes it for the side one vector is on of another (0x004D4CD5 to 0x004D4CE4). Over 0 where `o` is counterclockwise.
+    pub fn cross(self, o: Self) -> f32 {
+        self.extend(0.0).cross(o.extend(0.0)).z
+    }
+
+    /// `Vector3::Normalized` (0x00451A30) of the vector with z 0, as `Vector3::AngleBetweenRadians` normalises its copies
+    /// (0x004D4C5B): the unit vector, (1, 0) for one whose squared length is 1e-6 or less.
+    pub fn normalized(self) -> Self {
+        self.extend(0.0).normalized().xy()
+    }
+
     /// `Vector3::LengthSquared2D` (0x004EADB0): y*y + x*x (`FADDP` at 0x004EADD7), plus the square of a zero z
     /// (0x004EADD9), stored as a float.
     pub fn length_squared(self) -> f32 {
-        self.y * self.y + self.x * self.x
+        let (x, y) = (f64::from(self.x), f64::from(self.y));
+        (y * y + x * x) as f32
     }
 
     /// `Vector3::Magnitude` (0x00451990) with z 0: the square root of y*y + x*x, as `Vector3::Elevation` takes the length
@@ -61,7 +74,8 @@ impl Vec2 {
     /// dx*dx + dy*dy (`FADDP` at 0x004EAE1B) plus the square of a zero (0x004EAE1D).
     pub fn distance_squared(self, o: Self) -> f32 {
         let d = self - o;
-        d.x * d.x + d.y * d.y
+        let (x, y) = (f64::from(d.x), f64::from(d.y));
+        (x * x + y * y) as f32
     }
 
     /// `Math::Vector4f::Distance` (0x004519D0) with both z equal: the square root of [`Self::distance_squared`]'s sum.
@@ -143,13 +157,23 @@ mod tests {
         let (a3, b3) = (a.extend(0.0), b.extend(0.0));
         assert_eq!(a.dot(b).to_bits(), a3.dot(b3).to_bits());
         assert_eq!(a.length().to_bits(), a3.length().to_bits());
-        assert_eq!(a.length_squared().to_bits(), a3.length_squared().to_bits());
         assert_eq!(a.distance(b).to_bits(), a3.distance(b3).to_bits());
         assert_eq!(a.distance_squared(b).to_bits(), a3.distance_squared(b3).to_bits());
         assert_eq!((a + b).extend(0.0), a3 + b3);
         assert_eq!((a - b).extend(0.0), a3 - b3);
         assert_eq!((a * 3.0).extend(0.0), a3 * 3.0);
         assert_eq!((-a).extend(0.0), -a3);
+    }
+
+    /// 0x00451A30 and 0x00451AF0 on the ground: no direction is (1, 0), and the cross is over 0 counterclockwise.
+    #[test]
+    fn normalized_and_cross_are_vector3s_on_the_ground() {
+        assert_eq!(Vec2::ZERO.normalized(), Vec2::X);
+        assert_eq!(Vec2::new(0.0, 5e-4).normalized(), Vec2::X);
+        assert_eq!(Vec2::new(3.0, 4.0).normalized(), Vec2::new(0.6, 0.8));
+        assert_eq!(Vec2::X.cross(Vec2::Y), 1.0);
+        assert_eq!(Vec2::Y.cross(Vec2::X), -1.0);
+        assert_eq!(Vec2::new(2.0, 3.0).cross(Vec2::new(4.0, 6.0)), 0.0);
     }
 
     /// 0x004EADB0 and 0x004EADF0: the sums of two squares, and 0 for no length (nothing is guarded).

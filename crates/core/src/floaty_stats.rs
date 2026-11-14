@@ -56,7 +56,7 @@ pub fn is_object_near_camera_focus(world: &World, object: u32) -> bool {
     let Some(origin) = world.layout_origin else {
         return false;
     };
-    let (dx, dy) = (origin[0] - o.position[0], origin[1] - o.position[1]);
+    let (dx, dy) = (origin.x - o.position.x, origin.y - o.position.y);
     dx * dx + dy * dy < NEAR_FOCUS_SQUARED
 }
 
@@ -255,11 +255,12 @@ pub const APPEARANCE_HEIGHT: f32 = 1.8;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::math::Vec3;
 
     /// Fixture: where the hero stands, 50 m from the layout's point at the origin in 2-D (a 3-4-5 triangle times ten).
-    const FAR_AT: [f32; 3] = [30.0, 40.0, 100.0];
+    const FAR_AT: Vec3 = Vec3::new(30.0, 40.0, 100.0);
     /// Fixture: a place just under 50 m from it in 2-D.
-    const NEAR_AT: [f32; 3] = [30.0, 39.9, 100.0];
+    const NEAR_AT: Vec3 = Vec3::new(30.0, 39.9, 100.0);
 
     /// `IsObjectNearCameraFocus` (0x007C4AE0): measured from the layout's point, refused with no layout (0x007C4B2D) or for a creature
     /// whose byte +0xCFC is clear (0x007C4B14), true under 50 m in 2-D (0x00B22B0C) and not at it.
@@ -267,11 +268,17 @@ mod tests {
     fn is_object_near_camera_focus_measures_from_the_layouts_point() {
         let mut world = World::default();
         let hero = world.hero();
-        let area = world.add(ObjectType::Area, "area", "", crate::vm::value::OBJECT_INVALID, [0.0; 3]);
+        let area = world.add(
+            ObjectType::Area,
+            "area",
+            "",
+            crate::vm::value::OBJECT_INVALID,
+            Vec3::ZERO,
+        );
         world.get_mut(hero).unwrap().area = area;
         world.get_mut(hero).unwrap().position = FAR_AT;
         assert!(!is_object_near_camera_focus(&world, hero), "no layout");
-        world.layout_origin = Some([0.0, 0.0, 0.0]);
+        world.layout_origin = Some(Vec3::new(0.0, 0.0, 0.0));
         assert!(
             !is_object_near_camera_focus(&world, hero),
             "50 m in 2-D is not under 2500"
@@ -337,7 +344,7 @@ mod tests {
 
     /// A creature in area 1 with health current 40.9 of a base 50.7.
     fn creature(world: &mut World) -> u32 {
-        let id = world.add(ObjectType::Creature, "c", "", 1, [0.0; 3]);
+        let id = world.add(ObjectType::Creature, "c", "", 1, Vec3::ZERO);
         let o = world.get_mut(id).unwrap();
         o.properties
             .insert((crate::combat::HEALTH, crate::world::properties::CURRENT), 40.9);
@@ -350,7 +357,7 @@ mod tests {
     #[test]
     fn stats_floaty_update_0x00764e40_a_non_creature_sends_the_name_and_zeros() {
         let mut world = World::default();
-        let placeable = world.add(ObjectType::Placeable, "p", "", 1, [0.0; 3]);
+        let placeable = world.add(ObjectType::Placeable, "p", "", 1, Vec3::ZERO);
         let none = StatsNumbers {
             flags: STATS_NAME,
             ..StatsNumbers::default()

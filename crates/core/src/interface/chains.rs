@@ -248,12 +248,13 @@ pub fn ability_chains(f: &mut Functions<'_>, creature: u32, kind: i32, mode: i32
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::math::Vec3;
     use crate::world::{ObjectType, World};
 
     /// A world with a creature whose skills' list (+0x70C) and other list (+0x728) hold the headers given.
     fn creature(skills: &[i16], talents: &[i16]) -> (World, u32) {
         let mut w = World::default();
-        let c = w.add(ObjectType::Creature, "c", "c", 0, [0.0; 3]);
+        let c = w.add(ObjectType::Creature, "c", "c", 0, Vec3::ZERO);
         let o = w.get_mut(c).unwrap();
         o.creature.minimized_skill_headers = skills.to_vec();
         o.creature.minimized_talent_headers = talents.to_vec();
@@ -334,7 +335,7 @@ mod tests {
     #[test]
     fn show_ability_header_0x006b0980_reaches_only_a_creature() {
         let mut w = World::default();
-        let p = w.add(ObjectType::Placeable, "p", "p", 0, [0.0; 3]);
+        let p = w.add(ObjectType::Placeable, "p", "p", 0, Vec3::ZERO);
         w.get_mut(p).unwrap().creature.minimized_skill_headers = vec![5];
         show(&mut w, p, SHOW_HEADER_SKILL_TYPE, 5);
         show(&mut w, p + 1000, SHOW_HEADER_SKILL_TYPE, 5);
@@ -410,7 +411,7 @@ mod tests {
     #[test]
     fn hide_ability_header_reaches_only_a_creature() {
         let mut w = World::default();
-        let p = w.add(ObjectType::Placeable, "p", "p", 0, [0.0; 3]);
+        let p = w.add(ObjectType::Placeable, "p", "p", 0, Vec3::ZERO);
         hide(&mut w, p, SHOW_HEADER_SKILL_TYPE, 5);
         hide(&mut w, p + 1000, SHOW_HEADER_SKILL_TYPE, 5);
         assert_eq!(lists(&w, p), (vec![], vec![]));

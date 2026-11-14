@@ -33,6 +33,8 @@
 //! constrained climbing; other creatures met while their interaction is on, walk.rs `obstacles`), and moved each frame by
 //! 0x006B6880 ([`step`]); 0x006B2220 reads its place back into the creature.
 
+use crate::math::Vec2;
+use crate::math::Vec3;
 /// The step a capsule climbs (the step offset, 0x006B1ED0's descriptor).
 pub const STEP_OFFSET: f32 = 0.5;
 /// How far short of what it meets the capsule stops (the contact offset, the descriptor's skin width).
@@ -59,28 +61,28 @@ const SLIDE_DECAY: f32 = 3.0;
 /// VANILLA (1): what is left of a way is slid along a surface only while it is shorter than this.
 const SLIDE_SHORTER_THAN: f32 = 0.5;
 /// Up is z.
-const UP: [f32; 3] = [0.0, 0.0, 1.0];
+const UP: Vec3 = Vec3::new(0.0, 0.0, 1.0);
 
 /// What a sweep met: where along the motion, the surface's normal there (toward the capsule), the touch's place, and
 /// whether it was another controller.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Touch {
     pub t: f32,
-    pub normal: [f32; 3],
-    pub point: [f32; 3],
+    pub normal: Vec3,
+    pub point: Vec3,
     pub controller: bool,
 }
 
 /// The world a controller is swept through: the earliest touch of a vertical capsule (from `p0` up `height`, of
 /// `radius`) moved by `motion`, none where it meets nothing.
 pub trait Scene {
-    fn sweep(&self, p0: [f32; 3], height: f32, radius: f32, motion: [f32; 3]) -> Option<Touch>;
+    fn sweep(&self, p0: Vec3, height: f32, radius: f32, motion: Vec3) -> Option<Touch>;
 }
 
 /// A controller's capsule (`SweptCapsule`): its centre, its radius and the height between its caps' centres.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Volume {
-    pub centre: [f32; 3],
+    pub centre: Vec3,
     pub radius: f32,
     pub height: f32,
 }
@@ -92,8 +94,8 @@ impl Volume {
     }
 
     /// The lower end of its segment.
-    fn p0(&self) -> [f32; 3] {
-        [self.centre[0], self.centre[1], self.centre[2] - self.height * 0.5]
+    fn p0(&self) -> Vec3 {
+        Vec3::new(self.centre.x, self.centre.y, self.centre.z - self.height * 0.5)
     }
 }
 
@@ -105,62 +107,38 @@ pub struct Flags {
     pub down: bool,
 }
 
-fn add(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
-    [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
-}
-fn sub(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
-    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
-}
-fn scale(a: [f32; 3], s: f32) -> [f32; 3] {
-    [a[0] * s, a[1] * s, a[2] * s]
-}
-fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-}
-fn magnitude(a: [f32; 3]) -> f32 {
-    dot(a, a).sqrt()
-}
-/// `PxVec3::normalize`: a nil vector stays nil.
-fn normalize(a: [f32; 3]) -> [f32; 3] {
-    let l = magnitude(a);
-    if l > 0.0 { scale(a, 1.0 / l) } else { a }
-}
-fn is_zero(a: [f32; 3]) -> bool {
-    a == [0.0; 3]
+/// `PxVec3::normalize` (PhysX's, not the exe's `Vector3::Normalized`): a nil vector stays nil.
+fn normalize(a: Vec3) -> Vec3 {
+    let l = a.length();
+    if l > 0.0 { a * (1.0 / l) } else { a }
 }
 
 /// `decomposeVector` (`CctUtils.h`): `dir`'s part along `normal` and the rest.
-fn decompose_vector(dir: [f32; 3], normal: [f32; 3]) -> ([f32; 3], [f32; 3]) {
-    let normal_compo = scale(normal, dot(dir, normal));
-    (normal_compo, sub(dir, normal_compo))
+fn decompose_vector(dir: Vec3, normal: Vec3) -> (Vec3, Vec3) {
+    let normal_compo = normal * dir.dot(normal);
+    (normal_compo, dir - normal_compo)
 }
 
 /// `testSlope` (`CctUtils.h`): ground too steep to stand on.
-fn test_slope(normal: [f32; 3], slope_limit: f32) -> bool {
-    let dp = dot(normal, UP);
+fn test_slope(normal: Vec3, slope_limit: f32) -> bool {
+    let dp = normal.dot(UP);
     (0.0..slope_limit).contains(&dp)
 }
 
 /// `collisionResponse` with no bump and a friction of 1: the new target, the way left turned along the surface.
 /// VANILLA (1): only while the way left is under half a metre.
-fn collision_response(
-    target: [f32; 3],
-    current: [f32; 3],
-    current_dir: [f32; 3],
-    hit_normal: [f32; 3],
-    normalize_it: bool,
-) -> [f32; 3] {
+fn collision_response(target: Vec3, current: Vec3, current_dir: Vec3, hit_normal: Vec3, normalize_it: bool) -> Vec3 {
     // computeReflexionVector, then decomposeVector.
-    let reflect = normalize(sub(current_dir, scale(hit_normal, 2.0 * dot(current_dir, hit_normal))));
+    let reflect = normalize(current_dir - (hit_normal * (2.0 * current_dir.dot(hit_normal))));
     let (_, mut tangent_compo) = decompose_vector(reflect, hit_normal);
-    let amplitude = magnitude(sub(target, current));
+    let amplitude = (target - current).length();
     if amplitude >= SLIDE_SHORTER_THAN {
         return current;
     }
     if normalize_it {
         tangent_compo = normalize(tangent_compo);
     }
-    add(current, scale(tangent_compo, amplitude))
+    current + (tangent_compo * amplitude)
 }
 
 /// Which pass a sweep is (`SweepPass`).
@@ -182,7 +160,7 @@ pub struct SweepTest {
     hit_non_walkable: bool,
     /// `STF_VALIDATE_TRIANGLE_DOWN` and `mContactNormalDownPass`: the fall met something that is not a controller.
     validate_triangle_down: bool,
-    contact_normal_down_pass: [f32; 3],
+    contact_normal_down_pass: Vec3,
     /// `mContactPointHeight`.
     contact_point_height: f32,
 }
@@ -194,29 +172,29 @@ impl SweepTest {
         &mut self,
         scene: &dyn Scene,
         volume: &mut Volume,
-        direction: [f32; 3],
+        direction: Vec3,
         mut max_iter: u32,
         min_dist: f32,
         pass: SweepPass,
     ) -> (bool, u32) {
-        if is_zero(direction) {
+        if direction == Vec3::ZERO {
             return (false, 0);
         }
         let mut has_moved = false;
         let mut current_position = volume.centre;
-        let mut target_orientation = add(current_position, direction);
+        let mut target_orientation = current_position + direction;
         let mut nb_collisions = 0u32;
         while max_iter > 0 {
             max_iter -= 1;
-            let mut current_direction = sub(target_orientation, current_position);
-            let length = magnitude(current_direction);
+            let mut current_direction = target_orientation - current_position;
+            let length = current_direction.length();
             // VANILLA (8): the pass ends under the least distance (PhysX 5: at it too).
             if length < min_dist {
                 break;
             }
-            current_direction = scale(current_direction, 1.0 / length);
+            current_direction *= 1.0 / length;
             // "If velocity is against the original velocity, stop dead to avoid tiny oscillations in sloping corners."
-            if dot(current_direction, direction) <= 0.0 {
+            if current_direction.dot(direction) <= 0.0 {
                 break;
             }
             has_moved = true;
@@ -225,12 +203,7 @@ impl SweepTest {
                 centre: current_position,
                 ..*volume
             };
-            let Some(contact) = scene.sweep(
-                probe.p0(),
-                volume.height,
-                volume.radius,
-                scale(current_direction, reach),
-            ) else {
+            let Some(contact) = scene.sweep(probe.p0(), volume.height, volume.radius, current_direction * reach) else {
                 current_position = target_orientation;
                 break;
             };
@@ -245,10 +218,10 @@ impl SweepTest {
                 self.contact_normal_down_pass = contact.normal;
             }
             nb_collisions += 1;
-            self.contact_point_height = dot(contact.point, UP);
+            self.contact_point_height = contact.point.dot(UP);
             let distance = contact.t * reach;
             if distance > SKIN {
-                current_position = add(current_position, scale(current_direction, distance - SKIN));
+                current_position += current_direction * (distance - SKIN);
             }
             let mut world_normal = contact.normal;
             if self.walk_experiment {
@@ -273,7 +246,7 @@ impl SweepTest {
         &mut self,
         scene: &dyn Scene,
         volume: &mut Volume,
-        direction: [f32; 3],
+        direction: Vec3,
         step_offset: f32,
         min_dist: f32,
         constrained_climbing_mode: bool,
@@ -281,21 +254,21 @@ impl SweepTest {
         self.hit_non_walkable = false;
         let mut collision_flags = Flags::default();
         let mut step_offset = step_offset;
-        let original_height = dot(volume.centre, UP);
+        let original_height = volume.centre.dot(UP);
         let original_bottom_point = original_height - volume.half_height();
-        let dir_dot_up = dot(direction, UP);
+        let dir_dot_up = direction.dot(UP);
         if dir_dot_up > 0.0 {
             step_offset = 0.0;
         }
         let (normal_compo, side_vector) = decompose_vector(direction, UP);
         let (mut up_vector, mut down_vector) = if dir_dot_up <= 0.0 {
-            ([0.0; 3], normal_compo)
+            (Vec3::ZERO, normal_compo)
         } else {
-            (normal_compo, [0.0; 3])
+            (normal_compo, Vec3::ZERO)
         };
-        let side_vector_is_zero = is_zero(side_vector);
+        let side_vector_is_zero = side_vector == Vec3::ZERO;
         if !side_vector_is_zero {
-            up_vector = add(up_vector, scale(UP, step_offset));
+            up_vector += UP * step_offset;
         }
         // Up pass. VANILLA (2): ten sweeps.
         if !self.walk_experiment {
@@ -303,7 +276,7 @@ impl SweepTest {
             if moved && nb > 0 {
                 collision_flags.up = true;
                 // Clamp the step offset so as not to undo more than was done.
-                let delta = dot(volume.centre, UP) - original_height;
+                let delta = volume.centre.dot(UP) - original_height;
                 if delta < step_offset {
                     step_offset = delta;
                 }
@@ -316,7 +289,7 @@ impl SweepTest {
         }
         // Down pass: the artificial up motion undone. VANILLA (5): in the walk experiment too.
         if !side_vector_is_zero {
-            down_vector = sub(down_vector, scale(UP, step_offset));
+            down_vector -= UP * step_offset;
         }
         self.validate_triangle_down = false;
         let (moved, nb) = self.do_sweep_test(scene, volume, down_vector, 1, min_dist, SweepPass::Down);
@@ -340,7 +313,7 @@ impl SweepTest {
             }
             // The walk experiment's recovery: back down by what was climbed and the fall.
             self.normalize_response = true;
-            let tmp = dot(volume.centre, UP);
+            let tmp = volume.centre.dot(UP);
             let delta = if tmp > original_height {
                 tmp - original_height
             } else {
@@ -352,7 +325,7 @@ impl SweepTest {
             } else {
                 min_dist
             };
-            self.do_sweep_test(scene, volume, scale(UP, -recover), MAX_ITER, md, SweepPass::Up);
+            self.do_sweep_test(scene, volume, UP * (-recover), MAX_ITER, md, SweepPass::Up);
             self.normalize_response = false;
         }
         Some(collision_flags)
@@ -364,7 +337,7 @@ impl SweepTest {
 pub fn move_controller(
     scene: &dyn Scene,
     volume: &mut Volume,
-    direction: [f32; 3],
+    direction: Vec3,
     step_offset: f32,
     min_dist: f32,
     constrained: bool,
@@ -388,7 +361,7 @@ pub struct Slide(pub f32);
 /// What one frame's move left: the capsule's feet, and whether it stands on something.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Stepped {
-    pub feet: [f32; 3],
+    pub feet: Vec3,
     pub grounded: bool,
     pub flags: Flags,
 }
@@ -403,18 +376,18 @@ pub struct Stepped {
 /// - The feet are the capsule's centre less its height over them (`above`).
 pub fn step(
     scene: &dyn Scene,
-    feet: [f32; 3],
-    to: [f32; 2],
+    feet: Vec3,
+    to: Vec2,
     above: f32,
     radius: f32,
     height: f32,
-    ground_normal: [f32; 3],
+    ground_normal: Vec3,
     slide: &mut Slide,
     dt: f32,
 ) -> Stepped {
     let way = displacement(feet, to, ground_normal, slide, dt);
     let start = Volume {
-        centre: [feet[0], feet[1], feet[2] + above],
+        centre: Vec3::new(feet.x, feet.y, feet.z + above),
         radius,
         height,
     };
@@ -425,21 +398,21 @@ pub fn step(
         flags = move_controller(scene, &mut volume, way, 0.0, MIN_DIST, true);
     }
     Stepped {
-        feet: [volume.centre[0], volume.centre[1], volume.centre[2] - above],
+        feet: Vec3::new(volume.centre.x, volume.centre.y, volume.centre.z - above),
         grounded: flags.down,
         flags,
     }
 }
 
 /// The game's per-frame displacement/slide state (0x006B6880), outside either physics-controller implementation.
-pub fn displacement(feet: [f32; 3], to: [f32; 2], ground_normal: [f32; 3], slide: &mut Slide, dt: f32) -> [f32; 3] {
-    let mut way = [to[0] - feet[0], to[1] - feet[1], FALL];
-    if ground_normal[2] < SLOPE_LIMIT {
+pub fn displacement(feet: Vec3, to: Vec2, ground_normal: Vec3, slide: &mut Slide, dt: f32) -> Vec3 {
+    let mut way = Vec3::new(to.x - feet.x, to.y - feet.y, FALL);
+    if ground_normal.z < SLOPE_LIMIT {
         slide.0 = (slide.0 + dt * SLIDE_GROWTH).min(SLIDE_MOST);
         if slide.0 > SLIDE_LEAST {
-            let downhill = normalize([ground_normal[0], ground_normal[1], 0.0]);
-            way[0] += downhill[0] * slide.0 * dt;
-            way[1] += downhill[1] * slide.0 * dt;
+            let downhill = normalize(Vec3::new(ground_normal.x, ground_normal.y, 0.0));
+            way.x += downhill.x * slide.0 * dt;
+            way.y += downhill.y * slide.0 * dt;
         }
     } else {
         slide.0 *= (1.0 - dt * SLIDE_DECAY).clamp(0.1, 0.9);
@@ -455,21 +428,21 @@ mod tests {
     /// plane's normal.
     struct Planes {
         /// (a point on it, its unit normal), solid on the side away from the normal.
-        planes: Vec<([f32; 3], [f32; 3])>,
+        planes: Vec<(Vec3, Vec3)>,
         /// Other controllers: (p0, height, radius).
-        capsules: Vec<([f32; 3], f32, f32)>,
+        capsules: Vec<(Vec3, f32, f32)>,
     }
 
     impl Scene for Planes {
-        fn sweep(&self, p0: [f32; 3], height: f32, radius: f32, motion: [f32; 3]) -> Option<Touch> {
+        fn sweep(&self, p0: Vec3, height: f32, radius: f32, motion: Vec3) -> Option<Touch> {
             let mut best: Option<Touch> = None;
-            let p1 = [p0[0], p0[1], p0[2] + height];
+            let p1 = Vec3::new(p0.x, p0.y, p0.z + height);
             for (at, n) in &self.planes {
                 // The capsule's point deepest along -n.
-                let end = if n[2] >= 0.0 { p0 } else { p1 };
-                let lowest = sub(end, scale(*n, radius));
-                let d0 = dot(sub(lowest, *at), *n);
-                let toward = dot(motion, *n);
+                let end = if n.z >= 0.0 { p0 } else { p1 };
+                let lowest = end - ((*n) * radius);
+                let d0 = (lowest - (*at)).dot(*n);
+                let toward = motion.dot(*n);
                 let t = if d0 <= 0.0 {
                     0.0
                 } else if toward < 0.0 {
@@ -480,7 +453,7 @@ mod tests {
                 if t > 1.0 {
                     continue;
                 }
-                let point = add(lowest, scale(motion, t));
+                let point = lowest + (motion * t);
                 if best.is_none_or(|b| t < b.t) {
                     best = Some(Touch {
                         t,
@@ -493,13 +466,13 @@ mod tests {
             for (q0, h, r) in &self.capsules {
                 // Vertical capsules moved level: their xy discs meet when the centres come within the radii's sum
                 // (their spans overlapping in z, as they do here).
-                let rel = [p0[0] - q0[0], p0[1] - q0[1]];
-                let m = [motion[0], motion[1]];
+                let rel = [p0.x - q0.x, p0.y - q0.y];
+                let m = [motion.x, motion.y];
                 let sum = radius + r;
                 let a = m[0] * m[0] + m[1] * m[1];
                 let b = 2.0 * (rel[0] * m[0] + rel[1] * m[1]);
                 let c = rel[0] * rel[0] + rel[1] * rel[1] - sum * sum;
-                let spans = p0[2] <= q0[2] + h + 2.0 * sum && q0[2] <= p0[2] + height + 2.0 * sum;
+                let spans = p0.z <= q0.z + h + 2.0 * sum && q0.z <= p0.z + height + 2.0 * sum;
                 if !spans || a == 0.0 {
                     continue;
                 }
@@ -511,9 +484,9 @@ mod tests {
                 if t > 1.0 || (c > 0.0 && b >= 0.0) {
                     continue;
                 }
-                let at = [p0[0] + m[0] * t, p0[1] + m[1] * t];
-                let n = normalize([at[0] - q0[0], at[1] - q0[1], 0.0]);
-                let point = [at[0] - n[0] * radius, at[1] - n[1] * radius, p0[2]];
+                let at = [p0.x + m[0] * t, p0.y + m[1] * t];
+                let n = normalize(Vec3::new(at[0] - q0.x, at[1] - q0.y, 0.0));
+                let point = Vec3::new(at[0] - n.x * radius, at[1] - n.y * radius, p0.z);
                 if best.is_none_or(|bt| t < bt.t) {
                     best = Some(Touch {
                         t,
@@ -527,8 +500,8 @@ mod tests {
         }
     }
 
-    fn floor() -> ([f32; 3], [f32; 3]) {
-        ([0.0, 0.0, 0.0], [0.0, 0.0, 1.0])
+    fn floor() -> (Vec3, Vec3) {
+        (Vec3::new(0.0, 0.0, 0.0), Vec3::new(0.0, 0.0, 1.0))
     }
 
     // A hero's capsule: radius 0.3, cylinder 0.9, centre 0.85 over the feet (paragon_core::Controller::new(1.7, 0.5)).
@@ -537,17 +510,17 @@ mod tests {
     const ABOVE: f32 = 0.85;
 
     /// Walked toward `to` as the host's mover gives each frame its step (walk.rs): 0.1 m from where the feet are.
-    fn walk(scene: &Planes, from: [f32; 3], to: [f32; 2], frames: u32) -> [f32; 3] {
+    fn walk(scene: &Planes, from: Vec3, to: Vec2, frames: u32) -> Vec3 {
         let mut feet = from;
         let mut slide = Slide::default();
         for _ in 0..frames {
-            let way = [to[0] - feet[0], to[1] - feet[1]];
-            let left = way[0].hypot(way[1]);
+            let way = to - feet.xy();
+            let left = way.x.hypot(way.y);
             let pace = left.min(0.1);
             let next = if left > 0.0 {
-                [feet[0] + way[0] / left * pace, feet[1] + way[1] / left * pace]
+                Vec2::new(feet.x + way.x / left * pace, feet.y + way.y / left * pace)
             } else {
-                [feet[0], feet[1]]
+                feet.xy()
             };
             feet = step(
                 scene,
@@ -556,7 +529,7 @@ mod tests {
                 ABOVE,
                 RADIUS,
                 HEIGHT,
-                [0.0, 0.0, 1.0],
+                Vec3::new(0.0, 0.0, 1.0),
                 &mut slide,
                 1.0 / 30.0,
             )
@@ -573,48 +546,48 @@ mod tests {
         };
         let s = step(
             &scene,
-            [0.0, 0.0, 0.0],
-            [0.1, 0.0],
+            Vec3::new(0.0, 0.0, 0.0),
+            Vec2::new(0.1, 0.0),
             ABOVE,
             RADIUS,
             HEIGHT,
-            [0.0, 0.0, 1.0],
+            Vec3::new(0.0, 0.0, 1.0),
             &mut Slide::default(),
             0.033,
         );
         assert!(s.grounded);
-        assert!((s.feet[0] - 0.1).abs() < 1e-4 && s.feet[1].abs() < 1e-5, "{:?}", s.feet);
+        assert!((s.feet.x - 0.1).abs() < 1e-4 && s.feet.y.abs() < 1e-5, "{:?}", s.feet);
         // The skin's gap: the capsule's bottom 0.1 over the floor puts the feet on it.
-        assert!(s.feet[2].abs() < 1e-4, "{:?}", s.feet);
+        assert!(s.feet.z.abs() < 1e-4, "{:?}", s.feet);
     }
 
     #[test]
     fn a_wall_across_the_way_stops_the_walker_a_skin_short() {
         // A wall at x = 1, facing -x.
         let scene = Planes {
-            planes: vec![floor(), ([1.0, 0.0, 0.0], [-1.0, 0.0, 0.0])],
+            planes: vec![floor(), (Vec3::new(1.0, 0.0, 0.0), Vec3::new(-1.0, 0.0, 0.0))],
             capsules: vec![],
         };
-        let feet = walk(&scene, [0.0, 0.0, 0.0], [3.0, 0.0], 30);
+        let feet = walk(&scene, Vec3::new(0.0, 0.0, 0.0), Vec2::new(3.0, 0.0), 30);
         // Its side stops the skin's 0.1 short of the wall: the centre at 1 - 0.3 - 0.1.
-        assert!((feet[0] - 0.6).abs() < 0.01, "{feet:?}");
-        assert!(feet[2].abs() < 1e-3, "{feet:?}");
+        assert!((feet.x - 0.6).abs() < 0.01, "{feet:?}");
+        assert!(feet.z.abs() < 1e-3, "{feet:?}");
     }
 
     #[test]
     fn a_wall_met_aslant_is_slid_along() {
         let scene = Planes {
-            planes: vec![floor(), ([1.0, 0.0, 0.0], [-1.0, 0.0, 0.0])],
+            planes: vec![floor(), (Vec3::new(1.0, 0.0, 0.0), Vec3::new(-1.0, 0.0, 0.0))],
             capsules: vec![],
         };
         // Toward (3, 3) from the origin, 45 degrees into the wall: it slides along it in y.
-        let feet = walk(&scene, [0.0, 0.0, 0.0], [3.0, 3.0], 60);
+        let feet = walk(&scene, Vec3::new(0.0, 0.0, 0.0), Vec2::new(3.0, 3.0), 60);
         // Met aslant, the skin is kept along the way: 0.1 cos 45 from the wall.
         assert!(
-            (feet[0] - (0.7 - SKIN * std::f32::consts::FRAC_1_SQRT_2)).abs() < 0.005,
+            (feet.x - (0.7 - SKIN * std::f32::consts::FRAC_1_SQRT_2)).abs() < 0.005,
             "{feet:?}"
         );
-        assert!(feet[1] > 2.0, "slid along the wall: {feet:?}");
+        assert!(feet.y > 2.0, "slid along the wall: {feet:?}");
     }
 
     #[test]
@@ -622,17 +595,17 @@ mod tests {
         // One frame's step of 1.5 m each way against the wall: the 1.2 m left past the touch is dropped, not slid
         // (VANILLA 1).
         let scene = Planes {
-            planes: vec![floor(), ([1.0, 0.0, 0.0], [-1.0, 0.0, 0.0])],
+            planes: vec![floor(), (Vec3::new(1.0, 0.0, 0.0), Vec3::new(-1.0, 0.0, 0.0))],
             capsules: vec![],
         };
         let s = step(
             &scene,
-            [0.0, 0.0, 0.0],
-            [1.5, 1.5],
+            Vec3::new(0.0, 0.0, 0.0),
+            Vec2::new(1.5, 1.5),
             ABOVE,
             RADIUS,
             HEIGHT,
-            [0.0, 0.0, 1.0],
+            Vec3::new(0.0, 0.0, 1.0),
             &mut Slide::default(),
             0.033,
         );
@@ -640,7 +613,7 @@ mod tests {
         // The touch is 0.7 sqrt 2 along the way; the capsule stops the skin short of it, along the way.
         let along = (0.7 * 2f32.sqrt() - SKIN) / 2f32.sqrt();
         assert!(
-            (s.feet[0] - along).abs() < 0.005 && (s.feet[1] - along).abs() < 0.005,
+            (s.feet.x - along).abs() < 0.005 && (s.feet.y - along).abs() < 0.005,
             "{:?}",
             s.feet
         );
@@ -651,33 +624,33 @@ mod tests {
         // A creature standing at (2, 0): radius 0.3, its p0 0.4 over the floor.
         let scene = Planes {
             planes: vec![floor()],
-            capsules: vec![([2.0, 0.0, 0.4], HEIGHT, RADIUS)],
+            capsules: vec![(Vec3::new(2.0, 0.0, 0.4), HEIGHT, RADIUS)],
         };
-        let feet = walk(&scene, [0.0, 0.0, 0.0], [4.0, 0.0], 40);
+        let feet = walk(&scene, Vec3::new(0.0, 0.0, 0.0), Vec2::new(4.0, 0.0), 40);
         // Head on: stopped the skin short of the radii's sum, 2 - 0.6 - 0.1.
-        assert!((feet[0] - 1.3).abs() < 0.02, "{feet:?}");
+        assert!((feet.x - 1.3).abs() < 0.02, "{feet:?}");
     }
 
     #[test]
     fn a_slope_steeper_than_sixty_degrees_is_not_walked_up() {
         // A slope of 70 degrees rising toward +x from x = 0.5, and a floor before it.
         let angle = 70f32.to_radians();
-        let n = [-angle.sin(), 0.0, angle.cos()];
+        let n = Vec3::new(-angle.sin(), 0.0, angle.cos());
         let scene = Planes {
-            planes: vec![floor(), ([0.5, 0.0, 0.0], n)],
+            planes: vec![floor(), (Vec3::new(0.5, 0.0, 0.0), n)],
             capsules: vec![],
         };
-        let feet = walk(&scene, [0.0, 0.0, 0.0], [3.0, 0.0], 60);
-        assert!(feet[2] < 0.15, "climbed the steep slope: {feet:?}");
+        let feet = walk(&scene, Vec3::new(0.0, 0.0, 0.0), Vec2::new(3.0, 0.0), 60);
+        assert!(feet.z < 0.15, "climbed the steep slope: {feet:?}");
         // A slope of 30 degrees is walked up.
         let angle = 30f32.to_radians();
-        let n = [-angle.sin(), 0.0, angle.cos()];
+        let n = Vec3::new(-angle.sin(), 0.0, angle.cos());
         let scene = Planes {
-            planes: vec![floor(), ([0.5, 0.0, 0.0], n)],
+            planes: vec![floor(), (Vec3::new(0.5, 0.0, 0.0), n)],
             capsules: vec![],
         };
-        let feet = walk(&scene, [0.0, 0.0, 0.0], [3.0, 0.0], 60);
-        assert!(feet[2] > 0.8, "did not climb the gentle slope: {feet:?}");
+        let feet = walk(&scene, Vec3::new(0.0, 0.0, 0.0), Vec2::new(3.0, 0.0), 60);
+        assert!(feet.z > 0.8, "did not climb the gentle slope: {feet:?}");
     }
 
     #[test]
@@ -688,12 +661,12 @@ mod tests {
         };
         let s = step(
             &scene,
-            [0.0, 0.0, 5.0],
-            [0.1, 0.0],
+            Vec3::new(0.0, 0.0, 5.0),
+            Vec2::new(0.1, 0.0),
             ABOVE,
             RADIUS,
             HEIGHT,
-            [0.0, 0.0, 1.0],
+            Vec3::new(0.0, 0.0, 1.0),
             &mut Slide::default(),
             0.033,
         );
@@ -708,11 +681,11 @@ mod tests {
         };
         let mut slide = Slide::default();
         // Ground leaning toward +x (its level part points downhill).
-        let n = normalize([0.9, 0.0, 0.3]);
+        let n = normalize(Vec3::new(0.9, 0.0, 0.3));
         let s = step(
             &scene,
-            [0.0, 0.0, 0.0],
-            [0.0, 0.0],
+            Vec3::new(0.0, 0.0, 0.0),
+            Vec2::new(0.0, 0.0),
             ABOVE,
             RADIUS,
             HEIGHT,
@@ -721,16 +694,16 @@ mod tests {
             0.1,
         );
         assert!((slide.0 - 0.5).abs() < 1e-6);
-        assert!((s.feet[0] - 0.05).abs() < 1e-4, "{:?}", s.feet);
+        assert!((s.feet.x - 0.05).abs() < 1e-4, "{:?}", s.feet);
         // On level ground it decays by 1 - 3 dt (0.7 at 0.1 s).
         step(
             &scene,
             s.feet,
-            [s.feet[0], s.feet[1]],
+            Vec2::new(s.feet.x, s.feet.y),
             ABOVE,
             RADIUS,
             HEIGHT,
-            [0.0, 0.0, 1.0],
+            Vec3::new(0.0, 0.0, 1.0),
             &mut slide,
             0.1,
         );

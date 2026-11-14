@@ -129,7 +129,7 @@ fn effects_of(effects: &[EffectData], now: f64) -> Vec<SavedEffect> {
                 bools: e.kept.as_ref().map(|k| k.engine_bools.clone()).unwrap_or_default(),
                 objects: e.engine.objects.clone(),
                 strings: e.kept.as_ref().map(|k| k.engine_strings.clone()).unwrap_or_default(),
-                vectors: e.engine.vectors.clone(),
+                vectors: e.engine.vectors.iter().map(|v| v.to_array()).collect(),
                 quaternions: e
                     .kept
                     .as_ref()
@@ -142,7 +142,7 @@ fn effects_of(effects: &[EffectData], now: f64) -> Vec<SavedEffect> {
                 bools: e.kept.as_ref().map(|k| k.bools.clone()).unwrap_or_default(),
                 objects: e.objects.clone(),
                 strings: e.strings.clone(),
-                vectors: e.vectors.clone(),
+                vectors: e.vectors.iter().map(|v| v.to_array()).collect(),
                 quaternions: e.kept.as_ref().map(|k| k.quaternions.clone()).unwrap_or_default(),
             },
         })
@@ -330,8 +330,8 @@ fn creature_of(world: &World, id: u32, hero: bool, live: Live<'_>) -> Option<Sav
             .as_ref()
             .map_or_else(|| o.resref.clone(), |p| p.name.clone()),
         tag: o.tag.clone(),
-        position: o.position,
-        orientation: o.saved_rotation(),
+        position: o.position.to_array(),
+        orientation: o.saved_rotation().to_array(),
         active: o.active,
         follower_state: state("follower_state").unwrap_or(0),
         event_script: o.script.clone(),
@@ -360,7 +360,7 @@ fn creature_of(world: &World, id: u32, hero: bool, live: Live<'_>) -> Option<Sav
         follower_locked: state("follower_locked").unwrap_or(0) != 0,
         follower_follow: state("follow_party_leader").unwrap_or(1) != 0,
         roam_radius: o.roam_radius,
-        roam_center: o.roam.as_ref().map_or([0.0; 3], |r| r.position),
+        roam_center: o.roam.as_ref().map_or([0.0; 3], |r| r.position.to_array()),
         // The pool reference (+0xB60): the name (0x405E) is the resource's, with its extension, as the exe's CreatePool keeps it.
         pool_name: o.creature.pool.as_ref().map(|p| p.name.clone()).unwrap_or_default(),
         pool_available: o.creature.pool.as_ref().map(|p| p.available),
@@ -462,8 +462,8 @@ fn placeable_of(world: &World, id: u32, o: &Object, live: Live<'_>) -> SavedPlac
         id,
         template: o.resref.clone(),
         tag: o.tag.clone(),
-        position: o.position,
-        orientation: o.saved_rotation(),
+        position: o.position.to_array(),
+        orientation: o.saved_rotation().to_array(),
         state: state(paragon_core::PLACEABLE_STATE).unwrap_or(0),
         useable: state("interactive").unwrap_or(1) != 0,
         active: o.active,
@@ -514,7 +514,7 @@ fn store_of(world: &World, id: u32, o: &Object) -> SavedStore {
         id,
         template: o.resref.clone(),
         tag: o.tag.clone(),
-        position: o.position,
+        position: o.position.to_array(),
         event_script: o.script.clone(),
         markup: Some(d.markup),
         markdown: Some(d.markdown),
@@ -595,8 +595,8 @@ pub(crate) fn area_of(
                         .to_string(),
                     template: o.resref.clone(),
                     tag: o.tag.clone(),
-                    position: o.position,
-                    orientation: o.saved_rotation(),
+                    position: o.position.to_array(),
+                    orientation: o.saved_rotation().to_array(),
                     active: o.active,
                     event_script: o.script.clone(),
                     // Each point less the trigger's place, x, y and z, as the engine's writer keeps it (0x00799E10).
@@ -614,8 +614,8 @@ pub(crate) fn area_of(
             ObjectType::Waypoint => out.waypoints.push(SavedWaypoint {
                 id,
                 tag: o.tag.clone(),
-                position: o.position,
-                orientation: o.saved_rotation(),
+                position: o.position.to_array(),
+                orientation: o.saved_rotation().to_array(),
                 active: o.active,
                 map_note: crate::ui::fog::map_note_of(o),
             }),
@@ -909,7 +909,7 @@ pub fn capture(
         // hero leading and Morrigan selected, SavegameSelectedCharacter 26306) keeps hers here, 0.8 m
         // from the hero's own record: `CCModule::WriteToSave` (0x005FEC00) writes the controlled creature's place (the player's
         // controlled creature, its position +0x120 and orientation +0x130) as the entry place.
-        entry_position: lead.position,
+        entry_position: lead.position.to_array(),
         entry_orientation: {
             let t = Quat::from_rotation_z(lead.facing().to_radians()) * Vec3::Y;
             [t.x, t.y, t.z]
@@ -1624,6 +1624,7 @@ mod plain_events_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::vector::ToCore;
 
     /// `ScriptVariableTable::WriteToSave` (0x00705A70) writes a variable only when its changed byte is set, and only the five
     /// types of `GetSaveLabelForType` (0x007024A0): a variable never set stays out, and a player or item-property variable is
@@ -1698,7 +1699,7 @@ mod tests {
     #[test]
     fn an_engine_written_variable_is_saved() {
         let mut world = World::default();
-        let c = world.add(ObjectType::Creature, "c", "c", 0, [0.0; 3]);
+        let c = world.add(ObjectType::Creature, "c", "c", 0, paragon_core::math::Vec3::ZERO);
         assert!(paragon_core::conversation::restore_ambient(&mut world, c, 4));
         let names: Vec<String> = script_variable_table_write_to_save(&world.get(c).unwrap().locals)
             .into_iter()
@@ -1753,7 +1754,13 @@ mod tests {
     fn a_creature_without_party_data_writes_no_quickbar() {
         let mut world = World::default();
         let module = world.module();
-        let c = world.add(paragon_core::ObjectType::Creature, "c", "c", module, [0.0; 3]);
+        let c = world.add(
+            paragon_core::ObjectType::Creature,
+            "c",
+            "c",
+            module,
+            paragon_core::math::Vec3::ZERO,
+        );
         assert!(!world.interface.quickbars.contains_key(&c));
         assert!(quickslots_of(&world, c).is_empty());
     }
@@ -1830,7 +1837,7 @@ mod tests {
             &save.campaign.entry_area,
             &save.campaign.entry_area,
             2,
-            [0.0; 3],
+            paragon_core::math::Vec3::ZERO,
         );
         savegame::adopt_party(&mut world, area);
         // The selection and the leader, as the host restores them (savegame.rs).
@@ -1888,7 +1895,13 @@ mod tests {
         let mut world = World::default();
         world.now = 10.0;
         world.set_clocks(day, ms, 0.0);
-        let area = world.add(ObjectType::Area, "tst100ar", "tst100ar", 2, [0.0; 3]);
+        let area = world.add(
+            ObjectType::Area,
+            "tst100ar",
+            "tst100ar",
+            2,
+            paragon_core::math::Vec3::ZERO,
+        );
         world.hero();
         savegame::adopt_party(&mut world, area);
         world.now = 10.0 + run;
@@ -1957,9 +1970,21 @@ mod tests {
         world.set_clocks(450_280, 5_610_030, 4_241.0);
         world.now = 50.0;
         let hero = world.hero();
-        let area = world.add(ObjectType::Area, "tst100ar", "tst100ar", 2, [0.0; 3]);
+        let area = world.add(
+            ObjectType::Area,
+            "tst100ar",
+            "tst100ar",
+            2,
+            paragon_core::math::Vec3::ZERO,
+        );
         savegame::adopt_party(&mut world, area);
-        let door = world.add(ObjectType::Placeable, "door", "door", area, [1.0, 2.0, 0.0]);
+        let door = world.add(
+            ObjectType::Placeable,
+            "door",
+            "door",
+            area,
+            Vec3::new(1.0, 2.0, 0.0).core(),
+        );
         for (o, seconds) in [(hero, 1.5), (hero, 2.0), (door, 0.5)] {
             world.add_command(
                 o,
@@ -1976,7 +2001,7 @@ mod tests {
             flags: vec![false, true],
             location: Some(paragon_core::Location {
                 area,
-                position: [3.0, 4.0, 0.0],
+                position: Vec3::new(3.0, 4.0, 0.0).core(),
                 facing: 90.0,
                 orientation: None,
             }),
@@ -2035,7 +2060,13 @@ mod tests {
         again.now = 900.0;
         again.set_clocks(read.world_timer.0, read.world_timer.1, f64::from(read.seconds_played));
         let hero2 = again.hero();
-        let area2 = again.add(ObjectType::Area, "tst100ar", "tst100ar", 2, [0.0; 3]);
+        let area2 = again.add(
+            ObjectType::Area,
+            "tst100ar",
+            "tst100ar",
+            2,
+            paragon_core::math::Vec3::ZERO,
+        );
         savegame::adopt_party(&mut again, area2);
         crate::save::savecommand::restore_commands(
             &mut again,
@@ -2074,9 +2105,21 @@ mod tests {
     #[test]
     fn approval_round_trips() {
         let mut world = World::default();
-        let area = world.add(ObjectType::Area, "tst100ar", "tst100ar", 2, [0.0; 3]);
+        let area = world.add(
+            ObjectType::Area,
+            "tst100ar",
+            "tst100ar",
+            2,
+            paragon_core::math::Vec3::ZERO,
+        );
         savegame::adopt_party(&mut world, area);
-        let id = world.add(ObjectType::Creature, "alistair", "alistair", area, [1.0, 2.0, 0.0]);
+        let id = world.add(
+            ObjectType::Creature,
+            "alistair",
+            "alistair",
+            area,
+            Vec3::new(1.0, 2.0, 0.0).core(),
+        );
         paragon_core::restore_follower_state(&mut world, id, 1);
         paragon_core::restore_approval(&mut world, &[(id as i32, 37, Some(555))]);
         let tree = savegame::SaveTree::default();
@@ -2090,9 +2133,21 @@ mod tests {
         assert_eq!(read.party.approval, first.party.approval);
         assert_eq!(read.party.approval_desc, first.party.approval_desc);
         let mut again = World::default();
-        let area2 = again.add(ObjectType::Area, "tst100ar", "tst100ar", 2, [0.0; 3]);
+        let area2 = again.add(
+            ObjectType::Area,
+            "tst100ar",
+            "tst100ar",
+            2,
+            paragon_core::math::Vec3::ZERO,
+        );
         savegame::adopt_party(&mut again, area2);
-        let id2 = again.add(ObjectType::Creature, "alistair", "alistair", area2, [1.0, 2.0, 0.0]);
+        let id2 = again.add(
+            ObjectType::Creature,
+            "alistair",
+            "alistair",
+            area2,
+            Vec3::new(1.0, 2.0, 0.0).core(),
+        );
         assert_eq!(id2, id);
         let records: Vec<(i32, i32, Option<u32>)> = read
             .party
@@ -2112,9 +2167,21 @@ mod tests {
     #[test]
     fn a_followers_locked_substate_and_follow_flags_come_back() {
         let mut world = World::default();
-        let area = world.add(ObjectType::Area, "tst100ar", "tst100ar", 2, [0.0; 3]);
+        let area = world.add(
+            ObjectType::Area,
+            "tst100ar",
+            "tst100ar",
+            2,
+            paragon_core::math::Vec3::ZERO,
+        );
         savegame::adopt_party(&mut world, area);
-        let id = world.add(ObjectType::Creature, "sten", "sten", area, [1.0, 2.0, 0.0]);
+        let id = world.add(
+            ObjectType::Creature,
+            "sten",
+            "sten",
+            area,
+            Vec3::new(1.0, 2.0, 0.0).core(),
+        );
         paragon_core::restore_follower_state(&mut world, id, 1);
         let saved = SavedCreature {
             follower_state: 1,
@@ -2137,11 +2204,17 @@ mod tests {
     #[test]
     fn follower_states_and_modes_round_trip() {
         let mut world = World::default();
-        let area = world.add(ObjectType::Area, "tst100ar", "tst100ar", 2, [0.0; 3]);
+        let area = world.add(
+            ObjectType::Area,
+            "tst100ar",
+            "tst100ar",
+            2,
+            paragon_core::math::Vec3::ZERO,
+        );
         savegame::adopt_party(&mut world, area);
         let states = [("sten", 1), ("morrigan", 2), ("wynne", 7)];
         for (tag, state) in states {
-            let id = world.add(ObjectType::Creature, tag, tag, area, [1.0, 2.0, 0.0]);
+            let id = world.add(ObjectType::Creature, tag, tag, area, Vec3::new(1.0, 2.0, 0.0).core());
             paragon_core::restore_follower_state(&mut world, id, state);
             if tag == "sten" {
                 world.get_mut(id).unwrap().creature.modal.extend([200, 201]);
@@ -2165,10 +2238,22 @@ mod tests {
 
         // Loaded as savegame.rs loads a member: the state and the modes, in a world of its own.
         let mut again = World::default();
-        let area2 = again.add(ObjectType::Area, "tst100ar", "tst100ar", 2, [0.0; 3]);
+        let area2 = again.add(
+            ObjectType::Area,
+            "tst100ar",
+            "tst100ar",
+            2,
+            paragon_core::math::Vec3::ZERO,
+        );
         savegame::adopt_party(&mut again, area2);
         for m in &read.party.pool {
-            let id = again.add(ObjectType::Creature, &m.template, &m.tag, area2, m.position);
+            let id = again.add(
+                ObjectType::Creature,
+                &m.template,
+                &m.tag,
+                area2,
+                paragon_core::math::Vec3::from_array(m.position),
+            );
             paragon_core::restore_follower_state(&mut again, id, m.follower_state);
             again
                 .get_mut(id)
@@ -2195,9 +2280,9 @@ mod tests {
     fn made_ammunition_is_not_saved() {
         use paragon_core::{ItemData, ItemTemplate, ObjectType};
         let mut world = World::default();
-        let c = world.add(ObjectType::Creature, "c", "c", u32::MAX, [0.0; 3]);
+        let c = world.add(ObjectType::Creature, "c", "c", u32::MAX, paragon_core::math::Vec3::ZERO);
         let mut item = |made: bool, slot: i32| {
-            let id = world.add(ObjectType::Item, "i", "i", u32::MAX, [0.0; 3]);
+            let id = world.add(ObjectType::Item, "i", "i", u32::MAX, paragon_core::math::Vec3::ZERO);
             let mut data = ItemData::of(&ItemTemplate::default());
             data.made = made;
             world.get_mut(id).unwrap().item = Some(data);
@@ -2216,10 +2301,10 @@ mod tests {
     fn a_backpacks_items_are_saved_at_their_index_in_the_list() {
         use paragon_core::{ItemData, ItemTemplate, ObjectType};
         let mut world = World::default();
-        let c = world.add(ObjectType::Creature, "c", "c", u32::MAX, [0.0; 3]);
+        let c = world.add(ObjectType::Creature, "c", "c", u32::MAX, paragon_core::math::Vec3::ZERO);
         let ids: Vec<u32> = (0..3)
             .map(|_| {
-                let id = world.add(ObjectType::Item, "i", "i", u32::MAX, [0.0; 3]);
+                let id = world.add(ObjectType::Item, "i", "i", u32::MAX, paragon_core::math::Vec3::ZERO);
                 world.get_mut(id).unwrap().item = Some(ItemData::of(&ItemTemplate::default()));
                 id
             })
@@ -2237,9 +2322,21 @@ mod tests {
     #[test]
     fn a_store_round_trips() {
         let mut world = World::default();
-        let area = world.add(ObjectType::Area, "tst100ar", "tst100ar", 2, [0.0; 3]);
+        let area = world.add(
+            ObjectType::Area,
+            "tst100ar",
+            "tst100ar",
+            2,
+            paragon_core::math::Vec3::ZERO,
+        );
         savegame::adopt_party(&mut world, area);
-        let store = world.add(ObjectType::Store, "store_tst", "store_tst", area, [4.0, 5.0, 0.0]);
+        let store = world.add(
+            ObjectType::Store,
+            "store_tst",
+            "store_tst",
+            area,
+            Vec3::new(4.0, 5.0, 0.0).core(),
+        );
         world.get_mut(store).unwrap().store = Some(paragon_core::StoreData {
             markup: 150,
             markdown: 50,
@@ -2284,9 +2381,21 @@ mod tests {
 
         // Loaded as level.rs places a saved store: a new id, its template's values, then the save's over them.
         let mut again = World::default();
-        let area2 = again.add(ObjectType::Area, "tst100ar", "tst100ar", 2, [0.0; 3]);
+        let area2 = again.add(
+            ObjectType::Area,
+            "tst100ar",
+            "tst100ar",
+            2,
+            paragon_core::math::Vec3::ZERO,
+        );
         savegame::adopt_party(&mut again, area2);
-        let store2 = again.add(ObjectType::Store, "store_tst", "store_tst", area2, saved.position);
+        let store2 = again.add(
+            ObjectType::Store,
+            "store_tst",
+            "store_tst",
+            area2,
+            paragon_core::math::Vec3::from_array(saved.position),
+        );
         again.get_mut(store2).unwrap().store = Some(paragon_core::StoreData {
             will_not_buy: vec![5],
             ..Default::default()
@@ -2310,10 +2419,22 @@ mod tests {
     #[test]
     fn an_area_of_effect_round_trips() {
         let mut world = World::default();
-        let area = world.add(ObjectType::Area, "tst100ar", "tst100ar", 2, [0.0; 3]);
+        let area = world.add(
+            ObjectType::Area,
+            "tst100ar",
+            "tst100ar",
+            2,
+            paragon_core::math::Vec3::ZERO,
+        );
         savegame::adopt_party(&mut world, area);
-        let aoe = world.add(ObjectType::AreaOfEffect, "", "", area, [4.0, 5.0, 0.5]);
-        let pad = world.add(ObjectType::Placeable, "pad", "pad", area, [4.0, 5.0, 0.5]);
+        let aoe = world.add(ObjectType::AreaOfEffect, "", "", area, Vec3::new(4.0, 5.0, 0.5).core());
+        let pad = world.add(
+            ObjectType::Placeable,
+            "pad",
+            "pad",
+            area,
+            Vec3::new(4.0, 5.0, 0.5).core(),
+        );
         {
             let o = world.get_mut(aoe).unwrap();
             o.set_facing(90.0);
@@ -2359,14 +2480,20 @@ mod tests {
         assert_eq!(&saved, s);
 
         let mut again = World::default();
-        let area2 = again.add(ObjectType::Area, "tst100ar", "tst100ar", 2, [0.0; 3]);
+        let area2 = again.add(
+            ObjectType::Area,
+            "tst100ar",
+            "tst100ar",
+            2,
+            paragon_core::math::Vec3::ZERO,
+        );
         savegame::adopt_party(&mut again, area2);
         let id = savegame::restore_aoe(&mut again, area2, &saved);
         assert_eq!(id, aoe);
         let o = again.get(id).unwrap();
         let a = o.aoe.as_ref().unwrap();
         assert_eq!(
-            (o.area, o.position, o.script.as_str(), o.tag.as_str()),
+            (o.area, o.position.to_array(), o.script.as_str(), o.tag.as_str()),
             (
                 area2,
                 [4.0, 5.0, 0.5],
@@ -2391,7 +2518,7 @@ mod tests {
         assert_eq!(&unturned, s);
 
         // A creature on it after the load: listed again by its crossing, with ENTER queued to the area of effect.
-        let c = again.add(ObjectType::Creature, "c", "c", area2, [4.2, 5.1, 0.5]);
+        let c = again.add(ObjectType::Creature, "c", "c", area2, Vec3::new(4.2, 5.1, 0.5).core());
         again.get_mut(c).unwrap().properties.insert((7, 3), 50.0);
         paragon_core::creatures_moved(&mut again);
         assert!(again.get(c).unwrap().creature.regions.contains(&id));
@@ -2409,9 +2536,21 @@ mod tests {
     #[test]
     fn an_items_effect_record_round_trips() {
         let mut world = World::default();
-        let area = world.add(ObjectType::Area, "tst100ar", "tst100ar", 2, [0.0; 3]);
+        let area = world.add(
+            ObjectType::Area,
+            "tst100ar",
+            "tst100ar",
+            2,
+            paragon_core::math::Vec3::ZERO,
+        );
         savegame::adopt_party(&mut world, area);
-        let store = world.add(ObjectType::Store, "store_tst", "store_tst", area, [4.0, 5.0, 0.0]);
+        let store = world.add(
+            ObjectType::Store,
+            "store_tst",
+            "store_tst",
+            area,
+            Vec3::new(4.0, 5.0, 0.0).core(),
+        );
         world.get_mut(store).unwrap().store = Some(paragon_core::StoreData::default());
         let mut f = paragon_core::Functions::new(&mut world);
         let boots = paragon_core::SavedItem {
@@ -2443,9 +2582,21 @@ mod tests {
 
         // Into a store: back in the record under its id, not applied.
         let mut again = World::default();
-        let area2 = again.add(ObjectType::Area, "tst100ar", "tst100ar", 2, [0.0; 3]);
+        let area2 = again.add(
+            ObjectType::Area,
+            "tst100ar",
+            "tst100ar",
+            2,
+            paragon_core::math::Vec3::ZERO,
+        );
         savegame::adopt_party(&mut again, area2);
-        let store2 = again.add(ObjectType::Store, "store_tst", "store_tst", area2, saved.position);
+        let store2 = again.add(
+            ObjectType::Store,
+            "store_tst",
+            "store_tst",
+            area2,
+            paragon_core::math::Vec3::from_array(saved.position),
+        );
         again.get_mut(store2).unwrap().store = Some(paragon_core::StoreData::default());
         savegame::apply_store(&mut paragon_core::Functions::new(&mut again), store2, &saved);
         let item = again.get(saved.items[0].id).expect("the item under its id");
@@ -2498,8 +2649,15 @@ mod tests {
         /// Fixture: x positions that put the later-made creature first.
         const FIXTURE_XS: [f32; 2] = [5.0, 1.0];
         let mut world = World::default();
-        let area = world.add(ObjectType::Area, "tst_area", "tst_area", 0, [0.0; 3]);
-        let [first, second] = FIXTURE_XS.map(|x| world.add(ObjectType::Creature, "c", "tst_c", area, [x, 0.0, 0.0]));
+        let area = world.add(
+            ObjectType::Area,
+            "tst_area",
+            "tst_area",
+            0,
+            paragon_core::math::Vec3::ZERO,
+        );
+        let [first, second] =
+            FIXTURE_XS.map(|x| world.add(ObjectType::Creature, "c", "tst_c", area, Vec3::new(x, 0.0, 0.0).core()));
         let fixtures = crate::world::area::Fixtures::default();
         let saved = area_of(&world, area, &fixtures, &|_, _| None).unwrap();
         assert_eq!(
@@ -2524,14 +2682,26 @@ mod tests {
     #[test]
     fn a_body_bag_its_corpse_and_the_groups_round_trip() {
         let mut world = World::default();
-        let area = world.add(ObjectType::Area, "tst_area", "tst_area", 0, [0.0; 3]);
-        let corpse = world.add(ObjectType::Creature, "dead_one", "tst_corpse", area, [1.0, 2.0, 0.0]);
+        let area = world.add(
+            ObjectType::Area,
+            "tst_area",
+            "tst_area",
+            0,
+            paragon_core::math::Vec3::ZERO,
+        );
+        let corpse = world.add(
+            ObjectType::Creature,
+            "dead_one",
+            "tst_corpse",
+            area,
+            Vec3::new(1.0, 2.0, 0.0).core(),
+        );
         let bag = world.add(
             ObjectType::Placeable,
             "gen_ip_bodybag",
             "gen_ip_bodybag",
             area,
-            [1.0, 2.0, 0.0],
+            Vec3::new(1.0, 2.0, 0.0).core(),
         );
         world.get_mut(corpse).unwrap().state.insert("body_bag", bag as i32);
         world.get_mut(corpse).unwrap().creature.decay.dead_ms = 45_000.0;
@@ -2547,14 +2717,20 @@ mod tests {
         assert_eq!(placeable.lootable_object, Some(corpse));
 
         let mut fresh = World::default();
-        let area = fresh.add(ObjectType::Area, "tst_area", "tst_area", 0, [0.0; 3]);
+        let area = fresh.add(
+            ObjectType::Area,
+            "tst_area",
+            "tst_area",
+            0,
+            paragon_core::math::Vec3::ZERO,
+        );
         let corpse = fresh.add_as(
             Some(corpse),
             ObjectType::Creature,
             "dead_one",
             "tst_corpse",
             area,
-            [0.0; 3],
+            paragon_core::math::Vec3::ZERO,
         );
         let bag = fresh.add_as(
             Some(bag),
@@ -2562,7 +2738,7 @@ mod tests {
             "gen_ip_bodybag",
             "gen_ip_bodybag",
             area,
-            [0.0; 3],
+            paragon_core::math::Vec3::ZERO,
         );
         {
             let mut f = paragon_core::Functions::new(&mut fresh);
@@ -2587,13 +2763,19 @@ mod tests {
         /// Fixture: the appearance the decayed bag keeps.
         const KEPT: i32 = 3;
         let mut world = World::default();
-        let area = world.add(ObjectType::Area, "tst_area", "tst_area", 0, [0.0; 3]);
+        let area = world.add(
+            ObjectType::Area,
+            "tst_area",
+            "tst_area",
+            0,
+            paragon_core::math::Vec3::ZERO,
+        );
         let bag = world.add(
             ObjectType::Placeable,
             "gen_ip_bodybag",
             "gen_ip_bodybag",
             area,
-            [1.0, 2.0, 0.0],
+            Vec3::new(1.0, 2.0, 0.0).core(),
         );
         world
             .get_mut(bag)
@@ -2604,14 +2786,20 @@ mod tests {
         assert_eq!(placeable.lootable_appearance, Some(3));
 
         let mut fresh = World::default();
-        let area = fresh.add(ObjectType::Area, "tst_area", "tst_area", 0, [0.0; 3]);
+        let area = fresh.add(
+            ObjectType::Area,
+            "tst_area",
+            "tst_area",
+            0,
+            paragon_core::math::Vec3::ZERO,
+        );
         let bag = fresh.add_as(
             Some(bag),
             ObjectType::Placeable,
             "gen_ip_bodybag",
             "gen_ip_bodybag",
             area,
-            [0.0; 3],
+            paragon_core::math::Vec3::ZERO,
         );
         {
             let mut f = paragon_core::Functions::new(&mut fresh);
@@ -2647,7 +2835,13 @@ mod tests {
             (new.unwrap(), old.unwrap())
         };
         let mut world = World::default();
-        let area = world.add(ObjectType::Area, "tst100ar", "tst100ar", 2, [0.0; 3]);
+        let area = world.add(
+            ObjectType::Area,
+            "tst100ar",
+            "tst100ar",
+            2,
+            paragon_core::math::Vec3::ZERO,
+        );
         savegame::adopt_party(&mut world, area);
         let hero = world.hero();
         let (new, old) = pack(&mut world);
@@ -2677,7 +2871,13 @@ mod tests {
         let read = read(&path).expect("read");
         let _ = std::fs::remove_file(path);
         let mut again = World::default();
-        let area = again.add(ObjectType::Area, "tst100ar", "tst100ar", 2, [0.0; 3]);
+        let area = again.add(
+            ObjectType::Area,
+            "tst100ar",
+            "tst100ar",
+            2,
+            paragon_core::math::Vec3::ZERO,
+        );
         savegame::adopt_party(&mut again, area);
         let party = again.party();
         {
@@ -2715,9 +2915,21 @@ mod tests {
         let mut world = World::default();
         world.set_clocks(450_280, 5_610_030, 10.0);
         world.now = 50.0;
-        let area = world.add(ObjectType::Area, "tst100ar", "tst100ar", 2, [0.0; 3]);
+        let area = world.add(
+            ObjectType::Area,
+            "tst100ar",
+            "tst100ar",
+            2,
+            paragon_core::math::Vec3::ZERO,
+        );
         savegame::adopt_party(&mut world, area);
-        let door = world.add(ObjectType::Placeable, "door", "door", area, [1.0, 2.0, 0.0]);
+        let door = world.add(
+            ObjectType::Placeable,
+            "door",
+            "door",
+            area,
+            Vec3::new(1.0, 2.0, 0.0).core(),
+        );
         let due = world.now + DESTROY_AFTER_S;
         paragon_core::destroy::queue(&mut world, door, due);
         let tree = savegame::SaveTree::default();
@@ -2736,7 +2948,13 @@ mod tests {
         let mut again = World::default();
         again.now = 900.0;
         again.set_clocks(first.world_timer.0, first.world_timer.1, 10.0);
-        let area = again.add(ObjectType::Area, "tst100ar", "tst100ar", 2, [0.0; 3]);
+        let area = again.add(
+            ObjectType::Area,
+            "tst100ar",
+            "tst100ar",
+            2,
+            paragon_core::math::Vec3::ZERO,
+        );
         savegame::adopt_party(&mut again, area);
         savegame::restore_events(&mut again, &first);
         let kept = capture(&again, None, &tree, &Default::default(), &|_, _| None).expect("capture");
@@ -2745,7 +2963,14 @@ mod tests {
                 .iter()
                 .any(|e| e.target == door && e.id == paragon_core::destroy::DESTROY_EVENT)
         );
-        let placed = again.add_as(Some(door), ObjectType::Placeable, "door", "door", area, [1.0, 2.0, 0.0]);
+        let placed = again.add_as(
+            Some(door),
+            ObjectType::Placeable,
+            "door",
+            "door",
+            area,
+            Vec3::new(1.0, 2.0, 0.0).core(),
+        );
         assert_eq!(
             paragon_core::destroy::due_at(&again, placed),
             Some(901.5),
@@ -2760,16 +2985,41 @@ mod tests {
     #[test]
     fn a_detected_trap_survives_a_save() {
         let mut world = World::default();
-        let area = world.add(ObjectType::Area, "tst_area", "tst_area", 0, [0.0; 3]);
-        let chest = world.add(ObjectType::Placeable, "chest", "chest", area, [0.0; 3]);
+        let area = world.add(
+            ObjectType::Area,
+            "tst_area",
+            "tst_area",
+            0,
+            paragon_core::math::Vec3::ZERO,
+        );
+        let chest = world.add(
+            ObjectType::Placeable,
+            "chest",
+            "chest",
+            area,
+            paragon_core::math::Vec3::ZERO,
+        );
         assert!(!placeable_of(&world, chest, world.get(chest).unwrap(), &|_, _| None).trap_detected);
         world.get_mut(chest).unwrap().state.insert("trap_detected", 1);
         let placeable = placeable_of(&world, chest, world.get(chest).unwrap(), &|_, _| None);
         assert!(placeable.trap_detected);
 
         let mut fresh = World::default();
-        let area = fresh.add(ObjectType::Area, "tst_area", "tst_area", 0, [0.0; 3]);
-        let chest = fresh.add_as(Some(chest), ObjectType::Placeable, "chest", "chest", area, [0.0; 3]);
+        let area = fresh.add(
+            ObjectType::Area,
+            "tst_area",
+            "tst_area",
+            0,
+            paragon_core::math::Vec3::ZERO,
+        );
+        let chest = fresh.add_as(
+            Some(chest),
+            ObjectType::Placeable,
+            "chest",
+            "chest",
+            area,
+            paragon_core::math::Vec3::ZERO,
+        );
         {
             let mut f = paragon_core::Functions::new(&mut fresh);
             savegame::apply_placeable(&mut f, chest, &placeable);
@@ -2780,8 +3030,20 @@ mod tests {
     #[test]
     fn a_placeables_lock_rank_treasure_and_maximum_health_survive_a_save() {
         let mut world = World::default();
-        let area = world.add(ObjectType::Area, "tst_area", "tst_area", 0, [0.0; 3]);
-        let chest = world.add(ObjectType::Placeable, "chest", "chest", area, [0.0; 3]);
+        let area = world.add(
+            ObjectType::Area,
+            "tst_area",
+            "tst_area",
+            0,
+            paragon_core::math::Vec3::ZERO,
+        );
+        let chest = world.add(
+            ObjectType::Placeable,
+            "chest",
+            "chest",
+            area,
+            paragon_core::math::Vec3::ZERO,
+        );
         const KEPT: [(&str, i32); 6] = [
             ("trap_detection_difficulty", 30),
             ("trap_disarm_difficulty", 35),
@@ -2796,8 +3058,21 @@ mod tests {
         let placeable = placeable_of(&world, chest, world.get(chest).unwrap(), &|_, _| None);
 
         let mut fresh = World::default();
-        let area = fresh.add(ObjectType::Area, "tst_area", "tst_area", 0, [0.0; 3]);
-        let chest = fresh.add_as(Some(chest), ObjectType::Placeable, "chest", "chest", area, [0.0; 3]);
+        let area = fresh.add(
+            ObjectType::Area,
+            "tst_area",
+            "tst_area",
+            0,
+            paragon_core::math::Vec3::ZERO,
+        );
+        let chest = fresh.add_as(
+            Some(chest),
+            ObjectType::Placeable,
+            "chest",
+            "chest",
+            area,
+            paragon_core::math::Vec3::ZERO,
+        );
         fresh.get_mut(chest).unwrap().state.insert("pick_lock_level", 10_000);
         {
             let mut f = paragon_core::Functions::new(&mut fresh);

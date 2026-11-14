@@ -43,6 +43,7 @@
 //! returns early at 0x00822B4E and 0x00822B79), so the sight rays are cast through a scene of the placeables
 //! ([`sight`], [`PlaceablesOnly`]): a placeable blocks them there, nothing else does.
 
+use crate::vector::ToCore;
 pub mod controller;
 
 use bevy::platform::collections::HashMap;
@@ -140,7 +141,7 @@ pub struct GroundScene {
     /// Each room's EnvRoomConnectivityList, for the rooms that have one (rooms.rs).
     connects: HashMap<i32, Vec<i32>>,
     /// A creature's room as last cast, with the position it was cast at.
-    rooms: Mutex<HashMap<u32, ([f32; 3], Option<i32>)>>,
+    rooms: Mutex<HashMap<u32, (paragon_core::math::Vec3, Option<i32>)>>,
     /// The install, for the tables an object's `GetHeight` reads (its room's ray, [`Ground::room_of`]); none in a test.
     install: Option<Arc<Index>>,
     /// Each placeable shape's prop, with the script object it belongs to and whether it blocks sight
@@ -159,13 +160,19 @@ struct Swept<'a> {
 }
 
 impl controller::Scene for Swept<'_> {
-    fn sweep(&self, p0: [f32; 3], height: f32, radius: f32, motion: [f32; 3]) -> Option<controller::Touch> {
+    fn sweep(
+        &self,
+        p0: paragon_core::math::Vec3,
+        height: f32,
+        radius: f32,
+        motion: paragon_core::math::Vec3,
+    ) -> Option<controller::Touch> {
         self.collision
-            .sweep_first(p0, height, radius, motion, WALK_MASK, self.others)
+            .sweep_first(p0.to_array(), height, radius, motion.to_array(), WALK_MASK, self.others)
             .map(|h| controller::Touch {
                 t: h.t,
-                normal: h.normal,
-                point: h.point,
+                normal: paragon_core::math::Vec3::from_array(h.normal),
+                point: paragon_core::math::Vec3::from_array(h.point),
                 controller: h.other.is_some(),
             })
     }
@@ -252,7 +259,7 @@ pub fn attach_to_physics_scene(scene: Option<&Ground>, trees: &[daolib_sys::Tree
 /// A controller's posed capsule for stateless PhysX queries (0x006B1600, DAOLib dev/COLLISION.md section 5).
 pub fn controller_geometry(placed: paragon_core::Placed) -> daolib_sys::Geometry {
     let c = placed.controller;
-    let [x, y, z] = placed.feet;
+    let paragon_core::math::Vec3 { x, y, z } = placed.feet;
     let mid = z + c.above;
     daolib_sys::Geometry::Capsule {
         a: [x, y, mid - c.height * 0.5],
@@ -454,22 +461,28 @@ impl Ground {
         feet: [f32; 3],
         to: [f32; 2],
         capsule: paragon_core::Controller,
-        others: &[([f32; 3], paragon_core::Controller)],
+        others: &[(paragon_core::math::Vec3, paragon_core::Controller)],
         slide: &mut controller::Slide,
         dt: f32,
     ) -> controller::Stepped {
         let normal = self.ground_height(feet).map_or([0.0, 0.0, 1.0], |h| h.normal);
         let others: Vec<[f32; 5]> = others
             .iter()
-            .map(|(f, k)| [f[0], f[1], f[2] + k.above - k.height * 0.5, k.height, k.radius])
+            .map(|(f, k)| [f.x, f.y, f.z + k.above - k.height * 0.5, k.height, k.radius])
             .collect();
         if self.0.sdk_controller {
-            let way = controller::displacement(feet, to, normal, slide, dt);
+            let way = controller::displacement(
+                paragon_core::math::Vec3::from_array(feet),
+                paragon_core::math::Vec2::from_array(to),
+                paragon_core::math::Vec3::from_array(normal),
+                slide,
+                dt,
+            );
             let mut movement = daolib_sys::ControllerMove {
                 centre: [feet[0], feet[1], feet[2] + capsule.above],
                 radius: capsule.radius,
                 height: capsule.height,
-                motion: way,
+                motion: way.to_array(),
                 step_offset: controller::STEP_OFFSET,
                 contact_offset: controller::SKIN,
                 slope_limit: controller::SLOPE_LIMIT,
@@ -492,7 +505,7 @@ impl Ground {
             });
             return moved.map_or(
                 controller::Stepped {
-                    feet,
+                    feet: paragon_core::math::Vec3::from_array(feet),
                     grounded: true,
                     flags: controller::Flags::default(),
                 },
@@ -503,7 +516,7 @@ impl Ground {
                         down: m.flags & 4 != 0,
                     };
                     controller::Stepped {
-                        feet: [m.centre[0], m.centre[1], m.centre[2] - capsule.above],
+                        feet: Vec3::new(m.centre[0], m.centre[1], m.centre[2] - capsule.above).core(),
                         grounded: flags.down,
                         flags,
                     }
@@ -512,7 +525,7 @@ impl Ground {
         }
         let Ok(c) = self.0.collision.read() else {
             return controller::Stepped {
-                feet,
+                feet: paragon_core::math::Vec3::from_array(feet),
                 grounded: true,
                 flags: controller::Flags::default(),
             };
@@ -523,12 +536,12 @@ impl Ground {
         };
         controller::step(
             &scene,
-            feet,
-            to,
+            paragon_core::math::Vec3::from_array(feet),
+            paragon_core::math::Vec2::from_array(to),
             capsule.above,
             capsule.radius,
             capsule.height,
-            normal,
+            paragon_core::math::Vec3::from_array(normal),
             slide,
             dt,
         )
@@ -797,7 +810,8 @@ impl Ground {
     pub fn walk_line(&self, from: Vec3, to: Vec3, radius: f32, clearance: f32) -> bool {
         const LIFT: f32 = 0.5;
         let side = {
-            let [x, y, _] = paragon_core::math::angle::normalized([to.x - from.x, to.y - from.y, 0.0]);
+            let paragon_core::math::Vec3 { x, y, .. } =
+                Vec3::new(to.x - from.x, to.y - from.y, 0.0).core().normalized();
             // Divided by the 2.0 at 0x00AE1998 (0x004D47E0).
             Vec2::new(x, y).perp() * radius / 2.0
         };
@@ -850,7 +864,7 @@ impl Ground {
                 || crate::world::area::placeable_model(install, &o.resref).is_some();
             paragon_core::get_height(world, Some(&data), id, has_model)
         });
-        let [x, y, z] = at;
+        let paragon_core::math::Vec3 { x, y, z } = at;
         let room = self.room_at([x, y, z + height]);
         kept.insert(id, (at, room));
         room
@@ -1023,7 +1037,7 @@ impl Ground {
             return true;
         };
         let eye = |p: [f32; 3]| [p[0], p[1], p[2] + paragon_core::EYE_HEIGHT];
-        self.clear(eye(a.position), eye(b.position))
+        self.clear(eye(a.position.to_array()), eye(b.position.to_array()))
     }
 }
 
@@ -1192,7 +1206,7 @@ pub(crate) fn placeable_shapes(
             id,
             &phy.0,
             &phy.1,
-            o.position,
+            o.position.to_array(),
             turn,
             shapes != Shapes::Off,
             blocks_sight,
@@ -1446,9 +1460,9 @@ mod tests {
 
     fn two() -> (World, u32, u32) {
         let mut w = World::default();
-        let area = w.add(ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
-        let a = w.add(ObjectType::Creature, "a", "a", area, [0.0; 3]);
-        let b = w.add(ObjectType::Creature, "b", "b", area, [5.0, 0.0, 0.0]);
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO.core());
+        let a = w.add(ObjectType::Creature, "a", "a", area, Vec3::ZERO.core());
+        let b = w.add(ObjectType::Creature, "b", "b", area, Vec3::new(5.0, 0.0, 0.0).core());
         (w, a, b)
     }
 
@@ -1727,7 +1741,8 @@ mod tests {
             let next = [feet[0] + way[0] / left * pace, feet[1] + way[1] / left * pace];
             feet = ground
                 .controller_step(feet, next, capsule, &[], &mut slide, 1.0 / 30.0)
-                .feet;
+                .feet
+                .to_array();
         }
         feet
     }
@@ -2102,10 +2117,22 @@ mod tests {
     /// An area and, in it, a creature and a waypoint at `at`.
     fn creature_and_waypoint(at: [f32; 3]) -> (World, u32, u32) {
         let mut w = World::default();
-        let area = w.add(ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
-        let creature = w.add(ObjectType::Creature, "c", "c", area, at);
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO.core());
+        let creature = w.add(
+            ObjectType::Creature,
+            "c",
+            "c",
+            area,
+            paragon_core::math::Vec3::from_array(at),
+        );
         w.get_mut(creature).unwrap().appearance = 1;
-        let waypoint = w.add(ObjectType::Waypoint, "w", "w", area, at);
+        let waypoint = w.add(
+            ObjectType::Waypoint,
+            "w",
+            "w",
+            area,
+            paragon_core::math::Vec3::from_array(at),
+        );
         (w, creature, waypoint)
     }
 
@@ -2135,7 +2162,7 @@ mod tests {
         let g = scene(&[]);
         assert_eq!(g.room_of(&w, a), Some(crate::world::rooms::LAYOUT_CHUNK), "in its area");
         let module = w.module();
-        let other = w.add(ObjectType::Creature, "o", "o", module, [0.0; 3]);
+        let other = w.add(ObjectType::Creature, "o", "o", module, Vec3::ZERO.core());
         for (area, why) in [
             (paragon_core::OBJECT_INVALID, "an area id naming nothing"),
             (module, "the module is not an area"),
@@ -2183,7 +2210,7 @@ mod tests {
             Some(crate::world::rooms::LAYOUT_CHUNK),
             "a room of the tower"
         );
-        w.get_mut(waypoint).unwrap().position = away;
+        w.get_mut(waypoint).unwrap().position = paragon_core::math::Vec3::from_array(away);
         assert_eq!(g.room_of(&w, waypoint), g.room_at(away));
     }
 
@@ -2203,7 +2230,13 @@ mod tests {
         let at = [x, y, z];
         let (mut w, creature, waypoint) = creature_and_waypoint(at);
         let area = w.get(creature).unwrap().area;
-        let placeable = w.add(ObjectType::Placeable, "p", "", area, at);
+        let placeable = w.add(
+            ObjectType::Placeable,
+            "p",
+            "",
+            area,
+            paragon_core::math::Vec3::from_array(at),
+        );
         assert_eq!(
             g.room_of(&w, creature),
             g.room_at([x, y, z + h]),
@@ -2231,11 +2264,11 @@ mod tests {
         assert_eq!(on, g.room_at([x, y, floor + h]));
         // Far enough under the floor that even the raised point is under it.
         let deep = floor - 30.0;
-        w.get_mut(creature).unwrap().position = [x, y, deep];
+        w.get_mut(creature).unwrap().position = Vec3::new(x, y, deep).core();
         let under = g.room_of(&w, creature);
         assert_eq!(under, g.room_at([x, y, deep + h]));
         assert_ne!(under, on, "under the floor is not the floor's room");
-        w.get_mut(creature).unwrap().position = [x, y, floor];
+        w.get_mut(creature).unwrap().position = Vec3::new(x, y, floor).core();
         assert_eq!(g.room_of(&w, creature), on);
     }
 

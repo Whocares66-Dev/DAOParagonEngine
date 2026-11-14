@@ -413,6 +413,7 @@ pub(crate) fn release_for_use(world: &mut crate::world::World, creature: u32, it
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::math::Vec3;
 
     /// A sword asking 20 strength and 10 dexterity, of a material whose rule adds 2; base item 1 asks nothing.
     struct Rows;
@@ -532,14 +533,14 @@ mod tests {
         let mut world = World::default();
         let (hero, other) = (
             world.hero(),
-            world.add(ObjectType::Creature, "other", "", OBJECT_INVALID, [0.0; 3]),
+            world.add(ObjectType::Creature, "other", "", OBJECT_INVALID, Vec3::ZERO),
         );
         world
             .get_mut(other)
             .unwrap()
             .state
             .insert("follower_state", crate::party::ACTIVE);
-        let item = world.add(ObjectType::Item, "poultice", "", OBJECT_INVALID, [0.0; 3]);
+        let item = world.add(ObjectType::Item, "poultice", "", OBJECT_INVALID, Vec3::ZERO);
         let mut data = crate::items::ItemData::of(&Default::default());
         data.owner = world.party();
         world.get_mut(item).unwrap().item = Some(data);
@@ -557,8 +558,8 @@ mod tests {
     /// A world with a creature outside the party and an item of no owner, ready to use (no tables: nothing asked of them).
     fn creature_and_item() -> (crate::world::World, u32, u32) {
         let mut world = crate::world::World::default();
-        let creature = world.add(ObjectType::Creature, "stranger", "", OBJECT_INVALID, [0.0; 3]);
-        let item = world.add(ObjectType::Item, "sword", "", OBJECT_INVALID, [0.0; 3]);
+        let creature = world.add(ObjectType::Creature, "stranger", "", OBJECT_INVALID, Vec3::ZERO);
+        let item = world.add(ObjectType::Item, "sword", "", OBJECT_INVALID, Vec3::ZERO);
         world.get_mut(item).unwrap().item = Some(crate::items::ItemData::of(&Default::default()));
         (world, creature, item)
     }
@@ -591,7 +592,7 @@ mod tests {
     #[test]
     fn creature_can_use_item_0x00715180_without_a_creature_answers_nothing() {
         let (mut world, _, item) = creature_and_item();
-        let placeable = world.add(ObjectType::Placeable, "p", "", OBJECT_INVALID, [0.0; 3]);
+        let placeable = world.add(ObjectType::Placeable, "p", "", OBJECT_INVALID, Vec3::ZERO);
         assert_eq!(ask(&mut world, &format!("999999 {item}")), None);
         assert_eq!(ask(&mut world, &format!("{placeable} {item}")), None);
     }
@@ -601,7 +602,7 @@ mod tests {
     #[test]
     fn creature_can_use_item_0x00715180_without_an_item_answers_nothing() {
         let (mut world, creature, _) = creature_and_item();
-        let placeable = world.add(ObjectType::Placeable, "p", "", OBJECT_INVALID, [0.0; 3]);
+        let placeable = world.add(ObjectType::Placeable, "p", "", OBJECT_INVALID, Vec3::ZERO);
         assert_eq!(ask(&mut world, &format!("{creature} 999999")), None);
         assert_eq!(ask(&mut world, &format!("{creature} {placeable}")), None);
         assert_eq!(ask(&mut world, &format!("{creature} {creature}")), None);

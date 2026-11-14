@@ -31,9 +31,13 @@ pub fn command_from_saved(c: &SavedCommand, area: u32, facing: f32) -> CommandDa
     let flag = |i: usize| d.bools.get(i).is_some_and(|b| *b != 0);
     let at = |position: [f32; 3], toward: Option<&[f32; 3]>| Location {
         area,
-        position,
-        facing: toward.map_or(facing, |v| paragon_core::mirror_facing(facing_of_direction(*v))),
-        orientation: toward.is_none_or(|v| v[0] == 0.0 && v[1] == 0.0).then_some([0.0; 3]),
+        position: paragon_core::math::Vec3::from_array(position),
+        facing: toward.map_or(facing, |v| {
+            paragon_core::mirror_facing(facing_of_direction(paragon_core::math::Vec3::from_array(*v)))
+        }),
+        orientation: toward
+            .is_none_or(|v| v[0] == 0.0 && v[1] == 0.0)
+            .then_some(paragon_core::math::Vec3::ZERO),
     };
     let mut out = CommandData {
         kind: i32::from(c.kind),
@@ -60,7 +64,14 @@ pub fn command_from_saved(c: &SavedCommand, area: u32, facing: f32) -> CommandDa
             out.floats.clear();
         }
         // Vector 0 the direction (0x0066E9D0).
-        TURN => out.vectors = d.vectors.clone(),
+        TURN => {
+            out.vectors = d
+                .vectors
+                .iter()
+                .copied()
+                .map(paragon_core::math::Vec3::from_array)
+                .collect()
+        }
         // Int 2 the forced result, object 0 the target (0x0066E710).
         ATTACK => out.ints = vec![int(2)],
         // Int 0 the ability, object 0 the target, vector 0 the point, float 0 the conjure time, string 0 the item.
@@ -94,7 +105,7 @@ pub fn command_from_saved(c: &SavedCommand, area: u32, facing: f32) -> CommandDa
                 .skip(5)
                 .map(|p| Location {
                     area,
-                    position: *p,
+                    position: paragon_core::math::Vec3::from_array(*p),
                     facing: 0.0,
                     orientation: None,
                 })
@@ -143,24 +154,24 @@ pub fn saved_from_command(c: &CommandData) -> SavedCommand {
             d.bools = vec![0, 0, 0, 0, i32::from(int(2) != 0)];
             d.floats.clear();
         }
-        TURN => d.vectors = c.vectors.clone(),
+        TURN => d.vectors = c.vectors.iter().map(|v| v.to_array()).collect(),
         ATTACK => d.ints = vec![0, 0, int(0)],
         USE_ABILITY => {
             d.ints = vec![int(0)];
-            d.vectors = vec![c.location.map_or([0.0; 3], |l| l.position)];
+            d.vectors = vec![c.location.map_or([0.0; 3], |l| l.position.to_array())];
             d.floats = vec![c.floats.first().copied().unwrap_or(-1.0)];
             d.objects = vec![c.objects.first().copied().unwrap_or(OBJECT_INVALID), OBJECT_INVALID];
         }
         MOVE_TO_LOCATION | FLY | JUMP_TO_LOCATION => {
             d.ints.clear();
-            d.vectors = c.location.iter().flat_map(place).collect();
+            d.vectors = c.location.iter().flat_map(place).map(|v| v.to_array()).collect();
             if c.kind == JUMP_TO_LOCATION {
                 d.objects = c.location.iter().map(|l| l.area).collect();
             }
         }
         MOVE_TO_POINTS => {
             d.vectors = vec![[0.0; 3]; 5];
-            d.vectors.extend(c.locations.iter().map(|l| l.position));
+            d.vectors.extend(c.locations.iter().map(|l| l.position.to_array()));
         }
         _ => {}
     }
@@ -186,7 +197,13 @@ pub(crate) fn subaction_from_saved(s: &SavedSubaction) -> Subaction {
         floats: s.data.floats.clone(),
         objects: s.data.objects.clone(),
         strings: s.data.strings.clone(),
-        vectors: s.data.vectors.clone(),
+        vectors: s
+            .data
+            .vectors
+            .iter()
+            .copied()
+            .map(paragon_core::math::Vec3::from_array)
+            .collect(),
         quaternions: s.data.quaternions.clone(),
     }
 }
@@ -269,7 +286,7 @@ fn subaction_to_saved(s: &Subaction) -> SavedSubaction {
             floats: s.floats.clone(),
             objects: s.objects.clone(),
             strings: s.strings.clone(),
-            vectors: s.vectors.clone(),
+            vectors: s.vectors.iter().map(|v| v.to_array()).collect(),
             quaternions: s.quaternions.clone(),
         },
     }
@@ -363,7 +380,7 @@ mod tests {
     fn at(position: [f32; 3], facing: f32) -> Location {
         Location {
             area: AREA,
-            position,
+            position: paragon_core::math::Vec3::from_array(position),
             facing,
             orientation: None,
         }
@@ -457,7 +474,7 @@ mod tests {
             (go.ints.clone(), go.flags.clone())
         );
         let l = back.location.expect("a place");
-        assert_eq!((l.area, l.position), (AREA, [1.0, 2.0, 3.0]));
+        assert_eq!((l.area, l.position.to_array()), (AREA, [1.0, 2.0, 3.0]));
         assert!((l.facing - 90.0).abs() < 1e-3);
         let jump = CommandData {
             kind: JUMP_TO_LOCATION,
@@ -655,7 +672,7 @@ mod tests {
             "x",
             "x",
             paragon_core::OBJECT_INVALID,
-            [0.0; 3],
+            paragon_core::math::Vec3::ZERO,
         );
         restore_tactics(&mut world, stranger, &saved);
         assert_eq!(tactics_of(&world, stranger), None);

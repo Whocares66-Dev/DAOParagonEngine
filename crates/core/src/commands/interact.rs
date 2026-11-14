@@ -15,6 +15,8 @@
 //! The host passes the partner's +0x130 as it holds it (`Object::orientation`).
 
 use super::CommandData;
+use crate::math::Vec2;
+use crate::math::Vec3;
 use crate::world::game::Data;
 
 /// syncplaceableanimations (0x7B): a placeable partner's rows (Enter, Pose1..3, Exit, and the placement columns).
@@ -51,10 +53,10 @@ pub fn sync_placement(data: &dyn Data, row: i32) -> Option<SyncPlacement> {
 
 /// A vector turned about +Z by `degrees` (positive counter-clockwise: `Quaternion::RotateVector` 0x004CB6D0 of a yaw,
 /// `FromYawPitchRoll` 0x004EE200 with pitch and roll 0): x and y by the usual cos and sin, z kept.
-fn turned(v: [f32; 3], degrees: f32) -> [f32; 3] {
+fn turned(v: Vec3, degrees: f32) -> Vec3 {
     let (s, c) = degrees.to_radians().sin_cos();
-    let [x, y, z] = v;
-    [x * c - y * s, x * s + y * c, z]
+    let Vec3 { x, y, z } = v;
+    Vec3::new(x * c - y * s, x * s + y * c, z)
 }
 
 /// The half turn the facing is taken from (`180.0 - AngleATK`: the double at 0x00AF7ED8, `FSUBR` at 0x005CA925).
@@ -64,11 +66,12 @@ pub const SYNC_FACING_TURN: f32 = 180.0;
 /// turned by -AngleTarg (0x005CA8B8..0x005CA913, all three axes: a tilted vector's z lifts or lowers the spot, a longer one
 /// moves it farther), and the facing vector, that orientation turned by 180 - AngleATK. `direction` is the partner's +0x130
 /// as it is, neither normalized nor flattened.
-pub fn compute_sync_placement(row: &SyncPlacement, position: [f32; 3], direction: [f32; 3]) -> ([f32; 3], [f32; 3]) {
+pub fn compute_sync_placement(row: &SyncPlacement, position: Vec3, direction: Vec3) -> (Vec3, Vec3) {
     let to = turned(direction, -row.angle_targ);
-    let ([px, py, pz], [tx, ty, tz]) = (position, to);
-    let spot = [px + row.distance * tx, py + row.distance * ty, pz + row.distance * tz];
-    (spot, turned(direction, SYNC_FACING_TURN - row.angle_atk))
+    (
+        position + to * row.distance,
+        turned(direction, SYNC_FACING_TURN - row.angle_atk),
+    )
 }
 
 /// What the start queues before the sync animation.
@@ -77,7 +80,7 @@ pub enum Reposition {
     /// Nothing: the script asked to skip it, or the creature is within its personal space of the spot.
     Nothing,
     /// Sub-action 14, a move to the spot within 0.1 m, then 42, a turn to the facing vector.
-    Spot { spot: [f32; 3], facing: [f32; 3] },
+    Spot { spot: Vec3, facing: Vec3 },
     /// Sub-action 15, an approach within 0.1 m with no line of sight needed, then 39, a turn to the partner.
     Approach,
 }
@@ -87,12 +90,7 @@ pub const REPOSITION_RANGE: f32 = 0.1;
 
 /// The start's choice (0x00743690). `row` is the table-123 row where the partner is a placeable that has a usable one;
 /// `partner` its position and orientation (+0x130); `creature` the creature's position and `per_space` its PersonalSpace (slot 0x9C).
-pub fn reposition(
-    skip: bool,
-    row: Option<(SyncPlacement, [f32; 3], [f32; 3])>,
-    creature: [f32; 3],
-    per_space: f32,
-) -> Reposition {
+pub fn reposition(skip: bool, row: Option<(SyncPlacement, Vec3, Vec3)>, creature: Vec3, per_space: f32) -> Reposition {
     if skip {
         return Reposition::Nothing;
     }
@@ -268,8 +266,8 @@ pub fn partner_rows(world: &crate::world::World, actor: u32, data: &dyn Data) ->
 }
 
 /// A facing vector (the game's x and y) as the walker's angle: its model looks along +y at 0, as a use takes a front.
-pub fn angle_of(direction: [f32; 2]) -> f32 {
-    (-direction[0]).atan2(direction[1])
+pub fn angle_of(direction: Vec2) -> f32 {
+    (-direction.x).atan2(direction.y)
 }
 
 /// Where the creature is turned once it has walked.
@@ -291,12 +289,12 @@ pub enum Stage {
 
 /// The start (0x00743690) as the reposition chooses it: the stage the command begins in, the turn that follows the walk, and the
 /// walk's goal (sub-actions 14 and 15, within 0.1 m); `partner` is the partner's position, which an approach goes to.
-pub fn plan_start(choice: Reposition, partner: [f32; 3]) -> (Stage, Option<Turn>, Option<[f32; 3]>) {
+pub fn plan_start(choice: Reposition, partner: Vec3) -> (Stage, Option<Turn>, Option<Vec3>) {
     match choice {
         Reposition::Nothing => (Stage::Playing, None, None),
         Reposition::Spot { spot, facing } => (
             Stage::Walking,
-            Some(Turn::Facing(angle_of([facing[0], facing[1]]))),
+            Some(Turn::Facing(angle_of(Vec2::new(facing.x, facing.y)))),
             Some(spot),
         ),
         Reposition::Approach => (Stage::Walking, Some(Turn::Partner), Some(partner)),
@@ -305,11 +303,11 @@ pub fn plan_start(choice: Reposition, partner: [f32; 3]) -> (Stage, Option<Turn>
 
 /// The angle the walk's end turns the creature to (`here` its place): none for no turn; for the partner, the way to its position
 /// (`partner`), or the outer none where the object is gone (sub-action 39: the object gone, -1).
-pub fn turn_angle(turn: Option<Turn>, partner: Option<[f32; 2]>, here: [f32; 2]) -> Option<Option<f32>> {
+pub fn turn_angle(turn: Option<Turn>, partner: Option<Vec2>, here: Vec2) -> Option<Option<f32>> {
     match turn {
         None => Some(None),
         Some(Turn::Facing(a)) => Some(Some(a)),
-        Some(Turn::Partner) => partner.map(|p| Some(angle_of([p[0] - here[0], p[1] - here[1]]))),
+        Some(Turn::Partner) => partner.map(|p| Some(angle_of(Vec2::new(p.x - here.x, p.y - here.y)))),
     }
 }
 
@@ -325,68 +323,99 @@ mod tests {
         }
     }
 
-    fn near(a: [f32; 2], b: [f32; 2]) -> bool {
-        (a[0] - b[0]).abs() < 1e-4 && (a[1] - b[1]).abs() < 1e-4
+    fn near(a: Vec2, b: Vec2) -> bool {
+        (a.x - b.x).abs() < 1e-4 && (a.y - b.y).abs() < 1e-4
     }
 
-    fn near3(a: [f32; 3], b: [f32; 3]) -> bool {
-        a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-4)
+    fn near3(a: Vec3, b: Vec3) -> bool {
+        let d = a - b;
+        d.x.abs() < 1e-4 && d.y.abs() < 1e-4 && d.z.abs() < 1e-4
     }
 
     #[test]
     fn the_spot_is_distance_along_the_direction_and_the_facing_opposite() {
         // The shipped rows have both angles 0 (Sitting: 1.37): the facing is the orientation turned by the half turn alone.
-        let (spot, facing) = compute_sync_placement(&row(1.37, 0.0, 0.0), [10.0, 20.0, 1.0], [0.0, 1.0, 0.0]);
-        assert!(near3(spot, [10.0, 21.37, 1.0]));
+        let (spot, facing) = compute_sync_placement(
+            &row(1.37, 0.0, 0.0),
+            Vec3::new(10.0, 20.0, 1.0),
+            Vec3::new(0.0, 1.0, 0.0),
+        );
+        assert!(near3(spot, Vec3::new(10.0, 21.37, 1.0)));
         assert_eq!(SYNC_FACING_TURN, 180.0);
-        assert!(near3(facing, [0.0, -1.0, 0.0]));
+        assert!(near3(facing, Vec3::new(0.0, -1.0, 0.0)));
     }
 
     #[test]
     fn the_angles_turn_the_direction_by_minus_targ_and_180_minus_atk() {
         // AngleTarg 90 turns the direction -90 degrees (clockwise): +y becomes +x.
-        let (spot, facing) = compute_sync_placement(&row(2.0, 90.0, 90.0), [0.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
-        assert!(near3(spot, [2.0, 0.0, 0.0]));
+        let (spot, facing) = compute_sync_placement(
+            &row(2.0, 90.0, 90.0),
+            Vec3::new(0.0, 0.0, 0.0),
+            Vec3::new(0.0, 1.0, 0.0),
+        );
+        assert!(near3(spot, Vec3::new(2.0, 0.0, 0.0)));
         // 180 - 90 = 90 counter-clockwise: +y becomes -x.
-        assert!(near3(facing, [-1.0, 0.0, 0.0]));
+        assert!(near3(facing, Vec3::new(-1.0, 0.0, 0.0)));
         // AngleTarg -90 turns it counter-clockwise: +y becomes -x.
-        let (spot, _) = compute_sync_placement(&row(2.0, 0.0, -90.0), [1.0, 1.0, 0.0], [0.0, 1.0, 0.0]);
-        assert!(near3(spot, [-1.0, 1.0, 0.0]));
+        let (spot, _) = compute_sync_placement(
+            &row(2.0, 0.0, -90.0),
+            Vec3::new(1.0, 1.0, 0.0),
+            Vec3::new(0.0, 1.0, 0.0),
+        );
+        assert!(near3(spot, Vec3::new(-1.0, 1.0, 0.0)));
     }
 
     #[test]
     fn a_tilted_orientation_lifts_or_lowers_the_spot_by_distance_times_its_z() {
         // The yaw keeps z: the spot's height is the partner's plus Distance times the orientation's z.
-        let (spot, _) = compute_sync_placement(&row(2.0, 0.0, 90.0), [0.0, 0.0, 5.0], [0.0, 0.6, 0.8]);
-        assert!(near3(spot, [1.2, 0.0, 6.6]));
-        let (spot, _) = compute_sync_placement(&row(2.0, 0.0, 0.0), [0.0, 0.0, 5.0], [0.0, 0.6, -0.8]);
-        assert!(near3(spot, [0.0, 1.2, 3.4]));
+        let (spot, _) =
+            compute_sync_placement(&row(2.0, 0.0, 90.0), Vec3::new(0.0, 0.0, 5.0), Vec3::new(0.0, 0.6, 0.8));
+        assert!(near3(spot, Vec3::new(1.2, 0.0, 6.6)));
+        let (spot, _) =
+            compute_sync_placement(&row(2.0, 0.0, 0.0), Vec3::new(0.0, 0.0, 5.0), Vec3::new(0.0, 0.6, -0.8));
+        assert!(near3(spot, Vec3::new(0.0, 1.2, 3.4)));
     }
 
     #[test]
     fn an_orientation_not_unit_scales_the_offset() {
         // Not normalized: an orientation of length 2 puts the spot twice Distance away; one of length 0 on the partner.
-        let (spot, _) = compute_sync_placement(&row(1.5, 0.0, 0.0), [3.0, 4.0, 0.0], [0.0, 2.0, 0.0]);
-        assert!(near3(spot, [3.0, 7.0, 0.0]));
-        let (spot, facing) = compute_sync_placement(&row(1.5, 30.0, 45.0), [3.0, 4.0, 1.0], [0.0, 0.0, 0.0]);
-        assert!(near3(spot, [3.0, 4.0, 1.0]));
-        assert!(near3(facing, [0.0, 0.0, 0.0]));
+        let (spot, _) = compute_sync_placement(&row(1.5, 0.0, 0.0), Vec3::new(3.0, 4.0, 0.0), Vec3::new(0.0, 2.0, 0.0));
+        assert!(near3(spot, Vec3::new(3.0, 7.0, 0.0)));
+        let (spot, facing) = compute_sync_placement(
+            &row(1.5, 30.0, 45.0),
+            Vec3::new(3.0, 4.0, 1.0),
+            Vec3::new(0.0, 0.0, 0.0),
+        );
+        assert!(near3(spot, Vec3::new(3.0, 4.0, 1.0)));
+        assert!(near3(facing, Vec3::new(0.0, 0.0, 0.0)));
     }
 
     #[test]
     fn the_facing_keeps_the_orientations_z_and_length() {
         // 180 - 90 = 90: (0, 2, 0.5) turns to (-2, 0, 0.5), neither flattened nor normalized.
-        let (_, facing) = compute_sync_placement(&row(1.0, 90.0, 0.0), [0.0; 3], [0.0, 2.0, 0.5]);
-        assert!(near3(facing, [-2.0, 0.0, 0.5]));
+        let (_, facing) = compute_sync_placement(&row(1.0, 90.0, 0.0), Vec3::ZERO, Vec3::new(0.0, 2.0, 0.5));
+        assert!(near3(facing, Vec3::new(-2.0, 0.0, 0.5)));
     }
 
     #[test]
     fn distance_and_targ_move_only_the_spot_and_atk_only_the_facing() {
-        let base = compute_sync_placement(&row(1.0, 30.0, 10.0), [1.0, 2.0, 3.0], [0.0, 1.0, 0.0]);
-        let other = compute_sync_placement(&row(4.0, 30.0, 70.0), [1.0, 2.0, 3.0], [0.0, 1.0, 0.0]);
+        let base = compute_sync_placement(
+            &row(1.0, 30.0, 10.0),
+            Vec3::new(1.0, 2.0, 3.0),
+            Vec3::new(0.0, 1.0, 0.0),
+        );
+        let other = compute_sync_placement(
+            &row(4.0, 30.0, 70.0),
+            Vec3::new(1.0, 2.0, 3.0),
+            Vec3::new(0.0, 1.0, 0.0),
+        );
         assert_eq!(base.1, other.1);
         assert_ne!(base.0, other.0);
-        let turned_atk = compute_sync_placement(&row(1.0, 120.0, 10.0), [1.0, 2.0, 3.0], [0.0, 1.0, 0.0]);
+        let turned_atk = compute_sync_placement(
+            &row(1.0, 120.0, 10.0),
+            Vec3::new(1.0, 2.0, 3.0),
+            Vec3::new(0.0, 1.0, 0.0),
+        );
         assert_eq!(base.0, turned_atk.0);
         assert_ne!(base.1, turned_atk.1);
     }
@@ -426,24 +455,30 @@ mod tests {
 
     #[test]
     fn the_reposition_follows_the_spot_the_skip_and_the_personal_space() {
-        let placed = Some((row(1.0, 0.0, 0.0), [0.0; 3], [0.0, 1.0, 0.0]));
-        assert_eq!(reposition(true, placed, [5.0, 5.0, 0.0], 0.5), Reposition::Nothing);
-        // The spot is (0, 1): within PersonalSpace of it, nothing; farther, a move and a turn.
-        assert_eq!(reposition(false, placed, [0.0, 1.3, 0.0], 0.5), Reposition::Nothing);
+        let placed = Some((row(1.0, 0.0, 0.0), Vec3::ZERO, Vec3::new(0.0, 1.0, 0.0)));
         assert_eq!(
-            reposition(false, placed, [3.0, 1.0, 0.0], 0.5),
+            reposition(true, placed, Vec3::new(5.0, 5.0, 0.0), 0.5),
+            Reposition::Nothing
+        );
+        // The spot is (0, 1): within PersonalSpace of it, nothing; farther, a move and a turn.
+        assert_eq!(
+            reposition(false, placed, Vec3::new(0.0, 1.3, 0.0), 0.5),
+            Reposition::Nothing
+        );
+        assert_eq!(
+            reposition(false, placed, Vec3::new(3.0, 1.0, 0.0), 0.5),
             Reposition::Spot {
-                spot: [0.0, 1.0, 0.0],
-                facing: compute_sync_placement(&row(1.0, 0.0, 0.0), [0.0; 3], [0.0, 1.0, 0.0]).1
+                spot: Vec3::new(0.0, 1.0, 0.0),
+                facing: compute_sync_placement(&row(1.0, 0.0, 0.0), Vec3::ZERO, Vec3::new(0.0, 1.0, 0.0)).1
             }
         );
         // No usable row (a creature partner, or a placeable that has none): the approach.
-        assert_eq!(reposition(false, None, [0.0; 3], 0.5), Reposition::Approach);
+        assert_eq!(reposition(false, None, Vec3::ZERO, 0.5), Reposition::Approach);
         assert_eq!(
             reposition(
                 false,
-                sync_placement(&Table, 0).map(|r| (r, [0.0; 3], [0.0, 1.0, 0.0])),
-                [3.0; 3],
+                sync_placement(&Table, 0).map(|r| (r, Vec3::ZERO, Vec3::new(0.0, 1.0, 0.0))),
+                Vec3::new(3.0, 3.0, 3.0),
                 0.5
             ),
             Reposition::Approach
@@ -453,31 +488,34 @@ mod tests {
     #[test]
     fn the_turn_after_the_walk_is_the_angle_of_the_facings_x_and_y() {
         // A tilted orientation (0, 0.6, 0.8): the facing (0, -0.6, 0.8) turns the creature to face -y, its z ignored.
-        let placed = Some((row(1.0, 0.0, 0.0), [0.0; 3], [0.0, 0.6, 0.8]));
-        let choice = reposition(false, placed, [5.0, 5.0, 0.0], 0.5);
+        let placed = Some((row(1.0, 0.0, 0.0), Vec3::ZERO, Vec3::new(0.0, 0.6, 0.8)));
+        let choice = reposition(false, placed, Vec3::new(5.0, 5.0, 0.0), 0.5);
         let Reposition::Spot { spot, facing } = choice else {
             panic!("a spot beyond the personal space is walked to");
         };
-        assert!(near3(spot, [0.0, 0.6, 0.8]));
-        assert!(near3(facing, [0.0, -0.6, 0.8]));
-        let (stage, turn, goal) = plan_start(choice, [0.0; 3]);
+        assert!(near3(spot, Vec3::new(0.0, 0.6, 0.8)));
+        assert!(near3(facing, Vec3::new(0.0, -0.6, 0.8)));
+        let (stage, turn, goal) = plan_start(choice, Vec3::ZERO);
         assert_eq!((stage, goal), (Stage::Walking, Some(spot)));
         let Some(Turn::Facing(a)) = turn else {
             panic!("the walk ends with a turn to the facing");
         };
         // Facing -y is a half turn from the model's +y.
-        assert!(near([a.sin(), a.cos()], [0.0, -1.0]));
+        assert!(near(Vec2::new(a.sin(), a.cos()), Vec2::new(0.0, -1.0)));
     }
 
     /// `Commands::InteractStart` (0x00743690) compares `Distance2D` (CALL 0x0067A000 at 0x00743768) from the spot to
     /// the creature with its PersonalSpace: on the ground alone, and exactly at it there is no reposition.
     #[test]
     fn the_reposition_measures_the_spot_on_the_ground_inclusive() {
-        let placed = Some((row(1.0, 0.0, 0.0), [0.0; 3], [0.0, 1.0, 0.0]));
+        let placed = Some((row(1.0, 0.0, 0.0), Vec3::ZERO, Vec3::new(0.0, 1.0, 0.0)));
         // The spot is (0, 1, 0): 0.5 away on the ground, 30 above.
-        assert_eq!(reposition(false, placed, [0.0, 1.5, 30.0], 0.5), Reposition::Nothing);
+        assert_eq!(
+            reposition(false, placed, Vec3::new(0.0, 1.5, 30.0), 0.5),
+            Reposition::Nothing
+        );
         assert!(matches!(
-            reposition(false, placed, [0.0, 1.75, 0.0], 0.5),
+            reposition(false, placed, Vec3::new(0.0, 1.75, 0.0), 0.5),
             Reposition::Spot { .. }
         ));
     }
@@ -609,14 +647,14 @@ mod tests {
             "a",
             "a",
             crate::vm::value::OBJECT_INVALID,
-            [0.0; 3],
+            Vec3::ZERO,
         );
         let partner = w.add(
             ObjectType::Creature,
             "p",
             "p",
             crate::vm::value::OBJECT_INVALID,
-            [1.0; 3],
+            Vec3::new(1.0, 1.0, 1.0),
         );
         // The partner has no command of its own; the actor, the initiator, interacts with it (id 5).
         let mut c = CommandData {

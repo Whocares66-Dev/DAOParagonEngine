@@ -13,6 +13,7 @@ use crate::render::vfx::playing::{
     DURATION, VisualEffect, end, fitted_duration, next_phase, node_of, spawn_visual, stop,
 };
 use crate::scripting::{ScriptObject, ScriptWorld};
+use crate::vector::ToGlam;
 use crate::world::level::{Install, LevelRoot, MaterialDefinitions};
 use bevy::asset::RenderAssetUsages;
 use bevy::camera::primitives::Aabb;
@@ -488,7 +489,7 @@ pub(crate) fn start_effects(
     let deactivated: std::collections::HashSet<u32> = actives.iter().filter(|a| !a.1).map(|a| a.0).collect();
     let mut stop_keys: std::collections::HashSet<(u32, i32)> =
         stops.iter().copied().chain(seen.carried.drain(..)).collect();
-    let held_markers: Vec<(i32, [f32; 3])> = physics
+    let held_markers: Vec<(i32, paragon_core::math::Vec3)> = physics
         .markers
         .0
         .held()
@@ -518,7 +519,7 @@ pub(crate) fn start_effects(
     }
     // The pictures to make: each effect applied; every effect an object holds as its graphics are placed, it is made active, or
     // a weapon of it is wielded; the located effects of an area entered; a marker held.
-    let mut starts: Vec<(u32, Option<i32>, i64, Option<([f32; 3], f32)>)> = Vec::new();
+    let mut starts: Vec<(u32, Option<i32>, i64, Option<(paragon_core::math::Vec3, f32)>)> = Vec::new();
     let want =
         |starts: &mut Vec<_>, have: &mut std::collections::HashSet<(u32, i32)>, object: u32, id: i32, row: i64| {
             let Some(o) = world.0.get(object) else { return };
@@ -546,14 +547,7 @@ pub(crate) fn start_effects(
                     e.vectors
                         .first()
                         // The location's facing, as GETFACINGFROMLOCATION reads it from its orientation vector (CALL 0x0065B697).
-                        .map(|&at| {
-                            (
-                                at,
-                                e.vectors
-                                    .get(1)
-                                    .map_or(0.0, |&v| paragon_core::math::angle::to_angle(v)),
-                            )
-                        }) // CALL 0x0065B697
+                        .map(|&at| (at, e.vectors.get(1).map_or(0.0, |&v| v.to_angle()))) // CALL 0x0065B697
                 });
             starts.push((object, Some(id), row, place));
         };
@@ -589,7 +583,7 @@ pub(crate) fn start_effects(
             .into_iter()
             .filter(|key| starts.iter().any(|s| (s.0, s.1) == (key.0, Some(key.1)))),
     );
-    let instants: Vec<(u32, i64, Option<([f32; 3], f32)>, VisualLook)> = asked
+    let instants: Vec<(u32, i64, Option<(paragon_core::math::Vec3, f32)>, VisualLook)> = asked
         .into_iter()
         .filter_map(|(target, e)| {
             // `ShouldStartEffectVisual` (0x007C4A60, CALL 0x007A00DA): an instant effect's visual is refused for a holder whose
@@ -599,14 +593,10 @@ pub(crate) fn start_effects(
             if refused {
                 return None;
             }
-            let place = e.vectors.first().map(|&at| {
-                (
-                    at,
-                    e.vectors
-                        .get(1)
-                        .map_or(0.0, |&v| paragon_core::math::angle::to_angle(v)),
-                )
-            });
+            let place = e
+                .vectors
+                .first()
+                .map(|&at| (at, e.vectors.get(1).map_or(0.0, |&v| v.to_angle())));
             Some((target, i64::from(*e.ints.first()?), place, VisualLook::of(&e)))
         })
         .collect();
@@ -688,8 +678,7 @@ pub(crate) fn start_effects(
                 .spawn((
                     Name::new(format!("vfx {row} at a location")),
                     LocationAnchor,
-                    Transform::from_translation(Vec3::from_array(at))
-                        .with_rotation(Quat::from_rotation_z(facing.to_radians())),
+                    Transform::from_translation(at.glam()).with_rotation(Quat::from_rotation_z(facing.to_radians())),
                     Visibility::default(),
                     ChildOf(level_root),
                 ))
@@ -1141,6 +1130,7 @@ fn empty_mesh() -> Mesh {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::vector::ToCore;
     use daolib_sys::EffectItem;
 
     fn item(parent: Option<usize>, hook: Option<u8>) -> EffectItem {
@@ -1213,7 +1203,12 @@ mod tests {
         let mut e = paragon_core::EffectData::default();
         e.engine.floats = vec![0.0, 0.0, 0.0, FIXTURE_SCALE];
         e.engine.ints = vec![0, 0, 0, 0, 1];
-        e.engine.vectors = vec![[0.0; 3], [0.0; 3], [0.0; 3], FIXTURE_TINT];
+        e.engine.vectors = vec![
+            Vec3::ZERO.core(),
+            Vec3::ZERO.core(),
+            Vec3::ZERO.core(),
+            paragon_core::math::Vec3::from_array(FIXTURE_TINT),
+        ];
         let look = VisualLook::of(&e);
         assert_eq!(look.scale, FIXTURE_SCALE);
         assert_eq!(look.tint, Some(Vec3::from_array(FIXTURE_TINT).extend(1.0)));
@@ -1228,7 +1223,7 @@ mod tests {
         /// Fixture: the id of the stopped effect.
         const STOPPED_ID: i32 = 2;
         let mut world = paragon_core::World::default();
-        let c = world.add(paragon_core::ObjectType::Creature, "c", "", 0, [0.0; 3]);
+        let c = world.add(paragon_core::ObjectType::Creature, "c", "", 0, Vec3::ZERO.core());
         let mut shown = paragon_core::EffectData {
             id: 1,
             kind: paragon_core::TYPE_VISUAL_EFFECT,

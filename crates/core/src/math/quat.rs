@@ -330,17 +330,19 @@ impl Quat {
     /// The exe takes 1 / sqrt(1 - d²) by `RSQRTSS` with a Newton step (0x004CBB0D), the processor's estimate; the exact
     /// value is used here.
     pub fn slerp(self, end: Self, t: f32) -> Self {
-        let d = self.dot(end);
+        let wide = f64::from;
+        let ([ax, ay, az, aw], [bx, by, bz, bw]) = (self.to_array().map(wide), end.to_array().map(wide));
+        // The dot stays on the x87 stack until its store (0x004CBAC5), as 1 - d² (0x004CBB03), (1 - t) times the angle
+        // (0x004CBB6B) and each component's two products and their sum do (0x004CBBDF to 0x004CBC09).
+        let d = (bx * ax + ay * by + az * bz + aw * bw) as f32;
         let size = d.abs();
-        let far = f64::from(1.0 - size) > SLERP_NEAR;
+        let far = 1.0 - wide(size) > SLERP_NEAR;
         let (from_weight, mut to_weight) = if far {
-            let sine_squared = 1.0 - size * size;
+            let sine_squared = (1.0 - wide(size) * wide(size)) as f32;
             let inverse_sine = 1.0 / sine_squared.sqrt();
             let angle = fast_atan2(sine_squared * inverse_sine, size);
-            (
-                fast_sin((1.0 - t) * angle) * inverse_sine,
-                fast_sin(angle * t) * inverse_sine,
-            )
+            let from_angle = ((1.0 - wide(t)) * wide(angle)) as f32;
+            (fast_sin(from_angle) * inverse_sine, fast_sin(angle * t) * inverse_sine)
         } else {
             (1.0 - t, t)
         };
@@ -349,12 +351,9 @@ impl Quat {
         {
             to_weight = -to_weight;
         }
-        Self::from_xyzw(
-            end.x * to_weight + from_weight * self.x,
-            to_weight * end.y + from_weight * self.y,
-            end.z * to_weight + self.z * from_weight,
-            to_weight * end.w + self.w * from_weight,
-        )
+        let (from_weight, to_weight) = (wide(from_weight), wide(to_weight));
+        let mix = |from: f64, to: f64| (to * to_weight + from_weight * from) as f32;
+        Self::from_xyzw(mix(ax, bx), mix(ay, by), mix(az, bz), mix(aw, bw))
     }
 }
 
@@ -770,14 +769,10 @@ mod tests {
     #[test]
     fn slerp_of_near_quaternions_is_a_straight_line_left_unnormalised() {
         let a = Quat::from_rotation_z(0.5);
+        let mix = |c: f32| (f64::from(c) * 0.25 + 0.75 * f64::from(c)) as f32;
         assert_eq!(
             a.slerp(a, 0.25),
-            Quat::from_xyzw(
-                a.x * 0.25 + 0.75 * a.x,
-                0.25 * a.y + 0.75 * a.y,
-                a.z * 0.25 + a.z * 0.75,
-                0.25 * a.w + a.w * 0.75
-            )
+            Quat::from_xyzw(mix(a.x), mix(a.y), mix(a.z), mix(a.w))
         );
         let long = Quat::from_xyzw(0.0, 0.0, 0.0, 2.0);
         assert_eq!(

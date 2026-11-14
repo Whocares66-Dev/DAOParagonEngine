@@ -45,6 +45,7 @@
 use crate::render::lamp_flicker::{Factors, LampFlicker, LampSlot};
 use crate::render::material::DaoCharacter;
 use crate::render::render_path::{PathMaterials, Vanilla};
+use crate::vector::{ToCore, ToGlam};
 use crate::world::level::{DrawnAs, LevelLamp, LevelLights, LevelRoot, Player};
 use bevy::camera::primitives::Aabb;
 use bevy::platform::collections::HashMap;
@@ -435,18 +436,18 @@ fn light_figures(
         let sun_colour = lights.sun_char.map_or([0.0; 3], |(_, c)| c.to_array());
         let low_detail = (detail == Some(0))
             .then(|| {
-                let lamps: Vec<([f32; 3], [f32; 3])> = lights
+                let lamps: Vec<(paragon_core::math::Vec3, [f32; 3])> = lights
                     .fills
                     .iter()
-                    .map(|l| (l.at.to_array(), l.colour.to_array()))
+                    .map(|l| (l.at.core(), l.colour.to_array()))
                     .collect();
-                paragon_core::light::low_detail_sun(0, sun_colour, &lamps, centre.to_array())
+                paragon_core::light::low_detail_sun(0, sun_colour, &lamps, centre.core())
             })
             .flatten();
         let (sun, sun_direction) = match low_detail {
             Some((direction, colour)) => (
                 Vec3::from_array(colour).extend(1.0),
-                crate::coords::to_bevy(Vec3::from_array(direction)).extend(1.0),
+                crate::coords::to_bevy(direction.glam()).extend(1.0),
             ),
             None => (
                 sun,
