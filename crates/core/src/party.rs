@@ -5215,6 +5215,25 @@ mod party_tests {
         assert_eq!(selection(&w), vec![hero], "the next of the bar's last is its first");
     }
 
+    /// `SelectPreviousCharacterMessage` 0x00636E30: `CycleSelection` with a step of -1 (`MOV [ESP + 0x4], 0xffffffff`;
+    /// `JMP 0x00636CD0`), backward along the bar one member at a time, the bar's first wrapping round to its last.
+    #[test]
+    fn select_previous_character_message_0x00636e30_steps_backward_along_the_bar_and_wraps() {
+        let (mut w, members) = party_of(2, Vec3::new(0.0, -2.0, 0.0));
+        let hero = w.hero();
+        assert_eq!(crate::CYCLE_PREVIOUS, -1);
+        crate::select_next(&mut w, crate::CYCLE_PREVIOUS);
+        assert_eq!(
+            selection(&w),
+            vec![members[1]],
+            "the previous of the bar's first is its last"
+        );
+        crate::select_next(&mut w, crate::CYCLE_PREVIOUS);
+        assert_eq!(selection(&w), vec![members[0]]);
+        crate::select_next(&mut w, crate::CYCLE_PREVIOUS);
+        assert_eq!(selection(&w), vec![hero]);
+    }
+
     /// `CCParty::CycleSelection` 0x00636CD0 (0x00636DFB): the member reached is selected through `SetSelection(id, 1, 1)`: it is
     /// the selection alone and the Click (row `SELECTION_CLICK`) plays.
     #[test]
