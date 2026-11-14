@@ -1831,10 +1831,11 @@ mod tests {
             paragon_core::math::Vec3::ZERO,
         );
         paragon_core::adopt_party(&mut world, area);
+        // `World::add` takes the tag before the resref.
         let door = world.add(
             ObjectType::Placeable,
-            "plc_x",
             "door",
+            "plc_x",
             area,
             paragon_core::math::Vec3::ZERO,
         );
@@ -2013,8 +2014,14 @@ mod tests {
         assert_eq!(second.hero.tactics, first.hero.tactics);
         assert_eq!(second.events.len(), 1);
         assert_eq!(second.events[0].script, first.events[0].script);
-        // Due 3.5 s after the first capture; 5 s on in the second world it is overdue, so due now.
-        assert_eq!(second.events[0].time, 5_625_030);
+        // Due 3.5 s after the first capture; 5 s on in the second world it is overdue and not yet delivered, and keeps its
+        // own due time: `AIMaster::WriteEventQueue` (0x0064A9D0) writes each node's day (+4) and milliseconds (+8) as they
+        // stand (`CAIEvent::WriteBaseToSave` 0x0079BE40, fields 0x40F7 and 0x40F8 at 0x0079BE44 and 0x0079BE61), and
+        // `AIMaster::Load` (0x0064AAD0) queues what it reads with that time unchanged.
+        assert_eq!(
+            (second.events[0].day, second.events[0].time),
+            (first.events[0].day, first.events[0].time)
+        );
     }
 
     /// The world's approval records, not the base save's, go into a save, through its JSON, and come back (#161).
