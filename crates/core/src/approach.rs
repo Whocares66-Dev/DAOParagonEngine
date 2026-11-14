@@ -142,6 +142,15 @@ pub fn target_gone(dead: bool, allow_dead: bool, other_area: bool, itself: bool,
     (dead && !allow_dead) || other_area || (itself && away == 0.0)
 }
 
+/// `CSSubActionHandler::SetApproachGoal` (0x007A6CA0)'s branch: whether the goal is `ChooseAwayGoal`'s (0x007A5450,
+/// [`crate::flee_goal`]) at `away` (float 4) from the target rather than `PlainApproachGoal`'s (0x007A31C0,
+/// [`crate::move_update::plain_goal`]) about vector 1. Any float 4 but 0 asks the away goal, a NaN too (`FUCOM` unordered,
+/// `TEST AH, 0x44; JP` at 0x007A6D12). A goal found, either way, is vector 1 and sets flag 3 (0x007A6D77, 0x007A6D82); an
+/// away goal not found writes neither and answers 0 (0x007A6D6C).
+pub fn asks_away_goal(away: f32) -> bool {
+    away != 0.0
+}
+
 /// The reach of `CCPlaceable::InMeleeReach` (slot 33, 0x0074D0A0): within this of the placeable's centre (the float 1.0 at
 /// 0x00B0F268, compared at 0x0074D109).
 const MELEE_REACH: f32 = 1.0;
@@ -871,6 +880,81 @@ mod tests {
         approach.ranged_over(run(30.0, 5.0, true), || Vec2::new(6.0, 0.0));
         assert_eq!(approach.band_goal(), Some(Vec2::new(6.0, 0.0)));
         assert_eq!(approach.band.map(|b| b.float2), Some(9.0));
+        assert!(approach.regoaled);
+    }
+
+    /// `SetApproachGoal` 0x007A6CA0: any float 4 but 0, negative too, asks `ChooseAwayGoal` (0x007A5450); 0 (either sign)
+    /// asks `PlainApproachGoal` (0x007A31C0).
+    #[test]
+    fn set_approach_goal_asks_the_away_goal_for_any_float_4_but_0() {
+        assert!(!asks_away_goal(0.0));
+        assert!(!asks_away_goal(-0.0));
+        assert!(asks_away_goal(5.0));
+        assert!(asks_away_goal(-1.0));
+        assert!(asks_away_goal(f32::MIN_POSITIVE));
+    }
+
+    /// A NaN float 4 is unordered against 0 (`TEST AH, 0x44; JP` taken at 0x007A6D12): the away goal is asked.
+    #[test]
+    fn set_approach_goal_asks_the_away_goal_for_a_nan_float_4() {
+        assert!(asks_away_goal(f32::NAN));
+    }
+
+    /// An away goal not found (`ChooseAwayGoal` answering 0) gives no goal: nothing is written to vector 1 and flag 3 is not
+    /// set (0x007A6D6C). With no point free, the chooser finds none.
+    #[test]
+    fn set_approach_goal_writes_nothing_when_no_away_goal_is_found() {
+        assert!(asks_away_goal(3.0));
+        let goal = crate::flee_goal(
+            Vec2::new(1.0, 0.0),
+            Vec2::new(0.0, 0.0),
+            3.0,
+            0.5,
+            &mut |_| 0,
+            &|_, _| false,
+            &|_| true,
+        );
+        assert_eq!(goal, None);
+        // The approach's own state is untouched by a goal not chosen: no flag 3.
+        let approach = Approach::default();
+        assert!(approach.band_goal().is_none());
+        assert!(!approach.regoaled);
+    }
+
+    /// A goal found replaces vector 1, the place it was chosen about (SetVector(1) at 0x007A6D77): the band is about the
+    /// goal, and a re-goal moves it.
+    #[test]
+    fn set_approach_goal_writes_the_goal_found_to_vector_1() {
+        let mut approach = Approach::default();
+        approach.ranged_over(run(30.0, 0.0, true), || Vec2::new(1.0, 0.0));
+        assert_eq!(approach.band_goal(), Some(Vec2::new(1.0, 0.0)));
+        approach.ranged_over(run(30.0, 5.0, true), || Vec2::new(6.0, 0.0));
+        assert_eq!(approach.band_goal(), Some(Vec2::new(6.0, 0.0)));
+    }
+
+    /// A goal found sets flag 3 (SetFlag(3, 1) at 0x007A6D82): the move update's search block takes it once, searching again,
+    /// and clears it.
+    #[test]
+    fn set_approach_goal_sets_flag_3_which_the_update_takes_once() {
+        let mut approach = Approach::default();
+        approach.ranged_over(run(30.0, 0.0, true), || Vec2::new(1.0, 0.0));
+        assert!(approach.regoaled);
+        let (here, goal) = (Vec2::new(1.0, 0.0), Vec2::new(1.0, 0.0));
+        approach.goal = Some(goal);
+        // On the goal it was sent to, nothing has moved: only the flag says search.
+        assert!(approach.goal_chosen(here, goal, 0.0));
+        assert!(!approach.regoaled);
+        assert!(!approach.goal_chosen(here, goal, 0.0));
+    }
+
+    /// The plain branch always answers 1 (MOV BL, 1 at 0x007A6CF7): float 4 of 0 never fails for want of a goal; the plain
+    /// goal is taken whatever it is.
+    #[test]
+    fn set_approach_goal_plain_always_takes_its_goal() {
+        assert!(!asks_away_goal(0.0));
+        let mut approach = Approach::default();
+        approach.ranged_over(run(30.0, 0.0, true), || Vec2::new(0.0, 0.0));
+        assert_eq!(approach.band_goal(), Some(Vec2::new(0.0, 0.0)));
         assert!(approach.regoaled);
     }
 

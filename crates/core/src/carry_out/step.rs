@@ -1486,7 +1486,7 @@ fn begin_move_to_object<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N
         return;
     }
     // Away from a creature (0x007A5450): a point `away` from the target, straight to walk, none else.
-    let flee = (away != 0.0).then(|| crate::per_space(cx.f, object));
+    let flee = approach::asks_away_goal(away).then(|| crate::per_space(cx.f, object));
     // The approach (sub-action 15: 0x00746F00) runs the move update 0x007A9130 from its first run (0x007AA200): a search, as a
     // move's ([`step_search`]), unless the creature is in range already or flees (0x007A5450's straight walk: the goal's
     // RequestPath answers 1 at once). The countdown, armed at the approach's first run where float 5 is above 0 (0x007AA312).
