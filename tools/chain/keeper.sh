@@ -6,8 +6,7 @@
 #   holds the queue's lock and nothing was queued since the last tick (a quiet tick: what is queued together gates
 #   together).
 # - Asks watchdog.py whether the run should be restarted, and if so restarts it: the run is stopped, and once no build
-#   is left running in the slots, every slot's incremental cache is cleared (a build killed mid-way leaves half-written
-#   objects); the repository is moved to master (a failure logged), a RESTART mark written to the run's log and its
+#   is left running in the slots, the repository is moved to master (a failure logged), a RESTART mark written to the run's log and its
 #   marker touched, and `port.py run --pairs 6` started on the run list. The run is restarted by nothing else.
 # - Reports in its log, once each, what the watchdog says to wait on: a restart that finished nothing, a running pair
 #   with no write for 40 minutes.
@@ -42,16 +41,17 @@ start_gate() {  # the runner is master's own gate.sh, taken fresh, as gate.sh ta
 restart() {  # <why>
     say "restart: $1"
     powershell -NoProfile -c "Get-CimInstance Win32_Process -Filter \"Name='python.exe'\" | ? { \$_.CommandLine -match 'port.py run' } | % { taskkill /T /F /PID \$_.ProcessId }" > /dev/null 2>&1
-    local waited=0  # the caches are cleared only once no build is left writing in a slot
+    local waited=0  # the run starts again only once no killed build is left writing in a slot
     while building; do
         if [ $waited -ge 120 ]; then
-            say "builds still running in the slots after 2 min: caches not cleared, run not started"
+            say "builds still running in the slots after 2 min: run not started"
             echo "keeper: builds still running in the slots after 2 min; the run was not restarted" >&2
             return 1
         fi
         sleep 2; waited=$((waited + 2))
     done
-    for t in "${SLOTS}"t*; do rm -rf "$t/debug/incremental"; done
+    # No slot's incremental cache is cleared here: that made every slot build cold after each restart, while cargo()
+    # already clears the one slot whose link fails by itself and builds again (principle 11).
     if ! (fetch && git -C "$REPO" merge -q --ff-only origin/master) >> "$KEEPER_LOG" 2>&1; then
         say "the repository did not move to master: the run starts on $(git -C "$REPO" log -1 --format=%h)"
     fi

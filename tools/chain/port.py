@@ -196,10 +196,9 @@ def slot(name, at):
             sh("cmd", "/c", "mklink", "/J", os.path.join(home, d), os.path.join(real, d))
     sh("git", "checkout", "--detach", "-f", at, cwd=wt)
     sh("git", "clean", "-fdq", cwd=wt)
-    # Incremental and without sccache (the two exclude each other): the one crate is checked again after each small edit,
-    # and it has no dependencies to cache. build.ps1's defaults are for whole builds.
-    env = dict(os.environ, CARGO_TARGET_DIR=target, CARGO_HOME=home, CARGO_NET_OFFLINE="true", CARGO_INCREMENTAL="1",
-               PARAGON_NO_SCCACHE="1")
+    # build.ps1's defaults (#503): our crates incremental by the dev profile, the dependencies through sccache, shared
+    # with every other folder. Forcing CARGO_INCREMENTAL=1 would make sccache refuse every compile.
+    env = dict(os.environ, CARGO_TARGET_DIR=target, CARGO_HOME=home, CARGO_NET_OFFLINE="true")
     if cold:
         # The app's first type-check in a new build folder is ten minutes (9m40s measured, 7 to 34 s after an edit),
         # which is the agents' limit for one command: twelve agent calls were cut off in theirs and waited on it in
