@@ -1,0 +1,311 @@
+//! The mouse cursor's rules: which cursor a frame asks for (`SetCursorByName` 0x00415490, `SetCursor` 0x00523960), the
+//! pointer hidden when still in a conversation, and a `.cur` file's picture. The app's input/cursor.rs keeps the window's
+//! cursor and the files.
+
+use crate::GameMode;
+/// The interface's own cursor (`GUISystem` +0x104, "standard" from its constructor, 0x00524379).
+pub const STANDARD: &str = "standard";
+
+/// A `.cur` file's first image as RGBA, its size and its hotspot: the ICONDIR (type 2, a cursor), its first entry's
+/// hotspot and offset, and there a BITMAPINFOHEADER of 1, 4, 8, 24 or 32 bits a pixel, the height counting the AND mask
+/// below the colours, both bottom-up with rows padded to four bytes. A pixel the mask sets is transparent; a 32-bit
+/// image's own alpha is taken where the mask leaves it. A PNG entry is not read.
+pub fn read_cur(b: &[u8]) -> Option<(Vec<u8>, (u32, u32), (u16, u16))> {
+    let u16_at = |o: usize| Some(u16::from_le_bytes(b.get(o..o + 2)?.try_into().ok()?));
+    let u32_at = |o: usize| Some(u32::from_le_bytes(b.get(o..o + 4)?.try_into().ok()?));
+    if u16_at(2)? != 2 || u16_at(4)? == 0 {
+        return None;
+    }
+    let hotspot = (u16_at(10)?, u16_at(12)?);
+    let at = u32_at(18)? as usize;
+    let header = u32_at(at)? as usize;
+    let width = u32_at(at + 4)?;
+    let height = u32_at(at + 8)? / 2;
+    let bits = u32::from(u16_at(at + 14)?);
+    if u32_at(at + 16)? != 0 || width == 0 || height == 0 || width > 256 || height > 256 {
+        return None;
+    }
+    let used = u32_at(at + 32)?;
+    let colours = if bits <= 8 {
+        if used == 0 { 1 << bits } else { used as usize }
+    } else {
+        0
+    };
+    let palette = at + header;
+    let pixels = palette + colours * 4;
+    let stride = (width * bits).div_ceil(32) as usize * 4;
+    let mask_at = pixels + stride * height as usize;
+    let mask_stride = width.div_ceil(32) as usize * 4;
+    let (w, h) = (width as usize, height as usize);
+    let mut rgba = vec![0u8; w * h * 4];
+    for y in 0..h {
+        // Bottom-up: the file's last row is the top.
+        let row = pixels + (h - 1 - y) * stride;
+        let mask_row = mask_at + (h - 1 - y) * mask_stride;
+        for x in 0..w {
+            let bgra = match bits {
+                32 => b.get(row + x * 4..row + x * 4 + 4)?.try_into().ok()?,
+                24 => {
+                    let p = b.get(row + x * 3..row + x * 3 + 3)?;
+                    [p[0], p[1], p[2], 255]
+                }
+                1 | 4 | 8 => {
+                    let bit = x * bits as usize;
+                    let byte = *b.get(row + bit / 8)?;
+                    let shift = 8 - bits as usize - bit % 8;
+                    let index = (usize::from(byte) >> shift) & ((1 << bits) - 1);
+                    let p = b.get(palette + index * 4..palette + index * 4 + 3)?;
+                    [p[0], p[1], p[2], 255]
+                }
+                _ => return None,
+            };
+            let masked = b.get(mask_row + x / 8).is_some_and(|m| m & (0x80 >> (x % 8)) != 0);
+            let alpha = if masked {
+                0
+            } else if bits == 32 && bgra[3] != 0 {
+                bgra[3]
+            } else {
+                255
+            };
+            let o = (y * w + x) * 4;
+            rgba[o..o + 4].copy_from_slice(&[bgra[2], bgra[1], bgra[0], alpha]);
+        }
+    }
+    Some((rgba, (width, height), hotspot))
+}
+
+/// `GUISystem::SetCursor` 0x00523960: the name the platform's set (slot 0x3C, 0x00415490) is given for `name`. The empty
+/// name (0x00ADEF14, compared exactly) is the interface's own cursor, `interface` (`GUISystem` +0x104), passed as it is,
+/// itself empty included; any other name is passed unchanged.
+pub fn set_cursor<'a>(name: &'a str, interface: &'a str) -> &'a str {
+    if name.is_empty() { interface } else { name }
+}
+
+/// The interface's default cursor (`GUISystem` +0x104), as `ScaleformManager::Update` (0x00516760) sets it each frame through
+/// the GUI system's slot 0x114 (`DragonAgeGUISystem::SetDefaultCursorName` 0x0060BBC0):
+/// - with the pointer over no movie and no movie holding a button (`MouseOverInterface` 0x00511420): "standard";
+/// - else the cursor its capture movie (the one that took a press, +0xA0) last asked for through `SetCursor` (0x0051C420),
+///   or, where there is none, that of the topmost movie under the pointer (the back of the manager's hit list, +0x80);
+///   with neither, the last one stays;
+/// - while the interface is dragging (`GUI.Dragging`, the attribute at +0x194) whatever is asked is "hand2".
+///
+/// So a movie's own rollover cursor (the quickbar's "Hand", a text field's "ibeam") reaches the screen only where a mode asks
+/// for the empty name: over the interface in explore and combat ([`early`]), and always in the modes of the base `GameMode`.
+pub fn interface_default(
+    under: bool,
+    capture: Option<String>,
+    topmost: Option<String>,
+    dragging: bool,
+    kept: String,
+) -> String {
+    let asked = if under || capture.is_some() {
+        capture.or(topmost).unwrap_or(kept)
+    } else {
+        STANDARD.to_owned()
+    };
+    if dragging { "hand2".to_owned() } else { asked }
+}
+
+/// What the explore mode answers before it looks at an object (0x0070F600's first two branches).
+#[derive(Debug, PartialEq, Eq)]
+pub enum Early {
+    Name(&'static str),
+    Interface,
+    /// The pick decides.
+    Pick,
+}
+
+/// `panning` is the middle button's pan with the tactical camera: whether the grab is under way. `over` and `object` are the
+/// pointer over the interface and the cursor object (+0xCC, a portrait's party member or the pick's creature) set.
+pub fn early(panning: Option<bool>, over: bool, object: bool, aiming: bool) -> Early {
+    if let Some(grabbing) = panning {
+        return Early::Name(if grabbing { "panning" } else { "panning1" });
+    }
+    if over && !object {
+        return if aiming {
+            Early::Name("standard_targeting")
+        } else {
+            Early::Interface
+        };
+    }
+    Early::Pick
+}
+
+/// `GameMode::UpdateIdleCursor` (0x00694880), the cursor of a conversation, a cutscene and a movie (their slot 0x70 is
+/// `GameModeDialog`'s 0x0068CD50): "standard" on each frame the pointer is not where it was, "hidden_cursor" each frame
+/// once it has not moved for over 3 s, set directly, not through the interface's default. Each mode's own (+0x74..+0x7C of its
+/// GameMode), seeded as the mode is entered: idle for the 3 s already and the pointer where it is, so a still pointer is
+/// hidden on the mode's first frame (the still path, 0x0069490E, over 3.0).
+#[derive(Default)]
+pub struct Idle {
+    at: Option<(i32, i32)>,
+    still: f32,
+    /// The mode it was seeded for.
+    pub mode: Option<GameMode>,
+}
+
+impl Idle {
+    /// The state of a mode entered, `at` the pointer then.
+    pub fn enter(&mut self, mode: GameMode, at: (i32, i32)) {
+        *self = Self {
+            at: Some(at),
+            // The hide threshold, 3.0 (0x00B0EB34), read by the still path at 0x0069492B.
+            still: 3.0,
+            mode: Some(mode),
+        };
+    }
+
+    pub fn step(&mut self, at: (i32, i32), dt: f32) -> Option<&'static str> {
+        let moved = self.at != Some(at);
+        self.at = Some(at);
+        if moved {
+            self.still = 0.0;
+            return Some(STANDARD);
+        }
+        self.still += dt;
+        (self.still > 3.0).then_some("hidden_cursor")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `GUISystem::SetCursor` 0x00523960 hands a name that is not empty to the platform's set as it was given (0x005239A6):
+    /// its case and its spaces kept, whatever the interface's own cursor is.
+    #[test]
+    fn set_cursor_0x00523960_passes_a_name_unchanged() {
+        assert_eq!(set_cursor("Hand2", "ibeam"), "Hand2");
+        assert_eq!(set_cursor("pickup_pressed", STANDARD), "pickup_pressed");
+        assert_eq!(set_cursor(" ", "ibeam"), " ");
+        assert_eq!(set_cursor("standard", "Hand"), "standard");
+    }
+
+    /// `GUISystem::SetCursor` 0x00523960: the empty name (0x00ADEF14) is replaced by the interface's own cursor, +0x104
+    /// (0x00523988), whatever that holds.
+    #[test]
+    fn set_cursor_0x00523960_gives_the_empty_name_the_interfaces_cursor() {
+        assert_eq!(set_cursor("", "Hand"), "Hand");
+        assert_eq!(set_cursor("", "ibeam"), "ibeam");
+        assert_eq!(set_cursor("", STANDARD), STANDARD);
+    }
+
+    /// `GUISystem::SetCursor` 0x00523960 passes the interface's cursor as it is: when a movie's `SetCursor` (0x0051C420) left
+    /// it empty, the platform is given the empty name, not "standard".
+    #[test]
+    fn set_cursor_0x00523960_passes_an_empty_interface_cursor_as_empty() {
+        assert_eq!(set_cursor("", ""), "");
+        // The interface's default as `ScaleformManager::Update` makes it from a topmost movie that asked for the empty name.
+        let interface = interface_default(true, None, Some(s("")), false, s(STANDARD));
+        assert_eq!(set_cursor("", &interface), "");
+    }
+
+    /// While dragging, the interface's default is "hand2" (`interface_default`), and the empty name is given it through
+    /// `GUISystem::SetCursor` 0x00523960; a name asked for is not.
+    #[test]
+    fn set_cursor_0x00523960_takes_the_dragging_hand_only_for_the_empty_name() {
+        let interface = interface_default(true, None, Some(s("ibeam")), true, s(STANDARD));
+        assert_eq!(set_cursor("", &interface), "hand2");
+        assert_eq!(set_cursor("invalid_move", &interface), "invalid_move");
+    }
+
+    /// A movie's own rollover cursor (the quickbar's hand) is what the pointer shows over it: the explore mode asks for the
+    /// interface's default there (0x0070F600), and `ScaleformManager::Update` (0x00516760) makes that default the topmost
+    /// movie's cursor, the capture movie's while a button is held, and "standard" where no movie is under the pointer.
+    #[test]
+    fn a_movies_rollover_cursor_shows_over_the_interface_and_nowhere_else() {
+        assert_eq!(early(None, true, false, false), Early::Interface);
+        let hand = || Some(s("Hand"));
+        assert_eq!(interface_default(true, None, hand(), false, s("standard")), "Hand");
+        // The pointer left every movie: the movie's last request is no longer shown.
+        assert_eq!(interface_default(false, None, None, false, s("Hand")), "standard");
+        // A press taken by a movie keeps that movie's cursor wherever the pointer goes, and over the topmost one.
+        assert_eq!(
+            interface_default(true, Some(s("panning_h")), hand(), false, s("standard")),
+            "panning_h"
+        );
+        assert_eq!(
+            interface_default(false, Some(s("panning_h")), None, false, s("standard")),
+            "panning_h"
+        );
+        // Under the pointer, with no movie of a hit list to ask: the last default stays.
+        assert_eq!(interface_default(true, None, None, false, s("ibeam")), "ibeam");
+    }
+
+    /// While the interface drags something, every default it is given is the closed hand (`DragonAgeGUISystem`
+    /// 0x0060BBC0).
+    #[test]
+    fn a_drag_in_the_interface_shows_the_closed_hand() {
+        assert_eq!(
+            interface_default(true, None, Some(s("Hand")), true, s("standard")),
+            "hand2"
+        );
+        assert_eq!(interface_default(false, None, None, true, s("standard")), "hand2");
+    }
+
+    /// What outranks the interface's cursor in the explore mode: the middle button's pan, then an ability being aimed; and
+    /// a cursor object (a party member under a portrait) sends the choice to the object's own cursor, not the movie's.
+    #[test]
+    fn the_pan_the_aim_and_a_portrait_outrank_the_interface_cursor() {
+        assert_eq!(early(Some(true), true, false, true), Early::Name("panning"));
+        assert_eq!(early(Some(false), false, false, false), Early::Name("panning1"));
+        assert_eq!(early(None, true, false, true), Early::Name("standard_targeting"));
+        assert_eq!(early(None, true, true, false), Early::Pick);
+        assert_eq!(early(None, false, false, false), Early::Pick);
+    }
+
+    /// A conversation hides the cursor when it has not moved for three seconds, and shows it on the next move
+    /// (`GameMode::UpdateIdleCursor` 0x00694880).
+    #[test]
+    fn a_still_pointer_in_a_conversation_is_hidden_after_three_seconds() {
+        let mut idle = Idle::default();
+        assert_eq!(idle.step((5, 5), 0.1), Some("standard"));
+        assert_eq!(idle.step((5, 5), 1.0), None);
+        assert_eq!(idle.step((5, 5), 1.0), None);
+        assert_eq!(idle.step((5, 5), 1.5), Some("hidden_cursor"));
+        assert_eq!(idle.step((6, 5), 0.1), Some("standard"));
+        assert_eq!(idle.step((6, 5), 0.1), None);
+        // A mode entered with the pointer still hides it on its first frame (0x0069490E).
+        let at = idle.at.unwrap();
+        idle.enter(GameMode::Dialog, at);
+        assert_eq!(idle.step(at, 1.0), Some("hidden_cursor"));
+    }
+
+    /// A 2 x 2 8-bit cursor file: palette black and white, the top-left pixel masked, hotspot (1, 0).
+    fn two_by_two_cur() -> Vec<u8> {
+        let mut b = vec![0u8, 0, 2, 0, 1, 0];
+        // The entry: 2 x 2, 0 colours, hotspot 1, 0, size, offset 22.
+        b.extend([2, 2, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 22, 0, 0, 0]);
+        // BITMAPINFOHEADER: 40, 2 wide, 4 high (two of colour), 1 plane, 8 bits, no compression, 2 colours used.
+        let mut header = vec![0u8; 40];
+        header[0] = 40;
+        header[4] = 2;
+        header[8] = 4;
+        header[12] = 1;
+        header[14] = 8;
+        header[32] = 2;
+        b.extend(header);
+        b.extend([0, 0, 0, 0, 255, 255, 255, 0]);
+        // The colours, bottom row first (white, black), then the top (black, white); rows padded to 4 bytes.
+        b.extend([1, 0, 0, 0, 0, 1, 0, 0]);
+        // The mask, bottom row first (none), then the top (the first pixel).
+        b.extend([0, 0, 0, 0, 0x80, 0, 0, 0]);
+        b
+    }
+
+    /// A 2 x 2 8-bit cursor: palette black and white, the top-left pixel masked, hotspot (1, 0).
+    #[test]
+    fn an_eight_bit_cursor_reads_its_mask_hotspot_and_rows_bottom_up() {
+        let (rgba, size, hotspot) = read_cur(&two_by_two_cur()).unwrap();
+        assert_eq!(size, (2, 2));
+        assert_eq!(hotspot, (1, 0));
+        assert_eq!(&rgba[0..4], &[0, 0, 0, 0]);
+        assert_eq!(&rgba[4..8], &[255, 255, 255, 255]);
+        assert_eq!(&rgba[8..12], &[255, 255, 255, 255]);
+        assert_eq!(&rgba[12..16], &[0, 0, 0, 255]);
+    }
+
+    fn s(v: &str) -> String {
+        v.to_owned()
+    }
+}

@@ -3791,7 +3791,7 @@ fn drive(
         pointer_over.asked.append(&mut t.cursor_asks);
         let kept = std::mem::take(&mut pointer_over.cursor);
         pointer_over.cursor =
-            crate::input::cursor::interface_default(pointer_over.over, capture, topmost, t.drag.active, kept);
+            paragon_core::input::cursor::interface_default(pointer_over.over, capture, topmost, t.drag.active, kept);
     }
     pointer_over.targeted_player = tree
         .0
@@ -7078,7 +7078,8 @@ mod tests {
     /// default from: an empty one stays empty there, and so reaches `GUISystem::SetCursor` (0x00523960) as the empty name.
     #[test]
     fn gui_fs_command_set_cursor_0x0051c420_reaches_the_interfaces_cursor_as_it_is() {
-        use crate::input::cursor::{STANDARD, interface_default, set_cursor};
+        use crate::input::cursor::{STANDARD, set_cursor};
+        use paragon_core::input::cursor::interface_default;
         let mut tree = Tree::default();
         gui_fs_command_set_cursor(&mut tree, "quickbar", "Hand");
         let asked = Some(tree.cursors["quickbar"].clone());

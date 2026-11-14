@@ -55,8 +55,8 @@ pub enum Mover {
     Turning,
 }
 
-/// A frame's wrap of an angle into -180 to 180 (`Angle::Wrap`).
-fn wrap(angle: f32) -> f32 {
+/// An angle wrapped into -180 to 180 degrees (`Angle::Wrap` 0x004EDD70, core's `wrap_degrees`: -180 stays -180).
+pub fn wrap(angle: f32) -> f32 {
     crate::angle::wrap_degrees(angle, -180.0, 180.0)
 }
 
@@ -215,6 +215,60 @@ pub fn steering_input(keys: [f32; 3], analog: [f32; 3]) -> [f32; 3] {
     if keys == [0.0; 3] { analog } else { keys }
 }
 
+/// The creature standing turns to the camera's way when it faces farther than this from it, degrees (0x00B00618).
+pub const IDLE_TURN: f32 = 90.0;
+
+/// A length above this runs (0x007636A0's test of +0x20).
+pub const RUN_LENGTH: f32 = 0.95;
+
+/// Whether a steering of this length (before it was normalized) runs.
+pub fn runs(length: f32) -> bool {
+    length > RUN_LENGTH
+}
+
+/// Whether a standing creature facing `facing` is turned to the camera's way `camera` (both engine degrees).
+pub fn turns_to_camera(camera: f32, facing: f32) -> bool {
+    wrap(camera - facing).abs() > IDLE_TURN
+}
+
+/// Whether the player turns the camera this frame (0x00763CD0, 0x00763E71..0x00763F0B): the act button (input 14) down
+/// without free look (25) and the mouse's x (input 11's `IntValue`) not 0, or `MoveCameraLeft` (26) or `MoveCameraRight`
+/// (27) down.
+pub fn turning_camera(act: bool, free_look: bool, mouse_x: i32, camera_left: bool, camera_right: bool) -> bool {
+    (act && !free_look && mouse_x != 0) || camera_left || camera_right
+}
+
+/// `CCCreature::TurnToAngle` (0x006ADE40): the creature turned to the engine angle `angle` (degrees), the way given as
+/// `Vector3::FromAngle` (-sin a, cos a, 0; the `FSINCOS` at 0x006ADE71), which is [`crate::command_turn`] of the
+/// script facing. A turn it already has takes the new way instead of a second one being queued: where the command at the
+/// head of its list (+0x2DC) is not a turn (0x29, 0x006ADEA3), the first queued turn (the list +0x2CC, 0x006ADF35) has its
+/// vector 0 set (`SetVector(0)`, 0x006ADEFF). Where the head is a turn, the exe looks among its sub-actions for a 0x28
+/// (0x006ADED4); a turn runs a 0x2A (`TurnStart` 0x00742200), so none is found and nothing is turned. Else
+/// `QueueTurnCommand` (0x006A22D0): a turn queued (override -1, commands.gda's row 41, `QueueCommand` 0x0073CD10) only where
+/// the creature has no command (`GetCurrentCommandType` 0x0073C600 is 0).
+pub fn turn_to_angle(f: &mut crate::Functions, o: u32, angle: f32) {
+    let command = crate::command_turn(crate::mirror_facing(angle));
+    let way = command.vectors[0];
+    let Some(object) = f.world.get_mut(o) else {
+        return;
+    };
+    let head_turns = object
+        .current
+        .as_ref()
+        .or(object.commands.front())
+        .is_some_and(|c| c.kind == crate::TURN);
+    if !head_turns && let Some(queued) = object.commands.iter_mut().find(|c| c.kind == crate::TURN) {
+        match queued.vectors.first_mut() {
+            Some(v) => *v = way,
+            None => queued.vectors.push(way),
+        }
+        return;
+    }
+    if crate::current_command_type(f.world, o) == 0 {
+        crate::queue_new_command(f, o, command, -1, false);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -326,5 +380,102 @@ mod tests {
         assert_eq!(steering_input([0.0; 3], stick), [0.5, -1.0, 0.0]);
         assert_eq!(steering_input([0.0, 1.0, 0.0], stick), [0.0, 1.0, 0.0]);
         assert_eq!(steering_input([0.0; 3], analog_axes(true, 0.5, -1.0)), [0.0; 3]);
+    }
+
+    /// 0x00763E71..0x00763F0B: the act button without free look and a mouse x not 0, or input 26 or 27.
+    #[test]
+    fn the_camera_is_turned_by_the_act_button_and_mouse_or_its_keys() {
+        assert!(turning_camera(true, false, 1, false, false));
+        assert!(turning_camera(true, false, -3, false, false));
+        assert!(!turning_camera(true, false, 0, false, false), "no mouse x");
+        assert!(!turning_camera(true, true, 1, false, false), "free look");
+        assert!(!turning_camera(false, false, 1, false, false), "no act button");
+        assert!(turning_camera(false, true, 0, true, false));
+        assert!(turning_camera(false, true, 0, false, true));
+        assert!(!turning_camera(false, false, 0, false, false));
+    }
+
+    /// 0x006A22D0 from 0x006ADF5F: a creature with no command is given a turn (0x29) to the angle's way (-sin a, cos a, 0).
+    #[test]
+    fn turn_to_angle_queues_a_turn_where_there_is_no_command() {
+        let (mut w, c) = turn_world();
+        let mut f = crate::Functions::new(&mut w);
+        turn_to_angle(&mut f, c, 30.0);
+        let o = w.get(c).unwrap();
+        assert_eq!(o.commands.len(), 1);
+        assert_eq!(o.commands[0].kind, crate::TURN);
+        assert!(
+            near(o.commands[0].vectors[0], camera_way(30.0)),
+            "{:?}",
+            o.commands[0].vectors
+        );
+    }
+
+    /// 0x006ADF31..0x006ADEFF: behind a head that is not a turn, a queued turn takes the new way, and nothing is queued.
+    #[test]
+    fn turn_to_angle_re_aims_a_queued_turn() {
+        let (mut w, c) = turn_world();
+        let o = w.get_mut(c).unwrap();
+        o.commands.push_back(crate::CommandData {
+            kind: crate::WAIT,
+            ..Default::default()
+        });
+        o.commands.push_back(crate::command_turn(0.0));
+        let mut f = crate::Functions::new(&mut w);
+        turn_to_angle(&mut f, c, -45.0);
+        let o = w.get(c).unwrap();
+        assert_eq!(o.commands.len(), 2);
+        assert_eq!(o.commands[1].kind, crate::TURN);
+        assert!(near(o.commands[1].vectors[0], camera_way(-45.0)));
+    }
+
+    /// 0x006ADEA3..0x006ADF56 then 0x006A2307: a turn at the head is not re-aimed (its sub-action is 0x2A, not 0x28), and
+    /// with a command at the head no turn is queued.
+    #[test]
+    fn turn_to_angle_leaves_a_turn_at_the_head_and_a_busy_creature() {
+        let (mut w, c) = turn_world();
+        let first = crate::command_turn(0.0);
+        w.get_mut(c).unwrap().commands.push_back(first.clone());
+        let mut f = crate::Functions::new(&mut w);
+        turn_to_angle(&mut f, c, 90.0);
+        let o = w.get(c).unwrap();
+        assert_eq!(o.commands.len(), 1);
+        assert_eq!(o.commands[0].vectors, first.vectors);
+
+        let (mut w, c) = turn_world();
+        w.get_mut(c).unwrap().commands.push_back(crate::CommandData {
+            kind: crate::WAIT,
+            ..Default::default()
+        });
+        let mut f = crate::Functions::new(&mut w);
+        turn_to_angle(&mut f, c, 90.0);
+        let o = w.get(c).unwrap();
+        assert_eq!(o.commands.len(), 1);
+        assert_eq!(o.commands[0].kind, crate::WAIT);
+    }
+
+    #[test]
+    fn the_idle_turn_is_past_ninety_degrees() {
+        assert!(!turns_to_camera(0.0, 90.0));
+        assert!(turns_to_camera(0.0, 91.0));
+        assert!(!turns_to_camera(170.0, -170.0));
+        assert!(turns_to_camera(-100.0, 100.0));
+        assert!(turns_to_camera(0.0, -179.0));
+    }
+
+    fn turn_world() -> (crate::World, u32) {
+        let mut w = crate::World::default();
+        let area = w.add(crate::ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
+        let c = w.add(crate::ObjectType::Creature, "c", "c", area, [0.0; 3]);
+        (w, c)
+    }
+
+    fn camera_way(angle: f32) -> [f32; 3] {
+        let a = angle.to_radians();
+        [-a.sin(), a.cos(), 0.0]
+    }
+
+    fn near(a: [f32; 3], b: [f32; 3]) -> bool {
+        a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-5)
     }
 }

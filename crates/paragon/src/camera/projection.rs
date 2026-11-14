@@ -25,6 +25,7 @@ use bevy::prelude::*;
 /// and `ICameraInternal::SetNearFar` 0x00465670, read back by `GetNear` 0x00465750, `GetFar` 0x00465760 and `SceneCamera::GetFar`
 /// 0x005377C0). The near plane is core's, which the explore camera's on-screen test reads too.
 pub use paragon_core::camera::AREA_NEAR;
+use paragon_core::camera::plane;
 pub const AREA_FAR: f32 = 4000.0;
 
 /// The scene camera's near and far planes now: the area's ([`AREA_NEAR`], [`AREA_FAR`]) until the fly camera mode is entered, its own
@@ -96,23 +97,6 @@ impl Default for PixelAspect {
     fn default() -> Self {
         Self(1.0)
     }
-}
-
-/// `UpdateAspectCorrection` (0x0086A500): the factor for a display mode of `display` pixels under a back buffer of `back`.
-/// 1.0 windowed, with the correction disabled, or when the two aspects are within 0.05 (the ratio's distance from 1, kept
-/// only when strictly over it).
-#[cfg_attr(not(test), allow(dead_code))] // for a stretched fullscreen mode, which Paragon does not offer
-pub fn pixel_aspect(display: (u32, u32), back: (u32, u32), fullscreen: bool, disabled: bool) -> f32 {
-    if !fullscreen || disabled || display.0 == 0 || display.1 == 0 || back.0 == 0 || back.1 == 0 {
-        return 1.0;
-    }
-    let ratio = (display.0 as f32 / back.0 as f32) / (display.1 as f32 / back.1 as f32);
-    if (1.0 - ratio).abs() > 0.05 { ratio } else { 1.0 }
-}
-
-/// A plane distance as the camera takes it: a zero is 0.1 (0x00A2635B-0x00A26395).
-fn plane(d: f32) -> f32 {
-    if d == 0.0 { 0.1 } else { d }
 }
 
 /// The game's projection matrix (`ICameraInternal::GetProjectionMatrix` 0x00465AA0 rebuilds it when its near/far/field changed; `0x004D3A60`, column vectors: `clip = M * (x, y, z, 1)`), for a vertical angle `fov`
@@ -230,18 +214,6 @@ pub(crate) fn is_object_on_screen(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// 0x0086A500: 1.0 windowed, disabled or within 5 per cent; else the display's aspect over the back buffer's.
-    #[test]
-    fn the_pixel_aspect_is_the_displays_over_the_back_buffers() {
-        assert_eq!(pixel_aspect((1920, 1080), (1024, 768), false, false), 1.0);
-        assert_eq!(pixel_aspect((1920, 1080), (1024, 768), true, true), 1.0);
-        assert_eq!(pixel_aspect((1920, 1080), (1920, 1080), true, false), 1.0);
-        // 1280x1024 on a 1.25 panel against 1.2: within the band.
-        assert_eq!(pixel_aspect((1280, 1024), (1200, 1000), true, false), 1.0);
-        let stretched = pixel_aspect((1920, 1080), (1024, 768), true, false);
-        assert!((stretched - (16.0 / 9.0) / (4.0 / 3.0)).abs() < 1e-4);
-    }
 
     /// Fixture: a vertical field of view, radians.
     const BUILT_FOV: f32 = 1.2;

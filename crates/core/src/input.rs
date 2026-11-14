@@ -2,6 +2,7 @@
 //! commands on it; the app's input/ reads the devices and runs the systems.
 
 pub mod contexts;
+pub mod cursor;
 pub mod modes;
 pub mod tables;
 pub mod word;

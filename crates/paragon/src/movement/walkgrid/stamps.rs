@@ -8,13 +8,10 @@
 
 use super::WalkGrid;
 use bevy::prelude::Vec2;
+pub(crate) use paragon_core::movement::path_search::MIN_RADIUS;
+pub use paragon_core::movement::path_search::RADIUS_FACTOR;
+use paragon_core::movement::path_search::{RECORD_MARGIN, get_stamp_record_size};
 use std::collections::HashMap;
-
-/// The stamp's radius over PersonalSpace (the double at 0x00B0F500).
-pub const RADIUS_FACTOR: f32 = 0.6;
-
-/// The least stamp radius, in metres (the double at 0x00AE7D70).
-pub(crate) const MIN_RADIUS: f32 = 0.1;
 
 /// The ring's width past the radius, in metres: a hard stamp's, and a soft one's (the constant 0x00AE7104).
 const HARD_BAND: f32 = 1.0;
@@ -84,20 +81,6 @@ pub struct Footprint {
 pub struct Creatures {
     placed: HashMap<u32, Footprint>,
     record_size: HashMap<u32, i32>,
-}
-
-/// The extra metres `MovementPath::SetRadius` (0x00A62730) asks the record size for, past the stamp radius: the ring's widest
-/// band (`GetStampRecordSize` is called with radius + 1.0).
-const RECORD_MARGIN: f32 = 1.0;
-
-/// The bits of a record byte: one per visited cell (`GetStampRecordSize` 0x00A468F0 multiplies by 0.125).
-const CELLS_PER_BYTE: f32 = 8.0;
-
-/// `Pathfinding::World::GetStampRecordSize` (0x00A468F0): the bytes of a stamp record for a radius, one bit for each cell of
-/// the square of side ceil(2r / cell).
-fn get_stamp_record_size(radius: f32, cell: f32) -> i32 {
-    let side = ((radius + radius) / cell).ceil() as i32;
-    ((side * side) as f32 / CELLS_PER_BYTE).ceil() as i32
 }
 
 impl WalkGrid {
@@ -302,19 +285,6 @@ mod tests {
             g.lift_creature(1);
             assert_eq!(standing(&g), if grows { 0 } else { CORE }, "grows {grows}");
         }
-    }
-
-    /// `GetStampRecordSize` (0x00A468F0): one bit a cell of the square of side ceil(2r / cell).
-    #[test]
-    fn get_stamp_record_size_0x00a468f0_counts_a_bit_a_cell() {
-        /// Fixture: a cell of half a metre.
-        const CELL: f32 = 0.5;
-        /// Fixture: a human's stamp radius (0.6 x 0.35).
-        const RADIUS: f32 = 0.21;
-        /// Fixture: the bytes of a 5 x 5 square's 25 bits.
-        const BYTES: i32 = 4;
-        // r 1.21: side ceil(4.84) = 5.
-        assert_eq!(get_stamp_record_size(RADIUS + RECORD_MARGIN, CELL), BYTES);
     }
 
     #[test]

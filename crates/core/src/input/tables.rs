@@ -3759,3 +3759,47 @@ pub fn key_name(word: InputWord) -> &'static str {
         .find(|(_, w)| *w == bare)
         .map_or(UNREGISTERED_NAME, |(n, _)| *n)
 }
+
+/// The first value of a key in a section of an ini file, as `GetPrivateProfileStringW` finds it: section and key
+/// names compared without regard to case (0x008956E3), the value trimmed.
+pub fn ini_value<'a>(ini: &'a str, section: &str, key: &str) -> Option<&'a str> {
+    let mut current = "";
+    ini.lines().find_map(|line| {
+        let line = line.trim();
+        if let Some(name) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
+            current = name;
+            return None;
+        }
+        let (k, value) = line.split_once('=')?;
+        (current.eq_ignore_ascii_case(section) && k.trim().eq_ignore_ascii_case(key)).then(|| value.trim())
+    })
+}
+
+/// The ini's section of the keys (`LoadFromConfig` 0x00895580, the literal at 0x008956E3).
+pub const INI_SECTION: &str = "Key Bindings";
+
+/// The ini's text for a slot with no key (the literal `ReadIniString` turns to an empty value, 0x00895580).
+pub const UNASSIGNED: &str = "(UNASSIGNED)";
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_ini_value_is_found_without_regard_to_case() {
+        let ini = "[Other]
+A_0=x
+[key bindings]
+TOGGLEJOURNAL_0 = Keyboard::Button_J
+ToggleMap_1=(UNASSIGNED)
+ToggleMap_0=
+";
+        assert_eq!(
+            ini_value(ini, INI_SECTION, "ToggleJournal_0"),
+            Some("Keyboard::Button_J")
+        );
+        assert_eq!(ini_value(ini, INI_SECTION, "ToggleMap_1"), Some(UNASSIGNED));
+        assert_eq!(ini_value(ini, INI_SECTION, "A_0"), None);
+        assert_eq!(ini_value(ini, INI_SECTION, "ToggleMap_0"), Some(""));
+    }
+}

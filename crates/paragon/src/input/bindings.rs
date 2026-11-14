@@ -22,6 +22,8 @@ use super::word::{Device, InputWord, Modifiers, held, mouse, mouse_code, scancod
 use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll, MouseScrollUnit};
 use bevy::platform::collections::{HashMap, HashSet};
 use bevy::prelude::*;
+use paragon_core::input::tables::ini_value;
+use paragon_core::input::tables::{INI_SECTION, UNASSIGNED};
 
 /// Each action's two keys (`PrimaryMappedKey`, `SecondaryMappedKey`), [`InputWord::NONE`] for none.
 #[derive(Resource, Clone, Debug, Default)]
@@ -126,12 +128,6 @@ impl ActionKeys {
     }
 }
 
-/// The ini's section of the keys (`LoadFromConfig` 0x00895580, the literal at 0x008956E3).
-const INI_SECTION: &str = "Key Bindings";
-
-/// The ini's text for a slot with no key (the literal `ReadIniString` turns to an empty value, 0x00895580).
-const UNASSIGNED: &str = "(UNASSIGNED)";
-
 /// A keymap.gda row's action and slot (`ResetKeys` 0x006EA9F0, 0x006EABBD): the action is the label less its last two
 /// characters, the slot 0 when those are `_0` and 1 for anything else. None for a name no action of Paragon's has (the
 /// exe adds an action of that name; none is known to Paragon's code, and the stock keymap has no such row).
@@ -140,21 +136,6 @@ fn keymap_label(label: &str) -> Option<(Action, usize)> {
     let (name, suffix) = label.split_at(cut);
     let slot = usize::from(suffix != "_0");
     Action::ALL.iter().find(|a| a.name() == name).map(|a| (*a, slot))
-}
-
-/// The first value of a key in a section of an ini file, as `GetPrivateProfileStringW` finds it: section and key
-/// names compared without regard to case (0x008956E3), the value trimmed.
-fn ini_value<'a>(ini: &'a str, section: &str, key: &str) -> Option<&'a str> {
-    let mut current = "";
-    ini.lines().find_map(|line| {
-        let line = line.trim();
-        if let Some(name) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
-            current = name;
-            return None;
-        }
-        let (k, value) = line.split_once('=')?;
-        (current.eq_ignore_ascii_case(section) && k.trim().eq_ignore_ascii_case(key)).then(|| value.trim())
-    })
 }
 
 /// A key's text as the ini and keymap.gda write it (`Shift + Keyboard::Button_F1`), parsed as 0x008823C0 does: split
@@ -923,24 +904,6 @@ mod tests {
         keys.set_key(Action::ToggleJournal, 0, f1);
         assert_eq!(keys.get(Action::SelectPartyMember1, 0), InputWord::NONE);
         assert_eq!(keys.get(Action::ToggleJournal, 0), f1);
-    }
-
-    #[test]
-    fn the_ini_value_is_found_without_regard_to_case() {
-        let ini = "[Other]
-A_0=x
-[key bindings]
-TOGGLEJOURNAL_0 = Keyboard::Button_J
-ToggleMap_1=(UNASSIGNED)
-ToggleMap_0=
-";
-        assert_eq!(
-            ini_value(ini, INI_SECTION, "ToggleJournal_0"),
-            Some("Keyboard::Button_J")
-        );
-        assert_eq!(ini_value(ini, INI_SECTION, "ToggleMap_1"), Some(UNASSIGNED));
-        assert_eq!(ini_value(ini, INI_SECTION, "A_0"), None);
-        assert_eq!(ini_value(ini, INI_SECTION, "ToggleMap_0"), Some(""));
     }
 
     /// `ResetKeys` 0x006EABBD: the slot is 0 for a `_0` suffix and 1 for any other.

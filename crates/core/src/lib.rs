@@ -41,6 +41,7 @@ pub mod emitter_update;
 pub mod end_shared;
 pub mod frame_target;
 pub mod geodesic;
+pub mod gore;
 pub mod grid_cell;
 pub mod idle_twitch;
 pub mod in_way;
