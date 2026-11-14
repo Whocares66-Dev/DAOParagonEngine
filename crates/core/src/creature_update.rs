@@ -1019,4 +1019,32 @@ mod tests {
         raise_update_events(&mut w, 16.0);
         assert!(!party_byte(&w, c), "a statue's byte is not made again");
     }
+
+    /// `CCCreature::InPartyByte` (0x0069F140, `MOV AL, byte ptr [ECX + 0xc95]`): the byte as the update last made it, not
+    /// the party as it is: a member that joined reads clear until its update, one that left reads set until its next.
+    #[test]
+    fn in_party_byte_0x0069f140_answers_the_kept_byte_not_the_party_now() {
+        let (mut w, _) = setup();
+        let m = member(&mut w, Vec3::ZERO);
+        assert!(crate::party::in_party(&w, m));
+        assert!(!party_byte(&w, m), "joined, not yet updated");
+        raise_update_events(&mut w, 16.0);
+        assert!(party_byte(&w, m));
+        w.get_mut(m).unwrap().state.insert("follower_state", 0);
+        assert!(!crate::party::in_party(&w, m));
+        assert!(party_byte(&w, m), "left, not yet updated");
+        raise_update_events(&mut w, 16.0);
+        assert!(!party_byte(&w, m));
+    }
+
+    /// `CCCreature::InPartyByte` (0x0069F140): a load and a return, nothing written: asking a member's byte before its update
+    /// does not make it.
+    #[test]
+    fn in_party_byte_0x0069f140_writes_nothing() {
+        let (mut w, _) = setup();
+        let m = member(&mut w, Vec3::ZERO);
+        assert!(!party_byte(&w, m));
+        assert!(!party_byte(&w, m));
+        assert!(!w.get(m).unwrap().creature.timers.party_byte);
+    }
 }
