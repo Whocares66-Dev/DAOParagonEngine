@@ -5143,6 +5143,10 @@ fn front_end(
             // before New Game are not played time.
             world.0.reset_play_time();
             crate::world::level::send_module_events(&mut world.0, false, &install.0, &mut cache, Some(&talks)); // CALL 0x00605430 at 0x006C7B83
+            // Step 0xB of the load (CALL 0x0069DBB0 at 0x006C7F2B): the hero's module ENTER.
+            if !paragon_core::load_from_savegame(&mut world.0) {
+                warn!("game load: the party's hero is not made (FailLoad 0x23)");
+            }
         }
         match request {
             Some((_, 0)) if t.front_end == 3 => {

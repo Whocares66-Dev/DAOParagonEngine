@@ -6610,6 +6610,10 @@ pub fn spawn_area(
         module_loaded.sent = true;
         let (from_save, cache) = (module_loaded.from_save, &mut *script_cache);
         send_module_events(&mut world.0, from_save, &install.0, cache, None); // CALL 0x00605430 at 0x006C7B83
+        // The game load's step 0xB, once a load (CALL 0x0069DBB0 at 0x006C7F2B): the hero's module ENTER (and DEATH).
+        if !paragon_core::load_from_savegame(&mut world.0) {
+            warn!("game load: the party's hero is not made (FailLoad 0x23)");
+        }
     }
     if let Some(kept_area) = kept_area.and_then(|id| kept.0.get(&id)) {
         // Its script triggers' outlines, the regions a creature is sought in while it is shown (aoe.rs `regions_at`).
@@ -6740,10 +6744,8 @@ pub fn spawn_area(
     let special = AREALOAD_SPECIAL + saved;
     let preload = AREALOAD_PRELOADEXIT + SAVED_LOAD_STEP * saved;
     let postload = AREALOAD_POSTLOADEXIT + SAVED_LOAD_STEP * saved;
-    // The module's ENTER (and DEATH to a dead entrant) is `CCPlayer::RaiseEntryEvents` (0x0069DA70): skipped where the module
-    // has ENTER disabled.
-    let entrant = paragon_core::controlled(&world.0);
-    paragon_core::raise_entry_events(&mut world.0, entrant);
+    // The module's ENTER is the game load's (`CCPlayer::LoadFromSavegame` 0x0069DBB0, with the module's events above), not
+    // an area's.
     for (target, kind) in [
         (area_object, EVENT_ENTER),
         (area_object, special),

@@ -256,6 +256,27 @@ pub fn raise_entry_events(world: &mut World, creature: u32) {
     }
 }
 
+/// `CCPlayer::LoadFromSavegame` (0x0069DBB0), the game load's step 0xB (`GameModeLoading::UpdateGameLoad` 0x006C76F0, the
+/// call at 0x006C7F2B), after the module's load (`CCModule::Load` 0x00605430, step 8) and the new party (`CreateParty`
+/// 0x0069D200, step 10), before any area is loaded; once a game load, not on an area's.
+/// - A saved game's PlayerChar struct gives the hero's id (field 0x17, 0x0069DC3C), the map's zoom and legend (16295,
+///   16296: `restore_map_settings` in the app's savegame.rs) and the time played (16298, 0 where unset, with the clock's
+///   whole seconds as its sample: [`World::set_clocks`]); a new game's load reads none of them (0x0069DBD9).
+/// - The hero is made (`CreateHero` 0x0069D910, the world's hero with its template and save laid over it). It must be
+///   the party's hero (`CCParty::GetHero` 0x0062F390 as an object, 0x0069DD3D and 0x0069DD41), else the load fails
+///   (false; `UpdateGameLoad`'s `FailLoad(0x23)`) with no event raised.
+/// - The hero's name is made its own plain text (`LocString::GetText` then `SetText` 0x004D1BB0 at 0x0069DD61), and its
+///   observers told (slot +0x24, 0x0069DD6D): the name's string is the host's, not done here.
+/// - The hero's entry events are raised ([`raise_entry_events`], 0x0069DD72) and the load goes on (true).
+pub fn load_from_savegame(world: &mut World) -> bool {
+    let hero = world.hero();
+    if world.get(hero).is_none() {
+        return false;
+    }
+    raise_entry_events(world, hero);
+    true
+}
+
 /// script.ldf's `EVENT_TYPE_PARTY_MONEY_CHANGED`: module_core.nss tracks the new money value (`STATS_HandleMaxMoney`,
 /// `STATS_TrackMoneySpent`) from the event's integer 0.
 pub const PARTY_MONEY_CHANGED: i32 = 99;
@@ -562,6 +583,59 @@ mod tests {
         assert_eq!((to, q.event.kind), (module, ENTER));
         let (to, q) = w.next_due_to().unwrap();
         assert_eq!((to, q.event.kind), (hero, DEATH));
+    }
+
+    /// `CCPlayer::LoadFromSavegame` 0x0069DBB0: with the party's hero made (0x0069DD3D, 0x0069DD41) the load goes on (true,
+    /// 0x0069DD7A) and the hero's entry events are raised (0x0069DD72): ENTER to the module, the hero its creator.
+    #[test]
+    fn load_from_savegame_0x0069dbb0_raises_the_heros_entry_and_succeeds() {
+        let (mut w, hero, _, _) = party_of_three();
+        w.truncate_queue(0);
+        let module = w.module();
+        assert!(load_from_savegame(&mut w));
+        assert_eq!(waiting(&w), [(module, ENTER, hero, module)]);
+    }
+
+    /// 0x0069DD3D: no hero made, so no party's hero to match, fails the load (false, 0x0069DD89) and raises nothing.
+    #[test]
+    fn load_from_savegame_0x0069dbb0_fails_with_no_hero_and_raises_nothing() {
+        let (mut w, hero, _, _) = party_of_three();
+        w.destroy(hero);
+        w.truncate_queue(0);
+        assert!(!load_from_savegame(&mut w));
+        assert!(waiting(&w).is_empty());
+    }
+
+    /// 0x0069DD6F: the entrant is the party's hero (`GetHero` 0x0062F390), not the controlled creature: with a follower
+    /// controlled, ENTER's creator is the hero, and a dead hero's DEATH (DEATH enabled) goes to the controlled one, after ENTER.
+    #[test]
+    fn load_from_savegame_0x0069dbb0_enters_the_party_hero_not_the_controlled() {
+        let (mut w, hero, a, _) = party_of_three();
+        assert!(set_selection_list(&mut w, &[a], true));
+        w.set_dead_for_test(hero, true);
+        w.truncate_queue(0);
+        let module = w.module();
+        assert!(load_from_savegame(&mut w));
+        assert_eq!(
+            waiting(&w),
+            [
+                (module, ENTER, hero, module),
+                (a, DEATH, crate::vm::value::OBJECT_INVALID, a)
+            ]
+        );
+    }
+
+    /// 0x0069DBD9: a new game's load reads no save: the map's zoom, its legend and the time played are left as they were.
+    #[test]
+    fn load_from_savegame_0x0069dbb0_leaves_the_maps_settings_and_play_time() {
+        let (mut w, _, _, _) = party_of_three();
+        w.map_zoom = 0.5;
+        w.legend_visible = true;
+        w.tick(30.0);
+        let played = w.play_time();
+        assert!(load_from_savegame(&mut w));
+        assert_eq!((w.map_zoom, w.legend_visible), (0.5, true));
+        assert_eq!(w.play_time(), played);
     }
 
     /// A forgotten item is no longer stored; one never stored changes nothing (0x00636250).
