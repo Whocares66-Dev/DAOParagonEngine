@@ -1008,6 +1008,13 @@ pub(crate) fn set_location(f: &mut Functions<'_>, object: u32, area: u32, positi
         // 0x0068B050 (the id compared at 0x0068B115): the controlled creature taken out of the area it leaves queues EXIT.
         if in_area {
             crate::vm::events::queue_exit_of_removed(f.world, object, current);
+            // `CCObject::RemoveFromArea` (0x00697060) leaves it in no area: +0x254 set to -1 (0x00697079) and it is taken off
+            // the area's lists (`CCArea::RemoveFromObjectLists`, CALL 0x0068B07B). So `AddObject` below puts it back at the
+            // end of the list (`AddToObjectLists` 0x00682450), even into the same area (mode 1), and with no area given it
+            // stays in none.
+            if let Some(o) = f.world.get_mut(object) {
+                o.area = OBJECT_INVALID;
+            }
         }
     }
     // With no area given nothing more of `CCObject::SetLocation` is done (0x00696FC3 `JZ` to the return).

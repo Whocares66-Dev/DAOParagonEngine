@@ -744,6 +744,151 @@ fn class_set_location_0x00696f90_applies_effects_whenever_an_area_is_given() {
     assert_eq!(w.get(c).unwrap().position, THERE);
 }
 
+/// The controlled creature (the hero) put in an area of its own, `here`, and a second area, `there`.
+fn controlled_in_area(w: &mut World) -> (u32, u32, u32) {
+    let c = w.hero();
+    let here = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+    let there = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
+    crate::world::add_to_object_lists(w, c, here);
+    (c, here, there)
+}
+
+/// `CCObject::SetLocation` (0x00696F90) to another area: the object is taken out of the one it is in (slot 0xFC, the test at
+/// 0x00696FAB), so the controlled creature's leaving queues EXIT (`CCArea::RemoveObject` 0x0068B050), and it is added to the
+/// new one, its id written (+0x254, 0x00696FE8) and, mode 0, AddObject's flag 1 queues ENTER (0x0068C05C).
+#[test]
+fn set_location_0x00696f90_takes_the_object_out_of_another_area_and_adds_it() {
+    let mut w = World::default();
+    let (c, _, there) = controlled_in_area(&mut w);
+    crate::commands::functions::set_location(
+        &mut Functions::new(&mut w),
+        c,
+        there,
+        Vec3::new(1.0, 1.0, 0.0),
+        SET_LOCATION_MODE_MOVE,
+    );
+    assert!(w.has_queued(crate::vm::events::EXIT));
+    assert!(w.has_queued(crate::vm::events::ENTER));
+    assert_eq!(w.get(c).unwrap().area, there);
+}
+
+/// `CCObject::SetLocation` (0x00696F90) with mode 0 into the area the object is in: it is not taken out (0x00696FB0 `JNZ`
+/// past slot 0xFC) nor added again (0x00696FDC): no EXIT, no ENTER, and its place in the area's list kept.
+#[test]
+fn set_location_0x00696f90_keeps_an_object_in_its_own_area_with_mode_0() {
+    let mut w = World::default();
+    let (c, here, _) = controlled_in_area(&mut w);
+    let joined = w.get(c).unwrap().area_joined;
+    let later = w.add(ObjectType::Creature, "d", "d", here, Vec3::ZERO);
+    crate::commands::functions::set_location(
+        &mut Functions::new(&mut w),
+        c,
+        here,
+        Vec3::new(1.0, 1.0, 0.0),
+        SET_LOCATION_MODE_MOVE,
+    );
+    assert!(!w.has_queued(crate::vm::events::EXIT));
+    assert!(!w.has_queued(crate::vm::events::ENTER));
+    let o = w.get(c).unwrap();
+    assert_eq!((o.area, o.area_joined), (here, joined));
+    assert!(o.area_joined < w.get(later).unwrap().area_joined);
+}
+
+/// `CCObject::SetLocation` (0x00696F90) with mode 1 ([`SET_LOCATION_MODE_READD`], the `CMP EBP, 1` at 0x00696FAD): the object is
+/// taken out of the very area it is put back in, the controlled creature's EXIT queued, and added with AddObject's flag
+/// `mode != 1`, 0 (0x00696FE6..0x00696FF3), which queues no ENTER (0x0068C061).
+#[test]
+fn set_location_0x00696f90_mode_1_takes_the_object_out_of_its_own_area_with_no_enter() {
+    let mut w = World::default();
+    let (c, here, _) = controlled_in_area(&mut w);
+    crate::commands::functions::set_location(
+        &mut Functions::new(&mut w),
+        c,
+        here,
+        Vec3::new(1.0, 1.0, 0.0),
+        SET_LOCATION_MODE_READD,
+    );
+    assert!(w.has_queued(crate::vm::events::EXIT));
+    assert!(!w.has_queued(crate::vm::events::ENTER));
+    assert_eq!(w.get(c).unwrap().area, here);
+}
+
+/// `CCObject::SetLocation` (0x00696F90): an object taken out is in no area (`CCObject::RemoveFromArea` 0x00697060 writes -1
+/// to +0x254 at 0x00697079, `RemoveFromObjectLists` at 0x0068B07B), so `AddObject` puts it back at the end of the area's list
+/// (`AddToObjectLists` 0x00682450): a mode-1 re-add in its own area puts it after an object that joined after it.
+#[test]
+fn set_location_0x00696f90_mode_1_puts_the_object_at_the_end_of_its_areas_list() {
+    let mut w = World::default();
+    let (c, here, _) = controlled_in_area(&mut w);
+    let later = w.add(ObjectType::Creature, "d", "d", here, Vec3::ZERO);
+    assert!(w.get(c).unwrap().area_joined < w.get(later).unwrap().area_joined);
+    crate::commands::functions::set_location(
+        &mut Functions::new(&mut w),
+        c,
+        here,
+        Vec3::new(1.0, 1.0, 0.0),
+        SET_LOCATION_MODE_READD,
+    );
+    assert!(w.get(c).unwrap().area_joined > w.get(later).unwrap().area_joined);
+}
+
+/// `CCObject::SetLocation` (0x00696F90) with no area (`TEST EDI, EDI; JZ` at 0x00696FC5): only the removal is done, which leaves
+/// the object in no area (+0x254 = -1, 0x00697079); its position is not set.
+#[test]
+fn set_location_0x00696f90_with_no_area_leaves_the_object_in_none() {
+    let mut w = World::default();
+    let (c, _, _) = controlled_in_area(&mut w);
+    let before = w.get(c).unwrap().position;
+    crate::commands::functions::set_location(
+        &mut Functions::new(&mut w),
+        c,
+        OBJECT_INVALID,
+        Vec3::new(9.0, 9.0, 0.0),
+        SET_LOCATION_MODE_MOVE,
+    );
+    assert!(w.has_queued(crate::vm::events::EXIT));
+    let o = w.get(c).unwrap();
+    assert_eq!((o.area, o.position), (OBJECT_INVALID, before));
+}
+
+/// `CCObject::SetLocation` (0x00696F90) with an area: the position is set (`SetPosition(position, 1)`, 0x00696FD4), whether the
+/// object was taken out or not.
+#[test]
+fn set_location_0x00696f90_sets_the_position_whenever_an_area_is_given() {
+    let mut w = World::default();
+    let (c, here, there) = controlled_in_area(&mut w);
+    for (area, at) in [(here, Vec3::new(1.0, 2.0, 0.0)), (there, Vec3::new(3.0, 4.0, 0.0))] {
+        crate::commands::functions::set_location(&mut Functions::new(&mut w), c, area, at, SET_LOCATION_MODE_MOVE);
+        assert_eq!(w.get(c).unwrap().position, at);
+    }
+}
+
+/// `CCObject::SetLocation` (0x00696F90): an object taken out and added that is active (slot 0x6C, 0x0069700F) and visible
+/// (+0x1AC, 0x00697015) is put in the new area's scene at once (slot 0x104 with the area's scene, 0x0069702F); a hidden one is
+/// not.
+#[test]
+fn set_location_0x00696f90_puts_an_active_visible_object_in_the_new_areas_scene() {
+    let mut w = World::default();
+    let here = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+    let there = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
+    let shown = w.add(ObjectType::Creature, "c", "c", here, Vec3::ZERO);
+    let hidden = w.add(ObjectType::Creature, "d", "d", here, Vec3::ZERO);
+    crate::party::set_visible(&mut w, shown, true, 0.0, 0.0);
+    crate::party::set_visible(&mut w, hidden, false, 0.0, 0.0);
+    for c in [shown, hidden] {
+        w.get_mut(c).unwrap().active = true;
+        crate::commands::functions::set_location(
+            &mut Functions::new(&mut w),
+            c,
+            there,
+            Vec3::new(1.0, 1.0, 0.0),
+            SET_LOCATION_MODE_MOVE,
+        );
+    }
+    assert!(w.scene_creatures.of(there).contains(&shown));
+    assert!(!w.scene_creatures.of(there).contains(&hidden));
+}
+
 /// The orientation as a vector (locations.md): a default location's is empty (invalid at the origin, a facing of -90), a
 /// set one is normalized with its z kept, SetLocationFacing drops the z.
 #[test]
