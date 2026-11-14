@@ -1178,6 +1178,58 @@ mod tests {
         assert!(!advance.done);
     }
 
+    /// `MovementController::GetNextWaypoint` (0x00A62FF0): the path's point at the next index (`NextWaypoint` 0x00A625E0 into
+    /// `GetWaypoint` 0x00A62620).
+    #[test]
+    fn the_next_waypoint_is_the_point_at_the_next_index() {
+        let walker = MovementController::<()> {
+            path: vec![
+                Vec3::new(1.0, 0.0, 0.0),
+                Vec3::new(2.0, 3.0, 0.0),
+                Vec3::new(4.0, 5.0, 0.0),
+            ],
+            next: 2,
+            ..Default::default()
+        };
+        assert_eq!(walker.path.get(walker.next).copied(), Some(Vec3::new(4.0, 5.0, 0.0)));
+    }
+
+    /// With no path the index is 0 (0x00A625E7) and the empty path gives no waypoint for it.
+    #[test]
+    fn no_path_has_no_next_waypoint() {
+        let walker = MovementController::<()>::default();
+        assert_eq!(walker.next, 0);
+        assert_eq!(walker.path.get(walker.next), None);
+    }
+
+    /// The next index past the last point gives no waypoint (`Pathfinding::Path::GetWaypoint` 0x00A47620's range test).
+    #[test]
+    fn a_next_index_past_the_path_has_no_next_waypoint() {
+        let walker = MovementController::<()> {
+            path: vec![Vec3::new(1.0, 0.0, 0.0), Vec3::new(2.0, 0.0, 0.0)],
+            next: 2,
+            ..Default::default()
+        };
+        assert_eq!(walker.path.get(walker.next), None);
+    }
+
+    /// A waypoint passed (`AdvanceWaypoint` 0x00A63E10): the next waypoint is the point after it.
+    #[test]
+    fn passing_a_waypoint_makes_the_following_point_next() {
+        let mut walker = MovementController::<()> {
+            path: vec![
+                Vec3::new(1.0, 0.0, 0.0),
+                Vec3::new(2.0, 0.0, 0.0),
+                Vec3::new(3.0, 0.0, 0.0),
+            ],
+            next: 1,
+            ..Default::default()
+        };
+        assert_eq!(walker.path.get(walker.next).copied(), Some(Vec3::new(2.0, 0.0, 0.0)));
+        walker.pass_waypoint();
+        assert_eq!(walker.path.get(walker.next).copied(), Some(Vec3::new(3.0, 0.0, 0.0)));
+    }
+
     /// An open 20 x 20 walk grid of half-metre cells.
     fn open_grid() -> crate::movement::walkgrid::WalkGrid {
         crate::movement::walkgrid::WalkGrid::new(crate::movement::walkgrid::Grid {
