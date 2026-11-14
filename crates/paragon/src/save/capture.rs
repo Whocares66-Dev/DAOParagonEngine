@@ -1820,6 +1820,62 @@ mod tests {
         assert_eq!(saved_timer(&loaded), (450_280, 5_617_030));
     }
 
+    /// A world with one area of the party's and one placeable in it, `plc_x` tagged `door`, captured: the placeable as saved.
+    fn captured_placeable(set: impl Fn(&mut paragon_core::Object)) -> SavedPlaceable {
+        let mut world = World::default();
+        let area = world.add(
+            ObjectType::Area,
+            "tst100ar",
+            "tst100ar",
+            2,
+            paragon_core::math::Vec3::ZERO,
+        );
+        paragon_core::adopt_party(&mut world, area);
+        let door = world.add(
+            ObjectType::Placeable,
+            "plc_x",
+            "door",
+            area,
+            paragon_core::math::Vec3::ZERO,
+        );
+        set(world.get_mut(door).unwrap());
+        let tree = savegame::SaveTree::default();
+        let save = capture(&world, None, &tree, &Default::default(), &|_, _| None).expect("capture");
+        let area = save.areas.iter().find(|a| a.tag == "tst100ar").expect("the area");
+        area.placeables
+            .iter()
+            .find(|p| p.tag == "door")
+            .cloned()
+            .expect("the placeable")
+    }
+
+    /// `CCObject::SaveToStruct` (0x00697EE0): field 4 is the object's position (+0x120) as it stands (0x00697F24 to
+    /// 0x00697F2F).
+    #[test]
+    fn save_to_struct_0x00697ee0_writes_the_position_as_it_stands() {
+        let saved = captured_placeable(|o| o.position = paragon_core::math::Vec3::new(4.0, -5.0, 6.0));
+        assert_eq!(saved.position, [4.0, -5.0, 6.0]);
+    }
+
+    /// `CCObject::SaveToStruct` (0x00697EE0): the immortal byte (+0x2C0, field 0x3F5C at 0x0069805A) and the plot byte
+    /// (+0x2C4, field 0x3F7A at 0x00698085) are written each as it stands, and the resref (+0x1CC) as field 3 (0x006980CF).
+    #[test]
+    fn save_to_struct_0x00697ee0_writes_the_immortal_and_plot_bytes_and_the_resref() {
+        let plain = captured_placeable(|_| {});
+        assert_eq!(
+            (plain.immortal, plain.plot, plain.template.as_str()),
+            (false, false, "plc_x")
+        );
+        let immortal = captured_placeable(|o| {
+            o.state.insert("immortal", 1);
+        });
+        assert_eq!((immortal.immortal, immortal.plot), (true, false));
+        let plot = captured_placeable(|o| {
+            o.state.insert("plot", 1);
+        });
+        assert_eq!((plot.immortal, plot.plot), (false, true));
+    }
+
     /// Commands, tactics, queued events and the clocks go into a save of Paragon's own and come back: a world restored
     /// from what another captured captures the same (save, load, save).
     #[test]

@@ -590,6 +590,32 @@ mod tests {
         assert_eq!(subs.map(|l| l.len()), Some(0));
     }
 
+    /// `CCObject::SaveToStruct` (0x00697EE0) writes the command list (+0x2CC) from its front, one struct a command at the
+    /// index it has in the list (0x00698245 to 0x006982AB), and a blank action queue where no command is under way
+    /// (+0x2DC null, 0x006982F1): three queued and none started are saved in their order with none under way.
+    #[test]
+    fn save_to_struct_0x00697ee0_writes_the_queue_in_its_order_and_none_under_way() {
+        let mut world = World::default();
+        let hero = world.hero();
+        for seconds in [1.0, 2.0, 3.0] {
+            world.add_command(
+                hero,
+                CommandData {
+                    kind: WAIT,
+                    floats: vec![seconds],
+                    ..CommandData::default()
+                },
+            );
+        }
+        let (queue, current, subs) = world.saved_commands(hero, &|_: u32, _: &CommandData| None);
+        assert!(current.is_none() && subs.is_none());
+        let seconds: Vec<Vec<f32>> = queue
+            .iter()
+            .map(|c| CommandData::from_saved(c, AREA, FACING).floats)
+            .collect();
+        assert_eq!(seconds, [[1.0], [2.0], [3.0]]);
+    }
+
     /// A command under way in the game's own save keeps the sub-actions the host gives for it, and a load puts them back for
     /// the host: a wait goes on from where it was, not from its start (#360).
     #[test]

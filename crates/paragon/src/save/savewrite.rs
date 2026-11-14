@@ -32,6 +32,17 @@ fn creature_quirks(c: &mut SavedCreature, deactivating: &dyn Fn(u32) -> bool) {
 /// The engine's write quirks over the model: Tag "" when it equals the template, Active && !deactivating (the
 /// exe's 0x00697EE0: an object about to deactivate is saved inactive). `deactivating` says whether an object (by id)
 /// has a deactivation pending.
+///
+/// Left of `CCObject::SaveToStruct` (0x00697EE0):
+/// - ObjectLoopingAnimation (0x3F80, the model's +0x140, 0x00697FB2 to 0x00697FF2): DAOLib's records and native writer
+///   carry no such field, and Paragon's load does not read it (a resumed PlayAnimation step plays the loop again,
+///   `paragon_core::carry_out::resumed_clip_plays`).
+/// - The event script's set byte (+0x288, 0x006980ED): the script is written whether set over the template's or not, and
+///   a load leaves one equal to the script the object has (`CCObject::LoadFromStruct` 0x0069919B).
+/// - The branch that writes no commands and a blank action queue (0x006982F7 to 0x0069834D), taken where the loading
+///   state's task (+0x70, which `GameModeLoadingState::Begin` 0x006C50B0 zeroes) is 0: a save's objects are written by
+///   `GameModeLoading::Worker` (0x006C6520) under its tasks 2 to 5, never 0.
+/// - A pending deactivation on a trigger or a waypoint: +0x421 is set by a move or an animation, which neither has.
 pub fn quirks(save: &mut Save, deactivating: &dyn Fn(u32) -> bool) {
     creature_quirks(&mut save.hero, deactivating);
     for c in &mut save.party.pool {
@@ -526,6 +537,38 @@ mod tests {
         let p = &save.areas[0].placeables;
         assert_eq!((p[0].tag.as_str(), p[0].active), ("", true));
         assert_eq!((p[1].tag.as_str(), p[1].active), ("door", false));
+    }
+
+    /// `CCObject::SaveToStruct` (0x00697EE0) compares the tag with the resref by `std::operator==` (0x004C0DE0 at
+    /// 0x00698197), which minds case: a tag differing from its template only in case is written whole, on every kind.
+    #[test]
+    fn save_to_struct_0x00697ee0_writes_a_tag_differing_from_the_template_in_case() {
+        let mut save = Save::from_parts(
+            Default::default(),
+            Default::default(),
+            Default::default(),
+            Vec::new(),
+            Vec::new(),
+            0,
+            0,
+        );
+        save.hero = SavedCreature {
+            id: 1,
+            template: "gen00fl_alistair".into(),
+            tag: "GEN00FL_Alistair".into(),
+            ..Default::default()
+        };
+        let mut area = SavedArea::default();
+        area.placeables.push(SavedPlaceable {
+            id: 2,
+            template: "plc_a".into(),
+            tag: "PLC_A".into(),
+            ..Default::default()
+        });
+        save.areas.push(area);
+        quirks(&mut save, &|_| false);
+        assert_eq!(save.hero.tag, "GEN00FL_Alistair");
+        assert_eq!(save.areas[0].placeables[0].tag, "PLC_A");
     }
 
     /// A save written over core's blank holds the hero, the party's id and an area as given, and reads back.
