@@ -512,16 +512,15 @@ pub fn nearest_usable_ring(f: &Functions<'_>, target: u32, from: Vec3) -> Option
     best.map(|(_, centre, radius)| (centre, radius))
 }
 
-/// The places a ring's disabled arc closes (`0x007CB240`; `MeleeRing::ClearDisabled` `0x007CB180`, which zeroes every disabled byte first,
-/// is that the answer is built fresh here each time; `FloorToPlace` `0x007CAE30` floors the start, `CeilToPlace` `0x007CAE80` ceils the count; the
-/// indices wrap by [`wrap_place_index`] `0x007CAFF0`, at most 79 here), the facing `face` a bearing: ceil(span / 9) from
-/// floor(wrap360(Start + F) / 9), span = End - Start (+ 360 if negative); none where the span is 360 or more
-/// (`0x007CC2B0` is false at once: the ring is not used).
-fn disabled_places(data: &RingData, face: f32) -> Option<[bool; PLACES]> {
+/// The places a ring's disabled arc closes (`MeleeRing::MarkDisabledArc` `0x007CB240`; `MeleeRing::ClearDisabled` `0x007CB180`, which zeroes
+/// every disabled byte first, is that the answer is built fresh here each time; `FloorToPlace` `0x007CAE30` floors the start, `CeilToPlace`
+/// `0x007CAE80` ceils the count; the indices wrap by [`wrap_place_index`] `0x007CAFF0`), the facing `face` a bearing: ceil(span / 9) from
+/// floor(wrap360(Start + F) / 9), span = End - Start (+ 360 if negative). A span of 360 or more is not refused here: its count is
+/// 40 or more and closes every place, unless the count's low dword is under 40 (a span past 9 * 2^32, or one `CeilToPlace` gives 0
+/// for, infinite or past 64 bits), which closes only that many. Whether the ring is used at all is the claim's own test
+/// (`0x007CC2B0`, [`claim_in_ring`]).
+fn disabled_places(data: &RingData, face: f32) -> [bool; PLACES] {
     let span = arc_length(data.start, data.end);
-    if span >= FULL_TURN {
-        return None;
-    }
     let mut closed = [false; PLACES];
     let first = floor_to_place(wrap_angle(data.start + face));
     // The end is the first place plus the count in 32 bits (0x007CB2AB), compared unsigned (0x007CB2B0, 0x007CB2D5): a negative
@@ -531,7 +530,7 @@ fn disabled_places(data: &RingData, face: f32) -> Option<[bool; PLACES]> {
     for index in (first..end).take(PLACES) {
         closed[wrap_place_index(index as i32) as usize] = true;
     }
-    Some(closed)
+    closed
 }
 
 /// A full turn in degrees, the `MeleeRing::WrapAngle` range's top (the 360 passed to `Angle::Wrap`, CALL 0x007CAD3D).
@@ -740,8 +739,11 @@ fn claim_in_ring(
     claim: bool,
     fits: &dyn Fn(Vec2) -> Option<f32>,
 ) -> Option<Vec3> {
-    // A ring disabled whole answers false at once.
-    let disabled = disabled_places(&g.data, face)?;
+    // A ring whose disabled arc is a full turn or more answers false at once.
+    if arc_length(g.data.start, g.data.end) >= FULL_TURN {
+        return None;
+    }
+    let disabled = disabled_places(&g.data, face);
     let centre = g.centre.xy();
     // The stand radius and the run's width in places.
     let den = (g.radius - 0.1) + ar.space + ar.offset;
@@ -959,7 +961,7 @@ const SLOPE_DEGREES: f32 = 60.0;
 /// 60 degrees above or below the ring's centre (0x006AC880 `Vector3::Elevation` of the normalised difference, 0x006AC89D; the mark 0x006AC8B2).
 fn mark_near(ring: &mut Ring, g: &Geom, face: f32, walls: &RingWalls<'_>) {
     let centre = g.centre.xy();
-    let disabled = disabled_places(&g.data, face).unwrap_or([true; PLACES]);
+    let disabled = disabled_places(&g.data, face);
     let vertex = |i: usize| centre + vertex_direction(i as f32 * STEP) * g.radius;
     if (walls.ring_clear)(centre, g.radius) {
         ring.near = [false; PLACES];
@@ -4110,6 +4112,128 @@ mod tests {
         assert!(held_by(&world, target, a, |r| r.margin).is_empty());
         assert_eq!(held_by(&world, target, a, body), bodies);
         assert_eq!(held_by(&world, target, a, guard), guards);
+    }
+
+    /// A ring's data with the disabled arc `start` to `end` (degrees from the facing), as `MarkDisabledArc` reads +0x1C, +0x20.
+    fn arc(start: f32, end: f32) -> RingData {
+        RingData {
+            space: 0.5,
+            offset: 0.0,
+            start,
+            end,
+            always: false,
+            crust: 0,
+        }
+    }
+
+    /// The places closed in `disabled`, ascending.
+    fn closed(disabled: [bool; PLACES]) -> Vec<usize> {
+        (0..PLACES).filter(|&p| disabled[p]).collect()
+    }
+
+    /// `MeleeRing::MarkDisabledArc` 0x007CB240 (0x007CB280..0x007CB2A4): the first place is floor(wrap360(start + facing) / 9),
+    /// so the arc turns with the owner: 0 to 20 closes 0, 1, 2 facing bearing 0 and 10, 11, 12 facing bearing 90.
+    #[test]
+    fn mark_disabled_arc_starts_at_the_facing_plus_the_start() {
+        assert_eq!(closed(disabled_places(&arc(0.0, 20.0), 0.0)), [0, 1, 2]);
+        assert_eq!(closed(disabled_places(&arc(0.0, 20.0), 90.0)), [10, 11, 12]);
+        assert_eq!(closed(disabled_places(&arc(45.0, 65.0), 0.0)), [5, 6, 7]);
+        // A start of 4.5 floors into place 0.
+        assert_eq!(closed(disabled_places(&arc(4.5, 22.5), 0.0)), [0, 1]);
+    }
+
+    /// 0x007CB264, 0x007CB275: the count is ceil(ArcLength / 9): 18 degrees is 2 places, 18.5 reaches into a third; an end
+    /// below the start wraps clockwise through 360 (350 to 10 is 20 degrees, 3 places).
+    #[test]
+    fn mark_disabled_arc_closes_the_span_ceiled_to_places() {
+        assert_eq!(closed(disabled_places(&arc(0.0, 18.0), 0.0)), [0, 1]);
+        assert_eq!(closed(disabled_places(&arc(0.0, 18.5), 0.0)), [0, 1, 2]);
+        assert_eq!(closed(disabled_places(&arc(0.0, 1.0), 0.0)), [0]);
+        assert_eq!(
+            closed(disabled_places(&arc(180.0, 0.0), 0.0)),
+            (20..PLACES).collect::<Vec<_>>()
+        );
+        assert_eq!(closed(disabled_places(&arc(350.0, 10.0), 180.0)).len(), 3);
+    }
+
+    /// 0x007CB2BA, `WrapPlaceIndex` 0x007CAFF0: an arc running past bearing 360 goes on from place 0: 27 degrees from 342
+    /// closes 38, 39, 0; 350 to 10 facing 0 closes 38, 39, 0 too, as 40 wraps to 0.
+    #[test]
+    fn mark_disabled_arc_wraps_past_the_last_place() {
+        assert_eq!(closed(disabled_places(&arc(0.0, 27.0), 342.0)), [0, 38, 39]);
+        assert_eq!(closed(disabled_places(&arc(350.0, 10.0), 0.0)), [0, 38, 39]);
+        // The start plus the facing is wrapped first (`WrapAngle` 0x007CB295): 300 + 90 is 30, place 3.
+        assert_eq!(closed(disabled_places(&arc(300.0, 318.0), 90.0)), [3, 4]);
+    }
+
+    /// `ClearDisabled` 0x007CB180 first (0x007CB247): the arc is marked afresh, so under a new facing the places the old one
+    /// closed are open, only the new arc's closed.
+    #[test]
+    fn mark_disabled_arc_marks_afresh_each_time() {
+        let data = arc(0.0, 27.0);
+        assert_eq!(closed(disabled_places(&data, 0.0)), [0, 1, 2]);
+        assert_eq!(closed(disabled_places(&data, 180.0)), [20, 21, 22]);
+        assert_eq!(closed(disabled_places(&data, 0.0)), [0, 1, 2]);
+    }
+
+    /// 0x007CB27C..0x007CB27E: a zero span (start equal to end) is a count of 0 and closes nothing, under any facing.
+    #[test]
+    fn mark_disabled_arc_zero_span_closes_nothing() {
+        assert!(closed(disabled_places(&arc(45.0, 45.0), 0.0)).is_empty());
+        assert!(closed(disabled_places(&arc(0.0, 0.0), 123.0)).is_empty());
+    }
+
+    /// 0x007CB2AE..0x007CB2DA: a span of 360 or more is not refused here; its count, 40 or more, closes every place.
+    #[test]
+    fn mark_disabled_arc_full_turn_closes_every_place() {
+        assert_eq!(closed(disabled_places(&arc(0.0, 360.0), 0.0)).len(), PLACES);
+        assert_eq!(closed(disabled_places(&arc(10.0, 400.0), 77.0)).len(), PLACES);
+    }
+
+    /// The full-turn refusal is `MeleeRing::Claim`'s own (0x007CC2B0 `ArcLength < 360`), not the arc's: the same open ring
+    /// claims with no arc and answers false at once with a 360-degree one.
+    #[test]
+    fn mark_disabled_arc_full_turn_ring_is_refused_by_the_claim() {
+        let ar = arc(0.0, 0.0);
+        let try_claim = |data: RingData| {
+            let g = Geom {
+                centre: Vec3::ZERO,
+                radius: ring_radius(0.5),
+                data,
+            };
+            let mut ring = Ring::default();
+            claim_in_ring(&mut ring, &g, 0.0, 9, Vec3::new(0.0, 5.0, 0.0), &ar, true, &|_| {
+                Some(0.0)
+            })
+        };
+        assert!(try_claim(arc(0.0, 0.0)).is_some());
+        assert!(try_claim(arc(0.0, 360.0)).is_none());
+    }
+
+    /// `RefreshMeleeRing` 0x006AC510 marks the near-only places after the arc: a closed place keeps its old mark. A full turn
+    /// closes every place, so none is marked afresh; an infinite span is `CeilToPlace` 0 (0x007CAE80), closing none, so each
+    /// place a wall cuts is marked.
+    #[test]
+    fn mark_disabled_arc_closed_places_keep_their_near_marks() {
+        let walled = RingWalls {
+            ring_clear: &|_, _| false,
+            wedge_clear: &|_| false,
+            cell_height: &|_| 0.0,
+        };
+        let near_after = |data: RingData| {
+            let g = Geom {
+                centre: Vec3::ZERO,
+                radius: ring_radius(0.5),
+                data,
+            };
+            let mut ring = Ring::default();
+            mark_near(&mut ring, &g, 0.0, &walled);
+            ring.near
+        };
+        assert!(near_after(arc(0.0, 360.0)).iter().all(|n| !*n));
+        assert!(near_after(arc(0.0, f32::INFINITY)).iter().all(|n| *n));
+        let part = near_after(arc(0.0, 27.0));
+        assert!(part[..3].iter().all(|n| !*n) && part[3..].iter().all(|n| *n));
     }
 
     /// A world with `target`'s own ring as `ring`, for `MeleeRings::ClearBody` (0x007CBC50) to take a body off.
