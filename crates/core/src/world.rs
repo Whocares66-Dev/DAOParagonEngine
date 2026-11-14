@@ -5248,6 +5248,77 @@ mod tests {
         assert_eq!(q.script.as_deref(), Some("t"));
     }
 
+    /// `AIMaster::AddEventLater` (0x0064A740) walks the list from the back (`GetBackNode` 0x0064A600, `StepBack`
+    /// 0x0064A5F0) and puts the new event right after the first node `CompareTimes` (0x00A35BE0) finds strictly earlier
+    /// (answer -1 at 0x0064A7FC, `InsertAfter` at 0x0064A809): in a list a save left out of order, the first earlier one
+    /// from the back, with a later one before it passed by.
+    #[test]
+    fn add_event_later_0x0064a740_goes_after_the_first_earlier_node_from_the_back() {
+        let mut w = World::default();
+        let to = w.hero();
+        w.queue_restored(to, restored(1, 7.0));
+        w.queue_restored(to, restored(2, 1.0));
+        w.queue_restored(to, restored(3, 6.0));
+        w.queue_restored(to, restored(4, 9.0));
+        w.now = 3.0;
+        assert!(w.add_event_delta_time(to, 0, 1000, EventData::new(5), None));
+        assert_eq!(kinds(&w), [1, 2, 5, 3, 4]);
+    }
+
+    /// A node due at the new event's time is not earlier (`CompareTimes` answers 0, `JNZ` 0x0064A801 to the step at
+    /// 0x0064A81A): the walk goes on past every one due with it, an `AddEventNow` one included, so events due together
+    /// come out newest first, behind the earlier ones.
+    #[test]
+    fn add_event_later_0x0064a740_goes_in_front_of_the_events_due_with_it() {
+        let mut w = World::default();
+        let to = w.hero();
+        w.now = 1.0;
+        w.add_event_delta_time(to, 0, 0, EventData::new(1), None);
+        w.now = 2.0;
+        w.add_event_delta_time(to, 0, 0, EventData::new(2), None);
+        w.now = 1.0;
+        w.add_event_delta_time(to, 0, 1000, EventData::new(3), None);
+        w.add_event_delta_time(to, 0, 1000, EventData::new(4), None);
+        w.now = 3.0;
+        w.add_event_delta_time(to, 0, 0, EventData::new(5), None);
+        assert_eq!(kinds(&w), [1, 4, 3, 2, 5]);
+    }
+
+    /// With no node earlier, an empty list (`JZ` at 0x0064A7D0) or a walk to the front with none found (0x0064A827), the
+    /// new event goes at the front (`PushFront` 0x0064A580 at 0x0064A82E), before later ones out of order too.
+    #[test]
+    fn add_event_later_0x0064a740_goes_to_the_front_where_no_node_is_earlier() {
+        let mut w = World::default();
+        let to = w.hero();
+        assert!(w.add_event_delta_time(to, 0, 500, EventData::new(1), None));
+        assert_eq!(kinds(&w), [1]);
+        w.queue_restored(to, restored(2, 4.0));
+        w.queue_restored(to, restored(3, 8.0));
+        assert!(w.add_event_delta_time(to, 0, 200, EventData::new(4), None));
+        assert_eq!(kinds(&w), [4, 1, 2, 3]);
+    }
+
+    /// The node holds the event as given (due time +4/+8, creator +0xC, target +0x10, kind +0x14, data +0x18, written at
+    /// 0x0064A79E..0x0064A7C2) and the call answers 1 (0x0064A833), passed back by `AddEventDeltaTime` as true.
+    #[test]
+    fn add_event_later_0x0064a740_queues_the_event_as_given_and_answers_1() {
+        let mut w = World::default();
+        let to = w.hero();
+        w.now = 3.0;
+        let mut e = EventData::new(1003);
+        e.creator = 11;
+        e.target = 12;
+        e.ints = vec![4, 5];
+        assert!(w.add_event_delta_time(to, 0, 2000, e, Some("u".into())));
+        let pending = w.pending_events();
+        let (at, q) = pending[0];
+        assert_eq!(at, to);
+        assert_eq!(q.at, 5.0);
+        assert_eq!((q.event.kind, q.event.creator, q.event.target), (1003, 11, 12));
+        assert_eq!(q.event.ints, [4, 5]);
+        assert_eq!(q.script.as_deref(), Some("u"));
+    }
+
     /// `Money::UpdateDenominations` (0x007C9F50): gold is the total / 10000 truncated (the reciprocal 0x68DB8BAD
     /// shifted by 12 with the sign bit added, 0x007C9F6B..0x007C9F7A).
     #[test]
