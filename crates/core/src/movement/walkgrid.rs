@@ -5129,6 +5129,70 @@ pub(crate) mod tests {
         assert!(g.same_bytes(&before));
     }
 
+    /// `StampPlaceablePatch` (0x00A46E60) in mode 1 (`RemovePlaceableCounter` 0x00A49110 at 0x00A46F7D) takes one off
+    /// every grid cell under the patch's rectangle (columns +0x20 by rows +0x24). A patch with no bytes and level cells
+    /// of any kind are handled alike, and each kind is left unchanged.
+    #[test]
+    fn stamp_placeable_patch_0x00a46e60_mode_1_takes_one_off_every_cell() {
+        let mut g = make(vec![0u8; TRAP_GRID_CELLS], TRAP_GRID_COLUMNS);
+        let patch = WalkPatch {
+            columns: 2,
+            rows: 2,
+            cells: Vec::new(),
+            ..one_cell_patch()
+        };
+        let cells = [
+            g.point_cell(TRAP_AT + Vec2::new(0.25, 0.25)),
+            g.point_cell(TRAP_AT + Vec2::new(0.75, 0.25)),
+            g.point_cell(TRAP_AT + Vec2::new(0.25, 0.75)),
+            g.point_cell(TRAP_AT + Vec2::new(0.75, 0.75)),
+        ];
+        let kinds = [0u8, 6, 8, OFF_GRID];
+        for ((r, c), kind) in cells.into_iter().zip(kinds) {
+            g.set_kind(r, c, kind);
+            g.add_counter(r, c);
+            g.add_counter(r, c);
+        }
+        g.spring_trap(Some(&patch), TRAP_AT, Vec2::Y);
+        for ((r, c), kind) in cells.into_iter().zip(kinds) {
+            assert_eq!((g.placeable_counter(r, c), g.kind(r, c)), (1, kind), "({r}, {c})");
+        }
+    }
+
+    /// `StampPlaceablePatch` (0x00A46E60) leaves a grid with no rows or no columns alone (0x00A46E96, 0x00A46EA0) in either
+    /// mode.
+    #[test]
+    fn stamp_placeable_patch_0x00a46e60_leaves_a_grid_with_no_cells_alone() {
+        let mut g = make(Vec::new(), 0);
+        let patch = one_cell_patch();
+        g.count_trap(TRAP, Some(&patch), TRAP_AT, Vec2::Y);
+        g.spring_trap(Some(&patch), TRAP_AT, Vec2::Y);
+        assert!(g.same_bytes(&make(Vec::new(), 0)));
+    }
+
+    /// `StampPlaceablePatch` (0x00A46E60): a patch cell whose point lands past the grid's last row or column changes no
+    /// cell, while the patch's other cells are counted.
+    #[test]
+    fn stamp_placeable_patch_0x00a46e60_counts_nothing_past_the_grid() {
+        let mut g = make(vec![0u8; TRAP_GRID_CELLS], TRAP_GRID_COLUMNS);
+        let patch = WalkPatch {
+            columns: 2,
+            ..one_cell_patch()
+        };
+        // At (4.5, 4.5) the patch's points are (4.75, 4.75), in the last cell, and (5.25, 4.75), past the last column.
+        let at = Vec2::new(4.5, 4.5);
+        let inside = g.point_cell(at + Vec2::new(0.25, 0.25));
+        let past = g.point_cell(at + Vec2::new(0.75, 0.25));
+        assert!(past.1 >= TRAP_GRID_COLUMNS);
+        g.count_trap(TRAP, Some(&patch), at, Vec2::Y);
+        assert_eq!(g.placeable_counter(inside.0, inside.1), 1);
+        let counted = (0..TRAP_GRID_COLUMNS)
+            .flat_map(|r| (0..TRAP_GRID_COLUMNS).map(move |c| (r, c)))
+            .filter(|&(r, c)| g.placeable_counter(r, c) > 0)
+            .count();
+        assert_eq!(counted, 1);
+    }
+
     #[test]
     fn the_straight_walk_minds_class_stamps_counters_and_height() {
         let mut g = make(vec![0u8; 100], 10);
