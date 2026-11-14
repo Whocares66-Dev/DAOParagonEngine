@@ -65,7 +65,10 @@ pub fn same_list(current: Option<&str>, target: Option<&str>) -> bool {
 }
 
 /// The campaign's areas in its tree's order, each by its tag with its list: the order a list's entries are read in
-/// (`CSAreaList::ReadAreas` 0x006FBFF0 pushes each Area_List element at 0x006FC15C), which its load builds them in.
+/// (`CSAreaList::ReadAreas` 0x006FBFF0 pushes each Area_List element at 0x006FC15C), which its load builds them in and its
+/// area step walks them in ([`World::current_list_entries`]). Inferred: the exe reads the entries from the list's Area_List
+/// in file order (Area_ID and Area_Name lowered, 0x006FC135), or with none from `ResMan::ListNames` over the OVERRIDE module
+/// folder's `are` resources (0x006FC202); the campaign tree's order stands for both.
 #[derive(Clone, Debug, Default)]
 pub struct ListOrder(pub Vec<(String, String)>);
 
@@ -483,9 +486,15 @@ mod area_list_step_tests {
         let mut w = World::default();
         let a = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
         let b = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
-        w.set_area_lists([("a".into(), "l".into()), ("b".into(), "l".into())]);
+        list_of(&mut w, &["a", "b"]);
         w.enter(a);
         (w, a, b)
+    }
+
+    /// The list "l" of these areas, in this read order.
+    fn list_of(w: &mut World, areas: &[&str]) {
+        w.list_order = crate::transition::ListOrder(areas.iter().map(|a| (a.to_string(), "l".to_string())).collect());
+        w.set_area_lists(areas.iter().map(|a| (a.to_string(), "l".to_string())));
     }
 
     fn due_effect(w: &mut World, area: u32) {
@@ -510,6 +519,51 @@ mod area_list_step_tests {
         assert!(w.get(b).unwrap().effects.is_empty());
         assert!(!update_step(&mut Functions::new(&mut w)), "the pass is over");
         assert_eq!(w.area_cursor, 0);
+    }
+
+    /// The step walks the list's entries in their read order (`CSAreaList::ReadAreas` 0x006FBFF0), not the order the areas
+    /// were made in: the area arrived in is made first, but an entry read before it is stepped first.
+    #[test]
+    fn csarealist_update_step_0x006fa700_walks_the_entries_in_read_order() {
+        let mut w = World::default();
+        let arrived = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let first = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
+        list_of(&mut w, &["b", "a"]);
+        w.enter(arrived);
+        due_effect(&mut w, arrived);
+        due_effect(&mut w, first);
+        assert!(update_step(&mut Functions::new(&mut w)));
+        assert!(
+            w.get(first).unwrap().effects.is_empty(),
+            "the entry read first is stepped first"
+        );
+        assert_eq!(
+            w.get(arrived).unwrap().effects.len(),
+            1,
+            "the area made first waits for its entry"
+        );
+        assert!(update_step(&mut Functions::new(&mut w)));
+        assert!(w.get(arrived).unwrap().effects.is_empty());
+    }
+
+    /// 0x006FA766 taken: an entry whose area is not there (`GetAreaById` answering none) is passed over, and the step still
+    /// moves the cursor on and answers 1, so the pass takes as many steps as the list has entries.
+    #[test]
+    fn csarealist_update_step_0x006fa766_passes_over_an_entry_with_no_area() {
+        let mut w = World::default();
+        let a = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        list_of(&mut w, &["gone", "a"]);
+        w.enter(a);
+        due_effect(&mut w, a);
+        assert!(
+            update_step(&mut Functions::new(&mut w)),
+            "the missing area's entry is a step"
+        );
+        assert_eq!(w.area_cursor, 1);
+        assert_eq!(w.get(a).unwrap().effects.len(), 1);
+        assert!(update_step(&mut Functions::new(&mut w)));
+        assert!(w.get(a).unwrap().effects.is_empty());
+        assert!(!update_step(&mut Functions::new(&mut w)), "the pass is over");
     }
 
     /// 0x005FE200: with no current list nothing is stepped.

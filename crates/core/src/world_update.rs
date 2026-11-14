@@ -265,19 +265,19 @@ pub fn object_update(f: &mut Functions<'_>, frame: &Frame, id: u32, done: &mut D
 }
 
 /// What `CSAreaList::UpdateStep` (0x006FA700) does of the area step, called by `CCModule::UpdateAreaList` at the end of
-/// the world update: the cursor (`CSAreaList` +0xC4) in the current list's areas updates that area
-/// (`GetAreaById`, then `CCArea::UpdateTimerAndEffects`: its effects holder's update; an area no longer there
-/// is passed over), the cursor moves on and the step answers true; a cursor out of range goes back to 0 and the step answers
-/// false (where the module's own `ObjectTimer::Update` follows, which keeps only a clock). One area a frame.
+/// the world update: the cursor (`CSAreaList` +0xC4) in the current list's entries, in their read order
+/// ([`World::current_list_entries`]), updates that entry's area (`GetAreaById` at 0x006FA75E, then
+/// `CCArea::UpdateTimerAndEffects`: its effects holder's update; an entry whose area is not there, 0x006FA766 taken, is
+/// passed over), the cursor moves on and the step answers true; a cursor out of range goes back to 0 and the step answers
+/// false (where the module's own `ObjectTimer::Update` follows, which keeps only a clock). One entry a frame.
 pub fn update_step(f: &mut Functions<'_>) -> bool {
-    let areas = f.world.current_list_areas();
     let cursor = f.world.area_cursor;
-    let Some(&area) = areas.get(cursor) else {
-        f.world.area_cursor = 0;
+    let Some(tag) = f.world.current_list_entries().get(cursor).map(|t| (*t).to_owned()) else {
+        f.world.area_cursor = 0; // 0x006FA77D
         return false;
     };
-    if f.world.get(area).is_some() {
-        crate::effects::update_timer_and_effects(f, area);
+    if let Some(area) = crate::transition::area_named(f.world, &tag) {
+        crate::effects::update_timer_and_effects(f, area); // CALL 0x006FA76A
     }
     f.world.area_cursor = cursor + 1;
     true

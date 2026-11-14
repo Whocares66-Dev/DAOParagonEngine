@@ -3734,11 +3734,10 @@ impl World {
     /// of the new list, 0x006FABB0, and deletes the old list's, 0x006FBEE0, each object and area
     /// leaving the index as it goes: checked for areas and creatures), and what outlives a swap:
     /// the party pool's creatures and the items they hold (dev/PARTY.md, "A list swap"), and the
-    /// module. Paragon unloads an area when the party leaves it (`unload`), so the index is this filter over
-    /// the objects left: `in_index`. Host departure: the exe builds every area of the list at the
-    /// swap, Paragon an area only when it is entered, so an object of an area of the current list
-    /// not entered yet is not found until it is. Where no list is known (`current_list` none: a
-    /// level shown alone, the tests) every object is searched.
+    /// module. The host builds every area of the list at its load (`transition::areas_to_build`) and lets them all go at a
+    /// swap (`transition::areas_to_let_go`, then `unload`), so an object of an area of the list the party has not entered is
+    /// found as in the exe; the index is this filter over the objects there are: `in_index`. Where no list is known
+    /// (`current_list` none: a level shown alone, the tests) every object is searched.
     pub fn by_tag(&self, tag: &str, nth: usize) -> Option<u32> {
         self.tagged(tag).get(nth).copied()
     }
@@ -3856,21 +3855,15 @@ impl World {
         self.list_named(area)
     }
 
-    /// The areas of the current list, the entries `CSAreaList::UpdateStep` (0x006FA700) walks (+0xB8 to +0xBC, 0x48 bytes
-    /// each, the area id first). The entries' order is the list's read order, which the world does not keep: by id, the
-    /// order the areas were added in. None while no list is current: no step is made.
-    pub fn current_list_areas(&self) -> Vec<u32> {
+    /// The entries of the current list, by area tag, the ones `CSAreaList::UpdateStep` (0x006FA700) walks (+0xB8 to +0xBC,
+    /// 0x48 bytes each, the area id first): in the order `CSAreaList::ReadAreas` (0x006FBFF0) pushed them, which is not the
+    /// order the areas were made in (the host makes the area arrived in before the rest of the list). An entry names its
+    /// area whether or not it is made; `transition::area_named` finds it. None while no list is current: no step is made.
+    pub fn current_list_entries(&self) -> Vec<&str> {
         let Some(list) = self.current_list.as_deref() else {
             return Vec::new();
         };
-        let mut areas: Vec<u32> = self
-            .objects
-            .values()
-            .filter(|o| o.kind == ObjectType::Area && o.list == list)
-            .map(|o| o.id)
-            .collect();
-        areas.sort_unstable();
-        areas
+        self.list_order.areas(list)
     }
 
     /// The list of the area the party is in.
