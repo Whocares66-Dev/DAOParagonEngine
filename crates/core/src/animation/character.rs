@@ -513,6 +513,52 @@ mod tests {
         }
     }
 
+    /// The jump table at 0x007480D9: main hand 0 to 3, off hand 1 and ranged ammunition 2 to 4, chest 4 to 0, head 5 to 5, boots
+    /// 6 to 2, gloves 7 to 1, cloak 8 to 6.
+    #[test]
+    fn slot_of_inventory_slot_maps_each_drawn_slot() {
+        for (inventory, appearance) in [(0, 3), (1, 4), (2, 4), (4, 0), (5, 5), (6, 2), (7, 1), (8, 6)] {
+            assert_eq!(
+                slot_of_inventory_slot(inventory),
+                appearance,
+                "inventory slot {inventory}"
+            );
+        }
+    }
+
+    /// Inventory slot 3 is the table's default case: no appearance slot.
+    #[test]
+    fn slot_of_inventory_slot_has_none_for_slot_three() {
+        assert_eq!(slot_of_inventory_slot(3), NO_SLOT);
+    }
+
+    /// Above 8, or negative (the unsigned `CMP EAX,8; JA` at 0x007480D4), there is no appearance slot (0x007480F5).
+    #[test]
+    fn slot_of_inventory_slot_has_none_past_eight_or_below_zero() {
+        for inventory in [9, 10, 19, 255, 256, i32::MAX, -1, -2, -256, i32::MIN] {
+            assert_eq!(slot_of_inventory_slot(inventory), NO_SLOT, "inventory slot {inventory}");
+        }
+    }
+
+    /// Each answer but NO_SLOT is a slot the appearance keeps, and only the off hand and ranged ammunition share one: an equip to
+    /// any drawn inventory slot writes the appearance slot it maps to.
+    #[test]
+    fn slot_of_inventory_slot_answers_are_kept_slots_shared_only_by_offhand_and_ammo() {
+        let mut seen = [0; APPEARANCE_SLOTS];
+        for inventory in 0..=8 {
+            let slot = slot_of_inventory_slot(inventory);
+            if slot == NO_SLOT {
+                continue;
+            }
+            assert!(usize::from(slot) < APPEARANCE_SLOTS, "inventory slot {inventory}");
+            seen[usize::from(slot)] += 1;
+            let mut looks = SlotLooks::default();
+            looks.set_slot_from_item(inventory, 40, 2, 3, 4);
+            assert_eq!(looks.get_slot_base_item(slot), 40, "inventory slot {inventory}");
+        }
+        assert_eq!(seen, [1, 1, 1, 1, 2, 1, 1]);
+    }
+
     #[test]
     fn a_model_scale_is_all_three_columns_or_none() {
         let row = |missing: &'static str| {
