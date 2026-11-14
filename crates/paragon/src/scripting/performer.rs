@@ -2456,25 +2456,67 @@ pub(crate) fn let_clip_run_out(
 mod run_tests {
     use super::*;
 
-    /// `MovementController::SetAppearanceType` (0x00A63D10): a figure built again of the same appearance row (other weapons in
-    /// hand, a cut's clothes) keeps the walk; one of another row (a shape taken) asks the hard stop (`HardStop` 0x00A63AF0),
-    /// which leaves the controller idle with no path.
+    fn figure_of_row(row: i32) -> Performer {
+        let mut p = Performer::new(AnimationNodeIndex::new(0), HashMap::default());
+        p.appearance_row = row;
+        p
+    }
+
+    /// `MovementController::SetAppearanceType` (0x00A63D10, 0x00A63D18): a figure built again of the same appearance row (other
+    /// weapons in hand, a cut's clothes) asks no hard stop; the walk goes on.
     #[test]
-    fn only_a_new_appearance_row_stops_the_walk() {
-        let figure = |row| {
-            let mut p = Performer::new(AnimationNodeIndex::new(0), HashMap::default());
-            p.appearance_row = row;
-            p
-        };
-        let mut performer = figure(1);
-        assert!(!performer.refigure(figure(1), |_, _| None), "the same row walks on");
+    fn the_same_appearance_row_asks_no_stop() {
+        let mut performer = figure_of_row(1);
+        performer.carrying.moving = true;
         assert!(
-            performer.refigure(figure(9), |_, _| None),
-            "a shape taken stops the walk"
+            !performer.refigure(figure_of_row(1), |_, _| None),
+            "the same row walks on"
+        );
+        assert!(performer.carrying.moving);
+        assert_eq!(performer.appearance_row, 1);
+    }
+
+    /// 0x00A63D21: a new row is stored, so the next build of that row counts as unchanged.
+    #[test]
+    fn a_new_appearance_row_is_kept_for_the_next_build() {
+        let mut performer = figure_of_row(1);
+        assert!(performer.refigure(figure_of_row(9), |_, _| None));
+        assert_eq!(performer.appearance_row, 9);
+        assert!(
+            !performer.refigure(figure_of_row(9), |_, _| None),
+            "the row is kept for the next build"
         );
         assert!(
-            !performer.refigure(figure(9), |_, _| None),
-            "the row is kept for the next build"
+            performer.refigure(figure_of_row(1), |_, _| None),
+            "going back is a change again"
+        );
+    }
+
+    /// 0x00A63D47: a new row loads the new appearance (`LoadAppearance` 0x00A6B2B0): the performer takes the new figure's walk,
+    /// run and pause.
+    #[test]
+    fn a_new_appearance_row_takes_the_new_figures_cycles() {
+        let mut performer = figure_of_row(1);
+        performer.walk = Some((AnimationNodeIndex::new(1), 1.0));
+        performer.run = Some((AnimationNodeIndex::new(2), 1.0));
+        let mut new = figure_of_row(9);
+        new.pause = AnimationNodeIndex::new(5);
+        new.walk = Some((AnimationNodeIndex::new(6), 2.0));
+        new.run = Some((AnimationNodeIndex::new(7), 3.0));
+        assert!(performer.refigure(new, |_, _| None));
+        assert_eq!(performer.pause, AnimationNodeIndex::new(5));
+        assert_eq!(performer.walk, Some((AnimationNodeIndex::new(6), 2.0)));
+        assert_eq!(performer.run, Some((AnimationNodeIndex::new(7), 3.0)));
+    }
+
+    /// 0x00A63D28: a new row (a shape taken) asks the hard stop (`HardStop` 0x00A63AF0), which leaves the controller idle with
+    /// no path.
+    #[test]
+    fn only_a_new_appearance_row_stops_the_walk() {
+        let mut performer = figure_of_row(1);
+        assert!(
+            performer.refigure(figure_of_row(9), |_, _| None),
+            "a shape taken stops the walk"
         );
         let mut walker = crate::world::level::Walker {
             controller: paragon_core::movement::movement_controller::MovementController {
