@@ -36,10 +36,6 @@ use crate::movement::path_search::{EngineHeap, HeapItem, HeapState, corner_is_ob
 pub use crate::movement::path_search::{Mover, UseRing};
 pub use stamps::CreatureStamp;
 
-/// The coarse levels' A* weighs its estimate: f = g + 1.2 h (`AbstractSearch::PushOpenNode` 0x00A53340, the double
-/// 0xAFEBC0), a constant of the function both levels run.
-/// The double 0.5 at 0x00AE70F8 NearestFree halves the cell size by (0x0073E851).
-const HALF: f32 = 0.5;
 /// What NearestFree adds to the distance before it counts a row's points (the double at 0x00B1B7D8, 0x0073E90A), so a
 /// distance a hair under a whole number of steps still counts it.
 const DISTANCE_SLACK: f32 = 0.01;
@@ -646,7 +642,7 @@ impl WalkGrid {
         let mut previous: Option<f32> = None;
         // The samples: the start, then the point moved each pass by half a cell along the unit of the line on the ground
         // (`Vector3::Normalized` 0x00451A30 at 0x00A4BC7C, scaled at 0x00A4BC90 to 0x00A4BCA7, added at 0x00A4BE15).
-        let stride = (to - from).normalized() * (self.cell * HALF);
+        let stride = (to - from).normalized() * (self.cell * 0.5);
         let mut at = from;
         let mut t = 0.0f32;
         while t <= 1.0 {
@@ -737,7 +733,7 @@ impl WalkGrid {
         // The direction is flattened and made a unit by `Vector3::Normalized` (0x00451A30, called from 0x0073E7F0): one of
         // squared length 1e-6 or less is (1, 0, 0), so a zero direction still probes and scans along +x.
         let dir = dir.normalized();
-        let step = self.cell * HALF;
+        let step = self.cell * 0.5;
         let first = at + dir * step;
         if self.is_free(first, m.stamp_radius()) && ray(first) {
             return Some(first); // 0x0073E8B1
@@ -2846,7 +2842,7 @@ pub(crate) mod tests {
         let mut g = make(vec![BLOCKED; (SIDE * SIDE) as usize], SIDE);
         g.set_kind(FREE, FREE, 0);
         let probe = g.centre(FREE, FREE).xy();
-        let at = probe - Vec2::X * (g.cell * HALF);
+        let at = probe - Vec2::X * (g.cell * 0.5);
         let found = g
             .nearest_free(at, Vec2::ZERO, REACH, Mover::default())
             .expect("the probe");

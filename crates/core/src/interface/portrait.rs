@@ -11,9 +11,6 @@ pub const FIT_MARGIN: f32 = 1.1;
 /// The subject's height is the appearance's `Height` times this (`UpdateCamera` 0x007B38A0, the double at 0x00AFEDB0, FMUL at 0x007B3C36).
 pub const SUBJECT_SCALE: f32 = 1.1;
 
-/// Half, the double at 0x00AE70F8 (the subject's half height, the view's half angle).
-pub const HALF: f32 = 0.5;
-
 /// Shale's subject height (`s_shaleSubjectHeight` 0x00B219C0).
 pub const SHALE_SUBJECT_HEIGHT: f32 = 2.1;
 
@@ -43,11 +40,11 @@ pub fn framing(appearance_height: f32, shale: bool, type_e: bool) -> Framing {
     } else {
         (appearance_height * SUBJECT_SCALE, 0.0)
     };
-    let half = subject * HALF;
+    let half = subject * 0.5;
     Framing {
         half,
         offset,
-        distance: half / (FOV.to_radians() * HALF).tan() * FIT_MARGIN,
+        distance: half / (FOV.to_radians() * 0.5).tan() * FIT_MARGIN,
     }
 }
 
@@ -113,9 +110,9 @@ mod tests {
     #[test]
     fn the_distance_fits_half_the_subject_in_half_the_view() {
         let f = framing(DEFAULT_APPEARANCE_HEIGHT, false, false);
-        assert_eq!(f.half, DEFAULT_APPEARANCE_HEIGHT * SUBJECT_SCALE * HALF);
+        assert_eq!(f.half, DEFAULT_APPEARANCE_HEIGHT * SUBJECT_SCALE * 0.5);
         // Half the view's angle seen from the distance spans half the subject over the fit.
-        assert!(((FOV.to_radians() * HALF).tan() * f.distance - f.half * FIT_MARGIN).abs() < TOLERANCE);
+        assert!(((FOV.to_radians() * 0.5).tan() * f.distance - f.half * FIT_MARGIN).abs() < TOLERANCE);
         assert_eq!(f.offset, 0.0);
     }
 
@@ -123,9 +120,9 @@ mod tests {
     #[test]
     fn shale_and_the_tall_type_take_their_own_subjects() {
         let shale = framing(DEFAULT_APPEARANCE_HEIGHT, true, false);
-        assert_eq!((shale.half, shale.offset), (SHALE_SUBJECT_HEIGHT * HALF, SHALE_OFFSET));
+        assert_eq!((shale.half, shale.offset), (SHALE_SUBJECT_HEIGHT * 0.5, SHALE_OFFSET));
         let tall = framing(DEFAULT_APPEARANCE_HEIGHT, false, true);
-        assert_eq!((tall.half, tall.offset), (TYPE_E_SUBJECT_HEIGHT * HALF, 0.0));
+        assert_eq!((tall.half, tall.offset), (TYPE_E_SUBJECT_HEIGHT * 0.5, 0.0));
         assert!(tall.distance > shale.distance);
     }
 

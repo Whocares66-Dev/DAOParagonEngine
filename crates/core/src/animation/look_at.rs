@@ -14,9 +14,6 @@ use crate::random::Randoms;
 use crate::world::game::Data;
 use std::f32::consts::{PI, TAU};
 
-/// The double 0.5 the slow and fast angles are halved with (0x00AE70F8, `PartConfig::Load` 0x007F5DF5).
-const HALF: f64 = 0.5;
-
 /// m2da_base's table 229 (`look_at.gda`, the parts' settings) and 105 (`globals.gda`).
 const TABLE_LOOK_AT: i32 = 229;
 const TABLE_GLOBALS: i32 = 105;
@@ -78,7 +75,7 @@ impl PartConfig {
         let rad = |d: f32| (f64::from(d) * RADIANS_PER_DEGREE) as f32;
         // The degree multiply (0x007F5DED, the double at 0x00AF14C0) is stored as a float, the 0.5 multiply (the double at
         // 0x00AE70F8) is stored as a float again (0x007F5DFB), and only then is _CIcos (0x007F5E03) taken.
-        let cos_half = |d: f32| (f64::from(rad(d)) * HALF) as f32;
+        let cos_half = |d: f32| (f64::from(rad(d)) * 0.5) as f32;
         let cos_half = |d: f32| f64::from(cos_half(d)).cos() as f32;
         let (min_yaw, max_yaw, min_pitch, max_pitch) =
             (rad(r.min_yaw), rad(r.max_yaw), rad(r.min_pitch), rad(r.max_pitch));
@@ -1270,7 +1267,7 @@ mod tests {
         let c = PartConfig::from_row(row);
         assert_eq!(c.allowed_yaw, 0.0);
         assert_eq!(c.allowed_pitch, degrees_to_radians(ALLOWED_PITCH));
-        let half = (f64::from(degrees_to_radians(SLOW)) * HALF) as f32;
+        let half = (f64::from(degrees_to_radians(SLOW)) * 0.5) as f32;
         assert_eq!(c.cos_slow, f64::from(half).cos() as f32);
     }
     const HEAD: usize = 1;

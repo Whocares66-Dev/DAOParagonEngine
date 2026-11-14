@@ -235,8 +235,6 @@ mod tests {
     const QUARTER: f32 = 0.25;
     /// Fixture: the smoothstep (3 - 2u) u u at a quarter, (3 - 0.5) / 16.
     const QUARTER_SHAPED: f32 = 0.15625;
-    /// Fixture: half of it, where the smoothstep is at one half.
-    const HALF: f32 = 0.5;
     /// Fixture: the tolerance of a float compare.
     const EPSILON: f32 = 1e-6;
     use super::*;
@@ -264,7 +262,7 @@ mod tests {
         e.set_eased(1.0, 1.0);
         // A quarter of the way in time, the smoothstep has covered (3 - 0.5) / 16 of the distance.
         assert!((e.update(QUARTER) - QUARTER_SHAPED).abs() < EPSILON);
-        assert!((e.update(QUARTER) - HALF).abs() < EPSILON);
+        assert!((e.update(QUARTER) - 0.5).abs() < EPSILON);
         assert_eq!(e.update(0.6), 1.0);
         e.set_eased(1.0, 1.0);
         assert_eq!(e.weight(), 1.0);

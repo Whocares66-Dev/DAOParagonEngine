@@ -24,8 +24,9 @@ pub const DT: f64 = 0.009_999_999_776_482_582;
 /// The double holding pi's float (0x00AF14C8), which the cosine interpolation multiplies by.
 const PI: f64 = 3.141_592_741_012_573_2;
 
-/// The double 0.5 (0x00AE70F8): the smoothing's middle weight, and what the cosine interpolation halves `1 - cos` by (0x00A3C0E7).
-const HALF: f64 = 0.5;
+/// The weight of the middle sample in the table's smoothing, between the two [`QUARTER`]s of its neighbours: the
+/// double 0.5 at 0x00AE70F8.
+const MIDDLE_WEIGHT: f64 = 0.5;
 
 /// `CutsceneShake_CosineInterpolate` (0x00A3C0C0): the value `x` of the way from `a` to `b`, eased by a half cosine: the weight
 /// (1 - cos(x pi)) / 2 on `b`, one less it on `a`. The angle `x pi` is stored as a float before `_CIcos` (0x00A3C0CA) and the cosine
@@ -34,7 +35,7 @@ const HALF: f64 = 0.5;
 pub fn cutscene_shake_cosine_interpolate(a: f32, b: f32, x: f32) -> f32 {
     let angle = (f64::from(x) * PI) as f32;
     let cosine = f64::from(angle).cos() as f32;
-    let weight = (1.0 - f64::from(cosine)) * HALF;
+    let weight = (1.0 - f64::from(cosine)) * 0.5;
     (weight * f64::from(b) + f64::from(a) * (1.0 - weight)) as f32
 }
 
@@ -108,7 +109,7 @@ fn fractal(
         if correlated {
             let before: Vec<f64> = coarse.iter().map(|&v| f64::from(v)).collect();
             for j in 1..size - 1 {
-                coarse[j] = (before[j - 1] * QUARTER + before[j] * HALF + before[j + 1] * QUARTER) as f32;
+                coarse[j] = (before[j - 1] * QUARTER + before[j] * MIDDLE_WEIGHT + before[j + 1] * QUARTER) as f32;
             }
             coarse[0] = (before[0] * THREE_QUARTERS + before[1] * QUARTER) as f32;
             let last = size - 1;
@@ -383,7 +384,10 @@ mod tests {
     fn the_coarse_noise_is_trunc_duration_over_period_plus_two() {
         let c: Vec<f64> = octave_white(3, 0, 0, 4).iter().map(|&v| f64::from(v)).collect();
         let table = make(2.0, 3, 1.0, true, 0.0, 0, 201);
-        assert_eq!(table[200], (c[1] * QUARTER + c[2] * HALF + c[3] * QUARTER) as f32);
+        assert_eq!(
+            table[200],
+            (c[1] * QUARTER + c[2] * MIDDLE_WEIGHT + c[3] * QUARTER) as f32
+        );
     }
 
     /// Correlated, the coarse noise is smoothed from a copy: (0.25, 0.5, 0.25) inside, 0.75 / 0.25 at the ends, each rounded once.
@@ -392,7 +396,10 @@ mod tests {
         let c: Vec<f64> = octave_white(4, 0, 0, 3).iter().map(|&v| f64::from(v)).collect();
         let table = make(1.0, 4, 1.0, true, 0.0, 0, 151);
         assert_eq!(table[0], (c[0] * THREE_QUARTERS + c[1] * QUARTER) as f32);
-        assert_eq!(table[100], (c[0] * QUARTER + c[1] * HALF + c[2] * QUARTER) as f32);
+        assert_eq!(
+            table[100],
+            (c[0] * QUARTER + c[1] * MIDDLE_WEIGHT + c[2] * QUARTER) as f32
+        );
         let last = (c[1] * QUARTER + c[2] * THREE_QUARTERS) as f32;
         let middle = table[100];
         assert_eq!(table[150], cutscene_shake_cosine_interpolate(middle, last, 0.5));

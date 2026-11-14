@@ -2291,7 +2291,7 @@ mod tests {
     /// A `.phy` shape's type: a box (DAOLib `Kind::Box`).
     const PHY_BOX: u32 = 2;
     /// Fixture: each test box's half-extent.
-    const HALF: f32 = 0.5;
+    const HALF_EXTENT: f32 = 0.5;
     /// Fixture: the creature's controller.
     const CAPSULE: paragon_core::Controller = paragon_core::Controller {
         radius: 0.3,
@@ -2302,7 +2302,7 @@ mod tests {
     const OWNER: u32 = 7;
 
     /// A `.phy` as the game lays one out: the top node's children are actors (`cobj`), each holding one box of the
-    /// Placeables group at its position, half-extent `HALF` on every axis.
+    /// Placeables group at its position, half-extent `HALF_EXTENT` on every axis.
     fn phy_of_actors(boxes: &[[f32; 3]]) -> Vec<u8> {
         type Field = (u32, u32, u32);
         let templates: [(&[u8; 4], u32, &[Field]); 4] = [
@@ -2336,7 +2336,7 @@ mod tests {
             }
             data.extend_from_slice(&[1, 0, 0, 0]);
             for _ in 0..3 {
-                data.extend_from_slice(&HALF.to_le_bytes());
+                data.extend_from_slice(&HALF_EXTENT.to_le_bytes());
             }
         }
         let mut b = b"GFF V4.0PC  PHY V0.1".to_vec();
@@ -2382,7 +2382,7 @@ mod tests {
     /// The group a `.phy` shape's Placeables flag puts it in: bit 2 (`shr edx, 2; test dl, 1` at 0x005D1F13).
     const PLACEABLES_GROUP: u32 = 0x4;
 
-    /// A scene holding, for each `(owner, at)`, a placeable of one box of half-extent `HALF` centred at `at`.
+    /// A scene holding, for each `(owner, at)`, a placeable of one box of half-extent `HALF_EXTENT` centred at `at`.
     fn boxes_at(placed: &[(u32, [f32; 3])]) -> Ground {
         let g = scene(&[]);
         for &(owner, at) in placed {
@@ -2405,7 +2405,7 @@ mod tests {
     #[test]
     fn raycast_all_segment_casts_no_segment_of_squared_length_1e_6_or_less() {
         let g = boxes_at(&[(OWNER, [0.0; 3])]);
-        let face = HALF;
+        let face = HALF_EXTENT;
         // 0.0008 m across the face: squared 6.4e-7.
         assert!(
             g.object_ids([face + 0.0004, 0.0, 0.0], [face - 0.0004, 0.0, 0.0], SIGHT_MASK)
@@ -2429,7 +2429,7 @@ mod tests {
         let met = g.object_ids([-3.0, 0.0, 0.0], [3.0, 0.0, 0.0], SIGHT_MASK);
         assert_eq!(met.len(), 1, "{met:?}");
         assert_eq!(met[0].1, 1);
-        assert!((met[0].0 - (3.0 - HALF)).abs() < 1e-3, "met at {}", met[0].0);
+        assert!((met[0].0 - (3.0 - HALF_EXTENT)).abs() < 1e-3, "met at {}", met[0].0);
         assert!(
             g.object_ids([-3.0, 0.0, 0.0], [-1.0, 0.0, 0.0], SIGHT_MASK).is_empty(),
             "short of the box"
@@ -2455,7 +2455,7 @@ mod tests {
     #[test]
     fn physics_object_create_trigger_shapes_gives_every_actor_its_triggers() {
         let boxes = [[0.0, 0.0, 0.0], [0.0, 5.0, 0.0]];
-        let x = HALF + CAPSULE.radius + 0.1;
+        let x = HALF_EXTENT + CAPSULE.radius + 0.1;
         assert_eq!(triggers_met(&boxes, [x, 0.0, 0.0]), [(OWNER, 0)].into_iter().collect());
         assert_eq!(triggers_met(&boxes, [x, 5.0, 0.0]), [(OWNER, 1)].into_iter().collect());
         let three = [[0.0, 0.0, 0.0], [0.0, 5.0, 0.0], [0.0, 10.0, 0.0]];
@@ -2469,7 +2469,7 @@ mod tests {
     fn physics_object_create_trigger_shapes_grows_every_actors_boxes_by_the_margin() {
         use paragon_core::traps::TRIGGER_MARGIN;
         let boxes = [[0.0, 0.0, 0.0], [0.0, 5.0, 0.0]];
-        let touch = HALF + CAPSULE.radius;
+        let touch = HALF_EXTENT + CAPSULE.radius;
         for (y, shape) in [(0.0, 0), (5.0, 1)] {
             assert_eq!(
                 triggers_met(&boxes, [touch + TRIGGER_MARGIN - 0.05, y, 0.0]),

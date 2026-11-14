@@ -38,10 +38,6 @@ pub const SLERP_NEAR: f64 = 9.999_999_974_752_427e-7;
 /// The half `Quaternion::FromAxisAngle` (0x004CBC40) takes of its angle.
 const HALF_ANGLE: f64 = 0.5;
 
-/// The 2 the rotation's matrix terms are doubled by (`Quaternion::RotateVector` 0x004CB6D0, `GetXAxis` 0x004CBCE0,
-/// `GetYAxis` 0x004CBD30, `GetZAxis` 0x004CBD80).
-const TWICE: f32 = 2.0;
-
 /// `Math::FastSin`'s (0x004CB3E0) coefficient of x^11: the double at 0x00AF0C30, a float's value widened as all five are.
 const SIN_X11: f64 = -2.390_000_020_113_802_7e-8;
 /// `Math::FastSin`'s coefficient of x^9: the double at 0x00AF0C28, added (`FADD` at 0x004CB400).
@@ -197,9 +193,9 @@ impl Quat {
     pub fn x_axis(self) -> Vec3 {
         let Self { x, y, z, w } = self;
         Vec3::new(
-            1.0 - (y * y + z * z) * TWICE,
-            (w * z + y * x) * TWICE,
-            (x * z - y * w) * TWICE,
+            1.0 - (y * y + z * z) * 2.0,
+            (w * z + y * x) * 2.0,
+            (x * z - y * w) * 2.0,
         )
     }
 
@@ -210,9 +206,9 @@ impl Quat {
     pub fn y_axis(self) -> Vec3 {
         let Self { x, y, z, w } = self;
         Vec3::new(
-            (x * y - w * z) * TWICE,
-            1.0 - (x * x + z * z) * TWICE,
-            (z * y + x * w) * TWICE,
+            (x * y - w * z) * 2.0,
+            1.0 - (x * x + z * z) * 2.0,
+            (z * y + x * w) * 2.0,
         )
     }
 
@@ -221,9 +217,9 @@ impl Quat {
     pub fn z_axis(self) -> Vec3 {
         let Self { x, y, z, w } = self;
         Vec3::new(
-            (w * y + z * x) * TWICE,
-            (z * y - x * w) * TWICE,
-            1.0 - (x * x + y * y) * TWICE,
+            (w * y + z * x) * 2.0,
+            (z * y - x * w) * 2.0,
+            1.0 - (x * x + y * y) * 2.0,
         )
     }
 
@@ -315,9 +311,9 @@ impl Quat {
         let Self { x, y, z, w } = self;
         let (xx, yy, zz) = (x * x, y * y, z * z);
         Vec3::new(
-            (w * y + z * x) * TWICE * v.z + (y * x - z * w) * TWICE * v.y + v.x * (1.0 - (yy + zz) * TWICE),
-            (z * y - w * x) * TWICE * v.z + (z * w + y * x) * TWICE * v.x + (1.0 - (xx + zz) * TWICE) * v.y,
-            (w * x + z * y) * TWICE * v.y + (z * x - w * y) * TWICE * v.x + v.z * (1.0 - (yy + xx) * TWICE),
+            (w * y + z * x) * 2.0 * v.z + (y * x - z * w) * 2.0 * v.y + v.x * (1.0 - (yy + zz) * 2.0),
+            (z * y - w * x) * 2.0 * v.z + (z * w + y * x) * 2.0 * v.x + (1.0 - (xx + zz) * 2.0) * v.y,
+            (w * x + z * y) * 2.0 * v.y + (z * x - w * y) * 2.0 * v.x + v.z * (1.0 - (yy + xx) * 2.0),
         )
     }
 

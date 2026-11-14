@@ -2869,7 +2869,7 @@ mod tests {
     /// Fixture: the gains a test's ducks hold.
     const NEAR_SILENT: f32 = 0.1;
     /// Fixture: a gain between the two.
-    const HALF: f32 = 0.5;
+    const MIDDLE_GAIN: f32 = 0.5;
 
     // AnimBase::PlayVoice 0x00A5DBD7: a model with the voice-at-listener byte (+0x1A8) set has its voice's emitter at the
     // listener's position (GetListenerPosition 0x005B5E70 at 0x00A5DBEC), not at its own.
@@ -2913,9 +2913,12 @@ mod tests {
         let child = ducks(&[("vfxamb_combat", NEAR_SILENT)]);
         assert_eq!(duck_gain("vfxambient", &child), 1.0);
         // The lesser gain stands.
-        let both = ducks(&[("vfxambient", HALF), ("vfxamb_combat", NEAR_SILENT)]);
+        let both = ducks(&[("vfxambient", MIDDLE_GAIN), ("vfxamb_combat", NEAR_SILENT)]);
         assert_eq!(duck_gain("vfxamb_combat", &both), NEAR_SILENT);
-        assert_eq!(duck_gain("music", &ducks(&[(ALL_CATEGORIES, HALF)])), HALF);
+        assert_eq!(
+            duck_gain("music", &ducks(&[(ALL_CATEGORIES, MIDDLE_GAIN)])),
+            MIDDLE_GAIN
+        );
     }
 
     // SoundEventInstance::Start 0x005BAD48..0x005BADF9.
