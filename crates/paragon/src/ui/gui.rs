@@ -4624,13 +4624,8 @@ fn screen_message(
         // `GoToGuiWithFollowerMessage <screen> <follower>` (handler 0x0060B430): a follower of the party's pool only
         // (`CCParty::IsInPartyPool`), then its screen full screen; the next GUI mode opens on it (0x00606C60, `screen_pause`).
         "GoToGuiWithFollower" | "GoToGuiWithFollowerMessage" => {
-            let mut words = args.split_whitespace();
-            let screen = words.next().unwrap_or_default().to_owned();
-            let follower = words
-                .next()
-                .and_then(|w| w.parse::<f64>().ok())
-                .map(|v| v as i64 as u32);
-            let Some(follower) = follower.filter(|f| paragon_core::party_pool(&world.0).contains(f)) else {
+            let pool = paragon_core::party_pool(&world.0);
+            let Some((screen, follower)) = paragon_core::go_to_gui_with_follower(args, &pool) else {
                 return true;
             };
             tree.0.lock().unwrap().gui_follower = Some(follower);
