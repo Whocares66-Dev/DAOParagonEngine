@@ -203,13 +203,27 @@ mod tests {
         assert_eq!(animation_time_ms(None), 0);
     }
 
-    /// `AnimBase::GetNodeLengthById` 0x00A5F7A0: 0 for row 0 (0x00A5F7AD); a node's own length in whole ms; no node and an
-    /// AnimName is `MISSING_NODE_MS` (0x00A5F7FB not taken); no node and no AnimName is 0.
+    /// `CCCreature::AnimationLength` 0x00694E50 through `AnimBase::GetNodeLengthById` 0x00A5F7A0: row 0 is 0 (0x00A5F7AD),
+    /// whatever clip or name there is.
     #[test]
-    fn get_node_length_by_id_0x00a5f7a0() {
-        use crate::cast::MISSING_NODE_MS;
+    fn animation_length_0x00694e50_row_0_is_0() {
         assert_eq!(get_node_length_by_id(NO_ROW, Some(CLIP_SECONDS), true), 0);
+        assert_eq!(get_node_length_by_id(NO_ROW, None, true), 0);
+    }
+
+    /// `CCCreature::AnimationLength` 0x00694E50: a row the creature's own trees have is its clip's length in whole
+    /// milliseconds, truncated (`AnimClip::GetLengthMs` 0x00A38ED0 via 0x00A5F7BF), its AnimName not asked.
+    #[test]
+    fn animation_length_0x00694e50_an_own_node_is_its_clip_in_whole_ms() {
         assert_eq!(get_node_length_by_id(ROW, Some(CLIP_SECONDS), true), CLIP_MS);
+        assert_eq!(get_node_length_by_id(ROW, Some(CLIP_SECONDS), false), CLIP_MS);
+    }
+
+    /// `CCCreature::AnimationLength` 0x00694E50: a row with no node of the creature's own is `MISSING_NODE_MS` where it has an
+    /// AnimName (`GetNodeLengthByName` 0x00A5EE50, reached at 0x00A5F7FB), else 0.
+    #[test]
+    fn animation_length_0x00694e50_no_own_node_is_the_missing_length_or_0() {
+        use crate::cast::MISSING_NODE_MS;
         assert_eq!(get_node_length_by_id(ROW, None, true), MISSING_NODE_MS);
         assert_eq!(get_node_length_by_id(ROW, None, false), 0);
     }
