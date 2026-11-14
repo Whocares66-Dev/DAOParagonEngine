@@ -1219,6 +1219,97 @@ mod tests {
         assert_eq!(property(&w, c, NO_ROW, TOTAL), MISSING_PROPERTY);
     }
 
+    /// `CreatureProperties::GetTotal` (0x006435C0): an own id (below 1000) answers its property's slot +0xc, an attribute's
+    /// base + modifier + the engine's share by its link, within the row's Min and Max.
+    #[test]
+    fn get_total_0x006435c0_of_an_attribute_adds_the_modifier_and_the_engine_share_within_the_limits() {
+        let mut w = World::default();
+        let c = creature(&mut w);
+        w.property_rows = Some(Arc::new(rows()));
+        let r = rows();
+        /// Fixture: rows()'s attribute linked to the attack formula (link 1: half of STR and of DEX above 10).
+        const ATTACK: i32 = 9;
+        let o = w.get_mut(c).unwrap();
+        set(&r, o, 1, BASE, 20.0);
+        set(&r, o, 2, BASE, 14.0);
+        set(&r, o, ATTACK, BASE, 3.0);
+        set(&r, o, ATTACK, MODIFIER, 1.0);
+        assert_eq!(property_total(&w, c, ATTACK), 3.0 + 1.0 + 5.0 + 2.0);
+        set(&r, w.get_mut(c).unwrap(), ATTACK, BASE, 2000.0);
+        assert_eq!(property_total(&w, c, ATTACK), 1000.0);
+        set(&r, w.get_mut(c).unwrap(), ATTACK, BASE, -50.0);
+        assert_eq!(property_total(&w, c, ATTACK), 0.0);
+    }
+
+    /// `CreatureProperties::GetTotal` (0x006435C0) on a simple property: `CreaturePropertySimple::GetTotal` (0x0079C6D0), the
+    /// base within Min and Max, its modifier not added.
+    #[test]
+    fn get_total_0x006435c0_of_a_simple_property_is_its_base_within_the_limits() {
+        let mut w = World::default();
+        let c = creature(&mut w);
+        w.property_rows = Some(Arc::new(rows()));
+        /// Fixture: rows()'s simple property, Min 0 and Max 99.
+        const SIMPLE: i32 = 15;
+        restore_property(&mut w, c, SIMPLE, 50.0, 10.0, None);
+        assert_eq!(property_total(&w, c, SIMPLE), 50.0);
+        restore_property(&mut w, c, SIMPLE, 150.0, 0.0, None);
+        assert_eq!(property_total(&w, c, SIMPLE), 99.0);
+    }
+
+    /// `CreatureProperties::GetTotal` (0x006435C0): an id from 1000 to 1999 reads the creature's own heroic set (+0x14, index
+    /// id - 1000, 0x00643624), so two creatures keep their own totals.
+    #[test]
+    fn get_total_0x006435c0_of_a_heroic_id_reads_the_creatures_own_set() {
+        let mut w = World::default();
+        let (a, b) = (creature(&mut w), creature(&mut w));
+        let heroic = HEROIC_FIRST + 5;
+        let mut r = rows();
+        r.insert(
+            heroic,
+            Row {
+                kind: Kind::Simple,
+                min: 0.0,
+                max: 1000.0,
+                link: 0,
+                regen: 0,
+                regen_combat: 0,
+            },
+        );
+        w.property_rows = Some(Arc::new(r));
+        restore_heroic_property(&mut w, a, 5, 3.0, 0.0, None);
+        restore_heroic_property(&mut w, b, 5, 8.0, 0.0, None);
+        assert_eq!(property_total(&w, a, heroic), 3.0);
+        assert_eq!(property_total(&w, b, heroic), 8.0);
+        assert!(w.party_properties.is_empty());
+    }
+
+    /// `CreatureProperties::GetTotal` (0x006435C0): an id its set holds no property for answers 0.0 (FLDZ at 0x006436A1) in
+    /// the own (0x006435E2), heroic (0x0064362C) and party (0x00643669) ranges, whatever was stored under it.
+    #[test]
+    fn get_total_0x006435c0_of_an_id_past_its_set_is_zero_in_every_range() {
+        let mut w = World::default();
+        let c = creature(&mut w);
+        w.property_rows = Some(Arc::new(rows()));
+        let heroic_missing = HEROIC_FIRST + 40;
+        for id in [NO_ROW, heroic_missing] {
+            restore_property(&mut w, c, id, 5.0, 1.0, None);
+            assert_eq!(property_total(&w, c, id), MISSING_PROPERTY);
+        }
+        w.party_properties.insert((NO_PARTY_ROW, BASE), 5.0);
+        assert_eq!(property_total(&w, c, NO_PARTY_ROW), MISSING_PROPERTY);
+    }
+
+    /// `CreatureProperties::GetTotal` (0x006435C0): the id is compared unsigned (JNC at 0x006435CF and 0x0064360C), so a
+    /// negative one falls in the party range far past its array and answers 0.0.
+    #[test]
+    fn get_total_0x006435c0_of_a_negative_id_is_zero() {
+        let mut w = World::default();
+        let c = creature(&mut w);
+        w.property_rows = Some(Arc::new(rows()));
+        restore_property(&mut w, c, -1, 5.0, 1.0, None);
+        assert_eq!(property_total(&w, c, -1), MISSING_PROPERTY);
+    }
+
     #[test]
     fn totals_take_the_engines_share_and_the_limits() {
         let rows = rows();
