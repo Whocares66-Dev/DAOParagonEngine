@@ -824,6 +824,174 @@ mod tests {
         assert!(!try_start_effect_animation(&world, &Sync, holder, &new));
     }
 
+    /// The tables `OnSyncEffectApplied` (0x006B9170) reads: apr_base's OverrideTree, named for one appearance row and empty
+    /// for another, and syncabilityanimations' DwarfOffset of one ability.
+    struct SyncRows;
+
+    /// Fixture: an appearance row whose OverrideTree names a sync tree.
+    const TREE_ROW: i32 = 40;
+    /// Fixture: an appearance row whose OverrideTree is empty.
+    const EMPTY_TREE_ROW: i32 = 41;
+    /// Fixture: the sync ability, its DwarfOffset.
+    const SYNC_ABILITY: i32 = 90;
+    const TABLE_OFFSET: f32 = 1.4;
+    /// Fixture: a dwarf offset the holder's record holds before the start.
+    const HELD_OFFSET: f32 = 2.0;
+
+    impl crate::world::game::Data for SyncRows {
+        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+            None
+        }
+        fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
+            (table == crate::sync::TABLE_SYNC_ABILITIES
+                && column == crate::combat::deathblow::COLUMN_DWARF_OFFSET
+                && row == SYNC_ABILITY)
+                .then_some(TABLE_OFFSET)
+        }
+        fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
+            match (table, column, row) {
+                (crate::tables::TABLE_APPEARANCE, "OverrideTree", TREE_ROW) => Some("sync_tree".to_owned()),
+                (crate::tables::TABLE_APPEARANCE, "OverrideTree", EMPTY_TREE_ROW) => Some(String::new()),
+                _ => None,
+            }
+        }
+    }
+
+    /// A sync effect made by `creator` with `partner` its object 1, its engine ints 0 and 3.
+    fn sync_effect(creator: u32, partner: u32, int0: i32, int3: i32) -> EffectData {
+        EffectData {
+            creator,
+            ability: SYNC_ABILITY,
+            objects: vec![OBJECT_INVALID, partner],
+            engine: crate::EngineArguments {
+                ints: vec![int0, 0, 0, int3],
+                ..Default::default()
+            },
+            ..EffectData::default()
+        }
+    }
+
+    fn mark(e: &EffectData, flag: usize) -> bool {
+        e.marks.get(flag) == Some(&1)
+    }
+
+    /// `OnSyncEffectApplied` 0x006B91B5..0x006B9217: a creator that is a creature other than the holder and names a sync tree
+    /// lends it, flag 1 set.
+    #[test]
+    fn on_sync_effect_applied_0x006b9217_marks_the_creators_sync_tree_lent() {
+        let mut w = World::default();
+        let holder = w.add(ObjectType::Creature, "h", "", 0, Vec3::ZERO);
+        let creator = w.add(ObjectType::Creature, "c", "", 0, Vec3::ZERO);
+        w.get_mut(creator).unwrap().appearance = TREE_ROW;
+        let mut e = sync_effect(creator, holder, 0, 0);
+        s_effects_holder_on_sync_effect_applied(&mut w, &SyncRows, holder, &mut e);
+        assert!(mark(&e, SYNC_FLAG_TREE_ADDED));
+    }
+
+    /// 0x006B91CC (no creature by the id), 0x006B91EE (the holder's own id) and 0x006B91FE (`GetSyncTreeName` false: an empty
+    /// OverrideTree or none): no tree is lent and flag 1 stays clear.
+    #[test]
+    fn on_sync_effect_applied_0x006b91ee_lends_no_tree_of_the_holder_a_non_creature_or_an_empty_name() {
+        let mut w = World::default();
+        let holder = w.add(ObjectType::Creature, "h", "", 0, Vec3::ZERO);
+        w.get_mut(holder).unwrap().appearance = TREE_ROW;
+        let door = w.add(ObjectType::Placeable, "d", "", 0, Vec3::ZERO);
+        w.get_mut(door).unwrap().appearance = TREE_ROW;
+        let empty = w.add(ObjectType::Creature, "e", "", 0, Vec3::ZERO);
+        w.get_mut(empty).unwrap().appearance = EMPTY_TREE_ROW;
+        let unnamed = w.add(ObjectType::Creature, "u", "", 0, Vec3::ZERO);
+        for creator in [holder, door, empty, unnamed] {
+            let mut e = sync_effect(creator, holder, 0, 0);
+            s_effects_holder_on_sync_effect_applied(&mut w, &SyncRows, holder, &mut e);
+            assert!(!mark(&e, SYNC_FLAG_TREE_ADDED), "creator {creator}");
+        }
+    }
+
+    /// 0x006B9269..0x006B928F: with int 3 set and the holder the creator, its record's dwarf offset goes back to 1.0, then the
+    /// table's DwarfOffset is taken where the partner is a dwarf (`SetDwarfOffsetFromTable(0x65, ability, partner)`).
+    #[test]
+    fn on_sync_effect_applied_0x006b928f_sets_the_creators_dwarf_offset() {
+        let mut w = World::default();
+        let holder = w.add(ObjectType::Creature, "h", "", 0, Vec3::ZERO);
+        let human = w.add(ObjectType::Creature, "p", "", 0, Vec3::ZERO);
+        let dwarf = w.add(ObjectType::Creature, "d", "", 0, Vec3::ZERO);
+        w.get_mut(dwarf).unwrap().appearance = crate::combat::deathblow::DWARF_APPEARANCE;
+        let offset = |w: &World| w.sync_align(holder).and_then(|s| s.record()).map(|r| r.dwarf_offset);
+        w.sync_align_mut(holder).set_dwarf_offset(HELD_OFFSET);
+        let mut e = sync_effect(holder, human, 0, 1);
+        s_effects_holder_on_sync_effect_applied(&mut w, &SyncRows, holder, &mut e);
+        assert_eq!(
+            offset(&w),
+            Some(1.0),
+            "back to 1.0 (0x006B9279); a partner no dwarf takes no table value"
+        );
+        w.sync_align_mut(holder).set_dwarf_offset(HELD_OFFSET);
+        let mut e = sync_effect(holder, dwarf, 0, 1);
+        s_effects_holder_on_sync_effect_applied(&mut w, &SyncRows, holder, &mut e);
+        assert_eq!(offset(&w), Some(TABLE_OFFSET));
+    }
+
+    /// 0x006B9267 (another creature made it) and 0x006B924A (int 3 clear, the placed one-shot's branch): the dwarf offset is not
+    /// touched here.
+    #[test]
+    fn on_sync_effect_applied_0x006b9267_leaves_the_dwarf_offset_of_another_creator_or_int_3_clear() {
+        let mut w = World::default();
+        let holder = w.add(ObjectType::Creature, "h", "", 0, Vec3::ZERO);
+        let other = w.add(ObjectType::Creature, "o", "", 0, Vec3::ZERO);
+        w.get_mut(other).unwrap().appearance = crate::combat::deathblow::DWARF_APPEARANCE;
+        w.sync_align_mut(holder).set_dwarf_offset(HELD_OFFSET);
+        let offset = |w: &World| w.sync_align(holder).and_then(|s| s.record()).map(|r| r.dwarf_offset);
+        let mut made_by_other = sync_effect(other, other, 0, 1);
+        s_effects_holder_on_sync_effect_applied(&mut w, &SyncRows, holder, &mut made_by_other);
+        assert_eq!(offset(&w), Some(HELD_OFFSET));
+        let mut interpolated = sync_effect(holder, other, 0, 0);
+        s_effects_holder_on_sync_effect_applied(&mut w, &SyncRows, holder, &mut interpolated);
+        assert_eq!(offset(&w), Some(HELD_OFFSET));
+    }
+
+    /// `SetFlag(0, 1)` at 0x006B92C6: flag 0 (the clip started) is set on every branch, int 3 set or clear, the holder the
+    /// creator or not; so sub-action 51 plays the effect's animation as it is ([`effect_start_row`]).
+    #[test]
+    fn on_sync_effect_applied_0x006b92c6_marks_the_clip_started_on_every_branch() {
+        let mut w = World::default();
+        let holder = w.add(ObjectType::Creature, "h", "", 0, Vec3::ZERO);
+        let other = w.add(ObjectType::Creature, "o", "", 0, Vec3::ZERO);
+        for (creator, int3) in [(holder, 0), (holder, 1), (other, 0), (other, 1)] {
+            let mut e = sync_effect(creator, other, 0, int3);
+            s_effects_holder_on_sync_effect_applied(&mut w, &SyncRows, holder, &mut e);
+            assert!(mark(&e, SYNC_FLAG_STARTED), "creator {creator}, int 3 {int3}");
+        }
+    }
+
+    /// 0x006B92D4..0x006B92EC: int 0 at 1 sets flag 2, the controller's interaction count to 0 and the manual placement byte.
+    #[test]
+    fn on_sync_effect_applied_0x006b92ec_takes_the_holder_out_with_int_0_at_1() {
+        let mut w = World::default();
+        let holder = w.add(ObjectType::Creature, "h", "", 0, Vec3::ZERO);
+        let other = w.add(ObjectType::Creature, "o", "", 0, Vec3::ZERO);
+        let mut e = sync_effect(other, other, UNCOLLIDE, 0);
+        s_effects_holder_on_sync_effect_applied(&mut w, &SyncRows, holder, &mut e);
+        assert!(mark(&e, SYNC_FLAG_UNCOLLIDED));
+        let o = w.get(holder).unwrap();
+        assert_eq!(o.state.get(crate::movement::INTERACTION_COUNT), Some(&0));
+        assert_eq!(o.state.get(crate::movement::MANUAL_PLACEMENT), Some(&1));
+    }
+
+    /// `JNZ` at 0x006B92D7: int 0 at any value but 1 (0, 2) leaves flag 2 clear and the count and the placement as they were.
+    #[test]
+    fn on_sync_effect_applied_0x006b92d7_leaves_the_holder_with_int_0_not_1() {
+        let mut w = World::default();
+        let holder = w.add(ObjectType::Creature, "h", "", 0, Vec3::ZERO);
+        let other = w.add(ObjectType::Creature, "o", "", 0, Vec3::ZERO);
+        let before = w.get(holder).unwrap().state.clone();
+        for int0 in [0, 2] {
+            let mut e = sync_effect(other, other, int0, 0);
+            s_effects_holder_on_sync_effect_applied(&mut w, &SyncRows, holder, &mut e);
+            assert!(!mark(&e, SYNC_FLAG_UNCOLLIDED), "int 0 {int0}");
+            assert_eq!(w.get(holder).unwrap().state, before, "int 0 {int0}");
+        }
+    }
+
     /// A save keeps a 32's sub-action 51 made of the effect it shows (type, ability, creator), and none for a creature with
     /// nothing to show.
     #[test]

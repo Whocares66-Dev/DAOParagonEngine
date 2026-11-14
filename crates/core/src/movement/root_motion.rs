@@ -539,6 +539,22 @@ mod tests {
         assert!(place.x.abs() < 1e-4 && (place.y - walked).abs() < 1e-4, "{place:?}");
     }
 
+    /// `SEffectsHolder_OnSyncEffectApplied` (0x006B9229..0x006B9237) clears the animation's +0xE8..+0xEA before the effect's
+    /// clip: a clip's placement so cleared no longer eases, so the clip plays as an unplaced start of it does.
+    #[test]
+    fn cleared_flags_0x006b9237_leave_no_placement_for_the_effects_clip() {
+        let mut placed = RootMotion::start(walking(), Vec3::ZERO, Vec3::Y, 1.0, 1.0, 1.0).placed(
+            Some(Vec3::new(5.0, 0.0, 0.0)),
+            Some(90.0),
+            101,
+        );
+        placed.clear_flags();
+        let mut plain = RootMotion::start(walking(), Vec3::ZERO, Vec3::Y, 1.0, 1.0, 1.0);
+        for _ in 0..10 {
+            assert_eq!(placed.update(FRAME_MS), plain.update(FRAME_MS));
+        }
+    }
+
     /// `RootMotion::Update` (0x00A65ED0, the +0x69 branch): a placement's yaw eases the base, and the translation is in the
     /// target yaw's frame.
     #[test]
