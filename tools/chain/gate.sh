@@ -132,37 +132,11 @@ checks() {  # <base> <log dir>: the checks over the working tree against base
     # A failure above does not stop the build below: whoever fixes the patch sees clippy's and the tests' findings in the
     # same report, and fixes everything in one round instead of one round per kind of check.
     if [ -z "$(builds_needed "$base")" ]; then echo "(no build: the change is comments, dev/, Markdown or tools/chain only)"; return; fi
-    # The train's workspace step clippies and tests core with the rest (the script commands' types too: the workspace's
-    # tests run ldf_types), so the core steps below are a porter's check only: in the train they built and tested core twice.
+    # The train builds the workspace itself (gate_one's workspace_step); a batch's check runs that same step in its warm
+    # folder, every warning and every test (principle 6b). It ran core's clippy and tests and only `cargo check` of the
+    # app, which counted no warning and ran no app test: #214's unused variable passed its batch and failed its train.
     [ -n "$GATE_TRAIN" ] && return
-    # The cheapest first: clippy (no code generated); core's tests are built only when core compiles (clippy_step).
-    clippy_step "core clippy" "$log/clippy.log" -p paragon-core --all-targets || return
-    build test -p paragon-core > "$log/core-tests.log" 2>&1
-    local rc=$?; say "core tests" $rc
-    [ $rc = 0 ] || { failures < "$log/core-tests.log"; echo "(the whole output: $(cd "$log" && pwd)/core-tests.log)"; }
-    # The script commands' pops and pushes against script.ldf's declared types (crates/data/tests/ldf_types.rs; it reads the
-    # install): run when the patch touches the VM or a file that routes a command (`command ==`, `match command`), the
-    # files where a handler's pops are picked by hand (LoadCutscene popped a string where the exe pops a resource).
-    local f touched=""
-    for f in $(git diff --name-only "$base" -- crates/core/src); do
-        case "$f" in
-        crates/core/src/vm/*) touched=1 ;;
-        *.rs) grep -qE 'command ==|match command' "$f" 2>/dev/null && touched=1 ;;
-        esac
-    done
-    if [ -n "$touched" ]; then
-        build test -p paragon-data --test ldf_types > "$log/ldf-types.log" 2>&1
-        rc=$?; say "script commands' types match script.ldf" $rc
-        [ $rc = 0 ] || sed 's/\[[0-9;]*m//g' "$log/ldf-types.log" | sed -n '/commands that do not pop/,/^note:/p'
-    fi
-    # A porter's check (FIX=1) also type-checks the app: five of one night's six failed gate builds were a batch broken
-    # alone in a build or test the core-only check never ran. The gate builds the app itself, so only the porter's check
-    # runs this step.
-    if [ "$FIX" = 1 ] && [ -n "$(git diff --name-only "$base" -- crates)" ]; then
-        build check -p paragon --all-targets --no-default-features --features remote > "$log/app.log" 2>&1
-        rc=$?; say "app compiles (no Ruffle, remote on, all targets)" $rc
-        [ $rc = 0 ] || failures < "$log/app.log"
-    fi
+    workspace_step "$log"
 }
 
 builds_needed() {  # <base>: the changed files that can alter a build, one a line; none: no cargo build is needed
