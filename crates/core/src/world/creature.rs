@@ -1269,14 +1269,10 @@ pub fn set_is_statue(world: &mut crate::world::World, o: u32, statue: bool) {
 /// `CCCreature::SetAnimationPaused` (0x0069F590, the creature's slot 0x4C): the object's pause first (`CCObject::
 /// SetAnimationPaused` 0x00695380, at 0x0069F599: the animation object's pause, which is the host's clips), then the
 /// creature's look-at: disabled when it pauses (`LookAt::Disable` 0x006C9E60 at 0x0069F5AC), enabled when it resumes
-/// (`LookAt::Enable` 0x006CAB00 at 0x0069F5B6). The look-at is the host's: each is queued for it
-/// ([`crate::world::World::look_at_disabled`], [`crate::world::World::look_at_enabled`]).
+/// (`LookAt::Enable` 0x006CAB00 at 0x0069F5B6). The look-at is the host's: each is queued for it in the order of the calls
+/// ([`crate::world::World::look_at_switches`]), so a pause and a resume of one frame end as the later one.
 pub fn set_animation_paused(world: &mut crate::world::World, o: u32, paused: bool) {
-    if paused {
-        world.look_at_disabled.push(o);
-    } else {
-        world.look_at_enabled.push(o);
-    }
+    world.look_at_switches.push((o, !paused));
 }
 
 /// `CCCreature::ForScript_SetClassRank` (0x006B6120): the creature's class list (+0x544) walked in order for the first entry of
@@ -2713,8 +2709,7 @@ mod creature_tests {
         let mut w = World::default();
         let c = creature(&mut w);
         set_animation_paused(&mut w, c, true);
-        assert_eq!(w.look_at_disabled, [c]);
-        assert!(w.look_at_enabled.is_empty());
+        assert_eq!(w.look_at_switches, [(c, false)]);
     }
 
     /// `CCCreature::SetAnimationPaused` (0x0069F590) resuming (a zero byte, the JZ at 0x0069F5AA taken) enables the creature's
@@ -2724,8 +2719,41 @@ mod creature_tests {
         let mut w = World::default();
         let c = creature(&mut w);
         set_animation_paused(&mut w, c, false);
-        assert_eq!(w.look_at_enabled, [c]);
-        assert!(w.look_at_disabled.is_empty());
+        assert_eq!(w.look_at_switches, [(c, true)]);
+    }
+
+    /// `CCCreature::SetAnimationPaused` (0x0069F590) acts on the look-at inside the call (0x0069F5AC, 0x0069F5B6), so calls
+    /// take effect in the order made: a resume then a pause ends disabled, and a pause after it resumed ends enabled.
+    #[test]
+    fn set_animation_paused_0x0069f590_calls_take_effect_in_their_order() {
+        let mut w = World::default();
+        let c = creature(&mut w);
+        set_animation_paused(&mut w, c, false);
+        set_animation_paused(&mut w, c, true);
+        assert_eq!(
+            w.look_at_switches,
+            [(c, true), (c, false)],
+            "the pause came last: disabled"
+        );
+        set_animation_paused(&mut w, c, false);
+        assert_eq!(
+            w.look_at_switches,
+            [(c, true), (c, false), (c, true)],
+            "the resume came last: enabled"
+        );
+    }
+
+    /// `CCCreature::SetAnimationPaused` (0x0069F590) changes the look-at of the creature it is called on (`GetLookAt`
+    /// 0x0069E9D0 on `this` at 0x0069F5A1) and no other's.
+    #[test]
+    fn set_animation_paused_0x0069f590_changes_only_its_own_creatures_look_at() {
+        let mut w = World::default();
+        let a = creature(&mut w);
+        let b = creature(&mut w);
+        assert_ne!(a, b);
+        set_animation_paused(&mut w, a, true);
+        set_animation_paused(&mut w, b, false);
+        assert_eq!(w.look_at_switches, [(a, false), (b, true)]);
     }
 
     /// `CCCreature::SetIsStatue` (0x0069F4A0) pauses through slot 0x4C, the creature's `SetAnimationPaused` (0x0069F590): a
@@ -2735,11 +2763,9 @@ mod creature_tests {
         let mut w = World::default();
         let c = creature(&mut w);
         set_is_statue(&mut w, c, true);
-        assert_eq!(w.look_at_disabled, [c]);
-        assert!(w.look_at_enabled.is_empty());
+        assert_eq!(w.look_at_switches, [(c, false)]);
         set_is_statue(&mut w, c, false);
-        assert_eq!(w.look_at_enabled, [c]);
-        assert_eq!(w.look_at_disabled, [c]);
+        assert_eq!(w.look_at_switches, [(c, false), (c, true)]);
     }
 
     /// `CCCreature::SetIsStatue` (0x0069F4A0) does nothing for an object that is not a creature, so its look-at is never
@@ -2751,7 +2777,7 @@ mod creature_tests {
         let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
         set_is_statue(&mut w, p, true);
         set_is_statue(&mut w, p, false);
-        assert!(w.look_at_disabled.is_empty() && w.look_at_enabled.is_empty());
+        assert!(w.look_at_switches.is_empty());
     }
 
     /// CCCreature::SetShownInRoom 0x006A0EA0: a creature turned on stores the throttle's wake-up value, so the host is told only of the

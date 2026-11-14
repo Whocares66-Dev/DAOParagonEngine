@@ -250,7 +250,7 @@ pub fn update(
         // A queued twitch disables the creature's look-at (0x006AB8CC `GetLookAt`, 0x006AB8D7 `LookAt::Disable`): it goes
         // back to neutral for the twitch. No twitch (0x006AB848), no disable.
         if row != 0 {
-            world.look_at_disabled.push(object);
+            world.look_at_switches.push((object, false));
         }
     }
     // Every path out of the expired countdown reloads it last (0x006AB8E0), so its draw follows the pick's.
@@ -394,6 +394,8 @@ mod idle_twitch_tests {
         look_at_disabled: bool,
         before: Randoms,
         base: i32,
+        world: crate::World,
+        creature: u32,
     }
 
     /// A creature in its pause, idle, its countdown run out, the hero beside it; the twitch's update run once in `mode`. It
@@ -427,10 +429,24 @@ mod idle_twitch_tests {
         Expired {
             rows,
             countdown: countdown.unwrap(),
-            look_at_disabled: w.look_at_disabled.contains(&c),
+            look_at_disabled: w.look_at_switches.contains(&(c, false)),
             before,
             base,
+            world: w,
+            creature: c,
         }
+    }
+
+    /// The twitch's `LookAt::Disable` (0x006AB8D7) and `CCCreature::SetAnimationPaused`'s (0x0069F590: `Disable` at
+    /// 0x0069F5AC, `LookAt::Enable` 0x006CAB00 at 0x0069F5B6) act on the same look-at, each at its call: a resume after a
+    /// twitch's disable leaves the look-at enabled.
+    #[test]
+    fn update_idle_twitch_disable_and_set_animation_paused_0x0069f590_keep_their_order() {
+        let mut e = expire(GameMode::Explore);
+        let c = e.creature;
+        assert_eq!(e.world.look_at_switches, [(c, false)]);
+        crate::set_animation_paused(&mut e.world, c, false);
+        assert_eq!(e.world.look_at_switches, [(c, false), (c, true)]);
     }
 
     /// `UpdateIdleTwitch` 0x006AB83F: in the explore, combat and GUI modes the twitch's pick (`PickPauseTwitchAnimation`
