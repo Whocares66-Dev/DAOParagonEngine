@@ -506,7 +506,8 @@ fn game_at(g: &GlobalTransform) -> Vec3 {
     to_game(g.translation())
 }
 
-/// Each creature's gait from its speed (the walk/run parameter ramps over a second), and the vegetation's rustle as it goes
+/// Each creature's gait from its movement state (`CCCreature::UpdateMovementSoundState` 0x006AD8F0,
+/// [`paragon_core::movement_sound_gait`]: the walk/run parameter ramps over a second), and the vegetation's rustle as it goes
 /// through it (`CCCreature::PlayVegetationSound` 0x006A5510, called from `OnPositionChanged` 0x006B5EF0 and
 /// `UpdateSoundEmitters`, so for every creature at every update with no test of speed or distance to the listener):
 /// a one-shot where the creature is past its threshold from its last rustle (`paragon_core::Rustle`) and the ground's high
