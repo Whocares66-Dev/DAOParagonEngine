@@ -65,8 +65,8 @@ fn octile(a: Vec3, b: Vec3) -> f32 {
     dx.max(dy) - dx.min(dy) + dx.min(dy) * std::f32::consts::SQRT_2
 }
 
-/// `far` (0x00A4C020): the points more than `tolerance` apart in x and y.
-fn far(a: Vec3, b: Vec3, tolerance: f32) -> bool {
+/// `Pathfinding::IsFartherThan2D` (0x00A4C020): the points more than `tolerance` apart in x and y.
+pub fn far(a: Vec3, b: Vec3, tolerance: f32) -> bool {
     a.xy().distance_squared(b.xy()) > tolerance * tolerance
 }
 
@@ -901,6 +901,46 @@ mod tests {
         assert_eq!(distance_2d(a_high, b_low), distance_2d(a, b));
         assert_eq!(distance_2d(b, a), distance_2d(a, b));
         assert_eq!(distance_2d(a, b), 5.0);
+    }
+
+    /// 0x00A4C020: points 5 apart (3, 4) are farther than 4.9.
+    #[test]
+    fn far_answers_true_for_points_more_than_the_radius_apart() {
+        assert!(far(flat(0.0, 0.0), flat(3.0, 4.0), 4.9));
+        assert!(far(flat(1.0, 1.0), flat(1.0, 3.0), 1.0));
+    }
+
+    /// 0x00A4C020: points 5 apart are not farther than 5.1.
+    #[test]
+    fn far_answers_false_for_points_less_than_the_radius_apart() {
+        assert!(!far(flat(0.0, 0.0), flat(3.0, 4.0), 5.1));
+        assert!(!far(flat(1.0, 1.0), flat(1.5, 1.0), 1.0));
+    }
+
+    /// 0x00A4C020: exactly the radius apart is not farther (TEST AH, 0x5 / JP at 0x00A4C07C); with a radius of 0 a point is
+    /// not farther than itself, but any other point is.
+    #[test]
+    fn far_answers_false_at_exactly_the_radius() {
+        assert!(!far(flat(0.0, 0.0), flat(3.0, 4.0), 5.0));
+        assert!(!far(flat(2.0, 2.0), flat(2.0, 2.0), 0.0));
+        assert!(far(flat(2.0, 2.0), flat(2.5, 2.0), 0.0));
+    }
+
+    /// 0x00A4C020 reads x and y only: heights change nothing, and the points' order does not matter.
+    #[test]
+    fn far_ignores_heights_and_the_points_order() {
+        let (a, b) = (Vec3::new(0.0, 0.0, 0.0), Vec3::new(3.0, 4.0, 0.0));
+        let (a_high, b_low) = (Vec3::new(0.0, 0.0, 50.0), Vec3::new(3.0, 4.0, -50.0));
+        assert!(!far(a_high, b_low, 5.0));
+        assert!(!far(b, a, 5.0));
+        assert!(far(b_low, a_high, 4.9));
+    }
+
+    /// 0x00A4C020 squares the radius (FMUL ST0 at 0x00A4C076): a negative radius answers as its size.
+    #[test]
+    fn far_takes_a_negative_radius_as_its_size() {
+        assert!(!far(flat(0.0, 0.0), flat(3.0, 4.0), -5.1));
+        assert!(far(flat(0.0, 0.0), flat(3.0, 4.0), -4.9));
     }
 
     /// 0x00A4BB00: the squares of the sides a-b and b-c (5 + 5) under the square of a-c (16): obtuse.
