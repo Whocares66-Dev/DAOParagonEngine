@@ -1,0 +1,49 @@
+"""Tests of rules.py (principle 14): python -m unittest discover tools/chain"""
+import os
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import rules  # noqa: E402
+
+
+def found(patch, before="", after=""):
+    with tempfile.TemporaryDirectory() as d:
+        p = os.path.join(d, "p.diff")
+        with open(p, "w", encoding="utf-8", newline="\n") as f:
+            f.write(patch)
+        return rules.reasons("base", p, before=lambda _r, _p: before, after=lambda _p: after)
+
+
+def diff(path, lines):
+    return "diff --git a/{p} b/{p}\n--- a/{p}\n+++ b/{p}\n@@ -1 +1 @@\n{body}\n".format(p=path, body="\n".join(lines))
+
+
+class Rules(unittest.TestCase):
+    def test_plain_code_passes(self):
+        self.assertEqual(found(diff("crates/core/src/a.rs", ["+fn f() {}", "-fn g() {}"])), [])
+
+    def test_touching_the_checks_fails(self):
+        for path in ("tools/chain/lint.py", "tools/chain/gate.sh", "tools/chain/rules.py", "crates/core/clippy.toml"):
+            self.assertEqual(len(found(diff(path, ["+x"]))), 1, path)
+
+    def test_adding_a_suppression_fails_and_moving_one_does_not(self):
+        added = diff("crates/core/src/a.rs", ["+#[allow(clippy::needless_range_loop)]", "+fn f() {}"])
+        self.assertEqual(len(found(added)), 1)
+        self.assertEqual(len(found(diff("crates/core/src/a.rs", ['+#[expect(dead_code, reason = "x")]']))), 1)
+        self.assertEqual(len(found(diff("crates/core/src/a.rs", ['+#[cfg_attr(test, allow(dead_code))]']))), 1)
+        moved = diff("crates/core/src/a.rs", ["-#[allow(dead_code)]", "-fn f() {}"]) + \
+            diff("crates/core/src/b.rs", ["+#[allow(dead_code)]", "+fn f() {}"])
+        self.assertEqual(found(moved), [])
+
+    def test_a_lints_table_change_fails_and_other_cargo_changes_do_not(self):
+        cargo = diff("Cargo.toml", ["+x"])
+        self.assertEqual(found(cargo, before="[workspace.lints.clippy]\nall = \"warn\"\n",
+                               after="[workspace.lints.clippy]\nall = \"allow\"\n"), ["changes the lints table of Cargo.toml"])
+        self.assertEqual(found(cargo, before="[lints]\nworkspace = true\n[dependencies]\na = \"1\"\n",
+                               after="[lints]\nworkspace = true\n[dependencies]\na = \"2\"\n"), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -30,11 +30,15 @@ def lines(path):
 
 
 def lane(rows, files=files_of):
-    """The rows to gate now: the first urgent row alone; else every tool-only row together, as one train (three tools
-    commits queued minutes apart ran as three trains, 2026-11-14); else every row."""
+    """The rows to gate now: the first urgent row alone; else the keeper's `rules-` rows together and alone, so the
+    GATE_RULES they are gated with covers no other line (principle 14); else every tool-only row together, as one train
+    (three tools commits queued minutes apart ran as three trains, 2026-11-14); else every row."""
     for row in rows:
         if row[1].startswith("urgent-"):
             return [row]
+    rules = [row for row in rows if row[1].startswith("rules-")]
+    if rules:
+        return rules
 
     def tool_only(row):
         paths = [p for c in row[2:] for p in files(c)]

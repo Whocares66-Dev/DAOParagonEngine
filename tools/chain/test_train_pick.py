@@ -28,6 +28,10 @@ class Lane(unittest.TestCase):
         rows = [["1", "port-a", "c1"], ["2", "urgent-pin", "c4"]]
         self.assertEqual(train_pick.lane(rows, files), [["2", "urgent-pin", "c4"]])
 
+    def test_the_keepers_rules_lines_go_together_and_alone(self):
+        rows = [["1", "tool-a", "c2"], ["2", "rules-lint", "c2"], ["3", "port-a", "c1"], ["4", "rules-gate", "c2"]]
+        self.assertEqual(train_pick.lane(rows, files), [["2", "rules-lint", "c2"], ["4", "rules-gate", "c2"]])
+
     def test_code_lines_go_together(self):
         rows = [["1", "port-a", "c1"], ["2", "port-b", "c3"]]
         self.assertEqual(train_pick.lane(rows, files), rows)
