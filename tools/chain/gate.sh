@@ -67,8 +67,8 @@ checks() {  # <base> <log dir>: the checks over the working tree against base
     local flagged; flagged=$(grep -Eo '^[0-9]+ flagged' "$log/lint.log" | grep -Eo '^[0-9]+')
     [ "$flagged" = 0 ] && say "lint" 0 || { say "lint ($(tail -1 "$log/lint.log"))" 1; grep -v 'flagged$' "$log/lint.log"; }
     fi
-    # The checks above take seconds; a failure there never costs the build below.
-    if [ $fail != 0 ]; then echo "(core clippy and tests not run: fix the above first)"; return; fi
+    # A failure above does not stop the build below: whoever fixes the patch sees clippy's and the tests' findings in the
+    # same report, and fixes everything in one round instead of one round per kind of check.
     if [ -z "$(builds_needed "$base")" ]; then echo "(no build: the change is comments, dev/, Markdown or tools/chain only)"; return; fi
     build clippy -p paragon-core --all-targets -- -D warnings > "$log/clippy.log" 2>&1
     local rc=$?; say "core clippy" $rc
@@ -167,7 +167,9 @@ gate_one() {  # <commit>...: one gate over these commits
     export PARAGON_NO_SCCACHE=1
     checks "$B" scratch/gate
     git reset -q
-    if [ $fail != 0 ]; then echo "NOT PUSHED (the porter's checks fail; the logs are in scratch/gate)"; return; fi
+    # A failing check stops the push, not the rest of the gate: the workspace's clippy and tests still run, so the report
+    # names everything that fails (the logs are in scratch/gate).
+    [ $fail = 0 ] || echo "(the porter's checks fail: the rest runs for the report; nothing is pushed)"
     python tools/port_audits.py > /dev/null 2>&1  # the run's results travel with every push (dev/port_audits.csv)
     if [ -n "$(git status --short | grep -v '^??')" ]; then  # fmt and the notes merge folded into the last commit
         git add -u
@@ -176,7 +178,7 @@ gate_one() {  # <commit>...: one gate over these commits
     if [ -n "$(git diff --name-only "$B" -- tools/chain)" ]; then  # the gate's tools: their own tests
         python -m unittest discover tools/chain > scratch/gate/tools-tests.log 2>&1
         say "tools tests" $?
-        [ $fail = 0 ] || tail -15 scratch/gate/tools-tests.log
+        grep -q '^FAILED\|^ERROR' scratch/gate/tools-tests.log && cat scratch/gate/tools-tests.log
     fi
     if [ -z "$(builds_needed "$B")" ]; then
         echo "(no build: the change is comments, dev/, Markdown or tools/chain only)"
@@ -184,7 +186,9 @@ gate_one() {  # <commit>...: one gate over these commits
     # One build of the whole workspace with the interface (Ruffle) and the remote control: every crate and its tests
     # clippied with warnings as errors, then its tests run. The full check is the full game. The build without Ruffle is
     # the porters' (their check's app step), so it is not built a second time here.
-    { build clippy --workspace --all-targets --features paragon/remote -- -D warnings && build test --workspace --features paragon/remote; } > scratch/gate/tests.log 2>&1
+    # Both run whatever clippy finds (`;`, not `&&`): a lint must not hide the tests' failures.
+    { build clippy --workspace --all-targets --features paragon/remote -- -D warnings; c=$?
+      build test --workspace --features paragon/remote; t=$?; [ $c = 0 ] && [ $t = 0 ]; } > scratch/gate/tests.log 2>&1
     workspace=$?; say "workspace clippy and tests" $workspace
     if [ $workspace != 0 ]; then
         failures < scratch/gate/tests.log

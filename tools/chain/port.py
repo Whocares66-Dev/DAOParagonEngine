@@ -101,11 +101,13 @@ answered `cannot`, saying so. Answer with the same
 project's history, at most {subject} characters, saying what Paragon now does, or what the tests now pin where you
 changed no code. The script puts the function's name and address in front of it, so give neither. Present tense, no
 "I", nothing about how you worked or what you ran.""".replace("{subject}", str(SUBJECT)),
-    "pass": """STAGE: PASS. The script ran the lint and the tests over the batch your function is in, and this fails:
+    "pass": """STAGE: PASS. The script ran the lint, clippy and the tests over the batch your function is in, all of them,
+and this is everything that fails:
 
 {why}
 
-Put right what is yours. For a failing test, work out from the exe's code which is wrong, the port or the test, and fix
+Put right everything here that is yours, all of it in this one pass, before you run anything: the next check costs a
+build and a round, so don't fix one item and check, fix them all and then type-check once. For a failing test, work out from the exe's code which is wrong, the port or the test, and fix
 that one. Never bend either to make the other pass. Answer with the contract as it now stands, and with `commit`: what
 this fix changes, as one line of the project's history (the same form as before).""",
 }
@@ -422,11 +424,13 @@ CHECKED = {"crates/core/": ("paragon-core", ("--lib",), True),
 
 
 def run_tests(wt, env, tests):
-    """The batch's tests run, with the whole suite of a crate CHECKED says to run whole: None, or what fails. A named
-    test in a crate the check runs must be seen to pass; a test anywhere else cannot be run without building the app, so
-    the app is type-checked with its tests (once for the batch) and the test runs in the train."""
+    """The batch's tests run, with the whole suite of a crate CHECKED says to run whole: a list of what fails, empty when
+    nothing does. Every crate is run, and the app type-checked, whatever an earlier one gave: an agent is shown all of
+    it in one round. A named test in a crate the check runs must be seen to pass; a test anywhere else cannot be run
+    without building the app, so the app is type-checked with its tests (once for the batch) and the test runs in the
+    train."""
     tests = sorted({t for t in tests if re.fullmatch(r"\w+", t)})
-    ran = set()
+    ran, found = set(), []
     for folder, (package, targets, whole) in CHECKED.items():
         mine = [t for t in tests if sh("git", "grep", "-q", "-E", r"fn %s\b" % t, "--", folder, cwd=wt)[0] == 0]
         ran.update(mine)
@@ -436,28 +440,30 @@ def run_tests(wt, env, tests):
             if rc or unseen:
                 head = ("the crate's tests fail (cargo test -p %s %s), one of the batch's or one already there that its change breaks"
                         if whole else "the batch's tests fail (cargo test -p %s %s -- <them>)") % (package, " ".join(targets))
-                return head + ":\n" + "\n".join(
+                found.append(head + ":\n" + "\n".join(
                     [l for l in out.splitlines() if re.search(r"^error|panicked|assertion|^\s+(left|right):|FAILED|^\s+-->|undefined symbol", l)]
-                    + ["did not run: " + t for t in unseen if not rc])[-FINDINGS:]
+                    + ["did not run: " + t for t in unseen if not rc])[-FINDINGS:])
     if ran != set(tests):
         rc, out = cargo("check", "-p", "paragon", "--tests", cwd=wt, env=env)
         if rc:
-            return "the app's tests do not type-check (cargo check -p paragon --tests):\n" + "\n".join(
-                l for l in out.splitlines() if re.search(r"^error|^\s+-->", l))[-FINDINGS:]
-    return None
+            found.append("the app's tests do not type-check (cargo check -p paragon --tests):\n" + "\n".join(
+                l for l in out.splitlines() if re.search(r"^error|^\s+-->", l))[-FINDINGS:])
+    return found
 
 
 def batch_check(wt, env, log, tests, since):
     """The batch's one check, on the worktree as committed: the lint over everything it adds, clippy as the gate runs it
     over the core crate and any other of CHECKED the batch changes (the agents only type-check, and the first train
     failed on two lints in their tests), and the tests (run_tests). `since` is where the batch began. None, or what
-    fails."""
+    fails: every check is run whatever another found, and all of it is answered together, so one round shows the agents
+    everything (a check that stopped at the first failing kind spent a round, an agent session and a build on each)."""
     diff = sh("git", "diff", since, "HEAD", cwd=wt)[1]
     with open(log + ".diff", "w", encoding="utf-8") as f:
         f.write(diff)
+    found = []
     rc, out = sh(sys.executable, os.path.join(HERE, "lint.py"), log + ".diff", "--tree", wt, cwd=wt)
     if rc:
-        return "the lint flags:\n" + out[-FINDINGS:]
+        found.append("the lint flags:\n" + out[-FINDINGS:])
     packages = [p for folder, (p, _, _) in CHECKED.items() if p == "paragon-core" or any(f.startswith(folder) for f in files_of(diff))]
     # What clippy can fix itself it fixes, as a commit of the batch; an agent sees only what needs judgement.
     for p in packages:
@@ -467,9 +473,10 @@ def batch_check(wt, env, log, tests, since):
         clippy = ("clippy", "-p", p, "--all-targets", "--", "-D", "warnings")
         rc, out = cargo(*clippy, cwd=wt, env=env)
         if rc:
-            return "clippy fails (cargo %s):\n" % " ".join(clippy) + "\n".join(
-                l for l in out.splitlines() if re.search(r"^(error|warning)|^\s+-->", l))[-FINDINGS:]
-    return run_tests(wt, env, tests)
+            found.append("clippy fails (cargo %s):\n" % " ".join(clippy) + "\n".join(
+                l for l in out.splitlines() if re.search(r"^(error|warning)|^\s+-->", l))[-FINDINGS:])
+    found += run_tests(wt, env, tests)
+    return "\n\n".join(found) or None
 
 
 def settle(wt, env, results, model, log, since):
