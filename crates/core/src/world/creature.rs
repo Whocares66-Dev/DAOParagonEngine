@@ -2386,6 +2386,58 @@ mod tests {
         assert!(w.has_queued(SPAWN));
         assert_eq!(w.get(c).unwrap().area, area);
     }
+
+    /// apr_base's `BCanBleed` by row, for `CanBleed` (0x006A3A30): row 1 reads 0, row 2 reads 1, row 3 reads 5; other
+    /// rows and any other table or column read nothing.
+    struct Bleeding;
+
+    impl crate::world::game::Data for Bleeding {
+        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+            if table != crate::tables::TABLE_APPEARANCE || column != "BCanBleed" {
+                return None;
+            }
+            match row {
+                1 => Some(0),
+                2 => Some(1),
+                3 => Some(5),
+                _ => None,
+            }
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+    }
+
+    /// 0x006A3A6C-0x006A3A73: a `BCanBleed` of 0 means the appearance cannot bleed.
+    #[test]
+    fn can_bleed_is_false_where_the_cell_is_zero() {
+        assert!(!super::can_bleed(&Bleeding, 1));
+    }
+
+    /// 0x006A3A73 SETNZ: any non-zero `BCanBleed` means the appearance can bleed, not only 1.
+    #[test]
+    fn can_bleed_is_true_for_any_non_zero_cell() {
+        assert!(super::can_bleed(&Bleeding, 2));
+        assert!(super::can_bleed(&Bleeding, 3));
+    }
+
+    /// 0x006A3A55: the output starts at 1, so a row the table lacks can bleed.
+    #[test]
+    fn can_bleed_is_true_where_the_cell_is_not_read() {
+        assert!(super::can_bleed(&Bleeding, 9));
+    }
+
+    /// 0x006A3A3C, 0x006A3A49: the cell is read from the appearance table (2) at the given appearance's row, so each
+    /// appearance gets its own row's answer.
+    #[test]
+    fn can_bleed_reads_the_appearance_tables_row_of_the_appearance() {
+        assert_eq!(crate::tables::TABLE_APPEARANCE, 2);
+        assert!(!super::can_bleed(&Bleeding, 1));
+        assert!(super::can_bleed(&Bleeding, 2));
+    }
 }
 
 #[cfg(test)]
