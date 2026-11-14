@@ -128,8 +128,9 @@ const ACTION_UNLOCK: i32 = 3;
 /// GetObjectCursorName` 0x0070CDA0, the controlled `creature`): `action` is the placeable's primary action (`GetAction` 0).
 /// Any action but Unlock is enabled; an Unlock is enabled when the placeable needs no key (+0x5E4 clear) and its lock is
 /// under 10000 and the creature has HIDDEN_ROGUE, else when the key tagged as the placeable's (+0x574) is in the creature's
-/// backpack (`FindByTag` with the tag as it stands, an empty one too, compared with case). It always ends with `RefreshActionLabels(enabled)`
-/// (0x006A88E2), so the placeable's two label texts take the disabled variants while it cannot be done.
+/// backpack (`FindByTag` with the tag as it stands, an empty one too, compared with case). It always ends with
+/// `RefreshActionLabels(enabled)` (0x006A88E2), so the placeable's two label texts take the disabled variants while it
+/// cannot be done.
 pub fn can_perform_placeable_action(
     world: &mut crate::world::World,
     data: Option<&dyn crate::world::game::Data>,
