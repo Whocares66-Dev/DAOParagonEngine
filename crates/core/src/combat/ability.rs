@@ -1474,6 +1474,50 @@ mod tests {
         }
     }
 
+    /// `cla_data` (table 3) as `SetClassHasMana` (0x0071A070) reads it: class 1 `BUsesMana` 0, class 2 1, class 3 5, class
+    /// 4 no value.
+    struct ClassRows;
+
+    impl Data for ClassRows {
+        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+            match (table, column, row) {
+                (3, "BUsesMana", 1) => Some(0),
+                (3, "BUsesMana", 2) => Some(1),
+                (3, "BUsesMana", 3) => Some(5),
+                _ => None,
+            }
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+    }
+
+    /// `SetClassHasMana` 0x0071A070: the flag is `BUsesMana != 0` (SETNZ at 0x0071A0B2), so any non-zero value has mana,
+    /// not only 1.
+    #[test]
+    fn set_class_has_mana_0x0071a070_a_non_zero_uses_mana_has_mana() {
+        assert!(uses_mana(Some(&ClassRows), 2));
+        assert!(uses_mana(Some(&ClassRows), 3));
+    }
+
+    /// `SetClassHasMana` 0x0071A070: a class whose `BUsesMana` is 0 has stamina.
+    #[test]
+    fn set_class_has_mana_0x0071a070_a_zero_uses_mana_has_stamina() {
+        assert!(!uses_mana(Some(&ClassRows), 1));
+    }
+
+    /// `SetClassHasMana` 0x0071A070: the value read starts as 0 (0x0071A09D), so a class with no row or no value has stamina;
+    /// with no table the flag keeps the stats' constructor's false (0x0071A085 skips the write).
+    #[test]
+    fn set_class_has_mana_0x0071a070_no_row_or_no_table_has_stamina() {
+        assert!(!uses_mana(Some(&ClassRows), 4));
+        assert!(!uses_mana(Some(&ClassRows), 99));
+        assert!(!uses_mana(None, 2));
+    }
+
     /// CanUseAbility's reasons in the exe's order (DAOLib dev/ABILITIES.md, "Why an ability is greyed"): a disabling
     /// effect (223888) before the cost (376267 mana for a mage, 376268 stamina), the cost before the conditions (Pinning
     /// Shot without a bow: 222425), the conditions before the cooldown (no text), the cooldown before conjuring (395779);
