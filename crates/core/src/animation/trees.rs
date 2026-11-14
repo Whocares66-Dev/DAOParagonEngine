@@ -1520,25 +1520,85 @@ mod weapon_tree_tests {
         assert!(!crate::hand_drawn(w.get(c).unwrap(), true));
     }
 
-    /// 0x006B790E (not a humanoid: nothing), 0x006B7950 (the WieldModel tree where named), 0x006B79C0 (EquippableSlots & 0x10:
-    /// the body overlay is asked at 0.05 and the overlay tree is not applied; else the overlay tree where named), 0x006B79DA.
+    /// An item's bitm_base wield cells, as plain values.
+    fn item_wield(tree: &str, overlay: &str, equippable_slots: i32) -> WieldModel {
+        WieldModel {
+            tree: tree.into(),
+            overlay: overlay.into(),
+            equippable_slots,
+        }
+    }
+
+    /// 0x006B790E: a creature that is no humanoid gets nothing, whatever the item's rows name, bit 0x10 or not.
     #[test]
-    fn apply_wield_model_trees_0x006b78d0() {
+    fn apply_wield_model_trees_not_a_humanoid_does_nothing_0x006b790e() {
+        for slots in [0, 3, 0x10, 0x13] {
+            assert_eq!(
+                apply_wield_model_trees(false, &item_wield("W.anb", "WO.anb", slots)),
+                WieldApplied::default()
+            );
+        }
+    }
+
+    /// 0x006B7947: the WieldModel tree is applied first where it has a name; an empty one applies nothing for it.
+    #[test]
+    fn apply_wield_model_trees_applies_the_wield_model_where_named_0x006b7947() {
+        assert_eq!(
+            apply_wield_model_trees(true, &item_wield("W.anb", "", 3)).trees,
+            ["W.anb"]
+        );
+        assert_eq!(
+            apply_wield_model_trees(true, &item_wield("", "WO.anb", 3)).trees,
+            ["WO.anb"]
+        );
+        assert_eq!(
+            apply_wield_model_trees(true, &item_wield("", "", 3)),
+            WieldApplied::default()
+        );
+    }
+
+    /// 0x006B79BB: EquippableSlots bit 0x10 asks the body overlay's slot 0 (`SetBodyOverlayWeightSlot0`) and skips the
+    /// WieldModelOverlay tree though it is named; the WieldModel tree is still applied before it.
+    #[test]
+    fn apply_wield_model_trees_bit_0x10_asks_the_overlay_not_its_tree_0x006b79bb() {
+        for slots in [0x10, 0x13, 0x1F] {
+            let applied = apply_wield_model_trees(true, &item_wield("W.anb", "WO.anb", slots));
+            assert_eq!(applied.trees, ["W.anb"]);
+            assert!(applied.ask_body_overlay);
+        }
+        let applied = apply_wield_model_trees(true, &item_wield("", "", 0x10));
+        assert!(applied.trees.is_empty() && applied.ask_body_overlay);
+    }
+
+    /// 0x006B79D5: without bit 0x10, the WieldModelOverlay tree follows the WieldModel tree where named, and no overlay is asked.
+    #[test]
+    fn apply_wield_model_trees_without_bit_0x10_applies_the_overlay_tree_0x006b79d5() {
+        for slots in [0, 1, 3, 0x0F, 0x20] {
+            let applied = apply_wield_model_trees(true, &item_wield("W.anb", "WO.anb", slots));
+            assert_eq!(applied.trees, ["W.anb", "WO.anb"]);
+            assert!(!applied.ask_body_overlay);
+        }
         let d = data();
-        let staff = WieldModel::of(&d, STAFF);
-        let chest = WieldModel::of(&d, CHEST);
-        let sword = WieldModel::of(&d, SWORD);
-        assert_eq!(apply_wield_model_trees(false, &staff), Default::default());
-        let applied = apply_wield_model_trees(true, &staff);
-        assert_eq!(applied.trees, ["Staff.anb", "StaffOverlay.anb"]);
+        let staff = apply_wield_model_trees(true, &WieldModel::of(&d, STAFF));
+        assert_eq!(staff.trees, ["Staff.anb", "StaffOverlay.anb"]);
+        // A sword names no tree: nothing.
+        assert_eq!(
+            apply_wield_model_trees(true, &WieldModel::of(&d, SWORD)),
+            WieldApplied::default()
+        );
+    }
+
+    /// 0x006B79AE: EquippableSlots is zeroed before it is read, so an item without the cell reads 0: the overlay tree applies.
+    #[test]
+    fn apply_wield_model_trees_missing_slots_read_as_zero_0x006b79ae() {
+        let mut d = Cells::default();
+        d.put(6, 40, "WieldModel", "W.anb");
+        d.put(6, 40, "WieldModelOverlay", "WO.anb");
+        let item = WieldModel::of(&d, 40);
+        assert_eq!(item.equippable_slots, 0);
+        let applied = apply_wield_model_trees(true, &item);
+        assert_eq!(applied.trees, ["W.anb", "WO.anb"]);
         assert!(!applied.ask_body_overlay);
-        // The chest armour's bit 0x10: the weight is asked, its overlay tree is not applied.
-        let applied = apply_wield_model_trees(true, &chest);
-        assert!(applied.trees.is_empty());
-        assert!(applied.ask_body_overlay);
-        assert_eq!(WIELD_BODY_OVERLAY_BLEND, 0.05);
-        // A sword names no tree.
-        assert_eq!(apply_wield_model_trees(true, &sword), Default::default());
     }
 
     /// 0x006B7950 and 0x006B79DA with the kind: applied at an equip (kind 0) and taken out at an unequip (kind 2), so the wielded
