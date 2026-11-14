@@ -3779,6 +3779,79 @@ mod combat_tests {
         assert_eq!(range(&mut w, None, bow), None);
     }
 
+    /// `has_ranged_weapon` of `c` over `data`.
+    fn ranged(w: &mut World, data: Option<&dyn Data>, c: u32) -> bool {
+        let mut f = Functions::new(w);
+        f.data = data;
+        crate::has_ranged_weapon(&f, c)
+    }
+
+    /// `CCCreature::HasRangedWeapon` (0x006A2AD0): a creature that is no humanoid (`ForScript_IsHumanoid` 0x006A25A0 false, its
+    /// CombatModelTree not combat_humanoid; 0x006A2ADE taken) has none, a bow or a staff in its main hand too.
+    #[test]
+    fn has_ranged_weapon_0x006a2ad0_not_a_humanoid_has_none() {
+        let (mut w, area) = world();
+        let bow = armed(&mut w, area, 2, Some(10));
+        let staff = armed(&mut w, area, 2, Some(12));
+        assert!(!ranged(&mut w, Some(&PLAIN), bow));
+        assert!(!ranged(&mut w, Some(&PLAIN), staff));
+    }
+
+    /// `CCCreature::HasRangedWeapon` (0x006A2AD0): a humanoid with nothing in its main hand (`ItemIn(0)` null, 0x006A2AF6) has none.
+    #[test]
+    fn has_ranged_weapon_0x006a2ad0_an_empty_main_hand_has_none() {
+        let (mut w, area) = world();
+        let empty = armed(&mut w, area, 1, None);
+        assert!(!ranged(&mut w, Some(&PLAIN), empty));
+    }
+
+    /// `CCCreature::HasRangedWeapon` (0x006A2AD0): a humanoid whose main-hand item is of bitm_base Type 6 (a bow or crossbow,
+    /// 0x006A2B23) or 5 (a staff, 0x006A2B2F) has one, a Range cell or none.
+    #[test]
+    fn has_ranged_weapon_0x006a2ad0_a_bow_or_a_staff_is_ranged() {
+        let (mut w, area) = world();
+        let bow = armed(&mut w, area, 1, Some(10));
+        let bare_bow = armed(&mut w, area, 1, Some(11));
+        let staff = armed(&mut w, area, 1, Some(12));
+        for c in [bow, bare_bow, staff] {
+            assert!(ranged(&mut w, Some(&PLAIN), c), "{c}");
+        }
+    }
+
+    /// `CCCreature::HasRangedWeapon` (0x006A2AD0): any other Type (a sword's 2), or an item whose row has no Type cell (the result
+    /// zeroed at 0x006A2B00 before `CRules::GetInt` and kept, so 0), has none.
+    #[test]
+    fn has_ranged_weapon_0x006a2ad0_another_or_no_type_is_not_ranged() {
+        let (mut w, area) = world();
+        let sword = armed(&mut w, area, 1, Some(13));
+        let untyped = armed(&mut w, area, 1, Some(99));
+        assert!(!ranged(&mut w, Some(&PLAIN), sword));
+        assert!(!ranged(&mut w, Some(&PLAIN), untyped));
+    }
+
+    /// `CCCreature::HasRangedWeapon` (0x006A2AD0) asks the main hand alone (`ItemIn` with slot 0, `PUSH EDI` at 0x006A2AEB): a bow
+    /// held in the off hand only gives none; the same bow moved to the main hand gives one.
+    #[test]
+    fn has_ranged_weapon_0x006a2ad0_asks_the_main_hand_only() {
+        let (mut w, area) = world();
+        let c = armed(&mut w, area, 1, Some(10));
+        let bow = w.get_mut(c).unwrap().equipped.remove(&crate::SLOT_MAIN).unwrap();
+        w.get_mut(c).unwrap().equipped.insert(crate::SLOT_OFFHAND, bow);
+        assert!(!ranged(&mut w, Some(&PLAIN), c));
+        let bow = w.get_mut(c).unwrap().equipped.remove(&crate::SLOT_OFFHAND).unwrap();
+        w.get_mut(c).unwrap().equipped.insert(crate::SLOT_MAIN, bow);
+        assert!(ranged(&mut w, Some(&PLAIN), c));
+    }
+
+    /// `CCCreature::HasRangedWeapon` (0x006A2AD0): with no rules tables (`g_rules` 0x00C1D090 null, 0x006A2B04 taken) a humanoid
+    /// holding a bow has none.
+    #[test]
+    fn has_ranged_weapon_0x006a2ad0_with_no_tables_has_none() {
+        let (mut w, area) = world();
+        let bow = armed(&mut w, area, 1, Some(10));
+        assert!(!ranged(&mut w, None, bow));
+    }
+
     /// `Commands::AttackStart` (0x00742FD0): nothing starts for an attacker that is no creature (0x00743006) or a target naming no
     /// object (0x0074302C); else the approach is chosen once (0x00743057), so a bow put away mid-command leaves the ranged
     /// approach and its range (the sub-actions' data, 0x007430D6 and 0x00743162 fresh, 0x00743209 the command's copied, are made
