@@ -848,6 +848,63 @@ fn effects_table_int_missing_cell_is_the_default() {
     assert_eq!(left_after_death_removal(&mut w, c, Some(&IgnoreDeathRows)), [2]);
 }
 
+/// An effects table whose `IgnoreDeath` is -1 for type 1016, 2 for 1017 and 0 for 1018.
+struct IgnoreDeathValues;
+impl crate::world::game::Data for IgnoreDeathValues {
+    fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+        match (table, column, row) {
+            (TABLE_EFFECTS, "IgnoreDeath", 1016) => Some(-1),
+            (TABLE_EFFECTS, "IgnoreDeath", 1017) => Some(2),
+            (TABLE_EFFECTS, "IgnoreDeath", 1018) => Some(0),
+            _ => None,
+        }
+    }
+    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+        None
+    }
+    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+        None
+    }
+}
+
+/// `EffectMatcher::IgnoreDeathIs` (0x00651830) compares `GetIgnoreDeath` (0x00A653A0) for equality (SETZ at 0x0065183F) with
+/// the 0 RemoveAllEffects asks (0x00673B75): a death's removal takes an IgnoreDeath of exactly 0 alone; -1 and 2 stay.
+#[test]
+fn ignore_death_any_value_but_zero_spares_the_effect() {
+    let mut w = World::default();
+    let c = creature(&mut w, "");
+    w.get_mut(c).unwrap().effects = vec![
+        held(1016, DURATION_PERMANENT, 0, c, 1),
+        held(1017, DURATION_PERMANENT, 0, c, 2),
+        held(1018, DURATION_PERMANENT, 0, c, 3),
+    ];
+    assert_eq!(left_after_death_removal(&mut w, c, Some(&IgnoreDeathValues)), [1, 2]);
+}
+
+/// Without bDeath, RemoveAllEffects adds no IgnoreDeathIs matcher (`CMP [ESP+0x8],0` / JZ at 0x00673B66): an effect that
+/// ignores death is removed with the rest.
+#[test]
+fn ignore_death_is_asked_only_for_a_deaths_removal() {
+    let mut w = World::default();
+    let c = creature(&mut w, "");
+    w.get_mut(c).unwrap().effects = vec![
+        held(1016, DURATION_PERMANENT, 0, c, 1),
+        held(1017, DURATION_PERMANENT, 0, c, 2),
+    ];
+    let ops = vec![
+        Op::Const(Value::Int(0)),
+        Op::Const(Value::Int(0)),
+        Op::Const(Value::Object(c)),
+        Op::Action {
+            command: crate::vm::commands::REMOVE_ALL_EFFECTS,
+            args: 3,
+        },
+        Op::Retn,
+    ];
+    run_with_data(&mut w, c, ops, Some(&IgnoreDeathValues));
+    assert!(effect_on(&w, c).is_empty());
+}
+
 #[test]
 fn at_a_location_on_its_area() {
     let mut w = World::default();
