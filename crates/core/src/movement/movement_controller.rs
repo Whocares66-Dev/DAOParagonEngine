@@ -471,7 +471,11 @@ impl<N> MovementController<N> {
     /// facing (+0x90), the facing (+0xA0), and the speed times the slope factor (+0xE0 x +0xD8, 0x00A63536..0x00A6353F; a
     /// factor not yet computed is 1). The strafe byte (+0x6F) is set after `SetInput` from the anim controller's combat byte
     /// (+0x6C, `combat`) and the controller's move target (+0xF8): both, or not (0x00A635AA..0x00A635C2). The target speed of
-    /// the same input is [`Self::push_anim_target`]'s.
+    /// the same input is [`Self::push_anim_target`]'s, pushed earlier in the frame after the target speed's only writer.
+    ///
+    /// Not carried: the distance to the path's end (+0xE8 to the input's +0x50, 0x00A6357A), which the stop clip is given
+    /// straight from the walk; the ground normal (+0xB0 to the input's +0x40, 0x00A6358D), which no reader Paragon has takes;
+    /// and the zero at the input's +0x5C (0x00A63598), which `SetInput` does not read.
     pub fn push_anim_input(&mut self, animated: bool, z: f32, combat: bool) -> Option<super::MoveInput> {
         if !animated {
             return None;
@@ -2005,6 +2009,17 @@ mod push_anim_input_tests {
         assert_eq!(w.push_anim_input(true, 0.0, false).unwrap().speed, 2.0);
         w.slope = None;
         assert_eq!(w.push_anim_input(true, 0.0, false).unwrap().speed, 4.0);
+    }
+
+    /// The speed is read at the push (0x00A63536), after the controller's step: a controller the step stopped (`SetState(3)`,
+    /// its speed 0) pushes a speed of 0, and `ComputeMoveFlags` (0x00A6A0B0) gives that input no motion bit.
+    #[test]
+    fn push_anim_input_0x00a63520_reads_the_speed_as_the_step_left_it() {
+        let mut w = running();
+        w.stop_at_end();
+        let input = w.push_anim_input(true, 0.0, false).unwrap();
+        assert_eq!(input.speed, 0.0);
+        assert!(!crate::movement::compute_move_flags(&input).moves());
     }
 
     /// `SetInput` keeps the last input's height as the previous one (0x00A6B186..0x00A6B1F6): a second push has the first's.

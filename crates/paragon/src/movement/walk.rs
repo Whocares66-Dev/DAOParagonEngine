@@ -1436,10 +1436,13 @@ fn walk(
         // two. The pause stops while they play; a start clip holds them back until it ends. The cycles weighed by the tree's
         // weights are recorded afresh each frame the controller runs.
         walker.move_shares.clear();
-        if let (Some(mut player), Some(flags)) = (
+        if let (Some(mut player), Some((input, flags))) = (
             player.filter(|_| !walker.held.is_some_and(|h| h.kind == Kind::Start)),
-            flags,
+            input.zip(flags),
         ) {
+            // The speed the anim controller's readers take is the input's (+0x134, as `PushAnimInput` 0x00A63520 gave it
+            // after the controller's step: the speed and the slope factor as the step left them).
+            let anim_speed = input.speed;
             // The combat movement tree's strafe leaves weigh by the angle between the move direction and the facing while a
             // move target holds (`ComputeMoveFlags` 0x00A6A0B0, `UpdateStrafeWeights` 0x00A6B9B0, `UpdatePlayRate` 0x00A6B5D0:
             // the rate is the speed over Anim_CbtStrFSpeed); the run and walk cycles are let go.
