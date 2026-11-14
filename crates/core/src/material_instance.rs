@@ -229,8 +229,9 @@ pub fn add_texture_request(
 /// The game draws in the groups of `dadefaultsub.sub.xml` (packages/core/data/subqueuefiles.erf; core's SubmissionProgram,
 /// DAOLib #293; dev/EFFECTS.md, "The draw order"), in the order the file lists them: among them the sky dome (`SkyDome`,
 /// the clouds' draw among it), the water (`WaterPlanes`: "render water planes before everything else transparent"), and
-/// `TransparentGeometry`, the emitters and the transparent class sorted farthest first. Bevy sorts its one transparent
-/// phase by each mesh's view depth plus the material's bias (the sort key, `Transparent3d`'s distance), so a material is
+/// `TransparentGeometry`, the emitters and the transparent class sorted farthest first. Paragon sorts its one transparent
+/// phase by the eye's distance from each mesh's origin plus the material's bias (the sort key, `Transparent3d`'s
+/// distance, which paragon's render/draw_order.rs puts in place of Bevy's view depth, #430), so a material is
 /// given a bias of its group's distance in groups from `TransparentGeometry`, `GROUP_STEP` a group, past any depth a level
 /// has: a water plane's middle can lie behind the camera (the Fade's, 1000 m square, put it after the anvil's fire and over
 /// the flames, #212). `group` is the group the program puts the material in, the one that claims it

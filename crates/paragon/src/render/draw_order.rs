@@ -12,14 +12,22 @@
 //! unbatchable (`NoAutomaticBatching`: one bin each, in the phase's last list, `unbatchable_meshes`, which the draw walks
 //! after every batchable bin), and that list is stably ordered by stage after Bevy's own sort and before the batches are
 //! built from it. The world's bins keep Bevy's order, as the game's `sort by material` is a speed measure, not a rule.
+//!
+//! The blended objects are drawn farthest first by the eye's distance from each one's node, not by Bevy's planar depth
+//! ([`order_transparent`], #430).
 
 use crate::render::material::{DaoCharacter, DaoVfxMesh};
-use bevy::core_pipeline::core_3d::Opaque3d;
+use bevy::core_pipeline::core_3d::{Opaque3d, Transparent3d, TransparentSortingInfo3d};
+use bevy::pbr::{MeshInputUniform, MeshUniform, RenderMeshInstances, get_mesh_instance_world_from_local};
 use bevy::prelude::*;
+use bevy::render::batching::gpu_preprocessing::BatchedInstanceBuffers;
 use bevy::render::batching::{NoAutomaticBatching, sort_binned_render_phase};
 use bevy::render::extract_component::{ExtractComponent, ExtractComponentPlugin};
-use bevy::render::render_phase::{BinnedRenderPhase, ViewBinnedRenderPhases};
+use bevy::render::render_phase::{
+    BinnedRenderPhase, PhaseItem, SortedRenderPhase, ViewBinnedRenderPhases, ViewSortedRenderPhases, sort_phase_system,
+};
 use bevy::render::sync_world::MainEntity;
+use bevy::render::view::ExtractedView;
 use bevy::render::{Render, RenderApp, RenderSystems};
 
 /// Where the program draws an entity relative to the rings: absent, before them (the world); [`Self::Gui3d`], the
@@ -52,9 +60,14 @@ impl Plugin for DrawOrderPlugin {
         };
         render_app.add_systems(
             Render,
-            order_unbatchable
-                .in_set(RenderSystems::PhaseSort)
-                .after(sort_binned_render_phase::<Opaque3d>),
+            (
+                order_unbatchable
+                    .in_set(RenderSystems::PhaseSort)
+                    .after(sort_binned_render_phase::<Opaque3d>),
+                order_transparent
+                    .in_set(RenderSystems::PhaseSort)
+                    .after(sort_phase_system::<Transparent3d>),
+            ),
         );
     }
 }
@@ -104,6 +117,63 @@ fn order_by_stage(phase: &mut BinnedRenderPhase<Opaque3d>, stage_of: impl Fn(Mai
         };
         stage(a).cmp(&stage(b))
     });
+}
+
+/// The game sorts its blended objects farthest first (`SODistanceSort::SortFarthestFirst` 0x00472060, `std::_Sort` by
+/// `CameraDistanceGreater`). The key is `SODistanceSort::DistanceSquaredToEye` (0x0046F470): the squared distance from
+/// the eye (`s_eyePosition`, 0x00C1F570) to the translation of the node's matrix (+0xc, +0x1c, +0x2c), i.e. its origin.
+/// Bevy keys its `Transparent3d` phase by the view-space depth of the mesh's bounds' centre instead, so two objects at
+/// one depth but different lateral offsets come out in the other order. This system runs after Bevy's sort, puts the
+/// game's key in place of the depth term and sorts the phase again, before its batches are built
+/// (`PrepareResourcesBatchPhases`). A mesh is drawn by its node's entity or by a child at the identity (level.rs), so
+/// the mesh's world translation is the node's.
+fn order_transparent(
+    views: Query<&ExtractedView>,
+    mut phases: ResMut<ViewSortedRenderPhases<Transparent3d>>,
+    instances: Res<RenderMeshInstances>,
+    buffers: Option<Res<BatchedInstanceBuffers<MeshUniform, MeshInputUniform>>>,
+) {
+    for view in &views {
+        let Some(phase) = phases.get_mut(&view.retained_view_entity) else {
+            continue;
+        };
+        let eye = view.world_from_view.translation();
+        order_by_eye_distance(phase, eye, |entity| {
+            let data = instances.render_mesh_queue_data(entity)?;
+            Some(
+                get_mesh_instance_world_from_local(entity, data.current_uniform_index, &instances, buffers.as_deref())
+                    .translation,
+            )
+        });
+    }
+}
+
+/// An item's key in the transparent phase: its draw group's bias (`order_bias`, in metres; a hair card's pass adds one
+/// a pass) less the eye's distance from its origin, so the farthest sorts first in Bevy's ascending order. The game's
+/// key is the distance squared (0x0046F470); the root keeps its order (the root of a non-negative number grows with it)
+/// and keeps it in metres, beside the bias.
+fn eye_key(eye: Vec3, origin: Vec3, depth_bias: f32) -> f32 {
+    depth_bias - eye.distance(origin)
+}
+
+/// The rekey and the sort themselves. `origin_of` gives a mesh's origin by its main entity; where it gives none (no
+/// mesh instance), the item's own sort centre stands in. An item drawn on top of all (`AlwaysOnTop`) keeps Bevy's key.
+fn order_by_eye_distance(
+    phase: &mut SortedRenderPhase<Transparent3d>,
+    eye: Vec3,
+    origin_of: impl Fn(MainEntity) -> Option<Vec3>,
+) {
+    for item in phase.items.values_mut() {
+        if let TransparentSortingInfo3d::Sorted {
+            mesh_center,
+            depth_bias,
+        } = item.sorting_info
+        {
+            let origin = origin_of(item.main_entity()).unwrap_or(mesh_center);
+            item.distance = eye_key(eye, origin, depth_bias);
+        }
+    }
+    phase.sort();
 }
 
 #[cfg(test)]
@@ -168,5 +238,81 @@ mod tests {
             .map(|bin| *bin.entities.keys().next().unwrap())
             .collect();
         assert_eq!(order, [ground, ring, figure]);
+    }
+
+    /// The eye at the origin looking down -Z (Bevy's view axis). `near_side` is 9 m deep and 8 m to the side, so 12.04 m
+    /// from the eye; `ahead` is 10 m deep straight ahead, 10 m from the eye. Bevy's planar depth draws `ahead` first; the
+    /// game's `CameraDistanceGreater` (0x0046F470's squared distance, farthest first) draws `near_side` first. `water`
+    /// is nearer than both but in an earlier draw group (`WaterPlanes`, one `GROUP_STEP` before `TransparentGeometry`),
+    /// so it stays first. Each item's bounds' centre is set off its origin, as Bevy keys by it and the game does not.
+    #[test]
+    fn blended_objects_are_drawn_farthest_from_the_eye_first() {
+        use bevy::render::render_phase::{DrawFunctionId, PhaseItemExtraIndex};
+        use bevy::render::render_resource::CachedRenderPipelineId;
+        use paragon_core::material_instance::GROUP_STEP;
+
+        let mut world = World::new();
+        let [ahead, near_side, water] = [(); 3].map(|_| MainEntity::from(world.spawn_empty().id()));
+        let origins = [
+            (ahead, Vec3::new(0.0, 0.0, -10.0), 0.0),
+            (near_side, Vec3::new(8.0, 0.0, -9.0), 0.0),
+            (water, Vec3::new(0.0, -1.0, -2.0), -GROUP_STEP),
+        ];
+        let eye = Vec3::ZERO;
+        let rangefinder =
+            bevy::render::render_phase::ViewRangefinder3d::from_world_from_view(&bevy::math::Affine3A::IDENTITY);
+        let mut phase = SortedRenderPhase::<Transparent3d>::default();
+        for (entity, origin, depth_bias) in origins {
+            let sorting_info = TransparentSortingInfo3d::Sorted {
+                mesh_center: origin + Vec3::new(0.0, 3.0, 0.0),
+                depth_bias,
+            };
+            phase.add_retained(Transparent3d {
+                sorting_info,
+                distance: sorting_info.sort_distance(&rangefinder),
+                pipeline: CachedRenderPipelineId::new(0),
+                entity: (Entity::PLACEHOLDER, entity),
+                draw_function: DrawFunctionId(0),
+                batch_range: 0..1,
+                extra_index: PhaseItemExtraIndex::None,
+                indexed: true,
+            });
+        }
+        phase.sort();
+        let order = |phase: &SortedRenderPhase<Transparent3d>| -> Vec<MainEntity> {
+            phase.items.values().map(PhaseItem::main_entity).collect()
+        };
+        assert_eq!(
+            order(&phase),
+            [water, ahead, near_side],
+            "Bevy's planar order, the premise"
+        );
+
+        order_by_eye_distance(&mut phase, eye, |entity| {
+            origins
+                .iter()
+                .find(|(e, ..)| *e == entity)
+                .map(|(_, origin, _)| *origin)
+        });
+        assert_eq!(order(&phase), [water, near_side, ahead]);
+    }
+
+    /// The key keeps the exe's order: farther from the eye (by the squared distance 0x0046F470 compares) is lower, and
+    /// drawn earlier, at any bias.
+    #[test]
+    fn the_key_orders_as_the_squared_distance() {
+        let eye = Vec3::new(1.0, 2.0, 3.0);
+        let points = [
+            Vec3::new(4.0, -2.0, 0.5),
+            Vec3::new(-3.0, 2.0, 3.0),
+            Vec3::new(1.0, 2.0, -1.0),
+        ];
+        for a in points {
+            for b in points {
+                let farther = eye.distance_squared(a) > eye.distance_squared(b);
+                assert_eq!(eye_key(eye, a, 0.0) < eye_key(eye, b, 0.0), farther);
+                assert_eq!(eye_key(eye, a, 2.0) < eye_key(eye, b, 2.0), farther);
+            }
+        }
     }
 }
