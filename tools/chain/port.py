@@ -81,7 +81,10 @@ not changing is not moved. A new port is named for its exe function
 in snake case and its doc gives the function's name and address. No magic numbers: a number a reader would wonder about
 (a threshold, an epsilon, a flag, a tuning value) is a named const whose doc gives where it comes from (the exe address
 holding it, a table, a file); one whose reason is plain where it stands (a half, a doubling, a turn in degrees) stays a
-number. Rust that already does what the function does stays exactly as it is. Write no tests in this
+number. Rust that already does what the function does stays exactly as it is. Port only what shipped play reaches: a
+branch no caller or shipped file can take (a null the caller never passes, an overflow past any real value, a table
+the install never lacks) is not code to add; it goes in `left` with the caller or the census of the files that rules it
+out. Write no tests in this
 stage. Answer `changed` if you changed code, `same` if Paragon already did all of it, or `cannot` with the addresses you
 need in `needs` when the functions' code does not settle something. Also `cannot`, saying what is needed, when the
 port needs native code (native/ or DAOLib: you cannot build it, so declare no extern function that is not there) or a
