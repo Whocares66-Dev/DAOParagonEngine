@@ -592,4 +592,49 @@ mod tests {
         assert_eq!(rate(false, false, true), RATE_ROOT_MOTION);
         assert_eq!(rate(false, false, false), 1.0);
     }
+
+    /// CCCreature::MarkPlacementDirty 0x0069EE60 (0x0069EE64): the mark is set whichever the argument, and marking a creature
+    /// already marked leaves it marked, so the next full update takes a target once.
+    #[test]
+    fn cccreature_mark_placement_dirty_sets_the_mark_whatever_the_argument() {
+        for at_once in [false, true] {
+            let asked = Cell::new(0);
+            let target = || {
+                asked.set(asked.get() + 1);
+                (5.0, 0.0)
+            };
+            let mut tilt = Tilt::default();
+            tilt.mark_placement_dirty(at_once);
+            tilt.mark_placement_dirty(at_once);
+            tilt.update(GameMode::Explore, true, 1.0, 0.01, target);
+            tilt.update(GameMode::Explore, true, 1.0, 0.01, target);
+            assert_eq!(asked.get(), 1, "at_once {at_once}");
+        }
+    }
+
+    /// CCCreature::MarkPlacementDirty 0x0069EE60 (0x0069EE6B): the snap flag is written with the argument every time, so the last
+    /// mark decides: true then false slews, false then true snaps.
+    #[test]
+    fn cccreature_mark_placement_dirty_rewrites_the_snap_flag_both_ways() {
+        let mut tilt = Tilt::default();
+        tilt.mark_placement_dirty(true);
+        tilt.mark_placement_dirty(false);
+        let (pitch, _) = tilt.update(GameMode::Explore, true, 1.0, 0.01, || (10.0, 0.0)).unwrap();
+        assert!(pitch < 10.0, "{pitch}");
+
+        let mut tilt = Tilt::default();
+        tilt.mark_placement_dirty(false);
+        tilt.mark_placement_dirty(true);
+        assert_eq!(
+            tilt.update(GameMode::Explore, true, 1.0, 0.01, || (10.0, 0.0)),
+            Some((10.0, 0.0))
+        );
+
+        // A snap left by BuildModel is cleared by the next mark without one.
+        let mut tilt = Tilt::built();
+        tilt.update(GameMode::Explore, true, 1.0, 0.01, || (10.0, 0.0));
+        tilt.mark_placement_dirty(false);
+        let (pitch, _) = tilt.update(GameMode::Explore, true, 1.0, 0.01, || (20.0, 0.0)).unwrap();
+        assert!(pitch > 10.0 && pitch < 20.0, "{pitch}");
+    }
 }
