@@ -92,6 +92,10 @@ const REPLAN_CALL: usize = 10;
 /// A cell's kind off the grid, as the engine answers it (0x00A49070).
 const OFF_GRID: u8 = 9;
 
+/// A door's cell kind, the one the fine search bars a path on (`MapSearchEnvironment::IsDoorCell` 0x00A45570: `CMP AL, 0x7`
+/// at 0x00A4558A).
+const KIND_DOOR: u8 = 7;
+
 /// How far a goal that is not free is looked for free ground, back toward the start, in metres
 /// (RequestPath 0x0073EA80, the constant at 0x00AE1998).
 pub const GOAL_REACH: f32 = 2.0;
@@ -431,6 +435,13 @@ impl WalkGrid {
     /// A cell's kind: its byte's low four bits, 9 off the grid (0x00A49070).
     pub fn kind(&self, row: i32, column: i32) -> u8 {
         self.index(row, column).map_or(OFF_GRID, |i| self.bytes[i] & 0x0F)
+    }
+
+    /// `Pathfinding::MapSearchEnvironment::IsDoorCell` (0x00A45570): whether a cell's kind ([`Self::kind`], `CellKind`
+    /// 0x00A49070) is a door's, [`KIND_DOOR`]. The engine's node packs the row in its low 16 bits and the column in its high
+    /// 16 (0x00A4557D, 0x00A45579); a cell off the grid is kind 9, no door.
+    pub fn is_door_cell(&self, row: i32, column: i32) -> bool {
+        self.kind(row, column) == KIND_DOOR
     }
 
     /// A cell's placeable counter, bits 4 and 5 (0x00A49160).
@@ -2465,7 +2476,7 @@ impl Driver {
         // slot 3, 0x00A45570: kind 7): the first it finds replaces the whole path (the path is that one cell), which
         // 0x00A4D1F0 then sees is kind 7 and answers 6 with, clearing the active byte. So a shut door's cell anywhere on a
         // leg's path, the start's included, bars the walk, the cell the one nearest the leg's end.
-        if let Some(&barred) = path.iter().rev().find(|&&(r, c)| grid.kind(r, c) == 7) {
+        if let Some(&barred) = path.iter().rev().find(|&&(r, c)| grid.is_door_cell(r, c)) {
             self.active = false;
             return Slice::Barred(barred);
         }
@@ -3703,6 +3714,56 @@ pub(crate) mod tests {
         // The wall has a gap far below the route (row 20); the first stretch goes round, so none falls short.
         let round = open.search_route((2, 1), (2, 23), Mover::default()).expect("a search");
         assert!(round.complete, "{:?}", round.cells.last());
+    }
+
+    /// `IsDoorCell` (0x00A45570): a cell of kind 7 is a door's (`CMP AL, 0x7` at 0x00A4558A).
+    #[test]
+    fn is_door_cell_0x00a45570_kind_7_is_a_door() {
+        let mut g = make(vec![0u8; 4], 2);
+        g.set_kind(1, 1, KIND_DOOR);
+        assert!(g.is_door_cell(1, 1));
+    }
+
+    /// `IsDoorCell` (0x00A45570): any other kind, 6 and 8 either side of 7 included, is no door.
+    #[test]
+    fn is_door_cell_0x00a45570_any_other_kind_is_no_door() {
+        let mut g = make(vec![0u8; 4], 2);
+        for kind in (0..16).filter(|&k| k != KIND_DOOR) {
+            g.set_kind(0, 0, kind);
+            assert!(!g.is_door_cell(0, 0), "kind {kind}");
+        }
+    }
+
+    /// `IsDoorCell` (0x00A45570) reads the kind bits alone (`CellKind` 0x00A49070's `AND AL, 0xf`): a door's cell with its
+    /// placeable counter (bits 4-5) and ring counter (bits 6-7) set is still a door.
+    #[test]
+    fn is_door_cell_0x00a45570_reads_the_kind_bits_alone() {
+        let g = make(vec![0xF0 | KIND_DOOR, 0xF0, 0, 0], 2);
+        assert!(g.is_door_cell(0, 0));
+        assert!(!g.is_door_cell(0, 1), "counters alone over kind 0");
+    }
+
+    /// `IsDoorCell` (0x00A45570): a cell off the grid is kind 9 (0x00A49076), no door.
+    #[test]
+    fn is_door_cell_0x00a45570_off_the_grid_is_no_door() {
+        let g = make(vec![KIND_DOOR; 4], 2);
+        assert_eq!(g.kind(2, 0), OFF_GRID);
+        for (r, c) in [(-1, 0), (0, -1), (2, 0), (0, 2)] {
+            assert!(!g.is_door_cell(r, c), "({r}, {c})");
+        }
+    }
+
+    /// `IsDoorCell` (0x00A45570) reads its node as the row (low 16 bits, 0x00A4557D) and the column (high 16, 0x00A45579),
+    /// `CellKind`'s row and column: on a grid of 2 rows by 3 columns a door at row 0, column 2 is found there, not at
+    /// row 2, column 0 (off the grid).
+    #[test]
+    fn is_door_cell_0x00a45570_takes_the_row_then_the_column() {
+        let mut g = make(vec![0u8; 6], 0);
+        g.rows = 2;
+        g.columns = 3;
+        g.set_kind(0, 2, KIND_DOOR);
+        assert!(g.is_door_cell(0, 2));
+        assert!(!g.is_door_cell(2, 0));
     }
 
     #[test]
