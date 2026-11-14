@@ -412,37 +412,170 @@ mod tests {
         );
     }
 
-    /// Heavier chest armour gives a human female a larger overlay; none or +0xB29 gives none (0x006A6D90).
-    #[test]
-    fn heavier_armour_weighs_more_on_a_human_female() {
-        let at = |class| Slot0 {
+    /// A human female in chest armour of the class given, the class naming no row and +0xB29 clear.
+    fn female_in(class: u16) -> Slot0 {
+        Slot0 {
             human_female: true,
             chest: Some(ChestItem {
                 armour_class: class,
                 row_named: false,
             }),
+            global_13: 0.7,
             ..Default::default()
-        };
-        assert!(slot0_weight(&at(5)) < slot0_weight(&at(10)) && slot0_weight(&at(10)) < slot0_weight(&at(12)));
-        assert_eq!(
-            slot0_weight(&Slot0 {
-                human_female: true,
-                ..Default::default()
-            }),
-            0.0
-        );
-        let mut worn = at(12);
-        worn.flag_b29 = true;
-        assert_eq!(slot0_weight(&worn), 0.0);
-        let other = Slot0 {
+        }
+    }
+
+    /// A creature that is not a human female, in chest armour whose class names a row or not, +0xB29 clear.
+    fn other_in(row_named: bool) -> Slot0 {
+        Slot0 {
             chest: Some(ChestItem {
                 armour_class: 3,
-                row_named: true,
+                row_named,
             }),
-            global_13: 0.1,
+            global_13: 0.7,
             ..Default::default()
-        };
-        assert_eq!(slot0_weight(&other), 0.1);
+        }
+    }
+
+    /// A human female's chest class below 9 gives 0.1 (0x006A6EEF -> 0x006A6F0B).
+    #[test]
+    fn a_human_female_below_class_9_gets_a_tenth() {
+        for class in [0, 1, 5, 8] {
+            assert_eq!(slot0_weight(&female_in(class)), 0.1, "class {class}");
+        }
+    }
+
+    /// A human female's chest class 9 to 11 gives 0.15 (0x006A6EF4 -> 0x006A6F03).
+    #[test]
+    fn a_human_female_of_class_9_to_11_gets_0_15() {
+        for class in [9, 10, 11] {
+            assert_eq!(slot0_weight(&female_in(class)), 0.15, "class {class}");
+        }
+    }
+
+    /// A human female's chest class 12 gives 0.2 (0x006A6EFB).
+    #[test]
+    fn a_human_female_of_class_12_gets_0_2() {
+        assert_eq!(slot0_weight(&female_in(12)), 0.2);
+    }
+
+    /// A human female's chest class above 12 falls back to 0.1 (0x006A6EF9 JNZ -> 0x006A6F0B).
+    #[test]
+    fn a_human_female_above_class_12_gets_a_tenth() {
+        for class in [13, 20, 255, u16::MAX] {
+            assert_eq!(slot0_weight(&female_in(class)), 0.1, "class {class}");
+        }
+    }
+
+    /// A human female with no chest item gets 0 (0x006A6EE3).
+    #[test]
+    fn a_human_female_without_a_chest_item_gets_nothing() {
+        let mut s = female_in(12);
+        s.chest = None;
+        assert_eq!(slot0_weight(&s), 0.0);
+    }
+
+    /// +0xB29 zeroes a human female's weight, even in the heaviest armour (0x006A6EDF).
+    #[test]
+    fn the_combat_flag_zeroes_a_human_female() {
+        for class in [5, 10, 12, 13] {
+            let mut s = female_in(class);
+            s.flag_b29 = true;
+            assert_eq!(slot0_weight(&s), 0.0, "class {class}");
+        }
+    }
+
+    /// Anyone else whose chest class names a row gets the global 0x13 as it is (0x006A6E5A-0x006A6E99).
+    #[test]
+    fn anyone_else_with_a_named_row_gets_the_global() {
+        assert_eq!(slot0_weight(&other_in(true)), 0.7);
+        let mut s = other_in(true);
+        s.global_13 = 0.25;
+        assert_eq!(slot0_weight(&s), 0.25);
+    }
+
+    /// Anyone else whose chest class names no row gets 0, whatever the global (0x006A6E5F -> 0x006A6EB9).
+    #[test]
+    fn anyone_else_without_a_named_row_gets_nothing() {
+        assert_eq!(slot0_weight(&other_in(false)), 0.0);
+    }
+
+    /// +0xB29 zeroes anyone else's weight though the row is named (0x006A6E66 -> 0x006A6EB9).
+    #[test]
+    fn the_combat_flag_zeroes_anyone_else() {
+        let mut s = other_in(true);
+        s.flag_b29 = true;
+        assert_eq!(slot0_weight(&s), 0.0);
+    }
+
+    /// Anyone else with no chest item gets 0 (0x006A6E21 -> 0x006A6EB9).
+    #[test]
+    fn anyone_else_without_a_chest_item_gets_nothing() {
+        let mut s = other_in(true);
+        s.chest = None;
+        assert_eq!(slot0_weight(&s), 0.0);
+    }
+
+    /// A human female's weight is the class's alone: a named row neither adds the global nor changes it (the branch at
+    /// 0x006A6EC8 never asks GetString).
+    #[test]
+    fn a_human_female_ignores_the_named_row() {
+        for class in [5, 10, 12, 13] {
+            let mut named = female_in(class);
+            named.chest = Some(ChestItem {
+                armour_class: class,
+                row_named: true,
+            });
+            assert_eq!(slot0_weight(&named), slot0_weight(&female_in(class)), "class {class}");
+        }
+    }
+
+    /// Only a human (apr_base row 3) of gender 2 takes the class rule; a human male or a female of another race with a named
+    /// row takes the global, and a human of gender 0 does too (0x006A6DDA, 0x006A6DEA).
+    #[test]
+    fn the_class_rule_is_a_human_females_only() {
+        let named = Some(ChestItem {
+            armour_class: 12,
+            row_named: true,
+        });
+        assert_eq!(weights(HUMAN, 2, named, false, 0.7, 0.2).0, 0.2);
+        assert_eq!(weights(HUMAN, 1, named, false, 0.7, 0.2).0, 0.7);
+        assert_eq!(weights(HUMAN, 0, named, false, 0.7, 0.2).0, 0.7);
+        assert_eq!(weights(1, 2, named, false, 0.7, 0.2).0, 0.7);
+        assert_eq!(weights(HUMAN, 2, named, true, 0.7, 0.2).0, 0.0);
+    }
+
+    /// Slot 0's weight is filed as a mode-1 request: it raises the overlay to the larger of it and slot 1's, and goes out at
+    /// the caller's blend (0x006A6F2D, 0x006A6F2F).
+    #[test]
+    fn slot0_is_a_raise_at_the_callers_blend() {
+        let mut o = OverlayAsks::default();
+        assert_eq!(
+            o.ask(0.3, 0.1, false, false),
+            Step::Make {
+                weight: 0.3,
+                blend: BLEND
+            }
+        );
+        // Below slot 1's weight it raises nothing: the clip settles at slot 1's.
+        let mut o = OverlayAsks::default();
+        assert!(matches!(o.ask(0.1, 0.3, false, false), Step::Make { .. }));
+        o.clip_made(true, 0.1, BLEND);
+        o.tween.update(100.0);
+        assert!((o.tween.weight() - 0.3).abs() < 1e-6, "{}", o.tween.weight());
+        let mut o = OverlayAsks::default();
+        assert_eq!(
+            o.ask(0.2, 0.0, true, false),
+            Step::Make {
+                weight: 0.2,
+                blend: COMBAT_TREES_BLEND
+            }
+        );
+    }
+
+    /// Slot 1 (0x006A6F60): a human male gets the global 0x14, a human female 0.1, anyone else 0.
+    #[test]
+    fn slot1_follows_race_and_gender() {
         assert_eq!(slot1_weight(true, true, false, 0.2), 0.2);
         assert_eq!(slot1_weight(true, false, false, 0.2), 0.1);
         assert_eq!(slot1_weight(false, true, false, 0.2), 0.0);
