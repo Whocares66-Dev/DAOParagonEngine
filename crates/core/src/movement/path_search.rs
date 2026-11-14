@@ -358,6 +358,57 @@ mod tests {
         assert!(!EngineHeap::worse(&item(1.0, 0.0, 0), &item(1.0, f32::NAN, 1)));
     }
 
+    /// `NodeState` (0x00A52470): a node with no record answers unseen (2, 0x00A524BD), whether its key is within the keys
+    /// the list was made for or past them.
+    #[test]
+    fn node_state_0x00a52470_answers_unseen_for_a_node_with_no_record() {
+        let heap = EngineHeap::with_keys(4);
+        assert_eq!(heap.state(0), HeapState::Unseen);
+        assert_eq!(heap.state(3), HeapState::Unseen);
+        assert_eq!(heap.state(100), HeapState::Unseen);
+    }
+
+    /// `NodeState` (0x00A52470): a node whose state is -1 (popped) answers closed (1, SETZ at 0x00A524AA).
+    #[test]
+    fn node_state_0x00a52470_answers_closed_for_a_popped_node() {
+        let mut heap = EngineHeap::with_keys(2);
+        heap.push(item(1.0, 0.0, 0));
+        heap.push(item(2.0, 0.0, 1));
+        assert_eq!(heap.pop().map(|i| i.key), Some(0));
+        assert_eq!(heap.state(0), HeapState::Closed);
+        assert_eq!(heap.state(1), HeapState::Open);
+    }
+
+    /// `NodeState` (0x00A52470): a node holding an index in the open list answers open (0), wherever in the list it sits.
+    #[test]
+    fn node_state_0x00a52470_answers_open_for_a_node_in_the_list() {
+        let mut heap = EngineHeap::with_keys(0);
+        for key in 0..5 {
+            heap.push(item(key as f32, 0.0, key));
+        }
+        for key in 0..5 {
+            assert_eq!(heap.state(key), HeapState::Open);
+        }
+    }
+
+    /// `NodeState` (0x00A52470) as `AbstractSearch::Search` (0x00A53440) reads it: pushed is open, relaxed stays open, popped
+    /// is closed for good, a node never pushed stays unseen.
+    #[test]
+    fn node_state_0x00a52470_follows_a_node_through_the_search() {
+        let mut heap = EngineHeap::with_keys(3);
+        heap.push(item(5.0, 0.0, 0));
+        heap.push(item(3.0, 0.0, 1));
+        assert_eq!(heap.state(0), HeapState::Open);
+        heap.relax(item(1.0, 0.0, 0));
+        assert_eq!(heap.state(0), HeapState::Open);
+        assert_eq!(heap.pop().map(|i| i.key), Some(0));
+        assert_eq!(heap.state(0), HeapState::Closed);
+        assert_eq!(heap.pop().map(|i| i.key), Some(1));
+        assert_eq!(heap.state(0), HeapState::Closed);
+        assert_eq!(heap.state(1), HeapState::Closed);
+        assert_eq!(heap.state(2), HeapState::Unseen);
+    }
+
     #[test]
     fn the_open_list_takes_the_larger_g_among_equal_f_and_the_heaps_shape_for_a_full_tie() {
         let mut heap = EngineHeap::with_keys(0);
