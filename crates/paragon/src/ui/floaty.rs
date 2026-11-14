@@ -307,7 +307,7 @@ fn update(
             t.floaty_ready,
             t.floaty_stage,
             options,
-            crate::ui::gui::screen_open("floatylayer", &t),
+            t.screen_open("floatylayer"),
         )
     };
     let Some((camera, eye)) = cameras.iter().find(|(c, _)| c.is_active) else {

@@ -1,0 +1,882 @@
+//! The GUI system's rules over the tree: which movie's scene is up, the scenes the scripts are told of, a set attribute, the
+//! screens' hide and pop, the book's and the drag's messages, the credits' and the save screen's. The app's ui/gui.rs keeps
+//! the movies, the Ruffle host and the systems, and runs what a message needs of the install and the scripts.
+
+use super::mode_effects::CreditEntry;
+use super::tree::{Hud, Screen, Tree};
+use super::{GameMode, Interface, scenes};
+
+/// The scenes the engine hides and shows rather than closes (`ShowScene`/`HideScene`, slots 0x34 and 0x3C): the main
+/// interface's (`ShowHud`/`HideHud` below; but `CloseHud` 0x00606CF0 closes its seven by slot 0x38, [`crate::views::hud_closed_on_mode`]), the
+/// conversation's (GameModeCutscene's enter and leave, `ShowScene(4)` and `HideScene(4)`, 0x00610860, 0x00610870) and the
+/// slideshow's (0x30, 0x00610880). The tooltips' layer (0x2D) is up the whole game, never closed: no function of the
+/// exe calls a scene's show, hide or close with 0x2D (every decompile searched).
+pub const HIDDEN_NOT_CLOSED: [&str; 9] = [
+    "floatylayer",
+    "navbar",
+    "armycontrol",
+    "minimap",
+    "portraits",
+    "quickbar",
+    "notifications",
+    // Not "conversation": its show closes the old movie first (GUIConversation::OnShow 0x00733840 calls
+    // GUISystem::CloseScreen("conversation") before the base show; #351's gui-29), so each show is a fresh movie.
+    "slideshow",
+    "tooltips",
+];
+
+/// The scenes `ToggleMainInterfaceMessage` takes down and puts back (`DragonAgeGUISystem::HandleMessage` 0x00606720:
+/// with +0x1F8 clear (vtable 0x00B03504's slot 0x6C) `ShowHud` 0x00606CA0 shows 0x2F, 0x28, 0x1C, 0x2A, 0x2B, 0x29 and 0x2C by
+/// slot 0x34, ShowScene; else (slot 0x74) `HideHud` 0x00606D50 hides them by slot 0x3C, HideScene (the scene's hide-keep,
+/// `GUIScene::Hide` 0x00A55990), after its slot 0xA4, `CloseContextMenu` 0x006108D0 = `CloseScene(3)`: the context menu
+/// (scene 3), which the host has no movie for; see [`Tree::toggle_main_interface`]).
+pub const MAIN_INTERFACE: [&str; 7] = [
+    "floatylayer",
+    "navbar",
+    "armycontrol",
+    "minimap",
+    "portraits",
+    "quickbar",
+    "notifications",
+];
+
+/// The front end's value in the game (`Tree::front_end`: 0 the start menu, 1 character creation, 2 the game).
+const IN_GAME: u8 = 2;
+/// The front end's value at the start menu.
+const START_MENU: u8 = 0;
+/// The front end's value in character creation.
+const CREATION: u8 = 1;
+
+/// The inventory's scene as a container's view, by script.ldf's `GUI_*` id.
+const SCENE_INVENTORY: i32 = 8;
+/// The death screen's scene.
+const SCENE_DEATH: i32 = 19;
+/// The conversation's scene.
+const SCENE_CONVERSATION: i32 = 4;
+/// The slideshow's scene.
+const SCENE_SLIDESHOW: i32 = 0x30;
+
+/// The world map is refused while the map's GUI status is 0: the key N and a script's open alike ask for the screen, and
+/// neither shows it then; a map already up is not asked for again.
+pub fn world_map_refused(asked: Option<Screen>, up: Screen, gui_status: i32) -> bool {
+    asked == Some(Screen::WorldMap) && up != Screen::WorldMap && gui_status == 0
+}
+
+impl Tree {
+    /// Whether a movie's scene is up as the engine has its screen: movies are up only while the engine has their screen
+    /// open (a scene shown, hidden again): the inventory's, for the loot panel, while a container is.
+    pub fn screen_open(&self, name: &str) -> bool {
+        let tree = self;
+        if tree.interface_hidden && MAIN_INTERFACE.contains(&name) {
+            return false;
+        }
+        let game = tree.front_end == IN_GAME;
+        match name {
+            "inventory" => game && (tree.container.is_some() || tree.screen == Screen::Inventory),
+            "characterrecord" => game && tree.screen == Screen::CharacterRecord,
+            "levelup" => game && tree.screen == Screen::LevelUp,
+            "store" => game && tree.screen == Screen::Store,
+            "partypicker" => game && tree.screen == Screen::PartyPicker,
+            "chanters" => game && tree.screen == Screen::Chanters,
+            "tactics" => game && tree.screen == Screen::Tactics,
+            "crafting" => game && tree.screen == Screen::Crafting,
+            "abilities" => game && tree.abilities_up(),
+            "itemexamine" => game && tree.up(Screen::ItemExamine),
+            "itemupgrade" => game && tree.up(Screen::ItemUpgrade),
+            "fademap" => game && tree.up(Screen::FadeMap),
+            "load_fade" => game && tree.up(Screen::FadeToBlackLoading),
+            // Pushed over the start menu by the pregame mode's enter or the menu's Credits.
+            "credits" => tree.front_end == START_MENU && tree.up(Screen::Credits),
+            // GameModeDead's scene, up while the mode lasts.
+            "deathscreen" => game && tree.game_mode == GameMode::Dead,
+            // The start menu pushes the load screen and the options over itself (StartMenu.as's LoadGame and Options).
+            "saveload" | "optionsmenu" => {
+                matches!(tree.front_end, START_MENU | IN_GAME) && tree.up(scenes::of_movie(name))
+            }
+            "mainmenu" | "journal" | "map" | "worldmap" => game && tree.up(scenes::of_movie(name)),
+            // Scenes 0x3C and 0x3B, each its own movie (BookBack under the book's pages by its layer, BookFront over them).
+            "bookfront" => tree.bookback.front_up,
+            "bookback" => tree.bookback.back_up,
+            // After the start-up movies.
+            "startmenu2" => tree.front_end == START_MENU && !tree.movie_playing,
+            "chargen" => tree.front_end == CREATION,
+            // The conversation's scene is up in the conversation and cutscene modes alone (GM_CONVERSATION 4, GM_CUTSCENE 5),
+            // and the HUD's scenes are not shown then. A script's cutscene shows the Conversation scene, not the Cutscene one
+            // (0x05, cutscene.gfx): GameModeCutscene's enter calls the GUI's slot 0x88 (0x00692BE7), which is
+            // `ShowScene(4)` (0x00610860), and its leave slot 0x8C, `HideScene(4)` (0x00610870). The movie's subtitle is the
+            // cut's line (`Cutscene.SubtitleText`, Conversation.as's observer).
+            "conversation" => {
+                tree.game_mode.is_dialog_or_cutscene() && !tree.conversation.as_ref().is_some_and(|c| c.slideshow)
+            }
+            // BeginSlideshow's conversation shows the Slideshow scene (0x30) in its place (dialogue mode's enter 0x006913E0:
+            // the force byte +0x20D takes GUI slot 0x90, 0x00610880 = ShowScene(0x30)); the movie reads the line
+            // (`Conversation.NPCLine`) and its picture (`Conversation.Picture`).
+            "slideshow" => tree.game_mode == GameMode::Dialog && tree.conversation.as_ref().is_some_and(|c| c.slideshow),
+            // The loading screen's scene, over the rest while the area is built.
+            "load_town" => tree.loading_up && !tree.loading_light && !tree.loading_map,
+            "load_light" => tree.loading_up && tree.loading_light && !tree.loading_map,
+            // The Saving scene, from the save's mode's enter until its movie's outro has ended.
+            "savescreen" => tree.saving_up,
+            // The HUD's scenes as the last mode change left them ([`crate::views::hud_on_mode`]), and in GM_DEAD not at all
+            // (the running game's scene list in the mode: Tooltips, PopupLayer and DeathScreen alone).
+            // The alerts (an approval's change among them) are not shown in a conversation (the running game's scene list
+            // in dialogue mode: Tooltips, PopupLayer and Conversation alone), and an approval noticed there is shown,
+            // merged with the later ones, once the HUD is back.
+            // In explore and combat a training mode under way hides them (the mode change's HUD: the tutorial
+            // control's +0x88 != 0, then `HideScene(0x2C)`).
+            "notifications" => {
+                game && tree.game_mode != GameMode::Dead
+                    && tree.hud == Hud::Up
+                    && !(tree.training && matches!(tree.game_mode, GameMode::Explore | GameMode::Combat))
+            }
+            "quickbar" | "portraits" | "minimap" | "navbar" => game && tree.hud != Hud::Down,
+            "armycontrol" => tree.game_mode != GameMode::Dead && tree.hud != Hud::Down,
+            // Not in dialogue mode either (the same list), nor in a cutscene: the mode switch (OnGameModeChanged 0x0060BC60)
+            // sends any mode but explore, combat, the GUI, creation, loading and the party picker's to slot 0x70, `CloseHud`
+            // (0x00606CF0, vtable 0x00B03574), which closes the seven main-interface scenes, the alerts (0x2C) and the
+            // floaty layer (0x2F) among them.
+            "floatylayer" => tree.game_mode != GameMode::Dead && tree.hud == Hud::Up,
+            _ => true,
+        }
+    }
+
+    /// The scenes up in the game, by script.ldf's `GUI_*` id, each with whether it is the inventory as a container's view:
+    /// the full-screen screens, the loot panel (the inventory's scene, 8), the death screen (19) and the conversation (4).
+    /// (The HUD's scenes and the loading screens are not counted.)
+    pub fn scenes_up(&self) -> Vec<(i32, bool)> {
+        let tree = self;
+        if tree.front_end != IN_GAME {
+            return Vec::new();
+        }
+        let id = |s: Screen| scenes::def(s).id;
+        let mut up: Vec<(i32, bool)> = std::iter::once(tree.screen)
+            .chain(tree.pushed.iter().copied())
+            .map(|s| (id(s), false))
+            .filter(|&(i, _)| i >= 0)
+            .collect();
+        if tree.container.is_some() && tree.screen != Screen::Inventory {
+            up.push((SCENE_INVENTORY, true));
+        }
+        if tree.game_mode == GameMode::Dead {
+            up.push((SCENE_DEATH, false));
+        }
+        if tree.game_mode.is_dialog_or_cutscene() {
+            let slideshow = tree.conversation.as_ref().is_some_and(|c| c.slideshow);
+            up.push((if slideshow { SCENE_SLIDESHOW } else { SCENE_CONVERSATION }, false));
+        }
+        up
+    }
+
+    /// What `OnGameModeChanged` (0x0060BC60) asks of the screens, told to the interface before a switch: one of the twelve
+    /// panels up (`IsFullScreenPanelShown` 0x00606DB0) and a box up (+0x1FA).
+    pub fn report_screens(&self, ui: &mut Interface) {
+        ui.full_screen_panel = self.is_full_screen_panel_shown();
+        ui.popup_up = self.popup_gui || self.popup;
+    }
+
+    /// `GuiFSCommand::SetValue` 0x0051BD40: the path up to the first space, the rest the value (with no space both the
+    /// whole argument; [`super::gui::gui_fs_command_set_value`]), set on the attribute (nothing for a path the tree lacks);
+    /// nothing is answered. What a player's or party's attribute needs of the world is the message returned.
+    pub fn set_value(&mut self, args: &str) -> Option<String> {
+        let (path, value) = super::gui::gui_fs_command_set_value(args);
+        self.set_attribute(path, value)
+    }
+
+    /// `GuiFSCommand::SetValueUnicode` 0x0051F6E0: the UTF-8 argument, to its first NUL, cut as `SetValue` cuts it and the
+    /// value decoded to 16-bit units ([`super::gui::gui_fs_command_set_value_unicode`]), set on the attribute as
+    /// [`Self::set_value`] sets it (slot +0x28, 0x0051F872; nothing for a path the tree lacks); nothing is answered.
+    pub fn set_value_unicode(&mut self, args: &str) -> Option<String> {
+        let (path, value) = super::gui::gui_fs_command_set_value_unicode(args);
+        self.set_attribute(path, &value)
+    }
+
+    /// The attribute the path names set from the value (the slot +0x28 that `SetValue` 0x0051BD40 calls at 0x0051BDED and
+    /// `SetValueUnicode` 0x0051F6E0 at 0x0051F872). What a player's or party's attribute needs of the world is the message
+    /// returned.
+    pub fn set_attribute(&mut self, path: &str, value: &str) -> Option<String> {
+        let tree = self;
+        // A number attribute takes NaN (a layout not yet made) as 0.
+        let value = if value == "NaN" { "0" } else { value };
+        // The tactics screen's rows are the creature's own, written through.
+        if let Some(rest) = path.strip_prefix("GUI.SelectedChar.Tactics.") {
+            let rest: Vec<&str> = rest.split('.').collect();
+            let selected = tree.selected;
+            let id = tree.members.get(selected).map(|m| m.id);
+            if let Some(t) = tree.members.get_mut(selected).and_then(|m| m.tactics.as_mut())
+                && super::panels::tactics::set(t, &rest, value)
+            {
+                tree.tactics_written = id;
+                return None;
+            }
+        }
+        if matches!(path, "Player.MapZoom" | "Player.LegendVisible") {
+            // The player's attributes (CCPlayer +0x64 and +0x74, saved as 16295 and 16296), which the map's movie sets
+            // (Map.as), set in the world by the message and read back through the tree.
+            if path == "Player.MapZoom" {
+                tree.map_zoom = value.parse().unwrap_or(tree.map_zoom);
+            } else {
+                tree.legend_visible = matches!(value, "true" | "1");
+            }
+            return Some(format!("{path} {value}"));
+        }
+        if matches!(path, "Party.QuickbarLocked" | "Party.QuickbarExpandValue") {
+            // The party's attributes (CCParty +0x94 and +0xB4, saved as 16292 and 16310), set in the world by the message
+            // and read back through the tree.
+            if path == "Party.QuickbarLocked" {
+                tree.quickbar_locked = matches!(value, "true" | "1");
+            } else {
+                tree.quickbar_expand = value.parse().unwrap_or(0.0);
+            }
+            return Some(format!("{path} {value}"));
+        }
+        if path == "Party.HoldPositions" {
+            // The party's own value, set in the world by the message, read back through the tree.
+            tree.hold = matches!(value, "true" | "1");
+            return Some(format!("Party.HoldPositions {value}"));
+        }
+        if let Some(name) = path.strip_prefix("GUIJournal.") {
+            // The scene's own attributes; a name it has not is the engine's missing path, which takes nothing.
+            tree.journal_scene.set(name, value);
+        } else if !super::panels::approval::set(&mut tree.alerts, path, value) {
+            // The Background slider's setter also writes the party hero (0x007FF450), in the world by the message.
+            let message = super::portrait::background_set(tree, path, value)
+                .map(|v| format!("{} {v}", super::portrait::BACKGROUND_SET));
+            tree.written.insert(path.to_owned(), value.to_owned());
+            return message;
+        }
+        None
+    }
+
+    /// `DragonAgeGUISystem::HandleMessage_HideGUIScreenMessage` (0x0060FAF0): a name that is no scene does nothing (the id
+    /// -1, 0x0060FB04); else `HideAndUnstack` (0x0060FAC0): the scene closed and taken off the full-screen stack. The screen
+    /// on top is closed through `closing` (its `FinishScene` first, then the pop); one under it is taken out at once. The
+    /// GUI mode's finish when the stack is left empty (`GameModeGUI::SetFinished` 0x00717BA0, at 0x0060FB35) is the host's
+    /// leave of the mode.
+    pub fn handle_message_hide_gui_screen_message(&mut self, name: &str) {
+        if let Some(screen) = Screen::named(name) {
+            if self.top() == screen {
+                self.closing = true;
+            } else {
+                self.pushed.retain(|s| *s != screen);
+                if self.screen == screen {
+                    self.screen = Screen::None;
+                }
+            }
+        }
+    }
+
+    /// GameModeGUI's leave (0x007188C0) popping every full-screen screen (the GUI's slot 0x40), behind the mode's byte
+    /// +0x95: the enter sets it (0x0071880C), and GameModeLoading clears it (0x006C60A8, in 0x006C6060) when the world map
+    /// serves as the loading screen (loading kinds 4, 5 and 7), so a travel's map stays up (DAOLib dev/GUI.md, c9091d3).
+    ///
+    /// Each is closed (0x0060F240 pops the stack top first, 0x0060F1E0 → the GUI's slot 14,
+    /// `DragonAgeGUISystem::CloseScene` 0x00606650 → the scene's slot 6, Close): `GUIScene`'s Close (0x00A55910) drops a
+    /// scene whose mask has no outro bit through `GUISystem::CloseScreen`, and so its movie is finished
+    /// (`FinishSceneFromGame` → its `FinishScene`). The world map's Close is `GUIWorldMap::Close` (0x0072EF40), the base's
+    /// and more; its mask is 8 (0x0072ECE0), and its `FinishScene` sends `WorldMapClosed`, which ends the travel
+    /// (0x00700610). The screens are taken away here at once; each is told by its movie before the movie is dropped
+    /// (`finishing`). A screen already being told (`closing`) is not told again.
+    pub fn pop_full_screens(&mut self) {
+        let t = self;
+        let told = (t.closing && t.finished).then(|| t.top());
+        let popped: Vec<Screen> = t
+            .pushed
+            .iter()
+            .rev()
+            .copied()
+            .chain(std::iter::once(t.screen))
+            .filter(|s| *s != Screen::None && Some(*s) != told)
+            .collect();
+        t.finishing.extend(popped);
+        t.hide_all();
+        t.store = None;
+        t.chanters = None;
+        t.crafting = None;
+    }
+
+    /// The book's messages, which bookback.gfx and bookfront.gfx send: `GUIBookback.ShowBookContents` (0x00716A40: the
+    /// pages may show), `ShowBookFront` (0x007170C0), `HideBookFront` (0x00717100) and `HideBookBack` (0x00717120, at the
+    /// end of the book's outro). True where it was one of them. `travel_state` is the world map's travel state, which the
+    /// front's show reads.
+    ///
+    /// `GUI::GUIBookback::RegisterHandler_ShowBookContentsMessage` (0x007172A0) is this routing for its message: the class
+    /// `ShowBookContentsMessage` (its name, `GetName` 0x00716C90) is registered to GUIBookback's `HandleMessage`
+    /// (0x00716A40). `RegisterHandler_ShowBookFrontMessage` (0x00717320) is the same for `ShowBookFrontMessage`
+    /// (0x007170C0, [`crate::views::BookBack::show_book_front`]), `RegisterHandler_HideBookFrontMessage` (0x007173A0) for
+    /// `HideBookFrontMessage` (0x00717100, [`crate::views::BookBack::hide_book_front`]) and
+    /// `RegisterHandler_HideBookBackMessage` (0x00717420) for `HideBookBackMessage` (0x00717120,
+    /// [`crate::views::BookBack::hide_book_back`]).
+    pub fn book_message(&mut self, message: &str, travel_state: u8) -> bool {
+        let name = message.trim();
+        let name = name.strip_prefix("GUIBookback.").unwrap_or(name);
+        match name {
+            "ShowBookContents" | "ShowBookContentsMessage" => self.bookback.show_contents = true,
+            "ShowBookFront" | "ShowBookFrontMessage" => self.bookback.show_book_front(Some(travel_state)),
+            "HideBookFront" | "HideBookFrontMessage" => self.bookback.hide_book_front(),
+            "HideBookBack" | "HideBookBackMessage" => {
+                let shown = self.book_up();
+                self.bookback.hide_book_back(shown);
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    /// The book's show and hide on `GUIBookback`'s switches: going up or going away it starts with its contents hidden
+    /// (OnShow 0x007169D0, `SetShowBookBack(false)` 0x0060B1CD, Close 0x00717090), until its frame 2 asks for them
+    /// ([`Self::book_message`]). The world map serving as the loading screen (`GameModeLoading::UseWorldMapAsScreen`
+    /// 0x006C60D5) turns the black backing on, its close (0x0072EF61) off. `was_up` and `was_map` are the book's and the
+    /// world map's state at the last call, kept by the caller.
+    pub fn book_scene(&mut self, was_up: &mut bool, was_map: &mut bool) {
+        let t = self;
+        let up = t.book_up();
+        if up != *was_up {
+            *was_up = up;
+            t.bookback.show_contents = false;
+            // `SetShowBookBack` (0x0060B1A0): the book's scenes shown with the screen, closed when it goes.
+            if up {
+                t.bookback.book_shown();
+            } else {
+                t.bookback.book_hidden();
+            }
+        }
+        let map = t.up(Screen::WorldMap);
+        if t.loading_map && t.loading_up && map {
+            t.bookback.show_black = true;
+        }
+        if *was_map && !map {
+            t.bookback.show_black = false;
+        }
+        *was_map = map;
+    }
+
+    /// The external drag's messages, as `DragonAgeGUISystem` registers them: `StartDraggingMessage` to its handler
+    /// 0x0060F3D0 (`RegisterHandler_StartDraggingMessage` 0x0060F9A0) and `StopDraggingMessage` to 0x0060F5E0. `GUI.Dragging`
+    /// is set or cleared; the movies' side (Tooltips told, the front movie recorded and told) is the host's, where the
+    /// pointer is. True where the message was one of them.
+    pub fn drag_message(&mut self, message: &str) -> bool {
+        let mut words = message.split_whitespace();
+        match words.next() {
+            Some("GUI.StartDragging" | "StartDragging") => {
+                self.drag.start();
+                true
+            }
+            Some("GUI.StopDragging" | "StopDragging") => {
+                // The message's bool, the byte its field holds (false where it has none, as `CreateDefault` 0x00607F10
+                // makes it).
+                let value = words.next().and_then(|w| w.parse::<u8>().ok()).is_some_and(|b| b != 0);
+                self.drag.stop(value);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// `SaveLoad.SelectHero <n>`: the hero the save screen lists the saves of. The engine delivers a movie's `SendMessage`
+    /// synchronously (0x0051B5E0 → `Messages::Send` 0x004D20C0; DAOLib dev/GUI.md), and saveload's `ConfirmHero` plays the
+    /// Load scene straight after its send, whose `PlayerName_mc` reads `SaveLoad.CurrentHero` as it is made (SaveLoad.as).
+    /// The caller lists the saves again at once, for any index, a bad one included (`RefreshSaves` called unconditionally,
+    /// 0x006D1838). An index past the list is left.
+    pub fn hero_selected(&mut self, message: &str) {
+        if let Some(h) = message
+            .strip_prefix("SaveLoad.SelectHero ")
+            .and_then(|n| n.trim().parse::<usize>().ok())
+            .and_then(|i| self.saves.heroes.get(i))
+        {
+            self.saves.hero = h.folder.clone();
+        }
+    }
+
+    /// Every screen let go (a save or a load has begun: the game goes on without them), with what the screens held of the
+    /// world they were over: the loot panel's container, the store, the party picker, the Chanter's board.
+    pub fn close_screens(&mut self) {
+        self.hide_all();
+        self.handle_message_dialog_box_closed_message();
+        self.saves.mode = 0;
+        self.container = None;
+        self.store = None;
+        self.picker = None;
+        self.chanters = None;
+    }
+
+    /// The start menu's Credits: `GameModePregame.RefreshCreditEntries` makes the list (0x0064D7A0, `entries` its making),
+    /// `GameModePregame.ShowCredits <n>` shows entry n (0x0064D050). True where it was one.
+    pub fn credit_message(&mut self, message: &str, entries: impl FnOnce() -> Vec<CreditEntry>) -> bool {
+        if message == "GameModePregame.RefreshCreditEntries" {
+            self.credit_entries = entries();
+            return true;
+        }
+        let Some(args) = message.strip_prefix("GameModePregame.ShowCredits") else {
+            return false;
+        };
+        let n: i32 = args.trim().parse().unwrap_or(0);
+        // The entries' list (RefreshCreditEntries 0x0064D7A0, made by the movie's message before it); an `n` outside it
+        // does nothing (0x0064D09F, the name copied into the scene at 0x0064D0A2). The scene lookup (screen 0x3E, slot
+        // 0x60, `JZ` at 0x0064D06C) always finds the credits screen here, so that skip never occurs.
+        let shown = super::mode_effects::handle_message_show_credits_message(&self.credit_entries, n)
+            .map(|(name, chargen)| (name.to_owned(), chargen));
+        let Some((name, chargen)) = shown else {
+            return true;
+        };
+        self.credits_chargen = chargen; // the music object's +0x95 = (n != 0)
+        self.credits_name = name;
+        if !self.up(Screen::Credits) {
+            self.pushed.push(Screen::Credits);
+        }
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::World;
+    use crate::interface::tree::{BookBack, ItemView, StoreView};
+
+    /// `GUIConversation::OnShow` (0x00733840) closes the conversation's movie (the GUI system's slot 0x48, CloseScreen, at
+    /// 0x0073385B, with the scene's filename +0x74) before the base show: the conversation is closed, not hidden and kept,
+    /// so each show is a fresh movie. The main interface's seven are hidden and kept.
+    #[test]
+    fn the_conversation_is_closed_on_its_show_not_kept() {
+        assert!(!HIDDEN_NOT_CLOSED.contains(&"conversation"));
+        assert!(MAIN_INTERFACE.iter().all(|m| HIDDEN_NOT_CLOSED.contains(m)));
+    }
+
+    /// `GuiFSCommand::SetValue` 0x0051BD40 sets the attribute the path names from the value's text (slot +0x28,
+    /// 0x0051BDED): the tree reads it back.
+    #[test]
+    fn set_value_0x0051bd40_sets_the_attribute_from_the_value() {
+        let mut t = Tree::default();
+        assert_eq!(t.set_value("GUI.X Two Words"), None);
+        assert_eq!(t.get("GUI.X").as_deref(), Some("Two Words"));
+        assert_eq!(
+            t.set_value("GUIJournal.LastSelectedQuest q1"),
+            None
+        );
+        assert_eq!(t.get("GUIJournal.LastSelectedQuest").as_deref(), Some("q1"));
+    }
+
+    /// With no space the path and the value are both the whole argument (npos + 1 wraps to 0, 0x0051BDA7).
+    #[test]
+    fn set_value_0x0051bd40_with_no_space_sets_the_whole_argument_on_itself() {
+        let mut t = Tree::default();
+        assert_eq!(t.set_value("GUI.X"), None);
+        assert_eq!(t.get("GUI.X").as_deref(), Some("GUI.X"));
+    }
+
+    /// A path naming no attribute (`Find` null or `g_nullAttribute`, 0x0051BDD6 to 0x0051BDDF) takes nothing.
+    #[test]
+    fn set_value_0x0051bd40_a_missing_attribute_takes_nothing() {
+        let mut t = Tree::default();
+        let before = t.journal_scene.clone();
+        assert_eq!(t.set_value("GUIJournal.NoSuch 1"), None);
+        assert_eq!(t.journal_scene, before);
+        assert_eq!(t.get("GUIJournal.NoSuch"), None);
+        assert!(t.written.is_empty());
+    }
+
+    /// `GuiFSCommand::SetValueUnicode` 0x0051F6E0 sets the attribute the path names (slot +0x28, 0x0051F872) from the value
+    /// decoded to 16-bit units (`DecodeString` 0x0090ED00 at 0x0051F811): the basic plane's characters reach the attribute
+    /// as they are, one beyond it as U+FFFD (0x0090ED27); with no space the attribute takes the whole argument.
+    #[test]
+    fn set_value_unicode_0x0051f6e0_sets_the_attribute_from_the_decoded_value() {
+        let mut t = Tree::default();
+        assert_eq!(t.set_value_unicode("GUI.Name Ça ß Two"), None);
+        assert_eq!(t.get("GUI.Name").as_deref(), Some("Ça ß Two"));
+        assert_eq!(t.set_value_unicode("GUI.Y a\u{1F600}b"), None);
+        assert_eq!(t.get("GUI.Y").as_deref(), Some("a\u{FFFD}b"));
+        assert_eq!(t.set_value_unicode("GUI.X"), None);
+        assert_eq!(t.get("GUI.X").as_deref(), Some("GUI.X"));
+    }
+
+    /// 0x0051F6E0 sets what `SetValue` 0x0051BD40 sets where the value holds nothing to replace: the same slot +0x28
+    /// (0x0051F872, 0x0051BDED) of the same attribute.
+    #[test]
+    fn set_value_unicode_0x0051f6e0_sets_as_set_value_does() {
+        let (mut a, mut b) = (Tree::default(), Tree::default());
+        for args in ["GUI.X Two Words", "GUIJournal.LastSelectedQuest q1"] {
+            assert_eq!(
+                a.set_value_unicode(args),
+                b.set_value(args)
+            );
+        }
+        assert_eq!(a.get("GUI.X").as_deref(), Some("Two Words"));
+        assert_eq!(a.get("GUIJournal.LastSelectedQuest").as_deref(), Some("q1"));
+        for path in ["GUI.X", "GUIJournal.LastSelectedQuest"] {
+            assert_eq!(a.get(path), b.get(path));
+        }
+    }
+
+    /// 0x0051F6E0: a path naming no attribute (`Find` null or `g_nullAttribute`, 0x0051F857 and 0x0051F85B) takes nothing.
+    #[test]
+    fn set_value_unicode_0x0051f6e0_a_missing_attribute_takes_nothing() {
+        let mut t = Tree::default();
+        let before = t.journal_scene.clone();
+        assert_eq!(t.set_value_unicode("GUIJournal.NoSuch Ça"), None);
+        assert_eq!(t.journal_scene, before);
+        assert_eq!(t.get("GUIJournal.NoSuch"), None);
+        assert!(t.written.is_empty());
+    }
+
+    /// 0x0051F6E0 sets no return value: nothing is answered, and only the attribute named changes.
+    #[test]
+    fn set_value_unicode_0x0051f6e0_answers_nothing_and_touches_nothing_else() {
+        let mut t = Tree::default();
+        t.written.insert("GUI.Y".into(), "2".into());
+        assert_eq!(t.set_value_unicode("GUI.X é"), None);
+        assert_eq!(t.written.len(), 2);
+        assert_eq!(t.get("GUI.Y").as_deref(), Some("2"));
+        assert!(!t.quit);
+    }
+
+    /// SetValue answers nothing and touches only the attribute named: no other attribute changes.
+    #[test]
+    fn set_value_0x0051bd40_answers_nothing_and_touches_nothing_else() {
+        let mut t = Tree::default();
+        t.written.insert("GUI.Y".into(), "2".into());
+        assert_eq!(t.set_value("GUI.X 1"), None);
+        assert_eq!(t.written.len(), 2);
+        assert_eq!(t.get("GUI.Y").as_deref(), Some("2"));
+        assert!(!t.quit);
+    }
+
+    /// `GUIStore::Close` (0x00729820) releases its list attributes (0x0072992F, 0x0072993A): once the store screen is closed
+    /// its StoreView lists nothing.
+    #[test]
+    fn gui_store_close_0x00729820_releases_the_store_list() {
+        let mut t = Tree::default();
+        t.show_screen(Screen::Store);
+        t.store = Some(StoreView {
+            id: 1,
+            items: vec![ItemView::default()],
+            ..Default::default()
+        });
+        assert_eq!(t.count("GUIStore.StoreView"), 1);
+        t.pop_full_screens();
+        assert_eq!(t.count("GUIStore.StoreView"), 0);
+    }
+
+    /// `RegisterHandler_StartDraggingMessage` 0x0060F9A0: `StartDraggingMessage` is registered to
+    /// `HandleMessage_StartDraggingMessage` 0x0060F3D0 (stored at 0x0060F9BF, registered at 0x0060FA25), so the message is
+    /// handled and the external drag begins: `GUI.Dragging` set and the host asked to begin.
+    #[test]
+    fn register_handler_start_dragging_message_0x0060f9a0_routes_the_message_to_its_handler() {
+        let mut tree = Tree::default();
+        assert!(tree.drag_message("GUI.StartDragging 1.5 2"));
+        let drag = tree.drag.clone();
+        assert!(drag.active, "GUI.Dragging set");
+        assert!(drag.beginning, "the host asked to begin");
+        assert!(!drag.ending);
+    }
+
+    /// 0x0060F9A0 registers the handler for `StartDraggingMessage` alone: another message is not routed to it.
+    #[test]
+    fn register_handler_start_dragging_message_0x0060f9a0_routes_no_other_message() {
+        let mut tree = Tree::default();
+        assert!(!tree.drag_message("GUI.StartDraggingX 1 2"));
+        assert!(!tree.drag_message("GUI.SetCursor hand2"));
+        assert!(!tree.drag.active);
+    }
+
+    /// `RegisterHandler_StopDraggingMessage` 0x0060FA30: `StopDraggingMessage` is registered to
+    /// `HandleMessage_StopDraggingMessage` 0x0060F5E0 (stored at 0x0060FA4F, registered at 0x0060FAB5), so the message is
+    /// handled and the external drag ends: `GUI.Dragging` cleared and the host asked to end it.
+    #[test]
+    fn register_handler_stop_dragging_message_0x0060fa30_routes_the_message_to_its_handler() {
+        let mut tree = Tree::default();
+        tree.drag.active = true;
+        assert!(tree.drag_message("GUI.StopDragging"));
+        let drag = tree.drag.clone();
+        assert!(!drag.active, "GUI.Dragging cleared");
+        assert!(drag.ending, "the host asked to end");
+        assert!(!drag.beginning);
+    }
+
+    /// 0x0060FA30 registers the handler for `StopDraggingMessage` alone: another message does not end a drag in progress.
+    #[test]
+    fn register_handler_stop_dragging_message_0x0060fa30_routes_no_other_message() {
+        let mut tree = Tree::default();
+        tree.drag.active = true;
+        assert!(!tree.drag_message("GUI.StopDraggingX"));
+        assert!(!tree.drag_message("GUI.SetCursor hand2"));
+        let drag = tree.drag.clone();
+        assert!(drag.active, "the drag still runs");
+        assert!(!drag.ending);
+    }
+
+    /// The two registrations (0x0060F9A0, 0x0060FA30) go to separate handlers: a drag started and then stopped before the
+    /// host's turn is left ended, not still beginning.
+    #[test]
+    fn register_handler_stop_dragging_message_0x0060fa30_ends_a_drag_the_start_handler_began() {
+        let mut tree = Tree::default();
+        assert!(tree.drag_message("GUI.StartDragging 1 2"));
+        assert!(tree.drag_message("GUI.StopDragging"));
+        let drag = tree.drag.clone();
+        assert!(!drag.active);
+        assert!(drag.ending);
+        assert!(!drag.beginning, "the begin is withdrawn");
+    }
+
+    /// `HandleMessage_StopDraggingMessage` 0x0060F5E0 passes the message's bool byte (+4, 0x0060F64C) as the GFx bool of
+    /// `StopExternalDrag`: a byte not 0 is true, and a message with no value (`CreateDefault` 0x00607F10) false.
+    #[test]
+    fn handle_message_stop_dragging_message_passes_the_messages_bool() {
+        for (message, value) in [
+            ("GUI.StopDragging 1", true),
+            ("GUI.StopDragging 0", false),
+            ("GUI.StopDragging 37", true),
+            ("GUI.StopDragging", false),
+        ] {
+            let mut tree = Tree::default();
+            assert!(tree.drag_message("GUI.StartDragging 1 2"));
+            assert!(tree.drag_message(message), "{message} handled");
+            let drag = tree.drag.clone();
+            assert_eq!(drag.end_value, value, "{message}");
+            assert!(!drag.active);
+        }
+    }
+
+    /// 0x0060F5E0 takes Tooltips off the manager's drag list (`StopDragging` 0x005129F0): the list is made from
+    /// `GUI.Dragging`, which the stop clears whatever its bool, and the message is handled either way (returns 1).
+    #[test]
+    fn handle_message_stop_dragging_message_ends_the_tooltips_drag() {
+        for message in ["GUI.StopDragging 0", "GUI.StopDragging 1"] {
+            let mut tree = Tree::default();
+            assert!(tree.drag_message("GUI.StartDragging 1 2"));
+            assert!(tree.drag.active);
+            assert!(tree.drag_message(message));
+            assert!(!tree.drag.active);
+        }
+    }
+
+    /// A script's cutscene, like a conversation, closes the HUD (OnGameModeChanged 0x0060BC60 → CloseHud 0x00606CF0): no
+    /// approval notice and no floaty text is up in it, and both come back with the explore mode.
+    #[test]
+    fn a_cutscene_closes_the_notices_and_the_floaty_layer() {
+        let hud = |mode| Tree {
+            front_end: 2,
+            game_mode: mode,
+            hud: crate::views::hud_on_mode(mode, false, false, 0),
+            ..Tree::default()
+        };
+        for mode in [GameMode::Cutscene, GameMode::Dialog] {
+            let t = hud(mode);
+            assert!(!t.screen_open("notifications"), "{mode:?}");
+            assert!(!t.screen_open("floatylayer"), "{mode:?}");
+        }
+        let t = hud(GameMode::Explore);
+        assert!(t.screen_open("notifications") && t.screen_open("floatylayer"));
+    }
+
+    #[test]
+    fn the_twelve_panels_keep_the_hud() {
+        let mut t = Tree::default();
+        for s in [Screen::MainMenu, Screen::Options, Screen::SaveLoad, Screen::PartyPicker] {
+            t.screen = s;
+            assert!(!t.is_full_screen_panel_shown(), "{s:?}");
+        }
+        for s in [
+            Screen::CharacterRecord,
+            Screen::LevelUp,
+            Screen::Inventory,
+            Screen::Journal,
+            Screen::SpellsTalents,
+            Screen::Skills,
+            Screen::Map,
+            Screen::WorldMap,
+            Screen::Chanters,
+            Screen::Tactics,
+            Screen::Store,
+            Screen::Crafting,
+        ] {
+            t.screen = s;
+            assert!(t.is_full_screen_panel_shown(), "{s:?}");
+        }
+    }
+
+    /// `GUIBookback::RegisterMessageHandlers` (0x00717530) registers ShowBookContents to its handler 0x00716A40
+    /// (0x007172A0): the message is taken and the pages may show.
+    #[test]
+    fn register_message_handlers_0x00717530_routes_show_book_contents() {
+        let mut tree = Tree::default();
+        let world = World::default();
+        assert!(!tree.bookback.show_contents);
+        assert!(tree.book_message("GUIBookback.ShowBookContents", world.interface.world_map.travel.state));
+        assert!(tree.bookback.show_contents);
+    }
+
+    /// ShowBookFront is registered to 0x007170C0 (0x00717320): the front is shown.
+    #[test]
+    fn register_message_handlers_0x00717530_routes_show_book_front() {
+        let mut tree = Tree::default();
+        let world = World::default();
+        assert!(tree.book_message("GUIBookback.ShowBookFront", world.interface.world_map.travel.state));
+        assert!(tree.bookback.front_up);
+    }
+
+    /// The ShowBookFront handler (0x007170C0) takes the message even when it does not show the front, while the world map
+    /// travels to an event.
+    #[test]
+    fn register_message_handlers_0x00717530_show_book_front_is_taken_while_travelling() {
+        use crate::TRAVEL_STATE_EVENT;
+        let mut tree = Tree::default();
+        let mut world = World::default();
+        world.interface.world_map.travel.state = TRAVEL_STATE_EVENT;
+        assert!(tree.book_message("GUIBookback.ShowBookFront", world.interface.world_map.travel.state));
+        assert!(!tree.bookback.front_up);
+    }
+
+    /// HideBookFront is registered to 0x00717100 (0x007173A0): the front is hidden.
+    #[test]
+    fn register_message_handlers_0x00717530_routes_hide_book_front() {
+        let mut tree = Tree::default();
+        let world = World::default();
+        tree.bookback.front_up = true;
+        assert!(tree.book_message("GUIBookback.HideBookFront", world.interface.world_map.travel.state));
+        assert!(!tree.bookback.front_up);
+    }
+
+    /// HideBookBack is registered to 0x00717120 (0x00717420): with no book screen up, the back is hidden.
+    #[test]
+    fn register_message_handlers_0x00717530_routes_hide_book_back() {
+        let mut tree = Tree::default();
+        let world = World::default();
+        tree.bookback.back_up = true;
+        assert!(tree.book_message("GUIBookback.HideBookBack", world.interface.world_map.travel.state));
+        assert!(!tree.bookback.back_up);
+    }
+
+    /// Only those four are registered for GUIBookback: any other message is not the book's, and leaves it as it was.
+    #[test]
+    fn register_message_handlers_0x00717530_registers_only_the_four() {
+        let mut tree = Tree::default();
+        let world = World::default();
+        assert!(!tree.book_message("GUIBookback.SetShowBlack", world.interface.world_map.travel.state));
+        assert!(!tree.book_message("ShowBookBack", world.interface.world_map.travel.state));
+        assert_eq!(tree.bookback, BookBack::default());
+    }
+
+    /// `GUIBookback::RegisterClass` (0x00717560) ends in RegisterMessageHandlers (0x0071759D): once the class is
+    /// registered, each of the book's four messages is taken by its handler.
+    #[test]
+    fn register_class_0x00717560_leaves_the_four_messages_routed() {
+        let mut tree = Tree::default();
+        let world = World::default();
+        assert!(tree.book_message("GUIBookback.ShowBookContents", world.interface.world_map.travel.state));
+        assert!(tree.book_message("GUIBookback.ShowBookFront", world.interface.world_map.travel.state));
+        {
+            let t = &tree;
+            assert!(t.bookback.show_contents);
+            assert!(t.bookback.front_up);
+        }
+        assert!(tree.book_message("GUIBookback.HideBookFront", world.interface.world_map.travel.state));
+        assert!(!tree.bookback.front_up);
+        tree.bookback.back_up = true;
+        assert!(tree.book_message("GUIBookback.HideBookBack", world.interface.world_map.travel.state));
+        assert!(!tree.bookback.back_up);
+    }
+
+    /// The registration is done once (s_classInfo checked at 0x00717580): a message sent again goes to the same one
+    /// handler, and leaves the book as the first one did.
+    #[test]
+    fn register_class_0x00717560_registers_each_handler_once() {
+        let mut once = Tree::default();
+        let mut twice = Tree::default();
+        let world = World::default();
+        for name in ["GUIBookback.ShowBookContents", "GUIBookback.ShowBookFront"] {
+            assert!(once.book_message(name, world.interface.world_map.travel.state));
+            assert!(twice.book_message(name, world.interface.world_map.travel.state));
+            assert!(twice.book_message(name, world.interface.world_map.travel.state));
+        }
+        assert_eq!(once.bookback, twice.bookback);
+        for name in ["GUIBookback.HideBookFront", "GUIBookback.HideBookBack"] {
+            assert!(once.book_message(name, world.interface.world_map.travel.state));
+            assert!(twice.book_message(name, world.interface.world_map.travel.state));
+            assert!(twice.book_message(name, world.interface.world_map.travel.state));
+        }
+        assert_eq!(once.bookback, twice.bookback);
+    }
+
+    #[test]
+    fn the_world_map_opens_only_with_a_gui_status() {
+        assert!(world_map_refused(Some(Screen::WorldMap), Screen::None, 0));
+        assert!(!world_map_refused(Some(Screen::WorldMap), Screen::None, 1));
+        assert!(!world_map_refused(Some(Screen::WorldMap), Screen::WorldMap, 0));
+        assert!(!world_map_refused(Some(Screen::Map), Screen::None, 0));
+    }
+
+    #[test]
+    fn a_mode_leave_pops_every_screen_and_tells_each_to_finish() {
+        let mut t = Tree {
+            front_end: 2,
+            screen: Screen::WorldMap,
+            pushed: vec![Screen::MainMenu],
+            ..Tree::default()
+        };
+        t.pop_full_screens();
+        assert_eq!((t.screen, t.pushed.len()), (Screen::None, 0));
+        // The stack's top first, as 0x0060F240 pops it.
+        assert_eq!(t.finishing, [Screen::MainMenu, Screen::WorldMap]);
+    }
+
+    #[test]
+    fn a_screen_already_told_is_not_told_again() {
+        let mut t = Tree {
+            front_end: 2,
+            screen: Screen::WorldMap,
+            closing: true,
+            finished: true,
+            ..Tree::default()
+        };
+        t.pop_full_screens();
+        assert!(t.finishing.is_empty());
+        // Being closed but not yet told: told by the pop.
+        let mut t = Tree {
+            front_end: 2,
+            screen: Screen::Store,
+            closing: true,
+            ..Tree::default()
+        };
+        t.pop_full_screens();
+        assert_eq!(t.finishing, [Screen::Store]);
+        assert!(!t.closing);
+    }
+
+    /// A hero chosen in the list is the current hero before the frame's messages run (#328): the Load scene the
+    /// movie plays right after its send reads the new name. An index past the list leaves the hero.
+    #[test]
+    fn a_hero_selected_is_current_at_once() {
+        let mut tree = Tree::default();
+        tree.saves.hero = "Lyna".into();
+        for name in ["Lyna", "Leliana"] {
+            tree.saves.heroes.push(crate::interface::tree::HeroEntry {
+                name: name.into(),
+                folder: name.into(),
+                ..Default::default()
+            });
+        }
+        tree.hero_selected("SaveLoad.SelectHero 1");
+        assert_eq!(tree.saves.hero, "Leliana");
+        tree.hero_selected("SaveLoad.SelectHero 5");
+        assert_eq!(tree.saves.hero, "Leliana");
+        tree.hero_selected("SaveLoad.LoadGame 1 0");
+        assert_eq!(tree.saves.hero, "Leliana");
+    }
+
+    /// Every screen is let go with what it held of the world it was over, and a box up is closed.
+    #[test]
+    fn close_screens_lets_every_screen_and_its_view_go() {
+        let mut t = Tree {
+            front_end: 2,
+            screen: Screen::Store,
+            pushed: vec![Screen::SaveLoad],
+            ..Tree::default()
+        };
+        t.store = Some(StoreView::default());
+        t.saves.mode = 1;
+        t.close_screens();
+        assert!(!t.any_screen());
+        assert!(t.store.is_none() && t.container.is_none() && t.picker.is_none() && t.chanters.is_none());
+        assert_eq!(t.saves.mode, 0);
+    }
+}

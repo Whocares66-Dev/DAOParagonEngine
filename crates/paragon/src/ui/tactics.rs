@@ -47,7 +47,7 @@ use paragon_core::{TACTIC_USE_ITEM, TacticsData};
 use std::collections::HashMap;
 use std::sync::Mutex;
 
-pub use paragon_core::panels::tactics::{Lists, TOKEN, Tables, name_of, set};
+pub use paragon_core::panels::tactics::{Lists, TOKEN, Tables, name_of};
 
 /// The creatures whose `RefreshTacticsData` came (with its flag), run against the world at the next sync: the movie's
 /// message reaches the tree, the items are the world's.
@@ -347,6 +347,7 @@ pub(crate) fn message(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use paragon_core::panels::tactics::set;
 
     /// A path below `GUI.SelectedChar.Tactics` with no item names found.
     fn get(id: u32, t: &TacticsData, rest: &[&str]) -> Option<String> {

@@ -19,7 +19,6 @@ pub use paragon_core::panels::examine::show;
 
 #[cfg(test)]
 mod tests {
-    use crate::ui::scenes;
     use crate::ui::tree::Screen;
     use paragon_gui::pointer::{
         FLAG_LOADING, FLAG_MODAL, SCENE_B_BOOK, SCENE_B_CLICK, SCENE_B_OUTRO, SCENE_B_WORLD_OFF, scene_b, scene_flags,
@@ -31,7 +30,7 @@ mod tests {
         assert_eq!(scene_b("itemexamine"), 0);
         let all = SCENE_B_WORLD_OFF | SCENE_B_CLICK | SCENE_B_BOOK | SCENE_B_OUTRO;
         assert_eq!(scene_b("itemexamine") & all, 0);
-        assert!(!scenes::def(Screen::ItemExamine).book, "no book frame");
+        assert!(!paragon_core::scenes::def(Screen::ItemExamine).book, "no book frame");
     }
 
     /// 0x00720460 passes flags 0x20 (0x007204B4): modal alone, not the loading flag.

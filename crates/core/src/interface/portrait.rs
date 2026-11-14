@@ -2,6 +2,9 @@
 //! a portrait holds, and how the paperdoll's camera frames its subject. The app's ui/portrait.rs and ui/paperdoll.rs keep the
 //! cameras, the render targets and the tables' reads.
 
+use super::tree::Tree;
+use crate::math::angle::degrees_to_radians;
+
 /// The camera's vertical view in degrees outside character creation (`s_fovOutsideChargen` 0x00C0FD78).
 pub const FOV: f32 = 40.0;
 
@@ -44,8 +47,56 @@ pub fn framing(appearance_height: f32, shale: bool, type_e: bool) -> Framing {
     Framing {
         half,
         offset,
-        distance: half / (FOV.to_radians() * 0.5).tan() * FIT_MARGIN,
+        distance: fit_distance(half, FOV),
     }
+}
+
+/// The distance that fits half a subject's height in a vertical view of `fov` degrees (`UpdateCamera` 0x007B38A0): the
+/// view is made radians there, by the double at 0x00AF14C0 (`FMUL` at 0x007B3CB5), and halved (the double 0.5 at
+/// 0x00AE70F8); the half height over that angle's tangent, times the fit margin (`FMUL` by `s_fitMargin` at 0x007B3CE5).
+pub fn fit_distance(half: f32, fov: f32) -> f32 {
+    half / (degrees_to_radians(fov) * 0.5).tan() * FIT_MARGIN
+}
+
+/// The paper creature's portrait settings the appearance page's portrait sliders have moved (0x32 to 0x39): the values the
+/// movie wrote, as `GUIPaperdoll::SetPortrait*` store them in the creature's +0x598 record (LookUpDown 0x007FF310, TurnLeftRight
+/// 0x007FF350, CameraDistance 0x007FF390, MoveLeftRight 0x007FF3D0, MoveUpDown 0x007FF410, Background 0x007FF450, Expression
+/// 0x007FF4E0), each ending in `CCCreature::RenderPortrait`. The Background setter also writes the party hero's own
+/// record (0x007FF450): [`background_set`].
+pub fn paper_moves(tree: &Tree) -> Vec<(u8, f32)> {
+    super::panels::appearance::moved(&tree.appearance.sliders, &tree.written)
+        .into_iter()
+        .filter(|(id, _)| (FIRST_PORTRAIT_SLIDER..=LAST_PORTRAIT_SLIDER).contains(id))
+        .collect()
+}
+
+/// The first and the last of the appearance page's portrait sliders' ids (Look Up / Down, 0x32, to Expression, 0x39).
+const FIRST_PORTRAIT_SLIDER: u8 = 0x32;
+const LAST_PORTRAIT_SLIDER: u8 = 0x39;
+
+/// The message a set of the Background slider sends the world, with the value: there
+/// `GUIPaperdoll::SetPortraitBackground` (0x007FF450) puts it in the party hero's record
+/// ([`crate::chargen::set_portrait_background`]), the paper creature's being the slider's own value.
+pub const BACKGROUND_SET: &str = "GUICharGen.PortraitBackground";
+
+/// The value the movie sets at `path` where that is the Background slider's (`GUICharGen.AppearanceSliders.<n>.Value` of
+/// the slider 0x38): what its setter, `GUIPaperdoll::SetPortraitBackground` (0x007FF450), is called with, at each set and
+/// not only a changed one.
+pub fn background_set(tree: &Tree, path: &str, value: &str) -> Option<f32> {
+    let at: usize = path
+        .strip_prefix("GUICharGen.AppearanceSliders.")?
+        .strip_suffix(".Value")?
+        .parse()
+        .ok()?;
+    (tree.appearance.sliders.get(at)?.id == BACKGROUND_SLIDER)
+        .then(|| value.parse().ok())
+        .flatten()
+}
+
+/// The backdrop a party member's portrait shows (`PortraitProperties.PortraitTint`, its record's +0x6C): what
+/// `SetPortraitBackground` (0x007FF450) wrote the hero's record, else its row's (`ReadPortraitRow` 0x007F3740).
+pub fn member_tint(background: Option<f32>, row: impl FnOnce() -> i32) -> i32 {
+    background.map_or_else(row, |b| b.round() as i32)
 }
 
 /// The row index Render's static-portrait search starts at: `MOV EBP, 0x1` (0x007F47A7), so row 0 is never examined.
@@ -105,6 +156,59 @@ pub const DEFAULT_APPEARANCE_HEIGHT: f32 = 1.8;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn slider(id: u8, value: f32) -> crate::panels::appearance::Slider {
+        crate::panels::appearance::Slider {
+            id,
+            name: String::new(),
+            group: 8,
+            value,
+            stored: value,
+            min: 1.0,
+            max: 20.0,
+            integral: true,
+        }
+    }
+
+    /// The Background slider's setter (0x007FF450) runs at each set of that slider's value, with the value set, and for no
+    /// other slider or path: the slider is the one added with id 0x38 (0x0073A438), wherever it stands in the list.
+    #[test]
+    fn a_set_of_the_background_slider_is_its_setters_call() {
+        let mut tree = Tree::default();
+        tree.appearance.sliders = vec![slider(0x39, 0.0), slider(BACKGROUND_SLIDER, 1.0)];
+        assert_eq!(
+            background_set(&tree, "GUICharGen.AppearanceSliders.1.Value", "4"),
+            Some(4.0)
+        );
+        assert_eq!(
+            background_set(&tree, "GUICharGen.AppearanceSliders.1.Value", "1"),
+            Some(1.0),
+            "a set of the value it stands at is a call too"
+        );
+        assert_eq!(background_set(&tree, "GUICharGen.AppearanceSliders.0.Value", "4"), None);
+        assert_eq!(background_set(&tree, "GUICharGen.AppearanceSliders.2.Value", "4"), None);
+        assert_eq!(background_set(&tree, "GUICharGen.AppearanceSliders.1.Min", "4"), None);
+        assert_eq!(background_set(&tree, "GUI.TooltipText", "4"), None);
+    }
+
+    /// The hero's portrait shows the backdrop SetPortraitBackground (0x007FF450) wrote its record (0x007FF4D5) in place of
+    /// its row's; a creature whose record the setter never wrote shows its row's (ReadPortraitRow 0x007F3740).
+    #[test]
+    fn a_written_backdrop_is_the_one_the_portrait_shows() {
+        assert_eq!(member_tint(Some(12.0), || 1), 12);
+        assert_eq!(member_tint(Some(1.0), || 17), 1);
+        assert_eq!(member_tint(None, || 17), 17);
+    }
+
+    /// `UpdateCamera` (0x007B38A0) makes the view radians by the double at 0x00AF14C0 (0x007B3CB5) and halves it: the
+    /// distance is the half height over that tangent, times the fit margin.
+    #[test]
+    fn the_fit_distance_is_the_half_height_over_the_half_views_tangent_times_the_margin() {
+        let half_view = (f64::from(FOV) * crate::math::angle::RADIANS_PER_DEGREE * 0.5).tan() as f32;
+        let d = fit_distance(1.0, FOV);
+        assert!((d - FIT_MARGIN / half_view).abs() < 1e-5, "{d}");
+        assert_eq!(framing(2.0, false, false).distance, fit_distance(1.1, FOV));
+    }
 
     /// `UpdateCamera` 0x007B38A0: the camera stands back by half the subject over the tangent of half the field of view, times the fit.
     #[test]

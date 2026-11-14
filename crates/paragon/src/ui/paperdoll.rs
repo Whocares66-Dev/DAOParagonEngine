@@ -395,7 +395,7 @@ fn paperdoll(
     // The camera in front of the figure, turned by the buttons and the drag, looking at the middle of its height.
     let pose = Pose {
         pitch: 0.0,
-        rotation: stage.yaw,
+        rotation: stage.yaw(),
         distance: 0.0,
         z: 0.0,
         x: 0.0,

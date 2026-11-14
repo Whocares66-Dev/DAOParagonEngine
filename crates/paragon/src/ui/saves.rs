@@ -475,25 +475,6 @@ pub struct SaveJob {
     click: bool,
 }
 
-/// `SaveLoad.SelectHero <index>`: the hero list's entry becomes the chosen character (`HandleMessage_SelectHeroMessage`
-/// 0x006D1790: an index inside the list copies the entry's name and folder into CurrentHero and the save folder, then the
-/// saves are listed again). The engine
-/// delivers a movie's `SendMessage` synchronously (0x0051B5E0 → `Messages::Send` 0x004D20C0; DAOLib dev/GUI.md), as Paragon's
-/// hooks do now (`gui::dispatch`), and
-/// saveload's `ConfirmHero` plays the Load scene straight after its send, whose `PlayerName_mc` reads
-/// `SaveLoad.CurrentHero` as it is made (SaveLoad.as); taken with the frame's messages, the name read was the last hero's
-/// (#328). The caller lists the saves again at once, for any index, a bad one included (`RefreshSaves` called unconditionally,
-/// 0x006D1838). An index past the list is left.
-pub fn hero_selected(tree: &mut crate::ui::tree::Tree, message: &str) {
-    if let Some(h) = message
-        .strip_prefix("SaveLoad.SelectHero ")
-        .and_then(|n| n.trim().parse::<usize>().ok())
-        .and_then(|i| tree.saves.heroes.get(i))
-    {
-        tree.saves.hero = h.folder.clone();
-    }
-}
-
 /// The save screens' messages. True where it was one.
 /// `SaveLoad.SetSaveLoadMode` is the handler 0x006D1C40, which calls SetMode.
 pub fn message(
@@ -526,7 +507,7 @@ pub fn message(
         // The Saving scene's frame 12 (savescreen.gfx): the proxy's wait starts again (0x006CB370; saving.rs).
         "SaveLoad.SaveKeyFrame" => tree.0.lock().unwrap().saving_key_frame = true,
         "SaveLoad.SelectHero" => {
-            hero_selected(&mut tree.0.lock().unwrap(), message);
+            tree.0.lock().unwrap().hero_selected(message);
             refresh(tree, world, install, talks, Choose::Keep);
         }
         // `<slot> <kind>`: the save the entry stands for, as `HandleMessage_LoadGameMessage` (0x006D1E60) takes it: nothing
@@ -708,8 +689,9 @@ pub fn run_jobs(world: &mut World) {
             }
             Err(e) => error!("{e}"),
         }
-        if let Some(mut stage) = world.get_resource_mut::<crate::ui::stage::Stage>() {
-            *stage = crate::ui::stage::Stage::default();
+        if world.contains_resource::<crate::ui::stage::Stage>() {
+            let stage = crate::ui::stage::Stage::from_world(world);
+            world.insert_resource(stage);
         }
     }
     let job = std::mem::take(&mut *world.resource_mut::<SaveJob>());
@@ -896,14 +878,7 @@ fn close_screens(world: &mut World) {
     let Some(tree) = world.get_resource::<crate::ui::gui::SharedTree>() else {
         return;
     };
-    let mut t = tree.0.lock().unwrap();
-    t.hide_all();
-    t.handle_message_dialog_box_closed_message();
-    t.saves.mode = 0;
-    t.container = None;
-    t.store = None;
-    t.picker = None;
-    t.chanters = None;
+    tree.0.lock().unwrap().close_screens();
 }
 
 /// An uncompressed 32-bit DDS of a picture, 320 wide (the size the screens show it at is about that).
@@ -947,27 +922,6 @@ pub(crate) fn dds_of(image: &Image) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// A hero chosen in the list is the current hero before the frame's messages run (#328): the Load scene the
-    /// movie plays right after its send reads the new name. An index past the list leaves the hero.
-    #[test]
-    fn a_hero_selected_is_current_at_once() {
-        let mut tree = crate::ui::tree::Tree::default();
-        tree.saves.hero = "Lyna".into();
-        for name in ["Lyna", "Leliana"] {
-            tree.saves.heroes.push(crate::ui::tree::HeroEntry {
-                name: name.into(),
-                folder: name.into(),
-                ..Default::default()
-            });
-        }
-        hero_selected(&mut tree, "SaveLoad.SelectHero 1");
-        assert_eq!(tree.saves.hero, "Leliana");
-        hero_selected(&mut tree, "SaveLoad.SelectHero 5");
-        assert_eq!(tree.saves.hero, "Leliana");
-        hero_selected(&mut tree, "SaveLoad.LoadGame 1 0");
-        assert_eq!(tree.saves.hero, "Leliana");
-    }
 
     /// The list's name as 0x006CF550 makes it: no word for a manual save, which shows its own name, else its area, else
     /// the fallback; a kind's word would come before ` (<slot>) - ` (here the talk tables are empty, so none).

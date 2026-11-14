@@ -185,30 +185,7 @@ fn credit_message(
     tree: &SharedTree,
     entries: impl FnOnce() -> Vec<paragon_core::mode_effects::CreditEntry>,
 ) -> bool {
-    if message == "GameModePregame.RefreshCreditEntries" {
-        tree.0.lock().unwrap().credit_entries = entries();
-        return true;
-    }
-    let Some(args) = message.strip_prefix("GameModePregame.ShowCredits") else {
-        return false;
-    };
-    let n: i32 = args.trim().parse().unwrap_or(0);
-    let mut t = tree.0.lock().unwrap();
-    // The entries' list (RefreshCreditEntries 0x0064D7A0, made by the movie's message before it); an `n` outside it does nothing
-    // (0x0064D09F, the name copied into the scene at 0x0064D0A2). The scene lookup (screen 0x3E, slot 0x60, `JZ` at 0x0064D06C) finds
-    // Paragon's credits screen always, so that skip never occurs.
-    use paragon_core::mode_effects::handle_message_show_credits_message as show_credits;
-    let shown = show_credits(&t.credit_entries, n); // the message the registry hands the handler, 0x004D20C0
-    let Some((name, chargen)) = shown else {
-        return true;
-    };
-    let name = name.to_string();
-    t.credits_chargen = chargen; // the music object's +0x95 = (n != 0)
-    t.credits_name = name;
-    if !t.up(Screen::Credits) {
-        t.pushed.push(Screen::Credits);
-    }
-    true
+    tree.0.lock().unwrap().credit_message(message, entries)
 }
 
 #[cfg(test)]

@@ -55,7 +55,7 @@ pub(crate) fn open(
         return;
     }
     if world.0.interface.previous_game_mode == GameMode::Gui {
-        crate::ui::gui::pop_full_screens(&mut tree.0.lock().unwrap());
+        tree.0.lock().unwrap().pop_full_screens();
         if !world.0.interface.gui_was_paused {
             time.unpause();
         }

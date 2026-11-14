@@ -41,7 +41,7 @@ use crate::ui::gui::{Cx, SharedTree};
 use crate::ui::tree::Screen;
 use bevy::prelude::*;
 use paragon_core::gui_rules::edges;
-pub(crate) use paragon_core::scenes::{SCENES, def, of_movie};
+pub(crate) use paragon_core::scenes::SCENES;
 
 /// What the engine does as a scene comes up or goes.
 pub(crate) type Hook = fn(&mut Cx);

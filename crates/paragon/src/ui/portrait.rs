@@ -48,7 +48,7 @@ use bevy::render::render_resource::{TextureFormat, TextureUsages};
 use bevy::render::view::{Msaa, Tonemapping};
 use bevy::render::{Render, RenderApp, RenderSystems};
 use daolib_sys::Clip;
-use paragon_core::portrait::BACKGROUND_SLIDER;
+pub(crate) use paragon_core::portrait::{BACKGROUND_SET, member_tint, paper_moves};
 pub(crate) use paragon_core::portrait::{GENDER_FEMALE, expression_clip, rendering_moves, static_portrait};
 use paragon_gui::gfx::Image as Picture;
 use std::collections::{HashMap, HashSet};
@@ -342,43 +342,6 @@ fn row_of(
         },
         overridden,
     )
-}
-
-/// The paper creature's portrait settings the appearance page's portrait sliders have moved (0x32 to 0x39): the values the
-/// movie wrote, as `GUIPaperdoll::SetPortrait*` store them in the creature's +0x598 record (LookUpDown 0x007FF310, TurnLeftRight
-/// 0x007FF350, CameraDistance 0x007FF390, MoveLeftRight 0x007FF3D0, MoveUpDown 0x007FF410, Background 0x007FF450, Expression
-/// 0x007FF4E0), each ending in `CCCreature::RenderPortrait`. The Background setter also writes the party hero's own
-/// record (0x007FF450): [`background_set`].
-pub(crate) fn paper_moves(tree: &Tree) -> Vec<(u8, f32)> {
-    crate::ui::appearance::moved(&tree.appearance.sliders, &tree.written)
-        .into_iter()
-        .filter(|(id, _)| (0x32..=0x39).contains(id))
-        .collect()
-}
-
-/// The message a set of the Background slider sends the main thread, with the value: there
-/// `GUIPaperdoll::SetPortraitBackground` (0x007FF450) puts it in the party hero's record
-/// (`paragon_core::chargen::set_portrait_background`), the paper creature's being the slider's own value ([`apply_moves`]).
-pub(crate) const BACKGROUND_SET: &str = "GUICharGen.PortraitBackground";
-
-/// The value the movie sets at `path` where that is the Background slider's (`GUICharGen.AppearanceSliders.<n>.Value` of
-/// the slider 0x38): what its setter, `GUIPaperdoll::SetPortraitBackground` (0x007FF450), is called with, at each set and
-/// not only a changed one.
-pub(crate) fn background_set(tree: &Tree, path: &str, value: &str) -> Option<f32> {
-    let at: usize = path
-        .strip_prefix("GUICharGen.AppearanceSliders.")?
-        .strip_suffix(".Value")?
-        .parse()
-        .ok()?;
-    (tree.appearance.sliders.get(at)?.id == BACKGROUND_SLIDER)
-        .then(|| value.parse().ok())
-        .flatten()
-}
-
-/// The backdrop a party member's portrait shows (`PortraitProperties.PortraitTint`, its record's +0x6C): what
-/// `SetPortraitBackground` (0x007FF450) wrote the hero's record, else its row's ([`tint_of`], `ReadPortraitRow` 0x007F3740).
-pub(crate) fn member_tint(background: Option<f32>, row: impl FnOnce() -> i32) -> i32 {
-    background.map_or_else(row, |b| b.round() as i32)
 }
 
 /// The record's fields the sliders write, as the setters and getters have them (0x007FE900 to 0x007FE9C0): the pitch (Look Up /
@@ -1117,6 +1080,7 @@ pub(crate) fn aim(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use paragon_core::portrait::BACKGROUND_SLIDER;
 
     /// PortraitRenderer::Setup sets the scene's flag (0x007F41A4), so the figure's blended passes keep the larger alpha:
     /// a hair pass blending SRCALPHA over INVSRCALPHA blends its alpha ONE and ONE by MAX in the portrait.
@@ -1894,36 +1858,6 @@ mod tests {
         tree.written
             .insert("GUICharGen.AppearanceSliders.1.Value".into(), "0.1".into());
         assert_eq!(rendering_moves(paper_moves(&tree)), vec![(0x39, 0.1)]);
-    }
-
-    /// The Background slider's setter (0x007FF450) runs at each set of that slider's value, with the value set, and for no
-    /// other slider or path: the slider is the one added with id 0x38 (0x0073A438), wherever it stands in the list.
-    #[test]
-    fn a_set_of_the_background_slider_is_its_setters_call() {
-        let mut tree = Tree::default();
-        tree.appearance.sliders = vec![slider(0x39, 0.0), slider(BACKGROUND_SLIDER, 1.0)];
-        assert_eq!(
-            background_set(&tree, "GUICharGen.AppearanceSliders.1.Value", "4"),
-            Some(4.0)
-        );
-        assert_eq!(
-            background_set(&tree, "GUICharGen.AppearanceSliders.1.Value", "1"),
-            Some(1.0),
-            "a set of the value it stands at is a call too"
-        );
-        assert_eq!(background_set(&tree, "GUICharGen.AppearanceSliders.0.Value", "4"), None);
-        assert_eq!(background_set(&tree, "GUICharGen.AppearanceSliders.2.Value", "4"), None);
-        assert_eq!(background_set(&tree, "GUICharGen.AppearanceSliders.1.Min", "4"), None);
-        assert_eq!(background_set(&tree, "GUI.TooltipText", "4"), None);
-    }
-
-    /// The hero's portrait shows the backdrop SetPortraitBackground (0x007FF450) wrote its record (0x007FF4D5) in place of
-    /// its row's; a creature whose record the setter never wrote shows its row's (ReadPortraitRow 0x007F3740).
-    #[test]
-    fn a_written_backdrop_is_the_one_the_portrait_shows() {
-        assert_eq!(member_tint(Some(12.0), || 1), 12);
-        assert_eq!(member_tint(Some(1.0), || 17), 1);
-        assert_eq!(member_tint(None, || 17), 17);
     }
 
     /// The paperdoll and the hero are framed by their own record (0x007F4954, 0x007F496E); every other creature by its row.
