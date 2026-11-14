@@ -1082,9 +1082,14 @@ fn creature_visible_changed(world: &mut World, o: u32, shown: bool) {
 /// ([`set_visible`]; the exe's calls it at 0x0069AA21). Where the exe's `visibilityLock` (+0x1C8) is 1 it changes nothing; that
 /// lock has two writers only, `CCObject::CCObject` (0 from EBX at 0x0069986A) and `CCObject::CCObject_copy` (the source's, 0x007518D6), so it is never 1
 /// and not modelled. An object shown
-/// again is taken back into the scene as `set_visible` does.
+/// again is taken back into the scene as `set_visible` does. The exe's only write is the byte (0x00695C11): a target the
+/// same as the one already held changes nothing, so neither a settled fade is stirred nor a stored fade cleared (no
+/// `UpdateFade` step runs where the state already equals the target, 0x00695AA2).
 pub fn set_visibility_target(world: &mut World, o: u32, shown: bool) {
     let Some(c) = world.get_mut(o) else { return };
+    if c.scene.shown == shown {
+        return;
+    }
     c.scene.shown = shown;
     c.scene.settled = false;
     if shown {
@@ -5148,6 +5153,77 @@ mod tests {
         assert!(scene_alpha(&w, p) > 0.0);
         tick_scene(&mut w, frame_of(200), frame_of(200));
         assert_eq!(scene_alpha(&w, p), 0.0, "0.1 - 0.4 held to 0");
+    }
+
+    /// `SetVisibilityTarget` (0x00695C00) of hidden on a shown object writes the target (+0x18D, 0x00695C11): the next fade
+    /// step (`UpdateFade` 0x00695A90) takes the frame's milliseconds over 500 off its alpha, not all of it at once.
+    #[test]
+    fn set_visibility_target_0x00695c00_hidden_fades_a_shown_object_out() {
+        let (mut w, p) = fading_world();
+        set_visibility_target(&mut w, p, false);
+        tick_scene(&mut w, frame_of(100), frame_of(100));
+        assert_eq!(scene_alpha(&w, p), (1.0 - 100.0 / FADE_MILLISECONDS) as f32);
+        assert!(in_scene(&w, p) && client_listed(&w, p), "still fading");
+    }
+
+    /// `SetVisibilityTarget` (0x00695C00) of shown on a hidden object, faded out or fading, turns the fade: the following
+    /// steps raise the alpha toward 1 from where it stood (`UpdateFade` 0x00695AFD-0x00695B1C).
+    #[test]
+    fn set_visibility_target_0x00695c00_shown_fades_a_hidden_object_in() {
+        // Faded out and settled.
+        let (mut w, p) = fading_world();
+        set_visible(&mut w, p, false, 0.0, 0.0);
+        tick_scene(&mut w, PAST_THE_FADE, PAST_THE_FADE);
+        tick_scene(&mut w, 0.0, 0.0);
+        assert!(w.get(p).unwrap().scene.settled, "fixture: faded out");
+        set_visibility_target(&mut w, p, true);
+        tick_scene(&mut w, frame_of(100), frame_of(100));
+        assert_eq!(scene_alpha(&w, p), (100.0 / FADE_MILLISECONDS) as f32);
+        // Partway through a fade out.
+        let (mut w, p) = fading_world();
+        set_visibility_target(&mut w, p, false);
+        tick_scene(&mut w, frame_of(100), frame_of(100));
+        let from = scene_alpha(&w, p);
+        set_visibility_target(&mut w, p, true);
+        tick_scene(&mut w, frame_of(50), frame_of(50));
+        assert_eq!(scene_alpha(&w, p), (f64::from(from) + 50.0 / FADE_MILLISECONDS) as f32);
+    }
+
+    /// `SetVisibilityTarget` (0x00695C00) writes only the target byte (0x00695C11): the alpha is not moved in the call,
+    /// either way.
+    #[test]
+    fn set_visibility_target_0x00695c00_moves_no_alpha_in_the_call() {
+        let (mut w, p) = fading_world();
+        set_visibility_target(&mut w, p, false);
+        assert_eq!(scene_alpha(&w, p), 1.0);
+        tick_scene(&mut w, frame_of(100), frame_of(100));
+        let partway = scene_alpha(&w, p);
+        set_visibility_target(&mut w, p, true);
+        assert_eq!(scene_alpha(&w, p), partway);
+        set_visibility_target(&mut w, p, false);
+        assert_eq!(scene_alpha(&w, p), partway);
+    }
+
+    /// `SetVisibilityTarget` (0x00695C00) of the target already held writes the same byte: nothing changes. A settled fade
+    /// stays as it was (`UpdateFade` 0x00695A90 returns at 0x00695AA2 with state and target equal), and a shown creature's
+    /// stored fade is not reset (no `SetFade` 0x00695060 runs).
+    #[test]
+    fn set_visibility_target_0x00695c00_the_same_target_changes_nothing() {
+        let (mut w, p) = fading_world();
+        set_visible(&mut w, p, false, 0.0, 0.0);
+        tick_scene(&mut w, PAST_THE_FADE, PAST_THE_FADE);
+        tick_scene(&mut w, 0.0, 0.0);
+        let before = w.get(p).unwrap().scene;
+        assert!(before.settled, "fixture: faded out");
+        set_visibility_target(&mut w, p, false);
+        assert_eq!(w.get(p).unwrap().scene, before);
+        assert!(!client_listed(&w, p));
+        let here = w.get(w.hero()).unwrap().area;
+        let c = w.add(ObjectType::Creature, "c", "", here, Vec3::ZERO);
+        w.get_mut(c).unwrap().creature.decay.fade = Some(0.5);
+        set_visibility_target(&mut w, c, true);
+        assert_eq!(crate::corpse_fade(&w, c), Some(0.5));
+        assert_eq!(scene_alpha(&w, c), 1.0);
     }
 
     /// `CameraRig::GetObjectFade` (0x006C2550) answers 1 for an id with no object (`FLD1` at 0x006C2555, the `JZ` at
