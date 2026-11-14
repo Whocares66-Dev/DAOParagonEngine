@@ -752,6 +752,91 @@ mod tests {
         }
     }
 
+    /// A new tactics object as the PartyTactics constructor (0x007B1120) builds it: a creature's on joining the pool.
+    fn new_object() -> TacticsData {
+        let mut w = World::default();
+        let c = follower(&mut w);
+        tactics_of(&w, c).expect("a pool member has a tactics object")
+    }
+
+    /// PartyTactics::PartyTactics 0x007B118D: Enabled (+0x5C) is built from 1, so the new member's party AI is on.
+    #[test]
+    fn party_tactics_0x007b1120_a_new_object_is_enabled() {
+        let mut w = World::default();
+        let c = follower(&mut w);
+        assert!(tactics_of(&w, c).unwrap().enabled);
+        assert!(crate::party_ai(&w, c));
+    }
+
+    /// 0x007B162E: SetNumTactics(TACTICS_AT_FIRST) gives the list that many rows, each a new row (0x007AD310).
+    #[test]
+    fn party_tactics_0x007b1120_a_new_object_has_four_fresh_rows() {
+        let t = new_object();
+        assert_eq!(t.entries, vec![Tactic::default(); TACTICS_AT_FIRST as usize]);
+        assert_eq!(TACTICS_AT_FIRST, 4);
+    }
+
+    /// 0x007B11C1: PresetIdList (+0x88) is built empty: no predefined preset is added.
+    #[test]
+    fn party_tactics_0x007b1120_a_new_object_has_no_presets_added() {
+        assert!(new_object().presets.is_empty());
+    }
+
+    /// 0x007B1233, 0x007B121B: PresetType (+0xD4) 1, custom, and PresetIndex (+0xC4) 0.
+    #[test]
+    fn party_tactics_0x007b1120_a_new_object_is_on_custom_preset_0() {
+        let t = new_object();
+        assert_eq!((t.preset_type, t.preset_index), (1, 0));
+    }
+
+    /// 0x007B1247: Dirty (+0xE4) is built from 0.
+    #[test]
+    fn party_tactics_0x007b1120_a_new_object_is_not_dirty() {
+        assert!(!new_object().dirty);
+    }
+
+    /// 0x007B1203, 0x007B1625: NumCustomSlots (+0xB4) is 3, and the custom presets are resized to it.
+    #[test]
+    fn party_tactics_0x007b1120_a_new_object_has_three_custom_slots() {
+        assert_eq!(new_object().custom.len(), 3);
+    }
+
+    /// 0x007B162E after 0x007B1625: SetNumTactics (0x007AFB70) runs over the three slots made just before it, so each
+    /// holds as many new rows as the list.
+    #[test]
+    fn party_tactics_0x007b1120_each_custom_slot_holds_the_lists_rows() {
+        let t = new_object();
+        for slot in &t.custom {
+            assert_eq!(slot, &t.entries);
+            assert_eq!(slot.len(), TACTICS_AT_FIRST as usize);
+        }
+    }
+
+    /// The constructor takes only the owner's id: a new object holds the defaults alone. A creature that leaves the pool
+    /// and rejoins it gets a new one, none of its earlier rows or settings, the same as a creature that never had one.
+    #[test]
+    fn party_tactics_0x007b1120_a_new_object_keeps_nothing_from_before() {
+        let mut w = World::default();
+        let c = follower(&mut w);
+        assert!(restore_tactics(
+            &mut w,
+            c,
+            TacticsData {
+                enabled: false,
+                dirty: true,
+                preset_type: 2,
+                preset_index: 1,
+                entries: vec![row(5), row(6)],
+                presets: vec![10],
+                custom: vec![vec![row(5)]; 3],
+            }
+        ));
+        crate::party::set_follower_state(&mut w, c, 0);
+        assert_eq!(tactics_of(&w, c), None);
+        crate::party::restore_follower_state(&mut w, c, 2);
+        assert_eq!(tactics_of(&w, c), Some(new_object()));
+    }
+
     /// A negative n is unsigned past the row count (0x007AF31F) and past the vector's maximum size: nothing is deleted,
     /// the resize throws before a row is made, so the live rows and the presets stay, and no slot alert is sent.
     #[test]
