@@ -1392,6 +1392,86 @@ mod tests {
         assert_eq!(property(&w, c, -1, BASE), MISSING_PROPERTY);
     }
 
+    /// `CreatureProperties::GetCurrent` (0x006437A0): a depletable answers slot +0x24, 0x0054F7B0 (FLD [ECX+0x5C]), its
+    /// stored current as it is, not clamped to its total.
+    #[test]
+    fn get_current_0x006437a0_of_a_depletable_is_its_stored_current_unclamped() {
+        let mut w = World::default();
+        let c = creature(&mut w);
+        w.property_rows = Some(Arc::new(rows()));
+        restore_property(&mut w, c, crate::combat::HEALTH, 100.0, 0.0, Some(500.0));
+        assert!(property_total(&w, c, crate::combat::HEALTH) < 500.0);
+        assert_eq!(property_current(&w, c, crate::combat::HEALTH), 500.0);
+    }
+
+    /// `CreatureProperties::GetCurrent` (0x006437A0): an attribute or a simple property answers `CreatureProperty::GetCurrent`
+    /// (0x00795940, the float at 0x00AE2E00), -1.0, whatever is stored under it.
+    #[test]
+    fn get_current_0x006437a0_of_an_attribute_or_simple_property_is_minus_one() {
+        let mut w = World::default();
+        let c = creature(&mut w);
+        w.property_rows = Some(Arc::new(rows()));
+        /// Fixture: rows()'s attribute and simple property.
+        const ATTRIBUTE: i32 = 3;
+        const SIMPLE: i32 = 15;
+        for id in [ATTRIBUTE, SIMPLE] {
+            restore_property(&mut w, c, id, 12.0, 2.0, Some(7.0));
+            assert_eq!(property_current(&w, c, id), NON_DEPLETABLE_CURRENT);
+        }
+    }
+
+    /// `CreatureProperties::GetCurrent` (0x006437A0): an id from 1000 to 1999 reads the creature's own heroic set (index
+    /// id - 1000, 0x00643804), a heroic depletable answering that creature's current.
+    #[test]
+    fn get_current_0x006437a0_of_a_heroic_id_reads_the_creatures_own_set() {
+        let mut w = World::default();
+        let (a, b) = (creature(&mut w), creature(&mut w));
+        let heroic = HEROIC_FIRST + 5;
+        let mut r = rows();
+        r.insert(
+            heroic,
+            Row {
+                kind: Kind::Depletable,
+                min: 0.0,
+                max: 100.0,
+                link: 0,
+                regen: 0,
+                regen_combat: 0,
+            },
+        );
+        w.property_rows = Some(Arc::new(r));
+        restore_heroic_property(&mut w, a, 5, 50.0, 0.0, Some(4.0));
+        restore_heroic_property(&mut w, b, 5, 50.0, 0.0, Some(9.0));
+        assert_eq!(property_current(&w, a, heroic), 4.0);
+        assert_eq!(property_current(&w, b, heroic), 9.0);
+    }
+
+    /// `CreatureProperties::GetCurrent` (0x006437A0): an id its set holds no property for answers 0.0, not -1.0 (FLDZ at
+    /// 0x00643881), in the own (0x006437C2), heroic (0x0064380C) and party (0x00643849) ranges, whatever was stored.
+    #[test]
+    fn get_current_0x006437a0_of_an_id_past_its_set_is_zero_in_every_range() {
+        let mut w = World::default();
+        let c = creature(&mut w);
+        w.property_rows = Some(Arc::new(rows()));
+        for id in [NO_ROW, HEROIC_FIRST + 40] {
+            restore_property(&mut w, c, id, 5.0, 0.0, Some(5.0));
+            assert_eq!(property_current(&w, c, id), MISSING_PROPERTY);
+        }
+        w.party_properties.insert((NO_PARTY_ROW, BASE), 5.0);
+        assert_eq!(property_current(&w, c, NO_PARTY_ROW), MISSING_PROPERTY);
+    }
+
+    /// `CreatureProperties::GetCurrent` (0x006437A0): the id is compared unsigned (JNC at 0x006437AF and 0x006437EC), so a
+    /// negative one falls in the party range far past its array and answers 0.0.
+    #[test]
+    fn get_current_0x006437a0_of_a_negative_id_is_zero() {
+        let mut w = World::default();
+        let c = creature(&mut w);
+        w.property_rows = Some(Arc::new(rows()));
+        restore_property(&mut w, c, -1, 5.0, 0.0, Some(5.0));
+        assert_eq!(property_current(&w, c, -1), MISSING_PROPERTY);
+    }
+
     #[test]
     fn totals_take_the_engines_share_and_the_limits() {
         let rows = rows();
