@@ -442,8 +442,15 @@ pub fn add_waypoint(
 }
 
 /// A store of the area as an object the merchants' plots find by tag (`store_` and the merchant's), with its template's script and
-/// variables where it has them, active as the area has it, and its own VarTable over them. A store reads no ObjectID from a save: it
-/// gets a new id at each load (SAVES.md). The caller gives it its mark-up, mark-down and stock.
+/// variables, active as the area has it, and its own VarTable over them. A store reads no ObjectID from a save: it gets a new id at
+/// each load (SAVES.md). The caller gives it its mark-up, mark-down and stock.
+///
+/// `CCArea::ReadStoreList` (0x0067AC00) makes each store (`Store::Store` 0x007ED830, whose `CCObject::CCObject` 0x00699670 takes
+/// its id from `CGameObjectArray::AddObject`) and then loads it (`Store::LoadFromStruct` 0x007EB7F0). The load reads the template
+/// first (vtable +0x1C8, at 0x007EB8C0 for a save's store and 0x007EB939 for the .are's) and reads the area's fields over it
+/// (+0x88 at 0x007EB8D5, +0x5C at 0x007EB94E) only when that worked, returning the template's answer (0x007EB997). A store whose
+/// template does not load (`template_locals` `None`: no TemplateResRef, or no .utm by it) is deleted again (vtable slot 0 with 1,
+/// 0x0067AD17 and 0x0067ADFA) and never joins the area, its id spent. Answers the store's id, `None` for one deleted so.
 pub fn add_store(
     world: &mut World,
     area_object: u32,
@@ -453,17 +460,19 @@ pub fn add_store(
     active: bool,
     template_locals: Option<TemplateLocals>,
     vars: impl FnOnce(&mut Locals),
-) -> u32 {
+) -> Option<u32> {
     let id = world.add_as(None, ObjectType::Store, tag, template, area_object, at);
-    if let Some(tt) = template_locals
-        && let Some(o) = world.get_mut(id)
-    {
-        o.script = tt.script;
-        o.locals = tt.locals;
-        o.active = active;
-        vars(&mut o.locals);
-    }
-    id
+    let Some(tt) = template_locals else {
+        // Never in the area and nothing made of it yet: it leaves no trace but its spent id, which the pool's cursor keeps.
+        world.objects.remove(&id);
+        return None;
+    };
+    let o = world.get_mut(id)?;
+    o.script = tt.script;
+    o.locals = tt.locals;
+    o.active = active;
+    vars(&mut o.locals);
+    Some(id)
 }
 
 #[cfg(test)]
@@ -843,5 +852,60 @@ mod saved_tests {
         assert_eq!(trigger_save_label(Some(MUSIC_REGION)), "TRAM");
         assert_eq!(trigger_save_label(Some(REVERB_REGION)), "TRAR");
         assert_eq!([None, Some(-1), Some(6)].map(trigger_save_label), ["TRGR"; 3]);
+    }
+}
+
+#[cfg(test)]
+mod store_tests {
+    use super::*;
+
+    /// `Store::LoadFromStruct` (0x007EB7F0) reads the area's fields only over a loaded template: the store is active as
+    /// the area has it and the area's variables lie over the template's.
+    #[test]
+    fn a_store_with_its_template_takes_the_areas_active_flag_and_variables() {
+        let mut world = World::default();
+        let mut locals = Locals::default();
+        locals.set_int("TEMPLATE_VAR", 1);
+        let tt = TemplateLocals {
+            script: "store_core".to_owned(),
+            locals,
+        };
+        let area_vars = |l: &mut Locals| l.set_int("AREA_VAR", 2);
+        let placed = add_store(
+            &mut world,
+            0,
+            "store_x",
+            "store_x",
+            Vec3::ZERO,
+            false,
+            Some(tt),
+            area_vars,
+        );
+        let id = placed.expect("a store whose template loads is placed");
+        let o = world.get(id).expect("the store is in the world");
+        assert_eq!(o.kind, ObjectType::Store);
+        assert!(!o.active);
+        assert_eq!(o.script, "store_core");
+        assert_eq!(o.locals.ints.get("TEMPLATE_VAR"), Some(&1));
+        assert_eq!(o.locals.ints.get("AREA_VAR"), Some(&2));
+    }
+
+    /// A store whose template does not load fails `Store::LoadFromStruct` (0x007EB997 answers the template's load) and
+    /// `CCArea::ReadStoreList` deletes it (0x0067AD17, 0x0067ADFA): no store is placed, but the id its constructor took
+    /// (`CCObject::CCObject` 0x00699670, `CGameObjectArray::AddObject`) stays spent, so what comes after numbers on past it.
+    #[test]
+    fn a_store_whose_template_does_not_load_is_not_placed_but_spends_its_id() {
+        let mut world = World::default();
+        let before = world.add(ObjectType::Waypoint, "w0", "w0", 0, Vec3::ZERO);
+        let mut read = false;
+        let area_vars = |_: &mut Locals| read = true;
+        let store = add_store(&mut world, 0, "store_x", "store_x", Vec3::ZERO, true, None, area_vars);
+        assert_eq!(store, None);
+        assert!(
+            !read,
+            "the area's fields (+0x5C) are skipped when the template fails (JZ at 0x007EB941)"
+        );
+        assert!(world.get(before + 1).is_none());
+        assert_eq!(world.add(ObjectType::Waypoint, "w1", "w1", 0, Vec3::ZERO), before + 2);
     }
 }

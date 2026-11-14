@@ -7230,8 +7230,9 @@ fn make_area_contents(
     // The stores (#148): objects the merchants' plots find by tag (`store_` and the merchant's), with their template's
     // script, variables, mark-up and mark-down and stock; one a save restored (#154) is its template's with what the save
     // kept laid over, its stock the save's. A store reads no ObjectID from a save: it gets a new id at each load (SAVES.md).
+    // One whose template does not load is not placed, its id spent (`add_store`, `CCArea::ReadStoreList` 0x0067AC00).
     for st in &area.stores {
-        let id = paragon_core::area_rules::add_store(
+        let Some(id) = paragon_core::area_rules::add_store(
             &mut world.0,
             area_object,
             &st.tag,
@@ -7245,7 +7246,9 @@ fn make_area_contents(
                 }
             }),
             |locals| st.set_vars(locals),
-        );
+        ) else {
+            continue;
+        };
         let template = crate::world::area::store_template(&install.0, &st.template);
         if let Some(saved) = &st.saved {
             if let Some(o) = world.0.get_mut(id) {
