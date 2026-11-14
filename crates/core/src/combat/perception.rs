@@ -339,8 +339,10 @@ fn stealthed(world: &World, id: u32) -> bool {
         .is_some_and(|o| o.state.get("stealth").copied().unwrap_or(0) != 0)
 }
 
-/// `STEALTH_CHECK_INTERVAL_MS`, globals.gda row 11 (`0x006A3690` arms the countdown with it).
-pub const STEALTH_CHECK_INTERVAL_MS: f32 = 6000.0;
+/// globals.gda's row `STEALTH_CHECK_INTERVAL_MS` (`PUSH 0xB` at 0x006A36E3), which `0x006A3690` arms the countdown with.
+const STEALTH_CHECK_INTERVAL_ROW: i32 = 11;
+/// globals.gda's `Value` column, by the hash `CRules::GetGlobalFloat` is given (`PUSH 0x3FC13DE1` at 0x006A36DE).
+const GLOBAL_VALUE_COLUMN: i32 = 0x3FC1_3DE1;
 
 /// survival.gda (table 112, DetectLevel and Range by the party's best Survival rank, the row) and ranges.gda (table 134)
 /// row 16, SurvivalMaxRng's PrimaryRange (0x45BD822C): the tables `0x00631F30` reads.
@@ -494,9 +496,12 @@ fn tracked(world: &World, s: &Survival, o: u32) -> bool {
     trackable && (level <= s.detect || (s.darkspawn && x.state.get("race").copied().unwrap_or(0) == RACE_DARKSPAWN))
 }
 
-/// `0x006A3690`: arms the countdown, unless `force` is not given and it runs, when `other` is on the other side of the
-/// party from the perceiver.
-fn arm(world: &mut World, perceiver: u32, other: u32, force: bool) {
+/// `CCCreature::ResetStealthCheckCountdown` (0x006A3690): arms the countdown (+0xC38), unless `force` is not given and it
+/// runs (above 0, 0x006A369A), when `other` is on the other side of the party from the perceiver: the perceiver's
+/// in-party byte (+0x4F8) against the party's `IsInParty(other)` (0x006A36C1), nothing where both are in it or both out
+/// (0x006A36CA-0x006A36D6). It is armed to globals.gda's STEALTH_CHECK_INTERVAL_MS (`GetGlobalFloat(11, Value, 0.0)`,
+/// 0x006A36E5) truncated to whole milliseconds (`_ftol2_sse` 0x006A36ED): 0 where the tables have no such cell.
+fn arm(world: &mut World, data: Option<&dyn crate::world::game::Data>, perceiver: u32, other: u32, force: bool) {
     let c = &world
         .get(perceiver)
         .map(|o| o.creature.stealth_countdown_ms)
@@ -507,7 +512,8 @@ fn arm(world: &mut World, perceiver: u32, other: u32, force: bool) {
     if crate::party::in_party(world, perceiver) != crate::party::in_party(world, other)
         && let Some(o) = world.get_mut(perceiver)
     {
-        o.creature.stealth_countdown_ms = STEALTH_CHECK_INTERVAL_MS;
+        let ms = crate::global_float(data, STEALTH_CHECK_INTERVAL_ROW, GLOBAL_VALUE_COLUMN, 0.0) as i32;
+        o.creature.stealth_countdown_ms = ms as f32;
     }
 }
 
@@ -793,11 +799,13 @@ pub fn begin_perception(
 /// One creature's perception at its turn in the world pass (`UpdatePerception` 0x006B89B0, from `CCCreature::Update`'s
 /// Combatant block): what it queues (APPEAR, DISAPPEAR) is queued in the exe's order, for the next frame's drain. `view`
 /// and `sight` are as [`perceive_with`]'s; `rooms` gives the perceiver's room's mask at its turn, which its newcomers'
-/// query is made with (its room +0x278, 0x006B8674).
+/// query is made with (its room +0x278, 0x006B8674). `data` gives the global table the stealth countdown is armed from
+/// ([`arm`]).
 pub fn perceive_one(
     world: &mut World,
     frame: &PerceptionFrame,
     id: u32,
+    data: Option<&dyn crate::world::game::Data>,
     view: &dyn Fn(&World, u32, u32) -> bool,
     rooms: RoomsSeen<'_>,
     sight: &dyn Fn(&World, u32, u32) -> bool,
@@ -811,7 +819,7 @@ pub fn perceive_one(
         id,
         &frame.candidates,
         &trees.0,
-        (frame.frame_ms, &frame.tracking),
+        (frame.frame_ms, &frame.tracking, data),
         (view, rooms),
         sight,
     );
@@ -838,8 +846,38 @@ pub(crate) fn perceive_with(
     };
     for id in world.update_order() {
         if crate::world_update::turn_of(world, id).is_some_and(|t| t.combatant_block) {
-            perceive_one(world, &frame, id, view, &rooms, sight);
+            perceive_one(world, &frame, id, Some(&TestGlobals), view, &rooms, sight);
         }
+    }
+}
+
+/// Fixture: the stealth countdown's interval a test of the loop arms with, in milliseconds.
+#[cfg(test)]
+pub(crate) const TEST_STEALTH_INTERVAL_MS: f32 = 6000.0;
+
+/// Fixture: a global table holding only STEALTH_CHECK_INTERVAL_MS's Value, [`TEST_STEALTH_INTERVAL_MS`].
+#[cfg(test)]
+pub(crate) struct TestGlobals;
+
+#[cfg(test)]
+impl crate::world::game::Data for TestGlobals {
+    fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+        None
+    }
+    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+        None
+    }
+    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+        None
+    }
+    fn m2da_float_hashed(&self, table: i32, column_hash: i32, row: i32) -> Option<f32> {
+        ((table, column_hash, row)
+            == (
+                crate::tables::TABLE_GLOBAL,
+                GLOBAL_VALUE_COLUMN,
+                STEALTH_CHECK_INTERVAL_ROW,
+            ))
+            .then_some(TEST_STEALTH_INTERVAL_MS)
     }
 }
 
@@ -862,7 +900,7 @@ fn update(
     perceiver: u32,
     candidates: &[u32],
     trees: &std::collections::HashMap<u32, KdTree>,
-    (frame_ms, party): (f32, &Survival),
+    (frame_ms, party, data): (f32, &Survival, Option<&dyn crate::world::game::Data>),
     (view, rooms): (&dyn Fn(&World, u32, u32) -> bool, RoomsSeen<'_>),
     sight: &dyn Fn(&World, u32, u32) -> bool,
 ) {
@@ -962,7 +1000,7 @@ fn update(
         // Lost for its stealth alone: the countdown is armed at once (0x006B8C00 `ResetStealthCheckCountdown(id, true)`).
         if stealth {
             stealth_seen = true;
-            arm(world, perceiver, o, true);
+            arm(world, data, perceiver, o, true);
         }
         // The controlled creature's loss of it takes the mark away (0x006B8C1D, 0x006B8C2D).
         if crate::party::controlled(world) == perceiver
@@ -1030,7 +1068,7 @@ fn update(
                 continue;
             }
             let every = leader && party.appear_every_update;
-            arm(world, perceiver, o, false);
+            arm(world, data, perceiver, o, false);
             if expired || every {
                 // 0x006B8952 `SendPerceptionAppear(candidate, 0, flag)`: its int 0 the perceiver's hostility to it (true
                 // on this path, 0x006B887A) and int 1 its stealth, as `send_appear` reads them.
@@ -2014,11 +2052,11 @@ mod tests {
         let (hall, cellar) = (RoomMask::from_index(0), RoomMask::from_index(1));
         let apart = move |_: &World, id: u32| if id == friend || id == second { cellar } else { hall };
         let frame = begin_perception(&mut w, SEE, &apart).unwrap();
-        perceive_one(&mut w, &frame, me, SEE, &apart, SEE);
+        perceive_one(&mut w, &frame, me, Some(&TestGlobals), SEE, &apart, SEE);
         assert!(!perceives(&w, me, friend) && !perceives(&w, me, second));
         // At its next turn the perceiver's room sees the cellar too; the tree is the same.
         let sees_both = move |_: &World, _: u32| RoomMask(hall.0 | cellar.0);
-        perceive_one(&mut w, &frame, me, SEE, &sees_both, SEE);
+        perceive_one(&mut w, &frame, me, Some(&TestGlobals), SEE, &sees_both, SEE);
         assert!(perceives(&w, me, friend) && perceives(&w, me, second));
     }
 
@@ -2181,7 +2219,7 @@ mod tests {
         assert_eq!(stealth_appears_to(&mut w, me), 1);
         assert_eq!(
             w.get(me).unwrap().creature.stealth_countdown_ms,
-            STEALTH_CHECK_INTERVAL_MS
+            TEST_STEALTH_INTERVAL_MS
         );
         for _ in 0..50 {
             tick(&mut w, 100.0);
@@ -2196,6 +2234,119 @@ mod tests {
         w.get_mut(foe).unwrap().state.insert("stealth", 0);
         perceive(&mut w, BLIND);
         assert_eq!(w.get(me).unwrap().creature.stealth_countdown_ms, 0.0);
+    }
+
+    /// Fixture: a global table whose STEALTH_CHECK_INTERVAL_MS Value is the one given.
+    struct Interval(f32);
+
+    impl crate::world::game::Data for Interval {
+        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+            None
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+        fn m2da_float_hashed(&self, table: i32, column_hash: i32, row: i32) -> Option<f32> {
+            ((table, column_hash, row) == (crate::TABLE_GLOBAL, GLOBAL_VALUE_COLUMN, STEALTH_CHECK_INTERVAL_ROW))
+                .then_some(self.0)
+        }
+    }
+
+    /// The hero (in the party), a creature outside the party and an active follower, the hero's countdown at `ms`.
+    fn countdown_world(ms: f32) -> (World, u32, u32, u32) {
+        let mut w = World::default();
+        let hero = w.hero();
+        let area = w.get(hero).unwrap().area;
+        let outsider = w.add(ObjectType::Creature, "o", "o", area, Vec3::ZERO);
+        let member = w.add(ObjectType::Creature, "m", "m", area, Vec3::ZERO);
+        w.get_mut(member)
+            .unwrap()
+            .state
+            .insert("follower_state", crate::party::ACTIVE);
+        w.get_mut(hero).unwrap().creature.stealth_countdown_ms = ms;
+        (w, hero, outsider, member)
+    }
+
+    fn countdown(w: &World, id: u32) -> f32 {
+        w.get(id).unwrap().creature.stealth_countdown_ms
+    }
+
+    /// `CCCreature::ResetStealthCheckCountdown` (0x006A3690): forced, a countdown still running is armed again (the run-out
+    /// test is skipped, 0x006A3698).
+    #[test]
+    fn reset_stealth_check_countdown_0x006a3690_forced_arms_a_running_countdown() {
+        let (mut w, hero, outsider, _) = countdown_world(300.0);
+        arm(&mut w, Some(&TestGlobals), hero, outsider, true);
+        assert_eq!(countdown(&w, hero), TEST_STEALTH_INTERVAL_MS);
+    }
+
+    /// Not forced, a countdown above 0 is left as it is (0x006A36A1).
+    #[test]
+    fn reset_stealth_check_countdown_0x006a3690_unforced_leaves_a_running_countdown() {
+        let (mut w, hero, outsider, _) = countdown_world(300.0);
+        arm(&mut w, Some(&TestGlobals), hero, outsider, false);
+        assert_eq!(countdown(&w, hero), 300.0);
+    }
+
+    /// Not forced, a countdown at 0 or below is armed.
+    #[test]
+    fn reset_stealth_check_countdown_0x006a3690_unforced_arms_a_run_out_countdown() {
+        for ms in [0.0, -5.0] {
+            let (mut w, hero, outsider, _) = countdown_world(ms);
+            arm(&mut w, Some(&TestGlobals), hero, outsider, false);
+            assert_eq!(countdown(&w, hero), TEST_STEALTH_INTERVAL_MS, "from {ms}");
+        }
+    }
+
+    /// A perceiver in the party against one outside it: armed (0x006A36CC-0x006A36CE).
+    #[test]
+    fn reset_stealth_check_countdown_0x006a3690_a_member_against_an_outsider_arms() {
+        let (mut w, hero, outsider, member) = countdown_world(0.0);
+        arm(&mut w, Some(&TestGlobals), member, outsider, false);
+        assert_eq!(countdown(&w, member), TEST_STEALTH_INTERVAL_MS);
+        arm(&mut w, Some(&TestGlobals), hero, outsider, false);
+        assert_eq!(countdown(&w, hero), TEST_STEALTH_INTERVAL_MS);
+    }
+
+    /// A perceiver outside the party against a member: armed (0x006A36D4-0x006A36D6 fall through).
+    #[test]
+    fn reset_stealth_check_countdown_0x006a3690_an_outsider_against_a_member_arms() {
+        let (mut w, hero, outsider, _) = countdown_world(0.0);
+        arm(&mut w, Some(&TestGlobals), outsider, hero, false);
+        assert_eq!(countdown(&w, outsider), TEST_STEALTH_INTERVAL_MS);
+    }
+
+    /// Two on one side of the party, both in it or both out, leave the countdown as it is, even forced (0x006A36D0,
+    /// 0x006A36D6).
+    #[test]
+    fn reset_stealth_check_countdown_0x006a3690_the_same_side_arms_nothing() {
+        let (mut w, hero, outsider, member) = countdown_world(0.0);
+        let other = w.add(ObjectType::Creature, "p", "p", w.get(hero).unwrap().area, Vec3::ZERO);
+        for force in [false, true] {
+            arm(&mut w, Some(&TestGlobals), hero, member, force);
+            assert_eq!(countdown(&w, hero), 0.0, "both in, forced {force}");
+            arm(&mut w, Some(&TestGlobals), outsider, other, force);
+            assert_eq!(countdown(&w, outsider), 0.0, "both out, forced {force}");
+        }
+    }
+
+    /// The value is globals.gda's row 11 Value, cut toward zero to whole milliseconds (`_ftol2_sse`, 0x006A36ED).
+    #[test]
+    fn reset_stealth_check_countdown_0x006a3690_arms_the_global_truncated() {
+        let (mut w, hero, outsider, _) = countdown_world(0.0);
+        arm(&mut w, Some(&Interval(2500.9)), hero, outsider, false);
+        assert_eq!(countdown(&w, hero), 2500.0);
+    }
+
+    /// With no such cell, GetGlobalFloat's default 0.0 (0x006A36D8): the countdown is armed to 0.
+    #[test]
+    fn reset_stealth_check_countdown_0x006a3690_without_the_cell_arms_zero() {
+        let (mut w, hero, outsider, _) = countdown_world(300.0);
+        arm(&mut w, None, hero, outsider, true);
+        assert_eq!(countdown(&w, hero), 0.0);
     }
 
     /// survival.gda (112) rows 1 to 4 and ranges.gda (134) row 16, as ghilana reads them (COMBAT.md, "The Survival table").
@@ -2824,7 +2975,7 @@ mod tests {
             return;
         };
         for id in w.ids() {
-            perceive_one(w, &frame, id, &see, &rooms, &see);
+            perceive_one(w, &frame, id, Some(&TestGlobals), &see, &rooms, &see);
         }
     }
 
@@ -2984,7 +3135,7 @@ mod tests {
             let Some(frame) = begin_perception(&mut w, &see, &rooms) else {
                 panic!("no frame")
             };
-            perceive_one(&mut w, &frame, hero, &see, &rooms, &blind);
+            perceive_one(&mut w, &frame, hero, Some(&TestGlobals), &see, &rooms, &blind);
             assert_eq!(w.tracked.contains(&ogre), trackable == 1, "Trackable {trackable}");
         }
     }

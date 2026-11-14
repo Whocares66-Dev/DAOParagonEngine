@@ -198,7 +198,7 @@ pub fn statue_block(f: &mut Functions<'_>, frame: &Frame, turn: Turn, host: &dyn
         let view = |w: &World, a: u32, b: u32| host.views(w, a, b);
         let sight = |w: &World, a: u32, b: u32| host.sees(w, a, b);
         let rooms = |w: &World, id: u32| host.rooms_seen(w, id);
-        crate::combat::perception::perceive_one(f.world, perception, id, &view, &rooms, &sight);
+        crate::combat::perception::perceive_one(f.world, perception, id, f.data, &view, &rooms, &sight);
     }
     if !turn.statue_block {
         return;

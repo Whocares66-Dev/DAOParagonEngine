@@ -2309,7 +2309,7 @@ mod melee_ring_tests {
         let see = |_: &World, _: u32, _: u32| true;
         let rooms = |_: &World, _: u32| crate::RoomMask::ALL;
         let frame = crate::begin_perception(&mut w, &see, &rooms).unwrap();
-        crate::perceive_one(&mut w, &frame, target, &see, &rooms, &see);
+        crate::perceive_one(&mut w, &frame, target, None, &see, &rooms, &see);
         assert!(!w.get(target).unwrap().creature.perceived.contains(&body));
         refresh(&mut w, target, &RingWalls::open());
         let spot = melee_ring_spot(&mut Functions::new(&mut w), second, target, true, &fits).unwrap();
