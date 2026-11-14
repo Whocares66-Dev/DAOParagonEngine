@@ -3747,6 +3747,90 @@ fn what_was_attached_to_a_destroyed_object_loses_its_owner() {
     assert_eq!(world.get(aoe).unwrap().aoe.as_ref().unwrap().owner, OBJECT_INVALID);
 }
 
+/// `~CCObject` (0x0069A140) also sets the owner link (+0x118) to -1 on every object of the list (0x0069A330-0x0069A36B),
+/// not only the first. An object attached to a different owner keeps its link.
+#[test]
+fn ccobject_destructor_0x0069a140_unlinks_every_attached_object_and_no_other() {
+    let mut world = World::default();
+    let area = area_with(&mut world);
+    let owner = world.add(ObjectType::Creature, "o", "o", area, Vec3::ZERO);
+    let other = world.add(ObjectType::Creature, "x", "x", area, Vec3::ZERO);
+    let aoes: Vec<u32> = (0..3)
+        .map(|_| world.add(ObjectType::AreaOfEffect, "a", "", area, Vec3::ZERO))
+        .collect();
+    for (i, &a) in aoes.iter().enumerate() {
+        world.get_mut(a).unwrap().aoe.as_mut().unwrap().owner = if i == 2 { other } else { owner };
+    }
+    world.destroy(owner);
+    let owner_of = |w: &World, a: u32| w.get(a).unwrap().aoe.as_ref().unwrap().owner;
+    assert_eq!(owner_of(&world, aoes[0]), OBJECT_INVALID);
+    assert_eq!(owner_of(&world, aoes[1]), OBJECT_INVALID);
+    assert_eq!(owner_of(&world, aoes[2]), other);
+}
+
+/// `~CCObject` (0x0069A140): an attached object that is destroyed comes off its owner's list (`VectorRemoveValue` at
+/// 0x0069A31E on the owner's +0x108). The owner itself stays, and so does the link of whatever else is attached to it.
+#[test]
+fn ccobject_destructor_0x0069a140_takes_an_attached_object_off_its_owners_list() {
+    let mut world = World::default();
+    let area = area_with(&mut world);
+    let owner = world.add(ObjectType::Creature, "o", "o", area, Vec3::ZERO);
+    let gone = world.add(ObjectType::AreaOfEffect, "a", "", area, Vec3::ZERO);
+    let kept = world.add(ObjectType::AreaOfEffect, "b", "", area, Vec3::ZERO);
+    for a in [gone, kept] {
+        world.get_mut(a).unwrap().aoe.as_mut().unwrap().owner = owner;
+    }
+    world.destroy(gone);
+    assert!(world.get(owner).is_some());
+    let attached: Vec<u32> = world
+        .ids()
+        .into_iter()
+        .filter(|&id| {
+            world
+                .get(id)
+                .and_then(|o| o.aoe.as_ref())
+                .is_some_and(|a| a.owner == owner)
+        })
+        .collect();
+    assert_eq!(attached, [kept]);
+}
+
+/// `~CCObject` (0x0069A140) takes a destroyed object off `ClientAIMaster`'s id list (`UnregisterObject` 0x00649C30, the
+/// call at 0x0069A39C), so it gets no more client updates. The other objects stay on the list, in their order.
+#[test]
+fn ccobject_destructor_0x0069a140_takes_the_object_off_the_client_list() {
+    let mut world = World::default();
+    let area = area_with(&mut world);
+    let a = world.add(ObjectType::Creature, "a", "a", area, Vec3::ZERO);
+    let b = world.add(ObjectType::Placeable, "b", "b", area, Vec3::ZERO);
+    let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+    let listed = |w: &World| -> Vec<u32> {
+        w.visible_order()
+            .iter()
+            .copied()
+            .filter(|x| [a, b, c].contains(x))
+            .collect()
+    };
+    assert_eq!(listed(&world), [a, b, c], "fixture: listed");
+    world.destroy(b);
+    assert_eq!(listed(&world), [a, c]);
+}
+
+/// `~CCObject` (0x0069A140) removes the object from the game object array (`CGameObjectArray::RemoveObject`, the call at
+/// 0x0069A3C7). After that `GetObjectById` (0x00695C80) finds nothing for its id and the other objects are still found.
+#[test]
+fn ccobject_destructor_0x0069a140_removes_the_object_from_the_object_array() {
+    let mut world = World::default();
+    let area = area_with(&mut world);
+    let a = world.add(ObjectType::Creature, "a", "a", area, Vec3::ZERO);
+    let b = world.add(ObjectType::Creature, "b", "b", area, Vec3::ZERO);
+    assert!(world.destroy(a).is_some());
+    assert!(world.get(a).is_none());
+    assert!(!world.ids().contains(&a));
+    assert!(world.get(b).is_some());
+    assert!(world.destroy(a).is_none(), "a second destroy finds nothing");
+}
+
 /// The animation event "VFXInstant" (`CCObject::OnAnimEventVFXInstant` 0x00696DE0) plays a visual effect once, the row in the
 /// event's string, and keeps none on the object; a row of 0 and a model of low detail (the host says) play nothing.
 #[test]

@@ -2512,6 +2512,36 @@ mod tests {
         assert_eq!(layer.batch.destroy_ids, [id]);
     }
 
+    /// `~CCObject` (0x0069A140) erases every floaty a destroyed object owns from the floaty layer
+    /// (`ObjectMap::EraseAllWithValue` 0x0063DD70, the call at 0x0069A1C3). Each one is hidden and destroyed, and another
+    /// object's floaty stays.
+    #[test]
+    fn ccobject_destructor_0x0069a140_erases_the_destroyed_objects_floaties() {
+        let (mut h, ids) = host(2);
+        let (gone, kept) = (ids[0], ids[1]);
+        let mut layer = FloatyLayer::default();
+        let options = Choices::default();
+        layer.play_line(&h, 1, 0, false, 0, gone, "Hm.");
+        layer.play_line(&h, 2, 0, false, 0, kept, "Well.");
+        let owned = |layer: &FloatyLayer, owner: u32| -> Vec<u32> {
+            layer
+                .floaties
+                .iter()
+                .filter(|(_, f)| f.owner == owner)
+                .map(|(id, _)| *id)
+                .collect()
+        };
+        let theirs = owned(&layer, gone);
+        assert_eq!(theirs.len(), 1, "fixture: the line's floaty");
+        let others = owned(&layer, kept);
+        h.w.destroy(gone);
+        layer.markers(&h, false, None, &options);
+        assert!(owned(&layer, gone).is_empty());
+        assert!(layer.batch.destroy_ids.contains(&theirs[0]));
+        assert!(layer.batch.hide_ids.contains(&theirs[0]));
+        assert_eq!(owned(&layer, kept), others);
+    }
+
     /// 0x007647D9: the id is appended: what the batch held is kept and several destroys queue in their order.
     #[test]
     fn floaty_queue_destroy_0x007647d0_appends_in_destroy_order() {
