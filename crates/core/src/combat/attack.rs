@@ -3511,8 +3511,8 @@ mod tests {
     #[test]
     fn get_swing_results_0x006a40d0_reads_the_weapon_style_as_it_is_now() {
         let (mut world, _, attacker, _) = fight(1, 0);
-        let mut swing = swing_of(1);
-        swing.hands[1].result = RESULT_BLOCKED;
+        // A main hand's hit with the off hand idle: the merge is 1 (0x0069F555), only the mask follows the style.
+        let swing = swing_of(1);
         let key = |world: &World| swing_key(&swing, 0, crate::weapon_style(world.get(attacker).unwrap()));
         assert_eq!(key(&world), (1, 3));
         world
