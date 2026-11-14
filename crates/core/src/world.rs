@@ -7729,6 +7729,62 @@ mod object_rule_tests {
         assert!(saved.y.abs() < NO_ROLL, "no model: no roll, {saved:?}");
     }
 
+    /// Fixture: a quaternion with a yaw, a pitch and a roll, not of unit length (|q|² = 0.95).
+    const TILTED: crate::math::Quat = crate::math::Quat::from_xyzw(0.1, 0.2, 0.3, 0.9);
+
+    fn close(a: Vec3, b: Vec3) -> bool {
+        (a - b).length() < 1e-6
+    }
+
+    /// `CCObject::LoadPlacementFromStruct` (0x00697B50): field 5's four floats are copied into +0x140 as they are read
+    /// (0x00697BAD to 0x00697BC7), x, y, z and w, not normalized.
+    #[test]
+    fn load_placement_from_struct_0x00697b50_keeps_the_files_quaternion() {
+        let (mut w, area) = world();
+        let wp = crate::world::area::add_waypoint(&mut w, area, None, "wp", "wp", Vec3::ZERO, true, TILTED);
+        assert_eq!(w.get(wp).unwrap().rotation, TILTED);
+    }
+
+    /// `CCObject::LoadPlacementFromStruct` (0x00697B50): +0x130 is the kept quaternion's Y axis (`Quaternion::GetYAxis`
+    /// 0x004CBD30 into `SetOrientation` 0x00694CE0), (2(xy - wz), 1 - 2(x² + z²), 2(zy + xw)): left tilted and not of unit
+    /// length, whatever the object faced before.
+    #[test]
+    fn load_placement_from_struct_0x00697b50_gives_the_orientation_the_raw_y_axis() {
+        let (mut w, area) = world();
+        let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        w.get_mut(p).unwrap().orientation = Vec3::new(1.0, 0.0, 0.0);
+        w.get_mut(p).unwrap().load_rotation(TILTED);
+        let v = w.get(p).unwrap().orientation;
+        // x: 2(0.02 - 0.27), y: 1 - 2(0.01 + 0.09), z: 2(0.06 + 0.09).
+        assert!(close(v, Vec3::new(-0.5, 0.8, 0.3)), "{v:?}");
+    }
+
+    /// `CCObject::LoadPlacementFromStruct` (0x00697B50): field 4 is handed to `SetPosition` (0x00697B93): the object stands
+    /// where the struct puts it.
+    #[test]
+    fn load_placement_from_struct_0x00697b50_places_the_object_at_the_files_position() {
+        let (mut w, area) = world();
+        let at = Vec3::new(1.0, 2.0, 3.0);
+        let wp = crate::world::area::add_waypoint(&mut w, area, None, "wp", "wp", at, true, TILTED);
+        assert_eq!(w.get(wp).unwrap().position, at);
+    }
+
+    /// `CCObject::LoadPlacementFromStruct` (0x00697B50): field 5 is read with +0x140 as its default (0x00697B98 to
+    /// 0x00697BA8), so a struct without it keeps the rotation the object has, and +0x130 is still made its Y axis: an
+    /// object never loaded keeps the constructor's identity (0x006997E3) and faces (0, 1, 0).
+    #[test]
+    fn load_placement_from_struct_0x00697b50_without_a_quaternion_keeps_the_rotation_it_has() {
+        let (mut w, area) = world();
+        let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        let o = w.get_mut(p).unwrap();
+        assert_eq!(o.rotation, crate::math::Quat::IDENTITY);
+        o.orientation = Vec3::new(1.0, 0.0, 0.0);
+        let kept = o.rotation;
+        o.load_rotation(kept);
+        assert_eq!(o.rotation, crate::math::Quat::IDENTITY);
+        assert_eq!(o.orientation, Vec3::new(0.0, 1.0, 0.0));
+    }
+
     /// `CAppearance::SetGore` (0x00747C40): a creature's gore is kept within 0 and 1, a NaN taken as 1.0; anything but a creature
     /// takes none. The script's `SetCreatureGoreLevel` and a cut's SetGore action and its reset go through it.
     #[test]
