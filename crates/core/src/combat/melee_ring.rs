@@ -526,7 +526,7 @@ fn disabled_places(data: &RingData, face: f32) -> Option<[bool; PLACES]> {
         return None;
     }
     let mut closed = [false; PLACES];
-    let first = (wrap_angle(data.start + face) / STEP) as usize;
+    let first = floor_to_place(wrap_angle(data.start + face)) as usize;
     for k in 0..(span / STEP).ceil() as usize {
         closed[(first + k) % PLACES] = true;
     }
@@ -535,6 +535,21 @@ fn disabled_places(data: &RingData, face: f32) -> Option<[bool; PLACES]> {
 
 /// A full turn in degrees, the `MeleeRing::WrapAngle` range's top (the 360 passed to `Angle::Wrap`, CALL 0x007CAD3D).
 const FULL_TURN: f32 = 360.0;
+
+/// `MeleeRing::FloorToPlace` (0x007CAE30): the place an angle in degrees falls in, `floor(degrees / 9)` (the ring's degrees per
+/// place, +0x14), the quotient a float (0x007CAE3D), floored (`floor` 0x008E6110) and truncated to 64 bits (0x007CAE6B), its low
+/// dword returned: a negative angle's place is the dword of a negative count (-1 is 0xFFFFFFFF), left for the caller to wrap;
+/// one not a number, or past 64 bits, is the integer indefinite's low dword, 0.
+pub fn floor_to_place(degrees: f32) -> u32 {
+    /// 2^63, the first float past an i64 (`FISTP` stores the integer indefinite from there).
+    const PAST_I64: f32 = i64::MAX as f32;
+    let places = (degrees / STEP).floor();
+    if (-PAST_I64..PAST_I64).contains(&places) {
+        places as i64 as u32
+    } else {
+        0
+    }
+}
 
 /// `MeleeRing::ArcLength` (0x007CAD50): the degrees clockwise from `start` to `end`. Where the end is below the start
 /// (0x007CAD64..0x007CAD6B) it is `(360 - start) + end`, summed wider than a float and rounded to one once (0x007CAD6D..0x007CAD75);
@@ -698,7 +713,7 @@ fn claim_in_ring(
     let m = run_half(g.radius, ar.space, ar.offset);
     let (dx, dy) = (from.x - centre.x, from.y - centre.y);
     let dist = dx.hypot(dy);
-    let c0 = (bearing(dx, dy) / STEP) as i32;
+    let c0 = floor_to_place(bearing(dx, dy)) as i32;
     let n_places = PLACES as i32;
     for n in 0..n_places {
         // The place under the attacker, then -1, +1, -2, +2, ...
@@ -797,7 +812,7 @@ pub fn point_in_triangle(p: Vec2, a: Vec2, b: Vec2, c: Vec2) -> bool {
 fn place_of(centre: Vec2, at: Vec2) -> i32 {
     // The point is at the ring's height: the vector is level.
     let Vec3 { x, y, .. } = Vec3::new(at.x - centre.x, at.y - centre.y, 0.0).normalized();
-    (bearing(x, y) / STEP) as i32
+    floor_to_place(bearing(x, y)) as i32
 }
 
 /// The places a body covers (`MeleeRing::PlacesCoveredBy` `0x007CC730`): inside the radius its centre is put ON the radius;
@@ -1198,7 +1213,7 @@ pub fn creatures_in_ring(world: &World, owner: u32, start: f32, end: f32, hostil
     let face = ring_facing(o);
     let (start, end) = (wrap_angle(start + face), wrap_angle(end + face));
     let span = arc_length(start, end);
-    let first = (start / STEP).floor() as usize;
+    let first = floor_to_place(start) as usize;
     let count = (span / STEP).ceil() as usize;
     let mut found: Vec<u32> = Vec::new();
     for place in first..first + count {
@@ -2573,6 +2588,57 @@ mod tests {
         assert_eq!(creatures_in_ring(&world, target, -10.0, 10.0, false, 0), [north]);
         assert_eq!(creatures_in_ring(&world, target, 80.0, 100.0, false, 0), [east]);
         assert!(creatures_in_ring(&world, target, 10.0, 10.0, false, 0).is_empty());
+    }
+
+    /// `MeleeRing::FloorToPlace` 0x007CAE30: a non-negative angle is in place floor(degrees / 9); 360 is place 40, left for
+    /// the caller to wrap.
+    #[test]
+    fn floor_to_place_is_the_nine_degree_place_an_angle_is_in() {
+        assert_eq!(floor_to_place(0.0), 0);
+        assert_eq!(floor_to_place(8.99), 0);
+        assert_eq!(floor_to_place(94.5), 10);
+        assert_eq!(floor_to_place(359.99), 39);
+        assert_eq!(floor_to_place(FULL_TURN), PLACES as u32);
+    }
+
+    /// 0x007CAE3D then the floor: an angle on a place's boundary, a whole number of places, begins that place.
+    #[test]
+    fn floor_to_place_puts_a_boundary_in_the_place_it_begins() {
+        assert_eq!(floor_to_place(STEP), 1);
+        assert_eq!(floor_to_place(90.0), 10);
+        assert_eq!(floor_to_place(351.0), 39);
+        assert_eq!(floor_to_place(-STEP), u32::MAX);
+    }
+
+    /// 0x007CAE48 floors toward negative infinity and 0x007CAE6B..0x007CAE6F answer the 64-bit count's low dword.
+    #[test]
+    fn floor_to_place_of_a_negative_angle_is_a_negative_places_dword() {
+        assert_eq!(floor_to_place(-0.5), 0xFFFF_FFFF);
+        assert_eq!(floor_to_place(-9.5), 0xFFFF_FFFE);
+        assert_eq!(floor_to_place(-0.5) as i32, -1);
+    }
+
+    /// 0x007CAE6B: NaN stores the integer indefinite, 0x8000000000000000, whose low dword is 0.
+    #[test]
+    fn floor_to_place_of_nan_is_place_0() {
+        assert_eq!(floor_to_place(f32::NAN), 0);
+    }
+
+    /// `GetBodiesInArc` (0x007CC515) starts at the floored place of the arc's start: a body due north covers places 39, 0 and 1;
+    /// an arc of 17.9 to 18 is place 1 alone and finds it, one of 18 to 18.1 is place 2 alone and does not.
+    #[test]
+    fn an_arcs_places_start_at_the_floor_of_its_start() {
+        let mut world = World::default();
+        let target = creature(&mut world, Vec3::new(0.0, 0.0, 0.0));
+        world.get_mut(target).unwrap().orientation = Vec3::Y;
+        let attacker = creature(&mut world, Vec3::new(0.0, -5.0, 0.0));
+        spot(&mut world, attacker, target, &|_| true).unwrap();
+        let north = creature(&mut world, Vec3::new(0.0, 1.9, 0.0));
+        world.get_mut(target).unwrap().creature.perceived = vec![north];
+        refresh_bodies(&mut Functions::new(&mut world), &RingWalls::open());
+        assert_eq!(ring_facing(world.get(target).unwrap()), 0.0);
+        assert_eq!(creatures_in_ring(&world, target, 17.9, 18.0, false, 0), [north]);
+        assert!(creatures_in_ring(&world, target, 18.0, 18.1, false, 0).is_empty());
     }
 
     /// A ring disabled whole is skipped and the choice goes on: a dragon's attackers stand at its hands.
