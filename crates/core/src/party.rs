@@ -1429,7 +1429,7 @@ pub fn select_all(world: &mut World) {
         .filter(|&o| world.get(o).is_some() && !world.creature_dead(o))
         .count();
     let s = selection(world);
-    // The toggle compares the selection's size with the living count, not membership (CMP at 0x00636ECD, JNZ to
+    // The toggle compares the selection's size with the living count, not membership (CMP at 0x00636ECB, JNZ to
     // SelectAllControllable): a dead member selected, or no living member with someone selected, gives the append branch.
     if s.len() == living {
         if let Some(&first) = s.first() {
