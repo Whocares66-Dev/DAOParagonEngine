@@ -729,6 +729,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x006B1ED0,CCCreature::CreatePhysicsController,changed,True,,b6-1114-141130-32464,5.12,9.0
 0x006B2220,CCCreature::SyncPositionFromController,changed,True,True,b3-1113-025814-28440,4.85,12.2
 0x006B5B30,CCCreature::ApplyAnimationTree,changed,True,False,b1-1114-102520-26000,4.73,7.5
+0x006B6E60,CCCreature::RemoveFromArea,changed,False,,b9-1114-144654-32464,1.73,4.5
 0x006B6F60,CCCreature::OnAnimEventProjectileLoad,changed,True,True,b6-1114-110320-26000,3.16,6.3
 0x006B75B0,CCCreature::HandleMessage_HideAbilityHeaderMessage,changed,True,True,b2-1112-182430-48028,1.08,3.2
 0x006B78D0,CCCreature::ApplyWieldModelTrees,changed,False,False,b1-1114-105750-26000,2.65,5.1
@@ -1224,7 +1225,12 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00A48900,Pathfinding::AreaGridEntry::Load,same,False,,b1-1114-141648-32464,2.13,4.2
 0x00A48FB0,Pathfinding::FindSubsetShift,same,False,,b1-1114-141648-32464,1.54,3.1
 0x00A49010,Pathfinding::Grid::GetLightSubset,same,False,,b1-1114-141648-32464,0.4,1.0
+0x00A49070,Pathfinding::Grid::CellKind,changed,True,,b1-1114-144937-32464,0.76,1.9
+0x00A490B0,Pathfinding::Grid::AddPlaceableCounter,changed,True,,b1-1114-144937-32464,0.7,1.8
+0x00A49110,Pathfinding::Grid::RemovePlaceableCounter,changed,True,,b1-1114-144937-32464,0.61,1.6
+0x00A49160,Pathfinding::Grid::CellCounter,changed,True,,b1-1114-144937-32464,0.63,1.5
 0x00A491A0,Pathfinding::Grid::AddRingCounter,changed,False,,b3-1114-122057-26884,0.23,0.5
+0x00A49240,Pathfinding::Grid::CellRingCounter,changed,True,,b1-1114-144937-32464,0.81,1.9
 0x00A4BA70,Pathfinding::Pathfinder::ShouldCollapseTail,changed,True,,b7-1114-130401-29620,0.88,2.2
 0x00A4BB00,Pathfinding::IsObtuseTurn,changed,True,,b7-1114-130401-29620,1.12,2.8
 0x00A4BF00,Pathfinding::Distance2D,changed,True,,b7-1114-130401-29620,1.27,3.3

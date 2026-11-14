@@ -1073,7 +1073,9 @@ fn remove_from_area_0x006b6e60_takes_its_areas_of_effect_out_of_the_area() {
 
 /// `CCCreature::RemoveFromArea` (0x006B6E60), reached by `CCObject::SetLocation` (0x00696FB4): the equipped items' effects are
 /// switched off (`SetEquippedItemsEffectsActive(false)`, CALL 0x006B6F44: each item's `RemoveAllEffects`, the effect kept and
-/// its visual stopped), for a creature in an area and one in none alike.
+/// its visual's picture stopped), for a creature in an area and one in none alike. `CCCreature::SetLocation` then switches them
+/// on again whatever the area (`SetEquippedItemsEffectsActive(true)`, CALL 0x006B6DEC, past `CCObject::SetLocation`), so the
+/// visual is made again.
 #[test]
 fn remove_from_area_0x006b6e60_switches_off_the_equipped_items_effects() {
     use crate::effects::TYPE_VISUAL_EFFECT;
@@ -1102,9 +1104,10 @@ fn remove_from_area_0x006b6e60_switches_off_the_equipped_items_effects() {
             Vec3::ZERO,
             SET_LOCATION_MODE_MOVE,
         );
+        assert_eq!(w.pictures.stops, [(item, 1)], "switched off, in an area: {in_area}");
         let effects = &w.get(item).unwrap().effects;
         assert_eq!(effects.len(), 1, "kept, in an area: {in_area}");
-        assert!(effects[0].visual_stopped, "in an area: {in_area}");
+        assert!(!effects[0].visual_stopped, "switched on again, in an area: {in_area}");
     }
 }
 
