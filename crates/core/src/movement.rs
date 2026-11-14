@@ -835,6 +835,11 @@ pub const INTERACTION_COUNT: &str = "interaction_count";
 /// 0x00A6BFA0, the JMP at 0x00A631FA). Only while the byte +0x74 is set (`CMP byte ptr [ECX+0x74]` / `JZ` at 0x00A631F2): the one
 /// `CCCreature::SetVisible` (0x006AA890) stores at 0x006AA8E2, read from the scene as [`crate::party::drawn`], as the walk's
 /// `SetDesiredFacing` reads it. A creature not drawn, or gone, drops the event.
+///
+/// Left: the exe's byte is 0 from the hide itself (0x006AA8E2), while [`crate::party::drawn`] stays true until the hidden
+/// creature's half-second fade has run out, so a clip event raised in that fade still reaches the walker here. That is the
+/// scene's reading of the byte, shared with the walk's `SetDesiredFacing` and `TurnToward`; the store is `SetVisible`'s to port.
+/// `XOR AL, AL` (0x00A631F0) only makes the zero the byte is compared with: the function returns nothing.
 pub fn on_anim_event(world: &crate::world::World, creature: u32) -> bool {
     crate::party::drawn(world, creature)
 }
