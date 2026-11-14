@@ -96,7 +96,11 @@ fn get_slot_sound_mat_type(data: &dyn Data, base_item: u16, variation: u8) -> Op
 /// `CCCreature::SetSoundMaterials` (0x006A0910): apr_base's footstep type and size, the hands' materials and the armour's.
 ///
 /// The apr_base row is the appearance's word (+0x58) as it is, row 0 included (0x006A095B). The footstep type and the size
-/// are "Unknown" where the row lacks the cell (the string 0x00AFEBC8 pushed at 0x006A096E and 0x006A0A00).
+/// are "Unknown" where the row lacks the cell (the string 0x00AFEBC8 pushed at 0x006A096E and 0x006A0A00), and are cut
+/// of spaces and tabs only (`ECString::Trim` 0x004C3310 with 0x00ADEE0C, at 0x006A09B0 and 0x006A0A44) before they are
+/// lowercased into the column hash they are kept as ([`Data`]'s columns ignore case). A cell of nothing but spaces and
+/// tabs, or an empty one, makes the exe's trim throw out of the whole function, leaving what was set before; Paragon keeps
+/// no earlier materials to leave, and such a label is "Unknown".
 ///
 /// Both hands start at -1 (0x006A0ABE). With apr_base's Disabled_Weapon_Sounds set, or the hand's appearance slot empty
 /// (`GetSlotBaseItem` 0x00747CF0 answering 0xFFFF), the hand reads Sound_Unarmed (0x7D86F95A), which overwrites it only
@@ -137,9 +141,14 @@ pub fn set_sound_materials(data: &dyn Data, o: &Object) -> Materials {
         }
         cell_int(data, "bitm_base", i32::from(base_item), "InvSoundType").unwrap_or(NO_HAND_MATERIAL)
     };
+    let label = |column: &str| {
+        let text = data.m2da_string(BY_FILE, column, a, apr);
+        let text = text.as_deref().unwrap_or(MISSING_SOUND_LABEL);
+        trim(text, &SPACE_AND_TAB).unwrap_or(MISSING_SOUND_LABEL).to_owned()
+    };
     Materials {
-        footstep: cell_text(data, apr, a, "Sound_Footstep_Type").unwrap_or_else(|| MISSING_SOUND_LABEL.into()),
-        size: cell_text(data, apr, a, "Sound_Monster_Size").unwrap_or_else(|| MISSING_SOUND_LABEL.into()),
+        footstep: label("Sound_Footstep_Type"),
+        size: label("Sound_Monster_Size"),
         armour: clamp_armour(armour),
         // The appearance slots of the hands (`SlotOfInventorySlot` 0x007480D0), whose base items the rule reads.
         right: hand(slot_of_inventory_slot(SLOT_MAIN)),
@@ -424,6 +433,120 @@ mod tests {
             set_sound_materials(&silent, &creature(None, CHAIN_MATERIAL, 0xFF)).armour,
             17
         );
+    }
+
+    /// 0x006A096E and 0x006A0A00: a label the row lacks is "Unknown"; one it holds is read as it is.
+    #[test]
+    fn set_sound_materials_reads_the_footstep_type_and_size_or_unknown() {
+        let t = tables().text("apr_base", APPEARANCE, "Sound_Monster_Size", "Large");
+        let m = set_sound_materials(&t, &creature(None, 0, 0xFF));
+        assert_eq!((m.footstep.as_str(), m.size.as_str()), ("Humanoid_Large", "Large"));
+        let bare = set_sound_materials(&Cells::default(), &creature(None, 0, 0xFF));
+        assert_eq!(
+            (bare.footstep.as_str(), bare.size.as_str()),
+            (MISSING_SOUND_LABEL, MISSING_SOUND_LABEL)
+        );
+    }
+
+    /// 0x006A09B0 and 0x006A0A44: the labels are cut of spaces and tabs at their ends only; a newline and what lies between
+    /// are kept.
+    #[test]
+    fn set_sound_materials_trims_only_spaces_and_tabs_from_the_labels() {
+        let t = tables()
+            .text("apr_base", APPEARANCE, "Sound_Footstep_Type", "\t Humanoid Large \t")
+            .text("apr_base", APPEARANCE, "Sound_Monster_Size", " Large\n");
+        let m = set_sound_materials(&t, &creature(None, 0, 0xFF));
+        assert_eq!(m.footstep, "Humanoid Large");
+        assert_eq!(m.size, "Large\n");
+    }
+
+    /// 0x006A0B63 to 0x006A0BF9: a held item's InvSoundType, each hand from its own slot (3 the right, 4 the left), -1 where
+    /// the cell is missing.
+    #[test]
+    fn a_held_items_hand_takes_its_inventory_sound_type_or_minus_one() {
+        const SHIELD: u16 = 8;
+        let t = tables().int("bitm_base", i32::from(SHIELD), "InvSoundType", 4);
+        let mut o = creature(Some(SWORD), 0, 0xFF);
+        o.creature.slot_looks.base_item[usize::from(slot_of_inventory_slot(SLOT_OFFHAND))] = SHIELD;
+        let m = set_sound_materials(&t, &o);
+        assert_eq!((m.right, m.left), (1, 4));
+        assert_eq!((m.hand(false), m.hand(true)), (1, 4));
+        let mut unknown = creature(Some(99), 0, 0xFF);
+        unknown.creature.slot_looks.base_item[usize::from(slot_of_inventory_slot(SLOT_OFFHAND))] = SHIELD;
+        let m = set_sound_materials(&tables(), &unknown);
+        assert_eq!((m.right, m.left), (NO_HAND_MATERIAL, NO_HAND_MATERIAL));
+    }
+
+    /// 0x006A0AFE to 0x006A0B53: an empty hand takes Sound_Unarmed, -1 where the row lacks it.
+    #[test]
+    fn an_empty_hand_takes_the_unarmed_sound_or_minus_one() {
+        let m = set_sound_materials(&tables(), &creature(None, 0, 0xFF));
+        assert_eq!((m.right, m.left), (9, 9));
+        let m = set_sound_materials(&Cells::default(), &creature(None, 0, 0xFF));
+        assert_eq!((m.right, m.left), (NO_HAND_MATERIAL, NO_HAND_MATERIAL));
+    }
+
+    /// 0x006A0AFC and 0x006A0B58: with the weapons' sounds disabled no InvSoundType is read, even where Sound_Unarmed is
+    /// missing: the hands stay -1.
+    #[test]
+    fn disabled_weapon_sounds_read_no_inventory_sound_type() {
+        let t = Cells::default()
+            .int("apr_base", APPEARANCE, "Disabled_Weapon_Sounds", 1)
+            .int("bitm_base", i32::from(SWORD), "InvSoundType", 1);
+        let m = set_sound_materials(&t, &creature(Some(SWORD), 0, 0xFF));
+        assert_eq!((m.right, m.left), (NO_HAND_MATERIAL, NO_HAND_MATERIAL));
+    }
+
+    /// 0x006A0C0D and 0x006A0C29: the armour is Sound_Default_Armor where the row has it, else 0 (which is Flesh).
+    #[test]
+    fn the_armour_starts_at_the_default_armour_or_zero() {
+        let t = tables().int("apr_base", APPEARANCE, "Sound_Default_Armor", 11);
+        assert_eq!(set_sound_materials(&t, &creature(None, 0, 0xFF)).armour, 11);
+        assert_eq!(
+            set_sound_materials(&Cells::default(), &creature(None, 0, 0xFF)).armour,
+            16
+        );
+    }
+
+    /// 0x006A0C52: a chest material of 0 or below (a cleared slot's -1) reads neither materialtypes nor the variation.
+    #[test]
+    fn a_chest_material_not_above_zero_keeps_the_default_armour() {
+        const SHEET: i32 = 400;
+        let t = tables()
+            .int("materialtypes", -1, "Sound_MatType", 12)
+            .int("materialtypes", 0, "Sound_MatType", 12)
+            .int("bitm_base", i32::from(CHEST), "Variation_Worksheet", SHEET)
+            .int(&SHEET.to_string(), 3, "SoundMatType", 23);
+        for material in [0, -1] {
+            assert_eq!(set_sound_materials(&t, &creature(None, material, 3)).armour, 17);
+        }
+    }
+
+    /// 0x006A0C89 to 0x006A0CA9: an armour the sound tables have no row for (below 10, 14, 15, 19 to 22, above 25) is
+    /// Flesh, 16.
+    #[test]
+    fn an_armour_outside_the_sound_tables_rows_is_flesh() {
+        for (default, armour) in [
+            (9, 16),
+            (10, 10),
+            (13, 13),
+            (14, 16),
+            (15, 16),
+            (18, 18),
+            (19, 16),
+            (22, 16),
+            (23, 23),
+            (25, 25),
+            (26, 16),
+            (-5, 16),
+        ] {
+            let t = Cells::default().int("apr_base", APPEARANCE, "Sound_Default_Armor", default);
+            assert_eq!(
+                set_sound_materials(&t, &creature(None, 0, 0xFF)).armour,
+                armour,
+                "{default}"
+            );
+        }
     }
 
     /// 0x007485D0 over 0x00748550: the variation's row of the base item's worksheet replaces the armour where above 0; a
