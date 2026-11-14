@@ -772,6 +772,82 @@ fn holder_collect_paralysis_listed_invalid_is_not_held() {
     assert!(crate::world::creature::has_paralyze_effect(&w, c));
 }
 
+/// An effects table answering `IgnoreDeath` 1 for type 1014 alone, and other cells elsewhere that must not be read for it.
+struct IgnoreDeathRows;
+impl crate::world::game::Data for IgnoreDeathRows {
+    fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+        match (table, column, row) {
+            (TABLE_EFFECTS, "IgnoreDeath", 1014) => Some(1),
+            (TABLE_EFFECTS, "BConsiderHostile", 1013) => Some(1),
+            (_, "IgnoreDeath", 1013) if table != TABLE_EFFECTS => Some(1),
+            _ => None,
+        }
+    }
+    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+        None
+    }
+    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+        None
+    }
+}
+
+/// `RemoveAllEffects` (594) with bDeath 1 on `c`, the effects table read through `GetIgnoreDeath` (0x00A653A0 into
+/// `CGameEffect::GetEffectsTableInt` 0x00A65260); the ids left on `c`.
+fn left_after_death_removal(w: &mut World, c: u32, data: Option<&dyn crate::world::game::Data>) -> Vec<i32> {
+    let ops = vec![
+        Op::Const(Value::Int(1)),
+        Op::Const(Value::Int(0)),
+        Op::Const(Value::Object(c)),
+        Op::Action {
+            command: crate::vm::commands::REMOVE_ALL_EFFECTS,
+            args: 3,
+        },
+        Op::Retn,
+    ];
+    run_with_data(w, c, ops, data);
+    effect_on(w, c).iter().map(|e| e.id).collect()
+}
+
+/// 0x00A65260 reads the effects table (0x88) at the row of the effect's own type (+0x24) in the column asked: an effect of
+/// type 1014 ignores death and stays; one of type 1013 does not, though its ability is 1014 and its row has another column
+/// set, and another table answers `IgnoreDeath` for it.
+#[test]
+fn effects_table_int_is_the_effect_types_row_in_the_asked_column() {
+    let mut w = World::default();
+    let c = creature(&mut w, "");
+    w.get_mut(c).unwrap().effects = vec![
+        held(1013, DURATION_PERMANENT, 1014, c, 1),
+        held(1014, DURATION_PERMANENT, 0, c, 2),
+    ];
+    assert_eq!(left_after_death_removal(&mut w, c, Some(&IgnoreDeathRows)), [2]);
+}
+
+/// With no rules or no effects table (JZ at 0x00A6526A and 0x00A6527B) the caller's default is returned; GetIgnoreDeath's is 0,
+/// so with no tables at hand every effect is taken by a death's removal.
+#[test]
+fn effects_table_int_without_tables_is_the_default() {
+    let mut w = World::default();
+    let c = creature(&mut w, "");
+    w.get_mut(c).unwrap().effects = vec![
+        held(1013, DURATION_PERMANENT, 0, c, 1),
+        held(1014, DURATION_PERMANENT, 0, c, 2),
+    ];
+    assert!(left_after_death_removal(&mut w, c, None).is_empty());
+}
+
+/// A cell the table does not hold leaves the default in place (its address passed at 0x00A65282, read back at 0x00A65294):
+/// a type with no `IgnoreDeath` in the table reads 0 and is removed.
+#[test]
+fn effects_table_int_missing_cell_is_the_default() {
+    let mut w = World::default();
+    let c = creature(&mut w, "");
+    w.get_mut(c).unwrap().effects = vec![
+        held(1015, DURATION_PERMANENT, 0, c, 1),
+        held(1014, DURATION_PERMANENT, 0, c, 2),
+    ];
+    assert_eq!(left_after_death_removal(&mut w, c, Some(&IgnoreDeathRows)), [2]);
+}
+
 #[test]
 fn at_a_location_on_its_area() {
     let mut w = World::default();
