@@ -581,6 +581,28 @@ mod rules {
         w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO)
     }
 
+    /// `CCPlaceable::IsInventoryEmpty` (0x006A4500): an item location with no item is empty (a count of 0 gives 1 at
+    /// 0x006A4512).
+    #[test]
+    fn is_inventory_empty_0x006a4500_is_true_with_no_item() {
+        let mut w = World::default();
+        let p = placeable(&mut w);
+        assert!(is_inventory_empty(w.get(p).unwrap()));
+    }
+
+    /// `CCPlaceable::IsInventoryEmpty` (0x006A4500): any nonzero item count, one or several, is not empty.
+    #[test]
+    fn is_inventory_empty_0x006a4500_is_false_with_one_or_more_items() {
+        let mut w = World::default();
+        let p = placeable(&mut w);
+        let area = w.get(p).unwrap().area;
+        for n in 1..=3 {
+            let item = w.add(ObjectType::Item, "i", "i", area, Vec3::ZERO);
+            w.get_mut(p).unwrap().inventory.push(item);
+            assert!(!is_inventory_empty(w.get(p).unwrap()), "{n} items");
+        }
+    }
+
     /// A container emptied and killed goes quiet, and answers to a use again once something is put in it (0x0074E8E0, 0x0074BE00).
     #[test]
     fn an_empty_dead_container_is_not_interactive_until_it_holds_something() {
