@@ -975,6 +975,64 @@ mod tests {
         assert_eq!(t.pack_key(4, 5), (4 << 2) | 5);
     }
 
+    /// `PackKeyFromLists` (0x00A3A440) hands PackKey the first list's value first (pushed last, 0x00A3A487): the hands fill
+    /// the key's high field above the result's, the empty target field adding nothing below.
+    #[test]
+    fn pack_key_from_lists_0x00a3a440_the_hands_sit_above_the_result() {
+        // Results up to 3: a 2-bit result field.
+        let t = CombatAnimTable::new(vec![row(1, 3, 10), row(2, 1, 11)]);
+        assert_eq!(t.pack_key(1, 0), 0b100);
+        assert_eq!(t.pack_key(2, 0), 0b1000);
+        assert_eq!(t.pack_key(0, 1), 0b1);
+        assert_eq!(t.pack_key(3, 2), 0b1110);
+        assert_ne!(t.pack_key(1, 2), t.pack_key(2, 1));
+    }
+
+    /// `PackKeyFromLists` (0x00A3A440) packs each list with its own field's widths (0x00A3A448 to 0x00A3A47C): a field of
+    /// one column puts its one value in as given, so the result is the key's low bits and the hands the bits above the
+    /// result field's width, whatever the hands field's own width.
+    #[test]
+    fn pack_key_from_lists_0x00a3a440_each_list_packs_by_its_own_field() {
+        // Hands up to 3 (2 bits) and results up to 1 (1 bit): the hands shift by the result's width, not their own.
+        let t = CombatAnimTable::new(vec![row(3, 1, 10), row(1, 0, 11)]);
+        for hands in 0..4 {
+            for result in 0..2 {
+                assert_eq!(
+                    t.pack_key(hands, result),
+                    hands << 1 | result,
+                    "hands {hands}, result {result}"
+                );
+            }
+        }
+        // Results up to 9 (4 bits) and hands up to 1 (1 bit): the hands shift by 4.
+        let t = CombatAnimTable::new(vec![row(1, 9, 10)]);
+        assert_eq!(t.pack_key(1, 9), 1 << 4 | 9);
+    }
+
+    /// `PackKeyFromLists` (0x00A3A440) packs the empty third list (TargetResult, no column) to 0 in a field 0 bits wide:
+    /// no hands and no result make key 0, and the result alone is the key's lowest bits.
+    #[test]
+    fn pack_key_from_lists_0x00a3a440_the_empty_target_list_adds_nothing() {
+        let t = CombatAnimTable::new(vec![row(1, 1, 10), row(1, 3, 11)]);
+        assert_eq!(t.pack_key(0, 0), 0);
+        assert_eq!(t.pack_key(0, 3), 3);
+        assert_eq!(t.pack_key(1, 0), 1 << 2);
+    }
+
+    /// `PackKeyFromLists` (0x00A3A440) masks no value (PackBitList's `OR` at 0x00A3A41D, PackKey's at 0x00A3A357): a result
+    /// too wide for its field runs into the hands', its key the key of the hands and result it reads back as, and the
+    /// lookup finds that key's rows.
+    #[test]
+    fn pack_key_from_lists_0x00a3a440_a_value_too_wide_runs_into_the_field_above() {
+        // Results up to 3: a 2-bit result field; hands up to 2: a 2-bit hands field.
+        let t = CombatAnimTable::new(vec![row(1, 1, 10), row(2, 3, 11), row(0, 1, 12)]);
+        assert_eq!(t.pack_key(0, 5), t.pack_key(1, 1));
+        // Result 6's third bit is the hands' first, already set by hands 1: the OR keeps one bit.
+        assert_eq!(t.pack_key(1, 6), t.pack_key(1, 2));
+        assert_eq!(t.animations_for(0, 5), t.animations_for(1, 1));
+        assert_eq!(t.animations_for(0, 5), [12, 10]);
+    }
+
     /// Table 104 as plain cells: its row IDs in their order, and each row's (ID, column, value).
     struct Cells {
         ids: Vec<i32>,
