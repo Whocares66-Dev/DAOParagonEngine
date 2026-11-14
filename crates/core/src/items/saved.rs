@@ -292,7 +292,8 @@ mod tests {
     }
 
     /// `CCParty::Load` (0x00637D50) reads the party's inventory with the global flag 2 set (0x00637F4A-0x00637F7A): a saved
-    /// item goes into the party's pack and raises no event, to the party or anyone.
+    /// item goes into the party's pack and raises no INVENTORY_ADDED, to the party or anyone. The flag holds back the
+    /// inventory events alone: the party's `OnItemAdded` still tells the pool of an item's ability.
     #[test]
     fn ccparty_load_0x00637d50_a_saved_pack_item_enters_the_party_quietly() {
         let mut w = World::default();
@@ -305,7 +306,11 @@ mod tests {
         };
         let id = restore_item(&mut Functions::new(&mut w), party, &saved, Holding::Pack).unwrap();
         assert!(w.get(w.pack_of(party)).unwrap().inventory.contains(&id));
-        assert!(w.pending_events().is_empty());
+        assert!(
+            w.pending_events()
+                .iter()
+                .all(|(_, q)| q.event.kind != crate::items::EVENT_INVENTORY_ADDED)
+        );
     }
 }
 
