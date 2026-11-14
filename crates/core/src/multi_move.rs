@@ -131,6 +131,9 @@ pub trait Mover {
     fn raise_reached(&mut self, index: usize, count: usize);
 }
 
+/// The command's flag that makes the walk go round again from its last place (flag 15 of 0x00673280's sub-action).
+const LOOP_FLAG: usize = 15;
+
 /// The sub-action's data and its run.
 #[derive(Clone, Debug)]
 pub struct MultiMove {
@@ -159,6 +162,17 @@ pub struct MultiMove {
 }
 
 impl MultiMove {
+    /// The sub-action as its command makes it (0x00673280): its places, the first (int 1, Paragon's copy of ints 5 and 6,
+    /// which a load's resume sets), flag 15 the loop, floats 0 and 1 the band, which are answered beside it as the command
+    /// gives them, for the first run's goals. None for a command with no place.
+    pub fn of_command(command: &crate::CommandData) -> Option<(Self, (f32, f32))> {
+        let places = command.locations.iter().map(|l| l.position).collect();
+        let first = command.ints.get(1).copied().unwrap_or(0);
+        let float = |i: usize| command.floats.get(i).copied().unwrap_or(0.0);
+        let walk = Self::new(places, first, command.flag(LOOP_FLAG), float(0), float(1))?;
+        Some((walk, (float(0), float(1))))
+    }
+
     /// The sub-action's data as the command makes it (0x00673280: ints 5 and 6 the first place, lowered to the last when past it;
     /// a first place below 0 stays below 0, and the sub-action then reads vector 4 for it (`GetVector` at 0x007A9CF3), an
     /// element of the vector array that `SetCapacity` 0x0053F150 constructs and this command never sets, before it goes on to place 0;

@@ -86,16 +86,13 @@ use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use daolib_sys::{ConversationLine, Cutscene, CutsceneAction, CutsceneActor};
 
-use paragon_core::cutscene::{self as rules, ActionKind, DEFAULT_FPS, NEAR, release_rows, step};
+use paragon_core::cutscene::player::{Attachment, Started, attach_to_object_node, link_node};
+use paragon_core::cutscene::{self as rules, ActionKind, DEFAULT_FPS, release_rows, step};
 use paragon_core::math::Quat as CoreQuat;
 /// The field of view of a camera with no CameraFOV, in degrees (a conversation's camera's, 0x0068D74E).
 const DEFAULT_FOV: f32 = 40.0;
 /// An actor's height with no appearance (0x00B0F44C), and what the lift counts from.
 const DEFAULT_HEIGHT: f32 = 1.75;
-/// The lift of a creature-driving actor's sound emitter when its creature has no appearance record (0x007CF53D loads 0.9 from 0x00AF91D0).
-const EMITTER_LIFT_NO_RECORD: f32 = 0.9;
-/// The share of its appearance record's height (record +0x64, `GetHeight` 0x007CE5E0) that lift is otherwise (the `* 0.5` at 0x007CF552, constant 0x00AE70F8).
-const EMITTER_LIFT_OF_HEIGHT: f32 = 0.5;
 /// The action types played here.
 const ANIMATION: u8 = ActionKind::PlayAnimation as u8;
 #[cfg(test)]
@@ -107,15 +104,18 @@ const SPEAK_LINE: u8 = ActionKind::SpeakLine as u8;
 /// actor, "<Text strref>_m" (0x007DD298-0x007DD2BE), begun once at its start and run to its own end: its stop is set to
 /// 1e10 (0x007DD35F). Its head move (field 5564, CutsceneActionSpeakLineFaHeadMove) is the face player's level, 0 or 1
 /// (0x007CEA24..0x007CEA38; DAOLib 69d990e): the face never loops and seeks with the cut.
+#[cfg(test)]
 const ANIMATE_FACE: u8 = ActionKind::AnimateFace as u8;
 const JUMP_TO_PLACE: u8 = ActionKind::JumpToPlace as u8;
 #[cfg(test)]
 const JUMP_TO_CAMERA: u8 = ActionKind::JumpToCamera as u8;
 const SKIP_MARKER: u8 = ActionKind::SkipMarker as u8;
+#[cfg(test)]
 const PLAY_MOVIE: u8 = ActionKind::PlayMovie as u8;
 /// The ducking event a cut's movie plays as it starts: the string built at 0x007CE7D0 for `ForScript_PlaySound` (CALL 0x007CE7F3).
 const ON_MOVIE_DUCKING: &str = "audio_categories/ducking/OnMovie";
 /// ActionSound (`ACSP`, vtable 0x00B231F0; ctor 0x007DA670, update 0x007D3100, dtor 0x007D91A0): an FMOD event by its path.
+#[cfg(test)]
 const SOUND: u8 = ActionKind::Sound as u8;
 const FRAME_BUFFER_EFFECT: u8 = ActionKind::FrameBufferEffect as u8;
 /// ActionHeadtracking (`ACHT`, ctor 0x007DA820, update 0x007D0D00): the actor's look-at turned toward another actor.
@@ -306,7 +306,7 @@ pub struct Playing {
     /// henchman lookup follows (camera_tag).
     henchman: Option<usize>,
     /// The party's members its `HENCHMAN` actors took, and the objects its tags resolved to ([`bound_object`]).
-    henchmen: Henchmen,
+    henchmen: rules::player::Henchmen,
     /// The camera as of t: where, turned how (the game's frame), and its field of view in degrees
     /// as the cut gives it.
     pub(crate) camera: Option<(Vec3, Quat, f32)>,
@@ -715,31 +715,14 @@ fn live(action: &CutsceneAction, t: f32) -> bool {
     rules::live(action.start, action.stop, t)
 }
 
-/// Whether an actor's recorded clip is live at a time: from its start up to, not including, its end. The actor drops each
-/// clip with `time < start || end <= time` (`RemoveAnimationsNotCovering`, 0x007D6080), so a seek into the middle of a
-/// scene leaves no earlier clip's pose applied.
-fn covers(action: &CutsceneAction, t: f32) -> bool {
-    rules::covers(action.start, action.stop, t)
-}
-
 impl Playing {
-    /// Where an actor's sound emitter is (the game's coordinates): `SoundEmitter::SoundEmitter` 0x005B8AA0 starts it at the
-    /// origin, and `Actor::SetModelPlace` (0x007CF450, at 0x007CF5D0) moves it to the actor's place, lifted for an actor that
-    /// drives a creature of the area by half the height of the creature's appearance record (0.9 where it has none). Every
-    /// instance attached to the emitter (`AttachInstance` 0x005B9520, `FlushTransformToInstances` 0x005B7710) is put there.
+    /// Where an actor's sound emitter is (the game's coordinates; `Actor::SetModelPlace` 0x007CF450, core's
+    /// `player::emitter_position`): the origin for no such actor.
     pub fn emitter_position(&self, actor: usize) -> Vec3 {
         let Some(acted) = self.actors.get(actor) else {
             return Vec3::ZERO;
         };
-        let Some(place) = acted.position.glam() else {
-            return Vec3::ZERO;
-        };
-        let lift = match (acted.object, acted.height) {
-            (None, _) => 0.0,
-            (Some(_), None) => EMITTER_LIFT_NO_RECORD,
-            (Some(_), Some(height)) => height * EMITTER_LIFT_OF_HEIGHT,
-        };
-        place + Vec3::Z * lift
+        rules::player::emitter_position(acted.position, acted.object.is_some(), acted.height).glam()
     }
 
     /// Whether a speak-line action of this cut has a voice to ask for.
@@ -815,7 +798,7 @@ impl Playing {
             markers,
             froze: Vec::new(),
             henchman: None,
-            henchmen: Henchmen::default(),
+            henchmen: Default::default(),
             camera: None,
             render_loaded: false,
             frame_effects: Vec::new(),
@@ -845,131 +828,83 @@ impl Playing {
         self.actors.iter().filter_map(|a| a.object).collect()
     }
 
-    /// The player's LOD position as of the time shown (SampleLodPosition 0x007D2CF0, written by 0x007D3A10 to the layout's
-    /// origin, +0x550; +0x570 has it a second on, for the streaming Paragon doesn't do): its three curves turned by the
-    /// origin's orientation, plus the origin, on the stage; the stage's place where it hasn't three.
+    /// The player's LOD position as of the time shown (SampleLodPosition 0x007D2CF0, core's `player::sample_lod_position`;
+    /// +0x570 has it a second on, for the streaming Paragon doesn't do): the file's three curves and its origin, the stage's
+    /// place where it hasn't three.
     pub fn lod_position(&self) -> Vec3 {
-        let (s, q) = self.stage;
-        let [x, y, z] = &self.cut.lod_curves[..] else {
-            return s;
+        let t = self.clock.t;
+        let curves = match &self.cut.lod_curves[..] {
+            [x, y, z] => Some(paragon_core::math::Vec3::new(
+                x.value_at(t),
+                y.value_at(t),
+                z.value_at(t),
+            )),
+            _ => None,
         };
-        let c = Vec3::new(
-            x.value_at(self.clock.t),
-            y.value_at(self.clock.t),
-            z.value_at(self.clock.t),
-        );
-        let origin = Vec3::from_array(self.cut.lod_origin_position);
+        let origin = paragon_core::math::Vec3::from_array(self.cut.lod_origin_position);
         // A file with no orientation reads as zeros: the identity.
         let turn = if self.cut.lod_origin_orientation == [0.0; 4] {
             Quat::IDENTITY
         } else {
             quat(self.cut.lod_origin_orientation)
         };
-        s + q * (origin + turn * c)
+        let stage = (self.stage.0.core(), self.stage.1.core());
+        rules::player::sample_lod_position(stage, (origin, turn.core()), curves).glam()
     }
 
-    /// The movies, spoken lines and sounds whose start the time shown has reached, once each. Movies and lines in a
-    /// script's cutscene only: a line's cut has its voice from the conversation. What a skip passed over, to its stop,
-    /// is not started.
+    /// The movies, spoken lines, sounds and faces whose start the time shown has reached, once each (core's
+    /// `player::starts`, which has the rules), asked of the host's players here: a movie by its name, ".bik" appended to one
+    /// with no "." (0x007DCF20), with its ducking event; a sound by its event's path, where the cut is; a line's voice by its
+    /// bank and string reference, for the actor's bound creature, whose face moves with the line (face.rs).
     ///
-    /// A sound (ACSP) is started by its action's update (0x007D3100) once while the action is live and not yet
-    /// started, and again only when the cut's clock goes back to its start; it is not stopped at the action's stop but
-    /// lives with the action, to the cut's end, where the destructor (0x007D91A0) lets it play out (0x005BAF30, the
+    /// A sound lives with its action, to the cut's end, where the destructor (0x007D91A0) lets it play out (0x005BAF30, the
     /// project pinned until it ends) unless the player's +0x1B4 byte is set (0x007D9209), the "(Continue.)" flag
     /// [`Playing::shows_continue`] reads, which stops it ([`CutsceneSound::Release`]). A skip to the end is no stop of its own:
-    /// the cut ends and is let go so. Started past the action's start, it begins where the cut is (0x007D32A5). Its curves on
-    /// the event's parameters ((value + 100) / 100, clamped to the range, 0x007D31E8) are not ported: the mixer sets an
-    /// event's parameters only as it starts.
-    ///
-    /// A spoken line sounds only by `ActionSpeakLine::Update`'s gate ([`rules::speak_line_starts`]) at one of the step's times
-    /// (`before`, t]: a line whose start the steps passed over, as a seek (`seek_marker`) does, never sounds.
+    /// the cut ends and is let go so. Its curves on the event's parameters ((value + 100) / 100, clamped to the range,
+    /// 0x007D31E8) are not ported: the mixer sets an event's parameters only as it starts.
     fn start_actions(&mut self, before: f32) {
         let t = self.clock.t;
         let times = step_times(&self.cut, &self.actors, false, before, t);
+        if self.plain.is_none() {
+            self.plain = Some(plain_actors(&self.cut));
+        }
+        let plain = self.plain.as_deref().unwrap_or_default();
         let line = self.line.is_some();
-        // Each run's `dt` is the time since the run before it (the first has none before it).
-        let first_run = |x: &CutsceneAction, rule: fn(f32, f32, bool) -> bool| {
-            let mut previous = before;
-            times.iter().any(|&s| {
-                let dt = s - std::mem::replace(&mut previous, s);
-                rules::live(x.start, x.stop, s) && rule(s - x.start, dt, false)
-            })
-        };
         self.face_requests.clear();
-        for (a, actor) in self.cut.actors.iter().enumerate() {
-            for (n, x) in actor.actions.iter().enumerate() {
-                // ActionAnimateFace::Update (0x007CE9A0): its face is asked for at a run in the first-run window; the drive marks
-                // it begun (+0x60, 0x007CEA3E) only once the face plays, so one that cannot play is asked again while the window holds.
-                if x.kind_type == ANIMATE_FACE
-                    && x.text != u32::MAX
-                    && !self.started.contains(&(a, n))
-                    && first_run(x, rules::animate_face_starts)
-                {
-                    self.face_requests.push((a, n));
-                    continue;
-                }
-                // `ActionPlayMovie::Update` (0x007CE740) at each of the step's runs while the action is live ([`rules::movie_step`]):
-                // the first run in its window (`tLocal < 0.001` and `tLocal - dt <= 0`, 0x007CE795 and 0x007CE7AA) starts the movie
-                // and plays the OnMovie ducking event; started, a run at or past its length stops it (its own Stop, slot 0xC at
-                // 0x007CE85E), which clears the started flag. A movie whose window a seek passed over never starts.
-                if x.kind_type == PLAY_MOVIE {
-                    if line {
-                        continue;
+        for start in rules::player::starts(plain, &times, before, t, line, &mut self.started) {
+            match start {
+                Started::Face(a, n) => self.face_requests.push((a, n)),
+                Started::Movie(a, n) => {
+                    let x = &self.cut.actors[a].actions[n];
+                    if !x.movie.is_empty() {
+                        let name = if x.movie.contains('.') {
+                            x.movie.clone()
+                        } else {
+                            format!("{}.bik", x.movie)
+                        };
+                        self.movie_requests.push(crate::ui::video::Request {
+                            name,
+                            origin: crate::ui::video::Origin::Cutscene,
+                        });
                     }
-                    let mut previous = before;
-                    for &s in &times {
-                        let dt = s - std::mem::replace(&mut previous, s);
-                        if !rules::live(x.start, x.stop, s) {
-                            continue;
-                        }
-                        let started = self.started.contains(&(a, n));
-                        match rules::movie_step(false, started, s - x.start, dt, x.stop - x.start) {
-                            rules::MovieStep::Start | rules::MovieStep::StartAndAdvance => {
-                                self.started.insert((a, n));
-                                if !x.movie.is_empty() {
-                                    // ".bik" appended to a name with no "." (0x007DCF20).
-                                    let name = if x.movie.contains('.') {
-                                        x.movie.clone()
-                                    } else {
-                                        format!("{}.bik", x.movie)
-                                    };
-                                    self.movie_requests.push(crate::ui::video::Request {
-                                        name,
-                                        origin: crate::ui::video::Origin::Cutscene,
-                                    });
-                                }
-                                // `ForScript_PlaySound("audio_categories/ducking/OnMovie", 0, 0, 0)` (CALL 0x007CE7F3).
-                                self.engine_sounds.push(ON_MOVIE_DUCKING);
-                            }
-                            rules::MovieStep::Stop => {
-                                self.started.remove(&(a, n));
-                                self.movie_stopped = true;
-                            }
-                            rules::MovieStep::Advance | rules::MovieStep::Nothing => {}
-                        }
-                    }
-                    continue;
+                    // `ForScript_PlaySound("audio_categories/ducking/OnMovie", 0, 0, 0)` (CALL 0x007CE7F3).
+                    self.engine_sounds.push(ON_MOVIE_DUCKING);
                 }
-                if ![SPEAK_LINE, SOUND].contains(&x.kind_type) || x.start - NEAR > t || x.stop < t - NEAR {
-                    continue;
-                }
-                if x.kind_type == SPEAK_LINE && !first_run(x, rules::speak_line_starts) {
-                    continue;
-                }
-                if !self.started.insert((a, n)) {
-                    continue;
-                }
-                if x.kind_type == SOUND {
+                Started::MovieStopped(..) => self.movie_stopped = true,
+                Started::Sound(a, n, at) => {
+                    let x = &self.cut.actors[a].actions[n];
                     if !x.sound.is_empty() {
-                        // Started past the action's start (a seek, a late start), the event is set to where the cut is
-                        // (0x007D32A5: `SetPlaybackPositionMs((t - start) * 1000)` only where that is above 0).
-                        self.sound_requests.push((x.sound.clone(), a, (t - x.start).max(0.0)));
+                        self.sound_requests.push((x.sound.clone(), a, at));
                     }
-                } else if x.text != u32::MAX && !x.vo_bank.is_empty() && !x.no_vo_in_game {
-                    // An action with CutsceneActionSpeakLineNoVOIngame (5565, read into the action at 0x007DC2A7, its nonzero byte skipping the project load, the event and the face at 0x007DC2E3) plays no voice.
-                    // Its speaker, whose face moves with the line (face.rs): the actor's bound creature.
-                    self.voice_requests
-                        .push((x.vo_bank.clone(), x.text, self.actors[a].object, a));
+                }
+                Started::Line(a, n) => {
+                    let x = &self.cut.actors[a].actions[n];
+                    // An action with CutsceneActionSpeakLineNoVOIngame (5565, read into the action at 0x007DC2A7) skips the
+                    // project load, the event and the face.
+                    if x.text != u32::MAX && !x.vo_bank.is_empty() && !x.no_vo_in_game {
+                        self.voice_requests
+                            .push((x.vo_bank.clone(), x.text, self.actors[a].object, a));
+                    }
                 }
             }
         }
@@ -1057,10 +992,10 @@ impl Playing {
             .iter()
             .zip(&self.actors)
             .map(|(actor, acted)| {
-                let yaw = acted.orientation.glam().map(|q| {
-                    let f = q * Vec3::Y;
-                    (-f.x).atan2(f.y).to_degrees()
-                });
+                // `Vector3::ToAngle` (0x004EE570) of the actor's forward, the game's degrees.
+                let yaw = acted
+                    .orientation
+                    .map(|q| q.rotate(paragon_core::math::Vec3::Y).to_angle());
                 (
                     actor.name.clone(),
                     acted.object,
@@ -1087,13 +1022,13 @@ impl Playing {
     /// Whether the offer shows "(Continue.)" for an empty reply (+0x1B4, which OfferReplies sets to the line's NoVOIngame and
     /// ShowResponses clears for a cut that does not wait on its voice).
     fn shows_continue(&self) -> bool {
-        self.no_voice && self.cut.play_until_vo
+        rules::player::shows_continue(self.no_voice, self.cut.play_until_vo)
     }
 
     /// `CutscenePlayer::IsFinished` (0x007CD290): ended, and for a cut that plays until its voice completes (+0x11C), with no
     /// line still speaking (+0xE8).
     fn finished(&self, speaking: bool) -> bool {
-        self.clock.ended && !(self.cut.play_until_vo && speaking)
+        rules::player::is_finished(self.clock.ended, self.cut.play_until_vo, speaking)
     }
 
     /// The clock moved on by a frame's seconds (core's `Clock::update`: the first two updates by none; past the last frame
@@ -1228,7 +1163,7 @@ impl Playing {
                 // (actor +0x24, player +0x1D8; 0x007D4536).
                 // The effect is in force only while the action is live, so there is no registration to take back as
                 // ActionFrameBufferEffect::Reset (0x007D4800) does from the exe's effect list.
-                if x.kind_type != FRAME_BUFFER_EFFECT || x.start - NEAR > t || t >= x.stop {
+                if x.kind_type != FRAME_BUFFER_EFFECT || !rules::player::frame_effect_live(x.start, x.stop, t) {
                     continue;
                 }
                 let mut effect = crate::render::frame::CutEffect {
@@ -1280,13 +1215,13 @@ impl Playing {
         let t = self.clock.t;
         let mut out = Vec::new();
         for (i, x) in self.cut.actors[actor].actions.iter().enumerate() {
-            if x.kind_type != ANIMATION || !covers(x, t) {
+            if x.kind_type != ANIMATION {
                 continue;
             }
-            let local = (t - x.start).min(x.stop - x.start - 0.001).max(0.0);
-            let clip_time = x.speed * local + x.start_offset;
-            let weight = (sample(x, 0, t) / 100.0).clamp(0.0, 1.0);
-            out.push((i, weight, clip_time));
+            let weighed = rules::player::animation_weight(x.start, x.stop, x.speed, x.start_offset, sample(x, 0, t), t);
+            if let Some((weight, clip_time)) = weighed {
+                out.push((i, weight, clip_time));
+            }
         }
         out
     }
@@ -1536,98 +1471,6 @@ fn set_stage_by_tag(
     }
 }
 
-/// The object an actor's mapping tag binds: LoadCutscene's replacement for the tag, else the
-/// conversation's owner for OWNER and the party's leader for PLAYER (the resolver's party +0x1E8, #297), else the active object of that tag in
-/// the hero's area nearest the hero (the conversation's resolver 0x007F2D80, 0x006973B0: lib-agent-2);
-/// none, and the actor is a bare model of its own.
-///
-/// An actor named `HENCHMAN...` takes the next of the party's members, not the one its number says (`Actor::Bind`
-/// 0x007E3751: the cut player's counter at +0x17C goes up first, and is the `index` `Conversation::ResolveObjectTag` takes
-/// over the tag's digits; a member already bound by an actor of the cut is passed over, the next tried, until the list's end
-/// answers none), and any other tag's object is bound once to a cut ([`Henchmen::bound`], the vector at +0xFC).
-fn bound_object(
-    world: &ScriptWorld,
-    actor: &CutsceneActor,
-    replacements: &[(String, u32)],
-    taken: &mut Henchmen,
-) -> Option<u32> {
-    let tag = actor.mapping_tag.as_str();
-    if tag.is_empty() {
-        return None;
-    }
-    if let Some((t, o)) = replacements.iter().find(|(t, _)| t.eq_ignore_ascii_case(tag)) {
-        // OWNER is the resolver's own (0x007F2D80), so a second actor of it is passed over as any tag's; a replacement
-        // `LoadCutscene` was given binds the actor before the resolver is asked.
-        return (t != "OWNER" || !taken.bound.contains(o)).then_some(*o);
-    }
-    let found = if tag.starts_with("HENCHMAN") {
-        // The do-while of 0x007E37A2: the counter up, the tag resolved, round again for one already bound.
-        loop {
-            taken.counter += 1;
-            match party_member_of(world, tag, replacements, taken.counter) {
-                Some(Some(member)) if taken.bound.contains(&member) => {}
-                Some(member) => break member,
-                None => break nearest_by_tag(world, tag, replacements),
-            }
-        }
-    } else if tag == paragon_core::conversation::PLAYER_TAG {
-        // An exact compare (`operator==` against the string at 0xB24698, 0x007F2DDF): "Player" is an ordinary tag.
-        Some(paragon_core::leader(&world.0))
-    } else {
-        match party_member_of(world, tag, replacements, 0) {
-            Some(member) => member,
-            None => nearest_by_tag(world, tag, replacements),
-        }
-    };
-    // Bound where the object is (`GetObjectById` answers it) and was not bound before; the id is then kept (0x007E3831).
-    let found = found.filter(|id| !taken.bound.contains(id) && world.0.get(*id).is_some());
-    taken.bound.extend(found);
-    found
-}
-
-/// What a cut remembers of the party's members it has put on its stage: the player's counter (+0x17C, 0 at the start) of the
-/// `HENCHMAN` actors bound, and the ids of the objects bound by a resolved tag (the vector at +0xFC).
-#[derive(Default)]
-struct Henchmen {
-    counter: usize,
-    bound: Vec<u32>,
-}
-
-/// The active object of a tag nearest the conversation's owner (the cut's `OWNER` replacement), else the party's leader, in
-/// the reference's area (`CCObject::FindNearestByTag` 0x006973B0, which the resolver 0x007F2D80's last branch calls: the
-/// tag filtered by `FUN_004c3bc0`, the reference's own distance, a later tie replacing: 0x00697613).
-fn nearest_by_tag(world: &ScriptWorld, tag: &str, replacements: &[(String, u32)]) -> Option<u32> {
-    let owner = replacements
-        .iter()
-        .find(|(t, _)| t == "OWNER")
-        .map_or(paragon_core::OBJECT_INVALID, |(_, o)| *o);
-    paragon_core::conversation::nearest_by_tag_of_owner_or_leader(&world.0, tag, owner, false)
-}
-
-/// A party member named by a mapping tag (`Conversation::ResolveObjectTag` 0x007F2D80, tags of ten UTF-16 units or more
-/// that begin `HENCH`, the comparisons exact in case: `std::wstring::compare` under `StartsWith` 0x004C2E50 and `operator==`
-/// 0x004C0DE0): `HENCH:<tag>` the member of the party's list (+0x234) after its first whose tag (the string at the
-/// object's +0xB8, the one its tag is kept in) is the rest (the loop starts at 1, the hero's place skipped), none where there
-/// is no such member; any other `HENCH...` the member at `index` of that list, which is the digits from the tenth
-/// character read by `wcstol` with base 0 (`ScriptBackend::ForScript_StringToInt` 0x004C0950: blanks, a sign, 0x for hex, a
-/// leading 0 for octal, 0 for none) when no `index` is given (0), none where it is past the list's end (a negative one is
-/// a huge unsigned one) or the member is the owner the resolver was given (0x007F2F66, which answers -1; the cut
-/// player's +0x244, the `OWNER` replacement here). Answers `Some(None)` for a tag of this kind that names no one, `None`
-/// for any other tag.
-fn party_member_of(
-    world: &ScriptWorld,
-    tag: &str,
-    replacements: &[(String, u32)],
-    index: usize,
-) -> Option<Option<u32>> {
-    if tag.encode_utf16().count() < 10 || !tag.starts_with("HENCH") {
-        return None;
-    }
-    let party = paragon_core::members_in_order(&world.0);
-    let owner = replacements.iter().find(|(t, _)| t == "OWNER").map(|(_, o)| *o);
-    rules::party_member_of(&party, |m| world.0.get(m).map(|o| o.tag.clone()), tag, owner, index)
-}
-
 /// `CutscenePlayer::ApplyHenchmanActions` (0x007DF120, called from `BindObjectToActor` at 0x007E31CF when the henchman's actor is first
 /// bound), whole, as core's [`rules::apply_henchman_actions`]: the henchman actor's animation actions after the first removed, the
 /// cut's own henchman list (CutsceneHenchmanActions, +0x230) added to it, and the head-tracking actions aimed at
@@ -1666,7 +1509,8 @@ fn bind(
     for &i in &playing.bind_order {
         let actor = &playing.cut.actors[i];
         let acted = &mut playing.actors[i];
-        if let Some(object) = bound_object(world, actor, replacements, &mut playing.henchmen)
+        if let Some(object) =
+            rules::player::bound_object(&world.0, &actor.mapping_tag, replacements, &mut playing.henchmen)
             && let Some((entity, _, at)) = creatures.iter().find(|(_, o, _)| o.0 == object)
         {
             let mut henchman_bound = false;
@@ -2394,10 +2238,10 @@ fn drive_links(
     hooks: Query<&crate::creature::model_parts::CrustHook>,
     parents: Query<&ChildOf>,
     mut transforms: Query<&mut Transform>,
-    mut active: Local<HashMap<Entity, (Option<Entity>, Entity)>>,
+    mut active: Local<std::collections::HashMap<Entity, (Option<Entity>, Entity)>>,
     mut teleports: MessageWriter<crate::render::vfx::PlaceTeleport>,
 ) {
-    let mut wanted: Vec<(Entity, Entity, Option<(Vec3, Quat)>)> = Vec::new();
+    let mut wanted: Vec<(Entity, Entity, Option<(paragon_core::math::Vec3, CoreQuat)>)> = Vec::new();
     if let Some(playing) = cutscenes.playing.as_ref() {
         let ids: Vec<i32> = playing
             .cut
@@ -2432,7 +2276,7 @@ fn drive_links(
                 },
             );
             if let Some(node) = node {
-                wanted.push((entity, node, link.offset.map(|(p, q)| (p.glam(), q.glam()))));
+                wanted.push((entity, node, link.offset));
             }
         }
     }
@@ -2458,92 +2302,10 @@ fn drive_links(
         if let Some((translation, rotation)) = place
             && let Ok(mut at) = transforms.get_mut(entity)
         {
-            at.translation = translation;
-            at.rotation = rotation;
+            at.translation = translation.glam();
+            at.rotation = rotation.glam();
         }
     }
-}
-
-/// The node of `target` (its `descendants`) a link hangs its model on (0x007D3CF0): the target itself for `NodeID` -1 or an
-/// empty `AttachNode` (`attach_node` of the row), the first descendant whose crust hook is the id for a crust link, else the
-/// first named as the row's `AttachNode` (`named`, in any case). None where the target has no such node: then
-/// `Object::AttachToObjectNode` (0x0054D860) attaches nothing (its test of the node at 0x0054D898).
-fn link_node(
-    link: &step::Link,
-    target: Entity,
-    descendants: impl IntoIterator<Item = Entity>,
-    hook: impl Fn(Entity) -> Option<i32>,
-    named: impl Fn(Entity, &str) -> bool,
-    attach_node: impl FnOnce(i32) -> String,
-) -> Option<Entity> {
-    if link.node == -1 {
-        return Some(target);
-    }
-    let mut descendants = descendants.into_iter();
-    if link.crust {
-        return descendants.find(|e| hook(*e) == Some(link.node));
-    }
-    let name = attach_node(link.node);
-    if name.is_empty() {
-        return Some(target);
-    }
-    descendants.find(|e| named(*e, &name))
-}
-
-/// What `Object::AttachToObjectNode` (0x0054D860) does with a model's attach dependency on its target.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Attachment {
-    /// The dependency on the same node of the target is kept (0x0054D950).
-    Kept,
-    /// The dependency on another node of the target is detached and deleted (0x0054D928..0x0054D94C) and a new one made.
-    Moved,
-    /// A new dependency is made, there being none (0x0054D973..0x0054D9CB).
-    Made,
-}
-
-impl Attachment {
-    /// Whether the model's emitters have their motion frames reset (`UpdateMotionFrames(1)`, skipped when the dependency was
-    /// kept: 0x0054DA2C).
-    fn resets_motion_frames(self) -> bool {
-        self != Self::Kept
-    }
-}
-
-/// `Object::AttachToObjectNode` (0x0054D860) of the model `entity` on `node`: the links held (each model's parent before it
-/// was linked, which Unlink puts back, and the node it hangs on) take the node, and the answer is what became of the model's
-/// dependency and the local place to write for it on the node, if any. An offset given is written (`SetOffsetTranslation`
-/// 0x00542EA0, `SetOffsetRotation` 0x00542ED0); with none given (0x0054D9D1 and 0x0054D9F2 skip the setters) a new dependency
-/// has its constructor's offset (0x00542DD0: no translation, no turn, the model on its node) and a kept one keeps the offset
-/// it had, so nothing is written. `parent` is the model's parent now, kept only for a new link.
-///
-/// Left to the engine's own bookkeeping, which Bevy's hierarchy has no need of: `CanAcquire` before each setter (0x0054D9DE,
-/// 0x0054D9FF), the kept dependency's applied-this-frame flag (0x0054D954), the transforms' dirty marks (0x0054DA20), and the
-/// target's note of the attached object (0x0054DA88). The search stops at the first dependency on the target (0x0054D8D7)
-/// and leaves those on other targets, where a Bevy child has one parent and Unlink (0x007D1150) drops each link made. The new
-/// dependency's slot +0x1C (0x0054D9CB) is `remote_materials` in render/vfx/remote.rs.
-fn attach_to_object_node(
-    active: &mut HashMap<Entity, (Option<Entity>, Entity)>,
-    entity: Entity,
-    node: Entity,
-    parent: Option<Entity>,
-    offset: Option<(Vec3, Quat)>,
-) -> (Attachment, Option<(Vec3, Quat)>) {
-    let attachment = match active.get_mut(&entity) {
-        Some((_, at)) if *at == node => Attachment::Kept,
-        Some((_, at)) => {
-            *at = node;
-            Attachment::Moved
-        }
-        None => {
-            active.insert(entity, (parent, node));
-            Attachment::Made
-        }
-    };
-    let place = match attachment {
-        Attachment::Kept => offset,
-        Attachment::Moved | Attachment::Made => Some(offset.unwrap_or((Vec3::ZERO, Quat::IDENTITY))),
-    };
-    (attachment, place)
 }
 
 /// The weapons of the creatures a cut has bound, hung where the cut says. A bound creature's weapons go to their sheathed
@@ -2571,7 +2333,7 @@ fn drive_weapons(
         }
     }
     let last: HashMap<u32, (bool, bool)> = driven.iter().map(|(&o, &(_, ask))| (o, ask)).collect();
-    let wanted = wanted_weapons(&asks, &dialogue.bound_objects(), &last);
+    let wanted = rules::player::wanted_weapons(&asks, &dialogue.bound_objects(), |o| last.get(&o).copied());
     // Let go: hung by the creature's own drawn state.
     driven.retain(|object, (entity, _)| {
         if wanted.iter().any(|(o, _)| o == object) {
@@ -2603,23 +2365,6 @@ fn drive_weapons(
         }
         driven.insert(object, (entity, ask));
     }
-}
-
-/// The creatures whose weapons the cut holds, each with what it asks: those of the cut playing (their actions' ask, sheathed
-/// before one), and those the conversation still has bound between two line cuts, which keep what they were last given (a
-/// creature is let go when the conversation releases it, not when a cut is torn down: 0x007CF3D0 only marks it).
-fn wanted_weapons(
-    playing: &[(u32, (bool, bool))],
-    bound: &[u32],
-    last: &HashMap<u32, (bool, bool)>,
-) -> Vec<(u32, (bool, bool))> {
-    let mut out = playing.to_vec();
-    for &object in bound {
-        if !out.iter().any(|(o, _)| *o == object) {
-            out.push((object, last.get(&object).copied().unwrap_or((false, false))));
-        }
-    }
-    out
 }
 
 /// A weapon as `ActionDrawWeapon` attaches it (`AttachSlot` 0x007CFDB0, the node from table 6's column
@@ -3633,111 +3378,6 @@ mod tests {
         );
     }
 
-    /// A conversation's cut puts the party's followers on its stage: the actors `HENCHMAN <n>` and `HENCH:<tag>` bind the
-    /// party's members (`Conversation::ResolveObjectTag` 0x007F2D80), none of them the conversation's owner, so the party
-    /// stands with the hero for the talk and not behind a door the hero was set past (#406).
-    #[test]
-    fn a_cut_binds_the_party_members_its_henchman_actors_name() {
-        let mut world = ScriptWorld::default();
-        let area = world.0.add(
-            paragon_core::ObjectType::Area,
-            "area",
-            "area",
-            world.0.module(),
-            Vec3::ZERO.core(),
-        );
-        let hero = world.0.hero();
-        let mut follower = |tag: &str| {
-            let o = world
-                .0
-                .add(paragon_core::ObjectType::Creature, tag, tag, area, Vec3::ZERO.core());
-            paragon_core::set_follower_state(&mut world.0, o, 1);
-            o
-        };
-        let (first, second) = (follower("gen00fl_alistair"), follower("gen00fl_wynne"));
-        let actor = |tag: &str| CutsceneActor {
-            mapping_tag: tag.into(),
-            ..default()
-        };
-        let owner = [("OWNER".to_owned(), 999)];
-        // The cut's HENCHMAN actors take the party's members in turn, whatever their numbers say, and a tag that names one
-        // is no second's (Actor::Bind 0x007E3751).
-        let mut cut = Henchmen::default();
-        assert_eq!(
-            bound_object(&world, &actor("HENCHMAN 2"), &owner, &mut cut),
-            Some(first)
-        );
-        assert_eq!(
-            bound_object(&world, &actor("HENCHMAN 9"), &owner, &mut cut),
-            Some(second)
-        );
-        assert_eq!(
-            bound_object(&world, &actor("HENCHMAN 3"), &owner, &mut cut),
-            None,
-            "past the party's end"
-        );
-        let mut cut = Henchmen::default();
-        assert_eq!(
-            bound_object(&world, &actor("HENCH:gen00fl_wynne"), &owner, &mut cut),
-            Some(second)
-        );
-        assert_eq!(
-            bound_object(&world, &actor("HENCH:gen00fl_wynne"), &owner, &mut cut),
-            None,
-            "bound already"
-        );
-        assert_eq!(
-            bound_object(&world, &actor("HENCHMAN 1"), &owner, &mut cut),
-            Some(first),
-            "the next of the party for the one the tag named"
-        );
-        // The hero's own place in the list is not a henchman's.
-        let by_tag = bound_object(
-            &world,
-            &actor("HENCH:gen00fl_alistair"),
-            &owner,
-            &mut Henchmen::default(),
-        );
-        assert_ne!(by_tag, Some(hero));
-        // A member who owns the conversation is not its own henchman.
-        let owned = [("OWNER".to_owned(), first)];
-        assert_eq!(
-            bound_object(&world, &actor("HENCHMAN 1"), &owned, &mut Henchmen::default()),
-            None
-        );
-        // PLAYER is the leader only in capitals (ResolveObjectTag's exact compare, 0x007F2DDF); "Player" is an ordinary tag,
-        // and no object here has it.
-        assert_eq!(
-            bound_object(&world, &actor("PLAYER"), &owner, &mut Henchmen::default()),
-            Some(paragon_core::leader(&world.0))
-        );
-        assert_eq!(
-            bound_object(&world, &actor("Player"), &owner, &mut Henchmen::default()),
-            None
-        );
-        // A tag of another case is no party tag.
-        assert_eq!(
-            party_member_of(&world, "henchman 1", &owner, 0),
-            None,
-            "the tests are exact (std::wstring::compare)"
-        );
-    }
-
-    /// The digits of a `HENCHMAN` tag are read as the exe's `wcstol(s, 0, 0)` reads them (0x004C0950), which a script's
-    /// author may have meant otherwise but the game takes so: a leading 0 is octal, 0x hex, and nothing readable is 0.
-    #[test]
-    fn a_henchman_tags_digits_are_read_as_wcstol_reads_them() {
-        // (The parse itself is paragon-core's `wcstol`, tested there.)
-        // No number is index 0, the hero's place, and a negative one is past the end.
-        let world = ScriptWorld::default();
-        assert_eq!(
-            party_member_of(&world, "HENCHMAN abc", &[], 0),
-            Some(Some(world.0.hero())),
-            "the party's first is the hero"
-        );
-        assert_eq!(party_member_of(&world, "HENCHMAN -1", &[], 0), Some(None));
-    }
-
     /// The teardown (0x007E10A0; DAOLib dev/CUTSCENES.md, 172313c): a line cut's creature whose own place and
     /// facing still equal those at binding goes to its FinalPos on the stage; one a script moved during the cut
     /// stays where the script put it (#218, Teagan's jump to the mill). A script cut's go back to their bind place
@@ -4472,22 +4112,6 @@ mod tests {
         assert!(due, "the call is made at each step");
         assert!(!realign.offset && !realign.start, "and asks for no offset");
         assert!(playing.take_realign(entity).is_some_and(|(_, due)| !due), "taken once");
-    }
-
-    /// A creature a conversation still has bound between two line cuts keeps the weapons the last cut gave it.
-    #[test]
-    fn a_creature_bound_between_two_cuts_keeps_its_weapons() {
-        let last = HashMap::from([(7, (true, false))]);
-        // Cut playing: its own asks; a bound creature not in it keeps its last; one never driven is sheathed.
-        let playing = [(5, (false, true))];
-        assert_eq!(
-            wanted_weapons(&playing, &[5, 7, 9], &last),
-            [(5, (false, true)), (7, (true, false)), (9, (false, false))]
-        );
-        // No cut playing: the bound alone.
-        assert_eq!(wanted_weapons(&[], &[7], &last), [(7, (true, false))]);
-        // Nothing bound, nothing playing: nothing held, so the creatures are let go.
-        assert!(wanted_weapons(&[], &[], &last).is_empty());
     }
 
     /// A clip's travel (0x007D92E0): added on the track's place while it is live, its last key left by ExtendGad after it, the
@@ -5311,28 +4935,6 @@ mod tests {
         }
     }
 
-    // SoundEmitter::SoundEmitter 0x005B8AA0 and Actor::SetModelPlace 0x007CF450: an actor's sound emitter is at the origin until
-    // the actor is placed, then at its place, lifted by half its creature's height (0.9 with no record) when it drives one.
-    #[test]
-    fn an_actors_sound_emitter_is_at_the_origin_until_placed_then_at_its_place_lifted_for_a_creature() {
-        let cut = Cutscene {
-            actors: vec![Default::default(), Default::default(), Default::default()],
-            ..Default::default()
-        };
-        let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
-        assert_eq!(playing.emitter_position(0), Vec3::ZERO);
-        playing.actors[0].position = Some(Vec3::new(1.0, 2.0, 3.0)).core();
-        assert_eq!(playing.emitter_position(0), Vec3::new(1.0, 2.0, 3.0));
-        playing.actors[1].position = Some(Vec3::new(1.0, 2.0, 3.0)).core();
-        playing.actors[1].object = Some(7);
-        assert_eq!(playing.emitter_position(1), Vec3::new(1.0, 2.0, 3.9));
-        playing.actors[2].position = Some(Vec3::new(1.0, 2.0, 3.0)).core();
-        playing.actors[2].object = Some(8);
-        playing.actors[2].height = Some(2.0);
-        assert_eq!(playing.emitter_position(2), Vec3::new(1.0, 2.0, 4.0));
-        assert_eq!(playing.emitter_position(9), Vec3::ZERO);
-    }
-
     #[test]
     fn auto_adjust_height_lifts_a_track_once_and_climbs_without_one() {
         let curve = |base: f32| daolib_sys::CutsceneCurve {
@@ -5524,26 +5126,6 @@ mod tests {
     }
 
     #[test]
-    fn the_lod_position_is_the_curves_through_the_origin_on_the_stage_or_the_stage_alone() {
-        let cut = Cutscene {
-            run_time: 10.0,
-            ..Default::default()
-        };
-        let stage = (Vec3::new(10.0, 0.0, 0.0), Quat::from_rotation_z(90f32.to_radians()));
-        let mut playing = Playing::new("t".into(), cut, stage, None);
-        assert_eq!(playing.lod_position(), stage.0);
-        let base = |base: f32| daolib_sys::CutsceneCurve {
-            base,
-            vertices: Vec::new(),
-        };
-        playing.cut.lod_curves = vec![base(1.0), base(0.0), base(0.0)];
-        playing.cut.lod_origin_position = [0.0, 2.0, 0.0];
-        playing.cut.lod_origin_orientation = Quat::from_rotation_z(90f32.to_radians()).to_array();
-        // The curve's (1, 0, 0) turned to (0, 1, 0), plus the origin: (0, 3, 0), on the stage: (-3, 0, 0) from it.
-        assert!((playing.lod_position() - Vec3::new(7.0, 0.0, 0.0)).length() < 1e-5);
-    }
-
-    #[test]
     fn a_track_places_and_turns_through_its_origin_and_the_stage() {
         let curve = |v: f32| CutsceneCurve {
             base: v,
@@ -5670,220 +5252,5 @@ mod tests {
         let acted = [Acted::default()];
         assert_eq!(step_times(&cut(ANIMATION), &acted, true, 0.1, 0.2), [0.2]);
         assert!(step_times(&cut(HEADTRACKING), &acted, true, 0.1, 0.2).len() > 1);
-    }
-
-    /// Fixture: a link's `NodeID` that names no node in particular, the target's default node.
-    const DEFAULT_NODE: i32 = -1;
-    /// Fixture: a crust hook id or a `weaponparts.gda` row.
-    const NODE_ID: i32 = 3;
-
-    fn link_of(node: i32, crust: bool) -> step::Link {
-        step::Link {
-            target: 1,
-            node,
-            crust,
-            offset: None,
-        }
-    }
-
-    /// `Object::AttachToObjectNode` (0x0054D860) attaches nothing to a target without the node (0x0054D898: a null node returns
-    /// false): a crust link whose hook the target lacks, or a bone the row names that it lacks, finds no node.
-    #[test]
-    fn attach_to_object_node_0x0054d860_attaches_nothing_without_the_node() {
-        let mut world = World::new();
-        let target = world.spawn_empty().id();
-        let bone = world.spawn_empty().id();
-        let no_hook = |_| None;
-        let no_name = |_, _: &str| false;
-        assert_eq!(
-            link_node(&link_of(NODE_ID, true), target, [bone], no_hook, no_name, |_| {
-                String::new()
-            }),
-            None,
-            "a crust link with no hook of its id attaches nothing"
-        );
-        assert_eq!(
-            link_node(&link_of(NODE_ID, false), target, [bone], no_hook, no_name, |_| "Prop01"
-                .into()),
-            None,
-            "a bone the target does not have attaches nothing"
-        );
-        assert_eq!(
-            link_node(
-                &link_of(NODE_ID, true),
-                target,
-                [bone],
-                |e| (e == bone).then_some(NODE_ID),
-                no_name,
-                |_| String::new()
-            ),
-            Some(bone),
-            "the crust hook of the id is the node"
-        );
-        assert_eq!(
-            link_node(
-                &link_of(NODE_ID, false),
-                target,
-                [bone],
-                no_hook,
-                |e, n| e == bone && n.eq_ignore_ascii_case("prop01"),
-                |_| "Prop01".into()
-            ),
-            Some(bone),
-            "the bone the row names is the node, in any case"
-        );
-        assert_eq!(
-            link_node(&link_of(DEFAULT_NODE, false), target, [bone], no_hook, no_name, |_| {
-                "Prop01".into()
-            }),
-            Some(target),
-            "NodeID -1 is the target's default node"
-        );
-    }
-
-    /// `Object::AttachToObjectNode` (0x0054D860): the dependency on the same node of the same target is kept (0x0054D950), and
-    /// the model's emitters keep their motion frames (0x0054DA2C skips `UpdateMotionFrames`).
-    #[test]
-    fn attach_to_object_node_0x0054d860_keeps_the_dependency_on_the_same_node() {
-        let mut world = World::new();
-        let model = world.spawn_empty().id();
-        let node = world.spawn_empty().id();
-        let parent = world.spawn_empty().id();
-        let mut active = HashMap::default();
-        assert_eq!(
-            attach_to_object_node(&mut active, model, node, Some(parent), None).0,
-            Attachment::Made
-        );
-        let (kept, _) = attach_to_object_node(&mut active, model, node, Some(node), None);
-        assert_eq!(kept, Attachment::Kept);
-        assert!(!kept.resets_motion_frames());
-        assert_eq!(
-            active.get(&model),
-            Some(&(Some(parent), node)),
-            "the parent it had before the link stays the one Unlink puts back"
-        );
-    }
-
-    /// `Object::AttachToObjectNode` (0x0054D860): a dependency on another node of the target is detached and deleted
-    /// (0x0054D928..0x0054D94C) and a new one made on the node asked for, whose emitters' motion frames are reset (0x0054DA2C).
-    #[test]
-    fn attach_to_object_node_0x0054d860_moves_the_model_to_another_node() {
-        let mut world = World::new();
-        let model = world.spawn_empty().id();
-        let first = world.spawn_empty().id();
-        let second = world.spawn_empty().id();
-        let parent = world.spawn_empty().id();
-        let mut active = HashMap::default();
-        attach_to_object_node(&mut active, model, first, Some(parent), None);
-        let (moved, _) = attach_to_object_node(&mut active, model, second, Some(first), None);
-        assert_eq!(moved, Attachment::Moved);
-        assert!(moved.resets_motion_frames());
-        assert_eq!(
-            active.get(&model),
-            Some(&(Some(parent), second)),
-            "one dependency, on the new node; the old one is gone"
-        );
-        assert_eq!(active.len(), 1);
-    }
-
-    /// `Object::AttachToObjectNode` (0x0054D860) with no dependency: a new one is made (0x0054D973..0x0054D9CB) and the attach
-    /// succeeds (0x0054DAA4: true), its emitters' motion frames reset (`UpdateMotionFrames(1)`, 0x0054DA2C).
-    #[test]
-    fn attach_to_object_node_0x0054d860_makes_a_dependency_where_there_is_none() {
-        let mut world = World::new();
-        let model = world.spawn_empty().id();
-        let node = world.spawn_empty().id();
-        let mut active = HashMap::default();
-        let (made, _) = attach_to_object_node(&mut active, model, node, None, None);
-        assert_eq!(made, Attachment::Made);
-        assert!(made.resets_motion_frames());
-        assert_eq!(active.get(&model), Some(&(None, node)));
-    }
-
-    /// `Object::AttachToObjectNode` (0x0054D860): the offset translation and rotation given (`SetOffsetTranslation` 0x00542EA0,
-    /// `SetOffsetRotation` 0x00542ED0) are written to the dependency, new or kept (0x0054D9CD..0x0054DA18): the model's place on
-    /// its node.
-    #[test]
-    fn attach_to_object_node_0x0054d860_places_the_model_by_its_offset() {
-        let mut world = World::new();
-        let model = world.spawn_empty().id();
-        let node = world.spawn_empty().id();
-        let offset = (Vec3::new(1.0, 2.0, 3.0), Quat::from_rotation_z(0.5));
-        let other = (Vec3::new(-4.0, 0.5, 2.0), Quat::from_rotation_x(1.25));
-        let mut active = HashMap::default();
-        assert_eq!(
-            attach_to_object_node(&mut active, model, node, None, Some(offset)),
-            (Attachment::Made, Some(offset)),
-            "a new dependency takes the offset given"
-        );
-        assert_eq!(
-            attach_to_object_node(&mut active, model, node, None, Some(other)),
-            (Attachment::Kept, Some(other)),
-            "a kept dependency takes the offset given, in place of the one it had"
-        );
-    }
-
-    /// `Object::AttachToObjectNode` (0x0054D860): given no offset (0x0054D9D3 and 0x0054D9F4 skip the setters), a new dependency
-    /// has its constructor's (0x00542DD0: no translation, no turn), the model on its node, whether it is the first or one
-    /// moved to another node of the target, and whatever offset the dropped one had.
-    #[test]
-    fn attach_to_object_node_0x0054d860_a_new_attachment_given_no_offset_sits_on_its_node() {
-        let mut world = World::new();
-        let model = world.spawn_empty().id();
-        let first = world.spawn_empty().id();
-        let second = world.spawn_empty().id();
-        let on_the_node = Some((Vec3::ZERO, Quat::IDENTITY));
-        let mut active = HashMap::default();
-        assert_eq!(
-            attach_to_object_node(&mut active, model, first, None, None),
-            (Attachment::Made, on_the_node)
-        );
-        let offset = (Vec3::new(1.0, 2.0, 3.0), Quat::from_rotation_z(0.5));
-        attach_to_object_node(&mut active, model, first, None, Some(offset));
-        assert_eq!(
-            attach_to_object_node(&mut active, model, second, Some(first), None),
-            (Attachment::Moved, on_the_node),
-            "the dependency moved to another node is new: the old one's offset went with it"
-        );
-    }
-
-    /// `Object::AttachToObjectNode` (0x0054D860): a kept dependency (0x0054D950) given no offset keeps the one it had: the
-    /// setters are skipped on null (0x0054D9D3, 0x0054D9F4), so nothing is written to the model's place on its node.
-    #[test]
-    fn attach_to_object_node_0x0054d860_a_kept_attachment_given_no_offset_keeps_its_offset() {
-        let mut world = World::new();
-        let model = world.spawn_empty().id();
-        let node = world.spawn_empty().id();
-        let offset = (Vec3::new(1.0, 2.0, 3.0), Quat::from_rotation_z(0.5));
-        let mut active = HashMap::default();
-        attach_to_object_node(&mut active, model, node, None, Some(offset));
-        assert_eq!(
-            attach_to_object_node(&mut active, model, node, Some(node), None),
-            (Attachment::Kept, None),
-            "no offset is written: the one it had stays"
-        );
-    }
-
-    /// `Object::AttachToObjectNode` (0x0054D860): the emitters' motion frames are reset (`UpdateMotionFrames(1)`,
-    /// 0x0054DA33..0x0054DA86) after a first attachment and after one moved to another node, and not after a kept one (the
-    /// flag set at 0x0054D958, tested at 0x0054DA2C), with or without an offset.
-    #[test]
-    fn attach_to_object_node_0x0054d860_resets_motion_frames_only_for_a_new_attachment() {
-        let mut world = World::new();
-        let model = world.spawn_empty().id();
-        let first = world.spawn_empty().id();
-        let second = world.spawn_empty().id();
-        let offset = (Vec3::new(1.0, 2.0, 3.0), Quat::from_rotation_z(0.5));
-        let mut active = HashMap::default();
-        let mut resets = |node, offset| {
-            attach_to_object_node(&mut active, model, node, None, offset)
-                .0
-                .resets_motion_frames()
-        };
-        assert!(resets(first, None), "the first attachment");
-        assert!(!resets(first, None), "the same node: kept");
-        assert!(!resets(first, Some(offset)), "the same node with an offset: kept");
-        assert!(resets(second, Some(offset)), "another node: new");
-        assert!(!resets(second, None), "kept again");
     }
 }

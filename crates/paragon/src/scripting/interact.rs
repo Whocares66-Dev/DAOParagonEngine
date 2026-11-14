@@ -53,17 +53,7 @@ pub(super) struct Walk {
     pub(super) goal: Vec3,
 }
 
-/// The clips an interact command may play on its creature (for `fetch_clips`).
-pub(super) fn clip_rows(world: &paragon_core::World, data: &InstallData, command: &CommandData) -> Vec<i32> {
-    let partner_creature = command
-        .objects
-        .first()
-        .and_then(|p| world.get(*p))
-        .is_some_and(|p| p.kind == ObjectType::Creature);
-    let (id, ..) = interact::asks(command);
-    let first = interact::first_side(command.flag(interact::FLAG_INITIATOR), partner_creature);
-    interact::clips_of(data, interact::table_of(partner_creature), first, id)
-}
+pub(super) use paragon_core::interact::clip_rows;
 
 /// The start (0x00743690): the command's state and the walk it queues, or the status it ends with at once (a start that
 /// finds no partner data completes with success; a partner gone is the approach's or the animation's -7).

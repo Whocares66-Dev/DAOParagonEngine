@@ -3,6 +3,7 @@
 //! No engine in it; the app (crates/paragon/src/conversation/cutscene.rs) keeps the actors' models, the camera and the
 //! systems, and should call these in place of its own copies (the wiring is in the batch report).
 
+pub mod player;
 pub mod shake;
 pub mod step;
 

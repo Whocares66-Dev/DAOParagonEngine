@@ -46,6 +46,8 @@
 // 0x0068f470 GameModeDialog::AbortConversation
 
 pub mod participants;
+pub mod playing;
+pub mod text;
 
 use crate::world::{ConversationGlobals, World};
 use std::collections::HashSet;
@@ -69,6 +71,8 @@ pub trait Line {
     type Check: Check;
     /// Whether the player says it (a reply), else the NPC.
     fn is_player(&self) -> bool;
+    /// Its speaker's tag (`Conversation::GetLineSpeakerTag` 0x007F03D0); empty or OWNER for the owner.
+    fn speaker(&self) -> &str;
     /// The text's string reference.
     fn text(&self) -> u32;
     /// ConversationLineAmbient (12207).
@@ -1279,6 +1283,9 @@ mod tests {
         type Check = C;
         fn is_player(&self) -> bool {
             self.player
+        }
+        fn speaker(&self) -> &str {
+            ""
         }
         fn text(&self) -> u32 {
             self.text

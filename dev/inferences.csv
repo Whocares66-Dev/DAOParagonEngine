@@ -52,7 +52,7 @@ unknown,crates/paragon/src/audio.rs,every installed add-in's,seed
 0x007F1100,crates/paragon/src/conversation/dialogue.rs,"by conv-4: here about its action, the after ones run even where the action fails (inferred, #169).",seed
 0x007F0C80,crates/paragon/src/conversation/dialogue.rs,"from play, not yet read in the exe); one without a voice waits for Space as before.",seed
 0x0068D8F0,crates/paragon/src/conversation/dialogue.rs,"that its end goes through the reply taken, 0x0068D8F0).",seed
-0x0051D620,crates/paragon/src/conversation/dialogue.rs,"the drawn text without the bold and italics). Key tokens, which only the",seed
+0x0051D620,crates/core/src/conversation/text.rs,"the drawn text without the bold and italics). Key tokens, which only the",seed
 0x0062ECC0,crates/paragon/src/conversation/dialogue.rs,"the engine deletes the conversation, so runs it, but where in the transition or the load is not",seed
 0x006FF570,crates/paragon/src/conversation/dialogue.rs,the line is the conversation's first NPC,seed
 0x006FE900,crates/paragon/src/conversation/dialogue.rs,the manager's own order is its entry,seed

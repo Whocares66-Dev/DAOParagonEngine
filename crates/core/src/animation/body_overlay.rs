@@ -147,6 +147,81 @@ pub fn weights(
     (slot0, slot1_weight(human, gender == 1, flag_b29, global_14))
 }
 
+/// The blend `BuildModel` and `ApplyWieldModelTrees` ask slot 0 with (0x00B0F26C).
+pub const BLEND: f32 = 0.05;
+
+/// What an apply asks of the overlay's clip: its first weight and blend, to be made if there is none.
+#[derive(Debug, PartialEq)]
+pub enum Step {
+    /// Nothing to do.
+    None,
+    /// The clip is wanted, at this weight over this blend: made, then [`OverlayAsks::clip_made`].
+    Make { weight: f32, blend: f32 },
+}
+
+/// A creature's overlay as its asks leave it: its request list, the two slots' weights last asked for, and the weight on its
+/// way.
+#[derive(Default)]
+pub struct OverlayAsks {
+    requests: WeightRequests,
+    /// The two slots' weights last asked for.
+    last: Option<(f32, f32)>,
+    /// The combat flag (`CCCreature` +0xB29) the weights were last worked out under.
+    combat: bool,
+    pub tween: super::clip_set::WeightTween,
+}
+
+impl OverlayAsks {
+    /// Asks for both slots' weights if they are not the ones last asked for: slot 0 at [`BLEND`], slot 1 at -1.
+    ///
+    /// `combat` is the combat flag `SetCombatTrees` set (0x006A7F30): a change of it asks again at its own blend, both slots
+    /// (slot 1's blend is its own, -1).
+    ///
+    /// `wield`: `ApplyWieldModelTrees` (0x006B78D0, for an item whose EquippableSlots has bit 0x10) asked slot 0 for the creature
+    /// (`CreatureData::wield_overlay_ask`): asked again at [`BLEND`] though the weights are as they were.
+    pub fn ask(&mut self, slot0: f32, slot1: f32, combat: bool, wield: bool) -> Step {
+        let switched = combat != self.combat;
+        self.combat = combat;
+        if self.last == Some((slot0, slot1)) && !switched && !wield {
+            return Step::None;
+        }
+        self.last = Some((slot0, slot1));
+        let blend0 = if switched { COMBAT_TREES_BLEND } else { BLEND };
+        let mut step = Step::None;
+        let mut faded = false;
+        for (slot, weight, blend) in [(0, slot0, blend0), (1, slot1, -1.0)] {
+            match self.requests.set_request(slot, MODE_MAX, weight, blend, true) {
+                Some(Applied::SetWeight { weight, blend }) => {
+                    // Both slots are filed by now: the weight is what they give together.
+                    let _ = weight;
+                    // A negative blend is the animation's own, which this keeps to what slot 0's just began.
+                    if blend >= 0.0 || !faded {
+                        self.tween.set_weight(self.requests.combined(), blend);
+                    }
+                    faded = true;
+                }
+                // A clip of weight 0 changes nothing: it waits until there is some.
+                Some(Applied::AddClip { weight, blend }) if weight > 0.0 && step == Step::None => {
+                    step = Step::Make { weight, blend }
+                }
+                _ => {}
+            }
+        }
+        step
+    }
+
+    /// The clip is made (or could not be): the exe stores the result of its adding (+0x18).
+    pub fn clip_made(&mut self, made: bool, weight: f32, blend: f32) {
+        self.requests.clip_added(made);
+        if made {
+            self.tween = super::clip_set::WeightTween::at(0.0);
+            // Both slots are filed by now: the weight is what they give together.
+            let _ = weight;
+            self.tween.set_weight(self.requests.combined(), blend);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -388,5 +463,56 @@ mod tests {
         assert_eq!(weights(3, 2, None, false, 0.1, 0.2), (0.0, 0.1));
         assert_eq!(weights(3, 1, chest(12), false, 0.1, 0.25), (0.0, 0.25));
         assert_eq!(weights(1, 2, chest(12), false, 0.1, 0.2), (0.0, 0.0));
+    }
+
+    /// The clip is wanted at the first apply with a weight, then only its weight moves; a change asks again, an unchanged
+    /// pair does not.
+    #[test]
+    fn the_clip_is_made_once_and_then_weighed() {
+        let mut o = OverlayAsks::default();
+        assert_eq!(o.ask(0.0, 0.0, false, false), Step::None, "a clip of weight 0 waits");
+        assert_eq!(
+            o.ask(0.2, 0.1, false, false),
+            Step::Make {
+                weight: 0.2,
+                blend: BLEND
+            }
+        );
+        o.clip_made(true, 0.2, BLEND);
+        assert_eq!(o.ask(0.2, 0.1, false, false), Step::None);
+        // Taken off: the weight goes back to slot 1's alone, over the blend.
+        assert_eq!(o.ask(0.0, 0.1, false, false), Step::None);
+        let mut w = o.tween.weight();
+        for _ in 0..10 {
+            w = o.tween.update(0.1);
+        }
+        assert!((w - 0.1).abs() < 1e-6, "{w}");
+    }
+
+    /// An equip's ask of slot 0 (0x006B79C0) goes out whatever the weights are: a clip that could not be made is tried again
+    /// by it, where the same weights asked for by the frame's own check would not.
+    #[test]
+    fn a_wield_ask_is_made_though_the_weights_are_the_same() {
+        let mut o = OverlayAsks::default();
+        assert!(matches!(o.ask(0.2, 0.1, false, false), Step::Make { .. }));
+        o.clip_made(false, 0.2, BLEND);
+        assert_eq!(
+            o.ask(0.2, 0.1, false, false),
+            Step::None,
+            "the same weights ask nothing"
+        );
+        assert!(
+            matches!(o.ask(0.2, 0.1, false, true), Step::Make { .. }),
+            "an equip asks anyway"
+        );
+    }
+
+    /// A clip that could not be made is asked for again at the next change.
+    #[test]
+    fn a_clip_that_failed_is_tried_again() {
+        let mut o = OverlayAsks::default();
+        assert!(matches!(o.ask(0.2, 0.0, false, false), Step::Make { .. }));
+        o.clip_made(false, 0.2, BLEND);
+        assert!(matches!(o.ask(0.15, 0.0, false, false), Step::Make { .. }));
     }
 }

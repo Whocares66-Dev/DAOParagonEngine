@@ -227,6 +227,20 @@ pub fn phase_seconds(looping: bool, length: f32, step_length: f32, loops: i32) -
     }
 }
 
+/// The clips an interact command may play on its creature, for a host that loads them before the command runs: the rows
+/// [`clips_of`] gives for the command's interaction, its table by whether the partner is a creature and its side by the
+/// initiator flag ([`first_side`]).
+pub fn clip_rows(world: &crate::World, data: &dyn Data, command: &CommandData) -> Vec<i32> {
+    let partner_creature = command
+        .objects
+        .first()
+        .and_then(|p| world.get(*p))
+        .is_some_and(|p| p.kind == crate::ObjectType::Creature);
+    let (id, ..) = asks(command);
+    let first = first_side(command.flag(FLAG_INITIATOR), partner_creature);
+    clips_of(data, table_of(partner_creature), first, id)
+}
+
 /// The interaction a command asks for: its id, pose and loops (ints 0 to 2) and whether to play the exit (flag 4).
 pub fn asks(c: &CommandData) -> (i32, i32, i32, bool) {
     let int = |i: usize| c.ints.get(i).copied().unwrap_or(0);

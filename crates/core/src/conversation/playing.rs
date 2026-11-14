@@ -1,0 +1,759 @@
+//! A conversation as it plays: the state the exe's `Conversation` object and its dialogue mode keep for it, and the rules
+//! that play a line (`PlayLine` 0x007F1EF0), pass over the ones not shown (`OfferReplies` 0x007F1A40), and end it
+//! (`~Conversation` 0x007F0F50). The file's lines come through [`Line`]; the talk tables through [`Run::text_empty`]; the
+//! barks under way through [`ClearBarks`]. The app (crates/paragon/src/conversation/dialogue.rs) keeps the file, the voice,
+//! the camera and the movie.
+
+use super::participants::{Participants, admit, erase, release_effects};
+use super::{Check, Line, Scripts};
+use crate::math::Vec3;
+use crate::staging::{CancelFade, LineTimer, Lockout};
+use crate::world::World;
+use std::collections::HashSet;
+
+/// What the conditions and actions run with: the world, the scripts, the talk tables and the owner.
+pub struct Run<'a> {
+    pub world: &'a mut World,
+    pub scripts: &'a mut dyn Scripts,
+    /// Whether a string of the talk tables is empty, by its id (no id, `u32::MAX`, is).
+    pub text_empty: &'a dyn Fn(u32) -> bool,
+    pub owner: u32,
+    /// The conversation's count of lines passed over in a row (+0x90): IsLineAvailable fails from 1000.
+    pub passed: u32,
+}
+
+/// What `CAmbientDialogManager::Clear(speaker, 0, 0)` (0x006FF8E0) does for a line a dialogue speaks (`PlayLine` 0x007F20DD):
+/// every entry keyed by the speaker or whose conversation has it as a participant ([`super::bark_of`]) ended (`EndEntry`
+/// 0x006FF020), its conversation deleted, so its end action run.
+pub trait ClearBarks {
+    fn clear_speaker(&mut self, world: &mut World, scripts: &mut dyn Scripts, speaker: u32);
+}
+
+/// A conversation under way, without its file.
+pub struct Playing {
+    pub owner: u32,
+    pub owner_tag: String,
+    /// The conversation's file, without its extension.
+    pub file: String,
+    /// The NPC line shown, and the player lines it offers.
+    pub line: u32,
+    pub replies: Vec<u32>,
+    /// The lines spoken that show once in a conversation (Visibility 1).
+    pub once: HashSet<u32>,
+    /// The line whose voice was asked for, and when that voice ends (none without one, or a line cut's until its speak-line
+    /// action has started).
+    pub voiced: Option<u32>,
+    pub voice_until: Option<f32>,
+    /// The line has a voice (the movie's `Conversation.HasVO`), a line cut's before its action has started too.
+    pub spoken: bool,
+    /// The line's timer (`+0x2C4`, [`LineTimer`]): set as the line is shown (ShowLine 0x0068E250), counted down by the update
+    /// (0x0068E1C7), the replies offered once it runs out, its cut finishes or the line is skipped; below 0 while they are on
+    /// offer.
+    pub timer: LineTimer,
+    /// A reply queued (`+0x254`, `QueueReply` 0x0068D020), taken at the start of the next update: the lone continue the update
+    /// found (0x0068DDD0); an index into the offered replies.
+    pub queued: Option<usize>,
+    /// Who speaks the line's voice, and whether it is finished (`AnimBase::IsVoiceFinished` 0x00A5D440: the sound and the face
+    /// both ended) with other replies than a lone continue: the movie is told each such frame (0x0068CC60). A line cut's is
+    /// the sound's.
+    pub voice_speaker: Option<u32>,
+    pub voice_over: bool,
+    /// Skip is ignored for a second after the update takes a lone continue (`+0x258`, [`Lockout`]).
+    pub lockout: Lockout,
+    /// A line cut's finish asked for the lone empty reply to be taken ([`Playing::cut_finished`]).
+    pub continue_now: bool,
+    /// Lines passed over in a row (the conversation's +0x90, 0x007F1EF0): a shown line sets it to 0.
+    pub passed: u32,
+    /// A slideshow's (BeginSlideshow, built forced): no participants, the Slideshow scene, which shows each line's picture.
+    pub slideshow: bool,
+    /// Ambient (+0x35): set by the first ambient line it plays ([`Playing::show_line`]), when it is handed over as a bark.
+    pub ambient: bool,
+    /// The player's participant (+0x30): the party's leader as the start line plays (`PlayStartLine` 0x007F2370), taken off
+    /// the list by the ambient switch.
+    pub player: u32,
+    /// Dialogue mode begun (+0x34, `BeginOnce` 0x007EED30): at its first line shown.
+    pub begun: bool,
+    /// `GameModeDialog::BeginConversation` (0x006913E0) is due: the first line was shown ([`Playing::show_line`]), and its
+    /// entry steps are the caller's to do.
+    pub begin_due: bool,
+    /// Its participants (`Conversation` +0x70): who is frozen.
+    pub participants: Participants,
+    /// The camera offset its line cuts hand on (`Conversation` +0x80, zero from the constructor 0x007F1850).
+    pub camera_offset: Vec3,
+}
+
+impl Playing {
+    /// A conversation taken by the mode (`GameModeDialog::AcceptData` 0x0068FDA0), at its opening line, before its enter plays
+    /// it; the player participant (+0x30) is set by the start line (`PlayStartLine` 0x007F2370).
+    pub fn new(owner: u32, owner_tag: &str, file: &str, line: u32, once: HashSet<u32>, slideshow: bool) -> Self {
+        Self {
+            owner,
+            owner_tag: owner_tag.to_owned(),
+            file: file.to_owned(),
+            line,
+            replies: Vec::new(),
+            once,
+            voiced: None,
+            voice_until: None,
+            spoken: false,
+            timer: Default::default(),
+            queued: None,
+            voice_speaker: None,
+            voice_over: false,
+            lockout: Default::default(),
+            continue_now: false,
+            passed: 0,
+            slideshow,
+            ambient: false,
+            player: crate::OBJECT_INVALID,
+            begun: false,
+            begin_due: false,
+            participants: Participants::default(),
+            camera_offset: Vec3::ZERO,
+        }
+    }
+
+    /// Whether the first reply offered is the empty "continue" (`Skip` 0x0068DC10 and the update's lone-reply test, 0x0068DDD0).
+    pub fn first_reply_empty<L: Line>(&self, lines: &[Option<L>], text_empty: &dyn Fn(u32) -> bool) -> bool {
+        self.replies
+            .first()
+            .is_some_and(|&r| r == super::NO_REPLY || super::line_at(lines, r).is_some_and(|r| text_empty(r.text())))
+    }
+
+    /// Shows an NPC line: its switches at its start, its action done, the replies it offers found. A line passed over goes on
+    /// by itself where none of its replies has text (through the first that holds) or it has none (to its first NPC child
+    /// that holds): OfferReplies' pass-through (0x007F1E78), whose Advance's false it passes up. False ends the conversation.
+    /// A line that made the conversation ambient stops here: it goes on as a bark ([`Playing::ambient`], the caller's to hand
+    /// over).
+    pub fn arrive<L: Line>(
+        &mut self,
+        run: &mut Run<'_>,
+        lines: &[Option<L>],
+        npc: u32,
+        barks: &mut dyn ClearBarks,
+    ) -> bool {
+        let going_on = self.arrive_through(run, lines, npc, barks);
+        self.passed = run.passed;
+        going_on
+    }
+
+    /// The loop of [`Playing::arrive`]: `PlayLine` counts a line passed over (+0x90 + 1, 0x007F2139) and `OfferReplies`'
+    /// pass-through counts it again (0x007F1A40) before `Advance`; a line shown sets the count to 0. The pass-through ends
+    /// when IsLineAvailable fails at 1000 in a row.
+    fn arrive_through<L: Line>(
+        &mut self,
+        run: &mut Run<'_>,
+        lines: &[Option<L>],
+        npc: u32,
+        barks: &mut dyn ClearBarks,
+    ) -> bool {
+        let mut npc = npc;
+        loop {
+            if !self.show_line(run, lines, npc, barks) {
+                return false;
+            }
+            if self.ambient {
+                return true;
+            }
+            if run.passed == 0 {
+                return true;
+            }
+            let worded = self
+                .replies
+                .iter()
+                .any(|&r| super::line_at(lines, r).is_some_and(|r| !(run.text_empty)(r.text())));
+            if worded {
+                run.passed = 0;
+                return true;
+            }
+            run.passed += 1;
+            let reply = self.replies.first().copied().filter(|&r| r != super::NO_REPLY);
+            let next = super::advance(
+                run.world,
+                &mut *run.scripts,
+                run.owner,
+                lines,
+                &mut self.once,
+                run.passed,
+                npc,
+                reply,
+                false,
+            );
+            match next {
+                Some(n) => npc = n,
+                None => return false,
+            }
+        }
+    }
+
+    /// An NPC line played (`PlayLine` 0x007F1EF0 with +0x3C set: the start line as the mode's enter plays it, and every line
+    /// after). In its order:
+    /// 1. its switches at its start (phase 0, 0x007F1FC1), and its speaker added to the participants (0x007F1FEB), so frozen;
+    /// 2. an ambient line releases every participant (0x007F2000); the first one also takes the player (+0x30) off the list and
+    ///    makes the conversation ambient (+0x35 = 1, 0x007F2033): the caller leaves dialogue mode without deleting it
+    ///    (`GameModeDialog::EndConversation` 0x0068F640) and hands it to the ambient manager (`StartAmbient` 0x006FF9E0),
+    ///    which asks for the line (`RequestLine` 0x006FFAA0) and only then marks it and runs its action;
+    /// 3. a line not ambient in an ambient conversation fails (0x007F20BC: no marks, no action); else its speaker's barks are
+    ///    cleared there and then (`CAmbientDialogManager::Clear(speaker, 0, 0)` at 0x007F20DD, [`ClearBarks`]), and a line
+    ///    passed over is counted (+0x90), any other is shown: dialogue mode begun at the first (`BeginOnce` 0x007EED30,
+    ///    [`Playing::begin_due`]), the journal's line added (`ShowLine` 0x0068E3D4: AddConversationLine 0x006F25E0, the
+    ///    speaker's name strref and the line's; a line passed over is not, and a conversation that goes ambient before one
+    ///    is shown has no record, both seen against the original's saves, #373; the speaker's strref is its object's name's,
+    ///    [`super::speaker_name_strref`]), +0x90 = 0;
+    /// 4. the tail (0x007F215A): marked seen (Visibility 2 then 1), then its action; one that cannot be run fails the line;
+    ///    else the replies it offers found (`OfferReplies`, the caller's pass-through for a line passed over).
+    ///
+    /// It answers what `PlayLine` answers: false ends the conversation.
+    pub fn show_line<L: Line>(
+        &mut self,
+        run: &mut Run<'_>,
+        lines: &[Option<L>],
+        npc: u32,
+        barks: &mut dyn ClearBarks,
+    ) -> bool {
+        let Some(l) = super::line_at(lines, npc) else {
+            return false;
+        };
+        // 0x007F1FC1 `call ApplyLineActiveSwitches(line, 0)`; 0x007F1FE1 `call LineSpeaker`; 0x007F1FEB `call AddParticipant`.
+        super::switch(run.world, self.owner, l, true);
+        let speaker = super::speaker_of(run.world, self.owner, l.speaker());
+        admit(run.world, &mut self.participants, speaker);
+        // 0x007F1FFA `test al, al; jz` (not ambient) past 0x007F2000 `call ReleaseAllParticipants(0)`; 0x007F2019
+        // `cmp byte [esi+0x35], 0; jnz` past the switch: 0x007F2021 `call RemoveParticipant(+0x30)`, 0x007F2033 +0x35 = 1.
+        if l.ambient() {
+            let released = self.participants.release_all(false);
+            release_effects(run.world, run.scripts, &released);
+            if !self.ambient {
+                let (released, listed) = self.participants.remove(self.player);
+                release_effects(run.world, run.scripts, &released.into_iter().collect::<Vec<_>>());
+                if listed {
+                    erase(run.world, &[self.player]);
+                }
+                self.player = crate::OBJECT_INVALID;
+                self.ambient = true;
+            }
+            self.line = npc;
+            return true;
+        }
+        // 0x007F20BC `cmp byte [esi+0x35], 0; jnz fail`; 0x007F20DD `call CAmbientDialogManager::Clear(speaker, 0, 0)`.
+        if self.ambient {
+            return false;
+        }
+        barks.clear_speaker(run.world, &mut *run.scripts, speaker);
+        // 0x007F20EC `test al, al; jnz passed` (Skip), 0x007F20FB `jnz show` (text), 0x007F2107 `test al, al; jz passed` (no
+        // cut); show: 0x007F2110 `test al, al; jz fail` (BeginOnce), 0x007F2128 `call ShowLine`, 0x007F212D +0x90 = 0.
+        if super::passed_over((run.text_empty)(l.text()), l) {
+            run.passed += 1;
+        } else {
+            let once = super::begin_once(&mut self.begun, true);
+            if once.begin {
+                // GameModeDialog::BeginConversation (0x006913E0): the journal's record opened (BeginConversationRecord at
+                // 0x0069156F); the rest of its steps are the caller's.
+                run.world.journal.begin_conversation();
+                self.begin_due = true;
+            }
+            if !once.answer {
+                return false;
+            }
+            let name = super::speaker_name_strref(run.world, speaker);
+            run.world.journal.add_conversation_line(name, l.text());
+            run.passed = 0;
+        }
+        // The tail: 0x007F215D `call MarkLineSeenInGame`, 0x007F2165 `call MarkLineUsedThisConversation`, 0x007F216D +0x38,
+        // 0x007F2170 `call RunLineAction`, 0x007F2177 `test al, al; jz fail`.
+        super::spoken(run.world, &mut self.once, npc, l);
+        self.line = npc;
+        // A line with a cut: `ShowLine` writes the cut's length to the timer (0x0068E5FF); the host makes the cut after the
+        // line is shown ([`Playing::cut_line_shown`]), so until then the timer stands at 0, offering nothing.
+        if l.has_cutscene() && !l.skip() {
+            self.timer = Default::default();
+        }
+        if !super::run_action(run.world, &mut *run.scripts, run.owner, l.action(), false) {
+            return false;
+        }
+        let mut available = Vec::new();
+        for &i in l.children() {
+            let Some(r) = super::line_at(lines, i).filter(|r| r.is_player()) else {
+                continue;
+            };
+            if super::is_line_available(run.world, &mut *run.scripts, run.owner, &self.once, run.passed, i, r) {
+                available.push(i);
+            }
+        }
+        // As the engine offers them ([`super::offered_replies`]): those with text, else the first empty one alone or the -1
+        // "continue" of a line with no reply, FastPath's first, six at most.
+        self.replies = super::offered_replies(&available, self.ambient, |i| {
+            super::line_at(lines, i).map_or((false, false), |r| (!(run.text_empty)(r.text()), r.fast_path()))
+        });
+        true
+    }
+
+    /// A dialogue gone: the mode's leave (`GameModeDialog::Leave` 0x006910D0), on the controller's take after its +0x2BC
+    /// (0x0068D810), deletes the conversation (`~Conversation` 0x007F0F50) after the party's catch-up and the hostiles'
+    /// reactivation (`World::leave_dialogue_with`), and before the next mode's enter and its event 60. The destructor sets
+    /// +0x94 first, so its participants are no longer the scene's own (`World::object_in_dialog_or_cutscene`), runs the end
+    /// action `end` (its answer dropped, 0x007F0FE8), then releases every participant ([`let_go`]), and leaves dialogue mode
+    /// (`LeaveDialogueMode(false)`, CALL at 0x007F10A7): for a conversation that began it (+0x34, `begun`) the mode's
+    /// `AbortConversation` (0x0068F470, [`super::abort_conversation`]) resumes the owner's effects; the owner is still the
+    /// mode's (+0x170) unless the conversation went ambient, whose `EndConversation` reset it.
+    pub fn close(&mut self, run: &mut Run<'_>, end: &impl Check) {
+        let (owner, ambient) = (run.owner, self.ambient);
+        let mut entered = self.begun;
+        let abort_owner = (!ambient).then_some(owner);
+        let participants = &mut self.participants;
+        let scripts: &mut dyn Scripts = &mut *run.scripts;
+        run.world.leave_dialogue_with(|w| {
+            w.conversation_ending = true;
+            super::run_action(w, scripts, owner, end, ambient);
+            let_go(w, scripts, participants);
+            if super::leave_dialogue_mode(&mut entered, false) == super::LeaveMode::Abort {
+                super::abort_conversation(w, abort_owner);
+            }
+            w.conversation_ending = false;
+        });
+    }
+
+    /// A conversation stopped without its end (an area transition, a load): its participants let go inside the controller's
+    /// take, then the owner's ambient behaviour going on. The conversation's +0x2BC set (0x0068D810), the controller takes
+    /// what was asked during it, the stack first (a mode asked from a reply), else its standing base mode, explore or combat,
+    /// never the stack mode the conversation was asked from (`World::leave_dialogue`). A cutscene a reply loaded
+    /// (LoadCutscene) is such a stack request, its cut waiting with it (`World::load_cutscene`): the conversation ends into
+    /// it. A line's own cut is not a mode request: it plays in mode 4 for its line.
+    pub fn finish(&mut self, world: &mut World, scripts: &mut dyn Scripts) {
+        let participants = &mut self.participants;
+        world.leave_dialogue_with(|w| let_go(w, scripts, participants));
+    }
+
+    /// A Skip that a line's cut took (`HandleMessage_SkipDialogMessage` 0x0068DC10), after the flag is set (0x0068DC67,
+    /// [`skip_in_cut`]) and where the cut sought no skip marker: the replies are offered where the timer has not (0x0068DCE6),
+    /// and a first reply that is the empty continue is taken (`TakeReply(0)`, 0x0068DD20: queued here, so the update that
+    /// follows takes it at its start). Answers whether a reply was queued.
+    fn skipped_past_cut(&mut self, first_empty: bool) -> bool {
+        self.timer.offer();
+        let taken = !self.replies.is_empty() && first_empty;
+        if taken {
+            self.queued.get_or_insert(0);
+        }
+        taken
+    }
+
+    /// Whether the line's cut holds its replies back: `shown` (the line shown) has a cut that plays (not a Skip line's), and
+    /// its replies are not yet offered (`GameModeDialog::Update`'s cut path, 0x0068DE4E, runs no voice's end; the movie shows
+    /// no reply before the offer).
+    pub fn cut_holds_replies<L: Line>(&self, shown: Option<&L>) -> bool {
+        shown.is_some_and(|l| l.has_cutscene() && !l.skip()) && !self.timer.offered()
+    }
+
+    /// The line's cut was made: `ShowLine`'s cut branch writes its length to the line's timer, less the lead
+    /// (0x0068E5BE-0x0068E5FF, then the tail 0x0068EBFC).
+    pub fn cut_line_shown(&mut self, length: f32) {
+        self.timer.show(Some(length));
+    }
+
+    /// Whether the conversation's line has a voice playing at `now` (the player's lines speaking, +0xE8, which
+    /// `CutscenePlayer::IsFinished` 0x007CD290 waits on for a PlayUntilVo cut).
+    pub fn voice_speaking(&self, now: f32) -> bool {
+        self.voice_until.is_some_and(|t| now < t)
+    }
+
+    /// The line's cut has finished (`CutscenePlayer::IsFinished` 0x007CD290), as `GameModeDialog::Update` sees it: the replies
+    /// are offered at once where the line's timer has not offered them (0x0068DE8E, 0x0068DE9D), and a lone reply that is
+    /// empty, with the offer showing no "(Continue.)", is then taken by itself (0x0068DED1: one reply, whose text is empty, and
+    /// +0x1B4 clear).
+    pub fn cut_finished(&mut self, shows_continue: bool, first_empty: bool) {
+        self.timer.offer();
+        if !shows_continue && crate::staging::lone_reply(self.replies.len(), first_empty) {
+            self.continue_now = true;
+        }
+    }
+
+    /// The conversation's voice began, `seconds` long, at `now`: where the line's voice was pending (a line cut's, or a
+    /// line's own) it ends then.
+    pub fn voice_began(&mut self, now: f32, seconds: f32) {
+        if self.voice_until == Some(f32::INFINITY) {
+            self.voice_until = Some(now + seconds);
+        }
+    }
+
+    /// A line cut with no voice of its own, its speak-line actions being all the voice it has (DAOLib dev/PLOTS.md, "the
+    /// line's own voice isn't played"): the line is not voiced after all, and what waits on its voice goes on.
+    pub fn cut_is_silent(&mut self, now: f32) {
+        if self.spoken {
+            self.spoken = false;
+            self.voice_until = Some(now);
+        }
+    }
+
+    /// Whether the line's replies are on offer, so a reply can be chosen: past the line's offer time, not held back by its
+    /// cut. In the game they are not shown before, so there is nothing to choose. The post-skip lockout does not hold a reply
+    /// back (`QueueReply` 0x0068D020 tests the index alone); only Skip waits it out.
+    pub fn offering(&self, held: bool) -> bool {
+        !self.replies.is_empty() && self.timer.offered() && !held
+    }
+}
+
+/// A Skip that a line's cut took (`HandleMessage_SkipDialogMessage` 0x0068DC10): the mode's cancel-fade flag set
+/// (0x0068DC67). Where the cut sought a skip marker (`sought`) that is all (0x0068DC9C). Otherwise the conversation playing
+/// offers its replies and takes a first one that is the empty continue (`first_empty` of it); with none to take, or no
+/// conversation, the flag is cleared again (0x0068DDA3, the Skip's last path).
+pub fn skip_in_cut(playing: Option<&mut Playing>, fade: &mut CancelFade, sought: bool, first_empty: bool) {
+    fade.skip();
+    if sought {
+        return;
+    }
+    let Some(p) = playing else { return };
+    if !p.skipped_past_cut(first_empty) {
+        fade.skip_took_nothing();
+    }
+}
+
+/// The participants let go as `~Conversation` does (0x007F0F50): every bound one released (`ReleaseAllParticipants`
+/// 0x007F0870(0): `ReleaseLookAt` 0x007F2800, its looks built again from what it has equipped, the helmet the cuts took off
+/// back on), and the list gone with the conversation, so none of them frozen.
+pub fn let_go(world: &mut World, scripts: &mut dyn Scripts, participants: &mut Participants) {
+    let released = participants.release_all(false);
+    release_effects(world, scripts, &released);
+    erase(world, &participants.ids());
+}
+
+/// The gender `Conversation::BuildVoiceOverName` compares the party leader's with (`CMP ..., 2` at 0x007F2C2A): 2, a woman.
+const VOICE_FEMALE_GENDER: i32 = 2;
+
+/// Whether a line's voice is looked for as `_f` first: `BuildVoiceOverName` (0x007F2B70) takes the party leader (the party's
+/// attribute +0x1E8, then `GetCreatureById`, whose null answer is `_m`, 0x007F2C1F) and asks for the female event when that
+/// creature's gender is 2 (0x007F2C2A); the voice is the `_f` event where it exists (0x007F2C5E), else `_m`. The speaker's own
+/// gender is never read, so a bark's voice follows the leader as a conversation's does.
+pub fn voice_female(world: &World) -> bool {
+    world
+        .get(world.party_state.leader)
+        .is_some_and(|l| l.state.get("gender") == Some(&VOICE_FEMALE_GENDER))
+}
+
+/// Whether the hero is female (gender 2), who hears a line's female voice where there is one.
+pub fn hero_female(world: &World) -> bool {
+    world
+        .get(world.hero())
+        .is_some_and(|h| h.state.get("gender") == Some(&VOICE_FEMALE_GENDER))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::conversation::ReleaseShown;
+    use crate::world::ObjectType;
+
+    #[derive(Clone, Default)]
+    struct C {
+        script: String,
+        parameter: i32,
+    }
+
+    impl Check for C {
+        fn plot(&self) -> &str {
+            ""
+        }
+        fn flag(&self) -> i32 {
+            -1
+        }
+        fn test(&self) -> u8 {
+            1
+        }
+        fn script(&self) -> &str {
+            &self.script
+        }
+        fn parameter(&self) -> i32 {
+            self.parameter
+        }
+    }
+
+    #[derive(Clone, Default)]
+    struct L {
+        player: bool,
+        speaker: String,
+        text: u32,
+        ambient: bool,
+        action: C,
+        children: Vec<u32>,
+        cutscene: bool,
+        condition: C,
+    }
+
+    impl Line for L {
+        type Check = C;
+        fn is_player(&self) -> bool {
+            self.player
+        }
+        fn speaker(&self) -> &str {
+            &self.speaker
+        }
+        fn text(&self) -> u32 {
+            self.text
+        }
+        fn ambient(&self) -> bool {
+            self.ambient
+        }
+        fn visibility(&self) -> i32 {
+            0
+        }
+        fn condition(&self) -> &C {
+            &self.condition
+        }
+        fn action(&self) -> &C {
+            &self.action
+        }
+        fn children(&self) -> &[u32] {
+            &self.children
+        }
+        fn fast_path(&self) -> bool {
+            false
+        }
+        fn skip(&self) -> bool {
+            false
+        }
+        fn has_cutscene(&self) -> bool {
+            self.cutscene
+        }
+        fn switches(&self) -> &[(String, i32)] {
+            &[]
+        }
+    }
+
+    /// Scripts that all run and answer nothing, recording which ran.
+    #[derive(Default)]
+    struct Ran(Vec<String>);
+
+    impl Scripts for Ran {
+        fn run(&mut self, _: &mut World, name: &str, _: u32) -> Result<Option<i32>, String> {
+            self.0.push(name.to_owned());
+            Ok(None)
+        }
+        fn plot_flag(&mut self, _: &mut World, _: &str, _: i32, _: u32) -> bool {
+            false
+        }
+        fn set_plot_flag(&mut self, _: &mut World, _: &str, _: i32, _: bool, _: u32) {}
+        fn release_look_at(&mut self, _: &mut World, _: u32) -> Option<ReleaseShown> {
+            None
+        }
+        fn deliver_now(&mut self, _: &mut World, _: u32, _: crate::EventData) {}
+    }
+
+    /// The speakers whose barks a line cleared.
+    #[derive(Default)]
+    struct Cleared(Vec<u32>);
+
+    impl ClearBarks for Cleared {
+        fn clear_speaker(&mut self, _: &mut World, _: &mut dyn Scripts, speaker: u32) {
+            self.0.push(speaker);
+        }
+    }
+
+    /// The fixture's talk tables: every string but id 0 and no id has text.
+    fn text_empty(id: u32) -> bool {
+        id == 0 || id == u32::MAX
+    }
+
+    fn playing_of(owner: u32, player: u32) -> Playing {
+        let mut playing = Playing::new(owner, "", "", 0, HashSet::new(), false);
+        playing.player = player;
+        playing
+    }
+
+    /// PlayLine (0x007F1EF0) and HasParticipant (0x007F0930): every line's speaker joins the participants and is frozen while
+    /// it stays listed, a third party (a companion interjecting) as much as the owner; a line spoken clears its speaker's
+    /// barks (0x007F20DD); the first line shown begins dialogue mode once (BeginOnce 0x007EED30) and opens the journal's
+    /// record, each line recorded with its speaker's current name strref (ShowLine 0x0068E381).
+    #[test]
+    fn a_lines_speaker_is_frozen_as_a_participant() {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let owner = world.add(ObjectType::Creature, "o", "o", area, Vec3::ZERO);
+        let alistair = world.add(
+            ObjectType::Creature,
+            "alistair",
+            "alistair",
+            area,
+            Vec3::new(2.0, 0.0, 0.0),
+        );
+        // Its name's strref now, as SetLocName left it (ShowLine 0x0068E381 reads the object's +0xD4).
+        world.get_mut(alistair).unwrap().state.insert("name_strref", 4242);
+        let mut scripts = Ran::default();
+        let lines = vec![
+            Some(L {
+                text: 5,
+                ..Default::default()
+            }),
+            Some(L {
+                speaker: "alistair".into(),
+                text: 7,
+                ..Default::default()
+            }),
+        ];
+        let mut playing = playing_of(owner, world.hero());
+        let mut cleared = Cleared::default();
+        let mut run = Run {
+            world: &mut world,
+            scripts: &mut scripts,
+            text_empty: &text_empty,
+            owner,
+            passed: 0,
+        };
+        assert!(playing.show_line(&mut run, &lines, 0, &mut cleared));
+        assert!(
+            playing.begin_due && playing.begun,
+            "the first line shown begins dialogue mode"
+        );
+        playing.begin_due = false;
+        assert!(!run.world.frozen.contains(&alistair));
+        assert!(playing.show_line(&mut run, &lines, 1, &mut cleared));
+        assert!(!playing.begin_due, "begun once");
+        assert!(run.world.frozen.contains(&alistair), "the interjecting speaker is held");
+        assert_eq!(cleared.0, [owner, alistair]);
+        assert_eq!(
+            run.world.journal.conversations[0],
+            [[u32::MAX, 5, 0], [4242, 7, 0]],
+            "the journal names each speaker by its object's name strref, none for one with none"
+        );
+        // The conversation gone: none of them frozen.
+        let_go(run.world, run.scripts, &mut playing.participants);
+        assert!(run.world.frozen.is_empty());
+    }
+
+    /// PlayLine's ambient switch (0x007F2000..0x007F2069): an ambient line releases the participants, takes the player off the
+    /// list and makes the conversation ambient; its marks and its action wait for the ambient manager's request, so nothing
+    /// of it runs here.
+    #[test]
+    fn the_first_ambient_line_makes_the_conversation_ambient() {
+        let mut world = World::default();
+        let mut scripts = Ran::default();
+        let hero = world.hero();
+        let lines = vec![
+            Some(L::default()),
+            Some(L {
+                ambient: true,
+                action: C {
+                    script: "s".into(),
+                    parameter: 2,
+                },
+                ..Default::default()
+            }),
+        ];
+        let mut playing = playing_of(9, hero);
+        admit(&mut world, &mut playing.participants, 9);
+        admit(&mut world, &mut playing.participants, hero);
+        let mut cleared = Cleared::default();
+        let mut run = Run {
+            world: &mut world,
+            scripts: &mut scripts,
+            text_empty: &text_empty,
+            owner: 9,
+            passed: 0,
+        };
+        assert!(playing.show_line(&mut run, &lines, 0, &mut cleared));
+        assert!(!playing.ambient, "a line not ambient changes nothing");
+        assert!(playing.show_line(&mut run, &lines, 1, &mut cleared));
+        assert!(playing.ambient);
+        assert!(!run.world.frozen.contains(&hero), "the player is off the list");
+        assert!(scripts.0.is_empty(), "the ambient line's action waits for its request");
+    }
+
+    /// `OfferReplies` 0x007F1A40, `ShowResponses` 0x00690B70: an NPC line with no reply child offers the empty "continue"
+    /// (-1), which the mode's update then takes by itself when its voice ends; a line whose only reply has no text offers
+    /// that reply.
+    #[test]
+    fn a_line_with_no_reply_offers_the_empty_continue() {
+        let mut world = World::default();
+        let mut scripts = Ran::default();
+        let lines = vec![
+            Some(L::default()),
+            Some(L {
+                children: vec![2],
+                ..Default::default()
+            }),
+            Some(L {
+                player: true,
+                text: u32::MAX,
+                ..Default::default()
+            }),
+        ];
+        let mut playing = playing_of(9, world.hero());
+        let mut cleared = Cleared::default();
+        let mut run = Run {
+            world: &mut world,
+            scripts: &mut scripts,
+            text_empty: &text_empty,
+            owner: 9,
+            passed: 0,
+        };
+        assert!(playing.show_line(&mut run, &lines, 0, &mut cleared));
+        assert_eq!(
+            playing.replies,
+            [crate::conversation::NO_REPLY],
+            "no reply child: the -1 continue"
+        );
+        assert!(playing.first_reply_empty(&lines, &text_empty));
+        assert!(crate::staging::lone_reply(playing.replies.len(), true));
+        // A line whose only reply has no text offers that reply, the empty "continue" the file wrote.
+        assert!(playing.show_line(&mut run, &lines, 1, &mut cleared));
+        assert_eq!(playing.replies, [2]);
+        assert!(playing.first_reply_empty(&lines, &text_empty), "its text is empty");
+    }
+
+    /// `HandleMessage_SkipDialogMessage` 0x0068DC10 during a line's cut: the Skip offers the replies and queues a first one
+    /// that is the empty continue (0x0068DD20); where the cut sought a marker nothing of the conversation changes
+    /// (0x0068DC9C).
+    #[test]
+    fn a_skip_in_a_cut_offers_the_replies_and_takes_an_empty_first_one() {
+        let mut fade = CancelFade::default();
+        let mut playing = playing_of(9, 1);
+        playing.replies = vec![crate::conversation::NO_REPLY];
+        skip_in_cut(Some(&mut playing), &mut fade, true, true);
+        assert!(
+            !playing.timer.offered() && playing.queued.is_none(),
+            "a sought marker is all the Skip does"
+        );
+        skip_in_cut(Some(&mut playing), &mut fade, false, true);
+        assert!(playing.timer.offered());
+        assert_eq!(playing.queued, Some(0));
+        let mut worded = playing_of(9, 1);
+        worded.replies = vec![3];
+        skip_in_cut(Some(&mut worded), &mut fade, false, false);
+        assert!(
+            worded.timer.offered() && worded.queued.is_none(),
+            "a worded reply is offered, not taken"
+        );
+    }
+
+    /// `GameModeDialog::Update` at a finished cut (0x0068DE8E to 0x0068DED1): the replies are offered, and a lone empty reply
+    /// is taken by itself unless the offer shows "(Continue.)".
+    #[test]
+    fn a_finished_cut_offers_the_replies_and_takes_a_lone_empty_one() {
+        let mut playing = playing_of(9, 1);
+        playing.replies = vec![crate::conversation::NO_REPLY];
+        playing.cut_finished(true, true);
+        assert!(
+            playing.timer.offered() && !playing.continue_now,
+            "the continue is shown, so waited for"
+        );
+        playing.cut_finished(false, true);
+        assert!(playing.continue_now);
+    }
+
+    /// `Conversation::BuildVoiceOverName` 0x007F2B70: the `_f` voice is asked for when the party leader's gender is 2
+    /// (0x007F2C2A), whoever speaks; a leader that is not an object answers `_m` (0x007F2C1F).
+    #[test]
+    fn build_voice_over_name_0x007f2b70_follows_the_party_leaders_gender() {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let leader = world.add(ObjectType::Creature, "l", "l", area, Vec3::ZERO);
+        assert!(!voice_female(&world), "no leader object: _m");
+        world.party_state.leader = leader;
+        world
+            .get_mut(leader)
+            .unwrap()
+            .state
+            .insert("gender", VOICE_FEMALE_GENDER);
+        assert!(voice_female(&world));
+        world.get_mut(leader).unwrap().state.insert("gender", 1);
+        assert!(!voice_female(&world));
+    }
+}

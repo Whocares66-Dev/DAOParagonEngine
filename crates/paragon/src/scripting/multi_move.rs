@@ -47,18 +47,15 @@ pub(super) struct Points {
 }
 
 impl Points {
-    /// The sub-action as the command makes it (0x00673280): its places, the first (int 1, Paragon's copy of ints 5 and 6, which
-    /// a load's resume sets: `Resume::Waypoint`), flag 15 the loop, floats 0 and 1 the band. None for a command with no place.
+    /// The sub-action as the command makes it (0x00673280, core's `MultiMove::of_command`), with the controller's path slots.
+    /// None for a command with no place.
     pub(super) fn of(command: &CommandData) -> Option<Self> {
-        let places = command.locations.iter().map(|l| l.position).collect();
-        let first = command.ints.get(1).copied().unwrap_or(0);
-        let float = |i: usize| command.floats.get(i).copied().unwrap_or(0.0);
-        let walk = MultiMove::new(places, first, command.flag(15), float(0), float(1))?;
+        let (walk, range) = MultiMove::of_command(command)?;
         Some(Points {
             command: command.id,
             walk,
             slots: PathSlots::new(SlotPath::default()),
-            range: (float(0), float(1)),
+            range,
         })
     }
 }
