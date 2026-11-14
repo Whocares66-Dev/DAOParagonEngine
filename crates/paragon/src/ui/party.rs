@@ -236,7 +236,7 @@ pub(crate) mod scene {
     /// `GUIPartyPicker::OnShow` (0x0072B5B0), as the scene comes up: the list is built (`CCParty::BuildPartyPickerList`, `open`), the
     /// application's pause is kept and lifted (`SetPaused(0)`).
     pub(crate) fn on_show(cx: &mut Cx) {
-        let kept = kept_pause_lifted(&mut cx.world.0);
+        let kept = paragon_core::panels::party::kept_pause_lifted(&mut cx.world.0);
         cx.tree.0.lock().unwrap().picker_was_paused = kept;
     }
 
@@ -245,97 +245,21 @@ pub(crate) mod scene {
         let kept = cx.tree.0.lock().unwrap().picker_was_paused;
         cx.world.0.set_paused(kept); // 0x0072B568
     }
-
-    /// The pause the scene's show finds, which it lifts.
-    pub(super) fn kept_pause_lifted(world: &mut paragon_core::World) -> bool {
-        let kept = world.paused();
-        world.set_paused(false); // 0x0072B5E6
-        kept
-    }
 }
 
-/// The picker's messages, each its handler's (ClearPartyPickerMessage's 0x00767230 among them). True where it was one.
+/// The picker's messages (paragon-core's `panels::party::message`). True where it was one.
 pub(crate) fn message(message: &str, tree: &SharedTree, world: &mut ScriptWorld) -> bool {
-    let (name, args) = message.split_once(' ').unwrap_or((message, ""));
-    let name = name.strip_prefix("GameModeController.").unwrap_or(name);
-    // The HUD's Change Party button (navbar's PartyPickerButton, enabled while `Party.PartyPickerGUIStatus` is 2) sends
-    // `GameModeController.ShowPartyPicker` (the string is in the install's navbar.gfx): the engine's ShowPartyPickerMessage (messages.csv;
-    // the explore mode's and GameModeGUI's handler 0x007183A0), the same message ShowPartyPickerGUI sends (0x006635E0), so the
-    // same request. The handler tests no status.
-    if matches!(name, "ShowPartyPicker" | "ShowPartyPickerMessage") {
-        world.0.interface.set_game_mode(GameMode::PartyPicker, false); // CALL 0x007183B1
-        return true;
+    let mut log = Vec::new();
+    let taken = paragon_core::panels::party::message(message, &mut tree.0.lock().unwrap(), &mut world.0, &mut log);
+    for line in log {
+        info!("{line}");
     }
-    let mut t = tree.0.lock().unwrap();
-    let status = world.0.interface.party_picker;
-    let Some(picker) = t.picker.as_mut() else {
-        return false;
-    };
-    match name {
-        "UnselectPartyMember" | "UnselectPartyMemberMessage" => {
-            if let Ok(slot) = args.trim().parse::<usize>()
-                && !paragon_core::screens::picker_unselect_slot(&world.0, &mut picker.chosen, status, slot)
-            {
-                // Nothing deselected: the Click (0x00767100).
-                t.gui_sounds.push(paragon_core::screens::PICKER_CLICK);
-            }
-        }
-        "ClearPartyPicker" | "ClearPartyPickerMessage" => {
-            // A Click for each slot that deselected nothing (0x00767284).
-            let clicks = paragon_core::screens::picker_clear(&world.0, &mut picker.chosen, status);
-            t.gui_sounds
-                .extend(std::iter::repeat_n(paragon_core::screens::PICKER_CLICK, clicks));
-        }
-        "PanCameraLeft" | "PanCameraLeftMessage" => picker.pans.push(-1.0),
-        "PanCameraRight" | "PanCameraRightMessage" => picker.pans.push(1.0),
-        "SelectPartyMemberUnderCursorMessage" => {
-            if let Some((o, _, _)) = picker.over.clone() {
-                toggle(&world.0, picker, o, status);
-            }
-        }
-        "SubmitPartyChanges" | "SubmitPartyChangesMessage" => {
-            // Ignored while the mode opens (+0xA0, 0x0076708C) or leaves (+0xA1; 0x00767060).
-            if t.picker_phase.opening || t.picker_phase.closing {
-                return true;
-            }
-            // The states and events (DROPPED, ADDED, CLOSED, queued in the engine's order), then the exit.
-            let picker = t.picker.as_ref().unwrap();
-            let offered = paragon_core::screens::picker_offered(&world.0, &picker.order);
-            paragon_core::screens::picker_submit(&mut world.0, &offered, &picker.chosen);
-            handle_message_exit_party_picker_message(&mut t);
-        }
-        // Escape raises no event at all (DAOLib PARTY.md:403).
-        "ExitPartyPickerMessage" => handle_message_exit_party_picker_message(&mut t),
-        _ => return false,
-    }
-    true
+    taken
 }
 
-/// `HandleMessage_ExitPartyPickerMessage` (0x00765960): the cover scene 0x22 shown (its byte cleared, OnShow 0x007281C0), the
-/// closing flag set and its wait begun (+0xD4 = 0); the mode finishes in [`close_step`]. No test of the state: a second exit
-/// shows the scene again and begins the wait again.
-fn handle_message_exit_party_picker_message(t: &mut crate::ui::tree::Tree) {
-    if !t.up(Screen::FadeToBlackLoading) {
-        t.pushed.push(Screen::FadeToBlackLoading);
-    }
-    t.fade_complete = false;
-    t.picker_phase = paragon_core::mode_effects::PartyPickerPhase {
-        closing: true,
-        ..Default::default()
-    };
-}
-
-/// The cover's message: `GUIFadeToBlackLoading.FadeComplete` (the movie's fscommand, load_fade.gfx's string; the message
-/// `FadeCompleteMessage`, handler 0x007281B0) sets the scene's byte at +0xC0. The movie is the sender: the string is in the install's
-/// load_fade.gfx.
+/// The cover's message (paragon-core's `panels::party::fade_message`). True where it was one.
 pub(crate) fn fade_message(message: &str, tree: &SharedTree) -> bool {
-    let name = message.split_once(' ').map_or(message, |(n, _)| n);
-    let name = name.strip_prefix("GUIFadeToBlackLoading.").unwrap_or(name);
-    if matches!(name, "FadeComplete" | "FadeCompleteMessage") {
-        tree.0.lock().unwrap().fade_complete = true;
-        return true;
-    }
-    false
+    paragon_core::panels::party::fade_message(message, &mut tree.0.lock().unwrap())
 }
 
 /// The update's closing step (`GameModePartyPicker::Update` 0x0076C720, [`paragon_core::mode_effects::PartyPickerPhase::update`]): the mode
@@ -429,17 +353,5 @@ mod scene_tests {
         let world = &app.world().resource::<crate::scripting::ScriptWorld>().0;
         assert_eq!(world.interface.game_mode, GameMode::PartyPicker);
         assert!(opened(&app), "the enter ran after the take");
-    }
-
-    /// `GUIPartyPicker::OnShow` 0x0072B5B0 keeps the pause and lifts it; `Close` 0x0072B550 puts it back.
-    #[test]
-    fn the_pickers_scene_lifts_the_pause_and_gives_it_back() {
-        let mut world = crate::scripting::ScriptWorld::default();
-        world.0.set_paused(true);
-        let kept = scene::kept_pause_lifted(&mut world.0);
-        assert!(kept);
-        assert!(!world.0.paused());
-        world.0.set_paused(kept);
-        assert!(world.0.paused());
     }
 }

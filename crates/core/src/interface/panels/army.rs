@@ -55,3 +55,45 @@ pub fn get(army: Option<&ArmyView>, path: &str) -> Option<Option<String>> {
         _ => None,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::interface::tree::Tree;
+
+    #[test]
+    fn the_slots_are_read_by_path() {
+        let tree = Tree {
+            army: Some(ArmyView {
+                action_set: 2,
+                new_action_set: true,
+                enabled: true,
+                slots: vec![ArmySlot {
+                    id: 12,
+                    state: 1,
+                    health: -1,
+                    updated: true,
+                    cooldown_time: f32::MAX,
+                    cooldown_percent: f32::MIN_POSITIVE,
+                }],
+            }),
+            ..Default::default()
+        };
+        assert_eq!(tree.get("ArmyControl.ActionSet").as_deref(), Some("2"));
+        assert_eq!(tree.get("ArmyControl.NewActionSet").as_deref(), Some("1"));
+        assert_eq!(tree.get("ArmyControl.Armies.0.ArmyId").as_deref(), Some("12"));
+        assert_eq!(tree.get("ArmyControl.Armies.0.Updated").as_deref(), Some("1"));
+        assert_eq!(tree.get("ArmyControl.Armies.3.ArmyId").as_deref(), Some("0"));
+        assert_eq!(tree.get("ArmyControl.Armies.3.Health").as_deref(), Some("-1"));
+        // The cooldown the action has left (ArmyInfo +0xA0, +0xB0), 0 for a slot with none.
+        assert_eq!(
+            tree.get("ArmyControl.Armies.0.CooldownTime"),
+            Some(f32::MAX.to_string())
+        );
+        assert_eq!(
+            tree.get("ArmyControl.Armies.0.CooldownPercent"),
+            Some(f32::MIN_POSITIVE.to_string())
+        );
+        assert_eq!(tree.get("ArmyControl.Armies.3.CooldownPercent").as_deref(), Some("0"));
+    }
+}

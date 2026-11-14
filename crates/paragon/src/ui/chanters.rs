@@ -25,9 +25,6 @@ use crate::ui::gui::SharedTree;
 use crate::ui::tree::Screen;
 use bevy::prelude::*;
 
-/// The entries' list, as the movie names it.
-pub use paragon_core::panels::chanters::{count, get};
-
 /// The board screen's close: the board let go (the movie's FinishScene has asked for it already, unless the movie is not played).
 pub(crate) fn close(cx: &mut crate::ui::gui::Cx) {
     cx.tree.0.lock().unwrap().chanters = None;
@@ -107,49 +104,4 @@ pub(crate) fn message(
         _ => return false,
     }
     true
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use paragon_core::{ChanterBoard, ChanterEntry, panels::chanters::ENTRIES};
-
-    #[test]
-    fn the_movie_reads_the_board_and_its_accept_is_seen_at_once() {
-        let board = ChanterBoard {
-            header: "Lothering".into(),
-            entries: vec![
-                ChanterEntry {
-                    plot_name: "Bears".into(),
-                    journal_text: "Kill them".into(),
-                    plot_res_ref: "lot100pt_bears".into(),
-                    ..ChanterEntry::default()
-                },
-                ChanterEntry {
-                    accepted: true,
-                    ..ChanterEntry::default()
-                },
-            ],
-            ..ChanterBoard::default()
-        };
-        assert_eq!(get(&board, &["Header"]).as_deref(), Some("Lothering"));
-        assert_eq!(
-            get(&board, &["ChanterEntries", "0", "PlotName"]).as_deref(),
-            Some("Bears")
-        );
-        assert_eq!(get(&board, &["ChanterEntries", "0", "Accepted"]).as_deref(), Some("0"));
-        assert_eq!(get(&board, &["ChanterEntries", "1", "Accepted"]).as_deref(), Some("1"));
-        assert_eq!(get(&board, &["ChanterEntries", "2", "PlotName"]), None);
-        assert_eq!(count(Some(&board), ENTRIES), Some(2));
-        assert_eq!(count(None, ENTRIES), Some(0));
-        assert_eq!(count(Some(&board), "Journal.PlotList"), None);
-        let tree = crate::ui::tree::Tree {
-            chanters: Some(board),
-            ..Default::default()
-        };
-        assert_eq!(
-            tree.get("Journal.ChanterBoard.ChanterEntries.1.Accepted").as_deref(),
-            Some("1")
-        );
-    }
 }

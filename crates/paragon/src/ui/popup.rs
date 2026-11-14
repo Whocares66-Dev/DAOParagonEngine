@@ -55,7 +55,7 @@ const BUTTON_COLUMNS: [&str; BUTTONS] = ["Button1", "Button2", "Button3", "Butto
 /// The `popups` table (m2da_base's ID).
 const POPUPS: i32 = 207;
 
-pub(crate) use paragon_core::panels::popup::{PendingShown, gate, show_pending_dialog_box, shows_pending, unset};
+pub(crate) use paragon_core::panels::popup::{PendingShown, gate, show_pending_dialog_box, shows_pending};
 
 /// The script box waiting, shown when no box is up and the mode runs the pending box: written under `GUIPopupLayer` and shown
 /// by the popup movie, which takes the pointer and the keys until a button is pressed.

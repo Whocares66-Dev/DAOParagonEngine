@@ -43,19 +43,15 @@ use paragon_core::panels::tactics::{
     save_preset,
 };
 use paragon_core::script_commands::{SET_CREATURE_PROPERTY, SET_TACTIC_PRESET_ID};
-use paragon_core::{TACTIC_USE_ITEM, Tactic, TacticsData};
+use paragon_core::{TACTIC_USE_ITEM, TacticsData};
 use std::collections::HashMap;
 use std::sync::Mutex;
 
-pub use paragon_core::panels::tactics::{Lists, TOKEN, Tables, count, name_of, set};
+pub use paragon_core::panels::tactics::{Lists, TOKEN, Tables, name_of, set};
 
 /// The creatures whose `RefreshTacticsData` came (with its flag), run against the world at the next sync: the movie's
 /// message reaches the tree, the items are the world's.
 static REFRESH: Mutex<Vec<(u32, bool)>> = Mutex::new(Vec::new());
-
-/// What the item refresh gave each item a row uses (`ItemName` +0xD8, `ItemIcon` +0x100), by its resref: the screen's to
-/// show (the scripts read neither).
-static SHOWN: Mutex<Option<HashMap<String, (String, String)>>> = Mutex::new(None);
 
 /// The tables read once from the install, on the movie's first ask.
 pub fn make(tables: &mut Tables, install: &daolib_sys::Index) {
@@ -80,11 +76,6 @@ pub fn ability_columns(tables: &Tables, install: &daolib_sys::Index, a: i32) -> 
             .and_then(|c| c.number())
             .unwrap_or(0.0) as i32
     })
-}
-
-/// A path below `GUI.SelectedChar.Tactics`, for the creature `id`.
-pub fn get(id: u32, t: &TacticsData, rest: &[&str]) -> Option<String> {
-    paragon_core::panels::tactics::get(id, t, rest, &shown)
 }
 
 /// The screen's messages that touch only the rows, taken as the movie sends them (it reads the rows straight after:
@@ -211,7 +202,7 @@ pub fn apply_pending(
         }
         let rows = paragon_core::tactics_of(world, who);
         if let (Some((install, talks)), Some(rows)) = (look, rows.as_ref()) {
-            shown_items(world, install, talks, rows, flag);
+            shown_items(world, install, talks, rows, flag, &mut tree.tactic_items);
         }
         if let Some(m) = tree.members.iter_mut().find(|m| m.id == who) {
             m.tactics = rows;
@@ -221,16 +212,16 @@ pub fn apply_pending(
 
 /// The item refresh's `ItemName` and `ItemIcon` of each Use Item row (0x007ACDF0): of a live item, its template's
 /// LocalizedName and Icon, else its base item's NameStrRef and DefaultIcon (as the inventory's items are named); of a
-/// gone one, with the message's flag, the saved resref's template (0x007532E0). Kept by resref.
+/// gone one, with the message's flag, the saved resref's template (0x007532E0). Kept by resref, in the tree
+/// (`Tree::tactic_items`).
 fn shown_items(
     world: &paragon_core::World,
     install: &daolib_sys::Index,
     talks: &crate::conversation::dialogue::Talks,
     rows: &TacticsData,
     flag: bool,
+    shown: &mut HashMap<String, (String, String)>,
 ) {
-    let mut shown = SHOWN.lock().unwrap();
-    let shown = shown.get_or_insert_with(HashMap::new);
     for e in rows
         .entries
         .iter()
@@ -265,20 +256,6 @@ fn shown_items(
             .unwrap_or_default();
         shown.insert(e.item_resref.to_ascii_lowercase(), (name, icon));
     }
-}
-
-/// A row's `ItemName` (or `ItemIcon`) as the refresh last set it: blank but for a Use Item row with an item's resref.
-fn shown(e: &Tactic, name: bool) -> String {
-    if e.command != TACTIC_USE_ITEM || e.item_resref.is_empty() {
-        return String::new();
-    }
-    SHOWN
-        .lock()
-        .unwrap()
-        .as_ref()
-        .and_then(|s| s.get(&e.item_resref.to_ascii_lowercase()))
-        .map(|(n, i)| if name { n.clone() } else { i.clone() })
-        .unwrap_or_default()
 }
 
 /// Each frame before the tree is made again: the screen's writes into the world.
@@ -370,8 +347,15 @@ pub(crate) fn message(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A path below `GUI.SelectedChar.Tactics` with no item names found.
+    fn get(id: u32, t: &TacticsData, rest: &[&str]) -> Option<String> {
+        paragon_core::panels::tactics::get(id, t, rest, &|_, _| String::new())
+    }
+
     use crate::ui::tree::Member;
     use paragon_core::OBJECT_INVALID;
+    use paragon_core::Tactic;
 
     fn data() -> TacticsData {
         TacticsData {

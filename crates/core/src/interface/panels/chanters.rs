@@ -27,3 +27,48 @@ pub fn get(board: &ChanterBoard, rest: &[&str]) -> Option<String> {
 pub fn count(board: Option<&ChanterBoard>, path: &str) -> Option<usize> {
     (path == ENTRIES).then(|| board.map_or(0, |b| b.entries.len()))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ChanterEntry;
+
+    #[test]
+    fn the_movie_reads_the_board_and_its_accept_is_seen_at_once() {
+        let board = ChanterBoard {
+            header: "Lothering".into(),
+            entries: vec![
+                ChanterEntry {
+                    plot_name: "Bears".into(),
+                    journal_text: "Kill them".into(),
+                    plot_res_ref: "lot100pt_bears".into(),
+                    ..ChanterEntry::default()
+                },
+                ChanterEntry {
+                    accepted: true,
+                    ..ChanterEntry::default()
+                },
+            ],
+            ..ChanterBoard::default()
+        };
+        assert_eq!(get(&board, &["Header"]).as_deref(), Some("Lothering"));
+        assert_eq!(
+            get(&board, &["ChanterEntries", "0", "PlotName"]).as_deref(),
+            Some("Bears")
+        );
+        assert_eq!(get(&board, &["ChanterEntries", "0", "Accepted"]).as_deref(), Some("0"));
+        assert_eq!(get(&board, &["ChanterEntries", "1", "Accepted"]).as_deref(), Some("1"));
+        assert_eq!(get(&board, &["ChanterEntries", "2", "PlotName"]), None);
+        assert_eq!(count(Some(&board), ENTRIES), Some(2));
+        assert_eq!(count(None, ENTRIES), Some(0));
+        assert_eq!(count(Some(&board), "Journal.PlotList"), None);
+        let tree = crate::interface::tree::Tree {
+            chanters: Some(board),
+            ..Default::default()
+        };
+        assert_eq!(
+            tree.get("Journal.ChanterBoard.ChanterEntries.1.Accepted").as_deref(),
+            Some("1")
+        );
+    }
+}

@@ -1,7 +1,10 @@
 //! The area map and the world map as the movies read them (`MapView`, `WorldMapView`), the minimap's rim (`ClampToMapRadius` 0x0060BDE0) and
 //! the creatures the maps list (`CCParty::UpdateHostileIndicators` 0x00633E10). Moved from the app's ui/map.rs (#392).
 
-use crate::views::PinView;
+use crate::interface::tree::{Screen, Tree};
+use crate::views::{Invoke, PinView};
+use crate::{GameMode, World};
+use std::collections::HashMap;
 
 /// The picture of an area's map and where it lies.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -337,6 +340,231 @@ pub fn map_creatures(w: &crate::World, members: &[u32], controlled: u32) -> Vec<
     }
     list.push(controlled);
     list
+}
+
+/// Where a leg of a travel is: none, the pre-transition sent and the load not yet begun, or the load under way (GM_LOADING).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Leg {
+    #[default]
+    None,
+    Sent,
+    Loading,
+}
+
+/// The batches the movies are given: the full map's and the minimap's, as `UpdateSharedMapCreatures` builds them.
+#[derive(Clone, Default)]
+pub struct Built {
+    pub ids: Vec<i32>,
+    pub positions: Vec<f32>,
+    pub flags: Vec<i32>,
+    pub minimap_positions: Vec<f32>,
+    pub minimap_flags: Vec<i32>,
+}
+
+/// `DragonAgeGUISystem::UpdateSharedMapCreatures` (0x00610D50): element 0 is the camera (the pivot's place on the map, the
+/// way it looks), then each listed creature at its icon's place (`UpdateMapIconPosition` over the time since the last build),
+/// the icon's turn 0 inside the rim (the creature's facing is not sent), its id and `GetMinimapFlags`. The minimap's list
+/// puts those past its rim on it (`ClampToMapRadius` about the pivot, 73 for the minimap and 0 for the full map).
+pub fn update_shared_map_creatures(
+    w: &World,
+    map: &AreaMap,
+    pivot: (f32, f32),
+    look: f32,
+    dt: f32,
+    scale: f32,
+    shown: &mut HashMap<u32, Option<(f32, f32)>>,
+) -> Built {
+    let area = w.get(w.hero()).map(|h| h.area);
+    let (px, py) = map.world_to_map_position(pivot.0, pivot.1);
+    let mut b = Built {
+        ids: vec![0],
+        positions: vec![px, py, look],
+        flags: vec![0],
+        ..Built::default()
+    };
+    b.minimap_positions = b.positions.clone();
+    b.minimap_flags = b.flags.clone();
+    let members = crate::party_members(w);
+    let controlled = crate::controlled(w);
+    for id in map_creatures(w, &members, controlled) {
+        let Some(o) = w.get(id) else { continue };
+        if o.kind != crate::ObjectType::Creature || Some(o.area) != area {
+            continue;
+        }
+        let at = update_map_icon_position(
+            shown.entry(id).or_default(),
+            (o.position.x, o.position.y),
+            dt,
+            w.paused(),
+        );
+        let (x, y) = map.world_to_map_position(at.0, at.1);
+        // `GetMinimapFlags` (0x006A4270): hostile, in the party, shown as an ally (ShowAsAllyOnMap), the controlled one.
+        // CALL 0x00611201 in 0x00610D50 (`UpdateSharedMapCreatures`).
+        let base = crate::get_minimap_flags(w, id, controlled);
+        // The full map has no rim (radius 0): everything is inside.
+        let ((fx, fy, fh), _) = clamp_to_map_radius((x, y), (px, py), scale, 0.0);
+        b.ids.push(id as i32);
+        b.positions.extend([fx, fy, fh]);
+        b.flags.push(base | (1 << 4));
+        // The minimap's own: the rim's rule once it has been told its scale (0x0067A370), else everything inside.
+        let ((mx, my, mh), inside) = if scale > 0.0 {
+            clamp_to_map_radius((x, y), (px, py), scale, MINIMAP_RADIUS)
+        } else {
+            ((x, y, 0.0), true)
+        };
+        b.minimap_positions.extend([mx, my, mh]);
+        b.minimap_flags.push(base | (i32::from(inside) << 4));
+    }
+    b
+}
+
+/// The area load's events: AREALOAD_PRELOADEXIT 38, POSTLOADEXIT 39 and AREALOAD_SPECIAL 40, and the three a load from a save
+/// raises in their place, 41 to 43 (script.ldf's `EVENT_TYPE_*`; `World::world_map_load_waits` says which the load holds).
+const FIRST_AREA_LOAD_EVENT: i32 = 38;
+const LAST_AREA_LOAD_EVENT: i32 = 43;
+
+/// The world map's messages: a click on a pin travels (`GameModeController.AreaTransition <area> <pin>`: the script world is asked
+/// for the travel's first event); the screen's close is told. True where it was one; what the host's log is told goes to `log`.
+pub fn message(message: &str, t: &mut Tree, world: &mut World, log: &mut Vec<String>) -> bool {
+    let (name, args) = message.split_once(' ').unwrap_or((message, ""));
+    match name {
+        // BeginTravelFromAreaTransition (0x00700CA0, from the handler 0x007180E0): the source area's string and the destination's
+        // index in the primary map's pins, as the movie sends them (the screen's pins are that list in its order).
+        "GameModeController.AreaTransition" => {
+            let mut a = args.split_whitespace();
+            let source = a.next().unwrap_or("");
+            let index = a.next().and_then(|i| i.parse::<usize>().ok());
+            let tag = index.and_then(|i| t.worldmap.pins.get(i).map(|p| p.tag.clone()));
+            match index {
+                Some(i) if world.world_map_travel(source, i) => {
+                    log.push(format!("world map: travel to {tag:?} from {source}"));
+                }
+                Some(_) => {}
+                None => log.push(format!("world map: no pin {args}")),
+            }
+        }
+        // The screen was closed (WorldMapClosedMessage): the movie's `FinishScene` sends 1 when a pin's click closed it
+        // (`m_bClosedByTravel`), else 0, a cancel.
+        "WorldMap.WorldMapClosed" => world.world_map_closed(i32::from(args.trim() == "1")),
+        // The movie has begun to animate the route (`AnimatePathStart`): the leg's event or transition, the load holding until
+        // the movie is done.
+        "WorldMap.WorldMapPreTransition" => {
+            if world.world_map_pre_transition() {
+                world.set_world_map_animating(true);
+                t.map_leg = Leg::Sent;
+                t.map_motion = None;
+                t.map_notified = false;
+            }
+        }
+        // The toggle button (worldmap.gfx `ToggleMapButton_mc`, enabled while `WorldMap.SecondaryMap` is not 0): the engine
+        // swaps the two maps (0x00701240 → 0x00700E00, SetPrimary then SetSecondary with their refresh, which notifies the
+        // attribute). The movie's observer of `WorldMap.PrimaryMap.Type` then loads the other picture and lays out its name,
+        // the button's tooltip and the pins (`DetectPrimaryMapChanged` → `UpdateWorldMapImage` → `UpdateWorldMap`), the view
+        // being made again from the new primary.
+        "WorldMap.WorldMapSwapMaps" => {
+            if world.world_map_swap_maps() {
+                log.push("world map: the primary and secondary maps swapped".to_owned());
+            }
+        }
+        // `CCArea::HandleMessage_OnMinimapScaleChangedMessage` (0x0067A370): the float is kept at the area's +0x574.
+        "Area.OnMinimapScaleChanged" => {
+            if let Some(scale) = args.split_whitespace().next().and_then(|a| a.parse::<f32>().ok()) {
+                t.minimap_scale = scale;
+            }
+        }
+        _ => return false,
+    }
+    true
+}
+
+/// A leg of a travel as the engine runs it (DAOLib arrays.md, "A journey as the engine runs it"; the movie's WorldMap.as). The
+/// movie observes `GUITravelStatus`; when the travel begins it draws the route (`TravelPath*RandomEncounter`), sends the
+/// pre-transition and animates the route's points one by one, half a second each, while the leg's area loads behind it. The
+/// load holds in its step 7, before POSTLOADEXIT, while the movie is travelling (`GetTravelling`, `GetAnimating`, asked each
+/// frame by the host); once the route is drawn and the load has come to that step the movie is told the area is loaded
+/// (`AreaLoadedNotify`), animates the last point (a random encounter's, five seconds) and stops travelling, and the load goes on.
+/// When the load is over the world map, the load's screen, is hidden: its `FinishScene` sends `WorldMapClosed`, which clears
+/// the travelling flag event 103 is raised under, so 103 is raised on the encounter's load and on the destination's. Each leg
+/// closes after its own load; a random encounter's `WorldMapCompleteRandomEncounter` opens the screen again for the next, whose
+/// movie draws the route to the encounter and animates the rest.
+///
+/// Without the movie (it is not played) there is nothing to animate: the pre-transition is sent here at once, the screen goes,
+/// and the close is told after the load.
+///
+/// `leg` and `area` are the poll's own between frames (the leg without the movie, the party's area last seen); what the
+/// host's log is told goes to `log`.
+pub fn travel(t: &mut Tree, world: &mut World, leg: &mut Leg, area: &mut u32, log: &mut Vec<String>) {
+    let mode = world.interface.game_mode;
+    if t.map_movie {
+        // An area load under way: the loading mode, or its load events still to run (a cutscene its scripts start can take the
+        // mode from it, and a transition can be made and loaded within a frame: the party's area has changed).
+        let w = &*world;
+        let here = w.get(w.hero()).map_or(0, |h| h.area);
+        let moved = std::mem::replace(area, here) != here;
+        let loading =
+            mode == GameMode::Loading || (FIRST_AREA_LOAD_EVENT..=LAST_AREA_LOAD_EVENT).any(|kind| w.has_queued(kind));
+        match t.map_leg {
+            // A load the scripts began with the screen up and no travel (`sp_module_travel` going straight back from the camp to
+            // where the party left for it) is not the load's screen (0x006C6060 wants a travel state): GameModeGUI's leave
+            // (0x007188C0) pops the screen as the mode changes, which the host's screen pause does.
+            Leg::Sent if loading || moved => {
+                t.map_leg = Leg::Loading;
+                log.push("world map: the leg's area loads".to_owned());
+            }
+            _ => {}
+        }
+        if t.map_leg == Leg::Loading && !loading {
+            t.map_leg = Leg::None;
+            log.push("world map: the leg's load is over: the screen closes".to_owned());
+            // The loading mode's end hides its screen: `GameModeLoading::Leave` (0x006C5A00) closes the scene it kept (+0x14C) through
+            // the GUI system's `CloseScene` (0x00606650, the call at 0x006C5A3E).
+            if matches!(t.screen, Screen::WorldMap | Screen::FadeMap) && !t.closing {
+                t.closing = true;
+            }
+        }
+        if t.map_leg == Leg::None {
+            return;
+        }
+        let Some((travelling, animating)) = t.map_motion else {
+            return;
+        };
+        // 0x0072EDC0 (read in the GOG exe), polled by the load's step 7 (0x006C91F2..0x006C9233, while the load's screen is the
+        // world map and its scene is up; the game paused, 0x005D6740(1, 0)): `GetTravelling`; not travelling is done. Else
+        // `GetAnimating`; not animating, it Invokes `AreaLoadedNotify` and waits on. The engine Invokes it at every poll that
+        // finds the movie so; here the Invoke reaches the movie a frame later, so it is sent once a leg (a second, made before
+        // the first has run, would find the movie past its route and stop it short).
+        if world.interface.world_map.animating != travelling {
+            log.push(format!(
+                "world map: the movie travelling {travelling}, animating {animating}"
+            ));
+        }
+        world.set_world_map_animating(travelling);
+        if travelling && !animating && !t.map_notified && world.world_map_load_waits() {
+            t.map_notified = true;
+            log.push("world map: the route is drawn and the load waits: AreaLoadedNotify".to_owned());
+            t.invokes.push(Invoke::new("worldmap", "WorldMap", "AreaLoadedNotify"));
+        }
+        return;
+    }
+    match *leg {
+        Leg::Sent if mode == GameMode::Loading => *leg = Leg::Loading,
+        Leg::Loading if mode != GameMode::Loading => {
+            *leg = Leg::None;
+            world.world_map_closed(1);
+        }
+        _ => {}
+    }
+    if world.interface.world_map.travel.state == 0 || world.interface.world_map.travel.started {
+        return;
+    }
+    if !world.interface.world_map.open {
+        return;
+    }
+    if !world.world_map_pre_transition() {
+        return;
+    }
+    *leg = Leg::Sent;
+    t.hide_all();
 }
 
 #[cfg(test)]
@@ -771,5 +999,82 @@ mod gui_host_tests {
         let (x, _) = crate::panels::map::update_map_icon_position(&mut shown, (2.0, 0.0), 0.1, false);
         // t = speed * dt / d = 6 * 0.1 / 2.
         assert!((x - 0.6).abs() < 1e-4);
+    }
+}
+
+#[cfg(test)]
+mod travel_tests {
+    use super::*;
+
+    /// `EVENT_TYPE_POSTLOADEXIT`: the area load's event that step 7 holds.
+    const POSTLOADEXIT: i32 = 39;
+
+    /// An area load come to its step 7 (its POSTLOADEXIT queued, nothing before it) with the world map its screen and up, a
+    /// leg under way, and the world map's movie's last answers to `GetTravelling` and `GetAnimating` (`None`: no movie).
+    /// Runs the poll ([`travel`]) once and gives whether the load then holds its POSTLOADEXIT, and whether
+    /// `WorldMap.AreaLoadedNotify` was sent.
+    fn poll(motion: Option<(bool, bool)>) -> (bool, bool) {
+        let mut world = World::default();
+        let mut e = crate::EventData::new(POSTLOADEXIT);
+        e.target = world.module();
+        let at = world.now;
+        world.queue(crate::Queued {
+            at,
+            event: e,
+            script: None,
+        });
+        world.set_world_map_load_screen(true);
+        let mut t = Tree {
+            map_movie: motion.is_some(),
+            map_leg: Leg::Sent,
+            map_motion: motion,
+            ..Default::default()
+        };
+        let (mut leg, mut area, mut log) = (Leg::None, 0, Vec::new());
+        travel(&mut t, &mut world, &mut leg, &mut area, &mut log);
+        let notified = t
+            .invokes
+            .iter()
+            .any(|c| c.movie == "worldmap" && c.object == "WorldMap" && c.method == "AreaLoadedNotify");
+        // The load's step 7 then: POSTLOADEXIT, the one event queued, is held while the poll answers not done.
+        let held = world.next_due().is_none();
+        (held, notified)
+    }
+
+    /// 0x0072EDC0: no movie named "WorldMap" (FindMovie null, 0x0072EE26) answers done (1): the load is not held and nothing
+    /// is invoked.
+    #[test]
+    fn poll_travel_done_0x0072edc0_with_no_movie_is_done() {
+        let (held, notified) = poll(None);
+        assert!(!held);
+        assert!(!notified);
+    }
+
+    /// 0x0072EDC0: a movie not travelling (GetTravelling false, 0x0072EE70) answers done whatever GetAnimating says, and
+    /// AreaLoadedNotify is not sent.
+    #[test]
+    fn poll_travel_done_0x0072edc0_not_travelling_is_done() {
+        for animating in [false, true] {
+            let (held, notified) = poll(Some((false, animating)));
+            assert!(!held, "animating {animating}");
+            assert!(!notified, "animating {animating}");
+        }
+    }
+
+    /// 0x0072EDC0: travelling and animating answers not done (0, 0x0072EE8B): the load holds and nothing is invoked.
+    #[test]
+    fn poll_travel_done_0x0072edc0_travelling_and_animating_holds_the_load() {
+        let (held, notified) = poll(Some((true, true)));
+        assert!(held);
+        assert!(!notified);
+    }
+
+    /// 0x0072EDC0: travelling and no longer animating invokes `WorldMap.AreaLoadedNotify` (0x0072EE86) and still answers not
+    /// done: the load holds that poll.
+    #[test]
+    fn poll_travel_done_0x0072edc0_travelling_not_animating_notifies_and_holds() {
+        let (held, notified) = poll(Some((true, false)));
+        assert!(notified);
+        assert!(held);
     }
 }

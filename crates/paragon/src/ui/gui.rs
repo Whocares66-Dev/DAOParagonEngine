@@ -3471,7 +3471,7 @@ fn drive(
                 t.floaty_ready = true;
                 std::mem::take(&mut t.floaty)
             };
-            batch.deliver(gui);
+            crate::ui::floaty::deliver(batch, gui);
         }
         // The area map's batch of creatures, as the engine pushes it (`SharedMap.Batch*`), then the movie's update.
         //
