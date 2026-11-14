@@ -5959,6 +5959,27 @@ mod tests {
         assert!(!w.hostile(3, 10));
     }
 
+    /// `HostilityRow::IsHostileTo` (0x0064B810) answers false for a group its row does not hold (`FindGroupIndex` -1,
+    /// 0x0064B81F): one lower than, between and higher than the row's groups alike.
+    #[test]
+    fn is_hostile_to_0x0064b810_answers_false_for_a_group_not_held() {
+        let mut w = World::default();
+        w.restore_hostility(&[(10, vec![3, 7])]);
+        for lower in [1, 5, 9] {
+            assert!(!w.hostile(10, lower), "{lower} not held");
+        }
+    }
+
+    /// Its callers (`GetGroupHostility` 0x0064B9A0) ask the row of the higher group whether it holds the lower: a row's
+    /// listing of a higher group is never asked, so a save's row listing one leaves the pair not hostile.
+    #[test]
+    fn is_hostile_to_0x0064b810_is_asked_of_the_higher_groups_row() {
+        let mut w = World::default();
+        w.restore_hostility(&[(3, vec![10])]);
+        assert!(!w.hostile(3, 10));
+        assert!(!w.hostile(10, 3));
+    }
+
     /// `RemoveHostileGroup` (0x0064BB10) takes a held group out of the row (found at 0x0064BB1E, removed at 0x0064BB2C), so
     /// `SetGroupHostility`'s not-hostile set (0x0064C0DA) leaves the pair not hostile, asked either way round.
     #[test]
