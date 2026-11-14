@@ -436,6 +436,44 @@ mod tests {
         }
     }
 
+    /// A slot below 7 keeps the byte written to it, any byte, and a later write replaces it (0x00747D9F).
+    #[test]
+    fn set_slot_heraldry_keeps_the_byte_for_a_slot_below_seven() {
+        let mut looks = SlotLooks::default();
+        for slot in 0..APPEARANCE_SLOTS as u8 {
+            looks.set_slot_heraldry(slot, 20 + slot);
+            assert_eq!(looks.heraldry[usize::from(slot)], Some(20 + slot), "slot {slot}");
+        }
+        looks.set_slot_heraldry(6, 0);
+        assert_eq!(looks.heraldry[6], Some(0));
+        looks.set_slot_heraldry(6, 0xFF);
+        assert_eq!(looks.heraldry[6], Some(0xFF));
+    }
+
+    /// Writing one slot's heraldry leaves every other slot's heraldry, and every slot's base item, variation and material.
+    #[test]
+    fn set_slot_heraldry_changes_only_that_slots_heraldry() {
+        let mut looks = SlotLooks::default();
+        looks.set_slot_from_item(4, 12, 1, 2, 3); // the chest: appearance slot 0
+        let before = looks;
+        looks.set_slot_heraldry(3, 9);
+        let mut want = before;
+        want.heraldry[3] = Some(9);
+        assert_eq!(looks, want);
+    }
+
+    /// A slot of 7 or more, compared unsigned, keeps nothing (0x00747D94, 0x00747D96).
+    #[test]
+    fn set_slot_heraldry_keeps_nothing_past_the_slots() {
+        let mut looks = SlotLooks::default();
+        looks.set_slot_heraldry(6, 1);
+        let before = looks;
+        for slot in [7, 8, 0x7F, 0x80, NO_SLOT] {
+            looks.set_slot_heraldry(slot, 2);
+            assert_eq!(looks, before, "slot {slot}");
+        }
+    }
+
     #[test]
     fn a_model_scale_is_all_three_columns_or_none() {
         let row = |missing: &'static str| {
