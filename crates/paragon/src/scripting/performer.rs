@@ -457,8 +457,11 @@ pub(super) fn additive_animations(
                 // or 2, whose Done is `FadeOutFinishedAnimation` (0x00694E90): weight 0 at once (blend -1.0, `SetImmediate`)
                 // and the clip stopped, so there is no fall (the clip stopping above).
                 // The equip overlay's BlendStart (event 11 of its `.evt`) fades it out (`CCObject::OnAnimEventBlendStart`
-                // 0x00696BD0: weight 1e-6 at a 3.0 blend, for a state 1 or 2 row); the flinch's clip is not read for one.
-                let blend_start = (slot != 0)
+                // 0x00696BD0: weight 1e-6 at a 3.0 blend, for an override or additive clip); a normal clip's is its Done,
+                // which hands on only the current clip, so a layer goes on. The flinch's clip is not read for one.
+                let fades = paragon_core::performing::on_anim_event_blend_start(performer.kinds.of(node))
+                    == paragon_core::performing::BlendStart::Fade;
+                let blend_start = (slot != 0 && fades)
                     .then(|| performer.drawing.map(|d| d.1))
                     .flatten()
                     .and_then(|row| performer.events.get(&row))
@@ -2753,6 +2756,11 @@ mod figure_tests {
             performer.exploring = Some(stance_of(1.54));
             performer.fighting = Some(stance_of(4.66));
             performer.clips.insert(108, (AnimationNodeIndex::new(2), 1.0));
+            // The equip overlay is an override clip: PlayOverlayAnimation (0x00696B50) plays no other.
+            performer.kinds.insert(
+                AnimationNodeIndex::new(2),
+                paragon_core::animation::clip_set::Sampling::Override,
+            );
             performer.walk = Some((AnimationNodeIndex::new(3), 1.0));
         }
         app.world_mut()
@@ -2831,6 +2839,11 @@ mod figure_tests {
                 performer.clips.insert(108, (AnimationNodeIndex::new(2), 1.0));
                 // mh_c.stf_o_ent.evt: EquipR at 0.2 s and BlendStart (11) at 0.23 s.
                 performer.events.insert(108, vec![(0.2, 3), (0.23, 11)]);
+                // The equip overlay is an override clip: PlayOverlayAnimation (0x00696B50) plays no other.
+                performer.kinds.insert(
+                    AnimationNodeIndex::new(2),
+                    paragon_core::animation::clip_set::Sampling::Override,
+                );
                 performer.walk = Some((AnimationNodeIndex::new(3), 1.0));
                 performer.carrying.moving = true;
             }

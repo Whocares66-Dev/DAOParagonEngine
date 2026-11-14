@@ -462,11 +462,31 @@ pub const EVENT_BLEND_START: i32 = 11;
 /// The weight a blend of 3.0 (`CCObject::OnAnimEventBlendStart` 0x00696BD0: `SetWeightById(id, 1e-6, 3.0)`) leaves a layer at.
 pub const BLEND_START_WEIGHT: f32 = 1e-6;
 
+/// What a clip's BlendStart does (`CCObject::OnAnimEventBlendStart` 0x00696BD0).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BlendStart {
+    /// The row's weight to [`BLEND_START_WEIGHT`] at a 3.0 blend (`SetWeightById` 0x00A5C840 at 0x00696C22); the event is
+    /// handled (1).
+    Fade,
+    /// The object's `OnAnimEventAnimationDone` (slot 0xCC, 0x00696C50, at 0x00696C3B), its answer the event's: the clip is
+    /// done there, as at its end (Done hands on only a clip still current).
+    Done,
+}
+
+/// `CCObject::OnAnimEventBlendStart` (0x00696BD0): a BlendStart of a clip its tree flags override or additive
+/// (`AnimBase::GetAnimationState` 0x00A5E8A0 answering 1 or 2, 0x00696BF4 and 0x00696C01) fades it; any other clip's is
+/// its Done.
+pub fn on_anim_event_blend_start(sampling: Sampling) -> BlendStart {
+    match sampling {
+        Sampling::Override | Sampling::Additive => BlendStart::Fade,
+        Sampling::Normal => BlendStart::Done,
+    }
+}
+
 /// A layer's weight `t` seconds after it began as [`layer_weight`] gives it, and once its BlendStart has come (at
 /// `blend_start`, seconds from the clip's start; `None` for a clip with none) falling from what it had then at the 3.0 blend's
 /// rate, as the rise runs (the rate is the blend a second: `WeightTween::SetLinear` 0x00815130), to [`BLEND_START_WEIGHT`]. Only an override
-/// or additive row (animation state 1 or 2, `AnimBase::GetAnimationState` 0x00A5E8A0) fades; any other clip's BlendStart is the
-/// object's slot 52, which no object here has a rule for.
+/// or additive clip fades ([`on_anim_event_blend_start`]); any other clip's BlendStart is its Done.
 pub fn layer_weight_fading(t: f32, upper: bool, blend_start: Option<f32>) -> f32 {
     let weight = layer_weight(t, upper);
     match blend_start {
@@ -1137,6 +1157,42 @@ pub fn own_clip(row: i32, file: Option<String>, pause: Option<&str>) -> Option<S
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `OnAnimEventBlendStart` 0x00696BD0: an override clip's BlendStart (`GetAnimationState` 1, 0x00696BF4) fades it.
+    #[test]
+    fn on_anim_event_blend_start_fades_an_override_clip() {
+        assert_eq!(on_anim_event_blend_start(Sampling::Override), BlendStart::Fade);
+    }
+
+    /// 0x00696C01: an additive clip's BlendStart (`GetAnimationState` 2) fades it too.
+    #[test]
+    fn on_anim_event_blend_start_fades_an_additive_clip() {
+        assert_eq!(on_anim_event_blend_start(Sampling::Additive), BlendStart::Fade);
+        // A clip with both flags is the additive list's (`Sampling::of`) and fades as either.
+        assert_eq!(on_anim_event_blend_start(Sampling::of(true, true)), BlendStart::Fade);
+    }
+
+    /// 0x00696C3B: a normal clip's BlendStart is its Done (slot 0xCC, 0x00696C50), not a fade.
+    #[test]
+    fn on_anim_event_blend_start_is_a_normal_clips_done() {
+        assert_eq!(on_anim_event_blend_start(Sampling::Normal), BlendStart::Done);
+        assert_eq!(on_anim_event_blend_start(Sampling::of(false, false)), BlendStart::Done);
+    }
+
+    /// 0x00696C22: the fade is to 1e-6 (0x00B0EC30), not 0, so the layer stays on to its clip's end; it falls at the 3.0
+    /// blend's rate (0x00AE7130), a third of a second from full weight.
+    #[test]
+    fn on_anim_event_blend_start_fades_to_a_millionth_not_to_zero() {
+        // An upper layer at full weight when its BlendStart comes at 0.5 s.
+        let at = 0.5;
+        assert_eq!(layer_weight_fading(at, true, Some(at)), OVERRIDE_WEIGHT);
+        // Halfway down after a sixth of a second.
+        let half = layer_weight_fading(at + 1.0 / 6.0, true, Some(at));
+        assert!((half - 0.5).abs() < 1e-4, "{half}");
+        // Long after: held at the floor, never 0.
+        assert_eq!(layer_weight_fading(at + 10.0, true, Some(at)), BLEND_START_WEIGHT);
+        assert!(BLEND_START_WEIGHT > 0.0);
+    }
 
     /// `PlayOverlayAnimation` 0x00696B50: a clip its tree flags override (`GetAnimationState` 1, 0x00696B6A) is played.
     #[test]
