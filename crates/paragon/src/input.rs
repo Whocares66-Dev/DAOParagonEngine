@@ -46,6 +46,7 @@ impl Plugin for InputPlugin {
             .init_resource::<contexts::ModeContext>()
             .init_resource::<contexts::ContextCommands>()
             .init_resource::<bindings::Registered>()
+            .init_resource::<bindings::KeyRemap>()
             .init_resource::<Inputs>()
             .add_message::<KeyMessage>()
             .init_resource::<target_cycle::SelectedTarget>()

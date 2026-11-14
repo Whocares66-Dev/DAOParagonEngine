@@ -18,12 +18,15 @@ use paragon_core::input::word::{InputWord, Modifiers, mouse};
 #[derive(Resource, Clone, Debug, Default, Deref, DerefMut)]
 pub struct ActionKeys(pub paragon_core::input::bindings::ActionKeys);
 
-impl ActionKeys {
-    /// The keys as the game starts with them (core's `load`): keymap.gda's rows (table 292, each row's `Label` and its
-    /// `en-us` text; a row with no label is passed over) and the player's `KeyBindings.ini`, where there is one.
-    pub fn load(install: &daolib_sys::Index) -> Self {
-        let rows = install.worksheet_rows(292).unwrap_or_default();
-        let keymap = rows.into_iter().filter_map(|row| {
+/// The key bindings' file's name (`SaveKeyBindings` 0x006EA970 and `LoadKeyBindings` 0x006EA8F0 append it to the
+/// settings folder).
+const KEY_BINDINGS_FILE: &str = "KeyBindings.ini";
+
+/// keymap.gda's rows (table 292), each row's `Label` and its `en-us` text; a row with no label is passed over.
+pub fn keymap_rows(install: &daolib_sys::Index) -> Vec<(String, String)> {
+    let rows = install.worksheet_rows(292).unwrap_or_default();
+    rows.into_iter()
+        .filter_map(|row| {
             let cell = |column: &str| {
                 install
                     .worksheet_cell(292, row, column)
@@ -31,11 +34,58 @@ impl ActionKeys {
                     .and_then(|c| c.text().map(str::to_owned))
             };
             Some((cell("Label")?, cell("en-us").unwrap_or_default()))
-        });
-        let ini = crate::ui::options::settings_file("KeyBindings.ini").and_then(|p| std::fs::read_to_string(p).ok());
-        Self(paragon_core::input::bindings::ActionKeys::load(keymap, ini.as_deref()))
+        })
+        .collect()
+}
+
+/// The key bindings' files as Paragon reads them, in order: the player's `KeyBindings.ini` (the game's, never written), then
+/// Paragon's own, which the Options screen's OK writes (as options.rs keeps Paragon's options over DragonAge.ini).
+fn key_binding_files() -> impl Iterator<Item = String> {
+    [
+        crate::ui::options::settings_file(KEY_BINDINGS_FILE),
+        crate::ui::options::own_settings_file(KEY_BINDINGS_FILE),
+    ]
+    .into_iter()
+    .flatten()
+    .filter_map(|p| std::fs::read_to_string(p).ok())
+}
+
+impl ActionKeys {
+    /// The keys as the game starts with them (core's `load`, `ResetKeys` then `LoadKeyBindings`): keymap.gda's rows and the
+    /// key bindings' files.
+    pub fn load(install: &daolib_sys::Index) -> Self {
+        let mut keys = Self(paragon_core::input::bindings::ActionKeys::load(
+            keymap_rows(install),
+            None,
+        ));
+        keys.load_key_bindings();
+        keys
+    }
+
+    /// `LoadKeyBindings` (0x006EA8F0): `LoadFromConfig` over the keys as they are, from each of the key bindings' files.
+    pub fn load_key_bindings(&mut self) {
+        for ini in key_binding_files() {
+            self.load_from_config(&ini);
+        }
+    }
+
+    /// `SaveKeyBindings` (0x006EA970): `SaveToConfig` into Paragon's own file, the slots changed since the last read or
+    /// write. The Options screen's OK is its one caller.
+    #[cfg(feature = "gui")]
+    pub fn save_key_bindings(&mut self) {
+        let Some(path) = crate::ui::options::own_settings_file(KEY_BINDINGS_FILE) else {
+            return;
+        };
+        let ini = std::fs::read_to_string(&path).unwrap_or_default();
+        let text = self.save_to_config(&ini);
+        crate::ui::options::write_file(&path, &text);
     }
 }
+
+/// The Controls tab's remapping (core's [`paragon_core::input::bindings::Remapping`]): set by the movie's messages
+/// (options_menu.rs), fed the frame's events by [`read`] while a key is waited for.
+#[derive(Resource, Clone, Debug, Default, Deref, DerefMut)]
+pub struct KeyRemap(pub paragon_core::input::bindings::Remapping);
 
 /// A mouse button's code as the engine numbers it ([`swapped_mouse_code`] of Bevy's button's).
 fn engine_mouse_code(button: MouseButton, swapped: bool) -> Option<u16> {
@@ -206,7 +256,8 @@ pub fn register(keys: Res<ActionKeys>, mut registered: ResMut<Registered>) {
     }
 }
 
-/// The frame's input: each event's messages through the gate, sent; each numbered input's state through the gate.
+/// The frame's input: each event's messages through the gate, sent, or while a key is waited for on the Controls tab each
+/// event as a raw input to the remap; each numbered input's state through the gate.
 pub fn read(
     keys: Res<ButtonInput<KeyCode>>,
     buttons: Res<ButtonInput<MouseButton>>,
@@ -219,6 +270,7 @@ pub fn read(
     pointer: super::controls::Pointer,
     mouse_buttons: Option<Res<super::controls::MouseButtons>>,
     camera: Option<Res<crate::camera::GameCamera>>,
+    (mut action_keys, mut remap): (ResMut<ActionKeys>, ResMut<KeyRemap>),
 ) {
     // `MouseButtons` has the left button act exactly when `SwapMouseButtons` is set (controls.rs).
     let swapped = mouse_buttons.is_some_and(|b| b.act == MouseButton::Left);
@@ -305,10 +357,24 @@ pub fn read(
             });
         }
     }
-    for event in events {
-        for text in registered.mapper.texts(event) {
-            if modes.allows_text(text) {
-                messages.write(KeyMessage::from_text(text));
+    // While a key is waited for (the mapper's byte +0x5C, read once as `InputMapper::Dispatch` begins, 0x0087D6F4), each
+    // event goes out as a raw input (`RawInputMessage`, ungated, 0x0087D9A5) to `HandleRawInput` in place of its messages.
+    if remap.is_on() {
+        for event in &events {
+            if remap
+                .bypass_change_detection()
+                .raw_input(action_keys.bypass_change_detection(), event.word)
+            {
+                action_keys.set_changed();
+                remap.set_changed();
+            }
+        }
+    } else {
+        for event in events {
+            for text in registered.mapper.texts(event) {
+                if modes.allows_text(text) {
+                    messages.write(KeyMessage::from_text(text));
+                }
             }
         }
     }

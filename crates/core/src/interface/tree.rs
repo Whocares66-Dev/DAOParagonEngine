@@ -207,8 +207,20 @@ pub struct Tree {
     pub subtitles: i32,
     /// The game's options and Paragon's changes (options.rs).
     pub options: super::panels::options::Options,
-    /// The keys the game starts with, by action: the primary's and the secondary's text (keymap.gda, read from the install).
+    /// Each action's keys as bound now, by its name: the primary's and the secondary's text (`PrimaryMappedKey` +0xA0,
+    /// `SecondaryMappedKey` +0xC8; the host writes them from its keys as they change).
     pub keys: std::collections::HashMap<String, [String; 2]>,
+    /// Each action's `Description` (+0x78) by its name: its description's talk-table text (`AddAction`'s string,
+    /// `GroupedInputs::GroupedInputs` 0x00894140), written by the host, which has the talk table.
+    pub key_descriptions: std::collections::HashMap<String, String>,
+    /// The Controls tab's remapping as the host's input last left it (`RemappingPrimary`, `RemappingSecondary`).
+    pub remapping: crate::input::bindings::Remapping,
+    /// `InputMappings.RemappingError` (+0x94): the last remap's report as text, written by the host.
+    pub remapping_error: String,
+    /// The Controls tab's remapping messages the movie sent, for the host's input to handle.
+    pub remap_messages: Vec<crate::input::bindings::RemapMessage>,
+    /// What the Options screen asks of `KeyBindings.ini`, in order, for the host to do.
+    pub key_file_asks: Vec<KeyFileAsk>,
     /// The front end: 0 the start menu, 1 character creation, 2 the game, 3 a new game's opening (the menu's New Game loaded
     /// the module, whose start plays the intro and then StartCharGen opens creation; creation's end is the game).
     pub front_end: u8,
@@ -365,35 +377,34 @@ pub struct Tree {
     pub gui_highlights: [Option<i32>; crate::interface::GUI_HIGHLIGHTS],
 }
 
-/// An action's name in words (`ToggleFullPartySelect`: "Toggle Full Party Select").
-fn words(name: &str) -> String {
-    let mut out = String::new();
-    for (i, c) in name.chars().enumerate() {
-        if i > 0 && c.is_ascii_uppercase() {
-            out.push(' ');
-        }
-        out.push(c);
-    }
-    out
+/// What the Options screen asks of the key bindings' file, through the client options' groups (the Controls tab is group
+/// 2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeyFileAsk {
+    /// OK: `SaveGroupToIni` (0x005DE5B0) of the Controls tab, `SaveKeyBindings` (0x006EA970).
+    Save,
+    /// Every close: `RevertAll` (0x005E5F60) -> `CopyTabFrom` (0x005E49C0) of the Controls tab, `LoadKeyBindings`
+    /// (0x006EA8F0) over the keys as they are.
+    Load,
+    /// Restore Defaults on the Controls tab: `RestoreTabDefaults` (0x005E5F40) -> `ResetKeys` (0x006EA9F0).
+    Reset,
 }
 
-/// What the game shows for a key of keymap.gda (`Shift+Keyboard::Button_F1`): its talk-table text, the modifiers in front
-/// (Shift first, then Alt, then Ctrl on the outside; DAOLib dev/GUI.md, "gui3c"). Empty for none.
+/// What the game shows for a key as the ini and keymap.gda write it (`Shift+Keyboard::Button_F1`, `Shift + ...`): its
+/// talk-table text, the modifiers in front (Shift first, then Alt, then Ctrl on the outside; DAOLib dev/GUI.md, "gui3c").
+/// The text is split at `+` with each piece trimmed, as tables.rs's `parse` reads it. Empty for none.
 pub fn key_text(ini: &str) -> String {
     let (mut ctrl, mut alt, mut shift) = (false, false, false);
-    let mut rest = ini.trim();
-    loop {
-        if let Some(r) = rest.strip_prefix("Control+") {
-            ctrl = true;
-            rest = r;
-        } else if let Some(r) = rest.strip_prefix("Alt+") {
-            alt = true;
-            rest = r;
-        } else if let Some(r) = rest.strip_prefix("Shift+") {
-            shift = true;
-            rest = r;
-        } else {
-            break;
+    let pieces: Vec<&str> = ini.split('+').map(str::trim).collect();
+    let (rest, prefixes) = pieces
+        .split_last()
+        .map_or(("", &[][..]), |(last, prefixes)| (*last, prefixes));
+    for prefix in prefixes {
+        match prefix.to_ascii_lowercase().as_str() {
+            "control" => ctrl = true,
+            "alt" => alt = true,
+            "shift" => shift = true,
+            _ => {}
         }
     }
     let key = if let Some(b) = rest.strip_prefix("Keyboard::Button_") {
@@ -1100,11 +1111,20 @@ impl Tree {
                         _ => from_table.unwrap_or_default(),
                     })
                 }
-                // The key list of the options' Controls tab: each action's label (the action's name in words: the engine's is its
-                // description string, which this does not have), and no key being remapped (remapping is not here).
-                ["Mappings", name, "Description"] => Some(words(name)),
-                ["Mappings", _, "RemappingPrimary" | "RemappingSecondary"] => Some("0".into()),
-                ["RemappingError"] => Some(String::new()),
+                // The key list of the options' Controls tab: each action's label, whether it waits for a key in either slot,
+                // and the last remap's report.
+                ["Mappings", name, "Description"] => {
+                    Some(self.key_descriptions.get(*name).cloned().unwrap_or_default())
+                }
+                ["Mappings", name, which @ ("RemappingPrimary" | "RemappingSecondary")] => {
+                    let slot = usize::from(*which == "RemappingSecondary");
+                    let action = crate::input::tables::Action::ALL
+                        .into_iter()
+                        .find(|a| a.name() == *name);
+                    let waiting = action.is_some_and(|a| self.remapping.flag(a, slot));
+                    Some(if waiting { "1" } else { "0" }.into())
+                }
+                ["RemappingError"] => Some(self.remapping_error.clone()),
                 _ => None,
             },
             _ => None,
@@ -2373,6 +2393,39 @@ mod tests {
         assert!(n > 2);
         assert!(t.get(&format!("ClientOptions.ScreenResList.{}", n - 1)).is_some());
         assert!(t.get("ClientOptions.ScreenResIndex").is_some());
+    }
+
+    /// The Controls tab's paths (`GroupedInputs`' attributes, registered by its constructor 0x00894140): `Description`,
+    /// `RemappingPrimary` and `RemappingSecondary` as the remap left them (`EnableKeyRemappingMessage` 0x008947F0), and
+    /// `RemappingError`; the ini's `Shift + ` form of a key reads as keymap.gda's does.
+    #[test]
+    fn the_controls_tab_reads_the_remap() {
+        use crate::input::bindings::{RemapMessage, Remapping};
+        use crate::input::tables::Action;
+        let mut t = tree();
+        t.key_descriptions
+            .insert("ToggleJournal".to_owned(), "Toggle Journal".to_owned());
+        assert_eq!(
+            t.get("InputMappings.Mappings.ToggleJournal.Description").as_deref(),
+            Some("Toggle Journal")
+        );
+        let primary = "InputMappings.Mappings.ToggleJournal.RemappingPrimary";
+        let secondary = "InputMappings.Mappings.ToggleJournal.RemappingSecondary";
+        assert_eq!(t.get(secondary).as_deref(), Some("0"));
+        let mut remap = Remapping::default();
+        remap.handle(RemapMessage::Enable {
+            action: Action::ToggleJournal,
+            slot: 1,
+        });
+        t.remapping = remap;
+        assert_eq!(t.get(secondary).as_deref(), Some("1"));
+        assert_eq!(t.get(primary).as_deref(), Some("0"));
+        t.remapping_error = "Key remapped".to_owned();
+        assert_eq!(t.get("InputMappings.RemappingError").as_deref(), Some("Key remapped"));
+        assert_eq!(
+            key_text("Shift + Keyboard::Button_F1"),
+            key_text("Shift+Keyboard::Button_F1")
+        );
     }
 
     #[test]

@@ -6,8 +6,17 @@ use crate::ui::gui::SharedTree;
 use bevy::prelude::*;
 use paragon_core::panels::options::{DisplayChange, DisplayMode, ListedMode, full_screen_mode};
 
-/// The options' messages. False where the message is not one.
+/// The client options' group of the Controls tab, whose save, read and restore are the key bindings' too
+/// (`SaveGroupToIni` 0x005DE5B0, `CopyTabFrom` 0x005E49C0, `RestoreTabDefaults` 0x005E5F40 each test it for 2).
+const CONTROLS_GROUP: i32 = 2;
+
+/// The options' messages, and the Controls tab's remapping ones (core's `RemapMessage`, queued for [`key_remap`]). False
+/// where the message is none of them.
 pub fn message(message: &str, tree: &SharedTree) -> bool {
+    if let Some(remap) = paragon_core::input::bindings::RemapMessage::parse(message) {
+        tree.0.lock().unwrap().remap_messages.push(remap);
+        return true;
+    }
     let (name, args) = message.split_once(' ').unwrap_or((message, ""));
     match name {
         "ClientOptions.SetClientOptionMessage" => {
@@ -17,12 +26,22 @@ pub fn message(message: &str, tree: &SharedTree) -> bool {
             true
         }
         "ClientOptions.CommitOptions" => {
-            crate::ui::options::commit_options_message(&mut tree.0.lock().unwrap().options);
+            let mut t = tree.0.lock().unwrap();
+            crate::ui::options::commit_options_message(&mut t.options);
+            // `SaveToDragonAgeIni` saves each group (0x005E6B90), the Controls tab's with `SaveKeyBindings`.
+            t.key_file_asks.push(paragon_core::gui_tree::KeyFileAsk::Save);
             true
         }
         "ClientOptions.RestoreDefaults" => {
             let group = args.trim().parse().unwrap_or(-1);
-            tree.0.lock().unwrap().options.restore(group);
+            let mut t = tree.0.lock().unwrap();
+            t.options.restore(group);
+            // `RestoreTabDefaults` (0x005E5F40): the tab copied from the defaults (`CopyTabFrom`, which reads the key
+            // bindings again for the Controls tab), then `ResetKeys` for it.
+            if group == CONTROLS_GROUP {
+                use paragon_core::gui_tree::KeyFileAsk;
+                t.key_file_asks.extend([KeyFileAsk::Load, KeyFileAsk::Reset]);
+            }
             true
         }
         _ => false,
@@ -39,14 +58,18 @@ pub(crate) fn show(cx: &mut crate::ui::gui::Cx) {
 /// takes effect with the next. (The exe re-applies the controls, audio and video groups at the close; Paragon acts on the volumes
 /// and the difficulty only.)
 pub(crate) fn close(cx: &mut crate::ui::gui::Cx) {
-    let changed = cx.tree.0.lock().unwrap().options.revert();
+    let mut t = cx.tree.0.lock().unwrap();
+    let changed = t.options.revert();
+    // `RevertAll` (0x005E5F60) copies every group back (`CopyTabFrom` 0x005E49C0), the Controls tab's with
+    // `LoadKeyBindings`: the keys as the file has them, so a remap not kept by OK is undone.
+    t.key_file_asks.push(paragon_core::gui_tree::KeyFileAsk::Load);
     info!("gui: options closed, {changed} changed values put back");
 }
 
-/// Reads the options at the start and hands what Paragon acts on to the game: the difficulty, the sound volumes.
+/// Reads the options at the start and hands what Paragon acts on to the game: the difficulty, the sound volumes. (The key
+/// list is [`key_remap`]'s.)
 pub fn apply(
     tree: Res<SharedTree>,
-    install: Res<crate::world::level::Install>,
     mut world: ResMut<crate::scripting::ScriptWorld>,
     mut volumes: ResMut<Volumes>,
     mut gamma: ResMut<crate::render::display_gamma::GammaOption>,
@@ -60,9 +83,6 @@ pub fn apply(
     let mut t = tree.0.lock().unwrap();
     if !t.options.loaded() {
         t.options = crate::ui::options::load();
-    }
-    if t.keys.is_empty() {
-        t.keys = default_keys(&install.0);
     }
     let window = t.resolution;
     t.options.set_window(window);
@@ -257,27 +277,51 @@ pub fn apply_changed_texture_pack(options: &paragon_core::panels::options::Optio
     Some(quality)
 }
 
-/// The keys the game starts with, by action: keymap.gda (table 292), whose rows are `<Action>_0` and `_1` and whose en-us column
-/// is the key as an ini name.
-fn default_keys(install: &daolib_sys::Index) -> std::collections::HashMap<String, [String; 2]> {
-    let mut keys: std::collections::HashMap<String, [String; 2]> = std::collections::HashMap::new();
-    for row in install.worksheet_rows(292).unwrap_or_default() {
-        let text = |column: &str| {
-            install
-                .worksheet_cell(292, row, column)
-                .ok()
-                .and_then(|c| c.text().map(str::to_owned))
-                .unwrap_or_default()
-        };
-        let label = text("Label");
-        if let Some((action, slot)) = label.rsplit_once('_')
-            && let Ok(slot) = slot.parse::<usize>()
-            && slot < 2
-        {
-            keys.entry(action.to_owned()).or_default()[slot] = paragon_core::gui_tree::key_text(&text("en-us"));
+/// The Controls tab's side of the keys (`GroupedInputMappings`, the data tree's `InputMappings`): the movie's remapping
+/// messages handed to the input's remap (core's `Remapping::handle`), what the Options screen asked of `KeyBindings.ini`
+/// done in order (OK's save, every close's read, Restore Defaults' reset), and the tree's key list written from the keys
+/// and the remap as they now are: each action's keys as text, its description (the talk table's text of `AddAction`'s
+/// string), its two remapping flags and the last report (`RemappingError`).
+pub fn key_remap(
+    tree: Res<SharedTree>,
+    install: Res<crate::world::level::Install>,
+    talks: Option<Res<crate::conversation::dialogue::Talks>>,
+    mut keys: ResMut<crate::input::ActionKeys>,
+    mut remap: ResMut<crate::input::bindings::KeyRemap>,
+) {
+    use paragon_core::gui_tree::{KeyFileAsk, key_text};
+    use paragon_core::input::tables::{Action, ini_text};
+    let mut t = tree.0.lock().unwrap();
+    for message in std::mem::take(&mut t.remap_messages) {
+        remap.handle(message);
+    }
+    for ask in std::mem::take(&mut t.key_file_asks) {
+        match ask {
+            KeyFileAsk::Save => keys.save_key_bindings(),
+            KeyFileAsk::Load => keys.load_key_bindings(),
+            KeyFileAsk::Reset => keys.reset(crate::input::bindings::keymap_rows(&install.0)),
         }
     }
-    keys
+    let string = |id: u32| talks.as_ref().and_then(|talks| talks.string(id)).unwrap_or_default();
+    if t.key_descriptions.is_empty() && talks.is_some() {
+        t.key_descriptions = Action::ALL
+            .into_iter()
+            .map(|a| (a.name().to_owned(), a.description().map(string).unwrap_or_default()))
+            .collect();
+    }
+    if keys.is_changed() || t.keys.is_empty() {
+        t.keys = Action::ALL
+            .into_iter()
+            .map(|a| {
+                let text = |slot| key_text(&ini_text(keys.get(a, slot)));
+                (a.name().to_owned(), [text(0), text(1)])
+            })
+            .collect();
+    }
+    if remap.is_changed() {
+        t.remapping = remap.0.clone();
+        t.remapping_error = remap.error.map(|r| r.text(string)).unwrap_or_default();
+    }
 }
 
 #[cfg(test)]

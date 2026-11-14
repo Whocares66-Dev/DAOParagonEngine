@@ -3775,6 +3775,54 @@ pub fn ini_value<'a>(ini: &'a str, section: &str, key: &str) -> Option<&'a str> 
     })
 }
 
+/// An ini file's text with one value written, as `WritePrivateProfileStringW` (`WriteIniString` 0x004E1CD0's call) writes
+/// it: the key's line in its section (both found without regard to case) made `key=value`; a key the section lacks added
+/// after the section's last line; a section the file lacks added at its end, with the key.
+pub fn write_ini_value(ini: &str, section: &str, key: &str, value: &str) -> String {
+    let line = format!("{key}={value}");
+    let mut lines: Vec<String> = ini.lines().map(str::to_owned).collect();
+    let header = |l: &str| {
+        l.trim()
+            .strip_prefix('[')
+            .and_then(|l| l.strip_suffix(']'))
+            .map(str::to_owned)
+    };
+    let Some(start) = lines
+        .iter()
+        .position(|l| header(l).is_some_and(|name| name.eq_ignore_ascii_case(section)))
+    else {
+        if lines.last().is_some_and(|l| !l.trim().is_empty()) {
+            lines.push(String::new());
+        }
+        lines.push(format!("[{section}]"));
+        lines.push(line);
+        return lines.join(INI_LINE_END) + INI_LINE_END;
+    };
+    let end = lines[start + 1..]
+        .iter()
+        .position(|l| header(l).is_some())
+        .map_or(lines.len(), |i| start + 1 + i);
+    let found = lines[start + 1..end].iter().position(|l| {
+        l.split_once('=')
+            .is_some_and(|(k, _)| k.trim().eq_ignore_ascii_case(key))
+    });
+    match found {
+        Some(i) => lines[start + 1 + i] = line,
+        None => {
+            // After the section's last line that is not blank.
+            let last = lines[start + 1..end]
+                .iter()
+                .rposition(|l| !l.trim().is_empty())
+                .map_or(start + 1, |i| start + 2 + i);
+            lines.insert(last, line);
+        }
+    }
+    lines.join(INI_LINE_END) + INI_LINE_END
+}
+
+/// The line end Windows' profile functions write.
+const INI_LINE_END: &str = "\r\n";
+
 /// The ini's section of the keys (`LoadFromConfig` 0x00895580, the literal at 0x008956E3).
 pub const INI_SECTION: &str = "Key Bindings";
 
@@ -3814,9 +3862,8 @@ const INI_CONTROL: &str = "Control + ";
 
 /// A word's text as the ini writes it (`InputWord::ToIniText` 0x0088E560, `SaveToConfig` 0x00895980's): empty for no word
 /// (0x0088E5AA), else the modifiers as `Shift + `, `Alt + `, `Control + ` in that order (0x0088E5CF, 0x0088E5E5, 0x0088E5FB), then
-/// the key's name, [`UNREGISTERED_NAME`] where there is none (`NameOf` 0x00882070). [`parse`] reads it back. Its caller,
-/// `SaveToConfig`, writes the bindings after a remap: that is the key remap screen's (#477), not yet ported, so nothing in the
-/// app calls this yet.
+/// the key's name, [`UNREGISTERED_NAME`] where there is none (`NameOf` 0x00882070). [`parse`] reads it back. Its caller is
+/// `SaveToConfig` (bindings.rs's `ActionKeys::save_to_config`).
 pub fn ini_text(word: InputWord) -> String {
     if word.is_none() {
         return String::new();
@@ -3842,6 +3889,28 @@ mod tests {
 
     /// Fixture: a scancode in no key-name table.
     const UNBOUND_CODE: u16 = 0xFFFF;
+
+    /// `WriteIniString` 0x004E1CD0's write: a key found in its section without regard to case is replaced; one the section
+    /// lacks goes after its last line; a section the file lacks is added; [`ini_value`] reads each back.
+    #[test]
+    fn write_ini_string_0x004e1cd0_replaces_adds_and_appends() {
+        let ini = "[Key Bindings]\r\ntogglemap_0=Keyboard::Button_M\r\n\r\n[Other]\r\nA=1\r\n";
+        let replaced = write_ini_value(ini, "key bindings", "ToggleMap_0", "Keyboard::Button_N");
+        assert_eq!(
+            ini_value(&replaced, INI_SECTION, "ToggleMap_0"),
+            Some("Keyboard::Button_N")
+        );
+        assert_eq!(
+            replaced.matches("ToggleMap_0").count() + replaced.matches("togglemap_0").count(),
+            1
+        );
+        let added = write_ini_value(ini, INI_SECTION, "ToggleMap_1", UNASSIGNED);
+        assert_eq!(ini_value(&added, INI_SECTION, "ToggleMap_1"), Some(UNASSIGNED));
+        assert_eq!(ini_value(&added, "Other", "ToggleMap_1"), None, "in its own section");
+        assert_eq!(ini_value(&added, "Other", "A"), Some("1"));
+        let appended = write_ini_value("", INI_SECTION, "ToggleMap_0", "Keyboard::Button_M");
+        assert_eq!(appended, "[Key Bindings]\r\nToggleMap_0=Keyboard::Button_M\r\n");
+    }
 
     /// `InputWord::ToIniText` 0x0088E560: empty for no word (0x0088E5AA); Shift, Alt, Control in that order (0x0088E5CF,
     /// 0x0088E5E5, 0x0088E5FB) whatever order they are set in; then the name, or the unregistered text of `NameOf` 0x00882070

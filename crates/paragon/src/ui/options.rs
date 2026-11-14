@@ -98,16 +98,28 @@ pub fn commit_options_message(options: &mut Options) {
     write_own(&options.commit_options_message());
 }
 
+/// Paragon's own copy of one of the game's settings files (KeyBindings.ini), beside its options file: what Paragon writes
+/// in place of the game's.
+pub fn own_settings_file(name: &str) -> Option<PathBuf> {
+    own_file().and_then(|p| p.parent().map(|dir| dir.join(name)))
+}
+
 /// Paragon's file written with `text`.
 fn write_own(text: &str) {
-    let Some(path) = own_file() else { return };
+    if let Some(path) = own_file() {
+        write_file(&path, text);
+    }
+}
+
+/// One of Paragon's own files written with `text`, its folder made where there is none.
+pub fn write_file(path: &std::path::Path, text: &str) {
     if let Some(dir) = path.parent() {
         _ = std::fs::create_dir_all(dir);
     }
     // Written whole beside the file and renamed over it, so a failed write leaves the old one.
     let temp = path.with_extension("tmp");
     if std::fs::write(&temp, text).is_ok()
-        && let Err(e) = std::fs::rename(&temp, &path)
+        && let Err(e) = std::fs::rename(&temp, path)
     {
         warn!("options: {e}");
     }

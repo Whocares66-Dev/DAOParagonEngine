@@ -5,6 +5,11 @@
 //!   every key cleared, the defaults (0x006E9510), `keymap.gda` (table 292, the language's column or `EN-US`, its
 //!   `TeleportPlayer--DEBUG` skipped), then the player's `KeyBindings.ini`, each of whose keys is taken from whatever
 //!   action held it (`TakeKey` 0x00893BA0).
+//! - **Remapping a key** ([`Remapping`], the Options screen's Controls tab): `EnableKeyRemappingMessage` (0x008947F0)
+//!   names the action and slot waiting for a key; the frame's next raw input (`HandleRawInput` 0x00894ED0) goes to
+//!   `SetKey` (0x00894CC0) with its report, which refuses a key the action's mappings do not take (`IsKeyValid`
+//!   0x00893840), takes it from the action that held it and says so in `RemappingError`; the Options screen's OK writes
+//!   the slots changed (`SaveToConfig` 0x00895980).
 //! - **A key's messages** ([`Mapper`]): an action's message mappings under its two keys, and the fixed ones, looked up
 //!   by the event's word with the modifiers held (the mapper's map +0x14) and, for an entry keyed without them, by the
 //!   word without (+0x38); each message text is sent only if the groups on let it through (0x0087C950).
@@ -19,8 +24,8 @@
 //! The app reads the devices ([`Pressed`]), the install's keymap and the player's ini, and sends the messages.
 
 use super::tables::{
-    Action, DEFAULT_KEYS, INI_SECTION, NumberedInput, REGISTRATIONS, Registration, Trigger, UNASSIGNED, ini_value,
-    parse,
+    Action, DEFAULT_KEYS, INI_SECTION, NumberedInput, REGISTRATIONS, Registration, Trigger, UNASSIGNED, ini_text,
+    ini_value, parse, write_ini_value,
 };
 use super::word::{Device, InputWord, Modifiers, mouse};
 use std::collections::HashMap;
@@ -28,59 +33,109 @@ use std::collections::HashMap;
 /// The keymap's row the exe passes over (`ResetKeys` 0x006EA9F0).
 const DEBUG_TELEPORT_LABEL: &str = "TeleportPlayer--DEBUG";
 
-/// Each action's two keys (`PrimaryMappedKey`, `SecondaryMappedKey`), [`InputWord::NONE`] for none.
+/// Each action's two keys (`PrimaryMappedKey`, `SecondaryMappedKey`; the words at +0x110 and +0x114), [`InputWord::NONE`]
+/// for none, and which of them changed since `KeyBindings.ini` was last read or written.
 #[derive(Clone, Debug, Default)]
-pub struct ActionKeys(HashMap<Action, [InputWord; 2]>);
+pub struct ActionKeys {
+    keys: HashMap<Action, [InputWord; 2]>,
+    /// The action's +0x138: bit 0 its first key, bit 1 its second. Every set of a slot sets its bit (`GroupedInputs::SetKey`
+    /// 0x00893A40, `|= 1 << slot`); `LoadFromConfig` (0x00895580) makes them the slots the file lacks, and `SaveToConfig`
+    /// (0x00895980) writes the slots whose bit is set and clears them.
+    changed: HashMap<Action, u8>,
+}
 
 impl ActionKeys {
-    /// The keys as the game starts with them: `ResetKeys` (called at 0x006418B2 by `GameModeController::Initialize`, which
-    /// names each keymap row's action and slot and then calls `SetPerformActionKeys` at 0x006EAC6A), then `LoadKeyBindings`
-    /// (whose CALL of `LoadFromConfig` is 0x006EA947). `keymap` is keymap.gda's rows in table order, each its `Label` and
-    /// its key's text in the language's column (`en-us`'s, the one Paragon plays in: the exe falls back to it for a
-    /// language without); `ini` the player's `KeyBindings.ini`, where there is one.
+    /// The keys as the game starts with them: `ResetKeys` (called at 0x006418B2 by `GameModeController::Initialize`), then
+    /// `LoadKeyBindings` (whose CALL of `LoadFromConfig` is 0x006EA947). `keymap` is keymap.gda's rows in table order, each
+    /// its `Label` and its key's text in the language's column (`en-us`'s, the one Paragon plays in: the exe falls back to
+    /// it for a language without); `ini` the player's `KeyBindings.ini`, where there is one.
     pub fn load(keymap: impl IntoIterator<Item = (String, String)>, ini: Option<&str>) -> Self {
         let mut keys = Self::default();
+        keys.reset(keymap);
+        if let Some(ini) = ini {
+            keys.load_from_config(ini);
+        }
+        keys
+    }
+
+    /// `ResetKeys` (0x006EA9F0), as the game's start and the Controls tab's Restore Defaults (`RestoreTabDefaults`
+    /// 0x005E5F40, tab 2) make it: every key cleared (`ClearKeys` 0x00893D70, each action's two slots set to none), the
+    /// defaults (0x006E9510), keymap.gda's rows (`TeleportPlayer--DEBUG`'s passed over), then the two given in code. Each
+    /// goes through `SetKey` without its report, so a key the action does not take is left out.
+    pub fn reset(&mut self, keymap: impl IntoIterator<Item = (String, String)>) {
+        for action in Action::ALL {
+            for slot in 0..2 {
+                self.set(action, slot, InputWord::NONE);
+            }
+        }
         // The defaults (0x006E9510).
         for (action, key, slot) in DEFAULT_KEYS {
-            keys.set_key(*action, *slot, *key);
+            self.set_key(*action, *slot, *key);
         }
-        // keymap.gda (0x006EA9F0): the label less its last two characters is the action, `_0` or `_1` the slot.
+        // keymap.gda (0x006EA9F0): the label less its last two characters is the action, `_0` or `_1` the slot; each row
+        // through `SetKey` (the CALL at 0x006EAC00).
         for (label, text) in keymap {
             if label == DEBUG_TELEPORT_LABEL {
                 continue;
             }
-            // `ResetKeys` (called at 0x006418B2) names each row's action and slot.
             if let Some((action, slot)) = keymap_label(&label) {
-                keys.set_key(action, slot, parse(&text));
+                self.set_key(action, slot, parse(&text));
             }
         }
         // `SetPerformActionKeys` after the keymap's rows (the CALL at 0x006EAC6A).
-        keys.set_perform_action_keys();
-        // KeyBindings.ini (`LoadFromConfig` 0x00895580): the actions in table order (the loop over the actions vector,
-        // 0x008955E0), skipping the actions the game gives in code (the hidden byte +0x119), each action's slot 0 then slot 1 looked up as the ini
-        // names it, `<Action>_0` and `<Action>_1` in "Key Bindings"; each key present taken from any other action, then
-        // set.
-        if let Some(ini) = ini {
-            for action in Action::ALL.iter().filter(|a| !a.flags().1) {
-                for slot in 0..2 {
+        self.set_perform_action_keys();
+    }
+
+    /// `LoadFromConfig` (0x00895580, `LoadKeyBindings` 0x006EA8F0's; the Options screen's every close reads it again,
+    /// `RevertAll` 0x005E5F60 -> `CopyTabFrom` 0x005E49C0 for the Controls tab): the actions in table order (the loop over
+    /// the actions vector, 0x008955E0), skipping the actions the game gives in code (the hidden byte +0x119), each action's
+    /// slot 0 then slot 1 looked up as the ini names it, `<Action>_0` and `<Action>_1` in "Key Bindings"; each key present
+    /// taken from any other action (`TakeKey`, 0x0089573A and 0x00895863), then set (0x00895783, 0x008958AA). The action's
+    /// changed bits are then the slots the file lacks (0x00895917).
+    pub fn load_from_config(&mut self, ini: &str) {
+        for action in Action::ALL.iter().copied().filter(|a| !a.flags().1) {
+            let mut missing = 0;
+            for slot in 0..2 {
+                let label = format!("{}_{slot}", action.name());
+                // An empty value is no value (`ReadIniString` returns false for a zero length, 0x0089571F): the key stays
+                // as the defaults and the keymap left it.
+                let Some(value) = ini_value(ini, INI_SECTION, &label).filter(|v| !v.is_empty()) else {
+                    missing |= 1 << slot;
+                    continue;
+                };
+                let key = if value == UNASSIGNED {
+                    InputWord::NONE
+                } else {
+                    parse(value)
+                };
+                self.take_key(key);
+                self.set(action, slot, key);
+            }
+            self.changed.insert(action, missing);
+        }
+    }
+
+    /// `SaveToConfig` (0x00895980, `SaveKeyBindings` 0x006EA970's, from the Options screen's OK: `SaveGroupToIni`
+    /// 0x005DE5B0 for the Controls tab): `ini` with each shown action's changed slots written, in table order, as
+    /// `<Action>_0` and `<Action>_1` in "Key Bindings" (`WriteIniString` 0x004E1CD0, `(UNASSIGNED)` for no key; the key's
+    /// text [`ini_text`]), each action's changed bits cleared after (0x00895D52). The actions given in code are passed
+    /// over and keep theirs. Left: the online telemetry it sends when anything was written (0x00895A47): Paragon is
+    /// offline.
+    pub fn save_to_config(&mut self, ini: &str) -> String {
+        let mut text = ini.to_owned();
+        for action in Action::ALL.iter().copied().filter(|a| !a.flags().1) {
+            let changed = self.changed.get(&action).copied().unwrap_or(0);
+            for slot in 0..2 {
+                if changed & (1 << slot) != 0 {
                     let label = format!("{}_{slot}", action.name());
-                    // An empty value is no value (`ReadIniString` returns false for a zero length, 0x0089571F): the
-                    // key stays as the defaults and the keymap left it.
-                    // `LoadFromConfig`'s reads (CALL at 0x006EA947 from `LoadKeyBindings`).
-                    let Some(value) = ini_value(ini, INI_SECTION, &label).filter(|v| !v.is_empty()) else {
-                        continue;
-                    };
-                    let key = if value == UNASSIGNED {
-                        InputWord::NONE
-                    } else {
-                        parse(value)
-                    };
-                    keys.take_key(key);
-                    keys.set(*action, slot, key);
+                    let value = ini_text(self.get(action, slot));
+                    let value = if value.is_empty() { UNASSIGNED.to_owned() } else { value };
+                    text = write_ini_value(&text, INI_SECTION, &label, &value);
                 }
             }
+            self.changed.insert(action, 0);
         }
-        keys
+        text
     }
 
     /// `SetPerformActionKeys` (0x006E2FD0, called after the keymap's rows, 0x006EAC6A): the right mouse button
@@ -94,31 +149,360 @@ impl ActionKeys {
 
     /// The action's key in a slot (0 the primary, 1 the secondary).
     pub fn get(&self, action: Action, slot: usize) -> InputWord {
-        self.0.get(&action).map_or(InputWord::NONE, |k| k[slot])
+        self.keys.get(&action).map_or(InputWord::NONE, |k| k[slot])
     }
 
-    /// A key bound as the game's SetKey binds it, without its report: taken from every action that holds it, then
-    /// set, so the last action given a key is the one that holds it. Its validity for the action is not checked:
-    /// Paragon has no key-remap screen and takes only the game's own keys.
-    fn set_key(&mut self, action: Action, slot: usize, key: InputWord) {
-        self.take_key(key);
-        self.set(action, slot, key);
-    }
-
-    fn set(&mut self, action: Action, slot: usize, key: InputWord) {
-        self.0.entry(action).or_default()[slot] = key;
-    }
-
-    /// `TakeKey` (0x00893BA0): the key cleared from every action that holds it.
-    fn take_key(&mut self, key: InputWord) {
-        if key.is_none() {
-            return;
+    /// `GroupedInputMappings::SetKey` (0x00894CC0): none, with nothing changed, where the action's mappings refuse the key
+    /// ([`is_key_valid`], the test at 0x00894D30); else the key taken from every action that held it (`TakeKey`, the CALL
+    /// at 0x00894D3E) and set in the slot (0x00894D59), and what its report says ([`Report`]; the exe writes it only when
+    /// its caller asks, 0x00894D5E).
+    pub fn set_key(&mut self, action: Action, slot: usize, key: InputWord) -> Option<Report> {
+        if !is_key_valid(action, key) {
+            return None;
         }
-        for k in self.0.values_mut().flatten() {
-            if *k == key {
-                *k = InputWord::NONE;
+        let lost_by = self.take_key(key);
+        self.set(action, slot, key);
+        // The report (0x00894D6C to 0x00894D92): "Key remapped" when no action lost the key or the one that did is this one.
+        Some(match lost_by {
+            Some(other) if other != action => Report::Cleared(other),
+            _ => Report::Remapped,
+        })
+    }
+
+    /// `GroupedInputs::SetKey` (0x00893A40): the slot's key set, and its changed bit (`|= 1 << slot`).
+    fn set(&mut self, action: Action, slot: usize, key: InputWord) {
+        self.keys.entry(action).or_default()[slot] = key;
+        *self.changed.entry(action).or_default() |= 1 << slot;
+    }
+
+    /// `TakeKey` (0x00893BA0): no key takes nothing (its test of the word, answering the empty name). Else every action in
+    /// table order, slot 0 then 1, that holds the key has it set to none (`GroupedInputs::SetKey`, so its changed bit is
+    /// set), and the last of them is answered: the action whose name `SetKey`'s report gives (the name copied at
+    /// 0x00893CF2). Left: the observers' notify (vtable +0x24 on the mappings, 0x00893CB2): the interface reads the keys as
+    /// they are.
+    fn take_key(&mut self, key: InputWord) -> Option<Action> {
+        if key.is_none() {
+            return None;
+        }
+        let mut lost_by = None;
+        for action in Action::ALL {
+            for slot in 0..2 {
+                if self.get(action, slot) == key {
+                    self.set(action, slot, InputWord::NONE);
+                    lost_by = Some(action);
+                }
             }
         }
+        lost_by
+    }
+}
+
+/// The talk-table string `SetKey` reports a key with when no other action lost it ("Key remapped"; pushed at 0x00894E44).
+pub const KEY_REMAPPED_TEXT: u32 = 0x5EAB4;
+/// The talk-table string `SetKey` reports a key with after the description of the action that lost it ("cleared"; pushed at
+/// 0x00894DB5).
+pub const KEY_CLEARED_TEXT: u32 = 0x5EAB5;
+/// What goes between the losing action's description and [`KEY_CLEARED_TEXT`] (the literal at 0x00AF0CA4, pushed at
+/// 0x00894DC7).
+const REPORT_SEPARATOR: &str = " ";
+
+/// What `SetKey`'s report (0x00894D6C) writes to `RemappingError` (+0x94, its setter at vtable +0x54).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Report {
+    /// No other action held the key: [`KEY_REMAPPED_TEXT`] (0x00894E44).
+    Remapped,
+    /// The action that held the key, which lost it: its `Description` (+0x78), a space and [`KEY_CLEARED_TEXT`]
+    /// (0x00894D98 to 0x00894E1E).
+    Cleared(Action),
+}
+
+impl Report {
+    /// The text: `string` is the talk table's text of a string id. An action with no description (the console's) gives
+    /// an empty name.
+    pub fn text(self, string: impl Fn(u32) -> String) -> String {
+        match self {
+            Self::Remapped => string(KEY_REMAPPED_TEXT),
+            Self::Cleared(action) => {
+                let description = action.description().map(&string).unwrap_or_default();
+                format!("{description}{REPORT_SEPARATOR}{}", string(KEY_CLEARED_TEXT))
+            }
+        }
+    }
+}
+
+/// The device nibble of a word (`InputWord::SetKeyboard` 0x00880740 ORs 0x10000000, `SetMouse` 0x00880760 0x20000000).
+const DEVICE_MASK: u32 = 0xF000_0000;
+const KEYBOARD_DEVICE: u32 = 0x1000_0000;
+const MOUSE_DEVICE: u32 = 0x2000_0000;
+const AXIS_DEVICE: u32 = 0x3000_0000;
+const GAMEPAD_DEVICE: u32 = 0x4000_0000;
+/// A word's state bits (`InputWord::GetState` 0x00880780: `& 0xF0000`), tables.rs's [`Trigger`]s.
+const STATE_MASK: u32 = 0x000F_0000;
+const RELEASE_STATE: u32 = 0x0001_0000;
+const PRESS_STATE: u32 = 0x0002_0000;
+const DOUBLE_CLICK_STATE: u32 = 0x0003_0000;
+const MOVE_STATE: u32 = 0x0004_0000;
+const SCROLL_STATE: u32 = 0x0005_0000;
+/// The last mouse button's code (`InputCode::IsMouseButton` 0x00880630: 0x0C to 0x13).
+const LAST_MOUSE_BUTTON: u16 = 0x13;
+/// The last gamepad button's code (`InputCode::IsGamepadButton` 0x00880670: 0 to 0x1F).
+const LAST_GAMEPAD_BUTTON: u16 = 0x1F;
+
+/// A trigger's state bits.
+const fn trigger_state(trigger: Trigger) -> u32 {
+    match trigger {
+        Trigger::Release => RELEASE_STATE,
+        Trigger::Press => PRESS_STATE,
+        Trigger::DoubleClick => DOUBLE_CLICK_STATE,
+        Trigger::Move => MOVE_STATE,
+        Trigger::Scroll => SCROLL_STATE,
+    }
+}
+
+/// The state word of the mapper entries an action's message mapping makes (`AddMapping` 0x00894BB0's second argument,
+/// the entry's +4 from `InputMapper::AddEntry` 0x0087D480): its trigger's state with a device. `RegisterActions`
+/// (0x006E30D0) makes it with `InputWord::SetMouse` (0x00880760) for its four mouse mappings, the wheel's zoom (ZoomIn,
+/// ZoomOut) and the two perform actions' release, and with `InputWord::SetKeyboard` (0x00880740) for the other 41.
+fn mapping_state(action: Action, trigger: Trigger) -> InputWord {
+    let device = match action {
+        Action::ZoomIn | Action::ZoomOut | Action::PerformPrimaryAction | Action::PerformSecondaryAction => {
+            MOUSE_DEVICE
+        }
+        _ => KEYBOARD_DEVICE,
+    };
+    InputWord(device | trigger_state(trigger))
+}
+
+/// `InputCode::IsMouseButton` (0x00880630).
+fn is_mouse_button(code: u16) -> bool {
+    (mouse::LEFT..=LAST_MOUSE_BUTTON).contains(&code)
+}
+
+/// `InputCode::IsGamepadButton` (0x00880670).
+fn is_gamepad_button(code: u16) -> bool {
+    code <= LAST_GAMEPAD_BUTTON
+}
+
+/// `InputWord::Validated` (0x00880C40): the word itself where it is a key a binding can hold, a keyboard key, a mouse
+/// button or a gamepad button (or no word); else none.
+fn validated(word: InputWord) -> InputWord {
+    let valid = word.is_none()
+        || match word.0 & DEVICE_MASK {
+            KEYBOARD_DEVICE => true,
+            MOUSE_DEVICE => is_mouse_button(word.code()),
+            GAMEPAD_DEVICE => is_gamepad_button(word.code()),
+            _ => false,
+        };
+    if valid { word } else { InputWord::NONE }
+}
+
+/// `InputMapper::MergeEvent` (0x008807E0): a key put with a mapper entry's state word, the pair the mapper would key the
+/// entry by; (none, none) where the key cannot drive an entry of that state.
+///
+/// - No key: the key and the state as given (0x008807EA).
+/// - The same device: a keyboard key with any keyboard state (0x0088081E); a mouse key with a mouse state of release,
+///   press or double-click if it is a button (0x00880903), a wheel code with press made the wheel's state (0x00880923);
+///   with movement, if it is the movement (0x0088086B); with the wheel, the wheel's codes (0x008808A5), a button made press
+///   (0x008808C3); an axis with any (0x0088093F); a gamepad key with any if it is a button (0x0088094B).
+/// - A keyboard key with a mouse state (0x00880A31): release and press kept, the wheel made press, on the keyboard.
+/// - A mouse key with a keyboard state (0x00880AE1): a button with release or press, on the mouse; a wheel code with press
+///   made the wheel's state.
+/// - Anything else: (none, none) (0x00880BCA).
+pub fn merge_event(key: InputWord, state: InputWord) -> (InputWord, InputWord) {
+    const NONE: (InputWord, InputWord) = (InputWord::NONE, InputWord::NONE);
+    if key.is_none() {
+        return (key, state);
+    }
+    let (key_device, state_device) = (key.0 & DEVICE_MASK, state.0 & DEVICE_MASK);
+    let state_bits = state.0 & STATE_MASK;
+    let code = key.code();
+    let is_wheel = code == mouse::WHEEL_UP || code == mouse::WHEEL_DOWN;
+    let on = |device: u32, bits: u32| (key, InputWord(device | bits));
+    if key_device == state_device {
+        match (state_device, state_bits) {
+            (KEYBOARD_DEVICE, _) => return (key, state),
+            (MOUSE_DEVICE, RELEASE_STATE | PRESS_STATE | DOUBLE_CLICK_STATE) => {
+                if is_mouse_button(code) {
+                    return (key, state);
+                }
+                if state_bits == PRESS_STATE && is_wheel {
+                    return on(MOUSE_DEVICE, SCROLL_STATE);
+                }
+            }
+            (MOUSE_DEVICE, MOVE_STATE) if code == mouse::MOVE_X || code == mouse::MOVE_Y => return (key, state),
+            (MOUSE_DEVICE, SCROLL_STATE) => {
+                if is_wheel {
+                    return (key, state);
+                }
+                if is_mouse_button(code) {
+                    return on(MOUSE_DEVICE, PRESS_STATE);
+                }
+            }
+            _ => {}
+        }
+        return match state_device {
+            AXIS_DEVICE => (key, state),
+            GAMEPAD_DEVICE if is_gamepad_button(code) => (key, state),
+            _ => NONE,
+        };
+    }
+    match (key_device, state_device) {
+        (KEYBOARD_DEVICE, MOUSE_DEVICE) => match state_bits {
+            PRESS_STATE | RELEASE_STATE => on(KEYBOARD_DEVICE, state_bits),
+            SCROLL_STATE => on(KEYBOARD_DEVICE, PRESS_STATE),
+            _ => NONE,
+        },
+        (MOUSE_DEVICE, KEYBOARD_DEVICE) if is_mouse_button(code) => match state_bits {
+            PRESS_STATE | RELEASE_STATE => on(MOUSE_DEVICE, state_bits),
+            _ => NONE,
+        },
+        (MOUSE_DEVICE, KEYBOARD_DEVICE) if is_wheel && state_bits == PRESS_STATE => on(MOUSE_DEVICE, SCROLL_STATE),
+        _ => NONE,
+    }
+}
+
+/// `GroupedInputs::IsKeyValid` (0x00893840): whether each of the action's mappings takes the key, its two keys' mappings
+/// (+0xF0 and +0x100, the same ones for both) asked one by one. A message mapping asks the mapper
+/// (`InputMapper::IsKeyValidForEntry` 0x0087B970: no key, or [`merge_event`] of the key with the entry's state is not
+/// (none, none)); an input mapping asks the bindings (`Input::IsKeyValidForBinding` 0x00891100: no key, or [`validated`]
+/// keeps it; the binding's own key is not looked at). The answers are ANDed from true, or, for an action whose +0x118 is
+/// set (ZoomIn, ZoomOut; [`Action::flags`]), ORed from false.
+pub fn is_key_valid(action: Action, key: InputWord) -> bool {
+    let takes_entry = |trigger| {
+        key.is_none() || merge_event(key, mapping_state(action, trigger)) != (InputWord::NONE, InputWord::NONE)
+    };
+    let takes_binding = || key.is_none() || !validated(key).is_none();
+    let answers = REGISTRATIONS.iter().filter_map(|r| match *r {
+        Registration::Message { action: a, trigger, .. } if a == action => Some(takes_entry(trigger)),
+        Registration::Input { action: a, .. } if a == action => Some(takes_binding()),
+        _ => None,
+    });
+    let any = action.flags().0;
+    let mut valid = !any;
+    for answer in answers {
+        valid = if any { valid || answer } else { valid && answer };
+    }
+    valid
+}
+
+/// DirectInput's left Windows key (dinput.h's `DIK_LWIN`).
+const DIK_LWIN: u16 = 0xDB;
+/// DirectInput's right Windows key (`DIK_RWIN`).
+const DIK_RWIN: u16 = 0xDC;
+/// DirectInput's Apps (menu) key (`DIK_APPS`).
+const DIK_APPS: u16 = 0xDD;
+/// The raw inputs `HandleRawInput` (0x00894ED0) passes over, their modifiers stripped first (`StripModifiers` 0x008805F0):
+/// the mouse's left and right buttons (0x00894F47, 0x00894F72) and the left and right Windows keys and the Apps key
+/// (0x00894F9D, 0x00894FC8, 0x00894FF3).
+const REFUSED_RAW_INPUTS: [InputWord; 5] = [
+    InputWord::mouse(mouse::LEFT),
+    InputWord::mouse(mouse::RIGHT),
+    InputWord::key(DIK_LWIN),
+    InputWord::key(DIK_RWIN),
+    InputWord::key(DIK_APPS),
+];
+
+/// The Controls tab's remapping (`GroupedInputMappings`): the action waiting for a key, each action's two remapping
+/// flags, and the last report.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Remapping {
+    /// The action being remapped (its name at +0xBC). The mapper's remapping byte (+0x5C), which has each of the frame's
+    /// events sent as a raw input in place of its messages (`InputMapper::Dispatch` 0x0087D6F4), is set and cleared with
+    /// it.
+    waiting: Option<Action>,
+    /// Each action's `RemappingPrimary` (+0x58) and `RemappingSecondary` (+0x68), which the screen shows as waiting.
+    flags: HashMap<Action, [bool; 2]>,
+    /// `RemappingError` (+0x94): the last remap's report, none before the first.
+    pub error: Option<Report>,
+}
+
+/// A message of the Controls tab's (`Messages::RegisterText<EnableKeyRemappingMessage>` 0x0078C420 and
+/// `<DisableKeyRemappingMessage>` 0x0078C5A0): `InputMappings.EnableKeyRemappingMessage <action> <slot>` from a key's
+/// button (DAOLib dev/GUI.md, "The key list"), `InputMappings.DisableKeyRemappingMessage`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RemapMessage {
+    /// The action named (the message's +4) and the slot (+0x20).
+    Enable {
+        action: Action,
+        slot: i32,
+    },
+    Disable,
+}
+
+impl RemapMessage {
+    /// The message a movie's text is, none for any other. A name no action of the game's has is none: the exe's
+    /// `GetAction` would answer nothing for the handler to use, which the movie's 50 names never ask.
+    pub fn parse(message: &str) -> Option<Self> {
+        let mut words = message.split_whitespace();
+        match words.next()? {
+            "InputMappings.EnableKeyRemappingMessage" => {
+                let name = words.next()?;
+                let action = Action::ALL.into_iter().find(|a| a.name() == name)?;
+                let slot = words.next().and_then(|s| s.parse().ok()).unwrap_or(0);
+                Some(Self::Enable { action, slot })
+            }
+            "InputMappings.DisableKeyRemappingMessage" => Some(Self::Disable),
+            _ => None,
+        }
+    }
+}
+
+impl Remapping {
+    /// Whether a key is waited for: the mapper's remapping byte (+0x5C).
+    pub fn is_on(&self) -> bool {
+        self.waiting.is_some()
+    }
+
+    /// The action's `RemappingPrimary` (slot 0) or `RemappingSecondary` (slot 1).
+    pub fn flag(&self, action: Action, slot: usize) -> bool {
+        self.flags.get(&action).is_some_and(|f| f[slot])
+    }
+
+    /// The message's handler.
+    pub fn handle(&mut self, message: RemapMessage) {
+        match message {
+            RemapMessage::Enable { action, slot } => self.enable(action, slot),
+            RemapMessage::Disable => self.disable(),
+        }
+    }
+
+    /// `HandleMessage_EnableKeyRemappingMessage` (0x008947F0): the mapper's byte set, the action kept as the one waiting,
+    /// and its `RemappingPrimary` set for slot 0 (0x0089483D) or its `RemappingSecondary` for 1 (0x0089486D); any other
+    /// slot sets neither. An earlier action's flag is left as it was.
+    pub fn enable(&mut self, action: Action, slot: i32) {
+        self.waiting = Some(action);
+        if let Ok(slot @ 0..=1) = usize::try_from(slot) {
+            self.flags.entry(action).or_default()[slot] = true;
+        }
+    }
+
+    /// `HandleMessage_DisableKeyRemappingMessage` (0x00894880): the waiting action's two flags cleared (0x008948AD,
+    /// 0x008948CF), then the mapper's byte and the name.
+    pub fn disable(&mut self) {
+        if let Some(action) = self.waiting.take() {
+            self.flags.insert(action, [false, false]);
+        }
+    }
+
+    /// `HandleRawInput` (0x00894ED0): one of the frame's events while remapping, `word` its key with the modifiers held.
+    /// Nothing unless an action waits (0x00894F05) and the word less its modifiers is none of [`REFUSED_RAW_INPUTS`]; else
+    /// the key goes to the waiting action's slot 0 if its `RemappingPrimary` is set, else slot 1 (0x0089501B), through
+    /// `SetKey` with its report (0x00895030). A key set ends the remapping (`DisableKeyRemappingMessage`, 0x00895055); a
+    /// key refused leaves it waiting. True where a key was set.
+    pub fn raw_input(&mut self, keys: &mut ActionKeys, word: InputWord) -> bool {
+        let Some(action) = self.waiting else {
+            return false;
+        };
+        if REFUSED_RAW_INPUTS.contains(&word.with(Modifiers::NONE)) {
+            return false;
+        }
+        let slot = if self.flag(action, 0) { 0 } else { 1 };
+        let Some(report) = keys.set_key(action, slot, word) else {
+            return false;
+        };
+        self.error = Some(report);
+        self.disable();
+        true
     }
 }
 
@@ -579,6 +963,198 @@ mod tests {
         );
         assert_eq!(keys.get(Action::ToggleMap, 1), InputWord::NONE);
         assert_eq!(keys.get(Action::ToggleJournal, 0), InputWord::NONE);
+    }
+
+    /// Fixture: DirectInput's F1 (`DIK_F1`).
+    const F1: u16 = 0x3B;
+    /// Fixture: DirectInput's J (`DIK_J`).
+    const J: u16 = 0x24;
+
+    /// `GroupedInputMappings::SetKey` 0x00894CC0: a key no action held reports "Key remapped" (0x00894E44); one another
+    /// action held is taken from it (`TakeKey` 0x00893BA0) and the report names that action (0x00894D98); one the same
+    /// action held in its other slot moves and reports "Key remapped" (the name compared with its own, 0x00894D8B).
+    #[test]
+    fn set_key_0x00894cc0_reports_the_action_that_lost_the_key() {
+        let mut keys = ActionKeys::default();
+        let f1 = InputWord::key(F1);
+        assert_eq!(keys.set_key(Action::SelectPartyMember1, 0, f1), Some(Report::Remapped));
+        assert_eq!(
+            keys.set_key(Action::ToggleJournal, 0, f1),
+            Some(Report::Cleared(Action::SelectPartyMember1))
+        );
+        assert_eq!(keys.get(Action::SelectPartyMember1, 0), InputWord::NONE);
+        assert_eq!(keys.set_key(Action::ToggleJournal, 1, f1), Some(Report::Remapped));
+        assert_eq!(
+            keys.get(Action::ToggleJournal, 0),
+            InputWord::NONE,
+            "taken from its own first slot"
+        );
+        assert_eq!(keys.get(Action::ToggleJournal, 1), f1);
+    }
+
+    /// `SetKey` 0x00894CC0 refuses, changing nothing, a key `IsKeyValid` 0x00893840 refuses (the jump at 0x00894D30).
+    #[test]
+    fn set_key_0x00894cc0_refuses_a_key_the_action_does_not_take() {
+        let mut keys = ActionKeys::default();
+        let j = InputWord::key(J);
+        assert_eq!(keys.set_key(Action::ToggleJournal, 0, j), Some(Report::Remapped));
+        let movement = InputWord::mouse(mouse::MOVE_X);
+        assert_eq!(keys.set_key(Action::ToggleJournal, 0, movement), None);
+        assert_eq!(keys.get(Action::ToggleJournal, 0), j);
+    }
+
+    /// The report's text (0x00894E1E): the losing action's description, a space (0x00AF0CA4) and "cleared" (0x5EAB5); else
+    /// "Key remapped" (0x5EAB4).
+    #[test]
+    fn set_key_0x00894cc0_report_text() {
+        let string = |id: u32| match id {
+            KEY_REMAPPED_TEXT => "Key remapped".to_owned(),
+            KEY_CLEARED_TEXT => "cleared".to_owned(),
+            id if Some(id) == Action::ToggleJournal.description() => "Toggle Journal".to_owned(),
+            _ => String::new(),
+        };
+        assert_eq!(Report::Remapped.text(string), "Key remapped");
+        assert_eq!(
+            Report::Cleared(Action::ToggleJournal).text(string),
+            "Toggle Journal cleared"
+        );
+    }
+
+    /// `GroupedInputs::IsKeyValid` 0x00893840 over the game's mappings: a keyboard-pressed message (ToggleJournal) takes a
+    /// key, a mouse button and the wheel and not the mouse's movement (`MergeEvent` 0x008807E0); an input mapping alone
+    /// (RunCharacterForward, `Validated` 0x00880C40) takes a key and a button but not the wheel; ZoomIn's mappings are ORed
+    /// (+0x118), so the wheel (its wheel message) and a key (its input) both do; no key is always taken.
+    #[test]
+    fn is_key_valid_0x00893840_asks_each_mapping() {
+        let key = InputWord::key(J);
+        let middle = InputWord::mouse(mouse::MIDDLE);
+        let wheel = InputWord::mouse(mouse::WHEEL_UP);
+        let movement = InputWord::mouse(mouse::MOVE_X);
+        assert!(is_key_valid(Action::ToggleJournal, key.with(Modifiers::SHIFT)));
+        assert!(is_key_valid(Action::ToggleJournal, middle));
+        assert!(is_key_valid(Action::ToggleJournal, wheel));
+        assert!(!is_key_valid(Action::ToggleJournal, movement));
+        assert!(is_key_valid(Action::RunCharacterForward, key));
+        assert!(is_key_valid(Action::RunCharacterForward, middle));
+        assert!(!is_key_valid(Action::RunCharacterForward, wheel));
+        assert!(is_key_valid(Action::ZoomIn, wheel));
+        assert!(is_key_valid(Action::ZoomIn, key));
+        assert!(!is_key_valid(Action::ZoomIn, movement));
+        assert!(is_key_valid(Action::RunCharacterForward, InputWord::NONE));
+    }
+
+    /// `InputMapper::MergeEvent` 0x008807E0: the cross-device cases make the state the key's device's.
+    #[test]
+    fn merge_event_0x008807e0_moves_the_state_to_the_keys_device() {
+        let key = InputWord::key(J);
+        let press = |device: u32| InputWord(device | PRESS_STATE);
+        // A key with the wheel's state is the key's press (0x00880AC6).
+        assert_eq!(
+            merge_event(key, InputWord(MOUSE_DEVICE | SCROLL_STATE)),
+            (key, press(KEYBOARD_DEVICE))
+        );
+        // The wheel with a keyboard press is the wheel's state (0x00880B9C).
+        let wheel = InputWord::mouse(mouse::WHEEL_DOWN);
+        assert_eq!(
+            merge_event(wheel, press(KEYBOARD_DEVICE)),
+            (wheel, InputWord(MOUSE_DEVICE | SCROLL_STATE))
+        );
+        // A button with the wheel's state is the button's press (0x008808D5).
+        let left = InputWord::mouse(mouse::LEFT);
+        assert_eq!(
+            merge_event(left, InputWord(MOUSE_DEVICE | SCROLL_STATE)),
+            (left, press(MOUSE_DEVICE))
+        );
+        // A double-click has no keyboard counterpart (0x00880BCA).
+        assert_eq!(
+            merge_event(key, InputWord(MOUSE_DEVICE | DOUBLE_CLICK_STATE)),
+            (InputWord::NONE, InputWord::NONE)
+        );
+    }
+
+    /// The Controls tab's remap: `EnableKeyRemappingMessage` 0x008947F0 waits with the slot's flag set; `HandleRawInput`
+    /// 0x00894ED0 passes over the left button and the Windows keys, leaves a refused key waiting, and sets a taken one in
+    /// the flagged slot, which ends the wait (`DisableKeyRemappingMessage` 0x00894880 clears the flags) and keeps the
+    /// report.
+    #[test]
+    fn handle_raw_input_0x00894ed0_sets_the_waiting_slot_once() {
+        let mut keys = ActionKeys::default();
+        let f1 = InputWord::key(F1);
+        keys.set_key(Action::SelectPartyMember1, 0, f1);
+        let mut remap = Remapping::default();
+        remap.handle(RemapMessage::parse("InputMappings.EnableKeyRemappingMessage ToggleJournal 1").unwrap());
+        assert!(remap.is_on());
+        assert!(remap.flag(Action::ToggleJournal, 1) && !remap.flag(Action::ToggleJournal, 0));
+        assert!(!remap.raw_input(&mut keys, InputWord::mouse(mouse::LEFT).with(Modifiers::SHIFT)));
+        assert!(!remap.raw_input(&mut keys, InputWord::key(DIK_LWIN)));
+        assert!(
+            !remap.raw_input(&mut keys, InputWord::mouse(mouse::MOVE_Y)),
+            "refused by IsKeyValid"
+        );
+        assert!(remap.is_on(), "still waiting");
+        assert!(remap.raw_input(&mut keys, f1));
+        assert_eq!(keys.get(Action::ToggleJournal, 1), f1);
+        assert_eq!(keys.get(Action::SelectPartyMember1, 0), InputWord::NONE);
+        assert_eq!(remap.error, Some(Report::Cleared(Action::SelectPartyMember1)));
+        assert!(!remap.is_on() && !remap.flag(Action::ToggleJournal, 1));
+        assert!(!remap.raw_input(&mut keys, InputWord::key(J)), "nothing waits");
+        assert_eq!(
+            RemapMessage::parse("InputMappings.EnableKeyRemappingMessage NoSuchAction 0"),
+            None
+        );
+    }
+
+    /// `SaveToConfig` 0x00895980 writes only the slots changed since `LoadFromConfig` 0x00895580 (which leaves set the
+    /// slots its file lacks), `(UNASSIGNED)` for no key, and clears the bits; what it writes reads back.
+    #[test]
+    fn save_to_config_0x00895980_writes_the_changed_slots() {
+        // A file that lacks a slot leaves its bit set, so the save into it writes every other shown slot, none of them
+        // bound; the slot the file had is left as the file has it.
+        let file = "[Key Bindings]\nToggleJournal_0=Keyboard::Button_J\n";
+        let mut keys = ActionKeys::default();
+        keys.load_from_config(file);
+        let alone = keys.save_to_config("");
+        assert_eq!(
+            ini_value(&alone, INI_SECTION, "ToggleJournal_0"),
+            None,
+            "the file had it"
+        );
+        assert_eq!(ini_value(&alone, INI_SECTION, "ToggleJournal_1"), Some(UNASSIGNED));
+        let mut keys = ActionKeys::default();
+        keys.load_from_config(file);
+        let ini = keys.save_to_config(file);
+        assert_eq!(
+            ini_value(&ini, INI_SECTION, "ToggleJournal_0"),
+            Some("Keyboard::Button_J"),
+            "not written: the file had it"
+        );
+        assert_eq!(ini_value(&ini, INI_SECTION, "ToggleJournal_1"), Some(UNASSIGNED));
+        assert_eq!(
+            ini_value(&ini, INI_SECTION, "PerformPrimaryAction_0"),
+            None,
+            "given in code"
+        );
+        assert_eq!(keys.save_to_config(&ini), ini, "the bits were cleared");
+        let f1 = InputWord::key(F1);
+        keys.set_key(Action::ToggleJournal, 1, f1);
+        let written = keys.save_to_config(&ini);
+        assert_eq!(
+            ini_value(&written, INI_SECTION, "ToggleJournal_1"),
+            Some("Keyboard::Button_F1")
+        );
+        assert_eq!(
+            ini_value(&written, INI_SECTION, "SwapWeaponSets_0"),
+            Some(UNASSIGNED),
+            "left as it was"
+        );
+        let mut read = ActionKeys::default();
+        read.load_from_config(&written);
+        assert_eq!(read.get(Action::ToggleJournal, 1), f1);
+        assert_eq!(
+            read.save_to_config(&written),
+            written,
+            "nothing the file lacks, nothing changed"
+        );
     }
 
     /// `ResetKeys` 0x006EA9F0 then `LoadFromConfig` 0x00895580: a keymap row's key goes over the default's, the debug

@@ -8478,8 +8478,6 @@ gog,decision,note
 0x006dc730,left,"GameModeMovie::PlayStartupMovies: left. EclipseGame +0x209 and +0x259 are written only by the -capturemovie command-line option (EclipseGame::ProcessCommandLineOption 0x00404B10, the movie-capture developer mode), and GameModeMovie +0x99 has no writer read; with real data they are clear. An entry named (UNASSIGNED) is the unset ECString placeholder (static at 0x00AF0FCC), which Paragon drops."
 0x006dc77a,left,"GameModeMovie::PlayStartupMovies: left for EclipseGame+0x209 and +0x259 (0x006DC77A, 0x006DC7A3): they are launch options (+0x259 is 'capturemovie', DAOLib dev/CAMERA.md; +0x209 is written by the launch parse, not read), and Paragon has no such launch switches."
 0x006dc7e2,left,"GameModeMovie::PlayStartupMovies #2: left: GetStartupMovie (0x006DBFE0) hands the stored string untouched and no function of the decompiled set names (UNASSIGNED); a queued name with no movie plays nothing and the list goes on, the same picture as the drop options.rs makes."
-0x006ea8f0,replaced,"Input::LoadKeyBindings: Input word, mapper, modes, bindings and actions: input/word.rs, modes.rs, bindings.rs, tables.rs and controls.rs port them whole from DAOLib dev/INPUT.md."
-0x006ea970,not-needed,Input::SaveKeyBindings: Writes KeyBindings.ini after an options commit: Paragon never writes the game's own settings files (input/bindings.rs only reads it); the Controls tab does not remap yet.
 0x006eace0,replaced,"Gff4::Block::WriteUInt16: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
 0x006ead00,not-needed,SetActiveQuestMessage::SetActiveQuestMessage: message constructor (stores arguments into fields); plumbing.
 0x006ead60,not-needed,SetActiveQuestMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
@@ -13970,7 +13968,6 @@ gog,decision,note
 0x0087b280,not-needed,reads D3D shader constant tables; shaders are ported from the game's HLSL into WGSL and bound by Bevy (render/material.rs)
 0x0087b450,not-needed,"D3DDriver::ShaderConstantTable::ReadParameters: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
 0x0087b630,replaced,"InputMapper::Entry::Entry: Input word, mapper, modes, bindings and actions: input/word.rs, modes.rs, bindings.rs, tables.rs and controls.rs port them whole from DAOLib dev/INPUT.md."
-0x0087b970,replaced,"InputMapper::IsKeyValidForEntry: Input word, mapper, modes, bindings and actions: input/word.rs, modes.rs, bindings.rs, tables.rs and controls.rs port them whole from DAOLib dev/INPUT.md."
 0x0087ca4e,left,"InputMapper::CollectMessages 0x0087C950#1: the loop stops at a text that names no registered message (FromBindingText 0x007957D0 null). The texts the mapper holds are the ones Input::RegisterActions (0x006E30D0) hands it (REGISTRATIONS, input/tables.rs), each the text of a message the exe registers for the shipped keys to work, so none returns null and no stop can be met."
 0x0087d280,not-needed,InputMapper::InputMapper: Constructor or copy constructor: Rust's struct construction and Clone.
 0x0087d320,replaced,"InputMapper::Get: Input word, mapper, modes, bindings and actions: input/word.rs, modes.rs, bindings.rs, tables.rs and controls.rs port them whole from DAOLib dev/INPUT.md."
@@ -14009,18 +14006,14 @@ gog,decision,note
 0x00880590,replaced,"InputWord::MakeMouse: Input word, mapper, modes, bindings and actions: input/word.rs, modes.rs, bindings.rs, tables.rs and controls.rs port them whole from DAOLib dev/INPUT.md."
 0x008805b0,replaced,"InputWord::MakeAxis: Input word, mapper, modes, bindings and actions: input/word.rs, modes.rs, bindings.rs, tables.rs and controls.rs port them whole from DAOLib dev/INPUT.md."
 0x008805d0,replaced,"InputWord::MakeNumbered: Input word, mapper, modes, bindings and actions: input/word.rs, modes.rs, bindings.rs, tables.rs and controls.rs port them whole from DAOLib dev/INPUT.md."
-0x00880630,replaced,"InputCode::IsMouseButton: Input word, mapper, modes, bindings and actions: input/word.rs, modes.rs, bindings.rs, tables.rs and controls.rs port them whole from DAOLib dev/INPUT.md."
-0x00880670,replaced,"InputCode::IsGamepadButton: Input word, mapper, modes, bindings and actions: input/word.rs, modes.rs, bindings.rs, tables.rs and controls.rs port them whole from DAOLib dev/INPUT.md."
 0x00880740,replaced,"InputWord::SetKeyboard: Input word, mapper, modes, bindings and actions: input/word.rs, modes.rs, bindings.rs, tables.rs and controls.rs port them whole from DAOLib dev/INPUT.md."
 0x00880760,replaced,"InputWord::SetMouse: Input word, mapper, modes, bindings and actions: input/word.rs, modes.rs, bindings.rs, tables.rs and controls.rs port them whole from DAOLib dev/INPUT.md."
 0x00880780,replaced,"InputWord::GetState: Input word, mapper, modes, bindings and actions: input/word.rs, modes.rs, bindings.rs, tables.rs and controls.rs port them whole from DAOLib dev/INPUT.md."
 0x00880790,replaced,"InputMapper::KeyWord::KeyWord: Input word, mapper, modes, bindings and actions: input/word.rs, modes.rs, bindings.rs, tables.rs and controls.rs port them whole from DAOLib dev/INPUT.md."
 0x008807b0,replaced,"InputMapper::KeyWord::StripModifiers: Input word, mapper, modes, bindings and actions: input/word.rs, modes.rs, bindings.rs, tables.rs and controls.rs port them whole from DAOLib dev/INPUT.md."
-0x008807e0,replaced,"InputMapper::MergeEvent: Input word, mapper, modes, bindings and actions: input/word.rs, modes.rs, bindings.rs, tables.rs and controls.rs port them whole from DAOLib dev/INPUT.md."
 0x00880be0,replaced,"InputMapper::KeyWord::operator<: Input word, mapper, modes, bindings and actions: input/word.rs, modes.rs, bindings.rs, tables.rs and controls.rs port them whole from DAOLib dev/INPUT.md."
 0x00880c00,replaced,"InputMapper::KeyWord::operator==: Input word, mapper, modes, bindings and actions: input/word.rs, modes.rs, bindings.rs, tables.rs and controls.rs port them whole from DAOLib dev/INPUT.md."
 0x00880c20,replaced,"InputMapper::KeyWord::operator!=: Input word, mapper, modes, bindings and actions: input/word.rs, modes.rs, bindings.rs, tables.rs and controls.rs port them whole from DAOLib dev/INPUT.md."
-0x00880c40,replaced,"InputWord::Validated: Input word, mapper, modes, bindings and actions: input/word.rs, modes.rs, bindings.rs, tables.rs and controls.rs port them whole from DAOLib dev/INPUT.md."
 0x00880ff0,replaced,"InputMapper::KeyRecordMap::Get: Input word, mapper, modes, bindings and actions: input/word.rs, modes.rs, bindings.rs, tables.rs and controls.rs port them whole from DAOLib dev/INPUT.md."
 0x00881090,replaced,"InputWord::ToDisplayText: Input word, mapper, modes, bindings and actions: input/word.rs, modes.rs, bindings.rs, tables.rs and controls.rs port them whole from DAOLib dev/INPUT.md."
 0x00881aa0,replaced,"InputNames::HasName: The input-name registry (name to input word and back, by std::map): the static tables in input/tables.rs and input/word.rs."
@@ -14052,7 +14045,6 @@ gog,decision,note
 0x008910c0,replaced,"InputBinding::InputBinding(int,int): Input word, mapper, modes, bindings and actions: input/word.rs, modes.rs, bindings.rs, tables.rs and controls.rs port them whole from DAOLib dev/INPUT.md."
 0x008910e0,replaced,"InputBinding::FirstKey: Input word, mapper, modes, bindings and actions: input/word.rs, modes.rs, bindings.rs, tables.rs and controls.rs port them whole from DAOLib dev/INPUT.md."
 0x008910f0,replaced,InputBinding::SecondKey: Returns an InputBinding's second key (+4): input/bindings.rs keeps both keys of an action.
-0x00891100,replaced,"Input::IsKeyValidForBinding: Input word, mapper, modes, bindings and actions: input/word.rs, modes.rs, bindings.rs, tables.rs and controls.rs port them whole from DAOLib dev/INPUT.md."
 0x00891170,replaced,"Input::Bind: Input word, mapper, modes, bindings and actions: input/word.rs, modes.rs, bindings.rs, tables.rs and controls.rs port them whole from DAOLib dev/INPUT.md."
 0x00891b40,replaced,"stdext::hash_map<int,Input::BindingList>::hash_map(stdext::hash_compare): Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x00891bc0,not-needed,Input::Input: Constructor or copy constructor: Rust's struct construction and Clone.
@@ -14068,8 +14060,6 @@ gog,decision,note
 0x00892850,left,"Input::BindWithModifierVariants: the order of the eight modifier variants in a numbered input's list is read only by IsDown, which is any of them down; the set is the same."
 0x00892dc0,left,"Input::BindPairWithModifierVariants: the order of the variants is unread (IsDown is any of them), and the shipped chords pair keys of one device with the same modifiers; #2 to #4 only differ for a chord of mixed devices or modifiers."
 0x00893810,replaced,"Eclipse::GroupedInputMappings::GroupedInputs::GetKeyWord: Input word, mapper, modes, bindings and actions: input/word.rs, modes.rs, bindings.rs, tables.rs and controls.rs port them whole from DAOLib dev/INPUT.md."
-0x00893840,replaced,"Eclipse::GroupedInputMappings::GroupedInputs::IsKeyValid: Input word, mapper, modes, bindings and actions: input/word.rs, modes.rs, bindings.rs, tables.rs and controls.rs port them whole from DAOLib dev/INPUT.md."
-0x00893a40,replaced,"Eclipse::GroupedInputMappings::GroupedInputs::SetKey: Input word, mapper, modes, bindings and actions: input/word.rs, modes.rs, bindings.rs, tables.rs and controls.rs port them whole from DAOLib dev/INPUT.md."
 0x00893e80,not-needed,Eclipse::GroupedInputMappings::GroupedInputs::~GroupedInputs: Destructor: Rust drops it.
 0x00894080,not-needed,Eclipse::GroupedInputMappings::GroupedInputs::`scalar deleting destructor': Destructor: Rust drops it.
 0x00894090,not-needed,Eclipse::GroupedInputMappings::GroupedInputs::`scalar deleting destructor': Destructor: Rust drops it.
@@ -14079,8 +14069,6 @@ gog,decision,note
 0x00894490,replaced,"Eclipse::GroupedInputMappings::GroupedInputs::AddMapperEntries: Input word, mapper, modes, bindings and actions: input/word.rs, modes.rs, bindings.rs, tables.rs and controls.rs port them whole from DAOLib dev/INPUT.md."
 0x008944e0,replaced,"Eclipse::GroupedInputMappings::GroupedInputs::AddInputBindingEntries: Input word, mapper, modes, bindings and actions: input/word.rs, modes.rs, bindings.rs, tables.rs and controls.rs port them whole from DAOLib dev/INPUT.md."
 0x00894630,replaced,"Eclipse::GroupedInputMappings::GetAction: Input word, mapper, modes, bindings and actions: input/word.rs, modes.rs, bindings.rs, tables.rs and controls.rs port them whole from DAOLib dev/INPUT.md."
-0x008947f0,replaced,"Eclipse::GroupedInputMappings::HandleMessage_EnableKeyRemappingMessage: Input word, mapper, modes, bindings and actions: input/word.rs, modes.rs, bindings.rs, tables.rs and controls.rs port them whole from DAOLib dev/INPUT.md."
-0x00894880,replaced,"Eclipse::GroupedInputMappings::HandleMessage_DisableKeyRemappingMessage: Input word, mapper, modes, bindings and actions: input/word.rs, modes.rs, bindings.rs, tables.rs and controls.rs port them whole from DAOLib dev/INPUT.md."
 0x008948f0,not-needed,"Eclipse::GroupedInputMappings::RegisterHandler_EnableKeyRemappingMessage: Message-handler registration for GroupedInputMappings (EnableKeyRemapping, DisableKeyRemapping, RawInput): the registry plumbing; the handlers' rules are the key bindings in input/bindings.rs."
 0x00894970,not-needed,"Eclipse::GroupedInputMappings::RegisterHandler_DisableKeyRemappingMessage: Message-handler registration for GroupedInputMappings (EnableKeyRemapping, DisableKeyRemapping, RawInput): the registry plumbing; the handlers' rules are the key bindings in input/bindings.rs."
 0x008949f0,not-needed,Eclipse::GroupedInputMappings::~GroupedInputMappings: Destructor: Rust drops it.
@@ -14088,7 +14076,6 @@ gog,decision,note
 0x00894b80,replaced,"Eclipse::GroupedInputMappings::`scalar deleting destructor'`adjustor{8}': Input word, mapper, modes, bindings and actions: input/word.rs, modes.rs, bindings.rs, tables.rs and controls.rs port them whole from DAOLib dev/INPUT.md."
 0x00894b90,replaced,"Eclipse::GroupedInputMappings::`scalar deleting destructor'`adjustor{28}': Input word, mapper, modes, bindings and actions: input/word.rs, modes.rs, bindings.rs, tables.rs and controls.rs port them whole from DAOLib dev/INPUT.md."
 0x00894ba0,replaced,"Eclipse::GroupedInputMappings::`scalar deleting destructor'`adjustor{32}': Input word, mapper, modes, bindings and actions: input/word.rs, modes.rs, bindings.rs, tables.rs and controls.rs port them whole from DAOLib dev/INPUT.md."
-0x00894ed0,replaced,"Eclipse::GroupedInputMappings::HandleRawInput: Input word, mapper, modes, bindings and actions: input/word.rs, modes.rs, bindings.rs, tables.rs and controls.rs port them whole from DAOLib dev/INPUT.md."
 0x00895090,not-needed,"Eclipse::GroupedInputMappings::RegisterHandler_RawInputMessage: Message-handler registration for GroupedInputMappings (EnableKeyRemapping, DisableKeyRemapping, RawInput): the registry plumbing; the handlers' rules are the key bindings in input/bindings.rs."
 0x00895110,not-needed,Eclipse::GroupedInputMappings::`scalar deleting destructor': Destructor: Rust drops it.
 0x00895130,not-needed,"SmartData::Attribute<ECBase::ECHashMap<unsigned int,SmartData::IAttribute*,ECBase::ECHashParams<unsigned int>>,SmartData::NamedMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
@@ -14097,8 +14084,6 @@ gog,decision,note
 0x008952a0,not-needed,Eclipse::GroupedInputMappings::Clone: Clone of GroupedInputMappings.
 0x00895310,replaced,"Eclipse::GroupedInputMappings::RegisterClass: Input word, mapper, modes, bindings and actions: input/word.rs, modes.rs, bindings.rs, tables.rs and controls.rs port them whole from DAOLib dev/INPUT.md."
 0x00895330,not-needed,Eclipse::GroupedInputMappings::GroupedInputMappings: Constructor or copy constructor: Rust's struct construction and Clone.
-0x008958df,left,"Eclipse::GroupedInputMappings::LoadFromConfig: the mask stored at +0x138 is the slots whose key the ini did not give, and its readers are SetKey (0x00893A40, which ors the slot's bit in) and SaveToConfig (0x00895980, which writes an action's key back to the ini only when its bit is set and then zeroes the mask); the keys themselves are the same with or without it, and the game reads KeyBindings.ini only."
-0x00895980,replaced,"Eclipse::GroupedInputMappings::SaveToConfig: Input word, mapper, modes, bindings and actions: input/word.rs, modes.rs, bindings.rs, tables.rs and controls.rs port them whole from DAOLib dev/INPUT.md."
 0x00895dc0,replaced,"Eclipse::GroupedInputMappings::Get: Input word, mapper, modes, bindings and actions: input/word.rs, modes.rs, bindings.rs, tables.rs and controls.rs port them whole from DAOLib dev/INPUT.md."
 0x00895eb0,replaced,"Input::RegisterInputName: The input-name registry (name to input word and back, by std::map): the static tables in input/tables.rs and input/word.rs."
 0x00920030,replaced,"a typed material parameter (name, default, min/max, sampler stage, value) and its binding to a shader register; each family material's uniform struct and textures in render/material.rs carry these, defaults as ported"
