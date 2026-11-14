@@ -3734,7 +3734,7 @@ gog,decision,note
 0x00547090,replaced,"the animation task's trees and tracks: Bevy's AnimationPlayer and the clip set (creature/clipset.rs, creature/tree_set.rs), the face (creature/face.rs)"
 0x005470e0,replaced,"the animation task's trees and tracks: Bevy's AnimationPlayer and the clip set (creature/clipset.rs, creature/tree_set.rs), the face (creature/face.rs)"
 0x00547130,replaced,"the animation task's trees and tracks: Bevy's AnimationPlayer and the clip set (creature/clipset.rs, creature/tree_set.rs), the face (creature/face.rs)"
-0x00547170,replaced,"the animation task's trees and tracks: Bevy's AnimationPlayer and the clip set (creature/clipset.rs, creature/tree_set.rs), the face (creature/face.rs)"
+0x00547170,not-needed,"slot +0x58 of GraphicsStructures::Object's vtable (0x00AF8634 in 0x00AF85DC) with no caller in the exe: no call through an Object's +0x58 passes a float, so the notify time it would set (SetNotifyTime 0x008138D0) is never set; the BlendStart is the .evt key alone (core performing.rs EVENT_BLEND_START)"
 0x005471c0,replaced,"the animation task's trees and tracks: Bevy's AnimationPlayer and the clip set (creature/clipset.rs, creature/tree_set.rs), the face (creature/face.rs)"
 0x005472e0,replaced,"the animation task's trees and tracks: Bevy's AnimationPlayer and the clip set (creature/clipset.rs, creature/tree_set.rs), the face (creature/face.rs)"
 0x005473c0,replaced,"the animation task's trees and tracks: Bevy's AnimationPlayer and the clip set (creature/clipset.rs, creature/tree_set.rs), the face (creature/face.rs)"
@@ -12651,7 +12651,7 @@ gog,decision,note
 0x00811be0,replaced,"Animation::ModelAnimationTree::Entry::Advance: advances a tree node's playhead (a 16-bit fraction of the clip, wrapping when it loops, clamped at the end when it plays once): Bevy's ActiveAnimation advances and repeats the clip"
 0x00811c70,replaced,"Animation::ModelAnimationTree::Entry::RetireIfFinished: retires a finished node (a one-shot at its end with no weight) and frees its track row: ClipSet lets a clip go when its weight is out (clipset.rs releasing, WeightTween::is_out)"
 0x00811ce0,replaced,The entry's playhead and clip length are the AnimationPlayer's time and the loaded clip's length
-0x00811d10,replaced,Animation::ModelAnimationTree::Entry::FireEvents: sweeps the clip's events between the node's previous and current playhead: Bevy's AnimationClip events fire as the player passes them (node_events.rs); the BlendStart sweep argument is the unread debt noted on 0x00815990
+0x00811d10,replaced,"Animation::ModelAnimationTree::Entry::FireEvents: sweeps the clip's events between the node's previous and current playhead: Bevy's AnimationClip events fire as the player passes them (node_events.rs); the BlendStart sweep argument it passes, the entry's notify time, is always -1.0 in the game (see 0x00815990)"
 0x00811e30,not-needed,"Tree entry construction, copy and destruction: container plumbing; Paragon's entries are Bevy graph nodes"
 0x00811e90,not-needed,"Tree entry construction, copy and destruction: container plumbing; Paragon's entries are Bevy graph nodes"
 0x00811f00,not-needed,"Tree entry construction, copy and destruction: container plumbing; Paragon's entries are Bevy graph nodes"
@@ -12680,7 +12680,7 @@ gog,decision,note
 0x008136c0,replaced,Animation::ModelAnimationTree::Entry::SetPreviousTime: sets a node's previous playhead (the event sweep's start): Bevy's event sweep keeps its own
 0x00813710,replaced,Animation::ModelAnimationTree::GetTreeName: the tree's name: the tree set keeps each tree's name (creature/tree_set.rs)
 0x00813720,replaced,finding a node of the animation tree by name: Bevy's AnimationGraph and creature/tree_set.rs find nodes by name
-0x008138d0,not-needed,"a virtual slot only (data reference, no direct caller): sets a tree entry's notify time, whose consumer is the unread BlendStart sweep argument"
+0x008138d0,not-needed,"a virtual slot only (data reference, no direct caller): sets a tree entry's notify time, reached only through Object::SetAnimationNodeNotifyTime 0x00547170, which nothing calls; so the notify time stays the -1.0 PlayNode 0x00813D70 gives it and SweepEvents' BlendStart branch never fires"
 0x00813950,replaced,Animation::ModelAnimationTree::GetWeight: a node's weight by index: ClipSet's tweens (clipset.rs)
 0x008139b0,replaced,Animation::ModelAnimationTree::IsActive: whether a node is active: the clip is playing in Bevy's AnimationPlayer (ActiveAnimation not paused)
 0x00813a00,replaced,Animation::ModelAnimationTree::StopNode: stops a node and frees its track row: ClipSet stops the clip (clipset.rs)
@@ -12716,7 +12716,7 @@ gog,decision,note
 0x00815880,not-needed,"Animation::ModelAnimationNode::`vector deleting destructor': scalar or vector deleting destructor: delete plumbing, Rust drops"
 0x008158e0,not-needed,"Animation::ModelAnimation::GetMemoryFootprint: memory-footprint report (debug statistics), no rule"
 0x00815950,replaced,an event key's target (field 2): read with the clip's events by DAOLib; the app takes id and text
-0x00815990,replaced,"the clip event sweep: Bevy's AnimationClip events fire the .evt keys as the player passes them (creature/anim.rs, node_events.rs); Done is clipset.rs's rule (OnAnimEventAnimationDone 0x00696C50). Not ported: the BlendStart (0xB) event at the sweep's blendStart time, whose caller's argument is unread (DAOLib dev/ANIMATION.md)"
+0x00815990,replaced,"the clip event sweep: Bevy's AnimationClip events fire the .evt keys as the player passes them (creature/anim.rs, node_events.rs); Done is clipset.rs's rule (OnAnimEventAnimationDone 0x00696C50). The BlendStart (0xB) made at the clip's end less blendStart is not ported, as the game never reaches it: blendStart is the entry's notify time, which PlayNode 0x00813D70 and RetireIfFinished 0x00811C70 set to -1.0 and only the uncalled SetNotifyTime 0x008138D0 changes, so the sweep's 0.0 <= blendStart test fails; the BlendStart is the .evt key (performing.rs EVENT_BLEND_START)"
 0x00815ee0,replaced,Animation::ModelAnimation::FindEventIndex: the index of the first event at or after a time in the clip's .evt list: Bevy's event sweep orders the keys (node_events.rs add_events)
 0x00815fb0,replaced,ModelAnimation::Load: the clip is read by core's ClipOf through daolib-sys (creature/anim.rs)
 0x008165a7,left,"Animation::ModelAnimation::BindTracks 0x008164C0#1: the exe compares a clip node's name and a bone's exactly (UTF-16, a merge-join), and Paragon lowercases both (anim.rs target_of). Data fact: the install's clips name their nodes in lower case (c_dog.walkf.ani: chest_rotation, eye_left_rotation, ...; 85 nodes read) where the models name their bones in mixed case (cn_bdy_abma_0.mmh: LowerBack, RightShoulder, ...; 115 nodes), so an exact match would bind none of them: the exe folds the stored names to one case where it stores them (the binding works in the game), and the lowercase on both sides is that fold. No pair of names differing only by case can be met by a clip and a model that the exe binds differently."

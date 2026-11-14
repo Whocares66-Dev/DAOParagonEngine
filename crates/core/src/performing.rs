@@ -441,8 +441,12 @@ pub fn layer_weight(t: f32, upper: bool) -> f32 {
     OVERRIDE_WEIGHT * (t / if upper { UPPER_RISE } else { OVERRIDE_RISE }).min(1.0)
 }
 
-/// The event id of a clip's BlendStart (`SweepEvents` 0x00815990 makes id 0xB at the clip's end less the notify time; the
-/// shipped draw and sheathe clips carry it in their `.evt`).
+/// The event id of a clip's BlendStart: a key of this id in the clip's `.evt`, as the shipped draw and sheathe clips carry.
+/// `SweepEvents` 0x00815990 would also make id 0xB at the clip's end less the entry's notify time, but only when that time is
+/// not negative, and the game never sets one: `ModelAnimationTree::PlayNode` 0x00813D70 and `Entry::RetireIfFinished`
+/// 0x00811C70 put it back to -1.0, and its one setter, `SetNotifyTime` 0x008138D0, is reached only through
+/// `Object::SetAnimationNodeNotifyTime` 0x00547170 (slot +0x58 of `Object`'s vtable 0x00AF85DC), which nothing calls. So the
+/// `.evt` key is the only BlendStart.
 pub const EVENT_BLEND_START: i32 = 11;
 
 /// The weight a blend of 3.0 (`CCObject::OnAnimEventBlendStart` 0x00696BD0: `SetWeightById(id, 1e-6, 3.0)`) leaves a layer at.
