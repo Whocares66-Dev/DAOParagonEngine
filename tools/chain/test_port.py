@@ -382,6 +382,25 @@ class Rules(unittest.TestCase):
             (["0x00000015"], "end of 0x00000014"), (["0x00000021", "0x00000022"], "base"), (["0x00000031"], "base")])
 
 
+    def test_files_go_in_the_order_the_run_was_given_not_by_path(self):
+        """The run's priority (AI first) was lost when the list was sorted by path: a file goes where its first function
+        stands in the list given."""
+        home = {"0x00000001": "crates/core/src/zz_ai.rs", "0x00000002": "crates/core/src/aa_gui.rs",
+                "0x00000003": "crates/core/src/zz_ai.rs"}
+        began = []
+
+        def run_batch(addrs, k, model, judge, start):
+            began.append(addrs)
+            return "end of " + addrs[-1]
+
+        with tempfile.TemporaryDirectory() as d, mock.patch.multiple(
+                port, RECORDS=d, BASE=["base"], run_batch=run_batch, home_file=lambda addr, repo: home[addr],
+                sh=lambda *cmd, **kw: (0, "")):
+            port.cmd_run(argparse.Namespace(addr=["0x00000001", "0x00000002", "0x00000003"], pairs=1, batch=2,
+                                            model="m", judge="j", budget=None))
+        self.assertEqual(began, [["0x00000001", "0x00000003"], ["0x00000002"]])
+
+
 NL = chr(10)
 TESTS_OF = "fn go() {}\n\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn there_before() {}\n}\n"
 

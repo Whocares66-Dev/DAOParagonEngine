@@ -1035,7 +1035,14 @@ def cmd_run(a):
     held = {f for st in begun.values() for f in st["functions"]}
     todo = [x for x in ("0x%08X" % int(x, 16) for x in a.addr) if not record(x) and x not in held]
     files(todo)
-    todo.sort(key=lambda x: (home[x] or "", x))  # functions of one Rust file together: an agent keeps what it read
+    # Functions of one Rust file together (an agent keeps what it read), the files in the order the run was given them:
+    # a file goes where its first function stands in the list. Sorted by path alone, the run's priority (AI first, the
+    # gameplay before the interface) was lost to the alphabet, and 180 of 196 AI functions waited behind Game's files.
+    given = {x: i for i, x in enumerate(todo)}
+    first = {}
+    for x in todo:
+        first.setdefault(home[x] or x, given[x])
+    todo.sort(key=lambda x: (first[home[x] or x], home[x] or "", x))
     # A batch is whole files where they fit; a file with more functions than a batch holds is cut into batches of its
     # own. So no batch holds parts of two files that each go on in another batch, and a batch follows one batch at most.
     batches = []
