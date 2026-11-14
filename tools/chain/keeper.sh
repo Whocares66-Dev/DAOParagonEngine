@@ -1,5 +1,5 @@
 #!/bin/bash
-# keeper.sh: the keeper's loop over a port run, every 5 minutes, until killed.
+# keeper.sh: the keeper's loop over a port run, every minute (TICK), until killed.
 # keeper.sh restart "<why>": the same restart by hand, when a tool fix must take effect now (logged and marked alike).
 # keeper.sh slots: the slot build folders a restart clears, listed (a dry check; nothing is deleted).
 # - Queues the run's finished batches (port.py train) and starts the gate runner (master's gate.sh train) when no train
@@ -80,7 +80,8 @@ n=0
 last_wait=""
 queued=""  # the queue's length at the last tick
 held=0  # ticks in a row with work queued and no train started
-HELD=3  # 15 minutes of waiting: a busy queue still gates
+TICK=60  # seconds: a batch waited a median 6 minutes for its train on a 5-minute tick (the overseer, 2026-11-14)
+HELD=15  # ticks, 15 minutes of waiting: a busy queue still gates
 while :; do
     (cd "$REPO" && python tools/chain/port.py train) >> "$KEEPER_LOG" 2>&1
     # A train starts only after a quiet tick, one in which nothing was queued: what comes in close together gates as one
@@ -100,6 +101,6 @@ while :; do
         *) last_wait="" ;;
     esac
     n=$((n + 1))
-    [ $((n % 6)) -eq 0 ] && rate
-    sleep 300
+    [ $((n % (1800 / TICK))) -eq 0 ] && rate
+    sleep $TICK
 done

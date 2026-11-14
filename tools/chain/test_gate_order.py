@@ -15,7 +15,7 @@ FUNCTIONS = ("failures", "own_warnings", "clippy_step", "workspace_step")
 def gate_functions():
     """say() and the step's functions, cut from gate.sh as written."""
     text = open(os.path.join(HERE, "gate.sh"), encoding="utf-8").read()
-    parts = [re.search(r"^say\(\) .*$", text, re.M).group(0)]
+    parts = [re.search(r"^say\(\) \{.*?^\}$", text, re.M | re.S).group(0)]
     for name in FUNCTIONS:
         parts.append(re.search(r"^%s\(\) \{.*?^\}$" % name, text, re.M | re.S).group(0))
     return "\n".join(parts)

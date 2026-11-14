@@ -37,7 +37,13 @@ build() {
     else CARGO_INCREMENTAL=0 pwsh -NoProfile -File tools/build.ps1 "$@"; fi
 }
 fail=0
-say() { if [ "$2" = 0 ]; then echo "PASS $1"; else echo "FAIL $1"; fail=1; fi; }
+# Each step's seconds since the last, so a slow step shows in every report (a slot's check took 5.4 min against the train's
+# 3.6 for the same work, and nothing said where; the overseer, 2026-11-14).
+step_at=$SECONDS
+say() {
+    local s=$((SECONDS - step_at)); step_at=$SECONDS
+    if [ "$2" = 0 ]; then echo "PASS $1 (${s} s)"; else echo "FAIL $1 (${s} s)"; fail=1; fi
+}
 # What failed, from a build's or a test run's log on stdin: each error with where it is, each failed test and where it
 # panicked, and for a test binary that died, how (its exit code, the thread whose stack overflowed). The blame reads the
 # tests and files named here, so a warning's place is left out: the app's standing warnings named files of batches that
@@ -99,11 +105,8 @@ workspace_step() {  # <log dir>
 checks() {  # <base> <log dir>: the checks over the working tree against base
     local base=$1 log=$2
     mkdir -p "$log"
-    # What is mechanical is fixed, not reported: clippy's
-    # own machine-applicable fixes on the core, then fmt. A porter only sees what needs judgement.
-    if [ "$FIX" = 1 ]; then
-        build clippy -p paragon-core --all-targets --fix --allow-dirty --allow-staged > "$log/clippy-fix.log" 2>&1
-    fi
+    # What is mechanical is fixed, not reported: fmt. (Clippy's --fix pass over core went: a whole extra pass each check,
+    # now that every warning comes back as a finding to its writer.)
     build fmt --all
     git add -A
     git diff --cached "$base" > "$log/patch.diff"
@@ -136,6 +139,11 @@ checks() {  # <base> <log dir>: the checks over the working tree against base
     # folder, every warning and every test (principle 6b). It ran core's clippy and tests and only `cargo check` of the
     # app, which counted no warning and ran no app test: #214's unused variable passed its batch and failed its train.
     [ -n "$GATE_TRAIN" ] && return
+    # The writer's end (`gate.sh cheap`, principle 6a): the same checks to clippy, no tests built or run.
+    if [ -n "$GATE_CHEAP" ]; then
+        clippy_step "workspace clippy" "$log/clippy.log" --workspace --all-targets --features paragon/remote
+        return
+    fi
     workspace_step "$log"
 }
 
@@ -238,8 +246,10 @@ gate_one() {  # <commit>...: one gate over these commits
 }
 
 case "$1" in
-check)
-    [ -d "$2" ] && [ -n "$3" ] || { echo "usage: gate.sh check <worktree> <build dir>"; exit 2; }
+check|cheap)
+    # cheap: the writer's end (principle 6a), every check of `check` but the tests, for a writer to fix before its batch.
+    [ "$1" = cheap ] && export GATE_CHEAP=1
+    [ -d "$2" ] && [ -n "$3" ] || { echo "usage: gate.sh check|cheap <worktree> <build dir>"; exit 2; }
     # The rebase below can rewrite this very file, and bash reads a script as it runs it: the check runs from a copy
     # (a carried batch's first check died with "gate.sh: No such file or directory"). The tools stay the worktree's.
     if [ -z "$GATE_CHAIN" ]; then
@@ -277,7 +287,7 @@ check)
         echo "(the build dir last built $(cat "$mark"): the workspace's crates cleaned)"
     fi
     mkdir -p "$3" && pwd > "$mark"
-    FIX=1 checks "$B" "$TEMP/gate-check-$(basename "$3")"  # a porter's own tree: fix what is mechanical
+    checks "$B" "$TEMP/gate-check-$(basename "$3")"
     git reset -q
     [ $fail = 0 ] && result="ALL PASS" || result="SOME FAILED"
     echo "$result"
