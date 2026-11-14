@@ -1161,6 +1161,44 @@ mod approach_tests {
         assert!(quick_stall(&w, c));
     }
 
+    /// `IsInCombat` (0x006A2580, CMP [[+0xC60]],1 / SETZ): a creature whose combat state is 1 is in combat.
+    #[test]
+    fn is_in_combat_holds_for_a_combat_state_of_one() {
+        use crate::approach::is_in_combat;
+        let (mut w, area) = crate::test_support::world();
+        let c = crate::test_support::creature(&mut w, area, 1, Vec3::ZERO);
+        w.get_mut(c).unwrap().state.insert("combat_state", 1);
+        assert!(is_in_combat(&w, c));
+    }
+
+    /// `IsInCombat` (0x006A2580): equality with 1, not a non-zero test; no state at all reads as 0.
+    #[test]
+    fn is_in_combat_is_the_state_equal_to_one_not_merely_set() {
+        use crate::approach::is_in_combat;
+        let (mut w, area) = crate::test_support::world();
+        let c = crate::test_support::creature(&mut w, area, 1, Vec3::ZERO);
+        w.get_mut(c).unwrap().state.remove("combat_state");
+        assert!(!is_in_combat(&w, c), "no state is 0");
+        for state in [0, 2, 3, -1] {
+            w.get_mut(c).unwrap().state.insert("combat_state", state);
+            assert!(!is_in_combat(&w, c), "state {state}");
+        }
+    }
+
+    /// `IsInCombat` (0x006A2580) only reads: the combat state is as it was after asking.
+    #[test]
+    fn is_in_combat_leaves_the_combat_state_alone() {
+        use crate::approach::is_in_combat;
+        let (mut w, area) = crate::test_support::world();
+        let c = crate::test_support::creature(&mut w, area, 1, Vec3::ZERO);
+        for state in [0, 1, 2] {
+            w.get_mut(c).unwrap().state.insert("combat_state", state);
+            let first = is_in_combat(&w, c);
+            assert_eq!(w.get(c).unwrap().state.get("combat_state"), Some(&state));
+            assert_eq!(is_in_combat(&w, c), first);
+        }
+    }
+
     /// `CCPlaceable::InMeleeReach` (0x0074D0A0) as slot 33's arrival of a use: not for a door (+0x638 is 1, 0x007AA893), whose walk
     /// ends by the band alone; for any other placeable the walker within 1.0 of its centre, or no farther than the spot, has arrived.
     #[test]
