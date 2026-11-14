@@ -607,7 +607,14 @@ pub fn melee_ring_place(
     claim: bool,
     fits: &dyn Fn(Vec2) -> Option<f32>,
 ) -> Option<Vec3> {
-    let from = f.world.get(attacker)?.position;
+    // `CCCreature::MeleeRingSpot` (0x006A8EE0) finds the attacker by `GetCreatureById` (0x005D58C0, the object's type 6 only):
+    // an id naming no creature claims nothing (0x006A8EFC). The space and offset are the attacker's own (its slot 0x9C
+    // `PersonalSpace`, its ring 0's +0x24), as `ring_data` reads them.
+    let from = f
+        .world
+        .get(attacker)
+        .filter(|a| a.kind == crate::world::ObjectType::Creature)?
+        .position;
     let geoms = ring_geoms(f, target);
     if geoms.is_empty() {
         return None;
@@ -1287,6 +1294,136 @@ mod tests {
         // Place 0 held with its run of 3 (39, 0, 1) and a margin of two each side: the next free
         // place is 4 away on the -1 side first (35: counter-clockwise).
         assert!(second.x < 0.0, "{second:?}");
+    }
+
+    /// Fixture: the target's apr_base row and its `PerSpace`.
+    const PLAIN_ROW: i32 = 0;
+    const PLAIN_SPACE: f32 = 0.35;
+    /// Fixture: an attacker's apr_base row with a wider `PerSpace`.
+    const WIDE_ROW: i32 = 1;
+    const WIDE_SPACE: f32 = 1.0;
+    /// Fixture: an attacker's apr_base row with the plain space and a `MeleeRingOffset` under [`MOST_OFFSET`].
+    const OFFSET_ATTACKER_ROW: i32 = 2;
+    const ATTACKER_OFFSET: f32 = 0.3;
+
+    /// apr_base rows [`PLAIN_ROW`], [`WIDE_ROW`] and [`OFFSET_ATTACKER_ROW`]; no meleering table.
+    struct SpotTables;
+
+    impl crate::world::game::Data for SpotTables {
+        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+            None
+        }
+        fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
+            match (table, column, row) {
+                (TABLE_APPEARANCE, "PerSpace", WIDE_ROW) => Some(WIDE_SPACE),
+                (TABLE_APPEARANCE, "PerSpace", _) => Some(PLAIN_SPACE),
+                (TABLE_APPEARANCE, "MeleeRingOffset", OFFSET_ATTACKER_ROW) => Some(ATTACKER_OFFSET),
+                _ => None,
+            }
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+    }
+
+    /// `MeleeRingSpot` of `attacker` on `target`'s rings over [`SpotTables`], every point fitting.
+    fn ask(world: &mut World, attacker: u32, target: u32, claim: bool) -> Option<Vec2> {
+        let mut f = Functions::new(world);
+        f.data = Some(&SpotTables);
+        melee_ring_spot(&mut f, attacker, target, claim, &|_| Some(0.0))
+    }
+
+    /// A creature of apr_base row `row` at `at`.
+    fn of_row(world: &mut World, row: i32, at: Vec3) -> u32 {
+        let c = creature(world, at);
+        world.get_mut(c).unwrap().appearance = row;
+        c
+    }
+
+    /// The stand distance from the target's centre for an attacker of `space` and `offset`: the target's ring radius
+    /// ([`PLAIN_SPACE`] + [`RING_EXTRA`]) less 0.1, plus both (`0x007CBA90`).
+    fn stand(space: f32, offset: f32) -> f32 {
+        PLAIN_SPACE + RING_EXTRA - 0.1 + space + offset
+    }
+
+    /// 0x006A8EFC: `GetCreatureById` (0x005D58C0) answers a creature only, so an attacker id naming a placeable, or no
+    /// object, is given no place and claims nothing.
+    #[test]
+    fn melee_ring_spot_0x006a8ee0_an_attacker_that_is_no_creature_gets_nothing() {
+        let mut world = World::default();
+        let target = of_row(&mut world, PLAIN_ROW, Vec3::new(0.0, 0.0, 0.0));
+        let area = world.get(target).unwrap().area;
+        let chest = world.add(ObjectType::Placeable, "p", "p", area, Vec3::new(0.0, 5.0, 0.0));
+        let missing = (1..u32::MAX).find(|id| world.get(*id).is_none()).unwrap();
+        for nobody in [chest, missing] {
+            assert_eq!(ask(&mut world, nobody, target, true), None);
+            assert!(world.melee.holders(target, 0).is_empty());
+        }
+    }
+
+    /// 0x006A8F6B, 0x006A8F61: the target's rings (this+0xB44) are asked from the attacker's position (+0x120): an attacker
+    /// due north is given place 0 (its middle at 4.5 degrees), one due east place 10, each at the stand distance.
+    #[test]
+    fn melee_ring_spot_0x006a8ee0_asks_the_targets_ring_from_the_attackers_position() {
+        let mut world = World::default();
+        let target = of_row(&mut world, PLAIN_ROW, Vec3::new(10.0, 10.0, 0.0));
+        let north = of_row(&mut world, PLAIN_ROW, Vec3::new(10.0, 15.0, 0.0));
+        let east = of_row(&mut world, PLAIN_ROW, Vec3::new(15.0, 10.0, 0.0));
+        let centre = Vec2::new(10.0, 10.0);
+        let d = stand(PLAIN_SPACE, 0.0);
+        for (who, degrees) in [(north, STEP / 2.0), (east, 90.0 + STEP / 2.0)] {
+            let got = ask(&mut world, who, target, false).unwrap();
+            let (s, c) = degrees.to_radians().sin_cos();
+            let want = centre + Vec2::new(s, c) * d;
+            assert!(apart(got, want) < 1e-4, "{got:?} against {want:?}");
+        }
+    }
+
+    /// 0x006A8F53: the stand distance takes the attacker's own personal space (slot 0x9C, `PersonalSpace`): a wider attacker
+    /// stands farther out by the difference.
+    #[test]
+    fn melee_ring_spot_0x006a8ee0_takes_the_attackers_personal_space() {
+        let mut world = World::default();
+        let target = of_row(&mut world, PLAIN_ROW, Vec3::new(0.0, 0.0, 0.0));
+        let wide = of_row(&mut world, WIDE_ROW, Vec3::new(0.0, 5.0, 0.0));
+        let got = ask(&mut world, wide, target, false).unwrap();
+        assert!((got.length() - stand(WIDE_SPACE, 0.0)).abs() < 1e-4, "{got:?}");
+    }
+
+    /// 0x006A8F0F: the stand distance takes the attacker's own ring 0 offset (`MeleeRings::At(0)` +0x24 on its own +0xB44,
+    /// its `MeleeRingOffset`), not the target's.
+    #[test]
+    fn melee_ring_spot_0x006a8ee0_takes_the_attackers_ring_offset() {
+        let mut world = World::default();
+        let target = of_row(&mut world, PLAIN_ROW, Vec3::new(0.0, 0.0, 0.0));
+        let a = of_row(&mut world, OFFSET_ATTACKER_ROW, Vec3::new(0.0, 5.0, 0.0));
+        let got = ask(&mut world, a, target, false).unwrap();
+        assert!(
+            (got.length() - stand(PLAIN_SPACE, ATTACKER_OFFSET)).abs() < 1e-4,
+            "{got:?}"
+        );
+    }
+
+    /// 0x006A8F35, 0x006A8F46: argument 4, passed on as `ClaimNearest`'s last, claims the place when set and only finds it
+    /// when clear: the same place, the ring marked only by the claim.
+    #[test]
+    fn melee_ring_spot_0x006a8ee0_claims_only_when_asked() {
+        let mut world = World::default();
+        let target = of_row(&mut world, PLAIN_ROW, Vec3::new(0.0, 0.0, 0.0));
+        let a = of_row(&mut world, PLAIN_ROW, Vec3::new(0.0, 5.0, 0.0));
+        let found = ask(&mut world, a, target, false).unwrap();
+        assert!(world.melee.holders(target, 0).is_empty());
+        let claimed = ask(&mut world, a, target, true).unwrap();
+        assert_eq!(found, claimed);
+        assert_eq!(
+            world
+                .melee
+                .holders(target, 0)
+                .iter()
+                .map(|(h, _)| *h)
+                .collect::<Vec<_>>(),
+            [a]
+        );
     }
 
     /// The stand point's retry (`0x007CBA90`): the radius steps in by max(0.1 * (den - dist), 0.01), a floor, and gives up when
