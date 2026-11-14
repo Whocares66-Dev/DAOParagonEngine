@@ -504,6 +504,74 @@ mod tests {
         }
     }
 
+    /// Whether creature 1's next lift takes back the whole circle (a record SetRadius filled with 0xFF): creature 2 stands
+    /// first on the cell creature 1 is then placed on, so creature 1's own record leaves that kind-6 cell, and only a whole
+    /// record takes it back. `before` runs between the first SetRadius and the placing, `after` between the placing and the
+    /// lift.
+    fn lift_is_whole(first: f32, before: &[f32], after: &[f32]) -> bool {
+        let mut g = open(20);
+        let middle = at(5.25, 5.25, 0.0);
+        g.place_creature(2, middle);
+        g.set_radius(1, first);
+        for &ps in before {
+            g.set_radius(1, ps);
+        }
+        g.place_creature(1, middle);
+        for &ps in after {
+            g.set_radius(1, ps);
+        }
+        g.lift_creature(1);
+        g.kind(10, 10) == KIND_LIFTED
+    }
+
+    /// Fixture: the test grids' cell, half a metre.
+    const TEST_CELL: f32 = 0.5;
+    /// Fixture: a PersonalSpace a little over a human's whose record is the human's 4 bytes (r 0.24 + 1.0: side 5).
+    const SAME_RECORD: f32 = 0.4;
+    /// Fixture: a PersonalSpace whose record is 5 bytes (r 0.3 + 1.0: side 6, 36 bits).
+    const ONE_BYTE_MORE: f32 = 0.5;
+    /// Fixture: an ogre's PersonalSpace, a much bigger record.
+    const OGRE: f32 = 1.5;
+
+    fn record_of(ps: f32) -> i32 {
+        get_stamp_record_size(at(0.0, 0.0, ps).radius() + RECORD_MARGIN, TEST_CELL)
+    }
+
+    /// `MovementPath::SetRadius` (0x00A62730): the record asked for is GetStampRecordSize (0x00A468F0, CALL at 0x00A62766) of
+    /// the radius plus 1.0 (FADD at 0x00A62754): a bigger PersonalSpace whose record has as many bytes grows nothing, one
+    /// whose record has a byte more does.
+    #[test]
+    fn set_radius_0x00a62730_asks_the_record_of_the_radius_plus_a_metre() {
+        assert_eq!(record_of(PERSONAL_SPACE), 4);
+        assert_eq!(record_of(SAME_RECORD), 4);
+        assert_eq!(record_of(ONE_BYTE_MORE), 5);
+        assert!(!lift_is_whole(PERSONAL_SPACE, &[], &[SAME_RECORD]));
+        assert!(lift_is_whole(PERSONAL_SPACE, &[], &[ONE_BYTE_MORE]));
+    }
+
+    /// `MovementPath::SetRadius` (0x00A62730): a record is never shrunk (JLE at 0x00A62776): a smaller PersonalSpace changes
+    /// nothing, and the record stays the big one, so a later SetRadius back up to it does not grow it either.
+    #[test]
+    fn set_radius_0x00a62730_never_shrinks_the_record() {
+        assert!(!lift_is_whole(OGRE, &[], &[PERSONAL_SPACE]));
+        assert!(!lift_is_whole(OGRE, &[PERSONAL_SPACE], &[OGRE]));
+    }
+
+    /// `MovementPath::SetRadius` (0x00A62730): a growth keeps the new size (+0x4C = BL at 0x00A627A1), which later calls
+    /// compare against: the same PersonalSpace again does not grow the record a second time.
+    #[test]
+    fn set_radius_0x00a62730_keeps_the_grown_size() {
+        assert!(!lift_is_whole(PERSONAL_SPACE, &[OGRE], &[OGRE]));
+        assert!(lift_is_whole(PERSONAL_SPACE, &[ONE_BYTE_MORE], &[OGRE]));
+    }
+
+    /// `MovementPath::SetRadius` (0x00A62730): a growth with no stamp placed (+0x40 clear, JZ at 0x00A627AE) fills nothing,
+    /// so the stamp placed after lifts only the cells it wrote.
+    #[test]
+    fn set_radius_0x00a62730_a_growth_with_no_stamp_placed_fills_nothing() {
+        assert!(!lift_is_whole(PERSONAL_SPACE, &[OGRE], &[]));
+    }
+
     /// `CCCreature::SetupMovementPath` (0x006A2A40): the radius handed to SetRadius is 0.6 x PersonalSpace (0x00B0F500) raised
     /// to 0.1 (0x00AE7D70) where the product is below it; the stamp and the pathfinder's mover take the same one.
     #[test]
