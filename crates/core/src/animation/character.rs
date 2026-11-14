@@ -593,4 +593,33 @@ mod tests {
         assert_eq!(load_slot_tints(5, 9, &file).as_deref(), Some("t_iron.tnt"));
         assert_eq!(load_slot_tints(0, 7, &file), None);
     }
+
+    /// 0x00747DBB: a slot below 7 answers the material last written to it, each slot its own, and a slot nothing has
+    /// written the constructor's -1.
+    #[test]
+    fn get_slot_material_type_answers_the_slots_kept_material() {
+        let mut looks = SlotLooks::default();
+        for slot in 0..APPEARANCE_SLOTS as u8 {
+            assert_eq!(looks.get_slot_material_type(slot), UNSET_MATERIAL);
+        }
+        looks.set_slot_material_type(0, 5);
+        looks.set_slot_material_type(6, 0);
+        looks.set_slot_material_type(2, 300);
+        assert_eq!(looks.get_slot_material_type(0), 5);
+        assert_eq!(looks.get_slot_material_type(6), 0);
+        assert_eq!(looks.get_slot_material_type(2), 300);
+        assert_eq!(looks.get_slot_material_type(1), UNSET_MATERIAL);
+        looks.set_slot_material_type(0, 9);
+        assert_eq!(looks.get_slot_material_type(0), 9, "the last write");
+    }
+
+    /// 0x00747DB4 and 0x00747DC5: a slot of 7 or more answers 0xFF, whatever the slots hold.
+    #[test]
+    fn get_slot_material_type_answers_0xff_for_a_slot_of_seven_or_more() {
+        let mut looks = SlotLooks::default();
+        looks.set_slot_material_type(7, 5);
+        for slot in [7, 8, NO_SLOT, 0x80] {
+            assert_eq!(looks.get_slot_material_type(slot), NO_SLOT_MATERIAL);
+        }
+    }
 }
