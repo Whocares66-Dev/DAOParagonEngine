@@ -430,9 +430,34 @@ pub fn go_to_gui_with_follower<'a>(text: &'a str, pool: &[u32]) -> Option<(&'a s
     pool.contains(&follower).then_some((scene, follower))
 }
 
+/// 2^63, the bound of what `FISTP qword` stores (at 0x00714031, 0x00714111 and 0x00713F51): a number at or past it
+/// stores the x87's indefinite integer, 0x8000000000000000, whose low 32 bits are 0.
+const FISTP_QWORD_RANGE: f64 = -(i64::MIN as f64);
+
+/// The id an external call's first argument names, as `CanLevelUpFromCharacterSheet` (0x00713FE0), `GetGender`
+/// (0x007140C0) and `IgnoreItemRequirements` (0x00713F00) read it: the argument's number (its double at +8) stored by
+/// `FISTP` as a 64-bit int with the x87 control word's rounding set to chop (`OR EAX, 0xc00` at 0x00714024, 0x00714104
+/// and 0x00713F44), so truncated toward zero, and its low 32 bits taken as the object's id. The argument's type is not
+/// tested. A NaN or a number past a 64-bit int is the x87's indefinite integer (its low 32 bits 0).
+pub fn gui_external_id(number: f64) -> u32 {
+    if number.is_nan() || number.abs() >= FISTP_QWORD_RANGE {
+        return 0;
+    }
+    number.trunc() as i64 as u32
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 0x00714024: the id is the number truncated toward zero, not rounded, its low 32 bits a negative one's wrap.
+    #[test]
+    fn gui_external_id_truncates_toward_zero() {
+        assert_eq!(gui_external_id(7.9), 7);
+        assert_eq!(gui_external_id(-0.5), 0);
+        assert_eq!(gui_external_id(-1.0), u32::MAX);
+        assert_eq!(gui_external_id(f64::NAN), 0);
+    }
 
     /// 0x0051EE10: with a module (0x0051EE46) the answer is its name (`ForScript_GetName` 0x0051B370, module +0x230),
     /// a string (type 5, 0x0051EE84).

@@ -2710,18 +2710,25 @@ impl Host for Hook {
                 }
                 ExternalValue::Undefined
             }
+            // `GuiExternal::CanLevelUpFromCharacterSheet` 0x00713FE0: with exactly one argument (0x00714003), its creature
+            // (core's `gui_external_id`) answers whether it can level up (`CCCreature::CanLevelUp`), a bool; any other count,
+            // or no such creature (0x00714045), sets no value.
             "CanLevelUpFromCharacterSheet" => {
-                let id = match args.first() {
-                    Some(ExternalValue::Number(n)) => *n as i64,
-                    _ => -1,
+                let [ExternalValue::Number(n)] = args else {
+                    return ExternalValue::Undefined;
                 };
+                let id = paragon_core::gui_external_id(*n);
                 let tree = self.tree.lock().unwrap();
-                ExternalValue::Bool(tree.members.iter().any(|m| i64::from(m.id) == id && m.can_level_up))
+                tree.members
+                    .iter()
+                    .find(|m| m.id == id)
+                    .map_or(ExternalValue::Undefined, |m| ExternalValue::Bool(m.can_level_up))
             }
-            // (GuiExternal::GetGender 0x007140C0): the creature's byte, 0 for no creature; any argument count but none.
+            // (GuiExternal::GetGender 0x007140C0): the creature's byte, 0 for no creature; any argument count but none (`JC` at
+            // 0x007140E8). The id is core's `gui_external_id`, truncated.
             "GetGender" => {
                 let id = match args.first() {
-                    Some(ExternalValue::Number(n)) => n.round() as i64,
+                    Some(ExternalValue::Number(n)) => i64::from(paragon_core::gui_external_id(*n)),
                     _ => return ExternalValue::Undefined,
                 };
                 let tree = self.tree.lock().unwrap();
@@ -2733,15 +2740,17 @@ impl Host for Hook {
                     .map_or(0, |m| m.gender);
                 ExternalValue::Number(f64::from(gender))
             }
-            // (GuiExternal::IgnoreItemRequirements 0x00713F00): one numeric argument and an item, else no answer.
+            // (GuiExternal::IgnoreItemRequirements 0x00713F00): one numeric argument (0x00713F23) and an item (0x00713F65), else no
+            // answer; the id is core's `gui_external_id`, truncated.
             "IgnoreItemRequirements" => {
                 let [ExternalValue::Number(id)] = args else {
                     return ExternalValue::Undefined;
                 };
                 let tree = self.tree.lock().unwrap();
-                tree.item(id.round() as u32).map_or(ExternalValue::Undefined, |item| {
-                    ExternalValue::Bool(crate::ui::requirements::ignore_item_requirements(item))
-                })
+                tree.item(paragon_core::gui_external_id(*id))
+                    .map_or(ExternalValue::Undefined, |item| {
+                        ExternalValue::Bool(crate::ui::requirements::ignore_item_requirements(item))
+                    })
             }
             // The module's name (GuiExternal::GetCurrentModuleName 0x0051EE10, core's
             // `gui_external_get_current_module_name`, read into the tree): module +0x230 as a string, null with no module.
