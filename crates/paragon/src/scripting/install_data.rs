@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 /// What a creature's appearance says about its body: `humanoid`, what the scripts' IsHumanoid answers
 /// (`ForScript_IsHumanoid`, 0x006A25A0, DAOLib dev/script_commands/item_prop.md): apr_base's `CombatModelTree` contains
-/// "combat_humanoid". It gates the scripts' SetAttackDuration and SetAimLoopDuration (combat_h), the weapon style and the
+/// "combat_humanoid", with its case (`CAppearance::IsCombatHumanoid` 0x0069F030). It gates the scripts' SetAttackDuration and SetAimLoopDuration (combat_h), the weapon style and the
 /// draw and sheathe (DAOLib dev/ANIMATION.md). A genlock or a hurlock is one (ModelType H). The deathblow's row filter does
 /// not use the appearance's ModelType: its `Partsbased` is the gore option with a non-empty `Neck_Model` and its `Appearance`
 /// column apr_base's `ValidDeathBlows` (`deathblow_choice`, `Commands::DeathblowStart` 0x00745E10), so no such state is kept.
@@ -24,7 +24,14 @@ pub(crate) fn body_states(install: &daolib_sys::Index, appearance: i32) -> [(&'s
             .ok()
             .and_then(|c| c.text().map(str::to_owned))
     };
-    let humanoid = text("CombatModelTree").is_some_and(|t| t.to_ascii_lowercase().contains("combat_humanoid"));
+    // `CAppearance::IsCombatHumanoid` (0x0069F030), core's rule: the name searched with its case.
+    let humanoid = text("CombatModelTree").is_some_and(|combat_model| {
+        paragon_core::animation::trees::AppearanceTrees {
+            combat_model,
+            ..Default::default()
+        }
+        .is_combat_humanoid()
+    });
     [("humanoid", i32::from(humanoid))]
 }
 

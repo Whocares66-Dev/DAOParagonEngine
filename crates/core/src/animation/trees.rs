@@ -258,7 +258,7 @@ impl AppearanceTrees {
     /// CombatModelTree naming `combat_humanoid` (`CAppearance::IsCombatHumanoid` 0x0069F030: the name
     /// searched with its case, as `combat_humanoid_look` does).
     pub fn is_combat_humanoid(&self) -> bool {
-        // `wstring::find` at 0x0069F0D2 is case-sensitive: "Combat_Humanoid" is no combat humanoid.
+        // `wstring::find` at 0x0069F0B7 is case-sensitive: "Combat_Humanoid" is no combat humanoid.
         self.combat_model.contains("combat_humanoid")
     }
 }
@@ -1086,6 +1086,7 @@ mod weapon_tree_tests {
         assert!(humanoid_with("combat_humanoid"));
         assert!(humanoid_with("combat_humanoid.anb"));
         assert!(humanoid_with("x_combat_humanoid_y"));
+        assert!(humanoid_with("big_combat_humanoid"));
     }
 
     /// `wstring::find` (0x004C0F70) matches case-sensitively.
