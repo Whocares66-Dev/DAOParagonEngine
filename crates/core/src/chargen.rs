@@ -1407,8 +1407,9 @@ pub struct SavedHero {
 ///   exe's new party does not: a hero with no state set is the exe's empty party.
 /// - The whole import (`appearance_only` false, 0x0069E02E) loads the save's party (`CCParty::LoadFromSave` 0x0062F320:
 ///   `load_party`, the plot manager and the inventory), then raises the hero's entry events (`RaiseEntryEvents`
-///   0x0069DA70) and queues IMPORT_HERO to the module from the hero (0x0069E0F3, delta 10); the looks alone do neither
-///   (0x0069E073).
+///   0x0069DA70) and, where there is a module (0x0069E090), queues IMPORT_HERO to it from the hero through
+///   `AddEventDeltaTime(0, 0, ..)` (0x0069E0F3: due now, waiting while the world is held); the looks alone do neither
+///   (0x0069E073). The hero the party names must be the one made (0x0069E068), else false.
 pub fn create_hero_from_chargen(
     world: &mut crate::World,
     saved: SavedHero,
@@ -1450,24 +1451,26 @@ pub fn create_hero_from_chargen(
     if !appearance_only {
         load_party(world);
     }
-    // The hero the party names must be the one made (0x0069E060, 0x0069E068).
-    if !made {
+    // The hero the party names (`CCParty::GetHero` 0x0062F390 as an object, 0x0069E057) must be the one made (0x0069E060,
+    // 0x0069E068).
+    if !made || world.hero() != hero || world.get(hero).is_none() {
         return false;
     }
     if appearance_only {
         return true;
     }
     crate::party::selection::raise_entry_events(world, hero);
+    // No module: no IMPORT_HERO (0x0069E090).
     let module = world.module();
+    if world.get(module).is_none() {
+        return true;
+    }
     let mut event = crate::vm::events::EventData::new(IMPORT_HERO);
     event.creator = hero;
     event.target = module;
-    let at = world.now;
-    world.queue(crate::vm::events::Queued {
-        at,
-        event,
-        script: None,
-    });
+    // `AIMaster::AddEventDeltaTime(0, 0, .., module, 10, event)` (0x0069E0F3): due now, behind the events due with it, and
+    // waiting while the world is held.
+    world.add_event_delta_time(module, 0, 0, event, None);
     true
 }
 
@@ -3875,6 +3878,242 @@ mod tests {
         ));
         assert_ne!(made, old);
         assert_eq!(w.hero(), made);
+    }
+
+    /// script.ldf's `EVENT_TYPE_ENTER`, which `RaiseEntryEvents` (0x0069DA70) queues to the module.
+    const ENTER_EVENT: i32 = 8;
+    /// script.ldf's `FOLLOWER_STATE_ACTIVE` and `FOLLOWER_STATE_AVAILABLE`.
+    const STATE_ACTIVE: i32 = 1;
+    const STATE_AVAILABLE: i32 = 2;
+
+    /// `CreateHeroFromChargen` (0x0069DF10): a save without the hero's record (0x0069DF57) answers false and changes
+    /// nothing: the old hero and party stay, no hero is made.
+    #[test]
+    fn create_hero_from_chargen_0x0069df57_without_the_hero_record_changes_nothing() {
+        let mut w = crate::World::default();
+        let (old, party) = (w.hero(), w.party());
+        let mut asked = false;
+        let no_hero = SavedHero {
+            has_hero: false,
+            has_party: true,
+        };
+        assert!(!create_hero_from_chargen(
+            &mut w,
+            no_hero,
+            false,
+            |_, _| {
+                asked = true;
+                true
+            },
+            |_| {}
+        ));
+        assert!(!asked, "no hero made");
+        assert_eq!((w.hero(), w.party()), (old, party));
+        assert!(w.get(old).is_some() && w.get(party).is_some());
+        assert!(!w.has_queued(IMPORT_HERO));
+    }
+
+    /// `CreateHeroFromChargen` (0x0069DF10): a save without the party's record (0x0069DF70) answers false and changes nothing.
+    #[test]
+    fn create_hero_from_chargen_0x0069df70_without_the_party_record_changes_nothing() {
+        let mut w = crate::World::default();
+        let (old, party) = (w.hero(), w.party());
+        let no_party = SavedHero {
+            has_hero: true,
+            has_party: false,
+        };
+        assert!(!create_hero_from_chargen(&mut w, no_party, false, |_, _| true, |_| {}));
+        assert_eq!((w.hero(), w.party()), (old, party));
+        assert!(w.get(old).is_some() && w.get(party).is_some());
+    }
+
+    /// `CreateHeroFromChargen` (0x0069DF10): the old hero deleted (0x0069DF9A), the party replaced (`DestroyParty`
+    /// 0x0069DDA0, `CreateParty` 0x0069D200) and a new hero made (0x0069DFB8), which is the party's hero.
+    #[test]
+    fn create_hero_from_chargen_0x0069df9a_replaces_hero_and_party() {
+        let mut w = crate::World::default();
+        let (old, party) = (w.hero(), w.party());
+        let mut made = crate::OBJECT_INVALID;
+        assert!(create_hero_from_chargen(
+            &mut w,
+            saved(),
+            false,
+            |_, h| {
+                made = h;
+                true
+            },
+            |_| {}
+        ));
+        assert!(w.get(old).is_none());
+        assert!(w.get(party).is_none());
+        assert_ne!(w.party(), party);
+        assert_ne!(made, old);
+        assert_eq!(w.hero(), made);
+        assert!(w.get(made).is_some());
+    }
+
+    /// `CreateHeroFromChargen` (0x0069DF10): a hero whose making failed answers false (0x0069E060), with no party load and
+    /// no events.
+    #[test]
+    fn create_hero_from_chargen_0x0069e060_a_failed_hero_fails_the_import() {
+        let mut w = crate::World::default();
+        let mut party_loaded = false;
+        assert!(!create_hero_from_chargen(
+            &mut w,
+            saved(),
+            false,
+            |_, _| false,
+            |_| party_loaded = true
+        ));
+        assert!(!party_loaded, "an empty party fails at 0x0069E023, before the load");
+        assert!(!w.has_queued(IMPORT_HERO) && !w.has_queued(ENTER_EVENT));
+    }
+
+    /// `CreateHeroFromChargen` (0x0069DF10): a hero the record leaves out of the party (0x0069DFC8 not taken) gets
+    /// player_core (0x0069DFEB) and ACTIVE (0x0069E015), joining the party.
+    #[test]
+    fn create_hero_from_chargen_0x0069e015_a_hero_left_out_joins_as_player_core() {
+        let mut w = crate::World::default();
+        assert!(create_hero_from_chargen(
+            &mut w,
+            saved(),
+            true,
+            |w, h| {
+                crate::restore_follower_state(w, h, STATE_AVAILABLE);
+                w.get_mut(h).unwrap().script = "other".into();
+                true
+            },
+            |_| {}
+        ));
+        let hero = w.hero();
+        assert_eq!(crate::party_members(&w), [hero]);
+        assert_eq!(w.get(hero).unwrap().script, "player_core");
+    }
+
+    /// `CreateHeroFromChargen` (0x0069DF10): a hero the record makes a member (0x0069DFC8 taken) keeps its own script.
+    #[test]
+    fn create_hero_from_chargen_0x0069dfc8_a_member_keeps_its_script() {
+        let mut w = crate::World::default();
+        assert!(create_hero_from_chargen(
+            &mut w,
+            saved(),
+            true,
+            |w, h| {
+                crate::restore_follower_state(w, h, STATE_ACTIVE);
+                w.get_mut(h).unwrap().script = "other".into();
+                true
+            },
+            |_| {}
+        ));
+        let hero = w.hero();
+        assert_eq!(crate::party_members(&w), [hero]);
+        assert_eq!(w.get(hero).unwrap().script, "other");
+    }
+
+    /// `CreateHeroFromChargen` (0x0069DF10): a whole import loads the save's party (`LoadFromSave` 0x0069E03B); the looks
+    /// alone do not (0x0069E02E).
+    #[test]
+    fn create_hero_from_chargen_0x0069e02e_only_a_whole_import_loads_the_party() {
+        for (appearance_only, loads) in [(false, true), (true, false)] {
+            let mut w = crate::World::default();
+            let mut party_loaded = false;
+            assert!(create_hero_from_chargen(
+                &mut w,
+                saved(),
+                appearance_only,
+                |_, _| true,
+                |_| party_loaded = true
+            ));
+            assert_eq!(party_loaded, loads);
+        }
+    }
+
+    /// `CreateHeroFromChargen` (0x0069DF10): a whole import raises ENTER to the module from the new hero
+    /// (`RaiseEntryEvents` 0x0069E07C) and queues IMPORT_HERO to the module from the hero (0x0069E0C4, 0x0069E0D6).
+    #[test]
+    fn create_hero_from_chargen_0x0069e0f3_queues_enter_and_import_hero_to_the_module() {
+        let mut w = crate::World::default();
+        w.truncate_queue(0);
+        assert!(create_hero_from_chargen(&mut w, saved(), false, |_, _| true, |_| {}));
+        let (hero, module) = (w.hero(), w.module());
+        let waiting: Vec<_> = w
+            .pending_events()
+            .into_iter()
+            .map(|(to, q)| (to, q.event.kind, q.event.creator, q.event.target))
+            .collect();
+        assert_eq!(
+            waiting,
+            [(module, ENTER_EVENT, hero, module), (module, IMPORT_HERO, hero, module)]
+        );
+    }
+
+    /// `CreateHeroFromChargen` (0x0069DF10): IMPORT_HERO goes through `AddEventDeltaTime(0, 0, ..)` (0x0069E0F3): due now,
+    /// behind an event already due, and waiting while the world is held.
+    #[test]
+    fn create_hero_from_chargen_0x0069e0f3_import_hero_waits_while_held() {
+        let mut w = crate::World::default();
+        w.truncate_queue(0);
+        let module = w.module();
+        let at = w.now;
+        let mut earlier = crate::vm::events::EventData::new(1);
+        earlier.target = module;
+        w.queue(crate::vm::events::Queued {
+            at,
+            event: earlier,
+            script: None,
+        });
+        w.set_held(true);
+        assert!(create_hero_from_chargen(&mut w, saved(), false, |_, _| true, |_| {}));
+        assert!(w.pending_events().iter().all(|(_, q)| q.at == at), "due now");
+        let (_, first) = w.next_due_to().unwrap();
+        assert_eq!(first.event.kind, 1, "the event queued earlier, not held");
+        assert!(
+            w.next_due_to().is_none(),
+            "ENTER and IMPORT_HERO wait while the world is held"
+        );
+        w.set_held(false);
+        assert_eq!(w.next_due_to().unwrap().1.event.kind, ENTER_EVENT);
+        assert_eq!(w.next_due_to().unwrap().1.event.kind, IMPORT_HERO);
+    }
+
+    /// `CreateHeroFromChargen` (0x0069DF10): with no module (0x0069E090 taken) no IMPORT_HERO is queued, and the import
+    /// still answers true.
+    #[test]
+    fn create_hero_from_chargen_0x0069e090_without_a_module_queues_no_import_hero() {
+        let mut w = crate::World::default();
+        let module = w.module();
+        w.destroy(module);
+        w.truncate_queue(0);
+        assert!(create_hero_from_chargen(&mut w, saved(), false, |_, _| true, |_| {}));
+        assert!(!w.has_queued(IMPORT_HERO));
+    }
+
+    /// `CreateHeroFromChargen` (0x0069DF10): the looks alone (0x0069E073) raise nothing and answer true.
+    #[test]
+    fn create_hero_from_chargen_0x0069e073_the_looks_alone_raise_nothing() {
+        let mut w = crate::World::default();
+        w.truncate_queue(0);
+        assert!(create_hero_from_chargen(&mut w, saved(), true, |_, _| true, |_| {}));
+        assert!(!w.has_queued(IMPORT_HERO) && !w.has_queued(ENTER_EVENT));
+    }
+
+    /// `CreateHeroFromChargen` (0x0069DF10): the party's hero as an object (0x0069E057) must be the hero made (0x0069E066);
+    /// one gone by then fails the import, with no events.
+    #[test]
+    fn create_hero_from_chargen_0x0069e066_the_partys_hero_must_be_the_one_made() {
+        let mut w = crate::World::default();
+        w.truncate_queue(0);
+        assert!(!create_hero_from_chargen(
+            &mut w,
+            saved(),
+            false,
+            |_, _| true,
+            |w| {
+                let h = w.hero();
+                w.destroy(h);
+            }
+        ));
+        assert!(!w.has_queued(IMPORT_HERO) && !w.has_queued(ENTER_EVENT));
     }
 
     /// `CCParty::LoadFromSave` (0x0062F320) with no party block (0x0062F32E taken) loads neither the plot manager nor the
