@@ -2526,10 +2526,13 @@ impl World {
 
     /// The groups a script has set hostile to one another or not (`SetGroupHostility`), each the higher of its pair, in
     /// order, for a save to write: an original's keeps a row for a group with the lower groups it is hostile to (issue
-    /// #186: the Wilds' darkspawn, group 18; #373: a file lists 0, 1, 2 and the higher member of each pair set).
+    /// #186: the Wilds' darkspawn, group 18; #373: a file lists 0, 1, 2 and the higher member of each pair set). The table
+    /// holds one row a group, in the order `AIMaster::FindOrCreateHostilityRow` (0x0064BF00) files a new one: a binary search
+    /// of the groups as unsigned (JNC/JBE at 0x0064BFD6 and 0x0064BFDC), the row pushed after the last (0x0064C00A) or
+    /// inserted before the first greater one (0x0064C041), so a negative group sorts after every other.
     pub fn groups_set(&self) -> Vec<i32> {
         let mut groups: Vec<i32> = self.hostile.keys().map(|(_, b)| *b).collect();
-        groups.sort_unstable();
+        groups.sort_unstable_by_key(|&g| g as u32);
         groups.dedup();
         groups
     }
@@ -2543,7 +2546,7 @@ impl World {
     pub fn saved_hostility_rows(&self) -> Vec<(i32, Vec<i32>)> {
         let mut ids: Vec<i32> = vec![0, 1, 2];
         ids.extend(self.groups_set());
-        ids.sort_unstable();
+        ids.sort_unstable_by_key(|&g| g as u32); // the table's order (`FindOrCreateHostilityRow` 0x0064BF00)
         ids.dedup();
         // A row holds the lower groups a group is hostile to, as an original's does (group 1: [0], 2: [1], 15: [0, 2, 9]):
         // `SetGroupHostility` (0x0064C060) files a pair in the row of the higher group, made at the first set of it whether hostile
@@ -6711,6 +6714,73 @@ mod tests {
         assert!(w.hostile(4, 30));
         assert!(!w.hostile(10, 3));
         assert!(!w.hostile(0, 1));
+    }
+
+    /// `AIMaster::FindOrCreateHostilityRow` (0x0064BF00) makes a group with no row a new one, empty (HostilityRow's
+    /// constructor 0x0064B570, the group stored at 0x0064BF58): a pair set and then set not hostile leaves the higher group's
+    /// row, holding no group.
+    #[test]
+    fn find_or_create_hostility_row_0x0064bf00_makes_an_empty_row() {
+        let mut w = World::default();
+        w.set_hostile(10, 3, true);
+        w.set_hostile(10, 3, false);
+        let rows = w.saved_hostility_rows();
+        let row: Vec<_> = rows.iter().filter(|(g, _)| *g == 10).collect();
+        assert_eq!(row.len(), 1);
+        assert!(row[0].1.is_empty());
+    }
+
+    /// The rows are in ascending order of their group read as unsigned (JNC/JBE at 0x0064BFD6 and 0x0064BFDC, a new row pushed
+    /// after the last at 0x0064C00A or inserted before the first greater at 0x0064C041), whatever order the groups were set
+    /// in: a negative group's row comes after every other.
+    #[test]
+    fn find_or_create_hostility_row_0x0064bf00_keeps_the_rows_in_unsigned_order() {
+        let mut w = World::default();
+        w.set_hostile(30, 4, true);
+        w.set_hostile(-5, -2, true);
+        w.set_hostile(9, 7, true);
+        w.set_hostile(20, 3, true);
+        let groups: Vec<i32> = w.saved_hostility_rows().iter().map(|(g, _)| *g).collect();
+        assert_eq!(groups, vec![0, 1, 2, 9, 20, 30, -2]);
+    }
+
+    /// A group that has a row keeps that one (found at 0x0064BFDC, the new one freed at 0x0064C01B): another pair set in it
+    /// joins the groups the row holds, and no second row is made.
+    #[test]
+    fn find_or_create_hostility_row_0x0064bf00_returns_the_row_a_group_has() {
+        let mut w = World::default();
+        w.set_hostile(10, 3, true);
+        w.set_hostile(5, 10, true);
+        w.set_hostile(10, 7, false);
+        let rows = w.saved_hostility_rows();
+        let row: Vec<_> = rows.iter().filter(|(g, _)| *g == 10).collect();
+        assert_eq!(row.len(), 1);
+        assert_eq!(row[0].1, vec![3, 5]);
+    }
+
+    /// A row made in an emptied table (the push_back at 0x0064BF72) is its only row: after a clear and a set the save lists
+    /// the set group's row and the rows it always writes (0, 1, 2), those holding nothing.
+    #[test]
+    fn find_or_create_hostility_row_0x0064bf00_makes_the_first_row_of_an_empty_table() {
+        let mut w = World::default();
+        w.set_hostile(18, 4, true);
+        w.restore_hostility(&[]);
+        w.set_hostile(12, 6, true);
+        assert_eq!(
+            w.saved_hostility_rows(),
+            vec![(0, vec![]), (1, vec![]), (2, vec![]), (12, vec![6])]
+        );
+    }
+
+    /// Its caller `ForScript_SetGroupHostility` (0x0064C060) asks for the row of the higher group of the pair, so a pair set
+    /// either way round lands in that row and makes no row for the lower group.
+    #[test]
+    fn find_or_create_hostility_row_0x0064bf00_is_asked_for_the_higher_groups_row() {
+        let mut w = World::default();
+        w.set_hostile(3, 40, true);
+        let rows = w.saved_hostility_rows();
+        assert!(rows.contains(&(40, vec![3])));
+        assert!(!rows.iter().any(|(g, _)| *g == 3));
     }
 
     /// GameModeDialog's slot 11 (0x00561A60) answers its +0x2BC, clear while the conversation runs, and its slots 10 and 12
