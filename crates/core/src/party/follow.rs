@@ -509,9 +509,9 @@ fn follows(world: &World, o: u32) -> bool {
 pub const MOVE_DELAY: usize = 2;
 
 /// Gives a creature a move to `spot`, as the follow (0x0069EF30) and a click (0x006ADF70) do: a
-/// move under way retargeted in place (no COMMAND_COMPLETE), else the queue's moves dropped and a
-/// new one queued after a hard clear (commands.gda row 20), its start put off `delay_ms`. `run` its
-/// flag 1, `player` its flag 6.
+/// move under way retargeted in place (no COMMAND_COMPLETE), else a new one queued after a hard clear
+/// (commands.gda row 20), its start put off `delay_ms`; before it the click's drops the queue's moves and
+/// the follow's the command numbered 20 ([`FOLLOW_REMOVED_COMMAND`]). `run` its flag 1, `player` its flag 6.
 pub fn issue_move(f: &mut Functions<'_>, o: u32, spot: Location, run: bool, player: bool, delay_ms: i32) {
     let spot = spot.unoriented();
     // The move's float 0: the click's own distance (0, `MoveGroupTo`'s FLDZ at 0x00638A73 and 0x00638CBD), the follow's 1e-6.
@@ -551,8 +551,14 @@ pub fn issue_move(f: &mut Functions<'_>, o: u32, spot: Location, run: bool, play
         c.set_flag(FLAG_REGOAL, true);
         return;
     }
-    // The follow's RemoveCommand(20) first (0x007610A8, 0x0073C9E0).
-    obj.commands.retain(|c| c.kind != MOVE_TO_LOCATION);
+    if player {
+        // The click's, as it stood: the queue's moves dropped (`MoveToLocation` 0x006ADF70 itself goes straight to
+        // `QueueMoveToLocation`, 0x006AE063; its port's to rule).
+        obj.commands.retain(|c| c.kind != MOVE_TO_LOCATION);
+    } else {
+        // The follow's `ForScript_RemoveCommand(0x14)` first (0x007610A4-0x007610A8).
+        f.world.for_script_remove_command(o, FOLLOW_REMOVED_COMMAND);
+    }
     // The click's (`006ae063`-`006ae08b`: its distance, flag 6 its own argument, the delay, front 0, static 0, player issued 1,
     // override -1, flags 9 and 12 clear) and the follow's (`007610ad`-`007610d0`: distance 1e-6, flag 6 clear, delay 0, front
     // 0, static 0, player issued 0, override -1, flag 9 clear, flag 12 set) calls. Flag 12's only reader is 0x007A3810
@@ -580,6 +586,14 @@ pub fn issue_move(f: &mut Functions<'_>, o: u32, spot: Location, run: bool, play
         },
     );
 }
+
+/// What `PartyFollow::Update` hands `CCObject::ForScript_RemoveCommand` before it queues a follower's new move (`PUSH 0x14`
+/// at 0x007610A4). It is the move's type, 20, but `ForScript_RemoveCommand` (0x0073C9E0) compares it with a command's
+/// sequence number (the word +0, as `ScriptCommand::REMOVECOMMAND` passes it at 0x0066EB74; the type is the byte +2,
+/// `GetCurrentCommandType` 0x0073C600): the follower's command numbered 20 is what goes, whatever its type. The move that
+/// follows clears the rest by commands.gda's row, so all the call adds is a static command numbered 20 taken out of the
+/// queue.
+const FOLLOW_REMOVED_COMMAND: u64 = 20;
 
 /// The distance the party's follow gives its new moves (`QueueMoveToLocation`'s float 0, the float 1e-6 at 0x00B1CE64,
 /// loaded at 0x007610AD).
@@ -689,7 +703,20 @@ fn inventory_full(f: &mut Functions<'_>) {
 /// script.ldf's `EVENT_TYPE_INVENTORY_FULL` (the type stored at 0x00631065).
 const EVENT_INVENTORY_FULL: i32 = 85;
 
-/// One plan of the follow (0x00760DC0).
+/// `PartyFollow::Update` (0x00760DC0), one plan of the follow: nothing for a dead controlled creature; else the catch-up
+/// reset, and in explore or combat each active member, then each non-party follower, other than the controlled creature
+/// is looked at on the slot it counts behind it. One that follows, with the party not holding, that should move
+/// ([`should_move`]), on a slot under 11 and more than 1 m on the ground from its walking slot is sent there: perceived by
+/// the leader, its catch-up set and its move under way retargeted in place (the two vectors, flags 3 and 1 set, flag 6
+/// cleared, nothing else written), a finished move left alone, anything else replaced by a new running move; not
+/// perceived, its commands cleared, turned as the leader and jumped to its arrival slot.
+///
+/// Left:
+/// - 0x00760F38, the appearance record's test (+0x7B0 not null): the record lives as long as the creature does
+///   (`per_space`'s +0x7B0), so the kind is all that is tested.
+/// - 0x00760FB5, the signed slot test, which lets a negative slot through: `GetFollowerSlot` counts one only for the head
+///   member behind a controlled creature outside the active party, which the game does not make (`ShouldMove` would read
+///   its slot lengths out of range at 0x00760A87); [`slot_of`] gives none and the follower is passed over.
 pub fn follow_update(f: &mut Functions<'_>, ground: Option<Ground>) {
     let leader = controlled(f.world);
     let Some(l) = f.world.get(leader) else { return };
@@ -729,13 +756,19 @@ pub fn follow_update(f: &mut Functions<'_>, ground: Option<Ground>) {
         if leader_perceives(f.world, leader, follower) {
             // `SetCatchUp` first (0x00761031), before the command's tests: a finished move gets its catch-up too.
             set_catch_up(f.world, leader, follower);
-            // The walk's second test (0x0076104B, after the type test at 0x00761038; DAOLib 7713a03 PARTY.md): a move at the
-            // head of the follower's list (`GetCurrentCommandType` 0x0073C600: under way, or queued with none begun) with no
-            // sub-action (its walk done, waiting for its step's end, `World::finished`; or not yet started) is left alone,
-            // neither retargeted nor replaced.
-            let idle_move = doing(f.world, follower).is_some_and(|c| c.kind == MOVE_TO_LOCATION)
-                && f.world.under_way(follower).is_none_or(|c| c.kind != MOVE_TO_LOCATION);
-            if idle_move {
+            // The walk's second test (0x0076104B, after the type test at 0x00761038; DAOLib 7713a03 PARTY.md): a current
+            // move with no sub-action left (its walk done, waiting for its step's end, `World::finished`) is left alone,
+            // neither retargeted nor replaced. The type test reads the command begun alone: `GetCurrentCommandType`
+            // (0x0073C600) takes it from the current record (`[+0x2DC]`, which `CSCommandHandler::Start` fills at
+            // 0x00742DCD and `Commands::EndShared` empties at 0x007469DF), not from the queue (+0x2CC) that
+            // `StartNextCommand` (0x0073C7D0) pops. So a move queued and not yet begun is no move here: it goes the other
+            // way (0x007610A4), replaced by a new one.
+            let finished_move = f.world.finished(follower)
+                && f.world
+                    .get(follower)
+                    .and_then(|o| o.current.as_ref())
+                    .is_some_and(|c| c.kind == MOVE_TO_LOCATION);
+            if finished_move {
                 continue;
             }
             let at = Location {
@@ -761,7 +794,8 @@ pub fn follow_update(f: &mut Functions<'_>, ground: Option<Ground>) {
         };
         // The turn is kept on the object, not `place`d: the host would put the follower back where
         // it stood after carrying out the jump. (The host shows the jump, not the turn.)
-        f.world.clear_all_commands(follower);
+        // `ForScript_ClearAllCommands(1, 0)` (0x007610F7-0x00761102): hard, a static command kept.
+        f.world.clear_all_commands_hard(follower);
         if let Some(o) = f.world.get_mut(follower) {
             o.orientation = leader_orientation.normalized();
         }
@@ -2928,25 +2962,170 @@ mod tests {
         let (mut w, f) = party(1, Vec3::new(0.0, -20.0, 0.0));
         let mut walk = script_move();
         walk.ints = vec![0, 0, 300];
+        walk.floats = vec![0.5];
         w.add_command(f[0], walk);
         w.start_next(f[0]);
         follow_update(&mut commands(&mut w), None);
         let c = w.get(f[0]).unwrap().current.clone().unwrap();
         assert_eq!(c.location.unwrap().position, Vec3::new(WALKING[0].0, WALKING[0].1, 0.0));
         assert_eq!(c.ints[MOVE_DELAY], 300);
+        assert_eq!(c.floats, vec![0.5]);
     }
 
-    /// `PartyFollow::Update` (0x00761038-0x0076104F): a move at the head of the follower's list with no sub-action, here one
-    /// queued and not yet begun, is neither retargeted nor replaced.
-    #[test]
-    fn follow_update_0x00760dc0_leaves_a_queued_move_not_yet_begun() {
+    /// A follower far behind a perceiving leader whose current move's walk is done, waiting for its step's end.
+    fn with_a_finished_move() -> (World, u32, u64) {
         let (mut w, f) = party(1, Vec3::new(0.0, -20.0, 0.0));
         w.add_command(f[0], script_move());
+        w.start_next(f[0]);
+        w.complete(f[0], crate::commands::SUCCESSFUL);
+        assert!(w.finished(f[0]));
+        let id = w.get(f[0]).unwrap().current.as_ref().unwrap().id;
+        (w, f[0], id)
+    }
+
+    /// `PartyFollow::Update` (0x0076104B `CMP [ECX+8], 0` / `JZ 0x00761138`): a current move with no sub-action left is
+    /// neither retargeted nor replaced.
+    #[test]
+    fn follow_update_0x00760dc0_leaves_a_finished_move_alone() {
+        let (mut w, follower, id) = with_a_finished_move();
+        follow_update(&mut commands(&mut w), None);
+        let o = w.get(follower).unwrap();
+        let c = o.current.as_ref().unwrap();
+        assert_eq!(c.id, id);
+        assert_eq!(c.location.unwrap().position, Vec3::ZERO);
+        assert!(!c.flag(FLAG_REGOAL));
+        assert!(o.commands.is_empty());
+    }
+
+    /// `PartyFollow::Update` (0x00761031, before the type test at 0x00761038): `SetCatchUp` is called for every perceived
+    /// follower to be sent, one whose move is finished too: 20 m from the leader and off the screen it gets its catch-up.
+    #[test]
+    fn follow_update_0x00760dc0_sets_the_catch_up_before_the_commands_tests() {
+        let (mut w, follower, _) = with_a_finished_move();
+        follow_update(&mut commands(&mut w), None);
+        assert_eq!(
+            w.party_state.catch_up.get(&follower),
+            Some(&((20.0 - CATCH_UP_FROM) / CATCH_UP_PER))
+        );
+    }
+
+    /// `PartyFollow::Update` (0x00761038-0x00761040): the type test is `GetCurrentCommandType`'s (0x0073C600), which reads
+    /// the command begun (`[+0x2DC]`), not the queue (+0x2CC). A move queued and not yet begun is no move under way: the
+    /// follower goes the other way (0x007610A4), a new follow move in its place.
+    #[test]
+    fn follow_update_0x00760dc0_replaces_a_queued_move_not_yet_begun() {
+        let (mut w, f) = party(1, Vec3::new(0.0, -20.0, 0.0));
+        w.add_command(f[0], script_move());
+        let id = w.get(f[0]).unwrap().commands[0].id;
         follow_update(&mut commands(&mut w), None);
         let o = w.get(f[0]).unwrap();
         assert!(o.current.is_none());
         assert_eq!(o.commands.len(), 1);
-        assert_eq!(o.commands[0].location.unwrap().position, Vec3::ZERO);
+        let c = &o.commands[0];
+        assert_ne!(c.id, id);
+        assert_eq!(c.location.unwrap().position, Vec3::new(WALKING[0].0, WALKING[0].1, 0.0));
+        assert!(c.flag(crate::in_way::FLAG_FOLLOW));
+    }
+
+    /// A follower far behind a perceiving leader, playing an animation, with a static wait numbered `number` queued behind
+    /// it; the kinds of its queue after one plan.
+    fn queue_after_a_plan_with_a_static_wait_numbered(number: u64) -> Vec<i32> {
+        let (mut w, f) = party(1, Vec3::new(0.0, -20.0, 0.0));
+        let o = w.get_mut(f[0]).unwrap();
+        o.current = Some(CommandData {
+            id: 7,
+            kind: PLAY_ANIMATION,
+            ..CommandData::default()
+        });
+        o.commands.push_back(CommandData {
+            id: number,
+            kind: crate::commands::WAIT,
+            is_static: true,
+            ..CommandData::default()
+        });
+        follow_update(&mut commands(&mut w), None);
+        let o = w.get(f[0]).unwrap();
+        assert!(o.current.is_none(), "the new move's hard clear ends the animation");
+        o.commands.iter().map(|c| c.kind).collect()
+    }
+
+    /// `PartyFollow::Update` (0x007610A4 `PUSH 0x14`, CALL 0x0073C9E0 at 0x007610A8): `ForScript_RemoveCommand` compares its
+    /// argument with a command's sequence number (the word +0, 0x0073CA36), so before the new move the follower's command
+    /// numbered 20 goes, here a static wait the move's own clear would keep; one numbered otherwise stays.
+    #[test]
+    fn follow_update_0x00760dc0_removes_the_command_numbered_20_before_the_new_move() {
+        assert_eq!(
+            queue_after_a_plan_with_a_static_wait_numbered(FOLLOW_REMOVED_COMMAND),
+            vec![MOVE_TO_LOCATION]
+        );
+        assert_eq!(
+            queue_after_a_plan_with_a_static_wait_numbered(21),
+            vec![crate::commands::WAIT, MOVE_TO_LOCATION]
+        );
+    }
+
+    /// `PartyFollow::Update` (0x00760F7A-0x00760F97): a follower whose follow flag is off gets nothing, and with the party
+    /// holding position nobody does.
+    #[test]
+    fn follow_update_0x00760dc0_gives_nothing_with_the_follow_flag_off_or_the_party_holding() {
+        let (mut w, f) = party(2, Vec3::new(0.0, -20.0, 0.0));
+        w.get_mut(f[0]).unwrap().state.insert("follow_party_leader", 0);
+        follow_update(&mut commands(&mut w), None);
+        assert_eq!(goal(&w, f[0]), None);
+        assert_eq!(goal(&w, f[1]).map(|g| g.0), Some(MOVE_TO_LOCATION));
+        let (mut w, f) = party(2, Vec3::new(0.0, -20.0, 0.0));
+        w.party_state.hold = true;
+        follow_update(&mut commands(&mut w), None);
+        assert_eq!((goal(&w, f[0]), goal(&w, f[1])), (None, None));
+    }
+
+    /// `PartyFollow::Update` (0x00760FA8-0x00760FAF): a follower `ShouldMove` refuses, here one fighting in the leader's
+    /// sight, gets nothing; its fellow is sent.
+    #[test]
+    fn follow_update_0x00760dc0_gives_nothing_to_a_follower_that_should_not_move() {
+        let (mut w, f) = party(2, Vec3::new(0.0, -20.0, 0.0));
+        w.get_mut(f[0]).unwrap().state.insert("combat_state", 1);
+        let hero = w.hero();
+        assert!(!should_move(&commands(&mut w), f[0], hero, 0));
+        follow_update(&mut commands(&mut w), None);
+        assert_eq!(goal(&w, f[0]), None);
+        assert_eq!(goal(&w, f[1]).map(|g| g.0), Some(MOVE_TO_LOCATION));
+    }
+
+    /// `PartyFollow::Update` (0x007610D7-0x00761133): a follower the leader does not perceive has its commands cleared hard
+    /// (`ForScript_ClearAllCommands(1, 0)`: the one under way ended, a static one kept), is turned to the leader's
+    /// orientation and is queued, in front, a jump to its arrival slot in the leader's area asking a reachable place; its
+    /// catch-up is not set.
+    #[test]
+    fn follow_update_0x00760dc0_jumps_a_follower_out_of_perception_to_its_arrival_slot() {
+        let (mut w, f) = party(1, Vec3::new(0.0, -80.0, 0.0));
+        let hero = w.hero();
+        let area = w.get(hero).unwrap().area;
+        w.get_mut(hero).unwrap().creature.perceived.clear();
+        w.get_mut(hero).unwrap().set_facing(30.0);
+        let wait = |is_static| CommandData {
+            kind: crate::commands::WAIT,
+            is_static,
+            ..CommandData::default()
+        };
+        w.add_command(f[0], wait(false));
+        w.start_next(f[0]);
+        w.add_command(f[0], wait(false));
+        w.add_command(f[0], wait(true));
+        follow_update(&mut commands(&mut w), None);
+        let leader_orientation = w.get(hero).unwrap().orientation;
+        let o = w.get(f[0]).unwrap();
+        assert!(o.current.is_none());
+        assert_eq!(o.orientation, leader_orientation.normalized());
+        let kinds: Vec<i32> = o.commands.iter().map(|c| c.kind).collect();
+        assert_eq!(kinds, vec![JUMP_TO_LOCATION, crate::commands::WAIT]);
+        assert!(o.commands[1].is_static);
+        let jump = &o.commands[0];
+        assert!(jump.flag(0) && !jump.is_static && !jump.player_issued);
+        let at = jump.location.unwrap();
+        assert_eq!(at.area, area);
+        assert!(near(at.position, would_be(&w, hero, 0, true, None).unwrap()));
+        assert_eq!(w.party_state.catch_up.get(&f[0]), None);
     }
 
     /// `PartyFollow::Update` (0x007610A4-0x007610D0): an idle perceived follower is given a new move to its slot by

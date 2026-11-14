@@ -2,10 +2,10 @@
 
 use super::queue::queue_index;
 use super::{
-    ATTACK, CLEARED, COMMAND, CommandData, DEATHBLOW, EQUIP_ITEM, FLAG_DEACTIVATE, FLAG_RUN, FLY, INTERACT,
-    JUMP_TO_LOCATION, JUMP_TO_OBJECT, LOCATION, Location, MOVE_TO_LOCATION, MOVE_TO_OBJECT, MOVE_TO_POINTS,
-    PLAY_ANIMATION, SHEATHING, START_CONVERSATION, SWITCH_WEAPON_SETS, UNEQUIP_ITEM, USE_ABILITY, USE_OBJECT, WAIT,
-    facing_from, mirror_facing, put,
+    ATTACK, COMMAND, CommandData, DEATHBLOW, EQUIP_ITEM, FLAG_DEACTIVATE, FLAG_RUN, FLY, INTERACT, JUMP_TO_LOCATION,
+    JUMP_TO_OBJECT, LOCATION, Location, MOVE_TO_LOCATION, MOVE_TO_OBJECT, MOVE_TO_POINTS, PLAY_ANIMATION, SHEATHING,
+    START_CONVERSATION, SWITCH_WEAPON_SETS, UNEQUIP_ITEM, USE_ABILITY, USE_OBJECT, WAIT, facing_from, mirror_facing,
+    put,
 };
 use crate::math::Vec3;
 use crate::vm::commands::{
@@ -273,17 +273,7 @@ impl Functions<'_> {
                 if c.id == 0 {
                     return Ok(());
                 }
-                let Some(o) = self.world.get_mut(object) else {
-                    return Ok(());
-                };
-                if o.current.as_ref().is_some_and(|q| q.id == c.id) {
-                    if o.current.as_ref().is_some_and(|q| !q.is_static) {
-                        let current = o.current.take().expect("checked above");
-                        self.world.command_ended(object, &current, CLEARED, false);
-                    }
-                } else if let Some(i) = o.commands.iter().position(|q| q.id == c.id) {
-                    o.commands.remove(i);
-                }
+                self.world.for_script_remove_command(object, c.id); // CALL 0x0073C9E0 at 0x0066EB7A
             }
             // ClearAllCommands 0x0065BDE0: handler (DAOLib dev/script_commands). Hard is the int being exactly 1
             // (0x0065BE3E `CMP [ESP+0x8], 0x1; SETZ`); the result is 1 whenever the object exists (0x0065BE3C, 0x0065BE50

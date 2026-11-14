@@ -119,6 +119,21 @@ pub fn filter_move_result(world: &World, data: Option<&dyn crate::world::game::D
 }
 
 impl World {
+    /// `CCObject::ForScript_RemoveCommand` (0x0073C9E0): the command whose sequence number (its word +0, compared at
+    /// 0x0073CA00 and 0x0073CA36) is `id`. The command under way with it is ended as cleared by
+    /// `ClearCurrentCommand(-2, 0, 1, 0)` (0x0073CA0D, [`World::clear_current_command`]: not a static one) and the queue
+    /// is not looked at; else the first queued with it (+0x2CC) is taken out silently (0x0073CA65).
+    pub fn for_script_remove_command(&mut self, object: u32, id: u64) {
+        let Some(o) = self.get_mut(object) else { return };
+        if o.current.as_ref().is_some_and(|c| c.id == id) {
+            self.clear_current_command(object, true, false);
+            return;
+        }
+        if let Some(i) = o.commands.iter().position(|q| q.id == id) {
+            o.commands.remove(i);
+        }
+    }
+
     /// `CCCreatureStats::RemoveQueuedAbilityCommands` (0x0071E0D0), which `RemoveAbility` (0x0071EF00, at 0x0071F12C) runs
     /// whenever the creature held the ability: the queue (+0x2CC, not the command under way) is walked from its last command back,
     /// the ids of each USE_ABILITY command whose int 0 is the ability are kept, then each is removed as `RemoveCommand` removes a
