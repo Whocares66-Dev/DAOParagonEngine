@@ -4712,6 +4712,71 @@ mod tests {
         assert!(!hostile_to(0).contains(&18));
     }
 
+    /// `HostilityRow::Save` (0x0064B690) writes the row's own group id (this+0) as 0x4043, unchanged (0x0064B6A4).
+    #[test]
+    fn hostility_row_save_0x0064b690_writes_the_rows_group_as_it_is() {
+        let mut world = World::default();
+        world.set_hostile(0, 250, true);
+        let rows = world.saved_hostility_rows();
+        assert!(rows.iter().any(|(g, h)| *g == 250 && *h == vec![0]));
+    }
+
+    /// `HostilityRow::Save` (0x0064B690) sizes the list 0x4044 to the row's hostile groups (0x0064B6E3 to 0x0064B6F4): one
+    /// element for each, and none for group 0's row, which has no lower group.
+    #[test]
+    fn hostility_row_save_0x0064b690_lists_as_many_as_the_row_holds() {
+        let mut world = World::default();
+        world.set_hostile(20, 3, true);
+        world.set_hostile(20, 5, true);
+        world.set_hostile(20, 11, true);
+        let rows = world.saved_hostility_rows();
+        let hostile_to = |a: i32| rows.iter().find(|(g, _)| *g == a).map(|(_, h)| h.clone()).unwrap();
+        assert_eq!(hostile_to(20).len(), 3);
+        assert!(hostile_to(0).is_empty());
+    }
+
+    /// `HostilityRow::Save` (0x0064B690) writes element i of 0x4044 as the row's group at i (0x0064B718), in the row's own
+    /// order: sorted ascending (`HostilityRow::FindGroupIndex` 0x0064B5B0), whatever order the pairs were set in.
+    #[test]
+    fn hostility_row_save_0x0064b690_writes_the_groups_in_the_rows_order() {
+        let mut world = World::default();
+        world.set_hostile(30, 12, true);
+        world.set_hostile(4, 30, true);
+        world.set_hostile(30, 7, true);
+        let rows = world.saved_hostility_rows();
+        let hostile_to = |a: i32| rows.iter().find(|(g, _)| *g == a).map(|(_, h)| h.clone()).unwrap();
+        assert_eq!(hostile_to(30), vec![4, 7, 12]);
+    }
+
+    /// `HostilityRow::Save` (0x0064B690) writes a row that holds nothing too: its group as 0x4043 and an empty list (0x0064B6FD
+    /// skips only the loop). A group set not hostile (`SetGroupHostility` 0x0064C060 makes its row anyway) is saved so.
+    #[test]
+    fn hostility_row_save_0x0064b690_writes_an_empty_row() {
+        let mut world = World::default();
+        world.set_hostile(9, 3, false);
+        let rows = world.saved_hostility_rows();
+        assert!(rows.contains(&(9, vec![])));
+    }
+
+    /// What `HostilityRow::Save` (0x0064B690) writes, `HostilityRow::Load` (0x0064BD20) reads back: the saved rows make the
+    /// same matrix again, the pairs set not hostile included.
+    #[test]
+    fn hostility_row_save_0x0064b690_is_read_back_by_the_load() {
+        let mut world = World::default();
+        world.set_hostile(18, 0, true);
+        world.set_hostile(4, 18, true);
+        world.set_hostile(1, 2, false);
+        world.set_hostile(9, 3, false);
+        let rows = world.saved_hostility_rows();
+        let mut loaded = World::default();
+        loaded.restore_hostility(&rows);
+        for a in 0..20 {
+            for b in 0..20 {
+                assert_eq!(loaded.hostile(a, b), world.hostile(a, b), "{a} {b}");
+            }
+        }
+    }
+
     /// `SetMinutesPerHour` (0x00A35E50) keeps a nonzero count as the hour's minutes (+0x48).
     #[test]
     fn set_minutes_per_hour_0x00a35e50_keeps_a_nonzero_count() {
