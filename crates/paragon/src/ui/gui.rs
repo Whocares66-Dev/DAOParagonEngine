@@ -6033,6 +6033,15 @@ fn specialisation_open(w: &paragon_core::World, data: &crate::scripting::install
 mod tests {
     use super::*;
 
+    /// `GUIConversation::OnShow` (0x00733840) closes the conversation's movie (the GUI system's slot 0x48, CloseScreen, at
+    /// 0x0073385B, with the scene's filename +0x74) before the base show: the conversation is closed, not hidden and kept,
+    /// so each show is a fresh movie. The main interface's seven are hidden and kept.
+    #[test]
+    fn the_conversation_is_closed_on_its_show_not_kept() {
+        assert!(!HIDDEN_NOT_CLOSED.contains(&"conversation"));
+        assert!(MAIN_INTERFACE.iter().all(|m| HIDDEN_NOT_CLOSED.contains(m)));
+    }
+
     /// `GuiExternal::SendMessage` 0x0051C800 sends the message it builds inside the call (`Messages::Send` 0x004D20C0 at
     /// 0x0051C85D, before the RET): the send has run, once, with the message's text, when the call answers.
     #[test]
