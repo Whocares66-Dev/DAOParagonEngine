@@ -5082,9 +5082,11 @@ pub(crate) mod tests {
             0,
             "the unturned cell is not counted"
         );
-        // The same patch elsewhere is counted where it now stands.
-        let away = g.point_cell(AWAY + Vec2::new(0.25, -0.25));
-        g.count_trap(OTHER_TRAP, Some(&patch), AWAY, Vec2::X);
+        // The same patch elsewhere on the grid is counted where it now stands.
+        let elsewhere = Vec2::new(3.5, 3.5);
+        let away = g.point_cell(elsewhere + Vec2::new(0.25, -0.25));
+        assert!(!turned.contains(&away));
+        g.count_trap(OTHER_TRAP, Some(&patch), elsewhere, Vec2::X);
         assert_eq!(g.placeable_counter(away.0, away.1), 1);
     }
 
