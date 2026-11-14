@@ -204,9 +204,15 @@ pub fn update_quickbar_usable(f: &mut Functions<'_>, o: u32) {
 /// 0x00717FA0, `GameModeCharGen` 0x007193C0): [`update_quickbar_usable`] for each member of the active party in its order,
 /// or of the pool while the party is in camp, then its pool member's state
 /// ([`crate::creature_update::refresh_pool_member_state`]); and the party's purse, told to the module when written (0x0062FE98).
-/// The other calls of the pass are the host's: the stats' attribute mirror (`RefreshCreatureAttributes` 0x0071E300, read where
-/// it is used, perception.rs), the command strings (`RefreshCommandDisplayStrings` 0x006AE550, the tree's refresh), and
-/// the queued abilities' ready flags (`RefreshQueuedAbilities` 0x0071E1D0), which Paragon has not.
+/// The other calls of the pass keep nothing here: the stats' attribute mirror (`RefreshCreatureAttributes` 0x0071E300, CALL
+/// 0x0062FE15) is worked out where it is read (perception.rs), the command strings (`RefreshCommandDisplayStrings`
+/// 0x006AE550, CALL 0x0062FF67) by the tree's refresh, and the observers of the inventory's attributes (0x0062FE4C,
+/// 0x0062FE73, 0x0062FEA6) are the tree's own polling.
+/// Not ported: `RefreshQueuedAbilities` (0x0071E1D0, CALL 0x0062FF80, for stats with their party data), which sets an
+/// ability instance's `PendingActivation` (+0x168) for each use-ability command (type 0x19) the member has queued or under
+/// way, where the instance is off cooldown with no Status, IsError or IsWarning, and clears it for the uses gone since the
+/// last pass (`AbilityChains::RefreshReadyFlags` 0x0062E7D0, `CollectEntriesNotIn` 0x0062E2C0). Neither is ported and the
+/// instances' IsWarning (+0x98) is not kept, so the tree answers `PendingActivation` 0 (tree.rs).
 pub fn update_quickbars(f: &mut Functions<'_>) {
     let members = if crate::party::in_camp(f.world) {
         crate::party::pool(f.world)
