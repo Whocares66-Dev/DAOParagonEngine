@@ -4712,6 +4712,32 @@ mod tests {
         assert!(!hostile_to(0).contains(&18));
     }
 
+    /// `AIMaster::InitHostilityTable` (0x0064BDE0) makes a table whose one row is group 0's (0x0064BE4E, pushed at 0x0064BE5F):
+    /// a new world's saved rows begin with group 0's.
+    #[test]
+    fn init_hostility_table_0x0064bde0_makes_group_0s_row() {
+        let rows = World::default().saved_hostility_rows();
+        assert_eq!(rows.first().map(|(g, _)| *g), Some(0));
+    }
+
+    /// `AIMaster::InitHostilityTable` (0x0064BDE0): group 0's new row holds no group (`HostilityRow::HostilityRow` 0x0064B570),
+    /// so the table makes no pair hostile; the pairs a new world has hostile, (0, 1) and (1, 2), are module_core's MODULE_LOAD
+    /// script's, filed in the rows of groups 1 and 2, not in group 0's.
+    #[test]
+    fn init_hostility_table_0x0064bde0_makes_group_0s_row_empty() {
+        let world = World::default();
+        let rows = world.saved_hostility_rows();
+        assert_eq!(rows[0], (0, vec![]));
+        for a in 0..10 {
+            for b in 0..10 {
+                let key = (a.min(b), a.max(b));
+                if key != (0, 1) && key != (1, 2) {
+                    assert!(!world.hostile(a, b), "{a} {b}");
+                }
+            }
+        }
+    }
+
     /// `HostilityRow::Save` (0x0064B690) writes the row's own group id (this+0) as 0x4043, unchanged (0x0064B6A4).
     #[test]
     fn hostility_row_save_0x0064b690_writes_the_rows_group_as_it_is() {
