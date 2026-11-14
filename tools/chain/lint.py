@@ -9,7 +9,8 @@ asks for on what cannot be read yet, each listed in dev/inferences.csv for #169;
 now", which every flag of theirs read in 888 ported functions showed as plain use (a type named Fitted, Bevy's
 Entity::PLACEHOLDER, a string). "not read" stays a guess word: it also marks a porter that skipped the code it ports
 ("its caller not read"), and a sample was not reason enough to drop that; where it describes the exe, say what the
-exe does instead ("the exe never reads z"). The number and table rules, and their Ghidra client, are gone:
+exe does instead ("the exe never reads z"). A line marked `inferred` is not judged: it is the admission itself. The
+number and table rules, and their Ghidra client, are gone:
 none of their 65 flags was a wrong number (pipeline plan, 2026-11-14). Build scripts and tools/ are not ported code
 and are not judged. --all reads every line of the patch, not only the added ones. Each flag prints file:line, the kind
 and the line; the last line counts them.
@@ -47,10 +48,15 @@ def lines(patch, all_lines=False):
             yield cur, line, raw[1:] if raw[:1] in "+ " else raw
 
 
+# CLAUDE.md's marker for what cannot be read yet. A line carrying it is the honest admission the guess words exist to
+# force, listed in dev/inferences.csv for #169, so its own words ("not read", "assumed") are not flagged again.
+INFERRED = re.compile(r"\binferred\b", re.I)
+
+
 def lint(patch, all_lines=False):
-    """Every guess word in the patch's added lines, as (file, line, kind, text)."""
+    """Every guess word in the patch's added lines, as (file, line, kind, text): not on a line marked inferred."""
     return [(f, n, "GUESS", t.strip() + "   <- \"%s\": %s" % (m.group(0), GUESS_HINT))
-            for f, n, t in lines(patch, all_lines) for m in [GUESS.search(t)] if m]
+            for f, n, t in lines(patch, all_lines) if not INFERRED.search(t) for m in [GUESS.search(t)] if m]
 
 
 if __name__ == "__main__":

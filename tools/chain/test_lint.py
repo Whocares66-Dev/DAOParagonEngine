@@ -30,6 +30,8 @@ class Guess(unittest.TestCase):
     def test_words_in_plain_use_are_not_flagged(self):
         # CLAUDE.md's own marker, and the words every past flag of which was plain use.
         self.assertEqual(flagged("/// Its caller not read."), [(1, "GUESS")])
+        # An inferred mark is the admission itself, whatever words it uses (dev/inferences.csv, #169).
+        self.assertEqual(flagged("/// INFERRED (#169): the test at 0x00764186 is not read."), [])
         for line in ("/// The fade's length: inferred (#169).",
                      "/// The fitted slice's bounds.", "    Entity::PLACEHOLDER", "/// For now the clip plays on.",
                      "/// The header's temporary `Attribute<short>` is the exe's."):
