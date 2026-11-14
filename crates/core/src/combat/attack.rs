@@ -2688,6 +2688,43 @@ mod tests {
         assert!((ranged_spaces(&f, attacker, target) - 0.8).abs() < 1e-6);
     }
 
+    /// `CCObject::PersonalSpaces` (0x00695320): the sum of both objects' slot 39 (0x00695336, 0x00695351, the FADD at
+    /// 0x00695353): two creatures give the sum of their apr_base `PerSpace`, whichever is first.
+    #[test]
+    fn personal_spaces_0x00695320_sums_both_creatures_spaces() {
+        let (mut world, _, attacker, target) = fight(1, 0);
+        world.get_mut(target).unwrap().appearance = 9;
+        let mut f = Functions::new(&mut world);
+        f.data = Some(&Wolves);
+        assert!((ranged_spaces(&f, attacker, target) - 0.8).abs() < 1e-6);
+        assert!((ranged_spaces(&f, target, attacker) - 0.8).abs() < 1e-6);
+        assert!((reach(&f, attacker, target) - (0.8 + MELEE_REACH)).abs() < 1e-6);
+    }
+
+    /// `CCObject::PersonalSpaces` (0x00695320): an object that is not a creature answers its slot 39 with
+    /// `Stub::ReturnZeroFloat` (0x0083A430), so a placeable target adds nothing to the attacker's space.
+    #[test]
+    fn personal_spaces_0x00695320_a_non_creature_counts_zero() {
+        let (mut world, _, attacker, _) = fight(1, 0);
+        let area = world.get(attacker).unwrap().area;
+        let chest = world.add(ObjectType::Placeable, "c", "c", area, Vec3::new(1.0, 0.0, 0.0));
+        world.get_mut(chest).unwrap().appearance = 9;
+        let mut f = Functions::new(&mut world);
+        f.data = Some(&Wolves);
+        assert_eq!(ranged_spaces(&f, attacker, chest), 0.35);
+        assert!((reach(&f, attacker, chest) - (0.35 + MELEE_REACH)).abs() < 1e-6);
+    }
+
+    /// `CCObject::PersonalSpaces` (0x00695320): a null object (0x00695347 JZ past the call) counts 0.0, the sum then the other's
+    /// space alone (the FLDZ seed at 0x00695321).
+    #[test]
+    fn personal_spaces_0x00695320_a_missing_object_counts_zero() {
+        let (mut world, _, attacker, _) = fight(1, 0);
+        let mut f = Functions::new(&mut world);
+        f.data = Some(&Wolves);
+        assert_eq!(ranged_spaces(&f, attacker, OBJECT_INVALID), 0.35);
+    }
+
     /// Slot 39 of a non-creature (0x0083A430: `fldz; ret`) reads and writes no memory: the object asked is as it was, and
     /// asking twice answers the same.
     #[test]
