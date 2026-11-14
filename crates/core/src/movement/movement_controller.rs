@@ -541,6 +541,10 @@ impl<N> MovementController<N> {
     /// then, only with an anim controller (`animated`, the byte +0x74 tested again at 0x00A63CEE), its `Update` (0x00A6BF00)
     /// with the flags it acts on ([`super::anim_move_flags`]: none in states 0 and 3) kept ([`Self::update_anim_flags`]).
     /// Without one nothing is pushed or updated. Answers the input pushed.
+    ///
+    /// `Update`'s argument is the frame's whole milliseconds (the frame's +0x30, 0x00A63CF4), which only its weights take
+    /// (`UpdateMotionWeights` 0x00A6B7A0 for the run's lean, `ComputeRunLean` 0x00A6A9A0): those are run by the walk with
+    /// the input answered here and the same time ([`super::motion::update_motion_weights`]), so no time is taken here.
     pub fn update_anim_controller(&mut self, animated: bool, z: f32, combat: bool) -> Option<super::MoveInput> {
         let input = self.push_anim_input(animated, z, combat)?;
         self.update_anim_flags(super::anim_move_flags(self.motion, &input));
