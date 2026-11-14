@@ -1766,6 +1766,148 @@ mod tests {
         assert_eq!(s.points, line);
     }
 
+    /// Points on the line y = 1 at the given x: a corner whose neighbours are no more than SMOOTH_SIZE apart is
+    /// straight and removed, one whose neighbours are farther apart is left (CutCorner 0x00A4CAD5).
+    fn on_line(xs: &[f32]) -> Vec<Vec3> {
+        xs.iter().map(|&x| Vec3::new(x, 1.0, 0.0)).collect()
+    }
+
+    /// `count` points on y = 1 1.5 m apart from x = 1: no corner of them is cut (neighbours 3 m apart).
+    fn spaced(count: usize) -> Vec<f32> {
+        (0..count).map(|i| 1.0 + 1.5 * i as f32).collect()
+    }
+
+    /// 0x00A4D062 to 0x00A4D084: the window ends at the tail, so a removable corner at or past it is not cut.
+    #[test]
+    fn cut_corners_in_window_stops_at_the_tail() {
+        let g = open(40);
+        let xs: Vec<f32> = (0..8).map(|i| 1.0 + i as f32).collect();
+        let mut s = small_mover();
+        s.points = on_line(&xs);
+        s.tail = 3;
+        s.corner_window(&g);
+        // Only corner 1 (end 3, so i < 2) goes; 2 onward are kept though each is removable.
+        let mut want = xs.clone();
+        want.remove(1);
+        assert_eq!(s.points, on_line(&want));
+    }
+
+    /// 0x00A4D090 to 0x00A4D099: more than 10 points from W.44 to the end caps the end at W.44 + 11, so corner 10 is
+    /// not cut and corner 9 is.
+    #[test]
+    fn cut_corners_in_window_caps_the_window_eleven_past_the_follower() {
+        let g = open(40);
+        for (removable, cut) in [(10, false), (9, true)] {
+            // 20 points 1.5 m apart, but the one at `removable` halfway between its neighbours, 2 m apart.
+            let mut xs = spaced(20);
+            for x in xs.iter_mut().skip(removable + 1) {
+                *x -= 1.0;
+            }
+            xs[removable] = xs[removable - 1] + 1.0;
+            let mut s = small_mover();
+            s.points = on_line(&xs);
+            s.tail = 19;
+            s.corner_window(&g);
+            let mut want = xs.clone();
+            if cut {
+                want.remove(removable);
+            }
+            assert_eq!(s.points, on_line(&want), "corner {removable}");
+        }
+    }
+
+    /// 0x00A4D0A1 to 0x00A4D0D0: the first corner cut is W.44 + 1, on its own neighbours: corners at or before W.44 stay.
+    #[test]
+    fn cut_corners_in_window_starts_one_past_the_follower() {
+        let g = open(40);
+        let xs: Vec<f32> = (0..8).map(|i| 1.0 + i as f32).collect();
+        let mut s = small_mover();
+        s.points = on_line(&xs);
+        s.tail = 7;
+        s.follow(3);
+        s.corner_window(&g);
+        assert_eq!(s.points[..4], on_line(&xs[..4])[..]);
+        assert!(!s.points.contains(&on_line(&[xs[4]])[0]));
+    }
+
+    /// 0x00A4D0DD and 0x00A4D0F7: past a corner cut to both midpoints the index moves on by the 2 added and 1, so the
+    /// inserted midpoint and the corner after it are not cut in this pass.
+    #[test]
+    fn cut_corners_in_window_steps_past_inserted_points() {
+        let g = open(40);
+        let mut s = small_mover();
+        s.points = pts(&[(1.0, 1.0), (7.0, 1.0), (7.0, 7.0), (13.0, 7.0)]);
+        s.tail = 4;
+        s.corner_window(&g);
+        assert_eq!(
+            s.points,
+            pts(&[(1.0, 1.0), (4.0, 1.0), (7.0, 4.0), (7.0, 7.0), (13.0, 7.0)])
+        );
+    }
+
+    /// 0x00A4D0F7: a removed corner's index still moves on by one, so the point that slid into its place is not cut in
+    /// this pass, and the one after it is.
+    #[test]
+    fn cut_corners_in_window_steps_past_the_point_after_a_removed_corner() {
+        let g = open(40);
+        // Points 1 m apart: every corner is removable.
+        let xs: Vec<f32> = (0..8).map(|i| 1.0 + i as f32).collect();
+        let mut s = small_mover();
+        s.points = on_line(&xs);
+        s.tail = 7;
+        s.follow(3);
+        s.corner_window(&g);
+        // Corner 4 goes; 5 slides into index 4 and is kept; 6, then at index 5, goes; the end is then 6.
+        assert_eq!(s.points, on_line(&[xs[0], xs[1], xs[2], xs[3], xs[5], xs[7]]));
+    }
+
+    /// 0x00A4D0EA to 0x00A4D0F5: removals pull the window's end back to the point count, so the pass ends on the
+    /// shortened path, never past it.
+    #[test]
+    fn cut_corners_in_window_pulls_the_end_back_to_the_point_count() {
+        let g = open(40);
+        let xs: Vec<f32> = (0..6).map(|i| 1.0 + i as f32).collect();
+        let mut s = small_mover();
+        s.points = on_line(&xs);
+        // The tail at the point count: the end is 6, then 5 and 4 as corners 1 and 2 go.
+        s.tail = 6;
+        s.corner_window(&g);
+        assert_eq!(s.points, on_line(&[xs[0], xs[2], xs[4], xs[5]]));
+    }
+
+    /// 0x00A4D0E3 and CornerPass 0x00A4D1B3: a window with nothing cut or removed sums to 0, which settles: W.3C moves on 5
+    /// (to the tail at most) and the iteration count resets; a window with a change counts an iteration instead.
+    #[test]
+    fn cut_corners_in_window_answers_zero_with_nothing_changed() {
+        let g = open(40);
+        let mut s = small_mover();
+        s.points = on_line(&spaced(10));
+        s.tail = 9;
+        s.iterations = 3;
+        s.corner_window(&g);
+        assert_eq!((s.settled, s.iterations), (5, 0));
+        let xs: Vec<f32> = (0..10).map(|i| 1.0 + i as f32).collect();
+        let mut s = small_mover();
+        s.points = on_line(&xs);
+        s.tail = 9;
+        s.iterations = 3;
+        s.corner_window(&g);
+        assert_eq!((s.settled, s.iterations), (0, 4));
+    }
+
+    /// 0x00A4D0AC `JGE`: a window of fewer than three points from W.44 to its end cuts nothing and answers 0.
+    #[test]
+    fn cut_corners_in_window_of_under_three_points_cuts_nothing() {
+        let g = open(40);
+        let xs: Vec<f32> = (0..6).map(|i| 1.0 + i as f32).collect();
+        let mut s = small_mover();
+        s.points = on_line(&xs);
+        s.tail = 2;
+        s.corner_window(&g);
+        assert_eq!(s.points, on_line(&xs));
+        assert_eq!((s.settled, s.iterations), (2, 0));
+    }
+
     /// A straight line of `count` points a quarter metre apart from (1, 1): any 11 of them span 2.5 m, under twice
     /// SMOOTH_SIZE, so a Collapse of them re-spaces nothing.
     fn quarter_line(count: usize) -> Vec<Vec3> {
