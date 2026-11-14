@@ -3074,6 +3074,163 @@ mod tests {
         assert_eq!(run_place(&mut world, a, target, None, false), 0);
     }
 
+    /// The place found for an attacker due north, 5 m off, on the ring of a [`PLAIN_ROW`] target at the origin standing at
+    /// `target_z`, the host's half of `PointFits` (cell height where the circle is clear) being `fits`.
+    fn fit_place(target_z: f32, fits: &dyn Fn(Vec2) -> Option<f32>) -> Option<Vec3> {
+        let mut world = World::default();
+        let target = of_row(&mut world, PLAIN_ROW, Vec3::new(0.0, 0.0, target_z));
+        let a = of_row(&mut world, PLAIN_ROW, Vec3::new(0.0, 5.0, target_z));
+        let mut f = Functions::new(&mut world);
+        f.data = Some(&SpotTables);
+        melee_ring_place(&mut f, a, target, false, fits)
+    }
+
+    /// The height over `p` at which the direction from the origin is `degrees` of elevation exactly, as `Vector3::Elevation`
+    /// of `Vector3::Normalized` gives it: the float nearest the tangent's, stepped a float at a time until it is.
+    fn height_at_elevation(p: Vec2, degrees: f32) -> f32 {
+        let guess = p.length() * degrees.to_radians().tan();
+        (0..100_000u32)
+            .flat_map(|i| [guess.to_bits() + i, guess.to_bits() - i])
+            .map(f32::from_bits)
+            .find(|&z| Vec3::new(p.x, p.y, z).normalized().elevation() == degrees)
+            .expect("a height at exactly that elevation")
+    }
+
+    /// 0x007CB103, 0x007CB108: the point is set to the cell's height under it, and that is the place's height.
+    #[test]
+    fn point_fits_the_point_takes_the_cell_height() {
+        let got = fit_place(0.0, &|_| Some(0.5)).unwrap();
+        assert_eq!(got.z, 0.5);
+        assert_eq!(place_of_point(Vec2::ZERO, got.xy()), 0);
+        assert!((got.xy().length() - stand(PLAIN_SPACE, 0.0)).abs() < 1e-4, "{got:?}");
+    }
+
+    /// 0x007CB13F against the double 60 at 0x00B03BF8, `TEST AH, 0x41; JP` at 0x007CB147: below 60 degrees fits, and exactly
+    /// 60 (C3 alone, odd parity) fits too.
+    #[test]
+    fn point_fits_a_slope_of_60_degrees_or_less_fits() {
+        assert_eq!(f64::from(SLOPE_DEGREES), 60.0);
+        let below = |p: Vec2| Some(p.length() * 59.0f32.to_radians().tan());
+        assert_eq!(place_of_point(Vec2::ZERO, fit_place(0.0, &below).unwrap().xy()), 0);
+        let exact = |p: Vec2| Some(height_at_elevation(p, SLOPE_DEGREES));
+        let got = fit_place(0.0, &exact).unwrap();
+        assert_eq!(place_of_point(Vec2::ZERO, got.xy()), 0);
+        assert_eq!(got.normalized().elevation(), SLOPE_DEGREES);
+    }
+
+    /// 0x007CB132 (FABS), 0x007CB14A: more than 60 degrees above or below the ring's centre does not fit, so with every place
+    /// that steep no place is given.
+    #[test]
+    fn point_fits_a_slope_over_60_degrees_up_or_down_does_not_fit() {
+        for degrees in [61.0f32, -61.0] {
+            let steep = move |p: Vec2| Some(p.length() * degrees.to_radians().tan());
+            assert_eq!(fit_place(0.0, &steep), None, "{degrees}");
+        }
+        let down = |p: Vec2| Some(-p.length() * 59.0f32.to_radians().tan());
+        assert!(fit_place(0.0, &down).is_some());
+    }
+
+    /// 0x007CB14A: an unordered compare (C0, C2, C3: even parity) jumps to the false answer, so a height not a number fits
+    /// nowhere.
+    #[test]
+    fn point_fits_a_slope_not_a_number_does_not_fit() {
+        assert_eq!(fit_place(0.0, &|_| Some(f32::NAN)), None);
+    }
+
+    /// 0x007CB10E, 0x007CB11A: the slope is from the ring's centre, its height included: ground at the target's height is
+    /// level, and the same ground under a target 10 m up is too steep.
+    #[test]
+    fn point_fits_the_slope_is_from_the_rings_centre_in_three_dimensions() {
+        let got = fit_place(10.0, &|_| Some(10.0)).unwrap();
+        assert_eq!((place_of_point(Vec2::ZERO, got.xy()), got.z), (0, 10.0));
+        assert_eq!(fit_place(10.0, &|_| Some(0.0)), None);
+        assert_eq!(fit_place(0.0, &|_| Some(10.0)), None);
+    }
+
+    /// Fixture: a target row whose ring's radius is the least (`PerSpace` the reach negated: 0 before the clamp), and an
+    /// attacker row of no personal space, so the stand point is within a micrometre of the ring's centre.
+    const POINT_TARGET_ROW: i32 = 20;
+    const POINT_ATTACKER_ROW: i32 = 21;
+
+    struct PointTables;
+
+    impl crate::world::game::Data for PointTables {
+        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+            None
+        }
+        fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
+            match (table, column, row) {
+                (TABLE_APPEARANCE, "PerSpace", POINT_TARGET_ROW) => Some(-MELEE_REACH),
+                (TABLE_APPEARANCE, "PerSpace", POINT_ATTACKER_ROW) => Some(0.0),
+                (TABLE_APPEARANCE, "PerSpace", _) => Some(PLAIN_SPACE),
+                _ => None,
+            }
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+    }
+
+    /// `Vector3::Normalized` (0x00451A30, CALL 0x007CB123) gives (1, 0, 0) for a difference within a millimetre, so a stand
+    /// point on the ring's centre is level whatever the small height difference: half a millimetre up fits, where the same
+    /// rise over a plain ring's stand distance is nothing and over a micrometre would be near vertical.
+    #[test]
+    fn point_fits_a_point_on_the_centre_is_level() {
+        let mut world = World::default();
+        let target = of_row(&mut world, POINT_TARGET_ROW, Vec3::ZERO);
+        let a = of_row(&mut world, POINT_ATTACKER_ROW, Vec3::new(0.0, 5.0, 0.0));
+        let mut f = Functions::new(&mut world);
+        f.data = Some(&PointTables);
+        let got = melee_ring_place(&mut f, a, target, false, &|_| Some(0.0005)).unwrap();
+        assert!(got.xy().length() < 1e-5, "{got:?}");
+        assert_eq!(got.z, 0.0005);
+    }
+
+    /// CALL 0x007CB15E, 0x007CB165: a point whose slope passes but whose circle is not clear does not fit: the claim moves
+    /// on from place 0, and with no circle clear anywhere no place is given.
+    #[test]
+    fn point_fits_needs_the_circle_clear() {
+        let all_but_place_0 = |p: Vec2| (place_of_point(Vec2::ZERO, p) != 0).then_some(0.0);
+        let got = fit_place(0.0, &all_but_place_0).unwrap();
+        assert_ne!(place_of_point(Vec2::ZERO, got.xy()), 0);
+        assert_eq!(fit_place(0.0, &|_| None), None);
+    }
+
+    /// `CircleClear` (0x00A46FC0) as `PointFits` calls it: about the point with the radius it is given (0x007CB14C) and flags 1
+    /// and 0 (0x007CB154, 0x007CB152), so a creature's stamp (kind 6) blocks, and one 1.5 m off blocks a wide circle only.
+    #[test]
+    fn point_fits_the_circle_is_the_radius_given_with_stamps_blocking() {
+        use crate::movement::walkgrid::{CreatureStamp, WalkGrid};
+        let at = Vec2::new(10.0, 10.0);
+        let stamped = |position: Vec2| {
+            let mut grid = WalkGrid::test_grid(vec![OPEN_CELL; (LIFT_SIDE * LIFT_SIDE) as usize], LIFT_SIDE);
+            let stamp = CreatureStamp {
+                position,
+                personal_space: PLAIN_SPACE,
+                ghost: false,
+                soft: false,
+            };
+            grid.place_creature(1, stamp);
+            grid
+        };
+        let on = stamped(at);
+        assert!(
+            on.is_free_with(at, PLAIN_SPACE, false, false),
+            "without flag 1 a stamp is open"
+        );
+        assert_eq!(ring_fits(Some(&on), at, PLAIN_SPACE), None);
+        let off = stamped(at + Vec2::new(1.5, 0.0));
+        assert_eq!(ring_fits(Some(&off), at, 0.1), Some(0.0));
+        assert_eq!(ring_fits(Some(&off), at, 2.0), None);
+    }
+
+    /// 0x00A46FE0: `CircleClear` answers 0 for an area with no walk grid, so no point fits there.
+    #[test]
+    fn point_fits_nothing_fits_without_a_walk_grid() {
+        assert_eq!(ring_fits(None, Vec2::new(1.0, 2.0), PLAIN_SPACE), None);
+        assert_eq!(fit_place(0.0, &|p| ring_fits(None, p, PLAIN_SPACE)), None);
+    }
+
     /// `MeleeRing::CeilToPlace` 0x007CAE80: an arc of whole places, divided by the ring's 9 degrees, is that many places.
     #[test]
     fn ceil_to_place_of_whole_places_is_that_many_places() {
