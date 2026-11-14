@@ -878,20 +878,53 @@ pub fn gui_ability_record_exists(d: &dyn crate::world::game::Data, ability: i32)
 /// its `CRules::GetBool`, 0x0062C730).
 const GUI_TYPES_TABLE: i32 = 0x6F;
 
-/// The ability tree's depth of an ability, the record's +0x1F8 (0x0062DB40, called by 0x0062E050 with depth 1 for a root): 1 for
-/// a root (PrereqAbility 0), else the PrereqAbility's depth, plus one unless that parent is a GUIType 12 row (0x0062DC64).
+/// The GUIType of a hidden class ability, which `AbilityChains::AddNodeRecursive` does not count in the depth (`CMP EAX, 0xc`
+/// on the record's +0x1B8 at 0x0062DC64).
+const GUI_TYPE_HIDDEN: i32 = 12;
+
+/// Whether `AbilityChains::Build` (0x0062E050) puts an ability in one of its three trees: its abi_base row's ID (hash
+/// 0x66FBC936) above 0 (0x0062E178), its UseType (hash 0xACEFC4C2) not 0 (0x0062E17F), a GUI record
+/// (`GuiAbilityRecords::Find` 0x0062C730 at 0x0062E182, [`gui_ability_record_exists`]), and that record's AbilityType (+0x68)
+/// 1, 2 or 3 (0x0062E19A..0x0062E1A7), which picks the tree.
+fn ability_in_chains(d: &dyn crate::world::game::Data, ability: i32) -> Option<i32> {
+    let kind = d.m2da_int(1, "AbilityType", ability, "")?;
+    (ability > 0
+        && d.m2da_int(1, "UseType", ability, "").unwrap_or(0) != 0
+        && gui_ability_record_exists(d, ability)
+        && (1..=3).contains(&kind))
+    .then_some(kind)
+}
+
+/// The ability tree's depth of an ability, the record's +0x1F8 as `AbilityChains::AddNodeRecursive` (0x0062DB40) writes it
+/// once `AbilityChains::Build` (0x0062E050) has called it on each type's root with depth 1 and that type's records. A node
+/// takes as children (`CreateNode` 0x0062DAB0) the records left in the list whose PrereqAbility (+0x168) is its record's id
+/// (+0x58), or 0 for the root, which has no record (0x0062DB65..0x0062DBE0), and erases them from the list (0x0062DC16); it
+/// writes the depth into its record (slot +0x54 of +0x1F8, 0x0062DC4D..0x0062DC54), adds one unless the record's GUIType
+/// (+0x1B8) is 12 (0x0062DC64), and walks its children with that (0x0062DCAC). So a record under the root is 1, and a
+/// record's depth is its PrereqAbility's plus one unless that parent is a GUIType 12 row.
+///
+/// A record the walk never reaches keeps the 0 `Ability::Ability` (0x0075AD40) gives +0x1F8 (`XOR EBX, EBX` at 0x0075AD76,
+/// stored at 0x0075AF9B): one not in a tree ([`ability_in_chains`]), or whose line of prerequisites leaves its type's tree
+/// (a PrereqAbility not in it, or of another AbilityType) or comes back on itself before reaching a PrereqAbility of 0.
 fn ability_depth(d: &dyn crate::world::game::Data, ability: i32) -> i32 {
+    let Some(kind) = ability_in_chains(d, ability) else {
+        return 0;
+    };
     let mut depth = 1;
+    let mut line = vec![ability];
     let mut at = ability;
-    for _ in 0..16 {
+    loop {
         let parent = d.m2da_int(1, "PrereqAbility", at, "").unwrap_or(0);
         if parent == 0 {
-            break;
+            return depth;
         }
-        if d.m2da_int(1, "GUIType", parent, "").unwrap_or(0) != 12 {
+        if ability_in_chains(d, parent) != Some(kind) || line.contains(&parent) {
+            return 0;
+        }
+        if d.m2da_int(1, "GUIType", parent, "").unwrap_or(0) != GUI_TYPE_HIDDEN {
             depth += 1;
         }
+        line.push(parent);
         at = parent;
     }
-    depth
 }

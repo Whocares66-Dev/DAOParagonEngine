@@ -101,12 +101,28 @@ impl crate::world::game::Data for AbilityRows {
                 ("Conditions", 0xA00),
             ],
             102 => &[("AbilityType", 4), ("Conditions", 0x10), ("Condition_Mode", 200)],
-            // A combat-training chain: 110 the first rank (depth 0), 111 under it (1), 112 under that (2).
-            110 => &[("AbilityType", 1), ("GUIType", 20)],
-            111 => &[("AbilityType", 1), ("GUIType", 20), ("PrereqAbility", 110)],
-            112 => &[("AbilityType", 1), ("GUIType", 20), ("PrereqAbility", 111)],
+            // A combat-training chain, in `AbilityChains::Build`'s tree (UseType not 0): 110 the root (depth 1), 111
+            // under it (2), 112 under that (3).
+            110 => &[("AbilityType", 1), ("UseType", 1), ("GUIType", 20)],
+            111 => &[
+                ("AbilityType", 1),
+                ("UseType", 1),
+                ("GUIType", 20),
+                ("PrereqAbility", 110),
+            ],
+            112 => &[
+                ("AbilityType", 1),
+                ("UseType", 1),
+                ("GUIType", 20),
+                ("PrereqAbility", 111),
+            ],
             // A talent of another GUI type with the same depth is not asked for a rank.
-            113 => &[("AbilityType", 1), ("GUIType", 5), ("PrereqAbility", 110)],
+            113 => &[
+                ("AbilityType", 1),
+                ("UseType", 1),
+                ("GUIType", 5),
+                ("PrereqAbility", 110),
+            ],
             114 => &[("AbilityType", 2), ("Conditions", 0x100), ("Condition_AppGroup", 2)],
             // A sustained mode needing a ranged weapon (Rapid Shot's condition).
             115 => &[("AbilityType", 1), ("Conditions", 0x4)],
@@ -182,6 +198,165 @@ impl crate::world::game::Data for PrereqLines {
     fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
         None
     }
+}
+
+/// Fixture: abi_base (table 1) and guitypes (table 111) for `AbilityChains::AddNodeRecursive` (0x0062DB40) as `Build`
+/// (0x0062E050) drives it. Each row is (id, AbilityType, UseType, GUIType, PrereqAbility). GUIType 20 has CombatTraining,
+/// GUIType 5 and [`GUI_TYPE_HIDDEN`] have a guitypes row without it, GUIType 7 has none (so no GUI record).
+struct ChainRows;
+
+/// Fixture: the GUIType whose guitypes row has CombatTraining.
+const TRAINED: i32 = 20;
+/// Fixture: a GUIType with no guitypes row.
+const NO_RECORD_GUI: i32 = 7;
+/// Fixture: the first of a line of hidden rows 400..400+HIDDEN_RUN under root 399; its leaf is 400+HIDDEN_RUN.
+const HIDDEN_RUN: i32 = 18;
+
+const CHAIN_ROWS: &[(i32, i32, i32, i32, i32)] = &[
+    // A line: 10 the root, 11 under it, 12 under 11.
+    (10, 1, 1, TRAINED, 0),
+    (11, 1, 1, TRAINED, 10),
+    (12, 1, 1, TRAINED, 11),
+    // A hidden row under 10, and 21 under it; a hidden root 22 and 23 under it.
+    (20, 1, 1, GUI_TYPE_HIDDEN, 10),
+    (21, 1, 1, TRAINED, 20),
+    (22, 1, 1, GUI_TYPE_HIDDEN, 0),
+    (23, 1, 1, TRAINED, 22),
+    // Not in a tree: UseType 0 (30), and rows under parents not in one: UseType 0 (31 under 30), no record (33 under
+    // 32), AbilityType 4 (35 under 34).
+    (30, 1, 0, TRAINED, 0),
+    (31, 1, 1, TRAINED, 30),
+    (32, 1, 1, NO_RECORD_GUI, 0),
+    (33, 1, 1, TRAINED, 32),
+    (34, 4, 1, TRAINED, 0),
+    (35, 1, 1, TRAINED, 34),
+    // A parent of another type's tree (41 under the spell 40), and one with no row (42 under 99).
+    (40, 2, 1, TRAINED, 0),
+    (41, 1, 1, TRAINED, 40),
+    (42, 1, 1, TRAINED, 99),
+    // Loops: 50 and 51 under each other, 52 under itself, 53 under the loop.
+    (50, 1, 1, TRAINED, 51),
+    (51, 1, 1, TRAINED, 50),
+    (52, 1, 1, TRAINED, 52),
+    (53, 1, 1, TRAINED, 50),
+    // A long line: 399 the root.
+    (399, 1, 1, TRAINED, 0),
+];
+
+impl crate::world::game::Data for ChainRows {
+    fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+        if table == 111 {
+            return match (column, row) {
+                ("CombatTraining", TRAINED) => Some(1),
+                ("CombatTraining", 5) => Some(0),
+                ("CombatTraining", r) if r == GUI_TYPE_HIDDEN => Some(0),
+                _ => None,
+            };
+        }
+        if table != 1 {
+            return None;
+        }
+        let (kind, use_type, gui, prereq) = match row {
+            r if (400..400 + HIDDEN_RUN).contains(&r) => (1, 1, GUI_TYPE_HIDDEN, r - 1),
+            r if r == 400 + HIDDEN_RUN => (1, 1, TRAINED, r - 1),
+            r => CHAIN_ROWS.iter().find(|c| c.0 == r).map(|c| (c.1, c.2, c.3, c.4))?,
+        };
+        Some(match column {
+            "AbilityType" => kind,
+            "UseType" => use_type,
+            "GUIType" => gui,
+            "PrereqAbility" => prereq,
+            _ => 0,
+        })
+    }
+    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+        None
+    }
+    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+        None
+    }
+}
+
+/// The lowest combat-training rank (0 to 4, the skills 100100..=100103 giving 1 to 4) at which `IsAbilityAvailable`'s
+/// test passes for a talent: its tree depth (+0x1F8, written by 0x0062DB40) when that is at most 4. The creature has every
+/// prerequisite and no rank skill above the one asked.
+fn rank_needed(ability: i32) -> Option<i32> {
+    (0..=4).find(|&rank| {
+        let has = |id: i32| match id {
+            100_100..=100_103 => id - 100_099 == rank,
+            _ => true,
+        };
+        ability_open(&ChainRows, 100.0, has, |_| 0.0, ability)
+    })
+}
+
+/// A record whose PrereqAbility is 0 hangs from the type's root, which has no record and does not raise the depth
+/// (0x0062DC3F), so it gets the 1 `Build` passes (0x0062E1DC).
+#[test]
+fn add_node_recursive_a_root_record_is_depth_1() {
+    assert_eq!(rank_needed(10), Some(1));
+}
+
+/// A record's depth is its parent's plus 1 when the parent's GUIType is not 12 (0x0062DC64..0x0062DC69).
+#[test]
+fn add_node_recursive_a_shown_parent_adds_one() {
+    assert_eq!(rank_needed(11), Some(2));
+    assert_eq!(rank_needed(12), Some(3));
+}
+
+/// A GUIType 12 parent passes its own depth on unraised (0x0062DC67): 21 under the hidden 20 under 10 is 2, and 23 under
+/// the hidden root 22 is 1.
+#[test]
+fn add_node_recursive_a_hidden_parent_adds_nothing() {
+    assert_eq!(rank_needed(21), Some(2));
+    assert_eq!(rank_needed(23), Some(1));
+}
+
+/// The recursion (0x0062DCAC) has no depth limit: the leaf under 18 hidden rows still counts their shown root, 399.
+#[test]
+fn add_node_recursive_counts_a_parent_any_number_of_rows_up() {
+    assert_eq!(rank_needed(400 + HIDDEN_RUN), Some(2));
+}
+
+/// `Build` puts in no tree a record with UseType 0 (0x0062E17F), no GUI record (0x0062E182) or an AbilityType outside 1..=3
+/// (0x0062E1A7); it and the records under it are never reached and keep the 0 `Ability::Ability` gives +0x1F8 (0x0075AF9B),
+/// so any rank passes.
+#[test]
+fn add_node_recursive_a_record_outside_the_trees_and_its_children_stay_depth_0() {
+    for ability in [30, 31, 33, 35] {
+        assert_eq!(rank_needed(ability), Some(0), "ability {ability}");
+    }
+}
+
+/// A record is attached only under a node of its own type's list whose id is its PrereqAbility (0x0062DBD1..0x0062DBE0):
+/// a parent in another type's tree or with no row leaves it unreached, depth 0.
+#[test]
+fn add_node_recursive_a_parent_outside_its_tree_leaves_it_depth_0() {
+    assert_eq!(rank_needed(41), Some(0));
+    assert_eq!(rank_needed(42), Some(0));
+}
+
+/// A line that comes back on itself never reaches a PrereqAbility of 0, so the root's walk never reaches it: depth 0.
+#[test]
+fn add_node_recursive_a_looping_line_stays_depth_0() {
+    for ability in [50, 51, 52, 53] {
+        assert_eq!(rank_needed(ability), Some(0), "ability {ability}");
+    }
+}
+
+/// The depth is what `IsAbilityAvailable` holds against the rank (0x0071BFA9..0x0071C057): a depth past every rank fails
+/// at all of them, and a depth of 0 passes with no training at all.
+#[test]
+fn add_node_recursive_depth_is_what_the_rank_test_reads() {
+    let has_none = |id: i32| !(100_100..=100_103).contains(&id);
+    assert!(
+        !ability_open(&ChainRows, 100.0, has_none, |_| 0.0, 10),
+        "depth 1 with rank 0"
+    );
+    assert!(
+        ability_open(&ChainRows, 100.0, has_none, |_| 0.0, 30),
+        "depth 0 with rank 0"
+    );
 }
 
 /// An ability `Find` (0x0062C730) has no record for is answered itself, whatever the steps (0x0062CD30).
