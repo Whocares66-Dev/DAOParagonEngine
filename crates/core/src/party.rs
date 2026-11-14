@@ -1338,14 +1338,15 @@ pub fn select(f: &mut crate::vm::functions::Functions<'_>, o: u32, add: bool) ->
 
 /// `CCParty::Deselect` (0x00639DB0): nothing for a creature not selected (its own `VectorContains` test, then the
 /// creature looked up); with more than one selected it is taken out, else the selection cycles to the next character
-/// (`CycleSelection(1)`). Its callers need not test the selection first.
+/// (`CycleSelection(1)`). Its callers need not test the selection first. The count is of the stored ids (+0x184, its size
+/// at 0x00639DE6-0x00639DF8), an id whose creature is gone counted too, and only `o` is taken out (`VectorRemoveValue` at
+/// 0x00639E13). Its answer (whether it acted) no caller reads.
 pub fn deselect(world: &mut World, o: u32) {
-    let s = selection(world);
-    if !s.contains(&o) {
+    if !selection(world).contains(&o) {
         return;
     }
-    if s.len() > 1 {
-        world.party_state.selection = s.into_iter().filter(|&c| c != o).collect();
+    if world.party_state.selection.len() > 1 {
+        world.party_state.selection.retain(|&c| c != o);
         world.party_state.selection_changed = true;
     } else {
         select_next(world, 1);
@@ -4772,6 +4773,60 @@ mod tests {
         // SetControllable(FALSE) on an unselected creature leaves the one selected (Deselect at 0x006A5F6A).
         call(&mut w, hero, SET_CONTROLLABLE, &[O(a), I(0)]);
         assert_eq!(selection(&w), [hero]);
+    }
+
+    /// 0x00639DD9: a selected id whose creature is gone (`GetCreatureById` null) changes nothing: the stored list keeps it
+    /// and the others.
+    #[test]
+    fn deselect_0x00639db0_an_id_with_no_creature_changes_nothing() {
+        let (mut w, hero, a, _) = hero_a_b();
+        /// Fixture: an id no object has.
+        const GONE: u32 = 0x7FFF_0000;
+        w.party_state.selection = vec![a, GONE, hero];
+        w.party_state.selection_changed = false;
+        deselect(&mut w, GONE);
+        assert_eq!(w.party_state.selection, [a, GONE, hero]);
+        assert!(!w.party_state.selection_changed);
+    }
+
+    /// 0x00639E0C-0x00639E13: one of several selected is taken out, the rest in their order; control stays with the first
+    /// unless it was the first taken out, when the next first has it.
+    #[test]
+    fn deselect_0x00639db0_takes_one_of_several_out() {
+        let (mut w, hero, a, b) = hero_a_b();
+        assert!(crate::party::selection::set_selection_list(&mut w, &[hero, a, b], true));
+        deselect(&mut w, a);
+        assert_eq!(selection(&w), [hero, b]);
+        assert_eq!(controlled(&w), hero);
+        deselect(&mut w, hero);
+        assert_eq!(selection(&w), [b]);
+        assert_eq!(controlled(&w), b);
+    }
+
+    /// 0x00639DFA-0x00639DFE: the only one selected is not dropped: `CycleSelection(1)` gives the selection to the next
+    /// character; with none other it stays.
+    #[test]
+    fn deselect_0x00639db0_the_only_one_selected_cycles_on() {
+        let (mut w, hero, a, _) = hero_a_b();
+        deselect(&mut w, hero);
+        assert_eq!(selection(&w), [a]);
+        let mut alone = World::default();
+        let h = alone.hero();
+        deselect(&mut alone, h);
+        assert_eq!(selection(&alone), [h]);
+    }
+
+    /// 0x00639DE6-0x00639DF8: the count is of the stored ids, a gone one too: the creature and a gone id selected, the
+    /// creature is taken out with no cycle, the gone id left alone, so nobody is controlled.
+    #[test]
+    fn deselect_0x00639db0_counts_the_stored_ids_a_gone_one_too() {
+        let (mut w, _, a, _) = hero_a_b();
+        /// Fixture: an id no object has.
+        const GONE: u32 = 0x7FFF_0000;
+        w.party_state.selection = vec![a, GONE];
+        deselect(&mut w, a);
+        assert_eq!(w.party_state.selection, [GONE]);
+        assert_eq!(controlled(&w), OBJECT_INVALID);
     }
 
     #[test]
