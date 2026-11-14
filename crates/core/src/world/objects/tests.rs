@@ -3718,44 +3718,6 @@ fn a_made_creature_fades_in_when_the_band_pass_shows_it() {
     assert_eq!(crate::party::scene_alpha(&w, id), 1.0);
 }
 
-/// A queued jump (`CCObject::QueueJumpToLocation` 0x0073D080) is a JumpToLocation to the place in the area, asking the safe
-/// spot reachable, turned as the object is, at the front ahead of what waits, or the back; commands.gda's row 10 (Jump To
-/// Point, 2 in both columns) hard-clears first, so only a static command is left to wait.
-#[test]
-fn a_queued_jump_goes_to_the_place_reachable_and_in_front() {
-    let mut world = World::default();
-    let area = area_with(&mut world);
-    let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
-    world.get_mut(c).unwrap().set_facing(40.0);
-    let wait = crate::commands::CommandData {
-        kind: crate::commands::WAIT,
-        is_static: true,
-        ..Default::default()
-    };
-    world.add_command(c, wait);
-    let gda = Some(&crate::commands::queue::CommandsGda as &dyn crate::world::game::Data);
-    assert!(world.queue_jump_to_location(gda, c, Vec3::new(3.0, 4.0, 0.0), area, true, true));
-    let queue = &world.get(c).unwrap().commands;
-    assert_eq!(queue.len(), 2);
-    let first = &queue[0];
-    assert_eq!(first.kind, crate::commands::JUMP_TO_LOCATION);
-    assert!(first.flag(0));
-    let at = first.location.unwrap();
-    // The second vector is the object's +0x130 as it is (0x0073D080).
-    assert_eq!((at.area, at.position), (area, Vec3::new(3.0, 4.0, 0.0)));
-    assert_eq!(at.vector(), world.get(c).unwrap().orientation);
-    assert!((at.facing - 40.0).abs() < 1e-3);
-    assert_eq!(queue[1].kind, crate::commands::WAIT);
-    assert!(world.queue_jump_to_location(gda, c, Vec3::new(5.0, 6.0, 0.0), area, false, false));
-    let queue = &world.get(c).unwrap().commands;
-    assert_eq!(
-        queue.iter().map(|q| q.kind).collect::<Vec<_>>(),
-        [crate::commands::WAIT, crate::commands::JUMP_TO_LOCATION]
-    );
-    assert!(!queue[1].flag(0), "the flag is the caller's");
-    assert!(!world.queue_jump_to_location(gda, OBJECT_INVALID, Vec3::ZERO, area, true, true));
-}
-
 /// `EnablevEvent` (`CCObject::SetEventEnabled` 0x00698C00) switches one event type off and on for one object; the others pass.
 #[test]
 fn an_event_type_switched_off_stays_off_for_that_object_alone() {

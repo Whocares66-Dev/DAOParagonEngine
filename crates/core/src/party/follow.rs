@@ -732,7 +732,8 @@ pub fn follow_update(f: &mut Functions<'_>, ground: Option<Ground>) {
         // `QueueJumpToLocation` (0x0073D080) with (spot, area, 1, 1, 0): reachable, in front, the follower's own facing the
         // jump's second vector.
         let data = f.data;
-        f.world.queue_jump_to_location(data, follower, spot, area, true, true);
+        f.world
+            .queue_jump_to_location(data, follower, spot, area, true, true, false);
     }
 }
 

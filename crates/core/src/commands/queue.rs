@@ -11,7 +11,7 @@ use crate::vm::value::OBJECT_INVALID;
 use crate::world::{ObjectType, World};
 
 /// commands.gda's number among the m2da tables.
-pub(super) const TABLE_COMMANDS: i32 = 94;
+pub(crate) const TABLE_COMMANDS: i32 = 94;
 
 /// The commands whose start adds no sub-action for an object, so that the exe completes them with
 /// COMMAND_RESULT_SUCCESS on the next step, having done nothing (commands.md, "Running a command":
@@ -58,7 +58,7 @@ fn starts_empty(world: &World, object: u32, c: &CommandData) -> bool {
 /// SOFTCLEAR, HARDCLEAR). No row of commands.gda has the fourth (`Functions::apply_add_behaviour`).
 const ADD_APPEND: i32 = 0;
 const ADD_SOFT_CLEAR: i32 = 1;
-const ADD_HARD_CLEAR: i32 = ADD_SOFT_CLEAR + 1;
+pub(crate) const ADD_HARD_CLEAR: i32 = ADD_SOFT_CLEAR + 1;
 // 0x0073CD10: `0073ce38 CMP dword ptr [ESP+0x30],0x3`, the creature's test of the fourth.
 const ADD_BY_TARGET: i32 = 3;
 
