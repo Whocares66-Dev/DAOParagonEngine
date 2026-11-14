@@ -765,6 +765,8 @@ mod tests {
             &|_, _, _| true,
         );
         assert_eq!(in_combat, Verdict::Blocked);
+        // The reaction's own ghost test leaves the walker's state alone.
+        assert_eq!(blocked, Blocked::Clear);
     }
 
     #[test]
@@ -1767,6 +1769,115 @@ mod tests {
         let mut blocked = Blocked::Clear;
         react(&mut world, &mut blocked, hero, &[one, ghost_one]);
         assert_eq!(blocked, Blocked::Repath);
+        assert_eq!(world.random, streams);
+    }
+
+    /// Two members in one area, the first the controlled walker at the origin, the second idle just ahead of it on y; the
+    /// creature trees rebuilt.
+    fn walker_and_member_ahead(world: &mut World) -> (u32, u32) {
+        let walker = member(world, Vec3::ZERO);
+        world.party_state.selection = vec![walker];
+        let ahead = member(world, Vec3::new(0.0, 0.3, 0.0));
+        crate::combat::perception::rebuild_creature_trees(world, &|_, _, _| true, &|_, _| crate::RoomMask::ALL);
+        (walker, ahead)
+    }
+
+    /// `CreaturesInTheWayInCombat` (0x007A910C): in combat the list goes straight to the reaction, so an idle member in
+    /// the walker's way is not pushed aside and the walker reacts; out of combat the same member is pushed.
+    #[test]
+    fn creatures_in_the_way_in_combat_0x007a8ff0_pushes_no_one() {
+        let tables = Tables(std::cell::Cell::new(0.0));
+        let delta = Vec3::new(0.0, 1.0, 0.0);
+        let mut world = World::default();
+        let (walker, ahead) = walker_and_member_ahead(&mut world);
+        let mut f = Functions::new(&mut world);
+        f.data = Some(&tables);
+        let mut blocked = Blocked::Clear;
+        let verdict = step(
+            &mut f,
+            walker,
+            Vec3::ZERO,
+            delta,
+            false,
+            true,
+            &mut blocked,
+            &|_, _| true,
+            &|_, _, _| true,
+        );
+        assert_eq!(verdict, Verdict::Blocked);
+        assert_ne!(blocked, Blocked::Clear);
+        assert!(world.get(ahead).unwrap().commands.is_empty());
+        let mut world = World::default();
+        let (walker, ahead) = walker_and_member_ahead(&mut world);
+        let mut f = Functions::new(&mut world);
+        f.data = Some(&tables);
+        let mut blocked = Blocked::Clear;
+        let verdict = step(
+            &mut f,
+            walker,
+            Vec3::ZERO,
+            delta,
+            false,
+            false,
+            &mut blocked,
+            &|_, _| false,
+            &|_, _, _| true,
+        );
+        assert_eq!(verdict, Verdict::Clear);
+        assert_eq!(blocked, Blocked::Clear);
+        assert!(world.get(ahead).unwrap().commands.front().is_some());
+    }
+
+    /// `CreaturesInTheWayInCombat` (0x007A90F0): a walker in no area (here in no room) looks for no one and does not
+    /// react: its state and the streams are as they were.
+    #[test]
+    fn creatures_in_the_way_in_combat_0x007a8ff0_a_walker_in_no_area_does_nothing() {
+        let mut world = World::default();
+        let (walker, _) = walker_and_member_ahead(&mut world);
+        let streams = world.random;
+        let mut f = Functions::new(&mut world);
+        let mut blocked = Blocked::Clear;
+        let verdict = step(
+            &mut f,
+            walker,
+            Vec3::ZERO,
+            Vec3::new(0.0, 1.0, 0.0),
+            false,
+            true,
+            &mut blocked,
+            &|_, _| true,
+            &|_, a, b| a != b,
+        );
+        assert_eq!(verdict, Verdict::Clear);
+        assert_eq!(blocked, Blocked::Clear);
+        assert_eq!(world.random, streams);
+    }
+
+    /// `CreaturesInTheWayInCombat` (0x007A910C): a stranger walking into a stranger in combat gets the reaction's roll
+    /// over the list: a search again or a wait, as the streams decide.
+    #[test]
+    fn creatures_in_the_way_in_combat_0x007a8ff0_a_stranger_reacts_by_the_roll() {
+        let mut world = World::default();
+        let walker = creature(&mut world, Vec3::ZERO);
+        world.party_state.selection = vec![walker];
+        let _ahead = creature(&mut world, Vec3::new(0.0, 0.3, 0.0));
+        crate::combat::perception::rebuild_creature_trees(&mut world, &|_, _, _| true, &|_, _| crate::RoomMask::ALL);
+        let (want, streams) = rolled(&world, 1);
+        let mut f = Functions::new(&mut world);
+        let mut blocked = Blocked::Clear;
+        let verdict = step(
+            &mut f,
+            walker,
+            Vec3::ZERO,
+            Vec3::new(0.0, 1.0, 0.0),
+            false,
+            true,
+            &mut blocked,
+            &|_, _| true,
+            &|_, _, _| true,
+        );
+        assert_eq!(verdict, Verdict::Blocked);
+        assert_eq!(blocked, want);
         assert_eq!(world.random, streams);
     }
 }
