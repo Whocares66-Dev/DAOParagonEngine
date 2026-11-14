@@ -555,6 +555,50 @@ mod tests {
         assert!(reserve_for_use(&mut world, other, item));
     }
 
+    /// `CCItem::GetReservationCount` (0x006A9600): an item no creature has reserved counts 0 places held (a null list at
+    /// 0x006A9606 answers 0), so a stack of one is free to any creature.
+    #[test]
+    fn get_reservation_count_0x006a9600_no_reservation_counts_none() {
+        assert!(stack_free_to(1, &[], 7));
+    }
+
+    /// `CCItem::GetReservationCount` (0x006A9600): the count is the number of creatures in the list ((end - start) >> 2), so
+    /// two places held fill a stack of two and leave a stack of three free to a creature holding none.
+    #[test]
+    fn get_reservation_count_0x006a9600_counts_each_creature_in_the_list() {
+        assert!(!stack_free_to(2, &[1, 2], 3));
+        assert!(stack_free_to(3, &[1, 2], 3));
+    }
+
+    /// `UseAbilityPending` (0x007A8612..0x007A861B, JL): fewer places than the stack holds leave it free to any creature; as
+    /// many or more only to one already holding a place (`HasReservation`).
+    #[test]
+    fn get_reservation_count_0x006a9600_is_compared_with_the_stack_size() {
+        assert!(stack_free_to(2, &[1], 9));
+        assert!(!stack_free_to(1, &[1], 9));
+        assert!(stack_free_to(1, &[1], 1));
+        assert!(!stack_free_to(1, &[1, 2], 9));
+        assert!(stack_free_to(1, &[1, 2], 2));
+    }
+
+    /// `CCItem::GetReservationCount` (0x006A9600) with `AddReservationIfAbsent` (0x007A83C0): a creature reserving twice
+    /// holds one place, so a stack of two stays free to another creature.
+    #[test]
+    fn get_reservation_count_0x006a9600_counts_a_creature_reserving_twice_once() {
+        use crate::world::World;
+        let mut world = World::default();
+        let hero = world.hero();
+        let item = world.add(ObjectType::Item, "poultice", "", OBJECT_INVALID, Vec3::ZERO);
+        let mut data = crate::items::ItemData::of(&Default::default());
+        data.owner = hero;
+        data.stack = 2;
+        world.get_mut(item).unwrap().item = Some(data);
+        assert!(reserve_for_use(&mut world, hero, item));
+        assert!(reserve_for_use(&mut world, hero, item));
+        let i = world.get(item).unwrap().item.as_ref().unwrap();
+        assert!(stack_free_to(i.stack, &i.reservations, hero + 1));
+    }
+
     /// A world with a creature outside the party and an item of no owner, ready to use (no tables: nothing asked of them).
     fn creature_and_item() -> (crate::world::World, u32, u32) {
         let mut world = crate::world::World::default();
