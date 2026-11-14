@@ -382,6 +382,73 @@ mod tests {
         assert!(!EngineHeap::worse(&item(1.0, 0.0, 0), &item(1.0, f32::NAN, 1)));
     }
 
+    /// A fine-search node as `HeapNodeWorse` (0x00A53700) reads its word: g and the heuristic in half cells (bits 0 to 12
+    /// and 13 to 25), f their sum halved (`NodeF` 0x00A536A0), g the low field halved.
+    fn fine_node(g2: u16, h2: u16, key: usize) -> HeapItem {
+        item(0.5 * f32::from(g2 + h2), 0.5 * f32::from(g2), key)
+    }
+
+    /// `HeapNodeWorse` (0x00A53700): a node whose f is above the other's by more than 0.001 is worse, whatever the g's
+    /// (0x00A537BC-0x00A537D2): one half cell more f is enough, even with a far higher g.
+    #[test]
+    fn heap_node_worse_0x00a53700_takes_a_higher_f_as_worse_whatever_the_g() {
+        assert!(EngineHeap::worse(&fine_node(11, 0, 0), &fine_node(0, 10, 1)));
+        assert!(EngineHeap::worse(&fine_node(100, 1, 0), &fine_node(0, 100, 1)));
+        assert!(EngineHeap::worse(&fine_node(0, 7, 0), &fine_node(6, 0, 1)));
+    }
+
+    /// `HeapNodeWorse` (0x00A53700): a node whose f is below the other's is not worse, whatever the g's: below f - 1e-6 the
+    /// second compare exits not worse (0x00A5380F to 0x00A53845) before g is read.
+    #[test]
+    fn heap_node_worse_0x00a53700_takes_a_lower_f_as_not_worse_whatever_the_g() {
+        assert!(!EngineHeap::worse(&fine_node(0, 9, 0), &fine_node(10, 0, 1)));
+        assert!(!EngineHeap::worse(&fine_node(0, 1, 0), &fine_node(2, 0, 1)));
+        assert!(!EngineHeap::worse(&fine_node(0, 0, 0), &fine_node(100, 0, 1)));
+    }
+
+    /// `HeapNodeWorse` (0x00A53700): on equal f, a node is worse exactly where its g is below the other's by more than
+    /// 0.001 (0x00A53811-0x00A53832): the larger g comes first; one half cell of g decides.
+    #[test]
+    fn heap_node_worse_0x00a53700_decides_a_tie_of_f_by_a_lower_g() {
+        assert!(EngineHeap::worse(&fine_node(4, 6, 0), &fine_node(5, 5, 1)));
+        assert!(!EngineHeap::worse(&fine_node(5, 5, 0), &fine_node(4, 6, 1)));
+        assert!(EngineHeap::worse(&fine_node(0, 20, 0), &fine_node(20, 0, 1)));
+        assert!(!EngineHeap::worse(&fine_node(20, 0, 0), &fine_node(0, 20, 1)));
+    }
+
+    /// `HeapNodeWorse` (0x00A53700): on equal f and equal g neither node is worse (the `JNZ` at 0x00A53826 to the 0 exit),
+    /// so a full tie is left where the heap's shape puts it.
+    #[test]
+    fn heap_node_worse_0x00a53700_takes_a_full_tie_as_neither_worse() {
+        assert!(!EngineHeap::worse(&fine_node(6, 4, 0), &fine_node(6, 4, 1)));
+        assert!(!EngineHeap::worse(&fine_node(6, 4, 1), &fine_node(6, 4, 0)));
+        assert!(!EngineHeap::worse(&fine_node(0, 0, 0), &fine_node(0, 0, 1)));
+    }
+
+    /// `HeapNodeWorse` (0x00A53700) orders by the whole f, g plus the heuristic (0x00A53788-0x00A537B0, `NodeF`
+    /// 0x00A536A0): a higher g with a lower sum is better than a lower g with a higher sum.
+    #[test]
+    fn heap_node_worse_0x00a53700_orders_by_g_plus_the_heuristic() {
+        let far_cheap = fine_node(2, 20, 0);
+        let near_dear = fine_node(10, 8, 1);
+        assert!(EngineHeap::worse(&far_cheap, &near_dear));
+        assert!(!EngineHeap::worse(&near_dear, &far_cheap));
+    }
+
+    /// The fine heap's sift-up (0x00A54B80) and sift-down (0x00A54CD0) by `HeapNodeWorse` (0x00A53700): nodes pop by
+    /// lowest f, and among equal f the larger g first, whatever order they were pushed in.
+    #[test]
+    fn heap_node_worse_0x00a53700_pops_the_lowest_f_and_among_equals_the_larger_g() {
+        let mut heap = EngineHeap::with_keys(5);
+        heap.push(fine_node(0, 12, 0));
+        heap.push(fine_node(2, 10, 1));
+        heap.push(fine_node(1, 6, 2));
+        heap.push(fine_node(8, 4, 3));
+        heap.push(fine_node(4, 8, 4));
+        let order: Vec<usize> = std::iter::from_fn(|| heap.pop().map(|i| i.key)).collect();
+        assert_eq!(order, vec![2, 3, 4, 1, 0]);
+    }
+
     /// `NodeState` (0x00A52470): a node with no record answers unseen (2, 0x00A524BD), whether its key is within the keys
     /// the list was made for or past them.
     #[test]
