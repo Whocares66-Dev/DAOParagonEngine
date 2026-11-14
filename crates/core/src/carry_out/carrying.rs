@@ -116,7 +116,8 @@ impl Carrying {
         if self.moving {
             self.held = walker.path.last().copied();
         }
-        walker.stop_movement(true);
+        // `CALL 0x006a2a20` at 0x006BB8E7: the walk dropped, no stop asked (state 0, not `RequestStop`'s 3) and no stamp placed.
+        walker.drop_walk();
         true
     }
 
@@ -208,6 +209,44 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    /// `CCCreature::UpdateMovement` (0x006BB890): a wait for a creature in its way with time left calls `DropWalk` (0x006A2A20
+    /// at 0x006BB8E7): the walker stands at once in state 0 with no stop clip and no stamp, and a move keeps its goal for the
+    /// search that follows. A wait whose time has run out drops nothing.
+    #[test]
+    fn a_wait_with_time_left_drops_the_walk_0x006a2a20() {
+        let goal = Vec3::new(2.0, 0.0, 0.0);
+        let walking = || MovementController::<()> {
+            motion: crate::movement::Motion::Moving,
+            speed: 1.5,
+            path: vec![Vec3::ZERO, Vec3::X, goal],
+            next: 1,
+            ..Default::default()
+        };
+        let mut carrying = Carrying {
+            moving: true,
+            blocked: Blocked::Waiting(100),
+            ..Carrying::default()
+        };
+        let mut walker = walking();
+        assert!(carrying.movement_tick(&mut walker, 16));
+        assert_eq!(walker.motion, crate::movement::Motion::Idle);
+        assert!(walker.path.is_empty());
+        assert_eq!(walker.speed, 0.0);
+        assert!(!walker.stop_pending, "no stop clip");
+        assert!(!walker.obstacle_due, "no stamp");
+        assert_eq!(carrying.held, Some(goal));
+
+        let mut run_out = Carrying {
+            moving: true,
+            blocked: Blocked::Waiting(0),
+            ..Carrying::default()
+        };
+        let mut walker = walking();
+        assert!(!run_out.movement_tick(&mut walker, 16));
+        assert_eq!(walker.motion, crate::movement::Motion::Moving);
+        assert_eq!(walker.path.len(), 3);
     }
 
     fn points_command(first: i32, looped: bool) -> CommandData {

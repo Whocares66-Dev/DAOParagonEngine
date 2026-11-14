@@ -733,6 +733,97 @@ mod set_state_tests {
 }
 
 #[cfg(test)]
+mod drop_walk_tests {
+    //! `CCCreature::DropWalk` (0x006A2A20): `MovementPath::Clear` (0x00A62F30) on the creature's path, then
+    //! `MovementController::SetState(0)` (0x00A63800).
+    use super::*;
+
+    /// Fixture: an object id a move target names.
+    const TARGET: u32 = 7;
+    /// Fixture: a walking speed in metres a second.
+    const SPEED: f32 = 1.5;
+
+    /// A controller in `motion`, halfway along a path, with a drive, a move target, speeds and a desired facing.
+    fn walker_in(motion: Motion) -> MovementController {
+        MovementController {
+            motion,
+            path: vec![Vec3::ZERO, Vec3::X, Vec3::new(2.0, 0.0, 0.0)],
+            next: 1,
+            desired: Some(Vec2::new(1.0, 0.0)),
+            driven: true,
+            move_target: Some(TARGET),
+            speed: SPEED,
+            target_speed: SPEED,
+            desired_facing: Vec3::X,
+            ..Default::default()
+        }
+    }
+
+    /// 0x006A2A2A: `MovementPath::Clear` on `Movement()`'s record: no waypoints, no search and nowhere to go, from any state.
+    #[test]
+    fn drop_walk_0x006a2a20_clears_the_path() {
+        for motion in [Motion::Idle, Motion::Moving, Motion::Stopping, Motion::Turning] {
+            let mut w = walker_in(motion);
+            w.drop_walk();
+            assert!(w.path.is_empty(), "{motion:?}");
+            assert_eq!(w.next, 0, "{motion:?}");
+            assert!(w.search.is_none(), "{motion:?}");
+            assert!(!w.is_walking(), "{motion:?}");
+        }
+    }
+
+    /// 0x006A2A2F..0x006A2A37: `SetState(0)`: idle from walking, stopping or turning. A stop asked before (state 3, its clip
+    /// still to play) is replaced, so the clip never plays.
+    #[test]
+    fn drop_walk_0x006a2a20_sets_state_0_from_any_state() {
+        for motion in [Motion::Moving, Motion::Stopping, Motion::Turning] {
+            let mut w = walker_in(motion);
+            w.drop_walk();
+            assert_eq!(w.motion, Motion::Idle, "{motion:?}");
+        }
+        let mut stopping = walker_in(Motion::Moving);
+        stopping.stop_movement(true);
+        assert!(stopping.stop_pending);
+        stopping.drop_walk();
+        assert_eq!(stopping.motion, Motion::Idle);
+        assert!(!stopping.stop_pending, "the stop's clip is not to play");
+    }
+
+    /// `SetState(0)` changing the state (0x00A6383F, 0x00A63854) zeroes the speed and target speed, ends the drive and clears
+    /// the move target. A controller already idle changes nothing (0x00A6380D), so it keeps all of them.
+    #[test]
+    fn drop_walk_0x006a2a20_zeroes_speed_drive_and_target_only_on_a_change() {
+        for motion in [Motion::Moving, Motion::Stopping, Motion::Turning] {
+            let mut w = walker_in(motion);
+            w.drop_walk();
+            assert_eq!(
+                (w.speed, w.target_speed, w.driven, w.move_target),
+                (0.0, 0.0, false, None),
+                "{motion:?}"
+            );
+        }
+        let mut idle = walker_in(Motion::Idle);
+        idle.drop_walk();
+        assert_eq!(
+            (idle.speed, idle.target_speed, idle.driven, idle.move_target),
+            (SPEED, SPEED, true, Some(TARGET))
+        );
+    }
+
+    /// Unlike `StopMovement` (0x006A9430), DropWalk asks no stop (no `RequestStop`, so no state 3) and places no stamp (no
+    /// `PlaceObstacle`); neither call it makes writes the desired facing (+0x8C).
+    #[test]
+    fn drop_walk_0x006a2a20_asks_no_stop_places_no_stamp_and_keeps_the_facing() {
+        let mut w = walker_in(Motion::Moving);
+        w.drop_walk();
+        assert_ne!(w.motion, Motion::Stopping);
+        assert!(!w.stop_pending);
+        assert!(!w.obstacle_due);
+        assert_eq!(w.desired_facing, Vec3::X);
+    }
+}
+
+#[cfg(test)]
 mod start_restart_tests {
     //! The anim controller's side of a move, frame by frame in the order the walk system takes it: `UpdateSpeed`
     //! (0x00A635D0) writes the target speed, `PushAnimInput` (0x00A63520) gives it to `SetInput` (0x00A6B180), and
