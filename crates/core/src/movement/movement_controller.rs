@@ -737,6 +737,74 @@ mod set_state_tests {
         (w.move_target, w.driven, w.speed)
     }
 
+    /// The drive's ask (`Drive` 0x007A8C20 calls `SetMoving` at 0x007A8E7E with the drive's run flag).
+    fn drive(run: bool) -> crate::drive::Apply {
+        crate::drive::Apply {
+            direction: Vec2::new(0.0, 1.0),
+            facing: Vec2::new(0.0, 1.0),
+            run,
+        }
+    }
+
+    /// `MovementController::SetMoving` (0x00A639C0): a run flag set is state 2 (0x00A639C7), the byte +0xB20 its readers see,
+    /// from standing with the drive given and under way.
+    #[test]
+    fn set_moving_0x00a639c0_a_run_is_state_2() {
+        let mut w = MovementController::<()>::default();
+        w.give_drive(&drive(true));
+        assert_eq!(w.sound_state(), 2);
+        w.set_state(Motion::Moving);
+        assert_eq!(w.sound_state(), 2);
+    }
+
+    /// 0x00A639D4: a run flag clear is state 1, walking.
+    #[test]
+    fn set_moving_0x00a639c0_no_run_is_state_1() {
+        let mut w = MovementController::<()>::default();
+        w.give_drive(&drive(false));
+        assert_eq!(w.sound_state(), 1);
+        w.set_state(Motion::Moving);
+        assert_eq!(w.sound_state(), 1);
+    }
+
+    /// States 1 and 2 are different to `SetState`'s test (0x00A6380D): under way, the state follows each new flag.
+    #[test]
+    fn set_moving_0x00a639c0_switches_between_walk_and_run_under_way() {
+        let mut w = MovementController::<()>::default();
+        w.give_drive(&drive(false));
+        w.set_state(Motion::Moving);
+        w.give_drive(&drive(true));
+        assert_eq!(w.sound_state(), 2);
+        w.give_drive(&drive(false));
+        assert_eq!(w.sound_state(), 1);
+    }
+
+    /// `SetState` 1 and 2 (0x00A63878, 0x00A63883) write only the state: the drive, the move target, the speed and the
+    /// target speed stay, walking or running.
+    #[test]
+    fn set_moving_0x00a639c0_keeps_drive_target_and_speeds() {
+        for run in [false, true] {
+            let mut w = walker_in(Motion::Moving);
+            w.target_speed = SPEED;
+            w.give_drive(&drive(run));
+            w.set_state(Motion::Moving);
+            assert_eq!(kept(&w), (Some(TARGET), true, SPEED), "run {run}");
+            assert_eq!(w.target_speed, SPEED, "run {run}");
+        }
+    }
+
+    /// Both states are moving to their other readers: a soft stamp (`PlaceObstacle` 0x006A3BDA) and the drive's `Mover::Moving`.
+    #[test]
+    fn set_moving_0x00a639c0_walk_and_run_both_count_as_moving() {
+        for run in [false, true] {
+            let mut w = MovementController::<()>::default();
+            w.give_drive(&drive(run));
+            w.set_state(Motion::Moving);
+            assert_eq!(w.mover(), crate::drive::Mover::Moving, "run {run}");
+            assert!(w.stamps_soft(), "run {run}");
+        }
+    }
+
     /// `MovementController::ClearMoveTarget` (0x00742D30): a move target set is gone (+0xD0 = -1 at 0x00742D34, +0xF8 = 0 at
     /// 0x00742D56), from every state.
     #[test]
