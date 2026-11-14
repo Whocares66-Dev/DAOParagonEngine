@@ -187,6 +187,9 @@ impl Tilt {
 
     /// Part of `CCCreature::Play`: `CCCreature::Play` (0x006AA7E0) of an animation the creature has: the mark (0x006AA884, no snap) when the new animation's
     /// `State` is 1 (`iVar3 == 1`) or is not the one of the animation it leaves (`GetAnimState`, [`super::rows::state_of`]).
+    /// Left: the app calls this for each play its clip set records, which counts a replacement's clip played for a row the
+    /// creature lacks (no mark in the exe, the JZ at 0x006AA852) and the plays made on the animation base without this
+    /// function; telling them apart needs each of the clip set's callers read against its own exe function.
     pub fn mark_placement_on_state_change(&mut self, old_state: i32, new_state: i32) {
         if new_state == super::rows::STATE_LYING || old_state != new_state {
             self.mark_placement_dirty(false);
@@ -576,6 +579,22 @@ mod tests {
         assert!(marked(1, 0));
         assert!(!marked(0, 0));
         assert!(!marked(2, 2));
+    }
+
+    /// CCCreature::Play 0x006AA7E0: the mark is `MarkPlacementDirty(0)` (PUSH 0x0 at 0x006AA880), which rewrites the snap flag, and a
+    /// play to the State it leaves makes none. So a creature just built (marked to snap) whose first play is of a row with the
+    /// State of row 0 (`GetPlayingAnimation` 0x006956B0 answers 0 before any play) still snaps to its target, and one whose
+    /// first play changes the State slews to it.
+    #[test]
+    fn cccreature_play_to_the_same_state_keeps_the_snap_a_build_asked() {
+        let first = |old, new| {
+            let mut tilt = Tilt::built();
+            tilt.mark_placement_on_state_change(old, new);
+            tilt.update(GameMode::Explore, true, 1.0, 0.016, || (10.0, 0.0))
+                .map(|(pitch, _)| pitch)
+        };
+        assert_eq!(first(0, 0), Some(10.0), "no mark: the build's snap stands");
+        assert!(first(0, 2).is_some_and(|pitch| pitch < 10.0), "marked with no snap");
     }
 
     /// UpdateBodyTilt 0x006A7AE0 (the slew, weights from 0x006A7A35): with no snap the tilt moves toward its target by the weight

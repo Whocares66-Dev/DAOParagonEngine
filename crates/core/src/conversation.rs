@@ -747,6 +747,11 @@ impl crate::vm::functions::Functions<'_> {
             pause: !ambient,
             replay: self.replay_effect_animation(creature, play_pause),
         };
+        // The replay is `CCCreature::Play` (0x006AA7E0) with its fourth argument set (`PUSH 0x1` at 0x00696531 and 0x00696566), which
+        // lets go of the pair; the clip is the host's.
+        if let Some(row) = shown.replay {
+            crate::animation::sync_align::after_play(self.world, creature, row, true);
+        }
         self.world.release_shown.push((creature, shown, current));
         Some(shown)
     }
@@ -1231,6 +1236,34 @@ mod tests {
             told.push((to, q.event.kind));
         }
         assert_eq!(told, [(npc, AMBIENT_CONTINUE), (npc, AMBIENT_CONTINUE)]);
+    }
+
+    /// `ReplayEffectAnimation` (0x006964D0, at 0x007F2B22) plays through `CCCreature::Play` (0x006AA7E0) with the fourth argument set
+    /// (`PUSH 0x1` at 0x00696566), so a release that replays lets go of the creature's pair (0x006AA83B); one that replays
+    /// nothing plays nothing, and the rate runs on.
+    #[test]
+    fn a_release_that_replays_lets_go_of_the_pair() {
+        use crate::animation::sync_align::{ATTACKER_ATTACH_EVENT, HOOK_ID, on_attach_point_event};
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let npc = world.add(ObjectType::Creature, "npc", "npc", area, Vec3::ZERO);
+        let partner = world.add(ObjectType::Creature, "partner", "partner", area, Vec3::ZERO);
+        world.get_mut(partner).unwrap().creature.crust_nodes = vec![(HOOK_ID, Vec3::ZERO)];
+        world.get_mut(npc).unwrap().creature.root_node = Some((Vec3::ZERO, crate::math::Quat::IDENTITY));
+        world.sync_bind(npc, partner);
+        on_attach_point_event(&mut world, npc, ATTACKER_ATTACH_EVENT, "3");
+        assert!(world.sync_rate_runs(npc));
+        let mut f = crate::vm::functions::Functions::new(&mut world);
+        assert_eq!(f.release_look_at(npc, None).unwrap().replay, None);
+        assert!(f.world.sync_rate_runs(npc), "nothing replayed");
+        f.world
+            .get_mut(npc)
+            .unwrap()
+            .locals
+            .ints
+            .insert(crate::SPAWN_DEAD.into(), -1);
+        assert_eq!(f.release_look_at(npc, None).unwrap().replay, Some(1));
+        assert!(!world.sync_rate_runs(npc));
     }
 
     #[derive(Clone, Default)]

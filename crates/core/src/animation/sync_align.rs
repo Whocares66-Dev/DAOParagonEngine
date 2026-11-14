@@ -473,6 +473,14 @@ pub fn on_command_started(world: &mut crate::World, owner: u32, command: i32) {
 
 /// The part of `CCCreature::Play` (0x006AA7E0) that is the pair's: after the play, with its fourth argument set or the animation
 /// 1 (0x006AA820-0x006AA827) the creature lets go of its pair (`SetRate(0)` and `StopPartnerRate`, 0x006AA83B, 0x006AA842).
+/// It runs whether or not the creature has the animation (the `HasAnimation` test comes after it, 0x006AA84B).
+///
+/// The fourth argument is each caller's own. Called for the plays whose call was read: the PlayAnimation sub-action's
+/// (0x007A4597, 0x007A47D1), the conversation's line and reply (0x0068E980, 0x0068D9A3), the bark's (0x006FE7A3),
+/// `ApplyAnimationTree`'s replay (0x006B5C4F), `SetCombatTrees`' (0x006A8301), `ReplayEffectAnimation`'s (0x00696531, 0x00696566),
+/// `ResetPooledCreature`'s (0x006ABA30) and `PlaceParty`'s (0x006C7511): each pushes 1. Left: the plays the app makes straight
+/// on its clip set for the other commands (the attack's, the ability's, the deathblow's and the like), which are those
+/// functions' own calls of slot 0xB0 or of the animation base beneath it, and take this call with their caller's port.
 pub fn after_play(world: &mut crate::World, owner: u32, animation: i32, fourth: bool) {
     if fourth || animation == 1 {
         set_rate(world, owner, 0.0); // SetRate(0) 0x006AA83B

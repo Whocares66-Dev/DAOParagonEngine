@@ -193,8 +193,13 @@ fn tilt(
         {
             body.seen_plays = clips.plays();
             if let Some(new) = clips.row() {
-                // The animation left is the previous row; a first play leaves none, which has no State to mark by.
-                let old = clips.previous_row().map_or(-1, &mut state_of);
+                // The animation left is the previous row; before a first play `GetPlayingAnimation` (0x006956B0, CALL 0x006AA7E6)
+                // answers 0, the movement tree's id, whose State the exe reads like any row's (CALL 0x006AA7EC).
+                let old = state_of(
+                    clips
+                        .previous_row()
+                        .unwrap_or(crate::creature::clipset::MOVEMENT_ANIMATION),
+                );
                 body.tilt.mark_placement_on_state_change(old, state_of(new));
             }
         }

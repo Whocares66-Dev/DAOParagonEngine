@@ -209,6 +209,8 @@ pub(super) fn stance(
                 let blend =
                     std::time::Duration::from_secs_f32(1.0 / paragon_core::performing::COMBAT_TREES_REPLAY_BLEND);
                 transitions.play(&mut player, PAUSE_ROW, to.pause, blend).repeat();
+                // The replay is `CCCreature::Play(anim, 1.0, 2.5, 1)` (0x006A8301), which lets go of the pair (0x006AA820).
+                paragon_core::animation::sync_align::after_play(&mut world.0, object.0, PAUSE_ROW, true);
             }
             Some(row) => {
                 replays.write(super::performer::ReplayRow { object: object.0, row });
