@@ -1310,6 +1310,88 @@ mod tests {
         assert_eq!(property_total(&w, c, -1), MISSING_PROPERTY);
     }
 
+    /// `CreatureProperties::GetBase` (0x006436B0): an own id answers slot +0x14, `CreaturePropertySimple::GetBase`
+    /// (0x00795A10, FLD [ECX+0x4C]): the stored base, not clamped, with no modifier and no engine share.
+    #[test]
+    fn get_base_0x006436b0_of_an_attribute_is_the_stored_base_unclamped() {
+        let mut w = World::default();
+        let c = creature(&mut w);
+        w.property_rows = Some(Arc::new(rows()));
+        /// Fixture: rows()'s attribute linked to the attack formula, Min 0 and Max 1000.
+        const ATTACK: i32 = 9;
+        restore_property(&mut w, c, 1, 20.0, 0.0, None);
+        restore_property(&mut w, c, 2, 20.0, 0.0, None);
+        restore_property(&mut w, c, ATTACK, 2000.0, 5.0, None);
+        assert_eq!(property(&w, c, ATTACK, BASE), 2000.0);
+        restore_property(&mut w, c, ATTACK, -50.0, 5.0, None);
+        assert_eq!(property(&w, c, ATTACK, BASE), -50.0);
+    }
+
+    /// `CreatureProperties::GetBase` (0x006436B0) on a simple property: the same stored base, its modifier ignored and not
+    /// clamped.
+    #[test]
+    fn get_base_0x006436b0_of_a_simple_property_is_the_stored_base() {
+        let mut w = World::default();
+        let c = creature(&mut w);
+        w.property_rows = Some(Arc::new(rows()));
+        /// Fixture: rows()'s simple property, Max 99.
+        const SIMPLE: i32 = 15;
+        restore_property(&mut w, c, SIMPLE, 150.0, 10.0, None);
+        assert_eq!(property(&w, c, SIMPLE, BASE), 150.0);
+    }
+
+    /// `CreatureProperties::GetBase` (0x006436B0): an id from 1000 to 1999 reads the creature's own heroic set (index
+    /// id - 1000, 0x00643714).
+    #[test]
+    fn get_base_0x006436b0_of_a_heroic_id_reads_the_creatures_own_set() {
+        let mut w = World::default();
+        let (a, b) = (creature(&mut w), creature(&mut w));
+        let heroic = HEROIC_FIRST + 5;
+        let mut r = rows();
+        r.insert(
+            heroic,
+            Row {
+                kind: Kind::Attribute,
+                min: 0.0,
+                max: 10.0,
+                link: 0,
+                regen: 0,
+                regen_combat: 0,
+            },
+        );
+        w.property_rows = Some(Arc::new(r));
+        restore_heroic_property(&mut w, a, 5, 3.0, 1.0, None);
+        restore_heroic_property(&mut w, b, 5, 30.0, 1.0, None);
+        assert_eq!(property(&w, a, heroic, BASE), 3.0);
+        assert_eq!(property(&w, b, heroic, BASE), 30.0);
+    }
+
+    /// `CreatureProperties::GetBase` (0x006436B0): an id its set holds no property for answers 0.0 (FLDZ at 0x00643791) in the
+    /// own (0x006436D2), heroic (0x0064371C) and party (0x00643759) ranges, whatever was stored under it.
+    #[test]
+    fn get_base_0x006436b0_of_an_id_past_its_set_is_zero_in_every_range() {
+        let mut w = World::default();
+        let c = creature(&mut w);
+        w.property_rows = Some(Arc::new(rows()));
+        for id in [NO_ROW, HEROIC_FIRST + 40] {
+            restore_property(&mut w, c, id, 5.0, 0.0, None);
+            assert_eq!(property(&w, c, id, BASE), MISSING_PROPERTY);
+        }
+        w.party_properties.insert((NO_PARTY_ROW, BASE), 5.0);
+        assert_eq!(property(&w, c, NO_PARTY_ROW, BASE), MISSING_PROPERTY);
+    }
+
+    /// `CreatureProperties::GetBase` (0x006436B0): the id is compared unsigned (JNC at 0x006436BF and 0x006436FC), so a
+    /// negative one falls in the party range far past its array and answers 0.0.
+    #[test]
+    fn get_base_0x006436b0_of_a_negative_id_is_zero() {
+        let mut w = World::default();
+        let c = creature(&mut w);
+        w.property_rows = Some(Arc::new(rows()));
+        restore_property(&mut w, c, -1, 5.0, 0.0, None);
+        assert_eq!(property(&w, c, -1, BASE), MISSING_PROPERTY);
+    }
+
     #[test]
     fn totals_take_the_engines_share_and_the_limits() {
         let rows = rows();
