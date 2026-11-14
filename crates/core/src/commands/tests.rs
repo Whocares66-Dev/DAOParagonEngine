@@ -1961,30 +1961,95 @@ fn a_failed_or_cleared_move_and_any_turn_drop_the_walk_but_an_arrival_does_not()
     }
 }
 
-/// Losing an ability takes its queued uses out of the creature's queue (`RemoveQueuedAbilityCommands` 0x0071E0D0, run by
-/// `RemoveAbility`), and only those: other abilities' uses and other commands wait on.
+/// Queues a command of `kind` whose int 0 is `ability` for the creature.
+fn queue_with_int(w: &mut World, c: u32, kind: i32, ability: i32) {
+    w.add_command(
+        c,
+        CommandData {
+            kind,
+            ints: vec![ability],
+            ..CommandData::default()
+        },
+    );
+}
+
+/// The queue's (kind, int 0) pairs, front to back.
+fn queued_kinds_and_ints(w: &World, c: u32) -> Vec<(i32, i32)> {
+    w.get(c).unwrap().commands.iter().map(|q| (q.kind, q.ints[0])).collect()
+}
+
+/// `RemoveQueuedAbilityCommands` (0x0071E0D0) removes every queued USE_ABILITY (type 0x19, 0x0071E144) whose int 0 is the
+/// ability (0x0071E153), wherever it stands in the queue.
 #[test]
-fn losing_an_ability_drops_its_queued_uses_and_nothing_else() {
+fn remove_queued_ability_commands_0x0071e0d0_drops_every_queued_use_of_the_ability() {
     let mut w = World::default();
     let c = creature(&mut w);
-    let queue = |w: &mut World, kind: i32, ability: i32| {
-        w.add_command(
-            c,
-            CommandData {
-                kind,
-                ints: vec![ability],
-                ..CommandData::default()
-            },
-        );
-    };
-    queue(&mut w, USE_ABILITY, 7);
-    queue(&mut w, USE_ABILITY, 9);
-    queue(&mut w, WAIT, 7);
-    queue(&mut w, USE_ABILITY, 7);
+    queue_with_int(&mut w, c, USE_ABILITY, 7);
+    queue_with_int(&mut w, c, USE_ABILITY, 7);
+    queue_with_int(&mut w, c, USE_ABILITY, 7);
     let dropped = w.remove_queued_ability_commands(c, 7);
-    assert_eq!(dropped.len(), 2);
-    let left: Vec<(i32, i32)> = w.get(c).unwrap().commands.iter().map(|q| (q.kind, q.ints[0])).collect();
-    assert_eq!(left, [(USE_ABILITY, 9), (WAIT, 7)]);
+    assert_eq!(dropped.len(), 3);
+    assert!(w.get(c).unwrap().commands.is_empty());
+}
+
+/// A queued use of another ability fails the int 0 compare (`JNZ` at 0x0071E155) and stays.
+#[test]
+fn remove_queued_ability_commands_0x0071e0d0_keeps_other_abilities_uses() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    queue_with_int(&mut w, c, USE_ABILITY, 9);
+    queue_with_int(&mut w, c, USE_ABILITY, 7);
+    let dropped = w.remove_queued_ability_commands(c, 7);
+    assert_eq!(dropped.len(), 1);
+    assert_eq!(queued_kinds_and_ints(&w, c), [(USE_ABILITY, 9)]);
+}
+
+/// A queued command of another type stays even where its int 0 is the ability: only type 0x19 is read (`JNZ` at 0x0071E147).
+#[test]
+fn remove_queued_ability_commands_0x0071e0d0_keeps_other_commands_with_the_same_int() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    queue_with_int(&mut w, c, WAIT, 7);
+    queue_with_int(&mut w, c, ATTACK, 7);
+    let dropped = w.remove_queued_ability_commands(c, 7);
+    assert!(dropped.is_empty());
+    assert_eq!(queued_kinds_and_ints(&w, c), [(WAIT, 7), (ATTACK, 7)]);
+}
+
+/// Only the queue (+0x2CC) is walked (0x0071E104-0x0071E173), so a use of the ability under way is not ended: its id is
+/// never handed to `ForScript_RemoveCommand`, whose current-command branch (0x0073CA00) is not reached.
+#[test]
+fn remove_queued_ability_commands_0x0071e0d0_leaves_the_command_under_way() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    w.get_mut(c).unwrap().current = Some(CommandData {
+        kind: USE_ABILITY,
+        ints: vec![7],
+        ..CommandData::default()
+    });
+    queue_with_int(&mut w, c, USE_ABILITY, 7);
+    let dropped = w.remove_queued_ability_commands(c, 7);
+    assert_eq!(dropped.len(), 1);
+    let current = w.get(c).unwrap().current.as_ref().expect("the command under way stays");
+    assert_eq!((current.kind, current.ints[0]), (USE_ABILITY, 7));
+    assert!(w.get(c).unwrap().commands.is_empty());
+}
+
+/// Each removal erases one entry (`ForScript_RemoveCommand` 0x0073CA65), so the commands left keep their order.
+#[test]
+fn remove_queued_ability_commands_0x0071e0d0_keeps_the_order_of_what_is_left() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    queue_with_int(&mut w, c, USE_ABILITY, 7);
+    queue_with_int(&mut w, c, USE_ABILITY, 9);
+    queue_with_int(&mut w, c, WAIT, 7);
+    queue_with_int(&mut w, c, USE_ABILITY, 7);
+    queue_with_int(&mut w, c, USE_ABILITY, 3);
+    w.remove_queued_ability_commands(c, 7);
+    assert_eq!(
+        queued_kinds_and_ints(&w, c),
+        [(USE_ABILITY, 9), (WAIT, 7), (USE_ABILITY, 3)]
+    );
 }
 
 /// `QueueCommand` (0x0073CD10) reads commands.gda's add behaviour only for an override of exactly -1 (`JNZ` at 0x0073CDF4):
