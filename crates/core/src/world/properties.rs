@@ -1392,6 +1392,174 @@ mod tests {
         assert_eq!(property(&w, c, -1, BASE), MISSING_PROPERTY);
     }
 
+    /// `CreatureProperties::GetModifier` (0x00643890): an own id answers slot +0x18 (the CALL at 0x006438CE), an attribute's
+    /// `CreaturePropertyAttribute::GetModifier` (0x00795A20, FLD [ECX+0x54]): the stored modifier, not clamped to the row's
+    /// Min and Max, with no base and no engine share.
+    #[test]
+    fn get_modifier_0x00643890_of_an_attribute_is_the_stored_modifier_unclamped() {
+        let mut w = World::default();
+        let c = creature(&mut w);
+        w.property_rows = Some(Arc::new(rows()));
+        /// Fixture: rows()'s attribute linked to the attack formula, Min 0 and Max 1000.
+        const ATTACK: i32 = 9;
+        restore_property(&mut w, c, 1, 20.0, 0.0, None);
+        restore_property(&mut w, c, 2, 20.0, 0.0, None);
+        restore_property(&mut w, c, ATTACK, 30.0, 2000.0, None);
+        assert_eq!(property(&w, c, ATTACK, MODIFIER), 2000.0);
+        restore_property(&mut w, c, ATTACK, 30.0, -50.0, None);
+        assert_eq!(property(&w, c, ATTACK, MODIFIER), -50.0);
+    }
+
+    /// `CreatureProperties::GetModifier` (0x00643890): a depletable inherits `CreaturePropertyAttribute::GetModifier`
+    /// (0x00795A20), its stored modifier, whatever its base and current are.
+    #[test]
+    fn get_modifier_0x00643890_of_a_depletable_is_its_stored_modifier() {
+        let mut w = World::default();
+        let c = creature(&mut w);
+        w.property_rows = Some(Arc::new(rows()));
+        restore_property(&mut w, c, crate::combat::HEALTH, 100.0, 25.0, Some(60.0));
+        assert_eq!(property(&w, c, crate::combat::HEALTH, MODIFIER), 25.0);
+        restore_property(&mut w, c, crate::combat::HEALTH, 100.0, -300.0, Some(60.0));
+        assert_eq!(property(&w, c, crate::combat::HEALTH, MODIFIER), -300.0);
+    }
+
+    /// `CreatureProperties::GetModifier` (0x00643890): an attribute's or a depletable's modifier (+0x54) that nothing has set
+    /// reads 0.0, whatever the base is.
+    #[test]
+    fn get_modifier_0x00643890_of_a_modifier_never_set_is_zero() {
+        let mut w = World::default();
+        let c = creature(&mut w);
+        w.property_rows = Some(Arc::new(rows()));
+        let r = rows();
+        /// Fixture: rows()'s attribute with no engine link.
+        const ATTRIBUTE: i32 = 3;
+        for id in [ATTRIBUTE, crate::combat::HEALTH] {
+            assert_eq!(property(&w, c, id, MODIFIER), 0.0);
+            set(&r, w.get_mut(c).unwrap(), id, BASE, 40.0);
+            assert_eq!(property(&w, c, id, MODIFIER), 0.0);
+        }
+    }
+
+    /// `CreatureProperties::GetModifier` (0x00643890) on a simple property: its slot +0x18 (vtable 0x00B21064) is
+    /// `Stub::ReturnZeroFloat` (0x0083A430, FLDZ), 0.0 whatever is stored under it.
+    #[test]
+    fn get_modifier_0x00643890_of_a_simple_property_is_zero() {
+        let mut w = World::default();
+        let c = creature(&mut w);
+        w.property_rows = Some(Arc::new(rows()));
+        /// Fixture: rows()'s simple property.
+        const SIMPLE: i32 = 15;
+        restore_property(&mut w, c, SIMPLE, 50.0, 10.0, None);
+        assert_eq!(property(&w, c, SIMPLE, MODIFIER), 0.0);
+        // The base still reads: the property is there, it is its modifier that is none.
+        assert_eq!(property(&w, c, SIMPLE, BASE), 50.0);
+    }
+
+    /// `CreatureProperties::GetModifier` (0x00643890): an id from 1000 to 1999 reads the creature's own heroic set (+0x14,
+    /// index id - 1000, 0x006438DE-0x0064390C) and answers by the property's class: an attribute's stored modifier, each
+    /// creature its own.
+    #[test]
+    fn get_modifier_0x00643890_of_a_heroic_id_reads_the_creatures_own_set() {
+        let mut w = World::default();
+        let (a, b) = (creature(&mut w), creature(&mut w));
+        let heroic = HEROIC_FIRST + 5;
+        let mut r = rows();
+        r.insert(
+            heroic,
+            Row {
+                kind: Kind::Attribute,
+                min: 0.0,
+                max: 10.0,
+                link: 0,
+                regen: 0,
+                regen_combat: 0,
+            },
+        );
+        w.property_rows = Some(Arc::new(r));
+        restore_heroic_property(&mut w, a, 5, 3.0, 1.0, None);
+        restore_heroic_property(&mut w, b, 5, 3.0, 30.0, None);
+        assert_eq!(property(&w, a, heroic, MODIFIER), 1.0);
+        assert_eq!(property(&w, b, heroic, MODIFIER), 30.0);
+        assert!(w.party_properties.is_empty());
+    }
+
+    /// `CreatureProperties::GetModifier` (0x00643890): an id of 2000 or more reads the one party-wide set (`s_partyProperties`
+    /// 0x00C3896C, index id - 2000, 0x00643916-0x00643969) whichever creature is asked. Its properties are simple, so a
+    /// present one answers `Stub::ReturnZeroFloat` (0x0083A430), 0.0, whatever is kept under the id.
+    #[test]
+    fn get_modifier_0x00643890_of_a_party_id_reads_the_party_set_and_is_zero() {
+        let mut w = World::default();
+        let (a, b) = (creature(&mut w), creature(&mut w));
+        let party = PARTY_FIRST + 3;
+        let mut r = rows();
+        r.insert(
+            party,
+            Row {
+                kind: Kind::Simple,
+                min: 0.0,
+                max: 100.0,
+                link: 0,
+                regen: 0,
+                regen_combat: 0,
+            },
+        );
+        w.property_rows = Some(Arc::new(r));
+        w.party_properties.insert((party, BASE), 42.0);
+        w.party_properties.insert((party, MODIFIER), 9.0);
+        // What a creature keeps under the id is not the party's property.
+        restore_property(&mut w, a, party, 5.0, 7.0, None);
+        for c in [a, b] {
+            assert_eq!(property(&w, c, party, MODIFIER), 0.0);
+            assert_eq!(property(&w, c, party, BASE), 42.0);
+        }
+    }
+
+    /// `CreatureProperties::GetModifier` (0x00643890): an id its set holds no property for answers 0.0 (FLDZ at 0x00643971)
+    /// in the own (0x006438A6-0x006438BD), heroic (0x006438FC, 0x00643909) and party (0x00643939, 0x00643955) ranges,
+    /// whatever was stored under it.
+    #[test]
+    fn get_modifier_0x00643890_of_an_id_past_its_set_is_zero_in_every_range() {
+        let mut w = World::default();
+        let c = creature(&mut w);
+        w.property_rows = Some(Arc::new(rows()));
+        for id in [NO_ROW, HEROIC_FIRST + 40] {
+            restore_property(&mut w, c, id, 5.0, 3.0, None);
+            assert_eq!(property(&w, c, id, MODIFIER), MISSING_PROPERTY);
+        }
+        w.party_properties.insert((NO_PARTY_ROW, MODIFIER), 3.0);
+        assert_eq!(property(&w, c, NO_PARTY_ROW, MODIFIER), MISSING_PROPERTY);
+    }
+
+    /// `CreatureProperties::GetModifier` (0x00643890): the id is compared unsigned (JNC at 0x0064389F and 0x006438DC), so a
+    /// negative one falls in the party range far past its array and answers 0.0.
+    #[test]
+    fn get_modifier_0x00643890_of_a_negative_id_is_zero() {
+        let mut w = World::default();
+        let c = creature(&mut w);
+        w.property_rows = Some(Arc::new(rows()));
+        restore_property(&mut w, c, -1, 5.0, 3.0, None);
+        assert_eq!(property(&w, c, -1, MODIFIER), MISSING_PROPERTY);
+    }
+
+    /// `CreatureProperties::GetModifier` (0x00643890) after the setter: what `set` stores as an attribute's modifier is what
+    /// the getter reads, and the total (GetTotal 0x006435C0) adds it to the base while the modifier itself stays as set.
+    #[test]
+    fn get_modifier_0x00643890_reads_back_what_the_setter_stored_apart_from_the_total() {
+        let mut w = World::default();
+        let c = creature(&mut w);
+        w.property_rows = Some(Arc::new(rows()));
+        let r = rows();
+        /// Fixture: rows()'s attribute with no engine link, Max 1000.
+        const ATTRIBUTE: i32 = 3;
+        let o = w.get_mut(c).unwrap();
+        set(&r, o, ATTRIBUTE, BASE, 900.0);
+        set(&r, o, ATTRIBUTE, MODIFIER, 400.0);
+        assert_eq!(property(&w, c, ATTRIBUTE, MODIFIER), 400.0);
+        assert_eq!(property_total(&w, c, ATTRIBUTE), 1000.0);
+        update(&r, w.get_mut(c).unwrap(), ATTRIBUTE, MODIFIER, -150.0);
+        assert_eq!(property(&w, c, ATTRIBUTE, MODIFIER), 250.0);
+    }
+
     /// `CreatureProperties::GetCurrent` (0x006437A0): a depletable answers slot +0x24, 0x0054F7B0 (FLD [ECX+0x5C]), its
     /// stored current as it is, not clamped to its total.
     #[test]
