@@ -6654,6 +6654,65 @@ mod tests {
         assert!(!w.hostile(10, 5));
     }
 
+    /// `AIMaster::ClearHostility` (0x0064BE80) frees and removes every row (0x0064BEA5 to 0x0064BEE7) and sizes the table to
+    /// none (0x0064BEEE), as `GroupHostility::Load` does first: every pair set hostile before is not hostile, either way round.
+    #[test]
+    fn clear_hostility_0x0064be80_takes_out_every_row() {
+        let mut w = World::default();
+        w.set_hostile(18, 0, true);
+        w.set_hostile(4, 18, true);
+        w.set_hostile(10, 3, true);
+        w.restore_hostility(&[]);
+        for (a, b) in [(18, 0), (18, 4), (10, 3)] {
+            assert!(!w.hostile(a, b), "{a} {b}");
+            assert!(!w.hostile(b, a), "{b} {a}");
+        }
+    }
+
+    /// The clear adds nothing back: the pairs a new matrix has hostile (GROUP_HOSTILE 1 to the player's 0 and to
+    /// GROUP_FRIENDLY 2) are not hostile after it.
+    #[test]
+    fn clear_hostility_0x0064be80_leaves_the_new_matrix_pairs_not_hostile() {
+        let mut w = World::default();
+        assert!(w.hostile(0, 1));
+        assert!(w.hostile(1, 2));
+        w.restore_hostility(&[]);
+        assert!(!w.hostile(0, 1));
+        assert!(!w.hostile(1, 0));
+        assert!(!w.hostile(1, 2));
+        assert!(!w.hostile(2, 1));
+    }
+
+    /// With no rows the loop does not run (0x0064BEA0) and the table stays empty: a clear of a cleared table holds no pair.
+    #[test]
+    fn clear_hostility_0x0064be80_of_an_empty_table_leaves_it_empty() {
+        let mut w = World::default();
+        w.restore_hostility(&[]);
+        w.restore_hostility(&[]);
+        for a in 0..12 {
+            for b in 0..12 {
+                assert!(!w.hostile(a, b), "{a} {b}");
+            }
+        }
+    }
+
+    /// After the clear the load's rows and a script's sets are filed as into a new table: what is added is hostile, and
+    /// nothing held before the clear comes back.
+    #[test]
+    fn clear_hostility_0x0064be80_then_adds_into_the_emptied_table() {
+        let mut w = World::default();
+        w.set_hostile(10, 3, true);
+        w.set_hostile(20, 5, true);
+        w.restore_hostility(&[(10, vec![7])]);
+        assert!(w.hostile(10, 7));
+        assert!(!w.hostile(10, 3));
+        assert!(!w.hostile(20, 5));
+        w.set_hostile(30, 4, true);
+        assert!(w.hostile(4, 30));
+        assert!(!w.hostile(10, 3));
+        assert!(!w.hostile(0, 1));
+    }
+
     /// GameModeDialog's slot 11 (0x00561A60) answers its +0x2BC, clear while the conversation runs, and its slots 10 and 12
     /// are false (0x005C5E80), so the controller's take (0x00640C60) takes nothing: a stack mode's request waits on the
     /// stack and an unforced base request is filed in the base slot, the mode staying 4.
