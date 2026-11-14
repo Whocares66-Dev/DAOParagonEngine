@@ -24,7 +24,7 @@ use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use paragon_core::effect_light::LightSim;
 use paragon_core::held_pictures;
-use paragon_core::visual_effect::DURATION;
+use paragon_core::visual_effect::{DURATION, EffectObjects, ModelOf, model_object_id};
 use std::sync::Arc;
 
 /// A shape an effect's emitters are born on: its node, its place in the node's frame and its numbers.
@@ -521,7 +521,8 @@ pub(crate) fn start_effects(
     let mut drawn: HashMap<u32, Entity> = objects.iter().map(|(e, o)| (o.0, e)).collect();
     // A weapon or shield its wielder has equipped is an owner of its own for the effects added to the item
     // (AddItemVisualEffect): the drawn model, by the slot (inventory 0 and 1, the appearance's 3 and 4).
-    let mut items: std::collections::HashSet<u32> = std::collections::HashSet::new();
+    // By item: its wearer, whose id the weapon model answers for the item's crust rows (`model_object_id`).
+    let mut items: HashMap<u32, u32> = HashMap::new();
     let mut wielded_now: Vec<u32> = Vec::new();
     for (entity, object) in &objects {
         let (Some(wielded), Some(creature)) = (physics.weapons.of(entity), world.0.get(object.0)) else {
@@ -532,7 +533,7 @@ pub(crate) fn start_effects(
                 && let Some(w) = wielded.0.iter().find(|w| w.slot == slot)
             {
                 drawn.insert(item, w.holder);
-                items.insert(item);
+                items.insert(item, object.0);
                 if rewielded.contains(&entity) {
                     wielded_now.push(item);
                 }
@@ -557,14 +558,23 @@ pub(crate) fn start_effects(
         .collect();
     let mut have: std::collections::HashSet<(u32, i32)> = std::collections::HashSet::new();
     for (entity, mut effect) in &mut playing {
-        if removed_owners.contains(&effect.owner) && !effect.stopping {
+        // 0x0079EC20 ends an effect whose owner (+0x450) or crust target (+0x454) is the object: a wielded weapon's crust
+        // effect with its wearer as with the item (`model_object_id`). An effect no game object placed is matched by the
+        // entity it is drawn on.
+        let held_by = effect.objects;
+        let destroyed = removed_owners.contains(&effect.owner) || removals.iter().any(|&id| held_by.is_of(id));
+        if destroyed && !effect.stopping {
             effect.removed = true;
             stop(&mut commands, entity, &mut effect); // 0x0079EC20: the stop RemoveEffectsOfObject asks
             continue;
         }
-        let Some(key) = effect.key else { continue };
-        if deactivated.contains(&key.0) || left_area == Some(key.0) {
+        if deactivated.iter().any(|&id| held_by.is_of(id)) {
             end(&mut commands, entity); // slot +0x8C: taken off at once, its cessation not played
+            continue;
+        }
+        let Some(key) = effect.key else { continue };
+        if left_area == Some(key.0) {
+            end(&mut commands, entity); // the area left takes its located effects with it
             continue;
         }
         let marker_released = markers_moved && key.0 == area && key.1 < 0 && !held_markers.iter().any(|m| m.0 == key.1);
@@ -754,7 +764,8 @@ pub(crate) fn start_effects(
         // A crust row is made only on an owner with crust hooks (0x00579EB0 returns no object for
         // one with no crust map): on any other, nothing draws. An item without one (the kite shield) keeps its
         // remote material (the rim), which the manager lays on the item's own object (0x0079ECA0), and no particles.
-        let is_item = items.contains(&object);
+        let wearer = items.get(&object).copied();
+        let is_item = wearer.is_some();
         if asset.row.crust && owner_hooks.is_empty() && !is_item {
             continue;
         }
@@ -770,6 +781,15 @@ pub(crate) fn start_effects(
             id.map(|id| (object, id)),
             scale,
         );
+        // The objects it is held against (`VfxManager::CreateEffect` 0x0079E8A0): the area of an effect at a location is no
+        // object the client finds, so it gives no model; a drawn item is its wearer's (the only items drawn are wielded).
+        let model_of = wearer.map_or(ModelOf::Own, |w| ModelOf::Item { wearer: Some(w) });
+        let model = if at_location {
+            None
+        } else {
+            model_object_id(object, model_of)
+        };
+        effect.objects = EffectObjects::create(object, crust, model);
         if crust_attached {
             attach_effect_object(&mut commands, &effect, &children, &physics.names, level_root);
         }
@@ -1140,6 +1160,7 @@ pub(crate) fn spawn_effect(
         rest,
         root,
         owner,
+        objects: Default::default(),
         scale,
         opacity: 1.0,
         cut_away: false,

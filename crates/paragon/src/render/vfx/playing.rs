@@ -85,6 +85,9 @@ pub struct VisualEffect {
     pub(crate) step: f32,
     /// The object it is on.
     pub(crate) owner: Entity,
+    /// The game objects it is held against, its owner and its crust target, by which an object's removal and deactivation
+    /// end it (`VfxManager::RemoveEffectsOfObject` 0x0079EC20); none for an effect no game object placed.
+    pub(crate) objects: paragon_core::visual_effect::EffectObjects,
     /// Its model's scale (the owner object's +0x5C the sprite fill squares).
     pub(crate) scale: f32,
     /// Its model's alpha (a projectile's removal fade), times every particle's.
@@ -600,6 +603,7 @@ mod tests {
             emitters: Vec::new(),
             step: 0.0,
             owner,
+            objects: Default::default(),
             scale: 1.0,
             opacity: 1.0,
             cut_away: false,
@@ -939,6 +943,7 @@ mod tests {
             emitters: Vec::new(),
             step: 0.0,
             owner,
+            objects: Default::default(),
             scale: 1.0,
             opacity: 1.0,
             cut_away: false,

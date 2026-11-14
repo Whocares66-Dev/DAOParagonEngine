@@ -7772,7 +7772,7 @@ gog,decision,note
 0x0069a070,not-needed,`CCObject::dtor adjustor{56}`: the same thunk.
 0x0069a080,not-needed,`CCObject::dtor adjustor{32}`: the same thunk.
 0x0069a0c0,not-needed,`CCObject::GetObjectTimer`: returns the pointer +0x248 (null in the constructor); no rule.
-0x0069a100,not-needed,`CCObject::GetModelObject`: the model object pointer: the host's.
+0x0069a100,not-needed,`CCObject::GetModelObject`: the model object pointer: the host's (the entity drawn); the id it answers for a crust target is core's `visual_effect::model_object_id`.
 0x0069a6e0,not-needed,`CCObject::QueueAnimationRequest(uint)`: defers an animation until the model is ready: the host's.
 0x0069a740,not-needed,`CCObject::QueueAnimationRequest(int)`: the same for the other queue: the host's.
 0x0069a7a0,replaced,"`CCObject::ApplyShownInRoomFlag`: pushes GetShownInRoom (vtable +0x138) as flag 1 onto the object's graphics objects and its effects'. Replaced by reading the flag where it is used: a creature's entity is shown by it (scripting/commands.rs shown_in_its_room) and its effects' emit bit is it (render/vfx/emitter.rs holder_emits)."

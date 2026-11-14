@@ -164,9 +164,129 @@ pub fn tint_of(text: &str) -> Option<[f32; 4]> {
     })
 }
 
+/// Whose model an effect's owner answers for its crust (the owner's slot 0x10C, called by `VfxManager::CreateEffect` at
+/// 0x0079E95F).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ModelOf {
+    /// Any object but an item: its own model (`CCObject::GetModelObject` 0x0069A100, a jump to 0x006958D0).
+    Own,
+    /// An item (`CCItem::GetModelObject` 0x00753E70): a model of its wearer (the item's +0x4A8), or none without one.
+    Item { wearer: Option<u32> },
+}
+
+/// The id the model an owner's slot 0x10C gives answers (the model's slot 0x3C, CALL at 0x0079E98E), or none where the
+/// slot gives no model.
+///
+/// - An object's own model answers the object's id: `VfxManager::CollectEffectsOfObject` (0x0079E4C0) matches a model's
+///   answer against effects' owners (+0x450), which are object ids.
+/// - An item with no wearer (+0x4A8 of -1, the compare at 0x00753E79) gives none (`XOR EAX,EAX` at 0x00753E82).
+/// - An item its wearer holds in wield slot 0, 1 or 2 of an `AnimBaseWield` model (its +0x10 bit 2) gives the weapon
+///   model (`AnimBaseWield::GetWeapon` 0x00A66B40, of the appearance's slot 3 or 4); any other item worn gives the
+///   wearer's own model (`CCObject::GetModelObject`, the tail of 0x00753E70). Either answers the wearer's id: the weapon
+///   model is made with the wearer's id (`EquipWeaponModel` 0x006A6940 is handed the creature's +4 attribute by
+///   `CCCreature` 0x006B19B0 at 0x006B1A4E and passes it, twice, through `LoadWeaponAndApplyTint` 0x006A1240 and
+///   `AnimBaseWield::LoadWeapon` 0x00A672F0 to `AnimModelLods::LoadModel` 0x00A68B30 and the graphics' model maker,
+///   g_graphics slot 0x80), as a placeable's model is made with its own id (`CCPlaceable::LoadModel` 0x00752600 through
+///   `AnimBase::LoadModel` 0x00A5CEB0). That the weapon model's slot 0x3C answers that id is inferred (dev/inferences.csv).
+pub fn model_object_id(object: u32, model: ModelOf) -> Option<u32> {
+    match model {
+        ModelOf::Own => Some(object),
+        ModelOf::Item { wearer } => wearer,
+    }
+}
+
+/// The objects a visual effect is held against (`CCVisualEffect` +0x450, its owner, and +0x454, its crust target: the
+/// object whose model a crust row is made over). None for an effect no game object placed (a room's, a model's).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct EffectObjects {
+    /// +0x450.
+    pub owner: Option<u32>,
+    /// +0x454.
+    pub crust_target: Option<u32>,
+}
+
+impl EffectObjects {
+    /// `VfxManager::CreateEffect` (0x0079E8A0) given no crust target, as every caller of `VfxManager::Place` (0x0079EDC0)
+    /// but `DuplicateAttachedEffects` (0x0079EF50) gives it: the owner is the descriptor's object (+4, stored at
+    /// 0x0079E97D); a crust row (the vfx cache entry's +0xE, read at 0x0079E926 and tested at 0x0079E94A) on an owner the
+    /// client finds (`GetObjectById`, 0x0079E93F, tested at 0x0079E946) has the id its owner's model answers as its crust
+    /// target (`model`, see [`model_object_id`]; stored at 0x0079E990 where there is a model, the test at 0x0079E983).
+    /// An owner not found (`model` none) gives no crust target.
+    pub fn create(owner: u32, crust_row: bool, model: Option<u32>) -> Self {
+        Self {
+            owner: Some(owner),
+            crust_target: model.filter(|_| crust_row),
+        }
+    }
+
+    /// `VfxManager::RemoveEffectsOfObject` (0x0079EC20)'s test: the effect is the object's where its owner (the compare at
+    /// 0x0079EC64) or its crust target (0x0079EC6C) is the object. Gracefully or not, it ends then.
+    pub fn is_of(&self, object: u32) -> bool {
+        self.owner == Some(object) || self.crust_target == Some(object)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Fixture: a creature's object id.
+    const WEARER: u32 = 0x10;
+    /// Fixture: the id of an item it wields.
+    const ITEM: u32 = 0x20;
+    /// Fixture: another object.
+    const OTHER: u32 = 0x30;
+
+    /// 0x0079E94A: a row that is no crust has no crust target, so only its owner's removal ends it.
+    #[test]
+    fn an_effect_of_a_row_that_is_no_crust_is_its_owners_alone() {
+        let e = EffectObjects::create(
+            ITEM,
+            false,
+            model_object_id(ITEM, ModelOf::Item { wearer: Some(WEARER) }),
+        );
+        assert_eq!(e.crust_target, None);
+        assert!(e.is_of(ITEM));
+        assert!(!e.is_of(WEARER));
+    }
+
+    /// 0x0079E95F and 0x0069A100: a crust row on a creature is made over its own model, whose id is the creature's.
+    #[test]
+    fn a_crust_row_on_an_object_targets_the_object_itself() {
+        let e = EffectObjects::create(WEARER, true, model_object_id(WEARER, ModelOf::Own));
+        assert_eq!((e.owner, e.crust_target), (Some(WEARER), Some(WEARER)));
+        assert!(e.is_of(WEARER));
+        assert!(!e.is_of(OTHER));
+    }
+
+    /// 0x00753E70 and 0x0079EC6C (issue #478): a crust row on a wielded weapon is made over the weapon model, which answers
+    /// its wearer's id, so the wearer's removal or deactivation ends it as the item's own does.
+    #[test]
+    fn a_crust_row_on_a_wielded_item_is_its_wearers_too() {
+        let e = EffectObjects::create(
+            ITEM,
+            true,
+            model_object_id(ITEM, ModelOf::Item { wearer: Some(WEARER) }),
+        );
+        assert_eq!((e.owner, e.crust_target), (Some(ITEM), Some(WEARER)));
+        assert!(e.is_of(ITEM));
+        assert!(e.is_of(WEARER));
+        assert!(!e.is_of(OTHER));
+    }
+
+    /// 0x00753E79-0x00753E82: an item with no wearer gives no model, so its crust row has no crust target.
+    #[test]
+    fn a_crust_row_on_an_item_with_no_wearer_has_no_crust_target() {
+        let e = EffectObjects::create(ITEM, true, model_object_id(ITEM, ModelOf::Item { wearer: None }));
+        assert_eq!(e.crust_target, None);
+        assert!(!e.is_of(WEARER));
+    }
+
+    /// An effect no game object placed is no object's: no removal matches it by id.
+    #[test]
+    fn an_effect_of_no_object_is_none_of_theirs() {
+        assert!(!EffectObjects::default().is_of(WEARER));
+    }
 
     #[test]
     fn the_rows_tint() {

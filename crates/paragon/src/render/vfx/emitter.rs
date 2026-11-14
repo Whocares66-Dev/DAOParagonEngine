@@ -623,6 +623,7 @@ mod tests {
             emitters: vec![first, second],
             step: 0.0,
             owner: object,
+            objects: Default::default(),
             scale: 1.0,
             opacity: 1.0,
             cut_away: false,
