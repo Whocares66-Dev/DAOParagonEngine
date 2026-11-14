@@ -14,6 +14,7 @@
 
 use crate::scripting::{ScriptObject, ScriptWorld};
 use bevy::prelude::*;
+use paragon_core::gui_rules::{bar_value, pick_skips};
 
 /// The creature the player has selected, by its object.
 #[derive(Resource, Default)]
@@ -205,15 +206,6 @@ fn setup(mut commands: Commands, real: Option<Res<RealHud>>) {
         });
 }
 
-/// A bar's current value, its total and how full it is: the current over the total (a total that is not above 0 gives an
-/// empty bar). The values are properties.gda's value types 3 (current) and 1 (total) through the engine's own answer.
-fn bar_value(world: &paragon_core::World, id: u32, property: i32) -> (f32, f32) {
-    // GetCurrent 0x006437A0 and GetTotal 0x006435C0.
-    let now = paragon_core::property_current(world, id, property);
-    let total = paragon_core::property_total(world, id, property);
-    (now, paragon_core::views::fill_of(now, total))
-}
-
 /// One slot of the quickbar shown: its slot on the bar, the ability, its name, and the item it is used from
 /// (`OBJECT_INVALID` for none; an id whose item is gone stays, its copies in the bar's `items`).
 pub struct QuickSlot {
@@ -337,17 +329,6 @@ pub fn pick(
         selected.0 = Some(object);
         taken.0 = true;
         info!("selected {}", world.0.get(object).map_or("?", |o| o.tag.as_str()));
-    }
-}
-
-/// The creature the pick passes over (`GameModeExplore::PickUnderCursor` 0x0070EAA0): a creature that is the one selected
-/// member is skipped while the camera is not the tactical one (slot 0x3C, `IsTacticalCamera` 0x0076EF50) and no ability is
-/// aimed (the caller's test); no creature at all (`OBJECT_INVALID`) otherwise.
-fn pick_skips(world: &paragon_core::World, tactical: bool) -> u32 {
-    let alone = paragon_core::selection(world);
-    match alone.as_slice() {
-        [only] if !tactical => *only,
-        _ => paragon_core::OBJECT_INVALID,
     }
 }
 

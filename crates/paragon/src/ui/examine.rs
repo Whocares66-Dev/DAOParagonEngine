@@ -16,18 +16,7 @@
 //! tree answers as the inventory's own lists; its Close and a right click send `GUI.HideGUIScreen ItemExamine`.
 
 use crate::ui::tree::{Screen, Tree};
-
-/// GUI::GUIItemExamine::GUIItemExamine 0x00720460: an attribute of the scene's `GUIItemExamine` node that the message has
-/// not written yet, as the constructor makes it: `ItemToken` (+0xC0) from the empty string (0x00720515-0x0072052F),
-/// `RightSide` (+0xE8) and `CheckRequirements` (+0xF8) from a zeroed byte (0x0072054D, 0x00720562), filed under those names
-/// in the node (0x00720612, 0x00720673, 0x007206D2). Any other name is not the node's.
-pub fn gui_item_examine(name: &str) -> Option<String> {
-    match name {
-        "ItemToken" => Some(String::new()),
-        "RightSide" | "CheckRequirements" => Some("0".into()),
-        _ => None,
-    }
-}
+pub use paragon_core::gui_rules::gui_item_examine;
 
 /// `GUIItemExamine.ShowItemExamine <token> <right side> <check requirements>`: the three attributes written, the scene
 /// pushed over the one up (0x00720010).
@@ -102,14 +91,6 @@ mod tests {
         assert_eq!(gui_item_examine("CheckRequirements"), Some("0".into()));
         let tree = Tree::default();
         assert_eq!(tree.get("GUIItemExamine.CheckRequirements"), Some("0".into()));
-    }
-
-    /// The node files three names alone (0x00720612, 0x00720673, 0x007206D2): no other name is answered by them.
-    #[test]
-    fn gui_item_examine_0x00720460_files_three_names_only() {
-        for name in ["Name", "itemtoken", "Rightside", "ShowItemExamineMessage", ""] {
-            assert_eq!(gui_item_examine(name), None, "{name}");
-        }
     }
 
     /// The constructor gives only the starting values: the show (0x00720010) writes the three, and they read back as

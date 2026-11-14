@@ -48,6 +48,8 @@ use bevy::render::render_resource::{TextureFormat, TextureUsages};
 use bevy::render::view::{Msaa, Tonemapping};
 use bevy::render::{Render, RenderApp, RenderSystems};
 use daolib_sys::Clip;
+use paragon_core::portrait::BACKGROUND_SLIDER;
+pub(crate) use paragon_core::portrait::{GENDER_FEMALE, expression_clip, rendering_moves, static_portrait};
 use paragon_gui::gfx::Image as Picture;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -196,44 +198,6 @@ impl Pose {
 /// The portrait renderer's row index before any tag matches, and where its tag search starts: `PortraitRenderer` +0xD48
 /// is set to 1 by the constructor (0x007F3D80) and `ReadPortraitRow` (0x007F3740) counts from `EDI = 1` (0x007F3780).
 const RENDERER_START_INDEX: usize = 1;
-
-/// The row index Render's static-portrait search starts at: `MOV EBP, 0x1` (0x007F47A7), so row 0 is never examined.
-const OVERRIDE_START_INDEX: usize = 1;
-
-/// A creature's static portrait, the override check of `PortraitRenderer::Render` (0x007F46E0, 0x007F4775-0x007F4803): the
-/// first of the table's rows from index 1 (`EBP = 1`, 0x007F47A7) whose Appearance is the creature's appearance type (+0x58,
-/// 0x007F47D4) gives its Override (0x007F47FC), and a non-empty one is the portrait (0x007F47FE). The search stops at that
-/// row whatever its Override, and no appearance type is left out.
-pub(crate) fn static_portrait<R: Copy>(
-    rows: &[R],
-    appearance_of: impl Fn(R) -> Option<i32>,
-    override_of: impl Fn(R) -> Option<String>,
-    appearance: i32,
-) -> Option<String> {
-    rows.iter()
-        .skip(OVERRIDE_START_INDEX)
-        .copied()
-        .find(|&r| appearance_of(r) == Some(appearance))
-        .and_then(override_of)
-        .filter(|o| !o.is_empty())
-}
-
-/// The portrait expression clip of a male figure: anim_base 677 (`MOV EBP, 0x2A5`, 0x007F48D3).
-pub(crate) const EXPRESSION_CLIP_MALE: i32 = 0x2A5;
-/// The portrait expression clip of a female figure (gender 2): anim_base 678 (`MOV EBP, 0x2A6`, 0x007F48E1).
-pub(crate) const EXPRESSION_CLIP_FEMALE: i32 = 0x2A6;
-/// The gender byte that takes the female clip (`CMP AL, 0x2`, 0x007F48DD).
-pub(crate) const GENDER_FEMALE: i32 = 2;
-
-/// The expression clip Render (0x007F46E0) poses a figure of `gender` by (0x007F48D3-0x007F48E1): the female one for gender 2,
-/// the male one for any other.
-pub(crate) fn expression_clip(gender: i32) -> i32 {
-    if gender == GENDER_FEMALE {
-        EXPRESSION_CLIP_FEMALE
-    } else {
-        EXPRESSION_CLIP_MALE
-    }
-}
 
 /// Whether Render (0x007F46E0) frames a creature of `tag` by its own record: the paperdoll's (`g_TagPaperdoll` 0x00C3907C,
 /// 0x007F494F) and the hero's (`g_TagPlayer` 0x00C39060, 0x007F4969); any other is framed by its row (every parameter the
@@ -392,9 +356,6 @@ pub(crate) fn paper_moves(tree: &Tree) -> Vec<(u8, f32)> {
         .collect()
 }
 
-/// The Background slider's id, as `CharGenStartAppearanceScene` adds it to the screen (`PUSH 0x38`, 0x0073A438).
-const BACKGROUND_SLIDER: u8 = 0x38;
-
 /// The message a set of the Background slider sends the main thread, with the value: there
 /// `GUIPaperdoll::SetPortraitBackground` (0x007FF450) puts it in the party hero's record
 /// (`paragon_core::chargen::set_portrait_background`), the paper creature's being the slider's own value ([`apply_moves`]).
@@ -412,14 +373,6 @@ pub(crate) fn background_set(tree: &Tree, path: &str, value: &str) -> Option<f32
     (tree.appearance.sliders.get(at)?.id == BACKGROUND_SLIDER)
         .then(|| value.parse().ok())
         .flatten()
-}
-
-/// Of the paper moves, those whose setters end in `CCCreature::RenderPortrait` (0x0069ED50), so the paper creature's
-/// portrait is made again when they change: every portrait slider's but the Background's, whose setter
-/// (`SetPortraitBackground` 0x007FF450) calls no render.
-pub(crate) fn rendering_moves(mut moves: Vec<(u8, f32)>) -> Vec<(u8, f32)> {
-    moves.retain(|(id, _)| *id != BACKGROUND_SLIDER);
-    moves
 }
 
 /// The backdrop a party member's portrait shows (`PortraitProperties.PortraitTint`, its record's +0x6C): what
@@ -1971,92 +1924,6 @@ mod tests {
         assert_eq!(member_tint(Some(12.0), || 1), 12);
         assert_eq!(member_tint(Some(1.0), || 17), 1);
         assert_eq!(member_tint(None, || 17), 17);
-    }
-
-    /// A table of rows (appearance, override), each row its own index.
-    fn table(
-        rows: &[(Option<i32>, &str)],
-    ) -> (
-        Vec<usize>,
-        impl Fn(usize) -> Option<i32>,
-        impl Fn(usize) -> Option<String>,
-    ) {
-        let appearances: Vec<Option<i32>> = rows.iter().map(|r| r.0).collect();
-        let overrides: Vec<String> = rows.iter().map(|r| r.1.to_owned()).collect();
-        (
-            (0..rows.len()).collect(),
-            move |r| appearances[r],
-            move |r| Some(overrides[r].clone()),
-        )
-    }
-
-    /// Render (0x007F46E0) searches the portraits table from row index 1 (0x007F47A7): row 0 is never examined, even when its
-    /// Appearance is the creature's.
-    #[test]
-    fn the_static_portrait_search_never_reads_row_0() {
-        let (rows, app, over) = table(&[(Some(30), "portrait_bear"), (None, ""), (Some(31), "portrait_wolf")]);
-        assert_eq!(static_portrait(&rows, &app, &over, 30), None);
-        assert_eq!(
-            static_portrait(&rows, &app, &over, 31).as_deref(),
-            Some("portrait_wolf")
-        );
-        // A table of one row has nothing from index 1 on (`CMP EBX, EBP`, `JLE`, 0x007F47AC).
-        let (rows, app, over) = table(&[(Some(30), "portrait_bear")]);
-        assert_eq!(static_portrait(&rows, &app, &over, 30), None);
-    }
-
-    /// Render stops at the first row whose Appearance matches (0x007F47DF), and reads only that row's Override: a later
-    /// matching row with an Override is not reached when the first match's is empty.
-    #[test]
-    fn the_first_matching_row_settles_the_static_portrait() {
-        let (rows, app, over) = table(&[(None, ""), (Some(30), "first"), (Some(30), "second")]);
-        assert_eq!(static_portrait(&rows, &app, &over, 30).as_deref(), Some("first"));
-        let (rows, app, over) = table(&[(None, ""), (Some(30), ""), (Some(30), "second")]);
-        assert_eq!(static_portrait(&rows, &app, &over, 30), None);
-    }
-
-    /// A non-empty Override is the creature's portrait and nothing is rendered (0x007F47FE-0x007F4847).
-    #[test]
-    fn a_non_empty_override_is_the_portrait() {
-        let (rows, app, over) = table(&[(None, ""), (Some(12), "portrait_09")]);
-        assert_eq!(static_portrait(&rows, &app, &over, 12).as_deref(), Some("portrait_09"));
-    }
-
-    /// No row of the appearance, or a matching row's empty Override, leaves the creature to be rendered (0x007F4803 to
-    /// 0x007F485D).
-    #[test]
-    fn no_override_falls_through_to_the_render() {
-        let (rows, app, over) = table(&[(None, ""), (Some(12), ""), (Some(13), "portrait_09")]);
-        assert_eq!(static_portrait(&rows, &app, &over, 12), None);
-        assert_eq!(static_portrait(&rows, &app, &over, 14), None);
-        let none: Vec<usize> = Vec::new();
-        assert_eq!(static_portrait(&none, &app, &over, 12), None);
-    }
-
-    /// Appearance type 0 is searched like any other (0x007F47D4-0x007F47DB compare the cell with the type alone).
-    #[test]
-    fn appearance_0_is_searched_like_any_other() {
-        let (rows, app, over) = table(&[(None, ""), (Some(0), "portrait_00")]);
-        assert_eq!(static_portrait(&rows, &app, &over, 0).as_deref(), Some("portrait_00"));
-    }
-
-    /// A row whose Appearance cell read (slot +0x48, 0x007F47C2) does not return 1 is passed over (`CMP AL, 0x1`, `JNZ`,
-    /// 0x007F47C4), and the search goes on to the next row.
-    #[test]
-    fn a_row_with_no_appearance_never_matches() {
-        let (rows, app, over) = table(&[(None, ""), (None, "portrait_x"), (Some(5), "portrait_05")]);
-        assert_eq!(static_portrait(&rows, &app, &over, 5).as_deref(), Some("portrait_05"));
-    }
-
-    /// Render poses a figure by anim_base 678 for gender 2 and 677 for any other (0x007F48D3-0x007F48E1).
-    #[test]
-    fn the_expression_clip_follows_the_gender() {
-        assert_eq!(expression_clip(GENDER_FEMALE), EXPRESSION_CLIP_FEMALE);
-        assert_eq!(EXPRESSION_CLIP_FEMALE, 678);
-        assert_eq!(expression_clip(1), EXPRESSION_CLIP_MALE);
-        assert_eq!(EXPRESSION_CLIP_MALE, 677);
-        assert_eq!(expression_clip(0), EXPRESSION_CLIP_MALE);
-        assert_eq!(expression_clip(3), EXPRESSION_CLIP_MALE);
     }
 
     /// The paperdoll and the hero are framed by their own record (0x007F4954, 0x007F496E); every other creature by its row.

@@ -13,17 +13,18 @@ pub mod explore_actions;
 pub mod explore_targeting;
 pub(crate) mod functions;
 mod game_mode;
-pub(crate) mod gui;
+pub mod gui;
 pub(crate) mod levelup;
 pub mod load_slot;
 pub mod mode_effects;
 pub mod panels;
+pub mod portrait;
 pub(crate) mod quickbar;
 pub(crate) mod sound;
 pub mod target_cycle;
 pub mod views;
 use views::Invoke;
-pub(crate) mod worldmap;
+pub mod worldmap;
 
 #[cfg(test)]
 mod tests;

@@ -895,6 +895,21 @@ impl Functions<'_> {
     }
 }
 
+/// The world map's image for a table row's `Map` text: `<text>_<client language>.dds`, and `<text>_en-us.dds` only where the
+/// resource manager has no such resource (`MapObject::LoadFromResource` 0x007C8E40: the language string joined at 0x007C9019, the
+/// fall back to "en-us" where `HasResource` answers false, 0x007C914F).
+pub fn map_image_name(text: &str, language: &str, has: impl Fn(&str) -> bool) -> String {
+    let named = format!("{text}_{language}.dds");
+    if has(&named) {
+        named
+    } else {
+        format!("{text}_{FALLBACK_LANGUAGE}.dds")
+    }
+}
+
+/// The language a map image falls back to (0x007C914F, the string at the fall back's append).
+pub const FALLBACK_LANGUAGE: &str = "en-us";
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2047,4 +2062,16 @@ mod tests {
         w.refresh_player_pins();
         assert_eq!(w.interface.world_map.maps[&a].player, a_lot);
     }
+
+    #[test]
+    fn map_object_load_from_resource_names_the_image_by_the_client_language() {
+        assert_eq!(map_image_name("map_a", FIXTURE_LANGUAGE, |_| true), "map_a_fr-fr.dds");
+        assert_eq!(
+            map_image_name("map_a", FIXTURE_LANGUAGE, |f| f == "map_a_en-us.dds"),
+            "map_a_en-us.dds"
+        );
+    }
+
+    /// Fixture: a language the install may have a map image for.
+    const FIXTURE_LANGUAGE: &str = "fr-fr";
 }

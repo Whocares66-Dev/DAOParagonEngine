@@ -48,6 +48,8 @@ use bevy::render::renderer::{RenderDevice, RenderQueue};
 use bevy::render::texture::GpuImage;
 use bevy::render::view::Tonemapping;
 use bevy::render::{Render, RenderApp, RenderSystems};
+use paragon_core::portrait::DEFAULT_APPEARANCE_HEIGHT;
+use paragon_core::portrait::{FOV, framing};
 use paragon_gui::player::wgpu;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -58,58 +60,14 @@ const LAYER: usize = 2;
 const SIZE: (u32, u32) = (270, 459);
 /// The movies' picture the target is given as (0x007BC600's name).
 pub(crate) const PICTURE: &str = "paperdoll";
-/// The camera's vertical view in degrees outside character creation (`s_fovOutsideChargen` 0x00C0FD78).
-const FOV: f32 = 40.0;
-/// The margin over the distance that fits the subject (`s_fitMargin` 0x00C0FD64).
-const FIT_MARGIN: f32 = 1.1;
 /// The camera's pitch in degrees (`s_pitchDegrees` 0x00C0FD80): it looks down.
 const PITCH_DEGREES: f32 = -10.0;
-/// The subject's height is the appearance's `Height` times this (`UpdateCamera` 0x007B38A0, the double at 0x00AFEDB0, FMUL at 0x007B3C36).
-const SUBJECT_SCALE: f32 = 1.1;
-/// Half, the double at 0x00AE70F8 (the subject's half height, the view's half angle).
-const HALF: f32 = 0.5;
-/// Shale's subject height (`s_shaleSubjectHeight` 0x00B219C0).
-const SHALE_SUBJECT_HEIGHT: f32 = 2.1;
-/// The offset the look point takes for Shale (0x00B0839C).
-const SHALE_OFFSET: f32 = -0.1;
-/// The subject height of appearance type 0xE (0x00B219BC).
-const TYPE_E_SUBJECT_HEIGHT: f32 = 3.8;
 /// The appearance type with its own subject height (the compare with 0xE at 0x007B3B28).
 const TYPE_E: i32 = 0xE;
 /// A woman's gender byte (`SizeFromAprBase` 0x00748A7C: the compare with 2 picks the `Height_F` column).
 const GENDER_FEMALE: i32 = 2;
 /// The tag `UpdateCamera` compares the creature's with (`gen00fl_shale`).
 const SHALE_TAG: &str = "gen00fl_shale";
-/// The height `SizeFromAprBase` (0x00748A40) starts from where the apr_base row has none: 0x3FE66666.
-const DEFAULT_APPEARANCE_HEIGHT: f32 = 1.8;
-
-/// What `GUIPaperdoll::UpdateCamera` (0x007B38A0, preset 0, outside creation) works out of the subject: half its height (the look
-/// point's height over the feet), the look point's own offset, and the camera's distance from it: half the height over the
-/// tangent of half the field of view, times the fit margin. The model's bounding box (`GetWorldBoundingBoxCorners`
-/// 0x00543010, whose half width the engine adds to the distance) is not used: a character's gives none, as the running game's
-/// inventory shows (the figure fills 85% of the window, which the formula without the box gives).
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct Framing {
-    half: f32,
-    offset: f32,
-    distance: f32,
-}
-
-fn framing(appearance_height: f32, shale: bool, type_e: bool) -> Framing {
-    let (subject, offset) = if shale {
-        (SHALE_SUBJECT_HEIGHT, SHALE_OFFSET)
-    } else if type_e {
-        (TYPE_E_SUBJECT_HEIGHT, 0.0)
-    } else {
-        (appearance_height * SUBJECT_SCALE, 0.0)
-    };
-    let half = subject * HALF;
-    Framing {
-        half,
-        offset,
-        distance: half / (FOV.to_radians() * HALF).tan() * FIT_MARGIN,
-    }
-}
 
 pub struct PaperdollPlugin;
 
@@ -491,19 +449,6 @@ fn paperdoll(
 mod tests {
     use super::*;
 
-    /// Fixture: how far a float round trip may be from its value.
-    const TOLERANCE: f32 = f32::EPSILON * 64.0;
-
-    /// `UpdateCamera` 0x007B38A0: the camera stands back by half the subject over the tangent of half the field of view, times the fit.
-    #[test]
-    fn the_distance_fits_half_the_subject_in_half_the_view() {
-        let f = framing(DEFAULT_APPEARANCE_HEIGHT, false, false);
-        assert_eq!(f.half, DEFAULT_APPEARANCE_HEIGHT * SUBJECT_SCALE * HALF);
-        // Half the view's angle seen from the distance spans half the subject over the fit.
-        assert!(((FOV.to_radians() * HALF).tan() * f.distance - f.half * FIT_MARGIN).abs() < TOLERANCE);
-        assert_eq!(f.offset, 0.0);
-    }
-
     /// `GUIPaperdoll::BindToMovie` 0x007BC600 asks `GuiMovie::BindRenderTargetImage` 0x0051A5D0 for a target of the
     /// paperdoll's size (+0x2D4, +0x2D8, 0x007BC667): the texture given the movie's picture is made that size. Checked on
     /// the descriptor, not on a device: a software adapter made on a test thread beside others crashed the test binary.
@@ -546,15 +491,5 @@ mod tests {
         target.set_figure(Some(first));
         target.set_figure(Some(second));
         assert_eq!(target.0.lock().unwrap().figure, Some(second));
-    }
-
-    /// Shale and appearance type 0xE have subject heights of their own, and Shale's look point is lowered.
-    #[test]
-    fn shale_and_the_tall_type_take_their_own_subjects() {
-        let shale = framing(DEFAULT_APPEARANCE_HEIGHT, true, false);
-        assert_eq!((shale.half, shale.offset), (SHALE_SUBJECT_HEIGHT * HALF, SHALE_OFFSET));
-        let tall = framing(DEFAULT_APPEARANCE_HEIGHT, false, true);
-        assert_eq!((tall.half, tall.offset), (TYPE_E_SUBJECT_HEIGHT * HALF, 0.0));
-        assert!(tall.distance > shale.distance);
     }
 }

@@ -261,6 +261,7 @@ pub use interface::{
     AlertRequest, ConversationRequest, FloatyRequest, GameMode, Interface, Popup, QuestBanner, QuestNotice,
     may_autosave,
 };
+pub use interface::{gui as gui_rules, portrait, worldmap as worldmap_rules};
 pub use items::can_use::{
     EquipmentLayout, IGNORE_REQUIREMENTS, RESTRICTION, RequirementsCreature, equipment_layout, get_item_requirements,
     get_item_requirements_ids, has_item_ability, item_requirement, item_restriction_answer, meets_item_requirement,

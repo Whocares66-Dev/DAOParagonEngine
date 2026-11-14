@@ -33,6 +33,8 @@ use bevy::window::PrimaryWindow;
 use daolib_sys::{Creature, Item, ItemLoc, ItemText, Placeable, PlaceableLoc, Store};
 use paragon_core::GameMode;
 use paragon_core::chargen::{AssignAbility, AssignAttribute, Select, SelectKind, SelectStep};
+use paragon_core::gui_rules::{changes_hero, keeps_world_map_up, levelup_target, unescape};
+pub(crate) use paragon_core::gui_rules::{first_prereq_of, handle_message_show_container_gui_message};
 use paragon_gui::atlas::Atlases;
 use paragon_gui::gfx;
 use paragon_gui::keys::{self, RawKey};
@@ -1152,18 +1154,6 @@ fn announce_selection_change(mut world: ResMut<ScriptWorld>, mut changed: Messag
     }
 }
 
-/// `GUI::DragonAgeGUISystem::HandleMessage_ShowContainerGUIMessage` 0x0060C670: OpenInventory's container message
-/// becomes a ShowInventoryGUIMessage with its container flag set (0x0060C6B3), so the inventory (scene 8) opens as the
-/// container's view. The panel gets the message's own canAdd byte (+8, copied to +0xC at 0x0060C6BC, which 0x0060C530
-/// hands scene 8's +0x24C) for any container, a creature or a store as well as a placeable, and not the placeable's
-/// +0x618. Here: the container OpenInventory opened, while it is still there, with that byte.
-pub(crate) fn handle_message_show_container_gui_message(w: &paragon_core::World) -> Option<(u32, bool)> {
-    w.interface
-        .open_container
-        .filter(|c| w.get(*c).is_some())
-        .map(|c| (c, w.interface.open_container_can_add))
-}
-
 fn refresh_tree(
     mut selection_changes: MessageReader<SelectionChanged>,
     tree: Res<SharedTree>,
@@ -2036,18 +2026,6 @@ fn cell_as_string(
     }
 }
 
-/// The steps `FirstPrereqOf` gives `FindPrereqRoot` (`PUSH 0x14` at 0x00716029).
-const FIRST_PREREQ_OF_STEPS: i32 = 20;
-
-/// `GuiFSCommand::FirstPrereqOf` 0x00715F70, "<ability>": the base of the ability's line,
-/// `GuiAbilityRecords::FindPrereqRoot(id, 20)` 0x0062CD20 ([`paragon_core::prereq_root`]), the unsigned id the movie gets
-/// back as a number (0x0071603A..0x00716040). The id comes from a stream's `operator>>` as an unsigned int (0x00716020),
-/// which leaves its preset 0 (0x00716018) when it finds no number, so it answers 0's line.
-pub(crate) fn first_prereq_of(data: &dyn paragon_core::Data, args: &str) -> u32 {
-    let id = paragon_core::read_unsigned(&mut { args }).unwrap_or(0);
-    paragon_core::prereq_root(data, id, FIRST_PREREQ_OF_STEPS)
-}
-
 /// `GuiFSCommand::SetCursor` 0x0051C420: the movie's cursor (+0xE4, 0x0051C474) becomes the command's whole argument as it
 /// is, empty included, in place of what it last asked for; no other movie's is touched and nothing is answered.
 pub(crate) fn gui_fs_command_set_cursor(tree: &mut Tree, movie: &str, args: &str) {
@@ -2804,36 +2782,6 @@ impl Host for Hook {
             }
         }
     }
-}
-
-/// ActionScript's `escape` undone: `%XX` and `%uXXXX`.
-fn unescape(text: &str) -> String {
-    let chars: Vec<char> = text.chars().collect();
-    let mut out = String::new();
-    let mut i = 0;
-    while i < chars.len() {
-        let hex = |from: usize, n: usize| -> Option<u32> {
-            let s: String = chars.get(from..from + n)?.iter().collect();
-            u32::from_str_radix(&s, 16).ok()
-        };
-        if chars[i] == '%' {
-            if chars.get(i + 1) == Some(&'u')
-                && let Some(c) = hex(i + 2, 4).and_then(char::from_u32)
-            {
-                out.push(c);
-                i += 6;
-                continue;
-            }
-            if let Some(c) = hex(i + 1, 2).and_then(char::from_u32) {
-                out.push(c);
-                i += 3;
-                continue;
-            }
-        }
-        out.push(chars[i]);
-        i += 1;
-    }
-    out
 }
 
 /// The screen a movie is the scene of (none for a HUD movie).
@@ -4064,21 +4012,6 @@ fn portrait_talk(
 /// before it sends `CharGenSelectName`.
 const TEMP_CHAR_NAME: &str = "GUICharGen.TempCharName";
 
-/// Whether a creation screen's message raises an event that changes the hero (its choices, points and abilities).
-fn changes_hero(message: &str) -> bool {
-    matches!(
-        message.split_once(' ').map_or(message, |(name, _)| name),
-        "GUICharGen.CharGenStart"
-            | "GUICharGen.CharGenSelectGender"
-            | "GUICharGen.CharGenSelectRace"
-            | "GUICharGen.CharGenSelectClass"
-            | "GUICharGen.CharGenSelectSpecialization"
-            | "GUICharGen.CharGenSelectBackground"
-            | "GUICharGen.CharGenAssignAttribute"
-            | "GUICharGen.CharGenAssignAbility"
-    )
-}
-
 /// The tree's `front_end` once creation is over and the game is under way (tree.rs): what the loading mode creation's end
 /// asks for (`SetGameMode(9, ..)` at 0x007FCB35, in `HandleMessage_CharGenEndMessage` 0x007FCA90) leaves the front end in.
 const FRONT_END_GAME: u8 = 2;
@@ -4943,21 +4876,6 @@ fn screen_message(
     true
 }
 
-/// The creature `GoToLevelUp` (0x0060C700) raises its event for: the controlled one where the message's flag is set and that
-/// creature's +0xB84 says it may, else the message's where it can level up.
-fn levelup_target(
-    controlled: u32,
-    controlled_may: bool,
-    flagged: bool,
-    asked: Option<u32>,
-    can_level_up: impl Fn(u32) -> bool,
-) -> Option<u32> {
-    if controlled_may && flagged {
-        return Some(controlled);
-    }
-    asked.filter(|c| can_level_up(*c))
-}
-
 /// The level-up's list of a type for a creature, made by paragon-core's `ability_chains` (the one rule of what it has and can
 /// learn) and served under `CharGenCreature.Stats`. The handlers' `GetCreatureById` (0x005D58C0) is called at 0x007180A0
 /// (`GameModeGUI::HandleMessage_FindAbilityChainsMessage` 0x00718090) and at 0x0071945F (`GameModeCharGen`'s 0x00719450).
@@ -5376,14 +5294,6 @@ pub(crate) fn pop_full_screens(t: &mut Tree) {
     t.store = None;
     t.chanters = None;
     t.crafting = None;
-}
-
-/// Whether a load leaves GameModeGUI's `+0x95` cleared: `GameModeLoading::SetLoadKind` (0x006C63F0, for the kinds 4, 5 and 7 at
-/// 0x006C647A, 0x006C64AC and 0x006C64CF) calls `UseWorldMapAsScreen` (0x006C6060), which clears it only with the world map's
-/// scene shown (+0xBC, 0x006C607C) and a travel state (`WorldMap::GetTravelState`) that is not 0 (0x006C608E): then the leave
-/// pops nothing. Any other load's pops every screen.
-fn keeps_world_map_up(world_map_kind: bool, map_shown: bool, travel_state: u8) -> bool {
-    world_map_kind && map_shown && travel_state != 0
 }
 
 /// A full-screen screen up runs GameModeGUI (3, #202): its coming enters the mode (`World::enter_gui_mode`, 0x007187D0,
@@ -6131,15 +6041,6 @@ mod tests {
         assert!(matches!(answer, ExternalValue::Undefined));
     }
 
-    /// A world with the hero, a chest (placeable) and a store, none of them opened.
-    fn containers() -> (paragon_core::World, u32, u32, u32) {
-        let mut w = paragon_core::World::default();
-        let hero = w.hero();
-        let chest = w.add(paragon_core::ObjectType::Placeable, "chest", "", 0, [0.0; 3]);
-        let store = w.add(paragon_core::ObjectType::Store, "store", "", 0, [0.0; 3]);
-        (w, hero, chest, store)
-    }
-
     /// The app with the frame's quit check alone, over `tree`.
     fn quit_app(tree: &SharedTree) -> App {
         let mut app = App::new();
@@ -6297,57 +6198,6 @@ mod tests {
         assert_eq!(t.count("GUIStore.StoreView"), 0);
     }
 
-    /// 0x0060C670 sets the container flag (0x0060C6B3): the inventory opens as the view of the message's object.
-    #[test]
-    fn handle_message_show_container_gui_message_0x0060c670_shows_the_messages_container() {
-        let (mut w, _, chest, _) = containers();
-        assert_eq!(handle_message_show_container_gui_message(&w), None);
-        w.interface.open_container = Some(chest);
-        w.interface.open_container_can_add = true;
-        assert_eq!(handle_message_show_container_gui_message(&w), Some((chest, true)));
-    }
-
-    /// The panel's canAdd is the message's byte (+8 to +0xC, 0x0060C6BC) for a creature or a store too, not only a
-    /// placeable: a store or the hero opened read-only shows read-only.
-    #[test]
-    fn handle_message_show_container_gui_message_0x0060c670_hands_the_messages_can_add_for_any_container() {
-        let (mut w, hero, _, store) = containers();
-        for c in [store, hero] {
-            w.interface.open_container = Some(c);
-            w.interface.open_container_can_add = false;
-            assert_eq!(handle_message_show_container_gui_message(&w), Some((c, false)));
-            w.interface.open_container_can_add = true;
-            assert_eq!(handle_message_show_container_gui_message(&w), Some((c, true)));
-        }
-    }
-
-    /// The byte is the message's, not the placeable's +0x618: a chest marked cannot-add (a body bag's decay) opened with
-    /// canAdd 1 shows can-add, and one marked can-add opened with 0 shows read-only.
-    #[test]
-    fn handle_message_show_container_gui_message_0x0060c670_ignores_the_placeables_own_flag() {
-        let (mut w, _, chest, _) = containers();
-        w.get_mut(chest).unwrap().state.insert("cannot_add_items", 1);
-        w.interface.open_container = Some(chest);
-        w.interface.open_container_can_add = true;
-        assert_eq!(handle_message_show_container_gui_message(&w), Some((chest, true)));
-        w.get_mut(chest).unwrap().state.insert("cannot_add_items", 0);
-        w.interface.open_container_can_add = false;
-        assert_eq!(handle_message_show_container_gui_message(&w), Some((chest, false)));
-    }
-
-    /// A later message replaces the earlier one: the same container opened again with another canAdd shows the latest.
-    #[test]
-    fn handle_message_show_container_gui_message_0x0060c670_takes_the_latest_can_add() {
-        let (mut w, _, chest, store) = containers();
-        w.interface.open_container = Some(chest);
-        w.interface.open_container_can_add = true;
-        assert_eq!(handle_message_show_container_gui_message(&w), Some((chest, true)));
-        w.interface.open_container_can_add = false;
-        assert_eq!(handle_message_show_container_gui_message(&w), Some((chest, false)));
-        w.interface.open_container = Some(store);
-        assert_eq!(handle_message_show_container_gui_message(&w), Some((store, false)));
-    }
-
     /// `RegisterHandler_StartDraggingMessage` 0x0060F9A0: `StartDraggingMessage` is registered to
     /// `HandleMessage_StartDraggingMessage` 0x0060F3D0 (stored at 0x0060F9BF, registered at 0x0060FA25), so the message is
     /// handled and the external drag begins: `GUI.Dragging` set and the host asked to begin.
@@ -6499,17 +6349,6 @@ mod tests {
         assert!(kept_movie("create_movie_view_failed.gfx", fail).is_err());
         assert!(kept_movie("create_movie_view_failed.gfx", fail).is_err());
         assert_eq!(made.get(), 1);
-    }
-
-    /// `UseWorldMapAsScreen` 0x006C6060: only a map shown with a travel state clears GameModeGUI's +0x95 for a load of kind 4, 5 or 7;
-    /// a load of any other kind, or with no travel, is popped by the leave.
-    #[test]
-    fn a_load_keeps_the_world_map_up_only_with_a_travel() {
-        use paragon_core::TRAVEL_STATE_EVENT;
-        assert!(keeps_world_map_up(true, true, TRAVEL_STATE_EVENT));
-        assert!(!keeps_world_map_up(true, true, 0), "no travel: popped");
-        assert!(!keeps_world_map_up(true, false, TRAVEL_STATE_EVENT), "map not shown");
-        assert!(!keeps_world_map_up(false, true, TRAVEL_STATE_EVENT), "another kind");
     }
 
     /// The front end run for one frame on a StartCharGen level-up request (mode 1) for `creature`, with the creature's
@@ -6685,19 +6524,6 @@ mod tests {
             t.screen = s;
             assert!(t.is_full_screen_panel_shown(), "{s:?}");
         }
-    }
-
-    #[test]
-    fn a_level_up_goes_to_who_the_handler_says() {
-        let yes = |_| true;
-        let no = |_| false;
-        // The alert's flag and the controlled creature's own may: the controlled one.
-        assert_eq!(levelup_target(1, true, true, Some(2), no), Some(1));
-        // The record's button, or a controlled creature that may not: the message's, if it can.
-        assert_eq!(levelup_target(1, true, false, Some(2), yes), Some(2));
-        assert_eq!(levelup_target(1, false, true, Some(2), yes), Some(2));
-        assert_eq!(levelup_target(1, true, false, Some(2), no), None);
-        assert_eq!(levelup_target(1, false, false, None, yes), None);
     }
 
     #[test]
@@ -6943,8 +6769,6 @@ mod tests {
         assert!(!world_map_refused(Some(Screen::WorldMap), Screen::WorldMap, 0));
         assert!(!world_map_refused(Some(Screen::Map), Screen::None, 0));
     }
-
-    use super::*;
 
     use paragon_core::views::BookBack;
 
@@ -7501,73 +7325,5 @@ mod tests {
         pop_full_screens(&mut t);
         assert_eq!(t.finishing, [Screen::Store]);
         assert!(!t.closing);
-    }
-
-    /// Fixture: one ability line, rows `from..=to` of abi_base each with a GUI record (GUIType 1, whose guitypes row has
-    /// CombatTraining), each row's PrereqAbility the one before it, `from` the root.
-    struct Line {
-        from: i32,
-        to: i32,
-    }
-
-    impl paragon_core::Data for Line {
-        fn m2da_int(&self, table: i32, column: &str, row: i32, _file: &str) -> Option<i32> {
-            let held = (self.from..=self.to).contains(&row);
-            match (table, column) {
-                (1, "GUIType") if held => Some(1),
-                (1, "PrereqAbility") if held => Some(if row == self.from { 0 } else { row - 1 }),
-                (0x6F, "CombatTraining") if row == 1 => Some(0),
-                _ => None,
-            }
-        }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
-    }
-
-    /// 0x00715F70: the root of the ability's prerequisite line.
-    #[test]
-    fn first_prereq_of_0x00715f70_answers_the_root_of_the_line() {
-        let d = Line { from: 100, to: 103 };
-        assert_eq!(first_prereq_of(&d, "103"), 100);
-        assert_eq!(first_prereq_of(&d, "101"), 100);
-        assert_eq!(first_prereq_of(&d, "100"), 100);
-    }
-
-    /// 0x00716029: at most 20 steps up the line.
-    #[test]
-    fn first_prereq_of_0x00715f70_walks_at_most_twenty_steps() {
-        let d = Line { from: 100, to: 130 };
-        assert_eq!(first_prereq_of(&d, "130"), 130 - FIRST_PREREQ_OF_STEPS as u32);
-        assert_eq!(first_prereq_of(&d, "120"), 100);
-    }
-
-    /// 0x00716018: an argument with no number leaves the id 0, so 0's line is answered, whatever follows.
-    #[test]
-    fn first_prereq_of_0x00715f70_unread_id_answers_zeros_line() {
-        let d = Line { from: 0, to: 3 };
-        assert_eq!(first_prereq_of(&d, ""), 0);
-        assert_eq!(first_prereq_of(&d, "abc 3"), 0);
-        let d = Line { from: 100, to: 103 };
-        assert_eq!(first_prereq_of(&d, "abc 103"), 0);
-    }
-
-    /// 0x00454190: blanks skipped, the digits up to the first other character.
-    #[test]
-    fn first_prereq_of_0x00715f70_reads_the_id_as_a_stream() {
-        let d = Line { from: 100, to: 103 };
-        assert_eq!(first_prereq_of(&d, "  103"), 100);
-        assert_eq!(first_prereq_of(&d, "103xyz"), 100);
-    }
-
-    /// 0x0071603A..0x00716040: the answer is unsigned; an id past 2^31 (or "-1", read as 0xFFFFFFFF) is answered as it is.
-    #[test]
-    fn first_prereq_of_0x00715f70_answers_unsigned() {
-        let d = Line { from: 100, to: 103 };
-        assert_eq!(first_prereq_of(&d, "2147483648"), 2_147_483_648);
-        assert_eq!(first_prereq_of(&d, "-1"), u32::MAX);
     }
 }

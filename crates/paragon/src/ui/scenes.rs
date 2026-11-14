@@ -40,6 +40,7 @@
 use crate::ui::gui::{Cx, SharedTree};
 use crate::ui::tree::Screen;
 use bevy::prelude::*;
+use paragon_core::gui_rules::edges;
 
 /// What the engine does as a scene comes up or goes.
 pub(crate) type Hook = fn(&mut Cx);
@@ -220,20 +221,6 @@ pub(crate) fn of_movie(movie: &str) -> Screen {
         .skip(1)
         .find(|d| d.movie == movie)
         .map_or(Screen::None, |d| d.screen)
-}
-
-/// The rows of the screens that went and that came between `was` and `now`, which becomes `was`.
-fn edges(was: &mut [bool], now: &[bool]) -> (Vec<usize>, Vec<usize>) {
-    let (mut gone, mut came) = (Vec::new(), Vec::new());
-    for (i, (w, n)) in was.iter_mut().zip(now).enumerate() {
-        if *w && !n {
-            gone.push(i);
-        } else if !*w && *n {
-            came.push(i);
-        }
-        *w = *n;
-    }
-    (gone, came)
 }
 
 /// The scene hooks, run as a screen comes up or goes: the closes first (the engine closes the full-screen screens up before it
