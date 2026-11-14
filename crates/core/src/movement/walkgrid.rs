@@ -2918,6 +2918,19 @@ pub(crate) mod tests {
         assert_eq!(g.light_subset(Vec2::ZERO), None);
     }
 
+    /// `GetCellData` (0x00A46870) hands on what `GetLightSubset` (0x00A49010) answers: no subset for a cell past the grid's
+    /// far edge (0x00A49029, 0x00A49030) and for a grid with no subset list (0x00A4905B), the cell's index otherwise.
+    #[test]
+    fn get_cell_data_0x00a46870_light_subset_is_none_past_the_far_edge_or_without_a_list() {
+        let mut g = make(vec![0u8; 4], 2);
+        g.light_subsets = Arc::new(vec![1, 2, 3, 4]);
+        assert_eq!(g.light_subset(Vec2::new(0.75, 0.75)), Some(4));
+        assert_eq!(g.light_subset(Vec2::new(5.0, 0.25)), None);
+        assert_eq!(g.light_subset(Vec2::new(0.25, 5.0)), None);
+        g.light_subsets = Arc::new(Vec::new());
+        assert_eq!(g.light_subset(Vec2::new(0.75, 0.75)), None);
+    }
+
     /// `GetCellHeight` (0x00A473A0): a point below the grid's base reads its first row and column (`RowOfPoint` 0x00A4942F
     /// takes a negative cell as 0); one past its far edge, or a grid with no heights, reads 0 (`CellHeight` 0x00A492E6,
     /// 0x00A492DD).

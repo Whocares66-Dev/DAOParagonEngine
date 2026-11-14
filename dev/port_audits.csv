@@ -558,9 +558,6 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0064BC00,HostilityRow::AddHostileGroup,changed,False,True,b1-1112-233108-10424,0.67,2.4
 0x0064BD20,HostilityRow::Load,changed,False,True,b1-1112-233108-10424,0.81,2.8
 0x0064BDE0,AIMaster::InitHostilityTable,changed,False,,b6-1114-123906-26884,0.16,0.6
-0x0064BE80,AIMaster::ClearHostility,changed,False,,b6-1114-130809-29620,0.29,1.0
-0x0064BF00,AIMaster::FindOrCreateHostilityRow,changed,True,,b6-1114-130809-29620,1.16,3.0
-0x0064C310,GroupHostility::Load,changed,True,,b6-1114-130809-29620,1.32,3.4
 0x0064DC00,GUI::ShowContainerGUIMessage::ForScript_OpenInventory,changed,True,True,b5-1112-204331-10424,1.34,1.8
 0x0064F5D0,DisplayFloatyMessage::DisplayFloatyMessage_FromArgs,changed,True,True,b2-1112-200117-49168,0.84,3.7
 0x00650F70,General::Token::GetValue,changed,False,True,b5-1112-163542-48472,1.79,70.1
@@ -592,8 +589,6 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00694E50,CCCreature::AnimationLength,changed,True,False,b5-1114-113228-26000,4.5,7.6
 0x00694E70,CCCreature::HasAnimation,changed,False,,b5-1114-122057-26884,0.54,1.1
 0x00695180,CCObject::Area,changed,True,False,b6-1114-113346-26000,2.41,4.6
-0x006951C0,CCObject::GetShownInRoom,changed,False,,b6-1114-130809-29620,0.28,0.7
-0x00695240,CCObject::GetUnavailableLevels,changed,True,,b6-1114-130809-29620,2.09,4.1
 0x00695320,CCObject::PersonalSpaces,changed,True,False,b3-1114-113533-26000,2.01,3.6
 0x006953D0,CCObject::GetInteractionRadius,changed,True,True,b2-1114-103741-26000,0.59,1.9
 0x006953E0,EffectMatcher::InvalidWordIs,changed,True,True,b1-1114-113204-26000,1.25,2.6
@@ -1137,6 +1132,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00A457E0,Pathfinding::MapAbstractionSearchEnvironment::Cost,changed,True,,b1-1114-125237-26884,2.49,4.6
 0x00A45F20,Pathfinding::MapAbstractionSearchEnvironment::GetSuccessors,changed,True,False,b1-1113-030040-28440,3.64,9.7
 0x00A46710,Pathfinding::World::CanWalkStraight,changed,True,False,b2-1114-110310-26000,3.24,6.5
+0x00A46870,Pathfinding::World::GetCellData,changed,True,,b10-1114-135639-32464,1.37,2.5
 0x00A469C0,Pathfinding::World::StampCreature,changed,False,,b3-1114-122057-26884,1.0,3.4
 0x00A46FC0,Pathfinding::Grid::CircleClear,changed,True,False,b4-1112-151136-22880,11.16,38.5
 0x00A471E0,Pathfinding::Grid::TriangleClear,failed,True,True,b4-1112-151136-22880,7.86,11.3
