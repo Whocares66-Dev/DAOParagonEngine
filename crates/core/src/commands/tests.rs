@@ -953,6 +953,198 @@ fn remove_from_area_0x00697060_queues_exit_for_the_controlled_creature_alone() {
     assert!(w.has_queued(crate::vm::events::EXIT));
 }
 
+/// A creature in `creature`'s area with a PlayAnimation under way: a command that gives way to a hard clear alone
+/// (`interruptible`, ClearCurrentCommand 0x0073C77F).
+fn playing(w: &mut World) -> u32 {
+    let c = creature(w);
+    let play = call(w, c, COMMAND_PLAY_ANIMATION, &[I(640), I(1), I(0), I(1)]).remove(0);
+    add(w, c, &play);
+    w.start_next(c);
+    assert!(w.get(c).unwrap().current.is_some());
+    c
+}
+
+/// `CCCreature::RemoveFromArea` (0x006B6E60): the creature's barks end, `CAmbientDialogManager::Clear(id, 0, 1)` with the
+/// voice's fade cut (CALL 0x006B6E81); `Clear` of the same creature already asked is the same request.
+#[test]
+fn remove_from_area_0x006b6e60_ends_the_creatures_barks() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    crate::commands::functions::remove_from_area(&mut Functions::new(&mut w), c);
+    assert_eq!(w.bark_clears, [crate::conversation::BarkClear::of(c, true)]);
+    crate::commands::functions::remove_from_area(&mut Functions::new(&mut w), c);
+    assert_eq!(w.bark_clears, [crate::conversation::BarkClear::of(c, true)]);
+}
+
+/// `CCCreature::RemoveFromArea` (0x006B6E60): the creature's movement path is cleared (`MovementPath::Clear` on its
+/// `Movement`, CALL 0x006B6E93), whether or not it is in an area.
+#[test]
+fn remove_from_area_0x006b6e60_clears_the_movement_path() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let d = w.add(ObjectType::Creature, "d", "d", OBJECT_INVALID, Vec3::ZERO);
+    crate::commands::functions::remove_from_area(&mut Functions::new(&mut w), c);
+    crate::commands::functions::remove_from_area(&mut Functions::new(&mut w), d);
+    assert_eq!(w.path_clears, [c, d]);
+}
+
+/// `CCCreature::RemoveFromArea` (0x006B6E60): a creature in an area (slot 0xA0 non-null, `JZ` at 0x006B6EA6) has its commands
+/// cleared hard (`ForScript_ClearAllCommands(1, 0)`, CALL 0x006B6EB6): even a PlayAnimation under way, which a soft clear leaves,
+/// ends as cleared. The answer is whether one was.
+#[test]
+fn remove_from_area_0x006b6e60_clears_the_commands_hard_in_an_area() {
+    let mut w = World::default();
+    let c = playing(&mut w);
+    assert!(crate::commands::functions::remove_from_area(
+        &mut Functions::new(&mut w),
+        c
+    ));
+    assert!(w.get(c).unwrap().current.is_none());
+    w.advance_step();
+    assert_eq!(completions(&mut w).iter().map(|e| e.1).collect::<Vec<_>>(), [CLEARED]);
+}
+
+/// `CCCreature::RemoveFromArea` (0x006B6E60): a creature in no area (`GetArea` null, `JZ` at 0x006B6EA6 past the clear) keeps its
+/// commands, and the answer is that none was cleared.
+#[test]
+fn remove_from_area_0x006b6e60_keeps_the_commands_of_a_creature_in_no_area() {
+    let mut w = World::default();
+    let c = playing(&mut w);
+    w.get_mut(c).unwrap().area = OBJECT_INVALID;
+    assert!(!crate::commands::functions::remove_from_area(
+        &mut Functions::new(&mut w),
+        c
+    ));
+    assert!(w.get(c).unwrap().current.is_some());
+}
+
+/// `CCCreature::RemoveFromArea` (0x006B6E60): `ReattachAreasOfEffect` with the area -1 (CALL 0x006B6ED2) finds no area, so the
+/// creature's regions are set to none: EXIT is queued to each it was in (0x006AE100), and it is listed in none.
+#[test]
+fn remove_from_area_0x006b6e60_leaves_every_region_with_exit() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let area = w.get(c).unwrap().area;
+    let region = w.add(ObjectType::AreaOfEffect, "r", "r", area, Vec3::ZERO);
+    w.get_mut(region).unwrap().aoe = Some(crate::AoeData {
+        shape: b'S',
+        radius: 3.0,
+        ..crate::AoeData::default()
+    });
+    w.get_mut(c).unwrap().creature.regions = vec![region];
+    crate::commands::functions::remove_from_area(&mut Functions::new(&mut w), c);
+    assert!(w.get(c).unwrap().creature.regions.is_empty());
+    let exits: Vec<_> = crate::test_support::events(&mut w)
+        .into_iter()
+        .filter(|e| e.1 == crate::vm::events::EXIT)
+        .map(|e| (e.0, e.2))
+        .collect();
+    assert_eq!(exits, [(region, region)]);
+}
+
+/// `CCCreature::RemoveFromArea` (0x006B6E60): each area of effect the creature holds (+0xB9C) is taken out of its area (slot
+/// 0xFC, CALL EAX at 0x006B6F32: `CCAreaOfEffectObject::RemoveFromArea` 0x007E5670), which sends EXIT to the creatures listed
+/// in it and inside: they are listed in it no longer. An area of effect another creature holds is left alone.
+#[test]
+fn remove_from_area_0x006b6e60_takes_its_areas_of_effect_out_of_the_area() {
+    let mut w = World::default();
+    let owner = creature(&mut w);
+    let area = w.get(owner).unwrap().area;
+    w.get_mut(owner).unwrap().position = Vec3::new(10.0, 0.0, 0.0);
+    let other = w.add(ObjectType::Creature, "o", "o", area, Vec3::new(-10.0, 0.0, 0.0));
+    let inside = w.add(ObjectType::Creature, "i", "i", area, Vec3::new(1.0, 0.0, 0.0));
+    let aoe_of = |w: &mut World, holder: u32| {
+        let aoe = w.add(ObjectType::AreaOfEffect, "", "", area, Vec3::ZERO);
+        w.get_mut(aoe).unwrap().aoe = Some(crate::AoeData {
+            shape: b'S',
+            radius: 3.0,
+            owner: holder,
+            ..crate::AoeData::default()
+        });
+        aoe
+    };
+    let held = aoe_of(&mut w, owner);
+    let others = aoe_of(&mut w, other);
+    crate::enter_regions(&mut w, inside, vec![held, others]);
+    assert_eq!(w.get(inside).unwrap().creature.regions, [held, others]);
+    crate::commands::functions::remove_from_area(&mut Functions::new(&mut w), owner);
+    assert_eq!(w.get(inside).unwrap().creature.regions, [others]);
+}
+
+/// `CCCreature::RemoveFromArea` (0x006B6E60), reached by `CCObject::SetLocation` (0x00696FB4): the equipped items' effects are
+/// switched off (`SetEquippedItemsEffectsActive(false)`, CALL 0x006B6F44: each item's `RemoveAllEffects`, the effect kept and
+/// its visual stopped), for a creature in an area and one in none alike.
+#[test]
+fn remove_from_area_0x006b6e60_switches_off_the_equipped_items_effects() {
+    use crate::effects::TYPE_VISUAL_EFFECT;
+    /// Fixture: the equipment slot the item is worn in.
+    const SLOT: i32 = 3;
+    for in_area in [true, false] {
+        let mut w = World::default();
+        let c = creature(&mut w);
+        if !in_area {
+            w.get_mut(c).unwrap().area = OBJECT_INVALID;
+        }
+        let item = w.add(ObjectType::Item, "i", "i", OBJECT_INVALID, Vec3::ZERO);
+        w.get_mut(c).unwrap().equipped.insert(SLOT, item);
+        w.get_mut(item).unwrap().effects.push(crate::effects::EffectData {
+            id: 1,
+            kind: TYPE_VISUAL_EFFECT,
+            duration_type: 3,
+            creator: item,
+            ints: vec![77],
+            ..Default::default()
+        });
+        crate::commands::functions::set_location(
+            &mut Functions::new(&mut w),
+            c,
+            OBJECT_INVALID,
+            Vec3::ZERO,
+            SET_LOCATION_MODE_MOVE,
+        );
+        let effects = &w.get(item).unwrap().effects;
+        assert_eq!(effects.len(), 1, "kept, in an area: {in_area}");
+        assert!(effects[0].visual_stopped, "in an area: {in_area}");
+    }
+}
+
+/// `CCCreature::RemoveFromArea` (0x006B6E60) ends in `CCObject::RemoveFromArea` (CALL 0x006B6F4B): the controlled creature's EXIT
+/// is queued to the area and it is left in no area. Its commands are cleared before that, while it is still in the area
+/// (0x006B6EA6 before 0x006B6F4B).
+#[test]
+fn remove_from_area_0x006b6e60_clears_the_commands_before_leaving_the_area() {
+    let mut w = World::default();
+    let (c, _, _) = controlled_in_area(&mut w);
+    let play = call(&mut w, c, COMMAND_PLAY_ANIMATION, &[I(640), I(1), I(0), I(1)]).remove(0);
+    add(&mut w, c, &play);
+    w.start_next(c);
+    assert!(w.get(c).unwrap().current.is_some());
+    crate::commands::functions::set_location(
+        &mut Functions::new(&mut w),
+        c,
+        OBJECT_INVALID,
+        Vec3::ZERO,
+        SET_LOCATION_MODE_MOVE,
+    );
+    let o = w.get(c).unwrap();
+    assert!(o.current.is_none(), "cleared while it was in the area");
+    assert_eq!(o.area, OBJECT_INVALID);
+    assert!(w.has_queued(crate::vm::events::EXIT));
+}
+
+/// `CCCreature::RemoveFromArea` (0x006B6E60): its last step resets the creature's root motion (`ResetRootMotion` 0x006A2150, CALL
+/// 0x006B6F52), asked of the host.
+#[test]
+fn remove_from_area_0x006b6e60_resets_the_root_motion() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    crate::commands::functions::remove_from_area(&mut Functions::new(&mut w), c);
+    assert_eq!(
+        w.sync_requests,
+        [crate::animation::sync_align::SyncRequest::ResetRootMotion(c)]
+    );
+}
+
 /// `CCObject::SetLocation` (0x00696F90) with an area: the position is set (`SetPosition(position, 1)`, 0x00696FD4), whether the
 /// object was taken out or not.
 #[test]
