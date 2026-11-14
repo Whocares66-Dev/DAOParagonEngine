@@ -55,7 +55,7 @@ pub fn facing_direction(degrees: f32) -> Vec2 {
 }
 
 /// What a detected-trap check of a placeable does to the walk grid's count: made when the trap is detected and the grid has not
-/// applied the flag, lifted when it is undetected and the grid has (`ForScript_SetTrapDetected` acts on a change alone, 0x0074FBDC)
+/// applied that value of the flag, lifted when it is undetected and the grid has (`ForScript_SetTrapDetected` acts on a change alone, 0x0074FBDC)
 /// (`CCPlaceable::ForScript_SetTrapDetected` 0x0074FBD0 -> 0x0074E5E0 / 0x0074E640 -> `StampPlaceablePatch` 0x00A46E60;
 /// SETTRAPDETECTED 0x0065A740 calls it with force 0). A grid read again has none, so a detected trap is counted anew: slot 86
 /// (`CCPlaceable::RestoreState` 0x007500D0, `ForScript_SetTrapDetected(+0x5EC, 1)`) re-applies the flag with force 1: it runs on each
@@ -69,12 +69,15 @@ pub enum TrapStep {
     Nothing,
 }
 
-/// The step for a placeable: its `trap_detected` state, whether the grid has applied it, its appearance.
-pub fn trap_step(detected: bool, applied: bool, appearance: i32) -> TrapStep {
-    if detected && !applied && appearance > 0 {
-        TrapStep::Count
-    } else if !detected && applied {
+/// The step for a placeable: its `trap_detected` state, the value the grid last applied (0 for none), its appearance. A
+/// flag changed from one value other than 0 to another is counted again (0x0074FBDF compares the whole int).
+pub fn trap_step(detected: i32, applied: i32, appearance: i32) -> TrapStep {
+    if detected == applied {
+        TrapStep::Nothing
+    } else if detected == 0 {
         TrapStep::Lift
+    } else if appearance > 0 {
+        TrapStep::Count
     } else {
         TrapStep::Nothing
     }
@@ -270,11 +273,13 @@ mod tests {
         const APPEARANCE: i32 = 90;
         /// Fixture: no appearance.
         const NONE: i32 = 0;
-        assert_eq!(trap_step(true, false, APPEARANCE), TrapStep::Count);
-        assert_eq!(trap_step(true, true, APPEARANCE), TrapStep::Nothing);
-        assert_eq!(trap_step(true, false, NONE), TrapStep::Nothing);
-        assert_eq!(trap_step(false, true, APPEARANCE), TrapStep::Lift);
-        assert_eq!(trap_step(false, false, APPEARANCE), TrapStep::Nothing);
+        assert_eq!(trap_step(1, 0, APPEARANCE), TrapStep::Count);
+        assert_eq!(trap_step(1, 1, APPEARANCE), TrapStep::Nothing);
+        assert_eq!(trap_step(1, 0, NONE), TrapStep::Nothing);
+        assert_eq!(trap_step(0, 1, APPEARANCE), TrapStep::Lift);
+        assert_eq!(trap_step(0, 0, APPEARANCE), TrapStep::Nothing);
+        // 0x0074FBDF compares the whole int: another value other than 0 is counted again.
+        assert_eq!(trap_step(3, 1, APPEARANCE), TrapStep::Count);
     }
 
     #[test]

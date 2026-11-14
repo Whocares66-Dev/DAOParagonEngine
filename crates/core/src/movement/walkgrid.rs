@@ -335,9 +335,9 @@ pub struct WalkGrid {
     /// (issues #213, #248) took the new grid for stamped already and left the doors out of it.
     placeables: HashMap<u32, PlaceableStamp>,
     /// The traps whose detected flag this grid has applied (`CCPlaceable::ForScript_SetTrapDetected` 0x0074FBD0 acts on a
-    /// change of +0x5EC alone, 0x0074FBDC): the flag's last value as the grid saw it, so a set and a clear each count once.
-    /// What was counted is not kept: the removal reads the placeable as it is then (0x0074E640).
-    trap_detected: std::collections::HashSet<u32>,
+    /// change of +0x5EC alone, 0x0074FBDC): the flag's last value as the grid saw it, by its object, none for 0, so a set
+    /// and a clear each count once. What was counted is not kept: the removal reads the placeable as it is then (0x0074E640).
+    trap_detected: HashMap<u32, i32>,
     /// The creatures' stamps in the bytes (kinds 5 and 6, the crowding ring) and the record each is lifted by: see
     /// the `stamps` module, the one place they are written.
     creatures: stamps::Creatures,
@@ -1123,6 +1123,32 @@ impl WalkGrid {
         }
     }
 
+    /// `CCPlaceable::ForScript_SetTrapDetected` (0x0074FBD0) on this grid: nothing when the flag is the one the grid last
+    /// saw and `force` is clear (0x0074FBDD, 0x0074FBE5); else the flag is kept (0x0074FBE7) and, any value but 0
+    /// (0x0074FBF4), the trap counted ([`Self::count_trap`]'s stamp, 0x0074FBF8), a value of 0 lifted
+    /// ([`Self::uncount_trap`]'s, 0x0074FC02). So a flag changed from one value other than 0 to another is counted again, and
+    /// a forced one is applied whatever the grid saw. `UpdateGlow` (0x0074FBED) is the host's, read from the state.
+    pub fn for_script_set_trap_detected(
+        &mut self,
+        owner: u32,
+        detected: i32,
+        force: bool,
+        patch: Option<&WalkPatch>,
+        at: Vec2,
+        facing: Vec2,
+    ) {
+        if !force && self.trap_detected_value(owner) == detected {
+            return;
+        }
+        if detected != 0 {
+            self.trap_detected.insert(owner, detected);
+            self.stamp_trap_patch(patch, at, facing);
+        } else {
+            self.trap_detected.remove(&owner);
+            self.unstamp_trap_patch(patch, at, facing);
+        }
+    }
+
     /// A trap detected (`CCPlaceable::ForScript_SetTrapDetected` 0x0074FBD0 with a new flag of 1 -> `StampTrapPatch`
     /// 0x0074E5E0 -> `StampPlaceablePatch` 0x00A46E60, mode 0): one is added for every cell of the patch's rectangle,
     /// whatever the patch holds there and whatever kind the level's cell is, the patch turned to the facing; cells falling
@@ -1130,14 +1156,7 @@ impl WalkGrid {
     /// current place (+0x658, +0x120, +0x130): none where the state has none (0x0074E5E0's bounds and null tests), and
     /// then the flag is applied with nothing counted. A flag already applied is not applied again (0x0074FBDC).
     pub fn count_trap(&mut self, owner: u32, patch: Option<&WalkPatch>, at: Vec2, facing: Vec2) {
-        if !self.trap_detected.insert(owner) {
-            return;
-        }
-        if let Some(patch) = patch {
-            for (row, column, _) in self.footprint(patch, at, facing) {
-                self.add_counter(row, column);
-            }
-        }
+        self.for_script_set_trap_detected(owner, 1, false, patch, at, facing);
     }
 
     /// A trap undetected (0x0074FBD0 with a new flag of 0 -> `CCPlaceable::UnstampTrapPatch` 0x0074E640 -> 0x00A46E60,
@@ -1146,10 +1165,15 @@ impl WalkGrid {
     /// what was counted; nothing where the state has none (0x0074E64D). No record says whether the count is still on: a
     /// trap that sprang (0x0074F900, its own removal) takes it off a second time, to the floor of 0.
     pub fn uncount_trap(&mut self, owner: u32, patch: Option<&WalkPatch>, at: Vec2, facing: Vec2) {
-        if !self.trap_detected.remove(&owner) {
-            return;
+        self.for_script_set_trap_detected(owner, 0, false, patch, at, facing);
+    }
+
+    /// `StampTrapPatch` (0x0074E5E0) itself: mode 0 over the patch, where there is one.
+    fn stamp_trap_patch(&mut self, patch: Option<&WalkPatch>, at: Vec2, facing: Vec2) {
+        let Some(patch) = patch else { return };
+        for (row, column, _) in self.footprint(patch, at, facing) {
+            self.add_counter(row, column);
         }
-        self.unstamp_trap_patch(patch, at, facing);
     }
 
     /// A trap sprung (`RaiseTrapTriggeredEvent` 0x0074F900, whose first act is `UnstampTrapPatch`, CALL 0x0074F925): the
@@ -1169,7 +1193,12 @@ impl WalkGrid {
 
     /// Whether this grid has applied a trap's detected flag.
     pub fn trap_detected(&self, owner: u32) -> bool {
-        self.trap_detected.contains(&owner)
+        self.trap_detected.contains_key(&owner)
+    }
+
+    /// A trap's detected flag as this grid last applied it, 0 where it has applied none.
+    pub fn trap_detected_value(&self, owner: u32) -> i32 {
+        self.trap_detected.get(&owner).copied().unwrap_or(0)
     }
 
     /// What a placeable's patch on this grid was stamped with, none when it has none here.
@@ -4377,6 +4406,103 @@ pub(crate) mod tests {
         g.count_trap(PATCHLESS_TRAP, None, TRAP_AT, Vec2::Y);
         assert!(g.trap_detected(PATCHLESS_TRAP));
         g.uncount_trap(PATCHLESS_TRAP, None, TRAP_AT, Vec2::Y);
+        assert!(!g.trap_detected(PATCHLESS_TRAP));
+    }
+
+    /// `ForScript_SetTrapDetected` (0x0074FBD0): force clear and the flag unchanged (0x0074FBDF, JZ 0x0074FC07) does
+    /// nothing, for a set flag and for 0 alike.
+    #[test]
+    fn for_script_set_trap_detected_0x0074fbd0_does_nothing_for_an_unchanged_flag() {
+        let mut g = make(vec![0u8; TRAP_GRID_CELLS], TRAP_GRID_COLUMNS);
+        let patch = one_cell_patch();
+        let (r, c) = TRAP_CELL;
+        g.for_script_set_trap_detected(TRAP, 1, false, Some(&patch), TRAP_AT, Vec2::Y);
+        let before = g.clone();
+        g.for_script_set_trap_detected(TRAP, 1, false, Some(&patch), TRAP_AT, Vec2::Y);
+        assert!(g.same_bytes(&before));
+        assert_eq!(g.trap_detected_value(TRAP), 1);
+        // 0 on a trap never set: another trap's count under it is left.
+        g.for_script_set_trap_detected(OTHER_TRAP, 0, false, Some(&patch), TRAP_AT, Vec2::Y);
+        assert_eq!(g.placeable_counter(r, c), 1);
+    }
+
+    /// `ForScript_SetTrapDetected` (0x0074FBD0): a flag changed to anything but 0 is kept (0x0074FBE7) and the patch
+    /// stamped once (CALL 0x0074E5E0) at the placeable's place and facing.
+    #[test]
+    fn for_script_set_trap_detected_0x0074fbd0_stamps_a_set_flag() {
+        let mut g = make(vec![0u8; TRAP_GRID_CELLS], TRAP_GRID_COLUMNS);
+        let (r, c) = TRAP_CELL;
+        g.for_script_set_trap_detected(TRAP, 1, false, Some(&one_cell_patch()), TRAP_AT, Vec2::Y);
+        assert_eq!(g.placeable_counter(r, c), 1);
+        assert_eq!(g.trap_detected_value(TRAP), 1);
+        assert!(g.trap_detected(TRAP));
+    }
+
+    /// `ForScript_SetTrapDetected` (0x0074FBD0): a flag changed to 0 is kept and the patch unstamped (CALL 0x0074E640)
+    /// where the placeable is now, not where it was stamped.
+    #[test]
+    fn for_script_set_trap_detected_0x0074fbd0_unstamps_a_cleared_flag_where_the_trap_is_now() {
+        let mut g = make(vec![0u8; TRAP_GRID_CELLS], TRAP_GRID_COLUMNS);
+        let patch = one_cell_patch();
+        let (r, c) = TRAP_CELL;
+        g.for_script_set_trap_detected(TRAP, 1, false, Some(&patch), TRAP_AT, Vec2::Y);
+        g.for_script_set_trap_detected(OTHER_TRAP, 1, false, Some(&patch), AWAY, Vec2::Y);
+        g.for_script_set_trap_detected(TRAP, 0, false, Some(&patch), AWAY, Vec2::Y);
+        assert_eq!(g.placeable_counter(r, c), 1, "the stamped cell keeps its count");
+        let away = g.cell_of(AWAY);
+        assert_eq!(
+            g.placeable_counter(away.0, away.1),
+            0,
+            "the cell under it now loses one"
+        );
+        assert_eq!(g.trap_detected_value(TRAP), 0);
+        assert!(!g.trap_detected(TRAP));
+    }
+
+    /// `ForScript_SetTrapDetected` (0x0074FBD0) compares the whole int (0x0074FBDF CMP dword): 1 then 3 stamps twice.
+    #[test]
+    fn for_script_set_trap_detected_0x0074fbd0_stamps_again_for_another_set_value() {
+        let mut g = make(vec![0u8; TRAP_GRID_CELLS], TRAP_GRID_COLUMNS);
+        let patch = one_cell_patch();
+        let (r, c) = TRAP_CELL;
+        g.for_script_set_trap_detected(TRAP, 1, false, Some(&patch), TRAP_AT, Vec2::Y);
+        g.for_script_set_trap_detected(TRAP, 3, false, Some(&patch), TRAP_AT, Vec2::Y);
+        assert_eq!(g.placeable_counter(r, c), 2);
+        assert_eq!(g.trap_detected_value(TRAP), 3);
+    }
+
+    /// `ForScript_SetTrapDetected` (0x0074FBD0) with force (the byte at [ESP+8], JNZ 0x0074FBE7) skips the change test: an
+    /// unchanged set flag stamps again, an unchanged 0 unstamps again.
+    #[test]
+    fn for_script_set_trap_detected_0x0074fbd0_forced_applies_an_unchanged_flag() {
+        let mut g = make(vec![0u8; TRAP_GRID_CELLS], TRAP_GRID_COLUMNS);
+        let patch = one_cell_patch();
+        let (r, c) = TRAP_CELL;
+        g.for_script_set_trap_detected(TRAP, 1, false, Some(&patch), TRAP_AT, Vec2::Y);
+        g.for_script_set_trap_detected(TRAP, 1, true, Some(&patch), TRAP_AT, Vec2::Y);
+        assert_eq!(g.placeable_counter(r, c), 2);
+        g.for_script_set_trap_detected(OTHER_TRAP, 0, true, Some(&patch), TRAP_AT, Vec2::Y);
+        assert_eq!(g.placeable_counter(r, c), 1);
+        g.for_script_set_trap_detected(OTHER_TRAP, 0, true, Some(&patch), TRAP_AT, Vec2::Y);
+        assert_eq!(g.placeable_counter(r, c), 0);
+    }
+
+    /// `ForScript_SetTrapDetected` (0x0074FBD0) keeps the flag (0x0074FBE7) before the stamp, so a state with no patch
+    /// (0x0074E5FC) still has it set: the same flag again with a patch now is no change and stamps nothing, and the
+    /// clear takes off what the patch then covers.
+    #[test]
+    fn for_script_set_trap_detected_0x0074fbd0_keeps_the_flag_with_no_patch() {
+        let mut g = make(vec![0u8; TRAP_GRID_CELLS], TRAP_GRID_COLUMNS);
+        let patch = one_cell_patch();
+        let (r, c) = TRAP_CELL;
+        g.for_script_set_trap_detected(PATCHLESS_TRAP, 1, false, None, TRAP_AT, Vec2::Y);
+        assert_eq!(g.placeable_counter(r, c), 0);
+        assert_eq!(g.trap_detected_value(PATCHLESS_TRAP), 1);
+        g.for_script_set_trap_detected(PATCHLESS_TRAP, 1, false, Some(&patch), TRAP_AT, Vec2::Y);
+        assert_eq!(g.placeable_counter(r, c), 0);
+        g.for_script_set_trap_detected(OTHER_TRAP, 1, false, Some(&patch), TRAP_AT, Vec2::Y);
+        g.for_script_set_trap_detected(PATCHLESS_TRAP, 0, false, None, TRAP_AT, Vec2::Y);
+        assert_eq!(g.placeable_counter(r, c), 1, "no patch, nothing taken off");
         assert!(!g.trap_detected(PATCHLESS_TRAP));
     }
 

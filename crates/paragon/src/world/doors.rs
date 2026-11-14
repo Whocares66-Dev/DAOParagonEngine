@@ -280,9 +280,8 @@ fn trap_counts(
     };
     for object in &placeables {
         let Some(o) = world.0.get(object.0) else { continue };
-        let detected = o.state.get("trap_detected").copied().unwrap_or(0) != 0;
-        let step = trap_step(detected, grid.0.trap_detected(object.0), o.appearance);
-        if step == TrapStep::Nothing {
+        let detected = o.state.get("trap_detected").copied().unwrap_or(0);
+        if trap_step(detected, grid.0.trap_detected_value(object.0), o.appearance) == TrapStep::Nothing {
             continue;
         }
         // The placeable as it is now: its state's patch (+0x658), its position (+0x120) and facing (+0x130), read by
@@ -291,11 +290,9 @@ fn trap_counts(
         let patch = patch_of(o.appearance, state);
         let at = Vec2::new(o.position.x, o.position.y);
         let facing = facing_direction(o.facing());
-        if step == TrapStep::Count {
-            grid.0.count_trap(object.0, patch.as_ref(), at.core(), facing);
-        } else {
-            grid.0.uncount_trap(object.0, patch.as_ref(), at.core(), facing);
-        }
+        // SETTRAPDETECTED (0x0065A740) passes force 0.
+        grid.0
+            .for_script_set_trap_detected(object.0, detected, false, patch.as_ref(), at.core(), facing);
     }
 }
 
