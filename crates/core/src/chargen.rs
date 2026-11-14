@@ -336,6 +336,22 @@ pub enum CharGenEndStep {
     ClearCharGenCreature,
 }
 
+/// `GUI::GUICharGenBase::HandleMessage_AutoLevelUpMessage` (0x007FCF60): a creature's auto level-up, which
+/// `GameModeExplore::AutoLevelUpParty` (0x0070D760) sends each member it finds. CHARGEN_AUTOLEVEL
+/// ([`crate::CHARGEN_AUTOLEVEL`], 0x007FCFDE) from the module to the module (the module's object, `GetModule` 0x005D4FC0 at
+/// 0x007FCF89, its id from +4 at 0x007FCF91), object 0 the message's creature (its +4, `SetObject(0, ..)` 0x007FCFB4), no ints
+/// and no strings, is delivered at once (`DeliverNow(module, module, 10, event)`, 0x0064AD80 at 0x007FCFF3); the handler
+/// answers handled (1).
+///
+/// Left to Rust's values: the event's allocation (0x50 bytes, `operator new` 0x00413660 at 0x007FCF9A) and its null test.
+pub fn handle_message_auto_level_up_message(module: u32, creature: u32) -> crate::EventData {
+    let mut e = crate::EventData::new(crate::CHARGEN_AUTOLEVEL);
+    e.creator = module;
+    e.target = module;
+    e.objects = vec![creature];
+    e
+}
+
 /// `GUI::GUICharGenBase::HandleMessage_CharGenEndMessage` (0x007FCA90): the end of creation (mode 0) or of a level-up (any
 /// other mode). With no module (`GetModule` 0x005D4FC0, the jump at 0x007FCAD8) only the `CharGenCreature` token is cleared.
 /// Else, in order:
@@ -1325,6 +1341,18 @@ pub fn create_hero_from_chargen(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 0x007FCF60: an auto level-up is CHARGEN_AUTOLEVEL (56, 0x007FCFDE) from the module to the module, the creature its
+    /// one object (0x007FCFB4), nothing else in it.
+    #[test]
+    fn an_auto_level_up_is_the_chargen_autolevel_event_on_the_module_for_the_creature() {
+        let e = handle_message_auto_level_up_message(7, 42);
+        assert_eq!(e.kind, 56);
+        assert_eq!(e.kind, crate::CHARGEN_AUTOLEVEL);
+        assert_eq!((e.creator, e.target), (7, 7));
+        assert_eq!(e.objects, [42]);
+        assert!(e.ints.is_empty() && e.strings.is_empty() && e.floats.is_empty());
+    }
 
     /// 0x007BC74C: with a creature on the paperdoll (+0x5C, past the test at 0x007BC6FF) the handler calls
     /// `CCCreature::UpdatePortrait`, which renders its portrait.
