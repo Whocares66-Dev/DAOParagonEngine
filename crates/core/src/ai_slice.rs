@@ -459,13 +459,13 @@ impl SliceState {
 fn listed_level(world: &crate::world::World, id: u32) -> Option<usize> {
     use crate::world::ObjectType;
     let o = world.get(id)?;
-    let level = match o.kind {
-        ObjectType::Creature => crate::party::ai_level(world, id),
-        ObjectType::Placeable | ObjectType::Trigger | ObjectType::AreaOfEffect => {
-            o.state.get("ai_level").copied().unwrap_or(0)
-        }
-        _ => return None,
-    };
+    if !matches!(
+        o.kind,
+        ObjectType::Creature | ObjectType::Placeable | ObjectType::Trigger | ObjectType::AreaOfEffect
+    ) {
+        return None;
+    }
+    let level = crate::party::held_ai_level(world, id);
     usize::try_from(level).ok().filter(|l| *l < LEVELS)
 }
 

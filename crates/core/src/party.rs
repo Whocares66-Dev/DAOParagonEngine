@@ -710,6 +710,19 @@ pub(crate) fn store_ai_level(world: &mut World, o: u32, level: i32) {
     world.slice.move_level(o, -1, level);
 }
 
+/// The AI level any object holds (`CCObject` +0x2B0): a creature's [`ai_level`]; a placeable, a trigger and an area of
+/// effect hold 0 from their making (`AIMaster::SetAILevel(this, 0)` in `CCPlaceable::InitFields` at 0x0074EF7A,
+/// `CCTrigger::CCTrigger` at 0x0079B20B, `CCAreaOfEffectObject::CCAreaOfEffectObject` at 0x007E6085) until a script sets
+/// another or it is cleared; any other object -1. An object not in the world: -1.
+pub(crate) fn held_ai_level(world: &World, o: u32) -> i32 {
+    let Some(c) = world.get(o) else { return -1 };
+    let made = match c.kind {
+        ObjectType::Placeable | ObjectType::Trigger | ObjectType::AreaOfEffect => 0,
+        _ => -1,
+    };
+    c.state.get("ai_level").copied().unwrap_or(made)
+}
+
 /// The highest AI level a list exists for (`AIMaster::SetAILevel` 0x0064B400 takes 0..=4: `CMP EDI, 4; JA` at 0x0064B40C).
 const MAX_AI_LEVEL: i32 = 4;
 
@@ -717,11 +730,11 @@ const MAX_AI_LEVEL: i32 = 4;
 /// that level's list (`LevelList::Remove` 0x0064B210, the rest keeping their order and the list's cursor +0x10 where it is)
 /// and stores -1 (slot 0x150 with -1, 0x0064B277); any other held level changes nothing.
 pub(crate) fn clear_ai_level(world: &mut World, o: u32) {
-    let Some(c) = world.get_mut(o) else { return };
-    let held = c.state.get("ai_level").copied().unwrap_or(-1);
+    let held = held_ai_level(world, o); // +0x2B0, read at 0x0064B247
     if !(0..=MAX_AI_LEVEL).contains(&held) {
         return;
     }
+    let Some(c) = world.get_mut(o) else { return };
     c.state.insert("ai_level", -1);
     world.slice.move_level(o, held, -1);
 }
@@ -5288,6 +5301,81 @@ mod tests {
     /// The five level lists as they stand.
     fn all_lists(w: &World) -> Vec<Vec<u32>> {
         (0..5).map(|l| w.slice.list(l).to_vec()).collect()
+    }
+
+    /// `AIMaster::ClearAILevel` (0x0064B240): an object at a level of 0..=4 is erased from that level's list
+    /// (`LevelList::Remove` 0x0064B210, CALL at 0x0064B263), the others on it keeping their order.
+    #[test]
+    fn clear_ai_level_0x0064b240_erases_the_object_from_its_list_in_order() {
+        let mut w = World::default();
+        let ids = unlevelled(&mut w, 3);
+        for &id in &ids {
+            store_ai_level(&mut w, id, 2);
+        }
+        assert_eq!(w.slice.list(2), ids.as_slice());
+        clear_ai_level(&mut w, ids[1]);
+        assert_eq!(w.slice.list(2), &[ids[0], ids[2]]);
+        for l in [0, 1, 3, 4] {
+            assert!(!w.slice.list(l).contains(&ids[1]));
+        }
+    }
+
+    /// `AIMaster::ClearAILevel` (0x0064B240) then stores -1 through slot 0x150 (CALL at 0x0064B27B): the object is no
+    /// longer updated.
+    #[test]
+    fn clear_ai_level_0x0064b240_leaves_the_object_at_minus_1() {
+        let mut w = World::default();
+        let ids = unlevelled(&mut w, 1);
+        store_ai_level(&mut w, ids[0], 3);
+        assert!(updated(&w, ids[0]));
+        clear_ai_level(&mut w, ids[0]);
+        assert_eq!(ai_level(&w, ids[0]), -1);
+        assert!(!updated(&w, ids[0]));
+    }
+
+    /// `LevelList::Remove` (0x0064B210) answers 1 whether or not the id was listed (MOV EAX,1 at 0x0064B22D), so
+    /// `ClearAILevel` (0x0064B240) stores -1 (the `JNZ` at 0x0064B26D never taken) for an object holding a level its list
+    /// does not have.
+    #[test]
+    fn clear_ai_level_0x0064b240_stores_minus_1_though_the_list_lacks_the_object() {
+        let mut w = World::default();
+        let ids = unlevelled(&mut w, 1);
+        w.get_mut(ids[0]).unwrap().state.insert("ai_level", 1);
+        assert!(w.slice.list(1).is_empty(), "held but not listed");
+        clear_ai_level(&mut w, ids[0]);
+        assert_eq!(ai_level(&w, ids[0]), -1);
+    }
+
+    /// `AIMaster::ClearAILevel` (0x0064B240) of an object holding a level outside 0..=4 (`CMP ESI, 4; JA` at 0x0064B24D,
+    /// unsigned, -1 included) returns 0 untouched: its level and every list stay as they were.
+    #[test]
+    fn clear_ai_level_0x0064b240_a_level_outside_0_to_4_changes_nothing() {
+        let mut w = World::default();
+        let ids = unlevelled(&mut w, 2);
+        store_ai_level(&mut w, ids[1], 2);
+        let before = all_lists(&w);
+        clear_ai_level(&mut w, ids[0]);
+        assert_eq!(ai_level(&w, ids[0]), -1);
+        assert_eq!(all_lists(&w), before);
+        w.get_mut(ids[0]).unwrap().state.insert("ai_level", MAX_AI_LEVEL + 1);
+        clear_ai_level(&mut w, ids[0]);
+        assert_eq!(ai_level(&w, ids[0]), MAX_AI_LEVEL + 1);
+        assert_eq!(all_lists(&w), before);
+    }
+
+    /// A placeable holds level 0 from its making (`SetAILevel(this, 0)` in `CCPlaceable::InitFields` at 0x0074EF7A), so
+    /// `AIMaster::ClearAILevel` (0x0064B240) takes it off list 0 and leaves it at -1.
+    #[test]
+    fn clear_ai_level_0x0064b240_takes_a_new_placeable_off_level_0() {
+        let mut w = World::default();
+        let here = w.get(w.hero()).unwrap().area;
+        let p = w.add(ObjectType::Placeable, "p", "", here, Vec3::ZERO);
+        crate::ai_slice::begin_frame(&mut w, 16.0, false);
+        assert_eq!(held_ai_level(&w, p), 0);
+        assert!(w.slice.list(0).contains(&p), "made at level 0");
+        clear_ai_level(&mut w, p);
+        assert_eq!(held_ai_level(&w, p), -1);
+        assert!(!w.slice.list(0).contains(&p));
     }
 
     /// `AIMaster::SetAILevel` (0x0064B400): `CMP EDI, 4; JA` at 0x0064B40C is unsigned, so a level above 4 and -1 alike
