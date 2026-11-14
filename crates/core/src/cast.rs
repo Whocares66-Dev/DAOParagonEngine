@@ -546,4 +546,58 @@ mod tests {
         let held = w.get(c).unwrap().progress;
         assert_eq!((held.kind, held.value, held.held), (left.kind, left.value, true));
     }
+
+    /// A conjure going on stores its own progress, time spent over its length (`SubAction::GetProgress` 0x00742160).
+    #[test]
+    fn a_timed_sub_actions_progress_is_time_spent_over_its_length() {
+        let conjure = crate::commands::SUBACTION_CONJURE;
+        let mut bar = SubActionProgress::default();
+        bar.end(conjure, 500, 1000, 0);
+        assert_eq!(bar.value, 0.5);
+        bar.end(conjure, 250, 1000, 0);
+        assert_eq!(bar.value, 0.25);
+        bar.end(conjure, 0, 1000, 0);
+        assert_eq!(bar.value, 0.0);
+    }
+
+    /// A sub-action of no length, or a negative one, is wholly done: 1.0 whatever it has spent (0x00742171's JLE). A full
+    /// value leaves the held byte as it was (`ClampedUnitFloat::SetValue`).
+    #[test]
+    fn an_untimed_sub_actions_progress_is_one() {
+        let conjure = crate::commands::SUBACTION_CONJURE;
+        for length in [0, -1, -1000] {
+            let mut bar = SubActionProgress {
+                kind: conjure,
+                value: 0.5,
+                held: true,
+            };
+            bar.end(conjure, 300, length, 0);
+            assert_eq!(bar.value, 1.0, "length {length}");
+            assert!(bar.held, "length {length}");
+        }
+    }
+
+    /// The quotient is not clamped: a sub-action past its length answers more than 1, which `SetValue` clamps to full but,
+    /// being neither 0 nor 1, clears the held byte first (`GetProgress` 0x00742160 into `StoreProgress` 0x007A3130).
+    #[test]
+    fn progress_past_the_length_is_unclamped_until_stored() {
+        let conjure = crate::commands::SUBACTION_CONJURE;
+        let mut bar = SubActionProgress {
+            kind: conjure,
+            value: 0.5,
+            held: true,
+        };
+        bar.end(conjure, 1500, 1000, 0);
+        assert_eq!(bar.value, 1.0);
+        assert!(!bar.held, "1.5 is not 1, so the held byte is cleared");
+        // Exactly the length is 1 itself and leaves the byte.
+        let mut exact = SubActionProgress {
+            kind: conjure,
+            value: 0.5,
+            held: true,
+        };
+        exact.end(conjure, 1000, 1000, 0);
+        assert_eq!(exact.value, 1.0);
+        assert!(exact.held);
+    }
 }
