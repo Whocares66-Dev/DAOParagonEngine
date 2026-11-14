@@ -6941,7 +6941,8 @@ pub(crate) mod tests {
         }
     }
 
-    /// 0x00A461F2: with the filter off the ring is not read; a crowded neighbour that passes `CanStep` is a successor.
+    /// 0x00A461F2: with the filter byte (+4) 0 the `JZ` jumps past `CellRingCounter` (0x00A461F9) to the push (0x00A46202), so
+    /// a crowded neighbour that passes `CanStep` is a successor.
     #[test]
     fn get_successors_0x00a461a0_with_the_filter_off_a_crowded_neighbour_is_accepted() {
         let m = wide_mover(&stepped_grid());
