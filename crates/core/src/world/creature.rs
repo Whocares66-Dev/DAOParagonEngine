@@ -1862,6 +1862,101 @@ mod tests {
         c
     }
 
+    /// A creature in an area with Health's base 50 (so its total is 50) and its current 30.
+    fn health_thirty_of_fifty(w: &mut World) -> u32 {
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        let mut f = crate::vm::functions::Functions::new(w);
+        f.set_property(c, crate::combat::HEALTH, crate::world::properties::BASE, 50.0);
+        f.set_property(c, crate::combat::HEALTH, crate::world::properties::CURRENT, 30.0);
+        c
+    }
+
+    /// Sets the creature's Health current as `SetCreatureProperty` does, and reads it back.
+    fn set_health_current(w: &mut World, c: u32, value: f32) -> f32 {
+        crate::vm::functions::Functions::new(w).set_property(
+            c,
+            crate::combat::HEALTH,
+            crate::world::properties::CURRENT,
+            value,
+        );
+        crate::world::properties::property_current(w, c, crate::combat::HEALTH)
+    }
+
+    /// `CCCreature::ForScript_Engine_SetImmortal` (0x006AD130): the int is stored as given (+0x2C0, 0x006AD136). A placeable's
+    /// IsImmortal reads back exactly that value; a creature's answers 1 for any non-zero value and 0 for zero.
+    #[test]
+    fn engine_set_immortal_0x006ad130_stores_the_int_as_given() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        for v in [5, -3, 1, 0] {
+            crate::world::creature::set_immortal(&mut w, p, v);
+            assert_eq!(call(&mut w, c, IS_IMMORTAL, &[O(p)]), [I(v)], "{v}");
+            crate::world::creature::set_immortal(&mut w, c, v);
+            assert_eq!(call(&mut w, c, IS_IMMORTAL, &[O(c)]), [I(i32::from(v != 0))], "{v}");
+        }
+    }
+
+    /// `CCCreature::ForScript_Engine_SetImmortal` (0x006AD130): a non-zero int pushes 1.0 (FLD1 at 0x006AD13E) to Health's
+    /// slot +0x30 (`SetMinimumCurrent` 0x0079C490, +0x78), so a later set of its current below 1, zero or negative, leaves it
+    /// at 1 (`CreaturePropertyDepletable::SetCurrent` 0x0079C8D0 clamps to the minimum). Any non-zero int counts, not only 1.
+    #[test]
+    fn engine_set_immortal_0x006ad130_non_zero_keeps_health_at_one_or_more() {
+        for v in [1, 7, -1] {
+            let mut w = World::default();
+            let c = health_thirty_of_fifty(&mut w);
+            call(&mut w, c, ENGINE_SET_IMMORTAL, &[O(c), I(v)]);
+            assert_eq!(set_health_current(&mut w, c, 0.0), 1.0, "{v}");
+            assert_eq!(set_health_current(&mut w, c, -20.0), 1.0, "{v}");
+            assert_eq!(set_health_current(&mut w, c, 12.0), 12.0, "{v}");
+            assert_eq!(w.health_of(c), 12, "{v}");
+        }
+    }
+
+    /// `CCCreature::ForScript_Engine_SetImmortal` (0x006AD130): a zero int pushes 0.0 (FLDZ at 0x006AD142) as Health's minimum,
+    /// so a creature made immortal and then not immortal again goes down to 0 on a later set.
+    #[test]
+    fn engine_set_immortal_0x006ad130_zero_puts_health_minimum_back_to_zero() {
+        let mut w = World::default();
+        let c = health_thirty_of_fifty(&mut w);
+        call(&mut w, c, ENGINE_SET_IMMORTAL, &[O(c), I(1)]);
+        assert_eq!(set_health_current(&mut w, c, -5.0), 1.0);
+        call(&mut w, c, ENGINE_SET_IMMORTAL, &[O(c), I(0)]);
+        assert_eq!(set_health_current(&mut w, c, -5.0), 0.0);
+        assert_eq!(w.health_of(c), 0);
+    }
+
+    /// `CCCreature::ForScript_Engine_SetImmortal` (0x006AD130): `SetMinimumCurrent` (0x0079C490) only stores the minimum
+    /// (FSTP [ECX+0x78]); nothing re-clamps the current, so it stays as it was until a later set brings it within the minimum.
+    #[test]
+    fn engine_set_immortal_0x006ad130_leaves_the_current_health_as_it_is() {
+        let mut w = World::default();
+        let c = health_thirty_of_fifty(&mut w);
+        call(&mut w, c, ENGINE_SET_IMMORTAL, &[O(c), I(1)]);
+        assert_eq!(
+            crate::world::properties::property_current(&w, c, crate::combat::HEALTH),
+            30.0
+        );
+        call(&mut w, c, ENGINE_SET_IMMORTAL, &[O(c), I(0)]);
+        assert_eq!(
+            crate::world::properties::property_current(&w, c, crate::combat::HEALTH),
+            30.0
+        );
+        assert_eq!(w.health_of(c), 30);
+    }
+
+    /// Health's minimum (+0x78) is 0 until `CCCreature::ForScript_Engine_SetImmortal` (0x006AD130) sets it: a creature never
+    /// made immortal goes down to 0, not below, on a set of a negative current.
+    #[test]
+    fn engine_set_immortal_0x006ad130_never_called_leaves_the_minimum_zero() {
+        let mut w = World::default();
+        let c = health_thirty_of_fifty(&mut w);
+        assert_eq!(set_health_current(&mut w, c, -8.0), 0.0);
+        assert_eq!(w.health_of(c), 0);
+    }
+
     /// `CCCreature::IsImmortal` (0x006A3750): a non-zero immortal int (+0x2C0, 0x006A375E) makes a creature immortal,
     /// answered 1 (0x006A376F), not the stored value, whatever its list holds: empty, another command under way or queued.
     #[test]
