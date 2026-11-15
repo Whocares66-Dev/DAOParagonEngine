@@ -1231,6 +1231,118 @@ fn store_party_inventory_0x00638d10_makes_the_placeable_interactive_with_an_empt
     assert!(w.backpack(chest).is_empty());
 }
 
+/// A follower (`rigged`) wearing a sword in the main hand of its active set and a shield in set 1's off hand, its backpack
+/// holding a third item, and a chest; the ids (follower, chest, worn, stored, carried).
+fn store_follower_fixture(data: &Tables) -> (World, u32, u32, u32, u32, u32) {
+    let (mut w, c) = rigged(data);
+    let chest = w.add(ObjectType::Placeable, "chest", "chest", w.module(), Vec3::ZERO);
+    let worn = made(&mut w, 2);
+    let stored = made(&mut w, 6);
+    let carried = made(&mut w, 2);
+    let mut f = Functions::new(&mut w);
+    f.data = Some(data);
+    assert!(f.equip(c, worn, SLOT_MAIN, -1));
+    assert!(f.equip(c, stored, SLOT_OFFHAND, 1));
+    f.put_in(c, carried);
+    (w, c, chest, worn, stored, carried)
+}
+
+/// The handler (0x00665D50) calls 0x00638EB0 only for a creature (GetCreatureById 0x005D58C0, JZ at 0x00665DCC) and a
+/// placeable (GetPlaceableById 0x005D5B40, JZ at 0x00665DD0): otherwise nothing is noted, moved or made interactive.
+#[test]
+fn store_follower_inventory_0x00638eb0_does_nothing_without_a_creature_and_a_placeable() {
+    let data = Tables::new();
+    let (mut w, c, chest, worn, _, _) = store_follower_fixture(&data);
+    let other = creature(&mut w);
+    call(&mut w, &data, c, STORE_FOLLOWER_INVENTORY, &[O(c), O(other)]);
+    call(&mut w, &data, c, STORE_FOLLOWER_INVENTORY, &[O(chest), O(chest)]);
+    assert_eq!(w.get(c).unwrap().equipped.get(&SLOT_MAIN), Some(&worn));
+    assert!(w.backpack(chest).is_empty());
+    assert!(w.party_state.stored_items.is_empty());
+    assert_eq!(w.get(chest).unwrap().state.get("interactive"), None);
+    assert_eq!(w.get(other).unwrap().state.get("interactive"), None);
+}
+
+/// MoveAllItems (0x00762E90, CALL at 0x00639017) of the follower's Equipment (+0xBE0), whose iterator (0x00797510) walks the
+/// live slots and both sets' storage: the worn item and the other set's both go into the chest, the follower wears nothing.
+#[test]
+fn store_follower_inventory_0x00638eb0_moves_every_sets_equipment_into_the_placeable() {
+    let data = Tables::new();
+    let (mut w, c, chest, worn, stored, _) = store_follower_fixture(&data);
+    call(&mut w, &data, c, STORE_FOLLOWER_INVENTORY, &[O(c), O(chest)]);
+    let mut held = w.backpack(chest).to_vec();
+    held.sort_unstable();
+    let mut want = vec![worn, stored];
+    want.sort_unstable();
+    assert_eq!(held, want);
+    let o = w.get(c).unwrap();
+    assert!(o.equipped.is_empty() && o.weapon_sets.is_empty());
+}
+
+/// Each item noted in the party's map (+0x434, operator[] at 0x00638F9E) with the follower (Attribute::Get of +4 at
+/// 0x00638FAF) and the slot and set the iterator gives (0x00638FB4..0x00638FC1); an old note for the item is overwritten.
+#[test]
+fn store_follower_inventory_0x00638eb0_notes_each_item_with_the_follower_its_slot_and_set() {
+    use crate::party::selection::StoredItem;
+    let data = Tables::new();
+    let (mut w, c, chest, worn, stored, _) = store_follower_fixture(&data);
+    let party = w.party();
+    w.party_state.stored_items.insert(
+        stored,
+        StoredItem {
+            owner: party,
+            slot: 0,
+            weapon_set: 0,
+        },
+    );
+    call(&mut w, &data, c, STORE_FOLLOWER_INVENTORY, &[O(c), O(chest)]);
+    assert_eq!(
+        w.party_state.stored_items.get(&stored),
+        Some(&StoredItem {
+            owner: c,
+            slot: SLOT_OFFHAND as u32,
+            weapon_set: 1,
+        })
+    );
+    let live = w.party_state.stored_items.get(&worn).copied().unwrap();
+    assert_eq!((live.owner, live.slot), (c, SLOT_MAIN as u32));
+    assert_eq!(w.party_state.stored_items.len(), 2);
+}
+
+/// The backpack (+0xBF0) is not the Equipment walked here: what it holds stays, unnoted.
+#[test]
+fn store_follower_inventory_0x00638eb0_leaves_the_backpack() {
+    let data = Tables::new();
+    let (mut w, c, chest, _, _, carried) = store_follower_fixture(&data);
+    call(&mut w, &data, c, STORE_FOLLOWER_INVENTORY, &[O(c), O(chest)]);
+    assert_eq!(w.backpack(c).to_vec(), [carried]);
+    assert!(!w.backpack(chest).contains(&carried));
+    assert!(!w.party_state.stored_items.contains_key(&carried));
+}
+
+/// g_inventoryFlags is ORed with 0x100 around the move (0x00638FEC..0x00638FFC) and put back as it was (0x00639048).
+#[test]
+fn store_follower_inventory_0x00638eb0_restores_the_inventory_flags() {
+    let data = Tables::new();
+    let (mut w, c, chest, _, _, _) = store_follower_fixture(&data);
+    w.inventory_flags = NO_ALERT;
+    call(&mut w, &data, c, STORE_FOLLOWER_INVENTORY, &[O(c), O(chest)]);
+    assert_eq!(w.inventory_flags, NO_ALERT);
+    assert_eq!(w.inventory_flags & NO_WRAPPER_CHECK, 0);
+}
+
+/// `SetObjectInteractive(1)` (0x0069BA70, CALL at 0x00639043) runs whatever was moved, a follower wearing nothing too.
+#[test]
+fn store_follower_inventory_0x00638eb0_makes_the_placeable_interactive_with_nothing_worn() {
+    let data = Tables::new();
+    let (mut w, c) = rigged(&data);
+    let chest = w.add(ObjectType::Placeable, "chest", "chest", w.module(), Vec3::ZERO);
+    w.get_mut(chest).unwrap().state.insert("interactive", 0);
+    call(&mut w, &data, c, STORE_FOLLOWER_INVENTORY, &[O(c), O(chest)]);
+    assert_eq!(w.get(chest).unwrap().state.get("interactive"), Some(&1));
+    assert!(w.backpack(chest).is_empty());
+}
+
 #[test]
 fn loaded_from_a_template() {
     let data = Tables::new();
