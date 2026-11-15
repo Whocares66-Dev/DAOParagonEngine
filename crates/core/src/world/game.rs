@@ -954,4 +954,49 @@ mod tests {
         assert_eq!(machine.stack(), &[Value::Int(1000)]);
         assert!(low_res_timer(1.0).0);
     }
+
+    /// GetParty run straight on a stack holding `stack`: the command's answer and the stack it leaves.
+    fn get_party(world: &mut crate::world::World, stack: &[Value]) -> (Result<(), String>, Vec<Value>) {
+        let mut machine = Machine::default();
+        for v in stack {
+            machine.push(v.clone());
+        }
+        let answer = Functions::new(world).game_function(&mut machine, GET_PARTY);
+        (answer, machine.stack().to_vec())
+    }
+
+    /// GetParty 0x00651610 pops its object (0x0065161B) and pushes OBJECT_INVALID (PUSH -0x1 at 0x00651633) whatever it was
+    /// given: a creature, OBJECT_INVALID, an id that is no object. The cell beneath stays.
+    #[test]
+    fn get_party_0x00651610_pushes_object_invalid_for_any_object() {
+        assert_eq!(arity(GET_PARTY), Some(1));
+        let mut world = crate::world::World::default();
+        let creature = world.add(ObjectType::Creature, "dog", "dog", 0, Vec3::new(0.0, 0.0, 0.0));
+        for o in [creature, OBJECT_INVALID, 12345] {
+            let (_, stack) = get_party(&mut world, &[Value::Int(7), Value::Object(o)]);
+            assert_eq!(stack, vec![Value::Int(7), Value::Object(OBJECT_INVALID)], "given {o}");
+        }
+    }
+
+    /// 0x00651620-0x00651624: a pop that fails (an empty stack, a top that is no object) fails the command, and nothing
+    /// is pushed.
+    #[test]
+    fn get_party_0x00651610_fails_and_pushes_nothing_where_the_pop_fails() {
+        let mut world = crate::world::World::default();
+        let (answer, stack) = get_party(&mut world, &[]);
+        assert!(answer.is_err());
+        assert!(stack.is_empty(), "{stack:?}");
+        let (answer, stack) = get_party(&mut world, &[Value::Int(7), Value::Int(3)]);
+        assert!(answer.is_err());
+        assert!(!stack.contains(&Value::Object(OBJECT_INVALID)), "{stack:?}");
+    }
+
+    /// 0x0065163A-0x00651643: once OBJECT_INVALID is pushed the command answers success.
+    #[test]
+    fn get_party_0x00651610_answers_success_after_the_push() {
+        let mut world = crate::world::World::default();
+        let (answer, stack) = get_party(&mut world, &[Value::Object(OBJECT_INVALID)]);
+        assert_eq!(answer, Ok(()));
+        assert_eq!(stack, vec![Value::Object(OBJECT_INVALID)]);
+    }
 }
