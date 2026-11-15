@@ -2310,6 +2310,84 @@ mod tests {
         assert_eq!(w.get(c).unwrap().creature.class_ranks, ranks);
     }
 
+    /// A creature holding `effects`.
+    fn creature_with_effects(w: &mut World, effects: Vec<crate::effects::EffectData>) -> u32 {
+        let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
+        w.get_mut(c).unwrap().effects = effects;
+        c
+    }
+
+    /// An effect of `kind`, valid, with no creator, ability, id or duration type to speak of.
+    fn effect_of(kind: i32) -> crate::effects::EffectData {
+        crate::effects::EffectData {
+            kind,
+            ..Default::default()
+        }
+    }
+
+    /// `CCCreature::HasParalyzeEffect` (0x006B9050): true for a creature holding a valid EFFECT_TYPE_PARALYZE (8, pushed at
+    /// 0x006B9089), false for one holding no effect.
+    #[test]
+    fn has_paralyze_effect_0x006b9050_answers_whether_a_paralysis_is_held() {
+        use crate::effects::animation::EFFECT_PARALYZE;
+        let mut w = World::default();
+        let held = creature_with_effects(&mut w, vec![effect_of(EFFECT_PARALYZE)]);
+        let none = creature_with_effects(&mut w, vec![]);
+        assert!(super::has_paralyze_effect(&w, held));
+        assert!(!super::has_paralyze_effect(&w, none));
+    }
+
+    /// `CCCreature::HasParalyzeEffect` (0x006B9050) asks with the creator -1, the ability 0, the id -1 and the duration type 0,
+    /// each "any" (0x006B9081-0x006B9087): a paralysis of any creator, ability, id and duration type counts.
+    #[test]
+    fn has_paralyze_effect_0x006b9050_takes_a_paralysis_of_any_creator_ability_id_or_duration() {
+        use crate::effects::animation::EFFECT_PARALYZE;
+        let mut w = World::default();
+        let paralysis = crate::effects::EffectData {
+            kind: EFFECT_PARALYZE,
+            creator: 41,
+            ability: 300,
+            id: 12,
+            duration_type: 2,
+            ..Default::default()
+        };
+        let c = creature_with_effects(&mut w, vec![paralysis]);
+        assert!(super::has_paralyze_effect(&w, c));
+    }
+
+    /// `CCCreature::HasParalyzeEffect` (0x006B9050) matches the type 8 alone: effects of other types, the poison (1025) among
+    /// them, are not a paralysis.
+    #[test]
+    fn has_paralyze_effect_0x006b9050_passes_over_other_types() {
+        let mut w = World::default();
+        let c = creature_with_effects(&mut w, vec![effect_of(1025), effect_of(7), effect_of(1014)]);
+        assert!(!super::has_paralyze_effect(&w, c));
+    }
+
+    /// `CCCreature::HasParalyzeEffect` (0x006B9050) collects through 0x00A64D10, which asks with includeInvalid 0: a paralysis
+    /// listed invalid is not held, though a valid one beside it is.
+    #[test]
+    fn has_paralyze_effect_0x006b9050_passes_over_an_invalid_paralysis() {
+        use crate::effects::animation::EFFECT_PARALYZE;
+        let mut w = World::default();
+        let mut gone = effect_of(EFFECT_PARALYZE);
+        gone.invalid = true;
+        let c = creature_with_effects(&mut w, vec![gone.clone()]);
+        assert!(!super::has_paralyze_effect(&w, c));
+        let both = creature_with_effects(&mut w, vec![gone, effect_of(EFFECT_PARALYZE)]);
+        assert!(super::has_paralyze_effect(&w, both));
+    }
+
+    /// `CCCreature::HasParalyzeEffect` (0x006B9050) answers the count compared as at least 1 (`SETNC` at 0x006B90C1): two
+    /// paralyses held are true, not only one.
+    #[test]
+    fn has_paralyze_effect_0x006b9050_is_true_for_more_than_one_paralysis() {
+        use crate::effects::animation::EFFECT_PARALYZE;
+        let mut w = World::default();
+        let c = creature_with_effects(&mut w, vec![effect_of(EFFECT_PARALYZE), effect_of(EFFECT_PARALYZE)]);
+        assert!(super::has_paralyze_effect(&w, c));
+    }
+
     /// The creature's class list as it stands.
     fn ranks_of(w: &World, c: u32) -> Vec<(i32, i32)> {
         w.get(c).unwrap().creature.class_ranks.clone()
