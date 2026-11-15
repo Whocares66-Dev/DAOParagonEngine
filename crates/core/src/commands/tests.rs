@@ -4501,13 +4501,26 @@ fn set_command_object_0x0066efc0_index_minus_1_empties_the_objects() {
     }
 }
 
-/// A jump to a location keeps its area as object 0 (`SetObject(0, ..)` at 0x0067012A): SetCommandObject with -1
-/// empties the list (0x00A5B9CF `resize(0)`), so the area is lost and object 0 reads OBJECT_INVALID.
+/// A jump to a location keeps its area as object 0 (`SetObject(0, ..)` at 0x0067012A): SetCommandObject with index 0
+/// changes that area (the store at 0x00A5B9F8), and with -1 empties the list (0x00A5B9CF `resize(0)`), so the area is
+/// lost and object 0 reads OBJECT_INVALID.
 #[test]
-fn set_command_object_0x0066efc0_index_minus_1_loses_a_jumps_area() {
+fn set_command_object_0x0066efc0_a_jumps_area_is_its_object_0() {
     let mut w = World::default();
     let c = creature(&mut w);
     let v = jump_to_location(&mut w, c, 7, Vec3::ZERO, Vec3::new(0.0, 1.0, 0.0));
+    let moved = call(
+        &mut w,
+        c,
+        crate::vm::commands::SET_COMMAND_OBJECT,
+        &[v.clone(), O(12), I(0)],
+    )
+    .remove(0);
+    assert_eq!(command(&w, &moved).location.map(|l| l.area), Some(12));
+    assert_eq!(
+        call(&mut w, c, crate::vm::commands::GET_COMMAND_OBJECT, &[moved, I(0)]),
+        [O(12)]
+    );
     let set = call(&mut w, c, crate::vm::commands::SET_COMMAND_OBJECT, &[v, O(12), I(-1)]).remove(0);
     assert_eq!(command(&w, &set).location.map(|l| l.area), Some(OBJECT_INVALID));
     assert_eq!(

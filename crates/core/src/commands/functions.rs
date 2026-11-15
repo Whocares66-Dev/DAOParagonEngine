@@ -493,7 +493,10 @@ impl Functions<'_> {
             // clears the floats and the value is lost (CDataArrays::SetFloat 0x00A5B7D0 compares the index
             // unsigned with the size and resizes to index + 1, 0x00534B10 → the vector resize 0x00533920, a size
             // of 0 for -1: commands.md).
-            // Left: the -0x27E of a push out of memory (0x0066EEF9): `Machine::push` cannot fail.
+            // Left: the -0x27E of a push out of memory (0x0066EEF9, 0x0066F058): `Machine::push` cannot fail. The set
+            // on a command that is there with type 0 (the exe skips only a null pointer, 0x0066F02C): `keep_command`
+            // and `pop_command` hold type 0 as the null command, and only CommandStartConversation run for an invalid
+            // OBJECT_SELF (0x0066E1F0) makes one. SetCommandObject's index below -1 (`CommandData::clear_objects`).
             SET_COMMAND_FLOAT | SET_COMMAND_OBJECT => {
                 let mut c = self.pop_command(m)?;
                 let value = m.pop()?;

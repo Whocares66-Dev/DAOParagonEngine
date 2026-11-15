@@ -393,6 +393,12 @@ impl CommandData {
     /// past the end, `resize(index + 1)` (0x00A5B9CF) is `resize(0)`, and the value goes to the array's static default
     /// (0x00C313C0, at 0x00A5B9EF), so every object is lost; a jump to a location loses its area with its object 0
     /// ([`Self::object`]), which then reads OBJECT_INVALID.
+    ///
+    /// Left: an index below -1, which asks the exe's vector for index + 1 as unsigned, up to four thousand million ids
+    /// (`LEA EAX, [EDI + 0x1]` at 0x00A5B9CB), more than its process can hold: the objects are cleared here as for -1.
+    /// A jump emptied this way and then grown again by [`Self::set_object`] past index 0 has the id 0 as its object 0 in
+    /// the exe (the resize's fill); here its area stays OBJECT_INVALID, which a jump made to a location of no area also
+    /// has and keeps. Neither is an area, so the jump goes nowhere either way.
     pub fn clear_objects(&mut self) {
         self.objects.clear();
         if let (JUMP_TO_LOCATION, Some(l)) = (self.kind, self.location.as_mut()) {
