@@ -171,6 +171,58 @@ pub fn make_new_hero_folder_name(hero_name: &str, taken: impl Fn(&str) -> bool) 
         .expect("a free name")
 }
 
+/// The first 12 bytes `Gff4::HasPcV40Header` (0x006454D0) asks of a save: `GFF ` (0x20464647, 0x006454DF), `V4.0`
+/// (0x302E3456, 0x006454E7) and the platform `PC  ` (0x20204350, 0x006454F5).
+pub const SAVE_GFF_HEADER: [u8; 12] = *b"GFF V4.0PC  ";
+
+/// The size a save must be larger than for `Gff4::HasPcV40Header` (`CMP [ESP + 0x8], 0x1C; JBE` at 0x006454D8): a GFF4's
+/// header.
+pub const GFF_HEADER_SIZE: usize = 0x1C;
+
+/// `Gff4::HasPcV40Header` (0x006454D0): the file is more than [`GFF_HEADER_SIZE`] bytes and begins [`SAVE_GFF_HEADER`].
+/// The file type and its version, at 12 and 16, are not tested.
+pub fn has_pc_v40_header(data: &[u8]) -> bool {
+    data.len() > GFF_HEADER_SIZE && data.starts_with(&SAVE_GFF_HEADER)
+}
+
+/// What `SaveGame::Read` keeps from the path of a save it took: the hero's folder and the picture it copies.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SaveGameRead {
+    /// The `SaveGame`'s hero folder (+0x18): the path's first folder after the characters' folder, empty where the path
+    /// is not in it or has no folder after it.
+    pub hero: String,
+    /// The hero's picture copied (`ECFileAccess::CopyFile` 0x004C8FC0 at 0x0064599F, over a file already there:
+    /// `failIfExists` false, `PUSH 0x0` at 0x0064598D), from and to: `<the save's folder>\<hero>.jpg` (the format at
+    /// 0x00B06A84) to `<characters><hero>\<hero>.jpg` (0x00B06A64). None where the path is out of the characters' folder or
+    /// has no `\` after it.
+    pub picture: Option<(String, String)>,
+}
+
+/// `SaveGame::Read` (0x00645650), once the save at `path` is read and taken (its file's bytes, then
+/// [`has_pc_v40_header`] at 0x00645728 and `IsSupportedVersion` at 0x0064573B), and after `SetLastPlayedGame` (0x00645799)
+/// is given the path: `players` is the `PLAYERS` alias (0x00ADFBE8 through `Aliases::Find`, 0x004CA8D0), the characters'
+/// folder with its `\` after it. Where the path begins with it, its case aside (`PrefixEqualsNoCase` at 0x006457F8), the
+/// rest's part before its first `\` (`find` at 0x00645845 and 0x00645858) is the hero's folder, and that folder's picture
+/// is copied from the save's folder, the path up to its last `\` (0x00645891). A path out of the folder (`JZ` at
+/// 0x006457FF) or with no `\` after it (`JL` at 0x0064584E) leaves the hero folder empty (0x00ADEF14, assigned at
+/// 0x006459ED) and copies nothing.
+pub fn save_game_read(path: &str, players: &str) -> SaveGameRead {
+    let hero = path
+        .get(..players.len())
+        .filter(|prefix| prefix.eq_ignore_ascii_case(players))
+        .and_then(|_| path[players.len()..].split_once('\\'))
+        .map(|(hero, _)| hero.to_owned());
+    let Some(hero) = hero else {
+        return SaveGameRead::default();
+    };
+    let folder = path.rsplit_once('\\').map_or(path, |(folder, _)| folder);
+    let picture = (format!("{folder}\\{hero}.jpg"), format!("{players}{hero}\\{hero}.jpg"));
+    SaveGameRead {
+        hero,
+        picture: Some(picture),
+    }
+}
+
 /// An own save's slot and kind by its file's stem: `slot_<n>` a manual save (kind 0), `autosave_<character>_<n>` an
 /// autosave (kind 1, capture.rs's `autosave_name`), `quicksave_<character>_<n>` the quicksave (kind 2, `quicksave_name`);
 /// another a manual save past the slots.
@@ -1222,5 +1274,105 @@ mod tests {
         assert_eq!(save_quickbars_module_lists(&names, &overrides, "m", "t"), first);
         assert_eq!(save_quickbars_module_lists("a", "x", "m", "t"), first);
         assert_eq!(first.1, format!("x{s}t{s}"));
+    }
+
+    /// The header followed by `rest` bytes of zero.
+    fn headed(rest: usize) -> Vec<u8> {
+        let mut data = SAVE_GFF_HEADER.to_vec();
+        data.resize(SAVE_GFF_HEADER.len() + rest, 0);
+        data
+    }
+
+    /// `Gff4::HasPcV40Header` (0x006454D0): more than 0x1C bytes headed `GFF V4.0PC  ` is taken; exactly 0x1C is not
+    /// (`JBE` at 0x006454DD), nor a V4.1, an Xbox `X360` or a non-GFF header.
+    #[test]
+    fn has_pc_v40_header_0x006454d0_takes_a_pc_v4_0_file_longer_than_its_header() {
+        let long = headed(GFF_HEADER_SIZE + 1 - SAVE_GFF_HEADER.len());
+        assert_eq!(long.len(), GFF_HEADER_SIZE + 1);
+        assert!(has_pc_v40_header(&long));
+        assert!(!has_pc_v40_header(&long[..GFF_HEADER_SIZE]));
+        assert!(!has_pc_v40_header(&[]));
+        for (at, byte) in [(0, b'X'), (6, b'1'), (8, b'X'), (11, b'X')] {
+            let mut bad = long.clone();
+            bad[at] = byte;
+            assert!(!has_pc_v40_header(&bad), "byte {at} changed");
+        }
+    }
+
+    /// 0x006454D0: the file type and its version (bytes 12 to 19) are not looked at.
+    #[test]
+    fn has_pc_v40_header_0x006454d0_does_not_test_the_file_type() {
+        let mut save = headed(20);
+        save[12..20].copy_from_slice(b"SAVEV1.0");
+        let mut other = headed(20);
+        other[12..20].copy_from_slice(b"ABCDV9.9");
+        assert!(has_pc_v40_header(&save));
+        assert!(has_pc_v40_header(&other));
+    }
+
+    /// `SaveGame::Read` (0x00645650 at 0x006457F8 to 0x00645877): the hero folder is what follows the characters' folder, up
+    /// to the next `\`, the folder's case aside.
+    #[test]
+    fn save_game_read_0x00645650_takes_the_hero_folder_after_the_characters_folder() {
+        let players = r"C:\Docs\Characters\";
+        let read = save_game_read(r"C:\Docs\Characters\Ana\Saves\Slot_4\Ana - Lothering.das", players);
+        assert_eq!(read.hero, "Ana");
+        let read = save_game_read(r"c:\docs\CHARACTERS\Ana\Saves\Slot_4\x.das", players);
+        assert_eq!(read.hero, "Ana");
+    }
+
+    /// 0x006457FF and 0x0064584E: a path out of the characters' folder, or one with no `\` after it, leaves the hero folder
+    /// empty and copies nothing (0x006459ED).
+    #[test]
+    fn save_game_read_0x00645650_outside_the_characters_folder_has_no_hero() {
+        let players = r"C:\Docs\Characters\";
+        assert_eq!(
+            save_game_read(r"D:\Elsewhere\Ana\Saves\Slot_1\x.das", players),
+            SaveGameRead::default()
+        );
+        assert_eq!(
+            save_game_read(r"C:\Docs\Characters\x.das", players),
+            SaveGameRead::default()
+        );
+        assert_eq!(save_game_read(r"C:\Docs\Char", players), SaveGameRead::default());
+    }
+
+    /// 0x00645891 to 0x0064599F: `<the save's folder>\<hero>.jpg` (0x00B06A84), the folder the path up to its last `\`, is
+    /// copied to `<characters><hero>\<hero>.jpg` (0x00B06A64). The copy is over any file there (`PUSH 0x0` at 0x0064598D,
+    /// the app's `std::fs::copy`) and its failure is not looked at (0x006459A4).
+    #[test]
+    fn save_game_read_0x00645650_copies_the_slots_picture_to_the_characters_folder() {
+        let read = save_game_read(
+            r"C:\Docs\Characters\Ana\Saves\Slot_4\Ana - Lothering.das",
+            r"C:\Docs\Characters\",
+        );
+        assert_eq!(
+            read.picture,
+            Some((
+                r"C:\Docs\Characters\Ana\Saves\Slot_4\Ana.jpg".to_owned(),
+                r"C:\Docs\Characters\Ana\Ana.jpg".to_owned(),
+            ))
+        );
+    }
+
+    /// 0x00645845: a `\` straight after the characters' folder is found at 0, which is not below 0: the hero folder is the
+    /// empty string and the copy is still made.
+    #[test]
+    fn save_game_read_0x00645650_a_slash_at_once_is_an_empty_hero_with_a_copy() {
+        let read = save_game_read(r"C:\Chars\\Saves\x.das", r"C:\Chars\");
+        assert_eq!(read.hero, "");
+        assert_eq!(
+            read.picture,
+            Some((r"C:\Chars\\Saves\.jpg".to_owned(), r"C:\Chars\\.jpg".to_owned()))
+        );
+    }
+
+    /// 0x006457F8: the prefix is the alias's text, its `\` and all, so a folder whose name only begins as the characters'
+    /// (`C:\CharsOld\`) is not in it.
+    #[test]
+    fn save_game_read_0x00645650_tests_the_alias_as_a_text_prefix() {
+        let read = save_game_read(r"C:\Chars\Ana\Saves\Slot_1\x.das", r"C:\Chars\");
+        assert_eq!(read.hero, "Ana");
+        assert_eq!(save_game_read(r"C:\CharsOld\Ana\Saves\x.das", r"C:\Chars\").hero, "");
     }
 }

@@ -129,18 +129,40 @@ pub fn open(name: &str) -> Result<Arc<Save>, String> {
         .map(crate::save::capture::save_file)
         .or_else(|| name.ends_with(".json").then(|| name.into()));
     if let Some(path) = own {
-        return crate::save::capture::read(&path).map(Arc::new);
+        let save = crate::save::capture::read(&path)?;
+        crate::save::capture::remember_played(name);
+        return Ok(Arc::new(save));
     }
     let path = daolib_sys::save::find_save(name).ok_or_else(|| format!("no save {name} in the profile"))?;
     let started = std::time::Instant::now();
-    let save = Save::open(&path).map_err(|e| e.to_string())?;
-    // A save of an unsupported version or build is refused as a file that cannot be opened (`LoadGameFromSlot` 0x005DA500
-    // shows strref 374423, "Unable to open file. Your file may have been corrupted.").
+    // `SaveGame::Read` (0x00645650): the file read whole, then taken only where it is a PC GFF V4.0 (0x00645728) of a
+    // supported version and build (0x0064573B); either refusal is a file that cannot be opened (`LoadGameFromSlot`
+    // 0x005DA500 shows strref 374423, "Unable to open file. Your file may have been corrupted.").
+    let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    if !paragon_core::panels::saves::has_pc_v40_header(&bytes) {
+        return Err(format!("save {name}: not a PC GFF V4.0 file"));
+    }
+    let save = Save::parse(&bytes).map_err(|e| e.to_string())?;
     if !save.supported() {
         return Err(format!(
             "save {name}: build {} version {} is not one the game loads",
             save.build, save.save_version
         ));
+    }
+    // A save taken is the last played (`SetLastPlayedGame` at 0x00645799), and the hero's picture in its folder is
+    // copied to the character's (`paragon_core::panels::saves::save_game_read`), the copy's failure not looked at.
+    crate::save::capture::remember_played(name);
+    let characters = if name.starts_with("own:") {
+        Some(daolib_sys::save::own_characters_dir())
+    } else {
+        daolib_sys::save::characters_dir()
+    };
+    if let Some(characters) = characters {
+        let players = format!("{}\\", characters.display());
+        let read = paragon_core::panels::saves::save_game_read(&path.to_string_lossy(), &players);
+        if let Some((from, to)) = read.picture {
+            let _ = std::fs::copy(from, to);
+        }
     }
     // `LoadGameFromSlot` (0x005DA500 at 0x005DA5D6) takes a save for unreadable where its campaign resource's name is empty
     // (`SaveGame::GetCampaignResource`): what a read that failed leaves, and what a save naming none has.
@@ -1731,7 +1753,6 @@ pub fn load_opened(world: &mut bevy::ecs::world::World, name: &str, save: Arc<Sa
     for (what, step) in steps {
         step(world).map_err(|e| format!("load: {what}: {e}"))?;
     }
-    crate::save::capture::remember_played(name);
     Ok(tag)
 }
 
