@@ -746,14 +746,7 @@ impl CommandHost<AnimationNodeIndex> for CommandBody<'_, '_, '_> {
         step_animation(world, self.install, object, &mut body, now, self.trace, self.log)
     }
 
-    fn sheathing(
-        &mut self,
-        world: &mut paragon_core::World,
-        object: u32,
-        command: &CommandData,
-        now: f32,
-        waited: bool,
-    ) {
+    fn sheathing(&mut self, world: &mut paragon_core::World, object: u32, command: &CommandData, now: f32) {
         sheathing(
             world,
             self.performer,
@@ -762,7 +755,6 @@ impl CommandHost<AnimationNodeIndex> for CommandBody<'_, '_, '_> {
             object,
             command,
             now,
-            waited,
         );
     }
 

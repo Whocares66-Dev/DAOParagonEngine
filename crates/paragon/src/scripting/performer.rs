@@ -137,8 +137,8 @@ pub fn weapon_events(install: &daolib_sys::Index, file: &str) -> Vec<(f32, i32)>
     events
 }
 
-/// A Sheathing command (sub-action 48: int 0 of 0 sheathes, 1 draws, any other toggles; int 1 the
-/// delay in ms before it begins), as the engine runs it: done at once if the weapons are already as
+/// A Sheathing command's sub-action 48 (int 0 of 0 sheathes, 1 draws, any other toggles), its wait out
+/// (`paragon_core`'s step, `Commands::SheathingStart` 0x007429F0), as the engine runs it: done at once if the weapons are already as
 /// asked; else the draw or sheathing clip of its weapon style plays, the row 100 or 101 and, while
 /// the combat state is set, 177 or 178, its weapons moving at the clip's events (`move_weapons`) and
 /// the command done when it ends (`carry_out`'s `until`). A creature with no such clip changes at once, and plays its unarmed
@@ -151,14 +151,7 @@ pub(super) fn sheathing(
     object: u32,
     command: &CommandData,
     now: f32,
-    waited: bool,
 ) {
-    let wait = paragon_core::performing::sheathing_wait(command);
-    if !waited && wait > 0.0 {
-        performer.carrying.deferred = Some(command.clone());
-        performer.carrying.until = Some(now + wait);
-        return;
-    }
     let (was, combat_state) = world.get(object).map_or((false, 0), |o| {
         (
             paragon_core::weapons_drawn(o),

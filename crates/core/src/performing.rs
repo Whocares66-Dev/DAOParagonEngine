@@ -356,7 +356,8 @@ pub fn combat_trees_asked_by(row: i32) -> Option<bool> {
     }
 }
 
-/// A Sheathing command's delay (int 1, ms) in seconds, 0 for none (sub-action 48).
+/// A Sheathing command's delay (int 1, ms) in seconds, 0 for none: its wait's (sub-action 36, `Commands::SheathingStart`
+/// 0x007429F0), a negative one no time (`SubAction::RemainingMs` 0x007A1AE0 answers 0 for a Length not above 0).
 pub fn sheathing_wait(command: &CommandData) -> f32 {
     command.ints.get(1).copied().unwrap_or(0).max(0) as f32 / 1000.0
 }

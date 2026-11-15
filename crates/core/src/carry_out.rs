@@ -1790,6 +1790,8 @@ mod tests {
     struct Bare {
         carrying: Carrying,
         controller: MovementController<()>,
+        /// The draws or sheathes (sub-action 48) it was asked: the command's ints and the time.
+        sheathed: Vec<(Vec<i32>, f32)>,
     }
 
     impl CommandHost<()> for Bare {
@@ -1840,7 +1842,11 @@ mod tests {
         fn step_animation(&mut self, _: &mut World, _: u32, _: f32) -> bool {
             true
         }
-        fn sheathing(&mut self, _: &mut World, _: u32, _: &CommandData, _: f32, _: bool) {}
+        fn sheathing(&mut self, _: &mut World, _: u32, command: &CommandData, now: f32) {
+            self.sheathed.push((command.ints.clone(), now));
+            // The draw's clip runs a second, as the app's carrier's `until` holds it.
+            self.carrying.until = Some(now + 1.0);
+        }
         fn fly_played(&mut self, _: i32, _: f32, _: crate::sync::Placement) {}
         fn controller_off_at(&mut self, _: f32) {}
         fn end_commands(&mut self, _: &mut World, _: u32) {}
@@ -1908,6 +1914,147 @@ mod tests {
     /// The seconds of the wait under way.
     fn current(w: &World, c: u32) -> Option<f32> {
         w.get(c)?.current.as_ref().map(|q| q.floats[0])
+    }
+
+    /// A live creature with a Sheathing command of these ints queued (int 0 the state asked, int 1 the delay in ms).
+    fn sheathing_queued(ints: &[i32]) -> (World, u32) {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        set_health(&mut w, c, 10.0);
+        w.add_command(
+            c,
+            CommandData {
+                kind: SHEATHING,
+                ints: ints.to_vec(),
+                ..CommandData::default()
+            },
+        );
+        events(&mut w);
+        (w, c)
+    }
+
+    /// `Commands::SheathingStart` (0x007429F0): a positive int 1 is a wait first (sub-action 36, its int 0 the command's
+    /// int 1 ms). Nothing is drawn or sheathed at the start or before the wait is out, and the draw or sheathe (48) begins in
+    /// the step in which the wait runs out.
+    #[test]
+    fn sheathing_start_0x007429f0_waits_int_1_ms_before_the_draw_or_sheathe() {
+        let (mut w, c) = sheathing_queued(&[1, 500]);
+        let mut host = Bare::default();
+        step(&mut w, &mut host, c, 0.0);
+        assert_eq!(w.get(c).unwrap().current.as_ref().map(|q| q.kind), Some(SHEATHING));
+        assert!(host.sheathed.is_empty(), "not drawn at its start");
+        step(&mut w, &mut host, c, 0.25);
+        assert!(host.sheathed.is_empty(), "not drawn within the wait");
+        step(&mut w, &mut host, c, 0.5);
+        assert_eq!(host.sheathed, [(vec![1, 500], 0.5)]);
+        step(&mut w, &mut host, c, 1.0);
+        assert_eq!(host.sheathed.len(), 1, "drawn once");
+    }
+
+    /// `Commands::SheathingStart` (0x007429F0): a wait of 0 ms or less is done on its first run (`CSSubActionHandler::Wait`
+    /// 0x007A20C0, `RemainingMs` 0x007A1AE0 answering 0 for a Length not above 0), and the runner (0x0073CB60) goes on to
+    /// sub-action 48 in the same run: the draw or sheathe begins in the step that starts the command.
+    #[test]
+    fn sheathing_start_0x007429f0_no_delay_draws_or_sheathes_in_the_starting_step() {
+        for delay in [0, -200] {
+            let (mut w, c) = sheathing_queued(&[0, delay]);
+            let mut host = Bare::default();
+            step(&mut w, &mut host, c, 0.0);
+            assert_eq!(host.sheathed, [(vec![0, delay], 0.0)], "delay {delay}");
+        }
+    }
+
+    /// `Commands::SheathingStart` (0x007429F0) adds the wait with byte +4 0 (`PUSH 0` at 0x00742A5E): while it runs, a soft
+    /// clear (`ClearCurrentCommand` 0x0073C77F, the front sub-action's byte 0) ends the command as cleared, and the draw or
+    /// sheathe never comes.
+    #[test]
+    fn sheathing_start_0x007429f0_gives_way_to_a_soft_clear_while_it_waits() {
+        let (mut w, c) = sheathing_queued(&[1, 500]);
+        let mut host = Bare::default();
+        step(&mut w, &mut host, c, 0.0);
+        assert!(w.clear_current_command(c, false, false), "a soft clear ends it");
+        assert!(w.get(c).unwrap().current.is_none());
+        assert_eq!(w.get(c).unwrap().previous.as_ref().map(|q| q.kind), Some(SHEATHING));
+        assert_eq!(ends(&mut w, c), [(SHEATHING, crate::CLEARED)]);
+        step(&mut w, &mut host, c, 1.0);
+        assert!(host.sheathed.is_empty(), "the cleared wait draws nothing");
+    }
+
+    /// `Commands::SheathingStart` (0x007429F0) adds the draw or sheathe (48) with byte +4 1 (`PUSH 0x1` at 0x00742A99): once
+    /// it is the front sub-action a soft clear leaves the command under way (0x0073C77F), and a hard one (0x0073C776) ends it.
+    #[test]
+    fn sheathing_start_0x007429f0_the_draw_or_sheathe_does_not_give_way_to_a_soft_clear() {
+        for delay in [0, 500] {
+            let (mut w, c) = sheathing_queued(&[1, delay]);
+            let mut host = Bare::default();
+            step(&mut w, &mut host, c, 0.0);
+            step(&mut w, &mut host, c, 0.5);
+            assert_eq!(host.sheathed.len(), 1, "delay {delay}");
+            assert!(
+                !w.clear_current_command(c, false, false),
+                "delay {delay}: a soft clear leaves it"
+            );
+            assert_eq!(w.get(c).unwrap().current.as_ref().map(|q| q.kind), Some(SHEATHING));
+            assert!(
+                w.clear_current_command(c, true, false),
+                "delay {delay}: a hard clear ends it"
+            );
+            assert!(w.get(c).unwrap().current.is_none());
+        }
+    }
+
+    /// `Commands::SheathingStart` (0x007429F0) hands sub-action 48 a copy of the command's own data (`CDataArrays_copy`
+    /// 0x00A5B4A0 at 0x00742A8E), whose int 0 decides it: 0 sheathes, 1 draws, any other toggles (`sheathing_drawn`).
+    #[test]
+    fn sheathing_start_0x007429f0_the_draw_or_sheathe_reads_the_commands_own_int_0() {
+        for (int0, was, drawn) in [
+            (0, true, false),
+            (1, false, true),
+            (2, false, true),
+            (2, true, false),
+            (-1, true, false),
+        ] {
+            let (mut w, c) = sheathing_queued(&[int0, 0]);
+            let mut host = Bare::default();
+            step(&mut w, &mut host, c, 0.0);
+            let (ints, _) = host.sheathed[0].clone();
+            assert_eq!(ints, [int0, 0]);
+            let handed = CommandData {
+                kind: SHEATHING,
+                ints,
+                ..CommandData::default()
+            };
+            assert_eq!(
+                crate::performing::sheathing_drawn(&handed, was),
+                drawn,
+                "int 0 {int0}, was {was}"
+            );
+        }
+    }
+
+    /// A Sheathing's wait is its own: a wait mark left by a Sheathing a hard clear took does not make a later command give way
+    /// to a soft clear, nor turn its timer's end into a draw (0x0073C77F reads the current command's own front sub-action).
+    #[test]
+    fn sheathing_start_0x007429f0_a_cleared_waits_mark_does_not_reach_the_next_command() {
+        let (mut w, c) = sheathing_queued(&[1, 500]);
+        let mut host = Bare::default();
+        step(&mut w, &mut host, c, 0.0);
+        assert!(w.clear_current_command(c, true, false));
+        host.carrying.until = None;
+        w.add_command(
+            c,
+            CommandData {
+                kind: SHEATHING,
+                ints: vec![0, 0],
+                ..CommandData::default()
+            },
+        );
+        step(&mut w, &mut host, c, 1.0);
+        assert_eq!(host.sheathed, [(vec![0, 0], 1.0)]);
+        assert!(
+            !w.clear_current_command(c, false, false),
+            "the second is drawing, not waiting"
+        );
     }
 
     /// `CCObject::StepCommands` (0x0073D320): an object whose active byte (+0x2C5) is clear does nothing (`JZ 0x0073d44f` at

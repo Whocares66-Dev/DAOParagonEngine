@@ -66,7 +66,8 @@ const ADD_BY_TARGET: i32 = 3;
 /// A script's PlayAnimation's (sub-action 37, its byte +4 set where the command's flag 7 is not,
 /// which no script sets: 0x00744870, lib-agent-2-playanim.md) does not. The start handlers 0x00742950 (wait), 0x00745630,
 /// 0x00746F00, 0x007457C0 and 0x00742FD0 (the moves) each set the sub-action's byte +4 = 0 (DAOLib dev/script_commands/
-/// commands.md), so a wait and a move give way. Any other kind is left running, as before ([I]: not read; an attack's
+/// commands.md), so a wait and a move give way. A Sheathing gives way while its wait runs (`Object::sheathing_wait`,
+/// 0x007429F0), not once its draw or sheathe has begun. Any other kind is left running, as before ([I]: not read; an attack's
 /// swing is not interruptible, its approach is, DAOLib dev/TURN_BASED.md, which the world does not tell apart).
 fn interruptible(c: &CommandData) -> bool {
     matches!(c.kind, WAIT | MOVE_TO_LOCATION | MOVE_TO_OBJECT | MOVE_TO_POINTS)
@@ -508,7 +509,8 @@ impl World {
         let Some(o) = self.get_mut(object) else { return false };
         let Some(c) = o.current.as_ref() else { return false };
         let candidate = !c.is_static || a5;
-        let gives_way = a4 || o.finished.is_some_and(|(id, _)| id == c.id) || interruptible(c);
+        let gives_way =
+            a4 || o.finished.is_some_and(|(id, _)| id == c.id) || interruptible(c) || o.sheathing_wait == Some(c.id);
         if !(candidate && gives_way) {
             return false;
         }

@@ -51,8 +51,6 @@ pub struct Carrying {
     pub step: Option<(f32, f32)>,
     /// The sub-action record a load put back for its animation, whose bytes a save taken now keeps as read.
     pub kept: Option<Subaction>,
-    /// A Sheathing command waiting out its delay (the draw's 0 to 99 ms, the sheathing's 1 to 3 s).
-    pub deferred: Option<CommandData>,
     /// Whether what it is doing is a move along its walker's path, done when the path is.
     pub moving: bool,
     /// Its attack command under way (the app's carrier, [`crate::swing::AttackHost`]).
