@@ -650,6 +650,9 @@ impl World {
         self.command_ends.push(crate::end_shared::CommandEnd {
             object,
             clear_root_motion_flags: done.kind == crate::commands::ATTACK,
+            // `Commands::TurnEnd` (0x00746E10) for an object whose creature cast (slot +0x10, 0x00746E28) is not null: the
+            // desired facing zeroed and state 0 before `EndShared` (0x00746E5E).
+            turn_end: done.kind == TURN,
         });
     }
 

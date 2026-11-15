@@ -42,6 +42,23 @@ pub fn end_movement(driven: bool) -> EndMovement {
     }
 }
 
+/// A creature's command ends on its movement controller: a turn's own end first (`Commands::TurnEnd` 0x00746E10,
+/// [`MovementController::turn_end`] where `turn_end`), then the shared end's stop unless the keys drive it ([`end_movement`]:
+/// [`MovementController::stop_movement`] and the move target dropped). The turn's state 0 clears the drive, so its shared end
+/// always stops, and finding the state 0 asks no stop clip.
+///
+/// [`MovementController::turn_end`]: crate::movement::movement_controller::MovementController::turn_end
+/// [`MovementController::stop_movement`]: crate::movement::movement_controller::MovementController::stop_movement
+pub fn end_controller<N>(controller: &mut crate::movement::movement_controller::MovementController<N>, turn_end: bool) {
+    if turn_end {
+        controller.turn_end();
+    }
+    if end_movement(controller.driven).stop {
+        controller.stop_movement(true);
+        controller.move_target = None;
+    }
+}
+
 /// What the controller's update (`MovementController::Update` 0x00A644E0) does about its state before the animation
 /// controller runs: in state 3 or 4 it turns toward the stored facing and writes the current speed 0 at once (0x00A64565..67),
 /// and neither `StepPosition` (driven) nor `FollowPath` runs; in states 1 and 2 it steps (the eased speed, [`crate::movement::eased_speed`]).
@@ -219,6 +236,10 @@ pub struct CommandEnd {
     /// (0x006A3CD0) on the creature before `EndShared`, so the root motion's end time is zeroed with its flags
     /// (`RootMotion::clear_root_motion_flags`); any other end clears the flags alone.
     pub clear_root_motion_flags: bool,
+    /// The command was a turn: its end handler (`Commands::TurnEnd` 0x00746E10) zeroes the creature's desired facing and
+    /// sets its controller's state 0 before `EndShared`
+    /// ([`crate::movement::movement_controller::MovementController::turn_end`]).
+    pub turn_end: bool,
 }
 
 #[cfg(test)]
@@ -455,7 +476,8 @@ mod tests {
                 world.command_ends,
                 [CommandEnd {
                     object: hero,
-                    clear_root_motion_flags: true
+                    clear_root_motion_flags: true,
+                    turn_end: false,
                 }],
                 "status {status}"
             );
@@ -470,9 +492,62 @@ mod tests {
             world.command_ends,
             [CommandEnd {
                 object: hero,
-                clear_root_motion_flags: false
+                clear_root_motion_flags: false,
+                turn_end: false,
             }]
         );
+    }
+
+    /// `Commands::TurnEnd` (0x00746E10) reads no status before its calls (0x00746E1C..0x00746E52): a creature's turn asks the
+    /// turn's own end of the host whether it succeeded, failed or was cleared, and the shared end (0x00746E5E) follows: the
+    /// turn kept as the previous command.
+    #[test]
+    fn a_creatures_turn_end_asks_the_turns_own_end_whatever_the_status() {
+        let mut world = crate::World::default();
+        let hero = world.hero();
+        let turn = crate::commands::CommandData {
+            kind: crate::commands::TURN,
+            ..Default::default()
+        };
+        for status in [crate::SUCCESSFUL, crate::FAILED, crate::CLEARED] {
+            world.command_ends.clear();
+            world.command_ended(hero, &turn, status, false);
+            assert_eq!(
+                world.command_ends,
+                [CommandEnd {
+                    object: hero,
+                    clear_root_motion_flags: false,
+                    turn_end: true,
+                }],
+                "status {status}"
+            );
+            let previous = world.get(hero).unwrap().previous.as_ref().map(|p| p.kind);
+            assert_eq!(previous, Some(crate::commands::TURN), "status {status}");
+        }
+    }
+
+    /// `Commands::TurnEnd` (0x00746E10): an object that is no creature (the cast at slot +0x10 null, JZ at 0x00746E2C) has no
+    /// controller to touch and goes straight to `EndShared` (0x00746E5E): nothing is asked of the host, the turn is still
+    /// kept as its previous command.
+    #[test]
+    fn a_turns_end_on_an_object_that_is_no_creature_runs_the_shared_end_alone() {
+        let mut world = crate::World::default();
+        let area = world.add(
+            crate::ObjectType::Area,
+            "a",
+            "a",
+            world.module(),
+            crate::math::Vec3::ZERO,
+        );
+        let door = world.add(crate::ObjectType::Placeable, "d", "d", area, crate::math::Vec3::ZERO);
+        let turn = crate::commands::CommandData {
+            kind: crate::commands::TURN,
+            ..Default::default()
+        };
+        world.command_ended(door, &turn, crate::SUCCESSFUL, false);
+        assert!(world.command_ends.is_empty());
+        let previous = world.get(door).unwrap().previous.as_ref().map(|p| p.kind);
+        assert_eq!(previous, Some(crate::commands::TURN));
     }
 
     /// `Commands::AttackEnd` (0x00746B30) always goes on to `EndShared` (0x00746900, at 0x00746B8B) with its command and
@@ -532,7 +607,8 @@ mod tests {
             world.command_ends,
             [CommandEnd {
                 object: hero,
-                clear_root_motion_flags: false
+                clear_root_motion_flags: false,
+                turn_end: false,
             }]
         );
         // `ReleaseLookAtAndProjectiles` (0x00745D70) hands the popped id to `RemoveProjectile` (0x00745DB0).

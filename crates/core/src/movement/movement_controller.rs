@@ -369,6 +369,19 @@ impl<N> MovementController<N> {
         self.turning = None;
     }
 
+    /// What `Commands::TurnEnd` (0x00746E10) does to a creature's controller before its shared end: `SetDesiredFacing`
+    /// (0x00A638B0, CALL at 0x00746E49) of the zero vector, which only zeroes the desired facing (+0x8C..+0x94: the length
+    /// test's first branch) and so drops the standing ask with it, then `SetState(0)` (0x00A63800, CALL at 0x00746E52): idle,
+    /// with the speed, the drive and the move target zeroed where the state changes, and no stop clip left asked (as
+    /// [`Self::drop_walk`]'s `SetState(0)`). Unlike `DropWalk` the path is not touched. Every turn's end runs it, whatever its
+    /// status; the shared end's stop (`RequestStop` 0x00A63AC0) then finds the state 0 and asks nothing.
+    pub fn turn_end(&mut self) {
+        self.desired_facing = Vec3::ZERO;
+        self.turning = None;
+        self.set_state(Motion::Idle);
+        self.stop_pending = false;
+    }
+
     /// `MovementController::HardStop` (0x00A63AF0): the controller idle at once, with no clip of its own left. `SetState(0)`
     /// where the state is not 0 already (0x00A63AF3; [`Self::set_state`], which also clears the drive, the move target and
     /// the speeds); then the animation controller's `HardStop` (0x00A6BE10, the tail jump at 0x00A63B0B): `SetMode(1, 0)`
@@ -1236,6 +1249,108 @@ mod drop_walk_tests {
         assert!(!w.stop_pending);
         assert!(!w.obstacle_due);
         assert_eq!(w.desired_facing, Vec3::X);
+    }
+}
+
+#[cfg(test)]
+mod turn_end_tests {
+    //! `Commands::TurnEnd` (0x00746E10) on a creature's controller: `SetDesiredFacing` (0x00A638B0) of the zero vector, then
+    //! `SetState(0)` (0x00A63800), before `EndShared` (0x00746900).
+    use super::*;
+    use crate::end_shared::end_controller;
+
+    /// Fixture: an object id a move target names.
+    const TARGET: u32 = 7;
+    /// Fixture: a walking speed in metres a second.
+    const SPEED: f32 = 1.5;
+
+    /// A controller in `motion`, halfway along a path, driven, with a move target, speeds, a desired facing and a standing
+    /// turn asked.
+    fn walker_in(motion: Motion) -> MovementController {
+        MovementController {
+            motion,
+            path: vec![Vec3::ZERO, Vec3::X, Vec3::new(2.0, 0.0, 0.0)],
+            next: 1,
+            driven: true,
+            move_target: Some(TARGET),
+            speed: SPEED,
+            target_speed: SPEED,
+            desired_facing: Vec3::X,
+            turning: Some(Vec3::X),
+            ..Default::default()
+        }
+    }
+
+    /// 0x00746E2E..0x00746E49: `SetDesiredFacing` of (0, 0, 0) takes its length test's first branch (under 1e-6), which zeroes
+    /// +0x8C..+0x94 and nothing else: the desired facing is zero, the standing turn asked with it gone.
+    #[test]
+    fn turn_end_0x00746e10_zeroes_the_desired_facing() {
+        for motion in [Motion::Idle, Motion::Moving, Motion::Stopping, Motion::Turning] {
+            let mut w = walker_in(motion);
+            w.turn_end();
+            assert_eq!(w.desired_facing, Vec3::ZERO, "{motion:?}");
+            assert_eq!(w.turning, None, "{motion:?}");
+        }
+    }
+
+    /// 0x00746E4E..0x00746E52: `SetState(0)`: idle from a walk, a stop or a standing turn, the speeds, the drive and the move
+    /// target zeroed with the change (0x00A6380D), and a stop asked before (state 3) left with no clip to play.
+    #[test]
+    fn turn_end_0x00746e10_sets_state_0() {
+        for motion in [Motion::Moving, Motion::Stopping, Motion::Turning] {
+            let mut w = walker_in(motion);
+            w.turn_end();
+            assert_eq!(w.motion, Motion::Idle, "{motion:?}");
+            assert_eq!(
+                (w.speed, w.target_speed, w.driven, w.move_target),
+                (0.0, 0.0, false, None),
+                "{motion:?}"
+            );
+        }
+        let mut stopping = walker_in(Motion::Moving);
+        stopping.stop_movement(true);
+        assert!(stopping.stop_pending);
+        stopping.turn_end();
+        assert!(!stopping.stop_pending);
+    }
+
+    /// TurnEnd calls only `SetDesiredFacing` and `SetState`, not `MovementPath::Clear` (unlike `DropWalk` 0x006A2A20): the path
+    /// and the index along it stay.
+    #[test]
+    fn turn_end_0x00746e10_keeps_the_path() {
+        let mut w = walker_in(Motion::Moving);
+        w.turn_end();
+        assert_eq!(w.path.len(), 3);
+        assert_eq!(w.next, 1);
+    }
+
+    /// The turn's state 0 comes before `EndShared` (0x00746E5E): its stop (`RequestStop` 0x00A63AC0) finds state 0 and asks no
+    /// stop clip, and since state 0 clears the drive the shared end stops a creature whose keys drove it and drops its move
+    /// target.
+    #[test]
+    fn a_turns_end_runs_before_the_shared_end_so_no_stop_clip_is_asked() {
+        let mut w = walker_in(Motion::Moving);
+        end_controller(&mut w, true);
+        assert_eq!(w.motion, Motion::Idle);
+        assert!(!w.stop_pending);
+        assert_eq!(w.move_target, None);
+        assert_eq!(w.desired_facing, Vec3::ZERO);
+    }
+
+    /// Any other command's end skips TurnEnd's part: a walk not driven by the keys gets the shared end's stop (state 3,
+    /// its clip to play), the desired facing kept; a driven one is not stopped at all.
+    #[test]
+    fn another_commands_end_has_no_turn_end() {
+        let mut w = walker_in(Motion::Moving);
+        w.driven = false;
+        end_controller(&mut w, false);
+        assert_eq!(w.motion, Motion::Stopping);
+        assert!(w.stop_pending);
+        assert_eq!(w.desired_facing, Vec3::X);
+        let mut driven = walker_in(Motion::Moving);
+        end_controller(&mut driven, false);
+        assert_eq!(driven.motion, Motion::Moving);
+        assert_eq!(driven.move_target, Some(TARGET));
     }
 }
 
