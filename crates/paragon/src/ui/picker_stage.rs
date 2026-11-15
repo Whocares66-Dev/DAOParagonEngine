@@ -39,12 +39,6 @@ use paragon_core::{crust_step, event_passed};
 
 /// Where the stage is in the game's frame, from the camp (the camp's areas are a few hundred metres across).
 const OFFSET: Vec3 = Vec3::new(3000.0, 0.0, 0.0);
-/// The camera's field of view (0x00C0D710), in degrees.
-const FOV: f32 = 30.0;
-/// The distance in front of the hero (0x00C0D704, and 0x00C0D708 from an aspect of 1.6).
-const DISTANCE: f32 = 7.75;
-const DISTANCE_WIDE: f32 = 7.0;
-const WIDE: f32 = 1.6;
 
 /// A figure of the stage: the pool entry's creature.
 #[derive(Component)]
@@ -927,20 +921,9 @@ fn camera(
     let rig = &mut picker.rig;
     if !stage.placed {
         stage.placed = true;
-        let aspect = window.single().map_or(1.6, |w| w.width() / w.height().max(1.0));
-        let d = if aspect >= WIDE { DISTANCE_WIDE } else { DISTANCE };
-        let eye = p + f * d + Vec3::new(f.y, -f.x, 0.0) * -0.5 + Vec3::new(0.0, 0.0, 2.5);
-        let target = p + Vec3::new(0.0, 0.0, 0.75);
-        // `SetStageCamera` (0x007672C0): the behaviours cleared first (`ClearBehaviours`, so a pan asked for before the
-        // stage stood is gone), the place at once, then the turn from the unit look (`Vector3::Normalized` 0x00451A30).
-        let look = (target - eye).core().normalized();
-        rig.release_all_behaviours();
-        rig.set_position([eye.x, eye.y, eye.z, 0.0], 0.0, 0);
-        rig.set_orientation(
-            paragon_core::math::Quat::from_yaw_pitch_roll(look.to_angle(), look.elevation(), 0.0),
-            0.0,
-            true,
-        );
+        // `SetStageCamera` (0x007672C0, core's `set_stage_camera`): the view's aspect is the window's.
+        let aspect = window.single().ok().map(|w| w.width() / w.height().max(1.0));
+        paragon_core::panels::party::set_stage_camera(rig, Some((p.core(), f.core())), aspect);
     }
     // `CameraRig::Update`'s blends: a pan under way.
     rig.update_blends(time.delta_secs());
@@ -950,6 +933,6 @@ fn camera(
     let target = target + OFFSET;
     pose.set(
         Transform::from_translation(crate::coords::to_bevy(eye)).looking_at(crate::coords::to_bevy(target), Vec3::Y),
-        FOV.to_radians(),
+        rig.fov.to_radians(),
     );
 }

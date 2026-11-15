@@ -3,6 +3,7 @@
 
 use crate::camera_rig::Rig;
 use crate::interface::tree::{Screen, Tree};
+use crate::math::{Quat, Vec3};
 use crate::{GameMode, World};
 
 /// What the picker's screen shows: the chosen in order (the hero first), the locked, the follower under the pointer.
@@ -59,6 +60,57 @@ pub fn handle_message_pan_camera_right_message(rig: &mut Rig) -> bool {
         PICKER_PAN_EASE,
     );
     true
+}
+
+/// The stage camera's vertical field of view, in degrees: `s_fieldOfView` (0x00C0D710), given `SetFOV` at 0x007672F0.
+pub const STAGE_FIELD_OF_VIEW: f32 = 30.0;
+/// How far in front of the hero's clone the stage camera stands: `s_distanceNarrow` (0x00C0D704, loaded at 0x00767421).
+pub const STAGE_DISTANCE_NARROW: f32 = 7.75;
+/// The same from an aspect of [`STAGE_WIDE_ASPECT`] up: `s_distanceWide` (0x00C0D708, loaded at 0x00767450).
+pub const STAGE_DISTANCE_WIDE: f32 = 7.0;
+/// The aspect from which the wide distance is taken: the double 1.6 at 0x00B010F0 (the `FCOMP` at 0x00767443).
+pub const STAGE_WIDE_ASPECT: f64 = 1.600000023841858;
+/// The stage camera's step along the hero's right, (F.y, -F.x, 0): `s_sideOffset` (0x00C0D70C, loaded at 0x007674AD), so it
+/// stands half a metre to the hero's left.
+pub const STAGE_SIDE_OFFSET: f32 = -0.5;
+/// The stage camera's height over the hero's clone: `s_heightOffset` (0x00C0D714, loaded at 0x0076749F).
+pub const STAGE_HEIGHT_OFFSET: f32 = 2.5;
+/// The height over the hero's clone the stage camera looks at: the float 0.75 at 0x00B0EB38 (loaded at 0x0076752B).
+pub const STAGE_LOOK_HEIGHT: f32 = 0.75;
+
+/// `GameModePartyPicker::SetStageCamera` (0x007672C0): the picker's rig (+0x58) set on the stage at once. Its behaviours are
+/// cleared (`ClearBehaviours` 0x006C4410, so a pan asked for before the stage stood is gone), its field of view is
+/// [`STAGE_FIELD_OF_VIEW`] (`SetFOV` with no seconds), and it is placed from the hero's clone (`hero`: the place, +0x120, and
+/// the orientation vector, +0x130, of the first entry whose hero byte +0x10 is set, 0x00767385). With no such entry the place
+/// is the origin and the facing (1, 0, 0) (0x007672FE to 0x0076731A). The distance is [`STAGE_DISTANCE_NARROW`], or
+/// [`STAGE_DISTANCE_WIDE`] where the stage's view has an aspect (`aspect`, the virtual +0x1C at 0x00767441 of the object
+/// `GetDword_0xC0` gives, none where there is none) of [`STAGE_WIDE_ASPECT`] or more. The eye is
+/// `d F + P + side (F x Z) + (0, 0, height)` (0x00767515, `SetPosition` with no seconds), and the rig is turned at once
+/// (`SetOrientation` 0x006C4EC0, rate 0) by the yaw and pitch of the unit vector from its place to `P + (0, 0, 0.75)`
+/// (`Vector3::Normalized` 0x00451A30, `ToAngle` 0x004EE570, `Elevation` 0x004EE5A0, `Quaternion::FromYawPitchRoll` 0x004EE200,
+/// roll 0).
+///
+/// Left: `SetCollisionMode(0, true)` (0x006C2890 at 0x007672DD) and the fields `ClearBehaviours` zeroes besides the list
+/// (+0x24, +0x28, +0x44, +0x48). They are the scene camera's pull-in, which the picker's own [`Rig`] does not have: the stage's
+/// view is the rig's place and orientation as they stand. The rig's fourth lanes are left at 0.
+pub fn set_stage_camera(rig: &mut Rig, hero: Option<(Vec3, Vec3)>, aspect: Option<f32>) {
+    rig.release_all_behaviours();
+    rig.set_fov(STAGE_FIELD_OF_VIEW, 0.0, 0);
+    let (place, facing) = hero.unwrap_or((Vec3::ZERO, Vec3::X));
+    let distance = match aspect {
+        Some(a) if f64::from(a) >= STAGE_WIDE_ASPECT => STAGE_DISTANCE_WIDE,
+        _ => STAGE_DISTANCE_NARROW,
+    };
+    let right = Vec3::new(facing.y, -facing.x, 0.0);
+    let eye = facing * distance + place + right * STAGE_SIDE_OFFSET + Vec3::new(0.0, 0.0, STAGE_HEIGHT_OFFSET);
+    rig.set_position([eye.x, eye.y, eye.z, 0.0], 0.0, 0);
+    let [x, y, z, _] = rig.place;
+    let look = (place + Vec3::new(0.0, 0.0, STAGE_LOOK_HEIGHT) - Vec3::new(x, y, z)).normalized();
+    rig.set_orientation(
+        Quat::from_yaw_pitch_roll(look.to_angle(), look.elevation(), 0.0),
+        0.0,
+        false,
+    );
 }
 
 impl PickerView {
@@ -712,6 +764,131 @@ mod tests {
             &mut log
         ));
         assert_eq!(pan_target(&t.picker.as_ref().unwrap().rig), [3.0, 0.0, 0.0, 0.0]);
+    }
+
+    fn close(a: Vec3, b: Vec3) -> bool {
+        (a - b).length() < 1e-5
+    }
+
+    /// The forward axis the stage's view reads (the rig's orientation's y axis) for a rig set by 0x007672C0.
+    fn forward(rig: &Rig) -> Vec3 {
+        rig.orientation.y_axis()
+    }
+
+    /// `ClearBehaviours` (0x006C4410 at 0x007672D1) first: a pan under way and a look-at asked for before the stage stood are
+    /// gone, and nothing is left blending (the place, the turn and the field of view are each set at once).
+    #[test]
+    fn set_stage_camera_0x007672c0_clears_the_rigs_behaviours() {
+        let mut rig = rig_at([0.0; 4], Quat::IDENTITY);
+        handle_message_pan_camera_left_message(&mut rig);
+        rig.start_look_at(7, [0.0; 4], None);
+        assert!(!rig.behaviours().is_empty());
+        set_stage_camera(&mut rig, Some((Vec3::new(1.0, 2.0, 0.0), Vec3::Y)), None);
+        assert!(rig.behaviours().is_empty(), "{:?}", rig.behaviours());
+        assert!(!rig.is_position_blending());
+    }
+
+    /// `SetFOV(s_fieldOfView, 0, 0)` at 0x007672F9: 30 degrees at once, no field of view blend.
+    #[test]
+    fn set_stage_camera_0x007672c0_sets_the_field_of_view_at_once() {
+        let mut rig = Rig::default();
+        rig.set_fov(60.0, 0.0, 0);
+        rig.set_fov(45.0, 2.0, 1);
+        set_stage_camera(&mut rig, Some((Vec3::ZERO, Vec3::Y)), None);
+        assert_eq!(rig.fov, STAGE_FIELD_OF_VIEW);
+        assert!(!rig.has_behaviour(crate::camera_rig::SCALAR_BLEND, crate::camera_rig::FOV_KEY));
+    }
+
+    /// 0x0076745A to 0x00767515: the eye is d F + P + side (F.y, -F.x, 0) + (0, 0, height), placed at once (no position
+    /// blend): a hero at (10, 20, 1) facing +y stands the camera 7.75 m in front of it, half a metre to its left (-x) and
+    /// 2.5 m up.
+    #[test]
+    fn set_stage_camera_0x007672c0_places_the_eye_from_the_heros_clone() {
+        let mut rig = rig_at([100.0, 100.0, 100.0, 0.0], Quat::IDENTITY);
+        let p = Vec3::new(10.0, 20.0, 1.0);
+        set_stage_camera(&mut rig, Some((p, Vec3::Y)), None);
+        let eye = Vec3::Y * STAGE_DISTANCE_NARROW
+            + p
+            + Vec3::new(1.0, 0.0, 0.0) * STAGE_SIDE_OFFSET
+            + Vec3::new(0.0, 0.0, STAGE_HEIGHT_OFFSET);
+        assert_eq!(rig.place, [eye.x, eye.y, eye.z, 0.0]);
+        assert!(close(eye, Vec3::new(9.5, 27.75, 3.5)), "{eye:?}");
+        assert!(rig.find_behaviour(POSITION_BLEND, POSITION_KEY).is_none());
+    }
+
+    /// The aspect (0x00767441) compared with 1.6 (0x00767443): from 1.6 up the wide distance, below it and with no view the
+    /// narrow one.
+    #[test]
+    fn set_stage_camera_0x007672c0_takes_the_wide_distance_from_an_aspect_of_1_6() {
+        let at = |aspect| {
+            let mut rig = Rig::default();
+            set_stage_camera(&mut rig, Some((Vec3::ZERO, Vec3::Y)), aspect);
+            rig.place[1]
+        };
+        assert_eq!(at(None), STAGE_DISTANCE_NARROW);
+        assert_eq!(at(Some(4.0 / 3.0)), STAGE_DISTANCE_NARROW);
+        assert_eq!(at(Some(1.6)), STAGE_DISTANCE_WIDE);
+        assert_eq!(at(Some(16.0 / 9.0)), STAGE_DISTANCE_WIDE);
+        assert_eq!(at(Some(1.59)), STAGE_DISTANCE_NARROW);
+    }
+
+    /// No hero entry (the loop out at 0x00767421): the origin facing (1, 0, 0), so the eye is (7.75, 0.5, 2.5) looking back
+    /// at (0, 0, 0.75).
+    #[test]
+    fn set_stage_camera_0x007672c0_without_a_hero_stands_off_the_origin_along_x() {
+        let mut rig = Rig::default();
+        set_stage_camera(&mut rig, None, None);
+        assert_eq!(rig.place, [STAGE_DISTANCE_NARROW, 0.5, STAGE_HEIGHT_OFFSET, 0.0]);
+        let look = (Vec3::new(0.0, 0.0, STAGE_LOOK_HEIGHT) - Vec3::new(7.75, 0.5, 2.5)).normalized();
+        assert!(close(forward(&rig), look), "{:?} {look:?}", forward(&rig));
+    }
+
+    /// 0x0076751A to 0x0076759D: turned at once (rate 0, no rotation blend left) so the camera's forward axis is the unit
+    /// vector from the eye to 0.75 m over the hero, whatever way the hero faces.
+    #[test]
+    fn set_stage_camera_0x007672c0_looks_at_the_hero_three_quarters_up() {
+        for facing in [Vec3::Y, Vec3::X, Vec3::new(-0.6, 0.8, 0.0)] {
+            let mut rig = rig_at([0.0; 4], Quat::from_rotation_z(1.0));
+            let p = Vec3::new(3.0, -4.0, 2.0);
+            set_stage_camera(&mut rig, Some((p, facing)), None);
+            let [x, y, z, _] = rig.place;
+            let look = (p + Vec3::new(0.0, 0.0, STAGE_LOOK_HEIGHT) - Vec3::new(x, y, z)).normalized();
+            assert!(close(forward(&rig), look), "{facing:?}: {:?} {look:?}", forward(&rig));
+            assert!(!rig.has_behaviour(crate::camera_rig::ROTATION_BLEND, POSITION_KEY));
+        }
+    }
+
+    /// The look is taken from the rig's place after `SetPosition` (+0x70 read at 0x00767523), not where the camera stood:
+    /// two rigs far apart before the call end turned the same way.
+    #[test]
+    fn set_stage_camera_0x007672c0_looks_from_the_new_place() {
+        let hero = Some((Vec3::new(1.0, 1.0, 0.0), Vec3::Y));
+        let mut near = rig_at([1.0, 9.0, 3.0, 0.0], Quat::IDENTITY);
+        let mut far = rig_at([-500.0, 300.0, -40.0, 0.0], Quat::IDENTITY);
+        set_stage_camera(&mut near, hero, None);
+        set_stage_camera(&mut far, hero, None);
+        assert!(close(forward(&near), forward(&far)));
+        // Looking back at the hero (-y) and down.
+        assert!(forward(&near).y < 0.0 && forward(&near).z < 0.0, "{:?}", forward(&near));
+    }
+
+    /// Set again over a rig a pan has moved, the stage gives the same place, turn and field of view: the placement is the
+    /// hero's alone.
+    #[test]
+    fn set_stage_camera_0x007672c0_again_after_a_pan_gives_the_same_camera() {
+        let hero = Some((Vec3::new(2.0, 3.0, 0.5), Vec3::new(0.0, -1.0, 0.0)));
+        let mut rig = Rig::default();
+        set_stage_camera(&mut rig, hero, Some(1.6));
+        let first = rig.clone();
+        handle_message_pan_camera_right_message(&mut rig);
+        for _ in 0..30 {
+            rig.update_blends(0.1);
+        }
+        assert_ne!(rig.place, first.place);
+        set_stage_camera(&mut rig, hero, Some(1.6));
+        assert_eq!(rig.place, first.place);
+        assert_eq!(rig.fov, first.fov);
+        assert!(close(forward(&rig), forward(&first)));
     }
 
     /// What the frame has in force in the tests: the frame effects by name, and the colour curve, none for the default's.
