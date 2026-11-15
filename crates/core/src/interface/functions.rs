@@ -4563,6 +4563,32 @@ mod tests {
         assert_eq!(w.interface.game_mode, GameMode::Movie);
     }
 
+    /// `GameModeMovie::QueueMovie` (0x006DC660): each name is appended behind the ones before (push_back, 0x006DC674), exactly
+    /// as given, so movies a script queues one after another keep its order.
+    #[test]
+    fn queue_movie_0x006dc660_appends_each_name_as_given_in_order() {
+        use crate::script_commands::PLAY_MOVIE;
+        let mut w = crate::World::default();
+        for name in ["Intro.bik", "second", "Third.BIK"] {
+            let (result, _) = run_one_argument_in(&mut w, PLAY_MOVIE, &[Value::Resource(name.into())]);
+            assert!(result.is_ok());
+        }
+        assert_eq!(w.interface.movies, ["Intro.bik", "second", "Third.BIK"]);
+    }
+
+    /// `GameModeMovie::QueueMovie` (0x006DC660): an empty name (length +0x14 of 0, `JBE` at 0x006DC668) is dropped, the list
+    /// already queued left as it was, and a later name still goes behind it.
+    #[test]
+    fn queue_movie_0x006dc660_an_empty_name_leaves_the_list_as_it_was() {
+        use crate::script_commands::PLAY_MOVIE;
+        let mut w = crate::World::default();
+        for name in ["a", "", "b"] {
+            let (result, _) = run_one_argument_in(&mut w, PLAY_MOVIE, &[Value::Resource(name.into())]);
+            assert!(result.is_ok());
+        }
+        assert_eq!(w.interface.movies, ["a", "b"]);
+    }
+
     /// `XOR EAX,EAX` at 0x0065ED68: 0, nothing pushed, the cell beneath the name untouched.
     #[test]
     fn play_movie_0x0065ecb0_pops_the_name_alone() {
