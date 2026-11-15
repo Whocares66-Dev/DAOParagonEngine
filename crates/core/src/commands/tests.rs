@@ -4867,6 +4867,127 @@ fn getlocation_0x0065b2a0_copies_the_orientation_vector_raw() {
     assert_eq!(w.get(d).unwrap().orientation, Vec3::new(0.0, 0.6, 0.8));
 }
 
+/// A location in `area` at (1, 2, 3) with the orientation vector `v`, kept for a script.
+fn oriented_location(w: &mut World, area: u32, v: Vec3) -> Value {
+    Functions::new(w).keep_location(Location {
+        area,
+        position: Vec3::new(1.0, 2.0, 3.0),
+        facing: 0.0,
+        orientation: Some(v),
+    })
+}
+
+/// SetLocation (0x0065B3B0): the object is `GetObjectById`'s (0x005D5BE0 at 0x0065B403), which answers none for an id not
+/// there, the module or an area; then nothing is written (`JZ` at 0x0065B40C) and the call still succeeds.
+#[test]
+fn setlocation_0x0065b3b0_changes_nothing_for_an_id_getobjectbyid_does_not_find() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let here = w.get(c).unwrap().area;
+    let there = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
+    for id in [w.module(), here] {
+        let read = |w: &World| w.get(id).map(|o| (o.area, o.position, o.orientation));
+        let before = read(&w);
+        let l = oriented_location(&mut w, there, Vec3::new(0.0, 1.0, 0.0));
+        assert!(call(&mut w, c, SET_LOCATION, &[O(id), l]).is_empty());
+        assert_eq!(read(&w), before, "{id}");
+    }
+    // An id not in the world at all: the call succeeds too.
+    let l = oriented_location(&mut w, there, Vec3::new(0.0, 1.0, 0.0));
+    assert!(call(&mut w, c, SET_LOCATION, &[O(0x7FFF_0000), l]).is_empty());
+}
+
+/// SetLocation (0x0065B3B0): a location in the area the object is in (the CMP at 0x0065B419 equal) keeps it there and sets
+/// its position (SetPosition, CALL 0x0065B47E) and orientation (SetOrientation, CALL 0x0065B4A3) alone.
+#[test]
+fn setlocation_0x0065b3b0_within_its_area_sets_the_position_and_orientation() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let here = w.get(c).unwrap().area;
+    let l = oriented_location(&mut w, here, Vec3::new(1.0, 0.0, 0.0));
+    call(&mut w, c, SET_LOCATION, &[O(c), l]);
+    let o = w.get(c).unwrap();
+    assert_eq!(
+        (o.area, o.position, o.orientation),
+        (here, Vec3::new(1.0, 2.0, 3.0), Vec3::new(1.0, 0.0, 0.0))
+    );
+}
+
+/// SetLocation (0x0065B3B0): a location in another area (`GetAreaById` at 0x0065B428 answering) puts the object into that
+/// area through its class's SetLocation (vtable +0xF8, mode 0 at 0x0065B446), at the location's position and orientation.
+#[test]
+fn setlocation_0x0065b3b0_moves_the_object_into_the_locations_other_area() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let there = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
+    let l = oriented_location(&mut w, there, Vec3::new(-1.0, 0.0, 0.0));
+    call(&mut w, c, SET_LOCATION, &[O(c), l]);
+    let o = w.get(c).unwrap();
+    assert_eq!(
+        (o.area, o.position, o.orientation),
+        (there, Vec3::new(1.0, 2.0, 3.0), Vec3::new(-1.0, 0.0, 0.0))
+    );
+}
+
+/// SetLocation (0x0065B3B0): a location whose area is not an area (OBJECT_INVALID, a creature's id: `GetAreaById` null,
+/// `JZ` at 0x0065B42F) skips the class's SetLocation; the object stays in its own area and is still placed and turned.
+#[test]
+fn setlocation_0x0065b3b0_keeps_its_area_for_a_location_whose_area_is_not_one() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let here = w.get(c).unwrap().area;
+    let other = w.add(ObjectType::Creature, "d", "d", here, Vec3::ZERO);
+    for area in [OBJECT_INVALID, other] {
+        w.get_mut(c).unwrap().position = Vec3::ZERO;
+        let l = oriented_location(&mut w, area, Vec3::new(0.0, -1.0, 0.0));
+        call(&mut w, c, SET_LOCATION, &[O(c), l]);
+        let o = w.get(c).unwrap();
+        assert_eq!(
+            (o.area, o.position, o.orientation),
+            (here, Vec3::new(1.0, 2.0, 3.0), Vec3::new(0.0, -1.0, 0.0)),
+            "{area}"
+        );
+    }
+}
+
+/// SetLocation (0x0065B3B0): the orientation vector (+0x10 of the location) is copied to +0x130 as it is (`SetOrientation`
+/// 0x00694CE0, MOVAPS at 0x00694CEC): not normalised, its tilt kept, and a default location's (0, 0, 0) stored.
+#[test]
+fn setlocation_0x0065b3b0_stores_the_orientation_vector_as_it_is() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let here = w.get(c).unwrap().area;
+    let l = oriented_location(&mut w, here, Vec3::new(0.0, 2.0, 0.5));
+    call(&mut w, c, SET_LOCATION, &[O(c), l]);
+    assert_eq!(w.get(c).unwrap().orientation, Vec3::new(0.0, 2.0, 0.5));
+    let nowhere = call(&mut w, c, GET_LOCATION, &[O(OBJECT_INVALID)]).remove(0);
+    call(&mut w, c, SET_LOCATION, &[O(c), nowhere]);
+    assert_eq!(w.get(c).unwrap().orientation, Vec3::ZERO);
+}
+
+/// SetLocation (0x0065B3B0) acts at once and is no command: nothing between 0x0065B3B0 and 0x0065B4C6 touches the queue,
+/// so a queued command stays queued and none is started.
+#[test]
+fn setlocation_0x0065b3b0_leaves_the_command_queue_as_it_was() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let there = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
+    w.add_command(
+        c,
+        CommandData {
+            kind: WAIT,
+            floats: vec![1.0],
+            ..CommandData::default()
+        },
+    );
+    let l = oriented_location(&mut w, there, Vec3::new(0.0, 1.0, 0.0));
+    call(&mut w, c, SET_LOCATION, &[O(c), l]);
+    let o = w.get(c).unwrap();
+    assert_eq!(o.commands.len(), 1);
+    assert_eq!(o.commands[0].kind, WAIT);
+    assert!(o.current.is_none());
+}
+
 /// GetLocation (0x0065B2A0): an id not found (GetObjectById 0x005D5BE0 answering 0, the JZ at 0x0065B337) leaves the default
 /// CScriptLocation (0x007ABD00): zero position and orientation, area OBJECT_INVALID; it is not valid, and its facing reads -90.
 #[test]
