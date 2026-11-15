@@ -1928,6 +1928,61 @@ mod physics_tests {
         assert!(ray_clear(None, &probe(Some(NEAR_FEET), None), at), "the mover alone");
     }
 
+    /// Fixture: the radius of the level's ball a test's ray meets.
+    const BALL_RADIUS: f32 = 0.05;
+    /// Fixture: a ball on the footprint's diagonal ahead of the near controller (the ray at x = y = -0.25 is at z 0.6).
+    const BALL_BEFORE: [f32; 3] = [-0.25, -0.25, 0.6];
+    /// Fixture: a ball on the diagonal behind both controllers (the ray at x = y = 0.25 is at z 1.1).
+    const BALL_BEHIND: [f32; 3] = [0.25, 0.25, 1.1];
+
+    /// `IsSegmentClearExceptMover` 0x0067CFA0 with the flag clear, as IsLocationSafe casts it: the level's shapes and the
+    /// controllers are one closest-hit ray (0x0067D0A9). A level shape behind the mover's own controller lets it pass
+    /// (0x0067D0C4..0x0067D0D7); one ahead of it, or with no mover hit, blocks it.
+    #[test]
+    fn is_segment_clear_except_mover_weighs_the_level_against_the_mover() {
+        let ball = |at: [f32; 3]| {
+            let g = crate::movement::ground::Ground::empty();
+            let added = g.add_trees(&[daolib_sys::TreeActor {
+                objects: std::sync::Arc::new(vec![daolib_sys::TreeObject {
+                    kind: 0,
+                    position: [0.0; 3],
+                    dimensions: [BALL_RADIUS, 0.0, 0.0],
+                    angles: [0.0; 3],
+                }]),
+                at,
+                yaw: 0.0,
+                scale: 1.0,
+            }]);
+            assert_eq!(added, 1);
+            g
+        };
+        let probe = |mover: Option<paragon_core::math::Vec3>| paragon_core::SafeProbe {
+            half: PROBE_HALF,
+            mover: mover.map(|feet| paragon_core::Placed {
+                controller: paragon_core::Controller {
+                    radius: BODY_RADIUS,
+                    height: BODY_HEIGHT,
+                    above: BODY_ABOVE,
+                },
+                feet,
+            }),
+            ..Default::default()
+        };
+        let at = [0.0; 3];
+        let (before, behind) = (ball(BALL_BEFORE), ball(BALL_BEHIND));
+        assert!(!ray_clear(Some(&behind), &probe(None), at), "the level's shape alone");
+        assert!(
+            ray_clear(Some(&behind), &probe(Some(NEAR_FEET)), at),
+            "the mover first, the level behind"
+        );
+        assert!(
+            !ray_clear(Some(&before), &probe(Some(NEAR_FEET)), at),
+            "the level first, the mover behind"
+        );
+        let empty = crate::movement::ground::Ground::empty();
+        assert!(ray_clear(Some(&empty), &probe(None), at), "nothing is hit");
+    }
+
     /// Fixture: how far a test's step goes along x.
     const STEP: f32 = 0.3;
     /// Fixture: a test's frame.

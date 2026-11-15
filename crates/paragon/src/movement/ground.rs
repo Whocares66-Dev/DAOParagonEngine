@@ -1445,6 +1445,59 @@ mod tests {
         assert!(g.segment_clear_except_creatures([0.0, ASIDE, RAY_HEIGHT], [REACHED, ASIDE, RAY_HEIGHT]));
     }
 
+    /// Fixture: how far to either side of the box a lift test's segment runs along x.
+    const ACROSS: f32 = 5.0;
+
+    /// 0x0067D022..0x0067D034: both ends are raised by 0.500001 (0xB0DAA0) before the cast. A segment that passes under the
+    /// box only as given meets it once raised; one that crosses the box's top only as given clears it once raised.
+    #[test]
+    fn is_segment_clear_except_mover_lifts_both_ends() {
+        let g = boxes_at(&[(OWNER, [0.0; 3])]);
+        let along = |z: f32| ([-ACROSS, 0.0, z], [ACROSS, 0.0, z]);
+        let (from, to) = along(-HALF_EXTENT - paragon_core::RAY_LIFT / 2.0);
+        assert!(g.ray_clear(from, to, SAFE_FLAG_MASK), "under the box as given");
+        assert!(
+            !g.segment_clear_except_creatures(from, to),
+            "through the box once raised"
+        );
+        let (from, to) = along(HALF_EXTENT - paragon_core::RAY_LIFT / 2.0);
+        assert!(!g.ray_clear(from, to, SAFE_FLAG_MASK), "through the box as given");
+        assert!(g.segment_clear_except_creatures(from, to), "over the box once raised");
+        // Only z is raised: a segment beside the box in y stays beside it.
+        assert!(g.segment_clear_except_creatures([-ACROSS, 2.0 * HALF_EXTENT, 0.0], [ACROSS, 2.0 * HALF_EXTENT, 0.0]));
+    }
+
+    /// Fixture: the creature controllers' group, the hit flag 0x10 that 0x0067D0C4 tests.
+    const CREATURE_GROUP: u32 = 0x10;
+
+    /// 0x0067CFF0 and 0x0067D03A: the creatures-excluded flag casts under 0x2011124, the flag clear under 0x2011134. The two
+    /// differ by the creature controllers' group alone, so with the flag set no controller can be the hit, and a
+    /// placeable's shape (group 0x4) is met under either mask.
+    #[test]
+    fn is_segment_clear_except_mover_masks_differ_by_the_creature_group() {
+        assert_eq!(SAFE_FLAG_MASK, 0x0201_1124);
+        assert_eq!(WALK_MASK, 0x0201_1134);
+        assert_eq!(WALK_MASK & !CREATURE_GROUP, SAFE_FLAG_MASK);
+        assert_eq!(SAFE_FLAG_MASK & CREATURE_GROUP, 0);
+        assert_ne!(SAFE_FLAG_MASK & PLACEABLES_GROUP, 0);
+        // Under the flag clear, the level's and the placeables' shapes are met as well (the ray IsLocationSafe casts).
+        let g = boxes_at(&[(OWNER, [0.0; 3])]);
+        assert!(
+            g.segment_hit_distance([-ACROSS, 0.0, 0.0], [ACROSS, 0.0, 0.0])
+                .is_some()
+        );
+        let z = -paragon_core::RAY_LIFT;
+        assert!(!g.segment_clear_except_creatures([-ACROSS, 0.0, z], [ACROSS, 0.0, z]));
+        // An empty scene: nothing is hit, the answer is true (0x0067D0AD).
+        let empty = scene(&[]);
+        assert!(empty.segment_clear_except_creatures([-ACROSS, 0.0, 0.0], [ACROSS, 0.0, 0.0]));
+        assert!(
+            empty
+                .segment_hit_distance([-ACROSS, 0.0, 0.0], [ACROSS, 0.0, 0.0])
+                .is_none()
+        );
+    }
+
     /// #242: Ostagar's tower gates use a door's state controller but are not doors (BaseType 5); a door (appearance 94,
     /// `bhm700ip_sidedoor`'s, COLLISION.md section 2) is one.
     #[test]
