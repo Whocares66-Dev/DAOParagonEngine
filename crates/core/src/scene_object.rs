@@ -1106,6 +1106,91 @@ mod tests {
         assert_eq!(t.anim_base_set_tint_color([0.0; 3]), None);
     }
 
+    /// A wielding model as Paragon's glow draws it: the body and its two weapon slots (+0x230, +0x234), each mesh
+    /// given the colour through `anim_base_set_tint_color`. Returns what each was handed.
+    fn wield_set_tint_color(
+        body: &mut ObjectTint,
+        weapons: &mut [Option<ObjectTint>; 2],
+        rgb: [f32; 3],
+    ) -> (Option<[f32; 4]>, [Option<[f32; 4]>; 2]) {
+        let handed = [0, 1].map(|i| weapons[i].as_mut().and_then(|w| w.anim_base_set_tint_color(rgb)));
+        (body.anim_base_set_tint_color(rgb), handed)
+    }
+
+    fn tint(rgb: [f32; 3], alpha: f32) -> ObjectTint {
+        ObjectTint { rgb, alpha }
+    }
+
+    /// `AnimBaseWield::SetTintColor` (0x00A67010): the colour held again (`NotEquals` 0x004D4EF0, `JZ` at 0x00A6702E)
+    /// goes to neither weapon, and the body (0x00A5D730) skips it too.
+    #[test]
+    fn anim_base_wield_set_tint_color_0x00a67010_an_unchanged_colour_reaches_nothing() {
+        let held = [0.2, 0.3, 0.4];
+        let mut body = tint(held, 0.5);
+        let mut weapons = [Some(tint(held, 0.25)), Some(tint(held, 0.75))];
+        assert_eq!(
+            wield_set_tint_color(&mut body, &mut weapons, held),
+            (None, [None, None])
+        );
+        assert_eq!(body, tint(held, 0.5));
+        assert_eq!(weapons, [Some(tint(held, 0.25)), Some(tint(held, 0.75))]);
+    }
+
+    /// 0x00A67056: a new colour goes to each weapon's `Object::SetTintColor` (0x00546920), each keeping its own alpha.
+    #[test]
+    fn anim_base_wield_set_tint_color_0x00a67010_a_new_colour_reaches_each_weapon_with_its_alpha() {
+        let mut body = tint([0.0; 3], 0.5);
+        let mut weapons = [Some(tint([0.0; 3], 0.25)), Some(tint([0.0; 3], 0.75))];
+        let rgb = [0.5, 0.25, 0.125];
+        let (_, handed) = wield_set_tint_color(&mut body, &mut weapons, rgb);
+        assert_eq!(handed, [Some([0.5, 0.25, 0.125, 0.25]), Some([0.5, 0.25, 0.125, 0.75])]);
+        assert_eq!(weapons, [Some(tint(rgb, 0.25)), Some(tint(rgb, 0.75))]);
+    }
+
+    /// 0x00A67062-0x00A67067: the body is given the same colour after, kept with its own alpha; body and weapons end
+    /// with one rgb.
+    #[test]
+    fn anim_base_wield_set_tint_color_0x00a67010_the_body_takes_the_same_colour() {
+        let mut body = tint([0.0; 3], 0.5);
+        let mut weapons = [Some(tint([0.0; 3], 1.0)), Some(tint([0.0; 3], 1.0))];
+        let rgb = crate::world::interact::PLACEABLE_GLOW_LIT;
+        let (b, _) = wield_set_tint_color(&mut body, &mut weapons, rgb);
+        assert_eq!(b, Some([rgb[0], rgb[1], rgb[2], 0.5]));
+        assert_eq!(body.rgb, rgb);
+        assert!(weapons.iter().all(|w| w.is_some_and(|w| w.rgb == rgb)));
+    }
+
+    /// 0x00A67044, 0x00A6704B: an empty slot is passed over; the other weapon and the body are still tinted.
+    #[test]
+    fn anim_base_wield_set_tint_color_0x00a67010_an_empty_slot_is_skipped() {
+        let mut body = tint([0.0; 3], 1.0);
+        let mut weapons = [None, Some(tint([0.0; 3], 1.0))];
+        let rgb = [0.5, 0.5, 0.5];
+        assert_eq!(
+            wield_set_tint_color(&mut body, &mut weapons, rgb),
+            (Some([0.5, 0.5, 0.5, 1.0]), [None, Some([0.5, 0.5, 0.5, 1.0])])
+        );
+        assert_eq!(weapons[0], None);
+    }
+
+    /// Black after a glow puts it out on the body and both weapons once; black again reaches nothing.
+    #[test]
+    fn anim_base_wield_set_tint_color_0x00a67010_black_puts_the_glow_out_once() {
+        let lit = crate::world::interact::PLACEABLE_GLOW_LIT;
+        let mut body = tint([0.0; 3], 1.0);
+        let mut weapons = [Some(tint([0.0; 3], 1.0)), Some(tint([0.0; 3], 1.0))];
+        wield_set_tint_color(&mut body, &mut weapons, lit);
+        let black = Some([0.0, 0.0, 0.0, 1.0]);
+        assert_eq!(
+            wield_set_tint_color(&mut body, &mut weapons, [0.0; 3]),
+            (black, [black, black])
+        );
+        assert_eq!(
+            wield_set_tint_color(&mut body, &mut weapons, [0.0; 3]),
+            (None, [None, None])
+        );
+    }
+
     fn node(lo: Vec3, hi: Vec3, at: Vec3) -> NodeBox {
         NodeBox {
             bounds: Some((lo, hi)),
