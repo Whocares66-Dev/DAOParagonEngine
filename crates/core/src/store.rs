@@ -1031,4 +1031,40 @@ mod tests {
         assert_eq!(stack, [Value::Int(42), Value::Int(500)]);
         assert_eq!(s.gold(), 500);
     }
+
+    #[test]
+    fn get_store_max_buy_price_pushes_the_limit_as_kept_not_the_money() {
+        for limit in [300, 0, -1] {
+            let mut s = scene(stock_of(&[], |d| {
+                d.gold = 500;
+                d.max_buy_price = limit;
+            }));
+            let store = s.store;
+            let (result, stack) = run(&mut s.world, GET_STORE_MAX_BUY_PRICE, 1, &[Value::Object(store)]);
+            assert!(result.is_ok());
+            assert_eq!(stack, [Value::Int(limit)]);
+        }
+    }
+
+    #[test]
+    fn get_store_max_buy_price_of_a_non_store_or_no_object_pushes_minus_one() {
+        let mut s = scene(stock_of(&[], |d| d.max_buy_price = 300));
+        let hero = s.hero;
+        for o in [hero, OBJECT_INVALID, 987_654] {
+            let (result, stack) = run(&mut s.world, GET_STORE_MAX_BUY_PRICE, 1, &[Value::Object(o)]);
+            assert!(result.is_ok());
+            assert_eq!(stack, [Value::Int(-1)], "object {o}");
+        }
+    }
+
+    #[test]
+    fn get_store_max_buy_price_with_no_object_to_pop_fails_and_pushes_nothing() {
+        let mut s = scene(stock_of(&[], |d| d.max_buy_price = 300));
+        for cells in [vec![], vec![Value::Int(7)], vec![Value::String("store".into())]] {
+            let (result, stack) = run(&mut s.world, GET_STORE_MAX_BUY_PRICE, 1, &cells);
+            assert!(result.is_err());
+            assert!(stack.len() <= cells.len(), "nothing pushed");
+            assert!(!stack.contains(&Value::Int(300)));
+        }
+    }
 }
