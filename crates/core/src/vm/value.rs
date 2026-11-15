@@ -163,3 +163,76 @@ impl Kind {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The element type byte `ScriptArray::ElementType` (0x00A2D010) answers for an array tag.
+    fn element_type(tag: u8) -> Option<u8> {
+        element_kind(tag).map(Kind::byte)
+    }
+
+    /// 0x40: `MOV EAX, 0x3` at 0x00A2D02A, an int's type byte.
+    #[test]
+    fn element_type_of_an_int_array_is_3() {
+        assert_eq!(element_type(0x40), Some(TYPE_INT));
+        assert_eq!(element_kind(0x40), Some(Kind::Int));
+    }
+
+    /// 0x41: `MOV EAX, 0x4` at 0x00A2D030, a float's type byte.
+    #[test]
+    fn element_type_of_a_float_array_is_4() {
+        assert_eq!(element_type(0x41), Some(TYPE_FLOAT));
+        assert_eq!(element_kind(0x41), Some(Kind::Float));
+    }
+
+    /// 0x42: `MOV EAX, 0x5` at 0x00A2D036, a string's type byte.
+    #[test]
+    fn element_type_of_a_string_array_is_5() {
+        assert_eq!(element_type(0x42), Some(TYPE_STRING));
+        assert_eq!(element_kind(0x42), Some(Kind::String));
+    }
+
+    /// 0x43: `MOV EAX, 0x6` at 0x00A2D042, an object's type byte.
+    #[test]
+    fn element_type_of_an_object_array_is_6() {
+        assert_eq!(element_type(0x43), Some(TYPE_OBJECT));
+        assert_eq!(element_kind(0x43), Some(Kind::Object));
+    }
+
+    /// 0x44: `MOV EAX, 0x60` at 0x00A2D03C, a resource's type byte.
+    #[test]
+    fn element_type_of_a_resource_array_is_0x60() {
+        assert_eq!(element_type(0x44), Some(TYPE_RESOURCE));
+        assert_eq!(element_kind(0x44), Some(Kind::Resource));
+    }
+
+    /// 0x50 to 0x59: the `LEA EAX, [ECX-0x40]` at 0x00A2D014 returned as it stands, the structure's 0x10 to 0x19.
+    #[test]
+    fn element_type_of_an_engine_array_is_the_tag_less_0x40() {
+        for tag in 0x50..=0x59u8 {
+            assert_eq!(element_type(tag), Some(tag - 0x40), "tag {tag:#x}");
+            assert_eq!(element_kind(tag), Some(Kind::Engine(tag - 0x40)), "tag {tag:#x}");
+        }
+        assert_eq!(element_type(0x50), Some(0x10));
+        assert_eq!(element_type(0x59), Some(0x19));
+    }
+
+    /// A value of an array's element type has the type byte the map answers, which the store compares (0x00A2ECA8).
+    #[test]
+    fn element_type_matches_the_type_byte_of_its_values() {
+        let cases = [
+            (0x40, Value::Int(1)),
+            (0x41, Value::Float(1.0)),
+            (0x42, Value::String(Arc::from("s"))),
+            (0x43, Value::Object(1)),
+            (0x44, Value::Resource(Arc::from("r"))),
+            (0x53, Value::Engine(Engine { kind: 0x13, id: 1 })),
+        ];
+        for (tag, value) in cases {
+            assert_eq!(element_type(tag), Some(value.type_byte()), "tag {tag:#x}");
+        }
+        assert_ne!(element_type(0x40), Some(Value::Float(1.0).type_byte()));
+    }
+}
