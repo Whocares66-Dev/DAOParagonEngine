@@ -581,6 +581,13 @@ impl Functions<'_> {
     /// out of their holders), each asked its slot 0x198 with 0 (PUSH 0x0 at 0x00762220, CALL EAX at 0x00762222:
     /// [`Self::for_script_destroy_object`]: out of any holder, its destroy event 0xB queued now), in the move's order;
     /// then the list is cleared (`ECDynArray::Clear` 0x00634F20 at 0x0076222D), which the move's being consumed is here.
+    ///
+    /// Left: its other caller, `ItemLocation::LoadItemList` (0x007626C0, CALL 0x00762919), hands it the items a loaded
+    /// item's add pushed out of its place (`ItemLocation::Add` 0x00762240 pushes only the item it found there). The
+    /// loader empties the location first (`DestroyAllItems` 0x00761720 at 0x0076272D) and a save writes each item at a
+    /// place of its own, so that move is empty (the test at 0x0076290E) and the call is not reached; the load
+    /// ([`crate::items::saved::restore_item`]) calls nothing here. The read of `s_default` (0x00762211) is for an index
+    /// past the list, which the loop's own test at 0x007621F8 has ruled out.
     pub(crate) fn for_script_remove_items_by_tag(&mut self, moved: Vec<u32>) {
         let now = self.world.now;
         for item in moved {
@@ -3987,14 +3994,6 @@ mod remove_items_by_tag_tests {
         assert_eq!(destroys(&w), gems);
         w.destroy_due();
         assert!(w.get(gems[0]).is_some(), "not destroyable: kept");
-    }
-
-    /// The move cleared after the walk (`ECDynArray::Clear` at 0x0076222D): one destroy per item, none asked twice.
-    #[test]
-    fn for_script_remove_items_by_tag_0x007621e0_destroys_each_item_of_a_move_once() {
-        let (mut w, _, gems) = chest_of(2);
-        Functions::new(&mut w).for_script_remove_items_by_tag(gems.clone());
-        assert_eq!(destroys(&w), gems, "one event 0xB per item");
     }
 }
 
