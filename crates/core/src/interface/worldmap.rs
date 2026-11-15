@@ -2561,6 +2561,38 @@ mod tests {
         assert!(w.interface.world_map.open);
     }
 
+    /// 0x00700A60 writes the state (+0xA8) alone: the destination (+0xB8), the stored area and waypoint (+0xC8, +0xE4), the
+    /// primary map's route and the travelling flag (+0x100) stay as they were, and no event is raised.
+    #[test]
+    fn world_map_complete_random_encounter_0x00700a60_touches_nothing_else_of_the_travel() {
+        let (mut w, map, ..) = ready_to_travel();
+        let cells = vec![
+            Value::Object(OBJECT_INVALID),
+            Value::String("wp".into()),
+            Value::String("ran100ar".into()),
+        ];
+        assert!(start_travelling(&mut w, cells, 3).is_ok());
+        w.interface.world_map.travelling = true;
+        w.take_due_events_for_test();
+        let destination = w.interface.world_map.travel.destination;
+        let (before, after) = {
+            let m = &w.interface.world_map.maps[&map];
+            (m.before.clone(), m.after.clone())
+        };
+        w.world_map_complete_random_encounter();
+        let wm = &w.interface.world_map;
+        assert_eq!(wm.travel.state, TRAVEL_STATE_EVENT);
+        assert_eq!(wm.travel.destination, destination);
+        assert_eq!(
+            (wm.travel.area.as_str(), wm.travel.waypoint.as_str()),
+            ("ran100ar", "wp")
+        );
+        assert_eq!(wm.maps[&map].before, before);
+        assert_eq!(wm.maps[&map].after, after);
+        assert!(wm.travelling);
+        assert!(w.take_due_events_for_test().is_empty());
+    }
+
     /// Runs `SetWorldMapLocationLocName` over `cells`, given bottom first (the last is the one popped first), and gives the
     /// stack the script leaves, or its error.
     fn set_loc_name(w: &mut World, cells: Vec<Value>) -> Result<Vec<Value>, String> {
