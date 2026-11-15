@@ -40,10 +40,6 @@ use paragon_core::animation::tilt::{Params, Tilt, limits_of, rate};
 /// apr_base's worksheet.
 const APPEARANCES: i32 = 2;
 
-/// An appearance's height where its row gives none: the float at 0x00AFEBA0 that `CAppearance::SizeFromAprBase` (0x00748A40)
-/// seeds the height with at 0x00748A51.
-const DEFAULT_HEIGHT: f32 = 1.8;
-
 pub struct TiltPlugin;
 
 impl Plugin for TiltPlugin {
@@ -114,9 +110,10 @@ fn height(world: &paragon_core::World, data: &InstallData, object: Option<u32>, 
     use paragon_core::Data;
     match object {
         Some(id) if world.get(id).is_some() => paragon_core::get_height(world, Some(data), id, true),
-        _ => data
-            .m2da_float(APPEARANCES, "Height", row, "")
-            .unwrap_or(DEFAULT_HEIGHT),
+        _ => {
+            paragon_core::area_rules::size_from_apr_base(|column| data.m2da_float(APPEARANCES, column, row, ""), 0)
+                .height
+        }
     }
 }
 

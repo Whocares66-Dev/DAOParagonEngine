@@ -49,7 +49,6 @@ use bevy::render::{Render, RenderApp, RenderSystems};
 use paragon_core::gui_tree::Screen;
 use paragon_core::model_node::CLONE_UNAVAILABLE_LEVELS;
 use paragon_core::model_node::lod_of_band_unavailable;
-use paragon_core::portrait::DEFAULT_APPEARANCE_HEIGHT;
 use paragon_core::portrait::Pose;
 use paragon_core::portrait::{FOV, framing};
 use paragon_gui::player::wgpu;
@@ -66,8 +65,6 @@ pub(crate) const PICTURE: &str = "paperdoll";
 const PITCH_DEGREES: f32 = -10.0;
 /// The appearance type with its own subject height (the compare with 0xE at 0x007B3B28).
 const TYPE_E: i32 = 0xE;
-/// A woman's gender byte (`SizeFromAprBase` 0x00748A7C: the compare with 2 picks the `Height_F` column).
-const GENDER_FEMALE: i32 = 2;
 /// The tag `UpdateCamera` compares the creature's with (`gen00fl_shale`).
 const SHALE_TAG: &str = "gen00fl_shale";
 
@@ -414,14 +411,19 @@ fn paperdoll(
         .get(copy.entity)
         .map_or(Vec3::ZERO, GlobalTransform::translation);
     let who = world.0.get(member);
-    let female = who.is_some_and(|o| o.state.get("gender").copied() == Some(GENDER_FEMALE));
+    let gender = who.and_then(|o| o.state.get("gender").copied()).unwrap_or(0);
     let appearance = who.map_or(0, |o| o.appearance);
-    let column = if female { "Height_F" } else { "Height" };
-    let apr_height = install
-        .0
-        .table_number("apr_base.gda", appearance, column)
-        .ok()
-        .map_or(DEFAULT_APPEARANCE_HEIGHT, |h| h as f32);
+    let apr_height = paragon_core::area_rules::size_from_apr_base(
+        |column| {
+            install
+                .0
+                .table_number("apr_base.gda", appearance, column)
+                .ok()
+                .map(|h| h as f32)
+        },
+        gender,
+    )
+    .height;
     let shale = who.is_some_and(|o| o.tag.eq_ignore_ascii_case(SHALE_TAG));
     let framing = framing(apr_height, shale, appearance == TYPE_E);
     // The look point is half the subject up from the feet (`s_cameraHeightOffset` 0x00C38AF0 is 0 in the file); the camera is

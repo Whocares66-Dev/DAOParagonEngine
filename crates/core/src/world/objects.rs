@@ -92,12 +92,12 @@ pub fn get_height(
     let Some(o) = world.get(id) else { return 0.0 };
     match o.kind {
         crate::world::ObjectType::Creature => {
-            // 0x00748A7C `CMP byte [ESI+0x50], 0x2`: the female column.
-            let female = o.state.get("gender").copied() == Some(2);
-            let column = if female { "Height_F" } else { "Height" };
-            data.and_then(|d| d.m2da_float(crate::tables::TABLE_APPEARANCE, column, o.appearance, ""))
-                // 0x00AFEBA0: the default height, 1.8.
-                .unwrap_or(1.8)
+            let gender = o.state.get("gender").copied().unwrap_or(0);
+            crate::world::area::size_from_apr_base(
+                |column| data.and_then(|d| d.m2da_float(crate::tables::TABLE_APPEARANCE, column, o.appearance, "")),
+                gender,
+            )
+            .height
         }
         crate::world::ObjectType::Placeable if has_model => {
             // 0x0074CCC6 `PUSH 0x5d`: placeable_types.

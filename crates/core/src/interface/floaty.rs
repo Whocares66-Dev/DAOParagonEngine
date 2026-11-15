@@ -772,7 +772,7 @@ pub fn height(f: &impl Frame, o: &Object) -> f32 {
     if o.kind != ObjectType::Creature {
         return crate::get_height(f.world(), f.data(), o.id, true);
     }
-    let female = o.state.get("gender").copied() == Some(2);
+    let female = o.state.get("gender").is_some_and(|g| crate::world::area::is_female(*g));
     // 0x00748AAA: a found cell is stored as it is, even 0; only a missing one falls back.
     creature_height(f.apr_base_height(o.appearance, female))
 }

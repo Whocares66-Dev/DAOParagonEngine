@@ -237,9 +237,12 @@ impl paragon_core::floaty_layer::Frame for Frame<'_> {
             .borrow_mut()
             .entry((appearance, female))
             .or_insert_with(|| {
-                let column = if female { "Height_F" } else { "Height" };
                 self.install
-                    .table_number("apr_base.gda", appearance, column)
+                    .table_number(
+                        "apr_base.gda",
+                        appearance,
+                        paragon_core::area_rules::height_column(female),
+                    )
                     .ok()
                     .map(|h| h as f32)
             })

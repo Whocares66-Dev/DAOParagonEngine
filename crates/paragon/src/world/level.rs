@@ -4499,10 +4499,9 @@ fn lod_masks(
         .collect()
 }
 
-/// A creature's size as its appearance object keeps it (CAppearance +0x68, 0x007484A0 and 0x007484E0): the diagonal
-/// sqrt((2 r)^2 + h^2) of its apr_base row's PerSpace r and Height h, Height_F for a woman (0x00748A40: the columns by
-/// their names' hashes: CRC-32 of the UTF-16 names; the female column where the appearance's byte +0x50 is 2, taken to
-/// be its gender [I]); 0.6 and 1.8 where the row lacks a cell (0x00748A40's presets).
+/// A creature's size as its appearance object keeps it (CAppearance +0x68): `paragon_core::area_rules::size_from_apr_base`
+/// (0x00748A40) of its apr_base row (the columns by their names' hashes: CRC-32 of the UTF-16 names; the appearance's byte
+/// +0x50 taken to be its gender [I]).
 pub fn appearance_size(install: &Index, appearance: i32, gender: i32) -> f32 {
     let number = |column: &str| {
         install
@@ -4510,23 +4509,22 @@ pub fn appearance_size(install: &Index, appearance: i32, gender: i32) -> f32 {
             .ok()
             .map(|v| v as f32)
     };
-    size_from_apr_base(
-        number("PerSpace"),
-        number(if gender == FEMALE_GENDER { "Height_F" } else { "Height" }),
-    )
+    size_from_apr_base(number, gender).size()
 }
 
-use paragon_core::area_rules::{FEMALE_GENDER, size_from_apr_base};
+use paragon_core::area_rules::size_from_apr_base;
 
-/// A creature's height as its appearance object keeps it (CAppearance +0x64, set by 0x007484E0 from 0x00748A40): its
-/// merged apr_ row's Height, Height_F for a woman (see [`appearance_size`]), 1.8 where the row has none.
+/// A creature's height as its appearance object keeps it (CAppearance +0x64, set by 0x007484E0 from 0x00748A40):
+/// `size_from_apr_base`'s height of its merged apr_ row.
 pub fn appearance_height(install: &Index, appearance: i32, gender: i32) -> f32 {
-    let column = if gender == 2 { "Height_F" } else { "Height" };
-    install
-        .worksheet_cell(2, appearance, column)
-        .ok()
-        .and_then(|c| c.number())
-        .map_or(1.8, |h| h as f32)
+    let number = |column: &str| {
+        install
+            .worksheet_cell(2, appearance, column)
+            .ok()
+            .and_then(|c| c.number())
+            .map(|h| h as f32)
+    };
+    size_from_apr_base(number, gender).height
 }
 
 /// What a creature was drawn with.

@@ -209,13 +209,43 @@ pub const PRESET_RADIUS: f32 = 0.6;
 /// (the call at 0x00748AAA) finds no cell.
 pub const PRESET_HEIGHT: f32 = 1.8;
 
-/// `CAppearance::SizeFromAprBase`'s size from the two cells read (`None` where the row has none): the presets stand for a
-/// missing cell (0x00748A51, 0x00748AAA), a found one whatever it holds, 0 too; the diagonal of its radius and height as
-/// `SetRadius` (0x007484A0, CALL 0x00748AB9) and `SetHeight` (0x007484E0, CALL 0x00748AC8) keep it. The app's level.rs reads
-/// the cells of a placed creature's appearance.
-pub fn size_from_apr_base(radius: Option<f32>, height: Option<f32>) -> f32 {
-    let (radius, height) = (radius.unwrap_or(PRESET_RADIUS), height.unwrap_or(PRESET_HEIGHT));
-    ((2.0 * radius).powi(2) + height.powi(2)).sqrt()
+/// Whether an appearance's gender byte (+0x50) is a woman's, which `CAppearance::SizeFromAprBase` (0x00748A7C) tests to read
+/// the female height.
+pub fn is_female(gender: i32) -> bool {
+    gender == FEMALE_GENDER
+}
+
+/// The apr_base column `CAppearance::SizeFromAprBase` reads the height from (by its name's hash): `Height_F` for a woman
+/// (0x00748A8B, `PUSH 0x1b23d645`), else `Height` (0x00748A9C, `PUSH 0xdd1f4c1`).
+pub fn height_column(female: bool) -> &'static str {
+    if female { "Height_F" } else { "Height" }
+}
+
+/// An appearance's size as `CAppearance::SizeFromAprBase` leaves it: its radius (+0x60), its height (+0x64).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AprBaseSize {
+    pub radius: f32,
+    pub height: f32,
+}
+
+impl AprBaseSize {
+    /// The diagonal `SetRadius` (0x007484A0) and `SetHeight` (0x007484E0) keep at +0x68 once both are set:
+    /// sqrt((2 radius)^2 + height^2).
+    pub fn size(&self) -> f32 {
+        ((2.0 * self.radius).powi(2) + self.height.powi(2)).sqrt()
+    }
+}
+
+/// `CAppearance::SizeFromAprBase` (0x00748A40): an appearance sized from its apr_base row (`cell` reads a column of that row,
+/// `None` where it has none, as `CRules::GetFloat` 0x00A2CC80 finds no cell or there are no rules). The radius is `PerSpace`
+/// (0x00748A77) over [`PRESET_RADIUS`], the height [`height_column`] of `gender` (0x00748A7C, 0x00748AAA) over
+/// [`PRESET_HEIGHT`]: a found cell is taken whatever it holds, 0 too. `SetRadius` (0x00748AB9), then `SetHeight` (0x00748AC8),
+/// store them.
+pub fn size_from_apr_base(cell: impl Fn(&str) -> Option<f32>, gender: i32) -> AprBaseSize {
+    AprBaseSize {
+        radius: cell("PerSpace").unwrap_or(PRESET_RADIUS),
+        height: cell(height_column(is_female(gender))).unwrap_or(PRESET_HEIGHT),
+    }
 }
 
 /// A template's name as the files have it: a creature made from a pool is saved under the resource's name it was
@@ -709,16 +739,78 @@ mod tests {
         assert_eq!(world.get(world.hero()).unwrap().area, id);
     }
 
-    /// `CAppearance::SizeFromAprBase` 0x00748A40: a missing cell keeps its preset (0.6 and 1.8, 0x00748A51), a found one is
-    /// taken as it is, a 0 too (0x00748AAA).
+    /// A row of apr_base as `cell` reads it: the columns given, none other.
+    fn row(cells: &'static [(&'static str, f32)]) -> impl Fn(&str) -> Option<f32> {
+        move |column| cells.iter().find(|(c, _)| *c == column).map(|(_, v)| *v)
+    }
+
+    /// `CAppearance::SizeFromAprBase` (0x00748A40, the GetFloat at 0x00748A77): the radius is the row's PerSpace, whatever the
+    /// gender.
     #[test]
-    fn size_from_apr_base_0x00748a40_keeps_the_presets_only_for_missing_cells() {
-        assert!((size_from_apr_base(None, None) - (1.2f32 * 1.2 + 1.8 * 1.8).sqrt()).abs() < 1e-6);
-        assert!(
-            (size_from_apr_base(Some(0.0), Some(0.0))).abs() < 1e-6,
-            "a found 0 is stored as it is"
+    fn size_from_apr_base_0x00748a40_radius_is_per_space() {
+        let cells = row(&[("PerSpace", 0.45), ("Height", 1.7), ("Height_F", 1.5)]);
+        for gender in [0, 1, FEMALE_GENDER, 3] {
+            assert_eq!(size_from_apr_base(&cells, gender).radius, 0.45, "{gender}");
+        }
+    }
+
+    /// A row with no PerSpace keeps the preset radius 0.6 (0x00748A4D): GetFloat writes only a cell it finds.
+    #[test]
+    fn size_from_apr_base_0x00748a40_missing_per_space_keeps_the_preset() {
+        let size = size_from_apr_base(row(&[("Height", 1.7)]), 1);
+        assert_eq!(size.radius, PRESET_RADIUS);
+        assert_eq!(size.height, 1.7);
+    }
+
+    /// The gender byte 2 reads Height_F (0x00748A7C-0x00748A8B), any other gender Height (0x00748A9C).
+    #[test]
+    fn size_from_apr_base_0x00748a40_a_woman_reads_height_f() {
+        let cells = row(&[("PerSpace", 0.4), ("Height", 1.75), ("Height_F", 1.55)]);
+        assert_eq!(size_from_apr_base(&cells, FEMALE_GENDER).height, 1.55);
+        for gender in [0, 1, 3] {
+            assert_eq!(size_from_apr_base(&cells, gender).height, 1.75, "{gender}");
+        }
+        // A woman's row without Height_F keeps the preset, not the man's Height.
+        let male_only = row(&[("Height", 1.75)]);
+        assert_eq!(size_from_apr_base(&male_only, FEMALE_GENDER).height, PRESET_HEIGHT);
+    }
+
+    /// A row with no cell in the height column keeps the preset height 1.8 (0x00748A5D).
+    #[test]
+    fn size_from_apr_base_0x00748a40_missing_height_keeps_the_preset() {
+        let size = size_from_apr_base(row(&[("PerSpace", 0.4)]), 1);
+        assert_eq!(size.height, PRESET_HEIGHT);
+        let none = size_from_apr_base(row(&[]), FEMALE_GENDER);
+        assert_eq!(
+            none,
+            AprBaseSize {
+                radius: PRESET_RADIUS,
+                height: PRESET_HEIGHT
+            }
         );
-        assert!((size_from_apr_base(Some(0.5), None) - (1.0f32 + 1.8 * 1.8).sqrt()).abs() < 1e-6);
+    }
+
+    /// A cell found holding 0 is stored as 0, the radius's and the height's: only a missing cell takes the preset.
+    #[test]
+    fn size_from_apr_base_0x00748a40_a_found_zero_is_kept() {
+        let size = size_from_apr_base(row(&[("PerSpace", 0.0), ("Height_F", 0.0)]), FEMALE_GENDER);
+        assert_eq!(
+            size,
+            AprBaseSize {
+                radius: 0.0,
+                height: 0.0
+            }
+        );
+        assert_eq!(size.size(), 0.0);
+    }
+
+    /// Once `SetRadius` (0x00748AB9) and `SetHeight` (0x00748AC8) have run, +0x68 is sqrt((2 radius)^2 + height^2).
+    #[test]
+    fn size_from_apr_base_0x00748a40_size_is_the_diagonal() {
+        let size = size_from_apr_base(row(&[("PerSpace", 0.5), ("Height", 1.5)]), 1);
+        assert!((size.size() - (1.0f32 + 1.5 * 1.5).sqrt()).abs() < 1e-6);
+        let preset = size_from_apr_base(row(&[]), 1);
+        assert!((preset.size() - (1.2f32 * 1.2 + 1.8 * 1.8).sqrt()).abs() < 1e-6);
     }
 
     /// A creature the siege's pool made is saved under its resource's name, and must come back under its template's: with
