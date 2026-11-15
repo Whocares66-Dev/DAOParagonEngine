@@ -3326,16 +3326,48 @@ fn abilities_due_to_the_areas_of_effect_the_creature_stands_in() {
     );
 }
 
-/// IsConjuring (731, 0x00659CC0): what the host filed as the creature's cast in its conjure.
+/// IsConjuring (731, 0x00659CC0): a creature whose command is in its conjure sub-action (type 7, the compare at
+/// 0x00659CFA), as the host files it, answers TRUE.
 #[test]
-fn is_conjuring_follows_what_the_host_files() {
+fn is_conjuring_a_creature_in_its_conjure_answers_true() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    set_conjuring(&mut w, c, Some(9));
+    assert_eq!(call(&mut w, c, IS_CONJURING, &[O(c)]), [I(1)]);
+}
+
+/// A creature with no command (0x0073C7C7 answers 0), or one before or past its conjure, answers FALSE.
+#[test]
+fn is_conjuring_a_creature_not_in_its_conjure_answers_false() {
     let mut w = World::default();
     let c = creature(&mut w);
     assert_eq!(call(&mut w, c, IS_CONJURING, &[O(c)]), [I(0)]);
     set_conjuring(&mut w, c, Some(9));
-    assert_eq!(call(&mut w, c, IS_CONJURING, &[O(c)]), [I(1)]);
     set_conjuring(&mut w, c, None);
     assert_eq!(call(&mut w, c, IS_CONJURING, &[O(c)]), [I(0)]);
+}
+
+/// Anything not a creature (`GetCreatureById` 0x005D58C0 null, the jump at 0x00659CF1) answers FALSE without being asked
+/// for a sub-action, whatever it holds; no object at all too.
+#[test]
+fn is_conjuring_anything_not_a_creature_answers_false() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let area = w.get(c).unwrap().area;
+    let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+    w.get_mut(p).unwrap().state.insert(CONJURING, 9);
+    assert_eq!(call(&mut w, c, IS_CONJURING, &[O(p)]), [I(0)]);
+    assert_eq!(call(&mut w, c, IS_CONJURING, &[O(OBJECT_INVALID)]), [I(0)]);
+}
+
+/// The handler pops its one object and pushes one integer: the stack holds that answer alone, whichever it is.
+#[test]
+fn is_conjuring_pops_one_object_and_pushes_one_int() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    assert_eq!(call(&mut w, c, IS_CONJURING, &[O(c)]).len(), 1);
+    set_conjuring(&mut w, c, Some(9));
+    assert_eq!(call(&mut w, c, IS_CONJURING, &[O(c)]).len(), 1);
 }
 
 /// SetCombatState (0x006AE0A0): a value held is a no-op; only 1 enters, any other value runs the leave (the attack target

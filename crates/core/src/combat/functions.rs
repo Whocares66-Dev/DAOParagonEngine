@@ -463,7 +463,8 @@ impl Functions<'_> {
                 // the current command's first, which is the conjure of an ability's use. The host files it on the creature
                 // (`CONJURING`) as its cast enters and leaves the conjure phase; rules_core's damage test of a caster asks it.
                 let o = m.pop_object()?;
-                let yes = self.creature_data(o).is_some()
+                // `GetCreatureById` (0x005D58C0, called at 0x00659CEA): anything not a creature answers 0, unasked.
+                let yes = self.is_creature(o)
                     && self
                         .world
                         .get(o)
