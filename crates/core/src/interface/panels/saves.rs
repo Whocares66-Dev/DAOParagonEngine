@@ -198,29 +198,44 @@ pub struct SaveGameRead {
     pub picture: Option<(String, String)>,
 }
 
-/// `SaveGame::Read` (0x00645650), once the save at `path` is read and taken (its file's bytes, then
-/// [`has_pc_v40_header`] at 0x00645728 and `IsSupportedVersion` at 0x0064573B), and after `SetLastPlayedGame` (0x00645799)
-/// is given the path: `players` is the `PLAYERS` alias (0x00ADFBE8 through `Aliases::Find`, 0x004CA8D0), the characters'
-/// folder with its `\` after it. Where the path begins with it, its case aside (`PrefixEqualsNoCase` at 0x006457F8), the
-/// rest's part before its first `\` (`find` at 0x00645845 and 0x00645858) is the hero's folder, and that folder's picture
-/// is copied from the save's folder, the path up to its last `\` (0x00645891). A path out of the folder (`JZ` at
-/// 0x006457FF) or with no `\` after it (`JL` at 0x0064584E) leaves the hero folder empty (0x00ADEF14, assigned at
-/// 0x006459ED) and copies nothing.
-pub fn save_game_read(path: &str, players: &str) -> SaveGameRead {
+/// `SaveGame::Read` (0x00645650) of the save at `path`, whose file read whole is `data`: none where the save is refused,
+/// which is where it is not [`has_pc_v40_header`] (0x00645728) or, that passed, `supported` (`IsSupportedVersion` at
+/// 0x0064573B, asked only then) refuses it; a refusal marks nothing and copies nothing (0x00645A0B). A save taken is the
+/// last played (`SetLastPlayedGame` at 0x00645799, the caller's to mark on any answer but none), whatever its path.
+///
+/// `players` is the `PLAYERS` alias (0x00ADFBE8 through `Aliases::Find`, 0x004CA8D0), the characters' folder with its
+/// `\` after it. Where the path begins with it, its case aside (`PrefixEqualsNoCase` at 0x006457F8), the rest's part
+/// before its first `\` (`find` at 0x00645845 and 0x00645858) is the hero's folder, and that folder's picture is copied
+/// from the save's folder, the path up to its last `\` (0x00645891). A path out of the folder (`JZ` at 0x006457FF) or
+/// with no `\` after it (`JL` at 0x0064584E) leaves the hero folder empty (0x00ADEF14, assigned at 0x006459ED) and
+/// copies nothing. The copy's failure is not looked at (0x006459A4): the answer is made before it.
+///
+/// Left to the app's `savegame::open`: the file's reading (0x006456B1), which is `std::fs::read`, and the `SaveGame`'s
+/// old buffer freed (0x0064574C), which a new `Save` each time has none of. The app gives Paragon's own characters
+/// folder as `players`: the copy inside the player's original profile is not made, since Paragon never writes it.
+pub fn save_game_read(
+    data: &[u8],
+    supported: impl FnOnce() -> bool,
+    path: &str,
+    players: &str,
+) -> Option<SaveGameRead> {
+    if !has_pc_v40_header(data) || !supported() {
+        return None;
+    }
     let hero = path
         .get(..players.len())
         .filter(|prefix| prefix.eq_ignore_ascii_case(players))
         .and_then(|_| path[players.len()..].split_once('\\'))
         .map(|(hero, _)| hero.to_owned());
     let Some(hero) = hero else {
-        return SaveGameRead::default();
+        return Some(SaveGameRead::default());
     };
     let folder = path.rsplit_once('\\').map_or(path, |(folder, _)| folder);
     let picture = (format!("{folder}\\{hero}.jpg"), format!("{players}{hero}\\{hero}.jpg"));
-    SaveGameRead {
+    Some(SaveGameRead {
         hero,
         picture: Some(picture),
-    }
+    })
 }
 
 /// An own save's slot and kind by its file's stem: `slot_<n>` a manual save (kind 0), `autosave_<character>_<n>` an
@@ -1310,31 +1325,78 @@ mod tests {
         assert!(has_pc_v40_header(&other));
     }
 
+    /// `SaveGame::Read` of a save that is taken: a file with the header, of a supported version.
+    fn taken(path: &str, players: &str) -> SaveGameRead {
+        save_game_read(&headed(GFF_HEADER_SIZE), || true, path, players).expect("a save taken")
+    }
+
+    /// 0x00645728 and 0x0064573B: a file without the header is refused and `IsSupportedVersion` is not asked; one with it
+    /// is refused where the version is; either answers false, with nothing to mark or copy (0x00645A0B).
+    #[test]
+    fn save_game_read_0x00645650_refuses_a_bad_header_then_an_unsupported_version() {
+        let (path, players) = (r"C:\Chars\Ana\Saves\Slot_1\x.das", r"C:\Chars\");
+        let good = headed(GFF_HEADER_SIZE);
+        let mut bad = good.clone();
+        bad[8] = b'X';
+        let mut asked = false;
+        let supported = || {
+            asked = true;
+            true
+        };
+        assert_eq!(save_game_read(&bad, supported, path, players), None);
+        assert!(!asked);
+        assert_eq!(save_game_read(&[], || true, path, players), None);
+        assert_eq!(save_game_read(&good, || false, path, players), None);
+        assert!(save_game_read(&good, || true, path, players).is_some());
+    }
+
+    /// 0x00645799 and 0x006459A4: a save taken answers true, and so is the last played, whatever its path: in the
+    /// characters' folder or out of it, a picture to copy or none, and before any copy is tried.
+    #[test]
+    fn save_game_read_0x00645650_a_save_taken_is_taken_whatever_its_path() {
+        let good = headed(GFF_HEADER_SIZE);
+        for path in [
+            r"C:\Chars\Ana\Saves\Slot_1\x.das",
+            r"D:\Other\x.das",
+            r"C:\Chars\x.das",
+            "",
+        ] {
+            assert!(save_game_read(&good, || true, path, r"C:\Chars\").is_some(), "{path}");
+        }
+    }
+
     /// `SaveGame::Read` (0x00645650 at 0x006457F8 to 0x00645877): the hero folder is what follows the characters' folder, up
     /// to the next `\`, the folder's case aside.
     #[test]
     fn save_game_read_0x00645650_takes_the_hero_folder_after_the_characters_folder() {
         let players = r"C:\Docs\Characters\";
-        let read = save_game_read(r"C:\Docs\Characters\Ana\Saves\Slot_4\Ana - Lothering.das", players);
+        let read = taken(r"C:\Docs\Characters\Ana\Saves\Slot_4\Ana - Lothering.das", players);
         assert_eq!(read.hero, "Ana");
-        let read = save_game_read(r"c:\docs\CHARACTERS\Ana\Saves\Slot_4\x.das", players);
+        let read = taken(r"c:\docs\CHARACTERS\Ana\Saves\Slot_4\x.das", players);
         assert_eq!(read.hero, "Ana");
     }
 
-    /// 0x006457FF and 0x0064584E: a path out of the characters' folder, or one with no `\` after it, leaves the hero folder
-    /// empty and copies nothing (0x006459ED).
+    /// 0x006457FF: a path out of the characters' folder, or shorter than it, leaves the hero folder empty and copies
+    /// nothing (0x006459ED).
     #[test]
     fn save_game_read_0x00645650_outside_the_characters_folder_has_no_hero() {
         let players = r"C:\Docs\Characters\";
-        assert_eq!(
-            save_game_read(r"D:\Elsewhere\Ana\Saves\Slot_1\x.das", players),
-            SaveGameRead::default()
-        );
-        assert_eq!(
-            save_game_read(r"C:\Docs\Characters\x.das", players),
-            SaveGameRead::default()
-        );
-        assert_eq!(save_game_read(r"C:\Docs\Char", players), SaveGameRead::default());
+        let out = taken(r"D:\Elsewhere\Ana\Saves\Slot_1\x.das", players);
+        assert_eq!(out.hero, "");
+        assert_eq!(out.picture, None);
+        assert_eq!(taken(r"C:\Docs\Char", players), SaveGameRead::default());
+        assert_eq!(taken("", players), SaveGameRead::default());
+    }
+
+    /// 0x0064584E: a path in the characters' folder with no `\` after it (`find` answers -1, `JL` taken) leaves the hero
+    /// folder empty and copies nothing, though the path's own last `\` is there.
+    #[test]
+    fn save_game_read_0x00645650_no_folder_after_the_characters_folder_has_no_hero() {
+        let players = r"C:\Docs\Characters\";
+        let read = taken(r"C:\Docs\Characters\x.das", players);
+        assert_eq!(read.hero, "");
+        assert_eq!(read.picture, None);
+        assert_eq!(taken(players, players), SaveGameRead::default());
     }
 
     /// 0x00645891 to 0x0064599F: `<the save's folder>\<hero>.jpg` (0x00B06A84), the folder the path up to its last `\`, is
@@ -1342,7 +1404,7 @@ mod tests {
     /// the app's `std::fs::copy`) and its failure is not looked at (0x006459A4).
     #[test]
     fn save_game_read_0x00645650_copies_the_slots_picture_to_the_characters_folder() {
-        let read = save_game_read(
+        let read = taken(
             r"C:\Docs\Characters\Ana\Saves\Slot_4\Ana - Lothering.das",
             r"C:\Docs\Characters\",
         );
@@ -1359,7 +1421,7 @@ mod tests {
     /// empty string and the copy is still made.
     #[test]
     fn save_game_read_0x00645650_a_slash_at_once_is_an_empty_hero_with_a_copy() {
-        let read = save_game_read(r"C:\Chars\\Saves\x.das", r"C:\Chars\");
+        let read = taken(r"C:\Chars\\Saves\x.das", r"C:\Chars\");
         assert_eq!(read.hero, "");
         assert_eq!(
             read.picture,
@@ -1371,8 +1433,8 @@ mod tests {
     /// (`C:\CharsOld\`) is not in it.
     #[test]
     fn save_game_read_0x00645650_tests_the_alias_as_a_text_prefix() {
-        let read = save_game_read(r"C:\Chars\Ana\Saves\Slot_1\x.das", r"C:\Chars\");
+        let read = taken(r"C:\Chars\Ana\Saves\Slot_1\x.das", r"C:\Chars\");
         assert_eq!(read.hero, "Ana");
-        assert_eq!(save_game_read(r"C:\CharsOld\Ana\Saves\x.das", r"C:\Chars\").hero, "");
+        assert_eq!(taken(r"C:\CharsOld\Ana\Saves\x.das", r"C:\Chars\").hero, "");
     }
 }

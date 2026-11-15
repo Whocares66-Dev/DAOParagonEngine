@@ -135,34 +135,36 @@ pub fn open(name: &str) -> Result<Arc<Save>, String> {
     }
     let path = daolib_sys::save::find_save(name).ok_or_else(|| format!("no save {name} in the profile"))?;
     let started = std::time::Instant::now();
-    // `SaveGame::Read` (0x00645650): the file read whole, then taken only where it is a PC GFF V4.0 (0x00645728) of a
-    // supported version and build (0x0064573B); either refusal is a file that cannot be opened (`LoadGameFromSlot`
-    // 0x005DA500 shows strref 374423, "Unable to open file. Your file may have been corrupted.").
+    // `SaveGame::Read` (0x00645650, `paragon_core::panels::saves::save_game_read`): the file read whole, then taken only
+    // where it is a PC GFF V4.0 (0x00645728) of a supported version and build (0x0064573B); either refusal is a file that
+    // cannot be opened (`LoadGameFromSlot` 0x005DA500 shows strref 374423, "Unable to open file. Your file may have been
+    // corrupted."). The `PLAYERS` folder is Paragon's own characters folder, the only one it writes: a save of the
+    // player's original profile is out of it, and its profile is left as it is.
     let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-    if !paragon_core::panels::saves::has_pc_v40_header(&bytes) {
-        return Err(format!("save {name}: not a PC GFF V4.0 file"));
-    }
-    let save = Save::parse(&bytes).map_err(|e| e.to_string())?;
-    if !save.supported() {
+    let players = format!("{}\\", daolib_sys::save::own_characters_dir().display());
+    let mut parsed = None;
+    let read = paragon_core::panels::saves::save_game_read(
+        &bytes,
+        || matches!(parsed.insert(Save::parse(&bytes)), Ok(save) if save.supported()),
+        &path.to_string_lossy(),
+        &players,
+    );
+    let save = match parsed {
+        None => return Err(format!("save {name}: not a PC GFF V4.0 file")),
+        Some(Err(e)) => return Err(e.to_string()),
+        Some(Ok(save)) => save,
+    };
+    let Some(read) = read else {
         return Err(format!(
             "save {name}: build {} version {} is not one the game loads",
             save.build, save.save_version
         ));
-    }
-    // A save taken is the last played (`SetLastPlayedGame` at 0x00645799), and the hero's picture in its folder is
-    // copied to the character's (`paragon_core::panels::saves::save_game_read`), the copy's failure not looked at.
-    crate::save::capture::remember_played(name);
-    let characters = if name.starts_with("own:") {
-        Some(daolib_sys::save::own_characters_dir())
-    } else {
-        daolib_sys::save::characters_dir()
     };
-    if let Some(characters) = characters {
-        let players = format!("{}\\", characters.display());
-        let read = paragon_core::panels::saves::save_game_read(&path.to_string_lossy(), &players);
-        if let Some((from, to)) = read.picture {
-            let _ = std::fs::copy(from, to);
-        }
+    // A save taken is the last played (`SetLastPlayedGame` at 0x00645799), and the hero's picture in its folder is
+    // copied to the character's, the copy's failure not looked at (0x006459A4).
+    crate::save::capture::remember_played(name);
+    if let Some((from, to)) = read.picture {
+        let _ = std::fs::copy(from, to);
     }
     // `LoadGameFromSlot` (0x005DA500 at 0x005DA5D6) takes a save for unreadable where its campaign resource's name is empty
     // (`SaveGame::GetCampaignResource`): what a read that failed leaves, and what a save naming none has.
