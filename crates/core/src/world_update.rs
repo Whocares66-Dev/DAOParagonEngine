@@ -515,6 +515,45 @@ mod tests {
         assert!(w.get(spent).is_none(), "destroyed, its effects not aged");
     }
 
+    /// `CCAreaOfEffectObject::Update` (0x007E4AF0) runs `StepCommands` (0x0073D320, at 0x007E4C52) only when it goes on: an
+    /// area of effect whose duration lasts ends its finished command with success at its turn; one whose duration is used up
+    /// destroys itself and returns at 0x007E4C3A, before the step, its finished command still current.
+    #[test]
+    fn update_0x007e4af0_steps_the_commands_only_of_an_area_of_effect_that_goes_on() {
+        let aoe = |w: &mut World, duration_ms: u32| {
+            let area = w.get(w.hero()).unwrap().area;
+            let id = w.add(ObjectType::AreaOfEffect, "aoe", "", area, Vec3::ZERO);
+            let o = w.get_mut(id).unwrap();
+            o.active = true;
+            o.aoe = Some(crate::combat::aoe::AoeData {
+                duration_ms,
+                duration_type: crate::effects::DURATION_TEMPORARY,
+                heartbeat_pending: false,
+                ..Default::default()
+            });
+            w.add_command(
+                id,
+                crate::commands::CommandData {
+                    kind: crate::commands::WAIT,
+                    floats: vec![1.0],
+                    ..Default::default()
+                },
+            );
+            assert!(w.start_next(id).is_some());
+            w.complete(id, crate::commands::SUCCESSFUL);
+            id
+        };
+        let mut w = World::default();
+        let lasting = aoe(&mut w, 60_000);
+        let spent = aoe(&mut w, 0);
+        w.step += 1;
+        let mut f = Functions::new(&mut w);
+        update_creatures(&mut f, 16.0, false, &OpenHost, &mut |_, _| {});
+        assert!(w.get(lasting).unwrap().current.is_none(), "its finished command ended");
+        assert!(w.finished(spent), "destroying itself, its step not run");
+        assert!(w.get(spent).unwrap().destroy_pending);
+    }
+
     /// The order is the slice's lists, never a hash map's: the same world updates its creatures in the same order every run.
     /// The slice's clock stands still, so no level's budget (Clock::Microseconds 0x004BFFF0) ends a pass early on a loaded
     /// machine: only the order is pinned here; the budget's cut has its own tests over a fake clock.

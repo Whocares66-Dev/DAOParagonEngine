@@ -2956,6 +2956,168 @@ mod tests {
         );
     }
 
+    /// Two areas, an owner creature at (4, 0, 0) in the first and an area of effect at the origin in the second, owned
+    /// by the owner, its placing pending (+0x4C4), its heartbeat done: (world, owner's area, other area, owner, area of effect).
+    fn pending_placing() -> (World, u32, u32, u32, u32) {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let other = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
+        let owner = w.add(ObjectType::Creature, "o", "o", area, Vec3::new(4.0, 0.0, 0.0));
+        w.set_dead_for_test(owner, false);
+        let aoe = w.add(ObjectType::AreaOfEffect, "", "", other, Vec3::ZERO);
+        w.get_mut(aoe).unwrap().script = "plate".into();
+        w.get_mut(aoe).unwrap().aoe = Some(AoeData {
+            shape: b'S',
+            radius: 1.0,
+            heartbeat_pending: false,
+            linked: true,
+            owner,
+            ..AoeData::default()
+        });
+        (w, area, other, owner, aoe)
+    }
+
+    /// One `CCAreaOfEffectObject::Update` (0x007E4AF0) of `aoe`, `ms` since its last: whether it went on, and what its
+    /// scripts printed.
+    fn update(w: &mut World, aoe: u32, ms: f32) -> (bool, Vec<String>) {
+        let mut scripts = Table;
+        let mut f = Functions::new(w);
+        f.scripts = Some(&mut scripts);
+        f.data = Some(&Persistent);
+        let on = update_area_of_effect(&mut f, aoe, ms);
+        (on, f.log)
+    }
+
+    fn aoe_data(w: &World, aoe: u32) -> &AoeData {
+        w.get(aoe).unwrap().aoe.as_ref().unwrap()
+    }
+
+    /// 0x007E4B18-0x007E4B59: the placing pending and the owner there, the area of effect is set in the owner's area at
+    /// the owner's position (+0x120, slot 62 0x007E60D0) and the flag cleared.
+    #[test]
+    fn update_0x007e4af0_places_a_pending_one_in_its_owners_area_at_its_position() {
+        let (mut w, area, _, _, aoe) = pending_placing();
+        assert!(update(&mut w, aoe, 16.0).0);
+        let o = w.get(aoe).unwrap();
+        assert_eq!((o.area, o.position), (area, Vec3::new(4.0, 0.0, 0.0)));
+        assert!(!aoe_data(&w, aoe).linked);
+    }
+
+    /// An owner of -1 (`CMP EAX, -0x1; JZ` at 0x007E4B2A) or one `GetObjectById` does not find (`JZ` at 0x007E4B3A) jumps
+    /// past the clear: the area of effect stays where it is, its placing still pending for a later update.
+    #[test]
+    fn update_0x007e4af0_leaves_the_placing_pending_without_an_owner_there() {
+        for owner in [OBJECT_INVALID, 0x7777] {
+            let (mut w, _, other, _, aoe) = pending_placing();
+            w.get_mut(aoe).unwrap().aoe.as_mut().unwrap().owner = owner;
+            update(&mut w, aoe, 16.0);
+            let o = w.get(aoe).unwrap();
+            assert_eq!((o.area, o.position), (other, Vec3::ZERO));
+            assert!(aoe_data(&w, aoe).linked, "owner {owner:x}: still pending");
+        }
+    }
+
+    /// Slot 62 (0x007E60D0) does nothing for an area of effect in that area already: it keeps its place and raises no
+    /// scan, while the update still clears the flag (0x007E4B59).
+    #[test]
+    fn update_0x007e4af0_clears_the_placing_of_one_in_its_owners_area_already() {
+        let (mut w, area, _, _, aoe) = pending_placing();
+        w.get_mut(aoe).unwrap().area = area;
+        let waiting = w.waiting();
+        update(&mut w, aoe, 16.0);
+        assert_eq!(w.get(aoe).unwrap().position, Vec3::ZERO);
+        assert!(!aoe_data(&w, aoe).linked);
+        assert_eq!(w.waiting(), waiting, "no scan, no event");
+    }
+
+    /// 0x007E4B63-0x007E4BE5: the first update clears +0x4D8 and runs AOE_HEARTBEAT at once on the area of effect's script,
+    /// its creator +0x4AC, object 0 the area of effect, int 0 its ability (+0x4D4); the next update runs none.
+    #[test]
+    fn update_0x007e4af0_runs_the_heartbeat_once_at_its_first_update() {
+        let (mut w, area, _, owner, aoe) = pending_placing();
+        w.get_mut(aoe).unwrap().area = area;
+        {
+            let a = w.get_mut(aoe).unwrap().aoe.as_mut().unwrap();
+            a.heartbeat_pending = true;
+            a.creator = owner;
+            a.ability = 7;
+        }
+        let (_, log) = update(&mut w, aoe, 16.0);
+        assert_eq!(log, printed(HEARTBEAT, owner, aoe, 7, aoe, false));
+        assert!(!aoe_data(&w, aoe).heartbeat_pending);
+        assert!(update(&mut w, aoe, 16.0).1.is_empty());
+    }
+
+    /// 0x007E4C10-0x007E4C3D: a TEMPORARY area of effect with more time left than the update's milliseconds has them taken
+    /// off and goes on, no destroy asked.
+    #[test]
+    fn update_0x007e4af0_counts_a_temporary_ones_time_down() {
+        let (mut w, _, _, _, aoe) = pending_placing();
+        {
+            let a = w.get_mut(aoe).unwrap().aoe.as_mut().unwrap();
+            a.duration_type = crate::effects::DURATION_TEMPORARY;
+            a.duration_ms = 100;
+        }
+        assert!(update(&mut w, aoe, 30.0).0);
+        assert_eq!(aoe_data(&w, aoe).duration_ms, 70);
+        assert!(!w.get(aoe).unwrap().destroy_pending);
+    }
+
+    /// `CMP EAX, ECX; JA` at 0x007E4C16: time left equal to the update's milliseconds is used up: slot 0x198
+    /// (`DestroyObject(0)`, due now) and the return at 0x007E4C3A, the update not going on.
+    #[test]
+    fn update_0x007e4af0_destroys_a_temporary_one_whose_time_is_used_up() {
+        for left in [30, 10] {
+            let (mut w, _, _, _, aoe) = pending_placing();
+            w.now = 5.0;
+            {
+                let a = w.get_mut(aoe).unwrap().aoe.as_mut().unwrap();
+                a.duration_type = crate::effects::DURATION_TEMPORARY;
+                a.duration_ms = left;
+            }
+            assert!(!update(&mut w, aoe, 30.0).0, "{left} ms left: returns");
+            assert!(w.get(aoe).unwrap().destroy_pending);
+            assert_eq!(crate::world::destroy::due_at(&w, aoe), Some(5.0));
+        }
+    }
+
+    /// `CMP byte [ESI+0x4BC], 0x2; JNZ` at 0x007E4BFE: an area of effect of any other duration type is not counted down
+    /// nor destroyed, whatever its time left.
+    #[test]
+    fn update_0x007e4af0_leaves_the_time_of_one_not_temporary() {
+        for kind in [crate::effects::DURATION_INSTANT, crate::effects::DURATION_INNATE, 0] {
+            let (mut w, _, _, _, aoe) = pending_placing();
+            {
+                let a = w.get_mut(aoe).unwrap().aoe.as_mut().unwrap();
+                a.duration_type = kind;
+                a.duration_ms = 10;
+            }
+            assert!(update(&mut w, aoe, 30.0).0);
+            assert_eq!(aoe_data(&w, aoe).duration_ms, 10);
+            assert!(!w.get(aoe).unwrap().destroy_pending);
+        }
+    }
+
+    /// The placing (0x007E4B18) and the heartbeat (0x007E4B63) come before the countdown (0x007E4BFE): on the update whose
+    /// duration is used up, the area of effect is still put at its owner and its first heartbeat still runs.
+    #[test]
+    fn update_0x007e4af0_places_and_beats_before_a_used_up_duration_ends_it() {
+        let (mut w, area, _, owner, aoe) = pending_placing();
+        {
+            let a = w.get_mut(aoe).unwrap().aoe.as_mut().unwrap();
+            a.heartbeat_pending = true;
+            a.creator = owner;
+            a.duration_type = crate::effects::DURATION_TEMPORARY;
+            a.duration_ms = 0;
+        }
+        let (on, log) = update(&mut w, aoe, 16.0);
+        assert!(!on);
+        assert_eq!(log, printed(HEARTBEAT, owner, aoe, 0, aoe, false));
+        let o = w.get(aoe).unwrap();
+        assert_eq!((o.area, o.position), (area, Vec3::new(4.0, 0.0, 0.0)));
+        assert!(o.destroy_pending);
+    }
+
     /// A trigger crossed (0x006AE100 over the host's outline test): ENTER and EXIT to the trigger's script, the creature
     /// its creator and target, the trigger object 0, int 0 0; whether the trigger is active is not asked; a creature
     /// destroyed inside sends EXIT; an area of effect's ENTER is withheld from a creature in the running conversation,
