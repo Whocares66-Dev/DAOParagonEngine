@@ -727,6 +727,49 @@ mod tests {
         ));
     }
 
+    /// `RefreshHeroes` (0x006CFB60, `std::wstring::find` at 0x006D00EB): the module's name anywhere in the module list leaves
+    /// the hero out, even inside a longer module's name, since it is a substring search from 0 and not a list member test;
+    /// the name differing in case is not found.
+    #[test]
+    fn refresh_heroes_0x006cfb60_finds_the_module_as_a_substring_with_case() {
+        assert!(import_leaves_out("a;single player;b;", "", Some("single player"), None));
+        assert!(import_leaves_out("single player2;", "", Some("single player"), None));
+        assert!(import_leaves_out("xsingle player", "", Some("single player"), None));
+        assert!(!import_leaves_out("Single Player;", "", Some("single player"), None));
+        assert!(!import_leaves_out("single;player;", "", Some("single player"), None));
+    }
+
+    /// `RefreshHeroes` (0x006CFB60): the row's ModuleName, trimmed of space and tab (0x00ADEE0C), is compared with the
+    /// module's name by `std::operator==` (0x006CFEA2), with case; a row differing in case is no row, so the module list
+    /// decides. The allowed overrides are tested by `StringList::Contains` (0x004C5B30), with case too.
+    #[test]
+    fn refresh_heroes_0x006cfb60_matches_rows_and_overrides_with_case() {
+        let table = rows(&[("\tM ", "SP")]);
+        assert!(!import_leaves_out("q;", "SP;", Some("M"), Some(&table)));
+        assert!(import_leaves_out("q;", "sp;", Some("M"), Some(&table)));
+        // "m" has no row ("M" is not it): the module list decides, and holds "m".
+        assert!(import_leaves_out("m;", "SP;", Some("m"), Some(&table)));
+        assert!(!import_leaves_out("q;", "x;", Some("m"), Some(&table)));
+    }
+
+    /// `RefreshHeroes` (0x006CFB60, 0x006CFE60..0x006CFF20): every row of the module adds its pieces to the one allowed list
+    /// (Split appends), so an override another row of the same module allows is allowed; a row of another module adds none.
+    #[test]
+    fn refresh_heroes_0x006cfb60_joins_the_allowed_overrides_of_every_row_of_the_module() {
+        let table = rows(&[("m", "a"), ("n", "c"), ("m", " b ,d")]);
+        assert!(!import_leaves_out("q;", "a; b;d ;", Some("m"), Some(&table)));
+        assert!(import_leaves_out("q;", "a;c;", Some("m"), Some(&table)));
+    }
+
+    /// `RefreshHeroes` (0x006CFB60, 0x006D006F): a module with a row skips the module-list test, so a hero whose module list
+    /// holds the module played stays where its overrides are all allowed.
+    #[test]
+    fn refresh_heroes_0x006cfb60_a_row_skips_the_module_list_test() {
+        let table = rows(&[("m", "SP")]);
+        assert!(!import_leaves_out("m;", "SP;", Some("m"), Some(&table)));
+        assert!(import_leaves_out("m;", "SP;", Some("m"), None));
+    }
+
     /// `HandleMessage_RefreshHeroesForImportMessage` (0x006D08A0): a list with no hero in it turns the creation screen's import
     /// off (its ImportEnabled, +0xC8, set to 0 through the vtable's +0x54); one with heroes leaves the screen as it was.
     #[test]
