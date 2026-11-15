@@ -86,7 +86,14 @@ pub(super) fn tick(
             let clip = body.performer.clips.get(&row).copied();
             // A clip the creature lacks is 0 s long: the phase is over at once.
             let length = clip.map_or(0.0, |c| c.1);
-            st.ends = now + interact::phase_seconds(looping, length, length, loops);
+            // A clip that does not loop lasts its step length (`AnimationStepLength`, CALL 0x006957A0 at 0x007A70E7): the
+            // clip and what its TransitionTo rows lead on to; a looping one its own length times the loops (0x007A7145).
+            let step_length = if looping {
+                length
+            } else {
+                super::performer::step_seconds(install, None, &world.0, object, body.performer, row)
+            };
+            st.ends = now + interact::phase_seconds(looping, length, step_length, loops);
             if let (Some((node, _)), Some(own)) = (clip, clips.own) {
                 // A placed play (`PlayClipWithPlacement` 0x007A6C10 at 0x007A7206: `ComputeClipPlacement` 0x007A5A30, then
                 // `PlayClipTimed` 0x007A4D50, which blends at 3.0 from a share of 0.01 and at -1.0 below it); any other is

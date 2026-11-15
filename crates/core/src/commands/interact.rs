@@ -253,6 +253,12 @@ impl Interaction {
 
     /// One step (0x007A6EA0): `id`, `pose`, `loops` and `play_exit` as the creature holds them now (a later
     /// InteractWithObject changes them under way), `finished` whether the playing phase's time is up.
+    ///
+    /// Not ported: the null owner or sub-action data (-3, 0x007A6EC4), which sub-action 53's one queuer (`InteractStart`
+    /// 0x00743690, [`begin`]) never gives; the creature's own copy of the asks (+0xC74..+0xC80, 0x007A6F5C) and its
+    /// write-back to int 2 and flag 4, which are the command's ints and flags the host reads each step ([`asks`]); and the
+    /// controller off and manual placement set again on each restart (0x007A7130), which [`set_controller`] did when the
+    /// play began.
     pub fn step(&mut self, id: i32, pose: i32, loops: i32, play_exit: bool, finished: bool) -> Step {
         let id_changed = self.begun && id != self.id;
         // A changed row starts at Enter; a changed pose in the pose phase plays the phase again.
