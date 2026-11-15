@@ -123,7 +123,7 @@ pub fn product_resref(item_created: &str) -> String {
 /// 0x00727738). Else, the known list not empty (0x00640330) and crafting_recipes there, one `Recipe` (ctor 0x00726BE0) per
 /// [`listed`] row: ID, Type, Skill, Name ([`recipe_name`]), ProductResRef ([`product_resref`]) and the product's display
 /// (`ReadDisplay` 0x007532E0 of the ProductResRef made a `CResRef`, `display`), then an Ingredient per count above 0
-/// (0x007273C0, `ingredient_display` its template's Name and Icon). Then the counts (`CountIngredientsMessage`
+/// (0x007273C0, its Name and Icon `display`'s of its tag's template). Then the counts (`CountIngredientsMessage`
 /// 0x007262D0): each ingredient's Have the backpack's count of its tag.
 pub fn gui_crafting_on_show(
     f: &Functions<'_>,
