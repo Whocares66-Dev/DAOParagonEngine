@@ -671,6 +671,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00651240,ScriptCommand::PLAYCUTSCENE,changed,False,,b12-1114-231232-44076,0.42,1.4
 0x00651610,ScriptCommand::GETPARTY,changed,False,,b12-1115-013144-44076,0.25,0.8
 0x00651780,ScriptCommand::SHOWTUTORIAL,changed,False,,b12-1114-231232-44076,0.41,0.8
+0x006517D0,EffectMatcher::CreatorIs,changed,False,,b6-1115-021529-46700,0.24,1.0
 0x00651810,EffectMatcher::TypeIs,changed,False,,b5-1114-213845-44076,0.23,1.0
 0x00651A90,CCObject::SetEventScript,changed,True,True,b6-1114-113346-26000,1.13,2.9
 0x00651AB0,ScriptCommand::GETPLATFORM,changed,False,,b12-1114-231232-44076,0.41,0.8
@@ -1829,8 +1830,10 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0079F4F0,CGameEffect::IsHolderCreator,same,False,,by-hand-1114,0.0,0.0
 0x0079F510,CGameEffect::SyncPartner,same,False,,by-hand-1114,0.0,0.0
 0x0079F540,CGameEffect::GetVisualParams,same,False,,by-hand-1114,0.0,0.0
+0x0079F5D0,EffectsManager::ForEachMatchingEffect,changed,True,,b6-1115-021529-46700,2.39,5.6
 0x0079F7A0,EffectsManager::SelectTopEffectVisual,changed,True,,b1-1114-213501-44076,3.34,8.6
 0x0079F910,EffectsManager::GetEffectFloatProduct,same,False,,by-hand-1114,0.0,0.0
+0x0079FA30,EffectsManager::RemoveAlpha,changed,False,,b6-1115-021529-46700,0.27,0.9
 0x0079FA70,EffectsManager::FitDurationToVisual,changed,False,,b5-1114-220510-44076,0.97,3.6
 0x0079FC10,EffectsManager::StartEffectVisual,same,False,,by-hand-1114,0.0,0.0
 0x0079FD00,SEffectsHolder::StartHeldVisualEffect,changed,True,,b6-1114-161551-32464,3.28,5.4
@@ -1841,6 +1844,8 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x007A0200,EffectsManager::RemoveVisualEffect,changed,True,,b10-1114-171815-32464,1.35,2.2
 0x007A0230,EffectsManager::ApplyAreaOfEffect,changed,True,,b8-1114-221535-44076,3.63,8.4
 0x007A0520,EffectsManager::RemoveAreaOfEffect,changed,True,,b8-1114-221535-44076,2.48,5.7
+0x007A0610,EffectsManager::ApplyMovementRate,changed,False,,b6-1115-021529-46700,0.3,0.8
+0x007A0690,EffectsManager::RemoveMovementRate,changed,False,,b6-1115-021529-46700,0.23,0.8
 0x007A0750,SEffectsHolder::StopAllEffectVisuals,changed,True,,b10-1114-171815-32464,3.29,5.5
 0x007A0840,EffectsManager::RaiseRemoveEffect,changed,True,,b10-1114-171815-32464,1.47,3.6
 0x007A08E0,EffectsManager::RemoveEffect,same,False,,b10-1114-171815-32464,3.69,7.3

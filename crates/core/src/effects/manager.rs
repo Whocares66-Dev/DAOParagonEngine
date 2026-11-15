@@ -104,6 +104,10 @@ impl Functions<'_> {
     /// once, after the walk, if any was (0x0079F688..0x0079F694, `CCCreature::MarkEffectsDirty` 0x0069EB30: the host's,
     /// which reads the list afresh).
     ///
+    /// Not ported, having nothing here to stand for: a holder with no `EffectList` (JZ 0x0079F60F; every object's effects
+    /// are its `Vec`, and a missing object walks nothing) and a null pointer in the list (JZ 0x0079F652; the list holds only
+    /// effects that were added).
+    ///
     /// `events` is the holder's events byte (+4, set by its constructor, cleared by the quiet removals 0x007A16F0): off, no
     /// REMOVE_EFFECT is raised (`RaiseRemoveEffect` 0x007A0840 tests it).
     pub(crate) fn for_each_matching_effect(
@@ -129,8 +133,13 @@ impl Functions<'_> {
             {
                 continue;
             }
-            if self.run_callback(holder, id, callback, events) == Walked::Drop
-                && let Some(o) = self.world.get_mut(holder)
+            if self.run_callback(holder, id, callback, events) != Walked::Drop {
+                continue; // JNZ 0x0079F673
+            }
+            // The answer alone sets the mark (MOV BL, 0x1 at 0x0079F681): an effect its end took off the list already
+            // (`end_effect`, the module's one model of an ended effect) was dropped all the same.
+            dropped = true;
+            if let Some(o) = self.world.get_mut(holder)
                 && let Some(p) = o.effects.iter().position(|e| e.id == id)
             {
                 let pictured = super::apply::had_picture(&o.effects[p]);
@@ -138,7 +147,6 @@ impl Functions<'_> {
                 if pictured {
                     super::apply::stop_picture(self.world, holder, id); // the walk's removal stops its picture (RemoveEffect, CALL 0x007A0C5F)
                 }
-                dropped = true; // MOV BL, 0x1 (0x0079F681)
             }
         }
         if dropped {
@@ -787,18 +795,40 @@ mod tests {
         }
     }
 
-    /// The holder's slot 0x34 (CALL 0x0079F694, `MarkEffectsDirty` 0x0069EB30) runs after the walk only if an effect was
-    /// dropped (BL set at 0x0079F681, tested at 0x0079F688): a walk whose filter refuses every effect leaves the holder clean.
+    /// The holder's slot 0x34 (CALL 0x0079F694, `MarkEffectsDirty` 0x0069EB30) runs after the walk when a callback answered
+    /// 1 (BL set at 0x0079F681, tested at 0x0079F688), for an effect already ended before the walk as for a valid one: the
+    /// answer sets the mark, not the end of the effect.
     #[test]
-    fn for_each_matching_effect_marks_the_holder_dirty_only_after_a_drop() {
-        for (filter, dirty) in [
-            (EffectFilter::default().require(Test::Id(9)), false),
-            (EffectFilter::default(), true),
+    fn for_each_matching_effect_marks_the_holder_dirty_after_a_drop() {
+        for ended in [false, true] {
+            let (mut w, c) = holder_with(&[DURATION_TEMPORARY, DURATION_TEMPORARY]);
+            let o = w.get_mut(c).unwrap();
+            o.effects.iter_mut().for_each(|e| e.invalid = ended);
+            o.creature.timers.effects_dirty = false;
+            Functions::new(&mut w).for_each_matching_effect(
+                c,
+                &EffectFilter::default(),
+                Callback::RemoveAndDrop,
+                false,
+            );
+            assert!(w.get(c).unwrap().creature.timers.effects_dirty, "ended {ended}");
+            assert!(listed(&w, c).is_empty(), "ended {ended}");
+        }
+    }
+
+    /// With no callback answering 1, BL stays clear and the slot 0x34 is not called (JZ 0x0079F68A): a walk whose filter
+    /// refuses every effect, and one whose callback keeps each effect (`RemoveEffectKeep`'s 3), leave the holder clean.
+    #[test]
+    fn for_each_matching_effect_leaves_the_holder_clean_without_a_drop() {
+        for (filter, callback) in [
+            (EffectFilter::default().require(Test::Id(9)), Callback::RemoveAndDrop),
+            (EffectFilter::default(), Callback::RemoveKeep),
         ] {
             let (mut w, c) = holder_with(&[DURATION_TEMPORARY, DURATION_TEMPORARY]);
             w.get_mut(c).unwrap().creature.timers.effects_dirty = false;
-            Functions::new(&mut w).for_each_matching_effect(c, &filter, Callback::RemoveAndDrop, false);
-            assert_eq!(w.get(c).unwrap().creature.timers.effects_dirty, dirty);
+            Functions::new(&mut w).for_each_matching_effect(c, &filter, callback, false);
+            assert!(!w.get(c).unwrap().creature.timers.effects_dirty, "{callback:?}");
+            assert_eq!(listed(&w, c), [(1, true), (2, true)], "{callback:?}");
         }
     }
 
