@@ -453,6 +453,28 @@ mod tests {
         assert!(!world.get(hero).unwrap().abilities.contains(&POULTICE));
     }
 
+    /// `AddAbility` 0x0071EB34: an item ability already held, given with an item, jumps to the instance update
+    /// (`AddOrUpdateInstance` 0x0062D760 at 0x0071EC68) without a second entry in the vector: an item of another tag
+    /// makes its own instance and the creature still holds the ability once.
+    #[test]
+    fn add_ability_0x0071eac0_a_held_item_ability_given_with_an_item_only_updates_the_instance() {
+        let (mut world, hero, ..) = party();
+        let first = item(&mut world, "pot", POULTICE);
+        on_item_added(&mut world, first);
+        let other = item(&mut world, "pot2", POULTICE);
+        on_item_added(&mut world, other);
+        let held = world
+            .get(hero)
+            .unwrap()
+            .abilities
+            .iter()
+            .filter(|a| **a == POULTICE)
+            .count();
+        assert_eq!(held, 1);
+        assert_eq!(instance_of(&world, hero, POULTICE, "pot").map(|i| i.item), Some(first));
+        assert_eq!(instance_of(&world, hero, POULTICE, "pot2").map(|i| i.item), Some(other));
+    }
+
     #[test]
     fn an_item_without_an_ability_makes_none() {
         let (mut world, hero, ..) = party();

@@ -2736,6 +2736,28 @@ mod tests {
         assert_eq!(modifier(&w, 9), 11.0);
     }
 
+    /// `AddAbility` 0x0071EC8C: a newly added ability's passive is put on (`ApplyPassive(ability, stats +0x1B8, 1)`
+    /// 0x0071B600) for the creature's current weapon condition: an unconditional row gives its modifier at once, a row
+    /// conditional on dual weapons gives nothing to empty hands; an ability already held puts nothing on again
+    /// (0x0071EB21).
+    #[test]
+    fn add_ability_0x0071eac0_puts_a_new_abilitys_passive_on_for_the_current_condition() {
+        use crate::vm::value::Value::{Int as I, Object as O};
+        let mut w = World::default();
+        let c = creature(&mut w);
+        let modifier = |w: &World, p| crate::combat::property(w.get(c).unwrap(), p, MODIFIER);
+        run(&mut w, ADD_ABILITY, vec![O(c), I(90103), I(0)]);
+        assert_eq!(modifier(&w, 11), 10.0);
+        run(&mut w, ADD_ABILITY, vec![O(c), I(7000), I(0)]);
+        assert_eq!(
+            modifier(&w, 9),
+            0.0,
+            "conditional on dual weapons: none for empty hands"
+        );
+        run(&mut w, ADD_ABILITY, vec![O(c), I(90103), I(0)]);
+        assert_eq!(modifier(&w, 11), 10.0, "held: not put on twice");
+    }
+
     /// An animation tree is applied for the first ability that wants it and removed with the last (`AddAbility` 0x0071EAC0 and
     /// `RemoveAbility` 0x0071EF00 count them by name), so abilities sharing one never apply or drop it twice.
     #[test]
