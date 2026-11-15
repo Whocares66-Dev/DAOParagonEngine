@@ -1649,7 +1649,7 @@ fn jump<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, command: &Com
     // (`jump_point_of_placeable`).
     let mut face = None;
     let target = match (kind, command.objects.first()) {
-        (JUMP_TO_OBJECT, Some(&to)) => match crate::jump_point_of_placeable(cx.f.world, cx.f.data, to) {
+        (JUMP_TO_OBJECT, Some(&to)) => match crate::jump_point_of_placeable(cx.f.world, to) {
             Some((spot, way)) => {
                 face = (way.x != 0.0 || way.y != 0.0).then(|| Vec3::from_angle(way.to_angle()));
                 Some(spot)

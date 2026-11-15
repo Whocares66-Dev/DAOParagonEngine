@@ -173,6 +173,10 @@ pub struct CreatureData {
     /// the host last placed them. The host writes them as it writes the creature's place; the melee rings 1 to 9
     /// are centred on them (melee_ring.rs, DAOLib dev/TURN_BASED.md).
     pub crust_nodes: Vec<(i32, Vec3)>,
+    /// A placeable's use points (+0x698): where its model's use-point nodes stood, in the game's space, when the model was
+    /// made (`CCPlaceable::CollectNodePoints` 0x00751EA0, [`crate::world::objects::placeables::collect_node_points`]),
+    /// in the model's order. Nothing moves them after: a placeable moved since keeps the points of where it was made.
+    pub use_points: Vec<Vec3>,
     /// What its rings' centres were last made from (`CCCreature::UpdateMeleeRingCentre` 0x006A3060 stores each ring's centre at
     /// the ring's +0..+0xC): the place, orientation and crust nodes as they stood then. The rings are placed from this, not the
     /// creature's place now ([`crate::combat::melee_ring`]); none until it is first made.

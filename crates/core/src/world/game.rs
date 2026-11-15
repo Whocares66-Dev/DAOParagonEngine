@@ -348,10 +348,15 @@ pub trait Data {
     fn object_template(&self, _resref: &str) -> Option<ObjectTemplate> {
         None
     }
-    /// The world positions of a placeable's model's use-point nodes (`UserPoint01`, `UserPoint02`: the nodes of kind 0xF that
-    /// `GraphicsStructures::Object::GetUsePointNode` 0x00547FA0 lists), in the order the model lists them, each with its w divided out
-    /// (`CCPlaceable::CollectNodePoints` 0x00751EA0); empty where it has none or the host cannot say.
-    fn use_points(&self, _object: u32) -> Vec<Vec3> {
+    /// Where the use-point nodes of a placeable type's model (placeable_types' row `appearance`, its ModelName) are in the
+    /// model's own frame, at rest, in the order the model lists them; empty where it has none or the host cannot say. They
+    /// are the model file's `usrp` nodes (`UserPoint01`, `UserPoint02`): `GraphicsStructures::ReadUsePointBlueprint`
+    /// (0x00590CF0) is what the model's reader runs for a struct labelled 0x70727375, its blueprint makes an
+    /// `ObjectNodeUsePoint` (0x005B0720), and `GraphicsStructures::Object::GetUsePointCount` (0x0054BBC0) gathers the
+    /// object's nodes of kind 0xF, in the order of its node list, into the list `GetUsePointNode` (0x00547FA0) indexes.
+    /// `CCPlaceable::CollectNodePoints` (0x00751EA0) places them as the model is made
+    /// ([`crate::vm::functions::Functions::on_model_ready`]).
+    fn use_points(&self, _appearance: i32) -> Vec<Vec3> {
         Vec::new()
     }
 }
@@ -767,7 +772,7 @@ pub(crate) fn arity(command: u16) -> Option<u8> {
 mod tests {
     use super::*;
 
-    /// A host whose placeable 7's model lists two use-point nodes, `UserPoint01` then `UserPoint02`; no other object has any.
+    /// A host whose placeable type 7's model lists two use-point nodes, `UserPoint01` then `UserPoint02`; no other type has any.
     struct TwoUsePoints;
 
     impl Data for TwoUsePoints {
@@ -780,8 +785,8 @@ mod tests {
         fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
             None
         }
-        fn use_points(&self, object: u32) -> Vec<Vec3> {
-            if object == 7 {
+        fn use_points(&self, appearance: i32) -> Vec<Vec3> {
+            if appearance == 7 {
                 vec![Vec3::new(1.0, 2.0, 3.0), Vec3::new(4.0, 5.0, 6.0)]
             } else {
                 Vec::new()

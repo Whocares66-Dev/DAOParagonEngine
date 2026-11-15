@@ -1,6 +1,7 @@
 //! A placeable's state controller: its row for a state, the state set, and a dead placeable removed by its type.
 
 use super::{PLACEABLE_STATE, PLACEABLE_STATE_BEFORE, PLACEABLE_TRANSITION};
+use crate::math::Mat4;
 use crate::math::Vec2;
 use crate::math::Vec3;
 use crate::vm::functions::Functions;
@@ -119,8 +120,8 @@ impl Functions<'_> {
     /// turned by its loaded quaternion (+0x140, 0x00752015, [`crate::world::Object::rotation`]) and given its type's
     /// `BlendTree` (placeable_types, hash 0x70F463FA, AnimBase slot 0x8C at 0x00752068): the host's drawing. Then the stored
     /// state is applied again with the instant flag (0x00752076, [`Functions::for_script_set_placeable_state`]), the use
-    /// points are collected (`CollectNodePoints` 0x00751EA0, the host's [`crate::world::game::Data::use_points`], asked when
-    /// wanted), the activity is set to what `IsActive` answers (slot 0x140 at 0x00752096, `CCPlaceable::SetActive` 0x0074F200:
+    /// points are collected (`CollectNodePoints` 0x00751EA0 at 0x0075207D, [`Functions::collect_node_points`]), the activity
+    /// is set to what `IsActive` answers (slot 0x140 at 0x00752096, `CCPlaceable::SetActive` 0x0074F200:
     /// `CCObject::SetActive` 0x00698CD0, [`crate::world::World::set_active`], which clears a deactivation pending and so
     /// leaves such a placeable inactive, then the walk patch, the host's) and the top height stored (+0x6C8,
     /// `GetModelTopHeight` 0x0074CC80, which [`super::get_height`] answers from the model's being made). The model-ready byte
@@ -138,10 +139,38 @@ impl Functions<'_> {
         };
         // 0x00752071 `PUSH 0x1`: instant.
         self.for_script_set_placeable_state(o, state, true);
+        self.collect_node_points(o); // 0x0075207D
         if let Some(active) = self.world.get(o).map(|p| p.is_active()) {
             // 0x00752096: the whole `SetActive`, not the byte alone.
             self.world.set_active(o, active);
         }
+    }
+
+    /// `CCPlaceable::CollectNodePoints` (0x00751EA0), run once as the placeable's model is made (`OnModelReady` 0x00751FB0 at
+    /// 0x0075207D, the model by then placed at +0x120 and turned by +0x140): each use-point node of the model
+    /// (`GetUsePointCount`, the model object's slot 0x128 at 0x00751EF1, then `GetUsePointNode`, slot 0x12C at 0x00751F1F, for
+    /// each index in turn) gives its world translation and w (the node's slot 0x10 at 0x00751F2D,
+    /// `ObjectNode::UpdateAndGetWorldTranslation` 0x0055DE20: the fourth column of its world matrix), and
+    /// [`node_point`] of that is added to the placeable's list (+0x698, `push_back` at 0x00751F8B). The list is not emptied
+    /// first, so a model made again adds its points after the ones held.
+    ///
+    /// The nodes are the host's ([`crate::world::game::Data::use_points`], in the model's frame), put through the
+    /// placement the model was just given: the placeable's place and loaded quaternion.
+    ///
+    /// Left: a use-point node below a node the state's animation moves is taken where the model file rests it; the code
+    /// read does not settle the pose the model object holds when its transforms are updated here (0x0055DE32).
+    pub(crate) fn collect_node_points(&mut self, o: u32) {
+        let Some(appearance) = self.world.get(o).map(|p| p.appearance) else {
+            return;
+        };
+        let nodes = self.data.map(|d| d.use_points(appearance)).unwrap_or_default();
+        let Some(p) = self.world.get_mut(o) else { return };
+        let placed = Mat4::from_quaternion_translation(p.rotation, p.position);
+        p.creature.use_points.extend(
+            nodes
+                .into_iter()
+                .map(|Vec3 { x, y, z }| node_point(placed.multiply_vector4([x, y, z, 1.0]))),
+        );
     }
 
     pub(super) fn state_of(&self, o: u32, key: &str, default: i32) -> i32 {
@@ -552,8 +581,55 @@ pub fn placeable_update_turn(
     p.set_facing(at);
 }
 
-/// `CCPlaceable::GetNearestPointInList` (0x0074F650): of the model's use points (`CollectNodePoints` 0x00751EA0, the host's
-/// [`Data::use_points`](crate::world::game::Data::use_points)) the one nearest `from`; with none, the placeable's own place.
+/// The label of a use-point node's struct in a model file (`.mmh`): `usrp`, the four bytes of 0x70727375, for which the
+/// model's reader runs `GraphicsStructures::ReadUsePointBlueprint` (0x00590CF0; the compare at 0x00590E53).
+pub const USE_POINT_NODE: &str = "usrp";
+
+/// A model file's node, as much of it as places the model's use points: its parent's index in the file's order (a
+/// parent is before its children), whether it is a use-point node ([`USE_POINT_NODE`]), and its own translation, rotation
+/// and scale under its parent (`ObjectNodeBlueprint::InitNode` 0x00572230 copies the three to the node).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ModelNode {
+    pub parent: Option<usize>,
+    pub use_point: bool,
+    pub translation: Vec3,
+    pub rotation: crate::math::Quat,
+    pub scale: f32,
+}
+
+/// Where a model's use-point nodes are in the model's own frame, at rest, in the file's order: what the host answers
+/// [`Data::use_points`](crate::world::game::Data::use_points) with, for `CCPlaceable::CollectNodePoints` (0x00751EA0) to
+/// place. Each node's place is its translation scaled and turned by its parents' and added to its parent's place.
+pub fn use_points_of_model(nodes: &[ModelNode]) -> Vec<Vec3> {
+    use crate::math::Quat;
+    // Each node's place, turn and scale in the model's frame.
+    let mut placed: Vec<(Vec3, Quat, f32)> = Vec::with_capacity(nodes.len());
+    let mut points = Vec::new();
+    for node in nodes {
+        let (at, turn, scale) =
+            node.parent
+                .and_then(|p| placed.get(p).copied())
+                .unwrap_or((Vec3::ZERO, Quat::IDENTITY, 1.0));
+        let own = at + turn.rotate(node.translation * scale);
+        if node.use_point {
+            points.push(own);
+        }
+        placed.push((own, turn * node.rotation, scale * node.scale));
+    }
+    points
+}
+
+/// The point `CCPlaceable::CollectNodePoints` (0x00751EA0) keeps of a node's world translation and w (x, y, z, w): the
+/// three divided by the w, by the float reciprocal (0x00751F52 `FDIVRP`, then the three `FMUL`s from 0x00751F64); a w
+/// equal to 0 leaves them as they are (0x00751F45 `FUCOM` against 0, 0x00751F4E `JNP` taken only when equal, 0x00751F58
+/// `FLD1`), and one that is not a number divides like any other.
+pub fn node_point([x, y, z, w]: [f32; 4]) -> Vec3 {
+    let k = if w == 0.0 { 1.0 } else { 1.0 / w };
+    Vec3::new(k * x, k * y, k * z)
+}
+
+/// `CCPlaceable::GetNearestPointInList` (0x0074F650): of the placeable's use points (+0x698, `CollectNodePoints` 0x00751EA0,
+/// [`crate::combat::CreatureData::use_points`]) the one nearest `from`; with none, the placeable's own place.
 pub fn nearest_use_point(placeable_at: Vec3, points: &[Vec3], from: Vec3) -> Vec3 {
     points
         .iter()
@@ -567,14 +643,9 @@ pub fn nearest_use_point(placeable_at: Vec3, points: &[Vec3], from: Vec3) -> Vec
 /// placeable, before the safe-location search, and the way it faces: the placeable's use point nearest the placeable's own place
 /// (its own place where its model has none), turned to face the placeable. The facing is a unit vector, zero where the point is the place.
 /// A host that jumps a creature to a placeable uses this where [`crate::jump_spot`] answers the placeable's own place.
-pub fn jump_point_of_placeable(
-    world: &crate::world::World,
-    data: Option<&dyn crate::world::game::Data>,
-    target: u32,
-) -> Option<(Vec3, Vec3)> {
+pub fn jump_point_of_placeable(world: &crate::world::World, target: u32) -> Option<(Vec3, Vec3)> {
     let t = world.get(target).filter(|t| t.kind == ObjectType::Placeable)?;
-    let points = data.map(|d| d.use_points(target)).unwrap_or_default();
-    let spot = nearest_use_point(t.position, &points, t.position);
+    let spot = nearest_use_point(t.position, &t.creature.use_points, t.position);
     let d = t.position - spot;
     let len = d.length();
     let face = if len > 0.0 {
@@ -1314,28 +1385,15 @@ mod rules {
     /// (0x007A3DC0).
     #[test]
     fn a_jump_to_a_placeable_lands_at_its_nearest_use_point_facing_it() {
-        struct Points;
-        impl crate::world::game::Data for Points {
-            fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-                None
-            }
-            fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-                None
-            }
-            fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-                None
-            }
-            fn use_points(&self, _: u32) -> Vec<Vec3> {
-                vec![Vec3::new(5.0, 0.0, 0.0), Vec3::new(0.0, 2.0, 0.0)]
-            }
-        }
         let mut w = World::default();
         let p = placeable(&mut w);
-        let (spot, face) = jump_point_of_placeable(&w, Some(&Points), p).unwrap();
+        let (spot, face) = jump_point_of_placeable(&w, p).unwrap();
+        assert_eq!((spot, face), (Vec3::ZERO, Vec3::ZERO));
+        // The list `CollectNodePoints` (0x00751EA0) filled, +0x698.
+        w.get_mut(p).unwrap().creature.use_points = vec![Vec3::new(5.0, 0.0, 0.0), Vec3::new(0.0, 2.0, 0.0)];
+        let (spot, face) = jump_point_of_placeable(&w, p).unwrap();
         assert_eq!(spot, Vec3::new(0.0, 2.0, 0.0));
         assert_eq!(face, Vec3::new(0.0, -1.0, 0.0));
-        let (spot, face) = jump_point_of_placeable(&w, None, p).unwrap();
-        assert_eq!((spot, face), (Vec3::ZERO, Vec3::ZERO));
     }
 
     /// `CCPlaceable::GetNearestPointInList` (0x0074F650, 0x0074F686): with no use points, the placeable's own place.
@@ -1972,6 +2030,119 @@ mod rules {
                 tree_loops: Some(false),
             })
         }
+        fn use_points(&self, appearance: i32) -> Vec<Vec3> {
+            if appearance == 1 {
+                MODEL_USE_POINTS.to_vec()
+            } else {
+                Vec::new()
+            }
+        }
+    }
+
+    /// Fixture: where the model of [`ModelRows`]' appearance 1 has its two use-point nodes, in its own frame and order.
+    const MODEL_USE_POINTS: [Vec3; 2] = [Vec3::new(1.0, 0.0, 0.0), Vec3::new(0.0, 2.0, 0.5)];
+
+    /// `CCPlaceable::CollectNodePoints` (0x00751EA0): one point for each use-point node, in the order the model lists them
+    /// (the loop 0x00751F10 to 0x00751F95 over the count of 0x00751EF1); a model with none adds nothing (0x00751EF9 `JLE`).
+    #[test]
+    fn collect_node_points_0x00751ea0_keeps_a_point_for_each_node_in_the_models_order() {
+        let mut w = World::default();
+        let p = ready_placeable(&mut w, 1, 0);
+        model_ready(&mut w, p, false);
+        assert_eq!(w.get(p).unwrap().creature.use_points, MODEL_USE_POINTS);
+        let mut w = World::default();
+        let bare = ready_placeable(&mut w, 5, 0);
+        model_ready(&mut w, bare, false);
+        assert!(w.get(bare).unwrap().creature.use_points.is_empty());
+    }
+
+    /// 0x00751F52 `FDIVRP` and the three `FMUL`s from 0x00751F64: x, y and z each times the reciprocal of the w.
+    #[test]
+    fn collect_node_points_0x00751ea0_divides_a_point_by_its_w() {
+        assert_eq!(node_point([2.0, 4.0, 6.0, 2.0]), Vec3::new(1.0, 2.0, 3.0));
+        assert_eq!(node_point([1.0, 2.0, 3.0, 4.0]), Vec3::new(0.25, 0.5, 0.75));
+        assert_eq!(node_point([1.0, -2.0, 3.0, -1.0]), Vec3::new(-1.0, 2.0, -3.0));
+        assert_eq!(node_point([7.0, 8.0, 9.0, 1.0]), Vec3::new(7.0, 8.0, 9.0));
+    }
+
+    /// 0x00751F45 `FUCOM` against 0 and 0x00751F4E `JNP`: a w equal to 0 (either sign) multiplies by 1 (0x00751F58 `FLD1`);
+    /// one that is not a number compares unordered and is divided by like any other.
+    #[test]
+    fn collect_node_points_0x00751ea0_keeps_a_point_whose_w_is_zero() {
+        assert_eq!(node_point([2.0, 4.0, 6.0, 0.0]), Vec3::new(2.0, 4.0, 6.0));
+        assert_eq!(node_point([2.0, 4.0, 6.0, -0.0]), Vec3::new(2.0, 4.0, 6.0));
+        let unordered = node_point([2.0, 4.0, 6.0, f32::NAN]);
+        assert!(unordered.x.is_nan() && unordered.y.is_nan() && unordered.z.is_nan());
+    }
+
+    /// 0x00751F8B `push_back` onto +0x698, which nothing in the function clears: a model made again adds its points after
+    /// the ones held.
+    #[test]
+    fn collect_node_points_0x00751ea0_adds_to_the_points_already_held() {
+        let mut w = World::default();
+        let p = ready_placeable(&mut w, 1, 0);
+        model_ready(&mut w, p, false);
+        model_ready(&mut w, p, false);
+        let held = &w.get(p).unwrap().creature.use_points;
+        assert_eq!(held[..2], MODEL_USE_POINTS);
+        assert_eq!(held[2..], MODEL_USE_POINTS);
+    }
+
+    /// The node's world translation is under the placement `OnModelReady` (0x00751FB0) has just given the model: turned by the
+    /// loaded quaternion (+0x140, 0x00752015) and moved to the place (+0x120, 0x00752007). The points are stored then:
+    /// a placeable moved after keeps them, and `GetNearestPointInList` (0x0074F650) reads the stored list.
+    #[test]
+    fn collect_node_points_0x00751ea0_places_the_nodes_by_the_placeables_place_and_quaternion() {
+        use crate::math::Quat;
+        let mut w = World::default();
+        let p = ready_placeable(&mut w, 1, 0);
+        let o = w.get_mut(p).unwrap();
+        o.position = Vec3::new(10.0, 20.0, 30.0);
+        // A quarter turn about z: the model's +x onto +y, its +y onto -x.
+        o.load_rotation(Quat::from_rotation_z(std::f32::consts::FRAC_PI_2));
+        model_ready(&mut w, p, false);
+        let held = w.get(p).unwrap().creature.use_points.clone();
+        assert_eq!(held.len(), 2);
+        assert!((held[0] - Vec3::new(10.0, 21.0, 30.0)).length() < 1e-4, "{:?}", held[0]);
+        assert!((held[1] - Vec3::new(8.0, 20.0, 30.5)).length() < 1e-4, "{:?}", held[1]);
+        w.get_mut(p).unwrap().position = Vec3::new(8.0, 20.0, 30.0);
+        assert_eq!(w.get(p).unwrap().creature.use_points, held);
+        let (spot, _) = jump_point_of_placeable(&w, p).unwrap();
+        assert_eq!(spot, held[1]);
+    }
+
+    /// The use-point nodes are the model file's structs labelled 0x70727375 (`ReadUsePointBlueprint` 0x00590CF0, the
+    /// compare at 0x00590E53), each placed under its parents' translation, rotation and scale; other nodes give no point.
+    #[test]
+    fn collect_node_points_0x00751ea0_takes_the_models_use_point_nodes_under_their_parents() {
+        use crate::math::Quat;
+        assert_eq!(USE_POINT_NODE.as_bytes(), 0x7072_7375_u32.to_le_bytes());
+        let node = |parent, use_point, translation| ModelNode {
+            parent,
+            use_point,
+            translation,
+            rotation: Quat::IDENTITY,
+            scale: 1.0,
+        };
+        let nodes = [
+            ModelNode {
+                rotation: Quat::from_rotation_z(std::f32::consts::FRAC_PI_2),
+                scale: 2.0,
+                ..node(None, false, Vec3::new(1.0, 0.0, 0.0))
+            },
+            node(Some(0), true, Vec3::new(1.0, 0.0, 0.0)),
+            node(Some(0), false, Vec3::new(0.0, 5.0, 0.0)),
+            node(None, true, Vec3::new(0.0, 0.0, 3.0)),
+        ];
+        let points = use_points_of_model(&nodes);
+        assert_eq!(points.len(), 2);
+        assert!(
+            (points[0] - Vec3::new(1.0, 2.0, 0.0)).length() < 1e-5,
+            "{:?}",
+            points[0]
+        );
+        assert_eq!(points[1], Vec3::new(0.0, 0.0, 3.0));
+        assert!(use_points_of_model(&nodes[..1]).is_empty());
     }
 
     /// A placeable of an appearance in its stored state, alive (health 5) and active.

@@ -336,6 +336,40 @@ impl paragon_core::Data for InstallData<'_> {
         })
     }
 
+    /// The use-point nodes of the type's model, read from its file: placeable_types' ModelName (the model a placeable is
+    /// drawn as, `crate::world::area::placeable_model`), its `.mmh`'s nodes in the file's order, placed by core's rule.
+    fn use_points(&self, appearance: i32) -> Vec<CoreVec3> {
+        let Some(name) = self
+            .install
+            .table_cell("placeable_types.gda", appearance, "ModelName")
+            .ok()
+            .and_then(|c| c.text().map(|m| m.trim().to_ascii_lowercase()))
+            .filter(|m| !m.is_empty())
+        else {
+            return Vec::new();
+        };
+        let Some(model) = self
+            .install
+            .read(&format!("{name}.mmh"))
+            .ok()
+            .and_then(|bytes| daolib_sys::Model::parse(&bytes).ok())
+        else {
+            return Vec::new();
+        };
+        let nodes: Vec<paragon_core::ModelNode> = model
+            .nodes()
+            .iter()
+            .map(|node| paragon_core::ModelNode {
+                parent: node.parent,
+                use_point: node.kind == paragon_core::USE_POINT_NODE,
+                translation: CoreVec3::from_array(node.translation),
+                rotation: paragon_core::math::Quat::from_array(node.rotation),
+                scale: node.scale,
+            })
+            .collect();
+        paragon_core::use_points_of_model(&nodes)
+    }
+
     fn plot(&self, plot: &str) -> Option<Arc<paragon_core::PlotData>> {
         super::plots::plot(self.install, plot)
     }

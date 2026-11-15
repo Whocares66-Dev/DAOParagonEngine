@@ -390,9 +390,10 @@ pub use world::objects::placeables::{
     DOOR_OPEN_MASK, Shapes, is_usable_now, placeable_animation_done, set_collision_blocking, shapes_of,
 };
 pub use world::objects::placeables::{
-    IS_BODY_BAG, action_unless_plot, can_perform_placeable_action, jump_point_of_placeable, model_top_height,
-    patch_covers, placeable_set_facing_angle, placeable_should_show_interactive_effect, placeable_update_turn,
-    read_fields as placeable_read_fields, set_is_body_bag, update_ai_level as placeable_update_ai_level,
+    IS_BODY_BAG, ModelNode, USE_POINT_NODE, action_unless_plot, can_perform_placeable_action, jump_point_of_placeable,
+    model_top_height, node_point, patch_covers, placeable_set_facing_angle, placeable_should_show_interactive_effect,
+    placeable_update_turn, read_fields as placeable_read_fields, set_is_body_bag,
+    update_ai_level as placeable_update_ai_level, use_points_of_model,
 };
 pub use world::objects::plot_actions::{USE_PLOT_ACTION, use_plot_action_event};
 pub use world::objects::shapes::in_cone_2d;
