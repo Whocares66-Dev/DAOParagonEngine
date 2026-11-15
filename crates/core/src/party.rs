@@ -2754,8 +2754,13 @@ impl Functions<'_> {
                 // chosen without the list's membership. It is not made inactive. Its LOD class +0x240 returning to 1 is the
                 // list's membership again (the band pass reads it so); the exe also clears the bool at +0xB70 and the
                 // model's unavailable levels (0x00631E79), and releases the party area slot, which move_marker.rs's
-                // per-update pass does.
-                let o = m.pop_object()?;
+                // per-update pass does. All of it only where the client has a party (`GetParty` 0x005D57C0 at 0x0066140B, the
+                // JZ at 0x00661412: `get_party`); with none, nothing.
+                let o = m.pop_object()?; // CALL 0x00A2F6D0 at 0x006613F3
+                if get_party(self.world).is_none() {
+                    return Ok(());
+                }
+                // CALL 0x00631E00 at 0x0066141A
                 let list = &mut self.world.party_state.non_party;
                 if let Some(at) = list.iter().position(|&f| f == o) {
                     list.remove(at);
@@ -5896,6 +5901,69 @@ mod tests {
         let (mut w, hero, dogs) = non_party_followers(1);
         assert!(call(&mut w, hero, REMOVE_NON_PARTY_FOLLOWER, &[O(dogs[0])]).is_empty());
         assert!(call(&mut w, hero, REMOVE_NON_PARTY_FOLLOWER, &[O(dogs[0])]).is_empty());
+    }
+
+    /// Runs RemoveNonPartyFollower on a machine holding `stack` (its last cell on top), as the exe's handler is entered.
+    fn remove_non_party_on(w: &mut World, stack: &[Value]) -> (Result<(), String>, Vec<Value>) {
+        let mut m = Machine::default();
+        for v in stack {
+            m.push(v.clone());
+        }
+        let r = crate::vm::machine::Host::call(&mut crate::Functions::new(w), &mut m, REMOVE_NON_PARTY_FOLLOWER, 1);
+        (r, m.stack().to_vec())
+    }
+
+    /// 0x006613F3: one object popped, nothing pushed; the cell beneath stays.
+    #[test]
+    fn remove_non_party_follower_0x006613e0_pops_one_object_and_leaves_the_cell_beneath() {
+        let (mut w, _, dogs) = non_party_followers(1);
+        let (r, stack) = remove_non_party_on(&mut w, &[I(7), O(dogs[0])]);
+        assert_eq!(r, Ok(()));
+        assert_eq!(stack, [I(7)]);
+        assert!(w.party_state.non_party.is_empty());
+    }
+
+    /// 0x006613FC: the pop failing (an empty stack, an int where the object is) is 0xFFFFFD81, an error; the list stays.
+    #[test]
+    fn remove_non_party_follower_0x006613e0_a_failed_pop_is_an_error_and_removes_nothing() {
+        let (mut w, _, dogs) = non_party_followers(1);
+        let (r, _) = remove_non_party_on(&mut w, &[]);
+        assert!(r.is_err());
+        let (r, _) = remove_non_party_on(&mut w, &[I(dogs[0] as i32)]);
+        assert!(r.is_err());
+        assert_eq!(w.party_state.non_party, dogs);
+    }
+
+    /// 0x0066140B-0x00661412: with no party ForScript_RemoveNonPartyFollower is not called: the follower stays listed, its
+    /// LOD class and unavailable levels kept; the command answers 0.
+    #[test]
+    fn remove_non_party_follower_0x006613e0_removes_nothing_with_no_party() {
+        let (mut w, _, dogs) = non_party_followers(1);
+        let dog = dogs[0];
+        w.get_mut(dog).unwrap().unavailable_levels = crate::forced_unavailable_levels(2);
+        let party = w.party();
+        w.destroy(party);
+        assert_eq!(get_party(&w), None);
+        let (r, stack) = remove_non_party_on(&mut w, &[O(dog)]);
+        assert_eq!(r, Ok(()));
+        assert!(stack.is_empty());
+        assert_eq!(w.party_state.non_party, [dog]);
+        let c = w.get(dog).unwrap();
+        assert_eq!(c.lod_class, crate::world::LOD_CLASS_PARTY);
+        assert_eq!(c.unavailable_levels, crate::forced_unavailable_levels(2));
+    }
+
+    /// 0x00631E19: a pool member, a placeable, OBJECT_INVALID and an id of nothing are not in the list: nothing changes.
+    #[test]
+    fn remove_non_party_follower_0x006613e0_leaves_ids_not_listed() {
+        let (mut w, hero, dogs) = non_party_followers(1);
+        let thing = w.add(ObjectType::Placeable, "p", "", w.module(), Vec3::ZERO);
+        let class = w.get(hero).unwrap().lod_class;
+        for o in [hero, thing, OBJECT_INVALID, 9999] {
+            assert!(call(&mut w, hero, REMOVE_NON_PARTY_FOLLOWER, &[O(o)]).is_empty(), "{o}");
+            assert_eq!(w.party_state.non_party, dogs, "{o}");
+        }
+        assert_eq!(w.get(hero).unwrap().lod_class, class);
     }
 
     /// 0x00631870 reads the list, not the follower state: a non-party follower given ACTIVE stays in +0x260 (`CCParty::Add`
