@@ -481,17 +481,22 @@ pub fn is_stump(node: &str) -> bool {
         .is_some_and(|n| matches!(n.as_bytes(), [b'1'..=b'9']))
 }
 
-/// The tint slot a head part takes by its name, as lib-agent read the slots: 0 skin (the face and
-/// the neck), 2 the eyes, 3 the hair.
-/// Whether a mesh node takes the head morph's skin: the chest's (`ArmorM1`, `RobeM1` or `ClothesM1`), `GlovesM1` and
-/// `BootsM1`, the nodes 0x006B7400 sets `mml_vTintMaskColours` on (0x006A1090 over its name table; DAOLib
-/// dev/CHARACTERS.md).
-pub fn takes_morph_skin(node: &str) -> bool {
-    ["armorm1", "robem1", "clothesm1", "glovesm1", "bootsm1"]
-        .iter()
-        .any(|n| node.eq_ignore_ascii_case(n))
+/// The appearance slots `CCCreature::CopyNeckTintToBody` (0x006B7400) walks, 0 to 2 (the byte's `< 3` at 0x006B750C): the chest,
+/// the gloves and the boots (`CAppearance::EquipmentPartName` 0x00748120).
+const NECK_TINT_SLOTS: usize = 3;
+
+/// `CCCreature::CopyNeckTintToBody` (0x006B7400): whether a mesh node takes the head morph's skin. The exe walks the slots below
+/// [`NECK_TINT_SLOTS`], finds each one's node in the model (`FindEquipmentPartNode` 0x006A1090: the chest's the first of
+/// [`CHEST_NODES`] the model has, [`tinted_node`]), and copies the skin into that node's `mml_vTintMaskColours`
+/// ([`copy_tint_block_to_tint_mask_colors`] 0x006AB2A0, at 0x006B747E on the instance's own array, or at 0x006B74D3 on a copy of
+/// the material's, set on the instance at 0x006B74F0); a slot the model has no node for is skipped (0x006B745C), and so is a
+/// material without the parameter (0x006B74AF). `has_node` is whether the model has a node of that name.
+pub fn takes_morph_skin(node: &str, has_node: impl Fn(&str) -> bool) -> bool {
+    (0..NECK_TINT_SLOTS).any(|slot| tinted_node(slot, &has_node).is_some_and(|n| n.eq_ignore_ascii_case(node)))
 }
 
+/// The tint slot a head part takes by its name, as lib-agent read the slots: 0 skin (the face and
+/// the neck), 2 the eyes, 3 the hair.
 pub fn tint_slot(part: &str) -> Option<usize> {
     if part.contains("_har_") {
         Some(3)
@@ -786,15 +791,90 @@ mod tests {
         assert!(none.is_empty());
     }
 
-    /// CopyNeckTintToBody (0x006B7400) copies the morph's skin to the chest's, gloves' and boots' nodes alone.
+    /// A model's node lookup over a list of names, whatever their case.
+    fn model(names: &'static [&'static str]) -> impl Fn(&str) -> bool {
+        move |n: &str| names.iter().any(|x| x.eq_ignore_ascii_case(n))
+    }
+
+    /// Slot 0 through FindEquipmentPartNode (0x006A1090 from 0x006B7450): the chest takes the skin on the first of ArmorM1,
+    /// RobeM1 and ClothesM1 the model has, and no other chest node.
     #[test]
-    fn the_morph_skin_goes_to_the_chest_gloves_and_boots() {
+    fn the_morph_skin_goes_to_the_first_chest_node_alone() {
+        let has = model(&["ClothesM1", "RobeM1", "ArmorM1"]);
+        assert!(takes_morph_skin(CHEST_NODES[0], &has));
+        assert!(!takes_morph_skin(CHEST_NODES[1], &has));
+        assert!(!takes_morph_skin(CHEST_NODES[2], &has));
+        let has = model(&["ClothesM1", "RobeM1"]);
+        assert!(takes_morph_skin("RobeM1", &has));
+        assert!(!takes_morph_skin("ClothesM1", &has));
+        let has = model(&["ClothesM1"]);
+        assert!(takes_morph_skin("ClothesM1", &has));
+    }
+
+    /// Slots 1 and 2 (the loop to < 3, 0x006B750C): GlovesM1 and BootsM1 take the skin where the model has them.
+    #[test]
+    fn the_morph_skin_goes_to_the_gloves_and_boots() {
+        let has = model(&["ArmorM1", "GlovesM1", "BootsM1"]);
+        assert!(takes_morph_skin("GlovesM1", &has));
+        assert!(takes_morph_skin("BootsM1", &has));
+    }
+
+    /// The walk stops at slot 3 (0x006B750C): the helmet, the cloak and the head's parts keep their own tint mask.
+    #[test]
+    fn no_node_past_the_boots_takes_the_morph_skin() {
+        let has = model(&["ArmorM1", "HelmetM1", "CloakM1", "FaceM1", "HairM1", "NeckM1", "EyesM1"]);
+        for node in ["HelmetM1", "CloakM1", "FaceM1", "HairM1", "NeckM1", "EyesM1"] {
+            assert!(!takes_morph_skin(node, &has), "{node}");
+        }
+    }
+
+    /// 0x006B745C: a slot whose node the model lacks is skipped and the walk goes on, so boots still take it with no chest
+    /// and no gloves.
+    #[test]
+    fn a_missing_slot_does_not_stop_the_walk() {
+        let has = model(&["BootsM1", "HelmetM1"]);
+        assert!(takes_morph_skin("BootsM1", &has));
+        assert!(!takes_morph_skin("GlovesM1", &has));
+        assert!(!takes_morph_skin("ArmorM1", &has));
+    }
+
+    /// A model with none of the nodes has no node take the skin, even one asked for by a chest name.
+    #[test]
+    fn a_model_without_the_nodes_takes_no_morph_skin() {
+        let has = model(&[]);
         for node in CHEST_NODES.into_iter().chain(["GlovesM1", "BootsM1"]) {
-            assert!(takes_morph_skin(node), "{node}");
+            assert!(!takes_morph_skin(node, &has), "{node}");
         }
-        for node in ["HelmetM1", "CloakM1", "FaceM1", "HairM1"] {
-            assert!(!takes_morph_skin(node), "{node}");
+    }
+
+    /// The model's node lookup ignores case: a node written in lower case is the slot's node.
+    #[test]
+    fn the_morph_skin_node_matches_whatever_its_case() {
+        let has = model(&["armorm1", "GLOVESM1"]);
+        assert!(takes_morph_skin("ArmorM1", &has));
+        assert!(takes_morph_skin("armorm1", &has));
+        assert!(takes_morph_skin("glovesm1", &has));
+    }
+
+    /// 0x006B747E and 0x006B74D3: the skin goes into the instance's own array where it has one, and into a copy of the
+    /// material's otherwise. Either way it is the same copy, and each array keeps its own values outside the skin.
+    #[test]
+    fn the_morph_skin_goes_into_whichever_array_the_node_holds() {
+        let (own, block) = skin_case();
+        let material: [[f32; 4]; 10] = std::array::from_fn(|i| [(i + 50) as f32; 4]);
+        let mut instance = own;
+        copy_tint_block_to_tint_mask_colors(&mut instance, block);
+        let mut copied = material;
+        copy_tint_block_to_tint_mask_colors(&mut copied, block);
+        for colours in [instance, copied] {
+            assert_eq!(colours[0][3], block[0][3]);
+            assert_eq!(colours[1][3], block[1][3]);
+            assert_eq!(colours[8], block[2]);
+            assert_eq!(colours[9], block[3]);
         }
+        assert_eq!(instance[2..8], own[2..8]);
+        assert_eq!(copied[2..8], material[2..8]);
+        assert_eq!(copied[0][..3], material[0][..3]);
     }
 
     /// RebuildAppearanceFromEquipment (0x006C1BF0) sets the look again (SetAppearance 0x006C1400) only where IsDifferentFrom

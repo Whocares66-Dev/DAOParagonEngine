@@ -4284,7 +4284,7 @@ fn spawn_model_tree(
                     &node.name,
                 )
             })
-            && let skin = if takes_morph_skin(&node.name) {
+            && let skin = if takes_morph_skin(&node.name, |n| nodes.iter().any(|x| x.name.eq_ignore_ascii_case(n))) {
                 assembly.morph_skin.or(assembly.skin)
             } else {
                 assembly.skin
