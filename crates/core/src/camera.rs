@@ -596,6 +596,10 @@ pub struct Camera {
     /// The area is a level of rooms (+0x9D, `IsCurrentAreaRoomLevel` at `SyncZoomToScene` 0x0076FD70): its tactical camera
     /// casts no collision and its pan is not tested.
     pub room_level: bool,
+    /// The rig's collision mode (`CameraRig` +0x30), as the explore update last wrote it ([`Camera::update_collision_mode`],
+    /// 0x0076F0B0), which the rig's update runs the pull-in by ([`Camera::pull_in`]). It starts as the close view's, the
+    /// mode that update writes at the zoom a camera starts with.
+    pub collision_mode: CollisionMode,
     /// The tactical view is blocked (+0x9E): the zoom was taken back to 0.5 because the camera's place met the level, and
     /// stays out of the tactical view until `ReleaseBlockedTactical` (0x0076FBC0) finds the wide test clear.
     pub view_blocked: bool,
@@ -733,6 +737,7 @@ impl Default for Camera {
             close_pitch: RESET_PITCH,
             pitch_lock: false,
             room_level: false,
+            collision_mode: CollisionMode::Close,
             view_blocked: false,
             zoom_blocked: false,
             zoom_event: false,
@@ -838,6 +843,9 @@ impl Camera {
             self.zoom_changed(change, scene);
         }
         let was = self.zoom;
+        // `UpdateCollisionMode` (the CALL at 0x0077151E) reads the eased zoom before the rig's update eases it this frame
+        // (`CameraRig::UpdateOrbit`, from `CameraRig::Update` 0x006C4C60 after the controller's).
+        self.update_collision_mode();
         ease_zoom(&mut self.zoom, &mut self.zoom_speed, self.setting, dt);
         self.update_pitch(was, dt);
     }
@@ -1220,13 +1228,14 @@ impl Camera {
         pivot + from_spherical(radius, self.yaw, self.pitch)
     }
 
-    /// `CameraControllerExplore::UpdateCollisionMode` (0x0076F0B0): the rig's collision mode (+0x30, handed to
-    /// `CameraRig::SetCollisionMode` 0x006C2890 without its clear) from the eased zoom (`Zoom` 0x007EE7E0). Not equal to the
-    /// zoom's tactical end (the controller's +0x64, -1; a NaN is unequal, 0x0076F0CF): the band under
+    /// `CameraControllerExplore::UpdateCollisionMode` (0x0076F0B0): the rig's collision mode ([`Camera::collision_mode`],
+    /// +0x30, set by `CameraRig::SetCollisionMode` 0x006C2890 without its clear, so the pull is kept) from the eased zoom
+    /// (`Zoom` 0x007EE7E0) as it is when the explore update (0x007714B0) calls this, before the rig's update eases it.
+    /// Not equal to the zoom's tactical end (the controller's +0x64, -1; a NaN is unequal, 0x0076F0CF): the band under
     /// [`CLOSE_VIEW_ZOOM`] (0x0076F0F3), else the close view, a NaN with it (0x0076F0FD). At the end: none in a level of
     /// rooms (+0x9D, 0x0076F0D4), else the tactical one.
-    pub fn update_collision_mode(&self) -> CollisionMode {
-        if self.zoom != -1.0 {
+    pub fn update_collision_mode(&mut self) {
+        self.collision_mode = if self.zoom != -1.0 {
             if self.zoom < CLOSE_VIEW_ZOOM {
                 CollisionMode::Band
             } else {
@@ -1236,7 +1245,7 @@ impl Camera {
             CollisionMode::Rooms
         } else {
             CollisionMode::Tactical
-        }
+        };
     }
 
     /// The camera for the orbit's place `raw` about `pivot` this frame (the pull-in, #151; DAOLib dev/CAMERA.md, "Collision",
@@ -1253,8 +1262,8 @@ impl Camera {
     /// release's speed is zeroed. Every frame after the camera is placed the release (0x006C35A0) lets the pull out by
     /// min(speed, 15) dt, held where the same capsule swept from the camera to the new place touches (mode 1 only), the speed
     /// growing by 10 a second (300 in the band, mode 2). The tactical view (mode 3) casts nothing. The manager's step is at
-    /// most 0.15 s. The mode is [`Camera::update_collision_mode`]'s (0x0076F0B0), which the explore update writes to the rig
-    /// before the rig's update reads it.
+    /// most 0.15 s. The mode is [`Camera::collision_mode`] (the rig's +0x30), which the explore update writes
+    /// ([`Camera::update_collision_mode`], 0x0076F0B0) before the rig's update eases the zoom and reads it here.
     /// The first touch along the sweep is the hit nearest its start (`World::SweepCapsuleNearest` 0x006490B0, mode 0 at
     /// 0x006C3774 and 0x006C3693: a record replaces the pick only if strictly nearer the start); what a sweep that starts in
     /// an overlap answers is the physics host's ([`Sweeps::camera_sweep`]), as is the trees' capsules (0x1000), which its scene
@@ -1262,7 +1271,7 @@ impl Camera {
     /// 0x006C3010 sets as the unit way from the place +0x80 to the focus), the y axis of which `ApplyPullInHit` tests.
     pub fn pull_in(&mut self, ground: Option<&dyn Sweeps>, raw: Vec3, pivot: Vec3, dt: f32) -> Vec3 {
         let dt = dt.min(MANAGER_STEP);
-        let mode = self.update_collision_mode();
+        let mode = self.collision_mode;
         let close = mode == CollisionMode::Close;
         let band = mode == CollisionMode::Band;
         // `CameraRig::GetOrbitDirection` (0x006C31F0): `Vector3::Normalized` of the orbit's centre less its place, the unit x
@@ -2425,6 +2434,7 @@ mod tests {
                 room_level,
                 ..Camera::default()
             };
+            cam.update_collision_mode();
             cam.pull_in(Some(&scene), Vec3::new(0.0, 10.0, 0.0), Vec3::ZERO, 0.1);
             scene.0.get()
         };
@@ -2434,14 +2444,16 @@ mod tests {
         assert_eq!(asked(true, -1.0, true), (0, 0), "mode 0");
     }
 
-    /// A camera at the eased zoom `zoom`, in a level of rooms or not.
+    /// A camera at the eased zoom `zoom`, in a level of rooms or not, after `UpdateCollisionMode` wrote the rig's mode.
     fn zoomed(zoom: f32, room_level: bool) -> Camera {
-        Camera {
+        let mut cam = Camera {
             zoom,
             setting: zoom,
             room_level,
             ..Camera::default()
-        }
+        };
+        cam.update_collision_mode();
+        cam
     }
 
     /// `UpdateCollisionMode` (0x0076F0F3..0x0076F10E): an eased zoom at or above `s_closeViewZoom` (0x00C0DFFC) is
@@ -2449,11 +2461,7 @@ mod tests {
     #[test]
     fn update_collision_mode_0x0076f0b0_is_close_from_the_close_view_zoom() {
         for zoom in [CLOSE_VIEW_ZOOM, 0.75, 1.0] {
-            assert_eq!(
-                zoomed(zoom, false).update_collision_mode(),
-                CollisionMode::Close,
-                "zoom {zoom}"
-            );
+            assert_eq!(zoomed(zoom, false).collision_mode, CollisionMode::Close, "zoom {zoom}");
         }
         assert_eq!(CollisionMode::Close as i32, 1);
     }
@@ -2462,11 +2470,7 @@ mod tests {
     #[test]
     fn update_collision_mode_0x0076f0b0_is_the_band_under_the_close_view_zoom() {
         for zoom in [0.49, 0.0, -0.5, -0.999] {
-            assert_eq!(
-                zoomed(zoom, false).update_collision_mode(),
-                CollisionMode::Band,
-                "zoom {zoom}"
-            );
+            assert_eq!(zoomed(zoom, false).collision_mode, CollisionMode::Band, "zoom {zoom}");
         }
         assert_eq!(CollisionMode::Band as i32, 2);
     }
@@ -2474,14 +2478,14 @@ mod tests {
     /// `UpdateCollisionMode` (0x0076F0D4..0x0076F0DF): at the tactical end -1 in a level of rooms (+0x9D) the mode is 0.
     #[test]
     fn update_collision_mode_0x0076f0b0_is_none_at_the_end_in_a_level_of_rooms() {
-        assert_eq!(zoomed(-1.0, true).update_collision_mode(), CollisionMode::Rooms);
+        assert_eq!(zoomed(-1.0, true).collision_mode, CollisionMode::Rooms);
         assert_eq!(CollisionMode::Rooms as i32, 0);
     }
 
     /// `UpdateCollisionMode` (0x0076F0E9): at the tactical end -1 in a level not of rooms the mode is 3.
     #[test]
     fn update_collision_mode_0x0076f0b0_is_tactical_at_the_end_outside_rooms() {
-        assert_eq!(zoomed(-1.0, false).update_collision_mode(), CollisionMode::Tactical);
+        assert_eq!(zoomed(-1.0, false).collision_mode, CollisionMode::Tactical);
         assert_eq!(CollisionMode::Tactical as i32, 3);
     }
 
@@ -2490,40 +2494,71 @@ mod tests {
     /// and the pull-in sweeps; the eased zoom at -1 is the tactical mode with the setting and flag the close view's.
     #[test]
     fn update_collision_mode_0x0076f0b0_reads_the_eased_zoom_not_the_setting_or_flag() {
-        let close = Camera {
+        let mut close = Camera {
             zoom: 0.8,
             setting: -1.0,
             tactical_view: true,
+            collision_mode: CollisionMode::Tactical,
             ..Camera::default()
         };
-        assert_eq!(close.update_collision_mode(), CollisionMode::Close);
+        close.update_collision_mode();
+        assert_eq!(close.collision_mode, CollisionMode::Close);
         let scene = Swept(std::cell::RefCell::new(Vec::new()));
-        let mut swept = close.clone();
-        swept.pull_in(Some(&scene), Vec3::new(0.0, 10.0, 0.0), Vec3::ZERO, 0.1);
+        close.pull_in(Some(&scene), Vec3::new(0.0, 10.0, 0.0), Vec3::ZERO, 0.1);
         assert!(!scene.0.borrow().is_empty(), "mode 1 sweeps from the pivot");
-        let far = Camera {
+        let mut far = Camera {
             zoom: -1.0,
             setting: 1.0,
             tactical_view: false,
             ..Camera::default()
         };
-        assert_eq!(far.update_collision_mode(), CollisionMode::Tactical);
+        far.update_collision_mode();
+        assert_eq!(far.collision_mode, CollisionMode::Tactical);
+    }
+
+    /// `CameraControllerExplore::Update` (0x007714B0, the CALL at 0x0077151E) stores the mode in the rig (+0x30) from the
+    /// zoom before `CameraRig::Update` (0x006C4C60) eases it: on the frame the ease crosses `s_closeViewZoom` upward the
+    /// mode is still the band's and the pull-in sweeps nothing; the next update writes the close view's, and it sweeps.
+    /// Between updates the stored mode stays whatever the zoom is set to.
+    #[test]
+    fn update_collision_mode_0x0076f0b0_is_stored_from_the_zoom_before_the_rigs_ease() {
+        let mut cam = Camera {
+            zoom: 0.49,
+            setting: 1.0,
+            ..Camera::default()
+        };
+        cam.zoom_frame(NO_INPUT, None, 0.1);
+        assert!(cam.zoom >= CLOSE_VIEW_ZOOM, "the ease crossed, zoom {}", cam.zoom);
+        assert_eq!(cam.collision_mode, CollisionMode::Band);
+        let scene = Swept(std::cell::RefCell::new(Vec::new()));
+        cam.pull_in(Some(&scene), Vec3::new(0.0, 10.0, 0.0), Vec3::ZERO, 0.1);
+        assert!(scene.0.borrow().is_empty(), "mode 2 sweeps nothing");
+        cam.zoom_frame(NO_INPUT, None, 0.1);
+        assert_eq!(cam.collision_mode, CollisionMode::Close);
+        cam.pull_in(Some(&scene), Vec3::new(0.0, 10.0, 0.0), Vec3::ZERO, 0.1);
+        assert!(!scene.0.borrow().is_empty(), "mode 1 sweeps from the pivot");
+        cam.zoom = -1.0;
+        assert_eq!(
+            cam.collision_mode,
+            CollisionMode::Close,
+            "the rig keeps the mode until the next update"
+        );
     }
 
     /// `UpdateCollisionMode`'s compares on a NaN zoom (0x0076F0D2 JP, 0x0076F100 JNZ): unequal to the end and not
     /// under 0.5, so mode 1.
     #[test]
     fn update_collision_mode_0x0076f0b0_a_nan_zoom_is_close() {
-        assert_eq!(zoomed(f32::NAN, true).update_collision_mode(), CollisionMode::Close);
-        assert_eq!(zoomed(f32::NAN, false).update_collision_mode(), CollisionMode::Close);
+        assert_eq!(zoomed(f32::NAN, true).collision_mode, CollisionMode::Close);
+        assert_eq!(zoomed(f32::NAN, false).collision_mode, CollisionMode::Close);
     }
 
     /// `UpdateCollisionMode` tests +0x9D only at the tactical end (0x0076F0D4): in the close view and the band a level
     /// of rooms changes nothing.
     #[test]
     fn update_collision_mode_0x0076f0b0_rooms_count_only_at_the_end() {
-        assert_eq!(zoomed(1.0, true).update_collision_mode(), CollisionMode::Close);
-        assert_eq!(zoomed(0.0, true).update_collision_mode(), CollisionMode::Band);
+        assert_eq!(zoomed(1.0, true).collision_mode, CollisionMode::Close);
+        assert_eq!(zoomed(0.0, true).collision_mode, CollisionMode::Band);
     }
 
     /// `UpdateCollisionMode` passes `SetCollisionMode` no clear (PUSH 0x0 at 0x0076F0C6): a change of mode keeps the
@@ -2531,11 +2566,15 @@ mod tests {
     #[test]
     fn update_collision_mode_0x0076f0b0_keeps_the_pull() {
         let mut cam = Camera {
+            zoom: 0.0,
+            setting: 0.0,
             pull: 3.0,
             release: 0.0,
-            ..zoomed(0.0, false)
+            ..Camera::default()
         };
-        assert_eq!(cam.update_collision_mode(), CollisionMode::Band);
+        cam.update_collision_mode();
+        assert_eq!(cam.collision_mode, CollisionMode::Band);
+        assert_eq!((cam.pull, cam.release), (3.0, 0.0));
         cam.pull_in(None, Vec3::new(0.0, 10.0, 0.0), Vec3::ZERO, 0.1);
         assert_eq!(cam.pull, 3.0);
     }
@@ -4144,7 +4183,7 @@ mod tests {
     /// A camera with `pull` and `release` and no ease, in the close view (`tactical` false) or the tactical flag's view at
     /// `zoom`.
     fn releasing(pull: f32, release: f32, tactical: bool, zoom: f32) -> Camera {
-        Camera {
+        let mut cam = Camera {
             zoom,
             setting: zoom,
             tactical_view: tactical,
@@ -4152,7 +4191,9 @@ mod tests {
             release,
             easing: None,
             ..Camera::default()
-        }
+        };
+        cam.update_collision_mode();
+        cam
     }
 
     fn release_step(cam: &mut Camera, scene: Option<&Release>) -> Vec3 {
@@ -4512,6 +4553,7 @@ mod tests {
                 setting: zoom,
                 ..pulling(0.0, 0.0, None)
             };
+            cam.update_collision_mode();
             cam.pull_in(Some(&scene), PLACE, PIVOT, 0.1);
             assert!(scene.0.borrow().is_empty(), "zoom {zoom}");
             let wall = Wall(Some(Vec3::new(0.0, 6.0, 0.0)));
@@ -4914,6 +4956,7 @@ mod tests {
             zoom: -1.0,
             setting: -1.0,
             tactical_view: true,
+            collision_mode: CollisionMode::Tactical,
             focus: Some(Vec3::ZERO),
             ..Camera::default()
         }
@@ -5445,6 +5488,7 @@ mod tests {
                 room_level,
                 ..tactical_zoom()
             };
+            cam.update_collision_mode();
             cam.pull_in(
                 Some(scene),
                 Vec3::new(0.0, 0.0, 20.0),
