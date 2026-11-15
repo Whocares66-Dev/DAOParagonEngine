@@ -431,7 +431,7 @@ impl Functions<'_> {
                 // (+0x2BD) and queues the engine event 0xB nDelay milliseconds on, which the
                 // world's next events deliver (world::destroy::deliver: destroyable objects only, never
                 // the hero); with one already pending it does nothing, so the first delay wins.
-                // An item with no delay first leaves its holder at once, destroyable or not
+                // An item with no delay first leaves its holder at once, destroyable or not, pending or not
                 // (CCItem's slot, 0x00752C90). Not for an area, the module or the party. Plot and
                 // immortal are not consulted. A negative delay is due at once (AddEventDeltaTime 0x0064ACE0 compares
                 // the milliseconds UNSIGNED against 0, objects.md, so a negative one is a huge delay queued by 0x0064A740;
@@ -442,12 +442,13 @@ impl Functions<'_> {
                 let Some(x) = self.world.object(o) else {
                     return Ok(());
                 };
-                if x.destroy_pending {
-                    return Ok(());
-                }
+                // CCItem's slot (0x00752C90) takes the item out before the base slot tests the pending flag
+                // (0x00752C9D, then the CALL at 0x00752CBB into the `CMP` at 0x00696A60): an item whose delayed
+                // destroy is pending still leaves its holder on a later call with no delay.
                 if delay == 0 && x.kind == ObjectType::Item {
-                    self.take_item(o);
+                    self.take_item(o); // ForScript_RemoveItem(item, -1), CALL 0x00752CA7
                 }
+                // The pending flag's test and set are the base slot's (`destroy::queue`, 0x00696A60..0x00696A6F).
                 let at = self.world.now + f64::from(delay.max(0)) / 1000.0;
                 crate::world::destroy::queue(self.world, o, at); // slot 0x198, CALL EDX at 0x00659A37
             }
@@ -4081,6 +4082,7 @@ mod set_local_resource_tests {
 /// (0x005D5BE0) asked to destroy itself through its slot 0x198 (`CCObject::ForScript_DestroyObject` 0x00696A60).
 #[cfg(test)]
 mod destroy_object_tests {
+    use crate::items::{ItemData, ItemTemplate};
     use crate::math::Vec3;
     use crate::script_commands::DESTROY_OBJECT;
     use crate::test_support::{call, creature, world};
@@ -4130,6 +4132,57 @@ mod destroy_object_tests {
         destroy_object(&mut w, p, 0);
         assert_eq!(destroys_queued(&w, p), 1);
         assert!((due_at(&w, p).unwrap() - 3.0).abs() < 1e-9);
+    }
+
+    /// A chest holding one item in its backpack.
+    fn chest_with_item(w: &mut World, area: u32) -> (u32, u32) {
+        let chest = w.add(ObjectType::Placeable, "chest", "chest", area, Vec3::ZERO);
+        let item = w.add(ObjectType::Item, "gem", "gem", area, Vec3::ZERO);
+        let mut data = ItemData::of(&ItemTemplate::default());
+        data.owner = chest;
+        w.get_mut(item).unwrap().item = Some(data);
+        w.get_mut(chest).unwrap().inventory.push(item);
+        (chest, item)
+    }
+
+    /// Whether the chest still holds the item, by both ends: the chest's list and the item's owner.
+    fn held(w: &World, chest: u32, item: u32) -> bool {
+        let listed = w.get(chest).unwrap().inventory.contains(&item);
+        let owned = w.get(item).unwrap().item.as_ref().unwrap().owner == chest;
+        assert_eq!(listed, owned);
+        listed
+    }
+
+    /// `CCItem::ForScript_DestroyObject` 0x00752C90, the slot 0x198 called at 0x00659A37 for an item: with a zero delay the
+    /// item leaves its holder at once (0x00752CA7) and its destroy is queued (0x00752CBB); with a delay it stays held (the
+    /// `JNZ` at 0x00752C9D) until its event.
+    #[test]
+    fn destroy_object_takes_an_item_from_its_holder_only_with_no_delay() {
+        let (mut w, area) = world();
+        let (chest, now) = chest_with_item(&mut w, area);
+        let (chest_later, later) = chest_with_item(&mut w, area);
+        destroy_object(&mut w, now, 0);
+        destroy_object(&mut w, later, 500);
+        assert!(!held(&w, chest, now));
+        assert!(held(&w, chest_later, later));
+        for item in [now, later] {
+            assert!(w.get(item).unwrap().destroy_pending);
+            assert_eq!(destroys_queued(&w, item), 1);
+        }
+    }
+
+    /// 0x00752CA7 before 0x00752CBB: the item is removed before the base slot tests the pending flag (0x00696A60), so an item
+    /// whose delayed destroy is pending still leaves its holder on a later call with no delay, and no second event is queued.
+    #[test]
+    fn destroy_object_takes_a_pending_item_from_its_holder_with_no_delay() {
+        let (mut w, area) = world();
+        let (chest, item) = chest_with_item(&mut w, area);
+        destroy_object(&mut w, item, 3000);
+        assert!(held(&w, chest, item));
+        destroy_object(&mut w, item, 0);
+        assert!(!held(&w, chest, item));
+        assert_eq!(destroys_queued(&w, item), 1);
+        assert!((due_at(&w, item).unwrap() - 3.0).abs() < 1e-9);
     }
 
     /// 0x00659A26: `GetObjectById` answers null for an area, the module and the party: no flag, no event.
