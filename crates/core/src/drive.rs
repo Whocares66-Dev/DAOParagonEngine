@@ -164,6 +164,10 @@ pub const MOVEMENT_MODE: usize = 2;
 /// `CSCommandHandler::GetMovementMode` (0x00745250, CALL at 0x007458E0) of the drive as it is begun:
 /// [`creature_movement_mode`]. The command's own data stands for the sub-action's (the module doc), so the mode is written
 /// into it.
+///
+/// Left out: the copy's allocation and its null (`operator_new(0x20)` 0x007458AB, the JZ at 0x007458C1), as the data is a
+/// value here; and the copy itself (`CDataArrays_copy` 0x00A5B4A0, CALL 0x007458C9), as no list of sub-actions is kept and
+/// `SteerDrive`'s refresh and `Drive`'s reads both go to the command's one record.
 pub fn drive_start(world: &World, object: u32, command: &mut CommandData) {
     command.set_int(MOVEMENT_MODE, creature_movement_mode(world, object));
 }
