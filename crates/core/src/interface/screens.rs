@@ -56,10 +56,13 @@ const SCENE_CONVERSATION: i32 = 4;
 /// The slideshow's scene.
 const SCENE_SLIDESHOW: i32 = 0x30;
 
-/// The world map is refused while the map's GUI status is 0: the key N and a script's open alike ask for the screen, and
-/// neither shows it then; a map already up is not asked for again.
-pub fn world_map_refused(asked: Option<Screen>, up: Screen, gui_status: i32) -> bool {
-    asked == Some(Screen::WorldMap) && up != Screen::WorldMap && gui_status == 0
+/// `GUI::DragonAgeGUISystem::HandleMessage_SetFullScreenGUIMessage` (0x0060B260) refuses the world map (scene 0x10, `CMP` at
+/// 0x0060B287) while the map's GUI status is 0 (`WorldMap::GetGuiStatus` 0x00700150, `JZ` at 0x0060B299): no game mode asked
+/// for and no screen set, whether or not the map is up already. The key N's toggle hides a map on top of the stack before it
+/// gets here (`HandleMessage_ToggleFullScreenGUIMessage` 0x0060F2A0 tests the top first), so the refusal is the show's alone.
+/// (`CClientExoApp::GetWorldMap` 0x005D57E0 answers null only without a module, when no screen is asked for.)
+pub fn world_map_refused(asked: Option<Screen>, gui_status: i32) -> bool {
+    asked == Some(Screen::WorldMap) && gui_status == 0
 }
 
 impl Tree {
@@ -795,12 +798,78 @@ mod tests {
         assert_eq!(once.bookback, twice.bookback);
     }
 
+    /// `HandleMessage_SetFullScreenGUIMessage` (0x0060B260) opens a named scene: `SetGameMode(3, 0, 0)` (0x0060B2A7) and the
+    /// mode's screen set (0x0060B2C2), shown alone (`ShowOnlyFullScreen`): the screens up before are gone, the mode is 3.
     #[test]
-    fn the_world_map_opens_only_with_a_gui_status() {
-        assert!(world_map_refused(Some(Screen::WorldMap), Screen::None, 0));
-        assert!(!world_map_refused(Some(Screen::WorldMap), Screen::None, 1));
-        assert!(!world_map_refused(Some(Screen::WorldMap), Screen::WorldMap, 0));
-        assert!(!world_map_refused(Some(Screen::Map), Screen::None, 0));
+    fn handle_message_set_full_screen_gui_message_0x0060b260_opens_the_scene_in_the_gui_mode() {
+        assert!(!world_map_refused(Some(Screen::Journal), 1));
+        let mut t = Tree {
+            front_end: 2,
+            screen: Screen::Inventory,
+            pushed: vec![Screen::MainMenu],
+            closing: true,
+            ..Tree::default()
+        };
+        t.show_screen(Screen::Journal);
+        assert_eq!(t.top(), Screen::Journal);
+        assert!(t.pushed.is_empty() && !t.closing);
+        let mut world = World::default();
+        world.enter_gui_mode(false);
+        assert_eq!(world.interface.game_mode, GameMode::Gui);
+    }
+
+    /// 0x0060B260: the world map (scene 0x10, `CMP` at 0x0060B287) with its GUI status 0 (`JZ` at 0x0060B299) is refused,
+    /// whatever is up: no mode asked and no screen set, the map up already included.
+    #[test]
+    fn handle_message_set_full_screen_gui_message_0x0060b260_refuses_the_world_map_at_status_0() {
+        assert_eq!(scenes::def(Screen::WorldMap).id, 0x10);
+        assert!(world_map_refused(Some(Screen::WorldMap), 0));
+        assert!(world_map_refused(Screen::named("WorldMap"), 0));
+    }
+
+    /// 0x0060B260: a GUI status not 0 lets the world map open as any scene.
+    #[test]
+    fn handle_message_set_full_screen_gui_message_0x0060b260_opens_the_world_map_with_a_status() {
+        assert!(!world_map_refused(Some(Screen::WorldMap), 1));
+        assert!(!world_map_refused(Some(Screen::WorldMap), -1));
+    }
+
+    /// 0x0060B260 tests the GUI status for scene 0x10 alone: every other scene opens with the status 0.
+    #[test]
+    fn handle_message_set_full_screen_gui_message_0x0060b260_tests_the_status_for_the_world_map_alone() {
+        for d in scenes::SCENES.iter().filter(|d| d.screen != Screen::WorldMap) {
+            assert!(!world_map_refused(Screen::named(d.name), 0), "{:?}", d.screen);
+        }
+        assert!(!world_map_refused(None, 0));
+    }
+
+    /// 0x0060B260 sets the mode's screen (`GameModeGUI::SetScreen` 0x007183C0) whatever the mode: under a conversation or a
+    /// cutscene the screen is kept and not shown, and shown once the mode is the GUI's; a later request overwrites it.
+    #[test]
+    fn handle_message_set_full_screen_gui_message_0x0060b260_keeps_the_screen_while_the_mode_waits() {
+        use super::super::mode_effects::gui_screen_to_show;
+        let (journal, inventory) = (scenes::def(Screen::Journal).id, scenes::def(Screen::Inventory).id);
+        for mode in [GameMode::Dialog, GameMode::Cutscene] {
+            assert_eq!(gui_screen_to_show(mode, journal), None, "{mode:?}");
+        }
+        assert_eq!(gui_screen_to_show(GameMode::Gui, inventory), Some(inventory));
+    }
+
+    /// The toggle (0x0060F2A0) hides the scene on top before calling 0x0060B260, so a map up on top is hidden by N at the
+    /// status 0; a map under another screen is refused by the show (nothing changes).
+    #[test]
+    fn handle_message_toggle_full_screen_gui_message_0x0060f2a0_hides_the_top_map_before_the_refusal() {
+        let mut t = Tree {
+            front_end: 2,
+            screen: Screen::WorldMap,
+            ..Tree::default()
+        };
+        assert_eq!(t.top(), Screen::WorldMap);
+        t.handle_message_hide_gui_screen_message("WorldMap");
+        assert!(t.closing);
+        t.pushed.push(Screen::MainMenu);
+        assert_ne!(t.top(), Screen::WorldMap);
+        assert!(world_map_refused(Some(Screen::WorldMap), 0));
     }
 
     #[test]

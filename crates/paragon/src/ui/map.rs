@@ -646,7 +646,7 @@ pub fn script_open(tree: Res<SharedTree>, world: Res<ScriptWorld>, mut last: Loc
         // OpenPrimaryWorldMap (0x006FFF40) only sends SetFullScreenGUIMessage("WorldMap"), which the handler (0x0060B260)
         // drops while the world map's GUI status is 0: the open is taken as done and nothing shows.
         let status = world.0.interface.world_map.gui_status;
-        let refused = paragon_core::gui_screens::world_map_refused(Some(Screen::WorldMap), t.screen, status); // Send, 0x006FFFB2
+        let refused = paragon_core::gui_screens::world_map_refused(Some(Screen::WorldMap), status); // Send, 0x006FFFB2
         if refused {
             // 0x006FFF40
             return;

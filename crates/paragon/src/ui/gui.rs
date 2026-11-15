@@ -4217,15 +4217,14 @@ fn screen_message(
             if tree.game_mode.is_dialog_or_cutscene() || tree.front_end != 2 {
                 return true;
             }
-            // The key N and a script's open alike (`world_map_refused`).
-            if world_map_refused(Screen::named(args), tree.screen, world.0.interface.world_map.gui_status) {
-                debug!("gui: the world map's GUI status is 0: no world map");
-                return true;
-            }
             match Screen::named(args) {
                 // The screen up is hidden (its `FinishScene` first, as a hide does).
                 Some(screen) if tree.top() == screen && !name.starts_with("SetFullScreenGUI") => {
                     tree.closing = true;
+                }
+                // The key N and a script's open alike, after the toggle's hide (0x0060B260, `world_map_refused`).
+                Some(screen) if world_map_refused(Some(screen), world.0.interface.world_map.gui_status) => {
+                    debug!("gui: the world map's GUI status is 0: no world map");
                 }
                 Some(screen) => {
                     tree.show_screen(screen);
