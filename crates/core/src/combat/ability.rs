@@ -815,17 +815,6 @@ pub fn ability_stance(world: &World, data: &dyn Data, caster: u32, ability: i32)
     }
 }
 
-/// The location an ability's events carry: the target's position, else the ground point, in the
-/// caster's area.
-fn location_of(world: &World, caster: u32, target: u32, point: Vec3) -> Location {
-    Location {
-        area: world.get(caster).map_or(OBJECT_INVALID, |o| o.area),
-        position: world.get(target).map_or(point, |o| o.position),
-        facing: 0.0,
-        orientation: None,
-    }
-}
-
 /// Sub-action 50 for an ability (`0x007A83F0`): `EVENT_TYPE_COMMAND_PENDING` run at once on the
 /// caster's own script, creator the caster; int 0 the command's type (25) and 1 the ability;
 /// objects the caster, the target and the item (OBJECT_INVALID for any ability but an item's);
@@ -953,17 +942,11 @@ pub fn queue_aim_fire_if_seen(f: &Functions<'_>, caster: u32, target: u32, point
 /// Sub-action 8, the use (`0x007A7440`): −1 with no caster or no row (0x007A74B6); −8 where the use's disabled flags (its
 /// int 2, `4 << AbilityType`: [`disabled_mask`]) meet the caster's effects' (0x007A74DA), before the reach; −1 for a `Range` 0
 /// ability at another creature out of striking reach (attack.rs's `in_striking_reach`, 0x007A7553); else
-/// `EVENT_TYPE_ABILITY_CAST_START` run at once with the script `ability_core`,
+/// `EVENT_TYPE_ABILITY_CAST_START` run at once with the script `ability_core` (`DeliverEventScript` 0x007A7606),
 /// creator and object 0 the caster, object 1 the item (none), object 2 the target, int 0 the
-/// ability, location 0 the target's place or the point. `ability_core` takes the cost here.
-pub fn cast_start(
-    f: &mut Functions<'_>,
-    caster: u32,
-    ability: i32,
-    target: u32,
-    item: u32,
-    point: Vec3,
-) -> Result<(), i32> {
+/// ability, and no location: the event is built with `SetObject` and `SetInteger` only (0x007A75A9-0x007A75DF), and its
+/// constructor (0x0069BAC0) gives it no vector. `ability_core` takes the cost here.
+pub fn cast_start(f: &mut Functions<'_>, caster: u32, ability: i32, target: u32, item: u32) -> Result<(), i32> {
     // No creature (the object's slot 0x10 answers none): -3, `COMMAND_FAILED_INVALID_DATA` (0x007A747A). The exe asks no
     // health of it.
     if f.world
@@ -994,7 +977,6 @@ pub fn cast_start(
         OBJECT_INVALID
     };
     e.objects = vec![caster, item_object, target];
-    e.locations = vec![location_of(f.world, caster, target, point)];
     if let Err(error) = f.handle_event(caster, e, ABILITY_CORE) {
         f.log
             .push(format!("ABILITY_CAST_START (ability {ability}) of {caster}: {error}"));
@@ -1036,53 +1018,57 @@ pub fn projectile_launched(f: &mut Functions<'_>, caster: u32, record: Option<&C
 }
 
 /// The direct impact of a use with no cast animation (sub-action 8, `CSSubActionHandler::UseAbility` 0x007A7440 at
-/// 0x007A76AB..0x007A77F1): `EVENT_TYPE_ABILITY_CAST_IMPACT`
-/// to the caster with the script `ability_core`: creator and object 0 the caster, object 1 the item (none), object 2 the
-/// target and 3 and up any more hit; its target field the target. Ints as `ability_core` reads them: 0 the ability (also
-/// read as the legacy "resistance"), 1 the combat result (the cast record's +8, as `SetAbilityResult` set it), 2 and 3
-/// written as 0 (the scripts read `nHit` 0 and the main hand); location 0 the impact's place (the target's, or the
-/// point). A cast animation's impact is [`animation_impact`]; a projectile's arrival is [`queue_ability_cast_impact`],
+/// 0x007A76AB..0x007A77F1): `EVENT_TYPE_ABILITY_CAST_IMPACT` (0x1F, 0x007A76E5) to the caster with the script
+/// `ability_core`, built from the caster's cast record (`CCCreature::GetCastRecord` 0x006A0180, read at 0x007A761E) as
+/// `SetAbilityResult` filled it during CAST_START: creator and object 0 the caster (0x007A76F3, 0x007A7700), object 1 the
+/// record's item (+0x3C) for an item ability and -1 for any other (`SetItemObjectForAbility` 0x006A0DA0 with the record's
+/// ability, 0x007A7712), object 2 the record's target (+4, 0x007A771F); int 0 the record's ability (+0, 0x007A772C) and
+/// int 1 its result (+8, 0x007A7739), no more; location 0 the record's vector (+0x10, `SetVector(0)` 0x007A7746) in the
+/// caster's area. The event's target field is left at the constructor's -1 (0x0069BAC0), which the dispatcher makes the
+/// caster. A cast animation's impact is [`animation_impact`]; a projectile's arrival is [`queue_ability_cast_impact`],
 /// from the record the launch took ([`launch_record`]).
 ///
-/// Sub-action 8 sends it one of two ways. An item ability (`AbilityType` 4, 0x007A7790) used by an active member of the
-/// party (`CCCreature::IsActivePartyMember` 0x006A2CE0, 0x007A779B) has it run at once, the caster's `EventHandler` called
-/// with event 10 inside the sub-action (`CALL` at 0x007A77B6), so it comes before anything already queued; then, the item
-/// still there (0x007A77E5), the caster's place on its stack is let go (0x007A77F1). Any other is queued with no delay
-/// (`AIMaster::AddEventDeltaTime`, 0x007A781A) and its item let go at the use's end. A world driven with no script runner
-/// (the core's tests) has the at-once impact delivered by the dispatcher, due now, as [`Functions::run_event_script`] does.
-pub fn cast_impact(
-    f: &mut Functions<'_>,
-    caster: u32,
-    ability: i32,
-    target: u32,
-    item: u32,
-    point: Vec3,
-    more: &[u32],
-) {
-    // Int 1 from the caster's cast record, as SetAbilityResult filled it (combat.rs's CastRecord; 0 for no creature).
-    let result = f.world.get(caster).map_or(0, |o| o.creature.cast.resistance);
+/// Sub-action 8 sends it one of two ways. An item ability (the record's ability of `AbilityType` 4, 0x007A7790) used by an
+/// active member of the party (`CCCreature::IsActivePartyMember` 0x006A2CE0, 0x007A779B) has it run at once, the caster's
+/// `EventHandler` called with event 10 inside the sub-action (`CALL` at 0x007A77B6), so it comes before anything already
+/// queued; then, the record's item still there (`GetItemById` 0x007A77DC, 0x007A77E5), the caster's place on its stack is
+/// let go (0x007A77F1). Any other is queued with no delay (`AIMaster::AddEventDeltaTime`, 0x007A781A) and its item let go at
+/// the use's end. A world driven with no script runner (the core's tests) has the at-once impact delivered by the
+/// dispatcher, due now, as [`Functions::run_event_script`] does.
+pub fn cast_impact(f: &mut Functions<'_>, caster: u32) {
+    let record = f.world.get(caster).map_or(CastRecord::RESET, |o| o.creature.cast);
     let item_ability = f
         .data
-        .and_then(|d| d.m2da_int(TABLE_ABILITIES, "AbilityType", ability, ""))
+        .and_then(|d| d.m2da_int(TABLE_ABILITIES, "AbilityType", record.ability, ""))
         .unwrap_or(0)
         == ITEM_TYPE;
-    // Object 1 of the event is the item only for an item ability (0x007A757B's test, `AbilityType` 4), else invalid.
-    let item_object = if item_ability { item } else { OBJECT_INVALID };
-    let e = impact_event(f.world, caster, ability, target, item_object, point, more, result);
+    let mut e = EventData::new(ABILITY_CAST_IMPACT);
+    e.creator = caster;
+    let item_object = if item_ability { record.item } else { OBJECT_INVALID };
+    e.objects = vec![caster, item_object, record.target];
+    e.ints = vec![record.ability, record.resistance];
+    e.locations = vec![Location {
+        area: f.world.get(caster).map_or(OBJECT_INVALID, |o| o.area),
+        position: record.point,
+        facing: 0.0,
+        orientation: None,
+    }];
     let active_member = crate::party::is_active_party_member(f.world, caster);
     if !(item_ability && active_member) || f.scripts.is_none() {
         queue_impact(f.world, caster, e);
         if item_ability && active_member {
-            crate::items::can_use::release_for_use(f.world, caster, item);
+            crate::items::can_use::release_for_use(f.world, caster, record.item);
         }
         return;
     }
     let name = crate::vm::events::event_script(f.world, f.data, caster, ABILITY_CAST_IMPACT, Some(ABILITY_CORE));
     if let Err(error) = f.deliver(caster, e, &name) {
-        f.log
-            .push(format!("ABILITY_CAST_IMPACT (ability {ability}) of {caster}: {error}"));
+        f.log.push(format!(
+            "ABILITY_CAST_IMPACT (ability {}) of {caster}: {error}",
+            record.ability
+        ));
     }
-    crate::items::can_use::release_for_use(f.world, caster, item);
+    crate::items::can_use::release_for_use(f.world, caster, record.item);
 }
 
 /// `CProjectile::QueueAbilityCastImpact` (0x007E71C0): an ability projectile's impact, which `CProjectile::RaiseImpact`
@@ -1145,32 +1131,6 @@ pub fn queue_ability_cast_impact(
         },
     ];
     queue_impact(world, receiver, e);
-}
-
-/// The CAST_IMPACT event [`cast_impact`] sends.
-fn impact_event(
-    world: &World,
-    caster: u32,
-    ability: i32,
-    target: u32,
-    item: u32,
-    point: Vec3,
-    more: &[u32],
-    result: i32,
-) -> EventData {
-    let mut e = EventData::new(ABILITY_CAST_IMPACT);
-    e.creator = caster;
-    e.target = target;
-    e.ints = vec![ability, result, 0, 0];
-    e.objects = vec![caster, item, target];
-    e.objects.extend_from_slice(more);
-    e.locations = vec![Location {
-        area: world.get(caster).map_or(OBJECT_INVALID, |o| o.area),
-        position: point,
-        facing: 0.0,
-        orientation: None,
-    }];
-    e
 }
 
 /// The impact queued to `caster` (a projectile's, to its receiver), due now, with `ability_core` for its script.
@@ -2041,10 +2001,7 @@ mod tests {
         let mut f = Functions::new(&mut world);
         f.scripts = Some(&mut scripts);
         f.data = Some(&Rows);
-        assert_eq!(
-            cast_start(&mut f, caster, ARCANE_BOLT, target, OBJECT_INVALID, Vec3::ZERO),
-            Ok(())
-        );
+        assert_eq!(cast_start(&mut f, caster, ARCANE_BOLT, target, OBJECT_INVALID), Ok(()));
         // ability_core, not mage_core, ran it, as the caster: object 2 the target.
         assert_eq!(ints(&world, caster)[0], ARCANE_BOLT);
         assert_eq!(objects(&world, caster), [caster, OBJECT_INVALID, target]);
@@ -2062,6 +2019,56 @@ mod tests {
         // Object 0 the caster alone (0x006AFB07).
         // An object the event does not set reads as the array's default.
         assert_eq!(objects(&world, caster), [caster, u32::MAX, u32::MAX]);
+    }
+
+    /// Sub-action 8's CAST_START (0x007A7606): run at once on `ability_core` as the caster, type ABILITY_CAST_START (0x20,
+    /// 0x007A758C), creator the caster (0x007A7598); objects the caster (0x007A75A9), -1 for a spell's item (0x006A0DA0) and
+    /// the target (0x007A75D3); int 0 the ability (0x007A75DF), no more; its target field the caster (0x006985F0 fills a -1),
+    /// and no location: nothing sets a vector, and the constructor (0x0069BAC0) gives it none.
+    #[test]
+    fn use_ability_0x007a7440_cast_start_carries_the_ability_and_its_objects_and_no_location() {
+        let (mut world, _, caster, target) = scene(RESULT_SUCCESS);
+        let mut scripts = keeper();
+        world.get_mut(caster).unwrap().locals.events.clear();
+        let mut f = Functions::new(&mut world);
+        f.scripts = Some(&mut scripts);
+        f.data = Some(&Rows);
+        assert_eq!(cast_start(&mut f, caster, ARCANE_BOLT, target, OBJECT_INVALID), Ok(()));
+        let e = world
+            .get(caster)
+            .unwrap()
+            .locals
+            .events
+            .get("e")
+            .cloned()
+            .expect("ability_core ran it");
+        assert_eq!(e.kind, ABILITY_CAST_START);
+        assert_eq!(e.creator, caster);
+        assert_eq!(e.target, caster);
+        assert_eq!(e.objects, [caster, OBJECT_INVALID, target]);
+        assert_eq!(e.ints, [ARCANE_BOLT]);
+        assert!(e.locations.is_empty(), "{:?}", e.locations);
+    }
+
+    /// `ability_core` keeping the event it runs on (SetLocalEvent(OBJECT_SELF, "e", GetCurrentEvent())).
+    fn keeper() -> Table {
+        let keeper = Arc::new(Script::assemble(
+            ABILITY_CORE,
+            vec![
+                Op::Action {
+                    command: GET_CURRENT_EVENT,
+                    args: 0,
+                },
+                Op::Const(Value::String("e".into())),
+                Op::SelfObject,
+                Op::Action {
+                    command: crate::vm::commands::SET_LOCAL_EVENT,
+                    args: 3,
+                },
+                Op::Retn,
+            ],
+        ));
+        Table(HashMap::from([(ABILITY_CORE.to_owned(), keeper)]))
     }
 
     /// The launch run with ability_core keeping the event it was given (SetLocalEvent(OBJECT_SELF, "e",
@@ -2727,38 +2734,33 @@ mod tests {
         assert_eq!(launch_record(&mut world, OBJECT_INVALID), CastRecord::RESET);
     }
 
+    /// Sub-action 8's own impact (0x007A76B1..0x007A781A) is built from the caster's cast record (0x007A761E): objects the
+    /// caster, -1 for a spell's item and the record's target (+4); ints only the record's ability and result (+0, +8);
+    /// location 0 the record's vector (+0x10); the target field left at -1 (0x0069BAC0). Queued to the caster with no delay
+    /// on `ability_core` (0x007A781A).
     #[test]
     fn impact_queued_to_the_caster_on_ability_core() {
         let (mut world, mut scripts, caster, target) = scene(RESULT_SUCCESS);
         world.now = 2.0;
-        cast_impact(
-            &mut Functions::new(&mut world),
-            caster,
-            ARCANE_BOLT,
+        world.get_mut(caster).unwrap().creature.cast = CastRecord {
+            ability: ARCANE_BOLT,
             target,
-            OBJECT_INVALID,
-            Vec3::new(10.0, 0.0, 0.0),
-            &[],
-        );
+            point: Vec3::new(10.0, 0.0, 0.0),
+            ..CastRecord::RESET
+        };
+        cast_impact(&mut Functions::new(&mut world), caster);
         let (to, q) = world.next_due_to().unwrap();
         assert_eq!(to, caster);
         assert_eq!(q.script.as_deref(), Some(ABILITY_CORE));
         assert_eq!(q.event.kind, ABILITY_CAST_IMPACT);
-        assert_eq!(q.event.target, target);
+        // The target field is left at the constructor's -1 (0x0069BAC0).
+        assert_eq!(q.event.target, OBJECT_INVALID);
         // Int 1 is the cast record's result, 0x80000000 in the record as constructed (0x00696690) until SetAbilityResult.
-        assert_eq!(q.event.ints, [ARCANE_BOLT, i32::MIN, 0, 0]);
+        assert_eq!(q.event.ints, [ARCANE_BOLT, i32::MIN]);
         assert_eq!(q.event.objects, [caster, OBJECT_INVALID, target]);
         assert_eq!(q.event.locations[0].position, Vec3::new(10.0, 0.0, 0.0));
         // Delivered by the dispatcher to ability_core as the caster.
-        cast_impact(
-            &mut Functions::new(&mut world),
-            caster,
-            ARCANE_BOLT,
-            target,
-            OBJECT_INVALID,
-            Vec3::new(10.0, 0.0, 0.0),
-            &[],
-        );
+        cast_impact(&mut Functions::new(&mut world), caster);
         let done = crate::vm::events::dispatch(&mut world, &mut scripts, Some(&Rows));
         assert_eq!(done.ran.len(), 1);
         assert_eq!(done.ran[0].0, ABILITY_CORE);
@@ -3603,7 +3605,7 @@ mod item_tests {
         let mut f = Functions::new(&mut world);
         f.scripts = Some(&mut scripts);
         f.data = Some(&ItemRows);
-        assert_eq!(cast_start(&mut f, hero, POULTICE, hero, item, Vec3::ZERO), Ok(()));
+        assert_eq!(cast_start(&mut f, hero, POULTICE, hero, item), Ok(()));
         assert_eq!(objects(&world), [hero, item, hero]);
         let mut f = Functions::new(&mut world);
         f.scripts = Some(&mut scripts);
@@ -3617,9 +3619,10 @@ mod item_tests {
         projectile_launched(&mut f, hero, Some(&record));
         assert_eq!(objects(&world), [hero, u32::MAX, u32::MAX]);
         world.now = 1.0;
+        world.get_mut(hero).unwrap().creature.cast = record;
         let mut f = Functions::new(&mut world);
         f.data = Some(&ItemRows);
-        cast_impact(&mut f, hero, POULTICE, hero, item, Vec3::ZERO, &[]);
+        cast_impact(&mut f, hero);
         let (_, q) = world.next_due_to().unwrap();
         assert_eq!(q.event.objects, [hero, item, hero]);
     }
@@ -4701,14 +4704,8 @@ mod abilities_tests {
         flags(&mut w, c, crate::FLAG_DISABLE_SPELLS);
         let mut f = Functions::new(&mut w);
         f.data = Some(&Rows);
-        assert_eq!(
-            cast_start(&mut f, c, SPELL, c, OBJECT_INVALID, Vec3::ZERO),
-            Err(crate::DISABLED)
-        );
-        assert_eq!(
-            cast_start(&mut f, c, 999, c, OBJECT_INVALID, Vec3::ZERO),
-            Err(crate::FAILED)
-        );
+        assert_eq!(cast_start(&mut f, c, SPELL, c, OBJECT_INVALID), Err(crate::DISABLED));
+        assert_eq!(cast_start(&mut f, c, 999, c, OBJECT_INVALID), Err(crate::FAILED));
     }
 
     /// `ability_core` as a recorder: object 0 of the event it runs on, kept on OBJECT_SELF as "o0".
@@ -4754,25 +4751,37 @@ mod abilities_tests {
         set_follower_state(&mut w, c, 1);
         let potion = item(&mut w, c, 1, ITEM, "gen_im_potion", None);
         w.get_mut(potion).unwrap().item.as_mut().unwrap().reservations.push(c);
+        let record = |ability, item| crate::CastRecord {
+            ability,
+            target: c,
+            item,
+            ..crate::CastRecord::RESET
+        };
         let mut scripts = core();
+        w.get_mut(c).unwrap().creature.cast = record(ITEM, potion);
         let mut f = Functions::new(&mut w);
         f.data = Some(&Rows);
         f.scripts = Some(&mut scripts);
-        cast_impact(&mut f, c, ITEM, c, potion, Vec3::ZERO, &[]);
+        cast_impact(&mut f, c);
         assert!(w.next_due().is_none(), "nothing queued: it ran");
         assert_eq!(w.get(c).unwrap().locals.objects.get("o0"), Some(&c));
         assert!(w.get(potion).unwrap().item.as_ref().unwrap().reservations.is_empty());
         // A spell's impact, and an item's outside the party, are queued.
+        w.get_mut(c).unwrap().creature.cast = record(SPELL, OBJECT_INVALID);
         let mut f = Functions::new(&mut w);
         f.data = Some(&Rows);
         f.scripts = Some(&mut scripts);
-        cast_impact(&mut f, c, SPELL, c, OBJECT_INVALID, Vec3::ZERO, &[]);
+        cast_impact(&mut f, c);
         assert_eq!(w.next_due().map(|q| q.event.kind), Some(crate::ABILITY_CAST_IMPACT));
         let other = creature(&mut w, area);
+        w.get_mut(other).unwrap().creature.cast = crate::CastRecord {
+            target: other,
+            ..record(ITEM, potion)
+        };
         let mut f = Functions::new(&mut w);
         f.data = Some(&Rows);
         f.scripts = Some(&mut scripts);
-        cast_impact(&mut f, other, ITEM, other, potion, Vec3::ZERO, &[]);
+        cast_impact(&mut f, other);
         assert_eq!(w.next_due().map(|q| q.event.kind), Some(crate::ABILITY_CAST_IMPACT));
     }
 
@@ -5568,10 +5577,16 @@ mod abilities_tests {
         let c = creature(&mut w, area);
         let potion = item(&mut w, c, 1, ITEM, "gen_im_potion", None);
         let mut scripts = core();
+        w.get_mut(c).unwrap().creature.cast = crate::CastRecord {
+            ability: SPELL,
+            target: c,
+            item: potion,
+            ..crate::CastRecord::RESET
+        };
         let mut f = Functions::new(&mut w);
         f.data = Some(&Rows);
         f.scripts = Some(&mut scripts);
-        cast_impact(&mut f, c, SPELL, c, potion, Vec3::ZERO, &[]);
+        cast_impact(&mut f, c);
         let queued = w.next_due().expect("queued");
         assert_eq!(queued.event.objects[1], OBJECT_INVALID);
     }
@@ -5587,10 +5602,77 @@ mod abilities_tests {
         let mut f = Functions::new(&mut w);
         f.data = Some(&Rows);
         assert_eq!(
-            cast_start(&mut f, door, SPELL, c, OBJECT_INVALID, Vec3::ZERO),
+            cast_start(&mut f, door, SPELL, c, OBJECT_INVALID),
             Err(crate::INVALID_DATA)
         );
-        assert_eq!(cast_start(&mut f, c, SPELL, c, OBJECT_INVALID, Vec3::ZERO), Ok(()));
+        assert_eq!(cast_start(&mut f, c, SPELL, c, OBJECT_INVALID), Ok(()));
+    }
+
+    /// 0x007A7509..0x007A7553: a Range 0 ability at another creature out of striking reach fails -1 before CAST_START. The
+    /// reach is not asked for no target (-1, 0x007A7509), the caster itself (0x007A7518), a Range other than 0 (0x007A7537)
+    /// or an object that is not a creature (`InStrikingReach` 0x006A3DC0 answers 1 where its type byte is not 6).
+    #[test]
+    fn use_ability_0x007a7440_a_range_0_ability_at_a_creature_out_of_reach_fails() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area);
+        let far = creature(&mut w, area);
+        w.get_mut(far).unwrap().position = Vec3::new(50.0, 0.0, 0.0);
+        let near = creature(&mut w, area);
+        w.get_mut(near).unwrap().position = Vec3::new(1.0, 0.0, 0.0);
+        let lever = w.add(ObjectType::Placeable, "l", "l", area, Vec3::new(50.0, 0.0, 0.0));
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&Rows);
+        assert_eq!(
+            cast_start(&mut f, c, MELEE_SHIELD, far, OBJECT_INVALID),
+            Err(crate::FAILED)
+        );
+        for target in [near, lever, c, OBJECT_INVALID] {
+            assert_eq!(
+                cast_start(&mut f, c, MELEE_SHIELD, target, OBJECT_INVALID),
+                Ok(()),
+                "target {target}"
+            );
+        }
+        assert_eq!(cast_start(&mut f, c, SPELL, far, OBJECT_INVALID), Ok(()));
+    }
+
+    /// 0x007A74DA comes before the reach (0x007A74FE on): a disabled caster's Range 0 use at a creature out of reach fails
+    /// -8, not -1.
+    #[test]
+    fn use_ability_0x007a7440_the_disabled_test_comes_before_the_reach() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area);
+        let far = creature(&mut w, area);
+        w.get_mut(far).unwrap().position = Vec3::new(50.0, 0.0, 0.0);
+        flags(&mut w, c, crate::FLAG_DISABLE_ITEMS);
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&Rows);
+        assert_eq!(cast_start(&mut f, c, ITEM, far, OBJECT_INVALID), Err(crate::DISABLED));
+    }
+
+    /// An item ability's impact used by a creature outside the party is queued (0x007A781A) and the use lets go of no
+    /// reservation: only the at-once path releases it (0x007A77F1).
+    #[test]
+    fn use_ability_0x007a7440_a_queued_item_impact_keeps_the_items_reservation() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area);
+        let potion = item(&mut w, c, 1, ITEM, "gen_im_potion", None);
+        w.get_mut(potion).unwrap().item.as_mut().unwrap().reservations.push(c);
+        w.get_mut(c).unwrap().creature.cast = crate::CastRecord {
+            ability: ITEM,
+            target: c,
+            item: potion,
+            ..crate::CastRecord::RESET
+        };
+        let mut scripts = core();
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&Rows);
+        f.scripts = Some(&mut scripts);
+        cast_impact(&mut f, c);
+        let queued = w.next_due().expect("queued");
+        assert_eq!(queued.event.kind, crate::ABILITY_CAST_IMPACT);
+        assert_eq!(queued.event.objects[1], potion);
+        assert_eq!(w.get(potion).unwrap().item.as_ref().unwrap().reservations, [c]);
     }
 
     /// `EffectMatcher::VfxIs` (0x00742D10): `CDataArrays::GetInteger(2)` on the effect's engine arguments (0x00742D19), compared with

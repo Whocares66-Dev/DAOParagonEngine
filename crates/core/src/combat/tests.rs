@@ -6222,17 +6222,9 @@ fn rank_strength_permanent_death_and_the_cast_record() {
             ..CastRecord::RESET
         }
     );
-    crate::combat::ability::cast_impact(
-        &mut Functions::new(&mut w),
-        c,
-        10500,
-        c,
-        OBJECT_INVALID,
-        Vec3::ZERO,
-        &[],
-    );
+    crate::combat::ability::cast_impact(&mut Functions::new(&mut w), c);
     let (_, q) = w.next_due_to().unwrap();
-    assert_eq!(q.event.ints, [10500, 3, 0, 0]);
+    assert_eq!(q.event.ints, [10500, 3]);
 }
 
 fn can_die_permanently(w: &mut World, caller: u32, o: u32) -> Vec<Value> {

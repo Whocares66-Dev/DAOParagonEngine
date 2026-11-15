@@ -900,13 +900,13 @@ impl Casting {
         object: u32,
     ) -> (Option<Self>, Option<Launched>) {
         let now = host.now();
-        let (ability, target, point) = (self.ability, self.target, self.point);
+        let (ability, target) = (self.ability, self.target);
         let mana = current_of(f.world, object, PROPERTY_MANA_STAMINA);
         sub_action_begin(f.world, object, SUBACTION_CAST, 0);
         // Sub-action 8's checks before CAST_START (0x007A7440; DAOLib 5996ac5 dev/ABILITIES.md, "The instant impact with
         // CastAnim 0 and the other answers of sub-action 8"), `cast_start`'s: −8 for a disabling effect, then
         // −1 for a `Range` 0 ability at another creature out of striking reach (the ring is not asked again).
-        if let Err(status) = crate::cast_start(f, object, ability, target, self.item, point) {
+        if let Err(status) = crate::cast_start(f, object, ability, target, self.item) {
             host.say(format!(
                 "{now:.2} s: object {object}'s ability {ability} fails before ABILITY_CAST_START ({status})"
             ));
@@ -997,13 +997,19 @@ impl Casting {
         let [_, load_event, launch_event] = events;
         self.load = self.flight.and(load_event.or(launch_event)).map(|load| now + load);
         // A clip of the creature's own trees with no projectile raises each of its event 7s (#304: Assault's four).
-        let impacts = cast_impacts(
-            own.as_ref().map(|own| own.impacts.as_slice()),
-            self.flight.is_some(),
-            events,
-            now,
-            seconds,
-        );
+        // With no cast row the step's flag 1 decides (0x007A76AB): clear, for an aimed ability (`Flags` & 1) whose target was
+        // not seen, so no aim steps were queued, it raises no impact at all; the aimed stand-in above (no Aim clip) keeps its.
+        let impacts = if cast_anim == 0 && self.row.flags & 1 != 0 && !self.aim_fire {
+            Impacts::at(std::iter::empty())
+        } else {
+            cast_impacts(
+                own.as_ref().map(|own| own.impacts.as_slice()),
+                self.flight.is_some(),
+                events,
+                now,
+                seconds,
+            )
+        };
         // The command lasts sub-action 37's time, four fifths of the cast's step length over the
         // creature's own trees, a missing node counting -1 s (`cast_command_seconds`); the arcane horror's Cast Area has
         // no Cast Area end, so its area casts end at 1.01 s, not at its 2.27 s clip's end (#213; DAOLib 26f1d38). A time
@@ -1155,10 +1161,9 @@ impl Casting {
             ));
             return None;
         }
-        // No cast clip: the use raises its impact itself (sub-action 8, 0x007A7440), nHit 0, at the target's place while its
-        // object exists, else the point kept. No projectile flies, so no hook node is read.
-        let at = f.world.get(target).map_or(kept, |o| o.position);
-        crate::cast_impact(f, object, ability, target, self.item, at, &[]);
+        // No cast clip: the use raises its impact itself (sub-action 8, 0x007A7440), from the cast record CAST_START's
+        // SetAbilityResult filled, not from the use. No projectile flies, so no hook node is read.
+        crate::cast_impact(f, object);
         host.say(format!(
             "{now:.2} s: object {object}: ABILITY_CAST_IMPACT {ability} at {target} (health {health:?})"
         ));
@@ -2039,6 +2044,140 @@ mod tests {
             let (left, ..) = first_conjure(CONJURE_ANIM, 0.5, 1.0, |_, _, s| s.row.flags = flags);
             assert_eq!(left.expect("the use goes on").aim_fire, aims, "flags {flags}");
         }
+    }
+
+    /// Fixture: ability 1's row, a spell (AbilityType 2) of Range 1, so its use asks no striking reach.
+    struct SpellRow;
+
+    impl crate::world::game::Data for SpellRow {
+        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+            if table != crate::tables::TABLE_ABILITIES || row != 1 {
+                return None;
+            }
+            match column {
+                "AbilityType" => Some(2),
+                "TargetType" => Some(4),
+                "Range" => Some(1),
+                _ => None,
+            }
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+    }
+
+    /// Fixture: the direct cast's row.
+    const CAST_ROW: i32 = 246;
+    /// Fixture: the result and the vector CAST_START's SetAbilityResult left in the caster's record.
+    const RESULT: i32 = 3;
+    const RECORD_POINT: Vec3 = Vec3::new(2.0, 0.0, 0.0);
+
+    /// Sub-action 8 (`CSSubActionHandler::UseAbility` 0x007A7440) run once on a use of ability 1 whose row's CastAnim is
+    /// `cast_anim` and Flags `flags`, `aim_fire` as its pending step left it, the caster's cast record as CAST_START's
+    /// SetAbilityResult fills it; `prepare` sets up the use and its host. What is left of the use, the ABILITY_CAST_IMPACTs
+    /// queued to the caster, the caster and the target.
+    fn use_step(
+        cast_anim: i32,
+        flags: i32,
+        aim_fire: bool,
+        host: &mut Recorded,
+        prepare: impl FnOnce(&mut Casting),
+    ) -> (Option<Casting>, Vec<crate::EventData>, u32, u32) {
+        let mut world = World::default();
+        let (caster, target, mut state) = casting(&mut world, CastPhase::Approach);
+        state.row.cast_anim = cast_anim;
+        state.row.flags = flags;
+        state.aim_fire = aim_fire;
+        prepare(&mut state);
+        world.get_mut(caster).unwrap().creature.cast = crate::CastRecord {
+            ability: 1,
+            target,
+            resistance: RESULT,
+            point: RECORD_POINT,
+            ..crate::CastRecord::RESET
+        };
+        let left = {
+            let mut f = Functions::new(&mut world);
+            f.data = Some(&SpellRow);
+            state.cast(&mut f, host, caster).0
+        };
+        let mut impacts = Vec::new();
+        while let Some((to, q)) = world.next_due_to() {
+            if q.event.kind == crate::ABILITY_CAST_IMPACT {
+                assert_eq!(to, caster, "an impact is the caster's");
+                impacts.push(q.event);
+            }
+        }
+        (left, impacts, caster, target)
+    }
+
+    /// With no cast row and the step's flag 1 set (Flags & 1 clear, 0x007A76AB), the use raises ABILITY_CAST_IMPACT itself,
+    /// from the caster's cast record (0x007A761E): objects the caster, -1 for a spell's item (0x006A0DA0) and the record's
+    /// target (+4); ints only the record's ability and result (+0, +8); location 0 the record's vector (+0x10); the target
+    /// field left at -1 (0x0069BAC0). Queued with no delay (0x007A781A), and the use answers 1 (0x007A781F): it goes on.
+    #[test]
+    fn use_ability_0x007a7440_with_no_cast_row_raises_the_records_impact() {
+        let mut host = Recorded::default();
+        let (left, impacts, caster, target) = use_step(0, 0, false, &mut host, |_| {});
+        assert!(left.is_some(), "the use answers 1 and goes on");
+        assert!(!ended_with(&host, crate::FAILED));
+        let [e] = impacts.as_slice() else {
+            panic!("one impact: {impacts:?}");
+        };
+        assert_eq!(e.creator, caster);
+        assert_eq!(e.target, crate::OBJECT_INVALID);
+        assert_eq!(e.objects, [caster, crate::OBJECT_INVALID, target]);
+        assert_eq!(e.ints, [1, RESULT]);
+        assert_eq!(e.locations[0].position, RECORD_POINT);
+    }
+
+    /// With no cast row and the step's flag 1 clear (an aimed ability, Flags & 1, whose target was not seen so no aim was
+    /// queued: 0x007A76AB jumps to 0x007A781F), the use raises no impact and still answers 1.
+    #[test]
+    fn use_ability_0x007a7440_an_aimed_ability_with_no_cast_row_and_no_aim_raises_no_impact() {
+        let mut host = Recorded::default();
+        let (left, impacts, ..) = use_step(0, 1, false, &mut host, |_| {});
+        assert!(impacts.is_empty(), "{impacts:?}");
+        assert!(left.is_some(), "the use answers 1 and goes on");
+        assert!(!ended_with(&host, crate::FAILED));
+    }
+
+    /// A cast row other than 0 adds sub-action 37 with the row (0x007A7693) and raises no impact itself (0x007A7642 jumps
+    /// past the impact): the cast clip plays and its own event raises it later.
+    #[test]
+    fn use_ability_0x007a7440_a_cast_row_hands_the_impact_to_its_clip() {
+        let mut host = Recorded {
+            clips: [(CAST_ROW, 1.0)].into_iter().collect(),
+            step_ms: 1000,
+            ..Recorded::default()
+        };
+        let (left, impacts, ..) = use_step(CAST_ROW, 0, false, &mut host, |_| {});
+        assert!(impacts.is_empty(), "{impacts:?}");
+        assert_eq!(host.played, [CAST_ROW]);
+        let left = left.expect("the use goes on");
+        assert!(matches!(left.phase, CastPhase::Cast { .. }));
+    }
+
+    /// After CAST_START the creature's weapon state is set from the step's int 6, with no conjure (`SetWeaponState(creature,
+    /// int 6, 0)`, 0x007A763B): weapons not as asked get their draw or sheathe in front of the cast clip, which waits for it.
+    #[test]
+    fn use_ability_0x007a7440_sets_the_weapon_state_before_the_cast_clip() {
+        let mut host = Recorded {
+            now: 3.0,
+            clips: [(CAST_ROW, 1.0)].into_iter().collect(),
+            stance: Some(0.5),
+            step_ms: 1000,
+            ..Recorded::default()
+        };
+        let (left, ..) = use_step(CAST_ROW, 0, false, &mut host, |s| s.stance = Some(true));
+        let CastPhase::Stance { until } = left.expect("the use goes on").phase else {
+            panic!("the draw does not come first");
+        };
+        assert_eq!(until, 3.5);
+        assert!(host.played.is_empty(), "the cast clip waits: {:?}", host.played);
     }
 
     /// Whether the host was told the use ended with `status` (the use's `end`).
