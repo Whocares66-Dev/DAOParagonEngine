@@ -5045,6 +5045,31 @@ mod clock_tests {
         );
     }
 
+    /// `ForScript_GetPlayTime` (0x0069D340) adds trunc(clock) less the last sample and keeps the new one (0x0069D35A..
+    /// 0x0069D368): the additions telescope, so reads in between change nothing a later read answers. Read at every
+    /// tick or only at the end, the answer at 12.6 after a reset at 10.7 is the same 2.
+    #[test]
+    fn get_play_time_0x0069d340_reads_in_between_change_nothing() {
+        let mut often = World::default();
+        let mut once = World::default();
+        for w in [&mut often, &mut once] {
+            w.tick(10.7);
+            w.reset_play_time();
+        }
+        for t in [10.9, 11.05, 11.8, 12.3, 12.6] {
+            often.tick(t);
+            let _ = often.play_time() as i32;
+            assert_eq!(
+                often.play_time() as i32,
+                often.play_time() as i32,
+                "two reads at one clock agree"
+            );
+        }
+        once.tick(12.6);
+        assert_eq!(often.play_time() as i32, 2);
+        assert_eq!(once.play_time() as i32, 2);
+    }
+
     /// A paused game updates no creature, so a command queued in the pause is not begun: the save's own Wait is queued
     /// in the loading mode and begins when the game goes on.
     #[test]
