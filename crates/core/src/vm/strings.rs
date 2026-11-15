@@ -501,7 +501,7 @@ pub(crate) fn arity(command: u16) -> Option<u8> {
 mod tests {
     use super::*;
     use crate::vm::commands::{
-        ANGLE_TO_VECTOR, EC_SPLIT_STRING, HEX_STRING_TO_INT, POW, STRING_LOWER_CASE, STRING_TO_VECTOR,
+        ANGLE_TO_VECTOR, EC_SPLIT_STRING, HEX_STRING_TO_INT, POW, STRING_LOWER_CASE, STRING_TO_FLOAT, STRING_TO_VECTOR,
         STRING_UPPER_CASE, VECTOR_TO_ANGLE, VECTOR_TO_STRING,
     };
     use crate::vm::machine::{Op, Script};
@@ -990,5 +990,85 @@ mod tests {
     fn string_to_float_0x004c09d0_gives_a_signed_infinity_past_the_doubles_range() {
         assert_eq!(wcstod_f32("1e999"), f32::INFINITY);
         assert_eq!(wcstod_f32("-1e999"), f32::NEG_INFINITY);
+    }
+
+    /// `StringToFloat(s)` run as a script calls it, the stack it leaves.
+    fn string_to_float(cells: Vec<Op>) -> Vec<Value> {
+        let mut ops = cells;
+        ops.push(Op::Action {
+            command: STRING_TO_FLOAT,
+            args: 1,
+        });
+        ops.push(Op::Retn);
+        run(ops)
+    }
+
+    /// `ScriptCommand::STRINGTOFLOAT` (0x0064F7C0): one string popped (StackPopString at 0x0064F80A) and one float pushed
+    /// (StackPushFloat at 0x0064F842); the cell below the argument is left as it was.
+    #[test]
+    fn stringtofloat_0x0064f7c0_pops_a_string_and_pushes_one_float() {
+        assert_eq!(
+            string_to_float(vec![Op::Const(Value::Int(7)), s("4.5")]),
+            [Value::Int(7), Value::Float(4.5)]
+        );
+    }
+
+    /// `ScriptCommand::STRINGTOFLOAT` (0x0064F7C0): the float is `ForScript_StringToFloat`'s (0x0064F82B, `wcstod`): the number the
+    /// text starts with, the junk after it ignored.
+    #[test]
+    fn stringtofloat_0x0064f7c0_reads_the_leading_number_and_ignores_junk() {
+        assert_eq!(string_to_float(vec![s("2.5 metres")]), [Value::Float(2.5)]);
+        assert_eq!(string_to_float(vec![s("12.75.5")]), [Value::Float(12.75)]);
+    }
+
+    /// `ScriptCommand::STRINGTOFLOAT` (0x0064F7C0): blanks before the number are skipped and its sign kept.
+    #[test]
+    fn stringtofloat_0x0064f7c0_skips_blanks_and_keeps_the_sign() {
+        assert_eq!(string_to_float(vec![s("  -3.25")]), [Value::Float(-3.25)]);
+        assert_eq!(string_to_float(vec![s("\t+2")]), [Value::Float(2.0)]);
+    }
+
+    /// `ScriptCommand::STRINGTOFLOAT` (0x0064F7C0): a text that starts with no digits pushes 0.0, and still pushes.
+    #[test]
+    fn stringtofloat_0x0064f7c0_pushes_zero_without_digits() {
+        for t in ["", "abc", ".", "-", "e5"] {
+            assert_eq!(string_to_float(vec![s(t)]), [Value::Float(0.0)], "{t:?}");
+        }
+    }
+
+    /// `ScriptCommand::STRINGTOFLOAT` (0x0064F7C0): the exponent letter is `e`, `E`, `d` or `D`, taken only with digits after it.
+    #[test]
+    fn stringtofloat_0x0064f7c0_takes_e_and_d_exponents_with_digits() {
+        assert_eq!(string_to_float(vec![s("1d2")]), [Value::Float(100.0)]);
+        assert_eq!(string_to_float(vec![s("25D-1")]), [Value::Float(2.5)]);
+        assert_eq!(string_to_float(vec![s("1E2")]), [Value::Float(100.0)]);
+        assert_eq!(string_to_float(vec![s("1e")]), [Value::Float(1.0)]);
+    }
+
+    /// `ScriptCommand::STRINGTOFLOAT` (0x0064F7C0): `wcstod`'s double is rounded once to a float (FSTP float at 0x004C09FF and
+    /// 0x0064F830): "0.1" is the double 0.1 narrowed, and 2^24 + 1 rounds to 2^24.
+    #[test]
+    fn stringtofloat_0x0064f7c0_pushes_the_double_rounded_to_a_float() {
+        assert_eq!(string_to_float(vec![s("0.1")]), [Value::Float(0.1_f64 as f32)]);
+        assert_eq!(string_to_float(vec![s("16777217")]), [Value::Float(16_777_216.0)]);
+    }
+
+    /// `ScriptCommand::STRINGTOFLOAT` (0x0064F7C0): a failed StackPopString (`JNZ` at 0x0064F815 not taken) fails the command
+    /// (-639, 0x0064F824) before anything is pushed.
+    #[test]
+    fn stringtofloat_0x0064f7c0_a_failed_pop_fails_and_pushes_nothing() {
+        let ops = vec![
+            Op::Const(Value::Int(5)),
+            Op::Action {
+                command: STRING_TO_FLOAT,
+                args: 1,
+            },
+            Op::Retn,
+        ];
+        let mut world = World::default();
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        assert!(machine.run(&script, &mut Functions::new(&mut world)).is_err());
+        assert!(!machine.stack().iter().any(|v| matches!(v, Value::Float(_))));
     }
 }
