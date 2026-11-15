@@ -6434,6 +6434,22 @@ mod tests {
         assert_eq!(for_script_get_follower_approval(&w, 9998), 0);
     }
 
+    /// One record an id, the first match answering (`JZ` at 0x00634222): a creature that has the id of a record a load kept
+    /// unplaced answers that record until it has its own, then its own.
+    #[test]
+    fn for_script_get_follower_approval_0x006341c0_a_creatures_record_answers_before_an_unplaced_one() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let f = w.add(ObjectType::Creature, "f", "", w.module(), Vec3::ZERO);
+        w.party_state.approval_unplaced.push((0, (f as i32, -20, None)));
+        assert_eq!(for_script_get_follower_approval(&w, f), -20);
+        call(&mut w, hero, SET_FOLLOWER_APPROVAL_ENABLED, &[O(f), I(1)]);
+        call(&mut w, hero, ADJUST_FOLLOWER_APPROVAL, &[O(f), I(7), I(0)]);
+        assert_eq!(for_script_get_follower_approval(&w, f), 7);
+        assert_eq!(approval_of(&mut w, hero, f), [I(7)]);
+        assert_eq!(approval_records(&w), [(f as i32, 7, None)]);
+    }
+
     /// Asking reads only: the approval, its description and the records stay as they were.
     #[test]
     fn for_script_get_follower_approval_0x006341c0_is_a_pure_read() {

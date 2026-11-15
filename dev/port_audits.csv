@@ -546,8 +546,13 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00632880,ScriptBackend::ForScript_SetFollowerSubState,changed,True,,b9-1114-220406-44076,1.78,3.9
 0x006328E0,ScriptBackend::ForScript_GetFollowerSubState,changed,False,,b9-1114-220406-44076,0.42,1.3
 0x00632950,ScriptBackend::ForScript_SetFollowerLocked,changed,True,,b9-1114-220406-44076,1.22,2.5
+0x006329B0,ScriptBackend::ForScript_IsFollowerLocked,changed,False,,b7-1114-224010-44076,0.39,1.1
+0x00632A20,ScriptBackend::ForScript_SetFollowPartyLeader,changed,True,,b7-1114-224010-44076,1.53,4.3
+0x00632A80,ScriptBackend::ForScript_GetFollowPartyLeader,changed,True,,b7-1114-224010-44076,1.43,3.5
 0x00632BB0,CCParty::GetFollowerFormationPositionForControlled,changed,False,,b4-1114-124831-26884,0.46,1.3
 0x00633E10,CCParty::UpdateHostileIndicators,changed,False,,b9-1114-210631-44076,0.51,1.5
+0x006341C0,ScriptBackend::ForScript_GetFollowerApproval,changed,True,,b7-1114-224010-44076,1.46,3.4
+0x006342E0,ScriptBackend::ForScript_AddNonPartyFollower,changed,False,,b7-1114-224010-44076,0.71,1.8
 0x006343A0,CCParty::WriteToSave,changed,True,,b3-1114-144947-32464,5.09,8.4
 0x006355A0,CCParty::AppendToSelection,same,False,,by-hand-1114,0.0,0.0
 0x00635860,CCParty::SelectAllControllable,same,False,,by-hand-1114,0.0,0.0
@@ -1761,6 +1766,11 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x007CD350,Stub::ClearByte_0x84,changed,False,True,b1-1112-233108-10424,0.71,2.7
 0x007CD3F0,EC::Cutscene::Actor::ActionSetFog::Reset,changed,False,,b6-1114-220323-44076,0.83,2.5
 0x007CDC90,CutscenePlayer::GetCameraView,changed,True,,b6-1114-220323-44076,1.31,3.0
+0x007CE560,EC::Cutscene::Actor::DispatchMappedCreatureAnimationSounds,changed,False,,b4-1114-224007-44076,0.2,0.7
+0x007CE5A0,EC::Cutscene::Actor::GetAppearanceRecord,changed,False,,b4-1114-224007-44076,2.12,4.6
+0x007CE6F0,EC::Cutscene::Actor::ActionSetFog::Update,changed,False,,b4-1114-224007-44076,0.45,2.0
+0x007CE9A0,EC::Cutscene::Actor::ActionAnimateFace::Update,changed,False,,b4-1114-224007-44076,1.16,4.1
+0x007CF2E0,CutscenePlayer::SeekToNextSkipMarker,changed,False,,b4-1114-224007-44076,0.34,1.4
 0x007E4920,CCAreaOfEffectObject::SetShape,same,False,,by-hand-1114,0.0,0.0
 0x007E5560,CCAreaOfEffectObject::ExitListedCreatures,same,False,,by-hand-1114,0.0,0.0
 0x007E5E60,CCAreaOfEffectObject::GetCreaturesInside,same,False,,by-hand-1114,0.0,0.0
