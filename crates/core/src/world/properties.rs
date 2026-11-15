@@ -4661,7 +4661,8 @@ mod tests {
     }
 
     /// `CCCreatureStats::RegenerateAll` (0x00795BA0) given 0 (out of combat): each depletable's step (slot +0x34,
-    /// `CreaturePropertyDepletable::Regenerate` 0x0079CAD0) adds its NonCombatEffect's total; the CombatEffect's is not read.
+    /// `CreaturePropertyDepletable::Regenerate` 0x0079CAD0) adds the total of its NonCombatEffect (+0x64, read at 0x0079CAE9
+    /// for an argument of 0) alone.
     #[test]
     fn regenerate_all_0x00795ba0_out_of_combat_steps_by_the_non_combat_effect() {
         let rows = update_regeneration_rows();
@@ -4672,7 +4673,7 @@ mod tests {
     }
 
     /// `CCCreatureStats::RegenerateAll` (0x00795BA0) given 1 (in combat): each depletable's step adds its CombatEffect's
-    /// total; the NonCombatEffect's is not read.
+    /// total alone (+0x6C, read at 0x0079CB0D for an argument of 1).
     #[test]
     fn regenerate_all_0x00795ba0_in_combat_steps_by_the_combat_effect() {
         let rows = update_regeneration_rows();

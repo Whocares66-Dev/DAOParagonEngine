@@ -1812,7 +1812,12 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00771060,CameraControllerExplore::TacticalStep,changed,True,True,b1-1112-204903-10424,16.37,9.0
 0x00795940,CreatureProperty::GetCurrent,changed,False,,b1-1115-013646-44076,0.2,0.7
 0x00795A10,CreaturePropertySimple::GetBase,changed,True,,b1-1115-013646-44076,1.26,3.2
+0x00795A20,CreaturePropertyAttribute::GetModifier,same,False,,b3-1115-023853-46700,0.14,0.7
+0x00795A30,CreaturePropertyAttribute::AddModifier,changed,False,,b3-1115-023853-46700,0.2,1.1
 0x00795A40,CreaturePropertyAttribute::SetModifier,changed,False,,b9-1114-172408-32464,1.38,1.4
+0x00795BA0,CCCreatureStats::RegenerateAll,changed,False,,b3-1115-023853-46700,1.87,2.1
+0x00795C10,CreatureProperties::ResetToDefaults,changed,True,,b3-1115-023853-46700,3.06,5.8
+0x00795E20,CreatureProperties::ResetToDefaultsFromTemplate,changed,False,,b3-1115-023853-46700,0.31,1.0
 0x007970D0,Equipment::CanAdd,changed,False,,b11-1114-222715-44076,0.29,0.9
 0x007977B0,Equipment::GetSetCount,changed,False,,b5-1114-175528-32464,0.46,1.3
 0x007977D0,Equipment::SwitchToSet,changed,False,,b4-1114-230523-44076,3.59,5.4
