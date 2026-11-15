@@ -1364,6 +1364,39 @@ pub fn keep_clip_event_handle<V: PartialEq>(
     }
 }
 
+/// The parameter a movement slot's sound is given before it starts (`PlayMovementSoundInstance` 0x006AA940: the wide string
+/// at 0x00B0FC08, built at 0x006AA9FE).
+pub const WALK_RUN_PARAMETER: &str = "walk/run";
+
+/// `PlayMovementSoundInstance` (0x006AA940), the parameters of a movement slot's sound: `walk/run` at the creature's gait
+/// (+0x954, `SetParameter` at 0x006AAA1B), its only one.
+pub fn movement_sound_parameters(gait: f32) -> [(&'static str, f32); 1] {
+    [(WALK_RUN_PARAMETER, gait)]
+}
+
+/// `PlayMovementSoundInstance` (0x006AA940), its slot, once its caller has an event path to play: the sound the slot held
+/// goes into `stopped` first (`SoundEventInstance::Stop(instance, 0)` at 0x006AA9A7, before `Resolve` and `Start`), whether
+/// or not the new one starts. Where `started` holds a sound (`Start` succeeded, 0x006AAA39) it is the slot's and is kept
+/// under the clip `name` ([`keep_clip_event_handle`], the handle `GetEvent` 0x006AAA3F wrote), and the answer is true
+/// (0x006AAA5B); else the slot is left empty, nothing is kept, and the answer is false (0x006AAA70).
+pub fn play_movement_sound_slot<V: Copy + PartialEq>(
+    slot: &mut Vec<V>,
+    attached: &mut Vec<(std::sync::Arc<str>, V)>,
+    name: &std::sync::Arc<str>,
+    started: Vec<V>,
+    stopped: &mut Vec<V>,
+) -> bool {
+    stopped.append(slot);
+    if started.is_empty() {
+        return false;
+    }
+    for &v in &started {
+        keep_clip_event_handle(attached, name, v);
+    }
+    *slot = started;
+    true
+}
+
 /// The sounds kept under `name` leave `attached`, in the order they were kept: `ReleaseClipAttachments` stops each handle of
 /// the key and erases it.
 pub fn release_named<V>(attached: &mut Vec<(std::sync::Arc<str>, V)>, name: &str) -> Vec<V> {
@@ -1536,6 +1569,110 @@ mod clip_sound_tests {
         let mut attached = kept();
         assert!(release_clip_attachments(&mut attached, "mh_run", 1.0).is_empty());
         assert_eq!(attached, kept());
+    }
+
+    // PlayMovementSoundInstance 0x006AA940: +0xBD set at 0x006AA98C, cleared for the controlled creature at 0x006AA99C.
+    #[test]
+    fn a_movement_sound_is_occludable_unless_its_creature_is_the_controlled_one() {
+        assert!(play_movement_sound_instance(false, "footsteps"));
+        assert!(!play_movement_sound_instance(true, "footsteps"));
+        assert!(play_movement_sound_instance(false, "foley"));
+        assert!(!play_movement_sound_instance(true, "foley"));
+    }
+
+    // The flag is set before Resolve; Load (0x005BAB98) only clears it, for the conversation and narration voices.
+    #[test]
+    fn a_movement_sound_of_a_voice_category_is_not_occludable_even_uncontrolled() {
+        for category in ["voconversation", "vonarration"] {
+            assert!(!play_movement_sound_instance(false, category), "{category}");
+            assert!(!play_movement_sound_instance(true, category), "{category}");
+        }
+        assert!(
+            play_movement_sound_instance(false, "voambient"),
+            "only those two are cleared"
+        );
+    }
+
+    // 0x006AA9A7: Stop(instance, 0) comes before Resolve and Start, so the slot's old sound goes whether or not one starts.
+    #[test]
+    fn the_slots_old_sound_is_stopped_first_even_when_nothing_new_starts() {
+        let walk = clip_name("mh_walk");
+        let (mut slot, mut attached, mut stopped) = (vec![1u32, 2], Vec::new(), Vec::new());
+        assert!(!play_movement_sound_slot(
+            &mut slot,
+            &mut attached,
+            &walk,
+            Vec::new(),
+            &mut stopped
+        ));
+        assert_eq!(stopped, vec![1, 2]);
+        assert!(slot.is_empty() && attached.is_empty());
+        let mut stopped = Vec::new();
+        assert!(play_movement_sound_slot(
+            &mut slot,
+            &mut attached,
+            &walk,
+            vec![3],
+            &mut stopped
+        ));
+        assert!(stopped.is_empty(), "an empty slot has nothing to stop");
+        let mut stopped = Vec::new();
+        assert!(play_movement_sound_slot(
+            &mut slot,
+            &mut attached,
+            &walk,
+            vec![4],
+            &mut stopped
+        ));
+        assert_eq!(stopped, vec![3], "the one before is stopped as the next plays");
+        assert_eq!(slot, vec![4]);
+    }
+
+    // 0x006AAA1B: SetParameter("walk/run", +0x954) before Start; the string at 0x00B0FC08.
+    #[test]
+    fn a_movement_sound_takes_the_creatures_gait_as_its_walk_run() {
+        assert_eq!(WALK_RUN_PARAMETER, "walk/run");
+        assert_eq!(movement_sound_parameters(0.0), [(WALK_RUN_PARAMETER, 0.0)]);
+        assert_eq!(movement_sound_parameters(0.75), [(WALK_RUN_PARAMETER, 0.75)]);
+        assert_eq!(movement_sound_parameters(1.0), [(WALK_RUN_PARAMETER, 1.0)]);
+    }
+
+    // 0x006AAA39..0x006AAA5B: only a Start that succeeds writes the handle (GetEvent, kept under the clip) and answers true;
+    // 0x006AAA70 answers false and keeps nothing.
+    #[test]
+    fn the_handle_is_kept_and_the_answer_true_only_when_the_start_succeeds() {
+        let (walk, run) = (clip_name("mh_walk"), clip_name("mh_run"));
+        let (mut slot, mut attached, mut stopped) = (Vec::new(), Vec::new(), Vec::new());
+        assert!(!play_movement_sound_slot(
+            &mut slot,
+            &mut attached,
+            &walk,
+            Vec::<u32>::new(),
+            &mut stopped
+        ));
+        assert!(attached.is_empty());
+        assert!(play_movement_sound_slot(
+            &mut slot,
+            &mut attached,
+            &walk,
+            vec![7, 8],
+            &mut stopped
+        ));
+        assert_eq!(attached, vec![(walk.clone(), 7), (walk.clone(), 8)]);
+        assert!(play_movement_sound_slot(
+            &mut slot,
+            &mut attached,
+            &run,
+            vec![9],
+            &mut stopped
+        ));
+        assert_eq!(attached.last(), Some(&(run, 9)), "kept under the clip that played it");
+        assert_eq!(
+            stopped,
+            vec![7, 8],
+            "the old sounds are stopped but stay kept until their clip's release"
+        );
+        assert_eq!(attached.len(), 3);
     }
 }
 
@@ -1780,6 +1917,15 @@ const CLOSE: f32 = 0.5;
 /// conversation and narration voices, which are heard as spoken to the player.
 pub fn occludable_category(category: &str) -> bool {
     !matches!(category, "voconversation" | "vonarration")
+}
+
+/// `CCCreature::PlayMovementSoundInstance` (0x006AA940): the occludable byte (+0xBD) a footstep's or a foley's slot instance
+/// is given before it is stopped, resolved and started: set (0x006AA98C), and cleared where the creature is the controlled
+/// one (`IsControlled` 0x006A7D30, the party's controlled creature, 0x006AA99C). `Load` may clear it again for a voice
+/// category ([`occludable_category`]); nothing sets it back. The instance stays 3-D at the body's emitter either way: only
+/// the occlusion test (`TestOcclusion` 0x005B7220, [`occlusion_passes_gates`]) is refused.
+pub fn play_movement_sound_instance(controlled: bool, category: &str) -> bool {
+    !controlled && occludable_category(category)
 }
 
 /// A shape the ray met, as `Query` kinds it from the shape's mask (bit 0x4 first, then 0x1000, then 0x20).

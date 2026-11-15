@@ -766,6 +766,10 @@ fn clip_sounds(
         }
         let ground = game_at(g);
         let controlled = so.0 == w.hero();
+        // The footsteps and the foley play in the movement slots (`PlayMovementSoundInstance` 0x006AA940), whose `IsControlled`
+        // (0x006A7D30) is the party's controlled creature.
+        let movement = matches!(ev.id, 14 | 17);
+        let party_controlled = so.0 == paragon_core::controlled(w);
         // `CCCreature::SwingIsMainHand` (0x0069E690), as `PlayAnimationEventSound` (0x006B6290) asks it of the event.
         let left = !paragon_core::swing_is_main_hand(&ev.text);
         let surface = sound_tables::surface_of(surface_byte(grid.as_deref(), ground));
@@ -791,12 +795,20 @@ fn clip_sounds(
             Some(p) => {
                 tried.set(true);
                 // 0x006B6290 passes the cutscene scale on (DAOLib dev/AUDIO.md, row 14's callers).
-                let voices = start_event(&mut mixer, &listener, &p, at, !controlled, false, true, values, what);
+                // A movement slot's instance is 3-D at the body's emitter whoever the creature is; for the controlled creature
+                // only its occlusion test is refused (`PlayMovementSoundInstance` 0x006AA940, +0xBD).
+                let attenuated = movement || !controlled;
+                let voices = start_event(&mut mixer, &listener, &p, at, attenuated, false, true, values, what);
+                if movement {
+                    for &v in &voices {
+                        mixer.set_movement_instance_occludable(v, party_controlled);
+                    }
+                }
                 // A stealthed creature's footsteps and foley are quieter (`SetStealthEnabled` 0x006A2400 sets the
                 // four movement emitters' volume to `sound_settings` row 0). Its sounds are the ones those emitters play
                 // (ids 14 and 17). A sound started after the change keeps the volume: the slot instances persist, and the content's gain
                 // (+0x68) is written only by its constructor and `SetVolume` (0x005BF570), which `ApplyVolumeAndPitch` 0x005C3D10 applies.
-                if stealthed && matches!(ev.id, 14 | 17) {
+                if stealthed && movement {
                     for &v in &voices {
                         mixer.add_decibels(v, stealth_db);
                     }
@@ -811,19 +823,11 @@ fn clip_sounds(
         let mut to_stop = Vec::new();
         let mut keep = |slot: &mut Vec<VoiceId>, attached: &mut Vec<(Arc<str>, VoiceId)>| {
             let new = std::mem::take(&mut *started.borrow_mut());
-            // The slot's old sound is stopped before the new one is resolved and started (`Stop` at 0x006AA9A7 comes before
-            // `Resolve` and `Start`; the play is called at 0x006B6612, 0x006B664F and 0x006B66AF of 0x006B6290), so it is gone even where nothing new plays.
-            if tried.replace(false) {
-                to_stop.append(slot);
-            }
-            if new.is_empty() {
+            // `PlayMovementSoundInstance` is called only for a path (0x006B6612, 0x006B664F and 0x006B66AF of 0x006B6290).
+            if !tried.replace(false) {
                 return false;
             }
-            for &v in &new {
-                paragon_core::audio::keep_clip_event_handle(attached, &ev.clip, v);
-            }
-            *slot = new;
-            true
+            paragon_core::audio::play_movement_sound_slot(slot, attached, &ev.clip, new, &mut to_stop)
         };
         let weapon_action = |left: bool, column: &str| sound_tables::weapon_action(&data, &m, left, column);
         match ev.id {
@@ -845,7 +849,11 @@ fn clip_sounds(
                 let path = sound_tables::footstep(&data, &m, surface, &ev.text);
                 let walk_run = state.gait;
                 started.borrow_mut().clear();
-                play(path, &[("walk/run", walk_run)], "footstep");
+                play(
+                    path,
+                    &paragon_core::audio::movement_sound_parameters(walk_run),
+                    "footstep",
+                );
                 // The foot down's sound plays in a movement slot (`PlayMovementSoundInstance` 0x006AA940, from `PlayAnimationEventSound`
                 // 0x006B6290), which no emitter holds.
                 emitted.borrow_mut().clear();
@@ -862,7 +870,7 @@ fn clip_sounds(
                 started.borrow_mut().clear();
                 play(
                     sound_tables::foley(&data, &m, &ev.text),
-                    &[("walk/run", walk_run)],
+                    &paragon_core::audio::movement_sound_parameters(walk_run),
                     "foley",
                 );
                 // The foley takes a movement slot as well (0x006B6290 -> `PlayMovementSoundInstance`), not an emitter.

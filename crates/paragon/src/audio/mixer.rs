@@ -662,6 +662,17 @@ impl Mixer {
         }
     }
 
+    /// A footstep's or a foley's voice, of a movement slot: whether it is tested for occlusion is
+    /// [`paragon_core::audio::play_movement_sound_instance`]'s (`PlayMovementSoundInstance` 0x006AA940, the instance's +0xBD),
+    /// by whether its creature is the controlled one and its event's category. A voice heard as it is has no occlusion test.
+    pub fn set_movement_instance_occludable(&mut self, id: VoiceId, controlled: bool) {
+        if let Some(e) = self.voices.get_mut(&id)
+            && let Some(s) = e.spec.spatial.as_mut()
+        {
+            s.occludable = paragon_core::audio::play_movement_sound_instance(controlled, &e.spec.category);
+        }
+    }
+
     /// Moves a voice that is heard from a place.
     pub fn set_at(&mut self, id: VoiceId, at: Vec3) {
         if let Some(Entry {
@@ -1466,6 +1477,39 @@ mod tests {
         assert!(out[..4].iter().all(|s| *s == 0.0));
         assert!(out[4] > 0.9 && out[5] > 0.4);
         assert_eq!(out[6], 0.0);
+    }
+
+    // PlayMovementSoundInstance 0x006AA940: the controlled creature's footstep is refused only its occlusion test (+0xBD); it
+    // stays heard from its place (the body's emitter), and another creature's stays occludable.
+    #[test]
+    fn the_controlled_creatures_movement_sound_stays_3d_and_is_only_not_occluded() {
+        let mut m = test_mixer();
+        let spatial = |at| Spatial {
+            at,
+            min: 1.0,
+            max: 10.0,
+            envelope: None,
+            occludable: true,
+            scale: 1.0,
+            custom_rolloff: true,
+            relative: false,
+        };
+        let mine = test_voice(&mut m, "footsteps");
+        let theirs = test_voice(&mut m, "footsteps");
+        let flat = test_voice(&mut m, "footsteps");
+        m.voices.get_mut(&mine).unwrap().spec.spatial = Some(spatial(Vec3::new(1.0, 2.0, 0.9)));
+        m.voices.get_mut(&theirs).unwrap().spec.spatial = Some(spatial(Vec3::new(5.0, 2.0, 0.9)));
+        m.set_movement_instance_occludable(mine, true);
+        m.set_movement_instance_occludable(theirs, false);
+        m.set_movement_instance_occludable(flat, true);
+        let s = m.voices[&mine].spec.spatial.as_ref().expect("still 3-D");
+        assert!(!s.occludable);
+        assert_eq!(s.at, Vec3::new(1.0, 2.0, 0.9), "at the body's emitter");
+        assert!(m.voices[&theirs].spec.spatial.as_ref().unwrap().occludable);
+        assert!(
+            m.voices[&flat].spec.spatial.is_none(),
+            "an event heard as it is is not made 3-D"
+        );
     }
 
     use crate::audio::creature_sound::CLIP_RELEASE_FADE;
