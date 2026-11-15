@@ -347,17 +347,13 @@ pub fn fly_projectiles(
         }
         // The second part of the sweep (0x007E8C10), for a row with DynamicCollisions and where no static shape stopped it:
         // the objects its step passes through, each struck once, which the impact event names.
-        let passed = match (&p.flight, stop.is_none()) {
-            (Some(flight), true) if flight.dynamic_collisions => raycast_object_ids(
-                &mut *objects,
-                world,
-                from,
-                flying.at,
-                flight.width,
-                &p.hits,
-                p.target,
-                p.owner,
-            ),
+        // Only an update that flew a step sweeps: the launch's (`UpdateFlying` calls `Launch` and returns, 0x007E918A) and a
+        // frame of no time do not reach the sweep.
+        let stepped = p.flying.launched() && dt > 0.0;
+        let passed = match (&p.flight, stop.is_none() && stepped) {
+            (Some(flight), true) if flight.dynamic_collisions => {
+                raycast_object_ids(&mut *objects, world, from, flying.at, flight.width, &p)
+            }
             _ => Vec::new(),
         };
         // The sweep raises the impact itself (0x007E900D), before `UpdateFlying` moves the projectile (`SetPosition`
@@ -384,20 +380,17 @@ pub fn fly_projectiles(
 /// segment at 0x007E8D5F) under [`DYNAMIC_MASK`] along the step (0x007E8D71), and, for a
 /// model wider than [`SIDE_RAYS_OVER`] (0x007E8D87), along two more, each shifted `width` to either side of the step
 /// across its direction (`normalize(normalize(direction).cross(UnitZ))`, 0x007E8DA5 and 0x007E8DFB), the ids merged without
-/// repeats (0x00648FC0 appends one only where `VectorIndexOf` does not find it). Then the ids in the hit list (`skip`), the
-/// object at +0x4C0 (`target`) and the caster at +0x4BC (`caster`) are taken out (`VectorRemoveValue`, 0x007E8FB6..0x007E8FF4);
+/// repeats (0x00648FC0 appends one only where `VectorIndexOf` does not find it). Then the ids in `p`'s hit list (+0x498), its
+/// target (+0x4C0) and its caster (+0x4BC) are taken out (`VectorRemoveValue`, 0x007E8FB6..0x007E8FF4);
 /// a script projectile has no caster (-1, which no object is). `objects` is the host's `RaycastObjectIds`: the ids of the
 /// objects whose shapes the mask meets along the segment, in the order the scene reports them.
-#[allow(clippy::too_many_arguments)]
 fn raycast_object_ids(
     objects: &mut dyn FnMut(&World, Vec3, Vec3, u32) -> Vec<u32>,
     world: &World,
     from: Vec3,
     to: Vec3,
     width: f32,
-    skip: &[u32],
-    target: u32,
-    caster: u32,
+    p: &Projectile,
 ) -> Vec<u32> {
     let mut found: Vec<u32> = Vec::new();
     let mut cast = |a: Vec3, b: Vec3, found: &mut Vec<u32>| {
@@ -418,7 +411,7 @@ fn raycast_object_ids(
             cast(from + shift, to + shift, &mut found);
         }
     }
-    found.retain(|id| !skip.contains(id) && *id != target && *id != caster);
+    found.retain(|id| !p.hits.contains(id) && *id != p.target && *id != p.owner);
     found
 }
 

@@ -289,6 +289,12 @@ impl Flying {
             .then(|| Quat::from_yaw_pitch_roll(self.heading.to_angle(), self.heading.elevation(), 0.0))
     }
 
+    /// Whether its first update has launched it (+0x440, which `UpdateFlying` tests at its start: unset, it calls `Launch`
+    /// 0x007E80E0 and returns, 0x007E918A).
+    pub fn launched(&self) -> bool {
+        self.launched
+    }
+
     /// The running speed (the velocity's length).
     pub fn speed(&self) -> f32 {
         Vec3::ZERO.distance(self.velocity)
