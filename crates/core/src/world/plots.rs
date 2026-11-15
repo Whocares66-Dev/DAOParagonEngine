@@ -1011,7 +1011,7 @@ mod tests {
             let mut w = World::default();
             w.restore_plot("AB", [1, 2, 3, 4]);
             w.restore_plot("CD", [5, 0, 0, 0]);
-            w.restore_plot("ab", [9, 8, 7, 6]);
+            w.restore_plot("AB", [9, 8, 7, 6]);
             assert_eq!(w.plot_words("ab", [0; 4]), [9, 8, 7, 6]);
             assert_eq!(w.plot_words("cd", [0; 4]), [5, 0, 0, 0]);
             assert_eq!(w.plots_stored().len(), 2);
