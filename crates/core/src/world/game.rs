@@ -806,6 +806,105 @@ mod tests {
     use crate::world::World;
     use crate::world::properties::{BASE, CURRENT, MODIFIER, PARTY_FIRST, TOTAL};
 
+    /// A world whose property rows are 1 an attribute, 2 a simple one, 7 a depletable, 9 a derived one and 2000 a party-wide
+    /// simple one, with a creature and a placeable in it.
+    fn world_with_property_rows() -> (World, u32, u32) {
+        use crate::world::properties::{Kind, Row, Rows};
+        let (mut w, area) = world();
+        let row = |kind| Row {
+            kind,
+            min: 0.0,
+            max: 100.0,
+            link: 0,
+            regen: 0,
+            regen_combat: 0,
+        };
+        let rows: Rows = [
+            (1, row(Kind::Attribute)),
+            (2, row(Kind::Simple)),
+            (crate::HEALTH, row(Kind::Depletable)),
+            (9, row(Kind::Derived)),
+            (PARTY_FIRST, row(Kind::Simple)),
+        ]
+        .into_iter()
+        .collect();
+        w.property_rows = Some(Arc::new(rows));
+        let c = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
+        let placeable = w.add(ObjectType::Placeable, "p", "p", area, Vec3::new(2.0, 0.0, 0.0));
+        (w, c, placeable)
+    }
+
+    fn get_property_type(w: &mut World, o: u32, property: i32) -> Vec<Value> {
+        let hero = w.hero();
+        call(
+            w,
+            hero,
+            GET_CREATURE_PROPERTY_TYPE,
+            &[Value::Object(o), Value::Int(property)],
+        )
+    }
+
+    /// `ScriptCommand::GETCREATUREPROPERTYTYPE` (0x0066D120): the object is popped first (0x0066D12D), then the property
+    /// (0x0066D14C), and one integer is pushed (0x0066D19E).
+    #[test]
+    fn get_creature_property_type_0x0066d120_pops_the_object_then_the_property_and_pushes_one_int() {
+        use crate::world::properties::{Kind, kind_id};
+        let (mut w, c, _) = world_with_property_rows();
+        assert_eq!(get_property_type(&mut w, c, 2), [Value::Int(kind_id(Kind::Simple))]);
+    }
+
+    /// 0x0066D120: a creature's property answers its class from `ForScript_GetCreaturePropertyType` (0x0066C770, called at
+    /// 0x0066D18F): attribute 1, simple 2, depletable 3, derived 4.
+    #[test]
+    fn get_creature_property_type_0x0066d120_answers_the_class_of_a_creatures_property() {
+        use crate::world::properties::{Kind, kind_id};
+        let (mut w, c, _) = world_with_property_rows();
+        for (property, kind) in [
+            (1, Kind::Attribute),
+            (2, Kind::Simple),
+            (crate::HEALTH, Kind::Depletable),
+            (9, Kind::Derived),
+        ] {
+            assert_eq!(
+                get_property_type(&mut w, c, property),
+                [Value::Int(kind_id(kind))],
+                "{property}"
+            );
+        }
+    }
+
+    /// 0x0066D120: anything `GetCreatureById` (0x005D58C0) finds no creature for pushes 0 (`XOR EDI,EDI` at 0x0066D165, the
+    /// `JZ` at 0x0066D169), a property the rows hold too.
+    #[test]
+    fn get_creature_property_type_0x0066d120_answers_0_for_anything_not_a_creature() {
+        let (mut w, _, placeable) = world_with_property_rows();
+        assert_eq!(get_property_type(&mut w, placeable, 1), [Value::Int(0)]);
+        assert_eq!(get_property_type(&mut w, OBJECT_INVALID, 1), [Value::Int(0)]);
+    }
+
+    /// 0x0066D120: an id the sets hold no property for answers 0x0066C770's 0, a negative one too.
+    #[test]
+    fn get_creature_property_type_0x0066d120_answers_0_for_a_property_the_creature_has_not() {
+        let (mut w, c, _) = world_with_property_rows();
+        for property in [3, 1500, PARTY_FIRST + 1, -1] {
+            assert_eq!(get_property_type(&mut w, c, property), [Value::Int(0)], "{property}");
+        }
+    }
+
+    /// 0x0066D120 over 0x0066C808: a party id (2000 and up) answers the party-wide property's class whichever creature asks.
+    #[test]
+    fn get_creature_property_type_0x0066d120_answers_a_party_propertys_class_for_any_creature() {
+        use crate::world::properties::{Kind, kind_id};
+        let (mut w, c, _) = world_with_property_rows();
+        let hero = w.hero();
+        for o in [c, hero] {
+            assert_eq!(
+                get_property_type(&mut w, o, PARTY_FIRST),
+                [Value::Int(kind_id(Kind::Simple))]
+            );
+        }
+    }
+
     /// A creature with property 1 (an attribute) at base 10 and modifier 3, and its health's current at 25.
     fn creature_with_properties() -> (World, u32, u32) {
         let (mut w, area) = world();
