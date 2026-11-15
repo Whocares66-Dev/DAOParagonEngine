@@ -2745,8 +2745,8 @@ mod items_tests {
         assert_eq!(super::stat_of(&tables, BASE, 2, 3), 0.0);
     }
 
-    /// 0x00753D33: a material of 0 (materialtypes' Material 0, or no materialtypes row) skips materialrules, so its row 0 is
-    /// not read and the factor stays the FLD1 of 0x00753D22.
+    /// 0x00753D33: a material of 0 (materialtypes' Material 0, or no materialtypes row) jumps past the materialrules lookup
+    /// to 0x00753D5B, so the factor stays the FLD1 of 0x00753D22 whatever materialrules' row 0 holds.
     #[test]
     fn for_script_get_item_stat_0x00753ce0_material_0_skips_materialrules_row_0() {
         let tables = StatTables {
