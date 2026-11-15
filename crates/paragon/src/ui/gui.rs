@@ -1299,8 +1299,7 @@ fn refresh_tree(
     // 0x3273F70D, else "?(" and its Label, ")") and, with an item (the command's object 1, `GetItemById`), the item's
     // icon (`CCItem::GetIconName` 0x00743990, the +0x570 attribute) in place of the ability's Icon (0xBCDDB871); another
     // command its row's StrRef (0x406341BE, else "?(" Label ")") and Icon.
-    let shown = |command: Option<&paragon_core::CommandData>, items: &mut ItemCache| -> (String, String) {
-        let Some(c) = command else { return Default::default() };
+    let shown = |c: &paragon_core::CommandData, items: &mut ItemCache| -> (String, String) {
         let cell = |table: i32, row: i32, column: &str| install.0.worksheet_cell(table, row, column).ok();
         let number = |table, row, column: &str| cell(table, row, column).and_then(|c| c.number());
         let text = |table, row, column: &str| cell(table, row, column).and_then(|c| c.text().map(str::to_owned));
@@ -1342,13 +1341,17 @@ fn refresh_tree(
         let can_level_up =
             points > 0.0 || (paragon_core::property(w, id, 38, 1) > 0.0 && specialisation_open(w, &data, id));
         let layout = paragon_core::equipment_layout(&data, &o.tag); // 0x006A3EB0, called at 0x006AC064
+        let commands =
+            paragon_core::views::refresh_command_display_strings(o.current.as_ref(), &o.commands, &mut |c| {
+                shown(c, &mut item_names)
+            }); // CALL 0x0062FF67
         Some(Member {
             bases,
             quickbar_locked_out: paragon_core::quickbar_locked_out(w, id),
             // The command under way, and the first that waits (`PendingAction`: the game's showed an ability ordered
             // while the creature was knocked down; the queue's first, `std::list::front` of +0x2CC, 0x006AE550).
-            action: shown(o.current.as_ref(), &mut item_names),
-            pending: shown(o.commands.front(), &mut item_names),
+            action: commands.action,
+            pending: commands.pending,
             race: o.state.get("race").copied().unwrap_or(0),
             race_name: race_names
                 .entry(o.state.get("race").copied().unwrap_or(0))

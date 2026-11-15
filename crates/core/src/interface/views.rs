@@ -1165,6 +1165,29 @@ pub fn command_strings(
     )
 }
 
+/// The strings a creature's party bar entry shows for its commands (`CurrentAction` +0x654, `CurrentActionIcon` +0x688,
+/// `PendingAction` +0x6B0, `PendingActionIcon` +0x6E4), each a (name, icon).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CommandDisplayStrings {
+    pub action: (String, String),
+    pub pending: (String, String),
+}
+
+/// `CCCreature::RefreshCommandDisplayStrings` (0x006AE550): the command under way (`GetCurrentCommand` 0x0073C5F0) gives
+/// the current action's name and icon, and the front of the queue (+0x2CC, `std::list::front` 0x00697BF0) the pending
+/// one's. Where there is no command, the name and icon are blank (0x006AE5CF, 0x006AE703). `strings` gives a command's
+/// `GetDisplayName` and `GetIconName` ([`command_strings`]).
+pub fn refresh_command_display_strings(
+    current: Option<&crate::CommandData>,
+    queue: &std::collections::VecDeque<crate::CommandData>,
+    strings: &mut dyn FnMut(&crate::CommandData) -> (String, String),
+) -> CommandDisplayStrings {
+    CommandDisplayStrings {
+        action: current.map(&mut *strings).unwrap_or_default(), // 0x006AE581
+        pending: queue.front().map(strings).unwrap_or_default(), // 0x006AE632
+    }
+}
+
 /// The races' table (m2da_base 5), which `CCCreatureStats::SetRacialType` (0x00719EB0) looks the race's name up in
 /// (`GdaStore::FindTable(5)`).
 pub const RACES_TABLE: i32 = 5;
@@ -3385,7 +3408,10 @@ mod tests {
         assert_eq!(fill_of(300.0, 200.0), 1.0);
     }
 
-    use super::{COMMANDS_TABLE, FAILED_RACE_NAME, command_strings, race_name};
+    use super::{
+        COMMANDS_TABLE, CommandDisplayStrings, FAILED_RACE_NAME, command_strings, race_name,
+        refresh_command_display_strings,
+    };
     use std::collections::HashMap;
 
     /// `CCCreatureStats::SetRacialType` (0x00719EB0): the race's `Name` string id gives `RaceName` its text (empty where the
@@ -3479,6 +3505,76 @@ mod tests {
             ("string 9".into(), "item_icon".into())
         );
         assert_eq!(sheet.strings(&use_ability(31, vec![0]), None).0, "?(Lbl)");
+    }
+
+    /// A command's (name, icon) fixture: its type in each, as `GetDisplayName` and `GetIconName` would give.
+    fn kind_strings(c: &crate::CommandData) -> (String, String) {
+        (format!("name {}", c.kind), format!("icon {}", c.kind))
+    }
+
+    fn queue(kinds: &[i32]) -> std::collections::VecDeque<crate::CommandData> {
+        kinds.iter().map(|&k| command(k, vec![], vec![])).collect()
+    }
+
+    /// RefreshCommandDisplayStrings 0x006AE550: the command under way gives CurrentAction its display name (0x006AE58A)
+    /// and CurrentActionIcon its icon name (0x006AE5C0).
+    #[test]
+    fn refresh_command_display_strings_0x006ae550_shows_the_command_under_way() {
+        let current = command(3, vec![], vec![]);
+        let shown = refresh_command_display_strings(Some(&current), &queue(&[]), &mut kind_strings);
+        assert_eq!(shown.action, ("name 3".into(), "icon 3".into()));
+    }
+
+    /// 0x006AE5CF: with no command under way, CurrentAction and its icon are blank.
+    #[test]
+    fn refresh_command_display_strings_0x006ae550_blanks_the_action_with_none_under_way() {
+        let shown = refresh_command_display_strings(None, &queue(&[]), &mut kind_strings);
+        assert_eq!(shown.action, (String::new(), String::new()));
+    }
+
+    /// 0x006AE632 to 0x006AE6B9: the front of the queue gives PendingAction and its icon; a later command is not shown.
+    #[test]
+    fn refresh_command_display_strings_0x006ae550_shows_the_queues_front_as_pending() {
+        let current = command(3, vec![], vec![]);
+        let shown = refresh_command_display_strings(Some(&current), &queue(&[5, 6]), &mut kind_strings);
+        assert_eq!(shown.pending, ("name 5".into(), "icon 5".into()));
+    }
+
+    /// 0x006AE703: with an empty queue, PendingAction and its icon are blank.
+    #[test]
+    fn refresh_command_display_strings_0x006ae550_blanks_the_pending_with_an_empty_queue() {
+        let current = command(3, vec![], vec![]);
+        let shown = refresh_command_display_strings(Some(&current), &queue(&[]), &mut kind_strings);
+        assert_eq!(shown.pending, (String::new(), String::new()));
+    }
+
+    /// The two halves are independent: a waiting command with none under way shows a blank action and the waiting one
+    /// pending.
+    #[test]
+    fn refresh_command_display_strings_0x006ae550_writes_action_and_pending_independently() {
+        let shown = refresh_command_display_strings(None, &queue(&[5]), &mut kind_strings);
+        assert_eq!(
+            shown,
+            CommandDisplayStrings {
+                action: (String::new(), String::new()),
+                pending: ("name 5".into(), "icon 5".into()),
+            }
+        );
+    }
+
+    /// The strings come through `command_strings` (GetDisplayName 0x00744A80, GetIconName 0x00743B20): a pending command
+    /// whose row lacks DisplayInGUI shows blank, as one under way with it shows its row.
+    #[test]
+    fn refresh_command_display_strings_0x006ae550_takes_each_commands_display_name_and_icon() {
+        let sheet = Sheet::default()
+            .number(COMMANDS_TABLE, 1, "DisplayInGUI", 1.0)
+            .number(COMMANDS_TABLE, 1, "StrRef", 5.0)
+            .text(COMMANDS_TABLE, 1, "Icon", "ic_attack")
+            .number(COMMANDS_TABLE, 2, "DisplayInGUI", 0.0);
+        let current = command(1, vec![], vec![]);
+        let shown = refresh_command_display_strings(Some(&current), &queue(&[2]), &mut |c| sheet.strings(c, None));
+        assert_eq!(shown.action, ("string 5".into(), "ic_attack".into()));
+        assert_eq!(shown.pending, (String::new(), String::new()));
     }
 
     /// Another command shows its row's StrRef and Icon.
