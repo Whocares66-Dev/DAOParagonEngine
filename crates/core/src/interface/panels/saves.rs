@@ -473,6 +473,85 @@ mod tests {
         assert_eq!(kind_word(2), Some(336_243));
     }
 
+    /// `SaveLoadProxy::AddSaveFileInfo` (0x006CF550): each kind's word, by its strref (0x618DB, 0x52173, 0x6074A); a manual
+    /// save and any other kind none.
+    #[test]
+    fn add_save_file_info_0x006cf550_each_kind_has_its_word() {
+        assert_eq!(kind_word(0), None);
+        assert_eq!(kind_word(1), Some(0x618DB));
+        assert_eq!(kind_word(2), Some(0x52173));
+        assert_eq!(kind_word(3), Some(0x6074A));
+        assert_eq!(kind_word(4), None);
+    }
+
+    /// 0x006CF550: ` (<number>) - ` (0x00B10F74) follows the word only where its text is not empty (0x006CF85D).
+    #[test]
+    fn add_save_file_info_0x006cf550_the_number_follows_a_word_only() {
+        assert_eq!(list_name("Quick Save", 1, "Camp", "", "x.das"), "Quick Save (1) - Camp");
+        assert_eq!(
+            list_name("Post-Campaign Save", 12, "", "Denerim", "x.das"),
+            "Post-Campaign Save (12) - Denerim"
+        );
+        assert_eq!(list_name("", 7, "Camp", "", "x.das"), "Camp", "no word: no number");
+    }
+
+    /// 0x006CF550: the save's own name first, else the area's, else the file name passed in (0x006CF7CD..0x006CF84D).
+    #[test]
+    fn add_save_file_info_0x006cf550_name_then_area_then_file() {
+        assert_eq!(
+            list_name("", 3, "Before the tower", "The Fade", "a.das"),
+            "Before the tower"
+        );
+        assert_eq!(list_name("", 3, "", "The Fade", "a.das"), "The Fade");
+        assert_eq!(list_name("", 3, "", "", "a.das"), "a.das");
+        assert_eq!(list_name("Auto-save", 3, "", "", "a.das"), "Auto-save (3) - a.das");
+    }
+
+    /// 0x006CF550 with no metadata: the file name after the same word and number (0x006CF9F0); Paragon's empty metadata
+    /// gives it.
+    #[test]
+    fn add_save_file_info_0x006cf550_no_metadata_lists_the_file() {
+        assert_eq!(list_name("", 1, "", "", "savegame.das"), "savegame.das");
+        assert_eq!(
+            list_name("Auto-save", 1, "", "", "savegame.das"),
+            "Auto-save (1) - savegame.das"
+        );
+    }
+
+    /// 0x006CF550: the story is read in the load mode alone (0x006CF8FC).
+    #[test]
+    fn add_save_file_info_0x006cf550_story_in_load_mode_only() {
+        assert!(story_listed(MODE_LOAD));
+        assert!(!story_listed(MODE_SAVE));
+        assert!(!story_listed(MODE_NONE));
+    }
+
+    /// 0x006CF550: an entry goes before the first one strictly older, so the list runs newest first.
+    #[test]
+    fn add_save_file_info_0x006cf550_newest_first() {
+        let at = |at| SaveEntry {
+            at,
+            ..Default::default()
+        };
+        let mut saves = [at(5), at(9), at(1), at(7)];
+        newest_first(&mut saves);
+        assert_eq!(saves.map(|e| e.at), [9, 7, 5, 1]);
+    }
+
+    /// 0x006CF550: an entry as old as one listed goes after it (the strict tests at 0x006CFAA0 and 0x006CFAAE), so equal
+    /// times keep the order they were gathered in.
+    #[test]
+    fn add_save_file_info_0x006cf550_equal_times_keep_their_order() {
+        let at = |at, slot| SaveEntry {
+            at,
+            slot,
+            ..Default::default()
+        };
+        let mut saves = [at(4, 1), at(4, 2), at(6, 3), at(4, 4)];
+        newest_first(&mut saves);
+        assert_eq!(saves.map(|e| e.slot), [3, 1, 2, 4]);
+    }
+
     #[test]
     fn the_originals_folders_are_told_by_their_prefix() {
         assert_eq!(original_folder("Slot_4"), Some((10, 4)));
