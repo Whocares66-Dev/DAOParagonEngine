@@ -7976,3 +7976,146 @@ fn command_move_away_from_object_0x0066f430_always_sets_flag_5() {
         assert_eq!(flags, [false, run == 1, false, false, false, true], "run {run}");
     }
 }
+
+/// CommandFly run for `c` with the cells `cells` (the top first) and the call's argument count `args`: the script's
+/// result and the stack `ScriptCommand::COMMANDFLY` (0x0066F5C0) leaves.
+fn fly_run(w: &mut World, c: u32, cells: &[Value], args: u8) -> (Result<(), String>, Vec<Value>) {
+    use crate::vm::machine::{Op, Script};
+    let mut ops: Vec<Op> = cells.iter().rev().cloned().map(Op::Const).collect();
+    ops.push(Op::Action {
+        command: COMMAND_FLY,
+        args,
+    });
+    ops.push(Op::Retn);
+    let script = std::sync::Arc::new(Script::assemble("test", ops));
+    let mut machine = Machine::default();
+    machine.caller = c;
+    let result = machine.run(&script, &mut Functions::new(w)).map_err(|e| e.to_string());
+    (result, machine.stack().to_vec())
+}
+
+/// A creature at (1, 2, 3) oriented (0, -1, 0.5), and its location as GetLocation (0x0065B2A0) gives it.
+fn fly_place(w: &mut World) -> (u32, Value) {
+    let c = creature(w);
+    let o = w.get_mut(c).unwrap();
+    o.position = Vec3::new(1.0, 2.0, 3.0);
+    o.orientation = Vec3::new(0.0, -1.0, 0.5);
+    let here = call(w, c, GET_LOCATION, &[O(c)]).remove(0);
+    (c, here)
+}
+
+/// The command CommandFly (0x0066F5C0) pushes for the location `here` and the int `flag`, as the shipped scripts call it.
+fn fly(w: &mut World, c: u32, here: &Value, flag: i32) -> CommandData {
+    let (result, mut stack) = fly_run(w, c, &[here.clone(), I(flag)], 2);
+    result.unwrap();
+    command(w, &stack.remove(0))
+}
+
+/// CommandFly (0x0066F5C0): the location is popped first (`StackPopEngineStructure(1, ..)` at 0x0066F607); none there
+/// ends the handler with -0x27F (0x0066F610) and pushes nothing: the script fails.
+#[test]
+fn command_fly_0x0066f5c0_fails_the_script_without_a_location() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    assert!(fly_run(&mut w, c, &[], 1).0.is_err());
+    assert!(fly_run(&mut w, c, &[], 2).0.is_err());
+}
+
+/// CommandFly (0x0066F5C0): with more than one argument (`JLE` at 0x0066F631) the int is popped after the location
+/// (0x0066F63E), and its failed pop fails the script (`JZ` at 0x0066F645); with one, nothing more is popped and the
+/// cell beneath the location stays, flag 0 clear (the int's 0 at 0x0066F62D).
+#[test]
+fn command_fly_0x0066f5c0_pops_the_int_only_for_more_than_one_argument() {
+    let mut w = World::default();
+    let (c, here) = fly_place(&mut w);
+    let (result, stack) = fly_run(&mut w, c, &[here.clone(), I(1)], 2);
+    assert!(result.is_ok(), "{result:?}");
+    assert_eq!(stack.len(), 1, "{stack:?}");
+    assert_eq!(command(&w, &stack[0]).flags, [true]);
+
+    let (result, stack) = fly_run(&mut w, c, &[here.clone(), I(1)], 1);
+    assert!(result.is_ok(), "{result:?}");
+    assert_eq!(stack.len(), 2, "{stack:?}");
+    assert_eq!(stack[0], I(1));
+    assert_eq!(command(&w, &stack[1]).flags, [false]);
+
+    assert!(fly_run(&mut w, c, &[here], 2).0.is_err());
+}
+
+/// CommandFly (0x0066F5C0): the type is 0x2A, Fly (`Command::SetType(0x2a)` at 0x0066F665).
+#[test]
+fn command_fly_0x0066f5c0_makes_a_fly_command() {
+    let mut w = World::default();
+    let (c, here) = fly_place(&mut w);
+    assert_eq!(FLY, 0x2A);
+    assert_eq!(fly(&mut w, c, &here, 0).kind, FLY);
+}
+
+/// CommandFly (0x0066F5C0): the command is static (+0xC = 1 at 0x0066F66C), whatever the flag.
+#[test]
+fn command_fly_0x0066f5c0_is_static() {
+    let mut w = World::default();
+    let (c, here) = fly_place(&mut w);
+    assert!(fly(&mut w, c, &here, 0).is_static);
+    assert!(fly(&mut w, c, &here, 1).is_static);
+}
+
+/// CommandFly (0x0066F5C0): vector 0 is the location's position (`SetVector(0, ..)` at 0x0066F6B8) and vector 1 its
+/// orientation vector as it is, unnormalized (`SetVector(1, ..)` at 0x0066F6DF), as the exe's block holds them.
+#[test]
+fn command_fly_0x0066f5c0_keeps_the_position_and_raw_orientation_as_vectors_0_and_1() {
+    let mut w = World::default();
+    let (c, here) = fly_place(&mut w);
+    let got = fly(&mut w, c, &here, 0);
+    let l = got.location.unwrap();
+    assert_eq!(l.position, Vec3::new(1.0, 2.0, 3.0));
+    assert_eq!(l.vector(), Vec3::new(0.0, -1.0, 0.5));
+    assert_eq!(
+        got.to_saved().data.vectors,
+        [Vec3::new(1.0, 2.0, 3.0), Vec3::new(0.0, -1.0, 0.5)]
+    );
+    assert!(got.to_saved().data.objects.is_empty());
+}
+
+/// CommandFly (0x0066F5C0): flag 0 is the int tested against 0 (`SETNZ` at 0x0066F6EC, `SetFlag(0, ..)` at
+/// 0x0066F6F1), the only flag.
+#[test]
+fn command_fly_0x0066f5c0_sets_flag_0_for_a_nonzero_int() {
+    let mut w = World::default();
+    let (c, here) = fly_place(&mut w);
+    assert_eq!(fly(&mut w, c, &here, 0).flags, [false]);
+    assert_eq!(fly(&mut w, c, &here, 1).flags, [true]);
+    assert_eq!(fly(&mut w, c, &here, 5).flags, [true]);
+    assert_eq!(fly(&mut w, c, &here, -1).flags, [true]);
+}
+
+/// CommandFly (0x0066F5C0): the handler sets the two vectors and flag 0 alone: no ints, floats, objects or strings.
+#[test]
+fn command_fly_0x0066f5c0_carries_nothing_but_its_vectors_and_flag() {
+    let mut w = World::default();
+    let (c, here) = fly_place(&mut w);
+    let got = fly(&mut w, c, &here, 1);
+    let saved = got.to_saved().data;
+    assert!(saved.ints.is_empty() && saved.floats.is_empty(), "{saved:?}");
+    assert!(saved.objects.is_empty() && saved.strings.is_empty(), "{saved:?}");
+    assert!(got.locations.is_empty() && !got.player_issued);
+}
+
+/// CommandFly (0x0066F5C0): each call a new command (`CommandPool::New` at 0x0066F656) with its own sequence number,
+/// pushed as a command (`StackPushEngineStructure(2, ..)` at 0x0066F702) and queued on nothing.
+#[test]
+fn command_fly_0x0066f5c0_makes_a_new_command_each_call() {
+    let mut w = World::default();
+    let (c, here) = fly_place(&mut w);
+    let (_, stack) = fly_run(&mut w, c, &[here.clone(), I(0)], 2);
+    assert!(
+        matches!(stack[..], [Value::Engine(Engine { kind: COMMAND, .. })]),
+        "{stack:?}"
+    );
+    let a = command(&w, &stack[0]);
+    let b = fly(&mut w, c, &here, 0);
+    assert_ne!(a.id, 0);
+    assert_ne!(a.id, b.id);
+    let o = w.get(c).unwrap();
+    assert!(o.commands.is_empty() && o.current.is_none());
+}
