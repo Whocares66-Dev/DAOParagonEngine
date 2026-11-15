@@ -1885,6 +1885,11 @@ pub struct World {
     /// the set's name. The host's audio takes them, reads the project's `Disable2DAProbabilities` and raises the creature's
     /// flag (+0x969, 0x006BD1EB) at once, before any bark.
     pub sound_set_loads: Vec<(u32, String)>,
+    /// Sound sets whose project a creature lets go (`SoundManager::UnloadProject` 0x005B8630): the set
+    /// `ForScript_SetSoundSet` replaces (0x006BD14D) and a destroyed creature's (`~CCCreature`, 0x006BB3E4). Each with
+    /// the number of `sound_set_loads` asked before it, which keeps the calls' order
+    /// ([`crate::sound_set::project_steps`]). The host's audio takes them with the loads.
+    pub sound_set_unloads: Vec<(usize, String)>,
     /// Temporary camera shake effects applied (the holder and the effect: duration in its +0x2C, four floats of its script
     /// arguments, `ApplyCameraShake` 0x0079F300 through `CCObject::ApplyCameraShake` 0x00695FE0): the host starts the shake
     /// ([`crate::camera::CameraShake::apply_camera_shake`]).
@@ -2048,6 +2053,7 @@ impl Default for World {
             instant_visuals: Vec::new(),
             vfx_places: Vec::new(),
             sound_set_loads: Vec::new(),
+            sound_set_unloads: Vec::new(),
             camera_shakes: Vec::new(),
             appear_clips: Vec::new(),
             applied_visuals: Vec::new(),
@@ -4122,6 +4128,16 @@ impl World {
         // visual effects are stopped gracefully (`RemoveEffectsOfObject(id, true)` 0x0079EC20, ~CCObject's at 0x0069A440). A
         // creature's are destroyed at once before that (`~CCCreature` passes false, `PUSH EBX` at 0x006BB373, CALL 0x006BB37C).
         self.vfx_removals.push((id, o.kind != ObjectType::Creature));
+        // A creature that has a sound set (+0x980, its name's length, tested at 0x006BB3CD) lets its project go
+        // (`SoundManager::UnloadProject` 0x005B8630, CALL 0x006BB3E4).
+        if o.kind == ObjectType::Creature
+            && let Some(set) = o
+                .strings
+                .get(crate::world::creature::SOUND_SET)
+                .filter(|s| !s.is_empty())
+        {
+            self.sound_set_unloads.push((self.sound_set_loads.len(), set.clone()));
+        }
         self.visible_order.retain(|&v| v != id);
         // ~CCObject (0x0069A140): each object attached to it (the +0x108 list, an area of effect an effect of another made)
         // has its link to its owner (+0x118) set to -1; it is taken off its own owner's list, which is derived from the

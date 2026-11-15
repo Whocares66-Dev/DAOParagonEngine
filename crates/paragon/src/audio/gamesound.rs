@@ -421,10 +421,25 @@ fn script_requests(
     let _phase = daolib_sys::profile::phase("sys gamesound::script_requests");
     started.0.retain(|(_, v)| mixer.alive(*v));
     // The sets `SetSoundSet` (0x006BD0E0) assigned: each project's `Disable2DAProbabilities` raises the creature's flag
-    // (+0x969) at the assignment (0x006BD1EB), never lowered, before any of this frame's barks.
-    for (creature, set) in std::mem::take(&mut world.0.sound_set_loads) {
-        if load_sound_set(&mixer.bank, &set.to_ascii_lowercase()) {
-            paragon_core::set_ignores_2da_probabilities(&mut world.0, creature); // 0x006BD1ED
+    // (+0x969) at the assignment (0x006BD1EB), never lowered, before any of this frame's barks. The manager holds each
+    // project once per load (0x005BA220) and lets it go, its shuffle bags with it, at its last unload (0x005B8630): the
+    // set a creature left or was destroyed with, in the order the calls were made.
+    let steps = paragon_core::sound_set::project_steps(
+        std::mem::take(&mut world.0.sound_set_loads),
+        std::mem::take(&mut world.0.sound_set_unloads),
+    );
+    for step in steps {
+        match step {
+            paragon_core::sound_set::ProjectStep::Unload(set) => {
+                bags.unload_project(&set.trim().to_ascii_lowercase());
+            }
+            paragon_core::sound_set::ProjectStep::Load(creature, set) => {
+                let lower = set.to_ascii_lowercase();
+                bags.load_project(lower.trim(), mixer.bank.project(&lower).is_some());
+                if load_sound_set(&mixer.bank, &lower) {
+                    paragon_core::set_ignores_2da_probabilities(&mut world.0, creature); // 0x006BD1ED
+                }
+            }
         }
     }
     if world.0.interface.sounds.is_empty() {

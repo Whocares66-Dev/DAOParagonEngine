@@ -526,7 +526,8 @@ pub const DEFAULT_SOUND_SET: &str = "default_sound_set";
 /// nothing when the name is the creature's set already (0x004C0DE0 at 0x006BD12D, exact and case-sensitive); else
 /// the name stored as given (+0x96C, 0x006BD155) and, with `default`, as the default too (+0x988, 0x006BD16B). Both
 /// stores come before the project load (0x005BA220 at 0x006BD182), so a failed load leaves them; the load is handed to the
-/// host's audio (`World::sound_set_loads`), which raises `Disable2DAProbabilities` (0x006BD1EB) then, not at a bark. Its callers: SetSoundSet
+/// host's audio (`World::sound_set_loads`), which raises `Disable2DAProbabilities` (0x006BD1EB) then, not at a bark. The set
+/// replaced is unloaded before it (0x005B8630 at 0x006BD14D, `World::sound_set_unloads`). Its callers: SetSoundSet
 /// (182, `ScriptCommand::SETSOUNDSET` 0x00664350) with `default`; the template load (`load_sound_set`); the save load
 /// (0x006BE980: SavegameDefaultSoundSet 16952 into +0x988, then SavegamePlayerSoundSet 16951 through this call without
 /// `default`); the GUI's SetSoundSetMessage (0x0060B9C0, directly) without it; the creature's message handler
@@ -539,9 +540,14 @@ pub fn set_sound_set(world: &mut crate::world::World, creature: u32, name: &str,
     if x.strings.get(SOUND_SET).map_or("", String::as_str) == name {
         return;
     }
-    x.strings.insert(SOUND_SET, name.to_owned());
+    let replaced = x.strings.insert(SOUND_SET, name.to_owned());
     if default {
         x.strings.insert(DEFAULT_SOUND_SET, name.to_owned());
+    }
+    // The set it had (+0x980 not 0, 0x006BD13C) lets its project go first (`SoundManager::UnloadProject` 0x005B8630, CALL
+    // 0x006BD14D, before the stores): the host's audio, ahead of the load below.
+    if let Some(old) = replaced.filter(|old| !old.is_empty()) {
+        world.sound_set_unloads.push((world.sound_set_loads.len(), old));
     }
     // An empty name loads nothing (0x006BD173); else the project's load and its `Disable2DAProbabilities` test, the host's
     // audio, at the assignment.
@@ -2752,6 +2758,51 @@ mod tests {
             [(c, "ss_first".to_owned()), (c, "ss_second".to_owned())]
         );
         assert_eq!(super::sound_set(&w, c), "");
+    }
+
+    /// `SoundManager::UnloadProject` 0x005B8630 as the creature calls it: `ForScript_SetSoundSet` unloads the set it
+    /// replaces (0x006BD14D) before it loads the new one (0x006BD182), a creature with no set (+0x980 zero, 0x006BD13C)
+    /// unloading nothing, and the same name again (0x006BD134) nothing; the destructor unloads the set the creature has
+    /// (0x006BB3E4), none where it has none (0x006BB3CD).
+    #[test]
+    fn unload_project_0x005b8630_the_creature_unloads_the_set_it_leaves_before_the_next_load() {
+        use crate::sound_set::{ProjectStep, project_steps};
+        let mut w = World::default();
+        let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
+        let bare = w.add(ObjectType::Creature, "bare", "bare", w.module(), Vec3::ZERO);
+        super::set_sound_set(&mut w, c, "ss_a", false);
+        assert!(w.sound_set_unloads.is_empty(), "no set before: nothing to unload");
+        super::set_sound_set(&mut w, c, "ss_a", true);
+        assert!(w.sound_set_unloads.is_empty(), "the same name: nothing done");
+        super::set_sound_set(&mut w, c, "ss_b", false);
+        w.destroy(bare);
+        w.destroy(c);
+        let steps = project_steps(
+            std::mem::take(&mut w.sound_set_loads),
+            std::mem::take(&mut w.sound_set_unloads),
+        );
+        assert_eq!(
+            steps,
+            [
+                ProjectStep::Load(c, "ss_a".to_owned()),
+                ProjectStep::Unload("ss_a".to_owned()),
+                ProjectStep::Load(c, "ss_b".to_owned()),
+                ProjectStep::Unload("ss_b".to_owned()),
+            ]
+        );
+    }
+
+    /// 0x006BD14D with 0x006BD173: a set replaced by the empty name is unloaded and nothing is loaded; the creature then
+    /// has no set, and its destruction unloads nothing more (0x006BB3CD).
+    #[test]
+    fn unload_project_0x005b8630_a_set_cleared_is_unloaded_once() {
+        let mut w = World::default();
+        let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
+        super::set_sound_set(&mut w, c, "ss_a", false);
+        super::set_sound_set(&mut w, c, "", false);
+        w.destroy(c);
+        assert_eq!(w.sound_set_loads, [(c, "ss_a".to_owned())]);
+        assert_eq!(w.sound_set_unloads, [(1, "ss_a".to_owned())]);
     }
 
     /// A creature's default sound set (+0x988), `None` where nothing stored one.
