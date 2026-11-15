@@ -7606,6 +7606,123 @@ mod tests {
         assert!(view.keeps_in_view(Vec2::ZERO, Vec2::ZERO, &alone));
     }
 
+    /// A tactical view whose creature stands far off (1000, 1000), and the first y along x 0 that the camera at the origin
+    /// does not show, found in 1 cm steps.
+    fn far_creature_and_edge() -> (View, f32) {
+        let view = tactical_view(Vec3::new(1000.0, 1000.0, 0.0));
+        let frame = view.camera(Vec2::ZERO);
+        let mut edge = 0.0;
+        while view.on_screen(&frame, Vec3::new(0.0, edge, 0.0), NO_MARGIN) {
+            edge += 0.01;
+            assert!(edge < 100.0, "no edge found");
+        }
+        (view, edge)
+    }
+
+    /// `PartyInView` 0x00770230 (0x007702DC..0x00770332): the creature on the screen answers true, with no member at all.
+    #[test]
+    fn party_in_view_0x00770230_the_creature_on_the_screen_is_enough() {
+        let view = tactical_view(Vec3::ZERO);
+        assert!(view.party_in_view(Vec2::ZERO, None, &[], &[]));
+    }
+
+    /// `PartyInView` (0x0077033D..0x007703CD): with the creature off the screen, any member on it answers true, wherever
+    /// it stands in the list.
+    #[test]
+    fn party_in_view_0x00770230_a_member_on_the_screen_answers_true() {
+        let (view, _) = far_creature_and_edge();
+        let off = (Vec3::new(500.0, 500.0, 0.0), true);
+        let on = (Vec3::ZERO, false);
+        let spaces = [MEMBER_SPACE; 2];
+        assert!(view.party_in_view(Vec2::ZERO, None, &[off, on], &spaces));
+        assert!(view.party_in_view(Vec2::ZERO, None, &[on, off], &spaces));
+    }
+
+    /// `PartyInView` (0x007703E5): the creature off the screen and every member off it, or no member, answers false.
+    #[test]
+    fn party_in_view_0x00770230_no_one_on_the_screen_answers_false() {
+        let (view, _) = far_creature_and_edge();
+        assert!(!view.party_in_view(Vec2::ZERO, None, &[], &[]));
+        let off = [
+            (Vec3::new(500.0, 500.0, 0.0), true),
+            (Vec3::new(-500.0, 0.0, 0.0), true),
+        ];
+        assert!(!view.party_in_view(Vec2::ZERO, None, &off, &[MEMBER_SPACE; 2]));
+    }
+
+    /// `PartyInView` (0x0077023E): with no trial offset there is no push: a member just past the edge is off the screen,
+    /// however wide it is.
+    #[test]
+    fn party_in_view_0x00770230_no_trial_pushes_nothing() {
+        let (view, edge) = far_creature_and_edge();
+        let member = (Vec3::new(0.0, edge + 0.1, 0.0), true);
+        assert!(!view.party_in_view(Vec2::ZERO, None, &[member], &[10.0]));
+    }
+
+    /// `PartyInView` (0x007702E8..0x0077031F): with a trial focus each one is pushed its PersonalSpace and `MEMBER_MARGIN`
+    /// toward the last focus: a member past the edge by less than that counts, by more it does not, and a wider member is
+    /// pushed further.
+    #[test]
+    fn party_in_view_0x00770230_a_trial_pushes_each_its_space_and_the_margin() {
+        let (view, edge) = far_creature_and_edge();
+        let reach = MEMBER_SPACE + MEMBER_MARGIN;
+        let last = Vec2::new(0.0, -10.0);
+        let at = |past: f32, space: f32| {
+            view.party_in_view(
+                last,
+                Some(Vec2::ZERO),
+                &[(Vec3::new(0.0, edge + past, 0.0), true)],
+                &[space],
+            )
+        };
+        assert!(at(reach - 0.05, MEMBER_SPACE));
+        assert!(!at(reach + 0.05, MEMBER_SPACE));
+        assert!(at(reach + 0.05, MEMBER_SPACE + 0.1));
+    }
+
+    /// `PartyInView` (0x0077028A..0x007702CC): the way is normalised, so the push is the same however far the last focus
+    /// is from the trial.
+    #[test]
+    fn party_in_view_0x00770230_the_push_does_not_grow_with_the_way() {
+        let (view, edge) = far_creature_and_edge();
+        let reach = MEMBER_SPACE + MEMBER_MARGIN;
+        let at = |last: Vec2, past: f32| {
+            view.party_in_view(
+                last,
+                Some(Vec2::ZERO),
+                &[(Vec3::new(0.0, edge + past, 0.0), true)],
+                &[MEMBER_SPACE],
+            )
+        };
+        for last in [Vec2::new(0.0, -1.0), Vec2::new(0.0, -100.0)] {
+            assert!(at(last, reach - 0.05), "{last:?}");
+            assert!(!at(last, reach + 0.05), "{last:?}");
+        }
+    }
+
+    /// `PartyInView` (0x007702B5..0x007702C0): a way no longer than `MIN_WAY` (the trial at the last focus) pushes
+    /// nothing: the member is tested at its own place.
+    #[test]
+    fn party_in_view_0x00770230_a_way_too_short_pushes_nothing() {
+        let (view, edge) = far_creature_and_edge();
+        let member = (Vec3::new(0.0, edge + 0.1, 0.0), true);
+        assert!(!view.party_in_view(Vec2::ZERO, Some(Vec2::ZERO), &[member], &[10.0]));
+        assert!(view.party_in_view(Vec2::ZERO, Some(Vec2::ZERO), &[(Vec3::ZERO, true)], &[MEMBER_SPACE]));
+    }
+
+    /// `PlayerPan` (0x007703F0) on `PartyInView`'s answer for the trial pan: a pan that would leave no one on the screen is
+    /// dropped, and its grab with it.
+    #[test]
+    fn party_in_view_0x00770230_decides_player_pans_trial() {
+        let held = Vec2::new(1.0, 0.0);
+        let lost = panned(None, false, held, Vec2::new(0.0, 200.0));
+        assert_eq!(lost.pan, held);
+        assert!(lost.grab.is_none());
+        let kept = panned(None, false, held, Vec2::new(1.0, 3.0));
+        assert_eq!(kept.pan, Vec2::new(1.0, 3.0));
+        assert!(kept.grab.is_some());
+    }
+
     fn screen_point(view: &View, px: f32, py: f32) -> Vec3 {
         let half = (view.fov / 2.0).tan();
         Vec3::new((px / 400.0 - 1.0) * half * 2.0, 1.0, (1.0 - py / 200.0) * half)
