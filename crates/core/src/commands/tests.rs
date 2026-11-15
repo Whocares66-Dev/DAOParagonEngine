@@ -720,6 +720,77 @@ fn getcommandtype_0x0066eba0_leaves_the_command_as_it_is() {
     );
 }
 
+/// GETCOMMANDPRIORITY (0x0066EC10): 0 pushed as it stands (`PUSH 0x0` at 0x0066EC42), nothing of the command read: a
+/// constructor's, a static one under way, a queued one and a player's order alike.
+#[test]
+fn getcommandpriority_0x0066ec10_is_0_for_any_command() {
+    use crate::vm::commands::GET_COMMAND_PRIORITY;
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let wait = call(&mut w, c, COMMAND_WAIT, &[F(1.0)]).remove(0);
+    let attack = call(&mut w, c, COMMAND_ATTACK, &[O(c), I(1)]).remove(0);
+    let here = call(&mut w, c, GET_LOCATION, &[O(c)]).remove(0);
+    let fly = call(&mut w, c, COMMAND_FLY, &[here]).remove(0);
+    call(&mut w, c, ADD_COMMAND, &[O(c), fly, I(0), I(1), I(0)]);
+    w.start_next(c);
+    let current = call(&mut w, c, GET_CURRENT_COMMAND, &[O(c)]).remove(0);
+    assert!(command(&w, &current).is_static);
+    queue_player_command(
+        &mut Functions::new(&mut w),
+        c,
+        CommandData {
+            kind: WAIT,
+            floats: vec![2.0],
+            ..CommandData::default()
+        },
+        false,
+    );
+    let order = call(&mut w, c, GET_COMMAND_BY_INDEX, &[O(c), I(0)]).remove(0);
+    assert!(command(&w, &order).player_issued);
+    for v in [wait, attack, current, order] {
+        assert_eq!(call(&mut w, c, GET_COMMAND_PRIORITY, &[v]), [I(0)]);
+    }
+}
+
+/// GETCOMMANDPRIORITY (0x0066EC10): a null command pushes the same 0, no read of it to skip.
+#[test]
+fn getcommandpriority_0x0066ec10_a_null_command_pushes_0() {
+    use crate::vm::commands::GET_COMMAND_PRIORITY;
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let none = call(&mut w, c, GET_CURRENT_COMMAND, &[O(c)]).remove(0);
+    assert_eq!(call(&mut w, c, GET_COMMAND_PRIORITY, &[none]), [I(0)]);
+    let null = Value::Engine(Engine { kind: COMMAND, id: 0 });
+    assert_eq!(call(&mut w, c, GET_COMMAND_PRIORITY, &[null]), [I(0)]);
+}
+
+/// GETCOMMANDPRIORITY (0x0066EC10): the command is popped (0x0066EC29) and one int alone pushed (0x0066EC44).
+#[test]
+fn getcommandpriority_0x0066ec10_pops_the_command_and_pushes_one_int() {
+    use crate::vm::commands::GET_COMMAND_PRIORITY;
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let wait = call(&mut w, c, COMMAND_WAIT, &[F(1.0)]).remove(0);
+    let stack = call(&mut w, c, GET_COMMAND_PRIORITY, &[wait]);
+    assert_eq!(stack, [I(0)]);
+}
+
+/// GETCOMMANDPRIORITY (0x0066EC10): the handler's copy is only released (0x0066EC5E): the script's command and its
+/// queued copy are as they were.
+#[test]
+fn getcommandpriority_0x0066ec10_leaves_the_command_as_it_is() {
+    use crate::vm::commands::GET_COMMAND_PRIORITY;
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let wait = call(&mut w, c, COMMAND_WAIT, &[F(3.0)]).remove(0);
+    add(&mut w, c, &wait);
+    let before = command(&w, &wait);
+    let queued_before = w.get(c).unwrap().commands.clone();
+    call(&mut w, c, GET_COMMAND_PRIORITY, std::slice::from_ref(&wait));
+    assert_eq!(command(&w, &wait), before);
+    assert_eq!(w.get(c).unwrap().commands, queued_before);
+}
+
 #[test]
 fn queue_indices_are_their_low_16_bits() {
     let mut w = World::default();
