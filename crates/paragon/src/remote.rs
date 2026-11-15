@@ -487,12 +487,12 @@ fn travel(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let install = world.resource::<crate::world::level::Install>().0.clone();
     let mut script = world.resource_mut::<ScriptWorld>();
     if let Some(hint) = hint {
-        // As SetLoadHint resolves it at the call (0x00660F8A): the row's StrRef, none for a row not found.
-        let strref = install
-            .worksheet_cell(table as i32, hint as i32, "StrRef")
-            .ok()
-            .and_then(|c| c.number());
-        script.0.interface.load_hint = strref.filter(|id| *id > 0.0).map(|id| id as u32);
+        // As SetLoadHint resolves it at the call (core's `set_load_hint`, 0x00660EE0): the row's StrRef, the earlier hint
+        // kept for a table or row not found.
+        let data = crate::scripting::install_data::InstallData::new(&install, None);
+        if let Some(strref) = paragon_core::set_load_hint(&data, table as i32, hint as i32) {
+            script.0.interface.load_hint = Some(strref);
+        }
     }
     script.0.area_transition = Some((area.to_owned(), waypoint.to_owned()));
     Ok(json!({ "area": area, "waypoint": waypoint }))

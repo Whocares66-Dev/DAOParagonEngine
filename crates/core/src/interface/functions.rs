@@ -164,6 +164,10 @@ pub fn set_death_hint(data: &dyn crate::world::game::Data, table: i32, hint: i32
 /// +0x28, `CALL EDX` at 0x00660FA2), the value handed to `LocString::LocString` (0x004D1C70) as it was read, 0 and negative
 /// ones too, and on to the Loading scene's text (`ForScript_SetLoadHint` 0x00652730). None, and the earlier hint stays,
 /// when the install has no such table (`JZ` at 0x00660F8A) or the getter finds no such row or cell (`JZ` at 0x00660FA6).
+///
+/// Left: the Loading scene's lookup (scene 0x0E by the GUI manager's slot +0x60, `JZ` at 0x00660F74), a scene the client
+/// always holds; the hint is `Interface::load_hint` here, the StrRef itself, as the LocString keeps the id for the
+/// loading screen to read its text. The temporary's destructor (0x004C0DB0, 0x00660FD2) frees memory alone.
 pub fn set_load_hint(data: &dyn crate::world::game::Data, table: i32, hint: i32) -> Option<u32> {
     data.m2da_int_hashed(table, STRREF_HASH as i32, hint)
         .map(|strref| strref as u32)
