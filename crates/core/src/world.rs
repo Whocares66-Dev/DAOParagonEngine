@@ -8373,6 +8373,73 @@ mod tests {
         assert_eq!(speakers, [0, 0]);
     }
 
+    /// `Journal::BeginConversationRecord` (0x006F4A40): a new empty record goes in at index 0 (InsertAt at 0x006F4AB0), the
+    /// records there following it unchanged and in order.
+    #[test]
+    fn begin_conversation_record_0x006f4a40_puts_an_empty_record_first() {
+        let mut journal = crate::Journal::default();
+        journal.begin_conversation();
+        journal.add_conversation_line(1, 2);
+        journal.begin_conversation();
+        journal.add_conversation_line(3, 4);
+        journal.begin_conversation();
+        let expected: Vec<Vec<[u32; 3]>> = vec![vec![], vec![[3, 4, 0]], vec![[1, 2, 0]]];
+        assert_eq!(journal.conversations, expected);
+    }
+
+    /// `Journal::BeginConversationRecord` (0x006F4A40): past the cap (+0x1E8, 25 from 0x006F6350; `JBE` at 0x006F4AD9) the last
+    /// record, the oldest, is dropped until the cap is held, so the newest 25 stay.
+    #[test]
+    fn begin_conversation_record_0x006f4a40_drops_the_oldest_past_the_cap() {
+        let mut journal = crate::Journal::default();
+        for i in 0..=super::JOURNAL_CONVERSATIONS as u32 {
+            journal.begin_conversation();
+            journal.add_conversation_line(i, i);
+        }
+        assert_eq!(journal.conversations.len(), super::JOURNAL_CONVERSATIONS);
+        let newest = super::JOURNAL_CONVERSATIONS as u32;
+        assert_eq!(journal.conversations[0], [[newest, newest, 0]]);
+        assert_eq!(journal.conversations[super::JOURNAL_CONVERSATIONS - 1], [[1u32, 1, 0]]);
+    }
+
+    /// `Journal::BeginConversationRecord` (0x006F4A40): at the cap after the insert none is dropped (`JBE` at 0x006F4AD9 taken).
+    #[test]
+    fn begin_conversation_record_0x006f4a40_keeps_all_up_to_the_cap() {
+        let mut journal = crate::Journal::default();
+        for i in 0..super::JOURNAL_CONVERSATIONS as u32 {
+            journal.begin_conversation();
+            journal.add_conversation_line(i, i);
+        }
+        assert_eq!(journal.conversations.len(), super::JOURNAL_CONVERSATIONS);
+        assert_eq!(journal.conversations[super::JOURNAL_CONVERSATIONS - 1], [[0u32, 0, 0]]);
+    }
+
+    /// `Journal::BeginConversationRecord` (0x006F4A40): the record it begins is element 0, the one `AddConversationLine`
+    /// (0x006F25E0) and `AddPlayerConversationLine` (0x006F26B0) add to next, not the one before it.
+    #[test]
+    fn begin_conversation_record_0x006f4a40_takes_the_lines_that_follow() {
+        let mut journal = crate::Journal::default();
+        journal.begin_conversation();
+        journal.add_conversation_line(1, 2);
+        journal.begin_conversation();
+        journal.add_conversation_line(3, 4);
+        journal.add_player_line(5);
+        assert_eq!(journal.conversations[0], [[3u32, 4, 0], [0, 5, 1]]);
+        assert_eq!(journal.conversations[1], [[1u32, 2, 0]]);
+    }
+
+    /// `Journal::ReadFromSave` (0x006F7290) begins a record for each saved one from the oldest (`BeginConversationRecord`
+    /// 0x006F4A40), so a save of more than the cap keeps the newest 25 and drops the oldest.
+    #[test]
+    fn begin_conversation_record_0x006f4a40_caps_a_saves_records_at_the_newest() {
+        let saved: Vec<Vec<[u32; 3]>> = (0..=super::JOURNAL_CONVERSATIONS as u32)
+            .map(|i| vec![[i, i, 0]])
+            .collect();
+        let mut journal = crate::Journal::default();
+        journal.read_conversations_from_save(&saved);
+        assert_eq!(journal.conversations, saved[..super::JOURNAL_CONVERSATIONS]);
+    }
+
     /// `Journal::ReadFromSave` (0x006F7290) replays a save's records through `AddConversationLine` (0x006F25E0, 0x006F80B7) from the
     /// oldest, each after its record is begun, so the journal ends with the save's records, newest first, as saved.
     #[test]

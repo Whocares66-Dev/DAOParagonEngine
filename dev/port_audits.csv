@@ -602,6 +602,8 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x006657B0,ScriptCommand::ISPACKAGELOADED,changed,True,True,b3-1112-225827-10424,4.68,4.5
 0x0066A5A0,ScriptCommand::SHOWSTARTMENU,changed,True,False,b5-1112-204331-10424,6.32,8.2
 0x0066A7A0,ScriptCommand::TOGGLEGAMEPAUSE,changed,True,False,b5-1112-210844-10424,4.75,9.5
+0x0066C870,CreatureProperties::SetBase,changed,False,,b9-1114-154942-32464,0.58,1.7
+0x0066C960,CreatureProperties::SetCurrent,changed,True,,b9-1114-154942-32464,1.76,4.3
 0x0066DD60,CCCreatureStats::HasActiveModalAbility,changed,True,True,b1-1114-113204-26000,0.92,2.0
 0x0066E9D0,ScriptCommand::COMMANDTURN,changed,True,True,b1-1112-143457-41864,4.46,9.8
 0x00670BA0,ThreatTable::Resize,changed,False,,b5-1114-133302-29620,0.54,1.1
@@ -630,6 +632,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00695240,CCObject::GetUnavailableLevels,cannot,False,,b4-1114-120950-2456,0.0,0.0
 0x006952A0,CCObject::SaveLodState,cannot,False,,b4-1114-120952-2456,0.0,0.0
 0x006952C0,CCObject::RestoreLodState,cannot,False,,b4-1114-120952-2456,0.0,0.0
+0x00695300,CCObject::ForScript_IsDead,changed,False,,b9-1114-154942-32464,0.38,1.1
 0x00695320,CCObject::PersonalSpaces,changed,True,False,b3-1114-113533-26000,2.01,3.6
 0x006953D0,CCObject::GetInteractionRadius,changed,True,True,b2-1114-103741-26000,0.59,1.9
 0x006953E0,EffectMatcher::InvalidWordIs,changed,True,True,b1-1114-113204-26000,1.25,2.6
@@ -785,6 +788,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x006AAAA0,CCCreature::BuildFootDownSoundKey,changed,True,,b2-1114-144807-32464,1.95,4.4
 0x006AAC00,CCCreature::OnEquipAnimationEvent,changed,False,True,b1-1114-102520-26000,0.94,1.8
 0x006AB440,CCCreature::GetOrCreateSubActionProgress,changed,False,True,b5-1114-110306-26000,0.65,1.5
+0x006AB530,CCCreature::GetMaxHealth,changed,False,,b9-1114-154942-32464,0.69,2.1
 0x006AB620,CCCreature::UpdateThreatTable,changed,False,,b3-1114-143547-32464,0.79,2.5
 0x006ABA40,CCCreature::EnterCombat,changed,True,False,b2-1114-103741-26000,4.92,8.7
 0x006ABBF0,CCCreature::LeaveCombat,changed,False,False,b2-1114-103741-26000,4.39,5.2
@@ -796,6 +800,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x006ADF70,CCCreature::MoveToLocation,changed,True,,b8-1114-133547-29620,1.78,4.3
 0x006AF430,CCCreature::RaiseAbilityImpact,changed,False,,b10-1114-145524-32464,0.85,2.7
 0x006AFA40,CCCreature::RaiseProjectileLaunched,changed,True,,b10-1114-145524-32464,2.68,4.8
+0x006AFB90,CCCreature::OnManaStaminaChanged,changed,True,,b9-1114-154942-32464,1.36,3.6
 0x006B0980,CCCreature::HandleMessage_ShowAbilityHeaderMessage,changed,True,False,b1-1112-143457-41864,4.08,12.5
 0x006B1600,CCCreature::ControllerOverlaps,changed,True,,b6-1114-141130-32464,1.83,3.7
 0x006B1790,CCCreature::SnapToGround,changed,True,,b6-1114-141130-32464,2.69,4.0
@@ -843,11 +848,16 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x006EB850,Journal::HandleMessage_AcceptChantersQuestMessage,changed,True,True,b3-1114-110546-26000,2.45,6.4
 0x006EBB70,Journal::IsInPlotList,changed,False,True,b3-1114-110546-26000,0.86,1.6
 0x006EBBF0,Journal::IsInCompletedPlots,changed,True,True,b3-1114-110546-26000,1.12,3.4
+0x006EC420,PlotGroup::PlotGroup,changed,False,,b7-1114-160827-32464,0.32,1.0
 0x006ED770,Journal::WriteToSave,changed,True,,b3-1114-144947-32464,3.32,5.4
+0x006F1DF0,Journal::AddPlotGroup,changed,False,,b7-1114-160827-32464,0.29,1.0
 0x006F2580,Journal::ClearChanterBoard,changed,True,True,b3-1114-110546-26000,0.92,2.0
+0x006F25E0,Journal::AddConversationLine,changed,False,,b7-1114-160827-32464,0.42,1.2
+0x006F26B0,Journal::AddPlayerConversationLine,changed,False,,b7-1114-160827-32464,0.3,1.0
 0x006F3370,ChanterBoard::AddEntry,changed,True,True,b3-1114-110546-26000,1.5,3.2
 0x006F3BC0,Journal::HandleMessage_ClearChanterBoardMessage,same,False,True,b3-1114-112155-26000,0.48,1.4
 0x006F46A0,Journal::BuildChanterBoard,changed,True,True,b3-1114-112155-26000,2.18,5.3
+0x006F4A40,Journal::BeginConversationRecord,changed,False,,b7-1114-160827-32464,0.34,0.9
 0x00706290,EventListener::ReadFromGff3,changed,False,True,b5-1112-163542-48472,1.9,6.5
 0x007072E0,SharedCharacterStage::SharedCharacterStage,changed,False,True,b3-1112-232147-10424,1.45,4.3
 0x00707CB0,GUI::GUIJournal::Close,changed,False,True,b2-1112-204701-10424,1.0,4.0
