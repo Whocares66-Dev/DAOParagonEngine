@@ -16,7 +16,6 @@
 //! 0x0069179C `push 1`, 0x00691786 `mov edx, [eax+0xb0]`, 0x0069179E `call edx`), [`EntryStep::PlayPause`].
 
 use crate::combat::perception::distance_2d;
-use crate::math::Vec2;
 use crate::math::Vec3;
 /// A line's timer is its voice's (or cut's) length less this (`s_replyLeadSeconds`, 0x00C01810), none below 0
 /// (`ShowLine` 0x0068E250's common tail).
@@ -27,23 +26,26 @@ pub const NO_VOICE_SECONDS: f32 = 1.0;
 /// 0x0068DEA4 of `GameModeDialog::Update` 0x0068DDD0).
 pub const SKIP_LOCKOUT: f32 = 1.0;
 
-/// The close-up's distance from the speaker's eyes, metres (`PlaceDialogueCamera` 0x0068D4B0: the double at 0x00B0E1F8, a
-/// float's 0.9, `FLD` at 0x0068D525 and 0x0068D662; the float at 0x00AF91D0 for `Scale3`, 0x0068D62E).
+/// The close-up's distance from a creature speaker's eyes, metres (`PlaceDialogueCamera` 0x0068D4B0: the float at 0x00AF91D0
+/// handed to `Vector3::Scale3` 0x008D8B00, 0x0068D62E).
 pub const SHOT_DISTANCE: f32 = 0.9;
+/// The share of the speaker's facing (no partner) or of a placeable's way to the partner the close-up stands at (the double
+/// at 0x00B0E1F8, `FLD` at 0x0068D525 and 0x0068D662): each float times it on the x87 stack, rounded to a float.
+pub const SHOT_SCALE: f64 = 0.9;
 /// The close-up is swung about z from the line to the partner by a turn of this cosine (0x0068D4B0: the double at
 /// 0x00B0E1E8, `FLD` at 0x0068D6CA; 15 degrees').
-pub const SHOT_SWING_COS: f32 = 0.965_925_8;
+pub const SHOT_SWING_COS: f64 = 0.965_925_8;
 /// The swing's sine (the double at 0x00B0E1E0, `FLD` at 0x0068D6D8).
-pub const SHOT_SWING_SIN: f32 = 0.258_819_04;
+pub const SHOT_SWING_SIN: f64 = 0.258_819_04;
 /// The look target is nudged from the eyes by this much of the swung offset (`s_nudgeScale` 0x00C34DB0, set once from the
 /// float at 0x00B0E1D8, 0x0068D7A3; 1 - cos 2 degrees) and by [`SHOT_NUDGE_SIN`] of it turned a quarter: the way back
 /// from the camera turned 2 degrees.
 pub const SHOT_NUDGE_SCALE: f32 = 0.000_609_159_47;
 /// The nudge's sine (the double at 0x00B0E1D0, `FLD` at 0x0068D7D5; sin 2 degrees).
-pub const SHOT_NUDGE_SIN: f32 = 0.034_899_496;
+pub const SHOT_NUDGE_SIN: f64 = 0.034_899_496;
 /// The camera looks this far below the eyes, metres (0x0068D4B0: the double at 0x00B0E1F0 taken off the look target's z,
 /// `FSUB` at 0x0068D6AE).
-pub const SHOT_DROP: f32 = 0.06;
+pub const SHOT_DROP: f64 = 0.06;
 /// The close-up's vertical field of view over the aspect, degrees (0x0068D4B0: the double 40 at 0x00AF70C8 over the
 /// renderer's aspect, `FDIVR` at 0x0068D750; 22.5 at 16:9).
 pub const SHOT_FOV: f32 = 40.0;
@@ -128,46 +130,60 @@ impl LineTimer {
 }
 
 /// The close-up of a line with no cut: where the camera stands and the direction it looks, from the speaker's feet `at`, in
-/// the game's space (z up). `facing` is the speaker's facing vector (object +0x130); `eyes` the speaker's eyes from its feet,
-/// turned by its facing (`CCCreature::EyesLocal` 0x006A1BF0), `None` for anything but a creature, whose eyes are `(0, 0, 1)`;
-/// `partner` the camera partner's feet ([`partner_is`]), `None` for no partner.
+/// the game's space (z up) (`GameModeDialog::PlaceDialogueCamera` 0x0068D4B0). `facing` is the speaker's facing vector (object
+/// +0x130); `eyes` a creature speaker's eyes in its model (`CCCreature::EyesLocal` 0x006A1BF0, [`eyes_local`]), `None` for
+/// anything else; `partner` the camera partner's feet ([`partner_is`]), `None` for no partner.
 ///
-/// With a partner: from the eyes, 0.9 m toward the partner's feet on the flat (xy, the eyes' offset taken off), a creature's
-/// along the normalised line, anything else's 90% of the way unnormalised, swung about z by [`SHOT_SWING_COS`] and
-/// [`SHOT_SWING_SIN`]. With none: the eyes taken as `(0, 0)` offset and the camera 0.9 m along the speaker's facing
-/// (`v = 0.9 * facing`, 0x0068D4B0), swung the same. The exe gives the rig a look target (`CameraRig::StartLookAt`, the call
-/// after 0x0068D7F5): the eyes, [`SHOT_DROP`] low, nudged by [`SHOT_NUDGE_SCALE`] of the swung offset and
-/// [`SHOT_NUDGE_SIN`] of it turned a quarter. The look answered here is the way from the camera to that target.
+/// - With a partner, the offset from the feet is a creature's eyes turned by its facing (`Quaternion::FromYawPitchRoll` of the
+///   facing's `ToAngle` and `Elevation`, no roll, normalised, 0x0068D54E-0x0068D576; `RotateVector` 0x0068D5A0), anything
+///   else's `(0, 0, 1)`. The way to the partner's feet is taken on the flat, the offset's xy off it (`SUBPS` at 0x0068D619 and
+///   0x0068D621): a creature stands [`SHOT_DISTANCE`] along it made unit (`Vector3::Normalized` 0x00451A30, one too short the
+///   unit x), anything else [`SHOT_SCALE`] of the way.
+/// - With none, the offset is zero, eyes or not, and the camera [`SHOT_SCALE`] of the facing out (0x0068D523-0x0068D53F).
+///
+/// That is swung about z by [`SHOT_SWING_COS`] and [`SHOT_SWING_SIN`], its z kept (0x0068D6BF-0x0068D6F0), and the camera
+/// stands at the feet plus the offset, plus the swung way (`ADDPS` at 0x0068D6C3 and 0x0068D714). The exe gives the rig a look
+/// target, the speaker plus an offset (`CameraRig::StartLookAt`, 0x0068D802): the offset's xy nudged by [`SHOT_NUDGE_SCALE`]
+/// of the swung way and [`SHOT_NUDGE_SIN`] of it turned a quarter, its z [`SHOT_DROP`] low (0x0068D6AE, 0x0068D7B5-0x0068D7F5).
+/// The look answered is the way the rig aims, the speaker plus that offset less the camera (the rig's look-at,
+/// camera_rig.rs). The x87 sums are rounded to a float once each, as the exe stores them.
 pub fn dialogue_shot(at: Vec3, facing: Vec3, eyes: Option<Vec3>, partner: Option<Vec3>) -> (Vec3, Vec3) {
-    let creature = eyes.is_some();
+    let scale = |a: f32| (f64::from(a) * SHOT_SCALE) as f32;
     let (off, v) = match partner {
         Some(p) => {
-            let off = eyes.unwrap_or(Vec3::new(0.0, 0.0, 1.0));
-            let d = Vec2::new(p.x - at.x - off.x, p.y - at.y - off.y);
-            let v = if creature {
-                // `Vector3::Normalized` (0x00451A30, 0x00451A64; called at 0x0068D641): one too short gives the unit x.
-                d.extend(0.0).normalized() * SHOT_DISTANCE
+            let off = match eyes {
+                Some(e) => {
+                    let turn =
+                        crate::math::Quat::from_yaw_pitch_roll(facing.to_angle(), facing.elevation(), 0.0).normalize();
+                    turn.rotate(e)
+                }
+                None => Vec3::new(0.0, 0.0, 1.0),
+            };
+            let d = Vec3::new(p.x - at.x - off.x, p.y - at.y - off.y, 0.0);
+            let v = if eyes.is_some() {
+                d.normalized() * SHOT_DISTANCE // CALL 0x00451A30 at 0x0068D641, Scale3 at 0x0068D64F
             } else {
-                Vec3::new(SHOT_DISTANCE * d.x, SHOT_DISTANCE * d.y, 0.0)
+                Vec3::new(scale(d.x), scale(d.y), 0.0)
             };
             (off, v)
         }
-        None => (Vec3::ZERO, facing * SHOT_DISTANCE),
+        None => (Vec3::ZERO, Vec3::new(scale(facing.x), scale(facing.y), scale(facing.z))),
     };
-    // 0x0068D6CA to 0x0068D6F0: the swing, its z kept.
+    let (vx, vy) = (f64::from(v.x), f64::from(v.y));
     let swung = Vec3::new(
-        v.x * SHOT_SWING_COS - v.y * SHOT_SWING_SIN,
-        v.x * SHOT_SWING_SIN + v.y * SHOT_SWING_COS,
+        (vx * SHOT_SWING_COS - vy * SHOT_SWING_SIN) as f32,
+        (vx * SHOT_SWING_SIN + vy * SHOT_SWING_COS) as f32,
         v.z,
     );
-    let camera = off + swung;
-    // 0x0068D7B5 to 0x0068D7F5: the look target from the speaker's feet.
+    let from = (at + off) + swung;
+    let (sx, sy) = (f64::from(swung.x), f64::from(swung.y));
+    let nudge = f64::from(SHOT_NUDGE_SCALE);
     let target = Vec3::new(
-        SHOT_NUDGE_SCALE * swung.x + swung.y * SHOT_NUDGE_SIN + off.x,
-        swung.y * SHOT_NUDGE_SCALE - swung.x * SHOT_NUDGE_SIN + off.y,
-        off.z - SHOT_DROP,
+        (nudge * sx + sy * SHOT_NUDGE_SIN + f64::from(off.x)) as f32,
+        (sy * nudge - sx * SHOT_NUDGE_SIN + f64::from(off.y)) as f32,
+        (f64::from(off.z) - SHOT_DROP) as f32,
     );
-    (at + camera, target - camera)
+    (from, (at + target) - from)
 }
 
 /// The nodes `CCCreature::EyesLocal` (0x006A1BF0) looks up in the creature's model, by name in lower case, in the order it asks:
@@ -753,20 +769,23 @@ mod tests {
         assert!(close(from, Vec3::new(9.0 * turned.cos(), 9.0 * turned.sin(), 1.0)));
     }
 
-    /// 0x0068D7B5 to 0x0068D7F5: the rig's look target is the eyes, 6 cm low, nudged by `s_nudgeScale` of the swung offset
-    /// and by the nudge's sine of it turned a quarter.
+    /// 0x0068D6AE, 0x0068D7B5 to 0x0068D7F5: the rig's look target is the speaker plus the eyes' offset, its xy nudged by
+    /// `s_nudgeScale` of the swung way and the nudge's sine of it turned a quarter clockwise, each sum on the x87 stack
+    /// rounded to a float once, its z the eyes' less the double 0.06. The rig aims at the speaker plus that, from the camera.
     #[test]
     fn the_look_target_is_the_eyes_nudged_by_the_swung_offset() {
         let eyes = Vec3::new(0.0, 0.0, 1.7);
         let (from, look) = dialogue_shot(Vec3::ZERO, Vec3::Y, Some(eyes), Some(Vec3::new(5.0, 0.0, 0.0)));
-        let swung = from - eyes;
-        let nudge = Vec3::new(
-            SHOT_NUDGE_SCALE * swung.x + SHOT_NUDGE_SIN * swung.y,
-            SHOT_NUDGE_SCALE * swung.y - SHOT_NUDGE_SIN * swung.x,
-            -SHOT_DROP,
+        // The eyes' offset is (0, 0, 1.7) (facing +y turns nothing), so the camera's xy is the swung way itself.
+        let (sx, sy) = (f64::from(from.x), f64::from(from.y));
+        let nudge = f64::from(SHOT_NUDGE_SCALE);
+        let target = Vec3::new(
+            (nudge * sx + sy * SHOT_NUDGE_SIN) as f32,
+            (sy * nudge - sx * SHOT_NUDGE_SIN) as f32,
+            (f64::from(eyes.z) - SHOT_DROP) as f32,
         );
-        assert!(close(from + look, eyes + nudge));
-        assert!(nudge.x.hypot(nudge.y) < 0.04, "a nudge of centimetres: {nudge:?}");
+        assert_eq!(look, target - from);
+        assert!(target.x.hypot(target.y) < 0.04, "a nudge of centimetres: {target:?}");
     }
 
     /// 0x0068D4B0 with no partner: 0.9 m along the speaker's facing, no eyes' offset, swung the same.
@@ -791,9 +810,103 @@ mod tests {
         assert!(from.to_array().iter().all(|v| v.is_finite()));
     }
 
+    /// 0x0068D523 to 0x0068D53F: with no partner each lane of the facing, z too, is its float times the double 0.9 rounded to
+    /// a float, and the creature's eyes are not read: the camera is the feet plus that, swung.
+    #[test]
+    fn with_no_partner_each_lane_of_the_facing_is_scaled_by_the_double_and_the_eyes_unread() {
+        let facing = Vec3::new(0.0, 0.6, 0.8);
+        let at = Vec3::new(2.0, 3.0, 1.0);
+        let (with_eyes, _) = dialogue_shot(at, facing, Some(Vec3::new(0.3, 0.2, 1.7)), None);
+        let (without, _) = dialogue_shot(at, facing, None, None);
+        assert_eq!(with_eyes, without);
+        let vy = f64::from((f64::from(0.6_f32) * SHOT_SCALE) as f32);
+        let swung = Vec3::new(
+            (-vy * SHOT_SWING_SIN) as f32,
+            (vy * SHOT_SWING_COS) as f32,
+            (f64::from(0.8_f32) * SHOT_SCALE) as f32,
+        );
+        assert_eq!(with_eyes, at + swung);
+    }
+
+    /// 0x0068D54E to 0x0068D5A0: with a partner a creature's eyes are turned by `FromYawPitchRoll` of the facing's bearing and
+    /// elevation, no roll, normalised: a facing pitched 30 degrees up tips eyes 1.7 m up back to about 1.7 cos 30.
+    #[test]
+    fn a_creature_speakers_eyes_are_turned_by_its_facings_bearing_and_elevation() {
+        let facing = Vec3::new(0.0, 30f32.to_radians().cos(), 30f32.to_radians().sin());
+        let eyes = Vec3::new(0.0, 0.0, 1.7);
+        let (from, _) = dialogue_shot(Vec3::ZERO, facing, Some(eyes), Some(Vec3::new(0.0, 10.0, 0.0)));
+        let turn = crate::math::Quat::from_yaw_pitch_roll(facing.to_angle(), facing.elevation(), 0.0).normalize();
+        assert_eq!(from.z, turn.rotate(eyes).z);
+        assert!((from.z - 1.7 * 30f32.to_radians().cos()).abs() < 1e-3, "{from:?}");
+        // The bearing alone: facing +x (-90 degrees) carries an eye 0.1 m forward in the model to +x.
+        let (from, _) = dialogue_shot(
+            Vec3::ZERO,
+            Vec3::X,
+            Some(Vec3::new(0.0, 0.1, 1.7)),
+            Some(Vec3::new(0.1, 10.0, 0.0)),
+        );
+        // The way from the eyes is straight up +y, swung: x is 0.1 less 0.9 sin 15.
+        assert!(
+            (from.x - (0.1 - 0.9 * 15f32.to_radians().sin())).abs() < 1e-5,
+            "{from:?}"
+        );
+    }
+
+    /// 0x0068D641, 0x0068D64F: a creature's camera stands the float 0.9 from its eyes on the flat, the way made unit, however far
+    /// the partner is.
+    #[test]
+    fn a_creature_speakers_camera_is_0_9_m_from_its_eyes_whatever_the_partners_distance() {
+        let eyes = Vec3::new(0.0, 0.0, 1.7);
+        for partner in [Vec3::new(1.2, 1.6, 0.0), Vec3::new(30.0, 40.0, 0.0)] {
+            let (from, _) = dialogue_shot(Vec3::ZERO, Vec3::Y, Some(eyes), Some(partner));
+            assert!((from.x.hypot(from.y) - 0.9).abs() < 1e-6, "{from:?}");
+            let way = partner.normalized() * SHOT_DISTANCE;
+            let (vx, vy) = (f64::from(way.x), f64::from(way.y));
+            let swung = Vec3::new(
+                (vx * SHOT_SWING_COS - vy * SHOT_SWING_SIN) as f32,
+                (vx * SHOT_SWING_SIN + vy * SHOT_SWING_COS) as f32,
+                0.0,
+            );
+            assert_eq!(from, eyes + swung, "{partner:?}");
+        }
+    }
+
+    /// 0x0068D5AF, 0x0068D65E to 0x0068D67E: a speaker that is no creature is shot from (0, 0, 1) up, the double 0.9 of the
+    /// flat way to the partner out, not normalised.
+    #[test]
+    fn a_placeable_speaker_is_shot_from_1_m_up_0_9_of_the_way_out() {
+        let at = Vec3::new(4.0, 5.0, 0.5);
+        let (from, _) = dialogue_shot(at, Vec3::Y, None, Some(Vec3::new(14.0, 5.0, 3.0)));
+        let vx = f64::from((10.0_f64 * SHOT_SCALE) as f32);
+        let swung = Vec3::new((vx * SHOT_SWING_COS) as f32, (vx * SHOT_SWING_SIN) as f32, 0.0);
+        assert_eq!(from, (at + Vec3::new(0.0, 0.0, 1.0)) + swung);
+        assert!((from.x - at.x - 9.0 * 15f32.to_radians().cos()).abs() < 1e-4);
+    }
+
+    /// 0x0068D6BF to 0x0068D714: the way is swung counterclockwise, its z kept, each lane one x87 sum rounded to a float; the
+    /// camera is the feet plus the eyes' offset, that sum then plus the swung way (two `ADDPS`).
+    #[test]
+    fn the_camera_is_the_feet_plus_the_offset_plus_the_swung_way() {
+        let at = Vec3::new(271.3933, 300.8003, 1.1725);
+        let partner = Vec3::new(270.0582, 300.2379, 1.2033);
+        let (from, _) = dialogue_shot(at, Vec3::Y, None, Some(partner));
+        let off = Vec3::new(0.0, 0.0, 1.0);
+        let scale = |a: f32| f64::from((f64::from(a) * SHOT_SCALE) as f32);
+        let (vx, vy) = (scale(partner.x - at.x - off.x), scale(partner.y - at.y - off.y));
+        let swung = Vec3::new(
+            (vx * SHOT_SWING_COS - vy * SHOT_SWING_SIN) as f32,
+            (vx * SHOT_SWING_SIN + vy * SHOT_SWING_COS) as f32,
+            0.0,
+        );
+        assert_eq!(from, (at + off) + swung);
+    }
+
+    /// 0x0068D750: the field of view is the double 40 over the renderer's aspect, rounded to a float.
     #[test]
     fn the_field_of_view_is_40_degrees_over_the_aspect() {
-        assert!((dialogue_fov(2.0) - 20.0).abs() < 1e-6);
+        assert_eq!(dialogue_fov(2.0), 20.0);
+        let aspect = 16.0_f32 / 9.0;
+        assert_eq!(dialogue_fov(aspect), (f64::from(SHOT_FOV) / f64::from(aspect)) as f32);
     }
 
     /// `GetCameraPartner` 0x0068D28D: a controlled creature that is not the owner is the partner, not the hero.
@@ -932,7 +1045,8 @@ mod tests {
     #[test]
     fn a_line_is_shot_as_the_running_game_shot_it() {
         let facing = Vec3::new(-(67.158_f32.to_radians().sin()), -(67.158_f32.to_radians().cos()), 0.0);
-        let eyes = Vec3::new(facing.x * 0.091, facing.y * 0.091, 1.7381);
+        // In the model (facing +y); `PlaceDialogueCamera` turns them by the facing.
+        let eyes = Vec3::new(0.0, 0.091, 1.7381);
         let (from, look) = dialogue_shot(
             Vec3::new(271.3933, 300.8003, 1.1725),
             facing,

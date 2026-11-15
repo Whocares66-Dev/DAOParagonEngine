@@ -6,15 +6,10 @@ use crate::coords::to_bevy;
 use crate::vector::{ToCore, ToGlam};
 use bevy::prelude::*;
 
-/// Where a creature's eyes are from its feet (`CCCreature::EyesLocal` 0x006A1BF0, `paragon_core::staging::eyes_local`): the
-/// bind places of its eye nodes in the model, not the bones' places as animated, turned about z by its facing (the rotation
-/// `PlaceDialogueCamera` 0x0068D4B0 puts them through; a creature stands upright, so only its yaw).
-fn eyes_from(bind: &crate::world::level::EyeBind, facing: Vec3) -> Vec3 {
-    let eyes = paragon_core::staging::eyes_local(|name| bind.0.get(name).map(|p| p.core()));
-    let flat = facing.truncate().normalize_or(Vec2::Y);
-    // The model faces +y: x goes to (fy, -fx) and y to (fx, fy).
-    let paragon_core::math::Vec3 { x, y, z } = eyes;
-    Vec3::new(x * flat.y + y * flat.x, -x * flat.x + y * flat.y, z)
+/// A creature's eyes in its model (`CCCreature::EyesLocal` 0x006A1BF0, `paragon_core::staging::eyes_local`): the bind places
+/// of its eye nodes, not the bones' places as animated. `dialogue_shot` turns them by the facing.
+fn eyes_from(bind: &crate::world::level::EyeBind) -> paragon_core::math::Vec3 {
+    paragon_core::staging::eyes_local(|name| bind.0.get(name).map(|p| p.core()))
 }
 
 /// The level-of-detail origin a line with no cut puts the area's models at: the dialogue camera's position in the game's space, kept
@@ -98,10 +93,10 @@ pub(crate) fn dialogue_view(
         .0
         .get(speaker)
         .is_some_and(|o| o.kind == paragon_core::ObjectType::Creature);
-    // A creature's eyes (its nodes' bind places, turned by its facing); anything else is given none (its (0, 0, 1)).
-    let eyes = creature.then(|| eyes_from(binds.get(speaker_entity).unwrap_or(&Default::default()), facing));
+    // A creature's eyes (its nodes' bind places in the model); anything else is given none (its (0, 0, 1)).
+    let eyes = creature.then(|| eyes_from(binds.get(speaker_entity).unwrap_or(&Default::default())));
     let (from, look) =
-        paragon_core::staging::dialogue_shot(at.core(), facing.core(), eyes.core(), partner.map(|(_, p)| p.core()));
+        paragon_core::staging::dialogue_shot(at.core(), facing.core(), eyes, partner.map(|(_, p)| p.core()));
     let (from, look) = (from.glam(), look.glam());
     origin.0 = dialogue.current_line().map(|(file, line, ..)| (file, line, from));
     // No window with a size yet: nothing is drawn, and the camera has no aspect to divide by.
