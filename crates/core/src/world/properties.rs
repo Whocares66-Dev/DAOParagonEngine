@@ -1355,13 +1355,15 @@ pub fn regenerate_one(f: &mut Functions<'_>, id: u32, seconds: f32) {
         for (p, r) in rows.iter().filter(|(_, r)| r.kind == Kind::Depletable) {
             let (regen, regen_combat) = regeneration(o, *p, r);
             let by = if in_combat { regen_combat } else { regen };
-            // A depletable's step (0x0079CAD0) skips while its "don't regenerate" flag (+0x74)
-            // is set: Health's, by SetPlot on a creature (creature.rs).
+            // A depletable's step (`CreaturePropertyDepletable::Regenerate` 0x0079CAD0) skips while its "don't regenerate"
+            // flag (+0x74, CMP at 0x0079CADA) is set: Health's, by SetPlot on a creature (creature.rs). It skips too for a
+            // regeneration id not above 0 (`TEST; JLE` at 0x0079CAEC and 0x0079CB10), so a negative one adds nothing and
+            // leaves the current unclamped, as 0 does.
             let held = *p == crate::combat::HEALTH
                 && o.state
                     .get(crate::world::creature::HEALTH_NO_REGEN)
                     .is_some_and(|&v| v != 0);
-            if by == 0 || held {
+            if by <= 0 || held {
                 continue;
             }
             let step = get(&rows, o, by, TOTAL);
@@ -6636,6 +6638,77 @@ mod tests {
         w.get_mut(c).unwrap().state.insert("combat_state", 1);
         update_regeneration(&mut w, c, 2.5);
         assert_eq!(health(&w, c), 13.0);
+    }
+
+    /// `CreaturePropertyDepletable::Regenerate` (0x0079CAD0) given 0: the current gains the total of the out-of-combat
+    /// regeneration property (+0x64, GetTotal at 0x0079CAF3), not the in-combat one.
+    #[test]
+    fn regenerate_0x0079cad0_out_of_combat_adds_the_non_combat_total() {
+        let rows = update_regeneration_rows();
+        let rates = [(HEALTH_REGEN, 2.0), (HEALTH_REGEN_COMBAT, 9.0)];
+        let (mut w, c) = update_regeneration_creature(&rows, 10.0, 50.0, &rates);
+        update_regeneration(&mut w, c, 3.5);
+        assert_eq!(health(&w, c), 12.0);
+    }
+
+    /// `CreaturePropertyDepletable::Regenerate` (0x0079CAD0) given 1: the current gains the total of the in-combat
+    /// regeneration property (+0x6C, GetTotal at 0x0079CB17), not the out-of-combat one.
+    #[test]
+    fn regenerate_0x0079cad0_in_combat_adds_the_combat_total() {
+        let rows = update_regeneration_rows();
+        let rates = [(HEALTH_REGEN, 2.0), (HEALTH_REGEN_COMBAT, 9.0)];
+        let (mut w, c) = update_regeneration_creature(&rows, 10.0, 50.0, &rates);
+        w.get_mut(c).unwrap().state.insert("combat_state", 1);
+        update_regeneration(&mut w, c, 2.5);
+        assert_eq!(health(&w, c), 19.0);
+    }
+
+    /// `CreaturePropertyDepletable::Regenerate` (0x0079CAD0): the gain goes through AddCurrent (slot +0x28, 0x0079C4A0, then
+    /// SetCurrent 0x0079C8D0), so the current stays within its total above and its minimum (0 here) below.
+    #[test]
+    fn regenerate_0x0079cad0_keeps_the_current_within_its_limits() {
+        let rows = update_regeneration_rows();
+        let (mut w, c) = update_regeneration_creature(&rows, 95.0, 20.0, &[(HEALTH_REGEN, 30.0), (MANA_REGEN, -30.0)]);
+        update_regeneration(&mut w, c, 3.5);
+        assert_eq!(health(&w, c), 100.0, "95 + 30 within the total of 100");
+        assert_eq!(mana(&w, c), 0.0, "20 - 30 no lower than the minimum");
+    }
+
+    /// `CreaturePropertyDepletable::Regenerate` (0x0079CAD0): while the "don't regenerate" flag (+0x74, SetPlot's on
+    /// Health) is set, the step returns at once (CMP at 0x0079CADA); another depletable still steps.
+    #[test]
+    fn regenerate_0x0079cad0_does_nothing_while_the_dont_regenerate_flag_is_set() {
+        let rows = update_regeneration_rows();
+        let rates = [(HEALTH_REGEN, 2.0), (MANA_REGEN, 3.0)];
+        let (mut w, c) = update_regeneration_creature(&rows, 10.0, 50.0, &rates);
+        w.get_mut(c)
+            .unwrap()
+            .state
+            .insert(crate::world::creature::HEALTH_NO_REGEN, 1);
+        update_regeneration(&mut w, c, 3.5);
+        assert_eq!(health(&w, c), 10.0);
+        assert_eq!(mana(&w, c), 53.0);
+    }
+
+    /// `CreaturePropertyDepletable::Regenerate` (0x0079CAD0): a regeneration id not above 0 runs no step (`TEST; JLE` at
+    /// 0x0079CAEC and 0x0079CB10), so a current above its total keeps its value; a positive id whose total is 0 steps,
+    /// and AddCurrent's SetCurrent brings the current back within the total.
+    #[test]
+    fn regenerate_0x0079cad0_skips_a_regeneration_id_not_above_zero() {
+        let rows = update_regeneration_rows();
+        let above_total = |regen| {
+            let (mut w, c) = update_regeneration_creature(&rows, 10.0, 50.0, &[]);
+            w.get_mut(c)
+                .unwrap()
+                .properties
+                .insert((crate::combat::HEALTH, CURRENT), 150.0);
+            restore_regeneration(&mut w, c, crate::combat::HEALTH, Some(regen), None);
+            update_regeneration(&mut w, c, 3.5);
+            health(&w, c)
+        };
+        assert_eq!(above_total(-1), 150.0);
+        assert_eq!(above_total(0), 150.0);
+        assert_eq!(above_total(HEALTH_REGEN), 100.0);
     }
 
     /// `CCCreatureStats::RegenerateAll` (0x00795BA0) steps every property of the array in one call: health and mana or
