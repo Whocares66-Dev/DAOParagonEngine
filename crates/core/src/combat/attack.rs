@@ -2654,6 +2654,97 @@ mod tests {
         assert_eq!(impact_effect(&mut world, attacker, 3), a);
     }
 
+    /// SetAttackResult(attacker, 1, main, result2, off): a hit with `main`, and `off` with `result2` (the null effect for none).
+    fn set_attack_result(world: &mut World, attacker: u32, main: EffectData, result2: i32, off: Option<EffectData>) {
+        let mut handle = |e: Option<EffectData>| {
+            let id = e.map_or(0, |e| world.keep(EngineData::Effect(e)));
+            Value::Engine(Engine { kind: EFFECT, id })
+        };
+        let (main, off) = (handle(Some(main)), handle(off));
+        crate::combat::tests::call(
+            world,
+            attacker,
+            SET_ATTACK_RESULT,
+            &[Value::Object(attacker), Value::Int(1), main, Value::Int(result2), off],
+        );
+    }
+
+    /// The ids of the attacker's kept impact effects, oldest first.
+    fn kept_ids(world: &World, attacker: u32) -> Vec<i32> {
+        world
+            .get(attacker)
+            .unwrap()
+            .creature
+            .attack
+            .effects
+            .iter()
+            .map(|(id, _)| *id)
+            .collect()
+    }
+
+    /// `CCCombatData::StoreImpactEffect` (0x007C3840) puts the effect at the back of the kept list (0x007C3852 push_back),
+    /// where GetAttackImpactDamageEffect finds it by its id.
+    #[test]
+    fn store_impact_effect_0x007c3840_keeps_it_at_the_back() {
+        let (mut world, _, attacker, _) = fight(1, 0);
+        world.get_mut(attacker).unwrap().creature.attack.effects =
+            vec![(1, kept_effect(1, 1.0)), (2, kept_effect(2, 2.0))];
+        let e = kept_effect(3, 3.0);
+        set_attack_result(&mut world, attacker, e.clone(), RESULT_MISS, None);
+        assert_eq!(kept_ids(&world, attacker), [1, 2, 3]);
+        assert_eq!(impact_effect(&mut world, attacker, 3), e);
+    }
+
+    /// `CCCombatData::StoreImpactEffect` (0x007C3840) drops nothing while the push leaves 5 or fewer (0x007C3866
+    /// `CMP EAX, 5; JBE`).
+    #[test]
+    fn store_impact_effect_0x007c3840_keeps_up_to_five() {
+        let (mut world, _, attacker, _) = fight(1, 0);
+        world.get_mut(attacker).unwrap().creature.attack.effects.clear();
+        for id in 1..=5 {
+            set_attack_result(&mut world, attacker, kept_effect(id, 0.0), RESULT_MISS, None);
+        }
+        assert_eq!(kept_ids(&world, attacker), [1, 2, 3, 4, 5]);
+        assert_eq!(KEPT_EFFECTS, 5);
+    }
+
+    /// `CCCombatData::StoreImpactEffect` (0x007C3840): a push that leaves 6 removes the oldest, index 0 (0x007C38BB
+    /// `RemoveAt(0)`): it is found no more, the five newest are.
+    #[test]
+    fn store_impact_effect_0x007c3840_a_sixth_drops_the_oldest() {
+        let (mut world, _, attacker, _) = fight(1, 0);
+        world.get_mut(attacker).unwrap().creature.attack.effects.clear();
+        for id in 1..=6 {
+            set_attack_result(&mut world, attacker, kept_effect(id, id as f32), RESULT_MISS, None);
+        }
+        assert_eq!(kept_ids(&world, attacker), [2, 3, 4, 5, 6]);
+        assert_eq!(impact_effect(&mut world, attacker, 1), EffectData::default());
+        assert_eq!(impact_effect(&mut world, attacker, 2), kept_effect(2, 2.0));
+    }
+
+    /// `CCCombatData::StoreImpactEffect` (0x007C3840) drops at most the front one a store: the list stays the five stored
+    /// last, in the order they were stored.
+    #[test]
+    fn store_impact_effect_0x007c3840_keeps_the_five_latest_in_order() {
+        let (mut world, _, attacker, _) = fight(1, 0);
+        world.get_mut(attacker).unwrap().creature.attack.effects.clear();
+        for id in 1..=8 {
+            set_attack_result(&mut world, attacker, kept_effect(id, 0.0), RESULT_MISS, None);
+        }
+        assert_eq!(kept_ids(&world, attacker), [4, 5, 6, 7, 8]);
+    }
+
+    /// SETATTACKRESULT (0x0065DE40) stores the main hand's effect (0x0065DFA0), then the off hand's, each through
+    /// `CCCombatData::StoreImpactEffect` (0x007C3840): with 4 kept the off hand's store is the sixth and drops the oldest.
+    #[test]
+    fn store_impact_effect_0x007c3840_both_hands_store_main_first() {
+        let (mut world, _, attacker, _) = fight(1, 0);
+        world.get_mut(attacker).unwrap().creature.attack.effects =
+            (1..=4).map(|id| (id, kept_effect(id, 0.0))).collect();
+        set_attack_result(&mut world, attacker, kept_effect(5, 0.0), 1, Some(kept_effect(6, 0.0)));
+        assert_eq!(kept_ids(&world, attacker), [2, 3, 4, 5, 6]);
+    }
+
     #[test]
     fn pending_fails_without_a_result_or_a_living_target() {
         let (mut world, mut scripts, attacker, target) = fight(0, 0);
