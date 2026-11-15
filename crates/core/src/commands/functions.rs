@@ -592,7 +592,7 @@ impl Functions<'_> {
             }
             COMMAND_FLY => {
                 // CommandFly (ScriptCommand::COMMANDFLY 0x0066F5C0, commands.md): the place to fly to, and
-                // the one static command; flag 0 is a second int script.ldf does not declare, popped after
+                // static as CommandDeathBlow's is; flag 0 is a second int script.ldf does not declare, popped after
                 // the location only when the call gives more than one argument (`if (1 < paramCount)`). The
                 // shipped scripts give it: rules_core and ai_main_h_2's users push FALSE then the location.
                 let l = self.pop_location(m)?;
@@ -625,7 +625,9 @@ impl Functions<'_> {
                 });
                 m.push(v);
             }
-            // CommandDeathBlow 0x0066E860: handler (DAOLib dev/script_commands)
+            // CommandDeathBlow 0x0066E860: handler (DAOLib dev/script_commands). Type 0x26 (`Command::SetType` at 0x0066E96E),
+            // int 0 the death flag (`SetInteger(0, ..)` at 0x0066E954), object 0 the target (`SetObject(0, ..)` at
+            // 0x0066E962), and static (+0xC = 1 at 0x0066E973), which AddCommand then overwrites with its bStatic.
             COMMAND_DEATH_BLOW => {
                 let mut target = m.pop_object()?;
                 let death = m.pop_int()?;
@@ -637,6 +639,7 @@ impl Functions<'_> {
                     kind: DEATHBLOW,
                     ints: vec![death],
                     objects: vec![target],
+                    is_static: true,
                     ..CommandData::default()
                 });
                 m.push(v);

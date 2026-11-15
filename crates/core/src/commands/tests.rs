@@ -6530,6 +6530,83 @@ fn get_command_queue_size_0x0066d1c0_pops_one_object_and_pushes_one_int() {
     assert_eq!(m.stack(), [I(7), I(0)]);
 }
 
+/// CommandDeathBlow (0x0066E860) of `target` with `death`, the 2 arguments script.ldf declares, run as `caller`.
+fn death_blow(w: &mut World, caller: u32, target: u32, death: i32) -> Value {
+    call(
+        w,
+        caller,
+        crate::vm::commands::COMMAND_DEATH_BLOW,
+        &[O(target), I(death)],
+    )
+    .remove(0)
+}
+
+/// CommandDeathBlow (0x0066E860) makes a command of type DEATHBLOW (0x26, `Command::SetType` at 0x0066E96E).
+#[test]
+fn command_death_blow_0x0066e860_is_a_deathblow() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let t = w.add(ObjectType::Creature, "t", "t", w.module(), Vec3::ZERO);
+    let v = death_blow(&mut w, c, t, 1);
+    assert_eq!(command(&w, &v).kind, DEATHBLOW);
+}
+
+/// CommandDeathBlow (0x0066E860): int 0 is the death int as popped (`SetInteger(0, ..)` at 0x0066E954), any value.
+#[test]
+fn command_death_blow_0x0066e860_keeps_the_death_int_as_int_0() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let t = w.add(ObjectType::Creature, "t", "t", w.module(), Vec3::ZERO);
+    for death in [0, 1, 7] {
+        let v = death_blow(&mut w, c, t, death);
+        assert_eq!(command(&w, &v).ints, [death]);
+    }
+}
+
+/// CommandDeathBlow (0x0066E860): object 0 is the target as popped (`SetObject(0, ..)` at 0x0066E962), not looked up:
+/// an id that is no object is kept too.
+#[test]
+fn command_death_blow_0x0066e860_keeps_the_target_as_object_0() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let t = w.add(ObjectType::Creature, "t", "t", w.module(), Vec3::ZERO);
+    let v = death_blow(&mut w, c, t, 1);
+    assert_eq!(command(&w, &v).object(0), t);
+    let v = death_blow(&mut w, c, 0x0012_3456, 1);
+    assert_eq!(command(&w, &v).object(0), 0x0012_3456);
+}
+
+/// CommandDeathBlow (0x0066E860) makes the command static (+0xC = 1 at 0x0066E973); AddCommand writes its bStatic over
+/// that word (0x0066E19B), so queued with FALSE it is not static and with TRUE it is.
+#[test]
+fn command_death_blow_0x0066e860_is_static_until_add_command_overwrites_it() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let t = w.add(ObjectType::Creature, "t", "t", w.module(), Vec3::ZERO);
+    let v = death_blow(&mut w, c, t, 1);
+    assert!(command(&w, &v).is_static);
+    add_command_with(&mut w, c, &v, 0, 0, Some(super::queue::ADD_APPEND), false);
+    add_command_with(&mut w, c, &v, 0, 1, Some(super::queue::ADD_APPEND), false);
+    let o = w.get(c).unwrap();
+    let got: Vec<(i32, bool)> = o.commands.iter().map(|q| (q.kind, q.is_static)).collect();
+    assert_eq!(got, [(DEATHBLOW, false), (DEATHBLOW, true)]);
+}
+
+/// CommandDeathBlow (0x0066E860): each call makes its own command (CommandPool::New at 0x0066E90D), with its own
+/// sequence number.
+#[test]
+fn command_death_blow_0x0066e860_makes_a_new_command_each_call() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let t = w.add(ObjectType::Creature, "t", "t", w.module(), Vec3::ZERO);
+    let a = death_blow(&mut w, c, t, 0);
+    let b = death_blow(&mut w, c, t, 1);
+    let (a, b) = (command(&w, &a), command(&w, &b));
+    assert_ne!(a.id, 0);
+    assert_ne!(a.id, b.id);
+    assert_eq!((a.ints, b.ints), (vec![0], vec![1]));
+}
+
 /// Game data whose objects' locals are declared first (`Data::locals_declared_first`), as the host's are.
 struct Declared;
 
