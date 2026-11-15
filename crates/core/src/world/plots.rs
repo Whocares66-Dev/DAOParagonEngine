@@ -1055,6 +1055,22 @@ mod tests {
             assert!(entries(&j, CODEX).is_empty());
         }
 
+        /// `Plots::IsPlotGroupType` (0x0075BCA0) is one exact compare with 14 (`CMP dword ptr [ESP+0x4],0xe / SETZ AL`): the
+        /// types beside it and the quest types make no group.
+        #[test]
+        fn only_type_14_is_a_plot_group() {
+            let mut j = journal(false);
+            let plots = [
+                plot("t13", PLOT_GROUP_TYPE - 1, 1),
+                plot("t15", PLOT_GROUP_TYPE + 1, 2),
+                plot("t1", 1, 3),
+                plot("t3", 3, 4),
+                plot("t12", 12, 5),
+            ];
+            load_plot_resources(&mut j, &[CODEX], &plots);
+            assert_eq!(groups(&j), [("", UNSORTED_QUESTS_NAME)]);
+        }
+
         /// Both tests fail (0x0075E066, 0x0075E134): a quest adds no entry and no group, only the closing "" group is there.
         #[test]
         fn a_plot_of_neither_type_adds_nothing() {
