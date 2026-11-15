@@ -187,7 +187,13 @@ impl<'a> Functions<'a> {
     /// the script engineevents.gda names for the type (rules_core for these), else the object's
     /// (events::event_script); then delivered as `deliver` says. No script runs nothing.
     pub fn run_on_object(&mut self, object: u32, e: EventData) -> Result<(), String> {
-        let name = crate::vm::events::event_script(self.world, self.data, object, e.kind, None);
+        self.run_on_object_with(object, e, None)
+    }
+
+    /// [`Self::run_on_object`] with the event's own script (`own`, the wstring at the event's +0x2C), which
+    /// `RunEventScript` (0x00698960) runs where engineevents.gda names none and before the object's own.
+    fn run_on_object_with(&mut self, object: u32, e: EventData, own: Option<&str>) -> Result<(), String> {
+        let name = crate::vm::events::event_script(self.world, self.data, object, e.kind, own);
         self.deliver(object, e, &name)
     }
 
@@ -196,6 +202,13 @@ impl<'a> Functions<'a> {
     /// object's script ([`Self::run_on_object`]), a failure logged. A world driven with no script runner (the core's tests) has
     /// the event delivered by the dispatcher, due now.
     pub fn run_event_script(&mut self, object: u32, e: EventData) {
+        self.run_event_script_with(object, e, None);
+    }
+
+    /// [`Self::run_event_script`] for an event that carries its own script (`own`, the event's +0x2C; none or empty for
+    /// none), as `AIMaster::DeliverNow` (0x0064AD80) hands it on: the script run in place of the object's own.
+    pub fn run_event_script_with(&mut self, object: u32, e: EventData, own: Option<&str>) {
+        let own = own.filter(|s| !s.is_empty());
         // An object with no event handler (the party, a world map, a pin: `AIMaster::ProcessEvent` 0x0064A8C0 finds no
         // `CCObject` behind it nor an area or module type, 0x0064A95C..0x0064A9BF) has the event freed, nothing run.
         if self.world.get(object).is_some_and(|o| !o.kind.has_script_state()) {
@@ -208,13 +221,13 @@ impl<'a> Functions<'a> {
                 crate::vm::events::Queued {
                     at,
                     event: e,
-                    script: None,
+                    script: own.map(str::to_owned),
                 },
             );
             return;
         }
         let kind = e.kind;
-        if let Err(error) = self.run_on_object(object, e) {
+        if let Err(error) = self.run_on_object_with(object, e, own) {
             self.log.push(format!("event {kind} on {object}: {error}"));
         }
     }

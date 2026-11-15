@@ -229,10 +229,14 @@ impl Functions<'_> {
     }
 
     /// `ArmyControl::UpdateCooldowns` (0x006FC7B0, from `CCModule::Update` 0x005FE82E each frame): with the game not paused (the
-    /// client app's byte +0xD8: the pause, `CClientExoApp::SetPaused` 0x005D6740 writes it at 0x005D6769) and a controlled creature, each action in the list with time left
+    /// client app's byte +0xD8: the pause, `CClientExoApp::SetPaused` 0x005D6740 writes it at 0x005D6769) and a controlled creature, each action in
+    /// the shown list (ArmyControl +0x68, the list `SetPlotActionSet` 0x006FDB40 builds, read at 0x006FC7F2; not the whole
+    /// table at +0x58, so an action not shown keeps its time) with time left (0 < it, 0x006FC850)
     /// loses `dt` (never below 0) and its percent is what is left of the whole; one that reaches 0 sends its event, at once
-    /// (`AIMaster::DeliverNow(caller, target, 10, event)`), made by the controlled creature, int 0 the action's id and string 0
-    /// the script where it has one. The cooldown stays at 0 afterwards, so the event is sent once.
+    /// (`AIMaster::DeliverNow(caller, target, 10, event)`), made by the controlled creature (+0x24, 0x006FC97C), int 0 the
+    /// action's id (its +0x5C, `SetInteger(0, ..)` 0x006FC9D7) and the script, where it has one, the event's own script
+    /// (+0x2C, 0x006FC9EC: where the wstring's length +0xE0 is not 0), run in place of the target's. The cooldown stays at 0
+    /// afterwards, so the event is sent once.
     pub fn update_army_cooldowns(&mut self, dt: f32) {
         if self.world.paused() {
             return;
@@ -241,8 +245,10 @@ impl Functions<'_> {
         if self.world.get(controlled).is_none() {
             return;
         }
-        let order: Vec<i32> = self.world.plot_actions.table.iter().map(|&(id, _)| id).collect();
-        for id in order {
+        // The list is read again at each step (0x006FCA1B): a script the event runs may change it.
+        let mut i = 0;
+        while let Some(&id) = self.world.plot_actions.shown.get(i) {
+            i += 1;
             let Some(c) = self.world.plot_actions.cooldowns.get_mut(&id) else {
                 continue;
             };
@@ -258,12 +264,10 @@ impl Functions<'_> {
             let mut e = crate::vm::events::EventData::new(c.event);
             e.creator = controlled;
             e.ints = vec![id];
-            if !c.script.is_empty() {
-                e.strings = vec![c.script.clone()];
-            }
+            let script = c.script.clone();
             let target = c.target;
             // `AIMaster::DeliverNow(+0xC4, +0xC8, 10, event)` (0x006FCA11): processed before it returns, not queued.
-            self.run_event_script(target, e);
+            self.run_event_script_with(target, e, Some(&script));
         }
     }
 }
@@ -292,24 +296,222 @@ mod tests {
         assert_eq!(a.cooldowns[&1].remaining, 5.0);
     }
 
-    /// The ends of a cooldown are announced once and the clock stands while the game is paused (UpdateCooldowns 0x006FC7B0).
-    #[test]
-    fn a_cooldown_ends_once_and_stops_while_paused() {
-        use crate::world::{ObjectType, World};
-        let mut w = World::default();
-        let hero = w.add(ObjectType::Creature, "hero", "hero", 0, Vec3::ZERO);
+    /// A world for `ArmyControl::UpdateCooldowns` (0x006FC7B0): a controlled hero, a target with the script "t", and the
+    /// actions 1 and 2 of set 1 and 3 of set 2; 1 and 3 have state 1 and set 1 is shown, so the shown list is [1, 0, 0, 0, 0]
+    /// (2, state 0, and 3, of set 2, are not on it).
+    fn army() -> (crate::world::World, u32, u32) {
+        let (mut w, area) = crate::test_support::world();
+        let hero = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
+        let target = crate::test_support::creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
+        w.get_mut(target).unwrap().script = "t".into();
         w.party_state.selection = vec![hero];
-        let mut a = actions();
-        a.set_plot_action_cooldown(1, 1.0, 7, 0, 0, "");
-        w.plot_actions = a;
+        w.plot_actions.load_table([(1, 1), (2, 1), (3, 2)]);
+        w.plot_actions.set_state(1, 1);
+        w.plot_actions.set_state(3, 1);
+        w.plot_actions.set_set(1);
+        assert_eq!(w.plot_actions.shown, [1, 0, 0, 0, 0]);
+        (w, hero, target)
+    }
+
+    /// The events waiting (a world with no script runner has `DeliverNow`'s event queued, due now).
+    fn queued(w: &crate::world::World) -> Vec<crate::vm::events::Queued> {
+        w.pending_events().into_iter().map(|(_, q)| q.clone()).collect()
+    }
+
+    /// Scripts by name, each ending in a return.
+    #[derive(Default)]
+    struct Table(HashMap<String, std::sync::Arc<crate::vm::machine::Script>>);
+
+    impl Table {
+        fn with(mut self, name: &str, mut ops: Vec<crate::vm::machine::Op>) -> Self {
+            ops.push(crate::vm::machine::Op::Retn);
+            self.0.insert(
+                name.into(),
+                std::sync::Arc::new(crate::vm::machine::Script::assemble(name, ops)),
+            );
+            self
+        }
+    }
+
+    impl crate::Scripts for Table {
+        fn load(&mut self, name: &str) -> Option<std::sync::Arc<crate::vm::machine::Script>> {
+            self.0.get(name).cloned()
+        }
+    }
+
+    /// `SetLocalInt(object, name, value)` (64).
+    fn set_int(object: u32, name: &str, value: i32) -> Vec<crate::vm::machine::Op> {
+        use crate::Value::{Int as I, Object as O, String as S};
+        use crate::vm::machine::Op;
+        vec![
+            Op::Const(I(value)),
+            Op::Const(S(name.into())),
+            Op::Const(O(object)),
+            Op::Action {
+                command: crate::script_commands::SET_LOCAL_INT,
+                args: 3,
+            },
+        ]
+    }
+
+    fn local(w: &crate::world::World, o: u32, name: &str) -> i32 {
+        w.get(o).unwrap().locals.ints.get(name).copied().unwrap_or(0)
+    }
+
+    /// 0x006FC7E5/0x006FC7EC: while the game is paused nothing loses time and nothing is sent.
+    #[test]
+    fn update_cooldowns_0x006fc7b0_does_nothing_while_paused() {
+        let (mut w, _, target) = army();
+        w.plot_actions.set_plot_action_cooldown(1, 1.0, 7, 0, target, "");
         w.set_paused(true);
         Functions::new(&mut w).update_army_cooldowns(2.0);
         assert_eq!(w.plot_actions.cooldowns[&1].remaining, 1.0);
-        w.set_paused(false);
-        Functions::new(&mut w).update_army_cooldowns(0.4);
-        assert!((w.plot_actions.cooldowns[&1].percent - 0.6).abs() < 1e-6);
+        assert_eq!(w.plot_actions.cooldowns[&1].percent, 1.0);
+        assert!(queued(&w).is_empty());
+    }
+
+    /// 0x006FC809: with no controlled creature nothing loses time and nothing is sent.
+    #[test]
+    fn update_cooldowns_0x006fc7b0_does_nothing_with_no_controlled_creature() {
+        let (mut w, _, target) = army();
+        w.party_state.selection.clear();
+        w.plot_actions.set_plot_action_cooldown(1, 1.0, 7, 0, target, "");
         Functions::new(&mut w).update_army_cooldowns(2.0);
+        assert_eq!(w.plot_actions.cooldowns[&1].remaining, 1.0);
+        assert!(queued(&w).is_empty());
+    }
+
+    /// 0x006FC7F2: the list walked is the shown one (+0x68), so an action of another set (3) or of state 0 (2) keeps its time.
+    #[test]
+    fn update_cooldowns_0x006fc7b0_counts_down_only_the_shown_actions() {
+        let (mut w, _, target) = army();
+        for id in [1, 2, 3] {
+            w.plot_actions.set_plot_action_cooldown(id, 4.0, 7, 0, target, "");
+        }
+        Functions::new(&mut w).update_army_cooldowns(1.0);
+        assert_eq!(w.plot_actions.cooldowns[&1].remaining, 3.0);
+        assert_eq!(w.plot_actions.cooldowns[&2].remaining, 4.0, "state 0: not shown");
+        assert_eq!(w.plot_actions.cooldowns[&3].remaining, 4.0, "set 2: not shown");
+        assert_eq!(w.plot_actions.cooldowns[&3].percent, 1.0);
+    }
+
+    /// With set 0 the shown list is empty (SetPlotActionSet 0x006FDB40), so no cooldown runs.
+    #[test]
+    fn update_cooldowns_0x006fc7b0_runs_nothing_with_no_set_shown() {
+        let (mut w, _, target) = army();
+        w.plot_actions.set_plot_action_cooldown(1, 4.0, 7, 0, target, "");
+        w.plot_actions.set_set(0);
+        Functions::new(&mut w).update_army_cooldowns(1.0);
+        assert_eq!(w.plot_actions.cooldowns[&1].remaining, 4.0);
+    }
+
+    /// 0x006FC84E-0x006FC859: an ended cooldown (0 left) is passed by: it keeps 0 and sends no second event.
+    #[test]
+    fn update_cooldowns_0x006fc7b0_passes_an_ended_cooldown_by() {
+        let (mut w, _, target) = army();
+        w.plot_actions.set_plot_action_cooldown(1, 1.0, 7, 0, target, "");
+        Functions::new(&mut w).update_army_cooldowns(1.0);
+        assert_eq!(queued(&w).len(), 1);
+        Functions::new(&mut w).update_army_cooldowns(1.0);
+        assert_eq!(w.plot_actions.cooldowns[&1].remaining, 0.0);
         assert_eq!(w.plot_actions.cooldowns[&1].percent, 0.0);
+        assert_eq!(queued(&w).len(), 1, "sent once");
+    }
+
+    /// 0x006FC87C-0x006FC8D1: the time left loses dt and stops at 0, never below.
+    #[test]
+    fn update_cooldowns_0x006fc7b0_takes_dt_off_and_stops_at_0() {
+        let (mut w, _, target) = army();
+        w.plot_actions.set_plot_action_cooldown(1, 4.0, 7, 0, target, "");
+        Functions::new(&mut w).update_army_cooldowns(1.5);
+        assert_eq!(w.plot_actions.cooldowns[&1].remaining, 2.5);
+        Functions::new(&mut w).update_army_cooldowns(10.0);
+        assert_eq!(w.plot_actions.cooldowns[&1].remaining, 0.0);
+    }
+
+    /// 0x006FC91B/0x006FC934: the percent is the time left over the time set.
+    #[test]
+    fn update_cooldowns_0x006fc7b0_percent_is_what_is_left_of_the_whole() {
+        let (mut w, _, target) = army();
+        w.plot_actions.set_plot_action_cooldown(1, 4.0, 7, 0, target, "");
+        Functions::new(&mut w).update_army_cooldowns(1.0);
+        assert_eq!(w.plot_actions.cooldowns[&1].percent, 0.75);
+        Functions::new(&mut w).update_army_cooldowns(5.0);
+        assert_eq!(w.plot_actions.cooldowns[&1].percent, 0.0);
+    }
+
+    /// 0x006FC936-0x006FC941: the event is sent where the new time left is exactly 0, not while any is left.
+    #[test]
+    fn update_cooldowns_0x006fc7b0_sends_the_event_only_at_0() {
+        let (mut w, _, target) = army();
+        w.plot_actions.set_plot_action_cooldown(1, 2.0, 7, 0, target, "");
+        Functions::new(&mut w).update_army_cooldowns(1.0);
+        assert!(queued(&w).is_empty(), "time is left");
+        Functions::new(&mut w).update_army_cooldowns(1.0);
+        assert_eq!(queued(&w).len(), 1);
+    }
+
+    /// 0x006FC968-0x006FCA11: the event is of the cooldown's type, made by the controlled creature, int 0 the action's id,
+    /// no target of its own (the receiver stands in), for the cooldown's target, not the caller.
+    #[test]
+    fn update_cooldowns_0x006fc7b0_event_is_the_cooldowns_from_the_controlled_creature() {
+        let (mut w, hero, target) = army();
+        let caller = target + 100;
+        w.plot_actions
+            .set_plot_action_cooldown(1, 1.0, 1001, caller, target, "");
+        Functions::new(&mut w).update_army_cooldowns(1.0);
+        let pending = w.pending_events();
+        assert_eq!(pending.len(), 1);
+        let (to, q) = &pending[0];
+        assert_eq!(*to, target);
+        assert_eq!(q.event.kind, 1001);
+        assert_eq!(q.event.creator, hero);
+        assert_eq!(q.event.ints, [1]);
+        assert_eq!(q.event.target, crate::vm::value::OBJECT_INVALID);
+    }
+
+    /// 0x006FC9DC-0x006FC9EF: the cooldown's script is the event's own script (+0x2C), not its string 0; with none, none.
+    #[test]
+    fn update_cooldowns_0x006fc7b0_the_script_is_the_events_own() {
+        let (mut w, _, target) = army();
+        w.plot_actions.set_plot_action_cooldown(1, 1.0, 7, 0, target, "named");
+        Functions::new(&mut w).update_army_cooldowns(1.0);
+        let q = queued(&w);
+        assert_eq!(q[0].script.as_deref(), Some("named"));
+        assert!(q[0].event.strings.is_empty(), "not string 0");
+        let (mut w, _, target) = army();
+        w.plot_actions.set_plot_action_cooldown(1, 1.0, 7, 0, target, "");
+        Functions::new(&mut w).update_army_cooldowns(1.0);
+        assert_eq!(queued(&w)[0].script, None);
+    }
+
+    /// `AIMaster::DeliverNow` (0x006FCA11): the ended cooldown's event runs inside the call, on the target's own script, and
+    /// nothing waits on the queue.
+    #[test]
+    fn update_cooldowns_0x006fc7b0_delivers_the_ended_cooldown_at_once() {
+        let (mut w, _, target) = army();
+        w.plot_actions.set_plot_action_cooldown(1, 1.0, 7, 0, target, "");
+        let mut scripts = Table::default().with("t", set_int(target, "heard", 1));
+        let mut f = Functions::new(&mut w);
+        f.scripts = Some(&mut scripts);
+        f.update_army_cooldowns(1.0);
+        assert_eq!(local(f.world, target, "heard"), 1, "delivered inside the call");
+        assert!(queued(f.world).is_empty(), "nothing waits on the queue");
+    }
+
+    /// The cooldown's script runs in place of the target's own (`RunEventScript` 0x00698960 takes the event's +0x2C).
+    #[test]
+    fn update_cooldowns_0x006fc7b0_runs_the_cooldowns_script_in_place_of_the_targets() {
+        let (mut w, _, target) = army();
+        w.plot_actions.set_plot_action_cooldown(1, 1.0, 7, 0, target, "named");
+        let mut scripts = Table::default()
+            .with("t", set_int(target, "own", 1))
+            .with("named", set_int(target, "named", 1));
+        let mut f = Functions::new(&mut w);
+        f.scripts = Some(&mut scripts);
+        f.update_army_cooldowns(1.0);
+        assert_eq!(local(f.world, target, "named"), 1);
+        assert_eq!(local(f.world, target, "own"), 0);
     }
 
     /// An action shown in slot 0 with state 1, count 2 and flagged Updated: what a load reads over.

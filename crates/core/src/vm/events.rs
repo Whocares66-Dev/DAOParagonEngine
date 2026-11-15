@@ -1977,28 +1977,6 @@ mod events_tests {
         assert_eq!(w.get(c).unwrap().locals.objects.get("target"), Some(&c));
     }
 
-    /// `ArmyControl::UpdateCooldowns` (0x006FC7B0): a cooldown that reaches 0 delivers its event through `AIMaster::DeliverNow`
-    /// (0x006FCA11), so the target's script has run when the call returns and nothing waits on the queue; the event is sent
-    /// where the new cooldown is exactly 0 (FLDZ; FCOMP at 0x006FC941), not before.
-    #[test]
-    fn update_cooldowns_0x006fc7b0_delivers_the_ended_cooldown_at_once() {
-        let (mut w, area) = world();
-        let hero = creature(&mut w, area, 0, Vec3::ZERO);
-        let target = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
-        w.party_state.selection = vec![hero];
-        w.get_mut(target).unwrap().script = "t".into();
-        w.plot_actions.load_table([(1, 1)]);
-        w.plot_actions.set_plot_action_cooldown(1, 2.0, 1001, hero, target, "");
-        let mut scripts = Table::default().with("t", set_int(target, "heard", 1));
-        let mut f = Functions::new(&mut w);
-        f.scripts = Some(&mut scripts);
-        f.update_army_cooldowns(1.0);
-        assert_eq!(local(f.world, target, "heard"), 0, "time is left");
-        f.update_army_cooldowns(5.0);
-        assert_eq!(local(f.world, target, "heard"), 1, "delivered inside the call");
-        assert!(queued_kinds(&w).is_empty(), "nothing waits on the queue");
-    }
-
     /// `ArmyControl::HandleMessage_UsePlotActionMessage` 0x006FC480: the event (type 0x44) is made by the controlled creature (the
     /// attribute at creature+4, 0x006FC535), carries the action's id as int 0 and leaves its target (+0x28) invalid.
     #[test]
