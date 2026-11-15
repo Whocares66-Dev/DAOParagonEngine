@@ -1074,6 +1074,68 @@ mod commands_tests {
         );
     }
 
+    /// `Commands::FlyEnd` (0x00747330): an arrival's end gives the controller back too (no status test before the call at
+    /// 0x00747347).
+    #[test]
+    fn fly_end_0x00747330_gives_the_controller_back_on_an_arrival() {
+        let (mut w, c) = flying();
+        crate::movement::disable_controller_collision(&mut w, c);
+        let done = w.get_mut(c).unwrap().current.take().unwrap();
+        w.command_ended(c, &done, SUCCESSFUL, false);
+        let o = w.get(c).unwrap();
+        assert_eq!(o.state.get(crate::movement::INTERACTION_COUNT), Some(&1));
+        assert!(!o.state.contains_key(crate::movement::MANUAL_PLACEMENT));
+        assert_eq!(w.placement_snaps, [c]);
+    }
+
+    /// `Commands::FlyEnd` (0x00747330): an object whose creature cast (slot 0x10) is null skips the call (JZ at 0x00747343):
+    /// its count and placement are left as they are, and nothing is snapped.
+    #[test]
+    fn fly_end_0x00747330_leaves_a_non_creature_as_it_is() {
+        /// Fixture: a count other than the 1 the end would write.
+        const COUNT: i32 = 2;
+        for status in [SUCCESSFUL, FAILED, CLEARED] {
+            let (mut w, area) = world();
+            let p = w.add(crate::world::ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+            let o = w.get_mut(p).unwrap();
+            o.state.insert(crate::movement::INTERACTION_COUNT, COUNT);
+            o.state.insert(crate::movement::MANUAL_PLACEMENT, 1);
+            let done = CommandData {
+                kind: crate::commands::FLY,
+                ..CommandData::default()
+            };
+            w.command_ended(p, &done, status, false);
+            let o = w.get(p).unwrap();
+            assert_eq!(
+                o.state.get(crate::movement::INTERACTION_COUNT),
+                Some(&COUNT),
+                "status {status}"
+            );
+            assert!(
+                o.state.contains_key(crate::movement::MANUAL_PLACEMENT),
+                "status {status}"
+            );
+            assert!(w.placement_snaps.is_empty(), "status {status}");
+        }
+    }
+
+    /// `Commands::FlyEnd` (0x00747330): EndShared (0x00746900, at 0x00747354) runs at every end, for a creature and for any
+    /// other object: the flight kept as the previous command.
+    #[test]
+    fn fly_end_0x00747330_runs_the_shared_end_whatever_the_status() {
+        for status in [SUCCESSFUL, FAILED, CLEARED] {
+            let (mut w, c) = flying();
+            let area = w.get(c).unwrap().area;
+            let p = w.add(crate::world::ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+            let done = w.get_mut(c).unwrap().current.take().unwrap();
+            for o in [c, p] {
+                w.command_ended(o, &done, status, false);
+                let previous = w.get(o).unwrap().previous.as_ref().map(|d| d.kind);
+                assert_eq!(previous, Some(crate::commands::FLY), "status {status}, object {o}");
+            }
+        }
+    }
+
     /// A creature with a command of `kind` under way, static or not, and a static and a plain one waiting.
     fn busy(kind: i32, is_static: bool) -> (World, u32) {
         let (mut w, area) = world();
