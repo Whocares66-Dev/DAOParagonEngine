@@ -1257,6 +1257,9 @@ impl Functions<'_> {
             // 0x0066B9CC), 0 for an id `GetCreatureById` (0x005D58C0, the `JZ` at 0x0066B9B9) does not answer as a creature and
             // for a creature without party data (+0x1B4 null, the `JZ` at 0x0071A1F8; the quick bars here), whatever value was
             // kept for the id. A cell that is no object fails the command (-639, `JNZ` at 0x0066B99A not taken).
+            // Left: the null test on the creature's stats (`SmartData::Attribute::Get` 0x0053CC40 of +0x7C4, the `JZ` at
+            // 0x0066B9C8): a creature here always has its stats, they are the `Object`'s own fields; and the push's failure
+            // (-639, 0x0066B9DF..0x0066B9E8), the VM stack unable to grow: `Machine::push` grows a `Vec` and cannot fail.
             GET_AUTO_LEVEL_UP => {
                 let o = m.pop_object()?; // StackPopObject, CALL 0x00A2F6D0 at 0x0066B993
                 let creature = self.world.get(o).is_some_and(|c| c.kind == ObjectType::Creature); // CALL 0x005D58C0 at 0x0066B9B2
