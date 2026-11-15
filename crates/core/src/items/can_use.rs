@@ -10,7 +10,7 @@
 
 use super::{BITM_BASE, ITEM_PROPERTIES, MATERIAL_RULES, MATERIAL_TYPES};
 use crate::combat::{TOTAL, read_unsigned};
-use crate::vm::events::{EventData, run_event};
+use crate::vm::events::EventData;
 use crate::vm::functions::Functions;
 use crate::vm::value::OBJECT_INVALID;
 use crate::world::ObjectType;
@@ -146,20 +146,29 @@ pub fn stack_free_to(stack: i32, reservations: &[u32], creature: u32) -> bool {
 /// An item's restriction asked of a creature (0x006AEA10..0x006AEB4C, as `MeetsItemPropertyCondition` 0x006ACF60): the creature's
 /// +0xC70 cleared, the row's `ConditionScript` run on it at once with event 70 (object 0 the item, object 1 the creature, int 0
 /// the property), and what the script set with SetCanUseItem answered. A script that does not load leaves it 0.
+///
+/// The event goes through `CCObject::DeliverEventScript` (0x006985F0, the call at 0x006AD0D3; [`Functions::deliver`]): a
+/// creature that has switched event 70 off, or a row with no script name, runs nothing and the answer stays 0; the event's
+/// target, left none, becomes the creature; and the creature's listeners for event 70 are told after the script.
+///
+/// Not ported: the exe answers false with no `itemprps` table (0x006ACFAF, the install always has it) and for an index
+/// past the item's property list (0x006ACFDB; `GetItemRequirements` 0x00715440 walks the item's own list, and Paragon
+/// passes the property's id from that list, not an index).
 pub fn item_restriction_answer(f: &mut Functions<'_>, creature: u32, item: u32, property: i32) -> i32 {
     if let Some(o) = f.world.get_mut(creature) {
         o.state.insert(CAN_USE_ITEM, 0);
     }
     let script = f
         .data
-        .and_then(|d| d.m2da_string(ITEM_PROPERTIES, "ConditionScript", property, ""));
-    if let Some(script) = script.and_then(|s| f.scripts.as_mut().and_then(|scripts| scripts.load(&s))) {
+        .and_then(|d| d.m2da_string(ITEM_PROPERTIES, "ConditionScript", property, ""))
+        .unwrap_or_default();
+    // With no script runner nothing can run (the core's tests ask with none); `deliver` would report it.
+    if f.scripts.is_some() {
         let mut e = EventData::new(EVENT_RESTRICTION);
         e.creator = creature;
-        e.target = creature;
         e.objects = vec![item, creature];
         e.ints = vec![property];
-        if let Err(error) = run_event(f, &script, creature, e) {
+        if let Err(error) = f.deliver(creature, e, &script) {
             f.log.push(format!("an item's restriction: {error}"));
         }
     }
@@ -1591,5 +1600,104 @@ mod tests {
         assert!(meets(&mut world, &d, &mut scripts, creature, item, 7));
         assert!(!meets(&mut world, &d, &mut scripts, creature, item, 9));
         assert!(meets(&mut world, &d, &mut scripts, creature, item, 7));
+    }
+
+    /// `DeliverEventScript` 0x0069865D (the name's length 0) from 0x006AD0D3: a row with no condition script, or one that
+    /// names a script not there, runs nothing, not the creature's own script either, and fails.
+    #[test]
+    fn meets_item_property_condition_0x006acf60_fails_with_no_script_to_run() {
+        let (mut world, creature, item) = creature_and_item();
+        world.get_mut(creature).unwrap().script = "own".into();
+        let mut scripts = Compiled::default().with("own", set_can_use(creature, 1));
+        assert!(!meets(&mut world, &Conditions(&[8]), &mut scripts, creature, item, 8));
+        assert!(!meets(&mut world, &Conditions(&[]), &mut scripts, creature, item, 9));
+    }
+
+    /// `DeliverEventScript` 0x00698633 (`IsEventEnabled`) from 0x006AD0D3: a creature with event 70 switched off has no
+    /// script run, so the flag stays 0 and the answer is false; switched on again, the script passes.
+    #[test]
+    fn meets_item_property_condition_0x006acf60_fails_where_the_event_is_switched_off() {
+        let (mut world, creature, item) = creature_and_item();
+        let mut scripts = Compiled::default().with("cond_7", set_can_use(creature, 1));
+        let d = Conditions(&[]);
+        world
+            .get_mut(creature)
+            .unwrap()
+            .disabled_events
+            .insert(EVENT_RESTRICTION);
+        assert!(!meets(&mut world, &d, &mut scripts, creature, item, 7));
+        world
+            .get_mut(creature)
+            .unwrap()
+            .disabled_events
+            .remove(&EVENT_RESTRICTION);
+        assert!(meets(&mut world, &d, &mut scripts, creature, item, 7));
+    }
+
+    /// `DeliverEventScript` 0x00698675..0x00698685 from 0x006AD0D3: the event's target, which the function leaves none, is
+    /// the creature for the script.
+    #[test]
+    fn meets_item_property_condition_0x006acf60_event_target_is_the_creature() {
+        use crate::Op;
+        use crate::Value::{Object, String as Text};
+        use crate::script_commands::{GET_CURRENT_EVENT, GET_EVENT_TARGET, SET_LOCAL_OBJECT};
+        let (mut world, creature, item) = creature_and_item();
+        let mut ops = vec![
+            Op::Action {
+                command: GET_CURRENT_EVENT,
+                args: 0,
+            },
+            Op::Action {
+                command: GET_EVENT_TARGET,
+                args: 1,
+            },
+            Op::Const(Text(std::sync::Arc::from("target"))),
+            Op::Const(Object(creature)),
+            Op::Action {
+                command: SET_LOCAL_OBJECT,
+                args: 3,
+            },
+        ];
+        ops.extend(set_can_use(creature, 1));
+        let mut scripts = Compiled::default().with("cond_7", ops);
+        assert!(meets(&mut world, &Conditions(&[]), &mut scripts, creature, item, 7));
+        let locals = &world.get(creature).unwrap().locals;
+        assert_eq!(locals.objects.get("target").copied(), Some(creature));
+    }
+
+    /// `DeliverEventScript` 0x006986B8..0x0069880E from 0x006AD0D3: after the script, a listener of the creature's event 70
+    /// is sent `EVENT_TYPE_LISTENER` (21), its creator the creature; the answer is the script's all the same.
+    #[test]
+    fn meets_item_property_condition_0x006acf60_tells_the_creatures_listeners() {
+        use crate::Op;
+        use crate::Value::{Object, String as Text};
+        use crate::script_commands::{
+            GET_CURRENT_EVENT, GET_EVENT_CREATOR, GET_EVENT_TYPE, SET_LOCAL_INT, SET_LOCAL_OBJECT,
+        };
+        let (mut world, creature, item) = creature_and_item();
+        let listener = world.add(ObjectType::Creature, "listener", "", OBJECT_INVALID, Vec3::ZERO);
+        world.get_mut(listener).unwrap().script = "hears".into();
+        world.listen(creature, listener, EVENT_RESTRICTION);
+        let read = |command: u16, set: u16, name: &str| {
+            vec![
+                Op::Action {
+                    command: GET_CURRENT_EVENT,
+                    args: 0,
+                },
+                Op::Action { command, args: 1 },
+                Op::Const(Text(std::sync::Arc::from(name))),
+                Op::Const(Object(listener)),
+                Op::Action { command: set, args: 3 },
+            ]
+        };
+        let mut hears = read(GET_EVENT_TYPE, SET_LOCAL_INT, "kind");
+        hears.extend(read(GET_EVENT_CREATOR, SET_LOCAL_OBJECT, "creator"));
+        let mut scripts = Compiled::default()
+            .with("cond_7", set_can_use(creature, 1))
+            .with("hears", hears);
+        assert!(meets(&mut world, &Conditions(&[]), &mut scripts, creature, item, 7));
+        let locals = &world.get(listener).unwrap().locals;
+        assert_eq!(locals.ints.get("kind").copied(), Some(crate::vm::events::LISTENER));
+        assert_eq!(locals.objects.get("creator").copied(), Some(creature));
     }
 }
