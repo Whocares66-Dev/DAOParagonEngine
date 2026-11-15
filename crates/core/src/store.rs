@@ -804,6 +804,196 @@ mod tests {
         assert_eq!(s.held(store), vec![("arrows".to_string(), 15)]);
     }
 
+    /// A scene with the party (`GetParty()`+0x20C, whose backpack the close walks) made.
+    fn party_scene(template: StoreTemplate) -> (Scene, u32) {
+        let mut s = scene(template);
+        s.world.create_party();
+        let party = s.world.party();
+        (s, party)
+    }
+
+    /// A separate stack made in `to`, under the no-merge flag, so it joins no stack already there.
+    fn make(s: &mut Scene, resref: &str, to: u32, n: i32) -> u32 {
+        s.with(|f| f.with_flags(crate::items::NO_MERGE, |f| f.create_items(resref, to, n, "", true)))
+    }
+
+    fn state(s: &Scene, item: u32) -> i32 {
+        s.world.get(item).and_then(|o| o.item.as_ref()).map_or(0, |i| i.trade)
+    }
+
+    fn put_state(s: &mut Scene, item: u32, v: i32) {
+        s.world.get_mut(item).unwrap().item.as_mut().unwrap().trade = v;
+    }
+
+    /// 0x007EC9B5-0x007EC9C5: each store item's trade state is set to 0 (slot +0x54 with 0), whatever it was.
+    #[test]
+    fn close_store_0x007ec8b0_clears_every_store_items_trade_state() {
+        let (mut s, _) = party_scene(stock_of(
+            &[("sword", 1, false), ("potion", 1, false), ("arrows", 3, false)],
+            |_| {},
+        ));
+        let items = s.world.backpack(s.store).to_vec();
+        for (i, v) in items.iter().zip([0, 1, 2]) {
+            put_state(&mut s, *i, v);
+        }
+        let store = s.store;
+        s.with(|f| close(f, store));
+        for i in s.world.backpack(store) {
+            assert_eq!(state(&s, *i), 0);
+        }
+    }
+
+    /// 0x007ECACA-0x007ECAD6: each item in the party's backpack has its trade state set to 0.
+    #[test]
+    fn close_store_0x007ec8b0_clears_every_party_items_trade_state() {
+        let (mut s, party) = party_scene(stock_of(&[], |_| {}));
+        let sword = make(&mut s, "sword", party, 1);
+        let potion = make(&mut s, "potion", party, 1);
+        let arrows = make(&mut s, "arrows", party, 3);
+        put_state(&mut s, sword, 1);
+        put_state(&mut s, potion, 2);
+        put_state(&mut s, arrows, 0);
+        let store = s.store;
+        s.with(|f| close(f, store));
+        for i in s.world.backpack(party) {
+            assert_eq!(state(&s, *i), 0);
+        }
+    }
+
+    /// 0x007EC976, 0x007ECDCE, 0x007ECE33: a store item in state 2 (sold) is taken out and added back into the store, where it
+    /// merges with the store's matching stack.
+    #[test]
+    fn close_store_0x007ec8b0_re_adds_a_sold_item_to_the_store_and_merges_it() {
+        let (mut s, _) = party_scene(stock_of(&[("arrows", 10, false)], |_| {}));
+        let store = s.store;
+        let own = s.world_first(store);
+        let sold = make(&mut s, "arrows", store, 5);
+        put_state(&mut s, sold, 2);
+        s.with(|f| close(f, store));
+        assert_eq!(s.held(store), vec![("arrows".to_string(), 15)]);
+        assert_eq!(s.world.backpack(store), [own]);
+    }
+
+    /// 0x007ECA4E, 0x007ECCE6, 0x007ECD6D: a party item in state 1 (bought) is taken out and added back into the party's
+    /// backpack, where it merges with the party's matching stack.
+    #[test]
+    fn close_store_0x007ec8b0_re_adds_a_bought_item_to_the_party_and_merges_it() {
+        let (mut s, party) = party_scene(stock_of(&[], |_| {}));
+        let own = make(&mut s, "arrows", party, 10);
+        let bought = make(&mut s, "arrows", party, 5);
+        put_state(&mut s, bought, 1);
+        let store = s.store;
+        s.with(|f| close(f, store));
+        assert_eq!(s.held(party), vec![("arrows".to_string(), 15)]);
+        assert_eq!(s.world.backpack(party), [own]);
+    }
+
+    /// 0x007EC979, 0x007ECA51: only state 2 in the store and state 1 in the party are moved; a store item in state 1 and a
+    /// party item in state 2 stay as separate stacks, only cleared.
+    #[test]
+    fn close_store_0x007ec8b0_moves_only_the_stores_sold_and_the_partys_bought() {
+        let (mut s, party) = party_scene(stock_of(&[("arrows", 10, false)], |_| {}));
+        let store = s.store;
+        let in_store = make(&mut s, "arrows", store, 5);
+        put_state(&mut s, in_store, 1);
+        let own = make(&mut s, "arrows", party, 10);
+        let in_party = make(&mut s, "arrows", party, 5);
+        put_state(&mut s, in_party, 2);
+        s.with(|f| close(f, store));
+        assert_eq!(
+            s.world.backpack(store).len(),
+            2,
+            "the store's state-1 stack is not merged"
+        );
+        assert!(s.world.backpack(store).contains(&in_store));
+        assert_eq!(
+            s.world.backpack(party),
+            [own, in_party],
+            "the party's state-2 stack is not merged"
+        );
+        assert_eq!((state(&s, in_store), state(&s, in_party)), (0, 0));
+    }
+
+    /// 0x007ECCC5 then 0x007ECD12, 0x007ECDA0 then 0x007ECDF0: both groups are handled, each back into its own holder, and
+    /// within a group every item is out before any comes back: two bought stacks both end in the party's untraded stack.
+    #[test]
+    fn close_store_0x007ec8b0_re_adds_both_groups_each_into_its_own_holder() {
+        let (mut s, party) = party_scene(stock_of(&[("arrows", 10, false)], |_| {}));
+        let store = s.store;
+        let shelf = s.world_first(store);
+        let sold = make(&mut s, "arrows", store, 4);
+        put_state(&mut s, sold, 2);
+        let a = make(&mut s, "arrows", party, 5);
+        let b = make(&mut s, "arrows", party, 5);
+        let own = make(&mut s, "arrows", party, 10);
+        put_state(&mut s, a, 1);
+        put_state(&mut s, b, 1);
+        s.with(|f| close(f, store));
+        assert_eq!(s.world.backpack(party), [own]);
+        assert_eq!(s.held(party), vec![("arrows".to_string(), 20)]);
+        assert_eq!(s.world.backpack(store), [shelf]);
+        assert_eq!(s.held(store), vec![("arrows".to_string(), 14)]);
+    }
+
+    /// 0x007ECB06-0x007ECB09: the removes and adds run with the flags |= 6 ([`CLOSE_FLAGS`]): no inventory events.
+    #[test]
+    fn close_store_0x007ec8b0_raises_no_inventory_events() {
+        assert_eq!(CLOSE_FLAGS, 6);
+        let (mut s, party) = party_scene(stock_of(&[("arrows", 10, false)], |_| {}));
+        let store = s.store;
+        let sold = make(&mut s, "arrows", store, 4);
+        put_state(&mut s, sold, 2);
+        let bought = make(&mut s, "arrows", party, 5);
+        put_state(&mut s, bought, 1);
+        let events = s.world.pending_events().len();
+        s.with(|f| close(f, store));
+        assert_eq!(s.world.pending_events().len(), events);
+    }
+
+    /// 0x007ECD23: each add runs with the flags |= 0x10, no can-add check: a bought stack merged in part into a full backpack
+    /// still has its rest placed.
+    #[test]
+    fn close_store_0x007ec8b0_places_the_rest_of_a_partial_merge_into_a_full_pack() {
+        let (mut s, party) = party_scene(stock_of(&[], |_| {}));
+        let own = make(&mut s, "arrows", party, 95);
+        let bought = make(&mut s, "arrows", party, 10);
+        put_state(&mut s, bought, 1);
+        s.world.set_max_slots(party, 1);
+        let store = s.store;
+        s.with(|f| close(f, store));
+        assert_eq!(s.world.backpack(party), [own, bought]);
+        assert_eq!(
+            s.held(party),
+            vec![("arrows".to_string(), 99), ("arrows".to_string(), 6)]
+        );
+    }
+
+    /// 0x007ECB02 saved, 0x007ECEB8 restored: the global inventory flags are as before once the close returns.
+    #[test]
+    fn close_store_0x007ec8b0_restores_the_inventory_flags() {
+        let (mut s, party) = party_scene(stock_of(&[("arrows", 10, false)], |_| {}));
+        let bought = make(&mut s, "arrows", party, 5);
+        put_state(&mut s, bought, 1);
+        s.world.inventory_flags = 0x1;
+        let store = s.store;
+        s.with(|f| close(f, store));
+        assert_eq!(s.world.inventory_flags, 0x1);
+    }
+
+    /// 0x007ECCCE, 0x007ECD1D, 0x007ECDB3, 0x007ECDFB: with nothing sold or bought no item moves; the states are cleared.
+    #[test]
+    fn close_store_0x007ec8b0_with_nothing_traded_moves_nothing() {
+        let (mut s, party) = party_scene(stock_of(&[("arrows", 10, false), ("sword", 1, false)], |_| {}));
+        let store = s.store;
+        let mine = make(&mut s, "arrows", party, 5);
+        let (shelf, pack) = (s.world.backpack(store).to_vec(), s.world.backpack(party).to_vec());
+        s.with(|f| close(f, store));
+        assert_eq!(s.world.backpack(store), shelf);
+        assert_eq!(s.world.backpack(party), pack);
+        assert_eq!(s.held(party), vec![("arrows".to_string(), 5)]);
+        assert_eq!(state(&s, mine), 0);
+    }
+
     /// 0x007298F4: after the message the `Store` binding is cleared.
     #[test]
     fn gui_store_close_clears_the_store_binding() {
