@@ -3628,6 +3628,107 @@ mod tests {
         assert_eq!(script[1].0, Vec3::new(1.0, 2.0, 0.0));
     }
 
+    /// `CutscenePlayer::Start` (0x007CD0D0) sets +0x99 bit 1, with which Update's state 2 suspends the current area
+    /// (`CCArea::SuspendForCutscene` 0x0067C980 with emit 1, 0x007E3F76): an object of that area outside the party is shown,
+    /// and filed for its throttle's wake; one of another area is not touched.
+    #[test]
+    fn start_suspends_the_current_area_showing_its_objects() {
+        let mut world = ScriptWorld::default();
+        let module = world.0.module();
+        let area = world.0.add(
+            paragon_core::ObjectType::Area,
+            "area",
+            "area",
+            module,
+            Vec3::ZERO.core(),
+        );
+        let elsewhere = world.0.add(
+            paragon_core::ObjectType::Area,
+            "other",
+            "other",
+            module,
+            Vec3::ZERO.core(),
+        );
+        world.0.stage_area = Some(area);
+        let here = world.0.add(
+            paragon_core::ObjectType::Creature,
+            "here",
+            "here",
+            area,
+            Vec3::ZERO.core(),
+        );
+        let away = world.0.add(
+            paragon_core::ObjectType::Creature,
+            "away",
+            "away",
+            elsewhere,
+            Vec3::ZERO.core(),
+        );
+        for o in [here, away] {
+            world.0.get_mut(o).unwrap().shown_in_room = false;
+        }
+        world.0.shown_on.clear();
+        let playing = Playing::new("t".into(), Cutscene::default(), (Vec3::ZERO, Quat::IDENTITY), None);
+        suspend_area(&mut world, &playing);
+        assert!(world.0.get(here).unwrap().shown_in_room);
+        assert!(world.0.shown_on.contains(&here));
+        assert!(
+            !world.0.get(away).unwrap().shown_in_room,
+            "another area's object is not the suspend's"
+        );
+    }
+
+    /// Once started, with +0x99 bit 2 clear, each object the player bound is shown in its room (slot 0x134 with 1,
+    /// 0x007E4089-0x007E409F), wherever it stands, and filed for its throttle's wake; one already shown is not filed again.
+    #[test]
+    fn start_shows_each_object_the_player_bound() {
+        let mut world = ScriptWorld::default();
+        let module = world.0.module();
+        let area = world.0.add(
+            paragon_core::ObjectType::Area,
+            "area",
+            "area",
+            module,
+            Vec3::ZERO.core(),
+        );
+        let elsewhere = world.0.add(
+            paragon_core::ObjectType::Area,
+            "other",
+            "other",
+            module,
+            Vec3::ZERO.core(),
+        );
+        world.0.stage_area = Some(area);
+        let hidden = world.0.add(
+            paragon_core::ObjectType::Creature,
+            "hidden",
+            "hidden",
+            elsewhere,
+            Vec3::ZERO.core(),
+        );
+        let shown = world.0.add(
+            paragon_core::ObjectType::Creature,
+            "shown",
+            "shown",
+            elsewhere,
+            Vec3::ZERO.core(),
+        );
+        world.0.get_mut(hidden).unwrap().shown_in_room = false;
+        world.0.get_mut(shown).unwrap().shown_in_room = true;
+        world.0.shown_on.clear();
+        let cut = Cutscene {
+            actors: vec![CutsceneActor::default(), CutsceneActor::default()],
+            ..default()
+        };
+        let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
+        playing.actors[0].object = Some(hidden);
+        playing.actors[1].object = Some(shown);
+        suspend_area(&mut world, &playing);
+        assert!(world.0.get(hidden).unwrap().shown_in_room);
+        assert!(world.0.get(shown).unwrap().shown_in_room);
+        assert_eq!(world.0.shown_on, vec![hidden]);
+    }
+
     /// `Actor::Reset` (0x007D8920) at the teardown (0x007E10A0) on every actor, its look-at part told whether the cut's conversation lists the
     /// creature (`FindConversationParticipant` 0x007CD250); the model's held light subset (`SetModelPlace` 0x007CF450) goes with the cut.
     #[test]
