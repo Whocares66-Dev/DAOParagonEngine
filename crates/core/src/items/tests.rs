@@ -4095,6 +4095,124 @@ fn attach_rune_0x00759b00_puts_no_effects_on_for_an_unworn_item() {
     assert!(willpower_effects(f.world, c).is_empty());
 }
 
+/// 0x00759CCE `JZ` on the vector's begin and 0x00759CDE `JNC`: no slots, or a slot past the end, detaches nothing.
+#[test]
+fn detach_rune_0x00759c60_refuses_a_slot_past_the_end() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let (sword, rune) = sword_with_two_slots(&mut w);
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    assert!(crate::runes::attach_rune(&mut f, sword, rune, 1));
+    assert!(!crate::runes::detach_rune(&mut f, sword, 2));
+    assert_eq!(f.item(sword).unwrap().runes, [OBJECT_INVALID, rune]);
+    f.item_mut(sword).unwrap().runes.clear();
+    assert!(!crate::runes::detach_rune(&mut f, sword, 0));
+}
+
+/// 0x00759CE4 `CMP [..],-1 / JZ`: an empty slot detaches nothing, and the party's backpack is unchanged.
+#[test]
+fn detach_rune_0x00759c60_refuses_an_empty_slot() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let party = w.party();
+    let (sword, _) = sword_with_two_slots(&mut w);
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    let before = f.world.backpack(party);
+    assert!(!crate::runes::detach_rune(&mut f, sword, 0));
+    assert_eq!(f.world.backpack(party), before);
+    assert_eq!(f.item(sword).unwrap().runes, [OBJECT_INVALID; 2]);
+}
+
+/// `GetItemById` null (0x00759D1E `JZ`): a slot whose id is no item, gone or not an item, keeps its id.
+#[test]
+fn detach_rune_0x00759c60_refuses_an_id_that_is_no_item() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let (sword, _) = sword_with_two_slots(&mut w);
+    let c = creature(&mut w);
+    w.get_mut(sword).unwrap().item.as_mut().unwrap().runes = vec![0x7FFF_0000, c];
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    assert!(!crate::runes::detach_rune(&mut f, sword, 0));
+    assert!(!crate::runes::detach_rune(&mut f, sword, 1));
+    assert_eq!(f.item(sword).unwrap().runes, [0x7FFF_0000, c]);
+}
+
+/// `GetParty` null (0x00759D33) or a party with no inventory (0x00759D4B): nothing is detached.
+#[test]
+fn detach_rune_0x00759c60_refuses_without_a_party() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let party = w.party();
+    let (sword, rune) = sword_with_two_slots(&mut w);
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    assert!(crate::runes::attach_rune(&mut f, sword, rune, 0));
+    f.world.destroy(party);
+    assert!(!crate::runes::detach_rune(&mut f, sword, 0));
+    assert_eq!(f.item(sword).unwrap().runes, [rune, OBJECT_INVALID]);
+}
+
+/// `AddItemTo(rune, party+0x20C)` (0x00759D85): the rune is in the party's backpack, the slot -1 (0x00759DBB), the answer 1.
+#[test]
+fn detach_rune_0x00759c60_puts_the_rune_in_the_partys_backpack() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let party = w.party();
+    let (sword, rune) = sword_with_two_slots(&mut w);
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    assert!(crate::runes::attach_rune(&mut f, sword, rune, 1));
+    assert!(!f.world.backpack(party).contains(&rune));
+    assert!(crate::runes::detach_rune(&mut f, sword, 1));
+    assert_eq!(f.item(sword).unwrap().runes, [OBJECT_INVALID; 2]);
+    assert!(f.world.backpack(party).contains(&rune));
+}
+
+/// An add that fails (its result byte not 1, 0x00759D9A) leaves the slot's id, and the flags are put back all the same
+/// (0x00759DF8): a recipe added to the party's Inventory is learnt and consumed, not placed.
+#[test]
+fn detach_rune_0x00759c60_keeps_the_slot_when_the_add_fails() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let (sword, rune) = sword_with_two_slots(&mut w);
+    {
+        let r = w.get_mut(rune).unwrap().item.as_mut().unwrap();
+        r.base_item = crate::crafting::BASE_ITEM_RECIPE;
+        r.props.crafting_recipe = 11;
+    }
+    w.get_mut(sword).unwrap().item.as_mut().unwrap().runes = vec![rune, OBJECT_INVALID];
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    assert!(!crate::runes::detach_rune(&mut f, sword, 0));
+    assert_eq!(f.item(sword).unwrap().runes, [rune, OBJECT_INVALID]);
+    assert_eq!(f.world.inventory_flags, 0);
+}
+
+/// RecalculateCost (0x00755430 at 0x00759DCE): the value counted again without the rune taken out.
+#[test]
+fn detach_rune_0x00759c60_counts_the_value_again_without_the_rune() {
+    let mut data = Tables::new();
+    data.ints.insert((MATERIAL_TYPES, "material".into(), 60), 5);
+    data.floats.insert((MATERIAL_RULES, "costmultiplier".into(), 5), 3.0);
+    let mut w = World::default();
+    let (sword, rune) = sword_with_two_slots(&mut w);
+    {
+        let s = w.get_mut(sword).unwrap().item.as_mut().unwrap();
+        s.material = 60;
+        s.base_cost = 100;
+    }
+    w.get_mut(rune).unwrap().item.as_mut().unwrap().value = 50;
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    assert!(crate::runes::attach_rune(&mut f, sword, rune, 0));
+    assert_eq!(f.item(sword).unwrap().value, 350);
+    assert!(crate::runes::detach_rune(&mut f, sword, 0));
+    assert_eq!(f.item(sword).unwrap().value, 300);
+}
+
 /// What a creature holds in a slot of its active set.
 fn held(w: &World, o: u32, slot: i32) -> Option<u32> {
     in_slot(w, o, slot, active_set(w, o))
