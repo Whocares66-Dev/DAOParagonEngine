@@ -260,12 +260,14 @@ impl paragon_core::swing::ArrowsHost for Arrows<'_> {
         });
     }
 
-    fn arrived(&mut self, shooter: u32, target: u32, row: i32, hit: bool) {
+    fn arrived(&mut self, shooter: u32, target: u32, row: i32, ended: Option<(u32, paragon_core::math::Vec3)>) {
         self.shots.push(crate::audio::creature_sound::ProjectileSound {
             shooter,
             target,
             row,
-            phase: crate::audio::creature_sound::ProjectilePhase::Arrived { hit },
+            phase: crate::audio::creature_sound::ProjectilePhase::Arrived {
+                ended: ended.map(|(on, at)| (on, at.glam())),
+            },
         });
     }
 }

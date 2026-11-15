@@ -209,9 +209,22 @@ pub fn wall_impact(data: &dyn Data, material: Option<i32>, surface: i32) -> Opti
     cell_text(data, "sound_weapon_hits", material, column)
 }
 
-/// The impact of a projectile that struck its target: the projectile's material against the label of the target's armour.
-pub fn projectile_hit(data: &dyn Data, material: i32, armour: i32) -> Option<String> {
-    material_label(data, armour).and_then(|l| cell_text(data, "sound_weapon_hits", material, &l))
+/// The impact a thing of `material` (a row of sound_weapon_hits and sound_item_materials) makes on `target`, the event
+/// its slot +0xD8 plays: a creature's (`CCCreature::PlayImpactSound` 0x006A0220) is sound_weapon_hits' cell of the
+/// material's row under its armour's label ([`impact_armour_label`]; the read at 0x006A040A); a placeable's
+/// (`CCPlaceable::PlayImpactSound` 0x0074C110) is its placeable_types row's cell (its appearance, +0x4F0) under the
+/// material's own label in sound_item_materials (0x0074C1B0, 0x0074C229). None where the cell is not read, and for any
+/// other object: the two are the slot's only implementations.
+pub fn play_impact_sound(data: &dyn Data, target: &Object, material: i32) -> Option<String> {
+    match target.kind {
+        ObjectType::Creature => {
+            impact_armour_label(data, target).and_then(|l| cell_text(data, "sound_weapon_hits", material, &l))
+        }
+        ObjectType::Placeable => {
+            material_label(data, material).and_then(|l| cell_text(data, "placeable_types", target.appearance, &l))
+        }
+        _ => None,
+    }
 }
 
 /// The mark in a foot down's text that asks for a scuff (`BuildFootDownSoundKey` 0x006AAAA0 finds the string at
@@ -264,9 +277,8 @@ pub fn placeable_sound(data: &dyn Data, appearance: i32, text: &str) -> Option<S
 /// all: a cast event without `|PlayHit`, or an impact whose hand made no attack, missed, or struck no target; the inner
 /// none an event the tables do not have.
 ///
-/// A creature target gives its armour's label ([`impact_armour_label`]); a placeable its own impact
-/// (`CCPlaceable::PlayImpactSound` 0x0074C110: the material's label against placeable_types); with no such target a cast's
-/// hit is the weapon's against material 0's label, an impact's nothing.
+/// A creature or a placeable target gives its own impact ([`play_impact_sound`]); with no such target a cast's hit is
+/// the weapon's against material 0's label, an impact's nothing.
 pub fn hit(
     data: &dyn Data,
     world: &World,
@@ -285,11 +297,8 @@ pub fn hit(
     }
     let material = m.hand(left);
     Some(match world.get(record.target) {
-        Some(t) if t.kind == ObjectType::Creature => {
-            impact_armour_label(data, t).and_then(|l| cell_text(data, "sound_weapon_hits", material, &l))
-        }
-        Some(t) if t.kind == ObjectType::Placeable => {
-            material_label(data, material).and_then(|l| cell_text(data, "placeable_types", t.appearance, &l))
+        Some(t) if matches!(t.kind, ObjectType::Creature | ObjectType::Placeable) => {
+            play_impact_sound(data, t, material)
         }
         _ if event == EVENT_CAST => {
             material_label(data, 0).and_then(|l| cell_text(data, "sound_weapon_hits", material, &l))
@@ -852,7 +861,6 @@ mod tests {
         assert_eq!(wall_impact(&t, Some(1), 99), None);
         assert_eq!(wall_impact(&t, None, 5), None);
         assert_eq!(wall_impact(&t, Some(-1), 5), None);
-        assert_eq!(projectile_hit(&t, 1, 12).as_deref(), Some("hits/sword/chain"));
     }
 
     #[test]

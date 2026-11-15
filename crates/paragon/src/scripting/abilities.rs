@@ -949,11 +949,16 @@ pub(super) fn abilities_frame(
             );
             abilities.say(line);
             p.struck = Some(health);
+            // The object it ended on (+0x4C0): what stopped it (0x007E949B), else its target; it plays the impact there
+            // (`Arrive` 0x007E9147).
+            let ended_on = stop.map_or(Some(p.target), |stop| stop.object);
             projectile_sounds.write(crate::audio::creature_sound::ProjectileSound {
                 shooter: p.caster,
                 target: p.target,
                 row: p.row,
-                phase: crate::audio::creature_sound::ProjectilePhase::Arrived { hit: stop.is_none() },
+                phase: crate::audio::creature_sound::ProjectilePhase::Arrived {
+                    ended: ended_on.map(|on| (on, p.flying.at.glam())),
+                },
             });
             if !drawn_as_model {
                 at.scale = Vec3::ZERO;

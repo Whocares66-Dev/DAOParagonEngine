@@ -114,6 +114,58 @@ pub struct VisualEffect {
     pub(crate) remote: Option<daolib_sys::RemoteMaterial>,
 }
 
+#[cfg(test)]
+impl VisualEffect {
+    /// An effect of `phases` on `owner` with no nodes and nothing to draw, started and playing its duration, as the tests
+    /// of what stops an effect begin.
+    pub(crate) fn bare(phases: [Option<PhaseClip>; 4], owner: Entity) -> Self {
+        Self {
+            asset: Arc::new(EffectAsset {
+                row: Default::default(),
+                tint: None,
+                effect: Default::default(),
+                emitters: Vec::new(),
+                phases,
+                materials: Vec::new(),
+                splat_materials: Vec::new(),
+                meshes: Vec::new(),
+            }),
+            phase: DURATION,
+            presimulate: 0.0,
+            time: 0.0,
+            weight: 1.0,
+            leaving: None,
+            bound: Vec::new(),
+            followed: Vec::new(),
+            stop_after: None,
+            removed: false,
+            remote_attached: false,
+            remote_removed: false,
+            key: None,
+            held: false,
+            hold: false,
+            stopping: false,
+            nodes: Vec::new(),
+            extra_nodes: Vec::new(),
+            rest: Vec::new(),
+            root: owner,
+            emitters: Vec::new(),
+            step: 0.0,
+            owner,
+            objects: Default::default(),
+            scale: 1.0,
+            opacity: 1.0,
+            cut_away: false,
+            lights: Vec::new(),
+            vfx_meshes: Vec::new(),
+            shapes: Vec::new(),
+            bones: Vec::new(),
+            anchor: None,
+            remote: None,
+        }
+    }
+}
+
 /// The node of an item's `copy`th copy (the first, `nodes`, is every item's; a crust hook's others are `extra`). An item
 /// with no such copy gives its first.
 pub(crate) fn node_of(nodes: &[Entity], extra: &[(usize, usize, Entity)], item: usize, copy: usize) -> Option<Entity> {

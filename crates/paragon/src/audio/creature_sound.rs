@@ -84,8 +84,9 @@ impl NamedClips<'_> {
 }
 
 /// A projectile's sounds, a ranged attack's arrow or an ability's bolt (CProjectile, DAOLib dev/EFFECTS.md "prj_base"):
-/// its row's `SoundFlying` loops from the launch, following it, and stops at the arrival, where the target gives the
-/// impact `sound_weapon_hits[SoundMatType][the target's armour]` (the target's slot 54, `0x006A0220`).
+/// its row's `SoundFlying` loops from the launch, following it, and stops at the arrival (`CProjectile::Arrive`
+/// 0x007E90B0), where the object it ended on plays the impact of the row's `SoundMatType` (its slot +0xD8:
+/// `paragon_core::arrive`).
 #[derive(Message, Clone, Debug)]
 pub struct ProjectileSound {
     pub shooter: u32,
@@ -99,9 +100,10 @@ pub struct ProjectileSound {
 pub enum ProjectilePhase {
     /// Launched from `from` toward `to` (the game's space), arriving after `seconds`.
     Launched { from: Vec3, to: Vec3, seconds: f32 },
-    /// Arrived at the target; `hit` when it struck it (a missed arrow flies past it and its impact is not the target's;
-    /// a blocked one stops short).
-    Arrived { hit: bool },
+    /// Its flight is over (`CProjectile::Arrive` 0x007E90B0). `ended` is the object it ended on (its +0x4C0: its target,
+    /// or the object that stopped it) and the projectile's place, in the game's space, where that object's impact plays;
+    /// none for a miss's flight or a wall.
+    Arrived { ended: Option<(u32, Vec3)> },
     /// Stopped by a wall at `at` (the arrow's sweep, 0x007E8C10, at its static hit 0x007E8CCE), whose surface is a row of
     /// `sound_geometry_mat_types`: the sweep plays the surface's impact there and then (0x007E67F0, see [`wall_impact`]).
     Wall { at: Vec3, surface: i32 },
@@ -978,33 +980,23 @@ fn projectile_sounds(
                     None => debug!("sound: projectile {} on surface {surface} has no impact event", ev.row),
                 }
             }
-            ProjectilePhase::Arrived { hit } => {
-                let found = flights
+            ProjectilePhase::Arrived { ended } => {
+                // The flight sound stops (0x007E9155).
+                if let Some(i) = flights
                     .0
                     .iter()
-                    .position(|f| f.shooter == ev.shooter && f.target == ev.target);
-                let at = found.map(|i| flights.0[i].to);
-                if let Some(i) = found {
+                    .position(|f| f.shooter == ev.shooter && f.target == ev.target)
+                {
                     for v in flights.0.remove(i).voices {
                         mixer.stop_event(v);
                     }
                 }
-                if !hit {
-                    continue;
-                }
-                let Some(at) = at.or_else(|| world.0.get(ev.target).map(|o| o.position.glam() + Vec3::Z)) else {
-                    continue;
-                };
-                let material = install
-                    .worksheet_cell(PROJECTILES, ev.row, "SoundMatType")
-                    .ok()
-                    .and_then(|c| c.number())
-                    .map_or(0, |v| v as i32);
-                let armour = materials(&data, &world.0, ev.target).map_or(0, |m| m.armour);
-                let path = sound_tables::projectile_hit(&data, material, armour);
-                match path {
+                // The object it ended on plays its impact where the projectile is (0x007E9147).
+                let Some((on, at)) = ended else { continue };
+                let sound = paragon_core::arrive(&data, &world.0, ev.row, on).and_then(|arrival| arrival.impact_sound);
+                match sound {
                     Some(p) => play_event(&mut mixer, &listener, &p, at, true, &[], "projectile hit"),
-                    None => debug!("sound: projectile {} on {} has no hit event", ev.row, ev.target),
+                    None => debug!("sound: projectile {} on {on} has no hit event", ev.row),
                 }
             }
         }

@@ -42,9 +42,9 @@ pub enum ArrowPhase {
     Held { at: Vec3, crust: i32 },
     /// In flight at `at` (the game's space), its velocity's way `heading`.
     Flying { at: Vec3, heading: Vec3 },
-    /// Arrived at `at`. `target` is the object it ends on (the creature it hit, or an object that stopped it), none for a
-    /// wall or a miss's flight; `kept` where it stays where it stopped (its result 5 or 3), else it is put into the
-    /// target at its hook.
+    /// Arrived at `at`. `target` is the object it sticks in (the creature it hit, or an object that stopped it), none for a
+    /// wall, a miss's flight or a row that does not stay (`paragon_core::arrive`, 0x007E90FF); `kept` where it stays where
+    /// it stopped (its result 5 or 3), else it is put into the target at its hook.
     Arrived {
         at: Vec3,
         heading: Vec3,
@@ -83,6 +83,7 @@ impl Plugin for ArrowsPlugin {
                 remove_projectiles.after(draw_arrows),
                 crate::world::level::draw_models.after(draw_arrows).after(draw_fired),
                 fade_arrows,
+                stop_attached_effect.after(draw_arrows).after(draw_fired),
                 arrow_trails.after(crate::world::level::draw_models),
             ),
         );
@@ -495,8 +496,8 @@ fn unstick_arrows(
 }
 
 /// An arrow's weapon trails (the arrow's `Cylinder01`; trails.rs): on from its load in the hand (0x007E6F70 calls
-/// 0x007E7FC0(1); the launch's call finds them on), off at its arrival (0x007E90B0 step 2, as the arrow has no attached
-/// effect) to fade out. Each frame, as the model's nodes are made after the arrow.
+/// 0x007E7FC0(1); the launch's call finds them on), off at its arrival (0x007E90B0 at 0x007E90C0) to fade out. Each frame,
+/// as the model's nodes are made after the arrow.
 fn arrow_trails(
     arrows: Query<(Entity, &Drawn)>,
     children: Query<&Children>,
@@ -504,6 +505,24 @@ fn arrow_trails(
 ) {
     for (entity, d) in &arrows {
         crate::render::trails::switch_model(entity, !d.landed, false, &children, &mut trails);
+    }
+}
+
+/// `CProjectile::StopAttachedEffect` (0x007E6860, from `Arrive` 0x007E90B0 at 0x007E90C7): the effect placed on a
+/// projectile (+0x480, its crust: `PlacedEffect`) is stopped as it arrives, not at once (`VfxManager::Remove` 0x0079EAE0
+/// with 0), so it plays its cessation while the model stays. The model's own effect (`ModelEffect`, held) plays on until
+/// the stay is over (`Landed`).
+fn stop_attached_effect(
+    mut commands: Commands,
+    arrived: Query<Entity, (Added<crate::render::vfx::Landed>, Or<(With<Drawn>, With<Fired>)>)>,
+    mut effects: Query<(Entity, &mut crate::render::vfx::playing::VisualEffect)>,
+) {
+    for projectile in &arrived {
+        for (entity, mut effect) in &mut effects {
+            if effect.owner == projectile && !effect.held && !effect.stopping {
+                crate::render::vfx::playing::stop(&mut commands, entity, &mut effect);
+            }
+        }
     }
 }
 
@@ -720,6 +739,57 @@ mod tests {
             app.world().entity(fired[0]).get::<Transform>().map(|t| t.translation),
             Some(point)
         );
+    }
+
+    /// `Arrive` (0x007E90B0) stops the effect placed on the projectile, not at once (`StopAttachedEffect` 0x007E6860 at
+    /// 0x007E90C7: `VfxManager::Remove` with 0), so it goes into its cessation as the projectile arrives; the model's own
+    /// effect plays on, as does the crust of an arrow still in flight and an effect on anything else.
+    #[test]
+    fn arrive_0x007e90b0_stops_the_effect_placed_on_the_projectile_and_not_its_models() {
+        use crate::render::vfx::playing::VisualEffect;
+        use paragon_core::visual_effect::{CESSATION, DURATION, PhaseClip};
+        let clip = || {
+            Some(PhaseClip {
+                length: 1.0,
+                seconds: 1.0,
+                channels: Vec::new(),
+                events: Vec::new(),
+            })
+        };
+        let phases = || [None, None, clip(), clip()];
+        let landed = crate::render::vfx::Landed {
+            timeout: 3.0,
+            alpha_fade: false,
+            t: 0.0,
+            ceasing: None,
+        };
+        let mut app = App::new();
+        app.add_systems(Update, stop_attached_effect);
+        let arrived = app.world_mut().spawn((arrow(None), landed)).id();
+        let flying = app
+            .world_mut()
+            .spawn(Drawn {
+                landed: false,
+                ..arrow(None)
+            })
+            .id();
+        let crust = app.world_mut().spawn(VisualEffect::bare(phases(), arrived)).id();
+        let model = app
+            .world_mut()
+            .spawn(VisualEffect {
+                held: true,
+                ..VisualEffect::bare(phases(), arrived)
+            })
+            .id();
+        let in_flight = app.world_mut().spawn(VisualEffect::bare(phases(), flying)).id();
+        app.update();
+        let state = |app: &App, e: Entity| {
+            let effect = app.world().get::<VisualEffect>(e).expect("the effect");
+            (effect.phase, effect.stopping)
+        };
+        assert_eq!(state(&app, crust), (CESSATION, true));
+        assert_eq!(state(&app, model), (DURATION, false));
+        assert_eq!(state(&app, in_flight), (DURATION, false));
     }
 
     /// `RemoveProjectile` (0x00679B90): an id with no projectile (0x00679BC4 JZ) destroys nothing; the list is still taken.

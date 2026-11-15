@@ -1,11 +1,12 @@
 //! Projectiles: fired by the scripts, flown and landed on their event's target.
 
-use crate::combat::ability::Flight;
+use crate::combat::ability::{Flight, PROJECTILES_TABLE};
 use crate::combat::attack::{Flying, Struck};
 use crate::math::Vec3;
 use crate::vm::events::EventData;
 use crate::vm::functions::Functions;
 use crate::vm::value::OBJECT_INVALID;
+use crate::world::game::Data;
 use crate::world::{ObjectType, World};
 
 /// The source position (+0x4D0..+0x4D8) the constructor (0x007E8410) leaves: 0.0 each, the stores at 0x007E84A6..0x007E84B9.
@@ -200,6 +201,49 @@ pub fn drawn_projectile(o: &crate::world::Object, shown: Option<u32>) -> Option<
     o.projectile
         .as_ref()
         .filter(|p| p.in_flight() && (o.area == OBJECT_INVALID || o.area == shown))
+}
+
+/// What `CProjectile::Arrive` (0x007E90B0) does with the object a projectile ends on ([`arrive`]).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ProjectileArrival {
+    /// It is made a child of the object's hook node (`StickInTarget` 0x007E79D0, [`stick_in_target`]).
+    pub stick: bool,
+    /// The event the object plays for it (its slot +0xD8), at the projectile's place; none where it plays nothing.
+    pub impact_sound: Option<String>,
+}
+
+/// `CProjectile::Arrive` (0x007E90B0, from `UpdateFlying` 0x007E9170 at 0x007E961E as a flight ends: a swept stop, a step
+/// under a micron, or a straight row within 1 cm of its destination): what the projectile of prj_base row `row` does with
+/// the object it ends on, `ended_on`, its +0x4C0: its target, which a miss has cleared (`ScatterMissAim` 0x007E79C1), or
+/// the object whose shape stopped it (0x007E949B; a wall leaves no object's id there). None where no such object is
+/// (`GetObjectById` at 0x007E90D9, the `JZ` 0x007E90E2): a miss's flight, a wall, a target gone.
+///
+/// In the function's order:
+/// - the impact is raised with no hit list (`RaiseImpact` 0x007E89F0 at 0x007E90B7): an arrow's strike
+///   ([`crate::swing::fly_arrows`]), an ability's [`crate::queue_ability_cast_impact`], a script's `land_projectiles`;
+/// - its weapon trails go off (0x007E7FC0 with 0) and the effect placed on it (+0x480, its crust) is stopped, not at
+///   once, so it plays its cessation (`StopAttachedEffect` 0x007E6860: `VfxManager::Remove` 0x0079EAE0 with 0): the
+///   host's, on its drawing;
+/// - with the object, it sticks in it only where the row's `ImpactTimeout` (the cache entry's +0x34) is above 0
+///   (`FLDZ / FCOMP / TEST AH,0x5 / JP` at 0x007E90F5..0x007E90FF: 0, a negative and a NaN do not stick), so a bolt
+///   that does not stay is not attached; then the row's `SoundMatType` (column 0x35DB27AA of table 4, prj_base, read as an
+///   int at 0x007E912A) is handed to the object's slot +0xD8 with the projectile's new place (0x007E9147), which plays
+///   its impact ([`crate::audio::materials::play_impact_sound`]) whatever the attack's result was; a row without the
+///   cell plays nothing (`JZ` 0x007E9131);
+/// - its flight sound (+0x484) is stopped (0x007E9155) and its state (+0x448) becomes 3, the stay (the host's).
+///
+/// An arrow's and an ability's projectile ask this. A script's (`FireProjectile`, `FireHomingProjectile`) does not yet:
+/// [`land_projectiles`] destroys its object as it lands and keeps no record of what stopped it, so it neither sticks in
+/// nor sounds on the object it ends on.
+pub fn arrive(data: &dyn Data, world: &World, row: i32, ended_on: u32) -> Option<ProjectileArrival> {
+    let object = world.get(ended_on)?;
+    let stick = data
+        .m2da_float(PROJECTILES_TABLE, "ImpactTimeout", row, "")
+        .is_some_and(|timeout| timeout > 0.0);
+    let impact_sound = data
+        .m2da_int(PROJECTILES_TABLE, "SoundMatType", row, "")
+        .and_then(|material| crate::audio::materials::play_impact_sound(data, object, material));
+    Some(ProjectileArrival { stick, impact_sound })
 }
 
 /// The two nodes of a projectile's model that `StickInTarget` measures, as world places (each node's transform of the origin,
@@ -513,6 +557,220 @@ mod tests {
         spawn: Vec3::new(5.0, 2.0, 1.0),
         impact: Vec3::new(4.0, 2.0, 1.0),
     };
+
+    /// Cells by (worksheet number, or the table's file where it is read by name; row; column in lower case).
+    #[derive(Default)]
+    struct Cells {
+        ints: std::collections::HashMap<(String, i32, String), i32>,
+        floats: std::collections::HashMap<(String, i32, String), f32>,
+        texts: std::collections::HashMap<(String, i32, String), String>,
+    }
+
+    impl Cells {
+        fn key(table: i32, file: &str, row: i32, column: &str) -> (String, i32, String) {
+            let table = if file.is_empty() {
+                table.to_string()
+            } else {
+                file.to_owned()
+            };
+            (table, row, column.to_ascii_lowercase())
+        }
+
+        fn int(mut self, table: &str, row: i32, column: &str, v: i32) -> Self {
+            self.ints.insert((table.into(), row, column.to_ascii_lowercase()), v);
+            self
+        }
+
+        fn float(mut self, table: &str, row: i32, column: &str, v: f32) -> Self {
+            self.floats.insert((table.into(), row, column.to_ascii_lowercase()), v);
+            self
+        }
+
+        fn text(mut self, table: &str, row: i32, column: &str, v: &str) -> Self {
+            self.texts
+                .insert((table.into(), row, column.to_ascii_lowercase()), v.into());
+            self
+        }
+    }
+
+    impl Data for Cells {
+        fn m2da_int(&self, table: i32, column: &str, row: i32, file: &str) -> Option<i32> {
+            self.ints.get(&Self::key(table, file, row, column)).copied()
+        }
+
+        fn m2da_float(&self, table: i32, column: &str, row: i32, file: &str) -> Option<f32> {
+            self.floats.get(&Self::key(table, file, row, column)).copied()
+        }
+
+        fn m2da_string(&self, table: i32, column: &str, row: i32, file: &str) -> Option<String> {
+            self.texts.get(&Self::key(table, file, row, column)).cloned()
+        }
+    }
+
+    /// Fixture: a prj_base row, its sound material, a chest's material type and the sound material that turns into, and
+    /// a placeable's appearance.
+    const ARRIVING_ROW: i32 = 4;
+    const SOUND_MATERIAL: i32 = 21;
+    const CHEST_MATERIAL: i32 = 5;
+    const CHAIN: i32 = 12;
+    const CRATE: i32 = 40;
+
+    /// The sound tables of the fixture, and prj_base's row with the `timeout` and the `material` given.
+    fn arriving(timeout: Option<f32>, material: Option<i32>) -> Cells {
+        let prj = PROJECTILES_TABLE.to_string();
+        let mut t = Cells::default()
+            .int("materialtypes", CHEST_MATERIAL, "Sound_MatType", CHAIN)
+            .text("sound_item_materials", CHAIN, "Label", "Armor-Chain")
+            .text("sound_item_materials", SOUND_MATERIAL, "Label", "Arrow")
+            .text("sound_weapon_hits", SOUND_MATERIAL, "Armor-Chain", "hits/arrow/chain")
+            .text("sound_weapon_hits", SOUND_MATERIAL, "Unknown", "hits/arrow/unknown")
+            .text("placeable_types", CRATE, "Arrow", "crate/arrow");
+        if let Some(timeout) = timeout {
+            t = t.float(&prj, ARRIVING_ROW, "ImpactTimeout", timeout);
+        }
+        if let Some(material) = material {
+            t = t.int(&prj, ARRIVING_ROW, "SoundMatType", material);
+        }
+        t
+    }
+
+    /// A world with a creature in chain, a placeable of the fixture's appearance, and their area.
+    fn ended_on() -> (World, u32, u32, u32) {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let creature = world.add(ObjectType::Creature, "c", "", area, Vec3::ZERO);
+        world
+            .get_mut(creature)
+            .expect("the creature")
+            .creature
+            .slot_looks
+            .material[0] = CHEST_MATERIAL;
+        let placeable = world.add(ObjectType::Placeable, "p", "", area, Vec3::ZERO);
+        world.get_mut(placeable).expect("the placeable").appearance = CRATE;
+        (world, creature, placeable, area)
+    }
+
+    /// `Arrive` (0x007E90B0): with no object at +0x4C0 (`GetObjectById` none at 0x007E90D9, the `JZ` 0x007E90E2: a miss's
+    /// cleared target, a wall, a target gone) the stick and the impact's sound are both skipped.
+    #[test]
+    fn arrive_0x007e90b0_does_nothing_with_no_object_ended_on() {
+        let (mut world, creature, _, _) = ended_on();
+        let t = arriving(Some(3.0), Some(SOUND_MATERIAL));
+        assert_eq!(arrive(&t, &world, ARRIVING_ROW, OBJECT_INVALID), None);
+        assert!(arrive(&t, &world, ARRIVING_ROW, creature).is_some());
+        world.destroy(creature);
+        assert_eq!(arrive(&t, &world, ARRIVING_ROW, creature), None);
+    }
+
+    /// `Arrive` (0x007E90B0) sticks the projectile in the object only where the row's ImpactTimeout is above 0 (`FLDZ /
+    /// FCOMP [entry+0x34] / TEST AH,0x5 / JP` at 0x007E90F5..0x007E90FF): 0, a negative timeout and a NaN do not stick.
+    #[test]
+    fn arrive_0x007e90b0_sticks_only_where_the_impact_timeout_is_above_zero() {
+        let (world, creature, _, _) = ended_on();
+        let sticks = |timeout: Option<f32>| {
+            arrive(&arriving(timeout, None), &world, ARRIVING_ROW, creature)
+                .expect("the object")
+                .stick
+        };
+        assert!(sticks(Some(3.0)));
+        assert!(sticks(Some(f32::MIN_POSITIVE)));
+        assert!(!sticks(Some(0.0)));
+        assert!(!sticks(Some(-1.0)));
+        assert!(!sticks(Some(f32::NAN)));
+        assert!(!sticks(None));
+    }
+
+    /// `Arrive` (0x007E90B0) hands the row's SoundMatType (column 0x35DB27AA, 0x007E912A) to the object's slot +0xD8
+    /// (0x007E9147): a creature's (`PlayImpactSound` 0x006A0220) plays sound_weapon_hits' cell of that material under its
+    /// armour's label.
+    #[test]
+    fn arrive_0x007e90b0_a_creature_plays_the_rows_material_on_its_armour() {
+        let (world, creature, _, _) = ended_on();
+        let arrival = arrive(
+            &arriving(Some(3.0), Some(SOUND_MATERIAL)),
+            &world,
+            ARRIVING_ROW,
+            creature,
+        );
+        assert_eq!(
+            arrival,
+            Some(ProjectileArrival {
+                stick: true,
+                impact_sound: Some("hits/arrow/chain".to_owned()),
+            })
+        );
+    }
+
+    /// `Arrive` (0x007E90B0) on a placeable (its slot +0xD8 is `CCPlaceable::PlayImpactSound` 0x0074C110): its
+    /// placeable_types row's cell under the material's own label in sound_item_materials.
+    #[test]
+    fn arrive_0x007e90b0_a_placeable_plays_its_own_cell_under_the_materials_label() {
+        let (world, _, placeable, _) = ended_on();
+        let arrival = arrive(
+            &arriving(Some(3.0), Some(SOUND_MATERIAL)),
+            &world,
+            ARRIVING_ROW,
+            placeable,
+        )
+        .expect("the object");
+        assert_eq!(arrival.impact_sound.as_deref(), Some("crate/arrow"));
+    }
+
+    /// `Arrive` (0x007E90B0): the slot +0xD8 it calls at 0x007E9147 plays only for a creature (0x006A0220) and a
+    /// placeable (0x0074C110); any other object plays nothing, and the stick is decided all the same.
+    #[test]
+    fn arrive_0x007e90b0_an_object_of_another_kind_plays_nothing() {
+        let (mut world, _, _, area) = ended_on();
+        let waypoint = world.add(ObjectType::Waypoint, "w", "", area, Vec3::ZERO);
+        let arrival = arrive(
+            &arriving(Some(3.0), Some(SOUND_MATERIAL)),
+            &world,
+            ARRIVING_ROW,
+            waypoint,
+        );
+        assert_eq!(
+            arrival,
+            Some(ProjectileArrival {
+                stick: true,
+                impact_sound: None,
+            })
+        );
+    }
+
+    /// `Arrive` (0x007E90B0): a row whose SoundMatType cannot be read (`CRules::GetInt` answers 0, the `JZ` 0x007E9131)
+    /// skips the slot's call; the stick, decided before it, stands.
+    #[test]
+    fn arrive_0x007e90b0_a_row_with_no_sound_material_plays_nothing() {
+        let (world, creature, _, _) = ended_on();
+        let arrival = arrive(&arriving(Some(3.0), None), &world, ARRIVING_ROW, creature);
+        assert_eq!(
+            arrival,
+            Some(ProjectileArrival {
+                stick: true,
+                impact_sound: None,
+            })
+        );
+    }
+
+    /// `Arrive` (0x007E90B0): both ways out of the ImpactTimeout test meet at 0x007E9109, before the SoundMatType is read,
+    /// so a row that does not stay still sounds on the object it ends on.
+    #[test]
+    fn arrive_0x007e90b0_a_row_that_does_not_stick_still_plays_its_impact() {
+        let (world, creature, _, _) = ended_on();
+        let arrival = arrive(
+            &arriving(Some(0.0), Some(SOUND_MATERIAL)),
+            &world,
+            ARRIVING_ROW,
+            creature,
+        );
+        assert_eq!(
+            arrival,
+            Some(ProjectileArrival {
+                stick: false,
+                impact_sound: Some("hits/arrow/chain".to_owned()),
+            })
+        );
+    }
 
     /// `AttachToHoldNode` (0x007E6F70): the model is made the hold node's child at `UnitZW` (0, 0, 1) scaled by the offset
     /// +0x4F0 (0x007E7006..0x007E701B, `ScaledXYZ` 0x00462010), in the node's frame: along its z alone, either way, and at

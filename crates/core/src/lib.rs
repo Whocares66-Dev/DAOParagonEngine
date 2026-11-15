@@ -216,7 +216,8 @@ pub use effects::holder::{
 };
 pub use effects::paperdoll::{FIRE_CRUST_APPEARANCE, FIRE_CRUST_ROW, paperdoll_effect_rows};
 pub use effects::projectiles::{
-    Projectile, StickHooks, attach_to_hold_node, drawn_projectile, fly_projectiles, stick_in_target,
+    Projectile, ProjectileArrival, StickHooks, arrive, attach_to_hold_node, drawn_projectile, fly_projectiles,
+    stick_in_target,
 };
 pub use effects::{
     DEATH_DELAY, DURATION_DEATH, DURATION_INNATE, DURATION_INSTANT, DURATION_TEMPORARY, EFFECT as ENGINE_EFFECT,
