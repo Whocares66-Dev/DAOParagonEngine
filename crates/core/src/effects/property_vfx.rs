@@ -324,4 +324,45 @@ mod tests {
         assert!(!f.is_current_vfx_property(item, 10));
         assert_eq!(f.property_vfx_id(item, 0), -1);
     }
+
+    /// `IsCurrentVfxProperty` (0x00752D60): true for the id the item holds as shown (+0x6D8, CMP and SETZ at 0x00752D66),
+    /// false for any other, another property of the same item included.
+    #[test]
+    fn is_current_vfx_property_is_true_for_the_shown_id_only() {
+        let mut w = World::default();
+        let (_, item) = worn(&mut w, 2, &[(10, 3), (11, 2)]);
+        let data = Tables;
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&data);
+        f.apply_property_vfx(item, item, 0, 10, 3);
+        assert!(f.is_current_vfx_property(item, 10));
+        assert!(!f.is_current_vfx_property(item, 11));
+        assert!(!f.is_current_vfx_property(item, 12));
+    }
+
+    /// An item showing nothing holds NO_PROPERTY_VFX (`InitDefaults` 0x00752E90): no real id is current, the placeholder is.
+    #[test]
+    fn is_current_vfx_property_of_an_item_showing_nothing_is_false() {
+        let mut w = World::default();
+        let (_, item) = worn(&mut w, 2, &[(10, 3)]);
+        let f = Functions::new(&mut w);
+        assert!(!f.is_current_vfx_property(item, 10));
+        assert!(f.is_current_vfx_property(item, NO_PROPERTY_VFX));
+    }
+
+    /// The shown visual taken off sets +0x6D8 back to NO_PROPERTY_VFX (`RemovePropertyEffects` at 0x00757E76): the property
+    /// it held is no longer current.
+    #[test]
+    fn is_current_vfx_property_is_false_once_the_shown_visual_is_taken_off() {
+        let mut w = World::default();
+        let (_, item) = worn(&mut w, 2, &[(10, 3)]);
+        let data = Tables;
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&data);
+        f.apply_property_vfx(item, item, 0, 10, 3);
+        assert!(f.is_current_vfx_property(item, 10));
+        f.remove_property_effect_vfx(item, 0);
+        assert!(!f.is_current_vfx_property(item, 10));
+        assert!(f.is_current_vfx_property(item, NO_PROPERTY_VFX));
+    }
 }
