@@ -346,7 +346,8 @@ pub enum AbilityOrder {
 ///   all 101, EVENT_TYPE_USE_ABILITY_IMMEDIATE) has that event delivered at once to the creature by itself (`DeliverNow`
 ///   0x007F67D1): int 0 the ability, object 0 the item, its type (+0x20) the column's value.
 /// - Else USE_ABILITY (25) with int 0 the ability, object 0 the target, object 1 the item and vector 0 the point
-///   (0x007F67FB..0x007F682E), queued as the player's at the back (`QueuePlayerCommand(25, .., 0)` 0x007F683A,
+///   (0x007F67FB..0x007F682E) and nothing else (no float, no string: the command's time and the item's tag are the
+///   script's `CommandUseAbility`'s), queued as the player's at the back (`QueuePlayerCommand(25, .., 0)` 0x007F683A,
 ///   [`crate::commands::queue::queue_player_command`]).
 pub fn use_ability(
     f: &mut Functions<'_>,
@@ -391,9 +392,7 @@ pub fn use_ability(
     let order = CommandData {
         kind: crate::commands::USE_ABILITY,
         ints: vec![ability],
-        floats: vec![-1.0],
         objects: vec![target, item],
-        strings: vec![String::new()],
         location: point.map(|position| crate::commands::Location {
             area,
             position,
@@ -1033,6 +1032,9 @@ mod tests {
         assert_eq!(c.ints, [STRIKE]);
         assert_eq!(c.objects, [OBJECT_INVALID, OBJECT_INVALID]);
         assert_eq!(c.location.map(|l| l.position), Some(point));
+        // Nothing else is set: no float, no string.
+        assert!(c.floats.is_empty());
+        assert!(c.strings.is_empty());
         assert!(c.player_issued);
     }
 
