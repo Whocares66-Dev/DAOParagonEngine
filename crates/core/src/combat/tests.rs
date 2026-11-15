@@ -1928,6 +1928,55 @@ fn set_dead_aborts_the_script() {
     assert!(error.what.contains("-642"), "{error}");
 }
 
+/// GetCreatureManaOrStamina (0x0066CC30) answers property 8's current (slot +0x24, 0x0066CCBC), not its total.
+#[test]
+fn get_creature_mana_or_stamina_0x0066cc30_answers_the_current_not_the_total() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    call(&mut w, c, SET_CREATURE_MAX_MANA, &[O(c), I(40)]);
+    call(&mut w, c, SET_CREATURE_MANA, &[O(c), I(12)]);
+    assert_eq!(call(&mut w, c, GET_CREATURE_MANA, &[O(c)]), [I(12)]);
+    assert_eq!(call(&mut w, c, GET_CREATURE_MAX_MANA, &[O(c)]), [I(40)]);
+}
+
+/// The current is truncated toward zero (`_ftol2_sse` at 0x0066CCCA): 7.9 answers 7.
+#[test]
+fn get_creature_mana_or_stamina_0x0066cc30_truncates_the_current() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    call(&mut w, c, SET_CREATURE_MAX_MANA, &[O(c), I(40)]);
+    w.get_mut(c).unwrap().properties.insert((MANA_STAMINA, CURRENT), 7.9);
+    assert_eq!(call(&mut w, c, GET_CREATURE_MANA, &[O(c)]), [I(7)]);
+    assert_eq!(call(&mut w, c, GET_CREATURE_STAMINA, &[O(c)]), [I(7)]);
+}
+
+/// GetCreatureMana and GetCreatureStamina are one handler: both answer property 8, a warrior's and a mage's alike.
+#[test]
+fn get_creature_mana_or_stamina_0x0066cc30_is_one_property_whatever_the_class() {
+    for class in [1.0, 2.0] {
+        let mut w = World::default();
+        let c = creature(&mut w);
+        w.get_mut(c).unwrap().properties.insert((27, BASE), class);
+        call(&mut w, c, SET_CREATURE_MAX_STAMINA, &[O(c), I(30)]);
+        call(&mut w, c, SET_CREATURE_STAMINA, &[O(c), I(18)]);
+        assert_eq!(call(&mut w, c, GET_CREATURE_STAMINA, &[O(c)]), [I(18)], "class {class}");
+        assert_eq!(call(&mut w, c, GET_CREATURE_MANA, &[O(c)]), [I(18)], "class {class}");
+    }
+}
+
+/// Anything `GetCreatureById` (0x005D58C0) finds no creature for answers -1 (EDI's `OR -1` at 0x0066CC5E).
+#[test]
+fn get_creature_mana_or_stamina_0x0066cc30_answers_minus_1_for_anything_not_a_creature() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let area = w.get(c).unwrap().area;
+    let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+    for o in [p, OBJECT_INVALID] {
+        assert_eq!(call(&mut w, c, GET_CREATURE_MANA, &[O(o)]), [I(-1)]);
+        assert_eq!(call(&mut w, c, GET_CREATURE_STAMINA, &[O(o)]), [I(-1)]);
+    }
+}
+
 #[test]
 fn stamina_cleared_and_dead() {
     let mut w = World::default();
