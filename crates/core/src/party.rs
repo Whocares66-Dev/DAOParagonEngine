@@ -8854,6 +8854,82 @@ mod tests {
         assert_eq!(take_alert_requests(&mut w), [Money(8)]);
     }
 
+    /// ISPARTYAIENABLED (0x0066AC60): `PartyTactics::Of` (0x007AD0D0) finds tactics for a pool member, active or at camp,
+    /// and its Enabled byte (+0x5C, read at 0x0066AC96) is pushed as 1 while the AI is on.
+    #[test]
+    fn ispartyaienabled_0x0066ac60_is_1_for_a_pool_member_with_ai_on() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let active = w.add(ObjectType::Creature, "a", "", w.module(), Vec3::ZERO);
+        let camp = w.add(ObjectType::Creature, "c", "", w.module(), Vec3::ZERO);
+        call(&mut w, hero, SET_FOLLOWER_STATE, &[O(active), I(ACTIVE)]);
+        call(&mut w, hero, SET_FOLLOWER_STATE, &[O(camp), I(AVAILABLE)]);
+        for o in [hero, active, camp] {
+            assert_eq!(call(&mut w, hero, IS_PARTY_AI_ENABLED, &[O(o)]), [I(1)], "creature {o}");
+        }
+    }
+
+    /// ISPARTYAIENABLED (0x0066AC60): the pushed int is the tactics' Enabled as it stands: 0 once the AI is switched off,
+    /// 1 again once it is back on.
+    #[test]
+    fn ispartyaienabled_0x0066ac60_follows_the_ai_switch() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let f = w.add(ObjectType::Creature, "f", "", w.module(), Vec3::ZERO);
+        call(&mut w, hero, SET_FOLLOWER_STATE, &[O(f), I(ACTIVE)]);
+        set_party_ai(&mut w, f, false);
+        assert_eq!(call(&mut w, hero, IS_PARTY_AI_ENABLED, &[O(f)]), [I(0)]);
+        assert_eq!(call(&mut w, hero, IS_PARTY_AI_ENABLED, &[O(hero)]), [I(1)]);
+        set_party_ai(&mut w, f, true);
+        assert_eq!(call(&mut w, hero, IS_PARTY_AI_ENABLED, &[O(f)]), [I(1)]);
+    }
+
+    /// ISPARTYAIENABLED (0x0066AC60): with no tactics (`PartyTactics::Of` null: a creature outside the pool, a placeable,
+    /// OBJECT_INVALID) the JZ at 0x0066AC91 keeps the 0 set at 0x0066AC6D.
+    #[test]
+    fn ispartyaienabled_0x0066ac60_is_0_without_tactics() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let stranger = w.add(ObjectType::Creature, "s", "", w.module(), Vec3::ZERO);
+        let chest = w.add(ObjectType::Placeable, "chest", "", w.module(), Vec3::ZERO);
+        for o in [stranger, chest, OBJECT_INVALID] {
+            assert_eq!(call(&mut w, hero, IS_PARTY_AI_ENABLED, &[O(o)]), [I(0)], "object {o}");
+        }
+    }
+
+    /// ISPARTYAIENABLED (0x0066AC60): a creature removed from the pool has no tactics, so 0 though its AI was never
+    /// switched off; joining again gives 1.
+    #[test]
+    fn ispartyaienabled_0x0066ac60_is_0_after_leaving_the_pool() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let f = w.add(ObjectType::Creature, "f", "", w.module(), Vec3::ZERO);
+        call(&mut w, hero, SET_FOLLOWER_STATE, &[O(f), I(ACTIVE)]);
+        assert_eq!(call(&mut w, hero, IS_PARTY_AI_ENABLED, &[O(f)]), [I(1)]);
+        call(&mut w, hero, REMOVE_FROM_PARTY, &[O(f)]);
+        assert_eq!(call(&mut w, hero, IS_PARTY_AI_ENABLED, &[O(f)]), [I(0)]);
+        call(&mut w, hero, SET_FOLLOWER_STATE, &[O(f), I(ACTIVE)]);
+        assert_eq!(call(&mut w, hero, IS_PARTY_AI_ENABLED, &[O(f)]), [I(1)]);
+    }
+
+    /// ISPARTYAIENABLED (0x0066AC60) pops one object (0x0066AC6F) and pushes one int (0x0066ACA5); asking changes
+    /// neither the switch nor the creature's place in the party.
+    #[test]
+    fn ispartyaienabled_0x0066ac60_pushes_one_int_and_changes_nothing() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let f = w.add(ObjectType::Creature, "f", "", w.module(), Vec3::ZERO);
+        call(&mut w, hero, SET_FOLLOWER_STATE, &[O(f), I(AVAILABLE)]);
+        set_party_ai(&mut w, f, false);
+        let state = follower_state(&w, f);
+        for _ in 0..2 {
+            assert_eq!(call(&mut w, hero, IS_PARTY_AI_ENABLED, &[O(f)]), [I(0)]);
+        }
+        assert!(!party_ai(&w, f));
+        assert_eq!(follower_state(&w, f), state);
+        assert!(in_pool(&w, f));
+    }
+
     /// SETGOLD (0x0066AA00) pops the amount (0x0066AA1D), the object (0x0066AA3C), then bNotify (0x0066AA50).
     #[test]
     fn setgold_0x0066aa00_pops_amount_object_then_notify() {
@@ -9017,7 +9093,7 @@ mod tests {
         // SetControllable on a placeable keeps nothing.
         call(&mut w, hero, SET_CONTROLLABLE, &[O(door), I(0)]);
         assert!(!w.get(door).unwrap().state.contains_key("controllable"));
-        // IsPartyAIEnabled: a creature's; FALSE for anything else.
+        // IsPartyAIEnabled: a pool member's tactics' Enabled; FALSE for anything with no tactics.
         assert_eq!(call(&mut w, hero, IS_PARTY_AI_ENABLED, &[O(a)]), [I(1)]);
         assert_eq!(call(&mut w, hero, IS_PARTY_AI_ENABLED, &[O(door)]), [I(0)]);
     }
