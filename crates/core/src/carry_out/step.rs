@@ -123,7 +123,8 @@ pub trait CommandHost<N> {
     fn play_looping(&mut self, row: i32);
     /// The PlayAnimation's next step (sub-action 37, 0x007A4390). Whether the command ended.
     fn step_animation(&mut self, world: &mut World, object: u32, now: f32) -> bool;
-    /// A Sheathing command's draw or sheathe (sub-action 48), its wait ([`sheathing_start`]) out.
+    /// The draw or sheathe (sub-action 48, `CSSubActionHandler::DrawOrSheathe` 0x007A26E0) on `command`'s data: a Sheathing
+    /// command's, its wait ([`sheathing_start`]) out, or a weapon switch's draw ([`switch_weapon_sets_start`]).
     fn sheathing(&mut self, world: &mut World, object: u32, command: &CommandData, now: f32);
     /// A flight's sub-action 37 on its first run: the clip played at the commands' blend, its root motion placed.
     fn fly_played(&mut self, row: i32, seconds: f32, placement: Placement);
