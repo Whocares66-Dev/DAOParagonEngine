@@ -1050,7 +1050,10 @@ impl Functions<'_> {
                 if !allowed || !self.world.get(o).is_some_and(|c| c.kind == ObjectType::Creature) {
                     return Ok(());
                 }
-                let added = self.world.get_mut(o).is_some_and(|c| c.abilities.add_ability(ability));
+                // `CCCreatureStats::AddAbility` (0x0071EAC0, called with item -1 at 0x00669BCB) reads the type again
+                // (`GetAbilityType` 0x00719990) and returns at once for type 0 (`JZ` at 0x0071EB07): nothing is added.
+                let typed = kind.is_none_or(|k| crate::combat::abilities::list_of(k).is_some());
+                let added = typed && self.world.get_mut(o).is_some_and(|c| c.abilities.add_ability(ability));
                 // The third argument set and the creature in the party's pool (`CCParty::IsInPartyPool`):
                 // `Notifications::AddUberAbilityAlert(creature, type, ability)` (0x006291C0), the banner of an ability given.
                 if uber && crate::party::in_pool(self.world, o) {
@@ -1059,9 +1062,10 @@ impl Functions<'_> {
                 // Its passive on the creature's properties (properties.rs).
                 self.sync_passives(o);
                 // The command native 0x00669AB0 calls AddAbility (0x0071EAC0, at 0x00669BCB), which works the party's
-                // tracking out again (0x0071EB7F); it returns early for an ability already held (type 4 excepted) [I],
-                // so only an ability newly given refreshes.
-                if added {
+                // tracking out again (0x0071EB7F) for a creature in the party (`CCParty::IsInParty`, tested at 0x0071EB71);
+                // it returns early for an ability already held (type 4 excepted, 0x0071EB1C), so only an ability newly given
+                // refreshes.
+                if added && crate::party::in_party(self.world, o) {
                     self.refresh_survival();
                 }
             }
@@ -1574,6 +1578,174 @@ mod tests {
         fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
             None
         }
+    }
+
+    /// abi_base (table 1) and guitypes (table 111) for `AddAbility`: 10 a talent and 11 a spell, both of GUIType 5, whose
+    /// BlendTree is "tree_a"; 12 of AbilityType 0; 100051 to 100054 the Survival ranks, skills.
+    struct AddRows;
+
+    impl crate::world::game::Data for AddRows {
+        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+            if table != 1 {
+                return None;
+            }
+            match (row, column) {
+                (10, "AbilityType") => Some(1),
+                (11, "AbilityType") => Some(2),
+                (12, "AbilityType") => Some(0),
+                (100_051..=100_054, "AbilityType") => Some(3),
+                (10 | 11, "GUIType") => Some(5),
+                _ => None,
+            }
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
+            (table == 111 && column == "BlendTree" && row == 5).then(|| "tree_a".to_owned())
+        }
+    }
+
+    /// The script's AddAbility (253, the native 0x00669AB0 calling `AddAbility` 0x0071EAC0 at 0x00669BCB) of `ability` on
+    /// `o`, no banner asked, with [`AddRows`].
+    fn add(w: &mut World, o: u32, ability: i32) {
+        use crate::vm::machine::{Machine, Op, Script};
+        let ops = vec![
+            Op::Const(I(0)),
+            Op::Const(I(ability)),
+            Op::Const(O(o)),
+            Op::Action {
+                command: crate::vm::commands::ADD_ABILITY,
+                args: 3,
+            },
+            Op::Retn,
+        ];
+        let script = std::sync::Arc::new(Script::assemble("t", ops));
+        let mut f = crate::vm::functions::Functions::new(w);
+        f.data = Some(&AddRows);
+        Machine::default().run(&script, &mut f).unwrap();
+    }
+
+    /// A creature outside the party, in the hero's area.
+    fn stranger(w: &mut World) -> u32 {
+        w.add(ObjectType::Creature, "s", "s", w.module(), Vec3::ZERO)
+    }
+
+    fn held(w: &World, o: u32) -> Vec<i32> {
+        w.get(o).unwrap().abilities.iter().copied().collect()
+    }
+
+    /// The trees `o` asked applied or removed, in order.
+    fn tree_orders(w: &World, o: u32) -> Vec<crate::world::properties::TreeOrder> {
+        w.get(o).unwrap().creature.tree_orders.clone()
+    }
+
+    fn survival_rank(w: &World) -> i32 {
+        crate::combat::perception::survival(w).rank
+    }
+
+    /// `AddAbility` 0x0071EB07: `GetAbilityType` (0x00719990) answering 0 returns at once: a type-0 ability is not held
+    /// afterwards and asks no tree.
+    #[test]
+    fn add_ability_0x0071eac0_does_not_add_a_type_0_ability() {
+        let mut w = World::default();
+        let c = stranger(&mut w);
+        add(&mut w, c, 12);
+        assert!(held(&w, c).is_empty());
+        assert!(tree_orders(&w, c).is_empty());
+    }
+
+    /// `AddAbility` 0x0071EB52 (`FindOrAppend` 0x0076B540): an ability not held is appended, after those already held.
+    #[test]
+    fn add_ability_0x0071eac0_appends_a_new_ability_after_those_held() {
+        let mut w = World::default();
+        let c = stranger(&mut w);
+        add(&mut w, c, 11);
+        add(&mut w, c, 10);
+        assert_eq!(held(&w, c), [11, 10]);
+    }
+
+    /// `AddAbility` 0x0071EB1C: an ability already held (`HasAbility` 0x0071BEC0) is not added again: the list keeps its
+    /// length and order.
+    #[test]
+    fn add_ability_0x0071eac0_does_not_add_a_held_ability_again() {
+        let mut w = World::default();
+        let c = stranger(&mut w);
+        add(&mut w, c, 10);
+        add(&mut w, c, 11);
+        add(&mut w, c, 10);
+        assert_eq!(held(&w, c), [10, 11]);
+    }
+
+    /// `AddAbility` 0x0071EB21, 0x0071EB2E: an ability already held, not an item's, returns before everything: no tree
+    /// asked again and the party's tracking not worked out again (a rank given behind its back stays unseen).
+    #[test]
+    fn add_ability_0x0071eac0_a_held_ability_changes_nothing() {
+        let mut w = World::default();
+        let hero = w.hero();
+        add(&mut w, hero, 10);
+        let orders = tree_orders(&w, hero);
+        add(&mut w, hero, 10);
+        assert_eq!(tree_orders(&w, hero), orders);
+        assert_eq!(held(&w, hero).iter().filter(|a| **a == 10).count(), 1);
+        w.get_mut(hero).unwrap().abilities.add_ability(100_051);
+        add(&mut w, hero, 10);
+        assert_eq!(survival_rank(&w), 0, "the tracking was not worked out again");
+    }
+
+    /// `AddAbility` 0x0071EB71-0x0071EB7F: a new ability on a creature in the party (`CCParty::IsInParty` 0x00631830) works
+    /// the party's tracking out again: a Survival rank given to the hero is tracked at once.
+    #[test]
+    fn add_ability_0x0071eac0_a_party_members_new_ability_works_the_tracking_out_again() {
+        let mut w = World::default();
+        let hero = w.hero();
+        add(&mut w, hero, 100_052);
+        assert_eq!(survival_rank(&w), 2);
+    }
+
+    /// `AddAbility` 0x0071EB73: a new ability on a creature not in the party skips `CCParty::UpdateSurvival`: a rank the
+    /// hero was given behind the tracking's back stays unseen until a party member's add works it out.
+    #[test]
+    fn add_ability_0x0071eac0_a_new_ability_outside_the_party_leaves_the_tracking() {
+        let mut w = World::default();
+        let hero = w.hero();
+        w.get_mut(hero).unwrap().abilities.add_ability(100_051);
+        let s = stranger(&mut w);
+        add(&mut w, s, 10);
+        assert!(held(&w, s).contains(&10));
+        assert_eq!(survival_rank(&w), 0, "not worked out for a stranger's add");
+        add(&mut w, hero, 11);
+        assert_eq!(survival_rank(&w), 1);
+    }
+
+    /// `AddAbility` 0x0071EBCB-0x0071EBFE: a new ability's tree (abi_base GUIType -> guitypes BlendTree) is applied, kind 0,
+    /// for the first ability wanting it, and counted.
+    #[test]
+    fn add_ability_0x0071eac0_applies_a_new_abilitys_tree_for_the_first_that_wants_it() {
+        use crate::world::properties::TreeOrder;
+        let mut w = World::default();
+        let c = stranger(&mut w);
+        add(&mut w, c, 10);
+        assert_eq!(
+            tree_orders(&w, c),
+            [TreeOrder::Apply {
+                kind: 0,
+                name: "tree_a".to_owned()
+            }]
+        );
+        assert_eq!(w.get(c).unwrap().creature.tree_counts.get("tree_a"), Some(&1));
+    }
+
+    /// `AddAbility` 0x0071EBDF: a second ability wanting a tree already counted raises the count only; the tree is not
+    /// applied again.
+    #[test]
+    fn add_ability_0x0071eac0_a_second_ability_of_a_tree_only_counts_it() {
+        let mut w = World::default();
+        let c = stranger(&mut w);
+        add(&mut w, c, 10);
+        add(&mut w, c, 11);
+        assert_eq!(tree_orders(&w, c).len(), 1);
+        assert_eq!(w.get(c).unwrap().creature.tree_counts.get("tree_a"), Some(&2));
     }
 
     /// `CCCreature::GetAppearanceHasTurnAttacks` 0x006A8AA0: an appearance row whose `HasTurnAttacks` is set answers true.
