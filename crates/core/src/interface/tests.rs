@@ -3024,6 +3024,145 @@ fn for_script_open_inventory_0x0064dc00_a_later_message_replaces_the_earlier() {
     assert!(world.interface.open_container_can_add);
 }
 
+/// OPENINVENTORY 0x0065FA40: a placeable's +0x618 is `bCanAddItems == 0` (`SETZ CL` at 0x0065FB24), so any non-zero
+/// flag clears it and 0 sets it.
+#[test]
+fn open_inventory_0x0065fa40_a_placeable_s_cannot_add_is_the_flag_s_zero_test() {
+    let mut world = World::default();
+    let hero = world.hero();
+    let chest = world.add(ObjectType::Placeable, "chest", "", OBJECT_INVALID, Vec3::ZERO);
+    for (given, cannot) in [(5, 0), (0, 1), (-3, 0), (0, 1), (1, 0)] {
+        open_inventory(&mut world, chest, hero, given);
+        assert_eq!(
+            world.get(chest).unwrap().state.get(crate::items::loot::CANNOT_ADD),
+            Some(&cannot),
+            "bCanAddItems {given}"
+        );
+        assert_eq!(world.interface.open_container, Some(chest));
+        assert_eq!(world.interface.open_container_can_add, given != 0);
+    }
+}
+
+/// OPENINVENTORY 0x0065FA40: a creature opened as the container has an inventory (vtable +0x34) but is no placeable
+/// (vtable +0x24 null, the JZ at 0x0065FB1C): it is opened and gets no cannot-add mark.
+#[test]
+fn open_inventory_0x0065fa40_a_creature_container_opens_without_the_mark() {
+    let mut world = World::default();
+    let hero = world.hero();
+    let other = world.add(ObjectType::Creature, "other", "", OBJECT_INVALID, Vec3::ZERO);
+    open_inventory(&mut world, other, hero, 0);
+    assert_eq!(world.interface.open_container, Some(other));
+    assert!(!world.interface.open_container_can_add);
+    assert_eq!(
+        world.get(other).unwrap().state.get(crate::items::loot::CANNOT_ADD),
+        None
+    );
+}
+
+/// OPENINVENTORY 0x0065FA40: an item and a waypoint have no inventory (vtable +0x34 null, the JZ at 0x0065FB0F): nothing is
+/// opened and an open container stays.
+#[test]
+fn open_inventory_0x0065fa40_an_object_without_an_inventory_opens_nothing() {
+    let mut world = World::default();
+    let hero = world.hero();
+    let item = world.add(ObjectType::Item, "item", "", OBJECT_INVALID, Vec3::ZERO);
+    let waypoint = world.add(ObjectType::Waypoint, "wp", "", OBJECT_INVALID, Vec3::ZERO);
+    for o in [item, waypoint] {
+        open_inventory(&mut world, o, hero, 1);
+        assert_eq!(world.interface.open_container, None);
+        assert_eq!(world.get(o).unwrap().state.get(crate::items::loot::CANNOT_ADD), None);
+    }
+}
+
+/// OPENINVENTORY 0x0065FA40: an id that is no object (GetObjectById null, the JZ at 0x0065FADB) opens nothing.
+#[test]
+fn open_inventory_0x0065fa40_no_object_opens_nothing() {
+    let mut world = World::default();
+    let hero = world.hero();
+    open_inventory(&mut world, OBJECT_INVALID, hero, 1);
+    open_inventory(&mut world, 9999, hero, 1);
+    assert_eq!(world.interface.open_container, None);
+    assert!(!world.interface.open_container_can_add);
+}
+
+/// OPENINVENTORY 0x0065FA40: a player that is no creature (GetCreatureById null, the JZ at 0x0065FAF3) leaves a placeable
+/// unmarked and opens nothing, the placeable's mark as its constructor left it.
+#[test]
+fn open_inventory_0x0065fa40_a_player_that_is_no_creature_changes_nothing() {
+    let mut world = World::default();
+    let chest = world.add(ObjectType::Placeable, "chest", "", OBJECT_INVALID, Vec3::ZERO);
+    let store = world.add(ObjectType::Store, "store", "", OBJECT_INVALID, Vec3::ZERO);
+    let before = world
+        .get(chest)
+        .unwrap()
+        .state
+        .get(crate::items::loot::CANNOT_ADD)
+        .copied();
+    for player in [store, chest, OBJECT_INVALID] {
+        open_inventory(&mut world, chest, player, 1);
+    }
+    assert_eq!(world.interface.open_container, None);
+    assert_eq!(
+        world
+            .get(chest)
+            .unwrap()
+            .state
+            .get(crate::items::loot::CANNOT_ADD)
+            .copied(),
+        before
+    );
+}
+
+/// OPENINVENTORY 0x0065FA40: a first or second cell that is no object fails the command (-639, 0x0065FA80) before
+/// anything is opened.
+#[test]
+fn open_inventory_0x0065fa40_a_cell_that_is_no_object_fails_the_command() {
+    let o = |o: u32| Op::Const(Value::Object(o));
+    let mut world = World::default();
+    let hero = world.hero();
+    let chest = world.add(ObjectType::Placeable, "chest", "", OBJECT_INVALID, Vec3::ZERO);
+    for ops in [vec![int(1), o(hero), int(7)], vec![int(1), int(7), o(chest)]] {
+        let mut ops = ops;
+        ops.push(Op::Action {
+            command: OPEN_INVENTORY,
+            args: 3,
+        });
+        ops.push(Op::Retn);
+        let script = Arc::new(Script::assemble("test", ops));
+        assert!(
+            Machine::default()
+                .run(&script, &mut Functions::new(&mut world))
+                .is_err()
+        );
+        assert_eq!(world.interface.open_container, None);
+    }
+}
+
+/// OPENINVENTORY 0x0065FA40 answers 0 and pushes nothing (`XOR EAX,EAX` at 0x0065FB73), whether it opens or not.
+#[test]
+fn open_inventory_0x0065fa40_pushes_nothing() {
+    let o = |o: u32| Op::Const(Value::Object(o));
+    let mut world = World::default();
+    let hero = world.hero();
+    let chest = world.add(ObjectType::Placeable, "chest", "", OBJECT_INVALID, Vec3::ZERO);
+    for (object, player) in [(chest, hero), (9999, hero), (chest, OBJECT_INVALID)] {
+        let (_, stack) = run(
+            &mut world,
+            vec![
+                int(1),
+                o(player),
+                o(object),
+                Op::Action {
+                    command: OPEN_INVENTORY,
+                    args: 3,
+                },
+                Op::Retn,
+            ],
+        );
+        assert!(stack.is_empty());
+    }
+}
+
 /// RevealCurrentMap: no arguments; its result (0) is the command's status, nothing pushed.
 fn reveal_current_map(world: &mut World) -> Vec<Value> {
     run(
