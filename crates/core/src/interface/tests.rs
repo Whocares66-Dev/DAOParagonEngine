@@ -4399,6 +4399,24 @@ fn add_general_scoreboard_entry_0x00663210_appends_without_merging_or_cap() {
     assert_eq!(board[1].name, "second");
 }
 
+/// ForScript_AddGeneralScoreboardEntry (0x0072D860) has no compare before its `push_back` (0x006F1340 at 0x0072D947):
+/// every call adds one entry however long the list is, the entries in call order.
+#[test]
+fn for_script_add_general_scoreboard_entry_0x0072d860_has_no_cap() {
+    let mut world = World::default();
+    for i in 0..1000 {
+        run_status(&mut world, scoreboard_entry_call("x", [i, -i, 0, 0, 0])).unwrap();
+        assert_eq!(world.interface.general_scoreboard.len(), (i + 1) as usize);
+    }
+    let board = &world.interface.general_scoreboard;
+    assert!(
+        board
+            .iter()
+            .enumerate()
+            .all(|(i, e)| e.victories == i as i32 && e.defeats == -(i as i32))
+    );
+}
+
 /// ADDGENERALSCOREBOARDENTRY 0x00663210: a first cell that is no string fails the command (-639, `JNZ` at 0x00663260 not
 /// taken, 0x00663273) and nothing is added.
 #[test]
