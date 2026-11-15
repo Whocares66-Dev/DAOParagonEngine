@@ -500,4 +500,64 @@ mod tests {
         assert_eq!(world.removed_projectiles, [(hero, SHOT)]);
         assert!(!world.get(hero).unwrap().creature.loaded.look_loaded);
     }
+
+    /// 0x00745D7F: the look-at's byte +0x0E is cleared before the queue is read, so an empty queue still clears it; the
+    /// guard at 0x00745D95 then pops nothing.
+    #[test]
+    fn the_release_clears_the_look_at_byte_with_nothing_queued() {
+        let mut s = LoadedShots::default();
+        s.load_look_at();
+        assert!(s.look_loaded);
+        assert!(s.release_look_at_and_projectiles().is_empty());
+        assert!(!s.look_loaded);
+        assert!(s.queue.is_empty());
+    }
+
+    /// 0x00745D97: each pass pops the front (`ListPopFront` 0x00698460), so the oldest ceil(n/2) go in their order and the
+    /// newest floor(n/2) stay queued, in theirs.
+    #[test]
+    fn the_release_pops_the_oldest_and_keeps_the_newest_in_order() {
+        let mut s = LoadedShots::default();
+        for id in [1, 2, 3, 4, 5] {
+            s.on_anim_event_projectile_load(id);
+        }
+        assert_eq!(s.release_look_at_and_projectiles(), [1, 2, 3]);
+        assert_eq!(s.queue, [4, 5]);
+        assert!(!s.look_loaded);
+        let mut s = LoadedShots::default();
+        for id in [1, 2, 3, 4] {
+            s.on_anim_event_projectile_load(id);
+        }
+        assert_eq!(s.release_look_at_and_projectiles(), [1, 2]);
+        assert_eq!(s.queue, [3, 4]);
+    }
+
+    /// 0x00745DAA: each popped id goes to the manager's `RemoveProjectile`, in pop order, with its shooter; the ones not
+    /// popped are not handed over and stay on the creature's queue.
+    #[test]
+    fn a_commands_end_hands_each_popped_projectile_to_the_host_in_order() {
+        let mut world = crate::World::default();
+        let hero = world.hero();
+        for id in [10, 11, 12] {
+            world
+                .get_mut(hero)
+                .unwrap()
+                .creature
+                .loaded
+                .on_anim_event_projectile_load(id);
+        }
+        world.end_shared_creature(hero, &crate::commands::CommandData::default());
+        assert_eq!(world.removed_projectiles, [(hero, 10), (hero, 11)]);
+        assert_eq!(world.get(hero).unwrap().creature.loaded.queue, [12]);
+    }
+
+    /// 0x00745D95: a command's end with nothing queued hands the host nothing.
+    #[test]
+    fn a_commands_end_with_nothing_queued_hands_the_host_nothing() {
+        let mut world = crate::World::default();
+        let hero = world.hero();
+        world.end_shared_creature(hero, &crate::commands::CommandData::default());
+        assert!(world.removed_projectiles.is_empty());
+        assert!(!world.get(hero).unwrap().creature.loaded.look_loaded);
+    }
 }
