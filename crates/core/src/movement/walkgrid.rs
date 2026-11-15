@@ -1931,6 +1931,10 @@ impl WalkGrid {
     /// ([`Self::set_route_mask`]; the successor function, [`Self::get_successors`], drops a neighbour whose parent
     /// entrance's bit is not set). A step costs [`Self::map_abstraction_cost`] (slot 2, 0x00A457E0); the estimate is the
     /// octile distance to the goal's cell. The route's nodes, the start first.
+    ///
+    /// `wide` is the environment's byte +4, which the step's neighbour scan reads (0x00A45955). The constructor
+    /// (0x00A45E40) clears it (0x00A45E65), and only Setup (0x00A4D8E0) copies in the path's wide flag +0x8D
+    /// (0x00A4D950). ReplanLongRoute (0x00A4DDA0) leaves it clear, so its search treats every mover as narrow.
     fn first_level_route(
         &self,
         from: (u32, u8),
@@ -1939,8 +1943,12 @@ impl WalkGrid {
         to_cell: (i32, i32),
         mask: Option<&HashMap<u32, u32>>,
         m: Mover,
+        wide: bool,
     ) -> Option<Vec<(u32, u8)>> {
         self.levels.first()?;
+        // The byte clear: no size is wide ([`Mover::is_wide`]); the step's cost reads the mover for nothing else, and
+        // the search keeps its budget.
+        let m = if wide { m } else { Mover { size: 0.0, ..m } };
         let place = |n: (u32, u8)| -> (i32, i32) {
             if n == from {
                 from_cell
@@ -2038,7 +2046,8 @@ impl WalkGrid {
                 self.override_entrance_place(to.0, goal)?,
             )
         };
-        self.first_level_route(from, to, from_cell, to_cell, mask.as_ref(), m)
+        // Setup's environment carries the path's wide flag (0x00A4D950).
+        self.first_level_route(from, to, from_cell, to_cell, mask.as_ref(), m, true)
     }
 
     /// The rest of a long route (0x00A4DDA0, run on the driver's 10th call when the super route has 26 nodes or
@@ -2070,9 +2079,12 @@ impl WalkGrid {
             None => Self::set_route_mask(supers),
         };
         let to = (gb, gr as u8);
-        // The goal's place overwritten by its cell (0x00A4A840), the tail at its entrance's own.
+        // The goal's place overwritten by its cell (0x00A4A840), the tail at its entrance's own. The environment's wide
+        // byte is left as its constructor set it (0x00A45E40: clear), so the search is a narrow mover's.
         let goal_place = self.override_entrance_place(gb, goal).unwrap_or(goal);
-        if let Some(rest) = self.first_level_route(tail, to, self.node_cell(tail), goal_place, Some(&corridor), m) {
+        if let Some(rest) =
+            self.first_level_route(tail, to, self.node_cell(tail), goal_place, Some(&corridor), m, false)
+        {
             for node in rest {
                 if nodes.last() != Some(&node) {
                     nodes.push(node);
@@ -9050,6 +9062,107 @@ pub(crate) mod tests {
         assert_eq!(points.first().map(|p| p.xy()), Some(a));
         let last = open.cell_of(points.last().expect("points").xy());
         assert!(last.1 < 6, "the leg to (1, 6): {points:?}");
+    }
+
+    /// The strip's upper first-level blocks `from..=to` (block c of the upper row is block c), each at entrance 0.
+    fn upper(range: std::ops::RangeInclusive<u32>) -> Vec<(u32, u8)> {
+        range.map(|b| (b, 0)).collect()
+    }
+
+    /// ReplanLongRoute answers 8 when the goal's cell has no region (0x00A4DE37 to 0x00A4DE4E), before it drops
+    /// anything: the route is as it was. A cell off the grid has no block either, and the region test comes first, so the
+    /// 5 for no block (0x00A4DF4C) is never reached from here.
+    #[test]
+    fn replan_long_route_0x00a4dda0_a_goal_with_no_region_is_8_and_drops_nothing() {
+        let g = strip(4);
+        let supers: Vec<(u32, u8)> = (0..4).map(|k| (k, 0)).collect();
+        let mut nodes = upper(0..=3);
+        assert!(!g.replan(&mut nodes, &supers, (1, 40), Mover::default()));
+        assert_eq!(nodes, upper(0..=3));
+        assert!(!g.replan(&mut nodes, &supers, (-1, 2), Mover::default()));
+        assert_eq!(nodes, upper(0..=3));
+    }
+
+    /// ReplanLongRoute drops the route's last two nodes (0x00A4DE5F, 0x00A4DE66) and searches from the new last node to
+    /// the goal cell's block and region. It appends what it finds start-first, without repeating the node that joins
+    /// (0x00A4E041). Here the two dropped nodes are lower blocks 9 and 10, off the way, and the rest runs along the upper
+    /// chain to block 7.
+    #[test]
+    fn replan_long_route_0x00a4dda0_drops_two_nodes_and_appends_the_rest_from_the_new_tail() {
+        let g = strip(4);
+        let supers: Vec<(u32, u8)> = (0..4).map(|k| (k, 0)).collect();
+        let mut nodes = vec![(0, 0), (1, 0), (9, 0), (10, 0)];
+        assert!(g.replan(&mut nodes, &supers, (1, 30), Mover::default()));
+        assert_eq!(nodes, upper(0..=7));
+    }
+
+    /// The search is confined to the super route from its goal end up to and including the new tail's parent node
+    /// (0x00A4DEC1 to 0x00A4DF40). With the tail in super block 1, super block 0 is outside the corridor: a goal there has
+    /// no route, nothing is appended, and the answer is 4 all the same (0x00A4DFBA). With the tail in super block 0 the
+    /// corridor is the whole route, and the goal's node is appended.
+    #[test]
+    fn replan_long_route_0x00a4dda0_keeps_to_the_super_route_from_the_tails_parent_to_the_goal() {
+        let g = strip(4);
+        let supers: Vec<(u32, u8)> = (0..4).map(|k| (k, 0)).collect();
+        let mut nodes = upper(0..=5);
+        assert!(
+            g.replan(&mut nodes, &supers, (1, 1), Mover::default()),
+            "4 with nothing found"
+        );
+        assert_eq!(nodes, upper(0..=3));
+        let mut nodes = upper(0..=3);
+        assert!(g.replan(&mut nodes, &supers, (1, 1), Mover::default()));
+        assert_eq!(nodes, vec![(0, 0), (1, 0), (0, 0)]);
+    }
+
+    /// When the tail's parent node is not on the super route, the loop runs to its end and the whole super route is the
+    /// corridor (0x00A4DEC3 to 0x00A4DF37).
+    #[test]
+    fn replan_long_route_0x00a4dda0_a_tail_parent_off_the_super_route_takes_the_whole_route() {
+        let g = strip(4);
+        // Super block 0 is missing: the tail, block 1, has parent (0, 0).
+        let supers: Vec<(u32, u8)> = (1..4).map(|k| (k, 0)).collect();
+        let mut nodes = vec![(0, 0), (1, 0), (9, 0), (10, 0)];
+        assert!(g.replan(&mut nodes, &supers, (1, 30), Mover::default()));
+        assert_eq!(nodes, upper(0..=7));
+    }
+
+    /// The replan's first-level environment keeps its wide byte as its constructor set it, clear (0x00A45E40, 0x00A45E65).
+    /// Only Setup copies in the path's wide flag (0x00A4D950). On a strip whose lower entrances each have a wall below and
+    /// whose upper entrances cost nothing extra, a wide mover's neighbour scan would turn Setup's search to the upper chain.
+    /// The replan's search is the narrow mover's either way: the lower chain.
+    #[test]
+    fn replan_long_route_0x00a4dda0_plans_as_a_narrow_mover_whatever_the_movers_width() {
+        let mut g = strip(4);
+        for c in 1..7 {
+            g.set_kind(1, 4 * c + 2, 0);
+        }
+        for c in 2..7 {
+            g.set_kind(6, 4 * c + 2, KIND_WALL);
+        }
+        let (wide, narrow) = (wide_mover(&g), narrow_mover(&g));
+        assert!(wide.is_wide(g.cell) && !narrow.is_wide(g.cell));
+        // The tail, lower block 9, has parent (0, 1), first on this route, so the corridor is all of it: both chains.
+        let supers: Vec<(u32, u8)> = (0..4).flat_map(|k| [(k, 1), (k, 0)]).collect();
+        let lower: Vec<(u32, u8)> = (8..=15).map(|b| (b, 0)).collect();
+        let goal = (5, 30);
+        for m in [narrow, wide] {
+            let mut nodes = vec![(8, 0), (9, 0), (2, 0), (3, 0)];
+            assert!(g.replan(&mut nodes, &supers, goal, m));
+            assert_eq!(nodes, lower, "{m:?}");
+        }
+        // With the byte set, as Setup's search has it, the wide mover takes the upper chain.
+        let mask = WalkGrid::set_route_mask(&supers);
+        let to_cell = g.override_entrance_place(15, goal).expect("a place");
+        let from_cell = g.node_cell((9, 0));
+        let setup = g
+            .first_level_route((9, 0), (15, 0), from_cell, to_cell, Some(&mask), wide, true)
+            .expect("a route");
+        assert!(setup.contains(&(0, 0)), "{setup:?}");
+        let narrowed = g
+            .first_level_route((9, 0), (15, 0), from_cell, to_cell, Some(&mask), wide, false)
+            .expect("a route");
+        assert_eq!(narrowed, (9..=15).map(|b| (b, 0)).collect::<Vec<_>>());
     }
 
     /// The direction code of a step as the engine stores it (0x00A552E0), and the cells of a path where it changes.
