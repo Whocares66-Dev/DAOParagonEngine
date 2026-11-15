@@ -1677,6 +1677,97 @@ mod tests {
         assert_eq!(effects.area[0].time, 1.0);
     }
 
+    /// An effect `id` whose one step copies the back buffer into a target of its own name, so a plan's copies say which
+    /// effects ran, in what order.
+    fn copying(id: &str, available: bool) -> Instance {
+        let program = copying_into(id, id, "4", "4");
+        let program = Program {
+            available,
+            ..Arc::unwrap_or_clone(program)
+        };
+        Instance::new(Arc::new(program), Owner::Game)
+    }
+
+    fn ran(plan: &FramePlan) -> Vec<String> {
+        copied_into(plan)
+            .into_iter()
+            .map(|s| match s {
+                Surface::Target(name) => name.to_string(),
+                _ => panic!("a copy into a target"),
+            })
+            .collect()
+    }
+
+    /// `Draw` 0x00456C10 tests its list's own byte (+0x10) first (0x00456C14) and, off, passes no event to any effect in
+    /// it, an available one included: the area's list neither draws nor advances its clocks; the other lists go on.
+    #[test]
+    fn draw_0x00456c10_a_list_switched_off_runs_none_of_its_effects() {
+        let mut effects = Effects::default();
+        effects.first.push(copying("first", false));
+        effects.area.push(copying("area", false));
+        effects.area.push(copying("area_available", true));
+        effects.last.push(copying("last", false));
+        effects.set_area_enabled(false);
+        effects.begin_frame(1.0, false);
+        assert_eq!(ran(&effects.plan()), ["first", "last"]);
+        assert_eq!((effects.area[0].time, effects.area[1].time), (0.0, 0.0));
+        assert_eq!((effects.first[0].time, effects.last[0].time), (1.0, 1.0));
+    }
+
+    /// With the list's byte on and the frame effects on (0x00C1E8B5), every effect of the list is run (slot +4 at
+    /// 0x00456C82), available or not: each draws and its `effect_time` advances.
+    #[test]
+    fn draw_0x00456c10_with_the_frame_effects_on_runs_every_effect() {
+        let mut effects = Effects::default();
+        effects.apply_changed_options(true, effects.detail());
+        effects.area.push(copying("plain", false));
+        effects.area.push(copying("available", true));
+        effects.begin_frame(1.0, false);
+        assert_eq!(ran(&effects.plan()), ["plain", "available"]);
+        assert_eq!((effects.area[0].time, effects.area[1].time), (1.0, 1.0));
+    }
+
+    /// With the frame effects off, an effect is run only where its available byte (+0x88, compared at 0x00456C70) is set;
+    /// one run still passes Run 0x004600B0's own test of its enabled byte.
+    #[test]
+    fn draw_0x00456c10_with_the_frame_effects_off_runs_only_an_available_effect() {
+        let mut effects = Effects::default();
+        effects.apply_changed_options(false, effects.detail());
+        effects.area.push(copying("plain", false));
+        effects.area.push(copying("available", true));
+        effects.area.push(copying("available_disabled", true));
+        effects.set_enabled((List::Area, 2), false);
+        effects.begin_frame(1.0, false);
+        assert_eq!(ran(&effects.plan()), ["available"]);
+        assert_eq!(
+            (effects.area[0].time, effects.area[1].time, effects.area[2].time),
+            (0.0, 1.0, 0.0)
+        );
+    }
+
+    /// The effects are run front to back (the index from 0 at 0x00456C5B up to the count at 0x00456C87), in the list's
+    /// order and not by name; TriggerEvent 0x00456E70 draws the first, the area's, then the last list.
+    #[test]
+    fn draw_0x00456c10_runs_a_list_front_to_back() {
+        let mut effects = Effects::default();
+        for id in ["c", "a", "b"] {
+            effects.area.push(copying(id, false));
+        }
+        effects.first.push(copying("z", false));
+        effects.last.push(copying("0", false));
+        assert_eq!(ran(&effects.plan()), ["z", "c", "a", "b", "0"]);
+    }
+
+    /// An empty list (no vector, or begin equal to end: 0x00456C1F, 0x00456C2D, 0x00456C5D) runs nothing.
+    #[test]
+    fn draw_0x00456c10_an_empty_list_runs_nothing() {
+        let mut effects = Effects::default();
+        effects.begin_frame(1.0, false);
+        let plan = effects.plan();
+        assert!(plan.steps.is_empty());
+        assert!(plan.targets.is_empty());
+    }
+
     /// A cut's action lives while given, each its own instance, enabled by its actor.
     #[test]
     fn a_cuts_effects() {
