@@ -3820,7 +3820,7 @@ mod tests {
 mod script_command_tests {
     use crate::math::Vec3;
     use crate::script_commands::{
-        ANGLE_TO_VECTOR, FEET_TO_METERS, GET_AUTO_LEVEL_UP, GET_COMMAND_TYPE, GET_FACING_FROM_LOCATION,
+        ANGLE_TO_VECTOR, FEET_TO_METERS, FLOAT_TO_INT, GET_AUTO_LEVEL_UP, GET_COMMAND_TYPE, GET_FACING_FROM_LOCATION,
         GET_LOCAL_COMMAND, GET_LOCAL_LOCATION, GET_LOCAL_OBJECT, INT_TO_FLOAT, POW, PRINT_TO_LOG_WINDOW, PROBE, RANDOM,
         READ_INI_ENTRY, SEND_GAME_EVENT_RUN_DATABASE, SET_AUTO_LEVEL_UP, SET_LOCAL_FLOAT, SET_LOCAL_OBJECT,
         SET_LOCAL_PLAYER, SET_LOCAL_STRING, STRING_TO_FLOAT, VECTOR_TO_STRING, YARDS_TO_METERS,
@@ -4366,6 +4366,67 @@ mod script_command_tests {
         let (result, _, _) = run_action(INT_TO_FLOAT, vec![Value::Float(2.0)], 1);
         assert!(result.is_err());
         let (result, _, _) = run_action(INT_TO_FLOAT, vec![text("2")], 1);
+        assert!(result.is_err());
+    }
+
+    /// Runs FloatToInt on `f`, answering the int it leaves alone on the stack.
+    fn float_to_int(f: f32) -> i32 {
+        let (result, stack, _) = run_action(FLOAT_TO_INT, vec![Value::Float(f)], 1);
+        result.unwrap();
+        match stack.as_slice() {
+            [Value::Int(i)] => *i,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// `ScriptCommand::FLOATTOINT` (0x0064F3F0): the float popped (StackPopFloat at 0x0064F3FB) is cut toward zero
+    /// (`_ftol2_sse` 0x008E34F0, CVTTSD2SI at 0x008E3505) and pushed (StackPushInteger at 0x0064F41C); the cell below is kept.
+    #[test]
+    fn floattoint_0x0064f3f0_truncates_toward_zero() {
+        assert_eq!(float_to_int(2.9), 2);
+        assert_eq!(float_to_int(-2.9), -2);
+        assert_eq!(float_to_int(0.5), 0);
+        assert_eq!(float_to_int(-0.5), 0);
+        let (result, stack, _) = run_action(FLOAT_TO_INT, vec![text("below"), Value::Float(7.75)], 1);
+        result.unwrap();
+        assert_eq!(stack, [text("below"), Value::Int(7)]);
+    }
+
+    /// `ScriptCommand::FLOATTOINT` (0x0064F3F0): a float whose cut fits an i32 converts exactly, at both edges: -2^31 is
+    /// i32::MIN itself, and the largest float below 2^31 is 2147483520.
+    #[test]
+    fn floattoint_0x0064f3f0_converts_exactly_up_to_the_edges() {
+        assert_eq!(float_to_int(-2_147_483_648.0), i32::MIN);
+        assert_eq!(float_to_int(2_147_483_520.0), 2_147_483_520);
+        assert_eq!(float_to_int(-2_147_483_520.0), -2_147_483_520);
+    }
+
+    /// `ScriptCommand::FLOATTOINT` (0x0064F3F0): CVTTSD2SI (0x008E3505) gives the integer indefinite, 0x80000000, for a NaN,
+    /// an infinity or a value out of an i32's range; Rust's `as` would saturate or give 0 instead.
+    #[test]
+    fn floattoint_0x0064f3f0_out_of_range_is_the_integer_indefinite() {
+        for f in [
+            2_147_483_648.0,
+            3e9,
+            -3e9,
+            -2_147_483_904.0,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            f32::NAN,
+        ] {
+            assert_eq!(float_to_int(f), i32::MIN, "FloatToInt({f})");
+        }
+    }
+
+    /// `ScriptCommand::FLOATTOINT` (0x0064F3F0): a failed StackPopFloat (`JNZ` at 0x0064F402 not taken) returns -0x27F at
+    /// 0x0064F404 with nothing pushed: the script fails, on an empty stack or a top cell that is not a float.
+    #[test]
+    fn floattoint_0x0064f3f0_fails_when_no_float_is_on_top() {
+        let (result, _, _) = run_action(FLOAT_TO_INT, vec![], 1);
+        assert!(result.is_err());
+        let (result, _, _) = run_action(FLOAT_TO_INT, vec![Value::Int(2)], 1);
+        assert!(result.is_err());
+        let (result, _, _) = run_action(FLOAT_TO_INT, vec![text("2.0")], 1);
         assert!(result.is_err());
     }
 
