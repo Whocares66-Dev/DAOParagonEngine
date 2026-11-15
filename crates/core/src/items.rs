@@ -449,10 +449,13 @@ fn resolve_set(world: &World, creature: u32, set: i32) -> i32 {
     }
 }
 
-/// What an object holds in a slot of a weapon set (a number not below the count the active one).
+/// What an object holds in a slot of a weapon set, `Equipment::GetItemAt` (0x00797C00): a set not below the count (compared
+/// unsigned, -1 included, 0x00797C13) is the active one (+0x10, 0x00797C18); the active set's slots are the live ones (+0x24,
+/// `ItemLocation::GetItemAt` at 0x00797C2F), any other set's are that set's own storage (+0x48, `SlotItemLocation::ItemIn` at
+/// 0x00797C5E), which has the three weapon slots alone (`EquipmentSet` 0x0080D390), so any other slot of it holds nothing.
 fn in_slot(world: &World, creature: u32, slot: i32, set: i32) -> Option<u32> {
     let o = world.get(creature)?;
-    if set == active_set(world, creature) || !(0..SETS).contains(&set) || !WEAPON_SLOTS.contains(&slot) {
+    if set == active_set(world, creature) || !(0..SETS).contains(&set) {
         o.equipped.get(&slot).copied()
     } else {
         o.weapon_sets.get(&(set, slot)).copied()

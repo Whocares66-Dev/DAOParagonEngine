@@ -12251,3 +12251,89 @@ fn set_item_heraldry_0x0065d7d0_pushes_nothing() {
     assert!(call(&mut w, &data, c, SET_ITEM_HERALDRY, &[O(item), I(1)]).is_empty());
     assert!(call(&mut w, &data, c, SET_ITEM_HERALDRY, &[O(OBJECT_INVALID), I(1)]).is_empty());
 }
+
+/// A creature with a sword live in the main hand, armour live in the chest, and an axe stowed in the main hand of the set
+/// not `active`, which is the active set.
+fn two_sets(w: &mut World, active: i32) -> (u32, u32, u32, u32) {
+    let c = creature(w);
+    let (sword, armour, axe) = (made(w, 2), made(w, 2), made(w, 2));
+    let o = w.get_mut(c).unwrap();
+    o.state.insert(crate::world::WEAPON_SET, active);
+    o.equipped.insert(SLOT_MAIN, sword);
+    o.equipped.insert(SLOT_CHEST, armour);
+    o.weapon_sets.insert((1 - active, SLOT_MAIN), axe);
+    (c, sword, armour, axe)
+}
+
+/// `Equipment::GetItemAt` (0x00797C00): a set not below the count, compared unsigned (`JC` at 0x00797C13, so -1 and any
+/// negative too), is replaced by the active set (+0x10, 0x00797C18), whose live slots then answer.
+#[test]
+fn get_item_at_0x00797c00_a_set_not_below_the_count_is_the_active_one() {
+    let mut w = World::default();
+    let (c, sword, _, _) = two_sets(&mut w, 0);
+    for set in [-1, -5, SETS, SETS + 7] {
+        assert_eq!(in_slot(&w, c, SLOT_MAIN, set), Some(sword), "set {set}");
+    }
+    let (d, sword, _, _) = two_sets(&mut w, 1);
+    for set in [-1, SETS] {
+        assert_eq!(in_slot(&w, d, SLOT_MAIN, set), Some(sword), "set {set}");
+    }
+}
+
+/// `Equipment::GetItemAt` (0x00797C00): the active set's own number (0x00797C29 not taken) answers the live slots (+0x24,
+/// `ItemLocation::GetItemAt` at 0x00797C2F), any slot of them, weapon or not.
+#[test]
+fn get_item_at_0x00797c00_the_active_set_answers_the_live_slots() {
+    let mut w = World::default();
+    let (c, sword, armour, _) = two_sets(&mut w, 0);
+    assert_eq!(in_slot(&w, c, SLOT_MAIN, 0), Some(sword));
+    assert_eq!(in_slot(&w, c, SLOT_CHEST, 0), Some(armour));
+    let (d, sword, armour, _) = two_sets(&mut w, 1);
+    assert_eq!(in_slot(&w, d, SLOT_MAIN, 1), Some(sword));
+    assert_eq!(in_slot(&w, d, SLOT_CHEST, 1), Some(armour));
+}
+
+/// `Equipment::GetItemAt` (0x00797C00): a set below the count that is not the active one answers its own storage
+/// (+0x48 + set * 0x20, `SlotItemLocation::ItemIn` at 0x00797C5E) for the slot: its stowed weapon, not the live one.
+#[test]
+fn get_item_at_0x00797c00_a_set_not_active_answers_its_own_weapon() {
+    let mut w = World::default();
+    let (c, _, _, axe) = two_sets(&mut w, 0);
+    assert_eq!(in_slot(&w, c, SLOT_MAIN, 1), Some(axe));
+    let (d, _, _, axe) = two_sets(&mut w, 1);
+    assert_eq!(in_slot(&w, d, SLOT_MAIN, 0), Some(axe));
+}
+
+/// `Equipment::GetItemAt` (0x00797C00): a set not active holds the three weapon slots alone (`EquipmentSet` 0x0080D390),
+/// so any other slot of it answers nothing, though the live slot holds armour.
+#[test]
+fn get_item_at_0x00797c00_a_set_not_active_has_no_slot_but_the_weapons() {
+    let mut w = World::default();
+    let (c, _, armour, _) = two_sets(&mut w, 0);
+    assert!(!WEAPON_SLOTS.contains(&SLOT_CHEST));
+    assert_eq!(in_slot(&w, c, SLOT_CHEST, 0), Some(armour));
+    assert_eq!(in_slot(&w, c, SLOT_CHEST, 1), None);
+}
+
+/// `Equipment::GetItemAt` (0x00797C00): an empty slot answers no item, in the active set and in another.
+#[test]
+fn get_item_at_0x00797c00_an_empty_slot_is_no_item() {
+    let mut w = World::default();
+    let (c, _, _, _) = two_sets(&mut w, 0);
+    assert_eq!(in_slot(&w, c, SLOT_OFFHAND, 0), None);
+    assert_eq!(in_slot(&w, c, SLOT_OFFHAND, 1), None);
+    assert_eq!(in_slot(&w, c, SLOT_RANGEDAMMO, -1), None);
+}
+
+/// `GETITEMINEQUIPSLOT` (0x00669C70) asks `Equipment::GetItemAt` (0x00797C00, through slot 0x48 at 0x00669D99) with the
+/// script's set: armour asked of a stowed set is none, of the active set (or -1) the armour worn.
+#[test]
+fn get_item_at_0x00797c00_get_item_in_equip_slot_asks_a_stowed_set_its_own_slots() {
+    let mut w = World::default();
+    let (c, _, armour, axe) = two_sets(&mut w, 0);
+    let f = Functions::new(&mut w);
+    assert_eq!(f.item_in_equip_slot(c, SLOT_CHEST, 1), OBJECT_INVALID);
+    assert_eq!(f.item_in_equip_slot(c, SLOT_CHEST, 0), armour);
+    assert_eq!(f.item_in_equip_slot(c, SLOT_CHEST, -1), armour);
+    assert_eq!(f.item_in_equip_slot(c, SLOT_MAIN, 1), axe);
+}
