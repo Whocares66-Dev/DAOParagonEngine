@@ -2576,7 +2576,7 @@ mod tests {
         let saved = SavedCreature {
             follower_substate: 4,
             follower_locked: true,
-            follower_follow: true,
+            follower_follow: false, // a fresh entry's is 1 (0x0063A0D5): the saved 0 is what shows the write
             ..Default::default()
         };
         apply_creature(&mut Functions::new(&mut world), id, &saved);
@@ -2587,7 +2587,7 @@ mod tests {
                 o.state.get("follower_locked"),
                 o.state.get("follow_party_leader")
             ),
-            (Some(&4), Some(&1), Some(&1))
+            (Some(&4), Some(&1), Some(&0))
         );
     }
 
