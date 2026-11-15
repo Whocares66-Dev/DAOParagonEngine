@@ -675,6 +675,63 @@ mod tests {
         );
     }
 
+    /// `Notifications::FindByType` 0x00628500, through `RemoveByType` 0x00628970: of several alerts of the type, the first
+    /// in the list (the JZ at 0x0062854E) is the one found; the later stays.
+    #[test]
+    fn find_by_type_0x00628500_finds_the_first_of_the_type() {
+        let mut alerts = Alerts::default();
+        alerts.list.push(AlertView::of(ALERT_MONEY));
+        alerts.list.push(AlertView {
+            quest_resref: "first".into(),
+            ..AlertView::of(ALERT_QUEST)
+        });
+        alerts.list.push(AlertView {
+            quest_resref: "second".into(),
+            ..AlertView::of(ALERT_QUEST)
+        });
+        alerts.hide(ALERT_QUEST);
+        assert_eq!(alerts.list.len(), 2);
+        assert_eq!(alerts.list[0].kind, ALERT_MONEY);
+        assert_eq!(alerts.list[1].quest_resref, "second");
+        // The journal alert (GetOrCreateByType 0x00629B90) rewrites the first one too, not adding another.
+        alerts.journal_alert(GameMode::Explore, "q", "Quest", false, false);
+        assert_eq!(alerts.list.len(), 2);
+        assert_eq!(alerts.list[1].quest_resref, "q");
+    }
+
+    /// `Notifications::FindByType` 0x00628500: no alert of the type, the list empty or not, is -1 (0x0062855F): nothing
+    /// removed, no notice; the add that asks (`AddItemsReceived` 0x00629620) makes one.
+    #[test]
+    fn find_by_type_0x00628500_without_the_type_finds_none() {
+        let mut alerts = Alerts::default();
+        alerts.hide(ALERT_QUEST);
+        assert!(alerts.list.is_empty());
+        assert_eq!(alerts.notified, 0);
+        alerts.list.push(AlertView::of(ALERT_MONEY));
+        alerts.hide(ALERT_QUEST);
+        assert_eq!(alerts.list.len(), 1);
+        assert_eq!(alerts.notified, 0);
+        alerts.add_items_received();
+        assert_eq!(alerts.list.len(), 2);
+        assert_eq!(alerts.list[1].kind, ALERT_ITEMS_RECEIVED);
+    }
+
+    /// `Notifications::FindByType` 0x00628500 searches `Alerts` (+0x68, 0x00628503) only: a queued codex banner of the type
+    /// is not found, so `RemoveByType` leaves it and `GetOrCreateByType` (through `AddCodexAlert`) makes a small alert.
+    #[test]
+    fn find_by_type_0x00628500_does_not_search_the_banners() {
+        let mut alerts = Alerts::default();
+        alerts.uber_codex_alert("cod_a", "Ants");
+        alerts.hide(ALERT_CODEX);
+        assert_eq!(alerts.uber.len(), 1);
+        assert_eq!(alerts.notified, 0);
+        alerts.codex_alert(GameMode::Explore, "cod_b", false);
+        assert_eq!(alerts.list.len(), 1);
+        assert_eq!(alerts.list[0].kind, ALERT_CODEX);
+        assert!(alerts.list[0].new);
+        assert_eq!(alerts.uber.len(), 1);
+    }
+
     /// `AddJournalAlert` 0x00629CED: the fourth argument is written to `WasUber` (+0x170) on every call. `HideUberAlert`'s
     /// 1 is cleared again by `SetPlotFlag`'s 0 (0x007600A0).
     #[test]
