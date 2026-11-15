@@ -4712,6 +4712,38 @@ mod tests {
         assert_eq!(stack, [I(9), Value::Float(1.5), I(2)]);
     }
 
+    /// BuyDownload (0x00666B80) with no online store target (OnlineFeatures +0x6D24 null, `JZ` at 0x00666C15): FALSE
+    /// (EDI cleared at 0x00666BCC, pushed at 0x00666C5A), whether the name is empty or not.
+    #[test]
+    fn buy_download_0x00666b80_answers_false_with_no_store() {
+        use crate::vm::commands::BUY_DOWNLOAD;
+        for name in ["", "dlc_stone_prisoner"] {
+            let (result, stack) = run_one_argument(BUY_DOWNLOAD, &[Value::String(name.into())]);
+            assert!(result.is_ok());
+            assert_eq!(stack, [I(0)], "name {name:?}");
+        }
+    }
+
+    /// BuyDownload (0x00666B80) pops the name alone (StackPopString at 0x00666BCE): the cells beneath stay, one int is
+    /// pushed, and the script goes on (0 at 0x00666C81).
+    #[test]
+    fn buy_download_0x00666b80_pops_the_name_alone() {
+        use crate::vm::commands::BUY_DOWNLOAD;
+        let cells = [I(5), Value::String("under".into()), Value::String("dlc".into())];
+        let (result, stack) = run_one_argument(BUY_DOWNLOAD, &cells);
+        assert!(result.is_ok());
+        assert_eq!(stack, [I(5), Value::String("under".into()), I(0)]);
+    }
+
+    /// A top cell that is no string (an int, a resource, none) fails the command with -639 (0x00666BE8), nothing pushed.
+    #[test]
+    fn buy_download_0x00666b80_fails_the_script_when_the_pop_fails() {
+        use crate::vm::commands::BUY_DOWNLOAD;
+        for cells in [vec![], vec![I(7)], vec![Value::Resource("dlc".into())]] {
+            assert!(run_one_argument(BUY_DOWNLOAD, &cells).0.is_err());
+        }
+    }
+
     /// SetLocName run as a script runs it: whether the command succeeded, and the stack it left.
     fn set_loc_name_run(w: &mut crate::World, args: &[Value]) -> (bool, Vec<Value>) {
         use crate::script_commands::SET_LOC_NAME;
