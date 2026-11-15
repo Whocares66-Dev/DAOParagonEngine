@@ -312,6 +312,9 @@ pub struct Playing {
     henchman: Option<usize>,
     /// The party's members its `HENCHMAN` actors took, and the objects its tags resolved to ([`bound_object`]).
     henchmen: rules::player::Henchmen,
+    /// What LoadCutscene's pairs left on each actor as the cut loaded ([`rules::player::bind_object_id_to_actor_by_tag`]),
+    /// by the actor's place in the cut; empty for a line's cut, which has no pairs.
+    paired: Vec<rules::player::Paired>,
     /// The camera as of t: where, turned how (the game's frame), and its field of view in degrees
     /// as the cut gives it.
     pub(crate) camera: Option<(Vec3, Quat, f32)>,
@@ -826,6 +829,7 @@ impl Playing {
             froze: Vec::new(),
             henchman: None,
             henchmen: Default::default(),
+            paired: Vec::new(),
             camera: None,
             render_loaded: false,
             frame_effects: Vec::new(),
@@ -1513,16 +1517,13 @@ fn apply_henchman_actions(cut: &mut Cutscene, henchman: usize) {
 /// Binds a cut's actors: a mapped one to the area's creature (made active and shown, the module
 /// told, its commands cleared, held from its update), any other that moves or plays to a figure of
 /// its own. Each mapped actor's bind is `CutscenePlayer::BindObject`'s (its call of `BindLookAt` at 0x007CF3B8).
-/// `paired` is what LoadCutscene's pairs left on each actor as the cut loaded
-/// ([`rules::player::bind_object_id_to_actor_by_tag`]), none for a line's cut; `owner` the cut's `OWNER` entry, a line's
-/// cut's alone.
-#[allow(clippy::too_many_arguments)]
+/// An actor LoadCutscene's pairs gave an object (`Playing::paired`) is bound to it; `owner` is the cut's `OWNER` entry, a
+/// line's cut's alone.
 fn bind(
     commands: &mut Commands,
     playing: &mut Playing,
     world: &mut ScriptWorld,
     scripts: &mut dyn paragon_core::conversation::Scripts,
-    paired: &[rules::player::Paired],
     owner: &[(String, u32)],
     creatures: &Query<(Entity, &ScriptObject, &Transform)>,
     mut participants: Option<&mut Participants>,
@@ -1533,7 +1534,7 @@ fn bind(
     for &i in &playing.bind_order {
         let actor = &playing.cut.actors[i];
         let acted = &mut playing.actors[i];
-        let pair = paired.get(i).copied().unwrap_or_default();
+        let pair = playing.paired.get(i).copied().unwrap_or_default();
         let object = pair
             .object()
             .or_else(|| rules::player::bound_object(&world.0, &actor.mapping_tag, owner, &mut playing.henchmen));
@@ -1944,6 +1945,7 @@ pub(crate) fn load(
     for (tag, object) in &replacements {
         rules::player::bind_object_id_to_actor_by_tag(&world.0, &names, tag, *object, &mut paired);
     }
+    playing.paired = paired;
     let mut scripts = crate::conversation::dialogue::Installed {
         install: &install.0,
         cache: &mut cache,
@@ -1954,7 +1956,6 @@ pub(crate) fn load(
         &mut playing,
         &mut world,
         &mut scripts,
-        &paired,
         &[],
         &creatures,
         None,
@@ -2131,7 +2132,6 @@ fn follow_dialogue(
                     &mut playing,
                     &mut world,
                     &mut scripts,
-                    &[],
                     &owner_tag,
                     &creatures,
                     dialogue.participants_mut(),
@@ -6096,6 +6096,7 @@ mod tests {
         let mut paired = vec![rules::player::Paired::default(); playing.cut.actors.len()];
         let names: Vec<&str> = playing.cut.actors.iter().map(|a| a.name.as_str()).collect();
         rules::player::bind_object_id_to_actor_by_tag(&world.0, &names, "guard", object, &mut paired);
+        playing.paired = paired;
         let entities: Vec<Option<Entity>> = ecs
             .run_system_once(
                 move |mut commands: Commands, creatures: Query<(Entity, &ScriptObject, &Transform)>| {
@@ -6104,7 +6105,6 @@ mod tests {
                         &mut playing,
                         &mut world,
                         &mut NoScripts,
-                        &paired,
                         &[],
                         &creatures,
                         None,
