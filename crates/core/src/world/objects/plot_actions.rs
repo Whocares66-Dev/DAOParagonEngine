@@ -283,6 +283,135 @@ mod tests {
         a
     }
 
+    /// Actions 1 and 2 of set 1 and 3 of set 2, set 1 shown with none of them on: five empty slots.
+    fn three() -> PlotActions {
+        let mut a = PlotActions::default();
+        a.load_table([(1, 1), (2, 1), (3, 2)]);
+        a.set_set(1);
+        a
+    }
+
+    /// 0x006FD16A: an id the list lacks stores nothing and takes no slot.
+    #[test]
+    fn set_plot_action_state_0x006fd150_an_unknown_action_is_left_alone() {
+        let mut a = three();
+        a.set_state(9, 1);
+        assert!(a.states.is_empty());
+        assert_eq!(a.get_plot_action_state(9), 0);
+        assert!(!a.updated.contains(&9));
+        assert_eq!(a.shown, [0; PLOT_ACTION_SLOTS]);
+    }
+
+    /// 0x006FD18A: the state is stored as given.
+    #[test]
+    fn set_plot_action_state_0x006fd150_stores_the_state() {
+        let mut a = three();
+        for state in [1, 7, -3, 0, 2] {
+            a.set_state(1, state);
+            assert_eq!(a.get_plot_action_state(1), state);
+        }
+    }
+
+    /// 0x006FD195-0x006FD1B8: from 0 or 2 to 1 the action is flagged Updated.
+    #[test]
+    fn set_plot_action_state_0x006fd150_raised_to_1_from_0_or_2_is_updated() {
+        let mut a = three();
+        a.set_state(1, 1);
+        assert!(a.updated.contains(&1), "from 0");
+        a.set_state(2, 2);
+        assert!(!a.updated.contains(&2));
+        a.set_state(2, 1);
+        assert!(a.updated.contains(&2), "from 2");
+    }
+
+    /// No other change flags it: 1 to 1, 3 to 1, 0 to 2 or 3.
+    #[test]
+    fn set_plot_action_state_0x006fd150_no_other_change_is_updated() {
+        let mut a = three();
+        a.set_state(1, 2);
+        a.set_state(2, 3);
+        assert!(a.updated.is_empty(), "0 to 2 or 3");
+        a.set_state(2, 1);
+        assert!(!a.updated.contains(&2), "3 to 1");
+        a.set_state(3, 1);
+        a.updated.clear();
+        a.set_state(3, 1);
+        assert!(!a.updated.contains(&3), "1 to 1");
+    }
+
+    /// The flag is only ever set here: lowering to 0 leaves it.
+    #[test]
+    fn set_plot_action_state_0x006fd150_never_clears_updated() {
+        let mut a = three();
+        a.set_state(1, 1);
+        a.set_state(1, 0);
+        assert!(a.updated.contains(&1));
+    }
+
+    /// 0x006FD2BC-0x006FD2C5: to 0 the action's slot is emptied; the others stay where they are.
+    #[test]
+    fn set_plot_action_state_0x006fd150_to_0_empties_its_slot_in_place() {
+        let mut a = three();
+        a.set_state(1, 1);
+        a.set_state(2, 1);
+        assert_eq!(a.shown, [1, 2, 0, 0, 0]);
+        a.set_state(1, 0);
+        assert_eq!(a.shown, [0, 2, 0, 0, 0]);
+    }
+
+    /// 0x006FD247: to 0 for an action not shown touches no slot.
+    #[test]
+    fn set_plot_action_state_0x006fd150_to_0_not_shown_changes_no_slot() {
+        let mut a = three();
+        a.set_state(1, 1);
+        a.set_state(2, 0);
+        assert_eq!(a.shown, [1, 0, 0, 0, 0]);
+    }
+
+    /// 0x006FD2FF-0x006FD32F: from 0 to anything else the action takes the first empty slot, whatever its set; not twice,
+    /// and not where no slot is empty.
+    #[test]
+    fn set_plot_action_state_0x006fd150_raised_from_0_takes_the_first_empty_slot() {
+        let mut a = three();
+        a.set_state(1, 1);
+        a.set_state(2, 1);
+        a.set_state(1, 0);
+        a.set_state(3, 4);
+        assert_eq!(
+            a.shown,
+            [3, 2, 0, 0, 0],
+            "set 2's action in set 1's list, the first empty slot"
+        );
+        a.set_state(3, 0);
+        a.shown = vec![3, 0, 0, 0, 0];
+        a.set_state(3, 1);
+        assert_eq!(a.shown, [3, 0, 0, 0, 0], "already shown: not again");
+        let mut full = PlotActions::default();
+        full.load_table((1..=6).map(|id| (id, 1)));
+        full.set_set(1);
+        for id in 1..=6 {
+            full.set_state(id, 1);
+        }
+        assert_eq!(full.shown, [1, 2, 3, 4, 5], "no empty slot: not taken");
+        let mut hidden = three();
+        hidden.set_set(0);
+        hidden.set_state(1, 1);
+        assert!(hidden.shown.is_empty(), "no list: nothing taken");
+    }
+
+    /// 0x006FD1C5: a change between two non-zero states takes no slot.
+    #[test]
+    fn set_plot_action_state_0x006fd150_between_non_zero_states_takes_no_slot() {
+        let mut a = PlotActions::default();
+        a.load_table([(1, 1)]);
+        a.set_state(1, 2);
+        a.set_set(1);
+        assert_eq!(a.shown, [1, 0, 0, 0, 0]);
+        a.shown[0] = 0;
+        a.set_state(1, 1);
+        assert_eq!(a.shown, [0; PLOT_ACTION_SLOTS], "2 to 1: not put in");
+    }
+
     /// 0x006FCF77: an id the list lacks (`FindArmyInfoById` null) sets nothing.
     #[test]
     fn set_plot_action_cooldown_0x006fcf40_an_unknown_action_sets_nothing() {
