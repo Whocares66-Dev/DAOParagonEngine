@@ -3429,6 +3429,72 @@ mod codex_flag_tests {
         assert_eq!(c.pending[0].alert, Some(crate::world::codex::CodexAlert::Banner));
     }
 
+    /// `Plots::GetFlagEndsPlot` (0x0075C7D0), as `SetPlotFlag` (0x0075F7E0) asks it: a flag whose PlotFlagEndsPlot (13005) is set
+    /// completes its plot (`Journal::CompletePlot` at 0x00760101); one whose byte is 0 leaves it active.
+    mod get_flag_ends_plot {
+        use super::*;
+
+        /// A quest "quest" (type 1, no parent), its flags 0, 1 and 2 all with journal text, flag 1 alone ending the plot.
+        struct Ending;
+
+        impl Data for Ending {
+            fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+                None
+            }
+            fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+                None
+            }
+            fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+                None
+            }
+            fn string(&self, _: i32) -> Option<String> {
+                Some("text".into())
+            }
+            fn plot(&self, plot: &str) -> Option<Arc<PlotData>> {
+                (plot == "quest").then(|| {
+                    Arc::new(PlotData {
+                        guid: "quest".into(),
+                        resref: "quest".into(),
+                        name: 5,
+                        entry_type: 1,
+                        flags: (0..3)
+                            .map(|id| PlotFlagData {
+                                id,
+                                name: format!("F{id}"),
+                                journal: 10 + id as u32,
+                                ends_plot: id == 1,
+                                ..PlotFlagData::default()
+                            })
+                            .collect(),
+                        ..PlotData::default()
+                    })
+                })
+            }
+        }
+
+        /// The resrefs of the journal's active and completed lists after setting each flag TRUE in turn.
+        fn lists(flags: &[i32]) -> (Vec<String>, Vec<String>) {
+            let mut world = World::default();
+            let mut f = Functions::new(&mut world);
+            f.data = Some(&Ending);
+            for &flag in flags {
+                f.set_plot_flag("quest", flag, true, OBJECT_INVALID, false);
+            }
+            let names = |l: &[JournalEntry]| l.iter().map(|e| e.resref.clone()).collect::<Vec<_>>();
+            (names(&world.journal.active), names(&world.journal.completed))
+        }
+
+        #[test]
+        fn a_flag_that_ends_the_plot_completes_it() {
+            assert_eq!(lists(&[0, 1]), (vec![], vec!["quest".to_owned()]));
+        }
+
+        #[test]
+        fn a_flag_that_does_not_end_the_plot_leaves_it_active() {
+            assert_eq!(lists(&[0, 2]), (vec!["quest".to_owned()], vec![]));
+        }
+    }
+
     /// `Plots::RunPlotScript` (0x0075BEA0), reached through `GetPlotFlag` (0x0075EA60) and `SetPlotFlag` (0x0075F7E0): the plot's
     /// script run as the controlled creature on the event it builds, its answer the script's integer return, not 0.
     mod run_plot_script {
