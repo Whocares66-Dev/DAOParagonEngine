@@ -710,6 +710,146 @@ mod tests {
         );
     }
 
+    /// `MarkNodeInPartition` (0x00454D70), 0x00454DC8: a lone node that answers no sphere (its slot +0x7c) adds nothing,
+    /// though it casts and is shown.
+    #[test]
+    fn a_lone_node_without_a_sphere_adds_nothing() {
+        let (hull, margin, axes) = wide_slice();
+        let mut box_ = EMPTY;
+        assert!(!mark_object_in_partition(
+            &mut box_,
+            &hull,
+            margin,
+            &axes,
+            None,
+            &[CASTING]
+        ));
+        assert_eq!(box_, EMPTY);
+    }
+
+    /// 0x00454DCE: a lone node with the hidden flag 0x400 adds nothing, though it casts and has a sphere.
+    #[test]
+    fn a_lone_hidden_node_adds_nothing() {
+        let (hull, margin, axes) = wide_slice();
+        let hidden = PartitionNode {
+            casts: true,
+            hidden: true,
+        };
+        let mut box_ = EMPTY;
+        let sphere = Some((Vec3::new(1.0, 2.0, 3.0), 2.0));
+        assert!(!mark_object_in_partition(
+            &mut box_,
+            &hull,
+            margin,
+            &axes,
+            sphere,
+            &[hidden]
+        ));
+        assert_eq!(box_, EMPTY);
+    }
+
+    /// 0x00454DE6: a lone node whose casts-shadow slot (+0x20) is false adds nothing.
+    #[test]
+    fn a_lone_node_that_does_not_cast_adds_nothing() {
+        let (hull, margin, axes) = wide_slice();
+        let not_casting = PartitionNode {
+            casts: false,
+            hidden: false,
+        };
+        let mut box_ = EMPTY;
+        let sphere = Some((Vec3::new(1.0, 2.0, 3.0), 2.0));
+        assert!(!mark_object_in_partition(
+            &mut box_,
+            &hull,
+            margin,
+            &axes,
+            sphere,
+            &[not_casting]
+        ));
+        assert_eq!(box_, EMPTY);
+    }
+
+    /// 0x00454E63: a lone node with a sphere, shown and casting, adds its sphere once: the box is `AddSphere`'s for it.
+    #[test]
+    fn a_lone_casting_node_adds_its_sphere_once() {
+        let (hull, margin, axes) = wide_slice();
+        let (centre, radius) = (Vec3::new(1.0, 2.0, 3.0), 2.0);
+        let mut once = EMPTY;
+        add_sphere(&mut once, &hull, margin, centre, radius);
+        let mut box_ = EMPTY;
+        assert!(mark_object_in_partition(
+            &mut box_,
+            &hull,
+            margin,
+            &axes,
+            Some((centre, radius)),
+            &[CASTING]
+        ));
+        assert_eq!(box_, once);
+        assert_eq!(
+            (box_.min, box_.max),
+            (Vec3::new(-1.0, 0.0, 1.0), Vec3::new(3.0, 4.0, 5.0))
+        );
+    }
+
+    /// 0x00454E41 and 0x00454E4E: a lone node's centre is (x, y, z, 1) through the light's view rows (0x00C1E830) divided
+    /// by w: its dot products with the sun's frame `SetLightDirection` gives.
+    #[test]
+    fn a_lone_nodes_centre_goes_through_the_suns_rows() {
+        let hull = Bounds {
+            min: splat(-50.0),
+            max: splat(50.0),
+        };
+        let axes = set_light_direction(Vec3::new(-1.0, 2.0, -3.0));
+        let centre = Vec3::new(-2.0, 5.0, 1.0);
+        let mut box_ = EMPTY;
+        assert!(mark_object_in_partition(
+            &mut box_,
+            &hull,
+            0.0,
+            &axes,
+            Some((centre, 3.0)),
+            &[CASTING]
+        ));
+        let at = Vec3::new(axes[0].dot(centre), axes[1].dot(centre), axes[2].dot(centre));
+        assert!((box_.min - (at - splat(3.0))).length() < 1e-5, "{box_:?}");
+        assert!((box_.max - (at + splat(3.0))).length() < 1e-5, "{box_:?}");
+    }
+
+    /// 0x00454E53: a lone node's radius goes to `AddSphere` as it is: a small one gives its own width, a large one is
+    /// held in the hull but for the sun side of z, which passes it by the margin.
+    #[test]
+    fn a_lone_nodes_radius_goes_in_as_it_is() {
+        let axes = [Vec3::X, Vec3::Y, Vec3::Z];
+        let (hull, margin) = build_light_space_hull(&axes, &slice_corners());
+        let mut small = EMPTY;
+        assert!(mark_object_in_partition(
+            &mut small,
+            &hull,
+            margin,
+            &axes,
+            Some((Vec3::new(2.0, 0.0, 0.0), 0.75)),
+            &[CASTING]
+        ));
+        assert_eq!(
+            (small.min.x, small.max.x, small.min.y, small.max.y),
+            (1.25, 2.75, -0.75, 0.75)
+        );
+        let mut big = EMPTY;
+        assert!(mark_object_in_partition(
+            &mut big,
+            &hull,
+            margin,
+            &axes,
+            Some((Vec3::new(2.0, 0.0, 0.0), 30.0)),
+            &[CASTING]
+        ));
+        assert_eq!(
+            (big.min, big.max),
+            (Vec3::new(0.0, -2.0, -1.0), Vec3::new(4.0, 2.0, 1.0 + margin))
+        );
+    }
+
     /// 0x00455580 and 0x004518E0: no maps while off or at level 0; a side of 512 at 1 and 2 and 1024 at 3; the near map
     /// blurred from 2.
     #[test]
