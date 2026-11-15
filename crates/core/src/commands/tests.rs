@@ -6188,6 +6188,21 @@ fn getlocalcommand_0x00657500_gives_back_the_stored_command() {
     );
 }
 
+/// `ForScript_GetLocalCommand` (0x00703170): `Command_copy` (0x00741F30) copies the sequence number (+0x8) and the
+/// player-issued word (+0x10) as they are, so the copy is the same command to RemoveCommand and GetCommandIsPlayerIssued.
+#[test]
+fn for_script_get_local_command_0x00703170_keeps_the_id_and_player_mark() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let mut stored = stored_wait();
+    stored.id = 42;
+    stored.player_issued = true;
+    w.get_mut(c).unwrap().locals.commands.insert("next".into(), stored);
+    let v = get_local_command(&mut w, c, c, "next");
+    let got = command(&w, &v);
+    assert_eq!((got.id, got.player_issued), (42, true));
+}
+
 /// GetLocalCommand (0x00657500): an area (type 4, +0x260) and the module (type 3, +0x394) have tables of their own.
 #[test]
 fn getlocalcommand_0x00657500_reads_an_areas_and_the_modules_table() {
@@ -6264,8 +6279,8 @@ fn getlocalcommand_0x00657500_gives_the_null_command_where_nothing_is_found() {
     }
 }
 
-/// GetLocalCommand (0x00657500): only command variables (FindVariable type 9, 0x00703196): an int, float or string under the
-/// same name is no command.
+/// GetLocalCommand (0x00657500): only command variables (FindVariable type 9, 0x00703196): an int, float, string or object under
+/// the same name is no command.
 #[test]
 fn getlocalcommand_0x00657500_reads_command_variables_alone() {
     let mut w = World::default();
@@ -6274,6 +6289,7 @@ fn getlocalcommand_0x00657500_reads_command_variables_alone() {
     o.locals.ints.insert("x".into(), 3);
     o.locals.floats.insert("x".into(), 2.0);
     o.locals.strings.insert("x".into(), "s".into());
+    o.locals.objects.insert("x".into(), c);
     let v = get_local_command(&mut w, c, c, "x");
     assert_eq!(command_type(&mut w, c, v), I(0));
 }
