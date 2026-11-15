@@ -824,8 +824,10 @@ mod tests {
     /// copy of it, the rest in their order.
     #[test]
     fn set_level_up_0x00629770_clear_removes_every_copy_in_order() {
-        let mut alerts = Alerts::default();
-        alerts.level_up = vec![5, 6, 5, 7];
+        let mut alerts = Alerts {
+            level_up: vec![5, 6, 5, 7],
+            ..Default::default()
+        };
         alerts.set_level_up(5, false);
         assert_eq!(alerts.level_up, [6, 7]);
     }
@@ -847,8 +849,10 @@ mod tests {
     /// SetLevelUp 0x00629770: with marks left and no type 4 alert, no alert is touched (JZ 0x00629832).
     #[test]
     fn set_level_up_0x00629770_clear_without_an_alert_changes_none() {
-        let mut alerts = Alerts::default();
-        alerts.level_up = vec![5, 6];
+        let mut alerts = Alerts {
+            level_up: vec![5, 6],
+            ..Default::default()
+        };
         alerts.list.push(AlertView::of(ALERT_MONEY));
         let notified = alerts.notified;
         alerts.set_level_up(6, false);
