@@ -1216,6 +1216,127 @@ mod tests {
     }
 
     #[test]
+    fn set_store_mark_down_takes_the_store_from_the_top_and_the_int_under_it() {
+        let mut s = priced_store();
+        let store = s.store;
+        // The store as the object on top, the mark-down under it: it is set.
+        let (result, _) = run(
+            &mut s.world,
+            SET_STORE_MARK_DOWN,
+            2,
+            &[Value::Int(60), Value::Object(store)],
+        );
+        assert!(result.is_ok());
+        assert_eq!(data(&s.world, store).unwrap().markdown, 60);
+        // The two the other way round: the object pop finds an int and the command fails.
+        let (result, _) = run(
+            &mut s.world,
+            SET_STORE_MARK_DOWN,
+            2,
+            &[Value::Object(store), Value::Int(70)],
+        );
+        assert!(result.is_err());
+        assert_eq!(data(&s.world, store).unwrap().markdown, 60);
+    }
+
+    #[test]
+    fn set_store_mark_down_writes_the_int_as_given() {
+        for v in [300, 0, -20, 1_000_000] {
+            let mut s = priced_store();
+            let store = s.store;
+            let (result, _) = run(
+                &mut s.world,
+                SET_STORE_MARK_DOWN,
+                2,
+                &[Value::Int(v), Value::Object(store)],
+            );
+            assert!(result.is_ok());
+            assert_eq!(data(&s.world, store).unwrap().markdown, v);
+        }
+    }
+
+    #[test]
+    fn set_store_mark_down_leaves_the_other_values() {
+        let mut s = priced_store();
+        let store = s.store;
+        let (result, _) = run(
+            &mut s.world,
+            SET_STORE_MARK_DOWN,
+            2,
+            &[Value::Int(80), Value::Object(store)],
+        );
+        assert!(result.is_ok());
+        let d = data(&s.world, store).unwrap();
+        assert_eq!((d.markdown, d.markup, d.gold, d.max_buy_price), (80, 150, 500, 300));
+    }
+
+    #[test]
+    fn set_store_mark_down_changes_what_the_store_pays_not_what_it_charges() {
+        let mut s = scene(stock_of(&[("sword", 1, false)], |_| {}));
+        let store = s.store;
+        let sword = s.world_first(store);
+        // The sword is worth 7: at the mark-down of 25 the store pays trunc(0.25 * 7) = 1, and asks 10 at 150.
+        assert_eq!(
+            (pays(&s.world, store, sword, 1), charges(&s.world, store, sword, 1)),
+            (1, 10)
+        );
+        let (result, _) = run(
+            &mut s.world,
+            SET_STORE_MARK_DOWN,
+            2,
+            &[Value::Int(200), Value::Object(store)],
+        );
+        assert!(result.is_ok());
+        assert_eq!(
+            (pays(&s.world, store, sword, 1), charges(&s.world, store, sword, 1)),
+            (14, 10)
+        );
+        assert_eq!(marks(&s.world, store), (150, 200));
+    }
+
+    #[test]
+    fn set_store_mark_down_on_a_non_store_or_no_object_changes_nothing() {
+        let mut s = priced_store();
+        let hero = s.hero;
+        for o in [hero, OBJECT_INVALID, 987_654] {
+            let (result, stack) = run(&mut s.world, SET_STORE_MARK_DOWN, 2, &[Value::Int(9), Value::Object(o)]);
+            assert!(result.is_ok(), "object {o}");
+            assert!(stack.is_empty(), "both arguments consumed");
+            assert_eq!(data(&s.world, s.store).unwrap().markdown, 25);
+        }
+    }
+
+    #[test]
+    fn set_store_mark_down_pushes_nothing() {
+        let mut s = priced_store();
+        let store = s.store;
+        let (result, stack) = run(
+            &mut s.world,
+            SET_STORE_MARK_DOWN,
+            2,
+            &[Value::Int(77), Value::Int(9), Value::Object(store)],
+        );
+        assert!(result.is_ok());
+        assert_eq!(stack, [Value::Int(77)]);
+    }
+
+    #[test]
+    fn set_store_mark_down_with_a_failed_pop_fails_and_sets_nothing() {
+        let mut s = priced_store();
+        let store = s.store;
+        // The object pop fails (an int on top), and the int pop fails (nothing, or a string, under the store).
+        for cells in [
+            vec![Value::Int(9), Value::Int(9)],
+            vec![Value::Object(store)],
+            vec![Value::String("x".into()), Value::Object(store)],
+        ] {
+            let (result, _) = run(&mut s.world, SET_STORE_MARK_DOWN, 2, &cells);
+            assert!(result.is_err());
+            assert_eq!(data(&s.world, store).unwrap().markdown, 25);
+        }
+    }
+
+    #[test]
     fn get_store_mark_up_and_mark_down_push_the_max_buy_price() {
         for command in [GET_STORE_MARK_UP, GET_STORE_MARK_DOWN] {
             for limit in [300, -1] {
