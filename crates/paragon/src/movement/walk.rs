@@ -1983,6 +1983,28 @@ mod physics_tests {
         assert!(ray_clear(Some(&empty), &probe(None), at), "nothing is hit");
     }
 
+    /// `CCArea::IsLocationSafe` 0x0073DE70 with a scene: the footprint ray passing (0x0073DF0D), creatureCheck's discs still
+    /// decide (0x0073DF0F..0x0073DF49, `IsSegmentClearOfCreatures` 0x0073D780): a disc on the footprint's xy segment answers
+    /// 0 though nothing is hit, and one off it does not.
+    #[test]
+    fn is_location_safe_tests_creature_checks_discs_after_a_clear_ray() {
+        let empty = crate::movement::ground::Ground::empty();
+        let probe = |centre: paragon_core::math::Vec2| paragon_core::SafeProbe {
+            half: PROBE_HALF,
+            discs: vec![paragon_core::Disc {
+                id: 1,
+                centre,
+                radius: BODY_RADIUS,
+            }],
+            ..Default::default()
+        };
+        let at = [0.0; 3];
+        let on = paragon_core::math::Vec2::new(0.0, 0.0);
+        let off = paragon_core::math::Vec2::new(3.0, -3.0);
+        assert!(!ray_clear(Some(&empty), &probe(on), at), "a disc on the footprint");
+        assert!(ray_clear(Some(&empty), &probe(off), at), "a disc off it");
+    }
+
     /// Fixture: how far a test's step goes along x.
     const STEP: f32 = 0.3;
     /// Fixture: a test's frame.

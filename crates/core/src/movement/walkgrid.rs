@@ -4795,6 +4795,143 @@ pub(crate) mod tests {
         }
     }
 
+    /// A scene whose footprint ray answers `clear`, noting each point and probe size it is cast at.
+    struct Rays {
+        clear: bool,
+        cast: std::cell::RefCell<Vec<(Vec3, f32)>>,
+    }
+
+    impl Rays {
+        fn new(clear: bool) -> Self {
+            Rays {
+                clear,
+                cast: Default::default(),
+            }
+        }
+    }
+
+    impl Scene for Rays {
+        fn ground_height(&self, at: Vec3) -> f32 {
+            at.z
+        }
+        fn segment_clear_except_creatures(&self, _: Vec3, _: Vec3) -> bool {
+            true
+        }
+        fn walk_line(&self, _: Vec3, _: Vec3, _: f32, _: f32) -> bool {
+            true
+        }
+        fn location_ray_clear(&self, probe: &crate::SafeProbe, at: Vec3) -> bool {
+            self.cast.borrow_mut().push((at, probe.half));
+            self.clear
+        }
+    }
+
+    /// Fixture: a probe's radius, the path's +4.
+    const SAFE_HALF: f32 = 4.0;
+    /// Fixture: the wall cell of the safety tests, the middle of a 20 by 20 grid.
+    const SAFE_WALL: (i32, i32) = (10, 10);
+
+    /// A 20 by 20 grid with one wall cell at [`SAFE_WALL`], and that cell's middle.
+    fn walled_once() -> (WalkGrid, Vec2) {
+        let mut g = make(vec![0u8; 400], 20);
+        g.set_kind(SAFE_WALL.0, SAFE_WALL.1, 8);
+        let wall = g.cell_position(SAFE_WALL.0, SAFE_WALL.1).xy();
+        (g, wall)
+    }
+
+    /// `CCArea::IsLocationSafe` 0x0073DE70: a point IsFree refuses (0x0073DE94) answers 0 at 0x0073DE9B, and no ray is cast;
+    /// a free one casts its one ray at the point as given (0x0073DF06).
+    #[test]
+    fn is_location_safe_0x0073de70_casts_nothing_where_is_free_fails() {
+        let (g, wall) = walled_once();
+        let probe = crate::SafeProbe {
+            half: SAFE_HALF,
+            ..Default::default()
+        };
+        let rays = Rays::new(true);
+        assert!(!g.is_location_safe_in(Some(&rays), wall.extend(0.0), &probe));
+        assert!(rays.cast.borrow().is_empty(), "IsFree failed: nothing cast");
+        let free = Vec2::new(1.0, 1.0).extend(2.0);
+        assert!(g.is_location_safe_in(Some(&rays), free, &probe));
+        assert_eq!(
+            *rays.cast.borrow(),
+            [(free, SAFE_HALF)],
+            "one ray, at the point, of the path's radius"
+        );
+    }
+
+    /// 0x0073DF0D: a free point whose footprint ray is blocked answers 0.
+    #[test]
+    fn is_location_safe_0x0073de70_a_blocked_ray_answers_0() {
+        let (g, _) = walled_once();
+        let probe = crate::SafeProbe {
+            half: SAFE_HALF,
+            ..Default::default()
+        };
+        let at = Vec3::new(1.0, 1.0, 0.0);
+        assert!(!g.is_location_safe_in(Some(&Rays::new(false)), at, &probe));
+        assert!(g.is_location_safe_in(Some(&Rays::new(true)), at, &probe));
+    }
+
+    /// 0x00A62A90 (called at 0x0073DE94) halves the path's radius (0x00AE70F8) for IsFree, while the ray takes it whole: a
+    /// wall cell whose middle is within the half radius of the point fails it, and one past the half but within the whole
+    /// radius does not.
+    #[test]
+    fn is_location_safe_0x0073de70_tests_is_free_at_half_the_radius() {
+        let (g, wall) = walled_once();
+        let probe = crate::SafeProbe {
+            half: SAFE_HALF,
+            ..Default::default()
+        };
+        let within_half = wall + Vec2::new(0.75 * SAFE_HALF / 2.0, 0.0);
+        let past_half = wall + Vec2::new(0.75 * SAFE_HALF, 0.0);
+        assert!(!g.is_location_safe_in(None, within_half.extend(0.0), &probe));
+        assert!(g.is_location_safe_in(None, past_half.extend(0.0), &probe));
+    }
+
+    /// 0x0073DF13: with creatureCheck 0 (no discs in the probe, as ISLOCATIONSAFE, CanMoveTo, FanSearch and NearestFree ask
+    /// it) a free point with a clear ray answers 1 (0x0073DF4B).
+    #[test]
+    fn is_location_safe_0x0073de70_without_creature_check_answers_1_on_a_clear_ray() {
+        let (g, _) = walled_once();
+        let probe = crate::SafeProbe {
+            half: SAFE_HALF,
+            ..Default::default()
+        };
+        let at = Vec3::new(1.0, 1.0, 0.0);
+        assert!(g.is_location_safe_in(Some(&Rays::new(true)), at, &probe));
+        assert!(g.is_location_safe_in(None, at, &probe));
+    }
+
+    /// 0x0073DF15..0x0073DF49: with creatureCheck set, the xy segment (x - s, y - s) to (x + s, y + s) is tested against the
+    /// creatures' discs (`IsSegmentClearOfCreatures` 0x0073D780): a disc on it answers 0, one well off it does not.
+    #[test]
+    fn is_location_safe_0x0073de70_with_creature_check_tests_the_discs() {
+        let (g, _) = walled_once();
+        let at = Vec2::new(1.0, 1.0);
+        let probe = |centre: Vec2| crate::SafeProbe {
+            half: 0.5,
+            discs: vec![crate::Disc {
+                id: 1,
+                centre,
+                radius: 0.1,
+            }],
+            ..Default::default()
+        };
+        assert!(
+            !g.is_location_safe_in(None, at.extend(0.0), &probe(at)),
+            "a disc on the point"
+        );
+        assert!(
+            !g.is_location_safe_in(None, at.extend(0.0), &probe(at + Vec2::new(0.4, 0.4))),
+            "a disc on the segment's far end"
+        );
+        assert!(
+            g.is_location_safe_in(None, at.extend(0.0), &probe(at + Vec2::new(3.0, -3.0))),
+            "a disc well off it"
+        );
+    }
+
     #[test]
     fn a_blocked_goal_takes_the_nearest_free_ground_back_toward_the_start() {
         let g = grid();
