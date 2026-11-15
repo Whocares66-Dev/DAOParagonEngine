@@ -8560,6 +8560,11 @@ mod tests {
         assert!(answer.is_err());
         assert_eq!(stack, [I(7), I(3)]);
         assert!(log.is_empty(), "{log:?}");
+        // 0x00A2D1F3: no cell at depth 0 is the same failure.
+        let (answer, stack, log) = print_to_log(&[]);
+        assert!(answer.is_err());
+        assert!(stack.is_empty());
+        assert!(log.is_empty(), "{log:?}");
     }
 
     /// PrintToLog writes on the Script channel; PrintToLogAndFlush (0x0064E250) is another command, whose line is not
