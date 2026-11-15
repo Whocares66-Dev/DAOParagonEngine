@@ -62,6 +62,12 @@ pub struct CombatAnimTable {
     pub(crate) no_rows_animation: i32,
 }
 
+/// A combat animation table column's width in bits (`GetColumnBitWidth` 0x00A3A260: `log(max) / log(2) + 1` of the column's
+/// largest value `max`), 1 for a column of zeros.
+pub fn column_bit_width(max: u32) -> u32 {
+    max.checked_ilog2().map_or(1, |l| l + 1)
+}
+
 /// A row of the table 104: its columns as the table loader reads them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AnimRow {
@@ -141,10 +147,9 @@ impl CombatAnimTable {
         self.no_rows_animation
     }
 
-    /// A key field's width in bits (`GetColumnBitWidth` 0x00A3A260: `log(max) / log(2) + 1` of the column's largest value).
+    /// A key field's width in bits ([`column_bit_width`] of the column's largest value).
     fn width(&self, column: impl Fn(&AnimRow) -> u32) -> u32 {
-        let max = self.rows.iter().map(column).max().unwrap_or(0);
-        max.checked_ilog2().map_or(1, |l| l + 1)
+        column_bit_width(self.rows.iter().map(column).max().unwrap_or(0))
     }
 
     /// `CombatAnimTable::PackKey` (0x00A3A340): the key of `hands` and `result`, the hands above the result's field and the

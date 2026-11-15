@@ -1577,7 +1577,7 @@ pub struct DeathblowChoice {
 }
 
 /// The row of table 102 a deathblow plays and whom it kills (the start handler `0x00745E10`, its disassembly read 2026-11-06;
-/// `CombatAnimTable::PickRandomAnimation` 0x00A3A510 for the exact match and `rand() % n`):
+/// `CombatAnimTable::PickRandomAnimation` 0x00A3A510 for the rows a key finds and `rand() % n`, [`pick_random_animation`]):
 /// - **The target** is `GetCreatureById` of the command's object 0 (0x00745EE6), none where that is the attacker (0x00745EDB).
 /// - **A script's type** (`kind` not 0) is the row itself, with no test of the target (the jump at 0x00745F00 to 0x00746180).
 /// - **The automatic choice** first tests the attacker's main hand (0x00745F06-0x00745F3D): a PiercingType (table 6) other than
@@ -1589,7 +1589,7 @@ pub struct DeathblowChoice {
 ///     (0x00745F79, 0x00746178);
 ///   - its playing animation's anim_base state 1 (`GetAnimState` 0x005CA710 of `GetPlayingAnimation` 0x006956B0): the plain
 ///     death (0x00745F92); `target_playing` is the host's row of it;
-///   - else the exact match of `Partsbased` (1 with the gore option, `gore`, and a non-empty `Neck_Model` in the target's
+///   - else the row [`pick_random_animation`] finds for `Partsbased` (1 with the gore option, `gore`, and a non-empty `Neck_Model` in the target's
 ///     apr_base row; the option's byte 0x00838210 is not identified, the game's default is on), `PiercingType`, `Position`,
 ///     `Appearance` (0 for a combat-humanoid target; else apr_base `ValidDeathBlows`: below 0 no row, 0 or 1 itself, 2 is 1 with
 ///     Position `max(FindDeathblowSyncPlacement, 1)`, [`deathblow_position`]) and `WeaponWield` (the attacker's weapon style, 0
@@ -1686,7 +1686,7 @@ pub fn deathblow_choice(
     choice(row, position, victim, key)
 }
 
-/// Table 102's rows matching all five columns exactly, one of several by `rand() % n` (0x00A3A510; 0 for none), and the key.
+/// Table 102's row for a deathblow's five columns ([`pick_random_animation`]; 0 for none), and the key.
 fn sync_death_match(
     data: &dyn crate::world::game::Data,
     partsbased: i32,
@@ -1696,28 +1696,142 @@ fn sync_death_match(
     wield: i32,
     rand: &mut dyn FnMut() -> u32,
 ) -> (i32, String) {
-    let int = |column: &str, row: i32| data.m2da_int(TABLE_SYNC_DEATH, column, row, "").unwrap_or(0);
-    let matches: Vec<i32> = (1..=SYNC_DEATH_ROWS)
-        .filter(|&r| {
-            int("Partsbased", r) == partsbased
-                && int("PiercingType", r) == piercing
-                && int("Position", r) == position
-                && int("Appearance", r) == look
-                && int("WeaponWield", r) == wield
+    // A column's int is kept as the key's unsigned bits (`ReadRowColumns` 0x00A3AEF0).
+    let int = |column: &str, row: i32| data.m2da_int(TABLE_SYNC_DEATH, column, row, "").unwrap_or(0) as u32;
+    let rows: Vec<(i32, SyncDeathKey)> = (1..=SYNC_DEATH_ROWS)
+        .map(|r| {
+            let key = SyncDeathKey {
+                piercing: int("PiercingType", r),
+                position: int("Position", r),
+                look: int("Appearance", r),
+                wield: int("WeaponWield", r),
+                partsbased: int("Partsbased", r),
+            };
+            (r, key)
         })
         .collect();
-    let key = format!(
-        "Partsbased {partsbased} PiercingType {piercing} Position {position} Appearance {look} WeaponWield {wield}: {} rows",
-        matches.len()
-    );
-    // `CombatAnimTable::PickRandomAnimation` (0x00A3A510) packs the key and asks `PickRandomRow` (0x00A3A4A0): no list, 0; a list
-    // of one, its row with no draw (`CMP ESI,0x1 / JBE` at 0x00A3A4CC skips the rand() call); more, rand() % n.
-    let row = match matches.len() {
-        0 => 0,
-        1 => matches[0],
-        n => matches[rand() as usize % n],
+    let wanted = SyncDeathKey {
+        piercing: piercing as u32,
+        position: position as u32,
+        look: look as u32,
+        wield: wield as u32,
+        partsbased: partsbased as u32,
     };
+    let (row, n) = pick_random_animation(&rows, wanted, rand);
+    let key = format!(
+        "Partsbased {partsbased} PiercingType {piercing} Position {position} Appearance {look} WeaponWield {wield}: {n} rows"
+    );
     (row, key)
+}
+
+/// A row's or a lookup's columns of table 102 in the deathblow handler's `CombatAnimTable` (`CSCommandHandler::Initialize`
+/// 0x00747480 loads it, `Load` 0x00A3B240): the first field PiercingType (0x97F088C1), the second Position (0x0868DFA9),
+/// Appearance (0x052BEA01) and WeaponWield (0x1DE44006) in that order, the third Partsbased (0x79D3E5B1).
+/// `Commands::DeathblowStart` (0x00745E10) fills its three lists the same way round (0x007460DB to 0x0074613F).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SyncDeathKey {
+    pub piercing: u32,
+    pub position: u32,
+    pub look: u32,
+    pub wield: u32,
+    pub partsbased: u32,
+}
+
+/// The fields' widths of the deathblow table (`ComputeColumnWidths` 0x00A3AE10, each column [`crate::swing::column_bit_width`]
+/// of its largest value among the rows), and the packing by them.
+struct SyncDeathWidths {
+    piercing: u32,
+    position: u32,
+    look: u32,
+    wield: u32,
+    partsbased: u32,
+}
+
+impl SyncDeathWidths {
+    fn of(rows: &[(i32, SyncDeathKey)]) -> Self {
+        let width = |column: fn(&SyncDeathKey) -> u32| {
+            crate::swing::column_bit_width(rows.iter().map(|(_, k)| column(k)).max().unwrap_or(0))
+        };
+        Self {
+            piercing: width(|k| k.piercing),
+            position: width(|k| k.position),
+            look: width(|k| k.look),
+            wield: width(|k| k.wield),
+            partsbased: width(|k| k.partsbased),
+        }
+    }
+
+    /// The second field's width, its three columns' summed (`ComputeColumnWidths`, 0x00A3AE10).
+    fn second(&self) -> u32 {
+        self.position + self.look + self.wield
+    }
+
+    /// `PackBitList` (0x00A3A3B0) of the second field: each column shifted by the field's bits left after it, unmasked.
+    fn pack_second(&self, k: &SyncDeathKey) -> u32 {
+        k.position.wrapping_shl(self.look + self.wield) | k.look.wrapping_shl(self.wield) | k.wield
+    }
+
+    /// `PackKeyFromLists` (0x00A3A440): `PackKey` (0x00A3A340) of the three fields, the first above the second above the
+    /// third, unmasked and shifted by x86's low five bits.
+    fn pack(&self, k: &SyncDeathKey) -> u32 {
+        k.piercing.wrapping_shl(self.second() + self.partsbased)
+            | self.pack_second(k).wrapping_shl(self.partsbased)
+            | k.partsbased
+    }
+}
+
+/// `CombatAnimTable::PickRandomAnimation` (0x00A3A510): the row of table 102 for `key` among `rows` (row number and
+/// columns, in the table's order), and how many rows the key's list holds. The key is packed (`PackKeyFromLists`
+/// 0x00A3A440) and its list picked from ([`pick_random_row`], 0x00A3A4A0). The list is the one `Load` (0x00A3B240) filed under
+/// that packed key: it files each row under every key of the fields' widths where
+/// - the row's PiercingType bits are all among the key's (`(row & key) == row`, 0x00A3B5F4), so a key of 1 takes the
+///   rows of 0 too,
+/// - its packed Position, Appearance and WeaponWield are the key's exactly (0x00A3B5FB),
+/// - its Partsbased shares a bit with the key's, or is the key's, or is 0 under a key not 0 (0x00A3B6AA to 0x00A3B726), so
+///   the rows of 0 serve a key of 1 too,
+///
+/// the rows in the order of their own packed keys (the map walked in key order) and the table's within one. A packed key
+/// past every field's width (a value too wide spilling over the top) is none `Load` filed: no list, 0; one too wide for its
+/// field but not the whole key runs into the field above and is looked up as the fields it reads back as.
+pub fn pick_random_animation(
+    rows: &[(i32, SyncDeathKey)],
+    key: SyncDeathKey,
+    rand: &mut dyn FnMut() -> u32,
+) -> (i32, usize) {
+    let widths = SyncDeathWidths::of(rows);
+    let packed = widths.pack(&key);
+    let low = |bits: u32| 1u32.checked_shl(bits).map_or(u32::MAX, |b| b - 1);
+    let total = widths.piercing + widths.second() + widths.partsbased;
+    if packed.checked_shr(total).unwrap_or(0) != 0 {
+        return (pick_random_row(&[], rand), 0);
+    }
+    let parts = packed & low(widths.partsbased);
+    let second = packed.checked_shr(widths.partsbased).unwrap_or(0) & low(widths.second());
+    let piercing = packed.checked_shr(widths.second() + widths.partsbased).unwrap_or(0);
+    let mut filed: Vec<&(i32, SyncDeathKey)> = rows
+        .iter()
+        .filter(|(_, r)| {
+            // Signed: a shared top bit alone is not above 0 (`TEST` / `JG` at 0x00A3B6AA).
+            let shared = ((r.partsbased & parts) as i32) > 0;
+            r.piercing & piercing == r.piercing
+                && widths.pack_second(r) == second
+                && (shared || r.partsbased == parts || (parts != 0 && r.partsbased == 0))
+        })
+        .collect();
+    // The row lists' map is a `std::map<int, ...>`: walked in the keys' signed order.
+    filed.sort_by_key(|(_, r)| widths.pack(r) as i32);
+    let list: Vec<i32> = filed.iter().map(|(row, _)| *row).collect();
+    (pick_random_row(&list, rand), list.len())
+}
+
+/// `CombatAnimTable::PickRandomRow` (0x00A3A4A0): of a key's `list`, none answers 0 (0x00A3A505); one, its row with no draw
+/// (`CMP ESI,0x1 / JBE` at 0x00A3A4CC skips the rand() call); more, the row at `rand() % n` (`DIV ESI` 0x00A3A4D5).
+fn pick_random_row(list: &[i32], rand: &mut dyn FnMut() -> u32) -> i32 {
+    match list.len() {
+        0 => 0,
+        1 => list[0],
+        n => list[rand() as usize % n],
+    }
 }
 
 /// A large creature's sync placement table row (`GdaTables::GetSyncPlacement` 0x005CA7B0, tables 118 to 122,
@@ -4406,6 +4520,104 @@ mod tests {
         assert_eq!(picked(vec![3, 9, 15], 4), (9, 1));
         assert_eq!(picked(vec![3, 9, 15], 5), (15, 1));
         assert_eq!(picked(vec![3, 9, 15], 6), (3, 1));
+    }
+
+    /// Table 102's columns: PiercingType, Position, Appearance, WeaponWield, Partsbased.
+    fn sync_key(piercing: u32, position: u32, look: u32, wield: u32, partsbased: u32) -> SyncDeathKey {
+        SyncDeathKey {
+            piercing,
+            position,
+            look,
+            wield,
+            partsbased,
+        }
+    }
+
+    /// `pick_random_animation` of `key` over `rows`, each rand() answering `roll`: the row, the list's length and the draws.
+    fn animation_of(rows: &[(i32, SyncDeathKey)], key: SyncDeathKey, roll: u32) -> (i32, usize, u32) {
+        let mut drawn = 0;
+        let (row, n) = pick_random_animation(rows, key, &mut || {
+            drawn += 1;
+            roll
+        });
+        (row, n, drawn)
+    }
+
+    /// `PickRandomAnimation` (0x00A3A510) answers `PickRandomRow` (0x00A3A52C) of the packed key's list: none 0 with no
+    /// draw, one its row with no draw, several the row at rand() % n with one draw.
+    #[test]
+    fn pick_random_animation_0x00a3a510_picks_from_the_keys_list() {
+        let blade = sync_key(1, 0, 0, 1, 0);
+        let rows = [(5, blade), (6, blade), (7, blade), (8, sync_key(1, 1, 1, 0, 0))];
+        assert_eq!(animation_of(&rows, sync_key(1, 1, 1, 0, 0), 4), (8, 1, 0));
+        assert_eq!(animation_of(&rows, blade, 4), (6, 3, 1));
+        assert_eq!(animation_of(&rows, sync_key(1, 1, 0, 0, 0), 4), (0, 0, 0));
+    }
+
+    /// PiercingType (the first field) is filed by `(row & key) == row` (`Load` 0x00A3B5F4): a blade's key (1) finds the
+    /// blunt rows (0) too, a blunt key only its own.
+    #[test]
+    fn pick_random_animation_0x00a3a510_a_blade_finds_the_blunt_rows_too() {
+        let rows = [(1, sync_key(0, 0, 0, 1, 0)), (2, sync_key(1, 0, 0, 1, 0))];
+        assert_eq!(animation_of(&rows, sync_key(1, 0, 0, 1, 0), 1), (2, 2, 1));
+        assert_eq!(animation_of(&rows, sync_key(1, 0, 0, 1, 0), 0), (1, 2, 1));
+        assert_eq!(animation_of(&rows, sync_key(0, 0, 0, 1, 0), 1), (1, 1, 0));
+    }
+
+    /// Position, Appearance and WeaponWield (the second field) are filed by equality (`Load` 0x00A3B5FB): a wield of 3
+    /// finds neither the rows of 1 nor of 2, and another Position or Appearance finds nothing.
+    #[test]
+    fn pick_random_animation_0x00a3a510_position_appearance_and_wield_match_exactly() {
+        let rows = [
+            (1, sync_key(1, 0, 0, 1, 0)),
+            (2, sync_key(1, 0, 0, 2, 0)),
+            (3, sync_key(1, 1, 1, 0, 0)),
+        ];
+        assert_eq!(animation_of(&rows, sync_key(1, 0, 0, 1, 0), 1), (1, 1, 0));
+        assert_eq!(animation_of(&rows, sync_key(1, 0, 0, 3, 0), 1), (0, 0, 0));
+        assert_eq!(animation_of(&rows, sync_key(1, 1, 0, 0, 0), 1), (0, 0, 0));
+        assert_eq!(animation_of(&rows, sync_key(1, 1, 1, 0, 0), 1), (3, 1, 0));
+    }
+
+    /// Partsbased (the third field) is filed by a shared bit, equality, or a row of 0 under a key not 0 (`Load`
+    /// 0x00A3B6AA to 0x00A3B726): gore (1) finds the rows of 0 and 1 but not of 2; no gore (0) only the rows of 0.
+    #[test]
+    fn pick_random_animation_0x00a3a510_a_partsbased_row_of_0_serves_gore_too() {
+        let rows = [
+            (1, sync_key(1, 0, 0, 1, 0)),
+            (2, sync_key(1, 0, 0, 1, 1)),
+            (3, sync_key(1, 0, 0, 1, 2)),
+        ];
+        assert_eq!(animation_of(&rows, sync_key(1, 0, 0, 1, 1), 1), (2, 2, 1));
+        assert_eq!(animation_of(&rows, sync_key(1, 0, 0, 1, 0), 1), (1, 1, 0));
+        // A key of 2 finds the rows of 0 and 2, not 1 (no shared bit).
+        assert_eq!(animation_of(&rows, sync_key(1, 0, 0, 1, 2), 0), (1, 2, 1));
+        assert_eq!(animation_of(&rows, sync_key(1, 0, 0, 1, 2), 1), (3, 2, 1));
+    }
+
+    /// A key's rows are listed in the order of their own packed keys (the map `Load` walks, 0x00A3B240: PiercingType above
+    /// the second field above Partsbased), and in the table's order within one packed key.
+    #[test]
+    fn pick_random_animation_0x00a3a510_lists_the_rows_by_their_packed_keys() {
+        let rows = [
+            (1, sync_key(1, 0, 0, 1, 1)),
+            (2, sync_key(0, 0, 0, 1, 0)),
+            (3, sync_key(1, 0, 0, 1, 0)),
+            (4, sync_key(0, 0, 0, 1, 0)),
+        ];
+        let key = sync_key(1, 0, 0, 1, 1);
+        let picks: Vec<i32> = (0..4).map(|roll| animation_of(&rows, key, roll).0).collect();
+        assert_eq!(picks, [2, 4, 3, 1]);
+    }
+
+    /// The key is packed unmasked (`PackBitList` 0x00A3A3B0, `PackKey` 0x00A3A340), each column as wide as its largest
+    /// value: a wield of 2 in a 1-bit field reads back as Appearance 1 with wield 0; a PiercingType past the whole key's
+    /// width is a key `Load` filed nothing under.
+    #[test]
+    fn pick_random_animation_0x00a3a510_a_value_too_wide_spills_into_the_field_above() {
+        let rows = [(5, sync_key(0, 0, 1, 0, 0)), (6, sync_key(1, 0, 0, 1, 1))];
+        assert_eq!(animation_of(&rows, sync_key(0, 0, 0, 2, 0), 1), (5, 1, 0));
+        assert_eq!(animation_of(&rows, sync_key(2, 0, 0, 1, 1), 1), (0, 0, 0));
     }
 
     /// The two hands' results are animated as one (`Combat::MergeAttackResults` 0x0069F530): a critical is a hit, a lone
