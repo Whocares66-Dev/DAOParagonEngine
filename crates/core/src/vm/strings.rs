@@ -3,7 +3,7 @@
 //! not read).
 
 use crate::math::Vec3;
-use crate::math::angle::{DEGREES_PER_RADIAN, RADIANS_PER_DEGREE};
+use crate::math::angle::RADIANS_PER_DEGREE;
 use crate::vm::commands::{
     // The exe's pi/180 (double 0x00AF14C0, a little short of the true value) and 180/pi (0x00AF0E50).
     // FeetToMeters's command id, from script.ldf (handler ScriptCommand::FEETTOMETERS 0x0064FD70; registered by the PUSH at 0x006758FE, its immediate at 0x006758FF).
@@ -379,11 +379,9 @@ impl Functions<'_> {
             }
             VECTOR_TO_ANGLE => {
                 let v = m.pop_vector()?;
-                // VectorToAngle 0x0064F310: the normalized vector's atan2(-x, y) in degrees (times 57.295826,
-                // 0x00AF0E50), 0 degrees being +Y; the range is (-180, 180], not 0..360.
-                let n = v.normalized();
-                let a = f64::from(-n.x).atan2(f64::from(n.y));
-                m.push(Value::Float((a * DEGREES_PER_RADIAN) as f32));
+                // VectorToAngle 0x0064F310: `Vector3::ToAngle` (CALL 0x004EE570 at 0x0064F362) of the normalized vector
+                // (CALL 0x00451A30 at 0x0064F350), 0 degrees being +Y; the range is (-180, 180], not 0..360.
+                m.push(Value::Float(v.normalized().to_angle()));
             }
             // StringToFloat 0x0064F7C0: handler (DAOLib dev/script_commands)
             STRING_TO_FLOAT => {
@@ -2144,6 +2142,128 @@ mod tests {
                 Op::Const(top),
                 Op::Action {
                     command: ANGLE_TO_VECTOR,
+                    args: 1,
+                },
+                Op::Retn,
+            ];
+            let mut world = World::default();
+            let script = Arc::new(Script::assemble("test", ops));
+            let mut machine = Machine::default();
+            assert!(machine.run(&script, &mut Functions::new(&mut world)).is_err());
+            assert!(!machine.stack().iter().any(|v| matches!(v, Value::Float(_))));
+        }
+    }
+
+    /// `ScriptCommand::VECTORTOANGLE` (0x0064F310) run on one vector, with a string below it: the whole stack.
+    fn vector_to_angle_stack(x: f32, y: f32, z: f32) -> Vec<Value> {
+        run(vec![
+            s("below"),
+            Op::Const(Value::Float(x)),
+            Op::Const(Value::Float(y)),
+            Op::Const(Value::Float(z)),
+            Op::Action {
+                command: VECTOR_TO_ANGLE,
+                args: 1,
+            },
+            Op::Retn,
+        ])
+    }
+
+    /// `ScriptCommand::VECTORTOANGLE` (0x0064F310) run on one vector: the float it pushes.
+    fn vector_to_angle(x: f32, y: f32, z: f32) -> f32 {
+        match vector_to_angle_stack(x, y, z).as_slice() {
+            [_, Value::Float(a)] => *a,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// The bearing counter-clockwise from +Y in degrees: +Y is 0, -X is 90, +X is -90, -Y is 180.
+    #[test]
+    fn vector_to_angle_0x0064f310_is_the_bearing_counter_clockwise_from_plus_y() {
+        assert_eq!(vector_to_angle(0.0, 1.0, 0.0), 0.0);
+        for ([x, y], expected) in [
+            ([-1.0, 0.0], 90.0),
+            ([1.0, 0.0], -90.0),
+            ([0.0, -1.0], 180.0),
+            ([-2.0, 2.0], 45.0),
+        ] {
+            let a = vector_to_angle(x, y, 0.0);
+            assert!((a - expected).abs() < 1e-3, "({x}, {y}): {a}");
+        }
+    }
+
+    /// The range is (-180, 180]: anything on the +X side of +Y is negative, never above 180.
+    #[test]
+    fn vector_to_angle_0x0064f310_ranges_over_minus_180_to_180() {
+        for [x, y] in [[1.0f32, 1.0], [1.0, -1.0], [0.1, -1.0], [3.0, 0.5]] {
+            assert!(vector_to_angle(x, y, 0.0) < 0.0, "({x}, {y})");
+        }
+        assert!((vector_to_angle(-1.0, -1.0, 0.0) - 135.0).abs() < 1e-3);
+        assert!((vector_to_angle(1.0, -1.0, 0.0) + 135.0).abs() < 1e-3);
+        let back = vector_to_angle(0.0, -1.0, 0.0);
+        assert!(back > 0.0 && back <= 180.0, "{back}");
+    }
+
+    /// `Vector3::ToAngle` (0x004EE570) of the normalized vector (0x00451A30): atan2(-x, y) stored as a float (0x004EE580),
+    /// times `DEGREES_PER_RADIAN` (0x00AF0E50) stored as a float again: bit for bit.
+    #[test]
+    fn vector_to_angle_0x0064f310_rounds_the_radians_then_the_degrees_to_floats() {
+        use crate::math::angle::DEGREES_PER_RADIAN;
+        for [x, y, z] in [
+            [0.3f32, 0.7, 0.0],
+            [-1.7, 2.9, 0.4],
+            [12.345, -6.789, 1.0],
+            [-0.001, -5.0, 0.0],
+            [7.0, 0.01, -3.0],
+            [-123.4, 56.7, 8.9],
+        ] {
+            let n = Vec3::new(x, y, z).normalized();
+            let radians = f64::from(-n.x).atan2(f64::from(n.y)) as f32;
+            let expected = (f64::from(radians) * DEGREES_PER_RADIAN) as f32;
+            assert_eq!(
+                vector_to_angle(x, y, z).to_bits(),
+                expected.to_bits(),
+                "({x}, {y}, {z})"
+            );
+        }
+    }
+
+    /// The z only scales the normalized vector: the bearing is that of x and y.
+    #[test]
+    fn vector_to_angle_0x0064f310_ignores_z_but_for_the_length() {
+        assert_eq!(vector_to_angle(-1.0, 0.0, 5.0), vector_to_angle(-1.0, 0.0, 0.0));
+        assert_eq!(vector_to_angle(0.0, 1.0, -9.0), 0.0);
+        assert!((vector_to_angle(-2.0, 2.0, 100.0) - 45.0).abs() < 1e-3);
+    }
+
+    /// A vector whose squared length is `NO_DIRECTION_SQUARED` or under normalizes to (1, 0, 0) (0x00451A30), whose bearing
+    /// is -90: the zero vector too, and a short one pointing anywhere.
+    #[test]
+    fn vector_to_angle_0x0064f310_of_a_vector_too_short_to_normalize_is_minus_90() {
+        let c = 1.0e-4f32;
+        assert!(c * c <= crate::math::NO_DIRECTION_SQUARED);
+        let x_axis = vector_to_angle(1.0, 0.0, 0.0);
+        assert!((x_axis + 90.0).abs() < 1e-3, "{x_axis}");
+        assert_eq!(vector_to_angle(0.0, 0.0, 0.0), x_axis);
+        assert_eq!(vector_to_angle(0.0, c, 0.0), x_axis);
+        assert_eq!(vector_to_angle(-c, 0.0, 0.0), x_axis);
+    }
+
+    /// One float cell replaces the vector's three; the cell below is left as it was.
+    #[test]
+    fn vector_to_angle_0x0064f310_pushes_one_float_and_leaves_the_cell_below() {
+        assert_eq!(vector_to_angle_stack(0.0, 1.0, 0.0), [text("below"), Value::Float(0.0)]);
+    }
+
+    /// A top that is not a vector fails StackPopVector (0x0064F332): the command fails (-0x27F at 0x0064F33B) and pushes
+    /// no float.
+    #[test]
+    fn vector_to_angle_0x0064f310_of_cells_that_are_not_a_vector_fails_and_pushes_nothing() {
+        for top in [Value::Int(0), text("0 1 0")] {
+            let ops = vec![
+                Op::Const(top),
+                Op::Action {
+                    command: VECTOR_TO_ANGLE,
                     args: 1,
                 },
                 Op::Retn,
