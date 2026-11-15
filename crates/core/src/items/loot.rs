@@ -622,6 +622,45 @@ mod tests {
         assert!(s.world.backpack(hero).is_empty());
     }
 
+    /// `Inventory::Add` (0x00740950): an item neither copper nor a recipe goes on to the Backpack's Add (the slot +4
+    /// call at 0x00740AAD), which places it in the pack and raises INVENTORY_ADDED; copper's branch (0x00740A56) and the
+    /// recipe's (0x00740A8F) jump past it.
+    #[test]
+    fn inventory_add_0x00740950_places_any_other_item_and_raises_added() {
+        let mut s = scene();
+        let hero = s.hero;
+        s.world.get_mut(hero).unwrap().state.insert("follower_state", 1);
+        s.world.truncate_queue(0);
+        let sword = s.give(hero, "sword", 1);
+        assert!(s.world.get(sword).is_some());
+        assert!(s.world.backpack(s.world.pack_of(hero)).contains(&sword));
+        assert!(
+            s.world
+                .pending_events()
+                .iter()
+                .any(|(_, q)| q.event.kind == crate::items::EVENT_INVENTORY_ADDED)
+        );
+        assert!(
+            s.world
+                .get(s.world.pack_of(hero))
+                .unwrap()
+                .state
+                .get("money")
+                .is_none_or(|&m| m == 0)
+        );
+        // Copper into the same pack raises none (the branch makes no call to the Backpack).
+        s.world.truncate_queue(0);
+        let copper = s.give(hero, "gen_im_copper", 4);
+        assert!(s.world.get(copper).is_none());
+        assert!(
+            s.world
+                .pending_events()
+                .iter()
+                .all(|(_, q)| q.event.kind != crate::items::EVENT_INVENTORY_ADDED)
+        );
+        assert_eq!(s.world.get(s.world.pack_of(hero)).unwrap().state["money"], 4);
+    }
+
     #[test]
     fn created_copper_onto_a_creature_outside_the_pool_stays_a_stack_and_raises_no_added() {
         let mut s = scene();
