@@ -175,6 +175,19 @@ pub fn for_script_set_follower_sub_state(world: &mut World, o: u32, sub_state: i
     }
 }
 
+/// `ScriptBackend::ForScript_SetFollowerLocked` (0x00632950): the follower map's entry of the creature (party+0x2A8, found at
+/// 0x00632977) has its locked byte (+8) made the flag given (0x006329A5); with no entry nothing is written and none is made
+/// (0x00632993). Both callers pass a bool: the script command its int's `SETNZ` (0x0065EBA4), a creature's load
+/// (`CCCreature::LoadFromStruct` 0x006BE980) its saved byte's (0x006BEC47, the CALL at 0x006BEC55, after its follower state is
+/// restored).
+pub fn for_script_set_follower_locked(world: &mut World, o: u32, locked: bool) {
+    if has_follower_entry(world, o)
+        && let Some(c) = world.get_mut(o)
+    {
+        c.state.insert("follower_locked", locked.into()); // 0x006329A5
+    }
+}
+
 /// Whether a creature is in the party's pool (+0x244, `CCParty::IsInPartyPool` 0x006316F0): the hero, or a follower with a
 /// state but INVALID (`pool`, without the walk of every object).
 pub fn in_pool(world: &World, o: u32) -> bool {
@@ -2435,8 +2448,8 @@ impl Functions<'_> {
                 let v = m.pop_int()?;
                 if command == SET_FOLLOWER_SUB_STATE {
                     for_script_set_follower_sub_state(self.world, o, v); // CALL 0x00632880 at 0x0065EAB5
-                } else if has_follower_entry(self.world, o) {
-                    self.set_state(o, "follower_locked", (v != 0).into());
+                } else {
+                    for_script_set_follower_locked(self.world, o, v != 0); // SETNZ 0x0065EBA4, CALL 0x00632950 at 0x0065EBA9
                 }
             }
             // GetFollowPartyLeader 0x0065EBC0: handler (DAOLib dev/script_commands)
@@ -3471,6 +3484,72 @@ mod tests {
         call(&mut w, hero, SET_FOLLOWER_SUB_STATE, &[O(f), I(1)]);
         assert_eq!(call(&mut w, hero, GET_FOLLOWER_SUB_STATE, &[O(f)]).len(), 1);
         assert_eq!(call(&mut w, hero, GET_FOLLOWER_SUB_STATE, &[O(9999)]).len(), 1);
+    }
+
+    /// SetFollowerLocked (0x00632950) on a pool member, the hero among them: the entry's locked byte (+8) is the flag, set
+    /// and cleared, which IsFollowerLocked (0x006329B0) answers (`MOV [EAX+8],CL` at 0x006329A5).
+    #[test]
+    fn for_script_set_follower_locked_0x00632950_writes_a_pool_members_entry() {
+        let (mut w, hero, f) = hero_and_follower();
+        for o in [f, hero] {
+            call(&mut w, hero, SET_FOLLOWER_LOCKED, &[O(o), I(1)]);
+            assert_eq!(call(&mut w, hero, IS_FOLLOWER_LOCKED, &[O(o)]), [I(1)]);
+            call(&mut w, hero, SET_FOLLOWER_LOCKED, &[O(o), I(0)]);
+            assert_eq!(call(&mut w, hero, IS_FOLLOWER_LOCKED, &[O(o)]), [I(0)]);
+        }
+    }
+
+    /// The script command's int is a bool (`SETNZ` at 0x0065EBA4): any non-zero locks, as 1; 0 unlocks.
+    #[test]
+    fn for_script_set_follower_locked_0x00632950_the_commands_int_is_a_bool() {
+        let (mut w, hero, f) = hero_and_follower();
+        for v in [1, -1, 256, i32::MAX, i32::MIN] {
+            call(&mut w, hero, SET_FOLLOWER_LOCKED, &[O(f), I(0)]);
+            call(&mut w, hero, SET_FOLLOWER_LOCKED, &[O(f), I(v)]);
+            assert_eq!(call(&mut w, hero, IS_FOLLOWER_LOCKED, &[O(f)]), [I(1)], "{v}");
+        }
+    }
+
+    /// A creature with no entry (outside the pool) gets nothing (`JZ` at 0x00632993): no flag is kept for it, so it still
+    /// answers 0 once it joins the pool and its entry is made.
+    #[test]
+    fn for_script_set_follower_locked_0x00632950_writes_nothing_without_an_entry() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let f = w.add(ObjectType::Creature, "f", "", w.module(), Vec3::ZERO);
+        for_script_set_follower_locked(&mut w, f, true);
+        call(&mut w, hero, SET_FOLLOWER_LOCKED, &[O(f), I(1)]);
+        assert!(!w.get(f).unwrap().state.contains_key("follower_locked"));
+        assert_eq!(call(&mut w, hero, IS_FOLLOWER_LOCKED, &[O(f)]), [I(0)]);
+        call(&mut w, hero, SET_FOLLOWER_STATE, &[O(f), I(AVAILABLE)]);
+        assert_eq!(call(&mut w, hero, IS_FOLLOWER_LOCKED, &[O(f)]), [I(0)]);
+    }
+
+    /// Only +8 is written (0x006329A5): the entry's sub-state and follow-the-leader flag stay as they were.
+    #[test]
+    fn for_script_set_follower_locked_0x00632950_leaves_sub_state_and_follow() {
+        let (mut w, hero, f) = hero_and_follower();
+        call(&mut w, hero, SET_FOLLOWER_SUB_STATE, &[O(f), I(7)]);
+        call(&mut w, hero, SET_FOLLOW_PARTY_LEADER, &[O(f), I(0)]);
+        call(&mut w, hero, SET_FOLLOWER_LOCKED, &[O(f), I(1)]);
+        assert_eq!(call(&mut w, hero, GET_FOLLOWER_SUB_STATE, &[O(f)]), [I(7)]);
+        assert_eq!(call(&mut w, hero, GET_FOLLOW_PARTY_LEADER, &[O(f)]), [I(0)]);
+        assert_eq!(call(&mut w, hero, IS_FOLLOWER_LOCKED, &[O(f)]), [I(1)]);
+    }
+
+    /// A creature load (`CCCreature::LoadFromStruct` 0x006BE980) calls it (0x006BEC55) with the saved byte as a bool
+    /// (0x006BEC47) after the saved follower state is restored (0x006BEAA1): kept for a creature put in the pool, none for one
+    /// left outside.
+    #[test]
+    fn for_script_set_follower_locked_0x00632950_a_load_keeps_it_only_in_the_pool() {
+        let mut w = World::default();
+        let pooled = w.add(ObjectType::Creature, "a", "", w.module(), Vec3::ZERO);
+        let outside = w.add(ObjectType::Creature, "b", "", w.module(), Vec3::ZERO);
+        set_follower_state(&mut w, pooled, AVAILABLE);
+        for_script_set_follower_locked(&mut w, pooled, true);
+        for_script_set_follower_locked(&mut w, outside, true);
+        assert_eq!(w.get(pooled).unwrap().state.get("follower_locked"), Some(&1));
+        assert_eq!(w.get(outside).unwrap().state.get("follower_locked"), None);
     }
 
     /// Any int is stored as given: no clamp, no mapping (0x006328D1..0x006328D5).
