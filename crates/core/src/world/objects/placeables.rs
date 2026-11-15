@@ -2157,6 +2157,300 @@ mod placeable_rule_tests {
         );
     }
 
+    /// A host for the state change: appearances 1 (kept when dead) and 5 (removed when dead) have a controller of four states,
+    /// 0 offering Action0 1, 1 offering Action1 2, 2 offering nothing and 3 offering Action0 4 (Destroy); appearance 9 has none.
+    /// The transitions [0][1] and [0][3] do not loop, [1][0] loops, the rest are none. placeable_interactions (100): a row's
+    /// StrRef is 10 times it, its DisabledStrRef 100 times it; a string's text is "s" and its id.
+    struct States;
+
+    impl Data for States {
+        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+            match (table, column) {
+                (93, "RemoveWhenDead") => Some(i32::from(row == 5)),
+                (100, "StrRef") => Some(row * 10),
+                (100, "DisabledStrRef") => Some(row * 100),
+                _ => None,
+            }
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+        fn string(&self, id: i32) -> Option<String> {
+            Some(format!("s{id}"))
+        }
+        fn placeable_state(&self, appearance: i32, state: i32) -> Option<[i32; 7]> {
+            if appearance != 1 && appearance != 5 {
+                return None;
+            }
+            match state {
+                0 => Some([1, 0, 0, 0, 0, 0, 0]),
+                1 => Some([0, 0, 0, 2, 0, 0, 0]),
+                2 => Some([0; 7]),
+                3 => Some([4, 0, 0, 0, 0, 0, 0]),
+                _ => None,
+            }
+        }
+        fn placeable_state_count(&self, appearance: i32) -> Option<i32> {
+            (appearance == 1 || appearance == 5).then_some(4)
+        }
+        fn placeable_transition(&self, appearance: i32, from: i32, to: i32) -> Option<PlaceableTransition> {
+            self.placeable_state_count(appearance)?;
+            let loops = match (from, to) {
+                (0, 1) | (0, 3) => false,
+                (1, 0) => true,
+                _ => return None,
+            };
+            Some(PlaceableTransition {
+                animation: 30,
+                tree_loops: Some(loops),
+            })
+        }
+    }
+
+    /// `ForScript_SetPlaceableState(state, instant)` with the [`States`] host.
+    fn set_state(w: &mut World, p: u32, state: i32, instant: bool) {
+        let mut f = Functions::new(w);
+        f.data = Some(&States);
+        f.for_script_set_placeable_state(p, state, instant);
+    }
+
+    fn stored(w: &World, p: u32) -> Option<i32> {
+        w.get(p).unwrap().state.get(PLACEABLE_STATE).copied()
+    }
+
+    fn transition(w: &World, p: u32) -> Option<i32> {
+        w.get(p).unwrap().state.get(PLACEABLE_TRANSITION).copied()
+    }
+
+    fn interactive(w: &World, p: u32) -> Option<i32> {
+        w.get(p).unwrap().state.get("interactive").copied()
+    }
+
+    fn labels(w: &World, p: u32) -> (Option<String>, Option<String>) {
+        let o = w.get(p).unwrap();
+        (
+            o.strings.get("action_label").cloned(),
+            o.strings.get("action_label_2").cloned(),
+        )
+    }
+
+    /// 0x0074F9DB: with no state controller nothing is done, instant or not: no state, no byte, no flag, no labels.
+    #[test]
+    fn for_script_set_placeable_state_0x0074f9d0_without_a_controller_does_nothing() {
+        let (mut w, area) = world();
+        let p = placeable(&mut w, area, 9);
+        for instant in [false, true] {
+            set_state(&mut w, p, 2, instant);
+            assert_eq!(stored(&w, p), None);
+            assert_eq!(transition(&w, p), None);
+            assert_eq!(interactive(&w, p), None);
+            assert_eq!(labels(&w, p), (None, None));
+        }
+    }
+
+    /// 0x0074F9F0/0x0074F9F7: the stored state asked again without the instant flag does nothing: the labels are not refreshed and
+    /// a state with no action is not made not interactive.
+    #[test]
+    fn for_script_set_placeable_state_0x0074f9d0_the_same_state_does_nothing() {
+        let (mut w, area) = world();
+        let p = placeable(&mut w, area, 1);
+        set_state(&mut w, p, 0, false);
+        assert_eq!(labels(&w, p), (None, None));
+        w.get_mut(p).unwrap().state.insert(PLACEABLE_STATE, 2);
+        set_state(&mut w, p, 2, false);
+        assert_eq!(interactive(&w, p), None);
+        assert_eq!(labels(&w, p), (None, None));
+    }
+
+    /// 0x0074F9F2: with the instant flag the stored state is applied again: the labels refreshed, a state with no action made not
+    /// interactive.
+    #[test]
+    fn for_script_set_placeable_state_0x0074f9d0_instant_applies_the_same_state_again() {
+        let (mut w, area) = world();
+        let p = placeable(&mut w, area, 1);
+        set_state(&mut w, p, 0, true);
+        assert_eq!(stored(&w, p), Some(0));
+        assert_eq!(labels(&w, p).0.as_deref(), Some("s10"));
+        w.get_mut(p).unwrap().state.insert(PLACEABLE_STATE, 2);
+        set_state(&mut w, p, 2, true);
+        assert_eq!(interactive(&w, p), Some(0));
+    }
+
+    /// 0x0074FB20: the new state is stored and the one it left kept, the transition [old][new] the host plays.
+    #[test]
+    fn for_script_set_placeable_state_0x0074f9d0_stores_the_state_and_keeps_the_old() {
+        let (mut w, area) = world();
+        let p = placeable(&mut w, area, 1);
+        set_state(&mut w, p, 1, false);
+        assert_eq!(stored(&w, p), Some(1));
+        assert_eq!(w.get(p).unwrap().state.get(super::PLACEABLE_STATE_BEFORE), Some(&0));
+        set_state(&mut w, p, 3, false);
+        assert_eq!(stored(&w, p), Some(3));
+        assert_eq!(w.get(p).unwrap().state.get(super::PLACEABLE_STATE_BEFORE), Some(&1));
+    }
+
+    /// 0x0074FB10: a state at or past the controller's count (4) is stored as 0; the last state is kept.
+    #[test]
+    fn for_script_set_placeable_state_0x0074f9d0_clamps_a_state_past_the_count_to_0() {
+        let (mut w, area) = world();
+        let p = placeable(&mut w, area, 1);
+        set_state(&mut w, p, 3, false);
+        assert_eq!(stored(&w, p), Some(3));
+        set_state(&mut w, p, 4, false);
+        assert_eq!(stored(&w, p), Some(0));
+        set_state(&mut w, p, 1, false);
+        set_state(&mut w, p, 50, false);
+        assert_eq!(stored(&w, p), Some(0));
+    }
+
+    /// 0x0074FA66: a transition that does not loop sets the transition byte, and the pick then passes the placeable over.
+    #[test]
+    fn for_script_set_placeable_state_0x0074f9d0_a_transition_that_does_not_loop_sets_the_byte() {
+        let (mut w, area) = world();
+        let p = placeable(&mut w, area, 1);
+        set_state(&mut w, p, 1, false);
+        assert_eq!(transition(&w, p), Some(1));
+        assert!(!is_usable_now(w.get(p).unwrap()));
+    }
+
+    /// 0x0074FA78: a looping transition clears a set transition byte.
+    #[test]
+    fn for_script_set_placeable_state_0x0074f9d0_a_looping_transition_clears_the_byte() {
+        let (mut w, area) = world();
+        let p = placeable(&mut w, area, 1);
+        set_state(&mut w, p, 1, false);
+        assert_eq!(transition(&w, p), Some(1));
+        set_state(&mut w, p, 0, false);
+        assert_eq!(transition(&w, p).unwrap_or(0), 0);
+        assert!(is_usable_now(w.get(p).unwrap()));
+    }
+
+    /// 0x0074FA37: with no transition animation the byte stays as it was, set or clear.
+    #[test]
+    fn for_script_set_placeable_state_0x0074f9d0_no_transition_leaves_the_byte() {
+        let (mut w, area) = world();
+        let p = placeable(&mut w, area, 1);
+        set_state(&mut w, p, 1, false);
+        assert_eq!(transition(&w, p), Some(1));
+        // [1][3]: none.
+        set_state(&mut w, p, 3, false);
+        assert_eq!(transition(&w, p), Some(1));
+        w.get_mut(p).unwrap().state.remove(PLACEABLE_TRANSITION);
+        // [3][2]: none.
+        set_state(&mut w, p, 2, false);
+        assert_eq!(transition(&w, p).unwrap_or(0), 0);
+    }
+
+    /// 0x0074FA8D..0x0074FAD2: the instant flag leaves the transition byte, and a dead placeable of a type removed when dead is
+    /// destroyed with no delay.
+    #[test]
+    fn for_script_set_placeable_state_0x0074f9d0_instant_leaves_the_byte_and_destroys_a_dead_removed_type_at_once() {
+        let (mut w, area) = world();
+        let p = placeable(&mut w, area, 1);
+        set_state(&mut w, p, 1, true);
+        assert_eq!(
+            transition(&w, p),
+            None,
+            "[0][1] does not loop, but no transition is played"
+        );
+        w.get_mut(p).unwrap().state.insert(PLACEABLE_TRANSITION, 1);
+        set_state(&mut w, p, 0, true);
+        assert_eq!(transition(&w, p), Some(1), "[1][0] loops, but the byte is left");
+
+        let doomed = placeable(&mut w, area, 5);
+        w.now = 7.0;
+        for health in [0, -3] {
+            w.get_mut(doomed).unwrap().state.insert("health", health);
+            set_state(&mut w, doomed, 1, true);
+            assert_eq!(destroy::due_at(&w, doomed), Some(7.0), "health {health}");
+        }
+    }
+
+    /// 0x0074FAB9 JG, 0x0074FAC4 JZ: instant, a dead placeable kept when dead and a living one removed when dead both stay.
+    #[test]
+    fn for_script_set_placeable_state_0x0074f9d0_instant_keeps_a_kept_type_and_a_living_one() {
+        let (mut w, area) = world();
+        let kept = placeable(&mut w, area, 1);
+        w.get_mut(kept).unwrap().state.insert("health", 0);
+        set_state(&mut w, kept, 1, true);
+        assert!(!w.get(kept).unwrap().destroy_pending);
+        let alive = placeable(&mut w, area, 5);
+        w.get_mut(alive).unwrap().state.insert("health", 1);
+        set_state(&mut w, alive, 1, true);
+        assert!(!w.get(alive).unwrap().destroy_pending);
+    }
+
+    /// 0x0074FA33: the destroy is the instant branch's alone; a script's change leaves a dead removed type to its animation's end.
+    #[test]
+    fn for_script_set_placeable_state_0x0074f9d0_without_instant_destroys_nothing() {
+        let (mut w, area) = world();
+        let p = placeable(&mut w, area, 5);
+        w.get_mut(p).unwrap().state.insert("health", 0);
+        set_state(&mut w, p, 1, false);
+        assert!(!w.get(p).unwrap().destroy_pending);
+        assert_eq!(destroy::due_at(&w, p), None);
+    }
+
+    /// 0x0074FB8E..0x0074FBA1: a state offering neither action makes the placeable not interactive.
+    #[test]
+    fn for_script_set_placeable_state_0x0074f9d0_a_state_with_no_action_is_not_interactive() {
+        let (mut w, area) = world();
+        let p = placeable(&mut w, area, 1);
+        set_state(&mut w, p, 2, false);
+        assert_eq!(interactive(&w, p), Some(0));
+        assert!(!is_usable_now(w.get(p).unwrap()));
+    }
+
+    /// No `SetObjectInteractive(1)` in the function: a state offering an action (Action0 or Action1 alone) leaves the flag as
+    /// it was, not interactive staying so.
+    #[test]
+    fn for_script_set_placeable_state_0x0074f9d0_an_action_leaves_the_interactive_flag() {
+        let (mut w, area) = world();
+        let p = placeable(&mut w, area, 1);
+        set_state(&mut w, p, 1, false);
+        assert_eq!(interactive(&w, p), None, "Action1 alone");
+        set_state(&mut w, p, 2, false);
+        assert_eq!(interactive(&w, p), Some(0));
+        set_state(&mut w, p, 0, false);
+        assert_eq!(
+            interactive(&w, p),
+            Some(0),
+            "Action0 does not make it interactive again"
+        );
+        set_state(&mut w, p, 1, false);
+        assert_eq!(interactive(&w, p), Some(0));
+    }
+
+    /// `PlaceableStateTable::GetAction` (0x00A3BAE0), not `CCPlaceable::GetAction`'s plot rule: a plot placeable whose state
+    /// offers only Destroy, which it answers as no action, stays interactive.
+    #[test]
+    fn for_script_set_placeable_state_0x0074f9d0_reads_the_raw_actions_not_the_plot_rule() {
+        let (mut w, area) = world();
+        let p = placeable(&mut w, area, 1);
+        w.get_mut(p).unwrap().state.insert("plot", 1);
+        set_state(&mut w, p, 3, false);
+        assert_eq!(super::placeable_action(&w, Some(&States), p, 0), 0);
+        assert_eq!(interactive(&w, p), None);
+    }
+
+    /// 0x0074FBAA: every applied change ends with `RefreshActionLabels(true)`: the new state's actions, with the enabled texts.
+    #[test]
+    fn for_script_set_placeable_state_0x0074f9d0_refreshes_the_labels_enabled() {
+        let (mut w, area) = world();
+        let p = placeable(&mut w, area, 1);
+        set_state(&mut w, p, 1, false);
+        assert_eq!(labels(&w, p), (Some(String::new()), Some("s20".into())));
+        set_state(&mut w, p, 0, false);
+        assert_eq!(
+            labels(&w, p),
+            (Some("s10".into()), Some(String::new())),
+            "StrRef, not DisabledStrRef"
+        );
+    }
+
     /// `IsUsableNow` (0x00750F90) is the interactive byte with the transition byte clear.
     #[test]
     fn is_usable_now_0x00750f90_needs_the_transition_byte_clear() {
