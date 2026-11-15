@@ -6377,6 +6377,40 @@ fn game_mode_chargen_is_interruptible_lets_the_controller_take_a_request() {
     assert!(!world.interface.takes_request_now(), "interruptible but nothing waits");
 }
 
+/// `GameModeCharGen::IsFinished` (0x00719250, `MOV AL, [ECX + 0x86]`) answers the mode's finished byte as it is: clear after the
+/// enter (0x0071956A), so the take's gate (`TakeRequest` 0x00640C60, slot 11 at 0x00640C92) does not take a request on its word;
+/// set by `SetFinished` (0x00719290, through the full screen's finish), so the gate takes it, with or without a request on the
+/// stack, though the mode is no longer interruptible.
+#[test]
+fn game_mode_chargen_is_finished_answers_the_finished_byte() {
+    let mut world = World::default();
+    world.switch_mode(GameMode::CharGen, true);
+    assert!(!world.interface.chargen.finished);
+    assert!(
+        !world.interface.takes_request_now(),
+        "not finished, nothing on the stack"
+    );
+
+    assert!(world.interface.finish_chargen(true));
+    assert!(world.interface.chargen.finished);
+    assert!(!world.interface.chargen.is_interruptible());
+    assert!(
+        world.interface.takes_request_now(),
+        "finished: taken with nothing on the stack"
+    );
+    world.interface.set_game_mode(GameMode::Movie, false);
+    assert!(
+        world.interface.takes_request_now(),
+        "finished: taken with a request on the stack"
+    );
+    world.tick(0.0);
+    assert_eq!(
+        world.interface.game_mode,
+        GameMode::Movie,
+        "the stack's request is taken first"
+    );
+}
+
 /// `GameModeLoading::Enter` (0x006C5950) clears the interruptible byte (+0x148, the store at 0x006C5966).
 #[test]
 fn game_mode_loading_enter_clears_the_interruptible_byte() {
