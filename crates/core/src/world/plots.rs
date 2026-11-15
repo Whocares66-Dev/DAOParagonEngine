@@ -541,13 +541,16 @@ impl Functions<'_> {
         }
     }
 
+    /// An entry's name text as `LocString::GetText` (0x004D1EB0) of its +0x80 gives it: the string id's text, or the resref
+    /// for a name with none (the text `SetPlotFlag` gave the LocString, [`Self::entry_name`]).
+    fn entry_name_text(&self, e: &crate::world::JournalEntry) -> String {
+        self.entry_name(e).map_or_else(|r| r, |id| self.text_of(id))
+    }
+
     fn same_name(&self, a: &crate::world::JournalEntry, b: &crate::world::JournalEntry) -> bool {
         match (self.entry_name(a), self.entry_name(b)) {
             (Ok(x), Ok(y)) => x == y,
-            (x, y) => {
-                let text = |n: Result<u32, String>| n.map_or_else(|r| r, |id| self.text_of(id));
-                text(x) == text(y)
-            }
+            _ => self.entry_name_text(a) == self.entry_name_text(b),
         }
     }
 
@@ -652,9 +655,10 @@ impl Functions<'_> {
         if !journal.active[at].parent.is_empty() {
             return;
         }
-        // The event's string 0 is the entry's name text (`LocString::GetText(entry+0x80)`, 0x006F570C: no fallback; the
-        // text `SetPlotFlag` gave `AddEntry` was already filled with the resref where it was empty).
-        let title = journal.active[at].title;
+        // The event's string 0 is the entry's name text (`LocString::GetText(entry+0x80)`, 0x006F570C), read before the move:
+        // the text `SetPlotFlag` gave the name LocString is the resref where its string was empty (0x0075FEAC).
+        let name = self.entry_name_text(&self.world.journal.active[at]);
+        let journal = &mut self.world.journal;
         let resref = journal.active[at].resref.clone();
         // The chain's root: `FindEntryIndexByResRef` of the parent, repeated while it finds one. (The exe has no bound; one
         // is kept so a list that names itself a parent can't hang the walk.)
@@ -690,7 +694,6 @@ impl Functions<'_> {
             e
         }));
         // One event, built after the move loop (0x006F5696), only for a plot with no parent (the return above).
-        let name = title.map(|t| self.text_of(t)).unwrap_or_default();
         if !fire_event {
             return;
         }
@@ -2383,6 +2386,170 @@ mod journal_tests {
         let mut f = Functions::new(&mut w);
         f.complete_plot("z", false);
         assert!(w.journal.marked.is_empty());
+    }
+
+    /// An entry of this resref under this parent.
+    fn child(resref: &str, parent: &str) -> JournalEntry {
+        JournalEntry {
+            resref: resref.into(),
+            parent: parent.into(),
+            ..Default::default()
+        }
+    }
+
+    /// The events 98 queued: their strings, creator and target.
+    fn completions(w: &World) -> Vec<(Vec<String>, u32, u32)> {
+        w.queue
+            .iter()
+            .filter(|q| q.1.event.kind == crate::world::plots::PLOT_COMPLETED)
+            .map(|q| (q.1.event.strings.clone(), q.1.event.creator, q.1.event.target))
+            .collect()
+    }
+
+    /// `Journal::CompletePlot` (0x006F5380): the plot is found in PlotList by its resref exactly (0x006EBA40 at 006f53bf); one
+    /// not listed, or listed in another case, changes nothing and raises no event even when asked (JZ 0x006f5734).
+    #[test]
+    fn complete_plot_0x006f5380_a_plot_not_found_changes_nothing() {
+        let mut w = World::default();
+        w.journal.active = vec![entry("q", "")];
+        w.journal.marked = "q".into();
+        let before = w.journal.active.clone();
+        let mut f = Functions::new(&mut w);
+        f.complete_plot("Q", true);
+        f.complete_plot("missing", true);
+        assert_eq!(w.journal.active, before);
+        assert!(w.journal.completed.is_empty());
+        assert_eq!(w.journal.marked, "q");
+        assert!(w.queue.is_empty());
+    }
+
+    /// `Journal::CompletePlot` (0x006F5380): the entry found is marked completed (+0x138, 006f53ff).
+    #[test]
+    fn complete_plot_0x006f5380_marks_the_entry_completed() {
+        let mut w = World::default();
+        w.journal.active = vec![entry("q", "")];
+        Functions::new(&mut w).complete_plot("q", false);
+        assert_eq!(resrefs(&w.journal.completed), ["q"]);
+        assert!(w.journal.completed[0].completed);
+    }
+
+    /// `Journal::CompletePlot` (0x006F5380): an entry with a parent (+0xE8 not empty, 006f541b) is marked and nothing more:
+    /// it stays in PlotList, no other entry moves, the mark stays and no event is raised, fire_event or not.
+    #[test]
+    fn complete_plot_0x006f5380_a_sub_plot_is_only_marked() {
+        let mut w = World::default();
+        w.journal.active = vec![entry("q", ""), child("sub", "q"), child("orphan", "missing")];
+        w.journal.marked = "sub".into();
+        let mut f = Functions::new(&mut w);
+        f.complete_plot("sub", true);
+        f.complete_plot("orphan", true);
+        assert_eq!(resrefs(&w.journal.active), ["q", "sub", "orphan"]);
+        let done: Vec<bool> = w.journal.active.iter().map(|e| e.completed).collect();
+        assert_eq!(done, [false, true, true]);
+        assert!(w.journal.completed.is_empty());
+        assert_eq!(w.journal.marked, "sub");
+        assert!(w.queue.is_empty());
+    }
+
+    /// `Journal::CompletePlot` (0x006F5380): each PlotList entry whose chain of parents, each looked up exactly (0x006EBA40 at
+    /// 006f5481), ends at an entry whose resref is the plot's without case (0x004C0A50 at 006f54c2) moves, in PlotList order, to
+    /// the end of CompletedPlots; the rest stay in theirs. A second root "Q" counts, its parts with it.
+    #[test]
+    fn complete_plot_0x006f5380_moves_every_entry_rooted_at_the_plot_in_list_order() {
+        let mut w = World::default();
+        w.journal.completed = vec![entry("old", "")];
+        w.journal.active = vec![
+            child("a", "q"),
+            entry("x", ""),
+            entry("q", ""),
+            entry("Q", ""),
+            child("b", "Q"),
+            child("c", "b"),
+            child("d", "x"),
+            entry("y", ""),
+        ];
+        Functions::new(&mut w).complete_plot("q", false);
+        assert_eq!(resrefs(&w.journal.active), ["x", "d", "y"]);
+        assert_eq!(resrefs(&w.journal.completed), ["old", "a", "q", "Q", "b", "c"]);
+    }
+
+    /// `Journal::CompletePlot` (0x006F5380): each moved entry's Updated (+0x170) is cleared (006f552d); its completed flag is
+    /// left as it was, the named entry's alone set (006f53ff).
+    #[test]
+    fn complete_plot_0x006f5380_clears_updated_and_keeps_the_parts_completed_flags() {
+        let updated = |mut e: JournalEntry, completed: bool| {
+            e.updated = true;
+            e.completed = completed;
+            e
+        };
+        let mut w = World::default();
+        w.journal.active = vec![
+            updated(entry("q", ""), false),
+            updated(child("done", "q"), true),
+            updated(child("open", "q"), false),
+        ];
+        Functions::new(&mut w).complete_plot("q", false);
+        let flags: Vec<(&str, bool, bool)> = w
+            .journal
+            .completed
+            .iter()
+            .map(|e| (e.resref.as_str(), e.completed, e.updated))
+            .collect();
+        assert_eq!(
+            flags,
+            [("q", true, false), ("done", true, false), ("open", false, false)]
+        );
+    }
+
+    /// `Journal::CompletePlot` (0x006F5380): the mark (+0xD8) is cleared (SetActivePlot "", 006f5670) only when it is the
+    /// completed entry itself (006f5654); a marked part that moved with it stays marked.
+    #[test]
+    fn complete_plot_0x006f5380_clears_the_mark_of_the_plot_itself_only() {
+        let mut w = World::default();
+        w.journal.active = vec![entry("q", ""), child("part", "q"), entry("r", "")];
+        w.journal.marked = "part".into();
+        Functions::new(&mut w).complete_plot("q", false);
+        assert_eq!(w.journal.marked, "part");
+        w.journal.marked = "r".into();
+        Functions::new(&mut w).complete_plot("r", false);
+        assert_eq!(w.journal.marked, "");
+    }
+
+    /// `Journal::CompletePlot` (0x006F5380): with fire_event one event 98 (006f56fb) goes on the module, from and to it
+    /// (`AddEventDeltaTime(0, 0, module, module, 10, event)` at 006f5726), string 0 the entry's name text (GetText 006f570c);
+    /// without it none.
+    #[test]
+    fn complete_plot_0x006f5380_raises_one_event_with_the_name_only_when_asked() {
+        let mut w = World::default();
+        w.journal.active = vec![
+            named("q", Some(1), 0),
+            JournalEntry {
+                parent: "q".into(),
+                ..named("part", Some(2), 0)
+            },
+            named("r", Some(1), 0),
+        ];
+        let module = w.module();
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&Names);
+        f.complete_plot("q", true);
+        f.complete_plot("r", false);
+        assert_eq!(completions(&w), [(vec!["Bandits".to_owned()], module, module)]);
+    }
+
+    /// `Journal::CompletePlot` (0x006F5380): the event's string is the name LocString's text, which SetPlotFlag sets to the
+    /// resref where the name has none (0x0075FEAC): a name with no id, or one whose string is empty, gives the resref.
+    #[test]
+    fn complete_plot_0x006f5380_a_name_without_text_gives_the_resref() {
+        let mut w = World::default();
+        w.journal.active = vec![named("no_id", None, 0), named("empty", Some(8), 0)];
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&Names);
+        f.complete_plot("no_id", true);
+        f.complete_plot("empty", true);
+        let mut strings: Vec<Vec<String>> = completions(&w).into_iter().map(|c| c.0).collect();
+        strings.sort();
+        assert_eq!(strings, [vec!["empty".to_owned()], vec!["no_id".to_owned()]]);
     }
 
     /// A plot removed from the journal leaves every list, and a missing one reports so (RemovePlot 0x006EF5E0).
