@@ -4694,6 +4694,87 @@ fn apply_effect_0x007a0e30_camera_follow_puts_the_holder_on_the_follow_list() {
     assert!(world.interface.camera_followed.is_empty());
 }
 
+/// `CameraControllerBase::SetObjectFollowed` (0x007EED00) with follow set: `push_back` (CALL 0x00698C30 at 0x007EED0F), the
+/// id after those already on the list.
+#[test]
+fn set_object_followed_0x007eed00_puts_the_id_at_the_lists_end() {
+    let mut world = World::default();
+    let c = creature(&mut world, "keeper");
+    let other = creature(&mut world, "keeper");
+    world.interface.camera_followed.push(other);
+    hold_logged(
+        &mut world,
+        c,
+        held(1014, DURATION_PERMANENT, 0, c, 1),
+        Some(&FollowRows),
+    );
+    assert_eq!(world.interface.camera_followed, [other, c]);
+}
+
+/// `push_back` makes no check (0x007EED0F): an id followed twice is listed twice.
+#[test]
+fn set_object_followed_0x007eed00_lists_an_id_followed_twice_twice() {
+    let mut world = World::default();
+    let c = creature(&mut world, "keeper");
+    hold_logged(
+        &mut world,
+        c,
+        held(1014, DURATION_PERMANENT, 0, c, 1),
+        Some(&FollowRows),
+    );
+    hold_logged(
+        &mut world,
+        c,
+        held(1014, DURATION_PERMANENT, 0, c, 2),
+        Some(&FollowRows),
+    );
+    assert_eq!(world.interface.camera_followed, [c, c]);
+}
+
+/// With follow clear, `ListRemoveValue` (CALL 0x00745230 at 0x007EED1C, `std::list::remove`) takes every copy of the id
+/// off; the other ids stay, in their order.
+#[test]
+fn set_object_followed_0x007eed00_unfollowing_takes_every_copy_off() {
+    let mut world = World::default();
+    let c = creature(&mut world, "keeper");
+    let (a, b) = (creature(&mut world, "keeper"), creature(&mut world, "keeper"));
+    hold_logged(
+        &mut world,
+        c,
+        held(1014, DURATION_PERMANENT, 0, c, 1),
+        Some(&FollowRows),
+    );
+    world.interface.camera_followed = vec![a, c, b, c];
+    Functions::new(&mut world).remove_effect(c, 1);
+    assert_eq!(world.interface.camera_followed, [a, b]);
+}
+
+/// With follow clear, a list without the id, or empty (0x00745234 skips it), is left as it is.
+#[test]
+fn set_object_followed_0x007eed00_unfollowing_an_id_not_listed_changes_nothing() {
+    let mut world = World::default();
+    let c = creature(&mut world, "keeper");
+    let other = creature(&mut world, "keeper");
+    hold_logged(
+        &mut world,
+        c,
+        held(1014, DURATION_PERMANENT, 0, c, 1),
+        Some(&FollowRows),
+    );
+    hold_logged(
+        &mut world,
+        c,
+        held(1014, DURATION_PERMANENT, 0, c, 2),
+        Some(&FollowRows),
+    );
+    world.interface.camera_followed = vec![other];
+    Functions::new(&mut world).remove_effect(c, 1);
+    assert_eq!(world.interface.camera_followed, [other]);
+    world.interface.camera_followed.clear();
+    Functions::new(&mut world).remove_effect(c, 2);
+    assert!(world.interface.camera_followed.is_empty());
+}
+
 /// A row without CameraFollow (the JZ at 0x007A0EB8): the holder is not followed and flag 3 stays clear.
 #[test]
 fn apply_effect_0x007a0e30_without_camera_follow_the_holder_is_not_followed() {
