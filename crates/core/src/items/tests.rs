@@ -7919,6 +7919,87 @@ fn script_command_removeitemsbytag_0x00761b30_takes_nothing_for_a_negative_count
     assert!(w.get(plot).is_none(), "-1 takes the PlotItems' too");
 }
 
+/// `ScriptBackend::ForScript_MoveItemList` (0x007634B0, from CREATEITEMONOBJECT 0x00673630): every item made is moved into
+/// the target in turn (`MoveItemList` 0x00762D60, one `MoveItemToSlot` each): three swords all arrive, and arrows made twice
+/// merge onto one stack as any move merges them.
+#[test]
+fn for_script_move_item_list_0x007634b0_moves_every_item_made_in_turn() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let v = call(
+        &mut w,
+        &data,
+        c,
+        CREATE_ITEM_ON_OBJECT,
+        &[r("sword"), O(c), I(3), s("x"), I(0), I(1)],
+    );
+    let [O(first)] = v[..] else { panic!("{v:?}") };
+    let swords: Vec<u32> = w.backpack(c).to_vec();
+    assert_eq!(swords.len(), 3, "all three arrive");
+    assert!(swords.contains(&first));
+    let make_arrows = |w: &mut World| {
+        let v = call(
+            w,
+            &data,
+            c,
+            CREATE_ITEM_ON_OBJECT,
+            &[r("arrows"), O(c), I(20), s(""), I(0), I(1)],
+        );
+        let [O(item)] = v[..] else { panic!("{v:?}") };
+        item
+    };
+    let arrows = make_arrows(&mut w);
+    make_arrows(&mut w);
+    assert_eq!(w.backpack(c).len(), 4, "the second arrows merged onto the first");
+    assert_eq!(call(&mut w, &data, c, GET_ITEM_STACK_SIZE, &[O(arrows)]), [I(40)]);
+}
+
+/// CREATEITEMONOBJECT holds the flag 0x10 (`NO_CAN_ADD`) around the moves (0x00673630), so the destination's `CanAdd` passes:
+/// a backpack already at its size still takes the item made.
+#[test]
+fn for_script_move_item_list_0x007634b0_adds_to_a_full_backpack_under_the_flag_0x10() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let c = creature(&mut w);
+    call(&mut w, &data, c, SET_MAX_INVENTORY_SIZE, &[I(1), O(c)]);
+    let make = |w: &mut World| {
+        let v = call(
+            w,
+            &data,
+            c,
+            CREATE_ITEM_ON_OBJECT,
+            &[r("sword"), O(c), I(1), s(""), I(0), I(1)],
+        );
+        let [O(item)] = v[..] else { panic!("{v:?}") };
+        item
+    };
+    let (a, b) = (make(&mut w), make(&mut w));
+    assert!(
+        w.backpack(c).contains(&a) && w.backpack(c).contains(&b),
+        "the full pack takes the second"
+    );
+}
+
+/// An object with no item location (the possessor's slot +0x18 null, the JZ at 0x00763519) has nothing moved into it:
+/// CreateItemOnObject on an area makes nothing and answers no item.
+#[test]
+fn for_script_move_item_list_0x007634b0_moves_nothing_into_an_object_with_no_inventory() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let area = w.get(c).unwrap().area;
+    let v = call(
+        &mut w,
+        &data,
+        c,
+        CREATE_ITEM_ON_OBJECT,
+        &[r("sword"), O(area), I(1), s(""), I(0), I(1)],
+    );
+    assert_eq!(v, [O(OBJECT_INVALID)]);
+    assert!(w.get(area).unwrap().inventory.is_empty());
+}
+
 /// A sword tagged "x" made on `c`, into its backpack.
 fn tagged_sword(w: &mut World, data: &Tables, c: u32) -> u32 {
     let v = call(

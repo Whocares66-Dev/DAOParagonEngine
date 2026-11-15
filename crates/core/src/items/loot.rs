@@ -1070,6 +1070,25 @@ mod tests {
         assert_eq!(s.stack(copper), 250);
     }
 
+    /// `ScriptBackend::ForScript_MoveItemList` (0x007634B0, CALL 0x006B988B) moves the new copper as `MoveItemToSlot` moves
+    /// any item, with no flags held: a bag whose `CanAdd` refuses it (full) does not get it, and the creature's money is
+    /// lowered all the same (`Money::Subtract` 0x007CA020 reads nothing of the move).
+    #[test]
+    fn for_script_move_item_list_0x007634b0_a_full_bag_does_not_get_the_copper() {
+        let mut s = scene();
+        let (corpse, bag) = corpse_and_bag(&mut s);
+        let sword = s.give(bag, "sword", 1);
+        s.world.set_max_slots(bag, 1);
+        s.world.set_money(corpse, 50);
+        s.with(|f| fill_body_bag(f, bag));
+        assert_eq!(
+            s.world.get(bag).unwrap().inventory,
+            [sword],
+            "no copper in the full bag"
+        );
+        assert_eq!(s.world.money(corpse), 0, "the money lowered all the same");
+    }
+
     /// A fresh corpse and the scene's chest as its body bag (the bag's +0x664 linking it).
     fn corpse_and_bag(s: &mut Scene) -> (u32, u32) {
         let module = s.world.module();
