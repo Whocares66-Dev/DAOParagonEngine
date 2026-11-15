@@ -3792,6 +3792,41 @@ mod tests {
         assert_eq!(at, Vec3::X);
     }
 
+    /// `CutscenePlayer::SetStageSpeaker` (0x007CD040) keeps the speaker it is given as is (+0x120), and `SetStageByTag`
+    /// reads it back (0x007D2B2F): a StageAtCurrentLocation stage stands at that speaker and faces from it to the hero.
+    #[test]
+    fn set_stage_speaker_places_the_stage_at_the_speaker_facing_the_hero() {
+        let line = ConversationLine {
+            stage: "st".into(),
+            stage_at_speaker: true,
+            ..default()
+        };
+        let speaker = Vec3::new(1.0, 0.0, 0.0);
+        let (at, turn) = set_stage_by_tag(&line, None, Vec3::ZERO, Some(speaker)).expect("the speaker's stage");
+        assert_eq!(at, speaker);
+        // The stage's forward (+Y) points from the speaker to the hero, here along -X.
+        let forward = turn * Vec3::Y;
+        assert!((forward - Vec3::new(-1.0, 0.0, 0.0)).length() < 1e-5, "{forward:?}");
+    }
+
+    /// `CutscenePlayer::SetStageSpeaker` (0x007CD040) overwrites +0x120 on every call: the stage follows the last
+    /// speaker set, and nothing of an earlier one is kept.
+    #[test]
+    fn set_stage_speaker_uses_the_last_speaker_set() {
+        let line = ConversationLine {
+            stage: "st".into(),
+            stage_at_speaker: true,
+            ..default()
+        };
+        let hero = Vec3::new(0.0, 10.0, 0.0);
+        let first = set_stage_by_tag(&line, None, hero, Some(Vec3::new(3.0, 0.0, 0.0))).expect("the first speaker");
+        assert_eq!(first.0, Vec3::new(3.0, 0.0, 0.0));
+        let (at, turn) = set_stage_by_tag(&line, None, hero, Some(Vec3::ZERO)).expect("the second speaker");
+        assert_eq!(at, Vec3::ZERO);
+        // Facing straight from the second speaker to the hero (+Y): the identity, nothing of the first speaker's heading.
+        assert!(turn.angle_between(Quat::IDENTITY) < 1e-5, "{turn:?}");
+    }
+
     #[test]
     fn a_stage_camera_jump_that_has_stopped_leaves_the_camera_to_its_tracks() {
         // bhm400_irving line 191: a JumpToCamera for the first second, then the camera actor's own
