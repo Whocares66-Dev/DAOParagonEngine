@@ -281,15 +281,40 @@ mod tests {
         assert_eq!(TreeLodFactor::default().squared, 1.0);
     }
 
+    /// UpdateBoundingSphere 0x0052E360 (0x0052E42B..0x0052E479): the size is the root of the scaled half box's squares.
     #[test]
-    fn lod_size_is_the_scaled_half_diagonal() {
-        // A box 6 x 8 x 0 across scaled by 0.5: half (3, 4, 0) x 0.5 has length 2.5, in the clamp's range.
-        let size = lod_size(Vec3::new(3.0, 4.0, 0.0), 0.5);
-        assert!((size - 2.5).abs() < 1e-6);
-        // Below 2 the near and far are the least (15 and 35 m), above 30 the most (20 and 120).
-        assert_eq!(lod_distances(0.1, 0), (15.0, 35.0));
-        assert_eq!(lod_distances(99.0, 0), (20.0, 120.0));
-        assert_eq!(lod_distances(99.0, 2), (40.0, 240.0));
+    fn update_bounding_sphere_0x0052e360_size_is_the_scaled_half_boxs_length() {
+        assert_eq!(lod_size(Vec3::new(3.0, 4.0, 12.0), 1.0), 13.0);
+        assert_eq!(lod_size(Vec3::new(3.0, 4.0, 0.0), 1.0), 5.0);
+    }
+
+    /// 0x0052E44A, 0x0052E45A..0x0052E46C: the box's height counts as its x and y do.
+    #[test]
+    fn update_bounding_sphere_0x0052e360_size_counts_the_height() {
+        assert_eq!(lod_size(Vec3::new(0.0, 0.0, 5.0), 1.0), 5.0);
+        assert_eq!(lod_size(Vec3::new(0.0, 3.0, 4.0), 1.0), 5.0);
+        assert_eq!(lod_size(Vec3::new(3.0, 0.0, 4.0), 1.0), 5.0);
+    }
+
+    /// 0x0052E42B..0x0052E44A: the instance's scale multiplies each half before the root.
+    #[test]
+    fn update_bounding_sphere_0x0052e360_size_scales_with_the_instance() {
+        let half = Vec3::new(3.0, 4.0, 12.0);
+        assert_eq!(lod_size(half, 2.0), 26.0);
+        assert_eq!(lod_size(half, 0.5), 6.5);
+        assert_eq!(lod_size(half, 0.0), 0.0);
+    }
+
+    /// The size at +0x110 is what SetLodDistances (0x0052E260, read at 0x0052E263) takes: a size of 16 is halfway
+    /// between 2 and 30, so near and far are halfway between 15 and 20 m and 35 and 120 m; doubled by the scale, 32, it
+    /// is past 30 and they are the most. Below 2 they are the least.
+    #[test]
+    fn update_bounding_sphere_0x0052e360_size_sets_the_lod_distances() {
+        let half = Vec3::new(0.0, 0.0, 16.0);
+        assert_eq!(lod_distances(lod_size(half, 1.0), 0), (17.5, 77.5));
+        assert_eq!(lod_distances(lod_size(half, 2.0), 0), (20.0, 120.0));
+        assert_eq!(lod_distances(lod_size(half, 0.1), 0), (15.0, 35.0));
+        assert_eq!(lod_distances(lod_size(half, 2.0), 2), (40.0, 240.0));
     }
 
     #[test]

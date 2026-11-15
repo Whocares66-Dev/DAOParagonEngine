@@ -1436,10 +1436,23 @@ mod tests {
     /// A baked tree of the given leaf levels, leaf scalars and cards (corners all at the leaf's centre), and nothing
     /// else, in the baker's file form, read back.
     fn baked(levels: &[Vec<TestLeaf>], scalars: [f32; 2], cards: &[TestCard]) -> Baked {
+        baked_in([0.0; 3], [0.0; 3], levels, scalars, cards)
+    }
+
+    /// [`baked`] with its bounding box from `min` to `max`.
+    fn baked_in(
+        min: [f32; 3],
+        max: [f32; 3],
+        levels: &[Vec<TestLeaf>],
+        scalars: [f32; 2],
+        cards: &[TestCard],
+    ) -> Baked {
         let mut b = Bytes::default();
         b.0.extend(b"PTRE");
         b.u32(7);
-        b.f32s(&[0.0; 8]); // the box, the size and its variance
+        b.f32s(&min);
+        b.f32s(&max);
+        b.f32s(&[0.0; 2]); // the size and its variance
         for _ in 0..6 {
             b.u32(0); // the maps' names
         }
@@ -1653,6 +1666,16 @@ mod tests {
     fn the_leaf_scalars_are_the_rock_and_rustle() {
         let tree = baked(&[vec![leaf([0.0; 3], 0)]], [0.4, 1.5], &[card(false)]);
         assert_eq!(tree.leaf_scalars, [0.4, 1.5]);
+    }
+
+    /// UpdateBoundingSphere 0x0052E3B4: the box's max - min is taken before halving, so the size goes by the box's
+    /// extent and not where it sits.
+    #[test]
+    fn the_size_takes_the_boxs_extent_not_its_place() {
+        let centred = baked_in([-1.0, -2.0, -3.0], [1.0, 2.0, 3.0], &[], [0.0, 0.0], &[]);
+        let moved = baked_in([9.0, 8.0, 10.0], [11.0, 12.0, 16.0], &[], [0.0, 0.0], &[]);
+        assert_eq!(centred.half_extent, Vec3::new(1.0, 2.0, 3.0));
+        assert_eq!(moved.half_extent, Vec3::new(1.0, 2.0, 3.0));
     }
 
     /// A leaf whose frame at corner 0 is tangent y, binormal z, normal x (its corners 1..3 have other normals).
