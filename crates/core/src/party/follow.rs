@@ -33,9 +33,8 @@
 //! Departures, each the host's to give later: the walk's free-cell cleanup is the host's walk
 //! grid (`Ground`, the spot stepped back toward the leader to walkable ground with a straight
 //! line to it), not the follower's own MovementController's IsFree and its search within 2 m;
-//! a slot past 10 (GetSafeLocation within 4 m) is the
-//! leader's own place (`get_follower_would_be_location`, only GetFollowerWouldBeLocation asks it, as the
-//! update skips such a slot).
+//! a slot past 10 (GetSafeLocation within 4 m, `would_be_location`) is the leader's own place where the
+//! host has no walk grid (only GetFollowerWouldBeLocation asks it, as the update skips such a slot).
 
 use crate::combat::attack::per_space;
 use crate::combat::perception::distance_2d;
@@ -229,6 +228,18 @@ const PAST_SLOTS_SAFE_REACH: f32 = 4.0;
 /// area (its slot 0xA0 at 0x00760927) about the leader's place, out to 4 m, for the follower's mover (`Movement` 0x006A2570
 /// at 0x0076090C), reachable 1, snap 0, creatureCheck 1, from radius 0: the point it writes, else the leader's place, which
 /// `out` was given first (0x00760826-0x0076083D). None for no leader.
+///
+/// Left:
+/// - 0x00760888, the direction's z in the length test: the host's `Motion::direction` is the way in x and y alone, so
+///   the z term is 0.
+/// - 0x00760927, the search's area: the exe asks the leader's area, and the probe here lists the creatures of the
+///   follower's ([`Functions::safe_probe`]). They differ only for a creature in another area than the controlled one,
+///   on a slot past the table: `PartyFollow::Update` (0x00760DC0) asks for no slot past 10, so only a script's
+///   GetFollowerWouldBeLocation (0x00666650) of a creature in neither list could, and the party travels together.
+/// - 0x0076090C, `Movement` of a null follower (an id naming no creature given to GetFollowerWouldBeLocation,
+///   0x00632640 passing `GetCreatureById`'s answer on): the exe reads +0xA40 of a null pointer there.
+/// - `CCParty::CatchUpMembers` (0x006326C0, [`party_after_conversation`]) reaches this through 0x00632640 and keeps
+///   its own call of [`would_be`]: it asks for active members only, whose slots are of the table, and holds no host.
 pub fn would_be_location(
     f: &Functions<'_>,
     follower: u32,
