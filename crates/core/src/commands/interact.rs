@@ -734,6 +734,110 @@ mod tests {
         assert_eq!(asks(&c), (3, 2, -1, true));
     }
 
+    /// Fixture for `Commands::InteractStart` (0x00743690) through [`begin`]: table 123 row 1 places at Distance 2 with both
+    /// angles 0, row 0 has a Percentage of 0; the creature's appearance (row 9) has a PerSpace of 0.5.
+    struct StartRows;
+    impl Data for StartRows {
+        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+            None
+        }
+        fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
+            match (table, row, column) {
+                (TABLE_SYNC_PLACEABLE, 1, "Percentage") => Some(0.5),
+                (TABLE_SYNC_PLACEABLE, 1, "Distance") => Some(2.0),
+                (TABLE_SYNC_PLACEABLE, 1, "AngleATK" | "AngleTarg") => Some(0.0),
+                (TABLE_SYNC_PLACEABLE, 0, "Percentage") => Some(0.0),
+                (TABLE_SYNC_PLACEABLE, 0, _) => Some(1.0),
+                (crate::tables::TABLE_APPEARANCE, 9, "PerSpace") => Some(0.5),
+                _ => None,
+            }
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+    }
+
+    /// A world with the creature at `me` (appearance 9) and its partner of `kind` at the origin facing +y, and the interact
+    /// command for interaction `id`, its skip flag `skip`.
+    fn start(kind: crate::ObjectType, me: Vec3, id: i32, skip: bool) -> (Interacting, Option<Vec3>) {
+        let mut w = crate::World::default();
+        let creature = w.add(
+            crate::ObjectType::Creature,
+            "c",
+            "c",
+            crate::vm::value::OBJECT_INVALID,
+            me,
+        );
+        let partner = w.add(kind, "p", "p", crate::vm::value::OBJECT_INVALID, Vec3::ZERO);
+        w.get_mut(creature).unwrap().appearance = 9;
+        w.get_mut(partner).unwrap().orientation = Vec3::new(0.0, 1.0, 0.0);
+        let mut c = CommandData {
+            kind: crate::commands::INTERACT,
+            ints: vec![id],
+            objects: vec![partner],
+            flags: vec![false; 5],
+            ..CommandData::default()
+        };
+        c.flags[FLAG_SKIP] = skip;
+        begin(&w, Some(&StartRows), creature, &c).expect("the partner is there")
+    }
+
+    /// Flag 1 set: no sub-action 14 or 15, the command begins with sub-action 53 (0x007436E8 jumps to 0x00743915), however
+    /// far the creature is from a placeable's usable spot.
+    #[test]
+    fn the_skip_flag_begins_the_animation_at_once() {
+        let (st, goal) = start(crate::ObjectType::Placeable, Vec3::new(30.0, -40.0, 0.0), 1, true);
+        assert_eq!((st.stage, st.turn, goal), (Stage::Playing, None, None));
+        assert!(st.playing());
+    }
+
+    /// A placeable with a usable row, the creature beyond its PersonalSpace of the spot: sub-action 14 to the spot within
+    /// 0.1 m (the float at 0x00AE7BD8), then 42 to the facing, on the ground.
+    #[test]
+    fn a_placeable_with_a_row_is_walked_to_its_spot_then_faced() {
+        let (st, goal) = start(crate::ObjectType::Placeable, Vec3::new(5.0, 5.0, 0.0), 1, false);
+        let (spot, facing) = compute_sync_placement(&row(2.0, 0.0, 0.0), Vec3::ZERO, Vec3::new(0.0, 1.0, 0.0));
+        assert!(near3(spot, Vec3::new(0.0, 2.0, 0.0)));
+        assert_eq!((st.stage, goal, st.spot), (Stage::Walking, Some(spot), Some(spot)));
+        assert_eq!(st.turn, Some(Turn::Facing(Vec3::new(facing.x, facing.y, 0.0))));
+        assert_eq!(REPOSITION_RANGE, 0.1);
+    }
+
+    /// The spot is (0, 2, 0): the creature 0.5 from it on the ground (its PerSpace exactly) and 30 above takes no walk;
+    /// 0.6 away it walks (FCOMP at 0x00743788, JP: PersonalSpace >= Distance2D skips).
+    #[test]
+    fn a_creature_within_its_personal_space_of_the_spot_is_not_moved() {
+        let (st, goal) = start(crate::ObjectType::Placeable, Vec3::new(0.0, 2.5, 30.0), 1, false);
+        assert_eq!((st.stage, st.turn, goal), (Stage::Playing, None, None));
+        let (st, goal) = start(crate::ObjectType::Placeable, Vec3::new(0.0, 2.6, 0.0), 1, false);
+        assert_eq!(st.stage, Stage::Walking);
+        assert!(goal.is_some());
+    }
+
+    /// A creature partner is no placeable (GetPlaceableById 0x005D5B40 gives none): sub-action 15 to it, then 39 to it,
+    /// though its row of table 123 places.
+    #[test]
+    fn a_creature_partner_is_approached_then_turned_to() {
+        let (st, goal) = start(crate::ObjectType::Creature, Vec3::new(5.0, 5.0, 0.0), 1, false);
+        assert_eq!(
+            (st.stage, st.turn, goal),
+            (Stage::Walking, Some(Turn::Partner), Some(Vec3::ZERO))
+        );
+    }
+
+    /// A placeable whose row does not place (Percentage 0, or no row): ComputeSyncPlacement answers false (0x00743756) and
+    /// the creature approaches it as it would a creature.
+    #[test]
+    fn a_placeable_without_a_placing_row_is_approached() {
+        for id in [0, 7] {
+            let (st, goal) = start(crate::ObjectType::Placeable, Vec3::new(5.0, 5.0, 0.0), id, false);
+            assert_eq!(
+                (st.stage, st.turn, goal),
+                (Stage::Walking, Some(Turn::Partner), Some(Vec3::ZERO))
+            );
+        }
+    }
+
     #[test]
     fn a_creature_partner_is_given_the_rows_of_the_other_side() {
         use crate::world::{ObjectType, World};
