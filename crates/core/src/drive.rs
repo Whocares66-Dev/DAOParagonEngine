@@ -548,13 +548,10 @@ mod tests {
         steer_drive(&mut world, a, 0.0, steer(0.0, true));
         started(&mut world, a);
         let id = world.get(a).unwrap().current.as_ref().unwrap().id;
-        world
-            .get_mut(a)
-            .unwrap()
-            .current
-            .as_mut()
-            .unwrap()
-            .set_flag(FLAG_REFRESHED, false);
+        // As `Drive`'s first run leaves it (0x007A8DC2's block): flag 0 set, flag 2 clear.
+        let c = world.get_mut(a).unwrap().current.as_mut().unwrap();
+        c.set_flag(FLAG_STARTED, true);
+        c.set_flag(FLAG_REFRESHED, false);
         let given = Steer {
             heading: 30.0,
             facing: 40.0,
