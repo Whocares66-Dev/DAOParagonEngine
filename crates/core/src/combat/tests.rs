@@ -4737,6 +4737,100 @@ fn entry_of_reaches_the_rows_one_to_the_count_for_every_command() {
     assert_eq!(row_read(&mut w, c, c, 2), [I(1), I(7), I(8), I(9)]);
 }
 
+/// A pool creature with `n` tactics, row `i` given the item tag `tag{i}` (+0x128, as a load or the item refresh
+/// writes it).
+fn tagged_rows(n: i32) -> (World, u32) {
+    let (mut w, c) = tactics_rows(n);
+    for i in 1..=n {
+        w.get_mut(c).unwrap().creature.tactics.entry(i).or_default().item_tag = format!("tag{i}");
+    }
+    (w, c)
+}
+
+fn item_tag(w: &mut World, o: u32, i: i32) -> Vec<Value> {
+    call(w, o, GET_TACTIC_COMMAND_ITEM_TAG, &[O(o), I(i)])
+}
+
+/// GetTacticCommandItemTag (0x006614F0): pops the object (0x0066153F), then the index (0x0066156B), and leaves exactly
+/// one string (0x006615AB) on the stack, found or not.
+#[test]
+fn get_tactic_command_item_tag_pops_object_then_index_and_pushes_one_string() {
+    let (mut w, c) = tagged_rows(2);
+    assert_eq!(item_tag(&mut w, c, 1), [Value::String("tag1".into())]);
+    assert_eq!(item_tag(&mut w, c, 5), [Value::String(String::new().into())]);
+}
+
+/// A pool creature's row within its count answers that row's item tag, as it is (0x00661591-0x0066159B).
+#[test]
+fn get_tactic_command_item_tag_answers_the_rows_item_tag() {
+    let (mut w, c) = tagged_rows(3);
+    w.get_mut(c).unwrap().creature.tactics.get_mut(&2).unwrap().item_tag = "Gen_IM_Potion".into();
+    assert_eq!(item_tag(&mut w, c, 2), [Value::String("Gen_IM_Potion".into())]);
+    assert_eq!(item_tag(&mut w, c, 3), [Value::String("tag3".into())]);
+}
+
+/// The index counts from 1 (SUB EAX,1 at 0x0066157C before EntryOf): 1 is the first row, not the second.
+#[test]
+fn get_tactic_command_item_tag_counts_the_index_from_one() {
+    let (mut w, c) = tagged_rows(2);
+    assert_eq!(item_tag(&mut w, c, 1), [Value::String("tag1".into())]);
+    assert_eq!(item_tag(&mut w, c, 2), [Value::String("tag2".into())]);
+}
+
+/// EntryOf finds no row at 0, below it (taken unsigned) or past the count: the empty string built at 0x00661527.
+#[test]
+fn get_tactic_command_item_tag_out_of_range_answers_the_empty_string() {
+    let (mut w, c) = tagged_rows(2);
+    for i in [0, -1, i32::MIN, 3, i32::MAX] {
+        assert_eq!(
+            item_tag(&mut w, c, i),
+            [Value::String(String::new().into())],
+            "index {i}"
+        );
+    }
+}
+
+/// No tactics object (out of the pool), not a creature, or no object: EntryOf null (JZ at 0x0066158F), the empty
+/// string, even where the creature keeps a tagged row.
+#[test]
+fn get_tactic_command_item_tag_without_a_tactics_object_answers_the_empty_string() {
+    let (mut w, c) = tagged_rows(2);
+    let p = w.add(ObjectType::Placeable, "p", "p", w.module(), Vec3::ZERO);
+    w.get_mut(p).unwrap().state.insert("follower_state", 2);
+    for o in [p, 9999, OBJECT_INVALID] {
+        assert_eq!(
+            call(&mut w, c, GET_TACTIC_COMMAND_ITEM_TAG, &[O(o), I(1)]),
+            [Value::String(String::new().into())],
+            "object {o}"
+        );
+    }
+    w.get_mut(c).unwrap().state.insert("follower_state", 0);
+    assert_eq!(item_tag(&mut w, c, 1), [Value::String(String::new().into())]);
+}
+
+/// SetTacticEntry writes none of +0x128: a row it set, never given an item, answers the empty string, and one given a
+/// tag keeps it through a later SetTacticEntry.
+#[test]
+fn get_tactic_command_item_tag_of_a_row_given_no_item_is_empty() {
+    let (mut w, c) = tactics_rows(2);
+    assert_eq!(item_tag(&mut w, c, 1), [Value::String(String::new().into())]);
+    w.get_mut(c).unwrap().creature.tactics.get_mut(&2).unwrap().item_tag = "kept".into();
+    call(&mut w, c, SET_TACTIC_ENTRY, &[O(c), I(2), I(1), I(2), I(7), I(4), I(5)]);
+    assert_eq!(item_tag(&mut w, c, 2), [Value::String("kept".into())]);
+}
+
+/// The handler only reads: the rows are as they were after it, for an index in range and out of it.
+#[test]
+fn get_tactic_command_item_tag_changes_nothing() {
+    let (mut w, c) = tagged_rows(2);
+    let before = tactics_of(&w, c);
+    for i in [0, 1, 2, 3] {
+        item_tag(&mut w, c, i);
+    }
+    assert_eq!(tactics_of(&w, c), before);
+    assert_eq!(call(&mut w, c, GET_NUM_TACTICS, &[O(c)]), [I(2)]);
+}
+
 /// GetWeaponStrengthModifier's case (0x2BD) in `ScriptCommand::GetWeaponCombatStat` (0x0066A3B0) gates its call to
 /// `CCCreature::GetHandWeaponStrengthModifier` (0x006A8770) on `GetCreatureById(0xFFFFFFFF)`, a target it never popped
 /// and so never finds: a creature with weapons in both hands answers the handler's default -0.1 (0x00B0839C) for
