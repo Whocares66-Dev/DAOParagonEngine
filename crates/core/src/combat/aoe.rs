@@ -722,6 +722,12 @@ impl Functions<'_> {
 /// -1 (0x007E5742, 0x007E5751, 0x007E575F): it is in no area after, so an add to the same area joins it again (slot 62,
 /// 0x007E60D0, finds it among the area's objects no longer: [`Functions::join_area`]), and one whose owner is not put back
 /// stays in none.
+///
+/// Not ported: the walk grid's cells given back (0x007E56BB..0x007E573D: each cell kept at +0x4E0 popped and
+/// `Pathfinding::Grid::RemovePlaceableCounter` 0x00A49110 called on it, where the area has a grid). Only slot 62's
+/// marking for one applied at a location (+0x4A4; 0x007E6286..0x007E6390, `AddPlaceableCounter` 0x00A490B0 and the push
+/// at 0x007E6390) keeps those cells, and [`Functions::join_area`] and [`Functions::apply_area_of_effect`] mark none: there
+/// are no cells to give back until that marking is ported, and the two go together.
 fn remove_from_area(f: &mut Functions<'_>, aoe: u32) {
     if f.world.area(aoe).is_some() {
         f.exit_listed_inside(aoe);
