@@ -34,7 +34,11 @@ RECORDS = os.environ.get("PORT_RECORDS") or os.path.join(pk.CACHE, "port")
 # high effort on one, for a third more money; half of Sonnet's pairs disagreed and went to the stronger agent anyway.
 EFFORT = os.environ.get("PORT_EFFORT", "medium")  # the agents' effort level (claude --effort); empty is the CLI's default
 LIMIT_MINUTES = 40  # one agent call
-USAGE_LIMIT = re.compile(r"hit your (?:5-hour |weekly |usage |daily )?limit|rate_limit|HTTP 429|usage limit reached", re.I)
+# A rejected rate-limit event, not the word: every call's log carries a rate_limit_event, "allowed" while under the limit
+# (one at 98% of the week's ended a call that failed for another reason and stopped the run, 2026-11-14).
+USAGE_LIMIT = re.compile(
+    r'hit your (?:5-hour |weekly |usage |daily )?limit|"rate_limit_info":\{"status":"rejected"|HTTP 429|usage limit reached', re.I
+)
 STOP = []  # why no more functions start: a usage limit, or the budget spent
 NOT_READ = re.compile(r"(did not|didn.t|could not|couldn.t|have not|haven.t) (read|check|trace|resolve|verify|confirm)|unverified|not (checked|verified|traced|resolved)", re.I)
 GATE_QUEUE = os.environ.get("GATE_QUEUE", r"C:\project\scratch-tools\gate_queue.txt")  # gate.sh's default too

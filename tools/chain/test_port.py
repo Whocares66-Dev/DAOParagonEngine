@@ -573,6 +573,15 @@ class JudgeSetting(unittest.TestCase):
                 self.assertEqual(port.judge_now("fable"), "opus:xhigh")
 
 
+class UsageLimit(unittest.TestCase):
+    def test_an_allowed_rate_limit_event_is_not_a_limit(self):
+        allowed = '{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","rateLimitType":"seven_day"}}'
+        rejected = '{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","rateLimitType":"seven_day"}}'
+        self.assertIsNone(port.cut_short({}, allowed))
+        self.assertEqual(port.cut_short({}, rejected), "a usage limit was hit")
+        self.assertEqual(port.cut_short({}, "You've hit your weekly limit"), "a usage limit was hit")
+
+
 class Decided(unittest.TestCase):
     def test_not_needed_and_replaced_are_skipped_left_is_not(self):
         """The ledger's settled functions are neither listed nor run (the rule of 2026-11-07); one left for later is."""
