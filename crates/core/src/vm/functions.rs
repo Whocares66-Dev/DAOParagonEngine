@@ -995,6 +995,22 @@ impl Host for Functions<'_> {
                 // 0x00A5BAB5 overwrites it, the empty string every out-of-range read in the exe answers. That write is
                 // not ported: only a script passing -1 to SetEventString reaches it (the engine's callers pass fixed
                 // indices from 0 up), and Paragon has no such shared default to spoil.
+                // SetEventInteger (handler 0x006507C0) leaves the null event as it is: the index and the value are popped
+                // (StackPopInteger at 0x006507EE and 0x00650802), SetInteger is skipped (`JZ` at 0x00650810), and the null
+                // handle is pushed back, a copy of null being null (CopyGameDefinedStructure 0x00674AF0, type 0).
+                if command == SET_EVENT_INTEGER {
+                    let event = self.pop_event_or_null(m)?;
+                    let index = m.pop_int()?;
+                    let value = m.pop_int()?;
+                    let Some(mut e) = event else {
+                        m.push(Value::Engine(Engine { kind: EVENT, id: 0 }));
+                        return Ok(());
+                    };
+                    put(&mut e.ints, index, 0, value);
+                    let v = self.event_value(e);
+                    m.push(v);
+                    return Ok(());
+                }
                 let mut e = self.pop_event(m)?;
                 let index = m.pop_int()?;
                 fn put<T: Clone>(list: &mut Vec<T>, index: i32, zero: T, value: T) {
@@ -1010,7 +1026,6 @@ impl Host for Functions<'_> {
                     list[index] = value;
                 }
                 match (command, m.pop()?) {
-                    (114, Value::Int(v)) => put(&mut e.ints, index, 0, v),
                     (116, Value::Float(v)) => put(&mut e.floats, index, 0.0, v),
                     (SET_EVENT_OBJECT, Value::Object(v)) => put(&mut e.objects, index, EVENT_OBJECT_FILL, v),
                     (120, Value::String(v)) => put(&mut e.strings, index, String::new(), v.to_string()),
@@ -4171,6 +4186,118 @@ mod script_command_tests {
         assert_eq!(get_event_integer(&mut world, e.clone(), I(-1)), Ok(vec![I(0)]));
         let empty = kept_event(&mut world, Vec::new());
         assert_eq!(get_event_integer(&mut world, empty, I(0)), Ok(vec![I(0)]));
+    }
+
+    /// Runs `SetEventInteger(event, index, value)` (0x006507C0) with the three cells pushed as given, the event's on top:
+    /// the run's answer and what it leaves on the stack.
+    fn set_event_integer(
+        world: &mut World,
+        event: Value,
+        index: Value,
+        value: Value,
+    ) -> Result<Vec<Value>, crate::vm::machine::Error> {
+        let script = Arc::new(Script::assemble(
+            "test",
+            vec![
+                Op::Const(value),
+                Op::Const(index),
+                Op::Const(event),
+                Op::Action {
+                    command: SET_EVENT_INTEGER,
+                    args: 3,
+                },
+                Op::Retn,
+            ],
+        ));
+        let mut machine = Machine::default();
+        machine.run(&script, &mut Functions::new(world))?;
+        Ok(machine.stack().to_vec())
+    }
+
+    /// The event a handle stands for, `None` for the null one.
+    fn event_of(world: &World, v: &Value) -> Option<EventData> {
+        let Value::Engine(Engine { kind: EVENT, id }) = v else {
+            panic!("not an event: {v:?}")
+        };
+        match world.engine(*id) {
+            Some(EngineData::Event(e)) => Some(e.clone()),
+            _ => None,
+        }
+    }
+
+    /// 0x006507C0: the event is popped first (0x006507CF), then the index (0x006507EE), then the value (0x00650802), each
+    /// an int; a cell of the wrong type at any of them fails the command.
+    #[test]
+    fn set_event_integer_0x006507c0_pops_the_event_the_index_then_the_value() {
+        let mut world = World::default();
+        let e = kept_event(&mut world, Vec::new());
+        let stack = set_event_integer(&mut world, e.clone(), I(1), I(8)).unwrap();
+        assert_eq!(event_of(&world, &stack[0]).unwrap().ints, vec![0, 8]);
+        assert!(set_event_integer(&mut world, I(1), e.clone(), I(8)).is_err());
+        assert!(set_event_integer(&mut world, e.clone(), F(1.0), I(8)).is_err());
+        assert!(set_event_integer(&mut world, e, I(1), F(8.0)).is_err());
+    }
+
+    /// 0x006507C0: the null event is pushed back null, nothing written (`JZ` at 0x00650810; CopyGameDefinedStructure
+    /// 0x00674AF0 copies null as null), so GetEventInteger on it then answers -1.
+    #[test]
+    fn set_event_integer_0x006507c0_keeps_the_null_event_null() {
+        let mut world = World::default();
+        let null = Value::Engine(Engine { kind: EVENT, id: 0 });
+        let stack = set_event_integer(&mut world, null, I(0), I(5)).unwrap();
+        assert_eq!(stack.len(), 1);
+        assert_eq!(event_of(&world, &stack[0]), None);
+        assert_eq!(get_event_integer(&mut world, stack[0].clone(), I(0)), Ok(vec![I(-1)]));
+    }
+
+    /// 0x006507C0: a valid event's copy is pushed with the value at the index, its type, creator, target and other lists
+    /// as they were.
+    #[test]
+    fn set_event_integer_0x006507c0_stores_the_value_in_a_copy() {
+        let mut world = World::default();
+        let mut start = EventData::new(1001);
+        start.creator = 7;
+        start.target = 9;
+        start.ints = vec![1, 2, 3];
+        start.floats = vec![0.5];
+        start.objects = vec![4];
+        start.strings = vec!["a".into()];
+        let id = world.keep(EngineData::Event(start.clone()));
+        let e = Value::Engine(Engine { kind: EVENT, id });
+        let stack = set_event_integer(&mut world, e, I(1), I(20)).unwrap();
+        let got = event_of(&world, &stack[0]).unwrap();
+        let mut want = start;
+        want.ints = vec![1, 20, 3];
+        assert_eq!(got, want);
+    }
+
+    /// 0x006507C0 through CDataArrays::SetInteger (0x00A5B710): an index past the end grows the list to it, the new slots 0.
+    #[test]
+    fn set_event_integer_0x006507c0_grows_the_list_with_zeros() {
+        let mut world = World::default();
+        let e = kept_event(&mut world, vec![6]);
+        let stack = set_event_integer(&mut world, e, I(3), I(-4)).unwrap();
+        assert_eq!(event_of(&world, &stack[0]).unwrap().ints, vec![6, 0, 0, -4]);
+    }
+
+    /// 0x006507C0 through CDataArrays::SetInteger (0x00A5B710): -1, taken unsigned, resizes the list to 0.
+    #[test]
+    fn set_event_integer_0x006507c0_index_minus_one_empties_the_list() {
+        let mut world = World::default();
+        let e = kept_event(&mut world, vec![1, 2]);
+        let stack = set_event_integer(&mut world, e, I(-1), I(9)).unwrap();
+        assert_eq!(event_of(&world, &stack[0]).unwrap().ints, Vec::<i32>::new());
+    }
+
+    /// 0x006507C0: the write goes to the popped copy (0x0065081C), so the event passed in still reads its old ints.
+    #[test]
+    fn set_event_integer_0x006507c0_leaves_the_passed_event_unchanged() {
+        let mut world = World::default();
+        let e = kept_event(&mut world, vec![1, 2]);
+        let stack = set_event_integer(&mut world, e.clone(), I(0), I(9)).unwrap();
+        assert_eq!(event_of(&world, &e).unwrap().ints, vec![1, 2]);
+        assert_eq!(event_of(&world, &stack[0]).unwrap().ints, vec![9, 2]);
+        assert_eq!(get_event_integer(&mut world, e, I(0)), Ok(vec![I(1)]));
     }
 
     /// `ForScript_GetLocalLocation` (0x00702FE0): a local location never set is the default `CScriptLocation` (0x007ABD00, called at
