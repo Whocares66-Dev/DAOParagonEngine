@@ -457,24 +457,62 @@ mod tests {
         assert_eq!(requirement_count(&Rows, 2), 2);
     }
 
+    /// 0x007552C0, 0x007552B4: requirement 0 is ReqProp1/ReqProp1Val, requirement 1 ReqProp2/ReqProp2Val.
     #[test]
-    fn both_requirements_take_the_first_mod_of_the_material() {
+    fn get_requirement_0x00755270_reads_the_indexed_columns() {
         assert_eq!(item_requirement(&Rows, 2, 0, 0, None), (1, 20.0));
-        assert_eq!(item_requirement(&Rows, 2, 7, 0, None), (1, 22.0));
-        assert_eq!(item_requirement(&Rows, 2, 7, 1, None), (2, 12.0));
+        assert_eq!(item_requirement(&Rows, 2, 0, 1, None), (2, 10.0));
     }
 
+    /// 0x0075527C, 0x00755282: missing cells answer no property and a value of 0.
     #[test]
-    fn strength_is_read_as_magic_only_with_combat_magic_and_strictly_more_magic() {
+    fn get_requirement_0x00755270_missing_cells_read_zero() {
+        assert_eq!(item_requirement(&Rows, 1, 0, 0, None), (0, 0.0));
+        assert_eq!(item_requirement(&Rows, 1, 0, 1, None), (0, 0.0));
+    }
+
+    /// 0x00755333: the material rule's ReqProp1Mod is added to either requirement (never ReqProp2Mod); no rule adds nothing.
+    #[test]
+    fn get_requirement_0x00755270_the_materials_first_mod_raises_either_value() {
+        assert_eq!(item_requirement(&Rows, 2, 7, 0, None).1, 22.0);
+        assert_eq!(item_requirement(&Rows, 2, 7, 1, None).1, 12.0);
+        assert_eq!(item_requirement(&Rows, 2, 5, 0, None).1, 20.0);
+    }
+
+    /// 0x0075533F: without a creature, strength stays strength.
+    #[test]
+    fn get_requirement_0x00755270_without_a_creature_keeps_the_property() {
+        assert_eq!(item_requirement(&Rows, 2, 0, 0, None).0, 1);
+    }
+
+    /// 0x00755368, 0x00755411: with Combat Magic, strength strictly below magic reads as magic; equal or above stays strength.
+    #[test]
+    fn get_requirement_0x00755270_strength_below_magic_reads_as_magic() {
+        let has = |a: i32| a == COMBAT_MAGIC;
+        let below = |p: i32| if p == 4 { 30.0 } else { 15.0 };
+        let equal = |_: i32| 20.0;
+        let above = |p: i32| if p == 4 { 10.0 } else { 15.0 };
+        assert_eq!(item_requirement(&Rows, 2, 0, 0, Some((&has, &below))).0, 4);
+        assert_eq!(item_requirement(&Rows, 2, 0, 0, Some((&has, &equal))).0, 1);
+        assert_eq!(item_requirement(&Rows, 2, 0, 0, Some((&has, &above))).0, 1);
+    }
+
+    /// 0x00755349: only strength is switched; dexterity stays, and without Combat Magic strength stays.
+    #[test]
+    fn get_requirement_0x00755270_only_strength_with_combat_magic_switches() {
         let has = |a: i32| a == COMBAT_MAGIC;
         let has_not = |_: i32| false;
-        let more = |p: i32| if p == 4 { 30.0 } else { 15.0 };
-        let equal = |_: i32| 20.0;
-        assert_eq!(item_requirement(&Rows, 2, 0, 0, Some((&has, &more))).0, 4);
-        assert_eq!(item_requirement(&Rows, 2, 0, 0, Some((&has, &equal))).0, 1);
-        assert_eq!(item_requirement(&Rows, 2, 0, 0, Some((&has_not, &more))).0, 1);
-        // Dexterity is left as it is.
-        assert_eq!(item_requirement(&Rows, 2, 0, 1, Some((&has, &more))).0, 2);
+        let below = |p: i32| if p == 4 { 30.0 } else { 15.0 };
+        assert_eq!(item_requirement(&Rows, 2, 0, 1, Some((&has, &below))).0, 2);
+        assert_eq!(item_requirement(&Rows, 2, 0, 0, Some((&has_not, &below))).0, 1);
+    }
+
+    /// The switch to magic keeps the value, the material's change with it.
+    #[test]
+    fn get_requirement_0x00755270_the_switch_keeps_the_value() {
+        let has = |a: i32| a == COMBAT_MAGIC;
+        let below = |p: i32| if p == 4 { 30.0 } else { 15.0 };
+        assert_eq!(item_requirement(&Rows, 2, 7, 0, Some((&has, &below))), (4, 22.0));
     }
 
     #[test]
