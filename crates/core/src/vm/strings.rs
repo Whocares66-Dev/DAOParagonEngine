@@ -1946,6 +1946,119 @@ mod tests {
         }
     }
 
+    /// `ScriptCommand::GETVECTORNORMALIZE` (0x0064F1B0) run on one vector, with a string below it: the whole stack.
+    fn vector_normalize_stack(x: f32, y: f32, z: f32) -> Vec<Value> {
+        run(vec![
+            s("below"),
+            Op::Const(Value::Float(x)),
+            Op::Const(Value::Float(y)),
+            Op::Const(Value::Float(z)),
+            Op::Action {
+                command: GET_VECTOR_NORMALIZE,
+                args: 1,
+            },
+            Op::Retn,
+        ])
+    }
+
+    /// `ScriptCommand::GETVECTORNORMALIZE` (0x0064F1B0) run on one vector: the vector it pushes.
+    fn vector_normalize(x: f32, y: f32, z: f32) -> [f32; 3] {
+        match vector_normalize_stack(x, y, z).as_slice() {
+            [_, Value::Float(a), Value::Float(b), Value::Float(c)] => [*a, *b, *c],
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// x, y and z all non-zero: the unit vector of `Vector3::Normalized` (0x00451A30, called at 0x0064F21B), each component
+    /// times the float reciprocal of the length.
+    #[test]
+    fn get_vector_normalize_0x0064f1b0_of_all_non_zero_components_is_the_unit_vector() {
+        let k = 1.0f32 / 13.0;
+        assert_eq!(vector_normalize(3.0, 4.0, 12.0), [k * 3.0, k * 4.0, k * 12.0]);
+        assert_eq!(vector_normalize(-3.0, 4.0, -12.0), [k * -3.0, k * 4.0, k * -12.0]);
+        let third = 1.0f32 / 3.0;
+        assert_eq!(vector_normalize(2.0, 2.0, 1.0), [third * 2.0, third * 2.0, third]);
+    }
+
+    /// Any one component exactly 0 skips the normalize (0x0064F1FA, 0x0064F205, 0x0064F210): the zero vector is pushed,
+    /// so (3, 4, 0) is (0, 0, 0), not (0.6, 0.8, 0).
+    #[test]
+    fn get_vector_normalize_0x0064f1b0_of_any_zero_component_is_the_zero_vector() {
+        assert_eq!(vector_normalize(3.0, 4.0, 0.0), [0.0; 3]);
+        assert_eq!(vector_normalize(0.0, 1.0, 1.0), [0.0; 3]);
+        assert_eq!(vector_normalize(1.0, 0.0, 1.0), [0.0; 3]);
+        assert_eq!(vector_normalize(0.0, 0.0, 0.0), [0.0; 3]);
+    }
+
+    /// `FCOM` finds -0.0 equal to 0: (-0.0, 1, 1) and the like push the zero vector.
+    #[test]
+    fn get_vector_normalize_0x0064f1b0_counts_negative_zero_as_zero() {
+        assert_eq!(vector_normalize(-0.0, 1.0, 1.0), [0.0; 3]);
+        assert_eq!(vector_normalize(1.0, -0.0, 1.0), [0.0; 3]);
+        assert_eq!(vector_normalize(1.0, 1.0, -0.0), [0.0; 3]);
+    }
+
+    /// A NaN compares unordered (C3, C2, C0 set; `TEST AH,0x44` even, `JNP` not taken): it is not zero, the vector goes to
+    /// Normalized, whose NaN squared length is scaled, so the components come out NaN.
+    #[test]
+    fn get_vector_normalize_0x0064f1b0_of_a_nan_component_normalizes_to_nans() {
+        for v in [
+            vector_normalize(f32::NAN, 1.0, 1.0),
+            vector_normalize(1.0, 1.0, f32::NAN),
+        ] {
+            assert!(v.iter().all(|c| c.is_nan()), "{v:?}");
+        }
+    }
+
+    /// All components non-zero but the squared length at or under `NO_DIRECTION_SQUARED`: Normalized answers (1, 0, 0).
+    #[test]
+    fn get_vector_normalize_0x0064f1b0_of_a_tiny_non_zero_vector_is_the_x_axis() {
+        let c = 1.0e-4;
+        assert!(3.0 * c * c <= crate::math::NO_DIRECTION_SQUARED);
+        assert_eq!(vector_normalize(c, c, c), [1.0, 0.0, 0.0]);
+        assert_eq!(vector_normalize(-c, c, -c), [1.0, 0.0, 0.0]);
+    }
+
+    /// One vector (three float cells) replaces the one popped, in either branch; the cell below is left as it was.
+    #[test]
+    fn get_vector_normalize_0x0064f1b0_pushes_one_vector_and_leaves_the_cell_below() {
+        let k = 1.0f32 / 13.0;
+        assert_eq!(
+            vector_normalize_stack(3.0, 4.0, 12.0),
+            [
+                text("below"),
+                Value::Float(k * 3.0),
+                Value::Float(k * 4.0),
+                Value::Float(k * 12.0)
+            ]
+        );
+        assert_eq!(
+            vector_normalize_stack(3.0, 4.0, 0.0),
+            [text("below"), Value::Float(0.0), Value::Float(0.0), Value::Float(0.0)]
+        );
+    }
+
+    /// A top that is not a vector fails StackPopVector (0x0064F1DC): the command fails (-0x27F at 0x0064F1E5) and pushes
+    /// nothing.
+    #[test]
+    fn get_vector_normalize_0x0064f1b0_of_cells_that_are_not_a_vector_fails_and_pushes_nothing() {
+        for top in [Value::Int(0), text("3 4 12")] {
+            let ops = vec![
+                Op::Const(top),
+                Op::Action {
+                    command: GET_VECTOR_NORMALIZE,
+                    args: 1,
+                },
+                Op::Retn,
+            ];
+            let mut world = World::default();
+            let script = Arc::new(Script::assemble("test", ops));
+            let mut machine = Machine::default();
+            assert!(machine.run(&script, &mut Functions::new(&mut world)).is_err());
+            assert!(!machine.stack().iter().any(|v| matches!(v, Value::Float(_))));
+        }
+    }
+
     /// `ScriptCommand::FABS` (0x0064EBD0) run on one float: what it pushes.
     fn fabs(f: f32) -> f32 {
         match run(vec![
