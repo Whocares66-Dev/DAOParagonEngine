@@ -532,12 +532,19 @@ impl Functions<'_> {
             }
             TO_STRING => {
                 // ToString 0x00668F30: an int as "%ld", a float as "%f" (six decimals, cut at 30 characters; `ForScript_FloatToString` 0x004C2B80), an object as
-                // its tag ("" for an id that is no object); any other type, a string too, is the text below.
+                // its tag (the `CCObject`'s +0xB8 string, read at 0x00669037); any other type, a string too, is the text below.
+                // An id `GetGameObjectById` (0x005D5840) finds no object for leaves the empty string (the JZ at 0x0066901F skips
+                // the assign); one it finds that is no `CCObject` (the slot +0x18 cast null at 0x0066902C: the module, an area,
+                // the party) is "OBJECT_INVALID" (0x00B082C0).
                 let v = m.pop()?;
                 let s = match v {
                     Value::Int(i) => i.to_string(),
                     Value::Float(f) => format!("{f:.6}").chars().take(30).collect(),
-                    Value::Object(o) => self.world.get(o).map_or_else(String::new, |o| o.tag.clone()),
+                    Value::Object(o) => match self.world.get(o) {
+                        None => String::new(),
+                        Some(x) if x.kind.is_object() => x.tag.clone(),
+                        Some(_) => "OBJECT_INVALID".to_string(),
+                    },
                     _ => "(can not cast variable to string)".to_string(),
                 };
                 m.push(Value::String(Arc::from(s)));
@@ -3483,5 +3490,82 @@ mod tests {
         assert_eq!(stack, [text("Rex")]);
         assert_eq!(get_name(&mut w, c), stack);
         assert_eq!(w.get(c).unwrap().strings.get("name").map(String::as_str), Some("Rex"));
+    }
+
+    fn to_string(w: &mut World, v: Value) -> Vec<Value> {
+        let hero = w.hero();
+        call(w, hero, TO_STRING, &[v])
+    }
+
+    /// `ScriptCommand::TOSTRING` (0x00668F30): an int is written by `ForScript_IntToString` (0x004C2B10 at 0x00668FE7) as
+    /// its signed decimal text.
+    #[test]
+    fn to_string_0x00668f30_writes_an_int_as_signed_decimal() {
+        let (mut w, _) = world();
+        assert_eq!(to_string(&mut w, Value::Int(65)), [text("65")]);
+        assert_eq!(to_string(&mut w, Value::Int(-7)), [text("-7")]);
+        assert_eq!(to_string(&mut w, Value::Int(i32::MIN)), [text("-2147483648")]);
+    }
+
+    /// 0x00668F30: a float is written by `ForScript_FloatToString` (0x004C2B80 at 0x00668FFF) as "%f", six decimals.
+    #[test]
+    fn to_string_0x00668f30_writes_a_float_with_six_decimals() {
+        let (mut w, _) = world();
+        assert_eq!(to_string(&mut w, Value::Float(1.5)), [text("1.500000")]);
+        assert_eq!(to_string(&mut w, Value::Float(-2.0)), [text("-2.000000")]);
+    }
+
+    /// 0x00668F30: an object that is a `CCObject` (the slot +0x18 cast) answers its tag (+0xB8, read at 0x00669037), not its
+    /// name or resref.
+    #[test]
+    fn to_string_0x00668f30_answers_an_objects_tag() {
+        let (mut w, area) = world();
+        let c = w.add(ObjectType::Creature, "guard_01", "guard", area, Vec3::ZERO);
+        w.get_mut(c).unwrap().strings.insert("name", "Rex".into());
+        let p = w.add(ObjectType::Placeable, "chest_02", "chest", area, Vec3::ZERO);
+        assert_eq!(to_string(&mut w, Value::Object(c)), [text("guard_01")]);
+        assert_eq!(to_string(&mut w, Value::Object(p)), [text("chest_02")]);
+    }
+
+    /// 0x00668F30: an id `GetGameObjectById` (0x005D5840) finds nothing for skips the assign (the JZ at 0x0066901F) and
+    /// pushes the empty string, OBJECT_INVALID too.
+    #[test]
+    fn to_string_0x00668f30_answers_empty_for_an_id_naming_nothing() {
+        let (mut w, _) = world();
+        let none = w.module() + 1000;
+        assert!(w.get(none).is_none());
+        assert_eq!(to_string(&mut w, Value::Object(none)), [text("")]);
+        assert_eq!(to_string(&mut w, Value::Object(OBJECT_INVALID)), [text("")]);
+    }
+
+    /// 0x00668F30: the module, an area and the party are game objects but no `CCObject` (the slot +0x18 cast null, the JZ
+    /// at 0x0066902C): each answers "OBJECT_INVALID" (0x00B082C0), not its tag.
+    #[test]
+    fn to_string_0x00668f30_answers_object_invalid_for_the_module_an_area_and_the_party() {
+        let (mut w, area) = world();
+        let (module, party) = (w.module(), w.party());
+        for o in [module, area, party] {
+            assert!(w.get(o).is_some(), "{o}");
+            assert_eq!(to_string(&mut w, Value::Object(o)), [text("OBJECT_INVALID")], "{o}");
+        }
+    }
+
+    /// 0x00668F30: any type other than int, float and object (the JNZ at 0x00669009), a string or a resource, answers
+    /// "(can not cast variable to string)" (0x00B08328), not its own text.
+    #[test]
+    fn to_string_0x00668f30_refuses_any_other_type() {
+        let (mut w, _) = world();
+        let refusal = [text("(can not cast variable to string)")];
+        assert_eq!(to_string(&mut w, text("x")), refusal);
+        assert_eq!(to_string(&mut w, Value::Resource(Arc::from("r"))), refusal);
+    }
+
+    /// 0x00668F30: one value popped (0x00668F96) and one string pushed (0x00669071); the cell beneath is left under it.
+    #[test]
+    fn to_string_0x00668f30_pops_one_and_pushes_one_string() {
+        let (mut w, _) = world();
+        let hero = w.hero();
+        let stack = crate::test_support::call_counted(&mut w, hero, TO_STRING, &[Value::Int(3), Value::Int(7)], 1);
+        assert_eq!(stack, [Value::Int(7), text("3")]);
     }
 }
