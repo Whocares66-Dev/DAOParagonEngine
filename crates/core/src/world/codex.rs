@@ -688,4 +688,57 @@ mod tests {
         empty.handle_mark_all_codex_as_read_message();
         assert!(!empty.updated);
     }
+
+    /// Each group is refreshed from its entries (RefreshUpdated at 0x006ED703), its stale flag overwritten either way.
+    #[test]
+    fn refresh_codex_updated_refreshes_every_group() {
+        let mut c = journal_of(&[&[true], &[false], &[]]);
+        c.groups[0].updated = false;
+        c.groups[1].updated = true;
+        c.groups[2].updated = true;
+        c.refresh_codex_updated();
+        let flags: Vec<_> = c.groups.iter().map(|g| g.updated).collect();
+        assert_eq!(flags, [true, false, false]);
+    }
+
+    /// The journal reads each group's Updated after its refresh (0x006ED72D after 0x006ED703), not the stale one.
+    #[test]
+    fn refresh_codex_updated_reads_the_groups_after_their_refresh() {
+        let mut c = journal_of(&[&[false], &[true]]);
+        c.groups[1].updated = false;
+        c.updated = false;
+        c.refresh_codex_updated();
+        assert!(c.updated);
+
+        let mut c = journal_of(&[&[false], &[false]]);
+        c.groups[0].updated = true;
+        c.refresh_codex_updated();
+        assert!(!c.updated);
+    }
+
+    /// With no group Updated the journal's flag is cleared, even set before (0x006ED6CC starts false, 0x006ED753 stores it).
+    #[test]
+    fn refresh_codex_updated_clears_the_journal_when_no_group_is_updated() {
+        let mut c = journal_of(&[&[false, false], &[]]);
+        assert!(c.updated);
+        c.refresh_codex_updated();
+        assert!(!c.updated);
+    }
+
+    /// A journal of no groups skips the loop (0x006ED6E0) and ends not Updated.
+    #[test]
+    fn refresh_codex_updated_clears_a_journal_of_no_groups() {
+        let mut c = journal_of(&[]);
+        c.refresh_codex_updated();
+        assert!(!c.updated);
+    }
+
+    /// The refresh writes no entry: each keeps its own Updated (the only store is the journal's, 0x006ED753).
+    #[test]
+    fn refresh_codex_updated_leaves_the_entries_flags_alone() {
+        let mut c = journal_of(&[&[true, false], &[false, true]]);
+        c.refresh_codex_updated();
+        let flags: Vec<_> = c.groups.iter().flat_map(|g| &g.entries).map(|e| e.updated).collect();
+        assert_eq!(flags, [true, false, false, true]);
+    }
 }
