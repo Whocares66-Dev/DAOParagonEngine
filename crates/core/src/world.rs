@@ -10064,4 +10064,65 @@ mod saved_tests {
         assert!((Object::loaded_facing(tilted) - 40.0).abs() < 1e-3);
         assert_eq!(Object::loaded_facing(tilted), tilted.y_axis().to_angle());
     }
+
+    /// `CCModule::SetNamedSlot` (0x00602650): the entry holds the tag and the object's id (0x006026CC), so the object is
+    /// found by its tag once its tag is set.
+    #[test]
+    fn set_named_slot_0x00602650_lists_the_object_under_its_tag() {
+        let mut w = World::default();
+        let a = w.add(ObjectType::Placeable, "first", "p", w.module(), Vec3::ZERO);
+        w.retag(a, "chest");
+        assert_eq!(w.by_tag("chest", 0), Some(a));
+        assert_eq!(w.tagged("chest"), vec![a]);
+    }
+
+    /// The entry goes in at its tag's lower bound (`FindTagIndex` 0x005FF370, inserted at 0x00602724): before every entry
+    /// of the same tag, so the newest is found first and the older after it.
+    #[test]
+    fn set_named_slot_0x00602650_puts_the_newest_first_among_equal_tags() {
+        let mut w = World::default();
+        let a = w.add(ObjectType::Creature, "guard", "a", w.module(), Vec3::ZERO);
+        let b = w.add(ObjectType::Creature, "guard", "b", w.module(), Vec3::ZERO);
+        assert_eq!(w.tagged("guard"), vec![b, a]);
+        w.retag(a, "guard");
+        assert_eq!(w.by_tag("guard", 0), Some(a));
+        assert_eq!(w.by_tag("guard", 1), Some(b));
+        assert_eq!(w.by_tag("guard", 2), None);
+    }
+
+    /// `ECString::Left` with 0x40 (0x00602689..0x00602699): only the tag's first 64 units are kept, so two tags agreeing
+    /// in them are one key, the newer first, and a longer tag is found by its first 64 units.
+    #[test]
+    fn set_named_slot_0x00602650_keeps_the_first_64_units_of_the_tag() {
+        let mut w = World::default();
+        let base = "t".repeat(TAG_INDEX_UNITS);
+        let a = w.add(ObjectType::Placeable, &format!("{base}x"), "a", w.module(), Vec3::ZERO);
+        let b = w.add(ObjectType::Placeable, &format!("{base}yz"), "b", w.module(), Vec3::ZERO);
+        assert_eq!(w.tagged(&base), vec![b, a]);
+        assert_eq!(w.by_tag(&format!("{base}x"), 0), Some(b));
+        assert_eq!(w.by_tag(&"t".repeat(TAG_INDEX_UNITS - 1), 0), None);
+    }
+
+    /// `FindTagIndex` (0x005FF370) compares the raw units: a tag that differs only by case is another key.
+    #[test]
+    fn set_named_slot_0x00602650_files_the_tag_with_its_case() {
+        let mut w = World::default();
+        let a = w.add(ObjectType::Placeable, "p", "a", w.module(), Vec3::ZERO);
+        w.retag(a, "Chest");
+        assert_eq!(w.by_tag("Chest", 0), Some(a));
+        assert_eq!(w.by_tag("chest", 0), None);
+        assert_eq!(w.by_tag("CHEST", 0), None);
+    }
+
+    /// A tag no entry has (the lower bound at the count, pushed at the end, 0x0060271C..0x00602730) is still listed, and
+    /// the entries already there keep their place.
+    #[test]
+    fn set_named_slot_0x00602650_lists_a_tag_no_entry_has() {
+        let mut w = World::default();
+        let a = w.add(ObjectType::Placeable, "aaa", "a", w.module(), Vec3::ZERO);
+        let b = w.add(ObjectType::Placeable, "p", "b", w.module(), Vec3::ZERO);
+        w.retag(b, "zzz");
+        assert_eq!(w.by_tag("zzz", 0), Some(b));
+        assert_eq!(w.by_tag("aaa", 0), Some(a));
+    }
 }
