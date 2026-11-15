@@ -787,6 +787,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00650F90,ScriptCommand::GETAREAFROMLOCATION,changed,False,,b10-1115-004305-44076,0.52,1.6
 0x00651000,ScriptCommand::SETLOCATIONAREA,changed,True,,b3-1115-012421-44076,1.56,2.8
 0x00651090,ScriptCommand::ISCOMMANDPLAYERISSUED,changed,False,,b10-1115-004305-44076,0.49,1.1
+0x006510F0,ScriptCommand::CLEARAMBIENTDIALOGS,changed,False,,b3-1115-103231-49640,0.46,1.4
 0x00651150,ScriptCommand::PopEquipSlotAndWeaponSet,changed,False,,b10-1115-004305-44076,0.59,1.4
 0x00651190,ScriptCommand::STOPSOUND,changed,False,,b8-1115-081337-49640,0.44,1.3
 0x00651240,ScriptCommand::PLAYCUTSCENE,changed,False,,b12-1114-231232-44076,0.42,1.4
@@ -864,6 +865,11 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00657D80,ScriptCommand::ISSTRINGEMPTY,changed,False,,b3-1115-030815-33612,1.63,1.6
 0x00657E40,ScriptCommand::SIGNALEVENT,changed,True,,b5-1115-091640-49640,2.89,5.7
 0x00657F30,ScriptCommand::DELAYEVENT,changed,True,,b5-1115-091640-49640,2.37,4.2
+0x006580D0,ScriptCommand::EVENT,changed,False,,b8-1115-101626-49640,3.15,2.7
+0x006581B0,ScriptCommand::ISEVENTVALID,changed,False,,b8-1115-101626-49640,3.53,2.6
+0x00658210,ScriptCommand::GETCURRENTEVENT,changed,True,,b8-1115-101626-49640,1.45,2.7
+0x006582A0,ScriptCommand::GETEVENTCREATOR,changed,False,,b8-1115-101626-49640,2.28,2.2
+0x00658310,ScriptCommand::SETEVENTCREATOR,changed,True,,b8-1115-101626-49640,1.31,1.9
 0x00658470,ScriptCommand::GETEVENTLOCATION,changed,True,,b4-1115-030320-33612,1.73,3.8
 0x006585F0,ScriptCommand::SETEVENTLOCATION,changed,False,,b4-1115-030320-33612,2.85,1.8
 0x00658AA0,ScriptCommand::SETEVENTSCRIPT,changed,True,,b4-1115-030320-33612,1.69,3.4
@@ -958,6 +964,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0065D770,ScriptCommand::GETITEMHERALDRY,changed,False,,b8-1115-035422-33612,0.63,2.2
 0x0065D7D0,ScriptCommand::SETITEMHERALDRY,changed,True,,b1-1114-225637-44076,3.35,7.5
 0x0065D8A0,ScriptCommand::LOADITEMSFROMTEMPLATE,changed,False,,b12-1114-232930-44076,0.51,1.1
+0x0065D9A0,ScriptCommand::BEGINCONVERSATION,changed,True,,b3-1115-103231-49640,2.38,4.6
 0x0065DB60,ScriptCommand::HASCONVERSATION,changed,False,,b3-1115-071102-49640,0.66,1.5
 0x0065DBD0,ScriptCommand::GETCONVERSATIONENTRYPARAMETER,changed,False,,b11-1115-075504-49640,0.55,1.0
 0x0065DC00,ScriptCommand::DIALOGISAMBIENT,changed,False,,b11-1115-075504-49640,0.51,0.9
@@ -1261,6 +1268,9 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x006882C0,CCArea::ReadFromSave,cannot,False,,b4-1114-210318-44076,1.91,3.0
 0x0068B1B0,CCArea::Load,changed,True,,b2-1115-080024-49640,5.63,10.4
 0x0068CC30,GameModeDialog::IsParticipant,changed,True,,b11-1115-062743-49640,2.57,6.7
+0x0068D260,ConversationData::HandleMessage_SelectResponseMessage,same,False,,b3-1115-103231-49640,0.28,0.8
+0x0068D840,Conversation::GetLine,same,False,,b3-1115-103231-49640,0.17,0.6
+0x0068F420,GameModeDialog::ResetConversationState,changed,False,,b3-1115-103231-49640,0.77,1.9
 0x0068F7A0,GameModeDialog::ReactivateHostiles,changed,True,,b1-1115-083101-49640,1.47,2.9
 0x006910D0,GameModeDialog::Leave,changed,False,,b1-1115-083101-49640,1.7,5.1
 0x00691F40,GameModeCutscene::MarkFinished,changed,False,,b1-1115-083101-49640,0.89,2.5
@@ -2318,6 +2328,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00762990,ItemLocation::MoveItemTo,changed,False,,b5-1114-175528-32464,0.78,2.1
 0x00762B90,ItemLocation::AddItemTo,same,False,,by-hand-1114,0.0,0.0
 0x00762C40,ItemLocation::MoveItemToSlot,changed,True,,b5-1114-175528-32464,5.68,8.8
+0x00762D60,ItemLocation::MoveItemList,changed,False,,b7-1115-103838-49640,0.61,1.7
 0x00762E90,ItemLocation::MoveAllItems,same,False,,by-hand-1114,0.0,0.0
 0x00762FB0,ItemMove::MoveItemsTo,same,False,,by-hand-1114,0.0,0.0
 0x00763070,ItemPossessor::TakeItemsByTag,changed,False,,b8-1115-091519-49640,0.43,1.3
@@ -2326,6 +2337,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00763240,ItemPossessor::RaiseInventoryRemovedEvent,changed,False,,b3-1115-043020-49640,0.77,2.5
 0x00763390,ItemPossessor::OnItemAdded,same,False,,by-hand-1114,0.0,0.0
 0x007633C0,ItemPossessor::OnItemRemoved,changed,True,,b3-1114-180340-32464,1.41,4.3
+0x007633F0,ScriptBackend::ForScript_MoveItem,changed,False,,b7-1115-103838-49640,0.37,1.2
 0x007634B0,ScriptBackend::ForScript_MoveItemList,changed,False,,b3-1115-043020-49640,0.92,2.1
 0x00763570,ScriptBackend::ForScript_MoveAllItems,changed,True,,b8-1115-091519-49640,3.56,6.1
 0x00763A00,PlayerSteering::ReadInput,changed,True,,b7-1115-002102-44076,1.7,4.0
@@ -2789,6 +2801,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x007EB510,Store::SaveToStruct,changed,True,,b2-1115-080024-49640,1.78,5.0
 0x007EB6F0,Store::GetSellPrice,same,False,,by-hand-1114,0.0,0.0
 0x007EB770,Store::GetBuyPrice,same,False,,by-hand-1114,0.0,0.0
+0x007EB9D0,Store::HandleMessage_OpenStoreMessage,changed,False,,b7-1115-103838-49640,0.58,1.6
 0x007EBD00,Store::WillBuy,changed,False,,b12-1115-032421-33612,0.56,1.9
 0x007EBDD0,Store::ReadFields,changed,True,,b12-1115-032421-33612,1.54,3.4
 0x007EC0B0,Store::LoadFromStruct,changed,True,,b3-1115-092409-49640,2.63,5.6

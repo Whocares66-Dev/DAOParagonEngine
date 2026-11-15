@@ -1497,6 +1497,22 @@ mod tests {
         assert_eq!(s.world.get(sword).unwrap().item.as_ref().unwrap().owner, hero);
     }
 
+    /// `ForScript_MoveItem` 0x007633F0 hands `MoveItemToSlot` (0x00763462) the item itself, with no count: the whole
+    /// stack leaves the chest for the receiver, none of it left behind.
+    #[test]
+    fn for_script_move_item_0x007633f0_moves_the_whole_stack() {
+        let mut s = scene();
+        let (hero, chest) = (s.hero, s.chest);
+        let arrows = s.give(chest, "arrows", 5);
+        let before = s.stack(arrows);
+        let (loot, _) = s.with(|f| acquire_item(f, hero, arrows));
+        assert_eq!(loot.moved, [arrows]);
+        assert!(!loot.failed);
+        assert_eq!(s.world.get(hero).unwrap().inventory, [arrows]);
+        assert!(s.world.get(chest).unwrap().inventory.is_empty());
+        assert_eq!(s.stack(arrows), before);
+    }
+
     /// `CCCreature::HandleMessage_AcquireItemMessage` (0x006A70E0): the move runs under the flags 0x424 (0x006A7184): the
     /// holder's INVENTORY_REMOVED runs at once with the item already gone from it, and the flags are put back after
     /// (0x006A729B).
