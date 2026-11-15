@@ -1363,12 +1363,23 @@ mod tests {
         let mut s = paying_store(-1);
         let (store, hero) = (s.store, s.hero);
         let made = swords(&mut s, hero, &[7.0, 9.0, 7.0, 7.0]);
+        // The backpack's own order, which the walk follows (not the order the swords were made in).
+        let list = s.world.backpack(hero).to_vec();
+        let group: Vec<u32> = list.iter().copied().filter(|i| *i != made[1]).collect();
+        // The message names the group's last item in the list: the walk still starts at the list's start.
+        let named = *group.last().unwrap();
         assert!(
-            s.with(|f| handle_message_sell_item_message(f, store, hero, made[3], 2))
+            s.with(|f| handle_message_sell_item_message(f, store, hero, named, 2))
                 .is_ok()
         );
-        assert_eq!(s.world.backpack(store), [made[0], made[2]]);
-        assert_eq!(s.world.backpack(hero), [made[1], made[3]]);
+        let mut sold = s.world.backpack(store).to_vec();
+        sold.sort_unstable();
+        let mut first_two = group[..2].to_vec();
+        first_two.sort_unstable();
+        assert_eq!(sold, first_two);
+        let kept: Vec<u32> = list.iter().copied().filter(|i| !first_two.contains(i)).collect();
+        assert_eq!(s.world.backpack(hero), kept);
+        assert!(kept.contains(&made[1]) && kept.contains(&named));
         assert_eq!(s.purse(), 1014);
     }
 
@@ -1407,12 +1418,14 @@ mod tests {
         let mut s = paying_store(10);
         let (store, hero) = (s.store, s.hero);
         let made = swords(&mut s, hero, &[7.0, 7.0, 7.0]);
+        // The walk follows the backpack's own order: its first item is the one sold.
+        let list = s.world.backpack(hero).to_vec();
         assert_eq!(
             s.with(|f| handle_message_sell_item_message(f, store, hero, made[0], 3)),
             Err(Refused::WillNotBuy)
         );
-        assert_eq!(s.world.backpack(store), [made[0]]);
-        assert_eq!(s.world.backpack(hero), [made[1], made[2]]);
+        assert_eq!(s.world.backpack(store), [list[0]]);
+        assert_eq!(s.world.backpack(hero), &list[1..]);
         assert_eq!((s.gold(), s.purse()), (3, 1007));
     }
 
