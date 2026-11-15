@@ -129,7 +129,7 @@ const MARGIN: i32 = 2;
 /// whatever it held).
 const MIN_RADIUS: f32 = 1e-6;
 /// The squared distance from a ring's centre at or below which `MarkPerceivedBody` leaves a body's point where it is (the
-/// float at 0x00B23120, compared at 0x007CC95E).
+/// float at 0x00B23120, compared at 0x007CC95E; [`Ring::mark_perceived_body`]).
 const NEAR_CENTRE: f32 = 1e-6;
 
 /// `MeleeRing::ClampRadius` (0x007CACE0): a radius below [`MIN_RADIUS`] is raised to it; one at or above it, or NaN (the
@@ -214,10 +214,12 @@ impl Ring {
         place_free(disabled[p], self.near[p], holders, attacker, near_ok)
     }
 
-    /// A perceived body on place `p` at `distance` from the centre: the nearer keeps the place, and
-    /// any claim or margin there is gone (`0x007CC870`).
+    /// A perceived body on place `p` at `distance` from the centre (`MarkPerceivedBody` 0x007CC870): it takes a place no body
+    /// stands on whatever its distance (0x007CCA61 `CMP [ECX+0xC], -1`), or one whose body is farther (0x007CCA66..0x007CCA70:
+    /// strictly, so the body marked first keeps a tie; a distance not a number takes no held place), and any claim, margin and
+    /// guard mark there is gone either way (0x007CCA80..0x007CCA86).
     fn mark_body(&mut self, p: usize, who: u32, distance: f32) {
-        if distance < self.body_distance[p] {
+        if self.body[p] == OBJECT_INVALID || distance < self.body_distance[p] {
             self.body[p] = who;
             self.body_distance[p] = distance;
         }
@@ -254,22 +256,38 @@ impl Ring {
     }
 
     /// `MeleeRing::MarkPerceivedBody` (0x007CC870) of one perceived creature at `at`, `space` its PersonalSpace: its old marks
-    /// taken off first (`ClearBody`, 0x007CC8A5), then the places [`body_places`] lists for it (none: nothing more,
-    /// 0x007CCA1F) each taking it where it is nearer the centre than the body there (0x007CCA64, 0x007CCA70), every listed
-    /// place losing its claim, margin and guard marks, and its guard marks (`MarkMargin` 0x007CB920) on the free places
-    /// beyond a span of the list's count n, symmetric about the place of the unadjusted point, h = (n - 1) >> 1: from p - h
-    /// - 1 and p + h + 1, `MARGIN` places outward each.
+    /// taken off first (`ClearBody`, 0x007CC8A5); its point at the ring's height (`PointAtRingHeight` 0x007CAF30) and its
+    /// distance from the centre; inside the stored radius and more than a millimetre from the centre the point is put on the
+    /// radius; then the places [`body_places`] lists for that point (none: nothing more, 0x007CCA1F) each take it where no
+    /// body stands or it is nearer the centre than the body there ([`Ring::mark_body`]), every listed place losing its claim,
+    /// margin and guard marks, and its guard marks (`MarkMargin` 0x007CB920) on the free places beyond a span of the list's
+    /// count n, symmetric about the place of the point as it stood (not put on the radius), h = (n - 1) >> 1: from p - h - 1
+    /// and p + h + 1, `MARGIN` places outward each.
     fn mark_perceived_body(&mut self, g: &Geom, who: u32, at: Vec3, space: f32) {
         self.clear_body(who);
         let centre = g.centre.xy();
-        let run = body_places(centre, g.radius, at.xy(), space, &self.near);
+        let level = Vec3::new(at.x, at.y, g.centre.z);
+        // The point less the centre (`SUBPS` 0x007CC8C2), its squares summed on the x87 stack and stored as a float
+        // (0x007CC8EB), the root stored as a float (0x007CC8F8): `distance_squared` and `distance` as they work it.
+        let squared = level.distance_squared(g.centre);
+        let distance = level.distance(g.centre);
+        // Put on the radius only where the distance is below the stored radius (0x007CC92D `FCOMPP`, `TEST AH, 0x41`: not on
+        // it, not a number) and the squared distance, summed again the same way (0x007CC956), above 1e-6 (0x007CC95E): the
+        // centre plus the radius times the difference made unit (`Vector3::Normalized` 0x00451A30), each product stored as a
+        // float (0x007CC993..0x007CC9A3) and added to the centre (`ADDPS` 0x007CC9C4).
+        let point = if distance < g.radius && squared > NEAR_CENTRE {
+            g.centre + (level - g.centre).normalized() * g.radius
+        } else {
+            level
+        };
+        let run = body_places(centre, g.radius, point.xy(), space, &self.near);
         if run.is_empty() {
             return;
         }
-        let distance = (at.x - centre.x).hypot(at.y - centre.y);
         for &p in &run {
             self.mark_body(p, who, distance);
         }
+        // `PlaceOfPoint` (0x007CCA98) of the point at the ring's height as it stood (ESP+0x54, the `PointAtRingHeight` result).
         let place = place_of_point(centre, at.xy()) as i32;
         let h = (run.len() as i32 - 1) >> 1;
         // 0x007CCA9D to 0x007CCAB3. The run ends where a place faces away, about a quarter turn each way, so h is near 10 at
@@ -957,9 +975,10 @@ pub fn place_of_point(centre: Vec2, at: Vec2) -> u32 {
     floor_to_place(bearing(at.x - centre.x, at.y - centre.y))
 }
 
-/// The places a body covers (`MeleeRing::PlacesCoveredBy` `0x007CC730`): inside the radius its centre is put ON the radius;
-/// then none unless that point is, in x and y, within the ring's stored radius plus `width` (its PersonalSpace) of the
-/// ring's centre, the bound included (`0x004EB340`); else the place under its bearing and the ones up and down from it, each way until a place
+/// The places a body at `point` covers (`MeleeRing::PlacesCoveredBy` `0x007CC730`), `point` as `MarkPerceivedBody` (0x007CC870,
+/// [`Ring::mark_perceived_body`]) hands it, already put on the radius where it lay inside: none unless the point is, in x and
+/// y, within the ring's stored radius plus `width` (its PersonalSpace) of the ring's centre, the bound included
+/// (`0x004EB340`); else the place under its bearing and the ones up and down from it, each way until a place
 /// is turned away by `0x007CB700` (normalize(the place's middle, `0x007CB620`: the mean of its two vertices) against
 /// normalize(the point less the ring's centre): a negative dot product) or by `0x007CB790` (not covered: the body's circle,
 /// `width` about the point, meets none of the edges of the triangle of the ring's centre and the place's two vertices,
@@ -967,23 +986,13 @@ pub fn place_of_point(centre: Vec2, at: Vec2) -> u32 {
 /// point is not inside that triangle, `point_in_triangle`). Each way also stops at a near-only place (+9); the place under the
 /// bearing is taken whatever it is. The walk has no cap: with every place covered it lists up to 2n - 1 places, repeats and
 /// all. The places in the walk's order: the place under the bearing, the up run, then the down run.
-fn body_places(centre: Vec2, radius: f32, at: Vec2, width: f32, near: &[bool; PLACES]) -> Vec<usize> {
-    let (dx, dy) = (at.x - centre.x, at.y - centre.y);
-    let d = dx.hypot(dy);
-    // `MarkPerceivedBody` (0x007CC870) puts the point on the radius only when it lies inside it (0x007CC934) and its squared
-    // distance from the centre, at the ring's height, is above 1e-6 (0x007CC969 against the float at 0x00B23120): a body
-    // within a millimetre of the centre stays where it is.
-    let point = if d < radius && dx * dx + dy * dy > NEAR_CENTRE {
-        Vec2::new(centre.x + dx / d * radius, centre.y + dy / d * radius)
-    } else {
-        at
-    };
+fn body_places(centre: Vec2, radius: f32, point: Vec2, width: f32, near: &[bool; PLACES]) -> Vec<usize> {
     // `PlacesCoveredBy` tests the point it is given (0x007CC74A), the one `MarkPerceivedBody` has put on the radius or left
     // where it stands (0x007CC9F5), against the ring's stored radius plus the body's width (0x004EB340).
     if !point.within_radius(width, centre, radius) {
         return Vec::new();
     }
-    // `PlaceOfPoint` (0x007CAF60) of the point the walk is given (on the radius, or left within a millimetre of the centre).
+    // `PlaceOfPoint` (0x007CAF60) of the point the walk is given.
     let c = place_of_point(centre, point) as i32;
     let n = PLACES as i32;
     // `PlaceFacesAway` (0x007CB700) of the point at the ring's height, then `PlaceCoveredBy` (0x007CB790).
@@ -2471,16 +2480,18 @@ mod tests {
         assert!(run.is_empty(), "{run:?}");
         let run = body_places(Vec2::new(0.0, 0.0), 1.65, Vec2::new(0.0, 1.99), 0.35, &[false; PLACES]);
         assert!(run.contains(&0), "{run:?}");
-        // Inside the radius: on the radius, the same places as a body standing on it.
-        let inside = body_places(Vec2::new(0.0, 0.0), 1.65, Vec2::new(0.0, 0.5), 0.35, &[false; PLACES]);
+        // Inside the radius `MarkPerceivedBody` (0x007CC870) puts it on the radius: the same places as a body standing on it.
+        let geom = plain_geom(Vec3::ZERO, 1.65);
+        let mark = |at: Vec3, width: f32| {
+            let mut ring = Ring::default();
+            ring.mark_perceived_body(&geom, 7, at, width);
+            bodies_of(&ring, 7)
+        };
+        let inside = mark(Vec3::new(0.0, 0.5, 0.0), 0.35);
         assert!(inside.contains(&0), "{inside:?}");
-        assert_eq!(
-            inside,
-            body_places(Vec2::new(0.0, 0.0), 1.65, Vec2::new(0.0, 1.65), 0.35, &[false; PLACES])
-        );
+        assert_eq!(inside, mark(Vec3::new(0.0, 1.65, 0.0), 0.35));
         // The point on the radius is the one tested: 0.5 m from the centre is within 1.65 - 0.25, the radius is not.
-        let run = body_places(Vec2::new(0.0, 0.0), 1.65, Vec2::new(0.0, 0.5), -0.25, &[false; PLACES]);
-        assert!(run.is_empty(), "{run:?}");
+        assert!(mark(Vec3::new(0.0, 0.5, 0.0), -0.25).is_empty());
         // A body not within the bound covers nothing and marks nothing.
         let mut world = World::default();
         let target = creature(&mut world, Vec3::new(0.0, 0.0, 0.0));
@@ -6665,6 +6676,208 @@ mod tests {
                 assert!(run.len() < PLACES, "bearing {k}: {run:?}");
             }
         }
+    }
+
+    /// A ring of stored `radius` about `centre`, open all round, of no crust node.
+    fn plain_geom(centre: Vec3, radius: f32) -> Geom {
+        Geom {
+            centre,
+            radius,
+            data: RingData {
+                space: 0.0,
+                offset: 0.0,
+                start: 0.0,
+                end: 0.0,
+                always: false,
+                crust: 0,
+            },
+        }
+    }
+
+    /// The places `who` stands on as a body (+0xC), in place order.
+    fn bodies_of(ring: &Ring, who: u32) -> Vec<usize> {
+        (0..PLACES).filter(|&p| ring.body[p] == who).collect()
+    }
+
+    /// The places whose guard mark (+0x14) is `who`, in place order.
+    fn guards_of(ring: &Ring, who: u32) -> Vec<usize> {
+        (0..PLACES).filter(|&p| ring.guard[p] == who).collect()
+    }
+
+    /// Fixture: the body marked in the `MarkPerceivedBody` tests, and another.
+    const WHO: u32 = 7;
+    const OTHER: u32 = 8;
+
+    /// The [`COVER_RADIUS`] ring about the origin.
+    fn cover_geom() -> Geom {
+        plain_geom(Vec3::ZERO, COVER_RADIUS)
+    }
+
+    /// 0x007CC8A5: `ClearBody` runs first: the body's old places (20, 21) and its guard mark (25) go before it is marked at
+    /// the north again, and another body's place stays.
+    #[test]
+    fn mark_perceived_body_0x007cc870_clears_the_bodys_old_marks_first() {
+        let mut ring = Ring::default();
+        for p in [20, 21] {
+            ring.body[p] = WHO;
+            ring.body_distance[p] = 1.5;
+        }
+        ring.guard[25] = WHO;
+        ring.body[30] = OTHER;
+        ring.body_distance[30] = 1.5;
+        ring.mark_perceived_body(&cover_geom(), WHO, COVER_MID_0.extend(0.0), COVER_WIDTH);
+        assert_eq!(bodies_of(&ring, WHO), [0, 1, PLACES - 1]);
+        assert!(!guards_of(&ring, WHO).contains(&25));
+        assert_eq!(ring.body_distance[20], NO_BODY);
+        assert_eq!(bodies_of(&ring, OTHER), [30]);
+    }
+
+    /// 0x007CCA1F: a body out of reach (5 m off a ring of 1.65 for a width of 0.35) lists no place and marks none, its guard
+    /// marks too; its old marks are cleared all the same.
+    #[test]
+    fn mark_perceived_body_0x007cc870_a_body_covering_nothing_marks_nothing() {
+        let mut ring = Ring::default();
+        ring.body[3] = WHO;
+        ring.body_distance[3] = 1.5;
+        ring.guard[6] = WHO;
+        ring.claim[0] = OTHER;
+        ring.mark_perceived_body(&cover_geom(), WHO, Vec3::new(0.0, 5.0, 0.0), COVER_WIDTH);
+        assert!(bodies_of(&ring, WHO).is_empty());
+        assert!(guards_of(&ring, WHO).is_empty());
+        assert_eq!(ring.claim[0], OTHER, "nothing listed, nothing freed");
+    }
+
+    /// 0x007CC92D..0x007CC9C7: a body inside the stored radius, beyond a millimetre of the centre, is tested on the radius
+    /// along its bearing: deep inside or on the circle, it covers the same places.
+    #[test]
+    fn mark_perceived_body_0x007cc870_a_body_inside_is_tested_on_the_radius() {
+        let dir = Vec3::new(0.6, 0.8, 0.0);
+        let places = |at: Vec3| {
+            let mut ring = Ring::default();
+            ring.mark_perceived_body(&cover_geom(), WHO, at, COVER_WIDTH);
+            bodies_of(&ring, WHO)
+        };
+        let on = places(dir * COVER_RADIUS);
+        assert!(!on.is_empty());
+        assert_eq!(places(dir * 0.5), on);
+        assert_eq!(places(dir * 0.01), on);
+        // Tested where it stood, 0.5 m out with a width of 0.35, it would cover fewer: the walk is given the moved point.
+        assert_ne!(
+            body_places(
+                Vec2::new(0.0, 0.0),
+                COVER_RADIUS,
+                (dir * 0.5).xy(),
+                COVER_WIDTH,
+                &[false; PLACES]
+            ),
+            on
+        );
+    }
+
+    /// 0x007CC934, 0x007CC969: a body beyond the radius, or within a millimetre of the centre, is tested where it stands, at
+    /// the ring's height (`PointAtRingHeight` 0x007CAF30: a ring centred 3 m up takes a body on the ground as level with it).
+    /// On the centre it faces +x, the east half.
+    #[test]
+    fn mark_perceived_body_0x007cc870_a_body_outside_or_on_the_centre_stays_where_it_is() {
+        let outside = Vec2::new(0.15, 2.2);
+        let mut ring = Ring::default();
+        ring.mark_perceived_body(&cover_geom(), WHO, outside.extend(0.0), COVER_WIDTH);
+        let want = body_places(
+            Vec2::new(0.0, 0.0),
+            COVER_RADIUS,
+            outside,
+            COVER_WIDTH,
+            &[false; PLACES],
+        );
+        let mut want_sorted = want.clone();
+        want_sorted.sort_unstable();
+        assert_eq!(bodies_of(&ring, WHO), want_sorted);
+        let raised = plain_geom(Vec3::new(2.0, -1.0, 3.0), COVER_RADIUS);
+        let mut ring = Ring::default();
+        ring.mark_perceived_body(&raised, WHO, Vec3::new(2.15, 0.9, 0.0), COVER_WIDTH);
+        assert_eq!(bodies_of(&ring, WHO), [0, 1, PLACES - 1]);
+        let mut ring = Ring::default();
+        ring.mark_perceived_body(&cover_geom(), WHO, Vec3::ZERO, COVER_WIDTH);
+        assert_eq!(bodies_of(&ring, WHO), (0..PLACES / 2).collect::<Vec<_>>());
+    }
+
+    /// 0x007CCA61..0x007CCA78: an empty place (body -1) takes the body whatever distance it holds; a place whose body is
+    /// farther takes it too; the distance stored is the body's own in plan (its squares summed and the root, each stored as
+    /// a float), not the radius it was tested on.
+    #[test]
+    fn mark_perceived_body_0x007cc870_an_empty_or_farther_place_takes_the_body_at_its_own_distance() {
+        let mut ring = Ring::default();
+        ring.body_distance[0] = 0.5;
+        ring.body[1] = OTHER;
+        ring.body_distance[1] = 3.0;
+        let at = Vec3::new(0.15, 1.9, 0.0);
+        ring.mark_perceived_body(&cover_geom(), WHO, at, COVER_WIDTH);
+        let squared = (f64::from(at.y) * f64::from(at.y) + f64::from(at.x) * f64::from(at.x)) as f32;
+        let distance = f64::from(squared).sqrt() as f32;
+        for p in [0, 1] {
+            assert_eq!(ring.body[p], WHO, "place {p}");
+            assert_eq!(ring.body_distance[p].to_bits(), distance.to_bits(), "place {p}");
+        }
+        let mut ring = Ring::default();
+        ring.mark_perceived_body(&cover_geom(), WHO, Vec3::new(0.0, 0.5, 0.0), COVER_WIDTH);
+        assert_eq!(ring.body_distance[0], 0.5);
+    }
+
+    /// 0x007CCA6D: the compare is strict: a place whose body is as near keeps it (the body marked first wins), as does one
+    /// whose body is nearer.
+    #[test]
+    fn mark_perceived_body_0x007cc870_a_body_as_near_or_nearer_keeps_its_place() {
+        let at = COVER_MID_0.extend(0.0);
+        let distance = at.distance(Vec3::ZERO);
+        let mut ring = Ring::default();
+        ring.body[0] = OTHER;
+        ring.body_distance[0] = distance;
+        ring.body[1] = OTHER;
+        ring.body_distance[1] = 1.0;
+        ring.mark_perceived_body(&cover_geom(), WHO, at, COVER_WIDTH);
+        assert_eq!((ring.body[0], ring.body_distance[0]), (OTHER, distance));
+        assert_eq!((ring.body[1], ring.body_distance[1]), (OTHER, 1.0));
+        assert_eq!(bodies_of(&ring, WHO), [PLACES - 1]);
+    }
+
+    /// 0x007CCA80..0x007CCA86: every listed place loses its claim, margin and guard marks, a place a nearer body keeps
+    /// included; a place not listed keeps its marks.
+    #[test]
+    fn mark_perceived_body_0x007cc870_every_listed_place_loses_its_claim_margin_and_guard() {
+        let mut ring = Ring::default();
+        ring.body[0] = OTHER;
+        ring.body_distance[0] = 1.0;
+        for p in [0, 1, 10] {
+            ring.claim[p] = 3;
+            ring.margin[p] = 4;
+            ring.guard[p] = 5;
+        }
+        ring.mark_perceived_body(&cover_geom(), WHO, COVER_MID_0.extend(0.0), COVER_WIDTH);
+        for p in [0, 1] {
+            assert_eq!(
+                (ring.claim[p], ring.margin[p], ring.guard[p]),
+                (OBJECT_INVALID, OBJECT_INVALID, OBJECT_INVALID),
+                "{p}"
+            );
+        }
+        assert_eq!(ring.body[0], OTHER);
+        assert_eq!((ring.claim[10], ring.margin[10], ring.guard[10]), (3, 4, 5));
+    }
+
+    /// 0x007CCA91..0x007CCAB3: the guard marks go `MARGIN` places outward from p - h - 1 and p + h + 1, p the place under the
+    /// point, h = (n - 1) >> 1: three places listed about place 0 give h = 1, so places 38, 37 and 2, 3; a place another body
+    /// guards keeps its mark (`MarkMargin` 0x007CB920 writes only a free guard).
+    #[test]
+    fn mark_perceived_body_0x007cc870_guards_the_places_beyond_the_run() {
+        let mut ring = Ring::default();
+        ring.mark_perceived_body(&cover_geom(), WHO, COVER_MID_0.extend(0.0), COVER_WIDTH);
+        assert_eq!(bodies_of(&ring, WHO).len(), 3);
+        assert_eq!(guards_of(&ring, WHO), [2, 3, PLACES - 3, PLACES - 2]);
+        let mut ring = Ring::default();
+        ring.guard[3] = OTHER;
+        ring.mark_perceived_body(&cover_geom(), WHO, COVER_MID_0.extend(0.0), COVER_WIDTH);
+        assert_eq!(guards_of(&ring, WHO), [2, PLACES - 3, PLACES - 2]);
+        assert_eq!(ring.guard[3], OTHER);
     }
 
     /// `Claim` (0x007CC2B0, 0x007CC4B5 to 0x007CC4C6) hands `MarkClaimMargin` (0x007CB870) the place below its run (c - m - 1),
