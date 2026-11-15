@@ -826,23 +826,9 @@ fn claim_in_ring(
         if !run.iter().all(|&p| ring.place_free(p, &disabled, attacker, den > dist)) {
             continue;
         }
-        // `MeleeRing::PlaceDirection` `0x007CB6B0`: the unit vector from the centre to the middle of place c.
-        let direction = place_direction(g.centre, g.radius, c as usize);
-        let at = |r: f32| centre + direction * r;
-        // The point at the stand radius; if it does not fit and the attacker is inside the radius (the byte argument
-        // `nearOK`, which the only caller `0x007CC2B0` passes as dist < den, its `bVar` from `_CIsqrt` of the attacker
-        // to the ring's centre), the radius steps inward by max(0.1 * (den - dist), 0.01), a floor
-        // (`MeleeRing::StandPoint` `0x007CBA90`, `0x007CBB30` to `0x007CBB59`), giving up when r <= dist.
-        let mut point = point_fits(g.centre, at(den), fits);
-        if point.is_none() && den > dist {
-            let step = ((den - dist) * 0.1).max(0.01);
-            let mut r = den - step;
-            while r > dist && point.is_none() {
-                point = point_fits(g.centre, at(r), fits);
-                r -= step;
-            }
-        }
-        let Some(point) = point else {
+        // The byte argument `nearOK`: the only caller `0x007CC2B0` passes dist < den, its `bVar` from `_CIsqrt` of the
+        // attacker to the ring's centre.
+        let Some(point) = stand_point(g.centre, g.radius, c as usize, dist, den, den > dist, fits) else {
             continue;
         };
         if claim {
@@ -856,6 +842,55 @@ fn claim_in_ring(
             ring.claimants.push((attacker, first));
         }
         return Some(point);
+    }
+    None
+}
+
+/// The share of the span from the attacker to the stand radius that `MeleeRing::StandPoint` steps inward by
+/// (`s_standPointStepFraction`, the float at `0x00C111D4`, 0x007CBB3C; DAOLib dev/TURN_BASED.md, "Melee ring: bodies, the
+/// stand point's retry").
+const STAND_POINT_STEP_FRACTION: f32 = 0.1;
+/// The least step `MeleeRing::StandPoint` takes inward (`s_standPointMinStep`, the float at `0x00C111D8`, 0x007CBB44), a
+/// floor on [`STAND_POINT_STEP_FRACTION`]'s share.
+const STAND_POINT_MIN_STEP: f32 = 0.01;
+
+/// `MeleeRing::StandPoint` (0x007CBA90): the point a place of the ring is stood on. It tries the point at `far` along
+/// place `place`'s direction from the centre ([`place_direction`], `MeleeRing::PlaceDirection` 0x007CB6B0) with
+/// [`point_fits`]; where that does not fit and `near_ok` is set, it steps inward by
+/// max([`STAND_POINT_STEP_FRACTION`] * (far - near), [`STAND_POINT_MIN_STEP`]) from far - step, trying each radius while it
+/// is over `near` (0x007CBB73 and 0x007CBBD6, `TEST AH, 0x41`: r <= near stops). Answers the first point that fits.
+pub fn stand_point(
+    centre: Vec3,
+    radius: f32,
+    place: usize,
+    near: f32,
+    far: f32,
+    near_ok: bool,
+    fits: &dyn Fn(Vec2) -> Option<f32>,
+) -> Option<Vec3> {
+    let direction = place_direction(centre, radius, place);
+    let at = |r: f32| point_fits(centre, centre.xy() + direction * r, fits);
+    if let Some(point) = at(far) {
+        return Some(point);
+    }
+    if !near_ok {
+        return None;
+    }
+    // The share is taken on the x87 stack, the difference and product unrounded (0x007CBB3A, 0x007CBB42), and compared
+    // with the floor before it is stored as a float (0x007CBB4A, 0x007CBB5B): the floor unless it is below the share,
+    // so a share that is not a number gives the floor.
+    let share = f64::from(STAND_POINT_STEP_FRACTION) * (f64::from(far) - f64::from(near));
+    let step = if f64::from(STAND_POINT_MIN_STEP) < share {
+        share as f32
+    } else {
+        STAND_POINT_MIN_STEP
+    };
+    let mut r = far - step;
+    while r > near {
+        if let Some(point) = at(r) {
+            return Some(point);
+        }
+        r -= step;
     }
     None
 }
@@ -5297,6 +5332,112 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// Runs `stand_point` on a ring at the origin, radius 2, place 0, where a point fits when its distance from the centre
+    /// passes `ok` (level, height 0). Answers the point and the distances tried, in order.
+    fn stand_tries(near: f32, far: f32, near_ok: bool, ok: impl Fn(f32) -> bool) -> (Option<Vec3>, Vec<f32>) {
+        let tried = std::cell::RefCell::new(Vec::new());
+        let fits = |p: Vec2| {
+            let r = p.length();
+            tried.borrow_mut().push(r);
+            ok(r).then_some(0.0)
+        };
+        let got = stand_point(Vec3::ZERO, 2.0, 0, near, far, near_ok, &fits);
+        (got, tried.into_inner())
+    }
+
+    /// `MeleeRing::StandPoint` (0x007CBA90) tries the stand radius `far` first, along the place's direction, and a point that
+    /// fits there is the answer, with the height `PointFits` gives it; nothing else is tried.
+    #[test]
+    fn stand_point_answers_the_point_at_the_stand_radius_when_it_fits() {
+        let tried = std::cell::RefCell::new(0);
+        let fits = |_: Vec2| {
+            *tried.borrow_mut() += 1;
+            Some(0.25)
+        };
+        let got = stand_point(Vec3::ZERO, 2.0, 0, 1.0, 3.0, true, &fits).unwrap();
+        let expected = on_bearing(STEP / 2.0) * 3.0;
+        assert!((got.xy() - expected).length() < 1e-5, "{got:?}");
+        assert_eq!(got.z, 0.25);
+        assert_eq!(*tried.borrow(), 1);
+    }
+
+    /// Without `near_ok` (param_8) a stand radius that does not fit answers nothing, and no other radius is tried
+    /// (0x007CBB2A).
+    #[test]
+    fn stand_point_without_near_ok_tries_only_the_stand_radius() {
+        let (got, tried) = stand_tries(1.0, 2.0, false, |_| false);
+        assert!(got.is_none());
+        assert_eq!(tried.len(), 1);
+        assert!((tried[0] - 2.0).abs() < 1e-5);
+    }
+
+    /// With `near_ok` the step is `STAND_POINT_STEP_FRACTION` of far - near, and the first retry is at far - step.
+    #[test]
+    fn stand_point_steps_by_the_fraction_of_the_span() {
+        let (_, tried) = stand_tries(1.0, 2.0, true, |_| false);
+        let step = STAND_POINT_STEP_FRACTION * (2.0 - 1.0);
+        assert!(step > STAND_POINT_MIN_STEP);
+        assert!((tried[1] - (2.0 - step)).abs() < 1e-5, "{tried:?}");
+        assert!((tried[2] - (2.0 - 2.0 * step)).abs() < 1e-5, "{tried:?}");
+    }
+
+    /// The step is at least `STAND_POINT_MIN_STEP`: with a span whose share is under it, the radii go in by the floor.
+    #[test]
+    fn stand_point_step_has_a_floor() {
+        // The share is 0.1 * 0.045 = 0.0045, under the floor: 2.0, then 1.99, 1.98, 1.97, 1.96, and 1.95 is not over 1.955.
+        let (got, tried) = stand_tries(1.955, 2.0, true, |_| false);
+        assert!(got.is_none());
+        assert_eq!(tried.len(), 5, "{tried:?}");
+        for (i, r) in tried.iter().enumerate() {
+            assert!((r - (2.0 - i as f32 * STAND_POINT_MIN_STEP)).abs() < 1e-5, "{tried:?}");
+        }
+    }
+
+    /// The retries run while the radius is over `near`: the last tried is over it, and one more step would not be
+    /// (0x007CBB73, 0x007CBBD6). A first retry not over `near` is not tried at all.
+    #[test]
+    fn stand_point_gives_up_at_the_near_radius() {
+        let (got, tried) = stand_tries(1.0, 2.0, true, |_| false);
+        assert!(got.is_none());
+        let step = STAND_POINT_STEP_FRACTION * (2.0 - 1.0);
+        let last = *tried.last().unwrap();
+        assert!(last > 1.0 && last - step < 1.0 + 1e-4, "{tried:?}");
+        assert!(tried.iter().all(|&r| r > 1.0), "{tried:?}");
+        // far - step = 1.99 is under near 1.995: only the stand radius is tried.
+        let (got, tried) = stand_tries(1.995, 2.0, true, |_| false);
+        assert!(got.is_none());
+        assert_eq!(tried.len(), 1, "{tried:?}");
+    }
+
+    /// Radii are tried outermost first and the first that fits is the answer; none further in is tried (0x007CBBC0).
+    #[test]
+    fn stand_point_answers_the_outermost_radius_that_fits() {
+        let (got, tried) = stand_tries(1.0, 2.0, true, |r| r < 1.85);
+        let got = got.unwrap();
+        assert!((got.xy().length() - 1.8).abs() < 1e-4, "{got:?}");
+        assert_eq!(tried.len(), 3, "{tried:?}");
+        assert!(tried.windows(2).all(|w| w[0] > w[1]), "{tried:?}");
+    }
+
+    /// With no radius fitting, the answer is nothing.
+    #[test]
+    fn stand_point_answers_nothing_when_no_radius_fits() {
+        let (got, tried) = stand_tries(1.0, 2.0, true, |_| false);
+        assert!(got.is_none());
+        assert!(tried.len() > 2, "{tried:?}");
+    }
+
+    /// The point is along the place's middle (`PlaceDirection` 0x007CB6B0), from the ring's own centre, its xy only: for
+    /// place 10 of a ring off the origin, the point is the centre plus `far` on bearing 94.5.
+    #[test]
+    fn stand_point_is_along_the_places_direction_from_the_centre() {
+        let centre = Vec3::new(5.0, -3.0, 1.0);
+        let got = stand_point(centre, 2.0, 10, 1.0, 3.0, false, &|_| Some(1.0)).unwrap();
+        let expected = centre.xy() + on_bearing(10.0 * STEP + STEP / 2.0) * 3.0;
+        assert!((got.xy() - expected).length() < 1e-4, "{got:?}");
+        assert_eq!(got.z, 1.0);
     }
 }
 
