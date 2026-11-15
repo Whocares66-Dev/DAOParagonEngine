@@ -601,11 +601,14 @@ pub fn speaker_of(world: &World, owner: u32, tag: &str) -> u32 {
 }
 
 /// What `ScriptCommand::BEGINCONVERSATION` (0x0065D9A0) asks of the target (`CCObject::BeginConversation` 0x006976B0): the
-/// initiator, the controlled creature where it is the target itself (0x0065DA8B); none where the target does not exist (or
-/// is an area, the module or the party, which `GetObjectById` 0x005D5BE0 does not find), is not active (`IsActive`, slot 0x6C of its +0x70, at 0x0065DACD; the object's own +0x2C5 test after it is the same flag)
-/// or is dead (`IsDead` 0x00695300): the command then answers 0 and no conversation is asked for.
+/// initiator, the controlled creature where it is the target itself (the `CMP` at 0x0065DA99, the call at 0x0065DAA5);
+/// none where the target does not exist (or is an area, the module or the party, which `GetObjectById` 0x005D5BE0 does
+/// not find), is not active (`CCObject::IsActive` 0x00699FA0, slot 0x6C of its +0x70, at 0x0065DACD: +0x2C5 set and no
+/// deactivation pending) or is dead (`ForScript_IsDead` 0x00695300): the command then answers 0 and no conversation is
+/// asked for. `CCObject::BeginConversation` tests +0x2C5 and `ForScript_IsDead` again (0x006976E6, 0x006976F3): both
+/// have passed by then, so they are tested once here.
 pub fn begin_conversation_initiator(world: &World, initiator: u32, target: u32) -> Option<u32> {
-    // initiator == target -> 0x0065DAA5 `call 0x005D5CA0` (GetControlledCreatureId).
+    // 0x0065DA99 `cmp edx, [esp+0x14]; jnz`: initiator == target -> 0x0065DAA5 `call 0x005D5CA0` (GetControlledCreatureId).
     let initiator = if initiator == target {
         crate::party::controlled(world)
     } else {

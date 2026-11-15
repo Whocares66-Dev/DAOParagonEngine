@@ -5621,6 +5621,50 @@ fn begin_conversation_0x0065d9a0_opens_the_name_cut_at_its_dot() {
     assert_eq!(world.conversations, [(initiator, talker, "other".to_string())]);
 }
 
+/// BeginConversation (0x0065D9A0): the name is popped as a resource (`StackPopResource` at 0x0065DA3E); a string in its
+/// place fails the pop and the script with it (the `JZ` at 0x0065DA45), nothing pushed and nothing asked for.
+#[test]
+fn begin_conversation_0x0065d9a0_a_name_that_is_no_resource_fails_the_script() {
+    let mut world = World::default();
+    let (talker, initiator) = talker_and_initiator(&mut world);
+    let data = Conversations(&["own"]);
+    let ops = vec![
+        Op::Const(Value::String(Arc::from("own"))),
+        object(talker),
+        object(initiator),
+        Op::Action {
+            command: BEGIN_CONVERSATION,
+            args: 3,
+        },
+        Op::Retn,
+    ];
+    let script = Arc::new(Script::assemble("test", ops));
+    let mut machine = Machine::default();
+    let ran = {
+        let mut functions = Functions::new(&mut world);
+        functions.data = Some(&data);
+        machine.run(&script, &mut functions).map(|_| ())
+    };
+    assert!(ran.is_err());
+    assert!(!machine.stack().contains(&Value::Int(0)) && !machine.stack().contains(&Value::Int(1)));
+    assert!(world.conversations.is_empty());
+}
+
+/// BeginConversation (0x0065D9A0): a target whose deactivation is pending is not active (`CCObject::IsActive` 0x00699FA0,
+/// slot 0x6C of +0x70, called at 0x0065DACD: +0x421 set) and answers 0, asking nothing, though its active byte is set.
+#[test]
+fn begin_conversation_0x0065d9a0_of_a_target_being_deactivated_answers_0() {
+    let mut world = World::default();
+    let (talker, initiator) = talker_and_initiator(&mut world);
+    world.get_mut(talker).unwrap().deactivating = true;
+    assert!(world.get(talker).unwrap().active);
+    assert_eq!(
+        begin_conversation(&mut world, &["own"], initiator, talker, ""),
+        [Value::Int(0)]
+    );
+    assert!(world.conversations.is_empty());
+}
+
 /// `~CCObject` (0x0069A140): a destroyed object has its visual effects removed gracefully (`RemoveEffectsOfObject(id, true)`
 /// 0x0079EC20, at 0x0069A440) and its floaties cleared by the host's layer. A placeable here: a creature's own destructor
 /// has destroyed its effects before (0x006BB37C).
