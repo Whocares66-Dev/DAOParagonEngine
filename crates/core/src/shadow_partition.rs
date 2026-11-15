@@ -517,7 +517,6 @@ mod tests {
     /// is the box, exactly.
     #[test]
     fn the_first_sphere_sets_the_empty_box() {
-        assert!(EMPTY.min.x > EMPTY.max.x && EMPTY.min.y > EMPTY.max.y && EMPTY.min.z > EMPTY.max.z);
         assert_eq!(EMPTY.min, splat(1.0e33));
         assert_eq!(EMPTY.max, splat(-1.0e33));
         let (hull, margin) = build_light_space_hull(&[Vec3::X, Vec3::Y, Vec3::Z], &slice_corners());
