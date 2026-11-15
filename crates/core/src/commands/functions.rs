@@ -351,10 +351,16 @@ impl Functions<'_> {
                 m.push(v);
             }
             COMMAND_WAIT => {
+                // CommandWait (0x0066FDB0): a time not above 0 is 0 (FCOM at 0x0066FE5C), and the command keeps whole
+                // milliseconds, the seconds times the double 1000.0 at 0x00AEBC00 truncated (`_ftol2_sse` at 0x0066FE79)
+                // into int 0 (`SetInteger(0, ..)` at 0x0066FE83). Paragon keeps the wait as seconds in float 0: those
+                // milliseconds over 1000, which a save writes back as the same int (`to_saved`).
                 let seconds = m.pop_float()?;
+                let seconds = if seconds > 0.0 { seconds } else { 0.0 };
+                let ms = crate::ai_slice::ms_of(seconds);
                 let v = self.keep_command(CommandData {
                     kind: WAIT,
-                    floats: vec![seconds],
+                    floats: vec![ms / crate::ai_slice::MS_PER_SECOND],
                     ..CommandData::default()
                 });
                 m.push(v);

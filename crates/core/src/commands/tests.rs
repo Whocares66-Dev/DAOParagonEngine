@@ -3133,3 +3133,67 @@ fn command_move_to_location_0x0066f080_writes_nothing_else() {
         .collect();
     assert!(others.is_empty(), "{others:?}");
 }
+
+/// CommandWait (558) of `seconds`, the command it pushes.
+fn command_wait(w: &mut World, seconds: f32) -> CommandData {
+    let c = creature(w);
+    let v = call(w, c, COMMAND_WAIT, &[F(seconds)]).remove(0);
+    command(w, &v)
+}
+
+/// `CommandWait` (0x0066FDB0): the command is a Wait, `Command::SetType(0xd)` at 0x0066FE8C.
+#[test]
+fn command_wait_0x0066fdb0_makes_a_wait() {
+    let mut w = World::default();
+    assert_eq!(command_wait(&mut w, 1.0).kind, WAIT);
+}
+
+/// `CommandWait` (0x0066FDB0): the seconds times 1000.0 (0x00AEBC00) truncated to whole milliseconds (`_ftol2_sse` at
+/// 0x0066FE79): 1.5 s is 1500 ms, 0.0019 s is 1 ms and not 2, 1.2345 s is 1234 ms and not 1235.
+#[test]
+fn command_wait_0x0066fdb0_truncates_to_whole_milliseconds() {
+    let mut w = World::default();
+    for (seconds, ms) in [(1.5, 1500.0), (0.0019, 1.0), (1.2345, 1234.0)] {
+        let c = command_wait(&mut w, seconds);
+        assert_eq!(c.floats, [ms / crate::ai_slice::MS_PER_SECOND], "{seconds}");
+        assert_eq!(
+            crate::carry_out::wait_end(&c, 10.0),
+            Some(10.0 + ms / crate::ai_slice::MS_PER_SECOND)
+        );
+    }
+}
+
+/// `CommandWait` (0x0066FDB0): a time not above 0 waits 0 (FCOM with 0 at 0x0066FE5C, JNZ at 0x0066FE65): a negative
+/// time ends at once, not before now.
+#[test]
+fn command_wait_0x0066fdb0_a_time_not_above_0_waits_0() {
+    let mut w = World::default();
+    for seconds in [0.0, -2.5] {
+        let c = command_wait(&mut w, seconds);
+        assert_eq!(c.floats, [0.0], "{seconds}");
+        assert_eq!(crate::carry_out::wait_end(&c, 10.0), Some(10.0), "{seconds}");
+    }
+}
+
+/// `CommandWait` (0x0066FDB0): the save holds the exe's int 0, the truncated milliseconds (`SetInteger(0, ms)` at
+/// 0x0066FE83), and no floats; a negative time saves 0.
+#[test]
+fn command_wait_0x0066fdb0_saves_the_milliseconds_as_int_0() {
+    let mut w = World::default();
+    for (seconds, ms) in [(1.2345, 1234), (0.0019, 1), (-3.0, 0)] {
+        let saved = command_wait(&mut w, seconds).to_saved();
+        assert_eq!(saved.data.ints, [ms], "{seconds}");
+        assert!(saved.data.floats.is_empty(), "{seconds}");
+    }
+}
+
+/// `CommandWait` (0x0066FDB0): a fresh `CDataArrays` (0x0066FE47) with only the time written: not static, and no
+/// objects, strings, vectors or flags.
+#[test]
+fn command_wait_0x0066fdb0_writes_nothing_else() {
+    let mut w = World::default();
+    let c = command_wait(&mut w, 2.0);
+    assert!(!c.is_static);
+    assert!(c.objects.is_empty() && c.strings.is_empty() && c.vectors.is_empty() && c.flags.is_empty());
+    assert!(c.location.is_none() && c.locations.is_empty());
+}
