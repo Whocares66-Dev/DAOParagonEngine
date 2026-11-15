@@ -806,21 +806,22 @@ mod tests {
     /// The tree's view of a control, as the host's refresh fills it (crates/paragon/src/ui/tutorials.rs `refresh`).
     fn tree_of(t: &TutorialControl) -> crate::interface::tree::Tree {
         use crate::interface::panels::tutorials::{Entry, View};
-        let mut tree = crate::interface::tree::Tree::default();
-        tree.tutorials = View {
-            enabled: t.enabled,
-            entries: t
-                .entries
-                .iter()
-                .map(|e| Entry {
-                    title: e.title.to_string(),
-                    text: e.text.to_string(),
-                    codex: e.codex.clone(),
-                })
-                .collect(),
-            training_step: t.training_step(),
-        };
-        tree
+        crate::interface::tree::Tree {
+            tutorials: View {
+                enabled: t.enabled,
+                entries: t
+                    .entries
+                    .iter()
+                    .map(|e| Entry {
+                        title: e.title.to_string(),
+                        text: e.text.to_string(),
+                        codex: e.codex.clone(),
+                    })
+                    .collect(),
+                training_step: t.training_step(),
+            },
+            ..crate::interface::tree::Tree::default()
+        }
     }
 
     /// TutorialControl::TutorialControl 0x006939E0: the list (+0x58) is made from an empty vector (0x00693A3A).
