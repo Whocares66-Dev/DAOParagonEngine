@@ -131,25 +131,19 @@ pub(crate) fn drive_leader(
     // The act button is the camera's CameraControlMode (input 14), which the explore and combat modes' groups allow alone.
     let look = world.0.interface.game_mode.is_explore_or_combat() && mouse.pressed(buttons.act);
     let down = |input| inputs.is_down(input);
-    let driving = [
-        down(NumberedInput::MoveCharacterForward) || down(NumberedInput::LookAndRunForward),
-        down(NumberedInput::MoveCharacterBackward),
-        down(NumberedInput::MoveCharacterRight) || (look && down(NumberedInput::MoveCameraRight)),
-        down(NumberedInput::MoveCharacterLeft) || (look && down(NumberedInput::MoveCameraLeft)),
-    ];
-    // `ReadInput` (0x00763A00) reads nothing for a creature whose effects' flags have bit 0 (`Effect_DisableMovement`) or bit 7
-    // (`Effect_DisableInput`) set (`GetEffectsFlags` 0x00A64740), whatever keys are down.
-    let disabled = object.is_some_and(|o| {
+    // `ReadInput` (0x00763A00): the controlled creature's effects' flags (`GetEffectsFlags` 0x00A64740), none without a
+    // script object; input 14 is the act button as `look` reads it.
+    let flags = object.map_or(0, |o| {
         let data = install
             .as_deref()
             .map(|i| crate::scripting::install_data::InstallData::new(&i.0, None));
-        paragon_core::effects_flags(&world.0, data.as_ref().map(|d| d as &dyn paragon_core::Data), o.0) & 0x81 != 0
+        paragon_core::effects_flags(&world.0, data.as_ref().map(|d| d as &dyn paragon_core::Data), o.0)
     });
-    let wanted = if disabled {
-        paragon_core::math::Vec3::ZERO
-    } else {
-        read_input(driving, world.0.party_state.run)
+    let keys = |input| match input {
+        NumberedInput::CameraControlMode => look,
+        input => down(input),
     };
+    let wanted = read_input(keys, world.0.party_state.run, flags);
     let (unit, length) = read_direction(wanted, &mut game.trail);
     let direction = kept.limit_turn_rate(unit, time.delta_secs());
     kept.keep_direction(direction, length);

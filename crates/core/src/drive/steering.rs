@@ -13,6 +13,7 @@
 //! - `ApplySteering` 0x007636A0 turns the direction into a heading by the camera's yaw (0x006C21C0); S is a direction 180
 //!   degrees from the camera's way, so the creature runs toward the camera and never backward.
 
+use crate::input::tables::NumberedInput;
 use crate::math::Vec3;
 use crate::math::angle::{HALF_TURN, RADIANS_PER_DEGREE, wrap_degrees};
 
@@ -30,15 +31,32 @@ pub const STEERING_WRAP_MIN: f32 = 0.0;
 /// The length above which the steering's direction is made a unit vector (0x00B1CEEC, compared at 0x00763DCE).
 pub const UNIT_LENGTH: f32 = 1e-6;
 
-/// `PlayerSteering::ReadInput` (0x00763A00): (right - left, forward - back, 0) with each pressed way worth 1.0 when the
-/// party runs, else [`WALK_SCALE`]. `ways` are forward, back, right, left.
-pub fn read_input(ways: [bool; 4], run: bool) -> Vec3 {
+/// The effects' flags under which `ReadInput` reads no key (`TEST AL, 0x81` at 0x00763A1D, of `GetEffectsFlags` 0x00A64740):
+/// `EFFECT_FLAG_DISABLE_MOVEMENT` and `EFFECT_FLAG_DISABLE_INPUT`.
+pub const KEYS_DISABLED: i32 = crate::combat::attack::FLAG_MOVEMENT_DISABLED | crate::effects::FLAG_DISABLE_INPUT;
+
+/// `PlayerSteering::ReadInput` (0x00763A00): the keys' direction, (right - left, forward - back, 0), each way pressed worth
+/// 1.0 when the party runs (party +0x4A8, `run`), else [`WALK_SCALE`]. `down` is `Input::IsDown` (0x00892340) of a numbered
+/// input. Forward is `MoveCharacterForward` (2) or `LookAndRunForward` (6), back `MoveCharacterBackward` (3); right is
+/// `MoveCharacterRight` (5), or `MoveCameraRight` (27) with `CameraControlMode` (14) down, left `MoveCharacterLeft` (4), or
+/// `MoveCameraLeft` (26) with 14. Nothing (the zero its caller set, 0x00763CE9..0x00763CFA) where the controlled creature's
+/// effects' flags hold either of [`KEYS_DISABLED`] (0x00763A1F).
+/// Left out: its return where the creature has no party (`GetParty` 0x006A2CC0, 0x00763A2E): the game's party is there
+/// whenever a creature is controlled.
+pub fn read_input(down: impl Fn(NumberedInput) -> bool, run: bool, effects_flags: i32) -> Vec3 {
+    if effects_flags & KEYS_DISABLED != 0 {
+        return Vec3::ZERO;
+    }
+    let camera = down(NumberedInput::CameraControlMode);
+    let forward = down(NumberedInput::MoveCharacterForward) || down(NumberedInput::LookAndRunForward);
+    let back = down(NumberedInput::MoveCharacterBackward);
+    let right = down(NumberedInput::MoveCharacterRight) || (down(NumberedInput::MoveCameraRight) && camera);
+    let left = down(NumberedInput::MoveCharacterLeft) || (down(NumberedInput::MoveCameraLeft) && camera);
     let each = |on: bool| match (on, run) {
         (false, _) => 0.0,
         (true, true) => 1.0,
         (true, false) => WALK_SCALE,
     };
-    let [forward, back, right, left] = ways;
     Vec3::new(each(right) - each(left), each(forward) - each(back), 0.0)
 }
 
@@ -371,22 +389,160 @@ mod tests {
         assert_eq!(steer.facing, steer.heading);
     }
 
-    #[test]
-    fn a_walk_counts_half_and_a_run_one() {
-        assert_eq!(read_input([true, false, false, false], false), Vec3::new(0.0, 0.5, 0.0));
-        assert_eq!(read_input([true, false, false, false], true), Vec3::new(0.0, 1.0, 0.0));
-        assert_eq!(read_input([false, true, true, false], false), Vec3::new(0.5, -0.5, 0.0));
-        assert_eq!(read_input([true, true, false, false], true), Vec3::ZERO);
-        assert_eq!(read_input([false, false, true, true], false), Vec3::ZERO);
+    /// Fixture: `Input::IsDown` answering true for the inputs given.
+    fn held(keys: &[NumberedInput]) -> impl Fn(NumberedInput) -> bool + '_ {
+        move |input| keys.contains(&input)
     }
 
+    /// Fixture: what `ReadInput` gives for these keys running, with no effect flag.
+    fn run_with(keys: &[NumberedInput]) -> Vec3 {
+        read_input(held(keys), true, 0)
+    }
+
+    use NumberedInput::{
+        CameraControlMode, LookAndRunForward, MoveCameraLeft, MoveCameraRight, MoveCharacterBackward,
+        MoveCharacterForward, MoveCharacterLeft, MoveCharacterRight,
+    };
+
+    /// 0x00763A4B..0x00763A84: forward is input 2 or 6; 0x00763A8B: back is 3; 0x00763BEF: y is forward - back.
+    #[test]
+    fn read_input_forward_is_2_or_6_and_back_is_3() {
+        assert_eq!(run_with(&[MoveCharacterForward]), Vec3::new(0.0, 1.0, 0.0));
+        assert_eq!(run_with(&[LookAndRunForward]), Vec3::new(0.0, 1.0, 0.0));
+        assert_eq!(
+            run_with(&[MoveCharacterForward, LookAndRunForward]),
+            Vec3::new(0.0, 1.0, 0.0),
+            "one way, not two"
+        );
+        assert_eq!(run_with(&[MoveCharacterBackward]), Vec3::new(0.0, -1.0, 0.0));
+        assert_eq!(run_with(&[MoveCharacterForward, MoveCharacterBackward]), Vec3::ZERO);
+        assert_eq!(run_with(&[LookAndRunForward, MoveCharacterBackward]), Vec3::ZERO);
+        assert_eq!(run_with(&[]), Vec3::ZERO);
+    }
+
+    /// 0x00763AA8, 0x00763B0C: right is input 5, left 4; 0x00763BFA: x is right - left.
+    #[test]
+    fn read_input_right_is_5_and_left_is_4() {
+        assert_eq!(run_with(&[MoveCharacterRight]), Vec3::new(1.0, 0.0, 0.0));
+        assert_eq!(run_with(&[MoveCharacterLeft]), Vec3::new(-1.0, 0.0, 0.0));
+        assert_eq!(run_with(&[MoveCharacterRight, MoveCharacterLeft]), Vec3::ZERO);
+    }
+
+    /// 0x00763ACA..0x00763AF9, 0x00763B29..0x00763B58: the camera keys (27, 26) strafe only with `CameraControlMode` (14).
+    #[test]
+    fn read_input_the_camera_keys_strafe_only_with_14_down() {
+        assert_eq!(run_with(&[MoveCameraRight]), Vec3::ZERO);
+        assert_eq!(run_with(&[MoveCameraLeft]), Vec3::ZERO);
+        assert_eq!(run_with(&[CameraControlMode]), Vec3::ZERO, "14 alone moves nothing");
+        assert_eq!(
+            run_with(&[MoveCameraRight, CameraControlMode]),
+            Vec3::new(1.0, 0.0, 0.0)
+        );
+        assert_eq!(
+            run_with(&[MoveCameraLeft, CameraControlMode]),
+            Vec3::new(-1.0, 0.0, 0.0)
+        );
+        assert_eq!(
+            run_with(&[MoveCameraRight, MoveCharacterRight, CameraControlMode]),
+            Vec3::new(1.0, 0.0, 0.0),
+            "5 or 27: one way"
+        );
+        assert_eq!(
+            run_with(&[MoveCameraLeft, MoveCharacterRight, CameraControlMode]),
+            Vec3::ZERO
+        );
+    }
+
+    /// 0x00763B60..0x00763BE5: a way pressed is 1.0 running (party +0x4A8), the walk constant (0x00AE7104) walking.
+    #[test]
+    fn read_input_a_way_counts_one_running_and_the_walk_scale_walking() {
+        let keys = [MoveCharacterForward];
+        assert_eq!(read_input(held(&keys), true, 0), Vec3::new(0.0, 1.0, 0.0));
+        assert_eq!(read_input(held(&keys), false, 0), Vec3::new(0.0, WALK_SCALE, 0.0));
+        let keys = [MoveCharacterBackward, MoveCharacterLeft];
+        assert_eq!(
+            read_input(held(&keys), false, 0),
+            Vec3::new(-WALK_SCALE, -WALK_SCALE, 0.0)
+        );
+        assert_eq!(read_input(held(&[]), false, 0), Vec3::ZERO);
+    }
+
+    /// 0x00763A1D `TEST AL, 0x81`: DISABLE_MOVEMENT or DISABLE_INPUT reads no key; any other flag does not stop it.
+    #[test]
+    fn read_input_reads_nothing_under_the_disabling_flags() {
+        let keys = [MoveCharacterForward, MoveCharacterRight];
+        for flags in [
+            crate::combat::attack::FLAG_MOVEMENT_DISABLED,
+            crate::effects::FLAG_DISABLE_INPUT,
+            KEYS_DISABLED,
+            -1,
+        ] {
+            assert_eq!(read_input(held(&keys), true, flags), Vec3::ZERO, "{flags:#x}");
+        }
+        assert_eq!(read_input(held(&keys), true, !KEYS_DISABLED), Vec3::new(1.0, 1.0, 0.0));
+    }
+
+    /// 0x00763BF7, 0x00763C02: only x and y are written; z stays the caller's zero, whatever is held.
+    #[test]
+    fn read_input_never_gives_a_z() {
+        let all = [
+            MoveCharacterForward,
+            MoveCharacterBackward,
+            MoveCharacterLeft,
+            MoveCharacterRight,
+            LookAndRunForward,
+            CameraControlMode,
+            MoveCameraLeft,
+            MoveCameraRight,
+        ];
+        for n in 0..1usize << all.len() {
+            let keys: Vec<_> = all
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| n & (1 << i) != 0)
+                .map(|(_, k)| *k)
+                .collect();
+            for run in [false, true] {
+                assert_eq!(read_input(held(&keys), run, 0).z, 0.0, "{keys:?}");
+            }
+        }
+    }
+
+    /// Each way is taken alone: a diagonal has both components at the gait's value.
+    #[test]
+    fn read_input_a_diagonal_has_both_ways_at_the_gaits_value() {
+        let keys = [MoveCharacterForward, MoveCharacterRight];
+        assert_eq!(
+            read_input(held(&keys), false, 0),
+            Vec3::new(WALK_SCALE, WALK_SCALE, 0.0)
+        );
+        assert_eq!(read_input(held(&keys), true, 0), Vec3::new(1.0, 1.0, 0.0));
+        let keys = [LookAndRunForward, MoveCameraLeft, CameraControlMode];
+        assert_eq!(read_input(held(&keys), true, 0), Vec3::new(-1.0, 1.0, 0.0));
+    }
+
+    /// `UpdateDirection` (0x00763CD0) then `ApplySteering` (0x007636A0): the read's length above 0.95 runs. Walking, even a
+    /// diagonal (0.707) walks; running, one way (1.0) and a diagonal (1.41) run.
     #[test]
     fn the_length_decides_the_gait() {
-        // Walking, even a diagonal (0.707) walks; running, one way (1.0) and a diagonal (1.41) run.
-        assert!(!runs(read_input([true, false, false, false], false).length()));
-        assert!(!runs(read_input([true, false, true, false], false).length()));
-        assert!(runs(read_input([true, false, false, false], true).length()));
-        assert!(runs(read_input([true, false, true, false], true).length()));
+        let one = [MoveCharacterForward];
+        let diagonal = [MoveCharacterForward, MoveCharacterRight];
+        assert!(!runs(read_input(held(&one), false, 0).length()));
+        assert!(!runs(read_input(held(&diagonal), false, 0).length()));
+        assert!(runs(read_input(held(&one), true, 0).length()));
+        assert!(runs(read_input(held(&diagonal), true, 0).length()));
+    }
+
+    /// 0x00763D0A..0x00763D2D: a read made nothing by the disabling flags is no key direction, so the steering takes the
+    /// analog axes instead ([`super::super::steering_input`]).
+    #[test]
+    fn a_disabled_read_leaves_the_analog_axes_to_steer() {
+        let keys = [MoveCharacterForward];
+        let stick = Vec3::new(0.25, 0.5, 0.0);
+        let read = read_input(held(&keys), true, KEYS_DISABLED);
+        assert_eq!(super::super::steering_input(read, stick), stick);
+        let read = read_input(held(&keys), true, 0);
+        assert_eq!(super::super::steering_input(read, stick), Vec3::new(0.0, 1.0, 0.0));
     }
 
     /// The steering's angles are `Vector3::ToAngle`'s (0x004EE570) and `FromAngle`'s (0x004EAE30): 0 along +y,
