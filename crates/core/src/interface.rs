@@ -236,6 +236,10 @@ pub struct Interface {
     /// The save proxy's saving flag (`SaveLoadProxy` +0x58): what the last mode entered that says so set (`screens::mode_saving`,
     /// `GameMode::Enter` 0x00694AE0). True at first, in the explore mode. [`crate::screens::saving_enabled`] answers from it.
     pub saving_flag: bool,
+    /// How many modes have been entered (`GameMode::Enter` 0x00694AE0, once for each enter the switch makes, the same mode
+    /// forced again included). Each enter seeds the mode's idle cursor (its +0x74 idle time and +0x78, +0x7C pointer at
+    /// 0x00694BE0 and 0x00694C02), which the host's [`crate::input::cursor::Idle`] reseeds by when this changes.
+    pub mode_entries: u32,
     /// The options' `CompletedTraining` (ClientOptions +0x1C8): bit n - 1 set once session n has been begun and left. Kept in
     /// the options, not the save; the host may load and keep it.
     pub completed_training: u32,
@@ -733,6 +737,7 @@ impl Default for Interface {
             movies: Vec::new(),
             training_mode: 0,
             saving_flag: true,
+            mode_entries: 0,
             completed_training: 0,
             story_plot: String::new(),
             story_text: u32::MAX,

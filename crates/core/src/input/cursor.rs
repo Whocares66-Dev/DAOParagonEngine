@@ -2,7 +2,6 @@
 //! pointer hidden when still in a conversation, and a `.cur` file's picture. The app's input/cursor.rs keeps the window's
 //! cursor and the files.
 
-use crate::GameMode;
 /// The interface's own cursor (`GUISystem` +0x104, "standard" from its constructor, 0x00524379).
 pub const STANDARD: &str = "standard";
 
@@ -134,25 +133,38 @@ pub fn early(panning: Option<bool>, over: bool, object: bool, aiming: bool) -> E
 /// `GameMode::UpdateIdleCursor` (0x00694880), the cursor of a conversation, a cutscene and a movie (their slot 0x70 is
 /// `GameModeDialog`'s 0x0068CD50): "standard" on each frame the pointer is not where it was, "hidden_cursor" each frame
 /// once it has not moved for over 3 s, set directly, not through the interface's default. Each mode's own (+0x74..+0x7C of its
-/// GameMode), seeded as the mode is entered: idle for the 3 s already and the pointer where it is, so a still pointer is
-/// hidden on the mode's first frame (the still path, 0x0069490E, over 3.0).
+/// GameMode), seeded by every enter (`GameMode::Enter` 0x00694AE0: +0x74 the 3.0 at 0x00B0EB34, 0x00694BE0; +0x78 and
+/// +0x7C the pointer, `Input::AxisPair` of input 0x2B, 0x00694C02 and 0x00694C08): idle for the 3 s already and the
+/// pointer where it is, so a still pointer is hidden on the mode's first frame (the still path, 0x0069490E, over 3.0).
 #[derive(Default)]
 pub struct Idle {
     at: Option<(i32, i32)>,
     still: f32,
-    /// The mode it was seeded for.
-    pub mode: Option<GameMode>,
+    /// The enter it was seeded by (`Interface::mode_entries` then).
+    entered: Option<u32>,
 }
 
+/// The idle time `GameMode::Enter` (0x00694AE0) seeds (0x00B0EB34, stored at 0x00694BE0): the hide threshold itself.
+pub const ENTER_IDLE_TIME: f32 = 3.0;
+
 impl Idle {
-    /// The state of a mode entered, `at` the pointer then.
-    pub fn enter(&mut self, mode: GameMode, at: (i32, i32)) {
+    /// The state `GameMode::Enter` (0x00694AE0) leaves, `at` the pointer then, `entered` the enter's count
+    /// (`Interface::mode_entries`).
+    pub fn enter(&mut self, entered: u32, at: (i32, i32)) {
         *self = Self {
             at: Some(at),
-            // The hide threshold, 3.0 (0x00B0EB34), read by the still path at 0x0069492B.
-            still: 3.0,
-            mode: Some(mode),
+            still: ENTER_IDLE_TIME,
+            entered: Some(entered),
         };
+    }
+
+    /// The mode's state for this frame: seeded again where a mode has been entered since it last was (`entered`,
+    /// `Interface::mode_entries`), the pointer `at` then, as each enter does; then this frame's step.
+    pub fn update(&mut self, entered: u32, at: (i32, i32), dt: f32) -> Option<&'static str> {
+        if self.entered != Some(entered) {
+            self.enter(entered, at);
+        }
+        self.step(at, dt)
     }
 
     pub fn step(&mut self, at: (i32, i32), dt: f32) -> Option<&'static str> {
@@ -267,8 +279,44 @@ mod tests {
         assert_eq!(idle.step((6, 5), 0.1), None);
         // A mode entered with the pointer still hides it on its first frame (0x0069490E).
         let at = idle.at.unwrap();
-        idle.enter(GameMode::Dialog, at);
+        idle.enter(1, at);
         assert_eq!(idle.step(at, 1.0), Some("hidden_cursor"));
+    }
+
+    /// `GameMode::Enter` (0x00694AE0) seeds the idle time with `ENTER_IDLE_TIME` (0x00694BE0) and the pointer's place
+    /// (0x00694C02): a pointer still since the enter is hidden on the mode's first frame, however short.
+    #[test]
+    fn game_mode_enter_0x00694ae0_hides_a_still_pointer_on_the_first_frame() {
+        let mut idle = Idle::default();
+        assert_eq!(idle.update(1, (7, 3), 0.01), Some("hidden_cursor"));
+        assert_eq!(idle.update(1, (7, 3), 0.01), Some("hidden_cursor"));
+    }
+
+    /// After the seed, a moved pointer shows "standard" and the idle time starts again from 0 (`UpdateIdleCursor`
+    /// 0x00694880, 0x006948D6), so it is hidden only past another `ENTER_IDLE_TIME` seconds still.
+    #[test]
+    fn game_mode_enter_0x00694ae0_a_moved_pointer_restarts_the_idle_time() {
+        let mut idle = Idle::default();
+        assert_eq!(idle.update(1, (7, 3), 0.1), Some("hidden_cursor"));
+        assert_eq!(idle.update(1, (8, 3), 0.1), Some(STANDARD));
+        assert_eq!(idle.update(1, (8, 3), 2.0), None);
+        assert_eq!(idle.update(1, (8, 3), 1.0), None);
+        assert_eq!(idle.update(1, (8, 3), 0.5), Some("hidden_cursor"));
+    }
+
+    /// Each enter seeds again (0x00694BE0), the same mode entered again included: a new enter's count reseeds the idle
+    /// time and the pointer's place, and the same count keeps the state.
+    #[test]
+    fn game_mode_enter_0x00694ae0_each_enter_reseeds_the_idle_cursor() {
+        let mut idle = Idle::default();
+        assert_eq!(idle.update(1, (7, 3), 0.1), Some("hidden_cursor"));
+        assert_eq!(idle.update(1, (8, 3), 0.1), Some(STANDARD));
+        // Not reseeded: still for 0.1 s only.
+        assert_eq!(idle.update(1, (8, 3), 0.1), None);
+        // A new enter with the pointer where it is: hidden at once, and not "standard" for the place it had.
+        assert_eq!(idle.update(2, (8, 3), 0.1), Some("hidden_cursor"));
+        // A new enter with the pointer elsewhere seeds that place: still there, hidden.
+        assert_eq!(idle.update(3, (1, 1), 0.1), Some("hidden_cursor"));
     }
 
     /// A 2 x 2 8-bit cursor file: palette black and white, the top-left pixel masked, hotspot (1, 0).

@@ -3443,6 +3443,8 @@ impl World {
         // GM_INVALID) enters none (0x00641E50: the mode pointer only zeroed), so asks none.
         if mode != GameMode::Invalid {
             self.band_pass_due = true;
+            // It seeds the mode's idle cursor too (0x00694BD6 to 0x00694C08): `Interface::mode_entries`.
+            self.interface.mode_entries = self.interface.mode_entries.wrapping_add(1);
         }
         // After the enter, `SwitchMode` tells the GUI system (its call through `[ClientExoApp+0x158]`, 0x00641EC8), whose
         // `OnGameModeChanged` (0x0060BC60) shows, hides or closes the HUD for the new mode before any of its events run.
@@ -9091,6 +9093,88 @@ mod tests {
         w.leave_dialogue();
         assert_eq!(w.interface.game_mode, GameMode::Explore);
         assert!(w.band_pass_due, "a mode entered asks the band pass");
+    }
+
+    /// `GameMode::Enter` (0x00694AE0): a mode whose +0x68 is set turns the save proxy's flag off (0x00694BB0), whatever
+    /// it was.
+    #[test]
+    fn game_mode_enter_0x00694ae0_turns_saving_off_in_the_modes_that_disable_it() {
+        for mode in [
+            GameMode::Combat,
+            GameMode::Dialog,
+            GameMode::Cutscene,
+            GameMode::Dead,
+            GameMode::Movie,
+        ] {
+            let mut w = World::default();
+            w.interface.saving_flag = true;
+            w.switch_mode(mode, true);
+            assert_eq!(w.interface.game_mode, mode);
+            assert!(!w.interface.saving_flag, "{mode:?}");
+        }
+    }
+
+    /// `GameMode::Enter` (0x00694AE0): explore, +0x68 clear and +0x69 set, turns the flag on (0x00694BC8).
+    #[test]
+    fn game_mode_enter_0x00694ae0_turns_saving_on_entering_explore() {
+        let mut w = World::default();
+        w.switch_mode(GameMode::Combat, true);
+        assert!(!w.interface.saving_flag);
+        w.switch_mode(GameMode::Explore, true);
+        assert_eq!(w.interface.game_mode, GameMode::Explore);
+        assert!(w.interface.saving_flag);
+    }
+
+    /// `GameMode::Enter` (0x00694AE0): with neither byte set the flag is not written (the JZ at 0x00694BBA), so the GUI
+    /// mode keeps what the mode before it left, off over combat and on over explore.
+    #[test]
+    fn game_mode_enter_0x00694ae0_leaves_saving_alone_in_a_mode_setting_neither_byte() {
+        let mut w = World::default();
+        w.switch_mode(GameMode::Combat, true);
+        w.switch_mode(GameMode::Gui, true);
+        assert_eq!(w.interface.game_mode, GameMode::Gui);
+        assert!(!w.interface.saving_flag);
+        w.leave_gui_mode();
+        w.switch_mode(GameMode::Explore, true);
+        w.switch_mode(GameMode::Gui, true);
+        assert_eq!(w.interface.game_mode, GameMode::Gui);
+        assert!(w.interface.saving_flag);
+        assert_eq!(crate::screens::mode_saving(GameMode::Gui), None);
+    }
+
+    /// `GameMode::Enter` (0x00694AE0) sets the band pass timer to -1 (0x00694B99) on every enter, a forced enter of the
+    /// mode already current included.
+    #[test]
+    fn game_mode_enter_0x00694ae0_asks_the_band_pass_on_every_enter() {
+        let mut w = World::default();
+        w.band_pass_due = false;
+        w.switch_mode(GameMode::Combat, true);
+        assert!(w.band_pass_due);
+        w.band_pass_due = false;
+        w.switch_mode(GameMode::Combat, true);
+        assert_eq!(w.interface.game_mode, GameMode::Combat);
+        assert!(w.band_pass_due, "the same mode forced again is entered again");
+    }
+
+    /// `GameMode::Enter` (0x00694AE0) seeds the idle cursor (+0x74 at 0x00694BE0, +0x78/+0x7C at 0x00694C02) once for each
+    /// enter: the count goes up by one each time, a forced enter of the current mode included; a switch to no mode enters
+    /// none (0x00641E50) and leaves it.
+    #[test]
+    fn game_mode_enter_0x00694ae0_counts_each_enter_for_the_idle_cursor() {
+        let mut w = World::default();
+        let n = w.interface.mode_entries;
+        w.switch_mode(GameMode::Combat, true);
+        assert_eq!(w.interface.mode_entries, n + 1);
+        w.switch_mode(GameMode::Combat, true);
+        assert_eq!(w.interface.game_mode, GameMode::Combat);
+        assert_eq!(w.interface.mode_entries, n + 2);
+        w.switch_mode(GameMode::Dialog, true);
+        assert_eq!(w.interface.game_mode, GameMode::Dialog);
+        assert_eq!(w.interface.mode_entries, n + 3);
+        w.interface.set_game_mode(GameMode::Invalid, false);
+        w.leave_dialogue();
+        assert_eq!(w.interface.game_mode, GameMode::Invalid);
+        assert_eq!(w.interface.mode_entries, n + 3);
     }
 
     /// `GameModeController::Update` (0x00641F90) runs `SwitchMode` first (0x00641F9A): a request filed is switched to at the

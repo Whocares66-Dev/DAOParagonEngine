@@ -252,13 +252,6 @@ fn choose(
     // else watches: it is not a change of the world.
     let w = &mut world.bypass_change_detection().0;
     // What the mode gives `GUISystem::SetCursor` (None: nothing this frame).
-    if !matches!(
-        w.interface.game_mode,
-        GameMode::Dialog | GameMode::Cutscene | GameMode::Movie
-    ) {
-        // Left: the next of these modes entered seeds its own.
-        idle.mode = None;
-    }
     let request: Option<Request> = if w.interface.game_mode.is_explore_or_combat() {
         // Explore and combat choose the cursor by what is under it (0x0070F600, `GameModeCombat` inheriting it).
         let panning = (mouse.pressed(MouseButton::Middle)
@@ -305,11 +298,9 @@ fn choose(
     ) {
         // 0x0068CD50: the idle cursor, set directly.
         // The point is `Input::AxisPair(CursorPosition)` (0x00892670, input 0x2B at 0x006948B0), through the groups' gate.
+        // Each mode entered seeded its own (`GameMode::Enter` 0x00694AE0).
         let at = inputs.axis_pair(paragon_core::input::tables::NumberedInput::CursorPosition);
-        if idle.mode != Some(w.interface.game_mode) {
-            idle.enter(w.interface.game_mode, at);
-        }
-        idle.step(at, time.delta_secs())
+        idle.update(w.interface.mode_entries, at, time.delta_secs())
             .map(|name| Request::Name(name.to_owned()))
     } else {
         // `GameMode::UpdateCursorShape` (0x00694800), the other modes': the empty name.
