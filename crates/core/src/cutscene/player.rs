@@ -364,18 +364,24 @@ pub fn attach_to_object_node<E: Copy + Eq + Hash>(
     (attachment, place)
 }
 
+/// `EC::Cutscene::Actor::ActionDrawWeapon::Reset` (0x007D1260): both hands' weapons back on their sheathed nodes, slot 3 by
+/// column 0x7083F7D4 and slot 4 by 0xA4C2C80B (`AttachSlot` 0x007CFDB0, [`super::weapon_node_column`] not drawn), as
+/// `(main drawn, off drawn)`. It is the action's slot +0x8, which `Actor::Reset` (0x007D8920, CALL at 0x007D8A91) runs on
+/// every action of every actor at the cut's teardown (`CutscenePlayer::Teardown` 0x007E10A0), updated or not; a seek's
+/// `ResetActions` (0x007D0B20) calls slot +0xC instead.
+pub fn action_draw_weapon_reset() -> (bool, bool) {
+    (false, false)
+}
+
 /// The creatures whose weapons the cut holds, each with what it asks: those of the cut playing (their actions' ask, sheathed
-/// before one), and those the conversation still has bound between two line cuts, which keep what they were last given
-/// (`last`; a creature is let go when the conversation releases it, not when a cut is torn down: 0x007CF3D0 only marks it).
-pub fn wanted_weapons(
-    playing: &[(u32, (bool, bool))],
-    bound: &[u32],
-    last: impl Fn(u32) -> Option<(bool, bool)>,
-) -> Vec<(u32, (bool, bool))> {
+/// before one), and those the conversation still has bound between two line cuts (a creature is let go when the conversation
+/// releases it, not when a cut is torn down: 0x007CF3D0 only marks it), whose weapons the last cut's teardown sheathed
+/// ([`action_draw_weapon_reset`]) or no cut drew.
+pub fn wanted_weapons(playing: &[(u32, (bool, bool))], bound: &[u32]) -> Vec<(u32, (bool, bool))> {
     let mut out = playing.to_vec();
     for &object in bound {
         if !out.iter().any(|(o, _)| *o == object) {
-            out.push((object, last(object).unwrap_or((false, false))));
+            out.push((object, action_draw_weapon_reset()));
         }
     }
     out
@@ -660,20 +666,40 @@ mod tests {
         assert_eq!(animation_weight(1.0, 3.0, 1.0, 0.0, 50.0, 0.5), None);
     }
 
-    /// A creature a conversation still has bound between two line cuts keeps the weapons the last cut gave it.
+    /// `ActionDrawWeapon::Reset` (0x007D1260): slot 3 is attached by the sheathed column 0x7083F7D4 (PUSH at 0x007D1261), so
+    /// the main hand comes back undrawn.
     #[test]
-    fn a_creature_bound_between_two_cuts_keeps_its_weapons() {
-        let last = |o: u32| (o == 7).then_some((true, false));
-        // Cut playing: its own asks; a bound creature not in it keeps its last; one never driven is sheathed.
-        let playing = [(5, (false, true))];
+    fn action_draw_weapon_reset_0x007d1260_sheathes_the_main_hand() {
+        let (main, _) = action_draw_weapon_reset();
+        assert!(!main);
+        assert_eq!(super::super::weapon_node_column(true, main), 0x7083_F7D4);
+    }
+
+    /// `ActionDrawWeapon::Reset` (0x007D1260): slot 4 is attached by the sheathed column 0xA4C2C80B (PUSH at 0x007D126F), by
+    /// its own call, so the off hand comes back undrawn too.
+    #[test]
+    fn action_draw_weapon_reset_0x007d1260_sheathes_the_off_hand() {
+        let (_, off) = action_draw_weapon_reset();
+        assert!(!off);
+        assert_eq!(super::super::weapon_node_column(false, off), 0xA4C2_C80B);
+    }
+
+    /// The teardown's `Actor::Reset` (0x007D8920, slot +0x8 at 0x007D8A91) runs `ActionDrawWeapon::Reset` (0x007D1260): a
+    /// creature the conversation keeps bound between two line cuts holds its weapons sheathed, whatever the last cut drew,
+    /// while the cut playing keeps its own asks.
+    #[test]
+    fn action_draw_weapon_reset_0x007d1260_leaves_a_bound_creature_sheathed_between_cuts() {
+        // No cut playing (the last torn down): the bound creature sheathed.
+        assert_eq!(wanted_weapons(&[], &[7]), [(7, action_draw_weapon_reset())]);
+        assert_eq!(wanted_weapons(&[], &[7]), [(7, (false, false))]);
+        // A cut playing: its own asks stand; a bound creature not in it is sheathed.
+        let playing = [(5, (true, true))];
         assert_eq!(
-            wanted_weapons(&playing, &[5, 7, 9], last),
-            [(5, (false, true)), (7, (true, false)), (9, (false, false))]
+            wanted_weapons(&playing, &[5, 7]),
+            [(5, (true, true)), (7, (false, false))]
         );
-        // No cut playing: the bound alone.
-        assert_eq!(wanted_weapons(&[], &[7], last), [(7, (true, false))]);
         // Nothing bound, nothing playing: nothing held, so the creatures are let go.
-        assert!(wanted_weapons(&[], &[], last).is_empty());
+        assert!(wanted_weapons(&[], &[]).is_empty());
     }
 
     /// Fixture: a link's `NodeID` that names no node in particular, the target's default node.

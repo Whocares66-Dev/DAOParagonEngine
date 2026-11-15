@@ -51,6 +51,7 @@ pub mod step;
 // 0x007ce920 EC::Cutscene::Actor::ActionPlayMovie::Reset
 // 0x007ce990 EC::Cutscene::Actor::ActionAnimateFace::SetPaused
 // 0x007cfdb0 EC::Cutscene::Actor::ActionDrawWeapon::AttachSlot
+// 0x007d1260 EC::Cutscene::Actor::ActionDrawWeapon::Reset
 // 0x007d6140 EC::Cutscene::Actor::UpdateFollowerAniHack
 // 0x007e0d20 CutscenePlayer::AddActor
 // 0x007e26e0 CutscenePlayer::CutscenePlayer

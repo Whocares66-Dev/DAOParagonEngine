@@ -2333,7 +2333,9 @@ fn drive_links(
 
 /// The weapons of the creatures a cut has bound, hung where the cut says. A bound creature's weapons go to their sheathed
 /// nodes (BindLookAt's equip events 5 and 6, 0x007F2460); an ActionDrawWeapon (41, update 0x007D1210) then attaches each hand's
-/// to its drawn node or back to its sheathed one, every live update, so here whenever the ask changes. The release does not
+/// to its drawn node or back to its sheathed one, every live update, so here whenever the ask changes. The cut's teardown
+/// sheathes them again (`ActionDrawWeapon::Reset` 0x007D1260, [`rules::player::action_draw_weapon_reset`]), so a creature the
+/// conversation keeps bound between two line cuts holds them sheathed. The release does not
 /// re-attach them (0x007F2800): the creature's own drawn state hangs them again once the cut lets go (inferred, #169: what
 /// RebuildAppearanceFromEquipment, 0x006C1BF0, does to them was not read). `stance` leaves them be while a creature acts.
 fn drive_weapons(
@@ -2355,8 +2357,7 @@ fn drive_weapons(
             }
         }
     }
-    let last: HashMap<u32, (bool, bool)> = driven.iter().map(|(&o, &(_, ask))| (o, ask)).collect();
-    let wanted = rules::player::wanted_weapons(&asks, &dialogue.bound_objects(), |o| last.get(&o).copied());
+    let wanted = rules::player::wanted_weapons(&asks, &dialogue.bound_objects());
     // Let go: hung by the creature's own drawn state.
     driven.retain(|object, (entity, _)| {
         if wanted.iter().any(|(o, _)| o == object) {
