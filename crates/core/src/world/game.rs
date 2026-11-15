@@ -516,9 +516,14 @@ impl Functions<'_> {
                 m.push(Value::Int(crate::party::members(self.world).len() as i32));
             }
             // GetPartyPoolList: the party and every follower in its pool (party.rs).
-            // GetPartyPoolList 0x00672AC0.
+            // GetPartyPoolList 0x00672AC0: nothing popped; the party's pool vector (+0x244, copied at 0x00672B1C) where the client
+            // has a party (`g_clientExoApp`+0xD0 then its +0x58, the JZs at 0x00672B03 and 0x00672B0A: `get_party`), else the
+            // empty vector made at 0x00672AE9; pushed as an object array (0x00672B3F).
             GET_PARTY_POOL_LIST => {
-                let pool = crate::party::pool(self.world).into_iter().map(Value::Object).collect();
+                let pool = match crate::party::get_party(self.world) {
+                    Some(_) => crate::party::pool(self.world).into_iter().map(Value::Object).collect(),
+                    None => Vec::new(),
+                };
                 m.push(Value::Array(0x43, pool));
             }
             TO_STRING => {
@@ -805,6 +810,58 @@ mod tests {
     use crate::test_support::{call, creature, set_health, world};
     use crate::world::World;
     use crate::world::properties::{BASE, CURRENT, MODIFIER, PARTY_FIRST, TOTAL};
+
+    /// A world with the hero and three followers set ACTIVE, UNAVAILABLE and SUSPENDED, in that order, and a creature with
+    /// no follower state.
+    fn world_with_pool() -> (World, [u32; 4]) {
+        use crate::party::{ACTIVE, SUSPENDED, UNAVAILABLE, set_follower_state};
+        let (mut w, area) = world();
+        let hero = w.hero();
+        let a = creature(&mut w, area, 0, Vec3::ZERO);
+        let b = creature(&mut w, area, 0, Vec3::ZERO);
+        let s = creature(&mut w, area, 0, Vec3::ZERO);
+        creature(&mut w, area, 0, Vec3::ZERO);
+        set_follower_state(&mut w, a, ACTIVE);
+        set_follower_state(&mut w, b, UNAVAILABLE);
+        set_follower_state(&mut w, s, SUSPENDED);
+        (w, [hero, a, b, s])
+    }
+
+    fn party_pool_list(w: &mut World, below: &[Value]) -> Vec<Value> {
+        let hero = w.hero();
+        crate::test_support::call_counted(w, hero, GET_PARTY_POOL_LIST, below, 0)
+    }
+
+    /// `ScriptCommand::GETPARTYPOOLLIST` (0x00672AC0): nothing is popped, and one object array is pushed (0x00672B3F); a
+    /// value beneath is left under it.
+    #[test]
+    fn get_party_pool_list_0x00672ac0_pops_nothing_and_pushes_one_object_array() {
+        let (mut w, [hero, ..]) = world_with_pool();
+        let stack = party_pool_list(&mut w, &[Value::Int(7)]);
+        assert_eq!(stack.len(), 2);
+        assert_eq!(stack[0], Value::Int(7));
+        assert!(matches!(&stack[1], Value::Array(0x43, list) if list.first() == Some(&Value::Object(hero))));
+    }
+
+    /// 0x00672AC0: with a party, the party's pool vector (+0x244, copied at 0x00672B1C), the hero first, each follower in
+    /// the pool whatever its pooled state; a creature with no follower state is not in it.
+    #[test]
+    fn get_party_pool_list_0x00672ac0_answers_the_pool_with_every_pooled_state() {
+        let (mut w, pool) = world_with_pool();
+        let objects = pool.iter().map(|&o| Value::Object(o)).collect();
+        assert_eq!(party_pool_list(&mut w, &[]), [Value::Array(0x43, objects)]);
+    }
+
+    /// 0x00672AC0: with no party (the `JZ`s at 0x00672B03 and 0x00672B0A), the empty vector made at 0x00672AE9 is pushed,
+    /// pooled followers or not.
+    #[test]
+    fn get_party_pool_list_0x00672ac0_answers_an_empty_array_with_no_party() {
+        let (mut w, _) = world_with_pool();
+        let party = w.party();
+        w.destroy(party);
+        assert_eq!(crate::party::get_party(&w), None);
+        assert_eq!(party_pool_list(&mut w, &[]), [Value::Array(0x43, Vec::new())]);
+    }
 
     /// A world whose property rows are 1 an attribute, 2 a simple one, 7 a depletable, 9 a derived one and 2000 a party-wide
     /// simple one, with a creature and a placeable in it.
