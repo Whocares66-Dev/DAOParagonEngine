@@ -373,6 +373,29 @@ pub(crate) fn owned_areas_of_effect(world: &World, creature: u32) -> Vec<u32> {
     owned
 }
 
+/// `CCAreaOfEffectObject::AttachToObject` (0x007E64D0): the area of effect attached to `owner`, as the effect's apply
+/// does on making it (0x007A0430) and on finding one a load left without an owner (0x007A0370). The old owner's lists
+/// and the new one's are derived from the one link (+0x118, written whatever the owner is: 0x007E65FD, 0x007E6610,
+/// 0x007E661F): the old one's `VectorRemoveValue` on +0xB98 (0x007E6533) and `RemoveAttachedObject` (0x006983D0) are its
+/// leaving the old owner, and the new one's push on +0xB98 where absent (0x007E65B8) and `AddAttachedObject`
+/// (0x00698C70) its being the new owner's: [`owned_areas_of_effect`], [`move_linked_objects`]. Both are reached through
+/// the object's creature cast (slot 0x10, 0x007E6512 and 0x007E657F), so only a creature holds it on those lists. In the
+/// loading mode (`GetGameMode` 9, 0x007E65D7) the new owner, a creature, also has the area of effect's id on its regions
+/// (+0xBA8, `FindOrAppend` 0x0076B540 at 0x007E65F3) where absent: it counts as inside with no ENTER sent, the join's scan
+/// finding it listed already.
+pub(crate) fn attach_to_object(world: &mut World, aoe: u32, owner: u32) {
+    let loading = world.interface.game_mode == GameMode::Loading;
+    if loading
+        && let Some(c) = world.get_mut(owner).filter(|c| c.kind == ObjectType::Creature)
+        && !c.creature.regions.contains(&aoe)
+    {
+        c.creature.regions.push(aoe);
+    }
+    if let Some(a) = world.get_mut(aoe).and_then(|o| o.aoe.as_mut()) {
+        a.owner = owner; // 0x007E65FD, 0x007E6610, 0x007E661F
+    }
+}
+
 /// The areas-of-effect steps of `CCCreature::RemoveFromArea` (slot 0xFC, 0x006B6E60): `ReattachAreasOfEffect` (0x006B3070) with a
 /// zero vector and the area id -1 (CALL 0x006B6ED2), which finds no area (`GetAreaById` none), so carries nothing and only
 /// diffs the creature's regions against an empty set when it held any (0x006B31AB; [`enter_regions`]: EXIT to each), then slot
@@ -439,7 +462,7 @@ pub fn refresh_trigger_membership(world: &mut World, creature: u32) {
 /// the EXIT and ENTER are queued by then. Before that, for any kind of object, `CCObject::OnPositionChanged` (0x00697AE0, which
 /// each kind's own runs: CCCreature 0x006B5EF0, CCPlaceable 0x0074BB70, CCSoundObject 0x007C2010, CCAreaOfEffectObject
 /// 0x007E64A0) takes the areas of effect attached to it to its new place inside the call ([`move_linked_objects`], CALL at
-/// 0x00697AE3), so a placeable's area of effect follows a script's SetPosition of it as a creature's does. The rest of it is
+/// 0x00697AE3); a placeable's does not follow it, as no list but a creature's holds any (`AttachToObject` 0x007E64D0). The rest of it is
 /// kept elsewhere: the area's list by x (`ResortObjectByX` 0x0067F660, the CALL at 0x00697B0C, only where `CCObject::Area`
 /// finds one) is [`crate::world::creature::area_by_x`], built from the current positions; the model's place (`AnimBase::SetPosition`
 /// 0x00A5CD50) is the host's; the x and y attributes (+0x88, +0x98) are `Object::position` itself.
@@ -480,9 +503,15 @@ fn set_position(world: &mut World, aoe: u32, at: Vec3) {
 /// area of effect's `owner` link (the exe's list is derived from it, `RemoveAttachedObject` 0x006983D0), taken in id
 /// order: the attach order is not kept, and the order shows only in which of two scans of one centre runs first. The
 /// host reports a position by its frame's diff, as [`creatures_moved`] does for the regions: an owner that has not
-/// moved moves none of its area of effect, since `SetPosition` does nothing for a place it holds already.
+/// moved moves none of its area of effect, since `SetPosition` does nothing for a place it holds already. Only a creature's
+/// list holds any: its one filler, `AddAttachedObject` (0x00698C70), is reached from `AttachToObject` (0x007E64D0) through
+/// the owner's creature cast and from slot 87 (0x007E6410) for a creature owner, so a placeable or an area moves none.
 pub(crate) fn move_linked_objects(world: &mut World, owner: u32) {
-    let Some(at) = world.get(owner).map(|o| o.position) else {
+    let Some(at) = world
+        .get(owner)
+        .filter(|o| o.kind == ObjectType::Creature)
+        .map(|o| o.position)
+    else {
         return;
     };
     let mut attached: Vec<u32> = world
@@ -618,7 +647,6 @@ impl Functions<'_> {
         };
         a.stationary = at_location;
         a.ability = e.ability;
-        a.owner = holder;
         a.effect = e.id;
         let id = self.world.add(ObjectType::AreaOfEffect, &tag, "", area, centre);
         a.place_corners(centre, facing);
@@ -635,6 +663,7 @@ impl Functions<'_> {
             Some(o) => *o = id,
             None => e.objects.push(id),
         }
+        attach_to_object(self.world, id, holder); // CALL 0x007E64D0 at 0x007A0430
         // The join's ENTERs pass only with the holder's events byte set: the type is switched to it for the join and put
         // back after (0x007A0435..0x007A047D), a new area of effect having it on.
         let enter_enabled = self.world.get(id).is_some_and(|o| !o.disabled_events.contains(&ENTER)); // 0x007A043D
@@ -987,10 +1016,8 @@ impl Functions<'_> {
                     .any(|e| e.kind == crate::effects::TYPE_AOE && e.objects.first() == Some(&aoe))
             })
         });
-        if let Some(holder) = holder
-            && let Some(a) = self.world.get_mut(aoe).and_then(|o| o.aoe.as_mut())
-        {
-            a.owner = holder;
+        if let Some(holder) = holder {
+            attach_to_object(self.world, aoe, holder); // CALL 0x007E64D0 at 0x007A0370
         }
     }
 
@@ -2245,6 +2272,140 @@ mod tests {
         assert_eq!(w.get(e.objects[0]).unwrap().aoe.as_ref().unwrap().owner, c);
     }
 
+    /// An area, a living creature in it at the origin and an area of effect of radius 3 there with no owner: (area,
+    /// creature, area of effect).
+    fn unattached(w: &mut World) -> (u32, u32, u32) {
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        w.set_dead_for_test(c, false);
+        let aoe = w.add(ObjectType::AreaOfEffect, "", "", area, Vec3::ZERO);
+        w.get_mut(aoe).unwrap().aoe = Some(AoeData {
+            shape: b'S',
+            radius: 3.0,
+            heartbeat_pending: false,
+            ..AoeData::default()
+        });
+        (area, c, aoe)
+    }
+
+    fn owner_of(w: &World, aoe: u32) -> u32 {
+        w.get(aoe).unwrap().aoe.as_ref().unwrap().owner
+    }
+
+    /// `AttachToObject` (0x007E64D0) writes +0x118 on every path (0x007E65FD, 0x007E6610, 0x007E661F), whatever the
+    /// holder: a creature's, a placeable's and an area's area of effect each has its holder for its owner.
+    #[test]
+    fn attach_to_object_0x007e64d0_owns_it_whatever_the_holder() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::new(20.0, 0.0, 0.0));
+        for holder in [c, p, area] {
+            let mut e = aoe_effect(1);
+            e.vectors = vec![Vec3::new(40.0, 0.0, 0.0), Vec3::ZERO];
+            apply_handler(&mut w, holder, &mut e);
+            assert_eq!(owner_of(&w, e.objects[0]), holder);
+        }
+    }
+
+    /// `AttachToObject` (0x007E64D0) puts the area of effect on a creature owner's attached list (`AddAttachedObject`
+    /// 0x00698C70 at 0x007E65C7): the creature's `SetPosition` takes it along (`MoveLinkedObjects` 0x006969F0).
+    #[test]
+    fn attach_to_object_0x007e64d0_a_creature_owner_takes_it_along() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        let mut e = aoe_effect(1);
+        apply_handler(&mut w, c, &mut e);
+        let aoe = e.objects[0];
+        w.get_mut(c).unwrap().position = Vec3::new(10.0, 0.0, 0.0);
+        move_linked_objects(&mut w, c);
+        assert_eq!(w.get(aoe).unwrap().position, Vec3::new(10.0, 0.0, 0.0));
+    }
+
+    /// `AttachToObject` (0x007E64D0) to another takes it off the old owner first (`VectorRemoveValue` on +0xB98 at
+    /// 0x007E6533, `RemoveAttachedObject` at 0x007E6542): the old owner's move leaves it, the new one's takes it.
+    #[test]
+    fn attach_to_object_0x007e64d0_moves_it_from_the_old_owner_to_the_new() {
+        let mut w = World::default();
+        let (area, c, aoe) = unattached(&mut w);
+        let other = w.add(ObjectType::Creature, "o", "o", area, Vec3::new(-5.0, 0.0, 0.0));
+        attach_to_object(&mut w, aoe, c);
+        attach_to_object(&mut w, aoe, other);
+        assert_eq!(owner_of(&w, aoe), other);
+        assert!(owned_areas_of_effect(&w, c).is_empty());
+        assert_eq!(owned_areas_of_effect(&w, other), [aoe]);
+        w.get_mut(c).unwrap().position = Vec3::new(10.0, 0.0, 0.0);
+        move_linked_objects(&mut w, c);
+        assert_eq!(
+            w.get(aoe).unwrap().position,
+            Vec3::ZERO,
+            "the old owner's move leaves it"
+        );
+        w.get_mut(other).unwrap().position = Vec3::new(-8.0, 0.0, 0.0);
+        move_linked_objects(&mut w, other);
+        assert_eq!(
+            w.get(aoe).unwrap().position,
+            Vec3::new(-8.0, 0.0, 0.0),
+            "the new owner's takes it"
+        );
+    }
+
+    /// In the loading mode (`GetGameMode` 9 at 0x007E65D7) `AttachToObject` (0x007E64D0) puts the area of effect's id on
+    /// the creature owner's regions (+0xBA8, `FindOrAppend` at 0x007E65F3): the apply's join scan finds it listed, so it
+    /// is in the area of effect and no ENTER is queued for it.
+    #[test]
+    fn attach_to_object_0x007e64d0_lists_the_owner_in_the_loading_mode() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        w.set_dead_for_test(c, false);
+        w.interface.game_mode = GameMode::Loading;
+        let mut e = aoe_effect(1);
+        apply_handler(&mut w, c, &mut e);
+        let aoe = e.objects[0];
+        assert!(listed(&w, c, aoe));
+        assert_eq!(regions(&w, c), [aoe], "listed once");
+        assert!(crossings(&mut w).is_empty());
+    }
+
+    /// Outside the loading mode (the `JNZ` at 0x007E65DB) `AttachToObject` (0x007E64D0) lists no one: the owner's regions
+    /// are untouched by the attach, and the apply's join scan lists the owner standing inside and queues its ENTER.
+    #[test]
+    fn attach_to_object_0x007e64d0_lists_no_one_outside_the_loading_mode() {
+        let mut w = World::default();
+        let (_, c, aoe) = unattached(&mut w);
+        attach_to_object(&mut w, aoe, c);
+        assert!(regions(&w, c).is_empty());
+
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        w.set_dead_for_test(c, false);
+        let mut e = aoe_effect(1);
+        apply_handler(&mut w, c, &mut e);
+        let aoe = e.objects[0];
+        assert!(listed(&w, c, aoe));
+        assert_eq!(crossings(&mut w), [(aoe, ENTER)]);
+    }
+
+    /// The apply's second branch (0x007A0360) attaches an area of effect a load left without an owner (+0x118 -1) to the
+    /// holder whose effect names it in object 0 (`AttachToObject` 0x007E64D0, CALL at 0x007A0370), at its update.
+    #[test]
+    fn attach_to_object_0x007e64d0_attaches_one_a_load_left_to_its_holder() {
+        let mut w = World::default();
+        let (_, c, aoe) = unattached(&mut w);
+        w.get_mut(c).unwrap().effects.push(EffectData {
+            kind: crate::effects::TYPE_AOE,
+            objects: vec![aoe],
+            ..Default::default()
+        });
+        assert_eq!(owner_of(&w, aoe), OBJECT_INVALID);
+        update_area_of_effect(&mut Functions::new(&mut w), aoe, 0.0);
+        assert_eq!(owner_of(&w, aoe), c);
+        assert_eq!(owned_areas_of_effect(&w, c), [aoe]);
+    }
+
     /// The join (slot 62, CALL at 0x007A0472) lists a creature already inside and queues its ENTER; one outside is not.
     #[test]
     fn apply_area_of_effect_0x007a0230_sends_enter_to_one_already_inside() {
@@ -2811,18 +2972,19 @@ mod tests {
         (area, plate, near, aoe)
     }
 
-    /// `CCObject::OnPositionChanged` (0x00697AE0), which a placeable's runs (0x0074BB70), first takes the areas of effect
-    /// attached to the object to its new place (`MoveLinkedObjects`, CALL at 0x00697AE3) inside `SetPosition` (0x00695540):
-    /// a placeable's area of effect is at the new place straight after the call, and its scan enters a creature now inside.
+    /// `AttachToObject` (0x007E64D0) puts the area of effect on the owner's attached list only through its creature cast
+    /// (slot 0x10, the `JZ` at 0x007E6585): a placeable owner's list is empty, so `MoveLinkedObjects` (0x006969F0, run by
+    /// the placeable's `OnPositionChanged` 0x0074BB70) moves nothing, and the area of effect stays where it was, entering no one.
     #[test]
-    fn on_position_changed_0x00697ae0_takes_a_placeables_area_of_effect_along_at_once() {
+    fn attach_to_object_0x007e64d0_leaves_a_placeables_area_of_effect_behind() {
         let mut w = World::default();
         let (_, plate, near, aoe) = placeable_with_aoe(&mut w);
         Functions::new(&mut w).set_position(plate, Vec3::new(10.0, 0.0, 0.0), false);
-        assert_eq!(w.get(aoe).unwrap().position, Vec3::new(10.0, 0.0, 0.0));
-        assert!(listed(&w, near, aoe));
+        assert_eq!(w.get(plate).unwrap().position, Vec3::new(10.0, 0.0, 0.0));
+        assert_eq!(w.get(aoe).unwrap().position, Vec3::ZERO);
+        assert!(!listed(&w, near, aoe));
         let log = crate::vm::events::dispatch(&mut w, &mut Table, Some(&Persistent)).log;
-        assert_eq!(log, printed(ENTER, OBJECT_INVALID, near, 0, aoe, true));
+        assert!(log.is_empty(), "{log:?}");
     }
 
     /// `OnPositionChanged` (0x00697AE0) re-sorts the area's list by x for the moved object (`ResortObjectByX` 0x0067F660, the

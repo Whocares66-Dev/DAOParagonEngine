@@ -1406,11 +1406,11 @@ fn set_location_0x00696f90_refreshes_the_regions_of_a_creature_moved_within_its_
     assert!(crate::combat::aoe::listed(&w, c, trigger));
 }
 
-/// `CCObject::SetLocation` (0x00696F90): the forced `SetPosition` (CALL 0x00696FD4) takes the areas of effect linked to the
-/// object to its new place (`MoveLinkedObjects` 0x006969F0, CALL at 0x00697AE3) even as the object goes to another area: a
-/// placeable's area of effect is where the placeable was put.
+/// `CCObject::SetLocation` (0x00696F90): `MoveLinkedObjects` (0x006969F0, CALL at 0x00697AE3) walks a list that only a
+/// creature's `AttachToObject` (0x007E64D0, through the creature cast at 0x007E657F) fills: a placeable's area of effect
+/// stays where it was as the placeable goes to another area.
 #[test]
-fn set_location_0x00696f90_takes_a_placeables_linked_area_of_effect_to_its_new_place() {
+fn set_location_0x00696f90_leaves_a_placeables_area_of_effect_where_it_was() {
     let mut w = World::default();
     let here = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
     let there = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
@@ -1423,7 +1423,8 @@ fn set_location_0x00696f90_takes_a_placeables_linked_area_of_effect_to_its_new_p
     let at = Vec3::new(10.0, 2.0, 0.0);
     crate::commands::functions::set_location(&mut Functions::new(&mut w), plate, there, at, SET_LOCATION_MODE_MOVE);
     assert_eq!(w.get(plate).unwrap().area, there);
-    assert_eq!(w.get(aoe).unwrap().position, at);
+    assert_eq!(w.get(plate).unwrap().position, at);
+    assert_eq!(w.get(aoe).unwrap().position, Vec3::ZERO);
 }
 
 /// `CCObject::SetLocation` (0x00696F90) with an area runs the object's UpdateAILevel (slot 0x154, CALL at 0x0069704A): a
