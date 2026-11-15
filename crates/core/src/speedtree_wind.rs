@@ -566,6 +566,11 @@ impl Wind {
     /// whatever it is (the old one is taken off the world and released first, 0x005C8869 and 0x005C887B), so the
     /// caller keeps only it. `load` is generic so the app can take, from the same file, what the world's wind gives
     /// the cloth (`ClothWind::SampleWorldWind` 0x005865F0 finds no wind with no world, 0x0058661E).
+    ///
+    /// Left: the `SpeedTreeWorld` object itself (made at 0x005C8846, the exe's scene plumbing: here the world is
+    /// whoever holds the answer), and the exe's ownership of the wind (the handle at +0x53C stored at 0x005C8899 for
+    /// the next call's release, the releases at 0x005C887B and 0x005C88C6, the re-test of the handle at 0x005C8871
+    /// that cannot fail after 0x005C884B): the answer is owned, and replacing it drops the earlier one.
     pub fn load_wind<T>(name: &str, load: impl FnOnce(&str) -> Option<T>) -> Option<T> {
         if name.is_empty() {
             return None;
