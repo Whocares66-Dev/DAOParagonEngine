@@ -4582,6 +4582,18 @@ mod tests {
         }
     }
 
+    /// `SetRegenerationParameter` (0x0079C4D0) kind 2 stores `value != 0` (CMP/SETNZ at 0x0079C4F6-0x0079C4FE): a plot flag
+    /// set from any non-zero int, not only 1, holds Health's regeneration.
+    #[test]
+    fn set_regeneration_parameter_0x0079c4d0_any_non_zero_flag_holds_health() {
+        for v in [3, -2] {
+            let (mut w, c) = regenerating_creature();
+            call(&mut w, c, SET_PLOT, &[O(c), I(v)]);
+            regenerate_step(&mut w);
+            assert_eq!(current(&w, c, crate::combat::HEALTH), 10.0, "{v}");
+        }
+    }
+
     /// `CCCreature::ForScript_SetPlot` (0x006AD1A0): a false flag calls `SetRegenerationParameter(2, 0)` (0x0079C4D0 stores
     /// 0 at +0x74), so a creature made plot and then not plot regenerates Health again, by its regeneration property's total.
     #[test]

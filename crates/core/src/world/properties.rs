@@ -6268,6 +6268,25 @@ mod tests {
         assert_eq!(regeneration_of(&w, w.get(c).unwrap(), WRITE_DEPLETABLE), Some((14, 9)));
     }
 
+    /// `SetRegenerationParameter` (0x0079C4D0): each kind writes its own field and no other (kind 0 +0x64, kind 1 +0x6C,
+    /// kind 2 +0x74; any other kind falls through to the RET at 0x0079C501): setting one regeneration id leaves the other,
+    /// and the "don't regenerate" flag leaves both.
+    #[test]
+    fn set_regeneration_parameter_0x0079c4d0_each_kind_writes_its_own_field() {
+        let (mut w, _, c) = write_world();
+        restore_regeneration(&mut w, c, WRITE_DEPLETABLE, Some(3), None);
+        assert_eq!(regeneration_of(&w, w.get(c).unwrap(), WRITE_DEPLETABLE), Some((3, 28)));
+        restore_regeneration(&mut w, c, WRITE_DEPLETABLE, None, Some(9));
+        assert_eq!(regeneration_of(&w, w.get(c).unwrap(), WRITE_DEPLETABLE), Some((3, 9)));
+        w.get_mut(c)
+            .unwrap()
+            .state
+            .insert(crate::world::creature::HEALTH_NO_REGEN, 1);
+        assert_eq!(regeneration_of(&w, w.get(c).unwrap(), WRITE_DEPLETABLE), Some((3, 9)));
+        restore_regeneration(&mut w, c, WRITE_DEPLETABLE, None, None);
+        assert_eq!(regeneration_of(&w, w.get(c).unwrap(), WRITE_DEPLETABLE), Some((3, 9)));
+    }
+
     /// `CreaturePropertyDepletable::WriteToSave` (0x0079CA80): nothing reads the "don't regenerate" flag +0x74 (kind 2,
     /// SetPlot's): a creature's Health saves the same with it set as without.
     #[test]
