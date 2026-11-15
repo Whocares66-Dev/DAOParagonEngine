@@ -1977,7 +1977,7 @@ mod tests {
 // "The angle's sign").
 mod orientation_tests {
     use crate::math::Vec3;
-    use crate::test_support::{call, creature, world};
+    use crate::test_support::{call, call_counted, creature, world};
     use crate::{Data, Functions, Machine, ObjectType, Op, Script, Value, placeable_update_turn, ring_facing};
     use std::sync::Arc;
 
@@ -2246,6 +2246,38 @@ mod orientation_tests {
         w.get_mut(area).unwrap().orientation = Vec3::new(0.0, 1.0, 0.0);
         let got = call(&mut w, c, GET_ORIENTATION, &[Value::Object(area)]);
         assert_eq!(got, [Value::Float(0.0), Value::Float(0.0), Value::Float(0.0)]);
+    }
+
+    /// `GetOrientation` (0x00655290): the module and the party are found by `GetGameObjectById` too, and their slot 0x18
+    /// answers null as an area's does (0x006552E9): (0, 0, 0), whatever vector they hold.
+    #[test]
+    fn get_orientation_0x00655290_of_the_module_or_the_party_is_zero() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        let party = w.add(ObjectType::Party, "", "", crate::OBJECT_INVALID, Vec3::ZERO);
+        for o in [w.module(), party] {
+            w.get_mut(o).unwrap().orientation = Vec3::new(0.0, 1.0, 0.0);
+            let got = call(&mut w, c, GET_ORIENTATION, &[Value::Object(o)]);
+            assert_eq!(got, [Value::Float(0.0), Value::Float(0.0), Value::Float(0.0)], "{o}");
+        }
+    }
+
+    /// `GetOrientation` (0x00655290): one object popped (0x006552B3) and one vector pushed (0x0065531E), for an object and
+    /// for none: the cell under the argument stays where it was, under the three floats.
+    #[test]
+    fn get_orientation_0x00655290_pops_one_object_and_pushes_one_vector() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        w.get_mut(c).unwrap().orientation = Vec3::new(0.0, 1.0, 0.0);
+        let under = Value::Int(7);
+        let got = call_counted(&mut w, c, GET_ORIENTATION, &[Value::Object(c), under.clone()], 1);
+        assert_eq!(
+            got,
+            [under.clone(), Value::Float(0.0), Value::Float(1.0), Value::Float(0.0)]
+        );
+        let none = Value::Object(crate::OBJECT_INVALID);
+        let got = call_counted(&mut w, c, GET_ORIENTATION, &[none, under.clone()], 1);
+        assert_eq!(got, [under, Value::Float(0.0), Value::Float(0.0), Value::Float(0.0)]);
     }
 
     /// `ScriptBackend::SetFacing` (0x00655170) on an active object that is neither a creature nor a placeable (slot +0x10 null,
