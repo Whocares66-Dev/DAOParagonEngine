@@ -3803,6 +3803,23 @@ mod tests {
         assert!(!place(true, &Solid(true)));
     }
 
+    /// `CameraRig::FlagControllerBlocked` (0x006C2930, the store at 0x006C2942): the controller's flag (+0x26) is only ever
+    /// raised: a place in the level raises it, and a clear place leaves a flag already up as it is.
+    #[test]
+    fn flag_controller_blocked_0x006c2930_only_raises_the_flag() {
+        let frame = |blocked: bool, scene: &Solid| {
+            let mut cam = Camera {
+                zoom_blocked: blocked,
+                ..tactical_zoom()
+            };
+            cam.pull_in(Some(scene), Vec3::new(1.0, 2.0, 20.0), Vec3::ZERO, 1.0 / 60.0);
+            cam.zoom_blocked
+        };
+        assert!(frame(false, &Solid(true)), "a place in the level raises it");
+        assert!(frame(true, &Solid(true)), "raised again, it stays up");
+        assert!(frame(true, &Solid(false)), "a clear place does not lower it");
+    }
+
     /// `World::OverlapSphereNearest` (0x006493E0) takes the centre, radius and mask as its caller gives them (0x00649442-
     /// 0x00649450): `UpdateTacticalCollision` (0x006C3180, through `IsSphereClear` 0x006C28B0) asks a 0.25 m sphere at the
     /// orbit's place under 0x1024, once.
