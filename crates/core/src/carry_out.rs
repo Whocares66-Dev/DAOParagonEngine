@@ -4554,13 +4554,17 @@ mod tests {
     // `CSSubActionHandler::MoveToLocation` (0x007A99B0), sub-action 14 of a move to a location, its first run in the start's
     // own step.
 
-    /// A move to `at` with no orientation, no delay and the floats given (float 0 the most, float 1 the least).
+    /// A move to `at` with the zero orientation vector (no turn follows, as `QueueMoveToLocation`'s moves), no delay and the
+    /// floats given (float 0 the most, float 1 the least).
     fn move_to(at: Vec3, floats: &[f32]) -> CommandData {
         let mut command = move_here(Vec3::ZERO, 0, &[]);
-        command.location = Some(crate::Location {
-            position: at,
-            ..crate::Location::default()
-        });
+        command.location = Some(
+            crate::Location {
+                position: at,
+                ..crate::Location::default()
+            }
+            .unoriented(),
+        );
         command.floats = floats.to_vec();
         command
     }
