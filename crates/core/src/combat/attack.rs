@@ -1037,8 +1037,10 @@ pub fn attack_pending(f: &mut Functions<'_>, attacker: u32, target: u32, ranged:
             failure
         });
     }
-    // Swing 0x007A888A / 0x007A8899 `JZ|JNZ 0x007a8bf8` (-7); ShotPending 0x007A6530 / 0x007A6540 `JZ 0x007a665d` (-7).
-    if f.world.get(target).is_none() || f.world.creature_dead(target) {
+    // Swing 0x007A888A / 0x007A8899 `JZ|JNZ 0x007a8bf8` (-7); ShotPending 0x007A6530 / 0x007A6540 `JZ 0x007a665d` (-7). Both
+    // ask `ForScript_IsDead` (0x00695300, 0x007A8892 and 0x007A6538) of whatever object the target is: health at or below 0,
+    // so a placeable with none left is gone as a dead creature is.
+    if f.world.get(target).is_none() || f.world.is_dead(target) {
         return Err(TARGET_DESTROYED);
     }
     if !ranged && !swing_may_strike(f, attacker, target) {
@@ -5097,6 +5099,157 @@ mod tests {
         );
         world.set_dead_for_test(attacker, true);
         assert_eq!(run(&mut world, &mut scripts, attacker, target), Err(NO_SHOOTER));
+    }
+
+    fn shot(world: &mut World, scripts: &mut Table, attacker: u32, target: u32) -> Result<Swing, i32> {
+        let mut f = Functions::new(world);
+        f.scripts = Some(scripts);
+        attack_pending(&mut f, attacker, target, true)
+    }
+
+    /// `ShotPending` 0x007A64ED: a shooter that is no creature (slot +0x10 null) answers -3 (0x007A6677) before anything else,
+    /// so even with no target, and runs no event.
+    #[test]
+    fn shot_pending_0x007a6490_a_shooter_not_a_creature_is_minus_three() {
+        let (mut world, mut scripts, _, target) = turn_scene(Vec3::new(2.0, 0.0, 0.0), command_result(1));
+        let area = world.get(target).unwrap().area;
+        let placeable = world.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        world.get_mut(placeable).unwrap().state.insert("health", 5);
+        assert_eq!(shot(&mut world, &mut scripts, placeable, target), Err(NO_SHOOTER));
+        assert_eq!(
+            shot(&mut world, &mut scripts, placeable, OBJECT_INVALID),
+            Err(NO_SHOOTER)
+        );
+        assert_eq!(shot(&mut world, &mut scripts, OBJECT_INVALID, target), Err(NO_SHOOTER));
+    }
+
+    /// 0x007A6502 before 0x007A6510 and 0x007A6530: a dead shooter answers -3 even disabled and with its target gone, and runs
+    /// no event.
+    #[test]
+    fn shot_pending_0x007a6490_a_dead_shooter_is_minus_three_before_its_flags_and_target() {
+        let (mut world, mut scripts, attacker, _) = turn_scene(Vec3::new(2.0, 0.0, 0.0), command_result(1));
+        world.get_mut(attacker).unwrap().effects.push(EffectData {
+            flags: FLAG_SWING_DISABLED,
+            ..EffectData::default()
+        });
+        world.set_dead_for_test(attacker, true);
+        assert_eq!(
+            shot(&mut world, &mut scripts, attacker, OBJECT_INVALID),
+            Err(NO_SHOOTER)
+        );
+        assert!(!pending_ran(&world, attacker));
+    }
+
+    /// 0x007A6510 `TEST AL, 0x4` before 0x007A6530: a living shooter with bit 4 of its effects' flags answers -8 even with
+    /// its target gone, and runs no event.
+    #[test]
+    fn shot_pending_0x007a6490_a_disabled_shooter_is_minus_eight_before_its_target() {
+        let (mut world, mut scripts, attacker, _) = turn_scene(Vec3::new(2.0, 0.0, 0.0), command_result(1));
+        world.get_mut(attacker).unwrap().effects.push(EffectData {
+            flags: FLAG_SWING_DISABLED,
+            ..EffectData::default()
+        });
+        assert_eq!(
+            shot(&mut world, &mut scripts, attacker, OBJECT_INVALID),
+            Err(crate::combat::ability::DISABLED)
+        );
+        assert!(!pending_ran(&world, attacker));
+    }
+
+    /// 0x007A6530 `TEST EBX, EBX; JZ 0x007a665d`: a target that is no object answers -7 and runs no event.
+    #[test]
+    fn shot_pending_0x007a6490_a_target_gone_is_minus_seven() {
+        let (mut world, mut scripts, attacker, _) = turn_scene(Vec3::new(2.0, 0.0, 0.0), command_result(1));
+        assert_eq!(
+            shot(&mut world, &mut scripts, attacker, OBJECT_INVALID),
+            Err(TARGET_DESTROYED)
+        );
+        assert!(!pending_ran(&world, attacker));
+    }
+
+    /// 0x007A6538 `ForScript_IsDead` (0x00695300, health at or below 0, of whatever object the target is): a dead creature
+    /// and a placeable with no health left answer -7 and run no event; a placeable with health is shot at.
+    #[test]
+    fn shot_pending_0x007a6490_a_dead_target_of_any_kind_is_minus_seven() {
+        let (mut world, mut scripts, attacker, target) = turn_scene(Vec3::new(2.0, 0.0, 0.0), command_result(1));
+        crate::test_support::set_health(&mut world, target, 0.0);
+        assert_eq!(shot(&mut world, &mut scripts, attacker, target), Err(TARGET_DESTROYED));
+        let area = world.get(target).unwrap().area;
+        let placeable = world.add(ObjectType::Placeable, "p", "p", area, Vec3::new(2.0, 0.0, 0.0));
+        world.get_mut(placeable).unwrap().state.insert("health", 0);
+        assert_eq!(
+            shot(&mut world, &mut scripts, attacker, placeable),
+            Err(TARGET_DESTROYED)
+        );
+        assert!(!pending_ran(&world, attacker));
+        world.get_mut(placeable).unwrap().state.insert("health", 3);
+        assert!(shot(&mut world, &mut scripts, attacker, placeable).is_ok());
+        assert!(pending_ran(&world, attacker));
+    }
+
+    /// The swing asks the same `ForScript_IsDead` (0x007A8892, `JNZ 0x007a8bf8`): a placeable with no health left is -7 to it
+    /// too.
+    #[test]
+    fn swing_0x007a87c0_a_placeable_with_no_health_is_minus_seven() {
+        let (mut world, mut scripts, attacker, target) = turn_scene(Vec3::new(2.0, 0.0, 0.0), command_result(1));
+        let area = world.get(target).unwrap().area;
+        let placeable = world.add(ObjectType::Placeable, "p", "p", area, Vec3::new(1.0, 0.0, 0.0));
+        world.get_mut(placeable).unwrap().state.insert("health", 0);
+        assert_eq!(
+            pending(&mut world, &mut scripts, attacker, placeable),
+            Err(TARGET_DESTROYED)
+        );
+    }
+
+    /// 0x007A6554 `JNZ 0x007a663a`: a forced result runs no COMMAND_PENDING, so the command result is never asked
+    /// (0x007A6643 `JMP 0x007a6602`): the shot goes on with the command result 0.
+    #[test]
+    fn shot_pending_0x007a6490_a_forced_shot_runs_no_event_and_ignores_the_command_result() {
+        let (mut world, mut scripts, attacker, target) = fight(0, 0);
+        world.get_mut(attacker).unwrap().current.as_mut().unwrap().ints = vec![RESULT_MISS];
+        world.get_mut(attacker).unwrap().command_result = 0;
+        let swing = shot(&mut world, &mut scripts, attacker, target).unwrap();
+        assert_eq!(swing.duration, None, "the scripts did not run");
+        assert_eq!(swing.hands[0].result, RESULT_MISS);
+        assert_eq!(
+            world.get(attacker).unwrap().creature.attack.hands[0].result,
+            RESULT_MISS
+        );
+    }
+
+    /// 0x007A6591..0x007A65EB: the shot's COMMAND_PENDING (0x23 at 0x007A659A) runs at once on the shooter's script, its
+    /// creator the shooter (0x007A6591), ints 0 and 1 both 1 (0x007A65A7, 0x007A65B4), objects the shooter then the target
+    /// (0x007A65C7, 0x007A65DF).
+    #[test]
+    fn shot_pending_0x007a6490_raises_command_pending_with_ones_and_shooter_then_target() {
+        let (mut world, mut scripts, attacker, target) = turn_scene(Vec3::new(2.0, 0.0, 0.0), command_result(1));
+        assert!(shot(&mut world, &mut scripts, attacker, target).is_ok());
+        let locals = &world.get(attacker).unwrap().locals;
+        assert_eq!(locals.ints.get("kind"), Some(&COMMAND_PENDING));
+        assert_eq!(locals.objects.get("creator"), Some(&attacker));
+        assert_eq!(locals.ints.get("i0"), Some(&1));
+        assert_eq!(locals.ints.get("i1"), Some(&1));
+        assert_eq!(locals.objects.get("o0"), Some(&attacker));
+        assert_eq!(locals.objects.get("o1"), Some(&target));
+        assert!(!pending_ran(&world, target));
+    }
+
+    /// 0x007A65F0 `CMP [ESI + 0x3d4], 0x1; SETZ`: only a command result of exactly 1, as the script set it, lets the shot go
+    /// on; 0 or 2 answers -1 (0x007A6645). The hands' results are not read: none is set here.
+    #[test]
+    fn shot_pending_0x007a6490_goes_on_only_for_a_command_result_of_one() {
+        for (result, want) in [(1, true), (0, false), (2, false)] {
+            let (mut world, mut scripts, attacker, target) =
+                turn_scene(Vec3::new(2.0, 0.0, 0.0), command_result(result));
+            let got = shot(&mut world, &mut scripts, attacker, target);
+            assert!(pending_ran(&world, attacker));
+            if want {
+                let swing = got.unwrap();
+                assert_eq!((swing.hands[0].result, swing.hands[1].result), (0, 0));
+            } else {
+                assert_eq!(got, Err(FAILED), "command result {result}");
+            }
+        }
     }
 
     /// The lunge's cone is `Vector3::AngleBetween`'s (0x004D4C90, the call at 0x007A8B89): the angle on the ground, neither
