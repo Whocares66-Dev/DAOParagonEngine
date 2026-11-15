@@ -1461,7 +1461,9 @@ impl World {
     /// The deactivating tail's `EffectsHolder::RemoveSyncEffects` (CALL 0x007A0DC0 at 0x00698E3A) needs the effects' tables to
     /// say what is sync: a caller without them has it asked of the holder ([`HolderEffects::RemoveSync`], which the host runs
     /// with the tables, after the clear of the commands and not before it); one with them calls
-    /// [`Functions::set_active`], which runs it where the exe does.
+    /// [`Functions::set_active`], which runs it where the exe does. So does the activation's snap (`CreatePhysicsController`
+    /// 0x006B1ED0 at 0x006B5ECD, `SnapToGround(1)`): it asks the host's ground and safe places, so without the tables the
+    /// creature stays where it stands, as the snap with no ground leaves it.
     ///
     /// Left:
     /// - `Journal::RebuildPlotDestinations` and `RebuildPlotGivers` on a change of a plot destination's (+0x259) or a plot
@@ -1550,6 +1552,39 @@ impl World {
                 self.set_pool_available(o, true);
             }
         }
+        // The last of 0x006B5D90: a change of the active byte (+0x2C5 before the call against the argument, SETNZ at
+        // 0x006B5DF3) to active makes the creature's physics controller (`CreatePhysicsController(-1, -1)`, CALL 0x006B1ED0 at
+        // 0x006B5ECD), to inactive destroys it (0x0069EDC0 at 0x006B5ED7). The controller is the creature's state
+        // ([`Functions::has_controller`]); what the build does besides is its `SnapToGround(1)` (0x006B1790) outside the
+        // loading mode (game mode 9 places it as it stands), a move made through `SetPosition(spot, 0)`.
+        if active && changed && self.get(o).is_some_and(|x| x.kind == ObjectType::Creature) {
+            self.create_physics_controller(data, o);
+        }
+    }
+
+    /// The snap `CCCreature::CreatePhysicsController` (0x006B1ED0) ends with where it builds a controller (its gates are
+    /// [`Functions::has_controller`]'s, which [`Functions::snap_placement_forced`] asks): `SnapToGround(1)` outside the
+    /// loading mode (the game mode +0x78 tested against 9 at 0x006B21B8, CALL 0x006B1790 at 0x006B21C2), the creature placed
+    /// as it stands in it (0x006B21C9). A snap
+    /// that moves the creature does so as its `SetPosition(spot, 0)` does: kept for the host and its regions refreshed.
+    fn create_physics_controller(&mut self, data: Option<&dyn crate::world::game::Data>, o: u32) {
+        if self.interface.game_mode == crate::GameMode::Loading {
+            return;
+        }
+        let Some(at) = self.get(o).map(|x| x.position) else {
+            return;
+        };
+        let mut f = crate::vm::functions::Functions::new(self);
+        f.data = data;
+        let landed = f.snap_placement_forced(o, at);
+        if landed == at {
+            return;
+        }
+        if let Some(x) = self.get_mut(o) {
+            x.position = landed;
+        }
+        self.place(o);
+        crate::combat::aoe::position_set(self, o, at);
     }
 
     /// Dialogue mode entered (BeginConversation 0x006913E0 -> `GameModeDialog::DeactivateHostiles` 0x0068F6B0; both branches,
@@ -5117,6 +5152,248 @@ mod set_active_tests {
         w.set_active(c, false);
         w.set_active(c, true);
         assert_eq!(w.pictures.activity, [(c, false), (c, true)]);
+    }
+}
+
+/// `CCCreature::SetActive` (0x006B5D90), the creature's slot 0x140, through `World::set_active` and `Functions::set_active`.
+#[cfg(test)]
+mod creature_set_active_tests {
+    use crate::math::{Vec2, Vec3};
+    use crate::test_support::{creature, world};
+    use crate::{CommandData, GameMode, ObjectType, WAIT, World};
+    use std::cell::Cell;
+
+    /// Fixture: the host's ground height.
+    const GROUND: f32 = 2.0;
+    /// Fixture: the safe spot the host's search answers.
+    const FOUND: Vec3 = Vec3::new(4.0, 5.0, GROUND);
+
+    /// A host with ground everywhere at [`GROUND`] and a safe-place search that answers [`FOUND`], counting its searches.
+    #[derive(Default)]
+    struct Ground {
+        searches: Cell<usize>,
+    }
+
+    impl crate::world::game::Data for Ground {
+        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+            None
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+        fn ground_height(&self, _: Vec3) -> Option<f32> {
+            Some(GROUND)
+        }
+        fn capsule_overlaps(&self, _: Vec3, _: f32, _: f32, _: f32) -> Option<bool> {
+            Some(false)
+        }
+        fn controllers_overlap(&self, _: crate::Placed, _: crate::Placed) -> Option<bool> {
+            Some(false)
+        }
+        fn snap_location(&self, _: Vec3, _: f32, _: Option<Vec2>, _: &crate::SafeProbe) -> Option<Option<Vec3>> {
+            self.searches.set(self.searches.get() + 1);
+            Some(Some(FOUND))
+        }
+    }
+
+    /// The creature's slot 0x140 with the host's tables, as a script's SetObjectActive calls it.
+    fn set(w: &mut World, host: &Ground, c: u32, active: bool) {
+        let mut f = crate::vm::functions::Functions::new(w);
+        f.data = Some(host);
+        f.set_active(c, active);
+    }
+
+    fn wait() -> CommandData {
+        CommandData {
+            kind: WAIT,
+            floats: vec![1.0],
+            ..CommandData::default()
+        }
+    }
+
+    fn position(w: &World, c: u32) -> Vec3 {
+        w.get(c).unwrap().position
+    }
+
+    /// A living, active creature at the origin of `area`: one `CreatePhysicsController` builds for.
+    fn alive(w: &mut World, area: u32) -> u32 {
+        let c = creature(w, area, 0, Vec3::ZERO);
+        w.set_dead_for_test(c, false);
+        c
+    }
+
+    /// 0x006B5DCB-0x006B5DE6: an activation of a creature active with a deactivation pending clears the mark and returns:
+    /// its commands are kept and no controller is made, so it is not snapped.
+    #[test]
+    fn creature_set_active_0x006b5d90_an_activation_while_pending_only_clears_the_mark() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        let o = w.get_mut(c).unwrap();
+        o.deactivating = true;
+        o.commands.push_back(wait());
+        let host = Ground::default();
+        set(&mut w, &host, c, true);
+        let o = w.get(c).unwrap();
+        assert!(o.active && !o.deactivating);
+        assert_eq!(o.commands.len(), 1);
+        assert_eq!(position(&w, c), Vec3::ZERO);
+        assert_eq!(host.searches.get(), 0);
+    }
+
+    /// 0x006B5D9C-0x006B5DC6: a party member is not deactivated: its mark is cleared and it stays active with its commands;
+    /// its pool reference is not made available.
+    #[test]
+    fn creature_set_active_0x006b5d90_a_party_member_only_has_its_mark_cleared() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        let o = w.get_mut(c).unwrap();
+        o.state.insert("follower_state", crate::party::ACTIVE);
+        o.deactivating = true;
+        o.commands.push_back(wait());
+        o.creature.pool = Some(crate::world::pool::PoolRef {
+            name: "p".into(),
+            available: false,
+        });
+        w.set_active(c, false);
+        let o = w.get(c).unwrap();
+        assert!(o.active && !o.deactivating);
+        assert_eq!(o.commands.len(), 1);
+        assert!(!w.get_pool_available(c));
+    }
+
+    /// 0x006B5DF8: otherwise `CCObject::SetActive` runs: the byte written, the mark cleared, and a deactivation's clear of
+    /// the commands.
+    #[test]
+    fn creature_set_active_0x006b5d90_otherwise_runs_the_objects_set_active() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        let o = w.get_mut(c).unwrap();
+        o.deactivating = true;
+        o.commands.push_back(wait());
+        w.set_active(c, false);
+        let o = w.get(c).unwrap();
+        assert!(!o.active && !o.deactivating);
+        assert!(o.commands.is_empty());
+    }
+
+    /// `SetRate(0)` (0x006B5E0B) and `StopPartnerRate` (0x006B5E12) after the base call: a deactivated creature's pair is let
+    /// go, the partner's record no longer bound to a running rate; a party member, which returns before, keeps its pair.
+    #[test]
+    fn creature_set_active_0x006b5d90_lets_go_of_the_pair_but_for_a_party_member() {
+        let (mut w, area) = world();
+        let a = creature(&mut w, area, 0, Vec3::ZERO);
+        let b = creature(&mut w, area, 0, Vec3::ZERO);
+        w.sync_bind(a, b);
+        w.sync_align_mut(a).record_mut().rate = 1.0;
+        w.get_mut(a)
+            .unwrap()
+            .state
+            .insert("follower_state", crate::party::ACTIVE);
+        w.set_active(a, false);
+        assert!(w.sync_rate_runs(a), "a party member returns before the pair");
+        w.get_mut(a).unwrap().state.insert("follower_state", 0);
+        w.set_active(a, false);
+        assert!(!w.sync_rate_runs(a));
+    }
+
+    /// `RefreshTriggerMembership` (0x006B5E86) inside the call for a creature in an area: deactivated it is in no trigger,
+    /// activated again it is in the one it stands in, the set read at once.
+    #[test]
+    fn creature_set_active_0x006b5d90_refreshes_the_triggers_inside_the_call() {
+        let (mut w, area) = world();
+        let t = w.add(ObjectType::Trigger, "t", "t", area, Vec3::ZERO);
+        w.triggers = vec![(
+            t,
+            vec![
+                Vec2::new(-1.0, -1.0),
+                Vec2::new(1.0, -1.0),
+                Vec2::new(1.0, 1.0),
+                Vec2::new(-1.0, 1.0),
+            ],
+        )];
+        let c = alive(&mut w, area);
+        w.set_active(c, false);
+        assert!(!w.get(c).unwrap().creature.regions.contains(&t));
+        w.set_active(c, true);
+        assert!(w.get(c).unwrap().creature.regions.contains(&t));
+    }
+
+    /// 0x006B5E8B-0x006B5EAB: a deactivation makes a pool reference available, whether the byte changed or not, unless the
+    /// creature's head is gone.
+    #[test]
+    fn creature_set_active_0x006b5d90_a_deactivation_makes_the_pool_reference_available_unless_headless() {
+        let (mut w, area) = world();
+        let pooled = |w: &mut World| {
+            let c = creature(w, area, 0, Vec3::ZERO);
+            w.get_mut(c).unwrap().creature.pool = Some(crate::world::pool::PoolRef {
+                name: "p".into(),
+                available: false,
+            });
+            c
+        };
+        let c = pooled(&mut w);
+        w.set_active(c, false);
+        assert!(w.get_pool_available(c));
+        w.set_pool_available(c, false);
+        w.set_active(c, false);
+        assert!(w.get_pool_available(c), "the byte unchanged: available all the same");
+        let headless = pooled(&mut w);
+        w.get_mut(headless).unwrap().creature.decapitated = true;
+        w.set_active(headless, false);
+        assert!(!w.get_pool_available(headless));
+        let active = pooled(&mut w);
+        w.set_active(active, true);
+        assert!(!w.get_pool_available(active), "an activation leaves it");
+    }
+
+    /// 0x006B5ECD -> `CreatePhysicsController` (0x006B1ED0): a change to active outside the loading mode snaps the creature
+    /// with `SnapToGround(1)` (0x006B21C2), the search run whatever the overlap, to the spot found; in the loading mode
+    /// (0x006B21B8) it stays where it stands.
+    #[test]
+    fn creature_set_active_0x006b5d90_an_activation_snaps_outside_the_loading_mode() {
+        let (mut w, area) = world();
+        let c = alive(&mut w, area);
+        w.set_active(c, false);
+        let host = Ground::default();
+        set(&mut w, &host, c, true);
+        assert_eq!(position(&w, c), FOUND);
+        assert_eq!(host.searches.get(), 1);
+        let d = alive(&mut w, area);
+        w.set_active(d, false);
+        w.interface.game_mode = GameMode::Loading;
+        let host = Ground::default();
+        set(&mut w, &host, d, true);
+        assert!(w.get(d).unwrap().active);
+        assert_eq!(position(&w, d), Vec3::ZERO);
+        assert_eq!(host.searches.get(), 0);
+    }
+
+    /// SETNZ at 0x006B5DF3: an activation that leaves the byte as it was makes no controller and snaps nothing.
+    #[test]
+    fn creature_set_active_0x006b5d90_an_activation_of_an_active_creature_snaps_nothing() {
+        let (mut w, area) = world();
+        let c = alive(&mut w, area);
+        assert!(w.get(c).unwrap().active);
+        let host = Ground::default();
+        set(&mut w, &host, c, true);
+        assert_eq!(position(&w, c), Vec3::ZERO);
+        assert_eq!(host.searches.get(), 0);
+    }
+
+    /// 0x006B5ED7, `DestroyPhysicsController`: a change to inactive leaves the creature with no controller, which a later
+    /// activation makes again.
+    #[test]
+    fn creature_set_active_0x006b5d90_a_deactivation_destroys_the_controller() {
+        let (mut w, area) = world();
+        let c = alive(&mut w, area);
+        assert!(crate::vm::functions::Functions::new(&mut w).has_controller(c));
+        w.set_active(c, false);
+        assert!(!crate::vm::functions::Functions::new(&mut w).has_controller(c));
+        w.set_active(c, true);
+        assert!(crate::vm::functions::Functions::new(&mut w).has_controller(c));
     }
 }
 

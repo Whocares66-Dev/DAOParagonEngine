@@ -1106,15 +1106,20 @@ mod tests {
         assert!(!w.sync_rate_runs(owner));
     }
 
-    /// `SetActive` (0x006B5D90) lets go of the pair: a creature made inactive stops its rate and its partner's.
+    /// `CCCreature::SetActive` (0x006B5D90) lets go of the pair after the base call: `SetRate(0)` (0x006B5E0B) stops the
+    /// creature's rate and `StopPartnerRate` (0x006B5E12) the partner's bound to it.
     #[test]
     fn a_creature_made_inactive_lets_go_of_its_pair() {
-        let (mut w, owner, partner) = pair(HOOK);
-        on_attach_point_event(&mut w, owner, ATTACKER_ATTACH_EVENT, &text(SLOW_RATE));
-        set_rate(&mut w, owner, 0.0);
-        stop_partner_rate(&mut w, owner);
-        assert!(!w.sync_rate_runs(owner));
-        assert_eq!(w.sync_align(partner).unwrap().partner, None);
+        let (mut w, a, b) = pair(HOOK);
+        w.get_mut(a).unwrap().creature.crust_nodes = vec![(HOOK_ID, Vec3::ZERO)];
+        w.get_mut(b).unwrap().creature.root_node = Some((Vec3::ZERO, Quat::IDENTITY));
+        w.sync_bind(b, a);
+        on_attach_point_event(&mut w, a, ATTACKER_ATTACH_EVENT, &text(RATE));
+        on_attach_point_event(&mut w, b, VICTIM_ATTACH_EVENT, &text(RATE));
+        assert!(w.sync_rate_runs(a) && w.sync_rate_runs(b));
+        w.set_active(a, false);
+        assert!(!w.sync_rate_runs(a));
+        assert!(!w.sync_rate_runs(b));
     }
 
     /// A pair whose two ends each run a rate, each bound to the other: `a` the attacker, `b` the victim, attached last, so

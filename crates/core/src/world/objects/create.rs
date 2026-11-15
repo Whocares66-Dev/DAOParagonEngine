@@ -192,18 +192,12 @@ impl Functions<'_> {
         ));
         self.world.set_pool_available(id, false);
         self.reset_pooled_creature(id);
-        let was_active = self.world.get(id).is_some_and(|o| o.active);
         if let Some(o) = self.world.get_mut(id) {
             o.position = l.position;
             o.orientation = l.vector();
         }
+        // An activation makes the controller and its snap ([`crate::World::set_active`]).
         self.set_active(id, active);
-        if active && !was_active && self.world.interface.game_mode != GameMode::Loading {
-            let landed = self.snap_placement_forced(id, l.position);
-            if let Some(o) = self.world.get_mut(id) {
-                o.position = landed;
-            }
-        }
         if !script.is_empty()
             && let Some(o) = self.world.get_mut(id)
         {
