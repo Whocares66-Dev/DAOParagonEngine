@@ -196,8 +196,8 @@ pub fn parse_music_order(name: &str, delay: f32) -> Option<MusicOrder> {
 
 /// The music order an event's instance holds once `ParseEventParameters` (0x005B9750) has read all its parameter names: each
 /// `#music:` order writes the instance's one track, hand-back and delay over the last ([`parse_music_order`]), so the last
-/// order stands, with an earlier order's delay where it gives none. The instance's delay is taken as 0 before any (the
-constructor's value is not read, INFERRED).
+/// order stands, with an earlier order's delay where it gives none. The instance's delay is 0 before any (the
+/// constructor's `FLDZ` stored at 0x005BA2C2, `SoundEventInstance::SoundEventInstance` 0x005BA240).
 pub fn music_order<'a>(parameters: impl Iterator<Item = &'a str>) -> Option<MusicOrder> {
     parameters.fold(None, |held: Option<MusicOrder>, name| {
         let delay = held.as_ref().map_or(0.0, |o| o.delay);
@@ -306,7 +306,10 @@ mod tests {
     fn a_music_track_is_cut_at_the_commas_place_before_the_spaces_went() {
         assert_eq!(parse_music_order("volume", 0.0), None);
         assert_eq!(parse_music_order("#music:stinger,1,500", 0.0).unwrap().track, "stinger");
-        assert_eq!(parse_music_order("#music: stinger , 1 , 500", 0.0).unwrap().track, "stinger,1");
+        assert_eq!(
+            parse_music_order("#music: stinger , 1 , 500", 0.0).unwrap().track,
+            "stinger,1"
+        );
         assert_eq!(parse_music_order("#music: st inger", 0.0).unwrap().track, "stinger");
         assert_eq!(parse_music_order("x#music:stinger", 0.0).unwrap().track, ":stinger");
     }
@@ -353,7 +356,11 @@ mod tests {
             })
         );
         assert_eq!(start_track(["#music:"].into_iter()), None);
-        assert_eq!(start_track(["#music: "].into_iter()), None, "the spaces go, the track is empty");
+        assert_eq!(
+            start_track(["#music: "].into_iter()),
+            None,
+            "the spaces go, the track is empty"
+        );
         assert_eq!(start_track(["#music:,1,500"].into_iter()), None);
         assert_eq!(start_track(["volume", "#duck:music,1,1,1,-6"].into_iter()), None);
         assert_eq!(start_track(std::iter::empty()), None);
@@ -376,6 +383,8 @@ mod tests {
     #[test]
     fn the_last_music_order_of_an_event_stands_with_an_earlier_delay() {
         assert_eq!(music_order(["volume"].into_iter()), None);
+        // A fresh instance's delay is 0 (the constructor, 0x005BA2C2).
+        assert_eq!(music_order(["#music:stinger,1"].into_iter()).unwrap().delay, 0.0);
         let order = music_order(["#music:first,1,500", "volume", "#music:main,1"].into_iter()).unwrap();
         assert_eq!(
             order,
@@ -386,6 +395,9 @@ mod tests {
             }
         );
         let order = music_order(["#music:main,1,500", "#music:stinger,1,0"].into_iter()).unwrap();
-        assert_eq!((order.track.as_str(), order.return_to_main, order.delay), ("stinger", true, 0.0));
+        assert_eq!(
+            (order.track.as_str(), order.return_to_main, order.delay),
+            ("stinger", true, 0.0)
+        );
     }
 }

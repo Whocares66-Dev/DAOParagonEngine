@@ -1958,7 +1958,10 @@ mod mixer_tests {
         ] {
             assert_eq!(of(c), EFFECTS, "{c}");
         }
-        assert_eq!(voice_category_gain(true, "voconversation", MUSIC, DIALOG, EFFECTS), MUSIC);
+        assert_eq!(
+            voice_category_gain(true, "voconversation", MUSIC, DIALOG, EFFECTS),
+            MUSIC
+        );
     }
 
     // 0x005BC754..0x005BC7AD: a music option changed to -60 dB or less (a slider below 0.01, or disabled: the float at
@@ -2000,7 +2003,10 @@ mod mixer_tests {
         assert_eq!(m.playing(), vec![ON_COMBAT_MUSIC]);
         m.apply_volume_options(f32::NAN);
         m.apply_volume_options(0.0);
-        assert!(m.playing().is_empty(), "after the NaN the silent option is a change again");
+        assert!(
+            m.playing().is_empty(),
+            "after the NaN the silent option is a change again"
+        );
     }
 
     // 0x005B9C76 and 0x005B9CB2: the spaceless rest, cut before a comma past its first character; a comma first, or none,
@@ -2017,7 +2023,16 @@ mod mixer_tests {
     // 0x005B9CF9 and 0x005B9D0A: a name already on the list is not added again (case counts); an empty one is added.
     #[test]
     fn a_pause_category_is_added_once_and_an_empty_one_is_added() {
-        let names = pause_names(["#pause:music, 0", "#pause: music", "#pause:Music", "#pause:", "#pause: "].into_iter());
+        let names = pause_names(
+            [
+                "#pause:music, 0",
+                "#pause: music",
+                "#pause:Music",
+                "#pause:",
+                "#pause: ",
+            ]
+            .into_iter(),
+        );
         assert_eq!(names, ["music", "Music", ""]);
     }
 
@@ -3135,8 +3150,14 @@ mod ducking_tests {
     /// 0x005B9AB8: the field after the release is a dB, given as a gain by `DecibelsToGain`; junk after the number is ignored.
     #[test]
     fn a_duck_gain_is_its_db_field_through_decibels_to_gain() {
-        assert_eq!(parse_duck_order("#duck:music,1,1,1,-12dB").unwrap().gain, decibels_to_gain(-12.0));
-        assert_eq!(parse_duck_order("#duck:music,1,1,1,").unwrap().gain, decibels_to_gain(0.0));
+        assert_eq!(
+            parse_duck_order("#duck:music,1,1,1,-12 x").unwrap().gain,
+            decibels_to_gain(-12.0)
+        );
+        assert_eq!(
+            parse_duck_order("#duck:music,1,1,1,").unwrap().gain,
+            decibels_to_gain(0.0)
+        );
     }
 
     /// 0x005B9994: a missing comma keeps the rest, which is read again: the last number present fills the fields after it.
@@ -6056,13 +6077,25 @@ mod audio_tests {
     fn the_cutscene_block_asks_modes_4_and_5_no_vo_and_a_scale_of_exactly_one() {
         /// Fixture: the conversation scale.
         const WIDE: f32 = 1.8;
-        for mode in [GameMode::Explore, GameMode::Combat, GameMode::Dead, GameMode::Gui, GameMode::Loading] {
+        for mode in [
+            GameMode::Explore,
+            GameMode::Combat,
+            GameMode::Dead,
+            GameMode::Gui,
+            GameMode::Loading,
+        ] {
             assert_eq!(cutscene_start(true, mode, "vfx", 1.0, Some(WIDE)), None, "{mode:?}");
         }
-        assert_eq!(cutscene_start(true, GameMode::Cutscene, "creatureVO_x", 1.0, Some(WIDE)), None);
+        assert_eq!(
+            cutscene_start(true, GameMode::Cutscene, "creatureVO_x", 1.0, Some(WIDE)),
+            None
+        );
         let lower = cutscene_start(true, GameMode::Cutscene, "voambient", 1.0, Some(WIDE)).unwrap();
         assert_eq!(lower.scale, Some(WIDE), "`vo` in lower case is no `VO`");
-        assert_eq!(cutscene_start(true, GameMode::Dialog, "vfx", f32::NAN, Some(WIDE)), None);
+        assert_eq!(
+            cutscene_start(true, GameMode::Dialog, "vfx", f32::NAN, Some(WIDE)),
+            None
+        );
         assert_eq!(cutscene_start(true, GameMode::Dialog, "vfx", 0.5, Some(WIDE)), None);
     }
 
@@ -6074,11 +6107,25 @@ mod audio_tests {
         const WIDE: f32 = 1.8;
         for name in ["crambient_ss", "Dog_main", "dog_ambient2", "CRambient"] {
             let block = cutscene_start(true, GameMode::Dialog, name, 1.0, Some(WIDE)).unwrap();
-            assert_eq!(block, CutsceneStart { scale: Some(WIDE), cutscene_parameter: true }, "{name}");
+            assert_eq!(
+                block,
+                CutsceneStart {
+                    scale: Some(WIDE),
+                    cutscene_parameter: true
+                },
+                "{name}"
+            );
         }
         for name in ["CRambient_ss", "dog_main", "dog_ambient"] {
             let block = cutscene_start(true, GameMode::Cutscene, name, 1.0, Some(WIDE)).unwrap();
-            assert_eq!(block, CutsceneStart { scale: None, cutscene_parameter: true }, "{name}");
+            assert_eq!(
+                block,
+                CutsceneStart {
+                    scale: None,
+                    cutscene_parameter: true
+                },
+                "{name}"
+            );
         }
     }
 
