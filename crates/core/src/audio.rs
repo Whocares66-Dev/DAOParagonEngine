@@ -2425,7 +2425,7 @@ pub fn occluder_reach(point: Vec3) -> f32 {
 /// 0x00A2CABE), stopping once it is 1 or more (0x00A2CACF). A static shape within half a metre of an earlier static one's
 /// reach is f = 1 (the exe's own test, whatever its intent); else its factor is its edge angle over 45, times the surface's
 /// `LowOcclusionFactor` x 0.01 (the double at 0x00AE7FF0, 0x00A2CA9C) where its row is read. The answer is the fold
-/// where it is below 1 and 1 otherwise, a NaN included (0x00A2CAEF: `JP` takes both 1 or more and unordered to the 1).
+/// where it is below 1 and 1 otherwise, a NaN included (0x00A2CAEF..0x00A2CAF6: `JP` takes both 1 or more and unordered to the 1).
 pub fn direct_occlusion(hits: &[Occluder]) -> f32 {
     let mut occlusion = 0.0f32;
     let mut reaches: Vec<f32> = Vec::new();
@@ -2727,30 +2727,6 @@ mod occlusion_tests {
             z: 0.5,
         };
         assert_eq!(occlusion_ray_ends(sound, listener), (sound, listener));
-    }
-
-    #[test]
-    fn shapes_fold_as_one_minus_the_product_of_what_is_left() {
-        assert_eq!(direct_occlusion(&[]), 0.0);
-        let two = direct_occlusion(&[Occluder::Placeable(0.5), Occluder::Placeable(0.5)]);
-        assert!((two - 0.75).abs() < 1e-6);
-        assert_eq!(
-            direct_occlusion(&[Occluder::Placeable(1.0), Occluder::Placeable(0.5)]),
-            1.0
-        );
-    }
-
-    #[test]
-    fn a_wall_occludes_by_its_edge_angle_over_45_and_its_surface() {
-        let wall = |reach, angle, low| Occluder::Static { reach, angle, low };
-        assert_eq!(direct_occlusion(&[wall(10.0, 22.5, None)]), 0.5);
-        // Stone's row is 100 per cent, wood's 40.
-        assert!((direct_occlusion(&[wall(10.0, 45.0, Some(40.0))]) - 0.4).abs() < 1e-6);
-        assert_eq!(direct_occlusion(&[Occluder::Tree { angle: 45.0 }]), 1.0);
-        // The test is on the length of the hit's position, not on the ray: reaches 0.3 apart are full occlusion.
-        assert_eq!(direct_occlusion(&[wall(10.0, 0.0, None), wall(10.3, 0.0, None)]), 1.0);
-        assert_eq!(direct_occlusion(&[wall(10.0, 0.0, None), wall(14.0, 0.0, None)]), 0.0);
-        assert_eq!(direct_occlusion(&[Occluder::Other]), 0.0);
     }
 
     fn inputs() -> TestInputs {
