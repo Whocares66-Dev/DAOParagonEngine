@@ -126,7 +126,7 @@ pub fn tinted_node(slot: usize, has_node: impl Fn(&str) -> bool) -> Option<&'sta
         0 => CHEST_NODES.into_iter().find(|n| has_node(n)),
         1 => Some("GlovesM1").filter(|n| has_node(n)),
         2 => Some("BootsM1").filter(|n| has_node(n)),
-        5 => Some("HelmetM1").filter(|n| has_node(n)),
+        5 => Some(HELMET_NODE).filter(|n| has_node(n)),
         6 => Some("CloakM1").filter(|n| has_node(n)),
         _ => None,
     }
@@ -715,11 +715,43 @@ pub fn load_slot_tints(material: i32, tint_override: i32, file: impl Fn(i32, i32
 /// engine hides its NeckM1..NeckM9 nodes after each head build (0x006A6B90: flag 0x400 on each
 /// head part's <part>M1..M9 node, the neck's set while CAppearance+0x5D is 0; lib-agent-2,
 /// 2026-10-18). Decapitation (animation event 28, 0x006AAC20, which sets +0x5D and shows the stump in place of the face,
-/// eyes, hair, beard, lashes and helmet, 0x006A6CA5) is `node_events::update_head_part_visibility`.
+/// eyes, hair, beard, lashes and helmet, 0x006A6CA5) is [`update_head_part_visibility`].
 pub fn is_stump(node: &str) -> bool {
     node.strip_prefix("NeckM")
         .or_else(|| node.strip_prefix("neckm"))
         .is_some_and(|n| matches!(n.as_bytes(), [b'1'..=b'9']))
+}
+
+/// The neck's place in [`HEAD_PART_NAMES`], the part shown when the creature is headless and hidden when it is not (the
+/// compares with 4 at 0x006A6CA7 and 0x006A6CB5).
+const NECK_PART: usize = 4;
+/// The node number a head part's walk stops before (the loop's `CMP ESI, 0xa` at 0x006A6CE8).
+const PART_NODE_LIMIT: u32 = 10;
+/// The helmet's node: `FindEquipmentPartNode` (0x006A1090) for slot 5 (pushed at 0x006A6D32), `CAppearance::EquipmentPartName`
+/// 0x00748120 over `s_equipmentPartNames` 0x00C36D18 (filled by 0x00AD1FF0 from the wide string at 0x00B1BBBC).
+pub const HELMET_NODE: &str = "HelmetM1";
+
+/// `CAppearance::UpdateHeadPartVisibility` (0x006A6B90): which of a model's head nodes are hidden (the node's flag 0x400) for
+/// a creature `headless` or not (the appearance's byte +0x5D at 1, read at 0x006A6BF5 and compared at 0x006A6C9C).
+///
+/// Each head part, 0 to 5 ([`HEAD_PART_NAMES`], `CAppearance::HeadPartName` 0x00748160), names its nodes by its name cut of its
+/// last character with 1 to 9 after it (`Left` 0x004C30F0 at 0x006A6C5E, the number put after it at 0x006A6C72), the walk of a
+/// part ending at the first number the model lacks (0x006A6C9A). Headless, every part's nodes are hidden but the neck's, which
+/// are shown (0x006A6CAE, 0x006A6CC3); not, the neck's alone are hidden (0x006A6CBC). Then the helmet ([`HELMET_NODE`]) is hidden
+/// when headless and shown when not (0x006A6D4F, 0x006A6D56).
+///
+/// `set(node, hidden)` gives the model's node of that name the flag, answering whether the model has the node (the model's
+/// lookup, its node tree's slot 0x70 at 0x006A6C94); the exe syncs the node only where its flag changed (0x006A6CCD).
+pub fn update_head_part_visibility(headless: bool, mut set: impl FnMut(&str, bool) -> bool) {
+    for (part, name) in HEAD_PART_NAMES.iter().enumerate() {
+        let stem = &name[..name.len() - 1];
+        for number in 1..PART_NODE_LIMIT {
+            if !set(&format!("{stem}{number}"), (part == NECK_PART) != headless) {
+                break;
+            }
+        }
+    }
+    set(HELMET_NODE, headless);
 }
 
 /// The appearance slots `CCCreature::CopyNeckTintToBody` (0x006B7400) walks, 0 to 2 (the byte's `< 3` at 0x006B750C): the chest,
@@ -2349,5 +2381,148 @@ mod tests {
         let mut p = tattoo_parameters(5);
         apply_tattoo_tint_parameters(&mut p, [TINT_BLOCK_DEFAULT_COLOUR; 4]);
         assert_eq!(p[1..], [[1.0; 4]; 4]);
+    }
+
+    /// A model of named nodes with their hidden flags, looked up in any letter case as the model's slot 0x70 does: runs
+    /// `update_head_part_visibility` over it and answers each node's flag afterwards, and every name the function asked for.
+    fn head_visibility(nodes: &[(&str, bool)], headless: bool) -> (Vec<(String, bool)>, Vec<String>) {
+        let mut model: Vec<(String, bool)> = nodes.iter().map(|&(n, h)| (n.to_owned(), h)).collect();
+        let mut asked = Vec::new();
+        update_head_part_visibility(headless, |name, hidden| {
+            asked.push(name.to_owned());
+            match model.iter_mut().find(|(n, _)| n.eq_ignore_ascii_case(name)) {
+                Some((_, flag)) => {
+                    *flag = hidden;
+                    true
+                }
+                None => false,
+            }
+        });
+        (model, asked)
+    }
+
+    fn hidden(model: &[(String, bool)], name: &str) -> bool {
+        model.iter().find(|(n, _)| n == name).expect("the node").1
+    }
+
+    const OTHER_PARTS: [&str; 5] = ["FaceM1", "EyesM1", "HairM1", "BeardM1", "LashesM1"];
+
+    /// 0x006A6CBC, 0x006A6CC3: not headless, the face, eyes, hair, beard and lashes are shown and the neck hidden.
+    #[test]
+    fn update_head_part_visibility_0x006a6b90_hides_the_neck_alone_when_not_headless() {
+        let mut nodes: Vec<(&str, bool)> = OTHER_PARTS.iter().map(|&n| (n, true)).collect();
+        nodes.push(("NeckM1", false));
+        nodes.push(("NeckM2", false));
+        let (model, _) = head_visibility(&nodes, false);
+        for part in OTHER_PARTS {
+            assert!(!hidden(&model, part), "{part}");
+        }
+        assert!(hidden(&model, "NeckM1"));
+        assert!(hidden(&model, "NeckM2"));
+    }
+
+    /// 0x006A6CAE, 0x006A6CC3: headless, the face, eyes, hair, beard and lashes are hidden and the neck shown.
+    #[test]
+    fn update_head_part_visibility_0x006a6b90_shows_the_neck_alone_when_headless() {
+        let mut nodes: Vec<(&str, bool)> = OTHER_PARTS.iter().map(|&n| (n, false)).collect();
+        nodes.push(("NeckM1", true));
+        nodes.push(("NeckM2", true));
+        let (model, _) = head_visibility(&nodes, true);
+        for part in OTHER_PARTS {
+            assert!(hidden(&model, part), "{part}");
+        }
+        assert!(!hidden(&model, "NeckM1"));
+        assert!(!hidden(&model, "NeckM2"));
+    }
+
+    /// 0x006A6C5E, 0x006A6C72, 0x006A6C9A: a part's nodes are its name without the last character with 1, 2, ... after it,
+    /// and the walk stops at the first number the model lacks: FaceM3 after a missing FaceM2 is left as it was.
+    #[test]
+    fn update_head_part_visibility_0x006a6b90_stops_a_part_at_its_first_missing_node() {
+        let (model, asked) = head_visibility(&[("FaceM1", false), ("FaceM3", false)], true);
+        assert!(hidden(&model, "FaceM1"));
+        assert!(!hidden(&model, "FaceM3"));
+        let face: Vec<&String> = asked.iter().filter(|n| n.starts_with("FaceM")).collect();
+        assert_eq!(face, ["FaceM1", "FaceM2"]);
+    }
+
+    /// 0x006A6CE8: a part's walk never goes past node 9; <part>M10 is never asked for nor touched.
+    #[test]
+    fn update_head_part_visibility_0x006a6b90_walks_no_further_than_node_9() {
+        let names: Vec<String> = (1..=10).map(|n| format!("HairM{n}")).collect();
+        let nodes: Vec<(&str, bool)> = names.iter().map(|n| (n.as_str(), false)).collect();
+        let (model, asked) = head_visibility(&nodes, true);
+        for n in 1..=9 {
+            assert!(hidden(&model, &format!("HairM{n}")), "HairM{n}");
+        }
+        assert!(!hidden(&model, "HairM10"));
+        assert!(!asked.iter().any(|n| n == "HairM10"));
+    }
+
+    /// 0x006A6D22: all six parts are walked in order 0 to 5 (HEAD_PART_NAMES), a part the model lacks not ending the others.
+    #[test]
+    fn update_head_part_visibility_0x006a6b90_walks_every_part_in_order() {
+        let (model, asked) = head_visibility(&[("LashesM1", false)], true);
+        assert!(
+            hidden(&model, "LashesM1"),
+            "the parts before it are missing, the lashes still walked"
+        );
+        let firsts: Vec<&String> = asked
+            .iter()
+            .filter(|n| n.ends_with("M1") && *n != HELMET_NODE)
+            .collect();
+        assert_eq!(firsts, HEAD_PART_NAMES);
+    }
+
+    /// 0x006A6D32-0x006A6D56: after the head parts, the helmet is hidden when headless and shown when not; a model without it
+    /// is left as it was.
+    #[test]
+    fn update_head_part_visibility_0x006a6b90_hides_the_helmet_only_when_headless() {
+        let (model, asked) = head_visibility(&[(HELMET_NODE, false)], true);
+        assert!(hidden(&model, HELMET_NODE));
+        assert_eq!(
+            asked.last().map(String::as_str),
+            Some(HELMET_NODE),
+            "the helmet comes last"
+        );
+        let (model, _) = head_visibility(&[(HELMET_NODE, true)], false);
+        assert!(!hidden(&model, HELMET_NODE));
+        let (model, _) = head_visibility(&[("NeckM1", true)], false);
+        assert_eq!(model, [("NeckM1".to_owned(), true)]);
+    }
+
+    /// 0x006A6CC8-0x006A6CCD: each node is given the state it should have, so a node already in that state stays as it is
+    /// and a second run changes nothing.
+    #[test]
+    fn update_head_part_visibility_0x006a6b90_leaves_a_node_already_right_as_it_is() {
+        let nodes = [("FaceM1", true), ("NeckM1", false), (HELMET_NODE, true)];
+        let (once, _) = head_visibility(&nodes, true);
+        assert_eq!(
+            once,
+            nodes.map(|(n, h)| (n.to_owned(), h)),
+            "already headless: nothing changes"
+        );
+        let flags: Vec<(&str, bool)> = once.iter().map(|(n, h)| (n.as_str(), *h)).collect();
+        let (twice, _) = head_visibility(&flags, true);
+        assert_eq!(twice, once);
+    }
+
+    /// The model's lookup (slot 0x70, 0x006A6C94) finds nodes in any letter case: a model whose nodes are in lower case has
+    /// them walked like the exe's names.
+    #[test]
+    fn update_head_part_visibility_0x006a6b90_finds_nodes_in_any_letter_case() {
+        let (model, _) = head_visibility(
+            &[
+                ("facem1", false),
+                ("facem2", false),
+                ("neckm1", true),
+                ("helmetm1", false),
+            ],
+            true,
+        );
+        assert!(hidden(&model, "facem1"));
+        assert!(hidden(&model, "facem2"));
+        assert!(!hidden(&model, "neckm1"));
+        assert!(hidden(&model, "helmetm1"));
     }
 }

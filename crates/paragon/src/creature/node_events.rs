@@ -248,24 +248,10 @@ fn decapitate_vfxs(
     }
 }
 
-/// The head part nodes `CAppearance::UpdateHeadPartVisibility` (0x006A6B90) walks, by part index 0 to 5 (`CAppearance::HeadPartName`
-/// 0x00748160 over `s_headPartNames` 0x00C36DE0, filled by 0x00AD20C0 from the wide strings at 0x00B1BC88, 0x00B1BC78,
-/// 0x00B1BC68, 0x00B1BC58, 0x00B1BC48 and 0x00B1BC34): each is "<name>M1", and its nodes are the name cut of its last character
-/// with 1 to 9 after it (0x006A6C30, 0x006A6CEB), the walk of a part ending at the first node the model lacks (0x006A6C9A).
-const HEAD_PART_NODES: [&str; 6] = ["FaceM", "EyesM", "HairM", "BeardM", "NeckM", "LashesM"];
-/// The index of the neck in [`HEAD_PART_NODES`], the part kept when the creature is headless (the compare with 4 at
-/// 0x006A6CAC and 0x006A6CBA).
-const NECK_PART: usize = 4;
-/// The node number a head part's walk stops before (the loop's `< 10`, 0x006A6CEB).
-const PART_NODE_LIMIT: u32 = 10;
-/// The helmet's node, `FindEquipmentPartNode` 0x006A1090 for part 5, `CAppearance::EquipmentPartName` 0x00748120 over
-/// `s_equipmentPartNames` 0x00C36D18 (filled by 0x00AD1FF0 from the wide string at 0x00B1BBBC).
-const HELMET_NODE: &str = "HelmetM1";
-
 /// `CAppearance::UpdateHeadPartVisibility` (0x006A6B90) of a figure, called by `OnDecapitateEvent` (0x006AAC20, the call at
-/// 0x006AAC3E) and by `SetupHeadParts` (0x006BFCD0, at 0x006C0424): a headless creature (the byte +0x5D at 1, 0x006A6CA5) has every
-/// head part hidden but the neck, which is shown (0x006A6CAC), and its helmet hidden (0x006A6D4D); one that is not has the neck alone
-/// hidden (0x006A6CBA) and the helmet shown. The flag is the node's own bit, apart from the level of detail's
+/// 0x006AAC3E) and by `SetupHeadParts` (0x006BFCD0, at 0x006C0424): which nodes are hidden is core's
+/// [`paragon_core::animation::character::update_head_part_visibility`]; here each is found among the figure's nodes by its name
+/// in any letter case and its `Visibility` set. The flag is the node's own bit, apart from the level of detail's
 /// ([`ModelLods::shows`]).
 pub fn update_head_part_visibility(
     figure: Entity,
@@ -275,7 +261,13 @@ pub fn update_head_part_visibility(
     names: &Query<&Name>,
     visibility: &mut Query<&mut Visibility>,
 ) {
-    let mut set = |node: Entity, hidden: bool| {
+    paragon_core::animation::character::update_head_part_visibility(headless, |name, hidden| {
+        let Some(node) = children
+            .iter_descendants(figure)
+            .find(|&n| names.get(n).is_ok_and(|n| n.eq_ignore_ascii_case(name)))
+        else {
+            return false;
+        };
         if let Ok(mut v) = visibility.get_mut(node) {
             let drawn = !hidden && lods.is_none_or(|l| l.shows(node));
             let want = if drawn {
@@ -287,23 +279,8 @@ pub fn update_head_part_visibility(
                 *v = want;
             }
         }
-    };
-    let find = |name: &str| {
-        children
-            .iter_descendants(figure)
-            .find(|&n| names.get(n).is_ok_and(|n| n.eq_ignore_ascii_case(name)))
-    };
-    for (part, prefix) in HEAD_PART_NODES.iter().enumerate() {
-        for number in 1..PART_NODE_LIMIT {
-            let Some(node) = find(&format!("{prefix}{number}")) else {
-                break;
-            };
-            set(node, (part == NECK_PART) != headless);
-        }
-    }
-    if let Some(helmet) = find(HELMET_NODE) {
-        set(helmet, headless);
-    }
+        true
+    });
 }
 
 /// Each event 28 handed to its creature (`CCCreature::OnDecapitateEvent` 0x006AAC20: `MOV byte ptr [appearance+0x5D], 1`, then the
