@@ -2370,6 +2370,108 @@ mod tests {
         assert!(w.interface.cheat_used);
     }
 
+    /// A Classes table (3) and talk table for ShowSpecUnlockedNotification: row 5 has NameStrRef 42 ("Templar") and
+    /// Icon "ico_spec"; row 6 an Icon and no NameStrRef; row 7 a NameStrRef (43) the talk table lacks and no Icon.
+    struct Classes;
+
+    impl crate::world::game::Data for Classes {
+        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+            match (table, column, row) {
+                (super::CLASSES, "NameStrRef", 5) => Some(42),
+                (super::CLASSES, "NameStrRef", 7) => Some(43),
+                _ => None,
+            }
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
+            (table == super::CLASSES && column == "Icon" && matches!(row, 5 | 6)).then(|| "ico_spec".to_owned())
+        }
+        fn string(&self, id: i32) -> Option<String> {
+            (id == 42).then(|| "Templar".to_owned())
+        }
+    }
+
+    /// ShowSpecUnlockedNotification run once per class, over `Classes`: the alert requests it leaves.
+    fn show_spec_unlocked(classes: &[i32]) -> Vec<crate::AlertRequest> {
+        use crate::vm::commands::SHOW_SPEC_UNLOCKED_NOTIFICATION;
+        use crate::{Functions, Machine, Op, Script, World};
+        use std::sync::Arc;
+        let mut w = World::default();
+        let mut ops = Vec::new();
+        for &class in classes {
+            ops.push(Op::Const(I(class)));
+            ops.push(Op::Action {
+                command: SHOW_SPEC_UNLOCKED_NOTIFICATION,
+                args: 1,
+            });
+        }
+        ops.push(Op::Retn);
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        let mut functions = Functions::new(&mut w);
+        functions.data = Some(&Classes);
+        machine.run(&script, &mut functions).unwrap();
+        w.interface.alert_requests.clone()
+    }
+
+    fn spec_alert(text: &str, icon: &str) -> crate::AlertRequest {
+        crate::AlertRequest::UberNotification {
+            kind: crate::interface::panels::approval::ALERT_SPEC_UNLOCKED,
+            text: text.to_owned(),
+            icon: icon.to_owned(),
+        }
+    }
+
+    /// Each call raises exactly one alert of type 11 (`PUSH 0xb` at 0x00628E74), in call order, with no mode test.
+    #[test]
+    fn show_spec_unlocked_notification_0x00628e10_raises_one_type_11_alert_per_call() {
+        let got = show_spec_unlocked(&[5, 5]);
+        assert_eq!(
+            got,
+            [spec_alert("Templar", "ico_spec"), spec_alert("Templar", "ico_spec")]
+        );
+    }
+
+    /// The text is the talk table's text of the Classes row's NameStrRef (getter +0x28 at 0x00628EE2, LocString 0x00628EF1).
+    #[test]
+    fn show_spec_unlocked_notification_0x00628e10_text_is_the_rows_name_strref_text() {
+        let got = show_spec_unlocked(&[5]);
+        let crate::AlertRequest::UberNotification { text, .. } = &got[0] else {
+            panic!("{got:?}")
+        };
+        assert_eq!(text, "Templar");
+    }
+
+    /// The icon is the same row's Icon string (getter +0x20 at 0x00628F3B).
+    #[test]
+    fn show_spec_unlocked_notification_0x00628e10_icon_is_the_rows_icon() {
+        let got = show_spec_unlocked(&[5]);
+        let crate::AlertRequest::UberNotification { icon, .. } = &got[0] else {
+            panic!("{got:?}")
+        };
+        assert_eq!(icon, "ico_spec");
+    }
+
+    /// A row the table lacks: both getters fail (`JZ` at 0x00628EE6), both strings stay empty and the alert is still raised.
+    #[test]
+    fn show_spec_unlocked_notification_0x00628e10_row_missing_leaves_both_empty() {
+        assert_eq!(show_spec_unlocked(&[99]), [spec_alert("", "")]);
+    }
+
+    /// A NameStrRef the talk table lacks gives an empty text (GetText 0x004D1EB0, 0x004D1E49); the alert is still raised.
+    #[test]
+    fn show_spec_unlocked_notification_0x00628e10_strref_not_found_gives_empty_text() {
+        assert_eq!(show_spec_unlocked(&[7]), [spec_alert("", "")]);
+    }
+
+    /// The icon read (0x00628F22) follows the text read whether or not that succeeded: an Icon with no NameStrRef is kept.
+    #[test]
+    fn show_spec_unlocked_notification_0x00628e10_icon_read_without_a_name() {
+        assert_eq!(show_spec_unlocked(&[6]), [spec_alert("", "ico_spec")]);
+    }
+
     /// A talk table holding the one string id 42.
     struct Talk;
 

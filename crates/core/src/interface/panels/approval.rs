@@ -743,6 +743,23 @@ mod tests {
         assert!(!alerts.list[0].quest_completed);
     }
 
+    /// `ForScript_ShowSpecUnlockedNotification` 0x00628E10: the new alert goes at the end of UberAlerts (push_back at
+    /// 0x00628F81) with CustomText and CustomIcon set (0x00628F51, 0x00628F67), and the list is notified once (+0x24 at 0x00628F8D).
+    #[test]
+    fn spec_unlocked_notification_0x00628e10_goes_last_and_notifies() {
+        let mut alerts = Alerts::default();
+        alerts.uber_notification(ALERT_AREA_UNLOCKED, "a", "b");
+        let before = alerts.uber_notified;
+        alerts.uber_notification(ALERT_SPEC_UNLOCKED, "Templar", "ico_spec");
+        assert_eq!(alerts.uber.len(), 2);
+        let last = alerts.uber.back().unwrap();
+        assert_eq!(
+            (last.kind, last.custom_text.as_str(), last.custom_icon.as_str()),
+            (ALERT_SPEC_UNLOCKED, "Templar", "ico_spec")
+        );
+        assert_eq!(alerts.uber_notified, before + 1);
+    }
+
     /// `HideUberAlert` 0x00629ECF: a banner of another type (an area, a specialization unlocked) only goes.
     #[test]
     fn other_banners_leave_no_small_alert() {
