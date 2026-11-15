@@ -605,7 +605,8 @@ pub struct Camera {
     /// The ramp's value as last stepped (+0x19C): where a new ramp begins while an ease runs.
     pub ramped: f32,
     /// #151: the pull-in, metres from the orbit's place toward the pivot (+0x34), the release's speed (+0x38), and where the
-    /// camera was last placed (+0x70).
+    /// camera was last placed (+0x70). `CameraRig::Update` (0x006C4C60) copies +0x70 over the orbit's place +0x80 before
+    /// the records run (0x006C4C96), so this is also the place the next frame's trail swings about ([`Camera::update_orbit`]).
     pub pull: f32,
     pub release: f32,
     pub placed: Option<Vec3>,
@@ -614,9 +615,6 @@ pub struct Camera {
     pub focus: Option<Vec3>,
     /// The rig's trail behind a creature walking a path (`CameraRig` +0 and +4, [`Trail`]).
     pub trail: Trail,
-    /// Where the orbit last put the camera before the pull-in (the rig's +0x80), the point the trail swings about the creature
-    /// from.
-    pub orbit_place: Option<Vec3>,
     /// This frame's turn of the orbit (the yaw's change [`Camera::orbit_frame`] made), which the trail adds to its own.
     pub turned: f32,
 }
@@ -724,7 +722,6 @@ impl Default for Camera {
             placed: None,
             focus: None,
             trail: Trail::default(),
-            orbit_place: None,
             turned: 0.0,
         }
     }
@@ -1121,10 +1118,12 @@ impl Camera {
     }
 
     /// `CameraRig::UpdateOrbit` (0x006C2C20), its place: the orbit's place about `pivot` at `radius`, from the yaw and pitch
-    /// as this frame's lag left them ([`Camera::orbit_frame`]), kept as [`Camera::orbit_place`] (+0x80) and answered. The
-    /// record runs once in each of the frame's [`substeps`], the trail's countdown (0x006C2F46..0x006C2F73) going down by each
-    /// substep. A substep the trail is on puts the yaw at the azimuth of the last place about the centre plus that substep's
-    /// turn (0x006C2F78 `atan2`), and a substep it is off puts it at the stored yaw plus the turn (+0x1C, 0x006C2D86). Either
+    /// as this frame's lag left them ([`Camera::orbit_frame`]), answered (+0x80) for the pull-in to place the camera from.
+    /// The record runs once in each of the frame's [`substeps`], the trail's countdown (0x006C2F46..0x006C2F73) going down by
+    /// each substep. A substep the trail is on puts the yaw at the azimuth of the last place about the centre plus that
+    /// substep's turn (0x006C2F78 `atan2`). In the first substep that place is the camera's as last placed, pulled in
+    /// ([`Camera::placed`]): `CameraRig::Update` (0x006C4C60) copies +0x70 over +0x80 before the records run (0x006C4C96).
+    /// A substep the trail is off puts it at the stored yaw plus the turn (+0x1C, 0x006C2D86). Either
     /// way the yaw is stored over +0x1C (0x006C2FEF). The centre is the same in every substep, so the frame's yaw is the
     /// trail's ([`trail_yaw`]) when the trail is on from the first substep. Once the trail comes on in a later substep, the
     /// place it swings about is one the rigid substeps already put at the stored yaw, so the frame keeps the stored yaw.
@@ -1145,13 +1144,11 @@ impl Camera {
             trails.get_or_insert(on);
         }
         if trails == Some(true)
-            && let Some(previous) = self.orbit_place
+            && let Some(previous) = self.placed
         {
             self.yaw = trail_yaw(previous, pivot, turned);
         }
-        let raw = pivot + from_spherical(radius, self.yaw, self.pitch);
-        self.orbit_place = Some(raw);
-        raw
+        pivot + from_spherical(radius, self.yaw, self.pitch)
     }
 
     /// The camera for the orbit's place `raw` about `pivot` this frame (the pull-in, #151; DAOLib dev/CAMERA.md, "Collision",
@@ -2159,7 +2156,7 @@ mod tests {
     }
 
     /// `CameraRig::UpdateOrbit` (0x006C2F78, 0x006C2FEF): with the trail on from the first substep, the yaw becomes the
-    /// azimuth of the last orbit place about the centre plus the turn, stored over the rigid yaw. A trail that comes on
+    /// azimuth of the camera's last place (+0x70 copied over +0x80) about the centre plus the turn, stored over the rigid yaw. A trail that comes on
     /// only in a later substep swings about a place the rigid substeps already put at the stored yaw, so the frame keeps it.
     /// A trail that is off keeps the rigid yaw.
     #[test]
@@ -2170,7 +2167,7 @@ mod tests {
             let mut cam = Camera {
                 yaw: 0.7,
                 trail,
-                orbit_place: Some(previous),
+                placed: Some(previous),
                 turned: 0.1,
                 ..Camera::default()
             };
@@ -2196,7 +2193,7 @@ mod tests {
     }
 
     /// `CameraRig::UpdateOrbit` (0x006C2FCA..0x006C2FDE): the orbit's place (+0x80) is the centre plus
-    /// `FromSpherical(radius, yaw, pitch)`, kept as the point the next frame's trail swings about.
+    /// `FromSpherical(radius, yaw, pitch)`.
     #[test]
     fn update_orbit_0x006c2c20_places_the_orbit_about_the_centre() {
         let mut cam = Camera {
@@ -2207,7 +2204,146 @@ mod tests {
         let pivot = Vec3::new(5.0, -2.0, 1.8);
         let raw = cam.update_orbit(pivot, 7.0, 1.0 / 60.0);
         assert_eq!(raw, pivot + from_spherical(7.0, 0.4, 1.1));
-        assert_eq!(cam.orbit_place, Some(raw));
+    }
+
+    /// `CameraRig::Update` (0x006C4C96): before the records run the orbit's place (+0x80) is the camera's last place
+    /// (+0x70), pulled in, so a trailing orbit swings about where the camera was put, not about the un-pulled orbit place.
+    /// Off the pivot's line the two azimuths differ once the creature has moved.
+    #[test]
+    fn camera_rig_update_0x006c4c60_the_trail_swings_about_the_cameras_last_place() {
+        let start = Vec3::new(0.0, 0.0, 0.0);
+        let raw = Vec3::new(10.0, 0.0, 0.0);
+        let mut cam = Camera {
+            pull: 4.0,
+            easing: Some((Vec3::ZERO, 0.0, 1.0)),
+            ..Camera::default()
+        };
+        let placed = cam.pull_in(None, raw, start, 0.1);
+        assert_eq!(placed, Vec3::new(6.0, 0.0, 0.0));
+        cam.trail = Trail {
+            following: true,
+            wait: -1.0,
+        };
+        let moved = Vec3::new(3.0, 3.0, 0.0);
+        cam.update_orbit(moved, 10.0, 0.02);
+        assert_eq!(cam.yaw, trail_yaw(placed, moved, 0.0));
+        assert_ne!(cam.yaw, trail_yaw(raw, moved, 0.0));
+    }
+
+    /// `CameraRig::Update` (0x006C4C6C, 0x00C038F4): the frame's step is held to the manager's 0.15 s for the release
+    /// too: a 5 s frame lets the pull out by min(speed, 15) times 0.15, and grows the speed by 10 times 0.15.
+    #[test]
+    fn camera_rig_update_0x006c4c60_caps_the_step_at_the_managers() {
+        let run = |dt: f32| {
+            let mut cam = Camera {
+                pull: 5.0,
+                release: 4.0,
+                ..Camera::default()
+            };
+            cam.pull_in(None, Vec3::new(10.0, 0.0, 0.0), Vec3::ZERO, dt);
+            (cam.pull, cam.release)
+        };
+        let (pull, release) = run(5.0);
+        assert!((pull - (5.0 - 4.0 * MANAGER_STEP)).abs() < 1e-5);
+        assert!((release - (4.0 + RELEASE_GAIN * MANAGER_STEP)).abs() < 1e-5);
+        assert_eq!(run(5.0), run(MANAGER_STEP));
+        assert_eq!(MANAGER_STEP, 0.15);
+    }
+
+    /// `CameraRig::Update` (0x006C4E1F..0x006C4E6A): the camera's place (+0x70) is the orbit's place plus the way toward
+    /// the pivot (`GetOrbitDirection` 0x006C31F0) times the pull as the collision left it, before the release.
+    #[test]
+    fn camera_rig_update_0x006c4c60_places_the_camera_by_the_pull_toward_the_pivot() {
+        let mut cam = Camera {
+            pull: 2.0,
+            release: 5.0,
+            ..Camera::default()
+        };
+        let (raw, pivot) = (Vec3::new(0.0, 6.0, 8.0), Vec3::new(0.0, 0.0, 0.0));
+        let camera = cam.pull_in(None, raw, pivot, 0.1);
+        assert!((camera - Vec3::new(0.0, 4.8, 6.4)).length() < 1e-5);
+        assert_eq!(cam.placed, Some(camera));
+        assert!(cam.pull < 2.0, "the release ran after the place was set");
+    }
+
+    /// `CameraRig::Update` (0x006C4E7C): the release runs after the camera is placed, its sweep from that new place.
+    #[test]
+    fn camera_rig_update_0x006c4c60_the_release_sweeps_from_the_new_place() {
+        let scene = Swept(std::cell::RefCell::new(Vec::new()));
+        let mut cam = Camera {
+            zoom: 1.0,
+            pull: 2.0,
+            release: 5.0,
+            ..Camera::default()
+        };
+        let (raw, pivot) = (Vec3::new(0.0, 10.0, 0.0), Vec3::ZERO);
+        let camera = cam.pull_in(Some(&scene), raw, pivot, 0.1);
+        let swept = scene.0.borrow();
+        assert_eq!(swept.len(), 2);
+        assert_eq!((swept[0].0, swept[0].1), (pivot, raw), "the pull-in first");
+        assert_eq!(swept[1].0, camera, "then the release, from the camera's new place");
+    }
+
+    /// `CameraRig::Update` (0x006C4E83, 0x006C4E8D): the orbit's rates are zeroed after the frame, so a turn the input
+    /// gave once reaches the trail in one frame and not the next.
+    #[test]
+    fn camera_rig_update_0x006c4c60_a_turn_is_spent_in_one_frame() {
+        let previous = Vec3::new(-3.0, 1.0, 0.0);
+        let mut cam = Camera {
+            trail: Trail {
+                following: true,
+                wait: -1.0,
+            },
+            placed: Some(previous),
+            turned: 0.2,
+            ..Camera::default()
+        };
+        cam.update_orbit(Vec3::ZERO, 3.0, 0.02);
+        assert_eq!(cam.yaw, trail_yaw(previous, Vec3::ZERO, 0.2));
+        assert_eq!(cam.turned, 0.0);
+        cam.placed = Some(previous);
+        cam.update_orbit(Vec3::ZERO, 3.0, 0.02);
+        assert_eq!(cam.yaw, trail_yaw(previous, Vec3::ZERO, 0.0));
+    }
+
+    /// `CameraRig::Update` (0x006C4DFC..0x006C4E1A): mode 1, the close view, runs the pull-in's sweep from the pivot; mode
+    /// 3, the tactical end outside a level of rooms, the tactical sphere test alone; the band and a level of rooms' far
+    /// end neither.
+    #[test]
+    fn camera_rig_update_0x006c4c60_runs_the_collision_of_its_mode() {
+        #[derive(Default)]
+        struct Asked(std::cell::Cell<(u32, u32)>);
+        impl Sweeps for Asked {
+            fn camera_sweep(&self, _: Vec3, _: Vec3, _: f32, _: u32) -> Option<Vec3> {
+                let (s, p) = self.0.get();
+                self.0.set((s + 1, p));
+                None
+            }
+            fn ray_clear(&self, _: Vec3, _: Vec3, _: u32) -> bool {
+                true
+            }
+            fn sphere_clear(&self, _: Vec3, _: f32, _: u32) -> bool {
+                let (s, p) = self.0.get();
+                self.0.set((s, p + 1));
+                true
+            }
+        }
+        let asked = |tactical: bool, zoom: f32, room_level: bool| {
+            let scene = Asked::default();
+            let mut cam = Camera {
+                tactical_view: tactical,
+                zoom,
+                setting: zoom,
+                room_level,
+                ..Camera::default()
+            };
+            cam.pull_in(Some(&scene), Vec3::new(0.0, 10.0, 0.0), Vec3::ZERO, 0.1);
+            scene.0.get()
+        };
+        assert_eq!(asked(false, 1.0, false), (1, 0), "mode 1");
+        assert_eq!(asked(true, -1.0, false), (0, 1), "mode 3");
+        assert_eq!(asked(true, 0.0, false), (0, 0), "mode 2");
+        assert_eq!(asked(true, -1.0, true), (0, 0), "mode 0");
     }
 
     /// `CameraRig::UpdateOrbit` (0x006C2C8A..0x006C2CE9, 0x006C2D86): in each substep the yaw's speed becomes
