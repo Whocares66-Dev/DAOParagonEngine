@@ -42,7 +42,7 @@ const HOSTILE_ONLY_FLAG: i32 = 1;
 
 /// The default float answer of the weapon getters' shared handler (0x0066A3B0): -0.1, the
 /// constant at 0x00B0839C.
-const WEAPON_DEFAULT: f32 = -0.1;
+pub(crate) const WEAPON_DEFAULT: f32 = -0.1;
 
 impl Functions<'_> {
     /// A combat function by its number (one `arity` lists).

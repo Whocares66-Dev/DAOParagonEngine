@@ -2,6 +2,7 @@
 //! crate's other tests run a script function with.
 
 use super::body_bag::BODY_BAG;
+use super::functions::WEAPON_DEFAULT;
 use super::tactics::{TACTIC_USE_ITEM, Tactic, TacticsData, refresh_tactic_items, restore_tactics, tactics_of};
 use super::threat::{decay_threat, update_threat};
 use crate::vm::commands::{
@@ -5122,6 +5123,135 @@ fn a_creature_holding_weapons_gets_the_default_strength_modifier_for_either_hand
             [F(-0.1)],
             "hand {hand}"
         );
+    }
+}
+
+/// `ScriptCommand::GetWeaponCombatStat` (0x0066A3B0), GetWeaponAttackRating's case (0x2B5): an attacker that is no creature
+/// (`GetCreatureById` 0x005D58C0 answers none; the skip at 0x0066A43E) keeps the handler's float default, -0.1
+/// (0x00B0839C): a placeable, an item and no object alike, whatever the hand. One float is pushed.
+#[test]
+fn get_weapon_combat_stat_attack_rating_of_no_creature_is_the_default() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let area = w.get(c).unwrap().area;
+    let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+    let i = item(&mut w, c, false);
+    for o in [p, i, OBJECT_INVALID] {
+        for hand in [1, 0] {
+            assert_eq!(
+                call(&mut w, c, GET_WEAPON_ATTACK_RATING, &[O(o), I(hand)]),
+                [F(WEAPON_DEFAULT)],
+                "object {o}, hand {hand}"
+            );
+        }
+    }
+}
+
+/// `ScriptCommand::GetWeaponCombatStat` (0x0066A3B0), GetWeaponAttackRating's case: a creature with an empty hand answers
+/// `CCCreature::GetWeaponCombatRating`'s 0.0 (FLDZ at 0x006A8683), not the handler's -0.1: the creature reaches the call.
+#[test]
+fn get_weapon_combat_stat_attack_rating_of_a_creature_with_empty_hands_is_0() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    for hand in [1, 0] {
+        assert_eq!(
+            call(&mut w, c, GET_WEAPON_ATTACK_RATING, &[O(c), I(hand)]),
+            [F(0.0)],
+            "hand {hand}"
+        );
+    }
+}
+
+/// `ScriptCommand::GetWeaponCombatStat` (0x0066A3B0), GetWeaponBaseDamage's case (699): an int is pushed (0x0066A486), -1
+/// for an attacker that is no creature (EDI set to -1 at 0x0066A3C8, the call skipped at 0x0066A46F), and the empty hand's
+/// 0 (`CCCreature::GetWeaponBaseDamage` 0x006A86FD) for a creature.
+#[test]
+fn get_weapon_combat_stat_base_damage_is_an_int_minus_1_for_no_creature() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let area = w.get(c).unwrap().area;
+    let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+    for o in [p, OBJECT_INVALID] {
+        assert_eq!(
+            call(&mut w, c, GET_WEAPON_BASE_DAMAGE, &[O(o), I(1)]),
+            [I(-1)],
+            "object {o}"
+        );
+    }
+    for hand in [1, 0] {
+        assert_eq!(
+            call(&mut w, c, GET_WEAPON_BASE_DAMAGE, &[O(c), I(hand)]),
+            [I(0)],
+            "hand {hand}"
+        );
+    }
+}
+
+/// `ScriptCommand::GetWeaponCombatStat` (0x0066A3B0), DEPRECATED_GetCreatureStrengthModifier's case (700, 0x0066A490): only
+/// the object popped, one int pushed: 0 for a creature (its attribute at +0x7C4 set, 0x0066A4A3), -1 for a placeable or no
+/// object (EDI's -1).
+#[test]
+fn get_weapon_combat_stat_deprecated_strength_modifier_is_0_for_a_creature_else_minus_1() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let area = w.get(c).unwrap().area;
+    let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+    assert_eq!(
+        call(&mut w, c, DEPRECATED_GET_CREATURE_STRENGTH_MODIFIER, &[O(c)]),
+        [I(0)]
+    );
+    for o in [p, OBJECT_INVALID] {
+        assert_eq!(
+            call(&mut w, c, DEPRECATED_GET_CREATURE_STRENGTH_MODIFIER, &[O(o)]),
+            [I(-1)],
+            "object {o}"
+        );
+    }
+}
+
+/// `ScriptCommand::GetWeaponCombatStat` (0x0066A3B0), GetWeaponStrengthModifier's case (0x2BD): no creature either answers
+/// the default -0.1, as a creature does (the target looked up at 0x0066A4D1 is handle -1, never found).
+#[test]
+fn get_weapon_combat_stat_strength_modifier_of_no_creature_is_the_default_too() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let area = w.get(c).unwrap().area;
+    let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+    for o in [c, p, OBJECT_INVALID] {
+        assert_eq!(
+            call(&mut w, c, GET_WEAPON_STRENGTH_MODIFIER, &[O(o), I(1)]),
+            [F(WEAPON_DEFAULT)],
+            "object {o}"
+        );
+    }
+}
+
+/// `ScriptCommand::GetWeaponCombatStat` (0x0066A3B0), GetWeaponArmorPenetration's case (0x2BF): the attacker, then the
+/// target object (0x0066A4F7), then the hand (0x0066A50B). Either one no creature (the tests at 0x0066A533 and 0x0066A537)
+/// keeps the default -0.1; two creatures reach `CCCreature::GetHandWeaponArmourPenetration` (0x006A87E0), whose empty hand
+/// answers 0.0, the creature itself a target as well as another.
+#[test]
+fn get_weapon_combat_stat_armour_penetration_needs_a_creature_attacker_and_target() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let area = w.get(c).unwrap().area;
+    let d = w.add(ObjectType::Creature, "d", "d", area, Vec3::ZERO);
+    let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+    for (attacker, target) in [(c, p), (p, c), (c, OBJECT_INVALID), (OBJECT_INVALID, c), (p, p)] {
+        assert_eq!(
+            call(&mut w, c, GET_WEAPON_ARMOR_PENETRATION, &[O(attacker), O(target), I(1)]),
+            [F(WEAPON_DEFAULT)],
+            "attacker {attacker}, target {target}"
+        );
+    }
+    for target in [c, d] {
+        for hand in [1, 0] {
+            assert_eq!(
+                call(&mut w, c, GET_WEAPON_ARMOR_PENETRATION, &[O(c), O(target), I(hand)]),
+                [F(0.0)],
+                "target {target}, hand {hand}"
+            );
+        }
     }
 }
 
