@@ -339,6 +339,38 @@ pub const MODEL_LOADED: i32 = 0;
 /// `OnModelLoaded`'s `CMP EAX, 0x1` (0x006C0635).
 pub const MODEL_LEVEL_SWAPPED: i32 = 1;
 
+/// `CCCreature::OnCreated` (0x006C2010), a creature's last step of its load, in its order:
+/// - a creature whose local `PHYSICS_DISABLED` (the well-known variable 11, key {0, 0xB} at 0x006C2052; absent is 0) is not
+///   0 has its controller interaction count set to 0 (`SetControllerInteractionCount` 0x0069EBB0, 0x006C2074): its controller
+///   is EXCLUDEd, met by no other's sweep;
+/// - the mover's appearance type (0x00A63D10) and the module's tag slot (`CCModule::SetNamedSlot` 0x00602650) are the host's;
+/// - its appearance loaded (`LoadAppearance(appearance, struct, 0, 1)` 0x006C1E00 -> `SetAppearance` 0x006C1400), whose model's
+///   first activation runs [`on_model_loaded`] in [`MODEL_LOADED`];
+/// - the twitch countdown's first roll (`ResetTwitchCountdown` 0x006C2118, its initial
+///   [`crate::idle_twitch::load_offset_ms`]) is drawn at the creature's first twitch pass ([`crate::idle_twitch::update`]), as
+///   the countdown is kept by the host;
+/// - a creature whose top effect is a valid death one (`SEffectsHolder::HasTopDeathEffect(0)` 0x0079F4A0, 0x006C2122: a dead
+///   creature restored from a save) gets the interactive effect (`CCObject::AddInteractiveEffect` 0x0069B900, 0x006C212D), the
+///   shimmer of a body that holds loot.
+pub fn on_created(f: &mut Functions, creature: u32) {
+    let disabled = f.world.get(creature).is_some_and(|o| {
+        o.locals
+            .ints
+            .get(crate::interface::PHYSICS_DISABLED)
+            .is_some_and(|&v| v != 0)
+    });
+    if disabled {
+        crate::movement::set_controller_interaction_count(f.world, creature, 0); // CALL 0x0069EBB0 at 0x006C2074
+    }
+    on_model_loaded(f.world, creature, MODEL_LOADED); // LoadAppearance 0x006C1E00 at 0x006C20CD
+    if f.world
+        .get(creature)
+        .is_some_and(|o| crate::effects::has_top_death_effect(o, false))
+    {
+        f.add_interactive_effect(creature); // CALL 0x0069B900 at 0x006C212D
+    }
+}
+
 /// `CCCreature::OnModelLoaded` (0x006C04C0), the callback `SetAppearance` (0x006C1400) hangs on every creature's model
 /// (0x006C1565; `BuildModel` 0x006BDC70 hangs it again for a combat humanoid, 0x006BDD8E) and `OnModelActivated` calls through
 /// `OnModelLoadedCallback` (0x006C13B0, `GetCreatureById`: a creature alone). A creature is made with its appearance waiting
@@ -5515,6 +5547,111 @@ mod tests {
             2,
             "the events 3 and 4, one tree order each"
         );
+    }
+
+    /// `OnCreated` (0x006C2010) run on `c`, as a creature's load ends.
+    fn created(w: &mut World, c: u32) {
+        super::on_created(&mut crate::vm::functions::Functions::new(w), c);
+    }
+
+    /// 0x006C2052-0x006C2074: a PHYSICS_DISABLED local that is not 0 sets the controller interaction count to 0, so the
+    /// controller is EXCLUDEd; any value but 0 counts (`TEST EAX, EAX; SETNZ` at 0x006C2067).
+    #[test]
+    fn on_created_0x006c2010_physics_disabled_excludes_the_controller() {
+        for value in [1, 2, -1] {
+            let (mut w, c) = loaded_creature();
+            w.get_mut(c)
+                .unwrap()
+                .locals
+                .set_int(crate::interface::PHYSICS_DISABLED, value);
+            created(&mut w, c);
+            let o = w.get(c).unwrap();
+            assert_eq!(crate::movement::interaction_count(o), 0, "{value}");
+            assert!(!crate::movement::controller_included(o), "{value}");
+        }
+    }
+
+    /// 0x006C206E: PHYSICS_DISABLED 0, or no such local (`ForScript_GetLocalInt` 0x00702E90 answers 0), leaves the count at the
+    /// constructor's 1 and writes no flag.
+    #[test]
+    fn on_created_0x006c2010_no_physics_disabled_keeps_the_count() {
+        for value in [Some(0), None] {
+            let (mut w, c) = loaded_creature();
+            if let Some(v) = value {
+                w.get_mut(c)
+                    .unwrap()
+                    .locals
+                    .set_int(crate::interface::PHYSICS_DISABLED, v);
+            }
+            created(&mut w, c);
+            let o = w.get(c).unwrap();
+            assert_eq!(
+                crate::movement::interaction_count(o),
+                crate::movement::INITIAL_INTERACTION_COUNT,
+                "{value:?}"
+            );
+            assert!(!o.state.contains_key(crate::movement::CONTROLLER_INCLUDED), "{value:?}");
+        }
+    }
+
+    /// 0x006C20CD: the load's appearance runs the model's first mode (`OnModelLoaded` 0x006C04C0): a drawn template's weapons
+    /// are raised at once and the statue byte is given to SetIsStatue.
+    #[test]
+    fn on_created_0x006c2010_runs_the_model_loaded_mode() {
+        let (mut w, c) = loaded_creature();
+        w.get_mut(c).unwrap().state.insert(super::TEMPLATE_DRAWN, 1);
+        created(&mut w, c);
+        let o = w.get(c).unwrap();
+        assert!(super::hand_drawn(o, true) && super::hand_drawn(o, false));
+        assert_eq!(o.creature.tree_orders.len(), 2, "the events 3 and 4 once each");
+    }
+
+    /// A dead creature with loot (money 1), interactive by default.
+    fn dead_with_loot() -> (World, u32) {
+        let (mut w, c) = loaded_creature();
+        crate::test_support::set_health(&mut w, c, 0.0);
+        w.set_money(c, 1);
+        (w, c)
+    }
+
+    fn interactive_effects(w: &World, c: u32) -> usize {
+        w.get(c)
+            .unwrap()
+            .effects
+            .iter()
+            .filter(|e| e.kind == 2 && e.duration_type == crate::effects::DURATION_INNATE && !e.invalid)
+            .count()
+    }
+
+    /// 0x006C2122-0x006C212D: a creature whose top effect is a valid death one (`HasTopDeathEffect(0)` 0x0079F4A0) gets the
+    /// innate type 2 effect (`AddInteractiveEffect` 0x0069B900), once.
+    #[test]
+    fn on_created_0x006c2010_a_restored_body_gets_the_interactive_effect() {
+        let (mut w, c) = dead_with_loot();
+        w.get_mut(c).unwrap().effects.push(crate::effects::EffectData {
+            duration_type: crate::effects::DURATION_DEATH,
+            ..Default::default()
+        });
+        created(&mut w, c);
+        assert_eq!(interactive_effects(&w, c), 1);
+    }
+
+    /// 0x006C2129: with no death effect on top (none at all, or an invalid one: `+0x48 != 0` at 0x0079F4C0) no interactive
+    /// effect is added, even to a dead creature with loot.
+    #[test]
+    fn on_created_0x006c2010_no_death_effect_no_interactive_effect() {
+        for invalid in [None, Some(true)] {
+            let (mut w, c) = dead_with_loot();
+            if let Some(invalid) = invalid {
+                w.get_mut(c).unwrap().effects.push(crate::effects::EffectData {
+                    duration_type: crate::effects::DURATION_DEATH,
+                    invalid,
+                    ..Default::default()
+                });
+            }
+            created(&mut w, c);
+            assert_eq!(interactive_effects(&w, c), 0, "{invalid:?}");
+        }
     }
 
     /// Mode 0 passes force 0 (PUSH 0 at 0x006C0616): weapons already drawn as the template says raise nothing again.

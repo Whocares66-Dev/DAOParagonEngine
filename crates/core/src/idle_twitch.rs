@@ -51,8 +51,8 @@ pub fn countdown_ms(base: i32, rand: u32, initial: i32) -> i32 {
     }
 }
 
-/// The `initial` of a creature's load (`CCCreature::OnCreated` 0x006C2010, at 0x006C2118; its other parts, the physics-disabled
-/// local's controller count, the mover's appearance type and the tag registry, are the host's): `rand() % 5000` for one not hostile to the controlled creature, so
+/// The `initial` of a creature's load (`CCCreature::OnCreated` 0x006C2010, at 0x006C2118; its other parts are
+/// [`crate::world::creature::on_created`]'s): `rand() % 5000` for one not hostile to the controlled creature, so
 /// the friendlies of an area do not twitch together; the hostile row's value, negated (-6000), for a hostile, so a
 /// spawned hostile twitches within 0 to 3 s.
 pub fn load_offset_ms(data: &dyn Data, hostile_to_controlled: bool, rand: u32) -> i32 {
@@ -201,7 +201,9 @@ pub fn update(
     // Set at the creature's load (OnCreated: the load's offset) and at a command's end (initial 0).
     if countdown.is_none() {
         let (base, hostile) = base(world);
-        let offset = load_offset_ms(data, hostile, world.random.crt_rand());
+        // `rand()` is drawn for one not hostile alone (0x006C20E9); a hostile's offset is its row's (0x006C20F9).
+        let rand = if hostile { 0 } else { world.random.crt_rand() };
+        let offset = load_offset_ms(data, hostile, rand);
         *countdown = Some(countdown_ms(base, world.random.crt_rand(), offset));
     }
     if frame.command_ended {
@@ -504,6 +506,60 @@ mod idle_twitch_tests {
             assert!(w.get(c).unwrap().commands.is_empty(), "{playing:?}");
             assert_eq!(countdown, Some(0), "{playing:?}: the countdown waits");
         }
+    }
+
+    /// The countdown's first roll (`CCCreature::OnCreated` 0x006C2010), a creature with no countdown yet, its pause not
+    /// playing (so nothing after the roll draws): what the roll gave, the stream before and after.
+    fn first_roll(hostile: bool) -> (i32, Randoms, Randoms) {
+        let (mut w, area) = world();
+        let hero = w.hero();
+        w.get_mut(hero).unwrap().state.insert("group", 0);
+        let c = creature(&mut w, area, 1, Vec3::ZERO);
+        w.get_mut(c)
+            .unwrap()
+            .state
+            .insert("reaction_override", i32::from(hostile));
+        assert_eq!(crate::hostile_to(&w, c, hero), hostile);
+        let party = Party {
+            controlled: hero,
+            mode: GameMode::Explore,
+        };
+        let frame = Frame {
+            elapsed_ms: 0,
+            playing: None,
+            combat_trees: false,
+            command_ended: false,
+        };
+        let before = w.random;
+        let mut countdown = None;
+        update(&mut w, c, &party, &frame, &mut countdown, &NoTables);
+        (countdown.unwrap(), before, w.random)
+    }
+
+    /// 0x006C20E9-0x006C2118: one not hostile to the controlled creature starts from `rand() % 5000`, the stream's first draw,
+    /// and the countdown's own draw (`ResetTwitchCountdown` 0x006A59D0) is the second.
+    #[test]
+    fn on_created_0x006c2010_a_friendly_offset_is_the_first_draw_mod_5000() {
+        let (countdown, before, after) = first_roll(false);
+        let mut stream = before;
+        let offset = crate::idle_twitch::load_offset_ms(&NoTables, false, stream.crt_rand());
+        assert!((0..5000).contains(&offset));
+        let base = base_ms(&NoTables, GameMode::Explore, false, false);
+        assert_eq!(countdown, countdown_ms(base, stream.crt_rand(), offset));
+        assert_eq!(after, stream, "two draws");
+    }
+
+    /// 0x006C20F9-0x006C2118: a hostile starts from minus its row 13 value (`GetGlobalFloat(13, Value, 0.0)` truncated, NEG at
+    /// 0x006C2113) with no `rand()` of its own: the countdown's draw is the stream's first, and only one is taken.
+    #[test]
+    fn on_created_0x006c2010_a_hostile_offset_draws_nothing() {
+        let (countdown, before, after) = first_roll(true);
+        let mut stream = before;
+        let base = base_ms(&NoTables, GameMode::Explore, false, true);
+        assert_eq!(crate::idle_twitch::load_offset_ms(&NoTables, true, 12_345), -base);
+        assert_eq!(countdown, countdown_ms(base, stream.crt_rand(), -base));
+        assert_eq!(after, stream, "one draw");
+        assert!((0..base / 2).contains(&countdown));
     }
 
     /// NoTables's globals, with every ability given a non-empty abi_base `BlendTree`.
