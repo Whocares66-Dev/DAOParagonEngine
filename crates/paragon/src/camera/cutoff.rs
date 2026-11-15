@@ -323,6 +323,32 @@ mod tests {
         assert_eq!(world.get::<Visibility>(wall), Some(&Visibility::Inherited));
     }
 
+    /// 0x00466F7F: a mesh whose cut-away byte is clear is passed by at 0 too: its material untouched, not hidden.
+    #[test]
+    fn a_mesh_not_cut_away_is_neither_faded_nor_hidden_at_zero() {
+        let mut world = world();
+        let (wall, material) = roof(&mut world);
+        world.entity_mut(wall).remove::<CutAway>();
+        fade(&mut world);
+        assert_eq!(world.resource::<RoofFade>().shown, 0.0);
+        assert_eq!(world.get::<Visibility>(wall), Some(&Visibility::Inherited));
+        assert!(world.get::<CameraFaded>(wall).is_none());
+        assert_eq!(handle(&world, wall), material);
+        assert_eq!(drawn(&world, wall), (1.0, pass()));
+    }
+
+    /// 0x00466FA5: a node of any other kind (here one with no mesh material, as an emitter's or a light's) is passed by:
+    /// at 0 it is not hidden.
+    #[test]
+    fn a_node_of_another_kind_is_passed_by_at_zero() {
+        let mut world = world();
+        let (roof, _) = roof(&mut world);
+        let other = world.spawn((Visibility::Inherited, CutAway)).id();
+        fade(&mut world);
+        assert_eq!(world.get::<Visibility>(roof), Some(&Visibility::Hidden));
+        assert_eq!(world.get::<Visibility>(other), Some(&Visibility::Inherited));
+    }
+
     /// 0x004669A6-0x00466A18: between 0 and 1 the roof is drawn at the cutoff itself, blended, and shown.
     #[test]
     fn a_roof_between_zero_and_one_is_shown_faded_to_the_cutoff() {

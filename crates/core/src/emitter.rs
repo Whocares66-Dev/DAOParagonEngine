@@ -1587,6 +1587,15 @@ mod tests {
         }
     }
 
+    /// The emitter branches return false (0x00466FD0, 0x00466FF4), so the cutoff never hides an emitter: at the cutoff
+    /// that hides a mesh (0) a cut-away effect's emitters are given an opacity of 0 and nothing more, whatever their kind.
+    #[test]
+    fn a_cut_away_effects_emitters_at_zero_are_drawn_at_zero_not_hidden() {
+        let scene = crate::material_instance::CUTOFF_HIDDEN;
+        assert_eq!(emitter_cutoff_opacity(true, scene), 0.0);
+        assert_eq!(emitter_cutoff_opacity(false, scene), 1.0);
+    }
+
     /// A fade of `amount`, turned `direction`, shown.
     fn fade_at(amount: f32, direction: f32) -> DistanceFade {
         DistanceFade {
