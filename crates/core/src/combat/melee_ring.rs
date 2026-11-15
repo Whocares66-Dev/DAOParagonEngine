@@ -678,7 +678,7 @@ pub fn ring_facing(o: &crate::world::Object) -> f32 {
 /// The stand radius `MeleeRing::Claim` (0x007CC2B0) works from: the ring's stored radius less 0.1 (`FSUB double [0x00AE7D70]`
 /// at 0x007CC2FE, the double [`RADIUS_PAD`] widens to), plus the attacker's personal space, plus its ring offset, summed on the
 /// x87 stack and stored as a float once (0x007CC313).
-fn stand_radius(radius: f32, space: f32, offset: f32) -> f32 {
+pub fn stand_radius(radius: f32, space: f32, offset: f32) -> f32 {
     ((f64::from(radius) - f64::from(RADIUS_PAD)) + f64::from(space) + f64::from(offset)) as f32
 }
 
@@ -801,8 +801,20 @@ pub fn melee_ring_place(
     None
 }
 
-/// One ring's claim (`0x007CC2B0`): the place under the attacker, then -1, +1, -2, +2, ..., the first with a
-/// free run that fits. On a claim the ring is marked, otherwise left as it is.
+/// One ring's claim (`MeleeRing::Claim` `0x007CC2B0`): the place under the attacker, then -1, +1, -2, +2, ..., the first with a
+/// free run that fits. On a claim the ring is marked, otherwise left as it is. A disabled arc of a full turn or more answers
+/// none at once; one not a number goes on (0x007CC2E2 `TEST AH, 0x1`: only an ordered 360 or more leaves).
+///
+/// Left, none of it seen in the game:
+/// - 0x007CC453 (`JBE`): the exe's counter runs to 41, and its 41st try, c0 + 20, is the place of the 40th, c0 - 20
+///   (`WrapPlaceIndex` 0x007CAFF0), which has just failed on the same ring; the walk here ends at 40.
+/// - 0x007CC464: the found place is never -1, c0 being one of the 40 (`PlaceOfPoint` 0x007CAF60) and the offset within 20.
+/// - 0x007CC3CF, 0x007CC48E: the fall back to the static default place (0x00C35568) needs an index past the ring's count,
+///   which a wrapped index of a built ring of 40 never is.
+/// - 0x007CC4D2: the plain `push_back` cannot list the attacker twice, the only caller (`MeleeRings::ClaimNearest`
+///   0x007CC5B0) having released it on this container first (0x007CC5E5); the retain before the push here gives the same list.
+/// - `MeleeRing::RunFree` (0x007CB010) tests c + k before c - k and stops at the first place taken; `PlaceFree` (0x007CAED0)
+///   only reads, so the order is not seen and the run is tested here from c - m up.
 fn claim_in_ring(
     ring: &mut Ring,
     g: &Geom,
@@ -842,8 +854,8 @@ fn claim_in_ring(
         if !run.iter().all(|&p| ring.place_free(p, &disabled, attacker, den > dist)) {
             continue;
         }
-        // The byte argument `nearOK`: the only caller `0x007CC2B0` passes dist < den, its `bVar` from `_CIsqrt` of the
-        // attacker to the ring's centre.
+        // The byte argument `nearOK` is the claim's own dist < den (0x007CC38C..0x007CC39D, `TEST AH, 0x41`: false where
+        // either is not a number), the distance and the stand radius the two radii (0x007CC425, 0x007CC42D).
         let Some(point) = stand_point(g.centre, g.radius, c as usize, dist, den, den > dist, fits) else {
             continue;
         };
@@ -4092,25 +4104,132 @@ mod tests {
         assert_eq!(stand_radius(r, PLAIN_SPACE, 0.25), want);
     }
 
-    /// 0x007CC2E2 `TEST AH, 0x1`: an arc not a number compares unordered, which sets C0 as "below 360" does, so the claim goes
-    /// on and takes a place; a full turn answers false at once.
+    /// apr_base rows whose [`RUN_TARGET_ROW`] has the disabled arc from the first to the second, every row [`PLAIN_SPACE`].
+    struct ArcTable(f32, f32);
+
+    impl crate::world::game::Data for ArcTable {
+        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+            None
+        }
+        fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
+            match (table, column, row) {
+                (TABLE_APPEARANCE, "PerSpace", _) => Some(PLAIN_SPACE),
+                (TABLE_APPEARANCE, "MeleeRingDisabledStart", RUN_TARGET_ROW) => Some(self.0),
+                (TABLE_APPEARANCE, "MeleeRingDisabledEnd", RUN_TARGET_ROW) => Some(self.1),
+                _ => None,
+            }
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+    }
+
+    /// 0x007CC2DA..0x007CC2E5 `TEST AH, 0x1`: a ring whose arc is a full turn or more answers false at once and is not marked; an
+    /// arc not a number compares unordered, which sets C0 as "below 360" does, so the claim goes on and takes a place.
     #[test]
-    fn claim_0x007cc2b0_a_ring_whose_arc_is_not_a_number_still_claims() {
-        let ar = arc(0.0, 0.0);
-        let try_claim = |data: RingData| {
-            let g = Geom {
-                centre: Vec3::ZERO,
-                radius: ring_radius(0.5),
-                data,
-            };
-            let mut ring = Ring::default();
-            claim_in_ring(&mut ring, &g, 0.0, 9, Vec3::new(0.0, 5.0, 0.0), &ar, true, &|_| {
-                Some(0.0)
-            })
+    fn claim_0x007cc2b0_a_full_turn_arc_answers_false_and_one_not_a_number_claims() {
+        let try_claim = |start: f32, end: f32| {
+            let mut world = World::default();
+            let target = run_target(&mut world);
+            let a = of_row(&mut world, PLAIN_ROW, Vec3::new(0.0, 5.0, 0.0));
+            let tables = ArcTable(start, end);
+            let mut f = Functions::new(&mut world);
+            f.data = Some(&tables);
+            let got = melee_ring_spot(&mut f, a, target, true, &|_| Some(0.0));
+            (got.is_some(), held_by(&world, target, a, |r| r.claim).len())
         };
-        assert!(try_claim(arc(f32::NAN, 0.0)).is_some());
-        assert!(try_claim(arc(0.0, f32::NAN)).is_some());
-        assert!(try_claim(arc(0.0, FULL_TURN)).is_none());
+        assert_eq!(try_claim(0.0, 0.0), (true, 3));
+        assert_eq!(try_claim(0.0, 180.0), (true, 3));
+        assert_eq!(try_claim(0.0, FULL_TURN), (false, 0));
+        assert_eq!(try_claim(f32::NAN, 0.0), (true, 3));
+        assert_eq!(try_claim(0.0, f32::NAN), (true, 3));
+    }
+
+    /// 0x007CC317..0x007CC32B: the run is `WidthInPlaces` (0x007CB9E0) of the ring's radius over the stored stand radius,
+    /// times the attacker's personal space, the product stored as a float: a wide attacker's claim holds that many places.
+    #[test]
+    fn claim_0x007cc2b0_the_run_is_width_in_places_of_radius_over_stand_radius_times_space() {
+        let radius = ring_radius(PLAIN_SPACE);
+        let den = stand_radius(radius, WIDE_SPACE, 0.0);
+        let width = (f64::from(radius) / f64::from(den) * f64::from(WIDE_SPACE)) as f32;
+        let places = width_in_places(Vec3::ZERO, radius, width) as usize;
+        assert!(places >= 5, "{places}");
+        let mut world = World::default();
+        let target = of_row(&mut world, PLAIN_ROW, Vec3::ZERO);
+        let a = of_row(&mut world, WIDE_ROW, Vec3::new(0.0, -5.0, 0.0));
+        ask(&mut world, a, target, true).unwrap();
+        assert_eq!(held_by(&world, target, a, |r| r.claim).len(), places);
+    }
+
+    /// `MeleeRingSpot` over [`SpotTables`] where a point fits only within 1.5 of the origin, inside the plain stand radius:
+    /// only `StandPoint`'s inward retry (0x007CBA90), which the near flag allows, finds one.
+    fn ask_inside(world: &mut World, attacker: u32, target: u32) -> Option<Vec2> {
+        let mut f = Functions::new(world);
+        f.data = Some(&SpotTables);
+        melee_ring_spot(&mut f, attacker, target, true, &|p| (p.length() <= 1.5).then_some(0.0))
+    }
+
+    /// 0x007CC2F6, 0x007CC346..0x007CC388: the distance is the attacker's point at the ring's height less the centre, so an
+    /// attacker 1 from the centre in plan and far above or below it is inside the stand radius, as one level with it is.
+    #[test]
+    fn claim_0x007cc2b0_the_distance_is_in_plan_at_the_rings_height() {
+        assert!(stand_radius(ring_radius(PLAIN_SPACE), PLAIN_SPACE, 0.0) > 1.5);
+        let inside = |z: f32| {
+            let mut world = World::default();
+            let target = of_row(&mut world, PLAIN_ROW, Vec3::ZERO);
+            let a = of_row(&mut world, PLAIN_ROW, Vec3::new(0.0, 1.0, z));
+            ask_inside(&mut world, a, target)
+        };
+        let level = inside(0.0).unwrap();
+        assert!(level.length() <= 1.5 && level.length() > 1.0, "{level:?}");
+        assert_eq!(inside(40.0), Some(level));
+        assert_eq!(inside(-40.0), Some(level));
+    }
+
+    /// 0x007CC38C..0x007CC39D: the near flag is the distance below the stand radius. An attacker beyond it is refused the
+    /// inward retry, so with no point fitting at the stand radius it is given no place; one inside it is.
+    #[test]
+    fn claim_0x007cc2b0_only_an_attacker_inside_the_stand_radius_is_near() {
+        let from = |y: f32| {
+            let mut world = World::default();
+            let target = of_row(&mut world, PLAIN_ROW, Vec3::ZERO);
+            let a = of_row(&mut world, PLAIN_ROW, Vec3::new(0.0, y, 0.0));
+            ask_inside(&mut world, a, target)
+        };
+        assert!(from(1.0).is_some());
+        assert!(from(5.0).is_none());
+        assert!(from(2.0).is_none());
+    }
+
+    /// 0x007CC3EF..0x007CC40D: a place passes only with its whole run free to the attacker (`PlaceFree` 0x007CAED0, `RunFree`
+    /// 0x007CB010). Its own claim and margin do not block it, so asking again finds the same point; another attacker under
+    /// the same place is kept off the run 39, 0, 1 and its margin 37, 38, 2, 3, and gets place 35, the first with a free run.
+    #[test]
+    fn claim_0x007cc2b0_own_holds_do_not_block_a_place_and_anothers_do() {
+        let mut world = World::default();
+        let target = of_row(&mut world, PLAIN_ROW, Vec3::ZERO);
+        let a = of_row(&mut world, PLAIN_ROW, Vec3::new(0.0, 5.0, 0.0));
+        let b = of_row(&mut world, PLAIN_ROW, Vec3::new(0.0, 5.0, 0.0));
+        let first = ask(&mut world, a, target, true).unwrap();
+        assert_eq!(place_of_point(Vec2::ZERO, first), 0);
+        assert_eq!(ask(&mut world, a, target, false), Some(first));
+        let other = ask(&mut world, b, target, false).unwrap();
+        assert_eq!(place_of_point(Vec2::ZERO, other), 35);
+    }
+
+    /// 0x007CC46B..0x007CC46F: with the claim flag clear the place is answered and the ring is not marked: no claim, no
+    /// margin, no claimant.
+    #[test]
+    fn claim_0x007cc2b0_a_find_answers_the_place_and_marks_nothing() {
+        let mut world = World::default();
+        let target = of_row(&mut world, PLAIN_ROW, Vec3::ZERO);
+        let a = of_row(&mut world, PLAIN_ROW, Vec3::new(0.0, 5.0, 0.0));
+        let found = ask(&mut world, a, target, false).unwrap();
+        assert_eq!(place_of_point(Vec2::ZERO, found), 0);
+        assert!(held_by(&world, target, a, |r| r.claim).is_empty());
+        assert!(held_by(&world, target, a, |r| r.margin).is_empty());
+        assert!(world.melee.holders(target, 0).is_empty());
+        assert_eq!(ask(&mut world, a, target, true), Some(found));
     }
 
     /// 0x007CC3B3..0x007CC3C8, the sign flipped at 0x007CC446: after the place under the attacker come c - 1, c + 1, c - 2, ...
@@ -4152,34 +4271,19 @@ mod tests {
         assert_eq!(claimants, [a]);
     }
 
-    /// 0x007CC453..0x007CC459: with every place held by another's body no place has a free run, the answer is false and the
-    /// ring is left as it was: no claim, no margin, no claimant.
+    /// 0x007CC453..0x007CC459: with no place passing in the whole ring (here no point fits anywhere) the answer is false and
+    /// the ring is left as it was: no claim, no margin, no claimant.
     #[test]
-    fn claim_0x007cc2b0_no_free_run_answers_false_and_marks_nothing() {
-        let g = Geom {
-            centre: Vec3::ZERO,
-            radius: ring_radius(0.5),
-            data: arc(0.0, 0.0),
-        };
-        let mut ring = Ring {
-            body: [7; PLACES],
-            body_distance: [1.5; PLACES],
-            ..Ring::default()
-        };
-        let got = claim_in_ring(
-            &mut ring,
-            &g,
-            0.0,
-            9,
-            Vec3::new(0.0, 5.0, 0.0),
-            &arc(0.0, 0.0),
-            true,
-            &|_| Some(0.0),
-        );
-        assert!(got.is_none());
-        assert!(ring.claim.iter().all(|&h| h == OBJECT_INVALID));
-        assert!(ring.margin.iter().all(|&h| h == OBJECT_INVALID));
-        assert!(ring.claimants.is_empty());
+    fn claim_0x007cc2b0_no_place_passing_answers_false_and_marks_nothing() {
+        let mut world = World::default();
+        let target = of_row(&mut world, PLAIN_ROW, Vec3::ZERO);
+        let a = of_row(&mut world, PLAIN_ROW, Vec3::new(0.0, 5.0, 0.0));
+        let mut f = Functions::new(&mut world);
+        f.data = Some(&SpotTables);
+        assert!(melee_ring_spot(&mut f, a, target, true, &|_| None).is_none());
+        assert!(held_by(&world, target, a, |r| r.claim).is_empty());
+        assert!(held_by(&world, target, a, |r| r.margin).is_empty());
+        assert!(world.melee.holders(target, 0).is_empty());
     }
 
     /// `MeleeRing::RunFree` 0x007CB010: the count Claim passes is the run's width less one, 2h, and RunFree halves it
