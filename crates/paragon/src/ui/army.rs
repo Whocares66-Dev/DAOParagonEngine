@@ -89,18 +89,10 @@ pub fn message(
         return false;
     };
     let slot = args.trim().parse::<usize>().ok();
-    let id = slot
-        .and_then(|s| world.0.plot_actions.shown.get(s).copied())
-        .unwrap_or(0);
-    if id == 0 {
-        return true;
-    }
-    let w = &world.0;
-    let controlled = paragon_core::controlled(w);
-    let Some(area) = w.get(controlled).map(|c| c.area) else {
+    let Some((area, e)) = slot.and_then(|s| paragon_core::handle_message_use_plot_action_message(&world.0, s)) else {
         return true;
     };
-    let e = paragon_core::use_plot_action_event(controlled, id);
+    let id = e.ints[0];
     info!("gui: plot action {id} (slot {slot:?}) used");
     if let Err(err) = crate::scripting::event_now(world, install, cache, Some(talks), area, e) {
         warn!("gui: plot action {id}: {err}");

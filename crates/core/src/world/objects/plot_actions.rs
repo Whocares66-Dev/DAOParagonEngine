@@ -246,6 +246,20 @@ pub fn use_plot_action_event(controlled: u32, id: i32) -> crate::vm::events::Eve
     e
 }
 
+/// `ArmyControl::HandleMessage_UsePlotActionMessage` 0x006FC480: a click on the bar's slot `slot`. With a controlled
+/// creature (`GetControlledCreature`, 0x006FC4B5) and an action in the shown list's slot (ArmyControl +0x68; a slot past
+/// its end reads the null default, 0x006FC4DD, and an empty slot sends nothing, 0x006FC4ED), the receiver it is
+/// delivered to at once (the creature's area, creature+0x254, 0x006FC4F7) and the event ([`use_plot_action_event`]).
+pub fn handle_message_use_plot_action_message(
+    world: &crate::world::World,
+    slot: usize,
+) -> Option<(u32, crate::vm::events::EventData)> {
+    let controlled = crate::party::controlled(world);
+    let area = world.get(controlled)?.area;
+    let id = world.plot_actions.shown.get(slot).copied().filter(|&id| id != 0)?;
+    Some((area, use_plot_action_event(controlled, id)))
+}
+
 impl Functions<'_> {
     /// `CCModule::Update` (0x005FE800) as the mode's update reaches it: `GameMode::Update` (0x00694640) calls it only where
     /// there is a module (0x006946AC) and the mode's slot 20 answers true (0x006946B9; [`crate::GameMode::updates_module`]), so
@@ -869,6 +883,82 @@ mod tests {
         w.plot_actions.set_set(1);
         assert_eq!(w.plot_actions.shown, [1, 0, 0, 0, 0]);
         (w, hero, target)
+    }
+
+    /// A world for `HandleMessage_UsePlotActionMessage` (0x006FC480): a creature controlled in the area, and the shown
+    /// list [3, 0, 7, 0, 0].
+    fn clicking() -> (crate::world::World, u32, u32) {
+        let (mut w, area) = crate::test_support::world();
+        let hero = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
+        w.party_state.selection = vec![hero];
+        w.plot_actions.shown = vec![3, 0, 7, 0, 0];
+        (w, hero, area)
+    }
+
+    /// 0x006FC540: the event's type is 0x44.
+    #[test]
+    fn use_plot_action_message_0x006fc480_sends_event_0x44() {
+        let (w, _, _) = clicking();
+        let (_, e) = handle_message_use_plot_action_message(&w, 0).unwrap();
+        assert_eq!(e.kind, USE_PLOT_ACTION);
+    }
+
+    /// 0x006FC52B-0x006FC535: the creator is the controlled creature's id.
+    #[test]
+    fn use_plot_action_message_0x006fc480_creator_is_the_controlled_creature() {
+        let (w, hero, _) = clicking();
+        let (_, e) = handle_message_use_plot_action_message(&w, 2).unwrap();
+        assert_eq!(e.creator, hero);
+    }
+
+    /// 0x006FC4F2, 0x006FC538: int 0 is the slot's action id, the only int.
+    #[test]
+    fn use_plot_action_message_0x006fc480_int_0_is_the_slots_action() {
+        let (w, _, _) = clicking();
+        assert_eq!(handle_message_use_plot_action_message(&w, 0).unwrap().1.ints, [3]);
+        assert_eq!(handle_message_use_plot_action_message(&w, 2).unwrap().1.ints, [7]);
+    }
+
+    /// The target is the constructor's invalid (0x0069BAC0); this function never sets it.
+    #[test]
+    fn use_plot_action_message_0x006fc480_target_left_invalid() {
+        let (w, _, _) = clicking();
+        let (_, e) = handle_message_use_plot_action_message(&w, 0).unwrap();
+        assert_eq!(e.target, crate::OBJECT_INVALID);
+    }
+
+    /// 0x006FC4F7: the receiver is the controlled creature's area (creature+0x254), not the module or another area.
+    #[test]
+    fn use_plot_action_message_0x006fc480_goes_to_the_creatures_area() {
+        let (mut w, hero, _) = clicking();
+        let other = w.add(crate::ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
+        w.get_mut(hero).unwrap().area = other;
+        let (to, _) = handle_message_use_plot_action_message(&w, 0).unwrap();
+        assert_eq!(to, other);
+    }
+
+    /// 0x006FC4ED: an empty slot (a null ArmyInfo, 0 here) sends nothing.
+    #[test]
+    fn use_plot_action_message_0x006fc480_empty_slot_sends_nothing() {
+        let (w, _, _) = clicking();
+        assert!(handle_message_use_plot_action_message(&w, 1).is_none());
+    }
+
+    /// 0x006FC4DD and 0x006FC4D1: a slot past the list's end, or a list with nothing in it (set 0), reads the null default.
+    #[test]
+    fn use_plot_action_message_0x006fc480_slot_past_the_end_sends_nothing() {
+        let (mut w, _, _) = clicking();
+        assert!(handle_message_use_plot_action_message(&w, 5).is_none());
+        w.plot_actions.shown.clear();
+        assert!(handle_message_use_plot_action_message(&w, 0).is_none());
+    }
+
+    /// 0x006FC4B5: no controlled creature sends nothing, whatever the slot holds.
+    #[test]
+    fn use_plot_action_message_0x006fc480_no_controlled_creature_sends_nothing() {
+        let (mut w, _, _) = clicking();
+        w.party_state.selection.clear();
+        assert!(handle_message_use_plot_action_message(&w, 0).is_none());
     }
 
     /// The events waiting (a world with no script runner has `DeliverNow`'s event queued, due now).
