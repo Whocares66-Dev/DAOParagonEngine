@@ -1566,6 +1566,10 @@ fn walk(
             // absolute; review of #368, finding 2). The strafe's leaves are not the tree's tweens and go in as they are.
             let mut shares: Vec<(AnimationNodeIndex, f32)> = Vec::new();
             let mut phase: Option<f32> = None;
+            // The loops still playing when the creature no longer walks: the group `StopLeafClips` (0x00A69AA0) stops. A loop
+            // out of weight while the creature walks on is only stopped: the exe plays it on at no weight and calls no
+            // `StopClipGroup`, so its sounds are kept.
+            let mut leaves: Vec<AnimationNodeIndex> = Vec::new();
             if let Some((left_node, right_node)) = walker.run_lean {
                 for (node, weight, share) in [
                     (left_node, now.left.max(left_target), MoveShare::LeanLeft),
@@ -1580,12 +1584,10 @@ fn walk(
                             walker.move_shares.push((node, share));
                         }
                     } else if player.is_playing_animation(node) && !fading(node, transitions.as_deref()) {
-                        // The loop stopped as `StopLeafClips` (0x00A69AA0) does, its sounds let go (`StopClipGroup` 0x00A60740).
-                        match transitions.as_deref_mut() {
-                            Some(clips) => clips.stop_clip_group(&mut player, &[node]),
-                            None => {
-                                player.stop(node);
-                            }
+                        if walking {
+                            player.stop(node);
+                        } else if !leaves.contains(&node) {
+                            leaves.push(node);
                         }
                     }
                 }
@@ -1607,10 +1609,20 @@ fn walk(
                         walker.move_shares.push((node, share));
                     }
                 } else if player.is_playing_animation(node) && !fading(node, transitions.as_deref()) {
-                    // The loop stopped as `StopLeafClips` (0x00A69AA0) does, its sounds let go (`StopClipGroup` 0x00A60740).
-                    match transitions.as_deref_mut() {
-                        Some(clips) => clips.stop_clip_group(&mut player, &[node]),
-                        None => {
+                    if walking {
+                        player.stop(node);
+                    } else if !leaves.contains(&node) {
+                        leaves.push(node);
+                    }
+                }
+            }
+            // The movement over, its loops stop together as `StopLeafClips` (0x00A69AA0) stops the tree's leaves, the sounds
+            // their events kept let go (`StopClipGroup` 0x00A60740).
+            if !leaves.is_empty() {
+                match transitions.as_deref_mut() {
+                    Some(clips) => clips.stop_clip_group(&mut player, &leaves),
+                    None => {
+                        for &node in &leaves {
                             player.stop(node);
                         }
                     }

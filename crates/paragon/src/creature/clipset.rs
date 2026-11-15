@@ -290,6 +290,11 @@ impl ClipSet {
     /// leaves the player), then the sounds each one's events kept are let go in the group's order (`ReleaseClipAttachments`
     /// 0x00A603C0, the loop at 0x00A607A1), as [`release_attachments`](Self::release_attachments) does. The tree is the first
     /// clip's (`FindTreeNameForClip` 0x00A5E730, 0x00A6077C); a node is a clip on the creature's graph, so it always has one.
+    ///
+    /// Not ported: the answers of false for a base with no model (0x00A60753) or no animation system (0x00A60765), which a
+    /// creature with a clip set and a player never is; the `s_default` name for an index past the group's end (0x00A607A6),
+    /// which the loop's own bound (0x00A607E7) rules out; and the bool the tree's stop answers (0x00A607EE), which
+    /// `StopLeafClips`, the only caller, drops (0x00A69AC6).
     pub fn stop_clip_group(&mut self, player: &mut AnimationPlayer, clips: &[AnimationNodeIndex]) {
         for &node in clips {
             player.stop(node);
@@ -865,6 +870,15 @@ mod tests {
         set.stop_clip_group(&mut player, &[a, b]);
         assert!(player.is_playing_animation(c));
         assert!(!set.take_released().contains(&c));
+    }
+
+    /// `StopClipGroup` (0x00A60740, the `JBE` at 0x00A6079D): a group of no clips releases nothing, and stops nothing.
+    #[test]
+    fn stop_clip_group_0x00a60740_releases_nothing_for_an_empty_group() {
+        let (mut set, mut player, nodes) = three_playing();
+        set.stop_clip_group(&mut player, &[]);
+        assert!(set.take_released().is_empty());
+        assert!(nodes.iter().all(|&n| player.is_playing_animation(n)));
     }
 
     /// `StopClipGroup` (0x00A60740): the stop (0x00A6078E) comes before the release loop (0x00A607A1), so when the sounds are
