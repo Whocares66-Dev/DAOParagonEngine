@@ -6770,7 +6770,8 @@ mod tests {
         chosen_ai_level(&w, c)
     }
 
-    /// 0x007C49C8 / 0x007C49E9: a dead creature is one under its base, whatever its band (the band is not read).
+    /// 0x007C49C8 / 0x007C49E9: a dead creature is one under its base, whatever its band (the JNZ at 0x007C49C8 jumps
+    /// past the holder's slot 0x64 call at 0x007C49D3).
     #[test]
     fn adjust_ai_level_for_band_0x007c49b0_dead_is_base_less_one() {
         for band in [None, Some(0), Some(2), Some(3)] {
