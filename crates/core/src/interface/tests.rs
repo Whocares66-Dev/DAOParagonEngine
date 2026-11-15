@@ -3323,6 +3323,88 @@ fn a_status_line_is_lost_while_the_hud_is_closed() {
     assert_eq!(ui.floaties.len(), 1);
 }
 
+/// `GUIFloatyLayer::DisplayStatusMessage` (0x0063C260) with the movie found: one call of two arguments, the text as given
+/// and then the colour (PUSH 0x2 at 0x0063C2B6). The Escape menu's `HideHud` (0x00606D50) keeps the movies, so a line
+/// shown under it still goes through.
+#[test]
+fn a_status_line_is_one_call_of_its_text_and_colour() {
+    use crate::interface::FloatyRequest;
+    let mut ui = Interface::default();
+    ui.display_status_message("Lothering", 0x0012_3456);
+    assert_eq!(
+        ui.floaties,
+        [FloatyRequest::Status {
+            text: "Lothering".into(),
+            colour: 0x0012_3456,
+        }]
+    );
+    let mut hidden = Interface::default();
+    hidden.hide_hud();
+    hidden.display_status_message("Ostagar", 1);
+    assert_eq!(
+        hidden.floaties,
+        [FloatyRequest::Status {
+            text: "Ostagar".into(),
+            colour: 1,
+        }]
+    );
+}
+
+/// The colour is read as unsigned (FILD, then FADD 2^32 at 0x0063C2B0 for a set sign bit): a script's -1 reaches the
+/// movie as 4294967295, not -1.
+#[test]
+fn a_status_line_colour_is_unsigned() {
+    use crate::interface::FloatyRequest;
+    let mut world = World::default();
+    run(
+        &mut world,
+        vec![
+            int(-1),
+            s("Red"),
+            Op::Action {
+                command: DISPLAY_STATUS_MESSAGE,
+                args: 2,
+            },
+            int(i32::MIN),
+            s("Half"),
+            Op::Action {
+                command: DISPLAY_STATUS_MESSAGE,
+                args: 2,
+            },
+            Op::Retn,
+        ],
+    );
+    let colours: Vec<f64> = world
+        .interface
+        .floaties
+        .iter()
+        .map(|r| match r {
+            FloatyRequest::Status { colour, .. } => f64::from(*colour),
+            other => panic!("not a status line: {other:?}"),
+        })
+        .collect();
+    assert_eq!(colours, [4_294_967_295.0, 2_147_483_648.0]);
+}
+
+/// Every display is its own invoke: lines reach the movie in the order shown, the same line twice is two calls.
+#[test]
+fn status_lines_keep_their_order_and_repeats() {
+    use crate::interface::FloatyRequest;
+    let mut ui = Interface::default();
+    ui.display_status_message("one", 1);
+    ui.display_status_message("two", 2);
+    ui.display_status_message("one", 1);
+    let lines: Vec<(&str, u32)> = ui
+        .floaties
+        .iter()
+        .map(|r| match r {
+            FloatyRequest::Status { text, colour } => (text.as_str(), *colour),
+            other => panic!("not a status line: {other:?}"),
+        })
+        .collect();
+    assert_eq!(lines, [("one", 1), ("two", 2), ("one", 1)]);
+}
+
 /// #356: ShowFloatyIcon (0x00662DB0) asks the layer for a creature's icon only; DisplayStatusMessage (0x006623E0) for the
 /// status line; SignalDamage (0x00662310) for the arrow, damager first, only between two creatures.
 #[test]
