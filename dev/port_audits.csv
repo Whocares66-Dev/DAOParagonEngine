@@ -502,12 +502,17 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00619060,LodManager::Update,changed,False,True,b5-1112-220644-10424,3.67,6.3
 0x0061FBA0,DateTimeLocalization::ReadColumnForTag,changed,True,True,b2-1112-203047-10424,1.39,7.5
 0x0061FFE0,DateTimeLocalization::ApplyDateTimeFormat,changed,False,True,b2-1112-203047-10424,1.75,4.4
+0x00627D50,Alert::SetQuest,changed,False,,b9-1115-050045-49640,0.32,1.7
 0x00627DD0,Alert::Alert,changed,False,True,b2-1112-201722-10424,1.31,2.7
+0x00628500,Notifications::FindByType,changed,False,,b9-1115-050045-49640,0.22,1.1
+0x00628970,Notifications::RemoveByType,changed,False,,b9-1115-050045-49640,0.31,1.4
 0x00628E10,ScriptBackend::ForScript_ShowSpecUnlockedNotification,changed,False,,b1-1115-033840-33612,0.78,2.2
 0x00628FE0,Notifications::AddUberQuestAlert,changed,False,True,b2-1112-201722-10424,0.92,2.6
 0x006290E0,Notifications::AddUberCodexAlert,changed,False,True,b2-1112-201722-10424,0.76,2.1
+0x006291C0,Notifications::AddUberAbilityAlert,changed,False,,b9-1115-050045-49640,0.77,2.5
 0x00629360,ScriptBackend::ForScript_ShowAreaUnlockedNotification,changed,False,,b1-1115-033840-33612,0.81,1.9
 0x00629620,Notifications::AddItemsReceived,changed,True,True,b3-1112-215101-10424,1.35,5.2
+0x00629690,Notifications::AddMoney,changed,False,,b9-1115-050045-49640,0.42,1.3
 0x006298F0,Notifications::AddApprovalChange,changed,True,False,b2-1112-201722-10424,1.71,5.3
 0x00629AB0,Notifications::AddOfferAlert,changed,False,True,b2-1112-201722-10424,0.8,2.1
 0x00629B20,Notifications::AddConnectionLostAlert,changed,False,True,b2-1112-203047-10424,0.71,2.5
@@ -798,6 +803,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0065E520,ScriptCommand::GETAUTOPAUSECOMBATSTATUS,changed,False,,b10-1115-010243-44076,0.51,1.6
 0x0065E560,ScriptCommand::ADDTOPARTY,changed,True,,b1-1115-002927-44076,1.11,2.6
 0x0065E5C0,ScriptCommand::REMOVEFROMPARTY,changed,True,,b1-1115-002927-44076,0.93,1.9
+0x0065E670,ScriptCommand::GETFOLLOWERSTATE,changed,True,,b4-1115-045910-49640,1.2,2.9
 0x0065E6E0,ScriptCommand::SETFOLLOWERSTATE,changed,True,,b1-1115-002927-44076,1.45,2.6
 0x0065E9E0,ScriptCommand::GETFOLLOWERSUBSTATE,changed,True,,b1-1115-002927-44076,1.19,2.3
 0x0065EA50,ScriptCommand::SETFOLLOWERSUBSTATE,changed,True,,b1-1115-002927-44076,1.06,2.2
@@ -870,8 +876,11 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00665C80,ScriptCommand::SETCANCHANGEEQUIPMENT,changed,False,,b6-1115-003315-44076,0.46,1.4
 0x00665CF0,ScriptCommand::STOREPARTYINVENTORY,changed,False,,b11-1115-044357-49640,0.57,1.6
 0x00666300,ScriptCommand::GETAUTOLEVELFOLLOWERS,changed,False,,b3-1115-021757-46700,0.4,0.9
+0x00666380,ScriptCommand::INITHEARTBEAT,changed,True,,b4-1115-045910-49640,1.22,2.4
+0x00666400,ScriptCommand::ENDHEARTBEAT,changed,True,,b4-1115-045910-49640,1.14,2.1
 0x006664D0,ScriptCommand::SCALEEQUIPPEDITEMS,changed,False,,b12-1114-213836-44076,0.51,1.8
 0x006665C0,ScriptCommand::SHOWASALLYONMAP,changed,True,,b4-1115-011044-44076,1.67,4.4
+0x00666650,ScriptCommand::GETFOLLOWERWOULDBELOCATION,changed,False,,b4-1115-045910-49640,0.66,1.7
 0x006668D0,ScriptCommand::GETROAMLOCATION,changed,True,,b4-1115-011044-44076,1.5,3.1
 0x00666A10,ScriptCommand::SETROAMLOCATION,changed,True,,b4-1115-011044-44076,1.28,2.2
 0x00666AB0,ScriptCommand::SETROAMRADIUS,changed,True,,b4-1115-011044-44076,1.03,1.7
@@ -885,6 +894,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0066A5A0,ScriptCommand::SHOWSTARTMENU,changed,True,False,b5-1112-204331-10424,6.32,8.2
 0x0066A7A0,ScriptCommand::TOGGLEGAMEPAUSE,changed,True,False,b5-1112-210844-10424,4.75,9.5
 0x0066A8A0,ScriptCommand::SETITEMSTACKSIZE,changed,False,,b1-1114-210552-44076,0.56,1.6
+0x0066A980,ScriptCommand::GETGOLD,changed,False,,b4-1115-045910-49640,0.55,1.1
 0x0066AA00,ScriptCommand::SETGOLD,changed,False,,b8-1115-032857-33612,0.56,1.7
 0x0066AB30,ScriptCommand::ADDGOLD,changed,False,,b8-1115-032857-33612,0.38,1.1
 0x0066AC60,ScriptCommand::ISPARTYAIENABLED,changed,False,,b8-1115-032857-33612,0.61,1.6

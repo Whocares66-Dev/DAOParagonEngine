@@ -932,6 +932,99 @@ mod tests {
         assert_eq!((money.len(), money[0].amount, money[0].new), (1, 7, true));
     }
 
+    /// `Notifications::AddMoney` 0x00629690: in the loading mode (the JZ at 0x006296A2) nothing, the money alert already
+    /// up left as it is and nothing notified.
+    #[test]
+    fn add_money_0x00629690_does_nothing_while_loading() {
+        let mut alerts = Alerts::default();
+        alerts.add_money(GameMode::Loading, 5);
+        assert!(alerts.list.is_empty());
+        assert_eq!(alerts.notified, 0);
+        alerts.add_money(GameMode::Explore, 5);
+        assert!(set(&mut alerts, "Party.Alerts.0.New", "0"));
+        let (before, notified) = (alerts.list.clone(), alerts.notified);
+        alerts.add_money(GameMode::Loading, 9);
+        assert_eq!(alerts.list, before);
+        assert_eq!(alerts.notified, notified);
+    }
+
+    /// `Notifications::AddMoney` 0x00629690: with no type 5 alert a fresh one is appended last (0x006296E9), otherwise
+    /// as `Alert::Alert` makes it.
+    #[test]
+    fn add_money_0x00629690_appends_a_fresh_money_alert_last() {
+        let mut alerts = Alerts::default();
+        alerts.add_items_received();
+        alerts.add_money(GameMode::Explore, 5);
+        assert_eq!(alerts.list.len(), 2);
+        let a = &alerts.list[1];
+        assert_eq!(
+            *a,
+            AlertView {
+                amount: 5,
+                ..AlertView::of(ALERT_MONEY)
+            }
+        );
+    }
+
+    /// `Notifications::AddMoney` 0x00629690 (FindByType 0x00628500): the first money alert is rewritten; a second one and
+    /// the other alerts stay as they were, no record added.
+    #[test]
+    fn add_money_0x00629690_rewrites_only_the_first_money_alert() {
+        let mut alerts = Alerts::default();
+        alerts.list.push(AlertView::of(ALERT_ITEMS_RECEIVED));
+        alerts.list.push(AlertView {
+            amount: 1,
+            new: false,
+            ..AlertView::of(ALERT_MONEY)
+        });
+        alerts.list.push(AlertView {
+            amount: 2,
+            new: false,
+            ..AlertView::of(ALERT_MONEY)
+        });
+        let others = (alerts.list[0].clone(), alerts.list[2].clone());
+        alerts.add_money(GameMode::Explore, 8);
+        assert_eq!(alerts.list.len(), 3);
+        assert_eq!(alerts.list[1].amount, 8);
+        assert_eq!((alerts.list[0].clone(), alerts.list[2].clone()), others);
+    }
+
+    /// `Notifications::AddMoney` 0x00629690 (0x00629737): `New` is set again, though the movie wrote it 0.
+    #[test]
+    fn add_money_0x00629690_makes_the_alert_new_again() {
+        let mut alerts = Alerts::default();
+        alerts.add_money(GameMode::Explore, 5);
+        assert!(set(&mut alerts, "Party.Alerts.0.New", "0"));
+        assert!(!alerts.list[0].new);
+        alerts.add_money(GameMode::Explore, 5);
+        assert_eq!(get(&[], &alerts, &["Alerts", "0", "New"]).as_deref(), Some("1"));
+    }
+
+    /// `Notifications::AddMoney` 0x00629690 (0x0062974F): `IntegerArg` is the amount passed, replacing the last, a
+    /// negative one as given.
+    #[test]
+    fn add_money_0x00629690_integer_arg_is_the_amount_as_given() {
+        let mut alerts = Alerts::default();
+        alerts.add_money(GameMode::Explore, 40);
+        alerts.add_money(GameMode::Explore, 3);
+        assert_eq!(get(&[], &alerts, &["Alerts", "0", "IntegerArg"]).as_deref(), Some("3"));
+        alerts.add_money(GameMode::Explore, -12);
+        assert_eq!(alerts.list[0].amount, -12);
+    }
+
+    /// `Notifications::AddMoney` 0x00629690: `Alerts` notified twice for a new alert (0x006296F5 and 0x00629758), once for
+    /// a rewrite; `UberAlerts` untouched.
+    #[test]
+    fn add_money_0x00629690_notifies_twice_when_made_once_when_rewritten() {
+        let mut alerts = Alerts::default();
+        alerts.add_money(GameMode::Explore, 5);
+        assert_eq!(alerts.notified, 2);
+        alerts.add_money(GameMode::Explore, 6);
+        assert_eq!(alerts.notified, 3);
+        assert!(alerts.uber.is_empty());
+        assert_eq!(alerts.uber_notified, 0);
+    }
+
     /// An ability banner ends in the one small ability alert, as a quest's does (`HideUberAlert` 0x00629E50 case 7 calls
     /// `AddAbilityAlert(creature, ability, 1)`).
     #[test]
