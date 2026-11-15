@@ -1244,7 +1244,9 @@ impl Functions<'_> {
             // GetCanLevelUp (0x0066B8A0): the creature's level-up byte (+0xB84, `UpdateCanLevelUp` 0x006ACA10's) as 0 or 1
             // (`MOVZX` at 0x0066B8DE), 0 for an id `GetCreatureById` (0x005D58C0, the `JZ` at 0x0066B8D1) does not answer as a
             // creature, one destroyed whose id the flag's set still holds too. A cell that is no object fails the command
-            // (`JNZ` at 0x0066B8B2 not taken).
+            // (`JNZ` at 0x0066B8B2 not taken). Left: the failed pop's code, -638 here (0x0066B8B4) where other handlers give
+            // -639: a failed pop is an `Err` with no code and aborts the script alike for either; and the push's failure
+            // (-639, 0x0066B8ED..0x0066B8F6), the VM stack unable to grow: `Machine::push` grows a `Vec` and cannot fail.
             GET_CAN_LEVEL_UP => {
                 let o = m.pop_object()?; // StackPopObject, CALL 0x00A2F6D0 at 0x0066B8AB
                 let creature = self.world.get(o).is_some_and(|c| c.kind == ObjectType::Creature); // CALL 0x005D58C0 at 0x0066B8CA
