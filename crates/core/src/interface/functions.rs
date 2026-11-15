@@ -2524,7 +2524,7 @@ mod tests {
         for cells in [vec![], vec![I(1)], vec![Value::String("wp".into())]] {
             let (result, stack) = run_in(&mut w, GET_MAP_PIN_STATE, 1, &cells);
             assert!(result.is_err());
-            assert!(!stack.iter().any(|v| *v == I(-1)));
+            assert!(stack.len() <= cells.len(), "nothing pushed");
         }
     }
 
