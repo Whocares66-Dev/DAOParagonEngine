@@ -7415,6 +7415,58 @@ pub(crate) mod tests {
         assert_eq!(g.flood_find_region(3, 3, 0), Some(0));
     }
 
+    /// `RegionOfCell` (0x00A4BA20): a cell off the grid is block -1 (`BlockOfCell` 0x00A49C70), whose count is -1
+    /// (`EntranceCount` 0x00A49CC0), so it has no region (0x00A4BA44-0x00A4BA57).
+    #[test]
+    fn region_of_cell_0x00a4ba20_off_the_grid_has_none() {
+        let g = flood_grid(&[((0, 3), many()), ((3, 3), many())], &[]);
+        for (r, c) in [(-1, 0), (0, -1), (8, 0), (0, 8)] {
+            assert_eq!(g.region_of(r, c), None, "{r}, {c}");
+        }
+        assert_eq!(g.region_of(0, 0), Some(0));
+    }
+
+    /// 0x00A49CD5: a block at or past the level's 2 x 2 is counted -1, so no region. On a grid 12 columns wide, cell
+    /// (4, 9) is block 2 + 1 * 2 = 4, past the level; (0, 9) is block 2, a raw index wrapped onto the next row, of one
+    /// entrance.
+    #[test]
+    fn region_of_cell_0x00a4ba20_a_block_past_the_level_has_none() {
+        let mut g = flood_grid(&[((0, 3), many()), ((3, 3), many())], &[]);
+        g.columns = 12;
+        g.bytes = vec![0; 96];
+        g.heights = Arc::new(vec![0; 96]);
+        assert_eq!(g.region_of(4, 9), None);
+        assert_eq!(g.region_of(0, 9), Some(0));
+    }
+
+    /// 0x00A4BA44: a block of no entrances (block 3 here) has no region.
+    #[test]
+    fn region_of_cell_0x00a4ba20_a_block_of_no_entrances_has_none() {
+        let g = flood_grid(&[((0, 3), many()), ((3, 3), many())], &[]);
+        assert_eq!(g.region_of(5, 5), None);
+        assert_eq!(g.region_of(7, 7), None);
+    }
+
+    /// 0x00A4BA46-0x00A4BA4E: a block of exactly one entrance (block 1 here) is region 0 with no look at the cell, even
+    /// a cell of kind 9 the flood would not start from.
+    #[test]
+    fn region_of_cell_0x00a4ba20_a_block_of_one_entrance_is_region_0() {
+        let g = flood_grid(&[((0, 3), many()), ((3, 3), many())], &[(2, 6)]);
+        assert_eq!(g.region_of(2, 6), Some(0));
+        assert_eq!(g.region_of(0, 7), Some(0));
+        assert_eq!(g.flood_find_region(2, 6, 1), None);
+    }
+
+    /// 0x00A4BA5E-0x00A4BA63: a block of several entrances answers `FloodFindRegion` (0x00A4B190) for the cell and its
+    /// block: from (0, 0) past the uncounted entrance 0 to entrance 1; a cell of kind 9 there has none.
+    #[test]
+    fn region_of_cell_0x00a4ba20_several_entrances_flood() {
+        let g = flood_grid(&[((0, 3), vec![(2, 0)]), ((3, 3), many())], &[(2, 2)]);
+        assert_eq!(g.region_of(0, 0), Some(1));
+        assert_eq!(g.region_of(0, 0), g.flood_find_region(0, 0, 0));
+        assert_eq!(g.region_of(2, 2), None);
+    }
+
     /// The block `BlockOfCell` (0x00A49C70) puts a cell in on an open grid of `rows` by `columns` whose first level has
     /// blocks of `block_cells` a side, `level_columns` by `level_rows` of them; none off the grid. Read through
     /// `RegionOfCell` (0x00A4BA20), which answers region 0 for any cell of a block of exactly one entrance: each block in
