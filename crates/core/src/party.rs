@@ -2689,10 +2689,13 @@ impl Functions<'_> {
             // SetFollowerApprovalEnabled 0x006611F0: handler (DAOLib dev/script_commands)
             SET_FOLLOWER_APPROVAL_ENABLED => {
                 // Enabled with no record makes one, approval 0 and no description; disabled with
-                // one deletes it, its approval and description lost (0x00635960, Party.md).
-                let o = m.pop_object()?;
-                let enabled = m.pop_int()? != 0; // SETNZ 0x0066123C
-                for_script_set_follower_approval_enabled(self.world, o, enabled); // CALL 0x00635960 at 0x00661243
+                // one deletes it, its approval and description lost (0x00635960, Party.md). Only where the client has a
+                // party (`GetParty` 0x005D57C0 at 0x0066122B, the JZ at 0x00661232: `get_party`); with none, nothing.
+                let o = m.pop_object()?; // CALL 0x00A2F6D0 at 0x006611FE
+                let enabled = m.pop_int()? != 0; // CALL 0x00A2F3C0 at 0x0066121C, SETNZ 0x0066123C
+                if get_party(self.world).is_some() {
+                    for_script_set_follower_approval_enabled(self.world, o, enabled); // CALL 0x00635960 at 0x00661243
+                }
             }
             // SetFollowerApprovalDescription 0x00661250 (ForScript_SetFollowerApprovalDescription 0x00631290: the record of that follower id gets the description; none, nothing)
             SET_FOLLOWER_APPROVAL_DESCRIPTION => {
@@ -7629,6 +7632,98 @@ mod tests {
         assert_eq!(approval_of(&mut w, hero, f), [I(-20)]);
         assert_eq!(approval_of(&mut w, hero, other), [I(0)]);
         assert_eq!(approval_of(&mut w, hero, OBJECT_INVALID), [I(0)]);
+    }
+
+    /// Runs SetFollowerApprovalEnabled on a machine holding `stack` (its last cell on top), as the exe's handler is entered.
+    fn set_approval_enabled_on(w: &mut World, stack: &[Value]) -> (Result<(), String>, Vec<Value>) {
+        let mut m = Machine::default();
+        for v in stack {
+            m.push(v.clone());
+        }
+        let r = crate::vm::machine::Host::call(&mut crate::Functions::new(w), &mut m, SET_FOLLOWER_APPROVAL_ENABLED, 2);
+        (r, m.stack().to_vec())
+    }
+
+    /// The ids of the approval records the party keeps.
+    fn record_ids(w: &World) -> Vec<i32> {
+        approval_records(w).into_iter().map(|(id, _, _)| id).collect()
+    }
+
+    /// 0x006611FE-0x00661223: the object then the int; either pop failing is 0xFFFFFD81, an error, and no record is made.
+    #[test]
+    fn setfollowerapprovalenabled_0x006611f0_a_failed_pop_is_an_error_and_changes_nothing() {
+        let mut w = World::default();
+        let f = w.add(ObjectType::Creature, "f", "", w.module(), Vec3::ZERO);
+        let (r, _) = set_approval_enabled_on(&mut w, &[]);
+        assert!(r.is_err());
+        let (r, _) = set_approval_enabled_on(&mut w, &[O(f)]);
+        assert!(r.is_err());
+        // The int on top where the object is popped first.
+        let (r, _) = set_approval_enabled_on(&mut w, &[O(f), I(1)]);
+        assert!(r.is_err());
+        assert!(record_ids(&w).is_empty());
+    }
+
+    /// 0x0066122B-0x00661232: with no party no record is made or deleted; the command answers 0.
+    #[test]
+    fn setfollowerapprovalenabled_0x006611f0_does_nothing_with_no_party() {
+        let (mut w, _, f) = approving(30);
+        let g = w.add(ObjectType::Creature, "g", "", w.module(), Vec3::ZERO);
+        let party = w.party();
+        w.destroy(party);
+        assert_eq!(get_party(&w), None);
+        let (r, _) = set_approval_enabled_on(&mut w, &[I(0), O(f)]);
+        assert_eq!(r, Ok(()));
+        let (r, _) = set_approval_enabled_on(&mut w, &[I(1), O(g)]);
+        assert_eq!(r, Ok(()));
+        assert_eq!(record_ids(&w), [f as i32]);
+        assert_eq!(for_script_get_follower_approval(&w, f), 30);
+    }
+
+    /// 0x0066123C `SETNZ`: any non-zero int (-1, 2) enables; a follower with no record gets one at 0, one with a record
+    /// keeps it and its approval.
+    #[test]
+    fn setfollowerapprovalenabled_0x006611f0_enabling_makes_a_record_at_0_or_keeps_one() {
+        let (mut w, hero, f) = approving(30);
+        let g = w.add(ObjectType::Creature, "g", "", w.module(), Vec3::ZERO);
+        let h = w.add(ObjectType::Creature, "h", "", w.module(), Vec3::ZERO);
+        call(&mut w, hero, SET_FOLLOWER_APPROVAL_ENABLED, &[O(g), I(-1)]);
+        call(&mut w, hero, SET_FOLLOWER_APPROVAL_ENABLED, &[O(h), I(2)]);
+        call(&mut w, hero, SET_FOLLOWER_APPROVAL_ENABLED, &[O(f), I(1)]);
+        assert_eq!(record_ids(&w), [f as i32, g as i32, h as i32]);
+        assert_eq!(
+            approval_of(&mut w, hero, f),
+            [I(30)],
+            "a kept record keeps its approval"
+        );
+        assert_eq!(approval_of(&mut w, hero, g), [I(0)]);
+        call(&mut w, hero, ADJUST_FOLLOWER_APPROVAL, &[O(h), I(7), I(0)]);
+        assert_eq!(approval_of(&mut w, hero, h), [I(7)], "the new record takes adjustments");
+    }
+
+    /// 0x00661243 with 0: the record is deleted; GetFollowerApproval answers 0 and AdjustFollowerApproval no longer changes
+    /// it.
+    #[test]
+    fn setfollowerapprovalenabled_0x006611f0_disabling_deletes_the_record() {
+        let (mut w, hero, f) = approving(30);
+        call(&mut w, hero, SET_FOLLOWER_APPROVAL_ENABLED, &[O(f), I(0)]);
+        assert!(record_ids(&w).is_empty());
+        assert_eq!(approval_of(&mut w, hero, f), [I(0)]);
+        call(&mut w, hero, ADJUST_FOLLOWER_APPROVAL, &[O(f), I(10), I(0)]);
+        assert_eq!(approval_of(&mut w, hero, f), [I(0)]);
+        // Enabled again, the record starts over at 0.
+        call(&mut w, hero, SET_FOLLOWER_APPROVAL_ENABLED, &[O(f), I(1)]);
+        assert_eq!(approval_of(&mut w, hero, f), [I(0)]);
+    }
+
+    /// 0x00661248 `XOR EAX,EAX`: once both are popped the command answers 0 and pushes nothing, over the cells beneath.
+    #[test]
+    fn setfollowerapprovalenabled_0x006611f0_returns_success_and_pushes_nothing() {
+        let mut w = World::default();
+        let f = w.add(ObjectType::Creature, "f", "", w.module(), Vec3::ZERO);
+        let (r, stack) = set_approval_enabled_on(&mut w, &[I(5), I(1), O(f)]);
+        assert_eq!(r, Ok(()));
+        assert_eq!(stack, [I(5)]);
     }
 
     /// 0x006611D0-0x006611DE: once the object is popped exactly one int is pushed, over the cells beneath, and the command
