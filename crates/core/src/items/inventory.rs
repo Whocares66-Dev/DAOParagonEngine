@@ -587,8 +587,14 @@ impl Functions<'_> {
         // The size `ItemLocation::Remove` compares the count with (0x00761A70 to 0x00761A88).
         let have = if infinite { i32::MAX } else { stack };
         if n > 0 && n < have {
+            // The record's place is the stack's, found before the split (`FindItemLocationOrInvalid`, CALL 0x00761A42).
+            let owner = self.item(item).map_or(OBJECT_INVALID, |i| i.owner);
+            let set = self.set_of(owner, item);
             let copy = self.split_off(item, n);
             if let Some(copy) = copy {
+                // The location's remove callback with the copy and the record's split byte (+0x30, 0x00761AB6; CALL EDX
+                // at 0x00761AE4): the equipment's runs no on-unequip, the stack staying worn, only its ammunition step.
+                self.equipment_on_item_removed(owner, copy, None, set);
                 self.take_item(copy);
             }
             return Some((copy, n));

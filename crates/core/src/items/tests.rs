@@ -4052,6 +4052,27 @@ fn equipment_on_item_removed_0x00797e20_runs_for_a_scripts_unequip_of_the_launch
     assert!(f.world.get(ammo).is_none());
 }
 
+/// `Equipment::OnItemRemoved` (0x00797E20): a part split off a worn stack (the record's byte +0x30, set at 0x00761AB6) is
+/// no on-unequip though the stack is in the active set (JNZ at 0x00797E5B): the stack stays worn and no UNEQUIP is raised.
+/// The ammunition step still runs for the copy (0x00797E6C on): its `Ammo` not 0, the set's made ammunition is destroyed.
+#[test]
+fn equipment_on_item_removed_0x00797e20_a_split_off_part_unequips_nothing_and_still_destroys_the_ammunition() {
+    let data = Tables::new();
+    let (mut w, c) = rigged(&data);
+    let ammo = bow_in_set(&mut w, &data, c, 0);
+    let bow = in_slot(&w, c, SLOT_MAIN, 0).unwrap();
+    w.get_mut(bow).unwrap().item.as_mut().unwrap().stack = 3;
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    assert_eq!(f.remove_item(bow, 1), 1);
+    let log = f.log.clone();
+    assert_eq!(sent(&log, EVENT_UNEQUIP, c), 0, "{log:?}");
+    assert_eq!(in_slot(&w, c, SLOT_MAIN, 0), Some(bow));
+    assert_eq!(w.get(bow).unwrap().item.as_ref().unwrap().stack, 2);
+    assert!(w.get(ammo).is_none());
+    assert_eq!(in_slot(&w, c, SLOT_RANGEDAMMO, 0), None);
+}
+
 /// `Equipment::GetSetCount` (0x007977B0): a creature's equipment has two weapon sets (its set array's length,
 /// 0x007977BA..0x007977BF). A sword goes into each, each set keeps its own, and a switch to the last set (below the count,
 /// `SwitchToSet` 0x0079780C) makes it the active one.

@@ -362,9 +362,12 @@ impl Functions<'_> {
     /// `CRules::GetInt` at 0x00797E91), the set's made ammunition destroyed (`DestroyMadeAmmo` 0x006A5CD0, CALL at 0x00797EA1),
     /// after the UNEQUIP, so its handler still sees the ammunition in RANGEDAMMO.
     ///
+    /// The record's byte +0x30, which skips the on-unequip (0x00797E57), is set by `ItemLocation::Remove` (0x00761AB6) alone,
+    /// for a part split off a stack: the stack stays in its slot and the record's item is the copy. [`Self::take_count`] hands
+    /// that copy here with no `slot` and the stack's `set`, so the ammunition step alone runs for it (0x00797E6C on).
+    ///
     /// Not ported: the equipment with no owning creature (0x00797E29: Paragon's equipment is the creature's own maps); the
-    /// record's byte +0x30 that skips the on-unequip (0x00797E57), set by no removal Paragon makes (a part of a stack split off
-    /// is [`Self::split_off`]'s, which takes nothing out of the slot); the dirty byte (0x00797EA8: the exe's bookkeeping).
+    /// dirty byte (0x00797EA8: the exe's bookkeeping).
     pub(super) fn equipment_on_item_removed(&mut self, creature: u32, item: u32, slot: Option<i32>, set: Option<i32>) {
         if let Some(slot) = slot {
             self.equip_event(EVENT_UNEQUIP, creature, item, slot); // CALL 0x006C19F0 at 0x00797E67
