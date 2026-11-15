@@ -7351,4 +7351,104 @@ mod get_m2da_rows_tests {
             assert_eq!(perceiving_or_in_aoe(&mut w, command, OBJECT_INVALID, b).len(), 1);
         }
     }
+
+    /// `o` joins `team` as a script does it (SetTeamID 0x0065BC30: `RemoveObjectFromTeam` 0x00687A50, then `AddObjectToTeam`
+    /// 0x00687980 at the list's back).
+    fn join_team(w: &mut World, o: u32, team: i32) {
+        let hero = w.hero();
+        crate::test_support::call(
+            w,
+            hero,
+            crate::script_commands::SET_TEAM_ID,
+            &[Value::Object(o), Value::Int(team)],
+        );
+    }
+
+    /// `CCArea::GetTeam` (0x0066E3D0) as GETTEAM (0x0066E570) reaches it, over the current area: the members of `team` of
+    /// the type `kind` (an `OBJECT_TYPE_*` bit), in the list's order.
+    fn team_members(w: &mut World, team: i32, kind: ObjectType) -> Vec<u32> {
+        let hero = w.hero();
+        let got = crate::test_support::call(
+            w,
+            hero,
+            crate::script_commands::GET_TEAM,
+            &[Value::Int(team), Value::Int(kind.bit())],
+        );
+        match got.as_slice() {
+            [Value::Array(_, members)] => members
+                .iter()
+                .map(|v| match v {
+                    Value::Object(o) => *o,
+                    v => panic!("a member that is no object: {v:?}"),
+                })
+                .collect(),
+            other => panic!("GetTeam answers one array, not {other:?}"),
+        }
+    }
+
+    /// `MapFindValue` (0x005D0AB0) finds the team's vector, which `AddObjectToTeam` (0x00687980) fills at the back: the
+    /// members in the order they joined, not their ids'.
+    #[test]
+    fn get_team_0x0066e3d0_lists_the_members_in_join_order() {
+        let (mut w, area) = world();
+        let [a, b, c] = [0, 1, 2].map(|_| creature(&mut w, area, 0, Vec3::ZERO));
+        for o in [c, a, b] {
+            join_team(&mut w, o, 7);
+        }
+        assert_eq!(team_members(&mut w, 7, ObjectType::Creature), [c, a, b]);
+    }
+
+    /// `GetTeamMapForType` (0x006863C0): one map per object type, so the same team number of another type is another
+    /// list.
+    #[test]
+    fn get_team_0x0066e3d0_keeps_each_types_teams_apart() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        join_team(&mut w, p, 7);
+        join_team(&mut w, c, 7);
+        assert_eq!(team_members(&mut w, 7, ObjectType::Creature), [c]);
+        assert_eq!(team_members(&mut w, 7, ObjectType::Placeable), [p]);
+    }
+
+    /// `MapFindValue`'s miss (0x005D0B04, the map's own default slot): a team no object joined is the empty list, team -1
+    /// too, which `AddObjectToTeam` never keeps.
+    #[test]
+    fn get_team_0x0066e3d0_a_team_nobody_joined_is_empty() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        let d = creature(&mut w, area, 0, Vec3::ZERO);
+        join_team(&mut w, c, 7);
+        join_team(&mut w, d, -1);
+        assert!(team_members(&mut w, 9, ObjectType::Creature).is_empty());
+        assert!(team_members(&mut w, -1, ObjectType::Creature).is_empty());
+    }
+
+    /// `RemoveObjectFromTeam` (0x00687A50): a member that leaves is out of the list; joining again puts it at the back.
+    #[test]
+    fn get_team_0x0066e3d0_a_member_that_leaves_is_out_and_rejoins_last() {
+        let (mut w, area) = world();
+        let [a, b, c] = [0, 1, 2].map(|_| creature(&mut w, area, 0, Vec3::ZERO));
+        for o in [a, b, c] {
+            join_team(&mut w, o, 7);
+        }
+        join_team(&mut w, a, 3);
+        assert_eq!(team_members(&mut w, 7, ObjectType::Creature), [b, c]);
+        assert_eq!(team_members(&mut w, 3, ObjectType::Creature), [a]);
+        join_team(&mut w, a, 7);
+        assert_eq!(team_members(&mut w, 7, ObjectType::Creature), [b, c, a]);
+        assert!(team_members(&mut w, 3, ObjectType::Creature).is_empty());
+    }
+
+    /// The maps are the area's own (+0x218): a member of the same team and type in another area is not in this area's list.
+    #[test]
+    fn get_team_0x0066e3d0_reads_only_the_area_asked() {
+        let (mut w, area) = world();
+        let other_area = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
+        let here = creature(&mut w, area, 0, Vec3::ZERO);
+        let there = creature(&mut w, other_area, 0, Vec3::ZERO);
+        join_team(&mut w, there, 7);
+        join_team(&mut w, here, 7);
+        assert_eq!(team_members(&mut w, 7, ObjectType::Creature), [here]);
+    }
 }
