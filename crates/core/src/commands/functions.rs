@@ -336,9 +336,15 @@ impl Functions<'_> {
                     // module's, an area's or the party's, pushes the null command (ESI cleared at 0x0065BEFD).
                     // Left: the -0x27E of a push out of memory (0x0065BF46): `Machine::push` cannot fail.
                     None => self.world.object(object).and_then(|o| o.current.clone()),
+                    // `CCObject::GetCommandByIndex` (0x0073C6D0, at 0x0065C009): the queue (+0x2CC) walked from its front,
+                    // the index compared as its low 16 bits (`MOVZX` at 0x0073C6FB, `queue_index`), null past the end. The
+                    // object is `GetObjectById`'s (0x005D5BE0 at 0x0065BFD6, `World::object`): an id not found, or the
+                    // module's, an area's or the party's, pushes the null command (EDI cleared at 0x0065BFAE, `JZ` at
+                    // 0x0065C000). Both pops come first (0x0065BFB5, 0x0065BFE8), the object looked up between them.
+                    // Left: the -0x27E of a push out of memory (0x0065C028): `Machine::push` cannot fail.
                     Some(i) => self
                         .world
-                        .get(object)
+                        .object(object)
                         .and_then(|o| o.commands.get(queue_index(i)).cloned()),
                 };
                 let v = self.keep_command(c.unwrap_or_default());

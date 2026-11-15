@@ -576,6 +576,44 @@ fn get_command_by_index_0x0073c6d0_past_the_end_is_null() {
     }
 }
 
+/// GETCOMMANDBYINDEX (0x0065BFA0): the object is `GetObjectById`'s (0x005D5BE0 at 0x0065BFD6). An id it does not answer
+/// (one not there, OBJECT_INVALID, an area's or the module's) pushes the null command (EDI cleared at 0x0065BFAE, `JZ` at
+/// 0x0065C000), even with a command in that game object's queue.
+#[test]
+fn getcommandbyindex_0x0065bfa0_an_id_getobjectbyid_does_not_find_gives_null() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let area = w.get(c).unwrap().area;
+    let module = w.module();
+    let wait = call(&mut w, c, COMMAND_WAIT, &[F(1.0)]).remove(0);
+    let queued = command(&w, &wait);
+    for o in [area, module] {
+        w.get_mut(o).unwrap().commands.push_back(queued.clone());
+    }
+    for o in [area, module, OBJECT_INVALID, 0x7FFF_0000] {
+        let v = call(&mut w, c, GET_COMMAND_BY_INDEX, &[O(o), I(0)]).remove(0);
+        let got = command(&w, &v);
+        assert_eq!((got.kind, got.id), (0, 0), "object {o:#x}");
+    }
+}
+
+/// GETCOMMANDBYINDEX (0x0065BFA0): the object is popped first (0x0065BFB5), then the int (0x0065BFE8), and one command
+/// value alone is pushed (`StackPushEngineStructure(2, ..)` at 0x0065C019), the arguments consumed.
+#[test]
+fn getcommandbyindex_0x0065bfa0_pops_the_object_then_the_index_and_pushes_one_command() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let wait = call(&mut w, c, COMMAND_WAIT, &[F(1.0)]).remove(0);
+    add(&mut w, c, &wait);
+    let stack = call(&mut w, c, GET_COMMAND_BY_INDEX, &[O(c), I(0)]);
+    assert_eq!(stack.len(), 1);
+    assert!(
+        matches!(stack[0], Value::Engine(Engine { kind: COMMAND, .. })),
+        "{stack:?}"
+    );
+    assert_eq!(command(&w, &stack[0]).floats, [1.0]);
+}
+
 /// The waits of these seconds queued on a fresh creature, in order.
 fn queued_waits(w: &mut World, seconds: &[f32]) -> u32 {
     let c = creature(w);
