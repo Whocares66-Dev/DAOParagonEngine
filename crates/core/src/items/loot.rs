@@ -852,9 +852,14 @@ mod tests {
         // `InitFields` 0x0074EC94) is not emptied.
         let open = s.world.add(ObjectType::Placeable, "open", "open", module, Vec3::ZERO);
         s.world.get_mut(open).unwrap().state.insert(CANNOT_ADD, 0);
+        // CreateItemOnObject made it interactive (0x00673896); taking all from it leaves that as it is.
         s.give(open, "sword", 1);
         s.with(|f| acquire_all_items(f, hero, open));
-        assert!(s.world.get(open).is_some_and(|o| !o.state.contains_key("interactive")));
+        assert!(
+            s.world
+                .get(open)
+                .is_some_and(|o| o.state.get("interactive").copied() == Some(1))
+        );
     }
 
     #[test]
@@ -983,9 +988,10 @@ mod tests {
         let module = s.world.module();
         let full = s.world.add(ObjectType::Placeable, "full", "full", module, Vec3::ZERO);
         s.world.get_mut(full).unwrap().state.insert(CANNOT_ADD, 1);
+        // CreateItemOnObject made it interactive (0x00673896); closing its panel with items left leaves that as it is.
         s.give(full, "sword", 1);
         s.with(|f| close_container(f, full));
-        assert!(!s.world.get(full).unwrap().state.contains_key("interactive"));
+        assert_eq!(s.world.get(full).unwrap().state.get("interactive").copied(), Some(1));
     }
 
     #[test]

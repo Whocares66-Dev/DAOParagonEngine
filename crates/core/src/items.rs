@@ -2088,7 +2088,8 @@ mod items_tests {
     }
 
     /// The first item made is first in the list (0x00759602) and the copies follow in the order made (0x007596A6,
-    /// 0x00759712): CreateItemOnObject answers that first item, the full stack.
+    /// 0x00759712): CreateItemOnObject answers the list's back (`VectorBackOrDefault` 0x0066DF50 at 0x0067385E), the last
+    /// copy, the stack holding the rest; the full stack made first is the other.
     #[test]
     fn create_items_from_template_0x007595a0_lists_the_first_item_first() {
         let (mut r, c) = quiver_rig();
@@ -2097,15 +2098,15 @@ mod items_tests {
             CREATE_ITEM_ON_OBJECT,
             &[resource("quiver"), O(c), I(150), text(""), I(0), I(1)],
         );
-        let [O(first)] = made[..] else { panic!("{made:?}") };
-        assert_eq!(r.w.get(first).unwrap().item.as_ref().unwrap().stack, 99);
+        let [O(last)] = made[..] else { panic!("{made:?}") };
+        assert_eq!(r.w.get(last).unwrap().item.as_ref().unwrap().stack, 51);
         let rest: Vec<i32> =
             r.w.backpack(c)
                 .iter()
-                .filter(|&&i| i != first)
+                .filter(|&&i| i != last)
                 .map(|&i| r.w.get(i).unwrap().item.as_ref().unwrap().stack)
                 .collect();
-        assert_eq!(rest, [51]);
+        assert_eq!(rest, [99]);
     }
 
     /// `CCCreatureStats::UpdateQuickbarUsable` (0x0071D4A0) is a round-robin: each call asks `CanUseAbility` of the one slot at
