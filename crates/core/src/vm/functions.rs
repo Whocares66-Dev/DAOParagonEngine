@@ -921,9 +921,12 @@ impl Host for Functions<'_> {
                 let object = m.pop_object()?;
                 let name = m.pop_string()?.to_string();
                 let e = self.pop_event(m)?;
-                // ForScript_SetLocalEvent (0x00703F80): a declared name only, as the other setters.
+                // ForScript_SetLocalEvent (0x00703F80): a declared name only, as the other setters (`create` 0, pushed at
+                // 0x006574AD); a copy of the event stored. The table as GetLocalEvent finds it (0x00657446-0x00657489):
+                // an area's, the module's, else slot 0x18's, which the party, a world map and a pin do not answer (`JZ`
+                // at 0x00657476): nothing is written. The three pops come before the object is looked up (0x0065743B).
                 let declared_first = self.data.is_some_and(|d| d.locals_declared_first());
-                if let Some(o) = self.world.get_mut(object) {
+                if let Some(o) = self.world.get_mut(object).filter(|o| o.kind.has_script_state()) {
                     store(&mut o.locals.events, name, e, declared_first);
                 }
             }
@@ -2584,6 +2587,226 @@ mod tests {
         assert_eq!(stack[0], F(1.5));
         assert_eq!(event_of(&world, &stack[1]), Some(EventData::new(0)));
         assert!(world.get(c).unwrap().locals.events.get("X").is_none());
+    }
+
+    /// The locals declared first, as a host with the templates' VarTables says.
+    struct LocalsDeclared;
+    impl crate::world::game::Data for LocalsDeclared {
+        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+            None
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+        fn locals_declared_first(&self) -> bool {
+            true
+        }
+    }
+
+    /// The script `SetLocalEvent(object, name, event)` with `event` kept in the world, run with `data` over a float 1.5
+    /// pushed first; the stack it leaves.
+    fn set_local_event(
+        world: &mut World,
+        object: u32,
+        name: &str,
+        event: EventData,
+        data: Option<&dyn crate::world::game::Data>,
+    ) -> Vec<Value> {
+        let id = world.keep(EngineData::Event(event));
+        let script = Arc::new(Script::assemble(
+            "test",
+            vec![
+                Op::Const(F(1.5)),
+                Op::Const(Value::Engine(Engine { kind: EVENT, id })),
+                Op::Const(st(name)),
+                Op::Const(O(object)),
+                Op::Action {
+                    command: SET_LOCAL_EVENT,
+                    args: 3,
+                },
+                Op::Retn,
+            ],
+        ));
+        let mut machine = Machine::default();
+        machine.caller = world.module();
+        let mut f = Functions::new(world);
+        f.data = data;
+        machine.run(&script, &mut f).unwrap();
+        machine.stack().to_vec()
+    }
+
+    /// SetLocalEvent (0x00657380): the object popped first (0x006573CB), then the name (0x006573F6), then the event
+    /// (0x00657427); a copy stored in a creature's, a placeable's, an item's, an area's (type byte 4, 0x00657456) and the
+    /// module's (3, 0x00657467) table, which GetLocalEvent reads back.
+    #[test]
+    fn set_local_event_0x00657380_stores_the_event_for_get_local_event() {
+        use crate::combat::tests::call;
+        let mut world = World::default();
+        let module = world.module();
+        let a = world.add(ObjectType::Area, "a", "a", module, Vec3::ZERO);
+        let c = world.add(ObjectType::Creature, "c", "", a, Vec3::ZERO);
+        let p = world.add(ObjectType::Placeable, "p", "", a, Vec3::ZERO);
+        let i = world.add(ObjectType::Item, "i", "", a, Vec3::ZERO);
+        for (n, o) in [c, p, i, a, module].into_iter().enumerate() {
+            set_local_event(&mut world, o, "E", stored_event(7, n as i32), None);
+            assert_eq!(
+                world.get(o).unwrap().locals.events["E"],
+                stored_event(7, n as i32),
+                "{o:x}"
+            );
+            let stack = call(&mut world, c, GET_LOCAL_EVENT, &[O(o), st("E")]);
+            assert_eq!(event_of(&world, &stack[0]), Some(stored_event(7, n as i32)), "{o:x}");
+        }
+    }
+
+    /// SetLocalEvent (0x00657380): a copy is stored (ForScript_SetLocalEvent 0x00703F80: CScriptEvent_copy, or operator=
+    /// over the one held): the event the script holds is left as it was, the stored one apart from it, and a second set
+    /// of the name replaces it.
+    #[test]
+    fn set_local_event_0x00657380_stores_a_copy_and_replaces() {
+        let mut world = World::default();
+        let a = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let c = world.add(ObjectType::Creature, "c", "", a, Vec3::ZERO);
+        let id = world.keep(EngineData::Event(stored_event(7, 1)));
+        // SetLocalEvent(c, "E", e); then SetEventInteger(GetLocalEvent(c, "E"), 0, 99), the copy read back changed alone.
+        let handle = Value::Engine(Engine { kind: EVENT, id });
+        let ops = vec![
+            Op::Const(handle.clone()),
+            Op::Const(st("E")),
+            Op::Const(O(c)),
+            Op::Action {
+                command: SET_LOCAL_EVENT,
+                args: 3,
+            },
+            Op::Const(I(99)),
+            Op::Const(I(0)),
+            Op::Const(st("E")),
+            Op::Const(O(c)),
+            Op::Action {
+                command: GET_LOCAL_EVENT,
+                args: 2,
+            },
+            Op::Action {
+                command: crate::script_commands::SET_EVENT_INTEGER,
+                args: 3,
+            },
+            Op::Retn,
+        ];
+        let stack = run_ops(&mut world, c, ops);
+        assert_eq!(event_of(&world, &stack[0]).unwrap().ints, [99]);
+        assert_eq!(world.get(c).unwrap().locals.events["E"], stored_event(7, 1));
+        assert_eq!(event_of(&world, &handle), Some(stored_event(7, 1)));
+        set_local_event(&mut world, c, "E", stored_event(8, 2), None);
+        assert_eq!(world.get(c).unwrap().locals.events["E"], stored_event(8, 2));
+        assert_eq!(world.get(c).unwrap().locals.events.len(), 1);
+    }
+
+    /// SetLocalEvent (0x00657380): create 0 (`PUSH 0x0` at 0x006574AD): with the locals declared first, a name the event
+    /// table does not hold is not made, one held only as an int neither, and a declared one is overwritten.
+    #[test]
+    fn set_local_event_0x00657380_creates_no_variable() {
+        let mut world = World::default();
+        let a = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let c = world.add(ObjectType::Creature, "c", "", a, Vec3::ZERO);
+        let l = &mut world.get_mut(c).unwrap().locals;
+        l.events.insert("KNOWN".to_owned(), EventData::new(0));
+        l.ints.declare("INT".to_owned(), 1);
+        for name in ["NEW", "INT", "KNOWN"] {
+            set_local_event(&mut world, c, name, stored_event(7, 1), Some(&LocalsDeclared));
+        }
+        let l = &world.get(c).unwrap().locals;
+        assert_eq!(l.events.get("KNOWN"), Some(&stored_event(7, 1)));
+        assert!(!l.events.contains_key("NEW"));
+        assert!(!l.events.contains_key("INT"));
+        assert_eq!(l.ints.get("INT"), Some(&1));
+    }
+
+    /// SetLocalEvent (0x00657380): an id GetGameObjectById does not find (`JZ` at 0x00657444) stores nothing and the
+    /// script goes on.
+    #[test]
+    fn set_local_event_0x00657380_stores_nothing_for_an_id_not_found() {
+        let mut world = World::default();
+        let module = world.module();
+        for o in [0xDEAD, OBJECT_INVALID] {
+            assert_eq!(
+                set_local_event(&mut world, o, "E", stored_event(7, 1), None),
+                [F(1.5)],
+                "{o:x}"
+            );
+        }
+        assert!(world.get(module).unwrap().locals.events.is_empty());
+    }
+
+    /// SetLocalEvent (0x00657380): the party, a world map and a pin have no table (slot 0x18 null, `JZ` at 0x00657476):
+    /// nothing is written, and GetLocalEvent answers them the null event.
+    #[test]
+    fn set_local_event_0x00657380_writes_nothing_for_an_object_with_no_table() {
+        use crate::combat::tests::call;
+        let mut world = World::default();
+        let module = world.module();
+        let party = world.party();
+        let map = world.add(ObjectType::Map, "m", "m", module, Vec3::ZERO);
+        let pin = world.add(ObjectType::MapPatch, "p", "p", module, Vec3::ZERO);
+        for o in [party, map, pin] {
+            set_local_event(&mut world, o, "E", stored_event(7, 1), None);
+            assert!(world.get(o).unwrap().locals.events.is_empty(), "{o:x}");
+            let stack = call(&mut world, module, GET_LOCAL_EVENT, &[O(o), st("E")]);
+            assert_eq!(stack, [Value::Engine(Engine { kind: EVENT, id: 0 })], "{o:x}");
+        }
+    }
+
+    /// SetLocalEvent (0x00657380): a failed pop of the object (0x006573E5), the name (0x00657410) or the event
+    /// (`JZ` at 0x0065742E) fails the script, and nothing is stored.
+    #[test]
+    fn set_local_event_0x00657380_fails_on_a_failed_pop() {
+        let mut world = World::default();
+        let a = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let c = world.add(ObjectType::Creature, "c", "", a, Vec3::ZERO);
+        let id = world.keep(EngineData::Event(stored_event(7, 1)));
+        let event = Op::Const(Value::Engine(Engine { kind: EVENT, id }));
+        let command = SET_LOCAL_EVENT;
+        for ops in [
+            vec![
+                event.clone(),
+                Op::Const(st("E")),
+                Op::Const(I(1)),
+                Op::Action { command, args: 3 },
+                Op::Retn,
+            ],
+            vec![
+                event.clone(),
+                Op::Const(I(1)),
+                Op::Const(O(c)),
+                Op::Action { command, args: 3 },
+                Op::Retn,
+            ],
+            vec![
+                Op::Const(I(1)),
+                Op::Const(st("E")),
+                Op::Const(O(c)),
+                Op::Action { command, args: 3 },
+                Op::Retn,
+            ],
+        ] {
+            let script = Arc::new(Script::assemble("test", ops));
+            let mut machine = Machine::default();
+            machine.caller = c;
+            assert!(machine.run(&script, &mut Functions::new(&mut world)).is_err());
+        }
+        assert!(world.get(c).unwrap().locals.events.is_empty());
+    }
+
+    /// SetLocalEvent (0x00657380): nothing pushed (`XOR EAX,EAX` at 0x006574DD, no push): the three arguments consumed,
+    /// the stack under them as it was.
+    #[test]
+    fn set_local_event_0x00657380_pushes_nothing() {
+        let mut world = World::default();
+        let a = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let c = world.add(ObjectType::Creature, "c", "", a, Vec3::ZERO);
+        assert_eq!(set_local_event(&mut world, c, "E", stored_event(7, 1), None), [F(1.5)]);
     }
 
     /// GetLocalFloat (0x00656290): the object popped first, then the name; the float stored under it, as stored
