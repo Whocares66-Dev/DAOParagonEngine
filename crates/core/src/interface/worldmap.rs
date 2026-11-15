@@ -2987,6 +2987,72 @@ mod tests {
         }
     }
 
+    /// `WorldMap::RaisePostTransitionEvent` (0x007008D0): one event, its type `EVENT_TYPE_WORLDMAP_POSTTRANSITION`
+    /// (`MOV [ESI+0x20], 0x67` at 0x0070092F), handed to the module's handler (CALL 0x005FF850 at 0x00700973).
+    #[test]
+    fn raise_post_transition_event_0x007008d0_raises_one_103_to_the_module() {
+        let (mut w, ..) = world();
+        w.take_due_events_for_test();
+        w.interface.world_map.travelling = true;
+        w.world_map_area_load();
+        let module = w.module();
+        let sent = w.take_due_for_test();
+        assert_eq!(sent.len(), 1);
+        assert_eq!((sent[0].0, sent[0].1.kind), (module, POST_TRANSITION));
+        assert_eq!(POST_TRANSITION, 103);
+    }
+
+    /// 0x007008D0 writes the module's id (module +4, 0x00700903) to the event's target (`[ESI+0x28]` at 0x00700936) and
+    /// nothing else: the creator stays the constructor's invalid object and the event carries no arguments.
+    #[test]
+    fn raise_post_transition_event_0x007008d0_targets_the_module_and_leaves_the_creator() {
+        let (mut w, ..) = world();
+        w.take_due_events_for_test();
+        w.interface.world_map.travelling = true;
+        w.world_map_area_load();
+        let module = w.module();
+        let sent = w.take_due_events_for_test();
+        let e = &sent[0];
+        assert_eq!((e.target, e.creator), (module, OBJECT_INVALID));
+        assert!(e.ints.is_empty() && e.floats.is_empty() && e.strings.is_empty() && e.objects.is_empty());
+        // A script event (handler id 10, `PUSH 0xa` at 0x0070096A): the module's scripts run it.
+        assert_eq!(e.plain, None);
+    }
+
+    /// 0x007008D0 delivers at once (`CCModule::EventHandler` called at 0x00700973 with the world time of 0x00700953): the
+    /// event is due now, reaches the module in the same drain, and comes before an event raised after it.
+    #[test]
+    fn raise_post_transition_event_0x007008d0_is_delivered_now_before_later_events() {
+        let (mut w, ..) = world();
+        w.take_due_events_for_test();
+        w.now = 7.0;
+        w.interface.world_map.travelling = true;
+        w.world_map_area_load();
+        let module = w.module();
+        let mut later = EventData::new(40);
+        later.target = module;
+        let at = w.now;
+        w.queue(Queued {
+            at,
+            event: later,
+            script: None,
+        });
+        let first = w.next_due_to().expect("due now");
+        assert_eq!((first.0, first.1.event.kind), (module, POST_TRANSITION));
+        assert_eq!(first.1.at, 7.0);
+        assert_eq!(w.next_due_to().map(|(_, q)| q.event.kind), Some(40));
+    }
+
+    /// The caller's gate (`IsTravelInProgress` 0x006FFB20, `JZ` at 0x006C8FDD): with no travel in progress nothing is raised.
+    #[test]
+    fn raise_post_transition_event_0x007008d0_is_not_raised_with_no_travel() {
+        let (mut w, ..) = world();
+        w.take_due_events_for_test();
+        w.interface.world_map.travelling = false;
+        w.world_map_area_load();
+        assert!(w.take_due_events_for_test().is_empty());
+    }
+
     #[test]
     fn the_load_holds_its_postloadexit_while_the_map_animates() {
         let (mut w, ..) = world();
