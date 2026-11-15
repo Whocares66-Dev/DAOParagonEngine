@@ -7638,6 +7638,41 @@ fn set_local_command_0x0066e3f0_stores_a_copy_each_set_replacing_the_last() {
     assert_eq!(local_command(&mut w, c, c, "CMD").floats, [3.0]);
 }
 
+/// ForScript_SetLocalCommand (0x00704020): a declared variable already holding a command takes the new one over it
+/// (`CopyFrom` 0x00741FC0 at 0x00704096), with the locals declared first: the last set is what GetLocalCommand reads.
+#[test]
+fn for_script_set_local_command_0x00704020_copies_over_a_held_command() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    w.get_mut(c)
+        .unwrap()
+        .locals
+        .commands
+        .insert("CMD".into(), CommandData::default());
+    let first = wait_for(&mut w, c, 1.0);
+    set_local_command(&mut w, c, c, "CMD", &first, Some(&Declared));
+    assert_eq!(local_command(&mut w, c, c, "CMD").floats, [1.0]);
+    let second = wait_for(&mut w, c, 4.0);
+    set_local_command(&mut w, c, c, "CMD", &second, Some(&Declared));
+    let got = local_command(&mut w, c, c, "CMD");
+    assert_eq!((got.kind, got.floats), (WAIT, vec![4.0]));
+    assert_eq!(w.get(c).unwrap().locals.commands.len(), 1);
+}
+
+/// ForScript_SetLocalCommand (0x00704020): with the locals not declared first, `FindOrCreateVariable` (0x00703BF0)
+/// makes the name the table lacks and the command is copied into its empty slot (`Command_copy` 0x00741F30 at
+/// 0x00704080).
+#[test]
+fn for_script_set_local_command_0x00704020_makes_a_missing_name_when_not_declared_first() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    assert!(w.get(c).unwrap().locals.commands.is_empty());
+    let wait = wait_for(&mut w, c, 2.0);
+    set_local_command(&mut w, c, c, "NEW", &wait, None);
+    let got = local_command(&mut w, c, c, "NEW");
+    assert_eq!((got.kind, got.floats), (WAIT, vec![2.0]));
+}
+
 /// SetLocalCommand (0x0066E3F0) pushes nothing (0x0066E54C returns 0): the value under its arguments is left alone.
 #[test]
 fn set_local_command_0x0066e3f0_pushes_nothing() {
