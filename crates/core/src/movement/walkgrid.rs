@@ -369,6 +369,9 @@ pub struct WalkGrid {
     /// change of +0x5EC alone, 0x0074FBDC): the flag's last value as the grid saw it, by its object, none for 0, so a set
     /// and a clear each count once. What was counted is not kept: the removal reads the placeable as it is then (0x0074E640).
     trap_detected: HashMap<u32, i32>,
+    /// The placeables whose state this grid has restored ([`Self::restore_state`]): each placeable is restored once on a
+    /// grid, as it is made from a template or as the areas are restored, so a grid read again has none.
+    restored: std::collections::HashSet<u32>,
     /// The cells each area of effect at a location counted into the placeable counter, by its object, as (row, column):
     /// the area of effect's own vector of cells (+0x4E0, pushed at 0x007E6390 as row << 16 | column), kept with the cells
     /// it counted so a grid read again starts with none ([`Self::mark_area_of_effect`]).
@@ -400,6 +403,7 @@ impl WalkGrid {
             stampers: HashMap::new(),
             placeables: HashMap::new(),
             trap_detected: Default::default(),
+            restored: Default::default(),
             areas_of_effect: HashMap::new(),
             creatures: stamps::Creatures::default(),
             clock: Clock::default(),
@@ -1243,6 +1247,22 @@ impl WalkGrid {
             self.trap_detected.remove(&owner);
             self.unstamp_trap_patch(patch, at, facing);
         }
+    }
+
+    /// `CCPlaceable::RestoreState` (0x007500D0): `ForScript_SetTrapDetected(+0x5EC, 1)`, the placeable's own flag applied with
+    /// force, whatever this grid saw: a flag other than 0 counted again, a flag of 0 lifted again (one off its current patch's
+    /// cells, to the floor of 0, a count another trap made there too). It runs on each object made from a template
+    /// (`CreateObjectFromTemplate` 0x0068631A) and on every object of each area as the areas are restored
+    /// (`CCArea::RestoreStateOnObjects` 0x0067C0D0, slot 0x158 at 0x0067C120): once for each placeable on a grid, which the
+    /// grid keeps ([`Self::restored`]).
+    pub fn restore_state(&mut self, owner: u32, detected: i32, patch: Option<&WalkPatch>, at: Vec2, facing: Vec2) {
+        self.restored.insert(owner);
+        self.for_script_set_trap_detected(owner, detected, true, patch, at, facing);
+    }
+
+    /// Whether this grid has restored the placeable's state ([`Self::restore_state`]).
+    pub fn restored(&self, owner: u32) -> bool {
+        self.restored.contains(&owner)
     }
 
     /// A trap detected (`CCPlaceable::ForScript_SetTrapDetected` 0x0074FBD0 with a new flag of 1 -> `StampTrapPatch`
@@ -3130,6 +3150,7 @@ pub(crate) mod tests {
             stampers: HashMap::new(),
             placeables: HashMap::new(),
             trap_detected: Default::default(),
+            restored: Default::default(),
             areas_of_effect: HashMap::new(),
             creatures: stamps::Creatures::default(),
             clock: Clock::default(),
@@ -6537,6 +6558,78 @@ pub(crate) mod tests {
         assert_eq!(g.placeable_counter(r, c), 1);
         g.for_script_set_trap_detected(OTHER_TRAP, 0, true, Some(&patch), TRAP_AT, Vec2::Y);
         assert_eq!(g.placeable_counter(r, c), 0);
+    }
+
+    /// `RestoreState` (0x007500D0) passes force 1: a set flag the grid already holds is counted again on its patch.
+    #[test]
+    fn restore_state_counts_a_set_flag_again() {
+        let mut g = make(vec![0u8; TRAP_GRID_CELLS], TRAP_GRID_COLUMNS);
+        let patch = one_cell_patch();
+        let (r, c) = TRAP_CELL;
+        g.for_script_set_trap_detected(TRAP, 1, false, Some(&patch), TRAP_AT, Vec2::Y);
+        g.restore_state(TRAP, 1, Some(&patch), TRAP_AT, Vec2::Y);
+        assert_eq!(g.placeable_counter(r, c), BOTH_COUNTED);
+        assert_eq!(g.trap_detected_value(TRAP), 1);
+    }
+
+    /// `RestoreState` with a flag of 0 lifts its current patch (0x0074FC02) though nothing changed: another trap's count
+    /// on the cell goes, and a cell at 0 stays at 0.
+    #[test]
+    fn restore_state_lifts_an_undetected_placeables_cells() {
+        let mut g = make(vec![0u8; TRAP_GRID_CELLS], TRAP_GRID_COLUMNS);
+        let patch = one_cell_patch();
+        let (r, c) = TRAP_CELL;
+        g.count_trap(OTHER_TRAP, Some(&patch), TRAP_AT, Vec2::Y);
+        g.restore_state(TRAP, 0, Some(&patch), TRAP_AT, Vec2::Y);
+        assert_eq!(g.placeable_counter(r, c), 0);
+        assert!(g.trap_detected(OTHER_TRAP));
+        assert!(!g.trap_detected(TRAP));
+        g.restore_state(PATCHLESS_TRAP, 0, Some(&patch), TRAP_AT, Vec2::Y);
+        assert_eq!(g.placeable_counter(r, c), 0);
+    }
+
+    /// The flag applied is the placeable's own and is kept (0x0074FBE7): the unforced set of the same value after does
+    /// nothing; another value acts.
+    #[test]
+    fn restore_state_keeps_the_flag_it_applies() {
+        let mut g = make(vec![0u8; TRAP_GRID_CELLS], TRAP_GRID_COLUMNS);
+        let patch = one_cell_patch();
+        let (r, c) = TRAP_CELL;
+        g.restore_state(TRAP, 3, Some(&patch), TRAP_AT, Vec2::Y);
+        assert_eq!(g.trap_detected_value(TRAP), 3);
+        g.for_script_set_trap_detected(TRAP, 3, false, Some(&patch), TRAP_AT, Vec2::Y);
+        assert_eq!(g.placeable_counter(r, c), 1);
+        g.for_script_set_trap_detected(TRAP, 0, false, Some(&patch), TRAP_AT, Vec2::Y);
+        assert_eq!(g.placeable_counter(r, c), 0);
+    }
+
+    /// Each placeable is restored once on a grid: the grid says so after, of that placeable alone; a grid read again has
+    /// none restored.
+    #[test]
+    fn restore_state_is_recorded_once_per_grid() {
+        let mut g = make(vec![0u8; TRAP_GRID_CELLS], TRAP_GRID_COLUMNS);
+        assert!(!g.restored(TRAP));
+        g.restore_state(TRAP, 0, None, TRAP_AT, Vec2::Y);
+        assert!(g.restored(TRAP));
+        assert!(!g.restored(OTHER_TRAP));
+        let fresh = make(vec![0u8; TRAP_GRID_CELLS], TRAP_GRID_COLUMNS);
+        assert!(!fresh.restored(TRAP));
+    }
+
+    /// A state with no patch (0x0074E5E0, 0x0074E640): restored, the flag is applied and no cell moves.
+    #[test]
+    fn restore_state_with_no_patch_applies_the_flag_alone() {
+        let mut g = make(vec![0u8; TRAP_GRID_CELLS], TRAP_GRID_COLUMNS);
+        let patch = one_cell_patch();
+        let (r, c) = TRAP_CELL;
+        g.count_trap(OTHER_TRAP, Some(&patch), TRAP_AT, Vec2::Y);
+        let before = g.clone();
+        g.restore_state(PATCHLESS_TRAP, 1, None, TRAP_AT, Vec2::Y);
+        assert!(g.same_bytes(&before));
+        assert_eq!(g.trap_detected_value(PATCHLESS_TRAP), 1);
+        g.restore_state(PATCHLESS_TRAP, 0, None, TRAP_AT, Vec2::Y);
+        assert_eq!(g.placeable_counter(r, c), 1);
+        assert!(!g.trap_detected(PATCHLESS_TRAP));
     }
 
     /// `ForScript_SetTrapDetected` (0x0074FBD0) keeps the flag (0x0074FBE7) before the stamp, so a state with no patch

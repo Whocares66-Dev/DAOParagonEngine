@@ -279,7 +279,8 @@ fn grid_patches_of(
 /// state: counted when it is set and the grid has not applied that value, lifted when it is clear and the grid has (the
 /// change test and both stamps are `WalkGrid::for_script_set_trap_detected`'s). A grid read again has none, so a detected
 /// trap is counted anew: `RestoreState` (0x007500D0) re-applies the flag with force 1 as the areas are restored
-/// (`CCArea::RestoreStateOnObjects` 0x0067C0D0) and for each object made from a template (0x0068631A).
+/// (`CCArea::RestoreStateOnObjects` 0x0067C0D0) and for each object made from a template (0x0068631A), here the first time the
+/// grid sees the placeable (`WalkGrid::restore_state`), a flag of 0 lifted then too.
 /// The patch is the state's (+0x658); area-of-effect objects' counts (0x007E6375) are [`area_of_effect_counts`]'.
 /// The patch comes from the placeable's own list unfiltered: `StampTrapPatch` tests only the state against the list's count
 /// and the two pointers (0x0074E5ED, 0x0074E5FC, 0x0074E602), not whether the appearance stamps (that is `ApplyWalkPatch`'s
@@ -302,7 +303,9 @@ fn trap_counts(
     for object in &placeables {
         let Some(o) = world.0.get(object.0) else { continue };
         let detected = o.state.get("trap_detected").copied().unwrap_or(0);
-        if trap_step(detected, grid.0.trap_detected_value(object.0), o.appearance) == TrapStep::Nothing {
+        // `RestoreState` (0x007500D0) the first time the grid sees the placeable, its flag applied with force.
+        let restore = !grid.0.restored(object.0);
+        if !restore && trap_step(detected, grid.0.trap_detected_value(object.0), o.appearance) == TrapStep::Nothing {
             continue;
         }
         // The placeable as it is now: its state's patch (+0x658), its position (+0x120) and facing (+0x130), read by
@@ -311,6 +314,11 @@ fn trap_counts(
         let patch = patch_of(o.appearance, state);
         let at = Vec2::new(o.position.x, o.position.y);
         let facing = facing_direction(o.facing());
+        if restore {
+            grid.0
+                .restore_state(object.0, detected, patch.as_ref(), at.core(), facing);
+            continue;
+        }
         // SETTRAPDETECTED (0x0065A740) passes force 0.
         grid.0
             .for_script_set_trap_detected(object.0, detected, false, patch.as_ref(), at.core(), facing);
