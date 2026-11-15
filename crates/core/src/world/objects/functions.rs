@@ -471,7 +471,7 @@ impl Functions<'_> {
                 // creature or a placeable, makes nothing (create_object).
                 // The exe's handler is 0x00669550 over CCArea::CreateObject 0x00687830 (objects.md, CreateObject): the
                 // object is made at the location's position in the area of the CONTROLLED creature (the location's own
-                // area is ignored; here it is the location's, [I] the difference), its orientation from the location,
+                // area is ignored), the type the mask's highest bit (create_object), its orientation from the location,
                 // SetActive(bSpawnActive), the override script when not empty; the order of construction, template
                 // load, SPAWN, orientation, active flag and override script is LOAD_EVENTS.md's "EVENT_TYPE_SPAWN (3)".
                 // That the items come before SPAWN is [I].

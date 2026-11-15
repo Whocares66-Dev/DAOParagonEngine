@@ -49,6 +49,11 @@ impl Functions<'_> {
             }
             return id;
         }
+        // The handler hands the factory not the mask but its exe type, `(int)(log(nType) / log(2)) + 1` (0x006696A3 to
+        // 0x006696C4): the mask's highest set bit alone, so a combined mask makes the type of its highest bit (creature and
+        // placeable together a placeable), and a mask of 0 or less (a log of -inf or NaN, truncated to the integer
+        // indefinite) none.
+        let kind = if kind > 0 { 1 << kind.ilog2() } else { 0 };
         // The factory is called on `this`, the controlled creature's area, with the type, the template and the position
         // (the CALL at 0x0068793B): the object is made in that area, whatever area the location names.
         self.make_object(kind, template, Location { area, ..l }, script, active)

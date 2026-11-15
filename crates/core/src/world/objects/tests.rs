@@ -626,8 +626,8 @@ fn create_object_0x00651a90_sets_the_script_asked_over_the_one_held() {
     assert_eq!(f.world.get(made).unwrap().script, "wolf_script");
 }
 
-/// Fixture: `OBJECT_TYPE_PLACEABLE`, script constant 64 (the type argument of CreateObject).
-const PLACEABLE_TYPE: i32 = 64;
+/// Fixture: `OBJECT_TYPE_PLACEABLE`, script constant 512 (the type argument of CreateObject, `ObjectType::bit`).
+const PLACEABLE_TYPE: i32 = 512;
 
 /// Fixture: `OBJECT_TYPE_CREATURE`, script constant 32 (the type argument of CreateObject).
 const CREATURE_TYPE: i32 = 32;
@@ -685,6 +685,74 @@ fn a_pooled_creature_keeps_a_nonzero_no_perm_death() {
         second
     );
     assert_eq!(f.world.get(second).unwrap().state.get("no_perm_death"), None);
+}
+
+/// `CREATEOBJECT` (0x00669550, 0x0066977A): a creature made new has no pool reference (+0xB60 null), so a non-zero
+/// `bNoPermDeath` is not kept by it.
+#[test]
+fn create_object_0x0066977a_a_new_creature_does_not_keep_no_perm_death() {
+    let mut w = World::default();
+    let area = area_with(&mut w);
+    let mut f = Functions::new(&mut w);
+    let id = f.create_object(CREATURE_TYPE, "wolf", here(area), "", true, 1);
+    assert_ne!(id, OBJECT_INVALID);
+    assert_eq!(f.world.get(id).unwrap().state.get("no_perm_death"), None);
+}
+
+/// `CREATEOBJECT` (0x00669550, 0x006696A3 to 0x006696C4): the factory is given `(int)(log(nType) / log(2)) + 1`, the
+/// mask's highest set bit: creature and placeable together make a placeable, creature with a lower bit a creature.
+#[test]
+fn create_object_0x006696a3_makes_the_type_of_the_masks_highest_bit() {
+    let mut w = World::default();
+    let area = area_with(&mut w);
+    let mut f = Functions::new(&mut w);
+    let both = f.create_object(
+        CREATURE_TYPE | PLACEABLE_TYPE,
+        "chest",
+        here(area),
+        "",
+        true,
+        NO_PERM_DEATH_CLEAR,
+    );
+    assert_eq!(f.world.get(both).map(|o| o.kind), Some(ObjectType::Placeable));
+    let low = f.create_object(CREATURE_TYPE | 4, "wolf", here(area), "", true, NO_PERM_DEATH_CLEAR);
+    assert_eq!(f.world.get(low).map(|o| o.kind), Some(ObjectType::Creature));
+}
+
+/// `CREATEOBJECT` (0x00669550): a type of 0 or less has no type bit (the log is -inf or NaN), so nothing is made and
+/// OBJECT_INVALID is the answer.
+#[test]
+fn create_object_0x006696a3_a_type_of_zero_or_less_makes_nothing() {
+    let mut w = World::default();
+    let area = area_with(&mut w);
+    let before = w.ids().len();
+    let mut f = Functions::new(&mut w);
+    for kind in [0, -1, i32::MIN] {
+        assert_eq!(
+            f.create_object(kind, "wolf", here(area), "", true, NO_PERM_DEATH_CLEAR),
+            OBJECT_INVALID
+        );
+    }
+    assert_eq!(f.world.ids().len(), before);
+}
+
+/// `CREATEOBJECT` (0x00669550, 0x00669714 to 0x00669734): the made object's orientation is the location's vector as it
+/// is, not normalized, its z kept.
+#[test]
+fn create_object_0x00669734_takes_the_locations_vector_raw() {
+    let mut w = World::default();
+    let area = area_with(&mut w);
+    let mut f = Functions::new(&mut w);
+    let v = Vec3::new(0.0, 2.0, 1.0);
+    let id = f.create_object(
+        CREATURE_TYPE,
+        "wolf",
+        here(area).with_vector(v),
+        "",
+        true,
+        NO_PERM_DEATH_CLEAR,
+    );
+    assert_eq!(f.world.get(id).unwrap().orientation, v);
 }
 
 /// A pool with nothing available gives nothing; a member made available again (`SetActive(false)`, 0x006B5D90 ->
