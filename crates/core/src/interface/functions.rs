@@ -1714,15 +1714,16 @@ mod tests {
 
     /// PlayCutscene run over the cells `cells` (the last on top) with one argument: the run's result and the stack it leaves.
     fn play_cutscene(cells: &[Value]) -> (Result<(), String>, Vec<Value>) {
-        use crate::script_commands::PLAY_CUTSCENE;
+        run_one_argument(crate::script_commands::PLAY_CUTSCENE, cells)
+    }
+
+    /// `command` run over the cells `cells` (the last on top) with one argument: the run's result and the stack it leaves.
+    fn run_one_argument(command: u16, cells: &[Value]) -> (Result<(), String>, Vec<Value>) {
         use crate::{Functions, Machine, Op, Script, World};
         use std::sync::Arc;
         let mut w = World::default();
         let mut ops: Vec<Op> = cells.iter().cloned().map(Op::Const).collect();
-        ops.push(Op::Action {
-            command: PLAY_CUTSCENE,
-            args: 1,
-        });
+        ops.push(Op::Action { command, args: 1 });
         ops.push(Op::Retn);
         let script = Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
@@ -1762,6 +1763,39 @@ mod tests {
         let (result, _) = play_cutscene(&[]);
         assert!(result.is_err());
         let (result, stack) = play_cutscene(&[Value::Object(7)]);
+        assert!(result.is_ok());
+        assert_eq!(stack, []);
+    }
+
+    /// `StackPopInteger` (CALL 0x00A2F3C0 at 0x00651793) takes the one int off the top; the cell beneath it stays.
+    #[test]
+    fn show_tutorial_0x00651780_pops_its_one_int_only() {
+        use crate::script_commands::SHOW_TUTORIAL;
+        let (result, stack) = run_one_argument(SHOW_TUTORIAL, &[I(5), I(3)]);
+        assert!(result.is_ok());
+        assert_eq!(stack, [I(5)]);
+    }
+
+    /// The popped int is never used (only EAX, the pop's result, is read from 0x00651798): no tutorial shown, nothing
+    /// pushed, the interface as it was.
+    #[test]
+    fn show_tutorial_0x00651780_changes_nothing() {
+        use crate::script_commands::SHOW_TUTORIAL;
+        let (mut w, _) = crate::test_support::world();
+        let hero = w.hero();
+        let before = format!("{:?}", w.interface);
+        assert_eq!(crate::test_support::call(&mut w, hero, SHOW_TUTORIAL, &[I(3)]), []);
+        assert_eq!(format!("{:?}", w.interface), before);
+    }
+
+    /// A failed pop (EAX 0: the stack empty, or a top cell that is no int) gives `NEG`/`SBB`/`AND`/`ADD` at
+    /// 0x00651798-0x006517A1 the value -0x27F (-639), so the script fails; an int popped gives 0 and the script goes on.
+    #[test]
+    fn show_tutorial_0x00651780_fails_the_script_when_no_int_is_popped() {
+        use crate::script_commands::SHOW_TUTORIAL;
+        assert!(run_one_argument(SHOW_TUTORIAL, &[]).0.is_err());
+        assert!(run_one_argument(SHOW_TUTORIAL, &[Value::Float(3.0)]).0.is_err());
+        let (result, stack) = run_one_argument(SHOW_TUTORIAL, &[I(3)]);
         assert!(result.is_ok());
         assert_eq!(stack, []);
     }
