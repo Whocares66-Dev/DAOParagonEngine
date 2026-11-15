@@ -1879,8 +1879,8 @@ mod tests {
         );
     }
 
-    /// The toggle button's message (`WorldMap.WorldMapSwapMaps`, handled by 0x00701240) swaps the maps and is handled even
-    /// where there is nothing to swap.
+    /// The toggle button's message (`WorldMap.WorldMapSwapMaps`, handled by 0x00701240): 0x00701240 calls SwapMaps
+    /// (0x00700E00), so the old secondary becomes the primary and the old primary the secondary.
     #[test]
     fn the_swap_message_swaps_the_maps() {
         let (mut w, map, other, ..) = swappable();
@@ -1895,14 +1895,24 @@ mod tests {
             (w.interface.world_map.primary, w.interface.world_map.secondary),
             (map, other)
         );
+    }
+
+    /// 0x00701245: the message is handled (AL = 1) even where SwapMaps finds a map unset and swaps nothing.
+    #[test]
+    fn the_swap_message_is_handled_with_nothing_to_swap() {
+        let (mut w, _, other, ..) = swappable();
         w.interface.world_map.secondary = OBJECT_INVALID;
+        let (mut t, mut log) = (crate::interface::tree::Tree::default(), Vec::new());
         assert!(crate::interface::panels::map::message(
             "WorldMap.WorldMapSwapMaps",
             &mut t,
             &mut w,
             &mut log
         ));
-        assert_eq!(w.interface.world_map.primary, map);
+        assert_eq!(
+            (w.interface.world_map.primary, w.interface.world_map.secondary),
+            (other, OBJECT_INVALID)
+        );
     }
 
     /// A save's secondary map comes back (16782 into +0x78, #295): Denerim's city map with the wide map behind it, so the
