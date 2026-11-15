@@ -1806,7 +1806,7 @@ mod tests {
         m.push(Value::Float(4.0));
         assert_eq!(m.return_integer(), None);
         let mut m = Machine::default();
-        m.push(Value::String("4".to_owned()));
+        m.push(Value::String(Arc::from("4")));
         assert_eq!(m.return_integer(), None);
     }
 
