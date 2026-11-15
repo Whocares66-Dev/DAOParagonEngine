@@ -792,15 +792,21 @@ pub(crate) fn store_ai_level(world: &mut World, o: u32, level: i32) {
         return;
     }
     clear_ai_level(world, o); // CALL 0x0064B420
-    let Some(c) = world.get_mut(o) else { return };
-    c.state.insert("ai_level", level);
+    if world.get(o).is_none() {
+        return;
+    }
     world.slice.move_level(o, -1, level);
+    ccobject_set_ai_level(world, o, level); // slot 0x150, CALL EAX at 0x0064B467
 }
 
 /// `CCObject::SetAILevel` (0x00699FC0, vtable slot 0x150, which every object class inherits): the level stored in +0x2B0
 /// as given, whatever its value, with no list touched and no lock read. `AIMaster::SetAILevel` ([`store_ai_level`]) and
 /// `ClearAILevel` ([`clear_ai_level`]) store through it after moving the lists; the instance read (`CCObject::ReadFields`,
 /// CALL at 0x0069B18B) calls it alone.
+///
+/// Left: after that lone call the exe's object is in no list for the level it now holds (nor off the one it was in), until
+/// `AIMaster::SetAILevel` or `ClearAILevel` next moves it. Here the frame's head lists every object at its stored level
+/// (`ai_slice.rs` `sync_lists`, `World_Update`'s, not this function's), so the object is listed from the next frame.
 pub(crate) fn ccobject_set_ai_level(world: &mut World, o: u32, level: i32) {
     if let Some(c) = world.get_mut(o) {
         c.state.insert("ai_level", level); // MOV [ECX + 0x2B0], EAX at 0x00699FC4
@@ -831,9 +837,8 @@ pub(crate) fn clear_ai_level(world: &mut World, o: u32) {
     if !(0..=MAX_AI_LEVEL).contains(&held) {
         return;
     }
-    let Some(c) = world.get_mut(o) else { return };
-    c.state.insert("ai_level", -1);
     world.slice.move_level(o, held, -1);
+    ccobject_set_ai_level(world, o, -1); // slot 0x150, 0x0064B277
 }
 
 /// The objects of an area in the order of its object list (+0x694, [`crate::world::creature::area_by_x`]), the area itself
@@ -3204,6 +3209,31 @@ mod tests {
         w.get_mut(c).unwrap().state.insert(AI_LOCK, 1);
         for_script_set_ai_level(&mut w, c, 3);
         assert_eq!(level(&w), -1, "the lock holds");
+    }
+
+    /// `CCObject::SetAILevel` 0x00699FC0 moves no list: `AIMaster::SetAILevel` (0x0064B400, slot 0x150 at 0x0064B467) and
+    /// `ClearAILevel` (0x0064B240, slot 0x150 at 0x0064B277) move the lists and store through it, the level held and the
+    /// list agreeing after each; the instance read's lone call (0x0069B18B) stores the level and appends to no list.
+    #[test]
+    fn set_ai_level_0x00699fc0_the_store_itself_moves_no_list() {
+        let mut w = World::default();
+        let c = unlevelled(&mut w, 1)[0];
+        for_script_set_ai_level(&mut w, c, 1);
+        assert_eq!((held_ai_level(&w, c), w.slice.list(1)), (1, &[c][..]));
+        for_script_set_ai_level(&mut w, c, 2);
+        assert_eq!(held_ai_level(&w, c), 2);
+        assert!(w.slice.list(1).is_empty());
+        assert_eq!(w.slice.list(2), &[c]);
+        for_script_set_ai_level(&mut w, c, -1);
+        assert_eq!(held_ai_level(&w, c), -1);
+        assert!(w.slice.list(2).is_empty());
+        let read = crate::world::area::InstanceReactions {
+            ai_level: Some(3),
+            ..Default::default()
+        };
+        w.read_instance_reactions(c, &read);
+        assert_eq!(held_ai_level(&w, c), 3);
+        assert!(w.slice.list(3).is_empty(), "the store appends to no list");
     }
 
     /// `JNZ` at 0x0064B48B: with the lock set, no level asked changes the one held or its list.

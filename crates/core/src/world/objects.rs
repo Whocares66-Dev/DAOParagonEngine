@@ -32,7 +32,7 @@
 //! - `CCObject (ctor)` 0x00699670: Object defaults (facing 0, active, interactive 1, destroyable, team -1, interaction radius 0); the group id default -1 is not kept (see report).
 //! - `SetFacingAngle` 0x00699EB0: Object.facing in degrees; the vector (sin(-a), cos(-a), 0).
 //! - `ForScript_SetLocName` 0x00699F80: Object.strings["name"].
-//! - `SetAILevel` 0x00699FC0: state "ai_level" (party::update_ai_level).
+//! - `SetAILevel` 0x00699FC0: state "ai_level" (party::ccobject_set_ai_level).
 //! - `ForScript_SetPlot` 0x00699FD0: state "plot" (world/creature.rs STATES).
 //! - `ForScript_Engine_SetImmortal` 0x00699FE0: state "immortal".
 //! - `ForScript_SetGroupId` 0x00699FF0: state "group".
