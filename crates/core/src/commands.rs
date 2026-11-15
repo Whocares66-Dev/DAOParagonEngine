@@ -301,6 +301,26 @@ impl CommandData {
     pub fn set_flag(&mut self, index: usize, value: bool) {
         put(&mut self.flags, index, false, value);
     }
+
+    /// Its object `index`, OBJECT_INVALID where none is given. A jump to a location's object 0 is its location's area:
+    /// `CommandJumpToLocation` (`ScriptCommand::COMMANDJUMPTOLOCATION` 0x00670010) sets it (`CDataArrays::SetObject(0, ..)` at
+    /// 0x0067012A, of the location's +0x20) and `CSSubActionHandler::JumpToLocation` (0x007A4100) reads its area back from
+    /// it (`GetObject(0)`); here the area is kept once, in the location.
+    pub fn object(&self, index: usize) -> u32 {
+        match (self.kind, index, self.location) {
+            (JUMP_TO_LOCATION, 0, Some(l)) => l.area,
+            _ => self.objects.get(index).copied().unwrap_or(OBJECT_INVALID),
+        }
+    }
+
+    /// Sets its object `index`, the objects before it kept or OBJECT_INVALID; a jump to a location's object 0 is its
+    /// location's area ([`Self::object`]), which the jump then goes to.
+    pub fn set_object(&mut self, index: usize, value: u32) {
+        match (self.kind, index, self.location.as_mut()) {
+            (JUMP_TO_LOCATION, 0, Some(l)) => l.area = value,
+            _ => put(&mut self.objects, index, OBJECT_INVALID, value),
+        }
+    }
 }
 
 fn put<T: Clone>(list: &mut Vec<T>, index: usize, zero: T, value: T) {

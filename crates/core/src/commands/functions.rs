@@ -329,7 +329,8 @@ impl Functions<'_> {
                 m.push(match command {
                     GET_COMMAND_INT => Value::Int(c.ints.get(index).copied().unwrap_or(0)),
                     GET_COMMAND_FLOAT => Value::Float(c.floats.get(index).copied().unwrap_or(0.0)),
-                    _ => Value::Object(c.objects.get(index).copied().unwrap_or(OBJECT_INVALID)),
+                    // A jump to a location's object 0 is its area (0x00670010, `CommandData::object`).
+                    _ => Value::Object(c.object(index)),
                 });
             }
             // SetCommandResult 0x0065C0B0: handler (DAOLib dev/script_commands)
@@ -378,7 +379,9 @@ impl Functions<'_> {
                     (vec![i32::from(run)], flags)
                 } else {
                     // CommandJumpToLocation (0x00670010): flag 0 set, the jump's GetSafeLocation asked reachable
-                    // (`SetFlag(0, 1)`; 0x007A4100 reads it with GetFlag(0), DAOLib PATHFINDING.md a91beef).
+                    // (`SetFlag(0, 1)`; 0x007A4100 reads it with GetFlag(0), DAOLib PATHFINDING.md a91beef). Vector 0
+                    // the position, vector 1 the raw orientation and object 0 the area are the location's, kept in it
+                    // (`CommandData::object`).
                     (Vec::new(), vec![true])
                 };
                 let v = self.keep_command(CommandData {
@@ -446,7 +449,7 @@ impl Functions<'_> {
                         // 0x0066F03D: CDataArrays::SetObject resizes the objects to index + 1 (0 for -1) and loses the value.
                         (SET_COMMAND_OBJECT, Value::Object(_), Err(_)) => c.objects.clear(),
                         (547, Value::Float(v), Ok(i)) => put(&mut c.floats, i, 0.0, v),
-                        (551, Value::Object(v), Ok(i)) => put(&mut c.objects, i, OBJECT_INVALID, v),
+                        (551, Value::Object(v), Ok(i)) => c.set_object(i, v),
                         (_, v, _) => return Err(format!("SetCommand ({command}) given {v:?}")),
                     }
                 }

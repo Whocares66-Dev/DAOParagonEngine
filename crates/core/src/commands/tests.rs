@@ -3197,3 +3197,123 @@ fn command_wait_0x0066fdb0_writes_nothing_else() {
     assert!(c.objects.is_empty() && c.strings.is_empty() && c.vectors.is_empty() && c.flags.is_empty());
     assert!(c.location.is_none() && c.locations.is_empty());
 }
+
+/// CommandJumpToLocation (581) of a location in `area` at `position`, its orientation vector `toward` held as it is,
+/// called by `c`: the command's value.
+fn jump_to_location(w: &mut World, c: u32, area: u32, position: Vec3, toward: Vec3) -> Value {
+    let id = w.keep(EngineData::Location(
+        Location {
+            area,
+            position,
+            ..Location::default()
+        }
+        .with_vector(toward),
+    ));
+    let place = Value::Engine(Engine { kind: LOCATION, id });
+    call(w, c, COMMAND_JUMP_TO_LOCATION, &[place]).remove(0)
+}
+
+/// `CommandJumpToLocation` (0x00670010): the command is a JumpToLocation, `Command::SetType(10)` at 0x0067012F.
+#[test]
+fn command_jump_to_location_0x00670010_makes_a_jump_to_location() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let v = jump_to_location(&mut w, c, 7, Vec3::new(1.0, 2.0, 3.0), Vec3::new(0.0, 1.0, 0.0));
+    assert_eq!(command(&w, &v).kind, JUMP_TO_LOCATION);
+}
+
+/// `CommandJumpToLocation` (0x00670010): flag 0 set (`SetFlag(0, 1)` at 0x00670119), so the jump's GetSafeLocation is
+/// asked for a reachable spot (0x007A4100 reads it with `GetFlag(0)`).
+#[test]
+fn command_jump_to_location_0x00670010_sets_flag_0_reachable() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let v = jump_to_location(&mut w, c, 7, Vec3::ZERO, Vec3::new(0.0, 1.0, 0.0));
+    let jump = command(&w, &v);
+    assert!(jump.flag(0));
+    assert!(crate::carry_out::jump_reachable(&jump));
+}
+
+/// `CommandJumpToLocation` (0x00670010): vector 0 is the location's position (`SetVector(0)` at 0x006700E7), written to a
+/// save as vector 0 and read back the same.
+#[test]
+fn command_jump_to_location_0x00670010_keeps_the_position() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let at = Vec3::new(4.0, -5.0, 6.5);
+    let v = jump_to_location(&mut w, c, 7, at, Vec3::new(1.0, 0.0, 0.0));
+    let jump = command(&w, &v);
+    assert_eq!(jump.location.map(|l| l.position), Some(at));
+    let saved = jump.to_saved();
+    assert_eq!(saved.data.vectors.first(), Some(&at));
+    let back = CommandData::from_saved(&saved, 9, 0.0);
+    assert_eq!(back.location.map(|l| l.position), Some(at));
+}
+
+/// `CommandJumpToLocation` (0x00670010): vector 1 is the location's orientation vector copied raw from its +0x10 to +0x18
+/// (`SetVector(1)` at 0x0067010E), not one rebuilt from a facing, and a save keeps it so.
+#[test]
+fn command_jump_to_location_0x00670010_keeps_the_orientation_vector_raw() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let toward = Vec3::new(0.0, 2.0, 1.0);
+    let v = jump_to_location(&mut w, c, 7, Vec3::ZERO, toward);
+    let jump = command(&w, &v);
+    assert_eq!(jump.location.map(|l| l.vector()), Some(toward));
+    let saved = jump.to_saved();
+    assert_eq!(saved.data.vectors.get(1), Some(&toward));
+    let back = CommandData::from_saved(&saved, 9, 0.0);
+    assert_eq!(back.location.map(|l| l.vector()), Some(toward));
+}
+
+/// `CommandJumpToLocation` (0x00670010): object 0 is the location's area (`SetObject(0, ..)` of its +0x20 at 0x0067012A):
+/// GetCommandObject(jump, 0) answers it, and a save writes it as object 0 and reads it back as the area.
+#[test]
+fn command_jump_to_location_0x00670010_object_0_is_the_area() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let v = jump_to_location(&mut w, c, 7, Vec3::ZERO, Vec3::new(0.0, 1.0, 0.0));
+    assert_eq!(
+        call(&mut w, c, crate::vm::commands::GET_COMMAND_OBJECT, &[v.clone(), I(0)]),
+        [O(7)]
+    );
+    let saved = command(&w, &v).to_saved();
+    assert_eq!(saved.data.objects, [7]);
+    assert_eq!(
+        CommandData::from_saved(&saved, 9, 0.0).location.map(|l| l.area),
+        Some(7)
+    );
+}
+
+/// `CommandJumpToLocation` (0x00670010): the executor (0x007A4100) takes the area from object 0 (`GetObject(0)`), so
+/// SetCommandObject(jump, area, 0) sends the jump to that area, and object 0 reads it back.
+#[test]
+fn command_jump_to_location_0x00670010_set_object_0_moves_the_jump_area() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let v = jump_to_location(&mut w, c, 7, Vec3::ZERO, Vec3::new(0.0, 1.0, 0.0));
+    let set = call(&mut w, c, crate::vm::commands::SET_COMMAND_OBJECT, &[v, O(12), I(0)]).remove(0);
+    assert_eq!(command(&w, &set).location.map(|l| l.area), Some(12));
+    assert_eq!(
+        call(&mut w, c, crate::vm::commands::GET_COMMAND_OBJECT, &[set, I(0)]),
+        [O(12)]
+    );
+}
+
+/// `CommandJumpToLocation` (0x00670010): a fresh `CDataArrays` with only vectors 0 and 1, flag 0 and object 0 written
+/// (0x006700BE..0x0067012A): no ints (GetCommandInt(jump, 0) answers 0), floats or strings, not static, no other flag.
+#[test]
+fn command_jump_to_location_0x00670010_writes_nothing_else() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let v = jump_to_location(&mut w, c, 7, Vec3::ZERO, Vec3::new(0.0, 1.0, 0.0));
+    assert_eq!(
+        call(&mut w, c, crate::vm::commands::GET_COMMAND_INT, &[v.clone(), I(0)]),
+        [I(0)]
+    );
+    let jump = command(&w, &v);
+    assert!(jump.ints.is_empty() && jump.floats.is_empty() && jump.strings.is_empty());
+    assert!(!jump.is_static);
+    assert!((1..jump.flags.len()).all(|i| !jump.flag(i)));
+    assert!(jump.to_saved().data.ints.is_empty());
+}
