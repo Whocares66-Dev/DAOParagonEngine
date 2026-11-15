@@ -511,6 +511,32 @@ impl Functions<'_> {
         }
     }
 
+    /// The object's slot 0x94, whether it shows the interactive sparkle: `CCPlaceable::ShouldShowInteractiveEffect`
+    /// (0x0074E940), `CCCreature::ShouldShowInteractiveEffect` (0x006BA840), `CCObject`'s own `ReturnFalse` (0x005C5E80).
+    fn should_show_interactive_effect(&self, object: u32) -> bool {
+        match self.world.get(object).map(|o| o.kind) {
+            Some(ObjectType::Placeable) => {
+                crate::placeable_should_show_interactive_effect(self.world, self.data, object)
+            }
+            Some(ObjectType::Creature) => crate::creature_should_show_interactive_effect(self.world, object),
+            _ => false,
+        }
+    }
+
+    /// `CCObject::SetObjectInteractive` (0x0069BA70): the interactive byte (+0x42C, the state "interactive") written
+    /// (0x0069BA79), then, by what the object's slot 0x94 now answers (`CALL EAX` at 0x0069BA85), the interactive sparkle
+    /// added ([`Self::add_interactive_effect`], 0x0069B900 at 0x0069BA8D) or its innate type 2 effects removed
+    /// (`RemoveInnateType2Effects` 0x0069B830 at 0x0069BA96).
+    pub(crate) fn set_object_interactive(&mut self, object: u32, on: bool) {
+        let Some(o) = self.world.get_mut(object) else { return };
+        o.state.insert("interactive", i32::from(on)); // MOV byte [ESI + 0x42C], AL at 0x0069BA79
+        if self.should_show_interactive_effect(object) {
+            self.add_interactive_effect(object); // CALL 0x0069B900 at 0x0069BA8D
+        } else {
+            crate::combat::remove_innate_type_2_effects(self, object); // CALL 0x0069B830 at 0x0069BA96
+        }
+    }
+
     /// `CCObject::AddInteractiveEffect` (0x0069B900): for an object whose slot 0x94 answers that it shows the interactive
     /// sparkle (`CCPlaceable::ShouldShowInteractiveEffect` 0x0074E940, `CCCreature::ShouldShowInteractiveEffect` 0x006BA840;
     /// `CCObject`'s own is `ReturnFalse` 0x005C5E80, the `JZ` at 0x0069B936) and that holds no valid innate effect of type 2
@@ -519,12 +545,8 @@ impl Functions<'_> {
     /// (`SetCreatorFromObjectId` 0x0079F410), added to its holder (`SEffectsHolder::AddEffect` 0x007A1A20), whose apply
     /// (`ApplyEffectType2` 0x007A01A0) starts the shimmer's visual. `RemoveInnateType2Effects` (0x0069B830) takes it off.
     pub(crate) fn add_interactive_effect(&mut self, object: u32) {
+        let shows = self.should_show_interactive_effect(object);
         let Some(o) = self.world.get(object) else { return };
-        let shows = match o.kind {
-            ObjectType::Placeable => crate::placeable_should_show_interactive_effect(self.world, self.data, object),
-            ObjectType::Creature => crate::creature_should_show_interactive_effect(self.world, object),
-            _ => false,
-        };
         let held = o
             .effects
             .iter()

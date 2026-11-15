@@ -7884,3 +7884,111 @@ fn showpopup_0x00663810_a_cell_of_the_wrong_kind_fails_and_shows_nothing() {
         assert!(world.interface.popups.is_empty(), "argument {wrong}");
     }
 }
+
+/// A living creature standing in an area, active, as the physics controller's gates want it.
+fn physics_creature(world: &mut World) -> u32 {
+    let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+    let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+    crate::test_support::set_health(world, c, 10.0);
+    c
+}
+
+/// `ScriptCommand::SetObjectProperty` (0x0066BE50), case 0x347: the controller's interaction count is set to 1 when enabling
+/// (0x0066C072) and 0 when not (0x0066C08D), whether or not the creature has PHYSICS_DISABLED to write.
+#[test]
+fn set_object_property_0x0066be50_physics_controller_sets_the_interaction_count() {
+    let mut world = World::default();
+    let c = physics_creature(&mut world);
+    crate::test_support::call(&mut world, c, SET_PHYSICS_CONTROLLER, &[O(c), I(0)]);
+    assert_eq!(crate::movement::interaction_count(world.get(c).unwrap()), 0);
+    assert_eq!(
+        world.get(c).unwrap().locals.ints.get(PHYSICS_DISABLED),
+        None,
+        "never created"
+    );
+    crate::test_support::call(&mut world, c, SET_PHYSICS_CONTROLLER, &[O(c), I(7)]);
+    assert_eq!(crate::movement::interaction_count(world.get(c).unwrap()), 1);
+}
+
+/// PHYSICS_DISABLED is written as whether the int is 0 (`SETZ` at 0x0066C025) where the creature has it; enabling a creature
+/// it kept from a controller leaves it one (`CreatePhysicsController` at 0x0066C06D: `Functions::has_controller`).
+#[test]
+fn set_object_property_0x0066be50_physics_controller_enabling_gives_the_creature_a_controller() {
+    let mut world = World::default();
+    let c = physics_creature(&mut world);
+    world
+        .get_mut(c)
+        .unwrap()
+        .locals
+        .ints
+        .insert(PHYSICS_DISABLED.to_owned(), 1);
+    assert!(!Functions::new(&mut world).has_controller(c));
+    crate::test_support::call(&mut world, c, SET_PHYSICS_CONTROLLER, &[O(c), I(1)]);
+    assert_eq!(world.get(c).unwrap().locals.ints.get(PHYSICS_DISABLED), Some(&0));
+    assert!(Functions::new(&mut world).has_controller(c));
+    crate::test_support::call(&mut world, c, SET_PHYSICS_CONTROLLER, &[O(c), I(0)]);
+    assert_eq!(world.get(c).unwrap().locals.ints.get(PHYSICS_DISABLED), Some(&1));
+    assert!(!Functions::new(&mut world).has_controller(c));
+}
+
+/// Case 0x347 is the creature cast's: a placeable's count and locals are left as they are.
+#[test]
+fn set_object_property_0x0066be50_physics_controller_leaves_a_placeable() {
+    let mut world = World::default();
+    let p = world.add(ObjectType::Placeable, "p", "p", world.module(), Vec3::ZERO);
+    world
+        .get_mut(p)
+        .unwrap()
+        .locals
+        .ints
+        .insert(PHYSICS_DISABLED.to_owned(), 0);
+    crate::test_support::call(&mut world, p, SET_PHYSICS_CONTROLLER, &[O(p), I(0)]);
+    let o = world.get(p).unwrap();
+    assert_eq!(o.locals.ints.get(PHYSICS_DISABLED), Some(&0));
+    assert_eq!(o.state.get(crate::movement::CONTROLLER_INCLUDED), None);
+}
+
+/// Case 0x325: the look-at asked enabled for any non-zero int (`SETNZ` at 0x0066BFDF), disabled for 0.
+#[test]
+fn set_object_property_0x0066be50_look_at_enabled_is_a_flag() {
+    let mut world = World::default();
+    let c = physics_creature(&mut world);
+    use crate::vm::commands::SET_LOOK_AT_ENABLED;
+    crate::test_support::call(&mut world, c, SET_LOOK_AT_ENABLED, &[O(c), I(5)]);
+    crate::test_support::call(&mut world, c, SET_LOOK_AT_ENABLED, &[O(c), I(0)]);
+    assert_eq!(world.look_at_asked, [(c, true), (c, false)]);
+}
+
+/// Case 0x148 into `CCCreatureStats::SetQuickslotBar` (0x00719AE0): a bar below 5 (signed, so a negative one too) other than
+/// the current becomes current and marks the bars dirty; 5 or more is refused; a creature with no party data is ignored.
+#[test]
+fn set_object_property_0x0066be50_quickslot_bar_takes_a_bar_below_5() {
+    let mut world = World::default();
+    let c = physics_creature(&mut world);
+    let stranger = physics_creature(&mut world);
+    world.interface.quickbars.insert(c, Default::default());
+    world.interface.quickbars.get_mut(&c).unwrap().dirty = false;
+    crate::test_support::call(&mut world, c, SET_QUICKSLOT_BAR, &[O(c), I(5)]);
+    assert_eq!(world.interface.quickbars[&c].current, 0);
+    assert!(!world.interface.quickbars[&c].dirty);
+    crate::test_support::call(&mut world, c, SET_QUICKSLOT_BAR, &[O(c), I(4)]);
+    assert_eq!(world.interface.quickbars[&c].current, 4);
+    assert!(world.interface.quickbars[&c].dirty);
+    crate::test_support::call(&mut world, c, SET_QUICKSLOT_BAR, &[O(c), I(-1)]);
+    assert_eq!(world.interface.quickbars[&c].current, -1);
+    crate::test_support::call(&mut world, c, SET_QUICKSLOT_BAR, &[O(stranger), I(2)]);
+    assert!(!world.interface.quickbars.contains_key(&stranger));
+}
+
+/// Case 0x149 into `CCCreatureStats::SetQuickbarLocked` (0x00719AC0): locked when the int is above 0 (`SETG` at 0x0066BF00),
+/// so a negative one unlocks.
+#[test]
+fn set_object_property_0x0066be50_lock_quickslot_bar_locks_above_0() {
+    let mut world = World::default();
+    let c = physics_creature(&mut world);
+    world.interface.quickbars.insert(c, Default::default());
+    for (n, locked) in [(3, true), (-2, false), (1, true), (0, false)] {
+        crate::test_support::call(&mut world, c, LOCK_QUICKSLOT_BAR, &[O(c), I(n)]);
+        assert_eq!(world.interface.quickbars[&c].locked, locked, "{n}");
+    }
+}

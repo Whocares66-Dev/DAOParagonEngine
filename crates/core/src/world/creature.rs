@@ -63,6 +63,7 @@ use crate::vm::commands::{
     // at 0x006780D6.
     SET_AI_LEVEL,
     SET_CAN_CHANGE_EQUIPMENT,
+    SET_CAN_USE_ITEM,
     SET_CLASS_RANK,
     SET_COMBAT_STATE,
     SET_CREATURE_CAN_BE_TRACKED,
@@ -74,6 +75,7 @@ use crate::vm::commands::{
     SET_GROUP_HOSTILITY,
     SET_GROUP_ID,
     SET_OBJECT_ALWAYS_VISIBLE,
+    SET_OBJECT_INTERACTIVE,
     SET_PLOT,
     SET_REACTION_OVERRIDE,
     SET_ROAM_LOCATION,
@@ -439,6 +441,12 @@ const CREATURE_ONLY: &[u16] = &[
     SET_CREATURE_RACIAL_TYPE,
     // SetCreatureGender (0x0065A470): the object's creature cast (slot 0x10, CALL at 0x0065A4F5) null for any other kind.
     SET_CREATURE_GENDER,
+    // SetCreatureIsStatue (case 0x282), SetCreatureIsGhost (0x283) and SetCanUseItem (0x32D) of `ScriptCommand::SetObjectProperty`
+    // (0x0066BE50): cases of its creature cast alone (slot 0x10, CALL at 0x0066BEB8, `JZ` at 0x0066BEC2); any other object
+    // falls through to the item, area-of-effect and placeable cases, which do not take them.
+    SET_CREATURE_IS_STATUE,
+    SET_CREATURE_IS_GHOST,
+    SET_CAN_USE_ITEM,
 ];
 /// These find the object with GetCreatureById, which answers null for any other kind: 0, and nothing stored (the `JZ`
 /// at 0x0065DDB6 SetCombatState, 0x0065DE0C GetCombatState, 0x0065F464 GetCreatureTreasureCategory, 0x0065CD54
@@ -962,6 +970,17 @@ impl Functions<'_> {
             }
             if creature {
                 crate::combat::perception::group_changed(self.world, o, old);
+            }
+            return Ok(());
+        }
+        if command == SET_OBJECT_INTERACTIVE {
+            // SetObjectInteractive (case 0x2A4 of `ScriptCommand::SetObjectProperty` 0x0066BE50, 0x0066C163): any object
+            // `GetObjectById` (0x005D5BE0, `JZ` at 0x0066BEA9) finds, an area, the module and the party none, given whether the
+            // int is not 0 (`SETNZ` at 0x0066C172) through `CCObject::SetObjectInteractive` (CALL 0x0069BA70 at 0x0066C176).
+            let o = m.pop_object()?;
+            let on = m.pop_int()? != 0;
+            if self.world.object(o).is_some() {
+                self.set_object_interactive(o, on);
             }
             return Ok(());
         }
@@ -5120,6 +5139,123 @@ mod tests {
         // Setting one object's flag leaves another's at its own.
         call(&mut w, c, SET_OBJECT_INTERACTIVE, &[O(p), I(0)]);
         assert_eq!(call(&mut w, c, GET_OBJECT_INTERACTIVE, &[O(c)]), [I(1)]);
+    }
+
+    /// `ScriptCommand::SetObjectProperty` (0x0066BE50), case 0x2A4: the byte is whether the int is not 0 (`SETNZ` at
+    /// 0x0066C172), so any non-zero reads back as 1.
+    #[test]
+    fn set_object_property_0x0066be50_set_object_interactive_stores_a_flag() {
+        let mut w = World::default();
+        let p = w.add(ObjectType::Placeable, "p", "p", w.module(), Vec3::ZERO);
+        call(&mut w, p, SET_OBJECT_INTERACTIVE, &[O(p), I(5)]);
+        assert_eq!(call(&mut w, p, GET_OBJECT_INTERACTIVE, &[O(p)]), [I(1)]);
+        call(&mut w, p, SET_OBJECT_INTERACTIVE, &[O(p), I(-3)]);
+        assert_eq!(w.get(p).unwrap().state.get("interactive"), Some(&1));
+    }
+
+    /// An id `GetObjectById` (0x005D5BE0, `JZ` at 0x0066BEA9) does not answer, an area, the module or the party, is
+    /// given nothing by any case.
+    #[test]
+    fn set_object_property_0x0066be50_an_area_the_module_or_the_party_is_set_nothing() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        for o in [area, w.module(), w.party()] {
+            call(&mut w, c, SET_OBJECT_INTERACTIVE, &[O(o), I(0)]);
+            call(&mut w, c, SET_CREATURE_CAN_BE_TRACKED, &[O(o), I(0)]);
+            let held = |key: &str| w.get(o).and_then(|x| x.state.get(key).copied());
+            assert_eq!(held("interactive"), None, "{o}");
+            assert_eq!(held("can_be_tracked"), None, "{o}");
+        }
+    }
+
+    /// Cases 0x282 (statue), 0x283 (ghost), 0x2F6 (stealth), 0x2FC (tracked) and 0x32D (can use item) are the creature cast's
+    /// alone (slot 0x10 at 0x0066BEB8): on a placeable or an item they fall through to cases that do not take them, store
+    /// nothing, and the script goes on.
+    #[test]
+    fn set_object_property_0x0066be50_creature_cases_store_nothing_on_another_object() {
+        use crate::vm::commands::{SET_CAN_USE_ITEM, SET_CREATURE_IS_GHOST, SET_STEALTH_ENABLED};
+        let mut w = World::default();
+        let p = w.add(ObjectType::Placeable, "p", "p", w.module(), Vec3::ZERO);
+        let i = w.add(ObjectType::Item, "i", "i", w.module(), Vec3::ZERO);
+        for o in [p, i] {
+            for (command, key) in [
+                (SET_CREATURE_IS_STATUE, "statue"),
+                (SET_CREATURE_IS_GHOST, "ghost"),
+                (SET_STEALTH_ENABLED, "stealth"),
+                (SET_CREATURE_CAN_BE_TRACKED, "can_be_tracked"),
+                (SET_CAN_USE_ITEM, "can_use_item"),
+            ] {
+                assert!(call(&mut w, p, command, &[O(o), I(5)]).is_empty(), "{key}");
+                assert_eq!(w.get(o).unwrap().state.get(key), None, "{key}");
+            }
+        }
+    }
+
+    /// On a creature, the ghost (0x283, `PUSH EDX` at 0x0066BF76), the stealth (0x2F6, 0x0066BFA8), the tracked int (0x2FC,
+    /// +0xB94 at 0x0066BFF7) and the can-use int (0x32D, +0xC70 at 0x0066C00C) are kept whole; the statue (0x282) as whether
+    /// the int is not 0 (`SETNZ` at 0x0066BF90).
+    #[test]
+    fn set_object_property_0x0066be50_a_creatures_ints_are_kept_whole_and_the_statue_as_a_flag() {
+        use crate::vm::commands::{SET_CAN_USE_ITEM, SET_CREATURE_IS_GHOST, SET_STEALTH_ENABLED};
+        let mut w = World::default();
+        let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
+        for (command, key, kept) in [
+            (SET_CREATURE_IS_GHOST, "ghost", 5),
+            (SET_STEALTH_ENABLED, "stealth", 5),
+            (SET_CREATURE_CAN_BE_TRACKED, "can_be_tracked", 5),
+            (SET_CAN_USE_ITEM, "can_use_item", 5),
+            (SET_CREATURE_IS_STATUE, "statue", 1),
+        ] {
+            call(&mut w, c, command, &[O(c), I(5)]);
+            assert_eq!(w.get(c).unwrap().state.get(key), Some(&kept), "{key}");
+        }
+    }
+
+    /// `CCObject::SetObjectInteractive` (0x0069BA70): after the byte, a living creature's slot 0x94
+    /// (`ShouldShowInteractiveEffect` 0x006BA840: dead, interactive and with loot) answers no, so its innate type 2 effects
+    /// are removed (0x0069B830 at 0x0069BA96), even when it is made interactive.
+    #[test]
+    fn set_object_interactive_0x0069ba70_strips_the_sparkle_where_none_is_shown() {
+        let mut w = World::default();
+        let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
+        crate::test_support::set_health(&mut w, c, 10.0);
+        w.set_money(c, 10);
+        for on in [1, 0] {
+            w.get_mut(c).unwrap().effects = vec![crate::effects::EffectData {
+                id: 1,
+                kind: crate::combat::INTERACTIVE_EFFECT_TYPE,
+                duration_type: crate::effects::DURATION_INNATE,
+                ..Default::default()
+            }];
+            call(&mut w, c, SET_OBJECT_INTERACTIVE, &[O(c), I(on)]);
+            assert!(w.get(c).unwrap().effects.is_empty(), "{on}");
+        }
+    }
+
+    /// A dead creature with loot shows the sparkle while interactive: made interactive it is given one innate type 2 effect
+    /// (`AddInteractiveEffect` 0x0069B900 at 0x0069BA8D), made not interactive it loses it.
+    #[test]
+    fn set_object_interactive_0x0069ba70_adds_the_sparkle_to_a_lootable_corpse() {
+        let mut w = World::default();
+        let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
+        crate::test_support::set_health(&mut w, c, 0.0);
+        w.set_money(c, 10);
+        let sparkles = |w: &World| {
+            w.get(c)
+                .unwrap()
+                .effects
+                .iter()
+                .filter(|e| {
+                    e.kind == crate::combat::INTERACTIVE_EFFECT_TYPE
+                        && e.duration_type == crate::effects::DURATION_INNATE
+                })
+                .count()
+        };
+        call(&mut w, c, SET_OBJECT_INTERACTIVE, &[O(c), I(1)]);
+        assert_eq!(sparkles(&w), 1);
+        call(&mut w, c, SET_OBJECT_INTERACTIVE, &[O(c), I(0)]);
+        assert_eq!(sparkles(&w), 0);
     }
 
     /// `ForScript_SetClassRank` (0x006B6120) keeps the list's order: a rank set on a class there changes it in place, a 0 takes

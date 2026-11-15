@@ -10172,3 +10172,65 @@ fn get_ability_list_0x00673080_any_nonzero_flag_filters() {
     }
     assert_eq!(ability_list(&mut w, c, 1, 0), [10, 11]);
 }
+
+/// A body bag in the creature's area, flagged as one (+0x600) and linked to it (+0x664), as `ForScript_SpawnBodyBag` leaves it.
+fn body_bag_of(w: &mut World, c: u32) -> u32 {
+    let area = w.get(c).unwrap().area;
+    let bag = w.add(ObjectType::Placeable, "bag", "gen_ip_bodybag", area, Vec3::ZERO);
+    w.get_mut(bag).unwrap().state.insert("body_bag_of", c as i32);
+    crate::set_is_body_bag(w, bag, 1);
+    bag
+}
+
+/// `ScriptCommand::SetObjectProperty` (0x0066BE50), case 0x2BA: a body bag (a placeable, +0x600 set) whose creature
+/// (+0x664) is found has that creature's decay delay set (`SetDecayDelay` 0x0069F360 at 0x0066C153).
+#[test]
+fn set_object_property_0x0066be50_bodybag_decay_delay_sets_the_bags_creatures_delay() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let bag = body_bag_of(&mut w, c);
+    call(
+        &mut w,
+        c,
+        crate::vm::commands::SET_BODYBAG_DECAY_DELAY,
+        &[O(bag), I(500)],
+    );
+    assert!(w.get(c).unwrap().creature.decay.delay_set);
+}
+
+/// Case 0x2BA is a placeable's alone (slot 0x24 at 0x0066C11F): a creature given directly is not a bag, and its own cases do
+/// not take 0x2BA, so its delay is not set.
+#[test]
+fn set_object_property_0x0066be50_bodybag_decay_delay_on_a_creature_does_nothing() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    call(&mut w, c, crate::vm::commands::SET_BODYBAG_DECAY_DELAY, &[O(c), I(500)]);
+    assert!(!w.get(c).unwrap().creature.decay.delay_set);
+}
+
+/// A placeable whose body-bag flag (+0x600) is clear (`JZ` at 0x0066C134) sets nothing, though it still names a creature.
+#[test]
+fn set_object_property_0x0066be50_bodybag_decay_delay_needs_the_body_bag_flag() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let bag = body_bag_of(&mut w, c);
+    crate::set_is_body_bag(&mut w, bag, 0);
+    call(
+        &mut w,
+        c,
+        crate::vm::commands::SET_BODYBAG_DECAY_DELAY,
+        &[O(bag), I(500)],
+    );
+    assert!(!w.get(c).unwrap().creature.decay.delay_set);
+}
+
+/// ClearCreatureProperties (case 0x14D) is a creature's alone: a placeable's properties are left as they are.
+#[test]
+fn set_object_property_0x0066be50_clear_creature_properties_leaves_a_placeable() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let p = w.add(ObjectType::Placeable, "p", "p", w.module(), Vec3::ZERO);
+    w.get_mut(p).unwrap().properties.insert((11, 1), 4.0);
+    call(&mut w, c, CLEAR_CREATURE_PROPERTIES, &[O(p)]);
+    assert_eq!(w.get(p).unwrap().properties.get(&(11, 1)), Some(&4.0));
+}

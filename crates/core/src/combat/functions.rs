@@ -903,17 +903,24 @@ impl Functions<'_> {
                     self.world.additive_animations.push((o, row, force));
                 }
             }
-            // SetBodybagDecayDelay (0x0066BE50): the corpse's decay delay (0x0069F360) on the bag's creature
-            // (a creature given is taken as it is; decay.rs).
+            // SetBodybagDecayDelay (0x0066BE50, case 0x2BA at 0x0066C118): only a placeable (the object's slot 0x24, `JZ` at
+            // 0x0066C123) that is a body bag (+0x600, `JZ` at 0x0066C134) whose creature (+0x664) `GetCreatureById` (0x005D58C0,
+            // `JZ` at 0x0066C14A) finds has that creature's decay delay set (0x0069F360 at 0x0066C153; decay.rs). Anything
+            // else, a creature given itself too, nothing: a creature's own cases do not take 0x2BA (0x0066BF6C).
             SET_BODYBAG_DECAY_DELAY => {
                 let o = m.pop_object()?;
                 let ms = m.pop_int()?;
                 let creature = self
                     .world
                     .get(o)
+                    .filter(|b| b.kind == ObjectType::Placeable)
+                    .filter(|b| b.state.get(crate::IS_BODY_BAG).is_some_and(|&v| v != 0))
                     .and_then(|b| b.state.get("body_bag_of"))
-                    .map_or(o, |&c| c as u32);
-                crate::combat::decay::set_decay_delay(self.world, creature, f64::from(ms));
+                    .map(|&c| c as u32)
+                    .filter(|&c| self.is_creature(c));
+                if let Some(creature) = creature {
+                    crate::combat::decay::set_decay_delay(self.world, creature, f64::from(ms)); // CALL 0x0069F360 at 0x0066C153
+                }
             }
             _ => unreachable!("arity() lists only these"),
         }

@@ -13395,3 +13395,36 @@ fn create_item_on_object_0x00673630_suppresses_the_alert_with_the_flag_0x4() {
         assert_eq!(crate::party::take_items_alert(&mut w), alert, "suppress {suppress}");
     }
 }
+
+/// An item with its own values, in the module.
+fn plain_item(w: &mut World) -> u32 {
+    let i = w.add(ObjectType::Item, "i", "i", w.module(), Vec3::ZERO);
+    w.get_mut(i).unwrap().item = Some(ItemData::of(&Default::default()));
+    i
+}
+
+/// `ScriptCommand::SetObjectProperty` (0x0066BE50), case 0x128: an item's droppable byte (+0x4B0) is whether the int is not 0
+/// (`SETNZ` at 0x0066C0DB).
+#[test]
+fn set_object_property_0x0066be50_item_droppable_is_a_flag() {
+    use crate::vm::commands::SET_ITEM_DROPPABLE;
+    let mut w = World::default();
+    let i = plain_item(&mut w);
+    for (n, droppable) in [(5, true), (0, false), (-1, true)] {
+        crate::test_support::call(&mut w, i, SET_ITEM_DROPPABLE, &[O(i), I(n)]);
+        assert_eq!(w.get(i).unwrap().item.as_ref().unwrap().droppable, droppable, "{n}");
+    }
+}
+
+/// Case 0x285 into `CCItem::SetDamaged` (0x00753250): an item worn (+0x4A8 not -1, `JNZ` at 0x0075325A) is left as it is.
+#[test]
+fn set_object_property_0x0066be50_item_damaged_leaves_a_worn_item() {
+    use crate::vm::commands::SET_ITEM_DAMAGED;
+    let mut w = World::default();
+    let i = plain_item(&mut w);
+    let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
+    w.get_mut(i).unwrap().item.as_mut().unwrap().owner = c;
+    w.get_mut(c).unwrap().equipped.insert(0, i);
+    crate::test_support::call(&mut w, c, SET_ITEM_DAMAGED, &[O(i), I(1)]);
+    assert!(!w.get(i).unwrap().item.as_ref().unwrap().damaged);
+}

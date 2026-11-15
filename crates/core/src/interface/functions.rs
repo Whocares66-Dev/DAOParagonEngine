@@ -632,20 +632,33 @@ impl Functions<'_> {
             // SetPhysicsController (0x0066BE50, case at 0x0066C01D; DAOLib dev/script_commands/effect_access.md, the key
             // read in dev/COMBAT.md "PHYSICS_DISABLED"): on a creature alone, its local PHYSICS_DISABLED (the engine's
             // well-known variable {0, 0xB}) set to !bEnable through ForScript_SetLocalInt (0x0066C046), then the
-            // capsule controller (+0x770) built or destroyed: Paragon has no physics controller, so the variable is all.
+            // capsule controller (+0x770) built or destroyed, and the controller's interaction count set to 1 or 0.
             // The write's create flag is 0 (effect_access.md "The create flag": the finder 0x00703BF0 adds a record
             // only on a miss with create set, 0x00703C08), so 839 never creates PHYSICS_DISABLED: it writes it only
             // where the creature already has it (the template loader 0x00704240 and the engine's 0x007BC4DB and
             // 0x007F457A create it), and builds or removes the controller either way.
+            // The controller is the creature's state (`has_controller`), so the destroy (0x0069EDC0 at 0x0066C088) is the
+            // variable's write; the build (`CreatePhysicsController(-1, -1)`, CALL 0x006B1ED0 at 0x0066C06D) is asked only
+            // of a creature that had none before the write (`CMP [ESI+0x770], 0` at 0x0066C052), its snap where its gates
+            // now let it build one.
             let o = m.pop_object()?;
-            let enable = m.pop_int()?;
+            let enable = m.pop_int()? != 0;
+            if !self.world.get(o).is_some_and(|c| c.kind == ObjectType::Creature) {
+                return Ok(()); // the creature cast, slot 0x10 at 0x0066BEB8
+            }
+            let had = self.has_controller(o);
             if let Some(c) = self
                 .world
                 .get_mut(o)
-                .filter(|c| c.kind == ObjectType::Creature && c.locals.ints.contains_key(PHYSICS_DISABLED))
+                .filter(|c| c.locals.ints.contains_key(PHYSICS_DISABLED))
             {
-                c.locals.set_int(PHYSICS_DISABLED, i32::from(enable == 0));
+                c.locals.set_int(PHYSICS_DISABLED, i32::from(!enable)); // CALL 0x00703DB0 at 0x0066C046
             }
+            if enable && !had {
+                self.world.create_physics_controller(self.data, o); // CALL 0x006B1ED0 at 0x0066C06D
+            }
+            // `SetControllerInteractionCount` (0x0069EBB0) with 1 (0x0066C076) or 0 (0x0066C091).
+            crate::movement::set_controller_interaction_count(self.world, o, i32::from(enable));
             return Ok(());
         }
         if command == SET_SOUND_SET {

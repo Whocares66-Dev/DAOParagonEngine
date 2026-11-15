@@ -1590,7 +1590,7 @@ impl World {
     /// loading mode (the game mode +0x78 tested against 9 at 0x006B21B8, CALL 0x006B1790 at 0x006B21C2), the creature placed
     /// as it stands in it (0x006B21C9). A snap
     /// that moves the creature does so as its `SetPosition(spot, 0)` does: kept for the host and its regions refreshed.
-    fn create_physics_controller(&mut self, data: Option<&dyn crate::world::game::Data>, o: u32) {
+    pub(crate) fn create_physics_controller(&mut self, data: Option<&dyn crate::world::game::Data>, o: u32) {
         if self.interface.game_mode == crate::GameMode::Loading {
             return;
         }
@@ -2876,6 +2876,21 @@ mod tests {
             .insert(crate::world::objects::MAX_HEALTH, 30);
         assert_eq!(placeable_max_health(&mut w, c, p), [Value::Int(30)]);
         assert_eq!(w.health_of(p), 90);
+    }
+
+    /// `ScriptCommand::SetObjectProperty` (0x0066BE50), case 0x14F: an area of effect (slot 0x0C) takes the int whole at
+    /// +0x4DC (0x0066C109); a creature, which has no such slot, is given nothing and the script goes on.
+    #[test]
+    fn set_object_property_0x0066be50_aoe_flags_keeps_the_int_whole() {
+        use crate::script_commands::SET_AOE_FLAGS;
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        let aoe = w.add(ObjectType::AreaOfEffect, "e", "e", area, Vec3::ZERO);
+        w.get_mut(aoe).unwrap().aoe = Some(AoeData::default());
+        crate::test_support::call(&mut w, c, SET_AOE_FLAGS, &[Value::Object(aoe), Value::Int(0x1234)]);
+        assert_eq!(w.get(aoe).unwrap().aoe.as_ref().unwrap().flags, 0x1234);
+        assert!(crate::test_support::call(&mut w, c, SET_AOE_FLAGS, &[Value::Object(c), Value::Int(3)]).is_empty());
+        assert!(w.get(c).unwrap().aoe.is_none());
     }
 }
 
