@@ -2205,6 +2205,55 @@ mod tests {
         assert_eq!(property_total(&w, c, TOTAL_PROPERTY), 4.0);
     }
 
+    /// `DerivedFunctionality::Formula_Health` (0x0079CEA0): CON's (property 6) total less 10 (FSUB at 0x0079CF33), times 5
+    /// (FMUL at 0x0079CF41), read of its total and not floored: CON 12 + 3 shares 25, CON 10.5 shares 2.5.
+    #[test]
+    fn formula_health_0x0079cea0_shares_con_less_ten_times_five() {
+        let (mut w, c) = total_world(Kind::Attribute, 0.0, 1000.0, 6);
+        restore_property(&mut w, c, TOTAL_PROPERTY, 4.0, 0.0, None);
+        restore_property(&mut w, c, 6, 12.0, 3.0, None);
+        assert_eq!(property_total(&w, c, TOTAL_PROPERTY), 29.0);
+        restore_property(&mut w, c, 6, 10.5, 0.0, None);
+        assert_eq!(property_total(&w, c, TOTAL_PROPERTY), 6.5);
+    }
+
+    /// `DerivedFunctionality::Formula_Health` (0x0079CEA0) with CON at 10 or below: total - 10 is not above 0 (FCOM at
+    /// 0x0079CEEA, JP at 0x0079CEF3), so the share is 0 times 5, never a negative share lowering the total.
+    #[test]
+    fn formula_health_0x0079cea0_shares_nothing_at_or_below_con_ten() {
+        let (mut w, c) = total_world(Kind::Attribute, 0.0, 1000.0, 6);
+        restore_property(&mut w, c, TOTAL_PROPERTY, 4.0, 0.0, None);
+        for (base, modifier) in [(10.0, 0.0), (1.0, 0.0), (14.0, -6.0)] {
+            restore_property(&mut w, c, 6, base, modifier, None);
+            assert_eq!(property_total(&w, c, TOTAL_PROPERTY), 4.0, "CON {base} + {modifier}");
+        }
+    }
+
+    /// `DerivedFunctionality::Formula_Health` (0x0079CEA0) on a creature holding no CON (no slot 6 in its array,
+    /// 0x0079CEA9-0x0079CEC2) reads CON as 0 (FLDZ at 0x0079CED8), so it shares 0.
+    #[test]
+    fn formula_health_0x0079cea0_shares_nothing_without_con() {
+        let mut table = rows();
+        table.remove(&6);
+        table.insert(
+            TOTAL_PROPERTY,
+            Row {
+                kind: Kind::Attribute,
+                min: 0.0,
+                max: 1000.0,
+                link: 6,
+                regen: 0,
+                regen_combat: 0,
+            },
+        );
+        let mut w = World::default();
+        let c = creature(&mut w);
+        w.property_rows = Some(Arc::new(table));
+        restore_property(&mut w, c, 6, 30.0, 0.0, None);
+        restore_property(&mut w, c, TOTAL_PROPERTY, 4.0, 0.0, None);
+        assert_eq!(property_total(&w, c, TOTAL_PROPERTY), 4.0);
+    }
+
     /// `DerivedFunctionality::Formula_Defense` (0x0079CC90) on a creature holding no DEX (no slot 2 in its array,
     /// 0x0079CC99-0x0079CCB2) reads DEX as 0 (FLDZ at 0x0079CCC8), so it shares 0.
     #[test]
