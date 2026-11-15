@@ -3883,6 +3883,85 @@ mod tests {
         assert!(!shake.running());
     }
 
+    /// `CameraRigShake::Update` (0x006C2440, the JNZ at 0x006C2459): with the time not short of the length, nothing changes,
+    /// neither for a rig that never shook nor for a shake that is over.
+    #[test]
+    fn update_0x006c2440_does_nothing_with_no_shake_running() {
+        let mut never = CameraShake::default();
+        never.update(0.1);
+        assert_eq!(never, CameraShake::default());
+        let mut over = CameraShake::default();
+        assert!(over.start([1.0, 2.0], [3.0, 4.0], 0.1));
+        over.update(0.1);
+        over.update(0.1);
+        assert!(!over.running());
+        let before = over;
+        over.update(0.1);
+        assert_eq!(over, before);
+    }
+
+    /// `CameraRigShake::Update` (0x006C24A0..0x006C2503): x = sin(f_x p) a_x (1 - p), y = cos(f_y p) a_y (1 - p), z = 0, for
+    /// the progress before the step: the first update reads p = 0, the second p = 0.1 of the 1 s.
+    #[test]
+    fn update_0x006c2440_offset_is_of_the_progress_before_the_step() {
+        let mut shake = CameraShake::default();
+        assert!(shake.start([3.0, 5.0], [2.0, 4.0], 1.0));
+        shake.update(0.1);
+        assert_eq!(shake.offset(), Vec3::new(0.0, 4.0, 0.0));
+        shake.update(0.1);
+        let at = shake.offset();
+        assert!((at.x - (0.3f32).sin() * 2.0 * 0.9).abs() < 1e-6, "{at:?}");
+        assert!((at.y - (0.5f32).cos() * 4.0 * 0.9).abs() < 1e-6, "{at:?}");
+        assert_eq!(at.z, 0.0);
+    }
+
+    /// `CameraRigShake::Update` (0x006C2506..0x006C250C) adds the frame's time after the offset: three steps of 0.1 take a
+    /// 0.25 s shake past its length, the third's offset still of the progress 0.8.
+    #[test]
+    fn update_0x006c2440_adds_the_frames_time_after_the_offset() {
+        let mut shake = CameraShake::default();
+        assert!(shake.start([0.0, 0.0], [0.0, 1.0], 0.25));
+        shake.update(0.1);
+        shake.update(0.1);
+        assert!(shake.running());
+        assert!((shake.offset().y - 0.6).abs() < 1e-6, "{:?}", shake.offset());
+        shake.update(0.1);
+        assert!(!shake.running());
+        assert!((shake.offset().y - 0.2).abs() < 1e-6, "{:?}", shake.offset());
+    }
+
+    /// A shake stepped past its length stops running with the offset it last made: `CameraRigShake::Update` (0x006C2440)
+    /// zeroes it only in its end branch, which a time already past the length never reaches.
+    #[test]
+    fn update_0x006c2440_a_shake_stepped_past_its_end_keeps_its_last_offset() {
+        let mut shake = CameraShake::default();
+        assert!(shake.start([0.0, 0.0], [0.0, 1.0], 0.25));
+        for _ in 0..3 {
+            shake.update(0.1);
+        }
+        let last = shake.offset();
+        assert!(!shake.running());
+        assert!(last.y > 0.1, "{last:?}");
+        for _ in 0..3 {
+            shake.update(0.1);
+        }
+        assert_eq!(shake.offset(), last);
+    }
+
+    /// `CameraRig::Update` (0x006C4C82) caps the frame's time at the manager's step (0x00C038F4) before the shake's update:
+    /// a 10 s frame moves a 1 s shake on by `MANAGER_STEP` only.
+    #[test]
+    fn update_0x006c2440_steps_at_most_the_managers_step() {
+        let mut shake = CameraShake::default();
+        assert!(shake.start([1.0, 0.0], [1.0, 0.0], 1.0));
+        shake.update(10.0);
+        assert!(shake.running());
+        shake.update(0.0);
+        let p = MANAGER_STEP;
+        let at = shake.offset();
+        assert!((at.x - p.sin() * (1.0 - p)).abs() < 1e-6, "{at:?}");
+    }
+
     /// Fixture: a camera shake effect of `ms` milliseconds (+0x2C) with its own floats.
     fn shake_effect(ms: i32, floats: &[f32]) -> crate::effects::EffectData {
         crate::effects::EffectData {
