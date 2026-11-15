@@ -404,6 +404,22 @@ mod tests {
         assert!(!filter.matches_all(&effect(1, TYPE_ALPHA, true, 1.0)));
     }
 
+    /// `EffectMatcher::IdIs` (0x006517B0): `CMP EDX, [ESP + 0x8]` / `SETZ AL` (0x006517B9..0x006517BD) accepts an
+    /// effect whose id (+0x20) is the value asked.
+    #[test]
+    fn id_is_0x006517b0_accepts_an_effect_of_the_id() {
+        let filter = EffectFilter::default().require(Test::Id(7));
+        assert!(filter.matches_all(&effect(7, TYPE_ALPHA, false, 1.0)));
+    }
+
+    /// It compares the id alone: an id one off is refused, and a matching type does not stand in for it.
+    #[test]
+    fn id_is_0x006517b0_refuses_any_other_id() {
+        let filter = EffectFilter::default().require(Test::Id(7));
+        assert!(!filter.matches_all(&effect(8, TYPE_ALPHA, false, 1.0)));
+        assert!(!filter.matches_all(&effect(6, 7, false, 1.0)));
+    }
+
     /// Asked with the set word, the same compare answers the other way: only an invalid effect passes.
     #[test]
     fn invalid_word_is_set_accepts_only_an_invalid_effect() {
