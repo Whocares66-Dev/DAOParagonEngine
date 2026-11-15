@@ -5816,6 +5816,51 @@ mod tests {
         assert!(world.get(before).is_none());
     }
 
+    /// `CCModule::CCModule` (0x00604410): the module registers under the saved id (`AddObject` 0x0060477E after the set at
+    /// 0x00604758), so an object made after the load is never given the module's id, even one the new world would have
+    /// given out next.
+    #[test]
+    fn module_constructor_0x00604410_keeps_the_saved_id_from_later_objects() {
+        let mut world = World::default();
+        let probe = world.add(ObjectType::Placeable, "probe", "probe", OBJECT_INVALID, Vec3::ZERO);
+        let saved = probe + 1;
+        world.restore_module_id(saved);
+        for _ in 0..4 {
+            let id = world.add(ObjectType::Placeable, "later", "later", OBJECT_INVALID, Vec3::ZERO);
+            assert_ne!(id, saved);
+        }
+        assert_eq!(world.module(), saved);
+        assert!(world.get(saved).is_some_and(|o| o.kind == ObjectType::Module));
+    }
+
+    /// `CCModule::CCModule` (0x00604410) with no campaign struct (the jump to 0x0060475A): the module keeps the id
+    /// `AddObject` gave it (0x0060477E), and that id holds the module.
+    #[test]
+    fn module_constructor_0x00604410_without_a_save_keeps_its_own_id() {
+        let world = World::default();
+        let module = world.module();
+        assert!(world.get(module).is_some_and(|o| o.kind == ObjectType::Module));
+    }
+
+    /// `CCModule::CCModule` (0x00604410) makes the module empty: no event switched off (+0x178, size 0 at 0x006044D0), no
+    /// listener (+0x184), no shared character area or table name (+0x350, +0x36C), no stage (+0x388 at 0x0060479E) and a
+    /// fresh tutorial control (0x00604873: no entries, off, nothing waited for).
+    #[test]
+    fn module_constructor_0x00604410_starts_the_module_empty() {
+        let world = World::default();
+        let module = world.module();
+        assert!(world.get(module).is_some_and(|o| o.disabled_events.is_empty()));
+        assert!((0..64).all(|kind| world.listeners_of(module, kind).is_empty()));
+        assert!(world.interface.party_picker_area.is_empty());
+        assert!(world.interface.party_picker_table.is_empty());
+        assert_eq!(world.stage_area, None);
+        let tutorials = &world.interface.tutorials;
+        assert!(tutorials.entries.is_empty());
+        assert!(!tutorials.enabled);
+        assert_eq!(tutorials.waiting, None);
+        assert_eq!(tutorials.training_step(), 0);
+    }
+
     /// `CCObject::Area` (0x00695180): an object whose area id (+0x254) names an area is in that area (GetArea 0x00695CD0
     /// finds it, its slot 8 answers it).
     #[test]
