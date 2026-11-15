@@ -424,6 +424,146 @@ mod tests {
         assert!(!world.get(sound).unwrap().state.contains_key(SOUND_ACTIVE));
     }
 
+    fn play_sound() -> Op {
+        Op::Action {
+            command: PLAY_SOUND,
+            args: 2,
+        }
+    }
+
+    /// PLAYSOUND (0x0065CEB0) run on `o` with `event`: the event pushed first, the object last (popped first).
+    fn play_on(o: u32, event: &str) -> Vec<Op> {
+        vec![text(event), Op::Const(Value::Object(o)), play_sound()]
+    }
+
+    /// PLAYSOUND (0x0065CEB0) pops the object first: a top cell that is not an object fails the script (0x0065CF0B,
+    /// -0x27F) and nothing plays.
+    #[test]
+    fn playsound_0x0065ceb0_fails_the_script_without_an_object() {
+        let (mut world, _, _) = sound_world();
+        let ops = vec![text("amb/fire"), Op::Const(Value::Int(5)), play_sound()];
+        assert!(run_script(&mut world, ops).is_err());
+        // The string on top where the object should be: the object pop is what fails.
+        let (mut world, _, sound) = sound_world();
+        let ops = vec![Op::Const(Value::Object(sound)), text("amb/fire"), play_sound()];
+        assert!(run_script(&mut world, ops).is_err());
+        assert!(world.interface.sounds.is_empty());
+    }
+
+    /// The string is popped second: a cell under the object that is not a string fails the script (0x0065CF32, -0x27F).
+    #[test]
+    fn playsound_0x0065ceb0_fails_the_script_without_a_string() {
+        let (mut world, _, sound) = sound_world();
+        let ops = vec![Op::Const(Value::Int(5)), Op::Const(Value::Object(sound)), play_sound()];
+        assert!(run_script(&mut world, ops).is_err());
+        assert!(world.interface.sounds.is_empty());
+    }
+
+    /// An id `GetObjectById` (0x005D5BE0) answers null for plays nothing (0x0065CF5E), and the script goes on: an invalid
+    /// or unknown id, an area, the module, the party (none of them a CCObject).
+    #[test]
+    fn playsound_0x0065ceb0_no_object_plays_nothing() {
+        let (mut world, area, sound) = sound_world();
+        let module = world.module();
+        let party = world.party();
+        let mut ops = Vec::new();
+        for o in [crate::vm::value::OBJECT_INVALID, sound + 1000, area, module, party] {
+            ops.extend(play_on(o, "amb/fire"));
+        }
+        ops.push(Op::Const(Value::Int(1)));
+        let stack = run_script(&mut world, ops).unwrap();
+        assert_eq!(stack, [Value::Int(1)]);
+        assert!(world.interface.sounds.is_empty());
+    }
+
+    /// The event plays at the object's position as it is at the call (+0x120..+0x128, 0x0065CF60), in its area: moving
+    /// the object after does not move the request.
+    #[test]
+    fn playsound_0x0065ceb0_plays_at_the_objects_place_at_the_call() {
+        let (mut world, area, _) = sound_world();
+        let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::new(1.0, 2.0, 3.0));
+        run_script(&mut world, play_on(c, "amb/fire")).unwrap();
+        world.get_mut(c).unwrap().position = Vec3::new(7.0, 8.0, 9.0);
+        assert_eq!(
+            world.interface.sounds,
+            [SoundRequest::Play {
+                event: "amb/fire".into(),
+                area,
+                position: Vec3::new(1.0, 2.0, 3.0),
+            }]
+        );
+    }
+
+    /// The path goes on as it was popped (not trimmed, not lowered), one play per call in order.
+    #[test]
+    fn playsound_0x0065ceb0_hands_the_path_on_as_it_is_once_per_call() {
+        let (mut world, area, sound) = sound_world();
+        let mut ops = play_on(sound, " AMB/Fire\t");
+        ops.extend(play_on(sound, "b"));
+        ops.extend(play_on(sound, " AMB/Fire\t"));
+        run_script(&mut world, ops).unwrap();
+        let play = |event: &str| SoundRequest::Play {
+            event: event.into(),
+            area,
+            position: Vec3::ZERO,
+        };
+        assert_eq!(
+            world.interface.sounds,
+            [play(" AMB/Fire\t"), play("b"), play(" AMB/Fire\t")]
+        );
+    }
+
+    /// An empty path plays nothing: `ForScript_PlaySound` returns before it makes an instance (0x005BC819). The command
+    /// still succeeds; a blank path is not empty and plays.
+    #[test]
+    fn playsound_0x0065ceb0_empty_path_plays_nothing() {
+        let (mut world, area, sound) = sound_world();
+        let mut ops = play_on(sound, "");
+        ops.push(Op::Const(Value::Int(1)));
+        let stack = run_script(&mut world, ops).unwrap();
+        assert_eq!(stack, [Value::Int(1)]);
+        assert!(world.interface.sounds.is_empty());
+        run_script(&mut world, play_on(sound, " ")).unwrap();
+        assert_eq!(
+            world.interface.sounds,
+            [SoundRequest::Play {
+                event: " ".into(),
+                area,
+                position: Vec3::ZERO,
+            }]
+        );
+    }
+
+    /// Every CCObject plays, whatever its kind: the command tests nothing past `GetObjectById`.
+    #[test]
+    fn playsound_0x0065ceb0_any_ccobject_plays() {
+        let (mut world, area, sound) = sound_world();
+        let kinds = [
+            ObjectType::Creature,
+            ObjectType::Placeable,
+            ObjectType::Trigger,
+            ObjectType::Waypoint,
+        ];
+        let mut objects = vec![sound];
+        for k in kinds {
+            objects.push(world.add(k, "o", "o", area, Vec3::ZERO));
+        }
+        let ops = objects.iter().flat_map(|&o| play_on(o, "e")).collect();
+        run_script(&mut world, ops).unwrap();
+        assert_eq!(world.interface.sounds.len(), objects.len());
+    }
+
+    /// The command answers 0 and pushes nothing (0x0065CFA9): what lay under its arguments is left, played or not.
+    #[test]
+    fn playsound_0x0065ceb0_pushes_nothing() {
+        let (mut world, area, sound) = sound_world();
+        for o in [sound, area, crate::vm::value::OBJECT_INVALID] {
+            let mut ops = vec![Op::Const(Value::Int(9))];
+            ops.extend(play_on(o, "e"));
+            assert_eq!(run_script(&mut world, ops).unwrap(), [Value::Int(9)], "{o}");
+        }
+    }
+
     fn stop_sound_object() -> Op {
         Op::Action {
             command: STOP_SOUND_OBJECT,
