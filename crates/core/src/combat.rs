@@ -635,8 +635,8 @@ impl Functions<'_> {
         crate::creature_update::raise(self.world, o, MANA_STAM_DEPLETED, Vec::new());
     }
 
-    /// Adds to an object's property as the engine's own callers do (the effects', the equipment's): the health handler's
-    /// flag 0. The passives' modifiers pass 1 (`apply_passive`).
+    /// Adds to an object's property as the engine's own callers do (the effects'): the health handler's flag 0. The
+    /// passives' modifiers pass 1 (`apply_passive`), as an item's stats do (`ApplyItemStats` 0x0071B3C0, `add_stat_modifiers`).
     pub(crate) fn update_property(&mut self, o: u32, p: i32, kind: i32, delta: f32) {
         self.update_property_flagged(o, p, kind, delta, false);
     }

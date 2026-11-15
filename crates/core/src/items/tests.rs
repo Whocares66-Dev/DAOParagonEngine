@@ -2410,6 +2410,203 @@ fn get_show_material_0x00752c80_any_value_but_0_shows_and_a_missing_cell_does_no
     assert_eq!(scaled(None), [I(60)]);
 }
 
+/// Boots (light boots, base 1, material type 60: materialtypes' Material 2) made on a fresh creature, with the item's
+/// material type first set to `material_type`, then worn in slot 6.
+fn boots_worn_of(w: &mut World, data: &Tables, material_type: i32) -> (u32, u32) {
+    let c = creature(w);
+    let made = call(
+        w,
+        data,
+        c,
+        CREATE_ITEM_ON_OBJECT,
+        &[r("boots"), O(c), I(1), s(""), I(0), I(1)],
+    );
+    let [O(boots)] = made[..] else { panic!() };
+    w.get_mut(boots).unwrap().item.as_mut().unwrap().material = material_type;
+    assert_eq!(call(w, data, c, EQUIP_ITEM, &[O(c), O(boots), I(6), I(-1)]), [I(1)]);
+    (c, boots)
+}
+
+fn modifier_of(w: &World, c: u32, p: i32) -> Option<f32> {
+    w.get(c)
+        .unwrap()
+        .properties
+        .get(&(p, crate::world::properties::MODIFIER))
+        .copied()
+}
+
+fn stat_define(data: &mut Tables, row: i32, property: i32, label: &str) {
+    data.ints
+        .insert((ITEM_STAT_DEFINES, "creatureprop".into(), row), property);
+    data.strings
+        .insert((ITEM_STAT_DEFINES, "label".into(), row), label.into());
+}
+
+/// `ApplyItemStats` (0x0071B3C0) at the scale 1 on equip and -1 on unequip: the boots' armour (itemstats 0.75 times
+/// leather's materialrules 1.2) goes on the wearer's modifier and comes off again to 0.
+#[test]
+fn apply_item_stats_0x0071b3c0_equip_adds_and_unequip_takes_off_the_same() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let (c, boots) = boots_worn_of(&mut w, &data, 60);
+    assert!((modifier_of(&w, c, 11).unwrap() - 0.9).abs() < 1e-6);
+    call(&mut w, &data, c, UNEQUIP_ITEM, &[O(c), O(boots)]);
+    assert!(modifier_of(&w, c, 11).unwrap().abs() < 1e-6);
+}
+
+/// 0x0071B4D2: a row whose CreatureProp is 0 adds nothing; a negative CreatureProp is not skipped (only 0 is tested).
+#[test]
+fn apply_item_stats_0x0071b3c0_skips_only_a_creature_prop_of_0() {
+    let mut data = Tables::new();
+    stat_define(&mut data, 4, 0, "Speed");
+    stat_define(&mut data, 5, -2, "Speed");
+    data.floats.insert((ITEM_STATS, "speed".into(), 1), 3.0);
+    let mut w = World::default();
+    let (c, boots) = boots_worn_of(&mut w, &data, 60);
+    assert_eq!(modifier_of(&w, c, -2), Some(3.0));
+    assert_eq!(modifier_of(&w, c, 0), None);
+    let applied = &w.get(boots).unwrap().item.as_ref().unwrap().applied;
+    assert!(applied.iter().all(|(p, _)| *p != 0), "{applied:?}");
+}
+
+/// 0x0071B500..0x0071B54D: the column is the row's Label lowercased (`String::ToLowerAscii`), at the base item's row.
+#[test]
+fn apply_item_stats_0x0071b3c0_reads_itemstats_by_the_lowercased_label() {
+    let mut data = Tables::new();
+    stat_define(&mut data, 4, 30, "SPEED");
+    data.floats.insert((ITEM_STATS, "speed".into(), 1), 4.0);
+    // Another base item's row is not read.
+    data.floats.insert((ITEM_STATS, "speed".into(), 2), 9.0);
+    let mut w = World::default();
+    let (c, _) = boots_worn_of(&mut w, &data, 60);
+    assert_eq!(modifier_of(&w, c, 30), Some(4.0));
+}
+
+/// 0x0071B52A: an itemstats cell that cannot be read, or a row with no Label, is 0, and the modifier is still updated by 0.
+#[test]
+fn apply_item_stats_0x0071b3c0_an_unread_stat_still_updates_by_0() {
+    let mut data = Tables::new();
+    stat_define(&mut data, 4, 31, "Nothing");
+    data.ints.insert((ITEM_STAT_DEFINES, "creatureprop".into(), 5), 32);
+    let mut w = World::default();
+    let (c, boots) = boots_worn_of(&mut w, &data, 60);
+    assert_eq!(modifier_of(&w, c, 31), Some(0.0));
+    assert_eq!(modifier_of(&w, c, 32), Some(0.0));
+    let applied = &w.get(boots).unwrap().item.as_ref().unwrap().applied;
+    assert!(
+        applied.contains(&(31, 0.0)) && applied.contains(&(32, 0.0)),
+        "{applied:?}"
+    );
+}
+
+/// 0x0071B493..0x0071B569: the amount is times materialrules at the row of materialtypes' Material for the item's material
+/// type, in the stat's column.
+#[test]
+fn apply_item_stats_0x0071b3c0_multiplies_by_the_materials_rule() {
+    let mut data = Tables::new();
+    data.ints.insert((MATERIAL_TYPES, "material".into(), 70), 3);
+    data.floats.insert((MATERIAL_RULES, "armor".into(), 3), 2.0);
+    let mut w = World::default();
+    let (c, _) = boots_worn_of(&mut w, &data, 70);
+    assert!((modifier_of(&w, c, 11).unwrap() - 1.5).abs() < 1e-6);
+}
+
+/// 0x0071B486: materialtypes' Material of 0, or none, still reads materialrules' row 0, which `GetItemStat` (0x00753CE0)
+/// does not.
+#[test]
+fn apply_item_stats_0x0071b3c0_reads_materialrules_row_0_for_no_material() {
+    let mut data = Tables::new();
+    data.floats.insert((MATERIAL_RULES, "armor".into(), 0), 2.0);
+    // 82: materialtypes' Material 0; 77: no materialtypes row.
+    for material_type in [82, 77] {
+        let mut w = World::default();
+        let (c, boots) = boots_worn_of(&mut w, &data, material_type);
+        assert!((modifier_of(&w, c, 11).unwrap() - 1.5).abs() < 1e-6, "{material_type}");
+        assert_eq!(call(&mut w, &data, c, GET_ITEM_STAT, &[O(boots), I(1)]), [F(0.75)]);
+    }
+}
+
+/// 0x0071B555..0x0071B57A: a multiplier that cannot be read is 1, one at or below 0 is made 1, a positive one is used.
+#[test]
+fn apply_item_stats_0x0071b3c0_a_missing_or_non_positive_multiplier_is_1() {
+    for (rule, want) in [
+        (None, 0.75),
+        (Some(0.0), 0.75),
+        (Some(-3.0), 0.75),
+        (Some(0.5), 0.375),
+        (Some(1.2), 0.9),
+    ] {
+        let mut data = Tables::new();
+        let key = (MATERIAL_RULES, "armor".to_string(), 2);
+        match rule {
+            Some(v) => _ = data.floats.insert(key, v),
+            None => _ = data.floats.remove(&key),
+        }
+        let mut w = World::default();
+        let (c, _) = boots_worn_of(&mut w, &data, 60);
+        assert!((modifier_of(&w, c, 11).unwrap() - want).abs() < 1e-6, "{rule:?}");
+    }
+}
+
+/// 0x0071B582: each modifier goes through `AddModifier` (0x0071B2D0) with the flag 1, so an item whose stat takes the
+/// wearer's health from above 0 to 0 kills it with the death effect (`OnHealthChanged` 0x006BC4B0).
+#[test]
+fn apply_item_stats_0x0071b3c0_adds_with_the_flag_1() {
+    use crate::world::properties::{BASE, CURRENT, Kind, Row, Rows};
+    let mut data = Tables::new();
+    stat_define(&mut data, 4, crate::combat::HEALTH, "Vitality");
+    data.floats.insert((ITEM_STATS, "vitality".into(), 1), -60.0);
+    let mut rows = Rows::new();
+    rows.insert(
+        crate::combat::HEALTH,
+        Row {
+            kind: Kind::Depletable,
+            min: 0.0,
+            max: 999.0,
+            link: 0,
+            regen: 0,
+            regen_combat: 0,
+        },
+    );
+    let mut w = World::default();
+    w.property_rows = Some(Arc::new(rows));
+    let c = creature(&mut w);
+    let mut f = Functions::new(&mut w);
+    f.set_property(c, crate::combat::HEALTH, BASE, 50.0);
+    f.set_property(c, crate::combat::HEALTH, CURRENT, 50.0);
+    let made = call(
+        &mut w,
+        &data,
+        c,
+        CREATE_ITEM_ON_OBJECT,
+        &[r("boots"), O(c), I(1), s(""), I(0), I(1)],
+    );
+    let [O(boots)] = made[..] else { panic!() };
+    call(&mut w, &data, c, EQUIP_ITEM, &[O(c), O(boots), I(6), I(-1)]);
+    let deaths = w
+        .get(c)
+        .unwrap()
+        .effects
+        .iter()
+        .filter(|e| e.duration_type == crate::effects::DURATION_DEATH)
+        .count();
+    assert_eq!(deaths, 1);
+}
+
+/// 0x0071B4B1..0x0071B5CB: the rows in itemstatdefines' order, one modifier each: the boots' Armor (row 1, property 11)
+/// then Defense (row 3, property 10, 0 for boots), Damage (row 2, CreatureProp 0) left out.
+#[test]
+fn apply_item_stats_0x0071b3c0_takes_the_rows_in_order() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let (_, boots) = boots_worn_of(&mut w, &data, 60);
+    let applied = &w.get(boots).unwrap().item.as_ref().unwrap().applied;
+    assert_eq!(applied.len(), 2, "{applied:?}");
+    assert_eq!(applied[0].0, 11);
+    assert!((applied[0].1 - 0.9).abs() < 1e-6);
+    assert_eq!(applied[1], (10, 0.0));
+}
+
 /// The scaling boots' progression row in `Tables::new`'s ts_material.
 const BOOTS_PROGRESS: i32 = 45;
 /// The material the scaling boots are made of (`Tables::new`).

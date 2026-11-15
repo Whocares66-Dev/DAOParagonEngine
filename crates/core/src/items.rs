@@ -509,8 +509,13 @@ pub(crate) fn stat_of(data: &dyn Data, base_item: i32, material_type: i32, stat:
     value * factor.filter(|f| *f > 0.0).unwrap_or(1.0)
 }
 
-/// The stats an item adds to its wearer's properties: each itemstatdefines row with a
-/// CreatureProp, by (property, amount), the amounts not 0.
+/// The stats an item adds to its wearer's properties at the scale 1, as `CCCreatureStats::ApplyItemStats` (0x0071B3C0)
+/// works them out: by (property, amount), one for each itemstatdefines row (in row order) whose CreatureProp is not 0
+/// (`JZ` at 0x0071B4D2: a negative one counts), an amount of 0 kept (its `AddModifier` is made all the same). The amount is
+/// itemstats at the base item's row, the column the row's Label lowercased names (0 where it cannot be read, or the row
+/// has no Label), times materialrules at the row of materialtypes' Material for the item's material (0 where it cannot be
+/// read, and row 0 is asked too: no test of it, unlike `GetItemStat`'s) and the same column: a multiplier that cannot be
+/// read is 1 (stored before the read, 0x0071B555), and one at or below 0 is made 1 (`FCOMP`, `TEST AH,1` at 0x0071B573).
 fn stats_of(data: &dyn Data, base_item: i32, material_type: i32) -> Vec<(i32, f32)> {
     let ids: Vec<i32> = match data.m2da_rows(ITEM_STAT_DEFINES, "") {
         Some(n) => (0..n)
@@ -518,14 +523,23 @@ fn stats_of(data: &dyn Data, base_item: i32, material_type: i32) -> Vec<(i32, f3
             .collect(),
         None => (0..=12).collect(),
     };
+    let material = data
+        .m2da_int(MATERIAL_TYPES, "Material", material_type, "")
+        .unwrap_or(0);
     ids.into_iter()
         .filter_map(|stat| {
-            let property = data.m2da_int(ITEM_STAT_DEFINES, "CreatureProp", stat, "")?;
-            if property <= 0 {
+            let property = data.m2da_int(ITEM_STAT_DEFINES, "CreatureProp", stat, "").unwrap_or(0);
+            if property == 0 {
                 return None;
             }
-            let v = stat_of(data, base_item, material_type, stat);
-            (v != 0.0).then_some((property, v))
+            let label = data
+                .m2da_string(ITEM_STAT_DEFINES, "Label", stat, "")
+                .unwrap_or_default()
+                .to_ascii_lowercase();
+            let value = data.m2da_float(ITEM_STATS, &label, base_item, "").unwrap_or(0.0);
+            let factor = data.m2da_float(MATERIAL_RULES, &label, material, "").unwrap_or(1.0);
+            let factor = if factor <= 0.0 { 1.0 } else { factor };
+            Some((property, factor * value))
         })
         .collect()
 }

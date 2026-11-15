@@ -4424,7 +4424,8 @@ fn set_modifier_0x0071b280_of_another_property_does_not_notify_health() {
 }
 
 /// `CCCreatureStats::AddModifier` 0x0071B2D0 with the caller's flag: 1 from `UpdateCreatureProperty` (0x00669A61) and
-/// from the passives (`ApplyPassive`, 0x0071B82F), 0 from the engine's effects and equipment.
+/// from the passives (`ApplyPassive`, 0x0071B82F) and an item's stats (`ApplyItemStats`, 0x0071B582), 0 from the engine's
+/// effects.
 fn add_modifier(w: &mut World, o: u32, p: i32, value: f32, flag: bool) {
     Functions::new(w).update_property_flagged(o, p, crate::world::properties::MODIFIER, value, flag);
 }

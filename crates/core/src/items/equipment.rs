@@ -451,25 +451,28 @@ impl Functions<'_> {
         }
     }
 
-    /// Adds an equipped item's stats to its wearer's property modifiers, and keeps what it added.
+    /// `CCCreatureStats::ApplyItemStats` (0x0071B3C0) with the scale 1: each of an equipped item's stats ([`stats_of`])
+    /// added to its wearer's property modifier by `AddModifier` (0x0071B2D0) with the flag 1 (`PUSH 0x1` at 0x0071B582), in
+    /// itemstatdefines' order; what it added kept on the item.
     pub(super) fn add_stat_modifiers(&mut self, creature: u32, item: u32) {
         let (Some(data), Some(i)) = (self.data, self.item(item)) else {
             return;
         };
         let stats = stats_of(data, i.base_item, i.material);
         for (p, v) in &stats {
-            self.update_property(creature, *p, MODIFIER, *v);
+            self.update_property_flagged(creature, *p, MODIFIER, *v, true); // CALL 0x0071B5AC
         }
         if let Some(i) = self.item_mut(item) {
             i.applied = stats;
         }
     }
 
-    /// Takes off what [`Self::add_stat_modifiers`] put on.
+    /// `CCCreatureStats::ApplyItemStats` (0x0071B3C0) with the scale -1: takes off what [`Self::add_stat_modifiers`] put on,
+    /// each by `AddModifier` (0x0071B2D0) with the flag 1, in the same order.
     pub(super) fn remove_stat_modifiers(&mut self, creature: u32, item: u32) {
         let applied = self.item_mut(item).map(|i| std::mem::take(&mut i.applied));
         for (p, v) in applied.unwrap_or_default() {
-            self.update_property(creature, p, MODIFIER, -v);
+            self.update_property_flagged(creature, p, MODIFIER, -v, true); // CALL 0x0071B5AC
         }
     }
 
