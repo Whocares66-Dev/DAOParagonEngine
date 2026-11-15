@@ -288,10 +288,14 @@ mod tests {
 
     /// Fixture: a walker the keys are driving (+0xB24 set, the controller moving).
     fn driven_walker() -> Walker {
-        let mut walker = Walker::default();
-        walker.driven = true;
-        walker.motion = Motion::Moving;
-        walker
+        Walker {
+            controller: paragon_core::movement::movement_controller::MovementController {
+                driven: true,
+                motion: Motion::Moving,
+                ..Default::default()
+            },
+            ..Walker::default()
+        }
     }
 
     /// `GameModeExplore::UpdatePlayerSteering` (0x0070BE60, the test at 0x0070BE65): with no controlled creature no steering
