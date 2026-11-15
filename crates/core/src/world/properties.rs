@@ -5633,6 +5633,78 @@ mod tests {
         assert_eq!(property(&w, c, 9, TOTAL), 0.0);
     }
 
+    /// Fixture: Health as a save element of a base, a modifier and a current.
+    fn health_element(base: f32, modifier: f32, current: f32) -> SavedProperty {
+        SavedProperty {
+            index: crate::combat::HEALTH,
+            base,
+            modifier,
+            current: Some(current),
+            ..Default::default()
+        }
+    }
+
+    /// `CreaturePropertyDepletable::ReadFromSave` (0x0079D230) reads the base and modifier first, through the attribute's
+    /// ReadFromSave (CALL 0x0079D23A): Health saved with base 40 and modifier 5 has them back, its total 45 (CON 0 shares 0).
+    #[test]
+    fn read_from_save_0x0079d230_reads_the_base_and_modifier_through_the_attribute_read() {
+        let (mut w, _, c) = load_world();
+        load(&mut w, c, &[health_element(40.0, 5.0, 20.0)], &[], &[]);
+        assert_eq!(property(&w, c, crate::combat::HEALTH, BASE), 40.0);
+        assert_eq!(property(&w, c, crate::combat::HEALTH, MODIFIER), 5.0);
+        assert_eq!(property(&w, c, crate::combat::HEALTH, TOTAL), 45.0);
+    }
+
+    /// `CreaturePropertyDepletable::ReadFromSave` (0x0079D230): the current +0x5C is field 0x3FAE as read (FSTP at
+    /// 0x0079D24F), clamped neither to its total (10000 above the 45) nor to the row's Min (-50 below Health's 1).
+    #[test]
+    fn read_from_save_0x0079d230_stores_the_current_unclamped() {
+        let (mut w, _, c) = load_world();
+        load(&mut w, c, &[health_element(40.0, 5.0, 10_000.0)], &[], &[]);
+        assert_eq!(property(&w, c, crate::combat::HEALTH, CURRENT), 10_000.0);
+        load(&mut w, c, &[health_element(40.0, 5.0, -50.0)], &[], &[]);
+        assert_eq!(property(&w, c, crate::combat::HEALTH, CURRENT), -50.0);
+    }
+
+    /// `CreaturePropertyDepletable::ReadFromSave` (0x0079D230): the out-of-combat regeneration property (+0x64, kind 0) is
+    /// field 0x3FB0's dword (0x0079D26C) and the in-combat one (+0x6C, kind 1) field 0x3FAF's (0x0079D274), each as read in
+    /// place of the row's NonCombatEffect 14 and CombatEffect 28.
+    #[test]
+    fn read_from_save_0x0079d230_reads_both_regeneration_properties_in_place_of_the_rows() {
+        let (mut w, _, c) = load_world();
+        assert_eq!(
+            regeneration_of(&w, w.get(c).unwrap(), crate::combat::HEALTH),
+            Some((14, 28)),
+            "fixture: the row's"
+        );
+        let health = SavedProperty {
+            regen: Some(3),
+            combat_regen: Some(5),
+            ..health_element(40.0, 0.0, 20.0)
+        };
+        load(&mut w, c, &[health], &[], &[]);
+        assert_eq!(
+            regeneration_of(&w, w.get(c).unwrap(), crate::combat::HEALTH),
+            Some((3, 5))
+        );
+    }
+
+    /// `CreaturePropertyDepletable::ReadFromSave` (0x0079D230) reads no "don't regenerate" flag (+0x74, kind 2, SetPlot's):
+    /// a creature whose Health held its regeneration before the load still holds it after.
+    #[test]
+    fn read_from_save_0x0079d230_leaves_the_dont_regenerate_flag() {
+        let (mut w, _, c) = load_world();
+        w.get_mut(c)
+            .unwrap()
+            .state
+            .insert(crate::world::creature::HEALTH_NO_REGEN, 1);
+        load(&mut w, c, &[health_element(40.0, 5.0, 20.0)], &[], &[]);
+        assert_eq!(
+            w.get(c).unwrap().state.get(crate::world::creature::HEALTH_NO_REGEN),
+            Some(&1)
+        );
+    }
+
     /// `CreatureProperties::Load` (0x00795E30): an own-list (0x3FDE) element whose index is within the own vector is read by
     /// its property's ReadFromSave (CALL 0x00795F23): its base, modifier and current as saved, nothing derived or clamped.
     #[test]
