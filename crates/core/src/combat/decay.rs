@@ -161,6 +161,9 @@ fn step(f: &mut Functions<'_>, creature: u32, at_end: bool) {
         o.creature.decay.stepped = true;
     }
     crate::world::destroy::queue(f.world, creature, at);
+    // The recorded bag as `GetPlaceableById` (0x005D5B40, CALL 0x006B993E) answers it: none when it is gone or no placeable
+    // (0x006B9947 `JZ`), and then nothing more.
+    let bag = bag.filter(|&b| f.world.get(b).is_some_and(|b| b.kind == ObjectType::Placeable));
     if let Some(bag) = bag {
         crate::items::loot::fill_body_bag(f, bag);
         init_body_bag_from_creature(f, bag, creature);
@@ -728,6 +731,169 @@ mod tests {
         assert!(!crate::party::drawn(&w, bag));
         crate::set_is_body_bag(&mut w, bag, 0);
         assert!(crate::party::drawn(&w, bag));
+    }
+
+    /// Fixture: the corpse's money, what the loot's move takes.
+    const PURSE: i32 = 7;
+
+    /// A body bag recorded on the creature (+0x790) and linked back to it (+0x664).
+    fn bagged(w: &mut World, c: u32) -> u32 {
+        let area = w.get(c).unwrap().area;
+        let bag = w.add(ObjectType::Placeable, "bag", "gen_ip_bodybag", area, Vec3::ZERO);
+        w.get_mut(bag).unwrap().state.insert("body_bag_of", c as i32);
+        crate::set_is_body_bag(w, bag, 1);
+        w.get_mut(c).unwrap().state.insert("body_bag", bag as i32);
+        bag
+    }
+
+    /// `DecayCorpse(atEnd)` (0x006B98E0) on the creature.
+    fn decay_corpse(w: &mut World, c: u32, at_end: bool) {
+        let data = Behaviours;
+        let mut f = Functions::new(w);
+        f.data = Some(&data);
+        step(&mut f, c, at_end);
+    }
+
+    fn stepped(w: &World, c: u32) -> bool {
+        w.get(c).unwrap().creature.decay.stepped
+    }
+
+    /// 0x006B98E3: with +0x794 set the step returns at once: no second loot move.
+    #[test]
+    fn decay_corpse_steps_only_once() {
+        let mut w = World::default();
+        let c = corpse(&mut w, 0);
+        bagged(&mut w, c);
+        decay_corpse(&mut w, c, false);
+        let due = crate::world::destroy::due_at(&w, c);
+        assert!(stepped(&w, c) && due.is_some());
+        w.set_money(c, PURSE);
+        decay_corpse(&mut w, c, true);
+        assert_eq!(w.money(c), PURSE, "no second move of the loot");
+        assert_eq!(crate::world::destroy::due_at(&w, c), due);
+    }
+
+    /// 0x006B98F3..0x006B9902: with no bag (-1) the step waits for 15000 ms dead (`JL`); with a bag it does not wait.
+    #[test]
+    fn decay_corpse_without_a_bag_waits_15_seconds_dead() {
+        let mut w = World::default();
+        let c = corpse(&mut w, 0);
+        w.get_mut(c).unwrap().creature.decay.dead_ms = NO_BAG_WAIT_MS - 1.0;
+        decay_corpse(&mut w, c, false);
+        assert!(!stepped(&w, c));
+        assert_eq!(crate::world::destroy::due_at(&w, c), None);
+        w.get_mut(c).unwrap().creature.decay.dead_ms = NO_BAG_WAIT_MS;
+        decay_corpse(&mut w, c, false);
+        assert!(stepped(&w, c));
+        let b = corpse(&mut w, 0);
+        bagged(&mut w, b);
+        decay_corpse(&mut w, b, false);
+        assert!(stepped(&w, b), "a bag recorded: no wait");
+    }
+
+    /// 0x006B9904..0x006B990B: a corpse `CanCorpseDecay` refuses (a non-combatant) is not stepped.
+    #[test]
+    fn decay_corpse_skips_a_corpse_that_may_not_decay() {
+        let mut w = World::default();
+        let c = corpse(&mut w, 0);
+        bagged(&mut w, c);
+        w.get_mut(c).unwrap().state.insert("combatant", 1);
+        w.set_money(c, PURSE);
+        decay_corpse(&mut w, c, false);
+        assert!(!stepped(&w, c));
+        assert_eq!(crate::world::destroy::due_at(&w, c), None);
+        assert_eq!(w.money(c), PURSE);
+    }
+
+    /// 0x006B990D: a pooled creature (+0xB60) is never stepped, though it may decay.
+    #[test]
+    fn decay_corpse_skips_a_pooled_creature() {
+        let mut w = World::default();
+        let c = corpse(&mut w, 0);
+        bagged(&mut w, c);
+        w.get_mut(c).unwrap().creature.pool = Some(crate::world::pool::PoolRef {
+            name: "pool".into(),
+            available: false,
+        });
+        w.set_money(c, PURSE);
+        decay_corpse(&mut w, c, false);
+        assert!(!stepped(&w, c));
+        assert_eq!(crate::world::destroy::due_at(&w, c), None);
+        assert_eq!(w.money(c), PURSE);
+    }
+
+    /// 0x006B9916..0x006B9935: the destroy is due at once at the end, else `[0x00C021CC]` ms on.
+    #[test]
+    fn decay_corpse_queues_the_destroy_now_at_the_end_and_a_step_later_before() {
+        let mut w = World::default();
+        w.now = 10.0;
+        let (end, before) = (corpse(&mut w, 0), corpse(&mut w, 0));
+        bagged(&mut w, end);
+        bagged(&mut w, before);
+        decay_corpse(&mut w, end, true);
+        decay_corpse(&mut w, before, false);
+        assert!(stepped(&w, end) && stepped(&w, before));
+        assert_eq!(crate::world::destroy::due_at(&w, end), Some(10.0));
+        assert_eq!(
+            crate::world::destroy::due_at(&w, before),
+            Some(10.0 + STEP_LEFT_MS / f64::from(crate::MS_PER_SECOND))
+        );
+    }
+
+    /// 0x006B9949..0x006B9954: the loot moves into the bag, then the bag is dressed from the creature (no longer a body bag,
+    /// its facing).
+    #[test]
+    fn decay_corpse_moves_the_loot_into_the_bag_and_dresses_it() {
+        let mut w = World::default();
+        let c = corpse(&mut w, 0);
+        let bag = bagged(&mut w, c);
+        w.set_money(c, PURSE);
+        w.get_mut(c).unwrap().set_facing(1.25);
+        decay_corpse(&mut w, c, false);
+        assert_eq!(w.money(c), 0, "the money moved");
+        let b = w.get(bag).unwrap();
+        assert_eq!(b.state.get(crate::IS_BODY_BAG), Some(&0));
+        assert!((b.facing() - 1.25).abs() < 1e-3, "{}", b.facing());
+    }
+
+    /// 0x006B9947: a recorded bag gone or no placeable (`GetPlaceableById` null): stepped and destroyed, no loot moved.
+    #[test]
+    fn decay_corpse_with_its_bag_gone_or_no_placeable_moves_no_loot() {
+        let mut w = World::default();
+        let c = corpse(&mut w, 0);
+        let area = w.get(c).unwrap().area;
+        // A creature under the recorded id, linked back as a bag would be.
+        let not_bag = w.add(ObjectType::Creature, "x", "x", area, Vec3::ZERO);
+        w.get_mut(not_bag).unwrap().state.insert("body_bag_of", c as i32);
+        w.get_mut(c).unwrap().state.insert("body_bag", not_bag as i32);
+        w.set_money(c, PURSE);
+        decay_corpse(&mut w, c, false);
+        assert!(stepped(&w, c));
+        assert!(crate::world::destroy::due_at(&w, c).is_some());
+        assert_eq!(w.money(c), PURSE);
+        let d = corpse(&mut w, 0);
+        let gone = bagged(&mut w, d);
+        w.destroy(gone);
+        w.set_money(d, PURSE);
+        decay_corpse(&mut w, d, false);
+        assert!(stepped(&w, d));
+        assert!(crate::world::destroy::due_at(&w, d).is_some());
+        assert_eq!(w.money(d), PURSE);
+    }
+
+    /// With no bag (-1) after 15 s, `GetPlaceableById(-1)` is null: the creature goes with its loot.
+    #[test]
+    fn decay_corpse_with_no_bag_destroys_the_creature_with_its_loot() {
+        let mut w = World::default();
+        let c = corpse(&mut w, 0);
+        w.get_mut(c).unwrap().creature.decay.dead_ms = NO_BAG_WAIT_MS;
+        w.set_money(c, PURSE);
+        decay_corpse(&mut w, c, true);
+        assert!(stepped(&w, c));
+        assert_eq!(w.money(c), PURSE);
+        assert_eq!(crate::world::destroy::due_at(&w, c), Some(w.now));
+        w.destroy_due();
+        assert!(w.get(c).is_none());
     }
 
     /// `UpdateCorpseDecay` (0x006BC670) has two callers: the client update (slot 0x160) for a shown corpse, which a
