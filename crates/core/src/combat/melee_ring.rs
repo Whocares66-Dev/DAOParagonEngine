@@ -4402,6 +4402,33 @@ mod tests {
         assert_eq!(middle.y.to_bits(), exe.y.to_bits());
     }
 
+    /// 0x007CB650, 0x007CB672, 0x007CB690: the vertices are level about the centre, so each world vertex has the centre's z
+    /// and half their sum is the centre's own height, for every place and whether the ring is above or below the ground.
+    #[test]
+    fn place_middle_is_at_the_centres_height() {
+        for z in [0.0, 12.5, -8.0] {
+            for place in [0, 13, PLACES - 1] {
+                let middle = place_middle(Vec3::new(1.0, -2.0, z), 2.0, place);
+                assert_eq!(middle.z, z, "place {place}");
+            }
+        }
+    }
+
+    /// The vertices carry the ring's stored radius (`BuildPlaces` 0x007CB4E6..0x007CB504), so the middle lies radius times
+    /// cos 4.5 degrees from the centre: twice the radius, twice as far, on the same bearing.
+    #[test]
+    fn place_middle_is_as_far_out_as_the_radius_takes_it() {
+        let centre = Vec3::new(-6.0, 4.0, 1.0);
+        let chord = (STEP / 2.0).to_radians().cos();
+        for place in [0, 15, 32] {
+            let near = place_middle(centre, 1.5, place) - centre;
+            let far = place_middle(centre, 3.0, place) - centre;
+            assert!((near.length() - 1.5 * chord).abs() < 1e-5, "place {place}: {near:?}");
+            assert!((far.length() - 3.0 * chord).abs() < 1e-5, "place {place}: {far:?}");
+            assert!((far.xy() - near.xy() * 2.0).length() < 1e-5, "place {place}");
+        }
+    }
+
     /// `MeleeRing::PlaceDirection` 0x007CB6B0: the middle less the centre, normalised, is the unit vector on bearing 9i + 4.5
     /// wherever the ring stands and whatever its radius.
     #[test]
