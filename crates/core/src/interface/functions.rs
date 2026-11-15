@@ -5798,4 +5798,102 @@ mod tests {
             (true, vec![I(5), I(1)])
         );
     }
+
+    /// Runs 5 then `cell` then OpenStore then `Retn` in `w`: whether the run succeeded, the stack left and the log.
+    fn open_store_run(w: &mut crate::World, cell: Value) -> (bool, Vec<Value>, Vec<String>) {
+        use crate::vm::commands::OPEN_STORE;
+        use crate::{Functions, Machine, Op, Script};
+        let ops = vec![
+            Op::Const(I(5)),
+            Op::Const(cell),
+            Op::Action {
+                command: OPEN_STORE,
+                args: 1,
+            },
+            Op::Retn,
+        ];
+        let script = std::sync::Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        let mut functions = Functions::new(w);
+        let ran = machine.run(&script, &mut functions).is_ok();
+        let log = std::mem::take(&mut functions.log);
+        (ran, machine.stack().to_vec(), log)
+    }
+
+    fn add_object(w: &mut crate::World, kind: crate::ObjectType) -> u32 {
+        let module = w.module();
+        w.add(kind, "o", "o", module, crate::math::Vec3::ZERO)
+    }
+
+    /// `ScriptCommand::OPENSTORE` 0x0065A8B0: a store (its virtual +0x50 answers the store) is sent OpenStoreMessage
+    /// (`Messages::Send` at 0x0065A945), whose handler (0x007EB9D0) binds it to the `Store` token and asks for the
+    /// full-screen `Store` GUI: the store screen opens over that store.
+    #[test]
+    fn open_store_0x0065a8b0_opens_the_store_screen_over_a_store() {
+        let mut w = crate::World::default();
+        let store = add_object(&mut w, crate::ObjectType::Store);
+        let (ran, _, log) = open_store_run(&mut w, Value::Object(store));
+        assert!(ran);
+        assert_eq!(w.interface.store, Some(store));
+        assert_eq!(log, ["gui: store"]);
+    }
+
+    /// An object that is no store (the virtual +0x50 answers null, `JZ` at 0x0065A921) is sent nothing: the screen is not
+    /// opened, and a store opened before is kept.
+    #[test]
+    fn open_store_0x0065a8b0_an_object_that_is_no_store_opens_nothing() {
+        let mut w = crate::World::default();
+        let store = add_object(&mut w, crate::ObjectType::Store);
+        let hero = w.hero();
+        let chest = add_object(&mut w, crate::ObjectType::Placeable);
+        for o in [hero, chest] {
+            let (ran, _, log) = open_store_run(&mut w, Value::Object(o));
+            assert!(ran, "{o:#x} does not fail the command");
+            assert_eq!(w.interface.store, None, "{o:#x}");
+            assert!(log.is_empty());
+        }
+        open_store_run(&mut w, Value::Object(store));
+        open_store_run(&mut w, Value::Object(chest));
+        assert_eq!(w.interface.store, Some(store));
+    }
+
+    /// An id with no object (`GetObjectById` null, `JZ` at 0x0065A912): OBJECT_INVALID, an id never made and a destroyed
+    /// store open nothing, and the command succeeds.
+    #[test]
+    fn open_store_0x0065a8b0_an_id_with_no_object_opens_nothing() {
+        let mut w = crate::World::default();
+        let gone = add_object(&mut w, crate::ObjectType::Store);
+        w.destroy(gone);
+        for o in [crate::OBJECT_INVALID, 0x7FFF_0000, gone] {
+            let (ran, _, _) = open_store_run(&mut w, Value::Object(o));
+            assert!(ran, "{o:#x}");
+            assert_eq!(w.interface.store, None, "{o:#x}");
+        }
+    }
+
+    /// A cell that is no object (`StackPopObject` fails, `JNZ` at 0x0065A8E6 not taken) fails the command, -639
+    /// (0x0065A8E8), before anything is looked up: nothing opens.
+    #[test]
+    fn open_store_0x0065a8b0_a_cell_that_is_no_object_fails() {
+        let mut w = crate::World::default();
+        for cell in [I(1), Value::Float(1.0), Value::String("store".into())] {
+            let (ran, _, _) = open_store_run(&mut w, cell);
+            assert!(!ran);
+            assert_eq!(w.interface.store, None);
+        }
+    }
+
+    /// OpenStore answers 0 (`XOR EAX,EAX` at 0x0065A95E) on every path past the pop and pushes nothing: the 5 under its
+    /// argument is all that is left, whether the object was a store or not.
+    #[test]
+    fn open_store_0x0065a8b0_pops_its_object_and_pushes_nothing() {
+        let mut w = crate::World::default();
+        let store = add_object(&mut w, crate::ObjectType::Store);
+        let hero = w.hero();
+        for o in [store, hero, crate::OBJECT_INVALID] {
+            let (ran, stack, _) = open_store_run(&mut w, Value::Object(o));
+            assert!(ran, "{o:#x}");
+            assert_eq!(stack, [I(5)], "{o:#x}");
+        }
+    }
 }
