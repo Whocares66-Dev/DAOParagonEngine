@@ -599,6 +599,53 @@ mod tests {
         assert!(stack_free_to(i.stack, &i.reservations, hero + 1));
     }
 
+    /// An item whose +0x6EC list holds `places`, for `CCItem::ReleaseReservation` (0x006AEC10).
+    fn reserved(places: &[u32]) -> (crate::world::World, u32) {
+        let mut world = crate::world::World::default();
+        let item = world.add(ObjectType::Item, "poultice", "", OBJECT_INVALID, Vec3::ZERO);
+        let mut data = crate::items::ItemData::of(&Default::default());
+        data.reservations = places.to_vec();
+        world.get_mut(item).unwrap().item = Some(data);
+        (world, item)
+    }
+
+    fn places(world: &crate::world::World, item: u32) -> Vec<u32> {
+        world.get(item).unwrap().item.as_ref().unwrap().reservations.clone()
+    }
+
+    /// `CCItem::ReleaseReservation` (0x006AEC10): the creature's id is taken out of the item's +0x6EC list
+    /// (`VectorRemoveValue` 0x006AEC1B).
+    #[test]
+    fn release_reservation_0x006aec10_removes_the_creatures_place() {
+        let (mut world, item) = reserved(&[7]);
+        release_for_use(&mut world, 7, item);
+        assert!(places(&world, item).is_empty());
+    }
+
+    /// 0x004E9640 is `std::remove` then `erase`: the other creatures' places stay, in their order.
+    #[test]
+    fn release_reservation_0x006aec10_keeps_the_others_in_order() {
+        let (mut world, item) = reserved(&[3, 7, 5, 9]);
+        release_for_use(&mut world, 7, item);
+        assert_eq!(places(&world, item), [3, 5, 9]);
+    }
+
+    /// `std::remove` (0x0086B2A0) drops every value equal to the creature's id, not only the first.
+    #[test]
+    fn release_reservation_0x006aec10_removes_every_copy() {
+        let (mut world, item) = reserved(&[7, 3, 7, 7]);
+        release_for_use(&mut world, 7, item);
+        assert_eq!(places(&world, item), [3]);
+    }
+
+    /// A creature holding no place leaves the list as it is.
+    #[test]
+    fn release_reservation_0x006aec10_of_a_creature_holding_none_changes_nothing() {
+        let (mut world, item) = reserved(&[3, 5]);
+        release_for_use(&mut world, 7, item);
+        assert_eq!(places(&world, item), [3, 5]);
+    }
+
     /// A world with a creature outside the party and an item of no owner, ready to use (no tables: nothing asked of them).
     fn creature_and_item() -> (crate::world::World, u32, u32) {
         let mut world = crate::world::World::default();
