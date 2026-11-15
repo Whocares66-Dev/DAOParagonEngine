@@ -154,6 +154,16 @@ pub fn set_death_hint(data: &dyn crate::world::game::Data, table: i32, hint: i32
         .map(|strref| strref as u32)
 }
 
+/// `ScriptCommand::SETLOADHINT` (0x00660EE0): the StrRef of row `hint` in hint table `table` (206 `loadhints` by
+/// default), read as SETDEATHHINT reads its own: the table's int getter by row ID and the column hash 0x406341BE (slot
+/// +0x28, `CALL EDX` at 0x00660FA2), the value handed to `LocString::LocString` (0x004D1C70) as it was read, 0 and negative
+/// ones too, and on to the Loading scene's text (`ForScript_SetLoadHint` 0x00652730). None, and the earlier hint stays,
+/// when the install has no such table (`JZ` at 0x00660F8A) or the getter finds no such row or cell (`JZ` at 0x00660FA6).
+pub fn set_load_hint(data: &dyn crate::world::game::Data, table: i32, hint: i32) -> Option<u32> {
+    data.m2da_int_hashed(table, STRREF_HASH as i32, hint)
+        .map(|strref| strref as u32)
+}
+
 const NOTHING_YET: &[(u16, u8)] = &[
     // TakeScreenshot 0x00653700: needs both strrefs in a talk table and the AutoScreenshots option, then hands a message to the game mode controller; the host writes the file (no game state).
     (TAKE_SCREENSHOT, 5),      // TakeScreenshot: the achievement screenshots
@@ -697,11 +707,11 @@ impl Functions<'_> {
             return Ok(());
         }
         if command == SET_LOAD_HINT {
-            let hint = m.pop_int()?;
-            let table = m.pop_int()?;
+            let hint = m.pop_int()?; // CALL 0x00A2F3C0 at 0x00660F17
+            let table = m.pop_int()?; // CALL 0x00A2F3C0 at 0x00660F52 (206 for a shorter call: `Functions::call`)
             // Looked up at the call: a table or row not found returns before ForScript_SetLoadHint (0x00660F8A,
             // 0x00660FA6), the earlier hint kept.
-            if let Some(strref) = self.data.and_then(|d| d.hint_strref(table, hint)) {
+            if let Some(strref) = self.data.and_then(|d| set_load_hint(d, table, hint)) {
                 self.world.interface.load_hint = Some(strref);
             }
             return Ok(());
@@ -5984,8 +5994,8 @@ mod tests {
         }
     }
 
-    /// A hint host: tables 205 and 272, each with rows 1 to 4 whose StrRef (by its column hash alone) is given here; row
-    /// 5 of 205 has a StrRef of 0 and row 6 of -1.
+    /// A hint host: tables 205, 206 and 272, each with rows 1 to 4 whose StrRef (by its column hash alone) is given here;
+    /// row 5 of 205 and of 206 has a StrRef of 0 and row 6 of -1.
     struct Hints;
 
     impl crate::Data for Hints {
@@ -6003,9 +6013,9 @@ mod tests {
                 return None;
             }
             match (table, row) {
-                (205, 5) => Some(0),
-                (205, 6) => Some(-1),
-                (205 | 272, 1..=4) => Some(table * 100 + row),
+                (205 | 206, 5) => Some(0),
+                (205 | 206, 6) => Some(-1),
+                (205 | 206 | 272, 1..=4) => Some(table * 100 + row),
                 _ => None,
             }
         }
@@ -6105,5 +6115,102 @@ mod tests {
         assert_eq!(w.interface.death_hint, Some(20501));
         let (ran, _) = set_death_hint_with(&mut w, &[st("x")], true);
         assert!(!ran);
+    }
+
+    /// Runs SetLoadHint with `cells` (the first on top) and the [`Hints`] host, or none: whether it ran and the stack left.
+    fn set_load_hint_with(w: &mut crate::World, cells: &[Value], host: bool) -> (bool, Vec<Value>) {
+        use crate::script_commands::SET_LOAD_HINT;
+        use crate::{Functions, Machine, Op, Script};
+        let mut ops: Vec<Op> = cells.iter().rev().cloned().map(Op::Const).collect();
+        ops.push(Op::Action {
+            command: SET_LOAD_HINT,
+            args: cells.len() as u8,
+        });
+        ops.push(Op::Retn);
+        let script = std::sync::Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        let mut f = Functions::new(w);
+        if host {
+            f.data = Some(&Hints);
+        }
+        let ran = machine.run(&script, &mut f).is_ok();
+        (ran, machine.stack().to_vec())
+    }
+
+    /// `ScriptCommand::SETLOADHINT` 0x00660EE0: the hint is the StrRef (hash 0x406341BE, 0x00660F9A) of the row in the
+    /// table, read by the table's int getter (0x00660FA2), and set through the command.
+    #[test]
+    fn set_load_hint_0x00660ee0_reads_the_rows_strref_by_its_hash() {
+        assert_eq!(super::set_load_hint(&Hints, 272, 3), Some(27203));
+        assert_eq!(super::set_load_hint(&Hints, 206, 1), Some(20601));
+        let mut w = crate::World::default();
+        let (ran, _) = set_load_hint_with(&mut w, &[I(2), I(272)], true);
+        assert!(ran);
+        assert_eq!(w.interface.load_hint, Some(27202));
+    }
+
+    /// One argument: the table stays 206, loadhints (0x00660F3D), the second pop skipped (`JL` at 0x00660F45).
+    #[test]
+    fn set_load_hint_0x00660ee0_takes_table_206_with_one_argument() {
+        let mut w = crate::World::default();
+        let (ran, _) = set_load_hint_with(&mut w, &[I(2)], true);
+        assert!(ran);
+        assert_eq!(w.interface.load_hint, Some(20602));
+    }
+
+    /// The StrRef read is made a LocString as it is (0x00660FA8-0x00660FB1): 0 and a negative one are set too.
+    #[test]
+    fn set_load_hint_0x00660ee0_sets_a_strref_of_0_or_below() {
+        let mut w = crate::World::default();
+        set_load_hint_with(&mut w, &[I(1)], true);
+        set_load_hint_with(&mut w, &[I(5)], true);
+        assert_eq!(w.interface.load_hint, Some(0));
+        set_load_hint_with(&mut w, &[I(6)], true);
+        assert_eq!(w.interface.load_hint, Some(u32::MAX));
+    }
+
+    /// A row the table has not (`JZ` at 0x00660FA6) or a table the install has not (`JZ` at 0x00660F8A), or no tables at
+    /// all: the command succeeds and the earlier hint stays.
+    #[test]
+    fn set_load_hint_0x00660ee0_keeps_the_hint_for_a_row_or_table_not_found() {
+        let mut w = crate::World::default();
+        set_load_hint_with(&mut w, &[I(3)], true);
+        let (ran, _) = set_load_hint_with(&mut w, &[I(99)], true);
+        assert!(ran);
+        assert_eq!(w.interface.load_hint, Some(20603));
+        let (ran, _) = set_load_hint_with(&mut w, &[I(3), I(17)], true);
+        assert!(ran);
+        assert_eq!(w.interface.load_hint, Some(20603));
+        let (ran, _) = set_load_hint_with(&mut w, &[I(1)], false);
+        assert!(ran);
+        assert_eq!(w.interface.load_hint, Some(20603));
+    }
+
+    /// Each found row replaces the hint whole: the last found is kept, and the death hint's command leaves it.
+    #[test]
+    fn set_load_hint_0x00660ee0_the_last_found_row_wins() {
+        let mut w = crate::World::default();
+        set_load_hint_with(&mut w, &[I(3)], true);
+        set_load_hint_with(&mut w, &[I(4), I(272)], true);
+        assert_eq!(w.interface.load_hint, Some(27204));
+        set_death_hint_with(&mut w, &[I(1)], true);
+        assert_eq!(w.interface.load_hint, Some(27204));
+        set_load_hint_with(&mut w, &[I(1)], true);
+        assert_eq!(w.interface.load_hint, Some(20601));
+    }
+
+    /// The command pushes nothing (0x00660FD7); a failed pop of either int fails it (-639, 0x00660F20) and sets nothing.
+    #[test]
+    fn set_load_hint_0x00660ee0_pushes_nothing_and_fails_a_failed_pop() {
+        let mut w = crate::World::default();
+        let (ran, stack) = set_load_hint_with(&mut w, &[I(1), I(206)], true);
+        assert!(ran);
+        assert!(stack.is_empty());
+        let (ran, _) = set_load_hint_with(&mut w, &[I(2), st("x")], true);
+        assert!(!ran);
+        assert_eq!(w.interface.load_hint, Some(20601));
+        let (ran, _) = set_load_hint_with(&mut w, &[st("x")], true);
+        assert!(!ran);
+        assert_eq!(w.interface.load_hint, Some(20601));
     }
 }

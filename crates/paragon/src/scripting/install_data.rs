@@ -573,13 +573,6 @@ impl paragon_core::Data for InstallData<'_> {
         self.talks?.string(u32::try_from(id).ok()?)
     }
 
-    fn hint_strref(&self, table: i32, row: i32) -> Option<u32> {
-        let index = &self.install;
-        index.worksheet_rows(table).ok()?.contains(&row).then_some(())?;
-        let id = index.worksheet_cell(table, row, "StrRef").ok()?.number()?;
-        (id > 0.0).then_some(id as u32)
-    }
-
     fn m2da_rows(&self, table: i32, file: &str) -> Option<i32> {
         i32::try_from(self.rows_of(table, file)?.len()).ok()
     }

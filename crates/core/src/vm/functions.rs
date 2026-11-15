@@ -93,6 +93,7 @@ use crate::vm::commands::{
     SET_EVENT_STRING,
     SET_EVENT_TYPE,
     SET_FACING_OBJECT,
+    SET_LOAD_HINT,
     SET_LOCAL_EVENT,
     SET_LOCAL_FLOAT,
     SET_LOCAL_INT,
@@ -450,6 +451,9 @@ impl Host for Functions<'_> {
             // SETDEATHHINT 0x00660DC0 (COMMAND_SETDEATHHINT 321: `00676ff5 PUSH 0x660dc0 / PUSH 0x141`): the 2DA reference
             // is popped for 2 or more arguments alone (`00660e25`), else it stays 205 (0xCD).
             SET_DEATH_HINT if args < 2 => Some(Value::Int(205)),
+            // SETLOADHINT 0x00660EE0 (COMMAND_SETLOADHINT 322): the 2DA reference is popped for 2 or more arguments alone
+            // (`CMP argc,2 / JL` at 0x00660F38), else it stays 206 (0xCE, set at 0x00660F3D).
+            SET_LOAD_HINT if args < 2 => Some(Value::Int(206)),
             // GetM2DAString 9, GetM2DAResource 13, GetM2DAFloat 138, GetM2DAInt 667: `CMP argc,3 / JLE` skips the file's pop.
             GET_M2DA_STRING | GET_M2DA_RESOURCE | GET_M2DA_FLOAT | GET_M2DA_INT if args <= 3 => {
                 Some(Value::String(Arc::from("")))
@@ -7641,14 +7645,10 @@ mod tests {
                 None
             }
 
-            fn hint_strref(&self, table: i32, row: i32) -> Option<u32> {
-                matches!((table, row), (206, 3) | (206, 5)).then_some(1000 + row as u32)
-            }
-
-            /// SetDeathHint's StrRef cell, read by its column's hash (0x00660E82).
+            /// SetDeathHint's and SetLoadHint's StrRef cell, read by its column's hash (0x00660E82, 0x00660FA2).
             fn m2da_int_hashed(&self, table: i32, column_hash: i32, row: i32) -> Option<i32> {
                 let strref = column_hash == crate::interface::functions::STRREF_HASH as i32;
-                (strref && matches!((table, row), (205, 7) | (272, 2))).then_some(1000 + row)
+                (strref && matches!((table, row), (205, 7) | (272, 2) | (206, 3) | (206, 5))).then_some(1000 + row)
             }
         }
 
@@ -7712,17 +7712,6 @@ mod tests {
             assert_eq!(w.interface.death_hint, Some(1002));
             call_with_host(&mut w, SET_DEATH_HINT, &[Value::Int(99), Value::Int(272)]);
             assert_eq!(w.interface.death_hint, Some(1002));
-        }
-
-        /// ScriptCommand::SETLOADHINT 0x00660EE0: as the death hint, resolved at the call; a lookup that fails leaves the earlier
-        /// hint (0x00660F8A, 0x00660FA6: returns before `ForScript_SetLoadHint`).
-        #[test]
-        fn set_load_hint_0x00660ee0_keeps_the_hint_a_failed_lookup_would_replace() {
-            let (mut w, _) = crate::test_support::world();
-            call_with_host(&mut w, SET_LOAD_HINT, &[Value::Int(3), Value::Int(206)]);
-            assert_eq!(w.interface.load_hint, Some(1003));
-            call_with_host(&mut w, SET_LOAD_HINT, &[Value::Int(4), Value::Int(206)]);
-            assert_eq!(w.interface.load_hint, Some(1003));
         }
 
         /// ScriptBackend::ForScript_SetLoadHint 0x00652730: a found row's hint replaces the earlier one whole (the id, the
