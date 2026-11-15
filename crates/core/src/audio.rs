@@ -1821,12 +1821,13 @@ pub const VOICE_CATEGORIES: [&str; 6] = [
     "hespith_duck",
 ];
 
-/// A slider's gain (0x005B61B0, 0x005B6110): above 9.99 0 dB, below 0.01 -60 dB, else (10 - x) x -3 dB; that dB's gain
-/// ([`decibels_to_gain`]), which at or below 0.001 (-60 dB) is silence.
+/// A slider's gain (0x005B61B0, 0x005B6110): above 9.99 0 dB, at or below 0.01 -60 dB (the float at 0x00AF7498 against
+/// the slider, `TEST AH,0x5; JP` at 0x005B61E7: only a slider above it takes the line), else (10 - x) x -3 dB; that dB's
+/// gain ([`decibels_to_gain`]), which at or below 0.001 (-60 dB) is silence.
 pub fn slider_gain(x: f32) -> f32 {
     let db = if x > 9.99 {
         0.0
-    } else if x < 0.01 {
+    } else if x <= 0.01 {
         -60.0
     } else {
         (10.0 - x) * -3.0
@@ -1905,7 +1906,29 @@ mod mixer_tests {
         assert!((slider_gain(5.0) - 10f32.powf(-0.75)).abs() < 1e-6);
         assert_eq!(slider_gain(0.0), 0.0);
         assert!((slider_gain(1.0) - 10f32.powf(-27.0 / 20.0)).abs() < 1e-6);
-        assert!(slider_gain(0.01) > 0.0);
+        // 0x005B61E3..0x005B61EA: only a slider above 0.01 takes the line; at it, -60 dB.
+        assert_eq!(slider_gain(0.01), 0.0);
+        assert!((slider_gain(0.02) - 10f32.powf(-29.94 / 20.0)).abs() < 1e-6);
+    }
+
+    // ApplyVolumeOptions 0x005BC347..0x005BC365 (and the same at 0x005BC449, 0x005BC716): an option's gain is its slider's,
+    // or -60 dB's (the float at 0x00AFEBBC) where its disabled byte is set, whatever the slider.
+    #[test]
+    fn apply_volume_options_takes_a_disabled_option_as_silent_whatever_its_slider() {
+        use crate::audio::voice::options_gain;
+        assert_eq!(options_gain(true, false, 10.0), 0.0);
+        assert_eq!(options_gain(true, false, 5.0), decibels_to_gain(-60.0));
+        assert_eq!(options_gain(false, false, 5.0), slider_gain(5.0));
+        assert_eq!(options_gain(false, false, 0.01), 0.0);
+    }
+
+    // 0x005BC735: the music's gain goes to the music controller alone, so a music voice takes it whatever its category.
+    #[test]
+    fn apply_volume_options_gives_the_music_gain_to_the_music_alone() {
+        for c in ["voconversation", "footsteps", "music"] {
+            assert_eq!(voice_category_gain(true, c, 0.2, 0.3, 0.1), 0.2, "{c}");
+            assert_ne!(voice_category_gain(false, c, 0.2, 0.3, 0.1), 0.2, "{c}");
+        }
     }
 
     #[test]
@@ -1964,36 +1987,60 @@ mod mixer_tests {
         );
     }
 
-    // 0x005BC754..0x005BC7AD: a music option changed to -60 dB or less (a slider below 0.01, or disabled: the float at
-    // 0x00AFEBBC) stops OnCombatMusic and OnExploreMusic.
+    // 0x005BC754..0x005BC7AD: a music option changed to -60 dB or less (a slider at or below 0.01, or disabled: the float
+    // at 0x00AFEBBC) stops every instance of OnCombatMusic and OnExploreMusic.
     #[test]
     fn a_silenced_music_option_stops_both_music_ducking_events() {
-        for silent in [slider_gain(0.0), crate::audio::voice::options_gain(true, false, 10.0)] {
+        for silent in [
+            slider_gain(0.0),
+            slider_gain(0.01),
+            crate::audio::voice::options_gain(true, false, 10.0),
+        ] {
             assert_eq!(silent, 0.0);
             let mut m = MusicDucks::default();
             m.apply_volume_options(1.0);
             m.play_sound(ON_COMBAT_MUSIC);
             m.play_sound(ON_EXPLORE_MUSIC);
             m.play_sound(ON_DEATH);
+            m.play_sound(ON_COMBAT_MUSIC);
             m.apply_volume_options(silent);
             assert_eq!(m.playing(), vec![ON_DEATH], "the game modes' events play on");
         }
     }
 
-    // JP at 0x005BC75F: an audible music option (the slider's lowest step above its foot) stops nothing.
+    // JP at 0x005BC75F: an audible music option (a slider just above its silent foot) stops nothing.
     #[test]
     fn an_audible_music_option_stops_neither_ducking_event() {
         let mut m = MusicDucks::default();
         m.apply_volume_options(1.0);
         m.play_sound(ON_EXPLORE_MUSIC);
-        let quiet = slider_gain(0.01);
+        m.play_sound(ON_COMBAT_MUSIC);
+        let quiet = slider_gain(0.02);
         assert!(quiet > 0.0);
         m.apply_volume_options(quiet);
+        assert_eq!(m.playing(), vec![ON_EXPLORE_MUSIC, ON_COMBAT_MUSIC]);
+    }
+
+    // With `MusicController::UpdateDucks` (0x005BCCD0): the stop leaves the controller's track as it was, so the music
+    // made audible again plays neither event until the track sounding changes (0x005BCD2F), and then plays it.
+    #[test]
+    fn a_music_option_made_audible_again_plays_no_ducking_event_until_the_track_changes() {
+        let mut m = MusicDucks::default();
+        m.apply_volume_options(1.0);
+        m.update_ducks(Some(MAIN_TRACK), 1.0);
         assert_eq!(m.playing(), vec![ON_EXPLORE_MUSIC]);
+        m.apply_volume_options(0.0);
+        m.update_ducks(Some(MAIN_TRACK), 0.0);
+        assert!(m.playing().is_empty());
+        m.apply_volume_options(1.0);
+        m.update_ducks(Some(MAIN_TRACK), 1.0);
+        assert!(m.playing().is_empty());
+        m.update_ducks(Some(COMBAT_TRACK), 1.0);
+        assert_eq!(m.playing(), vec![ON_COMBAT_MUSIC]);
     }
 
     // 0x005BC6E1..0x005BC6F0 and 0x005BC7BF..0x005BC7D3: only a changed option acts; the same one again does nothing, so an
-    // event played after a silencing is not stopped by the same silent option applied again. A NaN always differs.
+    // event played after a silencing is not stopped by the same silent option applied again, and is by a later silencing.
     #[test]
     fn the_same_music_option_applied_again_does_nothing() {
         let mut m = MusicDucks::default();
@@ -2001,11 +2048,11 @@ mod mixer_tests {
         m.play_sound(ON_COMBAT_MUSIC);
         m.apply_volume_options(0.0);
         assert_eq!(m.playing(), vec![ON_COMBAT_MUSIC]);
-        m.apply_volume_options(f32::NAN);
+        m.apply_volume_options(1.0);
         m.apply_volume_options(0.0);
         assert!(
             m.playing().is_empty(),
-            "after the NaN the silent option is a change again"
+            "silenced again after an audible option, it is a change again"
         );
     }
 
