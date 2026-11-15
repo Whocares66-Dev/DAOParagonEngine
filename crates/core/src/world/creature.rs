@@ -482,6 +482,21 @@ pub fn set_sound_set(world: &mut crate::world::World, creature: u32, name: &str,
     }
 }
 
+/// `CCCreature::HandleMessage_SetSoundSetMessage` (0x006BE480): the message's string (+4) given through `ForScript_SetSoundSet`
+/// without `default` (CALL 0x006BE48E, [`set_sound_set`]), then stored as the default (+0x988, 0x006BE49A) whatever that call
+/// did, so a name equal to the set, which the call leaves alone, still becomes the default. Handled (`MOV AL, 1`, 0x006BE4A0).
+/// The handler is the creature's: anything else does not handle it, and nothing is stored.
+pub fn handle_message_set_sound_set_message(world: &mut crate::world::World, creature: u32, name: &str) -> bool {
+    if !world.get(creature).is_some_and(|x| x.kind == ObjectType::Creature) {
+        return false;
+    }
+    set_sound_set(world, creature, name, false);
+    if let Some(x) = world.object_mut(creature) {
+        x.strings.insert(DEFAULT_SOUND_SET, name.to_owned());
+    }
+    true
+}
+
 /// apr_base's `Default_Sound_Set` (0x1F6B90F1), the sound set a creature takes with an appearance that is not its own
 /// (`CCCreature::BuildModel` 0x006BDC70 at 0x006BE063: `CRules::GetString(2, row, 0x1F6B90F1)`).
 const DEFAULT_SOUND_SET_COLUMN: &str = "Default_Sound_Set";
@@ -2100,6 +2115,75 @@ mod tests {
         super::set_sound_set(&mut w, c, "ss_c", true);
         super::set_sound_set(&mut w, c, "", false);
         assert!(super::ignores_2da_probabilities(&w, c));
+    }
+
+    /// `HandleMessage_SetSoundSetMessage` (0x006BE480): a new name is the set (ForScript_SetSoundSet, CALL 0x006BE48E) and the
+    /// default (+0x988, 0x006BE49A).
+    #[test]
+    fn set_sound_set_message_sets_the_set_and_the_default() {
+        let mut w = World::default();
+        let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
+        super::set_sound_set(&mut w, c, "ss_old", true);
+        super::handle_message_set_sound_set_message(&mut w, c, "ss_new");
+        assert_eq!(super::sound_set(&w, c), "ss_new");
+        assert_eq!(default_set(&w, c), Some("ss_new"));
+    }
+
+    /// 0x006BE49A is unconditional: a name equal to the set, which ForScript_SetSoundSet leaves (0x006BD134) and does not load,
+    /// still becomes the default.
+    #[test]
+    fn set_sound_set_message_with_the_set_it_has_still_stores_the_default() {
+        let mut w = World::default();
+        let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
+        super::set_sound_set(&mut w, c, "ss_own", true);
+        super::set_sound_set(&mut w, c, "ss_now", false);
+        w.sound_set_loads.clear();
+        super::handle_message_set_sound_set_message(&mut w, c, "ss_now");
+        assert_eq!(super::sound_set(&w, c), "ss_now");
+        assert_eq!(default_set(&w, c), Some("ss_now"));
+        assert!(w.sound_set_loads.is_empty());
+    }
+
+    /// An empty name, the set being another, is the set and the default, and loads nothing (0x006BD173).
+    #[test]
+    fn set_sound_set_message_empty_is_stored_and_loads_nothing() {
+        let mut w = World::default();
+        let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
+        super::set_sound_set(&mut w, c, "ss_a", true);
+        w.sound_set_loads.clear();
+        super::handle_message_set_sound_set_message(&mut w, c, "");
+        assert_eq!(super::sound_set(&w, c), "");
+        assert_eq!(default_set(&w, c), Some(""));
+        assert!(w.sound_set_loads.is_empty());
+    }
+
+    /// A new non-empty name has its project loaded once, by ForScript_SetSoundSet (0x006BD182); the handler's own store
+    /// loads nothing more.
+    #[test]
+    fn set_sound_set_message_loads_a_new_set_once() {
+        let mut w = World::default();
+        let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
+        super::handle_message_set_sound_set_message(&mut w, c, "ss_a");
+        assert_eq!(w.sound_set_loads, [(c, "ss_a".to_owned())]);
+    }
+
+    /// `MOV AL, 1` (0x006BE4A0): the creature handles the message whatever the name, new, equal or empty. Another object has
+    /// no such handler: not handled, nothing stored.
+    #[test]
+    fn set_sound_set_message_is_handled_by_a_creature() {
+        let mut w = World::default();
+        let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
+        assert!(super::handle_message_set_sound_set_message(&mut w, c, "ss_a"));
+        assert!(super::handle_message_set_sound_set_message(&mut w, c, "ss_a"));
+        assert!(super::handle_message_set_sound_set_message(&mut w, c, ""));
+        let p = w.add(ObjectType::Placeable, "p", "p", w.module(), Vec3::ZERO);
+        assert!(!super::handle_message_set_sound_set_message(&mut w, p, "ss_a"));
+        assert!(w.get(p).unwrap().strings.get(super::DEFAULT_SOUND_SET).is_none());
+        assert!(!super::handle_message_set_sound_set_message(
+            &mut w,
+            crate::OBJECT_INVALID,
+            "ss_a"
+        ));
     }
 
     /// The function is `CCCreature`'s: for another object, or none, nothing is stored nor loaded.
