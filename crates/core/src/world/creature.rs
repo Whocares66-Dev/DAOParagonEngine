@@ -2450,6 +2450,78 @@ mod tests {
         }
     }
 
+    /// `ScriptCommand::GETCREATURERACIALTYPE` (0x0065A590): the answer starts at -1 (`OR ESI,-1` at 0x0065A59D) and only a
+    /// creature (slot +0x10 at 0x0065A5CE non-null) replaces it, so a placeable, an item, an area or the module answers -1,
+    /// a race in its state or not.
+    #[test]
+    fn getcreatureracialtype_0x0065a590_an_object_not_a_creature_answers_minus_one() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        let item = w.add(ObjectType::Item, "i", "i", area, Vec3::ZERO);
+        for o in [p, item, area, w.module()] {
+            w.get_mut(o).unwrap().state.insert("race", 3);
+            assert_eq!(call(&mut w, c, GET_CREATURE_RACIAL_TYPE, &[O(o)]), [I(-1)], "{o}");
+        }
+    }
+
+    /// `ScriptCommand::GETCREATURERACIALTYPE` (0x0065A590): an id `GetGameObjectById` (0x005D5840) does not find goes straight
+    /// to the push (`JZ` at 0x0065A5C5) with -1: a creature destroyed after its race was set, one never made, the invalid id.
+    #[test]
+    fn getcreatureracialtype_0x0065a590_an_id_naming_nothing_answers_minus_one() {
+        let mut w = World::default();
+        let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
+        let gone = w.add(ObjectType::Creature, "g", "g", w.module(), Vec3::ZERO);
+        call(&mut w, c, SET_CREATURE_RACIAL_TYPE, &[O(gone), I(2)]);
+        w.destroy(gone);
+        for o in [gone, gone + 100, crate::OBJECT_INVALID] {
+            assert_eq!(call(&mut w, c, GET_CREATURE_RACIAL_TYPE, &[O(o)]), [I(-1)], "{o}");
+        }
+    }
+
+    /// `ScriptCommand::GETCREATURERACIALTYPE` (0x0065A590) pushes exactly one int (0x0065A5E4) on every path past the pop.
+    #[test]
+    fn getcreatureracialtype_0x0065a590_pushes_exactly_one_int() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let c = creature_with_stats(&mut w);
+        let bare = w.add(ObjectType::Creature, "b", "b", area, Vec3::ZERO);
+        let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        for o in [c, bare, p, area, crate::OBJECT_INVALID] {
+            let stack = call(&mut w, c, GET_CREATURE_RACIAL_TYPE, &[O(o)]);
+            assert_eq!(stack.len(), 1, "{o}");
+            assert!(matches!(stack[0], I(_)), "{o}");
+        }
+    }
+
+    /// `ScriptCommand::GETCREATURERACIALTYPE` (0x0065A590): a failed object pop (`JNZ` at 0x0065A5A7 not taken) fails the
+    /// command (-0x27F, 0x0065A5A9).
+    #[test]
+    fn getcreatureracialtype_0x0065a590_a_failed_pop_fails() {
+        use crate::vm::machine::{Machine, Op, Script};
+        let mut w = World::default();
+        let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
+        for bad in [I(1), Value::Float(1.0)] {
+            let ops = vec![
+                Op::Const(bad),
+                Op::Action {
+                    command: GET_CREATURE_RACIAL_TYPE,
+                    args: 1,
+                },
+                Op::Retn,
+            ];
+            let script = std::sync::Arc::new(Script::assemble("test", ops));
+            let mut machine = Machine::default();
+            machine.caller = c;
+            assert!(
+                machine
+                    .run(&script, &mut crate::vm::functions::Functions::new(&mut w))
+                    .is_err()
+            );
+        }
+    }
+
     /// `CCCreature::SetRacialType` (0x006A7D50) passes the race through unchecked (`PUSH EBX` at 0x006A7D6A and 0x006A7D83):
     /// a number no race table has, a negative one included, is what `GetRacialType` (0x006A7D90) reads back.
     #[test]
