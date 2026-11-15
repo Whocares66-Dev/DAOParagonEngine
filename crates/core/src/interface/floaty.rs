@@ -3509,6 +3509,78 @@ mod tests {
         assert!(layer.find(c, Kind::Message).is_none(), "not shown");
     }
 
+    /// [`near_focus_host`] with a shown placeable of the hero's area at the layout's point.
+    fn near_focus_placeable() -> (Host, u32) {
+        let (mut h, _) = near_focus_host();
+        let hero = h.w.hero();
+        let area = h.w.get(hero).unwrap().area;
+        let p = h.w.add(ObjectType::Placeable, "chest", "", area, Vec3::ZERO);
+        crate::party::set_visible(&mut h.w, p, true, 0.0, 0.0);
+        (h, p)
+    }
+
+    /// `CCPlaceable::HandleMessage_DisplayFloatyMessage` (0x0074BE30, `PUSH 0x4` at 0x0074BE3F): whatever style the message
+    /// carries, the placeable's floaty is a description.
+    #[test]
+    fn handle_message_display_floaty_message_0x0074be30_a_placeables_message_is_a_description() {
+        for style in [0, STYLE_HIT, STYLE_CRITICAL, STYLE_AMBIENT, STYLE_DESCRIPTION] {
+            let (mut h, p) = near_focus_placeable();
+            let layer = display_floaty_message(&mut h, p, "Locked", style, 7, 3.0);
+            let id = layer.find(p, Kind::Message).expect("the placeable's floaty");
+            assert_eq!(layer.floaties[&id].style, STYLE_DESCRIPTION, "sent as {style}");
+            assert_eq!(layer.batch.message_styles, [STYLE_DESCRIPTION], "sent as {style}");
+        }
+    }
+
+    /// 0x0074BE30: the message's text (+8, 0x0074BE41), colour (+0x28, 0x0074BE37) and duration (+0x2C, 0x0074BE34) are
+    /// passed on as they are, with the placeable as the owner (`PUSH ECX` at 0x0074BE45).
+    #[test]
+    fn handle_message_display_floaty_message_0x0074be30_passes_the_text_colour_and_duration() {
+        let (mut h, p) = near_focus_placeable();
+        let layer = display_floaty_message(&mut h, p, "Locked", 0, 0x00AB_CDEF, 4.5);
+        let id = layer.find(p, Kind::Message).expect("the placeable's floaty");
+        assert_eq!(layer.floaties[&id].owner, p);
+        assert_eq!(layer.batch.message_strings, ["Locked"]);
+        assert_eq!(layer.batch.message_colours, [0x00AB_CDEF]);
+        assert_eq!(layer.batch.message_durations, [4.5]);
+    }
+
+    /// 0x0074BE30 has no test before its `AddMessageFloaty` (0x0063FAF0): a hit sent to a placeable is shown with both damage
+    /// number options off, where a creature's (0x006A73E0) is dropped. Being a description, a second while the first stands
+    /// is refused (`HasDescriptionFloaty` 0x0063C320).
+    #[test]
+    fn handle_message_display_floaty_message_0x0074be30_no_option_filters_a_placeables_message() {
+        let (mut h, p) = near_focus_placeable();
+        let options = Choices::default();
+        assert!(!options.party_numbers && !options.hostile_numbers);
+        let layer = display_floaty_message(&mut h, p, "Hit", STYLE_HIT, 7, 3.0);
+        assert!(layer.find(p, Kind::Message).is_some(), "a placeable's hit is shown");
+
+        let (mut h, c) = near_focus_host();
+        let layer = display_floaty_message(&mut h, c, "Hit", STYLE_HIT, 7, 3.0);
+        assert!(
+            layer.find(c, Kind::Message).is_none(),
+            "a creature's hit is not, the options off"
+        );
+
+        let (mut h, p) = near_focus_placeable();
+        let mut layer = display_floaty_message(&mut h, p, "One", 0, 7, 3.0);
+        let requests = vec![FloatyRequest::Message {
+            object: p,
+            text: "Two".into(),
+            style: 0,
+            colour: 7,
+            duration: 3.0,
+        }];
+        layer.requests_taken(&h, &Choices::default(), requests);
+        let mine = layer
+            .floaties
+            .values()
+            .filter(|f| f.owner == p && f.kind == Kind::Message)
+            .count();
+        assert_eq!(mine, 1, "one description at a time");
+    }
+
     /// `CCParty::Remove` (0x006377E0) destroys the removed member's offscreen-indicator floaty (`RemoveFloaty` 0x0069E4C0 at
     /// 0x0063793D); the members left keep theirs.
     #[test]
