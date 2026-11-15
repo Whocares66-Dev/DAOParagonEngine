@@ -4957,7 +4957,7 @@ pub fn add_to_object_lists(world: &mut World, object: u32, area: u32) {
 }
 
 /// The events the host's effect pictures follow, as the exe makes and stops them at the moment (no walk of the held effects each
-/// frame): each picture stopped and each object's activity changed. The host takes both lists.
+/// frame): each picture stopped, each object's activity changed and each held picture started. The host takes every list.
 #[derive(Clone, Debug, Default)]
 pub struct Pictures {
     /// Visual effects whose picture stops while the effect is taken off or kept (the holder and the effect's id): the remove
