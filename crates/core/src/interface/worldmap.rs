@@ -3689,6 +3689,106 @@ mod tests {
         );
     }
 
+    /// A GUI-mode world with the given maps, the first the primary.
+    fn travel_world(maps: Vec<MapDef>) -> World {
+        let mut w = World::default();
+        let primary = maps[0].tag.clone();
+        w.add_world_maps(maps);
+        w.interface.game_mode = GameMode::Gui;
+        w.interface.world_map.primary = w.by_tag(&primary, 0).unwrap();
+        w.take_due_events_for_test();
+        w
+    }
+
+    fn begin_travels(w: &mut World) -> Vec<EventData> {
+        w.take_due_events_for_test()
+            .into_iter()
+            .filter(|e| e.kind == BEGIN_TRAVEL)
+            .collect()
+    }
+
+    /// 0x00700CE8..0x00700CEF: with no primary map (the attribute at +0x68 is null) the function returns at once: no event,
+    /// nothing set.
+    #[test]
+    fn begin_travel_from_area_transition_0x00700ca0_does_nothing_without_a_primary_map() {
+        let mut w = travel_world(vec![fixture_map(
+            "wm_a",
+            vec![fixture_pin("a_camp", "camp"), fixture_pin("a_lot", "lot")],
+        )]);
+        w.interface.world_map.primary = OBJECT_INVALID;
+        assert!(!w.world_map_travel("camp", 1));
+        assert!(begin_travels(&mut w).is_empty());
+        assert_eq!(w.interface.world_map.travel.destination, OBJECT_INVALID);
+        assert_eq!(w.interface.world_map.last_pin_clicked, 0);
+    }
+
+    /// 0x007C5EE0 (called at 0x00700D29): the destination is the pin at the index of the primary map's list; at the list's
+    /// length or past it there is none, and 0x00700D38 skips the event.
+    #[test]
+    fn begin_travel_from_area_transition_0x00700ca0_sends_nothing_at_or_past_the_end_of_the_pins() {
+        let mut w = travel_world(vec![fixture_map(
+            "wm_a",
+            vec![fixture_pin("a_camp", "camp"), fixture_pin("a_lot", "lot")],
+        )]);
+        assert!(!w.world_map_travel("camp", 2));
+        assert!(begin_travels(&mut w).is_empty());
+        assert_eq!(w.interface.world_map.travel.destination, OBJECT_INVALID);
+        assert!(w.world_map_travel("camp", 1));
+        let sent = begin_travels(&mut w);
+        assert_eq!(sent.len(), 1, "one event per click");
+        assert_eq!(sent[0].strings[1], "lot");
+    }
+
+    /// 0x007C5E30 (called at 0x00700D11): the source is the FIRST pin of the primary map whose area equals the string.
+    #[test]
+    fn begin_travel_from_area_transition_0x00700ca0_takes_the_first_pin_of_the_source_string() {
+        let mut first = fixture_pin("a_camp1", "camp");
+        first.terrain = 5;
+        let mut second = fixture_pin("a_camp2", "camp");
+        second.terrain = 6;
+        let mut w = travel_world(vec![fixture_map(
+            "wm_a",
+            vec![first, second, fixture_pin("a_lot", "lot")],
+        )]);
+        let first = w.by_tag("a_camp1", 0).unwrap();
+        assert!(w.world_map_travel("camp", 2));
+        let sent = begin_travels(&mut w);
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].objects, [first]);
+        assert_eq!(sent[0].ints[0], 5);
+        assert_eq!(sent[0].strings[0], "camp");
+    }
+
+    /// 0x00700D0A..0x00700D29: both lookups are on the primary map (+0x68): the index is into its list, and a pin of the
+    /// source's string on another map is not found (the empty location is sent, 0x00700D32).
+    #[test]
+    fn begin_travel_from_area_transition_0x00700ca0_reads_only_the_primary_map() {
+        let mut w = travel_world(vec![
+            fixture_map("wm_b", vec![fixture_pin("b_lot", "lot"), fixture_pin("b_den", "den")]),
+            fixture_map("wm_a", vec![fixture_pin("a_camp", "camp"), fixture_pin("a_red", "red")]),
+        ]);
+        let b_den = w.by_tag("b_den", 0).unwrap();
+        assert!(w.world_map_travel("camp", 1));
+        let sent = begin_travels(&mut w);
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].strings[..2], ["", "den"]);
+        assert_eq!(sent[0].objects, [OBJECT_INVALID]);
+        assert_eq!(w.interface.world_map.travel.destination, b_den);
+    }
+
+    /// 0x00700D2E..0x00700D3E: the source's absence never stops the travel; the event goes out with the empty location.
+    #[test]
+    fn begin_travel_from_area_transition_0x00700ca0_travels_with_no_source_pin() {
+        let mut w = travel_world(vec![fixture_map("wm_a", vec![fixture_pin("a_lot", "lot")])]);
+        assert!(w.world_map_travel("nowhere", 0));
+        let sent = begin_travels(&mut w);
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].target, w.module());
+        assert_eq!(sent[0].strings, ["", "lot", ""]);
+        assert_eq!(sent[0].ints[0], 0);
+        assert_eq!(sent[0].objects, [OBJECT_INVALID]);
+    }
+
     /// `WorldMap::ApplyLoadedMaps` 0x00701120: setting the secondary refreshes the player pins (SetWorldMapSecondary ->
     /// RefreshPlayerPins), so the secondary map's player pin is the pin of the hero's area.
     #[test]
