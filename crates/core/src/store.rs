@@ -1213,4 +1213,48 @@ mod tests {
         assert!(result.is_ok());
         assert_eq!(stack, [Value::Int(77)]);
     }
+
+    #[test]
+    fn get_store_mark_up_and_mark_down_push_the_max_buy_price() {
+        for command in [GET_STORE_MARK_UP, GET_STORE_MARK_DOWN] {
+            for limit in [300, -1] {
+                let mut s = scene(stock_of(&[], |d| {
+                    d.gold = 500;
+                    d.max_buy_price = limit;
+                }));
+                let store = s.store;
+                let (result, stack) = run(&mut s.world, command, 1, &[Value::Object(store)]);
+                assert!(result.is_ok());
+                // The store's mark-up is 150 and its mark-down 25: neither is what is pushed.
+                assert_eq!(stack, [Value::Int(limit)], "command {command}");
+            }
+        }
+    }
+
+    #[test]
+    fn get_store_mark_up_and_mark_down_of_a_non_store_or_no_object_push_one_hundred() {
+        let mut s = priced_store();
+        let hero = s.hero;
+        for command in [GET_STORE_MARK_UP, GET_STORE_MARK_DOWN] {
+            for o in [hero, OBJECT_INVALID, 987_654] {
+                let (result, stack) = run(&mut s.world, command, 1, &[Value::Object(o)]);
+                assert!(result.is_ok());
+                assert_eq!(stack, [Value::Int(100)], "command {command}, object {o}");
+            }
+        }
+    }
+
+    #[test]
+    fn get_store_mark_up_and_mark_down_with_no_object_to_pop_fail_and_push_nothing() {
+        let mut s = priced_store();
+        for command in [GET_STORE_MARK_UP, GET_STORE_MARK_DOWN] {
+            for cells in [vec![], vec![Value::Int(7)], vec![Value::String("store".into())]] {
+                let (result, stack) = run(&mut s.world, command, 1, &cells);
+                assert!(result.is_err());
+                assert!(stack.len() <= cells.len(), "nothing pushed");
+                assert!(!stack.contains(&Value::Int(300)));
+                assert!(!stack.contains(&Value::Int(100)));
+            }
+        }
+    }
 }
