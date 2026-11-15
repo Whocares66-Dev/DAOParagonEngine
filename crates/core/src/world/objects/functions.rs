@@ -80,7 +80,7 @@ const FIELDS: &[(u16, u16, &str, i32)] = &[
     (GET_TRAP_DETECTION_DIFFICULTY, 0, "trap_detection_difficulty", 0),
     (PRINT_INTEGER, 416, "trap_detected", 0),
     (PRINT_INTEGER, 751, "plot_giver", 0),
-    // SetPlaceableHealth 0x0065A250 (CCPlaceable 0x0074E8E0: +0x66C stored with no clamp to the maximum; the death side for a value of 0 or less).
+    // SetPlaceableHealth 0x0065A250 (`Functions::set_health`: the object's slot 0x124, a creature's or a placeable's).
     (PRINT_INTEGER, 234, "health", 0),
     // Whether a conversation is set on it (the template's, which the host says; ForScript_HasConversation 0x00A29F60 reads the byte +0x21).
     (HAS_CONVERSATION, 0, "has_conversation", 0),
@@ -182,6 +182,27 @@ impl Functions<'_> {
         }
     }
 
+    /// `ScriptCommand::SETHEALTH` (0x0065A250), SetPlaceableHealth: the object found by `GetObjectById` (an area, the module
+    /// or the party none), its slot 0x124 called with the value's low 16 bits sign-extended (`MOVSX ECX, word` at 0x0065A298)
+    /// and the flag 1 (0x0065A2A5). A creature's is `CCCreature::SetCurrentHealth` (0x006A7DD0): property 7's current, which
+    /// kills at 0 as any health change does; a placeable's `CCPlaceable::SetCurrentHealth` (0x0074E8E0). Any other object's
+    /// health is not read by slot 0x120 (`properties::health_of`), so nothing is kept for it.
+    pub fn set_health(&mut self, o: u32, value: i32) {
+        let value = i32::from(value as i16); // 0x0065A298
+        match self.world.object(o).map(|x| x.kind) {
+            Some(ObjectType::Creature) => {
+                self.set_property(
+                    o,
+                    crate::combat::HEALTH,
+                    crate::world::properties::CURRENT,
+                    value as f32,
+                );
+            }
+            Some(ObjectType::Placeable) => self.set_placeable_current_health(o, value),
+            _ => {}
+        }
+    }
+
     /// An object, place and space function by its number (one `arity` lists).
     pub(crate) fn object_function(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
         let refused = |w: &crate::world::World, o: u32| {
@@ -236,7 +257,7 @@ impl Functions<'_> {
             if key == PLACEABLE_STATE {
                 self.set_placeable_state(o, v);
             } else if key == "health" {
-                self.set_placeable_current_health(o, v);
+                self.set_health(o, v);
             } else if let Some(o) = self.world.get_mut(o) {
                 o.state.insert(key, v);
             }
@@ -4463,5 +4484,179 @@ mod set_destroyable_tests {
         let stack = run(&mut w, Value::Object(p), Value::Int(0)).unwrap();
         assert_eq!(stack, [Value::Int(5)]);
         assert_eq!(is_destroyable(&mut w, p), [Value::Int(0)]);
+    }
+}
+
+/// `ScriptCommand::SETHEALTH` (0x0065A250), SetPlaceableHealth: the object found by `GetObjectById` (0x005D5BE0), its slot
+/// 0x124 called with the value's low 16 bits and the flag 1; nothing pushed.
+#[cfg(test)]
+mod set_health_tests {
+    use crate::combat::HEALTH;
+    use crate::effects::DURATION_DEATH;
+    use crate::math::Vec3;
+    use crate::script_commands::{GET_HEALTH, SET_PLACEABLE_HEALTH};
+    use crate::test_support::{call, creature, world};
+    use crate::world::properties::{BASE, CURRENT, Kind, Row, Rows};
+    use crate::{Functions, Machine, OBJECT_INVALID, ObjectType, Op, Script, Value, World};
+    use std::sync::Arc;
+
+    /// A world whose health is a depletable from 0 to 999, and a creature at 50 of 50.
+    fn creature_world() -> (World, u32, u32) {
+        let (mut w, area) = world();
+        let mut rows = Rows::new();
+        rows.insert(
+            HEALTH,
+            Row {
+                kind: Kind::Depletable,
+                min: 0.0,
+                max: 999.0,
+                link: 0,
+                regen: 0,
+                regen_combat: 0,
+            },
+        );
+        w.property_rows = Some(Arc::new(rows));
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        let mut f = Functions::new(&mut w);
+        f.set_property(c, HEALTH, BASE, 50.0);
+        f.set_property(c, HEALTH, CURRENT, 50.0);
+        (w, area, c)
+    }
+
+    fn set_health(w: &mut World, o: u32, v: i32) -> Vec<Value> {
+        let hero = w.hero();
+        call(w, hero, SET_PLACEABLE_HEALTH, &[Value::Object(o), Value::Int(v)])
+    }
+
+    fn get_health(w: &mut World, o: u32) -> Vec<Value> {
+        let hero = w.hero();
+        call(w, hero, GET_HEALTH, &[Value::Object(o)])
+    }
+
+    fn death_effects(w: &World, o: u32) -> usize {
+        w.get(o)
+            .unwrap()
+            .effects
+            .iter()
+            .filter(|e| e.duration_type == DURATION_DEATH)
+            .count()
+    }
+
+    fn interactive(w: &World, o: u32) -> bool {
+        w.get(o).unwrap().state.get("interactive").is_none_or(|&v| v != 0)
+    }
+
+    /// 0x0074E92F: a placeable's +0x66C is the value, with no clamp to its maximum.
+    #[test]
+    fn set_health_stores_a_placeables_health_unclamped() {
+        let (mut w, area) = world();
+        let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        w.get_mut(p).unwrap().state.insert("max_health", 10);
+        assert_eq!(set_health(&mut w, p, 25), []);
+        assert_eq!(get_health(&mut w, p), [Value::Int(25)]);
+        assert!(interactive(&w, p));
+    }
+
+    /// 0x0074E8EA..0x0074E905: at 0 or less, an empty placeable is made not interactive; one holding an item stays so.
+    #[test]
+    fn set_health_to_0_makes_an_empty_placeable_not_interactive() {
+        let (mut w, area) = world();
+        let empty = w.add(ObjectType::Placeable, "e", "e", area, Vec3::ZERO);
+        let full = w.add(ObjectType::Placeable, "f", "f", area, Vec3::ZERO);
+        let item = w.add(ObjectType::Item, "i", "i", area, Vec3::ZERO);
+        w.get_mut(full).unwrap().inventory.push(item);
+        set_health(&mut w, empty, 0);
+        set_health(&mut w, full, -3);
+        assert!(!interactive(&w, empty));
+        assert!(interactive(&w, full));
+        assert_eq!(get_health(&mut w, full), [Value::Int(-3)]);
+    }
+
+    /// `CCCreature::SetCurrentHealth` (0x006A7DD0): property 7's current, which GetHealth reads; alive above 0.
+    #[test]
+    fn set_health_sets_a_creatures_current_health() {
+        let (mut w, _, c) = creature_world();
+        set_health(&mut w, c, 30);
+        assert_eq!(get_health(&mut w, c), [Value::Int(30)]);
+        assert_eq!(Functions::new(&mut w).property(c, HEALTH, BASE), Some(50.0));
+        assert!(!w.creature_dead(c));
+        assert_eq!(death_effects(&w, c), 0);
+    }
+
+    /// The flag 1 (0x0065A2A5) into `SetCurrent`: a creature set to 0 dies, its death effect applied.
+    #[test]
+    fn set_health_to_0_kills_a_creature() {
+        let (mut w, _, c) = creature_world();
+        set_health(&mut w, c, 0);
+        assert!(w.creature_dead(c));
+        assert_eq!(death_effects(&w, c), 1);
+    }
+
+    /// `MOVSX ECX, word` at 0x0065A298: the low 16 bits, sign-extended: 65537 is 1, 40000 is -25536.
+    #[test]
+    fn set_health_takes_the_values_low_16_bits() {
+        let (mut w, area, c) = creature_world();
+        let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        set_health(&mut w, p, 65537);
+        assert_eq!(get_health(&mut w, p), [Value::Int(1)]);
+        set_health(&mut w, p, 40000);
+        assert_eq!(get_health(&mut w, p), [Value::Int(-25536)]);
+        set_health(&mut w, c, 65537);
+        assert_eq!(get_health(&mut w, c), [Value::Int(1)]);
+        assert!(!w.creature_dead(c));
+        set_health(&mut w, c, 40000);
+        assert!(w.creature_dead(c));
+    }
+
+    /// 0x0065A296: `GetObjectById` answers null for an area, the module and the party: nothing stored.
+    #[test]
+    fn set_health_leaves_an_area_the_module_and_the_party_alone() {
+        let (mut w, area) = world();
+        let module = w.module();
+        let party = w.add(ObjectType::Party, "party", "party", OBJECT_INVALID, Vec3::ZERO);
+        for o in [area, module, party] {
+            assert_eq!(set_health(&mut w, o, 0), [], "{o}");
+            let x = w.get(o).unwrap();
+            assert!(!x.state.contains_key("health"), "{o}");
+            assert!(!x.state.contains_key("interactive"), "{o}");
+        }
+    }
+
+    /// 0x0065A2AC: an id not found changes nothing, and the call succeeds with nothing pushed.
+    #[test]
+    fn set_health_does_nothing_for_an_id_not_there() {
+        let (mut w, _, c) = creature_world();
+        assert_eq!(set_health(&mut w, c + 1000, 0), []);
+        assert_eq!(get_health(&mut w, c), [Value::Int(50)]);
+    }
+
+    /// 0x0065A25D, 0x0065A27C: the object popped first, then the int, nothing pushed, the stack below left alone; with
+    /// the int on top the object's pop fails and the call with it (0x0065A264).
+    #[test]
+    fn set_health_pops_the_object_then_the_int() {
+        let (mut w, area) = world();
+        let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        let run = |w: &mut World, top: Value, under: Value| {
+            let ops = vec![
+                Op::Const(Value::Int(5)),
+                Op::Const(under),
+                Op::Const(top),
+                Op::Action {
+                    command: SET_PLACEABLE_HEALTH,
+                    args: 2,
+                },
+                Op::Retn,
+            ];
+            let script = Arc::new(Script::assemble("test", ops));
+            let mut machine = Machine::default();
+            machine.caller = w.hero();
+            let ran = machine.run(&script, &mut Functions::new(w));
+            ran.map(|_| machine.stack().to_vec())
+        };
+        assert!(run(&mut w, Value::Int(7), Value::Object(p)).is_err());
+        assert_eq!(get_health(&mut w, p), [Value::Int(0)]);
+        let stack = run(&mut w, Value::Object(p), Value::Int(7)).unwrap();
+        assert_eq!(stack, [Value::Int(5)]);
+        assert_eq!(get_health(&mut w, p), [Value::Int(7)]);
     }
 }
