@@ -215,11 +215,17 @@ mod tests {
     fn each_hits_object_is_given_the_near_target_and_added_once() {
         assert_eq!(NEAR_FADE_ALPHA, 0.05);
         let mut near = holding(&[(3, (0.5, 1.0)), (4, (0.5, 1.0))]);
-        pass(&mut near, 0.0, GameMode::Explore, &[4, 5, 5, 4]);
+        let dt = 0.05;
+        let step = NEAR_FADE_RATE * dt;
+        let written = pass(&mut near, dt, GameMode::Explore, &[4, 5, 5, 4]);
+        assert_eq!(
+            written,
+            [(3, 0.5, 0.5 + step), (4, 0.5, 0.5 - step), (5, 1.0, 1.0 - step)]
+        );
         assert_eq!(near.alphas.len(), 3);
         assert_eq!(near.alphas[&3].1, 1.0);
-        assert_eq!(near.alphas[&4], (0.5, NEAR_FADE_ALPHA));
-        assert_eq!(near.alphas[&5], (1.0, NEAR_FADE_ALPHA));
+        assert_eq!(near.alphas[&4].1, NEAR_FADE_ALPHA);
+        assert_eq!(near.alphas[&5], (1.0 - step, NEAR_FADE_ALPHA));
     }
 
     /// 0x006C4216-0x006C4231 and the compare at 0x006C42E4: the step is 5 a second (0x00C038EC) times dt; an alpha over
