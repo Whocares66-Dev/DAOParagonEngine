@@ -707,4 +707,74 @@ mod tests {
         };
         assert!(other.is_held_or_non_visual_effect());
     }
+
+    /// How near two blended floats must be: the exe's mean is x87 arithmetic, the port's f32.
+    const MEAN_NEAR: f32 = 1e-5;
+
+    /// AccumulateWeightedFloat (0x00810E30): the accumulated value at its total weight and the new one at its weight give
+    /// (accum W + v w) / (W + w).
+    #[test]
+    fn accumulate_weighted_float_0x00810e30_gives_the_weighted_mean() {
+        let v = blend_value(tag::BIRTH_RATE, [2.0, 0.0, 0.0, 0.0], [8.0, 0.0, 0.0, 0.0], 1.0, 2.0);
+        assert!((v[0] - (2.0 * 1.0 + 8.0 * 2.0) / 3.0).abs() < MEAN_NEAR, "{v:?}");
+        let v = blend_value(tag::BIRTH_RATE, [-4.0, 0.0, 0.0, 0.0], [6.0, 0.0, 0.0, 0.0], 3.0, 2.0);
+        assert!((v[0] - 0.0).abs() < MEAN_NEAR, "{v:?}");
+    }
+
+    /// AccumulateWeightedFloat (0x00810E30): equal weights blend to the midpoint; a weight three times the total so far
+    /// lands three quarters of the way.
+    #[test]
+    fn accumulate_weighted_float_0x00810e30_moves_by_the_weights_share() {
+        let half = blend_value(tag::BIRTH_RATE, [2.0, 0.0, 0.0, 0.0], [6.0, 0.0, 0.0, 0.0], 0.5, 0.5);
+        assert!((half[0] - 4.0).abs() < MEAN_NEAR, "{half:?}");
+        let most = blend_value(tag::BIRTH_RATE, [0.0, 0.0, 0.0, 0.0], [8.0, 0.0, 0.0, 0.0], 1.0, 3.0);
+        assert!((most[0] - 6.0).abs() < MEAN_NEAR, "{most:?}");
+    }
+
+    /// AccumulateWeightedFloat (0x00810E30) grows the total by the weight (0x00810E52): blended in turn, the running total
+    /// added each time, values give the weighted mean of them all, in any order.
+    #[test]
+    fn accumulate_weighted_float_0x00810e30_in_turn_gives_the_mean_of_them_all() {
+        let blend_all = |values: &[(f32, f32)]| {
+            let (mut acc, mut total) = ([0.0; 4], 0.0);
+            for &(v, w) in values {
+                acc = blend_value(tag::BIRTH_RATE, acc, [v, 0.0, 0.0, 0.0], total, w);
+                total += w;
+            }
+            acc[0]
+        };
+        let values = [(1.0, 1.0), (4.0, 2.0), (10.0, 0.5)];
+        let mean = (1.0 * 1.0 + 4.0 * 2.0 + 10.0 * 0.5) / 3.5;
+        assert!((blend_all(&values) - mean).abs() < MEAN_NEAR);
+        let reversed = [values[2], values[1], values[0]];
+        assert!((blend_all(&reversed) - mean).abs() < MEAN_NEAR);
+    }
+
+    /// AccumulateWeightedFloat (0x00810E30) blends one float: each lane of a channel is its own call, so the lanes do not
+    /// mix.
+    #[test]
+    fn accumulate_weighted_float_0x00810e30_blends_each_lane_alone() {
+        let v = blend_value(tag::BIRTH_RATE, [0.0, 10.0, -2.0, 1.0], [4.0, 10.0, 2.0, 0.0], 1.0, 1.0);
+        let want = [2.0, 10.0, 0.0, 0.5];
+        for i in 0..4 {
+            assert!((v[i] - want[i]).abs() < MEAN_NEAR, "{v:?}");
+        }
+    }
+
+    /// AccumulateWeightedFloat (0x00810E30) with no weight yet (W = 0): accum 0 + v w over w, the new value whatever the
+    /// accumulated one held.
+    #[test]
+    fn accumulate_weighted_float_0x00810e30_with_no_weight_yet_gives_the_value() {
+        let v = blend_value(
+            tag::BIRTH_RATE,
+            [100.0, -7.0, 3.0, 0.0],
+            [5.0, 1.0, 2.0, 3.0],
+            0.0,
+            0.25,
+        );
+        let want = [5.0, 1.0, 2.0, 3.0];
+        for i in 0..4 {
+            assert!((v[i] - want[i]).abs() < MEAN_NEAR, "{v:?}");
+        }
+    }
 }
