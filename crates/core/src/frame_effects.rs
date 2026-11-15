@@ -450,9 +450,32 @@ impl Float {
     }
 }
 
+/// The colour curve `CCArea::SetCurrentFrameEffects` 0x0067B1B0 puts in force for the area made current: the area's
+/// areadata curve (+0x6B8) handed to SetAreaColorCurve 0x00458990 where it names one (its length, +0x6CC, not 0); else
+/// ClearAreaColorCurve 0x00458A10 empties the area's slot 0x00C1EB18 and the frame draws the default curve
+/// (GetColorCurveTextureRef 0x004560D0). `curve` is the area's row's curve, none where the area has no row; none back is the
+/// default's.
+pub fn set_current_frame_effects_curve(curve: Option<&str>) -> Option<&str> {
+    curve.filter(|c| !c.is_empty())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 0x0067B1DA: an area whose curve has a name has that curve loaded (SetAreaColorCurve 0x00458990).
+    #[test]
+    fn an_area_naming_a_curve_has_that_curve() {
+        assert_eq!(set_current_frame_effects_curve(Some("cc_camp")), Some("cc_camp"));
+    }
+
+    /// 0x0067B1C2-0x0067B1CB: an empty curve name (+0x6CC 0), or no row at all, clears the area's slot, so the default
+    /// curve is drawn.
+    #[test]
+    fn an_area_with_no_curve_has_the_default() {
+        assert_eq!(set_current_frame_effects_curve(Some("")), None);
+        assert_eq!(set_current_frame_effects_curve(None), None);
+    }
 
     /// Ties come out reversed (0x00456900): the Fade's .arl lists da_bloom, da_hsvmatrix, da_fade and a capture of its frame
     /// draws da_fade first (dev/FRAME_EFFECTS.md, #206).

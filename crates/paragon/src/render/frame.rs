@@ -498,8 +498,8 @@ fn frame_buffer_effects_startup(
     commands.insert_resource(effects);
 }
 
-/// The level's list and the area's row as they change (0x0067B1B0 making an area current): the curve the area's, else the
-/// default (0x004560D0); the row's values on what it holds.
+/// The level's list and the area's row as they change (0x0067B1B0 making an area current): the curve core's
+/// `set_current_frame_effects_curve` names, else the default (0x004560D0); the row's values on what it holds.
 fn sync_area(
     area: Res<AreaFrameEffects>,
     grade: Res<crate::render::grade::AreaGradeSetting>,
@@ -514,11 +514,9 @@ fn sync_area(
         effects.apply_grade(grade.0.as_ref());
     }
     if grade.is_changed() {
-        effects.curve = grade
-            .0
-            .as_ref()
-            .filter(|g| !g.curve.is_empty())
-            .and_then(|g| set_area_color_curve(&install.0, &mut images, &g.curve))
+        let named = grade.0.as_ref().map(|g| g.curve.as_str());
+        effects.curve = paragon_core::frame_effects::set_current_frame_effects_curve(named)
+            .and_then(|curve| set_area_color_curve(&install.0, &mut images, curve))
             .unwrap_or_else(|| effects.default_curve.clone());
     }
 }

@@ -270,6 +270,34 @@ mod tests {
         assert!(previous.is_none());
     }
 
+    /// 0x0067B1B7-0x0067B1BD: the area made current puts its own list (+0x5F4) in g_frameBufferEffects, the list in force
+    /// before replaced, not merged: none of the area played's effects stays while the stage is current.
+    #[test]
+    fn the_stage_s_list_replaces_the_list_in_force() {
+        let stage: Frame = (vec!["da_hsvmatrix"], Some("cc_stage"));
+        let mut frame: Frame = (vec!["da_bloom", "da_fade"], Some("cc_camp"));
+        let mut previous = None;
+        make_stage_current(true, Some(&stage), &mut previous, &mut frame);
+        assert_eq!(frame.0, ["da_hsvmatrix"]);
+        assert_eq!(frame.1, Some("cc_stage"));
+    }
+
+    /// 0x0067B1CB: a stage with an empty curve name, made current over an area with one, clears the area's slot
+    /// (ClearAreaColorCurve 0x00458A10): the default is drawn, not the curve of the area played.
+    #[test]
+    fn a_stage_without_a_curve_leaves_none_of_the_area_played_s() {
+        let stage: Frame = (vec!["da_bloom"], Some(""));
+        let mut frame: Frame = (vec!["da_bloom"], Some("cc_camp"));
+        let mut previous = None;
+        make_stage_current(true, Some(&stage), &mut previous, &mut frame);
+        assert_eq!(crate::frame_effects::set_current_frame_effects_curve(frame.1), None);
+        make_stage_current(false, Some(&stage), &mut previous, &mut frame);
+        assert_eq!(
+            crate::frame_effects::set_current_frame_effects_curve(frame.1),
+            Some("cc_camp")
+        );
+    }
+
     /// Until the stage's set is made there is no stage to make current: the area played stays in force, and none is kept.
     #[test]
     fn nothing_is_made_current_before_the_stage_is_read() {
