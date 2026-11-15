@@ -1575,7 +1575,7 @@ mod tests {
         assert_eq!(get_game_mode(&mut world)[1], Value::Int(-1));
     }
 
-    /// A plot manager holding one plot, GUID "0123ABCD" and resref "plt_bears", listing the flags 3 "BEARS_MET",
+    /// A plot manager holding one plot, GUID "0123ABCD", resref "plt_bears" and PlotName strref 500, listing the flags 3 "BEARS_MET",
     /// 130 "BEARS_DEAD" and 7 "BEARS_FLED" in that order, found as `PlotManager::FindPlot`
     /// (0x0075E850) finds one.
     struct OnePlot;
@@ -1597,6 +1597,7 @@ mod tests {
                 Arc::new(crate::world::plots::PlotData {
                     guid: "0123ABCD".into(),
                     resref: "plt_bears".into(),
+                    name: 500,
                     flags: [(3, "BEARS_MET"), (130, "BEARS_DEAD"), (7, "BEARS_FLED")]
                         .iter()
                         .map(|&(id, name)| crate::world::plots::PlotFlagData {
@@ -1781,6 +1782,82 @@ mod tests {
         assert!(!run);
         assert!(
             !stack.iter().any(|v| *v == string("") || *v == string("BEARS_MET")),
+            "{stack:?}"
+        );
+    }
+
+    /// A script that pushes 7, then `arg`, then calls GetPlotName (GET_PLOT_ENTRY_NAME), with [`OnePlot`] as the plots
+    /// where `plots` is set: whether the run ended without an error, and the stack it leaves.
+    fn get_plot_name(arg: Value, plots: bool) -> (bool, Vec<Value>) {
+        use crate::vm::machine::{Op, Script};
+        let mut world = crate::world::World::default();
+        let script = Arc::new(Script::assemble(
+            "test",
+            vec![
+                Op::Const(Value::Int(7)),
+                Op::Const(arg),
+                Op::Action {
+                    command: GET_PLOT_ENTRY_NAME,
+                    args: 1,
+                },
+                Op::Retn,
+            ],
+        ));
+        let mut machine = Machine::default();
+        let mut functions = Functions::new(&mut world);
+        if plots {
+            functions.data = Some(&OnePlot);
+        }
+        let run = machine.run(&script, &mut functions).is_ok();
+        (run, machine.stack().to_vec())
+    }
+
+    /// 0x006603DD pops the one string, 0x00660462 pushes one int; the cell beneath stays.
+    #[test]
+    fn get_plot_name_0x00660390_pops_one_string_and_pushes_one_int() {
+        assert_eq!(arity(GET_PLOT_ENTRY_NAME), Some(1));
+        assert_eq!(
+            get_plot_name(string("plt_bears"), true),
+            (true, vec![Value::Int(7), Value::Int(500)])
+        );
+    }
+
+    /// 0x00660457: the id of the plot's PlotName (field 0x32D0, `Plots::GetPlotName` 0x0075C430), the plot named by resref.
+    #[test]
+    fn get_plot_name_0x00660390_answers_the_plot_names_id_by_resref() {
+        assert_eq!(get_plot_name(string("plt_bears"), true).1[1], Value::Int(500));
+    }
+
+    /// FindPlot 0x0075E850 takes the GUID first: the plot named by its GUID answers the same id.
+    #[test]
+    fn get_plot_name_0x00660390_answers_the_plot_names_id_by_guid() {
+        assert_eq!(get_plot_name(string("0123ABCD"), true).1[1], Value::Int(500));
+    }
+
+    /// 0x0075EDAE: a plot not found (the compares exact, case included) leaves the default LocString, id -1.
+    #[test]
+    fn get_plot_name_0x00660390_answers_minus_one_for_a_plot_not_found() {
+        assert_eq!(get_plot_name(string("plt_wolves"), true).1[1], Value::Int(-1));
+        assert_eq!(get_plot_name(string("PLT_BEARS"), true).1[1], Value::Int(-1));
+        assert_eq!(get_plot_name(string("0123abcd"), true).1[1], Value::Int(-1));
+    }
+
+    /// 0x0066041C/0x00660426: with no plot manager the lookup is skipped, not the push: -1.
+    #[test]
+    fn get_plot_name_0x00660390_answers_minus_one_with_no_plots() {
+        assert_eq!(
+            get_plot_name(string("plt_bears"), false),
+            (true, vec![Value::Int(7), Value::Int(-1)])
+        );
+    }
+
+    /// 0x006603F7: an argument that is not a string fails the command, nothing pushed.
+    #[test]
+    fn get_plot_name_0x00660390_fails_without_a_string() {
+        let (run, stack) = get_plot_name(Value::Float(1.0), true);
+        assert!(!run);
+        assert!(
+            !stack.contains(&Value::Int(500)) && !stack.contains(&Value::Int(-1)),
             "{stack:?}"
         );
     }
