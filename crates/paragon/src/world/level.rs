@@ -5166,7 +5166,7 @@ impl Drawing<'_, '_, '_, '_> {
                 ))
                 .or_insert_with(|| {
                     let handle = self.clips.reserve_handle();
-                    self.names.insert(&handle, &name);
+                    self.names.insert(&handle, &name, clip.length);
                     let (length, rest, install) = (clip.length, built.rest.clone(), shared.clone());
                     let waiting = crate::world::pool::spawn(move || {
                         daolib_sys::profile::on_pool(|| {
@@ -7726,7 +7726,7 @@ pub fn spawn_character(
         Ok(clip) => {
             let mut bevy_clip = crate::creature::anim::bevy_clip(&clip, &built.rest);
             crate::audio::creature_sound::add_events(&install.0, &walk_file, &mut bevy_clip);
-            let handle = clips.add(bevy_clip, &walk_file);
+            let handle = clips.add(bevy_clip, &walk_file, clip.length);
             state.walk = Some(layered(
                 &mut graph,
                 layers,
@@ -7749,7 +7749,7 @@ pub fn spawn_character(
             crate::audio::creature_sound::add_events(&install.0, f, &mut bevy_clip);
         }
         let handle = match &pause_file {
-            Some(f) => clips.add(bevy_clip, f),
+            Some(f) => clips.add(bevy_clip, f, clip.length),
             None => clips.assets.add(bevy_clip),
         };
         state.pause = Some(layered(
@@ -7806,7 +7806,7 @@ pub fn spawn_character(
                 {
                     let mut bevy_clip = crate::creature::anim::bevy_clip(&clip, &built.rest);
                     crate::audio::creature_sound::add_events(&install.0, off, &mut bevy_clip);
-                    let handle = clips.add(bevy_clip, off);
+                    let handle = clips.add(bevy_clip, off, clip.length);
                     let node = layered(
                         &mut graph,
                         layers,

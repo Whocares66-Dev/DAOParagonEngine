@@ -30,7 +30,7 @@ use daolib_sys::Index;
 use paragon_core::audio::clip_name;
 use paragon_core::audio::event::{self as sound_event, MODE_3D, MODE_CUSTOM_ROLLOFF, MODE_HEAD_RELATIVE};
 use paragon_core::audio::materials::{self as sound_tables, Materials, set_sound_materials};
-use paragon_core::audio::release_named;
+use paragon_core::audio::release_clip_attachments;
 use paragon_core::audio::voice;
 use paragon_core::audio::{FOLEY_GAP_MS, STEP_GAP_MS, gap_passed};
 use std::sync::Arc;
@@ -52,16 +52,17 @@ pub struct ClipSound {
 
 /// The names of the clips `add_events` made, by asset, written where a clip is put into the assets ([`NamedClips::add`]): a clip let go is
 /// named by its node's clip (the name `SetWeight` 0x00A605E0 gives `ReleaseClipAttachments` 0x00A603C0).
+/// Each with the game clip's length in seconds, which `ReleaseClipAttachments` reads (`GetNodeLengthByName` 0x00A5EE50).
 #[derive(Resource, Default)]
-pub struct ClipNames(std::collections::HashMap<AssetId<AnimationClip>, Arc<str>>);
+pub struct ClipNames(std::collections::HashMap<AssetId<AnimationClip>, (Arc<str>, f32)>);
 
 impl ClipNames {
-    /// Records the name of the clip `handle` holds, made by [`add_events`] for `file`.
-    pub fn insert(&mut self, handle: &Handle<AnimationClip>, file: &str) {
-        self.0.insert(handle.id(), clip_name(file));
+    /// Records the name of the clip `handle` holds, made by [`add_events`] for `file`, and the clip's `length` in seconds.
+    pub fn insert(&mut self, handle: &Handle<AnimationClip>, file: &str, length: f32) {
+        self.0.insert(handle.id(), (clip_name(file), length));
     }
 
-    fn name_of(&self, id: AssetId<AnimationClip>) -> Option<Arc<str>> {
+    fn of(&self, id: AssetId<AnimationClip>) -> Option<(Arc<str>, f32)> {
         self.0.get(&id).cloned()
     }
 }
@@ -74,10 +75,10 @@ pub struct NamedClips<'w> {
 }
 
 impl NamedClips<'_> {
-    /// Puts the clip made for `file` into the assets and records its name.
-    pub fn add(&mut self, clip: AnimationClip, file: &str) -> Handle<AnimationClip> {
+    /// Puts the clip made for `file` into the assets and records its name and its game clip's `length` in seconds.
+    pub fn add(&mut self, clip: AnimationClip, file: &str, length: f32) -> Handle<AnimationClip> {
         let handle = self.assets.add(clip);
-        self.names.insert(&handle, file);
+        self.names.insert(&handle, file, length);
         handle
     }
 }
@@ -657,7 +658,8 @@ pub fn add_placeable_events(install: &Index, file: &str, clip: &mut AnimationCli
 }
 
 /// A clip let go lets go the sounds its events kept: each fades out over 0.4 s (`AnimBase::ReleaseClipAttachments`
-/// 0x00A603C0, called from `SetWeight` 0x00A605E0 with weight 0 and from `StopClipGroup` 0x00A60740).
+/// 0x00A603C0, called from `SetWeight` 0x00A605E0 with weight 0 and from `StopClipGroup` 0x00A60740); a clip under 1 ms
+/// drops them unstopped (core's `release_clip_attachments`).
 fn release_clip_sounds(
     mut mixer: ResMut<Mixer>,
     mut voices: ResMut<Voices>,
@@ -677,12 +679,12 @@ fn release_clip_sounds(
             continue;
         };
         for node in released {
-            let name = graph.get(node).and_then(|n| match &n.node_type {
-                AnimationNodeType::Clip(clip) => names.name_of(clip.id()),
+            let named = graph.get(node).and_then(|n| match &n.node_type {
+                AnimationNodeType::Clip(clip) => names.of(clip.id()),
                 _ => None,
             });
-            if let Some(name) = name {
-                for id in release_named(&mut voice.attached, &name) {
+            if let Some((name, length)) = named {
+                for id in release_clip_attachments(&mut voice.attached, &name, length) {
                     mixer.fade_out(id, CLIP_RELEASE_FADE);
                 }
             }

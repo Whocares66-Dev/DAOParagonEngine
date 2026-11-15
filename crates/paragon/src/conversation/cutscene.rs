@@ -2610,7 +2610,8 @@ fn prepare(
                 match clip {
                     Ok(clip) => {
                         // Named, so a stop lets go the sounds it kept by its name (`ReleaseClipAttachments` 0x00A603C0).
-                        let handle = clip_assets.add(crate::creature::anim::bevy_clip(&clip, &rest.0), &file);
+                        let handle =
+                            clip_assets.add(crate::creature::anim::bevy_clip(&clip, &rest.0), &file, clip.length);
                         // Each clip on its flags' layer (creature::anim::Layers): an additive clip's keys are deltas (an
                         // eye's jitter is a few degrees about the rest, its first key the identity), put on over what the
                         // rest plays, not the pose they would be read as (the eyes rolled white); an override clip (a

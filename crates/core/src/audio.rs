@@ -1349,6 +1349,21 @@ pub fn release_named<V>(attached: &mut Vec<(std::sync::Arc<str>, V)>, name: &str
     gone.into_iter().map(|(_, v)| v).collect()
 }
 
+/// `AnimBase::ReleaseClipAttachments` (0x00A603C0): the sounds kept under the clip `name` all leave `attached` (the map's
+/// `erase` of the key at 0x00A6048F), but they are stopped (`SoundManager::StopEvent`, 0x00A60474) only where the clip's
+/// length in whole milliseconds is above 0 (`GetNodeLengthByName` 0x00A5EE50, the `JLE` at 0x00A6043F): `length_seconds`
+/// times 1000 as a double (0x00A5EEA0), truncated (`_ftol2_sse`). The sounds of a shorter clip are dropped but play on to
+/// their own end. Answers the sounds to stop, in the order they were kept.
+pub fn release_clip_attachments<V>(
+    attached: &mut Vec<(std::sync::Arc<str>, V)>,
+    name: &str,
+    length_seconds: f32,
+) -> Vec<V> {
+    let gone = release_named(attached, name);
+    let length_ms = (f64::from(length_seconds) * 1000.0) as i32;
+    if length_ms > 0 { gone } else { Vec::new() }
+}
+
 #[cfg(test)]
 mod clip_sound_tests {
     use super::*;
@@ -1364,6 +1379,61 @@ mod clip_sound_tests {
         assert_eq!(release_named(&mut attached, "mh_walk"), vec![1, 3]);
         assert_eq!(attached, vec![(idle, 2)]);
         assert!(release_named(&mut attached, "mh_walk").is_empty());
+    }
+
+    fn kept() -> Vec<(std::sync::Arc<str>, u32)> {
+        let (walk, idle) = (clip_name("mh_walk"), clip_name("mh_idle"));
+        vec![(walk.clone(), 1), (idle, 2), (walk, 3)]
+    }
+
+    /// `ReleaseClipAttachments` (0x00A603C0, the erase at 0x00A6048F): every sound under the clip's name leaves the kept sounds,
+    /// whatever the clip's length; the others' stay.
+    #[test]
+    fn release_clip_attachments_0x00a603c0_erases_the_clips_sounds_at_any_length() {
+        for length in [1.0, 0.0, -1.0] {
+            let mut attached = kept();
+            release_clip_attachments(&mut attached, "mh_walk", length);
+            assert_eq!(attached, vec![(clip_name("mh_idle"), 2)], "length {length}");
+        }
+    }
+
+    /// 0x00A603C0: a clip with length above 0 ms (the JLE at 0x00A6043F) has its sounds stopped (StopEvent at 0x00A60474), in the
+    /// order they were kept.
+    #[test]
+    fn release_clip_attachments_0x00a603c0_stops_a_clips_sounds_in_order() {
+        let mut attached = kept();
+        assert_eq!(release_clip_attachments(&mut attached, "mh_walk", 1.5), vec![1, 3]);
+    }
+
+    /// 0x00A603C0: a clip of 0 ms or less has its sounds dropped unstopped: they play on.
+    #[test]
+    fn release_clip_attachments_0x00a603c0_stops_nothing_of_a_clip_without_length() {
+        for length in [0.0, -1.0] {
+            let mut attached = kept();
+            assert!(
+                release_clip_attachments(&mut attached, "mh_walk", length).is_empty(),
+                "length {length}"
+            );
+            assert_eq!(attached.len(), 1);
+        }
+    }
+
+    /// `GetNodeLengthByName` (0x00A5EE50): seconds times 1000 (0x00A5EEA0), truncated (`_ftol2_sse`). A clip under 1 ms is 0 ms
+    /// and stops nothing; one of 1 ms stops its sounds.
+    #[test]
+    fn release_clip_attachments_0x00a603c0_truncates_the_length_to_whole_milliseconds() {
+        let mut attached = kept();
+        assert!(release_clip_attachments(&mut attached, "mh_walk", 0.0009).is_empty());
+        let mut attached = kept();
+        assert_eq!(release_clip_attachments(&mut attached, "mh_walk", 0.001), vec![1, 3]);
+    }
+
+    /// 0x00A603C0 (0x00A6042D): a clip with nothing kept under its name does nothing.
+    #[test]
+    fn release_clip_attachments_0x00a603c0_of_a_clip_with_nothing_kept_does_nothing() {
+        let mut attached = kept();
+        assert!(release_clip_attachments(&mut attached, "mh_run", 1.0).is_empty());
+        assert_eq!(attached, kept());
     }
 }
 
