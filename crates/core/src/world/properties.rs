@@ -4476,6 +4476,68 @@ mod tests {
         assert_eq!((health(&w, c), mana(&w, c)), (16.0, 59.0));
     }
 
+    /// `CCCreatureStats::RegenerateAll` (0x00795BA0) given 0 (out of combat): each depletable's step (slot +0x34,
+    /// `CreaturePropertyDepletable::Regenerate` 0x0079CAD0) adds its NonCombatEffect's total; the CombatEffect's is not read.
+    #[test]
+    fn regenerate_all_0x00795ba0_out_of_combat_steps_by_the_non_combat_effect() {
+        let rows = update_regeneration_rows();
+        let rates = [(HEALTH_REGEN, 3.0), (HEALTH_REGEN_COMBAT, 40.0)];
+        let (mut w, c) = update_regeneration_creature(&rows, 10.0, 50.0, &rates);
+        update_regeneration(&mut w, c, 3.5);
+        assert_eq!(health(&w, c), 13.0);
+    }
+
+    /// `CCCreatureStats::RegenerateAll` (0x00795BA0) given 1 (in combat): each depletable's step adds its CombatEffect's
+    /// total; the NonCombatEffect's is not read.
+    #[test]
+    fn regenerate_all_0x00795ba0_in_combat_steps_by_the_combat_effect() {
+        let rows = update_regeneration_rows();
+        let rates = [(HEALTH_REGEN, 40.0), (HEALTH_REGEN_COMBAT, 3.0)];
+        let (mut w, c) = update_regeneration_creature(&rows, 10.0, 50.0, &rates);
+        w.get_mut(c).unwrap().state.insert("combat_state", 1);
+        update_regeneration(&mut w, c, 2.5);
+        assert_eq!(health(&w, c), 13.0);
+    }
+
+    /// `CCCreatureStats::RegenerateAll` (0x00795BA0) steps every property of the array in one call: health and mana or
+    /// stamina both gain their own regeneration's total, each current kept within its total (AddCurrent 0x0079C4A0 through
+    /// SetCurrent 0x0079C8D0).
+    #[test]
+    fn regenerate_all_0x00795ba0_steps_every_depletable_within_its_limits() {
+        let rows = update_regeneration_rows();
+        let rates = [(HEALTH_REGEN, 4.0), (MANA_REGEN, 30.0)];
+        let (mut w, c) = update_regeneration_creature(&rows, 10.0, 90.0, &rates);
+        update_regeneration(&mut w, c, 3.5);
+        assert_eq!(health(&w, c), 14.0);
+        assert_eq!(mana(&w, c), 100.0, "90 + 30 kept within the total of 100");
+    }
+
+    /// `CCCreatureStats::RegenerateAll` (0x00795BA0): an attribute's slot +0x34 is no depletable's step, so an attribute is
+    /// not moved, even one whose row names regeneration properties.
+    #[test]
+    fn regenerate_all_0x00795ba0_leaves_a_non_depletable() {
+        /// Fixture: an attribute whose row names the health's regeneration properties.
+        const ATTRIBUTE: i32 = 40;
+        let mut rows = update_regeneration_rows();
+        rows.insert(
+            ATTRIBUTE,
+            Row {
+                kind: Kind::Attribute,
+                min: -100.0,
+                max: 1000.0,
+                link: 0,
+                regen: HEALTH_REGEN,
+                regen_combat: HEALTH_REGEN_COMBAT,
+            },
+        );
+        let rates = [(HEALTH_REGEN, 4.0), (ATTRIBUTE, 20.0)];
+        let (mut w, c) = update_regeneration_creature(&rows, 10.0, 50.0, &rates);
+        update_regeneration(&mut w, c, 3.5);
+        assert_eq!(health(&w, c), 14.0);
+        assert_eq!(property(&w, c, ATTRIBUTE, BASE), 20.0);
+        assert_eq!(property_total(&w, c, ATTRIBUTE), 20.0);
+    }
+
     /// 0x0071B201 `NotifyPropertyChanged(7, old, 1)` with the health from before the steps: a negative regeneration that
     /// takes it from above 0 to 0 kills the creature (`OnHealthChanged` 0x006BC4B0, its death effect by the flag); an
     /// update with no step changes nothing.
