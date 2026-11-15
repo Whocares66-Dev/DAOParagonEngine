@@ -1507,6 +1507,8 @@ mod items_tests {
                 base_item: ARROWS,
                 stack: 1,
                 damaged: true,
+                // A template with no Tag makes an item with an empty tag (`CCItem::LoadTemplate` 0x00755820): its own here.
+                tag: "damaged_arrow_tag".into(),
                 ability: -1,
                 ..Default::default()
             },
@@ -1522,7 +1524,7 @@ mod items_tests {
         // MakeAmmunition ignores Equip's answer (0x006A08D3, then the end at 0x006A08EC): the arrows made are left unheld, not
         // destroyed, held by no one and in no slot or pack.
         let left =
-            r.w.by_tag("gen_im_arrow", 0)
+            r.w.by_tag("damaged_arrow_tag", 0)
                 .expect("the arrows made are not destroyed");
         assert!(!r.w.backpack(c).contains(&left));
         assert!(r.w.get(c).unwrap().equipped.values().all(|&i| i != left));
