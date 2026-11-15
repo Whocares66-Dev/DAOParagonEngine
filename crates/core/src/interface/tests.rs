@@ -2035,16 +2035,62 @@ fn get_party_picker_answers_the_table_name_last_stored() {
     assert_eq!(world.interface.party_picker_table, "second");
 }
 
-/// GetPartyPicker hands back a copy (`wstring_copy` at 0x0062EE37): reading it leaves the module's name as it was, and
-/// a second read gives the same name.
+/// SetPartyPickerStage with the given cells pushed (two arguments): the stack left, or the run's error.
+fn set_party_picker_stage_with(world: &mut World, pushed: Vec<Op>) -> Result<Vec<Value>, String> {
+    let mut ops = pushed;
+    ops.push(Op::Action {
+        command: SET_PARTY_PICKER_STAGE,
+        args: 2,
+    });
+    ops.push(Op::Retn);
+    let script = Arc::new(Script::assemble("test", ops));
+    let mut machine = Machine::default();
+    let mut functions = Functions::new(world);
+    machine
+        .run(&script, &mut functions)
+        .map(|_| machine.stack().to_vec())
+        .map_err(|e| e.to_string())
+}
+
+/// `ScriptCommand::SETSHAREDCHARAREANAME` 0x0065F8F0: a first cell that is no string fails StackPopString (JNZ at
+/// 0x0065F953 not taken), so the command answers -639 (0x0065F970) and fails the script, with neither name changed.
 #[test]
-fn get_party_picker_reads_without_changing_the_name() {
+fn setsharedcharareaname_0x0065f8f0_a_failed_first_pop_fails_and_sets_nothing() {
     let mut world = World::default();
-    set_party_picker_stage(&mut world, "stage", "picker");
-    let mut first = world.interface.party_picker_table.clone();
-    first.push_str("_changed");
-    assert_eq!(world.interface.party_picker_table, "picker");
-    assert_eq!(world.interface.party_picker_table.clone(), "picker");
+    set_party_picker_stage(&mut world, "old_area", "old_table");
+    assert!(set_party_picker_stage_with(&mut world, vec![s("new_table"), int(3)]).is_err());
+    assert_eq!(world.interface.party_picker_area, "old_area");
+    assert_eq!(world.interface.party_picker_table, "old_table");
+}
+
+/// A second cell that is no string fails the second StackPopString (JNZ at 0x0065F988 not taken, the jump to
+/// 0x0065F955): -639, and the area name is not set although its pop succeeded.
+#[test]
+fn setsharedcharareaname_0x0065f8f0_a_failed_second_pop_fails_and_sets_neither_name() {
+    let mut world = World::default();
+    set_party_picker_stage(&mut world, "old_area", "old_table");
+    assert!(set_party_picker_stage_with(&mut world, vec![int(3), s("new_area")]).is_err());
+    assert_eq!(world.interface.party_picker_area, "old_area");
+    assert_eq!(world.interface.party_picker_table, "old_table");
+}
+
+/// The first string popped is the area name, the second the table's (0x0065F9A2 copies local 0x24, the first pop's, for
+/// SetSharedCharAreaName; 0x0065F9D1 local 0x8, the second's, for SetSharedChar2DAName).
+#[test]
+fn setsharedcharareaname_0x0065f8f0_the_first_string_is_the_area_the_second_the_table() {
+    let mut world = World::default();
+    set_party_picker_stage_with(&mut world, vec![s("second"), s("first")]).unwrap();
+    assert_eq!(world.interface.party_picker_area, "first");
+    assert_eq!(world.interface.party_picker_table, "second");
+}
+
+/// A success answers 0 (XOR EAX,EAX at 0x0065FA1C) and pushes nothing: the cells under the two arguments are left as
+/// they were, alone.
+#[test]
+fn setsharedcharareaname_0x0065f8f0_pushes_nothing() {
+    let mut world = World::default();
+    let stack = set_party_picker_stage_with(&mut world, vec![int(7), s("table"), s("area")]).unwrap();
+    assert_eq!(stack, [Value::Int(7)]);
 }
 
 #[test]
