@@ -188,6 +188,19 @@ pub fn for_script_set_follower_locked(world: &mut World, o: u32, locked: bool) {
     }
 }
 
+/// `ScriptBackend::ForScript_SetFollowPartyLeader` (0x00632A20): the follower map's entry of the creature (party+0x2A8, found
+/// at 0x00632A47) has its follow-the-leader byte (+9) made the flag given (0x00632A75); with no entry nothing is written and
+/// none is made (0x00632A63). Both callers pass a bool: the script command its int's non-zero, a creature's load
+/// (`CCCreature::LoadFromStruct` 0x006BE980) its saved byte's (`SETNZ` at 0x006BEC7B, the CALL at 0x006BEC89, after its
+/// follower state is restored).
+pub fn for_script_set_follow_party_leader(world: &mut World, o: u32, follow: bool) {
+    if has_follower_entry(world, o)
+        && let Some(c) = world.get_mut(o)
+    {
+        c.state.insert("follow_party_leader", follow.into()); // 0x00632A75
+    }
+}
+
 /// Whether a creature is in the party's pool (+0x244, `CCParty::IsInPartyPool` 0x006316F0): the hero, or a follower with a
 /// state but INVALID (`pool`, without the walk of every object).
 pub fn in_pool(world: &World, o: u32) -> bool {
@@ -2478,9 +2491,7 @@ impl Functions<'_> {
                 // the host's to play.
                 let o = m.pop_object()?;
                 let follow = m.pop_int()? != 0;
-                if has_follower_entry(self.world, o) {
-                    self.set_state(o, "follow_party_leader", follow.into());
-                }
+                for_script_set_follow_party_leader(self.world, o, follow); // CALL 0x00632A20
             }
             // GetFollowerApproval 0x00661190 (ForScript_GetFollowerApproval 0x006341C0: the approval record of that follower id in the party's list, its approval attribute; 0 for none)
             GET_FOLLOWER_APPROVAL => {
@@ -3691,6 +3702,83 @@ mod tests {
         call(&mut w, hero, IS_FOLLOWER_LOCKED, &[O(outside)]);
         assert!(!w.get(outside).unwrap().state.contains_key("follower_locked"));
         assert!(!in_pool(&w, outside));
+    }
+
+    /// SetFollowPartyLeader (0x00632A20) on a pool member, the hero among them: the entry's follow byte (+9) is the flag,
+    /// cleared and set, which GetFollowPartyLeader (0x00632A80) answers (`MOV [EAX+9],CL` at 0x00632A75).
+    #[test]
+    fn for_script_set_follow_party_leader_0x00632a20_writes_a_pool_members_entry() {
+        let (mut w, hero, f) = hero_and_follower();
+        for o in [f, hero] {
+            for_script_set_follow_party_leader(&mut w, o, false);
+            assert_eq!(call(&mut w, hero, GET_FOLLOW_PARTY_LEADER, &[O(o)]), [I(0)]);
+            for_script_set_follow_party_leader(&mut w, o, true);
+            assert_eq!(call(&mut w, hero, GET_FOLLOW_PARTY_LEADER, &[O(o)]), [I(1)]);
+            call(&mut w, hero, SET_FOLLOW_PARTY_LEADER, &[O(o), I(0)]);
+            assert_eq!(call(&mut w, hero, GET_FOLLOW_PARTY_LEADER, &[O(o)]), [I(0)]);
+        }
+    }
+
+    /// The script command's int is a bool: any non-zero follows, stored as 1; 0 does not.
+    #[test]
+    fn for_script_set_follow_party_leader_0x00632a20_the_commands_int_is_a_bool() {
+        let (mut w, hero, f) = hero_and_follower();
+        for v in [1, -1, 256, i32::MAX, i32::MIN] {
+            call(&mut w, hero, SET_FOLLOW_PARTY_LEADER, &[O(f), I(0)]);
+            call(&mut w, hero, SET_FOLLOW_PARTY_LEADER, &[O(f), I(v)]);
+            assert_eq!(w.get(f).unwrap().state.get("follow_party_leader"), Some(&1), "{v}");
+            assert_eq!(call(&mut w, hero, GET_FOLLOW_PARTY_LEADER, &[O(f)]), [I(1)], "{v}");
+        }
+    }
+
+    /// No entry, nothing written and none made (`JZ` at 0x00632A63): a creature outside the pool, a placeable, the invalid
+    /// id and one naming nothing still answer the default 1, and the creature, joining the pool, follows on its fresh entry.
+    #[test]
+    fn for_script_set_follow_party_leader_0x00632a20_writes_nothing_without_an_entry() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let f = w.add(ObjectType::Creature, "f", "", w.module(), Vec3::ZERO);
+        let thing = w.add(ObjectType::Placeable, "p", "", w.module(), Vec3::ZERO);
+        for o in [f, thing, OBJECT_INVALID, 9999] {
+            for_script_set_follow_party_leader(&mut w, o, false);
+            call(&mut w, hero, SET_FOLLOW_PARTY_LEADER, &[O(o), I(0)]);
+            assert_eq!(call(&mut w, hero, GET_FOLLOW_PARTY_LEADER, &[O(o)]), [I(1)]);
+        }
+        for o in [f, thing] {
+            assert!(!w.get(o).unwrap().state.contains_key("follow_party_leader"));
+            assert!(!in_pool(&w, o));
+        }
+        call(&mut w, hero, SET_FOLLOWER_STATE, &[O(f), I(AVAILABLE)]);
+        assert_eq!(call(&mut w, hero, GET_FOLLOW_PARTY_LEADER, &[O(f)]), [I(1)]);
+    }
+
+    /// Only +9 is written (0x00632A75): the entry's sub-state (+4) and locked byte (+8) stay as they were.
+    #[test]
+    fn for_script_set_follow_party_leader_0x00632a20_leaves_sub_state_and_locked() {
+        let (mut w, hero, f) = hero_and_follower();
+        call(&mut w, hero, SET_FOLLOWER_SUB_STATE, &[O(f), I(7)]);
+        call(&mut w, hero, SET_FOLLOWER_LOCKED, &[O(f), I(1)]);
+        for_script_set_follow_party_leader(&mut w, f, false);
+        assert_eq!(call(&mut w, hero, GET_FOLLOWER_SUB_STATE, &[O(f)]), [I(7)]);
+        assert_eq!(call(&mut w, hero, IS_FOLLOWER_LOCKED, &[O(f)]), [I(1)]);
+        assert_eq!(call(&mut w, hero, GET_FOLLOW_PARTY_LEADER, &[O(f)]), [I(0)]);
+    }
+
+    /// A creature load (`CCCreature::LoadFromStruct` 0x006BE980) calls it (0x006BEC89) with the saved byte as a bool
+    /// (0x006BEC7B) after the saved follower state is restored: kept for a creature put in the pool, none for one left
+    /// outside (which still answers the default 1).
+    #[test]
+    fn for_script_set_follow_party_leader_0x00632a20_a_load_keeps_it_only_in_the_pool() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let pooled = w.add(ObjectType::Creature, "a", "", w.module(), Vec3::ZERO);
+        let outside = w.add(ObjectType::Creature, "b", "", w.module(), Vec3::ZERO);
+        set_follower_state(&mut w, pooled, AVAILABLE);
+        for_script_set_follow_party_leader(&mut w, pooled, false);
+        for_script_set_follow_party_leader(&mut w, outside, false);
+        assert_eq!(w.get(pooled).unwrap().state.get("follow_party_leader"), Some(&0));
+        assert_eq!(w.get(outside).unwrap().state.get("follow_party_leader"), None);
+        assert_eq!(call(&mut w, hero, GET_FOLLOW_PARTY_LEADER, &[O(outside)]), [I(1)]);
     }
 
     /// Any int is stored as given: no clamp, no mapping (0x006328D1..0x006328D5).
