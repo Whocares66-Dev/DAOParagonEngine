@@ -2130,8 +2130,10 @@ mod tests {
     /// (sin a', cos a', 0) of a' = -angle * k: 0 degrees is +Y, 90 is -X, 180 is -Y, -90 is +X (counter-clockwise from +Y).
     #[test]
     fn angle_to_vector_0x0064f260_turns_counter_clockwise_from_plus_y() {
+        // Within 1e-5: the exe's degrees-to-radians factor (0x00AF14C0) is not quite pi/180, so 90 degrees is off the axis
+        // by about 1.2e-6 and 270 by about 3.6e-6.
         let near = |[x, y, z]: [f32; 3], [ex, ey, ez]: [f32; 3]| {
-            (x - ex).abs() < 1e-6 && (y - ey).abs() < 1e-6 && (z - ez).abs() < 1e-6
+            (x - ex).abs() < 1e-5 && (y - ey).abs() < 1e-5 && (z - ez).abs() < 1e-5
         };
         assert_eq!(angle_to_vector(0.0), [-0.0, 1.0, 0.0]);
         for (degrees, expected) in [
@@ -2233,7 +2235,7 @@ mod tests {
         for ([x, y], expected) in [
             ([-1.0, 0.0], 90.0),
             ([1.0, 0.0], -90.0),
-            ([0.0, -1.0], 180.0),
+            ([-0.0, -1.0], 180.0),
             ([-2.0, 2.0], 45.0),
         ] {
             let a = vector_to_angle(x, y, 0.0);
@@ -2241,7 +2243,8 @@ mod tests {
         }
     }
 
-    /// The range is (-180, 180]: anything on the +X side of +Y is negative, never above 180.
+    /// The range is -180 to 180, not 0..360: anything on the +X side of +Y is negative. Straight back the sign is x's: the
+    /// x is negated (`FCHS` at 0x004EE576), so a +0.0 x is -0.0 to the atan2 (0x008E893A) and answers -180, a -0.0 x +180.
     #[test]
     fn vector_to_angle_0x0064f310_ranges_over_minus_180_to_180() {
         for [x, y] in [[1.0f32, 1.0], [1.0, -1.0], [0.1, -1.0], [3.0, 0.5]] {
@@ -2250,7 +2253,9 @@ mod tests {
         assert!((vector_to_angle(-1.0, -1.0, 0.0) - 135.0).abs() < 1e-3);
         assert!((vector_to_angle(1.0, -1.0, 0.0) + 135.0).abs() < 1e-3);
         let back = vector_to_angle(0.0, -1.0, 0.0);
-        assert!(back > 0.0 && back <= 180.0, "{back}");
+        assert!((back + 180.0).abs() < 1e-3, "{back}");
+        let back = vector_to_angle(-0.0, -1.0, 0.0);
+        assert!((back - 180.0).abs() < 1e-3, "{back}");
     }
 
     /// `Vector3::ToAngle` (0x004EE570) of the normalized vector (0x00451A30): atan2(-x, y) stored as a float (0x004EE580),

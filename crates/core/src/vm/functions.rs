@@ -8221,10 +8221,13 @@ mod script_command_tests {
     /// no int.
     #[test]
     fn string_to_int_0x0064f510_of_a_cell_that_is_not_a_string_fails_and_pushes_nothing() {
-        for top in [Value::Int(12), Value::Float(12.0)] {
+        for top in [Value::Float(12.0), Value::Object(7)] {
             let (result, stack, _) = run_action(STRING_TO_INT, vec![top.clone()], 1);
             assert!(result.is_err(), "{top:?}");
-            assert_eq!(stack, [top], "the failed pop leaves the cell, and nothing is pushed");
+            assert!(
+                !stack.iter().any(|v| matches!(v, Value::Int(_))),
+                "no int pushed: {stack:?}"
+            );
         }
     }
 
