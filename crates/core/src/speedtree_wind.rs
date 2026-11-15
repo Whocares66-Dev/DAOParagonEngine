@@ -2877,6 +2877,77 @@ mod tests {
         count
     }
 
+    /// `CSpeedTreeWind::Advance` 0x00A57270 (0x00A57286 to 0x00A572C1): every instance is advanced once, to the same
+    /// time with the same camera direction: three instances alike end alike, each as one advanced alone.
+    #[test]
+    fn speedtree_wind_advance_advances_every_instance_with_the_same_arguments() {
+        let make = || {
+            plain_wind(0.5, |p| {
+                p.leaf_angles = 2;
+                p.leaf_rocking = OSCILLATION;
+                p.branch_y = OSCILLATION;
+            })
+        };
+        let camera = Vec3::new(0.0, 0.6, 0.8);
+        let mut winds = vec![make(), make(), make()];
+        let mut last = 0.0;
+        Wind::update(Some(&mut winds), &mut last, 1.0, camera, &mut no_rand);
+        let mut alone = make();
+        alone.advance(1.0, &mut no_rand, Some(camera));
+        for (n, wind) in winds.iter().enumerate() {
+            assert_eq!(wind.get_wind_matrix(0), alone.get_wind_matrix(0), "instance {n}");
+            assert_eq!(
+                wind.get_leaf_angle_matrix(1),
+                alone.get_leaf_angle_matrix(1),
+                "instance {n}"
+            );
+            assert_eq!(wind.get_elapsed_time(), alone.get_elapsed_time(), "instance {n}");
+        }
+        assert_ne!(
+            winds[0].get_leaf_angle_matrix(0),
+            Some(&DEFAULT_MATRIX),
+            "the camera reached each"
+        );
+    }
+
+    /// 0x00A57286 to 0x00A572C1: the instances are advanced first to last from one `rand()` stream, so the first
+    /// takes the first three draws (a gust of 0) and the second the next three (a full gust).
+    #[test]
+    fn speedtree_wind_advance_draws_for_the_instances_in_order_from_one_stream() {
+        let make = || {
+            plain_wind(0.25, |p| {
+                p.gust_frequency = 1000.0;
+                p.gust_strength = [0.0, 1.0];
+                p.gust_duration = [5.0, 5.0];
+            })
+        };
+        let mut winds = vec![make(), make()];
+        let stream = [0, 0, 0, 0, 32767, 0];
+        let mut count = 0;
+        let mut last = 0.0;
+        Wind::update(Some(&mut winds), &mut last, 1.0, Vec3::new(1.0, 0.0, 0.0), &mut || {
+            count += 1;
+            stream[count - 1]
+        });
+        assert_eq!(count, 6);
+        assert_eq!(winds[0].strength_and_direction().0, 0.25, "no gust");
+        assert_eq!(winds[1].strength_and_direction().0, 0.5, "a gust of 0.25");
+    }
+
+    /// 0x00A5727D to 0x00A5727F: a wind of no instances advances nothing and draws nothing.
+    #[test]
+    fn speedtree_wind_advance_of_no_instances_does_nothing() {
+        let mut winds = Wind::create(0);
+        let mut count = 0;
+        let mut last = 0.0;
+        Wind::update(Some(&mut winds), &mut last, 1.0, Vec3::new(1.0, 0.0, 0.0), &mut || {
+            count += 1;
+            0
+        });
+        assert_eq!(count, 0);
+        assert!(winds.is_empty());
+    }
+
     /// 0x00A56BD3 and 0x00A56BDC: the interval is the time less the last advance's, which the time becomes; a new
     /// wind's is 0. At a steady strength of 1 the phase takes 40 a second of it: 0.5 s, then 1.5 s, then none.
     #[test]
