@@ -1452,4 +1452,129 @@ mod saved_tests {
         assert!(!world.interface.quickbars.contains_key(&c));
         assert!(save_quickbars(&world, c).is_empty());
     }
+
+    /// GetQuickslot(`o`, `slot`) run as a script: the stack it leaves.
+    fn get_quickslot(world: &mut World, o: u32, slot: i32) -> Vec<crate::Value> {
+        let ops = vec![
+            Op::Const(crate::Value::Int(slot)),
+            Op::Const(O(o)),
+            Op::Action {
+                command: crate::vm::commands::GET_QUICKSLOT,
+                args: 2,
+            },
+            Op::Retn,
+        ];
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut machine = crate::vm::machine::Machine::default();
+        machine.run(&script, &mut Functions::new(world)).unwrap();
+        machine.stack().to_vec()
+    }
+
+    /// A world whose hero has party data, its current bar `current`.
+    fn hero_with_bar(current: i32) -> (World, u32) {
+        let mut world = World::default();
+        let hero = world.hero();
+        ensure_party_data(&mut world, hero);
+        world.interface.quickbars.get_mut(&hero).unwrap().current = current;
+        (world, hero)
+    }
+
+    /// 0x0066B81D then 0x0066B83C: the object is popped first, the slot second (the object pushed last); one integer is
+    /// pushed back (0x0066B87A).
+    #[test]
+    fn get_quickslot_0x0066b800_pops_the_object_then_the_slot_and_pushes_one_int() {
+        let (mut world, hero) = hero_with_bar(0);
+        let bar = world.interface.quickbars.get_mut(&hero).unwrap();
+        bar.slots.insert((0, 3), QuickSlot::ability(40));
+        bar.slots.insert((0, 7), QuickSlot::ability(70));
+        assert_eq!(get_quickslot(&mut world, hero, 3), [crate::Value::Int(40)]);
+        assert_eq!(get_quickslot(&mut world, hero, 7), [crate::Value::Int(70)]);
+    }
+
+    /// 0x0071C62A..0x0071C64A: the ability of the slot's record in the current bar (+0x1B0's map), an item slot's too.
+    #[test]
+    fn get_quickslot_0x0066b800_answers_the_current_bars_slots_ability() {
+        let (mut world, hero) = hero_with_bar(2);
+        let bar = world.interface.quickbars.get_mut(&hero).unwrap();
+        bar.slots.insert((2, 5), QuickSlot::ability(123));
+        bar.slots.insert((2, 6), tagged(500, "gen_im_potion"));
+        assert_eq!(get_quickslot(&mut world, hero, 5), [crate::Value::Int(123)]);
+        assert_eq!(get_quickslot(&mut world, hero, 6), [crate::Value::Int(500)]);
+    }
+
+    /// 0x0071C62A: only the current bar is read; another bar's slot of the same number is not, and making that bar current
+    /// gives its ability.
+    #[test]
+    fn get_quickslot_0x0066b800_reads_the_current_bar_only() {
+        let (mut world, hero) = hero_with_bar(0);
+        let bar = world.interface.quickbars.get_mut(&hero).unwrap();
+        bar.slots.insert((0, 4), QuickSlot::ability(10));
+        bar.slots.insert((1, 4), QuickSlot::ability(11));
+        bar.slots.insert((3, 9), QuickSlot::ability(39));
+        assert_eq!(get_quickslot(&mut world, hero, 4), [crate::Value::Int(10)]);
+        assert_eq!(
+            get_quickslot(&mut world, hero, 9),
+            [crate::Value::Int(0)],
+            "bar 3's slot"
+        );
+        world.interface.quickbars.get_mut(&hero).unwrap().current = 1;
+        assert_eq!(get_quickslot(&mut world, hero, 4), [crate::Value::Int(11)]);
+        world.interface.quickbars.get_mut(&hero).unwrap().current = 3;
+        assert_eq!(get_quickslot(&mut world, hero, 9), [crate::Value::Int(39)]);
+        assert_eq!(get_quickslot(&mut world, hero, 4), [crate::Value::Int(0)]);
+    }
+
+    /// 0x0071C648..0x0071C64F: a slot with no record in the current bar answers 0.
+    #[test]
+    fn get_quickslot_0x0066b800_an_empty_slot_is_0() {
+        let (mut world, hero) = hero_with_bar(0);
+        world
+            .interface
+            .quickbars
+            .get_mut(&hero)
+            .unwrap()
+            .slots
+            .insert((0, 1), QuickSlot::ability(8));
+        assert_eq!(get_quickslot(&mut world, hero, 2), [crate::Value::Int(0)]);
+        assert_eq!(get_quickslot(&mut world, hero, 49), [crate::Value::Int(0)]);
+    }
+
+    /// 0x0071C628: a creature with no party data (stats +0x1B4 null) answers 0, whatever another creature's bar holds.
+    #[test]
+    fn get_quickslot_0x0066b800_a_creature_without_party_data_is_0() {
+        let (mut world, hero) = hero_with_bar(0);
+        world
+            .interface
+            .quickbars
+            .get_mut(&hero)
+            .unwrap()
+            .slots
+            .insert((0, 2), QuickSlot::ability(8));
+        let module = world.module();
+        let c = world.add(ObjectType::Creature, "c", "c", module, Vec3::ZERO);
+        assert!(!has_party_data(&world, c));
+        assert_eq!(get_quickslot(&mut world, c, 2), [crate::Value::Int(0)]);
+        assert!(
+            !world.interface.quickbars.contains_key(&c),
+            "the getter makes no party data"
+        );
+    }
+
+    /// 0x0066B858: an object that is no creature (`GetCreatureById` 0x005D58C0 null), or no object, still has 0 pushed.
+    #[test]
+    fn get_quickslot_0x0066b800_no_creature_pushes_0() {
+        let (mut world, _) = hero_with_bar(0);
+        let module = world.module();
+        let chest = world.add(ObjectType::Placeable, "p", "p", module, Vec3::ZERO);
+        // A bar under a placeable's id is never read: only a creature's party data is.
+        world
+            .interface
+            .quickbars
+            .entry(chest)
+            .or_default()
+            .slots
+            .insert((0, 2), QuickSlot::ability(8));
+        assert_eq!(get_quickslot(&mut world, chest, 2), [crate::Value::Int(0)]);
+        assert_eq!(get_quickslot(&mut world, OBJECT_INVALID, 2), [crate::Value::Int(0)]);
+    }
 }
