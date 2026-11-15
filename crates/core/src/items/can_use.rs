@@ -205,7 +205,8 @@ impl Functions<'_> {
         };
         let (damaged, ability, base, material) = (i.damaged, i.ability, i.base_item, i.material);
         let properties = i.props.properties.clone();
-        if damaged || (has_item_ability(ability) && quickbar_locked_out(self.world, creature)) {
+        // Only the one value is no ability here (`CMP EAX, 0x30D40` at 0x006AE916): any other, a negative one too, is held by the lock.
+        if damaged || (ability != NO_ITEM_ABILITY && quickbar_locked_out(self.world, creature)) {
             return false;
         }
         let Some(d) = self.data else {
@@ -482,13 +483,6 @@ mod tests {
         assert!(meets_item_requirement(0.0, 12.0, true));
         assert!(!meets_item_requirement(11.9, 12.0, true));
         assert!(meets_item_requirement(12.0, 12.0, true));
-    }
-
-    #[test]
-    fn no_ability_does_not_count_for_the_lock() {
-        assert!(!has_item_ability(200_000));
-        assert!(!has_item_ability(-1));
-        assert!(has_item_ability(11_106));
     }
 
     /// `equipmentlayout`: the default row, a row for a tagged creature (a hound's slots, no armour).
@@ -1120,6 +1114,220 @@ mod tests {
         assert_eq!(ask(&mut world, &format!("{creature} {item}")), Some(true));
         let hero = world.hero();
         assert_eq!(ask(&mut world, &format!("{hero} {item}")), Some(true));
+    }
+
+    /// A world for `ForScript_CanUseItem` (0x006AE8B0): the stranger and the item of [`creature_and_item`], the item of base
+    /// item 9 (no requirements, no slots), a stack of 1, no ability.
+    fn usable_world() -> (crate::world::World, u32, u32) {
+        let (mut world, creature, item) = creature_and_item();
+        let i = world.get_mut(item).unwrap().item.as_mut().unwrap();
+        i.base_item = 9;
+        i.stack = 1;
+        i.ability = NO_ITEM_ABILITY;
+        i.damaged = false;
+        (world, creature, item)
+    }
+
+    fn item_data(world: &mut crate::world::World, item: u32) -> &mut crate::items::ItemData {
+        world.get_mut(item).unwrap().item.as_mut().unwrap()
+    }
+
+    /// `CanUseItem` asked through the interface's `CreatureCanUseItem` (0x00715180) with these tables and scripts.
+    fn can_use(world: &mut crate::world::World, d: &Sheets, scripts: &mut Compiled, creature: u32, item: u32) -> bool {
+        let mut f = Functions::new(world);
+        f.data = Some(d);
+        f.scripts = Some(scripts);
+        f.creature_can_use_item(&format!("{creature} {item}")).unwrap()
+    }
+
+    /// The creature's quickbar, locked or not (its party data's lock, `IsQuickbarLocked` 0x0071A1D0).
+    fn give_bar(world: &mut crate::world::World, creature: u32, locked: bool) {
+        let mut bar = crate::Quickbar::default();
+        bar.locked = locked;
+        world.interface.quickbars.insert(creature, bar);
+    }
+
+    /// 0x006AE905: a damaged item fails; the same item undamaged passes.
+    #[test]
+    fn can_use_item_0x006ae8b0_a_damaged_item_fails() {
+        let (mut world, creature, item) = usable_world();
+        let d = sheets();
+        let mut scripts = Compiled::default();
+        assert!(can_use(&mut world, &d, &mut scripts, creature, item));
+        item_data(&mut world, item).damaged = true;
+        assert!(!can_use(&mut world, &d, &mut scripts, creature, item));
+    }
+
+    /// 0x006AE916..0x006AE94D: an item with any ability but NO_ITEM_ABILITY, a negative one too, fails for a creature that may
+    /// not change its equipment and whose bar is locked.
+    #[test]
+    fn can_use_item_0x006ae8b0_an_item_with_an_ability_fails_under_a_locked_bar() {
+        let d = sheets();
+        let mut scripts = Compiled::default();
+        for ability in [11_106, 0, -1] {
+            let (mut world, creature, item) = usable_world();
+            world.get_mut(creature).unwrap().state.insert("can_change_equipment", 0);
+            give_bar(&mut world, creature, true);
+            item_data(&mut world, item).ability = ability;
+            assert!(
+                !can_use(&mut world, &d, &mut scripts, creature, item),
+                "ability {ability}"
+            );
+        }
+    }
+
+    /// 0x006AE91B, 0x006AE92A, 0x006AE93B, 0x006AE94D: no ability, a creature allowed to change its equipment, one with no
+    /// party data, or an unlocked bar, and the lock stops nothing.
+    #[test]
+    fn can_use_item_0x006ae8b0_the_lock_needs_an_ability_a_locked_bar_and_no_equipment_change() {
+        let d = sheets();
+        let locked_out = |ability: i32, can_change: i32, bar: Option<bool>| {
+            let (mut world, creature, item) = usable_world();
+            world
+                .get_mut(creature)
+                .unwrap()
+                .state
+                .insert("can_change_equipment", can_change);
+            if let Some(locked) = bar {
+                give_bar(&mut world, creature, locked);
+            }
+            item_data(&mut world, item).ability = ability;
+            !can_use(&mut world, &d, &mut Compiled::default(), creature, item)
+        };
+        assert!(locked_out(5, 0, Some(true)));
+        assert!(!locked_out(NO_ITEM_ABILITY, 0, Some(true)));
+        assert!(!locked_out(5, 1, Some(true)));
+        assert!(!locked_out(5, 0, None));
+        assert!(!locked_out(5, 0, Some(false)));
+    }
+
+    /// Base item 3 asks 14 of property 1 (strength), of a pool member (the hero).
+    fn strength_sheets() -> Sheets {
+        let mut d = sheets();
+        d.ints.insert((BITM_BASE, "ReqProp1", 3), 1);
+        d.floats.insert((BITM_BASE, "ReqProp1Val", 3), 14.0);
+        d
+    }
+
+    fn hero_with_strength(strength: f32) -> (crate::world::World, u32, u32) {
+        let (mut world, _, item) = usable_world();
+        let hero = world.hero();
+        world
+            .get_mut(hero)
+            .unwrap()
+            .properties
+            .insert((1, crate::world::properties::BASE), strength);
+        item_data(&mut world, item).base_item = 3;
+        (world, hero, item)
+    }
+
+    /// 0x006AE974..0x006AE97B: a requirement the pool member does not meet fails; met, it passes.
+    #[test]
+    fn can_use_item_0x006ae8b0_an_unmet_requirement_fails() {
+        let d = strength_sheets();
+        let (mut world, hero, item) = hero_with_strength(11.0);
+        assert!(!can_use(&mut world, &d, &mut Compiled::default(), hero, item));
+        let (mut world, hero, item) = hero_with_strength(14.0);
+        assert!(can_use(&mut world, &d, &mut Compiled::default(), hero, item));
+    }
+
+    /// 0x006AE95C: an item ignoring requirements skips them, but its restrictions and its slot test are still asked.
+    #[test]
+    fn can_use_item_0x006ae8b0_ignoring_requirements_skips_only_the_requirements() {
+        let mut d = strength_sheets();
+        let (mut world, hero, item) = hero_with_strength(11.0);
+        item_data(&mut world, item).props.properties = vec![IGNORE_REQUIREMENTS];
+        assert!(can_use(&mut world, &d, &mut Compiled::default(), hero, item));
+        // A restriction that refuses still refuses.
+        d.ints.insert((ITEM_PROPERTIES, "IPType", 500), RESTRICTION);
+        d.strings
+            .insert((ITEM_PROPERTIES, "ConditionScript", 500), "cond_500".into());
+        item_data(&mut world, item).props.properties = vec![IGNORE_REQUIREMENTS, 500];
+        let mut refuses = Compiled::default().with("cond_500", set_can_use(hero, 0));
+        assert!(!can_use(&mut world, &d, &mut refuses, hero, item));
+        // A slot the creature lacks still refuses.
+        d.ints.insert((BITM_BASE, "EquippableSlots", 3), 0x200);
+        item_data(&mut world, item).props.properties = vec![IGNORE_REQUIREMENTS];
+        assert!(!can_use(&mut world, &d, &mut Compiled::default(), hero, item));
+    }
+
+    /// 0x006AEA16, 0x006AEB4C: a restriction fails only on a 0 its script leaves; 1 and 2 pass; a property of another type
+    /// runs no script.
+    #[test]
+    fn can_use_item_0x006ae8b0_a_restriction_fails_only_on_zero() {
+        let mut d = sheets();
+        d.ints.insert((ITEM_PROPERTIES, "IPType", 500), RESTRICTION);
+        d.strings
+            .insert((ITEM_PROPERTIES, "ConditionScript", 500), "cond_500".into());
+        d.ints.insert((ITEM_PROPERTIES, "IPType", 502), 1);
+        d.strings
+            .insert((ITEM_PROPERTIES, "ConditionScript", 502), "cond_502".into());
+        for (value, expect) in [(0, false), (1, true), (2, true)] {
+            let (mut world, creature, item) = usable_world();
+            item_data(&mut world, item).props.properties = vec![500];
+            let mut scripts = Compiled::default().with("cond_500", set_can_use(creature, value));
+            assert_eq!(
+                can_use(&mut world, &d, &mut scripts, creature, item),
+                expect,
+                "SetCanUseItem {value}"
+            );
+        }
+        let (mut world, creature, item) = usable_world();
+        item_data(&mut world, item).props.properties = vec![502];
+        let mut scripts = Compiled::default().with("cond_502", set_can_use(creature, 0));
+        assert!(can_use(&mut world, &d, &mut scripts, creature, item));
+        // A restriction whose script sets nothing fails: the flag was cleared (0x006AEA27).
+        let (mut world, creature, item) = usable_world();
+        item_data(&mut world, item).props.properties = vec![500];
+        world.get_mut(creature).unwrap().state.insert(CAN_USE_ITEM, 1);
+        let mut scripts = Compiled::default().with("cond_500", vec![]);
+        assert!(!can_use(&mut world, &d, &mut scripts, creature, item));
+    }
+
+    /// 0x006AEB82..0x006AEB97: with slots, one must be among the creature's available ones (0xFF by the layout); none skips it.
+    #[test]
+    fn can_use_item_0x006ae8b0_an_item_needs_a_slot_the_creature_has() {
+        let mut d = sheets();
+        for (slots, expect) in [(0x200, false), (0x2, true), (0x202, true), (0, true)] {
+            d.ints.insert((BITM_BASE, "EquippableSlots", 9), slots);
+            let (mut world, creature, item) = usable_world();
+            assert_eq!(
+                can_use(&mut world, &d, &mut Compiled::default(), creature, item),
+                expect,
+                "slots {slots:#x}"
+            );
+        }
+    }
+
+    /// 0x006AEBEA..0x006AEC0A: fewer places held than the stack passes; a full stack only for a creature holding a place.
+    #[test]
+    fn can_use_item_0x006ae8b0_a_full_stack_is_only_for_a_creature_holding_a_place() {
+        let d = sheets();
+        let (mut world, creature, item) = usable_world();
+        item_data(&mut world, item).reservations = vec![creature + 100];
+        assert!(!can_use(&mut world, &d, &mut Compiled::default(), creature, item));
+        item_data(&mut world, item).reservations = vec![creature + 100, creature];
+        item_data(&mut world, item).stack = 2;
+        assert!(can_use(&mut world, &d, &mut Compiled::default(), creature, item));
+        item_data(&mut world, item).reservations = vec![creature + 100];
+        assert!(can_use(&mut world, &d, &mut Compiled::default(), creature, item));
+    }
+
+    /// 0x006AEC0C: every step passed, the answer is true: an ability not locked out, requirements met, a restriction
+    /// passed, a slot it has and a stack free.
+    #[test]
+    fn can_use_item_0x006ae8b0_passes_when_every_step_does() {
+        let mut d = strength_sheets();
+        d.ints.insert((ITEM_PROPERTIES, "IPType", 500), RESTRICTION);
+        d.strings
+            .insert((ITEM_PROPERTIES, "ConditionScript", 500), "cond_500".into());
+        d.ints.insert((BITM_BASE, "EquippableSlots", 3), 0x10);
+        let (mut world, hero, item) = hero_with_strength(20.0);
+        let i = item_data(&mut world, item);
+        i.ability = 11_106;
+        i.props.properties = vec![500];
+        let mut scripts = Compiled::default().with("cond_500", set_can_use(hero, 1));
+        assert!(can_use(&mut world, &d, &mut scripts, hero, item));
     }
 
     /// `CCItem::HasReservation` (0x006AE360) seen through a full stack's test, where it alone answers: as many places as the
