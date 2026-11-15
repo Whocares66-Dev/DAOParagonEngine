@@ -136,6 +136,9 @@ pub trait Mover {
     /// arrived, a failure's answer (-4, -9). It sets and clears the sub-action's flags 0, 3 and 4 as the walk goes
     /// (the search's answers, DAOLib dev/PATHFINDING.md, "Every walk's search").
     fn move_update(&mut self, walk: &mut MultiMove, flags: u32) -> i32;
+    /// Vector 2, the standing count's last place, made the creature's place (creature +0x120..+0x128, `SetVector(2, ..)` at
+    /// 0x007A9C9C in the sub-action's first run), so the first walk part compares with where the walk began.
+    fn place_stall(&mut self);
     /// The event 0x4F on the creature's script (`CCObject::RunEventScript`), with int 0 the place reached and int 1 the count.
     fn raise_reached(&mut self, index: usize, count: usize);
 }
@@ -261,10 +264,12 @@ impl MultiMove {
         }
     }
 
-    /// The first run (flag 0 clear, 0x007A9C3B..): flags 3, 4 and 14 set, and each place made its approach goal by `goal`
+    /// The first run (flag 0 clear, 0x007A9C3B..): vector 2 the creature's place ([`Mover::place_stall`]), flags 3, 4 and 14
+    /// set, and each place made its approach goal by `goal`
     /// (`PlainApproachGoal` 0x007A31C0 with the band's floats), the arrival radius `most - least` taken from the clamped floats
     /// ([`crate::approach::clamp_range`], `ClampRangeFloats` 0x007A2270) and the alternate path let go.
     pub fn first_run<M: Mover>(&mut self, mover: &mut M, mut goal: impl FnMut(Vec3) -> Vec3) {
+        mover.place_stall();
         self.new_goal = true;
         self.searching = true;
         self.ahead_ready = true;
@@ -610,6 +615,10 @@ impl<N> Mover for MultiMoveWalker<'_, N> {
         crate::filter_move_result(self.world, self.ctx.data, self.object, answer)
     }
 
+    fn place_stall(&mut self) {
+        self.stall.placed(self.here.xy());
+    }
+
     fn raise_reached(&mut self, index: usize, count: usize) {
         self.reached.push((index, count));
     }
@@ -756,6 +765,7 @@ mod tests {
             self.x += self.step.min(to.abs()) * to.signum();
             0
         }
+        fn place_stall(&mut self) {}
         fn raise_reached(&mut self, index: usize, count: usize) {
             self.reached.push((index, count));
         }
@@ -863,6 +873,399 @@ mod tests {
             crate::carry_out::resume_of(&command, &[saved]),
             crate::carry_out::Resume::Waypoint { index: 1, mode: 1 }
         );
+    }
+
+    /// One call of the move update as [`Script`] saw it.
+    #[derive(Clone, Debug, PartialEq)]
+    struct Call {
+        flags: u32,
+        goal: Vec3,
+        ahead_from: Vec3,
+        new_goal: bool,
+        searching: bool,
+        /// The alternate path was the current one (the primary holds 1.0, a fresh alternate nothing).
+        on_alternate: bool,
+    }
+
+    /// A creature standing at `at`, its move update answering as scripted: the walk's (flags 7) from `walk_answers`, then
+    /// 0, leaving flag 4 as `flag4_after`; the look-ahead's (flags 9) from `ahead_answers`, then 0, setting flag 4 to
+    /// `ahead_flag4` where given.
+    struct Script {
+        at: Vec3,
+        slots: PathSlots<Vec<f32>>,
+        walk_answers: Vec<i32>,
+        ahead_answers: Vec<i32>,
+        flag4_after: bool,
+        ahead_flag4: Option<bool>,
+        calls: Vec<Call>,
+        reached: Vec<(usize, usize)>,
+        placed: Option<Vec3>,
+    }
+
+    impl Script {
+        fn new(at: f32) -> Self {
+            Script {
+                at: Vec3::new(at, 0.0, 0.0),
+                slots: PathSlots::new(vec![1.0]),
+                walk_answers: Vec::new(),
+                ahead_answers: Vec::new(),
+                flag4_after: false,
+                ahead_flag4: None,
+                calls: Vec::new(),
+                reached: Vec::new(),
+                placed: None,
+            }
+        }
+
+        fn aheads(&self) -> Vec<&Call> {
+            self.calls.iter().filter(|c| c.flags == MOVE_AHEAD).collect()
+        }
+    }
+
+    impl Mover for Script {
+        type Path = Vec<f32>;
+        fn slots(&mut self) -> &mut PathSlots<Vec<f32>> {
+            &mut self.slots
+        }
+        fn here(&self) -> Vec3 {
+            self.at
+        }
+        fn move_update(&mut self, walk: &mut MultiMove, flags: u32) -> i32 {
+            let on_alternate = self.slots.current().is_empty();
+            self.calls.push(Call {
+                flags,
+                goal: walk.goal,
+                ahead_from: walk.ahead_from,
+                new_goal: walk.new_goal,
+                searching: walk.searching,
+                on_alternate,
+            });
+            if flags == MOVE_AHEAD {
+                if let Some(f) = self.ahead_flag4 {
+                    walk.searching = f;
+                }
+                return if self.ahead_answers.is_empty() {
+                    0
+                } else {
+                    self.ahead_answers.remove(0)
+                };
+            }
+            walk.begun = true;
+            walk.new_goal = false;
+            walk.searching = self.flag4_after;
+            if self.walk_answers.is_empty() {
+                0
+            } else {
+                self.walk_answers.remove(0)
+            }
+        }
+        fn place_stall(&mut self) {
+            self.placed = Some(self.at);
+        }
+        fn raise_reached(&mut self, index: usize, count: usize) {
+            self.reached.push((index, count));
+        }
+    }
+
+    /// A walk through `places` on the x axis, its first run done with the places as they are, for a creature at `at`.
+    fn script(places: &[f32], looped: bool, at: f32) -> (MultiMove, Script) {
+        let places = places.iter().map(|x| Vec3::new(*x, 0.0, 0.0)).collect();
+        let mut walk = MultiMove::new(places, 0, looped, 0.0, 0.0).unwrap();
+        let mut s = Script::new(at);
+        walk.first_run(&mut s, |p| p);
+        (walk, s)
+    }
+
+    fn x(v: f32) -> Vec3 {
+        Vec3::new(v, 0.0, 0.0)
+    }
+
+    /// The first run sets vector 2, the standing count's last place, to the creature's place (0x007A9C9C).
+    #[test]
+    fn the_first_run_places_the_standing_count_at_the_creature() {
+        let (_, s) = script(&[5.0, 10.0], false, 2.0);
+        assert_eq!(s.placed, Some(x(2.0)));
+    }
+
+    /// The walker's own place-stall is the standing count's: after it the count compares with where the walk began, so a
+    /// creature that has not moved is not taken as stepping (`Stall::placed`, vector 2).
+    #[test]
+    fn the_first_runs_place_is_what_the_standing_count_compares_with() {
+        let mut stall = crate::Stall::default();
+        stall.restart();
+        stall.placed(Vec2::new(2.0, 0.0));
+        // Standing still each update at the AI level 2: the count fails within a few seconds of 100 ms updates.
+        let failed = (0..100).position(|_| stall.stood(Vec2::new(2.0, 0.0), 100.0, true, 2));
+        let mut fresh = crate::Stall::default();
+        fresh.restart();
+        let fresh_failed = (0..100).position(|_| fresh.stood(Vec2::new(2.0, 0.0), 100.0, true, 2));
+        assert_eq!(
+            failed.map(|n| n + 1),
+            fresh_failed,
+            "the placed count counts its first update"
+        );
+    }
+
+    /// The first run sets flags 3, 4 and 14, makes each place its approach goal and lets the alternate path go (0x007A9CA1,
+    /// 0x007A9D32, 0x007A9DB0).
+    #[test]
+    fn the_first_run_sets_its_flags_makes_the_goals_and_frees_the_alternate() {
+        let places = vec![x(5.0), x(10.0)];
+        let mut walk = MultiMove::new(places, 0, false, 0.0, 0.0).unwrap();
+        let mut s = Script::new(0.0);
+        s.slots.create_alternate_path();
+        walk.first_run(&mut s, |p| p + x(1.0));
+        assert!(walk.new_goal && walk.searching && walk.ahead_ready);
+        assert_eq!(walk.places, vec![x(6.0), x(11.0)]);
+        assert!(!s.slots.has_alternate_path());
+        assert_eq!(s.slots.current(), &vec![1.0], "the primary current");
+    }
+
+    /// The arrival radius is float 0 less float 1 after `ClampRangeFloats`, never below 0 (0x007A9D58-0x007A9DAB).
+    #[test]
+    fn the_arrival_radius_is_the_clamped_most_less_least() {
+        let radius = |most, least| MultiMove::new(vec![x(1.0)], 0, false, most, least).unwrap().radius;
+        assert_eq!(radius(3.0, 1.0), 2.0);
+        assert_eq!(radius(1.0, 3.0), 0.0);
+        assert_eq!(radius(-1.0, -2.0), 0.0);
+        assert_eq!(radius(2.0, -1.0), 2.0);
+    }
+
+    /// Each run sets vector 1 to the current place and runs the move update with flags 7 (0x007A9E1B-0x007A9E46).
+    #[test]
+    fn each_run_walks_to_the_current_place_with_flags_7() {
+        let (mut walk, mut s) = script(&[5.0, 10.0, 15.0], false, 0.0);
+        walk.current = 1;
+        walk.run(&mut s);
+        assert_eq!(s.calls[0].flags, MOVE_WALK);
+        assert_eq!(s.calls[0].goal, x(10.0));
+    }
+
+    /// At the last place of a walk that does not loop the run answers the move update's answer, raising no event; any
+    /// answer but 0 frees the alternate path (0x007A9E5D, 0x007A9F4D).
+    #[test]
+    fn the_last_place_answers_the_updates_answer_and_a_failure_frees_the_alternate() {
+        let (mut walk, mut s) = script(&[5.0, 10.0], false, 10.0);
+        walk.current = 1;
+        s.slots.create_alternate_path();
+        s.slots.select_primary_path();
+        s.walk_answers = vec![0, 1];
+        assert_eq!(walk.run(&mut s), 0);
+        assert!(s.slots.has_alternate_path(), "0 keeps it");
+        assert_eq!(walk.run(&mut s), 1);
+        assert!(!s.slots.has_alternate_path());
+        assert!(s.reached.is_empty(), "no event at the last place");
+        assert!(s.aheads().is_empty());
+    }
+
+    /// While flag 4 is set after the update the run answers the update's answer, with no event and no look-ahead, a creature
+    /// on its place too (0x007A9E68).
+    #[test]
+    fn a_run_still_searching_answers_the_updates_answer() {
+        let (mut walk, mut s) = script(&[5.0, 10.0], false, 5.0);
+        s.flag4_after = true;
+        s.slots.create_alternate_path();
+        s.slots.select_primary_path();
+        assert_eq!(walk.run(&mut s), 0);
+        assert!(s.slots.has_alternate_path());
+        s.walk_answers = vec![-9];
+        assert_eq!(walk.run(&mut s), -9);
+        assert!(!s.slots.has_alternate_path());
+        assert!(s.reached.is_empty() && s.aheads().is_empty());
+        assert_eq!(walk.current, 0);
+    }
+
+    /// A walk that goes on tests its arrival within at least 1.5 ([`PASS_RADIUS`], 0x007A9EC0), a larger radius as it is.
+    #[test]
+    fn a_walk_that_goes_on_arrives_within_the_pass_radius() {
+        let (mut walk, mut s) = script(&[PASS_RADIUS - 0.1, 10.0], false, 0.0);
+        walk.run(&mut s);
+        assert_eq!(s.reached, vec![(0, 2)]);
+        let (mut walk, mut s) = script(&[PASS_RADIUS + 0.1, 10.0], false, 0.0);
+        walk.run(&mut s);
+        assert!(s.reached.is_empty());
+        let mut walk = MultiMove::new(vec![x(2.5), x(10.0)], 0, false, 3.0, 0.0).unwrap();
+        let mut s = Script::new(0.0);
+        walk.first_run(&mut s, |p| p);
+        walk.run(&mut s);
+        assert_eq!(s.reached, vec![(0, 2)], "float 2 of 3 is kept");
+    }
+
+    /// An update answer that is not 0 raises the event 0x4F at the place even far from it, and the walk goes on to the next
+    /// (0x007A9ED8 to 0x007AA0C3).
+    #[test]
+    fn a_failed_update_raises_the_event_and_goes_on() {
+        let (mut walk, mut s) = script(&[10.0, 20.0, 30.0], false, 0.0);
+        s.walk_answers = vec![-4];
+        assert_eq!(walk.run(&mut s), 0);
+        assert_eq!(s.reached, vec![(0, 3)]);
+        assert_eq!(walk.current, 1);
+        assert!(s.aheads().is_empty());
+    }
+
+    /// The event raised at a place is 0x4F on the creature, int 0 the place and int 1 the count (0x007AA0F7-0x007AA121).
+    #[test]
+    fn the_event_at_a_place_is_0x4f_with_its_index_and_count() {
+        let e = reached_event(7, 1, 3);
+        assert_eq!(e.kind, EVENT_REACHED);
+        assert_eq!(e.creator, 7);
+        assert_eq!(e.ints, vec![1, 3]);
+    }
+
+    /// After the last place of a loop the first is the next (0x007AA13C-0x007AA142); the run answers 0.
+    #[test]
+    fn a_loop_goes_from_its_last_place_to_its_first() {
+        let (mut walk, mut s) = script(&[5.0, 10.0], true, 10.0);
+        walk.current = 1;
+        assert_eq!(walk.run(&mut s), 0);
+        assert_eq!(s.reached, vec![(1, 2)]);
+        assert_eq!(walk.current, 0);
+    }
+
+    /// At a place with the update's 0 and an alternate path in use, the alternate is adopted and the primary selected,
+    /// flag 4 set to flag 14, and the run answers 0 (0x007AA158-0x007AA191).
+    #[test]
+    fn at_a_place_the_searched_alternate_is_adopted() {
+        let (mut walk, mut s) = script(&[5.0, 10.0, 15.0], false, 5.0);
+        s.slots.create_alternate_path();
+        s.slots.current().push(2.0);
+        s.slots.select_primary_path();
+        walk.ahead = 1;
+        walk.ahead_ready = false;
+        walk.searching = true;
+        walk.new_goal = false;
+        assert_eq!(walk.run(&mut s), 0);
+        assert_eq!(s.slots.primary(), &vec![2.0]);
+        assert_eq!(s.slots.current(), &vec![2.0]);
+        assert!(!s.slots.has_alternate_path());
+        assert!(!walk.searching, "flag 4 is flag 14");
+        assert!(!walk.new_goal);
+        assert_eq!((walk.current, walk.ahead), (1, 1));
+    }
+
+    /// At a place with no alternate in use, or with an update answer not 0, flags 3 and 4 are set and int 6 is the new place
+    /// (0x007AA1A8-0x007AA1C8); an alternate is not adopted after a failure (0x007AA158).
+    #[test]
+    fn at_a_place_with_no_alternate_the_next_is_searched_afresh() {
+        let (mut walk, mut s) = script(&[5.0, 10.0, 15.0], false, 5.0);
+        assert_eq!(walk.run(&mut s), 0);
+        assert!(walk.new_goal && walk.searching);
+        assert_eq!((walk.current, walk.ahead), (1, 1));
+
+        let (mut walk, mut s) = script(&[5.0, 10.0, 15.0], false, 0.0);
+        s.slots.create_alternate_path();
+        s.slots.current().push(2.0);
+        s.slots.select_primary_path();
+        s.walk_answers = vec![-4];
+        assert_eq!(walk.run(&mut s), 0);
+        assert!(s.slots.has_alternate_path(), "not adopted after a failure");
+        assert_eq!(s.slots.primary(), &vec![1.0]);
+        assert!(walk.new_goal && walk.searching);
+        assert_eq!((walk.current, walk.ahead), (1, 1));
+    }
+
+    /// Walking and not near the place, a look-ahead on the current place moves to the next, sets flag 14 and searches with
+    /// flag 3 set (0x007A9FA1-0x007A9FD2); a loop's look-ahead wraps to the first place.
+    #[test]
+    fn a_fresh_look_ahead_searches_to_the_next_place() {
+        let (mut walk, mut s) = script(&[5.0, 10.0, 15.0], false, 0.0);
+        walk.ahead_ready = false;
+        assert_eq!(walk.run(&mut s), 0);
+        let a = s.aheads();
+        assert_eq!(a.len(), 1);
+        assert_eq!((a[0].goal, a[0].ahead_from), (x(10.0), x(5.0)));
+        assert!(a[0].new_goal && a[0].searching);
+        assert_eq!(walk.ahead, 1);
+
+        let (mut walk, mut s) = script(&[5.0, 10.0], true, 0.0);
+        walk.current = 1;
+        walk.ahead = 1;
+        walk.run(&mut s);
+        assert_eq!(s.aheads()[0].goal, x(5.0));
+        assert_eq!(walk.ahead, 0);
+    }
+
+    /// A look-ahead on the place before the current (wrapping below 0) searches again, without flag 3, only with flag 14
+    /// set; any other look-ahead does nothing and the run answers the update's answer (0x007A9F29-0x007A9F47).
+    #[test]
+    fn a_pending_look_ahead_searches_again_only_with_flag_14() {
+        let (mut walk, mut s) = script(&[5.0, 10.0, 15.0], false, 0.0);
+        walk.ahead = 1;
+        walk.ahead_ready = true;
+        walk.run(&mut s);
+        let a = s.aheads();
+        assert_eq!(a.len(), 1);
+        assert_eq!(a[0].goal, x(10.0));
+        assert!(!a[0].new_goal && a[0].searching);
+
+        let (mut walk, mut s) = script(&[5.0, 10.0, 15.0], false, 0.0);
+        walk.ahead = 1;
+        walk.ahead_ready = false;
+        assert_eq!(walk.run(&mut s), 0);
+        assert!(s.aheads().is_empty());
+
+        let (mut walk, mut s) = script(&[5.0, 10.0], true, 0.0);
+        walk.current = 1;
+        walk.ahead = 0;
+        walk.ahead_ready = true;
+        walk.run(&mut s);
+        assert_eq!(s.aheads()[0].goal, x(5.0), "the place before 0 is the last");
+
+        let (mut walk, mut s) = script(&[5.0, 10.0, 15.0], false, 0.0);
+        walk.ahead = 2;
+        walk.ahead_ready = true;
+        assert_eq!(walk.run(&mut s), 0);
+        assert!(s.aheads().is_empty());
+    }
+
+    /// No look-ahead searches past the last place of a walk that does not loop (0x007A9FD6): at the last place none runs.
+    #[test]
+    fn no_look_ahead_runs_past_the_last_place() {
+        let (mut walk, mut s) = script(&[5.0, 10.0], false, 0.0);
+        walk.current = 1;
+        walk.ahead = 1;
+        walk.run(&mut s);
+        assert!(s.aheads().is_empty());
+    }
+
+    /// The look-ahead's search makes the alternate current, starts from the current place (vector 4), goes to the
+    /// look-ahead's place (vector 1) and runs the update with flags 9 (0x007A9FE0-0x007AA05D).
+    #[test]
+    fn the_look_ahead_searches_on_the_alternate_with_flags_9() {
+        let (mut walk, mut s) = script(&[5.0, 10.0, 15.0], false, 0.0);
+        walk.run(&mut s);
+        let a = s.aheads()[0].clone();
+        assert_eq!(a.flags, MOVE_AHEAD);
+        assert!(a.on_alternate);
+        assert_eq!((a.ahead_from, a.goal), (x(5.0), x(10.0)));
+        assert_eq!(walk.ahead_from, x(5.0));
+        assert!(!s.calls[0].on_alternate, "the walk's own update on the primary");
+    }
+
+    /// A look-ahead search answering anything but 0 makes the run answer the first update's 0, the alternate left current
+    /// and in use (0x007AA062-0x007AA07C).
+    #[test]
+    fn a_failed_look_ahead_answers_0_on_the_alternate() {
+        let (mut walk, mut s) = script(&[5.0, 10.0, 15.0], false, 0.0);
+        s.ahead_answers = vec![-9];
+        assert_eq!(walk.run(&mut s), 0);
+        assert!(s.slots.current().is_empty(), "the alternate is current");
+        assert!(s.slots.has_alternate_path());
+    }
+
+    /// A look-ahead search answering 0 sets flag 14 to flag 4, clears flag 4, selects the primary and answers 0
+    /// (0x007AA07F-0x007AA0AC).
+    #[test]
+    fn a_look_ahead_answering_0_keeps_flag_4_in_flag_14_and_selects_the_primary() {
+        for still in [true, false] {
+            let (mut walk, mut s) = script(&[5.0, 10.0, 15.0], false, 0.0);
+            s.ahead_flag4 = Some(still);
+            assert_eq!(walk.run(&mut s), 0);
+            assert_eq!(walk.ahead_ready, still);
+            assert!(!walk.searching);
+            assert_eq!(s.slots.current(), &vec![1.0]);
+            assert!(s.slots.has_alternate_path());
+        }
     }
 
     /// A MoveToPoints command through three places on the x axis, with an object and a string in its data.
