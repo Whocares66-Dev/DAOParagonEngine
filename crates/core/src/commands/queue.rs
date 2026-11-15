@@ -719,8 +719,9 @@ impl World {
             self.ability_target_ended(object);
             // UseAbilityEnd (0x00746BA0) does nothing of the effects' and the item's part for a command that ended in success (its
             // status, +0x50, 1: 0x00746BE6; the impact let the place go already); else it lets go the place an item ability held
-            // (0x00746CDE), by the cast record's item (ability type 4, 0x00746CB1). The record's item is set only by an item
-            // ability's use (its object 1), which is the type's test.
+            // (0x00746CDE), by the cast record's item (ability type 4, 0x00746CB1). The type's test is not made here, the
+            // world having no ability rows: the record's item is the use's object 1 (`SetAbilityResult`, -1 after every
+            // end's reset), and only an item ability's use reserves a place, so letting go for any other type takes nothing.
             if status != SUCCESSFUL {
                 // The conjure visual's removal by the ability's ConjureVFX (0x00746C29), the host's (`World::failed_uses`), past
                 // the status test's jump (0x00746BEC).
@@ -1806,6 +1807,22 @@ mod commands_tests {
             assert_eq!(end(true, 0, status), None, "status {status}");
             assert_eq!(end(true, 1, status), Some(true), "status {status}");
             assert_eq!(end(false, 0, status), Some(true), "status {status}");
+        }
+    }
+
+    /// 0x00746D41: every end chains to `EndShared` (0x00746900) with the same command, a creature's and another object's, a
+    /// success's and a failure's: the command is kept as the object's previous one and the end is told to the look-at.
+    #[test]
+    fn use_ability_end_0x00746ba0_chains_to_the_shared_end_whatever_the_object_and_status() {
+        for kind in [crate::world::ObjectType::Creature, crate::world::ObjectType::Placeable] {
+            for status in [SUCCESSFUL, FAILED] {
+                let (mut w, area) = world();
+                let o = w.add(kind, "o", "o", area, Vec3::ZERO);
+                w.command_completed(o, &use_of(7), status, false);
+                let previous = w.get(o).unwrap().previous.as_ref().map(|p| (p.kind, p.ints.clone()));
+                assert_eq!(previous, Some((USE_ABILITY, vec![7])), "status {status}");
+                assert_eq!(w.commands_ended, [o], "status {status}");
+            }
         }
     }
 

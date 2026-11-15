@@ -1325,6 +1325,75 @@ mod tests {
         );
     }
 
+    /// `Commands::UseAbilityEnd` (0x00746BA0), a use that did not end in success: the ability's `ConjureVFX` where it names
+    /// one (0x00746C29) is taken off the creature with `RemoveMatchingEffects` (0x00746C84) by two matchers, the ability
+    /// (`AbilityIs` 0x006517F0) and the row (`VfxIs` 0x00742D10): a visual of another row or of another ability stays. An
+    /// ability whose `ConjureVFX` is 0 removes nothing.
+    #[test]
+    fn use_ability_end_0x00746ba0_removes_the_failed_uses_conjure_by_ability_and_row() {
+        /// Fixture: an ability whose ConjureVFX is `ROW`, one with none, and another visual's row.
+        const WITH: i32 = 7;
+        const WITHOUT: i32 = 8;
+        const ROW: i32 = 12;
+        const OTHER_ROW: i32 = 13;
+        struct Rows;
+        impl crate::world::game::Data for Rows {
+            fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+                if table != crate::tables::TABLE_ABILITIES {
+                    return None;
+                }
+                match column {
+                    "AbilityType" | "TargetType" => Some(1),
+                    "Range" => Some(0),
+                    "ConjureVFX" => Some(if row == WITH { ROW } else { 0 }),
+                    _ => None,
+                }
+            }
+            fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+                None
+            }
+            fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+                None
+            }
+        }
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let c = world.add(ObjectType::Creature, "c", "", area, Vec3::ZERO);
+        // Three held visuals: the ability's conjure, the same ability's of another row, another ability's of the same row.
+        let mut ids = Vec::new();
+        for (row, ability) in [(ROW, WITH), (OTHER_ROW, WITH), (ROW, WITHOUT)] {
+            let mut f = Functions::new(&mut world);
+            f.data = Some(&Rows);
+            let id = crate::add_conjure_effect(&mut f, c, row, ability, 1500);
+            assert_ne!(id, 0);
+            // The engine int 2 is what VfxIs reads (0x00742D14): the visual's start writes the row there.
+            for e in world.get_mut(c).unwrap().effects.iter_mut().filter(|e| e.id == id) {
+                if e.engine.ints.len() < 3 {
+                    e.engine.ints.resize(3, 0);
+                }
+                e.engine.ints[2] = row;
+            }
+            ids.push(id);
+        }
+        let listed = |w: &World| -> Vec<bool> {
+            ids.iter()
+                .map(|id| w.get(c).unwrap().effects.iter().any(|e| e.id == *id))
+                .collect()
+        };
+        let ends = |w: &mut World, ability: i32| {
+            w.failed_uses.push((c, ability));
+            let mut f = Functions::new(w);
+            f.data = Some(&Rows);
+            take_failed_uses(&mut f);
+        };
+        ends(&mut world, WITHOUT);
+        assert_eq!(listed(&world), [true, true, true], "no ConjureVFX: nothing removed");
+        assert!(world.failed_uses.is_empty());
+        ends(&mut world, WITH);
+        assert_eq!(listed(&world), [false, true, true]);
+        assert!(world.failed_uses.is_empty());
+    }
+
     /// The use's end (0x00746BA0): a command cleared under the use hands the body back to the host, as not finished and
     /// with no end clip; one that ended with its sub-actions done hands it back as finished.
     #[test]
