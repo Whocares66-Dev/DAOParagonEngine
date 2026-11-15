@@ -2501,6 +2501,76 @@ mod tests {
         assert!(w.get(aoe).is_none());
     }
 
+    /// A floor plate holding an area of effect it made: (world, plate, area of effect).
+    fn plate_with_aoe() -> (World, u32, u32) {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let plate = w.add(ObjectType::Placeable, "pad", "pad", area, Vec3::new(10.0, 10.0, 0.0));
+        w.get_mut(plate).unwrap().state.insert("health", 1);
+        apply_on(&mut w, plate, plate, 1, 2, 30.0);
+        let aoe = the_aoe(&w).expect("an area of effect made");
+        (w, plate, aoe)
+    }
+
+    /// `CCAreaOfEffectObject::EventHandler` (0x007E4A50): with its effect still on, the destroy event clears the pending
+    /// destroy (+0x2BD, 0x007E4A7B) before it asks the owner; an owner there that holds no effect of that id removes
+    /// nothing, and the area of effect is not destroyed.
+    #[test]
+    fn area_of_effect_event_handler_0x007e4a50_clears_the_pending_destroy_and_keeps_it_where_the_owner_lacks_the_effect()
+     {
+        let (mut w, plate, aoe) = plate_with_aoe();
+        let held = w.get(plate).unwrap().effects[0].id;
+        w.get_mut(aoe).unwrap().aoe.as_mut().unwrap().effect = held + 100;
+        crate::world::destroy::queue(&mut w, aoe, 0.0);
+        assert!(w.get(aoe).unwrap().destroy_pending);
+        frame(&mut w, 16);
+        frame(&mut w, 16);
+        let o = w.get(aoe).expect("not destroyed");
+        assert!(!o.destroy_pending);
+        assert_eq!(w.get(plate).unwrap().effects.len(), 1, "the owner's effect stays");
+    }
+
+    /// `CCAreaOfEffectObject::EventHandler` (0x007E4A50): with its effect still on and its owner an object holding it,
+    /// the destroy event removes that effect from the owner (`RemoveEffectById`, 0x007E4AB6) rather than destroying the
+    /// area of effect; the effect's removal (0x007A0520) asks for the destroy again, which then ends it.
+    #[test]
+    fn area_of_effect_event_handler_0x007e4a50_removes_its_effect_from_an_object_owner() {
+        let (mut w, plate, aoe) = plate_with_aoe();
+        assert_eq!(w.get(aoe).unwrap().aoe.as_ref().unwrap().owner, plate);
+        crate::world::destroy::queue(&mut w, aoe, 0.0);
+        frame(&mut w, 16);
+        assert!(
+            w.get(plate).unwrap().effects.is_empty(),
+            "the effect removed from its owner"
+        );
+        frame(&mut w, 16);
+        assert!(w.get(aoe).is_none());
+    }
+
+    /// `CCAreaOfEffectObject::EventHandler` (0x007E4A50): with no effect linked (+0x49C -1, `JL` at 0x007E4A65) the
+    /// destroy event is `CCObject::EventHandler`'s: a destroyable area of effect is destroyed; one not destroyable stays,
+    /// its destroy pending.
+    #[test]
+    fn area_of_effect_event_handler_0x007e4a50_without_an_effect_is_the_objects_destroy() {
+        for destroyable in [true, false] {
+            let (mut w, plate, aoe) = plate_with_aoe();
+            {
+                let o = w.get_mut(aoe).unwrap();
+                o.aoe.as_mut().unwrap().effect = -1;
+                if !destroyable {
+                    o.state.insert("destroyable", 0);
+                }
+            }
+            crate::world::destroy::queue(&mut w, aoe, 0.0);
+            frame(&mut w, 16);
+            assert_eq!(w.get(plate).unwrap().effects.len(), 1, "no effect removed");
+            match w.get(aoe) {
+                None => assert!(destroyable),
+                Some(o) => assert!(!destroyable && o.destroy_pending),
+            }
+        }
+    }
+
     /// `CCAreaOfEffectObject::RemoveFromArea` (0x007E5670): where `CCObject::Area` finds no area (`JZ` at 0x007E567E) the
     /// EXIT to a creature listed and inside is not raised, though the area of effect is destroyed.
     #[test]
