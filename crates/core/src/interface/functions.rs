@@ -2553,15 +2553,18 @@ mod tests {
 
     /// Runs `CloseQuestGroup` (846) over `cell`, then pushes `after`: the result and the stack left.
     fn close_quest_group(w: &mut crate::World, cell: Value, after: &[Value]) -> (Result<(), ()>, Vec<Value>) {
-        use crate::vm::commands::CLOSE_QUEST_GROUP;
+        quest_command(w, crate::vm::commands::CLOSE_QUEST_GROUP, cell, after)
+    }
+
+    /// Runs `RemoveQuest` (850) over `cell`, then pushes `after`: the result and the stack left.
+    fn remove_quest(w: &mut crate::World, cell: Value, after: &[Value]) -> (Result<(), ()>, Vec<Value>) {
+        quest_command(w, crate::vm::commands::REMOVE_QUEST, cell, after)
+    }
+
+    /// Runs the one-string journal command `command` over `cell`, then pushes `after`: the result and the stack left.
+    fn quest_command(w: &mut crate::World, command: u16, cell: Value, after: &[Value]) -> (Result<(), ()>, Vec<Value>) {
         use crate::{Functions, Machine, Op, Script};
-        let mut ops = vec![
-            Op::Const(cell),
-            Op::Action {
-                command: CLOSE_QUEST_GROUP,
-                args: 1,
-            },
-        ];
+        let mut ops = vec![Op::Const(cell), Op::Action { command, args: 1 }];
         ops.extend(after.iter().cloned().map(Op::Const));
         ops.push(Op::Retn);
         let script = std::sync::Arc::new(Script::assemble("test", ops));
@@ -2664,6 +2667,74 @@ mod tests {
     fn close_quest_group_0x00663f00_answers_0_and_pushes_nothing() {
         let (mut w, _) = crate::test_support::world();
         let (result, stack) = close_quest_group(&mut w, string("quest"), &[I(8)]);
+        assert!(result.is_ok());
+        assert!(matches!(stack.as_slice(), [Value::Int(8)]));
+    }
+
+    /// `RemoveQuest` (0x00663FE0): a cell that is no string fails the command (-639, `JNZ` at 0x00664032 not taken) and
+    /// nothing is removed.
+    #[test]
+    fn remove_quest_0x00663fe0_fails_on_a_cell_that_is_no_string() {
+        let (mut w, _) = crate::test_support::world();
+        listed(&mut w, "quest", "");
+        let (result, _) = remove_quest(&mut w, I(3), &[]);
+        assert!(result.is_err());
+        assert_eq!(active(&w), ["quest"]);
+    }
+
+    /// `RemoveQuest` (0x00663FE0): with no module there is no journal (`GetJournal` 0x005D5810 null, `JZ` at 0x0066405B):
+    /// nothing is removed.
+    #[test]
+    fn remove_quest_0x00663fe0_removes_nothing_without_a_module() {
+        let (mut w, _) = crate::test_support::world();
+        listed(&mut w, "quest", "");
+        let module = w.module();
+        w.destroy(module);
+        let (result, _) = remove_quest(&mut w, string("quest"), &[]);
+        assert!(result.is_ok());
+        assert_eq!(active(&w), ["quest"]);
+    }
+
+    /// `RemoveQuest` (0x00663FE0): a name among the journal's plot groups (`IsInPlotGroups`, CALL at 0x00664064, without
+    /// case) does nothing (`JNZ` at 0x0066406B): an entry of that name, or filed under it, stays.
+    #[test]
+    fn remove_quest_0x00663fe0_leaves_a_group_alone() {
+        let (mut w, _) = crate::test_support::world();
+        w.journal.add_plot_group("grp", 0);
+        listed(&mut w, "GRP", "");
+        listed(&mut w, "a", "GRP");
+        let (result, _) = remove_quest(&mut w, string("GRP"), &[]);
+        assert!(result.is_ok());
+        assert_eq!(active(&w), ["GRP", "a"]);
+    }
+
+    /// `RemoveQuest` (0x00663FE0): any other name goes to `Journal::RemovePlot` (0x006EF5E0, CALL at 0x00664074): the first
+    /// entry of that resref, exactly, out of each of the three lists; another entry, or one of the name in another case, stays.
+    #[test]
+    fn remove_quest_0x00663fe0_removes_the_plot_from_each_list() {
+        let (mut w, _) = crate::test_support::world();
+        listed(&mut w, "quest", "");
+        listed(&mut w, "QUEST", "");
+        listed(&mut w, "other", "");
+        let entry = |resref: &str| crate::world::JournalEntry {
+            resref: resref.into(),
+            ..Default::default()
+        };
+        w.journal.completed = vec![entry("quest"), entry("done")];
+        w.journal.bare = vec![entry("quest"), entry("quest")];
+        let (result, _) = remove_quest(&mut w, string("quest"), &[]);
+        assert!(result.is_ok());
+        assert_eq!(active(&w), ["QUEST", "other"]);
+        assert_eq!(completed(&w), ["done"]);
+        let bare: Vec<&str> = w.journal.bare.iter().map(|e| e.resref.as_str()).collect();
+        assert_eq!(bare, ["quest"]);
+    }
+
+    /// `RemoveQuest` (0x00663FE0) answers 0 (`XOR EAX,EAX` at 0x0066408A) and pushes nothing: the script goes on.
+    #[test]
+    fn remove_quest_0x00663fe0_answers_0_and_pushes_nothing() {
+        let (mut w, _) = crate::test_support::world();
+        let (result, stack) = remove_quest(&mut w, string("quest"), &[I(8)]);
         assert!(result.is_ok());
         assert!(matches!(stack.as_slice(), [Value::Int(8)]));
     }
