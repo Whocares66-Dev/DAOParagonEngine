@@ -1755,6 +1755,91 @@ mod tests {
         assert_eq!(sqrt_stack(-9.0), [text("below"), Value::Float(0.0)]);
     }
 
+    /// `ScriptCommand::ISVECTOREMPTY` (0x0064F010) run on one vector, with a string below it: the whole stack it leaves.
+    fn is_vector_empty_stack(x: f32, y: f32, z: f32) -> Vec<Value> {
+        run(vec![
+            s("below"),
+            Op::Const(Value::Float(x)),
+            Op::Const(Value::Float(y)),
+            Op::Const(Value::Float(z)),
+            Op::Action {
+                command: IS_VECTOR_EMPTY,
+                args: 1,
+            },
+            Op::Retn,
+        ])
+    }
+
+    /// `ScriptCommand::ISVECTOREMPTY` (0x0064F010) run on one vector: the int it pushes.
+    fn is_vector_empty(x: f32, y: f32, z: f32) -> i32 {
+        match is_vector_empty_stack(x, y, z).as_slice() {
+            [_, Value::Int(i)] => *i,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// Each component compared with 0 by `FCOM` sets C3 alone when equal, so `TEST AH,0x44 / JP` (0x0064F050, 0x0064F05B,
+    /// 0x0064F066) falls through and 1 is pushed: (0, 0, 0), and -0.0 equals 0 in any component.
+    #[test]
+    fn is_vector_empty_0x0064f010_of_zeros_is_one_and_negative_zero_counts() {
+        assert_eq!(is_vector_empty(0.0, 0.0, 0.0), 1);
+        assert_eq!(is_vector_empty(-0.0, 0.0, 0.0), 1);
+        assert_eq!(is_vector_empty(0.0, -0.0, 0.0), 1);
+        assert_eq!(is_vector_empty(0.0, 0.0, -0.0), 1);
+        assert_eq!(is_vector_empty(-0.0, -0.0, -0.0), 1);
+    }
+
+    /// No tolerance: any component other than 0, however small or large, in x, y or z, pushes 0.
+    #[test]
+    fn is_vector_empty_0x0064f010_of_any_non_zero_component_is_zero() {
+        for c in [f32::from_bits(1), 1.0e-30, -1.0e-30, 1.0e-6, 1.0, -5.0, f32::MAX] {
+            assert_eq!(is_vector_empty(c, 0.0, 0.0), 0, "x = {c}");
+            assert_eq!(is_vector_empty(0.0, c, 0.0), 0, "y = {c}");
+            assert_eq!(is_vector_empty(0.0, 0.0, c), 0, "z = {c}");
+        }
+        assert_eq!(is_vector_empty(1.0, 2.0, 3.0), 0);
+    }
+
+    /// A NaN compares unordered, setting C3 and C2: the parity is even, `JP` is taken and 0 is pushed. An infinity is
+    /// not 0 either.
+    #[test]
+    fn is_vector_empty_0x0064f010_of_a_nan_or_infinite_component_is_zero() {
+        for c in [f32::NAN, -f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            assert_eq!(is_vector_empty(c, 0.0, 0.0), 0, "x = {c}");
+            assert_eq!(is_vector_empty(0.0, c, 0.0), 0, "y = {c}");
+            assert_eq!(is_vector_empty(0.0, 0.0, c), 0, "z = {c}");
+        }
+    }
+
+    /// The answer is an int cell (StackPushInteger at 0x0064F078) in place of the vector's three floats; the cell below is
+    /// left as it was.
+    #[test]
+    fn is_vector_empty_0x0064f010_pushes_one_int_and_leaves_the_cell_below() {
+        assert_eq!(is_vector_empty_stack(0.0, 0.0, 0.0), [text("below"), Value::Int(1)]);
+        assert_eq!(is_vector_empty_stack(0.0, 2.0, 0.0), [text("below"), Value::Int(0)]);
+    }
+
+    /// A top that is not a vector fails StackPopVector (0x0064F030): the command fails (-0x27F at 0x0064F039) and pushes
+    /// no int.
+    #[test]
+    fn is_vector_empty_0x0064f010_of_cells_that_are_not_a_vector_fails_and_pushes_nothing() {
+        for top in [Value::Int(0), text("0 0 0")] {
+            let ops = vec![
+                Op::Const(top),
+                Op::Action {
+                    command: IS_VECTOR_EMPTY,
+                    args: 1,
+                },
+                Op::Retn,
+            ];
+            let mut world = World::default();
+            let script = Arc::new(Script::assemble("test", ops));
+            let mut machine = Machine::default();
+            assert!(machine.run(&script, &mut Functions::new(&mut world)).is_err());
+            assert!(!machine.stack().iter().any(|v| matches!(v, Value::Int(_))));
+        }
+    }
+
     /// `ScriptCommand::FABS` (0x0064EBD0) run on one float: what it pushes.
     fn fabs(f: f32) -> f32 {
         match run(vec![
