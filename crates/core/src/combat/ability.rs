@@ -3525,6 +3525,77 @@ mod abilities_tests {
         c
     }
 
+    /// The level's sight rays: clear only for a ray that ignores `ignore` and ends at `end`.
+    struct SightOf {
+        ignore: u32,
+        end: Vec3,
+    }
+
+    impl Data for SightOf {
+        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+            None
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+        fn attack_line_of_sight(&self, _: Vec3, _: Vec3, ignore: u32, end: Vec3, _: u32) -> Option<bool> {
+            Some(ignore == self.ignore && end == self.end)
+        }
+    }
+
+    /// `QueueAimFireIfSeen` (0x007A4DD0) with a target object asks `Combat::LineOfSight(caster, target, target's id, 0)`
+    /// (0x007A4E0E..0x007A4E1A): the ray ends at the target and ignores it; seen, the aim steps are queued, blocked, none.
+    #[test]
+    fn with_a_target_the_aim_is_queued_only_where_the_target_is_seen() {
+        let (mut w, area) = world();
+        let me = creature(&mut w, area);
+        let foe = creature(&mut w, area);
+        w.get_mut(foe).unwrap().position = Vec3::new(4.0, 0.0, 0.0);
+        let point = Vec3::new(0.0, 9.0, 0.0);
+        let end = crate::combat::attack::attack_sight_ray(&Functions::new(&mut w), me, foe)
+            .unwrap()
+            .end;
+        let clear = SightOf { ignore: foe, end };
+        let blocked = SightOf {
+            ignore: foe,
+            end: point,
+        };
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&clear);
+        assert!(crate::queue_aim_fire_if_seen(&f, me, foe, point));
+        f.data = Some(&blocked);
+        assert!(
+            !crate::queue_aim_fire_if_seen(&f, me, foe, point),
+            "the point is not what a target's sight asks"
+        );
+    }
+
+    /// With no target object, `Combat::LineOfSightToPoint(caster, point, -1)` (0x007A4E24..0x007A4E28): the ray to the point
+    /// ignores nothing; seen, the aim steps are queued, blocked, none.
+    #[test]
+    fn with_no_target_the_aim_is_queued_only_where_the_point_is_seen() {
+        let (mut w, area) = world();
+        let me = creature(&mut w, area);
+        let point = Vec3::new(0.0, 9.0, 0.0);
+        let end = crate::combat::attack::point_sight_ray(&w, me, point).unwrap().end;
+        let clear = SightOf {
+            ignore: crate::combat::attack::NO_IGNORE,
+            end,
+        };
+        let blocked = SightOf {
+            ignore: crate::combat::attack::NO_IGNORE,
+            end: Vec3::new(1.0, 1.0, 1.0),
+        };
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&clear);
+        assert!(crate::queue_aim_fire_if_seen(&f, me, OBJECT_INVALID, point));
+        f.data = Some(&blocked);
+        assert!(!crate::queue_aim_fire_if_seen(&f, me, OBJECT_INVALID, point));
+    }
+
     /// An item of `base` with `ability`, tagged `tag`, owned by `owner`, worn in `slot` where one is given.
     fn item(w: &mut World, owner: u32, base: i32, ability: i32, tag: &str, slot: Option<i32>) -> u32 {
         let i = w.add(ObjectType::Item, tag, tag, OBJECT_INVALID, Vec3::ZERO);

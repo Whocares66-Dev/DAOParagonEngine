@@ -158,6 +158,8 @@ pub(crate) mod recorded {
         pub lines: Vec<String>,
         pub asked: Vec<&'static str>,
         pub played: Vec<i32>,
+        /// The rows played at a speed of their own, with it ([`crate::cast::use_ability::UseHost::play_at_speed`]).
+        pub speeds: Vec<(i32, f32)>,
         /// The row the swing's picker answers; Attack v1 where none is given.
         pub picked: Option<i32>,
         /// The use's body handed back ([`crate::cast::use_ability::UseHost::hand_back`]).

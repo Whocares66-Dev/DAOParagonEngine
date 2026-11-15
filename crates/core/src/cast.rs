@@ -106,8 +106,8 @@ pub fn cast_impacts(own: Option<&[f32]>, flight: bool, events: [Option<f32>; 3],
     }
 }
 
-/// An aimed ability's shot (abi_base `Flags` & 1, a bow talent), its steps as a ranged attack's (`swing::plan_shot`): Aim at its
-/// own length (the game plays a talent's at speed 1.0), the aim's loop for SetAimLoopDuration's seconds (`wait`) where the
+/// An aimed ability's shot (abi_base `Flags` & 1, a bow talent), its steps as a ranged attack's (`swing::plan_shot`): Aim for its
+/// step's seconds ([`crate::swing::aim_step`], `QueueAimFireIfSeen` 0x007A4DD0), the aim's loop for SetAimLoopDuration's seconds (`wait`) where the
 /// talent's scripts set one, Fire, its impact at Fire's ProjectileFire event (`fire_launch`, else half of it), then Withdraw.
 /// Each of the aim's loop, Fire and Withdraw begins at a time, none where the creature has no clip.
 #[derive(Debug, PartialEq)]
@@ -121,7 +121,7 @@ pub struct AimedPlan {
     pub until: f32,
 }
 
-/// The plan of an aimed ability begun at `now`: the aim clip's length, the wait, and Fire's and Withdraw's lengths (none: no
+/// The plan of an aimed ability begun at `now`: the Aim step's seconds (`aim_length`, [`crate::swing::aim_step`]), the wait, and Fire's and Withdraw's lengths (none: no
 /// clip; a Withdraw counts only with a Fire), whether the creature has the aim's loop clip.
 pub fn plan_aimed(
     now: f32,

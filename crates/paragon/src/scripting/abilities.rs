@@ -535,6 +535,17 @@ impl UseHost for Host<'_, '_, ()> {
         self.body.performer.is_some()
     }
 
+    fn play_at_speed(&mut self, row: i32, speed: f32) {
+        let body = &mut self.body;
+        if let (Some((node, _)), Some(player), Some(transitions)) = (
+            body.clip(row),
+            body.player.as_deref_mut(),
+            body.transitions.as_deref_mut(),
+        ) {
+            transitions.play(player, row, node, BLEND).set_speed(speed);
+        }
+    }
+
     fn then_once(&mut self, row: i32) {
         if let Some((node, _)) = self.body.clip(row) {
             self.body.then(Next::once(node, row));

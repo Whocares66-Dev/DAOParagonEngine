@@ -520,6 +520,21 @@ pub struct ShotPlan {
     pub steps: Vec<(f32, i32, bool, Blend)>,
 }
 
+/// The Aim step's seconds and speed, for the Aim clip's length (`CCCreature::AnimationLength` 0x00694E50, 0 for a creature
+/// with none) and the scripts' attack time (`SetAttackDuration`, the combat data's +0x64; none or not above 0: not set), the
+/// same for a shot and an aimed ability (`CSSubActionHandler::QueueAimFireIfSeen` 0x007A4DD0, from both `ShotPending`
+/// 0x007A6490 and `UseAbilityPending` 0x007A83F0). The step's float 3 is the clip's length over the attack time (`FIDIV` at
+/// 0x007A4E95), set only for a time above 0 (`JLE` at 0x007A4E7C), with no lower bound. `PlayAnimation` (0x007A4390) applies
+/// float 3 only above 0 (`FCOMP` with 0 at 0x007A4485, `JNZ` at 0x007A4490): the step's length over it (`FIDIV` at
+/// 0x007A44A3), the attack time. Else the step is the clip's own length at speed 1, so a creature with no Aim clip spends
+/// no time on it, whatever time the scripts set.
+pub fn aim_step(aim_length: f32, duration: Option<f32>) -> (f32, f32) {
+    match duration.filter(|d| *d > 0.0).map(|d| (d, aim_length / d)) {
+        Some((d, s)) if s > 0.0 => (d, s),
+        _ => (aim_length, 1.0),
+    }
+}
+
 /// A ranged attacker's shot once in range and the scripts have answered: `Aim` (249) for the scripts' attack time where they
 /// set one (SetAttackDuration, for a humanoid) and the creature has the clip, else at its own length; the aim wait,
 /// SetAimLoopDuration's seconds (`aim_loop`); then `Fire` (243) at its own length. A creature with no clip for a step
@@ -539,17 +554,7 @@ pub fn plan_shot(
 ) -> ShotPlan {
     // The Aim clip's length, 0 for a creature with none (`CCCreature::AnimationLength` and `AnimationStepLength` of
     // a row with no clip: `AnimBase::GetNodeLengthById` 0x00A5F7A0).
-    let aim_length = clips.aim.unwrap_or(0.0);
-    // `QueueAimFireIfSeen` (0x007A4DD0): the Aim step's float 3 is the clip's length over the attack time (`FIDIV`
-    // at 0x007A4E95), set only for a time above 0 (0x007A4E7C), with no lower bound; with no clip it is 0.
-    let speed = duration.filter(|d| *d > 0.0).map(|d| (d, aim_length / d));
-    // `PlayAnimation` (0x007A4390) applies float 3 only above 0 (`FCOMP` with 0 at 0x007A4485, `JNZ` at
-    // 0x007A4490): the step's length over it (`FIDIV` at 0x007A44A3), the attack time. Else the step is the clip's
-    // own length at speed 1, so a creature with no Aim clip spends no time on the Aim, whatever time the scripts set.
-    let (aim_seconds, aim_speed) = match speed {
-        Some((d, s)) if s > 0.0 => (d, s),
-        _ => (aim_length, 1.0),
-    };
+    let (aim_seconds, aim_speed) = aim_step(clips.aim.unwrap_or(0.0), duration);
     let wait = aim_loop.unwrap_or(0.0).max(0.0);
     let fire_at = now + aim_seconds + wait;
     // The Fire step is the clip and its Withdraw (StepLength); the shot ends with it. The projectile leaves at Fire's own
@@ -1305,6 +1310,27 @@ mod tests {
             let blows = swing_impacts(unread, now, 1.0, 1.5);
             assert_eq!(blows.len(), 1);
             assert_eq!(blows[0].at, now + 1.5 * IMPACT_AT);
+        }
+    }
+
+    /// `QueueAimFireIfSeen` (0x007A4DD0): float 3 is the Aim's length over the attack time (`FIDIV` at 0x007A4E95) with no
+    /// lower bound, set only for a time above 0 (`JLE` at 0x007A4E7C); the step then lasts the attack time.
+    #[test]
+    fn the_aim_step_is_the_attack_time_at_the_clips_length_over_it() {
+        assert_eq!(aim_step(1.0, Some(2.0)), (2.0, 0.5));
+        assert_eq!(aim_step(1.0, Some(0.5)), (0.5, 2.0));
+        assert_eq!(aim_step(1.0, Some(20.0)), (20.0, 0.05));
+        for unset in [None, Some(0.0), Some(-1.0)] {
+            assert_eq!(aim_step(1.0, unset), (1.0, 1.0), "{unset:?}");
+        }
+    }
+
+    /// A creature with no Aim clip has an `AnimationLength` of 0 (0x00694E5F), so float 3 is 0, which `PlayAnimation` does
+    /// not apply (0x007A4485): the Aim takes no time, whatever the attack time.
+    #[test]
+    fn with_no_aim_clip_the_aim_step_takes_no_time() {
+        for duration in [None, Some(1.5)] {
+            assert_eq!(aim_step(0.0, duration), (0.0, 1.0), "{duration:?}");
         }
     }
 

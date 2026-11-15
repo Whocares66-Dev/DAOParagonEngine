@@ -50,6 +50,9 @@ pub struct OwnCast {
 pub trait UseHost: CarrierHost {
     /// Whether the creature has a body that plays clips (the hero's use is timed without them).
     fn plays_clips(&self) -> bool;
+    /// The row's clip played once now at `speed`, faded in as a step's own play ([`Blend::Usual`]): a sub-action 37 whose
+    /// float 3 is set (the Aim of `QueueAimFireIfSeen` 0x007A4DD0, applied by `PlayAnimation` 0x007A4390).
+    fn play_at_speed(&mut self, row: i32, speed: f32);
     /// The row's clip played once when the main clip is done (the animation set's Done, 0x00696C50).
     fn then_once(&mut self, row: i32);
     /// Stopped where it is, its pause playing.
@@ -1012,9 +1015,11 @@ impl Casting {
         self.carry_out(f, host, object)
     }
 
-    /// An aimed ability's shot ([`CastPhase::Aimed`]), its steps as a ranged attack's: Aim at its own
-    /// length (the game plays a talent's at speed 1.0), the aim's loop for SetAimLoopDuration's seconds where the
-    /// talent's scripts set one, Fire, its impact at Fire's ProjectileFire event (else half of it), then Withdraw.
+    /// An aimed ability's shot ([`CastPhase::Aimed`]), its steps as a ranged attack's (`QueueAimFireIfSeen` 0x007A4DD0): Aim
+    /// for the scripts' attack time where they set one, else at its own length ([`crate::swing::aim_step`]; the command's
+    /// end zeroes that time, so a talent's plays at speed 1.0 unless its own scripts set one), the aim's loop for
+    /// SetAimLoopDuration's seconds where the talent's scripts set one, Fire, its impact at Fire's ProjectileFire event
+    /// (else half of it), then Withdraw.
     fn aimed(
         mut self,
         f: &mut Functions<'_>,
@@ -1023,34 +1028,33 @@ impl Casting {
         aim_length: f32,
     ) -> (Option<Self>, Option<Launched>) {
         let now = host.now();
-        let wait = f
-            .world
-            .get(object)
-            .and_then(|o| o.creature.attack.aim_loop)
-            .unwrap_or(0.0)
-            .max(0.0);
+        let attack = f.world.get(object).map(|o| &o.creature.attack);
+        let wait = attack.and_then(|a| a.aim_loop).unwrap_or(0.0).max(0.0);
+        // The Aim step's float 3 (0x007A4E7C..0x007A4EA6) from the combat data's attack time, +0x64.
+        let (aim_seconds, aim_speed) = crate::swing::aim_step(aim_length, attack.and_then(|a| a.duration));
         let fire = host.clip(FIRE);
         let fire_length = fire.unwrap_or(0.0);
         let withdraw = host.clip(WITHDRAW).filter(|_| fire.is_some());
         let [_, fire_load, fire_launch] = host.cast_events(FIRE);
         let plan = plan_aimed(
             now,
-            aim_length,
+            aim_seconds,
             wait,
             fire,
             withdraw,
             host.clip(AIM_LOOP).is_some(),
             fire_launch,
         );
-        // The shot's projectile is made at Aim's ProjectileLoad (event 9), else at Fire's (`swing::plan_shot`'s arrow, 0x006B6F60).
+        // The shot's projectile is made at Aim's ProjectileLoad (event 9), played at the Aim's speed, else at Fire's
+        // (`swing::plan_shot`'s arrow, 0x006B6F60).
         let [_, aim_load, _] = host.cast_events(AIM);
         self.load = aim_load
-            .map(|at| now + at)
+            .map(|at| now + at / aim_speed)
             .or_else(|| fire_load.zip(plan.fire_at).map(|(at, fire)| fire + at))
             .or(Some(plan.impact_at));
-        host.play(AIM, false, Blend::Usual);
+        host.play_at_speed(AIM, aim_speed);
         host.say(format!(
-            "{now:.2} s: object {object} aims ability {}: aim {aim_length:.2} s, wait {wait:.2} s, fire {:.2} s",
+            "{now:.2} s: object {object} aims ability {}: aim {aim_seconds:.2} s, wait {wait:.2} s, fire {:.2} s",
             self.ability,
             fire_length + withdraw.unwrap_or(0.0)
         ));
@@ -1150,6 +1154,11 @@ mod tests {
     impl UseHost for Recorded {
         fn plays_clips(&self) -> bool {
             false
+        }
+        fn play_at_speed(&mut self, row: i32, speed: f32) {
+            self.asked.push("play");
+            self.played.push(row);
+            self.speeds.push((row, speed));
         }
         fn then_once(&mut self, _row: i32) {
             self.asked.push("then_once");
@@ -1523,6 +1532,104 @@ mod tests {
         let (left, _) = state.carry_out(&mut f, &mut host, caster);
         assert!(left.is_some());
         assert_eq!(host.played, [AIM_LOOP, FIRE, WITHDRAW]);
+    }
+
+    /// Fixture: the moment the aimed use's stance is over and its steps are queued.
+    const AIM_BEGINS: f32 = 3.0;
+    /// Fixture: the caster's Aim clip's length.
+    const AIM_SECONDS: f32 = 1.0;
+    /// Fixture: its Fire clip's length.
+    const FIRE_SECONDS: f32 = 0.8;
+
+    /// An aimed use that saw its target (`aim_fire`) past its stance at [`AIM_BEGINS`], the caster's attack time `duration`
+    /// and aim loop `aim_loop` as its scripts set them: the use's phase and the host that played it.
+    fn aim(duration: Option<f32>, aim_loop: Option<f32>, aim_fire: bool) -> (CastPhase, Recorded) {
+        /// Fixture: the direct cast's row, the use's cast clip where it does not aim.
+        const CAST_ROW: i32 = 246;
+        let mut world = World::default();
+        let (caster, _, mut state) = casting(&mut world, CastPhase::Stance { until: 0.0 });
+        state.aim_fire = aim_fire;
+        state.row.cast_anim = CAST_ROW;
+        let attack = &mut world.get_mut(caster).unwrap().creature.attack;
+        attack.duration = duration;
+        attack.aim_loop = aim_loop;
+        let mut host = Recorded {
+            now: AIM_BEGINS,
+            clips: [
+                (AIM, AIM_SECONDS),
+                (AIM_LOOP, 1.0),
+                (FIRE, FIRE_SECONDS),
+                (WITHDRAW, 0.4),
+                (CAST_ROW, 1.0),
+            ]
+            .into_iter()
+            .collect(),
+            step_ms: 1000,
+            ..Recorded::default()
+        };
+        let mut f = Functions::new(&mut world);
+        let (left, _) = state.carry_out(&mut f, &mut host, caster);
+        (left.expect("the use goes on").phase, host)
+    }
+
+    /// `QueueAimFireIfSeen` (0x007A4DD0): the Aim step's float 3 is the Aim clip's length over the attack time (`FIDIV` at
+    /// 0x007A4E95), so with one of 2 s the 1 s Aim plays at half speed and its step lasts the 2 s.
+    #[test]
+    fn an_aimed_use_aims_for_the_scripts_attack_time() {
+        let (phase, host) = aim(Some(2.0), None, true);
+        assert_eq!(host.speeds, [(AIM, 0.5)]);
+        let CastPhase::Aimed { wait, .. } = phase else {
+            panic!("the use does not aim");
+        };
+        assert_eq!(wait.0, AIM_BEGINS + 2.0);
+    }
+
+    /// With no attack time (`JLE` at 0x007A4E7C: none, or 0 as the command's end leaves it) float 3 is not set and the Aim
+    /// plays at speed 1 for its own length.
+    #[test]
+    fn with_no_attack_time_the_aim_plays_at_its_own_length() {
+        for duration in [None, Some(0.0)] {
+            let (phase, host) = aim(duration, None, true);
+            assert_eq!(host.speeds, [(AIM, 1.0)], "{duration:?}");
+            let CastPhase::Aimed { wait, .. } = phase else {
+                panic!("the use does not aim");
+            };
+            assert_eq!(wait.0, AIM_BEGINS + AIM_SECONDS, "{duration:?}");
+        }
+    }
+
+    /// The three steps linked at the back in order (0x007A4EB2, 0x007A4F21, 0x007A4F6E): Aim, then the aim's wait (sub-action
+    /// 6, its loop playing), then Fire, which runs on into its Withdraw.
+    #[test]
+    fn an_aimed_use_aims_then_waits_then_fires() {
+        let (phase, host) = aim(None, Some(0.5), true);
+        assert_eq!(host.played, [AIM]);
+        let CastPhase::Aimed {
+            wait,
+            loop_at,
+            fire_at,
+            withdraw_at,
+            ..
+        } = phase
+        else {
+            panic!("the use does not aim");
+        };
+        assert_eq!(wait, (AIM_BEGINS + AIM_SECONDS, AIM_BEGINS + AIM_SECONDS + 0.5));
+        assert_eq!(loop_at, Some(wait.0));
+        assert_eq!(fire_at, Some(wait.1));
+        assert_eq!(withdraw_at, Some(wait.1 + FIRE_SECONDS));
+    }
+
+    /// Not seen, nothing is queued (`JZ 0x007A4F77` at 0x007A4E32): the use plays its cast clip and no Aim.
+    #[test]
+    fn a_use_that_did_not_see_its_target_does_not_aim() {
+        let (phase, host) = aim(Some(2.0), Some(0.5), false);
+        assert!(
+            !host.played.contains(&AIM) && host.speeds.is_empty(),
+            "{:?}",
+            host.played
+        );
+        assert!(matches!(phase, CastPhase::Cast { .. }));
     }
 
     /// `CurrentActionQueue::RemoveSubAction` (0x00745240, called at 0x0073CC65 after a handler's answer other than 0) takes
