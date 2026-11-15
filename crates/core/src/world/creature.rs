@@ -2234,31 +2234,83 @@ mod tests {
         assert!(w.statues.is_empty());
     }
 
-    /// Fixture: an id no object in a test world has.
-    const NO_SUCH_OBJECT: u32 = 99_999;
-
-    /// `GetMinimapFlags` (0x006A4270): hostile 1, party 2, shown as an ally 4, the controlled creature 8.
-    #[test]
-    fn the_minimap_flags_say_what_the_dot_is() {
+    /// A world with a creature outside the party, none of its minimap bytes set, and the hero.
+    fn minimap_world() -> (World, u32, u32) {
         let mut w = World::default();
         let hero = w.hero();
         let other = w.add(ObjectType::Creature, "o", "o", w.module(), Vec3::ZERO);
-        assert_eq!(
-            super::get_minimap_flags(&w, hero, hero),
-            super::MINIMAP_PARTY | super::MINIMAP_CONTROLLED
-        );
+        (w, hero, other)
+    }
+
+    /// `CCCreature::GetMinimapFlags` (0x006A4270): with none of +0x4E8, +0x4F8, +0xCB4 set and not the controlled one, 0.
+    #[test]
+    fn get_minimap_flags_no_flag_set_answers_zero() {
+        let (w, hero, other) = minimap_world();
+        assert_eq!(super::get_minimap_flags(&w, other, hero), super::MINIMAP_NONE);
+    }
+
+    /// `CCCreature::GetMinimapFlags` (0x006A4270): the cached hostile byte +0x4E8 adds 1 (0x006A42CE, 0x006A42D9).
+    #[test]
+    fn get_minimap_flags_the_hostile_byte_adds_one() {
+        let (mut w, hero, other) = minimap_world();
         w.get_mut(other)
             .unwrap()
             .state
             .insert(crate::combat::perception::IS_HOSTILE, 1);
         assert_eq!(super::get_minimap_flags(&w, other, hero), super::MINIMAP_HOSTILE);
+    }
+
+    /// `CCCreature::GetMinimapFlags` (0x006A4270): the in-party byte +0x4F8 (`CCParty::IsInParty`) adds 2 (0x006A42C9): a
+    /// follower made ACTIVE, not the controlled creature.
+    #[test]
+    fn get_minimap_flags_the_in_party_byte_adds_two() {
+        let (mut w, hero, other) = minimap_world();
+        crate::party::set_follower_state(&mut w, other, crate::party::ACTIVE);
+        assert_eq!(super::get_minimap_flags(&w, other, hero), super::MINIMAP_PARTY);
+    }
+
+    /// `CCCreature::GetMinimapFlags` (0x006A4270): ShowAsAllyOnMap's byte +0xCB4 adds 4 (0x006A42B5).
+    #[test]
+    fn get_minimap_flags_shown_as_ally_adds_four() {
+        let (mut w, hero, other) = minimap_world();
         w.get_mut(other).unwrap().state.insert("show_as_ally_on_map", 1);
+        assert_eq!(super::get_minimap_flags(&w, other, hero), super::MINIMAP_ALLY);
+    }
+
+    /// `CCCreature::GetMinimapFlags` (0x006A4270): the creature's own id equal to `GetControlledCreatureId` adds 8 (SETNZ,
+    /// SUB 1, AND 8 at 0x006A4297-0x006A42A3); the same creature with another controlled gets no 8.
+    #[test]
+    fn get_minimap_flags_the_controlled_creature_adds_eight() {
+        let (w, hero, other) = minimap_world();
+        assert_eq!(super::get_minimap_flags(&w, other, other), super::MINIMAP_CONTROLLED);
+        assert_eq!(super::get_minimap_flags(&w, other, hero), super::MINIMAP_NONE);
+    }
+
+    /// `CCCreature::GetMinimapFlags` (0x006A4270): the four bits add independently, all set giving 15.
+    #[test]
+    fn get_minimap_flags_all_bits_add_together() {
+        let (mut w, _, other) = minimap_world();
+        crate::party::set_follower_state(&mut w, other, crate::party::ACTIVE);
         w.get_mut(other)
             .unwrap()
             .state
-            .insert(crate::combat::perception::IS_HOSTILE, 0);
-        assert_eq!(super::get_minimap_flags(&w, other, hero), super::MINIMAP_ALLY);
-        assert_eq!(super::get_minimap_flags(&w, NO_SUCH_OBJECT, hero), super::MINIMAP_NONE);
+            .insert(crate::combat::perception::IS_HOSTILE, 1);
+        w.get_mut(other).unwrap().state.insert("show_as_ally_on_map", 1);
+        assert_eq!(
+            super::get_minimap_flags(&w, other, other),
+            super::MINIMAP_HOSTILE | super::MINIMAP_PARTY | super::MINIMAP_ALLY | super::MINIMAP_CONTROLLED
+        );
+        assert_eq!(super::get_minimap_flags(&w, other, other), 15);
+    }
+
+    /// `CCCreature::GetMinimapFlags` (0x006A4270): with no client app the controlled id is -1 (`OR EDI,-1` 0x006A427F), so
+    /// no creature, the hero included, gets 8.
+    #[test]
+    fn get_minimap_flags_no_controlled_creature_gives_no_eight() {
+        let (w, hero, other) = minimap_world();
+        let none = crate::vm::value::OBJECT_INVALID;
+        assert_eq!(super::get_minimap_flags(&w, hero, none), super::MINIMAP_PARTY);
+        assert_eq!(super::get_minimap_flags(&w, other, none), super::MINIMAP_NONE);
     }
 
     /// `CCCreature::OnItemRemoved` (0x006A2FA0): only the active party's members, and holders that are no creature, are told of
