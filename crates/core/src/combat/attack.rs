@@ -189,8 +189,10 @@ pub fn launch_angle(speed: f32, mass: f32, x: f32, y: f32, wide: bool) -> Option
         return None;
     }
     let root = f64::from(disc.sqrt());
-    let plus = (((v2 + root) / gx) as f32).atan().abs();
-    let minus = (((v2 - root) / gx) as f32).atan().abs();
+    // `_CIatan` works the rounded quotient wide and its answer is rounded to a float (0x007E7E42, 0x007E7E71).
+    let angle = |quotient: f64| (f64::from(quotient as f32).atan() as f32).abs();
+    let plus = angle((v2 + root) / gx);
+    let minus = angle((v2 - root) / gx);
     let chosen = if wide {
         if minus < plus { plus } else { minus }
     } else if minus <= plus || plus.is_nan() || minus.is_nan() {
@@ -2729,56 +2731,44 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_launch_angle_has_two_roots_and_none_out_of_range() {
-        // v = 30, g = 9.81 x 2, level aim 30 m off: sin 2a = g x / v^2 = 0.654, the roots 20.4 and 69.6 degrees.
-        let low = launch_angle(30.0, 2.0, 30.0, 0.0, false).unwrap();
-        let high = launch_angle(30.0, 2.0, 30.0, 0.0, true).unwrap();
-        assert!(
-            (low - 20.43).abs() < 0.05 && (high - 69.57).abs() < 0.05,
-            "{low} {high}"
-        );
-        assert!((low + high - 90.0).abs() < 1e-3);
-        // Beyond the range v^2 / g = 45.9 m: removed, as it is for a height it cannot climb to.
-        assert_eq!(launch_angle(30.0, 2.0, 50.0, 0.0, false), None);
-        assert_eq!(launch_angle(30.0, 2.0, 10.0, 60.0, true), None);
-        // Straight above: 0, no removal.
-        assert_eq!(launch_angle(30.0, 2.0, 0.0, 5.0, false), Some(0.0));
-    }
-
-    /// `ComputeLaunchAngle` (0x007E7CF0) tests the horizontal distance first (0x007E7D9A): an aim straight above and out of
-    /// reach is no removal, and one within 1e-6 m across is the angle's starting 0 (0x007E7F00), not a sliver of a degree.
-    /// A row of no mass divides by 0 (0x007E7E31): the minus root is 0/0, and the wide choice keeps it, unordered
-    /// (`JNP` at 0x007E7EC1 takes the plus root only when the minus is strictly below it).
-    #[test]
-    fn compute_launch_angle_tests_the_horizontal_distance_first() {
-        /// Fixture: a horizontal distance within the 1e-6 m the exe gives up under.
-        const SLIVER: f32 = 5e-7;
-        /// Fixture: an arrow's InitialSpeed.
-        const SPEED: f32 = 30.0;
-        /// Fixture: an arrow's mass.
-        const MASS: f32 = 2.0;
-        /// Fixture: the aim's height above the arrow.
-        const RISE: f32 = 5.0;
-        /// Fixture: a row of no mass.
-        const NO_MASS: f32 = 0.0;
-        /// Fixture: a level aim 10 m off.
-        const ACROSS: f32 = 10.0;
-        assert_eq!(launch_angle(30.0, 2.0, 0.0, 500.0, true), Some(0.0));
-        assert_eq!(launch_angle(SPEED, MASS, SLIVER, RISE, false), Some(0.0));
-        assert!(launch_angle(SPEED, NO_MASS, ACROSS, 0.0, true).unwrap().is_nan());
-        let angle = launch_angle(30.0, 2.0, 30.0, 0.0, false).unwrap();
-        assert!((angle - 20.43).abs() < 0.05);
-    }
-
     /// `ComputeLaunchAngle` (0x007E7CF0): 1e-6 m across or less (the float at 0x00B23A64, `JNZ` at 0x007E7D9A), or a
-    /// distance not a number, answers 0 with no removal, before the discriminant: an aim above out of reach included.
+    /// distance not a number, answers 0 with no removal, before the discriminant: an aim above out of reach included, and
+    /// a launch straight up is flown, not removed.
     #[test]
     fn compute_launch_angle_0x007e7cf0_within_1e_6_across_is_0_with_no_removal() {
         assert_eq!(launch_angle(30.0, 2.0, LAUNCH_MIN_HORIZONTAL, 500.0, false), Some(0.0));
+        assert_eq!(launch_angle(30.0, 2.0, 0.0, 500.0, true), Some(0.0));
         assert_eq!(launch_angle(30.0, 2.0, f32::NAN, 5.0, true), Some(0.0));
         let past = launch_angle(30.0, 2.0, LAUNCH_MIN_HORIZONTAL * 2.0, 5.0, false).unwrap();
         assert!(past > 0.0, "{past}");
+        let above = launched(Vec3::ZERO, &trap(), Vec3::new(0.0, 0.0, 500.0));
+        assert!(!above.lost());
+    }
+
+    /// Where the compare of the two roots is unordered the minus root is answered under either flag (0x007E7E9F,
+    /// `JNP` at 0x007E7EC1): with g x of 0 the plus root is a quarter turn and the minus 0/0, and neither flag answers
+    /// the quarter turn.
+    #[test]
+    fn compute_launch_angle_0x007e7cf0_an_unordered_compare_answers_the_minus_root() {
+        for wide in [false, true] {
+            let angle = launch_angle(30.0, 0.0, 10.0, 0.0, wide).unwrap();
+            assert!(angle.is_nan(), "{wide}: {angle}");
+        }
+    }
+
+    /// The float unit's widths are kept. v^2 stays a double (0x007E7E29): a speed whose square is past a float's range
+    /// still has both roots a quarter turn, where a float's infinite square less the infinite root would be no number.
+    /// g x stays a double (0x007E7DBE): one under a float's range still divides the minus root's 0 to 0, the flat arc,
+    /// where a float's 0 would make it 0/0; the wide arc is then the quarter turn.
+    #[test]
+    fn compute_launch_angle_0x007e7cf0_keeps_the_float_units_widths() {
+        for wide in [false, true] {
+            let fast = launch_angle(1e20, 2.0, 10.0, 0.0, wide).unwrap();
+            assert!((fast - 90.0).abs() < 1e-3, "{wide}: {fast}");
+        }
+        assert_eq!(launch_angle(30.0, 1e-41, 2e-6, 0.0, false), Some(0.0));
+        let lobbed = launch_angle(30.0, 1e-41, 2e-6, 0.0, true).unwrap();
+        assert!((lobbed - 90.0).abs() < 1e-3, "{lobbed}");
     }
 
     /// A discriminant <= 0 or not a number (`JNZ` at 0x007E7E0C on the unordered compare too) marks the projectile for
@@ -2812,13 +2802,15 @@ mod tests {
         assert!(low < 45.0 && low < high, "{low} {high}");
     }
 
-    /// With the wide flag the larger root, the lobbed arc; the plus root only where the minus is strictly below it
-    /// (`JNP` at 0x007E7EC1): an unordered minus root is kept.
+    /// With the wide flag the larger root, the lobbed arc over 45 degrees (`JNP` at 0x007E7EC1), for an aim above or
+    /// below as for a level one.
     #[test]
     fn compute_launch_angle_0x007e7cf0_wide_takes_the_high_arc() {
-        let high = launch_angle(30.0, 2.0, 30.0, 0.0, true).unwrap();
-        assert!(high > 45.0, "{high}");
-        assert!(launch_angle(30.0, 0.0, 10.0, 0.0, true).unwrap().is_nan());
+        for rise in [0.0, 5.0, -5.0] {
+            let low = launch_angle(30.0, 2.0, 30.0, rise, false).unwrap();
+            let high = launch_angle(30.0, 2.0, 30.0, rise, true).unwrap();
+            assert!(high > 45.0 && high > low, "{rise}: {low} {high}");
+        }
     }
 
     /// The answer is the radians x the double at 0x00AF0E50 ([`LAUNCH_DEGREES`]), rounded to a float: 30 m/s, mass 2, a level
@@ -2853,11 +2845,13 @@ mod tests {
         );
     }
 
-    /// A row of no mass is not guarded (0x007E7E31): g x is 0, the minus root 0/0, answered by either flag.
+    /// A row of no mass is not guarded (0x007E7E31, 0x007E7E60): the discriminant is v^4, over 0, so there is no removal
+    /// and no early 0, and the minus root's 0/0 is answered, whatever the aim's height.
     #[test]
     fn compute_launch_angle_0x007e7cf0_no_mass_divides_by_0() {
-        for wide in [false, true] {
-            assert!(launch_angle(30.0, 0.0, 10.0, 0.0, wide).unwrap().is_nan(), "{wide}");
+        for rise in [0.0, 5.0, -5.0] {
+            let angle = launch_angle(30.0, 0.0, 10.0, rise, false);
+            assert!(angle.is_some_and(f32::is_nan), "{rise}: {angle:?}");
         }
     }
 
