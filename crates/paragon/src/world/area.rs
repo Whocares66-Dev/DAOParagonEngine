@@ -699,7 +699,11 @@ mod tests {
             return;
         };
         let wisp = template_script(&install, "bhm600cr_wispwraith.utc").expect("wisp");
-        assert_eq!(wisp.abilities, [150012, 11131]);
+        // Which it holds, not the order: the order among the lists is core's `load_template_ability_lists`, pinned
+        // by its own tests.
+        let mut abilities = wisp.abilities.clone();
+        abilities.sort_unstable();
+        assert_eq!(abilities, [11131, 150012]);
         let area = Area::read(&install, "bhm600ar_fade_harrowing").expect("area");
         let teams = |tag: &str| -> Vec<(i32, i32)> {
             let mut t: Vec<_> = area
