@@ -806,6 +806,46 @@ mod tests {
         assert!(room_shown(fade.level), "out of black from the first step");
     }
 
+    /// `CRoom::Show` 0x005D2360, as `ApplyDarknessLevel` (0x005D2800) calls it with darkness != 1: shown (slot +0x9C) below
+    /// [`DARK_HIDDEN`], seen before's [`DARK_SEEN_BEFORE`] included; hidden (slot +0xA0) at it.
+    #[test]
+    fn show_0x005d2360_shows_below_fully_dark_and_hides_at_it() {
+        assert!(room_shown(0.0));
+        assert!(room_shown(DARK_SEEN_BEFORE));
+        assert!(!room_shown(DARK_HIDDEN));
+    }
+
+    /// 0x005D23E4: each scene object gets the room's darkness (+0x364), shown or hidden: a hidden room's darkness is still
+    /// its fade's level, as one shown is.
+    #[test]
+    fn show_0x005d2360_gives_the_darkness_whether_shown_or_hidden() {
+        let mut vis = RoomVisibility {
+            engaged: true,
+            ..Default::default()
+        };
+        vis.dark.insert(1, SineFade::settled(DARK_HIDDEN));
+        vis.dark.insert(2, SineFade::settled(DARK_SEEN_BEFORE));
+        assert!(!room_shown(vis.dark_of(1)));
+        assert_eq!(vis.dark_of(1), DARK_HIDDEN);
+        assert!(room_shown(vis.dark_of(2)));
+        assert_eq!(vis.dark_of(2), DARK_SEEN_BEFORE);
+    }
+
+    /// Hidden only at exactly 1: a room fading toward black is shown until its fade ends, and one fading out of black is
+    /// shown from its first step.
+    #[test]
+    fn show_0x005d2360_hides_only_at_exactly_fully_dark() {
+        let mut fade = SineFade::settled(0.0);
+        fade.start_darkness_fade(NEVER_SEEN, false);
+        fade.advance(FADE_SECONDS * 0.9);
+        assert!(room_shown(fade.level));
+        fade.advance(FADE_SECONDS);
+        assert!(!room_shown(fade.level));
+        fade.start_darkness_fade(IN_VIEW, false);
+        fade.advance(0.01);
+        assert!(room_shown(fade.level));
+    }
+
     #[test]
     fn a_room_fades_toward_black_unseen_dim_seen_before_and_clear_in_view() {
         assert_eq!(dark_target(Some(NEVER_SEEN)), 1.0);
