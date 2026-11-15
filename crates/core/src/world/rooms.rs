@@ -397,11 +397,15 @@ impl RoomVisibility {
     /// ([`rooms_in_view`], the doors' blocks between pairs), each added to the seen list, and every room's state made and
     /// its fade started again (slot +0x58, `CRoom::SetSeen` 0x005D2210, at 0x00688944 and 0x0068897D/0x00688985, for every
     /// room whether its state changed or not: [`SineFade::start_darkness_fade`]), at once on the first run, as the area
-    /// loads (game mode 9). The rooms in view, where it ran.
+    /// loads (game mode 9). The rooms in view, where it ran. A changed list sets +0x608 and is kept (`CCArea::Update`
+    /// 0x0068AFB1/0x0068AFB8); an area with no rooms (`GetRoomCount` 0 at 0x00688724) is then left as it is, +0x608 set.
     pub fn rooms_seen(&mut self, party: &[i32], doors: &[Door]) -> Option<Vec<i32>> {
-        if self.last_party != party || self.dirty {
-            self.dirty = false;
+        if self.last_party != party {
+            self.dirty = true;
             self.last_party = party.to_vec();
+        }
+        if self.dirty && !self.sees.is_empty() {
+            self.dirty = false;
             let blocked = |a: i32, b: i32| pair_blocked(doors, a, b);
             let view = {
                 let graph = Lists {
