@@ -3484,16 +3484,49 @@ mod tests {
         assert_eq!(game.pan, Vec2::new(0.0, 3.0));
     }
 
-    /// Fixture: a previous-target position to be forgotten.
-    const FIXTURE_TARGET_WAS: Vec2 = Vec2::new(5.0, 5.0);
-
-    /// `SyncZoomToScene` 0x0076FD70 #2 (0x0076FD9F): the sync leaves no previous-target position to measure a move against.
+    /// `SyncZoomToScene` 0x0076FD70 (0x0076FD73, the base's 0x007EE980): the scene's zoom is set to the setting at once,
+    /// with no ease left running.
     #[test]
-    fn sync_zoom_to_scene_forgets_the_previous_target_position() {
-        let mut game = tactical_camera();
-        game.target_was = Some(FIXTURE_TARGET_WAS);
+    fn sync_zoom_to_scene_0x0076fd70_snaps_the_zoom_to_the_setting() {
+        let mut game = Camera {
+            zoom: 0.5,
+            setting: -0.25,
+            zoom_speed: 2.0,
+            ..Camera::default()
+        };
         game.snap_zoom();
-        assert_eq!(game.target_was, None);
+        assert_eq!(game.zoom, -0.25);
+        assert_eq!(game.zoom_speed, 0.0);
+    }
+
+    /// `SyncZoomToScene` 0x0076FD70 (0x0076FD9F): the creature's position is stored as the previous target's (+0x80), so
+    /// the next tactical step sees no move. With a hostile target on the focus the view would hold against a move (the
+    /// pan taking it up); after the sync the pan stays where it was, as with the previous target at the creature itself.
+    #[test]
+    fn sync_zoom_to_scene_0x0076fd70_the_next_step_sees_the_target_not_moved() {
+        let at = Vec3::ZERO;
+        let view = tactical_view(at);
+        let watched = Watched {
+            members: vec![(at, true)],
+            spaces: vec![MEMBER_SPACE],
+            hostile_targets: vec![Vec3::new(-1.0, 0.0, 0.0)],
+        };
+        let step = |was: Vec2, sync: bool| {
+            let mut game = tactical_camera();
+            game.target_was = Some(was);
+            game.focus = Some(was.extend(0.0));
+            if sync {
+                game.snap_zoom();
+            }
+            tactical_step(&mut game, &view, &watched, None, 1.0 / 30.0);
+            game.pan
+        };
+        let was = Vec2::new(-1.0, 0.0);
+        // Unsynced, the move from `was` is taken up by the pan.
+        assert_eq!(step(was, false), was);
+        // Synced: as if the previous target were the creature's own position.
+        assert_eq!(step(was, true), step(at.xy(), false));
+        assert_eq!(step(was, true), Vec2::ZERO);
     }
 
     /// `KeepInView`: a hostile target near the screen's middle and the selected members inside the margins hold the view still

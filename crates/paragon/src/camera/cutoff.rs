@@ -396,6 +396,27 @@ mod tests {
         assert_eq!(cutoff.height, CUTOFF_DEFAULT);
     }
 
+    /// `SyncZoomToScene` 0x0076FD70 (0x0076FD85, `GetRoofCutoffHeight` 0x0076FD30): in a level of rooms the height is
+    /// EnvAreaCutoffHeight's of 3, 4 and 5.5 m; a chunked level, or one giving no height, has 5.5 m.
+    #[test]
+    fn sync_zoom_to_scene_0x0076fd70_takes_the_roof_cutoff_height() {
+        let height = |chunked: bool, cutoff_height: Option<i32>| {
+            Cutoff::of(Some(&daolib_sys::LevelLayout {
+                cutoff_height,
+                ..layout(chunked)
+            }))
+            .height
+        };
+        assert_eq!(height(false, Some(0)), 3.0);
+        assert_eq!(height(false, Some(1)), 4.0);
+        assert_eq!(height(false, Some(2)), 5.5);
+        assert_eq!(height(false, None), CUTOFF_DEFAULT);
+        for h in [0, 1, 2] {
+            assert_eq!(height(true, Some(h)), CUTOFF_DEFAULT);
+        }
+        assert_eq!(Cutoff::of(None).height, CUTOFF_DEFAULT);
+    }
+
     /// The level's cutoff system off (+0x4C clear).
     fn off(world: &mut World) {
         world.resource_mut::<Cutoff>().enabled = false;
