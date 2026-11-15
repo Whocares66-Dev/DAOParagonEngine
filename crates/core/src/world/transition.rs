@@ -664,13 +664,15 @@ mod area_list_step_tests {
 
     /// The list "l" of these areas in this read order, each entry with the Area_ID its file gave it; none is built.
     fn listed(entries: &[(&str, Option<u32>)]) -> World {
-        let mut w = World::default();
-        w.list_order = crate::transition::ListOrder(
-            entries
-                .iter()
-                .map(|(a, id)| crate::transition::ListEntry::read(a, "l", *id))
-                .collect(),
-        );
+        let mut w = World {
+            list_order: crate::transition::ListOrder(
+                entries
+                    .iter()
+                    .map(|(a, id)| crate::transition::ListEntry::read(a, "l", *id))
+                    .collect(),
+            ),
+            ..Default::default()
+        };
         w.set_area_lists(entries.iter().map(|(a, _)| (a.to_string(), "l".to_string())));
         w
     }
