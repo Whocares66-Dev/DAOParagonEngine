@@ -1978,6 +1978,93 @@ mod tests {
         }
     }
 
+    /// `ScriptCommand::GETPARTYPICKERGUISTATUS` 0x006636B0 pops nothing (no StackPop call in 0x006636B0..0x006636DF): the
+    /// cells under the call stay beneath its answer, and the command's arity is 0.
+    #[test]
+    fn get_party_picker_gui_status_0x006636b0_takes_no_argument() {
+        use crate::vm::commands::GET_PARTY_PICKER_GUI_STATUS;
+        let mut w = crate::World::default();
+        w.interface.party_picker = 2;
+        let (ran, stack) = run_party_picker_status(
+            &mut w,
+            &[I(7), Value::String("kept".into())],
+            &[(GET_PARTY_PICKER_GUI_STATUS, 0)],
+        );
+        assert!(ran, "the command does not fail");
+        assert_eq!(stack, [I(7), Value::String("kept".into()), I(2)]);
+        assert_eq!(super::arity(GET_PARTY_PICKER_GUI_STATUS), Some(0));
+    }
+
+    /// `ScriptCommand::GETPARTYPICKERGUISTATUS` 0x006636B0 pushes one int, the party's status (`Attribute::Get` on
+    /// party+0x74 at 0x006636C0, pushed at 0x006636CC), as it was stored, with no mapping or clamp.
+    #[test]
+    fn get_party_picker_gui_status_0x006636b0_pushes_the_stored_status() {
+        use crate::vm::commands::GET_PARTY_PICKER_GUI_STATUS;
+        for status in [0, 1, 2, 3, -5, 1000] {
+            let mut w = crate::World::default();
+            w.interface.party_picker = status;
+            let (ran, stack) = run_party_picker_status(&mut w, &[], &[(GET_PARTY_PICKER_GUI_STATUS, 0)]);
+            assert!(ran, "status {status}");
+            assert_eq!(stack, [I(status)], "status {status}");
+        }
+    }
+
+    /// `ScriptCommand::GETPARTYPICKERGUISTATUS` 0x006636B0 reads the attribute SetPartyPickerGUIStatus (0x00663660) writes
+    /// (both on party+0x74): a set then a get in one script answers the value set.
+    #[test]
+    fn get_party_picker_gui_status_0x006636b0_answers_what_set_stored() {
+        use crate::vm::commands::{GET_PARTY_PICKER_GUI_STATUS, SET_PARTY_PICKER_GUI_STATUS};
+        let mut w = crate::World::default();
+        let (ran, stack) = run_party_picker_status(
+            &mut w,
+            &[I(-3)],
+            &[(SET_PARTY_PICKER_GUI_STATUS, 1), (GET_PARTY_PICKER_GUI_STATUS, 0)],
+        );
+        assert!(ran);
+        assert_eq!(stack, [I(-3)]);
+    }
+
+    /// `ScriptCommand::GETPARTYPICKERGUISTATUS` 0x006636B0 only reads (0x006636C0): two calls push the same value, and the
+    /// status is unchanged after.
+    #[test]
+    fn get_party_picker_gui_status_0x006636b0_reading_changes_nothing() {
+        use crate::vm::commands::GET_PARTY_PICKER_GUI_STATUS;
+        let mut w = crate::World::default();
+        w.interface.party_picker = 2;
+        let get = (GET_PARTY_PICKER_GUI_STATUS, 0);
+        let (ran, stack) = run_party_picker_status(&mut w, &[], &[get, get]);
+        assert!(ran);
+        assert_eq!(stack, [I(2), I(2)]);
+        assert_eq!(w.interface.party_picker, 2);
+    }
+
+    /// `ScriptCommand::GETPARTYPICKERGUISTATUS` 0x006636B0 answers 0 after a push that takes (0x006636D1..0x006636DA): the
+    /// script runs on to what follows.
+    #[test]
+    fn get_party_picker_gui_status_0x006636b0_returns_zero_and_the_script_goes_on() {
+        use crate::vm::commands::GET_PARTY_PICKER_GUI_STATUS;
+        use crate::{Functions, Machine, Op, Script};
+        let mut w = crate::World::default();
+        w.interface.party_picker = 1;
+        let ops = vec![
+            Op::Action {
+                command: GET_PARTY_PICKER_GUI_STATUS,
+                args: 0,
+            },
+            Op::Const(I(9)),
+            Op::Retn,
+        ];
+        let script = std::sync::Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        let ran = machine.run(&script, &mut Functions::new(&mut w));
+        assert!(ran.is_ok(), "the command does not fail");
+        assert_eq!(
+            machine.stack().to_vec(),
+            [I(1), I(9)],
+            "the instruction after the call ran"
+        );
+    }
+
     /// `ScriptCommand::SHOWPARTYPICKERGUI` 0x006635E0 only files the request (`GameModeController::SetGameMode` 0x006414A0
     /// switches nothing): the mode is unchanged after the call, and the controller's update takes it.
     #[test]
