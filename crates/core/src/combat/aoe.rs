@@ -608,12 +608,20 @@ impl Functions<'_> {
     /// slot 0xC null, is left alone, 0x007A0568) has its +0x49C set to -1 and its destroy asked (slot +0x198, 0x00696A60:
     /// `DestroyObject(0)`, nothing where one is pending), whose event then ends it ([`update_areas_of_effect`]); then,
     /// whatever object 0 named, the effect's object 0 is -1 (`SetObject(0, -1)` at 0x007A058F, with +0x78 at 0x007A0588), so
-    /// an effect kept and applied again makes a new area of effect. Its visual's stop (`RemoveVisualEffect` 0x007A0150, CALL
-    /// at 0x007A0598) is its callers' (`VISUAL_REMOVE_HANDLER_TYPES`).
+    /// an effect kept and applied again makes a new area of effect; an effect with no object yet (its +0x78 -1: it never
+    /// made one) gets its object 0 all the same, `SetObject` (0x00A5B950) growing the array to hold it (0x00A5B9CF). Its
+    /// visual's stop (`RemoveVisualEffect` 0x007A0150, CALL at 0x007A0598) is its callers' (`VISUAL_REMOVE_HANDLER_TYPES`).
+    ///
+    /// Left: the exits for a holder not there (0x007A053F) and a null effect (0x007A0548), which neither caller
+    /// (`end_effect`, `run_remove_handlers`: an effect read off a holder found) can take, and the answer 1 (0x007A059F),
+    /// which `RemoveEffect` (0x007A08E0) does not read.
     pub(crate) fn remove_area_of_effect(&mut self, e: &mut EffectData) {
-        if let Some(o) = e.objects.first_mut() {
-            area_of_effect_effect_ended(self.world, *o);
-            *o = OBJECT_INVALID;
+        match e.objects.first_mut() {
+            Some(o) => {
+                area_of_effect_effect_ended(self.world, *o);
+                *o = OBJECT_INVALID;
+            }
+            None => e.objects.push(OBJECT_INVALID),
         }
     }
 
@@ -2031,6 +2039,17 @@ mod tests {
         other.objects = vec![area];
         remove_handler(&mut w, &mut other);
         assert_eq!(other.objects, [OBJECT_INVALID]);
+    }
+
+    /// `SetObject(0, -1)` (0x00A5B950) grows the array (0x00A5B9CF): an effect that never made an area of effect, with no
+    /// object, has an object 0 of -1 afterwards.
+    #[test]
+    fn remove_area_of_effect_0x007a0520_gives_an_effect_with_no_object_its_object_0() {
+        let mut w = World::default();
+        let mut e = aoe_effect(1);
+        e.objects.clear();
+        remove_handler(&mut w, &mut e);
+        assert_eq!(e.objects, [OBJECT_INVALID]);
     }
 
     /// `RemoveAllEffects` (0x007A1710, `RemoveEffectKeep`): the effect stays listed with object 0 -1, so its next apply
