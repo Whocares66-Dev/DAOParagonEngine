@@ -5702,6 +5702,213 @@ mod tests {
         }
     }
 
+    /// `HandleEvent_String(Event(1001), "<name>")` (133), then a print of "after": the script run with OBJECT_SELF
+    /// `caller`, and what it printed.
+    fn handle_string_then_print(world: &mut World, scripts: &mut Table, caller: u32, name: &str) -> Vec<String> {
+        let script = Script::assemble(
+            "caller",
+            vec![
+                s(name),
+                Op::Const(Value::Int(1001)),
+                Op::Action {
+                    command: EVENT_COMMAND,
+                    args: 1,
+                },
+                Op::Action {
+                    command: HANDLE_EVENT_STRING,
+                    args: 2,
+                },
+                Op::Const(Value::Int(0)),
+                s("after"),
+                Op::Action {
+                    command: PRINT_STRING,
+                    args: 2,
+                },
+                Op::Retn,
+            ],
+        );
+        let mut machine = Machine::default();
+        machine.caller = caller;
+        let mut functions = Functions::new(world);
+        functions.scripts = Some(scripts);
+        machine.run(&Arc::new(script), &mut functions).unwrap();
+        functions.log
+    }
+
+    /// HANDLEEVENT_STRING (0x006588E0): an empty string (the size tests at 0x006589AF, 0x006589ED, 0x00658A25) runs
+    /// OBJECT_SELF's own script, the creature's, the area's and the module's, before the caller's next line.
+    #[test]
+    fn handle_event_string_empty_runs_the_own_script() {
+        let mut world = World::default();
+        let module = world.module();
+        let area = world.add(ObjectType::Area, "a", "a", module, Vec3::ZERO);
+        let creature = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        world.get_mut(creature).unwrap().script = "c_core".into();
+        world.get_mut(area).unwrap().script = "a_core".into();
+        world.get_mut(module).unwrap().script = "m_core".into();
+        let mut scripts = table(&["c_core", "a_core", "m_core"]);
+        for (object, own) in [(creature, "c_core"), (area, "a_core"), (module, "m_core")] {
+            let log = handle_string_then_print(&mut world, &mut scripts, object, "");
+            assert_eq!(log, [format!("1001{own}"), format!("{object:x}"), "after".to_owned()]);
+        }
+    }
+
+    /// An area's event goes to CCArea::RunEventScript (0x0067BFB0 at 0x00658A11): its script runs with the event current,
+    /// and its listeners are not told; a creature's through DeliverEventScript (0x006985F0 at 0x006589D3), which tells
+    /// its listeners after the script.
+    #[test]
+    fn handle_event_string_tells_listeners_for_an_object_alone() {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let creature = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        let listener = world.add(ObjectType::Creature, "l", "l", area, Vec3::ZERO);
+        world.get_mut(listener).unwrap().script = "l_core".into();
+        world.listen(creature, listener, 1001);
+        world.listen(area, listener, 1001);
+        let mut scripts = table(&["x_core", "l_core"]);
+        let heard = format!("{}l_core", crate::vm::events::LISTENER);
+        let log = handle_string_then_print(&mut world, &mut scripts, area, "x_core");
+        assert_eq!(log, ["1001x_core".to_owned(), format!("{area:x}"), "after".to_owned()]);
+        let log = handle_string_then_print(&mut world, &mut scripts, creature, "x_core");
+        assert_eq!(
+            log,
+            [
+                "1001x_core".to_owned(),
+                format!("{creature:x}"),
+                heard,
+                format!("{creature:x}"),
+                "after".to_owned()
+            ]
+        );
+    }
+
+    /// The module's event goes to CCModule::RunEventScript (0x005FE840 at 0x00658A4B): its script runs with the module as
+    /// OBJECT_SELF and the event current, which it reads back.
+    #[test]
+    fn handle_event_string_runs_the_module_script() {
+        let mut world = World::default();
+        let module = world.module();
+        let mut scripts = table(&["m_core"]);
+        let log = handle_string_then_print(&mut world, &mut scripts, module, "m_core");
+        assert_eq!(
+            log,
+            ["1001m_core".to_owned(), format!("{module:x}"), "after".to_owned()]
+        );
+    }
+
+    /// DeliverEventScript (0x006985F0) fills the event's target of -1 with the creature before its script runs; the
+    /// area's 0x0067BFB0 sets none.
+    #[test]
+    fn handle_event_string_delivery_fills_the_target_for_an_object_alone() {
+        let target_printer = Script::assemble(
+            "t_core",
+            vec![
+                Op::Const(Value::Int(0)),
+                Op::Action {
+                    command: GET_CURRENT_EVENT,
+                    args: 0,
+                },
+                Op::Action {
+                    command: GET_EVENT_TARGET,
+                    args: 1,
+                },
+                Op::Action {
+                    command: PRINT_OBJECT,
+                    args: 2,
+                },
+                Op::Retn,
+            ],
+        );
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let creature = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        let mut scripts = Table([("t_core".to_owned(), Arc::new(target_printer))].into_iter().collect());
+        let log = handle_string_then_print(&mut world, &mut scripts, creature, "t_core");
+        assert_eq!(log, [format!("{creature:x}"), "after".to_owned()]);
+        let log = handle_string_then_print(&mut world, &mut scripts, area, "t_core");
+        assert_eq!(log, [format!("{OBJECT_INVALID:x}"), "after".to_owned()]);
+    }
+
+    /// No object (`JZ` at 0x00658993), the party (which GetGameObjectById does not answer), a world map and a pin (no
+    /// slot 0x18, neither type byte 4 nor 3: `JNZ` at 0x00658A1A) run nothing, named or own: the caller goes on.
+    #[test]
+    fn handle_event_string_on_the_party_a_map_a_pin_or_nothing_runs_nothing() {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let party = world.add(ObjectType::Party, "", "", OBJECT_INVALID, Vec3::ZERO);
+        let map = world.add(ObjectType::Map, "m", "m", OBJECT_INVALID, Vec3::ZERO);
+        let pin = world.add(ObjectType::MapPatch, "p", "p", area, Vec3::ZERO);
+        let mut scripts = table(&["x_core", "own_core"]);
+        for object in [party, map, pin] {
+            world.get_mut(object).unwrap().script = "own_core".into();
+            assert_eq!(
+                handle_string_then_print(&mut world, &mut scripts, object, "x_core"),
+                ["after"]
+            );
+            assert_eq!(
+                handle_string_then_print(&mut world, &mut scripts, object, ""),
+                ["after"]
+            );
+        }
+        assert_eq!(
+            handle_string_then_print(&mut world, &mut scripts, 0x7777, "x_core"),
+            ["after"]
+        );
+    }
+
+    /// A script not in the install runs nothing, and the command returns 0 (0x00658A77): the caller goes on.
+    #[test]
+    fn handle_event_string_with_a_missing_script_goes_on() {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let mut scripts = table(&[]);
+        let log = handle_string_then_print(&mut world, &mut scripts, area, "zz_missing");
+        assert_eq!(
+            log,
+            [
+                format!("no script zz_missing for event 1001 of {area}"),
+                "after".to_owned()
+            ]
+        );
+    }
+
+    /// A first value that is not an event (0x00658931), or a second that is a resource, not a string (StackPopString at
+    /// 0x0065895C), fails the script, -639 (0x0065894B, 0x00658976): nothing runs.
+    #[test]
+    fn handle_event_string_fails_on_wrong_arguments() {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let cases = [
+            vec![s("a_core"), Op::Const(Value::Int(1001))],
+            vec![
+                Op::Const(Value::Resource(Arc::from("a_core"))),
+                Op::Const(Value::Int(1001)),
+                Op::Action {
+                    command: EVENT_COMMAND,
+                    args: 1,
+                },
+            ],
+        ];
+        for mut ops in cases {
+            ops.push(Op::Action {
+                command: HANDLE_EVENT_STRING,
+                args: 2,
+            });
+            ops.push(Op::Retn);
+            let mut scripts = table(&["a_core"]);
+            let mut machine = Machine::default();
+            machine.caller = area;
+            let mut functions = Functions::new(&mut world);
+            functions.scripts = Some(&mut scripts);
+            assert!(
+                machine
+                    .run(&Arc::new(Script::assemble("caller", ops)), &mut functions)
+                    .is_err()
+            );
+            assert!(functions.log.is_empty(), "nothing ran: {:?}", functions.log);
+        }
+    }
+
     /// The module's id (Attribute::Get at +4, 0x005FE85E) is the owner RunScript runs the script for: OBJECT_SELF.
     #[test]
     fn module_run_event_script_runs_for_the_module() {
