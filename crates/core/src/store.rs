@@ -257,50 +257,60 @@ pub fn buy(f: &mut Functions<'_>, store: u32, buyer: u32, item: u32, n: i32) -> 
     if f.world.get(item).and_then(|o| o.item.as_ref()).map(|i| i.owner) != Some(store) {
         return Err(Refused::NotHeld);
     }
-    let infinite = f.item(item).is_some_and(|i| i.props.infinite);
-    let have = stack(f.world, item);
-    // `GetBuyPrice(item, count)` is called with the count as it came, not cut to the stack (0x007ECF64); a count under 1 counts
-    // as one. The cut to the stack is the removal's alone (below).
-    let wanted = n.max(1);
-    let price = charges(f.world, store, item, wanted); // GetBuyPrice's CALL, 0x007ECF64
-    let n = if infinite { wanted } else { wanted.min(have) };
+    // `GetBuyPrice(item, count)` is called with the count as it came, not cut to the stack (0x007ECF64); a count under 1 is
+    // priced as one (`total`). The cut to the stack is the removal's alone (below).
+    let price = charges(f.world, store, item, n);
     if price > f.world.money(buyer) {
         return Err(Refused::TooDear);
     }
-    let was = trade_of(f.world, item);
-    // An infinite item is bought as a copy and the store keeps its own; a part of a finite stack is split off it.
-    let bought = if !infinite && n >= have {
-        item
-    } else {
-        f.split_off(item, n).ok_or(Refused::NotHeld)?
-    };
-    if let Some(i) = f.item_mut(bought) {
-        i.props.infinite = false;
-    }
-    // The state is set before the move too (0x007ECF00, before MoveItemToSlot).
-    set_trade(f.world, bought, if was == 2 { 0 } else { 1 });
-    if crate::items::loot::acquire_item(f, buyer, bought).moved.is_empty() {
-        // The failure (0x007ECF00): if the ORIGINAL in the store is infinite the taken copy is destroyed; otherwise its
-        // trade state is put back to the one read at the start and it is moved back into the store's location (where
-        // it merges onto the stack it was split from, CanStack matching again).
-        if bought != item {
-            if infinite {
-                crate::items::destroy_item(f, bought);
-            } else {
-                set_trade(f.world, bought, was);
-                crate::items::loot::container_acquire_item(f, store, bought);
-            }
-        } else if !infinite {
-            // A whole stack taken is restored the same way (the branch at 0x007ED0DC is not guarded by it): its trade state back to
-            // the one read (0x007ED0EC) and moved to the store's location (0x007ED107), where it already is.
-            set_trade(f.world, bought, was);
+    f.with_flags(BUY_ITEM_FLAGS, |f| {
+        // The state is read off the store's item before the removal (0x007ECFBD).
+        let was = trade_of(f.world, item);
+        // `ForScript_RemoveItem(item, n)` (0x007ECFD6, into `ItemLocation::Remove` 0x007619E0): 0 < n < the stack splits
+        // off a copy of n, an infinite item counting as a stack of 0x7FFFFFFF (0x00761A88) so any n above 0 is a copy and
+        // the store keeps its own; any other count takes the whole item. What is taken leaves the store (INVENTORY_REMOVED
+        // to it), held by no one while it moves.
+        let have = if f.item(item).is_some_and(|i| i.props.infinite) {
+            i32::MAX
+        } else {
+            stack(f.world, item)
+        };
+        let bought = if n > 0 && n < have {
+            f.split_off(item, n).ok_or(Refused::NotHeld)?
+        } else {
+            item
+        };
+        f.take_item(bought);
+        // Its infinite flag cleared (+0x650, 0x007ED009) and its state set to `was != 2` (+0x5C0, 0x007ED030), both before
+        // the move, which `CanStack` compares.
+        if let Some(i) = f.item_mut(bought) {
+            i.props.infinite = false;
         }
-        return Err(Refused::NoRoom);
-    }
-    add_store_money(f.world, store, price);
-    add_money(f.world, buyer, -price);
-    Ok(price)
+        set_trade(f.world, bought, i32::from(was != 2));
+        // Into the buyer's inventory (`MoveItemToSlot` with the creature's +0xBF0, 0x007ED047): the party's for a pool member.
+        if f.move_into(bought, buyer) {
+            add_store_money(f.world, store, price); // +0x474 unless -1, 0x007ED07F
+            add_money(f.world, buyer, -price); // `Money::Subtract`, 0x007ED0AE
+            return Ok(price);
+        }
+        // The failure (0x007ED0B8): where the store's item is still infinite (+0x650, read on the original after the
+        // removal, so a whole item taken, its flag just cleared, is not) the taken copy is destroyed (slot +0x198,
+        // 0x007ED0D8); otherwise its state is put back to the one read (0x007ED0EC) and it is moved back into the store's
+        // location (+0x444, 0x007ED107), merging onto the stack it was split from, `CanStack` matching again. The host
+        // flashes the store's full overlay for the refusal.
+        if f.item(item).is_some_and(|i| i.props.infinite) {
+            f.remove_and_destroy(bought);
+        } else {
+            set_trade(f.world, bought, was);
+            f.move_into(bought, store);
+        }
+        Err(Refused::NoRoom)
+    })
 }
+
+/// The global item flags a purchase runs under, from the removal to the last move: the events delivered at once and no
+/// "Items received" alert, `g_inventoryFlags |= 0x404` (0x007ECFA2), put back after (0x007ED1D4).
+const BUY_ITEM_FLAGS: u32 = crate::items::DELIVER_NOW | crate::items::NO_ALERT;
 
 /// The items of `holder` in the same stacking group (the item's `StackingGroupID`, +0x600) as `item`, in list order, the item
 /// itself among them: what the store handlers walk for a count of items that do not stack.
@@ -882,10 +892,116 @@ mod tests {
             s.with(|f| f.create_items("sword", hero, 1, "", true));
         }
         let sword = s.world.get(store).unwrap().inventory[0];
-        let was = trade_of(&s.world, sword);
+        set_trade(&mut s.world, sword, 2);
         assert_eq!(s.with(|f| buy(f, store, hero, sword, 1)), Err(Refused::NoRoom));
-        assert_eq!(trade_of(&s.world, sword), was);
-        assert_eq!(s.held(store).len(), 1);
+        assert_eq!(trade_of(&s.world, sword), 2);
+        // Moved back into the store (0x007ED107), no money changing hands.
+        assert_eq!(s.world.backpack(store), [sword]);
+        assert_eq!(s.world.get(sword).unwrap().item.as_ref().unwrap().owner, store);
+        assert_eq!(s.purse(), 1000);
+        assert_eq!(s.held(hero).len(), crate::items::loot::BACKPACK_MAX);
+    }
+
+    /// `Store::BuyItem` (0x007ECF8F, `JG`): only a price above the purse refuses; one equal to it is paid, the purse left at 0.
+    #[test]
+    fn buy_item_buys_at_a_price_equal_to_the_purse() {
+        let mut s = scene(stock_of(&[("sword", 1, false)], |_| {}));
+        let (store, hero) = (s.store, s.hero);
+        let sword = s.world_first(store);
+        s.world.get_mut(hero).unwrap().state.insert("money", 10);
+        assert_eq!(s.with(|f| buy(f, store, hero, sword, 1)), Ok(10));
+        assert_eq!(s.purse(), 0);
+        assert_eq!(s.world.backpack(hero), [sword]);
+    }
+
+    /// `Store::BuyItem` (0x007ECFD6, `ForScript_RemoveItem`): a count at or over a finite stack takes the item itself, which
+    /// leaves the store for the buyer.
+    #[test]
+    fn buy_item_takes_the_whole_stack_for_a_count_at_or_over_it() {
+        for n in [3, 4] {
+            let mut s = scene(stock_of(&[("arrows", 3, false)], |_| {}));
+            let (store, hero) = (s.store, s.hero);
+            let arrows = s.world_first(store);
+            assert_eq!(s.with(|f| buy(f, store, hero, arrows, n)), Ok(n * 16), "n {n}");
+            assert!(s.world.backpack(store).is_empty(), "n {n}");
+            assert_eq!(s.world.backpack(hero), [arrows], "n {n}");
+            assert_eq!(stack(&s.world, arrows), 3, "n {n}");
+        }
+    }
+
+    /// `Store::BuyItem` (0x007ED025..0x007ED030): the bought item's state is `was != 2`, 0 for an item sold to a store and 1
+    /// for any other, read off the store's item before the removal.
+    #[test]
+    fn buy_item_sets_the_state_to_was_not_two() {
+        for (was, now) in [(0, 1), (1, 1), (2, 0)] {
+            let mut s = scene(stock_of(&[("sword", 1, false)], |_| {}));
+            let (store, hero) = (s.store, s.hero);
+            let sword = s.world_first(store);
+            set_trade(&mut s.world, sword, was);
+            assert!(s.with(|f| buy(f, store, hero, sword, 1)).is_ok(), "was {was}");
+            assert_eq!(trade_of(&s.world, sword), now, "was {was}");
+        }
+    }
+
+    /// `Store::BuyItem` (0x007ED07F..0x007ED090): a store whose money is -1 keeps -1; the buyer still pays.
+    #[test]
+    fn buy_item_leaves_a_stores_money_of_minus_one() {
+        let mut s = scene(stock_of(&[("sword", 1, false)], |d| d.gold = -1));
+        let (store, hero) = (s.store, s.hero);
+        let sword = s.world_first(store);
+        assert_eq!(s.with(|f| buy(f, store, hero, sword, 1)), Ok(10));
+        assert_eq!((s.gold(), s.purse()), (-1, 990));
+    }
+
+    /// `Store::BuyItem` (0x007ED0B8..0x007ED0D8): a copy of an infinite item the buyer cannot take is destroyed (slot +0x198);
+    /// the store keeps its item as it was and no money moves.
+    #[test]
+    fn buy_item_destroys_an_infinite_items_copy_the_backpack_refused() {
+        let mut s = scene(stock_of(&[("potion", 1, true)], |d| d.gold = 500));
+        let (store, hero) = (s.store, s.hero);
+        for _ in 0..crate::items::loot::BACKPACK_MAX {
+            s.with(|f| f.create_items("sword", hero, 1, "", true));
+        }
+        let potion = s.world_first(store);
+        assert_eq!(s.with(|f| buy(f, store, hero, potion, 1)), Err(Refused::NoRoom));
+        assert_eq!(s.world.backpack(store), [potion]);
+        assert!(s.item_infinite(potion));
+        assert!(
+            s.world
+                .backpack(hero)
+                .iter()
+                .all(|i| s.world.get(*i).unwrap().resref == "sword"),
+            "no potion reached the buyer"
+        );
+        assert_eq!((s.purse(), s.gold()), (1000, 500));
+    }
+
+    /// `Store::BuyItem` (0x007ED0DC..0x007ED107): a part of a finite stack the buyer cannot take gets its state back and moves
+    /// into the store again, merging onto the stack it was split from.
+    #[test]
+    fn buy_item_merges_a_refused_part_back_onto_its_stack() {
+        let mut s = scene(stock_of(&[("arrows", 20, false)], |d| d.gold = 500));
+        let (store, hero) = (s.store, s.hero);
+        for _ in 0..crate::items::loot::BACKPACK_MAX {
+            s.with(|f| f.create_items("sword", hero, 1, "", true));
+        }
+        let arrows = s.world_first(store);
+        assert_eq!(s.with(|f| buy(f, store, hero, arrows, 8)), Err(Refused::NoRoom));
+        assert_eq!(s.held(store), [("arrows".to_owned(), 20)]);
+        assert_eq!(trade_of(&s.world, s.world_first(store)), 0);
+        assert_eq!((s.purse(), s.gold()), (1000, 500));
+    }
+
+    /// `Store::BuyItem` (0x007ECFA2, 0x007ED1D4): the global item flags are or'd with 0x404 for the purchase and put back.
+    #[test]
+    fn buy_item_puts_the_inventory_flags_back() {
+        let mut s = scene(stock_of(&[("sword", 1, false)], |_| {}));
+        let (store, hero) = (s.store, s.hero);
+        let sword = s.world_first(store);
+        s.world.inventory_flags = crate::items::NO_MERGE;
+        assert!(s.with(|f| buy(f, store, hero, sword, 1)).is_ok());
+        assert_eq!(s.world.inventory_flags, crate::items::NO_MERGE);
+        assert_eq!(BUY_ITEM_FLAGS, 0x404);
     }
 
     /// `Store::HandleMessage_SellItemMessage` (0x007EC740) refuses a message whose creature is missing (0x007EC883).
