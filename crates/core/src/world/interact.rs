@@ -440,6 +440,55 @@ mod tests {
         assert!(can_glow(world.get(id).unwrap(), true));
     }
 
+    /// A placeable that is active and interactive; its shown-in-room flag is what the caller passes.
+    fn glowing_placeable(world: &mut World) -> u32 {
+        let id = world.add(ObjectType::Placeable, "p", "p", 0, Vec3::ZERO);
+        let o = world.get_mut(id).unwrap();
+        o.active = true;
+        o.deactivating = false;
+        o.state.insert("interactive", 1);
+        id
+    }
+
+    /// `CCPlaceable::CanGlow` (0x0074BCF0) calls `CCObject::CanGlow` (0x00695640) and answers its byte as a bool: shown,
+    /// active and interactive, the placeable glows.
+    #[test]
+    fn ccplaceable_can_glow_0x0074bcf0_is_true_when_shown_active_and_interactive() {
+        let mut world = World::default();
+        let id = glowing_placeable(&mut world);
+        assert!(can_glow(world.get(id).unwrap(), true));
+    }
+
+    /// 0x0074BCF0 through 0x00695643: a placeable not shown in its rooms does not glow, active and interactive though.
+    #[test]
+    fn ccplaceable_can_glow_0x0074bcf0_is_false_when_not_shown_in_room() {
+        let mut world = World::default();
+        let id = glowing_placeable(&mut world);
+        assert!(!can_glow(world.get(id).unwrap(), false));
+    }
+
+    /// 0x0074BCF0 through 0x0069565B: a placeable whose interactive byte (+0x42C) is clear does not glow.
+    #[test]
+    fn ccplaceable_can_glow_0x0074bcf0_is_false_when_not_interactive() {
+        let mut world = World::default();
+        let id = glowing_placeable(&mut world);
+        world.get_mut(id).unwrap().state.insert("interactive", 0);
+        assert!(!can_glow(world.get(id).unwrap(), true));
+    }
+
+    /// 0x0074BCF0 through 0x00695657 (`IsActive` 0x00699FA0): a placeable switched off, or deactivating, does not glow.
+    #[test]
+    fn ccplaceable_can_glow_0x0074bcf0_is_false_when_not_active() {
+        let mut world = World::default();
+        let off = glowing_placeable(&mut world);
+        world.get_mut(off).unwrap().active = false;
+        let pending = glowing_placeable(&mut world);
+        world.get_mut(pending).unwrap().deactivating = true;
+        for id in [off, pending] {
+            assert!(!can_glow(world.get(id).unwrap(), true), "placeable {id}");
+        }
+    }
+
     /// Every mark set, for the tests that check the level-0 exits come first.
     const ALL_MARKS: GlowMarks = GlowMarks {
         key: true,
