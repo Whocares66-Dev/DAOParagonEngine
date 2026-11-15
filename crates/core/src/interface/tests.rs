@@ -4545,13 +4545,69 @@ fn unlock_notifications_reach_the_hosts_alerts() {
             other => panic!("{other:?}"),
         })
         .collect();
+    use super::panels::approval::{ALERT_AREA_UNLOCKED, ALERT_SPEC_UNLOCKED};
     assert_eq!(
         got,
         [
-            (11, kinds("Templar", "ico_spec")),
-            (11, kinds("", "")),
-            (10, kinds("Orzammar", "img")),
+            (ALERT_SPEC_UNLOCKED, kinds("Templar", "ico_spec")),
+            (ALERT_SPEC_UNLOCKED, kinds("", "")),
+            (ALERT_AREA_UNLOCKED, kinds("Orzammar", "img")),
         ]
+    );
+}
+
+/// ShowSpecUnlockedNotification (0x00663B80): a top cell that is no int, or an empty stack, fails StackPopInteger (`JNZ` at
+/// 0x00663B9A not taken) and the command returns -639 before `ForScript_ShowSpecUnlockedNotification` is called: the script
+/// fails and no notification is queued.
+#[test]
+fn show_spec_unlocked_notification_fails_on_a_cell_that_is_no_int() {
+    for pushed in [vec![s("5")], vec![]] {
+        let mut world = World::default();
+        let mut ops = pushed;
+        ops.push(Op::Action {
+            command: SHOW_SPEC_UNLOCKED_NOTIFICATION,
+            args: 1,
+        });
+        ops.push(Op::Retn);
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        let mut functions = Functions::new(&mut world);
+        assert!(machine.run(&script, &mut functions).is_err());
+        assert!(
+            world.interface.alert_requests.is_empty(),
+            "{:?}",
+            world.interface.alert_requests
+        );
+    }
+}
+
+/// ShowSpecUnlockedNotification (0x00663B80) answers 0 (`XOR EAX,EAX` at 0x00663BBF) and pushes nothing: the cell under the
+/// class is left as it was, and one notification is queued for one call, even with no tables.
+#[test]
+fn show_spec_unlocked_notification_pushes_nothing() {
+    use crate::AlertRequest::UberNotification;
+    let mut world = World::default();
+    let (_, stack) = run(
+        &mut world,
+        vec![
+            int(7),
+            int(3),
+            Op::Action {
+                command: SHOW_SPEC_UNLOCKED_NOTIFICATION,
+                args: 1,
+            },
+            Op::Retn,
+        ],
+    );
+    assert_eq!(stack, [Value::Int(7)]);
+    let kind = super::panels::approval::ALERT_SPEC_UNLOCKED;
+    assert!(
+        matches!(
+            world.interface.alert_requests.as_slice(),
+            [UberNotification { kind: k, text, icon }] if *k == kind && text.is_empty() && icon.is_empty()
+        ),
+        "{:?}",
+        world.interface.alert_requests
     );
 }
 
