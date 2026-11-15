@@ -6402,4 +6402,58 @@ mod camera_tests {
         assert_eq!(camera.easing, Some(EASE));
         assert_eq!(camera.height_ramp, Some(RAMP));
     }
+
+    /// `GetFocus` (0x0076EC30) hands on the stored focus whole, the three lanes +0x70, +0x74 and +0x78 (0x0076EC34 to
+    /// 0x0076EC42): the tactical view's test, which takes the focus through it, puts its sphere about that very point, no
+    /// lane flattened or swapped.
+    #[test]
+    fn get_focus_0x0076ec30_hands_on_all_three_lanes_as_stored() {
+        /// Fixture: a focus with three different lanes.
+        const FOCUS: Vec3 = Vec3::new(3.0, -7.0, 11.0);
+        /// Records where the sphere was asked.
+        #[derive(Default)]
+        struct Asked(std::cell::Cell<Option<Vec3>>);
+        impl Sweeps for Asked {
+            fn camera_sweep(&self, _: Vec3, _: Vec3, _: f32, _: u32) -> Option<Vec3> {
+                None
+            }
+            fn ray_clear(&self, _: Vec3, _: Vec3, _: u32) -> bool {
+                true
+            }
+            fn sphere_clear(&self, at: Vec3, _: f32, _: u32) -> bool {
+                self.0.set(Some(at));
+                true
+            }
+        }
+        let cam = Camera {
+            focus: Some(FOCUS),
+            ..Camera::default()
+        };
+        let scene = Asked::default();
+        assert!(cam.tactical_view_clear(Some(&scene), false));
+        // The sphere's place less the orbit's arm and the pivot's height is the focus the getter handed over.
+        let read =
+            scene.0.get().unwrap() - cam.get_orbit_place(Vec3::ZERO) - Vec3::new(0.0, 0.0, cam.get_pivot_offset());
+        assert!((read - FOCUS).length() < EPSILON, "{read:?}");
+    }
+
+    /// `GetFocus` (0x0076EC30) stores only to its caller's out (0x0076EC37, 0x0076EC3C, 0x0076EC42): the controller's
+    /// focus is as it was after its readers, the tactical view's test and the switch of the controlled creature (which
+    /// makes the pan of it), have read it.
+    #[test]
+    fn get_focus_0x0076ec30_leaves_the_focus_as_it_was() {
+        /// Fixture: a focus with three different lanes, and the newly controlled creature's place.
+        const FOCUS: Vec3 = Vec3::new(3.0, -7.0, 11.0);
+        const LIVE: Vec3 = Vec3::new(1.0, 2.0, 5.0);
+        let mut cam = Camera {
+            focus: Some(FOCUS),
+            tactical_view: true,
+            ..Camera::default()
+        };
+        assert!(cam.tactical_view_clear(None, true));
+        cam.target_switched(Vec3::ZERO, LIVE);
+        // The pan is the focus read, less the creature's place.
+        assert_eq!(cam.pan, Vec2::new(FOCUS.x - LIVE.x, FOCUS.y - LIVE.y));
+        assert_eq!(cam.focus, Some(FOCUS));
+    }
 }
