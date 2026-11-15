@@ -663,12 +663,14 @@ impl Functions<'_> {
                 let o = m.pop_object()?;
                 let p = m.pop_vector()?;
                 // SetFacingPosition 0x006556B0: the 3D direction normalized (0x00451A30), so a point within 1e-3 m of the
-                // object is east; then the facing apply.
-                if let Some(at) = self.world.get(o).map(|o| o.position) {
+                // object is east; then the facing apply. An area, the module or the party is found by `GetGameObjectById`
+                // (0x00655713) but its slot 0x18 (AsCCObject, 0x00655725) answers null (0x00655729): nothing, as for no object
+                // (`World::object`).
+                if let Some(at) = self.world.object(o).map(|o| o.position) {
                     let d = (p - at).normalized();
                     apply_facing(self.world, self.data, o, d); // SETFACINGPOSITION's call, 0x00655778
+                    self.world.place(o);
                 }
-                self.world.place(o);
             }
             SET_FACING_OBJECT => {
                 // bInvert TRUE (the default) faces the target; FALSE turns the other way, as the
@@ -2164,6 +2166,43 @@ mod orientation_tests {
             "{:?}",
             orientation(&mut w, c)
         );
+    }
+
+    /// `SetFacingPosition` (0x006556B0): the direction is the point minus the object's own position (`SUBPS` at 0x0065575C),
+    /// normalized (0x00451A30), so an inactive object away from the origin takes the unit vector from where it stands.
+    #[test]
+    fn set_facing_position_0x006556b0_faces_from_the_objects_position() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::new(1.0, 1.0, 0.0));
+        w.set_active(c, false);
+        call_with_vector(&mut w, c, SET_FACING_POSITION, Vec3::new(1.0, 4.0, 4.0));
+        assert!(
+            near(orientation(&mut w, c), Vec3::new(0.0, 0.6, 0.8)),
+            "{:?}",
+            orientation(&mut w, c)
+        );
+    }
+
+    /// `SetFacingPosition` (0x006556B0): a point at the object's own position normalizes (0x00451A30) to (1, 0, 0), east.
+    #[test]
+    fn set_facing_position_0x006556b0_at_its_own_spot_faces_east() {
+        let (mut w, area) = world();
+        let at = Vec3::new(2.0, 3.0, 0.0);
+        let c = creature(&mut w, area, 0, at);
+        w.set_active(c, false);
+        call_with_vector(&mut w, c, SET_FACING_POSITION, at);
+        assert!(near(orientation(&mut w, c), Vec3::new(1.0, 0.0, 0.0)));
+    }
+
+    /// `SetFacingPosition` (0x006556B0): an area is found by `GetGameObjectById` but its slot 0x18 answers null (0x00655729),
+    /// so it is not faced: its orientation stays as it was.
+    #[test]
+    fn set_facing_position_0x006556b0_leaves_an_area_alone() {
+        let (mut w, area) = world();
+        let before = Vec3::new(0.0, 1.0, 0.0);
+        w.get_mut(area).unwrap().orientation = before;
+        call_with_vector(&mut w, area, SET_FACING_POSITION, Vec3::new(5.0, 0.0, 0.0));
+        assert_eq!(w.get(area).unwrap().orientation, before);
     }
 
     /// `SetOrientation` (0x00655340): an area is found by `GetGameObjectById` but its slot 0x18 answers null (0x006553AD), so
