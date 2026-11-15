@@ -3044,6 +3044,40 @@ mod tests {
         assert_eq!(group_hostility(&mut w, 9, 4), [I(0)]);
     }
 
+    /// `ForScript_SetGroupHostility` (0x0064C060) files the pair in the row of the higher group (0x0064C092..0x0064C0CB),
+    /// made at the first set (`FindOrCreateHostilityRow` 0x0064BF00) whether hostile or not, so the save lists that row,
+    /// with no row for the lower group, and keeps it, empty, once the pair is set not hostile again.
+    #[test]
+    fn setgrouphostility_0x0065b9a0_files_the_pair_in_the_higher_groups_row() {
+        let mut w = World::default();
+        set_group_hostility(&mut w, 4, 9, 1);
+        assert_eq!(w.groups_set(), [9]);
+        assert!(w.saved_hostility_rows().contains(&(9, vec![4])));
+        assert!(!w.saved_hostility_rows().iter().any(|(g, _)| *g == 4));
+        set_group_hostility(&mut w, 9, 4, 0);
+        assert_eq!(w.groups_set(), [9]);
+        assert!(w.saved_hostility_rows().contains(&(9, Vec::new())));
+        // A not-hostile set of a default pair makes its higher group's row too.
+        set_group_hostility(&mut w, GROUP_HOSTILE, GROUP_PC, 0);
+        assert_eq!(w.groups_set(), [GROUP_HOSTILE, 9]);
+        assert!(w.saved_hostility_rows().contains(&(GROUP_HOSTILE, Vec::new())));
+    }
+
+    /// `ForScript_SetGroupHostility` (0x0064C060) leaves at 0x0064C087 where the raw value is the hostility held, before
+    /// any row is looked up: no row is made. A value no hostility equals (2) on a pair not hostile goes on: the higher
+    /// group's row is made, the pair stays not hostile (`RemoveHostileGroup` 0x0064C0DA).
+    #[test]
+    fn setgrouphostility_0x0065b9a0_the_value_held_makes_no_row() {
+        let mut w = World::default();
+        set_group_hostility(&mut w, 4, 9, 0);
+        assert!(w.groups_set().is_empty());
+        set_group_hostility(&mut w, GROUP_HOSTILE, GROUP_PC, 1);
+        assert!(w.groups_set().is_empty());
+        set_group_hostility(&mut w, 4, 9, 2);
+        assert_eq!(w.groups_set(), [9]);
+        assert_eq!(group_hostility(&mut w, 4, 9), [I(0)]);
+    }
+
     /// `ForScript_SetGroupHostility` (0x0064C060) returns at once for a group with itself (`CMP`/`JNZ` at 0x0064C06B): no
     /// hostility filed and no perception refresh, which for (0, 0) would queue the group's own members.
     #[test]
