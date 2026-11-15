@@ -2290,3 +2290,111 @@ mod orientation_tests {
         }
     }
 }
+
+/// `ScriptCommand::SETLOCATIONAREA` (0x00651000): the location popped, then the object; the object's id stored at the
+/// location's +0x20 (0x00651046) and the location pushed back (0x00651055).
+#[cfg(test)]
+mod set_location_area_tests {
+    use crate::math::Vec3;
+    use crate::script_commands::{
+        GET_AREA_FROM_LOCATION, GET_FACING_FROM_LOCATION, GET_ORIENTATION_FROM_LOCATION, GET_POSITION_FROM_LOCATION,
+        LOCATION, SET_LOCATION_AREA,
+    };
+    use crate::test_support::{creature, world};
+    use crate::{Functions, Machine, OBJECT_INVALID, ObjectType, Op, Script, Value, World};
+    use std::sync::Arc;
+
+    /// `read(SetLocationArea(Location(area, at, facing), to))` as a script runs it, or `read(Location(area, at, facing))`
+    /// with no `to`: the stack it leaves.
+    fn run(w: &mut World, area: u32, at: Vec3, facing: f32, to: Option<u32>, read: u16) -> Vec<Value> {
+        let mut ops = Vec::new();
+        if let Some(to) = to {
+            ops.push(Op::Const(Value::Object(to)));
+        }
+        ops.push(Op::Const(Value::Float(facing)));
+        ops.extend(at.to_array().map(|c| Op::Const(Value::Float(c))));
+        ops.push(Op::Const(Value::Object(area)));
+        ops.push(Op::Action {
+            command: LOCATION,
+            args: 3,
+        });
+        if to.is_some() {
+            ops.push(Op::Action {
+                command: SET_LOCATION_AREA,
+                args: 2,
+            });
+        }
+        ops.push(Op::Action { command: read, args: 1 });
+        ops.push(Op::Retn);
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        machine.caller = w.hero();
+        machine.run(&script, &mut Functions::new(w)).unwrap();
+        machine.stack().to_vec()
+    }
+
+    /// 0x00651046: the location comes back in the area of the object popped after it.
+    #[test]
+    fn set_location_area_0x00651000_puts_the_location_in_the_object_given() {
+        let (mut w, area) = world();
+        let other = w.add(ObjectType::Area, "other", "other", OBJECT_INVALID, Vec3::ZERO);
+        let got = run(
+            &mut w,
+            area,
+            Vec3::new(1.0, 2.0, 3.0),
+            45.0,
+            Some(other),
+            GET_AREA_FROM_LOCATION,
+        );
+        assert_eq!(got, [Value::Object(other)]);
+    }
+
+    /// 0x00651046 writes +0x20 alone: the position, the orientation and the facing are the location's as given.
+    #[test]
+    fn set_location_area_0x00651000_keeps_position_orientation_and_facing() {
+        let (mut w, area) = world();
+        let other = w.add(ObjectType::Area, "other", "other", OBJECT_INVALID, Vec3::ZERO);
+        let at = Vec3::new(4.0, -5.0, 6.5);
+        for read in [
+            GET_POSITION_FROM_LOCATION,
+            GET_ORIENTATION_FROM_LOCATION,
+            GET_FACING_FROM_LOCATION,
+        ] {
+            let before = run(&mut w, area, at, 30.0, None, read);
+            let after = run(&mut w, area, at, 30.0, Some(other), read);
+            assert_eq!(after, before, "command {read}");
+        }
+    }
+
+    /// 0x00651042-0x00651046: the id is stored with no lookup, so one that is no area, or OBJECT_INVALID, is kept as given.
+    #[test]
+    fn set_location_area_0x00651000_stores_the_id_unchecked() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        for to in [c, OBJECT_INVALID, 0x7777] {
+            let got = run(&mut w, area, Vec3::ZERO, 0.0, Some(to), GET_AREA_FROM_LOCATION);
+            assert_eq!(got, [Value::Object(to)], "{to:#x}");
+        }
+    }
+
+    /// 0x0065101E: a first argument that is not a location fails the call (0xFFFFFD81).
+    #[test]
+    fn set_location_area_0x00651000_fails_on_a_non_location() {
+        let (mut w, area) = world();
+        let script = Arc::new(Script::assemble(
+            "test",
+            vec![
+                Op::Const(Value::Object(area)),
+                Op::Const(Value::Int(1)),
+                Op::Action {
+                    command: SET_LOCATION_AREA,
+                    args: 2,
+                },
+                Op::Retn,
+            ],
+        ));
+        let mut machine = Machine::default();
+        machine.caller = w.hero();
+        assert!(machine.run(&script, &mut Functions::new(&mut w)).is_err());
+    }
+}
