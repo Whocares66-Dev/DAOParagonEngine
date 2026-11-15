@@ -516,6 +516,16 @@ mod tests {
         assert!((distance_scale(25.0) - (1.0 - 0.8 / 3.0)).abs() < 1e-6);
     }
 
+    /// 0x00C00B18..0x00C00B24: the statics 0x0063BFA0 reads are 5 m and 30 m for the depths, 1 and 0x3F2AAAAB for
+    /// the scales.
+    #[test]
+    fn the_scale_bounds_are_the_exes_statics() {
+        assert_eq!(FLOATY_DEPTH_NEAR, 5.0);
+        assert_eq!(FLOATY_DEPTH_FAR, 30.0);
+        assert_eq!(FLOATY_SCALE_NEAR, 1.0);
+        assert_eq!(FLOATY_SCALE_FAR.to_bits(), 0x3F2AAAAB);
+    }
+
     /// 0x0063BFA0: t is clamped before the Lerp, so the scale never rises with depth and stays within 2/3..1.
     #[test]
     fn the_scale_falls_with_depth_and_stays_between_two_thirds_and_one() {
