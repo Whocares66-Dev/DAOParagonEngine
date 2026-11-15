@@ -505,4 +505,221 @@ mod idle_twitch_tests {
             assert_eq!(countdown, Some(0), "{playing:?}: the countdown waits");
         }
     }
+
+    /// NoTables's globals, with every ability given a non-empty abi_base `BlendTree`.
+    struct BlendTrees;
+
+    impl crate::Data for BlendTrees {
+        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+            None
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, table: i32, column: &str, _: i32, _: &str) -> Option<String> {
+            (table == crate::idle_twitch::ABILITIES_TABLE && column == "BlendTree").then(|| "tree".to_string())
+        }
+        fn m2da_float_hashed(&self, table: i32, column_hash: i32, row: i32) -> Option<f32> {
+            crate::Data::m2da_float_hashed(&NoTables, table, column_hash, row)
+        }
+    }
+
+    /// One pass of the twitch: a creature beside the hero, set up by `setup`, its pause playing, in the explore mode; what
+    /// the pass left.
+    struct Pass {
+        world: crate::World,
+        creature: u32,
+        countdown: Option<i32>,
+        before: Randoms,
+        base: i32,
+    }
+
+    fn pass(
+        at: Vec3,
+        countdown: i32,
+        elapsed_ms: i32,
+        combat_trees: bool,
+        data: &dyn crate::Data,
+        setup: impl FnOnce(&mut crate::world::Object),
+    ) -> Pass {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, at);
+        setup(w.get_mut(c).unwrap());
+        let hero = w.hero();
+        let party = Party {
+            controlled: hero,
+            mode: GameMode::Explore,
+        };
+        let frame = Frame {
+            elapsed_ms,
+            playing: Some(crate::performing::PAUSE_ROW),
+            combat_trees,
+            command_ended: false,
+        };
+        let base = base_ms(&NoTables, GameMode::Explore, false, crate::hostile_to(&w, c, hero));
+        let before = w.random;
+        let mut countdown = Some(countdown);
+        update(&mut w, c, &party, &frame, &mut countdown, data);
+        Pass {
+            world: w,
+            creature: c,
+            countdown,
+            before,
+            base,
+        }
+    }
+
+    impl Pass {
+        fn queued(&self) -> Vec<crate::CommandData> {
+            self.world
+                .get(self.creature)
+                .unwrap()
+                .commands
+                .iter()
+                .cloned()
+                .collect()
+        }
+        /// The countdown rolled again with initial 0 from the stream's first draw (no pick drawn before it).
+        fn rerolled_first(&self) -> Option<i32> {
+            let mut stream = self.before;
+            Some(countdown_ms(self.base, stream.crt_rand(), 0))
+        }
+    }
+
+    /// 0x006AB70F: a creature in the combat state (`IsInCombat` 0x006A2580, the combat data's state 1) neither twitches nor
+    /// runs its countdown down.
+    #[test]
+    fn update_idle_twitch_skips_a_creature_in_combat() {
+        let p = pass(Vec3::ZERO, 0, 100, false, &NoTables, |o| {
+            o.state.insert("combat_state", 1);
+        });
+        assert!(p.queued().is_empty());
+        assert_eq!(p.countdown, Some(0));
+        assert!(p.world.look_at_switches.is_empty());
+    }
+
+    /// 0x006AB738: a creature with a current command (`GetCurrentCommandType` 0x0073C600 not 0) neither twitches nor runs
+    /// its countdown down.
+    #[test]
+    fn update_idle_twitch_skips_a_creature_with_a_command() {
+        let p = pass(Vec3::ZERO, 0, 100, false, &NoTables, |o| {
+            o.current = Some(crate::CommandData {
+                kind: crate::commands::WAIT,
+                ..Default::default()
+            });
+        });
+        assert_eq!(p.queued().len(), 0);
+        assert_eq!(p.countdown, Some(0));
+        assert_eq!(
+            p.world.get(p.creature).unwrap().current.as_ref().map(|c| c.kind),
+            Some(crate::commands::WAIT)
+        );
+    }
+
+    /// 0x006AB744-0x006AB77E: below AI level 2 a creature needs a party member strictly within 50 m on the ground (squared
+    /// 2500.0, 0x00B0FC58); without one its countdown waits. At AI level 2 the search is skipped, and it twitches anyway.
+    #[test]
+    fn update_idle_twitch_below_ai_level_2_needs_a_member_within_50_m() {
+        let far = Vec3::new(50.0, 0.0, 0.0);
+        for level in [-1, 0, 1] {
+            let p = pass(far, 0, 100, false, &NoTables, |o| {
+                o.state.insert("ai_level", level);
+            });
+            assert!(p.queued().is_empty(), "{level}");
+            assert_eq!(p.countdown, Some(0), "{level}");
+        }
+        // Just within: 49.9 m on the ground, whatever the height.
+        let near = pass(Vec3::new(49.9, 0.0, 30.0), 0, 100, false, &NoTables, |o| {
+            o.state.insert("ai_level", 1);
+        });
+        assert_eq!(near.queued().len(), 1);
+        let always = pass(far, 0, 100, false, &NoTables, |o| {
+            o.state.insert("ai_level", 2);
+        });
+        assert_eq!(always.queued().len(), 1);
+    }
+
+    /// 0x006AB784-0x006AB799: the frame's milliseconds come off the countdown; while it stays above 0 nothing is queued and
+    /// nothing is drawn. At exactly 0 it has run out.
+    #[test]
+    fn update_idle_twitch_runs_the_countdown_down_by_the_frame() {
+        let p = pass(Vec3::ZERO, 500, 200, false, &NoTables, |_| {});
+        assert_eq!(p.countdown, Some(300));
+        assert!(p.queued().is_empty());
+        assert_eq!(p.world.random, p.before);
+        let out = pass(Vec3::ZERO, 200, 200, false, &NoTables, |_| {});
+        assert_eq!(out.queued().len(), 1);
+        assert!(out.countdown.unwrap() > 0);
+    }
+
+    /// 0x006AB7B8: an active ability with a blend tree (`HasActiveBlendTreeAbility` 0x0071A530) stops the twitch and the
+    /// weapons' recheck; the countdown is still rolled again (0x006AB8E0), from the stream's first draw.
+    #[test]
+    fn update_idle_twitch_a_blend_tree_ability_queues_nothing_and_rerolls() {
+        let p = pass(Vec3::ZERO, 0, 100, false, &BlendTrees, |o| {
+            o.creature.modal = vec![7];
+            // A template drawn and the weapons sheathed: a recheck would queue a Sheathing.
+            o.state.insert(crate::world::creature::TEMPLATE_DRAWN, 1);
+        });
+        assert!(p.queued().is_empty());
+        assert!(p.world.look_at_switches.is_empty());
+        assert_eq!(p.countdown, p.rerolled_first());
+    }
+
+    /// 0x006AB7C9: weapons not as the template has them get `RecheckWeaponsDrawn(0, 0)`'s Sheathing (int 0 1, a draw, for a
+    /// drawn template) and no twitch; the countdown is rolled again.
+    #[test]
+    fn update_idle_twitch_a_recheck_queues_the_sheathing_instead_of_a_twitch() {
+        let p = pass(Vec3::ZERO, 0, 100, false, &NoTables, |o| {
+            o.state.insert(crate::world::creature::TEMPLATE_DRAWN, 1);
+        });
+        let q = p.queued();
+        assert_eq!(
+            q.iter().map(|c| c.kind).collect::<Vec<_>>(),
+            [crate::commands::SHEATHING]
+        );
+        assert_eq!(q[0].ints[0], 1);
+        assert!(p.world.look_at_switches.is_empty());
+        assert_eq!(p.countdown, p.rerolled_first());
+    }
+
+    /// 0x006AB7DC: a creature with its weapons drawn (`WeaponsDrawn` 0x007C34C0), as its template has them, queues nothing;
+    /// the countdown is rolled again.
+    #[test]
+    fn update_idle_twitch_a_drawn_weapon_queues_nothing() {
+        let p = pass(Vec3::ZERO, 0, 100, false, &NoTables, |o| {
+            o.state.insert(crate::world::creature::TEMPLATE_DRAWN, 1);
+            crate::world::creature::set_weapons_drawn(o, true, crate::world::creature::DrawnHand::Both);
+        });
+        assert!(p.queued().is_empty());
+        assert!(p.world.look_at_switches.is_empty());
+        assert_eq!(p.countdown, p.rerolled_first());
+    }
+
+    /// 0x006AB7E2-0x006AB8C5: with the combat trees on, the silent PlayAnimation 111 with flag 3 is queued first, then the
+    /// twitch: its row, nLoops -1, play next, the 400 ms lead, interruptible (flag 7), silent.
+    #[test]
+    fn update_idle_twitch_queues_the_unarmed_exit_then_the_twitch() {
+        let p = pass(Vec3::ZERO, 0, 100, true, &NoTables, |_| {});
+        let q = p.queued();
+        assert_eq!(q.len(), 2);
+        assert_eq!(q[0].kind, PLAY_ANIMATION);
+        assert_eq!(q[0].ints[0], crate::idle_twitch::UNARMED_EXIT);
+        assert!(q[0].flag(3));
+        assert!(q[0].silent);
+        let mut stream = p.before;
+        let row = TWITCH_FIRST + (stream.crt_rand() % 5) as i32;
+        assert_eq!(q[1].kind, PLAY_ANIMATION);
+        assert_eq!(q[1].ints[0], row);
+        assert_eq!(q[1].ints[1], -1);
+        assert_eq!(q[1].ints[2], 1);
+        assert_eq!(q[1].ints[5], 400);
+        assert!(q[1].flag(crate::commands::queue::PLAY_INTERRUPTIBLE_FLAG));
+        assert!(q[1].silent);
+        assert_eq!(p.world.look_at_switches, [(p.creature, false)]);
+        assert_eq!(p.countdown, Some(countdown_ms(p.base, stream.crt_rand(), 0)));
+        // With the combat trees off, the twitch alone.
+        let alone = pass(Vec3::ZERO, 0, 100, false, &NoTables, |_| {});
+        assert_eq!(alone.queued().iter().map(|c| c.ints[0]).collect::<Vec<_>>(), [row]);
+    }
 }
