@@ -9725,6 +9725,104 @@ fn find_item_by_tag_0x006a2e60_never_finds_the_moneys_copper() {
     assert_eq!(find_by_tag(&mut w, &data, c, "x"), [O(copper)]);
 }
 
+/// Fixture: an item made in `from`'s backpack put last in `holder`'s list, as its own.
+fn put_in(w: &mut World, from: u32, item: u32, holder: u32) {
+    w.get_mut(from).unwrap().inventory.retain(|&i| i != item);
+    w.get_mut(holder).unwrap().inventory.push(item);
+    w.get_mut(item).unwrap().item.as_mut().unwrap().owner = holder;
+}
+
+/// GetItemPossessedBy 0x0065CBA0: an object that is no item possessor (`GetItemPossessorById` 0x005D5C20 answers null, the
+/// JZ at 0x0065CC54) answers OBJECT_INVALID: no object at all, an area, an item.
+#[test]
+fn get_item_possessed_by_0x0065cba0_answers_invalid_for_what_possesses_nothing() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let sword = tagged(&mut w, &data, c, "sword", "x");
+    let area = w.add(ObjectType::Area, "x", "x", w.module(), Vec3::ZERO);
+    for o in [OBJECT_INVALID, area, sword] {
+        assert_eq!(
+            call(&mut w, &data, c, GET_ITEM_POSSESSED_BY, &[O(o), s("x")]),
+            [O(OBJECT_INVALID)]
+        );
+    }
+}
+
+/// The party object's search (`CCParty::FindItemByTag` 0x0062EC80) is `Backpack::FindByTag` on its Inventory (the possessor's
+/// +0x19C, the party's +0x20C): the Backpack's items, then the PlotItems', so a plot item listed first is answered after a
+/// plain one of the tag, and alone of its tag is answered.
+#[test]
+fn get_item_possessed_by_0x0065cba0_walks_the_partys_backpack_then_its_plot_items() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let party = w.party();
+    assert_eq!(w.get(party).unwrap().kind, ObjectType::Party);
+    let plot = tagged(&mut w, &data, c, "sword", "x");
+    let plain = tagged(&mut w, &data, c, "shield", "x");
+    w.get_mut(plot).unwrap().item.as_mut().unwrap().plot = true;
+    put_in(&mut w, c, plot, party);
+    put_in(&mut w, c, plain, party);
+    assert_eq!(w.get(party).unwrap().inventory, [plot, plain]);
+    assert_eq!(
+        call(&mut w, &data, c, GET_ITEM_POSSESSED_BY, &[O(party), s("x")]),
+        [O(plain)]
+    );
+    w.get_mut(plain).unwrap().tag = "other".into();
+    assert_eq!(
+        call(&mut w, &data, c, GET_ITEM_POSSESSED_BY, &[O(party), s("x")]),
+        [O(plot)]
+    );
+    // The compare is exact for the party too (0x00761408).
+    assert_eq!(
+        call(&mut w, &data, c, GET_ITEM_POSSESSED_BY, &[O(party), s("X")]),
+        [O(OBJECT_INVALID)]
+    );
+}
+
+/// The party's Inventory iterator has no Money (`Inventory::CreateIterator` 0x00740566, 0x00740582): a copper item the
+/// party's pack holds is not found by the party object's search (0x0062EC80).
+#[test]
+fn get_item_possessed_by_0x0065cba0_never_finds_the_partys_copper() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let party = w.party();
+    let copper = tagged(&mut w, &data, c, "sword", "x");
+    w.get_mut(copper).unwrap().item.as_mut().unwrap().base_item = loot::COPPER;
+    put_in(&mut w, c, copper, party);
+    assert_eq!(
+        call(&mut w, &data, c, GET_ITEM_POSSESSED_BY, &[O(party), s("x")]),
+        [O(OBJECT_INVALID)]
+    );
+}
+
+/// A placeable's search (`CCPlaceable::FindItemByTag` 0x0074CFA0) and a store's (`Store::FindItemByTag` 0x007EB4E0) are
+/// `Backpack::FindByTag` on their one list: the first of the tag in list order, a plot item or a copper one as any other.
+#[test]
+fn get_item_possessed_by_0x0065cba0_walks_a_placeables_and_a_stores_list_as_it_is() {
+    let data = Tables::new();
+    for kind in [ObjectType::Placeable, ObjectType::Store] {
+        let mut w = World::default();
+        let c = creature(&mut w);
+        let holder = w.add(kind, "h", "h", w.module(), Vec3::ZERO);
+        let plot = tagged(&mut w, &data, c, "sword", "x");
+        let plain = tagged(&mut w, &data, c, "shield", "x");
+        let copper = tagged(&mut w, &data, c, "sword", "coin");
+        w.get_mut(plot).unwrap().item.as_mut().unwrap().plot = true;
+        w.get_mut(copper).unwrap().item.as_mut().unwrap().base_item = loot::COPPER;
+        for item in [plot, plain, copper] {
+            put_in(&mut w, c, item, holder);
+        }
+        assert_eq!(w.get(holder).unwrap().inventory, [plot, plain, copper]);
+        let find = |w: &mut World, tag: &str| call(w, &data, c, GET_ITEM_POSSESSED_BY, &[O(holder), s(tag)]);
+        assert_eq!(find(&mut w, "x"), [O(plot)], "{kind:?}");
+        assert_eq!(find(&mut w, "coin"), [O(copper)], "{kind:?}");
+        assert_eq!(find(&mut w, "X"), [O(OBJECT_INVALID)], "{kind:?}");
+    }
+}
+
 /// Fixture: the base item row SetItemHeraldry's tests give their item.
 const HERALDRY_BASE: i32 = 300;
 

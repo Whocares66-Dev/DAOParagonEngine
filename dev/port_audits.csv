@@ -588,6 +588,10 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00638560,CCParty::RestoreSelection,changed,False,,b4-1114-141243-32464,0.49,0.8
 0x00638580,CCParty::BuildPartyPickerList,changed,True,,b7-1114-234011-44076,3.7,8.1
 0x006389F0,CCParty::MoveGroupTo,changed,True,,b8-1114-133547-29620,5.02,9.1
+0x00638D10,ScriptBackend::ForScript_StorePartyInventory,changed,True,,b6-1115-013701-44076,2.73,5.1
+0x00638EB0,ScriptBackend::ForScript_StoreFollowerInventory,changed,False,,b6-1115-013701-44076,0.77,2.1
+0x00639070,ScriptBackend::ForScript_RestorePartyInventory,changed,False,,b6-1115-013701-44076,0.57,1.5
+0x00639290,ScriptBackend::ForScript_RestoreFollowerInventory,changed,False,,b6-1115-013701-44076,0.7,1.7
 0x00639DB0,CCParty::Deselect,changed,True,,b4-1114-141243-32464,3.55,5.7
 0x00639E50,CCParty::Select,changed,True,,b4-1114-141243-32464,2.69,4.2
 0x00639F90,CCParty::HandleMessage_SelectCharacterMessage,changed,False,,b4-1114-144940-32464,0.24,0.9
@@ -714,6 +718,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0065BC30,ScriptCommand::SETTEAMID,changed,False,,b7-1114-232443-44076,0.69,2.3
 0x0065BCD0,ScriptCommand::GETTEAMID,changed,False,,b7-1114-232443-44076,0.27,1.0
 0x0065C760,CGameEffect::Prepare,changed,True,,b6-1114-153311-32464,2.03,5.3
+0x0065CBA0,ScriptCommand::GETITEMPOSSESSEDBY,changed,True,,b6-1115-013701-44076,3.45,5.9
 0x0065CD20,ScriptCommand::GETACTIVEWEAPONSET,changed,True,,b7-1114-232443-44076,1.06,2.8
 0x0065CFD0,ScriptCommand::PlayOrStopMusic,changed,True,,b8-1115-003055-44076,1.44,3.2
 0x0065D7D0,ScriptCommand::SETITEMHERALDRY,changed,True,,b1-1114-225637-44076,3.35,7.5
@@ -1551,11 +1556,16 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00745250,CSCommandHandler::GetMovementMode,same,False,,by-hand-1114,0.0,0.0
 0x00745630,Commands::MoveToLocationStart,changed,False,,b1-1115-005035-44076,2.63,7.0
 0x00745870,Commands::DriveStart,changed,True,,b10-1115-001349-44076,1.71,3.5
+0x00745D70,Commands::ReleaseLookAtAndProjectiles,changed,False,,b4-1115-014610-44076,0.33,1.1
 0x00745DF0,CClientExoApp::AcquireTimeScale,changed,False,True,b2-1112-225503-10424,0.44,1.6
 0x007468C0,CommandPool::New,changed,True,,b7-1114-162159-32464,1.07,2.4
 0x00746900,Commands::EndShared,changed,True,,b5-1114-152009-32464,6.06,9.9
+0x00746BA0,Commands::UseAbilityEnd,changed,True,,b4-1115-014610-44076,2.58,5.4
+0x00746D60,Commands::MoveToLocationEnd,same,False,,b4-1115-014610-44076,0.45,1.0
 0x00746DC0,Commands::MoveToPointsEnd,same,False,True,b3-1112-190931-48028,0.93,2.1
+0x00746E80,Commands::PlayAnimationEnd,changed,True,,b4-1115-014610-44076,2.18,4.3
 0x00747100,CurrentActionQueue::Read,changed,False,,b3-1114-211634-44076,0.54,1.4
+0x00747330,Commands::FlyEnd,changed,False,,b4-1115-014610-44076,0.41,0.9
 0x00747360,Commands::DeathblowEnd,changed,True,,b3-1114-221358-44076,1.82,3.9
 0x00747B50,CAppearance::SetGender,changed,False,,b7-1114-162159-32464,0.27,0.6
 0x00747C40,CAppearance::SetGore,changed,False,,b7-1114-162159-32464,0.42,1.0

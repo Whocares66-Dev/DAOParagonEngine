@@ -438,8 +438,13 @@ impl Functions<'_> {
                 // then the PlotItems', so a plot item is found after every other; only then its equipment (+0x7A0, 0x006A2E7F).
                 // The iterator is made of those two lists alone (0x00740566, 0x00740582): the Money's copper (+0x28) is never
                 // walked, so a copper item the pack holds is not found (a plot one is a PlotItems' item, and is).
+                // The party object's search (`CCParty::FindItemByTag` 0x0062EC80) is the same walk of its Inventory and
+                // nothing more: its item possessor is the party's +0x70 (built at 0x0063A41E), so the pointer it reads at
+                // +0x19C is the party's +0x20C, the Inventory itself (stored at 0x0063A9AC). A placeable's
+                // (`CCPlaceable::FindItemByTag` 0x0074CFA0) and a store's (`Store::FindItemByTag` 0x007EB4E0) walk their one
+                // list as it is.
                 let backpack = self.held_by_tag_in(o, &tag, OPTION_BACKPACK);
-                let backpack = if self.world.get(o).is_some_and(|o| o.kind == ObjectType::Creature) {
+                let backpack = if self.world.is_inventory(o) {
                     let mut listed = self.backpack_then_plot(backpack);
                     listed.retain(|&i| {
                         self.item(i)
