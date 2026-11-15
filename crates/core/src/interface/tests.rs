@@ -1990,6 +1990,34 @@ fn set_shared_char_area_name_0x00652370_stores_an_empty_name() {
     assert_eq!(world.interface.party_picker_area, "");
 }
 
+/// `CCModule::SetSharedChar2DAName` (0x006523D0) stores the table name in the module (+0x36C, `operator=` at
+/// 0x00652403) exactly as given: case, spaces and dots kept, nothing checked.
+#[test]
+fn set_shared_char_2da_name_0x006523d0_stores_the_name_as_given() {
+    let mut world = World::default();
+    set_party_picker_stage(&mut world, "stage", " Party_Picker.GDA ");
+    assert_eq!(world.interface.party_picker_table, " Party_Picker.GDA ");
+}
+
+/// An empty name is assigned like any other (0x00652403): the module's table name is cleared at the call.
+#[test]
+fn set_shared_char_2da_name_0x006523d0_stores_an_empty_name() {
+    let mut world = World::default();
+    set_party_picker_stage(&mut world, "stage", "picker");
+    set_party_picker_stage(&mut world, "stage", "");
+    assert_eq!(world.interface.party_picker_table, "");
+}
+
+/// The table name (+0x36C) and the area name (+0x350) are two fields: each call writes the table's alone into the table
+/// name, so the two never take each other's value.
+#[test]
+fn set_shared_char_2da_name_0x006523d0_writes_the_table_name_alone() {
+    let mut world = World::default();
+    set_party_picker_stage(&mut world, "the_area", "the_table");
+    assert_eq!(world.interface.party_picker_table, "the_table");
+    assert_eq!(world.interface.party_picker_area, "the_area");
+}
+
 /// `CCModule::GetPartyPicker` (0x0062EE20) answers the module's table name (+0x36C) as last stored: the default before
 /// any SetPartyPickerStage, then exactly the name `SetSharedChar2DAName` (0x006523D0) wrote, case and all, the last call
 /// winning.
