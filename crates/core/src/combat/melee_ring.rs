@@ -3586,6 +3586,71 @@ mod tests {
         assert!(creatures_in_ring(&world, target, 0.0, 359.99, false, 3).is_empty());
     }
 
+    /// A creature facing +Y (a facing bearing of 0) whose rings are `rings`, each ring the bodies standing on the places given.
+    fn bodies_owner(world: &mut World, rings: &[&[(usize, u32)]]) -> u32 {
+        let owner = creature(world, Vec3::ZERO);
+        world.get_mut(owner).unwrap().orientation = Vec3::Y;
+        let built = rings
+            .iter()
+            .map(|bodies| {
+                let mut ring = Ring::default();
+                for &(place, body) in *bodies {
+                    ring.body[place] = body;
+                }
+                ring
+            })
+            .collect();
+        world.melee.by_target.insert(owner, built);
+        owner
+    }
+
+    /// 0x007CC6E6 JZ 0x007CC71F: an owner whose container holds no ring gets nobody, whether it was never given rings or has
+    /// an empty container.
+    #[test]
+    fn melee_rings_get_bodies_in_arc_0x007cc6e0_an_owner_with_no_rings_gets_nobody() {
+        let mut world = World::default();
+        let none = creature(&mut world, Vec3::ZERO);
+        assert!(creatures_in_ring(&world, none, 0.0, 359.99, false, 0).is_empty());
+        let empty = bodies_owner(&mut world, &[]);
+        assert!(creatures_in_ring(&world, empty, 0.0, 359.99, false, 0).is_empty());
+    }
+
+    /// 0x007CC6F7 CMP, JNC 0x007CC71E: an index at or past the container's count gets nobody; the last ring within it is asked.
+    #[test]
+    fn melee_rings_get_bodies_in_arc_0x007cc6e0_an_index_past_the_count_gets_nobody() {
+        let mut world = World::default();
+        let owner = bodies_owner(&mut world, &[&[(0, 101)], &[(0, 102)]]);
+        assert_eq!(creatures_in_ring(&world, owner, 0.0, 359.99, false, 1), [102]);
+        assert!(creatures_in_ring(&world, owner, 0.0, 359.99, false, 2).is_empty());
+        assert!(creatures_in_ring(&world, owner, 0.0, 359.99, false, 9).is_empty());
+    }
+
+    /// 0x007CC6F9 `JNC`: the compare is unsigned, so a negative index reads as a huge count and gets nobody, not ring 0 or the
+    /// last.
+    #[test]
+    fn melee_rings_get_bodies_in_arc_0x007cc6e0_a_negative_index_gets_nobody() {
+        let mut world = World::default();
+        let owner = bodies_owner(&mut world, &[&[(0, 101)], &[(0, 102)]]);
+        for index in [-1, -2, i32::MIN] {
+            assert!(
+                creatures_in_ring(&world, owner, 0.0, 359.99, false, index).is_empty(),
+                "{index}"
+            );
+        }
+    }
+
+    /// 0x007CC6FB..0x007CC719: ring [index] alone is asked, with the caller's ends: ring 0 lists its body and ring 1 its own,
+    /// and ring 1's body on place 10 is in its arc 80 to 100 and not in 0 to 9, while ring 0's in that arc has none.
+    #[test]
+    fn melee_rings_get_bodies_in_arc_0x007cc6e0_asks_the_indexed_ring_only_with_the_ends_given() {
+        let mut world = World::default();
+        let owner = bodies_owner(&mut world, &[&[(0, 101)], &[(0, 102), (10, 103)]]);
+        assert_eq!(creatures_in_ring(&world, owner, 0.0, 9.0, false, 0), [101]);
+        assert_eq!(creatures_in_ring(&world, owner, 0.0, 9.0, false, 1), [102]);
+        assert_eq!(creatures_in_ring(&world, owner, 80.0, 100.0, false, 1), [103]);
+        assert!(creatures_in_ring(&world, owner, 80.0, 100.0, false, 0).is_empty());
+    }
+
     /// apr_base rows 1 (a dragon: wholly disabled ring 0) and 2 (a broodmother's arc 75 to -67), and
     /// `meleering1`, `2` (tables 125, 126) rows for the dragon: CrustID 40 and 41, `Radius` 0.3, the arcs
     /// the data has (180..270 and 90..180); table 127 is missing, 128 has no row.
