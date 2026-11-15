@@ -12,8 +12,8 @@
 //!
 //! `CItem::GetInventorySize` 0x00A66570 is [`get_inventory_size`] (bitm_base's InvSlotWidth and InvSlotHeight, -1
 //! where none; the table has 1x1, 2x1, 2x2 and 2x3 rows) for the item's data tree (`CCItem::RegisterDataTree` 0x007546F0, the
-//! call at 0x0075473A), which `ItemView` has no field for. Whether the inventory movie reads them is the movie's (INFERRED: 0x0075473A, it
-//! does not, observed by Eluvian's `gui` tool on the item's data tree). `ListItemLocation::ReAddItem` 0x007CA770 (a backpack's slot) takes an item out and
+//! call at 0x0075473A), published as its `SizeX` and `SizeY` (`ItemView::size`). Whether the inventory movie reads them is the movie's
+//! (INFERRED: 0x0075473A, it does not, observed by Eluvian's `gui` tool on the item's data tree). `ListItemLocation::ReAddItem` 0x007CA770 (a backpack's slot) takes an item out and
 //! adds it again with the inventory flags 0x46 (no events, no alert, no new mark): `set_material` does it (SetItemMaterialType 0x00756540).
 //!
 //! An item's own properties (the `.uti`'s PropertiesList, AddItemProperty) are item_props.rs's. An item's heraldry is

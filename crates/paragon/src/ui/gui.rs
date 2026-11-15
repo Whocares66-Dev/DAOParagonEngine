@@ -1794,6 +1794,12 @@ fn item_view(
         panel: base.panel,
         sub_group: data.sub_group,
         material: data.material,
+        material_progress: data.material_progress,
+        // `CItem::GetInventorySize` (0x00A66570), as `CCItem::RegisterDataTree` (0x007546F0) sets SizeX and SizeY from it.
+        size: paragon_core::get_inventory_size(
+            &crate::scripting::install_data::InstallData::new(install, None),
+            data.base_item,
+        ),
         properties: data.props.properties.clone(),
         powers: data.props.powers.clone(),
         restrictions,
@@ -1840,7 +1846,7 @@ fn gone_item_view(
         name: template.name.unwrap_or_else(|| copy.tag.clone()),
         icon: template.icon,
         stack: 0,
-        ability: -1,
+        ability: paragon_core::NO_ITEM_ABILITY,
         ..Default::default()
     }
 }

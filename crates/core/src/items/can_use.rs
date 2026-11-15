@@ -37,7 +37,7 @@ pub fn ignores_requirements(d: Option<&dyn Data>, properties: &[i32]) -> bool {
 const EQUIPMENT_LAYOUT: i32 = 161;
 /// `INVALID_ITEM_ABILITY`, an item's ability when it has none (the immediate 0x30D40 of `CCItem::InitDefaults` 0x00752ECC
 /// and of `CCItem::ReadFields` 0x007575EF).
-pub(crate) const NO_ITEM_ABILITY: i32 = 200_000;
+pub const NO_ITEM_ABILITY: i32 = 200_000;
 /// Combat Magic (0x427F).
 const COMBAT_MAGIC: i32 = 17_023;
 

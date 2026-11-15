@@ -179,7 +179,12 @@ pub struct ItemView {
     pub slots: i32,
     /// The item's MaterialType (a row of materialtypes).
     pub material: i32,
-    /// Its ability (`AbilityID`), -1 for none.
+    /// Its `MaterialProgression` (item +0x50C, registered by `CCItem::RegisterDataTree` 0x007546F0 at 0x00754914).
+    pub material_progress: i32,
+    /// Its `SizeX` and `SizeY` (item +0x550, +0x560): `CItem::GetInventorySize` 0x00A66570 of its base item, set once by
+    /// `CCItem::RegisterDataTree` (0x007546F0, the call at 0x0075473A and the sets at 0x00754771, 0x00754787).
+    pub size: [i32; 2],
+    /// Its ability (`AbilityID`, item +0x660), as the item holds it: 200000 (`NO_ITEM_ABILITY`) for none.
     pub ability: i32,
     /// Its row's StorePanel, which the inventory's category tabs filter by.
     pub panel: i32,
@@ -1074,7 +1079,9 @@ impl ItemView {
         ]
     }
 
-    /// A path below the item's token.
+    /// A path below the item's token: the members `CCItem::RegisterDataTree` (0x007546F0) names on the item's data tree, each
+    /// the item's attribute as it holds it (the `AddMember` and `SetMemberName` pairs, 0x00754845 to 0x0075523C), and the
+    /// object's own (ID, Tag, Name, ObjectID).
     pub fn field(&self, rest: &[&str]) -> Option<String> {
         let flag = |b: bool| Some(u8::from(b).to_string());
         match rest {
@@ -1091,8 +1098,13 @@ impl ItemView {
             ["ObjectID"] => Some(self.id.to_string()),
             ["MaterialType"] => Some(self.material.to_string()),
             ["EquippableSlots"] => Some(self.slots.to_string()),
-            // ITEM_ABILITY_INVALID (ItemUtils.as) where the item has none.
-            ["AbilityID"] => Some(if self.ability > 0 { self.ability } else { 200_000 }.to_string()),
+            ["MaterialProgression"] => Some(self.material_progress.to_string()),
+            ["SizeX"] => Some(self.size[0].to_string()),
+            ["SizeY"] => Some(self.size[1].to_string()),
+            ["StackingGroupID"] => Some(self.stacking_group.to_string()),
+            // The attribute +0x660 itself (registered at 0x00754C48): an item with none holds 200000, ITEM_ABILITY_INVALID
+            // (ItemUtils.as), from its template's load; any other value, 0 included, is read as it is.
+            ["AbilityID"] => Some(self.ability.to_string()),
             ["Irremovable"] => flag(self.irremovable),
             ["StoreFlag"] => Some(self.store_flag.to_string()),
             ["InfiniteStock"] => flag(self.infinite),
@@ -1664,6 +1676,140 @@ mod tests {
             indestructible: true,
             ..Default::default()
         }
+    }
+
+    /// bitm_base (table 6) with one sized base item: InvSlotWidth 2 and InvSlotHeight 3 at row 1, nothing else.
+    struct SizedBase;
+
+    impl crate::Data for SizedBase {
+        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+            match (table, column, row) {
+                (6, "InvSlotWidth", 1) => Some(2),
+                (6, "InvSlotHeight", 1) => Some(3),
+                _ => None,
+            }
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+    }
+
+    /// `CCItem::RegisterDataTree` (0x007546F0): SizeX and SizeY are `CItem::GetInventorySize` (0x00A66570, the call at
+    /// 0x0075473A) of the base item, stored at 0x00754771 and 0x00754787: the row's width and height, -1 each where bitm_base
+    /// lacks the row.
+    #[test]
+    fn register_data_tree_0x007546f0_sizes_are_the_base_items_inventory_size() {
+        let sized = ItemView {
+            size: crate::get_inventory_size(&SizedBase, 1),
+            ..attribute_item()
+        };
+        assert_eq!(sized.field(&["SizeX"]).as_deref(), Some("2"));
+        assert_eq!(sized.field(&["SizeY"]).as_deref(), Some("3"));
+        let unsized = ItemView {
+            size: crate::get_inventory_size(&SizedBase, 9),
+            ..attribute_item()
+        };
+        assert_eq!(unsized.field(&["SizeX"]).as_deref(), Some("-1"));
+        assert_eq!(unsized.field(&["SizeY"]).as_deref(), Some("-1"));
+    }
+
+    /// 0x00754C48: AbilityID is the attribute +0x660 as the item holds it: `NO_ITEM_ABILITY` for none, and 0 or any other
+    /// value as it is, not turned into 200000.
+    #[test]
+    fn register_data_tree_0x007546f0_ability_id_is_the_items_own() {
+        for ability in [crate::NO_ITEM_ABILITY, 0, 10, -3] {
+            let item = ItemView {
+                ability,
+                ..attribute_item()
+            };
+            assert_eq!(item.field(&["AbilityID"]), Some(ability.to_string()));
+        }
+    }
+
+    /// MaterialProgression (+0x50C, 0x00754914) and StackingGroupID (+0x600, 0x00754BE1) are members of the item's tree.
+    #[test]
+    fn register_data_tree_0x007546f0_names_material_progression_and_stacking_group() {
+        let item = ItemView {
+            material_progress: 4,
+            stacking_group: 17,
+            ..attribute_item()
+        };
+        assert_eq!(item.field(&["MaterialProgression"]).as_deref(), Some("4"));
+        assert_eq!(item.field(&["StackingGroupID"]).as_deref(), Some("17"));
+    }
+
+    /// BaseItemID (from +0x464, 0x0075473F), MaterialType (+0x4FC, 0x007548AD) and EquippableSlots (0x007547B3, registered at
+    /// 0x00754B17) read the item's own values.
+    #[test]
+    fn register_data_tree_0x007546f0_base_material_and_slots_are_the_items() {
+        let item = ItemView {
+            material: 8,
+            ..attribute_item()
+        };
+        assert_eq!(item.field(&["BaseItemID"]).as_deref(), Some("1"));
+        assert_eq!(item.field(&["MaterialType"]).as_deref(), Some("8"));
+        assert_eq!(item.field(&["EquippableSlots"]).as_deref(), Some("3"));
+    }
+
+    /// RuneSlotMask (+0x4D8, registered at 0x00754FE7) is the mask the view was given from bitm_base's RuneSlots (0x007547D6).
+    #[test]
+    fn register_data_tree_0x007546f0_rune_slot_mask_is_the_base_items() {
+        assert_eq!(attribute_item().field(&["RuneSlotMask"]).as_deref(), Some("12"));
+    }
+
+    /// The flags read 0 or 1 and the numbers as they are: Damaged, Unique, NewlyAcquired, Irremovable, Indestructible,
+    /// InfiniteStock, DefaultAmmo (0x00754DE4 to 0x00755183), StackSize, Cost, StoreFlag, RecipeID.
+    #[test]
+    fn register_data_tree_0x007546f0_flags_and_numbers_read_as_held() {
+        let item = ItemView {
+            unique: true,
+            infinite: false,
+            default_ammo: true,
+            recipe: 33,
+            ..attribute_item()
+        };
+        for (member, value) in [
+            ("Damaged", "1"),
+            ("Unique", "1"),
+            ("NewlyAcquired", "1"),
+            ("Irremovable", "0"),
+            ("Indestructible", "1"),
+            ("InfiniteStock", "0"),
+            ("DefaultAmmo", "1"),
+            ("StackSize", "2"),
+            ("Cost", "50"),
+            ("StoreFlag", "1"),
+            ("RecipeID", "33"),
+        ] {
+            assert_eq!(item.field(&[member]).as_deref(), Some(value), "{member}");
+        }
+    }
+
+    /// Properties (+0x680, 0x00754EB2), PropertyPowers (+0x69C, 0x00754F19) and RuneSlots (+0x4BC, 0x00754F80) are lists: a
+    /// count, then each member by its index; an empty rune slot reads nothing.
+    #[test]
+    fn register_data_tree_0x007546f0_lists_read_by_index() {
+        let item = ItemView {
+            properties: vec![1003, 1010],
+            powers: vec![2, 5],
+            runes: vec![
+                None,
+                Some(ItemView {
+                    id: 40,
+                    ..Default::default()
+                }),
+            ],
+            ..attribute_item()
+        };
+        assert_eq!(item.field(&["Properties"]).as_deref(), Some("2"));
+        assert_eq!(item.field(&["Properties", "1"]).as_deref(), Some("1010"));
+        assert_eq!(item.field(&["PropertyPowers", "0"]).as_deref(), Some("2"));
+        assert_eq!(item.field(&["RuneSlots"]).as_deref(), Some("2"));
+        assert_eq!(item.field(&["RuneSlots", "0"]), None);
+        assert_eq!(item.field(&["RuneSlots", "1"]).as_deref(), Some("40"));
     }
 
     fn number_at(values: &[Value], i: usize) -> f64 {
