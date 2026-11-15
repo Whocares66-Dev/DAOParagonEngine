@@ -4937,6 +4937,99 @@ fn get_entry_at_of_an_empty_list_has_none() {
     assert_eq!(call(&mut w, c, GET_TACTIC_CONDITION, &[O(c), I(1)]), [I(0)]);
 }
 
+/// IsTacticEnabled (0x0066ACC0) of row `i` of `o`, asked by `c`.
+fn tactic_enabled(w: &mut World, c: u32, o: u32, i: i32) -> Vec<Value> {
+    call(w, c, IS_TACTIC_ENABLED, &[O(o), I(i)])
+}
+
+/// IsTacticEnabled (0x0066ACC0) pops the object (0x0066ACD1), then the index (0x0066ACF1), and pushes one int
+/// (0x0066AD64): 1 for an enabled row whose target type (+0x68), condition (+0x88) and command (+0xA8) are all set.
+#[test]
+fn is_tactic_enabled_answers_1_for_an_enabled_row_with_target_condition_and_command() {
+    let (mut w, c) = tactics_rows(2);
+    for i in 1..=2 {
+        assert_eq!(tactic_enabled(&mut w, c, c, i), [I(1)], "index {i}");
+    }
+}
+
+/// IsTacticEnabled (0x0066ACC0): the row's enabled byte (+0x58, 0x0066AD53) is ANDed in (0x0066AD5B): a disabled row
+/// answers 0 though its target type, condition and command are set, and only that row.
+#[test]
+fn is_tactic_enabled_answers_0_for_a_disabled_row() {
+    let (mut w, c) = tactics_rows(2);
+    call(&mut w, c, SET_TACTIC_ENTRY, &[O(c), I(2), I(0), I(2), I(3), I(4), I(5)]);
+    assert_eq!(call(&mut w, c, GET_TACTIC_CONDITION, &[O(c), I(2)]), [I(3)]);
+    assert_eq!(tactic_enabled(&mut w, c, c, 2), [I(0)]);
+    assert_eq!(tactic_enabled(&mut w, c, c, 1), [I(1)]);
+}
+
+/// IsTacticEnabled (0x0066ACC0): an enabled row with its target type, condition or command 0 answers 0, each alone
+/// enough (the tests of +0xA8 at 0x0066AD27, +0x88 at 0x0066AD38, +0x68 at 0x0066AD48).
+#[test]
+fn is_tactic_enabled_answers_0_when_target_condition_or_command_is_0() {
+    for (target, condition, command) in [(0, 3, 4), (2, 0, 4), (2, 3, 0), (0, 0, 0)] {
+        let (mut w, c) = tactics_rows(1);
+        let t = w.get_mut(c).unwrap().creature.tactics.get_mut(&1).unwrap();
+        (t.target_type, t.condition, t.command) = (target, condition, command);
+        assert!(t.enabled);
+        assert_eq!(
+            tactic_enabled(&mut w, c, c, 1),
+            [I(0)],
+            "target {target}, condition {condition}, command {command}"
+        );
+    }
+}
+
+/// IsTacticEnabled (0x0066ACC0) hands EntryOf (0x007ADCF0) the index less 1 (0x0066AD02): rows count from 1, and 0, a
+/// negative index or one past the count finds no row (0x0066AD18) and answers 0, a set row beside them answering 1.
+#[test]
+fn is_tactic_enabled_counts_from_1_and_answers_0_where_there_is_no_row() {
+    let (mut w, c) = tactics_rows(2);
+    assert_eq!(tactic_enabled(&mut w, c, c, 1), [I(1)]);
+    assert_eq!(tactic_enabled(&mut w, c, c, 2), [I(1)]);
+    for i in [0, -1, i32::MIN, 3, i32::MAX] {
+        assert_eq!(tactic_enabled(&mut w, c, c, i), [I(0)], "index {i}");
+    }
+}
+
+/// IsTacticEnabled (0x0066ACC0): an object with no tactics object (`PartyTactics::Of` 0x007AD0D0 in EntryOf) answers 0:
+/// a creature out of the party pool even with an enabled, filled row, a placeable and no object. The same creature put in
+/// the pool answers its row.
+#[test]
+fn is_tactic_enabled_answers_0_for_an_object_with_no_tactics() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let o = w.get_mut(c).unwrap();
+    o.creature.num_tactics = 1;
+    o.creature.tactics.insert(
+        1,
+        Tactic {
+            enabled: true,
+            target_type: 2,
+            condition: 3,
+            command: 4,
+            ..Tactic::default()
+        },
+    );
+    assert_eq!(tactic_enabled(&mut w, c, c, 1), [I(0)], "out of the pool");
+    let p = w.add(ObjectType::Placeable, "p", "p", w.module(), Vec3::ZERO);
+    for o in [p, OBJECT_INVALID] {
+        assert_eq!(tactic_enabled(&mut w, c, o, 1), [I(0)], "object {o}");
+    }
+    w.get_mut(c).unwrap().state.insert("follower_state", 2);
+    assert_eq!(tactic_enabled(&mut w, c, c, 1), [I(1)], "in the pool");
+}
+
+/// IsTacticEnabled (0x0066ACC0) reads only the row: the party AI switched off (which GetNumTactics answers 0 for) leaves
+/// an enabled row answering 1.
+#[test]
+fn is_tactic_enabled_ignores_the_party_ai_switch() {
+    let (mut w, c) = tactics_rows(1);
+    w.get_mut(c).unwrap().creature.party_ai_off = true;
+    assert_eq!(call(&mut w, c, GET_NUM_TACTICS, &[O(c)]), [I(0)]);
+    assert_eq!(tactic_enabled(&mut w, c, c, 1), [I(1)]);
+}
+
 /// What the script commands read of the row EntryOf gives (or 0 for none): Enabled, Condition, Command,
 /// CommandParam.
 fn row_read(w: &mut World, c: u32, o: u32, i: i32) -> Vec<Value> {
