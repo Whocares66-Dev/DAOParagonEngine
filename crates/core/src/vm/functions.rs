@@ -9074,6 +9074,90 @@ mod script_command_tests {
         }
     }
 
+    /// `ScriptCommand::GETEVENTTYPE` (0x00658390, command `GET_EVENT_TYPE`): the event's type (+0x20) as an integer, 0 for
+    /// the null event.
+    mod get_event_type_0x00658390 {
+        use super::*;
+        use crate::Value::Object as O;
+        use crate::script_commands::{
+            EVENT as EVENT_COMMAND, GET_EVENT_CREATOR, GET_EVENT_TYPE, GET_LOCAL_EVENT, SET_EVENT_INTEGER,
+            SET_EVENT_TYPE,
+        };
+        use crate::test_support::call;
+
+        fn null() -> Value {
+            Value::Engine(Engine { kind: EVENT, id: 0 })
+        }
+
+        /// The type field (+0x20, 0x006583B8): Event(n) answers n, and so does an event given type n by SetEventType.
+        #[test]
+        fn get_event_type_answers_the_type_field() {
+            let mut w = World::default();
+            let hero = w.hero();
+            let e = call(&mut w, hero, EVENT_COMMAND, &[I(23)])[0].clone();
+            assert_eq!(call(&mut w, hero, GET_EVENT_TYPE, std::slice::from_ref(&e)), [I(23)]);
+            let e = call(&mut w, hero, SET_EVENT_TYPE, &[e, I(41)])[0].clone();
+            assert_eq!(call(&mut w, hero, GET_EVENT_TYPE, &[e]), [I(41)]);
+        }
+
+        /// The null event answers 0 (`XOR EAX,EAX` at 0x006583B2, kept by the `JZ` at 0x006583B6): handed directly, and
+        /// as GetLocalEvent answers it for an object that is not there.
+        #[test]
+        fn get_event_type_of_the_null_event_is_zero() {
+            let mut w = World::default();
+            let hero = w.hero();
+            assert_eq!(call(&mut w, hero, GET_EVENT_TYPE, &[null()]), [I(0)]);
+            let e = call(
+                &mut w,
+                hero,
+                GET_LOCAL_EVENT,
+                &[O(OBJECT_INVALID), Value::String(Arc::from("x"))],
+            )[0]
+            .clone();
+            assert_eq!(e, null());
+            assert_eq!(call(&mut w, hero, GET_EVENT_TYPE, &[e]), [I(0)]);
+        }
+
+        /// A value that is not an event fails the pop, -639 (0x006583A6): the script fails, no answer pushed.
+        #[test]
+        fn get_event_type_fails_on_a_non_event() {
+            let mut w = World::default();
+            let hero = w.hero();
+            let script = Arc::new(Script::assemble(
+                "test",
+                vec![
+                    Op::Const(I(5)),
+                    Op::Action {
+                        command: GET_EVENT_TYPE,
+                        args: 1,
+                    },
+                    Op::Retn,
+                ],
+            ));
+            let mut machine = Machine::default();
+            machine.caller = hero;
+            assert!(machine.run(&script, &mut Functions::new(&mut w)).is_err());
+            assert!(machine.stack().len() <= 1, "no answer pushed over the argument");
+        }
+
+        /// The event read is left as it was (only a popped copy is read and freed, 0x006583E1): it answers its type,
+        /// creator and integers again afterwards.
+        #[test]
+        fn get_event_type_leaves_the_event() {
+            let mut w = World::default();
+            let hero = w.hero();
+            let e = call(&mut w, hero, EVENT_COMMAND, &[I(9)])[0].clone();
+            let e = call(&mut w, hero, SET_EVENT_INTEGER, &[e, I(0), I(77)])[0].clone();
+            assert_eq!(call(&mut w, hero, GET_EVENT_TYPE, std::slice::from_ref(&e)), [I(9)]);
+            assert_eq!(call(&mut w, hero, GET_EVENT_TYPE, std::slice::from_ref(&e)), [I(9)]);
+            assert_eq!(
+                call(&mut w, hero, GET_EVENT_CREATOR, std::slice::from_ref(&e)),
+                [O(hero)]
+            );
+            assert_eq!(call(&mut w, hero, GET_EVENT_INTEGER, &[e, I(0)]), [I(77)]);
+        }
+    }
+
     /// `ScriptCommand::SETEVENTCREATOR` (0x00658310, command `SET_EVENT_CREATOR`): the event's +0x24 set to the popped
     /// object on a copy, pushed back; the null event pushed back null, unwritten.
     mod set_event_creator_0x00658310 {
