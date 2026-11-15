@@ -1383,6 +1383,18 @@ fn remove_item_from_inventory_0x0066c400_tells_the_holder_before_the_destroy() {
     if let Some(destroy) = destroy {
         assert!(told < Some(destroy));
     }
+    assert!(gone(&w, arrows));
+}
+
+/// An item no one holds is destroyed all the same: `ForScript_RemoveItem` answers success with the item for a null
+/// location (0x007621B6), so the handler's slot 0x198 call runs (0x0066C4CC).
+#[test]
+fn remove_item_from_inventory_0x0066c400_destroys_an_item_with_no_holder() {
+    let data = Tables::new();
+    let (mut w, c) = rigged(&data);
+    let item = made(&mut w, 2);
+    assert!(call(&mut w, &data, c, REMOVE_ITEM, &[O(item)]).is_empty());
+    assert!(gone(&w, item));
 }
 
 /// A creature's template item it cannot use is not worn but carried, a pool member's (the hero's, whose stats are set

@@ -523,7 +523,8 @@ impl Functions<'_> {
     /// more) takes the whole item, which leaves its holder (INVENTORY_REMOVED queued) and is destroyed. An infinite item
     /// (+0x650) counts as a stack of 0x7FFFFFFF there (`ItemLocation::Remove` 0x00761A88), so any n above 0 is a copy of n
     /// and the item stays as it is. Nothing for an
-    /// item that is made ammunition (item +0x5D0, skipped by 0x00762100). Answers how many were removed.
+    /// item that is made ammunition (item +0x5D0, skipped by the handler before the take: `JNZ` at 0x0066C496). Answers how
+    /// many were removed.
     pub(crate) fn remove_item(&mut self, item: u32, n: i32) -> i32 {
         let Some((stack, infinite)) = self.item(item).map(|i| (i.stack, i.props.infinite)) else {
             return 0;
