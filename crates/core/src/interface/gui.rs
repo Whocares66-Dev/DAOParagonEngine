@@ -589,6 +589,20 @@ mod tests {
     use super::*;
     use crate::math::Vec3;
 
+    /// `PickUnderCursor` (0x0070EC76): the one selected member is passed over only while the camera is not the tactical
+    /// one (`IsTacticalCamera` 0x0076EF50); with the tactical camera, or more than one selected, nothing is.
+    #[test]
+    fn pick_skips_the_one_selected_member_only_outside_the_tactical_camera() {
+        let mut w = crate::World::default();
+        let hero = w.hero();
+        w.party_state.selection = vec![hero];
+        assert_eq!(pick_skips(&w, false), hero);
+        assert_eq!(pick_skips(&w, true), crate::OBJECT_INVALID);
+        let other = w.add(crate::world::ObjectType::Creature, "m", "m", 1, Vec3::ZERO);
+        w.party_state.selection = vec![hero, other];
+        assert_eq!(pick_skips(&w, false), crate::OBJECT_INVALID);
+    }
+
     /// 0x00714024: the id is the number truncated toward zero, not rounded, its low 32 bits a negative one's wrap.
     #[test]
     fn gui_external_id_truncates_toward_zero() {
