@@ -143,6 +143,10 @@ pub struct ActorState {
     pub velocity: Vec3,
     /// Hidden by its latest ChangeVisibility (32).
     pub hidden: bool,
+    /// The `Actor::SetVisible` (0x007D4220) calls its ChangeVisibility updates made since the host last took them, in
+    /// order: one for each live update, with the action's visible byte (`ActionChangeVisibility::Update` 0x007D44C0, the
+    /// `MOVZX` of +0x28 at 0x007D44C0 and the CALL at 0x007D44C8). None before any is live, none after its stop.
+    pub set_visible_calls: Vec<bool>,
     /// What its light actions (33 to 35) last wrote.
     pub light: Light,
     /// The link its live LinkToActor (27) holds it in this step, if any.
@@ -777,7 +781,10 @@ pub fn update_action(ctx: &Ctx, a: usize, n: usize, t: f32, state: &mut ActorSta
         }
         SPEAK_LINE => player.subtitle = (x.text != u32::MAX).then_some(x.text),
         // ActionChangeVisibility (0x007D44C0): every live update, nothing restoring it until the release.
-        CHANGE_VISIBILITY => state.hidden = !x.visible,
+        CHANGE_VISIBILITY => {
+            state.hidden = !x.visible;
+            state.set_visible_calls.push(x.visible);
+        }
         ANIMATION => animation_update(ctx, a, n, t, state),
         SHAKE => shake(ctx, a, n, t, state, player),
         // ActionSnapToWalkmesh::Update (0x007DCD50): each live update, the place on the ground (where the area has one).
@@ -1199,6 +1206,72 @@ mod tests {
         assert_eq!(player.fog, Some((0, 4)));
         assert!(state.hidden);
         assert_eq!(state.weapons, Some((true, false)));
+    }
+
+    /// Fixture: a ChangeVisibility action live from `start` to `stop`, asking `visible`.
+    fn change_visibility(start: f32, stop: f32, visible: bool) -> Action {
+        let mut x = action(ActionKind::ChangeVisibility, 60, start, stop);
+        x.visible = visible;
+        x
+    }
+
+    /// Fixture: a host whose curves are all 0, with no ground.
+    const FLAT: Flat = Flat {
+        value: 0.0,
+        ground: None,
+    };
+
+    /// `ActionChangeVisibility::Update` (0x007D44C0): a live update calls `Actor::SetVisible` once (CALL at 0x007D44C8)
+    /// with the action's visible byte (+0x28): a hide asks false, a show true.
+    #[test]
+    fn change_visibility_0x007d44c0_a_live_update_calls_set_visible_with_its_byte() {
+        for visible in [false, true] {
+            let actors = [actor(7, vec![change_visibility(0.0, 2.0, visible)])];
+            let (mut state, mut player) = (ActorState::default(), PlayerState::default());
+            run(&actors, &FLAT, 1.0, &mut state, &mut player);
+            assert_eq!(state.set_visible_calls, [visible]);
+        }
+    }
+
+    /// `ActionChangeVisibility::Update` (0x007D44C0) is called only while its action is live (`Advance` 0x007DA1E0): before
+    /// its start and after its stop there is no `SetVisible` call.
+    #[test]
+    fn change_visibility_0x007d44c0_no_call_outside_its_window() {
+        let actors = [actor(7, vec![change_visibility(1.0, 2.0, false)])];
+        for t in [0.5, 3.0] {
+            let (mut state, mut player) = (ActorState::default(), PlayerState::default());
+            run(&actors, &FLAT, t, &mut state, &mut player);
+            assert!(state.set_visible_calls.is_empty(), "at {t}");
+        }
+    }
+
+    /// `ActionChangeVisibility::Update` (0x007D44C0): every live update calls `SetVisible`, in the order the updates come,
+    /// so a hide then a show within the same frame's step times each reach it.
+    #[test]
+    fn change_visibility_0x007d44c0_every_update_calls_in_order() {
+        let actors = [actor(
+            7,
+            vec![change_visibility(0.0, 1.0, false), change_visibility(1.0, 2.0, true)],
+        )];
+        let (mut state, mut player) = (ActorState::default(), PlayerState::default());
+        run(&actors, &FLAT, 0.5, &mut state, &mut player);
+        run(&actors, &FLAT, 1.0, &mut state, &mut player);
+        run(&actors, &FLAT, 1.5, &mut state, &mut player);
+        // At 1.0 both are live (the window's ends are inclusive): the hide, then the show.
+        assert_eq!(state.set_visible_calls, [false, false, true, true]);
+        assert!(!state.hidden, "the latest asked is a show");
+    }
+
+    /// `ActionChangeVisibility::Update` (0x007D44C0) reads neither dt nor tLocal: the same action asks the same at any
+    /// time of its window.
+    #[test]
+    fn change_visibility_0x007d44c0_the_time_does_not_change_the_call() {
+        let actors = [actor(7, vec![change_visibility(0.0, 4.0, false)])];
+        let (mut state, mut player) = (ActorState::default(), PlayerState::default());
+        for t in [0.0, 1.0, 2.5, 4.0] {
+            run(&actors, &FLAT, t, &mut state, &mut player);
+        }
+        assert_eq!(state.set_visible_calls, [false; 4]);
     }
 
     /// The draw action's step: one actor whose only action is a DrawWeapon live from 0 to 2, with these flags.
