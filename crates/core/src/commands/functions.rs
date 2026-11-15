@@ -1111,6 +1111,11 @@ pub(crate) fn set_location(f: &mut Functions<'_>, object: u32, area: u32, positi
 
 /// `CCCreature::SetLocation` (0x006B6BC0) after its `CCObject::SetLocation` (CALL 0x006B6C9C), whatever that did: `area` and
 /// `position` are its arguments, `to_area` whether the area is given (`CMP [EBP+0x8], 0` at 0x006B6DF1).
+///
+/// Left: the controlled creature's room made the area's focus object (`CCArea::SetFocusObject(RoomAt(+0x120))`, 0x006B6D6F
+/// and 0x006B6D77), which has no port: the host takes the controlled creature's room as the scene's focus each frame. The
+/// area's physics scene (+0x62C, `GetPhysicsScene` 0x006B6D9A) is taken as there for any area, as
+/// [`Functions::has_controller`] takes it. The map icon's fourth lane (+0xD1C, 0x006B6E43): only x and y are read.
 fn creature_set_location_tail(f: &mut Functions<'_>, object: u32, area: u32, position: Vec3, to_area: bool) {
     // The attached areas of effect re-placed and re-attached (the loop over +0xB9C from 0x006B6CA3, slot 0xF8 of each, and
     // `ReattachAreasOfEffect` 0x006B3070 at 0x006B6D39).
@@ -1123,7 +1128,9 @@ fn creature_set_location_tail(f: &mut Functions<'_>, object: u32, area: u32, pos
     // area (slot 0xA0, 0x006B6D88) and has an appearance (the row id at +0x7B0's +0x58, 0x006B6DA9); its own gates are
     // `has_controller`'s, and outside the loading mode it ends with `SnapToGround(1)` (0x006B1790). Then
     // `OnPositionChanged(position, 1)` (slot 0x7C, CALL 0x006B6DD6): the snap again for the flag (0x006B5F61) and
-    // `CCObject::OnPositionChanged`'s linked objects; the flag leaves the trigger membership as it is (0x006B60FF).
+    // `CCObject::OnPositionChanged`'s linked objects; the flag leaves the trigger membership as it is (0x006B60FF). A
+    // snap that moves the creature does so through its own `SetPosition(spot, 0)` (CALL 0x006B18FD), whose
+    // OnPositionChanged has the flag 0: the linked objects and the trigger membership follow it there (0x006B610A).
     let has_appearance = f.world.get(object).is_some_and(|o| o.appearance != 0);
     if f.world.area(object).is_some() && has_appearance {
         let loading = f.world.interface.game_mode == crate::GameMode::Loading;
@@ -1144,6 +1151,7 @@ fn creature_set_location_tail(f: &mut Functions<'_>, object: u32, area: u32, pos
                 o.position = landed;
             }
             f.world.place(object); // kept for the host to move what shows it
+            crate::combat::aoe::position_set(f.world, object, at);
         }
         crate::combat::aoe::move_linked_objects(f.world, object);
     }

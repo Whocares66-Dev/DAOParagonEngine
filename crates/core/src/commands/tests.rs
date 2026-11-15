@@ -5360,3 +5360,58 @@ fn creature_set_location_0x006b6bc0_puts_the_map_icon_at_the_creature() {
     let drawn = crate::panels::map::update_map_icon_position(shown, (1.0, 2.0), 0.1, false);
     assert_eq!(drawn, (1.0, 2.0));
 }
+
+/// A host whose snap search always finds [`SAFE_SPOT`].
+struct SafeSpot;
+/// Fixture: the one safe place the search finds, inside the trigger of the test below.
+const SAFE_SPOT: Vec3 = Vec3::new(0.5, 0.0, 0.0);
+impl crate::world::game::Data for SafeSpot {
+    fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+        None
+    }
+    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+        None
+    }
+    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+        None
+    }
+    fn snap_location(
+        &self,
+        _: Vec3,
+        _: f32,
+        _: Option<crate::math::Vec2>,
+        _: &crate::SafeProbe,
+    ) -> Option<Option<Vec3>> {
+        Some(Some(SAFE_SPOT))
+    }
+}
+
+/// `CCCreature::SetLocation` (0x006B6BC0): the forced snap of the physics controller made again (0x006B6DC4) moves the
+/// creature through `SnapToGround`'s own `SetPosition(spot, 0)` (CALL 0x006B18FD), whose `OnPositionChanged` has the flag
+/// 0 and so ends with `RefreshTriggerMembership` (0x006B610A): a trigger the safe place lies in holds the creature at once,
+/// though the place it was given lies outside it. The map icon is at the place it landed (0x006B6E43).
+#[test]
+fn creature_set_location_0x006b6bc0_a_snap_that_moves_it_refreshes_its_triggers() {
+    use crate::math::Vec2;
+    /// Fixture: the place given, outside the trigger.
+    const GIVEN: Vec3 = Vec3::new(5.0, 0.0, 0.0);
+    let mut w = World::default();
+    let (c, _, there) = creature_in_two_areas(&mut w);
+    w.get_mut(c).unwrap().appearance = 1;
+    let trigger = w.add(ObjectType::Trigger, "t", "t", there, Vec3::ZERO);
+    w.triggers = vec![(
+        trigger,
+        vec![
+            Vec2::new(-1.0, -1.0),
+            Vec2::new(1.0, -1.0),
+            Vec2::new(1.0, 1.0),
+            Vec2::new(-1.0, 1.0),
+        ],
+    )];
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&SafeSpot);
+    crate::commands::functions::set_location(&mut f, c, there, GIVEN, SET_LOCATION_MODE_MOVE);
+    assert_eq!(w.get(c).unwrap().position, SAFE_SPOT);
+    assert_eq!(w.get(c).unwrap().creature.regions, [trigger]);
+    assert_eq!(w.map_icons.get(&c), Some(&Some((SAFE_SPOT.x, SAFE_SPOT.y))));
+}
