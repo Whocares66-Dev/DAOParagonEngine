@@ -10174,7 +10174,7 @@ fn get_ability_list_0x00673080_any_nonzero_flag_filters() {
 }
 
 /// A body bag in the creature's area, flagged as one (+0x600) and linked to it (+0x664), as `ForScript_SpawnBodyBag` leaves it.
-fn body_bag_of(w: &mut World, c: u32) -> u32 {
+fn add_body_bag_of(w: &mut World, c: u32) -> u32 {
     let area = w.get(c).unwrap().area;
     let bag = w.add(ObjectType::Placeable, "bag", "gen_ip_bodybag", area, Vec3::ZERO);
     w.get_mut(bag).unwrap().state.insert("body_bag_of", c as i32);
@@ -10188,7 +10188,7 @@ fn body_bag_of(w: &mut World, c: u32) -> u32 {
 fn set_object_property_0x0066be50_bodybag_decay_delay_sets_the_bags_creatures_delay() {
     let mut w = World::default();
     let c = creature(&mut w);
-    let bag = body_bag_of(&mut w, c);
+    let bag = add_body_bag_of(&mut w, c);
     call(
         &mut w,
         c,
@@ -10213,7 +10213,7 @@ fn set_object_property_0x0066be50_bodybag_decay_delay_on_a_creature_does_nothing
 fn set_object_property_0x0066be50_bodybag_decay_delay_needs_the_body_bag_flag() {
     let mut w = World::default();
     let c = creature(&mut w);
-    let bag = body_bag_of(&mut w, c);
+    let bag = add_body_bag_of(&mut w, c);
     crate::set_is_body_bag(&mut w, bag, 0);
     call(
         &mut w,
