@@ -693,29 +693,88 @@ mod tests {
         assert_eq!(get_module_list_with_current(&mut list, ""), "");
     }
 
-    /// `GetModuleOverrideListWithCurrent` (0x0062A560): a module with no tag answers the stored list as it is; with a tag, the tag and
-    /// a separator are added on every call, an empty list giving the tag alone, a tag already in it not looked for.
+    /// `GetModuleOverrideListWithCurrent` (0x0062A560): the single-player module, compared without regard to case (0x0062A645),
+    /// is tagged "SP" (0x00B055B4) where no row overrides it; another module with no row has no tag.
     #[test]
-    fn get_module_override_list_with_current_0x0062a560_adds_the_tag_every_time() {
-        let mut list = "ep1".to_owned();
-        assert_eq!(get_module_override_list_with_current(&mut list, ""), "ep1");
-        assert_eq!(list, "ep1", "no tag: nothing is stored back");
-        let mut list = String::new();
-        assert_eq!(get_module_override_list_with_current(&mut list, "SP"), "SP;");
-        let mut list = "SP;".to_owned();
-        assert_eq!(get_module_override_list_with_current(&mut list, "SP"), "SP;SP;");
-        let mut list = "ep1".to_owned();
-        assert_eq!(get_module_override_list_with_current(&mut list, "SP"), "ep1;SP;");
-        assert_eq!(list, "ep1;", "the separator is stored back into the hero's list");
+    fn get_module_override_list_with_current_0x0062a560_single_player_is_tagged_sp() {
+        assert_eq!(module_override_tag("Single Player", None), SINGLE_PLAYER_TAG);
+        assert_eq!(
+            module_override_tag(&SINGLE_PLAYER_MODULE.to_uppercase(), None),
+            SINGLE_PLAYER_TAG
+        );
+        let table = rows(&[("other", "x")]);
+        assert_eq!(
+            module_override_tag(SINGLE_PLAYER_MODULE, Some(&table)),
+            SINGLE_PLAYER_TAG
+        );
+        assert_eq!(module_override_tag("none", Some(&table)), "");
     }
 
-    /// 0x0062A560's tag: "SP" for the single-player module, a ModuleOverrides row's tag (the last matching row, its name trimmed,
-    /// compared without regard to case) for another, empty for a module with neither.
+    /// 0x0062A560: a row whose ModuleName, trimmed of spaces and tabs, equals the module's name without regard to case gives
+    /// its tag; the last matching row wins, over "SP" too (0x0062A6A0..0x0062A710).
     #[test]
-    fn get_module_override_list_with_current_0x0062a560_finds_the_modules_tag() {
-        assert_eq!(module_override_tag("Single Player", None), "SP");
-        let table = rows(&[(" DAO_PRC_DRK ", "drk"), ("dao_prc_drk", "drk2"), ("other", "x")]);
+    fn get_module_override_list_with_current_0x0062a560_last_matching_row_gives_the_tag() {
+        let table = rows(&[(" DAO_PRC_DRK\t", "drk"), ("dao_prc_drk", "drk2"), ("other", "x")]);
         assert_eq!(module_override_tag("dao_prc_drk", Some(&table)), "drk2");
-        assert_eq!(module_override_tag("none", Some(&table)), "");
+        let table = rows(&[(" DAO_PRC_DRK\t", "drk")]);
+        assert_eq!(
+            module_override_tag("dao_prc_drk", Some(&table)),
+            "drk",
+            "the row's name is trimmed"
+        );
+        assert_eq!(
+            module_override_tag(" dao_prc_drk", Some(&table)),
+            "",
+            "the module's name is not trimmed"
+        );
+        let table = rows(&[("Single Player", "ovr")]);
+        assert_eq!(module_override_tag(SINGLE_PLAYER_MODULE, Some(&table)), "ovr");
+    }
+
+    /// 0x0062A560: with no ModuleOverrides table (0x0062A671), the single-player test alone gives the tag.
+    #[test]
+    fn get_module_override_list_with_current_0x0062a560_no_table_gives_only_sp() {
+        assert_eq!(module_override_tag(SINGLE_PLAYER_MODULE, None), SINGLE_PLAYER_TAG);
+        assert_eq!(module_override_tag("dao_prc_drk", None), "");
+    }
+
+    /// 0x0062A560: a module with no tag answers the stored list as it is, and stores nothing back (0x0062A82E).
+    #[test]
+    fn get_module_override_list_with_current_0x0062a560_no_tag_answers_the_list() {
+        let mut list = "ep1".to_owned();
+        assert_eq!(get_module_override_list_with_current(&mut list, ""), "ep1");
+        assert_eq!(list, "ep1");
+        let mut list = String::new();
+        assert_eq!(get_module_override_list_with_current(&mut list, ""), "");
+    }
+
+    /// 0x0062A560: an empty list gives the tag and a separator alone, and stays empty.
+    #[test]
+    fn get_module_override_list_with_current_0x0062a560_empty_list_gives_the_tag() {
+        let mut list = String::new();
+        assert_eq!(
+            get_module_override_list_with_current(&mut list, "SP"),
+            format!("SP{MODULE_LIST_SEPARATOR}")
+        );
+        assert_eq!(list, "");
+    }
+
+    /// 0x0062A560: a list lacking a final separator gets one appended to itself (0x0062A7AE); one ending in it is left as is.
+    #[test]
+    fn get_module_override_list_with_current_0x0062a560_stores_the_missing_separator_back() {
+        let mut list = "ep1".to_owned();
+        assert_eq!(get_module_override_list_with_current(&mut list, "SP"), "ep1;SP;");
+        assert_eq!(list, "ep1;");
+        let mut list = "ep1;".to_owned();
+        assert_eq!(get_module_override_list_with_current(&mut list, "SP"), "ep1;SP;");
+        assert_eq!(list, "ep1;");
+    }
+
+    /// 0x0062A560: the tag is added on every call, a tag already in the list not looked for.
+    #[test]
+    fn get_module_override_list_with_current_0x0062a560_adds_the_tag_every_time() {
+        let mut list = "SP;".to_owned();
+        assert_eq!(get_module_override_list_with_current(&mut list, "SP"), "SP;SP;");
+        assert_eq!(list, "SP;");
     }
 }
