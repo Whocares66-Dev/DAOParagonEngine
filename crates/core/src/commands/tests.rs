@@ -2743,6 +2743,80 @@ fn get_object_0x00a5a2b0_answers_invalid_for_an_empty_list() {
     }
 }
 
+/// Keeps command data holding `floats` and answers its script value.
+fn float_data(w: &mut World, floats: &[f32]) -> Value {
+    let data = CommandData {
+        floats: floats.to_vec(),
+        ..CommandData::default()
+    };
+    let id = w.keep(EngineData::Command(data));
+    Value::Engine(Engine { kind: COMMAND, id })
+}
+
+/// `CDataArrays::GetFloat` (0x00A5A250) answers the float kept at an index inside the list, as stored (the `FLD [EAX]` at
+/// 0x00A5A274 on the element `ECDynArray::At` 0x0052E7E0 finds), as GetCommandFloat reads it.
+#[test]
+fn get_float_0x00a5a250_answers_the_float_at_an_index_in_the_list() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let v = float_data(&mut w, &[1.5, -2.25, 0.125]);
+    for (index, expected) in [(0, 1.5), (1, -2.25), (2, 0.125)] {
+        assert_eq!(
+            call(
+                &mut w,
+                c,
+                crate::vm::commands::GET_COMMAND_FLOAT,
+                &[v.clone(), I(index)]
+            ),
+            [F(expected)],
+            "{index}"
+        );
+    }
+}
+
+/// An index at or past the list's count, (end - begin) >> 2, answers 0.0 (`CMP`/`JNC` at 0x00A5A26A, `FLDZ` at
+/// 0x00A5A279); the compare is unsigned, so a negative index is past the end too.
+#[test]
+fn get_float_0x00a5a250_answers_0_past_the_end() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let v = float_data(&mut w, &[1.5, -2.25]);
+    for index in [2, 3, 100, -1] {
+        assert_eq!(
+            call(
+                &mut w,
+                c,
+                crate::vm::commands::GET_COMMAND_FLOAT,
+                &[v.clone(), I(index)]
+            ),
+            [F(0.0)],
+            "{index}"
+        );
+    }
+}
+
+/// Data with no float list or an empty one answers 0.0 for every index, 0 too (the null checks at 0x00A5A253 and
+/// 0x00A5A25A jump to the `FLDZ` at 0x00A5A279): a turn keeps no float.
+#[test]
+fn get_float_0x00a5a250_answers_0_for_an_empty_list() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let turn = call(&mut w, c, crate::vm::commands::COMMAND_TURN, &[F(30.0)]).remove(0);
+    assert!(command(&w, &turn).floats.is_empty());
+    for index in [0, 1, -1] {
+        assert_eq!(
+            call(
+                &mut w,
+                c,
+                crate::vm::commands::GET_COMMAND_FLOAT,
+                &[turn.clone(), I(index)]
+            ),
+            [F(0.0)],
+            "{index}"
+        );
+    }
+}
+
 /// `CDataArrays::GetFlag` (0x00A5A280): a flag the array holds reads back as stored (0x00A5A2A4), one set to 1 as 1 and
 /// one left before it as 0.
 #[test]
