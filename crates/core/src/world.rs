@@ -6818,6 +6818,53 @@ mod tests {
         assert_eq!(update_denominations(w.money(c)), update_denominations(i32::MIN));
     }
 
+    /// `Money::Add` (0x007C9FE0) writes the old total plus the amount (`ADD EAX, [ESP+0x10]` at 0x007C9FF8) with no clamp:
+    /// a negative amount lowers the purse, below 0 if it is larger than the total.
+    #[test]
+    fn money_add_0x007c9fe0_adds_the_amount_with_no_clamp() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        w.purse_add(c, 150);
+        assert_eq!(w.money(c), 150);
+        w.purse_add(c, -50);
+        assert_eq!(w.money(c), 100);
+        w.purse_add(c, -500);
+        assert_eq!(w.money(c), -400);
+        w.purse_add(c, 0);
+        assert_eq!(w.money(c), -400);
+    }
+
+    /// The sum is a 32-bit `ADD` (0x007C9FF8): past `i32::MAX` it wraps to a negative total, below `i32::MIN` to a positive one.
+    #[test]
+    fn money_add_0x007c9fe0_wraps_at_32_bits() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        w.set_money(c, i32::MAX);
+        w.purse_add(c, 2);
+        assert_eq!(w.money(c), i32::MIN + 1);
+        w.purse_add(c, -3);
+        assert_eq!(w.money(c), i32::MAX - 1);
+    }
+
+    /// `Money::Add` sets the purse's change byte (`MOV byte [ESI+0x5C], 1` at 0x007CA00C) on every call, an amount of 0
+    /// included: the next pass that tests and clears it sees the purse as written.
+    #[test]
+    fn money_add_0x007c9fe0_sets_the_change_byte_on_every_call() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        w.set_money(c, 5);
+        assert!(crate::take_money_changed(&mut w, c));
+        assert!(!crate::take_money_changed(&mut w, c), "tested and cleared");
+        w.purse_add(c, 0);
+        assert!(crate::take_money_changed(&mut w, c), "an amount of 0 sets it too");
+        w.purse_add(c, -7);
+        assert!(crate::take_money_changed(&mut w, c));
+        assert_eq!(w.money(c), -2);
+    }
+
     /// An event of `kind` due at `at`, to be put on the queue as a save's is.
     fn restored(kind: i32, at: f64) -> Queued {
         Queued {
