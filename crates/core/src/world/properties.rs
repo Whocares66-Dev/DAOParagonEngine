@@ -2246,6 +2246,16 @@ mod tests {
         }
     }
 
+    /// `DerivedFunctionality::Formula_ResistanceMind` (0x0079D000) keeps the sum on the x87 stack against the double 10.0
+    /// (0x0079D0B4-0x0079D0CA) and rounds it to a float once, at the store (0x0079D0CC): WIL 2^-30 survives WIL - 10, which a
+    /// float would round to -10, so MAG 10, CUN 20 leave 2^-30 and share 2^-31, not 0.
+    #[test]
+    fn formula_resistance_mind_0x0079d000_rounds_the_sum_once_before_halving() {
+        let willpower = 2.0_f32.powi(-30);
+        let (w, c) = resistance_mind_world(10.0, willpower, 20.0);
+        assert_eq!(property_total(&w, c, TOTAL_PROPERTY), 2.0_f32.powi(-31));
+    }
+
     /// `DerivedFunctionality::Formula_ResistanceMind` (0x0079D000) on a creature holding no CUN (no slot 5 in its array,
     /// 0x0079D07B-0x0079D094) reads CUN as 0 (FLDZ at 0x0079D0AA), not 10: with MAG and WIL at 10 it shares -5.
     #[test]
