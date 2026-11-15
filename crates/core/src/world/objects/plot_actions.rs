@@ -923,6 +923,46 @@ mod tests {
         assert_eq!(stack, [I(0)]);
     }
 
+    /// `ForScript_GetPlotActionState` (0x006FD020): an action of the list answers its state as last stored (+0x6C read at
+    /// 0x006FD034), the one SetPlotActionState set, every action by its own.
+    #[test]
+    fn for_script_get_plot_action_state_0x006fd020_answers_the_stored_state() {
+        let mut a = PlotActions::default();
+        a.load_table([(4, 1), (5, 1)]);
+        a.set_state(4, 2);
+        a.set_state(5, 7);
+        a.set_state(4, 3);
+        assert_eq!(a.get_plot_action_state(4), 3);
+        assert_eq!(a.get_plot_action_state(5), 7);
+        a.read_from_save(5, -6, 0, None);
+        assert_eq!(a.get_plot_action_state(5), -6);
+    }
+
+    /// An action of the list never given a state answers `ArmyInfo::ArmyInfo`'s (0x006FCBD0), 0.
+    #[test]
+    fn for_script_get_plot_action_state_0x006fd020_an_unset_action_answers_0() {
+        let mut a = PlotActions::default();
+        a.load_table([(4, 1)]);
+        assert_eq!(a.get_plot_action_state(4), 0);
+    }
+
+    /// An id `FindArmyInfoById` (0x006FCA50) does not find answers 0 (ESI zeroed at 0x006FD026, returned at 0x006FD03D),
+    /// a state stored for it all the same; an action with no ActionSet is not in the list (`load_table`).
+    #[test]
+    fn for_script_get_plot_action_state_0x006fd020_an_id_not_in_the_list_answers_0() {
+        let mut a = PlotActions::default();
+        a.load_table([(4, 1), (6, 0)]);
+        a.states.insert(9, 5);
+        a.states.insert(6, 5);
+        assert_eq!(a.get_plot_action_state(9), 0);
+        assert_eq!(a.get_plot_action_state(6), 0);
+        let empty = PlotActions {
+            states: [(4, 2)].into_iter().collect(),
+            ..PlotActions::default()
+        };
+        assert_eq!(empty.get_plot_action_state(4), 0);
+    }
+
     /// A non-int fails the call (0xFFFFFD81 at 0x006659F8) and nothing is pushed.
     #[test]
     fn get_plot_action_state_0x006659e0_a_non_int_fails_and_pushes_nothing() {
