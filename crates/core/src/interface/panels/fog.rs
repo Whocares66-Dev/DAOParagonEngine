@@ -1513,6 +1513,61 @@ mod tests {
         assert!(g.no_explored_cell_near(30.0, 15.0));
     }
 
+    /// `MapExploredGrid::Init` (0x007C9580): the width is (right - left) / CELL and the height (top - bottom) / CELL, each
+    /// truncated by `_ftol2` (0x007C95AA-0x007C95C9), wherever the rectangle lies.
+    #[test]
+    fn map_explored_grid_init_0x007c9580_counts_whole_cells_truncated() {
+        // 63 by 47 m: 10.5 and 7.83 cells.
+        let g = Grid::new(0.0, 0.0, 63.0, 47.0);
+        assert_eq!((g.w, g.h), (10, 7));
+        let moved = Grid::new(-20.0, 5.0, 43.0, 52.0);
+        assert_eq!((moved.w, moved.h), (10, 7));
+        // Exactly 10 cells across stays 10.
+        let whole = Grid::new(0.0, 0.0, 10.0 * CELL as f32, 3.0 * CELL as f32);
+        assert_eq!((whole.w, whole.h), (10, 3));
+    }
+
+    /// `MapExploredGrid::Init` (0x007C9580): the bits are W * H / 8 + 1 bytes (0x007C95CC-0x007C95D8), all zero (the memset at
+    /// 0x007C9608): a grid of 64 cells still has a ninth byte.
+    #[test]
+    fn map_explored_grid_init_0x007c9580_gives_w_times_h_over_8_plus_one_zero_bytes() {
+        // 10 by 7 cells: 70 / 8 + 1 = 9 bytes.
+        assert_eq!(Grid::new(0.0, 0.0, 63.0, 47.0).bytes(), &[0; 9]);
+        // 8 by 8 cells: 64 / 8 + 1 = 9 bytes, not 8.
+        let g = Grid::new(0.0, 0.0, 48.0, 48.0);
+        assert_eq!(g.bytes(), &[0; 9]);
+        assert_eq!(g.count(), 0);
+        // A save of 8 bytes is not the grid's size; one of 9 is.
+        let mut kept = g.clone();
+        assert!(!kept.load(&[0xFF; 8]));
+        assert!(kept.load(&[0; 9]));
+    }
+
+    /// `MapExploredGrid::Init` (0x007C9580) sets the last cell marked to (-1, -1) (0x007C9594, 0x007C959B), no cell of the
+    /// grid: the first place marked always sets its cell, even the cell (0, 0).
+    #[test]
+    fn map_explored_grid_init_0x007c9580_has_no_last_cell_marked() {
+        let mut g = Grid::new(100.0, 200.0, 160.0, 230.0);
+        assert!(g.mark_position(101.0, 201.0));
+        assert!(g.is_set((0, 0)));
+        assert_eq!(g.count(), 1);
+        // Marking it again is the last cell: no change.
+        assert!(!g.mark_position(101.0, 201.0));
+    }
+
+    /// `MapExploredGrid::Init` (0x007C9580) is called with (left, top, right, bottom) (`CCArea::Load` 0x0068BB48) and keeps
+    /// left at +0, bottom at +4, right at +8 and top at +0xC (0x007C9587-0x007C95A5): the minimum is (left, bottom), so the
+    /// cell (0, 0) has its corner at (left, bottom), clip (-1, -1), and the cell (W, H) at (right, top).
+    #[test]
+    fn map_explored_grid_init_0x007c9580_measures_from_left_and_bottom() {
+        let g = Grid::new(100.0, 200.0, 160.0, 230.0);
+        assert_eq!((g.w, g.h), (10, 5));
+        assert_eq!(g.cell_to_world((0, 0)), (100.0, 200.0));
+        assert_eq!(g.cell_to_clip((0, 0)), (-1.0, -1.0));
+        assert_eq!(g.cell_to_world((10, 5)), (160.0, 230.0));
+        assert_eq!(g.cell_to_clip((10, 5)), (1.0, 1.0));
+    }
+
     /// The render and refresh operations 0x007C9890 registers with the graphics device (slot +0xE8, 0x007C991F and 0x007C9933)
     /// stamp each set cell: a new map has none, so its mask is the cleared 256 by 256, whatever the brush.
     #[test]
