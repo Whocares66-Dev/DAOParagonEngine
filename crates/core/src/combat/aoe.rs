@@ -807,21 +807,21 @@ const SCAN_MARGIN: f32 = 0.5;
 /// (param_3, tested against null at 0x007E597F: the centre it left; null for the others, and then the object's own +0x120, `MOVAPS XMM0,[ESI+0x120]` at 0x007E5986,
 /// else `MOVAPS XMM0,[EDI]` at 0x007E5981).
 pub(crate) fn scan_area_of_effect(world: &mut World, aoe: u32, from: Option<Vec3>, centre: Option<Vec3>) {
-    let Some((area, own, radius)) = world
+    let Some((own, radius)) = world
         .get(aoe)
-        .and_then(|o| o.aoe.as_ref().map(|a| (o.area, o.position, a.radius)))
+        .and_then(|o| o.aoe.as_ref().map(|a| (o.position, a.radius)))
     else {
         return;
     };
-    if world.get(area).is_none_or(|a| a.kind != ObjectType::Area) {
+    let Some(area) = world.area(aoe) else {
         return; // 0x007E5977
-    }
+    };
     let centre = centre.unwrap_or(own);
     let (low, high) = from.map_or((centre.x, centre.x), |f| (f.x.min(centre.x), f.x.max(centre.x)));
     let list = crate::world::creature::area_by_x(world, area);
     let x_of = |id: u32| world.get(id).map(|o| o.position.x);
     let start = crate::area_index::find_index_by_x(&list, low - radius - SCAN_MARGIN, x_of).unwrap_or(0);
-    for &id in &list[start.min(list.len())..] {
+    for &id in &list[start..] {
         let Some(o) = world.get(id).filter(|o| o.kind.is_object()) else {
             continue;
         };
@@ -3605,6 +3605,38 @@ mod tests {
         list_on(&mut w, after, aoe);
         scan_area_of_effect(&mut w, aoe, None, None);
         assert!(listed(&w, after, aoe));
+        assert!(scanned(&mut w).is_empty());
+        // A creature found outside ends it the same way (0x007E5C8D into 0x007E5C95).
+        let (mut w, area) = scan_world();
+        creature_at(&mut w, area, 5.0);
+        let after = creature_at(&mut w, area, 6.0);
+        let aoe = sphere_at(&mut w, area, 0.0, 1.0);
+        list_on(&mut w, after, aoe);
+        scan_area_of_effect(&mut w, aoe, None, None);
+        assert!(listed(&w, after, aoe));
+        assert!(scanned(&mut w).is_empty());
+        // One outside but not past the radius beyond the greatest x (2 - 0 is not more than 2) does not end it.
+        let (mut w, area) = scan_world();
+        joined_at(&mut w, ObjectType::Creature, area, Vec3::new(2.0, 3.0, 0.0));
+        let after = joined_at(&mut w, ObjectType::Creature, area, Vec3::new(2.5, 3.0, 0.0));
+        let aoe = sphere_at(&mut w, area, 0.0, 2.0);
+        list_on(&mut w, after, aoe);
+        scan_area_of_effect(&mut w, aoe, None, None);
+        assert_eq!(scanned(&mut w), [(EXIT, after)]);
+    }
+
+    /// 0x007E5ADE: only a creature (type byte 6) is listed or sent an event. A living placeable at the centre of the
+    /// sphere, with the area of effect on its +0xBA8 or not, is sent nothing and keeps what it had.
+    #[test]
+    fn scan_creatures_0x007e5950_only_lists_creatures() {
+        let (mut w, area) = scan_world();
+        let bare = joined_at(&mut w, ObjectType::Placeable, area, Vec3::ZERO);
+        let held = joined_at(&mut w, ObjectType::Placeable, area, Vec3::new(3.0, 0.0, 0.0));
+        let aoe = sphere_at(&mut w, area, 0.0, 1.0);
+        list_on(&mut w, held, aoe);
+        scan_area_of_effect(&mut w, aoe, None, None);
+        assert!(regions(&w, bare).is_empty());
+        assert_eq!(regions(&w, held), [aoe]);
         assert!(scanned(&mut w).is_empty());
     }
 
