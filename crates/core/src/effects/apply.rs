@@ -277,10 +277,10 @@ pub(super) fn remove_effect_tail(world: &mut World, holder: u32, e: &EffectData)
         world.interface.camera_followed.retain(|&c| c != holder);
     }
     // A SIMULATE_DEATH effect removed with no top death effect and no other simulated death left calls the holder's slot 0x7C
-    // (0x007A09B0, the holder's OnRevive): its part the script world holds is the AI level (the look-at, obstacle and physics
-    // controller are the host's, from state), as the revive of a health change has it (combat.rs `revive`).
+    // (0x007A09B0, the holder's OnRevive 0x006B3690): the look-at enabled and the AI level chosen again, as the revive of a
+    // health change has it (combat.rs `revive`).
     if e.kind == TYPE_SIMULATE_DEATH && world.get(holder).is_some_and(|o| !holds_death_state(o)) {
-        crate::party::update_ai_level(world, holder);
+        super::death::on_revive(world, holder);
     }
 }
 

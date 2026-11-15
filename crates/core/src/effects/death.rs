@@ -28,6 +28,21 @@ pub(crate) fn on_death(world: &mut World, creature: u32) {
     crate::party::update_ai_level(world, creature); // JMP EDX at 0x006B368E, slot 0x154
 }
 
+/// A creature's revive hook, the holder's slot 0x7C (`CCCreature::SEffectsHolder_OnRevive` 0x006B3690), from both its callers
+/// (a health change from dead to alive without a SimulateDeath held, 0x006BC586's tail, and a SimulateDeath removed with
+/// no death left, 0x007A09B0): its look-at enabled (`GetLookAt` 0x0069E9D0, `LookAt::Enable` 0x006CAB00 at 0x006B369D: the
+/// host's, from [`World::look_at_switches`], as the death's `ResetToNeutralNoRestart` left it off); `PlaceObstacle`
+/// (0x006A3BC0 at 0x006B36A4) and `CreatePhysicsController(-1.0, -1.0)` (0x006B1ED0 at 0x006B36BB) the host's, from state
+/// (`CreatureStamp::placed_again`, `Functions::has_controller`, which follow the creature's life); and last the creature's
+/// slot 0x154 (the tail jump at 0x006B36CB: `UpdateAILevel` 0x006A53E0), its AI level chosen again for a living creature.
+pub(crate) fn on_revive(world: &mut World, creature: u32) {
+    if world.get(creature).is_none_or(|o| o.kind != ObjectType::Creature) {
+        return;
+    }
+    world.look_at_switches.push((creature, true)); // LookAt::Enable CALL 0x006CAB00 at 0x006B369D
+    crate::party::update_ai_level(world, creature); // JMP EDX at 0x006B36CB, slot 0x154
+}
+
 /// A death's animation begun by the host, `seconds` long: the death is finished
 /// ([`finish_death`], by `expire_effects`) when it ends instead of [`DEATH_DELAY`] after it began.
 /// A creature not dying is left alone.
@@ -876,5 +891,89 @@ mod tests {
         assert_eq!(crate::party::ai_level(&w, c), 1);
         kill(&mut w, c);
         assert_eq!(crate::party::ai_level(&w, c), -1);
+    }
+
+    /// The creature's health written above 0 by a notifying writer: the health handler's revive (0x006BC586).
+    fn revive(w: &mut World, c: u32) {
+        Functions::new(w).set_property(c, crate::combat::HEALTH, crate::combat::CURRENT, 10.0);
+        assert!(!w.creature_dead(c));
+    }
+
+    /// `SEffectsHolder_OnRevive` (0x006B3690) first enables the creature's look-at (`GetLookAt` 0x0069E9D0, `LookAt::Enable`
+    /// 0x006CAB00 at 0x006B369D), which the death's reset left off: the host is handed the enable for the creature.
+    #[test]
+    fn on_revive_0x006b3690_enables_the_look_at() {
+        let (mut w, c, _) = standing_in_a_trigger();
+        kill(&mut w, c);
+        w.look_at_switches.clear();
+        revive(&mut w, c);
+        assert_eq!(w.look_at_switches, [(c, true)]);
+    }
+
+    /// Its last act is slot 0x154 (the tail jump at 0x006B36CB, `UpdateAILevel` 0x006A53E0): the creature, at 0 while dead (the
+    /// base less 1, 0x007C49B0), is back at its living level 1 when the revive returns.
+    #[test]
+    fn on_revive_0x006b3690_chooses_the_ai_level_again() {
+        let (mut w, c, _) = standing_in_a_trigger();
+        kill(&mut w, c);
+        assert_eq!(crate::party::ai_level(&w, c), 0);
+        revive(&mut w, c);
+        assert_eq!(crate::party::ai_level(&w, c), 1);
+    }
+
+    /// The health handler's revive calls slot 0x7C only when no SimulateDeath is held (`HasSimulateDeath` 0x0079FD80 on
+    /// 0x006BC586's tail): with one held, the look-at is not enabled and the AI level stays the dead one.
+    #[test]
+    fn on_revive_0x006b3690_is_not_run_by_a_health_revive_while_a_simulate_death_is_held() {
+        let (mut w, c, _) = standing_in_a_trigger();
+        kill(&mut w, c);
+        held(&mut w, c, 950, TYPE_SIMULATE_DEATH, DURATION_PERMANENT);
+        w.look_at_switches.clear();
+        revive(&mut w, c);
+        assert!(w.look_at_switches.is_empty(), "no look-at enable");
+        assert_eq!(crate::party::ai_level(&w, c), 0, "the AI level not chosen again");
+    }
+
+    /// `EffectsManager::RemoveEffect` (0x007A08E0) of a SimulateDeath, with no top death effect and no other SimulateDeath left,
+    /// calls the holder's slot 0x7C (0x007A09B0): the look-at enabled and the AI level chosen again. With a second one still
+    /// held, the hook is not run.
+    #[test]
+    fn on_revive_0x006b3690_is_run_by_the_removal_of_the_last_simulate_death() {
+        let (mut w, c, _) = standing_in_a_trigger();
+        held(&mut w, c, 951, TYPE_SIMULATE_DEATH, DURATION_PERMANENT);
+        held(&mut w, c, 952, TYPE_SIMULATE_DEATH, DURATION_PERMANENT);
+        w.look_at_switches.clear();
+        w.get_mut(c).unwrap().state.insert("ai_level", 7);
+        Functions::new(&mut w).remove_effect(c, 951);
+        assert!(w.look_at_switches.is_empty(), "another SimulateDeath held: no revive");
+        assert_eq!(w.get(c).unwrap().state["ai_level"], 7);
+        Functions::new(&mut w).remove_effect(c, 952);
+        assert_eq!(w.look_at_switches, [(c, true)]);
+        assert_ne!(w.get(c).unwrap().state["ai_level"], 7, "the AI level chosen again");
+    }
+
+    /// One revive hands the host exactly one enable (0x006B369D is called once), and the death before it hands none: the
+    /// death's own look-at reset goes by its notice (`World::death_notices`). An enable of a look-at already on changes nothing
+    /// (`LookAt::Enable` 0x006CAB0E), as `look_at_enable_0x006cab00_turns_a_look_at_on_and_reset_to_neutral_ends_in_it` pins.
+    #[test]
+    fn on_revive_0x006b3690_hands_one_enable_per_revive_and_the_death_none() {
+        let (mut w, c, _) = standing_in_a_trigger();
+        w.look_at_switches.clear();
+        kill(&mut w, c);
+        assert!(w.look_at_switches.is_empty(), "the death enables nothing");
+        revive(&mut w, c);
+        kill(&mut w, c);
+        revive(&mut w, c);
+        assert_eq!(w.look_at_switches, [(c, true), (c, true)]);
+    }
+
+    /// The hook is a CCCreature's (slot 0x7C): a SimulateDeath removed from an object that is no creature enables no look-at.
+    #[test]
+    fn on_revive_0x006b3690_leaves_an_object_not_a_creature() {
+        let (mut w, area) = world();
+        let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        held(&mut w, p, 953, TYPE_SIMULATE_DEATH, DURATION_PERMANENT);
+        Functions::new(&mut w).remove_effect(p, 953);
+        assert!(w.look_at_switches.is_empty());
     }
 }

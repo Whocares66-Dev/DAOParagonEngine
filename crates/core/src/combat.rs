@@ -711,8 +711,8 @@ impl Functions<'_> {
     /// current); with the flag the death effects removed (slot 0x54); the dead time (+0xC88) back to 0; then, after the
     /// caller's party recompute and SPAWN_DEAD clear, `CCObject::RemoveInnateType2Effects` (0x0069B830, ID 14237: the valid innate effects of
     /// type 2, matchers 0x00651810 = 2, 0x00695400 = 5, 0x006953E0 = 0); and, unless a SimulateDeath effect is held
-    /// (`HasSimulateDeath` 0x0079FD80), `OnRevive` (0x006B3690), whose `UpdateAILevel` tail is run here (the dead level was
-    /// one lower, 0x007C49B0). Its look-at (`LookAt::Enable` 0x006CAB00, ID 15120), obstacle and physics controller are the host's, from state.
+    /// (`HasSimulateDeath` 0x0079FD80), `OnRevive` (0x006B3690, [`crate::effects::death::on_revive`]): the look-at enabled
+    /// and the AI level chosen again (the dead level was one lower, 0x007C49B0).
     /// `RefreshTriggerMembership` (0x006B2F70) is called at 0x006BC5E4, after the dead time and the party's tracking and before
     /// the innate effects: the revived creature's regions found in the call.
     fn revive(&mut self, o: u32, creature: bool, flag: bool) {
@@ -732,7 +732,7 @@ impl Functions<'_> {
         crate::combat::aoe::refresh_trigger_membership(self.world, o);
         remove_innate_type_2_effects(self, o);
         if !self.world.get(o).is_some_and(crate::effects::death::has_simulate_death) {
-            crate::party::update_ai_level(self.world, o);
+            crate::effects::death::on_revive(self.world, o); // slot 0x7C, 0x006B3690
         }
     }
 
