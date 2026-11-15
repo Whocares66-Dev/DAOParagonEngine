@@ -1232,6 +1232,62 @@ mod tests {
         );
     }
 
+    /// `SyncEffectPlacement` (0x007A6E38..0x007A6E47): the record's byte +0x30 is `GetInteger(1) == 1`, so only an int 1 of 1 turns
+    /// the holder to the effect's float 0; with any other value it turns to its partner.
+    #[test]
+    fn sync_effect_placement_faces_float_0_only_where_int_1_is_1() {
+        let mut w = World::default();
+        let ogre = creature(&mut w, Vec3::ZERO, 0.0);
+        let hero = creature(&mut w, Vec3::new(0.0, 2.0, 0.0), 0.0);
+        let facing = |int1: i32| {
+            let mut e = effect(TYPE_GRABBED, ogre, 1, hero);
+            e.engine.ints = vec![0, int1];
+            e.engine.floats = vec![degrees(EIGHTH)];
+            placement(&w, &Rows, hero, &e).unwrap().facing.unwrap()
+        };
+        assert_eq!(facing(FACE_FLOAT0), degrees(EIGHTH));
+        for other in [0, 3, -1] {
+            assert!(
+                (facing(other).abs() - 180.0).abs() < 1e-3,
+                "int 1 of {other} faces the ogre, along -y"
+            );
+        }
+    }
+
+    /// `SyncEffectPlacement` (0x007A6E58..0x007A6E7D): the record's byte +0x31 is `GetInteger(1) == 2` and its point the effect's
+    /// vector 2, so only an int 1 of 2 turns the holder to the point; with any other value it turns to its partner.
+    #[test]
+    fn sync_effect_placement_faces_the_point_only_where_int_1_is_2() {
+        let mut w = World::default();
+        let ogre = creature(&mut w, Vec3::ZERO, 0.0);
+        let hero = creature(&mut w, Vec3::new(0.0, 2.0, 0.0), 0.0);
+        let facing = |int1: i32| {
+            let mut e = effect(TYPE_GRABBED, ogre, 1, hero);
+            e.engine.ints = vec![0, int1];
+            e.engine.vectors = vec![Vec3::ZERO, Vec3::ZERO, Vec3::new(POINT_X, 2.0, 0.0)];
+            placement(&w, &Rows, hero, &e).unwrap().facing.unwrap()
+        };
+        assert!(near(facing(FACE_POINT), -degrees(1.0)), "faces the point, along +x");
+        for other in [0, 3, -1] {
+            assert!(
+                (facing(other).abs() - 180.0).abs() < 1e-3,
+                "int 1 of {other} faces the ogre, along -y"
+            );
+        }
+    }
+
+    /// `SyncEffectPlacement` (0x007A6E0B..0x007A6E10): the 1.0 is stored only into a record the maker already has, and
+    /// `SetDwarfOffsetFromTable` (0x007C1600) makes none for a partner that is no dwarf, so a maker with no record ends with none.
+    #[test]
+    fn sync_effect_placement_resets_no_record_the_maker_lacks() {
+        let mut w = World::default();
+        let ogre = creature(&mut w, Vec3::ZERO, 0.0);
+        let human = creature(&mut w, Vec3::new(1.0, 0.0, 0.0), 0.0);
+        w.get_mut(ogre).unwrap().effects = vec![effect(TYPE_GRABBING, ogre, 1, human)];
+        sync_effect_record(&mut w, &Rows, ogre, TYPE_GRABBING);
+        assert!(w.sync_align(ogre).and_then(|s| s.record()).is_none());
+    }
+
     /// 0x007A5ACB: a partner with the point to face skips the partner's step, so the partner neither turns nor pulls the actor.
     #[test]
     fn compute_clip_placement_skips_the_partner_where_a_point_is_faced() {
