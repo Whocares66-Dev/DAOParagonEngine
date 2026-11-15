@@ -895,9 +895,7 @@ mod ability_animation_tests {
     use crate::animation::body_overlay::{Slot0, slot0_weight, slot1_weight};
     use crate::animation::look_at::Switches;
     use crate::animation::trees::{APPLY, AppearanceTrees, TreeSet};
-    use crate::performing::{
-        as_asked_trees, combat_trees_replay, overlay_path_trees, overlay_row, weapon_state_wanted,
-    };
+    use crate::performing::combat_trees_replay;
 
     /// The trees of a humanoid with an ambient override tree, built as `BuildModel` loads them (0x006BDC70).
     fn humanoid() -> (AppearanceTrees, TreeSet) {
@@ -1027,24 +1025,6 @@ mod ability_animation_tests {
         // Its layer starts at weight 0, and none under way is none.
         assert!(!overlay_blocked(Some((108, 0.0)), true));
         assert!(!overlay_blocked(None, true));
-    }
-
-    /// 0x007A5002 (HasAnimation false: SetCombatTrees(wanted)), 0x007A502E (in combat: return) and 0x007A5036 (sheathing:
-    /// return): the overlay path's last `SetCombatTrees`, and the rows it plays: 0x007A4FF1, 108 draws and 109 sheathes.
-    #[test]
-    fn set_weapon_state_overlay_path_trees_0x007a502e() {
-        assert_eq!(overlay_row(true), 108);
-        assert_eq!(overlay_row(false), 109);
-        // A draw out of combat: SetCombatTrees(1), the clip played, declined or missing.
-        assert_eq!(overlay_path_trees(true, false, true), Some(true));
-        assert_eq!(overlay_path_trees(false, false, true), Some(true));
-        // A draw in combat: only the clipless one (0x007A5002 taken) sets the trees.
-        assert_eq!(overlay_path_trees(true, true, true), None);
-        assert_eq!(overlay_path_trees(false, true, true), Some(true));
-        // A sheathe with a clip, declined or played, leaves the trees; a clipless one follows `wanted` (0x007A5002 taken).
-        assert_eq!(overlay_path_trees(true, false, false), None);
-        assert_eq!(overlay_path_trees(true, true, false), None);
-        assert_eq!(overlay_path_trees(false, false, false), Some(false));
     }
 
     /// 0x006A7FCA: the LookAt's bytes: the body (+0xA) stored 0 whatever it was (0x006A7FC7), the eyes and head (+8, +9) 0 in combat
@@ -1178,21 +1158,6 @@ mod ability_animation_tests {
         assert_eq!(order(&set), ["combat_humanoid", "x", "humanoid"]);
         set.set_combat_trees(false, &a, &[]);
         assert_eq!(order(&set), ["humanoid", "x", "combat_humanoid"]);
-    }
-
-    /// 0x007A4FBD (a mode of 0 returns), 0x007A4FC8 (2 sheathes, any other mode draws), 0x007A4FDD (weapons already as asked),
-    /// 0x007A509F (the combat flag already as asked returns), 0x007A50CC (a weapon set that is not none returns, else
-    /// `SetCombatTrees(wanted)`).
-    #[test]
-    fn set_weapon_state_as_asked_0x007a509f() {
-        assert_eq!(weapon_state_wanted(0), None);
-        assert_eq!(weapon_state_wanted(1), Some(true));
-        assert_eq!(weapon_state_wanted(2), Some(false));
-        assert_eq!(weapon_state_wanted(3), Some(true));
-        assert_eq!(as_asked_trees(true, true, false), None);
-        assert_eq!(as_asked_trees(false, true, true), None);
-        assert_eq!(as_asked_trees(false, true, false), Some(true));
-        assert_eq!(as_asked_trees(true, false, false), Some(false));
     }
 }
 

@@ -1271,6 +1271,106 @@ pub fn own_clip(row: i32, file: Option<String>, pause: Option<&str>) -> Option<S
 mod tests {
     use super::*;
     use crate::animation::clip_set::WeightTween;
+    use crate::carry_out::{OVERLAY_DRAW, OVERLAY_SHEATHE};
+
+    /// `CSSubActionHandler::SetWeaponState` (0x007A4F90): a mode of 0 returns at once (0x007A4FBD `JZ 0x007a50d9`), so
+    /// nothing is asked of the weapons or the trees.
+    #[test]
+    fn set_weapon_state_mode_zero_does_nothing() {
+        assert_eq!(weapon_state_wanted(0), None);
+    }
+
+    /// 0x007A4FC3-0x007A4FCA: `BL` is 1 unless the mode is 2, so 2 sheathes and every other mode draws, 3 and -1 too.
+    #[test]
+    fn set_weapon_state_mode_two_sheathes_and_any_other_draws() {
+        assert_eq!(weapon_state_wanted(2), Some(false));
+        for mode in [1, 3, -1, 48] {
+            assert_eq!(weapon_state_wanted(mode), Some(true), "mode {mode}");
+        }
+    }
+
+    /// 0x007A5099-0x007A509F: weapons as asked and the combat flag (+0xB29) already `wanted` returns, whatever the weapon set.
+    #[test]
+    fn set_weapon_state_as_asked_with_the_flag_as_asked_does_nothing() {
+        for wanted in [true, false] {
+            for has_weapon_set in [true, false] {
+                assert_eq!(as_asked_trees(wanted, wanted, has_weapon_set), None);
+            }
+        }
+    }
+
+    /// 0x007A50A1-0x007A50D4: the flag not as asked, a weapon set record that is not `s_weaponSetNone` returns; none calls
+    /// `SetCombatTrees(wanted)`, a draw's 1 and a sheathe's 0.
+    #[test]
+    fn set_weapon_state_as_asked_follows_wanted_only_without_a_weapon_set() {
+        assert_eq!(as_asked_trees(false, true, true), None);
+        assert_eq!(as_asked_trees(true, false, true), None);
+        assert_eq!(as_asked_trees(false, true, false), Some(true));
+        assert_eq!(as_asked_trees(true, false, false), Some(false));
+    }
+
+    /// 0x007A5043-0x007A5092: with the overlay clear and the weapons not as asked, sub-action 48 goes in front with its int 0 the
+    /// wanted state; `DrawOrSheathe` (0x007A26E0) then runs its clip, its skip taking only where the weapons already are as asked
+    /// or the same half's overlay is under way, not where the other half's is.
+    #[test]
+    fn set_weapon_state_overlay_clear_draw_or_sheathe_runs_where_not_as_asked() {
+        // Not as asked, no overlay: the draw or sheathe runs.
+        assert!(!stance_already(true, false, None));
+        assert!(!stance_already(false, true, None));
+        // The other half's overlay under way does not skip it.
+        assert!(!stance_already(true, false, Some(OVERLAY_SHEATHE)));
+        assert!(!stance_already(false, true, Some(OVERLAY_DRAW)));
+        // The same half's overlay under way does.
+        assert!(stance_already(true, false, Some(OVERLAY_DRAW)));
+        assert!(stance_already(false, true, Some(OVERLAY_SHEATHE)));
+    }
+
+    /// 0x007A4FEC-0x007A4FF3: the overlay path's row is 108 to draw and 109 to sheathe; with no clip for it (`HasAnimation`
+    /// false, 0x007A5002) `SetCombatTrees(wanted)` at once (0x007A5020), a creature in combat keeping that.
+    #[test]
+    fn set_weapon_state_overlay_set_plays_108_or_109_else_trees_follow() {
+        assert_eq!(overlay_row(true), OVERLAY_DRAW);
+        assert_eq!(overlay_row(false), OVERLAY_SHEATHE);
+        assert_eq!(overlay_path_trees(false, true, true), Some(true));
+        assert_eq!(overlay_path_trees(false, true, false), Some(false));
+        assert_eq!(overlay_path_trees(false, false, false), Some(false));
+    }
+
+    /// 0x007A5025-0x007A503C: after the clip or the clipless change, a creature not in combat that draws gets
+    /// `SetCombatTrees(1)`; in combat (0x007A502E) or sheathing (0x007A5036) nothing more, so a played clip leaves the trees.
+    #[test]
+    fn set_weapon_state_overlay_set_out_of_combat_draw_turns_the_trees_on() {
+        assert_eq!(overlay_path_trees(true, false, true), Some(true));
+        assert_eq!(overlay_path_trees(false, false, true), Some(true));
+        assert_eq!(overlay_path_trees(true, true, true), None);
+        assert_eq!(overlay_path_trees(true, false, false), None);
+        assert_eq!(overlay_path_trees(true, true, false), None);
+    }
+
+    /// 0x007A5018: `PlayOverlayAnimation`'s answer is not read; whether the clip played or was declined (its layer weighted,
+    /// or not an override clip), the trees are what the clip's presence alone gives.
+    #[test]
+    fn set_weapon_state_overlay_declined_or_played_changes_nothing_after() {
+        for sampling in [Sampling::Override, Sampling::Additive] {
+            assert!(play_overlay_animation(sampling, false, false));
+            assert!(!play_overlay_animation(sampling, false, true));
+        }
+        for in_combat in [true, false] {
+            for wanted in [true, false] {
+                // `has_clip` is the HasAnimation answer, the only input from the overlay; no played/declined input exists.
+                let trees = overlay_path_trees(true, in_combat, wanted);
+                assert_eq!(trees, (!in_combat && wanted).then_some(true));
+            }
+        }
+    }
+
+    /// 0x007A5013 not forced: a draw's overlay already weighted is declined, the sheathe's row weighting does not decline it.
+    #[test]
+    fn set_weapon_state_overlay_declined_only_by_its_own_row() {
+        assert!(overlay_blocked(Some((OVERLAY_DRAW, 0.1)), true));
+        assert!(!overlay_blocked(Some((OVERLAY_SHEATHE, 0.1)), true));
+        assert!(!overlay_blocked(None, false));
+    }
 
     /// `CCObject::FadeOutFinishedAnimation` (0x00694E90): the finished row's weight is the 0.0 handed to `SetWeightById`
     /// (the `FLDZ` at 0x00694EB4), whatever weight the row had.
