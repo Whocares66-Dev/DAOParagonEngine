@@ -665,6 +665,17 @@ impl World {
         }
     }
 
+    /// `ScriptBackend::ForScript_WorldMapCompleteRandomEncounter` 0x00700A60: the travel state set to 2 (`TRAVEL_STATE_EVENT`, the
+    /// attribute at +0xA8, 0x00700A71) and notified (its slot +0x24, which the screen's driver hears as a fresh state:
+    /// `started` cleared), then `OpenPrimaryWorldMap` (0x006FFF40, the tail jump at 0x00700A84). No check of a module here: its
+    /// script command checks for one (0x006651AD), the pre-transition fallback (0x00700C48) does not.
+    pub fn world_map_complete_random_encounter(&mut self) {
+        let wm = &mut self.interface.world_map;
+        wm.travel.state = TRAVEL_STATE_EVENT;
+        wm.travel.started = false;
+        wm.open = true;
+    }
+
     /// The movie's `WorldMapPreTransitionMessage` (0x00700B90; the module's event is `WorldMap::RaisePreTransitionEvent` 0x00700830:
     /// a code 92 event, delivered at once, creator and target the module), which the screen sends at the click, as the route's animation
     /// begins (arrays.md): it sets `WorldMap` +0x100 (`travelling`); state 1 asks for the area transition to the encounter, state 2
@@ -687,11 +698,8 @@ impl World {
             if module && self.module_has_area(&area.0) {
                 self.area_transition = Some(area);
             } else {
-                // WorldMapCompleteRandomEncounter (0x00700A60, called at 0x00700C48): the state 2 and the primary map opened.
-                let wm = &mut self.interface.world_map;
-                wm.travel.state = TRAVEL_STATE_EVENT;
-                wm.travel.started = false;
-                wm.open = true;
+                // WorldMapCompleteRandomEncounter (0x00700A60, called at 0x00700C48).
+                self.world_map_complete_random_encounter();
             }
         } else if state == TRAVEL_STATE_EVENT {
             // 0x00700C6F: RaisePreTransitionEvent (0x00700830), delivered at once (`queue` at the present time is
@@ -907,12 +915,13 @@ impl Functions<'_> {
                 self.world.interface.world_map.open = true;
                 self.world.build_route(encounter, source_override);
             }
-            // WorldMapCompleteRandomEncounter 0x006651A0 (handler; the travel state 2 and OpenPrimaryWorldMap).
+            // WorldMapCompleteRandomEncounter 0x006651A0 (over 0x00700A60): the travel state 2 and OpenPrimaryWorldMap. With no
+            // module there is no world map (`GetWorldMap` 0x005D57E0 null, `JZ` at 0x006651AD): nothing is done and the command
+            // succeeds.
             WORLD_MAP_COMPLETE_RANDOM_ENCOUNTER => {
-                let wm = &mut self.world.interface.world_map;
-                wm.travel.state = 2;
-                wm.travel.started = false;
-                wm.open = true;
+                if self.world.get(self.world.module()).is_some() {
+                    self.world.world_map_complete_random_encounter();
+                }
             }
             _ => return Ok(false),
         }
@@ -2049,6 +2058,104 @@ mod tests {
         let (mut w, map, ..) = world();
         let cells = vec![Value::Int(9), Value::Object(map)];
         assert_eq!(close_primary(&mut w, cells.clone()).unwrap(), cells);
+    }
+
+    /// Runs `WorldMapCompleteRandomEncounter` over `cells` (left under it, bottom first) and gives the stack the script leaves,
+    /// or its error.
+    fn complete_encounter(w: &mut World, cells: Vec<Value>) -> Result<Vec<Value>, String> {
+        let mut ops: Vec<Op> = cells.into_iter().map(Op::Const).collect();
+        ops.push(Op::Action {
+            command: WORLD_MAP_COMPLETE_RANDOM_ENCOUNTER,
+            args: 0,
+        });
+        ops.push(Op::Retn);
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut f = Functions::new(w);
+        let mut m = Machine::default();
+        m.run(&script, &mut f).map_err(|e| format!("{e:?}"))?;
+        Ok(m.stack().to_vec())
+    }
+
+    /// 0x006651A0 → 0x00700A60: with a module the travel state becomes 2 (0x00700A71) from any state, and the notify
+    /// (0x00700A7E) makes it a fresh state for the screen's driver: `started` cleared.
+    #[test]
+    fn world_map_complete_random_encounter_0x006651a0_sets_the_travel_state_2() {
+        for state in [0, TRAVEL_STATE_ENCOUNTER, TRAVEL_STATE_EVENT] {
+            let (mut w, ..) = world();
+            w.interface.world_map.travel.state = state;
+            w.interface.world_map.travel.started = true;
+            assert!(complete_encounter(&mut w, Vec::new()).is_ok(), "{state}");
+            assert_eq!(w.interface.world_map.travel.state, TRAVEL_STATE_EVENT, "{state}");
+            assert!(!w.interface.world_map.travel.started, "{state}");
+        }
+    }
+
+    /// 0x00700A60 → OpenPrimaryWorldMap 0x006FFF40 (0x00700A84): the primary map is asked open, also when it already is; the
+    /// stored encounter area and waypoint are not touched.
+    #[test]
+    fn world_map_complete_random_encounter_0x006651a0_opens_the_primary_map() {
+        for already in [false, true] {
+            let (mut w, ..) = world();
+            w.interface.world_map.open = already;
+            w.interface.world_map.travel.area = "enc_area".into();
+            w.interface.world_map.travel.waypoint = "enc_wp".into();
+            assert!(complete_encounter(&mut w, Vec::new()).is_ok());
+            assert!(w.interface.world_map.open, "{already}");
+            assert_eq!(w.interface.world_map.travel.area, "enc_area");
+            assert_eq!(w.interface.world_map.travel.waypoint, "enc_wp");
+        }
+    }
+
+    /// 0x006651A0: with no module GetWorldMap 0x005D57E0 gives null (JZ 0x006651AD): the state, `started` and `open` stay,
+    /// and the command succeeds.
+    #[test]
+    fn world_map_complete_random_encounter_0x006651a0_does_nothing_without_a_module() {
+        let (mut w, ..) = world();
+        w.interface.world_map.travel.state = TRAVEL_STATE_ENCOUNTER;
+        w.interface.world_map.travel.started = true;
+        w.interface.world_map.open = false;
+        let module = w.module();
+        w.destroy(module);
+        assert!(complete_encounter(&mut w, Vec::new()).is_ok(), "no module is no error");
+        let wm = &w.interface.world_map;
+        assert_eq!(wm.travel.state, TRAVEL_STATE_ENCOUNTER);
+        assert!(wm.travel.started);
+        assert!(!wm.open);
+    }
+
+    /// 0x006651A0: the command returns 0 (0x006651B6) with and without a module, and twice over.
+    #[test]
+    fn world_map_complete_random_encounter_0x006651a0_never_fails_the_script() {
+        let (mut w, ..) = world();
+        assert!(complete_encounter(&mut w, Vec::new()).is_ok());
+        assert!(complete_encounter(&mut w, Vec::new()).is_ok());
+        let module = w.module();
+        w.destroy(module);
+        assert!(complete_encounter(&mut w, Vec::new()).is_ok());
+    }
+
+    /// 0x006651A0: no argument is popped and nothing is pushed: what lay under the call is all that is left.
+    #[test]
+    fn world_map_complete_random_encounter_0x006651a0_pops_and_pushes_nothing() {
+        let (mut w, map, ..) = world();
+        let cells = vec![Value::Int(9), Value::Object(map)];
+        assert_eq!(complete_encounter(&mut w, cells.clone()).unwrap(), cells);
+    }
+
+    /// 0x00700A60 has no module check of its own: the pre-transition's fallback (0x00700C48) with no module completes the
+    /// encounter all the same, where the script command (0x006651AD) would not.
+    #[test]
+    fn world_map_complete_random_encounter_0x00700a60_from_the_pre_transition_needs_no_module() {
+        let (mut w, ..) = world();
+        w.interface.world_map.travel.state = TRAVEL_STATE_ENCOUNTER;
+        w.interface.world_map.travel.area = "enc_area".into();
+        let module = w.module();
+        w.destroy(module);
+        assert!(w.world_map_pre_transition());
+        assert!(w.area_transition.is_none());
+        assert_eq!(w.interface.world_map.travel.state, TRAVEL_STATE_EVENT);
+        assert!(!w.interface.world_map.travel.started);
+        assert!(w.interface.world_map.open);
     }
 
     /// 0x00700DB0: the -1 path refreshes too (0x00700DF4): with the secondary cleared, the primary's player pin is still
