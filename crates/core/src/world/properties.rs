@@ -17,8 +17,9 @@
 //! - CreatureProperties::LoadDefinitions 0x007964F0 (a property per row of properties.gda, its Min and Max by `SetLimitsFromRow`,
 //!   the regeneration properties from the NonCombatEffect and CombatEffect columns): `load_definitions`, through
 //!   `Functions::property_rows`.
-//! - CreaturePropertyAttribute::WriteToSave 0x0079CA00 and ReadFromSave 0x0079D200 (the base, field 16301 0x3FAD, after the simple
-//!   property's): `restore_property`, the reader being DAOLib's.
+//! - CreaturePropertyAttribute::WriteToSave 0x0079CA00 and ReadFromSave 0x0079D200 (the modifier +0x54, field 16301 0x3FAD,
+//!   after the simple property's base, 16300 0x3FAC): `saved_base`, `saved_modifier`, `restore_property`, the reader being
+//!   DAOLib's.
 //! - CreatureProperties::Load 0x00795E30, WriteToSave 0x00797000, WriteToSaveList 0x00796CD0 and the properties' ReadFromSave
 //!   0x0079D1E0-0x0079D230, WriteToSave 0x0079C9E0-0x0079CA80: `restore_property`, `restore_regeneration`; the write's
 //!   choice of properties, `write_to_save_list`, by their IsModified 0x0079C3F0-0x0079C510 (`is_modified`).
@@ -459,7 +460,9 @@ pub fn saved_current(world: &World, o: &Object, property: i32) -> Option<f32> {
     o.properties.get(&(property, CURRENT)).copied()
 }
 
-/// A property's modifier as a save writes it from the object `save_to_struct` answers: as stored, 0 where nothing set it.
+/// A property's modifier as a save writes it from the object `save_to_struct` answers (`CreaturePropertyAttribute::WriteToSave`
+/// 0x0079CA00, the field +0x54 after the base): as stored, 0 where nothing set it. A simple property has no modifier field,
+/// and `set` stores none for one, so its answer is 0.
 pub fn saved_modifier(o: &Object, property: i32) -> f32 {
     o.properties.get(&(property, MODIFIER)).copied().unwrap_or(0.0)
 }
@@ -5488,6 +5491,50 @@ mod tests {
         let o = w.get(c).unwrap();
         assert_eq!(saved_base(&w, o, 1), 12.0);
         assert_eq!(saved_base(&w, o, 15), 150.0);
+    }
+
+    /// `CreaturePropertyAttribute::WriteToSave` (0x0079CA00): the base first, by the simple property's write (CALL
+    /// 0x0079C9E0 at 0x0079CA09), then the modifier +0x54, each as a set left it.
+    #[test]
+    fn write_to_save_0x0079ca00_writes_an_attributes_base_and_modifier() {
+        let (mut w, _, c) = write_world();
+        Functions::new(&mut w).set_property(c, 1, BASE, 12.0);
+        Functions::new(&mut w).set_property(c, 1, MODIFIER, 3.0);
+        let o = w.get(c).unwrap();
+        assert_eq!(saved_base(&w, o, 1), 12.0);
+        assert_eq!(saved_modifier(o, 1), 3.0);
+    }
+
+    /// `CreaturePropertyAttribute::WriteToSave` (0x0079CA00): the modifier +0x54 goes to SetFloat as stored, not added to
+    /// the base nor clamped with it to the row's Max (1000 for attribute 1).
+    #[test]
+    fn write_to_save_0x0079ca00_writes_the_modifier_as_stored() {
+        let (mut w, _, c) = write_world();
+        restore_property(&mut w, c, 1, 900.0, 500.0, None);
+        restore_property(&mut w, c, 2, 5.0, -8.0, None);
+        let o = w.get(c).unwrap();
+        assert_eq!((saved_base(&w, o, 1), saved_modifier(o, 1)), (900.0, 500.0));
+        assert_eq!((saved_base(&w, o, 2), saved_modifier(o, 2)), (5.0, -8.0));
+    }
+
+    /// `CreaturePropertyAttribute::WriteToSave` (0x0079CA00): an attribute whose modifier nothing set writes 0, and its
+    /// base the default.
+    #[test]
+    fn write_to_save_0x0079ca00_writes_a_modifier_nothing_set_as_0() {
+        let (w, _, c) = write_world();
+        let o = w.get(c).unwrap();
+        assert_eq!(saved_modifier(o, 1), 0.0);
+        assert_eq!(saved_base(&w, o, 1), 0.0);
+    }
+
+    /// Only an attribute writes a modifier (0x0079CA00): a simple property's write is 0x0079C9E0's base alone, and a set of
+    /// its modifier stores nothing, so the save's modifier for it stays 0.
+    #[test]
+    fn write_to_save_0x0079ca00_a_simple_property_writes_no_modifier() {
+        let (mut w, _, c) = write_world();
+        Functions::new(&mut w).set_property(c, 15, MODIFIER, 3.0);
+        let o = w.get(c).unwrap();
+        assert_eq!(saved_modifier(o, 15), 0.0);
     }
 
     /// An id of 2000 or more is the party's one set (0x00643746-0x0064377D), the same whichever creature asks.
