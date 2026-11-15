@@ -8809,7 +8809,10 @@ mod script_command_tests {
             let hero = w.hero();
             let e = call(&mut w, hero, EVENT_COMMAND, &[I(0)])[0].clone();
             let e = call(&mut w, hero, SET_EVENT_INTEGER, &[e, I(0), I(9)])[0].clone();
-            assert_eq!(call(&mut w, hero, GET_EVENT_CREATOR, &[e.clone()]), [O(hero)]);
+            assert_eq!(
+                call(&mut w, hero, GET_EVENT_CREATOR, std::slice::from_ref(&e)),
+                [O(hero)]
+            );
             assert_eq!(valid(&mut w, e), [I(0)]);
         }
     }
@@ -8848,8 +8851,8 @@ mod script_command_tests {
             let me = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
             w.get_mut(me).unwrap().current_event = Some(handled(me));
             let e = current(&mut w, me);
-            assert_eq!(call(&mut w, me, GET_EVENT_TYPE, &[e.clone()]), [I(7)]);
-            assert_eq!(call(&mut w, me, GET_EVENT_CREATOR, &[e.clone()]), [O(me)]);
+            assert_eq!(call(&mut w, me, GET_EVENT_TYPE, std::slice::from_ref(&e)), [I(7)]);
+            assert_eq!(call(&mut w, me, GET_EVENT_CREATOR, std::slice::from_ref(&e)), [O(me)]);
             assert_eq!(call(&mut w, me, GET_EVENT_INTEGER, &[e, I(1)]), [I(12)]);
         }
 
@@ -9015,7 +9018,10 @@ mod script_command_tests {
             let hero = w.hero();
             let e = call(&mut w, hero, EVENT_COMMAND, &[I(1)])[0].clone();
             let e = call(&mut w, hero, SET_EVENT_CREATOR, &[e, O(0x12345)])[0].clone();
-            assert_eq!(call(&mut w, hero, GET_EVENT_CREATOR, &[e.clone()]), [O(0x12345)]);
+            assert_eq!(
+                call(&mut w, hero, GET_EVENT_CREATOR, std::slice::from_ref(&e)),
+                [O(0x12345)]
+            );
             assert_eq!(held(&w, &e).creator, 0x12345);
         }
 
