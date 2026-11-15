@@ -18,14 +18,15 @@ use crate::world::game::Data;
 /// The selection replaced by `ids` (`CCParty::SetSelection(list, clearFirst)` 0x00635630, the box select's release; its
 /// caller keeps the order of the list). Nothing happens, and false, for an empty list or when any id has no creature
 /// (checked before anything is touched). With `clear_first` the old selection is dropped; either way each id is
-/// appended once, in the list's order. No control change is made beyond what the list's first entry means:
-/// control is the selection's first (the observer 0x00637220), and no ON_SELECT is raised.
+/// appended once, in the list's order. Then the selected creatures' observer runs (slot +0x24 of +0x194 at 0x00635849,
+/// `CCParty::OnSelectionChanged` 0x00637220), whether or not the list changed anything: control is the selection's first,
+/// with the old and new creature's AI levels given again and the new one's area made current where it differs
+/// ([`super::set_controlled`]). No ON_SELECT is raised.
 pub fn set_selection_list(world: &mut World, ids: &[u32], clear_first: bool) -> bool {
     if ids.is_empty() || ids.iter().any(|&o| !is_creature(world, o)) {
         return false;
     }
     let old = super::controlled(world);
-    world.party_state.selection_changed = true;
     if clear_first {
         world.party_state.selection.clear();
     }
@@ -34,11 +35,8 @@ pub fn set_selection_list(world: &mut World, ids: &[u32], clear_first: bool) -> 
             world.party_state.selection.push(o);
         }
     }
-    let new = super::controlled(world);
-    if new != old {
-        super::update_ai_level(world, old);
-        super::update_ai_level(world, new);
-    }
+    world.party_state.selection_changed = true;
+    super::set_controlled(world, old);
     true
 }
 
@@ -447,6 +445,107 @@ mod tests {
         assert!(!set_selection_list(&mut w, &[hero, 0x7fff_0000], true));
         assert!(!set_selection_list(&mut w, &[], true));
         assert_eq!(super::super::selection(&w), [b, a]);
+    }
+
+    /// 0x0063563C-0x00635657: an empty list answers false and touches neither list nor control, even with clearFirst.
+    #[test]
+    fn set_selection_0x00635630_an_empty_list_changes_nothing() {
+        let (mut w, _, a, b) = party_of_three();
+        assert!(set_selection_list(&mut w, &[b, a], true));
+        w.party_state.selection_changed = false;
+        assert!(!set_selection_list(&mut w, &[], true));
+        assert!(!set_selection_list(&mut w, &[], false));
+        assert_eq!(super::super::selection(&w), [b, a]);
+        assert_eq!(super::super::controlled(&w), b);
+        assert!(!w.party_state.selection_changed);
+    }
+
+    /// 0x00635668-0x00635697: every id is looked up before anything is touched; one with no creature answers false at
+    /// 0x006356FC, so clearFirst's clear (0x006356AE) never runs and the ids before it are not appended.
+    #[test]
+    fn set_selection_0x00635630_an_id_with_no_creature_changes_nothing() {
+        /// Fixture: an id no object has.
+        const GONE: u32 = 0x7FFF_0000;
+        let (mut w, hero, a, b) = party_of_three();
+        assert!(set_selection_list(&mut w, &[a], true));
+        w.party_state.selection_changed = false;
+        assert!(!set_selection_list(&mut w, &[b, GONE], true));
+        assert!(!set_selection_list(&mut w, &[hero, b, GONE], false));
+        assert_eq!(super::super::selection(&w), [a]);
+        assert_eq!(super::super::controlled(&w), a);
+        assert!(!w.party_state.selection_changed);
+    }
+
+    /// 0x006356A7-0x006356CA then 0x0063572B: with clearFirst the old selection goes and each id is appended once, in the
+    /// list's order (a repeat found by `VectorIndexOf` is skipped).
+    #[test]
+    fn set_selection_0x00635630_clear_first_replaces_with_each_id_once_in_order() {
+        let (mut w, hero, a, b) = party_of_three();
+        assert!(set_selection_list(&mut w, &[hero, a], true));
+        assert!(set_selection_list(&mut w, &[b, a, b, a], true));
+        assert_eq!(super::super::selection(&w), [b, a]);
+    }
+
+    /// 0x006356AC (clearFirst 0 skips the clear): the old selection stays in front and only the ids not already selected
+    /// are appended, in the list's order.
+    #[test]
+    fn set_selection_0x00635630_without_clear_first_appends_the_new_ids_after_the_old() {
+        let (mut w, hero, a, b) = party_of_three();
+        assert!(set_selection_list(&mut w, &[a], true));
+        assert!(set_selection_list(&mut w, &[b, a, hero], false));
+        assert_eq!(super::super::selection(&w), [a, b, hero]);
+        assert_eq!(super::super::controlled(&w), a);
+    }
+
+    /// 0x00635849 (slot +0x24 of +0x194, `OnSelectionChanged` 0x00637220 -> `CCPlayer::SetControlled` 0x0069D540): control
+    /// passes to the new first and both creatures' AI levels are chosen again (0x0069D5C2, 0x0069D5CE).
+    #[test]
+    fn set_selection_0x00635630_control_passes_to_the_first_with_the_ai_levels() {
+        let (mut w, hero, a, _) = party_of_three();
+        w.set_dead_for_test(a, false);
+        super::super::update_all_ai_levels(&mut w);
+        assert_eq!(super::super::ai_level(&w, hero), super::super::AI_CONTROLLED);
+        assert_eq!(super::super::ai_level(&w, a), super::super::AI_MEMBER);
+        assert!(set_selection_list(&mut w, &[a, hero], true));
+        assert_eq!(super::super::controlled(&w), a);
+        assert_eq!(super::super::ai_level(&w, a), super::super::AI_CONTROLLED);
+        assert_eq!(super::super::ai_level(&w, hero), super::super::AI_MEMBER);
+    }
+
+    /// The observer's `SetControlled` (0x0069D5D2-0x0069D5DC): where the new first stands in another area, that area is made
+    /// current (`CCArea::SetCurrent` 0x006880E0), so its placeable has its level chosen again: 1 in the controlled creature's.
+    #[test]
+    fn set_selection_0x00635630_control_in_another_area_makes_it_current() {
+        let (mut w, _, _, b) = party_of_three();
+        let there = w.add(ObjectType::Area, "there", "there", 0, Vec3::ZERO);
+        w.get_mut(b).unwrap().area = there;
+        let p = w.add(ObjectType::Placeable, "p", "", there, Vec3::ZERO);
+        w.get_mut(p).unwrap().state.insert("health", 1);
+        w.get_mut(p).unwrap().state.insert("ai_level", 0);
+        assert!(set_selection_list(&mut w, &[b], true));
+        assert_eq!(super::super::controlled(&w), b);
+        assert_eq!(super::super::held_ai_level(&w, p), 1);
+    }
+
+    /// 0x0063583A-0x00635849 runs on every list that passed the lookup: one that adds nothing still runs the observer
+    /// (the selection marked changed) and answers true (0x0063584D), control left where it was.
+    #[test]
+    fn set_selection_0x00635630_a_list_adding_nothing_still_runs_the_observer() {
+        let (mut w, hero, a, _) = party_of_three();
+        assert!(set_selection_list(&mut w, &[hero, a], true));
+        w.party_state.selection_changed = false;
+        assert!(set_selection_list(&mut w, &[a, hero], false));
+        assert!(w.party_state.selection_changed);
+        assert_eq!(super::super::selection(&w), [hero, a]);
+        assert_eq!(super::super::controlled(&w), hero);
+    }
+
+    /// 0x0063584D: a list whose every id is a creature answers true.
+    #[test]
+    fn set_selection_0x00635630_a_valid_list_answers_true() {
+        let (mut w, hero, a, b) = party_of_three();
+        assert!(set_selection_list(&mut w, &[hero], true));
+        assert!(set_selection_list(&mut w, &[a, b], false));
     }
 
     /// The selected creatures are the selected ids in the order selected (`RebuildSelectedCreatures` 0x00635B40 through
