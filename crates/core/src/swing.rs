@@ -736,7 +736,8 @@ pub fn fly_arrows(f: &mut Functions<'_>, host: &mut dyn ArrowsHost, away: &mut V
                 host.arrived(object, target, shot.row, None);
             }
             // A flight that ends raises its impact then (`Arrive`'s first call, 0x007E90B7), not at the time planned for it;
-            // one flown past its longest is removed with none (0x007E9630). A row not read has no flight to end.
+            // one flown past its longest is removed with none (0x007E9630). A shot with no prj_base flight is never flown,
+            // so it has none to end.
             if arrived && shot.miss.is_none() && shot.flight.is_some() && !arrow.lost() && !a.impact.done {
                 a.impact.at = a.impact.at.min(now);
             }

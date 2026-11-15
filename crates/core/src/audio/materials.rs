@@ -213,7 +213,8 @@ pub fn wall_impact(data: &dyn Data, material: Option<i32>, surface: i32) -> Opti
 /// its slot +0xD8 plays: a creature's (`CCCreature::PlayImpactSound` 0x006A0220) is sound_weapon_hits' cell of the
 /// material's row under its armour's label ([`impact_armour_label`]; the read at 0x006A040A); a placeable's
 /// (`CCPlaceable::PlayImpactSound` 0x0074C110) is its placeable_types row's cell (its appearance, +0x4F0) under the
-/// material's own label in sound_item_materials (0x0074C1B0, 0x0074C229). None where the cell is not read, and for any
+/// material's own label in sound_item_materials (0x0074C1B0, 0x0074C229). None where the table has no such cell (the
+/// `JZ` after each read skips the play), and for any
 /// other object: the two are the slot's only implementations.
 pub fn play_impact_sound(data: &dyn Data, target: &Object, material: i32) -> Option<String> {
     match target.kind {
