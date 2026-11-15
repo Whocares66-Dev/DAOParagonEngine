@@ -1587,6 +1587,48 @@ mod tests {
     }
 
     #[test]
+    fn save_stack_0x00a2fb90_shifts_a_size_so_minus_one_byte_is_a_negative_count_not_zero() {
+        // SAR 2 (0x00A2FBA9) makes -1 of -1, where a division would make 0 and both sizes 0 keep the whole stack.
+        let (_, _, saved) = stored(two_globals_one_local(), -1, -1, vec![]);
+        assert!(saved.globals.is_empty());
+        assert!(saved.locals.is_empty());
+    }
+
+    #[test]
+    fn save_stack_0x00a2fb90_copies_the_cells_and_leaves_the_stack_it_took_them_from() {
+        // A local 5 saved by the command, then raised to 6 by the script that goes on.
+        let script = Arc::new(Script::assemble(
+            "copied",
+            vec![
+                Op::Const(Value::Int(5)),
+                Op::StoreState {
+                    resume: 0x10,
+                    bp: 0,
+                    sp: 4,
+                },
+                Op::Jmp(8),
+                Op::Retn,
+                Op::Action {
+                    command: PRINT_OBJECT,
+                    args: 0,
+                },
+                Op::IncISp(-4),
+                Op::Retn,
+            ],
+        ));
+        let mut host = Recorder::default();
+        let mut machine = Machine::default();
+        machine.run(&script, &mut host).unwrap();
+        let saved = host.saved.pop().unwrap();
+        assert_eq!(
+            machine.stack(),
+            ints(&[6]),
+            "the stack keeps its cell, and goes on changing it"
+        );
+        assert_eq!(saved.locals, ints(&[5]), "the saved cell is its own");
+    }
+
+    #[test]
     fn stack_pop_command_0x00a2fd10_copies_the_cells_as_the_command_pops_them() {
         let setup = vec![Op::Const(Value::Int(5))];
         let (_, _, saved) = popped(setup, 0, 4, vec![], vec![Op::IncISp(-4)]);
