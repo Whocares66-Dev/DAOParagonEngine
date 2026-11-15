@@ -2207,6 +2207,10 @@ mod tests {
         sheathed: Vec<(Vec<i32>, f32)>,
         /// The use spot it finds for any placeable: none by default.
         spot: Option<Vec2>,
+        /// The radius the last use spot was asked with.
+        asked_radius: std::cell::Cell<Option<f32>>,
+        /// Whether it has the combat movement tree's strafe leaves.
+        strafes: bool,
     }
 
     impl CommandHost<()> for Bare {
@@ -2223,7 +2227,7 @@ mod tests {
             false
         }
         fn strafes(&self) -> bool {
-            false
+            self.strafes
         }
         fn has_clip(&self, _: i32) -> bool {
             false
@@ -2237,7 +2241,8 @@ mod tests {
         fn stop_left(&self, _: &World, _: u32) -> f32 {
             0.0
         }
-        fn use_spot(&self, _: &WalkGrid, _: &crate::Object, _: Vec3, _: f32, _: f32, _: bool) -> Option<Vec2> {
+        fn use_spot(&self, _: &WalkGrid, _: &crate::Object, _: Vec3, radius: f32, _: f32, _: bool) -> Option<Vec2> {
+            self.asked_radius.set(Some(radius));
             self.spot
         }
         fn jump_spot(&self, _: &WalkGrid, _: Vec3, _: f32, _: bool, _: &crate::SafeProbe) -> Option<Vec3> {
@@ -3135,6 +3140,54 @@ mod tests {
     #[test]
     fn use_object_start_0x00745920_sets_the_run_flag_of_its_walk() {
         assert!(crate::performing::run_flag(&use_of(1, 0.0)));
+    }
+
+    /// 0x007459D3 `SetFlag(2, 1)` on the walk's data: the move update's walk part (`GetFlag(2)` at 0x007A93F6, `JNZ
+    /// 0x007a9482`) does not ask `IsWithinCombatApproachRange` (0x006A8380) and clears the move target (`ClearMoveTarget`
+    /// 0x00742D30): a fighter walking to use an object beside its attack target, where the range would answer the target,
+    /// keeps no move target.
+    #[test]
+    fn use_object_start_0x00745920_a_uses_walk_takes_no_move_target() {
+        let at = Vec3::new(1.2, 0.0, 0.0);
+        let (mut w, c, _) = using(ObjectType::Item, at);
+        let area = w.get(c).unwrap().area;
+        let foe = w.add(ObjectType::Creature, "foe", "", area, Vec3::new(0.0, 1.0, 0.0));
+        w.get_mut(c).unwrap().creature.attack_target = Some(foe);
+        w.get_mut(c).unwrap().state.insert("combat_state", 1);
+        let mut grid = open_ground();
+        let mut host = Bare {
+            strafes: true,
+            ..Bare::default()
+        };
+        let mut now = 0.0;
+        while host.carrying.using.is_none() {
+            assert!(now < 2.5 && !w.finished(c), "the walk begins");
+            step_on(&mut w, &mut host, c, now, &mut grid);
+            now += 0.05;
+        }
+        assert_eq!(
+            crate::strafe::within_approach_range(&Functions::new(&mut w), c, at, false, false),
+            Some(foe),
+            "the range would answer the target"
+        );
+        host.controller.move_target = Some(foe);
+        step_on(&mut w, &mut host, c, now, &mut grid);
+        assert!(!w.finished(c), "the walk is under way");
+        assert_eq!(host.controller.move_target, None);
+    }
+
+    /// 0x0074597A..0x00745A02: the walk's float 3 is the user's PersonalSpace (its slot 0x9C, `CCCreature::PersonalSpace`
+    /// 0x006A21A0), the radius `ApproachMelee` asks the placeable's use spot with (its slot 0x98 at 0x007AA64E).
+    #[test]
+    fn use_object_start_0x00745920_asks_the_use_spot_with_the_users_personal_space() {
+        let (mut w, c, _) = use_fixture(ObjectType::Creature, Vec3::new(3.0, 0.0, 0.0), |t| use_of(t, 0.0));
+        let mut host = Bare {
+            spot: Some(Vec2::new(2.0, 0.0)),
+            ..Bare::default()
+        };
+        step_on(&mut w, &mut host, c, 0.0, &mut open_ground());
+        let space = crate::per_space(&Functions::new(&mut w), c);
+        assert_eq!(host.asked_radius.get(), Some(space));
     }
 
     /// 0x007459A5: the use's walk is made on fresh data (`CDataArrays::CDataArrays`), its float 5 never set, so a use's walk

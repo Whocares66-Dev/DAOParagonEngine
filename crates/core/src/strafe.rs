@@ -25,6 +25,14 @@ pub const APPROACH_HYSTERESIS: f32 = 0.25;
 /// The point the drive asks about is this far ahead along its facing (the float 0.1 at 0x007A8F00).
 pub const DRIVE_AHEAD: f32 = 0.1;
 
+/// Flag 2 of the data a command's walk runs on, where its start sets it: `Commands::UseObjectStart` (0x00745920) sets it on
+/// its sub-action 4's fresh data (`SetFlag(2, 1)` at 0x007459D3). The move update's walk part reads it each run (`GetFlag(2)`
+/// at 0x007A93F6): set, [`within_approach_range`] is not asked and the move target is cleared (`JNZ 0x007a9482`,
+/// `ClearMoveTarget` 0x00742D30), so a creature walking to use an object in combat does not strafe about its attack target.
+pub fn walk_takes_no_move_target(command: &crate::CommandData) -> bool {
+    command.kind == crate::USE_OBJECT
+}
+
 fn combat_state(world: &World, o: u32) -> i32 {
     world
         .get(o)

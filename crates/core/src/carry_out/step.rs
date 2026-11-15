@@ -671,11 +671,9 @@ fn in_the_way<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, here: V
     let Some(next) = w.path.get(w.next).copied() else {
         return false;
     };
-    let follow =
-        cx.f.world
-            .get(object)
-            .and_then(|o| o.current.as_ref())
-            .is_some_and(|c| c.flag(in_way::FLAG_FOLLOW));
+    let current = cx.f.world.get(object).and_then(|o| o.current.as_ref());
+    let follow = current.is_some_and(|c| c.flag(in_way::FLAG_FOLLOW));
+    let no_move_target = current.is_some_and(crate::strafe::walk_takes_no_move_target);
     let in_combat = approach::is_in_combat(cx.f.world, object);
     let strafes = host.strafes();
     let mut blocked = host.parts().0.blocked;
@@ -702,8 +700,11 @@ fn in_the_way<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, here: V
     }
     // The move update's walk part takes the attack target as the move target where it is within the approach range of the
     // move's goal (0x007A9430: `IsWithinCombatApproachRange` with the goal, the facing not checked), else clears it; a creature
-    // with the strafe clips only.
-    if strafes {
+    // with the strafe clips only. A walk whose data has flag 2 set (a use's) is not asked and clears it (0x007A93F6, `JNZ
+    // 0x007a9482`).
+    if no_move_target {
+        w.clear_move_target();
+    } else if strafes {
         let goal = w.path.last().copied().unwrap_or(here);
         let target = crate::strafe::within_approach_range(&f, object, goal, false, w.move_target.is_some());
         w.take_move_target(target);
@@ -1444,6 +1445,15 @@ fn begin_other<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, comman
 /// (0x00746F00) adds sub-action 4 where the target's slot 0x24 (its placeable cast) is not null, ApproachMelee, which asks the
 /// placeable's use spot (its slot 0x98, `GetUseSpot` 0x0074F240) and ends on slot 33's arrival; no sub-action 21 follows it,
 /// so nothing is used.
+///
+/// `Commands::UseObjectStart` (0x00745920) builds the use's walk on fresh data, not the command's: object 0 the target, flag 1
+/// (the run, [`run_flag`]), flag 2 (no move target, [`crate::strafe::walk_takes_no_move_target`]), floats 0 and 1 at 0 and
+/// float 3 the user's PersonalSpace (its slot 0x9C), so the command's float 5 arms no countdown. A user that is no creature
+/// (its slot 0x10 cast null, `JZ 0x00745a30`) gets sub-action 21 alone: the use from where it stands.
+/// Not kept: the walk's int 2 (`GetMovementMode` 0x00745250, stored at 0x00745A1B), which only ApproachMelee's first run
+/// reads for its `SetWeaponState` (0x007AA76E), a part of that handler [`step_search`] does not model for any walk; the
+/// null user's answer 0 (`JZ 0x00745a78`), which `CSCommandHandler::Start` (0x00742DA0) never passes; and the data's
+/// allocations and their nulls (`operator_new` 0x0074598F, 0x00745A32), as the data is values here.
 fn begin_use<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, command: &CommandData) {
     let (object, now) = (cx.object, cx.now);
     let uses = command.kind == USE_OBJECT;
