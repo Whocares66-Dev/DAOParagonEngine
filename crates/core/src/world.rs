@@ -9741,6 +9741,77 @@ mod tests {
         assert_eq!(w.tagged("same"), want);
     }
 
+    /// `CCModule::FindTagIndex` 0x005FF370 compares the tag unit by unit, an exact `CMP DX, word ptr [ECX]` (0x005FF3FB):
+    /// a tag in another case is another tag.
+    #[test]
+    fn find_tag_index_0x005ff370_the_tag_is_compared_case_sensitively() {
+        let mut w = World::default();
+        let m = w.module();
+        let o = w.add(ObjectType::Placeable, "Chest", "", m, Vec3::ZERO);
+        assert_eq!(w.by_tag("Chest", 0), Some(o));
+        assert_eq!(w.by_tag("chest", 0), None);
+        assert_eq!(w.by_tag("CHEST", 0), None);
+    }
+
+    /// `CCModule::FindTagIndex` 0x005FF370 answers the lower bound of the tag: the callers' walk from it finds every object of
+    /// the tag and no other.
+    #[test]
+    fn find_tag_index_0x005ff370_every_object_of_the_tag_is_found_and_no_other() {
+        let mut w = World::default();
+        let m = w.module();
+        let a = w.add(ObjectType::Placeable, "b", "", m, Vec3::ZERO);
+        w.add(ObjectType::Placeable, "a", "", m, Vec3::ZERO);
+        let b = w.add(ObjectType::Placeable, "b", "", m, Vec3::ZERO);
+        w.add(ObjectType::Placeable, "c", "", m, Vec3::ZERO);
+        w.add(ObjectType::Placeable, "bb", "", m, Vec3::ZERO);
+        let mut found = w.tagged("b");
+        found.sort_unstable();
+        let mut want = vec![a, b];
+        want.sort_unstable();
+        assert_eq!(found, want);
+    }
+
+    /// `CCModule::SetNamedSlot` 0x00602650 inserts at `FindTagIndex`'s (0x005FF370) lower bound, before every entry of the
+    /// same tag: the newest registration comes first, and a SetTag to the same tag brings an object to the front.
+    #[test]
+    fn find_tag_index_0x005ff370_the_newest_registration_of_a_tag_comes_first() {
+        let mut w = World::default();
+        let m = w.module();
+        let first = w.add(ObjectType::Placeable, "same", "", m, Vec3::ZERO);
+        let second = w.add(ObjectType::Placeable, "same", "", m, Vec3::ZERO);
+        assert_eq!(w.tagged("same"), vec![second, first]);
+        w.retag(first, "same");
+        assert_eq!(w.tagged("same"), vec![first, second]);
+        assert_eq!(w.by_tag("same", 0), Some(first));
+        assert_eq!(w.by_tag("same", 1), Some(second));
+        assert_eq!(w.by_tag("same", 2), None);
+    }
+
+    /// `CCModule::FindTagIndex` 0x005FF370 over an index with no entry of the tag (or an empty one, answered 0 at
+    /// 0x005FF3AD): the walk finds nothing.
+    #[test]
+    fn find_tag_index_0x005ff370_a_tag_no_entry_has_finds_nothing() {
+        let mut w = World::default();
+        assert!(w.tagged("nobody").is_empty());
+        let m = w.module();
+        w.add(ObjectType::Placeable, "somebody", "", m, Vec3::ZERO);
+        assert!(w.tagged("nobody").is_empty());
+        assert_eq!(w.by_tag("nobody", 0), None);
+    }
+
+    /// The index holds a tag cut to its first `TAG_INDEX_UNITS` units and GetObjectByTag (0x005FF450) cuts the asked one the
+    /// same before `FindTagIndex` (0x005FF370): tags agreeing in those units find the same objects.
+    #[test]
+    fn find_tag_index_0x005ff370_only_the_first_64_units_are_compared() {
+        let mut w = World::default();
+        let m = w.module();
+        let stem = "x".repeat(TAG_INDEX_UNITS);
+        let o = w.add(ObjectType::Placeable, &format!("{stem}a"), "", m, Vec3::ZERO);
+        assert_eq!(w.by_tag(&format!("{stem}b"), 0), Some(o));
+        assert_eq!(w.by_tag(&stem, 0), Some(o));
+        assert_eq!(w.by_tag(&stem[1..], 0), None);
+    }
+
     /// `~CCItem` 0x00755F60 ends in `~CCObject` (0x0069A140, CALL 0x00756251): the item is gone and reported destroyed.
     #[test]
     fn cc_item_destructor_0x00755f60_the_item_is_gone_and_reported() {
