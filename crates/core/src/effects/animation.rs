@@ -931,6 +931,87 @@ mod tests {
         assert_eq!(top_animation_effect(o).map(|e| e.id), Some(3));
     }
 
+    /// A creature listing `effects`, in order, for `FindTopAnimationEffect` (0x00A64640) to scan.
+    fn listing(effects: Vec<EffectData>) -> (World, u32) {
+        let mut world = World::default();
+        let holder = world.add(crate::ObjectType::Creature, "h", "", 0, Vec3::ZERO);
+        world.get_mut(holder).unwrap().effects = effects;
+        (world, holder)
+    }
+
+    /// The id of the top `FindTopAnimationEffect` (0x00A64640) answers over `effects`.
+    fn top_id(effects: Vec<EffectData>) -> Option<i32> {
+        let (world, holder) = listing(effects);
+        top_animation_effect(world.get(holder).unwrap()).map(|e| e.id)
+    }
+
+    /// `FindTopAnimationEffect` (0x00A64640, `CMP ECX, EAX; JLE` at 0x00A646BA): the highest priority is the top wherever it
+    /// stands, an earlier effect taking it from a later one only at a strictly greater priority.
+    #[test]
+    fn find_top_animation_effect_0x00a64640_answers_the_highest_priority() {
+        assert_eq!(top_id(vec![shown(1, LOOPS, 9), shown(2, LOOPS, 3)]), Some(1));
+        assert_eq!(top_id(vec![shown(1, LOOPS, 3), shown(2, LOOPS, 9)]), Some(2));
+        assert_eq!(
+            top_id(vec![shown(1, LOOPS, 3), shown(2, LOOPS, 9), shown(3, LOOPS, 5)]),
+            Some(2)
+        );
+    }
+
+    /// 0x00A64661 to 0x00A646CD: the scan runs from the back and keeps the first of equals it meets, so the latest listed of
+    /// equal priority is the top.
+    #[test]
+    fn find_top_animation_effect_0x00a64640_takes_the_latest_of_equals() {
+        assert_eq!(
+            top_id(vec![shown(1, LOOPS, 5), shown(2, LOOPS, 5), shown(3, LOOPS, 2)]),
+            Some(2)
+        );
+        assert_eq!(
+            top_id(vec![shown(1, LOOPS, 5), shown(2, LOOPS, 5), shown(3, LOOPS, 5)]),
+            Some(3)
+        );
+    }
+
+    /// `TEST EAX, EAX; JLE` at 0x00A6469E: a priority of 0 or below is never the top, so a list of only those has none
+    /// (EBP 0 returned at 0x00A646D1); a type of 12 and up with no animation has priority 0 whatever it stores (0x00A65395).
+    #[test]
+    fn find_top_animation_effect_0x00a64640_passes_over_priorities_below_1() {
+        assert_eq!(top_id(vec![shown(1, LOOPS, 0), shown(2, LOOPS, -4)]), None);
+        assert_eq!(
+            top_id(vec![shown(1, LOOPS, 1), shown(2, LOOPS, -4), shown(3, LOOPS, 0)]),
+            Some(1)
+        );
+        assert_eq!(top_id(vec![shown(1, LOOPS, 2), shown(2, 0, 9)]), Some(1));
+        assert_eq!(top_id(vec![]), None);
+    }
+
+    /// `GetAnimationPriority` (0x00A65380, `MOV EAX, 0x3e7` at 0x00A65386): a death-duration effect ranks at 999 whatever it
+    /// stores, above a later paralysis' 998.
+    #[test]
+    fn find_top_animation_effect_0x00a64640_ranks_a_death_above_a_paralysis() {
+        let death = EffectData {
+            duration_type: DURATION_DEATH,
+            ..shown(1, LOOPS, 0)
+        };
+        let paralysis = EffectData {
+            id: 2,
+            kind: TYPE_PARALYZE,
+            priority: PARALYZE_PRIORITY,
+            ..EffectData::default()
+        };
+        assert_eq!(DEATH_PRIORITY, PARALYZE_PRIORITY + 1);
+        assert_eq!(top_id(vec![death, paralysis]), Some(1));
+    }
+
+    /// The scan (0x00A64670 to 0x00A646CD) tests no effect's validity: an invalid effect of the highest priority is the top.
+    #[test]
+    fn find_top_animation_effect_0x00a64640_counts_an_invalid_effect() {
+        let invalid = EffectData {
+            invalid: true,
+            ..shown(2, LOOPS, 9)
+        };
+        assert_eq!(top_id(vec![shown(1, LOOPS, 5), invalid]), Some(2));
+    }
+
     /// `General::SafePointer::Get` (0x004621C0) returns the null it holds untested: a list with no top gives none.
     #[test]
     fn safe_pointer_get_0x004621c0_gives_none_where_the_list_has_no_top() {
