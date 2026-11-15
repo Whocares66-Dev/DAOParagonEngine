@@ -4068,6 +4068,48 @@ mod tests {
         }
     }
 
+    /// Runs GetAutoLevelFollowers on a machine holding `stack` (its last cell on top), as the exe's handler is entered.
+    fn auto_level_on(w: &mut World, stack: &[Value]) -> (Result<(), String>, Vec<Value>) {
+        let mut m = Machine::default();
+        for v in stack {
+            m.push(v.clone());
+        }
+        let r = crate::vm::machine::Host::call(&mut crate::Functions::new(w), &mut m, GET_AUTO_LEVEL_FOLLOWERS, 0);
+        (r, m.stack().to_vec())
+    }
+
+    /// 0x00666322: nothing is popped; one int is pushed over what the stack holds.
+    #[test]
+    fn get_auto_level_followers_0x00666300_pops_nothing_and_pushes_one_int() {
+        let mut w = World::default();
+        let (r, stack) = auto_level_on(&mut w, &[I(7), I(8)]);
+        assert_eq!(r, Ok(()));
+        assert_eq!(stack, [I(7), I(8), I(0)]);
+    }
+
+    /// 0x00666313, 0x0066631E: the party's AutoLevelDefault byte (+0x84), zero-extended: 1 set, 0 clear.
+    #[test]
+    fn get_auto_level_followers_0x00666300_pushes_the_auto_level_default() {
+        let mut w = World::default();
+        w.party_state.auto_level_default = false;
+        assert_eq!(auto_level_on(&mut w, &[]).1, [I(0)]);
+        w.party_state.auto_level_default = true;
+        assert_eq!(auto_level_on(&mut w, &[]).1, [I(1)]);
+    }
+
+    /// Each call reads the byte then: a change between calls is answered by the next, and a call changes nothing.
+    #[test]
+    fn get_auto_level_followers_0x00666300_follows_each_change() {
+        let mut w = World::default();
+        let hero = w.hero();
+        for on in [true, false, true] {
+            w.party_state.auto_level_default = on;
+            assert_eq!(call(&mut w, hero, GET_AUTO_LEVEL_FOLLOWERS, &[]), [I(on.into())]);
+            assert_eq!(call(&mut w, hero, GET_AUTO_LEVEL_FOLLOWERS, &[]), [I(on.into())]);
+            assert_eq!(w.party_state.auto_level_default, on);
+        }
+    }
+
     /// `CCParty::Load` calls it with the saved leader (0x00637EDD): the leader, its place at the head of the active list and
     /// the talk gender are the function's, the gender set for a male leader too.
     #[test]
