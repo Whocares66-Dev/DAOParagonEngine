@@ -718,12 +718,15 @@ impl Functions<'_> {
             super::animation::s_effects_holder_on_sync_effect_removed(self.world, self.data, holder, &mut e);
         }
         self.world.remove_native_numbers(holder, &e);
+        // The handle (+0x74) as the handler or the raise left it: a visual `RaiseRemoveEffect` stopped (0x007A08C0) is -1 now.
+        let mut pictured = false;
         if let Some(o) = self.world.get_mut(holder) {
+            pictured = o.effects.iter().any(|x| x.id == id && had_picture(x));
             while let Some(at) = o.effects.iter().position(|x| x.id == id) {
                 super::animation::remove_effect(o, at); // CALL 0x0079F67C (`EffectList::RemoveEffect`)
             }
         }
-        if had_picture(&e) {
+        if pictured {
             stop_picture(self.world, holder, id); // the removal's stop of the picture (EndEffect's RemoveEffect, CALL 0x007A0AB4)
         }
         crate::creature_update::mark_effects_dirty(self.world, holder); // the holder's slot 0x34 (0x0069EB30)
@@ -748,13 +751,19 @@ impl Functions<'_> {
     }
 
     /// `EffectsManager::RaiseRemoveEffect` (0x007A0840): the event raised for a type the manager has no handler for (the death
-    /// effect's own handler, 0x007A1410, raises it as well), unless the holder's events byte is off (+4, 0x007A0852).
+    /// effect's own handler, 0x007A1410, raises it as well): REMOVE_EFFECT run unless the holder's events byte is off (+4,
+    /// 0x007A0874), then, events or not, the effect's visual stopped (`RemoveVisualEffect` 0x007A0150, CALL at 0x007A08C0).
     pub(super) fn raise_remove_effect(&mut self, holder: u32, e: &EffectData, events: bool) {
-        if events && (!has_handler(e.kind) || e.kind == TYPE_DEATH) {
+        // RemoveEffect's dispatch (0x007A0950): a type with a handler other than the death effect's does not come here.
+        if has_handler(e.kind) && e.kind != TYPE_DEATH {
+            return;
+        }
+        if events {
             self.world.effect_events.removing.push((holder, e.id));
             self.raise_effect_event(EVENT_REMOVE, holder, e);
             self.world.effect_events.removing.retain(|&r| r != (holder, e.id));
         }
+        remove_visual_effect(self.world, holder, e.id); // CALL 0x007A0150
     }
 
     /// The death effect's removal putting a creature's crust back (`EffectsManager::RemoveDeathEffectHandler` 0x007A1410, after

@@ -2704,6 +2704,108 @@ fn raise_apply_effect_0x0079fe90_with_the_events_off_raises_nothing_and_still_st
     assert_eq!(world.get(d).unwrap().effects[0].engine.ints.get(2), Some(&0));
 }
 
+/// Runs `RaiseRemoveEffect` (0x007A0840) on `holder`'s listed effect `id` with the holder's events byte `events`; the scripts' log.
+fn raise_remove(world: &mut World, holder: u32, id: i32, events: bool) -> Vec<String> {
+    let e = world
+        .get(holder)
+        .and_then(|o| o.effects.iter().find(|e| e.id == id))
+        .cloned()
+        .unwrap();
+    let mut scripts = table();
+    let mut f = Functions::new(world);
+    f.scripts = Some(&mut scripts);
+    f.raise_remove_effect(holder, &e, events);
+    std::mem::take(&mut f.log)
+}
+
+/// `RaiseRemoveEffect` (0x007A0840) with the events byte (+4) on: REMOVE_EFFECT (0x22, at 0x007A08A6) runs on the holder's own
+/// script (slot 0x28, 0x007A08BA), the effect its effect 0 (`SetEffect(0, effect)` 0x007A08AD).
+#[test]
+fn raise_remove_effect_0x007a0840_runs_remove_effect_on_the_holders_script() {
+    let mut world = World::default();
+    let c = creature(&mut world, "keeper");
+    hold_started_visual(&mut world, c, SCRIPTED_TYPE, FIRST_ID);
+    let log = raise_remove(&mut world, c, FIRST_ID, true);
+    assert_eq!(log.len(), 5, "one event: {log:?}");
+    assert_eq!(log[0], EVENT_REMOVE.to_string());
+    assert_eq!(log[1], SCRIPTED_TYPE.to_string(), "the effect is the event's");
+    assert_eq!(log[3], FIRST_ID.to_string());
+}
+
+/// With the events byte clear (JZ at 0x007A0878) no REMOVE_EFFECT is raised: the holder's script does not run.
+#[test]
+fn raise_remove_effect_0x007a0840_with_the_events_off_raises_nothing() {
+    let mut world = World::default();
+    let c = creature(&mut world, "keeper");
+    hold_started_visual(&mut world, c, SCRIPTED_TYPE, FIRST_ID);
+    let log = raise_remove(&mut world, c, FIRST_ID, false);
+    assert!(log.is_empty(), "no event: {log:?}");
+}
+
+/// Events or not, `RemoveVisualEffect` (0x007A0150, CALL at 0x007A08C0) follows: the visual made is stopped and handed to the host,
+/// and the effect stays listed and valid.
+#[test]
+fn raise_remove_effect_0x007a0840_stops_the_visual_with_the_events_on_or_off() {
+    for events in [true, false] {
+        let mut world = World::default();
+        let c = creature(&mut world, "keeper");
+        hold_started_visual(&mut world, c, SCRIPTED_TYPE, FIRST_ID);
+        raise_remove(&mut world, c, FIRST_ID, events);
+        assert_eq!(world.pictures.stops, [(c, FIRST_ID, false)], "events {events}");
+        let effects = &world.get(c).unwrap().effects;
+        assert_eq!(effects.len(), 1);
+        assert!(effects[0].visual_stopped && !effects[0].invalid);
+    }
+}
+
+/// An effect with no visual made (+0x74 -1, JZ at 0x007A0162) has nothing stopped; its event is still raised.
+#[test]
+fn raise_remove_effect_0x007a0840_leaves_an_effect_with_no_visual_made() {
+    let mut world = World::default();
+    let c = creature(&mut world, "keeper");
+    let mut e = held(SCRIPTED_TYPE, DURATION_PERMANENT, 0, c, FIRST_ID);
+    e.engine.ints = vec![0, 0, 0];
+    world.get_mut(c).unwrap().effects.push(e);
+    let log = raise_remove(&mut world, c, FIRST_ID, true);
+    assert_eq!(log.first(), Some(&EVENT_REMOVE.to_string()));
+    assert!(world.pictures.stops.is_empty());
+    assert!(!world.get(c).unwrap().effects[0].visual_stopped);
+}
+
+/// `RemoveAllEffects` (0x007A1710: events off, keep byte on) runs `RemoveEffect` (0x007A08E0) on a scripted type, which reaches
+/// `RaiseRemoveEffect` (0x007A0975): no event, but its visual is stopped at once (keep byte, 0x007A0169) and the effect stays.
+#[test]
+fn raise_remove_effect_0x007a0840_remove_all_effects_stops_a_scripted_visual_at_once() {
+    let mut world = World::default();
+    let c = creature(&mut world, "keeper");
+    hold_started_visual(&mut world, c, SCRIPTED_TYPE, FIRST_ID);
+    let mut scripts = table();
+    let mut f = Functions::new(&mut world);
+    f.scripts = Some(&mut scripts);
+    f.remove_all_effects_keep(c);
+    assert!(f.log.is_empty(), "no event: {:?}", f.log);
+    assert_eq!(world.pictures.stops, [(c, FIRST_ID, true)]);
+    let effects = &world.get(c).unwrap().effects;
+    assert_eq!(effects.len(), 1);
+    assert!(effects[0].visual_stopped && !effects[0].invalid);
+}
+
+/// An effect ended (`EndEffect` 0x007A0A90 -> `RemoveEffect` 0x007A08E0 -> `RaiseRemoveEffect`): the raise stops its visual and puts
+/// the handle back to -1, so the removal's own stop finds none: the host is handed one stop, after the event.
+#[test]
+fn raise_remove_effect_0x007a0840_an_ended_effects_visual_is_stopped_once() {
+    let mut world = World::default();
+    let c = creature(&mut world, "keeper");
+    hold_started_visual(&mut world, c, SCRIPTED_TYPE, FIRST_ID);
+    let mut scripts = table();
+    let mut f = Functions::new(&mut world);
+    f.scripts = Some(&mut scripts);
+    f.remove_effect(c, FIRST_ID);
+    assert_eq!(f.log.first(), Some(&EVENT_REMOVE.to_string()));
+    assert_eq!(world.pictures.stops, [(c, FIRST_ID, false)]);
+    assert!(world.get(c).unwrap().effects.is_empty());
+}
+
 /// `CCObject::RunEventScript`adjustor{112}'` (0x0069A130, the holder's slot 0x28): an effect event raised through an object's
 /// effects holder runs on the object that owns the holder (ADD ECX, -0x70, then `RunEventScript` 0x00698960), on that object's
 /// own script and not on the effect creator's. The event goes on unchanged, its effect 0 the effect.
