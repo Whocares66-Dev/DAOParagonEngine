@@ -942,8 +942,12 @@ impl FloatyLayer {
                     let (Some(d), Some(t)) = (w.get(damager), w.get(target)) else {
                         continue;
                     };
+                    // `ScriptCommand::SIGNALDAMAGE` (0x00662310): the target's in-party byte (+0x4F8, 0x0066237C), the damager's
+                    // cached IsHostile byte (+0x4E8, 0x0066238B: [`crate::is_hostile`], as the layer's `OnSignalDamage` reads
+                    // it, not the group hostility worked out now), the target on screen (0x006623A1) and the damager not
+                    // (0x006623B4).
                     if f.members().contains(&target)
-                        && hostile(f, damager)
+                        && crate::is_hostile(w, damager)
                         && f.on_screen(t.position)
                         && !f.on_screen(d.position)
                     {
@@ -3368,6 +3372,8 @@ mod tests {
         heights: HashMap<i32, f32>,
         /// The objects whose slot 0x19C (`CanGlow`) answers false; every other answers true.
         unlit: Vec<u32>,
+        /// The places `IsObjectOnScreen` refuses; every other is on the screen.
+        off_screen: Vec<Vec3>,
     }
 
     impl Frame for Host {
@@ -3395,8 +3401,8 @@ mod tests {
         fn distance(&self, _at: Vec3) -> f32 {
             10.0
         }
-        fn on_screen(&self, _at: Vec3) -> bool {
-            true
+        fn on_screen(&self, at: Vec3) -> bool {
+            !self.off_screen.contains(&at)
         }
         fn offscreen_indicator_position(&self, at: Vec3) -> (i32, i32) {
             (at.x as i32, at.z as i32)
@@ -3579,6 +3585,93 @@ mod tests {
             .filter(|f| f.owner == p && f.kind == Kind::Message)
             .count();
         assert_eq!(mine, 1, "one description at a time");
+    }
+
+    /// Where the damager of [`signal_damage_host`] stands: off the screen.
+    const DAMAGER_AT: Vec3 = Vec3::new(50.0, 0.0, 0.0);
+
+    /// A host whose party member (the target) is on the screen and whose creature (the damager) is off it, its cached
+    /// IsHostile byte set; every gate of `ScriptCommand::SIGNALDAMAGE` (0x00662310) passed.
+    fn signal_damage_host() -> (Host, u32, u32) {
+        let (mut h, ids) = host(2);
+        let (target, damager) = (ids[0], ids[1]);
+        crate::party::set_follower_state(&mut h.w, target, crate::party::ACTIVE);
+        h.members = vec![target];
+        h.w.get_mut(damager).unwrap().position = DAMAGER_AT;
+        h.off_screen = vec![DAMAGER_AT];
+        set_cached_hostile(&mut h, damager, true);
+        (h, target, damager)
+    }
+
+    fn set_cached_hostile(h: &mut Host, c: u32, hostile: bool) {
+        h.w.get_mut(c)
+            .unwrap()
+            .state
+            .insert(crate::combat::perception::IS_HOSTILE, i32::from(hostile));
+    }
+
+    /// SignalDamage (oDamager, oTarget) run by the hero's script and the layer taking what it asked: whether the damager's
+    /// arrow is there after.
+    fn signal(h: &mut Host, damager: u32, target: u32) -> bool {
+        use crate::vm::value::Value;
+        let hero = h.w.hero();
+        crate::combat::tests::call(
+            &mut h.w,
+            hero,
+            crate::vm::commands::SIGNAL_DAMAGE,
+            &[Value::Object(damager), Value::Object(target)],
+        );
+        let requests = std::mem::take(&mut h.w.interface.floaties);
+        let mut layer = FloatyLayer::default();
+        layer.requests_taken(&*h, &Choices::default(), requests);
+        layer.find(damager, Kind::Offscreen).is_some()
+    }
+
+    /// 0x006623C8: with every gate passed, the layer's SignalDamage (0x0063FB80) is given the damager, whose arrow is made.
+    #[test]
+    fn signaldamage_0x00662310_every_gate_passed_gives_the_damagers_arrow() {
+        let (mut h, target, damager) = signal_damage_host();
+        assert!(signal(&mut h, damager, target));
+    }
+
+    /// `JZ` at 0x00662389: a target whose in-party byte (+0x4F8) is clear gives no arrow.
+    #[test]
+    fn signaldamage_0x00662310_a_target_not_in_the_party_gives_no_arrow() {
+        let (mut h, target, damager) = signal_damage_host();
+        h.members.clear();
+        assert!(!signal(&mut h, damager, target));
+    }
+
+    /// `JZ` at 0x00662398: the damager's cached IsHostile byte (+0x4E8) decides, not its group's hostility now: a damager of
+    /// a group hostile to the party's with the byte clear gives none, one of the party's group with it set gives the arrow.
+    #[test]
+    fn signaldamage_0x00662310_the_damagers_cached_hostile_byte_decides() {
+        let (mut h, target, damager) = signal_damage_host();
+        h.w.get_mut(damager).unwrap().state.insert("group", 1);
+        set_cached_hostile(&mut h, damager, false);
+        assert!(crate::hostile_to_group(&h.w, crate::PARTY_GROUP, damager));
+        assert!(!signal(&mut h, damager, target), "byte clear");
+        h.w.get_mut(damager).unwrap().state.insert("group", crate::PARTY_GROUP);
+        set_cached_hostile(&mut h, damager, true);
+        assert!(!crate::hostile_to_group(&h.w, crate::PARTY_GROUP, damager));
+        assert!(signal(&mut h, damager, target), "byte set");
+    }
+
+    /// `JZ` at 0x006623AB: a target that is not on the screen (IsObjectOnScreen 0x007C4D20) gives no arrow.
+    #[test]
+    fn signaldamage_0x00662310_a_target_off_the_screen_gives_no_arrow() {
+        let (mut h, target, damager) = signal_damage_host();
+        let at = h.w.get(target).unwrap().position;
+        h.off_screen.push(at);
+        assert!(!signal(&mut h, damager, target));
+    }
+
+    /// `JNZ` at 0x006623BE: a damager on the screen gives no arrow.
+    #[test]
+    fn signaldamage_0x00662310_a_damager_on_the_screen_gives_no_arrow() {
+        let (mut h, target, damager) = signal_damage_host();
+        h.off_screen.clear();
+        assert!(!signal(&mut h, damager, target));
     }
 
     /// `CCParty::Remove` (0x006377E0) destroys the removed member's offscreen-indicator floaty (`RemoveFloaty` 0x0069E4C0 at
