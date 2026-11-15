@@ -656,6 +656,70 @@ fn removecommand_0x0066eb20_a_null_command_for_an_id_not_found_changes_nothing()
     assert_eq!(queue_ids(&w, c), [command(&w, &wait).id]);
 }
 
+/// GETCOMMANDTYPE (0x0066EBA0): the type byte (+2, read at 0x0066EBD4) each constructor wrote.
+#[test]
+fn getcommandtype_0x0066eba0_pushes_the_constructors_type() {
+    use crate::vm::commands::GET_COMMAND_TYPE;
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let wait = call(&mut w, c, COMMAND_WAIT, &[F(1.0)]).remove(0);
+    let attack = call(&mut w, c, COMMAND_ATTACK, &[O(c), I(0)]).remove(0);
+    let sheathe = call(&mut w, c, COMMAND_SHEATHE_WEAPONS, &[]).remove(0);
+    for (v, kind) in [(wait, WAIT), (attack, ATTACK), (sheathe, SHEATHING)] {
+        assert_eq!(call(&mut w, c, GET_COMMAND_TYPE, &[v]), [I(kind)]);
+    }
+}
+
+/// GETCOMMANDTYPE (0x0066EBA0): a null command skips the read (`JZ` at 0x0066EBD2) and pushes EBX's 0 (0x0066EBB0), as
+/// for a getter's null command and a handle to none.
+#[test]
+fn getcommandtype_0x0066eba0_a_null_command_pushes_0() {
+    use crate::vm::commands::GET_COMMAND_TYPE;
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let none = call(&mut w, c, GET_CURRENT_COMMAND, &[O(c)]).remove(0);
+    assert_eq!(call(&mut w, c, GET_COMMAND_TYPE, &[none]), [I(0)]);
+    let null = Value::Engine(Engine { kind: COMMAND, id: 0 });
+    assert_eq!(call(&mut w, c, GET_COMMAND_TYPE, &[null]), [I(0)]);
+}
+
+/// GETCOMMANDTYPE (0x0066EBA0): the command is popped (0x0066EBB8) and one int alone pushed (0x0066EBE1).
+#[test]
+fn getcommandtype_0x0066eba0_pops_the_command_and_pushes_one_int() {
+    use crate::vm::commands::GET_COMMAND_TYPE;
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let wait = call(&mut w, c, COMMAND_WAIT, &[F(2.0)]).remove(0);
+    let stack = call(&mut w, c, GET_COMMAND_TYPE, &[wait]);
+    assert_eq!(stack.len(), 1, "{stack:?}");
+    assert!(matches!(stack[0], I(_)), "{stack:?}");
+}
+
+/// GETCOMMANDTYPE (0x0066EBA0): the type is read off the handler's own copy, released at 0x0066EBFC: the script's
+/// command and its queued copy keep their type and data, and read the same again.
+#[test]
+fn getcommandtype_0x0066eba0_leaves_the_command_as_it_is() {
+    use crate::vm::commands::GET_COMMAND_TYPE;
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let wait = call(&mut w, c, COMMAND_WAIT, &[F(2.0)]).remove(0);
+    add(&mut w, c, &wait);
+    let before = command(&w, &wait);
+    for _ in 0..2 {
+        assert_eq!(
+            call(&mut w, c, GET_COMMAND_TYPE, std::slice::from_ref(&wait)),
+            [I(WAIT)]
+        );
+    }
+    assert_eq!(command(&w, &wait), before);
+    let queued = &w.get(c).unwrap().commands;
+    assert_eq!(queued.len(), 1);
+    assert_eq!(
+        (queued[0].id, queued[0].kind, queued[0].floats.clone()),
+        (before.id, WAIT, before.floats)
+    );
+}
+
 #[test]
 fn queue_indices_are_their_low_16_bits() {
     let mut w = World::default();
