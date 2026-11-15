@@ -5206,6 +5206,104 @@ mod tests {
             + from_spherical(FAR_RADIUS, cam.yaw, cam.far_pitch)
     }
 
+    /// A scene clear to a sphere of up to `PULL_RADIUS` and met by any larger one, its rays answering `rays_clear`.
+    struct Narrow {
+        rays_clear: bool,
+    }
+    impl Sweeps for Narrow {
+        fn camera_sweep(&self, _: Vec3, _: Vec3, _: f32, _: u32) -> Option<Vec3> {
+            None
+        }
+        fn ray_clear(&self, _: Vec3, _: Vec3, _: u32) -> bool {
+            self.rays_clear
+        }
+        fn sphere_clear(&self, _: Vec3, radius: f32, _: u32) -> bool {
+            radius <= PULL_RADIUS
+        }
+    }
+
+    /// `ReleaseBlockedTactical` (0x0076FBC3-0x0076FBCA): a view not blocked is not tested and its setting not touched,
+    /// even where the wide test would pass.
+    #[test]
+    fn release_blocked_tactical_not_blocked_does_nothing() {
+        let mut cam = Camera {
+            setting: 0.5,
+            ..tactical_zoom()
+        };
+        cam.release_blocked_tactical(Some(&Solid(false)));
+        assert_eq!((cam.setting, cam.view_blocked), (0.5, false));
+        let scene = Spheres::new(false);
+        cam.release_blocked_tactical(Some(&scene));
+        assert!(scene.asked.borrow().is_empty());
+    }
+
+    /// `ReleaseBlockedTactical` (0x0076FBD5): blocked and the wide test failing, the view stays blocked and the setting
+    /// where it was.
+    #[test]
+    fn release_blocked_tactical_stays_blocked_while_the_test_fails() {
+        let mut cam = Camera {
+            setting: 0.5,
+            view_blocked: true,
+            ..tactical_zoom()
+        };
+        cam.release_blocked_tactical(Some(&Solid(true)));
+        assert_eq!((cam.setting, cam.view_blocked), (0.5, true));
+    }
+
+    /// `ReleaseBlockedTactical` (0x0076FBD7-0x0076FBE1): blocked and the wide test passing, the flag is cleared and the
+    /// setting goes to the zoom's tactical end, -1 (+0x64).
+    #[test]
+    fn release_blocked_tactical_lets_go_to_the_tactical_end_once_clear() {
+        let mut cam = Camera {
+            setting: 0.5,
+            view_blocked: true,
+            ..tactical_zoom()
+        };
+        cam.release_blocked_tactical(Some(&Solid(false)));
+        assert_eq!((cam.setting, cam.view_blocked), (-1.0, false));
+    }
+
+    /// `ReleaseBlockedTactical` pushes 1 (0x0076FBCC): the test is the wide one, so a place clear only to the 0.25 m
+    /// sphere, or with the ray to the pivot met, does not release the view.
+    #[test]
+    fn release_blocked_tactical_asks_the_wide_test() {
+        for rays_clear in [true, false] {
+            let scene = Narrow { rays_clear };
+            let mut cam = Camera {
+                setting: 0.5,
+                view_blocked: true,
+                ..tactical_zoom()
+            };
+            assert!(cam.tactical_view_clear(Some(&scene), false), "rays {rays_clear}");
+            cam.release_blocked_tactical(Some(&scene));
+            assert_eq!((cam.setting, cam.view_blocked), (0.5, true), "rays {rays_clear}");
+        }
+        let scene = Spheres::new(false);
+        let mut cam = Camera {
+            view_blocked: true,
+            ..tactical_zoom()
+        };
+        cam.release_blocked_tactical(Some(&scene));
+        assert_eq!(
+            scene.asked.borrow().as_slice(),
+            &[(far_place(&cam), WIDE_SCALE * PULL_RADIUS, PULL_MASK)]
+        );
+    }
+
+    /// `IsTacticalViewClear` (0x0076F380) counts a level of rooms clear: a blocked view there is released whatever the
+    /// scene holds.
+    #[test]
+    fn release_blocked_tactical_in_a_level_of_rooms_lets_go() {
+        let mut cam = Camera {
+            setting: 0.5,
+            view_blocked: true,
+            room_level: true,
+            ..tactical_zoom()
+        };
+        cam.release_blocked_tactical(Some(&Solid(true)));
+        assert_eq!((cam.setting, cam.view_blocked), (-1.0, false));
+    }
+
     /// `CameraRig::IsSphereClear` (0x006C28B0) not wide: one sphere of 0.25 m (0x00AFF3E8) at the place it is given, under
     /// 0x1024 (0x006C28FB).
     #[test]
