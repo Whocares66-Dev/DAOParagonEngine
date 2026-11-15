@@ -1461,6 +1461,27 @@ mod recalculate_cost_tests {
         );
         assert_eq!(cost(&mut w, &data, item), 33 + 50);
     }
+
+    /// Lists of different lengths skip the properties and the cut, not the runes (`JNZ` at 0x00755526 lands on the
+    /// runes' loop at 0x00755644).
+    #[test]
+    fn a_runes_cost_is_added_where_the_lists_differ_in_length() {
+        let data = Tables::new();
+        let mut w = World::default();
+        let rune = add_item(&mut w, &Spec::default());
+        w.get_mut(rune).unwrap().item.as_mut().unwrap().value = 50;
+        let item = add_item(
+            &mut w,
+            &Spec {
+                base: ARROWS,
+                cost: 100,
+                properties: &[PROP_A],
+                powers: &[],
+                runes: &[rune],
+            },
+        );
+        assert_eq!(cost(&mut w, &data, item), 100 + 50);
+    }
 }
 
 #[cfg(test)]
