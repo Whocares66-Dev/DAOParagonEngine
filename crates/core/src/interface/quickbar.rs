@@ -2266,21 +2266,6 @@ mod tests {
             let ran = machine.run(&script, &mut f).is_ok();
             (ran, machine.stack().to_vec())
         }
-
-        /// An item of `ability` with `tag` and template `resref` in the hero's pack.
-        fn pack_item(&mut self, ability: i32, tag: &str, resref: &str) -> u32 {
-            let item = self.w.add(ObjectType::Item, tag, resref, OBJECT_INVALID, Vec3::ZERO);
-            let mut data = ItemData::of(&ItemTemplate {
-                stack: 1,
-                ..Default::default()
-            });
-            data.ability = ability;
-            data.owner = self.w.pack_of(self.hero);
-            self.w.get_mut(item).unwrap().item = Some(data);
-            let pack = self.w.pack_of(self.hero);
-            self.w.get_mut(pack).unwrap().inventory.push(item);
-            item
-        }
     }
 
     /// `ScriptCommand::SETQUICKSLOT` 0x0066B690 pops the object, the slot, the ability and the tag in that order
