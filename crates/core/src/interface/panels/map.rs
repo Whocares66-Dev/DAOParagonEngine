@@ -21,6 +21,24 @@ pub struct AreaMap {
     pub pixels: (f32, f32),
 }
 
+/// `CCWayPoint::UpdateMapNoteList` (0x007C4370): whether a waypoint stands in the map note list
+/// (`MapNoteList::GetMapNotes` 0x007C4300). The waypoint is put in it (once: `Core::VectorIndexOf` 0x0063C4B0, pushed only on
+/// -1) when it has a map note (+0x440), the note is enabled (+0x444), its area (+0x254) is not -1 and is the controlled
+/// creature's (`CClientExoApp::GetControlledCreatureAreaId` 0x005D5CD0, -1 with none controlled); else it is taken out
+/// (`Core::VectorRemoveValue` 0x004E9640). Its callers (`Load` 0x007C4520, `RequestAILevelUpdate` 0x007C4910,
+/// `ForScript_SetMapPinState` 0x007C4930) run it each time one of these changes, so the list is this rule over the waypoints,
+/// read where it is shown. The call through the list's slot +0x24 after is `Stub::ReturnZero` (0x004137B0).
+pub fn update_map_note_list(world: &World, waypoint: u32) -> bool {
+    let Some(o) = world.get(waypoint).filter(|o| o.kind == crate::ObjectType::Waypoint) else {
+        return false;
+    };
+    let flag = |key: &str| o.state.get(key).copied().unwrap_or(0) != 0;
+    flag("has_map_note")
+        && flag("map_note_enabled")
+        && o.area != crate::OBJECT_INVALID
+        && o.area == crate::controlled_area(world)
+}
+
 /// The tooltip and active mark of a plot destination's pins (`Journal::RebuildPlotDestinations` 0x006F20E0): `root` gives a
 /// GUID's root plot (`PlotManager::GetRootPlotResRef` 0x0075F160 and `GetRootPlotName` 0x0075EE60: its name string and resref,
 /// u32::MAX and "" where it has none). Index 0 sets the tooltip to its root's name text whether or not a plot is found
@@ -1203,6 +1221,98 @@ mod tests {
         w.get_mut(hero).unwrap().area = area;
         w.journal.marked = "quest".to_owned();
         (w, area)
+    }
+
+    use super::update_map_note_list;
+
+    /// A waypoint in an area with its HasMapNote (+0x440) and MapNoteEnabled (+0x444) flags.
+    fn waypoint(w: &mut World, area: u32, has: i32, enabled: i32) -> u32 {
+        let id = w.add(ObjectType::Waypoint, "wp", "wp", area, Vec3::ZERO);
+        let o = w.get_mut(id).unwrap();
+        o.state.insert("has_map_note", has);
+        o.state.insert("map_note_enabled", enabled);
+        id
+    }
+
+    /// 0x007C4374-0x007C439F, then the push at 0x007C43CB: a noted, enabled waypoint in the controlled creature's area is listed.
+    #[test]
+    fn update_map_note_list_lists_an_enabled_note_in_the_controlled_area() {
+        let (mut w, area) = plot_world();
+        let wp = waypoint(&mut w, area, 1, 1);
+        assert!(update_map_note_list(&w, wp));
+    }
+
+    /// JZ at 0x007C437C: no map note is no listing, whatever the enabled flag says.
+    #[test]
+    fn update_map_note_list_drops_a_waypoint_with_no_note() {
+        let (mut w, area) = plot_world();
+        let wp = waypoint(&mut w, area, 0, 1);
+        assert!(!update_map_note_list(&w, wp));
+    }
+
+    /// JZ at 0x007C4385: a disabled note is not listed.
+    #[test]
+    fn update_map_note_list_drops_a_disabled_note() {
+        let (mut w, area) = plot_world();
+        let wp = waypoint(&mut w, area, 1, 0);
+        assert!(!update_map_note_list(&w, wp));
+    }
+
+    /// JNZ at 0x007C439F: a note in another area than the controlled creature's is not listed.
+    #[test]
+    fn update_map_note_list_drops_a_note_in_another_area() {
+        let (mut w, _) = plot_world();
+        let elsewhere = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
+        let wp = waypoint(&mut w, elsewhere, 1, 1);
+        assert!(!update_map_note_list(&w, wp));
+    }
+
+    /// 0x007C438D-0x007C4390: a waypoint whose area is -1 is not listed, even with nothing controlled (the controlled area
+    /// -1 too, `GetControlledCreatureAreaId` 0x005D5CD0).
+    #[test]
+    fn update_map_note_list_drops_a_note_in_area_minus_one_with_none_controlled() {
+        let (mut w, _) = plot_world();
+        w.party_state.selection.clear();
+        assert_eq!(crate::controlled_area(&w), OBJECT_INVALID);
+        let wp = waypoint(&mut w, OBJECT_INVALID, 1, 1);
+        assert!(!update_map_note_list(&w, wp));
+    }
+
+    /// 0x005D5CD0: the area compared is the controlled creature's, not the hero's: with a companion in another area
+    /// selected, the notes of that area are listed and the hero's are not.
+    #[test]
+    fn update_map_note_list_follows_the_controlled_creature_not_the_hero() {
+        let (mut w, area) = plot_world();
+        let elsewhere = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
+        let companion = w.add(ObjectType::Creature, "c", "c", elsewhere, Vec3::ZERO);
+        w.party_state.selection = vec![companion];
+        assert_eq!(crate::controlled_area(&w), elsewhere);
+        let there = waypoint(&mut w, elsewhere, 1, 1);
+        let here = waypoint(&mut w, area, 1, 1);
+        assert!(update_map_note_list(&w, there));
+        assert!(!update_map_note_list(&w, here));
+    }
+
+    /// The list holds CCWayPoints alone: a placeable carrying the same flags in the controlled area is not a map note.
+    #[test]
+    fn update_map_note_list_holds_waypoints_alone() {
+        let (mut w, area) = plot_world();
+        let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        let o = w.get_mut(p).unwrap();
+        o.state.insert("has_map_note", 1);
+        o.state.insert("map_note_enabled", 1);
+        assert!(!update_map_note_list(&w, p));
+    }
+
+    /// 0x007C43BF-0x007C43C2: pushed only where VectorIndexOf gives -1, so the list read over the world holds each waypoint
+    /// once, however often it was updated.
+    #[test]
+    fn update_map_note_list_lists_a_waypoint_once() {
+        let (mut w, area) = plot_world();
+        let wp = waypoint(&mut w, area, 1, 1);
+        assert!(update_map_note_list(&w, wp) && update_map_note_list(&w, wp));
+        let listed: Vec<u32> = w.ids().into_iter().filter(|&id| update_map_note_list(&w, id)).collect();
+        assert_eq!(listed, [wp]);
     }
 
     fn rebuild(w: &World, plot_assist: bool) -> Vec<(u32, String, bool)> {

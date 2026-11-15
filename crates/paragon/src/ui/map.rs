@@ -473,8 +473,8 @@ pub(crate) fn object_name(
 /// - Plot destinations (0x006F20E0): for each tag the journal's destination map holds (0x0075F7E0 adds a flag's
 ///   PlotAssistList), its objects in the area and in the world; the tooltip is the name of the first plot naming the tag or of
 ///   the journal's active one, which makes it an active destination. PlotAssist on only.
-/// - Map notes (`CCWayPoint::UpdateMapNoteList` 0x007C4370): the waypoints with HasMapNote and MapNoteEnabled in the area; the
-///   pin's picture is the Icon of the waypointtypes row (table 106) of the note's type.
+/// - Map notes (`CCWayPoint::UpdateMapNoteList` 0x007C4370, [`paragon_core::panels::map::update_map_note_list`]): the waypoints
+///   with HasMapNote and MapNoteEnabled in the controlled creature's area; the pin's picture is the Icon of the waypointtypes row (table 106) of the note's type.
 ///
 /// `MapNoteVisible` is true within 34.2 m of an explored cell (`ExploredAreaMap::UpdateMapNoteVisible` 0x007C9BF0, written as
 /// `!NoExploredCellNear` 0x007C9A50, over the map notes, the plot givers and the plot destinations by `UpdateMapNoteVisibility`
@@ -494,9 +494,9 @@ fn pins(
     let mut givers = Vec::new();
     let mut destinations = Vec::new();
     let mut notes = Vec::new();
-    let Some(area) = area else {
+    if area.is_none() {
         return (Vec::new(), Vec::new(), Vec::new());
-    };
+    }
     // The plot lists' own area and gate: the controlled creature's area (-1 with none), and none without a player.
     let plot_area = paragon_core::panels::map::plot_pin_area(w);
     // The pins' objects, each list in its order; their flags are laid after, by `UpdateMapNoteVisibility` (0x007C9E30).
@@ -545,12 +545,13 @@ fn pins(
     }
     for &id in &ids {
         let Some(o) = w.get(id) else { continue };
-        let Some(note) = crate::ui::fog::map_note_of(o).filter(|n| n.enabled && o.kind == ObjectType::Waypoint) else {
-            continue;
-        };
-        if o.area != area {
+        // The map note list (`CCWayPoint::UpdateMapNoteList` 0x007C4370).
+        if !paragon_core::panels::map::update_map_note_list(w, id) {
             continue;
         }
+        let Some(note) = crate::ui::fog::map_note_of(o) else {
+            continue;
+        };
         // The Icon column of waypointtypes (table 106); a type with none draws nothing.
         let icon = install
             .worksheet_cell(106, note.kind, "Icon")
