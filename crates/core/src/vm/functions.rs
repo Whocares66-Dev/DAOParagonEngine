@@ -1036,14 +1036,17 @@ impl Host for Functions<'_> {
                 let v = self.event_value(e);
                 m.push(v);
             }
-            // SetEventType 0x006583F0: handler (DAOLib dev/script_commands)
+            // SetEventType 0x006583F0: the event popped, then the type (StackPopInteger 0x0065841E, either failure the
+            // script's -639); the type (+0x20) written only on an event that is there (`JZ` at 0x0065842C), and the
+            // pointer pushed back as it is (0x00658441): the null event stays null, its type still 0.
             SET_EVENT_TYPE => {
-                let mut e = self.pop_event(m)?;
-                let v = m.pop()?;
-                match (command, v) {
-                    (112, Value::Int(k)) => e.kind = k,
-                    (_, v) => return Err(format!("SetEvent ({command}) given {v:?}")),
-                }
+                let event = self.pop_event_or_null(m)?;
+                let kind = m.pop_int()?;
+                let Some(mut e) = event else {
+                    m.push(Value::Engine(Engine { kind: EVENT, id: 0 }));
+                    return Ok(());
+                };
+                e.kind = kind;
                 let v = self.event_value(e);
                 m.push(v);
             }
@@ -9155,6 +9158,106 @@ mod script_command_tests {
                 [O(hero)]
             );
             assert_eq!(call(&mut w, hero, GET_EVENT_INTEGER, &[e, I(0)]), [I(77)]);
+        }
+    }
+
+    /// `ScriptCommand::SETEVENTTYPE` (0x006583F0, command `SET_EVENT_TYPE`): the event's +0x20 set to the popped integer
+    /// on a copy, pushed back; the null event pushed back null, unwritten.
+    mod set_event_type_0x006583f0 {
+        use super::*;
+        use crate::script_commands::{EVENT as EVENT_COMMAND, GET_EVENT_TYPE, SET_EVENT_INTEGER, SET_EVENT_TYPE};
+        use crate::test_support::call;
+
+        fn held(w: &World, v: &Value) -> EventData {
+            match v {
+                Value::Engine(Engine { kind: EVENT, id }) => match w.engine(*id) {
+                    Some(EngineData::Event(e)) => e.clone(),
+                    other => panic!("no event held: {other:?}"),
+                },
+                v => panic!("an event wanted, {v:?} found"),
+            }
+        }
+
+        fn null() -> Value {
+            Value::Engine(Engine { kind: EVENT, id: 0 })
+        }
+
+        /// The type is the popped integer (the write at 0x00658432): GetEventType on the answer gives it.
+        #[test]
+        fn set_event_type_sets_the_type() {
+            let mut w = World::default();
+            let hero = w.hero();
+            let e = call(&mut w, hero, EVENT_COMMAND, &[I(3)])[0].clone();
+            let e = call(&mut w, hero, SET_EVENT_TYPE, &[e, I(58)])[0].clone();
+            assert_eq!(call(&mut w, hero, GET_EVENT_TYPE, std::slice::from_ref(&e)), [I(58)]);
+            assert_eq!(held(&w, &e).kind, 58);
+        }
+
+        /// Only the type changes (the one write at 0x00658432): creator, target and lists come back as they were.
+        #[test]
+        fn set_event_type_changes_only_the_type() {
+            let mut w = World::default();
+            let hero = w.hero();
+            let e = call(&mut w, hero, EVENT_COMMAND, &[I(6)])[0].clone();
+            let e = call(&mut w, hero, SET_EVENT_INTEGER, &[e, I(1), I(8)])[0].clone();
+            let before = held(&w, &e);
+            let after = call(&mut w, hero, SET_EVENT_TYPE, &[e, I(12)])[0].clone();
+            let after = held(&w, &after);
+            assert_eq!(after.kind, 12);
+            assert_eq!(
+                EventData {
+                    kind: before.kind,
+                    ..after
+                },
+                before
+            );
+        }
+
+        /// The answer is a copy: the event given keeps its type (the pop and push copy, 0x006583FF, 0x00658441).
+        #[test]
+        fn set_event_type_leaves_the_given_event() {
+            let mut w = World::default();
+            let hero = w.hero();
+            let e = call(&mut w, hero, EVENT_COMMAND, &[I(4)])[0].clone();
+            call(&mut w, hero, SET_EVENT_TYPE, &[e.clone(), I(99)]);
+            assert_eq!(call(&mut w, hero, GET_EVENT_TYPE, &[e]), [I(4)]);
+        }
+
+        /// The null event is not written (`JZ` at 0x0065842C) and is pushed back null: its type reads 0, an integer -1.
+        #[test]
+        fn set_event_type_leaves_the_null_event_null() {
+            let mut w = World::default();
+            let hero = w.hero();
+            let out = call(&mut w, hero, SET_EVENT_TYPE, &[null(), I(7)]);
+            assert_eq!(out, [null()]);
+            assert_eq!(call(&mut w, hero, GET_EVENT_TYPE, &[out[0].clone()]), [I(0)]);
+            assert_eq!(call(&mut w, hero, GET_EVENT_INTEGER, &[out[0].clone(), I(0)]), [I(-1)]);
+        }
+
+        /// A first value that is not an event, or a second that is not an integer, fails the script (-639 at 0x00658408).
+        #[test]
+        fn set_event_type_fails_on_wrong_arguments() {
+            let mut w = World::default();
+            let hero = w.hero();
+            let e = call(&mut w, hero, EVENT_COMMAND, &[I(1)])[0].clone();
+            for (first, second) in [(I(1), I(2)), (e, Value::Float(2.0))] {
+                let script = Arc::new(Script::assemble(
+                    "test",
+                    vec![
+                        Op::Const(second),
+                        Op::Const(first),
+                        Op::Action {
+                            command: SET_EVENT_TYPE,
+                            args: 2,
+                        },
+                        Op::Retn,
+                    ],
+                ));
+                let mut machine = Machine::default();
+                machine.caller = hero;
+                assert!(machine.run(&script, &mut Functions::new(&mut w)).is_err());
+                assert!(machine.stack().len() <= 2, "no event pushed over the arguments");
+            }
         }
     }
 
