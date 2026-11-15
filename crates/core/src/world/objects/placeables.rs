@@ -641,19 +641,14 @@ pub fn nearest_use_point(placeable_at: Vec3, points: &[Vec3], from: Vec3) -> Vec
 
 /// Where `CommandJumpToObject` (`CSSubActionHandler::JumpToObject` 0x007A3DC0, its placeable branch) puts a creature sent to a
 /// placeable, before the safe-location search, and the way it faces: the placeable's use point nearest the placeable's own place
-/// (its own place where its model has none), turned to face the placeable. The facing is a unit vector, zero where the point is the place.
-/// A host that jumps a creature to a placeable uses this where [`crate::jump_spot`] answers the placeable's own place.
+/// (its own place where its model has none), turned to face the placeable: the way from the point to the placeable made unit
+/// (`Vector3::Normalized` 0x00451A30 at 0x007A3DE2), so (1, 0, 0) where the point is the place. [`crate::jump_spot`] answers
+/// this for a placeable.
 pub fn jump_point_of_placeable(world: &crate::world::World, target: u32) -> Option<(Vec3, Vec3)> {
     let t = world.get(target).filter(|t| t.kind == ObjectType::Placeable)?;
+    // `GetNearestPointInList` (0x0074F650 at 0x007A3DC0) from the placeable's own place (+0x120, 0x007A3DAF).
     let spot = nearest_use_point(t.position, &t.creature.use_points, t.position);
-    let d = t.position - spot;
-    let len = d.length();
-    let face = if len > 0.0 {
-        Vec3::new(d.x / len, d.y / len, d.z / len)
-    } else {
-        Vec3::ZERO
-    };
-    Some((spot, face))
+    Some((spot, (t.position - spot).normalized()))
 }
 
 /// `CCPlaceable::UpdateAILevel` (slot 0x154, 0x0074D840) run for a placeable, from `CCObject::SetLocation` (0x00697042): the level
@@ -1381,14 +1376,14 @@ mod rules {
         assert!(!still_turning(&w, p));
     }
 
-    /// A creature jumped to a placeable lands at the use point nearest it, facing the placeable; with no points, at the placeable
-    /// (0x007A3DC0).
+    /// A creature jumped to a placeable lands at the use point nearest it, facing the placeable; with no points, at the placeable,
+    /// facing +x: the way of no length made unit by `Vector3::Normalized` (0x00451A30 at 0x007A3DE2) is (1, 0, 0) (0x007A3DC0).
     #[test]
     fn a_jump_to_a_placeable_lands_at_its_nearest_use_point_facing_it() {
         let mut w = World::default();
         let p = placeable(&mut w);
         let (spot, face) = jump_point_of_placeable(&w, p).unwrap();
-        assert_eq!((spot, face), (Vec3::ZERO, Vec3::ZERO));
+        assert_eq!((spot, face), (Vec3::ZERO, Vec3::X));
         // The list `CollectNodePoints` (0x00751EA0) filled, +0x698.
         w.get_mut(p).unwrap().creature.use_points = vec![Vec3::new(5.0, 0.0, 0.0), Vec3::new(0.0, 2.0, 0.0)];
         let (spot, face) = jump_point_of_placeable(&w, p).unwrap();

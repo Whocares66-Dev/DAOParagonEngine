@@ -1629,8 +1629,8 @@ fn begin_move<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, command
 /// A jump (`Commands::JumpToObjectStart` 0x007426D0 adds sub-action 32, `JumpToLocationStart` 0x00742770 sub-action 33, and each
 /// answers 0 for no object; their reach is [`super::jump_reach`]; DAOLib dev/PATHFINDING.md, B): to GetSafeLocation's point
 /// about the target, reachable, on the ground; with none the command fails and the creature stays. Without a grid, the target
-/// as given. A jump to an object aims at `jump_spot` (0x006AA440): a follower sent to the controlled creature takes its slot of
-/// the arrival formation, another creature target a spot at both personal spaces.
+/// as given. A jump to an object (`CSSubActionHandler::JumpToObject` 0x007A3C80) aims where [`crate::jump_spot`] puts it by
+/// the target's kind, turned as it says, in the target's area.
 fn jump<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, command: &CommandData, target: Vec3) {
     let object = cx.object;
     let kind = command.kind;
@@ -1649,18 +1649,36 @@ fn jump<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, command: &Com
             return;
         }
     }
-    // A placeable's branch of JumpToObject (0x007A3DC0): its use point nearest its place, the creature turned to face it
-    // (`jump_point_of_placeable`).
     let mut face = None;
+    let mut jump_area = jump_area;
     let target = match (kind, command.objects.first()) {
-        (JUMP_TO_OBJECT, Some(&to)) => match crate::jump_point_of_placeable(cx.f.world, to) {
-            Some((spot, way)) => {
-                face = (way.x != 0.0 || way.y != 0.0).then(|| Vec3::from_angle(way.to_angle()));
-                Some(spot)
+        (JUMP_TO_OBJECT, Some(&to)) => {
+            // JumpToObject's refusal of a jump to itself (the two ids equal, 0x007A3D1E): -3 before anything is drawn. Its
+            // refusal of a dead creature (slot 0x1D0 answering 1, 0x007A3CFB) is not reached: the dead step no commands
+            // (`step_commands`).
+            if to == object {
+                cx.f.world.complete(object, crate::INVALID_DATA);
+                return;
             }
-            None => crate::jump_spot(cx.f, object, to),
+            // Where the target's kind puts the creature and the way it is turned there (`jump_spot`).
+            let (spot, facing) = crate::jump_spot(cx.f, object, to).unwrap_or((target, None));
+            face = facing;
+            // The area is the target's (`CCObject::Area` 0x00695180 of the target at 0x007A3EE4); one in none answers -1
+            // (0x007A3EED).
+            let world = &*cx.f.world;
+            let area = world
+                .get(to)
+                .map(|t| t.area)
+                .filter(|&a| world.get(a).is_some_and(|a| a.kind == crate::ObjectType::Area));
+            let Some(area) = area else {
+                cx.f.world.complete(object, crate::FAILED);
+                return;
+            };
+            jump_area = Some(area);
+            // `MovementPath::Clear` (0x00A62F30 on `Movement`, 0x007A3F00) before the safe-location search.
+            host.parts().1.clear_path();
+            spot
         }
-        .unwrap_or(target),
         // JumpToLocation (0x007A4100): a party member sent onto the controlled creature's own spot takes its slot of the
         // arrival formation (0x007A426A, `PlaceInPartyFormation` 0x006AA440).
         (JUMP_TO_LOCATION, _) => crate::place_near_controlled_in_formation(cx.f, object, target), // 0x007A426A in JumpToLocation (0x007A4100)
@@ -1708,10 +1726,16 @@ fn jump<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, command: &Com
     crate::animation::sync_align::stop_partner_rate(cx.f.world, object); // CALL 0x007C1EA0 at 0x007A42C7, 0x007A3F62
     // A location in another area (the creature's current area differing, 0x007A42F3): the creature is added to it through slot
     // 0xF8 (`SetLocation`, which carries the areas of effect it holds there), the orientation stored as it is (0x007A4359).
+    // An object in another area (slot 0xA0 of the creature differing from the target's, 0x007A3F75): the same slot 0xF8 with
+    // the spot alone (0x007A40C9), the orientation left. Left: the controlled creature's own jump there, an area-list
+    // transition (`SetGameMode(9)` with the spot as its arrival point, 0x007A3FB0-0x007A4094), which the host's transition
+    // (`World::area_transition`, an area and a waypoint by tag) cannot carry; it is moved as any other.
     if let Some(area) = jump_area
         && cx.f.world.get(object).is_some_and(|o| o.area != area)
     {
-        let orientation = command.location.map(|l| l.vector());
+        let orientation = (kind == JUMP_TO_LOCATION)
+            .then(|| command.location.map(|l| l.vector()))
+            .flatten();
         cx.f.set_location(object, area, target, orientation);
         host.parts().1.stop_movement(true);
         cx.f.world.complete(object, SUCCESSFUL);

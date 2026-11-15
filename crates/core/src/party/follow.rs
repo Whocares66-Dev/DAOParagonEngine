@@ -297,28 +297,49 @@ pub fn would_be(world: &World, leader: u32, slot: usize, arrival: bool, ground: 
     Some(ground.and_then(|g| g(spot, l.position)).unwrap_or(spot))
 }
 
-/// `CSSubActionHandler::JumpToObject` (sub-action 32, 0x007A3C80), its creature branch: where `CommandJumpToObject(target)` puts `mover` before the safe-location search (0x007A3D?? to 0x006AA440, DAOLib
-/// dev/LOAD_EVENTS.md "Jumping to the leader mid-area", dev/PATHFINDING.md section 8B): a party member that is not the
-/// controlled creature, sent to the controlled creature, takes its slot of the arrival formation about it; any other
-/// creature target gives a random angle (`RandomSymmetric`) at both personal spaces' distance from it; a target that is not a creature,
-/// its own place. The facing is not given here. The host then asks GetSafeLocation within 5 m of the answer.
-pub fn jump_spot(f: &mut Functions<'_>, mover: u32, target: u32) -> Option<Vec3> {
+/// `CSSubActionHandler::JumpToObject` (sub-action 32, 0x007A3C80, 0x007A3D26-0x007A3EDF): where `CommandJumpToObject(target)`
+/// puts `mover` before the safe-location search, by the target's type byte (+0x14, 0x007A3D40), and the orientation it is given
+/// there (none: it keeps its own). DAOLib dev/LOAD_EVENTS.md "Jumping to the leader mid-area", dev/PATHFINDING.md section 8B.
+/// - A creature: a party member (its party byte set) sent to the controlled creature takes its slot of the arrival formation
+///   about it and keeps its orientation; any other mover a random way (`RandomSymmetric(360)` degrees, unit x turned about z)
+///   at both personal spaces from it, facing it.
+/// - A placeable: its use point nearest its place, facing it ([`crate::jump_point_of_placeable`]).
+/// - A waypoint: its place and its orientation.
+/// - Anything else: the mover's personal space out along the target's orientation, facing it.
+///
+/// The host then asks GetSafeLocation within 5 m of the answer.
+pub fn jump_spot(f: &mut Functions<'_>, mover: u32, target: u32) -> Option<(Vec3, Option<Vec3>)> {
     let t = f.world.get(target)?;
-    let (kind, at) = (t.kind, t.position);
-    if kind != ObjectType::Creature {
-        return Some(at);
+    let (kind, at, orientation) = (t.kind, t.position, t.orientation);
+    // Where the jump lands, the way to the target from there made unit (`Vector3::Normalized` 0x00451A30, CALL at 0x007A3ED2):
+    // the facing the creature is given (`CCObject::SetOrientation` 0x00694CE0 at 0x007A3F8C).
+    let facing_target = |spot: Vec3| (spot, Some((at - spot).normalized()));
+    match kind {
+        ObjectType::Creature => {}
+        // The placeable's branch (0x007A3DA6): its use point nearest its place, facing the placeable.
+        ObjectType::Placeable => return crate::jump_point_of_placeable(f.world, target).map(|(s, way)| (s, Some(way))),
+        // Type byte 13, the waypoint's (0x007A3D8E): its own place, and its orientation (+0x130) taken as it is.
+        ObjectType::Waypoint => return Some((at, Some(orientation))),
+        // Any other object (0x007A3D57): the mover's personal space (its slot 0x9C, CALL at 0x007A3D61) along the target's
+        // orientation (+0x130, `Vector3::Scale3` 0x008D8B00 at 0x007A3D73) from its place, facing it.
+        _ => return Some(facing_target(at + orientation * per_space(f, mover))),
     }
     // The target the controlled creature (`IsControlled` at 0x007A3E00) and the mover's party byte set (`InPartyByte` at
     // 0x007A3E0B): its place in the formation (CALL 0x006AA440 at 0x007A3E1C), the target's own place where that answers
-    // false (the mover the controlled creature itself).
+    // false (the mover the controlled creature itself). The mover keeps its own orientation (+0x130, 0x007A3E21).
     if target == controlled(f.world) && crate::creature_update::party_byte(f.world, mover) {
-        return Some(place_in_party_formation(f, mover, target).unwrap_or(at)); // CALL 0x006AA440 at 0x007A3E1C
+        return Some((place_in_party_formation(f, mover, target).unwrap_or(at), None)); // CALL 0x006AA440 at 0x007A3E1C
     }
-    let away = per_space(f, mover) + per_space(f, target);
-    // `RandomSymmetric(360)` degrees (0x0073D540 at 0x007A3E32): the stream the fan search shares, from -360 to 359.
-    let angle = f.world.random.symmetric(360) as f32;
-    let Vec2 { x, y } = forward(angle);
-    Some(Vec3::new(at.x + x * away, at.y + y * away, at.z))
+    // `RandomSymmetric(360)` (0x0073D540 at 0x007A3E32): the stream the fan search shares, from -360 to 359, in degrees made
+    // radians by the double at 0x00AF14C0 (`FMUL` at 0x007A3E3F) and rounded to a float (0x007A3E45).
+    let degrees = f.world.random.symmetric(360);
+    let radians = (f64::from(degrees) * crate::math::angle::RADIANS_PER_DEGREE) as f32;
+    // Unit x turned about unit z by it (`Vector3::RotateAboutAxis` 0x0053DFA0 at 0x007A3E61).
+    let way = Vec3::X.rotate_about_axis(Vec3::Z, radians);
+    // Both personal spaces (slot 0x9C of the target at 0x007A3E73, then the mover's at 0x007A3E83, `FADD` at 0x007A3E85).
+    let away = per_space(f, target) + per_space(f, mover);
+    // `Vector3::Scale3` (0x008D8B00 at 0x007A3E9F) added to the target's place (`ADDPS` at 0x007A3EB5).
+    Some(facing_target(way * away + at))
 }
 
 /// The squared distance in x and y from the controlled creature under which the callers of
@@ -1628,11 +1649,13 @@ mod tests {
         let (mut w, f) = party(1, Vec3::new(0.0, -20.0, 0.0));
         let hero = w.hero();
         let mut fns = Functions::new(&mut w);
-        let spot = jump_spot(&mut fns, f[0], hero).unwrap();
+        let (spot, _) = jump_spot(&mut fns, f[0], hero).unwrap();
         let want = per_space(&fns, hero) + per_space(&fns, f[0]);
         assert!((spot.x.hypot(spot.y) - want).abs() < 1e-3, "{spot:?}");
     }
 
+    /// JumpToObject's formation branch (0x007A3E14-0x007A3E21): a party member sent to the controlled creature lands on its
+    /// arrival slot and keeps its own orientation (no facing given).
     #[test]
     fn a_jump_to_the_leader_lands_on_the_followers_arrival_slot() {
         let (mut w, f) = party(2, Vec3::new(0.0, -20.0, 0.0));
@@ -1641,19 +1664,87 @@ mod tests {
         party_byte(&mut w, f[1]);
         let mut fns = Functions::new(&mut w);
         // Facing 0, standing: slot 0 is behind and to the left, slot 1 to the right (the arrival table).
-        assert!(near(
-            jump_spot(&mut fns, f[0], hero).unwrap(),
-            Vec3::new(-1.0, -0.5, 0.0)
-        ));
-        assert!(near(
-            jump_spot(&mut fns, f[1], hero).unwrap(),
-            Vec3::new(1.0, -0.5, 0.0)
-        ));
-        // The controlled creature itself, and a target that is not a creature: the target's place.
-        let spot = jump_spot(&mut fns, hero, f[0]).unwrap();
+        let (spot, facing) = jump_spot(&mut fns, f[0], hero).unwrap();
+        assert!(near(spot, Vec3::new(-1.0, -0.5, 0.0)));
+        assert_eq!(facing, None, "the mover keeps its own orientation");
+        let (spot, facing) = jump_spot(&mut fns, f[1], hero).unwrap();
+        assert!(near(spot, Vec3::new(1.0, -0.5, 0.0)));
+        assert_eq!(facing, None);
+        // The controlled creature sent to a member is no formation jump: both personal spaces from the member.
+        let (spot, _) = jump_spot(&mut fns, hero, f[0]).unwrap();
         let away = (spot.x - 0.0).hypot(spot.y + 20.0);
         let want = per_space(&fns, hero) + per_space(&fns, f[0]);
         assert!((away - want).abs() < 1e-3, "{away} vs {want}");
+    }
+
+    /// JumpToObject's creature branch (0x007A3E2D-0x007A3ED2): `RandomSymmetric(360)` degrees (the symmetric stream) made
+    /// radians, unit x turned about unit z by it, out both personal spaces (the target's plus the mover's) from the target, the
+    /// mover turned to face the target. A draw of 0 lands on +x of the target, not +y.
+    #[test]
+    fn a_jump_to_a_creature_lands_a_random_way_at_both_personal_spaces_facing_it() {
+        let (mut w, f) = party(1, Vec3::ZERO);
+        let area = w.get(f[0]).unwrap().area;
+        let at = Vec3::new(3.0, 4.0, 1.0);
+        let target = w.add(ObjectType::Creature, "t", "", area, at);
+        let mut stream = w.random;
+        let degrees = stream.symmetric(360);
+        let mut fns = Functions::new(&mut w);
+        let away = per_space(&fns, target) + per_space(&fns, f[0]);
+        let (spot, facing) = jump_spot(&mut fns, f[0], target).unwrap();
+        let radians = (f64::from(degrees) * crate::math::angle::RADIANS_PER_DEGREE) as f32;
+        let way = Vec3::X.rotate_about_axis(Vec3::Z, radians);
+        assert!(near(spot, way * away + at), "{spot:?}");
+        assert_eq!(spot.z, at.z, "the way has no height");
+        assert!(near(facing.unwrap(), (at - spot).normalized()));
+        assert_eq!(fns.world.random, stream, "one draw of the symmetric stream");
+        // The turn's start is unit x: with the angle 0 the way is +x.
+        assert_eq!(Vec3::X.rotate_about_axis(Vec3::Z, 0.0), Vec3::X);
+    }
+
+    /// JumpToObject's placeable branch (0x007A3DA6-0x007A3DE2): its nearest use point, facing the placeable.
+    #[test]
+    fn a_jump_to_a_placeable_lands_on_its_use_point_facing_it() {
+        let (mut w, f) = party(1, Vec3::ZERO);
+        let area = w.get(f[0]).unwrap().area;
+        let p = w.add(ObjectType::Placeable, "p", "", area, Vec3::new(2.0, 0.0, 0.0));
+        w.get_mut(p).unwrap().creature.use_points = vec![Vec3::new(2.0, 2.0, 0.0), Vec3::new(9.0, 0.0, 0.0)];
+        let mut fns = Functions::new(&mut w);
+        assert_eq!(
+            jump_spot(&mut fns, f[0], p),
+            Some((Vec3::new(2.0, 2.0, 0.0), Some(Vec3::new(0.0, -1.0, 0.0))))
+        );
+    }
+
+    /// JumpToObject's waypoint branch (type byte 13, 0x007A3D8E-0x007A3D9A): the waypoint's own place and its orientation as
+    /// it is; nothing is drawn.
+    #[test]
+    fn a_jump_to_a_waypoint_lands_on_it_with_its_orientation() {
+        let (mut w, f) = party(1, Vec3::ZERO);
+        let area = w.get(f[0]).unwrap().area;
+        let at = Vec3::new(-4.0, 6.0, 0.5);
+        let wp = w.add(ObjectType::Waypoint, "wp", "", area, at);
+        let turned = Vec3::new(0.6, -0.8, 0.0);
+        w.get_mut(wp).unwrap().orientation = turned;
+        let stream = w.random;
+        let mut fns = Functions::new(&mut w);
+        assert_eq!(jump_spot(&mut fns, f[0], wp), Some((at, Some(turned))));
+        assert_eq!(fns.world.random, stream);
+    }
+
+    /// JumpToObject's branch for any other object (0x007A3D57-0x007A3D89, 0x007A3EB5-0x007A3ED2): the target's place plus its
+    /// orientation scaled by the mover's personal space, facing back at the target.
+    #[test]
+    fn a_jump_to_another_object_lands_a_personal_space_along_its_orientation_facing_it() {
+        let (mut w, f) = party(1, Vec3::ZERO);
+        let area = w.get(f[0]).unwrap().area;
+        let at = Vec3::new(1.0, 1.0, 0.0);
+        let item = w.add(ObjectType::Item, "i", "", area, at);
+        w.get_mut(item).unwrap().orientation = Vec3::Y;
+        let mut fns = Functions::new(&mut w);
+        let space = per_space(&fns, f[0]);
+        let (spot, facing) = jump_spot(&mut fns, f[0], item).unwrap();
+        assert!(near(spot, Vec3::new(1.0, 1.0 + space, 0.0)), "{spot:?}");
+        assert!(near(facing.unwrap(), Vec3::new(0.0, -1.0, 0.0)));
     }
 
     /// `SetCatchUp` (0x00760460, 0x007604F2-0x0076050A): a follower out of combat, more than 2 m from the leader and off
