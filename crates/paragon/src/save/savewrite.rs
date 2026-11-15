@@ -257,14 +257,32 @@ pub fn write_slot(
     let _ = std::fs::remove_dir_all(&staging);
     std::fs::create_dir(&staging).map_err(|e| format!("{}: {e}", staging.display()))?;
     // The save's name with what a file name cannot hold dropped (`SaveGame::Write` 0x00646377), `savegame` for an
-    // autosave or a quicksave, which have none; a save laid over a base of the profile's keeps the base's file name.
-    let file: std::ffi::OsString = match (&base_das, target.characters) {
+    // autosave or a quicksave, which have none; a save laid over a base of the profile's keeps the base's file name. In
+    // a characters folder of Paragon's own, the files and the hero's picture are `SaveGame::Write`'s, the folder the
+    // `PLAYERS` alias.
+    let wrote = target.characters.map(|root| {
+        paragon_core::panels::saves::save_game_write(
+            &format!("{}\\", root.display()),
+            &character,
+            &staging.to_string_lossy(),
+            name,
+        )
+    });
+    let file: std::ffi::OsString = match (&base_das, &wrote) {
+        (_, Some(wrote)) => Path::new(&wrote.das)
+            .file_name()
+            .ok_or("the save has no file name")?
+            .to_owned(),
         (Some(das), None) => das.file_name().ok_or("the base save has no file name")?.to_owned(),
-        _ => format!("{}.das", save_file_stem(name)).into(),
+        (None, None) => format!("{}.das", save_file_stem(name)).into(),
     };
     let staged = (|| -> Result<(), String> {
         write_synced(&staging.join(&file), &written.bytes)?;
         write_synced(&staging.join(format!("{}.met", file.to_string_lossy())), &met)?;
+        // The hero's picture, over any there, its failure not looked at (`SaveGame::Write` 0x00646607).
+        if let Some(wrote) = &wrote {
+            let _ = std::fs::copy(&wrote.picture.0, &wrote.picture.1);
+        }
         // The picture of the slot and the character's, from a base of the profile's, which the load screen shows (a save
         // of Paragon's own writes its own).
         if let (Some(base_folder), None) = (base_folder, target.characters) {
@@ -739,6 +757,132 @@ mod tests {
             .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
             .collect();
         assert_eq!(left, vec!["Slot_1".to_owned()]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A characters folder of its own for one test, empty.
+    fn scratch(test: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("paragon-sgw-{test}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// `write_slot` into `characters` as `save_own` writes, the hero folder `TestHero`, slot `Slot_1`.
+    fn write_own(characters: &Path, name: &str) -> Result<Made, String> {
+        write_slot(
+            hero_save(),
+            None,
+            Some("Slot_1"),
+            name,
+            &|_| false,
+            Meta {
+                character: "Test Hero".into(),
+                ..Default::default()
+            },
+            &Target {
+                characters: Some(characters),
+                replace: true,
+                hero_folder: Some("TestHero"),
+            },
+        )
+    }
+
+    /// `SaveGame::Write` (0x00646280): where the slot folder cannot be made (`CreateSlotFolder` false, 0x0064634F) nothing
+    /// is written: no `.das`, no `.met`, no picture.
+    #[test]
+    fn save_game_write_0x00646280_writes_nothing_where_the_slot_folder_cannot_be_made() {
+        let dir = scratch("nofolder");
+        // The characters folder is a file: no folder can be made under it.
+        let blocked = dir.join("Characters");
+        std::fs::write(&blocked, b"x").unwrap();
+        assert!(write_own(&blocked, "Camp").is_err());
+        assert_eq!(std::fs::read(&blocked).unwrap(), b"x");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "nothing else made");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 0x0064637C to 0x0064647A, 0x006464C0 to 0x0064650E: the save's bytes whole in `<slot>\<name cleaned>.das`, the
+    /// metadata's whole in `<that>.met` beside it.
+    #[test]
+    fn save_game_write_0x00646280_writes_the_das_and_its_met_whole_in_the_slot() {
+        let dir = scratch("files");
+        let made = write_own(&dir, "Before: the tower!").expect("written");
+        let folder = dir.join("TestHero").join("Saves").join("Slot_1");
+        assert_eq!(made.folder, folder);
+        assert_eq!(made.das, folder.join("Beforethetower.das"));
+        assert_eq!(std::fs::read(&made.das).unwrap(), made.written.bytes);
+        let met = std::fs::read(folder.join("Beforethetower.das.met")).expect("the .met beside it");
+        let meta = Meta::parse(&met).expect("the metadata reads");
+        assert_eq!(meta.name, "Before: the tower!");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 0x00646386: a save with no name (an autosave's, a quicksave's) is `savegame.das`.
+    #[test]
+    fn save_game_write_0x00646280_names_a_save_without_a_name_savegame() {
+        let dir = scratch("unnamed");
+        let made = write_own(&dir, "").expect("written");
+        assert!(
+            made.das
+                .ends_with(format!("{}.das", paragon_core::panels::saves::SAVE_FILE_FALLBACK))
+        );
+        assert!(made.das.is_file());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 0x00646549 to 0x00646607: the hero's picture `<characters>\<hero>\<hero>.jpg` is copied into the slot as
+    /// `<hero>.jpg`, over the one a save before left there (`failIfExists` 0, 0x006465F5).
+    #[test]
+    fn save_game_write_0x00646280_copies_the_heros_picture_into_the_slot_over_an_old_one() {
+        let dir = scratch("picture");
+        let hero = dir.join("TestHero");
+        std::fs::create_dir_all(&hero).unwrap();
+        std::fs::write(hero.join("TestHero.jpg"), b"first").unwrap();
+        let made = write_own(&dir, "Camp").expect("written");
+        assert_eq!(std::fs::read(made.folder.join("TestHero.jpg")).unwrap(), b"first");
+        std::fs::write(hero.join("TestHero.jpg"), b"second").unwrap();
+        let made = write_own(&dir, "Camp").expect("written again");
+        assert_eq!(std::fs::read(made.folder.join("TestHero.jpg")).unwrap(), b"second");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 0x0064660C: the picture's copy is not looked at: a hero with no picture leaves the save written, the slot holding
+    /// the `.das` and `.met` alone.
+    #[test]
+    fn save_game_write_0x00646280_keeps_the_save_where_the_hero_has_no_picture() {
+        let dir = scratch("nopicture");
+        let made = write_own(&dir, "Camp").expect("written");
+        assert!(made.das.is_file());
+        let mut files: Vec<String> = std::fs::read_dir(&made.folder)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        files.sort();
+        assert_eq!(files, ["Camp.das", "Camp.das.met"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 0x00646460 and 0x00646622: the save is marked last played only once it is written. `save_own` marks it after
+    /// `write_slot` answers a slot (`remember_played` after the `?`), so a write that answers an error, with nothing on the
+    /// disk, marks nothing; one that answers a slot answers the character and slot of the `.das` it wrote, which the mark
+    /// names.
+    #[test]
+    fn save_game_write_0x00646280_answers_the_slot_it_marks_played_only_once_written() {
+        let dir = scratch("played");
+        let blocked = dir.join("Blocked");
+        std::fs::write(&blocked, b"x").unwrap();
+        assert!(write_own(&blocked, "Camp").is_err());
+        let made = write_own(&dir, "Camp").expect("written");
+        assert!(made.das.is_file());
+        assert_eq!(
+            made.das,
+            dir.join(&made.character)
+                .join("Saves")
+                .join(&made.slot)
+                .join("Camp.das")
+        );
+        assert_eq!((made.character.as_str(), made.slot.as_str()), ("TestHero", "Slot_1"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

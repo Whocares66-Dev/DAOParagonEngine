@@ -254,6 +254,40 @@ pub fn save_game_read(
     })
 }
 
+/// The files `SaveGame::Write` (0x00646280) writes in a save's slot folder, and the picture it copies there.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SaveGameWrite {
+    /// The save's file: the save's name cleaned ([`save_file_stem`], 0x00646377, `savegame` where nothing is left,
+    /// 0x00646386), then `.das` (0x00B06AD0, 0x00646404), in the slot folder (`SlotFolder` 0x00643DD0, `\` 0x00ADE368).
+    pub das: String,
+    /// Its metadata: the save's file then `.met` (0x00B06AC4, 0x0064647A).
+    pub met: String,
+    /// The hero's picture copied, from and to, over a file already there (`ECFileAccess::CopyFile` 0x004C8FC0 at
+    /// 0x00646607, `failIfExists` false, `PUSH 0x0` at 0x006465F5): `<players><hero>\<hero>.jpg` (the format at 0x00B06A64,
+    /// 0x0064659F) to `<slot folder>\<hero>.jpg` (0x00B06A84, 0x006465F0). Made only once both files are open
+    /// (0x00646460, 0x006464BA), its failure not looked at (0x0064660C).
+    pub picture: (String, String),
+}
+
+/// `SaveGame::Write` (0x00646280): where the save named `name` is written in `slot_folder` (the slot's folder with no
+/// `\` after it), and the picture of the hero folder `hero` (the `SaveGame`'s +0x18) it copies from `players` (the
+/// `PLAYERS` alias, 0x00ADFBE8 through `Aliases::Find` 0x004CA8D0, the characters' folder with its `\` after it).
+///
+/// Left to the app's `savewrite::write_slot`: the save and the metadata made into bytes (`FUN_004DBF40` at 0x00646314 and
+/// 0x00646329) and the slot folder made (`CreateSlotFolder` 0x006460E0 at 0x00646348), each a write refused where it
+/// fails; the two files written (`FileAccess::Write` 0x004C8AF0); the save made the last played (`SetLastPlayedGame`
+/// 0x006CB8D0 at 0x00646622, `capture::remember_played`); and the metadata's GFF freed (0x00646651), which a `Meta` made
+/// each save has none of.
+pub fn save_game_write(players: &str, hero: &str, slot_folder: &str, name: &str) -> SaveGameWrite {
+    let das = format!("{slot_folder}\\{}.das", save_file_stem(name));
+    let met = format!("{das}.met");
+    let picture = (
+        format!("{players}{hero}\\{hero}.jpg"),
+        format!("{slot_folder}\\{hero}.jpg"),
+    );
+    SaveGameWrite { das, met, picture }
+}
+
 /// An own save's slot and kind by its file's stem: `slot_<n>` a manual save (kind 0), `autosave_<character>_<n>` an
 /// autosave (kind 1, capture.rs's `autosave_name`), `quicksave_<character>_<n>` the quicksave (kind 2, `quicksave_name`);
 /// another a manual save past the slots.
@@ -488,6 +522,70 @@ pub fn import_enabled_after_refresh(enabled: bool, heroes_left: usize) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `SaveGame::Write` (0x00646280): the save's file is `<slot folder>\<name cleaned>.das` (`\` 0x00ADE368, `.das`
+    /// 0x00B06AD0), the name through RemoveInvalidCharacters(false, false, false) at 0x00646377.
+    #[test]
+    fn save_game_write_names_the_das_by_the_cleaned_name_in_the_slot_folder() {
+        let wrote = save_game_write(r"C:\Chars\", "Ana", r"C:\Chars\Ana\Saves\Slot_3", "Before: the tower!");
+        assert_eq!(wrote.das, r"C:\Chars\Ana\Saves\Slot_3\Beforethetower.das");
+    }
+
+    /// 0x0064637C to 0x00646392: a name of which nothing is left once cleaned is the file `savegame` (0x00B06ADC), as is no
+    /// name at all (an autosave's, a quicksave's).
+    #[test]
+    fn save_game_write_names_a_save_with_nothing_left_of_its_name_savegame() {
+        for name in ["", "\\/:*?\"<>| "] {
+            let wrote = save_game_write(r"C:\Chars\", "Ana", r"C:\Slot_1", name);
+            assert_eq!(wrote.das, format!(r"C:\Slot_1\{SAVE_FILE_FALLBACK}.das"), "{name:?}");
+            assert_eq!(
+                wrote.met,
+                format!(r"C:\Slot_1\{SAVE_FILE_FALLBACK}.das.met"),
+                "{name:?}"
+            );
+        }
+    }
+
+    /// 0x00646466 to 0x0064647A: the metadata is the save file's whole path with `.met` (0x00B06AC4) after it.
+    #[test]
+    fn save_game_write_puts_the_met_beside_the_das_as_das_met() {
+        let wrote = save_game_write(r"C:\Chars\", "Ana", r"C:\Slot_1", "Camp");
+        assert_eq!(wrote.met, format!("{}.met", wrote.das));
+        assert_eq!(wrote.met, r"C:\Slot_1\Camp.das.met");
+    }
+
+    /// 0x00646549 to 0x006465F0: the hero's picture is copied from `<players><hero>\<hero>.jpg` (0x00B06A64, `players`
+    /// the PLAYERS alias with its `\`) to `<slot folder>\<hero>.jpg` (0x00B06A84), the hero folder in all three places and
+    /// the save's name in none.
+    #[test]
+    fn save_game_write_copies_the_heros_picture_from_the_character_folder_into_the_slot() {
+        let wrote = save_game_write(r"C:\Chars\", "Ana2", r"C:\Chars\Ana2\Saves\Slot_7", "Camp");
+        assert_eq!(
+            wrote.picture,
+            (
+                r"C:\Chars\Ana2\Ana2.jpg".to_owned(),
+                r"C:\Chars\Ana2\Saves\Slot_7\Ana2.jpg".to_owned()
+            )
+        );
+    }
+
+    /// `SaveGame::Read` (0x00645650) copies the picture back the other way: what Write puts in the slot is what Read takes
+    /// from it, and Read's destination is Write's source.
+    #[test]
+    fn save_game_write_picture_is_the_one_save_game_read_copies_back() {
+        let players = r"C:\Chars\";
+        let folder = r"C:\Chars\Ana\Saves\Slot_2";
+        let wrote = save_game_write(players, "Ana", folder, "Camp");
+        let read = save_game_read(
+            &[SAVE_GFF_HEADER.as_slice(), &[0; 32]].concat(),
+            || true,
+            &wrote.das,
+            players,
+        )
+        .expect("taken");
+        assert_eq!(read.hero, "Ana");
+        assert_eq!(read.picture, Some((wrote.picture.1.clone(), wrote.picture.0.clone())));
+    }
 
     fn hero(folder: &str) -> crate::views::HeroEntry {
         crate::views::HeroEntry {
