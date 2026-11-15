@@ -448,7 +448,7 @@ mod tests {
             kind: crate::commands::ATTACK,
             ..Default::default()
         };
-        for status in [crate::SUCCESSFUL, crate::FAILED] {
+        for status in [crate::SUCCESSFUL, crate::FAILED, crate::CLEARED] {
             world.command_ends.clear();
             world.command_ended(hero, &attack, status, false);
             assert_eq!(
@@ -473,6 +473,24 @@ mod tests {
                 clear_root_motion_flags: false
             }]
         );
+    }
+
+    /// `Commands::AttackEnd` (0x00746B30) always goes on to `EndShared` (0x00746900, at 0x00746B8B) with its command and
+    /// object: the attack is kept as the previous command and the creature's part of the shared end is done (a lunge's
+    /// flags off).
+    #[test]
+    fn an_attacks_end_runs_the_shared_end() {
+        let mut world = crate::World::default();
+        let hero = world.hero();
+        world.get_mut(hero).unwrap().creature.lunging = true;
+        let attack = crate::commands::CommandData {
+            kind: crate::commands::ATTACK,
+            ..Default::default()
+        };
+        world.command_ended(hero, &attack, crate::CLEARED, false);
+        let o = world.get(hero).unwrap();
+        assert!(!o.creature.lunging);
+        assert_eq!(o.previous.as_ref().map(|p| p.kind), Some(crate::commands::ATTACK));
     }
 
     /// `Commands::AttackEnd` (0x00746B30): an object that is no creature (the cast at slot +0x10 null, 0x00746B46 taken) has

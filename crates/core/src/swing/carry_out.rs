@@ -90,14 +90,21 @@ impl AttackState {
         if current == Some(self.command) {
             f.world.complete(object, status);
         }
-        let ranged = crate::has_ranged_weapon(f, object);
-        if crate::attack_end(status, ranged) {
+        Self::attack_end(f, host, object, status);
+        let now = host.now();
+        host.say(format!("{now:.2} s: object {object} ends its attack: {status}"));
+    }
+
+    /// `Commands::AttackEnd` (0x00746B30) as the attacker's body has it, at every end of the command, a clear's too
+    /// (`CSCommandHandler::End` 0x00742190 stores the clear's -2 at the handler's +0x50 before the end handler runs): the
+    /// pause for a ranged weapon's attacker whose status is not 1, the weapon asked now (0x00746B50), else the shared
+    /// end's stand.
+    fn attack_end(f: &Functions<'_>, host: &mut dyn AttackHost, object: u32, status: i32) {
+        if crate::attack_end(status, crate::has_ranged_weapon(f, object)) {
             host.pause_at_end();
         } else {
             host.stand_at_end();
         }
-        let now = host.now();
-        host.say(format!("{now:.2} s: object {object} ends its attack: {status}"));
     }
 
     /// One frame of a creature's attack: its approach, its swing, or its end. The state while the attack goes on.
@@ -118,10 +125,8 @@ impl AttackState {
             // ranged attacker has its pause played, as at any end that did not succeed.
             if current.is_some_and(|c| c.1 == USE_ABILITY || c.1 == crate::EXECUTE_EFFECT) {
                 host.drop_path();
-            } else if crate::attack_end(crate::CLEARED, crate::has_ranged_weapon(f, object)) {
-                host.pause_at_end();
             } else {
-                host.stand_at_end();
+                Self::attack_end(f, host, object, crate::CLEARED);
             }
             host.say(format!("{now:.2} s: object {object}'s attack is cleared"));
             return None;
@@ -944,6 +949,30 @@ mod tests {
         let mut f = Functions::new(&mut world);
         assert!(state.carry_out(&mut f, &mut host, attacker).is_none());
         assert_eq!(host.asked, ["stand_at_end"]);
+    }
+
+    /// `Commands::AttackEnd` (0x00746B30): the status 1 skips the pause before the weapon is asked (0x00746B4C taken), so a
+    /// ranged weapon's attacker whose attack succeeded is played none.
+    #[test]
+    fn attack_end_0x00746b30_a_ranged_attackers_success_plays_no_pause() {
+        let mut world = World::default();
+        let (attacker, target, mut state) = attacking(&mut world, 0);
+        give_bow(&mut world, attacker);
+        // A swing with nothing left but its end.
+        let mut swing = swinging(target, crate::RESULT_MISS);
+        swing.reacts.clear();
+        swing.impacts.clear();
+        state.swing = Some(swing);
+        let mut host = Recorded { now: 2.0, ..host() };
+        let mut f = Functions::new(&mut world);
+        f.data = Some(&BowTables);
+        assert!(
+            crate::has_ranged_weapon(&f, attacker),
+            "the fixture's bow is a ranged weapon"
+        );
+        assert!(state.carry_out(&mut f, &mut host, attacker).is_none());
+        assert_eq!(host.asked, ["stand_at_end"]);
+        assert!(host.lines.last().unwrap().ends_with(&format!(": {SUCCESSFUL}")));
     }
 
     /// A use that has taken the attack's place plays its own clips: the attack lets its path go and plays nothing over it.
