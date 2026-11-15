@@ -848,4 +848,106 @@ mod tests {
         assert_eq!(on_hero(f.world, hero), [100]);
         assert_eq!(f.item_properties(item), [(12, 1)]);
     }
+
+    /// The script's `GetItemProperties(oItem, bIncludeSubItems)`: the command pops the object, then the flag (0x00674297,
+    /// 0x006742C3), and pushes an int array of the ids.
+    fn properties_of(f: &mut Functions<'_>, item: u32, sub_items: i32) -> Vec<i32> {
+        use crate::vm::commands::GET_ITEM_PROPERTIES;
+        let mut m = Machine::default();
+        m.push(Value::Int(sub_items));
+        m.push(Value::Object(item));
+        f.item_property_function(&mut m, GET_ITEM_PROPERTIES).unwrap();
+        match m.pop().unwrap() {
+            Value::Array(0x40, ids) => ids.iter().map(|v| v.int().unwrap()).collect(),
+            v => panic!("an int array wanted, {v:?} found"),
+        }
+    }
+
+    /// A rune of `item`, with the properties, in its rune slots (+0x4BC) after the ones it has.
+    fn rune(w: &mut World, item: u32, props: &[(i32, i32)]) -> u32 {
+        let rune = w.add(ObjectType::Item, "r", "r", crate::vm::value::OBJECT_INVALID, Vec3::ZERO);
+        let mut data = crate::items::ItemData::of(&Default::default());
+        data.props.properties = props.iter().map(|p| p.0).collect();
+        data.props.powers = props.iter().map(|p| p.1).collect();
+        data.props.property_effects = vec![-1; props.len()];
+        w.get_mut(rune).unwrap().item = Some(data);
+        w.get_mut(item).unwrap().item.as_mut().unwrap().runes.push(rune);
+        rune
+    }
+
+    /// `GETITEMPROPERTIES` 0x00674260: `ForScript_GetItemProperties` (0x00756950) lists the item's ids (+0x680) in their
+    /// order, no powers.
+    #[test]
+    fn get_item_properties_0x00674260_lists_the_ids_in_order() {
+        let mut w = World::default();
+        let (_, item) = unworn(&mut w, &[(14, 7), (10, 3), (12, 9)]);
+        let mut f = Functions::new(&mut w);
+        assert_eq!(properties_of(&mut f, item, 0), [14, 10, 12]);
+    }
+
+    /// An id the item has twice is listed once, at its first place (`VectorIndexOf` -1 before the push, 0x007569AB).
+    #[test]
+    fn get_item_properties_0x00674260_lists_a_repeated_id_once() {
+        let mut w = World::default();
+        let (_, item) = unworn(&mut w, &[(13, 1), (12, 2), (13, 3)]);
+        let mut f = Functions::new(&mut w);
+        assert_eq!(properties_of(&mut f, item, 0), [13, 12]);
+    }
+
+    /// With bIncludeSubItems 0 the runes are not walked (the CMP with 1 at 0x007569C6).
+    #[test]
+    fn get_item_properties_0x00674260_without_sub_items_leaves_the_runes_out() {
+        let mut w = World::default();
+        let (_, item) = unworn(&mut w, &[(10, 1)]);
+        rune(&mut w, item, &[(11, 1)]);
+        let mut f = Functions::new(&mut w);
+        assert_eq!(properties_of(&mut f, item, 0), [10]);
+    }
+
+    /// With bIncludeSubItems any non-zero int (the SETNZ at 0x006742FC), the runes' ids follow the item's, rune by rune, a
+    /// rune's own runes included (the recursion with 1 at 0x00756A2A).
+    #[test]
+    fn get_item_properties_0x00674260_with_sub_items_adds_the_runes_ids_recursively() {
+        let mut w = World::default();
+        let (_, item) = unworn(&mut w, &[(10, 1)]);
+        let first = rune(&mut w, item, &[(11, 1)]);
+        rune(&mut w, first, &[(13, 1)]);
+        rune(&mut w, item, &[(12, 1)]);
+        let mut f = Functions::new(&mut w);
+        assert_eq!(properties_of(&mut f, item, 1), [10, 11, 13, 12]);
+        assert_eq!(properties_of(&mut f, item, 2), [10, 11, 13, 12]);
+    }
+
+    /// A rune's id that the item or an earlier rune has is not listed again: the recursion fills the one list
+    /// (`VectorIndexOf` at 0x007569A6).
+    #[test]
+    fn get_item_properties_0x00674260_lists_a_runes_id_the_list_has_once() {
+        let mut w = World::default();
+        let (_, item) = unworn(&mut w, &[(10, 1), (11, 1)]);
+        rune(&mut w, item, &[(11, 5), (12, 1)]);
+        rune(&mut w, item, &[(12, 2), (10, 3), (13, 1)]);
+        let mut f = Functions::new(&mut w);
+        assert_eq!(properties_of(&mut f, item, 1), [10, 11, 12, 13]);
+    }
+
+    /// An object that is not an item (`GetItemById` null, 0x006742F1) still gets an array pushed, empty.
+    #[test]
+    fn get_item_properties_0x00674260_of_an_object_that_is_not_an_item_is_empty() {
+        let mut w = World::default();
+        let (hero, _) = worn(&mut w, &[(12, 1)]);
+        let mut f = Functions::new(&mut w);
+        assert!(properties_of(&mut f, hero, 1).is_empty());
+    }
+
+    /// A rune slot whose id is no item is passed over (`GetItemById` null, the JZ at 0x00756A1F); the later runes are
+    /// still listed.
+    #[test]
+    fn get_item_properties_0x00674260_passes_over_a_rune_that_is_no_item() {
+        let mut w = World::default();
+        let (hero, item) = unworn(&mut w, &[(10, 1)]);
+        w.get_mut(item).unwrap().item.as_mut().unwrap().runes.push(hero);
+        rune(&mut w, item, &[(12, 1)]);
+        let mut f = Functions::new(&mut w);
+        assert_eq!(properties_of(&mut f, item, 1), [10, 12]);
+    }
 }
