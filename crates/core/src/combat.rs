@@ -231,6 +231,11 @@ pub struct CreatureData {
     /// `SetItemMaterialType`): [`SlotLooks`](crate::animation::character::SlotLooks). The model is drawn from them again
     /// when they change (`SetAppearance` 0x006C1400); a save keeps the heraldry list (GFF4 0x3FC6).
     pub slot_looks: crate::animation::character::SlotLooks,
+    /// Its byte +0x7B4 clear: its model may not be built, so `CCCreature::SetAppearance` (0x006C1400) answers at once
+    /// (0x006C1429 to 0x006C1434), before its straight path to `BuildModel` too. The script world's creatures always may,
+    /// except while `ForScript_LoadItemsFromTemplate` (0x006C1E30) loads their items (cleared at 0x006C1ECC, put back at
+    /// 0x006C1FC3).
+    pub model_build_barred: bool,
     /// The appearance's decapitated byte (+0x5D): set by the animation event 0x1C (`CCCreature::OnDecapitateEvent` 0x006AAC20),
     /// kept by a save (0x3FC5: `SaveToStruct` 0x00748E90, `LoadFromStruct` 0x0074A890).
     pub decapitated: bool,

@@ -283,18 +283,39 @@ impl Functions<'_> {
         }
     }
 
+    /// `CCCreature::ForScript_LoadItemsFromTemplate` (0x006C1E30): nothing where the template does not load (`CExoGFF` +0x5C,
+    /// 0x006C1EB3). Else, with the creature's model barred from being built (+0x7B4 cleared at 0x006C1ECC, so no equip or
+    /// unequip of the load rebuilds it), [`Self::load_items_from_template`]: its equipped items destroyed (+0xBE0, the item's
+    /// slot 0x198 at 0x006C1F24); with `replace`, its backpack too (+0xBF0, 0x006C1F86); then `LoadEquipItemList` (0x006BCC30
+    /// at 0x006C1FB3). The byte is put back as it was (0x006C1FC3) and the appearance set again once, forced
+    /// ([`super::equipment::set_appearance_forced`], 0x006C1FD4).
+    pub(crate) fn for_script_load_items_from_template(&mut self, creature: u32, template: &str, replace: bool) {
+        let barred = self
+            .world
+            .get_mut(creature)
+            .map(|o| std::mem::replace(&mut o.creature.model_build_barred, true)); // 0x006C1ECC
+        let loaded = self.load_items_from_template(creature, template, replace);
+        if let (Some(barred), Some(o)) = (barred, self.world.get_mut(creature)) {
+            o.creature.model_build_barred = barred; // 0x006C1FC3
+        }
+        if loaded {
+            super::equipment::set_appearance_forced(self, creature); // CALL 0x006C1400 at 0x006C1FD4
+        }
+    }
+
     /// `LoadItemsFromTemplate`: the creature's equipped items destroyed; with `replace`, its
     /// backpack too and the template's ItemList loaded into it; then each Equip_ItemList entry
     /// made and equipped in its slot and set, into the backpack where the slot does not take it.
-    pub(crate) fn load_items_from_template(&mut self, creature: u32, template: &str, replace: bool) {
+    /// False where there is no such creature or template, and nothing is done.
+    pub(crate) fn load_items_from_template(&mut self, creature: u32, template: &str, replace: bool) -> bool {
         let template = template.to_ascii_lowercase();
         let template = template.strip_suffix(".utc").unwrap_or(&template);
         if self.world.get(creature).is_none_or(|o| o.kind != ObjectType::Creature) {
-            return;
+            return false;
         }
         let Some(items) = self.data.and_then(|d| d.creature_items(template)) else {
             self.log.push(format!("LoadItemsFromTemplate: no template {template}"));
-            return;
+            return false;
         };
         let held: Vec<u32> = self.world.get(creature).map_or_else(Vec::new, |o| {
             o.equipped.values().chain(o.weapon_sets.values()).copied().collect()
@@ -312,6 +333,7 @@ impl Functions<'_> {
             }
         }
         self.load_equip_item_list(creature, &items, replace);
+        true
     }
 
     /// `CCCreature::LoadEquipItemList` (0x006BCC30), the end of a creature's template read (`CCCreature::ReadFields` 0x006C06F0)
@@ -1766,10 +1788,10 @@ mod merge_tests {
         assert!(same_properties(&this, &other));
         let other = props(&[PROP_A, PROP_B], &[1, POWER]);
         assert!(!same_properties(&this, &other));
-        // A repeated id in other's list is found at its first entry: power 1, not POWER.
-        let this = props(&[PROP_A, PROP_B], &[POWER, 0]);
-        let other = props(&[PROP_A, PROP_A], &[1, POWER]);
-        assert!(!same_properties(&this, &other));
+        // A repeated id is found at its first entry in other's list: this's second A (POWER) meets other's first A (1), not
+        // its second (POWER), so even identical lists do not merge.
+        let twice = props(&[PROP_A, PROP_A], &[1, POWER]);
+        assert!(!same_properties(&twice, &twice));
     }
 
     /// A power past the end of its list reads as the default element at 0x00C1D204, 0 (0x00755C3F, 0x00755C5F), on both sides.

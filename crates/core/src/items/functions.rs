@@ -211,7 +211,7 @@ impl Functions<'_> {
                             o.creature.slot_looks.set_slot_heraldry(slot, heraldry as u8); // 0x0065D871
                         }
                         // `SetAppearance` with the holder's own appearance: `BuildModel` (0x006BDC70) unchanged.
-                        crate::items::equipment::build_model(self, holder, false);
+                        crate::items::equipment::set_appearance_model_only(self, holder);
                     }
                 } else {
                     // SetItemDamaged does nothing to an item being worn (`CCItem::SetDamaged` 0x00753250: its wearer, +0x4A8, must be -1).
@@ -351,7 +351,7 @@ impl Functions<'_> {
                 let creature = m.pop_object()?;
                 let template = m.pop_string()?;
                 let replace = m.pop_int()? != 0;
-                self.load_items_from_template(creature, &template, replace);
+                self.for_script_load_items_from_template(creature, &template, replace); // CALL 0x006C1E30
             }
             REMOVE_ITEM => {
                 let item = m.pop_object()?;
