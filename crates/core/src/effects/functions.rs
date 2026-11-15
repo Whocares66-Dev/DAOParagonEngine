@@ -488,23 +488,28 @@ impl Functions<'_> {
                 // ability as given (0x0065D441). It goes on whatever `GetObjectById` (0x005D5BE0 at 0x0065D452) answers,
                 // anything but an area, the module or the party (`ObjectType::is_object`), through the holder's AddEffect
                 // (0x007A1A20 at 0x0065D45F, [`Self::hold_effect`]), its type not tested; for any other id it is freed
-                // (0x0065D481). The visual's own start, an innate one under a death made no picture, is the type-4
-                // handler's (`apply_visual_effect`, 0x007A00A0). The host draws it from the list.
+                // (0x0065D481), made all the same: the constructor took the game's next effect id (0x00A65334) before
+                // the target was looked up, so the effect made after has the id past it. The visual's own start, an
+                // innate one under a death made no picture, is the type-4 handler's (`apply_visual_effect`,
+                // 0x007A00A0). The host draws it from the list.
+                // Not ported: the VM's error code for a failed pop (0x0065D338), which is `?` here; `operator new`
+                // answering null (0x0065D3CC), which Rust's allocation never does; the free (0x0065D481), which
+                // ownership does. Left: the duration's low dword alone stored (0x0065D427), which differs from the
+                // whole only past 2^31 ms, some 24 days, a length no script gives a visual.
                 let creator = m.pop_object()?;
                 let target = m.pop_object()?;
                 let vfx = m.pop_int()?;
                 let duration_type = i32::from(m.pop_int()? as u8);
                 let duration = m.pop_float()?;
                 let ability = m.pop_int()?;
-                if !self.world.get(target).is_some_and(|o| o.kind.is_object()) {
-                    return Ok(());
-                }
                 let mut e = self.new_effect(TYPE_VISUAL_EFFECT, creator_of(self.world, creator));
                 e.duration_type = duration_type;
                 e.duration = crate::ai_slice::ms_of(duration) / crate::ai_slice::MS_PER_SECOND;
                 e.ability = ability;
                 e.ints = vec![vfx];
-                self.hold_effect(target, e);
+                if self.world.get(target).is_some_and(|o| o.kind.is_object()) {
+                    self.hold_effect(target, e);
+                }
             }
             // GetLocalEffect 0x00657670: handler (DAOLib dev/script_commands)
             GET_LOCAL_EFFECT => {
@@ -1387,6 +1392,21 @@ mod tests {
             for o in w.ids() {
                 assert!(visuals(&w, o).is_empty(), "{o} holds one");
             }
+        }
+
+        /// CGameEffect(4) at 0x0065D3D2 comes before GetObjectById at 0x0065D452, and the constructor takes the game's next
+        /// effect id (0x00A65321-0x00A65334): a call dropped for its target still uses one up.
+        #[test]
+        fn effectvisualeffect_0x0065d300_takes_an_effect_id_for_a_target_that_is_no_object() {
+            let (mut w, area) = world();
+            let target = w.add(ObjectType::Creature, "t", "t", area, Vec3::ZERO);
+            visual(&mut w, target, target, 1, DURATION_PERMANENT, 0.0, 0);
+            let first = visuals(&w, target)[0].id;
+            visual(&mut w, target, area, 1, DURATION_PERMANENT, 0.0, 0);
+            visual(&mut w, target, 9999, 1, DURATION_PERMANENT, 0.0, 0);
+            visual(&mut w, target, target, 1, DURATION_PERMANENT, 0.0, 0);
+            let ids: Vec<i32> = visuals(&w, target).iter().map(|e| e.id).collect();
+            assert_eq!(ids, [first, first + 3]);
         }
 
         /// No death test in the command: an innate visual on a dead creature, or one holding a death effect, is listed on
