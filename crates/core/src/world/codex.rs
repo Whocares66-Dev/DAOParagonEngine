@@ -506,6 +506,145 @@ mod tests {
         );
     }
 
+    /// The groups' ids, then each entry as (group id, resref, index), in the codex's order.
+    fn sorted_view(c: &Codex) -> (Vec<i32>, Vec<(i32, String, i32)>) {
+        let ids = c.groups.iter().map(|g| g.id).collect();
+        let entries = c
+            .groups
+            .iter()
+            .flat_map(|g| g.entries.iter().map(move |e| (g.id, e.resref.clone(), e.index)))
+            .collect();
+        (ids, entries)
+    }
+
+    /// `Journal::SortCodexEntries` (0x006F5750): an empty group is removed (VectorRemoveValue 0x004E9640) and the walk steps
+    /// back (`SUB EBX, 1` at 0x006F5810), so empty groups side by side all go, at the front, between and at the end.
+    #[test]
+    fn sort_codex_entries_0x006f5750_removes_every_empty_group_even_side_by_side() {
+        let mut c = Codex::with_groups([1, 2, 3, 4, 5, 6]);
+        c.add_codex_entry(3, "cod_a", 0);
+        c.add_codex_entry(6, "cod_b", 0);
+        c.sort_codex_entries();
+        assert_eq!(sorted_view(&c).0, [3, 6]);
+    }
+
+    /// `Journal::SortCodexEntries` (0x006F5750): the groups left keep their order; the walk only removes.
+    #[test]
+    fn sort_codex_entries_0x006f5750_keeps_the_groups_order() {
+        let mut c = Codex::with_groups([9, 2, 7]);
+        c.add_codex_entry(9, "cod_z", 0);
+        c.add_codex_entry(2, "cod_a", 0);
+        c.add_codex_entry(7, "cod_m", 0);
+        c.sort_codex_entries();
+        assert_eq!(sorted_view(&c).0, [9, 2, 7]);
+    }
+
+    /// `Journal::SortCodexEntries` (0x006F5750): `CodexEntryNameLess` (`_Insertion_sort` 0x006EE640) compares the resrefs' code
+    /// units unsigned, case counting (upper case before lower), a resref before any it is the start of.
+    #[test]
+    fn sort_codex_entries_0x006f5750_orders_by_code_units_shorter_first() {
+        let mut c = Codex::with_groups([1]);
+        for r in ["cod_b", "cod_a_2", "cod_a", "Cod_z", "cod_\u{e9}", "cod_A"] {
+            c.add_codex_entry(1, r, 0);
+        }
+        c.sort_codex_entries();
+        let order: Vec<String> = sorted_view(&c).1.into_iter().map(|e| e.1).collect();
+        assert_eq!(order, ["Cod_z", "cod_A", "cod_a", "cod_a_2", "cod_b", "cod_\u{e9}"]);
+    }
+
+    /// `Journal::SortCodexEntries` (0x006F5750): each group is sorted on its own (_Sort over the group's +0x9C, 0x006F5857);
+    /// no entry moves to another group.
+    #[test]
+    fn sort_codex_entries_0x006f5750_sorts_within_each_group_only() {
+        let mut c = Codex::with_groups([1, 2]);
+        c.add_codex_entry(1, "cod_z", 0);
+        c.add_codex_entry(1, "cod_y", 0);
+        c.add_codex_entry(2, "cod_b", 0);
+        c.add_codex_entry(2, "cod_a", 0);
+        c.sort_codex_entries();
+        let groups: Vec<(i32, String)> = sorted_view(&c).1.into_iter().map(|e| (e.0, e.1)).collect();
+        assert_eq!(
+            groups,
+            [
+                (1, "cod_y".to_owned()),
+                (1, "cod_z".to_owned()),
+                (2, "cod_a".to_owned()),
+                (2, "cod_b".to_owned())
+            ]
+        );
+    }
+
+    /// `Journal::SortCodexEntries` (0x006F5750): one counter from 1 (0x006F575B) numbers the entries across the groups in
+    /// order and in each group's sorted order (0x006F58A5); a removed group takes no number.
+    #[test]
+    fn sort_codex_entries_0x006f5750_numbers_from_1_across_groups_skipping_removed_ones() {
+        let mut c = Codex::with_groups([1, 2, 3]);
+        c.add_codex_entry(1, "cod_b", 0);
+        c.add_codex_entry(1, "cod_a", 0);
+        c.add_codex_entry(3, "cod_d", 0);
+        c.add_codex_entry(3, "cod_c", 0);
+        c.sort_codex_entries();
+        let numbered: Vec<(String, i32)> = sorted_view(&c).1.into_iter().map(|e| (e.1, e.2)).collect();
+        assert_eq!(
+            numbered,
+            [
+                ("cod_a".to_owned(), 1),
+                ("cod_b".to_owned(), 2),
+                ("cod_c".to_owned(), 3),
+                ("cod_d".to_owned(), 4)
+            ]
+        );
+    }
+
+    /// `Journal::SortCodexEntries` (0x006F5750): the sort moves the entries' pointers, so each entry keeps its name, Locked,
+    /// Updated and descriptions.
+    #[test]
+    fn sort_codex_entries_0x006f5750_moves_entries_whole() {
+        let mut c = Codex::with_groups([1]);
+        c.add_codex_entry(1, "cod_b", 20);
+        c.add_codex_entry(1, "cod_a", 10);
+        c.update_entry("cod_b", 1, 7, true, false, false);
+        c.sort_codex_entries();
+        let a = &c.groups[0].entries[0];
+        let b = &c.groups[0].entries[1];
+        assert_eq!(
+            (a.resref.as_str(), a.name, a.locked, a.updated),
+            ("cod_a", 10, true, false)
+        );
+        assert!(a.descriptions.is_empty());
+        assert_eq!(
+            (b.resref.as_str(), b.name, b.locked, b.updated),
+            ("cod_b", 20, false, true)
+        );
+        assert_eq!(b.descriptions, [u32::MAX, 7]);
+    }
+
+    /// `Journal::SortCodexEntries` (0x006F5750): no groups (`JBE` at 0x006F5779), or only empty ones, leave no groups.
+    #[test]
+    fn sort_codex_entries_0x006f5750_of_no_or_only_empty_groups_leaves_none() {
+        let mut c = Codex::default();
+        c.sort_codex_entries();
+        assert!(c.groups.is_empty());
+        let mut c = Codex::with_groups([1, 2]);
+        c.sort_codex_entries();
+        assert!(c.groups.is_empty());
+    }
+
+    /// `PlotManager::LoadPlotResources` (0x0075DB80) sorts after adding (CALL 0x0075E2AF): an entry updated after the sort is
+    /// found by resref in its new place, and its group is the one it was added to.
+    #[test]
+    fn sort_codex_entries_0x006f5750_then_updates_find_entries_in_their_sorted_place() {
+        let mut c = Codex::with_groups([1, 2]);
+        c.add_codex_entry(2, "cod_b", 0);
+        c.add_codex_entry(2, "cod_a", 0);
+        c.sort_codex_entries();
+        c.update_entry("cod_b", 0, 5, true, false, false);
+        assert_eq!(c.groups.len(), 1);
+        assert_eq!(c.groups[0].id, 2);
+        assert!(c.groups[0].entries[1].updated && !c.groups[0].entries[0].updated);
+        assert_eq!(c.get_unread_codex_entry_names(), ["cod_b"]);
+    }
+
     /// A world whose journal's codex is [`codex`]'s, with one entry `cod_a` (name 10) in group 1.
     fn world_with_entry() -> crate::World {
         let mut w = crate::World::default();
