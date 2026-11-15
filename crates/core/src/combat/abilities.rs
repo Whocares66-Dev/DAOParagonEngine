@@ -142,6 +142,32 @@ impl<'a> IntoIterator for &'a Abilities {
     }
 }
 
+/// `CCCreatureStats::LoadFromStruct` (0x0071EDC0): the abilities and modes a save gives a creature's stats. The ability
+/// lists are read by type, 1 to 3 (the field ids at 0x00B17490, one per type; type 4's enable byte at 0x00B174A3 is 0,
+/// so an item's ability is not read), so `talents`, then `spells`, then `skills`. Each element goes to `AddAbility(ability,
+/// type, -1)` (0x0071EE48), which keeps it in its own abi_base type's vector, once. The creature's `CCCreature::Load`
+/// (0x006ABDC0) has set +0xC58 around this, so the adds are quiet: no ABILITY_ACQUIRED and no passive (the passives are
+/// [`crate::world::properties::restore_passives`]'). Then the modal list (0x4054): the stats' list of modes on (+0xF8)
+/// is emptied (`VectorClear` 0x0071EE9E) and each saved mode switched on through `Engine_SetModalAbilityGUI(ability, 1,
+/// 1)` (0x0071EEC5), quiet. The modes are not abilities given: a mode the lists lack is not added to the vectors.
+pub fn load_from_struct(
+    f: &mut crate::vm::functions::Functions<'_>,
+    creature: u32,
+    talents: &[i32],
+    spells: &[i32],
+    skills: &[i32],
+    modal: &[i32],
+) {
+    let Some(o) = f.world.get_mut(creature) else {
+        return;
+    };
+    o.abilities.extend(talents.iter().chain(spells).chain(skills)); // CALL 0x0071EE48
+    o.creature.modal.clear(); // CALL 0x0071EE9E
+    for &ability in modal {
+        f.set_modal_ability(creature, ability, true, true); // CALL 0x0071EEC5
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -155,6 +181,80 @@ mod tests {
             a if a >= 500 => Some(SKILL),
             _ => Some(TALENT),
         }
+    }
+
+    /// A world with one creature; the creature's id.
+    fn creature() -> (crate::world::World, u32) {
+        let mut world = crate::world::World::default();
+        let id = world.add(
+            crate::world::ObjectType::Creature,
+            "c",
+            "c",
+            crate::vm::value::OBJECT_INVALID,
+            crate::math::Vec3::ZERO,
+        );
+        (world, id)
+    }
+
+    fn load(world: &mut crate::world::World, id: u32, lists: [&[i32]; 3], modal: &[i32]) {
+        let mut f = crate::vm::functions::Functions::new(world);
+        load_from_struct(&mut f, id, lists[0], lists[1], lists[2], modal);
+    }
+
+    fn held(world: &crate::world::World, id: u32) -> Vec<i32> {
+        world.get(id).unwrap().abilities.iter().copied().collect()
+    }
+
+    /// `LoadFromStruct` (0x0071EDC0) reads the lists by type, 1 to 3 (talents, spells, skills), each element in the
+    /// list's order through `AddAbility` (0x0071EE48): each type's vector holds its abilities as the save lists them.
+    #[test]
+    fn load_from_struct_0x0071edc0_gives_talents_spells_then_skills_in_list_order() {
+        let (mut world, id) = creature();
+        load(&mut world, id, [&[300, 100], &[2000, 1000], &[600]], &[]);
+        assert_eq!(held(&world, id), [300, 100, 2000, 1000, 600]);
+        let a = &world.get(id).unwrap().abilities;
+        assert_eq!(a.of_type(TALENT, type_of), [300, 100]);
+        assert_eq!(a.of_type(SPELL, type_of), [2000, 1000]);
+        assert_eq!(a.of_type(SKILL, type_of), [600]);
+    }
+
+    /// `AddAbility` (0x0071EE48) finds before it appends: an ability already held, or listed twice, is held once.
+    #[test]
+    fn load_from_struct_0x0071edc0_holds_each_ability_once() {
+        let (mut world, id) = creature();
+        world.get_mut(id).unwrap().abilities.add_ability(100);
+        load(&mut world, id, [&[100, 200, 200], &[], &[200]], &[]);
+        assert_eq!(held(&world, id), [100, 200]);
+    }
+
+    /// The adds are quiet (the caller `CCCreature::Load` 0x006ABDC0 has set creature +0xC58): no ABILITY_ACQUIRED, nor
+    /// any other event, is queued for the abilities a save gives.
+    #[test]
+    fn load_from_struct_0x0071edc0_announces_no_ability() {
+        let (mut world, id) = creature();
+        load(&mut world, id, [&[100], &[1000], &[600]], &[]);
+        assert_eq!(held(&world, id).len(), 3);
+        assert!(world.pending_events().is_empty());
+    }
+
+    /// The modal list (0x4054) replaces the modes on: the stats' list is emptied (`VectorClear` 0x0071EE9E), then each
+    /// saved mode switched on in order (`Engine_SetModalAbilityGUI(ability, 1, 1)` 0x0071EEC5).
+    #[test]
+    fn load_from_struct_0x0071edc0_replaces_the_modes_on_with_the_saved_ones() {
+        let (mut world, id) = creature();
+        world.get_mut(id).unwrap().creature.modal = vec![9];
+        load(&mut world, id, [&[5, 6], &[], &[]], &[6, 5]);
+        assert_eq!(world.get(id).unwrap().creature.modal, [6, 5]);
+    }
+
+    /// A saved mode is switched on, not given: the modal loop calls only 0x0071DA90, so a mode the ability lists lack is
+    /// on afterwards and in no ability vector.
+    #[test]
+    fn load_from_struct_0x0071edc0_a_mode_is_not_an_ability_given() {
+        let (mut world, id) = creature();
+        load(&mut world, id, [&[100], &[], &[]], &[5]);
+        assert_eq!(world.get(id).unwrap().creature.modal, [5]);
+        assert_eq!(held(&world, id), [100]);
     }
 
     #[test]
