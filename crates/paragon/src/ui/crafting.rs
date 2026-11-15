@@ -27,7 +27,7 @@ use paragon_core::crafting;
 use paragon_core::gui_tree::Screen;
 use paragon_core::panels::crafting::{BITM_BASE_TABLE, ItemDisplay, TemplateFields, read_display};
 
-use paragon_core::panels::crafting::{CraftingView, RecipeView};
+use paragon_core::panels::crafting::CraftingView;
 
 /// bitm_base's DefaultIcon of a base item: the fallback icon of `ItemTemplate::ReadDisplay` (0x00753475, 0x00A2CC40).
 fn default_icon(install: &daolib_sys::Index, base: i32) -> Option<String> {
@@ -77,52 +77,15 @@ fn template(install: &daolib_sys::Index, talks: &crate::conversation::dialogue::
     out
 }
 
-/// The screen's `GUICrafting` from the world: the known recipes with a product, each one's ingredients counted in the
-/// party's backpack (0x007276E0, then 0x007262D0).
+/// The screen's `GUICrafting` from the world: core's `gui_crafting_on_show` (0x007276E0, then 0x007262D0), the templates
+/// read from the install.
 fn build(
     f: &paragon_core::Functions<'_>,
     install: &daolib_sys::Index,
     talks: &crate::conversation::dialogue::Talks,
     skill: i32,
 ) -> CraftingView {
-    let Some(data) = f.data else {
-        return CraftingView { skill, ..default() };
-    };
-    let recipes = crafting::listed(data, f.world)
-        .into_iter()
-        .map(|row| {
-            let ItemDisplay {
-                name: product_name,
-                icon: product_icon,
-                description: product_description,
-                ability: product_ability,
-            } = template(install, talks, &row.product);
-            let mut recipe = RecipeView {
-                id: row.id,
-                name: crafting::recipe_name(data, &row),
-                kind: row.kind,
-                skill: row.skill,
-                // The template's name without its ".uti", as the game's tree has it (the ctor's 0x00A2A2B0, seen in play).
-                product_resref: row.product.trim_end_matches(".uti").to_owned(),
-                product_name,
-                product_icon,
-                product_description,
-                product_ability,
-                ingredients: Vec::new(),
-            };
-            for (tag, need) in &row.ingredients {
-                recipe.add_ingredient(tag, *need, |resref| {
-                    let d = template(install, talks, resref);
-                    Some((d.name, d.icon))
-                });
-            }
-            // CountIngredientsMessage (0x007262D0): each ingredient's Have is the backpack's count of it.
-            for i in &mut recipe.ingredients {
-                i.have = f.backpack_count(&i.tag);
-            }
-            recipe
-        })
-        .collect();
+    let recipes = crafting::gui_crafting_on_show(f, |resref| template(install, talks, resref)).unwrap_or_default();
     CraftingView { skill, recipes }
 }
 

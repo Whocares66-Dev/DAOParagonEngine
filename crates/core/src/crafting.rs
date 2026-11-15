@@ -15,9 +15,9 @@
 //!   deletes the item (`loot::add_item`'s `learn_recipe`; the id is the template's CraftingRecipeID).
 //! - The screen's list (`GUICrafting`'s show, 0x007276E0): nothing when the list is empty (0x00640330); else for each known
 //!   id in order, crafting_recipes (table 144, columns by their hashes: StrRef 0x406341BE, Label 0xB49CA166, Type
-//!   0x12A02374, Skill 0xE436D882, Ingredient1-4, Count1-4, ItemCreated 0x781EA8E1) gives a `Recipe` when ItemCreated
-//!   is not empty: ID, Type, Skill, Name (the StrRef's text, or for a StrRef of 0 the literal "?" at 0xAEC7B4 put before
-//!   the Label, `0x004C35F0`), ProductResRef (ItemCreated) and, from that template (0x007532E0), ProductName
+//!   0x12A02374, Skill 0xE436D882, Ingredient1-4, Count1-4, ItemCreated 0x781EA8E1) gives a `Recipe` when its Type is
+//!   not 0: ID, Type, Skill, Name (the StrRef's text, or for a StrRef of 0 the literal "?" at 0xAEC7B4 put before
+//!   the Label, `0x004C35F0`), ProductResRef (ItemCreated less its last 4 characters) and, from that template (0x007532E0), ProductName
 //!   (LocalizedName), ProductIcon (its Icon, else bitm_base's), ProductDescription and ProductAbilityID (AbilityID); one
 //!   `Ingredient` (0x007273C0, ctor 0x00725E70) per CountN above 0: its tag, Name and Icon from the template of that name,
 //!   Need the count. Then `CountIngredientsMessage` (0x007262D0): each ingredient's Have is the backpack's count of it,
@@ -89,24 +89,95 @@ pub fn recipe_row(data: &dyn Data, id: i32) -> Option<RecipeRow> {
     })
 }
 
-/// The recipe's Name as the screen shows it: the StrRef's text, or "?" and the Label for a StrRef of 0.
+/// The recipe's Name as the screen shows it (0x007276E0): for a StrRef not 0 its text (`LocString` 0x004D1C70, `GetText`
+/// 0x004D1EB0 at 0x0072787B; empty where the talk table has none), else "?" (0xAEC7B4) and the Label (0x004C35F0).
 pub fn recipe_name(data: &dyn Data, row: &RecipeRow) -> String {
-    if row.strref != 0
-        && let Some(text) = data.string(row.strref)
-    {
-        return text;
+    if row.strref != 0 {
+        return data.string(row.strref).unwrap_or_default();
     }
     format!("?{}", row.label)
 }
 
-/// The rows the screen lists: each known recipe's, in the order known, that has a product (0x007276E0).
+/// The rows the screen lists: each known recipe's, in the order known, whose Type is not 0 (0x007276E0: `CMP [ESP+0x1C], 0`
+/// at 0x007279C9 tests the Type read at 0x007278E3; a row the table lacks leaves it 0).
 pub fn listed(data: &dyn Data, world: &World) -> Vec<RecipeRow> {
     world
         .recipes
         .iter()
         .filter_map(|&id| recipe_row(data, id))
-        .filter(|r| !r.product.is_empty())
+        .filter(|r| r.kind != 0)
         .collect()
+}
+
+/// A recipe's ProductResRef: ItemCreated less its last 4 characters (`ECString::Left(size - 4)` at 0x00727A09, the ".uti");
+/// shorter than that, whole, as the substring's clamp leaves it.
+pub fn product_resref(item_created: &str) -> String {
+    let n = item_created.chars().count();
+    if n < 4 {
+        return item_created.to_owned();
+    }
+    item_created.chars().take(n - 4).collect()
+}
+
+/// `GUI::GUICrafting::OnShow` (0x007276E0): the screen's recipes. None without the party's `Inventory` (+0x20C,
+/// 0x00727738). Else, the known list not empty (0x00640330) and crafting_recipes there, one `Recipe` (ctor 0x00726BE0) per
+/// [`listed`] row: ID, Type, Skill, Name ([`recipe_name`]), ProductResRef ([`product_resref`]) and the product's display
+/// (`ReadDisplay` 0x007532E0 of the ProductResRef made a `CResRef`, `display`), then an Ingredient per count above 0
+/// (0x007273C0, `ingredient_display` its template's Name and Icon). Then the counts (`CountIngredientsMessage`
+/// 0x007262D0): each ingredient's Have the backpack's count of its tag.
+pub fn gui_crafting_on_show(
+    f: &Functions<'_>,
+    mut display: impl FnMut(&str) -> crate::interface::panels::crafting::ItemDisplay,
+) -> Option<Vec<crate::interface::panels::crafting::RecipeView>> {
+    use crate::interface::panels::crafting::{ItemDisplay, RecipeView};
+    f.world.get(f.world.party())?;
+    let mut recipes: Vec<RecipeView> = match f.data {
+        Some(data) => listed(data, f.world)
+            .into_iter()
+            .map(|row| {
+                let resref = product_resref(&row.product);
+                let ItemDisplay {
+                    name: product_name,
+                    icon: product_icon,
+                    description: product_description,
+                    ability: product_ability,
+                } = display(&crate::world::pool::pool_key(&resref));
+                let mut recipe = RecipeView {
+                    id: row.id,
+                    name: recipe_name(data, &row),
+                    kind: row.kind,
+                    skill: row.skill,
+                    product_resref: resref,
+                    product_name,
+                    product_icon,
+                    product_description,
+                    product_ability,
+                    ingredients: Vec::new(),
+                };
+                for (tag, need) in &row.ingredients {
+                    recipe.add_ingredient(tag, *need, |key| {
+                        let d = display(key);
+                        Some((d.name, d.icon))
+                    });
+                }
+                recipe
+            })
+            .collect(),
+        None => Vec::new(),
+    };
+    handle_message_count_ingredients_message(f, &mut recipes);
+    Some(recipes)
+}
+
+/// `GUI::GUICrafting::HandleMessage_CountIngredientsMessage` (0x007262D0): each listed ingredient's Have is the party
+/// backpack's count of its tag ([`Functions::backpack_count`]).
+pub fn handle_message_count_ingredients_message(
+    f: &Functions<'_>,
+    recipes: &mut [crate::interface::panels::crafting::RecipeView],
+) {
+    for i in recipes.iter_mut().flat_map(|r| r.ingredients.iter_mut()) {
+        i.have = f.backpack_count(&i.tag);
+    }
 }
 
 /// The party backpack's items, in order, its plot items too: `Backpack::CountByTag` (0x007615F0) and `FindByTag` (0x007613A0)
@@ -300,7 +371,7 @@ mod tests {
         give(&mut f, "flask", 1);
         give(&mut f, "trigger", 1);
         let listed = listed(&Tables, f.world);
-        assert_eq!(listed.len(), 1, "recipe 2 has no product");
+        assert_eq!(listed.len(), 2, "recipe 2 has no product but a Type");
         assert_eq!(recipe_name(&Tables, &listed[0]), "?Poultice");
         // 0x007615F0 compares the tag exactly: another case counts none.
         assert_eq!(f.backpack_count("FLASK"), 0);
@@ -426,6 +497,189 @@ mod tests {
         );
         assert_eq!(scene_skill, 3);
         assert_eq!(handle_message_show_crafting_gui_message(&mut request, None), None);
+    }
+
+    /// crafting_recipes for the OnShow tests. Row 1: Type 3, Skill 100061, StrRef 0, Label "Poultice", ingredients
+    /// elfroot ×1, flask ×0, trigger ×-1, Flask ×2, ItemCreated "Poultice.uti". Row 2: Type 0. Row 3: Type 4, StrRef 7
+    /// ("Salve"), no ItemCreated. Row 4: Type 5, StrRef 9 (no text), ItemCreated "ab".
+    struct Rows;
+
+    impl Data for Rows {
+        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+            if table != TABLE_RECIPES || !(1..=4).contains(&row) {
+                return None;
+            }
+            Some(match (column, row) {
+                ("Type", 1) => 3,
+                ("Type", 2) => 0,
+                ("Type", 3) => 4,
+                ("Type", 4) => 5,
+                ("Skill", _) => 100061 + row,
+                ("StrRef", 3) => 7,
+                ("StrRef", 4) => 9,
+                ("Count1", 1) => 1,
+                ("Count2", 1) => 0,
+                ("Count3", 1) => -1,
+                ("Count4", 1) => 2,
+                _ => 0,
+            })
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
+            if table != TABLE_RECIPES || !(1..=4).contains(&row) {
+                return None;
+            }
+            Some(
+                match (column, row) {
+                    ("Label", 1) => "Poultice",
+                    ("Label", _) => "Other",
+                    ("Ingredient1", 1) => "elfroot",
+                    ("Ingredient2", 1) => "flask",
+                    ("Ingredient3", 1) => "trigger",
+                    ("Ingredient4", 1) => "Flask",
+                    ("ItemCreated", 1) => "Poultice.uti",
+                    ("ItemCreated", 2) => "x.uti",
+                    ("ItemCreated", 4) => "ab",
+                    _ => "",
+                }
+                .into(),
+            )
+        }
+        fn string(&self, id: i32) -> Option<String> {
+            (id == 7).then(|| "Salve".to_owned())
+        }
+    }
+
+    /// A display that names what it was asked for.
+    fn named(key: &str) -> crate::interface::panels::crafting::ItemDisplay {
+        crate::interface::panels::crafting::ItemDisplay {
+            name: format!("N:{key}"),
+            icon: format!("I:{key}"),
+            description: format!("D:{key}"),
+            ability: 5,
+        }
+    }
+
+    /// OnShow's recipes over `Rows` with `known` the known list.
+    fn shown(known: Vec<i32>) -> Option<Vec<crate::interface::panels::crafting::RecipeView>> {
+        let mut world = World::default();
+        world.recipes = known;
+        let mut f = Functions::new(&mut world);
+        f.data = Some(&Rows);
+        gui_crafting_on_show(&f, named)
+    }
+
+    /// A non-stacking item of `tag` in the party's backpack.
+    fn carry(w: &mut World, tag: &str) {
+        let party = w.party();
+        let i = w.add(ObjectType::Item, tag, tag, crate::OBJECT_INVALID, Vec3::ZERO);
+        let mut data = crate::ItemData::of(&ItemTemplate {
+            base_item: 1,
+            stack: 1,
+            ..Default::default()
+        });
+        data.owner = party;
+        w.get_mut(i).unwrap().item = Some(data);
+        w.get_mut(party).unwrap().inventory.push(i);
+    }
+
+    /// 0x00727738: without the party's `Inventory` nothing is built.
+    #[test]
+    fn on_show_0x007276e0_without_the_party_builds_nothing() {
+        let mut world = World::default();
+        world.recipes = vec![1];
+        let party = world.party();
+        world.destroy(party);
+        let mut f = Functions::new(&mut world);
+        f.data = Some(&Rows);
+        assert_eq!(gui_crafting_on_show(&f, named), None);
+    }
+
+    /// 0x00640330: an empty known list lists nothing (and goes on to the counts, 0x00727B72).
+    #[test]
+    fn on_show_0x007276e0_with_no_known_recipe_lists_nothing() {
+        assert_eq!(shown(Vec::new()), Some(Vec::new()));
+    }
+
+    /// 0x00727796-0x00727B6C: one Recipe per known id that is listed, in the order known.
+    #[test]
+    fn on_show_0x007276e0_lists_in_the_order_known() {
+        let ids: Vec<i32> = shown(vec![4, 1, 3]).unwrap().iter().map(|r| r.id).collect();
+        assert_eq!(ids, [4, 1, 3]);
+    }
+
+    /// 0x007279C9: a row of Type 0 is left out; one with a Type is listed even with no ItemCreated; an id the table lacks
+    /// reads Type 0.
+    #[test]
+    fn on_show_0x007276e0_lists_a_row_by_its_type_not_its_product() {
+        let ids: Vec<i32> = shown(vec![2, 3, 99]).unwrap().iter().map(|r| r.id).collect();
+        assert_eq!(ids, [3]);
+    }
+
+    /// 0x00727A21-0x00727A23: the Recipe's ID is the known id, Type and Skill the row's.
+    #[test]
+    fn on_show_0x007276e0_gives_the_id_type_and_skill() {
+        let r = &shown(vec![1, 3]).unwrap();
+        assert_eq!((r[0].id, r[0].kind, r[0].skill), (1, 3, 100062));
+        assert_eq!((r[1].id, r[1].kind, r[1].skill), (3, 4, 100064));
+    }
+
+    /// 0x00727865: a StrRef of 0 is "?" and the Label; another is its text (0x0072787B), empty where the talk table has none.
+    #[test]
+    fn on_show_0x007276e0_names_a_recipe_by_its_strref_or_label() {
+        let names: Vec<String> = shown(vec![1, 3, 4]).unwrap().into_iter().map(|r| r.name).collect();
+        assert_eq!(names, ["?Poultice", "Salve", ""]);
+    }
+
+    /// 0x00727A09: ProductResRef is ItemCreated less its last 4 characters, whatever they are.
+    #[test]
+    fn on_show_0x007276e0_cuts_the_last_four_characters_of_item_created() {
+        assert_eq!(shown(vec![1]).unwrap()[0].product_resref, "Poultice");
+        assert_eq!(product_resref("sword.utx"), "sword");
+        assert_eq!(product_resref(""), "");
+    }
+
+    /// 0x00727203, 0x00727239: the product's display is ReadDisplay's of the ProductResRef made a CResRef (lower case).
+    #[test]
+    fn on_show_0x007276e0_reads_the_products_template_by_its_resref() {
+        let r = &shown(vec![1]).unwrap()[0];
+        assert_eq!(r.product_name, "N:poultice");
+        assert_eq!(r.product_icon, "I:poultice");
+        assert_eq!(r.product_description, "D:poultice");
+        assert_eq!(r.product_ability, 5);
+    }
+
+    /// 0x00727A5D-0x00727AB8: an Ingredient per count above 0, in column order, its tag as the table has it and its Need
+    /// the count; the template is the tag's CResRef.
+    #[test]
+    fn on_show_0x007276e0_adds_an_ingredient_per_count_above_zero() {
+        let r = &shown(vec![1]).unwrap()[0];
+        let got: Vec<(&str, i32, &str)> = r
+            .ingredients
+            .iter()
+            .map(|i| (i.tag.as_str(), i.need, i.name.as_str()))
+            .collect();
+        assert_eq!(got, [("elfroot", 1, "N:elfroot"), ("Flask", 2, "N:flask")]);
+        assert!(shown(vec![3]).unwrap()[0].ingredients.is_empty());
+    }
+
+    /// 0x00727B99: after the list is built each ingredient's Have is the backpack's count of its tag, compared exactly.
+    #[test]
+    fn on_show_0x007276e0_counts_each_ingredient_in_the_backpack() {
+        let mut world = World::default();
+        world.recipes = vec![1];
+        carry(&mut world, "elfroot");
+        carry(&mut world, "elfroot");
+        carry(&mut world, "flask");
+        carry(&mut world, "Flask");
+        let mut f = Functions::new(&mut world);
+        f.data = Some(&Rows);
+        let r = &gui_crafting_on_show(&f, named).unwrap()[0];
+        let have: Vec<i32> = r.ingredients.iter().map(|i| i.have).collect();
+        assert_eq!(have, [2, 1]);
+        assert!(!r.have_all(), "1 Flask of 2");
     }
 
     /// The module's script in the CraftItem tests.
