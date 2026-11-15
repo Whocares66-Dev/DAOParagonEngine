@@ -949,3 +949,83 @@ pub(crate) fn remove_effect_by_id(f: &mut Functions<'_>, holder: u32, id: i32) {
         f.remove_effect(holder, id);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::World;
+    use crate::effects::{DURATION_DEATH, DURATION_PERMANENT, TYPE_DEATH};
+    use crate::math::Vec3;
+    use crate::test_support::{creature, world};
+    use crate::vm::functions::Functions;
+
+    /// Fixture: a scripted effect type (above the native 0 to 11), with no handler and no row.
+    const SCRIPTED: i32 = 10000;
+
+    /// A world with two living creatures in its area.
+    fn two() -> (World, u32, u32) {
+        let (mut w, area) = world();
+        let a = creature(&mut w, area, 0, Vec3::ZERO);
+        let b = creature(&mut w, area, 0, Vec3::new(5.0, 0.0, 0.0));
+        w.set_dead_for_test(a, false);
+        w.set_dead_for_test(b, false);
+        (w, a, b)
+    }
+
+    /// An effect of `kind` and `duration_type` made and added to `holder` (`SEffectsHolder::AddEffect` 0x007A1A20 to
+    /// `EffectsManager::AddEffect` 0x007A1920); its id.
+    fn add(w: &mut World, holder: u32, kind: i32, duration_type: i32) -> i32 {
+        let mut f = Functions::new(w);
+        let mut e = f.new_effect(kind, holder);
+        e.duration_type = duration_type;
+        let id = e.id;
+        f.hold_effect(holder, e);
+        id
+    }
+
+    /// `SEffectsHolder::AddEffect` (0x007A1A20) hands the holder (PUSH ECX at 0x007A1A2E) and its effect to the manager's
+    /// AddEffect (0x007A1920): a valid effect is listed on that holder, held, and on no other.
+    #[test]
+    fn add_effect_lists_a_valid_effect_on_its_own_holder() {
+        let (mut w, a, b) = two();
+        let id = add(&mut w, a, SCRIPTED, DURATION_PERMANENT);
+        let listed: Vec<(i32, bool)> = w.get(a).unwrap().effects.iter().map(|e| (e.id, e.invalid)).collect();
+        assert_eq!(listed, [(id, false)]);
+        assert!(w.get(b).unwrap().effects.is_empty());
+    }
+
+    /// The manager applies before it lists (0x007A1920 calls ApplyEffect 0x007A0E30, then adds): an effect the apply refuses
+    /// (type 0, 0x007A0E58) is listed all the same, marked invalid.
+    #[test]
+    fn add_effect_lists_a_refused_effect_invalid() {
+        let (mut w, a, _) = two();
+        add(&mut w, a, 0, DURATION_PERMANENT);
+        let listed: Vec<(i32, bool)> = w.get(a).unwrap().effects.iter().map(|e| (e.kind, e.invalid)).collect();
+        assert_eq!(listed, [(0, true)]);
+    }
+
+    /// A death-duration effect (6) added while a valid one is held is listed invalid, not applied (0x007A1920); the first
+    /// stays valid.
+    #[test]
+    fn add_effect_lists_a_second_death_duration_effect_invalid() {
+        let (mut w, a, _) = two();
+        add(&mut w, a, SCRIPTED, DURATION_DEATH);
+        add(&mut w, a, SCRIPTED, DURATION_DEATH);
+        let invalid: Vec<bool> = w.get(a).unwrap().effects.iter().map(|e| e.invalid).collect();
+        assert_eq!(invalid, [false, true]);
+    }
+
+    /// Its caller `ApplyDeathEffect` (0x007A1A40) reaches the manager's whole apply through it: the death effect (type 7,
+    /// duration type 6) is held valid and the creature is dying.
+    #[test]
+    fn add_effect_from_apply_death_effect_makes_the_creature_dying() {
+        let (mut w, a, _) = two();
+        Functions::new(&mut w).apply_death_effect(a);
+        let o = w.get(a).unwrap();
+        assert!(
+            o.effects
+                .iter()
+                .any(|e| e.kind == TYPE_DEATH && e.duration_type == DURATION_DEATH && !e.invalid)
+        );
+        assert!(w.dying.iter().any(|d| d.creature == a));
+    }
+}
