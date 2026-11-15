@@ -6711,6 +6711,24 @@ mod tests {
         assert_eq!(above_total(HEALTH_REGEN), 100.0);
     }
 
+    /// `CreaturePropertyDepletable::Regenerate` (0x0079CAD0) with a regeneration id above 0 that the creature holds no
+    /// property for: `CreatureProperties::GetTotal` (0x006435C0) answers 0 (FLDZ at 0x006436A1) and the step still runs
+    /// AddCurrent (0x0079CB01), whose SetCurrent (0x0079C8D0) brings a current above its total back within it.
+    #[test]
+    fn regenerate_0x0079cad0_steps_by_zero_for_an_id_with_no_property() {
+        let rows = update_regeneration_rows();
+        let no_property = 99;
+        assert!(!rows.contains_key(&no_property), "fixture: no row for the id");
+        let (mut w, c) = update_regeneration_creature(&rows, 10.0, 50.0, &[]);
+        w.get_mut(c)
+            .unwrap()
+            .properties
+            .insert((crate::combat::HEALTH, CURRENT), 150.0);
+        restore_regeneration(&mut w, c, crate::combat::HEALTH, Some(no_property), None);
+        update_regeneration(&mut w, c, 3.5);
+        assert_eq!(health(&w, c), 100.0);
+    }
+
     /// Fixture: the EngineLink whose function is `Formula_Attack` (0x0079CB30, entry 1 of the table at 0x00C0F604).
     const ATTACK_LINK: i32 = 1;
     /// Fixture: a derived property linked to the attack formula.
