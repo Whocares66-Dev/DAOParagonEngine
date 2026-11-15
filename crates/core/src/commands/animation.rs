@@ -88,9 +88,12 @@ pub struct PlayRows<'a> {
 /// the TransitionTo itself, which the exe leaves to its animation player, at 3.0 (the Done handler).
 ///
 /// Departure: the exe leaves a one-shot's TransitionTo to its animation player, where here the host is asked to play it at
-/// the player's 3.0. Not modelled: the speed (float 3), flag 3's cut, flags 1, 2, 5 and 6 and int 6 (the placement, the
-/// controller interaction count, the play skipped for the clip already playing), which `Commands::PlayAnimationStart`
-/// (0x00744870) never copies into the sub-action; the other makers of a sub-action 37 have their own steps.
+/// the player's 3.0. Not modelled: the speed (float 3), flag 3's cut, flags 1, 2, 5 and 6 and int 6 (the placement's target
+/// place and yaw, the controller interaction count, the play skipped for the clip already playing), which
+/// `Commands::PlayAnimationStart` (0x00744870) never copies into the sub-action; the other makers of a sub-action 37 have
+/// their own steps. The set-up still calls `ApplyAnimationPlacement` (0x007A3370, at 0x007A460D) with that empty placement:
+/// no target is set, and only the root motion's end time is stored, 101 ms (float 1 of 0 times the length, raised to 0x65),
+/// which nothing reads with no target to ease to; it is not kept here.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PlayingAnimation {
     pub animation: i32,
@@ -648,6 +651,17 @@ mod tests {
         run(step(&mut p, &Host::default()));
         run(step(&mut p, &Host::default()));
         assert_eq!(end(step(&mut p, &Host::default())), (SUCCESSFUL, None));
+    }
+
+    /// 0x007A47AD with 0x007A43C8: a one-shot with play next whose row has no TransitionTo and no explicit next takes up
+    /// animation 0, no clip asked, and the step after it answers -3.
+    #[test]
+    fn play_animation_0x007a4390_a_one_shot_with_no_next_row_takes_up_0_and_fails() {
+        let mut p = play(&[EXIT, 1, 1, 1]);
+        assert_eq!(run(step(&mut p, &Host::default())).0, Some(EXIT));
+        assert_eq!(run(step(&mut p, &Host::default())).0, None);
+        assert_eq!(p.animation, 0);
+        assert_eq!(end(step(&mut p, &Host::default())), (INVALID_DATA, None));
     }
 
     /// A load's animation goes on with the lead its record holds (int 5), not the command's: a one-shot saved with its lead
