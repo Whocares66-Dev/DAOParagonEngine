@@ -17,8 +17,39 @@ pub struct Henchmen {
     pub bound: Vec<u32>,
 }
 
-/// The object an actor's mapping tag binds: LoadCutscene's replacement for the tag, else the
-/// conversation's owner for OWNER and the party's leader for PLAYER (the resolver's party +0x1E8, #297), else the active object of that tag in
+/// `CutscenePlayer::BindObjectIdToActorByTag` (0x007E3390), one of LoadCutscene's pairs (its loop at 0x0066D493..0x0066D4EA,
+/// in the tags' order, with put-back 1): the first actor whose own name (the actor's +0 string, `FindActorByTag` 0x007D0510)
+/// is `tag`, exactly (`std::operator==` 0x004C0DE0, a `wstring::compare`: with case), is mapped to `object`
+/// (`BindObjectIdToActor` 0x007E3330, then `SetMappedObject` 0x007CD140 in `BindObjectToActor` 0x007E30B0), in `mapped`,
+/// one entry an actor. A later pair for the same actor maps it again, the last one kept. The answer is the exe's: false
+/// for a tag no actor is named, and for an id that names no object (`GetGameObjectById` 0x005D5840 null, the `JZ` at
+/// 0x007E334E), which maps nothing.
+///
+/// Mapped here, before the player's state 1 binds, the actor is not resolved there: `Actor::Bind` 0x007E36B0 asks the
+/// resolver only while its mapped object (+0x1C0) is -1 ([`bound_object`]), and the object goes into no list of bound
+/// objects ([`Henchmen::bound`], which only that resolution fills at 0x007E3831).
+pub fn bind_object_id_to_actor_by_tag(
+    world: &World,
+    names: &[&str],
+    tag: &str,
+    object: u32,
+    mapped: &mut [Option<u32>],
+) -> bool {
+    let Some(actor) = super::find_actor_by_tag(names, tag) else {
+        return false; // CALL 0x007D0510 at 0x007E3398, `JZ` at 0x007E339F
+    };
+    if object == crate::OBJECT_INVALID || world.get(object).is_none() {
+        return false;
+    }
+    if let Some(slot) = mapped.get_mut(actor) {
+        *slot = Some(object);
+    }
+    true
+}
+
+/// The object an actor's mapping tag binds where LoadCutscene mapped it none
+/// ([`bind_object_id_to_actor_by_tag`]): the cut's owner for OWNER (`owner`'s `OWNER` entry, a line's cut's alone) and the
+/// party's leader for PLAYER (the resolver's party +0x1E8, #297), else the active object of that tag in
 /// the hero's area nearest the hero (the conversation's resolver 0x007F2D80, 0x006973B0: lib-agent-2);
 /// none, and the actor is a bare model of its own.
 ///
@@ -26,14 +57,9 @@ pub struct Henchmen {
 /// 0x007E3751: the cut player's counter at +0x17C goes up first, and is the `index` `Conversation::ResolveObjectTag` takes
 /// over the tag's digits; a member already bound by an actor of the cut is passed over, the next tried, until the list's end
 /// answers none), and any other tag's object is bound once to a cut ([`Henchmen::bound`], the vector at +0xFC).
-pub fn bound_object(world: &World, tag: &str, replacements: &[(String, u32)], taken: &mut Henchmen) -> Option<u32> {
+pub fn bound_object(world: &World, tag: &str, owner: &[(String, u32)], taken: &mut Henchmen) -> Option<u32> {
     if tag.is_empty() {
         return None;
-    }
-    if let Some((t, o)) = replacements.iter().find(|(t, _)| t.eq_ignore_ascii_case(tag)) {
-        // OWNER is the resolver's own (0x007F2D80), so a second actor of it is passed over as any tag's; a replacement
-        // `LoadCutscene` was given binds the actor before the resolver is asked.
-        return (t != "OWNER" || !taken.bound.contains(o)).then_some(*o);
     }
     let found = if tag.starts_with("HENCHMAN") {
         // The do-while of 0x007E3760..0x007E37A7: the counter up, the tag resolved with it (0x007E377B), round again for one
@@ -41,7 +67,7 @@ pub fn bound_object(world: &World, tag: &str, replacements: &[(String, u32)], ta
         let mut before = None;
         loop {
             taken.counter += 1;
-            let found = resolve_tag(world, tag, replacements, taken.counter);
+            let found = resolve_tag(world, tag, owner, taken.counter);
             if !found.is_some_and(|member| taken.bound.contains(&member)) {
                 break found;
             }
@@ -54,7 +80,7 @@ pub fn bound_object(world: &World, tag: &str, replacements: &[(String, u32)], ta
         }
     } else {
         // Any other tag: `ResolveTag` with no index (`PUSH 0` at 0x007E374E).
-        resolve_tag(world, tag, replacements, 0)
+        resolve_tag(world, tag, owner, 0)
     };
     // Bound where the object is (`GetObjectById` answers it) and was not bound before; the id is then kept (0x007E3831).
     let found = found.filter(|id| !taken.bound.contains(id) && world.get(*id).is_some());
@@ -477,6 +503,148 @@ mod tests {
             None,
             "the tests are exact (std::wstring::compare)"
         );
+    }
+
+    /// A world with two creatures in an area, for LoadCutscene's pairs: (world, area, a, b).
+    fn pair_world() -> (World, u32, u32, u32) {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "area", "area", world.module(), Vec3::ZERO);
+        let hero = world.hero();
+        if let Some(h) = world.get_mut(hero) {
+            h.area = area;
+            h.position = Vec3::ZERO;
+        }
+        let a = world.add(ObjectType::Creature, "a", "a", area, Vec3::ZERO);
+        let b = world.add(ObjectType::Creature, "b", "b", area, Vec3::ZERO);
+        (world, area, a, b)
+    }
+
+    /// `FindActorByTag` (0x007D0510) compares the tag with the actor's own name (+0) by `std::operator==` (0x004C0DE0, a
+    /// `wstring::compare`): exact, with case, and never with the mapping tag.
+    #[test]
+    fn bind_object_id_to_actor_by_tag_0x007e3390_names_the_actor_exactly() {
+        let (world, _, a, _) = pair_world();
+        let names = ["guard", "Captain"];
+        let mut mapped = [None; 2];
+        assert!(bind_object_id_to_actor_by_tag(
+            &world,
+            &names,
+            "Captain",
+            a,
+            &mut mapped
+        ));
+        assert_eq!(mapped, [None, Some(a)]);
+        let mut mapped = [None; 2];
+        for tag in ["captain", "CAPTAIN", "Guard", " guard"] {
+            assert!(
+                !bind_object_id_to_actor_by_tag(&world, &names, tag, a, &mut mapped),
+                "{tag}"
+            );
+        }
+        assert_eq!(mapped, [None, None]);
+    }
+
+    /// `FindActorByTag` (0x007D0510) answers the first actor of the name (the return at 0x007D056D): only it is mapped.
+    #[test]
+    fn bind_object_id_to_actor_by_tag_0x007e3390_maps_the_first_actor_of_the_name() {
+        let (world, _, a, _) = pair_world();
+        let mut mapped = [None; 3];
+        assert!(bind_object_id_to_actor_by_tag(
+            &world,
+            &["x", "twin", "twin"],
+            "twin",
+            a,
+            &mut mapped
+        ));
+        assert_eq!(mapped, [None, Some(a), None]);
+    }
+
+    /// No actor of the name: `JZ` at 0x007E339F to `XOR AL,AL` at 0x007E33BA, false and nothing mapped.
+    #[test]
+    fn bind_object_id_to_actor_by_tag_0x007e3390_a_tag_no_actor_has_maps_nothing() {
+        let (world, _, a, _) = pair_world();
+        let mut mapped = [None; 1];
+        assert!(!bind_object_id_to_actor_by_tag(
+            &world,
+            &["guard"],
+            "nobody",
+            a,
+            &mut mapped
+        ));
+        assert!(!bind_object_id_to_actor_by_tag(&world, &[], "guard", a, &mut []));
+        assert_eq!(mapped, [None]);
+    }
+
+    /// An id `GetGameObjectById` (0x005D5840) does not answer (the `JZ` at 0x007E334E): false, nothing mapped, and the actor
+    /// left to its mapping tag at the bind ([`bound_object`]).
+    #[test]
+    fn bind_object_id_to_actor_by_tag_0x007e3390_an_id_of_no_object_maps_nothing() {
+        let (world, _, a, _) = pair_world();
+        let mut mapped = [None; 1];
+        assert!(!bind_object_id_to_actor_by_tag(
+            &world,
+            &["guard"],
+            "guard",
+            9999,
+            &mut mapped
+        ));
+        assert!(!bind_object_id_to_actor_by_tag(
+            &world,
+            &["guard"],
+            "guard",
+            crate::OBJECT_INVALID,
+            &mut mapped
+        ));
+        assert_eq!(mapped, [None]);
+        // The actor's mapping tag "a" still finds its creature.
+        assert_eq!(bound_object(&world, "a", &[], &mut Henchmen::default()), Some(a));
+    }
+
+    /// The mapped object is the actor's, whatever its mapping tag names (`Actor::Bind` 0x007E36B0 looks the tag up only while
+    /// +0x1C0 is -1), and it joins no list of bound objects (only the lookup's 0x007E3831 adds): another actor whose mapping
+    /// tag names it still finds it.
+    #[test]
+    fn bind_object_id_to_actor_by_tag_0x007e3390_a_mapped_object_is_kept_out_of_the_bound_list() {
+        let (world, _, a, b) = pair_world();
+        let mut mapped = [None; 2];
+        // Actor 0 (mapping tag "a") is mapped to b by its name.
+        assert!(bind_object_id_to_actor_by_tag(
+            &world,
+            &["hero_actor", "other"],
+            "hero_actor",
+            b,
+            &mut mapped
+        ));
+        assert_eq!(mapped[0], Some(b));
+        assert_ne!(mapped[0], Some(a));
+        let mut taken = Henchmen::default();
+        assert!(taken.bound.is_empty());
+        // Actor 1, mapping tag "b", unmapped: its lookup finds b, bound by actor 0's pair but in no list.
+        assert_eq!(mapped[1], None);
+        assert_eq!(bound_object(&world, "b", &[], &mut taken), Some(b));
+        assert_eq!(taken.bound, [b]);
+    }
+
+    /// LoadCutscene's loop (0x0066D493..0x0066D4EA) takes the pairs in order: a later pair for the same actor maps it again
+    /// (`SetMappedObject` 0x007CD140 overwrites +0x1C0), each other actor its own.
+    #[test]
+    fn bind_object_id_to_actor_by_tag_0x007e3390_the_last_pair_for_an_actor_wins() {
+        let (world, _, a, b) = pair_world();
+        let names = ["first", "second"];
+        let mut mapped = [None; 2];
+        for (tag, o) in [("first", a), ("second", a), ("first", b)] {
+            assert!(bind_object_id_to_actor_by_tag(&world, &names, tag, o, &mut mapped));
+        }
+        assert_eq!(mapped, [Some(b), Some(a)]);
+        // A failing pair after leaves the mapping as it was.
+        assert!(!bind_object_id_to_actor_by_tag(
+            &world,
+            &names,
+            "first",
+            9999,
+            &mut mapped
+        ));
+        assert_eq!(mapped, [Some(b), Some(a)]);
     }
 
     /// The digits of a `HENCHMAN` tag are read as the exe's `wcstol(s, 0, 0)` reads them (0x004C0950), which a script's

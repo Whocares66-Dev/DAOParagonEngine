@@ -737,8 +737,8 @@ impl Functions<'_> {
             // bActorsHaveWeapons): the cutscene is loaded and plays at once, in GM_CUTSCENE (5),
             // PlayCutscene doing nothing after (DAOLib dev/CUTSCENES.md); the host plays it and runs
             // its end script. oPlayer, bPlayImmediately and bActorsHaveWeapons are popped and not
-            // used; each tag of aTags is the actor whose mapping tag it is, played by the object
-            // at the same place of aReplacements (lib-agent-2's reading, 0x007E3390).
+            // used; each tag of aTags is the name of the actor played by the object at the same place of aReplacements, bound
+            // as the cut loads (`BindObjectIdToActorByTag` 0x007E3390: `cutscene::player::bind_object_id_to_actor_by_tag`).
             // The cut's name is a resource: LoadCutscene pops it with StackPopResource (CALL 0x00A2F5F0 at 0x0066D2A3), as
             // shipped scripts push it (bhm000ar_generic_area's `bhmcs_intro.cut`, the Harrowing's intro).
             let cutscene = m.stack_pop_resource()?.to_string(); // CALL 0x00A2F5F0 at 0x0066D2A3

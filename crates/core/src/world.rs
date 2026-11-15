@@ -1524,7 +1524,8 @@ pub struct World {
     party: u32,
     /// The cutscene a script loaded (LoadCutscene), for the host to play and end.
     pub cutscene: Option<String>,
-    /// Its replacements: each actor's mapping tag and the object that plays it.
+    /// Its replacements: an actor's name and the object that plays it, in LoadCutscene's order
+    /// (`cutscene::player::bind_object_id_to_actor_by_tag`).
     pub cutscene_replacements: Vec<(String, u32)>,
     /// A conversation request for the host to start: asked while the mode took it, or taken from the stack (the mode is
     /// still the one left until the host has accepted it, `Self::enter_conversation`, or refused it, `Self::refuse_conversation`).
