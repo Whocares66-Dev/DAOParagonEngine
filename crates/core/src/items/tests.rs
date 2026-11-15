@@ -9958,6 +9958,84 @@ fn get_item_possessed_by_0x0065cba0_walks_a_placeables_and_a_stores_list_as_it_i
     }
 }
 
+/// Fixture: the base item row GetItemAttackRating's tests give their item.
+const RATING_BASE: i32 = 310;
+
+/// Tables whose bitm_base row [`RATING_BASE`] has the CombatRating `rating` (none for `None`); a creature and an item of
+/// that base item.
+fn rating_fixture(rating: Option<f32>) -> (Tables, World, u32, u32) {
+    let mut data = Tables::new();
+    if let Some(v) = rating {
+        data.floats.insert((BITM_BASE, "combatrating".into(), RATING_BASE), v);
+    }
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let item = made(&mut w, RATING_BASE);
+    (data, w, c, item)
+}
+
+/// GetItemAttackRating (0x0065E230) pops the item alone (StackPopObject at 0x0065E24B) and pushes one float: what lies
+/// under the item stays on the stack, under the rating.
+#[test]
+fn get_item_attack_rating_0x0065e230_pops_one_object_and_pushes_one_float() {
+    let (data, mut w, c, item) = rating_fixture(Some(3.5));
+    let script = Arc::new(Script::assemble(
+        "test",
+        vec![
+            Op::Const(I(7)),
+            Op::Const(O(item)),
+            Op::Action {
+                command: GET_ITEM_ATTACK_RATING,
+                args: 1,
+            },
+            Op::Retn,
+        ],
+    ));
+    let mut machine = Machine::default();
+    machine.caller = c;
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    machine.run(&script, &mut f).unwrap();
+    assert_eq!(machine.stack(), [I(7), F(3.5)]);
+}
+
+/// GetItemAttackRating pushes bitm_base's (table 6) CombatRating at the item's base item row (`CRules::GetFloat` at
+/// 0x0065E28C), the table's value as it is: the item's material and its properties change nothing.
+#[test]
+fn get_item_attack_rating_0x0065e230_pushes_the_base_items_combat_rating_alone() {
+    let (data, mut w, c, item) = rating_fixture(Some(3.5));
+    assert_eq!(call(&mut w, &data, c, GET_ITEM_ATTACK_RATING, &[O(item)]), [F(3.5)]);
+    let i = w.get_mut(item).unwrap().item.as_mut().unwrap();
+    i.material = 60;
+    i.material_progress = 3;
+    i.value = 999;
+    assert_eq!(call(&mut w, &data, c, GET_ITEM_ATTACK_RATING, &[O(item)]), [F(3.5)]);
+    // Another base item's row is not read.
+    let other = made(&mut w, RATING_BASE + 1);
+    assert_eq!(call(&mut w, &data, c, GET_ITEM_ATTACK_RATING, &[O(other)]), [F(0.0)]);
+}
+
+/// A base item row with no CombatRating cell: `GetFloat` (0x00A2CC80) writes nothing, and the 0.0 the output starts at
+/// (FLDZ/FSTP at 0x0065E233) is pushed.
+#[test]
+fn get_item_attack_rating_0x0065e230_pushes_0_where_the_row_has_no_cell() {
+    let (data, mut w, c, item) = rating_fixture(None);
+    assert_eq!(call(&mut w, &data, c, GET_ITEM_ATTACK_RATING, &[O(item)]), [F(0.0)]);
+}
+
+/// An object that is no item (GetItemById 0x005D5870 null, JZ at 0x0065E270): 0.0, for a creature and for an id no
+/// object has, even where a row of the creature's id would hold a rating.
+#[test]
+fn get_item_attack_rating_0x0065e230_pushes_0_for_an_object_that_is_no_item() {
+    let (mut data, mut w, c, _) = rating_fixture(Some(3.5));
+    data.floats.insert((BITM_BASE, "combatrating".into(), c as i32), 8.0);
+    assert_eq!(call(&mut w, &data, c, GET_ITEM_ATTACK_RATING, &[O(c)]), [F(0.0)]);
+    assert_eq!(
+        call(&mut w, &data, c, GET_ITEM_ATTACK_RATING, &[O(OBJECT_INVALID)]),
+        [F(0.0)]
+    );
+}
+
 /// Fixture: the base item row SetItemHeraldry's tests give their item.
 const HERALDRY_BASE: i32 = 300;
 
