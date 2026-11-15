@@ -480,7 +480,8 @@ fn creature_script(file: &Creature) -> TemplateScript {
         head_morph: file.text(CreatureText::HeadMorph).unwrap_or_default(),
         perception_class: file.int(CreatureInt::PerceptionClass).map(|v| v as i32),
         appearance: None,
-        abilities: file.abilities().into_iter().map(|v| v as i32).collect(),
+        // ReadFieldINT's 32 bits (0x00A37050), an entry of -1 given none (0x0071ECD0).
+        abilities: paragon_core::load_template_ability_list(file.abilities().into_iter().map(|v| v as i32)).collect(),
     }
 }
 

@@ -23,6 +23,19 @@ pub fn list_of(kind: Option<i32>) -> Option<i32> {
     }
 }
 
+/// The number `LoadTemplateAbilityList` (0x0071ECD0) reads an entry's TalentNumber, SpellNumber or SkillID with as its
+/// default (`PUSH -0x1` at 0x0071ED66, to `CResGFF::ReadFieldINT` 0x00A37050) and tests its answer against (0x0071ED7A):
+/// no ability.
+pub const NO_TEMPLATE_ABILITY: i32 = -1;
+
+/// `CCCreatureStats::LoadTemplateAbilityList` (0x0071ECD0): a template's list of one kind of ability (1 TalentList's
+/// TalentNumbers, 2 SpellList's SpellNumbers, 3 SkillList's SkillIDs), its entries' numbers in the list's order; those
+/// given to `AddAbility` (0x0071EAC0), each in turn: every one but `NO_TEMPLATE_ABILITY`, which an entry without the
+/// field reads as too, so an entry without it is passed over the same.
+pub fn load_template_ability_list(numbers: impl IntoIterator<Item = i32>) -> impl Iterator<Item = i32> {
+    numbers.into_iter().filter(|&n| n != NO_TEMPLATE_ABILITY)
+}
+
 /// The abilities a creature has, in the order given (see the module's head).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Abilities(Vec<i32>);
@@ -202,5 +215,44 @@ mod tests {
             a.add_ability(x);
         }
         assert_eq!(a.iter().copied().collect::<Vec<_>>(), [5, 3, 9, 1]);
+    }
+
+    /// 0x0071ED50's walk from index 0: each entry's number goes to AddAbility in the list's order, which holds a
+    /// number given twice once, where it first came.
+    #[test]
+    fn load_template_ability_list_adds_each_entry_in_the_lists_order() {
+        let mut a = Abilities::default();
+        a.extend(load_template_ability_list([300, 100, 300, 200]));
+        assert_eq!(a.iter().copied().collect::<Vec<_>>(), [300, 100, 200]);
+    }
+
+    /// 0x0071ED7A: an entry of -1 gives no ability, and the entries after it are still walked (JZ to the increment at
+    /// 0x0071ED8C).
+    #[test]
+    fn load_template_ability_list_skips_an_entry_of_no_ability_and_goes_on() {
+        let given: Vec<i32> = load_template_ability_list([5, NO_TEMPLATE_ABILITY, 6, NO_TEMPLATE_ABILITY]).collect();
+        assert_eq!(given, [5, 6]);
+    }
+
+    /// 0x0071ED66: an entry without the field reads as -1, the number tested against, so such entries alone give nothing.
+    #[test]
+    fn load_template_ability_list_gives_nothing_for_entries_without_the_field() {
+        assert_eq!(load_template_ability_list([NO_TEMPLATE_ABILITY; 3]).count(), 0);
+        assert_eq!(NO_TEMPLATE_ABILITY, -1);
+    }
+
+    /// 0x0071ED36: without the list (GetList failing) the loop is not entered: no abilities of that kind.
+    #[test]
+    fn load_template_ability_list_without_the_list_gives_none() {
+        assert_eq!(load_template_ability_list(std::iter::empty()).count(), 0);
+    }
+
+    /// Entries a creature already holds from another list are not added again, the rest appended after (AddAbility's
+    /// find-or-append, 0x0076B540, over what an earlier list gave).
+    #[test]
+    fn load_template_ability_list_after_another_list_appends_only_new_ones() {
+        let mut a: Abilities = [1000, 2000].into_iter().collect();
+        a.extend(load_template_ability_list([100, 2000, NO_TEMPLATE_ABILITY, 200]));
+        assert_eq!(a.iter().copied().collect::<Vec<_>>(), [1000, 2000, 100, 200]);
     }
 }
