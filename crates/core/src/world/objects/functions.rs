@@ -4919,6 +4919,24 @@ mod set_local_player_tests {
         assert!(r.is_ok());
         assert_eq!(stack, [Value::Int(5)]);
     }
+
+    /// `MOV ECX, ESI` at 0x006571A7: the write goes to the found object's table alone; the same declared name on another
+    /// creature and on their area keeps its value.
+    #[test]
+    fn set_local_player_0x00657070_writes_only_the_objects_own_table() {
+        let (mut w, area) = world();
+        let a = creature(&mut w, area, 0, Vec3::ZERO);
+        let b = creature(&mut w, area, 0, Vec3::ZERO);
+        for o in [a, b, area] {
+            declare(&mut w, o, "P");
+        }
+        set_local_player(&mut w, true, Value::Object(a), name("P"), player(9))
+            .0
+            .unwrap();
+        assert_eq!(w.get(a).unwrap().locals.players.get("P"), Some(&player(9)));
+        assert_eq!(w.get(b).unwrap().locals.players.get("P"), Some(&player(0)));
+        assert_eq!(w.get(area).unwrap().locals.players.get("P"), Some(&player(0)));
+    }
 }
 
 /// `ScriptCommand::GETLOCALRESOURCE` (0x00657980): the object's own variable table (the module's +0x260, an area's +0x394,

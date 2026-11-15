@@ -1457,7 +1457,6 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x006A6FF0,CCCreature::UpdateCoarseSelectionActor,same,False,,by-hand-1114,0.0,0.0
 0x006A70E0,CCCreature::HandleMessage_AcquireItemMessage,changed,False,,b1-1114-210552-44076,0.84,1.9
 0x006A72E0,CCCreature::HandleMessage_DropItemMessage,changed,False,,b1-1114-210552-44076,1.22,2.6
-0x006A73E0,CCCreature::HandleMessage_DisplayFloatyMessage,changed,True,,b6-1115-074313-49640,1.8,3.9
 0x006A74B0,CCCreature::HandleMessage_SetQuickslotMessage,changed,True,,b6-1115-001317-44076,1.39,3.4
 0x006A7520,CCCreature::UpdateTerrainTilt,changed,True,False,b4-1112-174614-48028,8.16,24.5
 0x006A7AE0,CCCreature::UpdateBodyTilt,changed,True,False,b4-1114-101609-26000,3.47,5.4
@@ -1738,7 +1737,6 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00709C30,GUI::GUIPopupLayer::GUIPopupLayer,changed,True,True,b4-1112-213158-10424,4.38,6.2
 0x0070A9B0,Rect::ContainsPointWithMargin,changed,True,False,b1-1112-204903-10424,14.67,11.5
 0x0070B540,GameModeExplore::vfunction17,changed,False,,b6-1115-034521-33612,0.27,1.1
-0x0070BA30,GameModeExplore::BeginTargeting,changed,True,,b6-1115-074313-49640,2.13,5.7
 0x0070BE60,GameModeExplore::UpdatePlayerSteering,changed,True,,b10-1115-040749-33612,1.18,3.9
 0x00713F00,GuiExternal::IgnoreItemRequirements,changed,True,,fork-fscommand,,
 0x00713FE0,GuiExternal::CanLevelUpFromCharacterSheet,changed,True,,fork-fscommand,,
@@ -1781,7 +1779,6 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00717530,GUI::GUIBookback::RegisterMessageHandlers,changed,False,True,b6-1112-171641-48472,1.14,4.6
 0x00717560,GUI::GUIBookback::RegisterClass,changed,False,True,b6-1112-171641-48472,0.63,3.0
 0x007178B0,GUI::GUIBookback::GUIBookback,changed,False,True,b6-1112-221915-10424,1.34,3.9
-0x00717BA0,GameModeGUI::SetFinished,changed,True,,b6-1115-074313-49640,2.03,3.9
 0x00718210,GameModeGUI::HandleMessage_GiftItemMessage,changed,False,,b5-1115-040701-33612,0.46,1.5
 0x00719990,ScriptBackend::GetAbilityType,changed,True,,b1-1115-050543-49640,0.81,2.5
 0x007199D0,CCCreatureStats::GetAbilityVector,same,False,,by-hand-1114,0.0,0.0
