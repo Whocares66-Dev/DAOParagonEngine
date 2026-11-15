@@ -2680,6 +2680,157 @@ mod tests {
         }
     }
 
+    /// An area the controlled hero stands in (inactive: it perceives no one), and two creatures in it, `me` of the player's
+    /// group and `other` of `group`, each perceiving the other.
+    fn hostility_fixture(group: i32) -> (World, u32, u32) {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let hero = w.hero();
+        w.get_mut(hero).unwrap().area = area;
+        w.get_mut(hero).unwrap().active = false;
+        let me = w.add(ObjectType::Creature, "me", "me", area, Vec3::ZERO);
+        w.get_mut(me).unwrap().state.insert("group", GROUP_PC);
+        let other = w.add(ObjectType::Creature, "o", "o", area, Vec3::new(5.0, 0.0, 0.0));
+        w.get_mut(other).unwrap().state.insert("group", group);
+        w.get_mut(me).unwrap().creature.perceived = vec![other];
+        w.get_mut(other).unwrap().creature.perceived = vec![me];
+        (w, me, other)
+    }
+
+    fn pending_of(w: &World, id: u32) -> Vec<u32> {
+        w.get(id).unwrap().creature.pending.clone()
+    }
+
+    /// `ScriptCommand::SETGROUPHOSTILITY` (0x0065B9A0) pops the first group (0x0065B9AE), the second (0x0065B9CD), then the
+    /// value (0x0065B9E0), and hands them on in that order (0x0065B9FF..0x0065BA05); nothing is pushed.
+    #[test]
+    fn setgrouphostility_0x0065b9a0_pops_the_groups_then_the_value() {
+        let mut w = World::default();
+        let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
+        let left = call(&mut w, c, crate::vm::commands::SET_GROUP_HOSTILITY, &[I(4), I(9), I(1)]);
+        assert!(left.is_empty(), "{left:?}");
+        assert!(w.hostile(4, 9));
+        assert!(!w.hostile(9, 1));
+        assert!(!w.hostile(4, 1));
+    }
+
+    /// `ForScript_SetGroupHostility` (0x0064C060): a value of 1 files the lower group as hostile (`AddHostileGroup` at
+    /// 0x0064C0D3), and GetGroupHostility answers 1 in either order.
+    #[test]
+    fn setgrouphostility_0x0065b9a0_one_makes_the_groups_hostile() {
+        let mut w = World::default();
+        set_group_hostility(&mut w, 3, 6, 1);
+        assert_eq!(group_hostility(&mut w, 3, 6), [I(1)]);
+        assert_eq!(group_hostility(&mut w, 6, 3), [I(1)]);
+    }
+
+    /// `ForScript_SetGroupHostility` (0x0064C060): any value but 1 takes the group out (`RemoveHostileGroup` at 0x0064C0DA),
+    /// the module load's GROUP_HOSTILE to GROUP_PC pair included.
+    #[test]
+    fn setgrouphostility_0x0065b9a0_any_other_value_makes_them_not_hostile() {
+        for value in [0, 2, -1] {
+            let mut w = World::default();
+            set_group_hostility(&mut w, 3, 6, 1);
+            set_group_hostility(&mut w, 3, 6, value);
+            assert_eq!(group_hostility(&mut w, 3, 6), [I(0)], "{value}");
+            set_group_hostility(&mut w, GROUP_HOSTILE, GROUP_PC, value);
+            assert_eq!(group_hostility(&mut w, GROUP_PC, GROUP_HOSTILE), [I(0)], "{value}");
+        }
+    }
+
+    /// `ForScript_SetGroupHostility` (0x0064C060) files a pair in the row of the higher group whichever comes first
+    /// (0x0064C092..0x0064C0C9): (b, a) undoes what (a, b) set.
+    #[test]
+    fn setgrouphostility_0x0065b9a0_the_order_of_the_groups_does_not_matter() {
+        let mut w = World::default();
+        set_group_hostility(&mut w, 9, 4, 1);
+        assert_eq!(group_hostility(&mut w, 4, 9), [I(1)]);
+        set_group_hostility(&mut w, 4, 9, 0);
+        assert_eq!(group_hostility(&mut w, 9, 4), [I(0)]);
+    }
+
+    /// `ForScript_SetGroupHostility` (0x0064C060) returns at once for a group with itself (`CMP`/`JNZ` at 0x0064C06B): no
+    /// hostility filed and no perception refresh, which for (0, 0) would queue the group's own members.
+    #[test]
+    fn setgrouphostility_0x0065b9a0_a_group_with_itself_changes_nothing() {
+        let (mut w, me, other) = hostility_fixture(GROUP_PC);
+        let before = w.groups_set();
+        set_group_hostility(&mut w, GROUP_PC, GROUP_PC, 1);
+        assert_eq!(group_hostility(&mut w, GROUP_PC, GROUP_PC), [I(0)]);
+        assert_eq!(w.groups_set(), before);
+        assert!(pending_of(&w, me).is_empty());
+        assert!(pending_of(&w, other).is_empty());
+    }
+
+    /// `ForScript_SetGroupHostility` (0x0064C060) compares the raw value with GetGroupHostility's 0 or 1 (0x0064C085): the
+    /// hostility held changes nothing and refreshes nothing, while 2 on a pair not hostile still refreshes.
+    #[test]
+    fn setgrouphostility_0x0065b9a0_the_value_held_changes_nothing() {
+        let (mut w, me, other) = hostility_fixture(GROUP_FRIENDLY);
+        set_group_hostility(&mut w, GROUP_PC, GROUP_FRIENDLY, 0);
+        assert!(pending_of(&w, me).is_empty());
+        let (mut w, me, _) = hostility_fixture(GROUP_HOSTILE);
+        set_group_hostility(&mut w, GROUP_PC, GROUP_HOSTILE, 1);
+        assert!(pending_of(&w, me).is_empty());
+        let (mut w, me, _) = hostility_fixture(GROUP_FRIENDLY);
+        set_group_hostility(&mut w, GROUP_PC, GROUP_FRIENDLY, 2);
+        assert_eq!(group_hostility(&mut w, GROUP_PC, GROUP_FRIENDLY), [I(0)]);
+        assert_eq!(pending_of(&w, me), [other]);
+    }
+
+    /// A change refreshes perception (`RefreshPerceptionForGroupChange` at 0x0064C0E3): each creature of either group in the
+    /// controlled creature's area queues those it perceives of the other, and one whose other group is the party's has its
+    /// cached IsHostile rewritten.
+    #[test]
+    fn setgrouphostility_0x0065b9a0_a_change_refreshes_perception() {
+        let (mut w, me, other) = hostility_fixture(GROUP_FRIENDLY);
+        set_group_hostility(&mut w, GROUP_PC, GROUP_FRIENDLY, 1);
+        assert_eq!(pending_of(&w, me), [other]);
+        assert_eq!(pending_of(&w, other), [me]);
+        assert_eq!(
+            w.get(other).unwrap().state.get(crate::combat::perception::IS_HOSTILE),
+            Some(&1)
+        );
+        set_group_hostility(&mut w, GROUP_FRIENDLY, GROUP_PC, 0);
+        assert_eq!(pending_of(&w, me), [other, other]);
+        assert_eq!(
+            w.get(other).unwrap().state.get(crate::combat::perception::IS_HOSTILE),
+            Some(&0)
+        );
+    }
+
+    /// `ScriptCommand::SETGROUPHOSTILITY` (0x0065B9A0): a failed pop of the first group, the second or the value fails the
+    /// command (-0x27F, 0x0065B9B7) and sets nothing.
+    #[test]
+    fn setgrouphostility_0x0065b9a0_a_failed_pop_fails_and_sets_nothing() {
+        use crate::vm::machine::{Machine, Op, Script};
+        let mut w = World::default();
+        let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
+        let before = w.groups_set();
+        for args in [
+            [Value::Float(3.0), I(6), I(1)],
+            [I(3), Value::Float(6.0), I(1)],
+            [I(3), I(6), Value::Float(1.0)],
+        ] {
+            let mut ops: Vec<Op> = args.iter().rev().cloned().map(Op::Const).collect();
+            ops.push(Op::Action {
+                command: crate::vm::commands::SET_GROUP_HOSTILITY,
+                args: 3,
+            });
+            ops.push(Op::Retn);
+            let script = std::sync::Arc::new(Script::assemble("test", ops));
+            let mut machine = Machine::default();
+            machine.caller = c;
+            assert!(
+                machine
+                    .run(&script, &mut crate::vm::functions::Functions::new(&mut w))
+                    .is_err()
+            );
+            assert!(!w.hostile(3, 6));
+            assert_eq!(w.groups_set(), before);
+        }
+    }
+
     /// `ScriptCommand::SETCREATURERACIALTYPE` (0x0065A600) pops the object first (0x0065A60D) and the int second (0x0065A62C):
     /// the race goes to the creature named by the first argument, not to the caller.
     #[test]
