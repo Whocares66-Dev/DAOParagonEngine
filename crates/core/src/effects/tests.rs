@@ -6453,12 +6453,13 @@ fn effect_requests_are_done_in_the_order_asked() {
     assert!(world.effects_requests.is_empty());
 }
 
-/// Looping animation rows for `ReplayEffectAnimation`: anim_combat's `Type` bit 0.
+/// Looping animation rows for `ReplayEffectAnimation`: the Animations table's `Type` bit 0 (worksheet 0, `AnimTypeHasFlag`
+/// 0x005CA610).
 struct Loops;
 
 impl crate::world::game::Data for Loops {
     fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-        (table == 104 && column == "Type" && row == 148).then_some(1)
+        (table == 0 && column == "Type" && row == 148).then_some(1)
     }
     fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
         None

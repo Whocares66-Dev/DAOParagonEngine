@@ -476,7 +476,7 @@ mod tests {
     }
 
     /// 0x007A44D0: a clip that loops on the creature (`IsAnimationLooping`, the host's, not the table's Type bit) is phase 1
-    /// timed by nLoops lengths (IMUL at 0x007A44F1); a one-shot is phase 0, once, its nLoops not read.
+    /// timed by nLoops lengths (IMUL at 0x007A44F1); a one-shot is phase 0, its length stored once (0x007A44DC), whatever its nLoops.
     #[test]
     fn play_animation_0x007a4390_set_up_times_a_loop_by_n_loops() {
         let mut p = play(&[LOOP, 3, 0, 1]);
