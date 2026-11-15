@@ -997,8 +997,9 @@ impl Casting {
         let [_, load_event, launch_event] = events;
         self.load = self.flight.and(load_event.or(launch_event)).map(|load| now + load);
         // A clip of the creature's own trees with no projectile raises each of its event 7s (#304: Assault's four).
-        // With no cast row the step's flag 1 decides (0x007A76AB): clear, for an aimed ability (`Flags` & 1) whose target was
-        // not seen, so no aim steps were queued, it raises no impact at all; the aimed stand-in above (no Aim clip) keeps its.
+        // With no cast row the step's flag 1 decides (`GetFlag(1)` at 0x007A76A4, `JZ 0x007A781F` at 0x007A76AB): clear, for an
+        // aimed ability (`Flags` & 1) whose target was not seen, so no aim steps were queued, sub-action 8 answers 1 with no
+        // impact. A use with `aim_fire` set but no Aim clip comes here too and keeps the impact, as the comment above says.
         let impacts = if cast_anim == 0 && self.row.flags & 1 != 0 && !self.aim_fire {
             Impacts::at(std::iter::empty())
         } else {
