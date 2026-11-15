@@ -668,6 +668,36 @@ mod tests {
         assert_eq!(waiting(&w), [(hero, DEATH, crate::vm::value::OBJECT_INVALID, hero)]);
     }
 
+    /// `CCModule::IsEventEnabled` 0x005FFE90, asked with ENTER at 0x0069DAB6: enabled when the module's set at +0x178
+    /// holds no entry of that exact type (`_Distance` over `equal_range` is 0). Other types switched off on the module
+    /// leave ENTER enabled.
+    #[test]
+    fn is_event_enabled_0x005ffe90_tests_the_exact_type() {
+        let (mut w, hero, _, _) = party_of_three();
+        let module = w.module();
+        w.set_event_enabled(module, DEATH, false);
+        w.set_event_enabled(module, ENTER + 1, false);
+        w.set_event_enabled(module, ENTER - 1, false);
+        w.truncate_queue(0);
+        raise_entry_events(&mut w, hero);
+        assert_eq!(waiting(&w), [(module, ENTER, hero, module)]);
+    }
+
+    /// `CCModule::IsEventEnabled` 0x005FFE90 over the set `SetEventEnabled` 0x00601610 keeps: bEnable 0 inserts the
+    /// type, so ENTER is disabled; bEnable nonzero erases it, so ENTER is enabled again.
+    #[test]
+    fn is_event_enabled_0x005ffe90_follows_set_event_enabled() {
+        let (mut w, hero, _, _) = party_of_three();
+        let module = w.module();
+        w.set_event_enabled(module, ENTER, false);
+        w.truncate_queue(0);
+        raise_entry_events(&mut w, hero);
+        assert!(waiting(&w).is_empty(), "switched off");
+        w.set_event_enabled(module, ENTER, true);
+        raise_entry_events(&mut w, hero);
+        assert_eq!(waiting(&w), [(module, ENTER, hero, module)], "switched on again");
+    }
+
     /// 0x0069DB1D..0x0069DB92: a dead creature with DEATH enabled gets DEATH queued to the controlled creature
     /// (`GetControlledCreature` 0x0069D2E0), not to itself, with no creator (`CScriptEvent` 0x0069BAC0's -1), after ENTER.
     #[test]
