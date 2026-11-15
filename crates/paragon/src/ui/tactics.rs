@@ -40,8 +40,8 @@
 
 use paragon_core::gui_tree::Tree;
 use paragon_core::panels::tactics::{
-    AbilityColumns, LOAD_PRESET_SCRIPT, LoadedPreset, TRAINING_PRESET_LOADED, load_preset, mark_dirty, refuse_row,
-    save_preset,
+    AbilityColumns, LOAD_PRESET_SCRIPT, LoadedPreset, TRAINING_PRESET_LOADED, handle_message_validate_action_message,
+    load_preset, mark_dirty, save_preset,
 };
 use paragon_core::script_commands::{SET_CREATURE_PROPERTY, SET_TACTIC_PRESET_ID};
 use paragon_core::{TACTIC_USE_ITEM, TacticsData};
@@ -115,12 +115,7 @@ pub fn hook_message(
             let (Some(row), Some(install)) = (n.first().and_then(|r| usize::try_from(*r).ok()), install) else {
                 return true;
             };
-            let Some(e) = tree.members[tree.selected]
-                .tactics
-                .as_ref()
-                .and_then(|t| t.entries.get(row))
-                .cloned()
-            else {
+            let Some(mut rows) = tree.members[tree.selected].tactics.as_ref().map(|t| t.entries.clone()) else {
                 return true;
             };
             let ability = |a| ability_columns(lists_tables, install, a);
@@ -132,20 +127,12 @@ pub fn hook_message(
                 hero: tree.hero,
                 party_items: &tree.party_items,
             };
-            // The row's CommandItem (+0xC8) is IsCommandValid's item (0x007B0170 reads it for the call, 0x007B027B), -1 for none.
-            let item = if e.command_item == paragon_core::OBJECT_INVALID {
-                -1
-            } else {
-                e.command_item as i32
-            };
-            if !lists.valid(at, &e, item) {
-                let e = &mut tree.members[tree.selected]
-                    .tactics
-                    .as_mut()
-                    .expect("read above")
-                    .entries[row];
-                refuse_row(e);
-            }
+            handle_message_validate_action_message(&lists, at, &mut rows, row);
+            tree.members[tree.selected]
+                .tactics
+                .as_mut()
+                .expect("read above")
+                .entries = rows;
         }
         // 0x007AE780: the rows copied into the custom slot, which becomes the preset.
         "SavePreset" => {
@@ -671,6 +658,27 @@ mod tests {
                 &tables,
                 "GUI.SelectedChar.Tactics.DirtyPreset"
             ));
+        }
+    }
+
+    /// 0x007B0170 answers handled (MOV AL, 1 at 0x007B0379) on every path: a row in range or past the end.
+    #[test]
+    fn validate_action_0x007b0170_is_handled() {
+        let tables = Tables::default();
+        for m in [
+            "GUI.SelectedChar.Tactics.ValidateAction 0",
+            "GUI.SelectedChar.Tactics.ValidateAction 9",
+        ] {
+            let mut tree = Tree {
+                members: vec![Member {
+                    id: 7,
+                    tactics: Some(data()),
+                    ..Member::default()
+                }],
+                selected: 0,
+                ..Tree::default()
+            };
+            assert!(hook_message(&mut tree, &tables, None, m), "{m}");
         }
     }
 

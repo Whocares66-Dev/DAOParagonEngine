@@ -550,6 +550,23 @@ pub fn refuse_row(e: &mut Tactic) {
     e.command_item = OBJECT_INVALID;
 }
 
+/// `PartyTactics::HandleMessage_ValidateActionMessage` (0x007B0170), `ValidateAction <row>`: the creature's row `row`
+/// checked by `IsCommandValid` (0x007B02C5, [`Lists::valid`]). The check gets the row's Target, its Condition's base,
+/// Command and CommandParam, and its CommandItem (+0xC8, read at 0x007B027B) as the item, -1 for none. A refused row gets
+/// Command 0, CommandParam 0 and CommandItem -1 ([`refuse_row`]). Only that row is read or written; a row past the end
+/// is left alone.
+pub fn handle_message_validate_action_message(lists: &Lists, creature: u32, rows: &mut [Tactic], row: usize) {
+    let Some(e) = rows.get_mut(row) else { return };
+    let item = if e.command_item == OBJECT_INVALID {
+        NO_ITEM
+    } else {
+        e.command_item as i32
+    };
+    if !lists.valid(creature, e, item) {
+        refuse_row(e);
+    }
+}
+
 /// `PartyTactics::CopyEntryValues` (0x007AE160): the fields of each row, only where the two lists are of one length (0x007AE160:
 /// it never resizes); true where it copied.
 pub fn copy_entry_values(from: &[Tactic], to: &mut [Tactic]) -> bool {
@@ -1455,6 +1472,148 @@ mod tests {
             &tactic(1, 0, OTHER_ONLY_COMMAND, 1),
             100
         ));
+    }
+
+    /// `HandleMessage_ValidateActionMessage` (0x007B0170) of `row` among `rows`, [`CREATURE`]'s, over these tables,
+    /// members and party items.
+    fn validate_action(
+        tables: &Tables,
+        members: &[Member],
+        party_items: &[(u32, i32)],
+        rows: &mut [Tactic],
+        row: usize,
+    ) {
+        let ability = |a| ability_columns(a);
+        let lists = Lists {
+            ability: &ability,
+            tables,
+            members,
+            pool: &[],
+            hero: 0,
+            party_items,
+        };
+        handle_message_validate_action_message(&lists, CREATURE, rows, row);
+    }
+
+    /// A row with every field set: Target 1, Condition 0, the command and param given, the item 55 with its strings.
+    fn full_row(command: i32, param: i32) -> Tactic {
+        Tactic {
+            enabled: false,
+            target_type: 1,
+            condition: 0,
+            command,
+            param,
+            target_object: Some(7),
+            condition_object: Some(8),
+            command_item: 55,
+            item_tag: "tag".into(),
+            item_resref: "resref".into(),
+        }
+    }
+
+    /// 0x007B02D0: IsCommandValid true jumps past the writes; an offered command's row stays exactly as it was.
+    #[test]
+    fn party_tactics_handle_message_validate_action_message_keeps_a_valid_row() {
+        let mut rows = [full_row(ALWAYS_COMMAND, 5)];
+        let before = rows.clone();
+        validate_action(&action_tables(), &[], &[], &mut rows, 0);
+        assert_eq!(rows, before);
+    }
+
+    /// 0x007B030B, 0x007B0340, 0x007B0375: refused, Command 0, CommandParam 0 and CommandItem -1; Enabled, Target,
+    /// TargetID, Condition, ConditionID and the item's strings are not written.
+    #[test]
+    fn party_tactics_handle_message_validate_action_message_refuses_command_param_and_item() {
+        let mut rows = [full_row(NEVER_COMMAND, 5)];
+        let before = rows[0].clone();
+        validate_action(&action_tables(), &[], &[], &mut rows, 0);
+        assert_eq!(
+            rows[0],
+            Tactic {
+                command: 0,
+                param: 0,
+                command_item: OBJECT_INVALID,
+                ..before
+            }
+        );
+    }
+
+    /// 0x007B01CF to 0x007B01EA: the base handed to the test is the row's Condition's ConditionBase in 137, 0 for a
+    /// condition with no row. Ability 1 (no AOE_Type) offers the ability command except under a filtering base.
+    #[test]
+    fn party_tactics_handle_message_validate_action_message_takes_the_conditions_base() {
+        /// Fixture: a condition (137) under the filtering base, and one with no row.
+        const FILTERED_CONDITION: i32 = 100;
+        const NO_ROW_CONDITION: i32 = 101;
+        let mut tables = action_tables();
+        tables.conditions.push(Row {
+            id: FILTERED_CONDITION,
+            base: FILTERING_BASE,
+            ..Row::default()
+        });
+        let members = [member(&[1])];
+        let check = |condition| {
+            let mut rows = [Tactic {
+                condition,
+                ..full_row(ABILITY_COMMAND, 0)
+            }];
+            validate_action(&tables, &members, &[], &mut rows, 0);
+            rows[0].command
+        };
+        assert_eq!(check(NO_ROW_CONDITION), ABILITY_COMMAND, "base 0: offered");
+        assert_eq!(check(FILTERED_CONDITION), 0, "the filtering base: refused");
+    }
+
+    /// 0x007B00B0: Use Ability not offered keeps its row when its param is among the creature's abilities; else refused.
+    #[test]
+    fn party_tactics_handle_message_validate_action_message_use_ability_falls_back_to_the_param() {
+        let tables = action_tables();
+        let members = [member(&[1, 6])];
+        let check = |param| {
+            let mut rows = [full_row(TACTIC_USE_ABILITY, param)];
+            let before = rows.clone();
+            validate_action(&tables, &members, &[], &mut rows, 0);
+            rows == before
+        };
+        assert!(check(1));
+        assert!(!check(6), "not shown in tactics");
+        assert!(!check(2), "not the creature's");
+    }
+
+    /// 0x007B027B into 0x007B00F9: the row's own CommandItem is the item; Use Item not offered with none (-1) is
+    /// refused, with one it is kept when its param (not the item) is a listed item.
+    #[test]
+    fn party_tactics_handle_message_validate_action_message_use_item_needs_the_rows_item() {
+        let tables = action_tables();
+        let party_items = [(100, 4), (101, 6)];
+        let check = |param, command_item| {
+            let mut rows = [Tactic {
+                command_item,
+                ..full_row(TACTIC_USE_ITEM, param)
+            }];
+            let before = rows.clone();
+            validate_action(&tables, &[], &party_items, &mut rows, 0);
+            rows == before
+        };
+        assert!(check(100, 55));
+        assert!(!check(100, OBJECT_INVALID), "no item (0x007B00FE)");
+        assert!(!check(101, 55), "an item whose ability does not show");
+        assert!(!check(55, 100), "the item is not what is tested");
+    }
+
+    /// Every access indexes the rows by the message's row ([message+4]): only that row is written; a row past the end
+    /// writes nothing.
+    #[test]
+    fn party_tactics_handle_message_validate_action_message_touches_only_its_row() {
+        let tables = action_tables();
+        let mut rows = [full_row(NEVER_COMMAND, 5), full_row(NEVER_COMMAND, 6)];
+        let first = rows[0].clone();
+        validate_action(&tables, &[], &[], &mut rows, 1);
+        assert_eq!(rows[0], first);
+        assert_eq!(rows[1].command, 0);
+        let before = rows.clone();
+        validate_action(&tables, &[], &[], &mut rows, 2);
+        assert_eq!(rows, before);
     }
 
     /// 0x007AED6E: no creature for the id, nothing listed (the false of 0x007AED62).
