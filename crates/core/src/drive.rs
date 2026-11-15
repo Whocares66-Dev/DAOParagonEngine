@@ -1076,6 +1076,97 @@ mod tests {
         assert_eq!(o.commands[0].kind, crate::WAIT);
     }
 
+    fn wait() -> crate::CommandData {
+        crate::CommandData {
+            kind: crate::WAIT,
+            ..Default::default()
+        }
+    }
+
+    /// 0x006ADE40..0x006ADE99, 0x006ADEFF: the way a queued turn takes is `Vector3::FromAngle` of the angle, to the bit:
+    /// (-sin a, cos a, 0), so 90 degrees is about (-1, 0, 0).
+    #[test]
+    fn turn_to_angle_re_aims_to_from_angle_of_the_angle() {
+        for angle in [0.0f32, 90.0, -135.0, 180.0] {
+            let (mut w, c) = turn_world();
+            let o = w.get_mut(c).unwrap();
+            o.commands.push_back(wait());
+            o.commands.push_back(crate::command_turn(10.0));
+            turn_to_angle(&mut crate::Functions::new(&mut w), c, angle);
+            assert_eq!(
+                w.get(c).unwrap().commands[1].vectors[0],
+                Vec3::from_angle(angle),
+                "angle {angle}"
+            );
+        }
+        let west = Vec3::from_angle(90.0);
+        assert!((west.x + 1.0).abs() < 1e-5 && west.y.abs() < 1e-5 && west.z == 0.0);
+    }
+
+    /// 0x006ADF31..0x006ADF3F: the search stops at the first queued turn; a later one keeps its way.
+    #[test]
+    fn turn_to_angle_re_aims_only_the_first_queued_turn() {
+        let (mut w, c) = turn_world();
+        let later = crate::command_turn(20.0);
+        let o = w.get_mut(c).unwrap();
+        o.commands.push_back(wait());
+        o.commands.push_back(crate::command_turn(10.0));
+        o.commands.push_back(later.clone());
+        turn_to_angle(&mut crate::Functions::new(&mut w), c, 60.0);
+        let o = w.get(c).unwrap();
+        assert_eq!(o.commands.len(), 3);
+        assert_eq!(o.commands[0].kind, crate::WAIT);
+        assert_eq!(o.commands[1].vectors[0], Vec3::from_angle(60.0));
+        assert_eq!(o.commands[2], later);
+    }
+
+    /// 0x006ADEA3 then 0x006ADF31..0x006ADEFF: behind a command under way that is not a turn, the queued turn takes the
+    /// way; the command under way is untouched and nothing is queued.
+    #[test]
+    fn turn_to_angle_re_aims_a_turn_behind_a_command_under_way() {
+        let (mut w, c) = turn_world();
+        let o = w.get_mut(c).unwrap();
+        o.current = Some(wait());
+        o.commands.push_back(crate::command_turn(10.0));
+        turn_to_angle(&mut crate::Functions::new(&mut w), c, -45.0);
+        let o = w.get(c).unwrap();
+        assert_eq!(o.current, Some(wait()));
+        assert_eq!(o.commands.len(), 1);
+        assert_eq!(o.commands[0].vectors[0], Vec3::from_angle(-45.0));
+    }
+
+    /// 0x006ADEA3..0x006ADEF4 then 0x006ADF5F: a turn under way has no 0x28 sub-action, so `QueueTurnCommand` is called,
+    /// and with a command under way it queues nothing: the turn under way and a turn queued behind it keep their ways.
+    #[test]
+    fn turn_to_angle_leaves_a_turn_under_way_and_the_turns_behind_it() {
+        let (mut w, c) = turn_world();
+        let running = crate::command_turn(0.0);
+        let queued = crate::command_turn(10.0);
+        let o = w.get_mut(c).unwrap();
+        o.current = Some(running.clone());
+        o.commands.push_back(queued.clone());
+        turn_to_angle(&mut crate::Functions::new(&mut w), c, 90.0);
+        let o = w.get(c).unwrap();
+        assert_eq!(o.current, Some(running));
+        assert_eq!(o.commands.len(), 1);
+        assert_eq!(o.commands[0], queued);
+    }
+
+    /// 0x006ADF2F/0x006ADF54 to 0x006ADF56, then 0x006A2307: a command under way that is not a turn and no turn queued:
+    /// `QueueTurnCommand` queues nothing, and the commands are as they were.
+    #[test]
+    fn turn_to_angle_queues_nothing_behind_a_command_under_way_without_a_turn() {
+        let (mut w, c) = turn_world();
+        let o = w.get_mut(c).unwrap();
+        o.current = Some(wait());
+        o.commands.push_back(wait());
+        turn_to_angle(&mut crate::Functions::new(&mut w), c, 30.0);
+        let o = w.get(c).unwrap();
+        assert_eq!(o.current, Some(wait()));
+        assert_eq!(o.commands.len(), 1);
+        assert_eq!(o.commands[0], wait());
+    }
+
     #[test]
     fn the_idle_turn_is_past_ninety_degrees() {
         assert!(!turns_to_camera(0.0, 90.0));
