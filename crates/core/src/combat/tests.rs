@@ -5868,6 +5868,117 @@ fn can_use_conditioned_ability_0x0071c310_the_first_failed_test_answers() {
     assert_eq!(cond(&w, c, all), (true, None));
 }
 
+/// A creature just made (`CCCreature::InitMembers` 0x006B4070 builds its stats with `CCCreatureStats::CCCreatureStats`
+/// 0x0071E940), nothing set on it since.
+fn new_stats_creature() -> (World, u32) {
+    let mut w = World::default();
+    let c = w.add(ObjectType::Creature, "c", "c", 0, Vec3::ZERO);
+    (w, c)
+}
+
+/// The stats' perception range (+0x68) starts at 0.0 (`FLDZ`, `FSTP` at 0x0071E970..0x0071E976): no range of its own.
+#[test]
+fn creature_stats_0x0071e940_start_with_no_perception_range() {
+    let (w, c) = new_stats_creature();
+    assert_eq!(w.get(c).unwrap().creature.perception_range, 0.0);
+}
+
+/// The race (+0xB0) starts at 0 (0x0071E9F5..0x0071E9F9): GetCreatureRacialType answers 0 for a creature never given one.
+#[test]
+fn creature_stats_0x0071e940_start_with_race_0() {
+    let (mut w, c) = new_stats_creature();
+    assert_eq!(call(&mut w, c, GET_CREATURE_RACIAL_TYPE, &[O(c)]), [I(0)]);
+}
+
+/// The four ability vectors (+0x150..+0x180, `__ehvec_ctor` at 0x0071EA6D) start empty: no ability is held.
+#[test]
+fn creature_stats_0x0071e940_start_with_no_abilities() {
+    let (mut w, c) = new_stats_creature();
+    assert!(w.get(c).unwrap().abilities.is_empty());
+    assert_eq!(call(&mut w, c, HAS_ABILITY, &[O(c), I(100)]), [I(0)]);
+}
+
+/// The active modal abilities (+0xF8, the vector made at 0x0071EA3D) start empty.
+#[test]
+fn creature_stats_0x0071e940_start_with_no_active_modes() {
+    let (w, c) = new_stats_creature();
+    assert!(w.get(c).unwrap().creature.modal.is_empty());
+}
+
+/// The cooldowns (+0xF4 = 0 at 0x0071EA37) start with none.
+#[test]
+fn creature_stats_0x0071e940_start_with_no_cooldowns() {
+    let (w, c) = new_stats_creature();
+    assert!(w.get(c).unwrap().creature.cooldowns.is_empty());
+}
+
+/// The properties are freshly made (`CreatureProperties::CreatureProperties` 0x00796AD0 at 0x0071EA7D): nothing stored, so
+/// each reads its default, as one set and cleared again would not.
+#[test]
+fn creature_stats_0x0071e940_start_with_default_properties() {
+    use crate::world::properties::BASE;
+    let (w, c) = new_stats_creature();
+    assert!(w.get(c).unwrap().properties.is_empty());
+    let (mut w2, d) = new_stats_creature();
+    assert_eq!(
+        crate::world::properties::property(&w, c, HEALTH, BASE),
+        crate::world::properties::property(&w2, d, HEALTH, BASE)
+    );
+    call(&mut w2, d, SET_CREATURE_PROPERTY, &[O(d), I(HEALTH), F(40.0), I(BASE)]);
+    assert_ne!(
+        crate::world::properties::property(&w, c, HEALTH, BASE),
+        crate::world::properties::property(&w2, d, HEALTH, BASE)
+    );
+}
+
+/// The party data (+0x1B4 = 0 at 0x0071EA89) starts null: no quickbars until the creature enters the pool.
+#[test]
+fn creature_stats_0x0071e940_start_with_no_party_data() {
+    let (w, c) = new_stats_creature();
+    assert!(!w.interface.quickbars.contains_key(&c));
+}
+
+/// The weapon condition the passives were applied for (+0x1B8) starts at 0xFF, none (0x0071EA8F): `None` stands for it.
+#[test]
+fn creature_stats_0x0071e940_start_with_the_passives_for_no_condition() {
+    let (w, c) = new_stats_creature();
+    assert_eq!(w.get(c).unwrap().creature.passive_condition, None);
+}
+
+/// The quickbar cursor (+0x1BC) starts at 0 (0x0071EA99): no entry, which answers 0.
+#[test]
+fn creature_stats_0x0071e940_start_with_the_quickbar_cursor_at_0() {
+    let (w, c) = new_stats_creature();
+    assert_eq!(w.interface.quickbar_cursor.get(&c).copied().unwrap_or(0), 0);
+}
+
+/// Fixture: cla_data (table 3) whose class 2 alone has BUsesMana.
+struct ManaClasses;
+
+impl crate::world::game::Data for ManaClasses {
+    fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+        (table == 3 && column == "BUsesMana").then_some(i32::from(row == 2))
+    }
+    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+        None
+    }
+    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+        None
+    }
+}
+
+/// Uses-mana (+0x6C) starts false (0x0071E9B6) until a class is set (`SetClass` 0x0071B070 into 0x0071A070): a new
+/// creature's class does not use mana; given the mana class it does.
+#[test]
+fn creature_stats_0x0071e940_start_without_mana() {
+    use crate::world::properties::BASE;
+    let (mut w, c) = new_stats_creature();
+    let class = |w: &World| crate::world::properties::property(w, c, 27, BASE) as i32;
+    assert!(!crate::combat::ability::uses_mana(Some(&ManaClasses), class(&w)));
+    call(&mut w, c, SET_CREATURE_PROPERTY, &[O(c), I(27), F(2.0), I(BASE)]);
+    assert!(crate::combat::ability::uses_mana(Some(&ManaClasses), class(&w)));
+}
+
 /// Every asked test passing answers TRUE (0x0071C34E, 0x0071C609), nothing written.
 #[test]
 fn can_use_conditioned_ability_0x0071c310_passes_when_every_test_does() {
