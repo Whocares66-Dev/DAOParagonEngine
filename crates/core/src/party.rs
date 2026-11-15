@@ -279,11 +279,15 @@ fn is_creature(world: &World, o: u32) -> bool {
 /// script's `SetFollowerState(hero, UNAVAILABLE)` takes it out of the active party (+0x234) through 0x006377E0, as the
 /// Fade (`arl300pt_fade.nss`:87-229) and Fort Drakon's rescue (`denpt_captured.nss`:463) do (DAOLib dev/PARTY.md, "The
 /// Fade's UNAVAILABLE hero" and 717). A save keeps the hero's state as any creature's (SavegamePartyMembers 16203).
+///
+/// `ScriptBackend::ForScript_GetFollowerState` (0x00632810): the party's follower map (+0x2A8) entry for the id, 0
+/// (FOLLOWER_STATE_INVALID) where the map is empty (0x00632817) or holds no entry for it (0x0063284F). With no hero
+/// there is no hero's entry: OBJECT_INVALID is 0 like any id the map lacks.
 pub fn follower_state(world: &World, o: u32) -> i32 {
     let saved = world.get(o).and_then(|o| o.state.get("follower_state")).copied();
     match saved {
         Some(s) => s,
-        None if o == world.hero() => ACTIVE,
+        None if o == world.hero() && o != OBJECT_INVALID => ACTIVE,
         None => 0,
     }
 }
@@ -4077,6 +4081,82 @@ mod tests {
         let f = w.add(ObjectType::Creature, "f", "", w.module(), Vec3::ZERO);
         set_follower_state(&mut w, f, ACTIVE);
         (w, hero, f)
+    }
+
+    /// `ForScript_GetFollowerState` (0x00632810): an id with a follower-map entry answers the entry's state as stored
+    /// (`MOV EAX,[EAX]` at 0x00632863 after Find 0x008170B0), whichever state it is, the hero's too.
+    #[test]
+    fn for_script_get_follower_state_0x00632810_answers_the_stored_state() {
+        let (mut w, hero, f) = hero_and_follower();
+        assert_eq!(follower_state(&w, f), ACTIVE);
+        set_follower_state(&mut w, f, AVAILABLE);
+        assert_eq!(follower_state(&w, f), AVAILABLE);
+        set_follower_state(&mut w, f, SUSPENDED);
+        assert_eq!(follower_state(&w, f), SUSPENDED);
+        set_follower_state(&mut w, f, ACTIVE);
+        set_follower_state(&mut w, hero, UNAVAILABLE);
+        assert_eq!(follower_state(&w, hero), UNAVAILABLE);
+    }
+
+    /// 0x00632810: an id the map has no entry for answers 0, FOLLOWER_STATE_INVALID (the iterator at end, 0x0063284F, and
+    /// EBP's 0 returned at 0x0063286E): a creature never given a state, an id that is no object, OBJECT_INVALID.
+    #[test]
+    fn for_script_get_follower_state_0x00632810_answers_0_for_an_id_with_no_entry() {
+        let mut w = World::default();
+        let stranger = w.add(ObjectType::Creature, "stranger", "", w.module(), Vec3::ZERO);
+        let chest = w.add(ObjectType::Placeable, "chest", "", w.module(), Vec3::ZERO);
+        assert_eq!(follower_state(&w, stranger), 0);
+        assert_eq!(follower_state(&w, chest), 0);
+        assert_eq!(follower_state(&w, 9999), 0);
+        assert_eq!(follower_state(&w, OBJECT_INVALID), 0);
+    }
+
+    /// 0x00632810: a map holding the hero's entry alone (count +0x2B4 tested at 0x00632817) answers 0 for every other id;
+    /// a follower taken out with INVALID has its entry erased and answers 0 again.
+    #[test]
+    fn for_script_get_follower_state_0x00632810_answers_0_once_the_entry_is_erased() {
+        let (mut w, hero, f) = hero_and_follower();
+        set_follower_state(&mut w, f, 0);
+        assert_eq!(follower_state(&w, f), 0);
+        assert_eq!(follower_state(&w, hero), ACTIVE);
+        let other = w.add(ObjectType::Creature, "other", "", w.module(), Vec3::ZERO);
+        assert_eq!(follower_state(&w, other), 0);
+    }
+
+    /// The hero's entry is the one its making gives it (SetFollowerState(hero, 1) from `RestoreState` 0x006A8AC0): a
+    /// hero never given another state answers ACTIVE, and a state set later replaces it.
+    #[test]
+    fn for_script_get_follower_state_0x00632810_the_heros_entry_is_active_from_its_making() {
+        let (mut w, hero, _) = hero_and_follower();
+        assert_eq!(follower_state(&w, hero), ACTIVE);
+        set_follower_state(&mut w, hero, AVAILABLE);
+        assert_eq!(follower_state(&w, hero), AVAILABLE);
+    }
+
+    /// 0x00632810 only reads the map: asking twice answers the same, and the party and the pool are as they were.
+    #[test]
+    fn for_script_get_follower_state_0x00632810_changes_nothing() {
+        let (mut w, hero, f) = hero_and_follower();
+        set_follower_state(&mut w, f, AVAILABLE);
+        let (party, in_pool_before) = (members(&w), pool(&w));
+        for _ in 0..2 {
+            assert_eq!(follower_state(&w, f), AVAILABLE);
+            assert_eq!(call(&mut w, hero, GET_FOLLOWER_STATE, &[O(f)]), [I(AVAILABLE)]);
+        }
+        assert_eq!(members(&w), party);
+        assert_eq!(pool(&w), in_pool_before);
+    }
+
+    /// GetFollowerState (0x0065E670) pushes what 0x00632810 answers: the stored state, the hero's ACTIVE, and 0 for
+    /// OBJECT_INVALID and an id with no object.
+    #[test]
+    fn get_follower_state_0x0065e670_pushes_the_lookups_answer() {
+        let (mut w, hero, f) = hero_and_follower();
+        set_follower_state(&mut w, f, UNAVAILABLE);
+        assert_eq!(call(&mut w, hero, GET_FOLLOWER_STATE, &[O(f)]), [I(UNAVAILABLE)]);
+        assert_eq!(call(&mut w, hero, GET_FOLLOWER_STATE, &[O(hero)]), [I(ACTIVE)]);
+        assert_eq!(call(&mut w, hero, GET_FOLLOWER_STATE, &[O(OBJECT_INVALID)]), [I(0)]);
+        assert_eq!(call(&mut w, hero, GET_FOLLOWER_STATE, &[O(9999)]), [I(0)]);
     }
 
     /// SetFollowerSubState (0x00632880) on a pool member: its entry's sub-state (+4) is the value, which GetFollowerSubState

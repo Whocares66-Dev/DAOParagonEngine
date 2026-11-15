@@ -473,9 +473,7 @@ impl Functions<'_> {
                 // RewardXP gives XP only to a creature whose state is not INVALID ("is party member"), and
                 // the hero gets its XP in the game.
                 let o = m.pop_object()?;
-                let state = self.world.get(o).and_then(|o| o.state.get("follower_state")).copied();
-                let hero = o == self.world.hero() && o != OBJECT_INVALID;
-                m.push(Value::Int(state.unwrap_or(if hero { 1 } else { 0 })));
+                m.push(Value::Int(crate::party::follower_state(self.world, o)));
             }
             GET_PARTY => {
                 // GetParty (0x00651610) is a stub: it pops its argument and pushes OBJECT_INVALID, whatever it is given
