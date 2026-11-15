@@ -4669,6 +4669,25 @@ fn show_area_unlocked_notification_of_one_argument_has_an_empty_image() {
     );
 }
 
+/// ShowAreaUnlockedNotification (0x00663BD0): the first string popped (0x00663C27) is the notification's text and the second
+/// (0x00663C67) its icon, as given, in a type 10 notification (`PUSH 0xa` at 0x006293B2 of 0x00629360, called at 0x00663C8B).
+#[test]
+fn show_area_unlocked_notification_queues_the_name_and_the_image_as_type_10() {
+    use crate::AlertRequest::UberNotification;
+    let mut world = World::default();
+    let (result, _) = show_area_unlocked(&mut world, vec![s("img"), s("Orzammar")], 2);
+    result.unwrap();
+    let kind = super::panels::approval::ALERT_AREA_UNLOCKED;
+    assert!(
+        matches!(
+            world.interface.alert_requests.as_slice(),
+            [UberNotification { kind: k, text, icon }] if *k == kind && text == "Orzammar" && icon == "img"
+        ),
+        "{:?}",
+        world.interface.alert_requests
+    );
+}
+
 /// ShowAreaUnlockedNotification (0x00663BD0) answers 0 (`XOR EAX,EAX` at 0x00663CAE) and pushes nothing: with both strings
 /// popped the cell under them is all that is left.
 #[test]

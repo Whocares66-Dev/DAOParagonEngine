@@ -831,7 +831,12 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x006635E0,ScriptCommand::SHOWPARTYPICKERGUI,changed,False,,b1-1115-032227-33612,0.81,1.8
 0x00663660,ScriptCommand::SETPARTYPICKERGUISTATUS,changed,False,,b1-1115-032227-33612,0.68,1.4
 0x006636B0,ScriptCommand::GETPARTYPICKERGUISTATUS,changed,False,,b1-1115-032227-33612,0.45,0.8
+0x006636F0,ScriptCommand::SETTRAININGMODE,changed,True,,b4-1115-040141-33612,1.72,3.0
+0x00663760,ScriptCommand::BEGINTRAININGSTEP,changed,True,,b4-1115-040141-33612,2.38,3.8
 0x00663AB0,ScriptCommand::SHOWCRAFTINGGUI,changed,False,,b8-1115-030452-33612,0.57,1.6
+0x00663B80,ScriptCommand::SHOWSPECUNLOCKEDNOTIFICATION,changed,False,,b4-1115-040141-33612,0.51,1.6
+0x00663BD0,ScriptCommand::SHOWAREAUNLOCKEDNOTIFICATION,changed,True,,b4-1115-040141-33612,1.84,2.8
+0x00663CD0,ScriptCommand::SETGAMECOMPLETIONPERCENTAGE,changed,False,,b4-1115-040141-33612,0.58,1.3
 0x00664520,ScriptCommand::SETCREATURERANK,changed,False,,b6-1115-003315-44076,0.32,1.2
 0x00664640,ScriptCommand::GETCOMBATANTTYPE,changed,True,,b6-1115-003315-44076,0.89,1.9
 0x00665030,ScriptCommand::REVEALCURRENTMAP,changed,True,True,b5-1112-204331-10424,3.34,5.1
@@ -1651,6 +1656,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00742160,SubAction::GetProgress,changed,False,True,b5-1114-110306-26000,0.38,1.2
 0x007421D0,Stub::ReturnTrue_8,changed,True,True,b3-1112-190931-48028,1.07,3.6
 0x00742950,Commands::WaitStart,changed,False,,b1-1115-005035-44076,0.71,2.2
+0x00742D10,EffectMatcher::VfxIs,changed,False,,b1-1115-035903-33612,0.37,1.7
 0x00742D30,MovementController::ClearMoveTarget,changed,True,,b2-1114-122057-26884,1.38,2.2
 0x00742E00,Commands::IsValidAbilityTarget,changed,True,False,b6-1114-111951-26000,2.34,5.4
 0x00742F20,Commands::GetAbilityAutoDraw,changed,False,,b10-1114-154628-32464,0.43,1.3
@@ -1970,6 +1976,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x007A08E0,EffectsManager::RemoveEffect,same,False,,b10-1114-171815-32464,3.69,7.3
 0x007A0A90,EffectsManager::EndEffect,same,False,,b10-1114-171815-32464,2.46,4.7
 0x007A0AF0,EffectsManager::EndMatchingEffects,same,False,,b9-1114-212843-44076,0.2,0.9
+0x007A0B10,EffectsManager::AgeEffect,changed,True,,b1-1115-035903-33612,4.57,10.8
 0x007A0C20,EffectsManager::RemoveEffectAndDrop,changed,False,,b9-1114-212843-44076,0.45,1.7
 0x007A0C90,EffectsHolder::RemoveMatchingEffects,changed,False,,b10-1114-175556-32464,0.52,1.6
 0x007A0DC0,EffectsHolder::RemoveSyncEffects,changed,True,True,b4-1114-105008-26000,2.71,4.0
