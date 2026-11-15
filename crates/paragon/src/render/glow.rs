@@ -184,37 +184,40 @@ fn colour_of(
     ground: Option<&crate::movement::ground::Ground>,
     rooms: &crate::world::rooms::RoomVisibility,
     glow: &ObjectGlow,
-    inside: &[u32],
+    drag: &[u32],
+    aimed: &[u32],
     id: u32,
 ) -> Vec3 {
+    use paragon_core::use_rules::{GlowLevel, GlowMarks, can_glow, update_glow};
     let Some(o) = w.get(id) else { return Vec3::ZERO };
     let controlled = paragon_core::controlled(w);
-    // The mouse-over byte +0x42F: the hovered object, and a hovered corpse's lootable body bag.
-    let hovered = glow.hover.is_some_and(|h| {
-        h == id || (w.creature_dead(h) && crate::scripting::install_data::lootable_body_bag(w, install, h) == Some(id))
-    });
-    let lit = glow.key || hovered || inside.contains(&id);
+    let marks = GlowMarks {
+        key: glow.key,
+        // The mouse-over byte +0x42F: the hovered object, and a hovered corpse's lootable body bag.
+        mouse_over: glow.hover.is_some_and(|h| {
+            h == id
+                || (w.creature_dead(h) && crate::scripting::install_data::lootable_body_bag(w, install, h) == Some(id))
+        }),
+        drag_select: drag.contains(&id),
+        aimed_area: aimed.contains(&id),
+    };
     match o.kind {
         paragon_core::ObjectType::Placeable => {
             // Slot 0x19C, `CCObject::CanGlow` (0x00695640) with +0x23C its rooms seen, and slot 0x1A4 (0x0074CA70) the
             // same rooms' state in view (0x0074D8C0 makes both).
             let in_view = crate::input::controls::placeable_in_view(w, ground, rooms, id);
-            if !paragon_core::use_rules::can_glow(o, in_view) || !in_view {
-                Vec3::ZERO
-            } else if o.state.get("trap_detected").copied().unwrap_or(0) != 0 {
-                TRAPPED
-            } else if lit {
-                PLACEABLE
-            } else {
-                Vec3::ZERO
+            match update_glow(o, can_glow(o, in_view), in_view, marks) {
+                GlowLevel::None => Vec3::ZERO,
+                GlowLevel::Lit => PLACEABLE,
+                GlowLevel::Trapped => TRAPPED,
             }
         }
         paragon_core::ObjectType::Creature => {
-            let hostile = paragon_core::hostile_to(w, controlled, id);
-            match (creature_can_glow(w, install, id) && lit, hostile) {
-                (false, _) => Vec3::ZERO,
-                (true, true) => HOSTILE,
-                (true, false) => CREATURE,
+            // Slot 0x1A4 is true for a creature; slot 0x1B8 (0x006A1B80) has no level 2.
+            match update_glow(o, creature_can_glow(w, install, id), true, marks) {
+                GlowLevel::None => Vec3::ZERO,
+                _ if paragon_core::hostile_to(w, controlled, id) => HOSTILE,
+                _ => CREATURE,
             }
         }
         _ => Vec3::ZERO,
@@ -247,10 +250,18 @@ fn draw(
     mut characters: ResMut<Assets<crate::render::material::DaoCharacter>>,
 ) {
     let w = &world.0;
-    // The box's members (+0x430) and what an aimed ability's area holds (+0x42E, aim.rs): both light an object alike.
-    let inside: Vec<u32> = drag.inside().iter().chain(&aimed.inside).copied().collect();
+    // The box's members (+0x430) and what an aimed ability's area holds (+0x42E, aim.rs).
     for (entity, object, glowing) in &objects {
-        let colour = colour_of(w, &install.0, ground.as_deref(), &rooms, &glow, &inside, object.0);
+        let colour = colour_of(
+            w,
+            &install.0,
+            ground.as_deref(),
+            &rooms,
+            &glow,
+            drag.inside(),
+            &aimed.inside,
+            object.0,
+        );
         if colour == Vec3::ZERO && glowing.is_none() {
             continue;
         }

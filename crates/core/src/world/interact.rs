@@ -97,6 +97,50 @@ pub fn can_glow(o: &Object, shown_in_room: bool) -> bool {
     shown_in_room && o.is_active() && interactive(o)
 }
 
+/// The level `CCObject::UpdateGlow` (0x006965E0) hands the object's slot 0x1B8, which draws it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GlowLevel {
+    /// 0: not lit (black).
+    None,
+    /// 1: lit, the object's own colour.
+    Lit,
+    /// 2: a detected trap.
+    Trapped,
+}
+
+/// What lights an object at level 1 in `UpdateGlow` (0x0069662B to 0x00696656).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct GlowMarks {
+    /// The `HighlightObjects` key's byte (0x00C3525C).
+    pub key: bool,
+    /// The mouse-over byte (+0x42F).
+    pub mouse_over: bool,
+    /// The drag box's byte (+0x430).
+    pub drag_select: bool,
+    /// Inside an aimed ability's area (+0x42E).
+    pub aimed_area: bool,
+}
+
+/// `CCObject::UpdateGlow` (0x006965E0): [`GlowLevel::None`] unless slot 0x19C (`can_glow`, the object's `CanGlow`) and
+/// slot 0x1A4 (`in_view`: a placeable's rooms in view, +0x6E4 == 1, 0x0074CA70; a creature's true) answer true;
+/// [`GlowLevel::Trapped`] when slot 0x24's object has its detected-trap word (+0x5EC) set (a placeable is its own,
+/// 0x0079AF30; any other's is `Stub::ReturnZero` 0x004137B0, none); else [`GlowLevel::Lit`] with any of `marks`; else
+/// none.
+pub fn update_glow(o: &Object, can_glow: bool, in_view: bool, marks: GlowMarks) -> GlowLevel {
+    if !can_glow || !in_view {
+        return GlowLevel::None;
+    }
+    let trapped =
+        o.kind == crate::world::ObjectType::Placeable && o.state.get("trap_detected").copied().unwrap_or(0) != 0;
+    if trapped {
+        GlowLevel::Trapped
+    } else if marks.key || marks.mouse_over || marks.drag_select || marks.aimed_area {
+        GlowLevel::Lit
+    } else {
+        GlowLevel::None
+    }
+}
+
 /// A placeable used by `user`: `Orders::UseObject` (0x007F6550), as a click gives it. Nothing for no object (`007f6578 CMP
 /// EBP,-0x1 / JZ 0x007f666e`; -1 alone). An action of 4, as a short (`007f6586 CMP BX,0x4 / JNZ
 /// 0x007f659c`), is an attack, `Orders::Attack` (0x007F6410: [`crate::interface::explore_actions::attack_order`], which makes its
@@ -353,6 +397,130 @@ mod tests {
         assert!(!can_glow(world.get(id).unwrap(), true));
         world.get_mut(id).unwrap().state.remove("interactive");
         assert!(can_glow(world.get(id).unwrap(), true));
+    }
+
+    /// Every mark set, for the tests that check the level-0 exits come first.
+    const ALL_MARKS: GlowMarks = GlowMarks {
+        key: true,
+        mouse_over: true,
+        drag_select: true,
+        aimed_area: true,
+    };
+
+    fn placeable(world: &mut World, trapped: bool) -> u32 {
+        let id = world.add(ObjectType::Placeable, "p", "p", 0, Vec3::ZERO);
+        if trapped {
+            world.get_mut(id).unwrap().state.insert("trap_detected", 1);
+        }
+        id
+    }
+
+    /// `TEST AL, AL / JZ 0x00696675` after slot 0x19C (0x006965ED): an object that cannot glow is at 0, trap and marks
+    /// whatever.
+    #[test]
+    fn ccobject_update_glow_0x006965e0_is_none_when_it_cannot_glow() {
+        let mut world = World::default();
+        let p = placeable(&mut world, true);
+        assert_eq!(
+            update_glow(world.get(p).unwrap(), false, true, ALL_MARKS),
+            GlowLevel::None
+        );
+    }
+
+    /// `JZ 0x00696675` after slot 0x1A4 (0x00696603): a placeable out of view is at 0 even with the key held.
+    #[test]
+    fn ccobject_update_glow_0x006965e0_is_none_when_slot_0x1a4_is_false() {
+        let mut world = World::default();
+        let p = placeable(&mut world, true);
+        assert_eq!(
+            update_glow(world.get(p).unwrap(), true, false, ALL_MARKS),
+            GlowLevel::None
+        );
+    }
+
+    /// 0x00696612 to 0x00696627: a placeable's detected trap (+0x5EC) gives 2, lit or not.
+    #[test]
+    fn ccobject_update_glow_0x006965e0_a_detected_trap_is_level_2_lit_or_not() {
+        let mut world = World::default();
+        let p = placeable(&mut world, true);
+        let o = world.get(p).unwrap();
+        assert_eq!(update_glow(o, true, true, GlowMarks::default()), GlowLevel::Trapped);
+        assert_eq!(update_glow(o, true, true, ALL_MARKS), GlowLevel::Trapped);
+    }
+
+    /// The key's byte 0x00C3525C alone gives 1 (0x0069662B, PUSH 1 at 0x0069663C).
+    #[test]
+    fn ccobject_update_glow_0x006965e0_the_key_lights_it() {
+        let mut world = World::default();
+        let p = placeable(&mut world, false);
+        let marks = GlowMarks {
+            key: true,
+            ..GlowMarks::default()
+        };
+        assert_eq!(update_glow(world.get(p).unwrap(), true, true, marks), GlowLevel::Lit);
+    }
+
+    /// The mouse-over byte +0x42F alone gives 1 (0x00696644).
+    #[test]
+    fn ccobject_update_glow_0x006965e0_the_mouse_over_lights_it() {
+        let mut world = World::default();
+        let p = placeable(&mut world, false);
+        let marks = GlowMarks {
+            mouse_over: true,
+            ..GlowMarks::default()
+        };
+        assert_eq!(update_glow(world.get(p).unwrap(), true, true, marks), GlowLevel::Lit);
+    }
+
+    /// The drag box's byte +0x430 alone gives 1 (0x0069664D).
+    #[test]
+    fn ccobject_update_glow_0x006965e0_the_drag_box_lights_it() {
+        let mut world = World::default();
+        let p = placeable(&mut world, false);
+        let marks = GlowMarks {
+            drag_select: true,
+            ..GlowMarks::default()
+        };
+        assert_eq!(update_glow(world.get(p).unwrap(), true, true, marks), GlowLevel::Lit);
+    }
+
+    /// The aimed area's byte +0x42E alone gives 1 (0x00696656, PUSH 1 at 0x00696669).
+    #[test]
+    fn ccobject_update_glow_0x006965e0_an_aimed_area_lights_it() {
+        let mut world = World::default();
+        let p = placeable(&mut world, false);
+        let marks = GlowMarks {
+            aimed_area: true,
+            ..GlowMarks::default()
+        };
+        assert_eq!(update_glow(world.get(p).unwrap(), true, true, marks), GlowLevel::Lit);
+    }
+
+    /// Able to glow and in view, no trap, no mark: 0 (PUSH 0 at 0x0069666F).
+    #[test]
+    fn ccobject_update_glow_0x006965e0_is_none_with_no_mark() {
+        let mut world = World::default();
+        let p = placeable(&mut world, false);
+        assert_eq!(
+            update_glow(world.get(p).unwrap(), true, true, GlowMarks::default()),
+            GlowLevel::None
+        );
+    }
+
+    /// A creature's slot 0x24 is `Stub::ReturnZero` (0x004137B0, `TEST EAX, EAX / JZ` at 0x0069660E): a trap state on it
+    /// gives no 2, and the key lights it at 1.
+    #[test]
+    fn ccobject_update_glow_0x006965e0_a_creature_has_no_trap_level() {
+        let mut world = World::default();
+        let c = glowing_creature(&mut world);
+        world.get_mut(c).unwrap().state.insert("trap_detected", 1);
+        let o = world.get(c).unwrap();
+        assert_eq!(update_glow(o, true, true, GlowMarks::default()), GlowLevel::None);
+        let marks = GlowMarks {
+            key: true,
+            ..GlowMarks::default()
+        };
+        assert_eq!(update_glow(o, true, true, marks), GlowLevel::Lit);
     }
 
     #[test]
