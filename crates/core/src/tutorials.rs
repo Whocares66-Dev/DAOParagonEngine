@@ -680,6 +680,80 @@ mod tests {
         assert!(!world.interface.tutorials.paused);
     }
 
+    /// AddTutorial 0x00693F10: the codex compare is `wstring::compare != 0` (0x004C0E50), case-sensitive: a resref differing
+    /// only in case is another codex, so the page goes before it.
+    #[test]
+    fn the_codex_compare_is_case_sensitive() {
+        let mut t = TutorialControl::default();
+        t.add_tutorial(page(1, "tut"), GameMode::Explore);
+        t.add_tutorial(page(2, "TUT"), GameMode::Explore);
+        assert_eq!(titles(&t), [2, 1]);
+    }
+
+    fn pausing(title: u32) -> Tutorial {
+        Tutorial {
+            allow_pausing: true,
+            ..page(title, "a")
+        }
+    }
+
+    /// AllowPausing and game mode 0 or 1: +0x84 is set and SetPaused(1, 0) (0x006940DD..0x006940EC).
+    #[test]
+    fn an_add_that_allows_pausing_pauses_in_explore_or_combat() {
+        for mode in [GameMode::Explore, GameMode::Combat] {
+            let mut t = TutorialControl::default();
+            t.add_tutorial(pausing(1), mode);
+            assert!(t.paused, "{mode:?}");
+            assert_eq!(titles(&t), [1]);
+        }
+    }
+
+    /// AllowPausing clear (0x006940C5), or another mode (0x006940D9): no pause; the page is still added.
+    #[test]
+    fn an_add_without_pausing_or_outside_explore_and_combat_does_not_pause() {
+        let mut t = TutorialControl::default();
+        t.add_tutorial(page(1, "a"), GameMode::Combat);
+        assert!(!t.paused);
+        for mode in [GameMode::Dialog, GameMode::Gui, GameMode::Cutscene, GameMode::Loading] {
+            let mut t = TutorialControl::default();
+            t.add_tutorial(pausing(1), mode);
+            assert!(!t.paused, "{mode:?}");
+            assert_eq!(titles(&t), [1], "{mode:?}");
+        }
+    }
+
+    /// +0x84 is only ever written 1 by the add (0x006940DD): a later page that does not pause keeps the control's pause, and the
+    /// consume that empties the list then lifts it.
+    #[test]
+    fn an_add_never_clears_the_controls_pause() {
+        let mut t = TutorialControl::default();
+        t.add_tutorial(pausing(1), GameMode::Explore);
+        t.add_tutorial(page(2, "a"), GameMode::Explore);
+        t.add_tutorial(pausing(3), GameMode::Dialog);
+        assert!(t.paused);
+        assert!(t.consume_in(Consume::All, GameMode::Explore));
+    }
+
+    /// The page is the plot's name, the set flag's journal text and the plot's resref (0x0075ED50, 0x0075F520 with the flag,
+    /// 0x0075F070), and the plot's AllowPausing pauses in explore; a page of a later flag carries that flag's text.
+    #[test]
+    fn a_page_is_the_plots_name_the_flags_text_and_the_plots_resref() {
+        let mut world = World::default();
+        world.switch_mode(GameMode::Explore, false);
+        set(&mut world, "tut", 2);
+        let t = &world.interface.tutorials;
+        assert_eq!(
+            t.entries,
+            [Tutorial {
+                title: 7,
+                text: 102,
+                codex: "tut".into(),
+                allow_pausing: true,
+            }]
+        );
+        assert!(t.paused);
+    }
+
     /// The tree's view of a control, as the host's refresh fills it (crates/paragon/src/ui/tutorials.rs `refresh`).
     fn tree_of(t: &TutorialControl) -> crate::interface::tree::Tree {
         use crate::interface::panels::tutorials::{Entry, View};
