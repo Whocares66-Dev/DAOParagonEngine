@@ -9756,3 +9756,122 @@ fn set_appearance_type_0x00674c80_a_taken_row_and_minus_one_call_set_appearance(
     assert_eq!(row_of(&w, c), APR_HUMANOID);
     assert_eq!(w.get(c).unwrap().lod_class, crate::world::LOD_CLASS_LEFT);
 }
+
+/// GetPerceivedCreatureList's answer: the object array it pushed.
+fn perceived_list(w: &mut World, caller: u32, o: u32, filter: i32) -> Vec<Value> {
+    match &call(w, caller, GET_PERCEIVED_CREATURE_LIST, &[O(o), I(filter)])[..] {
+        [Value::Array(OBJECTS, ids)] => ids.clone(),
+        other => panic!("{other:?}"),
+    }
+}
+
+/// GetPerceivedCreatureList (0x00670D40) pops the object (0x00670D6F), then the filter (0x00670D9B), and pushes one object
+/// array (0x00670E46) over the cell beneath, returning normally; no object's answer is an array too.
+#[test]
+fn get_perceived_creature_list_0x00670d40_pops_object_then_filter_and_pushes_one_array() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let area = w.get(c).unwrap().area;
+    let seen = w.add(ObjectType::Creature, "s", "s", area, Vec3::new(2.0, 0.0, 0.0));
+    w.get_mut(c).unwrap().creature.perceived = vec![seen];
+    for (o, ids) in [(c, vec![O(seen)]), (OBJECT_INVALID, vec![])] {
+        let ops = vec![
+            Op::Const(I(7)),
+            Op::Const(I(0)),
+            Op::Const(O(o)),
+            Op::Action {
+                command: GET_PERCEIVED_CREATURE_LIST,
+                args: 2,
+            },
+            Op::Retn,
+        ];
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        machine.caller = c;
+        machine.run(&script, &mut Functions::new(&mut w)).unwrap();
+        assert_eq!(machine.stack(), [I(7), Value::Array(OBJECTS, ids)]);
+    }
+}
+
+/// The object is asked for its creature (slot +0x10, the `JZ` at 0x00670DD8): a placeable, whatever its data holds, and no
+/// object at all (GetObjectById null, 0x00670DCB) answer the empty vector made at 0x00670DAA.
+#[test]
+fn get_perceived_creature_list_0x00670d40_is_empty_for_anything_not_a_creature() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let area = w.get(c).unwrap().area;
+    let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+    w.get_mut(p).unwrap().creature.perceived = vec![c];
+    assert_eq!(perceived_list(&mut w, c, p, 0), []);
+    assert_eq!(perceived_list(&mut w, c, OBJECT_INVALID, 0), []);
+    assert_eq!(perceived_list(&mut w, c, 0x7777, 0), []);
+}
+
+/// Filter 0: every id of the creature's perceived set (+0xC18), in the std::set's ascending order (0x006B3330), whatever
+/// order they were perceived in, hostile or not.
+#[test]
+fn get_perceived_creature_list_0x00670d40_filter_0_answers_the_whole_set_ascending() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let area = w.get(c).unwrap().area;
+    let a = w.add(ObjectType::Creature, "a", "a", area, Vec3::new(2.0, 0.0, 0.0));
+    let b = w.add(ObjectType::Creature, "b", "b", area, Vec3::new(3.0, 0.0, 0.0));
+    let d = w.add(ObjectType::Creature, "d", "d", area, Vec3::new(4.0, 0.0, 0.0));
+    w.get_mut(b).unwrap().state.insert("group", 1);
+    let mut ids = [a, b, d];
+    ids.sort_unstable();
+    w.get_mut(c).unwrap().creature.perceived = vec![ids[2], ids[0], ids[1]];
+    assert_eq!(perceived_list(&mut w, c, c, 0), ids.map(O));
+}
+
+/// Filter 1: only the ids the popped creature is hostile to (`CCCreature::IsHostileTo` 0x006B33AC), ascending; the
+/// hostility is the popped creature's, not the calling script's owner's.
+#[test]
+fn get_perceived_creature_list_0x00670d40_filter_1_answers_the_hostile_of_the_creature() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let area = w.get(c).unwrap().area;
+    let friend = w.add(ObjectType::Creature, "f", "f", area, Vec3::new(2.0, 0.0, 0.0));
+    w.get_mut(friend).unwrap().state.insert("group", 0);
+    let foe1 = w.add(ObjectType::Creature, "x", "x", area, Vec3::new(3.0, 0.0, 0.0));
+    let foe2 = w.add(ObjectType::Creature, "y", "y", area, Vec3::new(4.0, 0.0, 0.0));
+    for f in [foe1, foe2] {
+        w.get_mut(f).unwrap().state.insert("group", 1);
+    }
+    w.get_mut(c).unwrap().creature.perceived = vec![foe2, friend, foe1];
+    let mut foes = [foe1, foe2];
+    foes.sort_unstable();
+    // The caller is a foe itself: hostile to `c` and to the friend, not to the other foe.
+    assert_eq!(perceived_list(&mut w, foe1, c, 1), foes.map(O));
+    // A foe made not hostile by its override drops out.
+    call(&mut w, c, SET_REACTION_OVERRIDE, &[O(foe2), I(0)]);
+    assert_eq!(perceived_list(&mut w, c, c, 1), [O(foe1)]);
+}
+
+/// Any filter other than 0 or 1 pushes nothing (the test at 0x006B33C4): an empty array, though the set has a hostile.
+#[test]
+fn get_perceived_creature_list_0x00670d40_other_filters_answer_an_empty_array() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let area = w.get(c).unwrap().area;
+    let foe = w.add(ObjectType::Creature, "x", "x", area, Vec3::new(3.0, 0.0, 0.0));
+    w.get_mut(foe).unwrap().state.insert("group", 1);
+    w.get_mut(c).unwrap().creature.perceived = vec![foe];
+    for filter in [2, -1, 100] {
+        assert_eq!(perceived_list(&mut w, c, c, filter), [], "filter {filter}");
+    }
+}
+
+/// Each id of the set is pushed with no lookup of its object (push_back at 0x006B33CD): an id the world does not have is
+/// answered with filter 0, in its ascending place.
+#[test]
+fn get_perceived_creature_list_0x00670d40_answers_an_id_the_world_no_longer_has() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let area = w.get(c).unwrap().area;
+    let seen = w.add(ObjectType::Creature, "s", "s", area, Vec3::new(2.0, 0.0, 0.0));
+    let gone = 0x7777;
+    assert!(w.get(gone).is_none() && seen < gone, "fixture");
+    w.get_mut(c).unwrap().creature.perceived = vec![gone, seen];
+    assert_eq!(perceived_list(&mut w, c, c, 0), [O(seen), O(gone)]);
+}

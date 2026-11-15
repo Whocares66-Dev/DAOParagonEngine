@@ -323,8 +323,13 @@ impl Functions<'_> {
                 // The filter is 0 (all) or 1 (the hostile); any other value answers an empty array (the test at 0x006B33C4).
                 let filter = m.pop_int()?; // the handler pops it for 0x006B3330 (0x006B33C4)
                 // The exe's list is a `std::set` of ids (+0xC18, ForScript_GetPerceivedCreatureList 0x006B3330): ascending, as
-                // vanilla answers.
-                let mut list = self.creature_data(o).map_or(Vec::new(), |c| c.perceived.clone());
+                // vanilla answers. The object found by `GetObjectById` (0x00670DC2) is asked for its creature (its slot
+                // +0x10, null for any other object, the `JZ` at 0x00670DD8): anything not a creature, or no object,
+                // keeps the empty vector made at 0x00670DAA and answers an empty array.
+                let mut list = self
+                    .creature_data(o)
+                    .filter(|_| self.is_creature(o))
+                    .map_or(Vec::new(), |c| c.perceived.clone());
                 list.sort_unstable();
                 let found = list
                     .into_iter()
