@@ -327,7 +327,7 @@ pub(crate) fn restore_quickbars(world: &mut World, id: u32, c: &SavedCreature) {
 /// Left of `CCCreature::LoadFromStruct` (0x006BE980), for DAOLib's creature record (`dl_sv_creature`) does not carry them:
 /// the ghost and statue bytes (0x4053, 0x4056), CanChangeEquipment (0x404F), ShowAsAllyOnMap (0x4055), the treasure group
 /// (0x3F7E), the minimized skill and talent headers (0x4057, 0x4058) and the default sound set (0x4238); the template's
-/// stand. The importance (0x3F87, +0xCF8) is in the record and has no reader in Paragon. The heartbeat interval (0x405B)
+/// stand. The importance (0x3F87, +0xCF8) is kept by the spawn, from the area's saved list. The heartbeat interval (0x405B)
 /// is read only outside a saved game's load (the load-mode bytes at 0x006BF4D3 and 0x006BF4DC).
 pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
     // Every field of the record is named here, so one added to it cannot be forgotten: it will not compile until it is
@@ -381,7 +381,7 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
         tag: _,              // the caller names the object
         follower_state: _,   // restored by the caller before this, as SetFollowerState's (0x006BEAA1)
         name_strref: _,      // not restored: the name is the template's unless the save has a text
-        importance: _,       // not restored: no reader of it yet
+        importance: _,       // the caller's spawn keeps it (the Placed's importance, area_index::CREATURE_IMPORTANCE)
         no_perm_death: _,    // with the states below (0x006BF699)
         can_level_up: _,     // not restored: derived from the points (CanLevelUp 0x006ACBC0)
         controllable,        // through ForScript_SetControllable below (0x006BEEA1)

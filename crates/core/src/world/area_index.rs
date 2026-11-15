@@ -182,6 +182,11 @@ pub fn importance_filter_matches(importance: i32, area_min_importance: i32, mode
 /// The area object's state key for its minimum creature importance (`CCArea` +0x23C, saved as `AreaMinImportance`, field 0x3E94).
 pub const AREA_MIN_IMPORTANCE: &str = "area_min_importance";
 
+/// A creature's state key for its own importance (`CCCreature` +0xCF8): read from its struct by `CCCreature::ReadFields`
+/// (0x006C06F0, the store at 0x006C076A, the current value the default) and by the save's `LoadFromStruct` (0x006BE980, field
+/// 0x3F87 at 0x006BEA00), and written back as 0x3F87 by `CCCreature::SaveToStruct` (0x006B2470, 0x006B24CB). Absent is 0.
+pub const CREATURE_IMPORTANCE: &str = "importance";
+
 /// Which creatures an area takes from its file and from a save (`CCArea::ReadCreatureList` 0x00683820): the area's minimum
 /// importance (+0x23C) is 1 when the graphics detail (`VideoOptions.GraphicsDetailLevel`, client options +0x4F0, read at the
 /// function's head) is 2 or more, else 0, and a creature of importance 1 is one the higher details add, such as the Korcari Wilds'

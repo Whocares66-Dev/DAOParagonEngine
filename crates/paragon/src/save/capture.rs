@@ -279,15 +279,18 @@ fn creature_of(world: &World, id: u32, hero: bool, live: Live<'_>) -> Option<Sav
         team: state("team").unwrap_or(-1),
         race: state("race").unwrap_or(0),
         rank: state("rank").unwrap_or(0),
-        importance: 0,
-        no_perm_death: false,
+        // `CCCreature::SaveToStruct` (0x006B2470): the importance +0xCF8 as 0x3F87 (0x006B24CB), NoPermDeath +0xBD8 as
+        // 0x4060 (0x006B2F23).
+        importance: state(paragon_core::area_index::CREATURE_IMPORTANCE).unwrap_or(0),
+        no_perm_death: state("no_perm_death").unwrap_or(0) != 0,
         // The corpse's clock (+0xC88, ms) and its body bag (+0x790), kept as the engine saves them (SAVES.md "Dead creatures").
         time_since_death: o.creature.decay.dead_ms as i32,
         body_bag_id: state("body_bag").map(|b| b as u32),
         stealth: state("stealth").unwrap_or(0),
         items_scaled: o.creature.items_scaled,
         can_level_up: 0,
-        controllable: true,
+        // The controllable byte +0x7F9 as 0x404A (0x006B28BC), as `ForScript_SetControllable` left it.
+        controllable: state("controllable").unwrap_or(1) != 0,
         interactive: state("interactive").unwrap_or(1) != 0,
         trackable: state("can_be_tracked").unwrap_or(1) != 0,
         non_party: paragon_core::is_non_party_follower(world, id),
@@ -3066,6 +3069,198 @@ mod tests {
     fn captured(world: &World) -> Save {
         let tree = savegame::SaveTree::default();
         capture(world, None, &tree, &Default::default(), &|_, _| None).expect("capture")
+    }
+
+    /// A world with the party in an area and one creature of it outside the party, which `set` changes; the creature's
+    /// record as `CCCreature::SaveToStruct` (0x006B2470) writes it.
+    fn written(set: impl FnOnce(&mut World, u32)) -> SavedCreature {
+        let (mut world, _) = party_world(&[]);
+        let area = world.get(world.hero()).map_or(u32::MAX, |h| h.area);
+        let c = world.add(ObjectType::Creature, "c", "c", area, paragon_core::math::Vec3::ZERO);
+        set(&mut world, c);
+        creature_of(&world, c, false, &|_, _| None).expect("creature")
+    }
+
+    /// A plain item object.
+    fn plain_item(world: &mut World) -> u32 {
+        let id = world.add(ObjectType::Item, "i", "i", u32::MAX, paragon_core::math::Vec3::ZERO);
+        world.get_mut(id).unwrap().item = Some(paragon_core::ItemData::of(&paragon_core::ItemTemplate::default()));
+        id
+    }
+
+    /// 0x006B249F: with no struct nothing is written; Paragon's like is a creature that is not there, which gets no record.
+    #[test]
+    fn save_to_struct_0x006b2470_writes_nothing_for_no_creature() {
+        let world = World::default();
+        assert!(creature_of(&world, 0x7FFF_0000, false, &|_, _| None).is_none());
+    }
+
+    /// 0x006B24A8: the object's own part (`CCObject::SaveToStruct` 0x00697EE0) is in the record: its id, tag and place.
+    #[test]
+    fn save_to_struct_0x006b2470_writes_the_objects_own_fields() {
+        let mut id = 0;
+        let saved = written(|w, c| {
+            id = c;
+            w.get_mut(c).unwrap().position = paragon_core::math::Vec3::new(1.0, 2.0, 3.0);
+        });
+        assert_eq!(
+            (saved.id, saved.tag.as_str(), saved.position),
+            (id, "c", [1.0, 2.0, 3.0])
+        );
+    }
+
+    /// 0x006B24CB: the importance (+0xCF8) is written as it stands, not as 0.
+    #[test]
+    fn save_to_struct_0x006b2470_writes_the_importance() {
+        let saved = written(|w, c| {
+            w.get_mut(c)
+                .unwrap()
+                .state
+                .insert(paragon_core::area_index::CREATURE_IMPORTANCE, 1);
+        });
+        assert_eq!(saved.importance, 1);
+        assert_eq!(written(|_, _| {}).importance, 0);
+    }
+
+    /// 0x006B25AE: a creature outside the party pool writes follower state 0, whatever a pool member writes.
+    #[test]
+    fn save_to_struct_0x006b2470_writes_follower_state_0_outside_the_pool() {
+        assert_eq!(written(|_, _| {}).follower_state, 0);
+        let (world, ids) = party_world(&[("sten", 2)]);
+        let member = creature_of(&world, ids[0], false, &|_, _| None).expect("sten");
+        assert_eq!(member.follower_state, 2);
+    }
+
+    /// 0x006B25CF: the non-party byte is `IsNonPartyFollower`'s answer.
+    #[test]
+    fn save_to_struct_0x006b2470_writes_the_non_party_byte() {
+        assert!(!written(|_, _| {}).non_party);
+        let saved = written(|w, c| {
+            assert!(paragon_core::add_non_party_follower(w, c));
+        });
+        assert!(saved.non_party);
+    }
+
+    /// 0x006B268C to 0x006B26BB: with no follower entry the sub-state is 0, locked 0 and follow 1.
+    #[test]
+    fn save_to_struct_0x006b2470_writes_the_follower_defaults_without_an_entry() {
+        let saved = written(|_, _| {});
+        assert_eq!(
+            (saved.follower_substate, saved.follower_locked, saved.follower_follow),
+            (0, false, true)
+        );
+    }
+
+    /// 0x006B275A, 0x006B276D: the group (+0x3C0) and team (+0x3C4) as they stand.
+    #[test]
+    fn save_to_struct_0x006b2470_writes_the_group_and_team() {
+        let saved = written(|w, c| {
+            let o = w.get_mut(c).unwrap();
+            o.state.insert("group", 5);
+            o.state.insert("team", 9);
+        });
+        assert_eq!((saved.group, saved.team), (5, 9));
+    }
+
+    /// 0x006B2F23: NoPermDeath (+0xBD8) is the creature's own byte.
+    #[test]
+    fn save_to_struct_0x006b2470_writes_no_perm_death() {
+        assert!(!written(|_, _| {}).no_perm_death);
+        let saved = written(|w, c| {
+            w.get_mut(c).unwrap().state.insert("no_perm_death", 1);
+        });
+        assert!(saved.no_perm_death);
+    }
+
+    /// 0x006B28BC: the controllable byte (+0x7F9) as `ForScript_SetControllable` left it; a creature never set is controllable.
+    #[test]
+    fn save_to_struct_0x006b2470_writes_the_controllable_byte() {
+        assert!(written(|_, _| {}).controllable);
+        let saved = written(|w, c| paragon_core::for_script_set_controllable(w, c, false));
+        assert!(!saved.controllable);
+    }
+
+    /// 0x006B2926 to 0x006B29CA: one element per class of the list, in its order, with its class and rank.
+    #[test]
+    fn save_to_struct_0x006b2470_writes_the_class_ranks_in_order() {
+        let saved = written(|w, c| {
+            paragon_core::set_class_rank(w, c, 4, 2);
+            paragon_core::set_class_rank(w, c, 1, 7);
+        });
+        assert_eq!(saved.class_ranks, vec![(4, 2), (1, 7)]);
+    }
+
+    /// 0x006B29F6: the backpack is written for a creature whose follower state is 0; a pool member's is the party's.
+    #[test]
+    fn save_to_struct_0x006b2470_writes_the_backpack_only_outside_the_pool() {
+        let saved = written(|w, c| {
+            let i = plain_item(w);
+            w.get_mut(c).unwrap().inventory = vec![i];
+        });
+        assert_eq!(saved.backpack.len(), 1);
+        let (mut world, ids) = party_world(&[("sten", 1)]);
+        let i = plain_item(&mut world);
+        world.get_mut(ids[0]).unwrap().inventory = vec![i];
+        let member = creature_of(&world, ids[0], false, &|_, _| None).expect("sten");
+        assert!(member.backpack.is_empty());
+    }
+
+    /// 0x006B2A20, 0x006B2F46: the corpse's bag (+0x790) and its time since death (+0xC88).
+    #[test]
+    fn save_to_struct_0x006b2470_writes_the_body_bag_and_time_since_death() {
+        let saved = written(|w, c| {
+            let o = w.get_mut(c).unwrap();
+            o.state.insert("body_bag", 42);
+            o.creature.decay.dead_ms = 1500.0;
+        });
+        assert_eq!((saved.body_bag_id, saved.time_since_death), (Some(42), 1500));
+    }
+
+    /// 0x006B2E3C, 0x006B2E5F: the roam radius and centre.
+    #[test]
+    fn save_to_struct_0x006b2470_writes_the_roam_radius_and_centre() {
+        let saved = written(|w, c| {
+            let o = w.get_mut(c).unwrap();
+            o.roam_radius = 6.0;
+            o.roam = Some(paragon_core::Location {
+                area: 0,
+                position: paragon_core::math::Vec3::new(4.0, 5.0, 0.0),
+                facing: 0.0,
+                orientation: None,
+            });
+        });
+        assert_eq!((saved.roam_radius, saved.roam_center), (6.0, [4.0, 5.0, 0.0]));
+    }
+
+    /// 0x006B2EB7, 0x006B2EF8: the pool reference's name and its available byte.
+    #[test]
+    fn save_to_struct_0x006b2470_writes_the_pool_reference() {
+        let saved = written(|w, c| {
+            w.ensure_pool_ref(c, "wolf.utc");
+            w.set_pool_available(c, false);
+        });
+        assert_eq!(
+            (saved.pool_name.as_str(), saved.pool_available),
+            ("wolf.utc", Some(false))
+        );
+    }
+
+    /// 0x006B2ADC: the player sound set (+0x96C).
+    #[test]
+    fn save_to_struct_0x006b2470_writes_the_sound_set() {
+        let saved = written(|w, c| paragon_core::set_sound_set(w, c, "ss_test", false));
+        assert_eq!(saved.sound_set, "ss_test");
+    }
+
+    /// 0x006B285A, 0x006B283F: stealth (+0xB94) and ItemsScaled (+0xCC4).
+    #[test]
+    fn save_to_struct_0x006b2470_writes_stealth_and_items_scaled() {
+        let saved = written(|w, c| {
+            let o = w.get_mut(c).unwrap();
+            o.state.insert("stealth", 1);
+            o.creature.items_scaled = true;
+        });
+        assert_eq!((saved.stealth, saved.items_scaled), (1, true));
     }
 
     /// The saved selection (0x3F8E) is the controlled creature (`GetControlledCreatureId` at 0x0063463A), not the hero.
