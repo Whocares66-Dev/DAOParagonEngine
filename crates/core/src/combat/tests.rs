@@ -130,14 +130,20 @@ impl crate::world::game::Data for AbilityRows {
         };
         Some(cells.iter().find(|c| c.0 == column).map_or(0, |c| c.1))
     }
-    /// The rows `AbilityChains::Build` (0x0062E050) reads in order.
+    /// The rows `AbilityChains::Build` (0x0062E050) reads in order; properties.gda's rows up to the class, each ID its index.
     fn m2da_rows(&self, table: i32, _: &str) -> Option<i32> {
-        (table == 1).then_some(ABILITY_ROW_IDS.len() as i32)
+        match table {
+            1 => Some(ABILITY_ROW_IDS.len() as i32),
+            crate::world::properties::PROPERTIES_TABLE => Some(super::ability::CURRENT_CLASS + 1),
+            _ => None,
+        }
     }
     fn m2da_row_id(&self, table: i32, index: i32, _: &str) -> Option<i32> {
-        (table == 1)
-            .then(|| ABILITY_ROW_IDS.get(usize::try_from(index).ok()?).copied())
-            .flatten()
+        match table {
+            1 => ABILITY_ROW_IDS.get(usize::try_from(index).ok()?).copied(),
+            crate::world::properties::PROPERTIES_TABLE => Some(index),
+            _ => None,
+        }
     }
     fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
         None

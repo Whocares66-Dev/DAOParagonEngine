@@ -15,7 +15,8 @@
 //! - CreatureProperties::ResetToDefaultsFromTemplate 0x00795E20 and CloneDefaultProperties 0x00796170: `default`, every
 //!   property resetting to it when a template loads.
 //! - CreatureProperties::LoadDefinitions 0x007964F0 (a property per row of properties.gda, its Min and Max by `SetLimitsFromRow`,
-//!   the regeneration properties from the NonCombatEffect and CombatEffect columns): `Functions::property_rows`.
+//!   the regeneration properties from the NonCombatEffect and CombatEffect columns): `load_definitions`, through
+//!   `Functions::property_rows`.
 //! - CreaturePropertyAttribute::WriteToSave 0x0079CA00 and ReadFromSave 0x0079D200 (the base, field 16301 0x3FAD, after the simple
 //!   property's): `restore_property`, the reader being DAOLib's.
 //! - CreatureProperties::Load 0x00795E30, WriteToSave 0x00797000, WriteToSaveList 0x00796CD0 and the properties' ReadFromSave
@@ -681,12 +682,19 @@ pub enum TreeOrder {
     WeaponTrees { equip: bool },
 }
 
-/// One definition row of a properties table, as the creature table's loop and the heroic tables' read it: the row
-/// present (None where the table ends or has a gap), its `Type` string giving the class the property is made as (ATTRIBUTE, SIMPLE, DEPLETABLE or
-/// DERIVED, any other a simple one), its `EngineLink` the link, and the Min and Max `SetLimitsFromRow` sets. `regen` is the
-/// creature table's own: its two regeneration effect columns.
+/// One definition row of a properties table, as the heroic tables' loops read it: the row present (None where the table
+/// ends or has a gap), then [`made_row`]: its `Type` string giving the class the property is made as (ATTRIBUTE, SIMPLE,
+/// DEPLETABLE or DERIVED, any other a simple one), its `EngineLink` the link, and the Min and Max `SetLimitsFromRow` sets.
+/// `regen` is the creature table's own: its two regeneration effect columns.
 fn definition_row(data: &dyn Data, table: i32, id: i32, regen: bool) -> Option<Row> {
-    let kind = data.m2da_string(table, "Type", id, "")?;
+    data.m2da_string(table, "Type", id, "")?;
+    Some(made_row(data, table, id, regen))
+}
+
+/// The property `CreatureProperty::Create` (0x00796230) makes of a table's row and `SetLimitsFromRow` (0x0079C390) limits:
+/// a row whose Type cell is empty is made as any other string is, a simple one.
+fn made_row(data: &dyn Data, table: i32, id: i32, regen: bool) -> Row {
+    let kind = data.m2da_string(table, "Type", id, "").unwrap_or_default();
     let kind = match kind.to_ascii_uppercase().as_str() {
         "DEPLETABLE" => Kind::Depletable,
         "ATTRIBUTE" => Kind::Attribute,
@@ -695,14 +703,26 @@ fn definition_row(data: &dyn Data, table: i32, id: i32, regen: bool) -> Option<R
         _ => Kind::Simple,
     };
     let int = |c| data.m2da_int(table, c, id, "").unwrap_or(0);
-    Some(Row {
+    Row {
         kind,
         min: data.m2da_float(table, "Min", id, "").unwrap_or(f32::MIN),
         max: data.m2da_float(table, "Max", id, "").unwrap_or(f32::MAX),
         link: int("EngineLink"),
         regen: if regen { int("NonCombatEffect") } else { 0 },
         regen_combat: if regen { int("CombatEffect") } else { 0 },
-    })
+    }
+}
+
+/// `CreatureProperties::LoadDefinitions` (0x007964F0): a default property for each row of properties.gda in the table's
+/// order, up to its row count (slot 0x14, CALL 0x0079653A), each pushed onto `s_defaultProperties` by `Create` (0x007965CC),
+/// so a property's id is its row's index; a row's cells are read by its index (slots 0x40 and 0x48), here through the
+/// row's ID. Each takes its row's Type, EngineLink, Min and Max, and its NonCombatEffect and CombatEffect (0x00796616 on;
+/// both 0 leaves the constructor's 0, 0x0079CA4E).
+fn load_definitions(data: &dyn Data, rows: &mut Rows) {
+    for index in 0..data.m2da_rows(TABLE, "").unwrap_or(0) {
+        let id = data.m2da_row_id(TABLE, index, "").unwrap_or(index);
+        rows.insert(index, made_row(data, TABLE, id, true));
+    }
 }
 
 impl Functions<'_> {
@@ -716,11 +736,7 @@ impl Functions<'_> {
             Some(rows) => rows.clone(),
             None => {
                 let mut rows = Rows::new();
-                for id in 0..256 {
-                    if let Some(row) = definition_row(data, TABLE, id, true) {
-                        rows.insert(id, row);
-                    }
-                }
+                load_definitions(data, &mut rows);
                 // The heroic definitions' rows (ids 1000 up, by row of the table), the creature's own set: read whatever the
                 // creature (`LoadHeroicDefinitions` 0x007966D0, the table 0x10D loop from 0x00796720), each row's Type and EngineLink
                 // handed to the property's making as the creature table's are (0x007967C2).
@@ -4583,6 +4599,142 @@ mod tests {
         );
     }
 
+    /// A properties.gda (table 98) of five rows whose IDs are not their indices: 10 an attribute linked to defense (link 2,
+    /// the DEX share), 20 a depletable regenerating by 14 and 28, 30 with no Type and its own limits, 40 a derived one, 50
+    /// a depletable with no regeneration.
+    struct Definitions;
+
+    /// [`Definitions`]' row IDs, by index.
+    const DEFINITION_IDS: [i32; 5] = [10, 20, 30, 40, 50];
+
+    impl Data for Definitions {
+        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+            match (table, column, row) {
+                (TABLE, "EngineLink", 10) => Some(2),
+                (TABLE, "NonCombatEffect", 20) => Some(14),
+                (TABLE, "CombatEffect", 20) => Some(28),
+                (TABLE, _, _) => Some(0),
+                _ => None,
+            }
+        }
+        fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
+            match (table, column, row) {
+                (TABLE, "Min", 30) => Some(-5.0),
+                (TABLE, "Max", 30) => Some(50.0),
+                (TABLE, "Min", _) => Some(0.0),
+                (TABLE, "Max", _) => Some(1000.0),
+                _ => None,
+            }
+        }
+        fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
+            let kind = match (table, column, row) {
+                (TABLE, "Type", 10) => "attribute",
+                (TABLE, "Type", 20) => "Depletable",
+                (TABLE, "Type", 40) => "derived",
+                (TABLE, "Type", 50) => "DEPLETABLE",
+                _ => return None,
+            };
+            Some(kind.into())
+        }
+        fn m2da_rows(&self, table: i32, _: &str) -> Option<i32> {
+            (table == TABLE).then_some(DEFINITION_IDS.len() as i32)
+        }
+        fn m2da_row_id(&self, table: i32, index: i32, _: &str) -> Option<i32> {
+            (table == TABLE)
+                .then(|| DEFINITION_IDS.get(usize::try_from(index).ok()?).copied())
+                .flatten()
+        }
+    }
+
+    /// A world whose properties are [`Definitions`]' rows, read by `load_property_rows`, and a creature in it.
+    fn defined() -> (World, u32) {
+        let mut w = World::default();
+        let c = creature(&mut w);
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&Definitions);
+        load_property_rows(&mut f);
+        (w, c)
+    }
+
+    /// `CreatureProperties::LoadDefinitions` (0x007964F0): a default property per row up to the row count (slot 0x14), pushed
+    /// in the table's order (0x007965CC), so its id is the row's index, not the row's ID.
+    #[test]
+    fn load_definitions_0x007964f0_makes_a_property_per_row_at_its_index() {
+        let (w, _) = defined();
+        let mut ids = property_ids(&w);
+        ids.sort_unstable();
+        assert_eq!(ids, [0, 1, 2, 3, 4]);
+        for id in DEFINITION_IDS {
+            assert_eq!(property_kind(&w, id), 0, "{id}");
+        }
+    }
+
+    /// `CreatureProperties::LoadDefinitions` (0x007964F0): each row's Type, upper-cased, makes its class (Create 0x00796230); a
+    /// row with no Type is made a simple one, as an unknown string is.
+    #[test]
+    fn load_definitions_0x007964f0_makes_each_class_by_type_and_a_simple_one_for_no_type() {
+        let (w, _) = defined();
+        let kinds: Vec<i32> = (0..5).map(|id| property_kind(&w, id)).collect();
+        assert_eq!(
+            kinds,
+            [
+                PROPERTY_TYPE_ATTRIBUTE,
+                PROPERTY_TYPE_DEPLETABLE,
+                PROPERTY_TYPE_SIMPLE,
+                PROPERTY_TYPE_DERIVED,
+                PROPERTY_TYPE_DEPLETABLE
+            ]
+        );
+    }
+
+    /// `CreatureProperties::LoadDefinitions` (0x007964F0): a property's link is its row's EngineLink (0x007965B5, handed to
+    /// Create): property 0's link 2 adds property 2's total above 10 to its own.
+    #[test]
+    fn load_definitions_0x007964f0_takes_each_rows_engine_link() {
+        let (mut w, c) = defined();
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&Definitions);
+        assert_eq!(f.property(c, 0, TOTAL), Some(0.0));
+        f.set_property(c, 2, BASE, 15.0);
+        assert_eq!(f.property(c, 0, TOTAL), Some(5.0));
+    }
+
+    /// `CreatureProperties::LoadDefinitions` (0x007964F0): each property's limits are its row's Min and Max
+    /// (`SetLimitsFromRow` 0x0079C390, CALL 0x007965DC), read from that row's cells.
+    #[test]
+    fn load_definitions_0x007964f0_limits_each_property_by_its_rows_min_and_max() {
+        let (mut w, c) = defined();
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&Definitions);
+        f.set_property(c, 2, BASE, 100.0);
+        assert_eq!(f.property(c, 2, TOTAL), Some(50.0));
+        f.set_property(c, 2, BASE, -20.0);
+        assert_eq!(f.property(c, 2, TOTAL), Some(-5.0));
+        f.set_property(c, 0, BASE, 2000.0);
+        assert_eq!(f.property(c, 0, TOTAL), Some(1000.0));
+    }
+
+    /// `CreatureProperties::LoadDefinitions` (0x007964F0): a depletable's regeneration ids are its row's NonCombatEffect and
+    /// CombatEffect (SetRegenerationParameter kinds 0 and 1, 0x00796685 and 0x00796695); both 0 leaves the constructor's 0.
+    #[test]
+    fn load_definitions_0x007964f0_gives_a_depletable_its_rows_regeneration() {
+        let (w, c) = defined();
+        let o = w.get(c).unwrap();
+        assert_eq!(regeneration_of(&w, o, 1), Some((14, 28)));
+        assert_eq!(regeneration_of(&w, o, 4), Some((0, 0)));
+    }
+
+    /// `CreatureProperties::LoadDefinitions` (0x007964F0) reads table 98 alone (FindTable 0x62, 0x0079652C): none of its rows is a
+    /// heroic or party-wide property.
+    #[test]
+    fn load_definitions_0x007964f0_makes_no_heroic_or_party_property() {
+        let (w, _) = defined();
+        for id in [HEROIC_FIRST, HEROIC_FIRST + 1, PARTY_FIRST, PARTY_FIRST + 1] {
+            assert_eq!(property_kind(&w, id), 0, "{id}");
+        }
+        assert!(property_ids(&w).iter().all(|&id| id < HEROIC_FIRST));
+    }
+
     /// properties.gda (table 98) as far as the step reads it: health (7) and mana or stamina (8) depletable, regenerating
     /// out of combat by the attributes 14 and 15.
     struct Properties;
@@ -4610,6 +4762,13 @@ mod tests {
                 (98, "Type", 14 | 15) => Some("ATTRIBUTE".into()),
                 _ => None,
             }
+        }
+        /// Rows 0 to 15, each ID its index.
+        fn m2da_rows(&self, table: i32, _: &str) -> Option<i32> {
+            (table == TABLE).then_some(16)
+        }
+        fn m2da_row_id(&self, table: i32, index: i32, _: &str) -> Option<i32> {
+            (table == TABLE).then_some(index)
         }
     }
 
