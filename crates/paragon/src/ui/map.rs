@@ -474,7 +474,8 @@ pub(crate) fn object_name(
 ///   PlotAssistList), its objects in the area and in the world; the tooltip is the name of the first plot naming the tag or of
 ///   the journal's active one, which makes it an active destination. PlotAssist on only.
 /// - Map notes (`CCWayPoint::UpdateMapNoteList` 0x007C4370, [`paragon_core::panels::map::update_map_note_list`]): the waypoints
-///   with HasMapNote and MapNoteEnabled in the controlled creature's area; the pin's picture is the Icon of the waypointtypes row (table 106) of the note's type.
+///   with HasMapNote and MapNoteEnabled in the controlled creature's area; the pin's picture is the Icon of the waypointtypes
+///   row (table 106) of the note's type.
 ///
 /// `MapNoteVisible` is true within 34.2 m of an explored cell (`ExploredAreaMap::UpdateMapNoteVisible` 0x007C9BF0, written as
 /// `!NoExploredCellNear` 0x007C9A50, over the map notes, the plot givers and the plot destinations by `UpdateMapNoteVisibility`

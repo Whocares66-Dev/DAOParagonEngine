@@ -1085,6 +1085,8 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x006FCA50,ArmyControl::FindArmyInfoById,same,False,,by-hand-1114,0.0,0.0
 0x006FD0B0,ArmyInfo::ReadFromSave,changed,True,,b6-1114-205902-44076,1.59,2.6
 0x00700E00,WorldMap::SwapMaps,changed,False,,b9-1114-210631-44076,0.62,1.3
+0x00701240,WorldMap::HandleMessage_WorldMapSwapMapsMessage,changed,False,,b11-1114-213817-44076,0.16,0.8
+0x00702E90,ScriptBackend::ForScript_GetLocalInt,changed,False,,b2-1114-213157-44076,0.43,1.2
 0x00706290,EventListener::ReadFromGff3,changed,False,True,b5-1112-163542-48472,1.9,6.5
 0x007072E0,SharedCharacterStage::SharedCharacterStage,changed,False,True,b3-1112-232147-10424,1.45,4.3
 0x00707CB0,GUI::GUIJournal::Close,changed,False,True,b2-1112-204701-10424,1.0,4.0
@@ -1340,6 +1342,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00753C90,CCItem::GetMaterialTypeMaterial,same,False,,by-hand-1114,0.0,0.0
 0x00753D90,CCItem::GetRuneSlotCount,same,False,,by-hand-1114,0.0,0.0
 0x00755270,CCItem::GetRequirement,changed,False,,b11-1114-210647-44076,0.98,1.9
+0x00755430,CCItem::RecalculateCost,changed,True,,b2-1114-213157-44076,1.8,5.3
 0x00755820,CCItem::LoadTemplate,changed,True,,b5-1114-170700-32464,3.04,4.8
 0x00755CB0,CCItem::CanStack,same,False,,by-hand-1114,0.0,0.0
 0x00755F60,CCItem::~CCItem,changed,True,,b7-1114-164754-32464,2.19,4.2
@@ -1347,7 +1350,10 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x007572D0,CCItem::ReadFields,changed,True,False,b2-1112-221055-10424,7.34,16.9
 0x007579F0,CCItem::RemovePropertyVfx,same,False,,by-hand-1114,0.0,0.0
 0x00757B90,CCItem::RemoveCreatedEffects,same,False,,by-hand-1114,0.0,0.0
+0x00757EB0,CCItem::CreateFromTemplate,changed,False,,b2-1114-213157-44076,0.82,2.4
 0x00759A40,CCItem::ApplyProperties,same,False,,by-hand-1114,0.0,0.0
+0x00759B00,CCItem::HandleMessage_AttachRuneToItemMessage,changed,False,,b2-1114-213157-44076,0.79,2.4
+0x00759C60,CCItem::HandleMessage_DetachRuneFromItemMessage,changed,True,,b2-1114-213157-44076,0.97,2.4
 0x0075BC70,Plots::GetStoredFlag,same,False,,by-hand-1114,0.0,0.0
 0x0075BCB0,Plots::IsCodexType,same,False,,by-hand-1114,0.0,0.0
 0x0075C250,Plots::FindFlagStruct,changed,False,,b11-1114-174759-32464,0.43,1.2
@@ -1553,6 +1559,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x007C3680,CCCombatData::RangedSightOffset,changed,False,,b8-1114-163553-32464,0.53,1.5
 0x007C36E0,CCCombatData::FindImpactEffect,changed,False,,b8-1114-163553-32464,0.41,1.3
 0x007C3840,CCCombatData::StoreImpactEffect,changed,False,,b8-1114-163553-32464,0.29,1.5
+0x007C4370,CCWayPoint::UpdateMapNoteList,changed,True,,b11-1114-213817-44076,1.57,4.0
 0x007C4A60,EffectsHolder::ShouldStartEffectVisual,same,False,,by-hand-1114,0.0,0.0
 0x007C4AE0,IsObjectNearCameraFocus,same,False,,by-hand-1114,0.0,0.0
 0x007C4B80,MovementPath::IsGoalFarFromCameraFocus,changed,False,True,b1-1112-150928-31268,0.76,2.2
