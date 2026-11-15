@@ -359,7 +359,9 @@ pub fn handle_message_sell_item_message(
 /// `Store::HandleMessage_BuyItemMessage` (0x007ED340): the buyer buys `n` of an item, as [`sell_message`] walks the store's
 /// list: one `BuyItem` of `n` for a count of one or an item that stacks, else one of each item of the item's stacking group
 /// until `n` are bought; an item of the group that is infinite is bought one at a time, `n` less those bought already, the
-/// walk ending there. A refusal ends it (the exe's false; here the refusal).
+/// walk ending there. A refusal ends it (the exe's false; here the refusal). A missing creature or item is refused. The walk
+/// is over the store's list as it was at the start: the location's iterator (`ItemIteratorHandle` 0x007641D0) holds its own
+/// copy of the array (`ArrayItemIteratorImpl::Current` 0x00764250 reads its +0x8..+0xC), so the purchases do not move it.
 pub fn handle_message_buy_item_message(
     f: &mut Functions<'_>,
     store: u32,
@@ -367,7 +369,9 @@ pub fn handle_message_buy_item_message(
     item: u32,
     n: i32,
 ) -> Result<(), Refused> {
-    if f.item(item).is_none() {
+    // The message's creature and item are looked up first and either missing refuses (`GetCreatureById` and `GetItemById`
+    // null, 0x007ED391..0x007ED3A2 to the false at 0x007ED4FD).
+    if f.world.get(buyer).is_none_or(|c| c.kind != ObjectType::Creature) || f.item(item).is_none() {
         return Err(Refused::NotHeld);
     }
     if n < 2 || f.stacks(item) {
@@ -900,6 +904,159 @@ mod tests {
         assert_eq!(s.world.get(sword).unwrap().item.as_ref().unwrap().owner, store);
         assert_eq!(s.purse(), 1000);
         assert_eq!(s.held(hero).len(), crate::items::loot::BACKPACK_MAX);
+    }
+
+    /// The store's stock given stacking groups (+0x600), in list order.
+    fn grouped(s: &mut Scene, groups: &[f32]) -> Vec<u32> {
+        let items = s.world.backpack(s.store).to_vec();
+        for (i, g) in items.iter().zip(groups) {
+            s.world.get_mut(*i).unwrap().item.as_mut().unwrap().props.stacking_group = *g;
+        }
+        items
+    }
+
+    /// `Store::HandleMessage_BuyItemMessage` (0x007ED391..0x007ED39A): a missing creature refuses, nothing bought.
+    #[test]
+    fn buy_item_message_needs_its_creature() {
+        let mut s = scene(stock_of(&[("sword", 1, false)], |_| {}));
+        let store = s.store;
+        let sword = s.world_first(store);
+        assert_eq!(
+            s.with(|f| handle_message_buy_item_message(f, store, OBJECT_INVALID, sword, 1)),
+            Err(Refused::NotHeld)
+        );
+        assert_eq!(
+            s.with(|f| handle_message_buy_item_message(f, store, store, sword, 1)),
+            Err(Refused::NotHeld),
+            "the store is no creature"
+        );
+        assert_eq!(s.world.backpack(store), [sword]);
+    }
+
+    /// `Store::HandleMessage_BuyItemMessage` (0x007ED3A2): a missing item refuses, nothing bought.
+    #[test]
+    fn buy_item_message_needs_its_item() {
+        let mut s = scene(stock_of(&[("sword", 1, false)], |_| {}));
+        let (store, hero) = (s.store, s.hero);
+        assert_eq!(
+            s.with(|f| handle_message_buy_item_message(f, store, hero, 99_999, 2)),
+            Err(Refused::NotHeld)
+        );
+        assert_eq!(s.held(store).len(), 1);
+        assert_eq!(s.purse(), 1000);
+    }
+
+    /// `Store::HandleMessage_BuyItemMessage` (0x007ED3A8..0x007ED4F2): an item that stacks, or a count of one, is one
+    /// `BuyItem` of the count.
+    #[test]
+    fn buy_item_message_buys_a_stack_in_one_purchase_of_the_count() {
+        let mut s = scene(stock_of(&[("arrows", 5, false)], |_| {}));
+        let (store, hero) = (s.store, s.hero);
+        let arrows = s.world_first(store);
+        assert_eq!(
+            s.with(|f| handle_message_buy_item_message(f, store, hero, arrows, 3)),
+            Ok(())
+        );
+        assert_eq!(s.held(store), [("arrows".to_owned(), 2)]);
+        assert_eq!(s.held(hero), [("arrows".to_owned(), 3)]);
+        assert_eq!(s.purse(), 1000 - 3 * 16);
+    }
+
+    /// `Store::HandleMessage_BuyItemMessage` (0x007ED3EB..0x007ED480): the walk is from the list's start, one of each item of
+    /// the message item's stacking group, the others passed over, until the count is bought.
+    #[test]
+    fn buy_item_message_walks_the_group_from_the_lists_start() {
+        let mut s = scene(stock_of(
+            &[
+                ("sword", 1, false),
+                ("potion", 1, false),
+                ("sword", 1, false),
+                ("sword", 1, false),
+            ],
+            |_| {},
+        ));
+        let (store, hero) = (s.store, s.hero);
+        let items = grouped(&mut s, &[7.0, 8.0, 7.0, 7.0]);
+        // The message names the last sword; the first two of the group are bought.
+        assert_eq!(
+            s.with(|f| handle_message_buy_item_message(f, store, hero, items[3], 2)),
+            Ok(())
+        );
+        assert_eq!(s.world.backpack(hero), [items[0], items[2]]);
+        assert_eq!(s.world.backpack(store), [items[1], items[3]]);
+    }
+
+    /// `Store::HandleMessage_BuyItemMessage` (0x007ED402): a count over what the group holds buys the group and answers true.
+    #[test]
+    fn buy_item_message_buys_the_whole_group_for_a_larger_count() {
+        let mut s = scene(stock_of(&[("sword", 1, false), ("sword", 1, false)], |_| {}));
+        let (store, hero) = (s.store, s.hero);
+        let items = grouped(&mut s, &[7.0, 7.0]);
+        assert_eq!(
+            s.with(|f| handle_message_buy_item_message(f, store, hero, items[0], 5)),
+            Ok(())
+        );
+        assert_eq!(s.world.backpack(hero).len(), 2);
+        assert!(s.world.backpack(store).is_empty());
+    }
+
+    /// `Store::HandleMessage_BuyItemMessage` (0x007ED454, 0x007ED4A0..0x007ED4CE): the group's first infinite item is bought
+    /// one at a time for the rest of the count, and the walk ends there.
+    #[test]
+    fn buy_item_message_buys_the_rest_from_an_infinite_item_and_stops() {
+        let mut s = scene(stock_of(
+            &[("sword", 1, false), ("potion", 1, true), ("sword", 1, false)],
+            |_| {},
+        ));
+        let (store, hero) = (s.store, s.hero);
+        let items = grouped(&mut s, &[7.0, 7.0, 7.0]);
+        assert_eq!(
+            s.with(|f| handle_message_buy_item_message(f, store, hero, items[0], 4)),
+            Ok(())
+        );
+        let names: Vec<String> = s.held(hero).into_iter().map(|(r, _)| r).collect();
+        assert_eq!(names, ["sword", "potion", "potion", "potion"]);
+        // The last sword is not reached; the infinite potion stays.
+        assert_eq!(s.world.backpack(store), [items[1], items[2]]);
+        assert_eq!(s.purse(), 1000 - 10 - 3 * 150);
+    }
+
+    /// `Store::HandleMessage_BuyItemMessage` (0x007ED478 to 0x007ED4D2): a refused purchase ends the walk with false; those
+    /// bought before it stay bought.
+    #[test]
+    fn buy_item_message_ends_the_walk_at_a_refusal() {
+        let mut s = scene(stock_of(
+            &[("sword", 1, false), ("sword", 1, false), ("sword", 1, false)],
+            |_| {},
+        ));
+        let (store, hero) = (s.store, s.hero);
+        let items = grouped(&mut s, &[7.0, 7.0, 7.0]);
+        s.world.get_mut(hero).unwrap().state.insert("money", 15);
+        assert_eq!(
+            s.with(|f| handle_message_buy_item_message(f, store, hero, items[0], 3)),
+            Err(Refused::TooDear)
+        );
+        assert_eq!(s.world.backpack(hero), [items[0]]);
+        assert_eq!(s.world.backpack(store), [items[1], items[2]]);
+        assert_eq!(s.purse(), 5);
+    }
+
+    /// `Store::HandleMessage_BuyItemMessage` (0x007641D0, `ArrayItemIteratorImpl::Current` 0x00764250): the walk is over a copy
+    /// of the list taken at its start, so the items bought out of it do not make the walk pass any by.
+    #[test]
+    fn buy_item_message_walks_a_copy_of_the_list() {
+        let mut s = scene(stock_of(
+            &[("sword", 1, false), ("sword", 1, false), ("sword", 1, false)],
+            |_| {},
+        ));
+        let (store, hero) = (s.store, s.hero);
+        let items = grouped(&mut s, &[7.0, 7.0, 7.0]);
+        assert_eq!(
+            s.with(|f| handle_message_buy_item_message(f, store, hero, items[0], 3)),
+            Ok(())
+        );
+        assert_eq!(s.world.backpack(hero), items.as_slice());
+        assert!(s.world.backpack(store).is_empty());
     }
 
     /// `Store::BuyItem` (0x007ECF8F, `JG`): only a price above the purse refuses; one equal to it is paid, the purse left at 0.
