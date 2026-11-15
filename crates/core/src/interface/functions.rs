@@ -400,11 +400,17 @@ impl Functions<'_> {
         if command == BEGIN_TRAINING_STEP {
             // BeginTrainingStep (0x00663760 over 0x00693190): the step, the event the tutorial waits for and its argument
             // (0 for any), kept where TutorialControl::send_event reads them (0x00693290: an event of the type, and the argument
-            // 0 or equal), then every GUI highlight cleared (0x0060EAE0).
-            let step = m.pop_int()?;
-            let kind = m.pop_int()?;
-            let arg = m.pop_int()?;
-            let ui = &mut self.world.interface;
+            // 0 or equal), then every GUI highlight cleared (0x0060EAE0). A cell that is no int fails the command (-639, the
+            // jumps to 0x00663777); the argument is popped only for more than 2 arguments (`Functions::call` puts a 0 under a
+            // shorter call). The step is stored only with a module (`GetModule` 0x005D4FC0 null, the jump at 0x006637C8:
+            // nothing); the control's own null test (0x006637DC) is left: the control is a value of the world's interface.
+            let step = m.pop_int()?; // StackPopInteger, CALL 0x00A2F3C0 at 0x0066376E
+            let kind = m.pop_int()?; // StackPopInteger at 0x0066378D
+            let arg = m.pop_int()?; // StackPopInteger at 0x006637AE
+            if self.world.get(self.world.module()).is_none() {
+                return Ok(());
+            }
+            let ui = &mut self.world.interface; // ForScript_BeginTrainingStep, CALL 0x00693190 at 0x006637FD
             ui.tutorials.waiting = Some(crate::tutorials::Waiting {
                 step,
                 kind,
@@ -2195,17 +2201,103 @@ mod tests {
         assert_eq!(w.interface.camera_zoom, Some(0.5));
     }
 
-    /// `BeginTrainingStep` (0x00663760, command 843): the event argument is popped only for more than 2 arguments
-    /// (`006637a2 JLE`), else it is 0, so a call with the step and the event alone leaves the stack as it found it.
+    /// Runs `cells` (pushed in order, the last on top) then BeginTrainingStep with `args` arguments, then `after`; the
+    /// script's result and the stack it leaves.
+    fn begin_training_step(
+        w: &mut crate::World,
+        cells: &[Value],
+        args: u8,
+        after: &[Value],
+    ) -> (Result<(), ()>, Vec<Value>) {
+        use crate::{Functions, Machine, Op, Script};
+        let mut ops: Vec<Op> = cells.iter().cloned().map(Op::Const).collect();
+        ops.push(Op::Action {
+            command: BEGIN_TRAINING_STEP,
+            args,
+        });
+        ops.extend(after.iter().cloned().map(Op::Const));
+        ops.push(Op::Retn);
+        let script = std::sync::Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        machine.caller = w.hero();
+        let result = machine.run(&script, &mut Functions::new(w)).map_err(|_| ());
+        (result, machine.stack().to_vec())
+    }
+
+    /// `BeginTrainingStep` (0x00663760): a step or an event type that is no int fails the command (-639, `JNZ` at 0x00663775,
+    /// `JZ` at 0x00663794) and stores nothing.
+    #[test]
+    fn begin_training_step_0x00663760_fails_on_a_step_or_type_that_is_no_int() {
+        let (mut w, _) = crate::test_support::world();
+        let (result, _) = begin_training_step(&mut w, &[I(0), I(7), Value::Float(4.0)], 3, &[]);
+        assert!(result.is_err());
+        let (result, _) = begin_training_step(&mut w, &[I(0), Value::Float(7.0), I(4)], 3, &[]);
+        assert!(result.is_err());
+        assert!(w.interface.tutorials.waiting.is_none());
+    }
+
+    /// `BeginTrainingStep` (0x00663760): with three arguments a third cell that is no int fails the command (-639, `JZ` at
+    /// 0x006637B5) and stores nothing.
+    #[test]
+    fn begin_training_step_0x00663760_fails_on_a_third_argument_that_is_no_int() {
+        let (mut w, _) = crate::test_support::world();
+        let (result, _) = begin_training_step(&mut w, &[Value::Float(9.0), I(7), I(4)], 3, &[]);
+        assert!(result.is_err());
+        assert!(w.interface.tutorials.waiting.is_none());
+    }
+
+    /// `BeginTrainingStep` (0x00663760): the event argument is popped only for more than 2 arguments (`JLE` at 0x006637A2),
+    /// else it is 0 (0x0066379B): a cell below the step and the type stays on the stack, and the step waits for any event of
+    /// its type.
     #[test]
     fn begin_training_step_0x00663760_pops_its_third_argument_only_for_three() {
         let (mut w, _) = crate::test_support::world();
-        let hero = w.hero();
-        assert_eq!(crate::test_support::call(&mut w, hero, 843, &[I(4), I(7)]), []);
+        let (result, stack) = begin_training_step(&mut w, &[I(99), I(7), I(4)], 2, &[]);
+        assert!(result.is_ok());
+        assert!(matches!(stack.as_slice(), [Value::Int(99)]));
         let waiting = w.interface.tutorials.waiting.unwrap();
         assert_eq!((waiting.step, waiting.kind, waiting.event), (4, 7, None));
-        crate::test_support::call(&mut w, hero, 843, &[I(4), I(7), I(9)]);
+        let (_, stack) = begin_training_step(&mut w, &[I(9), I(7), I(4)], 3, &[]);
+        assert!(stack.is_empty());
         assert_eq!(w.interface.tutorials.waiting.unwrap().event, Some(9));
+    }
+
+    /// `BeginTrainingStep` (0x00663760): with no module (`GetModule` null, `JZ` at 0x006637C8) the arguments are popped and
+    /// nothing else is done: no step is stored and the highlights stay.
+    #[test]
+    fn begin_training_step_0x00663760_does_nothing_without_a_module() {
+        let (mut w, _) = crate::test_support::world();
+        w.interface.gui_highlights[2] = Some(5);
+        let module = w.module();
+        w.destroy(module);
+        let (result, stack) = begin_training_step(&mut w, &[I(9), I(7), I(4)], 3, &[]);
+        assert!(result.is_ok());
+        assert!(stack.is_empty());
+        assert!(w.interface.tutorials.waiting.is_none());
+        assert_eq!(w.interface.gui_highlights[2], Some(5));
+    }
+
+    /// `ForScript_BeginTrainingStep` (0x00693190, called at 0x006637FD): the event type (+0x9C), the argument (+0xA0) and the
+    /// step stored, then every GUI highlight off (`SetAllGuiHighlights(false)`, 0x006931CC).
+    #[test]
+    fn begin_training_step_0x00663760_stores_the_step_and_clears_the_highlights() {
+        let (mut w, _) = crate::test_support::world();
+        w.interface.gui_highlights[0] = Some(1);
+        w.interface.gui_highlights[GUI_HIGHLIGHTS - 1] = Some(2);
+        let (result, _) = begin_training_step(&mut w, &[I(9), I(7), I(4)], 3, &[]);
+        assert!(result.is_ok());
+        let waiting = w.interface.tutorials.waiting.unwrap();
+        assert_eq!((waiting.step, waiting.kind, waiting.event), (4, 7, Some(9)));
+        assert_eq!(w.interface.gui_highlights, [None; GUI_HIGHLIGHTS]);
+    }
+
+    /// `BeginTrainingStep` (0x00663760) answers 0 (`XOR EAX,EAX` at 0x00663802) and pushes nothing: the script goes on.
+    #[test]
+    fn begin_training_step_0x00663760_answers_0_and_pushes_nothing() {
+        let (mut w, _) = crate::test_support::world();
+        let (result, stack) = begin_training_step(&mut w, &[I(0), I(7), I(4)], 3, &[I(8)]);
+        assert!(result.is_ok());
+        assert!(matches!(stack.as_slice(), [Value::Int(8)]));
     }
 
     /// `HighlightGuiElement` (0x00663D30, command 848): the argument is popped only for more than 1 argument (`00663d5e JLE`),
