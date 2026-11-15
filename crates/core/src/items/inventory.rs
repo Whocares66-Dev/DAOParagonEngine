@@ -468,9 +468,22 @@ impl Functions<'_> {
 
     /// The items with exactly this tag an object holds, for `CountItemsByTag` (0x006A2EA0 to `Backpack::CountByTag`,
     /// which compares the item's tag (+0xB8) with the string by `std::operator==` at 0x006A2EB7: case-sensitive).
+    ///
+    /// A creature's are its Inventory's (+0x7B0, CALL 0x007615F0 at 0x006A2EB7) and its Equipment's (+0x7A0, at 0x006A2ECC),
+    /// each walked by the location's own iterator (`ItemIteratorHandle` 0x007641D0, slot +0x5C). The Inventory's
+    /// (`Inventory::CreateIterator` 0x00740530) is made of the Backpack and the PlotItems alone, so a copper item in its
+    /// Money is never counted. The Equipment's covers every weapon set (`EquipmentItemIteratorImpl` 0x00797510).
     pub(super) fn held_by_tag(&self, o: u32, tag: &str) -> Vec<u32> {
-        self.held(o, 1)
-            .into_iter()
+        let creature = self.world.get(o).is_some_and(|o| o.kind == ObjectType::Creature);
+        let mut pack = self.held(o, OPTION_BACKPACK);
+        if creature {
+            pack.retain(|&i| {
+                self.item(i)
+                    .is_none_or(|d| InventoryList::of(d) != InventoryList::Money)
+            });
+        }
+        pack.into_iter()
+            .chain(self.held(o, OPTION_EQUIPPED))
             .filter(|i| self.world.get(*i).is_some_and(|i| *i.tag == *tag))
             .collect()
     }

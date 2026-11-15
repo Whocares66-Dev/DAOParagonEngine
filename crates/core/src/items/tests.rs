@@ -1214,6 +1214,81 @@ fn load_items_from_template_0x0065d8a0_does_nothing_for_an_object_not_a_creature
     assert!(w.get(c).unwrap().equipped.is_empty() && w.get(c).unwrap().inventory.is_empty());
 }
 
+/// An item of `base` tagged `tag` put in `c`'s pack.
+fn packed_item(w: &mut World, data: &Tables, c: u32, base: i32, tag: &str) -> u32 {
+    let i = made(w, base);
+    w.get_mut(i).unwrap().tag = tag.into();
+    let mut f = Functions::new(w);
+    f.data = Some(data);
+    f.put_in(c, i);
+    i
+}
+
+/// `CCCreature::CountItemsByTag` (0x006A2EA0) adds the Inventory's count (+0x7B0, 0x006A2EB7) to the Equipment's (+0x7A0,
+/// 0x006A2ECC): an item carried, one worn in the active set and one in the other set all count.
+#[test]
+fn count_items_by_tag_0x006a2ea0_counts_the_pack_and_every_sets_equipment() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let make = |w: &mut World| {
+        let v = call(
+            w,
+            &data,
+            c,
+            CREATE_ITEM_ON_OBJECT,
+            &[r("sword"), O(c), I(1), s(""), I(0), I(1)],
+        );
+        let [O(i)] = v[..] else { panic!("{v:?}") };
+        i
+    };
+    let (_carried, worn, spare) = (make(&mut w), make(&mut w), make(&mut w));
+    call(&mut w, &data, c, EQUIP_ITEM, &[O(c), O(worn), I(0), I(0)]);
+    call(&mut w, &data, c, EQUIP_ITEM, &[O(c), O(spare), I(0), I(1)]);
+    assert_eq!(w.get(c).unwrap().inventory.len(), 1);
+    assert_eq!(call(&mut w, &data, c, COUNT_ITEMS_BY_TAG, &[O(c), s("sword")]), [I(3)]);
+}
+
+/// An item that stacks adds its stack (0x00761671); one that does not adds 1 whatever its stack field (0x0076167A).
+#[test]
+fn count_items_by_tag_0x006a2ea0_a_stack_counts_its_size_a_lone_item_one() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let arrows = packed_item(&mut w, &data, c, 27, "ammo");
+    w.get_mut(arrows).unwrap().item.as_mut().unwrap().stack = 10;
+    let sword = packed_item(&mut w, &data, c, 2, "blade");
+    w.get_mut(sword).unwrap().item.as_mut().unwrap().stack = 4;
+    assert_eq!(call(&mut w, &data, c, COUNT_ITEMS_BY_TAG, &[O(c), s("ammo")]), [I(10)]);
+    assert_eq!(call(&mut w, &data, c, COUNT_ITEMS_BY_TAG, &[O(c), s("blade")]), [I(1)]);
+}
+
+/// The tag is compared exactly (`std::operator==` at 0x00761657): another case counts none.
+#[test]
+fn count_items_by_tag_0x006a2ea0_compares_the_tag_exactly() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let c = creature(&mut w);
+    packed_item(&mut w, &data, c, 2, "blade");
+    assert_eq!(call(&mut w, &data, c, COUNT_ITEMS_BY_TAG, &[O(c), s("BLADE")]), [I(0)]);
+    assert_eq!(call(&mut w, &data, c, COUNT_ITEMS_BY_TAG, &[O(c), s("blade")]), [I(1)]);
+}
+
+/// The Inventory is walked by its own iterator (`Inventory::CreateIterator` 0x00740530, slot +0x5C): the Backpack and the
+/// PlotItems, never the Money. A copper item with the tag is not counted; a plot item with it is.
+#[test]
+fn count_items_by_tag_0x006a2ea0_leaves_out_copper_and_counts_plot_items() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let copper = packed_item(&mut w, &data, c, crate::items::loot::COPPER, "coin");
+    w.get_mut(copper).unwrap().item.as_mut().unwrap().stack = 50;
+    let plot = packed_item(&mut w, &data, c, 2, "coin");
+    w.get_mut(plot).unwrap().item.as_mut().unwrap().plot = true;
+    assert!(w.get(c).unwrap().inventory.contains(&copper));
+    assert_eq!(call(&mut w, &data, c, COUNT_ITEMS_BY_TAG, &[O(c), s("coin")]), [I(1)]);
+}
+
 /// A chest in an area, holding `n` arrows made by CreateItemOnObject: the world, the chest, the arrows.
 fn chest_of_arrows(data: &Tables, n: i32) -> (World, u32, u32) {
     let mut w = World::default();
