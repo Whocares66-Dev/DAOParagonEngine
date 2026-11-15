@@ -669,7 +669,10 @@ impl World {
             self.deathblow_end(object, done);
         }
         // PlayAnimationEnd's (0x00746E80): a creature's sync rate still running is turned to a reverse (`SyncAlign::ReverseIfPositive`
-        // 0x007C1A30 at 0x00746EC7). Its controller count for a command with flag 5 (0x00746EBC) is the host's PlayAnimation.
+        // 0x007C1A30 at 0x00746EC7). Left: its `SetControllerInteractionCount(1)` (0x00746EBC) for a command whose flag 5 is
+        // 1, which no PlayAnimation command carries: COMMANDPLAYANIMATION (0x0066FC20) sets flag 4 alone, the idle twitch
+        // (0x006AB6E0) 3, 4 and 7, `QueuePlayAnimation` (0x0073D150) none, and the flag 5 the sub-action 37 clears (0x007A4689)
+        // is its own data's (+0x1C), not the command's.
         if done.kind == PLAY_ANIMATION
             && self
                 .get(object)
