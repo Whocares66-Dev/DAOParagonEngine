@@ -42,7 +42,8 @@ use paragon_core::panels::map::{
 use paragon_core::worldmap_rules::map_image_name;
 
 /// A level's map as the area's load sets it (core's `area_load_minimap`, `CCArea::Load` 0x0068B1B0): the level's
-/// `<layout>_mmi.gff` read, or the layout's bounds where it has none, and the picture's size read from the texture chosen.
+/// `<layout>_mmi.gff` read, or the layout's bounds where it has none, and the picture's size read from the texture chosen
+/// (0 by 0 where the install has no such picture).
 fn area_map(install: &daolib_sys::Index, layout: &str, resref: &str) -> Option<AreaMap> {
     let mmi = install
         .read(&format!("{layout}_mmi.gff"))
@@ -79,11 +80,17 @@ fn area_map(install: &daolib_sys::Index, layout: &str, resref: &str) -> Option<A
         (left <= right).then_some((left, bottom, right, top))
     };
     let mut map = area_load_minimap(layout, resref, info, |name| install.has(name), bounds)?;
-    let size = install.read(&format!("{}.dds", map.texture)).ok().and_then(|d| {
-        let h = u32::from_le_bytes(d.get(12..16)?.try_into().ok()?);
-        let w = u32::from_le_bytes(d.get(16..20)?.try_into().ok()?);
-        Some((w as f32, h as f32))
-    })?;
+    // The load sets the map whether or not its picture is there (no test of it but the `_mmap_ph` one): a picture not
+    // found leaves the map without a size.
+    let size = install
+        .read(&format!("{}.dds", map.texture))
+        .ok()
+        .and_then(|d| {
+            let h = u32::from_le_bytes(d.get(12..16)?.try_into().ok()?);
+            let w = u32::from_le_bytes(d.get(16..20)?.try_into().ok()?);
+            Some((w as f32, h as f32))
+        })
+        .unwrap_or_default();
     debug!(
         "map: {layout}: [{}, {}] to [{}, {}], picture {size:?}",
         map.left, map.bottom, map.right, map.top
@@ -194,13 +201,7 @@ pub fn map_view(
         let w = &world.0;
         w.get(w.hero())
             .and_then(|h| w.get(h.area))
-            .map(|a| {
-                if a.resref.is_empty() {
-                    a.tag.clone()
-                } else {
-                    a.resref.clone()
-                }
-            })
+            .map(|a| a.resref.clone())
             .unwrap_or_default()
     };
     if cache

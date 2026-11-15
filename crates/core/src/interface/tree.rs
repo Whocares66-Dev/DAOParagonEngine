@@ -706,7 +706,7 @@ impl Tree {
                     ["MinimapWidth"] => Some(m.width.to_string()),
                     ["MinimapHeight"] => Some(m.height.to_string()),
                     ["North"] => Some(self.mapview.north.to_string()),
-                    ["ResRef"] => Some(String::new()),
+                    ["ResRef"] => Some(m.resref.clone()),
                     _ => None,
                 }
             }

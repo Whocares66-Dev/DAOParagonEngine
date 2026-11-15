@@ -19,6 +19,9 @@ pub struct AreaMap {
     pub height: f32,
     /// The size the area map is laid out in: the picture's width and height in pixels times `width` and `height` (`MapImage_mc._width * Area.MinimapWidth`).
     pub pixels: (f32, f32),
+    /// `Area.ResRef` (+0x480, named by `CCArea::CCArea` 0x00688CB0): empty as the constructor leaves it, and the area's
+    /// resref only where its level has no `_mmi.gff` (`CCArea::Load` 0x0068B1B0, the one store at 0x0068BA14).
+    pub resref: String,
 }
 
 /// The `_mmi.gff` field of the part of the texture the map's picture fills (`CCArea::Load` 0x0068B1B0 reads it at
@@ -28,6 +31,10 @@ pub const MMI_TEXTURE_COORDS: u32 = 0xC41;
 pub const MMI_LOWER_LEFT: u32 = 0xC42;
 /// The `_mmi.gff` field of the map's upper right corner, x then y (`CCArea::Load` reads it at 0x0068B702, its default 0).
 pub const MMI_UPPER_RIGHT: u32 = 0xC43;
+
+/// How many characters of the area's resref name the map's picture of a level without a `_mmi.gff` (`CCArea::Load`
+/// 0x0068B1B0: the 6 pushed to `ECString::Left` at 0x0068BA42).
+pub const MINIMAP_RESREF_CHARS: usize = 6;
 
 /// The fields of a level's `<layout>_mmi.gff` as they were read: the floats of each, empty where the field is absent.
 #[derive(Clone, Copy, Debug, Default)]
@@ -54,9 +61,30 @@ pub struct MiniMapInfo<'a> {
 /// Without the file:
 /// - The corners are the layout's own bounds, `layout_bounds` (left, bottom, right, top: the level's +0x64, its +0x50,
 ///   +0x54, +0x60, +0x64, 0x0068B94E to 0x0068B9DB), and the whole picture is filled (the 1s set at 0x0068B5EE).
-/// - The texture is `minimap_` and the first six characters of the area's resref (0x0068B9DD to 0x0068BA91).
+/// - `Area.ResRef` (+0x480) is set to the area's resref (0x0068B9DD to 0x0068BA14); with the file it stays empty.
+/// - The texture is `minimap_` and the first six characters of the area's resref (`Left(6)`, 0x0068BA2A to 0x0068BA91).
+///
+/// `resref` is the area's own (+0x80), read as a `CResRef` gives its text (`ResRef::ToCString` 0x00A29F40): lower case,
+/// at most 32 characters ([`crate::world::pool::pool_key`]).
+///
+/// The map's attributes are, by the names `CCArea::CCArea` (0x00688CB0) gives them: +0x50C MinimapBottom, +0x51C
+/// MinimapLeft, +0x52C MinimapTop, +0x53C MinimapRight, +0x54C MinimapWidth, +0x55C MinimapHeight, +0x4D0 Minimap.
 ///
 /// None where there is no file and no bounds.
+///
+/// Left as it is:
+/// - The 0s and 1s written first (0x0068B588 to 0x0068B614) are the defaults both paths replace or keep; no reader comes
+///   between.
+/// - The rest of the load is other Rust's: the save's record of the area and its objects (`ReadFromSave` 0x006882C0,
+///   paragon's save/savegame.rs and world/level.rs), the rooms seen (0x0068B470 to 0x0068B52B, paragon's world/rooms.rs),
+///   `ApplyAreaDataGrade` (0x0067AFD0, frame_effects/lists.rs) and the explored grid (0x0068BACF to 0x0068BDC0, paragon's
+///   `Fog::make` over [`super::fog::Grid`]).
+/// - +0x234, the flag of an area being read from a save (0x0068B36D), has nothing to gate: scripts run here only after
+///   the load (combat/aoe.rs, `region_event`).
+/// - +0x22C, the grid's byte count (0x0068B404), the reserves (0x0068B3A7, 0x0068B3B3, 0x0068B54E) and the message
+///   receiver (0x0068BE0F) are the exe's own storage and plumbing.
+/// - The failures (no `.are`, 0x0068B2A8; no layout, 0x0068B303; a null `operator new`, 0x0068BAE7) are not reached in
+///   shipped play: every area of a list is made from an `.are` the install has (world/transition.rs, `areas_to_build`).
 pub fn area_load_minimap(
     layout: &str,
     resref: &str,
@@ -72,9 +100,11 @@ pub fn area_load_minimap(
     };
     let Some(mmi) = mmi else {
         let (left, bottom, right, top) = layout_bounds()?;
-        let six: String = resref.chars().take(6).collect();
+        let resref = crate::world::pool::pool_key(resref);
+        let six: String = resref.chars().take(MINIMAP_RESREF_CHARS).collect();
         return Some(AreaMap {
             texture: format!("minimap_{six}"),
+            resref,
             left,
             right,
             top,
@@ -103,6 +133,7 @@ pub fn area_load_minimap(
         width,
         height,
         pixels: (0.0, 0.0),
+        resref: String::new(),
     })
 }
 
@@ -1612,7 +1643,8 @@ mod travel_tests {
 
 #[cfg(test)]
 mod area_load_minimap_tests {
-    use super::{AreaMap, MiniMapInfo, area_load_minimap};
+    use super::{AreaMap, MINIMAP_RESREF_CHARS, MiniMapInfo, area_load_minimap};
+    use crate::world::pool::RESREF_LEN;
     use std::cell::Cell;
 
     const COORDS: [f32; 3] = [0.75, 0.5, 1.0];
@@ -1707,13 +1739,52 @@ mod area_load_minimap_tests {
     }
 
     /// 0x0068BA42 to 0x0068BA91: with no `_mmi.gff` the picture is `minimap_` and the resref's first six characters
-    /// (`Left(6)`), its case kept; a shorter resref whole.
+    /// (`Left(6)`); a shorter resref whole.
     #[test]
     fn load_0x0068b1b0_without_the_mmi_names_minimap_and_six_of_the_resref() {
         let bounds = || Some((1.0, 2.0, 3.0, 4.0));
-        let m = area_load_minimap("lvl", "Den02ar_market", None, |_| true, bounds).unwrap();
-        assert_eq!(m.texture, "minimap_Den02a");
+        let m = area_load_minimap("lvl", "den02ar_market", None, |_| true, bounds).unwrap();
+        assert_eq!(m.texture, "minimap_den02a");
+        assert_eq!(m.texture.len(), "minimap_".len() + MINIMAP_RESREF_CHARS);
         let m = area_load_minimap("lvl", "ab", None, |_| true, bounds).unwrap();
         assert_eq!(m.texture, "minimap_ab");
+    }
+
+    /// 0x0068B9DD to 0x0068BA14: with no `_mmi.gff`, Area.ResRef (+0x480) is the area's resref, whole.
+    #[test]
+    fn load_0x0068b1b0_without_the_mmi_sets_the_resref() {
+        let m = area_load_minimap("lvl", "den02ar_market", None, |_| true, || Some((1.0, 2.0, 3.0, 4.0))).unwrap();
+        assert_eq!(m.resref, "den02ar_market");
+    }
+
+    /// The store at 0x0068BA14 is the only one of +0x480, on the path without the file: with the file it stays empty.
+    #[test]
+    fn load_0x0068b1b0_with_the_mmi_leaves_the_resref_empty() {
+        let m = with_file("lvl", info(&COORDS, &LOWER_LEFT, &UPPER_RIGHT), true);
+        assert_eq!(m.resref, "");
+        let m = with_file("lvl", info(&COORDS, &LOWER_LEFT, &UPPER_RIGHT), false);
+        assert_eq!(m.resref, "");
+    }
+
+    /// `ResRef::ToCString` (0x00A29F40, called at 0x0068B9E3 and 0x0068BA30) gives the CResRef's text: lower case, at
+    /// most `RESREF_LEN` characters, for the picture's name and for Area.ResRef both.
+    #[test]
+    fn load_0x0068b1b0_reads_the_resref_as_a_cresref() {
+        let bounds = || Some((1.0, 2.0, 3.0, 4.0));
+        let m = area_load_minimap("lvl", "Den02AR_Market", None, |_| true, bounds).unwrap();
+        assert_eq!(m.texture, "minimap_den02a");
+        assert_eq!(m.resref, "den02ar_market");
+        let long = "A".repeat(RESREF_LEN + 5);
+        let m = area_load_minimap("lvl", &long, None, |_| true, bounds).unwrap();
+        assert_eq!(m.resref, "a".repeat(RESREF_LEN));
+    }
+
+    /// The movies read the load's attributes through the tree: `Area.ResRef` and `Area.Minimap` are the map's own.
+    #[test]
+    fn load_0x0068b1b0_the_tree_answers_the_resref_and_picture() {
+        let mut t = crate::interface::tree::Tree::default();
+        t.mapview.map = area_load_minimap("lvl", "area01", None, |_| true, || Some((1.0, 2.0, 3.0, 4.0))).unwrap();
+        assert_eq!(t.get("Area.ResRef").as_deref(), Some("area01"));
+        assert_eq!(t.get("Area.Minimap").as_deref(), Some("minimap_area01"));
     }
 }
