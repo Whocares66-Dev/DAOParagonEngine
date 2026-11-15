@@ -1364,11 +1364,18 @@ impl Functions<'_> {
                 let id = self.data.and_then(|d| d.m2da_row_id(table, index, &file));
                 m.push(Value::Int(id.unwrap_or(-1)));
             }
+            // GetHashedM2DAInt 0x00654700: the table (0x0065472D), the column's hash (0x0065474C) and the row's ID
+            // (0x00654760) popped, the table's getter asked (row, hash) (0x0065479A); 0, the answer's start (0x00654725),
+            // where the table is `HASHED_M2DA_NO_TABLE` (asked of no table, `JZ` at 0x0065476F), not found (0x00654782)
+            // or has no such cell.
             GET_HASHED_M2DA_INT => {
                 let table = m.pop_int()?;
                 let hash = m.pop_int()?;
                 let row = m.pop_int()?;
-                let v = self.data.and_then(|d| d.m2da_int_hashed(table, hash, row));
+                let v = self
+                    .data
+                    .filter(|_| table != HASHED_M2DA_NO_TABLE)
+                    .and_then(|d| d.m2da_int_hashed(table, hash, row));
                 m.push(Value::Int(v.unwrap_or(0)));
             }
             _ => unreachable!("arity() lists only these"),
@@ -1376,6 +1383,9 @@ impl Functions<'_> {
         Ok(())
     }
 }
+
+/// The table number GetHashedM2DAInt (0x00654700) asks of no table, pushing 0 (`CMP EAX,-0x1 / JZ` at 0x0065476C).
+pub const HASHED_M2DA_NO_TABLE: i32 = -1;
 
 impl World {
     /// `CCObject::QueueJumpToLocation` (0x0073D080): a JumpToLocation (command 10) for an object, queued as `QueueNewCommand`
@@ -7620,5 +7630,145 @@ mod get_m2da_rows_tests {
         join_team(&mut w, there, 7);
         join_team(&mut w, here, 7);
         assert_eq!(team_members(&mut w, 7, ObjectType::Creature), [here]);
+    }
+}
+
+#[cfg(test)]
+mod get_hashed_m2da_int_tests {
+    use super::HASHED_M2DA_NO_TABLE;
+    use crate::script_commands::GET_HASHED_M2DA_INT;
+    use crate::{Functions, Machine, Op, Script, Value, World};
+    use std::cell::RefCell;
+    use std::sync::Arc;
+
+    /// A host whose tables 5 and -1 both hold, at row ID 2 and column hash 70, the int 11, at row 3 and hash 70 the int
+    /// -4, and no other cell. Each cell asked is written down: (table, hash, row).
+    #[derive(Default)]
+    struct Cells {
+        asked: RefCell<Vec<(i32, i32, i32)>>,
+    }
+
+    impl crate::Data for Cells {
+        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+            None
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+        fn m2da_int_hashed(&self, table: i32, column_hash: i32, row: i32) -> Option<i32> {
+            self.asked.borrow_mut().push((table, column_hash, row));
+            match (table, column_hash, row) {
+                (5 | -1, 70, 2) => Some(11),
+                (5 | -1, 70, 3) => Some(-4),
+                _ => None,
+            }
+        }
+    }
+
+    /// A script that pushes 9, then calls GetHashedM2DAInt with `args` (the first popped first) over `host`, or no
+    /// tables: whether it ran to its end, and the stack it leaves.
+    fn get_hashed_m2da_int(host: Option<&Cells>, args: &[Value]) -> (bool, Vec<Value>) {
+        let mut ops = vec![Op::Const(Value::Int(9))];
+        ops.extend(args.iter().rev().cloned().map(Op::Const));
+        ops.push(Op::Action {
+            command: GET_HASHED_M2DA_INT,
+            args: args.len() as u8,
+        });
+        ops.push(Op::Retn);
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut world = World::default();
+        let mut machine = Machine::default();
+        let mut f = Functions::new(&mut world);
+        if let Some(host) = host {
+            f.data = Some(host);
+        }
+        let answer = machine.run(&script, &mut f).is_ok();
+        (answer, machine.stack().to_vec())
+    }
+
+    /// GETHASHEDM2DAINT 0x00654700 pops the table (0x0065472D), the column hash (0x0065474C), then the row (0x00654760),
+    /// and asks the table's getter (row, hash) (0x0065478E-0x0065479A): the cell's int is pushed, one int, the value
+    /// beneath kept.
+    #[test]
+    fn get_hashed_m2da_int_0x00654700_pushes_the_cell_at_the_row_and_hash() {
+        let host = Cells::default();
+        let (answer, stack) = get_hashed_m2da_int(Some(&host), &[Value::Int(5), Value::Int(70), Value::Int(2)]);
+        assert!(answer);
+        assert_eq!(stack, [Value::Int(9), Value::Int(11)]);
+        assert_eq!(*host.asked.borrow(), [(5, 70, 2)]);
+        // The hash and the row the other way round are another cell, none here.
+        let (_, swapped) = get_hashed_m2da_int(Some(&host), &[Value::Int(5), Value::Int(2), Value::Int(70)]);
+        assert_eq!(swapped, [Value::Int(9), Value::Int(0)]);
+    }
+
+    /// 0x0065476C-0x0065476F: table -1 asks no table, even one the host would answer for, and pushes 0, the answer's
+    /// start (0x00654725).
+    #[test]
+    fn get_hashed_m2da_int_0x00654700_asks_no_table_for_minus_one() {
+        let host = Cells::default();
+        let args = [Value::Int(HASHED_M2DA_NO_TABLE), Value::Int(70), Value::Int(2)];
+        let (answer, stack) = get_hashed_m2da_int(Some(&host), &args);
+        assert!(answer);
+        assert_eq!(stack, [Value::Int(9), Value::Int(0)]);
+        assert!(host.asked.borrow().is_empty());
+    }
+
+    /// 0x00654782: a table the install lacks (FindTable null), or no tables at all, pushes 0.
+    #[test]
+    fn get_hashed_m2da_int_0x00654700_pushes_zero_for_a_missing_table() {
+        let host = Cells::default();
+        let (answer, stack) = get_hashed_m2da_int(Some(&host), &[Value::Int(6), Value::Int(70), Value::Int(2)]);
+        assert!(answer);
+        assert_eq!(stack, [Value::Int(9), Value::Int(0)]);
+        let (answer, stack) = get_hashed_m2da_int(None, &[Value::Int(5), Value::Int(70), Value::Int(2)]);
+        assert!(answer);
+        assert_eq!(stack, [Value::Int(9), Value::Int(0)]);
+    }
+
+    /// 0x00654725, 0x0065479C: a row or a hash the table lacks leaves the answer at 0, which is pushed.
+    #[test]
+    fn get_hashed_m2da_int_0x00654700_pushes_zero_for_a_missing_cell() {
+        let host = Cells::default();
+        for args in [
+            [Value::Int(5), Value::Int(71), Value::Int(2)],
+            [Value::Int(5), Value::Int(70), Value::Int(4)],
+        ] {
+            let (answer, stack) = get_hashed_m2da_int(Some(&host), &args);
+            assert!(answer);
+            assert_eq!(stack, [Value::Int(9), Value::Int(0)], "{args:?}");
+        }
+    }
+
+    /// 0x0065472D, 0x0065474C, 0x00654760: any pop that is not an int is the command's error (0x00654736): no table
+    /// asked and no answer pushed.
+    #[test]
+    fn get_hashed_m2da_int_0x00654700_fails_on_a_non_int_argument() {
+        let text = || Value::String(Arc::from("5"));
+        for args in [
+            [text(), Value::Int(70), Value::Int(2)],
+            [Value::Int(5), text(), Value::Int(2)],
+            [Value::Int(5), Value::Int(70), text()],
+        ] {
+            let host = Cells::default();
+            let (answer, stack) = get_hashed_m2da_int(Some(&host), &args);
+            assert!(!answer, "{args:?}");
+            assert!(host.asked.borrow().is_empty(), "{args:?}");
+            assert!(
+                !stack.contains(&Value::Int(11)) && !stack.contains(&Value::Int(0)),
+                "{stack:?}"
+            );
+        }
+    }
+
+    /// 0x0065479C-0x006547A7: the cell's int is pushed as it is, a negative one too.
+    #[test]
+    fn get_hashed_m2da_int_0x00654700_pushes_a_negative_cell_as_it_is() {
+        let host = Cells::default();
+        let (answer, stack) = get_hashed_m2da_int(Some(&host), &[Value::Int(5), Value::Int(70), Value::Int(3)]);
+        assert!(answer);
+        assert_eq!(stack, [Value::Int(9), Value::Int(-4)]);
     }
 }
