@@ -1574,7 +1574,6 @@ mod tests {
         /// plot, so the flag takes the journal's path and files its entry.
         #[test]
         fn a_board_flag_takes_the_codex_path_only_for_the_plot_ref_named_exactly() {
-            use crate::world::game::Data as _;
             struct Shouting;
             impl crate::world::game::Data for Shouting {
                 fn m2da_int(&self, table: i32, column: &str, row: i32, s: &str) -> Option<i32> {
