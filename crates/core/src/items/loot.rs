@@ -11,6 +11,7 @@
 //! INVENTORY_ADDED handler sends EVENT_TYPE_CAMPAIGN_ITEM_ACQUIRED to the module by itself, nothing here
 //! does). A body bag's fill (0x006B9620) is the same move without them, the events queued.
 
+use super::inventory::InventoryList;
 use crate::items::{DELIVER_NOW, NO_ALERT};
 use crate::vm::functions::Functions;
 use crate::world::ObjectType;
@@ -131,7 +132,8 @@ fn take_one(f: &mut Functions<'_>, to: u32, item: u32) -> Loot {
 
 /// The use of a body bag, before anything else on any use (`0x006B9620`, called from sub-action 21 at
 /// 0x007A7A0C): a bag whose creature is still there gets that creature's droppable items, its backpack first
-/// then what it wears, and its money, moved in. Neither plot nor stealable flags are tested. Each item moves
+/// (its plot items after the rest, a copper item of its Money never) then what it wears, and its money, moved in.
+/// Neither plot nor stealable flags are tested. Each item moves
 /// as `MoveItem` moves it (0x00762C40), under the flags the caller has set, here none, so the events are
 /// queued. Then the money (0x006B9620; COMBAT.md "The body bag", read 2026-10-22): when the creature's count
 /// (+0xBF0 -> +0x28 -> +0x90) is above 0 a new `gen_im_copper` item of that stack is made (0x007595A0), put into the
@@ -150,13 +152,24 @@ pub fn fill_body_bag(f: &mut Functions<'_>, bag: u32) {
     if f.world.get(creature).is_none_or(|c| c.kind != ObjectType::Creature) {
         return;
     }
-    for set in 0..2 {
+    // Each weapon set below `Equipment::GetSetCount` (0x007977B0), 0x006B9665..0x006B9680.
+    for set in 0..super::SETS {
         f.destroy_made_ammo(creature, set);
     }
     let Some(c) = f.world.get(creature) else { return };
     let droppable = |f: &Functions<'_>, i: &u32| f.item(*i).is_some_and(|i| i.droppable);
-    // A pool member's backpack and purse are the party's (the exe reads the creature's +0xBF0 location here).
-    let carried: Vec<u32> = f.world.backpack(creature).to_vec();
+    // A pool member's backpack and purse are the party's (the exe reads the creature's +0xBF0 location here). The
+    // Inventory's iterator (`ItemIteratorHandle` 0x007641D0, CALL 0x006B9696; `Inventory::CreateIterator` 0x00740530) is a
+    // copy of the Backpack's items then the PlotItems', so the moves do not disturb it, and the Money's copper item is never
+    // walked (0x00740566, 0x00740582).
+    let pack: Vec<u32> = f
+        .world
+        .backpack(creature)
+        .iter()
+        .copied()
+        .filter(|&i| f.item(i).is_none_or(|d| InventoryList::of(d) != InventoryList::Money))
+        .collect();
+    let carried = f.backpack_then_plot(pack);
     let worn: Vec<u32> = c.equipped.values().chain(c.weapon_sets.values()).copied().collect();
     for item in carried.into_iter().chain(worn) {
         if droppable(f, &item) {
@@ -1052,6 +1065,130 @@ mod tests {
         assert!(crate::take_money_changed(&mut s.world, corpse));
         let copper = *s.world.get(bag).unwrap().inventory.last().unwrap();
         assert_eq!(s.stack(copper), 250);
+    }
+
+    /// A fresh corpse and the scene's chest as its body bag (the bag's +0x664 linking it).
+    fn corpse_and_bag(s: &mut Scene) -> (u32, u32) {
+        let module = s.world.module();
+        let corpse = s.world.add(ObjectType::Creature, "dead", "dead", module, Vec3::ZERO);
+        let bag = s.chest;
+        s.world.get_mut(bag).unwrap().state.insert("body_bag_of", corpse as i32);
+        (corpse, bag)
+    }
+
+    /// An item made in the corpse's backpack put on it instead, in `slot` of the active set or, with `set`, of that set.
+    fn wear(s: &mut Scene, corpse: u32, resref: &str, slot: i32, set: Option<i32>) -> u32 {
+        let item = s.give(corpse, resref, 1);
+        s.with(|f| f.detach(item));
+        let c = s.world.get_mut(corpse).unwrap();
+        match set {
+            Some(set) => c.weapon_sets.insert((set, slot), item),
+            None => c.equipped.insert(slot, item),
+        };
+        s.world.get_mut(item).unwrap().item.as_mut().unwrap().owner = corpse;
+        item
+    }
+
+    /// 0x006B9665..0x006B9680: `DestroyMadeAmmo` (0x006A5CD0) for every weapon set below `GetSetCount` before anything
+    /// moves: the made ammunition of the active set and of the other is destroyed, none of it reaches the bag.
+    #[test]
+    fn move_loot_to_bag_destroys_every_weapon_sets_made_ammunition_first() {
+        let mut s = scene();
+        let (corpse, bag) = corpse_and_bag(&mut s);
+        let active = wear(&mut s, corpse, "arrows", crate::items::SLOT_RANGEDAMMO, None);
+        let other = wear(&mut s, corpse, "arrows", crate::items::SLOT_RANGEDAMMO, Some(1));
+        for ammo in [active, other] {
+            s.world.get_mut(ammo).unwrap().item.as_mut().unwrap().made = true;
+        }
+        s.with(|f| fill_body_bag(f, bag));
+        assert!(s.world.get(active).is_none());
+        assert!(s.world.get(other).is_none());
+        assert!(s.world.get(bag).unwrap().inventory.is_empty());
+    }
+
+    /// 0x006B96EE..0x006B971A: each droppable item (+0x4B0) of the creature's Inventory goes into the bag, a non-droppable
+    /// one stays; the walk is of a copy of the list (`Inventory::CreateIterator` 0x00740530), so the moves skip none.
+    #[test]
+    fn move_loot_to_bag_moves_every_droppable_pack_item_and_keeps_the_rest() {
+        let mut s = scene();
+        let (corpse, bag) = corpse_and_bag(&mut s);
+        let (a, kept, b, c) = (
+            s.give(corpse, "sword", 1),
+            s.give(corpse, "sword", 1),
+            s.give(corpse, "arrows", 5),
+            s.give(corpse, "sword", 1),
+        );
+        s.world.get_mut(kept).unwrap().item.as_mut().unwrap().droppable = false;
+        s.with(|f| fill_body_bag(f, bag));
+        let held = s.world.backpack(bag);
+        assert!([a, b, c].iter().all(|i| held.contains(i)));
+        assert!(!held.contains(&kept));
+        assert_eq!(s.world.get(corpse).unwrap().inventory, [kept]);
+    }
+
+    /// `Inventory::CreateIterator` (0x00740530) appends the Backpack's items, then the PlotItems': with room for one more item in
+    /// the bag, the sword walked first takes it and the plot vial, ahead of it in the corpse's list, does not fit.
+    #[test]
+    fn move_loot_to_bag_moves_plot_items_after_the_rest() {
+        let mut s = scene();
+        let (corpse, bag) = corpse_and_bag(&mut s);
+        let vial = s.give(corpse, "vial", 1);
+        let sword = s.give(corpse, "sword", 1);
+        let c = s.world.get_mut(corpse).unwrap();
+        c.inventory = vec![vial, sword];
+        s.world.set_max_slots(bag, 1);
+        s.with(|f| fill_body_bag(f, bag));
+        assert_eq!(s.world.backpack(bag), [sword]);
+        assert_eq!(s.world.backpack(corpse), [vial]);
+        // With room, the droppable plot item is moved too: no plot test (0x006B96EE reads +0x4B0 alone).
+        s.world.set_max_slots(bag, BACKPACK_MAX as i32);
+        s.with(|f| fill_body_bag(f, bag));
+        assert!(s.world.backpack(bag).contains(&vial));
+    }
+
+    /// The Inventory's iterator walks only its Backpack and PlotItems (0x00740566, 0x00740582): a copper item in its Money
+    /// stays with the creature, and with no money counted no copper is made.
+    #[test]
+    fn move_loot_to_bag_never_moves_a_copper_item_of_the_money() {
+        let mut s = scene();
+        let (corpse, bag) = corpse_and_bag(&mut s);
+        let copper = s.give(corpse, COPPER_ITEM, 40);
+        assert!(s.world.backpack(corpse).contains(&copper));
+        s.with(|f| fill_body_bag(f, bag));
+        assert!(s.world.backpack(corpse).contains(&copper));
+        assert!(s.world.backpack(bag).is_empty());
+    }
+
+    /// 0x006B976F..0x006B97FC: after the Inventory, each droppable item of the Equipment, every weapon set, goes into the bag; a
+    /// non-droppable worn item stays on.
+    #[test]
+    fn move_loot_to_bag_moves_droppable_worn_items_of_every_set() {
+        let mut s = scene();
+        let (corpse, bag) = corpse_and_bag(&mut s);
+        let worn = wear(&mut s, corpse, "sword", crate::items::SLOT_MAIN, None);
+        let other_set = wear(&mut s, corpse, "arrows", crate::items::SLOT_RANGEDAMMO, Some(1));
+        let kept = wear(&mut s, corpse, "sword", crate::items::SLOT_MAIN, Some(1));
+        s.world.get_mut(kept).unwrap().item.as_mut().unwrap().droppable = false;
+        s.with(|f| fill_body_bag(f, bag));
+        let held = s.world.backpack(bag);
+        assert!(held.contains(&worn) && held.contains(&other_set));
+        assert!(!held.contains(&kept));
+        let c = s.world.get(corpse).unwrap();
+        assert!(c.equipped.is_empty());
+        assert_eq!(c.weapon_sets.values().copied().collect::<Vec<_>>(), [kept]);
+    }
+
+    /// JLE 0x006B984F: no money (0, or below it) makes no copper item, and the purse is left as it is.
+    #[test]
+    fn move_loot_to_bag_makes_no_copper_without_money() {
+        let mut s = scene();
+        let (corpse, bag) = corpse_and_bag(&mut s);
+        s.with(|f| fill_body_bag(f, bag));
+        assert!(s.world.backpack(bag).is_empty());
+        s.world.set_money(corpse, -5);
+        s.with(|f| fill_body_bag(f, bag));
+        assert!(s.world.backpack(bag).is_empty());
+        assert_eq!(s.world.money(corpse), -5);
     }
 
     #[test]
