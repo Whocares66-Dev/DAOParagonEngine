@@ -736,8 +736,9 @@ pub trait Frame {
     fn offscreen_indicator_position(&self, at: Vec3) -> (i32, i32);
     /// The camera's place.
     fn eye(&self) -> Vec3;
-    /// A creature's `CanGlow` (slot 0x19C, 0x006AD200).
-    fn can_glow(&self, creature: u32) -> bool;
+    /// An object's slot 0x19C: a creature's `CanGlow` (0x006AD200), a placeable's (`CCPlaceable::CanGlow` 0x0074BCF0,
+    /// `CCObject::CanGlow` 0x00695640: shown in its rooms, active, interactive).
+    fn can_glow(&self, id: u32) -> bool;
     /// The area is a level of rooms (`CCArea::IsCurrentAreaRoomLevel`, the layout's +0x7C == 2).
     fn room_level(&self) -> bool;
     /// The room an object stands in (+0x150); none where it has none.
@@ -1017,7 +1018,9 @@ impl FloatyLayer {
                         })
                     }
                     _ => {
-                        lit && interactive
+                        // `CCPlaceable::UpdateInteractionMarker` (0x0074CA80).
+                        lit && f.can_glow(id) // slot 0x19C, 0x0074CA9B
+                            && interactive
                             // BaseType (+0x638) is not 1, a door (0x0074CAB6).
                             && !is_door(o.state.get("base_type").copied())
                             && o.is_active()
@@ -3363,6 +3366,8 @@ mod tests {
         room_level: bool,
         rooms: HashMap<u32, i32>,
         heights: HashMap<i32, f32>,
+        /// The objects whose slot 0x19C (`CanGlow`) answers false; every other answers true.
+        unlit: Vec<u32>,
     }
 
     impl Frame for Host {
@@ -3399,8 +3404,8 @@ mod tests {
         fn eye(&self) -> Vec3 {
             Vec3::ZERO
         }
-        fn can_glow(&self, _creature: u32) -> bool {
-            true
+        fn can_glow(&self, id: u32) -> bool {
+            !self.unlit.contains(&id)
         }
         fn room_level(&self) -> bool {
             self.room_level
@@ -3631,6 +3636,123 @@ mod tests {
     #[test]
     fn is_within_camera_range_0x0074ca20_past_60_m_a_placeable_is_out() {
         assert!(!placeable_marked_at(CAMERA_RANGE + 0.5));
+    }
+
+    /// A host in the explore mode whose one placeable of area 1, at the camera, passes every test of
+    /// `CCPlaceable::UpdateInteractionMarker` (0x0074CA80) but the hover and the key.
+    fn placeable_marker_host() -> (Host, u32) {
+        let (mut h, p, _, _) = placeable_host();
+        h.w.switch_mode(GameMode::Explore, true);
+        (h, p)
+    }
+
+    /// One marker pass over the host, with the key and the hover given; whether the placeable then has its stats floaty.
+    fn marked(layer: &mut FloatyLayer, h: &Host, key: bool, hover: Option<u32>, p: u32) -> bool {
+        layer.markers(h, key, hover, &Choices::default());
+        layer.find(p, Kind::Stats).is_some()
+    }
+
+    /// 0x0074CA80-0x0074CA91: the highlight key held or the pointer over it (+0x42D) lets the rest be tested; neither, no
+    /// floaty.
+    #[test]
+    fn update_interaction_marker_0x0074ca80_needs_the_key_or_the_hover() {
+        let (h, p) = placeable_marker_host();
+        assert!(!marked(&mut FloatyLayer::default(), &h, false, None, p), "neither");
+        assert!(marked(&mut FloatyLayer::default(), &h, true, None, p), "the key");
+        assert!(marked(&mut FloatyLayer::default(), &h, false, Some(p), p), "the hover");
+    }
+
+    /// 0x0074CA9B-0x0074CA9F: slot 0x19C (`CCPlaceable::CanGlow` 0x0074BCF0) answering false gives no floaty, hovered though.
+    #[test]
+    fn update_interaction_marker_0x0074ca80_a_placeable_that_cannot_glow_has_none() {
+        let (mut h, p) = placeable_marker_host();
+        h.unlit = vec![p];
+        assert!(!marked(&mut FloatyLayer::default(), &h, true, Some(p), p));
+    }
+
+    /// 0x0074CAAB-0x0074CAAF: out of camera range (slot 0x1A0, 0x0074CA20: here a room level the placeable's room is no
+    /// member's) gives no floaty.
+    #[test]
+    fn update_interaction_marker_0x0074ca80_out_of_camera_range_has_none() {
+        let (mut h, p) = placeable_marker_host();
+        assert!(marked(&mut FloatyLayer::default(), &h, false, Some(p), p), "fixture");
+        h.room_level = true;
+        assert!(!marked(&mut FloatyLayer::default(), &h, false, Some(p), p));
+    }
+
+    /// 0x0074CAB1-0x0074CAB8: a placeable whose interactive byte (+0x42C) is 0 has no floaty.
+    #[test]
+    fn update_interaction_marker_0x0074ca80_a_placeable_not_interactive_has_none() {
+        let (mut h, p) = placeable_marker_host();
+        h.w.get_mut(p).unwrap().state.insert("interactive", 0);
+        assert!(!marked(&mut FloatyLayer::default(), &h, false, Some(p), p));
+    }
+
+    /// 0x0074CABA-0x0074CAC1: a door (BaseType +0x638 of 1) has no floaty; another BaseType has.
+    #[test]
+    fn update_interaction_marker_0x0074ca80_a_door_has_none() {
+        let (mut h, p) = placeable_marker_host();
+        h.w.get_mut(p)
+            .unwrap()
+            .state
+            .insert("base_type", crate::floaty_stats::DOOR_BASE_TYPE);
+        assert!(!marked(&mut FloatyLayer::default(), &h, false, Some(p), p), "a door");
+        h.w.get_mut(p).unwrap().state.insert("base_type", 2);
+        assert!(
+            marked(&mut FloatyLayer::default(), &h, false, Some(p), p),
+            "another BaseType"
+        );
+    }
+
+    /// 0x0074CACC-0x0074CAD9: an inactive placeable (slot 0x6C), or one whose deactivation is pending (+0x421), has none.
+    #[test]
+    fn update_interaction_marker_0x0074ca80_an_inactive_or_deactivating_placeable_has_none() {
+        let (mut h, p) = placeable_marker_host();
+        h.w.get_mut(p).unwrap().active = false;
+        assert!(!marked(&mut FloatyLayer::default(), &h, false, Some(p), p), "inactive");
+        h.w.get_mut(p).unwrap().active = true;
+        h.w.get_mut(p).unwrap().deactivating = true;
+        assert!(
+            !marked(&mut FloatyLayer::default(), &h, false, Some(p), p),
+            "deactivating"
+        );
+    }
+
+    /// 0x0074CADB-0x0074CAE2: a placeable not shown in the world (+0x1AC) has none.
+    #[test]
+    fn update_interaction_marker_0x0074ca80_a_placeable_not_in_the_world_has_none() {
+        let (mut h, p) = placeable_marker_host();
+        crate::party::set_visible(&mut h.w, p, false, 0.0, 0.0);
+        assert!(!marked(&mut FloatyLayer::default(), &h, false, Some(p), p));
+    }
+
+    /// 0x0074CAE4-0x0074CAEB: with its floaty made (+0x6C4), the next pass keeps the same one and adds none.
+    #[test]
+    fn update_interaction_marker_0x0074ca80_keeps_the_floaty_it_has() {
+        let (h, p) = placeable_marker_host();
+        let mut layer = FloatyLayer::default();
+        assert!(marked(&mut layer, &h, false, Some(p), p));
+        let first = layer.find(p, Kind::Stats);
+        layer.batch = Batch::default();
+        assert!(marked(&mut layer, &h, false, Some(p), p));
+        assert_eq!(layer.find(p, Kind::Stats), first);
+        assert!(layer.batch.create_ids.is_empty(), "none added");
+    }
+
+    /// 0x0074CB06-0x0074CB1D: a failed test removes the floaty it has (`RemoveFloaty` 0x0063DD00) and forgets it; with
+    /// none, nothing is removed.
+    #[test]
+    fn update_interaction_marker_0x0074ca80_a_failed_test_removes_the_floaty() {
+        let (h, p) = placeable_marker_host();
+        let mut layer = FloatyLayer::default();
+        assert!(marked(&mut layer, &h, false, Some(p), p));
+        let first = layer.find(p, Kind::Stats).unwrap();
+        layer.batch = Batch::default();
+        assert!(!marked(&mut layer, &h, false, None, p));
+        assert_eq!(layer.batch.destroy_ids, [first]);
+        layer.batch = Batch::default();
+        assert!(!marked(&mut layer, &h, false, None, p));
+        assert!(layer.batch.destroy_ids.is_empty(), "none to remove");
     }
 
     /// `Floaty::Update` (0x00764820) raises the owner's place by its height and 0.1 m (0x00AE7D70); a creature's height is its

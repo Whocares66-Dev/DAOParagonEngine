@@ -156,6 +156,8 @@ struct Frame<'a> {
     room_level: bool,
     /// Where the rooms of the objects are cast ([`crate::movement::ground::Ground::room_of`]).
     ground: Option<&'a crate::movement::ground::Ground>,
+    /// The rooms' states, a placeable's in view standing for its +0x23C ([`crate::input::controls::placeable_in_view`]).
+    rooms: &'a crate::world::rooms::RoomVisibility,
 }
 
 impl paragon_core::floaty_layer::Frame for Frame<'_> {
@@ -216,8 +218,17 @@ impl paragon_core::floaty_layer::Frame for Frame<'_> {
             .core()
     }
 
-    fn can_glow(&self, creature: u32) -> bool {
-        crate::render::glow::creature_can_glow(self.w, self.install, creature) // slot 0x19C, 0x006A532D
+    fn can_glow(&self, id: u32) -> bool {
+        let Some(o) = self.w.get(id) else { return false };
+        match o.kind {
+            // `CCCreature::CanGlow` 0x006AD200 (slot 0x19C at 0x006A532D).
+            paragon_core::ObjectType::Creature => crate::render::glow::creature_can_glow(self.w, self.install, id),
+            // `CCPlaceable::CanGlow` 0x0074BCF0 (slot 0x19C at 0x0074CA9B): +0x23C taken as its rooms in view.
+            _ => paragon_core::use_rules::can_glow(
+                o,
+                crate::input::controls::placeable_in_view(self.w, self.ground, self.rooms, id),
+            ),
+        }
     }
 
     fn room_level(&self) -> bool {
@@ -288,7 +299,10 @@ fn update(
     roots: Query<&GlobalTransform, With<LevelRoot>>,
     barks: Query<(Entity, &crate::conversation::dialogue::Bark, &Text)>,
     cutoff: Res<crate::camera::cutoff::Cutoff>,
-    ground: Option<Res<crate::movement::ground::Ground>>,
+    (ground, rooms): (
+        Option<Res<crate::movement::ground::Ground>>,
+        Res<crate::world::rooms::RoomVisibility>,
+    ),
     mut names: Local<Names>,
 ) {
     // `UpdateGUI` 0x005D5460 runs no floaty pass in the loading mode: the requests wait, nothing is made, removed or batched.
@@ -365,6 +379,7 @@ fn update(
         heights: &names.heights,
         room_level: cutoff.rooms(),
         ground: ground.as_deref(),
+        rooms: &rooms,
     };
     // The layer's scene shown (`ShowScene(0x2F)` by `ShowHud` 0x00606CA0, or its open): its `OnShow` (0x00725200).
     layer.scene_shown(scene_up, &frame, options.plot_assist);
