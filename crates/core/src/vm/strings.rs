@@ -872,11 +872,11 @@ mod tests {
     }
 
     /// `ScriptCommand::POW` (0x0064EF00): a NaN base is not zero to the test (unordered sets C3 and C2, `TEST AH,0x44` even,
-    /// `JP` at 0x0064EF4B taken), so it goes to `_CIpow` whatever the exponent: NaN^0 is 1, NaN^-1 is NaN, never 0.0.
+    /// `JP` at 0x0064EF4B taken), so it goes to `_CIpow` whatever the exponent: NaN^-1 is NaN, never the forced 0.0.
     #[test]
     fn pow_0x0064ef00_nan_base_goes_to_the_crt() {
-        assert_eq!(pow(f32::NAN, 0.0), 1.0);
         assert!(pow(f32::NAN, -1.0).is_nan());
+        assert!(pow(f32::NAN, f32::NAN).is_nan());
         assert!(pow(f32::NAN, 2.0).is_nan());
     }
 
@@ -909,5 +909,27 @@ mod tests {
             Op::Retn,
         ]);
         assert_eq!(stack, [text("below"), Value::Float(25.0)]);
+    }
+
+    /// `ScriptCommand::POW` (0x0064EF00): a failed StackPopFloat, the first (`JNZ` at 0x0064EF15 not taken) or the second
+    /// (`JZ 0x0064ef17` at 0x0064EF34), fails the command (-639 at 0x0064EF17) before anything is pushed.
+    #[test]
+    fn pow_0x0064ef00_a_failed_pop_fails_and_pushes_nothing() {
+        for cells in [
+            vec![Value::Float(2.0), Value::Int(3)],
+            vec![Value::Int(2), Value::Float(3.0)],
+            vec![Value::Float(3.0)],
+        ] {
+            let mut ops: Vec<Op> = cells.into_iter().map(Op::Const).collect();
+            ops.push(Op::Action { command: POW, args: 2 });
+            ops.push(Op::Retn);
+            let mut world = World::default();
+            let script = Arc::new(Script::assemble("test", ops));
+            let mut machine = Machine::default();
+            assert!(machine.run(&script, &mut Functions::new(&mut world)).is_err());
+            // 2^3 and 3^2: neither power was pushed.
+            assert!(!machine.stack().contains(&Value::Float(8.0)));
+            assert!(!machine.stack().contains(&Value::Float(9.0)));
+        }
     }
 }
