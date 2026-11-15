@@ -5110,6 +5110,75 @@ mod tests {
         assert_eq!(call(&mut w, c, GET_GROUP_ID, &[O(p)]), [I(5)]);
     }
 
+    /// SetCreatureRank (0x00664520): a creature's rank attribute (+0x4B0) takes the int as given through its setter (slot
+    /// +0x54, CALL at 0x00664588), no flag and no clamp; GetCreatureRank (0x0066BB30) reads it back.
+    #[test]
+    fn setcreaturerank_0x00664520_stores_the_int_raw_on_a_creature() {
+        let mut w = World::default();
+        let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
+        for v in [0, 1, 2, 5, -3, 1000] {
+            call(&mut w, c, SET_CREATURE_RANK, &[O(c), I(v)]);
+            assert_eq!(call(&mut w, c, GET_CREATURE_RANK, &[O(c)]), [I(v)], "{v}");
+            assert_eq!(w.get(c).unwrap().state["rank"], v);
+        }
+    }
+
+    /// SetCreatureRank (0x00664520): each call writes the attribute again, the last value kept.
+    #[test]
+    fn setcreaturerank_0x00664520_a_later_call_replaces_the_rank() {
+        let mut w = World::default();
+        let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
+        call(&mut w, c, SET_CREATURE_RANK, &[O(c), I(4)]);
+        call(&mut w, c, SET_CREATURE_RANK, &[O(c), I(2)]);
+        assert_eq!(call(&mut w, c, GET_CREATURE_RANK, &[O(c)]), [I(2)]);
+        call(&mut w, c, SET_CREATURE_RANK, &[O(c), I(0)]);
+        assert_eq!(call(&mut w, c, GET_CREATURE_RANK, &[O(c)]), [I(0)]);
+    }
+
+    /// SetCreatureRank (0x00664520): `GetCreatureById` (0x005D58C0) answers null for anything not a creature, and the `JZ`
+    /// at 0x00664576 writes nothing; GetCreatureRank answers 0 for it.
+    #[test]
+    fn setcreaturerank_0x00664520_writes_nothing_on_a_non_creature() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        let mut others: Vec<u32> = [ObjectType::Placeable, ObjectType::Item, ObjectType::Trigger]
+            .into_iter()
+            .map(|k| w.add(k, "o", "o", area, Vec3::ZERO))
+            .collect();
+        others.extend([area, w.module()]);
+        for o in others {
+            call(&mut w, c, SET_CREATURE_RANK, &[O(o), I(4)]);
+            assert!(!w.get(o).unwrap().state.contains_key("rank"), "{o}");
+            assert_eq!(call(&mut w, c, GET_CREATURE_RANK, &[O(o)]), [I(0)], "{o}");
+        }
+    }
+
+    /// SetCreatureRank (0x00664520): an id naming nothing writes nothing (`JZ` at 0x00664576) and succeeds (`XOR EAX, EAX`
+    /// at 0x0066458A).
+    #[test]
+    fn setcreaturerank_0x00664520_an_id_naming_nothing_is_no_error() {
+        let mut w = World::default();
+        let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
+        let gone = w.add(ObjectType::Creature, "g", "g", w.module(), Vec3::ZERO);
+        w.destroy(gone);
+        for o in [gone, gone + 100, crate::OBJECT_INVALID] {
+            assert!(call(&mut w, c, SET_CREATURE_RANK, &[O(o), I(4)]).is_empty(), "{o}");
+        }
+        assert!(!w.get(c).unwrap().state.contains_key("rank"));
+    }
+
+    /// SetCreatureRank (0x00664520) pops the object first (0x0066453D) and the int after it (0x0066455C), and pushes nothing.
+    #[test]
+    fn setcreaturerank_0x00664520_pops_object_then_int_and_pushes_nothing() {
+        let mut w = World::default();
+        let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
+        let d = w.add(ObjectType::Creature, "d", "d", w.module(), Vec3::ZERO);
+        assert!(call(&mut w, c, SET_CREATURE_RANK, &[O(d), I(3)]).is_empty());
+        assert_eq!(w.get(d).unwrap().state["rank"], 3);
+        assert!(!w.get(c).unwrap().state.contains_key("rank"));
+    }
+
     /// The GetNearestObject* filters as the exe's 0x0067FEC0 applies them (lib-agent-2-nearest.md):
     /// perceived is the source's perceived set alone; hostility is an on/off switch (off finds
     /// everything, not the non-hostile); living is health above 0, so never an item; a count of 0
