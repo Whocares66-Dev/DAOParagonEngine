@@ -1136,6 +1136,9 @@ fn begin_attack<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, comma
 /// it). After a walk to a spot the speaker first turns to face the target (sub-action 40: `talk_face`, taken at the walk's
 /// end). The walk runs the move update 0x007A9130 from its first run (0x007AA200, 0x007A99B0): its search answers as a move's
 /// ([`step_search`]), a door's 6 failing the command with -9 for the scripts to open the door.
+/// Not kept: the follow's int 2 (`GetMovementMode` 0x00745250, stored at 0x007453D5), which only sub-action 15's first run
+/// reads for its `SetWeaponState` (0x007AA200 at 0x007AA4AB), a part of that handler [`step_search`] does not model for any
+/// walk.
 fn begin_conversation<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, command: &CommandData) {
     let object = cx.object;
     let target = command.objects.first().copied().unwrap_or(crate::OBJECT_INVALID);
