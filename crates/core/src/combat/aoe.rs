@@ -530,20 +530,40 @@ impl Functions<'_> {
     /// passes over its effects clear it (0x007A16F0, slot 7's 0x007A1710 and slot 6's 0x007A17D0, which sets it to its
     /// argument), each putting 1 back after, so it is 1 for every apply here); then the
     /// effect's id kept (+0x49C) and its object 0 the area of effect. One made already is only attached again.
-    pub(crate) fn apply_area_of_effect(&mut self, holder: u32, e: &mut EffectData) {
-        let Some(h) = self.world.get(holder) else { return };
+    ///
+    /// The area is the holder itself where it is an area (slot 8), else the area of a holder that is a `CCObject` (slot
+    /// 0x18, then its slot 0xA0); none for any other holder (the module) or an object in no area. `StartEffectVisual`
+    /// (0x0079FC10, CALLs at 0x007A0348 and 0x007A0396) runs only where there is an area, both for one made already and
+    /// before one is made.
+    ///
+    /// The answer is the handler's, which the apply answers (0x007A0E30) and on which `AddEffect` (0x007A1920) marks the
+    /// effect invalid where it is 1: 0 where the area of effect was made (0x007A04E3); 3 where one was made already
+    /// (0x007A0375); where none is made for want of an area, 1 with the holder's events byte (+4, `events`) set and 3
+    /// with it clear (0x007A04E7-0x007A04EF); 1 for a holder not there (0x007A028E).
+    pub(crate) fn apply_area_of_effect(&mut self, holder: u32, e: &mut EffectData, events: bool) -> i32 {
+        let Some(h) = self.world.get(holder) else { return 1 };
         let at_location = h.kind == ObjectType::Area;
+        let in_area = |area: u32| self.world.get(area).is_some_and(|a| a.kind == ObjectType::Area);
         let (area, centre, facing) = if at_location {
             let v = |i: usize| e.vectors.get(i).copied().unwrap_or(Vec3::ZERO);
-            (holder, v(0), v(1).x)
+            (Some(holder), v(0), v(1).x)
+        } else if h.kind.is_object() && in_area(h.area) {
+            (Some(h.area), h.position, h.facing())
         } else {
-            (h.area, h.position, h.facing())
+            (None, Vec3::ZERO, 0.0)
         };
         if let Some(&made) = e.objects.first()
             && self.world.get(made).is_some_and(|o| o.aoe.is_some())
         {
-            return;
+            if area.is_some() {
+                self.start_effect_visual(holder, e); // CALL 0x0079FC10 at 0x007A0348
+            }
+            return 3;
         }
+        let Some(area) = area else {
+            return if events { 1 } else { 3 };
+        };
+        self.start_effect_visual(holder, e); // CALL 0x0079FC10 at 0x007A0396
         let row = e.ints.first().copied().unwrap_or(0);
         let (mut a, tag) = AoeData::shaped(self.data, row);
         // The effect's creator stays when no object has that id (a destroyed caster); only one found that is not a CCObject
@@ -572,6 +592,7 @@ impl Functions<'_> {
             None => e.objects.push(id),
         }
         scan_area_of_effect(self.world, id, None, None);
+        0
     }
 
     /// The end of an area of effect's effect (EFFECT_TYPE_AOE's remove handler 0x007A0520, DAOLib
@@ -1624,6 +1645,235 @@ mod tests {
         apply_on(&mut w, plate, plate, 10, 2, 30.0);
         let aoe = the_aoe(&w).expect("an area of effect made");
         assert_eq!(w.get(aoe).unwrap().script, "plate");
+    }
+
+    /// An EFFECT_TYPE_AOE effect of persistent.gda row `row` (Persistent: 1 a sphere of 3), its script "plate", its
+    /// visual marked stopped so a run of `StartEffectVisual` (0x0079FC10, which clears it) shows.
+    fn aoe_effect(row: i32) -> EffectData {
+        EffectData {
+            id: 41,
+            kind: crate::effects::TYPE_AOE,
+            duration_type: crate::effects::DURATION_TEMPORARY,
+            creator: OBJECT_INVALID,
+            ability: 7,
+            ints: vec![row],
+            strings: vec!["plate".into()],
+            engine: crate::effects::EngineArguments {
+                ints: vec![0, 0, 5],
+                ..Default::default()
+            },
+            visual_stopped: true,
+            ..Default::default()
+        }
+    }
+
+    /// `ApplyAreaOfEffect` (0x007A0230) on `holder`, the holder's events byte set: its answer.
+    fn apply_handler(w: &mut World, holder: u32, e: &mut EffectData) -> i32 {
+        let mut f = Functions::new(w);
+        f.data = Some(&Persistent);
+        f.apply_area_of_effect(holder, e, true)
+    }
+
+    fn areas_of_effect(w: &World) -> usize {
+        w.ids()
+            .into_iter()
+            .filter(|&id| w.get(id).is_some_and(|o| o.kind == ObjectType::AreaOfEffect))
+            .count()
+    }
+
+    /// The area holder (slot 8): at the effect's vector 0, facing its vector 1, stationary (+0x4A4 1).
+    #[test]
+    fn apply_area_of_effect_0x007a0230_at_an_area_takes_the_effects_place_and_facing() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let mut e = aoe_effect(1);
+        e.vectors = vec![Vec3::new(2.0, 3.0, 0.0), Vec3::new(45.0, 0.0, 0.0)];
+        assert_eq!(apply_handler(&mut w, area, &mut e), 0);
+        let o = w.get(the_aoe(&w).unwrap()).unwrap();
+        assert_eq!((o.area, o.position), (area, Vec3::new(2.0, 3.0, 0.0)));
+        assert!((o.facing() - 45.0).abs() < 1e-3, "{}", o.facing());
+        assert!(o.aoe.as_ref().unwrap().stationary);
+    }
+
+    /// An object holder (slot 0x18, its area slot 0xA0): at its position (+0x120) and facing (+0x130), not stationary.
+    #[test]
+    fn apply_area_of_effect_0x007a0230_on_an_object_takes_its_area_place_and_facing() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::new(4.0, 5.0, 0.0));
+        w.get_mut(c).unwrap().set_facing(30.0);
+        let mut e = aoe_effect(1);
+        assert_eq!(apply_handler(&mut w, c, &mut e), 0);
+        let o = w.get(the_aoe(&w).unwrap()).unwrap();
+        assert_eq!((o.area, o.position), (area, Vec3::new(4.0, 5.0, 0.0)));
+        assert!((o.facing() - 30.0).abs() < 1e-3, "{}", o.facing());
+        assert!(!o.aoe.as_ref().unwrap().stationary);
+    }
+
+    /// An object in no area (slot 0xA0 null): nothing made, object 0 untouched, the answer 1 (0x007A04E7 with +4 set), on
+    /// which the effect is listed invalid (`AddEffect` 0x007A1920).
+    #[test]
+    fn apply_area_of_effect_0x007a0230_in_no_area_makes_nothing_and_answers_1() {
+        let mut w = World::default();
+        let module = w.module();
+        let c = w.add(ObjectType::Creature, "c", "c", module, Vec3::ZERO);
+        let mut e = aoe_effect(1);
+        assert_eq!(apply_handler(&mut w, c, &mut e), 1);
+        assert!(e.objects.is_empty());
+        assert_eq!(areas_of_effect(&w), 0);
+        // Through the script's apply: listed, invalid.
+        apply_on(&mut w, c, c, 1, 2, 30.0);
+        assert_eq!(areas_of_effect(&w), 0);
+        let held = &w.get(c).unwrap().effects;
+        assert_eq!(held.len(), 1);
+        assert!(held[0].invalid);
+    }
+
+    /// No area, no `StartEffectVisual`: the effect's visual is left as it was.
+    #[test]
+    fn apply_area_of_effect_0x007a0230_in_no_area_starts_no_visual() {
+        let mut w = World::default();
+        let module = w.module();
+        let c = w.add(ObjectType::Creature, "c", "c", module, Vec3::ZERO);
+        let mut e = aoe_effect(1);
+        apply_handler(&mut w, c, &mut e);
+        assert!(e.visual_stopped);
+        assert_eq!(e.engine.ints, [0, 0, 5]);
+    }
+
+    /// `StartEffectVisual` (CALL at 0x007A0396) runs before the area of effect is made: the visual's row is kept, started.
+    #[test]
+    fn apply_area_of_effect_0x007a0230_starts_the_visual_where_it_makes_one() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let mut e = aoe_effect(1);
+        assert_eq!(apply_handler(&mut w, area, &mut e), 0);
+        assert!(!e.visual_stopped);
+        assert_eq!(e.visual_row(), Some(5));
+    }
+
+    /// `SetCreatorId` (0x007E4720) with the effect's creator: kept for a creature and for an id no object has; reset to -1
+    /// for one found that is not a `CCObject` (slot 0x18 null, 0x007A04C9).
+    #[test]
+    fn apply_area_of_effect_0x007a0230_takes_the_effects_creator_unless_not_an_object() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let caster = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        for (creator, want) in [(caster, caster), (0xBEEF, 0xBEEF), (area, OBJECT_INVALID)] {
+            let mut e = aoe_effect(1);
+            e.creator = creator;
+            apply_handler(&mut w, area, &mut e);
+            let made = e.objects[0];
+            assert_eq!(
+                w.get(made).unwrap().aoe.as_ref().unwrap().creator,
+                want,
+                "creator {creator:x}"
+            );
+        }
+    }
+
+    /// `SetAreaEffectId` (0x007E4DA0) with the effect's int 0: its shape and tag from that row of persistent.gda.
+    #[test]
+    fn apply_area_of_effect_0x007a0230_shapes_it_by_the_effects_int_0() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let mut e = aoe_effect(10);
+        apply_handler(&mut w, area, &mut e);
+        let o = w.get(e.objects[0]).unwrap();
+        let a = o.aoe.as_ref().unwrap();
+        assert_eq!((a.row, a.shape, a.width, a.length), (10, b'R', 1.5, 1.5));
+        assert_eq!(o.tag, "AOE_PRESSURE_PLATE_SQR_DWF");
+    }
+
+    /// +0x4D4 the effect's ability (+0x44), +0x49C its id (+0x20).
+    #[test]
+    fn apply_area_of_effect_0x007a0230_keeps_the_effects_ability_and_id() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let mut e = aoe_effect(1);
+        apply_handler(&mut w, area, &mut e);
+        let a = w.get(e.objects[0]).unwrap().aoe.clone().unwrap();
+        assert_eq!((a.ability, a.effect), (7, 41));
+    }
+
+    /// `SetEventScript` (0x00651A90) only where the string 0 is not empty (`CMP [ESP+0x58], 0` at 0x007A0409).
+    #[test]
+    fn apply_area_of_effect_0x007a0230_sets_no_script_from_an_empty_string() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let mut e = aoe_effect(1);
+        apply_handler(&mut w, area, &mut e);
+        assert_eq!(w.get(e.objects[0]).unwrap().script, "plate");
+        let mut e = aoe_effect(1);
+        e.strings = vec![String::new()];
+        apply_handler(&mut w, area, &mut e);
+        assert_eq!(w.get(e.objects[0]).unwrap().script, "");
+    }
+
+    /// `AttachToObject` (0x007E64D0) with the holder's id: its owner (+0x118) the holder.
+    #[test]
+    fn apply_area_of_effect_0x007a0230_attaches_it_to_the_holder() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::new(20.0, 0.0, 0.0));
+        let mut e = aoe_effect(1);
+        apply_handler(&mut w, c, &mut e);
+        assert_eq!(w.get(e.objects[0]).unwrap().aoe.as_ref().unwrap().owner, c);
+    }
+
+    /// The join (slot 62, CALL at 0x007A0472) lists a creature already inside and queues its ENTER; one outside is not.
+    #[test]
+    fn apply_area_of_effect_0x007a0230_sends_enter_to_one_already_inside() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let inside = w.add(ObjectType::Creature, "in", "in", area, Vec3::new(1.0, 0.0, 0.0));
+        let outside = w.add(ObjectType::Creature, "out", "out", area, Vec3::new(9.0, 0.0, 0.0));
+        for c in [inside, outside] {
+            w.set_dead_for_test(c, false);
+        }
+        let mut e = aoe_effect(1);
+        e.vectors = vec![Vec3::ZERO, Vec3::ZERO];
+        apply_handler(&mut w, area, &mut e);
+        let aoe = e.objects[0];
+        assert!(listed(&w, inside, aoe) && !listed(&w, outside, aoe));
+        assert_eq!(crossings(&mut w), [(aoe, ENTER)]);
+    }
+
+    /// `SetObject(0, id)` at 0x007A049A: the effect's object 0 names the area of effect made.
+    #[test]
+    fn apply_area_of_effect_0x007a0230_names_it_in_the_effects_object_0() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let mut e = aoe_effect(1);
+        apply_handler(&mut w, area, &mut e);
+        assert_eq!(e.objects, [the_aoe(&w).unwrap()]);
+    }
+
+    /// +0x78 not -1 (0x007A0334): one made already makes no second, the answer 3 (0x007A0375).
+    #[test]
+    fn apply_area_of_effect_0x007a0230_makes_one_only_once_per_effect() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let mut e = aoe_effect(1);
+        assert_eq!(apply_handler(&mut w, area, &mut e), 0);
+        let first = e.objects.clone();
+        assert_eq!(apply_handler(&mut w, area, &mut e), 3);
+        assert_eq!(areas_of_effect(&w), 1);
+        assert_eq!(e.objects, first);
+    }
+
+    /// The answer 0 where it is made (0x007A04E3): the effect stays valid on its holder's list.
+    #[test]
+    fn apply_area_of_effect_0x007a0230_leaves_the_effect_valid_where_it_makes_one() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let plate = w.add(ObjectType::Placeable, "pad", "pad", area, Vec3::ZERO);
+        w.get_mut(plate).unwrap().state.insert("health", 1);
+        apply_on(&mut w, plate, plate, 1, 2, 30.0);
+        assert_eq!(areas_of_effect(&w), 1);
+        let held = &w.get(plate).unwrap().effects;
+        assert_eq!(held.len(), 1);
+        assert!(!held[0].invalid);
     }
 
     /// A floor plate's area of effect with a creature standing on it, its ENTER run: (plate, creature, area of effect).

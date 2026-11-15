@@ -597,10 +597,10 @@ impl Functions<'_> {
             // under another id summed with its own and handed to the holder's slot 0x80 (0x007A1120..0x007A11C9), with the events
             // on or off and whether or not the script left it invalid: the word is not tested again after the raise.
             self.upkeep_sum(target, e.kind, Some(e));
-        } else if matches!(e.kind, TYPE_AOE | TYPE_PARALYZE) {
-            // The handlers that call it themselves, run through the table at 0x007A0F18 before anything below: an area of
-            // effect's (`ApplyAreaOfEffect` 0x007A0230, CALLs at 0x007A0348 and 0x007A0396) and a paralysis's (`ApplyParalyze`
-            // 0x007A05B0, CALL at 0x007A05D7), whatever the effect's duration type.
+        } else if e.kind == TYPE_PARALYZE {
+            // The handlers that call it themselves, run through the table at 0x007A0F18 before anything below: a paralysis's
+            // (`ApplyParalyze` 0x007A05B0, CALL at 0x007A05D7), whatever the effect's duration type. An area of effect's
+            // (`ApplyAreaOfEffect` 0x007A0230) only where it finds an area: [`Functions::apply_area_of_effect`].
             self.start_effect_visual(target, e);
         }
         // A type with a handler in the manager's table has the apply answer that handler's result at once (CALL EDX at
@@ -671,8 +671,11 @@ impl Functions<'_> {
             super::animation::s_effects_holder_on_sync_effect_applied(self.world, data, target, e);
         }
         // EFFECT_TYPE_AOE's native handler (0x007A0230): its area of effect made, its id in the effect's object 0 (aoe.rs).
-        if e.kind == TYPE_AOE {
-            self.apply_area_of_effect(target, e);
+        // Its answer is the apply's (JMP 0x007A12C0): 1, where it found no area, marks the effect invalid (`AddEffect`
+        // 0x007A1920).
+        if e.kind == TYPE_AOE && self.apply_area_of_effect(target, e, events) == 1 {
+            e.invalid = true;
+            return false;
         }
         // An instant effect is listed like any other and dropped silently by the holder's first age after it (`AgeEffect`
         // 0x007A0B10 answers 1 for an INSTANT effect started); its visual is the host's to play once, never held.
@@ -701,7 +704,7 @@ impl Functions<'_> {
     /// of the holder's model level (`GetModelLodLevel` 0x00695DE0, the holder's slot 0x64), and its refusal (an INSTANT effect
     /// above level 2) writes engine int 2 as 0 like a row of 0 or less or an invalid effect ([`EffectData::start_effect_visual`]).
     /// The row answered is the one the host makes the picture of.
-    fn start_effect_visual(&mut self, holder: u32, e: &mut EffectData) -> Option<i32> {
+    pub(crate) fn start_effect_visual(&mut self, holder: u32, e: &mut EffectData) -> Option<i32> {
         let level = self.world.get_model_lod_level(holder);
         e.start_effect_visual(!super::should_start_effect_visual(e.duration_type, level))
     }
