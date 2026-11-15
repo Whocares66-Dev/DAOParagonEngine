@@ -1800,7 +1800,9 @@ mod merge_tests {
 mod removal_tests {
     use super::*;
     use crate::items::ItemTemplate;
-    use crate::vm::commands::{COUNT_ITEMS_BY_TAG, GET_CURRENT_EVENT, GET_EVENT_TYPE, INT_TO_STRING, PRINT_STRING};
+    use crate::vm::commands::{
+        COUNT_ITEMS_BY_TAG, GET_CURRENT_EVENT, GET_EVENT_INTEGER, GET_EVENT_TYPE, INT_TO_STRING, PRINT_STRING,
+    };
     use crate::vm::events::Scripts;
     use crate::vm::machine::{Op, Script};
     use crate::vm::value::Value;
@@ -1917,6 +1919,108 @@ mod removal_tests {
         );
         drop(f);
         assert_eq!(w.get(gem).unwrap().item.as_ref().unwrap().owner, OBJECT_INVALID);
+    }
+
+    /// The INVENTORY_REMOVED events queued: (to whom, its objects, its ints).
+    fn removed(w: &World) -> Vec<(u32, Vec<u32>, Vec<i32>)> {
+        w.pending_events()
+            .into_iter()
+            .filter(|(_, q)| q.event.kind == EVENT_INVENTORY_REMOVED)
+            .map(|(to, q)| (to, q.event.objects.clone(), q.event.ints.clone()))
+            .collect()
+    }
+
+    /// `ItemPossessor::RaiseInventoryRemovedEvent` (0x00763240): the global flag 0x2 ([`NO_EVENTS`], TEST at 0x00763263)
+    /// raises nothing; the item still leaves.
+    #[test]
+    fn raise_inventory_removed_event_0x00763240_raises_nothing_under_the_flag_0x2() {
+        let (mut w, chest, gem) = chest_with_gem();
+        Functions::new(&mut w).with_flags(NO_EVENTS, |f| f.take_item(gem));
+        assert_eq!(removed(&w), []);
+        assert!(!w.get(chest).unwrap().inventory.contains(&gem));
+    }
+
+    /// Made ammunition (item +0x5D0, the JNZ at 0x007632B0) raises no INVENTORY_REMOVED.
+    #[test]
+    fn raise_inventory_removed_event_0x00763240_raises_nothing_for_made_ammunition() {
+        let (mut w, _, gem) = chest_with_gem();
+        w.get_mut(gem).unwrap().item.as_mut().unwrap().made = true;
+        Functions::new(&mut w).take_item(gem);
+        assert_eq!(removed(&w), []);
+    }
+
+    /// A holder that has switched event 7 off (`CCObject::IsEventEnabled(7)` not 1, the JNZ at 0x00763299) is told nothing.
+    #[test]
+    fn raise_inventory_removed_event_0x00763240_skips_a_holder_with_the_event_off() {
+        let (mut w, chest, gem) = chest_with_gem();
+        w.set_event_enabled(chest, EVENT_INVENTORY_REMOVED, false);
+        Functions::new(&mut w).take_item(gem);
+        assert_eq!(removed(&w), []);
+    }
+
+    /// "int0": prints the current event's int 0 (`GetEventInteger(ev, 0)`).
+    fn int_0_printer() -> Recorder {
+        let ops = vec![
+            Op::Const(Value::Int(0)),
+            Op::Const(Value::Int(0)),
+            Op::Action {
+                command: GET_CURRENT_EVENT,
+                args: 0,
+            },
+            Op::Action {
+                command: GET_EVENT_INTEGER,
+                args: 2,
+            },
+            Op::Action {
+                command: INT_TO_STRING,
+                args: 1,
+            },
+            Op::Action {
+                command: PRINT_STRING,
+                args: 2,
+            },
+            Op::Retn,
+        ];
+        Recorder(Arc::new(Script::assemble("rec", ops)))
+    }
+
+    /// With the flag 0x400 the event is delivered at once (`DeliverNow` 0x0064AD80, CALL at 0x00763376) with int 0 set to 1
+    /// (`SetInteger(0, 1)` at 0x00763360), and nothing is queued.
+    #[test]
+    fn raise_inventory_removed_event_0x00763240_delivers_at_once_with_int_0_one() {
+        let (mut w, chest, gem) = chest_with_gem();
+        w.get_mut(chest).unwrap().script = "rec".into();
+        let mut scripts = int_0_printer();
+        let mut f = Functions::new(&mut w);
+        f.scripts = Some(&mut scripts);
+        f.with_flags(DELIVER_NOW, |f| f.take_item(gem));
+        let digits: Vec<String> = f
+            .log
+            .iter()
+            .map(|l| l.chars().filter(char::is_ascii_digit).collect())
+            .collect();
+        assert_eq!(digits, ["1"], "{:?}", f.log);
+        drop(f);
+        assert_eq!(removed(&w), [], "delivered, not queued");
+    }
+
+    /// `CCParty::OnItemRemoved` (0x00631470) raises the event on the party (its base call, 0x00631479) and then again on the
+    /// controlled creature's possessor (0x006314A2): both told, each with the item, queued with int 0 = 0.
+    #[test]
+    fn raise_inventory_removed_event_0x00763240_tells_the_party_then_the_controlled_creature() {
+        let (mut w, _) = crate::test_support::world();
+        let (party, controlled) = (w.party(), crate::party::controlled(&w));
+        assert_ne!(controlled, OBJECT_INVALID);
+        let gem = w.add(ObjectType::Item, "gem", "gem", OBJECT_INVALID, Vec3::ZERO);
+        let mut data = ItemData::of(&ItemTemplate::default());
+        data.owner = party;
+        w.get_mut(gem).unwrap().item = Some(data);
+        w.get_mut(party).unwrap().inventory.push(gem);
+        Functions::new(&mut w).take_item(gem);
+        assert_eq!(
+            removed(&w),
+            [(party, vec![gem], vec![0]), (controlled, vec![gem], vec![0])]
+        );
     }
 
     /// [`chest_with_gem`] with two more "gem" items after the first: the world, the chest, the three items in order.
