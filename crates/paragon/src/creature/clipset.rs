@@ -133,18 +133,6 @@ impl ClipSet {
         Self::default()
     }
 
-    /// `AnimBase::SetWeight` (0x00A605E0) with weight 0 lets go the sounds a clip's events kept (`ReleaseClipAttachments` 0x00A603C0,
-    /// the call at 0x00A60675), but only where the weight read back after the set (the tree's slot 0x54, 0x00A60658) is not 0
-    /// (the jump at 0x00A60665): a clip already out of weight keeps its sounds, and so does one set to 0 at once (blend code -1.0,
-    /// `SetImmediate`, `ModelAnimationTree::SetWeight`), whose weight reads back 0. `read_back` is the clip's weight
-    /// after its tween was set to 0.
-    fn set_weight(&mut self, node: AnimationNodeIndex, read_back: f32) {
-        if read_back != 0.0 {
-            // ReleaseClipAttachments, called at 0x00A60675.
-            self.released.push(node);
-        }
-    }
-
     /// A clip set whose plays read `table` (the install's, [`InstallTable`]) for the next animation (+0x140).
     pub fn with_table(table: std::sync::Arc<dyn paragon_core::Data + Send + Sync>) -> Self {
         Self {
@@ -169,12 +157,14 @@ impl ClipSet {
     }
 
     /// Sets a node's weight tween to 0 over `blend` from the weight it has (`SetWeightById(node, 0, blend)`, 0x00A5F9C0), the
-    /// sounds released as `SetWeight` does with the weight read back after the set (0x00A60670).
+    /// sounds released where `AnimBase::SetWeight` (0x00A605E0, core's [`set_weight`](paragon_core::animation::clip_set::set_weight))
+    /// lets them go.
     fn fade_to_zero(&mut self, node: AnimationNodeIndex, weight: f32, blend: Duration) {
         let tween = self.tweens.entry(node).or_insert_with(|| WeightTween::at(weight));
-        tween.set_linear(0.0, blend);
-        let read_back = tween.weight();
-        self.set_weight(node, read_back);
+        if paragon_core::animation::clip_set::set_weight(tween, 0.0, blend) {
+            // ReleaseClipAttachments, called at 0x00A60675.
+            self.released.push(node);
+        }
     }
 
     /// Plays the animation table's `row` as the main clip, `node` its clip, fading out the one before it over `blend` (zero: at

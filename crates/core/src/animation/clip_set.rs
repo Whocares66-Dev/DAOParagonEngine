@@ -187,6 +187,17 @@ impl WeightTween {
     }
 }
 
+/// `AnimBase::SetWeight` (0x00A605E0) on a clip's tween: sets it to `weight` over `blend` (the tree's slot 0x48, called at
+/// 0x00A60649: `ModelAnimationTree::SetWeight` 0x00813740, here [`WeightTween::set_linear`], whose zero blend is the
+/// callers' -1.0, `SetImmediate`). Whether the sounds the clip's events kept are let go (`ReleaseClipAttachments` 0x00A603C0,
+/// called at 0x00A60675): only where the weight read back after the set (slot 0x54, 0x00A60658) is not 0 (the jump at
+/// 0x00A60665) and the weight asked is 0 (the compare at 0x00A60667, the jump at 0x00A60670). So a clip already out of
+/// weight keeps its sounds, and so does one set to 0 at once, whose weight reads back 0.
+pub fn set_weight(tween: &mut WeightTween, weight: f32, blend: Duration) -> bool {
+    tween.set_linear(weight, blend);
+    tween.weight() != 0.0 && weight == 0.0
+}
+
 /// The seconds a frame's step must exceed for `Update`'s curve search to run at all: the float at 0x00C12420
 /// (`Animation::WeightTween::Update::s_curveSearchThreshold`, bytes 89 88 08 3D, 1/30).
 pub const CURVE_SEARCH_THRESHOLD: f32 = f32::from_bits(0x3D08_8889);
@@ -500,5 +511,51 @@ mod tests {
         tween.set_linear_rate(1.0, 2.0);
         assert!((tween.update(0.25) - 0.5).abs() < 1e-6);
         assert!((tween.update(0.25) - 1.0).abs() < 1e-6);
+    }
+
+    /// `AnimBase::SetWeight` (0x00A605E0) sets the clip's weight on its tree over the blend (slot 0x48, 0x00A60649): from the
+    /// weight it has, a straight line; a zero blend sets it at once.
+    #[test]
+    fn set_weight_0x00a605e0_sets_the_weight_over_the_blend() {
+        let mut tween = WeightTween::at(1.0);
+        set_weight(&mut tween, 0.5, Duration::from_secs(1));
+        assert_eq!(tween.weight(), 1.0, "the fade starts from the weight it has");
+        assert!((tween.update(QUARTER) - 0.75).abs() < EPSILON);
+        let mut at_once = WeightTween::at(1.0);
+        set_weight(&mut at_once, 0.5, Duration::ZERO);
+        assert_eq!(at_once.weight(), 0.5);
+    }
+
+    /// A clip set to 0 over a blend while it has weight lets its sounds go (`ReleaseClipAttachments` 0x00A603C0, called at
+    /// 0x00A60675), a fade under way too.
+    #[test]
+    fn set_weight_0x00a605e0_releases_a_clip_set_to_zero_with_weight() {
+        let mut tween = WeightTween::at(1.0);
+        assert!(set_weight(&mut tween, 0.0, Duration::from_secs(1)));
+        tween.update(0.5);
+        assert!(
+            set_weight(&mut tween, 0.0, Duration::from_secs(1)),
+            "half out still has weight"
+        );
+    }
+
+    /// A clip whose weight reads back 0 after the set keeps its sounds (the jump at 0x00A60665): one already out of weight,
+    /// and one set to 0 at once.
+    #[test]
+    fn set_weight_0x00a605e0_keeps_the_sounds_of_a_weight_read_back_zero() {
+        let mut out = WeightTween::at(0.0);
+        assert!(!set_weight(&mut out, 0.0, Duration::from_secs(1)));
+        let mut at_once = WeightTween::at(1.0);
+        assert!(!set_weight(&mut at_once, 0.0, Duration::ZERO));
+    }
+
+    /// A clip set to a weight other than 0 keeps its sounds, though its weight reads back not 0 (the compare at 0x00A60667,
+    /// the jump at 0x00A60670).
+    #[test]
+    fn set_weight_0x00a605e0_keeps_the_sounds_of_a_weight_not_zero() {
+        let mut down = WeightTween::at(1.0);
+        assert!(!set_weight(&mut down, 0.5, Duration::from_secs(1)));
+        let mut up = WeightTween::at(0.5);
+        assert!(!set_weight(&mut up, 1.0, Duration::from_secs(1)));
     }
 }
