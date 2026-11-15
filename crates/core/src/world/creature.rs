@@ -887,7 +887,9 @@ impl Functions<'_> {
             // who now differs in hostility (perception.rs); any other object's is a plain write.
             let o = m.pop_object()?;
             let group = m.pop_int()?;
-            let Some(x) = self.world.get(o) else { return Ok(()) };
+            // The object found by `GetObjectById` (CALL 0x005D5BE0 at 0x0065BB3F): an area, the module or the party is none,
+            // and nothing is written (`JZ` at 0x0065BB46).
+            let Some(x) = self.world.object(o) else { return Ok(()) };
             let (creature, old) = (
                 x.kind == ObjectType::Creature,
                 crate::combat::perception::group(self.world, o),
@@ -2910,6 +2912,125 @@ mod tests {
             assert_eq!(call(&mut w, c, GET_GROUP_ID, &[O(c)]), [I(9)]);
         }
         assert_eq!(w.get(c).unwrap().state.get("group"), Some(&9));
+    }
+
+    /// `ScriptCommand::SETGROUPID` (0x0065BB00) pops the object (0x0065BB0D), then the group (0x0065BB2C): the group goes to
+    /// the object named, not to the caller, and nothing is pushed.
+    #[test]
+    fn setgroupid_0x0065bb00_pops_the_object_then_the_group() {
+        let mut w = World::default();
+        let caller = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
+        let named = w.add(ObjectType::Creature, "n", "n", w.module(), Vec3::ZERO);
+        let left = call(&mut w, caller, SET_GROUP_ID, &[O(named), I(6)]);
+        assert!(left.is_empty(), "{left:?}");
+        assert_eq!(w.get(named).unwrap().state.get("group"), Some(&6));
+        assert_eq!(w.get(caller).unwrap().state.get("group"), None);
+    }
+
+    /// `CCCreature::ForScript_SetGroupId` (0x006B8450) stores a different group (+0x3C0, 0x006B8460), which GetGroupId reads.
+    #[test]
+    fn setgroupid_0x0065bb00_a_creature_takes_a_new_group() {
+        let mut w = World::default();
+        let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
+        call(&mut w, c, SET_GROUP_ID, &[O(c), I(4)]);
+        assert_eq!(call(&mut w, c, GET_GROUP_ID, &[O(c)]), [I(4)]);
+        call(&mut w, c, SET_GROUP_ID, &[O(c), I(GROUP_FRIENDLY)]);
+        assert_eq!(call(&mut w, c, GET_GROUP_ID, &[O(c)]), [I(GROUP_FRIENDLY)]);
+    }
+
+    /// A creature's change runs `OnGroupChanged` (CALL 0x006B8250 at 0x006B8466): its cached IsHostile is the party group's
+    /// hostility to the new group, and the creature it perceives whose hostility to it changes is queued.
+    #[test]
+    fn setgroupid_0x0065bb00_a_change_runs_on_group_changed() {
+        let (mut w, me, other) = hostility_fixture(GROUP_FRIENDLY);
+        call(&mut w, other, SET_GROUP_ID, &[O(other), I(GROUP_HOSTILE)]);
+        assert_eq!(
+            w.get(other).unwrap().state.get(crate::combat::perception::IS_HOSTILE),
+            Some(&1)
+        );
+        assert_eq!(pending_of(&w, other), [me]);
+        call(&mut w, other, SET_GROUP_ID, &[O(other), I(GROUP_FRIENDLY)]);
+        assert_eq!(
+            w.get(other).unwrap().state.get(crate::combat::perception::IS_HOSTILE),
+            Some(&0)
+        );
+    }
+
+    /// `CCCreature::ForScript_SetGroupId` (0x006B8450) returns for the group held (`CMP`/`JZ` at 0x006B845A): no
+    /// `OnGroupChanged`, so no cache written and nothing queued; a creature never grouped holds -1.
+    #[test]
+    fn setgroupid_0x0065bb00_the_group_held_changes_nothing() {
+        let (mut w, me, other) = hostility_fixture(GROUP_FRIENDLY);
+        call(&mut w, other, SET_GROUP_ID, &[O(other), I(GROUP_FRIENDLY)]);
+        assert_eq!(
+            w.get(other).unwrap().state.get(crate::combat::perception::IS_HOSTILE),
+            None
+        );
+        assert!(pending_of(&w, other).is_empty());
+        assert!(pending_of(&w, me).is_empty());
+        let fresh = w.add(ObjectType::Creature, "f", "f", w.module(), Vec3::ZERO);
+        call(&mut w, fresh, SET_GROUP_ID, &[O(fresh), I(-1)]);
+        assert_eq!(
+            w.get(fresh).unwrap().state.get(crate::combat::perception::IS_HOSTILE),
+            None
+        );
+        assert_eq!(call(&mut w, fresh, GET_GROUP_ID, &[O(fresh)]), [I(-1)]);
+    }
+
+    /// Any other object takes the group as a plain write (`CCObject::ForScript_SetGroupId` 0x00699FF0): no cache, no queue.
+    #[test]
+    fn setgroupid_0x0065bb00_another_object_is_a_plain_write() {
+        let (mut w, me, _) = hostility_fixture(GROUP_FRIENDLY);
+        let area = w.get(me).unwrap().area;
+        let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        w.get_mut(me).unwrap().creature.perceived.push(p);
+        for g in [GROUP_HOSTILE, GROUP_HOSTILE] {
+            call(&mut w, me, SET_GROUP_ID, &[O(p), I(g)]);
+            assert_eq!(call(&mut w, me, GET_GROUP_ID, &[O(p)]), [I(g)]);
+        }
+        assert_eq!(w.get(p).unwrap().state.get(crate::combat::perception::IS_HOSTILE), None);
+        assert!(pending_of(&w, me).is_empty());
+    }
+
+    /// An id naming nothing, an area, the module or the party (none an object to `GetObjectById` 0x005D5BE0) is left be
+    /// (`JZ` at 0x0065BB46), and the command succeeds.
+    #[test]
+    fn setgroupid_0x0065bb00_no_object_found_changes_nothing() {
+        let mut w = World::default();
+        let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        for id in [area, w.module(), w.party()] {
+            assert!(call(&mut w, c, SET_GROUP_ID, &[O(id), I(5)]).is_empty());
+            assert_eq!(w.get(id).unwrap().state.get("group"), None, "{id}");
+        }
+        assert!(call(&mut w, c, SET_GROUP_ID, &[O(0x7777_7777), I(5)]).is_empty());
+        assert_eq!(w.get(c).unwrap().state.get("group"), None);
+    }
+
+    /// `ScriptCommand::SETGROUPID` (0x0065BB00): a failed pop of the object or of the group fails the command (-0x27F,
+    /// 0x0065BB16) and writes nothing.
+    #[test]
+    fn setgroupid_0x0065bb00_a_failed_pop_fails_and_writes_nothing() {
+        use crate::vm::machine::{Machine, Op, Script};
+        let mut w = World::default();
+        let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
+        for args in [[I(1), I(5)], [O(c), Value::Float(5.0)]] {
+            let mut ops: Vec<Op> = args.iter().rev().cloned().map(Op::Const).collect();
+            ops.push(Op::Action {
+                command: SET_GROUP_ID,
+                args: 2,
+            });
+            ops.push(Op::Retn);
+            let script = std::sync::Arc::new(Script::assemble("test", ops));
+            let mut machine = Machine::default();
+            machine.caller = c;
+            assert!(
+                machine
+                    .run(&script, &mut crate::vm::functions::Functions::new(&mut w))
+                    .is_err()
+            );
+            assert_eq!(w.get(c).unwrap().state.get("group"), None);
+        }
     }
 
     /// `ScriptCommand::GETGROUPID` (0x0065BAA0): a failed object pop (`JNZ` 0x0065BAB2 not taken) fails the command (-0x27F,
