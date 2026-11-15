@@ -2194,15 +2194,40 @@ mod orientation_tests {
         assert!(near(orientation(&mut w, c), Vec3::new(1.0, 0.0, 0.0)));
     }
 
-    /// `SetFacingPosition` (0x006556B0): an area is found by `GetGameObjectById` but its slot 0x18 answers null (0x00655729),
-    /// so it is not faced: its orientation stays as it was.
+    /// `SetFacingPosition` (0x006556B0): an area, the module and the party are found by `GetGameObjectById` (0x00655713) but
+    /// their slot 0x18 answers null (0x00655729), so none is faced: the vector each holds stays, and none is among the
+    /// objects the script placed.
     #[test]
-    fn set_facing_position_0x006556b0_leaves_an_area_alone() {
+    fn set_facing_position_0x006556b0_leaves_an_area_the_module_and_the_party_alone() {
         let (mut w, area) = world();
+        let party = w.add(ObjectType::Party, "", "", crate::OBJECT_INVALID, Vec3::ZERO);
         let before = Vec3::new(0.0, 1.0, 0.0);
-        w.get_mut(area).unwrap().orientation = before;
-        call_with_vector(&mut w, area, SET_FACING_POSITION, Vec3::new(5.0, 0.0, 0.0));
-        assert_eq!(w.get(area).unwrap().orientation, before);
+        for o in [area, w.module(), party] {
+            w.get_mut(o).unwrap().orientation = before;
+            w.placed.clear();
+            call_with_vector(&mut w, o, SET_FACING_POSITION, Vec3::new(5.0, 0.0, 0.0));
+            assert_eq!(w.get(o).unwrap().orientation, before, "{o}");
+            assert!(!w.placed.contains(&o), "{o}");
+        }
+    }
+
+    /// `SetFacingPosition` (0x006556B0): an id that finds nothing (`JZ` at 0x0065571C) faces nothing and the command still
+    /// succeeds (0x00655780), pushing nothing: the script runs on and the caller's own vector is as it was.
+    #[test]
+    fn set_facing_position_0x006556b0_of_no_object_does_nothing() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        let before = Vec3::new(0.0, 1.0, 0.0);
+        w.get_mut(c).unwrap().orientation = before;
+        let cells = [
+            Value::Object(crate::OBJECT_INVALID),
+            Value::Float(5.0),
+            Value::Float(0.0),
+            Value::Float(0.0),
+        ];
+        let left = call_counted(&mut w, c, SET_FACING_POSITION, &cells, 2);
+        assert!(left.is_empty(), "{left:?}");
+        assert_eq!(w.get(c).unwrap().orientation, before);
     }
 
     /// `SetOrientation` (0x00655340): an area, the module and the party are found by `GetGameObjectById` but their slot 0x18
