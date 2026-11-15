@@ -8958,6 +8958,102 @@ pub(crate) mod tests {
         assert_eq!(g.corner_cut(&long, (12, 12)), 1);
     }
 
+    /// `IsGentleTurn` (0x00A4C140, 0x00A4C27B-0x00A4C288) answers 1 where the unit rays out of `p2` differ by a squared
+    /// length under 1.0: a hairpin (the same ray, 0) and rays 45 degrees apart (2 - sqrt 2) are gentle, not sharp.
+    #[test]
+    fn is_gentle_turn_0x00a4c140_rays_under_60_degrees_apart_are_gentle() {
+        assert!(!corner_is_sharp((0, -5), (0, 0), (0, -9)));
+        assert!(!corner_is_sharp((0, -4), (0, 0), (3, -3)));
+        assert!(
+            !corner_is_sharp((4, 4), (1, 1), (1, 6)),
+            "45 degrees away from the origin too"
+        );
+    }
+
+    /// `IsGentleTurn` (0x00A4C286, 0x00A4C293) answers 0 for a squared difference of 1.0 or more: straight on (opposite
+    /// rays, 4) and a right angle (2) are sharp.
+    #[test]
+    fn is_gentle_turn_0x00a4c140_straight_on_and_right_angles_are_sharp() {
+        assert!(corner_is_sharp((0, -4), (0, 0), (0, 6)));
+        assert!(corner_is_sharp((0, -4), (0, 0), (5, 0)));
+        assert!(corner_is_sharp((-3, 2), (0, 2), (0, 9)));
+    }
+
+    /// `IsGentleTurn`'s compare is strict (`TEST AH, 0x5` / `JP` at 0x00A4C286): 60 degrees (a squared difference of 1.0)
+    /// is not gentle. No two cells make 60 degrees exactly, so the edge is pinned from both sides a tenth of a degree off:
+    /// 59.9 gentle, 60.1 sharp.
+    #[test]
+    fn is_gentle_turn_0x00a4c140_sixty_degrees_is_the_strict_edge() {
+        assert!(!corner_is_sharp((0, -10000), (0, 0), (8652, -5015)));
+        assert!(corner_is_sharp((0, -10000), (0, 0), (8669, -4985)));
+    }
+
+    /// `IsGentleTurn` (0x00A4C1B9, 0x00A4C20D): a ray of no length is `Vector3::Normalized`'s (1, 0, 0), +x: with `p1` on
+    /// `p2` the turn is gentle toward +x, sharp toward -x and sharp at right angles; with both on `p2` the rays are equal.
+    #[test]
+    fn is_gentle_turn_0x00a4c140_a_ray_of_no_length_is_plus_x() {
+        assert!(!corner_is_sharp((3, 3), (3, 3), (3, 8)));
+        assert!(corner_is_sharp((3, 3), (3, 3), (3, 0)));
+        assert!(corner_is_sharp((3, 3), (3, 3), (8, 3)));
+        assert!(!corner_is_sharp((3, 8), (3, 3), (3, 3)), "p3 on p2 the same");
+        assert!(!corner_is_sharp((3, 3), (3, 3), (3, 3)));
+    }
+
+    /// `IsGentleTurn` normalises both rays (0x00451A30): only their directions count, so points scaled out along the same
+    /// rays answer the same.
+    #[test]
+    fn is_gentle_turn_0x00a4c140_reads_the_rays_directions_not_their_lengths() {
+        let cases = [
+            ((0, -4), (3, -3)),
+            ((0, -4), (0, 6)),
+            ((0, -4), (5, 0)),
+            ((2, -1), (1, -3)),
+        ];
+        for (a, c) in cases {
+            let want = corner_is_sharp(a, (0, 0), c);
+            for k in [2, 3, 17] {
+                assert_eq!(
+                    corner_is_sharp((a.0 * k, a.1 * k), (0, 0), c),
+                    want,
+                    "{a:?} x{k}, {c:?}"
+                );
+                assert_eq!(
+                    corner_is_sharp(a, (0, 0), (c.0 * k, c.1 * k)),
+                    want,
+                    "{a:?}, {c:?} x{k}"
+                );
+            }
+        }
+    }
+
+    /// `IsGentleTurn` is symmetric in `p1` and `p3`: |u1 - u2| squared is |u2 - u1| squared.
+    #[test]
+    fn is_gentle_turn_0x00a4c140_is_symmetric_in_its_outer_points() {
+        let cases = [
+            ((0, -4), (0, 0), (3, -3)),
+            ((0, -4), (0, 0), (5, 0)),
+            ((0, -10000), (0, 0), (8652, -5015)),
+            ((0, -10000), (0, 0), (8669, -4985)),
+            ((3, 3), (3, 3), (3, 0)),
+        ];
+        for (a, b, c) in cases {
+            assert_eq!(corner_is_sharp(a, b, c), corner_is_sharp(c, b, a), "{a:?} {b:?} {c:?}");
+        }
+    }
+
+    /// Each point's first argument to `IsGentleTurn` is its x, the column (the row its y): a point on `p2` is +x, so a ray
+    /// along the columns is gentle against it and one along the rows is a right angle. RunLeg (0x00A4D57D) cuts the
+    /// corner only on 0, so a gentle turn cuts nothing ([`WalkGrid::corner_cut`]).
+    #[test]
+    fn is_gentle_turn_0x00a4c140_takes_the_column_for_x() {
+        assert!(!corner_is_sharp((5, 5), (5, 5), (5, 9)), "along the columns");
+        assert!(corner_is_sharp((5, 5), (5, 5), (9, 5)), "along the rows");
+        let g = row_of_blocks();
+        let path: Vec<(i32, i32)> = (0..=7).map(|c| (2, c)).collect();
+        assert!(!corner_is_sharp((2, 0), (2, 7), (2, 3)));
+        assert_eq!(g.corner_cut(&path, (2, 3)), 0);
+    }
+
     #[test]
     fn the_coarse_search_weighs_its_estimate_and_so_can_miss_the_cheapest_route() {
         // S to G through A costs 11, through B 11.5. Unweighted A goes first (f 11 against 11.5) and the route is through
