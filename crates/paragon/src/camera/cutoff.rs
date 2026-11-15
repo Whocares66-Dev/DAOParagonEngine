@@ -323,6 +323,95 @@ mod tests {
         assert_eq!(world.get::<Visibility>(wall), Some(&Visibility::Inherited));
     }
 
+    /// The level's cutoff system off (+0x4C clear).
+    fn off(world: &mut World) {
+        world.resource_mut::<Cutoff>().enabled = false;
+    }
+
+    /// 0x004670C8: the value given is the trees' (0x00BF73FC) before the switch is looked at, on or off.
+    #[test]
+    fn the_trees_see_the_value_given_whether_the_system_is_on_or_off() {
+        for enabled in [true, false] {
+            let mut world = world();
+            roof(&mut world);
+            halfway(&mut world);
+            world.resource_mut::<Cutoff>().enabled = enabled;
+            fade(&mut world);
+            assert_eq!(world.resource::<SceneCutoff>().0, 0.5);
+        }
+    }
+
+    /// 0x004670D8: with the system off the scene's cutoff is 1 whatever it is given: the roof is neither faded nor hidden.
+    #[test]
+    fn with_the_system_off_the_roofs_are_held_at_one() {
+        let mut world = world();
+        let (roof, material) = roof(&mut world);
+        off(&mut world);
+        fade(&mut world);
+        assert_eq!(world.resource::<SceneCutoff>().0, 0.0);
+        assert_eq!(world.resource::<RoofFade>().shown, 1.0);
+        assert_eq!(world.get::<Visibility>(roof), Some(&Visibility::Inherited));
+        assert!(world.get::<CameraFaded>(roof).is_none());
+        assert_eq!(handle(&world, roof), material);
+    }
+
+    /// 0x004670E7-0x004670F5: a value equal to the one held walks nothing, so what a mesh has since been given stays.
+    #[test]
+    fn an_unchanged_cutoff_walks_nothing() {
+        let mut world = world();
+        let (roof, _) = roof(&mut world);
+        let system = world.register_system(fade_roofs);
+        world.run_system(system).unwrap();
+        assert_eq!(world.get::<Visibility>(roof), Some(&Visibility::Hidden));
+        *world.get_mut::<Visibility>(roof).unwrap() = Visibility::Inherited;
+        view(&mut world, OVER, false);
+        world.run_system(system).unwrap();
+        assert_eq!(world.resource::<RoofFade>().shown, 0.0);
+        assert_eq!(world.get::<Visibility>(roof), Some(&Visibility::Inherited));
+    }
+
+    /// 0x004670FE-0x0046715D: a changed value is held and every cut-away mesh is given it.
+    #[test]
+    fn every_cut_away_mesh_is_given_a_changed_cutoff() {
+        let mut world = world();
+        let roofs = [roof(&mut world).0, roof(&mut world).0];
+        halfway(&mut world);
+        fade(&mut world);
+        assert_eq!(world.resource::<RoofFade>().shown, 0.5);
+        for roof in roofs {
+            assert_eq!(drawn(&world, roof).0, 0.5);
+        }
+    }
+
+    /// 0x00467181: a roof hidden at 0 is shown again as soon as the cutoff rises above 0.
+    #[test]
+    fn a_roof_hidden_at_zero_is_shown_once_the_cutoff_rises() {
+        let mut world = world();
+        let (roof, _) = roof(&mut world);
+        fade(&mut world);
+        assert_eq!(world.get::<Visibility>(roof), Some(&Visibility::Hidden));
+        halfway(&mut world);
+        fade(&mut world);
+        assert_eq!(world.get::<Visibility>(roof), Some(&Visibility::Inherited));
+        assert_eq!(drawn(&world, roof).0, 0.5);
+    }
+
+    /// The emitters of a cut-away object take the value held (+0x48, through 0x00466F40): 1 while the system is off, the
+    /// fade's while it is on.
+    #[test]
+    fn cut_away_emitters_take_the_held_cutoff() {
+        use paragon_core::emitter::emitter_cutoff_opacity;
+        let mut world = world();
+        halfway(&mut world);
+        off(&mut world);
+        fade(&mut world);
+        assert_eq!(emitter_cutoff_opacity(true, world.resource::<RoofFade>().shown), 1.0);
+        let mut world = self::world();
+        halfway(&mut world);
+        fade(&mut world);
+        assert_eq!(emitter_cutoff_opacity(true, world.resource::<RoofFade>().shown), 0.5);
+    }
+
     /// 0x00466F7F: a mesh whose cut-away byte is clear is passed by at 0 too: its material untouched, not hidden.
     #[test]
     fn a_mesh_not_cut_away_is_neither_faded_nor_hidden_at_zero() {
