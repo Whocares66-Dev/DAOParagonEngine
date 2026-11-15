@@ -1101,6 +1101,54 @@ fn the_gore_option_off_answers_no_gore_and_the_read_changes_nothing() {
     assert_eq!(call(&mut w, c, GET_CREATURE_GORE_LEVEL, &[O(c)]), [F(0.5)]);
 }
 
+/// GetCreatureGoreLevel (0x0065D5D0): a top cell that is no object fails the command (StackPopObject fails, -639 at
+/// 0x0065D5E7) before anything is pushed.
+#[test]
+fn getcreaturegorelevel_0x0065d5d0_fails_without_an_object() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let ops = vec![
+        Op::Const(I(3)),
+        Op::Action {
+            command: GET_CREATURE_GORE_LEVEL,
+            args: 1,
+        },
+        Op::Retn,
+    ];
+    let script = Arc::new(Script::assemble("test", ops));
+    let mut machine = Machine::default();
+    machine.caller = c;
+    assert!(machine.run(&script, &mut Functions::new(&mut w)).is_err());
+}
+
+/// GetCreatureGoreLevel (0x0065D5D0): anything GetCreatureById does not answer (no object, a placeable) gets the 0.0 stored
+/// at 0x0065D5F9, pushed as a float, gore option on or not.
+#[test]
+fn getcreaturegorelevel_0x0065d5d0_answers_0_for_anything_but_a_creature() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let area = w.get(c).unwrap().area;
+    let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+    w.get_mut(p).unwrap().gore = 0.5;
+    assert!(w.interface.show_gore);
+    assert_eq!(call(&mut w, c, GET_CREATURE_GORE_LEVEL, &[O(p)]), [F(0.0)]);
+    assert_eq!(call(&mut w, c, GET_CREATURE_GORE_LEVEL, &[O(OBJECT_INVALID)]), [F(0.0)]);
+}
+
+/// GetCreatureGoreLevel (0x0065D5D0): with ShowGore on, a creature answers its appearance's gore (+0x180, FLD at 0x0074853F)
+/// as SetCreatureGoreLevel stored it, one value per creature.
+#[test]
+fn getcreaturegorelevel_0x0065d5d0_answers_each_creatures_own_gore() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let area = w.get(c).unwrap().area;
+    let d = w.add(ObjectType::Creature, "d", "d", area, Vec3::ZERO);
+    call(&mut w, c, SET_CREATURE_GORE_LEVEL, &[O(c), F(0.25)]);
+    call(&mut w, c, SET_CREATURE_GORE_LEVEL, &[O(d), F(0.75)]);
+    assert_eq!(call(&mut w, c, GET_CREATURE_GORE_LEVEL, &[O(c)]), [F(0.25)]);
+    assert_eq!(call(&mut w, c, GET_CREATURE_GORE_LEVEL, &[O(d)]), [F(0.75)]);
+}
+
 #[test]
 fn appearance_gender_race_gore_and_death_effect() {
     let mut w = World::default();
