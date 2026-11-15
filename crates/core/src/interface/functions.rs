@@ -1640,6 +1640,48 @@ mod tests {
         (a.to_owned(), b.to_owned())
     }
 
+    /// `ScriptCommand::GETGRAPHICSDETAILLEVEL` 0x00654CE0 pushes the ClientOptions attribute at +0x4F0 (read at 0x00654CEC,
+    /// pushed by StackPushInteger at 0x00654CF8) as the script's integer: whatever level the host set.
+    #[test]
+    fn get_graphics_detail_level_0x00654ce0_pushes_the_options_level() {
+        use crate::vm::commands::GET_GRAPHICS_DETAIL_LEVEL;
+        let (mut w, _) = crate::test_support::world();
+        let hero = w.hero();
+        for level in [0, 1, 2, 4] {
+            w.interface.graphics_detail_level = level;
+            assert_eq!(
+                crate::test_support::call(&mut w, hero, GET_GRAPHICS_DETAIL_LEVEL, &[]),
+                [I(level)]
+            );
+        }
+    }
+
+    /// `ScriptCommand::GETGRAPHICSDETAILLEVEL` 0x00654CE0 pops nothing (no StackPop call in 0x00654CE0..0x00654D0B): a
+    /// cell under the call stays beneath the pushed level, and the command's arity is 0.
+    #[test]
+    fn get_graphics_detail_level_0x00654ce0_takes_no_argument() {
+        use crate::vm::commands::GET_GRAPHICS_DETAIL_LEVEL;
+        let (mut w, _) = crate::test_support::world();
+        let hero = w.hero();
+        w.interface.graphics_detail_level = 1;
+        let stack = crate::test_support::call_counted(&mut w, hero, GET_GRAPHICS_DETAIL_LEVEL, &[I(7)], 0);
+        assert_eq!(stack, [I(7), I(1)]);
+        assert_eq!(super::arity(GET_GRAPHICS_DETAIL_LEVEL), Some(0));
+    }
+
+    /// `ScriptCommand::GETGRAPHICSDETAILLEVEL` 0x00654CE0 answers 3, the game's highest level, until the host sets the
+    /// option.
+    #[test]
+    fn get_graphics_detail_level_0x00654ce0_answers_3_until_the_host_sets_it() {
+        use crate::vm::commands::GET_GRAPHICS_DETAIL_LEVEL;
+        let (mut w, _) = crate::test_support::world();
+        let hero = w.hero();
+        assert_eq!(
+            crate::test_support::call(&mut w, hero, GET_GRAPHICS_DETAIL_LEVEL, &[]),
+            [I(3)]
+        );
+    }
+
     /// `ScriptCommand::SHOWGENERALSCOREBOARDGUI` 0x00663030 reads nothing from the script's stack (no StackPop call in
     /// 0x00663030..0x006630C2): a cell under the call is still there after it, and the command's arity is 0.
     #[test]
