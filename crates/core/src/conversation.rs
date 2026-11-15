@@ -698,7 +698,8 @@ impl crate::vm::functions::Functions<'_> {
     ///   creatureCheck 0, 0.0)` (0x007F28B8..0x007F2902), and left where it stands when none is found (`cmp eax, 1`); any other
     ///   is put on the ground under its own place (`CCCreature::SnapToGround` 0x006A5DE0 from its own +0x120..+0x128, whose
     ///   guard against a far ground compares with the ground cached under that same place, `RefreshGroundCache` 0x006954C0,
-    ///   so it does not bite here). Both through `SetPosition(p, 0)` (0x00695540): the run-time snap for a move over 0.05 m.
+    ///   so it does not bite here; nothing for a creature in no area of its own, its slot 0xA0 `GetArea` 0x00695CD0, the JZ
+    ///   at 0x006A5E1F). Both through `SetPosition(p, 0)` (0x00695540): the run-time snap for a move over 0.05 m.
     /// - The ambient choice (0x007F294D..0x007F2A35): a creature whose AMBIENT_SYSTEM_STATE has ENABLED and which is not in
     ///   the party pool is sent AMBIENT_CONTINUE (`SendAmbientContinue` 0x007F26F0); any other has the pause made current
     ///   ([`ReleaseShown::pause`]). The pool test is skipped with no party (`GetParty` null, 0x007F298E), which a game always has.
@@ -732,12 +733,16 @@ impl crate::vm::functions::Functions<'_> {
                         )
                     })
                     .flatten()
-            } else {
+            } else if self.world.area(creature).is_some() {
                 Some(crate::math::Vec3::new(
                     x,
                     y,
                     self.data.and_then(|d| d.ground_height(place)).unwrap_or(z),
                 ))
+            } else {
+                // SnapToGround leaves the place as it is for a creature in no area of its own (its slot 0xA0 `GetArea`
+                // 0x00695CD0, the JZ at 0x006A5E1F): SetPosition then finds it unmoved.
+                None
             };
             if let Some(to) = to {
                 self.set_position(creature, to, false);
@@ -1272,6 +1277,82 @@ mod tests {
             .insert(crate::SPAWN_DEAD.into(), -1);
         assert_eq!(f.release_look_at(npc, None).unwrap().replay, Some(1));
         assert!(!world.sync_rate_runs(npc));
+    }
+
+    /// A host whose ground rises with x (z = x / 2) west of x = 10 and has none from there, where nothing overlaps.
+    struct Slope;
+    impl crate::world::game::Data for Slope {
+        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+            None
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+        fn ground_height(&self, at: Vec3) -> Option<f32> {
+            (at.x < 10.0).then_some(at.x / 2.0)
+        }
+        fn capsule_overlaps(&self, _: Vec3, _: f32, _: f32, _: f32) -> Option<bool> {
+            Some(false)
+        }
+        fn controllers_overlap(&self, _: crate::Placed, _: crate::Placed) -> Option<bool> {
+            Some(false)
+        }
+    }
+
+    /// A world whose controlled creature (the hero) stands in an area, with a creature outside the party at `at`: in that
+    /// area, or in none of its own (its area id naming the module, which is no area) where `in_area` is false.
+    fn released(at: Vec3, in_area: bool) -> (World, u32) {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let hero = world.hero();
+        world.get_mut(hero).unwrap().area = area;
+        world.party_state.selection = vec![hero];
+        let home = if in_area { area } else { world.module() };
+        let npc = world.add(ObjectType::Creature, "npc", "npc", home, at);
+        (world, npc)
+    }
+
+    fn release_at(at: Vec3, in_area: bool) -> Vec3 {
+        let (mut world, npc) = released(at, in_area);
+        let mut f = crate::vm::functions::Functions::new(&mut world);
+        f.data = Some(&Slope);
+        f.release_look_at(npc, None).unwrap();
+        world.get(npc).unwrap().position
+    }
+
+    /// `CCCreature::SnapToGround` (0x006A5DE0) does nothing for a creature with no area of its own (slot 0xA0 `GetArea`
+    /// 0x00695CD0 null, the JZ at 0x006A5E1F), even where the controlled creature's area lets the release place it: it
+    /// keeps its place, the ground under it notwithstanding.
+    #[test]
+    fn snap_to_ground_0x006a5de0_leaves_a_creature_in_no_area_where_it_is() {
+        assert_eq!(release_at(Vec3::new(4.0, 3.0, 9.0), false), Vec3::new(4.0, 3.0, 9.0));
+    }
+
+    /// In an area, the place's z becomes `GroundHeight` (CALL 0x00685430 at 0x006A5E5D, its answer stored at 0x006A5E62)
+    /// under the creature's own x and y, which are kept.
+    #[test]
+    fn snap_to_ground_0x006a5de0_puts_the_creature_on_the_ground_under_its_x_and_y() {
+        assert_eq!(release_at(Vec3::new(4.0, 3.0, 9.0), true), Vec3::new(4.0, 3.0, 2.0));
+        assert_eq!(release_at(Vec3::new(6.0, -1.0, -5.0), true), Vec3::new(6.0, -1.0, 3.0));
+    }
+
+    /// The ground is asked from the creature's own z (+0x128 stored into the place at 0x006A5E4C), which `GroundHeight`
+    /// answers where it meets nothing: the creature keeps its z.
+    #[test]
+    fn snap_to_ground_0x006a5de0_keeps_the_own_z_where_no_ground_is_met() {
+        assert_eq!(release_at(Vec3::new(12.0, 3.0, 9.0), true), Vec3::new(12.0, 3.0, 9.0));
+    }
+
+    /// The guard against a far ground (0x006A5E77..0x006A5E9B) measures the found ground against the ground cached under
+    /// the creature's own place (`RefreshGroundCache` 0x006954C0): for its own place they are one ground, so a creature far
+    /// above the ground is still put on it, with no ray and no fall back to the cache.
+    #[test]
+    fn snap_to_ground_0x006a5de0_puts_a_creature_far_above_the_ground_on_it() {
+        assert_eq!(release_at(Vec3::new(4.0, 3.0, 500.0), true), Vec3::new(4.0, 3.0, 2.0));
+        assert_eq!(release_at(Vec3::new(4.0, 3.0, -500.0), true), Vec3::new(4.0, 3.0, 2.0));
     }
 
     #[derive(Clone, Default)]
