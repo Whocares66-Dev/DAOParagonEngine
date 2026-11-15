@@ -2579,6 +2579,78 @@ mod tests {
         assert_eq!(SwingPick::default().pick_non_repeating(&made, 3, 2, no_draw), 0);
     }
 
+    /// `CombatAnimTable::PickAnimation` 0x00A3B0D0: the answer is a row filed under the swing's key, its hands all among the
+    /// ones that landed (0x00A3B5F4) and its result the swing's exactly (0x00A3B5FB): a miss plays no hit's row, a main-hand
+    /// swing no off-hand row, and both hands (every creature that does not dual wield) the rows of either.
+    #[test]
+    fn pick_animation_0x00a3b0d0_answers_a_row_of_the_swings_result_and_hands() {
+        let table = crate::swing::CombatAnimTable::new(swing_rows());
+        let picks = |result: i32, mask: u8| -> Vec<i32> {
+            (0..10)
+                .map(|draw| SwingPick::default().pick_non_repeating(&table, result, mask, || draw))
+                .collect()
+        };
+        assert!(picks(3, 1).iter().all(|a| [20, 21].contains(a)), "{:?}", picks(3, 1));
+        assert!(picks(1, 1).iter().all(|a| [10, 11, 12, 13].contains(a)));
+        assert!(picks(1, 2).iter().all(|a| *a == 30));
+        let both = picks(1, 3);
+        assert!(both.iter().all(|a| [10, 11, 12, 13, 30].contains(a)), "{both:?}");
+        assert!(
+            both.contains(&30) && both.contains(&10),
+            "both hands take the rows of either: {both:?}"
+        );
+    }
+
+    /// `PickAnimation` (0x00A3B0D0) packs the result list first and the wield list second (`PackKeyFromLists` 0x00A3A440):
+    /// the hands sit above the result, so hands 1 with result 2 is not hands 2 with result 1.
+    #[test]
+    fn pick_animation_0x00a3b0d0_keys_the_hands_above_the_result() {
+        let row = |wield, result, animation| crate::swing::AnimRow {
+            wield,
+            result,
+            animation,
+        };
+        let table = crate::swing::CombatAnimTable::new(vec![row(1, 2, 40), row(2, 1, 50)]);
+        assert_eq!(SwingPick::default().pick_non_repeating(&table, 2, 1, no_draw), 40);
+        assert_eq!(SwingPick::default().pick_non_repeating(&table, 1, 2, no_draw), 50);
+    }
+
+    /// `PickAnimation` (0x00A3B0D0) hands the key to `PickNonRepeating` (0x00A3B0F1): with two or more rows, the same key
+    /// twice running never answers the row it answered last, whatever `rand()` draws.
+    #[test]
+    fn pick_animation_0x00a3b0d0_never_repeats_the_last_row_for_the_same_key() {
+        let table = crate::swing::CombatAnimTable::new(swing_rows());
+        for (result, mask) in [(1, 1), (3, 1)] {
+            for first in 0..8 {
+                for second in 0..8 {
+                    let mut p = SwingPick::default();
+                    let a = p.pick_non_repeating(&table, result, mask, || first);
+                    let b = p.pick_non_repeating(&table, result, mask, || second);
+                    assert_ne!(a, b, "result {result}, mask {mask}, draws {first} then {second}");
+                }
+            }
+        }
+    }
+
+    /// `PickAnimation` (0x00A3B0D0) passes the attacker's id, and the pick is kept per attacker (the map at +0x50): one
+    /// attacker's swing leaves another's next pick a fresh one, which may be the row the first just played.
+    #[test]
+    fn pick_animation_0x00a3b0d0_keeps_the_last_pick_per_attacker() {
+        let table = crate::swing::CombatAnimTable::new(swing_rows());
+        let (mut one, mut other) = (SwingPick::default(), SwingPick::default());
+        assert_eq!(one.pick_non_repeating(&table, 1, 1, || 2), 12);
+        assert_eq!(
+            other.pick_non_repeating(&table, 1, 1, || 2),
+            12,
+            "a fresh pick, rand() % 4"
+        );
+        assert_ne!(
+            one.pick_non_repeating(&table, 1, 1, || 3),
+            12,
+            "the first still steps past its own"
+        );
+    }
+
     /// `CombatAnimTable::PickNonRepeating` 0x00A3AFE0: a key with one row answers that row with no draw and stores nothing (JBE
     /// at 0x00A3B047), so the pick kept for another key is still there.
     #[test]
