@@ -544,4 +544,60 @@ mod tests {
         c.refresh_codex_updated();
         assert!(!c.updated && c.get_unread_codex_entry_names().is_empty());
     }
+
+    /// A group whose entries have these Updated flags, its own Updated as given.
+    fn group_of(flags: &[bool], updated: bool) -> CodexGroup {
+        CodexGroup {
+            id: 1,
+            name: 0,
+            entries: flags
+                .iter()
+                .enumerate()
+                .map(|(i, &f)| {
+                    let mut e = CodexEntry::new(&format!("cod_{i}"), 0);
+                    e.updated = f;
+                    e
+                })
+                .collect(),
+            updated,
+        }
+    }
+
+    /// One Updated entry makes the group Updated, first, middle or last in its list (0x006EC8D2 sets BL, 0x006EC8EF stores it).
+    #[test]
+    fn refresh_updated_is_set_by_any_updated_entry_wherever_it_sits() {
+        for at in 0..3 {
+            let mut flags = [false; 3];
+            flags[at] = true;
+            let mut g = group_of(&flags, false);
+            g.refresh_updated();
+            assert!(g.updated, "entry {at}");
+        }
+    }
+
+    /// With no entry Updated the group is cleared, even one Updated before: the value starts false (0x006EC88C) and is stored
+    /// whole (0x006EC8EF).
+    #[test]
+    fn refresh_updated_clears_a_group_with_no_updated_entry() {
+        let mut g = group_of(&[false, false], true);
+        g.refresh_updated();
+        assert!(!g.updated);
+    }
+
+    /// An empty group skips the loop (0x006EC8A0) and is left not Updated, whatever it was.
+    #[test]
+    fn refresh_updated_clears_an_empty_group() {
+        let mut g = group_of(&[], true);
+        g.refresh_updated();
+        assert!(!g.updated);
+    }
+
+    /// The refresh only reads the entries' Updated bytes (+0xD4 through GetByte): each entry keeps its own.
+    #[test]
+    fn refresh_updated_leaves_the_entries_flags_alone() {
+        let mut g = group_of(&[true, false, true], false);
+        g.refresh_updated();
+        let flags: Vec<_> = g.entries.iter().map(|e| e.updated).collect();
+        assert_eq!(flags, [true, false, true]);
+    }
 }
