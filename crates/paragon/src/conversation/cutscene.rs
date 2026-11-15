@@ -5699,4 +5699,163 @@ mod tests {
         assert_eq!(step_times(&cut(ANIMATION), &acted, true, 0.1, 0.2), [0.2]);
         assert!(step_times(&cut(HEADTRACKING), &acted, true, 0.1, 0.2).len() > 1);
     }
+
+    /// A scripts double that runs nothing: a bind tells the module of its creature, which these tests do not read.
+    struct NoScripts;
+
+    impl paragon_core::conversation::Scripts for NoScripts {
+        fn run(&mut self, _: &mut paragon_core::World, _: &str, _: u32) -> Result<Option<i32>, String> {
+            Ok(None)
+        }
+
+        fn plot_flag(&mut self, _: &mut paragon_core::World, _: &str, _: i32, _: u32) -> bool {
+            false
+        }
+
+        fn set_plot_flag(&mut self, _: &mut paragon_core::World, _: &str, _: i32, _: bool, _: u32) {}
+
+        fn release_look_at(
+            &mut self,
+            _: &mut paragon_core::World,
+            _: u32,
+        ) -> Option<paragon_core::conversation::ReleaseShown> {
+            None
+        }
+
+        fn deliver_now(&mut self, _: &mut paragon_core::World, _: u32, _: paragon_core::EventData) {}
+    }
+
+    /// Fixture: the mapped creature's appearance row, which only its own entity carries.
+    const FIXTURE_CREATURE_APPEARANCE: i32 = 41;
+    /// Fixture: the mapped creature's gender.
+    const FIXTURE_CREATURE_GENDER: i32 = 2;
+    /// Fixture: the model an actor's own figure is drawn from.
+    const FIXTURE_OWN_MODEL: &str = "own_model";
+
+    /// What a bound cut's actors' appearances are read from, as `EC::Cutscene::Actor::GetAppearanceRecord` (0x007CE5A0) picks
+    /// them. The cut has three actors: one mapped to the area's creature (and naming a model of its own besides), one unmapped
+    /// with a model that plays, one unmapped with nothing to draw. Each actor answers the appearance its entity carries
+    /// ([`crate::world::level::ClipTree`], which `prepare` reads its height from), the template its own figure is drawn from, and
+    /// whether it has an entity at all; the last value is the creature's entity.
+    fn bound_appearances() -> (Vec<(Option<(i32, i32)>, Option<String>, Option<Entity>)>, Entity) {
+        use bevy::ecs::system::RunSystemOnce;
+        let mut ecs = World::new();
+        let mut world = ScriptWorld::default();
+        let area = world.0.add(
+            paragon_core::ObjectType::Area,
+            "area",
+            "area",
+            world.0.module(),
+            Vec3::ZERO.core(),
+        );
+        let object = world.0.add(
+            paragon_core::ObjectType::Creature,
+            "guard",
+            "guard",
+            area,
+            Vec3::ZERO.core(),
+        );
+        let creature = ecs
+            .spawn((
+                ScriptObject(object),
+                Transform::default(),
+                crate::world::level::ClipTree {
+                    appearance: FIXTURE_CREATURE_APPEARANCE,
+                    gender: FIXTURE_CREATURE_GENDER,
+                },
+            ))
+            .id();
+        let plays = || {
+            vec![CutsceneAction {
+                kind_type: ANIMATION,
+                start: 0.0,
+                stop: 1.0,
+                ..Default::default()
+            }]
+        };
+        let cut = Cutscene {
+            actors: vec![
+                CutsceneActor {
+                    id: 1,
+                    mapping_tag: "guard".into(),
+                    model: FIXTURE_OWN_MODEL.into(),
+                    actions: plays(),
+                    ..Default::default()
+                },
+                CutsceneActor {
+                    id: 2,
+                    model: FIXTURE_OWN_MODEL.into(),
+                    actions: plays(),
+                    ..Default::default()
+                },
+                CutsceneActor {
+                    id: 3,
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+        let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
+        let replacements = vec![("guard".to_owned(), object)];
+        let entities: Vec<Option<Entity>> = ecs
+            .run_system_once(
+                move |mut commands: Commands, creatures: Query<(Entity, &ScriptObject, &Transform)>| {
+                    bind(
+                        &mut commands,
+                        &mut playing,
+                        &mut world,
+                        &mut NoScripts,
+                        &replacements,
+                        &creatures,
+                        None,
+                    );
+                    playing.actors.iter().map(|a| a.entity).collect::<Vec<_>>()
+                },
+            )
+            .unwrap();
+        let answers = entities
+            .into_iter()
+            .map(|entity| {
+                let tree = entity
+                    .and_then(|e| ecs.get::<crate::world::level::ClipTree>(e))
+                    .map(|t| (t.appearance, t.gender));
+                let own = entity.and_then(|e| ecs.get::<Figure>(e)).map(|f| f.template.clone());
+                (tree, own, entity)
+            })
+            .collect();
+        (answers, creature)
+    }
+
+    /// `EC::Cutscene::Actor::GetAppearanceRecord` (0x007CE5A0): an actor mapped to an area's creature (+0x1C0 not -1) answers
+    /// that creature's appearance record (the creature's +0x7B0, 0x007CE5BB), never one of a figure of its own, though its
+    /// file names a model.
+    #[test]
+    fn get_appearance_record_0x007ce5a0_a_mapped_actor_answers_its_creatures_appearance() {
+        let (answers, creature) = bound_appearances();
+        let (tree, own, entity) = &answers[0];
+        assert_eq!(*entity, Some(creature));
+        assert_eq!(*tree, Some((FIXTURE_CREATURE_APPEARANCE, FIXTURE_CREATURE_GENDER)));
+        assert_eq!(*own, None, "no figure of its own is made");
+    }
+
+    /// `EC::Cutscene::Actor::GetAppearanceRecord` (0x007CE5A0): an actor with no mapped creature (+0x1C0 is -1) that has a
+    /// figure of its own (+0x1E0 set) answers its own record (the actor's +0x1F0, 0x007CE5CB): the figure drawn from its own
+    /// model, not the area's creature.
+    #[test]
+    fn get_appearance_record_0x007ce5a0_an_unmapped_actor_answers_its_own_figures_appearance() {
+        let (answers, creature) = bound_appearances();
+        let (tree, own, entity) = &answers[1];
+        assert!(entity.is_some_and(|e| e != creature));
+        assert_eq!(own.as_deref(), Some(FIXTURE_OWN_MODEL));
+        assert_ne!(*tree, Some((FIXTURE_CREATURE_APPEARANCE, FIXTURE_CREATURE_GENDER)));
+    }
+
+    /// `EC::Cutscene::Actor::GetAppearanceRecord` (0x007CE5A0): an actor with neither a mapped creature nor a figure of its
+    /// own answers no record (0x007CE5D2), and `GetHeight` (0x007CE5E0) then gives [`DEFAULT_HEIGHT`].
+    #[test]
+    fn get_appearance_record_0x007ce5a0_an_actor_with_neither_answers_no_record() {
+        let (answers, _) = bound_appearances();
+        assert_eq!(answers[2], (None, None, None));
+        assert_eq!(Acted::default().height.unwrap_or(DEFAULT_HEIGHT), DEFAULT_HEIGHT);
+    }
 }
