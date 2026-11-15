@@ -1433,6 +1433,31 @@ mod tests {
         assert!(bound(&world, entity).is_empty());
     }
 
+    /// UpdateWeights 0x008143A7-0x008143B5: the weight tested is the one the frame's step leaves, so a clip from no weight
+    /// is bound the first frame it fades in.
+    #[test]
+    fn a_clip_is_bound_the_frame_its_weight_steps_above_zero() {
+        let channels = [(0, tag::TRANSLATION)];
+        let (mut world, entity) = world_playing([None, keyed(&channels), None, None], IMPACT, 0.0);
+        step_clocks(&mut world);
+        frame(&mut world);
+        assert_eq!(effect_of(&world, entity).weight, BLEND_RATE * STEP);
+        assert_eq!(bound(&world, entity), channels);
+    }
+
+    /// UpdateWeights 0x00814394-0x0081439B: an entry not active is neither stepped nor bound; an unstarted effect (the
+    /// exe's phase 0) has no clip playing, so its weight stands and none of its channels is bound.
+    #[test]
+    fn an_unstarted_effect_steps_no_weight_and_binds_nothing() {
+        let channels = [(0, tag::TRANSLATION)];
+        let (mut world, entity) = world_playing([keyed(&channels), keyed(&channels), None, None], CAST, 0.5);
+        world.get_mut::<VisualEffect>(entity).unwrap().hold = true;
+        step_clocks(&mut world);
+        frame(&mut world);
+        assert_eq!(effect_of(&world, entity).weight, 0.5);
+        assert!(bound(&world, entity).is_empty());
+    }
+
     /// AcquireTrackRow 0x0054D48F: the entry's row is set, so the next frames (0x008143C2) bind it no more.
     #[test]
     fn a_bound_clip_is_bound_once() {
