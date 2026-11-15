@@ -4342,6 +4342,22 @@ mod tests {
         assert_eq!(w.health_of(c), 30);
     }
 
+    /// `CreaturePropertyDepletable::SetMinimumCurrent` (0x0079C490): only the minimum is stored (`FSTP [ECX + 0x78]` at
+    /// 0x0079C494), so a current already below the new minimum of 1 stays below it; only a later set of the current is
+    /// clamped up to it.
+    #[test]
+    fn set_minimum_current_0x0079c490_a_current_below_the_new_minimum_stays_until_set() {
+        let mut w = World::default();
+        let c = health_thirty_of_fifty(&mut w);
+        assert_eq!(set_health_current(&mut w, c, 0.0), 0.0);
+        call(&mut w, c, ENGINE_SET_IMMORTAL, &[O(c), I(1)]);
+        assert_eq!(
+            crate::world::properties::property_current(&w, c, crate::combat::HEALTH),
+            0.0
+        );
+        assert_eq!(set_health_current(&mut w, c, 0.0), 1.0);
+    }
+
     /// Runs Engine_SetImmortal with `args` as a script's ACTION does; whether the run failed.
     fn set_immortal_fails(w: &mut World, caller: u32, args: &[Value]) -> bool {
         use crate::vm::machine::{Machine, Op, Script};
