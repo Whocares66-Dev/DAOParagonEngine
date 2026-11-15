@@ -283,6 +283,16 @@ impl Tree {
         }
     }
 
+    /// `DragonAgeGUISystem::PopFullScreen` (0x0060F1E0): with the full-screen stack (+0x1E4: the base screen, then those
+    /// pushed over it) not empty, its top is closed (`CloseScene`, slot 0x38) and taken off, and the one under it is on top
+    /// again; an empty stack is left as it is. The close is the top's `FinishScene`, told through `closing` before this
+    /// pop takes it away.
+    pub fn pop_full_screen(&mut self) {
+        if self.pushed.pop().is_none() {
+            self.screen = Screen::None;
+        }
+    }
+
     /// GameModeGUI's leave (0x007188C0) popping every full-screen screen (the GUI's slot 0x40), behind the mode's byte
     /// +0x95: the enter sets it (0x0071880C), and GameModeLoading clears it (0x006C60A8, in 0x006C6060) when the world map
     /// serves as the loading screen (loading kinds 4, 5 and 7), so a travel's map stays up (DAOLib dev/GUI.md, c9091d3).
@@ -680,6 +690,65 @@ mod tests {
         }
         let t = hud(GameMode::Explore);
         assert!(t.screen_open("notifications") && t.screen_open("floatylayer"));
+    }
+
+    /// `PopFullScreen` (0x0060F1E0): the stack's top alone is taken off (`Back` of +0x1E4, then the end moved down by one,
+    /// 0x0060F227); the one under it is on top again and the rest stays, in order.
+    #[test]
+    fn pop_full_screen_0x0060f1e0_takes_off_the_top_alone() {
+        let mut t = Tree {
+            screen: Screen::MainMenu,
+            pushed: vec![Screen::SaveLoad, Screen::Options],
+            ..Tree::default()
+        };
+        t.pop_full_screen();
+        assert_eq!((t.screen, t.pushed.clone()), (Screen::MainMenu, vec![Screen::SaveLoad]));
+        assert_eq!(t.top(), Screen::SaveLoad);
+        assert!(!t.up(Screen::Options));
+        t.pop_full_screen();
+        assert_eq!((t.screen, t.pushed.clone()), (Screen::MainMenu, vec![]));
+        assert_eq!(t.top(), Screen::MainMenu);
+    }
+
+    /// `PopFullScreen` (0x0060F1E0) of a stack of one leaves it empty: no full-screen screen up.
+    #[test]
+    fn pop_full_screen_0x0060f1e0_the_last_pop_empties_the_stack() {
+        let mut t = Tree {
+            screen: Screen::MainMenu,
+            ..Tree::default()
+        };
+        t.pop_full_screen();
+        assert_eq!(t.screen, Screen::None);
+        assert!(t.pushed.is_empty());
+        assert!(!t.any_screen());
+    }
+
+    /// `PopFullScreen` (0x0060F1E0) of an empty stack (the size tests at 0x0060F1F3 and 0x0060F1FD) does nothing.
+    #[test]
+    fn pop_full_screen_0x0060f1e0_an_empty_stack_is_left_as_it_is() {
+        let mut t = Tree::default();
+        assert!(!t.any_screen());
+        t.pop_full_screen();
+        t.pop_full_screen();
+        assert_eq!(t.screen, Screen::None);
+        assert!(t.pushed.is_empty());
+        assert!(!t.any_screen());
+    }
+
+    /// A hide of the top by name (`HideAndUnstack` 0x0060FAC0) closes it through `closing`, the stack untouched until the pop:
+    /// then the top alone goes, the screen under it up again.
+    #[test]
+    fn pop_full_screen_0x0060f1e0_after_the_tops_hide_takes_it_off() {
+        let mut t = Tree {
+            screen: Screen::MainMenu,
+            pushed: vec![Screen::SaveLoad],
+            ..Tree::default()
+        };
+        t.handle_message_hide_gui_screen_message(Screen::SaveLoad.name());
+        assert!(t.closing);
+        assert_eq!(t.top(), Screen::SaveLoad, "still on the stack while told it closes");
+        t.pop_full_screen();
+        assert_eq!((t.screen, t.pushed.clone()), (Screen::MainMenu, vec![]));
     }
 
     /// `OnGameModeChanged` (0x0060BC60) run on an interface in `mode` with the screens as given: the HUD and whether it

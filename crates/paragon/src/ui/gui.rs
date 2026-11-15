@@ -5572,9 +5572,7 @@ fn actions(
     if was_finished && tree.0.lock().unwrap().finished {
         let mut tree = tree.0.lock().unwrap();
         // The top one goes; what is under it (the Escape menu under the save screen) shows again.
-        if tree.pushed.pop().is_none() {
-            tree.screen = Screen::None;
-        }
+        tree.pop_full_screen();
         tree.closing = false;
         tree.finished = false;
     }
@@ -6241,7 +6239,7 @@ mod tests {
         assert!(t.closing, "the top screen is closed");
         assert_eq!(t.top(), Screen::SaveLoad, "told its FinishScene before it goes");
         // Its movie told, the frame's pop (`actions`): what was under it is on top.
-        t.pushed.pop();
+        t.pop_full_screen();
         t.closing = false;
         assert_eq!(t.top(), Screen::MainMenu);
     }
