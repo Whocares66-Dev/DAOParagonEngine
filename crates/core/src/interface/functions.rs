@@ -1412,14 +1412,15 @@ impl Functions<'_> {
                 m.push(Value::Int(1));
             }
             // CreatePool (0x006598D0, DAOLib dev/script_commands/objects.md): the pool in the area of the controlled
-            // creature (`Functions::create_pool`).
+            // creature (`Functions::create_pool`). A failed pop fails the command (-639, 0x00659937); with no controlled
+            // creature, or one whose area is no area, `CCArea::CreatePool` is not called and the script gets FALSE
+            // (`JZ` at 0x00659965).
             CREATE_POOL => {
                 let template = m.stack_pop_resource()?; // StackPopResource, 0x0065991D
-                let size = m.pop_int()?;
-                let area = crate::party::controlled(self.world);
-                let area = self.world.get(area).map_or(0, |c| c.area);
-                let made = self.create_pool(area, &template, size);
-                m.push(Value::Int(made.into()));
+                let size = m.pop_int()?; // StackPopInteger, 0x0065994D
+                let area = crate::party::get_controlled_creature_area(self.world); // CALL 0x005D6B30 at 0x0065995C
+                let made = area.is_some_and(|area| self.create_pool(area, &template, size)); // CALL 0x00687410 at 0x00659981
+                m.push(Value::Int(made.into())); // StackPushInteger, 0x00659992
             }
             // ShowTutorial 0x00651780: handler (DAOLib dev/script_commands)
             SHOW_TUTORIAL => {
@@ -1612,6 +1613,117 @@ pub(crate) fn arity(command: u16) -> Option<u8> {
         ADD_GENERAL_SCOREBOARD_ENTRY => 6,
         _ => return None,
     })
+}
+
+/// `ScriptCommand::CREATEPOOL` (0x006598D0): the template resource and the size popped, the pool asked of the controlled
+/// creature's area (`CCArea::CreatePool` 0x00687410), its answer pushed.
+#[cfg(test)]
+mod create_pool_tests {
+    use std::sync::Arc;
+
+    use crate::Value::{Float as F, Int as I};
+    use crate::interface::GameMode;
+    use crate::test_support::world;
+    use crate::vm::commands::CREATE_POOL;
+    use crate::world::pool::EMPTY_SLOT;
+    use crate::{Functions, Machine, ObjectType, Op, Script, Value, World};
+
+    /// CreatePool run by the hero with `args`: its result and what it leaves on the stack.
+    fn run(w: &mut World, args: &[Value]) -> (Result<(), String>, Vec<Value>) {
+        let mut ops: Vec<Op> = args.iter().rev().cloned().map(Op::Const).collect();
+        ops.push(Op::Action {
+            command: CREATE_POOL,
+            args: args.len() as u8,
+        });
+        ops.push(Op::Retn);
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        machine.caller = w.hero();
+        let ran = machine
+            .run(&script, &mut Functions::new(w))
+            .map(|_| ())
+            .map_err(|e| e.to_string());
+        (ran, machine.stack().to_vec())
+    }
+
+    fn res(name: &str) -> Value {
+        Value::Resource(name.into())
+    }
+
+    /// A top cell that is no resource fails the command (StackPopResource at 0x0065991D, -639 at 0x00659937): no pool.
+    #[test]
+    fn create_pool_0x006598d0_fails_on_a_template_that_is_no_resource() {
+        let (mut w, area) = world();
+        w.interface.game_mode = GameMode::Loading;
+        let (ran, _) = run(&mut w, &[Value::String("wolf.utc".into()), I(3)]);
+        assert!(ran.is_err());
+        assert_eq!(w.pool(area, "wolf.utc"), None);
+    }
+
+    /// The resource comes first, the size under it; a size that is no int fails the command (JZ at 0x00659954): no pool.
+    #[test]
+    fn create_pool_0x006598d0_fails_on_a_size_that_is_no_int() {
+        let (mut w, area) = world();
+        w.interface.game_mode = GameMode::Loading;
+        let (ran, _) = run(&mut w, &[res("wolf.utc"), F(3.0)]);
+        assert!(ran.is_err());
+        assert_eq!(w.pool(area, "wolf.utc"), None);
+        let (ran, _) = run(&mut w, &[I(3), res("wolf.utc")]);
+        assert!(ran.is_err(), "the resource is popped first");
+        assert_eq!(w.pool(area, "wolf.utc"), None);
+    }
+
+    /// No controlled creature, or one whose area is no area (`GetControlledCreatureArea` 0x005D6B30 null, JZ at 0x00659965):
+    /// CCArea::CreatePool is not called and FALSE is pushed, even in the loading mode.
+    #[test]
+    fn create_pool_0x006598d0_pushes_false_without_a_controlled_creatures_area() {
+        let (mut w, area) = world();
+        w.interface.game_mode = GameMode::Loading;
+        let hero = w.hero();
+        w.party_state.selection.clear();
+        let (ran, stack) = run(&mut w, &[res("wolf.utc"), I(3)]);
+        assert!(ran.is_ok());
+        assert_eq!(stack, [I(0)]);
+        assert_eq!(w.pool(area, "wolf.utc"), None);
+
+        w.party_state.selection = vec![hero];
+        let module = w.module();
+        w.get_mut(hero).unwrap().area = module; // an object that is no area
+        assert_ne!(w.get(module).map(|o| o.kind), Some(ObjectType::Area));
+        let (ran, stack) = run(&mut w, &[res("wolf.utc"), I(3)]);
+        assert!(ran.is_ok());
+        assert_eq!(stack, [I(0)]);
+        assert_eq!(w.pool(module, "wolf.utc"), None);
+        assert_eq!(w.pool(area, "wolf.utc"), None);
+    }
+
+    /// With the controlled creature in an area the pool is opened there, `size` slots empty, and CreatePool's answer pushed:
+    /// TRUE the first time, FALSE for a template already pooled (0x00687410), and nothing in another area.
+    #[test]
+    fn create_pool_0x006598d0_opens_the_pool_in_the_controlled_creatures_area() {
+        let (mut w, area) = world();
+        let other = w.add(ObjectType::Area, "b", "b", w.module(), crate::math::Vec3::ZERO);
+        w.interface.game_mode = GameMode::Loading;
+        let (ran, stack) = run(&mut w, &[res("wolf.utc"), I(3)]);
+        assert!(ran.is_ok());
+        assert_eq!(stack, [I(1)]);
+        assert_eq!(w.pool(area, "wolf.utc"), Some(&[EMPTY_SLOT; 3][..]));
+        assert_eq!(w.pool(other, "wolf.utc"), None);
+        let (_, stack) = run(&mut w, &[res("wolf.utc"), I(3)]);
+        assert_eq!(stack, [I(0)], "that pool exists");
+    }
+
+    /// CreatePool's refusals come back as FALSE: outside the loading mode, and for a size outside 1 to 50 (0x00687410).
+    #[test]
+    fn create_pool_0x006598d0_pushes_create_pools_refusal() {
+        let (mut w, area) = world();
+        let (_, stack) = run(&mut w, &[res("wolf.utc"), I(3)]);
+        assert_eq!(stack, [I(0)], "not the loading mode");
+        w.interface.game_mode = GameMode::Loading;
+        let (_, stack) = run(&mut w, &[res("wolf.utc"), I(51)]);
+        assert_eq!(stack, [I(0)]);
+        assert_eq!(w.pool(area, "wolf.utc"), None);
+    }
 }
 
 /// The atmosphere commands (`ScriptCommand::SETATMOSPHERE` 0x00664A10, `SETATMOSPHERE_RGB` 0x00664D60, `RESETATMOSPHERE`
