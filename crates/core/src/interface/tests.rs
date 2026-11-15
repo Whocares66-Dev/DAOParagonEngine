@@ -4749,6 +4749,78 @@ fn increment_achievement_count_by_id_takes_a_target_of_1_without_unlocked_at() {
     );
 }
 
+/// GetStat (0x00652050) with the cells as given, under its two arguments, over a world of its own: the run's result, the
+/// stack it leaves and the world after.
+fn get_stat_over_cells(cells: &[Value]) -> (bool, Vec<Value>, World) {
+    let mut world = World::default();
+    let mut ops: Vec<Op> = cells.iter().cloned().map(Op::Const).collect();
+    ops.push(Op::Action {
+        command: crate::vm::commands::GET_ONLINE_STATISTIC,
+        args: 2,
+    });
+    ops.push(Op::Retn);
+    let mut machine = Machine::default();
+    let ok = machine
+        .run(
+            &Arc::new(Script::assemble("test", ops)),
+            &mut Functions::new(&mut world),
+        )
+        .is_ok();
+    let stack = machine.stack().to_vec();
+    (ok, stack, world)
+}
+
+/// The string is popped first (StackPopString at 0x0065209A), the int second (StackPopInteger at 0x006520C9), nothing
+/// more: the cell beneath the two stays, under the one answer.
+#[test]
+fn get_stat_0x00652050_pops_the_string_then_the_int_alone() {
+    let (ok, stack, _) = get_stat_over_cells(&[Value::Int(9), Value::Int(3), Value::String("kills".into())]);
+    assert!(ok);
+    assert_eq!(stack, [Value::Int(9), Value::Float(0.0)]);
+}
+
+/// A first cell that is no string (an int, a resource) or an empty stack returns -0x27F (`JNZ` at 0x006520A1): the
+/// script fails and nothing is pushed.
+#[test]
+fn get_stat_0x00652050_fails_the_script_when_the_string_pop_fails() {
+    for cells in [
+        vec![],
+        vec![Value::String("kills".into()), Value::Int(3)],
+        vec![Value::Int(3), Value::Resource("kills".into())],
+    ] {
+        let (ok, stack, _) = get_stat_over_cells(&cells);
+        assert!(!ok, "cells {cells:?}");
+        assert!(!stack.contains(&Value::Float(0.0)), "cells {cells:?}");
+    }
+}
+
+/// A second cell that is no int, or none at all, returns -0x27F (`JZ` at 0x006520D0): the script fails, nothing pushed.
+#[test]
+fn get_stat_0x00652050_fails_the_script_when_the_int_pop_fails() {
+    for cells in [
+        vec![Value::String("kills".into())],
+        vec![Value::String("x".into()), Value::String("kills".into())],
+        vec![Value::Float(3.0), Value::String("kills".into())],
+    ] {
+        let (ok, stack, _) = get_stat_over_cells(&cells);
+        assert!(!ok, "cells {cells:?}");
+        assert!(!stack.contains(&Value::Float(0.0)), "cells {cells:?}");
+    }
+}
+
+/// Whatever the name and the int, the answer is the one float 0.0 (`FLDZ` at 0x00652110, StackPushFloat at 0x0065211C):
+/// the online request (0x00480980) puts nothing in it, and no achievement state changes.
+#[test]
+fn get_stat_0x00652050_answers_0_whatever_it_is_asked() {
+    for (stat, n) in [("kills", 0), ("", -1), ("gold", 1000)] {
+        let (ok, stack, world) = get_stat_over_cells(&[Value::Int(n), Value::String(stat.into())]);
+        assert!(ok);
+        assert_eq!(stack, [Value::Float(0.0)], "{stat} {n}");
+        assert!(world.interface.achievement_counts.is_empty());
+        assert!(world.interface.achievements.is_empty());
+    }
+}
+
 /// IncrementAchievementCountByID (0x00651E20) with the cells as given, under its two arguments: the run's result and the
 /// stack it leaves.
 fn increment_over_cells(world: &mut World, table: &OfflineAchievements, cells: &[Value]) -> (bool, Vec<Value>) {
