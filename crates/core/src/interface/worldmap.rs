@@ -1154,6 +1154,89 @@ mod tests {
         assert!(p.activated && !p.flash);
     }
 
+    /// 0x0066DA2C: a never-active pin that is not active, set active, is marked as having been active.
+    #[test]
+    fn set_status_0x0066da00_first_activation_marks_the_pin() {
+        let (mut w, _, _, lothering) = world();
+        assert!(!w.interface.world_map.pins[&lothering].activated);
+        w.set_world_map_location_status(lothering, LOCATION_ACTIVE, false);
+        let p = &w.interface.world_map.pins[&lothering];
+        assert!(p.activated);
+        assert_eq!(p.status, LOCATION_ACTIVE);
+    }
+
+    /// 0x0066DA44..0x0066DA46: on the first activation without the flag, the flash (+0x1A8) is set to 1.
+    #[test]
+    fn set_status_0x0066da00_first_activation_flashes() {
+        let (mut w, _, _, lothering) = world();
+        assert!(!w.interface.world_map.pins[&lothering].flash);
+        w.set_world_map_location_status(lothering, LOCATION_ACTIVE, false);
+        assert!(w.interface.world_map.pins[&lothering].flash);
+    }
+
+    /// 0x0066DA2C before the JNZ at 0x0066DA33: with the flag the pin is still marked, and its flash is left as it was.
+    #[test]
+    fn set_status_0x0066da00_suppressed_flash_still_marks_and_leaves_the_flash() {
+        let (mut w, _, _, lothering) = world();
+        w.set_world_map_location_status(lothering, LOCATION_ACTIVE, true);
+        let p = &w.interface.world_map.pins[&lothering];
+        assert!(p.activated && !p.flash, "marked, not flashed");
+
+        let (mut w, _, _, lothering) = world();
+        w.interface.world_map.pins.get_mut(&lothering).unwrap().flash = true;
+        w.set_world_map_location_status(lothering, LOCATION_ACTIVE, true);
+        let p = &w.interface.world_map.pins[&lothering];
+        assert!(p.activated && p.flash, "an on flash is not cleared");
+    }
+
+    /// 0x0066DA10, 0x0066DA20, 0x0066DA25: no mark and no flash for a pin already marked, a pin already active, or a status
+    /// other than active.
+    #[test]
+    fn set_status_0x0066da00_no_flash_unless_first_activation() {
+        // Already marked, not active: set active, no flash.
+        let (mut w, _, _, lothering) = world();
+        w.interface.world_map.pins.get_mut(&lothering).unwrap().activated = true;
+        w.set_world_map_location_status(lothering, LOCATION_ACTIVE, false);
+        let p = &w.interface.world_map.pins[&lothering];
+        assert_eq!((p.status, p.flash), (LOCATION_ACTIVE, false));
+
+        // Already active but never marked: set active again, neither marked nor flashed.
+        let (mut w, _, camp, _) = world();
+        assert!(!w.interface.world_map.pins[&camp].activated);
+        w.set_world_map_location_status(camp, LOCATION_ACTIVE, false);
+        let p = &w.interface.world_map.pins[&camp];
+        assert!(!p.activated && !p.flash);
+
+        // A status other than active: neither marked nor flashed, but the status is set.
+        let (mut w, _, _, lothering) = world();
+        w.set_world_map_location_status(lothering, 3, false);
+        let p = &w.interface.world_map.pins[&lothering];
+        assert!(!p.activated && !p.flash);
+        assert_eq!(p.status, 3);
+    }
+
+    /// 0x0066DA68 and the setter at 0x0066DA88: a changed status keeps the one before as the previous status.
+    #[test]
+    fn set_status_0x0066da00_a_change_keeps_the_previous_status() {
+        let (mut w, _, camp, _) = world();
+        w.set_world_map_location_status(camp, 3, false);
+        let p = &w.interface.world_map.pins[&camp];
+        assert_eq!((p.status, p.previous), (3, LOCATION_ACTIVE));
+        w.set_world_map_location_status(camp, LOCATION_NOT_ACTIVE, false);
+        let p = &w.interface.world_map.pins[&camp];
+        assert_eq!((p.status, p.previous), (LOCATION_NOT_ACTIVE, 3));
+    }
+
+    /// The JZ at 0x0066DA57: the same status again changes neither the status nor the previous one.
+    #[test]
+    fn set_status_0x0066da00_the_same_status_keeps_the_previous() {
+        let (mut w, _, camp, _) = world();
+        w.interface.world_map.pins.get_mut(&camp).unwrap().previous = 7;
+        w.set_world_map_location_status(camp, LOCATION_ACTIVE, false);
+        let p = &w.interface.world_map.pins[&camp];
+        assert_eq!((p.status, p.previous), (LOCATION_ACTIVE, 7));
+    }
+
     #[test]
     fn the_commands_set_the_pins_and_the_primary_map() {
         let (mut w, map, camp, lothering) = world();
