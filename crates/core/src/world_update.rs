@@ -615,6 +615,108 @@ mod tests {
         assert_eq!(turn_of(&w, c), None);
     }
 
+    /// `CCCreature::Update` (0x006BE4B0) returns at its head for a conversation's participant (0x006BE51C), before its
+    /// `ObjectTimer` is read (0x006BE58D): none of its update runs, its step included, while it is one, and its first update
+    /// after is given all the time since its last (0x006BE59A, `[ObjectTimer+8]`), which its heartbeat counts (0x006BE89C).
+    #[test]
+    fn update_0x006be4b0_a_participant_runs_nothing_and_is_given_all_its_time_after() {
+        let mut w = World::default();
+        w.slice.set_clock(|| 0);
+        let c = creature(&mut w, "c", 1);
+        w.get_mut(c).unwrap().creature.heartbeat = Some(1000.0);
+        let frame = |w: &mut World, ms: f32| {
+            let mut stepped = false;
+            let mut f = Functions::new(w);
+            update_creatures(&mut f, ms, false, &OpenHost, &mut |_, id| stepped |= id == c);
+            stepped
+        };
+        // The first update only sets the timer.
+        assert!(frame(&mut w, 100.0));
+        w.frozen.insert(c);
+        for _ in 0..3 {
+            assert!(!frame(&mut w, 100.0), "a participant's step does not run");
+            assert_eq!(w.get(c).unwrap().creature.timers.heartbeat_s, 0.0);
+        }
+        w.frozen.remove(&c);
+        assert!(frame(&mut w, 100.0));
+        let counted = w.get(c).unwrap().creature.timers.heartbeat_s;
+        assert!((counted - 0.4).abs() < 1e-4, "{counted}");
+    }
+
+    /// The heartbeat (0x006BE889) is outside the Combatant (0x006BE786) and statue (0x006BE7A9) blocks: a statue and a
+    /// non-combatant count it too. With the interval (+0xC98) above 0, the update's seconds are added to +0xC9C and, strictly
+    /// past the interval (0x006BE8BA), HEARTBEAT2 (0x51, 0x006BE904) is queued with float 0 the sum (0x006BE90B), the creature
+    /// its creator and target, and the sum reset to 0 (0x006BE946).
+    #[test]
+    fn update_0x006be4b0_a_statue_and_a_non_combatant_beat_with_the_sum_as_float_0() {
+        let mut w = World::default();
+        w.slice.set_clock(|| 0);
+        let statue = creature(&mut w, "s", 1);
+        let idle = creature(&mut w, "n", 1);
+        w.get_mut(statue).unwrap().state.insert("statue", 1);
+        w.get_mut(idle).unwrap().state.insert("combatant", 1);
+        for c in [statue, idle] {
+            w.get_mut(c).unwrap().creature.heartbeat = Some(0.05);
+        }
+        for ms in [16.0, 100.0] {
+            let mut f = Functions::new(&mut w);
+            update_creatures(&mut f, ms, false, &OpenHost, &mut |_, _| {});
+        }
+        let beats: Vec<_> = w
+            .take_due_events_for_test()
+            .into_iter()
+            .filter(|e| e.kind == crate::creature_update::HEARTBEAT2)
+            .collect();
+        for c in [statue, idle] {
+            let e = beats.iter().find(|e| e.creator == c).expect("beat");
+            assert_eq!(e.target, c);
+            assert_eq!(e.floats, [crate::ai_slice::secs_of_ms(100.0)]);
+            assert_eq!(w.get(c).unwrap().creature.timers.heartbeat_s, 0.0);
+        }
+    }
+
+    /// At exactly the interval the heartbeat does not beat (0x006BE8C1 `JP` past it when the interval is not below the sum),
+    /// and an interval of 0 counts nothing (0x006BE896).
+    #[test]
+    fn update_0x006be4b0_the_heartbeat_beats_only_strictly_past_a_positive_interval() {
+        let mut w = World::default();
+        w.slice.set_clock(|| 0);
+        let at = creature(&mut w, "a", 1);
+        let off = creature(&mut w, "o", 1);
+        w.get_mut(at).unwrap().creature.heartbeat = Some(crate::ai_slice::secs_of_ms(250.0));
+        w.get_mut(off).unwrap().creature.heartbeat = Some(0.0);
+        for ms in [16.0, 250.0] {
+            let mut f = Functions::new(&mut w);
+            update_creatures(&mut f, ms, false, &OpenHost, &mut |_, _| {});
+        }
+        assert!(
+            !w.take_due_events_for_test()
+                .iter()
+                .any(|e| e.kind == crate::creature_update::HEARTBEAT2)
+        );
+        assert_eq!(w.get(off).unwrap().creature.timers.heartbeat_s, 0.0);
+    }
+
+    /// The commands' step (`StepCommands`, 0x006BE958) is the update's last call, after the heartbeat (0x006BE889): at the
+    /// step the heartbeat has counted this update's seconds.
+    #[test]
+    fn update_0x006be4b0_the_step_runs_after_the_heartbeat() {
+        let mut w = World::default();
+        w.slice.set_clock(|| 0);
+        let c = creature(&mut w, "c", 1);
+        w.get_mut(c).unwrap().creature.heartbeat = Some(1000.0);
+        let mut seen = Vec::new();
+        for ms in [16.0, 100.0] {
+            let mut f = Functions::new(&mut w);
+            update_creatures(&mut f, ms, false, &OpenHost, &mut |f, id| {
+                if id == c {
+                    seen.push(f.world.get(c).unwrap().creature.timers.heartbeat_s);
+                }
+            });
+        }
+        assert_eq!(seen, [0.0, crate::ai_slice::secs_of_ms(100.0)]);
+    }
+
     /// With no turn nothing of the update runs, its step included: an inactive creature's step is never called
     /// (0x006BE4D9 jumps past `StepCommands`, 0x006BE958).
     #[test]
