@@ -1295,6 +1295,32 @@ fn ability_is_injury_0x00651850_asked_only_with_ignore_injuries() {
     assert!(left_after_remove_all(&[500_050, 500_001, 7], false).is_empty());
 }
 
+/// Both flags (0x00673B75 and 0x00673BAC push into one vector, ANDed by `MatchesAll` 0x00A64770): an effect goes only when it
+/// is no injury and its type's IgnoreDeath is 0; an injury stays, and so does a type that ignores death.
+#[test]
+fn remove_all_effects_0x00673ab0_both_flags_must_let_an_effect_go() {
+    let mut w = World::default();
+    let c = creature(&mut w, "");
+    w.get_mut(c).unwrap().effects = vec![
+        held(1013, DURATION_PERMANENT, 500_050, c, 1),
+        held(1014, DURATION_PERMANENT, 7, c, 2),
+        held(1013, DURATION_PERMANENT, 7, c, 3),
+        held(1014, DURATION_PERMANENT, 500_050, c, 4),
+    ];
+    let ops = vec![
+        Op::Const(Value::Int(1)),
+        Op::Const(Value::Int(1)),
+        Op::Const(Value::Object(c)),
+        Op::Action {
+            command: crate::vm::commands::REMOVE_ALL_EFFECTS,
+            args: 3,
+        },
+        Op::Retn,
+    ];
+    run_with_data(&mut w, c, ops, Some(&IgnoreDeathRows));
+    assert_eq!(effect_on(&w, c).iter().map(|e| e.id).collect::<Vec<_>>(), [1, 2, 4]);
+}
+
 #[test]
 fn at_a_location_on_its_area() {
     let mut w = World::default();

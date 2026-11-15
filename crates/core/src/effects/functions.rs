@@ -4658,4 +4658,151 @@ mod tests {
             assert_eq!(ids(&w, c), [1]);
         }
     }
+
+    mod remove_all_effects {
+        use super::super::super::{
+            DURATION_DEATH, DURATION_EQUIPPED, DURATION_INNATE, DURATION_PERMANENT, DURATION_TEMPORARY,
+        };
+        use crate::Value::{Int as I, Object as O};
+        use crate::math::Vec3;
+        use crate::script_commands::REMOVE_ALL_EFFECTS;
+        use crate::test_support::{call, creature, world};
+        use crate::{EffectData, OBJECT_INVALID};
+
+        /// Fixture: an ability inside the injury range (500001..=500099, `AbilityIsInjury` 0x00651850).
+        const INJURY: i32 = 500_050;
+
+        fn with(id: i32, ability: i32, duration_type: i32) -> EffectData {
+            EffectData {
+                id,
+                kind: 1013,
+                ability,
+                duration_type,
+                ..EffectData::default()
+            }
+        }
+
+        fn ids(w: &crate::World, o: u32) -> Vec<i32> {
+            w.get(o).unwrap().effects.iter().map(|e| e.id).collect()
+        }
+
+        /// The object popped first (0x00673ADF), bIgnoreInjuries second (0x00673B13), bDeath third (0x00673B2F); nothing
+        /// pushed. With no tables bDeath removes all, so only the second argument spares the injury.
+        #[test]
+        fn remove_all_effects_0x00673ab0_pops_object_then_ignore_injuries_then_death() {
+            let (mut w, area) = world();
+            let c = creature(&mut w, area, 0, Vec3::ZERO);
+            w.get_mut(c).unwrap().effects = vec![with(1, INJURY, DURATION_PERMANENT), with(2, 7, DURATION_PERMANENT)];
+            assert!(call(&mut w, c, REMOVE_ALL_EFFECTS, &[O(c), I(1), I(0)]).is_empty());
+            assert_eq!(ids(&w, c), [1], "the second argument is bIgnoreInjuries");
+            w.get_mut(c).unwrap().effects = vec![with(1, INJURY, DURATION_PERMANENT), with(2, 7, DURATION_PERMANENT)];
+            assert!(call(&mut w, c, REMOVE_ALL_EFFECTS, &[O(c), I(0), I(1)]).is_empty());
+            assert!(ids(&w, c).is_empty(), "the third argument is bDeath");
+        }
+
+        /// No flags: the empty matcher vector, and RemoveMatchingEffects' flag 0 (PUSH 0 at 0x00673BB1) alone: every
+        /// temporary and permanent effect goes, whatever its ability.
+        #[test]
+        fn remove_all_effects_0x00673ab0_without_flags_removes_every_unprotected_effect() {
+            let (mut w, area) = world();
+            let c = creature(&mut w, area, 0, Vec3::ZERO);
+            w.get_mut(c).unwrap().effects = vec![
+                with(1, 0, DURATION_TEMPORARY),
+                with(2, INJURY, DURATION_PERMANENT),
+                with(3, -1, DURATION_PERMANENT),
+            ];
+            call(&mut w, c, REMOVE_ALL_EFFECTS, &[O(c), I(0), I(0)]);
+            assert!(ids(&w, c).is_empty());
+        }
+
+        /// RemoveMatchingEffects with flag 0 (0x007A0CA2-0x007A0D0C): equipped, innate and death effects stay under any flags.
+        #[test]
+        fn remove_all_effects_0x00673ab0_protected_durations_stay_under_any_flags() {
+            for (ignore_injuries, death) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                let (mut w, area) = world();
+                let c = creature(&mut w, area, 0, Vec3::ZERO);
+                w.get_mut(c).unwrap().effects = vec![
+                    with(1, 7, DURATION_TEMPORARY),
+                    with(2, 7, DURATION_EQUIPPED),
+                    with(3, 7, DURATION_INNATE),
+                    with(4, 7, DURATION_DEATH),
+                    with(5, 7, DURATION_PERMANENT),
+                ];
+                call(&mut w, c, REMOVE_ALL_EFFECTS, &[O(c), I(ignore_injuries), I(death)]);
+                assert_eq!(ids(&w, c), [2, 3, 4], "flags ({ignore_injuries}, {death})");
+            }
+        }
+
+        /// `AbilityIsInjury` pushed with expected byte 1 (0x00673BA7): with bIgnoreInjuries an injury stays, the rest go;
+        /// any non-zero value is the flag (`CMP [ESP+0xC],0` at 0x00673B87).
+        #[test]
+        fn remove_all_effects_0x00673ab0_ignore_injuries_spares_injuries_only() {
+            for flag in [1, -1, 2] {
+                let (mut w, area) = world();
+                let c = creature(&mut w, area, 0, Vec3::ZERO);
+                w.get_mut(c).unwrap().effects = vec![
+                    with(1, INJURY, DURATION_PERMANENT),
+                    with(2, 7, DURATION_PERMANENT),
+                    with(3, 500_001, DURATION_TEMPORARY),
+                ];
+                call(&mut w, c, REMOVE_ALL_EFFECTS, &[O(c), I(flag), I(0)]);
+                assert_eq!(ids(&w, c), [1, 3], "flag {flag}");
+            }
+        }
+
+        /// JLE 0x7A120 at 0x0065185C and JGE 0x7A184 at 0x00651863: 500000 and 500100 are no injuries and go; 500001 and
+        /// 500099 stay.
+        #[test]
+        fn remove_all_effects_0x00673ab0_injury_range_is_exclusive_at_both_ends() {
+            let (mut w, area) = world();
+            let c = creature(&mut w, area, 0, Vec3::ZERO);
+            w.get_mut(c).unwrap().effects = vec![
+                with(1, 500_000, DURATION_PERMANENT),
+                with(2, 500_001, DURATION_PERMANENT),
+                with(3, 500_099, DURATION_PERMANENT),
+                with(4, 500_100, DURATION_PERMANENT),
+            ];
+            call(&mut w, c, REMOVE_ALL_EFFECTS, &[O(c), I(1), I(0)]);
+            assert_eq!(ids(&w, c), [2, 3]);
+        }
+
+        /// `JZ` at 0x00673B4A: an id that is no object removes nothing anywhere, and the command succeeds with nothing pushed.
+        #[test]
+        fn remove_all_effects_0x00673ab0_no_target_removes_nothing() {
+            let (mut w, area) = world();
+            let c = creature(&mut w, area, 0, Vec3::ZERO);
+            w.get_mut(c).unwrap().effects = vec![with(1, 7, DURATION_PERMANENT)];
+            for target in [9999, OBJECT_INVALID] {
+                assert!(call(&mut w, c, REMOVE_ALL_EFFECTS, &[O(target), I(0), I(0)]).is_empty());
+            }
+            assert_eq!(ids(&w, c), [1]);
+        }
+
+        /// The target's own holder alone (slot 0x3C at 0x00673B53): the caller's and another object's effects stay.
+        #[test]
+        fn remove_all_effects_0x00673ab0_only_the_targets_effects_go() {
+            let (mut w, area) = world();
+            let c = creature(&mut w, area, 0, Vec3::ZERO);
+            let d = creature(&mut w, area, 0, Vec3::ZERO);
+            w.get_mut(c).unwrap().effects = vec![with(1, 7, DURATION_PERMANENT)];
+            w.get_mut(d).unwrap().effects = vec![with(2, 7, DURATION_PERMANENT)];
+            call(&mut w, c, REMOVE_ALL_EFFECTS, &[O(d), I(0), I(0)]);
+            assert_eq!((ids(&w, c), ids(&w, d)), (vec![1], vec![]));
+        }
+
+        /// EndEffect (0x007A0A90, under RemoveMatchingEffects 0x007A0C90): a valid effect is ended and leaves the list; one
+        /// already invalid is passed over and stays listed.
+        #[test]
+        fn remove_all_effects_0x00673ab0_ends_valid_effects_and_passes_over_invalid_ones() {
+            let (mut w, area) = world();
+            let c = creature(&mut w, area, 0, Vec3::ZERO);
+            let ended = EffectData {
+                invalid: true,
+                ..with(1, 7, DURATION_PERMANENT)
+            };
+            w.get_mut(c).unwrap().effects = vec![ended, with(2, 7, DURATION_PERMANENT)];
+            call(&mut w, c, REMOVE_ALL_EFFECTS, &[O(c), I(0), I(0)]);
+            assert_eq!(ids(&w, c), [1]);
+        }
+    }
 }
