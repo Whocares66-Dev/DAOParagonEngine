@@ -881,6 +881,70 @@ mod tests {
         }
     }
 
+    /// IntToChar 0x0064FCA0 of one int cell, under a marker int: the whole stack after it.
+    fn int_to_char_stack(i: i32) -> Vec<Value> {
+        let act = Op::Action {
+            command: INT_TO_CHAR,
+            args: 1,
+        };
+        run(vec![Op::Const(Value::Int(9)), Op::Const(Value::Int(i)), act, Op::Retn])
+    }
+
+    fn int_to_char(i: i32) -> Value {
+        int_to_char_stack(i).pop().unwrap()
+    }
+
+    /// The int's cell is replaced by one string holding the number's digits, not the character of that code.
+    #[test]
+    fn int_to_char_writes_the_number_not_a_character() {
+        assert_eq!(int_to_char_stack(65), [Value::Int(9), text("65")]);
+        assert_eq!(int_to_char(97), text("97"));
+    }
+
+    /// Only the low byte is read (`MOVSX ECX, byte ptr` at 0x0064FD0B): the bits above it are dropped.
+    #[test]
+    fn int_to_char_reads_only_the_low_byte() {
+        assert_eq!(int_to_char(0x141), text("65"));
+        assert_eq!(int_to_char(256), text("0"));
+        assert_eq!(int_to_char(0x7FFF_FF05), text("5"));
+    }
+
+    /// The low byte is sign-extended: 0x80 to 0xFF are negative.
+    #[test]
+    fn int_to_char_sign_extends_the_low_byte() {
+        assert_eq!(int_to_char(200), text("-56"));
+        assert_eq!(int_to_char(255), text("-1"));
+        assert_eq!(int_to_char(128), text("-128"));
+        assert_eq!(int_to_char(-1), text("-1"));
+        assert_eq!(int_to_char(i32::MIN), text("0"));
+    }
+
+    /// ForScript_IntToString 0x004C2B10 writes plain signed decimal: no padding, no '+'.
+    #[test]
+    fn int_to_char_writes_plain_signed_decimal() {
+        assert_eq!(int_to_char(0), text("0"));
+        assert_eq!(int_to_char(7), text("7"));
+        assert_eq!(int_to_char(127), text("127"));
+    }
+
+    /// A top cell that is not an int fails StackPopInteger 0x00A2F3C0, and the command with it (-639 at 0x0064FD04): no
+    /// string is pushed.
+    #[test]
+    fn int_to_char_fails_without_an_int_and_pushes_no_string() {
+        for top in [Value::Float(65.0), Value::Object(65)] {
+            let mut world = World::default();
+            let act = Op::Action {
+                command: INT_TO_CHAR,
+                args: 1,
+            };
+            let script = Arc::new(Script::assemble("test", vec![Op::Const(top), act, Op::Retn]));
+            let mut machine = Machine::default();
+            assert!(machine.run(&script, &mut Functions::new(&mut world)).is_err());
+            let stack = machine.stack();
+            assert!(!stack.iter().any(|v| matches!(v, Value::String(_))), "{stack:?}");
+        }
+    }
+
     /// The conversions keep the exe's results (IntToChar 0x0064FCA0 writes the number, FloatToInt 0x0064F3F0 gives the x87
     /// indefinite out of range, ObjectToString 0x0064F890 the signed id, ToString 0x00668F30 a string's refusal).
     #[test]
