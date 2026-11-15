@@ -75,6 +75,7 @@ use crate::vm::commands::{
     SET_GROUP_ID,
     SET_OBJECT_ALWAYS_VISIBLE,
     SET_PLOT,
+    SET_REACTION_OVERRIDE,
     SET_ROAM_LOCATION,
     SET_ROAM_RADIUS,
     // SetStealthEnabled's command: script command 758 (`ClientScriptCommand::SETSTEALTHENABLED` 0x006D7840).
@@ -407,9 +408,11 @@ const CREATURE_ONLY: &[u16] = &[
 const CREATURE_BY_ID_ONLY: &[u16] = &[SET_COMBAT_STATE, GET_COMBAT_STATE, GET_CREATURE_TREASURE_CATEGORY];
 
 /// The flags of a `CCObject` (DAOLib dev/script_commands/objects.md): SetObjectAlwaysVisible,
-/// IsPlot, SetPlot, IsImmortal, Engine_SetImmortal. Their handlers find the object with
-/// `GetObjectById`, so an area, the module or the party answers 0 and is not set.
+/// IsPlot, SetPlot, IsImmortal, Engine_SetImmortal, and SetReactionOverride's +0x3B8/+0x3BC. Their handlers find the object
+/// with `GetObjectById`, so an area, the module or the party answers 0 and is not set (SetReactionOverride 0x0065BB70: CALL
+/// 0x005D5BE0 at 0x0065BBAF, `JZ` at 0x0065BBB6).
 const OBJECT_ONLY: &[u16] = &[
+    SET_REACTION_OVERRIDE,
     SET_OBJECT_ALWAYS_VISIBLE,
     IS_PLOT,
     SET_PLOT,
@@ -3030,6 +3033,124 @@ mod tests {
                     .is_err()
             );
             assert_eq!(w.get(c).unwrap().state.get("group"), None);
+        }
+    }
+
+    /// `ScriptCommand::SETREACTIONOVERRIDE` (0x0065BB70) pops the object (0x0065BB7D), then the int (0x0065BB9C): the override
+    /// goes to the object named, not the caller, and nothing is pushed.
+    #[test]
+    fn setreactionoverride_0x0065bb70_pops_the_object_then_the_int() {
+        let (mut w, me, other) = hostility_fixture(GROUP_FRIENDLY);
+        let left = call(&mut w, me, SET_REACTION_OVERRIDE, &[O(other), I(1)]);
+        assert!(left.is_empty(), "{left:?}");
+        assert_eq!(w.get(other).unwrap().state.get("reaction_override"), Some(&1));
+        assert_eq!(w.get(me).unwrap().state.get("reaction_override"), None);
+    }
+
+    /// An override of 1 (+0x3B8 = 1, +0x3BC = 1) makes a creature of another group hostile though the groups are not
+    /// (`IsObjectHostile` 0x0064B900).
+    #[test]
+    fn setreactionoverride_0x0065bb70_one_makes_it_hostile() {
+        let (mut w, me, other) = hostility_fixture(GROUP_FRIENDLY);
+        assert!(!crate::combat::hostile_to(&w, me, other), "fixture: groups not hostile");
+        call(&mut w, me, SET_REACTION_OVERRIDE, &[O(other), I(1)]);
+        assert!(crate::combat::hostile_to(&w, me, other));
+        assert!(crate::combat::hostile_to(&w, other, me));
+    }
+
+    /// The flag is set whatever the value (0x0065BBB8): an override of 0 makes a creature of a hostile group not hostile.
+    #[test]
+    fn setreactionoverride_0x0065bb70_zero_makes_it_not_hostile() {
+        let (mut w, me, other) = hostility_fixture(GROUP_HOSTILE);
+        assert!(crate::combat::hostile_to(&w, me, other), "fixture: groups hostile");
+        call(&mut w, me, SET_REACTION_OVERRIDE, &[O(other), I(0)]);
+        assert!(!crate::combat::hostile_to(&w, me, other));
+    }
+
+    /// The value is stored raw (`MOV [EAX+0x3BC], ECX` at 0x0065BBC6): 2 is kept as 2, and not being 1 is not hostile.
+    #[test]
+    fn setreactionoverride_0x0065bb70_the_value_is_stored_raw() {
+        let (mut w, me, other) = hostility_fixture(GROUP_HOSTILE);
+        call(&mut w, me, SET_REACTION_OVERRIDE, &[O(other), I(2)]);
+        assert_eq!(w.get(other).unwrap().state.get("reaction_override"), Some(&2));
+        assert!(!crate::combat::hostile_to(&w, me, other));
+        assert!(!crate::combat::hostile_to_group(&w, GROUP_PC, other));
+    }
+
+    /// Each call overwrites +0x3BC: the last override stands.
+    #[test]
+    fn setreactionoverride_0x0065bb70_the_last_override_stands() {
+        let (mut w, me, other) = hostility_fixture(GROUP_FRIENDLY);
+        call(&mut w, me, SET_REACTION_OVERRIDE, &[O(other), I(1)]);
+        call(&mut w, me, SET_REACTION_OVERRIDE, &[O(other), I(0)]);
+        assert!(!crate::combat::hostile_to(&w, me, other));
+        call(&mut w, me, SET_REACTION_OVERRIDE, &[O(other), I(1)]);
+        assert!(crate::combat::hostile_to(&w, me, other));
+    }
+
+    /// Whatever `GetObjectById` finds takes the override, a placeable as a creature.
+    #[test]
+    fn setreactionoverride_0x0065bb70_any_object_takes_it() {
+        let mut w = World::default();
+        let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
+        let p = w.add(ObjectType::Placeable, "p", "p", w.module(), Vec3::ZERO);
+        call(&mut w, c, SET_REACTION_OVERRIDE, &[O(p), I(3)]);
+        assert_eq!(w.get(p).unwrap().state.get("reaction_override"), Some(&3));
+    }
+
+    /// Nothing is called after the two stores (0x0065BBCC): no one is queued and no cached IsHostile is written.
+    #[test]
+    fn setreactionoverride_0x0065bb70_tells_no_one() {
+        let (mut w, me, other) = hostility_fixture(GROUP_FRIENDLY);
+        call(&mut w, me, SET_REACTION_OVERRIDE, &[O(other), I(1)]);
+        assert!(pending_of(&w, me).is_empty());
+        assert!(pending_of(&w, other).is_empty());
+        for id in [me, other] {
+            assert_eq!(
+                w.get(id).unwrap().state.get(crate::combat::perception::IS_HOSTILE),
+                None
+            );
+        }
+    }
+
+    /// An id naming nothing, an area, the module or the party (no object to `GetObjectById` 0x005D5BE0) is left be (`JZ` at
+    /// 0x0065BBB6), and the command succeeds.
+    #[test]
+    fn setreactionoverride_0x0065bb70_no_object_found_changes_nothing() {
+        let mut w = World::default();
+        let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        for id in [area, w.module(), w.party()] {
+            assert!(call(&mut w, c, SET_REACTION_OVERRIDE, &[O(id), I(1)]).is_empty());
+            assert_eq!(w.get(id).unwrap().state.get("reaction_override"), None, "{id}");
+        }
+        assert!(call(&mut w, c, SET_REACTION_OVERRIDE, &[O(0x7777_7777), I(1)]).is_empty());
+        assert_eq!(w.get(c).unwrap().state.get("reaction_override"), None);
+    }
+
+    /// `ScriptCommand::SETREACTIONOVERRIDE` (0x0065BB70): a failed pop of the object or of the int fails the command (-0x27F,
+    /// 0x0065BB86) and stores nothing.
+    #[test]
+    fn setreactionoverride_0x0065bb70_a_failed_pop_fails_and_stores_nothing() {
+        use crate::vm::machine::{Machine, Op, Script};
+        let mut w = World::default();
+        let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
+        for args in [[I(1), I(1)], [O(c), Value::Float(1.0)]] {
+            let mut ops: Vec<Op> = args.iter().rev().cloned().map(Op::Const).collect();
+            ops.push(Op::Action {
+                command: SET_REACTION_OVERRIDE,
+                args: 2,
+            });
+            ops.push(Op::Retn);
+            let script = std::sync::Arc::new(Script::assemble("test", ops));
+            let mut machine = Machine::default();
+            machine.caller = c;
+            assert!(
+                machine
+                    .run(&script, &mut crate::vm::functions::Functions::new(&mut w))
+                    .is_err()
+            );
+            assert_eq!(w.get(c).unwrap().state.get("reaction_override"), None);
         }
     }
 
