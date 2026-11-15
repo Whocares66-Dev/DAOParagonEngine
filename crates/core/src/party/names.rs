@@ -32,12 +32,8 @@ impl PartyNames {
 /// getter `CreaturePropertySimple::GetBase` 0x00795A10, on property 27 and 37 (0x25), and truncate it by `_ftol2_sse`.
 pub fn background_defaults_index(world: &World, o: u32) -> i32 {
     let Some(c) = world.get(o) else { return -1 };
-    let property = |id: i32| {
-        c.properties
-            .get(&(id, crate::world::properties::BASE))
-            .copied()
-            .unwrap_or(0.0) as i32
-    };
+    // The base as GetBase answers it: the stored one, or the default a property holds before anything sets it.
+    let property = |id: i32| crate::world::properties::property(world, o, id, crate::world::properties::BASE) as i32;
     c.state.get("race").copied().unwrap_or(0) * 1000 + property(27) * 100 + property(37)
 }
 
@@ -108,5 +104,31 @@ mod tests {
         w.get_mut(hero).unwrap().state.insert("race", 3);
         set_hero(&mut w, Some(&Table), hero);
         assert_eq!(w.party_state.names.dog, "Barkspawn");
+    }
+
+    /// `GetClass` (0x0071B010) and `GetBackground` (0x0071AFB0) read the base through `CreaturePropertySimple::GetBase`
+    /// (0x00795A10): a class never set is its row's default, max(Min, 0), and a stored base is truncated toward zero.
+    #[test]
+    fn background_defaults_index_reads_an_unset_class_as_its_default_base() {
+        use crate::world::properties::{BASE, Kind, Row};
+        let mut w = World::default();
+        let hero = w.hero();
+        let row = |min| Row {
+            kind: Kind::Simple,
+            min,
+            max: 10.0,
+            link: 0,
+            regen: 0,
+            regen_combat: 0,
+        };
+        w.property_rows = Some(std::sync::Arc::new(
+            [(27, row(2.0)), (37, row(0.0))].into_iter().collect(),
+        ));
+        {
+            let h = w.get_mut(hero).unwrap();
+            h.state.insert("race", 1);
+            h.properties.insert((37, BASE), 3.9);
+        }
+        assert_eq!(background_defaults_index(&w, hero), 1_203);
     }
 }

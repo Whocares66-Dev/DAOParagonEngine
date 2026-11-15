@@ -2294,6 +2294,47 @@ mod tests {
         }
     }
 
+    /// `CreaturePropertySimple::GetBase` (0x00795A10, FLD [ECX+0x4C]) is the one base getter of the simple, attribute and
+    /// depletable kinds: each answers its stored base, a simple one past its Max, with no modifier and no current in it.
+    #[test]
+    fn get_base_0x00795a10_of_a_simple_attribute_or_depletable_is_its_stored_base() {
+        let mut w = World::default();
+        let c = creature(&mut w);
+        w.property_rows = Some(Arc::new(rows()));
+        /// Fixture: rows()'s simple property (Max 99), an attribute with no engine link and the depletable.
+        const SIMPLE: i32 = 15;
+        const ATTRIBUTE: i32 = 3;
+        const DEPLETABLE: i32 = 7;
+        restore_property(&mut w, c, SIMPLE, 150.0, 0.0, None);
+        restore_property(&mut w, c, ATTRIBUTE, 12.0, 5.0, None);
+        restore_property(&mut w, c, DEPLETABLE, 40.0, 5.0, Some(10.0));
+        assert_eq!(property(&w, c, SIMPLE, BASE), 150.0);
+        assert_eq!(property(&w, c, ATTRIBUTE, BASE), 12.0);
+        assert_eq!(property(&w, c, DEPLETABLE, BASE), 40.0);
+    }
+
+    /// `CreaturePropertySimple::GetBase` (0x00795A10) of a base never set reads the default the property was reset to
+    /// (0x00795C10): max(Min, 0) within Max.
+    #[test]
+    fn get_base_0x00795a10_of_a_base_never_set_is_the_default() {
+        let mut w = World::default();
+        let c = creature(&mut w);
+        let row = |min| Row {
+            kind: Kind::Simple,
+            min,
+            max: 10.0,
+            link: 0,
+            regen: 0,
+            regen_combat: 0,
+        };
+        let mut r = rows();
+        r.insert(50, row(4.0));
+        r.insert(51, row(-3.0));
+        w.property_rows = Some(Arc::new(r));
+        assert_eq!(property(&w, c, 50, BASE), 4.0);
+        assert_eq!(property(&w, c, 51, BASE), 0.0);
+    }
+
     /// `CreatureProperty::GetCurrent` (0x00795940, FLD [0x00AE2E00]): a property that does not override slot 0x24 (simple,
     /// attribute, derived, the party-wide simple ones) answers -1.0, a current stored under it notwithstanding.
     #[test]
