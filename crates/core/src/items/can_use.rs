@@ -1204,8 +1204,10 @@ mod tests {
 
     /// The creature's quickbar, locked or not (its party data's lock, `IsQuickbarLocked` 0x0071A1D0).
     fn give_bar(world: &mut crate::world::World, creature: u32, locked: bool) {
-        let mut bar = crate::Quickbar::default();
-        bar.locked = locked;
+        let bar = crate::Quickbar {
+            locked,
+            ..Default::default()
+        };
         world.interface.quickbars.insert(creature, bar);
     }
 
