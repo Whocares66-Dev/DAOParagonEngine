@@ -256,6 +256,20 @@ mod tests {
         assert!(!modes.allows_text("SkipCutsceneMessage"));
     }
 
+    /// `GameModeCutscene::Enter` (0x00692980) activates `"GameModeCutscene"` in the game mode's slot, slot 0
+    /// (`InputModes::Activate` 0x00890CA0, the CALL at 0x00692C36), in place of the mode before: the skip message goes
+    /// through and explore's save no longer does.
+    #[test]
+    fn enter_0x00692980_activates_the_cutscenes_group_in_place_of_explores() {
+        use super::super::modes::Slot;
+        let mut modes = InputModes::default();
+        modes.activate(Slot::GameMode, mode_group(GameMode::Explore, false).unwrap());
+        assert!(modes.allows_text("SaveGameMessage -1 2"));
+        modes.activate(Slot::GameMode, mode_group(GameMode::Cutscene, false).unwrap());
+        assert!(modes.allows_text("SkipCutsceneMessage"));
+        assert!(!modes.allows_text("SaveGameMessage -1 2"));
+    }
+
     /// The input's groups after the movies' commands.
     fn run(mut modes: InputModes, commands: &[(&str, &str)]) -> InputModes {
         for (name, args) in commands {

@@ -1705,6 +1705,11 @@ pub struct World {
     /// (`_g_lodManager_bandPassTimer`, 0x00C33B44) to -1 in `CCObject::SetActive(1)` (0x00698DD5), `CCParty::Add`
     /// (0x00637786), `AddNonPartyFollower` (0x00634378) and `GameMode::Enter` (0x00694B99). The host's pass clears it.
     pub band_pass_due: bool,
+    /// The party's members' area slots are to be let go (`CCParty::RemoveMembersAreaEntries` 0x006300B0): set at every enter of
+    /// the dialogue mode (`GameModeDialog::Enter` 0x0068FE40) and of the cutscene mode (`GameModeCutscene::Enter` 0x00692980,
+    /// the CALL at 0x00692BFA), a cut that follows a cut included. The host, which keeps the slots
+    /// ([`crate::move_marker::AreaSlots`]), takes it ([`Self::take_area_entries_released`]).
+    area_entries_released: bool,
     /// The module's shared character stage while it is switched to (`CCModule` +0x388 non-null and its byte +0x45C set, by
     /// 0x00707040, for character creation and the party picker): its area. `CCModule::CurrentArea` (0x005FE470) answers it first.
     pub stage_area: Option<u32>,
@@ -2003,6 +2008,7 @@ impl Default for World {
             dialog_left: false,
             dialog_leaving: false,
             band_pass_due: false,
+            area_entries_released: false,
             stage_area: None,
             moving: Default::default(),
             movement_off: Default::default(),
@@ -3149,6 +3155,13 @@ impl World {
         self.interface.set_game_mode(GameMode::Pregame, false);
     }
 
+    /// Whether a dialogue or cutscene mode has been entered since the last call (`CCParty::RemoveMembersAreaEntries`
+    /// 0x006300B0 at `GameModeDialog::Enter` 0x0068FE40 and `GameModeCutscene::Enter` 0x00692980): the host then lets the
+    /// party's members' area slots go ([`crate::move_marker::AreaSlots::remove_members_area_entries`]).
+    pub fn take_area_entries_released(&mut self) -> bool {
+        std::mem::take(&mut self.area_entries_released)
+    }
+
     /// The walkers the dialogue mode's leave let go, for the host to set each one's wait to run out
     /// ([`crate::in_way::Blocked::release`]).
     pub fn take_released_walkers(&mut self) -> Vec<u32> {
@@ -3442,6 +3455,11 @@ impl World {
         }
         // Dialogue's enter and the cutscene's (`GameModeCutscene::Enter` 0x00692980, step 9) have the area's type 2 effects'
         // visuals stopped (`ClearType2EffectVisualsInArea` 0x007F2FF0).
+        // Both enters let the party's members' area slots go (`RemoveMembersAreaEntries` 0x006300B0; the cutscene's at
+        // 0x00692BFA, step 8), each time the mode is entered.
+        if matches!(mode, GameMode::Dialog | GameMode::Cutscene) {
+            self.area_entries_released = true;
+        }
         if matches!(mode, GameMode::Dialog | GameMode::Cutscene)
             && let Some(area) = crate::party::selection::current_area(self)
         {
@@ -10745,6 +10763,62 @@ mod tests {
         w.leave_cutscene();
         assert!(!w.world_held());
         assert_eq!(w.interface.game_mode, GameMode::Explore);
+    }
+
+    /// `GameModeCutscene::Enter` (0x00692980) holds the world (`SetWorldClocksStopped(1)` at 0x00692B17): explore holds
+    /// nothing, the cut does, and a delayed event waits through it.
+    #[test]
+    fn enter_0x00692980_holds_the_world() {
+        let mut w = World::default();
+        w.switch_mode(GameMode::Explore, true);
+        assert!(!w.world_held());
+        w.switch_mode(GameMode::Cutscene, true);
+        assert!(w.world_held());
+        assert_eq!(w.interface.game_mode, GameMode::Cutscene);
+    }
+
+    /// The cutscene's enter runs the base `GameMode::Enter` (the CALL at 0x006929E2), which asks the band pass at once
+    /// (0x00694B99).
+    #[test]
+    fn enter_0x00692980_asks_the_band_pass() {
+        let mut w = World::default();
+        w.switch_mode(GameMode::Explore, true);
+        w.band_pass_due = false;
+        w.switch_mode(GameMode::Cutscene, true);
+        assert!(w.band_pass_due);
+    }
+
+    /// `CCParty::RemoveMembersAreaEntries` (0x006300B0) is called by the cutscene's enter (0x00692BFA) and the dialogue's
+    /// (0x0068FE40), each time the mode is entered: once asked, the host's take answers it once; explore asks none.
+    #[test]
+    fn enter_0x00692980_lets_the_partys_area_slots_go_at_each_enter() {
+        let mut w = World::default();
+        w.switch_mode(GameMode::Explore, true);
+        assert!(!w.take_area_entries_released(), "explore's enter asks none");
+        w.switch_mode(GameMode::Cutscene, true);
+        assert!(w.take_area_entries_released());
+        assert!(!w.take_area_entries_released(), "taken once");
+        w.switch_mode(GameMode::Dialog, true);
+        assert!(w.take_area_entries_released(), "the dialogue's enter asks it too");
+    }
+
+    /// A cut that follows a cut (5 to 5, the take at the first one's end) enters the mode again, and its enter lets the slots
+    /// go again (0x00692BFA): the mode not changing does not spare it.
+    #[test]
+    fn enter_0x00692980_lets_the_slots_go_for_a_cut_following_a_cut() {
+        let mut w = World::default();
+        w.switch_mode(GameMode::Explore, true);
+        w.load_cutscene("first".into(), Vec::new());
+        w.tick(w.now);
+        assert_eq!(w.interface.game_mode, GameMode::Cutscene);
+        assert!(w.take_area_entries_released());
+        w.load_cutscene("second".into(), Vec::new());
+        w.tick(w.now);
+        assert!(!w.take_area_entries_released(), "the second waits under the first");
+        w.leave_cutscene();
+        assert_eq!(w.cutscene.as_deref(), Some("second"));
+        assert_eq!(w.interface.game_mode, GameMode::Cutscene);
+        assert!(w.take_area_entries_released());
     }
 
     /// 0x006925F5 lets the world go unconditionally: a conversation the cut's end takes from the stack runs with the world

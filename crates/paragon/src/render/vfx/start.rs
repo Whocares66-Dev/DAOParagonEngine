@@ -103,17 +103,12 @@ pub(crate) struct MoveMarkers(paragon_core::move_marker::AreaSlots);
 /// Each creature's area slot brought up to date, as its update does; and the party's members' slots let go as dialogue mode
 /// or a script's cutscene begins (`GameModeDialog::Enter` 0x0068FE40 and `GameModeCutscene::Enter` 0x00692980, step 8:
 /// `CCParty::RemoveMembersAreaEntries` 0x006300B0, `CCCreature::ReleaseAreaSlot` 0x006A0D40 of each member of the active party,
-/// +0x234), the update then reserving again for whoever still has a move target.
-pub(crate) fn update_move_markers(
-    world: Res<ScriptWorld>,
-    mut markers: ResMut<MoveMarkers>,
-    mut mode: Local<paragon_core::GameMode>,
-) {
-    let now = world.0.interface.game_mode;
-    if matches!(now, paragon_core::GameMode::Dialog | paragon_core::GameMode::Cutscene) && *mode != now {
+/// +0x234; core's `World::take_area_entries_released`, at every enter, a cut following a cut too), the update then
+/// reserving again for whoever still has a move target.
+pub(crate) fn update_move_markers(mut world: ResMut<ScriptWorld>, mut markers: ResMut<MoveMarkers>) {
+    if world.0.take_area_entries_released() {
         markers.0.remove_members_area_entries(&world.0);
     }
-    *mode = now;
     for id in world.0.ids() {
         markers.0.update(&world.0, id);
     }

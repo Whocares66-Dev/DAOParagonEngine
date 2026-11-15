@@ -590,6 +590,26 @@ mod game_modes_tests {
         assert_eq!(stopped, [true, false], "only the valid effect's visual stops");
     }
 
+    /// `GameModeCutscene::Enter` (0x00692980) has the area's type 2 effects' visuals stopped too (`ClearType2EffectVisualsInArea`
+    /// 0x007F2FF0, the CALL at 0x00692BFF), as the conversation's enter does.
+    #[test]
+    fn enter_0x00692980_stops_the_areas_type_2_effect_visuals() {
+        let (mut w, area) = crate::test_support::world();
+        let prop = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        w.get_mut(prop).unwrap().effects.push(EffectData {
+            kind: 2,
+            engine: crate::effects::EngineArguments {
+                ints: vec![0, 0, 77],
+                ..Default::default()
+            },
+            ..EffectData::default()
+        });
+        w.switch_mode(GameMode::Explore, true);
+        assert!(!w.get(prop).unwrap().effects[0].visual_stopped);
+        w.switch_mode(GameMode::Cutscene, true);
+        assert!(w.get(prop).unwrap().effects[0].visual_stopped);
+    }
+
     /// `MovementController::DirectionToTarget` 0x00A63770, at 0x00A637E2 (`Vector3::Normalized`): a creature on its aim point,
     /// closer than a squared length of 1e-6 in all three axes, faces +x; a delta over it faces its own direction, a nearly
     /// vertical one by its plane part.
