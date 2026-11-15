@@ -8438,3 +8438,72 @@ fn command_switch_weapon_set_0x0066fa20_makes_a_new_command_each_call() {
     let o = w.get(c).unwrap();
     assert!(o.commands.is_empty() && o.current.is_none());
 }
+
+/// The command CommandSheatheWeapons or CommandUnsheatheWeapons (0x0066FB30, by `command`) pushes.
+fn sheathe_or_unsheathe(w: &mut World, c: u32, number: u16) -> CommandData {
+    let v = call(w, c, number, &[]).remove(0);
+    command(w, &v)
+}
+
+/// CommandSheatheOrUnsheatheWeapons (0x0066FB30) as CommandSheatheWeapons (158 = 0x9E): type 0x27, Sheathing
+/// (`Command::SetType(0x27)` at 0x0066FBBD), int 0 the 0 pushed for 0x9E (0x0066FBAC, `SetInteger(0, ..)` at
+/// 0x0066FBB4); GetCommandInt (0x0066EC70) reads it back.
+#[test]
+fn command_sheathe_or_unsheathe_weapons_0x0066fb30_sheathes_with_int_0_zero() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    assert_eq!(COMMAND_SHEATHE_WEAPONS, 0x9E);
+    assert_eq!(SHEATHING, 0x27);
+    let got = sheathe_or_unsheathe(&mut w, c, COMMAND_SHEATHE_WEAPONS);
+    assert_eq!(got.kind, SHEATHING);
+    assert_eq!(got.ints, [0]);
+    let v = call(&mut w, c, COMMAND_SHEATHE_WEAPONS, &[]).remove(0);
+    assert_eq!(
+        call(&mut w, c, crate::vm::commands::GET_COMMAND_INT, &[v, I(0)]),
+        [I(0)]
+    );
+}
+
+/// CommandSheatheOrUnsheatheWeapons (0x0066FB30) as CommandUnsheatheWeapons (159): type 0x27, int 0 the 1 pushed
+/// for any number but 0x9E (0x0066FBB0).
+#[test]
+fn command_sheathe_or_unsheathe_weapons_0x0066fb30_draws_with_int_0_one() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let got = sheathe_or_unsheathe(&mut w, c, COMMAND_UNSHEATHE_WEAPONS);
+    assert_eq!(got.kind, SHEATHING);
+    assert_eq!(got.ints, [1]);
+    let v = call(&mut w, c, COMMAND_UNSHEATHE_WEAPONS, &[]).remove(0);
+    assert_eq!(
+        call(&mut w, c, crate::vm::commands::GET_COMMAND_INT, &[v, I(0)]),
+        [I(1)]
+    );
+}
+
+/// CommandSheatheOrUnsheatheWeapons (0x0066FB30): no pop at all; the stack beneath is left as it was and the one
+/// command pushed on it (`StackPushEngineStructure(2, ..)` at 0x0066FBCE), queued on nothing, nothing else set.
+#[test]
+fn command_sheathe_or_unsheathe_weapons_0x0066fb30_pops_nothing() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    for command in [COMMAND_SHEATHE_WEAPONS, COMMAND_UNSHEATHE_WEAPONS] {
+        let (result, stack) = equip_or_unequip_run(&mut w, c, command, &[I(9), F(2.0)], 0);
+        assert!(result.is_ok(), "{result:?}");
+        assert_eq!(stack.len(), 3, "{stack:?}");
+        assert_eq!((&stack[0], &stack[1]), (&F(2.0), &I(9)), "{stack:?}");
+        assert!(
+            matches!(stack[2], Value::Engine(Engine { kind: COMMAND, .. })),
+            "{stack:?}"
+        );
+        let got = sheathe_or_unsheathe(&mut w, c, command);
+        let saved = got.to_saved().data;
+        assert!(
+            saved.floats.is_empty() && saved.flags.is_empty() && saved.objects.is_empty(),
+            "{got:?}"
+        );
+        assert!(saved.strings.is_empty() && saved.vectors.is_empty(), "{got:?}");
+        assert!(!got.is_static && !got.player_issued, "{got:?}");
+    }
+    let o = w.get(c).unwrap();
+    assert!(o.commands.is_empty() && o.current.is_none());
+}
