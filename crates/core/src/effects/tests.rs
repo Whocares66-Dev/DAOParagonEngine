@@ -2258,6 +2258,60 @@ fn a_projectile_is_drawn_while_it_flies_in_no_area_or_the_one_shown() {
     assert!(!drawn(&world, me, Some(area)), "no projectile");
 }
 
+/// A world with two areas and the hero controlled, in the area `hero_in` indexes (in none for `None`).
+fn start_world(hero_in: Option<usize>) -> (World, [u32; 2]) {
+    let mut w = World::default();
+    let areas = [
+        w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO),
+        w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO),
+    ];
+    let hero = w.hero();
+    w.party_state.selection = vec![hero];
+    w.get_mut(hero).unwrap().area = hero_in.map_or(OBJECT_INVALID, |i| areas[i]);
+    (w, areas)
+}
+
+/// `CProjectile::Start` (0x007E8700): a projectile started with an area is in it (+0x254 at 0x007E8728), not the controlled
+/// creature's.
+#[test]
+fn start_0x007e8700_puts_the_projectile_in_the_area_given() {
+    let (mut w, [a, b]) = start_world(Some(1));
+    assert_eq!(crate::controlled_area(&w), b);
+    let id = Functions::new(&mut w).add_projectile(5, a, Vec3::ZERO, |_| {});
+    assert_eq!(w.get(id).unwrap().area, a);
+}
+
+/// 0x007E8711..0x007E8728: with no area given the start takes the controlled creature's (`GetControlledCreatureArea`
+/// 0x005D6B30): a script's projectile (FireProjectile gives AddProjectile none) and a placeable's in no area alike.
+#[test]
+fn start_0x007e8700_takes_the_controlled_creatures_area_where_none_is_given() {
+    let (mut w, [_, b]) = start_world(Some(1));
+    let mut f = Functions::new(&mut w);
+    let script = f.fire_projectile(
+        5,
+        Vec3::ZERO,
+        Vec3::new(0.0, 1.0, 0.0),
+        OBJECT_INVALID,
+        0,
+        false,
+        OBJECT_INVALID,
+    );
+    let given_none = f.add_projectile(5, OBJECT_INVALID, Vec3::ZERO, |_| {});
+    assert_eq!(w.get(script).unwrap().area, b, "a script's");
+    assert_eq!(w.get(given_none).unwrap().area, b);
+}
+
+/// 0x007E871E: with no area given and the controlled creature in none, the store is skipped: the projectile stays in no area.
+#[test]
+fn start_0x007e8700_leaves_the_projectile_in_no_area_where_the_controlled_creature_has_none() {
+    let (mut w, _) = start_world(None);
+    let id = Functions::new(&mut w).add_projectile(5, OBJECT_INVALID, Vec3::ZERO, |_| {});
+    assert_eq!(w.get(id).unwrap().area, OBJECT_INVALID);
+    w.party_state.selection.clear();
+    let none_controlled = Functions::new(&mut w).add_projectile(5, OBJECT_INVALID, Vec3::ZERO, |_| {});
+    assert_eq!(w.get(none_controlled).unwrap().area, OBJECT_INVALID, "none controlled");
+}
+
 /// `CProjectile::ComputeStuckPosition` (0x007E6A80) draws the C runtime's `rand` (0x008E6A8E, the call at 0x007E6A90), once a
 /// stop: the stop moves that stream one draw on and leaves the script's `Random` and every other stream where it stood. A
 /// step nothing stops draws nothing.
@@ -2433,7 +2487,7 @@ fn projectiles_fired_land_on_their_event_target() {
     // 20 m at 10 m/s: two seconds, after the frame of the launch (0x007E80E0 moves nothing).
     let p = fire(&mut world, 3, me);
     assert_eq!(call(&mut world, me, 207, &[O(p)]), [I(256)]);
-    // In no area (0x00679EA0 takes none).
+    // In no area: AddProjectile (0x00679EA0) is given none and the start (0x007E8711) finds no controlled creature in one.
     assert_eq!(world.get(p).unwrap().area, OBJECT_INVALID);
     assert_eq!(world.get(p).unwrap().position, Vec3::ZERO);
     frames(&mut world, 1.0);

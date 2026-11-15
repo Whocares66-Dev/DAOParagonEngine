@@ -437,7 +437,7 @@ impl Functions<'_> {
     /// `ITEM_CRUST` (well-known variable 10, `ForScript_GetLocalInt` at 0x007514EB) as its crust (+0x4AC). It is put on the
     /// placeable's projectile queue (`CCObject::GetProjectileQueue` 0x006984F0, the push at 0x0075156C; no look-at, which is a
     /// creature's) and added in the placeable's area (`CCObject::GetArea` 0x00695CD0, `AddProjectile` 0x00679EA0 at 0x0075158C;
-    /// `CProjectile::Start` 0x007E8700 takes the controlled creature's where that is none). Its id, none where no item has a
+    /// `CProjectile::Start` 0x007E8700 takes the controlled creature's where that is none, `Functions::add_projectile`). Its id, none where no item has a
     /// projectile: nothing is made.
     ///
     /// The function writes no target, point or source and does not launch it (+0x448 stays the constructor's 0): it is held,
@@ -455,16 +455,8 @@ impl Functions<'_> {
             .and_then(|i| i.locals.ints.get("ITEM_CRUST").copied())
             .unwrap_or(0);
         let base_item = self.item(item).map_or(0, |i| i.base_item);
-        let area_of = |id: u32| {
-            let area = self.world.get(id)?.area;
-            self.world
-                .get(area)
-                .filter(|a| a.kind == ObjectType::Area)
-                .map(|_| area)
-        };
-        let area = area_of(o)
-            .or_else(|| area_of(crate::party::controlled(self.world)))
-            .unwrap_or(crate::vm::value::OBJECT_INVALID);
+        // Its own area (`GetArea`); the start takes the controlled creature's where that is none (`add_projectile`).
+        let area = self.world.get(o).map_or(crate::vm::value::OBJECT_INVALID, |p| p.area);
         // The constructor's source: nothing here writes it; the start hangs the model on its owner's hold node
         // (`AttachToHoldNode` 0x007E6F70, the host's).
         let source = crate::effects::projectiles::CONSTRUCTED_SOURCE;

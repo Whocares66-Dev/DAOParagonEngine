@@ -22,9 +22,10 @@ impl Functions<'_> {
     /// ([`Flying`], flown by [`fly_projectiles`] with the host's ray): it lands when it has flown from its source to the
     /// target point, or to the homing target where it stands now (the exe re-reads the destination each update,
     /// 0x007E7120), or is stopped by the level; a ballistic row flies its solved arc (`launch_angle`, `wide_angle` the high one) and is
-    /// clamped onto the target point, or removed at the launch when it cannot reach it (DAOLib dev/EFFECTS.md, "Flight integration"). With no tables at hand it lands at once. It is put in no area (objects.md, "A projectile is put in no area", read 2026-10-29 by lib-agent-2): the
-    /// handler discards the area it looks up and the projectile manager's add (0x00679EA0) takes none; its flight's wall
-    /// sweep (0x007E8C10) meets the current area's scene, the host's to draw and sweep.
+    /// clamped onto the target point, or removed at the launch when it cannot reach it (DAOLib dev/EFFECTS.md, "Flight integration"). With no tables at hand it lands at once. The
+    /// handler discards the area it looks up and the projectile manager's add (0x00679EA0) is given none (objects.md, "A projectile
+    /// is put in no area", read 2026-10-29 by lib-agent-2), so its start takes the controlled creature's ([`Functions::add_projectile`]);
+    /// its flight's wall sweep (0x007E8C10) meets the current area's scene, the host's to draw and sweep.
     pub(super) fn fire_projectile(
         &mut self,
         kind: i32,
@@ -52,8 +53,10 @@ impl Functions<'_> {
 
     /// A projectile of prj_base row `kind` made (`CProjectile::New` 0x00679670, the constructor 0x007E8410: owner, target and
     /// event target -1 at 0x007E8574..0x007E8580; hook, crust and base item 0 at 0x007E8522..0x007E853A; not launched, +0x448
-    /// 0 at 0x007E8568), `set` writing what its maker writes, and added (`CProjectileManager::AddProjectile` 0x00679EA0) in
-    /// `area` at `source`.
+    /// 0 at 0x007E8568), `set` writing what its maker writes, and added (`CProjectileManager::AddProjectile` 0x00679EA0) at
+    /// `source`. Its area is the one `CProjectile::Start` (0x007E8700, from `StartProjectile` 0x00679B10 at its load's end) writes
+    /// at +0x254 (0x007E8728): `area` where it is one, else the controlled creature's (`GetControlledCreatureArea` 0x005D6B30 at
+    /// 0x007E8717), else none, the constructor's.
     pub(crate) fn add_projectile(
         &mut self,
         kind: i32,
@@ -66,6 +69,15 @@ impl Functions<'_> {
         // the projectile for removal (the branch at 0x007E746D, MarkForRemoval at 0x007E7471).
         let marked_for_removal = self.data.and_then(|d| d.projectile_model_loads(kind)) == Some(false);
         let last = self.world.now;
+        let is_area = |id: u32| self.world.get(id).is_some_and(|a| a.kind == ObjectType::Area);
+        let controlled = crate::controlled_area(self.world);
+        let area = if is_area(area) {
+            area
+        } else if is_area(controlled) {
+            controlled
+        } else {
+            OBJECT_INVALID
+        };
         let id = self.world.add(ObjectType::Projectile, "", "", area, source);
         if let Some(o) = self.world.get_mut(id) {
             let mut projectile = Projectile {
