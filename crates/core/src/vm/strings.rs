@@ -107,8 +107,8 @@ fn string_left(s: &str, n: i32) -> String {
 /// the two strings); neither have `ExecuteCommand` (0x0064DD60), `RunLoadedScript` (0x00A31D00), `RunScript`
 /// (0x00A31E70) nor `RunScriptSituation` (0x00A320B0). So the exe pushes no string and the script goes no further: there
 /// is no answer of the exe's to port, and a script that got there would not have shipped running. The empty string here
-/// stands in for it and is not the exe's. [I: 0x004C3250's own code is not in the facts store; it is the library's
-/// `substr` by the decompile's name, and where the throw lands above the virtual machine was not read.]
+/// stands in for it and is not the exe's. 0x004C3250 is the library's `std::wstring::substr` by the decompile's name for
+/// the call at 0x006504B3.
 fn sub_string(s: &str, start: i32, count: i32) -> String {
     let u = units(s);
     let start = unsigned(start);
