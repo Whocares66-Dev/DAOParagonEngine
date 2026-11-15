@@ -3656,6 +3656,54 @@ mod tests {
         assert_eq!(eye, Vec3::new(0.0, 8.0, 0.0));
     }
 
+    /// `UpdatePullIn` (0x006C3745): with no world nothing is swept or applied; the pull stays and the camera is the
+    /// orbit's place moved by it.
+    #[test]
+    fn update_pull_in_0x006c3710_with_no_world_applies_nothing() {
+        let mut cam = pulling(2.0, 7.0, None);
+        let eye = cam.pull_in(None, PLACE, PIVOT, 0.1);
+        assert_eq!((cam.pull, cam.release), (2.0, 7.0));
+        assert_eq!(eye, Vec3::new(0.0, 8.0, 0.0));
+    }
+
+    /// `UpdatePullIn` (0x006C377D..0x006C378B): a hit goes to `ApplyPullInHit` with the frame's step, so a want further in
+    /// than the pull is eased toward by 15 m/s times that step (the manager's step held to 0.15 s), and the release's
+    /// speed is zeroed.
+    #[test]
+    fn update_pull_in_0x006c3710_hands_the_hit_and_the_step_to_apply_pull_in_hit() {
+        let hit = Hit {
+            touch: Some(Vec3::new(0.0, 7.0, 0.0)),
+            clear: true,
+        };
+        for (dt, step) in [(0.1, 0.1), (0.01, 0.01), (1.0, MANAGER_STEP)] {
+            let mut cam = pulling(0.0, 7.0, None);
+            cam.pull_in(Some(&hit), PLACE, PIVOT, dt);
+            assert!((cam.pull - PULL_IN * step).abs() < 1e-5, "dt {dt}: {}", cam.pull);
+            assert_eq!(cam.release, 0.0, "dt {dt}");
+        }
+        assert_eq!(PULL_IN, 15.0);
+    }
+
+    /// `UpdatePullIn` runs in the close view alone (mode 1 of `CameraRig::Update` 0x006C4C60): in the band and the
+    /// tactical view no sweep from the pivot is made, and a scene that would touch pulls nothing.
+    #[test]
+    fn update_pull_in_0x006c3710_sweeps_only_in_the_close_view() {
+        for zoom in [0.0, -1.0] {
+            let scene = Swept(std::cell::RefCell::new(Vec::new()));
+            let mut cam = Camera {
+                tactical_view: true,
+                zoom,
+                setting: zoom,
+                ..pulling(0.0, 0.0, None)
+            };
+            cam.pull_in(Some(&scene), PLACE, PIVOT, 0.1);
+            assert!(scene.0.borrow().is_empty(), "zoom {zoom}");
+            let wall = Wall(Some(Vec3::new(0.0, 6.0, 0.0)));
+            cam.pull_in(Some(&wall), PLACE, PIVOT, 0.1);
+            assert_eq!(cam.pull, 0.0, "zoom {zoom}");
+        }
+    }
+
     /// `SweepCapsuleNearest`'s answer (the contact plus the normal times the radius, 0x00649316-0x00649364) is the touch
     /// `ApplyPullInHit` measures from the place, as it is: a touch 4 m from the place wants a pull of 4.
     #[test]
