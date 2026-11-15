@@ -4140,25 +4140,27 @@ fn a_second_cut_waits_for_the_first_and_follows_it_with_no_explore_between() {
 /// 5, an int, an empty stack) fails the command at the `JNZ` 0x0065ED02 with -639, before any movie is queued or mode asked for.
 #[test]
 fn play_movie_0x0065ecb0_fails_for_a_cell_that_is_no_resource() {
-    let mut world = World::default();
-    world.switch_mode(GameMode::Combat, false);
-    let mut machine = Machine::default();
-    let mut functions = Functions::new(&mut world);
-    let ops = vec![
-        Op::Const(Value::String("intro".into())),
-        Op::Action {
+    for cells in [vec![Value::String("intro".into())], vec![Value::Int(1)], vec![]] {
+        let mut world = World::default();
+        world.switch_mode(GameMode::Combat, false);
+        let mut machine = Machine::default();
+        let mut functions = Functions::new(&mut world);
+        let mut ops: Vec<Op> = cells.into_iter().map(Op::Const).collect();
+        ops.push(Op::Action {
             command: PLAY_MOVIE,
             args: 1,
-        },
-        Op::Retn,
-    ];
-    assert!(
-        machine
-            .run(&Arc::new(Script::assemble("test", ops)), &mut functions)
-            .is_err()
-    );
-    assert!(world.interface.movies.is_empty());
-    assert_eq!(world.interface.game_mode, GameMode::Combat);
+        });
+        ops.push(Op::Retn);
+        assert!(
+            machine
+                .run(&Arc::new(Script::assemble("test", ops)), &mut functions)
+                .is_err()
+        );
+        assert!(world.interface.movies.is_empty());
+        assert!(!world.interface.mode_request_waiting());
+        world.tick(1.0);
+        assert_eq!(world.interface.game_mode, GameMode::Combat);
+    }
 }
 
 /// The movie mode (GameModeMovie, vftable 0x00B11604: slots 10 and 12 false, 11 `IsFinished` 0x006DC3A0) takes no request

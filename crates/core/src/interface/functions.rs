@@ -2357,6 +2357,47 @@ mod tests {
         assert_eq!(stack, [I(7), I(0)]);
     }
 
+    /// PlayMovie (0x0065ECB0): the popped name passed as given to ForScript_PlayMovie (CALL 0x006DC680 at 0x0065ED44),
+    /// which queues a non-empty name (0x006DC6B3) and files mode 10 unforced (0x006DC6D0), not switched in the call.
+    #[test]
+    fn play_movie_0x0065ecb0_queues_the_name_and_files_the_movie_mode() {
+        use super::GameMode;
+        use crate::script_commands::PLAY_MOVIE;
+        let mut w = crate::World::default();
+        let before = w.interface.game_mode;
+        let (result, _) = run_one_argument_in(&mut w, PLAY_MOVIE, &[Value::Resource("Intro.bik".into())]);
+        assert!(result.is_ok());
+        assert_eq!(w.interface.movies, ["Intro.bik"]);
+        assert_eq!(w.interface.game_mode, before);
+        assert!(w.interface.mode_request_waiting());
+        assert!(w.interface.movie.active);
+        w.tick(1.0);
+        assert_eq!(w.interface.game_mode, GameMode::Movie);
+    }
+
+    /// An empty name queues nothing (`JBE` at 0x006DC6B7) but still files mode 10 (0x006DC6D0).
+    #[test]
+    fn play_movie_0x0065ecb0_files_the_mode_for_an_empty_name() {
+        use super::GameMode;
+        use crate::script_commands::PLAY_MOVIE;
+        let mut w = crate::World::default();
+        let (result, _) = run_one_argument_in(&mut w, PLAY_MOVIE, &[Value::Resource("".into())]);
+        assert!(result.is_ok());
+        assert!(w.interface.movies.is_empty());
+        assert!(w.interface.mode_request_waiting());
+        w.tick(1.0);
+        assert_eq!(w.interface.game_mode, GameMode::Movie);
+    }
+
+    /// `XOR EAX,EAX` at 0x0065ED68: 0, nothing pushed, the cell beneath the name untouched.
+    #[test]
+    fn play_movie_0x0065ecb0_pops_the_name_alone() {
+        use crate::script_commands::PLAY_MOVIE;
+        let (result, stack) = run_one_argument(PLAY_MOVIE, &[I(5), Value::Resource("intro".into())]);
+        assert!(result.is_ok());
+        assert_eq!(stack, [I(5)]);
+    }
+
     /// The option is read afresh at each call (0x0065E52C): a change between two calls shows in the second.
     #[test]
     fn get_auto_pause_combat_status_0x0065e520_follows_the_option() {
