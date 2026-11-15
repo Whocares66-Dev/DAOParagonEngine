@@ -728,6 +728,10 @@ pub(crate) fn re_add_item(f: &mut Functions<'_>, item: u32, owner: u32) {
     });
 }
 
+/// A list location's MaxItems (+0x28) that sets no limit: the one value `ListItemLocation::CanAdd` exempts (`CMP EAX, -0x1`
+/// at 0x007CA8CC), a store's repository's (`Store::ReadFields` 0x007EBDD0).
+pub(crate) const NO_ITEM_LIMIT: i32 = -1;
+
 /// Where `ListItemLocation::FindLocationFor` (0x007CA5E0) puts an arriving item.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum ListPlace {
@@ -1005,12 +1009,15 @@ impl Functions<'_> {
     /// 0x0073F600): passed by the global flags 0x100 (the wrapper) and 0x10 (the backpack); else, in an `Inventory`, a
     /// plot item or copper is let through (their locations are apart); a stack that merges fits; else the entries must
     /// be under the limit, which a store's repository has none of (-1). A placeable's repository exempts nothing.
+    /// `ListItemLocation::CanAdd` (0x007CA890) counts the list's array (+0xC..+0x10) against its MaxItems (+0x28): full
+    /// where the count is at or past it and it is not [`NO_ITEM_LIMIT`] (0x007CA8C1-0x007CA8CF), so another negative
+    /// limit, as a load may give (0x007CA990), refuses everything but a stack.
     fn can_add(&self, to: u32, item: u32) -> bool {
         if self.world.inventory_flags & (NO_CAN_ADD | NO_WRAPPER_CHECK) != 0 {
             return true;
         }
         let max = self.world.max_slots(to);
-        max < 0
+        max == NO_ITEM_LIMIT
             || (self.world.is_inventory(to) && !self.in_backpack(item))
             || self.find_location_for_or_invalid(to, item).is_some()
             || (self.world.backpack_entries(to) as i32) < max
@@ -3648,6 +3655,112 @@ mod tests {
         assert_eq!(size(&w, arriving), 2);
         let group = w.get(arriving).unwrap().item.as_ref().unwrap().props.stacking_group;
         assert_eq!(group, 5.0);
+    }
+
+    /// `ListItemLocation::CanAdd` (0x007CA890) through the destination's check, `to` taking `item`, with `Stacks` for bitm_base
+    /// and the global flags `bits` held.
+    fn can_add_with(w: &mut World, to: u32, item: u32, bits: u32) -> bool {
+        let mut f = Functions::new(w);
+        f.data = Some(&Stacks);
+        f.with_flags(bits, |f| f.can_add(to, item))
+    }
+
+    /// A chest whose list takes at most `max` entries.
+    fn chest_of(max: i32) -> (World, u32) {
+        let (mut w, chest) = chest();
+        w.set_max_slots(chest, max);
+        (w, chest)
+    }
+
+    /// Flag 0x10 ([`NO_CAN_ADD`], 0x007CA890) lets any item in at once: here a plain item into a full list.
+    #[test]
+    fn can_add_0x007ca890_flag_0x10_takes_any_item() {
+        let (mut w, chest) = chest_of(1);
+        held_item(&mut w, chest, "b", 1.0);
+        let arriving = item(&mut w, NO_ITEM_ABILITY, "a");
+        assert!(!can_add_with(&mut w, chest, arriving, 0));
+        assert!(can_add_with(&mut w, chest, arriving, NO_CAN_ADD));
+    }
+
+    /// A list whose count is below its MaxItems (`JL` 0x007CA8C3) takes any item.
+    #[test]
+    fn can_add_0x007ca890_a_list_under_its_limit_takes_any_item() {
+        let (mut w, chest) = chest_of(2);
+        held_item(&mut w, chest, "b", 1.0);
+        let arriving = item(&mut w, NO_ITEM_ABILITY, "a");
+        assert!(can_add_with(&mut w, chest, arriving, 0));
+    }
+
+    /// A count at or past MaxItems (0x007CA8C3, 0x007CA8D1) refuses an item that stacks onto nothing.
+    #[test]
+    fn can_add_0x007ca890_a_list_at_or_past_its_limit_refuses_an_item() {
+        let (mut w, chest) = chest_of(1);
+        held_item(&mut w, chest, "b", 1.0);
+        let arriving = item(&mut w, NO_ITEM_ABILITY, "a");
+        assert!(!can_add_with(&mut w, chest, arriving, 0), "at the limit");
+        held_item(&mut w, chest, "c", 2.0);
+        assert!(!can_add_with(&mut w, chest, arriving, 0), "past it");
+    }
+
+    /// MaxItems [`NO_ITEM_LIMIT`] alone is no limit (`CMP EAX, -0x1` 0x007CA8CC): any count takes an item. Another negative
+    /// limit leaves every count at or past it, so even an empty list refuses all but a stack that merges.
+    #[test]
+    fn can_add_0x007ca890_only_minus_1_is_no_limit() {
+        let (mut w, chest) = chest_of(NO_ITEM_LIMIT);
+        for tag in ["b", "c", "d"] {
+            held_item(&mut w, chest, tag, 1.0);
+        }
+        let arriving = item(&mut w, NO_ITEM_ABILITY, "a");
+        assert!(can_add_with(&mut w, chest, arriving, 0));
+
+        let (mut w, chest) = chest_of(-2);
+        let arriving = item(&mut w, NO_ITEM_ABILITY, "a");
+        assert!(!can_add_with(&mut w, chest, arriving, 0), "an empty list with limit -2");
+        held_stack(&mut w, chest, 3);
+        let stack = loose_stack(&mut w, 2);
+        assert!(can_add_with(&mut w, chest, stack, 0), "a stack that merges");
+    }
+
+    /// A full list still takes a stackable item (0x007CA8DD) that `CanStack` (0x007CA8F9) onto the entry at its location:
+    /// true at 0x007CA902.
+    #[test]
+    fn can_add_0x007ca890_a_full_list_takes_a_stack_that_merges() {
+        let (mut w, chest, _held) = full_chest();
+        let arriving = loose_stack(&mut w, 5);
+        assert!(can_add_with(&mut w, chest, arriving, 0));
+    }
+
+    /// A full list refuses a stackable item whose alike entry is full itself (`CanStack` false, `JZ` 0x007CA900), and one
+    /// alike with nothing (an unlike tag).
+    #[test]
+    fn can_add_0x007ca890_a_full_list_refuses_a_stack_no_entry_takes() {
+        let (mut w, chest) = chest_of(1);
+        held_stack(&mut w, chest, STACK_SIZE);
+        let arriving = loose_stack(&mut w, 2);
+        assert!(!can_add_with(&mut w, chest, arriving, 0), "the alike stack is full");
+        let (mut w, chest, _held) = full_chest();
+        let unlike = loose_stack(&mut w, 2);
+        w.get_mut(unlike).unwrap().tag = "q".into();
+        assert!(!can_add_with(&mut w, chest, unlike, 0), "no alike stack");
+    }
+
+    /// The count is the backpack list's own (+0xC..+0x10): in an `Inventory` plot items are a location apart, so one held
+    /// does not fill the backpack, and a plot item arriving at a full backpack is let through (`Inventory::CanAdd` 0x0073F600).
+    #[test]
+    fn can_add_0x007ca890_counts_only_the_backpack_list_in_an_inventory() {
+        let (mut w, chest) = chest();
+        let area = w.get(chest).unwrap().area;
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        w.set_max_slots(c, 1);
+        let plot = held_item(&mut w, c, "p", 1.0);
+        w.get_mut(plot).unwrap().item.as_mut().unwrap().plot = true;
+        let plain = item(&mut w, NO_ITEM_ABILITY, "a");
+        assert!(can_add_with(&mut w, c, plain, 0), "the plot item is not counted");
+        held_item(&mut w, c, "b", 2.0);
+        assert!(!can_add_with(&mut w, c, plain, 0), "the backpack is full");
+        let plot_arriving = item(&mut w, NO_ITEM_ABILITY, "q");
+        w.get_mut(plot_arriving).unwrap().item.as_mut().unwrap().plot = true;
+        assert!(can_add_with(&mut w, c, plot_arriving, 0));
     }
 }
 
