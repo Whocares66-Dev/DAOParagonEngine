@@ -582,6 +582,12 @@ impl Functions<'_> {
             // (0x00670315), float 0 the conjure time (0x00670326), object 1 OBJECT_INVALID (`SetObject(1, -1)` at
             // 0x00670331: the item a player's order puts there, `explore_actions::use_ability`) and string 0 the tag
             // (0x0067033F).
+            // Left: the -1.0 stored before the float's pop (0x00670258): a failed pop ends the handler (0x00670274)
+            // before it is read. The null command pushed without a command pool (`JZ` at 0x006702B4): the pool is made
+            // with the game, and `keep_command` always has the world. The -0x27E of a push out of memory (0x00670373):
+            // `Machine::push` cannot fail. The data's failed operator new (0x006702E9) and the release of the
+            // handler's reference (`CommandPool::ReleaseCommand` 0x0066E3A0 at 0x00670383): memory management, the
+            // command a value here.
             COMMAND_USE_ABILITY => {
                 let ability = m.pop_int()?;
                 let target = m.pop_object()?;
