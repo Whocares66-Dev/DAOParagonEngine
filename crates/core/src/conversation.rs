@@ -2464,6 +2464,9 @@ mod conversation_tests {
         let mut w = World::default();
         w.party_state.selection = vec![w.hero()];
         w.plot_actions.load_table([(1, 1)]);
+        // Only a shown action counts down (UpdateCooldowns 0x006FC7B0 walks the shown list, 0x006FC7F2).
+        w.plot_actions.set_state(1, 1);
+        w.plot_actions.set_set(1);
         w.plot_actions.set_plot_action_cooldown(1, 10.0, 7, 0, 0, "");
         let left = |w: &World| w.plot_actions.cooldowns[&1].remaining;
         for mode in [GameMode::Loading, GameMode::Gui, GameMode::PartyPicker] {

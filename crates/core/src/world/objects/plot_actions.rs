@@ -1058,6 +1058,38 @@ mod tests {
         assert_eq!(local(f.world, target, "own"), 0);
     }
 
+    /// 0x006FCA1B/0x006FC820: the list's size and entry are read again at each step, after the earlier slot's event has run
+    /// (`DeliverNow` 0x006FCA11), so an action that event's script takes off the list (state 0) keeps its time this frame.
+    #[test]
+    fn update_cooldowns_0x006fc7b0_reads_the_list_again_after_each_event() {
+        use crate::Value::Int as I;
+        use crate::vm::machine::Op;
+        let (mut w, _, target) = army();
+        w.plot_actions.set_state(2, 1);
+        assert_eq!(w.plot_actions.shown, [1, 2, 0, 0, 0]);
+        w.plot_actions.set_plot_action_cooldown(1, 1.0, 7, 0, target, "");
+        w.plot_actions.set_plot_action_cooldown(2, 4.0, 7, 0, target, "");
+        // SetPlotActionState(2, 0).
+        let hide = vec![
+            Op::Const(I(0)),
+            Op::Const(I(2)),
+            Op::Action {
+                command: crate::script_commands::SET_PLOT_ACTION_STATE,
+                args: 2,
+            },
+        ];
+        let mut scripts = Table::default().with("t", hide);
+        let mut f = Functions::new(&mut w);
+        f.scripts = Some(&mut scripts);
+        f.update_army_cooldowns(1.0);
+        assert_eq!(f.world.plot_actions.shown, [1, 0, 0, 0, 0]);
+        assert_eq!(f.world.plot_actions.cooldowns[&1].remaining, 0.0);
+        assert_eq!(
+            f.world.plot_actions.cooldowns[&2].remaining, 4.0,
+            "off the list before its turn"
+        );
+    }
+
     /// An action shown in slot 0 with state 1, count 2 and flagged Updated: what a load reads over.
     fn shown_action() -> PlotActions {
         let mut a = actions();
