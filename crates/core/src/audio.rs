@@ -2784,6 +2784,14 @@ pub const MAIN_TRACK: &str = "main";
 /// The combat track's name (the string at 0x00AFED3C).
 pub const COMBAT_TRACK: &str = "combat";
 
+/// Whether `ScriptBackend::ForScript_StopSound` (0x005BA100) stops an instance: its name (`GetProjectName` 0x005B6860, the
+/// event's full path) equal to the one asked as `std::operator==` compares (0x005BA1A9, `TEST AL,AL` at 0x005BA1B0): the same
+/// characters, case and all, so a name differing in case or in its slashes stops nothing. Every instance the manager holds
+/// is walked (+0xAC, 0x005BA13B..0x005BA1F4), whoever started it, and each that matches is stopped.
+pub fn stop_sound_matches(instance: &str, asked: &str) -> bool {
+    instance == asked
+}
+
 /// The music controller's ducking: the track it last saw sounding (+0x93 whether a theme played, +0x00 its track's name)
 /// and the instances of the ducking events playing, each by its own number: the music's own, and the game modes'
 /// ([`Ducking::update_ducking`]), which the manager plays and stops the same way.
@@ -2828,9 +2836,9 @@ impl MusicDucks {
         self.next += 1;
     }
 
-    /// `ForScript_StopSound` (0x005BA100): every instance of the event stops.
+    /// `ForScript_StopSound` (0x005BA100): every instance of the event stops ([`stop_sound_matches`]).
     pub fn stop_sound(&mut self, path: &str) {
-        self.instances.retain(|&(_, p)| p != path);
+        self.instances.retain(|&(_, p)| !stop_sound_matches(p, path));
     }
 
     /// The paths of the instances playing, in the order they were played.
@@ -3393,6 +3401,42 @@ mod ducking_tests {
         assert_ne!(m.instances[0].0, m.instances[1].0);
         m.update_ducks(None, 1.0);
         assert!(m.playing().is_empty());
+    }
+
+    // ForScript_StopSound 0x005BA160..0x005BA1F4: the walk covers every instance held, each that matches stopped
+    // (0x005BA1D9), so every instance of the event ends, not the first alone, and the others play on (the JZ at 0x005BA1B0).
+    #[test]
+    fn stop_sound_ends_every_instance_of_the_event_and_leaves_the_others() {
+        let mut m = MusicDucks::default();
+        m.play_sound(ON_EXPLORE_MUSIC);
+        m.play_sound(ON_COMBAT_MUSIC);
+        m.play_sound(ON_EXPLORE_MUSIC);
+        m.stop_sound(ON_EXPLORE_MUSIC);
+        assert_eq!(m.playing(), vec![ON_COMBAT_MUSIC]);
+    }
+
+    // 0x005BA1A9 and 0x005BA1B0: `std::operator==`, the same characters case and all.
+    #[test]
+    fn stop_sound_matches_a_name_exactly_and_not_another_case() {
+        assert!(stop_sound_matches(ON_DEATH, ON_DEATH));
+        assert!(!stop_sound_matches(ON_DEATH, &ON_DEATH.to_ascii_lowercase()));
+        assert!(!stop_sound_matches(ON_DEATH, &ON_DEATH.replace('/', "\\")));
+        assert!(!stop_sound_matches(ON_DEATH, ON_CUTSCENE));
+        let mut m = MusicDucks::default();
+        m.play_sound(ON_DEATH);
+        m.stop_sound(&ON_DEATH.to_ascii_uppercase());
+        assert_eq!(m.playing(), vec![ON_DEATH], "a name in another case stops nothing");
+    }
+
+    // 0x005BA158: no instance held, or none of the name, and the walk does nothing.
+    #[test]
+    fn stop_sound_with_nothing_of_the_name_changes_nothing() {
+        let mut m = MusicDucks::default();
+        m.stop_sound(ON_DEATH);
+        assert!(m.playing().is_empty());
+        m.play_sound(ON_CUTSCENE);
+        m.stop_sound(ON_DEATH);
+        assert_eq!(m.playing(), vec![ON_CUTSCENE]);
     }
 
     /// A test's source: a music instance by its number and path.

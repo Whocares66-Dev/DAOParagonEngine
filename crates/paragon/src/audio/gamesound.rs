@@ -32,7 +32,6 @@ impl Plugin for GameSoundPlugin {
         let off = mixer.off;
         app.insert_resource(mixer)
             .add_message::<crate::audio::creature_sound::ClipSound>()
-            .init_resource::<Started>()
             .init_resource::<InterfaceSounds>()
             .add_systems(Startup, read_sound_settings)
             .add_plugins(MixerPlugin);
@@ -105,7 +104,6 @@ fn interface_sounds(
     install: Res<crate::world::level::Install>,
     listener: Res<crate::audio::mixer::Listener>,
     mut mixer: ResMut<Mixer>,
-    mut started: ResMut<Started>,
 ) {
     let _phase = daolib_sys::profile::phase("sys gamesound::interface_sounds");
     let taken = std::mem::take(&mut *sounds.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
@@ -113,7 +111,7 @@ fn interface_sounds(
         let (row, column) = match &sound {
             InterfaceSound::Play(row, column) | InterfaceSound::Stop(row, column) => (*row, column.as_str()),
             InterfaceSound::Event(path) => {
-                let voices = crate::audio::creature_sound::start_event(
+                crate::audio::creature_sound::start_event(
                     &mut mixer,
                     &listener,
                     path,
@@ -124,7 +122,6 @@ fn interface_sounds(
                     &[],
                     "interface",
                 );
-                started.0.extend(voices.into_iter().map(|v| (path.clone(), v)));
                 continue;
             }
         };
@@ -140,7 +137,7 @@ fn interface_sounds(
                 debug!("interface sound {row} {column}: none");
                 continue;
             };
-            stop_started(&mut mixer, &started, &path);
+            mixer.stop_sound(&path);
             continue;
         }
         // `GUIManager::PlayGUISound` (0x00522C30): core's `play_gui_sound` finds the path.
@@ -152,7 +149,7 @@ fn interface_sounds(
             debug!("interface sound {row} {column}: none");
             continue;
         };
-        let voices = crate::audio::creature_sound::start_event(
+        crate::audio::creature_sound::start_event(
             &mut mixer,
             &listener,
             &path,
@@ -163,17 +160,6 @@ fn interface_sounds(
             &[],
             "interface",
         );
-        started.0.extend(voices.into_iter().map(|v| (path.clone(), v)));
-    }
-}
-
-/// The backend's StopSound (0x005BA100): the voices of the event's path that sound yet, the name compared as `std::operator==`
-/// compares (0x005BA1B0): exactly, so a path differing in case stops nothing.
-fn stop_started(mixer: &mut Mixer, started: &Started, event: &str) {
-    for (path, v) in &started.0 {
-        if path == event {
-            mixer.stop_event(*v);
-        }
     }
 }
 
@@ -238,10 +224,6 @@ fn load_sound_set(bank: &crate::audio::soundbank::SoundBank, set: &str) -> bool 
             .and_then(|fev| fev.get_group_property(VOICE_GROUP, DISABLE_2DA_PROBABILITIES)),
     )
 }
-
-/// The events a script started, by their paths, for StopSound.
-#[derive(Resource, Default)]
-struct Started(Vec<(String, VoiceId)>);
 
 /// The `#music:` order an event's instance holds (core's `music_order`, 0x005B9750), as the music's command.
 fn music_orders(event: &crate::audio::soundbank::EventRef) -> Option<MusicCommand> {
@@ -391,7 +373,6 @@ fn cutscene_sounds(
 fn script_requests(
     mut world: ResMut<ScriptWorld>,
     mut mixer: ResMut<Mixer>,
-    mut started: ResMut<Started>,
     mut music: MessageWriter<MusicCommand>,
     install: Res<crate::world::level::Install>,
     voices: Res<crate::audio::Voices>,
@@ -410,7 +391,6 @@ fn script_requests(
     interface: Res<InterfaceSounds>,
 ) {
     let _phase = daolib_sys::profile::phase("sys gamesound::script_requests");
-    started.0.retain(|(_, v)| mixer.alive(*v));
     // The sets `SetSoundSet` (0x006BD0E0) assigned: each project's `Disable2DAProbabilities` raises the creature's flag
     // (+0x969) at the assignment (0x006BD1EB), never lowered, before any of this frame's barks. The manager holds each
     // project once per load (0x005BA220) and lets it go, its shuffle bags with it, at its last unload (0x005B8630): the
@@ -465,9 +445,7 @@ fn script_requests(
                         custom_rolloff: e.event().mode & MODE_CUSTOM_ROLLOFF != 0,
                         relative: e.event().mode & MODE_HEAD_RELATIVE != 0,
                     });
-                    let id = mixer.play(spec);
-                    started.0.push((event.clone(), id));
-                    ids.push(id);
+                    ids.push(mixer.play(spec));
                 }
                 mixer.on_start(&ids, &e);
             }
@@ -485,7 +463,7 @@ fn script_requests(
                     "engine",
                 );
             }
-            SoundRequest::Stop { event } => stop_started(&mut mixer, &started, &event),
+            SoundRequest::Stop { event } => mixer.stop_sound(&event),
             SoundRequest::MusicIntensity(n) => {
                 music.write(MusicCommand::State(n as i32));
             }

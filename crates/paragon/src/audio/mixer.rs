@@ -358,6 +358,9 @@ struct Entry {
     state: State,
     /// A fade asked for while it loaded.
     stop_after: Option<f32>,
+    /// The name of the event instance the voice plays (`SoundEventInstance::GetProjectName` 0x005B6860), set as the event
+    /// starts ([`Mixer::on_start`]); none for a voice of no event.
+    event: Option<String>,
 }
 
 /// Every voice, and the sound files they come from.
@@ -448,8 +451,16 @@ impl Mixer {
     /// `SoundEventInstance::OnStart` (0x005B9170) for an event started on these voices, whatever started it (an effect, a
     /// creature, a sound object, a script, a cut, a line): its ducks (`SoundDuck::OnStart` for each `#duck:` order the instance
     /// holds, the walk 0x005B917A..0x005B91BF), which ducking.rs runs while the event's first voice sounds and lets hold and
-    /// release once it ends (`OnStop` 0x005B9250 → `SoundDuck::OnStop`); then its pauses ([`Mixer::start_pauses`]).
+    /// release once it ends (`OnStop` 0x005B9250 → `SoundDuck::OnStop`); then its pauses ([`Mixer::start_pauses`]). Each voice
+    /// takes the event's name, which [`Mixer::stop_sound`] compares: the event's full path as the bank holds it
+    /// (`GetProjectName` 0x005B6860 builds it from the event the instance resolved, not from the string it was asked by;
+    /// that it is the path the bank's lookup gives is INFERRED from its project and name parts).
     pub fn on_start(&mut self, voices: &[VoiceId], event: &EventRef) {
+        for v in voices {
+            if let Some(e) = self.voices.get_mut(v) {
+                e.event = Some(event.path().to_owned());
+            }
+        }
         if let Some(&first) = voices.first()
             && has_duck_orders(event)
         {
@@ -611,6 +622,7 @@ impl Mixer {
                 pauses: Vec::new(),
                 state: State::Loading(task),
                 stop_after: None,
+                event: None,
             },
         );
         id
@@ -650,6 +662,25 @@ impl Mixer {
         let fade = self.voices.get(&id).map(|e| e.spec.fade_out);
         if let Some(fade) = fade {
             self.fade_out(id, fade);
+        }
+    }
+
+    /// `ScriptBackend::ForScript_StopSound` (0x005BA100): every instance the manager holds (+0xAC), whoever started it, whose
+    /// name is the one asked ([`paragon_core::audio::stop_sound_matches`]) is stopped with its fade (`Stop(false)`, 0x005BA1D9:
+    /// [`Mixer::stop_event`]).
+    pub fn stop_sound(&mut self, name: &str) {
+        let ids: Vec<VoiceId> = self
+            .voices
+            .iter()
+            .filter(|(_, e)| {
+                e.event
+                    .as_deref()
+                    .is_some_and(|ev| paragon_core::audio::stop_sound_matches(ev, name))
+            })
+            .map(|(id, _)| *id)
+            .collect();
+        for id in ids {
+            self.stop_event(id);
         }
     }
 
@@ -1258,6 +1289,33 @@ mod tests {
             }),
             index: 0,
         }
+    }
+
+    // ForScript_StopSound 0x005BA100: every voice of the event's instances, whoever started them, is stopped by its own fade
+    // (`Stop(false)`, PUSH 0x0 at 0x005BA1D7), not at once; another event's voice and a voice of no event play on.
+    #[test]
+    fn stop_sound_fades_every_voice_of_the_event_and_no_other() {
+        /// Fixture: the voices' own fade-out, seconds.
+        const FADE: f32 = 0.5;
+        let mut m = test_mixer();
+        let event = event_named("glo_gui/gui/click", &[]);
+        let other = event_named("glo_gui/gui/hover", &[]);
+        let (a, b) = (test_voice(&mut m, "gui"), test_voice(&mut m, "gui"));
+        m.on_start(&[a], &event);
+        m.on_start(&[b], &event);
+        let c = test_voice(&mut m, "gui");
+        m.on_start(&[c], &other);
+        let bare = test_voice(&mut m, "gui");
+        for id in [a, b, c, bare] {
+            m.voices.get_mut(&id).unwrap().spec.fade_out = FADE;
+        }
+        m.stop_sound("glo_gui/gui/click");
+        assert_eq!(m.voices[&a].stop_after, Some(FADE), "by its fade, not at once");
+        assert_eq!(m.voices[&b].stop_after, Some(FADE), "every instance, not the first");
+        assert_eq!(m.voices[&c].stop_after, None);
+        assert_eq!(m.voices[&bare].stop_after, None);
+        m.stop_sound("GLO_GUI/gui/hover");
+        assert_eq!(m.voices[&c].stop_after, None, "another case stops nothing (0x005BA1B0)");
     }
 
     // SoundEventInstance::OnStart 0x005B9170: every instance's start walks its ducks (0x005B917A..0x005B91BF, SoundDuck::OnStart)
