@@ -144,9 +144,9 @@ pub(crate) fn updates(world: &World, id: u32) -> bool {
         && !world.update_skipped(id)
 }
 
-/// Whether an object's update runs at all this frame: a creature's as [`updates`] says; a placeable's, a trigger's or an area
-/// of effect's (`CCPlaceable::Update` 0x0074DA40, `CCTrigger::Update` 0x00798DB0, `CCAreaOfEffectObject::Update`
-/// 0x007E4AF0) when it is active (`World_Update` 0x0064B010 skips +0x2C5 clear) and the pass has taken it (or none is made).
+/// Whether an object's update runs at all this frame: a creature's as [`updates`] says; a placeable's, a trigger's, an item's or
+/// an area of effect's (`CCPlaceable::Update` 0x0074DA40, `CCTrigger::Update` 0x00798DB0, `CCItem::Update` 0x00752B40,
+/// `CCAreaOfEffectObject::Update` 0x007E4AF0) when it is active (`World_Update` 0x0064B010 skips +0x2C5 clear) and the pass has taken it (or none is made).
 pub(crate) fn object_updates(world: &World, id: u32) -> bool {
     match world.get(id) {
         Some(o) if o.kind == ObjectType::Creature => updates(world, id),

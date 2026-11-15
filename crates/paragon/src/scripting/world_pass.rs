@@ -240,7 +240,7 @@ pub(crate) fn update_creatures(world: &mut World, core: &mut SystemState<Core>) 
         let Some(id) = paragon_core::ai_slice::next_creature(&mut c.world.0) else {
             break;
         };
-        // A placeable, a trigger or an area of effect of level 0: its own update, with no host part.
+        // A placeable, a trigger, an area of effect or an item a script gave a level: its own update, with no host part.
         if c.world
             .0
             .get(id)

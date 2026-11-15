@@ -236,7 +236,8 @@ pub fn after_statue_block(f: &mut Functions<'_>, frame: &Frame, id: u32, done: &
 /// item location's dirty byte at 0x0074DA8E and the jump to its slot +4 at 0x0074DA9B, runs nothing: the location is the
 /// `ItemRepository` that `InitFields` 0x0074EA90 alone puts at +0x678, whose vtable 0x00B26558 holds `Stub::NoOp`
 /// 0x005BDCF0 there), a trigger's
-/// (`CCTrigger::Update` 0x00798DB0: its `ObjectTimer`, then `StepCommands`) or an area of effect's
+/// (`CCTrigger::Update` 0x00798DB0: its `ObjectTimer`, then `StepCommands`), an item's a script gave a level
+/// (`CCItem::Update` 0x00752B40: its `ObjectTimer`, its effects holder, then `StepCommands`) or an area of effect's
 /// ([`crate::update_area_of_effect`], then `StepCommands`). The step's head ends a finished command
 /// ([`crate::end_finished_command`]); no host runs these objects' sub-actions.
 pub fn object_update(f: &mut Functions<'_>, frame: &Frame, id: u32, done: &mut Dispatched) {
@@ -261,6 +262,9 @@ pub fn object_update(f: &mut Functions<'_>, frame: &Frame, id: u32, done: &mut D
             }
             crate::effects::age_effects(f, id);
         }
+        // An item's update (`CCItem::Update` 0x00752B40): its `ObjectTimer` (0x00752B54), its effects holder (+0x70 slot
+        // +0x10, `UpdateEffects` 0x007A1800, CALL at 0x00752B62), then `StepCommands` (0x00752B68).
+        Some(ObjectType::Item) => crate::effects::age_effects(f, id),
         // A trigger's update has no effects holder call (`CCTrigger::Update` 0x00798DB0: `ObjectTimer`, `StepCommands`).
         _ => {}
     }
@@ -596,6 +600,142 @@ mod tests {
             .filter(|(to, e)| *to == p || *to == item || e.target == p || e.target == item)
             .collect();
         assert!(sent.is_empty(), "nothing is sent: {sent:?}");
+    }
+
+    /// An active item in the hero's area, at the AI level a script gave it (`SetAILevel`, `ForScript_SetAILevel` 0x0064B480);
+    /// `None` leaves it at the -1 it is made with.
+    fn item(w: &mut World, level: Option<i32>) -> u32 {
+        let area = w.get(w.hero()).unwrap().area;
+        let i = w.add(ObjectType::Item, "gem", "", area, Vec3::ZERO);
+        w.get_mut(i).unwrap().active = true;
+        if let Some(level) = level {
+            crate::party::set_ai_level(w, i, level);
+        }
+        i
+    }
+
+    /// An item a script gave a level stays in that level's list from frame to frame and is taken by the pass, its own
+    /// update run (`CCItem::Update` 0x00752B40, slot 87); an item with no level (-1) is in no list.
+    #[test]
+    fn update_0x00752b40_an_item_a_script_levelled_stays_listed_and_one_without_is_in_none() {
+        let mut w = World::default();
+        w.slice.set_clock(|| 0);
+        let levelled = item(&mut w, Some(2));
+        let plain = item(&mut w, None);
+        for ms in [16.0, 40.0] {
+            frame(&mut w, ms);
+            assert!(w.slice.list(2).contains(&levelled), "still level 2's");
+            assert!((0..5).all(|l| !w.slice.list(l).contains(&plain)), "-1 is in no list");
+        }
+        assert_eq!(w.update_ms(levelled, 0.0), 40.0, "its update read its timer");
+    }
+
+    /// `CCItem::Update` (0x00752B40) updates its effects holder (+0x70 slot +0x10, `UpdateEffects` 0x007A1800, CALL at
+    /// 0x00752B62): a levelled item's timed effect ends at its first turn after its time is up; an unlevelled item's stays.
+    #[test]
+    fn update_0x00752b40_a_levelled_items_timed_effect_ends_at_its_turn() {
+        let mut w = World::default();
+        w.slice.set_clock(|| 0);
+        let levelled = item(&mut w, Some(0));
+        let plain = item(&mut w, None);
+        let ends = w.now + 10.0;
+        for i in [levelled, plain] {
+            w.get_mut(i).unwrap().effects.push(crate::effects::EffectData {
+                id: 1,
+                kind: SCRIPTED_EFFECT,
+                duration_type: crate::effects::DURATION_TEMPORARY,
+                duration: 10.0,
+                ends: Some(ends),
+                ..Default::default()
+            });
+        }
+        frame(&mut w, 16.0);
+        assert_eq!(w.get(levelled).unwrap().effects.len(), 1, "its time is not up");
+        w.now = ends + 1.0;
+        frame(&mut w, 16.0);
+        assert!(w.get(levelled).unwrap().effects.is_empty(), "ended at its turn");
+        assert_eq!(w.get(plain).unwrap().effects.len(), 1, "never updated");
+    }
+
+    /// An item with a command a past step finished, at the given level.
+    fn finished_item(w: &mut World, level: Option<i32>) -> u32 {
+        let i = item(w, level);
+        w.add_command(
+            i,
+            crate::CommandData {
+                kind: crate::WAIT,
+                ..Default::default()
+            },
+        );
+        w.start_next(i);
+        w.complete(i, crate::SUCCESSFUL);
+        w.step += 1;
+        i
+    }
+
+    /// `CCItem::Update` (0x00752B40) steps its commands (`StepCommands` 0x0073D320, CALL at 0x00752B68): a levelled item's
+    /// command finished at an earlier step ends at its turn; an unlevelled item's stays current.
+    #[test]
+    fn update_0x00752b40_a_levelled_item_ends_its_finished_command_at_its_turn() {
+        let mut w = World::default();
+        let levelled = finished_item(&mut w, Some(1));
+        let plain = finished_item(&mut w, None);
+        frame(&mut w, 16.0);
+        assert!(w.get(levelled).unwrap().current.is_none(), "its finished command ended");
+        assert!(w.finished(plain), "not updated: still current, still finished");
+    }
+
+    /// `CCItem::Update` (0x00752B40) updates the effects holder (0x00752B62) before it steps the commands (0x00752B68): the
+    /// REMOVE_EFFECT of an effect whose time is up runs while the command a past step finished is still the current one.
+    #[test]
+    fn update_0x00752b40_the_effects_end_before_the_finished_command_does() {
+        use crate::vm::commands::{GET_COMMAND_TYPE, GET_CURRENT_COMMAND, INT_TO_STRING, PRINT_STRING};
+        use crate::vm::machine::{Op, Script};
+        use crate::vm::value::Value;
+        use std::sync::Arc;
+        /// The item's script: PrintString(IntToString(GetCommandType(GetCurrentCommand(OBJECT_SELF))), 0).
+        struct Handler(Arc<Script>);
+        impl crate::vm::events::Scripts for Handler {
+            fn load(&mut self, name: &str) -> Option<Arc<Script>> {
+                (name == "gem_events").then(|| self.0.clone())
+            }
+        }
+        let action = |command, args| Op::Action { command, args };
+        let mut scripts = Handler(Arc::new(Script::assemble(
+            "gem_events",
+            vec![
+                Op::Const(Value::Int(0)),
+                Op::SelfObject,
+                action(GET_CURRENT_COMMAND, 1),
+                action(GET_COMMAND_TYPE, 1),
+                action(INT_TO_STRING, 1),
+                action(PRINT_STRING, 2),
+                Op::Retn,
+            ],
+        )));
+        let mut w = World::default();
+        w.slice.set_clock(|| 0);
+        let i = finished_item(&mut w, Some(0));
+        w.get_mut(i).unwrap().script = "gem_events".into();
+        let due = w.now;
+        w.get_mut(i).unwrap().effects.push(crate::effects::EffectData {
+            id: 1,
+            kind: SCRIPTED_EFFECT,
+            duration_type: crate::effects::DURATION_TEMPORARY,
+            ends: Some(due),
+            ..Default::default()
+        });
+        let mut f = Functions::new(&mut w);
+        f.scripts = Some(&mut scripts);
+        update_creatures(&mut f, 16.0, false, &OpenHost, &mut |_, _| {});
+        assert_eq!(
+            f.log.first(),
+            Some(&crate::WAIT.to_string()),
+            "the REMOVE_EFFECT ran with the command still current: {:?}",
+            f.log
+        );
+        assert!(w.get(i).unwrap().effects.is_empty(), "the effect ended");
+        assert!(w.get(i).unwrap().current.is_none(), "then the command did");
     }
 
     /// A trigger with a command a past step finished, its active byte as given.

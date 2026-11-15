@@ -455,13 +455,19 @@ impl SliceState {
 /// The level an object is listed at: a creature's stored level (+0x2B0, `crate::party::ai_level`); a placeable, a trigger and
 /// an area of effect join level 0 as they are made (`AIMaster::SetAILevel(this, 0)` in `CCPlaceable::InitFields` at
 /// 0x0074EF7A, `CCTrigger::CCTrigger` at 0x0079B20B, `CCAreaOfEffectObject::CCAreaOfEffectObject` at 0x007E6085) and keep
-/// it unless a script sets another; any other object is in no list.
+/// it unless a script sets another; an item is made in no list (it starts at -1) and joins one only where a script sets its
+/// level (`ForScript_SetAILevel` 0x0064B480, `SetAILevel`'s only other caller), then is updated as the others
+/// (`CCItem::Update` 0x00752B40); any other object is in no list.
 fn listed_level(world: &crate::world::World, id: u32) -> Option<usize> {
     use crate::world::ObjectType;
     let o = world.get(id)?;
     if !matches!(
         o.kind,
-        ObjectType::Creature | ObjectType::Placeable | ObjectType::Trigger | ObjectType::AreaOfEffect
+        ObjectType::Creature
+            | ObjectType::Placeable
+            | ObjectType::Trigger
+            | ObjectType::AreaOfEffect
+            | ObjectType::Item
     ) {
         return None;
     }
