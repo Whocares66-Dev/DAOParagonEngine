@@ -2043,6 +2043,54 @@ mod tests {
         assert_near(turn.y_axis(), aim.normalized(), 2.0);
     }
 
+    /// `GetModelRotation` (0x007E6D80) after the launch is `GetLaunchRotation`'s turn toward the aim (0x007E7F20), and Launch
+    /// (0x007E80E0) takes the velocity from its Y axis (`GetYAxis` 0x004CBD30) times the initial speed.
+    #[test]
+    fn get_model_rotation_0x007e6d80_the_launch_turns_the_model_toward_the_aim() {
+        let aim = Vec3::new(0.0, 6.0, 8.0);
+        let arrow = launched(Vec3::ZERO, &ARROW, aim);
+        let turn = arrow.rotation().expect("launched");
+        assert_near(turn.y_axis(), Vec3::new(0.0, 0.6, 0.8), 1.0);
+        assert_near(arrow.velocity, turn.y_axis() * ARROW.initial, ARROW.initial);
+    }
+
+    /// Each update that flies on turns the model along the velocity (0x007E95E0 to 0x007E95FA): with the aim moved, the next
+    /// read answers the new way, not the launch's.
+    #[test]
+    fn get_model_rotation_0x007e6d80_follows_the_velocity_after_each_update() {
+        let mut arrow = launched(Vec3::ZERO, &ARROW, Vec3::new(10.0, 0.0, 0.0));
+        assert_near(arrow.heading(), Vec3::new(1.0, 0.0, 0.0), 1.0);
+        let aim = Vec3::new(0.0, 10.0, 0.0);
+        let (stop, arrived) = arrow.update(&ARROW, 1.0 / 60.0, aim, 100.0, 1, 2, &mut || 0, &mut |_, _, _| {
+            panic!("swept")
+        });
+        assert_eq!((stop, arrived), (None, false));
+        assert_eq!(arrow.heading(), Vec3::new(0.0, 1.0, 0.0));
+        assert_near(
+            arrow.rotation().expect("launched").y_axis(),
+            Vec3::new(0.0, 1.0, 0.0),
+            2.0,
+        );
+    }
+
+    /// The turn is `FromYawPitchRoll` with no roll (0x007E95FA, `GetLaunchRotation` 0x007E7F20): a climbing flight's X axis stays
+    /// level, across the Y axis.
+    #[test]
+    fn get_model_rotation_0x007e6d80_has_no_roll() {
+        let arrow = launched(Vec3::ZERO, &ARROW, Vec3::new(3.0, 4.0, 5.0));
+        let turn = arrow.rotation().expect("launched");
+        assert!(turn.x_axis().z.abs() < LAUNCH_SLACK, "{:?}", turn.x_axis());
+        assert!(turn.x_axis().dot(turn.y_axis()).abs() < LAUNCH_SLACK);
+    }
+
+    /// Before the launch nothing has turned the model (Launch 0x007E80E0 is the first `SetModelRotation`): no turn of the
+    /// flight's, and no heading.
+    #[test]
+    fn get_model_rotation_0x007e6d80_before_the_launch_is_the_models_own() {
+        let arrow = Flying::new(Vec3::new(1.0, 2.0, 3.0));
+        assert_eq!((arrow.rotation(), arrow.heading()), (None, Vec3::ZERO));
+    }
+
     #[test]
     fn an_arrow_is_blocked_by_a_wall_but_a_miss_stays() {
         let mut arrow = launched(Vec3::ZERO, &ARROW, Vec3::new(10.0, 0.0, 0.0));
