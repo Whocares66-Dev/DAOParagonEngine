@@ -1659,7 +1659,7 @@ pub(super) fn lod_bands(
     // `RebuildBands` over the list of scene-controlled objects (0x00618DC0): each creature's and placeable's `BandDistance`
     // from the point `eye` (`UpdateOrigin` 0x006170B0) and LOD class (+0x240, `Object::lod_class`: 0 for the party and the non-party
     // followers, 1 once removed from either or given an appearance, the constructor's 2 else).
-    let mut gather = |w: &paragon_core::World, eye: Vec3| -> Option<Vec<Candidate>> {
+    let mut gather = |w: &paragon_core::World, eye: Vec3| -> Vec<Candidate> {
         let mut list = Vec::new();
         // A placeable with no model drawn is not in the list (it is scene-controlled as its model loads), nor is an inactive
         // object, so the pass gives it no band and no AI level change while it is inactive.
@@ -1696,8 +1696,12 @@ pub(super) fn lod_bands(
                 class: usize::try_from(o.lod_class).unwrap_or(0),
             });
         }
-        Some(list)
+        list
     };
+    // A due pass's point (`UpdateOrigin` 0x006170B0): the layout's, written below before each update; none, and no rebuild,
+    // with no controlled creature's area or no layout point.
+    let mut from_origin =
+        |w: &paragon_core::World| paragon_core::performing::update_origin(w).map(|eye| gather(w, eye.glam()));
     'frame: {
         if !world.0.should_update_lod(movie_playing) {
             break 'frame;
@@ -1755,9 +1759,9 @@ pub(super) fn lod_bands(
         // `IsObjectNearCameraFocus` (0x007C4AE0) reads it from `World::layout_origin`.
         world.0.layout_origin = Some(eye.core());
         // The frame's own call, then the cut's and the line's with a thousand seconds (always due).
-        manager.update(&mut world.0, game_dt, cx, |w| gather(w, eye), 0, &mut clock);
+        manager.update(&mut world.0, game_dt, cx, &mut from_origin, 0, &mut clock);
         if began || line_began {
-            manager.update(&mut world.0, 1000.0, cx, |w| gather(w, eye), 0, &mut clock);
+            manager.update(&mut world.0, 1000.0, cx, &mut from_origin, 0, &mut clock);
         }
     }
     // `CCModule::Update` (0x006946D0), last: `ChunkManager::Update` 0x005CA1B0 copies the focus the camera set into the
@@ -1776,7 +1780,7 @@ pub(super) fn lod_bands(
             &mut world.0,
             1000.0,
             cx,
-            |w| gather(w, f),
+            &mut from_origin,
             ChunkOrigin::JUMP_BUDGET_MS,
             &mut clock,
         );

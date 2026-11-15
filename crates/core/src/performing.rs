@@ -1027,6 +1027,15 @@ pub struct LodManager {
     tallies: [f32; 4],
 }
 
+/// `LodManager::UpdateOrigin` 0x006170B0: the point a due pass measures from, the controlled creature's area's layout
+/// point (`[area +0x658] + 0x550`, [`World::layout_origin`](crate::World::layout_origin)). None, and no rebuild, where there
+/// is no controlled creature's area (`GetControlledCreatureArea` 0x005D6B30 null, the JZ at 0x006170C3) or it has no
+/// layout (+0x658 null, the JZ at 0x006170CD).
+pub fn update_origin(world: &crate::World) -> Option<Vec3> {
+    crate::party::get_controlled_creature_area(world)?;
+    world.layout_origin
+}
+
 impl LodManager {
     /// The timer written -1: the next update's pass is due ([`BandCountdown::ask`]).
     pub fn ask(&mut self) {
@@ -3107,6 +3116,74 @@ mod tests {
         for &id in &ids {
             assert_eq!(crate::party::band(&w, id), Some(0));
         }
+    }
+
+    /// `LodManager::UpdateOrigin` 0x006170B0: with the controlled creature in an area with a layout it answers the layout's
+    /// point (+0x550, MOVAPS at 0x006170CF), and a due `LodManager::Update` rebuilds from it.
+    #[test]
+    fn update_origin_0x006170b0_answers_the_layout_point_and_the_pass_rebuilds() {
+        let (mut w, ids) = lod_world(2);
+        w.layout_origin = Some(Vec3::new(3.0, 4.0, 5.0));
+        assert_eq!(update_origin(&w), Some(Vec3::new(3.0, 4.0, 5.0)));
+        let mut m = LodManager::default();
+        let mut clock = ticking(0);
+        assert!(m.update(
+            &mut w,
+            0.5,
+            lod_cx(),
+            |w| update_origin(w).map(|_| near(&ids)),
+            0,
+            &mut clock
+        ));
+        assert_eq!(crate::party::band(&w, ids[0]), Some(0));
+        assert_eq!(crate::party::band(&w, ids[1]), Some(0));
+    }
+
+    /// 0x006170C3: no controlled creature's area (no controlled creature, or its area id naming no area,
+    /// `GetControlledCreatureArea` 0x005D6B30 null) answers false, layout point or not, and the due pass rebuilds nothing.
+    #[test]
+    fn update_origin_0x006170b0_without_a_controlled_creatures_area_is_none() {
+        let (mut w, ids) = lod_world(1);
+        w.layout_origin = Some(Vec3::new(1.0, 2.0, 3.0));
+        let hero = w.hero();
+        w.get_mut(hero).unwrap().area = ids[0];
+        assert_eq!(update_origin(&w), None, "an area id that names a creature is no area");
+        let mut m = LodManager::default();
+        let mut clock = ticking(0);
+        assert!(m.update(
+            &mut w,
+            0.5,
+            lod_cx(),
+            |w| update_origin(w).map(|_| near(&ids)),
+            0,
+            &mut clock
+        ));
+        assert_eq!(crate::party::band(&w, ids[0]), None, "nothing is rebuilt");
+
+        let (mut w, _) = lod_world(0);
+        w.layout_origin = Some(Vec3::new(1.0, 2.0, 3.0));
+        w.party_state.selection.clear();
+        assert_eq!(update_origin(&w), None, "no controlled creature");
+    }
+
+    /// 0x006170CD: the controlled creature's area with no layout point (+0x658 null) answers false.
+    #[test]
+    fn update_origin_0x006170b0_without_a_layout_is_none() {
+        let (mut w, ids) = lod_world(1);
+        w.layout_origin = None;
+        assert!(crate::party::get_controlled_creature_area(&w).is_some());
+        assert_eq!(update_origin(&w), None);
+        let mut m = LodManager::default();
+        let mut clock = ticking(0);
+        assert!(m.update(
+            &mut w,
+            0.5,
+            lod_cx(),
+            |w| update_origin(w).map(|_| near(&ids)),
+            0,
+            &mut clock
+        ));
+        assert_eq!(crate::party::band(&w, ids[0]), None);
     }
 
     /// Due with no origin (`UpdateOrigin` 0x006170B0 false, JZ at 0x006190A0) nothing is rebuilt: the queues an earlier
