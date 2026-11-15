@@ -682,6 +682,159 @@ mod tests {
         assert!(t.screen_open("notifications") && t.screen_open("floatylayer"));
     }
 
+    /// `OnGameModeChanged` (0x0060BC60) run on an interface in `mode` with the screens as given: the HUD and whether it
+    /// was closed, and the tree the movies read with them.
+    fn switched(mode: GameMode, panel: bool, popup: bool, loading_kind: i32, training: bool) -> (Interface, Tree) {
+        let mut ui = Interface {
+            game_mode: mode,
+            full_screen_panel: panel,
+            popup_up: popup,
+            loading_kind,
+            ..Interface::default()
+        };
+        ui.on_game_mode_changed();
+        let tree = Tree {
+            front_end: IN_GAME,
+            game_mode: mode,
+            hud: ui.hud,
+            training,
+            ..Tree::default()
+        };
+        (ui, tree)
+    }
+
+    /// The five the kept HUD shows (0x28, 0x1C, 0x2A, 0x2B, 0x29 by ShowScene) and the two it hides (0x2F, 0x2C).
+    const KEPT_SHOWN: [&str; 5] = ["navbar", "armycontrol", "minimap", "portraits", "quickbar"];
+    const KEPT_HIDDEN: [&str; 2] = ["floatylayer", "notifications"];
+
+    fn assert_kept(ui: &Interface, tree: &Tree, what: &str) {
+        assert_eq!(ui.hud, Hud::Panel, "{what}");
+        assert!(!ui.hud_closed, "{what}: hidden, not closed");
+        for name in KEPT_SHOWN {
+            assert!(tree.screen_open(name), "{name} down: {what}");
+        }
+        for name in KEPT_HIDDEN {
+            assert!(!tree.screen_open(name), "{name} up: {what}");
+        }
+    }
+
+    /// 0x0060BC75/0x0060BC82: explore and combat show the HUD (`ShowHud`, slot 0x6C), all seven up, panel or box or not.
+    #[test]
+    fn on_game_mode_changed_0x0060bc60_shows_the_hud_in_explore_and_combat() {
+        for mode in [GameMode::Explore, GameMode::Combat] {
+            for (panel, popup) in [(false, false), (true, false), (false, true), (true, true)] {
+                let (ui, tree) = switched(mode, panel, popup, 0, false);
+                assert_eq!(ui.hud, Hud::Up, "{mode:?}");
+                assert!(!ui.hud_closed, "{mode:?}");
+                for name in MAIN_INTERFACE {
+                    assert!(tree.screen_open(name), "{name} down in {mode:?}");
+                }
+            }
+        }
+    }
+
+    /// 0x0060BD95..0x0060BDCA: with a training mode under way, explore and combat hide the alerts (`HideScene(0x2C)`) after
+    /// the show; the other six stay up. Without one the alerts are up.
+    #[test]
+    fn on_game_mode_changed_0x0060bc60_training_hides_the_alerts_in_explore_and_combat() {
+        for mode in [GameMode::Explore, GameMode::Combat] {
+            let (_, tree) = switched(mode, false, false, 0, true);
+            assert!(!tree.screen_open("notifications"), "{mode:?}");
+            for name in MAIN_INTERFACE.iter().filter(|n| **n != "notifications") {
+                assert!(tree.screen_open(name), "{name} down in {mode:?}");
+            }
+            let (_, tree) = switched(mode, false, false, 0, false);
+            assert!(tree.screen_open("notifications"), "{mode:?}");
+        }
+    }
+
+    /// 0x0060BC88..0x0060BC9F: the GUI mode and creation with a full-screen panel up keep the HUD over it: five shown, the
+    /// floaty layer and the alerts hidden, nothing closed.
+    #[test]
+    fn on_game_mode_changed_0x0060bc60_a_panel_keeps_the_hud_in_the_gui_mode_and_creation() {
+        for mode in [GameMode::Gui, GameMode::CharGen] {
+            let (ui, tree) = switched(mode, true, false, 0, false);
+            assert_kept(&ui, &tree, &format!("{mode:?} over a panel"));
+        }
+        // No other mode asks of the panels.
+        let (ui, _) = switched(GameMode::Dialog, true, false, 0, false);
+        assert_eq!((ui.hud, ui.hud_closed), (Hud::Down, true));
+    }
+
+    /// 0x0060BCA6..0x0060BCB4: a box (+0x1FA) keeps the HUD in the GUI mode alone; creation with a box and no panel closes it.
+    #[test]
+    fn on_game_mode_changed_0x0060bc60_a_box_keeps_the_hud_in_the_gui_mode_only() {
+        let (ui, tree) = switched(GameMode::Gui, false, true, 0, false);
+        assert_kept(&ui, &tree, "GUI mode under a box");
+        let (ui, tree) = switched(GameMode::CharGen, false, true, 0, false);
+        assert_eq!((ui.hud, ui.hud_closed), (Hud::Down, true));
+        for name in MAIN_INTERFACE {
+            assert!(!tree.screen_open(name), "{name} up in creation under a box");
+        }
+    }
+
+    /// 0x0060BCB8..0x0060BCDE: the loading mode keeps the HUD for a load of kind 3 (a save's) and closes it for any other.
+    #[test]
+    fn on_game_mode_changed_0x0060bc60_a_saves_load_keeps_the_hud() {
+        let kept = crate::views::LOADING_KIND_HUD_KEPT;
+        let (ui, tree) = switched(GameMode::Loading, false, false, kept, false);
+        assert_kept(&ui, &tree, "a save's load");
+        for kind in [0, 1, 2, 4, 7] {
+            let (ui, _) = switched(GameMode::Loading, false, false, kind, false);
+            assert_eq!((ui.hud, ui.hud_closed), (Hud::Down, true), "load kind {kind}");
+        }
+        // The kind is asked of the loading mode alone.
+        let (ui, _) = switched(GameMode::Dialog, false, false, kept, false);
+        assert_eq!((ui.hud, ui.hud_closed), (Hud::Down, true));
+    }
+
+    /// 0x0060BCF0..0x0060BD0A: with nothing keeping it, the GUI mode hides the HUD (`HideHud`, slot 0x74), its movies kept,
+    /// and every other mode closes it (`CloseHud`, slot 0x70), its movies dropped.
+    #[test]
+    fn on_game_mode_changed_0x0060bc60_hides_in_the_gui_mode_and_closes_elsewhere() {
+        let (ui, tree) = switched(GameMode::Gui, false, false, 0, false);
+        assert_eq!((ui.hud, ui.hud_closed), (Hud::Down, false));
+        for name in MAIN_INTERFACE {
+            assert!(!tree.screen_open(name), "{name} up in the GUI mode");
+        }
+        for mode in [
+            GameMode::Dead,
+            GameMode::Dialog,
+            GameMode::Cutscene,
+            GameMode::FlyCam,
+            GameMode::Fixed,
+            GameMode::Pregame,
+            GameMode::Loading,
+            GameMode::Movie,
+            GameMode::CharGen,
+            GameMode::PartyPicker,
+        ] {
+            let (ui, tree) = switched(mode, false, false, 0, false);
+            assert_eq!((ui.hud, ui.hud_closed), (Hud::Down, true), "{mode:?}");
+            for name in MAIN_INTERFACE {
+                assert!(!tree.screen_open(name), "{name} up in {mode:?}");
+            }
+        }
+    }
+
+    /// `SetTrainingMode` (0x00692E90) runs the mode change again after a change (0x0069316A): in explore the alerts go with
+    /// training on and come back with it off, the HUD shown throughout.
+    #[test]
+    fn on_game_mode_changed_0x0060bc60_follows_a_training_change() {
+        let (mut ui, mut tree) = switched(GameMode::Explore, false, false, 0, false);
+        assert!(tree.screen_open("notifications"));
+        tree.training = true;
+        ui.on_game_mode_changed();
+        tree.hud = ui.hud;
+        assert_eq!(ui.hud, Hud::Up);
+        assert!(!tree.screen_open("notifications"));
+        assert!(tree.screen_open("quickbar"));
+        tree.training = false;
+        ui.on_game_mode_changed();
+        tree.hud = ui.hud;
+        assert!(tree.screen_open("notifications"));
+    }
+
     /// `CloseHud` (0x00606CF0) closes all seven of the HUD's scenes by slot 0x38 (0x2F, 0x28, 0x1C, 0x2A, 0x2B, 0x29, 0x2C),
     /// not the floaty layer and the alerts alone: in every mode the switch sends to it none of [`MAIN_INTERFACE`] is up and
     /// the HUD is marked closed (its movies dropped). Back in explore all seven are up again.
