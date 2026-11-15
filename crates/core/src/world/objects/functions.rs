@@ -1622,6 +1622,7 @@ mod tests {
     // at 0x0065B1FD), so a script sees the opposite of what it asks. The grid itself is the host's: the rule that
     // `ISLOCATIONSAFE`'s first test, `Grid::CircleClear` 0x00A46FC0, reads a far off-grid point as clear is pinned over a real
     // grid in the host (`walkgrid.rs`, `a_location_far_off_the_grid_is_safe_and_its_cells_are_read_at_the_base`).
+    use super::LOCATION_SAFE_RADIUS;
     use crate::script_commands::{
         CHECK_LINE_OF_SIGHT_OBJECT, CHECK_LINE_OF_SIGHT_VECTOR, GET_POSITION_FROM_LOCATION, GET_SAFE_LOCATION,
         IS_LOCATION_SAFE, LOCATION as LOCATION_COMMAND,
@@ -1750,6 +1751,171 @@ mod tests {
             machine.run(&script, &mut Functions::new(&mut w)).unwrap();
             assert_eq!(machine.stack(), [Value::Int(1)], "{at:?}");
         }
+    }
+
+    /// What a host's `location_safe` was asked: the point, the probe's half, whether a mover was excepted, how many discs
+    /// (creatureCheck) and how many controllers.
+    type Asked = (Vec3, f32, bool, usize, usize);
+
+    /// A host whose `IsLocationSafe` answers `safe` and keeps what it was asked.
+    struct Safe {
+        safe: bool,
+        asked: std::sync::Mutex<Vec<Asked>>,
+    }
+
+    impl Safe {
+        fn new(safe: bool) -> Self {
+            Safe {
+                safe,
+                asked: std::sync::Mutex::new(Vec::new()),
+            }
+        }
+
+        fn asked(&self) -> Vec<Asked> {
+            self.asked.lock().unwrap().clone()
+        }
+    }
+
+    impl Data for Safe {
+        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+            None
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+        fn location_safe(&self, at: Vec3, probe: &SafeProbe) -> Option<bool> {
+            self.asked.lock().unwrap().push((
+                at,
+                probe.half,
+                probe.mover.is_some(),
+                probe.discs.len(),
+                probe.others.len(),
+            ));
+            Some(self.safe)
+        }
+    }
+
+    /// The script's `5; IsLocationSafe(Location(area, at, facing))`, the host `host` where given: the stack it leaves.
+    fn is_location_safe(w: &mut World, area: u32, at: Vec3, facing: f32, host: Option<&dyn Data>) -> Vec<Value> {
+        let mut ops = vec![Op::Const(Value::Int(5))];
+        ops.extend([facing, at.x, at.y, at.z].map(|f| Op::Const(Value::Float(f))));
+        ops.push(Op::Const(Value::Object(area)));
+        ops.extend([
+            Op::Action {
+                command: LOCATION_COMMAND,
+                args: 3,
+            },
+            Op::Action {
+                command: IS_LOCATION_SAFE,
+                args: 1,
+            },
+            Op::Retn,
+        ]);
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        machine.caller = w.hero();
+        let mut f = Functions::new(w);
+        f.data = host;
+        machine.run(&script, &mut f).unwrap();
+        machine.stack().to_vec()
+    }
+
+    /// 0x0065AFC4: `GetAreaById` null for an invalid id, a creature's, a placeable's or the module's: 0, no test asked.
+    #[test]
+    fn is_location_safe_0x0065af40_is_0_for_a_location_in_no_area() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        let module = w.module();
+        let host = Safe::new(true);
+        for o in [OBJECT_INVALID, c, p, module] {
+            let got = is_location_safe(&mut w, o, Vec3::new(1.0, 2.0, 0.0), 0.0, Some(&host));
+            assert_eq!(got, [Value::Int(5), Value::Int(0)], "{o}");
+        }
+        assert!(host.asked().is_empty());
+    }
+
+    /// `CCArea::IsLocationSafe` (0x0073DE70, called at 0x0065B03C) for the location's position, its answer pushed (0x0065B06F).
+    #[test]
+    fn is_location_safe_0x0065af40_answers_the_areas_test_at_the_position() {
+        let (mut w, area) = world();
+        let at = Vec3::new(3.0, 4.0, 1.5);
+        for safe in [true, false] {
+            let host = Safe::new(safe);
+            let got = is_location_safe(&mut w, area, at, 0.0, Some(&host));
+            assert_eq!(got, [Value::Int(5), Value::Int(safe.into())]);
+            let asked = host.asked();
+            assert_eq!(asked.len(), 1);
+            assert_eq!(asked[0].0, at);
+        }
+    }
+
+    /// `SetRadius(0.5, -1)` at 0x0065B011 (the float at 0x00AE7104): the probe's half 0.5, and no mover excepted.
+    #[test]
+    fn is_location_safe_0x0065af40_asks_with_the_radius_0_5_and_no_mover() {
+        let (mut w, area) = world();
+        let host = Safe::new(true);
+        is_location_safe(&mut w, area, Vec3::new(1.0, 1.0, 0.0), 0.0, Some(&host));
+        let (_, half, mover, _, _) = host.asked()[0];
+        assert_eq!(half, LOCATION_SAFE_RADIUS);
+        assert!(!mover);
+    }
+
+    /// Only x, y and z are copied (0x0065B01A..0x0065B038): the location's facing changes neither the point asked nor the answer.
+    #[test]
+    fn is_location_safe_0x0065af40_ignores_the_facing() {
+        let (mut w, area) = world();
+        let at = Vec3::new(2.0, 7.0, 0.0);
+        let host = Safe::new(false);
+        for facing in [0.0, 90.0, -135.0] {
+            let got = is_location_safe(&mut w, area, at, facing, Some(&host));
+            assert_eq!(got, [Value::Int(5), Value::Int(0)], "{facing}");
+        }
+        assert!(host.asked().iter().all(|a| a.0 == at));
+    }
+
+    /// creatureCheck 0 (`PUSH 0x0` at 0x0065B01C): no creature discs, only the controllers for the ray. With no grid, a creature
+    /// standing near but off the ray leaves the point safe, and one whose controller the ray crosses makes it unsafe.
+    #[test]
+    fn is_location_safe_0x0065af40_tests_controllers_on_the_ray_not_creatures_near() {
+        let (mut w, area) = world();
+        creature(&mut w, area, 0, Vec3::new(5.0, 5.0, 0.0));
+        let host = Safe::new(true);
+        is_location_safe(&mut w, area, Vec3::new(5.4, 4.6, 0.0), 0.0, Some(&host));
+        let (_, _, _, discs, others) = host.asked()[0];
+        assert_eq!(discs, 0);
+        assert!(others > 0);
+        let on_ray = is_location_safe(&mut w, area, Vec3::new(5.4, 5.4, 0.0), 0.0, None);
+        let near = is_location_safe(&mut w, area, Vec3::new(5.4, 4.6, 0.0), 0.0, None);
+        assert_eq!(on_ray, [Value::Int(5), Value::Int(0)]);
+        assert_eq!(near, [Value::Int(5), Value::Int(1)]);
+    }
+
+    /// 0x0065AF88 and 0x0065B06F: one location popped and one int pushed, the stack below left alone; a non-location on top
+    /// fails the pop and the call with it (0x0065AF91).
+    #[test]
+    fn is_location_safe_0x0065af40_pops_one_location_and_pushes_one_int() {
+        let (mut w, area) = world();
+        assert_eq!(
+            is_location_safe(&mut w, area, Vec3::new(1.0, 1.0, 0.0), 0.0, None),
+            [Value::Int(5), Value::Int(1)]
+        );
+        let ops = vec![
+            Op::Const(Value::Int(5)),
+            Op::Const(Value::Object(area)),
+            Op::Action {
+                command: IS_LOCATION_SAFE,
+                args: 1,
+            },
+            Op::Retn,
+        ];
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        machine.caller = w.hero();
+        assert!(machine.run(&script, &mut Functions::new(&mut w)).is_err());
     }
 
     /// `CHECKLINEOFSIGHTOBJECT` (0x00668DB0): a source that is in no area (`CCObject::Area` null) is not tried for sight, the
