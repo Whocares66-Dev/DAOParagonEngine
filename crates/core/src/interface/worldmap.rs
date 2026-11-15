@@ -679,7 +679,7 @@ impl World {
     }
 
     /// The movie's `WorldMapPreTransitionMessage` (0x00700B90; the module's event is `WorldMap::RaisePreTransitionEvent` 0x00700830:
-    /// a code 92 event, delivered at once, creator and target the module), which the screen sends at the click, as the route's animation
+    /// a code 92 event, delivered at once, its target the module and its creator left invalid), which the screen sends at the click, as the route's animation
     /// begins (arrays.md): it sets `WorldMap` +0x100 (`travelling`); state 1 asks for the area transition to the encounter, state 2
     /// raises `EVENT_TYPE_WORLDMAP_PRETRANSITION` to the module, any other state nothing; no wait, no guard: every message acts (true
     /// always, the handler's `return 1`). State 1 with no module, or an area it has not, completes the encounter (state 2). The screen then holds
@@ -704,19 +704,26 @@ impl World {
                 self.world_map_complete_random_encounter();
             }
         } else if state == TRAVEL_STATE_EVENT {
-            // 0x00700C6F: RaisePreTransitionEvent (0x00700830), delivered at once (`queue` at the present time is
-            // `AIMaster::DeliverNow`, 0x0064AD80; the call at 0x00700C73).
-            let mut event = EventData::new(PRE_TRANSITION);
-            event.creator = self.module();
-            event.target = self.module();
-            let at = self.now;
-            self.queue(Queued {
-                at,
-                event,
-                script: None,
-            });
+            // 0x00700C6F, the call at 0x00700C73.
+            self.raise_pre_transition_event();
         }
         true
+    }
+
+    /// `WorldMap::RaisePreTransitionEvent` 0x00700830: `EVENT_TYPE_WORLDMAP_PRETRANSITION` (92, 0x0070088F) to the module,
+    /// delivered at once (`AIMaster::DeliverNow` 0x0064AD80 at 0x007008AE; `queue` at the present time is it). Only the
+    /// target is stored (+0x28, the module's id, 0x00700896): the creator stays the constructor's invalid object
+    /// (0x0069BAC0), which the module's script reads as GetEventCreator. No arguments.
+    pub fn raise_pre_transition_event(&mut self) {
+        let mut event = EventData::new(PRE_TRANSITION);
+        event.creator = OBJECT_INVALID;
+        event.target = self.module();
+        let at = self.now;
+        self.queue(Queued {
+            at,
+            event,
+            script: None,
+        });
     }
 
     /// The screen's movie is travelling or animating its route, or has finished (`GetTravelling` or `GetAnimating`, polled by the
@@ -1309,6 +1316,62 @@ mod tests {
         w.interface.world_map.primary = map;
         w.refresh_player_pins();
         assert_eq!(w.interface.world_map.maps[&map].player, lothering);
+    }
+
+    /// 0x0070088F, 0x00700896: event 92 (0x5C) to the module, only its target (+0x28) set; the creator stays the
+    /// constructor's invalid object (0x0069BAC0).
+    #[test]
+    fn raise_pre_transition_event_0x00700830_targets_the_module_with_no_creator() {
+        let (mut w, ..) = world();
+        w.take_due_events_for_test();
+        w.raise_pre_transition_event();
+        let sent = w.take_due_for_test();
+        assert_eq!(sent.len(), 1);
+        let (to, e) = &sent[0];
+        assert_eq!(PRE_TRANSITION, 0x5C);
+        assert_eq!(e.kind, PRE_TRANSITION);
+        assert_eq!((*to, e.target), (w.module(), w.module()));
+        assert_eq!(e.creator, OBJECT_INVALID);
+    }
+
+    /// 0x00700830 sets nothing on the event but its type and target: no ints, strings or objects.
+    #[test]
+    fn raise_pre_transition_event_0x00700830_carries_no_arguments() {
+        let (mut w, ..) = world();
+        w.take_due_events_for_test();
+        w.raise_pre_transition_event();
+        let sent = w.take_due_events_for_test();
+        let e = sent.iter().find(|e| e.kind == PRE_TRANSITION).expect("event 92");
+        assert!(e.ints.is_empty() && e.strings.is_empty() && e.objects.is_empty());
+    }
+
+    /// 0x007008AE: DeliverNow, at once: due now, and out while the world is held.
+    #[test]
+    fn raise_pre_transition_event_0x00700830_delivers_at_once() {
+        let (mut w, ..) = world();
+        w.take_due_events_for_test();
+        w.set_held(true);
+        w.raise_pre_transition_event();
+        let (to, q) = w.next_due_to().expect("delivered while held");
+        assert_eq!((to, q.event.kind), (w.module(), PRE_TRANSITION));
+        assert_eq!(q.at, w.now);
+    }
+
+    /// 0x00700B90 → 0x00700830 (0x00700C73): the message in state 2 raises the event, creator invalid; in state 1 or 0 none.
+    #[test]
+    fn raise_pre_transition_event_0x00700830_is_raised_by_the_message_in_state_2_alone() {
+        for (state, raised) in [(TRAVEL_STATE_EVENT, true), (TRAVEL_STATE_ENCOUNTER, false), (0, false)] {
+            let (mut w, ..) = world();
+            add_area(&mut w, "enc_area");
+            w.interface.world_map.travel.state = state;
+            w.interface.world_map.travel.area = "enc_area".into();
+            w.take_due_events_for_test();
+            assert!(w.world_map_pre_transition());
+            let sent = w.take_due_events_for_test();
+            let pre: Vec<_> = sent.iter().filter(|e| e.kind == PRE_TRANSITION).collect();
+            assert_eq!(pre.len(), usize::from(raised), "{state}");
+            assert!(pre.iter().all(|e| e.creator == OBJECT_INVALID), "{state}");
+        }
     }
 
     /// A click from `source` to the Lothering pin, in the GUI mode on the primary map: the one BEGIN_TRAVEL taken with the
