@@ -6203,6 +6203,34 @@ fn for_script_get_local_command_0x00703170_keeps_the_id_and_player_mark() {
     assert_eq!((got.id, got.player_issued), (42, true));
 }
 
+/// `StackPushEngineStructure` (0x00A2D920): one cell is pushed, of the structure's engine type (`0x10 + type` at
+/// 0x00A2D952): GetLocalCommand's is a command, GetLocation's a location, each a kept value of its own.
+#[test]
+fn stack_push_engine_structure_0x00a2d920_pushes_one_cell_of_the_structures_type() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    w.get_mut(c)
+        .unwrap()
+        .locals
+        .commands
+        .insert("next".into(), stored_wait());
+    let v = get_local_command(&mut w, c, c, "next");
+    assert!(
+        matches!(v, Value::Engine(Engine { kind: COMMAND, id }) if id != 0),
+        "{v:?}"
+    );
+    let stack = call(&mut w, c, GET_LOCATION, &[O(c)]);
+    assert_eq!(stack.len(), 1, "{stack:?}");
+    assert!(
+        matches!(stack[0], Value::Engine(Engine { kind: LOCATION, .. })),
+        "{stack:?}"
+    );
+    // Two pushes of the same local are two cells, each its own copy.
+    let again = get_local_command(&mut w, c, c, "next");
+    assert_ne!(v, again);
+    assert_eq!(command(&w, &v).kind, command(&w, &again).kind);
+}
+
 /// GetLocalCommand (0x00657500): an area (type 4, +0x260) and the module (type 3, +0x394) have tables of their own.
 #[test]
 fn getlocalcommand_0x00657500_reads_an_areas_and_the_modules_table() {
