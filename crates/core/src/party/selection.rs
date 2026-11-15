@@ -212,6 +212,21 @@ pub fn set_tint(held: &mut crate::scene_object::ObjectTint, rgb: [f32; 3], amoun
     held.set_tint_alpha(amount)
 }
 
+/// The tint amount an unavailable picker entry is given (the float 0.85 at 0x00C0D700).
+pub const PICKER_UNAVAILABLE_TINT: f32 = 0.85;
+
+/// `PartyPickerEntry::RefreshTint` (0x00765830): an entry in state 3 (UNAVAILABLE) is tinted [`PICKER_UNAVAILABLE_TINT`],
+/// any other (state 1 by its own test, 0x00765839) 0, both with [`PICKER_TINT_COLOUR`], through [`set_tint`]
+/// (`PartyPickerEntry::SetTint` 0x00765470). `held` is a model's tint before; the four floats applied after are returned.
+pub fn refresh_tint(held: &mut crate::scene_object::ObjectTint, state: i32) -> [f32; 4] {
+    let amount = if state == super::UNAVAILABLE {
+        PICKER_UNAVAILABLE_TINT
+    } else {
+        0.0
+    };
+    set_tint(held, PICKER_TINT_COLOUR, amount)
+}
+
 /// The sort key of a stage entry whose creature has no row in the `partypicker` table (`GameModePartyPicker::BuildEntries`
 /// 0x0076C170 starts the entry's key at 0x7FFFFFFF and the row's ID replaces it).
 pub const STAGE_NO_ROW_KEY: i32 = 0x7FFF_FFFF;
@@ -535,6 +550,92 @@ mod tests {
         let again = body;
         set_tint(&mut body, [0.7, 0.8, 0.9], 0.1);
         assert_eq!(body, again);
+    }
+
+    fn untinted() -> ObjectTint {
+        ObjectTint {
+            rgb: [0.5, 0.6, 0.7],
+            alpha: 0.25,
+        }
+    }
+
+    /// `PartyPickerEntry::RefreshTint` (0x00765830): an entry in state 3 (UNAVAILABLE) takes the amount at 0x00C0D700
+    /// (0x00765842).
+    #[test]
+    fn refresh_tint_0x00765830_an_unavailable_entry_takes_the_unavailable_amount() {
+        let mut body = untinted();
+        let applied = refresh_tint(&mut body, crate::party::UNAVAILABLE);
+        assert_eq!(applied[3], PICKER_UNAVAILABLE_TINT);
+        assert_eq!(body.alpha, PICKER_UNAVAILABLE_TINT);
+    }
+
+    /// 0x00765839: state 1 (ACTIVE, chosen) jumps straight to the FLDZ at 0x0076584C: amount 0.
+    #[test]
+    fn refresh_tint_0x00765830_a_chosen_entry_takes_no_amount() {
+        let mut body = untinted();
+        assert_eq!(refresh_tint(&mut body, crate::party::ACTIVE)[3], 0.0);
+        assert_eq!(body.alpha, 0.0);
+    }
+
+    /// 0x0076583B-0x00765840: any state but 3 (available, suspended, locked, an empty seat's 0) falls to the FLDZ: amount 0.
+    #[test]
+    fn refresh_tint_0x00765830_every_other_state_takes_no_amount() {
+        for state in [
+            0,
+            crate::party::AVAILABLE,
+            crate::party::SUSPENDED,
+            crate::party::LOCKED_ACTIVE,
+        ] {
+            let mut body = untinted();
+            assert_eq!(refresh_tint(&mut body, state)[3], 0.0, "state {state}");
+            assert_eq!(body.alpha, 0.0, "state {state}");
+        }
+    }
+
+    /// 0x00765852-0x0076586C: whatever the state, the colour handed to `SetTint` (0x00765470) is the three floats at
+    /// 0x00C374B0, and the model ends holding that colour and the amount, the four floats returned.
+    #[test]
+    fn refresh_tint_0x00765830_always_gives_the_picker_colour_through_set_tint() {
+        for state in [
+            0,
+            crate::party::ACTIVE,
+            crate::party::AVAILABLE,
+            crate::party::UNAVAILABLE,
+            crate::party::SUSPENDED,
+            crate::party::LOCKED_ACTIVE,
+        ] {
+            let mut body = untinted();
+            let applied = refresh_tint(&mut body, state);
+            let amount = if state == crate::party::UNAVAILABLE {
+                PICKER_UNAVAILABLE_TINT
+            } else {
+                0.0
+            };
+            let mut expected = untinted();
+            assert_eq!(
+                applied,
+                set_tint(&mut expected, PICKER_TINT_COLOUR, amount),
+                "state {state}"
+            );
+            assert_eq!(body, expected, "state {state}");
+            assert_eq!(body.rgb, PICKER_TINT_COLOUR, "state {state}");
+            assert_eq!(&applied[..3], &PICKER_TINT_COLOUR[..], "state {state}");
+        }
+    }
+
+    /// The callers (`SelectEntry` 0x00766040, `DeselectEntry` 0x007661B0) refresh after the state changes: an entry tinted
+    /// while unavailable that is refreshed in another state loses the amount, and its weapons with it.
+    #[test]
+    fn refresh_tint_0x00765830_a_later_refresh_clears_the_unavailable_amount() {
+        let mut body = untinted();
+        let mut weapon = untinted();
+        refresh_tint(&mut body, crate::party::UNAVAILABLE);
+        refresh_tint(&mut weapon, crate::party::UNAVAILABLE);
+        assert_eq!(body.alpha, PICKER_UNAVAILABLE_TINT);
+        assert_eq!(refresh_tint(&mut body, crate::party::AVAILABLE), [0.0, 0.0, 0.0, 0.0]);
+        refresh_tint(&mut weapon, crate::party::AVAILABLE);
+        assert_eq!(body.alpha, 0.0);
+        assert_eq!(weapon, body);
     }
 
     fn party_of_three() -> (World, u32, u32, u32) {

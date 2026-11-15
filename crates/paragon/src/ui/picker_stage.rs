@@ -842,14 +842,10 @@ fn crust(
     }
 }
 
-/// The unavailable entry's tint amount (0x00C0D700, the float 0.85): `PartyPickerEntry::RefreshTint` (0x00765830, and its twin 0x00765950) gives an entry in state 3 this and the
-/// others 0, with the colour at 0x00C374B0 (three floats nothing writes: black).
-const UNAVAILABLE_TINT: f32 = 0.85;
-
 /// The stage's lights on the figures' character materials: the three figure lights of the stage level's `_lc` layout
 /// (oth999d_0_lc, affect domain 1: char_001 to char_003) and its layout's ambient, as the engine's light list gives a
 /// figure in that area. The rest (no sun in a room level; the probe near black) is as `gui_portrait::light` leaves it.
-/// And the entry's tint (`PartyPickerEntry::RefreshTint` 0x00765830 to `SetTint` 0x00765470: the model's `SetTintColor` 0x00A5D730 and
+/// And the entry's tint (core's `refresh_tint`, `PartyPickerEntry::RefreshTint` 0x00765830, and its twin 0x00765950, to `SetTint` 0x00765470: the model's `SetTintColor` 0x00A5D730 and
 /// `SetColorAlpha` 0x00A5D780, `Object::SetTintColor` 0x00546920 and `SetTintAlpha` 0x00546970, `ApplyTintColor` 0x005452C0, each
 /// mesh node's `ObjectNodeMesh::SetTintColor` 0x0055A970): the material's mml_vTintColor, which the character shaders divide the
 /// colour by (rgb) and fade (alpha). The tint reaches the wielded models too (core's `set_tint`): a weapon's static
@@ -863,14 +859,14 @@ fn lighting(
     static_materials: Query<&MeshMaterial3d<crate::render::material::DaoStatic>>,
     mut statics: ResMut<Assets<crate::render::material::DaoStatic>>,
 ) {
+    use paragon_core::refresh_tint;
     use paragon_core::scene_object::ObjectTint;
-    use paragon_core::{PICKER_TINT_COLOUR, set_tint};
-    let tinted = |held: Vec4, amount: f32| {
+    let tinted = |held: Vec4, state: i32| {
         let mut tint = ObjectTint {
             rgb: held.truncate().to_array(),
             alpha: held.w,
         };
-        Vec4::from_array(set_tint(&mut tint, PICKER_TINT_COLOUR, amount))
+        Vec4::from_array(refresh_tint(&mut tint, state))
     };
     let Ok(set) = sets.single() else { return };
     let mut lights = [(Vec3::ZERO, 0.0, Vec3::ZERO); 3];
@@ -878,18 +874,15 @@ fn lighting(
         *slot = *light;
     }
     for (figure, pose) in &figures {
-        let amount = if pose.is_some_and(|p| p.state == 3) {
-            UNAVAILABLE_TINT
-        } else {
-            0.0
-        };
+        // A figure without its pose yet is no entry in state 3: untinted, as an empty seat's state 0 gives.
+        let state = pose.map_or(0, |p| p.state);
         for part in children.iter_descendants(figure) {
             if let Ok(handle) = materials.get(part)
                 && let Some(mut material) = characters.get_mut(&handle.0)
             {
                 crate::ui::portrait::light(&mut material.params, &lights);
                 material.params.ambient = set.ambient.extend(material.params.ambient.w);
-                material.params.tint = tinted(material.params.tint, amount);
+                material.params.tint = tinted(material.params.tint, state);
                 // The stage scene's fog, not the area's the figure was copied from: the constants a character's material
                 // is made with (level.rs), the colour and the intensity squared, one less the cap, the flag; none, the flag off.
                 match set.fog {
@@ -908,7 +901,7 @@ fn lighting(
             if let Ok(handle) = static_materials.get(part)
                 && let Some(held) = statics.get(&handle.0).map(|m| m.params.tint)
             {
-                let tint = tinted(held, amount);
+                let tint = tinted(held, state);
                 if tint != held
                     && let Some(mut material) = statics.get_mut(&handle.0)
                 {
