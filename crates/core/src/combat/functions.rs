@@ -764,21 +764,10 @@ impl Functions<'_> {
                     }
                     let before = c.appearance;
                     c.appearance = if id == -1 { original } else { row };
-                    // `CCCreature::SetAppearance` files the creature under LOD class 1 (0x006C1551).
-                    c.lod_class = crate::world::LOD_CLASS_LEFT;
                     let changed = c.appearance != before;
-                    // A changed row (not forced: SetAppearanceType passes force 0) has the stats' modal check
-                    // 0x0071DEE0(0, 0, 1) at 0x006C1591 (modal.rs): while shapechanged, every mode but the shape's
-                    // own is switched off. SetAppearance does nothing while +0x7B4 (modelBuildAllowed) is clear; the
-                    // script world has only creatures whose model may be built, so it always runs.
-                    if changed {
-                        self.check_modal_abilities(o, false, 0, true);
-                        // Then the projectiles stuck in it go (0x006C15AA).
-                        self.remove_projectiles_stuck_in(o);
-                    }
-                    // `BuildModel` (`SetAppearance`'s CALL at 0x006C16B8, which SETAPPEARANCETYPE 0x00674C80 reaches by its CALL at 0x00674E1B): the sound
-                    // set, the effects and the weapon style taken up again for a changed row (its third argument).
-                    crate::items::equipment::build_model(self, o, changed); // CALL at 0x006C16B8
+                    // `SetAppearance` (CALL 0x006C1400 at 0x00674E1B, unforced): a changed row has the modal check, the
+                    // stuck projectiles' removal and the visuals stopped, then the model built again with the change.
+                    crate::items::equipment::set_appearance(self, o, changed); // CALL at 0x00674E1B
                 }
             }
             // IsMoving 0x00666550: handler (DAOLib dev/script_commands)

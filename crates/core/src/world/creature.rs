@@ -993,15 +993,9 @@ impl Functions<'_> {
                 crate::party::update_ai_level(self.world, o);
             }
             if appearance {
-                // A new gender is a changed appearance to SetAppearance (0x006C1400 compares the row and the gender),
-                // so the stats' modal check follows (0x006C1591, modal.rs); a new race keeps both and is not one.
-                if command == SET_CREATURE_GENDER {
-                    self.check_modal_abilities(o, false, 0, true);
-                    self.remove_projectiles_stuck_in(o);
-                }
-                // `BuildModel` (`SetAppearance`'s CALL at 0x006C16B8, which the CALL at 0x0065A562 reaches): the sound set, the effects and the weapon
-                // style taken up again for a new gender (its third argument), not for a race.
-                crate::items::equipment::build_model(self, o, command == SET_CREATURE_GENDER); // CALL at 0x006C16B8
+                // A new gender is a changed appearance to SetAppearance (0x006C1400 compares the row and the gender, CALL
+                // at 0x0065A562); a new race keeps both and is not one (CALL at 0x0065A67E, the creature's own appearance).
+                crate::items::equipment::set_appearance(self, o, command == SET_CREATURE_GENDER);
             }
             return Ok(());
         }

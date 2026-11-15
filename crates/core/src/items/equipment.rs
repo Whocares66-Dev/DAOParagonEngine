@@ -40,6 +40,40 @@ const TYPE_AMMO: i32 = 7;
 const TRAINING_UNEQUIP: i32 = 0x42E;
 const TRAINING_EQUIP: i32 = 0x42F;
 
+/// `CCCreature::SetAppearance` (0x006C1400) as its script and creation callers reach it: unforced, with no copy kept (its second
+/// argument 0, 0x006C15E3) and its third 0 (0x006C1484), so the creature's appearance is set and its model built again.
+/// `changed` is the function's compare (0x006C1458 to 0x006C147F): the appearance given has another row (+0x58) or gender
+/// (+0x50) than the creature's own (+0x7B0), which the caller has worked out as it wrote the new one.
+/// - The creature is filed under LOD class 1 (+0x240 at 0x006C1551), changed or not.
+/// - A changed appearance has the stats' modal check as for a shapechange (`CheckModalAbilities(0, 0, 1)` 0x0071DEE0 at
+///   0x006C1591, the force byte clear), the projectiles stuck in it removed (0x00679A00 at 0x006C15AA) and its visual effects
+///   stopped (slot 0x8C at 0x006C15B9, `CCCreature::RemoveVisualEffects` 0x006A9460: `StopAllEffectVisuals` 0x007A0750 for its
+///   holder), which the rebuild's apply of its effects starts again ([`build_model`]).
+/// - Then `BuildModel` (0x006BDC70 at 0x006C16B8) with the change.
+///
+/// Left, the host's: the scene control (`SetSceneControlled(1)` 0x00698E50 at 0x006C149C, which
+/// [`crate::party::scene_controlled_list`] derives for every creature), the first model level of a model that has none yet
+/// (0x006C14AB to 0x006C154A, the band pass's), the model's load callback (0x006C1565), the selection ring put back to row 0
+/// (`SetSelectionVfx(0, 0)` 0x006A5F90 in 0x006A9460, render/vfx/rings.rs), the held items' models reloaded (0x006A0710) and
+/// the weapon trees of a creature that is no combat humanoid (`AddWeaponAnimationTrees(2)` 0x006B8E70 at 0x006C15DE, in
+/// [`crate::animation::trees::built_trees`]). Not reached: the creature that may not build its model (+0x7B4) or has no
+/// animation base (0x006C1452), which the script world does not hold; the forced call and the kept copy (their callers,
+/// `ForScript_LoadItemsFromTemplate` 0x006C1E30, `ForScript_PreloadCharGen` 0x007C0480 and the binds of a cut and a dialogue,
+/// are not this path); a third argument set (`SetItemHeraldry` 0x0065D7D0 and the equip handlers), which goes straight to
+/// `BuildModel` (0x006C1693) and is [`build_model`] alone where they call it.
+pub(crate) fn set_appearance(f: &mut Functions<'_>, creature: u32, changed: bool) {
+    let Some(c) = f.world.get_mut(creature).filter(|o| o.kind == ObjectType::Creature) else {
+        return;
+    };
+    c.lod_class = crate::world::LOD_CLASS_LEFT; // 0x006C1551
+    if changed {
+        f.check_modal_abilities(creature, false, 0, true); // CALL 0x0071DEE0 at 0x006C1591
+        f.remove_projectiles_stuck_in(creature); // CALL 0x00679A00 at 0x006C15AA
+        crate::effects::stop_all_effect_visuals(f.world, creature); // slot 0x8C at 0x006C15B9
+    }
+    build_model(f, creature, changed); // CALL 0x006BDC70 at 0x006C16B8
+}
+
 /// What `CCCreature::BuildModel` (0x006BDC70) does for effects, reached from `CCCreature::SetAppearance` (0x006C1400, CALL at
 /// 0x006C16B8): for an appearance whose model kind is not [`MODEL_KIND_S`] (`CAppearance::GetModelKind(0)` 0x007490D0,
 /// 0x006BDD55) and that is a combat humanoid (`CAppearance::IsCombatHumanoid` 0x0069F030, 0x006BDD61), both read of the

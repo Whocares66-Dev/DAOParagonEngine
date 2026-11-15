@@ -635,6 +635,44 @@ mod tests {
     }
 
     #[test]
+    fn set_appearance_0x006c1400_a_new_gender_while_shapechanged_switches_off_every_mode_but_the_shapes() {
+        // SetCreatureGender (264) to another gender: SetAppearance (CALL at 0x0065A562) takes the new gender (+0x50) as a
+        // changed appearance (0x006C1475), so its check 0x0071DEE0(0, 0, 1) at 0x006C1591 runs. The gender it has changes nothing.
+        let (mut world, mut scripts, c) = scene(&[BEAR, OTHER]);
+        world.get_mut(c).unwrap().effects.push(EffectData {
+            id: 1,
+            kind: TYPE_SHAPECHANGE,
+            ability: BEAR,
+            duration_type: 3,
+            ..EffectData::default()
+        });
+        let set = |gender: i32| {
+            Arc::new(Script::assemble(
+                "gender",
+                vec![
+                    Op::Const(Value::Int(gender)),
+                    Op::SelfObject,
+                    Op::Action {
+                        command: crate::vm::commands::SET_CREATURE_GENDER,
+                        args: 2,
+                    },
+                    Op::Retn,
+                ],
+            ))
+        };
+        let run = |world: &mut World, scripts: &mut Table, gender: i32| {
+            let mut f = Functions::new(world);
+            f.scripts = Some(scripts);
+            f.data = Some(&Rows);
+            crate::vm::events::run_event(&mut f, &set(gender), c, EventData::new(0)).unwrap();
+        };
+        run(&mut world, &mut scripts, 1);
+        assert_eq!(modes(&world, c), [OTHER, BEAR]);
+        run(&mut world, &mut scripts, 2);
+        assert_eq!(modes(&world, c), [BEAR]);
+    }
+
+    #[test]
     fn modes_are_walked_in_switch_on_order_and_a_removal_passes_over_the_next() {
         // 0x0071DEE0 walks the stats' vector by index: a mode switched off moves the later ones up and the next is
         // passed over. SPIDER (first on) goes, BEAR (same group) is then at index 0 and the walk is at 1: it stays.

@@ -1187,8 +1187,8 @@ pub const COMMIT_EMPTIED_APPEARANCE: u16 = 0;
 ///   (`CopyFrom` 0x0074A610 from hero +0x7B0), its own is sized to row [`COMMIT_EMPTIED_APPEARANCE`], and the copy is
 ///   set on it unforced (`SetAppearance(copy, 0, 0, 0)` 0x006C1400 at 0x008032AB). So for a hero whose row is not that
 ///   one the appearance counts as changed (0x006C1469): the creature is filed under LOD class 1 (0x006C1551), the
-///   modal abilities are checked as for a shapechange (0x006C1591), the projectiles stuck in it go (0x006C15AA) and
-///   the model is built again with its change set (`BuildModel` 0x006BDC70 at 0x006C16B8, which puts the copy back as
+///   modal abilities are checked as for a shapechange (0x006C1591), the projectiles stuck in it go (0x006C15AA), its
+///   visual effects are stopped (0x006C15B9) and the model is built again with its change set (`BuildModel` 0x006BDC70 at 0x006C16B8, which puts the copy back as
 ///   the hero's own at 0x006BDFFF, so the row is what it was, and takes the sound set and the effects up again). A
 ///   hero at that row is built again with no change.
 ///
@@ -1225,14 +1225,7 @@ pub fn commit_head_morph(
     };
     // The row is a word in the appearance (+0x58), compared as one (`CMP CX,DX` after 0x006C1469).
     let changed = row as u16 != COMMIT_EMPTIED_APPEARANCE;
-    if let Some(c) = f.world.get_mut(hero) {
-        c.lod_class = crate::world::LOD_CLASS_LEFT;
-    }
-    if changed {
-        f.check_modal_abilities(hero, false, 0, true);
-        f.remove_projectiles_stuck_in(hero);
-    }
-    crate::items::equipment::build_model(f, hero, changed); // CALL 0x006BDC70 at 0x006C16B8
+    crate::items::equipment::set_appearance(f, hero, changed); // CALL 0x006C1400 at 0x008032AB
     true
 }
 

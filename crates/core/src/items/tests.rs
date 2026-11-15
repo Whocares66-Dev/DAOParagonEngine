@@ -6305,6 +6305,142 @@ fn build_model_0x006bdc70_a_gender_change_redoes_the_sound_set_and_a_race_does_n
     assert_eq!(crate::world::creature::sound_set(&w, c), "ss_own");
 }
 
+/// The creature's LOD class (+0x240).
+fn lod_class(w: &World, c: u32) -> i32 {
+    w.get(c).unwrap().lod_class
+}
+
+/// A visual effect on `c` whose picture is made (its row in engine int 2, `ApplyVisualEffect` 0x007A00A0): what
+/// `StopAllEffectVisuals` (0x007A0750) stops and an apply makes again.
+fn shown_visual(w: &mut World, c: u32, row: i32) {
+    w.get_mut(c).unwrap().effects.push(crate::effects::EffectData {
+        id: 1,
+        kind: crate::effects::TYPE_VISUAL_EFFECT,
+        creator: c,
+        ints: vec![row],
+        engine: crate::effects::EngineArguments {
+            ints: vec![0, 0, row],
+            ..Default::default()
+        },
+        ..Default::default()
+    });
+}
+
+/// `CCCreature::SetAppearance` (0x006C1400) puts the creature in LOD class 1 on every call with its third argument 0
+/// (+0x240 at 0x006C1551), changed or not: SetAppearanceType to another row and to the same, SetCreatureGender,
+/// SetCreatureRacialType (the creature's own appearance, 0x0065A67E) and SetItemMaterialType of a worn item (0x00756629).
+#[test]
+fn set_appearance_0x006c1400_files_the_creature_under_lod_class_1_changed_or_not() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let (c, sword) = built(&mut w, &data);
+    let each = |w: &mut World, command: u16, args: &[Value]| {
+        w.get_mut(c).unwrap().lod_class = crate::world::LOD_CLASS_PARTY;
+        call(w, &data, c, command, args);
+        assert_eq!(lod_class(w, c), crate::world::LOD_CLASS_LEFT, "command {command}");
+    };
+    each(&mut w, SET_APPEARANCE_TYPE, &[O(c), I(6), I(0)]);
+    each(&mut w, SET_CREATURE_GENDER, &[O(c), I(2)]);
+    each(&mut w, SET_CREATURE_RACIAL_TYPE, &[O(c), I(3)]);
+    each(&mut w, SET_ITEM_MATERIAL_TYPE, &[O(sword), I(2)]);
+    // SetAppearanceType to the row it has returns before SetAppearance (0x00674C80): the class stays.
+    w.get_mut(c).unwrap().lod_class = crate::world::LOD_CLASS_PARTY;
+    call(&mut w, &data, c, SET_APPEARANCE_TYPE, &[O(c), I(6), I(0)]);
+    assert_eq!(lod_class(&w, c), crate::world::LOD_CLASS_PARTY);
+}
+
+/// A new gender (+0x50) with the row the same is a changed appearance to `SetAppearance` (0x006C1475 → 0x006C147F): the stuck
+/// projectiles go (0x006C15AA); a new race keeps row and gender and removes none (JZ at 0x006C1575).
+#[test]
+fn set_appearance_0x006c1400_a_new_gender_lets_the_stuck_projectiles_go_and_a_race_does_not() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let (c, _) = built(&mut w, &data);
+    call(&mut w, &data, c, SET_CREATURE_RACIAL_TYPE, &[O(c), I(3)]);
+    assert!(!w.unstuck.contains(&c), "a race is no change");
+    call(&mut w, &data, c, SET_CREATURE_GENDER, &[O(c), I(2)]);
+    assert!(w.unstuck.contains(&c));
+}
+
+/// An unchanged `SetAppearance` (the creature's own appearance, SetItemMaterialType 0x00756629) removes no projectile and
+/// stops no visual (JZ at 0x006C1575), and rebuilds the model unchanged: the sound set stays the script's.
+#[test]
+fn set_appearance_0x006c1400_unchanged_lets_nothing_go_and_keeps_the_sound_set() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let (c, sword) = built(&mut w, &data);
+    shown_visual(&mut w, c, 77);
+    w.pictures.stops.clear();
+    crate::world::creature::set_sound_set(&mut w, c, "ss_scripted", false);
+    call(&mut w, &data, c, SET_ITEM_MATERIAL_TYPE, &[O(sword), I(2)]);
+    assert!(!w.unstuck.contains(&c));
+    assert!(w.pictures.stops.is_empty());
+    assert!(!w.get(c).unwrap().effects[0].visual_stopped);
+    assert_eq!(crate::world::creature::sound_set(&w, c), "ss_scripted");
+}
+
+/// A changed appearance stops the creature's effect visuals (slot 0x8C at 0x006C15B9, `RemoveVisualEffects` 0x006A9460 →
+/// `StopAllEffectVisuals` 0x007A0750), the effect kept listed and valid; the rebuild after it (`BuildModel` at 0x006C16B8)
+/// applies the creature's effects again outside loading (0x006BE09F), so the visual is made again.
+#[test]
+fn set_appearance_0x006c1400_a_change_stops_the_visuals_and_the_rebuild_makes_them_again() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let (c, _) = built(&mut w, &data);
+    shown_visual(&mut w, c, 77);
+    w.applied_visuals.clear();
+    w.pictures.stops.clear();
+    call(&mut w, &data, c, SET_APPEARANCE_TYPE, &[O(c), I(6), I(0)]);
+    assert_eq!(w.pictures.stops, [(c, 1, false)]);
+    let e = &w.get(c).unwrap().effects[0];
+    assert!(!e.invalid && !e.visual_stopped);
+    assert!(w.applied_visuals.contains(&(c, 1, 77)), "{:?}", w.applied_visuals);
+}
+
+/// While loading (game mode 9) the rebuild applies no effects (0x006BE09F), so a changed appearance leaves the visual stopped.
+#[test]
+fn set_appearance_0x006c1400_while_loading_a_change_leaves_the_visuals_stopped() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let (c, _) = built(&mut w, &data);
+    shown_visual(&mut w, c, 77);
+    w.pictures.stops.clear();
+    w.interface.game_mode = GameMode::Loading;
+    call(&mut w, &data, c, SET_APPEARANCE_TYPE, &[O(c), I(6), I(0)]);
+    assert_eq!(w.pictures.stops, [(c, 1, false)]);
+    let e = &w.get(c).unwrap().effects[0];
+    assert!(!e.invalid && e.visual_stopped);
+}
+
+/// The rebuild comes last and is given the change (CALL 0x006BDC70 at 0x006C16B8): a changed appearance (a new gender at the
+/// creature's original row) takes its default sound set again, and the stuck projectiles have gone with it.
+#[test]
+fn set_appearance_0x006c1400_rebuilds_last_with_the_change() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let (c, _) = built(&mut w, &data);
+    crate::world::creature::set_sound_set(&mut w, c, "ss_scripted", false);
+    call(&mut w, &data, c, SET_CREATURE_GENDER, &[O(c), I(2)]);
+    assert!(w.unstuck.contains(&c));
+    assert_eq!(crate::world::creature::sound_set(&w, c), "ss_own");
+}
+
+/// With its third argument set (SetItemHeraldry, PUSH 0x1 at 0x0065D87E) `SetAppearance` goes straight to `BuildModel`
+/// (JZ at 0x006C1492 to 0x006C1693): no LOD class, no projectiles, no visuals stopped.
+#[test]
+fn set_appearance_0x006c1400_a_heraldry_change_goes_straight_to_the_rebuild() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let (c, sword) = built(&mut w, &data);
+    shown_visual(&mut w, c, 77);
+    w.pictures.stops.clear();
+    w.get_mut(c).unwrap().lod_class = crate::world::LOD_CLASS_PARTY;
+    call(&mut w, &data, c, SET_ITEM_HERALDRY, &[O(sword), I(2)]);
+    assert_eq!(lod_class(&w, c), crate::world::LOD_CLASS_PARTY);
+    assert!(!w.unstuck.contains(&c));
+    assert!(!w.pictures.stops.iter().any(|s| s.0 == c));
+}
+
 /// A creature holding a test-table longsword (`sword`: base 2, BaseDamage 7, CombatRating 2.0) in its pack, for the hands of
 /// `CCCreature::GetHandItems` (0x006A2B40).
 fn with_sword(data: &Tables) -> (World, u32, u32) {
