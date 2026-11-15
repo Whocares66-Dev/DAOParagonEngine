@@ -3151,6 +3151,54 @@ mod get_local_location_tests {
         assert_eq!(held(&w, &v), Some(stored(area)));
     }
 
+    /// SetLocalLocation over the three values given, `top` popped first, above an int 5; the stack left, or the call's failure.
+    fn set_local_location_over(w: &mut World, top: Value, middle: Value, bottom: Value) -> Result<Vec<Value>, String> {
+        let ops = vec![
+            Op::Const(Value::Int(5)),
+            Op::Const(bottom),
+            Op::Const(middle),
+            Op::Const(top),
+            Op::Action {
+                command: SET_LOCAL_LOCATION,
+                args: 3,
+            },
+            Op::Retn,
+        ];
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        machine.caller = w.hero();
+        let ran = machine.run(&script, &mut Functions::new(w));
+        ran.map(|_| machine.stack().to_vec())
+    }
+
+    /// 0x00656DAB, 0x00656DD6, 0x00656E07, 0x00656EC5: the object is popped first, then the name, then the location; nothing
+    /// is pushed and the stack below is left alone.
+    #[test]
+    fn set_local_location_pops_the_object_the_name_then_the_location_and_pushes_nothing() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        let l = handle(&mut w, stored(area));
+        let name = Value::String(Arc::from("SPOT"));
+        let stack = set_local_location_over(&mut w, Value::Object(c), name, l).unwrap();
+        assert_eq!(stack, [Value::Int(5)]);
+        assert_eq!(w.get(c).unwrap().locals.locations.get("SPOT"), Some(&stored(area)));
+    }
+
+    /// 0x00656DC5, 0x00656DF0: a pop that fails (the name where the object is wanted, the location where the name is, an
+    /// int where the location is) fails the call, and nothing is written.
+    #[test]
+    fn set_local_location_fails_on_a_pop_of_the_wrong_type_and_writes_nothing() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        let l = handle(&mut w, stored(area));
+        let name = || Value::String(Arc::from("SPOT"));
+        let o = Value::Object(c);
+        assert!(set_local_location_over(&mut w, name(), o.clone(), l.clone()).is_err());
+        assert!(set_local_location_over(&mut w, o.clone(), l, name()).is_err());
+        assert!(set_local_location_over(&mut w, o, name(), Value::Int(1)).is_err());
+        assert!(w.get(c).unwrap().locals.locations.is_empty());
+    }
+
     /// 0x00656E29..0x00656E47: the module (type byte 4) and an area (type byte 3) take the location into tables of their own.
     #[test]
     fn set_local_location_writes_the_module_and_an_areas_own_tables() {
