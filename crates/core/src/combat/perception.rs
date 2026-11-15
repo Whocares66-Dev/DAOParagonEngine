@@ -4245,6 +4245,238 @@ mod tests {
         }
     }
 
+    /// Fixture: the perceivers' own perception range in the newcomer tests, in metres.
+    const OWN_RANGE: f32 = 10.0;
+    /// Fixture: the party's Survival range in the newcomer tests, in metres.
+    const SURVIVAL_RANGE: f32 = 45.0;
+
+    /// The hero (the party's leader, group 0, alive and active) at the origin of an area with [`OWN_RANGE`], and the
+    /// party's tracking `survival`.
+    fn newcomer_leader(survival: Survival) -> (World, u32, u32) {
+        let (mut w, area) = crate::test_support::world();
+        let hero = w.hero();
+        let h = w.get_mut(hero).unwrap();
+        h.active = true;
+        h.state.insert("group", 0);
+        h.creature.perception_range = OWN_RANGE;
+        crate::test_support::set_health(&mut w, hero, 10.0);
+        w.survival = survival;
+        (w, area, hero)
+    }
+
+    /// A living creature of `group` at `at`, with [`OWN_RANGE`].
+    fn newcomer(w: &mut World, area: u32, group: i32, at: Vec3) -> u32 {
+        let c = crate::test_support::creature(w, area, group, at);
+        w.get_mut(c).unwrap().creature.perception_range = OWN_RANGE;
+        crate::test_support::set_health(w, c, 10.0);
+        c
+    }
+
+    /// `id`'s perception at its turn of one frame, every room seen, hostiles' sight answered by `sight`.
+    fn scan(w: &mut World, id: u32, sight: &dyn Fn(&World, u32, u32) -> bool) {
+        let Some(frame) = begin_perception(w, &see, &rooms) else {
+            panic!("no frame")
+        };
+        perceive_one(w, &frame, id, Some(&TestGlobals), &see, &rooms, sight);
+    }
+
+    /// `id`'s APPEARs, as (object, ints).
+    fn appears(w: &mut World, id: u32) -> Vec<(u32, Vec<i32>)> {
+        crate::test_support::events(w)
+            .into_iter()
+            .filter(|e| e.0 == id && e.1 == APPEAR)
+            .map(|e| (e.2, e.3))
+            .collect()
+    }
+
+    /// The party's tracking with the Survival range and `detect` as the Level threshold.
+    fn tracking(detect: i32) -> Survival {
+        Survival {
+            range: SURVIVAL_RANGE,
+            detect,
+            ..Survival::default()
+        }
+    }
+
+    /// `FindPerceptionNewcomers` (0x006B8540) clears the party's tracked set (+0x418, 0x006B8619) at the leader's pass with
+    /// a Survival range only: with no range (0x006B85CF), or at another creature's pass, the set is left as it is.
+    #[test]
+    fn find_perception_newcomers_0x006b8540_clears_the_tracked_set_at_the_leaders_pass() {
+        let gone = 0x7777;
+        let (mut w, _, hero) = newcomer_leader(tracking(-1));
+        w.tracked = vec![gone];
+        scan(&mut w, hero, SEE);
+        assert!(w.tracked.is_empty(), "the leader with a Survival range");
+        let (mut w, _, hero) = newcomer_leader(Survival::default());
+        w.tracked = vec![gone];
+        scan(&mut w, hero, SEE);
+        assert_eq!(w.tracked, [gone], "the leader with no Survival range");
+        let (mut w, area, _) = newcomer_leader(tracking(-1));
+        let other = newcomer(&mut w, area, 0, Vec3::new(0.0, 3.0, 0.0));
+        w.tracked = vec![gone];
+        scan(&mut w, other, SEE);
+        assert_eq!(w.tracked, [gone], "another creature's pass");
+    }
+
+    /// `FindPerceptionNewcomers` (0x006B8540) queries the area out to the Survival range for the leader that has one
+    /// (0x006B85E1), else out to the perceiver's own range (0x006B862B): a trackable hostile at 40 m is tracked inside the
+    /// Survival range, one at 50 m is not met; with no Survival range, a friend at 8 m is met and one at 12 m is not.
+    #[test]
+    fn find_perception_newcomers_0x006b8540_queries_out_to_the_survival_or_the_own_range() {
+        for (x, held) in [(40.0, true), (50.0, false)] {
+            let (mut w, area, hero) = newcomer_leader(tracking(0));
+            let foe = newcomer(&mut w, area, 1, Vec3::new(x, 0.0, 0.0));
+            scan(&mut w, hero, BLIND);
+            assert_eq!(w.tracked.contains(&foe), held, "a hostile at {x} m");
+        }
+        for (x, met) in [(8.0, true), (12.0, false)] {
+            let (mut w, area, hero) = newcomer_leader(Survival::default());
+            let friend = newcomer(&mut w, area, 0, Vec3::new(x, 0.0, 0.0));
+            scan(&mut w, hero, SEE);
+            assert_eq!(perceives(&w, hero, friend), met, "a friend at {x} m");
+        }
+    }
+
+    /// `FindPerceptionNewcomers` (0x006B8540) never takes the perceiver itself (0x006B882D) nor one it perceives already
+    /// (0x006B8845): no APPEAR for either.
+    #[test]
+    fn find_perception_newcomers_0x006b8540_takes_neither_itself_nor_one_perceived() {
+        let (mut w, area, _) = newcomer_leader(Survival::default());
+        let me = newcomer(&mut w, area, 0, Vec3::new(0.0, 1.0, 0.0));
+        let friend = newcomer(&mut w, area, 0, Vec3::new(3.0, 1.0, 0.0));
+        w.get_mut(me).unwrap().creature.perceived = vec![friend];
+        scan(&mut w, me, SEE);
+        let told: Vec<u32> = appears(&mut w, me).into_iter().map(|e| e.0).collect();
+        assert!(!told.contains(&me) && !told.contains(&friend), "{told:?}");
+        let set = &w.get(me).unwrap().creature.perceived;
+        assert!(set.contains(&friend) && !set.contains(&me));
+        assert_eq!(set.iter().filter(|&&p| p == friend).count(), 1);
+    }
+
+    /// `FindPerceptionNewcomers` (0x006B8540) for a perceiver not the leader skips the distance and tracking tests
+    /// (0x006B874B): all it meets is in range, and nothing goes in the tracked set, however well the party tracks; a
+    /// hostile out of sight is then only skipped.
+    #[test]
+    fn find_perception_newcomers_0x006b8540_takes_in_range_all_a_follower_meets() {
+        let (mut w, area, _) = newcomer_leader(tracking(99));
+        let me = newcomer(&mut w, area, 0, Vec3::new(0.0, 1.0, 0.0));
+        let friend = newcomer(&mut w, area, 0, Vec3::new(8.0, 1.0, 0.0));
+        let foe = newcomer(&mut w, area, 1, Vec3::new(-8.0, 1.0, 0.0));
+        scan(&mut w, me, BLIND);
+        assert!(perceives(&w, me, friend));
+        assert!(!perceives(&w, me, foe));
+        assert!(w.tracked.is_empty());
+    }
+
+    /// `FindPerceptionNewcomers` (0x006B8540) for the leader: in range is the 3D squared distance within its OWN range
+    /// squared, inclusive (0x006B8790-0x006B879D), not the Survival range: a friend 10 m off (6, 0, 8) is perceived, one 11 m
+    /// up is not. Tracked is Trackable with the Level within the threshold (0x006B87EE): the one past range is held.
+    #[test]
+    fn find_perception_newcomers_0x006b8540_the_leaders_range_is_its_own_in_3d() {
+        let (mut w, area, hero) = newcomer_leader(tracking(0));
+        let near = newcomer(&mut w, area, 0, Vec3::new(6.0, 0.0, 8.0));
+        let above = newcomer(&mut w, area, 0, Vec3::new(0.0, 0.0, 11.0));
+        scan(&mut w, hero, SEE);
+        assert!(perceives(&w, hero, near));
+        assert!(!perceives(&w, hero, above));
+        assert_eq!(w.tracked, [above]);
+    }
+
+    /// `FindPerceptionNewcomers` (0x006B8540) skips a leader's candidate neither in range nor tracked (0x006B884B-0x006B8857):
+    /// one not Trackable, past the own range, is neither perceived, held nor announced.
+    #[test]
+    fn find_perception_newcomers_0x006b8540_skips_one_neither_in_range_nor_tracked() {
+        let (mut w, area, hero) = newcomer_leader(tracking(99));
+        let friend = newcomer(&mut w, area, 0, Vec3::new(20.0, 0.0, 0.0));
+        w.get_mut(friend).unwrap().state.insert("can_be_tracked", 0);
+        scan(&mut w, hero, SEE);
+        assert!(!perceives(&w, hero, friend));
+        assert!(w.tracked.is_empty());
+        assert!(appears(&mut w, hero).is_empty());
+    }
+
+    /// `FindPerceptionNewcomers` (0x006B8540): one not hostile is perceived with its APPEAR when in range (`AddPerceived`,
+    /// 0x006B8966), and, tracked only, put in the party's tracked set (0x006B8979) with no event and not perceived.
+    #[test]
+    fn find_perception_newcomers_0x006b8540_perceives_a_friend_in_range_and_holds_one_tracked() {
+        let (mut w, area, hero) = newcomer_leader(tracking(0));
+        let near = newcomer(&mut w, area, 0, Vec3::new(5.0, 0.0, 0.0));
+        let far = newcomer(&mut w, area, 0, Vec3::new(20.0, 0.0, 0.0));
+        scan(&mut w, hero, SEE);
+        assert!(perceives(&w, hero, near));
+        assert!(!perceives(&w, hero, far));
+        assert_eq!(w.tracked, [far]);
+        let told: Vec<u32> = appears(&mut w, hero).into_iter().map(|e| e.0).collect();
+        assert_eq!(told, [near]);
+    }
+
+    /// `FindPerceptionNewcomers` (0x006B8540): a hostile in range is taken only in sight (the room walk 0x006B88C8, the ray
+    /// 0x006B88DF); out of sight it is skipped (0x006B88ED), unless tracked, when it goes on out of range, into the
+    /// tracked set and not perceived.
+    #[test]
+    fn find_perception_newcomers_0x006b8540_a_hostile_in_range_needs_sight_or_tracking() {
+        for (sight, detect, perceived, held) in [
+            (SEE, -1, true, false),
+            (BLIND, -1, false, false),
+            (BLIND, 0, false, true),
+        ] {
+            let (mut w, area, hero) = newcomer_leader(tracking(detect));
+            let foe = newcomer(&mut w, area, 1, Vec3::new(5.0, 0.0, 0.0));
+            scan(&mut w, hero, sight);
+            assert_eq!(perceives(&w, hero, foe), perceived, "threshold {detect}");
+            assert_eq!(w.tracked.contains(&foe), held, "threshold {detect}");
+        }
+    }
+
+    /// `FindPerceptionNewcomers` (0x006B8540): a stealthed hostile is never perceived nor held. In range and with the
+    /// countdown still running, it raises APPEAR only for the leader with flag 0x10 (0x006B891A), its a4 1 (0x006B8952),
+    /// and does not re-arm the countdown (force 0, 0x006B8933). Out of range, though tracked, it is only skipped
+    /// (0x006B890D), and still counts as a stealthed hostile met (0x006B890A): the countdown is not zeroed.
+    #[test]
+    fn find_perception_newcomers_0x006b8540_a_stealthed_hostile_is_announced_never_taken() {
+        const RUNNING_MS: f32 = 100_000.0;
+        for every in [true, false] {
+            let (mut w, area, hero) = newcomer_leader(Survival {
+                appear_every_update: every,
+                ..tracking(-1)
+            });
+            let foe = newcomer(&mut w, area, 1, Vec3::new(5.0, 0.0, 0.0));
+            w.get_mut(foe).unwrap().state.insert("stealth", 1);
+            w.get_mut(hero).unwrap().creature.stealth_countdown_ms = RUNNING_MS;
+            scan(&mut w, hero, SEE);
+            assert!(!perceives(&w, hero, foe) && !w.tracked.contains(&foe));
+            let told = appears(&mut w, hero);
+            let want: Vec<(u32, Vec<i32>)> = if every { vec![(foe, vec![1, 1, 0, 1])] } else { vec![] };
+            assert_eq!(told, want, "every update {every}");
+            assert!(w.get(hero).unwrap().creature.stealth_countdown_ms <= RUNNING_MS);
+            assert!(w.get(hero).unwrap().creature.stealth_countdown_ms > 0.0);
+        }
+        let (mut w, area, hero) = newcomer_leader(tracking(0));
+        let foe = newcomer(&mut w, area, 1, Vec3::new(20.0, 0.0, 0.0));
+        w.get_mut(foe).unwrap().state.insert("stealth", 1);
+        w.get_mut(hero).unwrap().creature.stealth_countdown_ms = RUNNING_MS;
+        scan(&mut w, hero, SEE);
+        assert!(!perceives(&w, hero, foe) && !w.tracked.contains(&foe));
+        assert!(appears(&mut w, hero).is_empty());
+        assert!(
+            w.get(hero).unwrap().creature.stealth_countdown_ms > 0.0,
+            "a stealthed hostile was met"
+        );
+    }
+
+    /// `FindPerceptionNewcomers` (0x006B8540): stealth is tested of a hostile alone (0x006B887A jumps past it): a stealthed
+    /// friend in range is perceived with its APPEAR.
+    #[test]
+    fn find_perception_newcomers_0x006b8540_perceives_a_stealthed_friend() {
+        let (mut w, area, hero) = newcomer_leader(Survival::default());
+        let friend = newcomer(&mut w, area, 0, Vec3::new(5.0, 0.0, 0.0));
+        w.get_mut(friend).unwrap().state.insert("stealth", 1);
+        scan(&mut w, hero, BLIND);
+        assert!(perceives(&w, hero, friend));
+        let told: Vec<u32> = appears(&mut w, hero).into_iter().map(|e| e.0).collect();
+        assert_eq!(told, [friend]);
+    }
+
     /// `CCCreature::QueuePerceivedOfGroup` 0x006B8470: the pending list takes an id by `push_back` (0x006B84CF) with no check for
     /// one already there, so two changes of the groups' hostility before the creature's update announce it twice.
     #[test]
