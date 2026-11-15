@@ -182,6 +182,23 @@ impl Functions<'_> {
     }
 }
 
+/// The "no result" a state controller row answers (0xFFFF, `MOV EAX, 0xffff` at 0x00A3BB16): a table's -1 read as its
+/// 16 bits, which `ForScript_SetPlaceableActionResult` tests (`CMP AX, 0xffff` at 0x0074FC40).
+const NO_ACTION_RESULT: u16 = 0xFFFF;
+
+/// `PlaceableStateTable::GetActionResult` (0x00A3BB10): the state a placeable's controller row gives `action`. The row's
+/// Action0 then Action1 are tried (the loop at 0x00A3BB40, two entries 6 bytes apart), each a 16-bit entry compared
+/// with the whole action (`MOVZX EBX, word ptr [EDX]` / `CMP EBX, EDI`): an action of 0 (0x00A3BB29), negative or above
+/// 0xFFFF matches none. The first match gives its Success (0x00A3BB63), or its Success-a with the variation
+/// (0x00A3BB70), as 16 bits; none for no match or a result of 0xFFFF. The state's range (0x00A3BB1B..0x00A3BB20) is
+/// the row's own lookup, which finds no row outside the table.
+pub(super) fn get_action_result(row: [i32; 7], action: i32, variation: bool) -> Option<i32> {
+    let entry = |at: usize| u32::from(row[at] as u16);
+    let n = [0, 3].into_iter().find(|&n| action != 0 && entry(n) == action as u32)?;
+    let result = row[if variation { n + 2 } else { n + 1 }] as u16;
+    (result != NO_ACTION_RESULT).then_some(i32::from(result))
+}
+
 fn row_of(
     world: &crate::world::World,
     data: Option<&dyn crate::world::game::Data>,
@@ -4013,5 +4030,97 @@ mod placeable_rule_tests {
         assert_eq!(super::shapes_of(true, false, false), super::Shapes::Own);
         assert_eq!(super::shapes_of(true, false, true), super::Shapes::Own);
         assert_eq!(super::shapes_of(false, true, false), super::Shapes::Off);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{get_action_result, row_of};
+    use crate::math::Vec3;
+    use crate::world::{ObjectType, World};
+
+    /// A row: Action0 1 (Success0 2, Success0a 4), Action1 5 (Success1 6, Success1a 7).
+    const ROW: [i32; 7] = [1, 2, 4, 5, 6, 7, 0];
+
+    /// 0x00A3BB27: an action of 0 answers nothing, even where the row lists 0 as an action.
+    #[test]
+    fn get_action_result_0x00a3bb10_an_action_of_0_matches_nothing() {
+        assert_eq!(get_action_result([0, 2, 4, 0, 6, 7, 0], 0, false), None);
+        assert_eq!(get_action_result([0, 2, 4, 0, 6, 7, 0], 0, true), None);
+    }
+
+    /// The loop at 0x00A3BB40 stops at the first match: an action that is both Action0 and Action1 takes Action0's result.
+    #[test]
+    fn get_action_result_0x00a3bb10_action0_is_tried_before_action1() {
+        assert_eq!(get_action_result([1, 2, 4, 1, 6, 7, 0], 1, false), Some(2));
+        assert_eq!(get_action_result([1, 2, 4, 1, 6, 7, 0], 1, true), Some(4));
+        assert_eq!(get_action_result(ROW, 5, false), Some(6));
+    }
+
+    /// 0x00A3BB63 without the variation (SuccessN), 0x00A3BB70 with it (SuccessNa), for either entry.
+    #[test]
+    fn get_action_result_0x00a3bb10_the_variation_picks_success_a() {
+        assert_eq!(get_action_result(ROW, 1, false), Some(2));
+        assert_eq!(get_action_result(ROW, 1, true), Some(4));
+        assert_eq!(get_action_result(ROW, 5, false), Some(6));
+        assert_eq!(get_action_result(ROW, 5, true), Some(7));
+    }
+
+    /// 0x00A3BB52: an action in neither entry answers nothing.
+    #[test]
+    fn get_action_result_0x00a3bb10_an_action_in_neither_entry_answers_nothing() {
+        assert_eq!(get_action_result(ROW, 3, false), None);
+        assert_eq!(get_action_result(ROW, 3, true), None);
+    }
+
+    /// `MOVZX EBX, word ptr [EDX]` / `CMP EBX, EDI` at 0x00A3BB40: the entry's 16 bits against the whole action. -1 never
+    /// matches, a row's -1 included; an action past 0xFFFF matches none whose low bits it shares; the row's -1 is 0xFFFF.
+    #[test]
+    fn get_action_result_0x00a3bb10_compares_the_entrys_16_bits_with_the_whole_action() {
+        assert_eq!(get_action_result([-1, 2, 4, 0, 0, 0, 0], -1, false), None);
+        assert_eq!(get_action_result(ROW, 0x1_0001, false), None);
+        assert_eq!(get_action_result([-1, 2, 4, 0, 0, 0, 0], 0xFFFF, false), Some(2));
+    }
+
+    /// The MOVZX at 0x00A3BB63 and 0x00A3BB70: the result's 16 bits; -1 is 0xFFFF, which the caller takes for none
+    /// (`CMP AX, 0xffff` at 0x0074FC40).
+    #[test]
+    fn get_action_result_0x00a3bb10_answers_the_results_16_bits_and_0xffff_is_none() {
+        assert_eq!(get_action_result([1, -1, -1, 0, 0, 0, 0], 1, false), None);
+        assert_eq!(get_action_result([1, -1, -1, 0, 0, 0, 0], 1, true), None);
+        assert_eq!(get_action_result([1, 0xFFFF, 0, 0, 0, 0, 0], 1, false), None);
+        assert_eq!(get_action_result([1, 0x1_0002, 0, 0, 0, 0, 0], 1, false), Some(2));
+    }
+
+    /// A controller of two states, 0 and 1, both [`ROW`].
+    struct TwoStates;
+
+    impl crate::world::game::Data for TwoStates {
+        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+            None
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+        fn placeable_state(&self, _: i32, state: i32) -> Option<[i32; 7]> {
+            (0..2).contains(&state).then_some(ROW)
+        }
+    }
+
+    /// 0x00A3BB1B and 0x00A3BB20: a state below 0 or not below the controller's count answers nothing, as the caller
+    /// (0x0074FC38) asks it of the placeable's current state's row.
+    #[test]
+    fn get_action_result_0x00a3bb10_a_state_outside_the_table_answers_nothing() {
+        let mut world = World::default();
+        let p = world.add(ObjectType::Placeable, "p", "p", world.module(), Vec3::ZERO);
+        let result =
+            |w: &World, state| row_of(w, Some(&TwoStates), p, Some(state)).and_then(|r| get_action_result(r, 1, false));
+        assert_eq!(result(&world, 0), Some(2));
+        assert_eq!(result(&world, 1), Some(2));
+        assert_eq!(result(&world, 2), None);
+        assert_eq!(result(&world, -1), None);
     }
 }

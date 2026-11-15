@@ -1062,11 +1062,8 @@ impl Functions<'_> {
                 if let Some(p) = self.world.get_mut(o) {
                     p.state.remove(PLACEABLE_ACTION);
                 }
-                let to = row.and_then(|r| {
-                    let n = [0, 3].into_iter().find(|&n| r[n] == action && action != 0)?;
-                    Some(if variation { r[n + 2] } else { r[n + 1] })
-                });
-                if let Some(to) = to.filter(|&to| success && to != -1) {
+                let to = row.and_then(|r| super::placeables::get_action_result(r, action, variation)); // CALL 0x00a3bb10 at 0x0074FC38
+                if let Some(to) = to.filter(|_| success) {
                     self.set_placeable_state(o, to);
                 }
             }
