@@ -161,6 +161,24 @@ pub fn set_mouse_over(world: &crate::world::World, hovered: u32, id: u32) -> boo
         })
 }
 
+/// `CCCreature` slot 0x1B8's colour for a hostile creature (`SetGlow::s_glowColorHostile`, 0x00C0220C).
+pub const CREATURE_GLOW_HOSTILE: [f32; 3] = [130.0 / 255.0, 40.0 / 255.0, 40.0 / 255.0];
+/// `CCCreature` slot 0x1B8's colour for any other creature (`SetGlow::s_glowColorFriendly`, 0x00C02218).
+pub const CREATURE_GLOW_FRIENDLY: [f32; 3] = [120.0 / 255.0, 100.0 / 255.0, 50.0 / 255.0];
+
+/// `CCCreature::SetGlow` (0x006A1B80), the creature's slot 0x1B8: the colour its model is given for `level`. Level 0 gives
+/// `Vector3::Zero` (0x004D4F10), black. Level 1 gives [`CREATURE_GLOW_HOSTILE`] when the byte at +0x4E8 is set
+/// (`Stub::GetByte_0xC` at 0x006A1BA9, `hostile`), else [`CREATURE_GLOW_FRIENDLY`]. Any other level returns at 0x006A1BA1
+/// with no colour set (`None`). A creature never gets level 2, because its slot 0x24 is `Stub::ReturnZero` ([`update_glow`]).
+pub fn set_glow(level: GlowLevel, hostile: bool) -> Option<[f32; 3]> {
+    match level {
+        GlowLevel::None => Some([0.0; 3]),
+        GlowLevel::Lit if hostile => Some(CREATURE_GLOW_HOSTILE),
+        GlowLevel::Lit => Some(CREATURE_GLOW_FRIENDLY),
+        GlowLevel::Trapped => None,
+    }
+}
+
 /// A placeable used by `user`: `Orders::UseObject` (0x007F6550), as a click gives it. Nothing for no object (`007f6578 CMP
 /// EBP,-0x1 / JZ 0x007f666e`; -1 alone). An action of 4, as a short (`007f6586 CMP BX,0x4 / JNZ
 /// 0x007f659c`), is an attack, `Orders::Attack` (0x007F6410: [`crate::interface::explore_actions::attack_order`], which makes its
@@ -791,5 +809,80 @@ mod tests {
         use_order(&mut f, ANY_OTHER, user, 0);
         let commands = &world.get(user).unwrap().commands;
         assert_eq!(commands.back().map(|c| c.objects.clone()), Some(vec![ANY_OTHER]));
+    }
+
+    /// Level 0 (0x006A1BD3) gives `Vector3::Zero` (0x004D4F10), black, hostile or not.
+    #[test]
+    fn cccreature_set_glow_0x006a1b80_level_0_is_black() {
+        assert_eq!(set_glow(GlowLevel::None, false), Some([0.0; 3]));
+        assert_eq!(set_glow(GlowLevel::None, true), Some([0.0; 3]));
+    }
+
+    /// Level 1 with the +0x4E8 byte set (`JZ` at 0x006A1BB9 not taken) pushes 0x00C0220C: (130, 40, 40)/255.
+    #[test]
+    fn cccreature_set_glow_0x006a1b80_hostile_is_red() {
+        assert_eq!(set_glow(GlowLevel::Lit, true), Some(CREATURE_GLOW_HOSTILE));
+        assert_eq!(CREATURE_GLOW_HOSTILE, [130.0 / 255.0, 40.0 / 255.0, 40.0 / 255.0]);
+    }
+
+    /// Level 1 with the +0x4E8 byte clear (0x006A1BC7) pushes 0x00C02218: (120, 100, 50)/255.
+    #[test]
+    fn cccreature_set_glow_0x006a1b80_other_is_gold() {
+        assert_eq!(set_glow(GlowLevel::Lit, false), Some(CREATURE_GLOW_FRIENDLY));
+        assert_eq!(CREATURE_GLOW_FRIENDLY, [120.0 / 255.0, 100.0 / 255.0, 50.0 / 255.0]);
+    }
+
+    /// Every mark that lights a creature in `UpdateGlow` (0x006965E0) hands SetGlow the same level 1, so only the
+    /// creature's hostility picks the colour.
+    #[test]
+    fn cccreature_set_glow_0x006a1b80_any_mark_gives_the_same_colour() {
+        let mut world = World::default();
+        let c = glowing_creature(&mut world);
+        let o = world.get(c).unwrap();
+        let each = [
+            GlowMarks {
+                key: true,
+                ..GlowMarks::default()
+            },
+            GlowMarks {
+                mouse_over: true,
+                ..GlowMarks::default()
+            },
+            GlowMarks {
+                drag_select: true,
+                ..GlowMarks::default()
+            },
+            GlowMarks {
+                aimed_area: true,
+                ..GlowMarks::default()
+            },
+        ];
+        for marks in each {
+            let level = update_glow(o, true, true, marks);
+            assert_eq!(set_glow(level, true), Some(CREATURE_GLOW_HOSTILE));
+            assert_eq!(set_glow(level, false), Some(CREATURE_GLOW_FRIENDLY));
+        }
+    }
+
+    /// A creature's trap state never reaches SetGlow as level 2 (its slot 0x24 is `Stub::ReturnZero`), so a lit
+    /// creature still gets its own colour and not the placeable's trapped one.
+    #[test]
+    fn cccreature_set_glow_0x006a1b80_a_trapped_creature_keeps_its_colour() {
+        let mut world = World::default();
+        let c = glowing_creature(&mut world);
+        world.get_mut(c).unwrap().state.insert("trap_detected", 1);
+        let marks = GlowMarks {
+            key: true,
+            ..GlowMarks::default()
+        };
+        let level = update_glow(world.get(c).unwrap(), true, true, marks);
+        assert_eq!(set_glow(level, false), Some(CREATURE_GLOW_FRIENDLY));
+    }
+
+    /// Any level other than 0 or 1 returns at 0x006A1BA1 and sets no colour.
+    #[test]
+    fn cccreature_set_glow_0x006a1b80_level_2_sets_nothing() {
+        assert_eq!(set_glow(GlowLevel::Trapped, true), None);
+        assert_eq!(set_glow(GlowLevel::Trapped, false), None);
     }
 }

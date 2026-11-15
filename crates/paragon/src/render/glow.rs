@@ -46,9 +46,6 @@ use paragon_core::GameMode;
 /// `CCPlaceable` slot 0x1B8's colours: level 1 (0x00C0CBCC) and 2 (0x00C0CBD8).
 const PLACEABLE: Vec3 = Vec3::new(70.0 / 255.0, 70.0 / 255.0, 170.0 / 255.0);
 const TRAPPED: Vec3 = Vec3::new(130.0 / 255.0, 40.0 / 255.0, 40.0 / 255.0);
-/// `CCCreature` slot 0x1B8's: a hostile one (0x00C0220C), another (0x00C02218).
-const HOSTILE: Vec3 = Vec3::new(130.0 / 255.0, 40.0 / 255.0, 40.0 / 255.0);
-const CREATURE: Vec3 = Vec3::new(120.0 / 255.0, 100.0 / 255.0, 50.0 / 255.0);
 
 /// The glow's two globals: the key's byte (0x00C3525C) and the object under the cursor (0x00C36048).
 #[derive(Resource, Default)]
@@ -212,12 +209,10 @@ fn colour_of(
             }
         }
         paragon_core::ObjectType::Creature => {
-            // Slot 0x1A4 is true for a creature; slot 0x1B8 (0x006A1B80) has no level 2.
-            match update_glow(o, creature_can_glow(w, install, id), true, marks) {
-                GlowLevel::None => Vec3::ZERO,
-                _ if paragon_core::hostile_to(w, controlled, id) => HOSTILE,
-                _ => CREATURE,
-            }
+            // Slot 0x1A4 is true for a creature. Slot 0x1B8, `set_glow` (0x006A1B80), never gets level 2 from it.
+            let level = update_glow(o, creature_can_glow(w, install, id), true, marks);
+            paragon_core::use_rules::set_glow(level, paragon_core::hostile_to(w, controlled, id))
+                .map_or(Vec3::ZERO, Vec3::from_array)
         }
         _ => Vec3::ZERO,
     }
