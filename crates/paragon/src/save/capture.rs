@@ -444,7 +444,9 @@ fn placeable_of(world: &World, id: u32, o: &Object, live: Live<'_>) -> SavedPlac
     }
 }
 
-/// A store as the engine writes it (STO1, 0x007EB510) and reads it (`Store::LoadFromStruct` 0x007EB7F0): its money, marks, buy lists and stock. Its variables are not
+/// A store as the engine writes it (STO1, `Store::SaveToStruct` 0x007EB510) and reads it (`Store::LoadFromStruct` 0x007EB7F0): its
+/// markdown (16150, +0x464), markup (16151, +0x454), gold (16152, +0x474) and most it pays (16153, +0x478), its buy lists in
+/// their order (16154 +0x480, 16155 +0x490), and its stock with the repository's MaxItems (16156). Its variables are not
 /// saved (the struct has none), nor its items' trade state (item +0x5C0).
 fn store_of(world: &World, id: u32, o: &Object) -> SavedStore {
     let d = o.store.clone().unwrap_or_default();
@@ -462,7 +464,9 @@ fn store_of(world: &World, id: u32, o: &Object) -> SavedStore {
         will_not_buy: rows(&d.will_not_buy),
         will_only_buy: rows(&d.will_only_buy),
         items: items_of(world, &o.inventory),
-        max_items: None,
+        // The repository's own save (+0x444's slot 0x10 at 0x007EB6DF, `ListItemLocation::SaveItemList` 0x007CA810) writes
+        // its MaxItems (16226, 0x007CA840) after the list: a store's -1 unless a script set it.
+        max_items: Some(world.max_slots(id)),
     }
 }
 
@@ -2669,6 +2673,113 @@ mod tests {
             (s2.markup, s2.markdown, s2.gold, &s2.will_not_buy),
             (s.markup, s.markdown, s.gold, &s.will_not_buy)
         );
+    }
+
+    /// A store of `data` in an area, captured: its record, with `slots` set as a script's `SetMaxInventorySize` would.
+    fn captured_store(data: paragon_core::StoreData, slots: Option<i32>) -> SavedStore {
+        let mut world = World::default();
+        let area = world.add(
+            ObjectType::Area,
+            "tst100ar",
+            "tst100ar",
+            2,
+            paragon_core::math::Vec3::ZERO,
+        );
+        paragon_core::adopt_party(&mut world, area);
+        let store = world.add(
+            ObjectType::Store,
+            "store_tst",
+            "store_tst",
+            area,
+            paragon_core::math::Vec3::ZERO,
+        );
+        world.get_mut(store).unwrap().store = Some(data);
+        if let Some(slots) = slots {
+            world.set_max_slots(store, slots);
+        }
+        let tree = savegame::SaveTree::default();
+        let save = capture(&world, None, &tree, &Default::default(), &|_, _| None).expect("capture");
+        let placed = save.areas.iter().find(|a| a.tag == "tst100ar").expect("the area");
+        placed.stores[0].clone()
+    }
+
+    /// 0x007EB546 / 0x007EB566: the markdown (+0x464) is written to 16150 and the markup (+0x454) to 16151, each its own.
+    #[test]
+    fn store_save_to_struct_0x007eb510_writes_markdown_and_markup_apart() {
+        let s = captured_store(
+            paragon_core::StoreData {
+                markup: 130,
+                markdown: 40,
+                ..Default::default()
+            },
+            None,
+        );
+        assert_eq!((s.markdown, s.markup), (Some(40), Some(130)));
+    }
+
+    /// 0x007EB581 / 0x007EB59C: the gold (+0x474) to 16152 and the most it pays (+0x478) to 16153, as they stand: -1 too.
+    #[test]
+    fn store_save_to_struct_0x007eb510_writes_gold_and_max_buy_price_as_they_stand() {
+        let s = captured_store(
+            paragon_core::StoreData {
+                gold: 250,
+                max_buy_price: -1,
+                ..Default::default()
+            },
+            None,
+        );
+        assert_eq!((s.gold, s.max_buy_price), (Some(250), Some(-1)));
+        let s = captured_store(
+            paragon_core::StoreData {
+                gold: -1,
+                max_buy_price: 75,
+                ..Default::default()
+            },
+            None,
+        );
+        assert_eq!((s.gold, s.max_buy_price), (Some(-1), Some(75)));
+    }
+
+    /// 0x007EB5A1 to 0x007EB632: WillNotBuy (16154) is the list resized to its count and each row set at its index: whole,
+    /// in its order; empty, empty.
+    #[test]
+    fn store_save_to_struct_0x007eb510_writes_will_not_buy_whole_in_order() {
+        let s = captured_store(
+            paragon_core::StoreData {
+                will_not_buy: vec![9, 2, 5],
+                ..Default::default()
+            },
+            None,
+        );
+        assert_eq!(s.will_not_buy, [9, 2, 5]);
+        assert!(s.will_only_buy.is_empty());
+        let s = captured_store(paragon_core::StoreData::default(), None);
+        assert!(s.will_not_buy.is_empty());
+    }
+
+    /// 0x007EB634 to 0x007EB6C5: WillOnlyBuy (16155), +0x490, written whole and in order, apart from WillNotBuy.
+    #[test]
+    fn store_save_to_struct_0x007eb510_writes_will_only_buy_apart() {
+        let s = captured_store(
+            paragon_core::StoreData {
+                will_not_buy: vec![1],
+                will_only_buy: vec![8, 3],
+                ..Default::default()
+            },
+            None,
+        );
+        assert_eq!(s.will_only_buy, [8, 3]);
+        assert_eq!(s.will_not_buy, [1]);
+    }
+
+    /// 0x007EB6DF: the repository's own save (`ListItemLocation::SaveItemList` 0x007CA810) writes MaxItems (16226,
+    /// 0x007CA840) after the stock: -1 for a store's (`Store::ReadFields` 0x007EBDD0), a script's limit where it set one.
+    #[test]
+    fn store_save_to_struct_0x007eb510_writes_the_repositorys_max_items() {
+        let s = captured_store(paragon_core::StoreData::default(), None);
+        assert_eq!(s.max_items, Some(-1));
+        let s = captured_store(paragon_core::StoreData::default(), Some(20));
+        assert_eq!(s.max_items, Some(20));
     }
 
     /// An area of effect goes into the save and comes back (#322): its fields as 0x007E4C70 writes them, captured,
