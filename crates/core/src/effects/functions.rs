@@ -1175,7 +1175,8 @@ mod tests {
             }
         }
 
-        /// `JLE` at 0x00662CE5: a second property of 0 or below leaves the first pair alone, the third not read either.
+        /// `JLE` at 0x00662CE5: a second property of 0 or below jumps to 0x00662D25, past the second pair's and the third
+        /// pair's SetInteger and SetFloat, so the effect keeps the first pair alone.
         #[test]
         fn effectmodifyproperty_0x00662bb0_takes_the_second_pair_only_above_0() {
             let (mut w, _) = world();
