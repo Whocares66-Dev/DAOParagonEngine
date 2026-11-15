@@ -5075,6 +5075,80 @@ mod tests {
         assert!(off.fog.is_none());
     }
 
+    /// A cut of one SetFog action (46) live from 0 to 10 s, its fog on, and a skip marker at 5 s.
+    fn fog_cut() -> Cutscene {
+        Cutscene {
+            run_time: 10.0,
+            actors: vec![CutsceneActor {
+                actions: vec![
+                    CutsceneAction {
+                        kind_type: SET_FOG,
+                        stop: 10.0,
+                        fog: Some(daolib_sys::CutFog {
+                            enabled: true,
+                            intensity: 0.5,
+                            ..Default::default()
+                        }),
+                        ..Default::default()
+                    },
+                    CutsceneAction {
+                        kind_type: SKIP_MARKER,
+                        start: 5.0,
+                        ..Default::default()
+                    },
+                ],
+                ..Default::default()
+            }],
+            ..Default::default()
+        }
+    }
+
+    /// `ActionSetFog::Reset` (0x007CD3F0), run at the teardown by `Actor::Reset` (slot +0x8, 0x007D8A91): the fog override a
+    /// SetFog put on the atmosphere is cleared (`SetFogOverride` with null, 0x005389B0), so the area's own fog shows again.
+    #[test]
+    fn set_fog_reset_clears_the_override_as_the_cut_is_let_go() {
+        use crate::render::render_path::SetFogOverride;
+        let mut app = App::new();
+        app.add_message::<SetFogOverride>()
+            .init_resource::<Cutscenes>()
+            .add_systems(Update, set_fog_override);
+        let mut playing = Playing::new("t".into(), fog_cut(), (Vec3::ZERO, Quat::IDENTITY), None);
+        playing.run_to(1.0);
+        app.world_mut().resource_mut::<Cutscenes>().playing = Some(playing);
+        let sent = |app: &mut App| -> Vec<Option<f32>> {
+            app.world_mut()
+                .resource_mut::<Messages<SetFogOverride>>()
+                .drain()
+                .map(|SetFogOverride(f)| f.map(|f| f.intensity))
+                .collect()
+        };
+        app.update();
+        assert_eq!(sent(&mut app), vec![Some(0.5)], "the SetFog's Update puts its fog on");
+        app.world_mut().resource_mut::<Cutscenes>().playing = None;
+        app.update();
+        assert_eq!(sent(&mut app), vec![None], "the teardown's Reset clears it");
+        app.update();
+        assert_eq!(
+            sent(&mut app),
+            Vec::<Option<f32>>::new(),
+            "cleared once, nothing more to clear"
+        );
+    }
+
+    /// A seek's `ResetActions` (0x007D0B20) calls each action's slot +0xC, not `ActionSetFog::Reset` (slot +0x8, 0x007CD3F0):
+    /// a skip to a marker leaves the SetFog's fog on the override.
+    #[test]
+    fn a_seek_does_not_clear_the_set_fog() {
+        let mut playing = Playing::new("t".into(), fog_cut(), (Vec3::ZERO, Quat::IDENTITY), None);
+        playing.run_to(1.0);
+        assert!(playing.fog.is_some());
+        assert!(playing.seek_marker(), "the marker at 5 s is ahead");
+        let sought = (0..3).any(|_| playing.step(0.1));
+        assert!(sought, "an update goes to the marker");
+        assert!(playing.clock.t >= 5.0);
+        assert_eq!(playing.fog.map(|f| f.intensity), Some(0.5));
+    }
+
     /// ShowLine's length for the line's timer (0x0068E250) and IsFinished (0x007CD290) for a line's cut.
     #[test]
     fn a_line_cuts_timer_and_finish() {
