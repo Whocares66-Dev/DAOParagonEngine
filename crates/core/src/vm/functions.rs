@@ -3922,6 +3922,13 @@ mod script_command_tests {
     };
     use crate::{Data, Functions, Machine, OBJECT_INVALID, Op, Script, Value, World};
     use std::sync::Arc;
+    // The event commands' tests (GetEventInteger 0x00650740, SetEventInteger 0x006507C0, GetEventFloat 0x00650860).
+    use super::EVENT;
+    use crate::Value::{Float as F, Int as I};
+    use crate::script_commands::{GET_EVENT_FLOAT, GET_EVENT_INTEGER, SET_EVENT_INTEGER};
+    use crate::vm::events::EventData;
+    use crate::vm::value::Engine;
+    use crate::world::EngineData;
 
     /// A host whose DragonAge.ini holds a few entries of every kind ReadIniEntry meets.
     struct Ini;
@@ -4418,8 +4425,8 @@ mod script_command_tests {
         assert!(run_get_event_float(&mut world, e, F(1.0)).is_err());
     }
 
-    /// 0x00650860: the event's float at the index, pushed as a float (GetFloat 0x00A5A250, StackPushFloat at 0x006508B6),
-    /// the ints at that index not read.
+    /// 0x00650860: the event's float at the index, pushed as a float (GetFloat 0x00A5A250 reads the float list at `[ECX+8]`,
+    /// 0x00A5A250; StackPushFloat at 0x006508B6), whatever the event's ints hold.
     #[test]
     fn get_event_float_0x00650860_answers_the_events_float_at_the_index() {
         let mut world = World::default();
