@@ -1665,6 +1665,64 @@ fn interactwithobject_0x0065c110_one_interacting_takes_the_values_with_no_new_co
     assert!(current.flags[FLAG_PLAY_EXIT]);
 }
 
+/// `ForScript_InteractWithObject` (0x006A9390): a creature already interacting (current type 37, `JZ` at 0x006A93C5) skips
+/// `QueueInteractCommand`, so no add behaviour clears anything: the command queued behind its interaction stays, and the
+/// interaction goes on.
+#[test]
+fn for_script_interact_with_object_0x006a9390_one_interacting_keeps_its_queue() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let chair = w.add(ObjectType::Placeable, "p", "p", w.module(), Vec3::ZERO);
+    call_with(
+        &mut w,
+        c,
+        INTERACT_WITH_OBJECT,
+        &interact_args(c, chair, [3, 1, -1, 0, 0]),
+    );
+    w.start_next(c);
+    let wait = call(&mut w, c, COMMAND_WAIT, &[F(5.0)]).remove(0);
+    wr_add(&mut w, c, &wait, 0);
+    call_with(
+        &mut w,
+        c,
+        INTERACT_WITH_OBJECT,
+        &interact_args(c, chair, [9, 2, 4, 1, 0]),
+    );
+    let o = w.get(c).unwrap();
+    assert_eq!(o.current.as_ref().map(|q| q.kind), Some(INTERACT));
+    assert_eq!(o.commands.iter().map(|q| q.kind).collect::<Vec<_>>(), [WAIT]);
+}
+
+/// `ForScript_InteractWithObject` (0x006A9390): only the id, pose, loops and bPlayExit are stored (0x006A939F-0x006A93B7);
+/// a creature already interacting keeps its other party (object 0), its initiator flag (2) and its bSkipReposition (1),
+/// whatever the second call asks.
+#[test]
+fn for_script_interact_with_object_0x006a9390_one_interacting_keeps_its_party_and_other_flags() {
+    use super::interact::{FLAG_INITIATOR, FLAG_PLAY_EXIT, FLAG_SKIP};
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let chair = w.add(ObjectType::Placeable, "p", "p", w.module(), Vec3::ZERO);
+    let bench = w.add(ObjectType::Placeable, "b", "b", w.module(), Vec3::ZERO);
+    call_with(
+        &mut w,
+        c,
+        INTERACT_WITH_OBJECT,
+        &interact_args(c, chair, [3, 1, -1, 1, 1]),
+    );
+    w.start_next(c);
+    call_with(
+        &mut w,
+        c,
+        INTERACT_WITH_OBJECT,
+        &interact_args(c, bench, [9, 2, 4, 0, 0]),
+    );
+    let current = w.get(c).unwrap().current.clone().unwrap();
+    assert_eq!(current.objects, [chair]);
+    assert_eq!(current.ints, [9, 2, 4]);
+    assert!(current.flags[FLAG_INITIATOR] && current.flags[FLAG_SKIP]);
+    assert!(!current.flags[FLAG_PLAY_EXIT]);
+}
+
 /// INTERACTWITHOBJECT (0x0065C110): the creature, the target, then the id, pose, loops, bPlayExit and bSkipReposition are
 /// popped in that order (0x0065C126 to 0x0065C1D0), and nothing is pushed (0x0065C25E returns 0).
 #[test]
