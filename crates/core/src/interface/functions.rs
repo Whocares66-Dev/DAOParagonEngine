@@ -3334,6 +3334,25 @@ mod tests {
         assert!(w.interface.cheat_used);
     }
 
+    /// `SETCHEATUSEDFLAG` 0x00665890 answers 0 on both paths (`XOR EAX, EAX` at 0x006658A4): the command never fails, and the
+    /// instruction after it runs, a second call included.
+    #[test]
+    fn set_cheat_used_flag_0x00665890_always_succeeds_and_the_script_goes_on() {
+        use crate::{Functions, Machine, Op, Script};
+        let (mut w, _) = crate::test_support::world();
+        let set = || Op::Action {
+            command: SET_CHEAT_USED_FLAG,
+            args: 0,
+        };
+        let ops = vec![set(), set(), Op::Const(I(9)), Op::Retn];
+        let script = std::sync::Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        machine.caller = w.hero();
+        assert!(machine.run(&script, &mut Functions::new(&mut w)).is_ok());
+        assert_eq!(machine.stack().to_vec(), [I(9)]);
+        assert!(w.interface.cheat_used);
+    }
+
     /// A Classes table (3) and talk table for ShowSpecUnlockedNotification: row 5 has NameStrRef 42 ("Templar") and
     /// Icon "ico_spec"; row 6 an Icon and no NameStrRef; row 7 a NameStrRef (43) the talk table lacks and no Icon.
     struct Classes;
