@@ -608,17 +608,6 @@ impl Functions<'_> {
         }
     }
 
-    /// A creature's mana or stamina current before an add to property `p` (the old value an update reads with
-    /// `CreatureProperties::GetCurrent` before it writes); 0 for any other property.
-    fn mana_before(&mut self, o: u32, p: i32) -> f32 {
-        if p == MANA_STAMINA {
-            self.property(o, MANA_STAMINA, crate::world::properties::CURRENT)
-                .unwrap_or(0.0)
-        } else {
-            0.0
-        }
-    }
-
     /// `CCCreature::OnManaStaminaChanged` (0x006AFB90, by `NotifyPropertyChanged` 0x00719A00 for property 8 only): the
     /// current was above 0 and is now at or below it, and the creature has EVENT_TYPE_MANA_STAM_DEPLETED (64, 0x40) enabled
     /// (`IsEventEnabled`): that event is queued through `AIMaster::AddEventDeltaTime` (0x0064ACE0), no delay, the creature its
@@ -652,21 +641,26 @@ impl Functions<'_> {
         self.update_property_flagged(o, p, kind, delta, false);
     }
 
-    /// `UpdateCreatureProperty` (0x006699C0): the same with the flag 1 (`PUSH 1` before `UpdateCurrent` 0x0071B370 at
-    /// 0x00669A63 and `AddModifier` 0x0071B2D0 at 0x00669A95).
+    /// `UpdateCreatureProperty` (0x006699C0): the same with the flag 1 (`PUSH 1` at 0x00669A61 before `AddModifier`
+    /// 0x0071B2D0 for kind 4, at 0x00669A87 before `AddToCurrent` 0x0071B370 for kind 3; any other kind returns at
+    /// 0x00669A57).
+    ///
+    /// `CCCreatureStats::AddModifier` (0x0071B2D0) and `AddToCurrent` (0x0071B370) work the same way. Each reads property
+    /// `p`'s current (`CreatureProperties::GetCurrent`, 0x0071B2E2), adds to it (`CreatureProperties::AddModifier`
+    /// 0x0071A800 or `AddCurrent` 0x0071A710), then hands the old current to `NotifyPropertyChanged(p, old, flag)`
+    /// (0x0071B30B). Another kind reaches neither setter, so it neither writes nor notifies.
     pub(crate) fn update_property_flagged(&mut self, o: u32, p: i32, kind: i32, delta: f32, flag: bool) {
+        use crate::world::properties::{CURRENT, MODIFIER};
         let rows = self.property_rows();
-        if p >= crate::world::properties::PARTY_FIRST {
+        if p >= crate::world::properties::PARTY_FIRST || !matches!(kind, CURRENT | MODIFIER) {
             // A simple property takes no update of a base or total, as the creature's own (properties::update).
             return;
         }
-        let was_dead = self.world.creature_dead(o);
-        let old_mana = self.mana_before(o, p);
+        let old = self.property(o, p, CURRENT).unwrap_or(0.0);
         if let Some(x) = self.world.get_mut(o) {
             crate::world::properties::update(&rows, x, p, kind, delta);
         }
-        self.health_changed(o, was_dead, flag);
-        self.mana_changed(o, p, old_mana);
+        self.notify_property_changed(o, p, old, flag);
     }
 
     /// `CCCreature::OnHealthChanged` (0x006BC4B0), run by every write of a health's current (`NotifyPropertyChanged`
