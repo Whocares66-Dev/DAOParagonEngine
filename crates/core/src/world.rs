@@ -5865,16 +5865,16 @@ mod tests {
     }
 
     /// `CCModule::CCModule` (0x00604410) makes the module empty: no event switched off (+0x178, size 0 at 0x006044D0), no
-    /// listener (+0x184), no shared character area or table name (+0x350, +0x36C), no stage (+0x388 at 0x0060479E) and a
-    /// fresh tutorial control (0x00604873: no entries, off, nothing waited for).
+    /// listener (+0x184), no stage (+0x388 at 0x0060479E) and a fresh tutorial control (0x00604873: no entries, off,
+    /// nothing waited for). The shared character area and table names (+0x350, +0x36C) the constructor leaves empty are
+    /// not asked here: `CCModule::Load` (0x00605430) fills them with their defaults (0x006057F3, 0x00605803) before anything
+    /// reads them, and the world stands for the module as its load leaves them.
     #[test]
     fn module_constructor_0x00604410_starts_the_module_empty() {
         let world = World::default();
         let module = world.module();
         assert!(world.get(module).is_some_and(|o| o.disabled_events.is_empty()));
         assert!((0..64).all(|kind| world.listeners_of(module, kind).is_empty()));
-        assert!(world.interface.party_picker_area.is_empty());
-        assert!(world.interface.party_picker_table.is_empty());
         assert_eq!(world.stage_area, None);
         let tutorials = &world.interface.tutorials;
         assert!(tutorials.entries.is_empty());
