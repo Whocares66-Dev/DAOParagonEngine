@@ -302,6 +302,11 @@ impl CommandData {
         put(&mut self.flags, index, false, value);
     }
 
+    /// Sets its integer `index` (`CDataArrays::SetInteger` 0x00A5B710), the integers before it kept or 0.
+    pub fn set_int(&mut self, index: usize, value: i32) {
+        put(&mut self.ints, index, 0, value);
+    }
+
     /// Its object `index`, OBJECT_INVALID where none is given. A jump to a location's object 0 is its location's area:
     /// `CommandJumpToLocation` (`ScriptCommand::COMMANDJUMPTOLOCATION` 0x00670010) sets it (`CDataArrays::SetObject(0, ..)` at
     /// 0x0067012A, of the location's +0x20) and `CSSubActionHandler::JumpToLocation` (0x007A4100) reads its area back from

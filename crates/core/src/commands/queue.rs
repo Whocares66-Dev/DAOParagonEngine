@@ -176,7 +176,7 @@ impl World {
         }
         let o = self.get_mut(object)?;
         if o.current.is_none() {
-            let next = o.commands.pop_front()?;
+            let mut next = o.commands.pop_front()?;
             // `CSCommandHandler::Start` (0x00742DA0) tells the creature the command's type (`CCCreature::OnCommandStarted` 0x006A00B0,
             // the vtable +0xEC call at 0x00742DD5), whose answer for any but ExecuteEffect is a sync rate of 0.
             if self
@@ -206,6 +206,10 @@ impl World {
             }
             o.deactivating |= pending;
             let execute_effect = next.kind == crate::commands::EXECUTE_EFFECT;
+            if next.kind == DRIVE {
+                crate::drive::drive_start(self, object, &mut next);
+            }
+            let o = self.get_mut(object)?;
             o.current = Some(next);
             if execute_effect {
                 crate::effects::death::death_command_started(self, object);

@@ -13,8 +13,8 @@
 //!   decompile names it `playerIssued`; `Drive` reads it into `SetMoving`), the record's +0x10 set (a player's command: the
 //!   engine raises PLAYER_COMMAND_ADDED, `player_issued` here), and `QueueCommand` 0x0073CD10 at the back, override -1.
 //! - Its start is `Commands::DriveStart` 0x00745870: for a creature, sub-action 16 with a copy of the command's data (and the
-//!   weapon-state argument `CSCommandHandler::GetMovementMode` 0x00745250 as integer 2: [`movement_mode`], which [`step`] asks at the
-//!   first run). The host keeps no list of
+//!   weapon-state argument `CSCommandHandler::GetMovementMode` 0x00745250 as integer 2: [`drive_start`], whose mode [`drive`]
+//!   hands on at the first run). The host keeps no list of
 //!   sub-actions, so the command's own data stands for its sub-action's (`CommandData::floats` and `flags`).
 //! - `CSSubActionHandler::Drive` 0x007A8C20, each frame: [`step`].
 
@@ -151,6 +151,19 @@ pub fn creature_movement_mode(world: &World, object: u32) -> i32 {
     movement_mode(crate::approach::is_in_combat(world, object), template)
 }
 
+/// The data's integer that holds the weapon-state mode (`SetInteger(2, ..)` at 0x007458EA), which `Drive` hands to
+/// `SetWeaponState` at its first run.
+pub const MOVEMENT_MODE: usize = 2;
+
+/// `Commands::DriveStart` (0x00745870), for a creature (the start adds nothing for any other object: `starts_empty`):
+/// sub-action 16 with a copy of the command's data, its integer [`MOVEMENT_MODE`] the creature's
+/// `CSCommandHandler::GetMovementMode` (0x00745250, CALL at 0x007458E0) of the drive as it is begun:
+/// [`creature_movement_mode`]. The command's own data stands for the sub-action's (the module doc), so the mode is written
+/// into it.
+pub fn drive_start(world: &World, object: u32, command: &mut CommandData) {
+    command.set_int(MOVEMENT_MODE, creature_movement_mode(world, object));
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Apply {
     pub direction: Vec2,
@@ -187,7 +200,7 @@ pub fn drive(f: &mut Functions<'_>, object: u32, mover: Mover) -> Option<Step> {
         c.set_flag(FLAG_STARTED, true);
     }
     let in_party = crate::party::in_party(f.world, object);
-    let weapon_mode = (!started).then(|| creature_movement_mode(f.world, object));
+    let weapon_mode = (!started).then(|| live.ints.get(MOVEMENT_MODE).copied().unwrap_or(0));
     if !started {
         f.cancel_auto_modals(object);
         if in_party {
@@ -372,6 +385,103 @@ mod tests {
         assert_eq!(c.kind, DRIVE);
         assert_eq!(c.floats[0], 40.0);
         assert!(c.flag(FLAG_RUN) && c.flag(FLAG_REFRESHED));
+    }
+
+    /// 0x007458A7: an object that is not a creature gets no sub-action: its drive is current with nothing to run, finished
+    /// (it ends with success at the next step), no mode written, and the drive's first run never comes.
+    #[test]
+    fn drive_start_adds_nothing_for_an_object_that_is_not_a_creature() {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let p = world.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        steer_drive(&mut world, p, 0.0, steer(10.0, true));
+        assert!(world.start_next(p).is_none());
+        assert!(world.finished(p));
+        let c = world.get(p).unwrap().current.as_ref().unwrap();
+        assert_eq!(c.kind, DRIVE);
+        assert!(c.ints.is_empty());
+        let mut f = Functions::new(&mut world);
+        assert!(drive(&mut f, p, Mover::Idle).is_none());
+    }
+
+    /// 0x007458C9..0x007458FA: a creature's drive is begun on its own data: the steering's floats and flags as given, the
+    /// drive under way.
+    #[test]
+    fn drive_start_begins_a_creatures_drive_on_the_commands_data() {
+        let mut world = World::default();
+        let a = creature(&mut world);
+        let given = Steer {
+            heading: 30.0,
+            facing: 40.0,
+            yaw: 50.0,
+            run: true,
+        };
+        steer_drive(&mut world, a, 30.0, given);
+        let queued = world.get(a).unwrap().commands[0].clone();
+        let begun = world.start_next(a).cloned().expect("a creature's drive is under way");
+        assert!(!world.finished(a));
+        assert_eq!(begun.id, queued.id);
+        assert_eq!(begun.kind, DRIVE);
+        assert_eq!(begun.floats, [30.0, 40.0, 50.0]);
+        assert_eq!(begun.flags, queued.flags);
+        assert!(begun.flag(FLAG_RUN) && !begun.flag(FLAG_STARTED));
+    }
+
+    /// 0x007458E0..0x007458EA: integer 2 is `GetMovementMode`: 1 in combat, else 1 with the template's weapons drawn, 2
+    /// without; the integers before it 0.
+    #[test]
+    fn drive_start_stores_the_movement_mode_as_integer_two() {
+        for (combat, drawn, mode) in [(false, false, 2), (false, true, 1), (true, false, 1), (true, true, 1)] {
+            let mut world = World::default();
+            let a = creature(&mut world);
+            let o = world.get_mut(a).unwrap();
+            if combat {
+                o.state.insert("combat_state", 1);
+            }
+            if drawn {
+                o.state.insert(crate::world::creature::TEMPLATE_DRAWN, 1);
+            }
+            assert_eq!(movement_mode(combat, drawn), mode);
+            steer_drive(&mut world, a, 0.0, steer(0.0, false));
+            let begun = world.start_next(a).cloned().unwrap();
+            assert_eq!(begun.ints.len(), MOVEMENT_MODE + 1);
+            assert_eq!(begun.ints[MOVEMENT_MODE], mode, "combat {combat}, drawn {drawn}");
+            assert!(begun.ints[..MOVEMENT_MODE].iter().all(|&i| i == 0));
+            // `drive_start` itself, of the same creature.
+            let mut c = CommandData {
+                kind: DRIVE,
+                ..CommandData::default()
+            };
+            drive_start(&world, a, &mut c);
+            assert_eq!(c.ints, [0, 0, mode]);
+        }
+    }
+
+    /// 0x007458EA, then `Drive`'s first run: the mode handed to `SetWeaponState` is the one stored at the start, not the
+    /// creature's state at the first run.
+    #[test]
+    fn the_drives_first_run_hands_on_the_mode_of_its_start() {
+        let mut world = World::default();
+        let a = creature(&mut world);
+        steer_drive(&mut world, a, 0.0, steer(0.0, false));
+        started(&mut world, a);
+        world.get_mut(a).unwrap().state.insert("combat_state", 1);
+        let mut f = Functions::new(&mut world);
+        let first = drive(&mut f, a, Mover::Idle).unwrap();
+        assert_eq!(first.weapon_mode, Some(2), "begun out of combat: sheathe");
+
+        let mut world = World::default();
+        let a = creature(&mut world);
+        world.get_mut(a).unwrap().state.insert("combat_state", 1);
+        steer_drive(&mut world, a, 0.0, steer(0.0, false));
+        started(&mut world, a);
+        world.get_mut(a).unwrap().state.remove("combat_state");
+        let mut f = Functions::new(&mut world);
+        assert_eq!(
+            drive(&mut f, a, Mover::Idle).unwrap().weapon_mode,
+            Some(1),
+            "begun in combat: draw"
+        );
     }
 
     /// Whether `SteerDrive` flips the formation's side for this facing and heading, on a creature with no command, the flip's
