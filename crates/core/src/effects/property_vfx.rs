@@ -383,6 +383,183 @@ mod tests {
         assert!(f.is_current_vfx_property(item, NO_PROPERTY_VFX));
     }
 
+    /// Functions over a world with the test tables.
+    fn with_tables<'a>(w: &'a mut World, data: &'a Tables) -> Functions<'a> {
+        let mut f = Functions::new(w);
+        f.data = Some(data);
+        f
+    }
+
+    /// An item nobody wears (+0x4A8 -1) shows nothing and keeps no id (JZ at 0x00759006).
+    #[test]
+    fn apply_property_vfx_without_a_wearer_does_nothing() {
+        let mut w = World::default();
+        let (hero, item) = worn(&mut w, 2, &[(10, 3)]);
+        w.get_mut(hero).unwrap().equipped.clear();
+        let data = Tables;
+        let mut f = with_tables(&mut w, &data);
+        f.set_property_vfx_id(item, 0, 77);
+        f.apply_property_vfx(item, item, 0, 10, 3);
+        assert!(shown(f.world, item).is_empty());
+        assert_eq!(f.property_vfx_id(item, 0), 77);
+        assert!(f.is_current_vfx_property(item, NO_PROPERTY_VFX));
+    }
+
+    /// A wearer in stealth (+0x7F0) with its party byte (+0xC95) set shows nothing (0x00759020..0x00759032).
+    #[test]
+    fn apply_property_vfx_of_a_stealthed_party_wearer_does_nothing() {
+        let mut w = World::default();
+        let (hero, item) = worn(&mut w, 2, &[(10, 3)]);
+        w.get_mut(hero).unwrap().state.insert("stealth", 1);
+        w.get_mut(hero).unwrap().creature.timers.party_byte = true;
+        let data = Tables;
+        let mut f = with_tables(&mut w, &data);
+        f.set_property_vfx_id(item, 0, 77);
+        f.apply_property_vfx(item, item, 0, 10, 3);
+        assert!(shown(f.world, item).is_empty());
+        assert_eq!(f.property_vfx_id(item, 0), 77);
+    }
+
+    /// Stealth alone, or the party byte alone, does not stop the visual: both are needed.
+    #[test]
+    fn apply_property_vfx_needs_both_stealth_and_the_party_byte_to_stop() {
+        for (stealth, party) in [(1, false), (0, true)] {
+            let mut w = World::default();
+            let (hero, item) = worn(&mut w, 2, &[(10, 3)]);
+            w.get_mut(hero).unwrap().state.insert("stealth", stealth);
+            w.get_mut(hero).unwrap().creature.timers.party_byte = party;
+            let data = Tables;
+            let mut f = with_tables(&mut w, &data);
+            f.apply_property_vfx(item, item, 0, 10, 3);
+            assert_eq!(shown(f.world, item), vec![10], "stealth {stealth}, party byte {party}");
+        }
+    }
+
+    /// The property already shown (+0x6D8) is left as it is: its effect stays and the index's id is untouched (0x0075903C).
+    #[test]
+    fn apply_property_vfx_of_the_shown_property_changes_nothing() {
+        let mut w = World::default();
+        let (_, item) = worn(&mut w, 2, &[(10, 3), (10, 9)]);
+        let data = Tables;
+        let mut f = with_tables(&mut w, &data);
+        f.apply_property_vfx(item, item, 0, 10, 3);
+        let before = ids(f.world, item);
+        f.set_property_vfx_id(item, 1, 77);
+        f.apply_property_vfx(item, item, 1, 10, 9);
+        assert_eq!(ids(f.world, item), before);
+        assert_eq!(f.property_vfx_id(item, 1), 77);
+        assert_eq!(f.item(item).unwrap().property_vfx.power, 3);
+    }
+
+    /// A base item with SuppressPropertyVFX gives the property id -1 and adds nothing (0x0075907F, 0x00759163).
+    #[test]
+    fn apply_property_vfx_of_a_suppressing_base_item_stores_minus_one() {
+        let mut w = World::default();
+        let (_, item) = worn(&mut w, 1, &[(10, 3)]);
+        let data = Tables;
+        let mut f = with_tables(&mut w, &data);
+        f.set_property_vfx_id(item, 0, 77);
+        f.apply_property_vfx(item, item, 0, 10, 3);
+        assert!(shown(f.world, item).is_empty());
+        assert_eq!(f.property_vfx_id(item, 0), -1);
+        let v = &f.item(item).unwrap().property_vfx;
+        assert_eq!((v.current, v.power), (NO_PROPERTY_VFX, 0));
+    }
+
+    /// A power below the shown one's gives -1 and leaves the shown visual, property and power (JC at 0x00759079).
+    #[test]
+    fn apply_property_vfx_of_a_weaker_power_stores_minus_one_and_keeps_the_shown() {
+        let mut w = World::default();
+        let (_, item) = worn(&mut w, 2, &[(10, 3), (11, 2)]);
+        let data = Tables;
+        let mut f = with_tables(&mut w, &data);
+        f.apply_property_vfx(item, item, 0, 10, 3);
+        let first = f.property_vfx_id(item, 0);
+        f.set_property_vfx_id(item, 1, 77);
+        f.apply_property_vfx(item, item, 1, 11, 2);
+        assert_eq!(f.property_vfx_id(item, 1), -1);
+        assert_eq!(ids(f.world, item), vec![first]);
+        assert_eq!(f.property_vfx_id(item, 0), first);
+        let v = &f.item(item).unwrap().property_vfx;
+        assert_eq!((v.current, v.power), (10, 3));
+    }
+
+    /// An equal power is not below the shown one's: the other property replaces it.
+    #[test]
+    fn apply_property_vfx_of_an_equal_power_replaces_the_shown() {
+        let mut w = World::default();
+        let (_, item) = worn(&mut w, 2, &[(10, 3), (11, 3)]);
+        let data = Tables;
+        let mut f = with_tables(&mut w, &data);
+        f.apply_property_vfx(item, item, 0, 10, 3);
+        f.apply_property_vfx(item, item, 1, 11, 3);
+        assert_eq!(shown(f.world, item), vec![11]);
+        assert_eq!(f.property_vfx_id(item, 0), -1);
+    }
+
+    /// A property whose VFX row is 0 changes nothing: the shown visual stays and no id is stored (0x007590DA).
+    #[test]
+    fn apply_property_vfx_of_a_property_without_a_visual_changes_nothing() {
+        let mut w = World::default();
+        let (_, item) = worn(&mut w, 2, &[(10, 3), (13, 5)]);
+        let data = Tables;
+        let mut f = with_tables(&mut w, &data);
+        f.apply_property_vfx(item, item, 0, 10, 3);
+        let first = f.property_vfx_id(item, 0);
+        f.set_property_vfx_id(item, 1, 77);
+        f.apply_property_vfx(item, item, 1, 13, 5);
+        assert_eq!(ids(f.world, item), vec![first]);
+        assert_eq!(f.property_vfx_id(item, 0), first);
+        assert_eq!(f.property_vfx_id(item, 1), 77);
+        let v = &f.item(item).unwrap().property_vfx;
+        assert_eq!((v.current, v.power), (10, 3));
+    }
+
+    /// The effect put on: a visual effect, duration type 4, int 0 the VFX row, ability the property, creator the outer item,
+    /// in the outer item's holder; the old one taken off first (0x00759110..0x00759143).
+    #[test]
+    fn apply_property_vfx_puts_a_visual_effect_of_the_row_on_the_outer_item() {
+        let mut w = World::default();
+        let (hero, item) = worn(&mut w, 2, &[(10, 3), (11, 4)]);
+        let data = Tables;
+        let mut f = with_tables(&mut w, &data);
+        f.apply_property_vfx(item, item, 0, 10, 3);
+        f.apply_property_vfx(item, item, 1, 11, 4);
+        let effects = &f.world.get(item).unwrap().effects;
+        assert_eq!(effects.len(), 1, "the old visual is taken off");
+        let e = &effects[0];
+        assert_eq!(e.kind, TYPE_VISUAL_EFFECT);
+        assert_eq!(e.duration_type, DURATION_EQUIPPED);
+        assert_eq!(e.ints, vec![5001]);
+        assert_eq!(e.ability, 11);
+        assert_eq!(e.creator, item);
+        assert!(f.world.get(hero).unwrap().effects.is_empty());
+    }
+
+    /// Shown, the outer item holds the property and power (0x00759154, 0x0075915A), and the effect's id is kept at the
+    /// index of the list the property is in: a rune's own, the effect on the outer item (0x0075916C, ECX this).
+    #[test]
+    fn apply_property_vfx_of_a_rune_keeps_the_id_in_the_runes_list() {
+        let mut w = World::default();
+        let (_, outer) = worn(&mut w, 2, &[]);
+        let area = w.get(outer).unwrap().area;
+        let rune = w.add(ObjectType::Item, "r", "r", area, Vec3::ZERO);
+        let mut data = crate::items::ItemData::of(&Default::default());
+        data.props.properties = vec![12, 10];
+        data.props.powers = vec![1, 3];
+        w.get_mut(rune).unwrap().item = Some(data);
+        let tables = Tables;
+        let mut f = with_tables(&mut w, &tables);
+        f.apply_property_vfx(rune, outer, 1, 10, 3);
+        let id = ids(f.world, outer);
+        assert_eq!(id.len(), 1);
+        assert_eq!(f.property_vfx_id(rune, 1), id[0]);
+        assert_eq!(f.property_vfx_id(outer, 1), -1);
+        assert!(f.world.get(rune).unwrap().effects.is_empty());
+        let v = &f.item(outer).unwrap().property_vfx;
+        assert_eq!((v.current, v.power), (10, 3));
+    }
+
     /// A worn item with an on-hit (10) and a passive (12) property, whose kept effects on the hero are 900 (an equipped
     /// one) and 901, and an effect 902 on the hero that no property keeps.
     fn kept(w: &mut World) -> (u32, u32) {
