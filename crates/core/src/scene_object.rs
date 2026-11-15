@@ -328,6 +328,118 @@ pub fn get_world_bounding_box_corners(
     .map(|[x, y, z]| matrix.multiply_vector4([x, y, z, 1.0]))
 }
 
+/// The three bytes `Object::UpdateTransforms` (0x00548ED0) reads to tell whether the object's node tree is to be made
+/// again, by their offsets from the `this` it is given (the object's base at +4, so each is 4 further in the object).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct TransformDirty {
+    /// +0xE8: the object was placed, turned or scaled since its tree was last made (`SetPlace` 0x005434AA,
+    /// `SetOrientation` 0x005435FC, `SetUniformScale` 0x0054551D).
+    pub moved: bool,
+    /// +0xE9: an update is owed. The same three set it with `moved`, and `InvalidateDependencies` (0x00548E67) sets it
+    /// alone after the object's animation has run.
+    pub pending: bool,
+    /// +0xEA: the tree is made again on every owed update (`SetForceUpdate` 0x00542960). Nothing here clears it.
+    pub forced: bool,
+}
+
+/// What `Object::UpdateTransforms` (0x00548ED0) reads of the object's placement, by offsets from its `this`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ObjectPlacement {
+    /// +0xFC: the place, four floats.
+    pub place: crate::light::Vec4,
+    /// +0x10C: the place `SetPlace` 0x00543470 last left (its copy at 0x0054355C).
+    pub last_place: crate::light::Vec4,
+    /// +0x11C: the turn.
+    pub orientation: crate::math::Quat,
+    /// +0x12C: the turn `SetOrientation` 0x005435D0 last left (its copy at 0x00543623).
+    pub last_orientation: crate::math::Quat,
+    /// +0x58: the uniform scale.
+    pub scale: f32,
+}
+
+/// What a tree made again by `Object::UpdateTransforms` (0x00548ED0) is made with.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TransformsRebuild {
+    /// The place differs from the one last left, so `SetPlace` is run first with the place held (0x00548F9C): the
+    /// object's physics object is told of the move and the two are equal again.
+    pub set_place: bool,
+    /// The turn differs from the one last left, so `SetOrientation` is run with the turn held (0x00548FC2).
+    pub set_orientation: bool,
+    /// The object's world matrix, which its root node's update is given as its parent's (0x0054901D).
+    pub world: crate::math::Mat4,
+}
+
+/// `GraphicsStructures::Object::UpdateTransforms` (0x00548ED0, slot 0 of the object's base at +4): the object's node
+/// tree is made again where it is owed, and the answer is whether it was: Some, with what it is made with, for the
+/// exe's 1 (0x00548F81), None for its 0.
+///
+/// `flags` is the object's flag word (slot 0xA4 of the base at +8, 0x00548EF2). An object with [`SUPPRESSED`] is not
+/// touched at all (0x00548EF4): no byte changes and no dependency is asked. Else, with no update owed
+/// ([`TransformDirty::pending`], 0x00548F03), nothing is made. With one owed, every one of `dependencies` is asked in
+/// order whether it changed (the list at +0x1F4, each one's slot +0x10, as `ObjectAttachDependency::Update`
+/// 0x00568DB0, their answers ORed with none skipped, 0x00548F36 to 0x00548F48); `dependencies` is taken only then, so
+/// an iterator that runs each update as it is taken runs them as the exe does. When none changed and the object is
+/// neither forced (0x00548F55) nor moved (0x00548F5E), the owed update is taken off (0x00548F67) and nothing is made.
+///
+/// Else the tree is made. A place that differs from the one last left, both over their w and compared float by float
+/// (`NotEqualsHomogeneous` 0x004D4930), is put through `SetPlace`, and a turn that differs in any of its four floats
+/// (`NotEquals4` 0x004CB390) through `SetOrientation`; an unordered compare counts as differing. The world matrix is
+/// `FromQuaternionTranslationScale` (0x004D3E30, called at 0x00548FE5) of the turn, the place's x, y and z as they
+/// stand, and the scale on all three axes. `pending` and `moved` are then cleared (0x0054902F, 0x00549036; `forced`
+/// stays), after which the exe updates the root node under that matrix and runs the update of every dependent that
+/// has a node (the list at +0x260, its entry's +8 not null, 0x00549052).
+///
+/// In Paragon the tree is Bevy's: an object's `Transform` holds the three, a change of it is the owed update, and
+/// transform propagation makes the nodes' `GlobalTransform`s under it, attached objects included.
+///
+/// Left to the node's update (`ObjectNode::UpdateWorldTransform` 0x0055E9D0, [`crate::object_node`]): the root node
+/// (+0x54, tested at 0x00548FF0) is also handed the matrix's inverse (`InverseScaled` 0x004D3F80, called at
+/// 0x0054900A), which only that function reads. Left as the caller's: the out-parameter, given the address of the
+/// object's +0x5C when it is not null (0x00549066), whether or not anything was made. Left to the renderer: the
+/// object's Umbra test models (+0x2FC, 0x00549072 on) are set to its bounding sphere (slot +0x1C, 0x0054909E) as a
+/// matrix of the radius and the centre (`FromScale` 0x004D3AE0, `setObjectToCellMatrix` 0x00A1C72C), for Umbra's
+/// occlusion culling, which Bevy's own visibility replaces. Left as the compiler's: the answer's stack byte
+/// (0x00548EED), `Core::GetVectorRange` 0x005D2480, which only gives a vector's two ends, the scale copied three
+/// times into a vector (0x00548FC4 to 0x00548FE1), the matrix's copy into the call's layout (0x005490FE) and the
+/// alignment no-op at 0x0054904E.
+pub fn update_transforms(
+    flags: u32,
+    dirty: &mut TransformDirty,
+    dependencies: impl IntoIterator<Item = bool>,
+    placement: &ObjectPlacement,
+) -> Option<TransformsRebuild> {
+    if flags & SUPPRESSED != 0 || !dirty.pending {
+        return None;
+    }
+    let changed = dependencies.into_iter().fold(false, |any, one| any | one);
+    if !(changed || dirty.forced || dirty.moved) {
+        dirty.pending = false;
+        return None;
+    }
+    let &ObjectPlacement {
+        place,
+        last_place,
+        orientation,
+        last_orientation,
+        scale,
+    } = placement;
+    let set_place = crate::light::normalize_w(last_place) != crate::light::normalize_w(place);
+    let set_orientation = orientation != last_orientation;
+    let [x, y, z, _] = place;
+    let world = crate::math::Mat4::from_quaternion_translation_scale(
+        orientation,
+        Vec3::new(x, y, z),
+        Vec3::new(scale, scale, scale),
+    );
+    dirty.pending = false;
+    dirty.moved = false;
+    Some(TransformsRebuild {
+        set_place,
+        set_orientation,
+        world,
+    })
+}
+
 /// `GraphicsStructures::Object::SetTextureVariant` (0x005459E0): the object is given the name of its texture variant.
 /// `variant` is the name the object holds (the wide string at +0x158 from the `this` the function is given, which
 /// `Object::Object` 0x0054F990 makes empty, 0x0054FB9B), `mesh_nodes` the object's node list in order (+0x5C), true
@@ -1991,5 +2103,254 @@ mod tests {
         let made = set_uniform_scale(&mut held, 0.0, MODEL_BOX);
         assert_eq!(made, Some(([0.0, 0.0, 0.0, 1.0], [0.0, 0.0, 0.0, 1.0])));
         assert_eq!(held, 0.0);
+    }
+
+    /// An object at rest: its place and turn as last left, scale 1.
+    fn resting() -> ObjectPlacement {
+        ObjectPlacement {
+            place: [1.0, 2.0, 3.0, 1.0],
+            last_place: [1.0, 2.0, 3.0, 1.0],
+            orientation: Quat::IDENTITY,
+            last_orientation: Quat::IDENTITY,
+            scale: 1.0,
+        }
+    }
+
+    const ALL_DIRTY: TransformDirty = TransformDirty {
+        moved: true,
+        pending: true,
+        forced: true,
+    };
+
+    /// Answers that count how many were taken, as the exe's calls of each dependency's update.
+    fn counted<'a>(answers: &'a [bool], asked: &'a std::cell::Cell<usize>) -> impl Iterator<Item = bool> + 'a {
+        answers.iter().map(move |&a| {
+            asked.set(asked.get() + 1);
+            a
+        })
+    }
+
+    /// Object::UpdateTransforms 0x00548ED0: flag 2 leaves at once with 0 (0x00548EF4): no byte changes and no
+    /// dependency is asked, whatever else the word holds.
+    #[test]
+    fn update_transforms_0x00548ed0_a_suppressed_object_is_not_touched() {
+        for flags in [SUPPRESSED, SHOWN | SUPPRESSED, SUPPRESSED | VISIBLE | PROXY_ONLY] {
+            let mut dirty = ALL_DIRTY;
+            let asked = std::cell::Cell::new(0);
+            let made = update_transforms(flags, &mut dirty, counted(&[true, true], &asked), &resting());
+            assert_eq!(made, None);
+            assert_eq!(dirty, ALL_DIRTY);
+            assert_eq!(asked.get(), 0);
+        }
+    }
+
+    /// 0x00548ED0: with the pending byte clear (0x00548F03) nothing is made, no dependency is asked and the other two
+    /// bytes stay.
+    #[test]
+    fn update_transforms_0x00548ed0_nothing_is_made_with_no_update_pending() {
+        let before = TransformDirty {
+            moved: true,
+            pending: false,
+            forced: true,
+        };
+        let mut dirty = before;
+        let asked = std::cell::Cell::new(0);
+        let made = update_transforms(SHOWN, &mut dirty, counted(&[true], &asked), &resting());
+        assert_eq!(made, None);
+        assert_eq!(dirty, before);
+        assert_eq!(asked.get(), 0);
+    }
+
+    /// 0x00548ED0: the loop at 0x00548F36 calls every dependency and ORs the answers; one yes does not end it.
+    #[test]
+    fn update_transforms_0x00548ed0_every_dependency_is_asked() {
+        for answers in [[true, false, false], [false, false, true], [false, false, false]] {
+            let mut dirty = TransformDirty {
+                pending: true,
+                ..Default::default()
+            };
+            let asked = std::cell::Cell::new(0);
+            let made = update_transforms(SHOWN, &mut dirty, counted(&answers, &asked), &resting());
+            assert_eq!(asked.get(), 3);
+            assert_eq!(made.is_some(), answers.contains(&true));
+        }
+    }
+
+    /// 0x00548ED0: pending with nothing changed, not forced (0x00548F55) and not moved (0x00548F5E): the pending byte is
+    /// cleared (0x00548F67) and the answer is 0.
+    #[test]
+    fn update_transforms_0x00548ed0_an_idle_pending_update_is_taken_off() {
+        let mut dirty = TransformDirty {
+            pending: true,
+            ..Default::default()
+        };
+        assert_eq!(update_transforms(0, &mut dirty, [false, false], &resting()), None);
+        assert_eq!(dirty, TransformDirty::default());
+        let mut dirty = TransformDirty {
+            pending: true,
+            ..Default::default()
+        };
+        assert_eq!(update_transforms(0, &mut dirty, [], &resting()), None);
+        assert!(!dirty.pending);
+    }
+
+    /// 0x00548ED0: a changed dependency (0x00548F53), the forced byte (0x00548F5C) or the moved byte (0x00548F65), each
+    /// alone with an update pending, makes the tree: the answer is 1 (0x00548F81).
+    #[test]
+    fn update_transforms_0x00548ed0_each_cause_alone_makes_the_tree() {
+        let pending = TransformDirty {
+            pending: true,
+            ..Default::default()
+        };
+        let mut dirty = pending;
+        assert!(update_transforms(SHOWN, &mut dirty, [true], &resting()).is_some());
+        let mut dirty = TransformDirty {
+            forced: true,
+            ..pending
+        };
+        assert!(update_transforms(SHOWN, &mut dirty, [false], &resting()).is_some());
+        let mut dirty = TransformDirty { moved: true, ..pending };
+        assert!(update_transforms(SHOWN, &mut dirty, [], &resting()).is_some());
+    }
+
+    /// 0x00548ED0: a made tree clears pending and moved (0x0054902F, 0x00549036) and leaves forced. So a moved object is
+    /// made once, and a forced one again whenever an update is pending.
+    #[test]
+    fn update_transforms_0x00548ed0_a_made_tree_clears_pending_and_moved_but_not_forced() {
+        let mut dirty = TransformDirty {
+            moved: true,
+            pending: true,
+            forced: false,
+        };
+        assert!(update_transforms(SHOWN, &mut dirty, [], &resting()).is_some());
+        assert_eq!(dirty, TransformDirty::default());
+        assert_eq!(
+            update_transforms(SHOWN, &mut dirty, [true], &resting()),
+            None,
+            "nothing pending"
+        );
+
+        let mut dirty = ALL_DIRTY;
+        assert!(update_transforms(SHOWN, &mut dirty, [], &resting()).is_some());
+        assert_eq!(
+            dirty,
+            TransformDirty {
+                moved: false,
+                pending: false,
+                forced: true
+            }
+        );
+        dirty.pending = true;
+        assert!(update_transforms(SHOWN, &mut dirty, [false], &resting()).is_some());
+        assert!(dirty.forced);
+    }
+
+    /// 0x00548ED0: the place against the one last left (NotEqualsHomogeneous 0x004D4930, called at 0x00548F86): both over
+    /// their w first, so one point at two w's is equal; another point, or a NaN (the unordered JP at 0x004D48E3),
+    /// differs and SetPlace is run (0x00548F9C).
+    #[test]
+    fn update_transforms_0x00548ed0_a_place_not_as_last_left_is_set_again() {
+        let made = |place, last_place| {
+            let mut dirty = ALL_DIRTY;
+            let at = ObjectPlacement {
+                place,
+                last_place,
+                ..resting()
+            };
+            update_transforms(SHOWN, &mut dirty, [], &at).expect("made").set_place
+        };
+        assert!(!made([1.0, 2.0, 3.0, 1.0], [1.0, 2.0, 3.0, 1.0]));
+        assert!(
+            !made([2.0, 4.0, 6.0, 2.0], [1.0, 2.0, 3.0, 1.0]),
+            "one point at two w's"
+        );
+        assert!(made([1.0, 2.0, 3.5, 1.0], [1.0, 2.0, 3.0, 1.0]));
+        assert!(made([1.0, 2.0, 3.0, 2.0], [1.0, 2.0, 3.0, 1.0]), "half the point");
+        assert!(made([f32::NAN, 2.0, 3.0, 1.0], [f32::NAN, 2.0, 3.0, 1.0]), "unordered");
+    }
+
+    /// 0x00548ED0: the turn against the one last left (NotEquals4 0x004CB390, called at 0x00548FAC): any of the four
+    /// floats differing runs SetOrientation (0x00548FC2), and the place's compare is its own.
+    #[test]
+    fn update_transforms_0x00548ed0_a_turn_not_as_last_left_is_set_again() {
+        let made = |orientation, last_orientation| {
+            let mut dirty = ALL_DIRTY;
+            let at = ObjectPlacement {
+                orientation,
+                last_orientation,
+                ..resting()
+            };
+            update_transforms(SHOWN, &mut dirty, [], &at).expect("made")
+        };
+        let same = made(Quat::IDENTITY, Quat::IDENTITY);
+        assert!(!same.set_orientation && !same.set_place);
+        for last in [
+            Quat::from_xyzw(0.5, 0.0, 0.0, 1.0),
+            Quat::from_xyzw(0.0, 0.5, 0.0, 1.0),
+            Quat::from_xyzw(0.0, 0.0, 0.5, 1.0),
+            Quat::from_xyzw(0.0, 0.0, 0.0, 0.5),
+        ] {
+            let turned = made(Quat::IDENTITY, last);
+            assert!(turned.set_orientation);
+            assert!(!turned.set_place);
+        }
+    }
+
+    /// 0x00548ED0: the matrix is FromQuaternionTranslationScale (0x00548FE5) of the turn, the place and the scale at
+    /// +0x58 on all three axes: +x doubled, turned onto +y, then moved to the place.
+    #[test]
+    fn update_transforms_0x00548ed0_the_world_matrix_scales_turns_then_places() {
+        let quarter = Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
+        let at = ObjectPlacement {
+            place: [10.0, 20.0, 30.0, 1.0],
+            last_place: [10.0, 20.0, 30.0, 1.0],
+            orientation: quarter,
+            last_orientation: quarter,
+            scale: 2.0,
+        };
+        let mut dirty = ALL_DIRTY;
+        let world = update_transforms(SHOWN, &mut dirty, [], &at).expect("made").world;
+        assert!((world.transform_point(Vec3::X) - Vec3::new(10.0, 22.0, 30.0)).length() < 1e-4);
+        assert!((world.transform_vector(Vec3::new(0.0, 1.0, 0.0)) - Vec3::new(-2.0, 0.0, 0.0)).length() < 1e-4);
+        assert!((world.transform_vector(Vec3::new(0.0, 0.0, 1.0)) - Vec3::new(0.0, 0.0, 2.0)).length() < 1e-4);
+        assert_eq!(world.rows[3], [0.0, 0.0, 0.0, 1.0]);
+    }
+
+    /// 0x00548ED0: the matrix builder copies the place's x, y and z as they stand (0x004D3F58 to 0x004D3F66): a place
+    /// with a w of 2 is not halved in the matrix, though its compare is over the w.
+    #[test]
+    fn update_transforms_0x00548ed0_the_matrix_takes_the_place_undivided() {
+        let at = ObjectPlacement {
+            place: [2.0, 4.0, 6.0, 2.0],
+            last_place: [1.0, 2.0, 3.0, 1.0],
+            ..resting()
+        };
+        let mut dirty = ALL_DIRTY;
+        let made = update_transforms(SHOWN, &mut dirty, [], &at).expect("made");
+        assert_eq!(made.world.translation(), Vec3::new(2.0, 4.0, 6.0));
+        assert!(!made.set_place);
+    }
+
+    /// 0x00548ED0: the compares and the matrix sit past 0x00548F73, which only a made tree reaches: a place and turn
+    /// that differ give nothing on the paths that answer 0.
+    #[test]
+    fn update_transforms_0x00548ed0_no_path_answering_zero_gives_a_matrix() {
+        let off = ObjectPlacement {
+            place: [9.0, 9.0, 9.0, 1.0],
+            orientation: Quat::from_rotation_z(1.0),
+            ..resting()
+        };
+        let mut dirty = ALL_DIRTY;
+        assert_eq!(update_transforms(SUPPRESSED, &mut dirty, [true], &off), None);
+        let mut dirty = TransformDirty {
+            pending: false,
+            ..ALL_DIRTY
+        };
+        assert_eq!(update_transforms(SHOWN, &mut dirty, [true], &off), None);
+        let mut dirty = TransformDirty {
+            pending: true,
+            ..Default::default()
+        };
+        assert_eq!(update_transforms(SHOWN, &mut dirty, [false], &off), None);
     }
 }
