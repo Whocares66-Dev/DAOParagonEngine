@@ -196,7 +196,7 @@ fn put_area(world: &mut World, saved: &SavedArea, install: &daolib_sys::Index) -
         );
     }
     for a in &saved.aoe_objects {
-        savegame::restore_aoe(world, area, a);
+        crate::scripting::install_data::with_install_data(world, install, |f| savegame::restore_aoe(f, area, a));
     }
     area
 }

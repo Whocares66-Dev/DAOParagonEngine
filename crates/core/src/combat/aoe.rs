@@ -518,6 +518,29 @@ pub fn creatures_moved(world: &mut World) {
     }
 }
 
+/// `CCAreaOfEffectObject::ReadFields` (0x007E5060) as an area's load from a save reaches it: `CCArea::ReadAreaEffectList`
+/// (0x0067E0D0) hands it the save's struct alone (no GFF3 struct, 0x0067E1E8), so `id` is an area of effect already made
+/// and given its object's saved fields (`CCObject::LoadFromStruct` 0x00698ED0), and `saved` holds its own fields as saved
+/// (16603-16611, 16750-16752). Its shape is set again (0x007E53B2..0x007E53F0, [`AoeData::set_shape`]: a rectangle's
+/// radius from its width and length, a sphere's radius as saved, any other byte left as it is); its first heartbeat
+/// is not to run (+0x4D8 = 0, 0x007E53F5); and its tag is its row's Label again (0x007E5442 through the setter
+/// 0x00696590, then listed in the module's tag index, 0x00602650), over the tag its object's fields gave it, so a tag a
+/// script set is not kept across a load. With no tables to read (`data` none) the tag stays as it is.
+pub fn read_fields(functions: &mut Functions<'_>, id: u32, mut saved: AoeData) {
+    saved.set_shape();
+    saved.heartbeat_pending = false;
+    let label = functions.data.map(|d| {
+        d.m2da_string(TABLE_PERSISTENT, "Label", saved.row, "")
+            .unwrap_or_default()
+    });
+    let world = &mut *functions.world;
+    let Some(o) = world.get_mut(id) else { return };
+    o.aoe = Some(saved);
+    if let Some(label) = label {
+        world.retag(id, &label);
+    }
+}
+
 impl Functions<'_> {
     /// EFFECT_TYPE_AOE's apply handler (0x007A0230, from the manager's table at 0x007A1840; DAOLib dev/COMBAT.md), the
     /// effect not yet kept on `holder`. An area holder means a location: the place the effect's vector 0 and the facing
@@ -1949,6 +1972,145 @@ mod tests {
             let (w, id) = shaped_by_row(row);
             assert_eq!(w.get(id).unwrap().tag, format!("ROW_{row}"));
         }
+    }
+
+    /// An area of effect made in a new area, tagged "SET_BY_SCRIPT" as its object's load left it, then given `saved`
+    /// by `ReadFields` (0x007E5060) with [`ShapeRows`]: (world, its id).
+    fn loaded(saved: AoeData) -> (World, u32) {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let id = w.add(ObjectType::AreaOfEffect, "SET_BY_SCRIPT", "", area, Vec3::ZERO);
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&ShapeRows);
+        read_fields(&mut f, id, saved);
+        (w, id)
+    }
+
+    /// 16603-16611 and 16750-16752 kept as saved (0x007E5266..0x007E53AC); a shape byte of none, so no SetShape.
+    #[test]
+    fn read_fields_0x007e5060_keeps_the_saved_fields() {
+        let saved = AoeData {
+            row: 4,
+            shape: 0,
+            radius: 7.0,
+            width: 8.0,
+            length: 9.0,
+            creator: 33,
+            duration_ms: 1200,
+            duration_type: crate::effects::DURATION_TEMPORARY,
+            linked: true,
+            ability: 11,
+            flags: 5,
+            stationary: true,
+            ..AoeData::default()
+        };
+        let (w, id) = loaded(saved.clone());
+        let a = aoe_of(&w, id);
+        assert_eq!(
+            (
+                a.row,
+                a.shape,
+                a.radius,
+                a.width,
+                a.length,
+                a.creator,
+                a.duration_ms,
+                a.duration_type
+            ),
+            (4, 0, 7.0, 8.0, 9.0, 33, 1200, crate::effects::DURATION_TEMPORARY)
+        );
+        assert_eq!((a.linked, a.ability, a.flags, a.stationary), (true, 11, 5, true));
+    }
+
+    /// A saved 'R': SetShape from the saved width and length (0x007E53D9), its radius the half diagonal, sqrt(1.5² + 2²)
+    /// = 2.5, not the saved radius.
+    #[test]
+    fn read_fields_0x007e5060_a_rectangle_takes_its_radius_from_width_and_length() {
+        let (w, id) = loaded(AoeData {
+            row: 2,
+            shape: b'R',
+            radius: 9.0,
+            width: 3.0,
+            length: 4.0,
+            ..AoeData::default()
+        });
+        let a = aoe_of(&w, id);
+        assert_eq!((a.shape, a.width, a.length, a.radius), (b'R', 3.0, 4.0, 2.5));
+    }
+
+    /// A saved 'S': SetShape with the saved radius (0x007E53C3); the saved width and length, which its 'S' branch does
+    /// not write, stay.
+    #[test]
+    fn read_fields_0x007e5060_a_sphere_keeps_its_saved_sizes() {
+        let (w, id) = loaded(AoeData {
+            row: 3,
+            shape: b'S',
+            radius: 5.0,
+            width: 3.0,
+            length: 4.0,
+            ..AoeData::default()
+        });
+        let a = aoe_of(&w, id);
+        assert_eq!((a.shape, a.radius, a.width, a.length), (b'S', 5.0, 3.0, 4.0));
+    }
+
+    /// Another shape byte: no SetShape (0x007E53C1), the byte and its sizes as saved.
+    #[test]
+    fn read_fields_0x007e5060_another_shape_byte_is_left_as_saved() {
+        let (w, id) = loaded(AoeData {
+            row: 4,
+            shape: b'X',
+            radius: 5.0,
+            width: 3.0,
+            length: 4.0,
+            ..AoeData::default()
+        });
+        let a = aoe_of(&w, id);
+        assert_eq!((a.shape, a.radius, a.width, a.length), (b'X', 5.0, 3.0, 4.0));
+    }
+
+    /// Its first heartbeat not to run (+0x4D8 = 0, 0x007E53F5), though the record came with it pending.
+    #[test]
+    fn read_fields_0x007e5060_clears_the_first_heartbeat() {
+        let (w, id) = loaded(AoeData {
+            row: 2,
+            heartbeat_pending: true,
+            ..AoeData::default()
+        });
+        assert!(!aoe_of(&w, id).heartbeat_pending);
+    }
+
+    /// Its tag its saved row's Label (0x007E5442, 0x00696590), over the one its object's load gave it.
+    #[test]
+    fn read_fields_0x007e5060_tags_it_with_its_rows_label() {
+        let (w, id) = loaded(AoeData {
+            row: 3,
+            ..AoeData::default()
+        });
+        assert_eq!(w.get(id).unwrap().tag, "ROW_3");
+        assert!(w.tagged("SET_BY_SCRIPT").is_empty());
+    }
+
+    /// Listed in the module's tag index under its Label (0x00602650 at 0x007E54A5), newest of that tag: found before an
+    /// object made earlier with the same tag.
+    #[test]
+    fn read_fields_0x007e5060_lists_it_under_its_label_first() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let id = w.add(ObjectType::AreaOfEffect, "SET_BY_SCRIPT", "", area, Vec3::ZERO);
+        let older = w.add(ObjectType::Placeable, "ROW_2", "p", area, Vec3::ZERO);
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&ShapeRows);
+        read_fields(
+            &mut f,
+            id,
+            AoeData {
+                row: 2,
+                ..AoeData::default()
+            },
+        );
+        assert_eq!(w.tagged("ROW_2"), vec![id, older]);
+        assert_eq!(w.by_tag("ROW_2", 0), Some(id));
     }
 
     /// Listed in the module's tag index under its Label (0x00602650), inserted before an object already there with

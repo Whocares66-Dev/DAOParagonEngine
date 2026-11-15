@@ -7497,7 +7497,9 @@ fn make_area_contents(
     // The areas of effect the save tree kept (#322): put back under their ids, so the effects that made them still
     // name them; the creatures inside cross into them again (savegame::restore_aoe).
     for saved in &area.saved_aoes {
-        crate::save::savegame::restore_aoe(&mut world.0, area_object, saved);
+        crate::scripting::install_data::with_install_data(&mut world.0, &install.0, |f| {
+            crate::save::savegame::restore_aoe(f, area_object, saved)
+        });
     }
     made
 }

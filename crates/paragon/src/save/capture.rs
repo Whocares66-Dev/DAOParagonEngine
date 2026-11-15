@@ -2625,7 +2625,7 @@ mod tests {
             paragon_core::math::Vec3::ZERO,
         );
         paragon_core::adopt_party(&mut again, area2);
-        let id = savegame::restore_aoe(&mut again, area2, &saved);
+        let id = savegame::restore_aoe(&mut paragon_core::Functions::new(&mut again), area2, &saved);
         assert_eq!(id, aoe);
         let o = again.get(id).unwrap();
         let a = o.aoe.as_ref().unwrap();

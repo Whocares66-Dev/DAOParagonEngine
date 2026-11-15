@@ -1974,13 +1974,13 @@ pub fn aoe_of(o: &paragon_core::Object) -> Option<daolib_sys::save::SavedAoe> {
 }
 
 /// An area of effect put back in `area` under its saved id, as its load (0x007E5060, the GFF4 part from 0x007E52C0)
-/// reads it: the fields as saved, its shape set again (0x007E4920: a rectangle's radius from its width and length);
-/// its first heartbeat not to run (+0x4D8 = 0); no effect linked (+0x49C stays the constructor's -1, not saved); no
-/// owner (+0x118 is read only by the older format's `LinkedToObject`). Its event script the saved one (the object's
-/// load, CCObject vfunction35, reads 16221 into +0x26C); its tag the row's Label, which the load sets again through
-/// the tag's setter 0x00696590 (as SETTAG, 0x006693E0) and the save kept. The creatures inside are found by their next crossing (`creatures_moved`), each sent ENTER again, as nothing kept
-/// them.
-pub fn restore_aoe(world: &mut World, area: u32, s: &daolib_sys::save::SavedAoe) -> u32 {
+/// reads it: the object's own fields (its place, turn, event script 16221 and tag), then its own fields as saved, which
+/// core's `aoe_read_fields` takes (its shape set again, its first heartbeat not to run, its tag its row's Label again).
+/// No effect linked (+0x49C stays the constructor's -1, not saved); no owner (+0x118 is read only by the older format's
+/// `LinkedToObject`). The creatures inside are found by their next crossing (`creatures_moved`), each sent ENTER again,
+/// as nothing kept them.
+pub fn restore_aoe(functions: &mut paragon_core::Functions<'_>, area: u32, s: &daolib_sys::save::SavedAoe) -> u32 {
+    let world = &mut *functions.world;
     let id = world.add_as(
         Some(s.id),
         ObjectType::AreaOfEffect,
@@ -1989,7 +1989,11 @@ pub fn restore_aoe(world: &mut World, area: u32, s: &daolib_sys::save::SavedAoe)
         area,
         paragon_core::math::Vec3::from_array(s.position),
     );
-    let mut a = paragon_core::AoeData {
+    if let Some(o) = world.get_mut(id) {
+        o.load_rotation(paragon_core::math::Quat::from_array(s.orientation));
+        o.script = s.event_script.clone();
+    }
+    let saved = paragon_core::AoeData {
         row: s.row,
         shape: s.shape,
         radius: s.radius,
@@ -2002,16 +2006,15 @@ pub fn restore_aoe(world: &mut World, area: u32, s: &daolib_sys::save::SavedAoe)
         ability: s.ability,
         flags: s.flags,
         stationary: s.stationary,
-        heartbeat_pending: false,
         ..Default::default()
     };
-    a.set_shape();
-    if let Some(o) = world.get_mut(id) {
-        o.load_rotation(paragon_core::math::Quat::from_array(s.orientation));
-        // Added to its area as the load builds it (slot 62, 0x007E60D0), its corners laid there.
-        a.place_corners(paragon_core::math::Vec3::from_array(s.position), o.facing());
-        o.script = s.event_script.clone();
-        o.aoe = Some(a);
+    paragon_core::aoe_read_fields(functions, id, saved);
+    // Added to its area as the load builds it (slot 62, 0x007E60D0), its corners laid there.
+    if let Some(o) = functions.world.get_mut(id) {
+        let facing = o.facing();
+        if let Some(a) = o.aoe.as_mut() {
+            a.place_corners(paragon_core::math::Vec3::from_array(s.position), facing);
+        }
     }
     id
 }

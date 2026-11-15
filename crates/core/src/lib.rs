@@ -119,7 +119,9 @@ pub use combat::ability::{
     queue_ability_cast_impact, queue_aim_fire_if_seen, reset_cast_record, target_valid, turn_kind, usable, use_item,
     use_moves, use_target, uses_mana,
 };
-pub use combat::aoe::{AoeData, creatures_moved, enter_regions, regions_at, update_area_of_effect};
+pub use combat::aoe::{
+    AoeData, creatures_moved, enter_regions, read_fields as aoe_read_fields, regions_at, update_area_of_effect,
+};
 pub use combat::attack::{
     APPEARANCE_RADIUS, ARROW_MASK, ATTACK_IMPACT, ArrowStop, AttackRecord, COMMAND_PENDING, CREATURE_SIGHT_MASK,
     DEATHBLOW_REFUSED, DEFAULT_HEAD, DeathblowChoice, FAILED, Flying, Hand, LEFT_SWING, LONGEST_FLIGHT, MELEE_REACH,
