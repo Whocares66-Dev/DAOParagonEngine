@@ -2784,4 +2784,129 @@ mod subaction_tests {
         assert_eq!(leave_combat(going, |r| r == EXIT), NOTHING);
         assert_eq!(leave_combat(going, |r| r == OVERLAY_DRAW), NOTHING);
     }
+
+    // `Commands::MoveToLocationStart` (0x00745630): for a creature, sub-actions 36 (the wait of int 0 ms), 14 (the walk, on a
+    // copy of the command's data) and 42 (the turn to vector 1), then +0x421 = 1 where flag 10 is set.
+
+    /// A move to a location at the creature's own place (the origin), its location's orientation vector `way`, `delay` ms
+    /// before it sets off ([`crate::MOVE_DELAY`]) and `flags` set.
+    fn move_here(way: Vec3, delay: i32, flags: &[usize]) -> CommandData {
+        let mut command = CommandData {
+            kind: crate::MOVE_TO_LOCATION,
+            ints: vec![0; crate::MOVE_DELAY + 1],
+            location: Some(crate::Location {
+                position: Vec3::ZERO,
+                orientation: Some(way),
+                ..crate::Location::default()
+            }),
+            ..CommandData::default()
+        };
+        command.ints[crate::MOVE_DELAY] = delay;
+        for &flag in flags {
+            command.set_flag(flag, true);
+        }
+        command
+    }
+
+    /// A live creature at the origin with `command` queued.
+    fn mover(command: CommandData) -> (World, u32) {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        set_health(&mut w, c, 10.0);
+        w.add_command(c, command);
+        events(&mut w);
+        (w, c)
+    }
+
+    /// 0x00745661..0x00745669: an object whose creature cast is null (a placeable) gets no sub-action, so its move ends in
+    /// success at the next step having done nothing, and flag 10 marks no deactivation (0x00745780 is not reached).
+    #[test]
+    fn move_to_location_start_0x00745630_adds_nothing_for_an_object_not_a_creature() {
+        let (mut w, area) = world();
+        let p = w.add(crate::ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        w.add_command(p, move_here(Vec3::X, 0, &[crate::commands::FLAG_DEACTIVATE]));
+        events(&mut w);
+        assert!(w.start_next(p).is_none(), "nothing to carry out");
+        assert!(w.finished(p));
+        assert!(!w.get(p).unwrap().deactivating);
+        assert!(ends(&mut w, p).is_empty(), "not ended in its own step");
+        w.advance_step();
+        assert_eq!(ends(&mut w, p), [(crate::MOVE_TO_LOCATION, SUCCESSFUL)]);
+    }
+
+    /// Sub-action 36 first (`PUSH 0x24` at 0x007456B5, its int 0 the command's int 0): a move with a delay does not walk until
+    /// the delay is out; one with none walks in the step it starts (here with no grid its search fails at once).
+    #[test]
+    fn move_to_location_start_0x00745630_waits_out_the_delay_before_the_walk() {
+        let (mut w, c) = mover(move_here(Vec3::X, 300, &[]));
+        let mut host = Bare::default();
+        step(&mut w, &mut host, c, 10.0);
+        let due = host.carrying.start_at.expect("the walk put off");
+        assert!((due - 10.3).abs() < 1e-4, "{due}");
+        assert!(host.carrying.searching.is_none(), "no search yet");
+        step(&mut w, &mut host, c, 10.2);
+        assert!(host.carrying.start_at.is_some(), "still waiting");
+        assert_eq!(w.under_way(c).map(|q| q.kind), Some(crate::MOVE_TO_LOCATION));
+        assert!(ends(&mut w, c).is_empty());
+
+        let (mut w, c) = mover(move_here(Vec3::X, 0, &[]));
+        let mut host = Bare::default();
+        step(&mut w, &mut host, c, 10.0);
+        assert!(host.carrying.start_at.is_none());
+        assert!(w.under_way(c).is_none(), "the walk ran in the start's step");
+    }
+
+    /// Sub-action 14 is a copy of the command's data (`CDataArrays_copy` at 0x007456DE): its flag 1 is the command's, so the
+    /// walk runs where the command's run flag is set and walks where it is not.
+    #[test]
+    fn move_to_location_start_0x00745630_walks_by_the_commands_run_flag() {
+        assert!(crate::performing::run_flag(&move_here(Vec3::X, 0, &[crate::FLAG_RUN])));
+        assert!(!crate::performing::run_flag(&move_here(Vec3::X, 0, &[])));
+    }
+
+    /// Sub-action 42 after the walk (`PUSH 0x2A` at 0x00745764, vector 0 = the command's vector 1): the walk arrived, the
+    /// creature turns to the location's orientation and the command is not ended with the walk; a location with no
+    /// orientation turns not at all and the move ends in success on its arrival.
+    #[test]
+    fn move_to_location_start_0x00745630_turns_to_the_orientation_after_the_walk() {
+        let arrived = |way: Vec3| {
+            let (mut w, c) = mover(move_here(way, 0, &[]));
+            assert!(w.start_next(c).is_some());
+            let mut host = Bare::default();
+            host.controller.orientation = Vec3::Y;
+            host.carrying.moving = true;
+            host.carrying.band = Some(crate::approach::Band::ranged(Vec2::ZERO, 1.0, 0.0));
+            step(&mut w, &mut host, c, 10.0);
+            (w, c, host)
+        };
+        let (w, c, host) = arrived(Vec3::X);
+        assert_eq!(host.controller.turning, Some(Vec3::X), "turning to the orientation");
+        assert_eq!(w.under_way(c).map(|q| q.kind), Some(crate::MOVE_TO_LOCATION));
+        assert!(!w.finished(c), "not ended with the walk");
+
+        let (mut w, c, host) = arrived(Vec3::ZERO);
+        assert_eq!(host.controller.turning, None);
+        assert!(w.finished(c), "the walk's end is the command's");
+        w.advance_step();
+        assert_eq!(ends(&mut w, c), [(crate::MOVE_TO_LOCATION, SUCCESSFUL)]);
+    }
+
+    /// 0x0074576D..0x00745780: flag 10 (bDeactivateAtEnd) sets the creature's +0x421 as the move starts, so it answers
+    /// inactive while it walks; without it the byte is not written, a pending deactivation kept as it was.
+    #[test]
+    fn move_to_location_start_0x00745630_flag_10_marks_the_deactivation_pending() {
+        let (mut w, c) = mover(move_here(Vec3::X, 0, &[crate::commands::FLAG_DEACTIVATE]));
+        assert!(w.start_next(c).is_some());
+        let o = w.get(c).unwrap();
+        assert!(o.deactivating && !o.is_active());
+
+        let (mut w, c) = mover(move_here(Vec3::X, 0, &[]));
+        assert!(w.start_next(c).is_some());
+        assert!(!w.get(c).unwrap().deactivating, "not set without flag 10");
+
+        let (mut w, c) = mover(move_here(Vec3::X, 0, &[]));
+        w.get_mut(c).unwrap().deactivating = true;
+        assert!(w.start_next(c).is_some());
+        assert!(w.get(c).unwrap().deactivating, "not cleared either");
+    }
 }
