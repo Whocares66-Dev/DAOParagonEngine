@@ -3494,9 +3494,87 @@ fn body_bag_spawned_for_the_dead_with_loot() {
         call(&mut w, living, GET_CREATURE_BODY_BAG, &[O(living)]),
         [O(OBJECT_INVALID)]
     );
-    // A bag destroyed is no longer its creature's.
+    // A bag destroyed is still recorded (+0x790), and GetCreatureBodyBag (0x0065F3D0) answers its id.
     w.destroy(bag);
+    assert_eq!(call(&mut w, c, GET_CREATURE_BODY_BAG, &[O(c)]), [O(bag)]);
+}
+
+/// `ScriptCommand::GETCREATUREBODYBAG` (0x0065F3D0): a creature's recorded bag (+0x790, read at 0x0065F407), one object pushed.
+#[test]
+fn get_creature_body_bag_0x0065f3d0_answers_the_recorded_bag() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let bag = spawn(&mut w, c, 1).unwrap();
+    assert_eq!(call(&mut w, c, GET_CREATURE_BODY_BAG, &[O(c)]), [O(bag)]);
+}
+
+/// No lookup of the bag between the read (0x0065F407) and the push (0x0065F414): a destroyed bag's id is answered still.
+#[test]
+fn get_creature_body_bag_0x0065f3d0_answers_a_destroyed_bags_id() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let bag = spawn(&mut w, c, 1).unwrap();
+    w.destroy(bag);
+    assert!(w.get(bag).is_none());
+    assert_eq!(call(&mut w, c, GET_CREATURE_BODY_BAG, &[O(c)]), [O(bag)]);
+}
+
+/// A creature with no bag recorded answers OBJECT_INVALID (+0x790's -1).
+#[test]
+fn get_creature_body_bag_0x0065f3d0_answers_none_with_no_bag_recorded() {
+    let mut w = World::default();
+    let c = creature(&mut w);
     assert_eq!(call(&mut w, c, GET_CREATURE_BODY_BAG, &[O(c)]), [O(OBJECT_INVALID)]);
+}
+
+/// `GetCreatureById` (0x005D58C0) finds no creature (`JZ` at 0x0065F405): OBJECT_INVALID (`OR ESI,-1` at 0x0065F3DD), for a
+/// placeable, the bag itself included, even one given a "body_bag" of its own.
+#[test]
+fn get_creature_body_bag_0x0065f3d0_answers_none_for_an_object_not_a_creature() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let bag = spawn(&mut w, c, 1).unwrap();
+    assert_eq!(call(&mut w, c, GET_CREATURE_BODY_BAG, &[O(bag)]), [O(OBJECT_INVALID)]);
+    let area = w.get(c).unwrap().area;
+    let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+    w.get_mut(p).unwrap().state.insert("body_bag", bag as i32);
+    assert_eq!(call(&mut w, c, GET_CREATURE_BODY_BAG, &[O(p)]), [O(OBJECT_INVALID)]);
+}
+
+/// An id that is no object answers OBJECT_INVALID.
+#[test]
+fn get_creature_body_bag_0x0065f3d0_answers_none_for_no_object() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    assert_eq!(
+        call(&mut w, c, GET_CREATURE_BODY_BAG, &[O(OBJECT_INVALID)]),
+        [O(OBJECT_INVALID)]
+    );
+    assert_eq!(
+        call(&mut w, c, GET_CREATURE_BODY_BAG, &[O(0x12345)]),
+        [O(OBJECT_INVALID)]
+    );
+}
+
+/// Exactly one object pushed (StackPushObject at 0x0065F414), over what the stack held: the cell under the argument stays.
+#[test]
+fn get_creature_body_bag_0x0065f3d0_pushes_one_object() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let ops = vec![
+        Op::Const(I(9)),
+        Op::Const(O(c)),
+        Op::Action {
+            command: GET_CREATURE_BODY_BAG,
+            args: 1,
+        },
+        Op::Retn,
+    ];
+    let script = Arc::new(Script::assemble("test", ops));
+    let mut machine = Machine::default();
+    machine.caller = c;
+    machine.run(&script, &mut Functions::new(&mut w)).unwrap();
+    assert_eq!(machine.stack(), [I(9), O(OBJECT_INVALID)]);
 }
 
 /// SpawnBodyBag (0x006A91E0) with `force` (0 or 1) on `c`, then the bag the creature records (+0x790), stored or not.

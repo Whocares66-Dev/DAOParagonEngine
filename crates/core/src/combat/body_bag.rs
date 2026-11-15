@@ -20,6 +20,17 @@ pub(crate) fn body_bag(world: &World, creature: u32) -> u32 {
         .unwrap_or(OBJECT_INVALID)
 }
 
+/// `ScriptCommand::GETCREATUREBODYBAG` (0x0065F3D0): a creature's +0x790 as it stands (read at 0x0065F407), the bag
+/// SpawnBodyBag recorded, whether or not that bag is still there; OBJECT_INVALID (-1, `OR ESI,-1` at 0x0065F3DD) for a
+/// creature with none recorded, and for anything `GetCreatureById` (0x005D58C0) does not find a creature.
+pub(super) fn get_creature_body_bag(world: &World, creature: u32) -> u32 {
+    world
+        .get(creature)
+        .filter(|o| o.kind == ObjectType::Creature)
+        .and_then(|o| o.state.get("body_bag"))
+        .map_or(OBJECT_INVALID, |&b| b as u32)
+}
+
 /// Whether a creature has anything to loot (`CCCreature::HasLootableItems` `0x006A90D0`, DAOLib dev/COMBAT.md, "Loot"): money first (the count at
 /// +0xBF0), then a droppable item (`CCItem::IsDroppableByte` `0x006A4440`, item +0x4B0) in the equipment (+0xBE0), then one in the inventory
 /// (+0xBF0).

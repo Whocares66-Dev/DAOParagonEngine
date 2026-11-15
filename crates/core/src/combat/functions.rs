@@ -1,6 +1,6 @@
 //! The script functions of a creature in a fight, by their numbers in script.ldf.
 
-use super::body_bag::{body_bag, spawn_body_bag};
+use super::body_bag::{get_creature_body_bag, spawn_body_bag};
 use super::tactics::{LOAD_TACTICS_PRESET, Tactic};
 use super::threat::{threat_total, update_threat};
 use super::{CONJURING, INTS, MANA_STAMINA, OBJECTS, hostile_to};
@@ -791,9 +791,9 @@ impl Functions<'_> {
             }
             // GetCreatureBodyBag 0x0065F3D0: handler (DAOLib dev/script_commands)
             GET_CREATURE_BODY_BAG => {
-                // The body bag SpawnBodyBag left it (the exe's CCCreature +0x790), else none.
+                // The body bag SpawnBodyBag recorded (the exe's CCCreature +0x790), a destroyed one's id too; else none.
                 let o = m.pop_object()?;
-                m.push(Value::Object(body_bag(self.world, o)));
+                m.push(Value::Object(get_creature_body_bag(self.world, o)));
             }
             // SpawnBodyBag 0x0065E3A0: handler (DAOLib dev/script_commands)
             SPAWN_BODY_BAG => {
