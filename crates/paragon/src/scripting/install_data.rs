@@ -250,9 +250,15 @@ impl paragon_core::Data for InstallData<'_> {
     /// What the creature's trees say of the row's own clip (core's `animation::is_animation_looping` decides): none with no
     /// trees at all (no model loaded); none inside where no tree has the row's own clip (`FindTreeNameForClip` 0x00A5E730
     /// asks by the row's name, so a clip found only by its Replacement is none); else the node's `~flags & 1`.
+    ///
+    /// The native lookup follows the row's Replacement once (as `CCObject::Play` does, the row masked to its low word), so
+    /// the node it answers is the row's own where the row has no Replacement to follow, or where the trees have the row's
+    /// own clip. A node of the row's own name that holds no clip file (one that only holds others) in a row that has a
+    /// Replacement too cannot be told from the Replacement's here, and is taken as none.
     fn clip_loops(&self, appearance: i32, gender: i32, row: i32) -> paragon_core::animation::ClipNodeLoops {
         let node = self.install.anim_clip_flags(appearance, gender, row)?;
-        let own = self.install.anim_clip_exact(appearance, gender, row).is_some();
+        let replacement = paragon_core::animation::rows::get_anim_replacement(self, row & i32::from(u16::MAX));
+        let own = replacement == 0 || self.install.anim_clip_exact(appearance, gender, row).is_some();
         Some(paragon_core::animation::trees::is_looping(node.filter(|_| own)))
     }
 
