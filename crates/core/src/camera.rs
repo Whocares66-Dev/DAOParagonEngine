@@ -880,6 +880,13 @@ impl Camera {
         base + (TACTICAL_HEIGHT - base) * self.toward_tactical()
     }
 
+    /// `CameraRig::GetOrbitRadius` (0x006C2360, the orbit's mode 0 at 0x006C2F3D): the far and close radii blended by the
+    /// scene's zoom s (+0x24), (1 - s) far + s close.
+    pub fn get_orbit_radius(&self) -> f32 {
+        let s = self.scene();
+        (1.0 - s) * FAR_RADIUS + CLOSE_RADIUS * s
+    }
+
     /// `GetNormalizedZoom` (0x007EE7D0 over `NormalizeZoom` 0x007EE770 and `GetZoomRange` 0x007EE750): the setting itself, not
     /// the scene's eased zoom, from 0 tactical to 1 close.
     pub fn get_normalized_zoom(&self) -> f32 {
@@ -1088,6 +1095,31 @@ impl Camera {
         });
         self.eased_at = eased;
         eased.filter(|_| self.easing.is_some())
+    }
+
+    /// `CameraRig::UpdateOrbit` (0x006C2C20), its place: the orbit's place about `pivot` at `radius`, from the yaw and pitch
+    /// as this frame's lag left them ([`Camera::orbit_frame`]), kept as [`Camera::orbit_place`] (+0x80) and answered. The
+    /// record runs once in each of the frame's [`substeps`], the trail's countdown (0x006C2F46..0x006C2F73) going down by each
+    /// substep. A substep the trail is on puts the yaw at the azimuth of the last place about the centre plus that substep's
+    /// turn (0x006C2F78 `atan2`), and a substep it is off puts it at the stored yaw plus the turn (+0x1C, 0x006C2D86). Either
+    /// way the yaw is stored over +0x1C (0x006C2FEF). The centre is the same in every substep, so the frame's yaw is the
+    /// trail's ([`trail_yaw`]) when the trail is on from the first substep. Once the trail comes on in a later substep, the
+    /// place it swings about is one the rigid substeps already put at the stored yaw, so the frame keeps the stored yaw.
+    pub fn update_orbit(&mut self, pivot: Vec3, radius: f32, dt: f32) -> Vec3 {
+        let turned = std::mem::take(&mut self.turned);
+        let mut trails = None;
+        for h in substeps(dt.min(MANAGER_STEP)) {
+            let on = self.trail.step(h);
+            trails.get_or_insert(on);
+        }
+        if trails == Some(true)
+            && let Some(previous) = self.orbit_place
+        {
+            self.yaw = trail_yaw(previous, pivot, turned);
+        }
+        let raw = pivot + from_spherical(radius, self.yaw, self.pitch);
+        self.orbit_place = Some(raw);
+        raw
     }
 
     /// The camera for the orbit's place `raw` about `pivot` this frame (the pull-in, #151; DAOLib dev/CAMERA.md, "Collision",
@@ -2046,6 +2078,104 @@ mod tests {
         // This frame's turn is added.
         let turned = trail_yaw(Vec3::new(-3.0, 0.0, 5.0), Vec3::new(1.0, 0.0, 1.8), 0.1);
         assert!((turned - (behind + 0.1)).abs() < 1e-6);
+    }
+
+    /// `CameraRig::UpdateOrbit` (0x006C2C20, 0x006C2D24..0x006C2D63): the lagged pitch is held to the rig's range, however
+    /// hard the tilt.
+    #[test]
+    fn update_orbit_0x006c2c20_clamps_the_pitch_to_the_rigs_range() {
+        let mut up = Camera::default();
+        for _ in 0..100 {
+            up.orbit_frame(0.0, -ORBIT_RATE_MAX, MANAGER_STEP);
+        }
+        assert_eq!(up.pitch, degrees_to_radians(PITCH_MAX));
+        let mut down = Camera::default();
+        for _ in 0..100 {
+            down.orbit_frame(0.0, ORBIT_RATE_MAX, MANAGER_STEP);
+        }
+        assert_eq!(down.pitch, degrees_to_radians(PITCH_MIN));
+    }
+
+    /// `CameraRig::GetOrbitRadius` (0x006C2360): (1 - s) far + s close, by the scene's zoom: the far radius at the tactical
+    /// end, the close one at the close end, between them on the line.
+    #[test]
+    fn get_orbit_radius_0x006c2360_blends_far_and_close_by_the_scene_zoom() {
+        let at = |zoom: f32| {
+            Camera {
+                zoom,
+                ..Camera::default()
+            }
+            .get_orbit_radius()
+        };
+        assert_eq!(at(-1.0), FAR_RADIUS);
+        assert_eq!(at(1.0), CLOSE_RADIUS);
+        assert_eq!(at(0.0), 0.5 * FAR_RADIUS + CLOSE_RADIUS * 0.5);
+    }
+
+    /// `CameraRig::UpdateOrbit` (0x006C2F46..0x006C2F6C): the countdown runs down by each substep, not by the frame at once.
+    /// At dt = 0.02 (0.015 then 0.005) a countdown of 0.016 is still 0.001 after the first substep and comes on in the second.
+    #[test]
+    fn update_orbit_0x006c2c20_the_trail_counts_down_in_the_substeps() {
+        let mut cam = Camera::default();
+        cam.trail.wait = 0.016;
+        cam.update_orbit(Vec3::ZERO, 3.0, 0.02);
+        assert!(cam.trail.following && cam.trail.wait < 0.0);
+        let mut short = Camera::default();
+        short.trail.wait = 0.03;
+        short.update_orbit(Vec3::ZERO, 3.0, 0.02);
+        assert!(!short.trail.following && (short.trail.wait - 0.01).abs() < 1e-6);
+    }
+
+    /// `CameraRig::UpdateOrbit` (0x006C2F78, 0x006C2FEF): with the trail on from the first substep, the yaw becomes the
+    /// azimuth of the last orbit place about the centre plus the turn, stored over the rigid yaw. A trail that comes on
+    /// only in a later substep swings about a place the rigid substeps already put at the stored yaw, so the frame keeps it.
+    /// A trail that is off keeps the rigid yaw.
+    #[test]
+    fn update_orbit_0x006c2c20_the_yaw_is_the_trails_from_the_first_substep() {
+        let previous = Vec3::new(-3.0, 0.0, 5.0);
+        let pivot = Vec3::new(1.0, 2.0, 1.8);
+        let frame = |trail: Trail| {
+            let mut cam = Camera {
+                yaw: 0.7,
+                trail,
+                orbit_place: Some(previous),
+                turned: 0.1,
+                ..Camera::default()
+            };
+            cam.update_orbit(pivot, 3.0, 0.02);
+            (cam.yaw, cam.turned)
+        };
+        let on = frame(Trail {
+            following: true,
+            wait: -1.0,
+        });
+        assert_eq!(on, (trail_yaw(previous, pivot, 0.1), 0.0));
+        let first = frame(Trail {
+            following: false,
+            wait: 0.01,
+        });
+        assert_eq!(first.0, trail_yaw(previous, pivot, 0.1), "on in the first substep");
+        let later = frame(Trail {
+            following: false,
+            wait: 0.016,
+        });
+        assert_eq!(later.0, 0.7, "on only in the second substep");
+        assert_eq!(frame(Trail::default()).0, 0.7, "off");
+    }
+
+    /// `CameraRig::UpdateOrbit` (0x006C2FCA..0x006C2FDE): the orbit's place (+0x80) is the centre plus
+    /// `FromSpherical(radius, yaw, pitch)`, kept as the point the next frame's trail swings about.
+    #[test]
+    fn update_orbit_0x006c2c20_places_the_orbit_about_the_centre() {
+        let mut cam = Camera {
+            yaw: 0.4,
+            pitch: 1.1,
+            ..Camera::default()
+        };
+        let pivot = Vec3::new(5.0, -2.0, 1.8);
+        let raw = cam.update_orbit(pivot, 7.0, 1.0 / 60.0);
+        assert_eq!(raw, pivot + from_spherical(7.0, 0.4, 1.1));
+        assert_eq!(cam.orbit_place, Some(raw));
     }
 
     /// A switch of control in the close view between creatures of different heights (`BeginFocusEase` 0x007707D0): the

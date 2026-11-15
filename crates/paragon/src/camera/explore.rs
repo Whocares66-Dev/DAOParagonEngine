@@ -9,7 +9,7 @@
 
 use super::orbit::hold_cursor;
 use super::tactical::ground_under;
-use super::{CameraPose, CameraReset, CameraTarget, GameCamera, bone_under, flat_forward, flat_right, from_spherical};
+use super::{CameraPose, CameraReset, CameraTarget, GameCamera, bone_under, flat_forward, flat_right};
 use crate::coords::to_bevy;
 use crate::input::KeyMessage;
 use crate::scripting::install_data::InstallData;
@@ -20,8 +20,8 @@ use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use bevy::window::{CursorOptions, PrimaryWindow};
 use paragon_core::camera::{
-    CLOSE_RADIUS, FAR_RADIUS, FOV_CLOSE, FOV_TACTICAL, PAN_SPEED, View, Watched, ZoomInput, read_input_edge_pan,
-    read_input_pan, read_input_rate, read_input_tilt, read_input_zoom, tactical_step, wheel_notch,
+    FOV_CLOSE, FOV_TACTICAL, PAN_SPEED, View, Watched, ZoomInput, read_input_edge_pan, read_input_pan, read_input_rate,
+    read_input_tilt, read_input_zoom, tactical_step, wheel_notch,
 };
 use paragon_core::input::tables::NumberedInput;
 
@@ -329,9 +329,8 @@ pub(crate) fn place(
     // `SyncZoomToScene` (0x0076FD70) gives the controller its level's kind (+0x9D, `IsCurrentAreaRoomLevel`).
     game.room_level = cutoff.rooms();
     let t = game.toward_tactical();
-    let s = game.scene();
     let height = game.get_pivot_offset();
-    let radius = s * CLOSE_RADIUS + (1.0 - s) * FAR_RADIUS;
+    let radius = game.get_orbit_radius();
     let pitch = game.pitch;
     // `UpdateFieldOfView` (0x0076F120): 60 in the close view, blended to 42.5 in the band by the view blend.
     let fov = (FOV_CLOSE + (FOV_TACTICAL - FOV_CLOSE) * t).to_radians();
@@ -402,18 +401,9 @@ pub(crate) fn place(
     // The explore update's last step before the rig's: a blocked tactical view lets go (`ReleaseBlockedTactical` 0x0076FBC0).
     game.release_blocked_tactical(ground.sweeps());
     let pivot = focus + Vec3::Z * height;
-    // The rig's trail (`CameraRig::UpdateOrbit` 0x006C2C20, its tail): once on, the yaw is the azimuth of the camera's last place
-    // about the creature's new centre (plus this frame's turn), so the camera stays where it was while the creature walks and
-    // swings round to behind it; the rigid yaw it replaces is stored over (+0x1C).
-    let turned = std::mem::take(&mut game.turned);
-    if game.trail.step(dt.min(paragon_core::camera::MANAGER_STEP))
-        && let Some(previous) = game.orbit_place
-    {
-        game.yaw = paragon_core::camera::trail_yaw(previous, pivot.core(), turned);
-    }
-    let raw = pivot + from_spherical(radius, game.yaw, pitch);
-    game.orbit_place = Some(raw.core());
-    let eye = game.pull_in(ground.sweeps(), raw.core(), pivot.core(), dt).glam();
+    // The orbit's place, the rig's trail with it (`CameraRig::UpdateOrbit` 0x006C2C20).
+    let raw = game.update_orbit(pivot.core(), radius, dt);
+    let eye = game.pull_in(ground.sweeps(), raw, pivot.core(), dt).glam();
     pose.set_explore(
         Transform::from_translation(to_bevy(eye)).looking_at(to_bevy(pivot), Vec3::Y),
         fov,
