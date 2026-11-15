@@ -144,7 +144,9 @@ pub struct ShadowReach {
     far_reach_squared: f32,
     /// Bit 4 of `s_flags` (0x00C1E7E4): the maps were updated for a frame since they were last off. `Create` (0x00455580) sets it
     /// as it makes the maps (`OR 5` at 0x00455655), `Update` (0x00453900) on each frame it runs (0x00453945) and clears it at
-    /// the first frame the maps are off (0x00453A99).
+    /// the first frame the maps are off (0x00453A99). At level 0 `Create` makes no maps and leaves it clear (`OR 1` at
+    /// 0x004556AD); it starts set here all the same, because the maps are then off and the first frame, which no cut's
+    /// override comes before, clears it with nothing to take.
     drawn: bool,
 }
 
@@ -205,6 +207,11 @@ impl ShadowReach {
     /// it is [`Self::update`] and answers the far map's reach. With them off it answers none. The first such frame after
     /// drawn ones runs `ResetMatrices` (0x00453A94) and clears the drawn bit (0x00453A99), so a cut's override is taken
     /// into the far reach then. Later frames that are off do nothing (the test at 0x00453A90).
+    ///
+    /// Left, as play does not reach them: the `SetEnabled(1)` on bit 0x10 (0x0045390E, a bit nothing sets), the frame with
+    /// no camera or no maps made (0x0045392D: `EndFrame` 0x00528BB0 calls it on a started renderer, whose `Create` has set
+    /// bit 1) and the SpeedTree light override (0x004539C3, a switch nothing writes). The frame stamp (0x00453948), the
+    /// sun's way (0x00453997 to 0x00453A37) and the blur width (0x00453A60) are the app's: render/shadow.rs.
     pub fn update_frame(&mut self, near: f32, enabled: bool) -> Option<f32> {
         if enabled {
             return Some(self.update(near));
