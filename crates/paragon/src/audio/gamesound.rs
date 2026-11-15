@@ -49,7 +49,7 @@ impl Plugin for GameSoundPlugin {
         .init_resource::<CutsceneVoices>()
         .add_systems(
             Update,
-            (script_requests, voice_music, cutscene_sounds, interface_sounds),
+            ((script_requests, cutscene_sounds, interface_sounds), start_music).chain(),
         );
     }
 }
@@ -225,31 +225,18 @@ fn load_sound_set(bank: &crate::audio::soundbank::SoundBank, set: &str) -> bool 
     )
 }
 
-/// The `#music:` order an event's instance holds (core's `music_order`, 0x005B9750), as the music's command.
-fn music_orders(event: &crate::audio::soundbank::EventRef) -> Option<MusicCommand> {
-    paragon_core::audio::event::music_order(event.event().parameters.iter().map(|p| p.name.as_str())).map(|order| {
-        MusicCommand::Track {
+/// The tracks the events started hand the music controller (`SoundEventInstance::Start` 0x005BAC80 → `PlayTrack`
+/// 0x005B70C0, core's `start_track`), whoever started them (a line, a cut's sound, a script, a creature), as the music's
+/// commands.
+fn start_music(mut mixer: ResMut<Mixer>, mut music: MessageWriter<MusicCommand>) {
+    let _phase = daolib_sys::profile::phase("sys gamesound::start_music");
+    for order in mixer.take_music_orders() {
+        info!("music: an event's start orders {order:?}");
+        music.write(MusicCommand::Track {
             name: order.track,
             return_to_main: order.return_to_main,
             delay: order.delay,
-        }
-    })
-}
-
-/// A line's voice that holds a `#music:` order in its event's parameters changes the music when it
-/// starts.
-fn voice_music(mut speaks: MessageReader<Speak>, mixer: Res<Mixer>, mut music: MessageWriter<MusicCommand>) {
-    let _phase = daolib_sys::profile::phase("sys gamesound::voice_music");
-    for s in speaks.read() {
-        let name = s.clip.name.trim_end_matches(".wav");
-        let Some(event) = paragon_core::audio::voice_event_path(&s.clip.name).and_then(|path| mixer.bank.event(&path))
-        else {
-            continue;
-        };
-        if let Some(order) = music_orders(&event) {
-            info!("music: line {name} orders {order:?}");
-            music.write(order);
-        }
+        });
     }
 }
 
@@ -278,7 +265,6 @@ fn cutscene_sounds(
     mut asked: MessageReader<crate::conversation::cutscene::CutsceneSound>,
     mut mixer: ResMut<Mixer>,
     listener: Res<crate::audio::mixer::Listener>,
-    mut music: MessageWriter<MusicCommand>,
     mut kept: ResMut<CutsceneVoices>,
     cutscenes: Res<crate::conversation::cutscene::Cutscenes>,
 ) {
@@ -303,10 +289,6 @@ fn cutscene_sounds(
                 let mut looping = false;
                 let event = mixer.bank.event(path);
                 if let Some(event) = &event {
-                    if let Some(order) = music_orders(event) {
-                        info!("music: cutscene sound {path} orders {order:?}");
-                        music.write(order);
-                    }
                     looping = parts(event, &[]).iter().any(|p| p.repeat == Repeat::Loop);
                 }
                 // The instance is attached to the actor's emitter (`AttachInstance` at 0x007DA7C1), which is at the origin until the

@@ -390,6 +390,9 @@ pub struct Mixer {
     /// The events started as instances ([`Mixer::on_start`]) that have `#duck:` orders, each by its first voice, which stands
     /// for the instance: their ducks run while it sounds (ducking.rs).
     ducking: Vec<(VoiceId, EventRef)>,
+    /// The tracks the events started since the last frame hand the music controller ([`Mixer::on_start`],
+    /// `paragon_core::audio::event::start_track`), taken by gamesound.rs.
+    music: Vec<paragon_core::audio::event::MusicOrder>,
 }
 
 /// Whether an event has a `#duck:` order among its parameter names (`ParseEventParameters` 0x005B9750 finds the prefix
@@ -445,7 +448,13 @@ impl Mixer {
             game_paused: false,
             mode: GameMode::default(),
             ducking: Vec::new(),
+            music: Vec::new(),
         }
+    }
+
+    /// The tracks the events started since the last call hand the music, in their starts' order.
+    pub fn take_music_orders(&mut self) -> Vec<paragon_core::audio::event::MusicOrder> {
+        std::mem::take(&mut self.music)
     }
 
     /// `SoundEventInstance::OnStart` (0x005B9170) for an event started on these voices, whatever started it (an effect, a
@@ -467,6 +476,13 @@ impl Mixer {
             self.ducking.push((first, event.clone()));
         }
         self.start_pauses(voices, event);
+        // `SoundEventInstance::Start` (0x005BAC80): after `OnStart`, a non-empty track goes to `PlayTrack` (0x005BACD7..0x005BAD02),
+        // whether or not the event then sounds.
+        if let Some(order) =
+            paragon_core::audio::event::start_track(event.event().parameters.iter().map(|p| p.name.as_str()))
+        {
+            self.music.push(order);
+        }
     }
 
     /// The events whose ducks run ([`Mixer::on_start`]), each by its first voice, those whose voice has ended let go: their
@@ -1289,6 +1305,30 @@ mod tests {
             }),
             index: 0,
         }
+    }
+
+    // SoundEventInstance::Start 0x005BACD2..0x005BAD02: OnStart (the ducks, the pauses), then a non-empty track to PlayTrack,
+    // whoever started the event and with no voice sounding (an event out of earshot, a cut's switch event of no sound).
+    #[test]
+    fn a_start_runs_its_pauses_and_hands_its_track_with_or_without_a_voice() {
+        let mut m = test_mixer();
+        let switch = event_named("music/cutscene/switch", &["#pause:movement", "#music:stinger,1,500"]);
+        m.on_start(&[], &switch);
+        let orders = m.take_music_orders();
+        assert_eq!(orders.len(), 1);
+        assert_eq!((orders[0].track.as_str(), orders[0].return_to_main), ("stinger", true));
+        assert!(m.take_music_orders().is_empty(), "each start hands its track once");
+        let v = test_voice(&mut m, "cutscene");
+        m.on_start(&[v], &switch);
+        assert!(
+            m.paused_categories.contains("movement"),
+            "OnStart's pauses (0x005BACD2)"
+        );
+        assert_eq!(m.take_music_orders().len(), 1);
+        // No order, or an empty track (0x005BACDE): nothing handed.
+        let plain = event_named("glo_gui/gui/click", &["#music:", "volume"]);
+        m.on_start(&[], &plain);
+        assert!(m.take_music_orders().is_empty());
     }
 
     // ForScript_StopSound 0x005BA100: every voice of the event's instances, whoever started them, is stopped by its own fade

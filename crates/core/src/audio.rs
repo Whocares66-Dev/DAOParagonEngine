@@ -5953,6 +5953,38 @@ mod audio_tests {
         assert_eq!(cutscene_start(true, GameMode::Dialog, "vfx", 1.8, Some(1.8)), None);
     }
 
+    /// SoundEventInstance::Start 0x005BAD56/0x005BAD5B: only the modes 4 and 5; 0x005BAD76: `VO` found anywhere, case and
+    /// all; 0x005BAD86: a scale of NaN fails the equality (`JP`) and skips the block.
+    #[test]
+    fn the_cutscene_block_asks_modes_4_and_5_no_vo_and_a_scale_of_exactly_one() {
+        /// Fixture: the conversation scale.
+        const WIDE: f32 = 1.8;
+        for mode in [GameMode::Explore, GameMode::Combat, GameMode::Dead, GameMode::Gui, GameMode::Loading] {
+            assert_eq!(cutscene_start(true, mode, "vfx", 1.0, Some(WIDE)), None, "{mode:?}");
+        }
+        assert_eq!(cutscene_start(true, GameMode::Cutscene, "creatureVO_x", 1.0, Some(WIDE)), None);
+        let lower = cutscene_start(true, GameMode::Cutscene, "voambient", 1.0, Some(WIDE)).unwrap();
+        assert_eq!(lower.scale, Some(WIDE), "`vo` in lower case is no `VO`");
+        assert_eq!(cutscene_start(true, GameMode::Dialog, "vfx", f32::NAN, Some(WIDE)), None);
+        assert_eq!(cutscene_start(true, GameMode::Dialog, "vfx", 0.5, Some(WIDE)), None);
+    }
+
+    /// 0x005BAD98..0x005BADC7: the three categories are left unwidened by exact, case-sensitive name (the whole-string
+    /// not-equal 0x004C0E80); another case is widened. 0x005BADCC..0x005BADF1: the `cutscene` parameter in every case.
+    #[test]
+    fn the_three_left_out_categories_are_matched_exactly_and_all_get_the_parameter() {
+        /// Fixture: the conversation scale.
+        const WIDE: f32 = 1.8;
+        for name in ["crambient_ss", "Dog_main", "dog_ambient2", "CRambient"] {
+            let block = cutscene_start(true, GameMode::Dialog, name, 1.0, Some(WIDE)).unwrap();
+            assert_eq!(block, CutsceneStart { scale: Some(WIDE), cutscene_parameter: true }, "{name}");
+        }
+        for name in ["CRambient_ss", "dog_main", "dog_ambient"] {
+            let block = cutscene_start(true, GameMode::Cutscene, name, 1.0, Some(WIDE)).unwrap();
+            assert_eq!(block, CutsceneStart { scale: None, cutscene_parameter: true }, "{name}");
+        }
+    }
+
     /// SoundManager::Update 0x005BD970: the widening ends with the conversation or the cutscene.
     #[test]
     fn sound_manager_update_ends_the_widening_outside_a_conversation() {

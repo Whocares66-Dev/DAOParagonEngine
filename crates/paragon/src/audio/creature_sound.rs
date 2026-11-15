@@ -270,6 +270,9 @@ pub fn start_event(
             "sound: {what} {path} out of earshot ({:.0} m, event reaches {max:.0} m)",
             at.distance(listener.at)
         );
+        // The bound stands for FMOD's virtual voice, met in the event's own start (slot 0x0C, 0x005BAE26): `Start` has
+        // already run `OnStart` and handed the track (0x005BACD2..0x005BAD02), so the instance starts with no voice.
+        mixer.on_start(&[], &event);
         return Vec::new();
     }
     // The "(distance)" parameter is the emitter's distance from the listener, as FMOD sets it: the

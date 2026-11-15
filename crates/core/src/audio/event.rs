@@ -205,6 +205,14 @@ pub fn music_order<'a>(parameters: impl Iterator<Item = &'a str>) -> Option<Musi
     })
 }
 
+/// What `SoundEventInstance::Start` (0x005BAC80) hands the music controller's `PlayTrack` (0x005B70C0) as an instance starts,
+/// whoever starts it: the instance's music order ([`music_order`]) where its track is not empty (the track's length, +0xAC,
+/// tested at 0x005BACD7), right after `OnStart` (0x005BACD2) and before the event itself is started, so an event that then
+/// fails to start has handed its track all the same.
+pub fn start_track<'a>(parameters: impl Iterator<Item = &'a str>) -> Option<MusicOrder> {
+    music_order(parameters).filter(|o| !o.track.is_empty())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -330,6 +338,37 @@ mod tests {
         assert_eq!(delay("#music:stinger,1", 2.0), 2.0);
         assert_eq!(delay("#music:stinger", 2.0), 2.0);
         assert_eq!(delay("#music:stinger,1,", 2.0), 0.0, "an empty field is wcstod's 0");
+    }
+
+    /// SoundEventInstance::Start 0x005BACD7..0x005BAD02: an instance whose track is not empty hands its order to `PlayTrack`;
+    /// an empty track (`JZ` at 0x005BACDE on its length) or no order hands nothing.
+    #[test]
+    fn a_start_hands_a_non_empty_track_and_nothing_else() {
+        assert_eq!(
+            start_track(["volume", "#music:stinger,1,500"].into_iter()),
+            Some(MusicOrder {
+                track: "stinger".into(),
+                return_to_main: true,
+                delay: 500.0 * 0.001_f32
+            })
+        );
+        assert_eq!(start_track(["#music:"].into_iter()), None);
+        assert_eq!(start_track(["#music: "].into_iter()), None, "the spaces go, the track is empty");
+        assert_eq!(start_track(["#music:,1,500"].into_iter()), None);
+        assert_eq!(start_track(["volume", "#duck:music,1,1,1,-6"].into_iter()), None);
+        assert_eq!(start_track(std::iter::empty()), None);
+    }
+
+    /// 0x005BACF9: the order handed is the instance's one (+0x98, +0xB4, +0xB8): the last `#music:` order, an earlier delay
+    /// kept; a last order with an empty track hands nothing even where an earlier had one.
+    #[test]
+    fn a_start_hands_the_last_music_order_with_an_earlier_delay() {
+        let order = start_track(["#music:first,0,250", "#music:second,1"].into_iter()).unwrap();
+        assert_eq!(
+            (order.track.as_str(), order.return_to_main, order.delay),
+            ("second", true, 250.0 * 0.001_f32)
+        );
+        assert_eq!(start_track(["#music:first,1", "#music:"].into_iter()), None);
     }
 
     /// 0x005B9E2A..0x005B9FDF over the walk: each order writes the instance's one track, hand-back and delay, so the last
