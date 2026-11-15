@@ -426,6 +426,32 @@ mod tests {
         assert!(filter.matches_all(&effect(1, TYPE_MOVEMENT_RATE, false, 1.0)));
     }
 
+    /// `CCCreature::SetAnimationSpeed` (0x006A3700): the creature's +0xA94 takes the rate exactly (`FSTP` at 0x006A3704), each
+    /// call replacing the last: an apply's 0.5 is held, and the removal's product from 1.0 replaces it.
+    #[test]
+    fn set_animation_speed_stores_the_rate_given_replacing_the_last() {
+        let mut w = World::default();
+        let c = w.add(ObjectType::Creature, "c", "c", 0, Vec3::ZERO);
+        let slow = effect(1, TYPE_MOVEMENT_RATE, false, 0.5);
+        w.apply_native_numbers(c, &slow);
+        assert_eq!(w.get(c).unwrap().creature.animation_speed, Some(0.5));
+        w.remove_native_numbers(c, &slow);
+        assert_eq!(w.get(c).unwrap().creature.animation_speed, Some(1.0));
+    }
+
+    /// The setter is one store (0x006A3700..0x006A370A): nothing of the creature but its animation speed changes.
+    #[test]
+    fn set_animation_speed_writes_nothing_else() {
+        let mut w = World::default();
+        let c = w.add(ObjectType::Creature, "c", "c", 0, Vec3::ZERO);
+        let before = w.get(c).unwrap().clone();
+        w.apply_native_numbers(c, &effect(1, TYPE_MOVEMENT_RATE_DEBUFF, false, 0.25));
+        let mut after = w.get(c).unwrap().clone();
+        assert_eq!(after.creature.animation_speed, Some(0.25));
+        after.creature.animation_speed = before.creature.animation_speed;
+        assert_eq!(format!("{after:?}"), format!("{before:?}"));
+    }
+
     /// Fixture: an effect of duration type `duration`.
     fn lasting(duration: i32) -> EffectData {
         EffectData {
