@@ -1011,7 +1011,7 @@ mod tests {
         let (mut w, victim) = spawned(0);
         let area = w.get(victim).unwrap().area;
         let killer = creature(&mut w, area, 0, Vec3::ZERO);
-        Functions::new(&mut w).deathblow_death(killer, victim, 0);
+        Functions::new(&mut w).deathblow_death(killer, victim, 0, 0);
         w.get_mut(victim).unwrap().script = "recorder".into();
         let mut scripts = recorder();
         let mut f = Functions::new(&mut w);
