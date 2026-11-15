@@ -1007,6 +1007,162 @@ mod tests {
         }
     }
 
+    /// `ScriptCommand::GetEffectValue` (0x00651270): GetEffectInteger, Float, Object and String.
+    mod get_effect_value {
+        use super::super::{EFFECT, null_effect};
+        use crate::Value::{Engine as E, Float as F, Int as I, Object as O};
+        use crate::script_commands::{GET_EFFECT_FLOAT, GET_EFFECT_INTEGER, GET_EFFECT_OBJECT, GET_EFFECT_STRING};
+        use crate::test_support::{call, world};
+        use crate::{EffectData, Engine, EngineData, OBJECT_INVALID, Value, World};
+
+        /// An effect holding ints [5, 6], floats [1.5, 2.5], objects [7, 8] and strings ["a", "b"], kept by the world.
+        fn effect(w: &mut World) -> Value {
+            let e = EffectData {
+                kind: 1000,
+                ints: vec![5, 6],
+                floats: vec![1.5, 2.5],
+                objects: vec![7, 8],
+                strings: vec!["a".into(), "b".into()],
+                ..EffectData::default()
+            };
+            let id = w.keep(EngineData::Effect(e));
+            E(Engine { kind: EFFECT, id })
+        }
+
+        fn get(w: &mut World, command: u16, effect: Value, index: i32) -> Vec<Value> {
+            let hero = w.hero();
+            call(w, hero, command, &[effect, I(index)])
+        }
+
+        fn s(v: &str) -> Value {
+            Value::String(v.into())
+        }
+
+        /// 0x006512B3 then 0x006512D1: the effect is popped first, the index second, and one value is pushed.
+        #[test]
+        fn get_effect_value_0x00651270_pops_the_effect_then_the_index() {
+            let (mut w, _) = world();
+            let e = effect(&mut w);
+            assert_eq!(get(&mut w, GET_EFFECT_INTEGER, e, 1), [I(6)]);
+        }
+
+        /// 0x006512E9: GetEffectInteger on the null effect is -1.
+        #[test]
+        fn get_effect_value_0x00651270_null_integer_is_minus_one() {
+            let (mut w, _) = world();
+            for i in [0, 3] {
+                assert_eq!(get(&mut w, GET_EFFECT_INTEGER, null_effect(), i), [I(-1)]);
+            }
+        }
+
+        /// 0x00651323 (0x00AE2E00): GetEffectFloat on the null effect is -1.0.
+        #[test]
+        fn get_effect_value_0x00651270_null_float_is_minus_one() {
+            let (mut w, _) = world();
+            assert_eq!(get(&mut w, GET_EFFECT_FLOAT, null_effect(), 0), [F(-1.0)]);
+        }
+
+        /// 0x0065136F: GetEffectObject on the null effect is OBJECT_INVALID.
+        #[test]
+        fn get_effect_value_0x00651270_null_object_is_invalid() {
+            let (mut w, _) = world();
+            assert_eq!(get(&mut w, GET_EFFECT_OBJECT, null_effect(), 0), [O(OBJECT_INVALID)]);
+        }
+
+        /// 0x006513A2: GetEffectString on the null effect is the empty string.
+        #[test]
+        fn get_effect_value_0x00651270_null_string_is_empty() {
+            let (mut w, _) = world();
+            assert_eq!(get(&mut w, GET_EFFECT_STRING, null_effect(), 0), [s("")]);
+        }
+
+        /// 0x006512F5 (`CDataArrays::GetInteger` 0x00A5A220): the effect's int at the index.
+        #[test]
+        fn get_effect_value_0x00651270_reads_the_int_at_the_index() {
+            let (mut w, _) = world();
+            let e = effect(&mut w);
+            assert_eq!(get(&mut w, GET_EFFECT_INTEGER, e.clone(), 0), [I(5)]);
+            assert_eq!(get(&mut w, GET_EFFECT_INTEGER, e, 1), [I(6)]);
+        }
+
+        /// 0x00651336 (`CDataArrays::GetFloat` 0x00A5A250): the effect's float at the index.
+        #[test]
+        fn get_effect_value_0x00651270_reads_the_float_at_the_index() {
+            let (mut w, _) = world();
+            let e = effect(&mut w);
+            assert_eq!(get(&mut w, GET_EFFECT_FLOAT, e.clone(), 0), [F(1.5)]);
+            assert_eq!(get(&mut w, GET_EFFECT_FLOAT, e, 1), [F(2.5)]);
+        }
+
+        /// 0x0065137B (`CDataArrays::GetObject` 0x00A5A2B0): the effect's object at the index.
+        #[test]
+        fn get_effect_value_0x00651270_reads_the_object_at_the_index() {
+            let (mut w, _) = world();
+            let e = effect(&mut w);
+            assert_eq!(get(&mut w, GET_EFFECT_OBJECT, e.clone(), 0), [O(7)]);
+            assert_eq!(get(&mut w, GET_EFFECT_OBJECT, e, 1), [O(8)]);
+        }
+
+        /// 0x006513BC (`CDataArrays::GetString` 0x00A5A2E0): the effect's string at the index.
+        #[test]
+        fn get_effect_value_0x00651270_reads_the_string_at_the_index() {
+            let (mut w, _) = world();
+            let e = effect(&mut w);
+            assert_eq!(get(&mut w, GET_EFFECT_STRING, e.clone(), 0), [s("a")]);
+            assert_eq!(get(&mut w, GET_EFFECT_STRING, e, 1), [s("b")]);
+        }
+
+        /// Past an effect's array each getter's own default, not the null effect's: 0, 0.0 (FLDZ at 0x00A5A279),
+        /// OBJECT_INVALID (0x00A5A2D9) and the empty string.
+        #[test]
+        fn get_effect_value_0x00651270_past_the_end_is_the_getters_default() {
+            let (mut w, _) = world();
+            let e = effect(&mut w);
+            assert_eq!(get(&mut w, GET_EFFECT_INTEGER, e.clone(), 2), [I(0)]);
+            assert_eq!(get(&mut w, GET_EFFECT_FLOAT, e.clone(), 2), [F(0.0)]);
+            assert_eq!(get(&mut w, GET_EFFECT_OBJECT, e.clone(), 2), [O(OBJECT_INVALID)]);
+            assert_eq!(get(&mut w, GET_EFFECT_STRING, e, 9), [s("")]);
+        }
+
+        /// The index compared unsigned (JNC at 0x00A5A26C, 0x00A5A2CC): a negative one is past the end.
+        #[test]
+        fn get_effect_value_0x00651270_a_negative_index_is_past_the_end() {
+            let (mut w, _) = world();
+            let e = effect(&mut w);
+            assert_eq!(get(&mut w, GET_EFFECT_INTEGER, e.clone(), -1), [I(0)]);
+            assert_eq!(get(&mut w, GET_EFFECT_FLOAT, e.clone(), -1), [F(0.0)]);
+            assert_eq!(get(&mut w, GET_EFFECT_OBJECT, e.clone(), -1), [O(OBJECT_INVALID)]);
+            assert_eq!(get(&mut w, GET_EFFECT_STRING, e, -1), [s("")]);
+        }
+
+        /// 0x0065140A: the getters read a copy; the kept effect's arrays are unchanged after them.
+        #[test]
+        fn get_effect_value_0x00651270_leaves_the_effect_as_it_was() {
+            let (mut w, _) = world();
+            let e = effect(&mut w);
+            let E(Engine { id, .. }) = e.clone() else {
+                unreachable!()
+            };
+            let before = match w.engine(id) {
+                Some(EngineData::Effect(x)) => x.clone(),
+                _ => panic!("kept"),
+            };
+            for c in [
+                GET_EFFECT_INTEGER,
+                GET_EFFECT_FLOAT,
+                GET_EFFECT_OBJECT,
+                GET_EFFECT_STRING,
+            ] {
+                get(&mut w, c, e.clone(), 0);
+                get(&mut w, c, e.clone(), 5);
+            }
+            match w.engine(id) {
+                Some(EngineData::Effect(x)) => assert_eq!(*x, before),
+                _ => panic!("kept"),
+            }
+        }
+    }
+
     mod remove_effects_by_parameters {
         use crate::math::Vec3;
         /// The command's creator argument of -1 (`CMP EAX,-1` at 0x00673A5C) is the only one that adds no `CreatorIs`.
