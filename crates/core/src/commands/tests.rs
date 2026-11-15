@@ -3526,6 +3526,82 @@ fn popequipslotandweaponset_0x00651150_a_failed_pop_fails_the_caller() {
     assert!(w.get(c).unwrap().equipped.is_empty(), "nothing equipped");
 }
 
+/// GetCurrentScriptName (`ScriptCommand::GETCURRENTSCRIPTNAME` 0x00654D40): the running script's name pushed as a string
+/// (StackPushString 0x00654D57), the bare name the loader appends ".ncs" to (0x00A2DC10), nothing popped.
+#[test]
+fn getcurrentscriptname_0x00654d40_pushes_the_running_scripts_name() {
+    let mut w = World::default();
+    let ops = vec![
+        crate::Op::Const(I(7)),
+        crate::Op::Action {
+            command: crate::vm::commands::GET_CURRENT_SCRIPT_NAME,
+            args: 0,
+        },
+        crate::Op::Retn,
+    ];
+    let script = std::sync::Arc::new(crate::Script::assemble("gen00pt_party", ops));
+    let mut machine = Machine::default();
+    machine.run(&script, &mut Functions::new(&mut w)).unwrap();
+    assert_eq!(machine.stack(), [I(7), Value::String("gen00pt_party".into())]);
+}
+
+/// A host whose command `NEST` runs `inner` inside the script calling it, keeping what the inner run left on its stack;
+/// every other command is the script functions'.
+struct Nesting<'a> {
+    functions: Functions<'a>,
+    inner: std::sync::Arc<crate::Script>,
+    inner_stack: Vec<Value>,
+}
+
+/// A command number no script function has, for [`Nesting`]'s nested run.
+const NEST: u16 = u16::MAX;
+
+impl crate::vm::machine::Host for Nesting<'_> {
+    fn call(&mut self, m: &mut Machine, command: u16, args: u8) -> Result<(), String> {
+        if command != NEST {
+            return crate::vm::machine::Host::call(&mut self.functions, m, command, args);
+        }
+        let inner = self.inner.clone();
+        let mut machine = Machine::default();
+        machine.run(&inner, self).map_err(|e| e.to_string())?;
+        self.inner_stack = machine.stack().to_vec();
+        Ok(())
+    }
+}
+
+/// GetCurrentScriptName (0x00654D40): the name is the slot's of the script running now (VM +0x64, 0x00654D46), so a script
+/// run inside another reads its own name, and its caller, once it is back, its own again.
+#[test]
+fn getcurrentscriptname_0x00654d40_a_nested_script_reads_its_own_name() {
+    let name = || crate::Op::Action {
+        command: crate::vm::commands::GET_CURRENT_SCRIPT_NAME,
+        args: 0,
+    };
+    let inner = std::sync::Arc::new(crate::Script::assemble("inner", vec![name(), crate::Op::Retn]));
+    let outer = std::sync::Arc::new(crate::Script::assemble(
+        "outer",
+        vec![
+            name(),
+            crate::Op::Action { command: NEST, args: 0 },
+            name(),
+            crate::Op::Retn,
+        ],
+    ));
+    let mut w = World::default();
+    let mut host = Nesting {
+        functions: Functions::new(&mut w),
+        inner,
+        inner_stack: Vec::new(),
+    };
+    let mut machine = Machine::default();
+    machine.run(&outer, &mut host).unwrap();
+    assert_eq!(host.inner_stack, [Value::String("inner".into())]);
+    assert_eq!(
+        machine.stack(),
+        [Value::String("outer".into()), Value::String("outer".into())]
+    );
+}
+
 /// GetAreaFromLocation (0x00650F90): a top cell that is not a location (StackPopEngineStructure's type check, 0x00A2F67F),
 /// another engine structure among them, or an empty stack (0x00A2F665) fails the command (-0x27F, 0x00650FAE), nothing pushed.
 #[test]
