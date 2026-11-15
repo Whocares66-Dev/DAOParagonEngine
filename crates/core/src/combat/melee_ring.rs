@@ -240,12 +240,17 @@ impl Ring {
         }
     }
 
-    /// `MeleeRing::Clear` (0x007CBDD0) as a ring with no claimant gets it: its near-only marks, bodies and guard marks gone.
+    /// `MeleeRing::Clear` (0x007CBDD0) as a ring with no claimant gets it: every place back as `BuildPlaces` made it, its
+    /// near-only mark (+9, 0x007CBE2E), body (+0xC, distance +0x10, 0x007CBE45..0x007CBE4B), guard (+0x14), claim (+0x18) and
+    /// margin (+0x1C) marks (0x007CBE61..0x007CBE92) gone. Its disabled byte (+8, 0x007CBE17) is not kept here:
+    /// [`disabled_places`] builds it afresh each time it is read.
     fn clear(&mut self) {
         self.near = [false; PLACES];
         self.body = [OBJECT_INVALID; PLACES];
         self.body_distance = [NO_BODY; PLACES];
         self.guard = [OBJECT_INVALID; PLACES];
+        self.claim = [OBJECT_INVALID; PLACES];
+        self.margin = [OBJECT_INVALID; PLACES];
     }
 
     /// `MeleeRing::MarkPerceivedBody` (0x007CC870) of one perceived creature at `at`, `space` its PersonalSpace: its old marks
@@ -2331,6 +2336,137 @@ mod tests {
         // Paragon lets such a ring go altogether; either way no place is near-only to the next claim.
         let rings = world.melee.by_target.get(&target);
         assert!(rings.is_none_or(|r| r[0].near.iter().all(|n| !*n)));
+    }
+
+    /// Appearance row 9 with `MeleeRingUpdateAlways` set on ring 0, every other column missing.
+    struct AlwaysTables;
+
+    impl crate::world::game::Data for AlwaysTables {
+        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+            None
+        }
+        fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
+            matches!((table, column, row), (2, "MeleeRingUpdateAlways", 9)).then_some(1.0)
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+        fn m2da_rows(&self, _: i32, _: &str) -> Option<i32> {
+            None
+        }
+    }
+
+    /// A ring with every place marked: near-only, claimed by 2, margin of 3, guarded by 4, body 5 at 1.5.
+    fn marked_ring() -> Ring {
+        let mut ring = Ring::default();
+        ring.near = [true; PLACES];
+        ring.claim = [2; PLACES];
+        ring.margin = [3; PLACES];
+        ring.guard = [4; PLACES];
+        ring.body = [5; PLACES];
+        ring.body_distance = [1.5; PLACES];
+        ring
+    }
+
+    /// `ring` as target ring 0 after its owner's `RefreshMeleeRing` (0x006AC510), with no wall and nobody perceived, the owner
+    /// of appearance row 9 under [`AlwaysTables`] when `always`.
+    fn refreshed(ring: Ring, always: bool) -> Ring {
+        let mut world = World::default();
+        let target = creature(&mut world, Vec3::ZERO);
+        if always {
+            world.get_mut(target).unwrap().appearance = 9;
+        }
+        world.melee.by_target.insert(target, vec![ring]);
+        let tables = AlwaysTables;
+        let mut f = Functions::new(&mut world);
+        if always {
+            f.data = Some(&tables);
+        }
+        refresh_melee_ring(&mut f, target, &RingWalls::open());
+        world.melee.by_target.get(&target).unwrap()[0].clone()
+    }
+
+    /// `MeleeRing::Clear` (0x007CBDD0, 0x007CBDDD `JA`): a ring with a claimant keeps its claims, margins, guard marks and
+    /// bodies.
+    #[test]
+    fn clear_leaves_a_ring_with_a_claimant() {
+        let mut ring = marked_ring();
+        ring.claimants = vec![(2, 0)];
+        let got = refreshed(ring, false);
+        assert_eq!(got.claim, [2; PLACES]);
+        assert_eq!(got.margin, [3; PLACES]);
+        assert_eq!(got.guard, [4; PLACES]);
+        assert_eq!(got.body, [5; PLACES]);
+        assert_eq!(got.body_distance, [1.5; PLACES]);
+    }
+
+    /// 0x007CBDE9: a ring whose UpdateAlways byte (+0x28) is set is not emptied though it has no claimant.
+    #[test]
+    fn clear_leaves_an_update_always_ring() {
+        let got = refreshed(marked_ring(), true);
+        assert_eq!(got.claim, [2; PLACES]);
+        assert_eq!(got.margin, [3; PLACES]);
+        assert_eq!(got.guard, [4; PLACES]);
+        assert_eq!(got.body, [5; PLACES]);
+        assert_eq!(got.body_distance, [1.5; PLACES]);
+    }
+
+    /// 0x007CBE2E: a ring with no claimant, not UpdateAlways, loses every near-only mark.
+    #[test]
+    fn clear_takes_off_the_near_only_marks() {
+        let got = refreshed(marked_ring(), false);
+        assert_eq!(got.near, [false; PLACES]);
+    }
+
+    /// 0x007CBE45..0x007CBE4B: every body goes to -1, its distance to `NO_BODY` (65505.0, 0x00B07ECC).
+    #[test]
+    fn clear_frees_the_bodies() {
+        let got = refreshed(marked_ring(), false);
+        assert_eq!(got.body, [OBJECT_INVALID; PLACES]);
+        assert_eq!(got.body_distance, [NO_BODY; PLACES]);
+    }
+
+    /// 0x007CBE61: every guard mark goes to -1.
+    #[test]
+    fn clear_frees_the_guard_marks() {
+        let got = refreshed(marked_ring(), false);
+        assert_eq!(got.guard, [OBJECT_INVALID; PLACES]);
+    }
+
+    /// 0x007CBE78, 0x007CBE92: every claim (+0x18) and margin (+0x1C) goes to -1 too, not only the bodies' marks.
+    #[test]
+    fn clear_frees_the_claims_and_margins() {
+        let got = refreshed(marked_ring(), false);
+        assert_eq!(got.claim, [OBJECT_INVALID; PLACES]);
+        assert_eq!(got.margin, [OBJECT_INVALID; PLACES]);
+    }
+
+    /// 0x007CBE0F..0x007CBE98: every place, the first and the last, is as `BuildPlaces` made it.
+    #[test]
+    fn clear_resets_every_place() {
+        let got = refreshed(marked_ring(), false);
+        let fresh = Ring::default();
+        for p in [0, 1, PLACES / 2, PLACES - 1] {
+            assert_eq!(
+                (
+                    got.near[p],
+                    got.claim[p],
+                    got.margin[p],
+                    got.guard[p],
+                    got.body[p],
+                    got.body_distance[p]
+                ),
+                (
+                    fresh.near[p],
+                    fresh.claim[p],
+                    fresh.margin[p],
+                    fresh.guard[p],
+                    fresh.body[p],
+                    fresh.body_distance[p]
+                ),
+                "place {p}"
+            );
+        }
     }
 
     /// A target's death releases nothing (`0x007CC060` has two callers, the command end and the choice): the claims stay until
