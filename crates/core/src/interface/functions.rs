@@ -1719,17 +1719,19 @@ mod tests {
 
     /// `command` run over the cells `cells` (the last on top) with one argument: the run's result and the stack it leaves.
     fn run_one_argument(command: u16, cells: &[Value]) -> (Result<(), String>, Vec<Value>) {
-        use crate::{Functions, Machine, Op, Script, World};
+        run_one_argument_in(&mut crate::World::default(), command, cells)
+    }
+
+    /// [`run_one_argument`] over the world `w`, with no tables.
+    fn run_one_argument_in(w: &mut crate::World, command: u16, cells: &[Value]) -> (Result<(), String>, Vec<Value>) {
+        use crate::{Functions, Machine, Op, Script};
         use std::sync::Arc;
-        let mut w = World::default();
         let mut ops: Vec<Op> = cells.iter().cloned().map(Op::Const).collect();
         ops.push(Op::Action { command, args: 1 });
         ops.push(Op::Retn);
         let script = Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
-        let result = machine
-            .run(&script, &mut Functions::new(&mut w))
-            .map_err(|e| e.to_string());
+        let result = machine.run(&script, &mut Functions::new(w)).map_err(|e| e.to_string());
         (result, machine.stack().to_vec())
     }
 
@@ -1876,5 +1878,88 @@ mod tests {
         let (result, stack) = run_one_argument(UNLOCK_ACHIEVEMENT_BY_ID, &[I(5), I(7)]);
         assert!(result.is_ok());
         assert_eq!(stack, [I(5)]);
+    }
+
+    /// GetHasAchievement (0x00651CF0, command 0x275) for a name whose record is not unlocked, or that no record has, pushes 0
+    /// (BL left 0 from 0x00651D23, pushed at 0x00651DD7).
+    #[test]
+    fn get_has_achievement_0x00651cf0_answers_0_for_a_name_not_unlocked() {
+        use crate::script_commands::GET_HAS_ACHIEVEMENT;
+        let mut w = crate::World::default();
+        w.interface.unlock_achievement(7, "ACH_A".to_owned());
+        let (result, stack) = run_one_argument_in(&mut w, GET_HAS_ACHIEVEMENT, &[Value::String("ACH_B".into())]);
+        assert!(result.is_ok());
+        assert_eq!(stack, [I(0)]);
+        let (_, stack) = run_one_argument_in(&mut w, GET_HAS_ACHIEVEMENT, &[Value::String("ACH_A".into())]);
+        assert_eq!(stack, [I(1)]);
+    }
+
+    /// GetHasAchievementByID (command 0x25B) pushes the record's unlocked byte (+0x10C, `HasAchievementByIndex` 0x0047A5C0 at
+    /// 0x00651DC2) as 1 or 0.
+    #[test]
+    fn get_has_achievement_0x00651cf0_by_id_answers_the_records_unlocked_byte() {
+        use crate::script_commands::GET_HAS_ACHIEVEMENT_BY_ID;
+        let mut w = crate::World::default();
+        assert_eq!(
+            run_one_argument_in(&mut w, GET_HAS_ACHIEVEMENT_BY_ID, &[I(7)]).1,
+            [I(0)]
+        );
+        w.interface.unlock_achievement(7, "ACH_A".to_owned());
+        assert_eq!(
+            run_one_argument_in(&mut w, GET_HAS_ACHIEVEMENT_BY_ID, &[I(7)]).1,
+            [I(1)]
+        );
+        assert_eq!(
+            run_one_argument_in(&mut w, GET_HAS_ACHIEVEMENT_BY_ID, &[I(8)]).1,
+            [I(0)]
+        );
+    }
+
+    /// An id with no record, negative or past the records (compared unsigned, `JNC` at 0x0047A5F0), pushes 0.
+    #[test]
+    fn get_has_achievement_0x00651cf0_by_id_answers_0_for_an_id_without_a_record() {
+        use crate::script_commands::GET_HAS_ACHIEVEMENT_BY_ID;
+        let mut w = crate::World::default();
+        w.interface.unlock_achievement(7, "ACH_A".to_owned());
+        for id in [-1, i32::MIN, 400, i32::MAX] {
+            let (result, stack) = run_one_argument_in(&mut w, GET_HAS_ACHIEVEMENT_BY_ID, &[I(id)]);
+            assert!(result.is_ok());
+            assert_eq!(stack, [I(0)], "id {id}");
+        }
+    }
+
+    /// A pop that fails (StackPopString at 0x00651D44 for a cell that is no string, a resource's included; StackPopInteger at
+    /// 0x00651D9D for one that is no int; either on an empty stack) returns -0x27F (-639, 0x00651D5E): the script fails and
+    /// no answer is pushed.
+    #[test]
+    fn get_has_achievement_0x00651cf0_fails_the_script_when_the_pop_fails() {
+        use crate::script_commands::{GET_HAS_ACHIEVEMENT, GET_HAS_ACHIEVEMENT_BY_ID};
+        for (command, cells) in [
+            (GET_HAS_ACHIEVEMENT, vec![]),
+            (GET_HAS_ACHIEVEMENT, vec![I(7)]),
+            (GET_HAS_ACHIEVEMENT, vec![Value::Resource("ACH_A".into())]),
+            (GET_HAS_ACHIEVEMENT_BY_ID, vec![]),
+            (GET_HAS_ACHIEVEMENT_BY_ID, vec![Value::String("7".into())]),
+        ] {
+            let (result, stack) = run_one_argument(command, &cells);
+            assert!(result.is_err(), "{command} over {cells:?}");
+            assert!(
+                !stack.contains(&I(0)) && !stack.contains(&I(1)),
+                "{command} over {cells:?}"
+            );
+        }
+    }
+
+    /// A pop that succeeds pushes one int (0x00651DD7) over the cells beneath the argument, which stay, and returns 0
+    /// (0x00651DFD): the script goes on.
+    #[test]
+    fn get_has_achievement_0x00651cf0_pushes_one_int_over_the_stack_beneath() {
+        use crate::script_commands::{GET_HAS_ACHIEVEMENT, GET_HAS_ACHIEVEMENT_BY_ID};
+        let (result, stack) = run_one_argument(GET_HAS_ACHIEVEMENT, &[I(5), Value::String("ACH_A".into())]);
+        assert!(result.is_ok());
+        assert_eq!(stack, [I(5), I(0)]);
+        let (result, stack) = run_one_argument(GET_HAS_ACHIEVEMENT_BY_ID, &[I(5), I(7)]);
+        assert!(result.is_ok());
+        assert_eq!(stack, [I(5), I(0)]);
     }
 }
