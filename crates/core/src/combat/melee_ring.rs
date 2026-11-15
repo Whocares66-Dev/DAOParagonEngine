@@ -5066,6 +5066,63 @@ mod tests {
         assert_eq!(ring.body_distance[8], NO_BODY);
     }
 
+    /// `MeleeRing::ClearBody` (0x007CBBF0, 0x007CBC16 to 0x007CBC41): every place whose body is the id goes back to -1, the
+    /// first and the last place included, not only the first found.
+    #[test]
+    fn clear_body_frees_every_place_the_body_stands_on() {
+        let (target, who) = (1, 7);
+        let mut ring = Ring::default();
+        for p in [0, 1, 2, 19, PLACES - 1] {
+            ring.body[p] = who;
+            ring.body_distance[p] = 1.5;
+        }
+        let mut world = with_ring(target, ring);
+        clear_body(&mut world, target, who);
+        assert!(held_by(&world, target, who, |r| r.body).is_empty());
+        assert_eq!(held_by(&world, target, OBJECT_INVALID, |r| r.body).len(), PLACES);
+    }
+
+    /// 0x007CBC2F: each place cleared takes the body distance `NO_BODY` (65505.0, 0x00B07ECC), the same a fresh place has.
+    #[test]
+    fn clear_body_puts_the_no_body_distance_back() {
+        let (target, who) = (1, 7);
+        let mut ring = Ring::default();
+        for p in [3, 4, PLACES - 1] {
+            ring.body[p] = who;
+            ring.body_distance[p] = 0.75;
+        }
+        let mut world = with_ring(target, ring);
+        clear_body(&mut world, target, who);
+        let ring = &world.melee.by_target.get(&target).unwrap()[0];
+        assert_eq!(NO_BODY.to_bits(), 0x477F_E100);
+        for p in [3, 4, PLACES - 1] {
+            assert_eq!(ring.body_distance[p].to_bits(), NO_BODY.to_bits(), "place {p}");
+        }
+        assert_eq!(ring.body_distance, Ring::default().body_distance);
+    }
+
+    /// 0x007CBC19 `JNZ`: a place another body stands on keeps that body and its distance, and an empty place stays as it was.
+    #[test]
+    fn clear_body_leaves_another_bodys_places() {
+        let (target, who, other) = (1, 7, 8);
+        let mut ring = Ring::default();
+        for p in [5, 6] {
+            ring.body[p] = who;
+            ring.body_distance[p] = 1.5;
+        }
+        for p in [7, 8] {
+            ring.body[p] = other;
+            ring.body_distance[p] = 1.25;
+        }
+        let mut world = with_ring(target, ring);
+        clear_body(&mut world, target, who);
+        assert_eq!(held_by(&world, target, other, |r| r.body), [7, 8]);
+        let ring = &world.melee.by_target.get(&target).unwrap()[0];
+        assert_eq!((ring.body_distance[7], ring.body_distance[8]), (1.25, 1.25));
+        assert_eq!((ring.body_distance[5], ring.body_distance[6]), (NO_BODY, NO_BODY));
+        assert_eq!(held_by(&world, target, OBJECT_INVALID, |r| r.body).len(), PLACES - 2);
+    }
+
     /// `MeleeRing::ClearNearOnly` 0x007CB1A0 reads no disabled byte (0x007CB1A7..0x007CB1B9): a place the arc closes loses its
     /// mark too, where the wall pass would have let it keep it. [`Tables`]' row 2 closes places 8 to 32 facing +Y and 28 to
     /// 12 facing -Y; marked under both facings, the clear ring then takes every mark off, those inside the arc included.
