@@ -1802,11 +1802,24 @@ mod tests {
         assert_eq!(effects.last[0].get("Value"), 1.0);
     }
 
+    /// Every effect of every list switched off, as a fixture: an instance is made enabled (`Instance::new`).
+    fn all_off(effects: &mut Effects) {
+        for i in effects
+            .first
+            .iter_mut()
+            .chain(&mut effects.area)
+            .chain(&mut effects.last)
+        {
+            i.enabled = false;
+        }
+    }
+
     /// `FB_SETEFFECTENABLED` (0x006519B0): `Find` (0x00456CA0 at 0x00651A3E) takes the area's effect by name in any case,
     /// and a name not found (JZ at 0x00651A45) switches nothing.
     #[test]
     fn fb_set_effect_enabled_0x006519b0_finds_the_effect_in_any_case() {
         let mut effects = script_area();
+        all_off(&mut effects);
         effects.script_set_enabled("DA_TINT", true);
         assert!(effects.area[0].enabled);
         assert!(!effects.area[1].enabled);
@@ -1826,6 +1839,7 @@ mod tests {
         effects
             .last
             .push(Instance::new(named("da_Tint", 0, 0, true), Owner::Game));
+        all_off(&mut effects);
         effects.script_set_enabled("da_tint", true);
         assert!(effects.area[0].enabled);
         assert!(!effects.first[0].enabled);
@@ -1837,6 +1851,7 @@ mod tests {
     #[test]
     fn fb_set_effect_enabled_0x006519b0_switches_through_set_enabled() {
         let mut effects = script_area();
+        all_off(&mut effects);
         effects.area[0].time = FIXTURE_TIME;
         effects.script_set_enabled("da_Tint", true);
         assert!(effects.area[0].enabled);
@@ -1869,6 +1884,7 @@ mod tests {
         effects
             .first
             .push(Instance::new(named("da_blur", 0, 0, true), Owner::Game));
+        all_off(&mut effects);
         effects.script_set_enabled("da_glow", true);
         assert!(effects.first[0].enabled);
         effects.script_set_enabled("da_glow", false);

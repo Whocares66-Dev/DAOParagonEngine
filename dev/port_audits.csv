@@ -698,7 +698,12 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0064F3F0,ScriptCommand::FLOATTOINT,changed,False,,b9-1115-033715-33612,0.43,1.2
 0x0064F440,ScriptCommand::INTTOSTRING,changed,False,,b9-1115-033715-33612,0.49,1.1
 0x0064F5D0,DisplayFloatyMessage::DisplayFloatyMessage_FromArgs,changed,True,True,b2-1112-200117-49168,0.84,3.7
+0x0064F7C0,ScriptCommand::STRINGTOFLOAT,changed,False,,b10-1115-050206-49640,0.39,1.2
 0x00650680,ScriptCommand::GETSTRINGBYSTRID,changed,False,,b3-1114-222720-44076,0.92,1.7
+0x00650740,ScriptCommand::GETEVENTINTEGER,changed,False,,b10-1115-050206-49640,2.71,2.9
+0x006507C0,ScriptCommand::SETEVENTINTEGER,changed,True,,b10-1115-050206-49640,1.96,4.2
+0x00650860,ScriptCommand::GETEVENTFLOAT,changed,False,,b10-1115-050206-49640,1.66,1.5
+0x006508F0,ScriptCommand::SETEVENTFLOAT,changed,False,,b10-1115-050206-49640,0.46,1.1
 0x00650F70,General::Token::GetValue,changed,False,True,b5-1112-163542-48472,1.79,70.1
 0x00650F90,ScriptCommand::GETAREAFROMLOCATION,changed,False,,b10-1115-004305-44076,0.52,1.6
 0x00651000,ScriptCommand::SETLOCATIONAREA,changed,True,,b3-1115-012421-44076,1.56,2.8
@@ -710,6 +715,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x006517D0,EffectMatcher::CreatorIs,changed,False,,b6-1115-021529-46700,0.24,1.0
 0x00651810,EffectMatcher::TypeIs,changed,False,,b5-1114-213845-44076,0.23,1.0
 0x00651880,ScriptCommand::FB_SETEFFECTRESOURCE,changed,False,,b1-1115-033840-33612,0.94,2.2
+0x006519B0,ScriptCommand::FB_SETEFFECTENABLED,changed,False,,b11-1115-050307-49640,0.96,2.7
 0x00651A90,CCObject::SetEventScript,changed,True,True,b6-1114-113346-26000,1.13,2.9
 0x00651AB0,ScriptCommand::GETPLATFORM,changed,False,,b12-1114-231232-44076,0.41,0.8
 0x00651BE0,ScriptCommand::UnlockAchievement,changed,False,,b12-1114-231232-44076,0.9,1.7
@@ -724,6 +730,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00654AE0,ScriptCommand::GETM2DACOLUMNS,changed,False,,b12-1115-013144-44076,0.43,1.2
 0x00654B50,ScriptCommand::GETTLKTABLESTRING,changed,True,,b3-1115-030815-33612,1.75,4.1
 0x00654CB0,ScriptCommand::GETGAMEDIFFICULTY,changed,False,,b3-1115-030815-33612,1.75,1.0
+0x00654CE0,ScriptCommand::GETGRAPHICSDETAILLEVEL,changed,False,,b11-1115-050307-49640,0.37,1.2
 0x00654D40,ScriptCommand::GETCURRENTSCRIPTNAME,changed,False,,b10-1115-004305-44076,0.69,1.6
 0x00654D70,ScriptCommand::GETCURRENTSCRIPTRESOURCE,changed,False,,b11-1115-012137-44076,0.4,1.2
 0x00655090,ScriptCommand::GETFACING,changed,True,,b11-1115-012137-44076,2.6,5.3
@@ -772,6 +779,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0065AAD0,ScriptCommand::STORESETMARKUP,changed,False,,b3-1115-015748-44076,0.94,2.7
 0x0065AB50,ScriptCommand::GetStoreMarkUpOrMarkDown,changed,False,,b3-1115-015748-44076,0.27,0.9
 0x0065ABC0,ScriptCommand::STORESETMARKDOWN,changed,False,,b12-1115-032421-33612,0.35,1.2
+0x0065AC40,ScriptCommand::OPENITEMUPGRADEGUI,changed,False,,b11-1115-050307-49640,0.48,1.0
 0x0065B2A0,ScriptCommand::GETLOCATION,changed,False,,b11-1115-020320-44076,4.5,3.3
 0x0065B630,ScriptCommand::GETFACINGFROMLOCATION,changed,True,,b11-1115-020320-44076,2.62,5.2
 0x0065B920,ScriptCommand::GETGROUPHOSTILITY,changed,False,,b10-1114-221807-44076,0.62,1.6
@@ -787,11 +795,13 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0065CD20,ScriptCommand::GETACTIVEWEAPONSET,changed,True,,b7-1114-232443-44076,1.06,2.8
 0x0065CDA0,ScriptCommand::EquipOrUnequipItem,changed,False,,b8-1115-035422-33612,0.63,2.0
 0x0065CFD0,ScriptCommand::PlayOrStopMusic,changed,True,,b8-1115-003055-44076,1.44,3.2
+0x0065D5D0,ScriptCommand::GETCREATUREGORELEVEL,changed,False,,b11-1115-050307-49640,0.4,1.3
 0x0065D650,ScriptCommand::SETCREATUREGORELEVEL,changed,False,,b3-1115-030815-33612,1.51,2.0
 0x0065D6D0,ScriptCommand::GETAPPEARANCETYPE,changed,False,,b3-1115-030815-33612,1.29,1.9
 0x0065D770,ScriptCommand::GETITEMHERALDRY,changed,False,,b8-1115-035422-33612,0.63,2.2
 0x0065D7D0,ScriptCommand::SETITEMHERALDRY,changed,True,,b1-1114-225637-44076,3.35,7.5
 0x0065D8A0,ScriptCommand::LOADITEMSFROMTEMPLATE,changed,False,,b12-1114-232930-44076,0.51,1.1
+0x0065DC30,ScriptCommand::BEGINSLIDESHOW,changed,False,,b11-1115-050307-49640,0.78,2.5
 0x0065DD60,ScriptCommand::SETCOMBATSTATE,changed,False,,b7-1114-232443-44076,0.43,1.2
 0x0065DDD0,ScriptCommand::GETCOMBATSTATE,changed,False,,b7-1114-232443-44076,0.25,0.7
 0x0065E230,ScriptCommand::GETITEMATTACKRATING,changed,False,,b8-1115-035422-33612,1.93,1.9
