@@ -11,7 +11,6 @@
 //! INVENTORY_ADDED handler sends EVENT_TYPE_CAMPAIGN_ITEM_ACQUIRED to the module by itself, nothing here
 //! does). A body bag's fill (0x006B9620) is the same move without them, the events queued.
 
-use super::inventory::InventoryList;
 use crate::items::{DELIVER_NOW, NO_ALERT};
 use crate::vm::functions::Functions;
 use crate::world::ObjectType;
@@ -23,8 +22,9 @@ use crate::world::ObjectType;
 /// (0x0080D33E), and `InitFields` 0x0074EA90 makes it.
 pub const BACKPACK_MAX: usize = 96;
 
-/// bitm_base row 17, "Money - Copper": an item of StackSize 1,000,000, which an `Inventory` keeps in its
-/// money location, not its backpack (0x0073F600, 0x00740300).
+/// bitm_base row 17, "Money - Copper": an item of StackSize 1,000,000, which the party's `Inventory` turns into its
+/// money, not a backpack item (`Inventory::Add` 0x00740950; `Inventory::Remove` 0x00740300 the reverse, lowering the money).
+/// Any other holder keeps it as an item in its backpack.
 pub(crate) const COPPER: i32 = 17;
 /// The flags a creature's takes run under (`CCCreature::HandleMessage` 0x006A1FD0, 0x006A7184): at once, no alert.
 const CREATURE_TAKE: u32 = DELIVER_NOW | NO_ALERT | 0x20;
@@ -132,7 +132,7 @@ fn take_one(f: &mut Functions<'_>, to: u32, item: u32) -> Loot {
 
 /// The use of a body bag, before anything else on any use (`0x006B9620`, called from sub-action 21 at
 /// 0x007A7A0C): a bag whose creature is still there gets that creature's droppable items, its backpack first
-/// (its plot items after the rest, a copper item of its Money never) then what it wears, and its money, moved in.
+/// (its plot items after the rest) then what it wears, and its money, moved in.
 /// Neither plot nor stealable flags are tested. Each item moves
 /// as `MoveItem` moves it (0x00762C40), under the flags the caller has set, here none, so the events are
 /// queued. Then the money (0x006B9620; COMBAT.md "The body bag", read 2026-10-22): when the creature's count
@@ -160,16 +160,10 @@ pub fn fill_body_bag(f: &mut Functions<'_>, bag: u32) {
     let droppable = |f: &Functions<'_>, i: &u32| f.item(*i).is_some_and(|i| i.droppable);
     // A pool member's backpack and purse are the party's (the exe reads the creature's +0xBF0 location here). The
     // Inventory's iterator (`ItemIteratorHandle` 0x007641D0, CALL 0x006B9696; `Inventory::CreateIterator` 0x00740530) is a
-    // copy of the Backpack's items then the PlotItems', so the moves do not disturb it, and the Money's copper item is never
-    // walked (0x00740566, 0x00740582).
-    let pack: Vec<u32> = f
-        .world
-        .backpack(creature)
-        .iter()
-        .copied()
-        .filter(|&i| f.item(i).is_none_or(|d| InventoryList::of(d) != InventoryList::Money))
-        .collect();
-    let carried = f.backpack_then_plot(pack);
+    // copy of the Backpack's items then the PlotItems' (0x00740566, 0x00740582), so the moves do not disturb it. A copper item
+    // a creature outside the party holds is a Backpack item (`Inventory::Add` 0x00740950 sends copper to the Money only for
+    // the party), so it is walked and moved as any other.
+    let carried = f.backpack_then_plot(f.world.backpack(creature).to_vec());
     let worn: Vec<u32> = c.equipped.values().chain(c.weapon_sets.values()).copied().collect();
     for item in carried.into_iter().chain(worn) {
         if droppable(f, &item) {
@@ -1146,17 +1140,60 @@ mod tests {
         assert!(s.world.backpack(bag).contains(&vial));
     }
 
-    /// The Inventory's iterator walks only its Backpack and PlotItems (0x00740566, 0x00740582): a copper item in its Money
-    /// stays with the creature, and with no money counted no copper is made.
+    /// A creature outside the party keeps copper as a Backpack item (`Inventory::Add` 0x00740950 sends it to the Money only
+    /// for the party), which the Inventory's iterator walks (0x00740566): it is moved into the bag as any other item, and with
+    /// no money counted no further copper is made.
     #[test]
-    fn move_loot_to_bag_never_moves_a_copper_item_of_the_money() {
+    fn move_loot_to_bag_moves_a_creatures_copper_item_as_any_other() {
         let mut s = scene();
         let (corpse, bag) = corpse_and_bag(&mut s);
         let copper = s.give(corpse, COPPER_ITEM, 40);
         assert!(s.world.backpack(corpse).contains(&copper));
         s.with(|f| fill_body_bag(f, bag));
-        assert!(s.world.backpack(corpse).contains(&copper));
-        assert!(s.world.backpack(bag).is_empty());
+        assert!(s.world.backpack(corpse).is_empty());
+        assert_eq!(s.world.backpack(bag), [copper]);
+        assert_eq!(s.stack(copper), 40);
+    }
+
+    /// `Inventory::Remove` (0x00740300) sends an ordinary item to the Backpack's remove (slot +8, 0x007403EB): it leaves the
+    /// creature's pack, the rest stays.
+    #[test]
+    fn inventory_remove_takes_an_ordinary_item_out_of_the_pack() {
+        let mut s = scene();
+        let (corpse, _) = corpse_and_bag(&mut s);
+        let (sword, arrows) = (s.give(corpse, "sword", 1), s.give(corpse, "arrows", 5));
+        assert_eq!(s.with(|f| f.remove_item(sword, -1)).0, 1);
+        assert!(s.world.get(sword).is_none());
+        assert_eq!(s.world.backpack(corpse), [arrows]);
+    }
+
+    /// A plot item (+0x2C4, tested first at 0x00740366) goes to the PlotItems' remove (0x0074038D): it leaves the pack too.
+    #[test]
+    fn inventory_remove_takes_a_plot_item_out_of_the_pack() {
+        let mut s = scene();
+        let (corpse, _) = corpse_and_bag(&mut s);
+        let vial = s.give(corpse, "vial", 1);
+        assert!(s.world.get(vial).unwrap().item.as_ref().unwrap().plot);
+        let sword = s.give(corpse, "sword", 1);
+        s.with(|f| f.remove_item(vial, -1));
+        assert!(s.world.get(vial).is_none());
+        assert_eq!(s.world.backpack(corpse), [sword]);
+    }
+
+    /// A copper item of a creature outside the party is its Backpack's (`Inventory::Add` 0x00740950), the holder its removal
+    /// goes to (+0x4E8, `ItemLocation::Add` 0x00762240): it is taken out as an item, and the Money branch (`Money::Subtract`
+    /// at 0x007403BB) never runs, so the purse is untouched.
+    #[test]
+    fn inventory_remove_takes_a_creatures_copper_as_an_item_and_leaves_its_purse() {
+        let mut s = scene();
+        let (corpse, _) = corpse_and_bag(&mut s);
+        s.world.set_money(corpse, 70);
+        let copper = s.give(corpse, COPPER_ITEM, 40);
+        assert_eq!(s.world.money(corpse), 70);
+        assert_eq!(s.with(|f| f.remove_item(copper, -1)).0, 40);
+        assert!(s.world.get(copper).is_none());
+        assert!(s.world.backpack(corpse).is_empty());
+        assert_eq!(s.world.money(corpse), 70);
     }
 
     /// 0x006B976F..0x006B97FC: after the Inventory, each droppable item of the Equipment, every weapon set, goes into the bag; a
