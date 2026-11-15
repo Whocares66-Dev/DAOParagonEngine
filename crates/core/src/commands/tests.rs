@@ -686,27 +686,43 @@ fn for_script_remove_command_by_index_0x0073ca90_ends_the_command_silently() {
 }
 
 /// REMOVECOMMANDBYINDEX (0x0065C040): the object is `GetObjectById`'s (0x005D5BE0 at 0x0065C093). An id it does not answer
-/// (an area's, the module's, OBJECT_INVALID, one not there) has nothing removed (`JZ` at 0x0065C09A), even from a queue.
+/// (an area's, the module's, the party's, OBJECT_INVALID, one not there) has nothing removed (`JZ` at 0x0065C09A), even
+/// from a queue.
 #[test]
 fn removecommandbyindex_0x0065c040_an_id_getobjectbyid_does_not_find_changes_nothing() {
     let mut w = World::default();
     let c = creature(&mut w);
     let area = w.get(c).unwrap().area;
     let module = w.module();
+    let party = w.add(ObjectType::Party, "", "", OBJECT_INVALID, Vec3::ZERO);
     let wait = call(&mut w, c, COMMAND_WAIT, &[F(1.0)]).remove(0);
     let queued = command(&w, &wait);
-    for o in [area, module] {
+    for o in [area, module, party] {
         w.get_mut(o).unwrap().commands.push_back(queued.clone());
     }
-    for o in [area, module, OBJECT_INVALID, 0x7FFF_0000] {
+    for o in [area, module, party, OBJECT_INVALID, 0x7FFF_0000] {
         assert!(
             call(&mut w, c, REMOVE_COMMAND_BY_INDEX, &[O(o), I(0)]).is_empty(),
             "object {o:#x}"
         );
     }
-    for o in [area, module] {
+    for o in [area, module, party] {
         assert_eq!(w.get(o).unwrap().commands.len(), 1, "object {o:#x}");
     }
+}
+
+/// REMOVECOMMANDBYINDEX (0x0065C040): the int goes to `ForScript_RemoveCommandByIndex` (0x0073CA90 at 0x0065C0A2) whole
+/// and is compared as its low 16 bits (`MOVZX` at 0x0073CABF): -1 is 65535, past the end, and 65537 is 1.
+#[test]
+fn removecommandbyindex_0x0065c040_the_index_is_its_low_16_bits() {
+    let mut w = World::default();
+    let c = queued_waits(&mut w, &[1.0, 2.0, 3.0]);
+    call(&mut w, c, REMOVE_COMMAND_BY_INDEX, &[O(c), I(-1)]);
+    assert_eq!(queue_seconds(&w, c), [1.0, 2.0, 3.0]);
+    call(&mut w, c, REMOVE_COMMAND_BY_INDEX, &[O(c), I(65537)]);
+    assert_eq!(queue_seconds(&w, c), [1.0, 3.0]);
+    call(&mut w, c, REMOVE_COMMAND_BY_INDEX, &[O(c), I(65536)]);
+    assert_eq!(queue_seconds(&w, c), [3.0]);
 }
 
 /// REMOVECOMMANDBYINDEX (0x0065C040): the object is popped first (0x0065C056), then the int (0x0065C074), and nothing is
