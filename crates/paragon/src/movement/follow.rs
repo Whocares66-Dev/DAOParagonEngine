@@ -73,7 +73,7 @@ impl Plugin for FollowPlugin {
 /// The party's keys, as keymap.gda binds them by default (DAOLib dev/GUI.md, the table of bindings; #34):
 ///
 /// - F1 to F4, `SelectPartyMember1..4`: `SelectPartyMemberIndexMessage` (0x00639FB0) selects the party bar's slot
-///   (CCParty+0xC8, the active party's first four in its order, 0x00635B60; `members_in_order`) as a click does
+///   (CCParty+0xC8, the bar 0x00635B60 builds; `party_bar`) as a click does
 ///   (`Party::Select` 0x00639E50: control passes to it, ON_SELECT), Shift (the "Inclusive" bindings, the message's add
 ///   byte, inferred) adding it to the selection instead;
 /// - `=` (Button_Equals) or Control+A, `ToggleFullPartySelect` (0x00636E40): select all, or back to the first selected;
@@ -90,9 +90,11 @@ fn party_keys(mut messages: MessageReader<KeyMessage>, mut world: ResMut<ScriptW
     for m in messages.read() {
         match *m {
             KeyMessage::SelectPartyMember { index, inclusive } => {
-                if let Some(&member) = paragon_core::members_in_order(w).get(usize::from(index)) {
-                    paragon_core::select(&mut paragon_core::Functions::new(w), member, inclusive);
-                }
+                paragon_core::handle_message_select_party_member_index_message(
+                    &mut paragon_core::Functions::new(w),
+                    u16::from(index),
+                    inclusive,
+                );
             }
             KeyMessage::ToggleFullPartySelect => paragon_core::select_all(w),
             // JMP 0x00636CD0 at 0x00636E28 (next) and 0x00636E38 (previous).

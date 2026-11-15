@@ -1841,6 +1841,23 @@ pub fn handle_message_toggle_hold_party_message(world: &mut World) -> bool {
     true
 }
 
+/// F1 to F4 (`CCParty::HandleMessage_SelectPartyMemberIndexMessage` 0x00639FB0): the message's slot (its word at +4,
+/// 0x00639FBA) names the party bar's member there (+0xC8, [`party_bar`]: a summoned creature or a missing one takes no
+/// slot), which is selected as a click selects it ([`select`], `CALL 0x00639E50` at 0x0063A00C), the message's byte at +6
+/// (0x0063A002, Shift's "Inclusive" bindings) adding it. A slot past the bar's members selects no one (`JNC` at
+/// 0x00639FE3; the exe's empty slot holds -1, which `Select` finds no creature for). The message is always taken
+/// (`MOV AL, 0x1` at 0x0063A014).
+pub fn handle_message_select_party_member_index_message(
+    f: &mut crate::vm::functions::Functions<'_>,
+    index: u16,
+    add: bool,
+) -> bool {
+    if let Some(&member) = party_bar(&*f.world).members.get(usize::from(index)) {
+        select(f, member, add);
+    }
+    true
+}
+
 /// The party AI switch of a follower (`IsPartyAIEnabled`, the tactics' `Enabled`, +0x5C): the
 /// tactics screen's AI button sets it, the host's here. Only followers have tactics (a
 /// follower-map entry's): one outside the pool has none and answers false.
@@ -5800,6 +5817,101 @@ mod tests {
         select(&mut Functions::new(&mut w), a, true);
         assert_eq!(selection(&w), [a]);
         assert_eq!(controlled(&w), a);
+    }
+
+    /// `CCParty::HandleMessage_SelectPartyMemberIndexMessage` 0x00639FB0 with the message's slot and its add byte.
+    fn select_slot(w: &mut World, slot: u16, add: bool) -> bool {
+        handle_message_select_party_member_index_message(&mut Functions::new(w), slot, add)
+    }
+
+    /// 0x0063A00C (`Select(bar[k], 0)`): slot k without add makes the bar's k-th member the whole selection, controlled,
+    /// with one ON_SELECT naming it creator and target.
+    #[test]
+    fn select_party_member_index_message_0x00639fb0_selects_the_slots_member() {
+        let (mut w, hero, a, b) = hero_a_b();
+        assert!(crate::party::selection::set_selection_list(&mut w, &[hero, a], true));
+        w.truncate_queue(0);
+        select_slot(&mut w, 2, false);
+        assert_eq!(selection(&w), [b]);
+        assert_eq!(controlled(&w), b);
+        let events = on_selects(&w);
+        assert_eq!(events.len(), 1);
+        assert_eq!((events[0].creator, events[0].target), (b, b));
+    }
+
+    /// The add byte (+6, 0x0063A002) set: the slot's member is appended to the selection, control kept, no ON_SELECT.
+    #[test]
+    fn select_party_member_index_message_0x00639fb0_add_appends_the_slots_member() {
+        let (mut w, hero, a, _) = hero_a_b();
+        w.truncate_queue(0);
+        select_slot(&mut w, 1, true);
+        assert_eq!(selection(&w), [hero, a]);
+        assert_eq!(controlled(&w), hero);
+        assert!(on_selects(&w).is_empty());
+    }
+
+    /// Add on a slot whose member is selected with others takes it out (Select's Shift path, 0x00639EB9-0x00639ED7).
+    #[test]
+    fn select_party_member_index_message_0x00639fb0_add_on_a_selected_member_takes_it_out() {
+        let (mut w, hero, a, b) = hero_a_b();
+        assert!(crate::party::selection::set_selection_list(&mut w, &[hero, a, b], true));
+        select_slot(&mut w, 1, true);
+        assert_eq!(selection(&w), [hero, b]);
+        assert_eq!(controlled(&w), hero);
+    }
+
+    /// The slot indexes the bar (+0xC8, `RebuildBar` 0x00635B60), not the active list: a summoned member
+    /// (`IsSummonedCreature`, 0x00635D32) takes no slot, so slot 1 is the member after it.
+    #[test]
+    fn select_party_member_index_message_0x00639fb0_a_summoned_member_takes_no_slot() {
+        let (mut w, hero, a, b) = hero_a_b();
+        w.get_mut(a)
+            .unwrap()
+            .state
+            .insert(crate::creature_update::IS_SUMMONED_CREATURE, 1);
+        assert_eq!(members_in_order(&w), [hero, a, b]);
+        select_slot(&mut w, 1, false);
+        assert_eq!(selection(&w), [b]);
+        assert_eq!(controlled(&w), b);
+    }
+
+    /// `JNC` at 0x00639FE3: a slot at or past the bar's members selects no one, with or without add, and sends nothing;
+    /// with a summoned member the bar is one shorter than the active list.
+    #[test]
+    fn select_party_member_index_message_0x00639fb0_a_slot_past_the_bar_selects_no_one() {
+        let (mut w, hero, a, _) = hero_a_b();
+        w.truncate_queue(0);
+        for add in [false, true] {
+            select_slot(&mut w, 3, add);
+            assert_eq!(selection(&w), [hero]);
+        }
+        w.get_mut(a)
+            .unwrap()
+            .state
+            .insert(crate::creature_update::IS_SUMMONED_CREATURE, 1);
+        select_slot(&mut w, 2, false);
+        assert_eq!(selection(&w), [hero]);
+        assert_eq!(controlled(&w), hero);
+        assert!(on_selects(&w).is_empty());
+    }
+
+    /// A dead member keeps its slot (`RebuildBar` skips only a missing or summoned one): its slot selects no one, as
+    /// `Select` refuses it, and the slot does not pass to the member after it.
+    #[test]
+    fn select_party_member_index_message_0x00639fb0_a_dead_members_slot_selects_no_one() {
+        let (mut w, hero, a, _) = hero_a_b();
+        w.set_dead_for_test(a, true);
+        select_slot(&mut w, 1, false);
+        assert_eq!(selection(&w), [hero]);
+        assert_eq!(controlled(&w), hero);
+    }
+
+    /// `MOV AL, 0x1` at 0x0063A014: the message is taken whether a member was selected or none was.
+    #[test]
+    fn select_party_member_index_message_0x00639fb0_always_takes_the_message() {
+        let (mut w, ..) = hero_a_b();
+        assert!(select_slot(&mut w, 0, false));
+        assert!(select_slot(&mut w, 3, true));
     }
 
     /// `CCParty::RestoreSelection` 0x00638560: a saved -1 (0x00638566 `CMP EAX,-1 / JZ`) calls nothing: a selection of

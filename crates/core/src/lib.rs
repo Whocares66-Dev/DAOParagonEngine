@@ -349,7 +349,8 @@ pub use party::{
     write_to_save as party_write_to_save,
 };
 pub use party::{
-    adopt_party, handle_message_toggle_hold_party_message, handle_message_toggle_run_walk_message, travelling,
+    adopt_party, handle_message_select_party_member_index_message, handle_message_toggle_hold_party_message,
+    handle_message_toggle_run_walk_message, travelling,
 };
 pub use party::{
     approval_records, gift_item, restore_approval, take_alert_requests, take_approval_notices, take_autosave,
