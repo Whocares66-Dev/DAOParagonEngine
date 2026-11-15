@@ -1007,6 +1007,45 @@ mod tests {
         assert_eq!(distance_to_focus_2d(Vec3::new(3e19, 0.0, 0.0), None), 0.0);
     }
 
+    /// `GameModeLoading::IsFinished` 0x006C51E0: the state's active byte set (CMP 0x006C51E8, SETZ 0x006C51EB) answers false.
+    #[test]
+    fn is_finished_0x006c51e0_is_false_while_a_load_is_under_way() {
+        let flags = LoadingFlags {
+            active: true,
+            ..LoadingFlags::default()
+        };
+        assert!(!flags.is_finished());
+    }
+
+    /// `IsFinished` 0x006C51E0: the active byte clear answers true, the default before any load included.
+    #[test]
+    fn is_finished_0x006c51e0_is_true_once_the_active_byte_is_clear() {
+        assert!(LoadingFlags::default().is_finished());
+        let mut flags = LoadingFlags {
+            active: true,
+            ..LoadingFlags::default()
+        };
+        flags.active = false;
+        assert!(flags.is_finished());
+    }
+
+    /// `IsFinished` 0x006C51E0 reads only [EAX+4]: the interruptible (+0xC4) and LOD (+0xC7) bytes leave its answer.
+    #[test]
+    fn is_finished_0x006c51e0_reads_only_the_active_byte() {
+        for active in [false, true] {
+            for interruptible in [false, true] {
+                for update_lod in [false, true] {
+                    let flags = LoadingFlags {
+                        active,
+                        interruptible,
+                        update_lod,
+                    };
+                    assert_eq!(flags.is_finished(), !active);
+                }
+            }
+        }
+    }
+
     #[test]
     fn the_loading_flags_and_the_focus_distance() {
         let mut flags = LoadingFlags::default();
