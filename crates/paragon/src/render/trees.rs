@@ -29,7 +29,7 @@ use crate::render::material::{
     BILLBOARD_IMAGES, DaoTree, DaoTreeParams, TreePart,
 };
 use crate::render::render_path::{AreaLook, PathCamera, PathMaterials, Vanilla};
-use crate::vector::ToCore;
+use crate::vector::{ToCore, ToGlam};
 use bevy::asset::RenderAssetUsages;
 use bevy::camera::visibility::VisibilitySystems;
 use bevy::mesh::{Indices, MeshTag, PrimitiveTopology};
@@ -41,8 +41,8 @@ use bevy::render::render_resource::{
 use daolib_sys::{Index, LevelLayout, Room};
 use paragon_core::math::angle::degrees_to_radians;
 use paragon_core::tree_lod::{
-    ALPHA_REF_SCALE, billboard_weight, cut_alpha, draw_leaf_instance_alpha_ref, lod_distances, lod_factor, lod_size,
-    lod_tag, wind_offset, wind_tag,
+    ALPHA_REF_SCALE, billboard_weight, build_tree_forests, cut_alpha, draw_leaf_instance_alpha_ref, lod_distances,
+    lod_factor, lod_size, lod_tag, wind_offset, wind_tag,
 };
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -1090,11 +1090,10 @@ pub fn spawn(
     look: &AreaLook,
     mut assets: TreeAssets,
 ) -> Vec<daolib_sys::TreeActor> {
-    let placed: Vec<(Vec3, Quat, daolib_sys::PlacedTree)> = rooms
+    let placed: Vec<([f32; 3], [f32; 4], daolib_sys::PlacedTree)> = rooms
         .iter()
         .flat_map(|(_, room)| {
             let (at, turn) = room.transform();
-            let (at, turn) = (Vec3::from_array(at), Quat::from_array(turn).normalize());
             room.trees().into_iter().map(move |tree| (at, turn, tree))
         })
         .collect();
@@ -1197,10 +1196,15 @@ pub fn spawn(
     for (room_at, room_turn, tree) in &placed {
         let Some(name) = file(tree.tree) else { continue };
         let Some(tree_parts) = parts.get(&name) else { continue };
-        // 0x005CBF21: the room's place plus its turn of the tree's; the heading of node ⊗ room,
-        // atan2(-2(xy - wz), 1 - 2(x² + z²)): where the tree's y axis points, about Z.
-        let at = *room_at + *room_turn * Vec3::from_array(tree.at);
-        let q = *room_turn * Quat::from_array(tree.turn).normalize();
+        // Core's build_tree_forests (0x005CBF21): the room's place plus its turn of the tree's, and node ⊗ room; the
+        // heading of that, atan2(-2(xy - wz), 1 - 2(x² + z²)): where the tree's y axis points, about Z.
+        let (at, q) = build_tree_forests(
+            paragon_core::math::Vec3::from_array(*room_at),
+            paragon_core::math::Quat::from_array(*room_turn),
+            paragon_core::math::Vec3::from_array(tree.at),
+            paragon_core::math::Quat::from_array(tree.turn),
+        );
+        let (at, q) = (at.glam(), q.glam());
         let heading = (-2.0 * (q.x * q.y - q.w * q.z)).atan2(1.0 - 2.0 * (q.x * q.x + q.z * q.z));
         let transform = Transform {
             translation: at,

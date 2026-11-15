@@ -9,7 +9,17 @@
 //! light weight and the wind slot's tag (moved from the app's render/trees.rs, #392).
 
 use crate::GameMode;
-use crate::math::Vec3;
+use crate::math::{Quat, Vec3};
+
+/// `EC::CExteriorChunk::BuildTreeForests` (0x005CBDE0), a tree node's place: where a room's tree node (`at`, `turn`, the
+/// node's +0x10 and +0x20) is put in the world by its room's place and turn (the chunk's +0x20 and +0x30). The position
+/// is the room's place plus the room's turn of the node's (`Quaternion::RotateVector` 0x004CB6D0 at 0x005CBF50, added at
+/// 0x005CBF65) and the orientation the node's turn times the room's (`Quaternion::Multiply` 0x004CB640 at 0x005CBF6E,
+/// the node's first, as `Multiply(out, node, room)`), what the instance's `SetPosition` (0x005CBF98) and `SetOrientation`
+/// (0x005CBFA4) are given. Neither turn is normalised: the exe takes them as the file gives them.
+pub fn build_tree_forests(room_at: Vec3, room_turn: Quat, at: Vec3, turn: Quat) -> (Vec3, Quat) {
+    (room_at + room_turn.rotate(at), turn * room_turn)
+}
 
 /// What the camera's fov turns into: 60 degrees in radians, the double at 0x00AF70A8.
 const SIXTY_DEGREES: f64 = 1.047_196_745_872_497_6;
@@ -400,5 +410,72 @@ mod tests {
             assert_eq!((tag >> 16) & 7, 2); // 7 % 5
             assert_eq!((tag >> 19) & 7, 1); // 13 % 6
         }
+    }
+
+    fn near(a: Vec3, b: Vec3) -> bool {
+        (a - b).length() < 1e-5
+    }
+
+    fn near_quat(a: Quat, b: Quat) -> bool {
+        a.to_array().iter().zip(b.to_array()).all(|(x, y)| (x - y).abs() < 1e-5)
+    }
+
+    /// 0x005CBF50 and 0x005CBF65: the node's place turned by the room's turn, plus the room's place. A quarter turn about Z
+    /// takes (1, 0, 0) to (0, 1, 0).
+    #[test]
+    fn build_tree_forests_0x005cbde0_places_the_node_by_the_rooms_turn_and_place() {
+        let s = std::f32::consts::FRAC_1_SQRT_2;
+        let (at, _) = build_tree_forests(
+            Vec3::new(10.0, 20.0, 30.0),
+            Quat::from_xyzw(0.0, 0.0, s, s),
+            Vec3::new(1.0, 0.0, 0.0),
+            Quat::IDENTITY,
+        );
+        assert!(near(at, Vec3::new(10.0, 21.0, 30.0)), "{at:?}");
+    }
+
+    /// 0x005CBF6E: `Multiply(out, node, room)`, the node's turn times the room's. A quarter turn about Z (the node) times a
+    /// quarter turn about X (the room) is (0.5, 0.5, 0.5, 0.5); the room's times the node's would be (0.5, -0.5, 0.5, 0.5).
+    #[test]
+    fn build_tree_forests_0x005cbde0_orients_the_node_by_its_turn_times_the_rooms() {
+        let s = std::f32::consts::FRAC_1_SQRT_2;
+        let room = Quat::from_xyzw(s, 0.0, 0.0, s);
+        let node = Quat::from_xyzw(0.0, 0.0, s, s);
+        let (_, turn) = build_tree_forests(Vec3::ZERO, room, Vec3::ZERO, node);
+        assert!(near_quat(turn, Quat::from_xyzw(0.5, 0.5, 0.5, 0.5)), "{turn:?}");
+        assert!(!near_quat(turn, Quat::from_xyzw(0.5, -0.5, 0.5, 0.5)));
+    }
+
+    /// Neither turn is normalised: a room turn of (0, 0, 1, 1), a quarter turn about Z of squared length 2, takes (1, 0, 0) to
+    /// (-1, 2, 0) through RotateVector's matrix (0x004CB6D0), not to (0, 1, 0); a node turn of (0, 0, 1, 1) under the
+    /// identity room stays (0, 0, 1, 1).
+    #[test]
+    fn build_tree_forests_0x005cbde0_takes_the_turns_as_given() {
+        let long = Quat::from_xyzw(0.0, 0.0, 1.0, 1.0);
+        let (at, _) = build_tree_forests(Vec3::ZERO, long, Vec3::new(1.0, 0.0, 0.0), Quat::IDENTITY);
+        assert!(near(at, Vec3::new(-1.0, 2.0, 0.0)), "{at:?}");
+        let (_, turn) = build_tree_forests(Vec3::ZERO, Quat::IDENTITY, Vec3::ZERO, long);
+        assert!(near_quat(turn, long), "{turn:?}");
+    }
+
+    /// With the room at the origin and unturned, the node keeps its own place and turn.
+    #[test]
+    fn build_tree_forests_0x005cbde0_an_identity_room_leaves_the_node_as_it_is() {
+        let at = Vec3::new(3.0, -4.0, 5.0);
+        let turn = Quat::from_xyzw(0.1, 0.2, 0.3, 0.9);
+        let (placed, turned) = build_tree_forests(Vec3::ZERO, Quat::IDENTITY, at, turn);
+        assert!(near(placed, at));
+        assert!(near_quat(turned, turn));
+    }
+
+    /// 0x005CBFB7: every instance's offset is rand() % 100 drawn right after its constructor reseeded the generator with the
+    /// time (0x00531E33), so the second value of the generator seeded by the second: the same for every instance of one second.
+    #[test]
+    fn build_tree_forests_0x005cbde0_the_wind_offset_is_the_seconds_second_rand_mod_100() {
+        for seconds in [0u32, 1, 1_700_000_000] {
+            assert_eq!(wind_offset(seconds), msvc_rand(seconds, 2) % 100);
+            assert!(wind_offset(seconds) < 100);
+        }
+        assert_eq!(wind_offset(1), 67);
     }
 }
