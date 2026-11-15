@@ -425,6 +425,34 @@ mod tests {
         }
     }
 
+    /// `RemoveAbility` 0x0071EF73: a held item ability taken as a whole tells the creature, ABILITY_ACQUIRED with ints
+    /// (-1, ability) (`QueueAbilityAcquiredEvent(ability, -1, -1)` 0x0071A450); mode 2 (0x0071EF66) skips the event and the
+    /// erase, so the creature still holds the ability.
+    #[test]
+    fn remove_ability_0x0071ef00_tells_of_an_item_ability_taken_as_a_whole() {
+        let (mut world, hero, ..) = party();
+        let it = item(&mut world, "pot", POULTICE);
+        on_item_added(&mut world, it);
+        let lost = |w: &World| {
+            w.pending_events()
+                .into_iter()
+                .filter(|(to, q)| {
+                    *to == hero && q.event.kind == ABILITY_ACQUIRED && q.event.ints.first() == Some(&LOST)
+                })
+                .map(|(_, q)| q.event.ints.clone())
+                .collect::<Vec<_>>()
+        };
+        remove_ability(&mut world, hero, POULTICE, "pot", Removal::Instance);
+        assert!(lost(&world).is_empty(), "mode 2: no event");
+        assert!(
+            world.get(hero).unwrap().abilities.contains(&POULTICE),
+            "mode 2: still held"
+        );
+        remove_ability(&mut world, hero, POULTICE, "pot", Removal::Whole);
+        assert_eq!(lost(&world), [vec![-1, POULTICE]]);
+        assert!(!world.get(hero).unwrap().abilities.contains(&POULTICE));
+    }
+
     #[test]
     fn an_item_without_an_ability_makes_none() {
         let (mut world, hero, ..) = party();

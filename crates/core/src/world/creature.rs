@@ -1748,6 +1748,146 @@ mod tests {
         assert_eq!(w.get(c).unwrap().creature.tree_counts.get("tree_a"), Some(&2));
     }
 
+    /// The script's RemoveAbility (254, the native 0x00669AB0 calling `RemoveAbility` 0x0071EF00 at 0x00669BA2, mode 3) of
+    /// `ability` on `o`, with [`AddRows`].
+    fn remove(w: &mut World, o: u32, ability: i32) {
+        use crate::vm::machine::{Machine, Op, Script};
+        let ops = vec![
+            Op::Const(I(ability)),
+            Op::Const(O(o)),
+            Op::Action {
+                command: crate::vm::commands::REMOVE_ABILITY,
+                args: 2,
+            },
+            Op::Retn,
+        ];
+        let script = std::sync::Arc::new(Script::assemble("t", ops));
+        let mut f = crate::vm::functions::Functions::new(w);
+        f.data = Some(&AddRows);
+        Machine::default().run(&script, &mut f).unwrap();
+    }
+
+    /// A use of `ability` put at the back of `o`'s queue.
+    fn queue_use(w: &mut World, o: u32, ability: i32) {
+        w.add_command(
+            o,
+            crate::commands::CommandData {
+                kind: crate::commands::USE_ABILITY,
+                ints: vec![ability],
+                ..crate::commands::CommandData::default()
+            },
+        );
+    }
+
+    /// The abilities of `o`'s queued uses, in order.
+    fn queued_uses(w: &World, o: u32) -> Vec<i32> {
+        w.get(o)
+            .unwrap()
+            .commands
+            .iter()
+            .filter(|c| c.kind == crate::commands::USE_ABILITY)
+            .filter_map(|c| c.ints.first().copied())
+            .collect()
+    }
+
+    /// `o` given party data, with `slots` ((bar, slot), ability) on its bars; the current bar's number.
+    fn with_slots(w: &mut World, o: u32, slots: &[((i32, i32), i32)]) -> i32 {
+        crate::interface::quickbar::ensure_party_data(w, o);
+        let bar = w.interface.quickbars.get_mut(&o).unwrap();
+        for &(at, ability) in slots {
+            bar.slots
+                .insert(at, crate::interface::quickbar::QuickSlot::ability(ability));
+        }
+        bar.current
+    }
+
+    /// The (bar, slot)s of `o`'s quickbars that hold `ability`, sorted.
+    fn slots_of(w: &World, o: u32, ability: i32) -> Vec<(i32, i32)> {
+        let mut at: Vec<(i32, i32)> = w.interface.quickbars[&o]
+            .slots
+            .iter()
+            .filter(|(_, s)| s.ability == ability)
+            .map(|(k, _)| *k)
+            .collect();
+        at.sort_unstable();
+        at
+    }
+
+    /// `RemoveAbility` 0x0071EF5B: an ability the creature does not hold returns before everything: the held ones, the
+    /// trees, the quickbar's slots and the queued uses are as they were.
+    #[test]
+    fn remove_ability_0x0071ef00_changes_nothing_for_an_ability_not_held() {
+        let mut w = World::default();
+        let c = stranger(&mut w);
+        add(&mut w, c, 10);
+        let current = with_slots(&mut w, c, &[((0, 1), 11)]);
+        assert_eq!(current, 0);
+        queue_use(&mut w, c, 11);
+        let orders = tree_orders(&w, c);
+        remove(&mut w, c, 11);
+        assert_eq!(held(&w, c), [10]);
+        assert_eq!(tree_orders(&w, c), orders);
+        assert_eq!(slots_of(&w, c, 11), [(0, 1)]);
+        assert_eq!(queued_uses(&w, c), [11]);
+    }
+
+    /// `RemoveAbility` 0x0071EFD5 (`VectorRemoveValue` 0x004E9640): a held ability leaves the list, the others keeping
+    /// their order.
+    #[test]
+    fn remove_ability_0x0071ef00_takes_a_held_ability_out_keeping_the_others_order() {
+        let mut w = World::default();
+        let c = stranger(&mut w);
+        for a in [10, 11, 100_051] {
+            add(&mut w, c, a);
+        }
+        remove(&mut w, c, 11);
+        assert_eq!(held(&w, c), [10, 100_051]);
+    }
+
+    /// `RemoveAbility` mode 3 (the script's): `PartyData::RemoveAbility` 0x0062CF60 runs `RemoveQuickslotsFor` 0x0062BFA0 for
+    /// an ability not an item's: the current bar's slots of the ability are emptied; its slots on another bar and the
+    /// current bar's slots of other abilities stay.
+    #[test]
+    fn remove_ability_0x0071ef00_empties_the_current_bars_slots_of_the_ability() {
+        let mut w = World::default();
+        let c = stranger(&mut w);
+        add(&mut w, c, 10);
+        add(&mut w, c, 11);
+        let current = with_slots(&mut w, c, &[((0, 0), 10), ((0, 2), 10), ((0, 1), 11), ((3, 0), 10)]);
+        assert_eq!(current, 0);
+        remove(&mut w, c, 10);
+        assert_eq!(slots_of(&w, c, 10), [(3, 0)], "another bar's slot stays");
+        assert_eq!(slots_of(&w, c, 11), [(0, 1)]);
+    }
+
+    /// `RemoveAbility` 0x0071F12C (`RemoveQueuedAbilityCommands` 0x0071E0D0): the queued uses of a held ability go, the
+    /// uses of other abilities stay in their order.
+    #[test]
+    fn remove_ability_0x0071ef00_drops_the_abilitys_queued_uses() {
+        let mut w = World::default();
+        let c = stranger(&mut w);
+        add(&mut w, c, 10);
+        add(&mut w, c, 11);
+        for a in [10, 11, 10, 100_051] {
+            queue_use(&mut w, c, a);
+        }
+        remove(&mut w, c, 10);
+        assert_eq!(queued_uses(&w, c), [11, 100_051]);
+    }
+
+    /// `RemoveAbility`'s erase (0x0071EFD5) then `AddAbility`'s append (0x0076B540): an ability given back goes after the
+    /// others, not to its old place.
+    #[test]
+    fn remove_ability_0x0071ef00_an_ability_given_back_goes_last() {
+        let mut w = World::default();
+        let c = stranger(&mut w);
+        add(&mut w, c, 10);
+        add(&mut w, c, 11);
+        remove(&mut w, c, 10);
+        add(&mut w, c, 10);
+        assert_eq!(held(&w, c), [11, 10]);
+    }
+
     /// `CCCreature::GetAppearanceHasTurnAttacks` 0x006A8AA0: an appearance row whose `HasTurnAttacks` is set answers true.
     #[test]
     fn get_appearance_has_turn_attacks_0x006a8aa0_a_set_flag_answers_true() {
