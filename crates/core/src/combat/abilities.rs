@@ -144,7 +144,7 @@ impl<'a> IntoIterator for &'a Abilities {
 
 /// `CCCreatureStats::LoadFromStruct` (0x0071EDC0): the abilities and modes a save gives a creature's stats. The ability
 /// lists are read by type, 1 to 3 (the field ids at 0x00B17490, one per type; type 4's enable byte at 0x00B174A3 is 0,
-/// so an item's ability is not read), so `talents`, then `spells`, then `skills`. Each element goes to `AddAbility(ability,
+/// so the `JZ` at 0x0071EE0E passes over the items' list), so `talents`, then `spells`, then `skills`. Each element goes to `AddAbility(ability,
 /// type, -1)` (0x0071EE48), which keeps it in its own abi_base type's vector, once, and keeps none that has no abi_base
 /// row or whose type is 0 (`AddAbility`'s `JZ` at 0x0071EB07: a save made with content the install has no more); with no
 /// tables at hand the row is not asked for, as the script's AddAbility. The creature's `CCCreature::Load`
