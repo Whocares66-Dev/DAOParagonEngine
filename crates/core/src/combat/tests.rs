@@ -2436,6 +2436,156 @@ fn ability_lists_by_type_and_cooldown() {
     assert_eq!(list(&mut w, 0, 1), [Value::Array(INTS, vec![])]);
 }
 
+/// abi_base's AbilityType for `GetAbilityList`'s tests: 10 to 12 talents (1), 20 and 21 spells (2), 50 a skill (3), 30
+/// an item's (4), 40 a type 9; any other no row.
+struct AbilityTypes;
+
+impl crate::world::game::Data for AbilityTypes {
+    fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+        let kind = match row {
+            10..=12 => 1,
+            20 | 21 => 2,
+            50 => 3,
+            30 => 4,
+            40 => 9,
+            _ => return None,
+        };
+        (table == 1 && column == "AbilityType").then_some(kind)
+    }
+    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+        None
+    }
+    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+        None
+    }
+}
+
+/// A creature with the party's data (GetStats is 0 without it, 0x00673144) holding `held`, in that order.
+fn ability_holder(w: &mut World, held: &[i32]) -> u32 {
+    let c = creature(w);
+    w.get_mut(c).unwrap().abilities.extend(held.iter().copied());
+    w.interface.quickbars.insert(c, Default::default());
+    c
+}
+
+/// GetAbilityList(c, kind, cooling) through the script command (0x00673080 over 0x0071D920): the ints answered.
+fn ability_list(w: &mut World, c: u32, kind: i32, cooling: i32) -> Vec<i32> {
+    let script = Arc::new(Script::assemble(
+        "test",
+        vec![
+            Op::Const(I(cooling)),
+            Op::Const(I(kind)),
+            Op::Const(O(c)),
+            Op::Action {
+                command: GET_ABILITY_LIST,
+                args: 3,
+            },
+            Op::Retn,
+        ],
+    ));
+    let mut machine = Machine::default();
+    let mut f = Functions::new(w);
+    f.data = Some(&AbilityTypes);
+    machine.run(&script, &mut f).unwrap();
+    match machine.stack() {
+        [Value::Array(INTS, v)] => v
+            .iter()
+            .map(|x| match x {
+                Value::Int(i) => *i,
+                other => panic!("not an int: {other:?}"),
+            })
+            .collect(),
+        other => panic!("not an int array: {other:?}"),
+    }
+}
+
+fn cool(w: &mut World, c: u32, ability: i32, seconds: f32, tag: &str) {
+    call(
+        w,
+        c,
+        SET_COOLDOWN,
+        &[O(c), I(ability), F(seconds), Value::String(tag.into())],
+    );
+}
+
+/// `GetAbilityList` (0x0071D920) type 0: the vectors of types 1, 2 and 3 appended in turn (0x0071D985 to 0x0071D9A6),
+/// each in the order given; the item's ability (type 4) is not among them.
+#[test]
+fn get_ability_list_0x0071d920_type_0_is_talents_then_spells_then_skills() {
+    let mut w = World::default();
+    let c = ability_holder(&mut w, &[21, 50, 12, 30, 20, 10]);
+    assert_eq!(ability_list(&mut w, c, 0, 0), [12, 10, 21, 20, 50]);
+}
+
+/// `GetAbilityList` (0x0071D920) type 1, 2 or 3: that type's vector alone, in its order (0x0071D973 to 0x0071D97E).
+#[test]
+fn get_ability_list_0x0071d920_types_1_to_3_are_their_own_vector() {
+    let mut w = World::default();
+    let c = ability_holder(&mut w, &[21, 50, 12, 30, 20, 10]);
+    assert_eq!(ability_list(&mut w, c, 1, 0), [12, 10]);
+    assert_eq!(ability_list(&mut w, c, 2, 0), [21, 20]);
+    assert_eq!(ability_list(&mut w, c, 3, 0), [50]);
+}
+
+/// `GetAbilityList` (0x0071D920): type 4 (0x0071D95E), a negative type or one above 4 (0x0071D96E) lists nothing, the
+/// cooldown filter or not, even where the creature holds an item ability cooling down.
+#[test]
+fn get_ability_list_0x0071d920_type_4_or_out_of_range_lists_nothing() {
+    let mut w = World::default();
+    let c = ability_holder(&mut w, &[10, 20, 30, 50]);
+    cool(&mut w, c, 30, 5.0, "");
+    cool(&mut w, c, 10, 5.0, "");
+    for kind in [4, -1, 5, 9] {
+        for cooling in [0, 1] {
+            assert!(
+                ability_list(&mut w, c, kind, cooling).is_empty(),
+                "type {kind}, filter {cooling}"
+            );
+        }
+    }
+}
+
+/// `GetAbilityVector` (0x007199D0) gives a type outside 1 to 4 the talents' vector, which `AddAbility` filed it in: an
+/// ability of abi_base type 9 is listed with the talents, by type 0 and by type 1. One with no row is in no vector.
+#[test]
+fn get_ability_list_0x0071d920_an_odd_type_is_listed_with_the_talents() {
+    let mut w = World::default();
+    let c = ability_holder(&mut w, &[10, 40, 99, 20]);
+    assert_eq!(ability_list(&mut w, c, 1, 0), [10, 40]);
+    assert_eq!(ability_list(&mut w, c, 0, 0), [10, 40, 20]);
+}
+
+/// The cooldown filter (`ForScript_GetRemainingCooldown(ability, "")` 0x0071DA35, kept where above 0, 0x0071DA46): an
+/// ability with no entry, one whose time is up, and one cooling only under another tag are taken out; one cooling under
+/// the empty tag stays.
+#[test]
+fn get_ability_list_0x0071d920_filter_keeps_only_those_cooling_under_the_empty_tag() {
+    let mut w = World::default();
+    let c = ability_holder(&mut w, &[10, 11, 12, 20, 21]);
+    cool(&mut w, c, 10, 10.0, "");
+    cool(&mut w, c, 12, 10.0, "potion");
+    cool(&mut w, c, 20, 5.0, "");
+    cool(&mut w, c, 21, 10.0, "");
+    w.now = 5.0;
+    assert_eq!(ability_list(&mut w, c, 0, 1), [10, 21]);
+    assert_eq!(
+        ability_list(&mut w, c, 0, 0),
+        [10, 11, 12, 20, 21],
+        "without the filter, all"
+    );
+}
+
+/// The filter walks from the end and takes an ability out by moving the last into its place (`SwapRemoveAt`
+/// 0x0071D580): from [10, 11, 12] with 11 and 12 cooling, 12 and 11 are kept, then 10 goes and 12 takes its place.
+#[test]
+fn get_ability_list_0x0071d920_filter_leaves_the_swap_removals_order() {
+    let mut w = World::default();
+    let c = ability_holder(&mut w, &[10, 11, 12]);
+    cool(&mut w, c, 11, 5.0, "");
+    cool(&mut w, c, 12, 5.0, "");
+    assert_eq!(ability_list(&mut w, c, 1, 1), [12, 11]);
+}
+
 /// `SwapRemoveAt` (0x0071D580) of the last index copies the last onto itself and shrinks the list by one
 /// (0x0071D5FF-0x0071D61F): GetAbilityList's cooldown walk from the end drops a last that is not cooling and leaves the
 /// rest in their order.
