@@ -1151,7 +1151,9 @@ impl Functions<'_> {
         }
         self.take_item(item);
         self.add_item(item, to);
-        true
+        // The move's answer is the add's (`TryAddItem`'s record copied at 0x00762B06): not done where `Add` (0x00762240)
+        // refused the rest of an item merged in part, which is then in no holder.
+        !self.item(item).is_some_and(|i| i.owner == OBJECT_INVALID)
     }
 
     /// `body` run with the bits `bits` or'd into the global item flags, which are put back after.
@@ -1169,9 +1171,15 @@ impl Functions<'_> {
     /// to 0x00763390, ItemPossessor::OnItemAdded, which raises it; DAOLib dev/ITEMS.md,
     /// "Copper made by it"; the absence of the raise is [I]); an item merging whole onto stacks is gone the same way,
     /// the owner's OnItemAdded told of the stack that took the last of it (0x00762589: the event's item, the party's
-    /// newly-acquired mark and ability are that stack's; what does not fit is placed); a recipe into an Inventory is learnt and deleted
-    /// (`learn_recipe`); else it is placed, the event raised. Answers whether an item was placed or merged (true),
-    /// false when it was consumed as money or a recipe.
+    /// newly-acquired mark and ability are that stack's; what does not fit is placed, unless the list has no room for one
+    /// more entry: the rest is then refused, left in no holder, and the owner told nothing); a recipe into an Inventory is
+    /// learnt and deleted (`learn_recipe`); else it is placed, the event raised. Answers whether an item was placed or
+    /// merged (true), false when it was consumed as money or a recipe, or its rest refused.
+    ///
+    /// Of `ItemLocation::Add` not here: the occupant put out of a slot (0x007624EB to 0x00762539) is the equipment's
+    /// (`Self::displace`), a list inserts; the refused rest is also pushed on the move's list of items left over (+0x20,
+    /// `TryAddItem` 0x007620D7), which is the callers' to read; the room asked for a plot item's or copper's rest is the
+    /// backpack's exemption (`Self::can_add`), their own lists' limit (+0x28) not being kept.
     pub(crate) fn add_item(&mut self, item: u32, to: u32) -> bool {
         if self.learn_recipe(item, to) {
             return false;
@@ -1188,6 +1196,14 @@ impl Functions<'_> {
         }
         let merged = self.merge_onto(to, item);
         let consumed = merged.is_some();
+        // What is left of an item merged in part goes back through `TryAddItem` (0x00762010, the CALL at 0x007623A4 with the
+        // place found anew at 0x00762379, never the filled stack's own: `ListItemLocation::SameKey` 0x007CA5C0 at 0x0076238B),
+        // whose `CanAddChecked` (0x007611A0) is asked again, now with no stack to take it: a list with no room refuses the
+        // rest, and the add answers that refusal (the jump to 0x007625AD) without reaching its tail, the owner told nothing.
+        let merged_in_part = !consumed && self.item(item).is_some_and(|i| i.stack != stack);
+        if merged_in_part && !self.can_add(to, item) {
+            return false;
+        }
         // What the owner's OnItemAdded is told of (the move's item, pushed at 0x00762589): the item placed, or the stack
         // that took the last of an item merged whole, which is destroyed before the owner is told (its slot 0x198 at
         // 0x00762354 and 0x007624B0).
@@ -3036,6 +3052,69 @@ mod tests {
         add_to(&mut w, c, plot_arriving, 0);
         assert!(w.get(plot_arriving).is_none(), "merged onto the plot stack");
         assert_eq!((size(&w, plot), size(&w, plain)), (5, 4), "the plain stack untouched");
+    }
+
+    /// A chest whose list takes one entry and holds it: a stack two short of its maximum. (world, chest, the stack).
+    fn full_chest() -> (World, u32, u32) {
+        let (mut w, chest) = chest();
+        w.get_mut(chest).unwrap().state.insert(crate::world::MAX_SLOTS, 1);
+        let held = held_stack(&mut w, chest, STACK_SIZE - 2);
+        (w, chest, held)
+    }
+
+    /// The items INVENTORY_ADDED is queued with.
+    fn added_items(w: &World) -> Vec<u32> {
+        w.pending_events()
+            .into_iter()
+            .filter(|(_, q)| q.event.kind == EVENT_INVENTORY_ADDED)
+            .flat_map(|(_, q)| q.event.objects.clone())
+            .collect()
+    }
+
+    /// What is left after a partial merge goes back through `TryAddItem` (0x007623A4), whose `CanAddChecked` (0x007611A0)
+    /// is asked again with no stack to take it: a list with no room refuses the rest. The stack stays filled, the rest is
+    /// in no holder, the move is not done, and the add's tail is not reached (0x007625AD): no INVENTORY_ADDED.
+    #[test]
+    fn item_location_add_0x00762240_a_full_list_refuses_the_rest_of_a_partial_merge() {
+        let (mut w, chest, held) = full_chest();
+        let arriving = loose_stack(&mut w, 5);
+        {
+            let mut f = Functions::new(&mut w);
+            f.data = Some(&Stacks);
+            assert!(!f.move_into(arriving, chest), "the move is not done");
+        }
+        assert_eq!((size(&w, held), size(&w, arriving)), (STACK_SIZE, 3));
+        assert_eq!(w.get(chest).unwrap().inventory, [held]);
+        assert_eq!(w.get(arriving).unwrap().item.as_ref().unwrap().owner, OBJECT_INVALID);
+        assert!(added_items(&w).is_empty(), "the owner is told nothing");
+    }
+
+    /// Flag 0x10 ([`NO_CAN_ADD`]) passes `ListItemLocation::CanAdd` (0x007CA890) at once, so the rest of a partial merge is
+    /// placed even in a full list, and the owner is told of it.
+    #[test]
+    fn item_location_add_0x00762240_flag_0x10_places_the_rest_in_a_full_list() {
+        let (mut w, chest, held) = full_chest();
+        let arriving = loose_stack(&mut w, 5);
+        add_to(&mut w, chest, arriving, 0);
+        assert_eq!((size(&w, held), size(&w, arriving)), (STACK_SIZE, 3));
+        assert_eq!(w.get(chest).unwrap().inventory.len(), 2);
+        assert_eq!(w.get(arriving).unwrap().item.as_ref().unwrap().owner, chest);
+        assert_eq!(added_items(&w), [arriving]);
+    }
+
+    /// The owner's OnItemAdded is given the move's item (pushed at 0x00762589): the stack that took the last of an item
+    /// merged whole (0x00762356, 0x007624B2), not the item destroyed; the item itself where it is placed.
+    #[test]
+    fn item_location_add_0x00762240_tells_the_owner_of_the_stack_that_took_the_item() {
+        let (mut w, chest) = chest();
+        let held = held_stack(&mut w, chest, 3);
+        let arriving = loose_stack(&mut w, 4);
+        add_to(&mut w, chest, arriving, 0);
+        assert_eq!(added_items(&w), [held]);
+        let unlike = loose_stack(&mut w, 2);
+        w.get_mut(unlike).unwrap().tag = "q".into();
+        add_to(&mut w, chest, unlike, 0);
+        assert_eq!(added_items(&w), [held, unlike]);
     }
 
     /// `CCItem::CopyFrom` (0x007589D0) of `source`, through [`Functions::copy_from`], with bitm_base given.
