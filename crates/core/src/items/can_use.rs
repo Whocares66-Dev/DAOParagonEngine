@@ -1393,6 +1393,137 @@ mod tests {
         f.creature_can_use_item(&format!("{creature} {item}")).unwrap()
     }
 
+    /// The script command CanUseItem (0x00665710) run with `cells` pushed in order (the last on top) and its two arguments:
+    /// how the run ended and the stack it left.
+    fn can_use_command(
+        world: &mut crate::world::World,
+        d: &Sheets,
+        scripts: &mut Compiled,
+        cells: &[crate::Value],
+    ) -> (bool, Vec<crate::Value>) {
+        use crate::Op;
+        let mut ops: Vec<Op> = cells.iter().cloned().map(Op::Const).collect();
+        ops.push(Op::Action {
+            command: crate::script_commands::CAN_USE_ITEM,
+            args: 2,
+        });
+        ops.push(Op::Retn);
+        let script = std::sync::Arc::new(crate::Script::assemble("test", ops));
+        let mut machine = crate::vm::machine::Machine::default();
+        let mut f = Functions::new(world);
+        f.data = Some(d);
+        f.scripts = Some(scripts);
+        let done = machine.run(&script, &mut f).is_ok();
+        (done, machine.stack().to_vec())
+    }
+
+    /// Item property 500 a restriction whose script notes "ran" on the item and lets the creature use it.
+    fn noting_restriction(d: &mut Sheets, creature: u32, item: u32) -> Compiled {
+        use crate::Op;
+        use crate::Value::{Int, Object, String as Text};
+        d.ints.insert((ITEM_PROPERTIES, "IPType", 500), RESTRICTION);
+        d.strings
+            .insert((ITEM_PROPERTIES, "ConditionScript", 500), "cond_500".into());
+        let mut ops = vec![
+            Op::Const(Int(1)),
+            Op::Const(Text(std::sync::Arc::from("ran"))),
+            Op::Const(Object(item)),
+            Op::Action {
+                command: crate::script_commands::SET_LOCAL_INT,
+                args: 3,
+            },
+        ];
+        ops.extend(set_can_use(creature, 1));
+        Compiled::default().with("cond_500", ops)
+    }
+
+    /// CanUseItem 0x00665710: the creature is popped first (StackPopObject at 0x00665726), the item second (0x0066574A), and
+    /// one int is pushed (StackPushInteger at 0x00665796), a cell under the two left as it was; the two swapped, the first
+    /// is no creature and the answer 0.
+    #[test]
+    fn can_use_item_command_0x00665710_pops_the_creature_then_the_item() {
+        use crate::Value::{Int, Object};
+        let (mut world, creature, item) = usable_world();
+        let d = sheets();
+        let mut scripts = Compiled::default();
+        assert_eq!(
+            can_use_command(&mut world, &d, &mut scripts, &[Int(42), Object(item), Object(creature)]),
+            (true, vec![Int(42), Int(1)])
+        );
+        assert_eq!(
+            can_use_command(&mut world, &d, &mut scripts, &[Object(creature), Object(item)]),
+            (true, vec![Int(0)])
+        );
+    }
+
+    /// CanUseItem 0x00665710: with a creature and an item, `ForScript_CanUseItem` (CALL 0x006AE8B0 at 0x00665782) decides: 1
+    /// when it passes, 0 when it refuses (a damaged item, a restriction whose script leaves 0); its restriction script runs.
+    #[test]
+    fn can_use_item_command_0x00665710_answers_for_script_can_use_item() {
+        use crate::Value::{Int, Object};
+        let mut d = sheets();
+        let (mut world, creature, item) = usable_world();
+        let args = [Object(item), Object(creature)];
+        assert_eq!(
+            can_use_command(&mut world, &d, &mut Compiled::default(), &args),
+            (true, vec![Int(1)])
+        );
+        item_data(&mut world, item).damaged = true;
+        assert_eq!(
+            can_use_command(&mut world, &d, &mut Compiled::default(), &args),
+            (true, vec![Int(0)])
+        );
+        item_data(&mut world, item).damaged = false;
+        let mut notes = noting_restriction(&mut d, creature, item);
+        item_data(&mut world, item).props.properties = vec![500];
+        assert_eq!(can_use_command(&mut world, &d, &mut notes, &args), (true, vec![Int(1)]));
+        assert_eq!(world.get(item).unwrap().locals.ints.get("ran").copied(), Some(1));
+        let mut refuses = Compiled::default().with("cond_500", set_can_use(creature, 0));
+        assert_eq!(
+            can_use_command(&mut world, &d, &mut refuses, &args),
+            (true, vec![Int(0)])
+        );
+    }
+
+    /// CanUseItem 0x00665710: a first object that is no creature (GetCreatureById 0x005D58C0 null: none, a placeable, the
+    /// item) or a second that is no item (GetItemById 0x005D5870 null: none, the creature) pushes 0 (ECX zeroed at
+    /// 0x00665775, JZ at 0x00665779 and 0x0066577D), the item's restriction script never run.
+    #[test]
+    fn can_use_item_command_0x00665710_answers_zero_without_a_creature_and_an_item() {
+        use crate::Value::{Int, Object};
+        let mut d = sheets();
+        let (mut world, creature, item) = usable_world();
+        let placeable = world.add(ObjectType::Placeable, "chest", "", OBJECT_INVALID, Vec3::ZERO);
+        let mut notes = noting_restriction(&mut d, creature, item);
+        item_data(&mut world, item).props.properties = vec![500];
+        for (who, what) in [
+            (OBJECT_INVALID, item),
+            (placeable, item),
+            (item, item),
+            (creature, OBJECT_INVALID),
+            (creature, creature),
+        ] {
+            assert_eq!(
+                can_use_command(&mut world, &d, &mut notes, &[Object(what), Object(who)]),
+                (true, vec![Int(0)]),
+                "{who:#x} {what:#x}"
+            );
+        }
+        assert_eq!(world.get(item).unwrap().locals.ints.get("ran"), None);
+    }
+
+    /// CanUseItem 0x00665710: with no item to pop (the second StackPopObject failing, JZ at 0x00665751) the command fails
+    /// (-0x27F at 0x0066572F) and pushes no answer.
+    #[test]
+    fn can_use_item_command_0x00665710_fails_without_an_item_and_pushes_nothing() {
+        use crate::Value::Object;
+        let (mut world, creature, _) = usable_world();
+        let d = sheets();
+        let (done, stack) = can_use_command(&mut world, &d, &mut Compiled::default(), &[Object(creature)]);
+        assert!(!done);
+        assert!(!stack.iter().any(|v| matches!(v, crate::Value::Int(_))), "{stack:?}");
+    }
+
     /// The creature's quickbar, locked or not (its party data's lock, `IsQuickbarLocked` 0x0071A1D0).
     fn give_bar(world: &mut crate::world::World, creature: u32, locked: bool) {
         let bar = crate::Quickbar {
