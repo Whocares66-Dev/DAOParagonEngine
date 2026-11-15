@@ -3405,6 +3405,78 @@ fn getareafromlocation_0x00650f90_pushes_the_locations_area_as_stored() {
     );
 }
 
+/// GetCommandIsPlayerIssued (`ScriptCommand::ISCOMMANDPLAYERISSUED` 0x00651090): the command's word at +0x10 (0x006510C0)
+/// pushed as an int: 1 for an order QueuePlayerCommand (0x0073D060) queued, 0 for a script's own.
+#[test]
+fn iscommandplayerissued_0x00651090_pushes_the_commands_player_word() {
+    use crate::vm::commands::GET_COMMAND_IS_PLAYER_ISSUED;
+    let mut w = World::default();
+    let c = creature(&mut w);
+    w.add_command(
+        c,
+        CommandData {
+            kind: WAIT,
+            ..CommandData::default()
+        },
+    );
+    let order = CommandData {
+        kind: ATTACK,
+        ..CommandData::default()
+    };
+    assert!(queue_player_command(&mut Functions::new(&mut w), c, order, false));
+    let kinds: Vec<i32> = w.get(c).unwrap().commands.iter().map(|q| q.kind).collect();
+    assert!(kinds.contains(&WAIT) && kinds.contains(&ATTACK), "{kinds:?}");
+    for (i, kind) in kinds.into_iter().enumerate() {
+        let v = call(&mut w, c, GET_COMMAND_BY_INDEX, &[O(c), I(i as i32)]).remove(0);
+        let want = i32::from(kind == ATTACK);
+        assert_eq!(
+            call(&mut w, c, GET_COMMAND_IS_PLAYER_ISSUED, &[v]),
+            [I(want)],
+            "kind {kind}"
+        );
+    }
+    // A script's command made by a constructor is not the player's.
+    let wait = call(&mut w, c, COMMAND_WAIT, &[F(1.0)]).remove(0);
+    assert_eq!(call(&mut w, c, GET_COMMAND_IS_PLAYER_ISSUED, &[wait]), [I(0)]);
+}
+
+/// GetCommandIsPlayerIssued (0x00651090): a null command (pointer 0, 0x006510BC) gives 0 (0x006510BA): GetCurrentCommand with
+/// none under way, and GetCommandByIndex past the queue, give one.
+#[test]
+fn iscommandplayerissued_0x00651090_a_null_command_gives_0() {
+    use crate::vm::commands::GET_COMMAND_IS_PLAYER_ISSUED;
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let none = call(&mut w, c, GET_CURRENT_COMMAND, &[O(c)]).remove(0);
+    assert_eq!(call(&mut w, c, GET_COMMAND_IS_PLAYER_ISSUED, &[none]), [I(0)]);
+    let past = call(&mut w, c, GET_COMMAND_BY_INDEX, &[O(c), I(5)]).remove(0);
+    assert_eq!(call(&mut w, c, GET_COMMAND_IS_PLAYER_ISSUED, &[past]), [I(0)]);
+}
+
+/// GetCommandIsPlayerIssued (0x00651090): a top cell that is not a command (StackPopEngineStructure's type check, 0x00A2F67F),
+/// a location among them, or an empty stack (0x00A2F665) fails the command (-0x27F, 0x006510AE), nothing pushed.
+#[test]
+fn iscommandplayerissued_0x00651090_fails_on_a_cell_not_a_command() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let place = call(&mut w, c, GET_LOCATION, &[O(c)]).remove(0);
+    for cells in [vec![I(9), place], vec![I(9), I(1)], vec![I(9), O(c)], vec![]] {
+        let mut ops: Vec<crate::Op> = cells.iter().cloned().map(crate::Op::Const).collect();
+        ops.push(crate::Op::Action {
+            command: crate::vm::commands::GET_COMMAND_IS_PLAYER_ISSUED,
+            args: 1,
+        });
+        ops.push(crate::Op::Retn);
+        let script = std::sync::Arc::new(crate::Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        machine.caller = c;
+        let result = machine.run(&script, &mut Functions::new(&mut w));
+        assert!(result.is_err(), "{cells:?}");
+        // A failed run puts the stack back to its start (RunLoadedScript 0x00A31DFA): no int pushed.
+        assert!(machine.stack().is_empty(), "nothing pushed: {:?}", machine.stack());
+    }
+}
+
 /// GetAreaFromLocation (0x00650F90): a top cell that is not a location (StackPopEngineStructure's type check, 0x00A2F67F),
 /// another engine structure among them, or an empty stack (0x00A2F665) fails the command (-0x27F, 0x00650FAE), nothing pushed.
 #[test]
