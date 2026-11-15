@@ -3919,6 +3919,96 @@ fn clear_enemy_threat_pushes_nothing() {
     assert!(call(&mut w, c, CLEAR_ENEMY_THREAT, &[O(p), O(a)]).is_empty());
 }
 
+/// GetThreatEnemy (0x0065A000) pops the creature (0x0065A016), then the index (0x0065A03E): the creature's own table is
+/// read, not the enemy's, at the index given.
+#[test]
+fn get_threat_enemy_pops_the_creature_then_the_index() {
+    let mut w = World::default();
+    let (c, a, b, _) = three_threats(&mut w);
+    call(&mut w, c, UPDATE_THREAT_TABLE, &[O(a), O(c), F(1.0)]);
+    assert_eq!(call(&mut w, c, GET_THREAT_ENEMY, &[O(c), I(1)]), [O(b)]);
+    assert_eq!(call(&mut w, c, GET_THREAT_ENEMY, &[O(a), I(0)]), [O(c)]);
+}
+
+/// A failed pop (0x0065A01D, 0x0065A045) answers -639 (0x0065A01F): the script fails.
+#[test]
+fn get_threat_enemy_with_a_failed_pop_aborts() {
+    let mut w = World::default();
+    let (c, _, _, _) = three_threats(&mut w);
+    for args in [vec![O(c), F(0.0)], vec![I(0), I(0)]] {
+        let mut ops: Vec<Op> = args.iter().rev().cloned().map(Op::Const).collect();
+        ops.push(Op::Action {
+            command: GET_THREAT_ENEMY,
+            args: 2,
+        });
+        ops.push(Op::Retn);
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        machine.caller = c;
+        assert!(machine.run(&script, &mut Functions::new(&mut w)).is_err());
+    }
+}
+
+/// ForScript_GetThreatEnemy (0x00740CC0) reads entry `index` (0x00740CF6): the most hated at 0, each entry's enemy in
+/// the table's order after UpdateThreatTable's sort.
+#[test]
+fn get_threat_enemy_answers_the_enemy_at_the_index() {
+    let mut w = World::default();
+    let (c, a, b, d) = three_threats(&mut w);
+    assert_eq!(call(&mut w, c, GET_THREAT_ENEMY, &[O(c), I(0)]), [O(a)]);
+    assert_eq!(call(&mut w, c, GET_THREAT_ENEMY, &[O(c), I(1)]), [O(b)]);
+    assert_eq!(call(&mut w, c, GET_THREAT_ENEMY, &[O(c), I(2)]), [O(d)]);
+    // d raised past a: the sort puts it first.
+    call(&mut w, c, UPDATE_THREAT_TABLE, &[O(c), O(d), F(10.0)]);
+    assert_eq!(call(&mut w, c, GET_THREAT_ENEMY, &[O(c), I(0)]), [O(d)]);
+}
+
+/// An index at or past the end, or negative (taken unsigned, `JNC` at 0x00740CEA), answers -1: OBJECT_INVALID.
+#[test]
+fn get_threat_enemy_out_of_range_answers_no_object() {
+    let mut w = World::default();
+    let (c, _, _, _) = three_threats(&mut w);
+    for i in [3, 4, 100, -1, i32::MIN] {
+        assert_eq!(call(&mut w, c, GET_THREAT_ENEMY, &[O(c), I(i)]), [O(OBJECT_INVALID)]);
+    }
+}
+
+/// An empty table (no storage, 0x00740CCC) answers -1 at every index, 0 too.
+#[test]
+fn get_threat_enemy_of_an_empty_table_answers_no_object() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    for i in [0, 1, -1] {
+        assert_eq!(call(&mut w, c, GET_THREAT_ENEMY, &[O(c), I(i)]), [O(OBJECT_INVALID)]);
+    }
+}
+
+/// `GetCreatureById` (0x005D58C0 at 0x0065A052) finds no creature for a placeable or no object: the answer stays the -1
+/// it starts at (0x0065A00E), OBJECT_INVALID.
+#[test]
+fn get_threat_enemy_of_anything_not_a_creature_answers_no_object() {
+    let mut w = World::default();
+    let (c, _, _, _) = three_threats(&mut w);
+    let p = w.add(ObjectType::Placeable, "p", "p", w.module(), Vec3::ZERO);
+    call(&mut w, c, UPDATE_THREAT_TABLE, &[O(p), O(c), F(5.0)]);
+    assert_eq!(call(&mut w, c, GET_THREAT_ENEMY, &[O(p), I(0)]), [O(OBJECT_INVALID)]);
+    assert_eq!(
+        call(&mut w, c, GET_THREAT_ENEMY, &[O(OBJECT_INVALID), I(0)]),
+        [O(OBJECT_INVALID)]
+    );
+}
+
+/// One object is pushed (StackPushObject at 0x0065A077), found or not, and the command succeeds.
+#[test]
+fn get_threat_enemy_pushes_one_object() {
+    let mut w = World::default();
+    let (c, a, _, _) = three_threats(&mut w);
+    let p = w.add(ObjectType::Placeable, "p", "p", w.module(), Vec3::ZERO);
+    assert_eq!(call(&mut w, c, GET_THREAT_ENEMY, &[O(c), I(0)]), [O(a)]);
+    assert_eq!(call(&mut w, c, GET_THREAT_ENEMY, &[O(c), I(9)]).len(), 1);
+    assert_eq!(call(&mut w, c, GET_THREAT_ENEMY, &[O(p), I(0)]).len(), 1);
+}
+
 #[test]
 fn tactics_counted_from_one_presets_loaded() {
     let mut w = World::default();
