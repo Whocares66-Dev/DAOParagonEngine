@@ -773,8 +773,9 @@ impl ItemRecords<'_> {
     /// `CCItem::CanStack` (0x00755CB0) on `this` with `arg`: both stack (0x00753C60), `arg`'s size is below its base
     /// item's maximum (0x00753070, table 6's column 0x39974122: that it is `StackSize` is [I]), and `this` finds them
     /// alike (CanMergeWith 0x00755A70, [`Self::can_merge_with`] says on what). It has no test of `this == arg`. `MergeStack`
-    /// (0x00755D10) calls it with `this` the stack in place and `arg` the arriving item; `FindLocationFor`
-    /// (0x007CA5E0) and `CanAdd` (0x007CA890) with `this` the arriving item and `arg` the stack in place.
+    /// (0x00755D10, `PUSH ESI` the stack in place, `MOV ECX, EBX` the arriving item), `ItemLocation::Add` (0x00762240),
+    /// `FindLocationFor` (0x007CA5E0) and `CanAdd` (0x007CA890) all call it with `this` the arriving item and `arg` the
+    /// stack in place.
     pub(crate) fn can_stack(&self, this: u32, arg: u32) -> bool {
         let (onto, item) = (this, arg);
         if !self.stacks(item) || !self.stacks(onto) {
@@ -938,7 +939,10 @@ impl Functions<'_> {
             // `Add`'s walk of the location's iterator skips the stack whose index is the item's own slot attribute
             // (+4, 0x00762240's loop): an item already in the list is never merged onto itself. `CanStack`
             // (0x00755CB0) has no such test, so it is here, where the exe has it; the item is its own cell.
-            if onto == item || !self.can_stack(onto, item) {
+            // `Add` (0x00762476..0x00762478) and `MergeStack` (0x00755D1C..0x00755D1F) alike call `CanStack` on the
+            // arriving item with the stack in place pushed: the size below its maximum is the stack's, so a full stack
+            // is passed over and a full arriving item still merges onto one with room.
+            if onto == item || !self.can_stack(item, onto) {
                 continue;
             }
             let (Some(there), Some(arriving)) = (self.item(onto), self.item(item)) else {
@@ -2378,13 +2382,16 @@ mod tests {
     /// Fixture: a base item that stacks.
     const STACKING: i32 = 2;
 
+    /// Fixture: `STACKING`'s bitm_base StackSize.
+    const STACK_SIZE: i32 = 99;
+
     /// bitm_base where `STACKING` alone stacks.
     struct Stacks;
 
     impl Data for Stacks {
         fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
             (table == BITM_BASE && column.eq_ignore_ascii_case("StackSize")).then_some(if row == STACKING {
-                99
+                STACK_SIZE
             } else {
                 1
             })
@@ -2424,6 +2431,118 @@ mod tests {
         assert_eq!(w.get(held).unwrap().item.as_ref().unwrap().stack, 5);
         assert_eq!(added(&mut w), [(party, held), (controlled, held)]);
         assert!(newly_acquired(&w, held));
+    }
+
+    /// A world with a chest in its own area: (world, chest).
+    fn chest() -> (World, u32) {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let chest = w.add(ObjectType::Placeable, "chest", "chest", area, Vec3::ZERO);
+        (w, chest)
+    }
+
+    /// A `STACKING` item of `size`, tagged "p", no one's.
+    fn loose_stack(w: &mut World, size: i32) -> u32 {
+        let i = item(w, NO_ITEM_ABILITY, "p");
+        let data = w.get_mut(i).unwrap().item.as_mut().unwrap();
+        data.base_item = STACKING;
+        data.stack = size;
+        i
+    }
+
+    /// A `STACKING` item of `size` in `holder`'s list, last.
+    fn held_stack(w: &mut World, holder: u32, size: i32) -> u32 {
+        let i = loose_stack(w, size);
+        w.get_mut(i).unwrap().item.as_mut().unwrap().owner = holder;
+        w.get_mut(holder).unwrap().inventory.push(i);
+        i
+    }
+
+    fn size(w: &World, i: u32) -> i32 {
+        w.get(i).unwrap().item.as_ref().unwrap().stack
+    }
+
+    /// `ItemLocation::Add`'s merge (0x00762240) of `item` onto `to`'s stacks, each through `MergeStack` (0x00755D10).
+    fn merge(w: &mut World, to: u32, item: u32) -> bool {
+        let mut f = Functions::new(w);
+        f.data = Some(&Stacks);
+        f.merge_onto_stacks(to, item)
+    }
+
+    /// `CanStack` is asked of the arriving item with the stack in place pushed (0x00755D1C..0x00755D1F), so its
+    /// size-below-maximum test is the stack's: an arriving item already at its maximum still fills a stack with room.
+    #[test]
+    fn merge_stack_0x00755d10_takes_a_full_arriving_item_onto_a_stack_with_room() {
+        let (mut w, chest) = chest();
+        let held = held_stack(&mut w, chest, 4);
+        let arriving = loose_stack(&mut w, STACK_SIZE);
+        assert!(!merge(&mut w, chest, arriving));
+        assert_eq!(size(&w, held), STACK_SIZE);
+        assert_eq!(size(&w, arriving), 4);
+    }
+
+    /// A stack in place at its maximum fails `CanStack` (its size not below StackSize, 0x00755CE6): it is passed over, and
+    /// the walk merges onto the next stack that has room.
+    #[test]
+    fn merge_stack_0x00755d10_passes_over_a_full_stack() {
+        let (mut w, chest) = chest();
+        let full = held_stack(&mut w, chest, STACK_SIZE);
+        let arriving = loose_stack(&mut w, 3);
+        assert!(!merge(&mut w, chest, arriving));
+        assert_eq!((size(&w, full), size(&w, arriving)), (STACK_SIZE, 3));
+        let room = held_stack(&mut w, chest, 5);
+        assert!(merge(&mut w, chest, arriving));
+        assert_eq!((size(&w, full), size(&w, room)), (STACK_SIZE, 8));
+    }
+
+    /// Items `CanStack` finds unlike (`CanMergeWith` 0x00755A70, here the tag) are not merged: both stay as they were.
+    #[test]
+    fn merge_stack_0x00755d10_leaves_items_that_do_not_stack_together() {
+        let (mut w, chest) = chest();
+        let held = held_stack(&mut w, chest, 3);
+        let arriving = loose_stack(&mut w, 4);
+        w.get_mut(arriving).unwrap().tag = "q".into();
+        assert!(!merge(&mut w, chest, arriving));
+        assert_eq!((size(&w, held), size(&w, arriving)), (3, 4));
+    }
+
+    /// An infinite stack in place (+0x650, 0x00755D2E) takes the arriving item whole and is not changed (0x00755D39).
+    #[test]
+    fn merge_stack_0x00755d10_an_infinite_stack_takes_the_item_and_stays_as_it_was() {
+        let (mut w, chest) = chest();
+        let held = held_stack(&mut w, chest, 3);
+        w.get_mut(held).unwrap().item.as_mut().unwrap().props.infinite = true;
+        let arriving = loose_stack(&mut w, 4);
+        assert!(merge(&mut w, chest, arriving));
+        assert_eq!(size(&w, held), 3);
+    }
+
+    /// Where the sum is no more than StackSize (`JLE` at 0x00755DD2) the stack becomes the sum and the item is used up.
+    #[test]
+    fn merge_stack_0x00755d10_a_stack_the_sum_fits_takes_the_item_whole() {
+        let (mut w, chest) = chest();
+        let held = held_stack(&mut w, chest, 3);
+        let arriving = loose_stack(&mut w, 4);
+        assert!(merge(&mut w, chest, arriving));
+        assert_eq!(size(&w, held), 7);
+        let exact = loose_stack(&mut w, STACK_SIZE - 7);
+        assert!(merge(&mut w, chest, exact));
+        assert_eq!(size(&w, held), STACK_SIZE);
+    }
+
+    /// Past StackSize the stack is filled to it and the arriving item keeps `sum - StackSize` (0x00755DD4..0x00755E04),
+    /// answering false: `Add`'s walk (0x00762484) goes on to the next stack with what is left.
+    #[test]
+    fn merge_stack_0x00755d10_fills_a_stack_and_leaves_the_rest_on_the_item() {
+        let (mut w, chest) = chest();
+        let first = held_stack(&mut w, chest, STACK_SIZE - 2);
+        let arriving = loose_stack(&mut w, 5);
+        assert!(!merge(&mut w, chest, arriving));
+        assert_eq!((size(&w, first), size(&w, arriving)), (STACK_SIZE, 3));
+        let second = held_stack(&mut w, chest, 1);
+        w.get_mut(first).unwrap().item.as_mut().unwrap().stack = STACK_SIZE - 1;
+        assert!(merge(&mut w, chest, arriving));
+        assert_eq!((size(&w, first), size(&w, second)), (STACK_SIZE, 3));
     }
 }
 
