@@ -3429,6 +3429,112 @@ mod codex_flag_tests {
         assert_eq!(c.pending[0].alert, Some(crate::world::codex::CodexAlert::Banner));
     }
 
+    /// `Plots::IsTutorialType` (0x0075BCF0), reached as `PlotManager::SetPlotFlag` (0x0075F7E0) reaches it: plottypes' (108,
+    /// `PUSH 0x6c` at 0x0075BD00) IsTutorial cell of the entry type's row, non-zero a tutorial type (`SETNZ AL` at 0x0075BD27),
+    /// zero or no row not one (the 0 stored at 0x0075BCF6 stands).
+    mod is_tutorial_type {
+        use super::*;
+
+        /// IsTutorial 2: a tutorial type of a value other than 1.
+        const TUTORIAL_TWO: i32 = 20;
+        /// IsTutorial 0.
+        const NOT_TUTORIAL: i32 = 21;
+        /// No row in plottypes.
+        const NO_ROW: i32 = 22;
+        /// A codex type with IsTutorial 1.
+        const CODEX_TUTORIAL: i32 = 30;
+        /// A codex type with IsTutorial 0.
+        const CODEX_PLAIN: i32 = 31;
+
+        /// plottypes as above; every string has text; a plot is named for its entry type, with one stored flag, 0.
+        struct Types;
+
+        impl Data for Types {
+            fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+                if table != PLOT_TYPES {
+                    return None;
+                }
+                match (column, row) {
+                    ("IsTutorial", TUTORIAL_TWO) => Some(2),
+                    ("IsTutorial", NOT_TUTORIAL | CODEX_PLAIN) => Some(0),
+                    ("IsTutorial", CODEX_TUTORIAL) => Some(1),
+                    ("IsCodex", CODEX_TUTORIAL | CODEX_PLAIN) => Some(1),
+                    ("IsCodex", TUTORIAL_TWO | NOT_TUTORIAL) => Some(0),
+                    _ => None,
+                }
+            }
+            fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+                None
+            }
+            fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+                None
+            }
+            fn string(&self, _: i32) -> Option<String> {
+                Some("text".into())
+            }
+            fn plot(&self, plot: &str) -> Option<Arc<PlotData>> {
+                let entry_type: i32 = plot.parse().ok()?;
+                Some(Arc::new(PlotData {
+                    guid: plot.into(),
+                    resref: plot.into(),
+                    name: 7,
+                    entry_type,
+                    flags: vec![PlotFlagData {
+                        id: 0,
+                        name: "F0".into(),
+                        journal: 9,
+                        ..PlotFlagData::default()
+                    }],
+                    ..PlotData::default()
+                }))
+            }
+        }
+
+        /// The tutorial pages after setting flag 0 of the plot of `entry_type` TRUE.
+        fn pages(entry_type: i32) -> usize {
+            let mut world = World::default();
+            let mut f = Functions::new(&mut world);
+            f.data = Some(&Types);
+            f.set_plot_flag(&entry_type.to_string(), 0, true, OBJECT_INVALID, false);
+            world.interface.tutorials.entries.len()
+        }
+
+        #[test]
+        fn a_non_zero_is_tutorial_cell_is_a_tutorial_type() {
+            assert_eq!(pages(TUTORIAL_TWO), 1);
+        }
+
+        #[test]
+        fn a_zero_is_tutorial_cell_is_not_a_tutorial_type() {
+            assert_eq!(pages(NOT_TUTORIAL), 0);
+        }
+
+        #[test]
+        fn a_type_with_no_plottypes_row_is_not_a_tutorial_type() {
+            assert_eq!(pages(NO_ROW), 0);
+        }
+
+        /// The codex path's UpdateCodexEntry (0x006F42D0) is given notify = !IsTutorialType: a tutorial codex plot's entry
+        /// raises no alert, a plain one's raises the banner (priority 0, newly unlocked).
+        #[test]
+        fn a_tutorial_codex_plot_updates_its_entry_without_notify() {
+            let alerts = |entry_type: i32| {
+                let mut world = World::default();
+                world.journal.codex = crate::world::codex::Codex::with_groups([entry_type]);
+                let resref = entry_type.to_string();
+                world.journal.codex.add_codex_entry(entry_type, &resref, 1);
+                let mut f = Functions::new(&mut world);
+                f.data = Some(&Types);
+                f.set_plot_flag(&resref, 0, true, OBJECT_INVALID, false);
+                let c = &world.journal.codex;
+                assert!(!c.groups[0].entries[0].locked, "type {entry_type} unlocks its entry");
+                c.pending.iter().map(|u| u.alert).collect::<Vec<_>>()
+            };
+            assert!(alerts(CODEX_TUTORIAL).is_empty());
+            assert_eq!(alerts(CODEX_PLAIN), [Some(crate::world::codex::CodexAlert::Banner)]);
+        }
+    }
+
     /// `Plots::SetStoredFlag` (0x0075BC40), reached as `PlotManager::SetPlotFlag` (0x0075F7E0) reaches it: flag n is bit n % 32 of
     /// word n / 32 (`AND ECX,0x1f / SHL EDX,CL` and `SHR EAX,0x5`), OR'd in for TRUE (0x0075BC5E), AND'd out for FALSE (0x0075BC64).
     mod set_stored_flag {
