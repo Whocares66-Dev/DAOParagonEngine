@@ -1712,6 +1712,245 @@ mod tests {
         }
     }
 
+    /// `ScriptCommand::APPLYEFFECTONOBJECT` (0x0065CA20): Engine_ApplyEffectOnObject.
+    mod apply_effect_on_object {
+        use super::super::{DURATION_TEMPORARY, EFFECT, TYPE_DEATH, null_effect};
+        use crate::Value::{Engine as E, Float as F, Int as I, Object as O};
+        use crate::math::Vec3;
+        use crate::script_commands::ENGINE_APPLY_EFFECT_ON_OBJECT;
+        use crate::test_support::{call, call_counted, creature, world};
+        use crate::world::creature::{is_immortal, set_immortal};
+        use crate::{EffectData, Engine, EngineData, Functions, Machine, ObjectType, Op, Script, Value, World};
+        use std::sync::Arc;
+
+        /// Fixture: an effect type with no engine handler of its own.
+        const KIND: i32 = 1000;
+
+        fn handle(w: &mut World, kind: i32) -> Value {
+            let id = w.keep(EngineData::Effect(EffectData {
+                kind,
+                ..EffectData::default()
+            }));
+            E(Engine { kind: EFFECT, id })
+        }
+
+        /// The command run with `args` by the hero: the run's result, its stack where it ran through.
+        fn run(w: &mut World, args: &[Value]) -> Result<Vec<Value>, crate::vm::machine::Error> {
+            let mut ops: Vec<Op> = args.iter().rev().cloned().map(Op::Const).collect();
+            ops.push(Op::Action {
+                command: ENGINE_APPLY_EFFECT_ON_OBJECT,
+                args: args.len() as u8,
+            });
+            ops.push(Op::Retn);
+            let script = Arc::new(Script::assemble("test", ops));
+            let mut machine = Machine::default();
+            machine.caller = w.hero();
+            machine.run(&script, &mut Functions::new(w))?;
+            Ok(machine.stack().to_vec())
+        }
+
+        /// The fixture effects on `o`, by kind.
+        fn kinds(w: &World, o: u32) -> Vec<i32> {
+            w.get(o)
+                .unwrap()
+                .effects
+                .iter()
+                .map(|e| e.kind)
+                .filter(|&k| k == KIND)
+                .collect()
+        }
+
+        /// 0x0065CA41-0x0065CAAA: the duration type, the effect, the target, the duration and the creator popped in that
+        /// order; a pop that fails (a value of another type) fails the command (0xFFFFFD81 at 0x0065CB85), nothing applied.
+        #[test]
+        fn apply_effect_on_object_0x0065ca20_a_failed_pop_fails_the_command() {
+            let (mut w, area) = world();
+            let hero = w.hero();
+            let c = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
+            let effect = handle(&mut w, KIND);
+            let good = [I(1), effect, O(c), F(0.0), O(hero), I(0)];
+            assert!(run(&mut w, &good).is_ok());
+            assert_eq!(kinds(&w, c), [KIND]);
+            for at in 0..good.len() {
+                let mut bad = good.to_vec();
+                // A string where each argument stands: no pop takes one.
+                bad[at] = Value::String(Arc::from("x"));
+                assert!(run(&mut w, &bad).is_err(), "argument {at}");
+                assert_eq!(kinds(&w, c), [KIND], "argument {at}");
+            }
+        }
+
+        /// 0x0065CAB0: the ability is popped only for more than 5 arguments; a call of 5 leaves it 0 (0x0065CA39) and leaves
+        /// the value under its arguments, while one of 6 stores the ability given.
+        #[test]
+        fn apply_effect_on_object_0x0065ca20_pops_the_ability_only_for_six_arguments() {
+            let (mut w, area) = world();
+            let hero = w.hero();
+            let c = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
+            let effect = handle(&mut w, KIND);
+            let left = call_counted(
+                &mut w,
+                hero,
+                ENGINE_APPLY_EFFECT_ON_OBJECT,
+                &[I(1), effect, O(c), F(0.0), O(hero), I(9)],
+                5,
+            );
+            assert_eq!(left, [I(9)]);
+            assert_eq!(w.get(c).unwrap().effects.last().unwrap().ability, 0);
+            let effect = handle(&mut w, KIND);
+            let left = call(
+                &mut w,
+                hero,
+                ENGINE_APPLY_EFFECT_ON_OBJECT,
+                &[I(1), effect, O(c), F(0.0), O(hero), I(9)],
+            );
+            assert!(left.is_empty());
+            assert_eq!(w.get(c).unwrap().effects.last().unwrap().ability, 9);
+        }
+
+        /// 0x0065CACF: a null effect returns 0 with nothing applied, after every argument is popped.
+        #[test]
+        fn apply_effect_on_object_0x0065ca20_a_null_effect_applies_nothing_after_the_pops() {
+            let (mut w, area) = world();
+            let hero = w.hero();
+            let c = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
+            let before = w.get(c).unwrap().effects.len();
+            let left = call_counted(
+                &mut w,
+                hero,
+                ENGINE_APPLY_EFFECT_ON_OBJECT,
+                &[I(1), null_effect(), O(c), F(0.0), O(hero), I(0), I(9)],
+                6,
+            );
+            assert_eq!(left, [I(9)]);
+            assert_eq!(w.get(c).unwrap().effects.len(), before);
+        }
+
+        /// 0x0065CAF4-0x0065CB07: a creature (6), a placeable (10) and an area of effect (12) take the effect; an item (7),
+        /// an area (which GetObjectById 0x005D5BE0 never answers) and an id of no object have it freed (0x0065CB6B).
+        #[test]
+        fn apply_effect_on_object_0x0065ca20_only_a_creature_placeable_or_area_of_effect_takes_it() {
+            let (mut w, area) = world();
+            let hero = w.hero();
+            let at = Vec3::new(1.0, 0.0, 0.0);
+            let c = creature(&mut w, area, 0, at);
+            let p = w.add(ObjectType::Placeable, "p", "p", area, at);
+            let a = w.add(ObjectType::AreaOfEffect, "a", "a", area, at);
+            let item = w.add(ObjectType::Item, "i", "i", area, at);
+            let apply = |w: &mut World, target: u32| {
+                let effect = handle(w, KIND);
+                call(
+                    w,
+                    hero,
+                    ENGINE_APPLY_EFFECT_ON_OBJECT,
+                    &[I(1), effect, O(target), F(0.0), O(hero), I(0)],
+                )
+            };
+            for taker in [c, p, a] {
+                assert!(apply(&mut w, taker).is_empty());
+                assert_eq!(kinds(&w, taker), [KIND], "{taker}");
+            }
+            for refused in [item, area] {
+                assert!(apply(&mut w, refused).is_empty());
+                assert!(!kinds(&w, refused).contains(&KIND), "{refused}");
+            }
+            let unknown = 0x7654_3210;
+            assert!(w.get(unknown).is_none());
+            assert!(apply(&mut w, unknown).is_empty());
+        }
+
+        /// 0x0065CB27 then 0x0065CB5C: a taken effect is prepared with the duration type, duration, creator and ability
+        /// popped (Prepare 0x0065C760), and is then on the target.
+        #[test]
+        fn apply_effect_on_object_0x0065ca20_prepares_the_effect_it_adds() {
+            let (mut w, area) = world();
+            let hero = w.hero();
+            let c = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
+            let effect = handle(&mut w, KIND);
+            call(
+                &mut w,
+                hero,
+                ENGINE_APPLY_EFFECT_ON_OBJECT,
+                &[I(DURATION_TEMPORARY), effect, O(c), F(2.0), O(hero), I(42)],
+            );
+            let e = w.get(c).unwrap().effects.last().cloned().unwrap();
+            assert_eq!(
+                (e.kind, e.duration_type, e.duration, e.creator, e.ability),
+                (KIND, DURATION_TEMPORARY, 2.0, hero, 42)
+            );
+        }
+
+        /// 0x0065CB34-0x0065CB52: a death effect on a taken target whose slot 0x168 answers non-zero has slot 0x16C(0)
+        /// called, a creature's (Health's minimum back to 0) and a placeable's alike, so it is mortal when the death lands.
+        #[test]
+        fn apply_effect_on_object_0x0065ca20_a_death_effect_clears_an_immortal_target() {
+            let (mut w, area) = world();
+            let hero = w.hero();
+            let at = Vec3::new(1.0, 0.0, 0.0);
+            let c = creature(&mut w, area, 0, at);
+            let p = w.add(ObjectType::Placeable, "p", "p", area, at);
+            set_immortal(&mut w, c, 1);
+            w.get_mut(p).unwrap().state.insert("immortal", 5);
+            for target in [c, p] {
+                let effect = handle(&mut w, TYPE_DEATH);
+                call(
+                    &mut w,
+                    hero,
+                    ENGINE_APPLY_EFFECT_ON_OBJECT,
+                    &[I(1), effect, O(target), F(0.0), O(hero), I(0)],
+                );
+                assert_eq!(is_immortal(&w, target), 0, "{target}");
+            }
+            assert_eq!(w.get(c).unwrap().state[crate::world::creature::HEALTH_MINIMUM], 0);
+        }
+
+        /// 0x0065CB34 `JNZ` and 0x0065CB44 `JZ`: another effect on an immortal target leaves it immortal, and a death effect
+        /// on a mortal one calls no slot 0x16C (nothing is written).
+        #[test]
+        fn apply_effect_on_object_0x0065ca20_leaves_the_immortal_flag_otherwise() {
+            let (mut w, area) = world();
+            let hero = w.hero();
+            let at = Vec3::new(1.0, 0.0, 0.0);
+            let immortal = w.add(ObjectType::Placeable, "p", "p", area, at);
+            let mortal = w.add(ObjectType::Placeable, "q", "q", area, at);
+            w.get_mut(immortal).unwrap().state.insert("immortal", 5);
+            for (target, kind) in [(immortal, KIND), (mortal, TYPE_DEATH)] {
+                let effect = handle(&mut w, kind);
+                call(
+                    &mut w,
+                    hero,
+                    ENGINE_APPLY_EFFECT_ON_OBJECT,
+                    &[I(1), effect, O(target), F(0.0), O(hero), I(0)],
+                );
+            }
+            assert_eq!(w.get(immortal).unwrap().state.get("immortal").copied(), Some(5));
+            assert_eq!(w.get(mortal).unwrap().state.get("immortal"), None);
+        }
+
+        /// 0x0065CB62, 0x0065CB7C, 0x0065CAD6: the command pushes nothing on any path that does not fail, a taken effect,
+        /// a refused target and a null effect alike.
+        #[test]
+        fn apply_effect_on_object_0x0065ca20_pushes_nothing() {
+            let (mut w, area) = world();
+            let hero = w.hero();
+            let c = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
+            let item = w.add(ObjectType::Item, "i", "i", area, Vec3::ZERO);
+            for (effect, target) in [(Some(c), c), (Some(item), item), (None, c)] {
+                let effect = match effect {
+                    Some(_) => handle(&mut w, KIND),
+                    None => null_effect(),
+                };
+                let left = call(
+                    &mut w,
+                    hero,
+                    ENGINE_APPLY_EFFECT_ON_OBJECT,
+                    &[I(1), effect, O(target), F(0.0), O(hero), I(0)],
+                );
+                assert!(left.is_empty(), "{target}");
+            }
+        }
+    }
+
     /// `ScriptCommand::APPLYEFFECTATLOCATION` (0x0065C830): Engine_ApplyEffectAtLocation.
     mod apply_effect_at_location {
         use super::super::{DURATION_TEMPORARY, EFFECT, null_effect};
