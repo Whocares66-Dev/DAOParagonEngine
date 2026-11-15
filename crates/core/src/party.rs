@@ -10905,6 +10905,92 @@ mod party_tests {
         );
     }
 
+    /// Runs SetControllable on a machine holding `stack` (its last cell on top), as the exe's handler is entered.
+    fn set_controllable_on(w: &mut crate::World, stack: &[crate::Value]) -> (Result<(), String>, Vec<crate::Value>) {
+        let mut m = crate::vm::machine::Machine::default();
+        for v in stack {
+            m.push(v.clone());
+        }
+        let r = crate::vm::machine::Host::call(&mut Functions::new(w), &mut m, SET_CONTROLLABLE, 2);
+        (r, m.stack().to_vec())
+    }
+
+    /// 0x00660FFD-0x00661023: the object is popped first, the int second; either pop failing (0x00661006) is the error, and
+    /// no creature's flag is written.
+    #[test]
+    fn setcontrollable_0x00660ff0_a_failed_pop_is_an_error_and_changes_nothing() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        // Nothing on the stack: the object's pop fails.
+        let (r, _) = set_controllable_on(&mut w, &[]);
+        assert!(r.is_err());
+        // The object alone: the int's pop fails.
+        let (r, _) = set_controllable_on(&mut w, &[O(c)]);
+        assert!(r.is_err());
+        assert!(!w.get(c).unwrap().state.contains_key("controllable"));
+        // The int on top where the object is popped first: the object's pop fails.
+        let (r, _) = set_controllable_on(&mut w, &[O(c), I(0)]);
+        assert!(r.is_err());
+        assert!(!w.get(c).unwrap().state.contains_key("controllable"));
+    }
+
+    /// 0x00661038-0x0066103D `CMP [ESP+4],0; SETNZ CL`: any non-zero int (-1, 2) makes the creature controllable, 0 does not.
+    #[test]
+    fn setcontrollable_0x00660ff0_any_non_zero_int_is_controllable() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        let hero = w.hero();
+        for v in [-1, 2, 1] {
+            call(&mut w, hero, SET_CONTROLLABLE, &[O(c), I(0)]);
+            assert_eq!(w.get(c).unwrap().state["controllable"], 0);
+            call(&mut w, hero, SET_CONTROLLABLE, &[O(c), I(v)]);
+            assert_eq!(w.get(c).unwrap().state["controllable"], 1, "int {v}");
+        }
+    }
+
+    /// 0x0066102F-0x00661036: GetCreatureById finds no creature for a placeable or OBJECT_INVALID; nothing is written and the
+    /// command still succeeds.
+    #[test]
+    fn setcontrollable_0x00660ff0_no_creature_does_nothing_and_succeeds() {
+        let (mut w, area) = world();
+        let door = w.add(ObjectType::Placeable, "door", "", area, Vec3::ZERO);
+        let (r, _) = set_controllable_on(&mut w, &[I(0), O(door)]);
+        assert_eq!(r, Ok(()));
+        assert!(!w.get(door).unwrap().state.contains_key("controllable"));
+        let (r, _) = set_controllable_on(&mut w, &[I(1), O(OBJECT_INVALID)]);
+        assert_eq!(r, Ok(()));
+    }
+
+    /// 0x00661043: made uncontrollable, the controlled creature is deselected and the first living controllable member of the
+    /// active party is selected (0x006A5F40); made controllable, only the flag changes and the selection stays.
+    #[test]
+    fn setcontrollable_0x00660ff0_uncontrollable_hands_control_on_controllable_only_sets_the_flag() {
+        let (mut w, members) = party_of(1, Vec3::new(0.0, -2.0, 0.0));
+        let hero = w.hero();
+        w.party_state.selection.clear();
+        super::set_selection(&mut w, members[0], true);
+        assert_eq!(crate::controlled(&w), members[0]);
+        call(&mut w, hero, SET_CONTROLLABLE, &[O(members[0]), I(1)]);
+        assert_eq!(selection(&w), vec![members[0]], "controllable: the selection stays");
+        call(&mut w, hero, SET_CONTROLLABLE, &[O(members[0]), I(0)]);
+        assert_eq!(w.get(members[0]).unwrap().state["controllable"], 0);
+        assert_eq!(crate::controlled(&w), hero);
+    }
+
+    /// 0x00661048 `XOR EAX,EAX`: once both values are popped the command answers 0 and pushes nothing, creature or not.
+    #[test]
+    fn setcontrollable_0x00660ff0_returns_success_and_pushes_nothing() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        let door = w.add(ObjectType::Placeable, "door", "", area, Vec3::ZERO);
+        let (r, stack) = set_controllable_on(&mut w, &[I(1), O(c)]);
+        assert_eq!(r, Ok(()));
+        assert!(stack.is_empty());
+        let (r, stack) = set_controllable_on(&mut w, &[I(1), O(door)]);
+        assert_eq!(r, Ok(()));
+        assert!(stack.is_empty());
+    }
+
     /// `CCParty::UpdateMemberGuiStats` 0x0062FD60, 0x0062FE98 and 0x0062FEBB: the Money attribute's change byte, set by any
     /// write (a write of the same value too), queues EVENT_TYPE_PARTY_MONEY_CHANGED once per pass however many members are
     /// walked; a pass with no write queues none.
