@@ -515,6 +515,65 @@ mod tests {
         );
     }
 
+    /// `CreateEffect` (0x0079E8A0) given no crust target stores the descriptor's object (+4) as the owner (0x0079E97D),
+    /// whatever the row and whether or not the client finds the object.
+    #[test]
+    fn create_effect_0x0079e8a0_keeps_the_descriptors_object_as_owner() {
+        for crust in [false, true] {
+            for model in [None, Some(WEARER), Some(OTHER)] {
+                let e = EffectObjects::create(ITEM, crust, model);
+                assert_eq!(e.owner, Some(ITEM), "crust {crust}, model {model:?}");
+            }
+        }
+    }
+
+    /// 0x0079E94A: a row that is no crust never asks the owner's slot 0x10C, so it has no crust target even on an owner
+    /// found with a model of its own.
+    #[test]
+    fn create_effect_0x0079e8a0_a_row_that_is_no_crust_has_no_target_on_an_owner_found() {
+        let e = EffectObjects::create(WEARER, false, model_object_id(WEARER, ModelOf::Own));
+        assert_eq!(e.crust_target, None);
+        assert!(e.is_of(WEARER));
+        assert!(!e.is_of(OTHER));
+    }
+
+    /// 0x0079E946: an owner `GetObjectById` does not find leaves a crust row with no crust target (EBX stays 0 to the test
+    /// at 0x0079E983), so only the owner's removal ends it.
+    #[test]
+    fn create_effect_0x0079e8a0_an_owner_not_found_gives_a_crust_row_no_target() {
+        let e = EffectObjects::create(WEARER, true, None);
+        assert_eq!((e.owner, e.crust_target), (Some(WEARER), None));
+        assert!(!e.is_of(OTHER));
+    }
+
+    /// 0x0079E990: the crust target is what the model answers (slot 0x3C), not the owner: a crust row whose owner's model
+    /// answers another object's id is that object's as well as its owner's.
+    #[test]
+    fn create_effect_0x0079e8a0_the_crust_target_is_the_models_answer() {
+        let e = EffectObjects::create(ITEM, true, Some(OTHER));
+        assert_eq!(e.crust_target, Some(OTHER));
+        assert!(e.is_of(ITEM) && e.is_of(OTHER));
+        assert!(!e.is_of(WEARER));
+    }
+
+    /// 0x0079E9C9-0x0079E9D2: held mode 1 (the effect's engine int [`crate::HELD`], passed by `GetVisualParams` 0x0079F540)
+    /// places the effect held, made and not started, so no picture of it plays; with the int clear its row is made.
+    #[test]
+    fn create_effect_0x0079e8a0_a_held_effect_makes_no_picture_until_started() {
+        const ROW: i32 = 12;
+        let mut ints = vec![0; crate::HELD + 1];
+        ints[crate::effects::START_VISUAL_INT] = ROW;
+        let mut effect = crate::EffectData {
+            kind: crate::TYPE_VISUAL_EFFECT,
+            ..crate::EffectData::default()
+        };
+        effect.engine.ints = ints;
+        assert_eq!(effect.visual_row(), Some(ROW));
+        effect.engine.ints[crate::HELD] = 1;
+        assert!(effect.held());
+        assert_eq!(effect.visual_row(), None);
+    }
+
     /// An effect no game object placed is no object's: no removal matches it by id.
     #[test]
     fn an_effect_of_no_object_is_none_of_theirs() {
