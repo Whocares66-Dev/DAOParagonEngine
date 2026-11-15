@@ -6402,6 +6402,15 @@ fn read_from_save_the_time_index_read_is_the_one_written_back() {
 struct Priorities(Vec<(i32, i32)>);
 
 impl crate::world::game::Data for Priorities {
+    fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+        None
+    }
+    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+        None
+    }
+    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+        None
+    }
     fn m2da_int_hashed(&self, table: i32, column: i32, row: i32) -> Option<i32> {
         use crate::emitter::{PRIORITY_HASH, VISUAL_EFFECTS};
         self.0
