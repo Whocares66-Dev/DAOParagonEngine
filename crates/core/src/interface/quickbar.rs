@@ -2283,6 +2283,91 @@ mod saved_tests {
         assert!(save_quickbars(&world, c).is_empty());
     }
 
+    /// `SaveQuickbars` 0x0062B1E0 (0x0062B220..0x0062B3ED): each bar's slots go to its own list, bar 0 to 4, each list in
+    /// ascending slot order (the map's walk); an empty bar writes nothing and leaves the others as they are (0x0062B266).
+    #[test]
+    fn save_quickbars_0x0062b1e0_writes_each_bar_in_slot_order() {
+        let mut world = World::default();
+        let hero = world.hero();
+        let mut bar = Quickbar::default();
+        for (key, ability) in [((3, 7), 1), ((0, 12), 2), ((3, 1), 3), ((0, 2), 4), ((4, 0), 5)] {
+            bar.slots.insert(key, QuickSlot::ability(ability));
+        }
+        world.interface.quickbars.insert(hero, bar);
+        let written: Vec<_> = save_quickbars(&world, hero)
+            .into_iter()
+            .map(|q| (q.bar, q.number, q.ability))
+            .collect();
+        assert_eq!(
+            written,
+            [
+                (0, Some(2), 4),
+                (0, Some(12), 2),
+                (3, Some(1), 3),
+                (3, Some(7), 1),
+                (4, Some(0), 5)
+            ]
+        );
+        assert!(
+            !written.iter().any(|(b, ..)| *b == 1 || *b == 2),
+            "bars 1 and 2 hold nothing"
+        );
+    }
+
+    /// `SaveQuickbars` 0x0062B1E0 (0x0062B2C4..0x0062B31E): a slot writes its ability, the tag it keeps (0x3FB8) and the
+    /// template it keeps (0x3FBF, record+0x20), the copies standing where the item is gone.
+    #[test]
+    fn save_quickbars_0x0062b1e0_writes_the_ability_tag_and_template() {
+        let mut world = World::default();
+        let hero = world.hero();
+        let mut slot = QuickSlot::ability(9);
+        slot.tag = "Potion".into();
+        slot.template = "gen_im_potion".into();
+        let mut bar = Quickbar::default();
+        bar.slots.insert((1, 5), slot);
+        bar.slots.insert((1, 6), QuickSlot::ability(10));
+        world.interface.quickbars.insert(hero, bar);
+        let written = save_quickbars(&world, hero);
+        assert_eq!(
+            written,
+            [
+                SavedQuickslot {
+                    ability: 9,
+                    item_tag: "Potion".into(),
+                    template: "gen_im_potion".into(),
+                    number: Some(5),
+                    bar: 1,
+                },
+                SavedQuickslot {
+                    ability: 10,
+                    item_tag: String::new(),
+                    template: String::new(),
+                    number: Some(6),
+                    bar: 1,
+                },
+            ]
+        );
+    }
+
+    /// `SaveQuickbars` 0x0062B1E0 (0x0062B36C): the number written is the slot's key, for every slot, and loads back to
+    /// the same slot (`LoadQuickbars` 0x0062C3D0).
+    #[test]
+    fn save_quickbars_0x0062b1e0_writes_every_slots_number_and_it_loads_back() {
+        let mut world = World::default();
+        let hero = world.hero();
+        let mut bar = Quickbar::default();
+        bar.slots.insert((0, 49), QuickSlot::ability(1));
+        bar.slots.insert((2, 0), QuickSlot::ability(2));
+        world.interface.quickbars.insert(hero, bar);
+        let written = save_quickbars(&world, hero);
+        assert!(written.iter().all(|q| q.number.is_some()));
+        load_quickbars(&mut world, hero, &written, 0, false, 0);
+        let slots = &world.interface.quickbars[&hero].slots;
+        assert_eq!(slots.len(), 2);
+        assert_eq!(slots[&(0, 49)].ability, 1);
+        assert_eq!(slots[&(2, 0)].ability, 2);
+    }
+
     /// GetQuickslot(`o`, `slot`) run as a script: the stack it leaves.
     fn get_quickslot(world: &mut World, o: u32, slot: i32) -> Vec<crate::Value> {
         let ops = vec![

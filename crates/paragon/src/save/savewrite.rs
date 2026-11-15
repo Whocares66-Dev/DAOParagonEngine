@@ -392,12 +392,26 @@ fn meta_of(world: &World, save: &Save) -> Meta {
 /// The metadata's ModuleList (0x41A9) and ModuleOverrides (0x41AA) of the game being saved: the hero's lists in `save` with the
 /// module being played added ([`paragon_core::panels::saves::get_module_list_with_current`], the override list with the module's tag,
 /// `module_override_tag`). Neither is written where no module is being played (0x006481F9, 0x00648206): both empty, which
-/// leaves the file's. The separators the engine stores back into the hero's list are not (its own writer, `SaveQuickbars`
-/// 0x0062B1E0, is not Paragon's here).
+/// leaves the file's. The separator the engine stores back into the hero's list changes neither answer, so the lists are
+/// read from the hero's stored ones as captured, before [`with_current_module`] writes the creatures' own.
 fn module_lists(world: &World, save: &Save) -> (String, String) {
-    let module = &world.resource::<crate::scripting::ScriptWorld>().0.module_name;
-    if module.is_empty() {
+    let Some((module, tag)) = current_module(world) else {
         return Default::default();
+    };
+    paragon_core::panels::saves::save_quickbars_module_lists(
+        &save.hero.module_names,
+        &save.hero.module_overrides,
+        &module,
+        &tag,
+    )
+}
+
+/// The module being played and its override tag ([`paragon_core::panels::saves::module_override_tag`]); none where no
+/// module is.
+fn current_module(world: &World) -> Option<(String, String)> {
+    let module = world.resource::<crate::scripting::ScriptWorld>().0.module_name.clone();
+    if module.is_empty() {
+        return None;
     }
     #[cfg(feature = "gui")]
     let table = world
@@ -405,14 +419,27 @@ fn module_lists(world: &World, save: &Save) -> (String, String) {
         .and_then(|i| crate::scripting::install_data::module_override_tags(&i.0));
     #[cfg(not(feature = "gui"))]
     let table: Option<Vec<(String, String)>> = None;
-    let tag = paragon_core::panels::saves::module_override_tag(module, table.as_deref());
-    let modules =
-        paragon_core::panels::saves::get_module_list_with_current(&mut save.hero.module_names.clone(), module);
-    let overrides = paragon_core::panels::saves::get_module_override_list_with_current(
-        &mut save.hero.module_overrides.clone(),
-        &tag,
-    );
-    (modules, overrides)
+    let tag = paragon_core::panels::saves::module_override_tag(&module, table.as_deref());
+    Some((module, tag))
+}
+
+/// The lists `CreatureAbilities::SaveQuickbars` (0x0062B1E0) writes for a creature with party data (its quick bars written,
+/// `SaveToStruct` 0x0071BCC7): [`paragon_core::panels::saves::save_quickbars_module_lists`]. The metadata's lists
+/// ([`module_lists`]) are read from the stored ones before this. Nothing where no module is being played.
+fn with_current_module(world: &World, save: &mut Save) {
+    let Some((module, tag)) = current_module(world) else {
+        return;
+    };
+    for c in std::iter::once(&mut save.hero).chain(save.party.pool.iter_mut()) {
+        if c.has_quickbar {
+            (c.module_names, c.module_overrides) = paragon_core::panels::saves::save_quickbars_module_lists(
+                &c.module_names,
+                &c.module_overrides,
+                &module,
+                &tag,
+            );
+        }
+    }
 }
 
 /// The running game written as a save of the original: over `base`, else (`base` none, and the game not loaded from a save
@@ -424,7 +451,7 @@ pub fn save_original(
     name: &str,
     blank: bool,
 ) -> Result<Made, String> {
-    let (save, _) = crate::save::capture::capture_game(world)?;
+    let (mut save, _) = crate::save::capture::capture_game(world)?;
     let base = match base {
         Some(b) => Some(b.to_owned()),
         None if blank => None,
@@ -434,6 +461,7 @@ pub fn save_original(
             .filter(|n| !n.starts_with("paragon:") && !n.ends_with(".json")),
     };
     let meta = meta_of(world, &save); // WriteMetadata's call, 0x006C699E
+    with_current_module(world, &mut save);
     let script = &world.resource::<crate::scripting::ScriptWorld>().0;
     let deactivating = |id: u32| script.get(id).is_some_and(|o| o.deactivating);
     write_slot(
@@ -464,13 +492,14 @@ fn loaded_base(world: &World) -> Option<String> {
 pub fn save_own(world: &mut World, file: &str, name: &str, any: bool) -> Result<Made, String> {
     let slot = slot_folder_of(file).ok_or_else(|| format!("{file}: not a slot's name"))?;
     world.init_resource::<HeroFolder>();
-    let (save, _) = if any {
+    let (mut save, _) = if any {
         crate::save::capture::capture_any(world)?
     } else {
         crate::save::capture::capture_game(world)?
     };
     let base = loaded_base(world);
     let meta = meta_of(world, &save); // WriteMetadata's call, 0x006C699E
+    with_current_module(world, &mut save);
     let script = &world.resource::<crate::scripting::ScriptWorld>().0;
     let deactivating = |id: u32| script.get(id).is_some_and(|o| o.deactivating);
     let root = daolib_sys::save::own_characters_dir();

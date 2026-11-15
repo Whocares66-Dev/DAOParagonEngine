@@ -367,6 +367,18 @@ pub fn get_module_override_list_with_current(stored: &mut String, tag: &str) -> 
     format!("{stored}{tag}{MODULE_LIST_SEPARATOR}")
 }
 
+/// The module list (0x3FD3) and override list (0x3FD4) a creature with party data writes in its own struct
+/// (`CreatureAbilities::SaveQuickbars` 0x0062B1E0, 0x0062B47B..0x0062B506): its stored `names` and `overrides` with the
+/// module being played and its tag added ([`get_module_list_with_current`], [`get_module_override_list_with_current`]).
+/// The separator the engine stores back into the creature's lists changes neither function's answer for a later call, so
+/// the stored lists are taken as they are.
+pub fn save_quickbars_module_lists(names: &str, overrides: &str, module: &str, tag: &str) -> (String, String) {
+    (
+        get_module_list_with_current(&mut names.to_owned(), module),
+        get_module_override_list_with_current(&mut overrides.to_owned(), tag),
+    )
+}
+
 /// The module's override tag as 0x0062A560 finds it: "SP" for the single-player module (compared without regard to case),
 /// then, where the install has a ModuleOverrides table, the tag column (0x634D845D) of each row whose ModuleName (0xC9112DDA,
 /// trimmed) equals the module's without regard to case, the last such row's standing; empty where nothing gave one.
@@ -1156,5 +1168,59 @@ mod tests {
                 Some((kind + 10, 9))
             );
         }
+    }
+
+    /// `SaveQuickbars` 0x0062B1E0 (0x0062B492, `GetModuleListWithCurrent` 0x0062A3B0): a creature's module list is its stored
+    /// one with the module added after a separator, or as it is where it holds the module already.
+    #[test]
+    fn save_quickbars_0x0062b1e0_writes_the_module_list_with_the_current_module() {
+        let s = MODULE_LIST_SEPARATOR;
+        assert_eq!(save_quickbars_module_lists("a", "", "m", "").0, format!("a{s}m{s}"));
+        assert_eq!(
+            save_quickbars_module_lists(&format!("a{s}"), "", "m", "").0,
+            format!("a{s}m{s}")
+        );
+        assert_eq!(save_quickbars_module_lists("", "", "m", "").0, format!("m{s}"));
+        assert_eq!(
+            save_quickbars_module_lists(&format!("m{s}a"), "", "m", "").0,
+            format!("m{s}a")
+        );
+    }
+
+    /// `SaveQuickbars` 0x0062B1E0 (0x0062B4DA, `GetModuleOverrideListWithCurrent` 0x0062A560): a creature's override list gains
+    /// the module's tag and a separator on every write, a tag already there too; a module with no tag leaves it as it is.
+    #[test]
+    fn save_quickbars_0x0062b1e0_writes_the_override_list_with_the_tag_every_time() {
+        let s = MODULE_LIST_SEPARATOR;
+        let tag = SINGLE_PLAYER_TAG;
+        let once = save_quickbars_module_lists("", "", SINGLE_PLAYER_MODULE, tag).1;
+        assert_eq!(once, format!("{tag}{s}"));
+        let twice = save_quickbars_module_lists("", &once, SINGLE_PLAYER_MODULE, tag).1;
+        assert_eq!(twice, format!("{tag}{s}{tag}{s}"), "no test for a tag already there");
+        assert_eq!(
+            save_quickbars_module_lists("", "x", "m", tag).1,
+            format!("x{s}{tag}{s}")
+        );
+        assert_eq!(save_quickbars_module_lists("", "x", "m", "").1, "x");
+    }
+
+    /// The separator `GetModuleListWithCurrent` (0x0062A4B7) and `GetModuleOverrideListWithCurrent` (0x0062A78F) store back
+    /// into the creature's lists changes no later answer: the metadata's lists (0x00648225, 0x00648267), read from the
+    /// stored lists, are the creature's, the tag added once.
+    #[test]
+    fn save_quickbars_0x0062b1e0_the_stored_separator_changes_no_later_list() {
+        let s = MODULE_LIST_SEPARATOR;
+        let (mut names, mut overrides) = ("a".to_owned(), "x".to_owned());
+        let first = (
+            get_module_list_with_current(&mut names, "m"),
+            get_module_override_list_with_current(&mut overrides, "t"),
+        );
+        assert_eq!(
+            (names.as_str(), overrides.as_str()),
+            (format!("a{s}").as_str(), format!("x{s}").as_str())
+        );
+        assert_eq!(save_quickbars_module_lists(&names, &overrides, "m", "t"), first);
+        assert_eq!(save_quickbars_module_lists("a", "x", "m", "t"), first);
+        assert_eq!(first.1, format!("x{s}t{s}"));
     }
 }
