@@ -1197,84 +1197,127 @@ mod tests {
     /// Fixture: a party id table 270 has no row for, in the party array's index space.
     const NO_PARTY_ROW: i32 = PARTY_FIRST + 40;
 
-    /// A creature with rows() and values stored for an attribute (1), the depletable (7) and the simple one (15), every
-    /// field of each set, so a field the mirror leaves at 0 is told from one it copies.
+    /// Fixture: a derived property's id in mirrored()'s rows.
+    const DERIVED: i32 = 40;
+    /// Fixture: a depletable heroic property's id in mirrored()'s rows.
+    const HEROIC_DEPLETABLE: i32 = HEROIC_FIRST + 6;
+    /// Fixture: a party-wide property's id in mirrored()'s rows.
+    const PARTY_SIMPLE: i32 = PARTY_FIRST + 3;
+
+    /// A creature with rows() and a derived, a depletable heroic and a simple party-wide row besides, and a base 20, a
+    /// current 5 and a modifier 3 stored for an attribute (1), the depletable (7), the simple one (15), the derived and the
+    /// heroic one, the party-wide base 7: every field set, so a field the mirror leaves at 0 is told from one it copies.
     fn mirrored() -> (World, u32) {
         let mut w = World::default();
         let c = creature(&mut w);
-        w.property_rows = Some(Arc::new(rows()));
+        let row = |kind| Row {
+            kind,
+            min: 0.0,
+            max: 100.0,
+            link: 0,
+            regen: 0,
+            regen_combat: 0,
+        };
+        let mut r = rows();
+        r.insert(DERIVED, row(Kind::Derived));
+        r.insert(HEROIC_DEPLETABLE, row(Kind::Depletable));
+        r.insert(PARTY_SIMPLE, row(Kind::Simple));
+        w.property_rows = Some(Arc::new(r));
         let o = w.get_mut(c).unwrap();
-        for p in [1, 7, 15, HEROIC_FIRST] {
+        for p in [1, 7, 15, DERIVED, HEROIC_DEPLETABLE] {
             o.properties.insert((p, BASE), 20.0);
             o.properties.insert((p, CURRENT), 5.0);
             o.properties.insert((p, MODIFIER), 3.0);
         }
+        w.party_properties.insert((PARTY_SIMPLE, BASE), 7.0);
         (w, c)
     }
 
-    /// `CCCreatureStats::RefreshCreatureAttributes` (0x0071E300) writes by the property's type (0x0071E404): a depletable
-    /// one's Current (0x0071E449), Total and Modifier (0x0071E4EE), its Base left at 0; an attribute's Base (0x0071E534),
-    /// Total and Modifier, its Current left at 0 (not the getter's -1).
+    /// `CCCreatureStats::RefreshCreatureAttributes` (0x0071E300) writes a depletable property (type 3, 0x0071E409) its
+    /// Current (0x0071E449), Total (0x0071E49A) and Modifier (0x0071E4EE); its Base is not written and stays 0.
     #[test]
-    fn refresh_creature_attributes_0x0071e300_copies_by_the_propertys_type() {
+    fn refresh_creature_attributes_0x0071e300_gives_a_depletable_current_total_and_modifier() {
         let (w, c) = mirrored();
-        let read = |p, kind| property(&w, c, p, kind);
+        let total = property(&w, c, 7, TOTAL);
+        assert!(
+            total >= 23.0,
+            "fixture: the total holds the base and the modifier, {total}"
+        );
         assert_eq!(
             refresh_creature_attribute(&w, c, 7),
             CreatureAttribute {
                 base: 0.0,
-                current: read(7, CURRENT),
-                total: read(7, TOTAL),
-                modifier: read(7, MODIFIER),
+                current: 5.0,
+                total,
+                modifier: 3.0,
             }
         );
-        assert_ne!(read(7, BASE), 0.0, "fixture: the depletable has a base");
+    }
+
+    /// `CCCreatureStats::RefreshCreatureAttributes` (0x0071E300) writes an attribute (type 1, 0x0071E509) its Base
+    /// (0x0071E534), Total (0x0071E49A) and Modifier (0x0071E4EE); its Current is not written and stays 0, not the
+    /// getter's -1.
+    #[test]
+    fn refresh_creature_attributes_0x0071e300_gives_an_attribute_base_total_and_modifier() {
+        let (w, c) = mirrored();
         assert_eq!(
             refresh_creature_attribute(&w, c, 1),
             CreatureAttribute {
-                base: read(1, BASE),
+                base: 20.0,
                 current: 0.0,
-                total: read(1, TOTAL),
-                modifier: read(1, MODIFIER),
+                total: 23.0,
+                modifier: 3.0,
             }
         );
-        assert_ne!(read(1, CURRENT), 0.0, "fixture: the getter answers a current");
     }
 
     /// `CCCreatureStats::RefreshCreatureAttributes` (0x0071E300) writes a property of any other type its Total alone
-    /// (0x0071E581): a simple one, and one with no row.
+    /// (0x0071E581): a simple one (its total the base), a derived one, and an index with no property, whose type is 0
+    /// (0x0066C862) and whose total is 0.
     #[test]
     fn refresh_creature_attributes_0x0071e300_gives_any_other_type_its_total_alone() {
         let (w, c) = mirrored();
-        for p in [15, NO_ROW] {
-            assert_eq!(
-                refresh_creature_attribute(&w, c, p),
-                CreatureAttribute {
-                    total: property(&w, c, p, TOTAL),
-                    ..Default::default()
-                },
-                "property {p}"
-            );
-        }
-        assert_ne!(property(&w, c, 15, BASE), 0.0, "fixture: the simple one has a base");
+        let total_alone = |total| CreatureAttribute {
+            total,
+            ..Default::default()
+        };
+        assert_eq!(refresh_creature_attribute(&w, c, 15), total_alone(20.0));
+        assert_eq!(refresh_creature_attribute(&w, c, DERIVED), total_alone(23.0));
+        assert_eq!(refresh_creature_attribute(&w, c, NO_ROW), total_alone(0.0));
     }
 
-    /// `CCCreatureStats::RefreshCreatureAttributes` (0x0071E300) mirrors the party's heroic properties (1000 on, 0x0071E6B9)
-    /// and party-wide ones (2000 on, 0x0071E891) with Base (+0x58) and Total (+0x78) alone.
+    /// `CCCreatureStats::RefreshCreatureAttributes` (0x0071E300) mirrors a heroic property (1000 on, 0x0071E6B9) with Base
+    /// (0x0071E6C9) and Total (0x0071E71C) alone, whatever its type: a depletable one's Current and Modifier stay 0.
     #[test]
-    fn refresh_creature_attributes_0x0071e300_mirrors_party_properties_by_base_and_total() {
+    fn refresh_creature_attributes_0x0071e300_gives_a_heroic_property_base_and_total_alone() {
+        let (w, c) = mirrored();
+        assert_eq!(
+            refresh_creature_attribute(&w, c, HEROIC_DEPLETABLE),
+            CreatureAttribute {
+                base: 20.0,
+                current: 0.0,
+                total: 23.0,
+                modifier: 0.0,
+            }
+        );
+    }
+
+    /// `CCCreatureStats::RefreshCreatureAttributes` (0x0071E300) mirrors a party-wide property (2000 on, 0x0071E891) with
+    /// Base (0x0071E8A1) and Total (0x0071E8F6) alone, read from the one party-wide set: any creature's mirror has it, its
+    /// Current 0 and not the getter's -1.
+    #[test]
+    fn refresh_creature_attributes_0x0071e300_gives_a_party_wide_property_base_and_total_alone() {
         let (mut w, c) = mirrored();
-        w.party_properties.insert((PARTY_FIRST, BASE), 7.0);
-        w.party_properties.insert((PARTY_FIRST, MODIFIER), 2.0);
-        for p in [HEROIC_FIRST, PARTY_FIRST] {
+        let other = creature(&mut w);
+        for creature in [c, other] {
             assert_eq!(
-                refresh_creature_attribute(&w, c, p),
+                refresh_creature_attribute(&w, creature, PARTY_SIMPLE),
                 CreatureAttribute {
-                    base: property(&w, c, p, BASE),
-                    total: property(&w, c, p, TOTAL),
-                    ..Default::default()
-                },
-                "property {p}"
+                    base: 7.0,
+                    current: 0.0,
+                    total: 7.0,
+                    modifier: 0.0,
+                }
             );
         }
     }
