@@ -3536,6 +3536,37 @@ mod tests {
         }
     }
 
+    /// `CCPlaceable::GetHealth` (0x00750F50): the int at +0x66C as it was set, with no clamping.
+    #[test]
+    fn get_health_0x00750f50_answers_the_placeable_health_as_set() {
+        let mut w = World::default();
+        let p = w.add(ObjectType::Placeable, "p", "p", 0, Vec3::ZERO);
+        for health in [30, 1, 0, -2, 40000] {
+            w.get_mut(p).unwrap().state.insert("health", health);
+            assert_eq!(w.health_of(p), health);
+        }
+    }
+
+    /// `CCPlaceable::GetHealth` (0x00750F50) of a placeable with no health set: `InitFields` zeroes +0x66C (0x0074EEC4).
+    #[test]
+    fn get_health_0x00750f50_of_a_placeable_with_none_set_is_0() {
+        let mut w = World::default();
+        let p = w.add(ObjectType::Placeable, "p", "p", 0, Vec3::ZERO);
+        assert_eq!(w.health_of(p), 0);
+    }
+
+    /// `CCPlaceable::GetHealth` (0x00750F50) reads +0x66C only: the maximum (+0x670) neither replaces nor bounds it.
+    #[test]
+    fn get_health_0x00750f50_is_apart_from_the_maximum() {
+        use crate::world::objects::MAX_HEALTH;
+        let mut w = World::default();
+        let p = w.add(ObjectType::Placeable, "p", "p", 0, Vec3::ZERO);
+        w.get_mut(p).unwrap().state.insert(MAX_HEALTH, 70);
+        assert_eq!(w.health_of(p), 0);
+        w.get_mut(p).unwrap().state.insert("health", 90);
+        assert_eq!(w.health_of(p), 90);
+    }
+
     /// A creature's maximum health as the scripts read it: Deprecated_GetMaxHealth (0x0065A2C0), the creature's slot +0x128,
     /// `CCCreature::GetMaxHealth` (0x006AB530).
     fn max_health(w: &mut World, c: u32) -> Vec<Value> {
