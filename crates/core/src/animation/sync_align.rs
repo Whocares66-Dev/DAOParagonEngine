@@ -1139,19 +1139,51 @@ mod tests {
         assert_eq!(w.sync_align(partner).unwrap().partner, None);
     }
 
-    /// `CCCreature::Play` (0x006AA7E0): with its fourth argument set, or the animation 1, the creature lets go of its pair.
+    /// A pair whose two ends each run a rate, each bound to the other: `a` the attacker, `b` the victim, attached last, so
+    /// `a`'s link names `b`.
+    fn running_pair() -> (crate::World, u32, u32) {
+        let (mut w, a, b) = pair(HOOK);
+        w.get_mut(a).unwrap().creature.crust_nodes = vec![(HOOK_ID, Vec3::ZERO)];
+        w.get_mut(b).unwrap().creature.root_node = Some((Vec3::ZERO, Quat::IDENTITY));
+        w.sync_bind(b, a);
+        on_attach_point_event(&mut w, a, ATTACKER_ATTACH_EVENT, &text(RATE));
+        on_attach_point_event(&mut w, b, VICTIM_ATTACH_EVENT, &text(RATE));
+        assert!(w.sync_rate_runs(a) && w.sync_rate_runs(b));
+        (w, a, b)
+    }
+
+    /// `CCCreature::Play` (0x006AA7E0): a play with its fourth argument set lets go of the pair, its own rate (`SetRate(0)`,
+    /// 0x006AA83B) and then its partner's (`StopPartnerRate`, 0x006AA842). `SetRate(0)` unlinks the partner's link, not the
+    /// player's own, so the partner is still reached.
     #[test]
-    fn a_play_with_its_flag_or_the_idle_lets_go() {
+    fn a_play_with_its_fourth_argument_lets_both_ends_of_the_pair_go() {
         let other_row = crate::performing::DEATHBLOW_DEFAULT_CAST;
-        let (mut w, owner, _) = pair(HOOK);
-        on_attach_point_event(&mut w, owner, ATTACKER_ATTACH_EVENT, &text(SLOW_RATE));
-        after_play(&mut w, owner, other_row, false);
-        assert!(w.sync_rate_runs(owner));
-        after_play(&mut w, owner, 1, false);
-        assert!(!w.sync_rate_runs(owner));
-        on_attach_point_event(&mut w, owner, ATTACKER_ATTACH_EVENT, &text(SLOW_RATE));
-        after_play(&mut w, owner, other_row, true);
-        assert!(!w.sync_rate_runs(owner));
+        let (mut w, a, b) = running_pair();
+        after_play(&mut w, a, other_row, true);
+        assert!(!w.sync_rate_runs(a), "its own rate");
+        assert!(!w.sync_rate_runs(b), "its partner's rate");
+    }
+
+    /// `CCCreature::Play` (0x006AA7E0): animation 1 lets go even with the fourth argument clear (`CMP EDI, 1` at 0x006AA827);
+    /// any other row with it clear keeps the pair running (`JNZ 0x006AA848`).
+    #[test]
+    fn a_play_of_animation_one_lets_go_and_another_row_keeps_the_pair() {
+        let other_row = crate::performing::DEATHBLOW_DEFAULT_CAST;
+        let (mut w, a, b) = running_pair();
+        after_play(&mut w, a, other_row, false);
+        assert!(w.sync_rate_runs(a) && w.sync_rate_runs(b), "another row keeps the pair");
+        after_play(&mut w, a, crate::performing::PAUSE_ROW, false);
+        assert!(!w.sync_rate_runs(a) && !w.sync_rate_runs(b), "animation 1 lets go");
+    }
+
+    /// `CCCreature::Play` (0x006AA7E0): the let-go comes before the `HasAnimation` test (0x006AA84B), so a creature with no clip
+    /// for the row (these creatures have none at all) still lets go of its pair.
+    #[test]
+    fn a_play_lets_go_of_the_pair_whether_or_not_the_creature_has_the_row() {
+        let lacked_row = crate::performing::QUICK_DRAW_ANIMATION;
+        let (mut w, a, b) = running_pair();
+        after_play(&mut w, a, lacked_row, true);
+        assert!(!w.sync_rate_runs(a) && !w.sync_rate_runs(b));
     }
 
     /// A sync-align with a record made and its rate (+0xC) set to `rate`.

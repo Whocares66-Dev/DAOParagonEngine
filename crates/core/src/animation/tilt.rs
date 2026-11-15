@@ -574,9 +574,11 @@ mod tests {
             tilt.update(GameMode::Explore, true, 1.0, 0.016, || (7.0, 0.0))
                 .is_some()
         };
-        assert!(marked(0, 1));
-        assert!(marked(1, 1), "a lying animation played again");
-        assert!(marked(1, 0));
+        let lying = crate::animation::rows::STATE_LYING;
+        assert!(marked(0, lying));
+        assert!(marked(lying, lying), "a lying animation played again");
+        assert!(marked(lying, 0));
+        assert!(marked(0, 2));
         assert!(!marked(0, 0));
         assert!(!marked(2, 2));
     }

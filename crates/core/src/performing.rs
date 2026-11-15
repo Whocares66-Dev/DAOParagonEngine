@@ -3574,4 +3574,46 @@ mod lod_tests {
         assert_eq!(adjusted_distance(&w, door, 10.0, true), 5.0);
         assert_eq!(adjusted_distance(&w, door, 10.0, false), 10.0);
     }
+
+    /// `CCCreature::Play` (0x006AA7E0, 0x006AA854-0x006AA870): the enter rows 100 and 110 ask `SetCombatTrees(1)`, the exit
+    /// rows 101 and 111 `SetCombatTrees(0)`, any other row nothing; the quick draw and sheathe ask nothing.
+    #[test]
+    fn a_play_asks_the_combat_trees_on_for_the_enter_rows_and_off_for_the_exit_rows() {
+        assert_eq!(combat_trees_asked_by(DRAW_ANIMATION), Some(true));
+        assert_eq!(combat_trees_asked_by(UNARMED_DRAW_ANIMATION), Some(true));
+        assert_eq!(combat_trees_asked_by(SHEATHE_ANIMATION), Some(false));
+        assert_eq!(combat_trees_asked_by(UNARMED_SHEATHE_ANIMATION), Some(false));
+        for row in [
+            PAUSE_ROW,
+            0,
+            QUICK_DRAW_ANIMATION,
+            QUICK_SHEATHE_ANIMATION,
+            102,
+            112,
+            99,
+        ] {
+            assert_eq!(combat_trees_asked_by(row), None, "row {row}");
+        }
+    }
+
+    /// `CCCreature::Play` (0x006AA7E0): a creature without the row's animation returns after the let-go (`JZ 0x006AA889`),
+    /// asking no combat trees. The stance's step plays only rows the creature has, so a creature with none of the draw's
+    /// rows is given no row whose play would ask the trees.
+    #[test]
+    fn a_creature_without_the_draws_rows_is_given_no_row_that_asks_the_trees() {
+        for drawn in [true, false] {
+            assert_eq!(
+                draw_or_sheathe_step(drawn, 0, |_| false),
+                StanceStep::Hands { unarmed: None }
+            );
+        }
+        // With only the unarmed rows, those are what is played, and they ask the trees as the drawn state goes.
+        let unarmed = |r: i32| r == UNARMED_DRAW_ANIMATION || r == UNARMED_SHEATHE_ANIMATION;
+        for drawn in [true, false] {
+            let StanceStep::Hands { unarmed: Some(row) } = draw_or_sheathe_step(drawn, 0, unarmed) else {
+                panic!("the unarmed row is played");
+            };
+            assert_eq!(combat_trees_asked_by(row), Some(drawn));
+        }
+    }
 }
