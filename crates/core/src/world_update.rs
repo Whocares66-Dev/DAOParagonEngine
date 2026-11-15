@@ -232,7 +232,10 @@ pub fn after_statue_block(f: &mut Functions<'_>, frame: &Frame, id: u32, done: &
 }
 
 /// The update of an object of level 0 that is no creature, at its turn: a placeable's (`CCPlaceable::Update` 0x0074DA40: its
-/// `ObjectTimer`, its room while it has none, its effects holder (+0x70, slot +0x10), then `StepCommands`), a trigger's
+/// `ObjectTimer`, its room while it has none, its effects holder (+0x70, slot +0x10), then `StepCommands`; its tail, the
+/// item location's dirty byte at 0x0074DA8E and the jump to its slot +4 at 0x0074DA9B, runs nothing: the location is the
+/// `ItemRepository` that `InitFields` 0x0074EA90 alone puts at +0x678, whose vtable 0x00B26558 holds `Stub::NoOp`
+/// 0x005BDCF0 there), a trigger's
 /// (`CCTrigger::Update` 0x00798DB0: its `ObjectTimer`, then `StepCommands`) or an area of effect's
 /// ([`crate::update_area_of_effect`], then `StepCommands`). The step's head ends a finished command
 /// ([`crate::end_finished_command`]); no host runs these objects' sub-actions.
@@ -438,6 +441,154 @@ mod tests {
             w.get(p).unwrap().current.is_none(),
             "its finished command ended at its turn"
         );
+    }
+
+    /// An active placeable in the hero's area.
+    fn placeable(w: &mut World) -> u32 {
+        let area = w.get(w.hero()).unwrap().area;
+        let p = w.add(ObjectType::Placeable, "chest", "", area, Vec3::ZERO);
+        w.get_mut(p).unwrap().active = true;
+        p
+    }
+
+    /// One frame of `ms` milliseconds with no scripts.
+    fn frame(w: &mut World, ms: f32) {
+        let mut f = Functions::new(w);
+        update_creatures(&mut f, ms, false, &OpenHost, &mut |_, _| {});
+    }
+
+    /// Fixture: a scripted effect type, one with no native remove handler, so its end raises REMOVE_EFFECT.
+    const SCRIPTED_EFFECT: i32 = 1100;
+
+    /// `CCPlaceable::Update` (0x0074DA40) runs `ObjectTimer::Update` (0x006FA1D0) on its own timer first and always (CALL at
+    /// 0x0074DA54): the first update only sets the timer (0 ms), and each later one is given the milliseconds since the
+    /// placeable's own last update.
+    #[test]
+    fn update_0x0074da40_the_first_update_sets_the_timer_and_the_next_are_given_the_time_since() {
+        let mut w = World::default();
+        w.slice.set_clock(|| 0);
+        let p = placeable(&mut w);
+        let mut given = Vec::new();
+        for ms in [16.0, 100.0, 40.0] {
+            frame(&mut w, ms);
+            given.push(w.update_ms(p, 0.0));
+        }
+        assert_eq!(given, [0.0, 100.0, 40.0]);
+    }
+
+    /// `CCPlaceable::Update` (0x0074DA40) updates its effects holder on every update (+0x70 slot +0x10, `UpdateEffects`
+    /// 0x007A1800, CALL at 0x0074DA72): a timed effect stays while its time is not up and ends at the placeable's first turn
+    /// after it is.
+    #[test]
+    fn update_0x0074da40_a_timed_effect_ends_at_the_placeables_turn_once_its_time_is_up() {
+        let mut w = World::default();
+        w.slice.set_clock(|| 0);
+        let p = placeable(&mut w);
+        let ends = w.now + 10.0;
+        w.get_mut(p).unwrap().effects.push(crate::effects::EffectData {
+            id: 1,
+            kind: SCRIPTED_EFFECT,
+            duration_type: crate::effects::DURATION_TEMPORARY,
+            duration: 10.0,
+            ends: Some(ends),
+            ..Default::default()
+        });
+        frame(&mut w, 16.0);
+        assert_eq!(w.get(p).unwrap().effects.len(), 1, "its time is not up");
+        w.now = ends + 1.0;
+        assert_eq!(w.get(p).unwrap().effects.len(), 1, "not before its turn");
+        frame(&mut w, 16.0);
+        assert!(w.get(p).unwrap().effects.is_empty(), "ended at its turn");
+    }
+
+    /// `CCPlaceable::Update` (0x0074DA40) updates the effects holder (0x0074DA72) before it steps the commands (0x0074DA78):
+    /// the REMOVE_EFFECT of an effect whose time is up runs while the command a past step finished is still the current one,
+    /// and the command ends after it, in the same update.
+    #[test]
+    fn update_0x0074da40_the_effects_end_before_the_finished_command_does() {
+        use crate::vm::commands::{GET_COMMAND_TYPE, GET_CURRENT_COMMAND, INT_TO_STRING, PRINT_STRING};
+        use crate::vm::machine::{Op, Script};
+        use crate::vm::value::Value;
+        use std::sync::Arc;
+        /// The placeable's script: PrintString(IntToString(GetCommandType(GetCurrentCommand(OBJECT_SELF))), 0).
+        struct Handler(Arc<Script>);
+        impl crate::vm::events::Scripts for Handler {
+            fn load(&mut self, name: &str) -> Option<Arc<Script>> {
+                (name == "chest_events").then(|| self.0.clone())
+            }
+        }
+        let action = |command, args| Op::Action { command, args };
+        let mut scripts = Handler(Arc::new(Script::assemble(
+            "chest_events",
+            vec![
+                Op::Const(Value::Int(0)),
+                Op::SelfObject,
+                action(GET_CURRENT_COMMAND, 1),
+                action(GET_COMMAND_TYPE, 1),
+                action(INT_TO_STRING, 1),
+                action(PRINT_STRING, 2),
+                Op::Retn,
+            ],
+        )));
+        let mut w = World::default();
+        w.slice.set_clock(|| 0);
+        let p = placeable(&mut w);
+        w.get_mut(p).unwrap().script = "chest_events".into();
+        let due = w.now;
+        w.get_mut(p).unwrap().effects.push(crate::effects::EffectData {
+            id: 1,
+            kind: SCRIPTED_EFFECT,
+            duration_type: crate::effects::DURATION_TEMPORARY,
+            ends: Some(due),
+            ..Default::default()
+        });
+        w.add_command(
+            p,
+            crate::CommandData {
+                kind: crate::WAIT,
+                ..Default::default()
+            },
+        );
+        assert!(w.start_next(p).is_some());
+        w.complete(p, crate::SUCCESSFUL);
+        w.step += 1;
+        let mut f = Functions::new(&mut w);
+        f.scripts = Some(&mut scripts);
+        update_creatures(&mut f, 16.0, false, &OpenHost, &mut |_, _| {});
+        assert_eq!(
+            f.log.first(),
+            Some(&crate::WAIT.to_string()),
+            "the REMOVE_EFFECT ran with the command still current: {:?}",
+            f.log
+        );
+        assert!(w.get(p).unwrap().effects.is_empty(), "the effect ended");
+        assert!(w.get(p).unwrap().current.is_none(), "then the command did");
+    }
+
+    /// The tail of `CCPlaceable::Update` (0x0074DA7D-0x0074DA9B) runs nothing: the item location at +0x678 is the
+    /// `ItemRepository` `InitFields` (0x0074EA90) puts there, and slot +4 of its vtable 0x00B26558, jumped to when its dirty
+    /// byte is set, is `Stub::NoOp` (0x005BDCF0). A placeable that holds an item is updated with its items as they were and
+    /// nothing sent to it.
+    #[test]
+    fn update_0x0074da40_the_tail_leaves_a_placeables_items_as_they_were() {
+        let mut w = World::default();
+        w.slice.set_clock(|| 0);
+        let p = placeable(&mut w);
+        let area = w.get(p).unwrap().area;
+        let item = w.add(ObjectType::Item, "gem", "", area, Vec3::ZERO);
+        w.get_mut(p).unwrap().inventory.push(item);
+        w.take_due_for_test();
+        for _ in 0..2 {
+            frame(&mut w, 16.0);
+        }
+        assert_eq!(w.get(p).unwrap().inventory, [item]);
+        assert!(w.get(item).is_some(), "the item is still there");
+        let sent: Vec<_> = w
+            .take_due_for_test()
+            .into_iter()
+            .filter(|(to, e)| *to == p || *to == item || e.target == p || e.target == item)
+            .collect();
+        assert!(sent.is_empty(), "nothing is sent: {sent:?}");
     }
 
     /// A trigger with a command a past step finished, its active byte as given.

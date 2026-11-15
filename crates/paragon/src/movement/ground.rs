@@ -2295,6 +2295,20 @@ mod tests {
         assert_eq!(g.room_of(&w, a), room, "moved within the same room");
     }
 
+    /// `CCPlaceable::Update` (0x0074DA40) calls `UpdateRoom` (0x00695D70, at 0x0074DA64) only while the placeable has no room
+    /// (+0x150 == -1, the JNZ at 0x0074DA60 skips it): a placeable with none is given the room of where it stands, here the
+    /// layout chunk an empty scene answers, and asked again where it stands it keeps that room.
+    #[test]
+    fn update_0x0074da40_a_placeable_with_no_room_is_given_one_and_keeps_it() {
+        let (mut w, a, _) = two();
+        let area = w.get(a).unwrap().area;
+        let placeable = w.add(ObjectType::Placeable, "p", "", area, Vec3::ZERO.core());
+        let g = scene(&[]);
+        let room = Some(paragon_core::room_rules::LAYOUT_CHUNK);
+        assert_eq!(g.room_of(&w, placeable), room, "none yet: found");
+        assert_eq!(g.room_of(&w, placeable), room, "it has one: kept");
+    }
+
     /// A GFF4 field's flag: a list (DAOLib dao/core/Gff4.h `kList`).
     const GFF_LIST: u32 = 0x8000;
     /// A GFF4 field's flag: a struct (Gff4.h `kStruct`).
