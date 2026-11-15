@@ -644,10 +644,14 @@ mod tests {
     }
 
     /// A pool's range read back through `IdPool::Load` (0x004D5CD0), which keeps a cursor only from the base up to below the
-    /// limit: whether each of `lowest`, `lowest - 1`, `highest` and `highest + 1` is kept.
+    /// limit: whether each of `lowest`, `lowest - 1`, `highest` and `highest + 1` is kept. The pool's cursor is first moved
+    /// into the middle of its range, since a fresh pool's cursor already sits at `lowest - 1`.
     fn range_kept(pool: u32, lowest: u32, highest: u32) -> [bool; 4] {
+        let middle = lowest + (highest - lowest) / 2;
         [lowest, lowest - 1, highest, highest + 1].map(|cursor| {
             let mut ids = WorldIds::default();
+            ids.load(pool, middle);
+            assert_eq!(ids.cursors()[pool as usize], middle);
             ids.load(pool, cursor);
             ids.cursors()[pool as usize] == cursor
         })
