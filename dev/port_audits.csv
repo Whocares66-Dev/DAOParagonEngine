@@ -849,6 +849,11 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00663B80,ScriptCommand::SHOWSPECUNLOCKEDNOTIFICATION,changed,False,,b4-1115-040141-33612,0.51,1.6
 0x00663BD0,ScriptCommand::SHOWAREAUNLOCKEDNOTIFICATION,changed,True,,b4-1115-040141-33612,1.84,2.8
 0x00663CD0,ScriptCommand::SETGAMECOMPLETIONPERCENTAGE,changed,False,,b4-1115-040141-33612,0.58,1.3
+0x00663D30,ScriptCommand::HIGHLIGHTGUIELEMENT,changed,False,,b7-1115-044827-49640,0.6,1.4
+0x00663DA0,ScriptCommand::SETSTORYPLOT,changed,True,,b7-1115-044827-49640,2.58,3.9
+0x00663F00,ScriptCommand::CLOSEQUESTGROUP,changed,True,,b7-1115-044827-49640,2.91,4.5
+0x00663FE0,ScriptCommand::REMOVEQUEST,changed,False,,b7-1115-044827-49640,0.74,1.1
+0x00664350,ScriptCommand::SETSOUNDSET,changed,False,,b7-1115-044827-49640,1.37,2.3
 0x00664520,ScriptCommand::SETCREATURERANK,changed,False,,b6-1115-003315-44076,0.32,1.2
 0x00664640,ScriptCommand::GETCOMBATANTTYPE,changed,True,,b6-1115-003315-44076,0.89,1.9
 0x00665030,ScriptCommand::REVEALCURRENTMAP,changed,True,True,b5-1112-204331-10424,3.34,5.1
@@ -893,6 +898,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0066DD60,CCCreatureStats::HasActiveModalAbility,changed,True,True,b1-1114-113204-26000,0.92,2.0
 0x0066E9D0,ScriptCommand::COMMANDTURN,changed,True,True,b1-1112-143457-41864,4.46,9.8
 0x0066F080,ScriptCommand::COMMANDMOVETOLOCATION,changed,False,,b3-1114-211634-44076,1.03,2.6
+0x0066FC20,ScriptCommand::COMMANDPLAYANIMATION,same,False,,b12-1115-035652-33612,0.88,3.0
 0x0066FDB0,ScriptCommand::COMMANDWAIT,changed,True,,b3-1114-211634-44076,1.74,3.7
 0x00670010,ScriptCommand::COMMANDJUMPTOLOCATION,changed,True,,b3-1114-211634-44076,2.09,4.5
 0x00670BA0,ThreatTable::Resize,changed,False,,b5-1114-133302-29620,0.54,1.1
@@ -1692,6 +1698,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00742950,Commands::WaitStart,changed,False,,b1-1115-005035-44076,0.71,2.2
 0x007429F0,Commands::SheathingStart,changed,True,,b9-1115-035641-33612,3.78,8.7
 0x00742B70,Commands::ExecuteEffectStart,changed,True,,b9-1115-035641-33612,1.36,4.9
+0x00742C30,Commands::FlyStart,changed,False,,b12-1115-035652-33612,6.26,5.3
 0x00742D10,EffectMatcher::VfxIs,changed,False,,b1-1115-035903-33612,0.37,1.7
 0x00742D30,MovementController::ClearMoveTarget,changed,True,,b2-1114-122057-26884,1.38,2.2
 0x00742E00,Commands::IsValidAbilityTarget,changed,True,False,b6-1114-111951-26000,2.34,5.4
@@ -1700,12 +1707,15 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00743B20,Command::GetIconName,changed,False,,b8-1115-005110-44076,0.39,1.5
 0x00743C70,SubAction::Write,changed,True,True,b2-1114-110310-26000,1.59,3.8
 0x00743DD0,Commands::SendCommandComplete,changed,True,,b5-1114-152009-32464,2.54,6.0
+0x00744870,Commands::PlayAnimationStart,changed,True,,b12-1115-035652-33612,3.47,8.2
 0x00744A80,Command::GetDisplayName,changed,False,,b8-1115-005110-44076,0.54,1.9
 0x00744DF0,Command::Read,changed,False,,b3-1114-211634-44076,0.56,1.8
 0x00745240,CurrentActionQueue::RemoveSubAction,changed,False,True,b6-1114-111951-26000,0.92,2.3
 0x00745250,CSCommandHandler::GetMovementMode,same,False,,by-hand-1114,0.0,0.0
+0x007452A0,Commands::StartConversationStart,changed,True,,b12-1115-035652-33612,5.64,12.7
 0x00745630,Commands::MoveToLocationStart,changed,False,,b1-1115-005035-44076,2.63,7.0
 0x00745870,Commands::DriveStart,changed,True,,b10-1115-001349-44076,1.71,3.5
+0x00745920,Commands::UseObjectStart,changed,True,,b12-1115-035652-33612,5.46,11.1
 0x00745D70,Commands::ReleaseLookAtAndProjectiles,changed,False,,b4-1115-014610-44076,0.33,1.1
 0x00745DF0,CClientExoApp::AcquireTimeScale,changed,False,True,b2-1112-225503-10424,0.44,1.6
 0x007468C0,CommandPool::New,changed,True,,b7-1114-162159-32464,1.07,2.4

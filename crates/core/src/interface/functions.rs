@@ -2502,7 +2502,8 @@ mod tests {
         assert!(result.is_ok());
         assert_eq!(w.interface.story_plot, STORY_RESREF);
         w.interface.story_plot.clear();
-        set_story_plot(&mut w, string(STORY_GUID), &[]);
+        let (result, _) = set_story_plot(&mut w, string(STORY_GUID), &[]);
+        assert!(result.is_ok());
         assert_eq!(w.interface.story_plot, STORY_RESREF);
     }
 
@@ -2849,10 +2850,12 @@ mod tests {
         let o = w.get_mut(hero).expect("the hero");
         o.strings.insert(SOUND_SET, "ss_a".to_owned());
         o.strings.insert(DEFAULT_SOUND_SET, "ss_b".to_owned());
-        set_sound_set(&mut w, &[string("ss_a"), Value::Object(hero)], &[]);
+        let (same, _) = set_sound_set(&mut w, &[string("ss_a"), Value::Object(hero)], &[]);
+        assert!(same.is_ok());
         assert_eq!(sound_sets(&w, hero), ("ss_a".to_owned(), "ss_b".to_owned()));
         assert!(w.sound_set_loads.is_empty());
-        set_sound_set(&mut w, &[string("SS_A"), Value::Object(hero)], &[]);
+        let (other_case, _) = set_sound_set(&mut w, &[string("SS_A"), Value::Object(hero)], &[]);
+        assert!(other_case.is_ok());
         assert_eq!(sound_sets(&w, hero), ("SS_A".to_owned(), "SS_A".to_owned()));
         assert_eq!(w.sound_set_loads, [(hero, "SS_A".to_owned())]);
     }
