@@ -440,29 +440,52 @@ fn read_ini_entry_reads_the_file_but_never_online_options() {
     );
 }
 
-/// IsPRCAvailable (0x0066D930, command 836): TRUE where the add-in manager lists an add-in (0x0066D97E), FALSE with none.
+/// Runs IsPRCAvailable (0x0066D930, command 836) over `below`, values the script pushed before the call, and returns the
+/// stack after it.
+fn is_prc_available(data: Option<&dyn crate::world::game::Data>, below: &[Value]) -> Vec<Value> {
+    let mut world = World::default();
+    let mut ops: Vec<Op> = below.iter().cloned().map(Op::Const).collect();
+    ops.push(Op::Action {
+        command: IS_PRC_AVAILABLE,
+        args: 0,
+    });
+    ops.push(Op::Retn);
+    let script = Arc::new(Script::assemble("test", ops));
+    let mut machine = Machine::default();
+    let mut functions = Functions::new(&mut world);
+    functions.data = data;
+    machine.run(&script, &mut functions).unwrap();
+    machine.stack().to_vec()
+}
+
+/// IsPRCAvailable answers TRUE where the add-in manager lists an add-in (its count above 0, `SETG` at 0x0066D97E).
 #[test]
 fn is_prc_available_0x0066d930_is_true_where_an_add_in_is_listed() {
-    let run = |data: Option<&dyn crate::world::game::Data>| {
-        let mut world = World::default();
-        let script = Arc::new(Script::assemble(
-            "test",
-            vec![
-                Op::Action {
-                    command: IS_PRC_AVAILABLE,
-                    args: 0,
-                },
-                Op::Retn,
-            ],
-        ));
-        let mut machine = Machine::default();
-        let mut functions = Functions::new(&mut world);
-        functions.data = data;
-        machine.run(&script, &mut functions).unwrap();
-        machine.stack().to_vec()
-    };
-    assert_eq!(run(Some(&AddIns)), [Value::Int(1)]);
-    assert_eq!(run(None), [Value::Int(0)]);
+    assert_eq!(crate::world::game::Data::addin_count(&AddIns), 1);
+    assert_eq!(is_prc_available(Some(&AddIns), &[]), [Value::Int(1)]);
+}
+
+/// IsPRCAvailable answers FALSE where the manager lists no add-in (0x0066D9CE): an install with none, and no install.
+#[test]
+fn is_prc_available_0x0066d930_is_false_where_none_is_listed() {
+    assert_eq!(
+        crate::world::game::Data::addin_count(&RunCutscene),
+        0,
+        "the fixture lists no add-in"
+    );
+    assert_eq!(is_prc_available(Some(&RunCutscene), &[]), [Value::Int(0)]);
+    assert_eq!(is_prc_available(None, &[]), [Value::Int(0)]);
+}
+
+/// IsPRCAvailable pops nothing: what the script pushed before the call stays under its answer (StackPushInteger at
+/// 0x0066D9DF is its one stack operation).
+#[test]
+fn is_prc_available_0x0066d930_pops_nothing() {
+    let below = [Value::Int(7), Value::String(Arc::from("x"))];
+    assert_eq!(
+        is_prc_available(Some(&AddIns), &below),
+        [Value::Int(7), Value::String(Arc::from("x")), Value::Int(1)]
+    );
 }
 
 #[test]
