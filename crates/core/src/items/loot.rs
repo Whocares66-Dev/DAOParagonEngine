@@ -872,7 +872,14 @@ mod tests {
         o.state.insert(CANNOT_ADD, 1);
         s.with(|f| close_container(f, bag));
         assert_eq!(s.world.get(bag).unwrap().state["interactive"], 0);
-        // A bag still holding something stays usable.
+        // The body bag's creature is handled too (`HandleEmptiedBodyBag` 0x006A93F0).
+        assert_eq!(s.world.get(corpse).unwrap().state["interactive"], 0);
+    }
+
+    #[test]
+    fn closing_a_containers_panel_with_items_left_leaves_it_interactive() {
+        let mut s = scene();
+        let module = s.world.module();
         let full = s.world.add(ObjectType::Placeable, "full", "full", module, Vec3::ZERO);
         s.world.get_mut(full).unwrap().state.insert(CANNOT_ADD, 1);
         s.give(full, "sword", 1);
