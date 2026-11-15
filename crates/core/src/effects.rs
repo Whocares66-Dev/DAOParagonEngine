@@ -361,9 +361,10 @@ pub const HELD: usize = 5;
 ///
 /// `valid` is the validity of the effect whose APPLY_EFFECT (or REMOVE_EFFECT) event is running:
 /// set TRUE before the event, written by `SetIsCurrentEffectValid` (the exe writes the effect's
-/// own invalid word), read after it. Each raise saves the one before and restores it, so an
-/// effect applied from inside another's handler has its own. None while no effect event runs:
-/// then `SetIsCurrentEffectValid` writes nothing.
+/// own invalid word, `ScriptCommand::SETISCURRENTEFFECTVALID` 0x00660580), read after it. Each raise
+/// saves the one before and restores it, so an effect applied from inside another's handler has its
+/// own. None while no effect event runs: then `SetIsCurrentEffectValid` marks only the effect of the
+/// caller's own current event, which no raise reads.
 #[derive(Debug, Default)]
 pub(crate) struct Running {
     valid: Option<bool>,

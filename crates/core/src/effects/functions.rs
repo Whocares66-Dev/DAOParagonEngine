@@ -1734,6 +1734,19 @@ mod tests {
             assert_eq!(w.effect_events.valid, Some(true));
         }
 
+        /// `CMP AL,0x4` at 0x006605E8 (the area's event, +0x3C4), `CMP AL,0x3` at 0x00660601 (the module's, +0x390): an
+        /// area's or the module's own effect event has its effect 0 marked as any object's.
+        #[test]
+        fn setiscurrenteffectvalid_0x00660580_marks_an_areas_and_the_modules_effect() {
+            let (mut w, area) = world();
+            let module = w.module();
+            for o in [area, module] {
+                with_event(&mut w, o, EVENT_APPLY, vec![applied()]);
+                set(&mut w, o, 0);
+                assert_eq!(invalid(&w, o), Some(true), "{o}");
+            }
+        }
+
         /// GetIntegerAt (0x0069BDB0) 0, `JZ` at 0x00660632: an effect event with no effect writes nothing.
         #[test]
         fn setiscurrenteffectvalid_0x00660580_writes_nothing_for_an_effect_event_with_no_effect() {
