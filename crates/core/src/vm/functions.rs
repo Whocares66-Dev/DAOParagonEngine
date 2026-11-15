@@ -767,7 +767,14 @@ impl Host for Functions<'_> {
                 // destroyed object's stored id returned as it is.
                 let object = m.pop_object()?;
                 let name = m.pop_string()?;
-                let locals = self.world.get(object).map(|o| &o.locals);
+                // The table (GETLOCALINT 0x00655FA0, the other three alike): an area's (type byte 4, slot 8's +0x260,
+                // 0x00656056), the module's (3, slot 0x1C's +0x394, 0x0065606B), else slot 0x18's +0x2E0, which the party,
+                // a world map and a pin do not answer (0x00656085): no table, the type's default whatever was stored.
+                let locals = self
+                    .world
+                    .get(object)
+                    .filter(|o| o.kind.has_script_state())
+                    .map(|o| &o.locals);
                 m.push(match command {
                     GET_LOCAL_INT => Value::Int(locals.and_then(|l| l.ints.get(&*name)).copied().unwrap_or(0)),
                     GET_LOCAL_FLOAT => Value::Float(locals.and_then(|l| l.floats.get(&*name)).copied().unwrap_or(0.0)),
@@ -2162,6 +2169,161 @@ mod tests {
         call(&mut world, area, 525, &[O(hurlock), I(1)]);
         call(&mut world, area, 525, &[O(hurlock), I(0)]);
         assert_eq!(call(&mut world, area, 522, &[O(hurlock)]), [O(OBJECT_INVALID)]);
+    }
+
+    fn st(text: &str) -> Value {
+        Value::String(Arc::from(text))
+    }
+
+    /// GetLocalInt (0x00655FA0): the object popped first, then the name; the int stored under it (0x00702EA3).
+    #[test]
+    fn get_local_int_0x00655fa0_answers_the_stored_int() {
+        use crate::combat::tests::call;
+        let mut world = World::default();
+        let a = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let c = world.add(ObjectType::Creature, "c", "", a, Vec3::ZERO);
+        world.get_mut(c).unwrap().locals.set_int("N", 42);
+        world.get_mut(c).unwrap().locals.set_int("M", -7);
+        assert_eq!(call(&mut world, a, GET_LOCAL_INT, &[O(c), st("N")]), [I(42)]);
+        assert_eq!(call(&mut world, a, GET_LOCAL_INT, &[O(c), st("M")]), [I(-7)]);
+    }
+
+    /// GetLocalInt (0x00655FA0): a name the table does not hold answers 0 (0x00702EAA).
+    #[test]
+    fn get_local_int_0x00655fa0_answers_0_for_a_missing_name() {
+        use crate::combat::tests::call;
+        let mut world = World::default();
+        let a = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let c = world.add(ObjectType::Creature, "c", "", a, Vec3::ZERO);
+        world.get_mut(c).unwrap().locals.set_int("N", 42);
+        assert_eq!(call(&mut world, a, GET_LOCAL_INT, &[O(c), st("X")]), [I(0)]);
+        assert_eq!(call(&mut world, a, GET_LOCAL_INT, &[O(c), st("")]), [I(0)]);
+    }
+
+    /// GetLocalInt (0x00655FA0): the int table alone (FindVariable 0x00702D50 with type 1); a name held only as another
+    /// type answers 0.
+    #[test]
+    fn get_local_int_0x00655fa0_reads_the_int_table_alone() {
+        use crate::combat::tests::call;
+        let mut world = World::default();
+        let a = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let c = world.add(ObjectType::Creature, "c", "", a, Vec3::ZERO);
+        let l = &mut world.get_mut(c).unwrap().locals;
+        l.floats.insert("F".to_owned(), 3.0);
+        l.strings.insert("S".to_owned(), "5".to_owned());
+        l.objects.insert("O".to_owned(), a);
+        for name in ["F", "S", "O"] {
+            assert_eq!(call(&mut world, a, GET_LOCAL_INT, &[O(c), st(name)]), [I(0)], "{name}");
+        }
+    }
+
+    /// GetLocalInt (0x00655FA0): an area (type byte 4, 0x00656056) and the module (3, 0x0065606B) answer from their own
+    /// tables, as any placeable or item does from its own.
+    #[test]
+    fn get_local_int_0x00655fa0_reads_an_areas_and_the_modules_own_table() {
+        use crate::combat::tests::call;
+        let mut world = World::default();
+        let module = world.module();
+        let a = world.add(ObjectType::Area, "a", "a", module, Vec3::ZERO);
+        let chest = world.add(ObjectType::Placeable, "p", "", a, Vec3::ZERO);
+        let item = world.add(ObjectType::Item, "i", "", a, Vec3::ZERO);
+        for (o, v) in [(a, 1), (module, 2), (chest, 3), (item, 4)] {
+            world.get_mut(o).unwrap().locals.set_int("N", v);
+        }
+        for (o, v) in [(a, 1), (module, 2), (chest, 3), (item, 4)] {
+            assert_eq!(
+                call(&mut world, chest, GET_LOCAL_INT, &[O(o), st("N")]),
+                [I(v)],
+                "{o:x}"
+            );
+        }
+    }
+
+    /// GetLocalInt (0x00655FA0): the party, a world map and a pin have no table (slot 0x18 null, 0x00656085): 0, whatever
+    /// is stored under the name.
+    #[test]
+    fn get_local_int_0x00655fa0_answers_0_for_an_object_with_no_table() {
+        use crate::combat::tests::call;
+        let mut world = World::default();
+        let module = world.module();
+        let party = world.party();
+        let map = world.add(ObjectType::Map, "m", "m", module, Vec3::ZERO);
+        let pin = world.add(ObjectType::MapPatch, "p", "p", module, Vec3::ZERO);
+        for o in [party, map, pin] {
+            world.get_mut(o).unwrap().locals.set_int("N", 9);
+            assert_eq!(
+                call(&mut world, module, GET_LOCAL_INT, &[O(o), st("N")]),
+                [I(0)],
+                "{o:x}"
+            );
+        }
+    }
+
+    /// GetLocalInt (0x00655FA0): an id GetGameObjectById does not find answers 0 (0x00656051).
+    #[test]
+    fn get_local_int_0x00655fa0_answers_0_for_an_id_not_found() {
+        use crate::combat::tests::call;
+        let mut world = World::default();
+        let module = world.module();
+        for o in [0xDEAD, OBJECT_INVALID] {
+            assert_eq!(
+                call(&mut world, module, GET_LOCAL_INT, &[O(o), st("N")]),
+                [I(0)],
+                "{o:x}"
+            );
+        }
+    }
+
+    /// GetLocalInt (0x00655FA0): a failed pop of the object (0x00656006) or of the name (0x00656031) fails the script.
+    #[test]
+    fn get_local_int_0x00655fa0_fails_on_a_failed_pop() {
+        let mut world = World::default();
+        let module = world.module();
+        let command = GET_LOCAL_INT;
+        for ops in [
+            vec![
+                Op::Const(st("N")),
+                Op::Const(I(1)),
+                Op::Action { command, args: 2 },
+                Op::Retn,
+            ],
+            vec![
+                Op::Const(I(1)),
+                Op::Const(O(module)),
+                Op::Action { command, args: 2 },
+                Op::Retn,
+            ],
+            vec![Op::Const(O(module)), Op::Action { command, args: 2 }, Op::Retn],
+        ] {
+            let script = Arc::new(Script::assemble("test", ops));
+            let mut machine = Machine::default();
+            machine.caller = module;
+            assert!(machine.run(&script, &mut Functions::new(&mut world)).is_err());
+        }
+    }
+
+    /// GetLocalInt (0x00655FA0): one int pushed over what was there, and a read makes no variable.
+    #[test]
+    fn get_local_int_0x00655fa0_pushes_one_int_and_creates_nothing() {
+        let mut world = World::default();
+        let a = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let c = world.add(ObjectType::Creature, "c", "", a, Vec3::ZERO);
+        let ops = vec![
+            Op::Const(F(1.5)),
+            Op::Const(st("X")),
+            Op::Const(O(c)),
+            Op::Action {
+                command: GET_LOCAL_INT,
+                args: 2,
+            },
+            Op::Retn,
+        ];
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        machine.caller = c;
+        machine.run(&script, &mut Functions::new(&mut world)).unwrap();
+        assert_eq!(machine.stack(), [F(1.5), I(0)]);
+        assert!(world.get(c).unwrap().locals.ints.get("X").is_none());
     }
 
     /// GetArea (223, 0x00655000): the object's own area dword (+0x254, 0x00655048), whoever asks and whatever its kind;
