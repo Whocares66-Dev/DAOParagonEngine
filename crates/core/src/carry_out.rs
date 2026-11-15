@@ -2200,6 +2200,72 @@ mod tests {
         assert_eq!(resume_of(&wait, &[untimed]), Resume::Timed(3.0));
     }
 
+    /// `CSSubActionHandler::Wait` (0x007A20C0): a sub-action whose Length is 0 takes its Length from its data int 0 (`CMP
+    /// [ESI+0x14],0 / JNZ` at 0x007A20D2, the store at 0x007A20D8): an untimed wait of 2500 ms read back has all of them left.
+    #[test]
+    fn wait_0x007a20c0_an_untimed_wait_takes_its_length_from_int_0() {
+        let untimed = Subaction {
+            kind: SUBACTION_WAIT,
+            ints: vec![2500],
+            ..Subaction::default()
+        };
+        assert_eq!(resume_of(&wait_of(2.5), &[untimed]), Resume::Timed(2.5));
+    }
+
+    /// `CSSubActionHandler::Wait` (0x007A20C0): a Length already set is kept (`JNZ 0x007a20db` past the store), so a wait
+    /// saved in progress has its Length less its TimeIndex left (`RemainingMs` 0x007A1AE0), not its int 0.
+    #[test]
+    fn wait_0x007a20c0_a_length_already_set_is_kept() {
+        let timed = Subaction {
+            kind: SUBACTION_WAIT,
+            length_ms: 2000,
+            elapsed_ms: 500,
+            ints: vec![3000],
+            ..Subaction::default()
+        };
+        assert_eq!(resume_of(&wait_of(3.0), &[timed]), Resume::Timed(1.5));
+    }
+
+    /// `CSSubActionHandler::Wait` (0x007A20C0): while Length - TimeIndex is above 0 the wait answers 0 (`SETLE` at 0x007A20F9
+    /// clear) and its command goes on, not finished.
+    #[test]
+    fn wait_0x007a20c0_goes_on_while_time_is_left() {
+        let (mut w, c) = waiting(&[(1.0, false)]);
+        let mut host = Bare::default();
+        step(&mut w, &mut host, c, 0.0);
+        step(&mut w, &mut host, c, 0.5);
+        step(&mut w, &mut host, c, 0.95);
+        assert!(!w.finished(c));
+        assert_eq!(current(&w, c), Some(1.0));
+        w.advance_step();
+        assert!(ends(&mut w, c).is_empty());
+    }
+
+    /// `CSSubActionHandler::Wait` (0x007A20C0): once Length - TimeIndex is 0 or less the wait answers 1, at its time's end,
+    /// and the command then ends with success.
+    #[test]
+    fn wait_0x007a20c0_is_done_at_its_time_s_end() {
+        let (mut w, c) = waiting(&[(1.0, false)]);
+        let mut host = Bare::default();
+        step(&mut w, &mut host, c, 0.0);
+        step(&mut w, &mut host, c, 1.0);
+        assert!(w.finished(c));
+        w.advance_step();
+        assert_eq!(ends(&mut w, c), [(WAIT, SUCCESSFUL)]);
+    }
+
+    /// `CSSubActionHandler::Wait` (0x007A20C0): a wait of no milliseconds (`RemainingMs` 0x007A1AE0 answering 0 for a Length
+    /// not above 0) is done on its first run, which `StepCommands` (0x0073D320) makes in the step that starts it.
+    #[test]
+    fn wait_0x007a20c0_a_wait_of_0_ms_is_done_on_its_first_run() {
+        let (mut w, c) = waiting(&[(0.0, false)]);
+        let mut host = Bare::default();
+        step(&mut w, &mut host, c, 0.0);
+        assert!(w.finished(c));
+        w.advance_step();
+        assert_eq!(ends(&mut w, c), [(WAIT, SUCCESSFUL)]);
+    }
+
     // `CCObject::StepCommands` (0x0073D320): the head's end of a finished command (`end_finished_command`, run by
     // `World::advance_step`), then the next command begun or the one under way run ([`step_commands`]), a failure ended at once.
 
