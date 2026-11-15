@@ -808,11 +808,31 @@ impl AudioNow {
     }
 }
 
+/// The tests' [`capture_of_kind`]: a manual save's, with no tables.
+#[cfg(test)]
+pub fn capture(
+    world: &World,
+    base: Option<&Save>,
+    tree: &savegame::SaveTree,
+    fixtures: &crate::world::area::Fixtures,
+    live: Live<'_>,
+) -> Result<Save, String> {
+    capture_of_kind(
+        world,
+        base,
+        tree,
+        fixtures,
+        live,
+        paragon_core::screens::SAVE_KIND_MANUAL,
+        None,
+    )
+}
+
 /// The game as it is, written as a save: the area the party is in from the script world, every other area the
 /// save tree holds (those left, those of the save loaded) as the tree has it. `base` is the save it was loaded
 /// from. `save_kind` is the proxy's kind of the save and `data` the install's tables (a post-campaign save's entry is the
 /// table's: `paragon_core::transition::module_write_to_save_entry`).
-pub fn capture(
+pub fn capture_of_kind(
     world: &World,
     base: Option<&Save>,
     tree: &savegame::SaveTree,
@@ -1373,7 +1393,7 @@ pub fn capture_any(
     let live = crate::scripting::commands::live_of(world);
     let install = world.get_resource::<crate::world::level::Install>();
     let data = install.map(|i| crate::scripting::install_data::InstallData::new(&i.0, None));
-    let mut save = capture(
+    let mut save = capture_of_kind(
         &script.0,
         base.as_deref(),
         &tree,
