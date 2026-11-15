@@ -1451,6 +1451,266 @@ mod tests {
         assert_eq!(r.w.interface.quickbar_cursor.get(&r.hero), Some(&2));
     }
 
+    /// An ability whose use conditions are melee and shield (abi_base `Conditions` 0x1 | 0x2, combat.rs's weapon bits).
+    const MELEE_AND_SHIELD: i32 = 503;
+
+    /// bitm_base rows: a staff (its `Type` 5, no melee weapon) and a shield (its `Type` 3).
+    const STAFF_BASE: i32 = 5;
+
+    const SHIELD_BASE: i32 = 3;
+
+    /// The rows the refresh's `CanUseAbility` reads: the potion an item ability (AbilityType 4), the melee-and-shield
+    /// ability's conditions, and the hands' bitm_base `Type`s.
+    struct RefreshRows;
+
+    impl Data for RefreshRows {
+        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+            match (table, column, row) {
+                (1, "AbilityType", POTION) => Some(4),
+                (1, "Conditions", MELEE_AND_SHIELD) => Some(0x1 | 0x2),
+                (6, "Type", STAFF_BASE) => Some(5),
+                (6, "Type", SHIELD_BASE) => Some(3),
+                _ => None,
+            }
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+    }
+
+    /// The hero, controlled, with a quickbar whose current bar is `current`, holding `slots`.
+    fn refresh_bar(current: i32, slots: &[((i32, i32), QuickSlot)]) -> (World, u32) {
+        let (mut w, _) = world();
+        let hero = w.hero();
+        crate::set_selection(&mut w, hero, false);
+        let mut bar = Quickbar::default();
+        bar.current = current;
+        for (k, s) in slots {
+            bar.slots.insert(*k, s.clone());
+        }
+        w.interface.quickbars.insert(hero, bar);
+        (w, hero)
+    }
+
+    /// A slot of `ability` (tagged `tag`) whose record keeps `reason`, marked `changed`.
+    fn kept(ability: i32, tag: &str, reason: i32, changed: bool) -> QuickSlot {
+        let mut s = tagged(ability, tag);
+        s.reason = reason;
+        s.changed = changed;
+        s
+    }
+
+    /// One step of the usable marks (`UpdateQuickbarUsable` 0x0071D4A0), which refreshes the cursor's record.
+    fn refresh_step(w: &mut World, o: u32) {
+        let mut f = Functions::new(w);
+        f.data = Some(&RefreshRows);
+        update_quickbar_usable(&mut f, o);
+    }
+
+    /// The record's kept reason (+0x64) and changed mark (+0x68).
+    fn marks(w: &World, o: u32, key: (i32, i32)) -> (i32, bool) {
+        let s = &w.interface.quickbars[&o].slots[&key];
+        (s.reason, s.changed)
+    }
+
+    /// 0x0071D1CA: the map walked is the current bar's (+0x14C + 20 x +0x1B0), whether one record is asked or all; a
+    /// record of another bar keeps its reason and its mark.
+    #[test]
+    fn refresh_quickslot_usable_0x0071d1b0_walks_the_current_bar_only() {
+        let (mut w, hero) = refresh_bar(
+            1,
+            &[
+                ((0, 0), kept(POTION, "p", 7, true)),
+                ((1, 0), kept(POTION, "p", -1, false)),
+                ((1, 1), kept(POTION, "p", -1, false)),
+                ((1, 2), kept(POTION, "p", -1, false)),
+            ],
+        );
+        refresh_step(&mut w, hero);
+        assert_eq!(marks(&w, hero, (1, 0)), (crate::REASON_NO_ITEM, true));
+        assert_eq!(marks(&w, hero, (0, 0)), (7, true), "bar 0 is not asked");
+        // At the bar's last position the reasons are published, a changed record refreshing all (all = 1).
+        w.interface.quickbar_cursor.insert(hero, 2);
+        refresh_step(&mut w, hero);
+        assert_eq!(marks(&w, hero, (1, 1)), (crate::REASON_NO_ITEM, true));
+        assert_eq!(marks(&w, hero, (0, 0)), (7, true), "nor when all are");
+    }
+
+    /// 0x0071D21B..0x0071D22E: with all = 0 only the record whose rank in the bar's slot order is the cursor (+0x1BC) is
+    /// asked, not the record of that slot number; the others keep their reason and their mark.
+    #[test]
+    fn refresh_quickslot_usable_0x0071d1b0_asks_only_the_record_at_the_cursor() {
+        let (mut w, hero) = refresh_bar(
+            0,
+            &[
+                ((0, 3), kept(POTION, "p", -1, false)),
+                ((0, 7), kept(POTION, "p", -1, false)),
+                ((0, 9), kept(POTION, "p", -1, false)),
+            ],
+        );
+        w.interface.quickbar_cursor.insert(hero, 1);
+        refresh_step(&mut w, hero);
+        assert_eq!(
+            marks(&w, hero, (0, 7)),
+            (crate::REASON_NO_ITEM, true),
+            "the second record"
+        );
+        assert_eq!(marks(&w, hero, (0, 3)), (-1, false));
+        assert_eq!(marks(&w, hero, (0, 9)), (-1, false));
+    }
+
+    /// 0x0071D214: with all = 1 (the publish's call, 0x0071D369, where a record is marked changed) every record of the bar
+    /// is asked; the cursor's, asked again, now keeps the same reason, so its mark is cleared.
+    #[test]
+    fn refresh_quickslot_usable_0x0071d1b0_with_all_asks_every_record() {
+        let slots = [
+            ((0, 0), kept(POTION, "p", -1, false)),
+            ((0, 1), kept(POTION, "p", -1, false)),
+            ((0, 2), kept(POTION, "p", -1, false)),
+        ];
+        let (mut w, hero) = refresh_bar(0, &slots);
+        w.interface.quickbar_cursor.insert(hero, 2);
+        refresh_step(&mut w, hero);
+        assert_eq!(marks(&w, hero, (0, 0)), (crate::REASON_NO_ITEM, true));
+        assert_eq!(marks(&w, hero, (0, 1)), (crate::REASON_NO_ITEM, true));
+        assert_eq!(marks(&w, hero, (0, 2)), (crate::REASON_NO_ITEM, false));
+        // No record changed by the cursor's ask: the publish asks no other.
+        let mut slots = slots;
+        slots[2].1.reason = crate::REASON_NO_ITEM;
+        let (mut w, hero) = refresh_bar(0, &slots);
+        w.interface.quickbar_cursor.insert(hero, 2);
+        refresh_step(&mut w, hero);
+        assert_eq!(marks(&w, hero, (0, 0)), (-1, false));
+        assert_eq!(marks(&w, hero, (0, 1)), (-1, false));
+    }
+
+    /// 0x0071D258..0x0071D26C: the reason is -1 before the ask and is kept as `CanUseAbility` leaves it: its refusal's
+    /// reason (no item, 0x0071CF28); -1 where it writes nothing (ability 0, 0x0071CED6; a cooldown with no stray reason,
+    /// 0x0071D126; a usable ability), replacing the reason kept before.
+    #[test]
+    fn refresh_quickslot_usable_0x0071d1b0_keeps_the_reason_written_or_minus_1() {
+        const COOLING: i32 = 504;
+        let (mut w, hero) = refresh_bar(
+            0,
+            &[
+                ((0, 0), kept(POTION, "p", 7, false)),
+                ((0, 1), kept(0, "", 7, false)),
+                ((0, 2), kept(COOLING, "", 7, false)),
+                ((0, 3), kept(SPELL, "", 7, false)),
+                ((0, 4), kept(SPELL, "", 7, false)),
+            ],
+        );
+        w.now = 1.0;
+        w.get_mut(hero).unwrap().creature.cooldowns.insert(
+            (COOLING, String::new()),
+            crate::combat::Cooldown {
+                end: 5.0,
+                duration: 4.0,
+            },
+        );
+        for _ in 0..4 {
+            refresh_step(&mut w, hero);
+        }
+        assert_eq!(marks(&w, hero, (0, 0)), (crate::REASON_NO_ITEM, true));
+        assert_eq!(marks(&w, hero, (0, 1)), (-1, true), "ability 0");
+        assert_eq!(marks(&w, hero, (0, 2)), (-1, true), "on cooldown");
+        assert_eq!(marks(&w, hero, (0, 3)), (-1, true), "usable");
+        assert_eq!(marks(&w, hero, (0, 4)), (7, false), "not yet asked");
+    }
+
+    /// 0x0071D265..0x0071D26C: the reason is kept whatever `CanUseAbility` answers, so a usable ability keeps the stray
+    /// reason its use conditions wrote (melee failing at 0x0071C41D before shield passes): a staff and a shield in hand.
+    #[test]
+    fn refresh_quickslot_usable_0x0071d1b0_a_usable_ability_keeps_its_stray_reason() {
+        let (mut w, hero) = refresh_bar(
+            0,
+            &[
+                ((0, 0), kept(MELEE_AND_SHIELD, "", -1, false)),
+                ((0, 1), kept(SPELL, "", -1, false)),
+            ],
+        );
+        for (base, slot) in [
+            (STAFF_BASE, crate::items::SLOT_MAIN),
+            (SHIELD_BASE, crate::items::SLOT_OFFHAND),
+        ] {
+            let i = w.add(ObjectType::Item, "hand", "hand", OBJECT_INVALID, Vec3::ZERO);
+            let mut data = ItemData::of(&ItemTemplate {
+                base_item: base,
+                stack: 1,
+                ..Default::default()
+            });
+            data.owner = hero;
+            w.get_mut(i).unwrap().item = Some(data);
+            w.get_mut(hero).unwrap().equipped.insert(slot, i);
+        }
+        {
+            let mut f = Functions::new(&mut w);
+            f.data = Some(&RefreshRows);
+            assert_eq!(
+                quickslot_usable(&mut f, hero, 0, None),
+                Ok(()),
+                "fixture: the ability is usable"
+            );
+        }
+        refresh_step(&mut w, hero);
+        assert_eq!(marks(&w, hero, (0, 0)), (crate::REASON_MELEE, true));
+    }
+
+    /// 0x0071D269..0x0071D272: the mark is whether the new reason differs from the one kept before, so a record asked
+    /// again to the same reason is unmarked, and one whose reason changes is marked.
+    #[test]
+    fn refresh_quickslot_usable_0x0071d1b0_marks_a_record_whose_reason_changed() {
+        let (mut w, hero) = refresh_bar(
+            0,
+            &[
+                ((0, 0), kept(POTION, "p", crate::REASON_NO_ITEM, true)),
+                ((0, 1), kept(POTION, "p", -1, false)),
+                ((0, 2), kept(SPELL, "", -1, true)),
+                ((0, 3), kept(SPELL, "", -1, false)),
+            ],
+        );
+        for _ in 0..3 {
+            refresh_step(&mut w, hero);
+        }
+        assert_eq!(
+            marks(&w, hero, (0, 0)),
+            (crate::REASON_NO_ITEM, false),
+            "the same reason"
+        );
+        assert_eq!(marks(&w, hero, (0, 1)), (crate::REASON_NO_ITEM, true), "-1 to no item");
+        assert_eq!(marks(&w, hero, (0, 2)), (-1, false), "-1 again");
+    }
+
+    /// 0x0071D24C: the record's own tag (+4) is the tag asked, so of two slots of one item ability only the one whose tag
+    /// the creature has a source for escapes the no-item reason.
+    #[test]
+    fn refresh_quickslot_usable_0x0071d1b0_asks_with_the_records_tag() {
+        let (mut w, hero) = refresh_bar(
+            0,
+            &[
+                ((0, 0), kept(POTION, "p", -1, false)),
+                ((0, 1), kept(POTION, "q", -1, false)),
+                ((0, 2), kept(SPELL, "", -1, false)),
+            ],
+        );
+        let item = w.add(ObjectType::Item, "p", "p", OBJECT_INVALID, Vec3::ZERO);
+        w.party_state.item_abilities.insert(
+            hero,
+            vec![ItemInstance {
+                ability: POTION,
+                tag: "p".into(),
+                item,
+            }],
+        );
+        refresh_step(&mut w, hero);
+        refresh_step(&mut w, hero);
+        assert_ne!(marks(&w, hero, (0, 0)).0, crate::REASON_NO_ITEM, "a source for p");
+        assert_eq!(marks(&w, hero, (0, 1)), (crate::REASON_NO_ITEM, true), "none for q");
+    }
+
     /// The hero and one member active, and one member AVAILABLE (in the pool, out of the active party), all in one area.
     fn gui_party() -> (World, u32, u32, u32) {
         let (mut w, area) = world();
