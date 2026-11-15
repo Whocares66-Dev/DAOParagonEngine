@@ -609,22 +609,69 @@ mod tests {
         assert_eq!(alerts.list[1].quest_resref, "old2");
     }
 
-    /// `Alert::SetQuest` 0x00627D50, called at 0x00629CD4: the plot, the text and the completed flag become `QuestResRef`
-    /// (+0xA0), `QuestName` (+0xC8) and `QuestCompleted` (+0xF0), each overwritten by the next call.
+    /// `Alert::SetQuest` 0x00627D50 (0x00627D67), called at 0x00629CD4: `QuestResRef` (+0xA0) becomes the resref passed,
+    /// replacing what it held.
     #[test]
-    fn journal_alert_0x00629ca0_sets_the_quest_members() {
+    fn set_quest_0x00627d50_writes_the_resref_over_the_old() {
         let mut alerts = Alerts::default();
-        alerts.journal_alert(GameMode::Explore, "q1", "First", true, false);
-        let a = &alerts.list[0];
+        alerts.journal_alert(GameMode::Explore, "q1", "First", false, false);
+        assert_eq!(alerts.list[0].quest_resref, "q1");
+        alerts.journal_alert(GameMode::Explore, "q2", "First", false, false);
+        assert_eq!(alerts.list[0].quest_resref, "q2");
         assert_eq!(
-            (a.quest_resref.as_str(), a.quest_name.as_str(), a.quest_completed),
-            ("q1", "First", true)
+            get(&[], &alerts, &["Alerts", "0", "QuestResRef"]).as_deref(),
+            Some("q2")
         );
-        alerts.journal_alert(GameMode::Explore, "q2", "", false, false);
+    }
+
+    /// `Alert::SetQuest` 0x00627D50 (0x00627D7D): `QuestName` (+0xC8) becomes the name passed, replacing what it held, an
+    /// empty name included.
+    #[test]
+    fn set_quest_0x00627d50_writes_the_name_over_the_old_even_empty() {
+        let mut alerts = Alerts::default();
+        alerts.journal_alert(GameMode::Explore, "q", "First", false, false);
+        assert_eq!(alerts.list[0].quest_name, "First");
+        alerts.journal_alert(GameMode::Explore, "q", "Second", false, false);
+        assert_eq!(alerts.list[0].quest_name, "Second");
+        alerts.journal_alert(GameMode::Explore, "q", "", false, false);
+        assert_eq!(alerts.list[0].quest_name, "");
+        assert_eq!(get(&[], &alerts, &["Alerts", "0", "QuestName"]).as_deref(), Some(""));
+    }
+
+    /// `Alert::SetQuest` 0x00627D50 (0x00627D93): `QuestCompleted` (+0xF0) becomes the flag passed, either way.
+    #[test]
+    fn set_quest_0x00627d50_writes_the_completed_flag_either_way() {
+        let mut alerts = Alerts::default();
+        alerts.journal_alert(GameMode::Explore, "q", "Quest", false, false);
+        assert!(!alerts.list[0].quest_completed);
+        alerts.journal_alert(GameMode::Explore, "q", "Quest", true, false);
+        assert!(alerts.list[0].quest_completed);
+        assert_eq!(
+            get(&[], &alerts, &["Alerts", "0", "QuestCompleted"]).as_deref(),
+            Some("1")
+        );
+        alerts.journal_alert(GameMode::Explore, "q", "Quest", false, false);
+        assert!(!alerts.list[0].quest_completed);
+    }
+
+    /// `AddCodexAlert` 0x00629D00 calls `Alert::SetQuest` 0x00627D50 with the entry, an empty name and not completed: a
+    /// codex record that held a name and a completed flag has both cleared, its resref replaced.
+    #[test]
+    fn set_quest_0x00627d50_from_the_codex_clears_name_and_completed() {
+        let mut alerts = Alerts::default();
+        alerts.codex_alert(GameMode::Explore, "cod_a", false);
+        alerts.list[0].quest_name = "Ants".into();
+        alerts.list[0].quest_completed = true;
+        alerts.codex_alert(GameMode::Explore, "cod_b", false);
         let a = &alerts.list[0];
         assert_eq!(
-            (a.quest_resref.as_str(), a.quest_name.as_str(), a.quest_completed),
-            ("q2", "", false)
+            (
+                a.kind,
+                a.quest_resref.as_str(),
+                a.quest_name.as_str(),
+                a.quest_completed
+            ),
+            (ALERT_CODEX, "cod_b", "", false)
         );
     }
 
