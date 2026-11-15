@@ -5367,6 +5367,71 @@ mod tests {
             .as_secs()
     }
 
+    fn area_lists(w: &mut World, tags: &[&str]) {
+        w.set_area_lists(tags.iter().map(|t| (t.to_string(), "l".to_string())));
+    }
+
+    /// `CCModule::ForScript_DoAreaTransition` (0x00600A40): a tag in the module's own area map (the find at 0x00600A89,
+    /// the compare at 0x00600AA3) is an area the module has, no area list holding it.
+    #[test]
+    fn for_script_do_area_transition_0x00600a40_an_area_of_the_module_is_had() {
+        let mut w = World::default();
+        let module = w.module();
+        w.add(ObjectType::Area, "made", "made", module, Vec3::ZERO);
+        assert!(w.module_has_area("made"));
+    }
+
+    /// `CCModule::ForScript_DoAreaTransition` (0x00600A40): a tag the module's map lacks but an area list (+0x300, the
+    /// find at 0x00600B2D, the flag at 0x00600B4D) holds is had too.
+    #[test]
+    fn for_script_do_area_transition_0x00600a40_an_area_of_a_list_is_had() {
+        let mut w = World::default();
+        area_lists(&mut w, &["one", "listed"]);
+        assert!(w.module_has_area("listed"));
+        assert!(w.module_has_area("one"));
+    }
+
+    /// `CCModule::ForScript_DoAreaTransition` (0x00600A40): a tag neither the module nor any list holds answers false
+    /// (`XOR AL, AL` at 0x00600B66).
+    #[test]
+    fn for_script_do_area_transition_0x00600a40_an_area_nobody_holds_is_not_had() {
+        let mut w = World::default();
+        assert!(!w.module_has_area("nowhere"));
+        let module = w.module();
+        w.add(ObjectType::Area, "made", "made", module, Vec3::ZERO);
+        area_lists(&mut w, &["listed"]);
+        assert!(!w.module_has_area("nowhere"));
+    }
+
+    /// `CCModule::ForScript_DoAreaTransition` (0x00600A40): the tag is looked up as given, with no test before
+    /// (0x00600A69..0x00600A89): an empty tag the module lacks answers false, one a list holds true.
+    #[test]
+    fn for_script_do_area_transition_0x00600a40_the_empty_tag_is_looked_up_as_given() {
+        let mut w = World::default();
+        area_lists(&mut w, &["listed"]);
+        assert!(!w.module_has_area(""));
+        area_lists(&mut w, &[""]);
+        assert!(w.module_has_area(""));
+    }
+
+    /// `CCModule::ForScript_DoAreaTransition` (0x00600A40) through command 745 (0x0065F5F0): an area only a list holds is
+    /// requested with the waypoint (`GameModeLoadingData_transition` 0x006C5640 at 0x00600B90, `SetGameMode(9, 1, ..)` at
+    /// 0x00600BAC), the answer 1; a tag nobody holds requests nothing, the answer 0.
+    #[test]
+    fn for_script_do_area_transition_0x00600a40_requests_the_listed_area_with_its_waypoint() {
+        use crate::script_commands::DO_AREA_TRANSITION;
+        let s = |t: &str| crate::Value::String(std::sync::Arc::from(t));
+        let (mut w, _) = crate::test_support::world();
+        let hero = w.hero();
+        area_lists(&mut w, &["far"]);
+        let stack = crate::test_support::call(&mut w, hero, DO_AREA_TRANSITION, &[s("nowhere"), s("wp")]);
+        assert_eq!(stack, [crate::Value::Int(0)]);
+        assert!(w.area_transition.is_none());
+        let stack = crate::test_support::call(&mut w, hero, DO_AREA_TRANSITION, &[s("far"), s("wp_gate")]);
+        assert_eq!(stack, [crate::Value::Int(1)]);
+        assert_eq!(w.area_transition, Some(("far".into(), "wp_gate".into())));
+    }
+
     /// `CCCreature::InitMembers` (0x006B4070): a creature just made is unseen by the party (+0xB80 = 0, 0x006B4163), not a
     /// plot giver (+0x25A = 0, 0x006B416A), not stealthed (+0x7F0 = 0, 0x006B4545), out of combat (`SetCombatState(0)`,
     /// 0x006B4597) with an empty perception list (+0xC18, 0x006B457F), no sub-action progress (+0xB64 = 0, 0x006B413D), its
