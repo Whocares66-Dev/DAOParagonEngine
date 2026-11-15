@@ -407,6 +407,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x005CB780,GdaTables::GetAnimId,changed,True,True,b3-1113-025814-28440,1.68,6.2
 0x005CB810,GdaTables::GetAnimNameOrEmpty,changed,True,True,b4-1112-174614-48028,6.54,6.2
 0x005CC4D0,Math::SineFade::Advance,changed,False,True,b1-1112-195647-49168,6.55,5.7
+0x005CEA80,EC::CExteriorChunk::LoadRml,changed,True,,b5-1115-033016-33612,3.08,5.7
 0x005D2DF0,CRoom::UpdateDarkness,changed,True,True,b3-1112-233836-10424,2.61,12.5
 0x005D6C40,CClientExoApp::RaiseModulePresave,changed,False,True,b3-1112-222558-10424,1.89,4.8
 0x005D7560,CClientExoApp::FrameUpdate,changed,True,False,b1-1112-195647-49168,7.93,17.1
@@ -887,6 +888,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0067B580,KDCreatureList::PartitionAt,changed,False,,b5-1114-210952-44076,0.34,1.5
 0x0067B6F0,KDCreatureList::SplitAtMiddle,changed,False,,b5-1114-210952-44076,0.31,1.4
 0x0067B860,CCArea::IsCurrentAreaRoomLevel,changed,False,,b8-1115-020315-44076,1.1,2.1
+0x0067C070,CCArea::SEffectsHolder_CreateVisual,changed,False,,b5-1115-033016-33612,0.56,1.3
 0x0067C700,Combat::LineOfSightToPoint,changed,False,True,b3-1114-113533-26000,0.82,2.4
 0x0067C750,Combat::LineOfSight,changed,False,True,b3-1114-113533-26000,2.09,4.2
 0x0067E420,KDCreatureBranch::GetNodeMasks,changed,True,False,b4-1112-151136-22880,10.0,24.3
@@ -973,6 +975,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x006973B0,CCObject::FindNearestByTag,changed,True,,b11-1114-172223-32464,2.49,5.9
 0x006976B0,CCObject::BeginConversation,changed,False,,b11-1114-172223-32464,0.62,1.9
 0x006977C0,CCObject::QueueEffectAnimation,changed,False,,b11-1115-020320-44076,0.78,1.8
+0x00697830,CCObject::SEffectsHolder_CreateVisual,changed,True,,b5-1115-033016-33612,2.21,5.2
 0x006978C0,CCObject::RemoveVisualEffects,changed,False,,b10-1114-163351-32464,0.44,1.5
 0x006978F0,CCObject::ResumeEffects,changed,False,,b10-1114-163351-32464,0.58,1.6
 0x006979A0,CCObject::UpdatePlotMarker,changed,False,,b2-1114-235000-44076,0.72,1.8
@@ -1882,6 +1885,11 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00795BA0,CCCreatureStats::RegenerateAll,changed,False,,b3-1115-023853-46700,1.87,2.1
 0x00795C10,CreatureProperties::ResetToDefaults,changed,True,,b3-1115-023853-46700,3.06,5.8
 0x00795E20,CreatureProperties::ResetToDefaultsFromTemplate,changed,False,,b3-1115-023853-46700,0.31,1.0
+0x00795E30,CreatureProperties::Load,changed,True,,b10-1115-032248-33612,4.28,9.0
+0x00796170,CreatureProperties::CloneDefaultProperties,changed,False,,b10-1115-032248-33612,0.25,1.1
+0x007964F0,CreatureProperties::LoadDefinitions,changed,True,,b10-1115-032248-33612,2.46,6.2
+0x007966D0,CreatureProperties::LoadHeroicDefinitions,changed,True,,b10-1115-032248-33612,1.88,3.9
+0x00796CD0,CreatureProperties::WriteToSaveList,changed,True,,b10-1115-032248-33612,5.63,10.0
 0x007970D0,Equipment::CanAdd,changed,False,,b11-1114-222715-44076,0.29,0.9
 0x007977B0,Equipment::GetSetCount,changed,False,,b5-1114-175528-32464,0.46,1.3
 0x007977D0,Equipment::SwitchToSet,changed,False,,b4-1114-230523-44076,3.59,5.4
@@ -1910,9 +1918,11 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0079C5B0,DerivedFunctionality::Evaluate,same,False,,by-hand-1114,0.0,0.0
 0x0079D410,VfxManager::AddEffectToScene,changed,True,False,b1-1113-111653-18144,1.98,5.9
 0x0079D4D0,VfxManager::StartCameraShake,changed,True,True,b5-1113-004659-46964,1.59,7.1
+0x0079D690,VfxManager::AttachToOwnerModel,changed,True,,b5-1115-033016-33612,1.66,3.7
 0x0079D810,VfxManager::StartHeldEffect,changed,True,False,b6-1113-094644-17176,3.48,10.8
 0x0079D9F0,VfxManager::FinishPlacement,changed,True,False,b1-1113-111653-18144,5.52,16.2
 0x0079E3E0,VfxManager::StopEffect,changed,True,True,b6-1113-103024-30288,1.87,5.7
+0x0079E8A0,VfxManager::CreateEffect,changed,True,,b5-1115-033016-33612,2.53,4.9
 0x0079ECA0,VfxManager::ApplyRemoteMaterial,changed,False,True,b1-1113-094829-17176,1.13,5.5
 0x0079F180,EffectsHolder::TryStartEffectAnimation,changed,False,,b2-1114-175556-32464,4.01,2.7
 0x0079F220,SEffectsHolder::ReadFromSave,same,False,,by-hand-1114,0.0,0.0

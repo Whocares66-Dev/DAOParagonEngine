@@ -6853,6 +6853,20 @@ fn is_held_or_non_visual_effect_0x0079f380_a_conjure_effect_is_held_for_the_fit(
     assert!(e.is_held_or_non_visual_effect());
 }
 
+/// `VfxManager::CreateEffect` (0x0079E8A0), `CMP ESI,0x1; SETNZ AL; ADD EAX,0x1` at 0x0079E9C9-0x0079E9CF: held mode 1 (the
+/// effect's engine int [`HELD`], which `GetVisualParams` 0x0079F540 passes) makes the effect in state 1 (+0x448), made and
+/// not started, so no picture of its row plays; any other mode, 0 or 2, makes it in state 2 and its row shows.
+#[test]
+fn create_effect_0x0079e8a0_only_held_mode_one_makes_the_effect_unstarted() {
+    for (mode, row) in [(0, Some(START_ROW)), (1, None), (2, Some(START_ROW))] {
+        let mut e = with_start_row(START_ROW, false);
+        e.kind = TYPE_VISUAL_EFFECT;
+        put(&mut e.engine.ints, HELD, 0, mode);
+        assert_eq!(e.held(), mode == 1, "mode {mode}");
+        assert_eq!(e.visual_row(), row, "mode {mode}");
+    }
+}
+
 /// An effects table whose `BConsiderHostile` is 1 for type 1058, -1 for 1059, 2 for 1060 and 0 for 1012; type 1061 has
 /// other columns but no `BConsiderHostile`, and another table holds the column for 1012.
 struct HostileRows;

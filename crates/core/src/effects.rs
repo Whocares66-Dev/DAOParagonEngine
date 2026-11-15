@@ -337,7 +337,7 @@ const VISUAL_TINT_INT: usize = 4;
 const VISUAL_TINT_VECTOR: usize = 3;
 
 /// The engine integer holding an effect's visual row: `PUSH 0x2` at 0x0079FCD7, the `SetInteger` of `StartEffectVisual`'s refusal.
-pub(crate) const START_VISUAL_INT: usize = 2;
+const START_VISUAL_INT: usize = 2;
 
 /// The model level of detail above which an instant effect's visual is refused (`EffectsHolder::ShouldStartEffectVisual` 0x007C4A60:
 /// `CMP EAX, 0x2` at 0x007C4A75, `JLE` at 0x007C4A78 keeps the visual for a level of 2 or less).

@@ -556,24 +556,6 @@ mod tests {
         assert!(!e.is_of(WEARER));
     }
 
-    /// 0x0079E9C9-0x0079E9D2: held mode 1 (the effect's engine int [`crate::HELD`], passed by `GetVisualParams` 0x0079F540)
-    /// places the effect held, made and not started, so no picture of it plays; with the int clear its row is made.
-    #[test]
-    fn create_effect_0x0079e8a0_a_held_effect_makes_no_picture_until_started() {
-        const ROW: i32 = 12;
-        let mut ints = vec![0; crate::HELD + 1];
-        ints[crate::effects::START_VISUAL_INT] = ROW;
-        let mut effect = crate::EffectData {
-            kind: crate::TYPE_VISUAL_EFFECT,
-            ..crate::EffectData::default()
-        };
-        effect.engine.ints = ints;
-        assert_eq!(effect.visual_row(), Some(ROW));
-        effect.engine.ints[crate::HELD] = 1;
-        assert!(effect.held());
-        assert_eq!(effect.visual_row(), None);
-    }
-
     /// An effect no game object placed is no object's: no removal matches it by id.
     #[test]
     fn an_effect_of_no_object_is_none_of_theirs() {
