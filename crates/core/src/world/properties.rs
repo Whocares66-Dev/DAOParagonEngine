@@ -2313,6 +2313,41 @@ mod tests {
         assert_eq!(property(&w, c, DEPLETABLE, BASE), 40.0);
     }
 
+    /// `CreaturePropertySimple::GetBase` (0x00795A10) is FLD [ECX+0x4C] and RET, with no compare: a base above the row's
+    /// Max or below its Min is answered as stored, where the total is held within them.
+    #[test]
+    fn get_base_0x00795a10_is_not_clamped_to_the_rows_min_and_max() {
+        let mut w = World::default();
+        let c = creature(&mut w);
+        w.property_rows = Some(Arc::new(rows()));
+        /// Fixture: rows()'s simple property, Min 0 and Max 99.
+        const SIMPLE: i32 = 15;
+        restore_property(&mut w, c, SIMPLE, 150.0, 0.0, None);
+        assert_eq!(property(&w, c, SIMPLE, BASE), 150.0);
+        assert_eq!(property(&w, c, SIMPLE, TOTAL), 99.0);
+        restore_property(&mut w, c, SIMPLE, -20.0, 0.0, None);
+        assert_eq!(property(&w, c, SIMPLE, BASE), -20.0);
+        assert_eq!(property(&w, c, SIMPLE, TOTAL), 0.0);
+    }
+
+    /// `CreaturePropertySimple::GetBase` (0x00795A10) reads the base field alone: a depletable's modifier (+0x54), its
+    /// current (+0x5C) and its engine link's share (health's, from constitution) are in the total and not in the base.
+    #[test]
+    fn get_base_0x00795a10_leaves_out_the_modifier_the_current_and_the_engine_share() {
+        let mut w = World::default();
+        let c = creature(&mut w);
+        w.property_rows = Some(Arc::new(rows()));
+        /// Fixture: rows()'s constitution and its depletable, linked to the health formula (5 a point above 10).
+        const CONSTITUTION: i32 = 6;
+        const HEALTH: i32 = 7;
+        restore_property(&mut w, c, CONSTITUTION, 20.0, 0.0, None);
+        restore_property(&mut w, c, HEALTH, 40.0, 5.0, Some(10.0));
+        assert_eq!(property(&w, c, HEALTH, BASE), 40.0);
+        assert_eq!(property(&w, c, HEALTH, MODIFIER), 5.0);
+        assert_eq!(property(&w, c, HEALTH, CURRENT), 10.0);
+        assert_eq!(property(&w, c, HEALTH, TOTAL), 95.0);
+    }
+
     /// `CreaturePropertySimple::GetBase` (0x00795A10) of a base never set reads the default the property was reset to
     /// (0x00795C10): max(Min, 0) within Max.
     #[test]
@@ -2330,9 +2365,11 @@ mod tests {
         let mut r = rows();
         r.insert(50, row(4.0));
         r.insert(51, row(-3.0));
+        r.insert(52, row(25.0));
         w.property_rows = Some(Arc::new(r));
         assert_eq!(property(&w, c, 50, BASE), 4.0);
         assert_eq!(property(&w, c, 51, BASE), 0.0);
+        assert_eq!(property(&w, c, 52, BASE), 10.0);
     }
 
     /// `CreatureProperty::GetCurrent` (0x00795940, FLD [0x00AE2E00]): a property that does not override slot 0x24 (simple,
