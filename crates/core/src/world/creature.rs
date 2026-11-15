@@ -4500,6 +4500,85 @@ mod tests {
         assert_eq!(call(&mut w, c, GET_CLASS_RANK, &[O(c), I(2)]), [I(0)]);
     }
 
+    /// `IsControlled` (0x00660C90 into `ForScript_IsControlled` 0x006316D0) of `o`, asked by the hero.
+    fn is_controlled(w: &mut World, o: u32) -> Vec<Value> {
+        let hero = w.hero();
+        call(w, hero, crate::script_commands::IS_CONTROLLED, &[O(o)])
+    }
+
+    /// `IsControlled` (0x00660C90): the creature the player controls, the selection's first, is in the party's selection set
+    /// (+0x184, 0x006316E2): 1.
+    #[test]
+    fn iscontrolled_0x00660c90_answers_1_for_the_controlled_creature() {
+        let (mut w, area) = crate::test_support::world();
+        let c = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
+        crate::set_selection(&mut w, c, false);
+        assert_eq!(crate::controlled(&w), c);
+        assert_eq!(is_controlled(&mut w, c), [I(1)]);
+    }
+
+    /// `IsControlled` (0x00660C90): every creature in the selection answers 1, not the first alone (the set's lookup at
+    /// 0x006316E2).
+    #[test]
+    fn iscontrolled_0x00660c90_answers_1_for_each_selected_creature() {
+        let (mut w, area) = crate::test_support::world();
+        let a = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
+        let b = crate::test_support::creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
+        assert!(crate::set_selection_list(&mut w, &[a, b], true));
+        assert_eq!(crate::controlled(&w), a);
+        assert_eq!(is_controlled(&mut w, a), [I(1)]);
+        assert_eq!(is_controlled(&mut w, b), [I(1)]);
+    }
+
+    /// `IsControlled` (0x00660C90): a creature outside the selection answers 0, the hero included when another is selected.
+    #[test]
+    fn iscontrolled_0x00660c90_answers_0_for_a_creature_not_selected() {
+        let (mut w, area) = crate::test_support::world();
+        let hero = w.hero();
+        let a = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
+        let b = crate::test_support::creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
+        crate::set_selection(&mut w, a, false);
+        assert_eq!(is_controlled(&mut w, b), [I(0)]);
+        assert_eq!(is_controlled(&mut w, hero), [I(0)]);
+    }
+
+    /// `ForScript_IsControlled` (0x006316D0): OBJECT_INVALID (-1) answers 0 without the lookup (`CMP -1` / `JZ` at 0x006316D5),
+    /// with a selection or none.
+    #[test]
+    fn iscontrolled_0x00660c90_answers_0_for_object_invalid() {
+        let (mut w, area) = crate::test_support::world();
+        assert_eq!(is_controlled(&mut w, crate::OBJECT_INVALID), [I(0)]);
+        let a = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
+        crate::set_selection(&mut w, a, false);
+        assert_eq!(is_controlled(&mut w, crate::OBJECT_INVALID), [I(0)]);
+    }
+
+    /// `IsControlled` (0x00660C90) pushes the byte answer zero-extended (`MOVZX` at 0x00660CC9): exactly 0 or 1.
+    #[test]
+    fn iscontrolled_0x00660c90_answers_exactly_0_or_1() {
+        let (mut w, area) = crate::test_support::world();
+        let a = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
+        let b = crate::test_support::creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
+        crate::set_selection(&mut w, a, false);
+        for o in [a, b, crate::OBJECT_INVALID] {
+            let v = is_controlled(&mut w, o);
+            assert!(v == [I(0)] || v == [I(1)], "{o}: {v:?}");
+        }
+    }
+
+    /// `IsControlled` (0x00660C90) reads the selection as it stands: a creature taken out of it answers 0 after.
+    #[test]
+    fn iscontrolled_0x00660c90_follows_the_selection() {
+        let (mut w, area) = crate::test_support::world();
+        let a = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
+        let b = crate::test_support::creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
+        assert!(crate::set_selection_list(&mut w, &[a, b], true));
+        assert_eq!(is_controlled(&mut w, b), [I(1)]);
+        crate::set_selection(&mut w, a, false);
+        assert_eq!(is_controlled(&mut w, a), [I(1)]);
+        assert_eq!(is_controlled(&mut w, b), [I(0)]);
+    }
+
     /// A creature holding `effects`.
     fn creature_with_effects(w: &mut World, effects: Vec<crate::effects::EffectData>) -> u32 {
         let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
