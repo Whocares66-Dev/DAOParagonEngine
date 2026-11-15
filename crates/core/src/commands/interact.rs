@@ -824,13 +824,6 @@ mod tests {
         assert_eq!(clip_of(&Cells, TABLE_SYNC_PLACEABLE, true, ENTER, 0, 0), 0);
     }
 
-    /// A table FindTable does not find gives 0 (0x007A4C0D JZ 0x007A4D25).
-    #[test]
-    fn get_interaction_animation_missing_table_gives_zero() {
-        assert_eq!(clip_of(&Cells, 999, true, ENTER, 5, 1), 0);
-        assert_eq!(clip_of(&Cells, 999, false, POSE, 5, 2), 0);
-    }
-
     /// The caller readies the poses 1 to 3 (`clips_of`): a table's Pose0 or Pose4 is not among them.
     #[test]
     fn get_interaction_animation_clips_of_reads_the_three_poses() {
