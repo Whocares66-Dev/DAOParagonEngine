@@ -1177,6 +1177,85 @@ fn ignore_death_is_asked_only_for_a_deaths_removal() {
     assert!(effect_on(&w, c).is_empty());
 }
 
+/// `RemoveAllEffects` (594) on a creature holding one permanent effect (type 1013, id = its index + 1) of each ability,
+/// with bIgnoreInjuries as given and bDeath 0; the ids left.
+fn left_after_remove_all(abilities: &[i32], ignore_injuries: bool) -> Vec<i32> {
+    let mut w = World::default();
+    let c = creature(&mut w, "");
+    w.get_mut(c).unwrap().effects = abilities
+        .iter()
+        .zip(1..)
+        .map(|(&a, id)| held(1013, DURATION_PERMANENT, a, c, id))
+        .collect();
+    let ops = vec![
+        Op::Const(Value::Int(0)),
+        Op::Const(Value::Int(ignore_injuries.into())),
+        Op::Const(Value::Object(c)),
+        Op::Action {
+            command: crate::vm::commands::REMOVE_ALL_EFFECTS,
+            args: 3,
+        },
+        Op::Retn,
+    ];
+    run_with_data(&mut w, c, ops, None);
+    effect_on(&w, c).iter().map(|e| e.id).collect()
+}
+
+/// `EffectMatcher::AbilityIsInjury` (0x00651850): an ability (+0x44) inside 500001..=500099 is an injury, spared by
+/// bIgnoreInjuries.
+#[test]
+fn ability_is_injury_0x00651850_spares_an_injury_ability() {
+    assert_eq!(left_after_remove_all(&[500_050, 7], true), [1]);
+}
+
+/// JLE at 0x0065185C: 500000 is not an injury, 500001 is.
+#[test]
+fn ability_is_injury_0x00651850_lower_bound_is_exclusive() {
+    assert_eq!(left_after_remove_all(&[500_000, 500_001], true), [2]);
+}
+
+/// JGE at 0x00651863: 500100 (0x7A184) is not an injury, 500099 is.
+#[test]
+fn ability_is_injury_0x00651850_upper_bound_is_exclusive() {
+    assert_eq!(left_after_remove_all(&[500_100, 500_099], true), [2]);
+}
+
+/// The compares are signed: a negative ability, -1 or 0 is no injury and goes.
+#[test]
+fn ability_is_injury_0x00651850_negative_and_zero_are_not_injuries() {
+    assert!(left_after_remove_all(&[-500_050, -1, 0, i32::MIN], true).is_empty());
+}
+
+/// The ability is read, not the type: an effect of type 500050 with ability 7 is no injury and goes; one of type 1013 with
+/// ability 500050 stays.
+#[test]
+fn ability_is_injury_0x00651850_reads_the_ability_not_the_type() {
+    let mut w = World::default();
+    let c = creature(&mut w, "");
+    w.get_mut(c).unwrap().effects = vec![
+        held(500_050, DURATION_PERMANENT, 7, c, 1),
+        held(1013, DURATION_PERMANENT, 500_050, c, 2),
+    ];
+    let ops = vec![
+        Op::Const(Value::Int(0)),
+        Op::Const(Value::Int(1)),
+        Op::Const(Value::Object(c)),
+        Op::Action {
+            command: crate::vm::commands::REMOVE_ALL_EFFECTS,
+            args: 3,
+        },
+        Op::Retn,
+    ];
+    run_with_data(&mut w, c, ops, None);
+    assert_eq!(effect_on(&w, c).iter().map(|e| e.id).collect::<Vec<_>>(), [2]);
+}
+
+/// Without bIgnoreInjuries no AbilityIsInjury matcher is added: an injury goes with the rest.
+#[test]
+fn ability_is_injury_0x00651850_asked_only_with_ignore_injuries() {
+    assert!(left_after_remove_all(&[500_050, 500_001, 7], false).is_empty());
+}
+
 #[test]
 fn at_a_location_on_its_area() {
     let mut w = World::default();
