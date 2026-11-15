@@ -153,6 +153,23 @@ fn above_ten(rows: &Rows, o: &Object, attribute: i32) -> f32 {
     (get(rows, o, attribute, TOTAL) - 10.0).max(0.0)
 }
 
+/// The attributes' baseline the resistances count from: the double 10.0 at 0x00AE7D48, loaded once and subtracted three
+/// times by `Formula_ResistanceMind` (0x0079D0B4) and `Formula_ResistancePhysical` (0x0079D1A4).
+const RESISTANCE_BASELINE: f64 = 10.0;
+
+/// `DerivedFunctionality::Formula_ResistanceMind` (0x0079D000): the mental resistance's engine share, from the totals of
+/// MAG (4), WIL (3) and CUN (5), each 0 where the creature holds no such property (the FLDZ at 0x0079D03A, 0x0079D072,
+/// 0x0079D0AA, as `get` answers). The sum is the x87's, in the exe's order: (WIL - 10) + (MAG - 10), plus CUN, less 10
+/// (0x0079D0B1-0x0079D0CA), rounded to a float once as it is stored (0x0079D0CC), then halved (0x0079D0D4) and stored
+/// again (0x0079D0DA). Not floored.
+fn formula_resistance_mind(rows: &Rows, o: &Object) -> f32 {
+    let total = |id| f64::from(get(rows, o, id, TOTAL));
+    let (magic, willpower, cunning) = (total(4), total(3), total(5));
+    let sum =
+        ((willpower - RESISTANCE_BASELINE) + (magic - RESISTANCE_BASELINE) + cunning - RESISTANCE_BASELINE) as f32;
+    sum * 0.5
+}
+
 /// The engine's share of a total by EngineLink (the table at 0x00C0F604, read by `DerivedFunctionality::Evaluate` 0x0079C5B0,
 /// which answers 0 for an index of 12 or more, for a link with no function and while the formula is already running): from
 /// the attributes' totals, 1 STR, 2 DEX, 3 WIL, 4 MAG, 5 CUN, 6 CON. The links' functions: 1 `Formula_Attack` 0x0079CB30, 2
@@ -176,7 +193,7 @@ fn engine_share(rows: &Rows, o: &Object, link: i32) -> f32 {
         7 => a(3) * 5.0,              // mana or stamina
         // The resistances: three attributes each less 10, summed and halved, not floored (0x0079D0B1-0x0079D0D4,
         // 0x0079D1A1-0x0079D1C2).
-        8 => (less_ten(4) + less_ten(3) + less_ten(5)) * 0.5,
+        8 => formula_resistance_mind(rows, o),
         9 => (less_ten(1) + less_ten(6) + less_ten(2)) * 0.5,
         _ => 0.0,
     }
@@ -2154,6 +2171,109 @@ mod tests {
         restore_property(&mut w, c, 5, 31.0, 0.0, None);
         restore_property(&mut w, c, TOTAL_PROPERTY, 4.0, 0.0, None);
         assert_eq!(property_total(&w, c, TOTAL_PROPERTY), 4.0);
+    }
+
+    /// Fixture: `TOTAL_PROPERTY` linked to `Formula_ResistanceMind` (EngineLink 8), down to -1000 so a negative share shows,
+    /// its base 0, and MAG (4), WIL (3) and CUN (5) at the totals given, each as a base with no modifier.
+    fn resistance_mind_world(magic: f32, willpower: f32, cunning: f32) -> (World, u32) {
+        let (mut w, c) = total_world(Kind::Attribute, -1000.0, 1000.0, 8);
+        restore_property(&mut w, c, TOTAL_PROPERTY, 0.0, 0.0, None);
+        restore_property(&mut w, c, 4, magic, 0.0, None);
+        restore_property(&mut w, c, 3, willpower, 0.0, None);
+        restore_property(&mut w, c, 5, cunning, 0.0, None);
+        (w, c)
+    }
+
+    /// `DerivedFunctionality::Formula_ResistanceMind` (0x0079D000) reads each attribute's total through slot +0xc (GetTotal,
+    /// 0x0079D036, 0x0079D06E, 0x0079D0A6): MAG 8 + 4 counts as 12, so the share is 1, and so do WIL's and CUN's modifiers.
+    #[test]
+    fn formula_resistance_mind_0x0079d000_reads_the_attributes_totals() {
+        let (mut w, c) = resistance_mind_world(8.0, 10.0, 10.0);
+        restore_property(&mut w, c, 4, 8.0, 4.0, None);
+        assert_eq!(property_total(&w, c, TOTAL_PROPERTY), 1.0);
+        restore_property(&mut w, c, 3, 6.0, 6.0, None);
+        assert_eq!(property_total(&w, c, TOTAL_PROPERTY), 2.0);
+        restore_property(&mut w, c, 5, 20.0, -8.0, None);
+        assert_eq!(property_total(&w, c, TOTAL_PROPERTY), 3.0);
+    }
+
+    /// `DerivedFunctionality::Formula_ResistanceMind` (0x0079D000): ((WIL - 10) + (MAG - 10) + CUN - 10) * 0.5
+    /// (0x0079D0B1-0x0079D0D4): all at 10 share 0, each point above 10 in any one adds 0.5, MAG 12, WIL 14, CUN 16 share 6.
+    #[test]
+    fn formula_resistance_mind_0x0079d000_halves_the_three_attributes_less_ten() {
+        for (magic, willpower, cunning, share) in [
+            (10.0, 10.0, 10.0, 0.0),
+            (12.0, 10.0, 10.0, 1.0),
+            (10.0, 12.0, 10.0, 1.0),
+            (10.0, 10.0, 12.0, 1.0),
+            (12.0, 14.0, 16.0, 6.0),
+        ] {
+            let (w, c) = resistance_mind_world(magic, willpower, cunning);
+            assert_eq!(
+                property_total(&w, c, TOTAL_PROPERTY),
+                share,
+                "MAG {magic} WIL {willpower} CUN {cunning}"
+            );
+        }
+    }
+
+    /// `DerivedFunctionality::Formula_ResistanceMind` (0x0079D000) is neither floored nor kept above 0: all three at 4 share
+    /// -9, and an odd sum keeps its half (MAG 11 shares 0.5; MAG 11, WIL 9, CUN 9 shares -0.5).
+    #[test]
+    fn formula_resistance_mind_0x0079d000_is_not_floored_or_bounded_below() {
+        for (magic, willpower, cunning, share) in
+            [(4.0, 4.0, 4.0, -9.0), (11.0, 10.0, 10.0, 0.5), (11.0, 9.0, 9.0, -0.5)]
+        {
+            let (w, c) = resistance_mind_world(magic, willpower, cunning);
+            assert_eq!(
+                property_total(&w, c, TOTAL_PROPERTY),
+                share,
+                "MAG {magic} WIL {willpower} CUN {cunning}"
+            );
+        }
+    }
+
+    /// `DerivedFunctionality::Formula_ResistanceMind` (0x0079D000) on a creature holding no CUN (no slot 5 in its array,
+    /// 0x0079D07B-0x0079D094) reads CUN as 0 (FLDZ at 0x0079D0AA), not 10: with MAG and WIL at 10 it shares -5.
+    #[test]
+    fn formula_resistance_mind_0x0079d000_reads_a_missing_attribute_as_zero() {
+        let mut table = rows();
+        table.remove(&5);
+        table.insert(
+            TOTAL_PROPERTY,
+            Row {
+                kind: Kind::Attribute,
+                min: -1000.0,
+                max: 1000.0,
+                link: 8,
+                regen: 0,
+                regen_combat: 0,
+            },
+        );
+        let mut w = World::default();
+        let c = creature(&mut w);
+        w.property_rows = Some(Arc::new(table));
+        restore_property(&mut w, c, 4, 10.0, 0.0, None);
+        restore_property(&mut w, c, 3, 10.0, 0.0, None);
+        restore_property(&mut w, c, 5, 31.0, 0.0, None);
+        restore_property(&mut w, c, TOTAL_PROPERTY, 20.0, 0.0, None);
+        assert_eq!(property_total(&w, c, TOTAL_PROPERTY), 15.0);
+    }
+
+    /// `DerivedFunctionality::Formula_ResistanceMind` (0x0079D000) as EngineLink 8, through Evaluate (0x0079C5B0) into the
+    /// attribute's GetTotal (0x0079C760): its share is added to the property's base and modifier (6 + 3 + 2 = 11), and the
+    /// sum is then clamped to the row's Max (0x0079C2D0).
+    #[test]
+    fn formula_resistance_mind_0x0079d000_adds_to_the_linked_total_before_its_clamp() {
+        let (mut w, c) = resistance_mind_world(12.0, 14.0, 16.0);
+        restore_property(&mut w, c, TOTAL_PROPERTY, 3.0, 2.0, None);
+        assert_eq!(property_total(&w, c, TOTAL_PROPERTY), 11.0);
+        let (mut w, c) = total_world(Kind::Attribute, 0.0, 8.0, 8);
+        restore_property(&mut w, c, TOTAL_PROPERTY, 3.0, 2.0, None);
+        restore_property(&mut w, c, 4, 12.0, 0.0, None);
+        restore_property(&mut w, c, 3, 14.0, 0.0, None);
+        restore_property(&mut w, c, 5, 16.0, 0.0, None);
+        assert_eq!(property_total(&w, c, TOTAL_PROPERTY), 8.0);
     }
 
     /// `DerivedFunctionality::Formula_SpellPower` (0x0079CDF0): MAG's (property 4) total less 10 (FSUB at 0x0079CE83), read
