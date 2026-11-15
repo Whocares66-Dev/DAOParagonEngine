@@ -8721,4 +8721,77 @@ mod script_command_tests {
             assert!(held(&w, &b).ints.is_empty());
         }
     }
+
+    /// `ScriptCommand::ISEVENTVALID` (0x006581B0, command `IS_EVENT_VALID`): TRUE for an event whose type (+0x20) is not 0,
+    /// FALSE for one of type 0 and for the null event.
+    mod is_event_valid_0x006581b0 {
+        use super::*;
+        use crate::script_commands::{IS_EVENT_VALID, SET_EVENT_INTEGER};
+        use crate::test_support::call;
+
+        fn valid(w: &mut World, event: Value) -> Vec<Value> {
+            let hero = w.hero();
+            call(w, hero, IS_EVENT_VALID, &[event])
+        }
+
+        /// A type that is not 0 answers 1 (0x006581D8-0x006581DD), a negative one too.
+        #[test]
+        fn is_event_valid_answers_true_for_a_nonzero_type() {
+            let mut w = World::default();
+            let hero = w.hero();
+            for kind in [1, 42, -1] {
+                let e = call(&mut w, hero, EVENT_COMMAND, &[I(kind)])[0].clone();
+                assert_eq!(valid(&mut w, e), [I(1)], "type {kind}");
+            }
+        }
+
+        /// Type 0 answers 0 (`JZ` at 0x006581DB).
+        #[test]
+        fn is_event_valid_answers_false_for_type_zero() {
+            let mut w = World::default();
+            let hero = w.hero();
+            let e = call(&mut w, hero, EVENT_COMMAND, &[I(0)])[0].clone();
+            assert_eq!(valid(&mut w, e), [I(0)]);
+        }
+
+        /// The null event answers 0 (`TEST ECX,ECX / JZ` at 0x006581D4).
+        #[test]
+        fn is_event_valid_answers_false_for_the_null_event() {
+            let mut w = World::default();
+            assert_eq!(valid(&mut w, Value::Engine(Engine { kind: EVENT, id: 0 })), [I(0)]);
+        }
+
+        /// A value that is not an event fails the pop, -639 (0x006581C6): the script fails, no answer pushed.
+        #[test]
+        fn is_event_valid_fails_on_a_non_event() {
+            let mut w = World::default();
+            let hero = w.hero();
+            let script = Arc::new(Script::assemble(
+                "test",
+                vec![
+                    Op::Const(I(1)),
+                    Op::Action {
+                        command: IS_EVENT_VALID,
+                        args: 1,
+                    },
+                    Op::Retn,
+                ],
+            ));
+            let mut machine = Machine::default();
+            machine.caller = hero;
+            assert!(machine.run(&script, &mut Functions::new(&mut w)).is_err());
+            assert!(machine.stack().len() <= 1, "no answer pushed over the argument");
+        }
+
+        /// Only the type is read (0x006581D8): a type 0 event with a creator and an integer set still answers 0.
+        #[test]
+        fn is_event_valid_reads_only_the_type() {
+            let mut w = World::default();
+            let hero = w.hero();
+            let e = call(&mut w, hero, EVENT_COMMAND, &[I(0)])[0].clone();
+            let e = call(&mut w, hero, SET_EVENT_INTEGER, &[e, I(0), I(9)])[0].clone();
+            assert_eq!(call(&mut w, hero, GET_EVENT_CREATOR, &[e.clone()]), [O(hero)]);
+            assert_eq!(valid(&mut w, e), [I(0)]);
+        }
+    }
 }
