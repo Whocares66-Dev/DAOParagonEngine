@@ -1363,7 +1363,12 @@ pub fn creatures_in_ring(world: &World, owner: u32, start: f32, end: f32, hostil
     let Ok(ring) = usize::try_from(ring) else {
         return Vec::new();
     };
-    let Some(o) = world.get(owner) else {
+    // The owner as `GetCreatureById` (0x005D58C0, called at 0x006713D4) answers it: anything not a creature skips the
+    // search (`JZ` at 0x006713DD) and the empty list is pushed.
+    let Some(o) = world
+        .get(owner)
+        .filter(|o| o.kind == crate::world::ObjectType::Creature)
+    else {
         return Vec::new();
     };
     let Some(ring) = world.melee.by_target.get(&owner).and_then(|r| r.get(ring)) else {
@@ -7153,6 +7158,200 @@ mod tests {
         assert_eq!(got.z, 0.0);
         assert_eq!(*tried.borrow(), 3);
         assert!(stand_point(Vec3::ZERO, 2.0, 0, 1.0, 2.0, false, &fits).is_none());
+    }
+
+    use crate::vm::value::Value;
+
+    /// `ScriptCommand::GETCREATURESINMELEERING` (0x006712F0) run by `caller` with `args`, as a script's ACTION runs it:
+    /// the run's error, or what it leaves on the stack.
+    fn run_in_melee_ring(w: &mut World, caller: u32, args: &[Value]) -> Result<Vec<Value>, crate::Error> {
+        use crate::vm::commands::GET_CREATURES_IN_MELEE_RING;
+        use crate::{Machine, Op, Script};
+        let mut ops: Vec<Op> = args.iter().rev().cloned().map(Op::Const).collect();
+        ops.push(Op::Action {
+            command: GET_CREATURES_IN_MELEE_RING,
+            args: args.len() as u8,
+        });
+        ops.push(Op::Retn);
+        let script = std::sync::Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        machine.caller = caller;
+        machine.run(&script, &mut Functions::new(w))?;
+        Ok(machine.stack().to_vec())
+    }
+
+    /// The ids in the one object array the command pushed (0x006714AF).
+    fn pushed_ids(got: &[Value]) -> Vec<u32> {
+        match got {
+            [Value::Array(_, items)] => items.iter().map(|v| v.object().expect("an object")).collect(),
+            other => panic!("one array wanted, {other:?} found"),
+        }
+    }
+
+    /// An owner of `group`, facing +Y, in a test world whose rings are `rings` (each the bodies on the places given).
+    fn ring_owner(w: &mut World, area: u32, group: i32, rings: &[&[(usize, u32)]]) -> u32 {
+        let owner = crate::test_support::creature(w, area, group, Vec3::ZERO);
+        w.get_mut(owner).unwrap().orientation = Vec3::Y;
+        let built = rings
+            .iter()
+            .map(|bodies| {
+                let mut ring = Ring::default();
+                for &(place, body) in *bodies {
+                    ring.body[place] = body;
+                }
+                ring
+            })
+            .collect();
+        w.melee.by_target.insert(owner, built);
+        owner
+    }
+
+    /// 0x00671329, 0x00671361, 0x00671375, 0x0067138F: the owner, the start, the end and the hostile flag are popped in that
+    /// order; the ring is popped only for more than 4 arguments (`CMP argc,4 / JLE` at 0x006713A1), else it is ring 0
+    /// (0x0067139D).
+    #[test]
+    fn get_creatures_in_melee_ring_0x006712f0_pops_its_arguments_in_order_the_ring_last_and_optional() {
+        use Value::{Float as F, Int as I, Object as O};
+        let (mut w, area) = crate::test_support::world();
+        let (b0, b1, far) = (
+            crate::test_support::creature(&mut w, area, 0, Vec3::ZERO),
+            crate::test_support::creature(&mut w, area, 0, Vec3::ZERO),
+            crate::test_support::creature(&mut w, area, 0, Vec3::ZERO),
+        );
+        let owner = ring_owner(&mut w, area, 0, &[&[(0, b0), (20, far)], &[(0, b1)]]);
+        // Start 0 and end 9 cover place 0 alone; swapped, 9 to 0 is the rest of the ring.
+        let four = run_in_melee_ring(&mut w, owner, &[O(owner), F(0.0), F(9.0), I(0)]).unwrap();
+        assert_eq!(pushed_ids(&four), [b0], "four arguments: ring 0");
+        let five = run_in_melee_ring(&mut w, owner, &[O(owner), F(0.0), F(9.0), I(0), I(1)]).unwrap();
+        assert_eq!(pushed_ids(&five), [b1], "the fifth is the ring");
+        let swapped = run_in_melee_ring(&mut w, owner, &[O(owner), F(9.0), F(0.0), I(0)]).unwrap();
+        assert_eq!(pushed_ids(&swapped), [far], "the second argument is the start");
+    }
+
+    /// 0x00671332: a pop of the wrong type fails the script (-639), whichever argument it is, the ring among them where it
+    /// is given.
+    #[test]
+    fn get_creatures_in_melee_ring_0x006712f0_a_failed_pop_fails_the_script() {
+        use Value::{Float as F, Int as I, Object as O};
+        let (mut w, area) = crate::test_support::world();
+        let owner = ring_owner(&mut w, area, 0, &[&[]]);
+        let s = || Value::String(std::sync::Arc::from("x"));
+        for args in [
+            vec![s(), F(0.0), F(9.0), I(0)],
+            vec![O(owner), s(), F(9.0), I(0)],
+            vec![O(owner), F(0.0), s(), I(0)],
+            vec![O(owner), F(0.0), F(9.0), s()],
+            vec![O(owner), F(0.0), F(9.0), I(0), s()],
+        ] {
+            assert!(run_in_melee_ring(&mut w, owner, &args).is_err(), "{args:?}");
+        }
+    }
+
+    /// 0x006713D4 `GetCreatureById`, `JZ` at 0x006713DD: an owner that is not a creature has no rings searched, though it
+    /// holds some, and the empty array is pushed all the same.
+    #[test]
+    fn get_creatures_in_melee_ring_0x006712f0_an_owner_not_a_creature_gets_an_empty_array() {
+        use Value::{Float as F, Int as I, Object as O};
+        let (mut w, area) = crate::test_support::world();
+        let body = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
+        let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        w.get_mut(p).unwrap().orientation = Vec3::Y;
+        let mut ring = Ring::default();
+        ring.body[0] = body;
+        w.melee.by_target.insert(p, vec![ring]);
+        assert!(creatures_in_ring(&w, p, 0.0, FULL_TURN, false, 0).is_empty());
+        let got = run_in_melee_ring(&mut w, p, &[O(p), F(0.0), F(FULL_TURN), I(0)]).unwrap();
+        assert!(pushed_ids(&got).is_empty());
+        let got = run_in_melee_ring(&mut w, p, &[O(OBJECT_INVALID), F(0.0), F(FULL_TURN), I(0)]).unwrap();
+        assert!(pushed_ids(&got).is_empty(), "no object at all");
+    }
+
+    /// 0x004D4D10 then 0x00671406, 0x0067141C: the owner's facing (the signed angle of its orientation from +Y) is added to
+    /// both ends, so an arc is the owner's own: 0 to 9 is place 0 for an owner facing +Y and place 10 (90 to 99) for one
+    /// facing +X, whose place 0 is at its left.
+    #[test]
+    fn get_creatures_in_melee_ring_0x006712f0_the_arc_is_from_the_owners_facing() {
+        use Value::{Float as F, Int as I, Object as O};
+        let (mut w, area) = crate::test_support::world();
+        let (north, east) = (
+            crate::test_support::creature(&mut w, area, 0, Vec3::ZERO),
+            crate::test_support::creature(&mut w, area, 0, Vec3::ZERO),
+        );
+        let owner = ring_owner(&mut w, area, 0, &[&[(0, north), (10, east)]]);
+        let ahead =
+            |w: &mut World| pushed_ids(&run_in_melee_ring(w, owner, &[O(owner), F(0.0), F(9.0), I(0)]).unwrap());
+        assert_eq!(ahead(&mut w), [north]);
+        w.get_mut(owner).unwrap().orientation = Vec3::X;
+        assert_eq!(ahead(&mut w), [east]);
+        assert_eq!(creatures_in_ring(&w, owner, -90.0, -81.0, false, 0), [north]);
+    }
+
+    /// 0x007CC6F9 (`JNC`, unsigned) through the command: a ring past the owner's count, or a negative one, finds nobody,
+    /// and the empty array is pushed.
+    #[test]
+    fn get_creatures_in_melee_ring_0x006712f0_a_ring_out_of_range_pushes_an_empty_array() {
+        use Value::{Float as F, Int as I, Object as O};
+        let (mut w, area) = crate::test_support::world();
+        let body = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
+        let owner = ring_owner(&mut w, area, 0, &[&[(0, body)]]);
+        for ring in [1, 7, -1, i32::MIN] {
+            let got = run_in_melee_ring(&mut w, owner, &[O(owner), F(0.0), F(FULL_TURN), I(0), I(ring)]).unwrap();
+            assert!(pushed_ids(&got).is_empty(), "{ring}");
+        }
+        let got = run_in_melee_ring(&mut w, owner, &[O(owner), F(0.0), F(FULL_TURN), I(0), I(0)]).unwrap();
+        assert_eq!(pushed_ids(&got), [body]);
+    }
+
+    /// 0x00671434: the array is `MeleeRing::GetBodiesInArc`'s list, the perceived bodies on the arc's places each once in
+    /// the order met, an empty place adding nothing.
+    #[test]
+    fn get_creatures_in_melee_ring_0x006712f0_pushes_the_bodies_in_the_arc_each_once_in_order() {
+        use Value::{Float as F, Int as I, Object as O};
+        let (mut w, area) = crate::test_support::world();
+        let (a, b, out) = (
+            crate::test_support::creature(&mut w, area, 0, Vec3::ZERO),
+            crate::test_support::creature(&mut w, area, 0, Vec3::ZERO),
+            crate::test_support::creature(&mut w, area, 0, Vec3::ZERO),
+        );
+        let owner = ring_owner(&mut w, area, 0, &[&[(3, b), (4, a), (5, b), (20, out)]]);
+        let got = run_in_melee_ring(&mut w, owner, &[O(owner), F(27.0), F(72.0), I(0)]).unwrap();
+        assert_eq!(pushed_ids(&got), [b, a]);
+    }
+
+    /// 0x0067143E `CMP [ESP+0x20],1 / JNZ`: with the flag exactly 1 the bodies ForScript_IsObjectHostile (0x0064BB40)
+    /// answers false for, owner first, are removed (`RemoveAt` 0x004A62E0, the index kept), the hostile ones keeping their
+    /// order; any other flag, 0 or 2, keeps them all.
+    #[test]
+    fn get_creatures_in_melee_ring_0x006712f0_only_a_flag_of_1_keeps_the_hostile_alone() {
+        use Value::{Float as F, Int as I, Object as O};
+        let (mut w, area) = crate::test_support::world();
+        w.set_hostile(5, 6, true);
+        let h1 = crate::test_support::creature(&mut w, area, 6, Vec3::ZERO);
+        let f1 = crate::test_support::creature(&mut w, area, 5, Vec3::ZERO);
+        let f2 = crate::test_support::creature(&mut w, area, 7, Vec3::ZERO);
+        let h2 = crate::test_support::creature(&mut w, area, 6, Vec3::ZERO);
+        // Two friends in a row: a removal does not step past the next body.
+        let owner = ring_owner(&mut w, area, 5, &[&[(0, f1), (1, f2), (2, h1), (3, h2)]]);
+        let with = |w: &mut World, flag: i32| {
+            pushed_ids(&run_in_melee_ring(w, owner, &[O(owner), F(0.0), F(36.0), I(flag)]).unwrap())
+        };
+        assert_eq!(with(&mut w, 1), [h1, h2]);
+        assert_eq!(with(&mut w, 0), [f1, f2, h1, h2]);
+        assert_eq!(with(&mut w, 2), [f1, f2, h1, h2]);
+        assert_eq!(with(&mut w, -1), [f1, f2, h1, h2]);
+    }
+
+    /// 0x006714AF, 0x006714F6: an object array is pushed, empty where nothing is found, and the command goes on (answers 0).
+    #[test]
+    fn get_creatures_in_melee_ring_0x006712f0_always_pushes_one_object_array() {
+        use Value::{Float as F, Int as I, Object as O};
+        let (mut w, area) = crate::test_support::world();
+        let owner = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
+        let got = run_in_melee_ring(&mut w, owner, &[O(owner), F(0.0), F(FULL_TURN), I(0)]).unwrap();
+        assert!(
+            matches!(got.as_slice(), [Value::Array(tag, items)] if *tag == crate::combat::OBJECTS && items.is_empty()),
+            "{got:?}"
+        );
     }
 }
 
