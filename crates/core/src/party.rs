@@ -9200,6 +9200,44 @@ mod tests {
     }
 
     #[test]
+    fn init_heartbeat_keeps_the_interval_as_given() {
+        // ForScript_InitHeartbeat (0x0069F440): FLD/FSTP of the float to +0xC98, with no clamp or rounding.
+        let mut w = World::default();
+        let hero = w.hero();
+        let c = w.add(ObjectType::Creature, "c", "", w.module(), Vec3::ZERO);
+        for interval in [2.5, 0.0, -3.0, 0.1] {
+            call(&mut w, hero, INIT_HEARTBEAT, &[O(c), Value::Float(interval)]);
+            assert_eq!(w.get(c).unwrap().creature.heartbeat, Some(interval));
+        }
+    }
+
+    #[test]
+    fn init_heartbeat_resets_the_running_sum() {
+        // FLDZ/FSTP to +0xC9C: the sum toward an earlier heartbeat is discarded.
+        let mut w = World::default();
+        let hero = w.hero();
+        let c = w.add(ObjectType::Creature, "c", "", w.module(), Vec3::ZERO);
+        w.get_mut(c).unwrap().creature.heartbeat = Some(1.0);
+        w.get_mut(c).unwrap().creature.timers.heartbeat_s = 0.9;
+        call(&mut w, hero, INIT_HEARTBEAT, &[O(c), Value::Float(1.0)]);
+        assert_eq!(w.get(c).unwrap().creature.timers.heartbeat_s, 0.0);
+    }
+
+    #[test]
+    fn init_heartbeat_makes_the_next_heartbeat_wait_a_whole_interval() {
+        // With the sum reset, the update's heartbeat (0x006BE889) counts from 0: half an interval later the sum is
+        // that half, not past the interval, where 0.9 + 0.5 would have fired and reset it.
+        let mut w = World::default();
+        let hero = w.hero();
+        let c = w.add(ObjectType::Creature, "c", "", w.module(), Vec3::ZERO);
+        w.get_mut(c).unwrap().creature.heartbeat = Some(1.0);
+        w.get_mut(c).unwrap().creature.timers.heartbeat_s = 0.9;
+        call(&mut w, hero, INIT_HEARTBEAT, &[O(c), Value::Float(1.0)]);
+        crate::creature_update::heartbeat(&mut w, c, 500.0);
+        assert_eq!(w.get(c).unwrap().creature.timers.heartbeat_s, 0.5);
+    }
+
+    #[test]
     fn sub_state_locked_following_and_control() {
         let mut w = World::default();
         let hero = w.hero();
