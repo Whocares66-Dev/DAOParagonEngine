@@ -5140,6 +5140,79 @@ fn get_tactic_condition_object_0x0066af30_without_tactics_object_answers_object_
     );
 }
 
+/// A pool creature whose rows' Commands are 20, 21 and 22 in turn, restored as a save gives them.
+fn command_rows(w: &mut World) -> u32 {
+    let c = creature(w);
+    w.get_mut(c).unwrap().state.insert("follower_state", 2);
+    let row = |command| Tactic {
+        command,
+        ..Tactic::default()
+    };
+    let data = TacticsData {
+        enabled: true,
+        entries: vec![row(20), row(21), row(22)],
+        ..TacticsData::default()
+    };
+    assert!(restore_tactics(w, c, data));
+    c
+}
+
+/// GetTacticCommand pops the object, then the index (0x0066AFD1, 0x0066AFF1), and pushes one integer (0x0066B02B).
+#[test]
+fn get_tactic_command_0x0066afc0_pops_object_then_index_and_pushes_one_int() {
+    let mut w = World::default();
+    let c = command_rows(&mut w);
+    assert_eq!(call(&mut w, c, GET_TACTIC_COMMAND, &[O(c), I(2)]), [I(21)]);
+}
+
+/// 0x0066B002: the index less 1 is the row EntryOf reads; each index from 1 answers its own row's Command (+0xA8), a
+/// save's as SetTacticEntry's.
+#[test]
+fn get_tactic_command_0x0066afc0_counts_rows_from_one() {
+    let mut w = World::default();
+    let c = command_rows(&mut w);
+    let found: Vec<_> = (1..=3)
+        .map(|i| call(&mut w, c, GET_TACTIC_COMMAND, &[O(c), I(i)]))
+        .collect();
+    assert_eq!(found, [[I(20)], [I(21)], [I(22)]]);
+    let (mut w, c) = tactics_rows(2);
+    for i in 1..=2 {
+        assert_eq!(call(&mut w, c, GET_TACTIC_COMMAND, &[O(c), I(i)]), [I(4)], "index {i}");
+    }
+}
+
+/// No row at the index (EntryOf null, 0x0066B015): ESI's 0 (0x0066AFCF), for 0, a negative index and one past the
+/// count alike (GetEntryAt's unsigned index).
+#[test]
+fn get_tactic_command_0x0066afc0_out_of_range_answers_zero() {
+    let mut w = World::default();
+    let c = command_rows(&mut w);
+    for i in [0, -1, i32::MIN, 4, i32::MAX] {
+        assert_eq!(call(&mut w, c, GET_TACTIC_COMMAND, &[O(c), I(i)]), [I(0)], "index {i}");
+    }
+}
+
+/// No tactics object (PartyTactics::Of 0x007AD0D0 null): 0 for a creature outside the pool, whatever rows its data
+/// holds, for a placeable and for no object.
+#[test]
+fn get_tactic_command_0x0066afc0_without_tactics_object_answers_zero() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let data = &mut w.get_mut(c).unwrap().creature;
+    data.num_tactics = 1;
+    data.tactics.insert(
+        1,
+        Tactic {
+            command: 20,
+            ..Tactic::default()
+        },
+    );
+    assert_eq!(call(&mut w, c, GET_TACTIC_COMMAND, &[O(c), I(1)]), [I(0)]);
+    let p = w.add(ObjectType::Placeable, "p", "p", w.module(), Vec3::ZERO);
+    assert_eq!(call(&mut w, c, GET_TACTIC_COMMAND, &[O(p), I(1)]), [I(0)]);
+    assert_eq!(call(&mut w, c, GET_TACTIC_COMMAND, &[O(OBJECT_INVALID), I(1)]), [I(0)]);
+}
+
 /// GetEntryAt (0x007ADA40): an index below the count gives that row (0x007ADA82): every one of 1..=count through
 /// EntryOf, each its own row.
 #[test]
