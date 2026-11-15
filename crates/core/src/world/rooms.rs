@@ -216,6 +216,13 @@ pub fn pair_blocked(doors: &[Door], a: i32, b: i32) -> bool {
 /// `IAreaLayout::RoomAt` answers for a place over no room's static geometry (0x005D1F76).
 pub const LAYOUT_CHUNK: i32 = -3;
 
+/// The file `EC::ChunkManager::LoadInteriorRooms` (0x005C8F90) reads a room from: the room's name as the layout gives
+/// it (`GetRoomName` 0x005D0E00) with `.rml` after it (the string at 0x00AFFDE0, joined at 0x005C90A0), which the
+/// `CResRef` made of it (0x005C90BC) holds lowercased.
+pub fn interior_room_file(name: &str) -> String {
+    format!("{}.rml", name.to_ascii_lowercase())
+}
+
 /// The room a point's hits give (`IAreaLayout::RoomAt` 0x005D1E00): the first hit the room list holds (`GetRoomById`
 /// 0x005CFAF0), else the layout chunk (`GetLayoutChunk` 0x005CA100); a level with no room list (`known` none) takes its
 /// first hit.
@@ -455,6 +462,17 @@ pub fn gather_member_rooms(members: &[u32], room_of: impl Fn(u32) -> Option<i32>
 mod tests {
     use super::*;
     use crate::math::Vec3;
+
+    /// `LoadInteriorRooms` 0x005C8F90 reads each room from its name lowercased with `.rml` after it (0x005C9089).
+    #[test]
+    fn load_interior_rooms_reads_a_room_from_its_lowercased_name() {
+        assert_eq!(interior_room_file("ABC100d_1_2_0"), "abc100d_1_2_0.rml");
+        assert_eq!(
+            interior_room_file("abc100d_7"),
+            "abc100d_7.rml",
+            "a lowercase name is kept"
+        );
+    }
 
     /// 0x0074CA70: `CMP [ECX+0x6E4], 1 / SETZ AL`, true for the state in view.
     #[test]

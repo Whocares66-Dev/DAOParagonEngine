@@ -998,12 +998,25 @@ fn raycast_all_segment(
 /// (core's level.h, `Room`).
 type RoomLists = (HashMap<i32, Vec<i32>>, HashMap<i32, Vec<i32>>);
 
+/// The room files `EC::ChunkManager::LoadInteriorRooms` (0x005C8F90) reads: for each room of the layout's list, in
+/// order, the file named by the room's name lowercased (`CResRef::FromWString` 0x00A2A2B0) with `.rml` after it
+/// (0x005C9089), read by `CRoom::LoadRml` (0x005D3750, the room's slot 0xC at 0x005C90CE). A room whose file is not
+/// found or read keeps its place in the layout (`LoadRml` answers false and the caller does not read the answer), so
+/// it has its own bit and lists no room: here it has an index and no entry. The masks are built once every room is
+/// made (`BuildRoomMasks` 0x005C87F0 at 0x005C9127), and a layout of no rooms builds none (0x005C9018).
+///
+/// Left: the room deleted where its load state (+0x264) is 3 (0x005C90D0-0x005C90FF). The constructor leaves 2
+/// (0x005D36EB); 3 is stored by `CRoom::TakeInObjects` alone (0x005D2AC5), for a room with placements none of which
+/// was placed, and that is called by `CRoom::Load` (0x005D2F00, three arguments) and `CRoom::Update` (0x005D2E60,
+/// two) alone. Between the constructor and the test run the room's slot 8, called with no argument (0x005C8E0C) and
+/// before the room has a placement, and `LoadRml`, which calls neither and writes no state: the state is never 3
+/// there.
 fn room_visibility(install: &Index, layout: &daolib_sys::LevelLayout) -> RoomLists {
     let mut sees = HashMap::default();
     let mut connects = HashMap::default();
     for (id, file) in &layout.rooms {
         if let Ok(room) = install
-            .read(&format!("{}.rml", file.to_ascii_lowercase()))
+            .read(&paragon_core::room_rules::interior_room_file(file))
             .and_then(|bytes| daolib_sys::Room::parse(&bytes))
         {
             sees.insert(
@@ -1751,6 +1764,69 @@ mod tests {
         let g = scene_of(false, &[]);
         assert!(g.views(&w, a, b));
         assert!(g.views(&w, b, a));
+    }
+
+    /// An indoor scene as `LoadInteriorRooms` 0x005C8F90 leaves it: `rooms` the layout's list in order, `read` the
+    /// visibility list of each room whose `.rml` was read.
+    fn interior(rooms: &[i32], read: &[(i32, &[i32])]) -> Ground {
+        let mut ground = scene_of(false, read);
+        Arc::get_mut(&mut ground.0).expect("the scene's only holder").index =
+            rooms.iter().zip(0..).map(|(r, i)| (*r, i)).collect();
+        ground
+    }
+
+    /// A layout of no rooms makes none and builds no masks (0x005C9018): no room has a bit, and the area query lets
+    /// every pair through.
+    #[test]
+    fn load_interior_rooms_makes_nothing_for_a_layout_of_no_rooms() {
+        use paragon_core::RoomMask;
+        let (w, a, b) = two();
+        let g = interior(&[], &[]);
+        assert!(g.views(&w, a, b));
+        assert_eq!(g.rooms_seen(&w, a), RoomMask::ALL);
+    }
+
+    /// Room `key` is made with the number the list holds at place `key` (0x005C9045-0x005C9053): a room's bit is its
+    /// place in the list, whatever its number.
+    #[test]
+    fn load_interior_rooms_gives_each_room_its_place_in_the_list() {
+        use paragon_core::RoomMask;
+        let g = interior(&[1325, 1101, 1103], &[(1325, &[]), (1101, &[]), (1103, &[])]);
+        assert_eq!(g.own_of(1325), RoomMask::from_index(0));
+        assert_eq!(g.own_of(1101), RoomMask::from_index(1));
+        assert_eq!(g.own_of(1103), RoomMask::from_index(2));
+    }
+
+    /// A room whose `.rml` is not read keeps its place (`LoadRml`'s answer is not read, 0x005C90CE-0x005C90F3): it has
+    /// its own bit and sees itself alone, a room listing it sees it, and the rooms after it keep their places.
+    #[test]
+    fn load_interior_rooms_keeps_a_room_whose_file_is_not_read() {
+        use paragon_core::RoomMask;
+        let (w, a, b) = two();
+        let g = interior(&[1101, 1200, 1103], &[(1101, &[1200]), (1103, &[])]);
+        assert_eq!(g.own_of(1200), RoomMask::from_index(1));
+        assert_eq!(g.seen_from(1200), RoomMask::from_index(1));
+        assert_eq!(
+            g.own_of(1103),
+            RoomMask::from_index(2),
+            "the next room's place is unchanged"
+        );
+        put(&g, &w, &[(a, Some(1101)), (b, Some(1200))]);
+        assert!(g.views(&w, a, b), "1101 lists it");
+        assert!(!g.views(&w, b, a), "it lists no room");
+        put(&g, &w, &[(a, Some(1200))]);
+        assert!(g.views(&w, a, b), "two in the room view each other");
+    }
+
+    /// The masks are built after every room is made (0x005C9127): a room sees a room it lists that comes later in the
+    /// list as it does one that comes earlier.
+    #[test]
+    fn load_interior_rooms_builds_the_masks_after_every_room() {
+        use paragon_core::RoomMask;
+        let g = interior(&[1101, 1103, 1325], &[(1101, &[1325]), (1103, &[]), (1325, &[1101])]);
+        let both = RoomMask(RoomMask::from_index(0).0 | RoomMask::from_index(2).0);
+        assert_eq!(g.seen_from(1101), both, "the first lists the last");
+        assert_eq!(g.seen_from(1325), both, "the last lists the first");
     }
 
     /// `Stub::ReturnTrue_4` 0x00722AE0 (`mov al, 1`) is a terrain chunk's slot 0x54, the room walk's test of its origin
