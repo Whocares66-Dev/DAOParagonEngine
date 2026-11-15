@@ -9276,6 +9276,41 @@ pub(crate) mod tests {
         assert_eq!(narrowed, (9..=15).map(|b| (b, 0)).collect::<Vec<_>>());
     }
 
+    /// For its search ReplanLongRoute puts the goal's node at the goal's own cell (OverrideEntrancePlace at 0x00A4DF7A,
+    /// put back at 0x00A4DFB5), so the step onto the goal is measured to that cell and not to the entrance's. Three
+    /// blocks of 8 cells in a row: the tail in block 0, block 1's two entrances at the top and the bottom, each with an
+    /// edge on to block 2's one entrance at the top. A goal at the top of block 2 is reached by the top entrance, one at
+    /// the bottom by the bottom entrance, which from the goal's entrance's own place would be the longer way.
+    #[test]
+    fn replan_long_route_0x00a4dda0_measures_the_step_onto_the_goal_to_the_goals_cell() {
+        let mut g = make(vec![0u8; 24 * 8], 24);
+        g.rows = 8;
+        g.heights = Arc::new(vec![0; 24 * 8]);
+        let entrance = |row: i32, column: i32, edges: Vec<(u32, u8)>| Entrance {
+            column,
+            row,
+            edges,
+            parent: -1,
+        };
+        g.levels = Arc::new(vec![GridLevel {
+            block_cells: 8,
+            columns: 3,
+            rows: 1,
+            blocks: vec![
+                vec![entrance(4, 4, vec![(1, 0), (1, 1)])],
+                vec![entrance(0, 12, vec![(2, 0)]), entrance(7, 12, vec![(2, 0)])],
+                vec![entrance(0, 20, Vec::new())],
+            ],
+        }]);
+        let rest = |goal: (i32, i32)| {
+            let mut nodes = vec![(0, 0), (1, 0), (1, 1)];
+            assert!(g.replan(&mut nodes, &[], goal, Mover::default()));
+            nodes
+        };
+        assert_eq!(rest((0, 20)), vec![(0, 0), (1, 0), (2, 0)]);
+        assert_eq!(rest((7, 20)), vec![(0, 0), (1, 1), (2, 0)]);
+    }
+
     /// The direction code of a step as the engine stores it (0x00A552E0), and the cells of a path where it changes.
     fn turns(path: &[(i32, i32)]) -> usize {
         let steps: Vec<(i32, i32)> = path.windows(2).map(|w| (w[1].0 - w[0].0, w[1].1 - w[0].1)).collect();
