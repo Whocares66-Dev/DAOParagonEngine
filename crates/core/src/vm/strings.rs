@@ -1136,6 +1136,57 @@ mod tests {
         assert_eq!(stack, [text("below"), Value::Float(25.0)]);
     }
 
+    /// `ScriptCommand::ABS` (0x0064EB80) run on one int: what it pushes.
+    fn abs(i: i32) -> Value {
+        match &run(vec![
+            Op::Const(Value::Int(i)),
+            Op::Action { command: ABS, args: 1 },
+            Op::Retn,
+        ])[..]
+        {
+            [v] => v.clone(),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// A positive int or zero comes back as it is (x>>31 is 0).
+    #[test]
+    fn abs_keeps_a_positive_int_or_zero() {
+        assert_eq!(abs(0), Value::Int(0));
+        assert_eq!(abs(7), Value::Int(7));
+        assert_eq!(abs(i32::MAX), Value::Int(i32::MAX));
+    }
+
+    /// A negative int comes back negated ((x ^ -1) - -1 at 0x0064EBA7/0x0064EBA9).
+    #[test]
+    fn abs_negates_a_negative_int() {
+        assert_eq!(abs(-1), Value::Int(1));
+        assert_eq!(abs(-7), Value::Int(7));
+        assert_eq!(abs(-i32::MAX), Value::Int(i32::MAX));
+    }
+
+    /// i32::MIN wraps to itself: (0x80000000 ^ -1) + 1 is 0x80000000, with no failure.
+    #[test]
+    fn abs_of_i32_min_wraps_to_itself() {
+        assert_eq!(abs(i32::MIN), Value::Int(i32::MIN));
+    }
+
+    /// A top cell that is not an int fails StackPopInteger (0x0064EB92): the command fails (-639) and pushes nothing.
+    #[test]
+    fn abs_of_a_cell_that_is_not_an_int_fails_and_pushes_nothing() {
+        let ops = vec![
+            Op::Const(Value::Float(-3.0)),
+            Op::Action { command: ABS, args: 1 },
+            Op::Retn,
+        ];
+        let mut world = World::default();
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        assert!(machine.run(&script, &mut Functions::new(&mut world)).is_err());
+        assert!(!machine.stack().contains(&Value::Int(3)));
+        assert!(!machine.stack().contains(&Value::Float(3.0)));
+    }
+
     /// `ScriptCommand::POW` (0x0064EF00): a failed StackPopFloat, the first (`JNZ` at 0x0064EF15 not taken) or the second
     /// (`JZ 0x0064ef17` at 0x0064EF34), fails the command (-639 at 0x0064EF17) before anything is pushed.
     #[test]
