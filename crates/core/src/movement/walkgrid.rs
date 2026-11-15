@@ -4198,6 +4198,204 @@ pub(crate) mod tests {
         assert!(unsafe_ray.x <= wall, "IsLocationSafe's ray refuses too: {unsafe_ray:?}");
     }
 
+    /// Fixture: the multiplier of `g_randomSymmetricSeed`'s generator (`IMUL EAX, EAX, 0x343fd` at 0x0073E0B2).
+    const SYMMETRIC_MULTIPLIER: u32 = 0x343FD;
+    /// Fixture: its increment (`ADD EAX, 0x269ec3` at 0x0073E0B8).
+    const SYMMETRIC_INCREMENT: u32 = 0x0026_9EC3;
+
+    /// The first `n` jitters FanSearch draws from a stream at 0 (0x00C36C10 at launch), as the exe makes them: the seed
+    /// stepped, its bits 16 to 30 (0x0073E0C2, 0x0073E0C5) modulo 60 less 45 (0x0073E0CC..0x0073E0EC).
+    fn fan_jitters(n: usize) -> Vec<f64> {
+        let mut seed = 0u32;
+        (0..n)
+            .map(|_| {
+                seed = seed
+                    .wrapping_mul(SYMMETRIC_MULTIPLIER)
+                    .wrapping_add(SYMMETRIC_INCREMENT);
+                f64::from(((seed >> 16) & 0x7FFF) as i32 % JITTER_SPAN as i32 - JITTER_OFFSET)
+            })
+            .collect()
+    }
+
+    /// Every candidate FanSearch asks IsLocationSafe about, in its order, when none passes.
+    fn fan_candidates(g: &WalkGrid, start: Vec2, dir: Vec2, reach: f32, rng: &mut Randoms) -> Vec<Vec2> {
+        let seen = std::cell::RefCell::new(Vec::new());
+        let found = g.fan_search_with(
+            start,
+            dir,
+            reach,
+            Mover::default(),
+            rng,
+            &|p| {
+                seen.borrow_mut().push(p);
+                false
+            },
+            &|_| true,
+        );
+        assert_eq!(found, None);
+        seen.into_inner()
+    }
+
+    /// The point FanSearch makes at distance `d` and turn `angle` from a unit `dir` (`Vector3::RotateAboutAxis` about Z).
+    fn fan_point(start: Vec2, dir: Vec2, d: f32, angle: f64) -> Vec2 {
+        let (s, c) = f64::from(angle as f32).sin_cos();
+        let (x, y) = (f64::from(dir.x), f64::from(dir.y));
+        start + Vec2::new((c * x - s * y) as f32, (s * x + c * y) as f32) * d
+    }
+
+    fn assert_near(p: Vec2, q: Vec2) {
+        assert!(p.distance(q) < 1e-4, "{p:?} against {q:?}");
+    }
+
+    /// The open fan grid's middle, its 0.5 m cells a 0.25 m step (`GetGridCellSize` 0x0073DE50 times 0.5 at 0x0073DFA0).
+    fn fan_grid() -> (WalkGrid, Vec2) {
+        let g = make(vec![0u8; (OPEN_SIDE * OPEN_SIDE) as usize], OPEN_SIDE);
+        let start = g.centre(MIDDLE, MIDDLE).xy();
+        (g, start)
+    }
+
+    /// FanSearch with a step of 0 or less (0x0073DFAC..0x0073DFB5) finds nothing at once: no candidate is asked about and
+    /// no jitter drawn.
+    #[test]
+    fn fan_search_0x0073df70_with_no_step_finds_nothing_and_draws_nothing() {
+        let (mut g, start) = fan_grid();
+        g.cell = 0.0;
+        let mut rng = Randoms::default();
+        assert!(fan_candidates(&g, start, Vec2::X, START_REACH, &mut rng).is_empty());
+        assert_eq!(rng, Randoms::default());
+    }
+
+    /// The rings are at min(step, reach) (0x0073DFFF..0x0073E00E), then a step further each while the distance is at
+    /// most the reach (0x0073E052, 0x0073E2F6): a reach of 1 m at a 0.25 m step gives 0.25, 0.5, 0.75 and 1.0 (the last
+    /// taken, being equal); a reach of 0.3 m the first alone; a reach under the step one ring at the reach.
+    #[test]
+    fn fan_search_0x0073df70_rings_run_a_step_apart_out_to_the_reach() {
+        let (g, start) = fan_grid();
+        let rings = |reach: f32| {
+            let mut ds: Vec<f32> = Vec::new();
+            for p in fan_candidates(&g, start, Vec2::X, reach, &mut Randoms::default()) {
+                let d = p.distance(start);
+                if ds.last().is_none_or(|&l| (l - d).abs() > 1e-4) {
+                    ds.push(d);
+                }
+            }
+            ds
+        };
+        let close = |a: Vec<f32>, b: &[f32]| a.len() == b.len() && a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-4);
+        assert!(close(rings(1.0), &[0.25, 0.5, 0.75, 1.0]), "{:?}", rings(1.0));
+        assert!(close(rings(0.3), &[0.25]), "{:?}", rings(0.3));
+        assert!(close(rings(0.1), &[0.1]), "{:?}", rings(0.1));
+    }
+
+    /// The candidates on a ring at d are trunc(360 step / (8 d)) degrees apart (0x0073E05F..0x0073E081), held between 5
+    /// and 120 (0x0073E086..0x0073E0A9), from 0 to under 180 (0x0073E2D6), each but 0..5 with its mirror: at d = step
+    /// 45 degrees (0, 45, 90, 135: 7 candidates), at 0.5 m 22 (17), at 0.75 m 15 (23), at 1 m 11 (33); at 0.05 m the 225
+    /// is held to 120 (0, 120: 3), at 2.5 m the 4.5 is raised to 5 (36 angles, 34 mirrors: 70 candidates, not 88).
+    #[test]
+    fn fan_search_0x0073df70_spaces_its_candidates_by_the_ring_and_clamps_the_spacing() {
+        let (g, start) = fan_grid();
+        let count = |reach: f32, d: f32| {
+            fan_candidates(&g, start, Vec2::X, reach, &mut Randoms::default())
+                .iter()
+                .filter(|p| (p.distance(start) - d).abs() < 1e-4)
+                .count()
+        };
+        assert_eq!(count(1.0, 0.25), 7);
+        assert_eq!(count(1.0, 0.5), 17);
+        assert_eq!(count(1.0, 0.75), 23);
+        assert_eq!(count(1.0, 1.0), 33);
+        assert_eq!(count(0.05, 0.05), 3);
+        assert_eq!(count(2.5, 2.5), 70);
+        // The spacing at 0.05 m is the 120 degrees, not 225: the second candidate is 120 degrees past the first.
+        let j = fan_jitters(1)[0];
+        let held = fan_candidates(&g, start, Vec2::X, 0.05, &mut Randoms::default());
+        assert_near(held[1], fan_point(start, Vec2::X, 0.05, 120.0 * RADIANS_PER_DEGREE + j));
+        assert_near(held[2], fan_point(start, Vec2::X, 0.05, j - 120.0 * RADIANS_PER_DEGREE));
+    }
+
+    /// One jitter is drawn from `g_randomSymmetricSeed` per ring (0x0073E0AD..0x0073E0EF), before its candidates, and
+    /// turns the whole ring by that whole number taken as radians (`FADD` at 0x0073E147): each ring's first candidate
+    /// lies at its own draw. A search of 4 rings leaves the stream 4 draws on.
+    #[test]
+    fn fan_search_0x0073df70_draws_one_jitter_per_ring_and_turns_by_it_as_radians() {
+        let (g, start) = fan_grid();
+        let mut rng = Randoms::default();
+        let all = fan_candidates(&g, start, Vec2::X, 1.0, &mut rng);
+        let jitters = fan_jitters(4);
+        let firsts: Vec<Vec2> = [0usize, 7, 7 + 17, 7 + 17 + 23].iter().map(|&i| all[i]).collect();
+        for ((p, d), j) in firsts.iter().zip([0.25f32, 0.5, 0.75, 1.0]).zip(&jitters) {
+            assert_near(*p, fan_point(start, Vec2::X, d, *j));
+        }
+        let mut drawn = Randoms::default();
+        for _ in 0..4 {
+            drawn.symmetric_stream_below(JITTER_SPAN);
+        }
+        assert_eq!(rng, drawn);
+    }
+
+    /// The candidates are taken angle by angle, the + side (a radians past the jitter) before its mirror (the jitter less
+    /// a radians, `FSUB` at 0x0073E21D), the mirror only for a over 5 (`CMP EBX, 0x5` at 0x0073E1E9): at d = step, the
+    /// jitter j, the order is j, j + 45, j - 45, j + 90, j - 90, j + 135, j - 135 degrees.
+    #[test]
+    fn fan_search_0x0073df70_tries_each_angle_then_its_mirror() {
+        let (g, start) = fan_grid();
+        let all = fan_candidates(&g, start, Vec2::X, 0.25, &mut Randoms::default());
+        let j = fan_jitters(1)[0];
+        let k = RADIANS_PER_DEGREE;
+        let want = [
+            j,
+            j + 45.0 * k,
+            j - 45.0 * k,
+            j + 90.0 * k,
+            j - 90.0 * k,
+            j + 135.0 * k,
+            j - 135.0 * k,
+        ];
+        assert_eq!(all.len(), want.len());
+        for (p, a) in all.iter().zip(want) {
+            assert_near(*p, fan_point(start, Vec2::X, 0.25, a));
+        }
+    }
+
+    /// The direction's x and y are made a unit by `Vector3::Normalized` (0x00451A30 at 0x0073DFF0) before they are turned:
+    /// a long one turns as its unit does, a zero one as +x.
+    #[test]
+    fn fan_search_0x0073df70_turns_the_direction_made_a_unit() {
+        let (g, start) = fan_grid();
+        let j = fan_jitters(1)[0];
+        let first = |dir: Vec2| fan_candidates(&g, start, dir, 0.25, &mut Randoms::default())[0];
+        assert_near(first(Vec2::new(0.0, 3.0)), fan_point(start, Vec2::Y, 0.25, j));
+        assert_near(first(Vec2::ZERO), fan_point(start, Vec2::X, 0.25, j));
+    }
+
+    /// The first candidate that passes IsLocationSafe (0x0073E1B4) and then the segment from the start
+    /// (`IsSegmentClearExceptMover` at 0x0073E1DC) is the answer, and the search stops there (0x0073E312): the segment
+    /// is asked only of a candidate the safe test passed, and a candidate it refuses is passed over for the next.
+    #[test]
+    fn fan_search_0x0073df70_takes_the_first_candidate_both_tests_pass() {
+        let (g, start) = fan_grid();
+        let all = fan_candidates(&g, start, Vec2::X, START_REACH, &mut Randoms::default());
+        let (asked, lined) = (std::cell::Cell::new(0), std::cell::RefCell::new(Vec::new()));
+        let found = g.fan_search_with(
+            start,
+            Vec2::X,
+            START_REACH,
+            Mover::default(),
+            &mut Randoms::default(),
+            &|_| {
+                asked.set(asked.get() + 1);
+                asked.get() >= 3
+            },
+            &|p| {
+                lined.borrow_mut().push(p);
+                lined.borrow().len() >= 2
+            },
+        );
+        assert_eq!(found, Some(all[3]));
+        assert_eq!(asked.get(), 4, "no candidate is asked after the winner");
+        assert_eq!(*lined.borrow(), [all[2], all[3]], "the segment only of the safe ones");
+    }
+
     /// RequestPath (0x0073EA80) repairs an end only on a call with no search answered or under way and an end not free
     /// (0x0073EC5D, 0x0073ECD9): the probe for the repairs' rays is needed then alone.
     #[test]
