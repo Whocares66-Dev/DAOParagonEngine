@@ -2550,6 +2550,136 @@ mod tests {
         assert_eq!(call(&mut w, a, GET_CREATURE_RACIAL_TYPE, &[O(a)]), [I(4)]);
     }
 
+    /// `ScriptCommand::SETCREATURERACIALTYPE` (0x0065A600) pops the object first (0x0065A60D) and the int second (0x0065A62C):
+    /// the race goes to the creature named by the first argument, not to the caller.
+    #[test]
+    fn setcreatureracialtype_0x0065a600_pops_the_object_then_the_int() {
+        let mut w = World::default();
+        let caller = w.add(ObjectType::Creature, "a", "a", w.module(), Vec3::ZERO);
+        let c = creature_with_stats(&mut w);
+        call(&mut w, caller, SET_CREATURE_RACIAL_TYPE, &[O(c), I(3)]);
+        assert_eq!(call(&mut w, caller, GET_CREATURE_RACIAL_TYPE, &[O(c)]), [I(3)]);
+        assert_eq!(call(&mut w, caller, GET_CREATURE_RACIAL_TYPE, &[O(caller)]), [I(0)]);
+    }
+
+    /// `ScriptCommand::SETCREATURERACIALTYPE` (0x0065A600): a race other than the creature's runs `SetAppearance` (0x006C1400
+    /// at 0x0065A67E), which files the creature under LOD class 1 (+0x240 at 0x006C1551).
+    #[test]
+    fn setcreatureracialtype_0x0065a600_a_new_race_rebuilds_the_model() {
+        let mut w = World::default();
+        let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
+        w.get_mut(c).unwrap().lod_class = crate::world::LOD_CLASS_PARTY;
+        call(&mut w, c, SET_CREATURE_RACIAL_TYPE, &[O(c), I(3)]);
+        assert_eq!(w.get(c).unwrap().lod_class, crate::world::LOD_CLASS_LEFT);
+    }
+
+    /// `ScriptCommand::SETCREATURERACIALTYPE` (0x0065A600) hands `SetAppearance` the creature's own appearance (+0x7B0 at
+    /// 0x0065A66F), whose row and gender are its own: an unchanged rebuild, so no stuck projectile is let go (0x006C15AA) and
+    /// the scripted sound set stays. A new gender, by contrast, is a change and lets them go.
+    #[test]
+    fn setcreatureracialtype_0x0065a600_the_rebuild_is_unchanged() {
+        let mut w = World::default();
+        let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
+        super::set_sound_set(&mut w, c, "ss_scripted", false);
+        call(&mut w, c, SET_CREATURE_RACIAL_TYPE, &[O(c), I(3)]);
+        assert!(!w.unstuck.contains(&c));
+        assert_eq!(super::sound_set(&w, c), "ss_scripted");
+        call(&mut w, c, crate::vm::commands::SET_CREATURE_GENDER, &[O(c), I(2)]);
+        assert!(w.unstuck.contains(&c));
+    }
+
+    /// `ScriptCommand::SETCREATURERACIALTYPE` (0x0065A600): the race the creature already has (`CMP` at 0x0065A663, `JZ`
+    /// 0x0065A665) skips both `SetRacialType` and `SetAppearance`: the LOD class is not touched.
+    #[test]
+    fn setcreatureracialtype_0x0065a600_the_same_race_does_nothing() {
+        let mut w = World::default();
+        let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
+        call(&mut w, c, SET_CREATURE_RACIAL_TYPE, &[O(c), I(3)]);
+        w.get_mut(c).unwrap().lod_class = crate::world::LOD_CLASS_PARTY;
+        call(&mut w, c, SET_CREATURE_RACIAL_TYPE, &[O(c), I(3)]);
+        assert_eq!(w.get(c).unwrap().lod_class, crate::world::LOD_CLASS_PARTY);
+        assert_eq!(call(&mut w, c, GET_CREATURE_RACIAL_TYPE, &[O(c)]), [I(3)]);
+        // A creature never given a race answers 0 (`GetCreatureRacialType`), so 0 is no change either.
+        let d = w.add(ObjectType::Creature, "d", "d", w.module(), Vec3::ZERO);
+        w.get_mut(d).unwrap().lod_class = crate::world::LOD_CLASS_PARTY;
+        call(&mut w, c, SET_CREATURE_RACIAL_TYPE, &[O(d), I(0)]);
+        assert_eq!(w.get(d).unwrap().lod_class, crate::world::LOD_CLASS_PARTY);
+    }
+
+    /// `ScriptCommand::SETCREATURERACIALTYPE` (0x0065A600): for a found object that is not a creature, slot +0x10 (0x0065A650)
+    /// gives null (`JZ` 0x0065A656): no race is stored on a placeable, an item, an area or the module.
+    #[test]
+    fn setcreatureracialtype_0x0065a600_an_object_not_a_creature_is_untouched() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        let item = w.add(ObjectType::Item, "i", "i", area, Vec3::ZERO);
+        for o in [p, item, area, w.module()] {
+            call(&mut w, c, SET_CREATURE_RACIAL_TYPE, &[O(o), I(3)]);
+            assert!(!w.get(o).unwrap().state.contains_key("race"), "{o}");
+        }
+    }
+
+    /// `ScriptCommand::SETCREATURERACIALTYPE` (0x0065A600): an id `GetGameObjectById` (0x005D5840) does not find (`JZ` at
+    /// 0x0065A646) does nothing: a creature destroyed, an id never made, the invalid id; the caller's race is as it was.
+    #[test]
+    fn setcreatureracialtype_0x0065a600_an_id_naming_nothing_does_nothing() {
+        let mut w = World::default();
+        let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
+        let gone = w.add(ObjectType::Creature, "g", "g", w.module(), Vec3::ZERO);
+        w.destroy(gone);
+        for o in [gone, gone + 100, crate::OBJECT_INVALID] {
+            assert!(
+                call(&mut w, c, SET_CREATURE_RACIAL_TYPE, &[O(o), I(3)]).is_empty(),
+                "{o}"
+            );
+        }
+        assert_eq!(call(&mut w, c, GET_CREATURE_RACIAL_TYPE, &[O(c)]), [I(0)]);
+    }
+
+    /// `ScriptCommand::SETCREATURERACIALTYPE` (0x0065A600) returns 0 with nothing pushed (0x0065A684): a change, the same race,
+    /// an object not a creature and nothing found all leave the stack empty.
+    #[test]
+    fn setcreatureracialtype_0x0065a600_pushes_nothing() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        for (o, race) in [(c, 3), (c, 3), (p, 3), (crate::OBJECT_INVALID, 3)] {
+            assert!(
+                call(&mut w, c, SET_CREATURE_RACIAL_TYPE, &[O(o), I(race)]).is_empty(),
+                "{o}"
+            );
+        }
+    }
+
+    /// `ScriptCommand::SETCREATURERACIALTYPE` (0x0065A600): a failed pop of the object (`JNZ` 0x0065A614 not taken) or of the int
+    /// (`JZ` 0x0065A633) fails the command (-0x27F, 0x0065A616) before anything is found: no race is stored.
+    #[test]
+    fn setcreatureracialtype_0x0065a600_a_failed_pop_fails_and_stores_nothing() {
+        use crate::vm::machine::{Machine, Op, Script};
+        let mut w = World::default();
+        let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
+        for args in [[I(1), I(3)], [O(c), Value::Float(3.0)]] {
+            let mut ops: Vec<Op> = args.iter().rev().cloned().map(Op::Const).collect();
+            ops.push(Op::Action {
+                command: SET_CREATURE_RACIAL_TYPE,
+                args: 2,
+            });
+            ops.push(Op::Retn);
+            let script = std::sync::Arc::new(Script::assemble("test", ops));
+            let mut machine = Machine::default();
+            machine.caller = c;
+            assert!(
+                machine
+                    .run(&script, &mut crate::vm::functions::Functions::new(&mut w))
+                    .is_err()
+            );
+        }
+        assert!(!w.get(c).unwrap().state.contains_key("race"));
+    }
+
     #[test]
     fn a_modal_ability_switched_on_and_off() {
         // Engine_SetModalAbilityGUI(creature, ability, on), as the upkeep effect's apply and
