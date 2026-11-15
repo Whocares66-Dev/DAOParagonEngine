@@ -4612,6 +4612,34 @@ mod tests {
         assert_eq!(party_properties_saved(&w), [(LOAD_INDEX, 0.0)]);
     }
 
+    /// `CreatureProperty::SetLimits` (0x0079C370, from `SetLimitsFromRow` 0x0079C390 with the row's Max and Min): the
+    /// maximum goes to +0x34 and the minimum to +0x2C, and the total is held between them: a base past either reads as it.
+    #[test]
+    fn set_limits_0x0079c370_holds_the_total_between_the_rows_min_and_max() {
+        let mut rows = rows();
+        rows.insert(
+            HEROIC_FIRST + LOAD_INDEX,
+            Row {
+                kind: Kind::Attribute,
+                min: 2.0,
+                max: 9.0,
+                link: 0,
+                regen: 0,
+                regen_combat: 0,
+            },
+        );
+        let mut w = World::default();
+        let c = creature(&mut w);
+        w.property_rows = Some(Arc::new(rows));
+        let total = |w: &mut World, base| {
+            restore_heroic_property(w, c, LOAD_INDEX, base, 0.0, None);
+            property(w, c, HEROIC_FIRST + LOAD_INDEX, TOTAL)
+        };
+        assert_eq!(total(&mut w, 5.0), 5.0);
+        assert_eq!(total(&mut w, 50.0), 9.0);
+        assert_eq!(total(&mut w, -50.0), 2.0);
+    }
+
     /// `CreatureProperties::WriteToSaveList` (0x00796CD0) over `s_partyProperties` (0x007970B6): a party-wide simple
     /// property whose row's limits are both 0 is written only for a base that is not 0.
     #[test]
