@@ -4757,6 +4757,59 @@ fn update_room_starts_the_ray_at_the_objects_height() {
     assert_eq!(get_height(&w, d, waypoint, true), 0.0);
 }
 
+/// A placeable in an area at `z`, with the appearance (placeable_types row) given.
+fn placeable_of(row: i32, z: f32) -> (World, u32) {
+    let (mut w, area) = crate::test_support::world();
+    let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::new(0.0, 0.0, z));
+    w.get_mut(p).unwrap().appearance = row;
+    (w, p)
+}
+
+/// `CCPlaceable::GetHeight` (0x00750F80) answers +0x6C8, which `GetModelTopHeight` (0x0074CC80) stores as the model
+/// loads: placeable_types' (table 93, 0x0074CCC6) non-zero Height for a placeable with a model.
+#[test]
+fn ccplaceable_get_height_0x00750f80_a_model_with_a_type_height_has_it() {
+    let (w, p) = placeable_of(7, 0.0);
+    assert_eq!(get_height(&w, Some(&Heights), p, true), 2.5);
+}
+
+/// 0x00750F80: a placeable with no model has +0x6C8 0; nor does a type with no Height, or a Height of 0, give one with no
+/// model box at hand.
+#[test]
+fn ccplaceable_get_height_0x00750f80_no_model_or_no_type_height_is_0() {
+    struct ZeroHeight;
+    impl crate::Data for ZeroHeight {
+        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+            None
+        }
+        fn m2da_float(&self, table: i32, column: &str, _: i32, _: &str) -> Option<f32> {
+            (table == 93 && column == "Height").then_some(0.0)
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+    }
+    let (w, p) = placeable_of(7, 0.0);
+    assert_eq!(get_height(&w, Some(&Heights), p, false), 0.0, "no model");
+    let (w, q) = placeable_of(8, 0.0);
+    assert_eq!(get_height(&w, Some(&Heights), q, true), 0.0, "a row with no Height");
+    assert_eq!(get_height(&w, Some(&ZeroHeight), q, true), 0.0, "a Height of 0");
+    assert_eq!(get_height(&w, None, q, true), 0.0, "no tables");
+}
+
+/// 0x00750F80 `FLD [ECX + 0x6C8]`: the stored height alone, whatever the placeable's z; the argument (`RET 0x4`) is not
+/// read, so the answer is one number per placeable.
+#[test]
+fn ccplaceable_get_height_0x00750f80_the_place_does_not_change_it() {
+    let (w, low) = placeable_of(7, 0.0);
+    let (v, high) = placeable_of(7, 40.0);
+    assert_eq!(
+        get_height(&w, Some(&Heights), low, true),
+        get_height(&v, Some(&Heights), high, true)
+    );
+    assert_eq!(get_height(&v, Some(&Heights), high, true), 2.5);
+}
+
 /// A host with a talk table of one string.
 struct PopupTalk;
 
