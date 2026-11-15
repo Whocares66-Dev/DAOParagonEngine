@@ -1498,6 +1498,43 @@ mod tests {
         call(w, id, SET_GROUP_ID, &[O(id), I(group)]);
     }
 
+    /// `CCCreature::ForScript_SetGroupId` (0x006B8450): a group equal to the one at +0x3C0 is no change (0x006B845C JZ):
+    /// the group stands, OnGroupChanged is not called, so the cached IsHostile is not rewritten and no one is queued.
+    #[test]
+    fn set_group_id_0x006b8450_to_the_same_group_does_nothing() {
+        let (mut w, _, me, other, third) = perceiving(1);
+        w.get_mut(other).unwrap().state.insert(IS_HOSTILE, 7);
+        set_group(&mut w, other, 1);
+        assert_eq!(group(&w, other), 1);
+        assert_eq!(w.get(other).unwrap().state.get(IS_HOSTILE), Some(&7));
+        for id in [me, other, third] {
+            assert!(pending(&w, id).is_empty(), "{id}");
+        }
+    }
+
+    /// `CCCreature::ForScript_SetGroupId` (0x006B8450): a different group is stored at +0x3C0 (0x006B8460).
+    #[test]
+    fn set_group_id_0x006b8450_stores_a_different_group() {
+        let (mut w, _, _, other, _) = perceiving(0);
+        set_group(&mut w, other, 5);
+        assert_eq!(group(&w, other), 5);
+        set_group(&mut w, other, 1);
+        assert_eq!(group(&w, other), 1);
+    }
+
+    /// `CCCreature::ForScript_SetGroupId` (0x006B8450) calls OnGroupChanged with the old group and the new one already stored
+    /// (0x006B845E-0x006B8466): from 0 to 1, IsHostile is the party's hostility to 1, and `me` (group 0, whose hostility to
+    /// 0 and to 1 differ) is queued on its list and it on `me`'s; the third (group 5, hostile to neither) on no one's.
+    #[test]
+    fn set_group_id_0x006b8450_calls_on_group_changed_with_the_old_group() {
+        let (mut w, _, me, other, third) = perceiving(0);
+        set_group(&mut w, other, 1);
+        assert_eq!(w.get(other).unwrap().state.get(IS_HOSTILE), Some(&1));
+        assert_eq!(pending(&w, other), [me]);
+        assert_eq!(pending(&w, me), [other]);
+        assert!(pending(&w, third).is_empty());
+    }
+
     /// `CCCreature::OnGroupChanged` (0x006B8250) caches IsHostile (+0x4E8) as the party's group's hostility to the new
     /// group (0x006B827E-0x006B82A1): group 1 is hostile to the party's by the default matrix, group 0 is the party's own.
     #[test]
