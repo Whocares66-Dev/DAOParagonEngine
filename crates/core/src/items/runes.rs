@@ -140,7 +140,8 @@ pub fn detach_rune(f: &mut Functions<'_>, item: u32, slot: usize) -> bool {
         return false;
     };
     let party = f.world.party();
-    if rune == OBJECT_INVALID || f.world.get(rune).is_none() || f.world.get(party).is_none() {
+    // The slot's id must resolve to an item (`GetItemById` 0x00759D17, null for any other object, 0x00759D1E `JZ`).
+    if rune == OBJECT_INVALID || f.item(rune).is_none() || f.world.get(party).is_none() {
         return false;
     }
     // The add (0x00762B90: the flags |= 8 around 0x00762010 into the party's Inventory, party +0x20C) under the flags

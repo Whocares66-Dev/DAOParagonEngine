@@ -4119,7 +4119,7 @@ fn detach_rune_0x00759c60_refuses_an_empty_slot() {
     let (sword, _) = sword_with_two_slots(&mut w);
     let mut f = Functions::new(&mut w);
     f.data = Some(&data);
-    let before = f.world.backpack(party);
+    let before = f.world.backpack(party).to_vec();
     assert!(!crate::runes::detach_rune(&mut f, sword, 0));
     assert_eq!(f.world.backpack(party), before);
     assert_eq!(f.item(sword).unwrap().runes, [OBJECT_INVALID; 2]);
