@@ -413,8 +413,16 @@ impl Functions<'_> {
             // SetCreaturesGlobalMaxTimeBeforeDecay (0x00665630): the engine's global, stored as given (decay.rs).
             SET_CREATURES_GLOBAL_MAX_TIME_BEFORE_DECAY => self.world.decay.total_ms = f64::from(m.pop_int()?),
             // #34: GetPartyLeader: the leader (+0x1E8), apart from control (party.rs).
-            // GetPartyLeader 0x0066AC20: handler (DAOLib dev/script_commands)
-            GET_PARTY_LEADER => m.push(Value::Object(crate::party::leader(self.world))),
+            // GetPartyLeader 0x0066AC20: the client party's leader attribute (+0x1E8, 0x0066AC33) where there is a party
+            // (`CClientExoApp::GetParty` 0x005D57C0, the JZ at 0x0066AC31: `get_party`), else OBJECT_INVALID (`OR ESI,-1` at
+            // 0x0066AC27).
+            GET_PARTY_LEADER => {
+                let leader = match crate::party::get_party(self.world) {
+                    Some(_) => crate::party::leader(self.world),
+                    None => OBJECT_INVALID,
+                };
+                m.push(Value::Object(leader)); // CALL 0x00A2D980 at 0x0066AC47
+            }
             GET_APPEARANCE_TYPE => {
                 // GetAppearanceType (0x0065D6D0, DAOLib dev/script_commands/bio_appearance.md): a
                 // creature's apr_base row, a placeable's placeable_types row, each a u16; -1 for
@@ -1991,6 +1999,72 @@ mod tests {
         let (run, _) = set_time_before_decay(&mut world, Value::Float(1.0));
         assert!(!run);
         assert_eq!(world.decay.total_ms, 30_000.0);
+    }
+
+    /// A script that pushes 7, then calls GetPartyLeader: the stack it leaves.
+    fn get_party_leader(world: &mut crate::world::World) -> Vec<Value> {
+        use crate::vm::machine::{Op, Script};
+        let script = Arc::new(Script::assemble(
+            "test",
+            vec![
+                Op::Const(Value::Int(7)),
+                Op::Action {
+                    command: GET_PARTY_LEADER,
+                    args: 0,
+                },
+                Op::Retn,
+            ],
+        ));
+        let mut machine = Machine::default();
+        machine.run(&script, &mut Functions::new(world)).unwrap();
+        machine.stack().to_vec()
+    }
+
+    /// 0x0066AC47: nothing is popped; one object is pushed over the cell beneath.
+    #[test]
+    fn get_party_leader_0x0066ac20_pops_nothing_and_pushes_one_object() {
+        assert_eq!(arity(GET_PARTY_LEADER), Some(0));
+        let mut world = crate::world::World::default();
+        let hero = world.hero();
+        assert_eq!(get_party_leader(&mut world), [Value::Int(7), Value::Object(hero)]);
+    }
+
+    /// 0x0066AC33: with a party, its leader (+0x1E8): the hero, the first member to join, until SetPartyLeader makes
+    /// another creature the leader.
+    #[test]
+    fn get_party_leader_0x0066ac20_answers_the_partys_leader() {
+        let mut world = crate::world::World::default();
+        let hero = world.hero();
+        assert_eq!(get_party_leader(&mut world)[1], Value::Object(hero));
+        let follower = world.add(ObjectType::Creature, "follower", "", world.module(), Vec3::ZERO);
+        crate::party::set_leader(&mut world, follower);
+        assert_eq!(get_party_leader(&mut world)[1], Value::Object(follower));
+    }
+
+    /// +0x1E8 is the leader, not the controlled creature: a switch of control (0x006368F0 only compares it) leaves the
+    /// answer as it was.
+    #[test]
+    fn get_party_leader_0x0066ac20_answers_the_leader_not_the_controlled_creature() {
+        let mut world = crate::world::World::default();
+        let hero = world.hero();
+        let follower = world.add(ObjectType::Creature, "follower", "", world.module(), Vec3::ZERO);
+        crate::party::set_selection(&mut world, follower, false);
+        assert_eq!(get_party_leader(&mut world)[1], Value::Object(hero));
+    }
+
+    /// 0x0066AC27 then the JZ at 0x0066AC31: with no party (`CClientExoApp::GetParty` 0x005D57C0 answering 0), the
+    /// answer is OBJECT_INVALID, not the hero.
+    #[test]
+    fn get_party_leader_0x0066ac20_answers_object_invalid_without_a_party() {
+        let mut world = crate::world::World::default();
+        let party = world.party();
+        world.destroy(party);
+        assert!(crate::party::get_party(&world).is_none());
+        assert_ne!(world.hero(), OBJECT_INVALID);
+        assert_eq!(
+            get_party_leader(&mut world),
+            [Value::Int(7), Value::Object(OBJECT_INVALID)]
+        );
     }
 
     /// A script that pushes 7, then `target`, `entry` and `channel` (the channel on top, the first popped), then calls
