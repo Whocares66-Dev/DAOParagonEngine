@@ -1645,6 +1645,61 @@ mod tests {
         assert_eq!(loot, Loot::default());
     }
 
+    /// A hero whose backpack is full, with a stack of arrows that more arrows can merge onto.
+    fn full_hero_with_arrows(s: &mut Scene) {
+        let hero = s.hero;
+        s.give(hero, "arrows", 10);
+        for _ in 0..BACKPACK_MAX - 1 {
+            s.give(hero, "sword", 1);
+        }
+        assert_eq!(
+            s.world.get(hero).unwrap().inventory.len(),
+            BACKPACK_MAX,
+            "fixture: the pack is full"
+        );
+    }
+
+    /// `MoveItemList` 0x00762D60: a refused move does not end the list (no branch out of the loop, 0x00762E29 only clears
+    /// the byte), so the arrows after the refused sword still go; the list is failed, and only what moved is listed
+    /// (the append at 0x00762E41), the sword staying in the chest.
+    #[test]
+    fn move_item_list_0x00762d60_tries_every_item_after_a_refused_one() {
+        let mut s = scene();
+        let (hero, chest) = (s.hero, s.chest);
+        full_hero_with_arrows(&mut s);
+        let sword = s.give(chest, "sword", 1);
+        let arrows = s.give(chest, "arrows", 5);
+        assert_eq!(
+            s.world.get(chest).unwrap().inventory,
+            [sword, arrows],
+            "fixture: the sword is first"
+        );
+        let (loot, _) = s.with(|f| acquire_all_items(f, hero, chest));
+        assert_eq!(loot.moved, [arrows]);
+        assert!(loot.failed);
+        assert_eq!(s.world.get(chest).unwrap().inventory, [sword]);
+    }
+
+    /// `MoveItemList` 0x00762D60: a refused move after a done one still fails the list: the byte, 1 at 0x00762DD7, is
+    /// cleared by any refusal (0x00762E29) and never set again, whatever was moved before it.
+    #[test]
+    fn move_item_list_0x00762d60_fails_for_a_refusal_after_a_done_move() {
+        let mut s = scene();
+        let (hero, chest) = (s.hero, s.chest);
+        full_hero_with_arrows(&mut s);
+        let arrows = s.give(chest, "arrows", 5);
+        let sword = s.give(chest, "sword", 1);
+        assert_eq!(
+            s.world.get(chest).unwrap().inventory,
+            [arrows, sword],
+            "fixture: the arrows are first"
+        );
+        let (loot, _) = s.with(|f| acquire_all_items(f, hero, chest));
+        assert_eq!(loot.moved, [arrows]);
+        assert!(loot.failed);
+        assert_eq!(s.world.get(chest).unwrap().inventory, [sword]);
+    }
+
     /// `ForScript_MoveAllItems` 0x00763570 moves the container's item location as its iterator walks it: a creature's is
     /// its Inventory (`CCCreature::GetItemLocation` 0x006BA800), whose iterator (0x00740530) never lists the Money, so a
     /// take of all from a creature leaves its copper with it. The copper was not in the list, so nothing was refused and
