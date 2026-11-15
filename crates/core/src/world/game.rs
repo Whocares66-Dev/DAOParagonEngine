@@ -1699,7 +1699,7 @@ mod tests {
     }
 
     /// A host whose table 5 holds "Ostagar" at row 2, column `Label`, and whose table named "named" (number -1) holds
-    /// "Lothering" there; nothing else. Its ints are 7 and 11 at the same cells. Each string or int lookup is written down
+    /// "Lothering" there; nothing else. Its ints are 7 and 11 at the same cells, its floats 1.5 and 2.25. Each string or int lookup is written down
     /// as asked: (table, column, row, file).
     #[derive(Default)]
     struct OneCell {
@@ -1717,8 +1717,15 @@ mod tests {
                 _ => None,
             }
         }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
+        fn m2da_float(&self, table: i32, column: &str, row: i32, file: &str) -> Option<f32> {
+            self.asked
+                .borrow_mut()
+                .push((table, column.to_owned(), row, file.to_owned()));
+            match (table, column, row, file) {
+                (5, "Label", 2, _) => Some(1.5),
+                (-1, "Label", 2, "named") => Some(2.25),
+                _ => None,
+            }
         }
         fn m2da_string(&self, table: i32, column: &str, row: i32, file: &str) -> Option<String> {
             self.asked
@@ -1790,6 +1797,116 @@ mod tests {
 
     fn resource(t: &str) -> Value {
         Value::Resource(Arc::from(t))
+    }
+
+    /// As [`get_m2da_string`], with GetM2DAFloat.
+    fn get_m2da_float(host: Option<&OneCell>, args: &[Value]) -> Vec<Value> {
+        get_m2da(GET_M2DA_FLOAT, host, args)
+    }
+
+    /// GETM2DAFLOAT 0x006547C0 pops the table (0x00654836), the column (0x00654875), the row (0x00654889), then for more
+    /// than 3 arguments the file name (0x006548A7, `CMP argc,3 / JLE` at 0x00654892); a call of 3 has the empty name. A
+    /// failed pop is the command's error, nothing pushed (0x00654860).
+    #[test]
+    fn get_m2da_float_0x006547c0_pops_the_file_name_only_for_more_than_three() {
+        let host = OneCell::default();
+        let three = get_m2da_float(Some(&host), &[Value::Int(5), text("Label"), Value::Int(2)]);
+        assert_eq!(three, [Value::Int(9), Value::Float(1.5)]);
+        let four = get_m2da_float(
+            Some(&host),
+            &[Value::Int(5), text("Label"), Value::Int(2), text("file")],
+        );
+        assert_eq!(four, [Value::Int(9), Value::Float(1.5)]);
+        assert_eq!(
+            *host.asked.borrow(),
+            [
+                (5, "Label".to_owned(), 2, String::new()),
+                (5, "Label".to_owned(), 2, "file".to_owned())
+            ]
+        );
+        for bad in [
+            [text(""), Value::Int(2), text("Label"), text("5")],
+            [text(""), Value::Int(2), Value::Int(7), Value::Int(5)],
+            [text(""), Value::Float(2.0), text("Label"), Value::Int(5)],
+            [Value::Int(0), Value::Int(2), text("Label"), Value::Int(5)],
+        ] {
+            let (answer, stack) = get_m2da_raw(GET_M2DA_FLOAT, &bad);
+            assert!(answer.is_err(), "{bad:?}");
+            assert!(!stack.contains(&Value::Float(1.5)), "{stack:?}");
+        }
+    }
+
+    /// 0x006548B0-0x006548D7: table -1 is found by the file name (FindTableByName 0x004E0590), any other number by its
+    /// number (FindTable 0x004DF580), the name then unused.
+    #[test]
+    fn get_m2da_float_0x006547c0_finds_minus_one_by_name_and_others_by_number() {
+        let host = OneCell::default();
+        let named = get_m2da_float(
+            Some(&host),
+            &[Value::Int(-1), text("Label"), Value::Int(2), text("named")],
+        );
+        assert_eq!(named, [Value::Int(9), Value::Float(2.25)]);
+        let numbered = get_m2da_float(
+            Some(&host),
+            &[Value::Int(5), text("Label"), Value::Int(2), text("named")],
+        );
+        assert_eq!(numbered, [Value::Int(9), Value::Float(1.5)]);
+    }
+
+    /// 0x006548F0-0x0065491A: the column is cut of spaces and tabs at its ends only (Trim with 0x00ADEE0C), and handed on in
+    /// its case to the host, whose column hash lowers it (ToLowerAscii 0x004C3970 before the CRC 0x004C1150).
+    #[test]
+    fn get_m2da_float_0x006547c0_trims_the_column_and_leaves_its_case_to_the_hash() {
+        let host = OneCell::default();
+        let trimmed = get_m2da_float(Some(&host), &[Value::Int(5), text(" \tLabel\t "), Value::Int(2)]);
+        assert_eq!(trimmed, [Value::Int(9), Value::Float(1.5)]);
+        let inner = get_m2da_float(Some(&host), &[Value::Int(5), text("La bel"), Value::Int(2)]);
+        assert_eq!(inner, [Value::Int(9), Value::Float(0.0)]);
+        get_m2da_float(Some(&host), &[Value::Int(5), text("LABEL\t"), Value::Int(2)]);
+        let asked: Vec<String> = host.asked.borrow().iter().map(|a| a.1.clone()).collect();
+        assert_eq!(asked, ["Label", "La bel", "LABEL"]);
+    }
+
+    /// 0x0065492A: the row popped is handed to the table's float getter (slot +0x24) as it is, the row's ID.
+    #[test]
+    fn get_m2da_float_0x006547c0_hands_the_row_on_as_popped() {
+        let host = OneCell::default();
+        get_m2da_float(Some(&host), &[Value::Int(5), text("Label"), Value::Int(40)]);
+        assert_eq!(host.asked.borrow()[0].2, 40);
+    }
+
+    /// 0x0065495C, 0x006549A2: the cell is pushed as a float, one value, the four arguments gone and the cell beneath kept;
+    /// the command succeeds.
+    #[test]
+    fn get_m2da_float_0x006547c0_pushes_the_cell_as_a_float() {
+        let (answer, stack) = get_m2da_raw(
+            GET_M2DA_FLOAT,
+            &[Value::Int(1), text(""), Value::Int(2), text("Label"), Value::Int(5)],
+        );
+        assert_eq!(answer, Ok(()));
+        assert_eq!(stack, [Value::Int(1), Value::Float(1.5)]);
+    }
+
+    /// 0x00654807, 0x006548E0: the answer starts at 0.0, so no table, row or column (or no tables at all) pushes 0.0.
+    #[test]
+    fn get_m2da_float_0x006547c0_pushes_zero_for_no_table_or_cell() {
+        let host = OneCell::default();
+        for args in [
+            [Value::Int(6), text("Label"), Value::Int(2), text("")],
+            [Value::Int(-1), text("Label"), Value::Int(2), text("other")],
+            [Value::Int(5), text("Label"), Value::Int(3), text("")],
+            [Value::Int(5), text("Name"), Value::Int(2), text("")],
+        ] {
+            assert_eq!(
+                get_m2da_float(Some(&host), &args),
+                [Value::Int(9), Value::Float(0.0)],
+                "{args:?}"
+            );
+        }
+        assert_eq!(
+            get_m2da_float(None, &[Value::Int(5), text("Label"), Value::Int(2)]),
+            [Value::Int(9), Value::Float(0.0)]
+        );
     }
 
     /// As [`get_m2da_string`], with GetM2DAInt.
