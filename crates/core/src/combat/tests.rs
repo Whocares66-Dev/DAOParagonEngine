@@ -7024,6 +7024,71 @@ fn on_mana_stamina_changed_0x006afb90_of_a_nan_current_raises_nothing() {
     assert!(depleted_creators(&mut w, c).is_empty());
 }
 
+/// SetCreatureManaOrStamina (0x0066CD00) on a creature: property 8's current becomes the int (FILD, 0x0066CD5A), as
+/// GetCreatureMana reads it back.
+#[test]
+fn set_creature_mana_or_stamina_0x0066cd00_sets_the_current() {
+    let (mut w, c) = mana_world(true);
+    call(&mut w, c, SET_CREATURE_MANA, &[O(c), I(12)]);
+    assert_eq!(call(&mut w, c, GET_CREATURE_MANA, &[O(c)]), [I(12)]);
+    assert_eq!(w.get(c).unwrap().properties.get(&(MANA_STAMINA, CURRENT)), Some(&12.0));
+}
+
+/// The depletable's own SetCurrent (slot +0x2C, 0x0066CDAA) holds the value within 0 and the total: above the maximum
+/// stores the maximum, a negative value 0; the base and modifier stay.
+#[test]
+fn set_creature_mana_or_stamina_0x0066cd00_holds_the_current_within_the_minimum_and_the_total() {
+    let (mut w, c) = mana_world(true);
+    call(&mut w, c, SET_CREATURE_MANA, &[O(c), I(55)]);
+    assert_eq!(call(&mut w, c, GET_CREATURE_MANA, &[O(c)]), [I(30)]);
+    call(&mut w, c, SET_CREATURE_MANA, &[O(c), I(-5)]);
+    assert_eq!(call(&mut w, c, GET_CREATURE_MANA, &[O(c)]), [I(0)]);
+    let o = w.get(c).unwrap();
+    assert_eq!(o.properties.get(&(MANA_STAMINA, BASE)), Some(&30.0));
+    assert_eq!(
+        o.properties.get(&(MANA_STAMINA, crate::world::properties::MODIFIER)),
+        None
+    );
+}
+
+/// The handler calls the property's slot itself, not `CCCreatureStats::SetCurrent` (0x0071B320): no
+/// `NotifyPropertyChanged`, so taking the current from above 0 to 0 queues no MANA_STAM_DEPLETED, by either command.
+#[test]
+fn set_creature_mana_or_stamina_0x0066cd00_raises_no_mana_stam_depleted() {
+    for command in [SET_CREATURE_MANA, SET_CREATURE_STAMINA] {
+        let (mut w, c) = mana_world(true);
+        set_mana(&mut w, c, 30.0);
+        depleted_creators(&mut w, c);
+        call(&mut w, c, command, &[O(c), I(0)]);
+        assert_eq!(call(&mut w, c, GET_CREATURE_MANA, &[O(c)]), [I(0)]);
+        assert!(depleted_creators(&mut w, c).is_empty(), "command {command}");
+    }
+}
+
+/// SetCreatureMana and SetCreatureStamina are one handler: either writes property 8, which both getters read.
+#[test]
+fn set_creature_mana_or_stamina_0x0066cd00_is_one_property_for_both_commands() {
+    let (mut w, c) = mana_world(true);
+    call(&mut w, c, SET_CREATURE_STAMINA, &[O(c), I(9)]);
+    assert_eq!(call(&mut w, c, GET_CREATURE_MANA, &[O(c)]), [I(9)]);
+    call(&mut w, c, SET_CREATURE_MANA, &[O(c), I(21)]);
+    assert_eq!(call(&mut w, c, GET_CREATURE_STAMINA, &[O(c)]), [I(21)]);
+}
+
+/// Anything `GetCreatureById` (0x005D58C0) finds no creature for is left as it is (the `JZ` at 0x0066CD46), and the
+/// handler pushes nothing.
+#[test]
+fn set_creature_mana_or_stamina_0x0066cd00_leaves_anything_not_a_creature() {
+    let (mut w, c) = mana_world(true);
+    let area = w.get(c).unwrap().area;
+    let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+    w.get_mut(p).unwrap().properties.insert((MANA_STAMINA, BASE), 30.0);
+    w.get_mut(p).unwrap().properties.insert((MANA_STAMINA, CURRENT), 20.0);
+    assert!(call(&mut w, c, SET_CREATURE_MANA, &[O(p), I(5)]).is_empty());
+    assert_eq!(w.get(p).unwrap().properties.get(&(MANA_STAMINA, CURRENT)), Some(&20.0));
+    assert!(call(&mut w, c, SET_CREATURE_STAMINA, &[O(OBJECT_INVALID), I(5)]).is_empty());
+}
+
 /// The death-duration effects `o` holds.
 fn death_effects(w: &World, o: u32) -> usize {
     w.get(o)

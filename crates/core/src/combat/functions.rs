@@ -113,11 +113,18 @@ impl Functions<'_> {
             }
             SET_CREATURE_MANA | SET_CREATURE_STAMINA => {
                 // SetCreatureMana, SetCreatureStamina (one handler, 0x0066CD00, stats.md): property
-                // 8's current, within its minimum and its total; a creature alone.
+                // 8's current, within its minimum and its total; a creature alone (`GetCreatureById` 0x005D58C0, the
+                // `JZ` at 0x0066CD46). The handler calls the property's own SetCurrent (slot +0x2C, 0x0066CDAA), not
+                // `CCCreatureStats::SetCurrent` (0x0071B320): no `NotifyPropertyChanged`, so a current taken to 0 raises
+                // no MANA_STAM_DEPLETED. The stats' dirty byte it sets (+0x1B0, 0x0066CDAC) is the mirror's, which
+                // `refresh_creature_attribute` reads fresh.
                 let o = m.pop_object()?;
                 let n = m.pop_int()?;
                 if self.is_creature(o) {
-                    self.set_property(o, MANA_STAMINA, CURRENT, n as f32);
+                    let rows = self.property_rows();
+                    if let Some(x) = self.world.get_mut(o) {
+                        crate::world::properties::set(&rows, x, MANA_STAMINA, CURRENT, n as f32);
+                    }
                 }
             }
             UPDATE_CREATURE_PROPERTY => {
