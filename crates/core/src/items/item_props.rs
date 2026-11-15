@@ -35,7 +35,7 @@
 use super::{ITEM_PROPERTIES, SLOT_CHEST};
 use crate::effects::{DURATION_EQUIPPED, EffectData};
 use crate::vm::commands::{ADD_ITEM_PROPERTY, GET_ITEM_PROPERTY_POWER, REMOVE_ITEM_PROPERTY};
-use crate::vm::events::{EventData, Queued};
+use crate::vm::events::EventData;
 use crate::vm::functions::Functions;
 use crate::vm::machine::Machine;
 use crate::vm::value::Value;
@@ -297,8 +297,9 @@ impl Functions<'_> {
     }
 
     /// One landed blow of an item: EVENT_TYPE_ITEM_ONHIT (65, set at 0x007580B6) built by 0x00757FC0 for each of its
-    /// IPType-2 properties and posted by 0x00758180 (`AddEventDeltaTime(0, 0, item, item, 10, ev)`, 0x007581F2): addressed
-    /// to the ITEM, receiver and sender, queued now. `creator` is the attacker's id for a weapon (0x006A61D4; the id
+    /// IPType-2 properties and posted by `CCItem::QueueOnHitEvents` 0x00758180 (`AddEventDeltaTime(0, 0, item, item, 10,
+    /// ev)`, 0x00758210): addressed to the ITEM, receiver and sender, queued now through AddEventNow and so held with
+    /// the world. `creator` is the attacker's id for a weapon (0x006A61D4; the id
     /// held at ebp is [I]) and the STRUCK creature's own for an armour proc (0x006A620C, its slot-4 chest item); the
     /// target field is `[record+4]`, the struck creature; object 0 the creator, object 1 the item, int 0 the id, int 1
     /// the power (the two `SetInteger`s, 0x007580DA and 0x00758118: no int 2). The script that runs is engineevents.gda's row 65, `rules_core`
@@ -313,18 +314,12 @@ impl Functions<'_> {
             e.target = target;
             e.objects = vec![creator, item];
             e.ints = vec![id, power];
-            let at = self.world.now;
-            self.world.queue_to(
-                item,
-                Queued {
-                    at,
-                    event: e,
-                    script: None,
-                },
-            );
+            // `AddEventDeltaTime(0, 0, item, item, 10, ev)` (0x00758210): due now, behind the events due with it, and
+            // waiting while the world is held. A delay of 0 is always below a day, so the call never refuses.
+            self.world.add_event_delta_time(item, 0, 0, e, None);
         }
         // The raise recurses over the runes (+0x4BC) after the item's own events are posted: the post loop at 0x007581D0 ends
-        // (0x007581E3, the post `CALL` at 0x007581F2) before the rune loop at 0x0075824B, so the item's events run first among those due together.
+        // (0x007581E3, the post `CALL` at 0x00758210) before the rune loop at 0x0075824B, so the item's events run first among those due together.
         for rune in self.runes_of(item) {
             self.item_on_hit(creator, target, rune);
         }
@@ -964,6 +959,129 @@ mod tests {
         let (_, _, events) = on_hit_events(&[(10, 3), (11, 1), (10, 5)]);
         let ints: Vec<Vec<i32>> = events.into_iter().map(|e| e.5).collect();
         assert_eq!(ints, [vec![10, 3], vec![11, 1], vec![10, 5]]);
+    }
+
+    /// A creature to be struck, in the hero's area.
+    fn struck(w: &mut World) -> u32 {
+        let hero = w.hero();
+        let area = w.get(hero).unwrap().area;
+        let target = w.add(ObjectType::Creature, "t", "t", area, Vec3::ZERO);
+        // What the setup queued is not the blow's.
+        w.take_due_for_test();
+        target
+    }
+
+    /// `CCItem::QueueOnHitEvents` 0x00758180: every event built is queued to the item itself (the receiver of
+    /// `AddEventDeltaTime` at 0x00758210).
+    #[test]
+    fn queue_on_hit_events_0x00758180_queues_each_event_to_the_item() {
+        let mut w = World::default();
+        let (hero, item) = unworn(&mut w, &[(10, 1), (13, 2)]);
+        let target = struck(&mut w);
+        let data = Tables;
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&data);
+        f.item_on_hit(hero, target, item);
+        let to: Vec<u32> = f.world.take_due_for_test().into_iter().map(|(to, _)| to).collect();
+        assert_eq!(to, [item, item]);
+    }
+
+    /// Due now (days 0, milliseconds 0: AddEventNow), the events go behind the ones already due at the time, in the order
+    /// built.
+    #[test]
+    fn queue_on_hit_events_0x00758180_goes_behind_the_events_already_due() {
+        let mut w = World::default();
+        let (hero, item) = unworn(&mut w, &[(10, 1), (13, 2)]);
+        let target = struck(&mut w);
+        let at = w.now;
+        w.queue_to(
+            hero,
+            crate::vm::events::Queued {
+                at,
+                event: EventData::new(1),
+                script: None,
+            },
+        );
+        let data = Tables;
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&data);
+        f.item_on_hit(hero, target, item);
+        let order: Vec<(u32, i32)> = f
+            .world
+            .take_due_for_test()
+            .into_iter()
+            .map(|(to, e)| (to, e.ints.first().copied().unwrap_or(0)))
+            .collect();
+        assert_eq!(order, [(hero, 0), (item, 10), (item, 13)]);
+    }
+
+    /// Posted through `AddEventDeltaTime` (0x00758210), the events wait while the world is held and are delivered once it
+    /// is not.
+    #[test]
+    fn queue_on_hit_events_0x00758180_waits_while_the_world_is_held() {
+        let mut w = World::default();
+        let (hero, item) = unworn(&mut w, &[(10, 1)]);
+        let target = struck(&mut w);
+        w.take_due_for_test();
+        let data = Tables;
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&data);
+        f.world.set_held(true);
+        f.item_on_hit(hero, target, item);
+        assert!(f.world.next_due_to().is_none());
+        assert_eq!(f.world.waiting(), 1);
+        f.world.set_held(false);
+        let (to, q) = f.world.next_due_to().unwrap();
+        assert_eq!((to, q.event.kind), (item, EVENT_ITEM_ONHIT));
+    }
+
+    /// After the item's own events, each rune slot that is an item is queued the same way (0x00758288), with the same
+    /// creator and target, a rune's own runes included, in slot order.
+    #[test]
+    fn queue_on_hit_events_0x00758180_recurses_over_the_runes_after_the_items_own() {
+        let mut w = World::default();
+        let (hero, item) = unworn(&mut w, &[(10, 1)]);
+        let first = rune(&mut w, item, &[(11, 2)]);
+        let nested = rune(&mut w, first, &[(13, 3)]);
+        let second = rune(&mut w, item, &[(10, 4)]);
+        let target = struck(&mut w);
+        let data = Tables;
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&data);
+        f.item_on_hit(hero, target, item);
+        let events: Vec<(u32, u32, u32, Vec<i32>)> = f
+            .world
+            .take_due_for_test()
+            .into_iter()
+            .map(|(to, e)| (to, e.creator, e.target, e.ints))
+            .collect();
+        assert_eq!(
+            events,
+            [
+                (item, hero, target, vec![10, 1]),
+                (first, hero, target, vec![11, 2]),
+                (nested, hero, target, vec![13, 3]),
+                (second, hero, target, vec![10, 4]),
+            ]
+        );
+    }
+
+    /// A rune slot whose id is no item (`GetItemById` null, the JZ at 0x0075827A) is passed over; the later slots are
+    /// still queued.
+    #[test]
+    fn queue_on_hit_events_0x00758180_passes_over_a_rune_that_is_no_item() {
+        let mut w = World::default();
+        let (hero, item) = unworn(&mut w, &[(10, 1)]);
+        let target = struck(&mut w);
+        w.get_mut(item).unwrap().item.as_mut().unwrap().runes.push(target);
+        let later = rune(&mut w, item, &[(11, 2)]);
+        w.take_due_for_test();
+        let data = Tables;
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&data);
+        f.item_on_hit(hero, target, item);
+        let to: Vec<u32> = f.world.take_due_for_test().into_iter().map(|(to, _)| to).collect();
+        assert_eq!(to, [item, later]);
     }
 
     /// `CCCreature::ForScript_AddItemProperty` 0x006AC9A0: `AddProperty` (0x006AC9B8) appends the entry with no effect or
