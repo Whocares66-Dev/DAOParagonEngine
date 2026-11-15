@@ -10806,6 +10806,37 @@ mod tests {
     }
 
     #[test]
+    fn get_controlled_creature_0x00694990_is_the_selected_creature_not_the_hero() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let a = w.add(ObjectType::Creature, "a", "", w.module(), Vec3::ZERO);
+        call(&mut w, hero, SET_FOLLOWER_STATE, &[O(a), I(ACTIVE)]);
+        w.party_state.selection = vec![a, hero];
+        assert_eq!(controlled(&w), a);
+    }
+
+    #[test]
+    fn get_controlled_creature_0x00694990_is_null_with_nobody_selected() {
+        let mut w = World::default();
+        w.party_state.selection.clear();
+        assert_eq!(controlled(&w), OBJECT_INVALID);
+    }
+
+    #[test]
+    fn get_controlled_creature_0x00694990_is_a_creature_alone() {
+        let mut w = World::default();
+        let p = w.add(ObjectType::Placeable, "p", "", w.module(), Vec3::ZERO);
+        // An id naming no creature (GetCreatureById 0x005D58C0 gives null for it): nobody.
+        w.party_state.selection = vec![p];
+        assert_eq!(controlled(&w), OBJECT_INVALID);
+        // A selected creature since destroyed: nobody either.
+        let a = w.add(ObjectType::Creature, "a", "", w.module(), Vec3::ZERO);
+        w.party_state.selection = vec![a];
+        w.destroy(a);
+        assert_eq!(controlled(&w), OBJECT_INVALID);
+    }
+
+    #[test]
     fn an_empty_selection_means_nobody_is_controlled() {
         let mut w = World::default();
         let hero = w.hero();
