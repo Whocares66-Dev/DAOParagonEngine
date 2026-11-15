@@ -2451,6 +2451,70 @@ mod tests {
         );
     }
 
+    /// `CCArea::SpatialQuerySphere` (0x00686F70) empties its result (+0x5A8, `_Tidy` 0x00682690) before each walk: a second
+    /// query far from the first hands back none of what the first met.
+    #[test]
+    fn spatial_query_sphere_0x00686f70_returns_each_querys_own() {
+        let (mut w, here, c) = one_node();
+        rebuild(&mut w);
+        assert!(met(&w, here, c));
+        assert!(!creatures_near(&w, here, RoomMask::ALL, Vec3::new(50.0, 0.0, 0.0), 5.0).contains(&c));
+    }
+
+    /// An area with no tree (root +0x584 null, 0x00686F8D) meets no one, though a creature stands at the centre.
+    #[test]
+    fn spatial_query_sphere_0x00686f70_meets_no_one_with_no_tree() {
+        let (w, here, _) = one_node();
+        assert!(creatures_near(&w, here, RoomMask::ALL, Vec3::new(1.0, 0.0, 0.0), 5.0).is_empty());
+    }
+
+    /// The result is `SpatialQueryNode` 0x00685B50's walk from the root (0x00686FD1), in its order, the nearer side of the
+    /// split first: of creatures at x 0 and x 4 (split at x 0), a centre at x -1 meets the first first, one at x 3.5 the
+    /// second first.
+    #[test]
+    fn spatial_query_sphere_0x00686f70_hands_back_the_walks_order() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let here = w.get(hero).unwrap().area;
+        let a = w.add(ObjectType::Creature, "a", "a", here, Vec3::new(0.0, 0.0, 0.0));
+        let b = w.add(ObjectType::Creature, "b", "b", here, Vec3::new(4.0, 0.0, 0.0));
+        for c in [a, b] {
+            w.get_mut(c).unwrap().active = true;
+            w.set_dead_for_test(c, false);
+        }
+        rebuild_creature_trees(&mut w, &|_: &World, x: u32, _: u32| x != hero, &|_, _| RoomMask::ALL);
+        assert_eq!(
+            creatures_near(&w, here, RoomMask::ALL, Vec3::new(-1.0, 0.0, 0.0), 10.0),
+            [a, b]
+        );
+        assert_eq!(
+            creatures_near(&w, here, RoomMask::ALL, Vec3::new(3.5, 0.0, 0.0), 10.0),
+            [b, a]
+        );
+    }
+
+    /// The query's room mask is passed to the walk (0x00686FC8-0x00686FD1): a mask sharing no room with the tree's meets
+    /// no one, one sharing a room meets as before.
+    #[test]
+    fn spatial_query_sphere_0x00686f70_passes_the_query_mask() {
+        let (mut w, here, c) = one_node();
+        rebuild_creature_trees(&mut w, &|_, _, _| true, &|_, _| RoomMask(1));
+        let at = Vec3::new(1.0, 0.0, 0.0);
+        assert!(creatures_near(&w, here, RoomMask(2), at, 5.0).is_empty());
+        assert!(creatures_near(&w, here, RoomMask(1), at, 5.0).contains(&c));
+    }
+
+    /// The radius is squared once (0x00686FBA) and the walk compares squares with it inclusively: a creature exactly 2
+    /// from the centre is met with a radius of 2, not with one just under.
+    #[test]
+    fn spatial_query_sphere_0x00686f70_takes_one_at_the_radius() {
+        let (mut w, here, c) = one_node();
+        rebuild(&mut w);
+        let centre = Vec3::new(3.0, 0.0, 0.0);
+        assert!(creatures_near(&w, here, RoomMask::ALL, centre, 2.0).contains(&c));
+        assert!(!creatures_near(&w, here, RoomMask::ALL, centre, 1.9).contains(&c));
+    }
+
     /// One creature in the hero's area, alive and active, standing well away from the hero. Returns the world, the area
     /// and the creature.
     fn one_node() -> (World, u32, u32) {
