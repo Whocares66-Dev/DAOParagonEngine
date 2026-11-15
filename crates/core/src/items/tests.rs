@@ -441,6 +441,141 @@ fn created_equipped_and_unequipped() {
     assert_eq!(armour(&w, c), 0.0);
 }
 
+/// EquipItem (0x0065CDA0): the creature, the item, then `PopEquipSlotAndWeaponSet` (0x00651150) the slot and then the set:
+/// the slot is the third argument (6, the boots' own), the set the fourth (-1, the active one).
+#[test]
+fn equip_item_0x0065cda0_pops_the_creature_the_item_the_slot_then_the_set() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let boots = give(&mut w, &data, c, "boots.uti");
+    assert_eq!(
+        call(&mut w, &data, c, EQUIP_ITEM, &[O(c), O(boots), I(6), I(-1)]),
+        [I(1)]
+    );
+    assert_eq!(w.get(c).unwrap().equipped.get(&6), Some(&boots));
+}
+
+/// UnequipItem (0x0065CDA0): only the creature and the item are popped (the 0x188 test at 0x0065CDF2 skips
+/// `PopEquipSlotAndWeaponSet`); what lies under them stays on the stack.
+#[test]
+fn unequip_item_0x0065cda0_pops_only_the_creature_and_the_item() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let boots = give(&mut w, &data, c, "boots.uti");
+    call(&mut w, &data, c, EQUIP_ITEM, &[O(c), O(boots), I(6), I(-1)]);
+    let script = Arc::new(Script::assemble(
+        "test",
+        vec![
+            Op::Const(I(7)),
+            Op::Const(O(boots)),
+            Op::Const(O(c)),
+            Op::Action {
+                command: UNEQUIP_ITEM,
+                args: 2,
+            },
+            Op::Retn,
+        ],
+    ));
+    let mut machine = Machine::default();
+    machine.caller = c;
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    machine.run(&script, &mut f).unwrap();
+    assert_eq!(machine.stack(), [I(7), I(1)]);
+}
+
+/// The first object not a creature (`GetCreatureById` 0x005D58C0 null, JZ at 0x0065CE31): 0 pushed, the item not moved,
+/// for EquipItem and UnequipItem alike.
+#[test]
+fn equip_or_unequip_item_0x0065cda0_pushes_0_for_an_object_not_a_creature() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let chest = w.add(ObjectType::Placeable, "chest", "chest", w.module(), Vec3::ZERO);
+    let boots = give(&mut w, &data, c, "boots.uti");
+    assert_eq!(
+        call(&mut w, &data, c, EQUIP_ITEM, &[O(chest), O(boots), I(6), I(-1)]),
+        [I(0)]
+    );
+    assert_eq!(w.get(c).unwrap().inventory, [boots]);
+    call(&mut w, &data, c, EQUIP_ITEM, &[O(c), O(boots), I(6), I(-1)]);
+    assert_eq!(call(&mut w, &data, c, UNEQUIP_ITEM, &[O(chest), O(boots)]), [I(0)]);
+    assert_eq!(w.get(c).unwrap().equipped.get(&6), Some(&boots));
+    assert!(w.get(chest).unwrap().inventory.is_empty());
+}
+
+/// The second object not an item (`GetItemById` 0x005D5870 null, JZ at 0x0065CE45): 0 pushed, nothing changed.
+#[test]
+fn equip_or_unequip_item_0x0065cda0_pushes_0_for_an_object_not_an_item() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let other = creature(&mut w);
+    assert_eq!(
+        call(&mut w, &data, c, EQUIP_ITEM, &[O(c), O(other), I(6), I(-1)]),
+        [I(0)]
+    );
+    assert_eq!(call(&mut w, &data, c, UNEQUIP_ITEM, &[O(c), O(other)]), [I(0)]);
+    assert!(w.get(c).unwrap().equipped.is_empty());
+    assert!(w.get(c).unwrap().inventory.is_empty());
+}
+
+/// EquipItem pushes `CCCreature::Equip`'s (0x006BC7F0) answer (MOVZX at 0x0065CE61): 0 for a slot the boots'
+/// EquippableSlots refuse, the item left in the backpack; 1 for their own slot.
+#[test]
+fn equip_item_0x0065cda0_pushes_whether_the_item_went_to_its_slot() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let boots = give(&mut w, &data, c, "boots.uti");
+    assert_eq!(
+        call(&mut w, &data, c, EQUIP_ITEM, &[O(c), O(boots), I(4), I(-1)]),
+        [I(0)]
+    );
+    assert!(w.get(c).unwrap().equipped.is_empty());
+    assert_eq!(w.get(c).unwrap().inventory, [boots]);
+    assert_eq!(
+        call(&mut w, &data, c, EQUIP_ITEM, &[O(c), O(boots), I(6), I(-1)]),
+        [I(1)]
+    );
+}
+
+/// UnequipItem pushes the done byte of `CCCreature::Unequip`'s (0x006B7690) move (MOVZX byte [EAX] at 0x0065CE73): 1, the
+/// worn item out of its slot and in the backpack.
+#[test]
+fn unequip_item_0x0065cda0_pushes_1_and_the_item_goes_to_the_backpack() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let boots = give(&mut w, &data, c, "boots.uti");
+    call(&mut w, &data, c, EQUIP_ITEM, &[O(c), O(boots), I(6), I(-1)]);
+    assert_eq!(call(&mut w, &data, c, UNEQUIP_ITEM, &[O(c), O(boots)]), [I(1)]);
+    assert!(w.get(c).unwrap().equipped.is_empty());
+    assert_eq!(w.get(c).unwrap().inventory, [boots]);
+}
+
+/// UnequipItem asks nothing of where the item is: one already in the backpack is a move done with nothing moved, and one
+/// a chest holds moves into the creature's backpack; both push 1.
+#[test]
+fn unequip_item_0x0065cda0_moves_an_item_not_worn_into_the_backpack() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let boots = give(&mut w, &data, c, "boots.uti");
+    assert_eq!(call(&mut w, &data, c, UNEQUIP_ITEM, &[O(c), O(boots)]), [I(1)]);
+    assert_eq!(w.get(c).unwrap().inventory, [boots]);
+    let chest = w.add(ObjectType::Placeable, "chest", "chest", w.module(), Vec3::ZERO);
+    let held = give(&mut w, &data, chest, "boots.uti");
+    // Another creature, with an empty backpack, so that nothing stacks with what it is given.
+    let d = creature(&mut w);
+    assert_eq!(call(&mut w, &data, d, UNEQUIP_ITEM, &[O(d), O(held)]), [I(1)]);
+    assert!(w.get(chest).unwrap().inventory.is_empty());
+    assert_eq!(w.get(d).unwrap().inventory, [held]);
+    assert_eq!(w.get(held).unwrap().item.as_ref().unwrap().owner, d);
+}
+
 /// CreateItemOnObject into the party's inventory raises the "Items received" alert (`CCParty` OnItemAdded 0x006313A0, 0x00629620)
 /// unless bSuppressNotification sets the flag 0x4, or the game is loading; into a creature outside the pool, none.
 #[test]
