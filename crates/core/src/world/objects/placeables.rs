@@ -2691,6 +2691,91 @@ mod placeable_rule_tests {
         assert!(door_of(w.get(p).unwrap(), blocks).is_none(), "the same room");
     }
 
+    /// `CCPlaceable::SetLocation` (0x00750B10): no door without a state controller (+0x654 null, 0x00750BD8) or without a state
+    /// whose BlockVis is set (the loop ends at 0x00750C0E), whatever the rooms.
+    #[test]
+    fn set_location_0x00750b10_registers_no_door_without_a_blocking_state() {
+        use crate::room_rules::{ROOM_1, ROOM_2, door_of};
+        let (mut w, area) = world();
+        let p = placeable(&mut w, area, 90);
+        let o = w.get_mut(p).unwrap();
+        o.state.insert(ROOM_1, 7);
+        o.state.insert(ROOM_2, 3);
+        assert!(
+            door_of(w.get(p).unwrap(), |_, s| (s < 12).then_some(false)).is_none(),
+            "no state blocks"
+        );
+        assert!(door_of(w.get(p).unwrap(), |_, _| None).is_none(), "no controller");
+        w.get_mut(p).unwrap().appearance = 0;
+        assert!(
+            door_of(w.get(p).unwrap(), |_, s| (s < 12).then_some(true)).is_none(),
+            "no appearance, no controller"
+        );
+    }
+
+    /// The SPAWN events queued, each as (creator, target).
+    fn spawns(w: &World) -> Vec<(u32, u32)> {
+        w.pending_events()
+            .iter()
+            .filter(|(_, q)| q.event.kind == 3)
+            .map(|(_, q)| (q.event.creator, q.event.target))
+            .collect()
+    }
+
+    /// The class SetLocation as the script's command passes it (mode 0).
+    fn set_location(w: &mut World, p: u32, area: u32) {
+        crate::commands::functions::set_location(
+            &mut Functions::new(w),
+            p,
+            area,
+            Vec3::new(1.0, 2.0, 0.0),
+            crate::commands::functions::SET_LOCATION_MODE_MOVE,
+        );
+    }
+
+    /// `CCPlaceable::SetLocation` (0x00750B10) into an area with +0x6D0 clear and event 3 enabled queues one SPAWN, its creator
+    /// and target the placeable (0x00750B8D..0x00750BB1); unlike a creature's, even into the area it is in already.
+    #[test]
+    fn set_location_0x00750b10_queues_spawn_on_the_first_entry() {
+        let (mut w, area) = world();
+        let p = placeable(&mut w, area, 1);
+        set_location(&mut w, p, area);
+        assert_eq!(spawns(&w), vec![(p, p)]);
+        assert_eq!(w.get(p).unwrap().state.get(crate::world::SPAWNED), Some(&1));
+    }
+
+    /// 0x00750BBB: +0x6D0 is set to 1 whether or not SPAWN was queued: a second entry queues none, and a placeable whose
+    /// event 3 is disabled gets none yet is marked, so enabling it later brings no SPAWN.
+    #[test]
+    fn set_location_0x00750b10_sets_the_first_entry_flag_either_way() {
+        let (mut w, area) = world();
+        let other = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
+        let p = placeable(&mut w, area, 1);
+        set_location(&mut w, p, area);
+        set_location(&mut w, p, other);
+        assert_eq!(spawns(&w), vec![(p, p)], "one SPAWN for two entries");
+        let off = placeable(&mut w, area, 1);
+        w.get_mut(off).unwrap().disabled_events.insert(3);
+        set_location(&mut w, off, other);
+        assert_eq!(w.get(off).unwrap().state.get(crate::world::SPAWNED), Some(&1));
+        w.get_mut(off).unwrap().disabled_events.clear();
+        set_location(&mut w, off, area);
+        assert_eq!(spawns(&w), vec![(p, p)], "the disabled one never spawns");
+    }
+
+    /// 0x00750B3C: with no area given the SPAWN step is skipped whole: none queued and +0x6D0 left clear, so the first entry
+    /// into an area still spawns it.
+    #[test]
+    fn set_location_0x00750b10_with_no_area_queues_no_spawn() {
+        let (mut w, area) = world();
+        let p = placeable(&mut w, area, 1);
+        set_location(&mut w, p, crate::OBJECT_INVALID);
+        assert!(spawns(&w).is_empty());
+        assert_eq!(w.get(p).unwrap().state.get(crate::world::SPAWNED), None);
+        set_location(&mut w, p, area);
+        assert_eq!(spawns(&w), vec![(p, p)]);
+    }
+
     /// A creature outside the party (its own backpack), a locked placeable needing a key tagged `key`, and the Unlock action (3).
     fn lock() -> (World, u32, u32) {
         let mut w = World::default();
