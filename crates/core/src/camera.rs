@@ -3966,6 +3966,27 @@ mod tests {
         assert!(!place(true, &Solid(true)));
     }
 
+    /// `CameraRig::UpdateTacticalCollision` (0x006C3180, the RET at 0x006C319D): a clear place, or no world to ask, changes
+    /// nothing: a flag down stays down and a flag up stays up.
+    #[test]
+    fn update_tactical_collision_0x006c3180_a_clear_place_changes_nothing() {
+        for blocked in [false, true] {
+            for scene in [Some(Solid(false)), None] {
+                let mut cam = Camera {
+                    zoom_blocked: blocked,
+                    ..tactical_zoom()
+                };
+                cam.pull_in(
+                    scene.as_ref().map(|s| s as &dyn Sweeps),
+                    Vec3::new(1.0, 2.0, 20.0),
+                    Vec3::ZERO,
+                    1.0 / 60.0,
+                );
+                assert_eq!(cam.zoom_blocked, blocked);
+            }
+        }
+    }
+
     /// `CameraRig::FlagControllerBlocked` (0x006C2930, the store at 0x006C2942): the controller's flag (+0x26) is only ever
     /// raised: a place in the level raises it, and a clear place leaves a flag already up as it is.
     #[test]
