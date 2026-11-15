@@ -4184,6 +4184,98 @@ fn apply_visual_effect_0x007a00a0_refuses_under_a_death_only_a_type_4() {
     assert_eq!(apply_visual_effect(&world, c, &mut two), VisualApplied::Answered(true));
 }
 
+/// `ApplyVisualEffect` (0x007A00A0) making a visual: the effect's int 0 into engine int 2 (0x007A00F5), the holder's id into
+/// object 0 (0x007A0119), the fitted byte +0x50 cleared (0x007A0104); the answer 0.
+#[test]
+fn apply_visual_effect_0x007a00a0_writes_the_row_the_holder_and_clears_the_fit() {
+    use super::apply::{VisualApplied, apply_visual_effect};
+    let mut world = World::default();
+    let c = creature(&mut world, "");
+    let mut e = held(TYPE_VISUAL_EFFECT, DURATION_PERMANENT, 0, c, FIRST_ID);
+    e.ints = vec![VISUAL_ROW];
+    e.visual_fitted = true;
+    assert_eq!(apply_visual_effect(&world, c, &mut e), VisualApplied::Answered(true));
+    assert_eq!(e.engine.ints.get(2), Some(&VISUAL_ROW));
+    assert_eq!(e.objects.first(), Some(&c));
+    assert!(!e.visual_fitted && !e.visual_stopped);
+}
+
+/// A visual made already (+0x74 not -1, 0x007A00B4) answers 3 and is left as it is: no row, object or fit written.
+#[test]
+fn apply_visual_effect_0x007a00a0_leaves_a_made_visual_alone() {
+    use super::apply::{VisualApplied, apply_visual_effect};
+    let mut world = World::default();
+    let c = creature(&mut world, "");
+    let mut e = held(TYPE_VISUAL_EFFECT, DURATION_PERMANENT, 0, c, FIRST_ID);
+    e.ints = vec![VISUAL_ROW];
+    apply_visual_effect(&world, c, &mut e);
+    e.visual_fitted = true;
+    e.ints = vec![VISUAL_ROW + 1];
+    assert_eq!(apply_visual_effect(&world, c, &mut e), VisualApplied::Kept);
+    assert_eq!(e.engine.ints.get(2), Some(&VISUAL_ROW));
+    assert!(e.visual_fitted, "+0x50 not cleared");
+}
+
+/// The death refusal is for an innate (duration type 5) type 4 alone (0x007A00BA): a permanent visual effect under a death
+/// is made; and it asks for a valid death on top (`HasTopDeathEffect(0)` 0x0079F4A0): an invalid top death refuses nothing.
+#[test]
+fn apply_visual_effect_0x007a00a0_refuses_under_a_valid_top_death_only_an_innate_one() {
+    use super::apply::{VisualApplied, apply_visual_effect};
+    let mut world = World::default();
+    let c = creature(&mut world, "");
+    world.get_mut(c).unwrap().effects = vec![held(TYPE_DEATH, DURATION_DEATH, 0, c, FIRST_ID)];
+    let mut permanent = held(TYPE_VISUAL_EFFECT, DURATION_PERMANENT, 0, c, SECOND_ID);
+    permanent.ints = vec![VISUAL_ROW];
+    assert_eq!(
+        apply_visual_effect(&world, c, &mut permanent),
+        VisualApplied::Answered(true)
+    );
+    let mut innate = held(TYPE_VISUAL_EFFECT, DURATION_INNATE, 0, c, SECOND_ID);
+    innate.ints = vec![VISUAL_ROW];
+    assert_eq!(
+        apply_visual_effect(&world, c, &mut innate),
+        VisualApplied::Answered(false)
+    );
+    assert_eq!(innate.engine.ints.get(2).copied().unwrap_or(0), 0, "nothing made");
+    world.get_mut(c).unwrap().effects[0].invalid = true;
+    assert_eq!(
+        apply_visual_effect(&world, c, &mut innate),
+        VisualApplied::Answered(true)
+    );
+}
+
+/// `ShouldStartEffectVisual` (0x007C4A60) refusing (an INSTANT effect on a holder of a model level above
+/// `INSTANT_VISUAL_LAST_LEVEL`) answers 1 (0x007A0133) and writes nothing; at that level or below the visual is made.
+#[test]
+fn apply_visual_effect_0x007a00a0_refused_by_should_start_writes_nothing() {
+    use super::apply::{VisualApplied, apply_visual_effect};
+    let mut world = World::default();
+    let c = creature(&mut world, "");
+    world.model_levels.insert(c, INSTANT_VISUAL_LAST_LEVEL + 1);
+    let mut e = held(TYPE_VISUAL_EFFECT, DURATION_INSTANT, 0, c, FIRST_ID);
+    e.ints = vec![VISUAL_ROW];
+    assert_eq!(apply_visual_effect(&world, c, &mut e), VisualApplied::Refused);
+    assert_eq!(e.engine.ints.get(2).copied().unwrap_or(0), 0);
+    assert!(e.objects.is_empty());
+    world.model_levels.insert(c, INSTANT_VISUAL_LAST_LEVEL);
+    assert_eq!(apply_visual_effect(&world, c, &mut e), VisualApplied::Answered(true));
+}
+
+/// A visual stopped (its handle back to -1, `RemoveVisualEffect` 0x007A0150) is made again by the next apply: not `Kept`.
+#[test]
+fn apply_visual_effect_0x007a00a0_makes_a_stopped_visual_again() {
+    use super::apply::{VisualApplied, apply_visual_effect};
+    let mut world = World::default();
+    let c = creature(&mut world, "");
+    let mut e = held(TYPE_VISUAL_EFFECT, DURATION_PERMANENT, 0, c, FIRST_ID);
+    e.ints = vec![VISUAL_ROW];
+    apply_visual_effect(&world, c, &mut e);
+    e.visual_stopped = true;
+    assert_eq!(apply_visual_effect(&world, c, &mut e), VisualApplied::Answered(true));
+    assert!(!e.visual_stopped);
+    assert_eq!(e.visual_row(), Some(VISUAL_ROW));
+}
+
 /// `CCObject::SetActive` (0x00698CD0): a change to inactive runs slot 0x8C (`StopAllEffectVisuals` 0x007A0750, 0x00698E35), so a
 /// visual effect's visual is stopped and the effect stays listed; the object is handed the far band (slot 0x144, 0x00698DE9); the
 /// activation's `ResumeEffects` (0x00698E22) starts the visual again.
