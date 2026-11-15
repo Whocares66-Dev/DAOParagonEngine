@@ -2488,4 +2488,19 @@ mod euler_tests {
         let got = euler(yaw, pitch, roll).rotate(v);
         assert!((got - by_axes.rotate(v)).length() < 1e-5, "{got:?}");
     }
+
+    /// `DispatchMappedCreatureAnimationSounds` (0x007CE560) dispatches a creature's clip sounds only for an actor mapped to
+    /// one (+0x1C0 not -1 and `GetMappedCreature` non-null); a figure's are never heard.
+    #[test]
+    fn only_a_mapped_creatures_clip_sounds_are_dispatched() {
+        assert!(dispatch_mapped_sounds(true, true));
+        assert!(!dispatch_mapped_sounds(false, true));
+    }
+
+    /// The cut's player's +0x11B gates the dispatch: unset, even a mapped creature's clip sounds are not dispatched.
+    #[test]
+    fn the_players_flag_gates_the_dispatch() {
+        assert!(!dispatch_mapped_sounds(true, false));
+        assert!(!dispatch_mapped_sounds(false, false));
+    }
 }
