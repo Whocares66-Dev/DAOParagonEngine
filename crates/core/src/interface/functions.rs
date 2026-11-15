@@ -5677,6 +5677,113 @@ mod tests {
         assert_eq!(stack[0], I(5));
     }
 
+    /// SetCanLevelUp run by the hero over `cells` (the first on top, after a 5 pushed below them) with `args` arguments:
+    /// whether it succeeded, and the stack it left.
+    fn set_can_level_up_run(w: &mut crate::World, cells: &[Value], args: u8) -> (bool, Vec<Value>) {
+        use crate::script_commands::SET_CAN_LEVEL_UP;
+        use crate::{Functions, Machine, Op, Script};
+        let mut ops = vec![Op::Const(I(5))];
+        ops.extend(cells.iter().rev().cloned().map(Op::Const));
+        ops.push(Op::Action {
+            command: SET_CAN_LEVEL_UP,
+            args,
+        });
+        ops.push(Op::Retn);
+        let script = std::sync::Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        machine.caller = w.hero();
+        let ran = machine.run(&script, &mut Functions::new(w));
+        (ran.is_ok(), machine.stack().to_vec())
+    }
+
+    /// A creature with `points` attribute points (base), its flag not yet worked out.
+    fn with_attribute_points(w: &mut crate::World, area: u32, points: f32) -> u32 {
+        use crate::interface::levelup::ATTRIBUTE_POINTS;
+        let c = crate::test_support::creature(w, area, 0, crate::math::Vec3::ZERO);
+        w.get_mut(c)
+            .unwrap()
+            .properties
+            .insert((ATTRIBUTE_POINTS, crate::world::properties::BASE), points);
+        c
+    }
+
+    /// `UpdateCanLevelUp` (CALL 0x006ACA10 at 0x00662EF5): the creature's flag is worked out from its points, on where
+    /// they add to more than 0, and turned off again once they are spent.
+    #[test]
+    fn set_can_level_up_0x00662ea0_works_the_flag_out_from_the_points() {
+        use crate::interface::levelup::ATTRIBUTE_POINTS;
+        let (mut w, area) = crate::test_support::world();
+        let c = with_attribute_points(&mut w, area, 2.0);
+        assert!(set_can_level_up_run(&mut w, &[Value::Object(c), I(1)], 2).0);
+        assert!(w.interface.can_level_up.contains(&c));
+        w.get_mut(c)
+            .unwrap()
+            .properties
+            .insert((ATTRIBUTE_POINTS, crate::world::properties::BASE), 0.0);
+        assert!(set_can_level_up_run(&mut w, &[Value::Object(c), I(1)], 2).0);
+        assert!(!w.interface.can_level_up.contains(&c));
+    }
+
+    /// The int popped at 0x00662ED7 is never read: TRUE leaves a creature with no points off, FALSE turns one with points
+    /// on.
+    #[test]
+    fn set_can_level_up_0x00662ea0_the_flag_argument_is_unused() {
+        let (mut w, area) = crate::test_support::world();
+        let none = with_attribute_points(&mut w, area, 0.0);
+        let some = with_attribute_points(&mut w, area, 1.0);
+        assert!(set_can_level_up_run(&mut w, &[Value::Object(none), I(1)], 2).0);
+        assert!(set_can_level_up_run(&mut w, &[Value::Object(some), I(0)], 2).0);
+        assert!(!w.interface.can_level_up.contains(&none));
+        assert!(w.interface.can_level_up.contains(&some));
+    }
+
+    /// `GetCreatureById` (0x005D58C0) null (`JZ` at 0x00662EF1): a placeable, OBJECT_INVALID or an id with no object is
+    /// left alone, its stored flag kept, and the command succeeds, pushing nothing.
+    #[test]
+    fn set_can_level_up_0x00662ea0_anything_not_a_creature_is_left_alone() {
+        let (mut w, area) = crate::test_support::world();
+        let p = w.add(crate::ObjectType::Placeable, "p", "p", area, crate::math::Vec3::ZERO);
+        w.interface.can_level_up.insert(p);
+        for o in [p, crate::OBJECT_INVALID, 0x7FFF_0000] {
+            w.interface.level_up_notices.clear();
+            assert_eq!(
+                set_can_level_up_run(&mut w, &[Value::Object(o), I(0)], 2),
+                (true, vec![I(5)]),
+                "{o:#x}"
+            );
+            assert!(w.interface.level_up_notices.is_empty(), "{o:#x}");
+        }
+        assert!(w.interface.can_level_up.contains(&p));
+    }
+
+    /// `CMP argc,2 / JL 0x00662ee0` at 0x00662EC5: a one-argument call pops the object alone, works the flag out, and
+    /// leaves the cell below it on the stack.
+    #[test]
+    fn set_can_level_up_0x00662ea0_one_argument_pops_the_object_alone() {
+        let (mut w, area) = crate::test_support::world();
+        let c = with_attribute_points(&mut w, area, 1.0);
+        assert_eq!(set_can_level_up_run(&mut w, &[Value::Object(c)], 1), (true, vec![I(5)]));
+        assert!(w.interface.can_level_up.contains(&c));
+        // An int under the object stays, not taken as the flag.
+        let d = with_attribute_points(&mut w, area, 1.0);
+        assert_eq!(
+            set_can_level_up_run(&mut w, &[Value::Object(d), I(7)], 1),
+            (true, vec![I(5), I(7)])
+        );
+        assert!(w.interface.can_level_up.contains(&d));
+    }
+
+    /// A top cell that is no object (`JNZ` at 0x00662EBA not taken) or, with two arguments, a second that is no int (`JZ`
+    /// at 0x00662EDE) fails the command (-639, 0x00662EBC) before the flag is worked out.
+    #[test]
+    fn set_can_level_up_0x00662ea0_a_failed_pop_fails_the_command() {
+        let (mut w, area) = crate::test_support::world();
+        let c = with_attribute_points(&mut w, area, 1.0);
+        assert!(!set_can_level_up_run(&mut w, &[I(3), I(1)], 2).0);
+        assert!(!set_can_level_up_run(&mut w, &[Value::Object(c), Value::String("x".into())], 2).0);
+        assert!(!w.interface.can_level_up.contains(&c));
+    }
+
     /// SetAutoLevelUp run by the hero over `cells` (after a 5 pushed below them): whether it succeeded, and the stack it left.
     fn set_auto_level_up_run(w: &mut crate::World, cells: &[Value]) -> (bool, Vec<Value>) {
         use crate::script_commands::SET_AUTO_LEVEL_UP;
