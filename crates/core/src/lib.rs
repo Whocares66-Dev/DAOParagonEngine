@@ -426,10 +426,10 @@ pub use world::plots::{
 };
 pub use world::properties::TreeOrder;
 pub use world::properties::{
-    CreatureAttribute, health_of, heroic_properties_saved, is_own_property, load_property_rows, loads_own_property,
-    party_properties_saved, property, property_ids, property_kind, refresh_creature_attribute, regenerate_one,
-    regeneration_of, restore_dead, restore_heroic_property, restore_party_properties, restore_party_property,
-    restore_passives, restore_property, restore_regeneration, save_to_struct, tick_cooldowns, update_can_level_up,
+    CreatureAttribute, SavedProperty, health_of, heroic_properties_saved, is_own_property, load as load_properties,
+    load_property_rows, party_properties_saved, property, property_ids, property_kind, refresh_creature_attribute,
+    regenerate_one, regeneration_of, restore_dead, restore_heroic_property, restore_party_property, restore_passives,
+    restore_property, restore_regeneration, save_to_struct, tick_cooldowns, update_can_level_up,
 };
 pub use world::properties::{property_current, property_total, saved_current, saved_modifier};
 pub use world::rooms as room_rules;

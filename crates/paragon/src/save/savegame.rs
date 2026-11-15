@@ -532,28 +532,31 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
     if !c.sound_set.is_empty() {
         paragon_core::set_sound_set(f.world, id, &c.sound_set, false);
     }
-    // The heroic list (0x3FDF): each element restored into the creature's heroic property of its index (`CreatureProperties::Load`
-    // 0x00795E30, ReadFromSave at 0x00795F85), an index past the vector skipped.
-    for s in &c.heroic_stats {
-        paragon_core::restore_heroic_property(f.world, id, s.property, s.base, s.modifier, s.current);
-    }
-    // The party-wide properties: read for the player character only (the hero), after its follower state has built the set,
-    // an index past the table's array skipped (DAOLib dev/PROPERTIES.md, dev/SAVES.md).
-    // The gate is the creature's flag (+0x7D4 is 1: `IsHero` 0x00660A20, `CMP byte [EBP+0xC], 1` at 0x0079605C), not the party's hero.
-    let party: Vec<(i32, f32)> = c.heroic_party_stats.iter().map(|s| (s.property, s.base)).collect();
-    paragon_core::restore_party_properties(f.world, id, &party);
-    // A creature whose save has no stats keeps its template's (core's `stats` none: the template's Combatant flag). The own
-    // list (0x3FDE): an element whose index is past the creature's own vector is skipped (`CreatureProperties::Load`
-    // 0x00795E30, the JNC at 0x00795EF4).
-    for s in c
-        .stats
-        .iter()
-        .filter(|s| c.has_stats && paragon_core::loads_own_property(f.world, s.property))
-    {
-        paragon_core::restore_property(f.world, id, s.property, s.base, s.modifier, s.current);
-        // Its regeneration properties (16304, 16303), stored as read, without a check.
-        paragon_core::restore_regeneration(f.world, id, s.property, s.regen, s.combat_regen);
-    }
+    // The three property lists through `CreatureProperties::Load` (0x00795E30, core's `load_properties`): the own (0x3FDE),
+    // the heroic (0x3FDF) and the party-wide (0x3FE0), which it reads for the hero only, after its follower state has
+    // built the set (DAOLib dev/PROPERTIES.md, dev/SAVES.md). A creature whose save has no stats keeps its template's own
+    // ones (core's `stats` none: the template's Combatant flag).
+    let elements = |stats: &[daolib_sys::save::Stat]| -> Vec<paragon_core::SavedProperty> {
+        stats
+            .iter()
+            .map(|s| paragon_core::SavedProperty {
+                index: s.property,
+                base: s.base,
+                modifier: s.modifier,
+                current: s.current,
+                regen: s.regen,
+                combat_regen: s.combat_regen,
+            })
+            .collect()
+    };
+    let own = if c.has_stats { elements(&c.stats) } else { Vec::new() };
+    paragon_core::load_properties(
+        f.world,
+        id,
+        &own,
+        &elements(&c.heroic_stats),
+        &elements(&c.heroic_party_stats),
+    ); // CALL 0x0071EDE2
     // The saved modifiers hold the unconditional passives and not the conditional ones; the equipment's on-equips
     // below put those on for the hands (`restore_passives`, #303).
     if c.has_stats {

@@ -203,18 +203,54 @@ pub fn restore_heroic_property(world: &mut World, o: u32, index: i32, base: f32,
     restore_property(world, o, property, base, modifier, current);
 }
 
-/// Whether `CreatureProperties::Load` (0x00795E30) reads an element of a save's own list (0x3FDE) whose index (0x3FE1) is
-/// `property`: only one within the creature's own vector, the rest skipped (the unsigned `JNC` at 0x00795EF4 against the
-/// vector's size, 0x0067D390). That vector holds a property for each row of properties.gda, so an id the rows read have no
-/// row for, a heroic or party-wide id and a negative one (past it, compared unsigned) are skipped, the element's
-/// regeneration properties with it (its `ReadFromSave`, slot 0x48 at 0x00795F23, reads them). Without the table read
-/// (tests, a host with no data) every own id is held, as `row` says.
-pub fn loads_own_property(world: &World, property: i32) -> bool {
+/// An element of one of a save's three property lists as `CreatureProperties::Load` (0x00795E30) reads it: its index
+/// (0x3FE1, a place in the vector its list restores) and what the property's `ReadFromSave` (slot 0x48) takes from it,
+/// the base and modifier, a depletable's current and its two regeneration properties (0x3FB0, 0x3FAF at 0x0079D230).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct SavedProperty {
+    pub index: i32,
+    pub base: f32,
+    pub modifier: f32,
+    pub current: Option<f32>,
+    pub regen: Option<i32>,
+    pub combat_regen: Option<i32>,
+}
+
+/// `CreatureProperties::Load` (0x00795E30): a creature's properties read from its saved stats, each element of a list
+/// handed to the property at its index (0x3FE1) in the vector the list restores, an index past that vector skipped
+/// (compared unsigned, so a negative one too). The own list (0x3FDE) goes to the creature's own vector (`JNC` at
+/// 0x00795EF4, `ReadFromSave` at 0x00795F23), the heroic list (0x3FDF) to its second vector (`JNC` at 0x00796005, the
+/// CALL at 0x00796032) and the party-wide list (0x3FE0) to `s_partyProperties` (`JNC` at 0x00796124, the CALL at
+/// 0x0079614B), that last one only for a creature whose hero flag is set (+0x7D4 is 1, `IsHero` 0x00660A20: `CMP byte
+/// [EBP+0xC], 1` at 0x00796058, the flag `CCCreatureStats::LoadFromStruct` 0x0071EDC0 hands it); another creature's
+/// leaves the party's set alone. A property is restored as read, nothing derived or clamped.
+pub fn load(world: &mut World, o: u32, own: &[SavedProperty], heroic: &[SavedProperty], party: &[SavedProperty]) {
+    for s in own {
+        if loads_own_property(world, s.index) {
+            restore_property(world, o, s.index, s.base, s.modifier, s.current);
+            restore_regeneration(world, o, s.index, s.regen, s.combat_regen);
+        }
+    }
+    for s in heroic {
+        restore_heroic_property(world, o, s.index, s.base, s.modifier, s.current);
+    }
+    if world.is_hero(o) {
+        for s in party {
+            restore_party_property(world, s.index, s.base);
+        }
+    }
+}
+
+/// Whether [`load`] reads an own-list element whose index is `property`: only one within the creature's own vector (the
+/// unsigned `JNC` at 0x00795EF4 against the vector's size, 0x0067D390). That vector holds a property for each row of
+/// properties.gda (ids 0 up; a heroic id is the second vector's), so an id the rows read have no row for is past it.
+/// Without the table read (tests, a host with no data) every own id is held, as `row` says.
+fn loads_own_property(world: &World, property: i32) -> bool {
     (0..HEROIC_FIRST).contains(&property)
-        && world
+        && !world
             .property_rows
             .as_ref()
-            .is_none_or(|rows| rows.contains_key(&property))
+            .is_some_and(|rows| holds_no_property(rows, property))
 }
 
 /// Whether a property id is in the creature's own first vector (below 1000), as a save's list 0x3FDE keeps it; the heroic ones
@@ -401,18 +437,6 @@ pub fn restore_party_property(world: &mut World, index: i32, base: f32) {
         return;
     }
     world.party_properties.insert((property, BASE), base);
-}
-
-/// `CreatureProperties::Load` (0x00795E30) on a save's party-wide list (0x3FE0, each element's index and base): read only
-/// for a creature whose hero flag is set (+0x7D4 is 1, `IsHero` 0x00660A20, `CMP byte [EBP+0xC], 1` at 0x00796058), each
-/// element then restored by [`restore_party_property`]. Another creature's list leaves the party's set alone.
-pub fn restore_party_properties(world: &mut World, o: u32, saved: &[(i32, f32)]) {
-    if !world.is_hero(o) {
-        return;
-    }
-    for &(index, base) in saved {
-        restore_party_property(world, index, base);
-    }
 }
 
 /// `SetCreatureProperty` on a party-wide property: TOTAL and BASE set the base (`CreatureProperties::SetBase` 0x0066C870, which
@@ -4155,117 +4179,175 @@ mod tests {
         assert_eq!(f.property(b, 1, BASE), Some(0.0));
     }
 
+    /// Fixture: a heroic and a party-wide index the load tests' rows hold a simple row for.
+    const LOAD_INDEX: i32 = 1;
+
+    /// Fixture: rows() with a simple heroic row and a simple party-wide row (Max 99) at `LOAD_INDEX`, read into a world
+    /// whose party rows are read; the world's hero and another creature.
+    fn load_world() -> (World, u32, u32) {
+        let simple = Row {
+            kind: Kind::Simple,
+            min: 0.0,
+            max: 99.0,
+            link: 0,
+            regen: 0,
+            regen_combat: 0,
+        };
+        let mut rows = rows();
+        rows.insert(HEROIC_FIRST + LOAD_INDEX, simple);
+        rows.insert(PARTY_FIRST + LOAD_INDEX, simple);
+        let mut w = World::default();
+        let other = creature(&mut w);
+        w.property_rows = Some(Arc::new(rows));
+        w.party_rows_loaded = true;
+        let hero = w.hero();
+        assert!(w.is_hero(hero) && !w.is_hero(other), "fixture: the hero flag");
+        (w, hero, other)
+    }
+
+    /// Fixture: a saved list element of an index and a base.
+    fn element(index: i32, base: f32) -> SavedProperty {
+        SavedProperty {
+            index,
+            base,
+            ..Default::default()
+        }
+    }
+
     /// `CreatureProperties::Load` (0x00795E30): an own-list (0x3FDE) element whose index is within the own vector is read by
-    /// its property's ReadFromSave (CALL 0x00795F23): its base, modifier and current as saved.
+    /// its property's ReadFromSave (CALL 0x00795F23): its base, modifier and current as saved, nothing derived or clamped.
     #[test]
     fn load_0x00795e30_restores_an_own_element_within_the_vector() {
-        let mut w = World::default();
-        let c = creature(&mut w);
-        w.property_rows = Some(Arc::new(rows()));
-        assert!(loads_own_property(&w, crate::combat::HEALTH));
-        restore_property(&mut w, c, crate::combat::HEALTH, 40.0, 5.0, Some(10.0));
+        let (mut w, _, c) = load_world();
+        let health = SavedProperty {
+            index: crate::combat::HEALTH,
+            base: 40.0,
+            modifier: 5.0,
+            current: Some(10_000.0),
+            ..Default::default()
+        };
+        load(&mut w, c, &[health], &[], &[]);
         assert_eq!(property(&w, c, crate::combat::HEALTH, BASE), 40.0);
         assert_eq!(property(&w, c, crate::combat::HEALTH, MODIFIER), 5.0);
-        assert_eq!(property(&w, c, crate::combat::HEALTH, CURRENT), 10.0);
+        // Above the total and the row's Max: stored as read.
+        assert_eq!(property(&w, c, crate::combat::HEALTH, CURRENT), 10_000.0);
     }
 
-    /// `CreatureProperties::Load` (0x00795E30): an own-list element whose index is past the own vector is skipped (the unsigned
-    /// JNC at 0x00795EF4): an id properties.gda has no row for, a heroic or party-wide id, and a negative one.
-    #[test]
-    fn load_0x00795e30_skips_an_own_element_past_the_vector() {
-        let mut rows = rows();
-        rows.insert(
-            HEROIC_FIRST + 1,
-            Row {
-                kind: Kind::Simple,
-                min: 0.0,
-                max: 99.0,
-                link: 0,
-                regen: 0,
-                regen_combat: 0,
-            },
-        );
-        let mut w = World::default();
-        w.property_rows = Some(Arc::new(rows));
-        for id in [NO_ROW, HEROIC_FIRST + 1, PARTY_FIRST, -1] {
-            assert!(!loads_own_property(&w, id), "{id}");
-        }
-        // Without the table read every own id is held, the heroic and party ones still past it.
-        w.property_rows = None;
-        assert!(loads_own_property(&w, NO_ROW));
-        assert!(!loads_own_property(&w, HEROIC_FIRST));
-        assert!(!loads_own_property(&w, -1));
-    }
-
-    /// `CreatureProperties::Load` (0x00795E30): an own element's ReadFromSave (0x00795F23) puts back a depletable's
-    /// regeneration properties as read, not its row's, and without a clamp.
+    /// `CreatureProperties::Load` (0x00795E30): an own element's ReadFromSave (0x00795F23, the depletable's 0x0079D230)
+    /// puts back its regeneration properties (0x3FB0, 0x3FAF) as read, not its row's, and without a clamp.
     #[test]
     fn load_0x00795e30_restores_an_own_depletables_regeneration_as_read() {
-        let mut w = World::default();
-        let c = creature(&mut w);
-        w.property_rows = Some(Arc::new(rows()));
+        let (mut w, _, c) = load_world();
         assert_eq!(
             regeneration_of(&w, w.get(c).unwrap(), crate::combat::HEALTH),
-            Some((14, 28))
+            Some((14, 28)),
+            "fixture: the row's"
         );
-        restore_regeneration(&mut w, c, crate::combat::HEALTH, Some(-3), Some(500));
+        let health = SavedProperty {
+            index: crate::combat::HEALTH,
+            regen: Some(-3),
+            combat_regen: Some(500),
+            ..Default::default()
+        };
+        load(&mut w, c, &[health], &[], &[]);
         assert_eq!(
             regeneration_of(&w, w.get(c).unwrap(), crate::combat::HEALTH),
             Some((-3, 500))
         );
     }
 
-    /// `CreatureProperties::Load` (0x00795E30): a heroic-list (0x3FDF) element with a negative index is past the vector (the
-    /// unsigned JNC at 0x00796005) and skipped.
+    /// `CreatureProperties::Load` (0x00795E30): an own-list element whose index is past the own vector is skipped whole (the
+    /// unsigned JNC at 0x00795EF4), its regeneration properties with it: an id properties.gda has no row for, a heroic or
+    /// party-wide id, and a negative one. The list's later elements are still read.
     #[test]
-    fn load_0x00795e30_skips_a_negative_heroic_index() {
-        let mut w = World::default();
-        let a = creature(&mut w);
-        restore_heroic_property(&mut w, a, -1, 7.0, 0.0, None);
-        assert!(heroic_properties_saved(w.get(a).unwrap()).is_empty());
-        assert_eq!(property(&w, a, HEROIC_FIRST - 1, BASE), 0.0);
+    fn load_0x00795e30_skips_an_own_element_past_the_vector() {
+        let (mut w, _, c) = load_world();
+        let past = |index| SavedProperty {
+            index,
+            base: 5.0,
+            modifier: 2.0,
+            current: Some(3.0),
+            regen: Some(4),
+            combat_regen: Some(6),
+        };
+        let own = [
+            past(NO_ROW),
+            past(HEROIC_FIRST + LOAD_INDEX),
+            past(PARTY_FIRST + LOAD_INDEX),
+            past(-1),
+            element(1, 12.0),
+        ];
+        load(&mut w, c, &own, &[], &[]);
+        let o = w.get(c).unwrap();
+        assert_eq!(saved_own_properties(o), [1]);
+        assert_eq!(property(&w, c, 1, BASE), 12.0);
+        assert!(heroic_properties_saved(o).is_empty());
+        assert!(party_properties_saved(&w).is_empty());
+    }
+
+    /// `CreatureProperties::Load` (0x00795E30): a heroic-list (0x3FDF) element whose index is within the creature's second
+    /// vector restores the heroic property at 1000 plus the index (CALL 0x00796032), on that creature alone.
+    #[test]
+    fn load_0x00795e30_restores_a_heroic_element_within_the_vector() {
+        let (mut w, hero, c) = load_world();
+        load(&mut w, c, &[], &[element(LOAD_INDEX, 7.0)], &[]);
+        assert_eq!(property(&w, c, HEROIC_FIRST + LOAD_INDEX, BASE), 7.0);
+        assert_eq!(heroic_properties_saved(w.get(c).unwrap()), [(LOAD_INDEX, 7.0, 0.0)]);
+        assert!(heroic_properties_saved(w.get(hero).unwrap()).is_empty());
+        // Not the own property of the same index.
+        assert!(saved_own_properties(w.get(c).unwrap()).is_empty());
+    }
+
+    /// `CreatureProperties::Load` (0x00795E30): a heroic-list element whose index is past the second vector, or negative,
+    /// is skipped (the unsigned JNC at 0x00796005).
+    #[test]
+    fn load_0x00795e30_skips_a_heroic_element_past_the_vector() {
+        let (mut w, _, c) = load_world();
+        load(&mut w, c, &[], &[element(LOAD_INDEX + 40, 7.0), element(-1, 7.0)], &[]);
+        let o = w.get(c).unwrap();
+        assert!(heroic_properties_saved(o).is_empty());
+        assert!(saved_own_properties(o).is_empty());
     }
 
     /// `CreatureProperties::Load` (0x00795E30): the party-wide list (0x3FE0) is read only for a creature whose hero flag is set
-    /// (`CMP byte [EBP+0xC], 1` at 0x00796058); another creature's leaves the party's set as it is.
+    /// (`CMP byte [EBP+0xC], 1` at 0x00796058); another creature's leaves the party's set as it is, its own and heroic
+    /// lists still read.
     #[test]
     fn load_0x00795e30_reads_the_party_list_for_the_hero_only() {
-        let mut w = World::default();
-        let other = creature(&mut w);
-        restore_party_properties(&mut w, other, &[(1, 5.0)]);
+        let (mut w, hero, other) = load_world();
+        let (own, heroic, party) = (
+            [element(1, 12.0)],
+            [element(LOAD_INDEX, 7.0)],
+            [element(LOAD_INDEX, 5.0)],
+        );
+        load(&mut w, other, &own, &heroic, &party);
         assert!(party_properties_saved(&w).is_empty());
-        let hero = w.hero();
-        restore_party_properties(&mut w, hero, &[(1, 5.0)]);
-        assert_eq!(party_properties_saved(&w), [(1, 5.0)]);
+        assert_eq!(property(&w, other, 1, BASE), 12.0);
+        assert_eq!(property(&w, other, HEROIC_FIRST + LOAD_INDEX, BASE), 7.0);
+        load(&mut w, hero, &own, &heroic, &party);
+        assert_eq!(party_properties_saved(&w), [(LOAD_INDEX, 5.0)]);
     }
 
-    /// `CreatureProperties::Load` (0x00795E30): for the hero, a party element within `s_partyProperties` restores its base
-    /// (CALL 0x0079614B); one past the array, or negative, is skipped (the unsigned JNC at 0x00796124).
+    /// `CreatureProperties::Load` (0x00795E30): for the hero, a party-wide element within `s_partyProperties` restores the
+    /// base of the property at 2000 plus the index (CALL 0x0079614B), as read and not clamped to the row's Max.
+    #[test]
+    fn load_0x00795e30_restores_a_party_element_within_the_array() {
+        let (mut w, hero, other) = load_world();
+        load(&mut w, hero, &[], &[], &[element(LOAD_INDEX, 150.0)]);
+        assert_eq!(party_properties_saved(&w), [(LOAD_INDEX, 150.0)]);
+        // The one set, whichever creature asks.
+        assert_eq!(property(&w, other, PARTY_FIRST + LOAD_INDEX, BASE), 150.0);
+        assert!(saved_own_properties(w.get(hero).unwrap()).is_empty());
+    }
+
+    /// `CreatureProperties::Load` (0x00795E30): for the hero, a party-wide element whose index is past `s_partyProperties`,
+    /// or negative, is skipped (the unsigned JNC at 0x00796124).
     #[test]
     fn load_0x00795e30_skips_a_party_element_past_the_array() {
-        let mut rows = rows();
-        rows.insert(
-            PARTY_FIRST + 1,
-            Row {
-                kind: Kind::Simple,
-                min: 0.0,
-                max: 99.0,
-                link: 0,
-                regen: 0,
-                regen_combat: 0,
-            },
-        );
-        let mut w = World::default();
-        w.property_rows = Some(Arc::new(rows));
-        w.party_rows_loaded = true;
-        let hero = w.hero();
-        restore_party_properties(
-            &mut w,
-            hero,
-            &[(1, 150.0), (NO_PARTY_ROW - PARTY_FIRST, 5.0), (-1, 6.0)],
-        );
-        // The base as read, not clamped to the row's Max.
-        assert_eq!(party_properties_saved(&w), [(1, 150.0)]);
+        let (mut w, hero, _) = load_world();
+        let party = [element(NO_PARTY_ROW - PARTY_FIRST, 5.0), element(-1, 6.0)];
+        load(&mut w, hero, &[], &[], &party);
+        assert!(party_properties_saved(&w).is_empty());
     }
 
     /// An id of 2000 or more is the party's one set (0x00643746-0x0064377D), the same whichever creature asks.
