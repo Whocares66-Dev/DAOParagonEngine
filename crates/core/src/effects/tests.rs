@@ -2908,6 +2908,109 @@ fn a_kept_deaths_handler_makes_no_crust_under_the_death() {
     assert!(world.applied_visuals.is_empty());
 }
 
+/// A death-duration effect (type 6, `DURATION_DEATH`), its validity and its flag 3 as given.
+fn death_of(invalid: bool, flag3: Option<i32>) -> EffectData {
+    let mut e = EffectData {
+        kind: TYPE_DEATH,
+        duration_type: DURATION_DEATH,
+        invalid,
+        ..EffectData::default()
+    };
+    if let Some(v) = flag3 {
+        e.marks = vec![0; super::death::DEATH_RAISED_MARK + 1];
+        e.marks[super::death::DEATH_RAISED_MARK] = v;
+    }
+    e
+}
+
+/// Whether `HasTopDeathEffect(require_flag3)` holds for a creature holding `effects`, in that order.
+fn top_death(effects: Vec<EffectData>, require_flag3: bool) -> bool {
+    let mut world = World::default();
+    let c = creature(&mut world, "");
+    world.get_mut(c).unwrap().effects = effects;
+    super::has_top_death_effect(world.get(c).unwrap(), require_flag3)
+}
+
+/// `HasTopDeathEffect` (0x0079F4A0): no top effect (the list's top null, JZ at 0x0079F4B4) answers no: an empty list, or one
+/// whose effects all have animation priority 0.
+#[test]
+fn has_top_death_effect_0x0079f4a0_answers_no_with_no_top() {
+    for flag in [false, true] {
+        assert!(!top_death(Vec::new(), flag));
+        let plain = EffectData {
+            kind: TYPE_VISUAL_EFFECT,
+            duration_type: DURATION_TEMPORARY,
+            ..EffectData::default()
+        };
+        assert!(!top_death(vec![plain], flag));
+    }
+}
+
+/// A top effect whose duration type (+0x28) is not 6 answers no (0x0079F4B6), even a valid death-type effect.
+#[test]
+fn has_top_death_effect_0x0079f4a0_needs_the_death_duration() {
+    let mut e = death_of(false, Some(1));
+    e.duration_type = DURATION_TEMPORARY;
+    e.priority = 999;
+    for flag in [false, true] {
+        assert!(!top_death(vec![e.clone()], flag));
+    }
+}
+
+/// An invalid top (+0x48 not 0, 0x0079F4BC) answers no, though an earlier valid death effect is held: the latest of equal
+/// priority is the top, invalid or not.
+#[test]
+fn has_top_death_effect_0x0079f4a0_answers_no_for_an_invalid_top_over_a_valid_death() {
+    assert!(!top_death(vec![death_of(true, Some(1))], false));
+    assert!(!top_death(
+        vec![death_of(false, Some(1)), death_of(true, Some(1))],
+        false
+    ));
+    assert!(!top_death(
+        vec![death_of(false, Some(1)), death_of(true, Some(1))],
+        true
+    ));
+}
+
+/// Without the flag argument a valid death top answers yes whatever its flags (MOV AL,1 and the JZ at 0x0079F4C9).
+#[test]
+fn has_top_death_effect_0x0079f4a0_without_the_flag_answers_yes_for_a_valid_death_top() {
+    for flag3 in [None, Some(0), Some(1), Some(2)] {
+        assert!(top_death(vec![death_of(false, flag3)], false), "{flag3:?}");
+    }
+}
+
+/// With the flag argument the top's flag 3 must be exactly 1 (`GetFlag(3) == 1`, 0x0079F4D5): 0 or 2 answer no, and a flag
+/// array too short for index 3 reads 0 (`CDataArrays::GetFlag` 0x00A5A2A9).
+#[test]
+fn has_top_death_effect_0x0079f4a0_with_the_flag_needs_flag_3_to_be_1() {
+    assert!(top_death(vec![death_of(false, Some(1))], true));
+    assert!(!top_death(vec![death_of(false, Some(0))], true));
+    assert!(!top_death(vec![death_of(false, Some(2))], true));
+    assert!(!top_death(vec![death_of(false, None)], true));
+    let mut short = death_of(false, None);
+    short.marks = vec![1; super::death::DEATH_RAISED_MARK];
+    assert!(!top_death(vec![short], true));
+}
+
+/// Only the top counts: a later death effect of equal priority decides over an earlier one, and an effect of higher
+/// animation priority on top hides a valid death.
+#[test]
+fn has_top_death_effect_0x0079f4a0_reads_the_top_alone() {
+    assert!(top_death(vec![death_of(true, None), death_of(false, Some(1))], true));
+    assert!(!top_death(
+        vec![death_of(false, Some(1)), death_of(false, Some(0))],
+        true
+    ));
+    let above = EffectData {
+        kind: TYPE_PARALYZE,
+        duration_type: DURATION_TEMPORARY,
+        priority: 1000,
+        ..EffectData::default()
+    };
+    assert!(!top_death(vec![death_of(false, Some(1)), above], false));
+}
+
 /// GetEffectsFlags adds the appearance's base flags (0x006A9000; the column DefaultEffectFlags, 0x00748434), for a
 /// creature only; the spawned-dead mark is not in the flags word.
 #[test]
