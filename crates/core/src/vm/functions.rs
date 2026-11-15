@@ -3528,7 +3528,9 @@ mod tests {
             let hero = w.hero();
             let event = call(&mut w, hero, EVENT_COMMAND, &[I(5)])[0].clone();
             let location = call(&mut w, hero, GET_EVENT_LOCATION, &[event, I(0)])[0].clone();
-            assert_eq!(call(&mut w, hero, GET_FACING_FROM_LOCATION, &[location]), [F(-90.0)]);
+            // -pi/2 in the exe's degrees (ToAngle 0x004EE570 by the double at 0x00AF0E50): -90.00008.
+            let minus_90 = (f64::from(-std::f32::consts::FRAC_PI_2) * crate::math::angle::DEGREES_PER_RADIAN) as f32;
+            assert_eq!(call(&mut w, hero, GET_FACING_FROM_LOCATION, &[location]), [F(minus_90)]);
         }
 
         /// `GetM2DAInt`, `GetM2DAFloat`, `GetM2DAString` (0x006544F0, 0x006547C0, 0x00653EF0): the file name is popped only for more

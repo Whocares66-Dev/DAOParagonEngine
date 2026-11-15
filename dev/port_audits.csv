@@ -715,6 +715,8 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0065AA60,ScriptCommand::STORESETMAXBUYPRICE,changed,False,,b3-1115-015748-44076,0.16,0.7
 0x0065AAD0,ScriptCommand::STORESETMARKUP,changed,False,,b3-1115-015748-44076,0.94,2.7
 0x0065AB50,ScriptCommand::GetStoreMarkUpOrMarkDown,changed,False,,b3-1115-015748-44076,0.27,0.9
+0x0065B2A0,ScriptCommand::GETLOCATION,changed,False,,b11-1115-020320-44076,4.5,3.3
+0x0065B630,ScriptCommand::GETFACINGFROMLOCATION,changed,True,,b11-1115-020320-44076,2.62,5.2
 0x0065B920,ScriptCommand::GETGROUPHOSTILITY,changed,False,,b10-1114-221807-44076,0.62,1.6
 0x0065B9A0,ScriptCommand::SETGROUPHOSTILITY,changed,False,,b11-1114-224756-44076,0.75,2.7
 0x0065BAA0,ScriptCommand::GETGROUPID,changed,True,,b11-1114-224756-44076,1.45,3.4
@@ -761,6 +763,10 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x006610D0,ScriptCommand::ADJUSTFOLLOWERAPPROVAL,changed,True,,b9-1115-013922-44076,2.07,3.6
 0x00661190,ScriptCommand::GETFOLLOWERAPPROVAL,changed,True,,b9-1115-013922-44076,1.0,2.0
 0x006611F0,ScriptCommand::SETFOLLOWERAPPROVALENABLED,changed,True,,b9-1115-013922-44076,1.04,2.0
+0x00661250,ScriptCommand::SETFOLLOWERAPPROVALDESCRIPTION,changed,True,,b3-1115-021757-46700,1.83,3.4
+0x00661320,ScriptCommand::SETPARTYLEADER,changed,True,,b3-1115-021757-46700,1.11,2.2
+0x00661370,ScriptCommand::ADDNONPARTYFOLLOWER,changed,True,,b3-1115-021757-46700,1.24,2.5
+0x006613E0,ScriptCommand::REMOVENONPARTYFOLLOWER,changed,True,,b3-1115-021757-46700,1.26,2.4
 0x00661430,ScriptCommand::GETPACKAGE,changed,True,,b11-1115-000204-44076,0.94,2.8
 0x00661490,ScriptCommand::GETPACKAGEAI,changed,True,,b6-1115-003315-44076,1.18,2.8
 0x00661C00,ScriptCommand::SETFORCEVISIBLE,changed,False,,b6-1115-003315-44076,1.7,1.9
@@ -775,6 +781,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00665370,ScriptCommand::REMOVEITEMPROPERTY,changed,False,,b2-1114-233159-44076,0.45,1.5
 0x006657B0,ScriptCommand::ISPACKAGELOADED,changed,True,True,b3-1112-225827-10424,4.68,4.5
 0x00665C80,ScriptCommand::SETCANCHANGEEQUIPMENT,changed,False,,b6-1115-003315-44076,0.46,1.4
+0x00666300,ScriptCommand::GETAUTOLEVELFOLLOWERS,changed,False,,b3-1115-021757-46700,0.4,0.9
 0x006664D0,ScriptCommand::SCALEEQUIPPEDITEMS,changed,False,,b12-1114-213836-44076,0.51,1.8
 0x006665C0,ScriptCommand::SHOWASALLYONMAP,changed,True,,b4-1115-011044-44076,1.67,4.4
 0x006668D0,ScriptCommand::GETROAMLOCATION,changed,True,,b4-1115-011044-44076,1.5,3.1
@@ -901,6 +908,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00697350,CCObject::FindEventEntry,cannot,False,,b4-1114-120952-2456,0.0,0.0
 0x006973B0,CCObject::FindNearestByTag,changed,True,,b11-1114-172223-32464,2.49,5.9
 0x006976B0,CCObject::BeginConversation,changed,False,,b11-1114-172223-32464,0.62,1.9
+0x006977C0,CCObject::QueueEffectAnimation,changed,False,,b11-1115-020320-44076,0.78,1.8
 0x006978C0,CCObject::RemoveVisualEffects,changed,False,,b10-1114-163351-32464,0.44,1.5
 0x006978F0,CCObject::ResumeEffects,changed,False,,b10-1114-163351-32464,0.58,1.6
 0x006979A0,CCObject::UpdatePlotMarker,changed,False,,b2-1114-235000-44076,0.72,1.8
@@ -1895,6 +1903,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x007A59C0,CSSubActionHandler::ApproachTargetValid,same,False,,by-hand-1114,0.0,0.0
 0x007A5A30,CSSubActionHandler::ComputeClipPlacement,changed,True,,b1-1114-213501-44076,3.73,7.6
 0x007A5FC0,CCObject::AddPlayAnimationSubAction,changed,False,,b3-1114-221358-44076,0.77,2.2
+0x007A6BA0,CSSubActionHandler::Turn,changed,True,,b11-1115-020320-44076,2.91,5.4
 0x007A6CA0,CSSubActionHandler::SetApproachGoal,changed,True,True,b5-1114-104351-26000,2.28,5.1
 0x007A6DA0,CSSubActionHandler::SyncEffectPlacement,changed,True,,b1-1114-213501-44076,2.81,5.4
 0x007A6EA0,CSSubActionHandler::InteractWithObject,changed,True,,b7-1115-011632-44076,3.11,7.1

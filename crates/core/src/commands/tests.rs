@@ -1455,7 +1455,7 @@ fn a_locations_orientation_is_a_vector() {
     );
     assert_eq!(
         call(&mut w, c, GET_FACING_FROM_LOCATION, std::slice::from_ref(&empty)),
-        [F(-90.0)]
+        [F(exe_degrees(-std::f32::consts::FRAC_PI_2))]
     );
     // At the origin in a real area, the empty orientation makes it invalid; any orientation makes it valid.
     let set = call(&mut w, c, SET_LOCATION_AREA, &[empty, O(area)]);
@@ -4447,7 +4447,10 @@ fn getlocation_0x0065b2a0_an_id_not_found_gives_the_default_location() {
             "id {id}"
         );
         assert_eq!(call(&mut w, c, IS_LOCATION_VALID, std::slice::from_ref(&l)), [I(0)]);
-        assert_eq!(call(&mut w, c, GET_FACING_FROM_LOCATION, &[l]), [F(-90.0)]);
+        assert_eq!(
+            call(&mut w, c, GET_FACING_FROM_LOCATION, &[l]),
+            [F(exe_degrees(-std::f32::consts::FRAC_PI_2))]
+        );
     }
 }
 
@@ -4466,6 +4469,12 @@ fn getlocation_0x0065b2a0_pushes_one_location_and_changes_nothing() {
     assert_eq!(pushed.len(), 1);
     assert!(matches!(pushed[0], Value::Engine(Engine { kind: LOCATION, .. })));
     assert_eq!(state(&w), before);
+}
+
+/// What `Vector3::ToAngle` (0x004EE570) answers for an arctangent of `radians`: the float times the exe's degrees per radian
+/// (the double at 0x00AF0E50, `DEGREES_PER_RADIAN`, not 180 / pi), rounded to a float; so a quarter turn is 90.00008.
+fn exe_degrees(radians: f32) -> f32 {
+    (f64::from(radians) * crate::math::angle::DEGREES_PER_RADIAN) as f32
 }
 
 /// A location in no area whose orientation vector is `v`, kept as it is.
@@ -4510,29 +4519,35 @@ fn getfacingfromlocation_0x0065b630_reads_the_script_facing_from_the_vector() {
         assert_eq!(f, flipped.to_angle(), "{given}");
         assert_eq!(get_facing_from_location(&l), f);
     }
-    // A raw vector: (-1, 0, 0) is the engine's +90, the script's 90 too; (0, -1, 0) is the script's 0.
-    assert_eq!(facing_from_location(&mut w, oriented(Vec3::new(-1.0, 0.0, 0.0))), 90.0);
+    // A raw vector: (-1, 0, 0) is the engine's +90, the script's 90 too (by the exe's degrees); (0, -1, 0) is the script's 0.
+    assert_eq!(
+        facing_from_location(&mut w, oriented(Vec3::new(-1.0, 0.0, 0.0))),
+        exe_degrees(std::f32::consts::FRAC_PI_2)
+    );
     assert_eq!(facing_from_location(&mut w, oriented(Vec3::new(0.0, -1.0, 0.0))), 0.0);
 }
 
 /// GetFacingFromLocation (0x0065B630): Vector3::Normalized (0x00451A30) makes an orientation of squared length 1e-6 or less
-/// (1, 0, 0), so the empty one of the default location (0x007ABD00) and a tiny one each way read -90.
+/// (1, 0, 0), so the empty one of the default location (0x007ABD00) and a tiny one each way read -90: atan2(-1, -0) is -pi/2,
+/// in the exe's degrees (0x00AF0E50) -90.00008.
 #[test]
 fn getfacingfromlocation_0x0065b630_an_empty_orientation_reads_minus_90() {
     let mut w = World::default();
-    assert_eq!(facing_from_location(&mut w, Location::empty()), -90.0);
+    let minus_90 = exe_degrees(-std::f32::consts::FRAC_PI_2);
+    assert!((minus_90 + 90.0).abs() < 1e-3);
+    assert_eq!(facing_from_location(&mut w, Location::empty()), minus_90);
     for tiny in [
         Vec3::ZERO,
         Vec3::new(0.0, 1e-4, 0.0),
         Vec3::new(0.0, -1e-4, 0.0),
         Vec3::new(0.0, 0.0, 1e-4),
     ] {
-        assert_eq!(facing_from_location(&mut w, oriented(tiny)), -90.0, "{tiny:?}");
+        assert_eq!(facing_from_location(&mut w, oriented(tiny)), minus_90, "{tiny:?}");
     }
     // Just past the threshold the vector is scaled, its own way read: +y reads -180, not -90.
     assert_eq!(
         facing_from_location(&mut w, oriented(Vec3::new(0.0, 0.01, 0.0))),
-        -180.0
+        exe_degrees(-std::f32::consts::PI)
     );
 }
 
@@ -4553,18 +4568,22 @@ fn getfacingfromlocation_0x0065b630_ignores_the_length_and_the_tilt() {
         );
         assert!((fa - fb).abs() < 1e-4, "{a:?} {fa}, {b:?} {fb}");
     }
-    assert_eq!(facing_from_location(&mut w, oriented(Vec3::new(2.0, 0.0, 0.0))), -90.0);
+    assert_eq!(
+        facing_from_location(&mut w, oriented(Vec3::new(2.0, 0.0, 0.0))),
+        exe_degrees(-std::f32::consts::FRAC_PI_2)
+    );
     // (-1, -1) is the script's 45.
     assert!((facing_from_location(&mut w, oriented(Vec3::new(-3.0, -3.0, 5.0))) - 45.0).abs() < 1e-3);
 }
 
 /// GetFacingFromLocation (0x0065B630): +y reads -180, not 180: the negated x is -0.0 and the flipped y -1, atan2(-0, -1) is
-/// -pi (ToAngle 0x004EE570). -y reads 0.
+/// -pi (ToAngle 0x004EE570), in the exe's degrees (0x00AF0E50) -180.00015. -y reads 0.
 #[test]
 fn getfacingfromlocation_0x0065b630_plus_y_reads_minus_180() {
     let mut w = World::default();
     let up = facing_from_location(&mut w, oriented(Vec3::new(0.0, 1.0, 0.0)));
-    assert_eq!(up, -180.0);
+    assert_eq!(up, exe_degrees(-std::f32::consts::PI));
+    assert!((up + 180.0).abs() < 1e-3);
     assert!(up.is_sign_negative());
     assert_eq!(facing_from_location(&mut w, oriented(Vec3::new(0.0, -1.0, 0.0))), 0.0);
 }
@@ -4588,8 +4607,15 @@ fn getfacingfromlocation_0x0065b630_pushes_one_float_and_changes_nothing() {
 #[test]
 fn getfacingfromlocation_0x0065b630_reads_a_raw_vector_mirrored_in_y() {
     let mut w = World::default();
-    assert_eq!(facing_from_location(&mut w, oriented(Vec3::new(-1.0, 0.0, 0.0))), 90.0);
-    assert_eq!(facing_from_location(&mut w, oriented(Vec3::new(1.0, 0.0, 0.0))), -90.0);
+    let quarter = exe_degrees(std::f32::consts::FRAC_PI_2);
+    assert_eq!(
+        facing_from_location(&mut w, oriented(Vec3::new(-1.0, 0.0, 0.0))),
+        quarter
+    );
+    assert_eq!(
+        facing_from_location(&mut w, oriented(Vec3::new(1.0, 0.0, 0.0))),
+        -quarter
+    );
     for (x, y, read) in [
         (-1.0, -1.0, 45.0),
         (-1.0, 1.0, 135.0),
