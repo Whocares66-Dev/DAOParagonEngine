@@ -1014,7 +1014,8 @@ pub struct Scene {
     settled: bool,
     /// A creature's byte +0xAA4, its movement controller's +0x74 ("drawn"): `CCCreature::SetVisible` (0x006AA890) stores its
     /// argument there at 0x006AA8E2 on a change of the visible byte, and nothing else writes it but the controller's
-    /// constructor (0 at 0x00A6331F). Unlike [`drawn`] it does not wait out a hide's fade, and a `SetVisibilityTarget` or
+    /// constructor (0 at 0x00A6331F) and `MovementController::ReleaseAnimController` (0 at 0x00A630D9, from `~CCCreature`
+    /// alone: the object is gone, [`controller_drawn`]'s false). Unlike [`drawn`] it does not wait out a hide's fade, and a `SetVisibilityTarget` or
     /// `SetVisibilityImmediate`, which do not go through `SetVisible`, leave it. Set as [`Scene::shown`] is at the start: an
     /// object here starts shown, as the exe's is once its first `SetVisible(1)` has run, and one loaded inactive hidden.
     controller_drawn: bool,
@@ -1178,17 +1179,17 @@ pub fn set_visible(world: &mut World, o: u32, shown: bool, dt: f32, game_dt: f32
 /// the wake-up value -1.0 on a show (`FLD` 0x006AA8B4) and 0.0 on a hide (`FLDZ` 0x006AA8AA), stored at 0x006AA8BC, the host's to apply as it holds the
 /// throttle ([`World::visible_changed`]; the byte +0xCFC a hide clears, 0x006AA8AC, is made again by the host's pass each
 /// frame before the throttle reads it, as `UpdateByte0xCFC` does), then slot 0x154, `UpdateAILevel` (the call at 0x006AA8CA, the level
-/// that depends on being shown, [`update_ai_level`]). Its other calls are the host's: `UpdateCoarseSelectionActor`
-/// (0x006A6FF0, called at 0x006AA8CE, the capsule posed from the creature's state each frame, input/controls.rs), `RefreshControllerInteraction`
-/// (called at 0x006AA8DB, the physics controller's). `SetEquippedItemsEffectsActive` (called at 0x006AA8D6, after the controller's
-/// selection) asks the equipped items' effects applied again on a show and taken off on a hide
-/// ([`crate::effects::set_equipped_items_effects_active`]). Last, the argument is stored in the byte +0xAA4 (0x006AA8E2, the
-/// movement controller's +0x74: [`controller_drawn`]).
+/// that depends on being shown, [`update_ai_level`]). `UpdateCoarseSelectionActor` (0x006A6FF0, called at 0x006AA8CE) is the
+/// host's: the capsule is posed from the creature's state each frame (input/controls.rs). `SetEquippedItemsEffectsActive`
+/// (0x006A00D0, called at 0x006AA8D6) asks the equipped items' effects applied again on a show and taken off on a hide
+/// ([`crate::effects::set_equipped_items_effects_active`]), then `RefreshControllerInteraction` (0x0069EBD0, called at
+/// 0x006AA8DD) applies the physics controller's flag with the new visible byte. Last, the argument is stored in the byte
+/// +0xAA4 (0x006AA8E2, the movement controller's +0x74: [`controller_drawn`]).
 fn creature_visible_changed(world: &mut World, o: u32, shown: bool) {
     world.visible_changed.push((o, shown));
     update_ai_level(world, o);
-    crate::movement::refresh_controller_interaction(world, o); // RefreshControllerInteraction 0x0069EBD0, CALL at 0x006AA8DD
     crate::effects::request_equipped_items_effects_active(world, o, shown); // CALL at 0x006AA8D6
+    crate::movement::refresh_controller_interaction(world, o); // RefreshControllerInteraction 0x0069EBD0, CALL at 0x006AA8DD
     if let Some(c) = world.get_mut(o) {
         c.scene.controller_drawn = shown; // MOV byte ptr [ESI + 0xaa4], BL at 0x006AA8E2
     }
@@ -10838,7 +10839,7 @@ mod release_anim_controller_tests {
         let other = w.add(ObjectType::Creature, "d", "", area, Vec3::ZERO);
         assert!(w.destroy(c).is_some());
         assert!(w.destroy(c).is_none());
-        assert!(!drawn(&w, c));
+        assert!(!controller_drawn(&w, c));
         assert!(w.get(other).is_some(), "another creature is untouched");
     }
 
@@ -10849,10 +10850,10 @@ mod release_anim_controller_tests {
         let (mut w, area) = world();
         let c = w.add(ObjectType::Creature, "c", "", area, Vec3::ZERO);
         set_visible(&mut w, c, true, 0.0, 0.0);
-        assert!(drawn(&w, c), "drawn before the release");
+        assert!(controller_drawn(&w, c), "drawn before the release");
         assert!(crate::movement::on_anim_event(&w, c));
         w.destroy(c);
-        assert!(!drawn(&w, c));
+        assert!(!controller_drawn(&w, c));
         assert!(!crate::movement::on_anim_event(&w, c), "its clip events are dropped");
     }
 }

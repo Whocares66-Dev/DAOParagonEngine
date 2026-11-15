@@ -1255,7 +1255,7 @@ mod tests {
     fn on_anim_event_0x00a631f0_forwards_for_a_creature_drawn() {
         let (mut w, c) = world_with_creature();
         crate::party::set_visible(&mut w, c, true, 0.0, 0.0);
-        assert!(crate::party::drawn(&w, c));
+        assert!(crate::party::controller_drawn(&w, c));
         assert!(on_anim_event(&w, c));
     }
 
@@ -1264,7 +1264,7 @@ mod tests {
     fn on_anim_event_0x00a631f0_drops_the_event_of_a_creature_not_drawn() {
         let (mut w, c) = world_with_creature();
         hide(&mut w, c);
-        assert!(!crate::party::drawn(&w, c), "hidden, its fade over");
+        assert!(!crate::party::controller_drawn(&w, c), "hidden");
         assert!(!on_anim_event(&w, c));
         w.destroy(c);
         assert!(!on_anim_event(&w, c), "gone");
