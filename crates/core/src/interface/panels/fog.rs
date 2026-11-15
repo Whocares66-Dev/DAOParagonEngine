@@ -1248,8 +1248,9 @@ mod tests {
         assert_eq!(mask[(213 * MASK + 43) * 4 + 3], 0);
     }
 
-    /// 0x007C9C6D-0x007C9C78: the brush scale the operation holds (0x007C9D70: the radius over the width, doubled twice and
-    /// widened) sizes every stamp: a quad of RADIUS / width * 2 * 2 * 1.25 clip units, half that of the mask's side.
+    /// 0x007C9C6D-0x007C9C78: the brush scale the operation holds (`ExploredAreaMap::RequestMaskRepaint` 0x007C9D70, stored
+    /// at 0x007C9DB9: RADIUS over the width, doubled twice and widened) sizes every stamp: a quad of RADIUS / width * 2 * 2 *
+    /// 1.25 clip units, half that of the mask's side.
     #[test]
     fn the_stamp_is_sized_by_the_brush_scale_of_the_width() {
         for width in [180.0_f32, 360.0] {
@@ -1267,6 +1268,31 @@ mod tests {
                 side * side
             );
         }
+    }
+
+    /// `ExploredAreaMap::RequestMaskRepaint` (0x007C9D70) takes the brush scale from the width alone (+8 less +0,
+    /// 0x007C9D8E-0x007C9D91): rectangles 360 m wide give the same stamp whatever their height or place, one 180 m wide another.
+    #[test]
+    fn request_mask_repaint_0x007c9d70_the_scale_is_the_widths_alone() {
+        // Each place below is the cell (30, k) whose corner is the rectangle's centre, clip (0, 0), so the turn is the same.
+        let stamp = |left: f32, bottom: f32, right: f32, top: f32| {
+            let mut g = Grid::new(left, bottom, right, top);
+            assert!(g.mark_position((left + right) / 2.0, (bottom + top) / 2.0));
+            assert_eq!(g.cell_to_clip((30, g.h as i64 / 2)), (0.0, 0.0));
+            g.mask(&[255; 16], 4, 4)
+        };
+        let short = stamp(0.0, 0.0, 360.0, 180.0);
+        assert!(short.chunks(4).any(|p| p[3] != 0));
+        assert_eq!(stamp(0.0, 0.0, 360.0, 720.0), short);
+        assert_eq!(stamp(-500.0, 40.0, -140.0, 400.0), short);
+        // Half the width, twice the scale: a larger stamp at the same place.
+        let narrow = {
+            let mut g = Grid::new(0.0, 0.0, 180.0, 180.0);
+            assert!(g.mark_position(90.0, 90.0));
+            g.mask(&[255; 16], 4, 4)
+        };
+        let lit = |m: &[u8]| m.chunks(4).filter(|p| p[3] != 0).count();
+        assert!(lit(&narrow) > 3 * lit(&short));
     }
 
     /// 0x007C9C9E-0x007C9D06: both indices run from 0 to below the grid's counts, so the first cell and the last are stamped.
