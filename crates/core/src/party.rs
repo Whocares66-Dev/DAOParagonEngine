@@ -2618,10 +2618,12 @@ impl Functions<'_> {
             GET_FOLLOW_PARTY_LEADER => {
                 // GetFollowPartyLeader (0x00632A80, Party.md): the follower map's entry +9; TRUE
                 // for a creature with no entry (the backend's default). #34: a new entry is made
-                // with it 1 (0x0063A0D5, DAOLib dev/PARTY.md), whoever the creature is.
-                let o = m.pop_object()?;
-                let v = for_script_get_follow_party_leader(self.world, o); // CALL 0x00632A80
-                m.push(Value::Int(v.into()));
+                // with it 1 (0x0063A0D5, DAOLib dev/PARTY.md), whoever the creature is. The handler asks only where the client
+                // has a party (`g_clientExoApp`+0xD0 then its +0x58, the JZs at 0x0065EBF8 and 0x0065EBFF: `get_party`); with
+                // none, 0 is pushed (`XOR ESI,ESI` at 0x0065EBD5), not the backend's TRUE.
+                let o = m.pop_object()?; // CALL 0x00A2F6D0 at 0x0065EBD7
+                let v = get_party(self.world).is_some() && for_script_get_follow_party_leader(self.world, o); // CALL 0x00632A80 at 0x0065EC06
+                m.push(Value::Int(v.into())); // CALL 0x00A2D650 at 0x0065EC15
             }
             // SetFollowPartyLeader 0x0065EC30: handler (DAOLib dev/script_commands)
             SET_FOLLOW_PARTY_LEADER => {
@@ -4526,15 +4528,79 @@ mod tests {
         call(&mut w, hero, SET_FOLLOWER_SUB_STATE, &[O(f), I(5)]);
         call(&mut w, hero, SET_FOLLOWER_LOCKED, &[O(f), I(1)]);
         call(&mut w, hero, SET_FOLLOW_PARTY_LEADER, &[O(f), I(0)]);
+        let before = (pool(&w), members(&w), follower_state(&w, f));
         for _ in 0..2 {
             assert_eq!(call(&mut w, hero, GET_FOLLOW_PARTY_LEADER, &[O(f)]), [I(0)]);
         }
+        assert_eq!((pool(&w), members(&w), follower_state(&w, f)), before);
         assert_eq!(call(&mut w, hero, GET_FOLLOWER_SUB_STATE, &[O(f)]), [I(5)]);
         assert_eq!(call(&mut w, hero, IS_FOLLOWER_LOCKED, &[O(f)]), [I(1)]);
         let outside = w.add(ObjectType::Creature, "o", "", w.module(), Vec3::ZERO);
         call(&mut w, hero, GET_FOLLOW_PARTY_LEADER, &[O(outside)]);
         assert!(!w.get(outside).unwrap().state.contains_key("follow_party_leader"));
         assert!(!in_pool(&w, outside));
+    }
+
+    /// GetFollowPartyLeader's handler (0x0065EBC0) with no client party (the JZs at 0x0065EBF8 and 0x0065EBFF skip
+    /// 0x00632A80): the 0 set up front (`XOR ESI,ESI` at 0x0065EBD5) is pushed, not the backend's TRUE, for a following pool
+    /// member and for a creature with no entry alike. The backend itself still answers as before (the follow's update reads
+    /// it with no such check).
+    #[test]
+    fn get_follow_party_leader_0x0065ebc0_answers_0_with_no_party() {
+        let (mut w, hero, f) = hero_and_follower();
+        let outside = w.add(ObjectType::Creature, "o", "", w.module(), Vec3::ZERO);
+        assert_eq!(call(&mut w, hero, GET_FOLLOW_PARTY_LEADER, &[O(f)]), [I(1)]);
+        assert_eq!(call(&mut w, hero, GET_FOLLOW_PARTY_LEADER, &[O(outside)]), [I(1)]);
+        let party = w.party();
+        w.destroy(party);
+        assert_eq!(get_party(&w), None);
+        for o in [f, hero, outside, OBJECT_INVALID] {
+            assert_eq!(call(&mut w, hero, GET_FOLLOW_PARTY_LEADER, &[O(o)]), [I(0)], "{o}");
+        }
+        assert!(for_script_get_follow_party_leader(&w, outside));
+    }
+
+    /// 0x0065EBC0 pops one object (StackPopObject at 0x0065EBD7); with none on top, or a cell that is no object, the command
+    /// fails the script (-0x27F, `MOV EAX,0xFFFFFD81` at 0x0065EBE0) and pushes nothing.
+    #[test]
+    fn get_follow_party_leader_0x0065ebc0_fails_the_script_without_an_object() {
+        let (mut w, hero, f) = hero_and_follower();
+        for cells in [vec![], vec![I(f as i32)], vec![Value::Float(1.0)]] {
+            let mut ops: Vec<crate::Op> = cells.iter().rev().cloned().map(crate::Op::Const).collect();
+            ops.push(crate::Op::Action {
+                command: GET_FOLLOW_PARTY_LEADER,
+                args: 1,
+            });
+            ops.push(crate::Op::Retn);
+            let script = std::sync::Arc::new(crate::Script::assemble("test", ops));
+            let mut machine = crate::Machine::default();
+            machine.caller = hero;
+            assert!(machine.run(&script, &mut Functions::new(&mut w)).is_err(), "{cells:?}");
+        }
+    }
+
+    /// 0x0065EBC0 pops its object alone and pushes one int, 0 or 1 (`MOVZX ESI,AL` at 0x0065EC0B, StackPushInteger at
+    /// 0x0065EC15), over the cell beneath it.
+    #[test]
+    fn get_follow_party_leader_0x0065ebc0_pops_the_object_alone() {
+        let (mut w, hero, f) = hero_and_follower();
+        for (follow, answer) in [(false, 0), (true, 1)] {
+            for_script_set_follow_party_leader(&mut w, f, follow);
+            let ops = vec![
+                crate::Op::Const(I(5)),
+                crate::Op::Const(O(f)),
+                crate::Op::Action {
+                    command: GET_FOLLOW_PARTY_LEADER,
+                    args: 1,
+                },
+                crate::Op::Retn,
+            ];
+            let script = std::sync::Arc::new(crate::Script::assemble("test", ops));
+            let mut machine = crate::Machine::default();
+            machine.caller = hero;
+            machine.run(&script, &mut Functions::new(&mut w)).unwrap();
+            assert_eq!(machine.stack(), [I(5), I(answer)]);
+        }
     }
 
     /// SetFollowPartyLeader (0x00632A20) on a pool member, the hero among them: the entry's follow byte (+9) is the flag,
