@@ -503,24 +503,17 @@ pub(crate) fn click_route(
             let ground = |spot: paragon_core::math::Vec3, toward: paragon_core::math::Vec3| {
                 crate::movement::follow::free_toward(&grid.0, spot, toward)
             };
-            // The group move is asked with run 1, a literal (0x00764122): a click runs the party whatever the run/walk
-            // toggle (+0x4A8), which only the steering reads (PlayerSteering::ReadInput 0x00763A00). Whether the walk then
-            // runs is the move update's, on a long path only (`runs`, 0x007A9130).
-            let run = true;
+            // The group move is asked with run 1 (`move_click`, 0x00764122); whether the walk then runs is the move update's,
+            // on a long path only (`runs`, 0x007A9130).
             let point = Vec3::new(hit.x, hit.y, height.unwrap_or(at.translation.z)).core();
             match install.as_ref() {
                 Some(install) => {
                     crate::input::controls::order_functions(&mut world, &install.0, &mut cache, talks.as_deref(), |f| {
-                        paragon_core::move_click(f, point, run, Some(&ground))
+                        paragon_core::move_click(f, point, Some(&ground))
                     })
                 }
                 // A level shown with no install's scripts: the move alone, its events left to the dispatcher.
-                None => paragon_core::move_click(
-                    &mut paragon_core::Functions::new(&mut world.0),
-                    point,
-                    run,
-                    Some(&ground),
-                ),
+                None => paragon_core::move_click(&mut paragon_core::Functions::new(&mut world.0), point, Some(&ground)),
             }
             route.start = None;
             return;

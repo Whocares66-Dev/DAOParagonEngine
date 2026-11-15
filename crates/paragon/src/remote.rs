@@ -986,9 +986,9 @@ fn party(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
         let ground = |spot: paragon_core::math::Vec3, toward: paragon_core::math::Vec3| {
             crate::movement::follow::free_toward(grid.as_ref()?, spot, toward)
         };
-        let run = script.party_state.run;
+        // The click's group move runs whatever the toggle (`move_click`, 0x00764122).
         with_orders(world, |f| {
-            paragon_core::move_click(f, Vec3::new(point[0], point[1], z).core(), run, Some(&ground))
+            paragon_core::move_click(f, Vec3::new(point[0], point[1], z).core(), Some(&ground))
         });
     }
     if let Some(target) = attack {

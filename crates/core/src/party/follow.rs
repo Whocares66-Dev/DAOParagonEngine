@@ -878,12 +878,15 @@ const IMMOBILE: i32 = crate::combat::attack::FLAG_MOVEMENT_DISABLED | crate::eff
 /// 90, run at once); then, where the module has its tutorial control (`0070ca8f CMP dword ptr [EAX+0x498],0x0 / JZ 0x0070cab5`),
 /// `TutorialControl::SendEvent(0x431, 0)` (`0070caab PUSH 0x431 / CALL 0x00693290`), the training mode's "moved" step
 /// (EVENT_TYPE_TRAINING_MOVE, 1073). Both whether or not the steering took the click.
-pub fn move_click(f: &mut Functions<'_>, point: Vec3, run: bool, ground: Option<Ground>) {
+///
+/// `PlayerSteering::MoveToPoint` (0x00764020) asks `CCParty::MoveGroupTo` with run 1, a literal (`00764122 PUSH 0x1`): a click
+/// runs the party whatever its run/walk toggle (+0x4A8), which only the steering's own input reads (`ReadInput` 0x00763A00).
+pub fn move_click(f: &mut Functions<'_>, point: Vec3, ground: Option<Ground>) {
     let leader = controlled(f.world);
     if f.world.get(leader).is_none() || f.world.creature_dead(leader) {
         return;
     }
-    group_move(f, point, run, ground);
+    group_move(f, point, true, ground); // CALL 0x006389F0 at 0x0076412C, run 1 pushed at 0x00764122
     crate::interface::explore_actions::order_received(f, leader, crate::vm::value::OBJECT_INVALID);
     f.send_training_event(TRAINING_MOVE, None);
 }
@@ -4099,8 +4102,97 @@ mod tests {
         )));
         let mut functions = commands(&mut w);
         functions.scripts = Some(&mut scripts);
-        move_click(&mut functions, here, true, None);
+        move_click(&mut functions, here, None);
         assert!(goal(&w, f[0]).is_some());
         assert_eq!(w.get(hero).unwrap().locals.ints.get("moved"), Some(&1));
+        // MoveToPoint answers 1 whatever it did (0x0076413D): the same click again, which the steering drops, still tells
+        // the training.
+        w.get_mut(hero).unwrap().locals.ints.remove("moved");
+        w.get_mut(hero).unwrap().commands.clear();
+        w.interface.tutorials.waiting = Some(crate::tutorials::Waiting {
+            step: 1,
+            kind: TRAINING_MOVE,
+            event: None,
+        });
+        let mut functions = commands(&mut w);
+        functions.scripts = Some(&mut scripts);
+        move_click(&mut functions, here, None);
+        assert!(w.get(hero).unwrap().commands.is_empty(), "the repeat ordered nothing");
+        assert_eq!(w.get(hero).unwrap().locals.ints.get("moved"), Some(&1));
+    }
+
+    /// A click in a world of one follower, all selected, the hero standing at the origin: its order, if any.
+    fn clicked(w: &mut World, point: Vec3) -> Option<(i32, Vec3, bool)> {
+        let hero = w.hero();
+        w.get_mut(hero).unwrap().commands.clear();
+        move_click(&mut commands(w), point, None);
+        goal(w, hero)
+    }
+
+    /// 0x0076404A (`CMP EAX,0x3e8 / JNC`) and 0x0076406F (`FCOMP [0x00af7498] / JNP 0x0076413b`): a point under 0.01 squared on
+    /// the ground from the last kept one, within 1000 ms of it, orders nothing and keeps nothing; its z counts for nothing.
+    #[test]
+    fn move_to_point_0x0076406f_the_same_point_within_a_second_does_nothing() {
+        let (mut w, _) = group(1, Vec3::new(0.0, -20.0, 0.0));
+        let p = Vec3::new(0.0, 10.0, 0.0);
+        assert!(clicked(&mut w, p).is_some());
+        w.now = REPEAT_WITHIN - 0.01;
+        // 0.09 m off on the ground (0.0081 squared) and 5 m up: the same point.
+        assert_eq!(clicked(&mut w, Vec3::new(0.09, 10.0, 5.0)), None);
+        assert_eq!(w.party_state.follow.last_order, Some((0.0, p)));
+    }
+
+    /// 0x00764131-0x00764137: a point 0.01 squared or more from the last, or one 1000 ms or more after it, is kept with its
+    /// time and ordered.
+    #[test]
+    fn move_to_point_0x00764131_a_new_point_or_a_second_later_is_kept_and_ordered() {
+        let (mut w, _) = group(1, Vec3::new(0.0, -20.0, 0.0));
+        let p = Vec3::new(0.0, 10.0, 0.0);
+        assert!(clicked(&mut w, p).is_some());
+        // 0.2 m off within the second (0.04 squared, past the 0.01).
+        w.now = 0.5;
+        let q = Vec3::new(0.0, 10.2, 0.0);
+        assert_eq!(clicked(&mut w, q).map(|g| g.1), Some(q));
+        assert_eq!(w.party_state.follow.last_order, Some((0.5, q)));
+        // The same point a second later.
+        w.now = 0.5 + REPEAT_WITHIN;
+        assert_eq!(clicked(&mut w, q).map(|g| g.1), Some(q));
+        assert_eq!(w.party_state.follow.last_order, Some((0.5 + REPEAT_WITHIN, q)));
+    }
+
+    /// 0x00764108 (`FCOMP [0x00ae7d70] / TEST AH,0x1 / JNZ 0x00764131`): a point under 0.1 m in 3-D of the controlled
+    /// creature's walk's goal orders nothing, and is kept all the same; one 0.1 m or more away, z counted, is ordered.
+    #[test]
+    fn move_to_point_0x00764108_a_point_at_the_walks_goal_orders_nothing_but_is_kept() {
+        let (mut w, _) = group(1, Vec3::new(0.0, -20.0, 0.0));
+        let hero = w.hero();
+        let end = Vec3::new(0.0, 10.0, 0.0);
+        w.party_state.motion.insert(
+            hero,
+            Motion {
+                destination: end,
+                direction: Vec2::new(0.0, 1.0),
+            },
+        );
+        let near_end = Vec3::new(0.05, 10.0, 0.05);
+        assert_eq!(clicked(&mut w, near_end), None);
+        assert_eq!(w.party_state.follow.last_order, Some((0.0, near_end)));
+        // Up 0.2 m: in three dimensions, past the 0.1 m.
+        w.now = REPEAT_WITHIN;
+        let above = Vec3::new(0.0, 10.0, SAME_DESTINATION * 2.0);
+        assert_eq!(clicked(&mut w, above).map(|g| g.1), Some(above));
+    }
+
+    /// 0x00764122 (`PUSH 0x1` for MoveGroupTo): a click runs the party whatever its run/walk toggle, the controlled
+    /// creature and each mover.
+    #[test]
+    fn move_to_point_0x00764122_a_click_runs_whatever_the_toggle() {
+        let (mut w, f) = group(1, Vec3::new(0.0, -20.0, 0.0));
+        let hero = w.hero();
+        w.party_state.run = false;
+        assert_eq!(clicked(&mut w, Vec3::new(0.0, 10.0, 0.0)).map(|g| g.2), Some(true));
+        let c = w.get(hero).unwrap().commands.front().unwrap().clone();
+        assert!(c.flag(FLAG_RUN));
+        assert_eq!(goal(&w, f[0]).map(|g| g.2), Some(true));
     }
 }
