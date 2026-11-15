@@ -1567,7 +1567,11 @@ pub fn holder_emits(world: &crate::world::World, holder: Option<u32>) -> bool {
 ///
 /// The same slot of a placeable is `CCPlaceable::SetShownInRoom` (0x0074BDC0): the byte is written (0x0074BDC4) and applied
 /// (`ApplyShownInRoomFlag`, CALL at 0x0074BDCA) with no test of the old value, which ends as the guarded write does, the apply
-/// only setting or clearing flags; it stores no wake-up value, so nothing but a creature answers turned on.
+/// only setting or clearing flags; it stores no wake-up value, so nothing but a creature answers turned on (the other kinds'
+/// slot is `CCObject::SetShownInRoom` itself, which stores none either). Not ported: the apply of a placeable's byte to its
+/// model and effects. The exe makes that byte again every update from the placeable's rooms
+/// (`CCPlaceable::UpdateRoomVisibility` 0x0074D8C0, its calls of this slot at 0x0074D9F7 and 0x0074DA10), which Paragon does
+/// not port, so the byte kept here is only what a cut last wrote and [`holder_emits`] and [`shown_in_its_room`] do not read it.
 pub fn set_shown_in_room(world: &mut crate::world::World, creature: u32, shown: bool) -> bool {
     match world.get_mut(creature) {
         Some(o) if o.shown_in_room != shown => {
@@ -9221,15 +9225,15 @@ mod shown_in_its_room_tests {
     }
 
     /// `CCPlaceable::SetShownInRoom` (0x0074BDC0) does not compare the old value: it writes and applies again, and the apply
-    /// (0x0069A7A0) only sets or clears flags, so the same value twice leaves the flag and the emitting as one setting does.
+    /// (0x0069A7A0) only sets or clears flags, so the same value twice leaves the byte as one setting does, and no wake is
+    /// told either time.
     #[test]
     fn ccplaceable_set_shown_in_room_0x0074bdc0_the_same_value_again_ends_the_same() {
         let (mut world, _, placeable) = creature_and_placeable();
         for shown in [true, false] {
-            set_shown_in_room(&mut world, placeable, shown);
-            set_shown_in_room(&mut world, placeable, shown);
-            assert_eq!(world.get(placeable).unwrap().shown_in_room, shown);
-            assert!(holder_emits(&world, Some(placeable)), "set {shown} twice");
+            assert!(!set_shown_in_room(&mut world, placeable, shown));
+            assert!(!set_shown_in_room(&mut world, placeable, shown));
+            assert_eq!(world.get(placeable).unwrap().shown_in_room, shown, "set {shown} twice");
         }
     }
 
