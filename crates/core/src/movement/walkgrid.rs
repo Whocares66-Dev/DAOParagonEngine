@@ -83,6 +83,10 @@ const FAN_MIRROR_OVER: i32 = 5;
 /// 16-bit list as in the 8-bit one (the word compared with 0xFF at 0x00A49056).
 const NO_LIGHT_SUBSET: u16 = 0xFF;
 
+/// The parent byte of a first-level entrance with no second-level entrance over it: DAOLib's -1 (#215) as the
+/// unsigned byte `MapAbstraction::ParentEntrance` reads (MOVZX at 0x00A49F54).
+const NO_PARENT_ENTRANCE: u8 = 0xFF;
+
 /// The driver call (RequestPath's slice, 0x00A4E1B0's counter) on which a long route's second half is planned
 /// (0x00A4DDA0, lib-agent-2's pf3 section 2c): the 10th, when the super route has more than `SUPER_MIDPOINT_OVER` nodes.
 /// The driver adds 1 to the counter (+0x24) first thing on every call, so calls 1 and 2 are the setup's (the super A*,
@@ -1585,17 +1589,12 @@ impl WalkGrid {
     }
 
     /// An entrance's parent super node (DAOLib #215, FUN_00A49D10 and FUN_00A49F00): the second level's block over the
-    /// block, and the parent byte. None on a grid of one level.
+    /// block, and the parent byte ([`Self::parent_entrance`]). None on a grid of one level, and for an entrance with no
+    /// parent (its byte 0xFF, DAOLib's -1).
     fn super_node(&self, node: (u32, u8)) -> Option<(u32, u8)> {
-        let parent = self
-            .levels
-            .first()?
-            .blocks
-            .get(node.0 as usize)?
-            .get(node.1 as usize)?
-            .parent;
+        let parent = self.parent_entrance(node.0, node.1)?;
         let block = self.parent_block(node.0)?;
-        (parent >= 0).then_some((block, parent as u8))
+        (parent != NO_PARENT_ENTRANCE).then_some((block, parent))
     }
 
     /// A first-level block's parent block (`MapAbstraction::ParentBlock` 0x00A49D10): none on a grid of one level (the
@@ -1608,6 +1607,27 @@ impl WalkGrid {
         };
         let (column, row) = (block as i32 % first.columns, block as i32 / first.columns);
         Some((column / 2 + (first.columns + 1) / 2 * (row / 2)) as u32)
+    }
+
+    /// `MapAbstraction::ParentEntrance` (0x00A49F00): the parent byte of entrance `k` of first-level block `block`, the
+    /// index of the second-level entrance over it within its parent block. Read as an unsigned byte (MOVZX at
+    /// 0x00A49F54), so an entrance with no parent (DAOLib's -1) answers 0xFF. None for block -1 (0x00A49F04) and on a
+    /// grid of one level (its block offsets only the first level's columns by rows, 0x00A49F0C-0x00A49F28), where the
+    /// exe answers -1. The exe keeps the bytes back to front below the block's offset
+    /// (`BlockOffset` 0x00A49DC0, the byte at offset - k - 1, 0x00A49F2B-0x00A49F3C); here each entrance holds its own.
+    /// Left: an entrance its block does not have, where the exe reads whatever byte lies there; here it is none.
+    pub fn parent_entrance(&self, block: u32, k: u8) -> Option<u8> {
+        let [first, _, ..] = self.levels.as_slice() else {
+            return None;
+        };
+        if block == u32::MAX {
+            return None;
+        }
+        first
+            .blocks
+            .get(block as usize)?
+            .get(k as usize)
+            .map(|e| e.parent as u8)
     }
 
     /// `MapAbstractionSearchEnvironment::SetRouteMask` (0x00A464D0): a word for each super block, the bit
@@ -1644,13 +1664,7 @@ impl WalkGrid {
                 let Some(parent_block) = self.parent_block(block) else {
                     return true;
                 };
-                // The parent byte (0x00A49F00 reads it as a byte): DAOLib's -1 is its 0xFF.
-                let parent = level
-                    .blocks
-                    .get(block as usize)
-                    .and_then(|b| b.get(entrance as usize))
-                    .map(|e| e.parent as u8);
-                parent.is_some_and(|p| {
+                self.parent_entrance(block, entrance).is_some_and(|p| {
                     mask.get(&parent_block).copied().unwrap_or(0) & 1u32.wrapping_shl(u32::from(p)) != 0
                 })
             })
@@ -6688,6 +6702,68 @@ pub(crate) mod tests {
         );
         let mask = HashMap::from([(0, 1)]);
         assert_eq!(g.get_successors((0, 0), Some(&mask)), vec![(5, 0), (1, 0), (4, 0)]);
+    }
+
+    /// `ParentEntrance` (0x00A49F2A-0x00A49F54): on a grid of two levels, an entrance's parent byte, the index of the
+    /// second-level entrance over it within its parent block.
+    #[test]
+    fn parent_entrance_0x00a49f00_answers_the_entrances_parent_byte() {
+        let g = successors_grid(Vec::new(), [&[], &[3], &[7], &[], &[], &[], &[], &[]]);
+        assert_eq!(g.parent_entrance(0, 0), Some(0));
+        assert_eq!(g.parent_entrance(1, 0), Some(3));
+        assert_eq!(g.parent_entrance(2, 0), Some(7));
+    }
+
+    /// 0x00A49F54: the byte is read unsigned (MOVZX), so an entrance with no parent (-1) answers 0xFF, not -1, and a
+    /// byte of 128 or more stays as it is.
+    #[test]
+    fn parent_entrance_0x00a49f00_reads_the_byte_unsigned() {
+        let g = successors_grid(Vec::new(), [&[], &[-1], &[200], &[], &[], &[], &[], &[]]);
+        assert_eq!(g.parent_entrance(1, 0), Some(NO_PARENT_ENTRANCE));
+        assert_eq!(g.parent_entrance(2, 0), Some(200));
+    }
+
+    /// 0x00A49F04-0x00A49F0A: block -1 answers -1 with nothing read.
+    #[test]
+    fn parent_entrance_0x00a49f00_block_minus_one_has_none() {
+        let g = successors_grid(Vec::new(), [&[], &[3], &[], &[], &[], &[], &[], &[]]);
+        assert_eq!(g.parent_entrance(u32::MAX, 0), None);
+    }
+
+    /// 0x00A49F0C-0x00A49F28: on a grid whose blocks are only the first level's there is no parent byte, -1.
+    #[test]
+    fn parent_entrance_0x00a49f00_one_level_has_none() {
+        let mut g = successors_grid(Vec::new(), [&[], &[3], &[], &[], &[], &[], &[], &[]]);
+        assert_eq!(g.parent_entrance(1, 0), Some(3));
+        g.levels = Arc::new(vec![g.levels[0].clone()]);
+        assert_eq!(g.parent_entrance(1, 0), None);
+        assert_eq!(g.parent_entrance(0, 0), None);
+    }
+
+    /// 0x00A49F2B-0x00A49F3C: the byte at the block's offset - k - 1 is entrance k's own: two entrances of a block
+    /// answer their own bytes, and the same k in another block answers that block's.
+    #[test]
+    fn parent_entrance_0x00a49f00_each_entrance_has_its_own_byte() {
+        let g = successors_grid(Vec::new(), [&[], &[], &[], &[], &[9], &[0, 4], &[], &[]]);
+        assert_eq!(g.parent_entrance(5, 0), Some(0));
+        assert_eq!(g.parent_entrance(5, 1), Some(4));
+        assert_eq!(g.parent_entrance(4, 0), Some(9));
+    }
+
+    /// `GetSuccessors` (0x00A45F20) tests the mask with `ParentEntrance`'s byte: a neighbour with no parent answers
+    /// 0xFF, whose shift is taken mod 32 (0x00A4606E), so it is kept by bit 31 of its parent block's word and by no
+    /// other.
+    #[test]
+    fn parent_entrance_0x00a49f00_no_parent_is_bit_31_of_the_route_mask() {
+        let g = successors_grid(vec![(1, 0)], [&[], &[-1], &[], &[], &[], &[], &[], &[]]);
+        assert_eq!(
+            g.get_successors((0, 0), Some(&HashMap::from([(0, 1u32 << 31)]))),
+            vec![(1, 0)]
+        );
+        assert_eq!(
+            g.get_successors((0, 0), Some(&HashMap::from([(0, !(1u32 << 31))]))),
+            Vec::new()
+        );
     }
 
     /// 0x00A45F20 over `Neighbours` (0x00A4AB80): a block at or past columns x rows (0x00A4ABA9), or an entrance at or
