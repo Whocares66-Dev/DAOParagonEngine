@@ -444,6 +444,25 @@ pub fn set_quickslot(f: &mut Functions<'_>, o: u32, slot: i32, ability: i32, tag
     }
 }
 
+/// `CCCreature::HandleMessage_SetQuickslotMessage` (0x006A74B0), the creature's SetQuickslotMessage (the interface's
+/// `GUI.SelectedChar.SetQuickslot`, by `GameModeExplore::HandleMessage_SetQuickslotMessage` 0x0070BE30): SetQuickslot's rule
+/// ([`set_quickslot`], 0x006A74F3) with the message's slot (+8), ability (+0xC), tag (+0x10) and template (+0x2C), then the
+/// bar's rebuild (`RebuildQuickbar` 0x00719AB0 at 0x006A7501, [`rebuild_movie_quick_slots`]) and one step of its usable
+/// marks (`UpdateQuickbarUsable` 0x0071D4A0 at 0x006A750F, [`update_quickbar_usable`]), whether or not the slot was set.
+/// The message is always handled (`MOV AL,1` at 0x006A7515).
+pub fn handle_message_set_quickslot_message(
+    f: &mut Functions<'_>,
+    o: u32,
+    slot: i32,
+    ability: i32,
+    tag: &str,
+    template: &str,
+) {
+    set_quickslot(f, o, slot, ability, tag, template);
+    rebuild_movie_quick_slots(f.world, o);
+    update_quickbar_usable(f, o);
+}
+
 /// What `SetQuickslot` does with the ability a slot held (0x0071F480..0x0071F4B1): an item ability (`GetAbilityType` 0x00719990, abi_base
 /// AbilityType 4) with no source left (`HasAbilitySource` 0x0071C0A0) goes through `RemoveAbility(ability, 4, tag, 2)`
 /// (0x0071EF00): the creature's type-4 vector keeps the ability and only its instance for the tag is let go of
@@ -977,6 +996,14 @@ mod tests {
             crate::set_quickslot(&mut f, self.hero, slot, ability, tag, template);
         }
 
+        /// The SetQuickslotMessage's handler for creature `o`.
+        fn handle(&mut self, o: u32, slot: i32, ability: i32, tag: &str, template: &str) {
+            let mut f = Functions::new(&mut self.w);
+            f.data = Some(&Rows);
+            f.scripts = Some(&mut self.scripts);
+            crate::handle_message_set_quickslot_message(&mut f, o, slot, ability, tag, template);
+        }
+
         fn slot(&self, slot: i32) -> Option<&QuickSlot> {
             self.w.interface.quickbars[&self.hero].slots.get(&(0, slot))
         }
@@ -1175,6 +1202,106 @@ mod tests {
             Some(SPELL + 20),
             "the smallest key above from: from itself"
         );
+    }
+
+    /// `HandleMessage_SetQuickslotMessage` 0x006A74B0 (0x006A74F3): the message's slot, ability, tag and template go to
+    /// SetQuickslot's rule; the slot holds them, and ability 0 empties it.
+    #[test]
+    fn handle_message_set_quickslot_message_0x006a74b0_sets_the_slot_by_set_quickslots_rule() {
+        let mut r = Rig::new();
+        let hero = r.hero;
+        r.handle(hero, 3, SPELL, "", "");
+        assert_eq!(r.slot(3).map(|s| s.ability), Some(SPELL));
+        r.handle(hero, 3, 0, "", "");
+        assert!(r.slot(3).is_none(), "ability 0 empties the slot");
+    }
+
+    /// 0x006A74F3 with the message's template (+0x2C): a given template is the slot's, lower-cased, with no item held
+    /// (SetQuickslot 0x0071F296).
+    #[test]
+    fn handle_message_set_quickslot_message_0x006a74b0_takes_the_messages_template() {
+        let mut r = Rig::new();
+        let hero = r.hero;
+        r.handle(hero, 4, POTION, "Potion", "Potion_Resref");
+        let s = r.slot(4).expect("set from the message's template");
+        assert_eq!(
+            (s.ability, s.tag.as_str(), s.template.as_str(), s.item),
+            (POTION, "Potion", "potion_resref", OBJECT_INVALID)
+        );
+    }
+
+    /// 0x006A7501 (`RebuildQuickbar` 0x00719AB0): after the set the bar is rebuilt, so the item slot set has its
+    /// (ability, tag) instance and the bar is clean; SetQuickslot alone leaves it dirty with no instance.
+    #[test]
+    fn handle_message_set_quickslot_message_0x006a74b0_rebuilds_the_bar_after_the_set() {
+        let mut r = Rig::new();
+        let hero = r.hero;
+        r.set(4, POTION, "Potion", "potion_resref");
+        let bar = &r.w.interface.quickbars[&hero];
+        assert!(
+            bar.dirty && bar.instances.is_empty(),
+            "SetQuickslot alone rebuilds nothing"
+        );
+        let mut r = Rig::new();
+        let hero = r.hero;
+        r.handle(hero, 4, POTION, "Potion", "potion_resref");
+        let bar = &r.w.interface.quickbars[&hero];
+        assert!(!bar.dirty, "the rebuild cleared it");
+        assert!(bar.instances.contains(&(POTION, "Potion".to_string())));
+    }
+
+    /// 0x006A750F (`UpdateQuickbarUsable` 0x0071D4A0): one step of the usable marks for the controlled creature, its cursor
+    /// moving on from 0 while below the bar's slot count less one, then back to 0.
+    #[test]
+    fn handle_message_set_quickslot_message_0x006a74b0_steps_the_usable_marks() {
+        let mut r = Rig::new();
+        let hero = r.hero;
+        r.set(2, SPELL, "", "");
+        assert!(!r.w.interface.quickbar_cursor.contains_key(&hero));
+        r.handle(hero, 3, SPELL + 1, "", "");
+        assert_eq!(r.w.interface.quickbar_cursor.get(&hero), Some(&1), "two slots: 0 to 1");
+        r.handle(hero, 5, SPELL + 2, "", "");
+        assert_eq!(
+            r.w.interface.quickbar_cursor.get(&hero),
+            Some(&2),
+            "three slots: 1 to 2"
+        );
+        r.handle(hero, 6, SPELL + 3, "", "");
+        assert_eq!(r.w.interface.quickbar_cursor.get(&hero), Some(&3));
+        r.handle(hero, 6, SPELL + 4, "", "");
+        assert_eq!(
+            r.w.interface.quickbar_cursor.get(&hero),
+            Some(&0),
+            "at the count less one: back to 0"
+        );
+    }
+
+    /// 0x006A74F8..0x006A750F follow the set unconditionally: a slot SetQuickslot refuses (above 49, 0x0071F363) still has
+    /// the dirty bar rebuilt and the cursor stepped.
+    #[test]
+    fn handle_message_set_quickslot_message_0x006a74b0_rebuilds_and_steps_after_a_refused_set() {
+        let mut r = Rig::new();
+        let hero = r.hero;
+        assert!(r.w.interface.quickbars[&hero].dirty, "fixture: a new bar is dirty");
+        r.handle(hero, QUICKSLOTS, SPELL, "", "");
+        assert!(r.w.interface.quickbars[&hero].slots.is_empty(), "the slot is refused");
+        assert!(!r.w.interface.quickbars[&hero].dirty, "the bar was rebuilt");
+        assert_eq!(
+            r.w.interface.quickbar_cursor.get(&hero),
+            Some(&1),
+            "an empty bar's cursor counts on"
+        );
+    }
+
+    /// 0x0071F278, 0x00719AB6, 0x0071D4B4: a creature without party data is left as it is: no slot, no bar, no cursor.
+    #[test]
+    fn handle_message_set_quickslot_message_0x006a74b0_leaves_a_creature_without_party_data() {
+        let mut r = Rig::new();
+        let area = r.w.get(r.hero).unwrap().area;
+        let c = r.w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        r.handle(c, 3, SPELL, "", "");
+        assert!(!r.w.interface.quickbars.contains_key(&c));
+        assert!(!r.w.interface.quickbar_cursor.contains_key(&c));
     }
 
     /// The hero and one member active, and one member AVAILABLE (in the pool, out of the active party), all in one area.

@@ -265,8 +265,9 @@ pub use interface::explore_actions::{
 };
 pub use interface::explore_targeting::{ScriptTarget, auto_level_up_party};
 pub use interface::quickbar::{
-    QUICKBARS, QUICKSLOTS, QuickSlot, Quickbar, quickslot_usable, rebuild_movie_quick_slots, set_quickslot,
-    update_quickbar_usable, update_quickbars, update_quickbars_in_client_update,
+    QUICKBARS, QUICKSLOTS, QuickSlot, Quickbar, handle_message_set_quickslot_message, quickslot_usable,
+    rebuild_movie_quick_slots, set_quickslot, update_quickbar_usable, update_quickbars,
+    update_quickbars_in_client_update,
 };
 pub use interface::quickbar::{SavedQuickslot, load_quickbars, save_quickbars};
 pub use interface::sound::{
