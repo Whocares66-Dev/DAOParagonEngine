@@ -1482,13 +1482,18 @@ mod commands_tests {
             assert_eq!(call(&mut w, area, CLEAR_ALL_COMMANDS, &[O(id), I(1)]), [I(0)], "{id}");
             assert_eq!(w.get(id).map(|o| o.commands.len()), before, "{id}");
         }
+        // An id the object array does not hold is no object either.
+        assert_eq!(
+            call(&mut w, area, CLEAR_ALL_COMMANDS, &[O(crate::OBJECT_INVALID), I(1)]),
+            [I(0)]
+        );
     }
 
     /// ClearAllCommands (0x0065BDE0): hard is the int being exactly 1 (`CMP [ESP+8], 1; SETZ` at 0x0065BE3E), so 0 and -1 are
     /// soft clears like 2: a command under way whose step does not give way keeps running, and nothing completes.
     #[test]
     fn clearallcommands_0x0065bde0_is_soft_for_0_and_a_negative_int() {
-        for soft in [0, -1] {
+        for soft in [0, -1, 2] {
             let (mut w, c) = busy(EXECUTE_EFFECT, false);
             assert_eq!(call(&mut w, c, CLEAR_ALL_COMMANDS, &[O(c), I(soft)]), [I(1)]);
             assert_eq!(
