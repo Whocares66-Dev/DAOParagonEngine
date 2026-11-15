@@ -4582,3 +4582,97 @@ fn getfacingfromlocation_0x0065b630_pushes_one_float_and_changes_nothing() {
     assert_eq!(location(&w, &v), l);
     assert_eq!(call(&mut w, c, GET_FACING_FROM_LOCATION, &[v]), first);
 }
+
+/// Sub-action 42 (`Turn` 0x007A6BA0) for a move to `l`: one run of `TurnToward` (0x007A51F0) for `object` facing `facing`
+/// toward the location's way, or `Done` where it has none.
+fn turn_answer(w: &mut World, object: u32, l: &Location, facing: f32) -> crate::TurnRun {
+    match l.turn() {
+        Some(way) => crate::turn_toward_run(&mut Functions::new(w), object, way, facing),
+        None => crate::TurnRun::Done,
+    }
+}
+
+/// `Turn` (0x007A6BA0): the way is the sub-action's vector 0, the location's orientation vector as it is (copied unfiltered by
+/// `MoveToLocationStart` 0x00745630): a tilted one turns toward its ground direction; one made from a facing toward that facing.
+#[test]
+fn turn_0x007a6ba0_turns_toward_the_locations_orientation_vector() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let tilted = oriented(Vec3::new(0.6, 0.0, 1.6));
+    assert_eq!(tilted.turn(), Some(Vec3::new(0.6, 0.0, 1.6)));
+    // (0.6, 0) on the ground is +x, the engine's -90.
+    assert_eq!(turn_answer(&mut w, c, &tilted, -90.0), crate::TurnRun::Done);
+    assert_eq!(turn_answer(&mut w, c, &tilted, 0.0), crate::TurnRun::Turning);
+    let faced = Location {
+        facing: 30.0,
+        orientation: None,
+        ..oriented(Vec3::ZERO)
+    };
+    assert_eq!(faced.turn(), Some(Vec3::from_angle(30.0)));
+    assert_eq!(turn_answer(&mut w, c, &faced, 30.0), crate::TurnRun::Done);
+    assert_eq!(turn_answer(&mut w, c, &faced, 90.0), crate::TurnRun::Turning);
+}
+
+/// `Turn` (0x007A6BA0): a vector of squared length under `TURN_NO_WAY_SQUARED` in three dimensions (`TurnToward`'s compare at
+/// 0x007A521F) is no turn, done at once: the empty orientation of a click's or a follow's move, and a tiny one.
+#[test]
+fn turn_0x007a6ba0_a_vector_of_no_length_is_no_turn() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    for v in [Vec3::ZERO, Vec3::new(1e-4, 0.0, 0.0), Vec3::new(0.0, 1e-4, 1e-4)] {
+        assert!(v.length_squared() < crate::combat::attack::TURN_NO_WAY_SQUARED);
+        assert_eq!(oriented(v).turn(), None, "{v:?}");
+        // TurnToward itself answers done for it, whatever the facing.
+        assert_eq!(
+            crate::turn_toward_run(&mut Functions::new(&mut w), c, v, 123.0),
+            crate::TurnRun::Done
+        );
+    }
+    assert_eq!(Location::empty().turn(), None);
+    assert_eq!(Location::empty().unoriented().turn(), None);
+}
+
+/// `Turn` (0x007A6BA0): a vector straight up has a length (`TurnToward` measures it in three dimensions), so it is a turn:
+/// its ground direction (0, 0) normalized is (1, 0, 0) (`Vector3::Normalized` 0x00451A30), the engine's -90.
+#[test]
+fn turn_0x007a6ba0_a_vector_straight_up_turns_toward_minus_90() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let up = oriented(Vec3::Z);
+    assert_eq!(up.turn(), Some(Vec3::Z));
+    assert_eq!(turn_answer(&mut w, c, &up, -90.0), crate::TurnRun::Done);
+    for facing in [0.0, 90.0, 180.0, -88.0] {
+        assert_eq!(
+            turn_answer(&mut w, c, &up, facing),
+            crate::TurnRun::Turning,
+            "facing {facing}"
+        );
+    }
+    // Any length straight up or down, the same.
+    assert_eq!(
+        oriented(Vec3::new(0.0, 0.0, -0.01)).turn(),
+        Some(Vec3::new(0.0, 0.0, -0.01))
+    );
+}
+
+/// `Turn` (0x007A6BA0) answers `TurnToward`'s (the tail call at 0x007A6BF4): done within `TURN_TOWARD_DONE` of the way,
+/// turning over it, and `TURN_DISABLED` (-8) over it for an owner whose effects' flags have bit 2, which within the degree
+/// is still done.
+#[test]
+fn turn_0x007a6ba0_answers_turn_towards_run() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let east = oriented(Vec3::X);
+    let within = -90.0 + crate::TURN_TOWARD_DONE * 0.5;
+    let over = -90.0 + crate::TURN_TOWARD_DONE * 2.0;
+    assert_eq!(turn_answer(&mut w, c, &east, within), crate::TurnRun::Done);
+    assert_eq!(turn_answer(&mut w, c, &east, over), crate::TurnRun::Turning);
+    // Bit 2 of the effects' flags: movement disabled.
+    w.get_mut(c).unwrap().effects.push(crate::effects::EffectData {
+        flags: 2,
+        ..Default::default()
+    });
+    assert_eq!(turn_answer(&mut w, c, &east, within), crate::TurnRun::Done);
+    assert_eq!(turn_answer(&mut w, c, &east, over), crate::TurnRun::Disabled);
+    assert_eq!(crate::TURN_DISABLED, -8);
+}

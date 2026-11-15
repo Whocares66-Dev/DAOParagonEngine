@@ -562,7 +562,8 @@ mod tests {
             assert_eq!(l.facing, TILTED.normalized().to_angle());
             assert_eq!(c.to_saved().data.vectors, vec![position, TILTED]);
         }
-        // One straight up has no way to turn (sub-action 42's `TurnToward` answers at once), and is kept all the same.
+        // One straight up is kept as it is, and is a turn: `TurnToward` (0x007A51F0) measures its length in three dimensions
+        // (sub-action 42, `Turn` 0x007A6BA0).
         let up = SavedCommand {
             kind: MOVE_TO_LOCATION as u8,
             data: DataArrays {
@@ -572,7 +573,7 @@ mod tests {
             ..SavedCommand::default()
         };
         let c = CommandData::from_saved(&up, AREA, FACING);
-        assert_eq!(c.location.and_then(|l| l.turn()), None);
+        assert_eq!(c.location.and_then(|l| l.turn()), Some(Vec3::Z));
         assert_eq!(c.to_saved().data.vectors, vec![position, Vec3::Z]);
     }
 

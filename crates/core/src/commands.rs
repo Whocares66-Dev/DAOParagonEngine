@@ -133,11 +133,14 @@ impl Location {
         self.orientation.unwrap_or_else(|| Vec3::from_angle(self.facing))
     }
 
-    /// The way sub-action 42 turns to (`Turn` 0x007A6BA0 toward the command's vector 1, `MoveToLocationStart` 0x00745630): its
-    /// orientation vector ([`Self::vector`]); none for one with no x and y, which `TurnToward` 0x007A51F0 answers 1 at once.
+    /// The way sub-action 42 turns to (`CSSubActionHandler::Turn` 0x007A6BA0: `TurnToward(owner, data, vector 0, -1, 1)` at
+    /// 0x007A6BF4, its vector 0 the command's vector 1 that `MoveToLocationStart` 0x00745630 copies in, unfiltered): its
+    /// orientation vector ([`Self::vector`]); none for one whose squared length in three dimensions is under
+    /// [`crate::combat::attack::TURN_NO_WAY_SQUARED`], which `TurnToward` (0x007A51F0, the compare at 0x007A521F) answers 1 at
+    /// once. One straight up has a length, so it turns: its ground direction (0, 0) normalized is (1, 0, 0), the engine's -90.
     pub fn turn(&self) -> Option<Vec3> {
         let v = self.vector();
-        (v.x != 0.0 || v.y != 0.0).then_some(v)
+        (v.length_squared() >= crate::combat::attack::TURN_NO_WAY_SQUARED).then_some(v)
     }
 }
 
