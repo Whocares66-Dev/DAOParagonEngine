@@ -164,6 +164,7 @@ pub(super) fn controls(
     );
     let middle = mode_allows && mouse.pressed(MouseButton::Middle);
     let at = pointer.position();
+    game.pan_cursor = at.map(Into::into);
     let cursor = match (at, windows.single()) {
         (Some(at), Ok(window)) => Some((
             (at * window.scale_factor()).into(),
@@ -198,17 +199,15 @@ pub(super) fn controls(
     else {
         return;
     };
-    let pan = game.pan;
-    let (anchor, from) = *game.grab.get_or_insert((at.into(), pan));
-    let (anchor, from) = (Vec2::from(anchor), from.glam());
+    // The mouse's movement as the inputs 17 and 18 read it (whole pixels, input/bindings.rs), over the window's pixels per
+    // cursor point.
+    let moved = motion.delta.as_ivec2();
+    let scale = windows.single().map_or(1.0, |w| w.scale_factor());
     // Both points unprojected by the camera as it stands: the pan moved since the press moves both alike, so their
     // difference is the grab's whole offset from where the press found the pan.
-    if let (Some(a), Some(b)) = (
-        ground_under(camera, eye, anchor, focus.z),
-        ground_under(camera, eye, at, focus.z),
-    ) {
-        game.pan_wanted = Some((from + (a - b)).core());
-    }
+    game.player_pan_drag(at.into(), [moved.x, moved.y], scale, |p| {
+        ground_under(camera, eye, Vec2::from(p), focus.z).map(|g| g.core())
+    });
 }
 
 /// `OnZoomChanged`'s tutorial event (0x007EE680, past its clamp: 0x007EE6F8..0x007EE733): `TutorialControl::SendEvent(0x429, 0)` on
