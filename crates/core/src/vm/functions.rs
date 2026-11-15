@@ -4095,6 +4095,84 @@ mod script_command_tests {
         machine.stack().to_vec()
     }
 
+    /// Runs `GetEventInteger(event, index)` (0x00650740) with the two cells pushed as given, the event's on top: the run's
+    /// answer and what it leaves on the stack.
+    fn get_event_integer(
+        world: &mut World,
+        event: Value,
+        index: Value,
+    ) -> Result<Vec<Value>, crate::vm::machine::Error> {
+        let script = Arc::new(Script::assemble(
+            "test",
+            vec![
+                Op::Const(index),
+                Op::Const(event),
+                Op::Action {
+                    command: GET_EVENT_INTEGER,
+                    args: 2,
+                },
+                Op::Retn,
+            ],
+        ));
+        let mut machine = Machine::default();
+        machine.run(&script, &mut Functions::new(world))?;
+        Ok(machine.stack().to_vec())
+    }
+
+    fn kept_event(world: &mut World, ints: Vec<i32>) -> Value {
+        let mut e = EventData::new(1);
+        e.ints = ints;
+        let id = world.keep(EngineData::Event(e));
+        Value::Engine(Engine { kind: EVENT, id })
+    }
+
+    /// 0x00650740: the event is popped first (StackPopEngineStructure at 0x0065074F), the index after (StackPopInteger at
+    /// 0x0065076E); a cell of the wrong type at either fails the command, nothing pushed.
+    #[test]
+    fn get_event_integer_0x00650740_pops_the_event_then_the_index() {
+        let mut world = World::default();
+        let e = kept_event(&mut world, vec![5, 6]);
+        assert_eq!(get_event_integer(&mut world, e.clone(), I(1)), Ok(vec![I(6)]));
+        // The two swapped: the top is an int where the event is wanted.
+        assert!(get_event_integer(&mut world, I(1), e.clone()).is_err());
+        // The index not an int.
+        assert!(get_event_integer(&mut world, e, F(1.0)).is_err());
+    }
+
+    /// 0x00650740: the null event answers -1 without GetInteger being called (`OR EAX,-1` at 0x0065077A, `JZ` at 0x0065077F).
+    #[test]
+    fn get_event_integer_0x00650740_answers_minus_one_for_the_null_event() {
+        let mut world = World::default();
+        let null = Value::Engine(Engine {
+            kind: EVENT,
+            id: u64::MAX,
+        });
+        assert_eq!(get_event_integer(&mut world, null.clone(), I(0)), Ok(vec![I(-1)]));
+        assert_eq!(get_event_integer(&mut world, null, I(7)), Ok(vec![I(-1)]));
+    }
+
+    /// 0x00650740: a valid event answers its int at the index (CDataArrays::GetInteger at 0x00650786).
+    #[test]
+    fn get_event_integer_0x00650740_answers_the_events_int_at_the_index() {
+        let mut world = World::default();
+        let e = kept_event(&mut world, vec![-1, 42, 9]);
+        assert_eq!(get_event_integer(&mut world, e.clone(), I(0)), Ok(vec![I(-1)]));
+        assert_eq!(get_event_integer(&mut world, e.clone(), I(1)), Ok(vec![I(42)]));
+        assert_eq!(get_event_integer(&mut world, e, I(2)), Ok(vec![I(9)]));
+    }
+
+    /// 0x00650740 through CDataArrays::GetInteger (0x00A5A220): an index outside a valid event's int list, past its end or
+    /// negative, answers 0, not the null event's -1.
+    #[test]
+    fn get_event_integer_0x00650740_answers_zero_outside_the_list() {
+        let mut world = World::default();
+        let e = kept_event(&mut world, vec![3]);
+        assert_eq!(get_event_integer(&mut world, e.clone(), I(1)), Ok(vec![I(0)]));
+        assert_eq!(get_event_integer(&mut world, e.clone(), I(-1)), Ok(vec![I(0)]));
+        let empty = kept_event(&mut world, Vec::new());
+        assert_eq!(get_event_integer(&mut world, empty, I(0)), Ok(vec![I(0)]));
+    }
+
     /// `ForScript_GetLocalLocation` (0x00702FE0): a local location never set is the default `CScriptLocation` (0x007ABD00, called at
     /// 0x0070301B), whose empty orientation reads back as the facing -90 (GetFacingFromLocation 0x0065B630), not 0.
     #[test]
