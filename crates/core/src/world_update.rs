@@ -326,6 +326,15 @@ mod tests {
     use crate::math::Vec3;
     use crate::world::ObjectType;
 
+    /// `GetCellHeight` (0x00A473A0): an area with no walk grid (`AreaGridMap::Find` null, 0x00A473AF) answers 0 (`FLDZ`
+    /// 0x00A473EA) wherever the point: a host with no level reads every cell as ground at 0.
+    #[test]
+    fn get_cell_height_0x00a473a0_no_walk_grid_answers_0() {
+        for p in [Vec2::new(0.0, 0.0), Vec2::new(12.5, -3.0), Vec2::new(-1e6, 1e6)] {
+            assert_eq!(OpenHost.cell_height(p), 0.0, "{p:?}");
+        }
+    }
+
     fn creature(w: &mut World, tag: &str, level: i32) -> u32 {
         let area = w.get(w.hero()).unwrap().area;
         let id = w.add(ObjectType::Creature, tag, "", area, Vec3::ZERO);

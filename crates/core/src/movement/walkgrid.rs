@@ -3531,6 +3531,67 @@ pub(crate) mod tests {
         })
     }
 
+    /// [`placed`] with cell (row, column) at stored height (row * 3 + column + 1) * 16: r * 3 + c + 1 metres.
+    fn placed_counted() -> WalkGrid {
+        placed((1..=6).map(|i| i * 16).collect())
+    }
+
+    /// `GetCellHeight` (0x00A473A0): a grid of no rows (+0x20 <= 0) or no columns (+0x24 <= 0) answers 0 (0x00A473BB,
+    /// 0x00A473C1), wherever the point.
+    #[test]
+    fn get_cell_height_0x00a473a0_a_grid_of_no_rows_or_columns_answers_0() {
+        for (rows, columns) in [(0, 2), (2, 0), (0, 0)] {
+            let g = heighted(rows, columns, vec![16; 4]);
+            for p in [Vec2::new(0.25, 0.25), Vec2::new(-1.0, -1.0), Vec2::new(0.75, 0.25)] {
+                assert_eq!(g.cell_height(p), 0.0, "{rows} by {columns} at {p:?}");
+            }
+        }
+    }
+
+    /// `GetCellHeight` (0x00A473A0): the row from y (`RowOfPoint` 0x00A49410, CALL 0x00A473CC), the column from x
+    /// (`ColumnOfPoint` 0x00A49440, CALL 0x00A473D6), the cell's stored height times the unit (`CellHeight` 0x00A492D0); and
+    /// `GetGridHeightAt` (0x0073DE20) answers the same.
+    #[test]
+    fn get_cell_height_0x00a473a0_reads_the_cell_by_row_from_y_and_column_from_x() {
+        let g = placed_counted();
+        for (p, want) in [
+            (Vec2::new(100.0, 10.0), 1.0),
+            (Vec2::new(100.9, 10.0), 3.0),
+            (Vec2::new(100.0, 10.4), 4.0),
+            (Vec2::new(100.9, 10.4), 6.0),
+        ] {
+            assert_eq!(g.cell_height(p), want, "{p:?}");
+            assert_eq!(g.grid_height_at(p), want, "{p:?}");
+        }
+    }
+
+    /// `RowOfPoint` and `ColumnOfPoint` (0x00A49410, 0x00A49440) round: trunc((v - padding - base) / cell + 0.5). With a
+    /// base of 100 and a padding of 0.125, column 1 starts at 100.375, not 100.5: 100.4 and 100.375 read column 1, 100.37
+    /// column 0; a point below the base reads the first row and column, not 0.
+    #[test]
+    fn get_cell_height_0x00a473a0_finds_the_cell_by_the_rounded_index() {
+        let g = placed_counted();
+        assert_eq!(g.cell_height(Vec2::new(100.4, 10.0)), 2.0);
+        assert_eq!(g.cell_height(Vec2::new(100.375, 10.0)), 2.0);
+        assert_eq!(g.cell_height(Vec2::new(100.37, 10.0)), 1.0);
+        assert_eq!(g.cell_height(Vec2::new(100.0, 10.4)), 4.0, "row 1 from 10.375");
+        assert_eq!(g.cell_height(Vec2::new(90.0, 0.0)), 1.0);
+        assert_eq!(g.cell_height(Vec2::new(90.0, 10.4)), 4.0);
+    }
+
+    /// `CellHeight` (0x00A492D0) from `GetCellHeight` (0x00A473DF): a point past the far edge, column 3 from 101.375 or row 2
+    /// from 10.875, reads 0 (0x00A492E6..0x00A492F9), not the last cell; so does a grid with no heights (0x00A492DD).
+    #[test]
+    fn get_cell_height_0x00a473a0_past_the_far_edge_or_without_heights_answers_0() {
+        let g = placed_counted();
+        assert_eq!(g.cell_height(Vec2::new(101.3, 10.0)), 3.0, "the last column");
+        assert_eq!(g.cell_height(Vec2::new(101.4, 10.0)), 0.0);
+        assert_eq!(g.cell_height(Vec2::new(100.0, 10.9)), 0.0);
+        assert_eq!(g.cell_height(Vec2::new(500.0, 500.0)), 0.0);
+        let bare = placed(Vec::new());
+        assert_eq!(bare.cell_height(Vec2::new(100.0, 10.0)), 0.0);
+    }
+
     /// `CellPosition` (0x00A49B70): a cell off the grid (row at or past the rows, column at or past the columns, either
     /// negative) answers the grid's base point as copied in first (0x00A49B76-0x00A49B8D), its z the base's own (+0x8).
     #[test]
