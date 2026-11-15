@@ -91,18 +91,19 @@ fn respects_hold_position(data: Option<&dyn crate::world::game::Data>, kind: i32
 }
 
 /// `CSSubActionHandler::MoveBlockedByHoldPosition` (0x007A2AE0): a creature whose effects disable movement
-/// (`GetEffectsFlags` & 1), or one in the party (+0x4F8) with the party's HoldPositions set (+0xA4) whose current command
-/// is not the player's (+0x10 clear) and whose type respects hold position (commands.gda). The drive (0x007A8C20) and the
-/// move update's answer ([`filter_move_result`]) ask it.
+/// (`GetEffectsFlags` & 1), or one in the party (+0x4F8) with a party (`GetParty` 0x006A2CC0 non-zero, the JZ at
+/// 0x007A2B2A) whose HoldPositions is set (+0xA4), whose current command is not the player's (+0x10 clear) and whose type
+/// respects hold position (commands.gda). The drive (0x007A8C20) and the move update's answer ([`filter_move_result`])
+/// ask it.
 pub fn move_blocked_by_hold_position(world: &World, data: Option<&dyn crate::world::game::Data>, object: u32) -> bool {
-    if crate::effects::effects_flags(world, data, object) & 1 != 0 {
+    if crate::effects::effects_flags(world, data, object) & crate::combat::attack::FLAG_MOVEMENT_DISABLED != 0 {
         return true;
     }
     let Some(command) = world.get(object).and_then(|o| o.current.as_ref()) else {
         return false;
     };
     !command.player_issued
-        && crate::party::in_party(world, object)
+        && crate::party::is_active_party_member(world, object)
         && world.party_state.hold
         && respects_hold_position(data, command.kind)
 }
@@ -1768,6 +1769,145 @@ mod filter_move_result_tests {
         assert_eq!(filter(&w, c, 1), 1);
         assert_eq!(filter(&w, c, FAILED), FAILED);
         assert_eq!(filter(&w, c, 3), 3);
+    }
+}
+
+/// `CSSubActionHandler::MoveBlockedByHoldPosition` (0x007A2AE0): a creature whose effects disable movement is held; else a
+/// party member of an existing party with HoldPositions set, running its own command of a type that respects it.
+#[cfg(test)]
+mod move_blocked_by_hold_position_tests {
+    use super::{TABLE_COMMANDS, move_blocked_by_hold_position};
+    use crate::combat::attack::FLAG_MOVEMENT_DISABLED;
+    use crate::commands::WAIT;
+    use crate::effects::EffectData;
+    use crate::math::Vec3;
+    use crate::test_support::{creature, world};
+    use crate::{CommandData, MOVE_TO_LOCATION, World};
+
+    /// commands.gda whose `RespectHoldPosition` is 1 for a move to a location and 0 for a wait.
+    struct Rows;
+
+    impl crate::world::game::Data for Rows {
+        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+            if table != TABLE_COMMANDS || column != "RespectHoldPosition" {
+                return None;
+            }
+            match row {
+                MOVE_TO_LOCATION => Some(1),
+                WAIT => Some(0),
+                _ => None,
+            }
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+    }
+
+    /// An ACTIVE party member running its own move to a location, the party's HoldPositions set: held.
+    fn held() -> (World, u32) {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        crate::party::set_follower_state(&mut w, c, crate::party::ACTIVE);
+        w.add_command(
+            c,
+            CommandData {
+                kind: MOVE_TO_LOCATION,
+                ..CommandData::default()
+            },
+        );
+        w.start_next(c);
+        w.party_state.hold = true;
+        (w, c)
+    }
+
+    fn blocked(w: &World, c: u32) -> bool {
+        move_blocked_by_hold_position(w, Some(&Rows), c)
+    }
+
+    fn disable_movement(w: &mut World, c: u32) {
+        w.get_mut(c).unwrap().effects.push(EffectData {
+            flags: FLAG_MOVEMENT_DISABLED,
+            ..EffectData::default()
+        });
+    }
+
+    /// 0x007A2AE8-0x007A2AF1: effects disabling movement answer true before anything else is asked: a creature out of the
+    /// party, with no command, no hold and no table.
+    #[test]
+    fn move_blocked_by_hold_position_0x007a2ae0_is_true_for_movement_disabled_by_effects() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        assert!(!move_blocked_by_hold_position(&w, None, c));
+        disable_movement(&mut w, c);
+        assert!(move_blocked_by_hold_position(&w, None, c));
+    }
+
+    /// 0x007A2AE8: an effect whose flags lack the movement bit does not block.
+    #[test]
+    fn move_blocked_by_hold_position_0x007a2ae0_ignores_other_effect_flags() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        w.get_mut(c).unwrap().effects.push(EffectData {
+            flags: crate::effects::FLAG_DISABLE_COMBAT,
+            ..EffectData::default()
+        });
+        assert!(!blocked(&w, c));
+    }
+
+    /// 0x007A2B01: with no current command, a party member under HoldPositions is not held.
+    #[test]
+    fn move_blocked_by_hold_position_0x007a2ae0_is_false_with_no_current_command() {
+        let (mut w, c) = held();
+        assert!(blocked(&w, c));
+        w.get_mut(c).unwrap().current = None;
+        assert!(!blocked(&w, c));
+    }
+
+    /// 0x007A2B0C-0x007A2B10: the player's own order (+0x10 set) is not held.
+    #[test]
+    fn move_blocked_by_hold_position_0x007a2ae0_is_false_for_the_players_order() {
+        let (mut w, c) = held();
+        w.get_mut(c).unwrap().current.as_mut().unwrap().player_issued = true;
+        assert!(!blocked(&w, c));
+    }
+
+    /// 0x007A2B12-0x007A2B1F: a creature out of the party (+0x4F8 clear) is not held.
+    #[test]
+    fn move_blocked_by_hold_position_0x007a2ae0_is_false_out_of_the_party() {
+        let (mut w, c) = held();
+        crate::party::set_follower_state(&mut w, c, crate::party::AVAILABLE);
+        assert!(!blocked(&w, c));
+    }
+
+    /// 0x007A2B21-0x007A2B2A: with no party (`GetParty` 0) nobody is held, though the hold flag stays set.
+    #[test]
+    fn move_blocked_by_hold_position_0x007a2ae0_is_false_with_no_party() {
+        let (mut w, c) = held();
+        let party = w.party();
+        w.destroy(party);
+        assert!(w.party_state.hold);
+        assert!(!blocked(&w, c));
+    }
+
+    /// 0x007A2B33-0x007A2B42: with the party's HoldPositions (+0xA4) clear, a party member is not held.
+    #[test]
+    fn move_blocked_by_hold_position_0x007a2ae0_is_false_with_hold_off() {
+        let (mut w, c) = held();
+        w.party_state.hold = false;
+        assert!(!blocked(&w, c));
+    }
+
+    /// 0x007A2B44-0x007A2B56: the command type's `RespectHoldPosition` decides the rest: 1 held, 0 not, no table not.
+    #[test]
+    fn move_blocked_by_hold_position_0x007a2ae0_follows_the_types_respect_hold_position() {
+        let (mut w, c) = held();
+        assert!(blocked(&w, c));
+        assert!(!move_blocked_by_hold_position(&w, None, c));
+        w.get_mut(c).unwrap().current.as_mut().unwrap().kind = WAIT;
+        assert!(!blocked(&w, c));
     }
 }
 
