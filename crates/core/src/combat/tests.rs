@@ -6916,7 +6916,10 @@ mod for_script_is_object_hostile_tests {
         assert!(!hostile_to(&w, a, b));
         set_override(&mut w, a, 1);
         set_override(&mut w, b, 1);
-        assert!(!hostile_to(&w, a, b), "the overrides are not read within one group");
+        assert!(
+            !hostile_to(&w, a, b),
+            "one group goes to the table (0x0064B94A), whose row holds no group hostile to itself"
+        );
     }
 
     /// 0x0064B938..0x0064B95F: different groups and either side overridden (+0x3B8 == 1): hostile only where either's
