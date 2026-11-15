@@ -239,8 +239,8 @@ pub(super) fn remove_effect_tail(world: &mut World, holder: u32, e: &EffectData)
 /// `SEffectsHolder::ApplyAllEffects` (0x007A17D0, holder slot 0x14) on a holder, with the events byte (+4) set to the argument
 /// for the call (0x007A17DA) and 1 after (0x007A17E9): `EffectsManager::ApplyAllEffects` (0x007A1650) walks every effect
 /// the list holds (`ForEachMatchingEffect` with no matcher) with `EffectsManager::ApplyEffect` (0x007A0E30) as the callback
-/// ([`apply_listed_effect`]), then runs holder slot 0x34 (`MarkEffectsDirty` 0x0069EB30, which Paragon's reads of the list make
-/// unnecessary). Every caller in the exe passes 0, the events off: no APPLY_EFFECT is raised again (`RaiseApplyEffect`
+/// ([`apply_listed_effect`]), then runs holder slot 0x34 once, whatever the walk did (CALL EAX at 0x007A16C5:
+/// `CCCreature::MarkEffectsDirty` 0x0069EB30, the creature's effects-dirty byte). Every caller in the exe passes 0, the events off: no APPLY_EFFECT is raised again (`RaiseApplyEffect`
 /// 0x0079FE90 tests the byte at 0x0079FEB2) and the sync animation's slot 0x70 is not called (0x007A129E).
 /// The callers' calls, as ported: an object shown (party.rs `set_visible`, CALL at 0x0069AA02) and activated ([`resume_effects`],
 /// 0x006978FE), through [`apply_requested_effects`]; an item equipped outside the weapon slots
@@ -257,6 +257,7 @@ pub(crate) fn apply_all_effects(f: &mut Functions<'_>, holder: u32, events: bool
         super::manager::Callback::Apply,
         events,
     );
+    crate::creature_update::mark_effects_dirty(f.world, holder); // the holder's slot 0x34 (CALL EAX at 0x007A16C5)
 }
 
 /// The effects asked of a holder as a whole since the host last drained them ([`World::effects_requests`]), in the order asked:

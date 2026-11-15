@@ -4437,6 +4437,49 @@ fn applying_all_effects_leaves_an_invalid_effect_as_it_is() {
     assert_eq!(f.world.get(keeper).unwrap().effects, vec![stale]);
 }
 
+/// `EffectsManager::ApplyAllEffects` (0x007A1650): `ApplyEffect` answers 0 or 3 for a listed effect, never the drop (1), so
+/// the walk (0x0079F5D0) takes none off: a scripted effect, a native one (alpha) and a visual effect all stay listed, in order.
+#[test]
+fn apply_all_effects_0x007a1650_keeps_every_effect_listed() {
+    let mut world = World::default();
+    let c = creature(&mut world, "keeper");
+    let mut vfx = held(TYPE_VISUAL_EFFECT, DURATION_PERMANENT, 0, c, 3);
+    vfx.ints = vec![77];
+    world.get_mut(c).unwrap().effects = vec![
+        held(1014, DURATION_PERMANENT, 0, c, 1),
+        held(10, DURATION_PERMANENT, 0, c, 2),
+        vfx,
+    ];
+    apply_all_logged(&mut world, c, false);
+    let listed: Vec<(i32, bool)> = world
+        .get(c)
+        .unwrap()
+        .effects
+        .iter()
+        .map(|e| (e.id, e.invalid))
+        .collect();
+    assert_eq!(listed, [(1, false), (2, false), (3, false)]);
+}
+
+/// After its walk `ApplyAllEffects` runs the holder's slot 0x34 once, whatever the walk did (CALL EAX at 0x007A16C5): a
+/// creature's effects are marked dirty (`CCCreature::MarkEffectsDirty` 0x0069EB30), one with no effect listed too.
+#[test]
+fn apply_all_effects_0x007a1650_marks_the_holders_effects_dirty() {
+    let mut world = World::default();
+    let bare = creature(&mut world, "keeper");
+    let holding = creature(&mut world, "keeper");
+    world
+        .get_mut(holding)
+        .unwrap()
+        .effects
+        .push(held(1014, DURATION_PERMANENT, 0, holding, 1));
+    for c in [bare, holding] {
+        world.get_mut(c).unwrap().creature.timers.effects_dirty = false;
+        apply_all_logged(&mut world, c, false);
+        assert!(world.get(c).unwrap().creature.timers.effects_dirty, "creature {c}");
+    }
+}
+
 /// `ApplyVisualEffect` (0x007A00A0): a visual made (+0x74 not -1) is not made again, a stopped one is (`RemoveVisualEffect`
 /// 0x007A0150 put the handle back to -1), so the round trip of a hide (`SEffectsHolder::RemoveAllEffects` 0x007A1710) and a show
 /// (0x007A17D0) starts the visual once.
