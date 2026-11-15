@@ -179,11 +179,12 @@ pub fn restore_tactics(world: &mut World, o: u32, t: TacticsData) -> bool {
         .map(|(i, e)| (i as i32 + 1, e))
         .collect();
     c.tactic_presets = t.presets;
-    // The saved custom lists fill the rows the object has, for the fewer of the two (0x007AFDE0): the engine's three slots
-    // stay, one a save lacks as built, one past them dropped.
-    let mut custom = t.custom;
-    custom.resize(CUSTOM_SLOTS, vec![Tactic::default(); c.tactics.len()]);
-    c.tactic_custom = custom;
+    // The saved custom lists fill the slots the object has, for the fewer of the two (0x007AFDE0): each slot read takes the
+    // saved list's length (`ReadEntriesFromSave` 0x007AF420, `ResizeEntries` 0x007AF2E0 of that slot alone), one a save lacks
+    // stays as built, its rows untouched by the main list's resize, one past them is dropped.
+    for (slot, saved) in c.tactic_custom.iter_mut().zip(t.custom) {
+        *slot = saved;
+    }
     true
 }
 
@@ -835,6 +836,109 @@ mod tests {
         assert_eq!(tactics_of(&w, c), None);
         crate::party::restore_follower_state(&mut w, c, 2);
         assert_eq!(tactics_of(&w, c), Some(new_object()));
+    }
+
+    /// A save's tactics as `PartyTactics::Load` (0x007AFBF0) reads them, the fields given over a plain record.
+    fn saved(f: impl FnOnce(&mut TacticsData)) -> TacticsData {
+        let mut t = TacticsData {
+            enabled: true,
+            preset_type: 1,
+            entries: vec![row(5)],
+            custom: vec![vec![row(5)]; 3],
+            ..TacticsData::default()
+        };
+        f(&mut t);
+        t
+    }
+
+    /// `PartyTactics::Load` (0x007AFBF0): the enabled byte (0x41B7, set as byte != 0 at 0x007AFC4D) switches the party AI.
+    #[test]
+    fn party_tactics_load_0x007afbf0_sets_the_enabled_switch() {
+        let mut w = World::default();
+        let c = follower(&mut w);
+        assert!(restore_tactics(&mut w, c, saved(|t| t.enabled = false)));
+        assert!(!tactics_of(&w, c).unwrap().enabled);
+        assert!(!crate::party_ai(&w, c));
+        assert!(restore_tactics(&mut w, c, saved(|t| t.enabled = true)));
+        assert!(crate::party_ai(&w, c));
+    }
+
+    /// Dirty (0x41C0), PresetType (0x41C1) and PresetIndex (0x41C2) take the saved values (0x007AFC99, 0x007AFCCC, 0x007AFCFF).
+    #[test]
+    fn party_tactics_load_0x007afbf0_takes_dirty_and_the_preset_in_use() {
+        let mut w = World::default();
+        let c = follower(&mut w);
+        assert!(restore_tactics(
+            &mut w,
+            c,
+            saved(|t| {
+                t.dirty = true;
+                t.preset_type = 2;
+                t.preset_index = 3;
+            })
+        ));
+        let t = tactics_of(&w, c).unwrap();
+        assert_eq!((t.dirty, t.preset_type, t.preset_index), (true, 2, 3));
+    }
+
+    /// The preset id list (0x41C3) is resized to the saved count and takes its ids in order (0x007AFD42, 0x007AFD8E): a
+    /// shorter saved list leaves none of the earlier ids.
+    #[test]
+    fn party_tactics_load_0x007afbf0_takes_the_saved_preset_ids() {
+        let mut w = World::default();
+        let c = follower(&mut w);
+        assert!(restore_tactics(&mut w, c, saved(|t| t.presets = vec![4, 8, 15])));
+        assert_eq!(tactics_of(&w, c).unwrap().presets, [4, 8, 15]);
+        assert!(restore_tactics(&mut w, c, saved(|t| t.presets = vec![16])));
+        assert_eq!(tactics_of(&w, c).unwrap().presets, [16]);
+    }
+
+    /// The main entries are the saved ones at their count (`ReadEntriesFromSave` 0x007AFE72, `ResizeEntries` 0x007AF471):
+    /// earlier rows are replaced, not merged.
+    #[test]
+    fn party_tactics_load_0x007afbf0_replaces_the_main_entries() {
+        let mut w = World::default();
+        let c = with_rows(&mut w, &[row(1), row(2), row(3)]);
+        assert!(restore_tactics(&mut w, c, saved(|t| t.entries = vec![row(9), row(8)])));
+        assert_eq!(tactics_of(&w, c).unwrap().entries, [row(9), row(8)]);
+        assert_eq!(call(&mut w, c, GET_NUM_TACTICS, &[O(c)]), [I(2)]);
+        assert_eq!(call(&mut w, c, GET_TACTIC_COMMAND, &[O(c), I(3)]), [I(0)]);
+    }
+
+    /// The saved custom lists fill the slots for the fewer of the two counts (0x007AFDDE-0x007AFE06), each slot taking its
+    /// saved list's length (0x007AFE52); lists past the three slots are dropped.
+    #[test]
+    fn party_tactics_load_0x007afbf0_fills_the_custom_slots_at_their_saved_lengths() {
+        let mut w = World::default();
+        let c = follower(&mut w);
+        let lists = vec![
+            vec![row(1)],
+            vec![row(2), row(3)],
+            vec![row(4); 6],
+            vec![row(7)],
+            vec![row(8)],
+        ];
+        assert!(restore_tactics(&mut w, c, saved(|t| t.custom = lists.clone())));
+        assert_eq!(tactics_of(&w, c).unwrap().custom, lists[..3]);
+    }
+
+    /// A custom slot the save lacks keeps the rows it was built with, four fresh rows (`TACTICS_AT_FIRST`): `ResizeEntries`
+    /// (0x007AF2E0) of the main list resizes that list alone, whatever its saved length.
+    #[test]
+    fn party_tactics_load_0x007afbf0_keeps_a_slot_the_save_lacks_as_built() {
+        let mut w = World::default();
+        let c = follower(&mut w);
+        assert!(restore_tactics(
+            &mut w,
+            c,
+            saved(|t| {
+                t.entries = vec![row(5), row(6)];
+                t.custom = vec![vec![row(1)]];
+            })
+        ));
+        let custom = tactics_of(&w, c).unwrap().custom;
+        let built = vec![Tactic::default(); TACTICS_AT_FIRST as usize];
+        assert_eq!(custom, [vec![row(1)], built.clone(), built]);
     }
 
     /// A negative n is unsigned past the row count (0x007AF31F) and past the vector's maximum size: nothing is deleted,
