@@ -15,7 +15,8 @@
 //!   given no visual (id -1). Otherwise, for a row with a `VFX`, the shown one is taken off and this one put on the outer item.
 //!   `ApplyLastOnHitPropertyVfx` shows the LAST on-hit property of the list, then, if none, the first rune's that has one.
 //! - The exe sets the holder's keep byte (+0x75) while it removes an item's own effects here, which leaves an ended effect on the
-//!   list; Paragon's one model of an ended effect takes it off at once (effects/manager.rs), nothing reads the difference.
+//!   list; Paragon's one model of an ended effect takes it off at once (effects/manager.rs). What the byte still decides is the
+//!   picture's stop, at once with no cessation played (`RemoveVisualEffect` 0x007A0150): `RemovePropertyEffects` sets it.
 //!
 //! The item's virtual slot +0x64 that `ApplyProperty`, `ApplyProperties` and the removals end with is a bare `RET` for a `CCItem`
 //! (its vftable 0x00B1C61C holds `Stub::NoOp`, 0x005BDCF0, at +0x64): nothing is left to do here.
@@ -640,6 +641,37 @@ mod tests {
         f.remove_property_effects(item, hero, 0);
         assert!(!ids(f.world, item).contains(&on_hit));
         assert_eq!(f.world.pictures.stops, [(item, on_hit, true)]);
+    }
+
+    /// The visual kept at the index (+0x6CC) comes off the item's own holder by its id, the protected ones too (PUSH 1 at
+    /// 0x00757DFA): the passive property's visual is of duration type 4 and goes.
+    #[test]
+    fn remove_property_effects_takes_the_visual_off_the_item_protected_too() {
+        let mut w = World::default();
+        let (hero, item) = kept(&mut w);
+        let data = Tables;
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&data);
+        f.apply_passive_property_vfx(item, item, 1, 12);
+        let passive = f.property_vfx_id(item, 1);
+        assert_eq!(f.world.get(item).unwrap().effects[0].duration_type, DURATION_EQUIPPED);
+        f.remove_property_effects(item, hero, 1);
+        assert!(!ids(f.world, item).contains(&passive));
+    }
+
+    /// The keep byte (+0x75) is 0 again after (0x00757E0D): a visual taken off the item later plays its cessation.
+    #[test]
+    fn remove_property_effects_leaves_the_keep_byte_off() {
+        let mut w = World::default();
+        let (hero, item) = kept(&mut w);
+        let data = Tables;
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&data);
+        let (_, passive) = shown_both(&mut f, item);
+        f.remove_property_effects(item, hero, 0);
+        f.world.pictures.stops.clear();
+        f.remove_effect(item, passive);
+        assert_eq!(f.world.pictures.stops, [(item, passive, false)]);
     }
 
     /// The item's other visual, another property's, stays on it.
