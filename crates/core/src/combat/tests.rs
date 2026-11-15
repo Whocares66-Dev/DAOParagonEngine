@@ -3549,6 +3549,102 @@ fn unforced_a_dead_pooled_creature_gets_no_bag() {
     assert_eq!(bags(&w), 0);
 }
 
+/// `ScriptCommand::SPAWNBODYBAG` (0x0065E3A0): the object popped first, then bForce; a dead creature with loot gets its bag
+/// (`ForScript_SpawnBodyBag` called at 0x0065E40A), and the handler pushes nothing.
+#[test]
+fn spawn_body_bag_0x0065e3a0_pops_the_object_then_bforce() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    item(&mut w, c, true);
+    w.set_dead_for_test(c, true);
+    assert!(call(&mut w, c, SPAWN_BODY_BAG, &[O(c), I(0)]).is_empty());
+    assert_ne!(body_bag_of(&w, c), None);
+    assert_eq!(bags(&w), 1);
+}
+
+/// Runs SpawnBodyBag with the object alone as its one argument, over `under` already on the stack; the stack it leaves.
+fn spawn_one_argument(w: &mut World, c: u32, under: Value) -> Vec<Value> {
+    let ops = vec![
+        Op::Const(under),
+        Op::Const(O(c)),
+        Op::Action {
+            command: SPAWN_BODY_BAG,
+            args: 1,
+        },
+        Op::Retn,
+    ];
+    let script = Arc::new(Script::assemble("test", ops));
+    let mut machine = Machine::default();
+    machine.caller = c;
+    machine.run(&script, &mut Functions::new(w)).unwrap();
+    machine.stack().to_vec()
+}
+
+fn body_bag_of(w: &World, c: u32) -> Option<u32> {
+    w.get(c).unwrap().state.get("body_bag").map(|&b| b as u32)
+}
+
+/// 0x0065E3D1 `CMP argc,1 / JLE`: with one argument bForce is not popped and stays 0 (0x0065E3B5). The cell under the object
+/// is left on the stack, not read as bForce: a living creature gets no bag, a dead one with loot still gets one.
+#[test]
+fn spawn_body_bag_0x0065e3a0_with_one_argument_is_unforced() {
+    let mut w = World::default();
+    let living = creature(&mut w);
+    item(&mut w, living, true);
+    assert_eq!(spawn_one_argument(&mut w, living, I(1)), [I(1)]);
+    assert_eq!(body_bag_of(&w, living), None);
+    assert_eq!(bags(&w), 0);
+    let dead = creature(&mut w);
+    item(&mut w, dead, true);
+    w.set_dead_for_test(dead, true);
+    assert_eq!(spawn_one_argument(&mut w, dead, I(0)), [I(0)]);
+    assert_ne!(body_bag_of(&w, dead), None);
+}
+
+/// `SETNZ` at 0x0065E404: any nonzero bForce forces the bag, 2 and -1 as well as 1.
+#[test]
+fn spawn_body_bag_0x0065e3a0_takes_any_nonzero_bforce_as_forced() {
+    let mut w = World::default();
+    let a = creature(&mut w);
+    assert_ne!(spawn(&mut w, a, 2), None);
+    let b = creature(&mut w);
+    assert_ne!(spawn(&mut w, b, -1), None);
+    assert_eq!(bags(&w), 2);
+}
+
+/// `GetCreatureById` (0x005D58C0) answers null for anything not a creature (`JZ` at 0x0065E3FD): forced or not, a placeable
+/// gets no bag and is left as it was.
+#[test]
+fn spawn_body_bag_0x0065e3a0_ignores_an_object_not_a_creature() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let area = w.get(c).unwrap().area;
+    let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+    let before = w.get(p).unwrap().state.clone();
+    assert!(call(&mut w, c, SPAWN_BODY_BAG, &[O(p), I(1)]).is_empty());
+    assert_eq!(w.get(p).unwrap().state, before);
+    assert_eq!(bags(&w), 0);
+}
+
+/// No object: nothing is done, nothing pushed, and the script runs on (0 at 0x0065E40F, not the -639 of a failed pop).
+#[test]
+fn spawn_body_bag_0x0065e3a0_does_nothing_for_no_object() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    assert!(call(&mut w, c, SPAWN_BODY_BAG, &[O(OBJECT_INVALID), I(1)]).is_empty());
+    assert_eq!(bags(&w), 0);
+}
+
+/// The handler pushes nothing whatever happens (0x0065E40F-0x0065E414): forced on a living creature, a bag and an empty stack.
+#[test]
+fn spawn_body_bag_0x0065e3a0_pushes_nothing() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    assert!(call(&mut w, c, SPAWN_BODY_BAG, &[O(c), I(1)]).is_empty());
+    assert_ne!(body_bag_of(&w, c), None);
+    assert!(call(&mut w, c, SPAWN_BODY_BAG, &[O(c), I(0)]).is_empty());
+}
+
 /// The new bag: a placeable `gen_ip_bodybag` in the creature's area at its place, its orientation vector copied as it is
 /// (`SetOrientation` 0x00694CE0), plot, interactive, a body bag, named as the creature; each linked to the other.
 #[test]
