@@ -2066,6 +2066,145 @@ mod tests {
         (a.to_owned(), b.to_owned())
     }
 
+    /// Runs SetTournamentScoreboardEntry with `cells` as its four arguments (the first on top, as the compiler pushes them):
+    /// whether the command succeeded and the stack left.
+    fn set_tournament(w: &mut crate::World, cells: &[Value]) -> (bool, Vec<Value>) {
+        use crate::vm::commands::SET_TOURNAMENT_SCOREBOARD_ENTRY;
+        use crate::{Functions, Machine, Op, Script};
+        let mut ops: Vec<Op> = cells.iter().rev().cloned().map(Op::Const).collect();
+        ops.push(Op::Action {
+            command: SET_TOURNAMENT_SCOREBOARD_ENTRY,
+            args: 4,
+        });
+        ops.push(Op::Retn);
+        let script = std::sync::Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        let ran = machine.run(&script, &mut Functions::new(w)).is_ok();
+        (ran, machine.stack().to_vec())
+    }
+
+    fn entry(name: &str, flag: bool, is_player: bool) -> crate::interface::BracketEntry {
+        crate::interface::BracketEntry {
+            name: name.to_owned(),
+            flag,
+            is_player,
+        }
+    }
+
+    fn st(text: &str) -> Value {
+        Value::String(text.into())
+    }
+
+    fn all_empty(w: &crate::World) -> bool {
+        w.interface
+            .tournament_scoreboard
+            .iter()
+            .all(|e| *e == crate::interface::BracketEntry::default())
+    }
+
+    /// `ScriptCommand::SETTOURNAMENTSCOREBOARDENTRY` 0x006634B0 pops the id (0x006634F1), the name (0x00663516), then the
+    /// defeated flag (0x00663549) and the is-player flag (0x00663565), handed in that order to
+    /// `ForScript_SetTournamentScoreboardEntry` (0x0072B690); it answers nothing.
+    #[test]
+    fn set_tournament_scoreboard_entry_0x006634b0_pops_id_name_flag_then_is_player() {
+        let mut w = crate::World::default();
+        let (ran, stack) = set_tournament(&mut w, &[I(3), st("Knight"), I(1), I(0)]);
+        assert!(ran);
+        assert!(stack.is_empty());
+        assert_eq!(w.interface.tournament_scoreboard[3], entry("Knight", true, false));
+        let (ran, _) = set_tournament(&mut w, &[I(4), st("Hero"), I(0), I(1)]);
+        assert!(ran);
+        assert_eq!(w.interface.tournament_scoreboard[4], entry("Hero", false, true));
+    }
+
+    /// Both flags are any non-zero (`SETNZ` at 0x00663590 and 0x00663598): a negative or large int is true, 0 alone false.
+    #[test]
+    fn set_tournament_scoreboard_entry_0x006634b0_flags_are_any_non_zero() {
+        let mut w = crate::World::default();
+        for (value, set) in [(0, false), (1, true), (-1, true), (7, true), (i32::MIN, true)] {
+            let (ran, _) = set_tournament(&mut w, &[I(0), st("a"), I(value), I(value)]);
+            assert!(ran);
+            assert_eq!(
+                w.interface.tournament_scoreboard[0],
+                entry("a", set, set),
+                "flags of {value}"
+            );
+        }
+    }
+
+    /// The id is bounded unsigned against 15 (`CMP EDI,0xF / JNC` at 0x0072B695): 0 and 14 are slots; 15, a larger id and a
+    /// negative one write nothing, and the command still succeeds.
+    #[test]
+    fn set_tournament_scoreboard_entry_0x006634b0_ids_0_to_14_alone_are_slots() {
+        use crate::interface::TOURNAMENT_SLOTS;
+        let last = i32::try_from(TOURNAMENT_SLOTS).expect("a small count") - 1;
+        let mut w = crate::World::default();
+        for id in [last + 1, 1000, -1, i32::MIN] {
+            let (ran, stack) = set_tournament(&mut w, &[I(id), st("out"), I(1), I(1)]);
+            assert!(ran, "an id of {id} does not fail the command");
+            assert!(stack.is_empty());
+            assert!(all_empty(&w), "an id of {id} writes nothing");
+        }
+        assert_eq!(w.interface.tournament_scoreboard.len(), TOURNAMENT_SLOTS);
+        set_tournament(&mut w, &[I(0), st("first"), I(0), I(0)]);
+        set_tournament(&mut w, &[I(last), st("last"), I(1), I(0)]);
+        assert_eq!(w.interface.tournament_scoreboard[0], entry("first", false, false));
+        assert_eq!(
+            w.interface.tournament_scoreboard[TOURNAMENT_SLOTS - 1],
+            entry("last", true, false)
+        );
+    }
+
+    /// An id cell that is no int fails the command (-639: `JZ` at 0x006634F8 to 0x0066352C) before anything is written.
+    #[test]
+    fn set_tournament_scoreboard_entry_0x006634b0_an_id_that_is_no_int_fails() {
+        let mut w = crate::World::default();
+        let (ran, _) = set_tournament(&mut w, &[st("2"), st("a"), I(1), I(1)]);
+        assert!(!ran);
+        assert!(all_empty(&w));
+    }
+
+    /// A name cell that is no string fails the command (-639: `JNZ` at 0x0066351D not taken), the slot unwritten.
+    #[test]
+    fn set_tournament_scoreboard_entry_0x006634b0_a_name_that_is_no_string_fails() {
+        let mut w = crate::World::default();
+        let (ran, _) = set_tournament(&mut w, &[I(2), I(5), I(1), I(1)]);
+        assert!(!ran);
+        assert!(all_empty(&w));
+    }
+
+    /// A flag cell that is no int, either of them, fails the command (-639: `JZ` at 0x00663550 and 0x0066356C), the slot
+    /// unwritten.
+    #[test]
+    fn set_tournament_scoreboard_entry_0x006634b0_a_flag_that_is_no_int_fails() {
+        let mut w = crate::World::default();
+        let (ran, _) = set_tournament(&mut w, &[I(2), st("a"), st("x"), I(1)]);
+        assert!(!ran);
+        assert!(all_empty(&w));
+        let (ran, _) = set_tournament(&mut w, &[I(2), st("a"), I(1), st("x")]);
+        assert!(!ran);
+        assert!(all_empty(&w));
+    }
+
+    /// A second set of a slot replaces its name, flag and is-player (the writes to the entry's +0x58, +0x80 and +0x90 in
+    /// 0x0072B690); the championship bracket is left alone.
+    #[test]
+    fn set_tournament_scoreboard_entry_0x006634b0_a_second_set_replaces_the_slot() {
+        let mut w = crate::World::default();
+        let championship = w.interface.championship_scoreboard.clone();
+        set_tournament(&mut w, &[I(5), st("first"), I(1), I(1)]);
+        set_tournament(&mut w, &[I(5), st("second"), I(0), I(0)]);
+        assert_eq!(w.interface.tournament_scoreboard[5], entry("second", false, false));
+        let set = w
+            .interface
+            .tournament_scoreboard
+            .iter()
+            .filter(|e| **e != crate::interface::BracketEntry::default())
+            .count();
+        assert_eq!(set, 1);
+        assert_eq!(w.interface.championship_scoreboard, championship);
+    }
+
     /// `ScriptCommand::GETGRAPHICSDETAILLEVEL` 0x00654CE0 pushes the ClientOptions attribute at +0x4F0 (read at 0x00654CEC,
     /// pushed by StackPushInteger at 0x00654CF8) as the script's integer: whatever level the host set.
     #[test]
