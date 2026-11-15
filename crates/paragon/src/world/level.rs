@@ -7229,7 +7229,10 @@ fn make_area_contents(
         // once the save's LootableCreatureAppearanceType (+0x668) names its model (`corpse_model_of`), which it does
         // for an entity that is not `Usable`.
         if !bare {
-            d.commands.entity(entity).insert(crate::world::interact::Usable);
+            // With the areas' restore still to come for it (`CCArea::RestoreStateOnObjects` 0x0067C0D0).
+            d.commands
+                .entity(entity)
+                .insert((crate::world::interact::Usable, crate::world::doors::RestoreState));
             // Its model made: `CCPlaceable::OnModelReady` (0x00751FB0), which the model's load calls back.
             crate::scripting::install_data::with_install_data(&mut world.0, &install.0, |f| {
                 f.on_model_ready(object, false)

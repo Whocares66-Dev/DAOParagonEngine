@@ -138,8 +138,9 @@ impl Functions<'_> {
                 }
                 // The loaded object's slot 0x158, `RestoreState`, runs before SetLocation (0x00686320): a creature's is
                 // 0x006A8AC0 (the AI level, the hero and follower handling, the hostility cache); a placeable's is 0x007500D0,
-                // `SetTrapDetected(+0x5EC, 1)`, whose whole effect is the state's `trap_detected` flag being applied anew,
-                // which the host does from that state for each placeable (`doors::trap_step`).
+                // `SetTrapDetected(+0x5EC, 1)`, the flag set to itself and its stamp asked of an area the object does not have
+                // yet (+0x254 is the constructor's none until SetLocation, so `StampPlaceablePatch` 0x00A46E60 finds no
+                // grid): nothing to do here (`WalkGrid::restore_state`).
                 if k == ObjectType::Creature {
                     crate::party::restore_state(self.world, id);
                 }

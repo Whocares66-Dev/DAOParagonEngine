@@ -39,7 +39,8 @@ impl Plugin for DoorsPlugin {
                     .after(crate::scripting::run_scripts)
                     .before(crate::scripting::world_pass::update_creatures),
                 placeable_looks,
-                trap_counts.after(placeable_patches),
+                // After the areas of effect are on the grid: the areas' restore comes when every object is in its area.
+                trap_counts.after(placeable_patches).after(area_of_effect_counts),
                 area_of_effect_counts
                     .after(crate::scripting::run_scripts)
                     .before(crate::scripting::world_pass::update_creatures),
@@ -275,26 +276,51 @@ fn grid_patches_of(
     patches_of(install, appearance).filter(|_| stamps(install, appearance))
 }
 
+/// A placeable the area's load put in, whose `CCPlaceable::RestoreState` (0x007500D0) the walk grid has still to get: the
+/// areas' restore calls it on every object of each area once the load is done (`CCArea::RestoreStateOnObjects`
+/// 0x0067C0D0, from `CCModule::OnGameLoaded` 0x005FE900). `trap_counts` makes the call and takes this off.
+#[derive(Component)]
+pub struct RestoreState;
+
 /// A detected trap's patch counted into the walk grid's placeable counter (bits 4-5), and taken off when it is undetected
 /// (`CCPlaceable::ForScript_SetTrapDetected` 0x0074FBD0 -> 0x0074E5E0 / 0x0074E640 -> `StampPlaceablePatch` 0x00A46E60;
 /// SETTRAPDETECTED 0x0065A740 calls it with force 0;). The count follows the "trap_detected"
 /// state: counted when it is set and the grid has not applied that value, lifted when it is clear and the grid has (the
 /// change test and both stamps are `WalkGrid::for_script_set_trap_detected`'s). A grid read again has none, so a detected
 /// trap is counted anew: `RestoreState` (0x007500D0) re-applies the flag with force 1 as the areas are restored
-/// (`CCArea::RestoreStateOnObjects` 0x0067C0D0) and for each object made from a template (0x0068631A), here the first time the
-/// grid sees the placeable (`WalkGrid::restore_state`), a flag of 0 lifted then too.
+/// (`CCArea::RestoreStateOnObjects` 0x0067C0D0), a flag of 0 lifted then too: here once for each placeable the area's load
+/// put in ([`RestoreState`], `WalkGrid::restore_state`), in the order they were made, before any unforced step. One made
+/// from a template later is restored before it has an area (0x00686320, before its SetLocation), which touches no grid.
 /// The patch is the state's (+0x658); area-of-effect objects' counts (0x007E6375) are [`area_of_effect_counts`]'.
 /// The patch comes from the placeable's own list unfiltered: `StampTrapPatch` tests only the state against the list's count
 /// and the two pointers (0x0074E5ED, 0x0074E5FC, 0x0074E602), not whether the appearance stamps (that is `ApplyWalkPatch`'s
 /// +0x6D8 test, 0x0074DBA0), so a trap on a model that never stamps is counted too.
 fn trap_counts(
+    mut commands: Commands,
     install: Res<crate::world::level::Install>,
     world: Res<ScriptWorld>,
     grid: Option<ResMut<crate::movement::walk::Grid>>,
-    placeables: Query<&ScriptObject, With<crate::world::interact::Usable>>,
+    placeables: Query<(Entity, &ScriptObject, Has<RestoreState>), With<crate::world::interact::Usable>>,
     mut files: Local<HashMap<i32, Option<Arc<Vec<paragon_core::movement::walkgrid::WalkPatch>>>>>,
 ) {
     let Some(mut grid) = grid else { return };
+    // The areas' restore goes down the area's list of objects (0x0067C0D6), here the order they were made in, and is done
+    // before a script sets any flag.
+    let mut restoring: Vec<(u32, Entity)> = placeables
+        .iter()
+        .filter(|&(_, _, restore)| restore)
+        .map(|(entity, object, _)| (object.0, entity))
+        .collect();
+    restoring.sort_unstable_by_key(|&(id, _)| id);
+    let unforced = placeables
+        .iter()
+        .filter(|&(_, _, restore)| !restore)
+        .map(|(_, object, _)| (object.0, None));
+    let objects: Vec<(u32, Option<Entity>)> = restoring
+        .into_iter()
+        .map(|(id, entity)| (id, Some(entity)))
+        .chain(unforced)
+        .collect();
     let mut patch_of = |appearance: i32, state: i32| {
         files
             .entry(appearance)
@@ -302,12 +328,13 @@ fn trap_counts(
             .as_ref()
             .and_then(|p| patch_index(state).and_then(|i| p.get(i).cloned()))
     };
-    for object in &placeables {
-        let Some(o) = world.0.get(object.0) else { continue };
+    for (id, restore) in objects {
+        if let Some(entity) = restore {
+            commands.entity(entity).remove::<RestoreState>();
+        }
+        let Some(o) = world.0.get(id) else { continue };
         let detected = o.state.get("trap_detected").copied().unwrap_or(0);
-        // `RestoreState` (0x007500D0) the first time the grid sees the placeable, its flag applied with force.
-        let restore = !grid.0.restored(object.0);
-        if !restore && trap_step(detected, grid.0.trap_detected_value(object.0), o.appearance) == TrapStep::Nothing {
+        if restore.is_none() && trap_step(detected, grid.0.trap_detected_value(id), o.appearance) == TrapStep::Nothing {
             continue;
         }
         // The placeable as it is now: its state's patch (+0x658), its position (+0x120) and facing (+0x130), read by
@@ -316,14 +343,14 @@ fn trap_counts(
         let patch = patch_of(o.appearance, state);
         let at = Vec2::new(o.position.x, o.position.y);
         let facing = facing_direction(o.facing());
-        if restore {
-            grid.0
-                .restore_state(object.0, detected, patch.as_ref(), at.core(), facing);
+        if restore.is_some() {
+            // `RestoreState` (0x007500D0): the placeable's own flag, with force.
+            grid.0.restore_state(id, detected, patch.as_ref(), at.core(), facing);
             continue;
         }
         // SETTRAPDETECTED (0x0065A740) passes force 0.
         grid.0
-            .for_script_set_trap_detected(object.0, detected, false, patch.as_ref(), at.core(), facing);
+            .for_script_set_trap_detected(id, detected, false, patch.as_ref(), at.core(), facing);
     }
 }
 

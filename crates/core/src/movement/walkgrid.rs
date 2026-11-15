@@ -369,9 +369,6 @@ pub struct WalkGrid {
     /// change of +0x5EC alone, 0x0074FBDC): the flag's last value as the grid saw it, by its object, none for 0, so a set
     /// and a clear each count once. What was counted is not kept: the removal reads the placeable as it is then (0x0074E640).
     trap_detected: HashMap<u32, i32>,
-    /// The placeables whose state this grid has restored ([`Self::restore_state`]): each placeable is restored once on a
-    /// grid, as it is made from a template or as the areas are restored, so a grid read again has none.
-    restored: std::collections::HashSet<u32>,
     /// The cells each area of effect at a location counted into the placeable counter, by its object, as (row, column):
     /// the area of effect's own vector of cells (+0x4E0, pushed at 0x007E6390 as row << 16 | column), kept with the cells
     /// it counted so a grid read again starts with none ([`Self::mark_area_of_effect`]).
@@ -403,7 +400,6 @@ impl WalkGrid {
             stampers: HashMap::new(),
             placeables: HashMap::new(),
             trap_detected: Default::default(),
-            restored: Default::default(),
             areas_of_effect: HashMap::new(),
             creatures: stamps::Creatures::default(),
             clock: Clock::default(),
@@ -1249,20 +1245,19 @@ impl WalkGrid {
         }
     }
 
-    /// `CCPlaceable::RestoreState` (0x007500D0): `ForScript_SetTrapDetected(+0x5EC, 1)`, the placeable's own flag applied with
-    /// force, whatever this grid saw: a flag other than 0 counted again, a flag of 0 lifted again (one off its current patch's
-    /// cells, to the floor of 0, a count another trap made there too). It runs on each object made from a template
-    /// (`CreateObjectFromTemplate` 0x0068631A) and on every object of each area as the areas are restored
-    /// (`CCArea::RestoreStateOnObjects` 0x0067C0D0, slot 0x158 at 0x0067C120): once for each placeable on a grid, which the
-    /// grid keeps ([`Self::restored`]).
+    /// `CCPlaceable::RestoreState` (0x007500D0) on this grid: `ForScript_SetTrapDetected(+0x5EC, 1)`, the placeable's own
+    /// flag applied with force, whatever this grid saw: a flag other than 0 counted again, a flag of 0 lifted again (one off
+    /// its current patch's cells, to the floor of 0, a count another trap or an area of effect made there too). It is the
+    /// placeable's slot 0x158, which runs on every object of each area as the areas are restored
+    /// (`CCArea::RestoreStateOnObjects` 0x0067C0D0, CALL at 0x0067C126, down the area's list of objects; from
+    /// `CCModule::OnGameLoaded` 0x005FE900 and `GameModeLoading::UpdateAreaListSwap` 0x006C8800): that call is this one.
+    /// The other, on an object made from a template (`CreateObjectFromTemplate`, CALL at 0x00686320), comes before the
+    /// object's SetLocation (0x00686370): its area (+0x254) is still the constructor's none (0x006998D6), so
+    /// `StampPlaceablePatch` finds no grid (0x00A46E86) and no grid is touched: that one is not made here.
+    /// `UpdateGlow` (0x0074FBED) is not this grid's: the glow is drawn from the object's `trap_detected` state, which the
+    /// restore leaves as it is.
     pub fn restore_state(&mut self, owner: u32, detected: i32, patch: Option<&WalkPatch>, at: Vec2, facing: Vec2) {
-        self.restored.insert(owner);
         self.for_script_set_trap_detected(owner, detected, true, patch, at, facing);
-    }
-
-    /// Whether this grid has restored the placeable's state ([`Self::restore_state`]).
-    pub fn restored(&self, owner: u32) -> bool {
-        self.restored.contains(&owner)
     }
 
     /// A trap detected (`CCPlaceable::ForScript_SetTrapDetected` 0x0074FBD0 with a new flag of 1 -> `StampTrapPatch`
@@ -3150,7 +3145,6 @@ pub(crate) mod tests {
             stampers: HashMap::new(),
             placeables: HashMap::new(),
             trap_detected: Default::default(),
-            restored: Default::default(),
             areas_of_effect: HashMap::new(),
             creatures: stamps::Creatures::default(),
             clock: Clock::default(),
@@ -6603,17 +6597,22 @@ pub(crate) mod tests {
         assert_eq!(g.placeable_counter(r, c), 0);
     }
 
-    /// Each placeable is restored once on a grid: the grid says so after, of that placeable alone; a grid read again has
-    /// none restored.
+    /// The restore stamps and lifts where the placeable is now (+0x120 at 0x0074E614 and 0x0074E674), not where a count
+    /// was made: a detected trap that moved is counted at its new cell, and an undetected one lifts the cell under it alone.
     #[test]
-    fn restore_state_is_recorded_once_per_grid() {
+    fn restore_state_acts_at_the_current_place() {
         let mut g = make(vec![0u8; TRAP_GRID_CELLS], TRAP_GRID_COLUMNS);
-        assert!(!g.restored(TRAP));
-        g.restore_state(TRAP, 0, None, TRAP_AT, Vec2::Y);
-        assert!(g.restored(TRAP));
-        assert!(!g.restored(OTHER_TRAP));
-        let fresh = make(vec![0u8; TRAP_GRID_CELLS], TRAP_GRID_COLUMNS);
-        assert!(!fresh.restored(TRAP));
+        let patch = one_cell_patch();
+        let (r, c) = TRAP_CELL;
+        let moved = Vec2::new(1.0, 1.0);
+        let (mr, mc) = (2, 2);
+        g.count_trap(TRAP, Some(&patch), TRAP_AT, Vec2::Y);
+        g.restore_state(TRAP, 1, Some(&patch), moved, Vec2::Y);
+        assert_eq!(g.placeable_counter(r, c), 1);
+        assert_eq!(g.placeable_counter(mr, mc), 1);
+        g.restore_state(OTHER_TRAP, 0, Some(&patch), moved, Vec2::Y);
+        assert_eq!(g.placeable_counter(mr, mc), 0);
+        assert_eq!(g.placeable_counter(r, c), 1);
     }
 
     /// A state with no patch (0x0074E5E0, 0x0074E640): restored, the flag is applied and no cell moves.
