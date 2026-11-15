@@ -2905,6 +2905,91 @@ mod tests {
         );
     }
 
+    /// A second member of the party, beside `tree()`'s hero.
+    fn with_second_member(mut t: Tree) -> Tree {
+        t.members.push(Member {
+            id: 5,
+            name: "Follower".into(),
+            ..Member::default()
+        });
+        t
+    }
+
+    /// 0x0071AB10 files the party data's +0 (the bar's lock) under each creature's Stats as `QuickbarLocked`
+    /// (0x0071ABBE to 0x0071AC18): each member reads its own flag.
+    #[test]
+    fn register_party_data_attributes_0x0071ab10_files_each_members_quickbar_lock() {
+        let mut t = with_second_member(tree());
+        t.members[1].quickbar_locked = true;
+        assert_eq!(t.get("Party.Members.0.Stats.QuickbarLocked").as_deref(), Some("0"));
+        assert_eq!(t.get("Party.Members.1.Stats.QuickbarLocked").as_deref(), Some("1"));
+        assert_eq!(t.get("GUI.SelectedChar.Stats.QuickbarLocked").as_deref(), Some("0"));
+    }
+
+    /// 0x0071AB10 files the party data's +0x30 under the creature's Stats as `AutoLevelUp` (0x0071AC2B to 0x0071AC86).
+    #[test]
+    fn register_party_data_attributes_0x0071ab10_files_each_members_auto_level_up() {
+        let mut t = with_second_member(tree());
+        t.members[0].auto_level = true;
+        assert_eq!(t.get("Party.Members.0.Stats.AutoLevelUp").as_deref(), Some("1"));
+        assert_eq!(t.get("Party.Members.1.Stats.AutoLevelUp").as_deref(), Some("0"));
+    }
+
+    /// 0x0071AB10 files the party data's +0x10 under the creature's Stats as `QuickSlots` (0x0071AB46 to 0x0071ABAB): the
+    /// selected member's bar is read slot by slot, an empty slot 0; the other member's slots read 0.
+    #[test]
+    fn register_party_data_attributes_0x0071ab10_files_the_selected_members_quick_slots() {
+        let mut t = with_second_member(tree());
+        t.slots.push(Slot::default());
+        t.slots.push(Slot {
+            ability: 200,
+            ..Slot::default()
+        });
+        assert_eq!(t.get("Party.Members.0.Stats.QuickSlots.0").as_deref(), Some("11106"));
+        assert_eq!(t.get("Party.Members.0.Stats.QuickSlots.1").as_deref(), Some("0"));
+        assert_eq!(t.get("Party.Members.0.Stats.QuickSlots.2").as_deref(), Some("200"));
+        assert_eq!(t.get("Party.Members.1.Stats.QuickSlots.0").as_deref(), Some("0"));
+    }
+
+    /// 0x0071AB10 files the party data's +0xB0, +0xCC and +0xE8 under the creature's Stats as `TalentChains`,
+    /// `SpellChains` and `SkillChains` (0x0071AE54 to 0x0071AF89): each name reaches its own list.
+    #[test]
+    fn register_party_data_attributes_0x0071ab10_files_the_three_chain_lists_by_name() {
+        let mut t = tree();
+        t.screen = Screen::Skills;
+        let chain = |id: i32, state: i32| ChainView {
+            entry: crate::ChainEntry {
+                id,
+                state,
+                ..crate::ChainEntry::default()
+            },
+            name: format!("a{id}"),
+            ..ChainView::default()
+        };
+        t.chains.insert(1, vec![chain(10, 1)]);
+        t.chains.insert(2, vec![chain(20, 2)]);
+        t.chains.insert(3, vec![chain(30, 3)]);
+        let lists = [
+            ("TalentChains", "a10", "1"),
+            ("SpellChains", "a20", "2"),
+            ("SkillChains", "a30", "3"),
+        ];
+        for (list, name, state) in lists {
+            let at = format!("GUI.SelectedChar.Stats.{list}.0");
+            assert_eq!(
+                t.get(&format!("{at}.AbilityTemplate.Name")).as_deref(),
+                Some(name),
+                "{list}"
+            );
+            assert_eq!(t.get(&format!("{at}.DisplayState")).as_deref(), Some(state), "{list}");
+            assert_eq!(
+                t.get(&format!("GUI.SelectedChar.Stats.{list}.1.DisplayState")),
+                None,
+                "{list}"
+            );
+        }
+    }
+
     /// The effect bar's icons (EffectBar.as UpdateEffectList): the list's notice changes when an icon comes, so the movie
     /// pulls the count and each icon's ability, hostility and what is left of it.
     #[test]
