@@ -81,16 +81,21 @@ pub const TRAINING_UNPAUSE: i32 = 1069;
 pub const SPAWNED: &str = "spawned";
 
 /// A creature's CharType, in its `state` (the byte +0x7D4; DAOLib dev/script_commands/players.md, IsHero, read
-/// 2026-10-29 by lib-agent-2): 1 for a hero, which IsHero answers TRUE for and a destroy event spares. The constructor's
-/// 0xFF (0x006B419A) is its absence. Set from a template's `CharType` (0x006C0A41; of the shipped `.utc` only
+/// 2026-10-29 by lib-agent-2): 1 for a hero, which IsHero answers TRUE for and a destroy event spares. Its absence is
+/// [`NO_CHAR_TYPE`]. Set from a template's `CharType` (0x006C0A41; of the shipped `.utc` only
 /// aluviandarkstar's has one, 1), and to 1 on the hero `0x0069D910` builds from default_player (0x0069DA05), which the
 /// world's own hero stands for. A save does not keep it (the creature writer 0x006B2470 has no CharType), so a loaded
 /// hero has it from that make: `CCPlayer::CreateHero` 0x0069D910 calls `SetIsPlayerCharacter(true)` (0x0069E480, `mov
 /// [ecx+0x7D4], al`, the call at 0x0069DA05) before it loads the template or the save's record, on both routes, the game
 /// load (`LoadFromSavegame`, 0x0069DD16) and the party from chargen (`CreateHeroFromChargen`, 0x0069DFB8); the template's own
-/// CharType is read with the current value as its default, so it keeps 1. The other party members keep 0xFF unless their
-/// template has the field.
+/// CharType is read with the current value as its default, so it keeps 1. The other party members keep the constructor's
+/// [`NO_CHAR_TYPE`] unless their template has the field.
 pub const CHAR_TYPE: &str = "char_type";
+
+/// The CharType of a creature whose template has none: the constructor's. `CCCreature::InitMembers` (0x006B4070) first
+/// writes 0xFF to the byte +0x7D4 (0x006B419A) and later 0 over it (0x006B453E), so a creature is made with 0, which its
+/// template's read keeps as the default.
+pub const NO_CHAR_TYPE: i32 = 0;
 
 /// What the exe asks of a holder's effects as a whole ([`World::effects_requests`]): `SEffectsHolder::ApplyAllEffects` (0x007A17D0,
 /// holder slot 0x14, the events off), `SEffectsHolder::RemoveAllEffects` (0x007A1710, slot 0x18, the effects kept) or
@@ -5063,6 +5068,29 @@ mod tests {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_secs()
+    }
+
+    /// `CCCreature::InitMembers` (0x006B4070): a creature just made is unseen by the party (+0xB80 = 0, 0x006B4163), not a
+    /// plot giver (+0x25A = 0, 0x006B416A), not stealthed (+0x7F0 = 0, 0x006B4545), out of combat (`SetCombatState(0)`,
+    /// 0x006B4597) with an empty perception list (+0xC18, 0x006B457F), no sub-action progress (+0xB64 = 0, 0x006B413D), its
+    /// effects dirty (+0xC3D = 1, 0x006B4627), an upkeep cost of 0 (0x006B462E), not yet spawned (+0xC54 = 0, 0x006B4551)
+    /// and no CharType but the constructor's (0x006B453E), so not a hero.
+    #[test]
+    fn init_members_0x006b4070_a_creature_starts_unseen_calm_and_dirty() {
+        let mut w = World::default();
+        let c = w.add(ObjectType::Creature, "c", "", w.module(), Vec3::ZERO);
+        let o = w.get(c).unwrap();
+        assert!(!o.creature.seen_by_party);
+        assert!(o.creature.perceived.is_empty());
+        assert!(o.creature.timers.effects_dirty);
+        assert_eq!(o.creature.ability_upkeep_cost, 0.0);
+        assert_eq!(o.progress, crate::cast::SubActionProgress::default());
+        assert_eq!(o.state.get("stealth").copied().unwrap_or(0), 0);
+        assert_eq!(o.state.get("plot_giver").copied().unwrap_or(0), 0);
+        assert_eq!(o.state.get(CHAR_TYPE).copied().unwrap_or(NO_CHAR_TYPE), 0);
+        assert!(!o.state.contains_key(SPAWNED));
+        assert!(!crate::approach::is_in_combat(&w, c));
+        assert!(!w.is_hero(c));
     }
 
     /// `ForScript_LogStoryEvent` (0x00643BF0) appends at the end (0x00643C2F, element count-1 read at 0x00643C4A): the

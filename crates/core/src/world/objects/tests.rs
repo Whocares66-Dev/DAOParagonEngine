@@ -4018,6 +4018,12 @@ fn the_candidates_are_within_the_perception_range_and_a_stealthed_one_within_its
     assert_eq!(found, OBJECT_INVALID);
 }
 
+/// `CCCreature::InitMembers` (0x006B4070): a creature's StealthRadius (+0x7F4) is the float at 0x00AE7130 (0x006B4532), 3.0.
+#[test]
+fn init_members_0x006b4070_gives_a_stealth_radius_of_3() {
+    assert_eq!(STEALTH_RADIUS, 3.0);
+}
+
 /// The radius is abi_base's AOE_Param1 where AOE_Idx is 0, else persistent.gda's Radius at AOE_Idx (0x00671B0E), doubled
 /// for an AOE_Type of 1 (0x00671B6F); a pair 5 m apart is one cluster only within a radius of 5 or more.
 #[test]

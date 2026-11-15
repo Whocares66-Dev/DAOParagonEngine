@@ -397,7 +397,7 @@ fn note_joined(world: &mut World, o: u32) {
 }
 
 /// Where `CCParty::Add` (0x006375E9) puts a creature in the active list: at the head for a creature whose CharType (+0x7D4,
-/// 0xFF where none is set) is 1 or that is the leader, at the end for CharType 0, else before the first member whose CharType
+/// [`crate::world::NO_CHAR_TYPE`] where none is set) is 1 or that is the leader, at the end for CharType 0, else before the first member whose CharType
 /// is higher, at the end where none is. A listed id with no creature behind it is passed over, never the one to go before
 /// (`00637643 TEST EAX,EAX / JZ 0x00637653`).
 ///
@@ -411,9 +411,11 @@ fn note_joined(world: &mut World, o: u32) {
 fn join_at(world: &World, o: u32) -> usize {
     // None for an id `GetCreatureById` (0x005D58C0) finds nothing for.
     let rank = |id: u32| {
-        world
-            .get(id)
-            .map(|c| c.state.get(crate::world::CHAR_TYPE).map_or(0xFF, |r| *r & 0xFF))
+        world.get(id).map(|c| {
+            c.state
+                .get(crate::world::CHAR_TYPE)
+                .map_or(crate::world::NO_CHAR_TYPE, |r| *r & 0xFF)
+        })
     };
     let joined = &world.party_state.joined;
     match rank(o).unwrap_or(0xFF) {
@@ -3589,6 +3591,39 @@ mod tests {
         set_follower_state(&mut w, high, ACTIVE);
         set_follower_state(&mut w, ten, ACTIVE);
         assert!(before(&w, nine, ten) && before(&w, ten, high), "{:?}", members(&w));
+    }
+
+    /// `CCCreature::InitMembers` (0x006B4070): a creature is made with CharType 0 (0xFF at 0x006B419A, then 0 at 0x006B453E),
+    /// so one whose template sets none joins like CharType 0: at the end, after a member whose CharType is higher.
+    #[test]
+    fn init_members_0x006b4070_an_untyped_creature_joins_at_the_end() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let five = joiner(&mut w, Some(5));
+        let untyped = joiner(&mut w, None);
+        set_follower_state(&mut w, five, ACTIVE);
+        set_follower_state(&mut w, untyped, ACTIVE);
+        assert_eq!(members(&w), [hero, five, untyped]);
+        assert_eq!(crate::world::NO_CHAR_TYPE, 0);
+    }
+
+    /// `CCCreature::InitMembers` (0x006B4070, 0 at 0x006B453E): an untyped member's CharType is 0, not above a joiner of 2
+    /// (`CMP DL,[EAX+0x7d4] / JC` at 0x0063764B), so the joiner goes to the end, after it.
+    #[test]
+    fn init_members_0x006b4070_an_untyped_member_is_not_above_a_joiner() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let untyped = joiner(&mut w, None);
+        set_follower_state(&mut w, untyped, ACTIVE);
+        let two = joiner(&mut w, Some(2));
+        set_follower_state(&mut w, two, ACTIVE);
+        assert_eq!(members(&w), [hero, untyped, two]);
+        // Alike for an explicit 0.
+        let zero = joiner(&mut w, Some(0));
+        set_follower_state(&mut w, zero, ACTIVE);
+        let three = joiner(&mut w, Some(3));
+        set_follower_state(&mut w, three, ACTIVE);
+        assert_eq!(members(&w), [hero, untyped, two, zero, three]);
     }
 
     /// 0x00637560 (`00637643 TEST EAX,EAX / JZ 0x00637653`): a listed id whose creature is gone is stepped over in the walk,
@@ -11126,7 +11161,7 @@ mod party_tests {
     }
 
     /// `CCParty::Add` 0x00637560 (0x006375E9): a creature whose CharType is 1 joins at the head of the active list, whenever it joins;
-    /// one with none set (0xFF) at the end.
+    /// one with none set (the constructor's 0, `InitMembers` 0x006B453E) at the end.
     #[test]
     fn add_0x00637560_puts_a_character_type_1_at_the_head() {
         let (mut w, area) = world();

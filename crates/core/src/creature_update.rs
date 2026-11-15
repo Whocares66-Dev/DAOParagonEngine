@@ -1038,6 +1038,14 @@ mod tests {
         }
     }
 
+    /// `CCCreature::InitMembers` (0x006B4070): the rustle begins at the origin (+0x9F0 zeroed, 0x006B42F2) with a squared
+    /// threshold of 1.0 (+0xA00, `FLD1` at 0x006B42F0), and the effects-dirty byte (+0xC3D) set (0x006B4627).
+    #[test]
+    fn init_members_0x006b4070_begins_the_rustle_and_marks_the_effects_dirty() {
+        assert_eq!(Rustle::default(), fresh_rustle());
+        assert!(UpdateTimers::default().effects_dirty);
+    }
+
     /// The table's answer in these tests: row 2 has a sound, others none.
     fn vegetation_sound(row: i32) -> Option<String> {
         (row == 2).then(|| format!("veg/{row}"))
