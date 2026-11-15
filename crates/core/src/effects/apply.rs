@@ -318,6 +318,7 @@ pub fn apply_requested_effects(f: &mut Functions<'_>) {
             HolderEffects::Apply => apply_all_effects(f, holder, false),
             HolderEffects::Remove => f.remove_all_effects_keep(holder),
             HolderEffects::Resume => resume_effects(f, holder),
+            HolderEffects::RemoveSync => f.remove_sync_effects(holder),
         }
     }
 }

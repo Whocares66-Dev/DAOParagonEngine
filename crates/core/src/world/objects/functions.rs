@@ -355,11 +355,14 @@ impl Functions<'_> {
                         // A creature in the active party is not deactivated: CCCreature's SetActive(false) (0x006B5D90) only
                         // clears its +0x421 when IsFollower (0x00631830) holds it (0x006B5D9C-0x006B5DC6, DAOLib
                         // dev/PARTY.md), so it stays active with its commands.
-                        if !crate::party::in_party(self.world, o) {
-                            // `CCObject::SetActive` (0x00698E3A): RemoveSyncEffects.
-                            self.remove_sync_effects(o); // slot 0x140 called at 0x006619BB
+                        self.world.set_active(o, false); // slot 0x140(0), called at 0x006619BB
+                        // The deactivation's `RemoveSyncEffects` (`CCObject::SetActive`, CALL 0x007A0DC0 at 0x00698E3A) is run
+                        // here, inside the command, as the exe's is: the tables are at hand.
+                        let asked = (o, crate::world::HolderEffects::RemoveSync);
+                        if let Some(at) = self.world.effects_requests.iter().position(|r| *r == asked) {
+                            self.world.effects_requests.remove(at);
+                            self.remove_sync_effects(o);
                         }
-                        self.world.set_active(o, false); // slot 0x140(0)
                     }
                 }
                 // The visual effect, for either path where an animation was given and no effect animation outranks it
@@ -1324,6 +1327,10 @@ impl World {
         }
         if !kept {
             changed = crate::world::set_object_active(self, o, active); // CCObject::SetActive 0x00698CD0
+            // Then, changed or not, the object's slot 0x154 (`CALL EDX` at 0x00698D5A), before its `SetVisible`: a creature's
+            // or a placeable's `UpdateAILevel`, which reads the byte just written (a placeable's level is -1 while inactive),
+            // any other class's `Stub::NoOp` (0x005BDCF0).
+            crate::party::request_ai_level_update(self, o);
         }
         // A change to inactive ends in `ForScript_ClearAllCommands(1, 1)` (`CCObject::SetActive` 0x00698CD0, after the
         // active byte is written): what waits not static is freed, a static queued command kept, and the command under
@@ -1334,6 +1341,9 @@ impl World {
             // ring row 0, which the host's ring follows from the object's activity: render/vfx/rings.rs), whose holder part is
             // `StopAllEffectVisuals` (0x007A0750); it comes before `ClearAllCommands`.
             crate::effects::stop_all_effect_visuals(self, o);
+            // `EffectsHolder::RemoveSyncEffects` (CALL 0x007A0DC0 at 0x00698E3A, on the holder +0x70), between the two: asked of
+            // the holder, which the effects' tables decide ([`HolderEffects::RemoveSync`]).
+            self.effects_requests.push((o, crate::world::HolderEffects::RemoveSync));
             self.clear_all_commands_with(o, true, true);
         }
         if !kept && self.get(o).is_some_and(|x| x.kind == ObjectType::Creature) {
@@ -3299,5 +3309,191 @@ mod get_local_location_tests {
         assert_eq!(set_local_location(&mut w, gone, "SPOT", l, None), []);
         assert!(w.get(c).unwrap().locals.locations.is_empty());
         assert!(w.get(gone).is_none());
+    }
+}
+
+/// `CCObject::SetActive` (0x00698CD0), through `World::set_active` (the class's slot 0x140: `CCCreature::SetActive` 0x006B5D90,
+/// `CCPlaceable::SetActive` 0x0074F200), for objects outside the active party.
+#[cfg(test)]
+mod set_active_tests {
+    use crate::math::Vec3;
+    use crate::test_support::{creature, world};
+    use crate::world::HolderEffects;
+    use crate::{CommandData, GameMode, ObjectType, WAIT, World};
+
+    fn wait(is_static: bool) -> CommandData {
+        CommandData {
+            kind: WAIT,
+            floats: vec![1.0],
+            is_static,
+            ..CommandData::default()
+        }
+    }
+
+    fn sync_asked(w: &World, o: u32) -> bool {
+        w.effects_requests.contains(&(o, HolderEffects::RemoveSync))
+    }
+
+    /// 0x00698CDD-0x00698CEF: activating an object active with a deactivation pending only clears the mark and returns: it
+    /// stays active, its commands are kept and no effect, picture or scene change is asked.
+    #[test]
+    fn set_active_0x00698cd0_an_activation_while_pending_only_clears_the_mark() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        let o = w.get_mut(c).unwrap();
+        o.deactivating = true;
+        o.commands.push_back(wait(false));
+        w.pictures.activity.clear();
+        w.effects_requests.clear();
+        w.set_active(c, true);
+        let o = w.get(c).unwrap();
+        assert!(o.active && !o.deactivating);
+        assert_eq!(o.commands.len(), 1);
+        assert!(o.scene.shown());
+        assert!(w.effects_requests.is_empty());
+        assert!(w.pictures.activity.is_empty());
+    }
+
+    /// 0x00698D02, 0x00698D11: any other call writes the byte as asked and clears a pending deactivation, a deactivation
+    /// included.
+    #[test]
+    fn set_active_0x00698cd0_writes_the_byte_and_clears_the_pending_mark() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        w.get_mut(c).unwrap().deactivating = true;
+        w.set_active(c, false);
+        let o = w.get(c).unwrap();
+        assert!(!o.active && !o.deactivating);
+        w.set_active(c, true);
+        assert!(w.get(c).unwrap().is_active());
+    }
+
+    /// Slot 0x154 at 0x00698D5A, changed or not: a placeable's `UpdateAILevel` (0x0074D840) reads the byte just written, so it
+    /// is at -1 while inactive and at a level again once active; a creature's `UpdateAILevel` (0x006A53E0) runs on a call
+    /// that changes nothing too.
+    #[test]
+    fn set_active_0x00698cd0_runs_the_objects_ai_level_update_on_every_call() {
+        let (mut w, area) = world();
+        let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        w.set_active(p, false);
+        assert_eq!(crate::party::held_ai_level(&w, p), -1);
+        w.set_active(p, true);
+        assert!(crate::party::held_ai_level(&w, p) >= 0);
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        w.party_state.selection = vec![c];
+        w.get_mut(c).unwrap().state.insert("ai_level", -1);
+        assert!(w.get(c).unwrap().active);
+        w.set_active(c, true);
+        assert_eq!(crate::party::ai_level(&w, c), crate::party::chosen_ai_level(&w, c));
+        assert_ne!(crate::party::ai_level(&w, c), -1);
+    }
+
+    /// 0x00698D85: a deactivation is `SetVisible(0)`, for any kind of object.
+    #[test]
+    fn set_active_0x00698cd0_a_deactivation_hides_the_object() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        let wp = w.add(ObjectType::Waypoint, "w", "w", area, Vec3::ZERO);
+        for o in [c, wp] {
+            assert!(w.get(o).unwrap().scene.shown());
+            w.set_active(o, false);
+            assert!(!w.get(o).unwrap().scene.shown(), "{o}");
+        }
+    }
+
+    /// 0x00698D60-0x00698D81, 0x00698DCF: an activation shows an object that is not scene-controlled at once; a
+    /// scene-controlled one (a creature) is left to the band pass, asked for at once, unless the dialogue running holds it.
+    #[test]
+    fn set_active_0x00698cd0_an_activation_shows_only_what_the_band_pass_does_not() {
+        let (mut w, area) = world();
+        let wp = w.add(ObjectType::Waypoint, "w", "w", area, Vec3::ZERO);
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        let talker = creature(&mut w, area, 0, Vec3::ZERO);
+        for o in [wp, c, talker] {
+            w.set_active(o, false);
+        }
+        w.band_pass_due = false;
+        w.set_active(wp, true);
+        assert!(w.get(wp).unwrap().scene.shown());
+        assert!(!w.band_pass_due, "a waypoint is not scene-controlled");
+        w.set_active(c, true);
+        assert!(!w.get(c).unwrap().scene.shown());
+        assert!(w.band_pass_due);
+        w.interface.game_mode = GameMode::Dialog;
+        w.scene_bound.insert(talker);
+        w.set_active(talker, true);
+        assert!(w.get(talker).unwrap().scene.shown());
+    }
+
+    /// Slot 0x144 with 3 at 0x00698DE5: a scene-controlled creature made inactive is handed the last band; made active it is
+    /// on the scene-controlled list again (0x00698DCA), off it while inactive (0x00698E01).
+    #[test]
+    fn set_active_0x00698cd0_a_deactivation_hands_the_last_band_and_leaves_the_list() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        w.set_active(c, false);
+        assert_eq!(crate::party::band(&w, c), Some(crate::party::DEACTIVATED_BAND));
+        assert!(!crate::party::scene_controlled_list(&w, |_| true).contains(&c));
+        w.set_active(c, true);
+        assert!(crate::party::scene_controlled_list(&w, |_| true).contains(&c));
+    }
+
+    /// `ResumeEffects` (0x006978F0 at 0x00698E22) for an activation that changes the byte; none for one that does not.
+    #[test]
+    fn set_active_0x00698cd0_a_change_to_active_resumes_the_effects() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        w.effects_requests.clear();
+        w.set_active(c, true);
+        assert!(!w.effects_requests.contains(&(c, HolderEffects::Resume)));
+        w.set_active(c, false);
+        w.effects_requests.clear();
+        w.set_active(c, true);
+        assert!(w.effects_requests.contains(&(c, HolderEffects::Resume)));
+        assert!(!sync_asked(&w, c));
+    }
+
+    /// The deactivating tail (0x00698E2D-0x00698E45): the visuals stopped, `RemoveSyncEffects` (0x007A0DC0 at 0x00698E3A)
+    /// asked of the holder, then `ClearAllCommands(1, 1)`: the waiting command not static dropped, the static one kept.
+    #[test]
+    fn set_active_0x00698cd0_a_change_to_inactive_removes_sync_effects_and_clears_commands() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        let o = w.get_mut(c).unwrap();
+        o.commands.push_back(wait(false));
+        o.commands.push_back(wait(true));
+        w.effects_requests.clear();
+        w.set_active(c, false);
+        assert!(sync_asked(&w, c));
+        assert!(!w.effects_requests.contains(&(c, HolderEffects::Resume)));
+        let kept: Vec<bool> = w.get(c).unwrap().commands.iter().map(|q| q.is_static).collect();
+        assert_eq!(kept, [true]);
+    }
+
+    /// The JZ at 0x00698E0B: a deactivation of an object already inactive runs no tail: no sync-effect removal, no clear.
+    #[test]
+    fn set_active_0x00698cd0_deactivating_an_inactive_object_runs_no_tail() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        w.set_active(c, false);
+        w.get_mut(c).unwrap().commands.push_back(wait(false));
+        w.effects_requests.clear();
+        w.set_active(c, false);
+        assert!(!sync_asked(&w, c));
+        assert_eq!(w.get(c).unwrap().commands.len(), 1);
+    }
+
+    /// A change of the byte is handed to the host's pictures (`Pictures::activity`: slot 0x8C's stop, `ResumeEffects`); a
+    /// call that leaves it as it was is not.
+    #[test]
+    fn set_active_0x00698cd0_hands_each_change_to_the_pictures() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        w.pictures.activity.clear();
+        w.set_active(c, true);
+        w.set_active(c, false);
+        w.set_active(c, false);
+        w.set_active(c, true);
+        assert_eq!(w.pictures.activity, [(c, false), (c, true)]);
     }
 }

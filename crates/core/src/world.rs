@@ -99,12 +99,14 @@ pub const NO_CHAR_TYPE: i32 = 0;
 
 /// What the exe asks of a holder's effects as a whole ([`World::effects_requests`]): `SEffectsHolder::ApplyAllEffects` (0x007A17D0,
 /// holder slot 0x14, the events off), `SEffectsHolder::RemoveAllEffects` (0x007A1710, slot 0x18, the effects kept) or
-/// `CCObject::ResumeEffects` (0x006978F0), the apply and what follows it.
+/// `CCObject::ResumeEffects` (0x006978F0), the apply and what follows it, or `EffectsHolder::RemoveSyncEffects` (0x007A0DC0,
+/// `CCObject::SetActive` 0x00698CD0's deactivation, CALL at 0x00698E3A).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HolderEffects {
     Apply,
     Remove,
     Resume,
+    RemoveSync,
 }
 
 /// An object's type, as `GetObjectType` answers it: script.ldf's `OBJECT_TYPE_*`, one bit each.
