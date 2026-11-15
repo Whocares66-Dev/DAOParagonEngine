@@ -4352,6 +4352,62 @@ mod tests {
         assert_eq!(placement(OTHER, ATTACKER_ROW), 1);
     }
 
+    /// Table 102 whose listed rows hold a blade (PiercingType 1) in one weapon (WeaponWield 1), every other column 0, and no
+    /// other row: the key a deathblow with no target and a stand-in (1, 1) looks up.
+    struct SyncRows(Vec<i32>);
+
+    impl crate::world::game::Data for SyncRows {
+        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+            (table == TABLE_SYNC_DEATH && self.0.contains(&row) && matches!(column, "PiercingType" | "WeaponWield"))
+                .then_some(1)
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+    }
+
+    /// The row a deathblow with no target picks from `rows` (`PickRandomAnimation` 0x00A3A510 asking `PickRandomRow`
+    /// 0x00A3A4A0), each rand() answering `roll`, and how many were drawn.
+    fn picked(rows: Vec<i32>, roll: u32) -> (i32, u32) {
+        let table = SyncRows(rows);
+        let mut w = World::default();
+        let a = w.add(ObjectType::Creature, "a", "a", 0, Vec3::ZERO);
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&table);
+        let mut drawn = 0;
+        let choice = deathblow_choice(&f, a, OBJECT_INVALID, 0, false, Some((1, 1)), None, None, &mut || {
+            drawn += 1;
+            roll
+        });
+        (choice.row, drawn)
+    }
+
+    /// `PickRandomRow` (0x00A3A4A0): a key with no rows answers 0 (0x00A3A4B0 to 0x00A3A4C4, `XOR EAX,EAX` at 0x00A3A505)
+    /// and draws nothing.
+    #[test]
+    fn pick_random_row_0x00a3a4a0_no_rows_answers_zero_and_draws_nothing() {
+        assert_eq!(picked(Vec::new(), 5), (0, 0));
+    }
+
+    /// One row is answered with no draw (`CMP ESI,0x1 / JBE` at 0x00A3A4CC jumps over the rand() call): the C runtime's
+    /// stream is left where it stood.
+    #[test]
+    fn pick_random_row_0x00a3a4a0_one_row_is_answered_with_no_draw() {
+        assert_eq!(picked(vec![7], 5), (7, 0));
+    }
+
+    /// Several rows draw rand() once (0x00A3A4CE) and answer the one at rand() % n (`DIV ESI` 0x00A3A4D5) in the table's
+    /// order.
+    #[test]
+    fn pick_random_row_0x00a3a4a0_several_rows_answer_rand_mod_n() {
+        assert_eq!(picked(vec![3, 9, 15], 4), (9, 1));
+        assert_eq!(picked(vec![3, 9, 15], 5), (15, 1));
+        assert_eq!(picked(vec![3, 9, 15], 6), (3, 1));
+    }
+
     /// The two hands' results are animated as one (`Combat::MergeAttackResults` 0x0069F530): a critical is a hit, a lone
     /// backstab stays a backstab (its own row, 2006), a hit with a miss is a hit, and a mix the table has no row for is 0: no
     /// clip at all (`Swing` 0x007A8991 `JZ 0x007a8a7f`). Branches covered: 0x0069F555 (b 0), 0x0069F54C (a 0), 0x0069F563/
