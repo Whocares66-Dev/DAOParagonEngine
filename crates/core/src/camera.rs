@@ -3033,6 +3033,70 @@ mod tests {
         assert_eq!(cam.pull, 3.0);
     }
 
+    /// A pull-in scene touching at `touch` that keeps every ray it is asked (from, to, mask) and answers `clear`.
+    struct Rays {
+        touch: Vec3,
+        clear: bool,
+        asked: std::cell::RefCell<Vec<(Vec3, Vec3, u32)>>,
+    }
+    impl Sweeps for Rays {
+        fn camera_sweep(&self, _: Vec3, _: Vec3, _: f32, _: u32) -> Option<Vec3> {
+            Some(self.touch)
+        }
+        fn ray_clear(&self, from: Vec3, to: Vec3, mask: u32) -> bool {
+            self.asked.borrow_mut().push((from, to, mask));
+            self.clear
+        }
+        fn sphere_clear(&self, _: Vec3, _: f32, _: u32) -> bool {
+            true
+        }
+    }
+
+    fn rays(clear: bool) -> Rays {
+        Rays {
+            touch: Vec3::new(0.0, 7.0, 0.0),
+            clear,
+            asked: std::cell::RefCell::new(Vec::new()),
+        }
+    }
+
+    /// `World::IsRayClear` (0x00648DA0) passes its caller's third argument to the scene's cast as the mask (0x00648E3B):
+    /// `ApplyPullInHit` gives 0x1024 (0x006C3574), [`PULL_MASK`]. Its fourth argument, a radius of 0, never reaches the
+    /// cast (0x00648E32), so the test is a plain ray: one ask, under the pull-in's mask.
+    #[test]
+    fn is_ray_clear_asks_the_ray_under_the_pull_masks() {
+        let scene = rays(true);
+        let mut cam = pulling(0.0, 0.0, None);
+        cam.pull_in(Some(&scene), PLACE, PIVOT, 0.1);
+        let asked = scene.asked.borrow();
+        assert_eq!(asked.len(), 1);
+        assert_eq!(asked[0].2, PULL_MASK);
+    }
+
+    /// `ApplyPullInHit` casts from the eased place to the centre (0x006C357A-0x006C357E): the orbit's place pulled in by
+    /// the eased pull, 15 m/s for 0.1 s, toward the pivot.
+    #[test]
+    fn is_ray_clear_runs_from_the_eased_place_to_the_pivot() {
+        let scene = rays(true);
+        let mut cam = pulling(0.0, 0.0, None);
+        cam.pull_in(Some(&scene), PLACE, PIVOT, 0.1);
+        let (from, to, _) = scene.asked.borrow()[0];
+        assert_eq!(from, Vec3::new(0.0, PLACE.y - PULL_IN * 0.1, 0.0));
+        assert_eq!(to, PIVOT);
+    }
+
+    /// `IsRayClear` is true only where the cast meets nothing (SETZ at 0x00648E51): clear, `ApplyPullInHit` keeps the eased
+    /// pull; blocked, it takes the want at once, from the same ask.
+    #[test]
+    fn is_ray_clear_true_keeps_the_ease_and_false_takes_the_want() {
+        for (clear, pull) in [(true, PULL_IN * 0.1), (false, 3.0)] {
+            let scene = rays(clear);
+            let mut cam = pulling(0.0, 0.0, None);
+            cam.pull_in(Some(&scene), PLACE, PIVOT, 0.1);
+            assert_eq!(cam.pull, pull, "clear {clear}");
+        }
+    }
+
     /// `ApplyPullInHit`: a want at or out from the pull, or within 1e-6 of it, is taken at once, with no easing.
     #[test]
     fn a_want_further_out_is_taken_at_once() {
