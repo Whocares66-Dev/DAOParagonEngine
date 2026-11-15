@@ -2221,6 +2221,10 @@ fn atmosphere_colours_clear_abilities_completion() {
     use Value::{Float as F, Int as I, Object as O};
     let mut w = World::default();
     let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
+    // The controlled creature in an area (`GetControlledArea` 0x0062FD10 finds it), for the sky commands to act.
+    let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+    let controlled = crate::party::controlled(&w);
+    crate::world::add_to_object_lists(&mut w, controlled, area);
     // SetAtmosphereRGB: the sun's colour taken; any other parameter fails the script.
     call(&mut w, c, SET_ATMOSPHERE_RGB, &[I(20), F(1.0), F(0.5), F(0.0)]);
     let ops = [I(22), F(1.0), F(0.5), F(0.0)].into_iter().rev().map(Op::Const);
@@ -2991,13 +2995,71 @@ fn bracket_ids_are_bounded_and_a_training_step_clears_the_highlights() {
     assert_eq!(w.interface.tutorials.send_event(2, 1050, None), Some(2));
 }
 
+/// With the controlled creature in no area (its area id names an object that is not an area, so `GetControlledArea`
+/// 0x0062FD10 answers 0), SetAtmosphere (0x00664A52), SetAtmosphereRGB (0x00664DCA) and ResetAtmosphere (0x00664E8D)
+/// leave the sky as it is, and a parameter that is no float fails nothing.
+#[test]
+fn the_sky_commands_do_nothing_without_a_controlled_area() {
+    let mut w = World::default();
+    let controlled = w.hero();
+    w.party_state.selection = vec![controlled];
+    let module = w.module();
+    w.get_mut(controlled).unwrap().area = module;
+    assert_eq!(crate::party::get_controlled_area(&w), None);
+    w.interface.atmosphere.push((3, [0.25, 0.0, 0.0]));
+    let before = w.interface.atmosphere.clone();
+    run(
+        &mut w,
+        vec![
+            Op::Const(Value::Float(0.5)),
+            int(4),
+            Op::Action {
+                command: SET_ATMOSPHERE,
+                args: 2,
+            },
+            Op::Const(Value::Float(0.5)),
+            int(8),
+            Op::Action {
+                command: SET_ATMOSPHERE,
+                args: 2,
+            },
+            Op::Const(Value::Float(0.0)),
+            Op::Const(Value::Float(0.5)),
+            Op::Const(Value::Float(1.0)),
+            int(20),
+            Op::Action {
+                command: SET_ATMOSPHERE_RGB,
+                args: 4,
+            },
+            Op::Const(Value::Float(0.0)),
+            Op::Const(Value::Float(0.5)),
+            Op::Const(Value::Float(1.0)),
+            int(22),
+            Op::Action {
+                command: SET_ATMOSPHERE_RGB,
+                args: 4,
+            },
+            Op::Action {
+                command: RESET_ATMOSPHERE,
+                args: 0,
+            },
+            Op::Retn,
+        ],
+    );
+    assert_eq!(w.interface.atmosphere, before);
+}
+
 /// SetAtmosphere fails the script for a colour id or one past the block (0x00664A10 returns -640), and ResetAtmosphere
 /// undoes every set (0x00664E80).
 #[test]
 fn the_sky_takes_float_parameters_only_and_a_reset_restores_it() {
     let mut w = World::default();
-    let hero = w.add(ObjectType::Creature, "hero", "hero", 5, Vec3::ZERO);
+    let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+    let hero = w.add(ObjectType::Creature, "hero", "hero", area, Vec3::ZERO);
     w.party_state.selection.push(hero);
+    // The controlled creature in that area (`GetControlledArea` 0x0062FD10 finds it), for the sky commands to act.
+    let controlled = crate::party::controlled(&w);
+    crate::world::add_to_object_lists(&mut w, controlled, area);
     let set = |param: i32| {
         vec![
             Op::Const(Value::Float(0.5)),

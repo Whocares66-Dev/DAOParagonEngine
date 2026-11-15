@@ -309,13 +309,19 @@ pub fn get_controlled_creature_area(world: &World) -> Option<u32> {
         .filter(|&a| world.get(a).is_some_and(|o| o.kind == crate::world::ObjectType::Area))
 }
 
-/// `ScriptBackend::GetControlledArea` (0x0062FD10): the controlled creature's area, none with an empty party list or no such
-/// creature (the script commands then do nothing).
+/// `ScriptBackend::GetControlledArea` (0x0062FD10): the controlled creature's area, none with an empty party list (the
+/// active list's `JZ`s at 0x0062FD19 and 0x0062FD26), no such creature (`GetCreatureById` 0x005D58C0, a creature alone:
+/// `JZ` at 0x0062FD4A) or a creature in no area (`CCObject::Area` 0x00695180, the tail jump at 0x0062FD51: [`World::area`]).
+/// The exe answers 0 for each, and the script commands then do nothing.
 pub fn get_controlled_area(world: &World) -> Option<u32> {
     if members(world).is_empty() {
         return None;
     }
-    world.get(controlled(world)).map(|c| c.area)
+    let creature = controlled(world);
+    world
+        .get(creature)
+        .filter(|c| c.kind == crate::world::ObjectType::Creature)?; // CALL 0x005D58C0 at 0x0062FD43
+    world.area(creature) // JMP 0x00695180 at 0x0062FD51
 }
 
 /// The party in the order its members joined: the active list (+0x234), which `CCParty::Add` and `Remove` keep as states
@@ -2683,6 +2689,73 @@ mod tests {
         set_follower_state(w, a, ACTIVE);
         set_follower_state(w, b, ACTIVE);
         (hero, a, b, area)
+    }
+
+    /// The hero controlled alone, in an area of its own: the area.
+    fn hero_in_an_area(w: &mut World) -> u32 {
+        use crate::math::Vec3;
+        let area = w.add(ObjectType::Area, "x", "x", w.module(), Vec3::ZERO);
+        let hero = w.hero();
+        crate::world::add_to_object_lists(w, hero, area);
+        w.party_state.selection = vec![hero];
+        area
+    }
+
+    /// `ScriptBackend::GetControlledArea` (0x0062FD10): with the party's active list empty (`JZ`s at 0x0062FD19 and
+    /// 0x0062FD26) there is no area, though the controlled creature stands in one.
+    #[test]
+    fn get_controlled_area_0x0062fd10_is_none_with_an_empty_party() {
+        let mut w = World::default();
+        hero_in_an_area(&mut w);
+        let hero = w.hero();
+        w.get_mut(hero).unwrap().state.insert("follower_state", 0);
+        assert!(members(&w).is_empty());
+        assert_eq!(controlled(&w), hero);
+        assert_eq!(get_controlled_area(&w), None);
+    }
+
+    /// `ScriptBackend::GetControlledArea` (0x0062FD10): a controlled id that names no creature (`GetCreatureById`
+    /// 0x005D58C0, `JZ` at 0x0062FD4A), gone or an object of another kind, gives no area.
+    #[test]
+    fn get_controlled_area_0x0062fd10_is_none_without_a_controlled_creature() {
+        use crate::math::Vec3;
+        let mut w = World::default();
+        let area = hero_in_an_area(&mut w);
+        let placeable = w.add(ObjectType::Placeable, "p", "", area, Vec3::ZERO);
+        for id in [placeable, 99_999, OBJECT_INVALID] {
+            w.party_state.selection = vec![id];
+            assert!(!members(&w).is_empty());
+            assert_eq!(get_controlled_area(&w), None, "controlled {id}");
+        }
+    }
+
+    /// `ScriptBackend::GetControlledArea` (0x0062FD10): with a party and a controlled creature, the area its area id
+    /// names (`CCObject::Area` 0x00695180, the tail jump at 0x0062FD51), the controlled one's and not the hero's.
+    #[test]
+    fn get_controlled_area_0x0062fd10_is_the_controlled_creatures_area() {
+        use crate::math::Vec3;
+        let mut w = World::default();
+        let (hero, a, _, area) = hero_and_two(&mut w);
+        let other = w.add(ObjectType::Area, "y", "y", w.module(), Vec3::ZERO);
+        crate::world::add_to_object_lists(&mut w, a, other);
+        w.party_state.selection = vec![hero];
+        assert_eq!(get_controlled_area(&w), Some(area));
+        w.party_state.selection = vec![a, hero];
+        assert_eq!(get_controlled_area(&w), Some(other));
+    }
+
+    /// `ScriptBackend::GetControlledArea` (0x0062FD10): a controlled creature whose area id names nothing, or an object
+    /// that is not an area, is in no area (`CCObject::Area`'s `JZ` at 0x0069518C).
+    #[test]
+    fn get_controlled_area_0x0062fd10_is_none_for_a_creature_in_no_area() {
+        let mut w = World::default();
+        hero_in_an_area(&mut w);
+        let hero = w.hero();
+        let module = w.module();
+        for not_an_area in [99_999, module] {
+            w.get_mut(hero).unwrap().area = not_an_area;
+            assert_eq!(get_controlled_area(&w), None, "area id {not_an_area}");
+        }
     }
 
     /// `CCPlayer::GetControlledCreature` (0x0069D2E0): the object behind the player's controlled id (+0x5C, read at

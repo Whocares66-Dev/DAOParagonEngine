@@ -287,8 +287,8 @@ impl Functions<'_> {
 
     /// A sky parameter set on the controlled creature's area (SetAtmosphere, SetAtmosphereRGB): kept for the host to apply
     /// over the area's sky; the last value of a parameter wins. The area is `ScriptBackend::GetControlledArea` (0x0062FD10, called
-    /// by the handlers at 0x00664A52, 0x00664DCA and 0x00664E8D): the controlled creature's, 0 with an empty party list or no
-    /// such creature, and the handlers then do nothing.
+    /// by the handlers at 0x00664A52, 0x00664DCA and 0x00664E8D): the controlled creature's, 0 with an empty party list, no
+    /// such creature or a creature in no area, and the handlers then do nothing.
     fn set_atmosphere(&mut self, param: i32, value: [f32; 3]) {
         let area = crate::party::get_controlled_area(self.world); // GetControlledArea's call, 0x00664A52
         if area.is_none() {
