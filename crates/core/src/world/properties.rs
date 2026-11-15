@@ -5457,6 +5457,39 @@ mod tests {
         assert_eq!(saved_base(&w, o, 7), 1.0);
     }
 
+    /// `CreaturePropertySimple::WriteToSave` (0x0079C9E0): the base field +0x4C as a set of the base left it, handed to
+    /// `Gff4::BlockRef::SetFloat` (0x0079C9ED).
+    #[test]
+    fn write_to_save_0x0079c9e0_writes_the_base_a_set_left() {
+        let (mut w, _, c) = write_world();
+        Functions::new(&mut w).set_property(c, 1, BASE, 12.0);
+        Functions::new(&mut w).set_property(c, 15, BASE, 4.0);
+        let o = w.get(c).unwrap();
+        assert_eq!(saved_base(&w, o, 1), 12.0);
+        assert_eq!(saved_base(&w, o, 15), 4.0);
+    }
+
+    /// `CreaturePropertySimple::WriteToSave` (0x0079C9E0): a property nothing set writes the default the template load
+    /// left in +0x4C (a depletable's Min of 1 here), not 0.
+    #[test]
+    fn write_to_save_0x0079c9e0_writes_the_default_base_of_a_property_nothing_set() {
+        let (w, _, c) = write_world();
+        let o = w.get(c).unwrap();
+        assert_eq!(saved_base(&w, o, 7), 1.0);
+    }
+
+    /// `CreaturePropertySimple::WriteToSave` (0x0079C9E0): only +0x4C is read before the SetFloat, so the saved base adds
+    /// no modifier and is not clamped to the row's Max (99 for the simple property 15).
+    #[test]
+    fn write_to_save_0x0079c9e0_writes_the_base_alone_unclamped() {
+        let (mut w, _, c) = write_world();
+        restore_property(&mut w, c, 1, 12.0, 3.0, None);
+        restore_property(&mut w, c, 15, 150.0, 0.0, None);
+        let o = w.get(c).unwrap();
+        assert_eq!(saved_base(&w, o, 1), 12.0);
+        assert_eq!(saved_base(&w, o, 15), 150.0);
+    }
+
     /// An id of 2000 or more is the party's one set (0x00643746-0x0064377D), the same whichever creature asks.
     #[test]
     fn party_wide_properties_are_one_shared_set() {
