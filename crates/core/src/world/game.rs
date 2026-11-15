@@ -999,4 +999,82 @@ mod tests {
         assert_eq!(answer, Ok(()));
         assert_eq!(stack, vec![Value::Object(OBJECT_INVALID)]);
     }
+
+    /// A host whose table 98 has 7 columns and table 99 has none; no other table is there.
+    struct SevenColumns;
+
+    impl Data for SevenColumns {
+        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+            None
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+        fn m2da_columns(&self, table: i32) -> Option<i32> {
+            match table {
+                98 => Some(7),
+                99 => Some(0),
+                _ => None,
+            }
+        }
+    }
+
+    /// GetM2DAColumns run straight on a stack holding `stack`, with [`SevenColumns`] for tables where `tables`: the
+    /// command's answer and the stack it leaves.
+    fn get_m2da_columns(tables: bool, stack: &[Value]) -> (Result<(), String>, Vec<Value>) {
+        let mut world = crate::world::World::default();
+        let mut machine = Machine::default();
+        for v in stack {
+            machine.push(v.clone());
+        }
+        let mut f = Functions::new(&mut world);
+        if tables {
+            f.data = Some(&SevenColumns);
+        }
+        let answer = f.game_function(&mut machine, GET_M2DA_COLUMNS);
+        (answer, machine.stack().to_vec())
+    }
+
+    /// GetM2DAColumns 0x00654AE0 pops the table id (0x00654AF7) and pushes the column count the table found by it answers
+    /// (its slot +0x10, 0x00654B28), a count of 0 as given; the cell beneath stays.
+    #[test]
+    fn get_m2da_columns_0x00654ae0_pushes_the_tables_column_count() {
+        assert_eq!(arity(GET_M2DA_COLUMNS), Some(1));
+        let (_, stack) = get_m2da_columns(true, &[Value::Int(5), Value::Int(98)]);
+        assert_eq!(stack, vec![Value::Int(5), Value::Int(7)]);
+        let (_, stack) = get_m2da_columns(true, &[Value::Int(99)]);
+        assert_eq!(stack, vec![Value::Int(0)]);
+    }
+
+    /// 0x00654B1F: no table by that id leaves the answer at 0 (0x00654AF5), which is pushed; no tables at all is the same.
+    #[test]
+    fn get_m2da_columns_0x00654ae0_pushes_0_where_no_table_has_the_id() {
+        let (_, stack) = get_m2da_columns(true, &[Value::Int(97)]);
+        assert_eq!(stack, vec![Value::Int(0)]);
+        let (_, stack) = get_m2da_columns(true, &[Value::Int(-1)]);
+        assert_eq!(stack, vec![Value::Int(0)]);
+        let (_, stack) = get_m2da_columns(false, &[Value::Int(98)]);
+        assert_eq!(stack, vec![Value::Int(0)]);
+    }
+
+    /// 0x00654AFC-0x00654B00: a pop that fails (an empty stack, a top that is no int) fails the command, nothing pushed.
+    #[test]
+    fn get_m2da_columns_0x00654ae0_fails_and_pushes_nothing_where_the_pop_fails() {
+        let (answer, stack) = get_m2da_columns(true, &[]);
+        assert!(answer.is_err());
+        assert!(stack.is_empty(), "{stack:?}");
+        let (answer, stack) = get_m2da_columns(true, &[Value::Int(5), Value::Float(98.0)]);
+        assert!(answer.is_err());
+        assert!(!stack.contains(&Value::Int(7)), "{stack:?}");
+    }
+
+    /// 0x00654B38-0x00654B41: once the count is pushed the command answers success.
+    #[test]
+    fn get_m2da_columns_0x00654ae0_answers_success_after_the_push() {
+        assert_eq!(get_m2da_columns(true, &[Value::Int(98)]).0, Ok(()));
+        assert_eq!(get_m2da_columns(true, &[Value::Int(97)]).0, Ok(()));
+    }
 }
