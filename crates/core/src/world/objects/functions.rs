@@ -1151,7 +1151,11 @@ impl Functions<'_> {
                 // GetPlotGUID: the plot's GUID by its resref; "" for none.
                 let plot = m.pop_string()?;
                 // ForScript_GetPlotGUID (0x0075CB30, called at 0x0065FEFF): a GUID, or a resref in another case, answers "".
-                let guid = self.for_script_get_plot_guid(&plot).unwrap_or_default();
+                // It is asked only where the client has a party (`CClientExoApp::GetParty` 0x005D57C0 at 0x0065FEE2, the
+                // `JZ` at 0x0065FEE9); with none, the empty string constructed at 0x0065FED2 is pushed.
+                let guid = crate::party::get_party(self.world)
+                    .and_then(|_| self.for_script_get_plot_guid(&plot))
+                    .unwrap_or_default();
                 m.push(Value::String(Arc::from(guid)));
             }
             // GetPlotFlagRewardId 0x00660100 (ForScript_GetPlotFlagRewardId 0x0075F710 over FindPlot 0x0075E850)
@@ -8617,5 +8621,124 @@ mod do_area_transition_tests {
             assert!(machine.run(&script, &mut Functions::new(&mut w)).is_err(), "{args:?}");
             assert!(w.area_transition.is_none(), "{args:?}");
         }
+    }
+}
+
+#[cfg(test)]
+mod get_plot_guid_tests {
+    use crate::script_commands::GET_PLOT_GUID;
+    use crate::world::plots::{PlotData, find_plot};
+    use crate::{Data, Functions, Machine, Op, Script, Value, World};
+    use std::collections::BTreeMap;
+    use std::sync::Arc;
+
+    /// The plot's GUID, as its file and the scripts' constants have it.
+    const GUID: &str = "0123ABCD";
+
+    /// A plot manager holding the one plot `plt_bears` of [`GUID`], found as `PlotManager::FindPlot` finds one.
+    struct Bears;
+
+    impl Data for Bears {
+        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+            None
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+        fn plot(&self, plot: &str) -> Option<Arc<PlotData>> {
+            let mut plots = BTreeMap::new();
+            plots.insert(
+                GUID.to_owned(),
+                Arc::new(PlotData {
+                    guid: GUID.into(),
+                    resref: "plt_bears".into(),
+                    ..Default::default()
+                }),
+            );
+            find_plot(&plots, plot).cloned()
+        }
+    }
+
+    fn s(t: &str) -> Value {
+        Value::String(Arc::from(t))
+    }
+
+    /// GetPlotGUID run on `w` with 7 beneath `arg`, [`Bears`] as the plots: whether the run ended without an error, and
+    /// the stack it leaves.
+    fn get_plot_guid(w: &mut World, arg: Value) -> (bool, Vec<Value>) {
+        let script = Arc::new(Script::assemble(
+            "test",
+            vec![
+                Op::Const(Value::Int(7)),
+                Op::Const(arg),
+                Op::Action {
+                    command: GET_PLOT_GUID,
+                    args: 1,
+                },
+                Op::Retn,
+            ],
+        ));
+        let mut machine = Machine::default();
+        let mut f = Functions::new(w);
+        f.data = Some(&Bears);
+        let run = machine.run(&script, &mut f).is_ok();
+        (run, machine.stack().to_vec())
+    }
+
+    /// 0x0065FEAA pops the one string, 0x0065FF44 pushes one string: the 7 beneath stays.
+    #[test]
+    fn get_plot_guid_0x0065fe60_pops_one_string_and_pushes_one_string() {
+        let mut w = World::default();
+        assert_eq!(
+            get_plot_guid(&mut w, s("plt_bears")),
+            (true, vec![Value::Int(7), s(GUID)])
+        );
+    }
+
+    /// 0x0065FEB1: an argument that is not a string fails the pop (-639), and nothing is pushed.
+    #[test]
+    fn get_plot_guid_0x0065fe60_fails_without_a_string() {
+        let mut w = World::default();
+        let (run, stack) = get_plot_guid(&mut w, Value::Int(3));
+        assert!(!run);
+        assert!(!stack.iter().any(|v| matches!(v, Value::String(_))), "{stack:?}");
+    }
+
+    /// ForScript_GetPlotGUID 0x0075CB30 (called at 0x0065FF01): with a party, the plot named by its resref answers its GUID.
+    #[test]
+    fn get_plot_guid_0x0065fe60_answers_the_guid_of_the_plot_named_by_resref() {
+        let mut w = World::default();
+        assert!(crate::party::get_party(&w).is_some());
+        assert_eq!(get_plot_guid(&mut w, s("plt_bears")).1[1], s(GUID));
+    }
+
+    /// 0x0065FF08 to 0x0065FF0A: a resref in another case, the plot's GUID, or a name no plot has answers "".
+    #[test]
+    fn get_plot_guid_0x0065fe60_answers_empty_for_anything_but_the_exact_resref() {
+        let mut w = World::default();
+        for name in ["PLT_BEARS", GUID, "plt_wolves", ""] {
+            assert_eq!(
+                get_plot_guid(&mut w, s(name)),
+                (true, vec![Value::Int(7), s("")]),
+                "{name:?}"
+            );
+        }
+    }
+
+    /// `JZ` at 0x0065FEE9 after CClientExoApp::GetParty (0x005D57C0): with no party the lookup is skipped and the empty
+    /// string (0x0065FED2) is pushed, even for the plot's own resref.
+    #[test]
+    fn get_plot_guid_0x0065fe60_answers_empty_with_no_party() {
+        let mut w = World::default();
+        let party = w.party();
+        w.destroy(party);
+        assert_eq!(crate::party::get_party(&w), None);
+        assert_eq!(
+            get_plot_guid(&mut w, s("plt_bears")),
+            (true, vec![Value::Int(7), s("")])
+        );
     }
 }
