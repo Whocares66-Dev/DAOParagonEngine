@@ -4912,6 +4912,29 @@ mod tests {
         assert_eq!(follower_state(&w, f), 0);
     }
 
+    /// 0x0063B9A0 state 0 on a pool member outside the active party: `Remove` answers true for one not in the active list
+    /// (0x006377F6), so `RemoveFromPartyPool` (0x0063B9C9) runs and it leaves the pool.
+    #[test]
+    fn set_follower_state_0x0063b9a0_invalid_takes_a_parked_follower_out_of_the_pool() {
+        let (mut w, hero, f) = hero_and_follower();
+        set_follower_state(&mut w, f, UNAVAILABLE);
+        assert_eq!(pool(&w), [hero, f]);
+        set_follower_state(&mut w, f, 0);
+        assert!(!in_pool(&w, f));
+        assert_eq!(follower_state(&w, f), 0);
+        assert_eq!(members(&w), [hero]);
+    }
+
+    /// 0x0063B9A0 state 0 on the hero: `RemoveFromPartyPool` refuses a CharType 1 creature (0x0063B90E), so the hero stays
+    /// in the pool.
+    #[test]
+    fn set_follower_state_0x0063b9a0_invalid_never_takes_the_hero_out_of_the_pool() {
+        let (mut w, hero, f) = hero_and_follower();
+        set_follower_state(&mut w, hero, 0);
+        assert!(in_pool(&w, hero));
+        assert_eq!(pool(&w), [hero, f]);
+    }
+
     /// Tactics unlike a new object's: three rows of their own, off, a preset chosen and dirty, AI off.
     fn used_tactics() -> crate::combat::tactics::TacticsData {
         use crate::combat::tactics::{Tactic, TacticsData};
