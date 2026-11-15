@@ -424,6 +424,87 @@ mod tests {
         assert!(!world.get(sound).unwrap().state.contains_key(SOUND_ACTIVE));
     }
 
+    fn set_music_intensity() -> Op {
+        Op::Action {
+            command: SET_MUSIC_INTENSITY,
+            args: 1,
+        }
+    }
+
+    /// MUSIC_SETINTENSITY (0x0065D070): a top cell that is not an int fails the pop (0x0065D082, -0x27F): the script fails
+    /// and the music is not asked anything.
+    #[test]
+    fn music_setintensity_0x0065d070_fails_the_script_without_an_int() {
+        let mut world = World::default();
+        assert!(run_script(&mut world, vec![text("3"), set_music_intensity()]).is_err());
+        assert!(run_script(&mut world, vec![Op::Const(Value::Float(3.0)), set_music_intensity()]).is_err());
+        assert!(run_script(&mut world, vec![Op::Const(Value::Object(1)), set_music_intensity()]).is_err());
+        assert!(world.interface.sounds.is_empty());
+    }
+
+    /// The int becomes the state as a float (`FILD` at 0x0065D0A5, stored at +0x8C by 0x005B6CD0) as it is: no clamp, 0
+    /// and negatives kept.
+    #[test]
+    fn music_setintensity_0x0065d070_hands_the_int_on_as_a_float_unclamped() {
+        for n in [3, 0, -2, 100] {
+            let mut world = World::default();
+            run_script(&mut world, vec![Op::Const(Value::Int(n)), set_music_intensity()]).unwrap();
+            assert_eq!(world.interface.sounds, [SoundRequest::MusicIntensity(n as f32)], "{n}");
+        }
+    }
+
+    /// The state goes with a transition of 0 (`FLDZ` at 0x0065D09C into +0x88): the request is the state alone, and only
+    /// the state; no other music request (a region's state, with its delay) is made.
+    #[test]
+    fn music_setintensity_0x0065d070_asks_the_state_with_no_delay() {
+        let mut world = World::default();
+        run_script(&mut world, vec![Op::Const(Value::Int(2)), set_music_intensity()]).unwrap();
+        assert!(matches!(world.interface.sounds.as_slice(), [SoundRequest::MusicIntensity(s)] if *s == 2.0));
+    }
+
+    /// Each call writes the state again (0x005B6CD0 overwrites +0x88 and +0x8C): one request per call, in the script's
+    /// order, so the host applying them in order leaves the last.
+    #[test]
+    fn music_setintensity_0x0065d070_each_call_writes_again_the_last_winning() {
+        let mut world = World::default();
+        run_script(
+            &mut world,
+            vec![
+                Op::Const(Value::Int(1)),
+                set_music_intensity(),
+                Op::Const(Value::Int(4)),
+                set_music_intensity(),
+                Op::Const(Value::Int(1)),
+                set_music_intensity(),
+            ],
+        )
+        .unwrap();
+        assert_eq!(
+            world.interface.sounds,
+            [
+                SoundRequest::MusicIntensity(1.0),
+                SoundRequest::MusicIntensity(4.0),
+                SoundRequest::MusicIntensity(1.0),
+            ]
+        );
+    }
+
+    /// The command answers 0 and pushes nothing (0x0065D0B1): what lay under its argument is left as it was.
+    #[test]
+    fn music_setintensity_0x0065d070_pushes_nothing() {
+        let mut world = World::default();
+        let stack = run_script(
+            &mut world,
+            vec![
+                Op::Const(Value::Int(9)),
+                Op::Const(Value::Int(3)),
+                set_music_intensity(),
+            ],
+        )
+        .unwrap();
+        assert_eq!(stack, [Value::Int(9)]);
+    }
+
     fn play_sound() -> Op {
         Op::Action {
             command: PLAY_SOUND,
