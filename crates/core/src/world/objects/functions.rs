@@ -6005,6 +6005,35 @@ mod get_local_resource_tests {
         assert_eq!(get_local_resource(&mut w, b, "R"), resource(""));
         assert_eq!(get_local_resource(&mut w, area, "R"), resource(""));
     }
+
+    /// `FindVariable(key, 0xC)` (PUSH 0xC at 0x007033BB): only a resource entry counts. An int and a string of the name
+    /// asked are other types and answer the empty resource, while a resource of the same name beside them comes back.
+    #[test]
+    fn get_local_resource_0x00703370_looks_up_resource_variables_only() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        let x = w.get_mut(c).unwrap();
+        x.locals.ints.insert("R".to_owned(), 7);
+        x.locals.strings.insert("R".to_owned(), "text".to_owned());
+        assert_eq!(get_local_resource(&mut w, c, "R"), resource(""));
+        put(&mut w, c, "R", "bark.ncs");
+        assert_eq!(get_local_resource(&mut w, c, "R"), resource("bark.ncs"));
+    }
+
+    /// `ForScript_GetLocalResource` (0x00703370) copies the stored string into the caller's own (`wstring::operator=` at
+    /// 0x007033DF): a resource read keeps its value when the local is changed afterwards, and the local is not changed by
+    /// the read.
+    #[test]
+    fn get_local_resource_0x00703370_answers_a_copy() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        put(&mut w, c, "R", "bark.ncs");
+        let read = get_local_resource(&mut w, c, "R");
+        assert_eq!(w.get(c).unwrap().locals.resources["R"], "bark.ncs");
+        put(&mut w, c, "R", "door.dlg");
+        assert_eq!(read, resource("bark.ncs"));
+        assert_eq!(get_local_resource(&mut w, c, "R"), resource("door.dlg"));
+    }
 }
 
 /// `ScriptCommand::SETLOCALRESOURCE` (0x00657B40): the object, the name and the resource popped; the object's own variable
