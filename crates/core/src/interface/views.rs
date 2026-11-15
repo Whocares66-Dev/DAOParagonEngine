@@ -1697,6 +1697,46 @@ mod tests {
         assert_eq!(values[4], Value::String(String::new()));
     }
 
+    /// `CCItem::GetDescription` (0x007141A0) copies the item's description (+0x51C) out: GetItemAttributes gives that text
+    /// as its value 3, after the name, and the movie's `Description` token reads the same text.
+    #[test]
+    fn get_description_0x007141a0_gives_the_items_own_description() {
+        let item = ItemView {
+            name: "Shield".into(),
+            description: "A heavy, \"round\" shield.\nIt is old.".into(),
+            ..Default::default()
+        };
+        let values = item.item_attributes();
+        assert_eq!(values[2], Value::String("Shield".into()));
+        assert_eq!(
+            values[3],
+            Value::String("A heavy, \"round\" shield.\nIt is old.".into())
+        );
+        assert_eq!(
+            item.field(&["Description"]).as_deref(),
+            Some("A heavy, \"round\" shield.\nIt is old.")
+        );
+        let other = ItemView {
+            description: "Light.".into(),
+            ..item.clone()
+        };
+        assert_eq!(other.item_attributes()[3], Value::String("Light.".into()));
+    }
+
+    /// `CCItem::GetDescription` (0x007141A0) only reads the item (0x007141BC to 0x007141E3 write only to the caller's
+    /// buffer): asking twice gives the same text and leaves the item as it was.
+    #[test]
+    fn get_description_0x007141a0_leaves_the_item_unchanged() {
+        let item = attribute_item();
+        let before = item.clone();
+        let first = item.item_attributes();
+        let second = item.item_attributes();
+        assert_eq!(first[3], Value::String("Sharp.".into()));
+        assert_eq!(first[3], second[3]);
+        assert_eq!(item.field(&["Description"]).as_deref(), Some("Sharp."));
+        assert_eq!(item, before);
+    }
+
     /// The base item is the word at +0x464 (MOVZX at 0x0071435B): never negative.
     #[test]
     fn get_item_attributes_0x007141f0_reads_the_base_item_as_a_word() {
