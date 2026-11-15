@@ -125,14 +125,8 @@ pub fn displacement(feet: Vec3, to: Vec2, ground_normal: Vec3, slide: &mut Slide
         }
     } else {
         let share = (1.0 - f64::from(dt) * SLIDE_DECAY) as f32;
-        let share = if share > SLIDE_KEPT_MOST {
-            SLIDE_KEPT_MOST
-        } else if share < SLIDE_KEPT_LEAST {
-            SLIDE_KEPT_LEAST
-        } else {
-            share
-        };
-        slide.0 *= share;
+        // `f32::clamp` keeps a share that is not a number, as the exe's two compares do.
+        slide.0 *= share.clamp(SLIDE_KEPT_LEAST, SLIDE_KEPT_MOST);
     }
     way
 }
