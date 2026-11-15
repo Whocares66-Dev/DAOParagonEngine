@@ -2466,7 +2466,8 @@ mod end_shared_tests {
     fn set_current_command_0x0073cb20_replaces_the_previous_command() {
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
-        for (n, status) in [(1, SUCCESSFUL), (2, FAILURE)] {
+        // A failure ends the command at once (a success only marks it finished for the next step's end).
+        for n in [1, 2] {
             end(
                 &mut w,
                 c,
@@ -2474,7 +2475,7 @@ mod end_shared_tests {
                     ints: vec![n],
                     ..wait(false)
                 },
-                status,
+                FAILURE,
             );
         }
         assert_eq!(
