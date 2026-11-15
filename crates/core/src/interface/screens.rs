@@ -682,6 +682,38 @@ mod tests {
         assert!(t.screen_open("notifications") && t.screen_open("floatylayer"));
     }
 
+    /// `CloseHud` (0x00606CF0) closes all seven of the HUD's scenes by slot 0x38 (0x2F, 0x28, 0x1C, 0x2A, 0x2B, 0x29, 0x2C),
+    /// not the floaty layer and the alerts alone: in every mode the switch sends to it none of [`MAIN_INTERFACE`] is up and
+    /// the HUD is marked closed (its movies dropped). Back in explore all seven are up again.
+    #[test]
+    fn close_hud_0x00606cf0_closes_all_seven_hud_scenes() {
+        let tree = |mode| Tree {
+            front_end: IN_GAME,
+            game_mode: mode,
+            hud: crate::views::hud_on_mode(mode, false, false, 0),
+            ..Tree::default()
+        };
+        for mode in [
+            GameMode::Dialog,
+            GameMode::Cutscene,
+            GameMode::Dead,
+            GameMode::CharGen,
+            GameMode::Loading,
+        ] {
+            let t = tree(mode);
+            assert_eq!(t.hud, Hud::Down, "{mode:?}");
+            assert!(crate::views::hud_closed_on_mode(mode, t.hud), "{mode:?}");
+            for name in MAIN_INTERFACE {
+                assert!(!t.screen_open(name), "{name} up in {mode:?}");
+            }
+        }
+        let t = tree(GameMode::Explore);
+        assert!(!crate::views::hud_closed_on_mode(GameMode::Explore, t.hud));
+        for name in MAIN_INTERFACE {
+            assert!(t.screen_open(name), "{name} down in explore");
+        }
+    }
+
     /// `GameModeCutscene::Leave` (0x00692450) calls the GUI's slot 0x8C (0x0069260E), `HideScene(4)` (0x00610870): the
     /// conversation scene its enter showed (slot 0x88, `ShowScene(4)`) goes as the cut is left for explore.
     #[test]
