@@ -585,6 +585,20 @@ mod tests {
         assert_eq!(w.get(c).unwrap().fade_scale, 1.0);
     }
 
+    /// `RemoveAllEffectsAndDrop` (0x007A1570) walks with `RemoveEffectAndDrop` (PUSH 0x7A0C20): an effect already ended is
+    /// dropped beside the valid ones without its handler running again, so with only ended effects the fade scale stays.
+    #[test]
+    fn remove_all_effects_and_drop_drops_ended_effects_without_their_handler() {
+        use super::super::DURATION_EQUIPPED;
+        let (mut w, c) = holder_with(&[DURATION_TEMPORARY, DURATION_EQUIPPED]);
+        for e in &mut w.get_mut(c).unwrap().effects {
+            e.invalid = true;
+        }
+        Functions::new(&mut w).remove_all_effects_and_drop_quiet(c);
+        assert!(listed(&w, c).is_empty());
+        assert_eq!(w.get(c).unwrap().fade_scale, 0.5);
+    }
+
     /// The holder's slot 0x34 (CALL EDX at 0x007A0C3B, `MarkEffectsDirty` 0x0069EB30) runs, for an ended effect and for one
     /// already ended alike: the creature's effects are dirty.
     #[test]
