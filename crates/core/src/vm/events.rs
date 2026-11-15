@@ -934,17 +934,32 @@ mod tests {
             !crate::party::members(&world).contains(&parked),
             "in the pool, not the party"
         );
-        let stranger = ordered(&mut world, "stranger", area);
+        world.get_mut(hero).unwrap().current = Some(crate::commands::CommandData {
+            kind: crate::commands::WAIT,
+            ..crate::commands::CommandData::default()
+        });
         controlled_exits_area(&mut world, &mut table(), None);
+        assert!(world.get(hero).unwrap().current.is_none(), "the hero is in the pool");
         assert!(world.get(active).unwrap().current.is_none());
         assert!(
             world.get(parked).unwrap().current.is_none(),
             "a pool member out of the party too"
         );
-        assert!(
-            world.get(stranger).unwrap().current.is_some(),
-            "not in the pool: not walked"
-        );
+    }
+
+    /// Only the pool's ids are looked up (`GetCreatureById` at 0x006C87BA on each entry of party+0x244): a creature of the
+    /// same area that is not in the pool is not walked, and keeps its area and its order.
+    #[test]
+    fn remove_party_from_area_0x006c8720_leaves_a_creature_not_in_the_pool() {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", 0, Vec3::ZERO);
+        let hero = world.hero();
+        world.get_mut(hero).unwrap().area = area;
+        let stranger = ordered(&mut world, "stranger", area);
+        assert!(!crate::party::pool(&world).contains(&stranger));
+        controlled_exits_area(&mut world, &mut table(), None);
+        assert!(world.get(stranger).unwrap().current.is_some());
+        assert_eq!(world.get(stranger).unwrap().area, area);
     }
 
     /// A pool creature in no area goes through slot 0xFC too, but `CCCreature::RemoveFromArea` clears commands only where it has
