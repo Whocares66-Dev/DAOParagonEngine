@@ -451,6 +451,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x005C5E80,Stub::ReturnFalse,changed,False,True,b2-1112-192329-21452,1.04,2.8
 0x005C7CF0,SmartData::TokenStringObserver::Update,cannot,False,False,b6-1113-005748-46964,1.14,2.9
 0x005C87F0,EC::ChunkManager::BuildRoomMasks,changed,False,,b11-1115-111740-49640,0.33,1.6
+0x005C8830,EC::ChunkManager::LoadWind,changed,True,,b6-1115-150904-7880,2.04,4.8
 0x005C8F90,EC::ChunkManager::LoadInteriorRooms,changed,True,,b11-1115-111740-49640,5.15,6.5
 0x005CA6B0,GdaTables::GetAnimTransitionTo,changed,True,True,b4-1112-183212-48028,1.2,3.7
 0x005CA6E0,GdaTables::GetAnimReplacement,changed,False,True,b4-1112-174614-48028,7.35,3.6
@@ -2058,7 +2059,12 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00700A60,ScriptBackend::ForScript_WorldMapCompleteRandomEncounter,changed,False,,b2-1115-144154-7880,0.39,0.8
 0x00700A90,WorldMap::RefreshPlayerPins,changed,False,,b2-1115-144154-7880,0.67,1.3
 0x00700B90,WorldMap::HandleMessage_WorldMapPreTransitionMessage,changed,False,,b2-1115-144154-7880,0.58,1.5
+0x00700CA0,WorldMap::BeginTravelFromAreaTransition,changed,False,,b12-1115-152240-7880,0.44,1.5
+0x00700D80,ScriptBackend::ForScript_SetWorldMapPrimary,changed,False,,b12-1115-152240-7880,0.43,1.1
+0x00700DB0,ScriptBackend::ForScript_SetWorldMapSecondary,changed,False,,b12-1115-152240-7880,0.29,0.9
 0x00700E00,WorldMap::SwapMaps,changed,False,,b9-1114-210631-44076,0.62,1.3
+0x00700EB0,WorldMap::FindMapByName,changed,False,,b12-1115-152240-7880,0.39,1.1
+0x00700F50,WorldMap::FindLoadedMapByName,changed,False,,b12-1115-152240-7880,0.38,1.3
 0x00701240,WorldMap::HandleMessage_WorldMapSwapMapsMessage,changed,False,,b11-1114-213817-44076,0.16,0.8
 0x00702930,ScriptVariableKey::GetName,changed,False,True,b1-1115-101455-49640,0.7,2.4
 0x00702BC0,ScriptVariableTable::WriteValueField,changed,False,,b12-1115-102409-49640,0.64,1.6
@@ -2652,6 +2658,11 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0076FB60,CameraControllerExplore::StepFocusEase,changed,False,,b3-1115-134206-7880,0.53,1.5
 0x0076FBC0,CameraControllerExplore::ReleaseBlockedTactical,changed,False,,b3-1115-134206-7880,0.37,1.0
 0x0076FBF0,CameraControllerExplore::UpdateViewSwitch,changed,True,,b3-1115-134206-7880,2.3,4.6
+0x0076FD70,CameraControllerExplore::SyncZoomToScene,changed,False,,b10-1115-144149-7880,5.69,2.4
+0x0076FDD0,CameraControllerExplore::PullToParty,changed,True,,b10-1115-144149-7880,3.71,7.7
+0x00770030,CameraControllerExplore::EaseTacticalHeight,changed,True,,b10-1115-144149-7880,1.18,3.2
+0x00770230,CameraControllerExplore::PartyInView,changed,False,,b10-1115-144149-7880,3.32,2.2
+0x007703F0,CameraControllerExplore::PlayerPan,changed,True,,b10-1115-144149-7880,7.77,14.7
 0x00771060,CameraControllerExplore::TacticalStep,changed,True,True,b1-1112-204903-10424,16.37,9.0
 0x00795940,CreatureProperty::GetCurrent,changed,False,,b1-1115-013646-44076,0.2,0.7
 0x00795A10,CreaturePropertySimple::GetBase,changed,True,,b1-1115-013646-44076,1.26,3.2
@@ -3371,6 +3382,10 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00A563D0,GraphicsStructures::CSpeedTreeWind::WindInstance::GetRustleAngles,changed,True,True,b5-1112-230203-10424,1.52,4.7
 0x00A56410,GraphicsStructures::CSpeedTreeWind::WindInstance::GetRockAngles,changed,True,True,b5-1112-232501-10424,7.91,5.0
 0x00A56450,GraphicsStructures::CSpeedTreeWind::SetStrengthAndDirection,changed,True,True,b5-1112-232501-10424,7.83,8.3
+0x00A56B10,GraphicsStructures::CSpeedTreeWind::WindInstance::SetMatrixAndLeafAngleCounts,changed,False,,b6-1115-150904-7880,0.58,1.7
+0x00A56BC0,GraphicsStructures::CSpeedTreeWind::WindInstance::Advance,changed,True,,b6-1115-150904-7880,4.36,10.4
+0x00A571F0,GraphicsStructures::CSpeedTreeWind::SetNumWindMatricesAndLeafAngles,changed,False,,b6-1115-150904-7880,0.34,0.9
+0x00A57270,GraphicsStructures::CSpeedTreeWind::Advance,changed,False,,b6-1115-150904-7880,0.38,0.8
 0x00A572E0,GraphicsStructures::CSpeedTreeWind::WindInstance::WindInstance,changed,True,True,b5-1112-232501-10424,6.33,7.4
 0x00A57610,GraphicsStructures::CSpeedTreeWind::Create,changed,True,False,b5-1112-232501-10424,6.0,12.8
 0x00A57680,GraphicsStructures::CSpeedTreeWind::LoadWnd,changed,True,False,b5-1112-232501-10424,5.95,14.4

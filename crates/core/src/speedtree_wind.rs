@@ -807,7 +807,13 @@ impl Wind {
     /// gust has ended (its end before `time`, a NaN not, 0x00A56BE2) one is drawn whatever the frequency (0x00A56C02)
     /// and a gust starts when it over 32767 is below the frequency times the interval, a double (0x00A56BFE), two more
     /// drawn for its strength and end. Given the camera's direction (the `b` flag, 0x00A56FF1) the leaf angle matrices
-    /// are made as well, turned toward it; without it only the wind matrices are.
+    /// are made as well, turned toward it; without it only the wind matrices are. Sums, products, powers and angles are
+    /// the FPU's, cut to a float where the exe stores them.
+    ///
+    /// Left: the `a` flag off (0x00A56E7E), which makes no wind matrices: `CSpeedTreeWind::Advance` 0x00A57270 hands on
+    /// what `SpeedTreeWorld::Update` 0x0052E5A0 pushes, 1 (0x0052E5FD, 0x0052E603). The shared defaults an index past
+    /// a count takes (0x00A56F0B, 0x00A56F20, 0x00A56F65, 0x00A5705C, 0x00A570CB, 0x00A570EA):
+    /// `SetMatrixAndLeafAngleCounts` 0x00A56B10 sizes the values to the counts the loops run over.
     pub fn advance(&mut self, time: f32, rand: &mut dyn FnMut() -> u32, camera_direction: Option<Vec3>) {
         let p = &self.parameters;
         let dt = time - self.time;
@@ -816,9 +822,14 @@ impl Wind {
             self.gust = 0.0;
             if f64::from(rand()) / 32767.0 < f64::from(p.gust_frequency) * f64::from(dt) {
                 let r = (f64::from(rand()) / 32767.0) as f32;
-                self.gust = ((p.gust_strength[1] - p.gust_strength[0]) * r + p.gust_strength[0]) * p.strength;
+                let [least, greatest] = p.gust_strength.map(f64::from);
+                // 0x00A56C3A to 0x00A56C4A.
+                self.gust = (((greatest - least) * f64::from(r) + least) * f64::from(p.strength)) as f32;
                 let r = (f64::from(rand()) / 32767.0) as f32;
-                self.gust_end = (p.gust_duration[1] - p.gust_duration[0]) * r + p.gust_duration[0] + time;
+                let [shortest, longest] = p.gust_duration.map(f64::from);
+                // 0x00A56C67 to 0x00A56C83: the duration a float (0x00A56C74) before the time is added.
+                let duration = ((longest - shortest) * f64::from(r) + shortest) as f32;
+                self.gust_end = duration + time;
             }
         }
         self.strength.target = (p.strength + self.gust).clamp(0.0, 1.0);
@@ -828,16 +839,22 @@ impl Wind {
             d.advance(dt, p.response, p.limit);
         }
         let strength = self.strength.value;
-        let branch = strength.powf(p.branch_exponent);
-        let leaf = strength.powf(p.leaf_exponent);
-        let [dx, dy, dz] = self.direction.each_ref().map(|d| d.value);
-        let length = (dx * dx + dy * dy + dz * dz).sqrt();
-        self.bend = branch * p.max_bend_angle * length;
+        // 0x00A56D6F to 0x00A56D99: `_CIpow` of the floats, each power a float.
+        let power = |exponent: f32| f64::from(strength).powf(f64::from(exponent)) as f32;
+        let branch = power(p.branch_exponent);
+        let leaf = power(p.leaf_exponent);
+        let [x, y, z] = self.direction.each_ref().map(|d| f64::from(d.value));
+        // 0x00A56D9D to 0x00A56DDC: z*z + (x*x + y*y), a float, then its root, a float.
+        let length = ((z * z + (x * x + y * y)) as f32).sqrt();
+        // 0x00A56DE0 to 0x00A56DFA.
+        self.bend = (f64::from(length) * (f64::from(p.max_bend_angle) * f64::from(branch))) as f32;
         self.branch_x.fill(&p.branch_x, dt, branch);
         self.branch_y.fill(&p.branch_y, dt, branch);
         self.rocking.fill(&p.leaf_rocking, dt, leaf);
         self.rustling.fill(&p.leaf_rustling, dt, leaf);
-        let (sa, ca) = dx.atan2(dy).sin_cos();
+        // 0x00A56E84 to 0x00A56ED3: the angle `atan2(x, y)` a float, its sine and cosine (FSINCOS) floats.
+        let (sa, ca) = f64::from(x.atan2(y) as f32).sin_cos();
+        let (sa, ca) = (sa as f32, ca as f32);
         for (m, matrix) in self.matrices.iter_mut().enumerate() {
             let first = rotate_axis(self.branch_y.values[m] + self.bend, -ca, sa, 0.0);
             let second = rotate_axis(self.branch_x.values[m], -sa, -ca, 0.0);
@@ -845,9 +862,9 @@ impl Wind {
         }
         if let Some(direction) = camera_direction {
             // 0x00A57006 to 0x00A5702A: the azimuth `atan2(y, x)` and the elevation `-asin(z)`, in degrees.
-            let Vec3 { x, y, z } = direction;
-            let azimuth = (f64::from(y.atan2(x)) * DEGREES_PER_RADIAN) as f32;
-            let elevation = -((f64::from(z.asin()) * DEGREES_PER_RADIAN) as f32);
+            let (x, y, z) = (f64::from(direction.x), f64::from(direction.y), f64::from(direction.z));
+            let azimuth = (f64::from(y.atan2(x) as f32) * DEGREES_PER_RADIAN) as f32;
+            let elevation = -((f64::from(z.asin() as f32) * DEGREES_PER_RADIAN) as f32);
             for (i, matrix) in self.leaf_matrices.iter_mut().enumerate() {
                 #[rustfmt::skip]
                 let mut m = [
@@ -2868,6 +2885,13 @@ mod tests {
         Wind::new(parameters, area.direction)
     }
 
+    /// The sine and cosine of the wind's angle as `Advance` takes them (0x00A56E84 to 0x00A56EBD): `atan2(x, y)` of
+    /// the floats cut to a float, then its sine and cosine each cut to a float.
+    fn wind_angle_sin_cos(x: f32, y: f32) -> (f32, f32) {
+        let (s, c) = f64::from(f64::from(x).atan2(f64::from(y)) as f32).sin_cos();
+        (s as f32, c as f32)
+    }
+
     /// The draws an advance to `time` makes, each answering `draw(n)` for the n-th (from 0).
     fn draws_at(wind: &mut Wind, time: f32, camera: Option<Vec3>, draw: impl Fn(u32) -> u32) -> u32 {
         let mut count = 0;
@@ -3044,7 +3068,9 @@ mod tests {
         let draws = [0, 16383, 32767];
         assert_eq!(draws_at(&mut wind, 1.0, None, |n| draws[n as usize]), 3);
         let r = (16383.0 / 32767.0_f64) as f32;
-        let gust = ((0.6_f32 - 0.2) * r + 0.2) * 0.5;
+        // The chain stays on the FPU and is cut to a float once, as the gust is stored (0x00A56C4A).
+        let (least, greatest) = (f64::from(0.2_f32), f64::from(0.6_f32));
+        let gust = (((greatest - least) * f64::from(r) + least) * 0.5) as f32;
         assert_eq!(wind.strength_and_direction().0, 0.5 + gust);
         // The longest duration (r = 1): 2 + 1 + 1, the end 4.
         for time in [2.0, 3.0, 4.0] {
@@ -3124,7 +3150,7 @@ mod tests {
         let length = (0.5_f32 * 0.5 + 0.5 * 0.5 + 0.0 * 0.0).sqrt();
         let bend = 0.25_f32.powf(2.0) * 40.0 * length;
         assert!((bend - 2.5 * 0.5_f32.sqrt()).abs() < 1e-6);
-        let (sa, ca) = 0.5_f32.atan2(0.5).sin_cos();
+        let (sa, ca) = wind_angle_sin_cos(0.5, 0.5);
         let want = multiply_3x3(&rotate_axis(bend, -ca, sa, 0.0), &rotate_axis(0.0, -sa, -ca, 0.0));
         assert_eq!(wind.get_wind_matrix(0), Some(&want));
     }
@@ -3175,8 +3201,11 @@ mod tests {
         wind.set_strength_and_direction(1.0, Vec3::new(3.0, 4.0, 0.0), true);
         wind.advance(0.5, &mut no_rand, None);
         let Vec3 { x, y, z } = wind.strength_and_direction().1;
-        let bend = 1.0_f32.powf(2.0) * 10.0 * (x * x + y * y + z * z).sqrt();
-        let (sa, ca) = x.atan2(y).sin_cos();
+        // The squares summed on the FPU, z's to x's and y's, a float before the root (0x00A56DB6).
+        let (xd, yd, zd) = (f64::from(x), f64::from(y), f64::from(z));
+        let length = ((zd * zd + (xd * xd + yd * yd)) as f32).sqrt();
+        let bend = (f64::from(length) * 10.0) as f32;
+        let (sa, ca) = wind_angle_sin_cos(x, y);
         let filled = |p: &OscillationParameters| {
             let mut o = Oscillation::new(2);
             o.fill(p, 0.5, 1.0);
@@ -3206,8 +3235,9 @@ mod tests {
         let (mut rock, mut rustle) = ([0.0; 2], [0.0; 2]);
         assert!(wind.get_rock_angles(&mut rock) && wind.get_rustle_angles(&mut rustle));
         assert!(rock.iter().chain(&rustle).all(|v| *v != 0.0));
-        let azimuth = (f64::from(0.6_f32.atan2(0.0)) * DEGREES_PER_RADIAN) as f32;
-        let elevation = -((f64::from(0.8_f32.asin()) * DEGREES_PER_RADIAN) as f32);
+        // `_CIatan2` and `_CIasin` of the floats, each a float (0x00A57010, 0x00A5702A) before the double 57.29578.
+        let azimuth = (f64::from(f64::from(0.6_f32).atan2(0.0) as f32) * DEGREES_PER_RADIAN) as f32;
+        let elevation = -((f64::from(f64::from(0.8_f32).asin() as f32) * DEGREES_PER_RADIAN) as f32);
         for i in 0..2 {
             let m = rotate_z(&DEFAULT_MATRIX, azimuth);
             let m = rotate_y(&m, elevation);
