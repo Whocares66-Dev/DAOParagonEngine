@@ -814,6 +814,40 @@ mod tests {
         assert_eq!(dark_target(None), 0.0);
     }
 
+    /// `CRoom::CanSeeRoom` 0x005D22EB: a room's own id is seen, its visibility list empty or not.
+    #[test]
+    fn can_see_room_0x005d22e0_a_room_sees_itself() {
+        let g = graph(&[(1, &[]), (2, &[3])], &[]);
+        assert!(g.can_see(1, 1));
+        assert!(g.can_see(2, 2));
+    }
+
+    /// 0x005D2340: a number anywhere in the visibility list (+0xB0) is seen.
+    #[test]
+    fn can_see_room_0x005d22e0_a_room_in_the_list_is_seen_wherever_it_stands() {
+        let g = graph(&[(1, &[4, 5, 6])], &[]);
+        for n in [4, 5, 6] {
+            assert!(g.can_see(1, n), "room {n}");
+        }
+    }
+
+    /// 0x005D231B: the list's end reached without a match is false.
+    #[test]
+    fn can_see_room_0x005d22e0_a_room_neither_itself_nor_listed_is_not_seen() {
+        let g = graph(&[(1, &[4, 5]), (2, &[])], &[]);
+        assert!(!g.can_see(1, 7));
+        assert!(!g.can_see(1, 2));
+        assert!(!g.can_see(2, 1));
+    }
+
+    /// The test reads only the asking room's list: A seeing B says nothing of B seeing A.
+    #[test]
+    fn can_see_room_0x005d22e0_is_one_way() {
+        let g = graph(&[(1, &[2]), (2, &[])], &[]);
+        assert!(g.can_see(1, 2));
+        assert!(!g.can_see(2, 1));
+    }
+
     #[test]
     fn a_neighbour_without_connections_is_seen_through_any_door() {
         let g = graph(&[(1, &[2]), (2, &[])], &[]);
