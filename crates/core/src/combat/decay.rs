@@ -1201,7 +1201,9 @@ mod tests {
     }
 
     /// `InitBodyBagFromCreature` (0x007526F0): the model is named from the creature passed (CALL 0x00752764 with EDI, the
-    /// argument), not from the creature the bag records (+0x664).
+    /// argument), not from the creature the bag records (+0x664). The bag holds loot, as the decay's bag does: an empty one
+    /// not to be added to has the recorded creature's appearance cached before, by the emptied check (0x0074E7A5), and the
+    /// cache is filled once (0x0074CB30).
     #[test]
     fn init_body_bag_from_creature_names_the_model_from_the_creature_passed() {
         /// Fixture: the passed corpse's appearance.
@@ -1212,6 +1214,9 @@ mod tests {
         let passed = corpse(&mut w, PASSED);
         let recorded = corpse(&mut w, RECORDED);
         let bag = bagged(&mut w, recorded);
+        let area = w.get(recorded).unwrap().area;
+        let item = w.add(ObjectType::Item, "i", "i", area, Vec3::ZERO);
+        w.get_mut(bag).unwrap().inventory.push(item);
         let mut f = Functions::new(&mut w);
         init_body_bag_from_creature(&mut f, bag, passed);
         assert_eq!(
