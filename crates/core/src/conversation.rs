@@ -239,16 +239,18 @@ pub fn switch<L: Line>(world: &mut World, owner: u32, l: &L, at_start: bool) {
 /// not left out. The walk is the area's list (+0x690: `GetFirstObjectId` 0x0067CC00, `GetNextObjectId` 0x0067CC80), in its
 /// order ([`crate::world::creature::area_by_x`]: by current x, a later joiner before an equal x); a later one at the same
 /// distance replaces the one found (`best < d` skips it, `fcompp; test ah, 1` at 0x00697613), so of two at one place the
-/// earlier joiner is found. None for an empty tag (0x0069748C) or a reference with no area.
+/// earlier joiner is found. None for an empty tag (0x0069748C) or a reference with no area ([`World::area`], `CCObject::Area`
+/// 0x00695180 answering 0: `JZ` at 0x0069742F to the same `return -1`), its area id naming nothing or no area included.
 pub fn find_nearest_by_tag(world: &World, reference: u32, tag: &str, include_inactive: bool) -> Option<u32> {
     let from = world.get(reference)?;
+    let area = world.area(reference)?;
     if tag.is_empty() {
         return None;
     }
     // 0x00697564: `operator==(obj+0xB8, FUN_004c3bc0(tag))`; the empty test above (0x0069748C) is on the tag as given.
     let filtered = filter_tag(tag);
     let mut best: Option<(f32, u32)> = None;
-    for o in crate::world::creature::area_by_x(world, from.area)
+    for o in crate::world::creature::area_by_x(world, area)
         .into_iter()
         .filter_map(|id| world.get(id))
     {
@@ -2664,5 +2666,185 @@ mod conversation_tests {
         let second = w.add(crate::ObjectType::Placeable, "chest", "chest", area, PLACE);
         assert_ne!(first, second);
         assert_eq!(find_nearest_by_tag(&w, me, "chest", true), Some(first));
+    }
+
+    /// `CCObject::FindNearestByTag` 0x006973B0: an empty tag finds nothing (0x0069745E, `return -1` at 0x0069748C), even with
+    /// an object of an empty tag in the area; the test is on the tag as given, so a tag that filters to empty is not it.
+    #[test]
+    fn find_nearest_by_tag_0x006973b0_an_empty_tag_finds_nothing() {
+        use crate::conversation::find_nearest_by_tag;
+        let (mut w, area) = crate::test_support::world();
+        let me = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
+        let blank = w.add(crate::ObjectType::Placeable, "", "p", area, Vec3::new(1.0, 0.0, 0.0));
+        assert_eq!(find_nearest_by_tag(&w, me, "", true), None);
+        assert_eq!(
+            find_nearest_by_tag(&w, me, "-", true),
+            Some(blank),
+            "'-' is not empty as given; filtered it is, and matches the blank tag"
+        );
+    }
+
+    /// `CCObject::FindNearestByTag` 0x006973B0: a reference with no area (`CCObject::Area` 0x00695180 answering 0, `JZ` at
+    /// 0x0069742F) finds nothing, though objects share its area id and tag.
+    #[test]
+    fn find_nearest_by_tag_0x006973b0_a_reference_with_no_area_finds_nothing() {
+        use crate::conversation::find_nearest_by_tag;
+        let (mut w, area) = crate::test_support::world();
+        // An area id naming an object that is not an area.
+        let not_an_area = w.add(crate::ObjectType::Placeable, "x", "x", area, Vec3::ZERO);
+        let me = crate::test_support::creature(&mut w, not_an_area, 0, Vec3::ZERO);
+        let _peer = w.add(
+            crate::ObjectType::Placeable,
+            "box",
+            "box",
+            not_an_area,
+            Vec3::new(1.0, 0.0, 0.0),
+        );
+        assert_eq!(find_nearest_by_tag(&w, me, "box", true), None);
+        // An area id naming nothing.
+        let gone = 0x00FF_FF00;
+        assert!(w.get(gone).is_none());
+        let lost = crate::test_support::creature(&mut w, gone, 0, Vec3::ZERO);
+        let _peer = w.add(
+            crate::ObjectType::Placeable,
+            "crate",
+            "crate",
+            gone,
+            Vec3::new(1.0, 0.0, 0.0),
+        );
+        assert_eq!(find_nearest_by_tag(&w, lost, "crate", true), None);
+        // A reference that does not exist.
+        assert_eq!(find_nearest_by_tag(&w, gone, "box", true), None);
+    }
+
+    /// `CCObject::FindNearestByTag` 0x006973B0: only objects whose area id (+0x254) is the reference's area are taken
+    /// (0x00697556); a nearer one of the tag in another area is passed over, and alone it is not found.
+    #[test]
+    fn find_nearest_by_tag_0x006973b0_takes_only_the_references_area() {
+        use crate::conversation::find_nearest_by_tag;
+        let (mut w, area) = crate::test_support::world();
+        let other = w.add(crate::ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
+        let me = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
+        let _there = w.add(
+            crate::ObjectType::Placeable,
+            "door",
+            "door",
+            other,
+            Vec3::new(1.0, 0.0, 0.0),
+        );
+        let here = w.add(
+            crate::ObjectType::Placeable,
+            "door",
+            "door",
+            area,
+            Vec3::new(8.0, 0.0, 0.0),
+        );
+        let _only_there = w.add(
+            crate::ObjectType::Placeable,
+            "gate",
+            "gate",
+            other,
+            Vec3::new(1.0, 0.0, 0.0),
+        );
+        assert_eq!(find_nearest_by_tag(&w, me, "door", true), Some(here));
+        assert_eq!(find_nearest_by_tag(&w, me, "gate", true), None);
+    }
+
+    /// `CCObject::FindNearestByTag` 0x006973B0: the filtered tag is compared with the object's (+0xB8) exactly, case and
+    /// all (`operator==` at 0x00697580).
+    #[test]
+    fn find_nearest_by_tag_0x006973b0_compares_the_tag_exactly() {
+        use crate::conversation::find_nearest_by_tag;
+        let (mut w, area) = crate::test_support::world();
+        let me = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
+        let guard = w.add(
+            crate::ObjectType::Placeable,
+            "guard",
+            "g",
+            area,
+            Vec3::new(2.0, 0.0, 0.0),
+        );
+        assert_eq!(find_nearest_by_tag(&w, me, "GUARD", true), None);
+        assert_eq!(find_nearest_by_tag(&w, me, "guar", true), None);
+        assert_eq!(find_nearest_by_tag(&w, me, "guard", true), Some(guard));
+    }
+
+    /// `CCObject::FindNearestByTag` 0x006973B0: an inactive object (`IsActive`, slot 0x6C at 0x00697531) is passed over unless
+    /// inactive ones are included (0x00697537).
+    #[test]
+    fn find_nearest_by_tag_0x006973b0_skips_the_inactive_unless_included() {
+        use crate::conversation::find_nearest_by_tag;
+        let (mut w, area) = crate::test_support::world();
+        let me = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
+        let asleep = w.add(
+            crate::ObjectType::Placeable,
+            "lamp",
+            "l",
+            area,
+            Vec3::new(1.0, 0.0, 0.0),
+        );
+        w.get_mut(asleep).unwrap().active = false;
+        let awake = w.add(
+            crate::ObjectType::Placeable,
+            "lamp",
+            "l",
+            area,
+            Vec3::new(5.0, 0.0, 0.0),
+        );
+        assert_eq!(find_nearest_by_tag(&w, me, "lamp", false), Some(awake));
+        assert_eq!(find_nearest_by_tag(&w, me, "lamp", true), Some(asleep));
+        w.get_mut(awake).unwrap().active = false;
+        assert_eq!(find_nearest_by_tag(&w, me, "lamp", false), None);
+    }
+
+    /// `CCObject::FindNearestByTag` 0x006973B0: of the matches, the nearest in 3D (x, y and z of +0x120, 0x006975DE) is found,
+    /// and the reference itself is not left out.
+    #[test]
+    fn find_nearest_by_tag_0x006973b0_finds_the_nearest_in_3d_the_reference_included() {
+        use crate::conversation::find_nearest_by_tag;
+        let (mut w, area) = crate::test_support::world();
+        let me = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
+        // Nearer in x and y alone, farther with its height.
+        let _high = w.add(
+            crate::ObjectType::Placeable,
+            "post",
+            "p",
+            area,
+            Vec3::new(1.0, 0.0, 4.0),
+        );
+        let low = w.add(
+            crate::ObjectType::Placeable,
+            "post",
+            "p",
+            area,
+            Vec3::new(3.0, 0.0, 0.0),
+        );
+        let _far = w.add(
+            crate::ObjectType::Placeable,
+            "post",
+            "p",
+            area,
+            Vec3::new(-7.0, 2.0, 0.0),
+        );
+        assert_eq!(find_nearest_by_tag(&w, me, "post", true), Some(low));
+        // The reference's own tag: it is at no distance from itself.
+        let tagged = w.add(crate::ObjectType::Creature, "post", "c", area, Vec3::new(2.0, 2.0, 0.0));
+        assert_eq!(find_nearest_by_tag(&w, tagged, "post", true), Some(tagged));
+    }
+
+    /// `CCObject::FindNearestByTag` 0x006973B0: with no match the -1 it starts with (0x006973FF) is returned (0x00697692).
+    #[test]
+    fn find_nearest_by_tag_0x006973b0_with_no_match_finds_nothing() {
+        use crate::conversation::find_nearest_by_tag;
+        let (mut w, area) = crate::test_support::world();
+        let me = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
+        let _other = w.add(
+            crate::ObjectType::Placeable,
+            "barrel",
+            "b",
+            area,
+            Vec3::new(1.0, 0.0, 0.0),
+        );
+        assert_eq!(find_nearest_by_tag(&w, me, "chest", true), None);
     }
 }
