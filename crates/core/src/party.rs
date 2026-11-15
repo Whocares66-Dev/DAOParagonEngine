@@ -2697,9 +2697,13 @@ impl Functions<'_> {
             }
             REMOVE_FROM_PARTY => {
                 // RemoveFromParty (oCreature): SetFollowerState(oCreature, INVALID) (0x0065E5C0 to
-                // 0x0063B9A0, 0x0065E5FF checked by lib-agent-2).
-                let o = m.pop_object()?;
-                self.set_follower_state(o, 0);
+                // 0x0063B9A0, 0x0065E5FF checked by lib-agent-2), only where the client has a party
+                // (`g_clientExoApp`+0xD0 then its +0x58, the JZs at 0x0065E5F3 and 0x0065E5FA:
+                // `get_party`); with none, nothing.
+                let o = m.pop_object()?; // CALL 0x00A2F6D0 at 0x0065E5D3
+                if get_party(self.world).is_some() {
+                    self.set_follower_state(o, 0); // CALL 0x0063B9A0 at 0x0065E602
+                }
             }
             // GetFollowerWouldBeLocation 0x00666650: handler (DAOLib dev/script_commands)
             GET_FOLLOWER_WOULD_BE_LOCATION => {
@@ -7665,6 +7669,75 @@ mod tests {
         w.destroy(party);
         let k = w.add(ObjectType::Creature, "k", "", w.module(), Vec3::ZERO);
         assert!(call(&mut w, hero, ADD_TO_PARTY, &[O(k), O(hero)]).is_empty());
+    }
+
+    /// RemoveFromParty (0x0065E5C0) with the client's party: SetFollowerState(o, 0) (`PUSH 0x0` at 0x0065E5FF, CALL
+    /// 0x0063B9A0 at 0x0065E602): a member not the sole one leaves the active party and the pool, its state 0.
+    #[test]
+    fn remove_from_party_0x0065e5c0_takes_a_member_out_of_party_and_pool() {
+        let (mut w, hero, f) = hero_and_follower();
+        call(&mut w, hero, REMOVE_FROM_PARTY, &[O(f)]);
+        assert!(!in_party(&w, f));
+        assert!(!in_pool(&w, f));
+        assert_eq!(follower_state(&w, f), 0);
+        assert_eq!(members(&w), [hero]);
+        assert_eq!(pool(&w), [hero]);
+    }
+
+    /// 0x0065E5C0 on a pool member outside the active party (AVAILABLE): state 0's `Remove` answers true for it, so it
+    /// leaves the pool too.
+    #[test]
+    fn remove_from_party_0x0065e5c0_takes_a_parked_follower_out_of_the_pool() {
+        let (mut w, hero, f) = hero_and_follower();
+        set_follower_state(&mut w, f, AVAILABLE);
+        assert!(in_pool(&w, f));
+        call(&mut w, hero, REMOVE_FROM_PARTY, &[O(f)]);
+        assert!(!in_pool(&w, f));
+        assert_eq!(follower_state(&w, f), 0);
+        assert_eq!(pool(&w), [hero]);
+    }
+
+    /// 0x0065E5C0 through SetFollowerState's refusals: the hero never leaves the pool (`RemoveFromPartyPool` 0x0063B8B0),
+    /// and the active party's sole member stays in it (`CCParty::Remove` 0x006377E0).
+    #[test]
+    fn remove_from_party_0x0065e5c0_keeps_the_hero_and_the_sole_member() {
+        let (mut w, hero, f) = hero_and_follower();
+        call(&mut w, hero, REMOVE_FROM_PARTY, &[O(hero)]);
+        assert!(in_pool(&w, hero));
+        assert_eq!(pool(&w), [hero, f]);
+
+        let mut w = World::default();
+        let hero = w.hero();
+        assert_eq!(members(&w), [hero]);
+        call(&mut w, hero, REMOVE_FROM_PARTY, &[O(hero)]);
+        assert_eq!(members(&w), [hero]);
+        assert_eq!(pool(&w), [hero]);
+        assert!(in_party(&w, hero));
+    }
+
+    /// 0x0065E5C0 with no client party (the JZs at 0x0065E5F3 and 0x0065E5FA skip the call): nothing changes, the member
+    /// stays ACTIVE in the pool.
+    #[test]
+    fn remove_from_party_0x0065e5c0_does_nothing_with_no_party() {
+        let (mut w, hero, f) = hero_and_follower();
+        let party = w.party();
+        w.destroy(party);
+        assert_eq!(get_party(&w), None);
+        let pool_before = pool(&w);
+        call(&mut w, hero, REMOVE_FROM_PARTY, &[O(f)]);
+        assert_eq!(follower_state(&w, f), ACTIVE);
+        assert!(in_pool(&w, f));
+        assert_eq!(pool(&w), pool_before);
+    }
+
+    /// 0x0065E5C0 answers 0 (`XOR EAX,EAX` at 0x0065E607) and pushes nothing, with a party and without one.
+    #[test]
+    fn remove_from_party_0x0065e5c0_pushes_no_value() {
+        let (mut w, hero, f) = hero_and_follower();
+        assert!(call(&mut w, hero, REMOVE_FROM_PARTY, &[O(f)]).is_empty());
+        let party = w.party();
+        w.destroy(party);
+        assert!(call(&mut w, hero, REMOVE_FROM_PARTY, &[O(hero)]).is_empty());
     }
 
     #[test]
