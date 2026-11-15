@@ -384,7 +384,8 @@ pub struct ObjectTemplate {
 const NOTHING_YET: &[(u16, u8)] = &[];
 
 /// The engine log's Script channel, the one `LogTrace` (0x006688A0) writes every entry on (`PUSH 0x14` at 0x006689B5,
-/// handed to `EngineServices::GetLog` 0x004BFFD0), whatever channel the script names.
+/// the channel `ECLog::LogNoFlush` 0x004BFA20 reads at 0x004BFA21 of the log `EngineServices::GetLog` 0x004BFFD0
+/// answers), whatever channel the script names.
 pub const SCRIPT_LOG_CHANNEL: i32 = 0x14;
 
 impl crate::world::World {
@@ -535,6 +536,8 @@ impl Functions<'_> {
             // LogTrace 0x006688A0: the int, the entry and the target popped in that order, any failed pop failing the command
             // (0x00668905, 0x00668928, 0x00668953) with nothing logged. The popped int is never read: the entry goes on the
             // Script channel ([`SCRIPT_LOG_CHANNEL`], 0x006689B5), and the target is looked up (0x0066897C) but never appears.
+            // The line is Paragon's script trace's own form, as its other commands' are: the exe's file line (its format
+            // 0x00B03AB0, the source file and line 0x00B082F8 and 0x10E6) is `ECLog`'s to shape.
             LOG_TRACE => {
                 m.pop_int()?; // CALL 0x00A2F3C0 at 0x006688FA
                 let entry = m.pop_string()?; // CALL 0x00A2F4C0 at 0x00668921
@@ -2117,12 +2120,20 @@ mod tests {
             let (_, _, log) = log_trace(Value::Int(channel), text("hello"), Value::Object(OBJECT_INVALID));
             assert_eq!(log, [line.clone()], "channel {channel}");
         }
-        // The target is looked up (0x0066897C) but never appears in the line.
-        let mut world = crate::world::World::default();
-        let hero = world.hero();
-        drop(world);
-        let (_, _, log) = log_trace(Value::Int(2), text("hello"), Value::Object(hero));
-        assert_eq!(log, [line]);
+    }
+
+    /// 0x0066897C: the target is looked up and the answer dropped, so an object that is there (the hero every new
+    /// world has, the same id in each) and OBJECT_INVALID give the same line.
+    #[test]
+    fn log_trace_0x006688a0_keeps_the_target_out_of_the_line() {
+        let hero = crate::world::World::default().hero();
+        assert_ne!(hero, OBJECT_INVALID);
+        assert_eq!(crate::world::World::default().hero(), hero);
+        let (run, _, with_hero) = log_trace(Value::Int(2), text("hello"), Value::Object(hero));
+        assert!(run);
+        let (_, _, without) = log_trace(Value::Int(2), text("hello"), Value::Object(OBJECT_INVALID));
+        assert_eq!(with_hero, without);
+        assert_eq!(with_hero, [format!("[{SCRIPT_LOG_CHANNEL}] hello")]);
     }
 
     /// 0x00668905: a channel that is not an int fails the command (0x00668910), nothing logged.
