@@ -123,4 +123,13 @@ pub(crate) mod tests {
             ..Grid::default()
         })
     }
+
+    /// `CCArea::RaycastAllSegmentWalk` 0x006851D0: with no scene instance or physics scene (0x0068521C, 0x0068522D) nothing
+    /// is cast and it answers 1, so a walk line through no collision is clear, wherever it runs.
+    #[test]
+    fn raycast_all_segment_walk_answers_1_with_no_physics_scene() {
+        let none = SceneOf(None);
+        assert!(none.walk_line(Vec3::new(-5.0, 0.0, 0.0), Vec3::new(5.0, 0.0, 0.0), 0.3, 0.0));
+        assert!(none.walk_line(Vec3::ZERO, Vec3::new(0.0, 0.0, 10.0), 0.0, 1.0));
+    }
 }

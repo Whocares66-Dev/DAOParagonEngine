@@ -2538,6 +2538,60 @@ mod tests {
         assert!(g.object_ids(from, to, SIGHT_MASK & !PLACEABLES_GROUP).is_empty());
     }
 
+    /// Fixture: how far along x a walk test's line runs to either side of the origin.
+    const WALK_REACH: f32 = 5.0;
+
+    /// The walk line along x from -`WALK_REACH` to `WALK_REACH` at z 0, with no side lines and no clearance, in a scene of
+    /// one box centred at `at`.
+    fn walks_past(at: [f32; 3]) -> bool {
+        let g = boxes_at(&[(OWNER, at)]);
+        g.walk_line(
+            Vec3::new(-WALK_REACH, 0.0, 0.0),
+            Vec3::new(WALK_REACH, 0.0, 0.0),
+            0.0,
+            0.0,
+        )
+    }
+
+    /// `CCArea::RaycastAllSegmentWalk` 0x006851D0: a shape the segment meets answers 0 (0x006853E2), and the walk line fails.
+    /// The box straddles the line's height, which is the walk's lift of 0.5 over z 0.
+    #[test]
+    fn raycast_all_segment_walk_answers_0_on_any_hit() {
+        assert!(!walks_past([0.0, 0.0, HALF_EXTENT]));
+    }
+
+    /// 0x0068540A: a segment that meets nothing answers 1. In an empty scene, and beside a box, the line is clear.
+    #[test]
+    fn raycast_all_segment_walk_answers_1_with_no_hit() {
+        let g = scene(&[]);
+        assert!(g.walk_line(
+            Vec3::new(-WALK_REACH, 0.0, 0.0),
+            Vec3::new(WALK_REACH, 0.0, 0.0),
+            0.0,
+            0.0
+        ));
+        assert!(walks_past([0.0, 4.0 * HALF_EXTENT, HALF_EXTENT]), "beside the box");
+    }
+
+    /// 0x00685247: the cast's mask is 0x24, so a placeable's box (group 0x4) blocks the walk line, as the level's statics do.
+    #[test]
+    fn raycast_all_segment_walk_casts_under_mask_0x24() {
+        assert_eq!(SIGHT_MASK, 0x24);
+        assert_ne!(SIGHT_MASK & PLACEABLES_GROUP, 0);
+        assert!(!walks_past([0.0, 0.0, HALF_EXTENT]));
+    }
+
+    /// 0x0068525A casts between the two ends alone: a box past `to` or before `from` along the line is not met, and a
+    /// segment of no length (from = to, too short to cast, 0x0082E4BD) meets nothing, even inside a box.
+    #[test]
+    fn raycast_all_segment_walk_meets_only_what_lies_between_the_ends() {
+        let beyond = WALK_REACH + 3.0 * HALF_EXTENT;
+        assert!(walks_past([beyond, 0.0, HALF_EXTENT]), "past the end");
+        assert!(walks_past([-beyond, 0.0, HALF_EXTENT]), "before the start");
+        let g = boxes_at(&[(OWNER, [0.0, 0.0, HALF_EXTENT])]);
+        assert!(g.walk_line(Vec3::ZERO, Vec3::ZERO, 0.0, 0.0), "no length");
+    }
+
     /// `PhysicsObject::CreateTriggerShapes` 0x00839140: every actor of the object (the array at +0xC..+0x10, the loop
     /// 0x00839160..0x00839193) has its trigger twins made, the second actor's box as much as the first's.
     #[test]
