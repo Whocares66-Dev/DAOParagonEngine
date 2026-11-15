@@ -1787,6 +1787,34 @@ mod tests {
         assert_eq!(property_total(&w, c, ATTRIBUTE), 12.0);
     }
 
+    /// `CreaturePropertyAttribute::AddModifier` (0x00795A30): the sum is stored as it is (FSTP into +0x54), not kept within
+    /// the row's Min and Max: past Max 1000 and below Min 0 it reads back as the plain sum.
+    #[test]
+    fn add_modifier_0x00795a30_stores_the_sum_unclamped() {
+        let (mut w, _, _) = set_current_world();
+        let c = creature(&mut w);
+        /// Fixture: rows()'s attribute with no engine link, Min 0 and Max 1000.
+        const ATTRIBUTE: i32 = 3;
+        Functions::new(&mut w).update_property(c, ATTRIBUTE, MODIFIER, 800.0);
+        Functions::new(&mut w).update_property(c, ATTRIBUTE, MODIFIER, 700.0);
+        assert_eq!(property(&w, c, ATTRIBUTE, MODIFIER), 1500.0);
+        Functions::new(&mut w).update_property(c, ATTRIBUTE, MODIFIER, -1600.0);
+        assert_eq!(property(&w, c, ATTRIBUTE, MODIFIER), -100.0);
+    }
+
+    /// `CreaturePropertyAttribute::AddModifier` (0x00795A30): only the modifier (+0x54) is written; the base is untouched.
+    #[test]
+    fn add_modifier_0x00795a30_leaves_the_base() {
+        let (mut w, _, _) = set_current_world();
+        let c = creature(&mut w);
+        /// Fixture: rows()'s attribute with no engine link, Min 0 and Max 1000.
+        const ATTRIBUTE: i32 = 3;
+        Functions::new(&mut w).set_property(c, ATTRIBUTE, BASE, 10.0);
+        Functions::new(&mut w).update_property(c, ATTRIBUTE, MODIFIER, 5.0);
+        Functions::new(&mut w).update_property(c, ATTRIBUTE, MODIFIER, -20.0);
+        assert_eq!(property(&w, c, ATTRIBUTE, BASE), 10.0);
+    }
+
     /// `CreatureProperties::AddModifier` (0x0071A800) into `CreaturePropertyDepletable::AddModifier` (0x0079C8B0): the modifier
     /// added to, then the current set again through slot +0x2C, so a modifier taken off under the current clamps it.
     #[test]
