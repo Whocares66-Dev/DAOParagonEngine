@@ -32,6 +32,9 @@ pub const DECAPITATE: u32 = 0x1C;
 pub const DECAPITATE_VFX: u32 = 0x1D;
 /// "GameSpeed" (events.gda 33): the game's time scale, the event's text (`CCObject::OnAnimEventGameSpeed` 0x00696D20).
 pub const GAME_SPEED: u32 = 0x21;
+/// The controller turned back on (events.gda 36): `CCCreature::EnableControllerCollision` 0x006A0E10, case 0x24 of
+/// `CCCreature::OnAnimationEvent` 0x006C0BF0 (the CALL at 0x006C0CCF).
+pub const CONTROLLER_ON: u32 = paragon_core::movement::CONTROLLER_ON_EVENT;
 
 /// A clip's event 0x27 or 0x28, reached: the node of `entity`'s figure it names is hidden or shown.
 #[derive(Message, Clone, Debug)]
@@ -77,6 +80,12 @@ pub struct DecapitateVfx {
     pub entity: Entity,
 }
 
+/// A clip's event 36 reached on `entity`.
+#[derive(Message, Clone, Debug)]
+pub struct ControllerOn {
+    pub entity: Entity,
+}
+
 /// A clip's event 38 reached on `entity`, with its text.
 #[derive(Message, Clone, Debug)]
 pub struct VfxInstant {
@@ -95,6 +104,7 @@ impl Plugin for NodeEventsPlugin {
             .add_message::<DecapitateVfx>()
             .add_message::<AttachPoint>()
             .add_message::<GameSpeed>()
+            .add_message::<ControllerOn>()
             // `CCObject::DispatchAnimationEvents` (0x0069A600) is the client pass's (slot 0x160, before `UpdateMovement`), which
             // `GameModeController::Update` (0x00641F90) runs before `World_Update`: the events the animation raised since the
             // last dispatch (last frame's PostUpdate here) are handed out before the movement controller and the world's pass.
@@ -108,6 +118,7 @@ impl Plugin for NodeEventsPlugin {
                     decapitate_vfxs,
                     game_speeds,
                     attach_points,
+                    controller_ons,
                 )
                     .before(crate::creature::update_gate::UpdateGateSet)
                     .before(crate::scripting::run_scripts)
@@ -116,8 +127,24 @@ impl Plugin for NodeEventsPlugin {
     }
 }
 
-/// A clip's events 0x27 and 0x28 put into the Bevy clip.
+/// The clip's events `CCCreature::OnAnimationEvent` (0x006C0BF0) hands to a handler of this module, put into the Bevy clip:
+/// its switch (0x006C0C3E, on the id less one through the byte table at 0x006C0DB0) is Paragon's readers of each id, here
+/// and in the modules that own the others (the swing's 1 and 2, the equip's 3 to 6, the ability's 7, the stage's 8, the
+/// controller off 0x23, timed by scripting/death.rs). After the switch every event goes to `PlayAnimationEventSound`
+/// (0x006B6290, audio/creature_sound.rs) and to the movement controller (0x006A05B0, movement/transition.rs), and one no case
+/// took to `CCObject::OnAnimationEvent` (0x00694EE0, the CALL at 0x006C0D2E): the two switches share no id, so each id has
+/// one reader. The answer in AL is dropped by the one caller (`CCObject::DispatchAnimationEvents` 0x0069A600).
+///
+/// Left to their handlers' own ports, which have no Rust yet: 0x15 (`OnAnimEventWeaponBlocked` 0x006A5B70, the CALL at
+/// 0x006C0C9D: the blocked weapon's visual effect), 0x1F (`OnDeathblowAttackEvent` 0x006AABB0, at 0x006C0CAF: the creature's
+/// deathblow attack row played) and 0x20 (`OnAnimEventDeathblowDieMerge` 0x006BFC80, at 0x006C0CB7: its killer's death row
+/// played). No clip event of those ids is raised here.
 pub fn add_events(events: &[ClipEvent], clip: &mut AnimationClip) {
+    for e in events.iter().filter(|e| e.id == CONTROLLER_ON) {
+        clip.add_event_fn(e.time as f32, move |commands, entity, _time, _weight| {
+            commands.write_message(ControllerOn { entity });
+        });
+    }
     for e in events.iter().filter(|e| e.id == HIDE_NODE || e.id == SHOW_NODE) {
         let (show, node) = (e.id == SHOW_NODE, e.text.trim().to_owned());
         clip.add_event_fn(e.time as f32, move |commands, entity, _time, _weight| {
@@ -372,6 +399,24 @@ fn attach_points(
     for event in events.read() {
         if let Ok(object) = objects.get(event.entity) {
             paragon_core::animation::sync_align::on_attach_point_event(&mut world.0, object.0, event.kind, &event.text);
+        }
+    }
+}
+
+/// Each event 36 handed to its creature (`CCCreature::OnAnimationEvent` 0x006C0BF0's case 0x24,
+/// `paragon_core::movement::enable_controller_collision`): its controller counted in again and its manual placement ended.
+fn controller_ons(
+    mut events: MessageReader<ControllerOn>,
+    world: Option<ResMut<crate::scripting::ScriptWorld>>,
+    objects: Query<&crate::scripting::ScriptObject>,
+) {
+    let Some(mut world) = world else {
+        events.clear();
+        return;
+    };
+    for event in events.read() {
+        if let Ok(object) = objects.get(event.entity) {
+            paragon_core::movement::enable_controller_collision(&mut world.0, object.0); // CALL 0x006A0E10 at 0x006C0CCF
         }
     }
 }

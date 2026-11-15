@@ -1007,6 +1007,26 @@ pub fn disable_controller_collision(world: &mut crate::world::World, creature: u
     set_controller_interaction_count(world, creature, 0);
 }
 
+/// The clip event that turns a creature's controller back on: 36, case 0x24 of `CCCreature::OnAnimationEvent` (0x006C0BF0; the
+/// byte table at 0x006C0DB0 sends it to 0x006C0CCF, the CALL of `EnableControllerCollision` 0x006A0E10). A flight clip's
+/// impact, which `CSSubActionHandler::Fly` (0x007A2B60) reads the time of (0x007A2F9D).
+pub const CONTROLLER_ON_EVENT: u32 = 0x24;
+
+/// `CCCreature::EnableControllerCollision` (0x006A0E10), from the animation event 0x24 ([`CONTROLLER_ON_EVENT`]) and from
+/// `Commands::FlyEnd` (0x00747330): `SetControllerInteractionCount(this, 1)` (0x0069EBB0 at 0x006A0E15: the count to 1, whatever
+/// it was) and the creature's slot +0x178 (`EndManualPlacement` 0x006BA870, the JMP at 0x006A0E25), which gives back what
+/// [`disable_controller_collision`] took. The function is a CCCreature's: nothing for an object that is no creature.
+pub fn enable_controller_collision(world: &mut crate::world::World, creature: u32) {
+    if world
+        .get(creature)
+        .is_none_or(|o| o.kind != crate::world::ObjectType::Creature)
+    {
+        return;
+    }
+    set_controller_interaction_count(world, creature, 1);
+    world.end_manual_placement(creature);
+}
+
 /// Whether a dead creature's root motion places it plainly, by `CCObject::SetPosition` ([`plain_placement`]), instead of stepping
 /// a capsule: its manual placement flag is set ([`MANUAL_PLACEMENT`], +0x420, by [`disable_controller_collision`]), or it has no
 /// capsule. `CreatePhysicsController` (0x006B1ED0) builds one unless the creature is not active (slot 0x6C, 0x006B1F11), is
@@ -2817,9 +2837,9 @@ mod controller_tests {
     use crate::math::Vec2;
     use crate::math::Vec3;
     use crate::movement::{
-        INTERACTION_COUNT, MANUAL_PLACEMENT, apply_controller_interaction, controller_included,
-        disable_controller_collision, obstacles, plain_placed, refresh_controller_interaction,
-        set_controller_interaction_count,
+        CONTROLLER_ON_EVENT, INTERACTION_COUNT, MANUAL_PLACEMENT, apply_controller_interaction, controller_included,
+        disable_controller_collision, enable_controller_collision, obstacles, plain_placed,
+        refresh_controller_interaction, set_controller_interaction_count,
     };
     use crate::test_support::{creature, world};
     use crate::{Functions, ObjectType};
@@ -2926,6 +2946,73 @@ mod controller_tests {
         disable_controller_collision(&mut w, c);
         assert_eq!(w.get(c).unwrap().state[INTERACTION_COUNT], 0);
         assert!(!controller_included(w.get(c).unwrap()));
+    }
+
+    /// `CCCreature::OnAnimationEvent` 0x006C0BF0, case 0x24 (CALL 0x006A0E10 at 0x006C0CCF): `SetControllerInteractionCount(1)`
+    /// (0x006A0E15) puts the count at exactly 1, from 0 as from 2, and the controller is INCLUDEd again.
+    #[test]
+    fn on_animation_event_0x006c0bf0_case_0x24_sets_the_count_to_one_whatever_it_was() {
+        for before in [0, 2] {
+            let (mut w, area) = world();
+            let c = creature(&mut w, area, 0, Vec3::ZERO);
+            set_controller_interaction_count(&mut w, c, before);
+            enable_controller_collision(&mut w, c);
+            let o = w.get(c).unwrap();
+            assert_eq!(o.state.get(INTERACTION_COUNT), Some(&1), "{before}");
+            assert!(controller_included(o), "{before}");
+        }
+    }
+
+    /// Case 0x24 after case 0x23: the JMP to slot +0x178 (0x006A0E25, `EndManualPlacement` 0x006BA870) clears the manual
+    /// placement `DisableControllerCollision` set and asks one snap to the ground.
+    #[test]
+    fn on_animation_event_0x006c0bf0_case_0x24_ends_the_manual_placement_of_case_0x23() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        disable_controller_collision(&mut w, c);
+        assert_eq!(w.get(c).unwrap().state[MANUAL_PLACEMENT], 1);
+        enable_controller_collision(&mut w, c);
+        let o = w.get(c).unwrap();
+        assert!(!o.state.contains_key(MANUAL_PLACEMENT));
+        assert_eq!(o.state.get(INTERACTION_COUNT), Some(&1));
+        assert_eq!(w.placement_snaps, [c]);
+        // A second event finds +0x420 clear: no second snap.
+        enable_controller_collision(&mut w, c);
+        assert_eq!(w.placement_snaps, [c]);
+    }
+
+    /// Case 0x24 on a creature with no manual placement: the count goes to 1 and `EndManualPlacement` (0x006BA870), which
+    /// acts only where +0x420 is set, asks no snap.
+    #[test]
+    fn on_animation_event_0x006c0bf0_case_0x24_snaps_nothing_without_a_manual_placement() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        set_controller_interaction_count(&mut w, c, 0);
+        enable_controller_collision(&mut w, c);
+        assert_eq!(w.get(c).unwrap().state.get(INTERACTION_COUNT), Some(&1));
+        assert!(w.placement_snaps.is_empty());
+    }
+
+    /// The handler is a CCCreature's (`MOV ESI, ECX` at 0x006C0C16, the CALL at 0x006C0CCF on it): an object that is no creature
+    /// keeps its state, with no count and no manual placement written and no snap asked.
+    #[test]
+    fn on_animation_event_0x006c0bf0_case_0x24_does_nothing_for_an_object_that_is_no_creature() {
+        let (mut w, area) = world();
+        let door = w.add(ObjectType::Placeable, "d", "d", area, Vec3::new(2.0, 0.0, 0.0));
+        w.get_mut(door).unwrap().state.insert(MANUAL_PLACEMENT, 1);
+        enable_controller_collision(&mut w, door);
+        let o = w.get(door).unwrap();
+        assert!(!o.state.contains_key(INTERACTION_COUNT));
+        assert_eq!(o.state.get(MANUAL_PLACEMENT), Some(&1));
+        assert!(w.placement_snaps.is_empty());
+    }
+
+    /// The switch is on the id less one (`ADD EAX, -0x1` at 0x006C0C29, bound by `CMP EAX, 0x27`): id 0x24 (36) is the one
+    /// sent to `EnableControllerCollision` (0x006C0CCF), the id after 0x23's `DisableControllerCollision` (0x006C0CC6).
+    #[test]
+    fn on_animation_event_0x006c0bf0_controller_on_is_event_0x24() {
+        assert_eq!(CONTROLLER_ON_EVENT, 0x24);
+        assert_eq!(CONTROLLER_ON_EVENT, 36);
     }
 
     /// `CCCreature::ApplyControllerInteraction` (0x0069EB60): INCLUDE where the count's low byte is not 0 (the byte

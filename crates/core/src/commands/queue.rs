@@ -699,13 +699,8 @@ impl World {
         // `CCCreature::EnableControllerCollision` (CALL 0x006A0E10 at 0x00747347), its controller counted in again
         // (`SetControllerInteractionCount(1)`, CALL 0x0069EBB0 at 0x006A0E15) and its manual placement ended (slot +0x178,
         // `EndManualPlacement` 0x006BA870, at 0x006A0E25): what the flight's `DisableControllerCollision` took is given back.
-        if done.kind == crate::commands::FLY
-            && self
-                .get(object)
-                .is_some_and(|o| o.kind == crate::world::ObjectType::Creature)
-        {
-            crate::movement::set_controller_interaction_count(self, object, 1);
-            self.end_manual_placement(object);
+        if done.kind == crate::commands::FLY {
+            crate::movement::enable_controller_collision(self, object);
         }
         // A death's ExecuteEffect that ends before DEATH leaves the death waiting for the command again
         // (`crate::effects::death::death_command_ended`).
