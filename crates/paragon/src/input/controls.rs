@@ -1297,4 +1297,101 @@ mod tests {
         assert!((top(0.35, 1.75) - 1.89).abs() < 1e-4);
         assert!((top(0.85, 2.0) - 2.34).abs() < 1e-4);
     }
+
+    /// `CCCreature::CreateCoarseSelectionActor` (0x006A1730): MakeCapsuleBody's first float is the appearance's PerSpace
+    /// (+0x60, 0x006A1803): the capsule's radius is PerSpace, whatever the height.
+    #[test]
+    fn create_coarse_selection_actor_0x006a1730_the_radius_is_per_space() {
+        for (ps, h) in [(0.35, 1.75), (0.85, 2.0), (0.5, 0.5)] {
+            let (_, _, r) = selection_capsule(Vec3::ZERO, ps, h);
+            assert_eq!(r, ps);
+        }
+    }
+
+    /// Its second float is GetHeight(0), the appearance's Height (+0x64, 0x006A1A6B): the cylinder between the
+    /// hemispheres' centres is Height long, upright.
+    #[test]
+    fn create_coarse_selection_actor_0x006a1730_the_cylinder_is_the_height() {
+        for (ps, h) in [(0.35, 1.75), (0.85, 2.0), (0.5, 0.5)] {
+            let (a, b, _) = selection_capsule(Vec3::ZERO, ps, h);
+            assert!(((b - a).length() - h).abs() < 1e-5);
+            assert_eq!((b - a).normalize(), Vec3::Y);
+        }
+    }
+
+    /// Its groups are the selection group alone (0x20000, slot +0x60 at 0x006A1978): in the cursor's mask, and not the
+    /// Creatures group 0x2 the bodies are in.
+    #[test]
+    fn create_coarse_selection_actor_0x006a1730_its_group_is_the_selection_group() {
+        use paragon_core::input::pick::SELECTION;
+        assert_eq!(SELECTION, 0x2_0000);
+        assert_ne!(crate::movement::ground::CURSOR_MASK & SELECTION, 0);
+        assert_eq!(SELECTION & BODY_GROUP, 0);
+    }
+
+    /// It carries the creature's id (SetActorObjectId at 0x006A196B): with its group, ClassifyHit (0x00648B70) makes a hit
+    /// on it that creature, and a ray meeting the capsule alone (no body shapes) picks the creature.
+    #[test]
+    fn create_coarse_selection_actor_0x006a1730_a_hit_on_it_is_the_creature() {
+        use paragon_core::input::pick::{Met, SELECTION, classify};
+        assert_eq!(classify(SELECTION, Some(7), [0.0; 3]), Met::Object(7));
+        let (mut w, hero, area) = with_hero();
+        let friend = w.add(ObjectType::Creature, "friend", "friend", area, Vec3::ZERO.core());
+        let (object, place, visible) = (
+            ScriptObject(friend),
+            GlobalTransform::from(Transform::IDENTITY),
+            Visibility::Inherited,
+        );
+        let ray = Ray3d::new(Vec3::new(0.0, 1.0, 10.0), Dir3::NEG_Z);
+        let met = creature_bodies(
+            &w,
+            |_| (0.4, 1.8),
+            |_| Vec::new(),
+            |_| false,
+            ray,
+            hero,
+            std::iter::once((Entity::PLACEHOLDER, &object, &place, &visible)),
+        );
+        assert_eq!(met.iter().map(|(id, _)| *id).collect::<Vec<_>>(), vec![friend]);
+    }
+
+    /// One actor a creature (the name's lookup at 0x006A17D5 makes none where one is): a ray through both the selection
+    /// capsule and a body capsule meets the creature once, at the nearer.
+    #[test]
+    fn create_coarse_selection_actor_0x006a1730_a_creature_has_one_selection_actor() {
+        let (mut w, hero, area) = with_hero();
+        let friend = w.add(ObjectType::Creature, "friend", "friend", area, Vec3::ZERO.core());
+        let (object, place, visible) = (
+            ScriptObject(friend),
+            GlobalTransform::from(Transform::IDENTITY),
+            Visibility::Inherited,
+        );
+        let ray = Ray3d::new(Vec3::new(0.0, 1.0, 10.0), Dir3::NEG_Z);
+        let body = (Vec3::new(0.0, 0.5, 0.0), Vec3::new(0.0, 1.5, 0.0), 0.2);
+        let met = creature_bodies(
+            &w,
+            |_| (0.4, 1.8),
+            |_| vec![body],
+            |_| false,
+            ray,
+            hero,
+            std::iter::once((Entity::PLACEHOLDER, &object, &place, &visible)),
+        );
+        assert_eq!(met.len(), 1);
+        assert_eq!(met[0].0, friend);
+        // The selection capsule (radius 0.4) is met before the body (0.2).
+        assert!((met[0].1 - 9.6).abs() < 1e-3);
+    }
+
+    /// Once made it is posed by UpdateCoarseSelectionActor (0x006A6FF0 at 0x006A19C3), not left where MakeCapsuleBody put
+    /// it: it stands over the creature's feet wherever they are, its bottom 1.8 PS below them for 2 PS > H.
+    #[test]
+    fn create_coarse_selection_actor_0x006a1730_it_is_posed_over_the_feet() {
+        let feet = Vec3::new(3.0, 2.0, -4.0);
+        let (ps, h) = (0.5, 0.8);
+        let (a, b, r) = selection_capsule(feet, ps, h);
+        assert_eq!((a.x, a.z), (feet.x, feet.z));
+        assert_eq!((b.x, b.z), (feet.x, feet.z));
+        assert!(((a.y - r) - (feet.y - 1.8 * ps)).abs() < 1e-5);
+    }
 }
