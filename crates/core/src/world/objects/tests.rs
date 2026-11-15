@@ -4031,6 +4031,121 @@ fn begin_conversation_answers_whether_the_file_opens() {
     assert_eq!(world.conversations, [(hero, talker, "talker_own".to_string())]);
 }
 
+/// BeginConversation (440) run by a script: `initiator` asks `target` for the conversation `named`, the install holding
+/// `opens`; what it leaves on the stack.
+fn begin_conversation(
+    world: &mut World,
+    opens: &'static [&'static str],
+    initiator: u32,
+    target: u32,
+    named: &str,
+) -> Vec<Value> {
+    let data = Conversations(opens);
+    let ops = vec![
+        Op::Const(Value::Resource(Arc::from(named))),
+        object(target),
+        object(initiator),
+        Op::Action {
+            command: BEGIN_CONVERSATION,
+            args: 3,
+        },
+        Op::Retn,
+    ];
+    let script = Arc::new(Script::assemble("test", ops));
+    let mut machine = Machine::default();
+    let mut functions = Functions::new(world);
+    functions.data = Some(&data);
+    machine.run(&script, &mut functions).unwrap();
+    machine.stack().to_vec()
+}
+
+/// A live, active creature of its own conversation "own", in an area, and another creature to start it.
+fn talker_and_initiator(world: &mut World) -> (u32, u32) {
+    let area = area_with(world);
+    let talker = world.add(ObjectType::Creature, "talker", "talker", area, Vec3::ZERO);
+    world.set_dead_for_test(talker, false);
+    world.get_mut(talker).unwrap().strings.insert("dialog", "own".into());
+    let initiator = world.add(ObjectType::Creature, "asker", "asker", area, Vec3::new(1.0, 0.0, 0.0));
+    world.set_dead_for_test(initiator, false);
+    (talker, initiator)
+}
+
+/// `CCObject::BeginConversation` 0x006976B0: an inactive target (+0x2C5 clear, `jz` at 0x006976ED) asks for nothing and
+/// answers 0 (0x00697790), though its conversation opens.
+#[test]
+fn begin_conversation_0x006976b0_of_an_inactive_target_asks_nothing() {
+    let mut world = World::default();
+    let (talker, initiator) = talker_and_initiator(&mut world);
+    world.get_mut(talker).unwrap().active = false;
+    assert_eq!(
+        begin_conversation(&mut world, &["own"], initiator, talker, ""),
+        [Value::Int(0)]
+    );
+    assert!(world.conversations.is_empty());
+}
+
+/// `CCObject::BeginConversation` 0x006976B0: a dead target (`ForScript_IsDead` 0x00695300, health at or below 0: `jnz` at
+/// 0x006976FA) asks for nothing and answers 0, though its conversation opens.
+#[test]
+fn begin_conversation_0x006976b0_of_a_dead_target_asks_nothing() {
+    let mut world = World::default();
+    let (talker, initiator) = talker_and_initiator(&mut world);
+    world.set_dead_for_test(talker, true);
+    assert_eq!(
+        begin_conversation(&mut world, &["own"], initiator, talker, ""),
+        [Value::Int(0)]
+    );
+    assert!(world.conversations.is_empty());
+}
+
+/// `CCObject::BeginConversation` 0x006976B0: a name given is the one opened (0x00697709 `jnz` to `operator=` at
+/// 0x0069772E), not the target's own, even where its own would open and the one named does not.
+#[test]
+fn begin_conversation_0x006976b0_opens_the_name_given() {
+    let mut world = World::default();
+    let (talker, initiator) = talker_and_initiator(&mut world);
+    assert_eq!(
+        begin_conversation(&mut world, &["own", "other"], initiator, talker, "other"),
+        [Value::Int(1)]
+    );
+    assert_eq!(world.conversations, [(initiator, talker, "other".to_string())]);
+    world.conversations.clear();
+    assert_eq!(
+        begin_conversation(&mut world, &["own"], initiator, talker, "other"),
+        [Value::Int(0)],
+        "the own conversation is not fallen back on"
+    );
+    assert!(world.conversations.is_empty());
+}
+
+/// `CCObject::BeginConversation` 0x006976B0: with no name the target's own conversation (+0x3D8, `ResRef::ToString` at
+/// 0x00697722) is opened.
+#[test]
+fn begin_conversation_0x006976b0_with_no_name_opens_the_targets_own() {
+    let mut world = World::default();
+    let (talker, initiator) = talker_and_initiator(&mut world);
+    assert_eq!(
+        begin_conversation(&mut world, &["own"], initiator, talker, ""),
+        [Value::Int(1)]
+    );
+    assert_eq!(world.conversations, [(initiator, talker, "own".to_string())]);
+}
+
+/// `CCObject::BeginConversation` 0x006976B0: a conversation that opens is asked for (`SetGameMode(4, 1, data)` at
+/// 0x00697765), the target its owner and the initiator given its other party (`GameModeDialogData::Create` 0x0068CEE0 with
+/// the target's id from 0x00697736 and the initiator), and answers 1 (0x0069777B).
+#[test]
+fn begin_conversation_0x006976b0_asks_for_what_opens_with_its_owner_and_initiator() {
+    let mut world = World::default();
+    let (talker, initiator) = talker_and_initiator(&mut world);
+    assert_ne!(initiator, crate::party::controlled(&world));
+    assert_eq!(
+        begin_conversation(&mut world, &["own"], initiator, talker, ""),
+        [Value::Int(1)]
+    );
+    assert_eq!(world.conversations, [(initiator, talker, "own".to_string())]);
+}
+
 /// `~CCObject` (0x0069A140): a destroyed object has its visual effects removed gracefully (`RemoveEffectsOfObject(id, true)`
 /// 0x0079EC20, at 0x0069A440) and its floaties cleared by the host's layer. A placeable here: a creature's own destructor
 /// has destroyed its effects before (0x006BB37C).
