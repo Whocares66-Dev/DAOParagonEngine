@@ -7520,6 +7520,12 @@ mod script_command_tests {
     use crate::vm::events::EventData;
     use crate::vm::value::Engine;
     use crate::world::EngineData;
+    // The event commands' tests (Event 0x006580D0 to SetEventCreator 0x00658310).
+    use crate::ObjectType;
+    use crate::Value::Object as O;
+    use crate::script_commands::{
+        EVENT as EVENT_COMMAND, GET_CURRENT_EVENT, GET_EVENT_CREATOR, GET_EVENT_TARGET, GET_EVENT_TYPE,
+    };
 
     /// A host whose DragonAge.ini holds a few entries of every kind ReadIniEntry meets.
     struct Ini;
