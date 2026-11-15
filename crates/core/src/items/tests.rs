@@ -2265,6 +2265,61 @@ fn count_items_by_tag_0x006a2ea0_counts_the_pack_and_every_sets_equipment() {
     assert_eq!(call(&mut w, &data, c, COUNT_ITEMS_BY_TAG, &[O(c), s("sword")]), [I(3)]);
 }
 
+/// An item of base 2 tagged `tag`, held by `c` (its holder set, in no list yet).
+fn equipment_item(w: &mut World, c: u32, tag: &str) -> u32 {
+    let i = made(w, 2);
+    let o = w.get_mut(i).unwrap();
+    o.tag = tag.into();
+    o.item.as_mut().unwrap().owner = c;
+    i
+}
+
+/// `EquipmentItemIteratorImpl::EquipmentItemIteratorImpl` (0x00797510): the Equipment is walked live slots first (+0x24,
+/// 0x00797552), then weapon set 0's storage ([+0x48], 0x00797584), then set 1's ([+0x48]+0x20, 0x007975B2), whatever
+/// the slot numbers. GetItemPossessedBy's first match in the equipment (`CCCreature::FindItemByTag` 0x006A2E7F) is so a worn
+/// item before set 0's, and set 0's before set 1's.
+#[test]
+fn equipment_item_iterator_impl_0x00797510_walks_the_live_slots_then_set_0_then_set_1() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let worn = equipment_item(&mut w, c, "x");
+    let set0 = equipment_item(&mut w, c, "x");
+    let set1 = equipment_item(&mut w, c, "x");
+    {
+        let o = w.get_mut(c).unwrap();
+        o.equipped.insert(5, worn);
+        o.weapon_sets.insert((1, 0), set1);
+        o.weapon_sets.insert((0, 1), set0);
+    }
+    let first = |w: &mut World| call(w, &data, c, GET_ITEM_POSSESSED_BY, &[O(c), s("x")]);
+    assert_eq!(first(&mut w), [O(worn)], "the live slots first");
+    w.get_mut(c).unwrap().equipped.clear();
+    assert_eq!(first(&mut w), [O(set0)], "then set 0's storage");
+    w.get_mut(c).unwrap().weapon_sets.remove(&(0, 1));
+    assert_eq!(first(&mut w), [O(set1)], "then set 1's");
+}
+
+/// `EquipmentItemIteratorImpl` (0x00797510): a weapon set that does not exist (+0x48 null or short, JZ 0x00797561,
+/// JBE 0x007975A0) is walked as the empty default set (0xC3897C) and adds nothing: with only worn items, the equipment
+/// yields those alone.
+#[test]
+fn equipment_item_iterator_impl_0x00797510_adds_nothing_for_a_set_not_there() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let a = equipment_item(&mut w, c, "x");
+    let b = equipment_item(&mut w, c, "x");
+    {
+        let o = w.get_mut(c).unwrap();
+        o.equipped.insert(0, a);
+        o.equipped.insert(1, b);
+        assert!(o.weapon_sets.is_empty(), "fixture: no stored set");
+    }
+    assert_eq!(call(&mut w, &data, c, COUNT_ITEMS_BY_TAG, &[O(c), s("x")]), [I(2)]);
+    assert_eq!(call(&mut w, &data, c, GET_ITEM_POSSESSED_BY, &[O(c), s("x")]), [O(a)]);
+}
+
 /// An item that stacks adds its stack (0x00761671); one that does not adds 1 whatever its stack field (0x0076167A).
 #[test]
 fn count_items_by_tag_0x006a2ea0_a_stack_counts_its_size_a_lone_item_one() {
