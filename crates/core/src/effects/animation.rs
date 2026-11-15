@@ -988,6 +988,61 @@ mod tests {
         assert!(!world.get(c).unwrap().commands.iter().any(|q| q.kind == EXECUTE_EFFECT));
     }
 
+    /// A creature showing a valid top effect, whose update asks `HasCommandOfType(0x20)` (0x006BE714) before it queues one,
+    /// with `current` under way and `queued` waiting.
+    fn has_command_world(current: Option<i32>, queued: &[i32]) -> (World, u32) {
+        /// Fixture: the feign death's kind (priority 997).
+        const KIND: i32 = 1041;
+        /// Fixture: the animation.
+        const ANIMATION: i32 = 250;
+        let mut world = World::default();
+        let c = world.add(ObjectType::Creature, "c", "", 0, Vec3::ZERO);
+        let o = world.get_mut(c).unwrap();
+        o.effects.push(effect(1, KIND, ANIMATION));
+        let command = |kind| CommandData {
+            kind,
+            ..Default::default()
+        };
+        o.current = current.map(command);
+        o.commands = queued.iter().copied().map(command).collect();
+        (world, c)
+    }
+
+    /// `CCObject::HasCommandOfType` (0x0073C650): the command under way of the type asked (`GetCurrentCommandType` 0x0073C600,
+    /// `CMP EAX, EDI; JZ` at 0x0073C664) answers true, so the update queues no second ExecuteEffect.
+    #[test]
+    fn has_command_of_type_0x0073c650_finds_the_command_under_way() {
+        let (mut world, c) = has_command_world(Some(EXECUTE_EFFECT), &[]);
+        assert!(!update_execute_effect(&mut world, c));
+        let o = world.get(c).unwrap();
+        assert!(o.commands.is_empty(), "nothing queued");
+    }
+
+    /// `HasCommandOfType` (0x0073C650) searches the whole queue (+0x2CC, the byte +2 compared at 0x0073C694, `GetNext`
+    /// 0x0071C190 to the end): an ExecuteEffect queued behind other commands, under a command of another type, answers true.
+    #[test]
+    fn has_command_of_type_0x0073c650_finds_a_queued_command_anywhere() {
+        use crate::commands::WAIT;
+        let (mut world, c) = has_command_world(Some(WAIT), &[WAIT, WAIT, EXECUTE_EFFECT]);
+        assert!(!update_execute_effect(&mut world, c));
+        let o = world.get(c).unwrap();
+        assert_eq!(o.commands.len(), 3, "the queue as it was");
+        assert_eq!(o.current.as_ref().map(|q| q.kind), Some(WAIT));
+    }
+
+    /// `HasCommandOfType` (0x0073C650) answers false (BL 0 at 0x0073C66B) where neither the command under way nor any queued
+    /// one is of the type, and where the object has no commands at all: the update then queues the ExecuteEffect.
+    #[test]
+    fn has_command_of_type_0x0073c650_answers_false_without_one() {
+        use crate::commands::WAIT;
+        let (mut world, c) = has_command_world(None, &[]);
+        assert!(update_execute_effect(&mut world, c));
+        assert!(world.get(c).unwrap().commands.iter().any(|q| q.kind == EXECUTE_EFFECT));
+        let (mut world, c) = has_command_world(Some(WAIT), &[WAIT]);
+        assert!(update_execute_effect(&mut world, c));
+        assert!(world.get(c).unwrap().commands.iter().any(|q| q.kind == EXECUTE_EFFECT));
+    }
+
     /// `General::SafePointer::Get` (0x004621C0) only reads: the effects and their order are as they were after it.
     #[test]
     fn safe_pointer_get_0x004621c0_changes_nothing() {
