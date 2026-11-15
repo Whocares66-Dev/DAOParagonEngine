@@ -6734,12 +6734,10 @@ fn facing_from_location(w: &mut World, l: Location) -> f32 {
 fn getfacingfromlocation_0x0065b630_reads_the_script_facing_from_the_vector() {
     let mut w = World::default();
     for (given, read) in [(30.0, 30.0), (-120.0, -120.0), (270.0, -90.0), (90.0, 90.0)] {
-        // Location keeps the script facing as the engine angle, its vector FromAngle of that.
-        let l = Location {
-            facing: mirror_facing(given),
-            orientation: None,
-            ..oriented(Vec3::ZERO)
-        };
+        // Location's vector: FromAngle of the script facing, its y negated (0x0065ADBA).
+        let mut v = Vec3::from_angle(given);
+        v.y = -v.y;
+        let l = oriented(v);
         let f = facing_from_location(&mut w, l);
         assert!((f - read).abs() < 1e-3, "{given}: {f}");
         // The vector's own reading, y flipped by the source's scale.
