@@ -88,8 +88,11 @@ const LIFT: f32 = 3.0;
 const RAY2_LIFT: f32 = 100.0;
 /// The most hits ray 2 of GroundHeight keeps (the engine's vector is unbounded; a ray down through a level meets few).
 const RAY2_HITS: usize = SOUND_RAY_HITS;
+/// WalkSegment's (0x00685790) lift: how far its segment's start and end are raised, the 0.5 RequestPath passes (0x00B1B7B4)
+/// through WalkLine (0x00685920).
+const WALK_SEGMENT_LIFT: f32 = 0.5;
 /// The height WalkSegment (0x00685790) asks GroundHeight about above the segment's end: twice its lift of 0.5.
-const WALK_PROBE_RAISE: f32 = 1.0;
+const WALK_PROBE_RAISE: f32 = 2.0 * WALK_SEGMENT_LIFT;
 const REACH: f32 = 100_000.0;
 /// The mask of the creature's capsule controller's moves.
 const WALK_MASK: u32 = controller::MOVE_MASK;
@@ -740,7 +743,7 @@ impl Ground {
     /// ([`raycast_all_segment`]) meets nothing. One cast a line: with no hit the
     /// segment's end is its target, so 0x00685790's done test holds after the first pass, answering 1.
     pub fn walk_line(&self, from: Vec3, to: Vec3, radius: f32, clearance: f32) -> bool {
-        const LIFT: f32 = 0.5;
+        const LIFT: f32 = WALK_SEGMENT_LIFT;
         let side = {
             let paragon_core::math::Vec3 { x, y, .. } =
                 Vec3::new(to.x - from.x, to.y - from.y, 0.0).core().normalized();
@@ -2833,6 +2836,120 @@ mod tests {
         assert!(walks_past([-beyond, 0.0, HALF_EXTENT]), "before the start");
         let g = boxes_at(&[(OWNER, [0.0, 0.0, HALF_EXTENT])]);
         assert!(g.walk_line(Vec3::ZERO, Vec3::ZERO, 0.0, 0.0), "no length");
+    }
+
+    /// Fixture: a post's half height; a post is 2 cm square and twice this tall.
+    const POST_HALF: f32 = 1.0;
+
+    /// The centre walk line (no side lines) along x from (-`WALK_REACH`, 0, 0) to (`WALK_REACH`, 0, 0) with `clearance`, in a
+    /// scene of the placeable boxes centred at `floors` (ground: walkable) and thin posts at x = 0, y = 0 whose feet stand
+    /// at each z of `posts` (trees: Nonwalkable, never ground, but met by the walk's mask 0x24).
+    fn walks_over(floors: &[[f32; 3]], posts: &[f32], clearance: f32) -> bool {
+        let g = boxes_at(&floors.iter().map(|&at| (OWNER, at)).collect::<Vec<_>>());
+        for &z in posts {
+            let added = g.add_trees(&[daolib_sys::TreeActor {
+                objects: Arc::new(vec![daolib_sys::TreeObject {
+                    kind: 2,
+                    position: [0.0, 0.0, POST_HALF],
+                    dimensions: [0.01, 0.01, POST_HALF],
+                    angles: [0.0; 3],
+                }]),
+                at: [0.0, 0.0, z],
+                yaw: 0.0,
+                scale: 1.0,
+            }]);
+            assert_eq!(added, 1);
+        }
+        g.walk_line(
+            Vec3::new(-WALK_REACH, 0.0, 0.0),
+            Vec3::new(WALK_REACH, 0.0, 0.0),
+            0.0,
+            clearance,
+        )
+    }
+
+    /// 0x006857F4..0x0068580E: the segment starts at the start raised by the lift. With no ground under the end the line is
+    /// flat at z 0 + lift: a post reaching just over that height, or standing just under it, blocks it; one ending just
+    /// below it, or starting just above, does not.
+    #[test]
+    fn walk_segment_raises_the_start_by_the_lift() {
+        let h = WALK_SEGMENT_LIFT;
+        assert!(
+            !walks_over(&[], &[h + 0.05 - 2.0 * POST_HALF], 0.0),
+            "top just above the lift"
+        );
+        assert!(
+            walks_over(&[], &[h - 0.05 - 2.0 * POST_HALF], 0.0),
+            "top just below the lift"
+        );
+        assert!(!walks_over(&[], &[h - 0.05], 0.0), "foot just below the lift");
+        assert!(walks_over(&[], &[h + 0.05], 0.0), "foot just above the lift");
+    }
+
+    /// 0x00685821..0x0068583A: where GroundHeight meets nothing under the end, the end is the end's own z plus the lift, not
+    /// the probe's raised z (end z + 1.0) plus the lift: the line's middle is at 0.5, not 1.0, so a post whose foot is at
+    /// 0.6 is passed.
+    #[test]
+    fn walk_segment_ends_at_its_own_z_where_no_ground_is_met() {
+        let mid_if_probe_z = (WALK_SEGMENT_LIFT + WALK_PROBE_RAISE + WALK_SEGMENT_LIFT) / 2.0;
+        assert!(walks_over(&[], &[0.6], 10.0));
+        assert!(mid_if_probe_z > 0.6, "the probe's z would have met the post");
+        assert!(!walks_over(&[], &[0.4], 10.0), "the line at 0.5 meets a post from 0.4");
+    }
+
+    /// 0x00685812..0x0068583A: the end is GroundHeight under it plus the lift. A floor whose top is at -2 under the end
+    /// brings the end down to -1.5, the line's middle to -0.5: a post from -2.45 to -0.45 blocks it, one ending at -0.6
+    /// does not. A lower end is not raised by the clearance cap, even a clearance of 0.
+    #[test]
+    fn walk_segment_ends_on_the_ground_under_its_end() {
+        let floor = [WALK_REACH, 0.0, -2.0 - HALF_EXTENT];
+        assert!(
+            !walks_over(&[floor], &[-0.45 - 2.0 * POST_HALF], 0.0),
+            "the lowered line meets it"
+        );
+        assert!(
+            walks_over(&[floor], &[-0.6 - 2.0 * POST_HALF], 0.0),
+            "passes over a post below its middle"
+        );
+        assert!(
+            walks_over(&[], &[-0.45 - 2.0 * POST_HALF], 0.0),
+            "the flat line, no floor, passes over it"
+        );
+    }
+
+    /// GroundHeight is asked from the end's z raised by twice the lift (0x00685812: lift + lift added to to.z), and its
+    /// first ray starts 3 m over that: a floor whose top is 3.7 m over the end is under the ray's start (4 m) and is met,
+    /// so the end climbs onto it. The climb is clear of the cap with clearance 10, and the line rises through a post
+    /// standing at its middle's height.
+    #[test]
+    fn walk_segment_asks_the_ground_twice_the_lift_over_its_end() {
+        assert_eq!(WALK_PROBE_RAISE, 2.0 * WALK_SEGMENT_LIFT);
+        let floor = [WALK_REACH, 0.0, 3.7 - HALF_EXTENT];
+        // End 3.7 + 0.5 = 4.2; start 0.5; middle 2.35.
+        assert!(
+            !walks_over(&[floor], &[2.2], 10.0),
+            "the climbing line meets a post from 2.2"
+        );
+        assert!(walks_over(&[], &[2.2], 10.0), "with no floor the line stays at 0.5");
+    }
+
+    /// 0x0068584D..0x00685871: an end over the start by more than the clearance is brought down to the start's z plus the
+    /// clearance. A floor topped at 2 under the end puts the end at 2.5, 2 over the start's 0.5: with clearance 10 the
+    /// line's middle is at 1.5 and meets a post from 1.45; with clearance 1.75 the end is 2.25, the middle 1.375, and
+    /// the line passes under that post but meets one ending at 1.45.
+    #[test]
+    fn walk_segment_caps_a_climb_at_the_clearance() {
+        let floor = [WALK_REACH, 0.0, 2.0 - HALF_EXTENT];
+        assert!(!walks_over(&[floor], &[1.45], 10.0), "uncapped: the middle is 1.5");
+        assert!(walks_over(&[floor], &[1.45], 1.75), "capped: the middle is 1.375");
+        assert!(
+            !walks_over(&[floor], &[1.45 - 2.0 * POST_HALF], 1.75),
+            "capped: meets a post under 1.45"
+        );
+        assert!(
+            walks_over(&[floor], &[1.45 - 2.0 * POST_HALF], 10.0),
+            "uncapped: passes over it"
+        );
     }
 
     /// `PhysicsObject::CreateTriggerShapes` 0x00839140: every actor of the object (the array at +0xC..+0x10, the loop
