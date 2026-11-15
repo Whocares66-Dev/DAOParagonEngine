@@ -2259,6 +2259,21 @@ mod tests {
         assert!(!told_of_removal(&mut w, worn).is_empty());
     }
 
+    /// `CCCreature::OnItemRemoved` (0x006A2FA0) is the creature's override alone: a placeable (`CCPlaceable::OnItemRemoved`
+    /// 0x0074FC60 goes to the base 0x007633C0 with no party check) is told of a removal with a party it is not in, and with
+    /// none.
+    #[test]
+    fn a_placeable_is_told_of_a_removal_whatever_the_party() {
+        let mut w = World::default();
+        let chest = w.add(ObjectType::Placeable, "p", "p", w.module(), Vec3::ZERO);
+        let first = held_item(&mut w, chest);
+        assert_eq!(told_of_removal(&mut w, first), [chest]);
+        let party = w.party();
+        w.destroy(party);
+        let second = held_item(&mut w, chest);
+        assert_eq!(told_of_removal(&mut w, second), [chest]);
+    }
+
     /// `GetShownInRoom` (0x006A0E70), `IsWithinCameraRange` (0x006A3E80) and `ShouldShowInteractiveEffect` (0x006BA840).
     #[test]
     fn what_a_creature_shows_and_when() {
