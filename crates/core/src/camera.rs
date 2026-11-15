@@ -540,6 +540,10 @@ pub struct Camera {
     /// The rig's far pitch (+0x50), radians: the pitch last handed to `CameraRig::SetPitch` (0x006C2BC0), which writes it
     /// with [`Camera::pitch`]; the mouse's tilt moves only the latter, so in the close view the two part. The tactical
     /// view's test of [`Camera::get_orbit_place`] reads it (`OrbitFarOffset` 0x006C29D0).
+    /// Not ported: `CameraRig::StartOrbit` (0x006C4790) also writes it, with the rig's pitch as the orbit last left it
+    /// (+0x20, 0x006C49E5), when `ApplyOrbit` (0x0076EFA0) starts the orbit anew in the first explore update after a switch
+    /// of mode cleared the rig's records (`SwitchMode` 0x00641D30, 0x00641E7E). Paragon keeps no start of the orbit, so
+    /// after such a switch in the close view the far pitch here is still the last `SetPitch`'s, not the mouse's tilt.
     pub far_pitch: f32,
     /// The controller's zoom setting (-1 tactical to 1 close, the +0x48), and the scene's zoom eased toward it: `zoom` is
     /// `CameraControllerBase::Zoom` (0x007EE7E0), the scene's 0..1 zoom mapped back onto the setting's range.
@@ -848,6 +852,11 @@ impl Camera {
     /// `CameraRig::GetOrbitPlace` (0x006C3270): the orbit's centre `pivot` (`GetOrbitCentre` 0x006C31A0) plus
     /// `FromSphericalVector` (0x004D4A10) of the rig's far offset (`OrbitFarOffset` 0x006C29D0): the far radius (+0x4C,
     /// [`FAR_RADIUS`]), the yaw (+0x18) and the far pitch (+0x50, [`Camera::far_pitch`], not the mouse's tilt).
+    /// Not ported: the centre's zero vector while the rig has no orbit record (`GetOrbitCentre`'s `JZ` at 0x006C31C5), which
+    /// only a zoom out in the one explore update between a switch of mode and `ApplyOrbit`'s (0x0076EFA0) new orbit would
+    /// meet, Paragon keeping no start of the orbit ([`Camera::far_pitch`]); the sum's fourth lane (`ADDPS` 0x006C32AD), which
+    /// neither `IsSphereClear` (0x006C28B0) nor `IsRayClear` (0x00648DA0) reads; and +0x18 as a yaw apart from the trail's
+    /// +0x1C ([`Camera::update_orbit`] keeps the one).
     pub fn get_orbit_place(&self, pivot: Vec3) -> Vec3 {
         pivot + from_spherical(FAR_RADIUS, self.yaw, self.far_pitch)
     }
@@ -4388,8 +4397,9 @@ mod tests {
         assert!(near(above.get_orbit_place(Vec3::ZERO), Vec3::new(0.0, 0.0, 20.0)));
     }
 
-    /// `OrbitFarOffset`'s pitch is the rig's +0x50 (0x006C29DF), which only `SetPitch` (0x006C2BC0) writes: the mouse's
-    /// tilt moves the orbit's pitch and leaves the far place where it was.
+    /// `OrbitFarOffset`'s pitch is the rig's +0x50 (0x006C29DF), which `UpdateOrbit` (0x006C2C20) never writes (its stores
+    /// are +0x18, +0x1C, +0x20 and the record's +0x38): the mouse's tilt moves the orbit's pitch and leaves the far place
+    /// where it was.
     #[test]
     fn get_orbit_place_0x006c3270_ignores_the_mouse_tilt() {
         let mut cam = Camera::default();
