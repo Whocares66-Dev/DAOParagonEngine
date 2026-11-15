@@ -1906,6 +1906,87 @@ mod removal_tests {
         drop(f);
         assert_eq!(w.get(gem).unwrap().item.as_ref().unwrap().owner, OBJECT_INVALID);
     }
+
+    /// [`chest_with_gem`] with two more "gem" items after the first: the world, the chest, the three items in order.
+    fn chest_of_three_gems() -> (World, u32, [u32; 3]) {
+        let (mut w, chest, first) = chest_with_gem();
+        let area = w.get(chest).unwrap().area;
+        let mut more = || {
+            let gem = w.add(ObjectType::Item, "gem", "gem", area, Vec3::ZERO);
+            let mut data = ItemData::of(&ItemTemplate::default());
+            data.owner = chest;
+            w.get_mut(gem).unwrap().item = Some(data);
+            w.get_mut(chest).unwrap().inventory.push(gem);
+            gem
+        };
+        let (second, third) = (more(), more());
+        (w, chest, [first, second, third])
+    }
+
+    /// A stored-items entry noting `item` as `owner`'s, slot 0 of set 0.
+    fn note_stored(w: &mut World, item: u32, owner: u32) {
+        let stored = crate::party::selection::StoredItem {
+            owner,
+            slot: 0,
+            weapon_set: 0,
+        };
+        w.party_state.stored_items.insert(item, stored);
+    }
+
+    /// `CCPlaceable::OnItemRemoved` (0x0074FC60) has the party forget the item taken out of the chest (`ForgetStoredItem`
+    /// 0x00636250, CALL at 0x0074FC9C, the item's id at 0x0074FC94): its entry is erased, another item's stays.
+    #[test]
+    fn on_item_removed_0x0074fc60_has_the_party_forget_the_item_alone() {
+        let (mut w, chest, [a, b, _]) = chest_of_three_gems();
+        let party = w.party();
+        note_stored(&mut w, a, party);
+        note_stored(&mut w, b, party);
+        Functions::new(&mut w).take_item(a);
+        assert!(
+            !w.party_state.stored_items.contains_key(&a),
+            "the item taken is forgotten"
+        );
+        assert!(
+            w.party_state.stored_items.contains_key(&b),
+            "another item's entry stays"
+        );
+        assert!(!w.get(chest).unwrap().inventory.contains(&a));
+    }
+
+    /// `ForgetStoredItem` is given the item's id alone (PUSH EAX at 0x0074FC99): an entry noting a follower as the owner is
+    /// erased as the party's is.
+    #[test]
+    fn on_item_removed_0x0074fc60_forgets_the_item_whoever_stored_it() {
+        let (mut w, chest, gem) = chest_with_gem();
+        let area = w.get(chest).unwrap().area;
+        let follower = w.add(ObjectType::Creature, "f", "f", area, Vec3::ZERO);
+        note_stored(&mut w, gem, follower);
+        Functions::new(&mut w).take_item(gem);
+        assert!(!w.party_state.stored_items.contains_key(&gem));
+    }
+
+    /// `HandleEmptiedContainer` (0x0074E710, CALL at 0x0074FCA7) runs after the removal: a chest left empty, with no
+    /// +0x618 flag, has its innate type-2 effects removed (0x0074E81E); while it still holds an item it is left as it was.
+    #[test]
+    fn on_item_removed_0x0074fc60_handles_the_chest_once_it_is_emptied() {
+        let (mut w, chest, [a, b, c]) = chest_of_three_gems();
+        let innate = |id: i32, kind: i32| crate::effects::EffectData {
+            id,
+            kind,
+            duration_type: crate::effects::DURATION_INNATE,
+            ..Default::default()
+        };
+        w.get_mut(chest).unwrap().effects = vec![
+            innate(1, crate::combat::INTERACTIVE_EFFECT_TYPE),
+            innate(2, crate::combat::INTERACTIVE_EFFECT_TYPE + 1),
+        ];
+        let ids = |w: &World| w.get(chest).unwrap().effects.iter().map(|e| e.id).collect::<Vec<i32>>();
+        Functions::new(&mut w).take_item(a);
+        Functions::new(&mut w).take_item(b);
+        assert_eq!(ids(&w), [1, 2], "still holding an item: nothing done");
+        Functions::new(&mut w).take_item(c);
+        assert_eq!(ids(&w), [2], "emptied: the innate type-2 effect removed");
+    }
 }
 
 #[cfg(test)]
