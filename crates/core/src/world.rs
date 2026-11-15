@@ -3408,6 +3408,11 @@ impl World {
             }
         }
         self.interface.game_mode = mode;
+        // A switch into a mode clears the camera rig's records (`ClearBehaviours` 0x006C4410 at 0x00641E7E), the explore
+        // orbit's with them; a switch to no mode (-1) jumps past it (0x00641E50).
+        if mode != GameMode::Invalid {
+            self.interface.rig_orbit = false;
+        }
         // The switch (0x00641D30) clears the waiting requests (`ClearRequests`, 0x00641EAB) at the pregame mode's enter (0x00641EA7) and at the loading
         // mode's unless its kind is 3 (0x00641EA0).
         if mode == GameMode::Pregame || (mode == GameMode::Loading && self.interface.loading_kind != 3) {
@@ -8937,6 +8942,34 @@ mod tests {
         assert_eq!((q.event.target, q.event.creator), (module, module));
         assert_eq!(q.event.objects, [module]);
         assert_eq!(q.event.ints, [GameMode::Movie as i32, GameMode::Explore as i32]);
+    }
+
+    /// `SwitchMode` (0x00641D30): every switch into a mode clears the camera rig's records (`ClearBehaviours` 0x006C4410 at
+    /// 0x00641E7E), so the explore orbit is gone until `ApplyOrbit` (0x0076EFA0) starts it again; a switch back to explore
+    /// clears it too.
+    #[test]
+    fn switch_mode_0x00641d30_clears_the_rigs_orbit() {
+        let mut w = World::default();
+        w.interface.rig_orbit = true;
+        w.interface.set_game_mode(GameMode::Movie, false);
+        w.tick(1.0);
+        assert_eq!(w.interface.game_mode, GameMode::Movie);
+        assert!(!w.interface.rig_orbit);
+        w.interface.rig_orbit = true;
+        w.interface.set_game_mode(GameMode::Explore, false);
+        w.tick(1.0);
+        assert_eq!(w.interface.game_mode, GameMode::Explore);
+        assert!(!w.interface.rig_orbit);
+    }
+
+    /// `SwitchMode` (0x00641D30): no switch, no clear: a take that answers no request leaves the rig's orbit held.
+    #[test]
+    fn switch_mode_0x00641d30_without_a_switch_keeps_the_rigs_orbit() {
+        let mut w = World::default();
+        w.interface.rig_orbit = true;
+        w.tick(1.0);
+        assert_eq!(w.interface.game_mode, GameMode::Explore);
+        assert!(w.interface.rig_orbit);
     }
 
     /// `SwitchMode` (0x00641D30) leaves the old mode (slot +0x1C, 0x00641DB0) before it enters the new (slot +0x18,

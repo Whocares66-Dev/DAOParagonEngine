@@ -50,7 +50,7 @@ pub(super) fn controls(
     cameras: Query<(&Camera, &GlobalTransform), With<crate::render::render_path::PathCamera>>,
     motion: Res<AccumulatedMouseMotion>,
     dialogue: Res<crate::conversation::dialogue::Dialogue>,
-    world: Res<crate::scripting::ScriptWorld>,
+    mut world: ResMut<crate::scripting::ScriptWorld>,
     mut game: ResMut<GameCamera>,
     (mut free, mut targets): (Query<&mut FreeCameraState>, MessageWriter<CameraTarget>),
     mut talking: Local<bool>,
@@ -106,6 +106,11 @@ pub(super) fn controls(
         mouse_options.zoom_sensitivity,
         dt,
     );
+    // `ApplyOrbit` (0x0076EFA0), the controller's (explore and combat alone): the orbit started anew after a switch of mode,
+    // before the rig's steps of it that Paragon makes here (the zoom's ease, the lag of the turn and tilt).
+    if mode_allows {
+        game.apply_orbit(&mut world.0.interface.rig_orbit);
+    }
     game.zoom_frame(
         ZoomInput {
             notches,

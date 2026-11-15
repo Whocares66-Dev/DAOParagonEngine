@@ -224,6 +224,11 @@ pub struct Interface {
     pub game_mode: GameMode,
     /// The mode the last switch left (the mode controller's +0x88), [`GameMode::Invalid`] before any.
     pub previous_game_mode: GameMode,
+    /// The scene camera rig holds the explore controller's orbit and look-at records (kinds 2 and 3: `HasOrbit` 0x006C3260,
+    /// `HasLookAt` 0x006C3250). None at first (`GameModeController::Initialize` 0x00641870 clears the rig); every switch into
+    /// a mode clears them again (`ClearBehaviours` 0x006C4410, called at 0x00641E7E before the new mode's enter), and the
+    /// explore controller's update starts them anew ([`crate::camera::Camera::apply_orbit`]).
+    pub rig_orbit: bool,
     /// The movies a script queued (PlayMovie), in order, which the host plays and takes.
     pub movies: Vec<String>,
     /// `SetTrainingMode`'s mode, 0 for off.
@@ -724,6 +729,7 @@ impl Default for Interface {
         Self {
             game_mode: GameMode::Explore,
             previous_game_mode: GameMode::Invalid,
+            rig_orbit: false,
             movies: Vec::new(),
             training_mode: 0,
             saving_flag: true,

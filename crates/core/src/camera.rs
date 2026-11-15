@@ -540,10 +540,9 @@ pub struct Camera {
     /// The rig's far pitch (+0x50), radians: the pitch last handed to `CameraRig::SetPitch` (0x006C2BC0), which writes it
     /// with [`Camera::pitch`]; the mouse's tilt moves only the latter, so in the close view the two part. The tactical
     /// view's test of [`Camera::get_orbit_place`] reads it (`OrbitFarOffset` 0x006C29D0).
-    /// Not ported: `CameraRig::StartOrbit` (0x006C4790) also writes it, with the rig's pitch as the orbit last left it
-    /// (+0x20, 0x006C49E5), when `ApplyOrbit` (0x0076EFA0) starts the orbit anew in the first explore update after a switch
-    /// of mode cleared the rig's records (`SwitchMode` 0x00641D30, 0x00641E7E). Paragon keeps no start of the orbit, so
-    /// after such a switch in the close view the far pitch here is still the last `SetPitch`'s, not the mouse's tilt.
+    /// `CameraRig::StartOrbit` (0x006C4790) also writes it, with the rig's pitch as the orbit last left it (+0x20,
+    /// 0x006C49E5), when `ApplyOrbit` (0x0076EFA0, [`Camera::apply_orbit`]) starts the orbit anew in the first explore
+    /// update after a switch of mode cleared the rig's records (`SwitchMode` 0x00641D30, 0x00641E7E).
     pub far_pitch: f32,
     /// The controller's zoom setting (-1 tactical to 1 close, the +0x48), and the scene's zoom eased toward it: `zoom` is
     /// `CameraControllerBase::Zoom` (0x007EE7E0), the scene's 0..1 zoom mapped back onto the setting's range.
@@ -854,11 +853,29 @@ impl Camera {
     /// [`FAR_RADIUS`]), the yaw (+0x18) and the far pitch (+0x50, [`Camera::far_pitch`], not the mouse's tilt).
     /// Not ported: the centre's zero vector while the rig has no orbit record (`GetOrbitCentre`'s `JZ` at 0x006C31C5), which
     /// only a zoom out in the one explore update between a switch of mode and `ApplyOrbit`'s (0x0076EFA0) new orbit would
-    /// meet, Paragon keeping no start of the orbit ([`Camera::far_pitch`]); the sum's fourth lane (`ADDPS` 0x006C32AD), which
+    /// meet, which Paragon's [`Camera::apply_orbit`] runs before; the sum's fourth lane (`ADDPS` 0x006C32AD), which
     /// neither `IsSphereClear` (0x006C28B0) nor `IsRayClear` (0x00648DA0) reads; and +0x18 as a yaw apart from the trail's
     /// +0x1C ([`Camera::update_orbit`] keeps the one).
     pub fn get_orbit_place(&self, pivot: Vec3) -> Vec3 {
         pivot + from_spherical(FAR_RADIUS, self.yaw, self.far_pitch)
+    }
+
+    /// `CameraControllerExplore::ApplyOrbit` (0x0076EFA0), the explore update's step after the focus: with the rig's orbit
+    /// or look-at gone (`rig_orbit`, [`crate::Interface::rig_orbit`]: a switch of mode cleared them), the orbit is started
+    /// anew (`CameraRig::StartOrbit` 0x006C4790): the rig's far pitch (+0x50) is its pitch (+0x20, 0x006C49E5), and the
+    /// record's turn and tilt lag (+0x80, +0x84) and zoom speed (+0x8C) start at 0. Then each frame `SetOrbit`
+    /// (0x006C30D0) and `SetLookAt` (0x006C3130) hand the rig the pivot, the focus plus [`Camera::get_pivot_offset`], which
+    /// the app's placing takes as it stands, and the rig's +0x3C is the focus's ease not running (0x0076F096), which the
+    /// release reads as [`Camera::easing`] ([`Camera::pull_in`]).
+    pub fn apply_orbit(&mut self, rig_orbit: &mut bool) {
+        if *rig_orbit {
+            return;
+        }
+        self.far_pitch = self.pitch;
+        self.yaw_speed = 0.0;
+        self.pitch_speed = 0.0;
+        self.zoom_speed = 0.0;
+        *rig_orbit = true;
     }
 
     /// `IsTacticalViewClear` (0x0076F380) with [`Camera::get_orbit_place`] and `IsSphereClear` (0x006C28B0): the camera at
@@ -2969,6 +2986,59 @@ mod tests {
         assert_eq!(game.pan, Vec2::ZERO);
         assert_eq!(game.pan_wanted, Some(PAN_ASKED));
         assert_eq!(game.grab, Some((GRAB_PIXEL, Vec2::ZERO)));
+    }
+
+    /// `ApplyOrbit` (0x0076EFA0) with the rig's orbit gone: `StartOrbit` (0x006C4790) makes the far pitch (+0x50) the rig's
+    /// pitch (+0x20, 0x006C49E5) and starts the record's lag (+0x80, +0x84) and zoom speed (+0x8C) at 0; the rig then
+    /// holds the orbit.
+    #[test]
+    fn apply_orbit_0x0076efa0_starts_the_orbit_anew_when_the_rig_has_none() {
+        let mut game = tactical_camera();
+        game.pitch = 0.7;
+        game.far_pitch = 0.3;
+        game.yaw_speed = 1.0;
+        game.pitch_speed = 2.0;
+        game.zoom_speed = 3.0;
+        let mut rig_orbit = false;
+        game.apply_orbit(&mut rig_orbit);
+        assert!(rig_orbit);
+        assert_eq!(game.far_pitch, 0.7);
+        assert_eq!(game.pitch, 0.7);
+        assert_eq!((game.yaw_speed, game.pitch_speed, game.zoom_speed), (0.0, 0.0, 0.0));
+    }
+
+    /// `ApplyOrbit` (0x0076EFA0, the `JNZ` at 0x0076EFC4): with the orbit and look-at held, nothing is started again.
+    #[test]
+    fn apply_orbit_0x0076efa0_with_the_orbit_held_restarts_nothing() {
+        let mut game = tactical_camera();
+        game.pitch = 0.7;
+        game.far_pitch = 0.3;
+        game.yaw_speed = 1.0;
+        game.pitch_speed = 2.0;
+        game.zoom_speed = 3.0;
+        let mut rig_orbit = true;
+        game.apply_orbit(&mut rig_orbit);
+        assert!(rig_orbit);
+        assert_eq!(game.far_pitch, 0.3);
+        assert_eq!((game.yaw_speed, game.pitch_speed, game.zoom_speed), (1.0, 2.0, 3.0));
+    }
+
+    /// `ApplyOrbit` (0x0076EFA0) runs before the rig's lag (`UpdateOrbit` 0x006C2C20): the first frame after the start turns
+    /// as a camera whose lag was at rest, whatever speed the orbit had before the switch.
+    #[test]
+    fn apply_orbit_0x0076efa0_the_lag_after_the_start_is_from_rest() {
+        let mut rest = tactical_camera();
+        rest.yaw_speed = 0.0;
+        rest.pitch_speed = 0.0;
+        let mut spun = rest.clone();
+        spun.yaw_speed = 5.0;
+        spun.pitch_speed = 5.0;
+        let mut rig_orbit = false;
+        spun.apply_orbit(&mut rig_orbit);
+        rest.orbit_frame(1.0, 0.0, FRAME);
+        spun.orbit_frame(1.0, 0.0, FRAME);
+        assert_eq!(spun.yaw, rest.yaw);
+        assert_eq!(spun.yaw_speed, rest.yaw_speed);
     }
 
     /// `IsTacticalView` (0x0076EF10): the view flag (+0x90) set is tactical, clear is not.
