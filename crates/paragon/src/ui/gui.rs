@@ -3939,6 +3939,7 @@ fn chargen_message(
         // the sliders go back to its values; otherwise the preset stays. The sliders are made again either way (0x0073A0C6 on),
         // from the head as it then is.
         "GUICharGen.CharGenStartAppearanceScene" => {
+            crate::creature::character::reset_head();
             crate::creature::character::clear_player_char_morph();
             if tokens.first() == Some(&"1") && tokens.get(1).is_none_or(|seeded| *seeded == "0") {
                 state.preset_at = 0.0;

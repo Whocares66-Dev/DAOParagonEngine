@@ -444,10 +444,22 @@ fn parts_of(install: &Index, resolved: &Resolved) -> CharacterParts {
 
 /// `GUIPaperdoll::ClearPlayerCharMorph` (0x007FEED0): the save's morph field for the hero (SavegamePlayerMorph, 16950) made
 /// empty, which the appearance page does as it begins going forward (0x00739D20), so the head saved before is forgotten and
-/// the sliders make it again. Both the head creation made and the one a save carried go.
+/// the sliders make it again. Only the save's field goes: the paper creature's own head is [`reset_head`]'s.
 #[cfg_attr(not(feature = "gui"), allow(dead_code))] // the creation screen's (ui/gui.rs)
 pub fn clear_player_char_morph() {
-    embed_morph(Vec::new());
+    if let Ok(mut m) = EMBEDDED_MORPH.lock() {
+        *m = None;
+    }
+}
+
+/// `CAppearance::ResetHead` (0x0074BA60), on the paper creature's appearance (the appearance page's start, 0x00739E44):
+/// its morph resource let go (the handle set to none, 0x0074BAA5), its morph name made empty (`SetMorphName(L"")`,
+/// 0x0074BAC5) and its head parts' three variations (+0x1A8..+0x1AA) set to 1. The paper creature is the hero's figure,
+/// whose morph name is the head the sliders made last ([`hero_look`]), so that head is let go; the figure's head rows are
+/// always 1 for those three ([`hero_look`]'s `head_rows`), so the variations stand as the reset leaves them.
+#[cfg_attr(not(feature = "gui"), allow(dead_code))] // the creation screen's (ui/gui.rs)
+pub fn reset_head() {
+    make_head(None);
 }
 
 /// `GUIPaperdoll::CommitHeadMorph` (0x00803000), core's [`paragon_core::chargen::commit_head_morph`] over the head
@@ -862,6 +874,68 @@ mod tests {
         assert_ne!(old, new);
         assert!(made_head_morph(&old).is_none());
         assert_eq!(made_head_morph(&new).map(|m| m.parts), Some(vec!["face_b".to_owned()]));
+    }
+
+    /// A world whose hero has a race's appearance, so it has looks.
+    fn world_with_hero() -> paragon_core::World {
+        let mut world = paragon_core::World::default();
+        let hero = paragon_core::create_hero(&mut world, |_, _| true).expect("a hero");
+        world.get_mut(hero).unwrap().appearance = 1;
+        world
+    }
+
+    /// `CAppearance::ResetHead` 0x0074BAA5: the morph handle is set to none, so the head the sliders made is let go
+    /// and its name draws nothing.
+    #[test]
+    fn reset_head_lets_the_made_head_go() {
+        let _held = MADE_HEAD_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        make_head(Some(made("face_a")));
+        let name = made_head().expect("a made head");
+        reset_head();
+        assert_eq!(made_head(), None);
+        assert!(made_head_morph(&name).is_none());
+    }
+
+    /// 0x0074BAC5: `SetMorphName(L"")`. The hero's figure no longer takes its head morph from the head made before.
+    #[test]
+    fn reset_head_empties_the_figures_morph_name() {
+        let _held = MADE_HEAD_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        let world = world_with_hero();
+        make_head(Some(made("face_a")));
+        let name = made_head().expect("a made head");
+        assert_eq!(hero_look(&world).expect("looks").head_morph, name);
+        reset_head();
+        clear_player_char_morph();
+        let after = hero_look(&world).expect("looks").head_morph;
+        assert_ne!(after, name);
+        assert!(!after.starts_with(COMPOSED_MORPH_STEM), "{after}");
+    }
+
+    /// 0x0074BADC to 0x0074BAE8: the head parts' three variations (+0x1A8, +0x1A9, +0x1AA) are 1 after the reset.
+    #[test]
+    fn reset_head_leaves_the_three_head_variations_at_1() {
+        let _held = MADE_HEAD_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        let world = world_with_hero();
+        make_head(Some(made("face_a")));
+        reset_head();
+        let rows = hero_look(&world).expect("looks").head_rows;
+        assert_eq!(rows[..3], [1, 1, 1]);
+    }
+
+    /// ResetHead (0x0074BA60) is the paper creature's appearance alone; the save's morph field is ClearPlayerCharMorph's
+    /// (0x007FEED0, called after it at 0x00739E4F), which in turn leaves the paper creature's head.
+    #[test]
+    fn reset_head_and_clear_player_char_morph_each_clear_their_own() {
+        let _held = MADE_HEAD_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        embed_morph(b"saved".to_vec());
+        make_head(Some(made("face_a")));
+        reset_head();
+        assert_eq!(hero_morph_bytes(), b"saved".to_vec());
+        make_head(Some(made("face_b")));
+        let name = made_head().expect("a made head");
+        clear_player_char_morph();
+        assert!(hero_morph_bytes().is_empty());
+        assert_eq!(made_head(), Some(name));
     }
 
     #[test]
