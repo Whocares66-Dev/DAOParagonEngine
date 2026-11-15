@@ -2852,8 +2852,12 @@ impl Functions<'_> {
             // The heartbeat: kept on the creature; the host raises its events.
             // InitHeartbeat 0x00666380: handler (DAOLib dev/script_commands)
             INIT_HEARTBEAT => {
-                let o = m.pop_object()?;
-                let interval = m.pop_float()?;
+                let o = m.pop_object()?; // CALL 0x00A2F6D0 at 0x00666395
+                let interval = m.pop_float()?; // CALL 0x00A2F410 at 0x006663CC
+                // `GetCreatureById` (0x005D58C0 at 0x006663B4): a creature alone; anything else, nothing (the JZ at 0x006663E3).
+                if !is_creature(self.world, o) {
+                    return Ok(());
+                }
                 if let Some(o) = self.world.get_mut(o) {
                     // ForScript_InitHeartbeat (0x0069F440): the interval (+0xC98) and the accumulator (+0xC9C) = 0.
                     o.creature.heartbeat = Some(interval);
@@ -9377,6 +9381,54 @@ mod tests {
         call(&mut w, hero, INIT_HEARTBEAT, &[O(c), Value::Float(1.0)]);
         crate::creature_update::heartbeat(&mut w, c, 500.0);
         assert_eq!(w.get(c).unwrap().creature.timers.heartbeat_s, 0.5);
+    }
+
+    /// InitHeartbeat (0x00666380) looks the id up with `GetCreatureById` (0x005D58C0 at 0x006663B4): a placeable, the
+    /// module, OBJECT_INVALID and an id with no object find no creature, and the JZ at 0x006663E3 skips 0x0069F440.
+    #[test]
+    fn init_heartbeat_0x00666380_does_nothing_on_what_is_not_a_creature() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let chest = w.add(ObjectType::Placeable, "chest", "", w.module(), Vec3::ZERO);
+        w.get_mut(chest).unwrap().creature.timers.heartbeat_s = 0.7;
+        let module = w.module();
+        for o in [chest, module, OBJECT_INVALID, 9999] {
+            call(&mut w, hero, INIT_HEARTBEAT, &[O(o), Value::Float(2.0)]);
+        }
+        let chest = w.get(chest).unwrap();
+        assert_eq!(chest.creature.heartbeat, None);
+        assert_eq!(chest.creature.timers.heartbeat_s, 0.7);
+        assert_eq!(w.get(module).unwrap().creature.heartbeat, None);
+    }
+
+    /// 0x00666380 pops the object (0x00666395) and then the float (0x006663CC) and pushes nothing (it returns 0 at
+    /// 0x006663F4): a value beneath its two arguments stays on the stack, for a creature and for anything else.
+    #[test]
+    fn init_heartbeat_0x00666380_pops_object_then_float_and_pushes_nothing() {
+        let run = |w: &mut World, hero: u32, cells: &[Value]| {
+            let mut ops: Vec<crate::Op> = cells.iter().rev().cloned().map(crate::Op::Const).collect();
+            ops.push(crate::Op::Action {
+                command: INIT_HEARTBEAT,
+                args: 2,
+            });
+            ops.push(crate::Op::Retn);
+            let script = std::sync::Arc::new(crate::Script::assemble("test", ops));
+            let mut machine = crate::Machine::default();
+            machine.caller = hero;
+            let result = machine.run(&script, &mut Functions::new(w));
+            (result, machine.stack().to_vec())
+        };
+        let mut w = World::default();
+        let hero = w.hero();
+        let c = w.add(ObjectType::Creature, "c", "", w.module(), Vec3::ZERO);
+        let chest = w.add(ObjectType::Placeable, "chest", "", w.module(), Vec3::ZERO);
+        let (result, stack) = run(&mut w, hero, &[O(c), Value::Float(3.0), I(5)]);
+        assert!(result.is_ok());
+        assert_eq!(stack, [I(5)]);
+        assert_eq!(w.get(c).unwrap().creature.heartbeat, Some(3.0));
+        let (result, stack) = run(&mut w, hero, &[O(chest), Value::Float(3.0), I(5)]);
+        assert!(result.is_ok());
+        assert_eq!(stack, [I(5)]);
     }
 
     #[test]
