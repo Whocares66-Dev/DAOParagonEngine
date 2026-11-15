@@ -3766,14 +3766,26 @@ mod set_location_orientation_tests {
         ran.ok().map(|()| machine.stack().to_vec())
     }
 
-    /// 0x0065B88D then 0x0065B8AD: the location first, then the vector, one location pushed and the stack below kept; the
-    /// vector on top fails the location's pop (0x0065B894), an int in the vector fails its pop (0x0065B8B4).
+    /// A pop that fails ends the command with nothing pushed (0x0065B896): the vector on top fails the location's pop
+    /// (0x0065B894), an int or an object among the vector's cells fails its pop (0x0065B8B4).
+    #[test]
+    fn set_location_orientation_0x0065b860_fails_on_a_pop_that_fails() {
+        let (mut w, area) = world();
+        let l = handle(&mut w, given(area));
+        let f = Value::Float;
+        assert!(over(&mut w, vec![f(0.0), f(4.0), f(3.0), l.clone()]).is_none());
+        assert!(over(&mut w, vec![l.clone(), Value::Int(0), f(4.0), f(3.0)]).is_none());
+        assert!(over(&mut w, vec![l, f(4.0), f(3.0), Value::Object(area)]).is_none());
+    }
+
+    /// 0x0065B88D then 0x0065B8AD: the location first, then the vector, one location pushed (0x0065B8E5) and the stack
+    /// below kept.
     #[test]
     fn set_location_orientation_0x0065b860_pops_the_location_then_the_vector() {
         let (mut w, area) = world();
         let l = handle(&mut w, given(area));
         let f = Value::Float;
-        let stack = over(&mut w, vec![l.clone(), f(0.0), f(4.0), f(3.0)]).unwrap();
+        let stack = over(&mut w, vec![l, f(0.0), f(4.0), f(3.0)]).unwrap();
         match &stack[..] {
             [Value::Int(5), got] => {
                 let got = held(&w, got);
@@ -3782,8 +3794,6 @@ mod set_location_orientation_tests {
             }
             s => panic!("{s:?}"),
         }
-        assert!(over(&mut w, vec![f(0.0), f(4.0), f(3.0), l.clone()]).is_none());
-        assert!(over(&mut w, vec![l, Value::Int(0), f(4.0), f(3.0)]).is_none());
     }
 }
 
