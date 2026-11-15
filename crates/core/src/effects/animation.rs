@@ -37,8 +37,8 @@ pub fn animation_priority(e: &EffectData) -> i32 {
 /// holder's slot 0x1C (CALL at 0x007A129E, this at 0x007A12A2): false for a holder that is no object of the world (slot 0x4 answering
 /// 0, 0x0079F193), for a holder whose top effect's animation priority is strictly above the new effect's (the signed compare at
 /// 0x0079F1B6), and for an effect that is not sync (`CGameEffect::IsSync` 0x00A653D0, [`crate::sync::is_sync`]); else the holder's slot 0x68,
-/// `CCObject::IsNotDeathblowing` (0x006953C0, tail jump at 0x0079F1D0): its current command's type is not the deathblow's
-/// ([`crate::commands::DEATHBLOW`]). The caller then calls the holder's slot 0x70 ([`s_effects_holder_on_sync_effect_applied`]) when this is true.
+/// [`is_not_deathblowing`] (0x006953C0, tail jump at 0x0079F1D0). The caller then calls the holder's slot 0x70
+/// ([`s_effects_holder_on_sync_effect_applied`]) when this is true.
 pub fn try_start_effect_animation(
     world: &World,
     data: &dyn crate::world::game::Data,
@@ -52,7 +52,14 @@ pub fn try_start_effect_animation(
     if !crate::sync::is_sync(data, e) {
         return false;
     }
-    o.current.as_ref().is_none_or(|c| c.kind != crate::commands::DEATHBLOW)
+    is_not_deathblowing(world, holder)
+}
+
+/// `CCObject::IsNotDeathblowing` (0x006953C0): the type of the command at the head of the object's list
+/// (`GetCurrentCommandType` 0x0073C600, [`crate::commands::current_command_type`]: the one under way or, with none begun,
+/// the next queued; 0 for none) is not the deathblow's ([`crate::commands::DEATHBLOW`], `CMP EAX, 0x26` at 0x006953C8).
+pub fn is_not_deathblowing(world: &World, o: u32) -> bool {
+    crate::commands::current_command_type(world, o) != crate::commands::DEATHBLOW
 }
 
 /// The effect's flag (its engine array's, +0x54) `OnSyncEffectApplied` sets once it has started the clip (`SetFlag(0, 1)` at
@@ -1061,6 +1068,85 @@ mod tests {
             ..CommandData::default()
         });
         assert!(!try_start_effect_animation(&world, &Sync, holder, &new));
+        // A deathblow queued next, none begun, is the head of the list too (GetCurrentCommandType 0x0073C600).
+        world.get_mut(holder).unwrap().current = None;
+        world
+            .get_mut(holder)
+            .unwrap()
+            .commands
+            .push_back(command(crate::commands::DEATHBLOW));
+        assert!(!try_start_effect_animation(&world, &Sync, holder, &new));
+    }
+
+    /// A command of a type, nothing else set.
+    fn command(kind: i32) -> CommandData {
+        CommandData {
+            kind,
+            ..CommandData::default()
+        }
+    }
+
+    /// A creature in a world, with no command.
+    fn idle(world: &mut World) -> u32 {
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO)
+    }
+
+    /// `IsNotDeathblowing` (0x006953C0): the deathblow under way is deathblowing (`CMP EAX, 0x26` at 0x006953C8).
+    #[test]
+    fn is_not_deathblowing_0x006953c0_is_false_with_the_deathblow_under_way() {
+        let mut world = World::default();
+        let c = idle(&mut world);
+        world.get_mut(c).unwrap().current = Some(command(crate::commands::DEATHBLOW));
+        assert!(!is_not_deathblowing(&world, c));
+    }
+
+    /// The type read is the head of the list (+0x2DC, `GetCurrentCommandType` 0x0073C600): with none begun, a deathblow queued
+    /// next is it.
+    #[test]
+    fn is_not_deathblowing_0x006953c0_is_false_with_the_deathblow_queued_next_and_none_begun() {
+        let mut world = World::default();
+        let c = idle(&mut world);
+        world
+            .get_mut(c)
+            .unwrap()
+            .commands
+            .push_back(command(crate::commands::DEATHBLOW));
+        assert!(!is_not_deathblowing(&world, c));
+    }
+
+    /// Another type at the head is not deathblowing, a deathblow queued behind it included.
+    #[test]
+    fn is_not_deathblowing_0x006953c0_is_true_with_another_command_at_the_head() {
+        let mut world = World::default();
+        let c = idle(&mut world);
+        world.get_mut(c).unwrap().current = Some(command(crate::commands::ATTACK));
+        world
+            .get_mut(c)
+            .unwrap()
+            .commands
+            .push_back(command(crate::commands::DEATHBLOW));
+        assert!(is_not_deathblowing(&world, c));
+        let queued = idle(&mut world);
+        world
+            .get_mut(queued)
+            .unwrap()
+            .commands
+            .push_back(command(crate::commands::WAIT));
+        world
+            .get_mut(queued)
+            .unwrap()
+            .commands
+            .push_back(command(crate::commands::DEATHBLOW));
+        assert!(is_not_deathblowing(&world, queued));
+    }
+
+    /// An empty list gives type 0 (0x0073C60A), not the deathblow's: not deathblowing.
+    #[test]
+    fn is_not_deathblowing_0x006953c0_is_true_with_no_command() {
+        let mut world = World::default();
+        let c = idle(&mut world);
+        assert!(is_not_deathblowing(&world, c));
     }
 
     /// The tables `OnSyncEffectApplied` (0x006B9170) reads: apr_base's OverrideTree, named for one appearance row and empty
