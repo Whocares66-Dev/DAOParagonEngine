@@ -273,6 +273,13 @@ pub fn object_update(f: &mut Functions<'_>, frame: &Frame, id: u32, done: &mut D
 /// `CCArea::UpdateTimerAndEffects`: its effects holder's update; an entry whose area is not there, 0x006FA766 taken, is
 /// passed over), the cursor moves on and the step answers true; a cursor out of range goes back to 0 and the step answers
 /// false (where the module's own `ObjectTimer::Update` follows, which keeps only a clock). One entry a frame.
+/// A new list's cursor starts at 0 (its constructor, 0x006FBEA7): [`World::enter`] zeroes it as a list is made.
+///
+/// Left to other code: the head of the function (0x006FA703-0x006FA711), the list's scripts run on its first step
+/// (`RunPRCScripts` 0x006FA480, +0xDC set after), is `vm::list_scripts::run_due`, which `vm::events::dispatch` calls
+/// where that first step falls in an area's load (after PRELOADEXIT, before POSTLOADEXIT: the load machine's step 5,
+/// 0x006C915E), since Paragon's load is those events and not the exe's machine. Left out: the negative cursor's exit
+/// (0x006FA748), which no code makes (the cursor is only zeroed or incremented: 0x006FBEA7, 0x006FA76F, 0x006FA77D).
 pub fn update_step(f: &mut Functions<'_>) -> bool {
     let cursor = f.world.area_cursor;
     let Some(tag) = f.world.current_list_entries().get(cursor).map(|t| (*t).to_owned()) else {
