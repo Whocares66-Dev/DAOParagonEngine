@@ -703,12 +703,27 @@ pub fn held_pictures(world: &crate::World, object: u32) -> Vec<(i32, i64)> {
 }
 
 /// `CCObject::SEffectsHolder_CreateVisual` (0x00697830): whether an object's held effect makes its picture on the object.
-/// It needs an area the object is in (slot 0xA0, `GetArea`, tested at 0x0069786C) and the object's graphics placed
+/// It needs an area the object is in (slot 0xA0, tested at 0x0069786C) and the object's graphics placed
 /// (`HasAnimationModel` 0x00694FC0 on +0x154, or its slot +0x14; tested at 0x00697879). Then the row is placed on the
 /// object itself, its own id as the owner (0x0069788B) and with no location (VfxManager::Get with 0 places, 0x00697887).
-/// The area's +0x234 refusal holds only while a save is read (0x0068B36D), when Paragon asks for no pictures.
+///
+/// Slot 0xA0 is `CCObject::GetArea` (0x00695CD0, [`crate::World::area`]: the area the object's own area id names) for
+/// every kind but an item, whose `CCItem::GetArea` (0x00753030) never reads the item's own area id: it asks the slot
+/// 0xA0 of the object holding it (the holder link +0x4E8, found by `GetObjectById` at 0x00753047), and answers none
+/// for an item nobody holds (0x0075303B) or whose holder is no game object (the party's pool, 0x0075304E). So a
+/// wielded weapon's effect is drawn where its wielder is in an area, whatever area the item itself was made in.
+///
+/// Not ported: the area's +0x234 refusal (0x0069786E), which holds only while a save is read (0x0068B36D), when
+/// Paragon asks for no pictures; and the answer (0x006978A3 the place's, 0x006978AC the id passed in), which no
+/// caller in Paragon reads.
 pub fn s_effects_holder_create_visual(world: &crate::World, object: u32, graphics_placed: bool) -> bool {
-    graphics_placed && world.get(object).is_some_and(|o| world.get(o.area).is_some())
+    let Some(o) = world.get(object) else { return false };
+    let area = match (o.kind, &o.item) {
+        (crate::ObjectType::Item, Some(item)) => world.object(item.owner).and_then(|_| world.area(item.owner)),
+        (crate::ObjectType::Item, None) => None,
+        _ => world.area(object),
+    };
+    area.is_some() && graphics_placed
 }
 
 /// The scripts' EFFECT_TYPE_AOE: an area of effect.

@@ -7065,6 +7065,40 @@ fn s_effects_holder_create_visual_0x00697830_an_object_with_no_area_makes_none()
     assert!(s_effects_holder_create_visual(&world, c, true));
     world.get_mut(c).unwrap().area = OBJECT_INVALID;
     assert!(!s_effects_holder_create_visual(&world, c, true));
+    // `CCObject::GetArea` (0x00695CD0) asks the object its area id names for its slot 8, which only an area answers.
+    let other = world.add(ObjectType::Creature, "d", "d", OBJECT_INVALID, Vec3::ZERO);
+    world.get_mut(c).unwrap().area = other;
+    assert!(!s_effects_holder_create_visual(&world, c, true));
+}
+
+/// 0x00697830 for an item: its slot 0xA0 is `CCItem::GetArea` (0x00753030), which asks its holder's slot 0xA0 and never
+/// reads the item's own area id. A held item makes its picture where its holder is in an area, whatever its own area
+/// id names; an item nobody holds (0x0075303B), one in the party's pool (no game object, 0x0075304E) or one whose
+/// holder is in no area makes none.
+#[test]
+fn s_effects_holder_create_visual_0x00697830_an_items_area_is_its_holders() {
+    let (mut world, c) = holder_of_a_visual();
+    let area = world.get(c).unwrap().area;
+    let item = world.add(ObjectType::Item, "i", "i", OBJECT_INVALID, Vec3::ZERO);
+    let mut data = crate::ItemData::of(&crate::ItemTemplate {
+        base_item: 1,
+        stack: 1,
+        ..Default::default()
+    });
+    data.owner = c;
+    world.get_mut(item).unwrap().item = Some(data);
+    assert!(s_effects_holder_create_visual(&world, item, true));
+    assert!(!s_effects_holder_create_visual(&world, item, false));
+    // The holder in no area: none, though the item's own area id names one.
+    world.get_mut(item).unwrap().area = area;
+    world.get_mut(c).unwrap().area = OBJECT_INVALID;
+    assert!(!s_effects_holder_create_visual(&world, item, true));
+    world.get_mut(c).unwrap().area = area;
+    let party = world.party();
+    world.get_mut(item).unwrap().item.as_mut().unwrap().owner = party;
+    assert!(!s_effects_holder_create_visual(&world, item, true));
+    world.get_mut(item).unwrap().item.as_mut().unwrap().owner = OBJECT_INVALID;
+    assert!(!s_effects_holder_create_visual(&world, item, true));
 }
 
 /// 0x00697830: an object whose graphics are not placed (`HasAnimationModel` 0x00694FC0 false, slot +0x14 zero; 0x00697879)
