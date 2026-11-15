@@ -53,18 +53,19 @@ impl SineFade {
         (s + 1.0) * 0.5 * (to - from) + from
     }
 
-    /// A new target (`CRoom::StartDarknessFade` 0x005D2150: the fade starts again from the level it has reached, over 0.7 s, or at
-    /// once when asked to be immediate or while the game loads, mode 9: the call site's `settled`). The exe restarts it even to the
-    /// same target; here that is no change but for a fade interrupted half way.
-    pub fn retarget(&mut self, to: f32) {
-        if self.to != to {
-            *self = Self {
-                from: self.level,
-                to,
-                elapsed: 0.0,
-                level: self.level,
-            };
-        }
+    /// `CRoom::StartDarknessFade` (0x005D2150), reached through `CRoom::SetSeen` (0x005D2210): the fade starts again toward
+    /// `seen`'s darkness ([`dark_target`]) from the level it has reached (+0x334 into +0x328), its elapsed 0 (+0x33C), even
+    /// to the target it already had. Its length (+0x330) is [`FADE_SECONDS`], or 0 when `immediate` (the caller's flag, or
+    /// the game mode loading, 9, at 0x005D21A4): then the level is the target at once and `Advance` never moves it
+    /// (0x005D21DE), which an elapsed at the length stands for here. The room's darkness (+0x364) is the level.
+    pub fn start_darkness_fade(&mut self, seen: u8, immediate: bool) {
+        let to = dark_target(Some(seen));
+        *self = Self {
+            from: self.level,
+            to,
+            elapsed: if immediate { FADE_SECONDS } else { 0.0 },
+            level: if immediate { to } else { self.level },
+        };
     }
 
     /// Advance by `dt` seconds (0x005CC4D0, as `CRoom::UpdateDarkness` 0x005D2DF0 does each frame for a loaded room): nothing once
@@ -328,10 +329,6 @@ impl RoomVisibility {
         }
     }
 
-    fn target(&self, room: i32) -> f32 {
-        dark_target(self.state.get(&room).copied())
-    }
-
     /// Part of `CCArea::SuspendForCutscene`: SuspendForCutscene's rooms (0x0067C980): each in view with no darkness, nothing hidden, +0x608 set.
     pub fn suspend_rooms_for_cutscene(&mut self) {
         let rooms: Vec<i32> = self.sees.keys().copied().collect();
@@ -368,8 +365,10 @@ impl RoomVisibility {
     }
 
     /// `RoomsSeen` (0x006886F0) where the party's rooms changed or +0x608 is set: the rooms in view worked out
-    /// ([`rooms_in_view`], the doors' blocks between pairs), each added to the seen list, and every room's state made. The
-    /// rooms in view, where it ran.
+    /// ([`rooms_in_view`], the doors' blocks between pairs), each added to the seen list, and every room's state made and
+    /// its fade started again (slot +0x58, `CRoom::SetSeen` 0x005D2210, at 0x00688944 and 0x0068897D/0x00688985, for every
+    /// room whether its state changed or not: [`SineFade::start_darkness_fade`]), at once on the first run, as the area
+    /// loads (game mode 9). The rooms in view, where it ran.
     pub fn rooms_seen(&mut self, party: &[i32], doors: &[Door]) -> Option<Vec<i32>> {
         if self.last_party != party || self.dirty {
             self.dirty = false;
@@ -397,6 +396,10 @@ impl RoomVisibility {
                     NEVER_SEEN
                 };
                 self.state.insert(room, state);
+                self.dark
+                    .entry(room)
+                    .or_insert_with(|| SineFade::settled(DARK_HIDDEN))
+                    .start_darkness_fade(state, self.first);
             }
             Some(view)
         } else {
@@ -404,22 +407,11 @@ impl RoomVisibility {
         }
     }
 
-    /// The fade: at once on the first run (loading, length 0), else a SineFade over 0.7 s toward the room's target.
+    /// The frame's step of each room's fade (`CRoom::UpdateDarkness` 0x005D2DF0), the fades [`Self::rooms_seen`] started; the
+    /// first run (loading) is over after it.
     pub fn advance_fades(&mut self, dt: f32) {
-        let first = self.first;
-        let rooms: Vec<i32> = self.state.keys().copied().collect();
-        for room in rooms {
-            let target = self.target(room);
-            let fade = self
-                .dark
-                .entry(room)
-                .or_insert_with(|| SineFade::settled(if first { target } else { 1.0 }));
-            if first {
-                *fade = SineFade::settled(target);
-            } else {
-                fade.retarget(target);
-                fade.advance(dt);
-            }
+        for fade in self.dark.values_mut() {
+            fade.advance(dt);
         }
         self.first = false;
         self.engaged = true;
@@ -559,7 +551,7 @@ mod tests {
         assert!(!vis.suspended_for_cut(false));
         let fade = vis.dark.get_mut(&ROOM).unwrap();
         assert_eq!(fade.level, 0.0);
-        fade.retarget(1.0);
+        fade.start_darkness_fade(NEVER_SEEN, false);
         assert_eq!(fade.from, 0.0);
         fade.advance(FADE_SECONDS / 2.0);
         assert!(fade.level > 0.0 && fade.level < 1.0);
@@ -663,7 +655,7 @@ mod tests {
     #[test]
     fn a_fade_retargeted_starts_again_from_its_level_and_ends_on_the_target() {
         let mut fade = SineFade::settled(1.0);
-        fade.retarget(0.0);
+        fade.start_darkness_fade(IN_VIEW, false);
         fade.advance(FADE_SECONDS / 2.0);
         assert!((fade.level - 0.5).abs() < 1e-6);
         fade.advance(FADE_SECONDS);
@@ -673,12 +665,106 @@ mod tests {
         assert_eq!(fade.level, level);
     }
 
+    /// 0x005D215D/0x005D21B3: the fade starts from the level it has reached (+0x334 into +0x328).
+    #[test]
+    fn start_darkness_fade_0x005d2150_starts_from_the_level_reached() {
+        let mut fade = SineFade::settled(1.0);
+        fade.start_darkness_fade(IN_VIEW, false);
+        fade.advance(FADE_SECONDS / 2.0);
+        let level = fade.level;
+        fade.start_darkness_fade(SEEN_BEFORE, false);
+        assert_eq!(fade.from, level);
+    }
+
+    /// 0x005D2167-0x005D217E: the target is 1 never seen (FLD1), 0.7 seen before (0xB58750), 0 in view.
+    #[test]
+    fn start_darkness_fade_0x005d2150_targets_by_the_seen_state() {
+        for (seen, to) in [(NEVER_SEEN, 1.0), (SEEN_BEFORE, DARK_SEEN_BEFORE), (IN_VIEW, 0.0)] {
+            let mut fade = SineFade::settled(0.5);
+            fade.start_darkness_fade(seen, false);
+            assert_eq!(fade.to, to, "seen {seen}");
+        }
+    }
+
+    /// 0x005D21E0, 0xAFFFAC into +0x330, 0x005D21CF: not immediate, the level stays, the elapsed is 0, and the fade arrives
+    /// after [`FADE_SECONDS`].
+    #[test]
+    fn start_darkness_fade_0x005d2150_fades_over_its_length_when_not_immediate() {
+        let mut fade = SineFade::settled(1.0);
+        fade.start_darkness_fade(IN_VIEW, false);
+        assert_eq!((fade.level, fade.elapsed), (1.0, 0.0));
+        fade.advance(FADE_SECONDS / 2.0);
+        assert!(fade.level > 0.0 && fade.level < 1.0);
+        fade.advance(FADE_SECONDS / 2.0);
+        assert_eq!(fade.level, 0.0);
+    }
+
+    /// 0x005D2182/0x005D21EB: immediate, the length is 0, the level is the target at once and `Advance` (0x005CC4D5) never
+    /// moves it.
+    #[test]
+    fn start_darkness_fade_0x005d2150_immediate_sets_the_target_at_once() {
+        let mut fade = SineFade::settled(1.0);
+        fade.start_darkness_fade(SEEN_BEFORE, true);
+        assert_eq!(fade.level, DARK_SEEN_BEFORE);
+        fade.advance(1.0);
+        assert_eq!(fade.level, DARK_SEEN_BEFORE);
+    }
+
+    /// 0x005D21A4: while the game loads (mode 9, the first run) the fade is at once though RoomsSeen (0x006886F0) asks for
+    /// none; once loaded, the next run fades.
+    #[test]
+    fn start_darkness_fade_0x005d2150_is_immediate_while_loading() {
+        let mut vis = RoomVisibility::for_level(
+            "lvl".into(),
+            HashMap::from([(1, vec![]), (2, vec![])]),
+            HashMap::new(),
+            vec![],
+        );
+        vis.rooms_seen(&[1], &[]);
+        assert_eq!(vis.dark[&1].level, 0.0);
+        assert_eq!(vis.dark[&2].level, 1.0);
+        vis.advance_fades(0.0);
+        vis.rooms_seen(&[2], &[]);
+        assert_eq!(vis.dark[&2].level, 1.0, "not at once once loaded");
+        vis.advance_fades(FADE_SECONDS / 2.0);
+        assert!(vis.dark_of(2) > 0.0 && vis.dark_of(2) < 1.0);
+        assert!(vis.dark_of(1) > 0.0 && vis.dark_of(1) < DARK_SEEN_BEFORE);
+    }
+
+    /// RoomsSeen (0x00688944, 0x0068897D, 0x00688985) calls SetSeen for every room each run: a fade half way to the same
+    /// target starts again from where it stands, its elapsed back at 0.
+    #[test]
+    fn start_darkness_fade_0x005d2150_restarts_toward_the_same_target() {
+        let mut vis = RoomVisibility::for_level("lvl".into(), HashMap::from([(1, vec![])]), HashMap::new(), vec![]);
+        vis.first = false;
+        vis.dark.insert(1, SineFade::settled(1.0));
+        vis.rooms_seen(&[1], &[]);
+        vis.advance_fades(FADE_SECONDS / 2.0);
+        let level = vis.dark_of(1);
+        vis.dirty = true;
+        vis.rooms_seen(&[1], &[]);
+        let fade = vis.dark[&1];
+        assert_eq!((fade.from, fade.to, fade.elapsed, fade.level), (level, 0.0, 0.0, level));
+        vis.advance_fades(FADE_SECONDS / 2.0);
+        assert!(vis.dark_of(1) > 0.0, "the restart has half its length still to go");
+    }
+
+    /// 0x005D2200: the room's darkness (+0x364) is the fade's new level.
+    #[test]
+    fn start_darkness_fade_0x005d2150_gives_the_room_its_level() {
+        let mut vis = RoomVisibility::for_level("lvl".into(), HashMap::from([(1, vec![])]), HashMap::new(), vec![]);
+        vis.rooms_seen(&[], &[]);
+        vis.advance_fades(0.0);
+        assert_eq!(vis.dark_of(1), vis.dark[&1].level);
+        assert_eq!(vis.dark_of(1), 1.0);
+    }
+
     /// 0x005D2E0A: a loaded room's fade advances by the frame's seconds, easing toward its target and arriving after
     /// [`FADE_SECONDS`].
     #[test]
     fn update_darkness_advances_the_fade_by_the_frames_seconds() {
         let mut fade = SineFade::settled(0.0);
-        fade.retarget(DARK_SEEN_BEFORE);
+        fade.start_darkness_fade(SEEN_BEFORE, false);
         fade.advance(FADE_SECONDS / 2.0);
         assert!((fade.level - DARK_SEEN_BEFORE / 2.0).abs() < 1e-6);
         fade.advance(FADE_SECONDS / 2.0);
@@ -689,7 +775,7 @@ mod tests {
     #[test]
     fn update_darkness_gives_the_room_its_fades_level() {
         let mut fade = SineFade::settled(0.0);
-        fade.retarget(1.0);
+        fade.start_darkness_fade(NEVER_SEEN, false);
         fade.advance(FADE_SECONDS / 2.0);
         assert!((fade.level - 0.5).abs() < 1e-6);
         assert!(room_shown(fade.level));
@@ -710,12 +796,12 @@ mod tests {
         assert!(room_shown(DARK_SEEN_BEFORE));
         assert!(room_shown(0.999));
         let mut fade = SineFade::settled(0.0);
-        fade.retarget(1.0);
+        fade.start_darkness_fade(NEVER_SEEN, false);
         fade.advance(FADE_SECONDS * 0.99);
         assert!(room_shown(fade.level), "still fading toward black");
         fade.advance(FADE_SECONDS);
         assert!(!room_shown(fade.level), "the fade ended at exactly 1");
-        fade.retarget(0.0);
+        fade.start_darkness_fade(IN_VIEW, false);
         fade.advance(0.01);
         assert!(room_shown(fade.level), "out of black from the first step");
     }
