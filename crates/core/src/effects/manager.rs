@@ -546,6 +546,59 @@ mod tests {
         }
     }
 
+    /// `RemoveEffectAndDrop` (0x007A0C20) hands a valid effect to `EndEffect` (CALL 0x007A0A90 at 0x007A0C2F): it ends, its
+    /// remove handler (`RemoveAlpha` 0x0079FA30) recomputing the alpha without it, and it is no longer listed.
+    #[test]
+    fn remove_effect_and_drop_ends_a_valid_effect_and_drops_it() {
+        let (mut w, c) = holder_with(&[DURATION_TEMPORARY]);
+        Functions::new(&mut w).for_each_matching_effect(c, &EffectFilter::default(), Callback::RemoveAndDrop, true);
+        assert!(listed(&w, c).is_empty());
+        assert_eq!(w.get(c).unwrap().fade_scale, 1.0);
+    }
+
+    /// An effect already ended is skipped by `EndEffect` (`CMP [ESI + 0x48], 0` / JNZ at 0x007A0A9D), so its handler does
+    /// not run again and the fade scale stays; the answer 1 (0x007A0C3D) still has the walk take it off the list.
+    #[test]
+    fn remove_effect_and_drop_drops_an_ended_effect_without_ending_it_again() {
+        let (mut w, c) = holder_with(&[DURATION_TEMPORARY, DURATION_TEMPORARY]);
+        w.get_mut(c).unwrap().effects[0].invalid = true;
+        Functions::new(&mut w).for_each_matching_effect(c, &EffectFilter::default(), Callback::RemoveAndDrop, true);
+        assert!(listed(&w, c).is_empty());
+        // Only the valid effect's handler ran: from 0.5, the product without it over no valid alpha effect is 1.0.
+        assert_eq!(w.get(c).unwrap().fade_scale, 1.0);
+
+        let (mut w, c) = holder_with(&[DURATION_TEMPORARY]);
+        w.get_mut(c).unwrap().effects[0].invalid = true;
+        Functions::new(&mut w).for_each_matching_effect(c, &EffectFilter::default(), Callback::RemoveAndDrop, true);
+        assert!(listed(&w, c).is_empty());
+        assert_eq!(w.get(c).unwrap().fade_scale, 0.5);
+    }
+
+    /// The quiet removal (0x007A16F0, events off) drops every effect through it, the equipped, innate and death ones too,
+    /// each valid one's native handler still running.
+    #[test]
+    fn remove_effect_and_drop_quietly_empties_the_holder_protected_effects_too() {
+        use super::super::{DURATION_DEATH, DURATION_EQUIPPED, DURATION_INNATE};
+        let (mut w, c) = holder_with(&[DURATION_EQUIPPED, DURATION_INNATE, DURATION_DEATH, DURATION_TEMPORARY]);
+        Functions::new(&mut w).remove_all_effects_and_drop_quiet(c);
+        assert!(listed(&w, c).is_empty());
+        assert_eq!(w.get(c).unwrap().fade_scale, 1.0);
+    }
+
+    /// The holder's slot 0x34 (CALL EDX at 0x007A0C3B, `MarkEffectsDirty` 0x0069EB30) runs, for an ended effect and for one
+    /// already ended alike: the creature's effects are dirty.
+    #[test]
+    fn remove_effect_and_drop_marks_the_holders_effects_dirty() {
+        for invalid in [false, true] {
+            let (mut w, c) = holder_with(&[DURATION_TEMPORARY]);
+            let o = w.get_mut(c).unwrap();
+            o.effects[0].invalid = invalid;
+            o.creature.timers.effects_dirty = false;
+            Functions::new(&mut w).for_each_matching_effect(c, &EffectFilter::default(), Callback::RemoveAndDrop, true);
+            assert!(w.get(c).unwrap().creature.timers.effects_dirty, "invalid {invalid}");
+        }
+    }
+
     /// `GetEffectFloatProduct` (0x0079F910) filters with InvalidWordIs(0): an invalid effect of the type adds no factor, a
     /// valid one does.
     #[test]
