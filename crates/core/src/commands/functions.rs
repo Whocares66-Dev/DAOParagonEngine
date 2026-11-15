@@ -762,15 +762,20 @@ impl Functions<'_> {
                 let v = self.keep_command(c);
                 m.push(v);
             }
-            // SetLocalCommand 0x0066E3F0: handler (DAOLib dev/script_commands)
+            // SetLocalCommand 0x0066E3F0: handler (DAOLib dev/script_commands). All three pops come first (0x0066E43E,
+            // 0x0066E469, 0x0066E49A), then the object, `GetGameObjectById`'s (0x005D5840 at 0x0066E4AE): only three classes
+            // keep a table, an area by its type byte (4, +0x260 at 0x0066E4C9), the module (3, +0x394 at 0x0066E4DA) and a
+            // `CCObject` by its cast (slot +0x18, +0x2E0 at 0x0066E4F4); the party, a world map or a pin, as an id not
+            // found, keeps nothing (`ObjectType::has_script_state`). Nothing is pushed (0x0066E54C returns 0).
             SET_LOCAL_COMMAND => {
                 // SetLocalCommand (`ScriptBackend::ForScript_SetLocalCommand` 0x00704020).
                 let object = m.pop_object()?;
                 let name = m.pop_string()?.to_string();
                 let c = self.pop_command(m)?;
-                // ForScript_SetLocalCommand (0x00704020): a declared name only, as the other setters.
+                // ForScript_SetLocalCommand (0x00704020): a declared name only (`FindOrCreateVariable` 0x00703BF0 with
+                // create 0, `PUSH 0x0` at 0x0066E520), as the other setters; the command stored as a copy, a null one too.
                 let declared_first = self.data.is_some_and(|d| d.locals_declared_first());
-                if let Some(o) = self.world.get_mut(object) {
+                if let Some(o) = self.world.get_mut(object).filter(|o| o.kind.has_script_state()) {
                     crate::vm::functions::store(&mut o.locals.commands, name, c, declared_first);
                 }
             }

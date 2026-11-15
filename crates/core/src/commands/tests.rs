@@ -6530,6 +6530,158 @@ fn get_command_queue_size_0x0066d1c0_pops_one_object_and_pushes_one_int() {
     assert_eq!(m.stack(), [I(7), I(0)]);
 }
 
+/// Game data whose objects' locals are declared first (`Data::locals_declared_first`), as the host's are.
+struct Declared;
+
+impl crate::world::game::Data for Declared {
+    fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+        None
+    }
+    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+        None
+    }
+    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+        None
+    }
+    fn locals_declared_first(&self) -> bool {
+        true
+    }
+}
+
+/// SetLocalCommand (88) of `c` as `name` on `object`, run as `caller`, with `data`: the stack left, under a 7 pushed first.
+fn set_local_command(
+    w: &mut World,
+    caller: u32,
+    object: u32,
+    name: &str,
+    c: &Value,
+    data: Option<&dyn crate::world::game::Data>,
+) -> Vec<Value> {
+    use crate::vm::machine::{Op, Script};
+    let ops = vec![
+        Op::Const(I(7)),
+        Op::Const(c.clone()),
+        Op::Const(Value::String(name.into())),
+        Op::Const(O(object)),
+        Op::Action {
+            command: crate::vm::commands::SET_LOCAL_COMMAND,
+            args: 3,
+        },
+        Op::Retn,
+    ];
+    let script = std::sync::Arc::new(Script::assemble("test", ops));
+    let mut m = Machine::default();
+    m.caller = caller;
+    let mut f = Functions::new(w);
+    f.data = data;
+    m.run(&script, &mut f).unwrap();
+    m.stack().to_vec()
+}
+
+/// GetLocalCommand (0x00657500) of `name` on `object`: the command pushed.
+fn get_local_command(w: &mut World, caller: u32, object: u32, name: &str) -> CommandData {
+    let v = call(
+        w,
+        caller,
+        crate::vm::commands::GET_LOCAL_COMMAND,
+        &[O(object), Value::String(name.into())],
+    )
+    .remove(0);
+    command(w, &v)
+}
+
+/// SetLocalCommand (0x0066E3F0): on a CCObject (a creature, by its slot +0x18 cast, table +0x2E0 at 0x0066E4F4) the
+/// command stored under a declared name reads back through GetLocalCommand with its type and arguments.
+#[test]
+fn set_local_command_0x0066e3f0_stores_the_command_on_an_object() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    w.get_mut(c)
+        .unwrap()
+        .locals
+        .commands
+        .insert("CMD".into(), CommandData::default());
+    let wait = wait_for(&mut w, c, 2.0);
+    set_local_command(&mut w, c, c, "CMD", &wait, Some(&Declared));
+    let got = get_local_command(&mut w, c, c, "CMD");
+    assert_eq!((got.kind, got.floats.clone()), (WAIT, vec![2.0]));
+}
+
+/// SetLocalCommand (0x0066E3F0): an area (type byte 4, table +0x260 at 0x0066E4C9) and the module (3, +0x394 at
+/// 0x0066E4DA) keep a local command too.
+#[test]
+fn set_local_command_0x0066e3f0_stores_on_an_area_and_the_module() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let area = w.get(c).unwrap().area;
+    let wait = wait_for(&mut w, c, 1.0);
+    for id in [area, w.module()] {
+        set_local_command(&mut w, c, id, "CMD", &wait, None);
+        assert_eq!(get_local_command(&mut w, c, id, "CMD").kind, WAIT, "{id}");
+    }
+}
+
+/// SetLocalCommand (0x0066E3F0): the party (no CCObject cast, `JZ` at 0x0066E4E9) and an id `GetGameObjectById`
+/// (0x005D5840) does not find (`JZ` at 0x0066E4B7) keep nothing.
+#[test]
+fn set_local_command_0x0066e3f0_keeps_nothing_for_the_party_or_an_id_not_found() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let party = w.party();
+    let wait = wait_for(&mut w, c, 1.0);
+    set_local_command(&mut w, c, party, "CMD", &wait, None);
+    if let Some(p) = w.get(party) {
+        assert!(p.locals.commands.is_empty());
+    }
+    set_local_command(&mut w, c, 0x0012_3456, "CMD", &wait, None);
+    assert!(w.get(0x0012_3456).is_none());
+    assert!(w.get(c).unwrap().locals.commands.is_empty());
+}
+
+/// SetLocalCommand (0x0066E3F0) calls ForScript_SetLocalCommand with create 0 (`PUSH 0x0` at 0x0066E520): with the
+/// locals declared first, `FindOrCreateVariable` (0x00703BF0) makes no variable for an undeclared name, which is left
+/// alone, while a declared one is written.
+#[test]
+fn set_local_command_0x0066e3f0_writes_only_a_declared_name() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    w.get_mut(c)
+        .unwrap()
+        .locals
+        .commands
+        .insert("KNOWN".into(), CommandData::default());
+    let wait = wait_for(&mut w, c, 1.0);
+    set_local_command(&mut w, c, c, "NEW", &wait, Some(&Declared));
+    set_local_command(&mut w, c, c, "KNOWN", &wait, Some(&Declared));
+    let o = w.get(c).unwrap();
+    assert!(!o.locals.commands.contains_key("NEW"));
+    assert_eq!(o.locals.commands["KNOWN"].kind, WAIT);
+}
+
+/// SetLocalCommand (0x0066E3F0): the command is stored as a copy (`Command_copy` / `CopyFrom` in 0x00704020): the
+/// script's own command changed after (SetCommandFloat's new command) leaves the stored one, and a second set replaces it.
+#[test]
+fn set_local_command_0x0066e3f0_stores_a_copy_each_set_replacing_the_last() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let wait = wait_for(&mut w, c, 1.0);
+    set_local_command(&mut w, c, c, "CMD", &wait, None);
+    let _changed = call(&mut w, c, SET_COMMAND_FLOAT, &[wait.clone(), F(5.0), I(0)]);
+    assert_eq!(get_local_command(&mut w, c, c, "CMD").floats, [1.0]);
+    let longer = wait_for(&mut w, c, 3.0);
+    set_local_command(&mut w, c, c, "CMD", &longer, None);
+    assert_eq!(get_local_command(&mut w, c, c, "CMD").floats, [3.0]);
+}
+
+/// SetLocalCommand (0x0066E3F0) pushes nothing (0x0066E54C returns 0): the value under its arguments is left alone.
+#[test]
+fn set_local_command_0x0066e3f0_pushes_nothing() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let wait = wait_for(&mut w, c, 1.0);
+    assert_eq!(set_local_command(&mut w, c, c, "CMD", &wait, None), [I(7)]);
+}
+
 /// CommandStartConversation (579) to `target` with `dialog`, run as `caller`: the command pushed.
 fn start_conversation(w: &mut World, caller: u32, target: u32, dialog: &str) -> CommandData {
     let v = call(
