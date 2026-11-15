@@ -23,9 +23,9 @@ const EVENT_RESTRICTION: i32 = 70;
 /// The state `SetCanUseItem` writes (creature +0xC70).
 const CAN_USE_ITEM: &str = "can_use_item";
 /// `ITEM_PROPERTY_IGNORE_ITEM_REQUIREMENTS`'s row of `globals` (`PUSH 0x12` at 0x00755E60; 10000 in the shipped table).
-const IGNORE_REQUIREMENTS_ROW: i32 = 18;
+pub(crate) const IGNORE_REQUIREMENTS_ROW: i32 = 18;
 /// globals.gda's `Value` column, by the hash `CRules::GetGlobalFloat` is given (`PUSH 0x3FC13DE1` at 0x00755E5B).
-const GLOBAL_VALUE_COLUMN: i32 = 0x3FC1_3DE1;
+pub(crate) const GLOBAL_VALUE_COLUMN: i32 = 0x3FC1_3DE1;
 
 /// `CCItem::IgnoresRequirements` (0x00755E50): whether the item's properties (+0x680) hold the global
 /// `ITEM_PROPERTY_IGNORE_ITEM_REQUIREMENTS` (`CRules::GetGlobalFloat(0x12, Value, 0.0)` truncated by `_ftol2_sse`, 0x00755E6C).

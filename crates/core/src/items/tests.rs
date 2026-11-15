@@ -297,7 +297,9 @@ impl Data for Tables {
     /// globals.gda: row 18 (`ITEM_PROPERTY_IGNORE_ITEM_REQUIREMENTS`) of the `Value` column (hash 0x3FC13DE1) holds 10000,
     /// which `CCItem::IgnoresRequirements` (0x00755E50) reads; no other cell.
     fn m2da_float_hashed(&self, table: i32, column_hash: i32, row: i32) -> Option<f32> {
-        ((table, column_hash, row) == (crate::TABLE_GLOBAL, 0x3FC1_3DE1, 18)).then_some(10_000.0)
+        use crate::items::can_use::{GLOBAL_VALUE_COLUMN, IGNORE_REQUIREMENTS_ROW};
+        ((table, column_hash, row) == (crate::TABLE_GLOBAL, GLOBAL_VALUE_COLUMN, IGNORE_REQUIREMENTS_ROW))
+            .then_some(10_000.0)
     }
     fn item_template(&self, resref: &str) -> Option<ItemTemplate> {
         self.items.get(resref).cloned()
