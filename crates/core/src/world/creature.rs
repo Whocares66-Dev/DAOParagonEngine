@@ -2514,6 +2514,63 @@ mod tests {
         }
     }
 
+    /// IsImmortal (0x00659BE0, slot +0x168 at 0x00659C20) on an object not a creature answers the immortal int as stored:
+    /// 0 never set, then whatever Engine_SetImmortal gave, not cut to 0 or 1, and a deathblow has no part in it.
+    #[test]
+    fn is_immortal_0x00659be0_an_object_answers_its_stored_int() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        for kind in [ObjectType::Placeable, ObjectType::Item, ObjectType::Trigger] {
+            let o = w.add(kind, "o", "o", area, Vec3::ZERO);
+            assert_eq!(call(&mut w, c, IS_IMMORTAL, &[O(o)]), [I(0)]);
+            for v in [5, -3, 1, 0] {
+                call(&mut w, c, ENGINE_SET_IMMORTAL, &[O(o), I(v)]);
+                assert_eq!(call(&mut w, c, IS_IMMORTAL, &[O(o)]), [I(v)], "{v}");
+            }
+        }
+    }
+
+    /// IsImmortal (0x00659BED, 0x00659C14): an id naming no object pushes 0: one never made, one destroyed after being set
+    /// immortal, the invalid id.
+    #[test]
+    fn is_immortal_0x00659be0_is_0_for_an_id_naming_nothing() {
+        let mut w = World::default();
+        let c = creature_immortal(&mut w, 1);
+        let gone = creature_immortal(&mut w, 1);
+        w.destroy(gone);
+        for o in [gone, gone + 100, crate::OBJECT_INVALID] {
+            assert_eq!(call(&mut w, c, IS_IMMORTAL, &[O(o)]), [I(0)], "{o}");
+        }
+    }
+
+    /// IsImmortal finds its object with `GetObjectById` (0x005D5BE0), null for the module, an area and the party: each pushes
+    /// 0 even with an immortal int in its state.
+    #[test]
+    fn is_immortal_0x00659be0_is_0_for_the_module_an_area_or_the_party() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        let party = w.add(ObjectType::Party, "party", "party", w.module(), Vec3::ZERO);
+        for o in [w.module(), area, party] {
+            w.get_mut(o).unwrap().state.insert("immortal", 5);
+            assert_eq!(call(&mut w, c, IS_IMMORTAL, &[O(o)]), [I(0)], "{o}");
+        }
+    }
+
+    /// IsImmortal reads what Engine_SetImmortal last stored (+0x2C0): a creature set immortal and then set to 0 again, with
+    /// no deathblow, answers 0; set again, 1.
+    #[test]
+    fn is_immortal_0x00659be0_follows_the_last_set() {
+        let mut w = World::default();
+        let c = creature_immortal(&mut w, 7);
+        assert_eq!(call(&mut w, c, IS_IMMORTAL, &[O(c)]), [I(1)]);
+        call(&mut w, c, ENGINE_SET_IMMORTAL, &[O(c), I(0)]);
+        assert_eq!(call(&mut w, c, IS_IMMORTAL, &[O(c)]), [I(0)]);
+        call(&mut w, c, ENGINE_SET_IMMORTAL, &[O(c), I(-1)]);
+        assert_eq!(call(&mut w, c, IS_IMMORTAL, &[O(c)]), [I(1)]);
+    }
+
     /// A creature in an area, its immortal int set to `immortal` by Engine_SetImmortal.
     fn creature_immortal(w: &mut World, immortal: i32) -> u32 {
         let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
