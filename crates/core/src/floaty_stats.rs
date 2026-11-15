@@ -652,6 +652,36 @@ mod floaty_stats_tests {
         }));
     }
 
+    /// 0x006A52EA-0x006A52F7: slot 0x6C (`CCObject::IsActive` 0x00699FA0) false or the pending deactivation byte (+0x421) set,
+    /// none, though targeted, hovered and forced.
+    #[test]
+    fn update_interaction_marker_0x006a52c0_needs_an_active_creature() {
+        let all = StatsInputs {
+            hover: true,
+            force: true,
+            ..shown()
+        };
+        assert!(!creature_stats_floaty(StatsInputs { active: false, ..all }));
+    }
+
+    /// 0x006A532D (slot 0x19C, `CCCreature::CanGlow` 0x006AD200): a creature that cannot glow has no plate.
+    #[test]
+    fn update_interaction_marker_0x006a52c0_needs_a_creature_that_can_glow() {
+        assert!(!creature_stats_floaty(StatsInputs {
+            can_glow: false,
+            ..shown()
+        }));
+    }
+
+    /// 0x006A533E: the visible byte (+0x1AC) clear, no plate.
+    #[test]
+    fn update_interaction_marker_0x006a52c0_needs_the_visible_byte() {
+        assert!(!creature_stats_floaty(StatsInputs {
+            in_world: false,
+            ..shown()
+        }));
+    }
+
     /// 0x006A5362 (`IsObjectNearCameraFocus` 0x007C4AE0): out of the floaty range, none.
     #[test]
     fn update_interaction_marker_needs_the_creature_near_the_focus() {

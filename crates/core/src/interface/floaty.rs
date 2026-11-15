@@ -2845,6 +2845,101 @@ mod tests {
         assert!(layer.batch.create_ids.is_empty());
     }
 
+    /// A host in the explore mode whose one creature of area 1 passes every test of `CCCreature::UpdateInteractionMarker`
+    /// (0x006A52C0) but the first: shown, active, alive, seen by the party, at the camera and at the layout's point, with the
+    /// hero (the controlled creature) in that area.
+    fn marker_host() -> (Host, u32) {
+        let (mut h, ids) = host(1);
+        let c = ids[0];
+        let hero = h.w.hero();
+        h.w.get_mut(hero).unwrap().area = 1;
+        h.w.layout_origin = Some(Vec3::ZERO);
+        crate::test_support::set_health(&mut h.w, c, 5.0);
+        h.w.get_mut(c).unwrap().creature.seen_by_party = true;
+        h.w.switch_mode(GameMode::Explore, true);
+        (h, c)
+    }
+
+    /// 0x006A52C0: with the tests passed the plate is made (`CreateStatsFloaty` 0x0069E4F0), and only where there is none
+    /// (+0xC64), so the next update keeps the same one; when a test fails it is removed (`DestroyStatsFloaty` 0x0069E520).
+    #[test]
+    fn update_interaction_marker_0x006a52c0_makes_the_plate_once_and_destroys_it() {
+        let (h, c) = marker_host();
+        let mut layer = FloatyLayer::default();
+        layer.markers(&h, false, Some(c), &Choices::default());
+        let first = layer.find(c, Kind::Stats).expect("hovered: a plate");
+        layer.markers(&h, false, Some(c), &Choices::default());
+        assert_eq!(layer.find(c, Kind::Stats), Some(first), "the same plate");
+        assert_eq!(layer.stats.len(), 1);
+        layer.batch = Batch::default();
+        layer.markers(&h, false, None, &Choices::default());
+        assert_eq!(layer.find(c, Kind::Stats), None, "neither target, hover nor force");
+        assert_eq!(layer.batch.destroy_ids, [first]);
+        layer.markers(&h, true, None, &Choices::default());
+        assert!(layer.find(c, Kind::Stats).is_some(), "force alone makes it");
+    }
+
+    /// 0x006A52C0: a plate the creature has goes when it becomes inactive or has a deactivation pending (0x006A52F0), dies
+    /// (0x006A530D) or is no longer seen by the party (slot 0x1A0, 0x006A5355), though it is still hovered.
+    #[test]
+    fn update_interaction_marker_0x006a52c0_a_failed_test_destroys_the_plate() {
+        let fails: [fn(&mut Host, u32); 4] = [
+            |h, c| h.w.get_mut(c).unwrap().active = false,
+            |h, c| h.w.get_mut(c).unwrap().deactivating = true,
+            |h, c| crate::test_support::set_health(&mut h.w, c, 0.0),
+            |h, c| h.w.get_mut(c).unwrap().creature.seen_by_party = false,
+        ];
+        for (i, fail) in fails.iter().enumerate() {
+            let (mut h, c) = marker_host();
+            let mut layer = FloatyLayer::default();
+            layer.markers(&h, false, Some(c), &Choices::default());
+            assert!(layer.find(c, Kind::Stats).is_some(), "case {i}: made");
+            fail(&mut h, c);
+            layer.markers(&h, false, Some(c), &Choices::default());
+            assert_eq!(layer.find(c, Kind::Stats), None, "case {i}: destroyed");
+        }
+    }
+
+    /// 0x006A5374-0x006A53BF: past the stats part, whatever its answer, a creature whose progress is not 0.0 gets its
+    /// action bar (kind 4, +0xC68) once; the bar stays when the progress is back to 0 and not held (no removal here).
+    #[test]
+    fn update_interaction_marker_0x006a52c0_the_action_bar_is_made_once_and_kept() {
+        let (mut h, c) = marker_host();
+        let mut layer = FloatyLayer::default();
+        layer.markers(&h, false, None, &Choices::default());
+        assert_eq!(layer.find(c, Kind::ActionBar), None, "no progress, no bar");
+        h.w.get_mut(c).unwrap().progress.value = 0.25;
+        layer.markers(&h, false, None, &Choices::default());
+        let bar = layer.find(c, Kind::ActionBar).expect("a bar with no plate");
+        assert_eq!(layer.find(c, Kind::Stats), None);
+        layer.markers(&h, false, None, &Choices::default());
+        assert_eq!(layer.find(c, Kind::ActionBar), Some(bar), "made once");
+        h.w.get_mut(c).unwrap().progress = SubActionProgress::default();
+        layer.markers(&h, false, None, &Choices::default());
+        assert_eq!(layer.find(c, Kind::ActionBar), Some(bar), "kept at 0");
+    }
+
+    /// 0x006A5388-0x006A53A5: the held byte (+0x14) alone makes the bar, and a NaN progress counts as not 0 (`JP` at
+    /// 0x006A5393 takes the unordered compare).
+    #[test]
+    fn update_interaction_marker_0x006a52c0_held_or_nan_progress_makes_the_bar() {
+        let held = SubActionProgress {
+            held: true,
+            ..SubActionProgress::default()
+        };
+        let nan = SubActionProgress {
+            value: f32::NAN,
+            ..SubActionProgress::default()
+        };
+        for (name, progress) in [("held", held), ("NaN", nan)] {
+            let (mut h, c) = marker_host();
+            h.w.get_mut(c).unwrap().progress = progress;
+            let mut layer = FloatyLayer::default();
+            layer.markers(&h, false, None, &Choices::default());
+            assert!(layer.find(c, Kind::ActionBar).is_some(), "{name}");
+        }
+    }
+
     /// A host with one shown creature of area 1, tagged "npc", made a plot giver (+0x25A) and, by its tag in the journal's
     /// destinations, a plot destination (+0x259).
     fn plot_host() -> (Host, u32) {
