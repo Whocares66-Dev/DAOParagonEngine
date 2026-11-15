@@ -330,8 +330,11 @@ impl Functions<'_> {
                     group: -1,
                     hostile: false,
                 };
-                let found = self.world.get(from).and_then(|f| {
-                    let (area, at) = (f.area, f.position);
+                // The reference by `GetObjectById` (0x005D5BE0 at 0x0066DBD8: an area, the module or the party is none) and its
+                // area by `CCObject::Area` (0x00695180 at 0x0066DBE5: an area id naming no area is none); either missing
+                // pushes OBJECT_INVALID, the handler's -1 (0x0066DB51), unsearched.
+                let source = self.world.object(from).map(|f| f.position).zip(self.world.area(from));
+                let found = source.and_then(|(at, area)| {
                     let nearest = self.get_nearest_objects(area, at, from, -1, 1, false, false, include_self, &what); // CALL GetNearestObjects 0x0066DC0A
                     match nearest[..] {
                         [Value::Object(id), ..] => Some(id),
@@ -2891,6 +2894,96 @@ mod tests {
         assert_eq!(w.get(aoe).unwrap().aoe.as_ref().unwrap().flags, 0x1234);
         assert!(crate::test_support::call(&mut w, c, SET_AOE_FLAGS, &[Value::Object(c), Value::Int(3)]).is_empty());
         assert!(w.get(c).unwrap().aoe.is_none());
+    }
+
+    /// `UT_GetNearestObjectByTag(oReference, sTag, bIncludeSelf)` run by the hero; the one object it pushes.
+    fn nearest_by_tag(w: &mut World, from: u32, tag: &str, include_self: i32) -> Value {
+        let hero = w.hero();
+        let pushed = crate::test_support::call(
+            w,
+            hero,
+            crate::script_commands::UT_GET_NEAREST_OBJECT_BY_TAG,
+            &[
+                Value::Object(from),
+                Value::String(Arc::from(tag)),
+                Value::Int(include_self),
+            ],
+        );
+        assert_eq!(pushed.len(), 1);
+        pushed[0].clone()
+    }
+
+    /// `ScriptCommand::GETSINGLENEARESTOBJECTBYTAG` (0x0066DB20): GetNearestObjects with type -1 and count 1 (0x0066DBF7..
+    /// 0x0066DC01): the nearest of any type whose tag matches without case, a creature over a farther placeable.
+    #[test]
+    fn get_single_nearest_object_by_tag_0x0066db20_answers_the_nearest_of_any_type() {
+        let (mut w, area) = world();
+        let from = w.add(ObjectType::Placeable, "r", "r", area, Vec3::ZERO);
+        let _far = w.add(ObjectType::Placeable, "Gate", "g", area, Vec3::new(9.0, 0.0, 0.0));
+        let near = w.add(ObjectType::Creature, "GATE", "g", area, Vec3::new(2.0, 0.0, 0.0));
+        let _other = w.add(ObjectType::Creature, "wall", "w", area, Vec3::new(1.0, 0.0, 0.0));
+        assert_eq!(nearest_by_tag(&mut w, from, "gate", 0), Value::Object(near));
+    }
+
+    /// The search filter (0x0067FEC0) skips an inactive object only where no tag is asked; a tag is always asked here, so an
+    /// inactive match is answered.
+    #[test]
+    fn get_single_nearest_object_by_tag_0x0066db20_finds_an_inactive_object() {
+        let (mut w, area) = world();
+        let from = w.add(ObjectType::Placeable, "r", "r", area, Vec3::ZERO);
+        let hidden = w.add(ObjectType::Placeable, "t", "t", area, Vec3::new(2.0, 0.0, 0.0));
+        w.get_mut(hidden).unwrap().active = false;
+        assert_eq!(nearest_by_tag(&mut w, from, "t", 0), Value::Object(hidden));
+    }
+
+    /// bIncludeSelf is handed on whole (0x0066DBF2) and tested against 0 (0x00684B08): with it the tagged reference answers
+    /// itself, any non-zero alike; without it the nearest other match.
+    #[test]
+    fn get_single_nearest_object_by_tag_0x0066db20_includes_the_reference_only_when_asked() {
+        let (mut w, area) = world();
+        let from = w.add(ObjectType::Placeable, "t", "t", area, Vec3::ZERO);
+        let other = w.add(ObjectType::Placeable, "t", "t", area, Vec3::new(4.0, 0.0, 0.0));
+        assert_eq!(nearest_by_tag(&mut w, from, "t", 0), Value::Object(other));
+        assert_eq!(nearest_by_tag(&mut w, from, "t", 1), Value::Object(from));
+        assert_eq!(nearest_by_tag(&mut w, from, "t", -5), Value::Object(from));
+    }
+
+    /// A reference `GetObjectById` (0x005D5BE0, `JZ` at 0x0066DBE1) does not answer, an area or the module, is searched from
+    /// nowhere: OBJECT_INVALID, the handler's -1 (0x0066DB51), though tagged objects stand in the area.
+    #[test]
+    fn get_single_nearest_object_by_tag_0x0066db20_an_area_or_the_module_as_reference_answers_none() {
+        let (mut w, area) = world();
+        let _t = w.add(ObjectType::Placeable, "t", "t", area, Vec3::ZERO);
+        let module = w.module();
+        for from in [area, module, OBJECT_INVALID] {
+            assert_eq!(
+                nearest_by_tag(&mut w, from, "t", 1),
+                Value::Object(OBJECT_INVALID),
+                "{from}"
+            );
+        }
+    }
+
+    /// A reference whose area `CCObject::Area` (0x00695180, `JZ` at 0x0066DBEC) does not answer, one standing in the module
+    /// rather than an area, answers OBJECT_INVALID, even beside a match.
+    #[test]
+    fn get_single_nearest_object_by_tag_0x0066db20_a_reference_in_no_area_answers_none() {
+        let mut w = World::default();
+        let module = w.module();
+        let from = w.add(ObjectType::Placeable, "r", "r", module, Vec3::ZERO);
+        let _t = w.add(ObjectType::Placeable, "t", "t", module, Vec3::new(1.0, 0.0, 0.0));
+        assert_eq!(nearest_by_tag(&mut w, from, "t", 0), Value::Object(OBJECT_INVALID));
+    }
+
+    /// No match in the reference's area (the empty list's test at 0x0066DC15..0x0066DC20) answers OBJECT_INVALID; a match in
+    /// another area is not searched.
+    #[test]
+    fn get_single_nearest_object_by_tag_0x0066db20_no_match_answers_none() {
+        let (mut w, area) = world();
+        let elsewhere = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
+        let from = w.add(ObjectType::Placeable, "r", "r", area, Vec3::ZERO);
+        let _t = w.add(ObjectType::Placeable, "t", "t", elsewhere, Vec3::new(1.0, 0.0, 0.0));
+        assert_eq!(nearest_by_tag(&mut w, from, "t", 0), Value::Object(OBJECT_INVALID));
     }
 }
 
