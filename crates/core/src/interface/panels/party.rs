@@ -198,6 +198,33 @@ mod tests {
         assert!(t.fade_complete);
     }
 
+    /// 0x007281B2: the handler only sets the byte, never toggles or clears it, and touches nothing else of the scene: a
+    /// second FadeComplete leaves it set, no screen is shown and the picker's phase stays as it was.
+    #[test]
+    fn a_second_fade_complete_leaves_the_byte_set_and_nothing_else_changed() {
+        let mut t = Tree::default();
+        t.picker_phase.closing = true;
+        assert!(fade_message("GUIFadeToBlackLoading.FadeCompleteMessage", &mut t));
+        assert!(fade_message("GUIFadeToBlackLoading.FadeComplete", &mut t));
+        assert!(t.fade_complete);
+        assert!(t.picker_phase.closing && !t.picker_phase.opening);
+        assert!(t.pushed.is_empty());
+    }
+
+    /// The exit (0x00765960) shows the cover, whose OnShow 0x007281C0 clears the byte; only the cover's FadeComplete after
+    /// it (0x007281B0) sets it again, which is what the close waits for.
+    #[test]
+    fn the_byte_the_exit_clears_is_set_again_by_the_covers_fade_complete() {
+        let mut t = Tree {
+            fade_complete: true,
+            ..Default::default()
+        };
+        handle_message_exit_party_picker_message(&mut t);
+        assert!(!t.fade_complete);
+        assert!(fade_message("GUIFadeToBlackLoading.FadeComplete", &mut t));
+        assert!(t.fade_complete);
+    }
+
     /// `SubmitPartyChanges` is ignored while the mode opens (+0xA0, 0x0076708C) or leaves (+0xA1, 0x00767060): the message
     /// is taken and nothing is done.
     #[test]
