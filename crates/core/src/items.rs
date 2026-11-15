@@ -1228,8 +1228,9 @@ mod items_tests {
         assert_eq!(r.slot(c, 0), None, "not the active set's");
     }
 
-    /// Slot 255 (0x006BC982): `MoveItemToSlot` (0x00762C40) lets the item choose: a sword's first free EquippableSlots slot, the
-    /// main hand, then the off hand while the main hand is taken; both answered done.
+    /// Slot 255 (0x006BC982): `MoveItemToSlot` (0x00762C40) lets the item choose through `Equipment::FindLocationFor`
+    /// (0x00797EC0): the first slot that is empty or holds a removable item and that takes it. A sword goes to the main hand;
+    /// a second goes there too, the first put out into the backpack; with the main hand's sword irremovable, the off hand.
     #[test]
     fn equip_0x006bc7f0_slot_255_lets_the_item_choose() {
         let mut r = Rig::new();
@@ -1239,8 +1240,12 @@ mod items_tests {
         assert_eq!(r.slot(c, 0), Some(first));
         let second = r.item(SWORD);
         assert!(r.equip(c, second, 255));
-        assert_eq!(r.slot(c, 1), Some(second));
-        assert_eq!(r.slot(c, 0), Some(first));
+        assert_eq!(r.slot(c, 0), Some(second), "a removable main hand is a slot to take");
+        assert!(r.w.backpack(c).contains(&first));
+        r.w.get_mut(second).unwrap().item.as_mut().unwrap().irremovable = true;
+        assert!(r.equip(c, first, 255));
+        assert_eq!(r.slot(c, 1), Some(first), "past the irremovable main hand");
+        assert_eq!(r.slot(c, 0), Some(second));
     }
 
     /// 0x006BCA49: a slot that refuses the item is a move not done: the item stays where it was, the call answers 0, the
@@ -1637,9 +1642,14 @@ mod items_tests {
     }
 
     /// The pack's room for one item: SetMaxInventorySize(1) (405) and a bolt already in it, so the backpack refuses the next.
+    /// The bolt has a tag and resref of its own, so no item of [`Rig::item`]'s (all "i") stacks or merges onto it.
     fn fill_pack(r: &mut Rig, c: u32) {
         r.call(c, SET_MAX_INVENTORY_SIZE, &[I(1), O(c)]);
         let other = r.item(BOLTS);
+        if let Some(o) = r.w.get_mut(other) {
+            o.tag = "filler".into();
+            o.resref = "filler".into();
+        }
         r.w.get_mut(other).unwrap().item.as_mut().unwrap().owner = c;
         let pack = r.w.pack_of(c);
         r.w.get_mut(pack).unwrap().inventory.push(other);
