@@ -1165,10 +1165,15 @@ impl Functions<'_> {
                 };
                 m.push(Value::String(Arc::from(text.as_str())));
             }
-            // SetTrainingMode 0x006636F0: handler (DAOLib dev/script_commands)
+            // SetTrainingMode (0x006636F0): the int popped (a cell that is no int fails the command, -639: `JNZ` at
+            // 0x0066370A), then `ForScript_SetTrainingMode` on the module's tutorial control (CALL 0x00692E90 at 0x00663751)
+            // only with a module (`GetModule` 0x005D4FC0 null, the jump at 0x00663726: nothing). The control's own null test
+            // (0x0066373A) is left: the control here is a value of the world's interface, always there. It answers 0.
             SET_TRAINING_MODE => {
-                let mode = m.pop_int()?;
-                self.set_training_mode(mode)?;
+                let mode = m.pop_int()?; // StackPopInteger, CALL 0x00A2F3C0 at 0x00663703
+                if self.world.get(self.world.module()).is_some() {
+                    self.set_training_mode(mode)?; // CALL 0x00692E90 at 0x00663751
+                }
             }
             // GetCanLevelUp 0x0066B8A0: handler (DAOLib dev/script_commands)
             GET_CAN_LEVEL_UP => {

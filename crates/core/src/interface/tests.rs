@@ -3579,6 +3579,84 @@ fn set_training_mode_0x00692e90_clears_highlights_and_unpauses_only_on_the_endin
     assert!(!world.interface.paused);
 }
 
+/// SETTRAININGMODE (0x006636F0): a top cell that is no int fails the command (-639, `JNZ` at 0x0066370A), and no session
+/// is set.
+#[test]
+fn set_training_mode_0x006636f0_fails_on_a_cell_that_is_no_int() {
+    let mut world = World::default();
+    world.interface.tutorials.show = true;
+    world.interface.game_mode = GameMode::Explore;
+    let script = Arc::new(Script::assemble(
+        "test",
+        vec![
+            Op::Const(Value::Float(3.0)),
+            Op::Action {
+                command: SET_TRAINING_MODE,
+                args: 1,
+            },
+            Op::Retn,
+        ],
+    ));
+    let mut machine = Machine::default();
+    let mut functions = Functions::new(&mut world);
+    assert!(machine.run(&script, &mut functions).is_err());
+    assert_eq!(world.interface.training_mode, 0);
+    assert!(!world.interface.paused);
+}
+
+/// SETTRAININGMODE (0x006636F0): with no module (`GetModule` null, the jump at 0x00663726) the int is popped and nothing
+/// else is done: no session, no pause, no completed bit.
+#[test]
+fn set_training_mode_0x006636f0_does_nothing_without_a_module() {
+    let mut world = World::default();
+    world.interface.tutorials.show = true;
+    world.interface.game_mode = GameMode::Explore;
+    let module = world.module();
+    world.destroy(module);
+    let (_, stack) = run(
+        &mut world,
+        vec![
+            int(3),
+            Op::Action {
+                command: SET_TRAINING_MODE,
+                args: 1,
+            },
+            Op::Retn,
+        ],
+    );
+    assert!(stack.is_empty());
+    assert_eq!(
+        (
+            world.interface.training_mode,
+            world.interface.completed_training,
+            world.interface.paused
+        ),
+        (0, 0, false)
+    );
+}
+
+/// SETTRAININGMODE (0x006636F0) answers 0 (0x00663756) whatever the session's fate: a session refused (`ShowTutorials`
+/// off) does not stop the script, which goes on with nothing left on the stack by the command.
+#[test]
+fn set_training_mode_0x006636f0_answers_0_and_the_script_goes_on() {
+    let mut world = World::default();
+    world.interface.tutorials.show = false;
+    let (_, stack) = run(
+        &mut world,
+        vec![
+            int(1),
+            Op::Action {
+                command: SET_TRAINING_MODE,
+                args: 1,
+            },
+            int(9),
+            Op::Retn,
+        ],
+    );
+    assert_eq!(world.interface.training_mode, 0);
+    assert!(matches!(stack.as_slice(), [Value::Int(9)]));
+}
+
 /// The scoreboards, the training step and the highlights are the exe's: a bracket id past its slots is dropped (unsigned),
 /// a training step waits for its event until a step or mode change, and a highlight is never turned off by itself
 /// (0x00663380, 0x006634B0, 0x00663760, 0x00663D30). Arguments are pushed last first, as the compiler does.
