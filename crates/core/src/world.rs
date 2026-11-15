@@ -3476,8 +3476,8 @@ impl World {
         // The cutscene mode's enter holds the world (0x005D5540(1), 0x00692B17) and its leave lets it go
         // (0x005D5540(0), 0x006925F5), whatever it was before: `held`. No other mode touches it.
         self.set_held(mode == GameMode::Cutscene);
-        // Leaving explore for loading, `GameModeExplore::Leave` (0x00711480, 0x007114D1) asks the loading mode's load kind
-        //: kind 3 leaves the tutorials as they are, any other turns them off.
+        // Leaving explore or combat (whose leave 0x0076E630 runs explore's) for loading, `GameModeExplore::Leave` (0x00711480,
+        // 0x007114D1) asks the loading mode's load kind: kind 3 leaves the tutorials as they are, any other turns them off.
         self.interface
             .tutorials
             .mode_changed_by(old, mode, self.interface.loading_kind);

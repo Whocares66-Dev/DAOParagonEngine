@@ -289,17 +289,18 @@ impl TutorialControl {
 
     /// `Tutorials.Enabled` as a switch of game mode moves it, `answer` the controller call's answer when leaving explore for
     /// loading (`0x00711480`): into the GUI mode (3) nothing is done; into loading (9) nothing only if it answers 3, else off.
+    /// Leaving combat is the same leave: `GameModeCombat::Leave` (0x0076E630) runs explore's (the CALL at 0x0076E69C).
     pub fn mode_changed_by(&mut self, old: GameMode, new: GameMode, answer: i32) {
         if old == new {
             return;
         }
         if new.is_explore_or_combat() {
             self.enabled = true;
-        } else if (old == GameMode::Explore && new != GameMode::Gui && (new != GameMode::Loading || answer != 3))
+        } else if (old.is_explore_or_combat() && new != GameMode::Gui && (new != GameMode::Loading || answer != 3))
             || old == GameMode::Gui
         {
-            // Leaving explore (not into the GUI mode; into loading only unless the call answers 3), leaving the GUI mode
-            // (0x007188C0). `SetEnabled`'s only other caller is the Escape menu's show ([`World::gui_main_menu_on_show`]).
+            // Leaving explore or combat (not into the GUI mode; into loading only unless the call answers 3), leaving the GUI
+            // mode (0x007188C0). `SetEnabled`'s only other caller is the Escape menu's show ([`World::gui_main_menu_on_show`]).
             self.enabled = false;
         }
     }
