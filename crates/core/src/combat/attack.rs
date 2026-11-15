@@ -4496,6 +4496,86 @@ mod combat_tests {
         assert!(!ranged(&mut w, None, bow));
     }
 
+    /// `ranged_sight_offset` of `c` over the plain tables.
+    fn sight_offset(w: &mut World, c: u32) -> f32 {
+        let mut f = Functions::new(w);
+        f.data = Some(&PLAIN);
+        super::ranged_sight_offset(&f, c)
+    }
+
+    /// `c`'s weapons drawn in both hands (`CCCombatData::SetWeaponsDrawn` 0x007C33D0).
+    fn draw(w: &mut World, c: u32) {
+        crate::world::creature::set_weapons_drawn(w.get_mut(c).unwrap(), true, crate::world::creature::DrawnHand::Both);
+    }
+
+    /// `CCCombatData::RangedSightOffset` (0x007C3680): weapons drawn and a main-hand item of base type 6 (a bow) give 0.35,
+    /// the float at 0x00B225D8 (0x007C36AD-0x007C36BF).
+    #[test]
+    fn ranged_sight_offset_0x007c3680_a_drawn_bow_gives_0_35() {
+        let (mut w, area) = world();
+        let c = armed(&mut w, area, 1, Some(10));
+        draw(&mut w, c);
+        assert_eq!(sight_offset(&mut w, c), 0.35);
+    }
+
+    /// `CCCombatData::RangedSightOffset` (0x007C3680): weapons drawn and a main-hand item of base type 5 (a staff) give 0.5,
+    /// the float at 0x00AE7104 (0x007C36C2-0x007C36CD).
+    #[test]
+    fn ranged_sight_offset_0x007c3680_a_drawn_staff_gives_0_5() {
+        let (mut w, area) = world();
+        let c = armed(&mut w, area, 1, Some(12));
+        draw(&mut w, c);
+        assert_eq!(sight_offset(&mut w, c), 0.5);
+    }
+
+    /// `CCCombatData::RangedSightOffset` (0x007C3680): weapons not drawn (`WeaponsDrawn` 0x007C34C0 false, 0x007C368D taken)
+    /// give the 0 stored at 0x007C3683, a bow or a staff in the main hand too.
+    #[test]
+    fn ranged_sight_offset_0x007c3680_sheathed_gives_0() {
+        let (mut w, area) = world();
+        let bow = armed(&mut w, area, 1, Some(10));
+        let staff = armed(&mut w, area, 1, Some(12));
+        assert_eq!(sight_offset(&mut w, bow), 0.0);
+        assert_eq!(sight_offset(&mut w, staff), 0.0);
+    }
+
+    /// `CCCombatData::RangedSightOffset` (0x007C3680): weapons drawn with an empty main hand give 0 (0x007C36A4).
+    #[test]
+    fn ranged_sight_offset_0x007c3680_an_empty_main_hand_gives_0() {
+        let (mut w, area) = world();
+        let c = armed(&mut w, area, 1, None);
+        draw(&mut w, c);
+        assert_eq!(sight_offset(&mut w, c), 0.0);
+    }
+
+    /// `CCCombatData::RangedSightOffset` (0x007C3680): weapons drawn with a main-hand item of another base type (a sword's 2)
+    /// give 0 (0x007C36C5).
+    #[test]
+    fn ranged_sight_offset_0x007c3680_another_type_gives_0() {
+        let (mut w, area) = world();
+        let c = armed(&mut w, area, 1, Some(13));
+        draw(&mut w, c);
+        assert_eq!(sight_offset(&mut w, c), 0.0);
+    }
+
+    /// `CCCombatData::RangedSightOffset` (0x007C3680) reads the main hand of the active weapon set (`ItemIn(0)` at 0x007C369D,
+    /// set -1, which `Equipment::GetItemAt` 0x00797C00 makes the active one): a bow in the inactive set's main hand gives 0,
+    /// and the active set's sword is the one read.
+    #[test]
+    fn ranged_sight_offset_0x007c3680_reads_the_active_set() {
+        let (mut w, area) = world();
+        let c = armed(&mut w, area, 1, Some(13));
+        let bow = w.add(ObjectType::Item, "bow", "bow", OBJECT_INVALID, Vec3::ZERO);
+        w.get_mut(bow).unwrap().item = Some(ItemData::of(&ItemTemplate {
+            base_item: 10,
+            stack: 1,
+            ..Default::default()
+        }));
+        w.get_mut(c).unwrap().weapon_sets.insert((1, crate::SLOT_MAIN), bow);
+        draw(&mut w, c);
+        assert_eq!(sight_offset(&mut w, c), 0.0);
+    }
+
     /// `Commands::AttackStart` (0x00742FD0): nothing starts for an attacker that is no creature (0x00743006) or a target naming no
     /// object (0x0074302C); else the approach is chosen once (0x00743057), so a bow put away mid-command leaves the ranged
     /// approach and its range (the sub-actions' data, 0x007430D6 and 0x00743162 fresh, 0x00743209 the command's copied, are made
