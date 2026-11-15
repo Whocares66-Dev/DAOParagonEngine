@@ -380,7 +380,7 @@ impl Functions<'_> {
                     if pending {
                         self.world.clear_all_commands_with(o, true, true); // ClearAllCommands(1, 1) called at 0x006619AA
                     }
-                    self.world.set_active(o, true); // slot 0x140(1)
+                    self.set_active(o, true); // slot 0x140(1), with the tables: a creature's activation snaps it
                     // The clip is for the host to play at once (`World::appear_clips`, slot 0xB0), and a STATIC Wait of the
                     // clip's milliseconds less their blend (`Animation::BlendLength` 0x00694FE0 with the code -2.0 at
                     // 0x00AFF63C, called at 0x00661A23: a fifth, in whole ms) is queued at the front (DAOLib dev/PARTY.md
@@ -1466,6 +1466,19 @@ impl World {
     /// creature stays where it stands, as the snap with no ground leaves it.
     ///
     /// Left:
+    /// - The activation's snap for the callers that hold no tables ([`World::reactivate_hostiles`], 0x0068F7A0, and
+    ///   [`crate::party::add_non_party_follower`], 0x006342E0): the ground and the safe places are the host's physics scene
+    ///   and walk grid, which only a caller with the tables can ask, so their creature stands where it was
+    ///   deactivated, on the ground the host's capsule finds it.
+    /// - `PlaceObstacle` (0x006A3BC0 at 0x006B5E27) and `MovementPath::LiftObstacle` (0x00A627D0 at 0x006B5E30) of
+    ///   0x006B5D90: the walk grid's stamps are the host's, which lifts an inactive creature's and places an active one's
+    ///   from the active byte ([`crate::movement::walkgrid::CreatureStamp::place_obstacle`]). An activation of a
+    ///   creature already active, which the exe stamps again, places none until its next move or stop.
+    /// - `SetSelectionVfx` (0x006A5F90 at 0x006B5E67) of 0x006B5D90, with the mode's gate (slot 0x40 at 0x006B5E4C): the
+    ///   ring is the host's, from the object's activity ([`crate::selection_ring::set_active`]).
+    /// - The capsule `CreatePhysicsController` (0x006B1ED0) builds (+0x770, +0x77C to +0x784, the PhysX calls) and
+    ///   `DestroyPhysicsController` (0x0069EDC0 at 0x006B5ED7) frees: whether a creature has one is computed from its state
+    ///   ([`crate::vm::functions::Functions::has_controller`]), an inactive creature having none.
     /// - `Journal::RebuildPlotDestinations` and `RebuildPlotGivers` on a change of a plot destination's (+0x259) or a plot
     ///   giver's (+0x25A) byte (0x00698D1A-0x00698D4B) rebuild lists Paragon does not keep: the pins are made from the
     ///   objects' activity when they are read (interface/panels/map.rs).
@@ -1527,7 +1540,7 @@ impl World {
         if !kept {
             // `CCObject::SetActive` goes on to `SetVisible` (0x00698D87): the scene follows the activity.
             crate::party::active_changed(self, o, active);
-            // Then the creature's triggers, inside the call (`RefreshTriggerMembership` at 0x006B5E84, when it has an area):
+            // Then the creature's triggers, inside the call (`RefreshTriggerMembership`, CALL 0x006B2F70 at 0x006B5E86, when it has an area):
             // activating finds those it stands in, deactivating none, their ENTER and EXIT queued (`AddEventNow`, run when
             // `AIMaster::Update` 0x0064AF00 drains the list), the set itself at once, so `IsInTrigger` and `IsInAOE` read it
             // before the next frame (DAOLib dev/PARTY.md, "A creature's triggers are refreshed in the call").
@@ -5381,6 +5394,58 @@ mod creature_set_active_tests {
         set(&mut w, &host, c, true);
         assert_eq!(position(&w, c), Vec3::ZERO);
         assert_eq!(host.searches.get(), 0);
+    }
+
+    /// The snap moves the creature through its own `CCObject::SetPosition(spot, 0)` (CALL 0x00695540 at 0x006B18FD), whose
+    /// `OnPositionChanged` refreshes the triggers where it lands: after the call the creature is in the trigger about the
+    /// spot found, not only those where it stood.
+    #[test]
+    fn creature_set_active_0x006b5d90_the_activations_snap_refreshes_the_triggers_where_it_lands() {
+        let (mut w, area) = world();
+        let t = w.add(ObjectType::Trigger, "t", "t", area, FOUND);
+        w.triggers = vec![(
+            t,
+            vec![
+                Vec2::new(3.0, 4.0),
+                Vec2::new(5.5, 4.0),
+                Vec2::new(5.5, 6.0),
+                Vec2::new(3.0, 6.0),
+            ],
+        )];
+        let c = alive(&mut w, area);
+        w.set_active(c, false);
+        let host = Ground::default();
+        set(&mut w, &host, c, true);
+        assert_eq!(position(&w, c), FOUND);
+        assert!(w.get(c).unwrap().creature.regions.contains(&t));
+    }
+
+    /// The script's SetObjectActive(TRUE) (0x006618B0, slot 0x140(1)) on an inactive creature reaches the controller's build
+    /// with the host's ground: the creature is snapped inside the command.
+    #[test]
+    fn creature_set_active_0x006b5d90_a_scripts_activation_snaps_the_creature() {
+        use crate::{Machine, Op, Script, Value};
+        let (mut w, area) = world();
+        let c = alive(&mut w, area);
+        w.set_active(c, false);
+        let host = Ground::default();
+        let cells = [Value::Object(c), Value::Int(1), Value::Int(0), Value::Int(0)];
+        let mut ops: Vec<Op> = cells.iter().rev().cloned().map(Op::Const).collect();
+        ops.push(Op::Action {
+            command: crate::script_commands::SET_OBJECT_ACTIVE,
+            args: 4,
+        });
+        ops.push(Op::Retn);
+        let script = std::sync::Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        machine.caller = c;
+        let mut f = crate::vm::functions::Functions::new(&mut w);
+        f.data = Some(&host);
+        machine.run(&script, &mut f).unwrap();
+        drop(f);
+        assert!(w.get(c).unwrap().active);
+        assert_eq!(position(&w, c), FOUND);
+        assert_eq!(host.searches.get(), 1);
     }
 
     /// 0x006B5ED7, `DestroyPhysicsController`: a change to inactive leaves the creature with no controller, which a later

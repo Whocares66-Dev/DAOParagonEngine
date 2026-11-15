@@ -2394,7 +2394,7 @@ impl Functions<'_> {
                 renew_follower_entry(self.world, o);
             }
             if joins {
-                self.world.set_active(o, true);
+                self.set_active(o, true);
                 self.join_party_group(o);
             }
         }
