@@ -3517,6 +3517,124 @@ fn the_switch_closes_the_hud_before_the_new_modes_events() {
     assert_eq!(world.interface.floaties.len(), 1);
 }
 
+/// DISPLAYSTATUSMESSAGE 0x006623E0 runs `ops` on `world`: the stack after, or the error the command failed with.
+fn run_status(world: &mut World, ops: Vec<Op>) -> Result<Vec<Value>, String> {
+    let script = Arc::new(Script::assemble("test", ops));
+    let mut machine = Machine::default();
+    let result = machine.run(&script, &mut Functions::new(world));
+    result.map(|_| machine.stack().to_vec()).map_err(|e| e.to_string())
+}
+
+/// DisplayStatusMessage(sMessage, nColour), pushed last argument first.
+fn status_call(message: Op, colour: Op) -> Vec<Op> {
+    vec![
+        colour,
+        message,
+        Op::Action {
+            command: DISPLAY_STATUS_MESSAGE,
+            args: 2,
+        },
+        Op::Retn,
+    ]
+}
+
+/// DISPLAYSTATUSMESSAGE 0x006623E0: the text and the colour, as popped, go to the GUI system's slot 0x5C (0x00662482),
+/// the floaty layer's status line.
+#[test]
+fn display_status_message_0x006623e0_sends_the_text_and_colour_as_given() {
+    use crate::interface::FloatyRequest;
+    let mut world = World::default();
+    run_status(&mut world, status_call(s("Game saved"), int(0x00AB_CDEF))).unwrap();
+    run_status(&mut world, status_call(s(""), int(0))).unwrap();
+    assert_eq!(
+        world.interface.floaties,
+        [
+            FloatyRequest::Status {
+                text: "Game saved".into(),
+                colour: 0x00AB_CDEF,
+            },
+            FloatyRequest::Status {
+                text: String::new(),
+                colour: 0,
+            },
+        ]
+    );
+}
+
+/// DISPLAYSTATUSMESSAGE 0x006623E0 pops the string first (0x00662432) and the colour second (0x0066245E): the call's first
+/// argument, on top, is the message.
+#[test]
+fn display_status_message_0x006623e0_pops_the_message_then_the_colour() {
+    use crate::interface::FloatyRequest;
+    let mut world = World::default();
+    // The colour under, the message on top: accepted.
+    run_status(&mut world, status_call(s("a"), int(7))).unwrap();
+    // The order swapped (an int on top): the string pop fails, nothing sent.
+    assert!(run_status(&mut world, status_call(int(7), s("a"))).is_err());
+    assert_eq!(
+        world.interface.floaties,
+        [FloatyRequest::Status {
+            text: "a".into(),
+            colour: 7,
+        }]
+    );
+}
+
+/// DISPLAYSTATUSMESSAGE 0x006623E0 pushes the colour dword as popped (0x00662473): a negative int keeps its bits.
+#[test]
+fn display_status_message_0x006623e0_keeps_a_negative_colour_s_bits() {
+    use crate::interface::FloatyRequest;
+    let mut world = World::default();
+    run_status(&mut world, status_call(s("x"), int(-1))).unwrap();
+    run_status(&mut world, status_call(s("y"), int(i32::MIN))).unwrap();
+    assert_eq!(
+        world.interface.floaties,
+        [
+            FloatyRequest::Status {
+                text: "x".into(),
+                colour: u32::MAX,
+            },
+            FloatyRequest::Status {
+                text: "y".into(),
+                colour: 0x8000_0000,
+            },
+        ]
+    );
+}
+
+/// DISPLAYSTATUSMESSAGE 0x006623E0: a first cell that is no string fails the command (-639, 0x0066244C) before the layer is
+/// called.
+#[test]
+fn display_status_message_0x006623e0_a_first_cell_that_is_no_string_fails() {
+    let mut world = World::default();
+    let hero = world.hero();
+    assert!(run_status(&mut world, status_call(Op::Const(Value::Object(hero)), int(1))).is_err());
+    assert!(run_status(&mut world, status_call(Op::Const(Value::Float(1.0)), int(1))).is_err());
+    assert!(world.interface.floaties.is_empty());
+}
+
+/// DISPLAYSTATUSMESSAGE 0x006623E0: a second cell that is no int fails the command (-639, the JZ at 0x00662465) and the
+/// popped message is not sent.
+#[test]
+fn display_status_message_0x006623e0_a_second_cell_that_is_no_int_fails() {
+    let mut world = World::default();
+    assert!(run_status(&mut world, status_call(s("a"), s("b"))).is_err());
+    assert!(run_status(&mut world, status_call(s("a"), Op::Const(Value::Float(2.0)))).is_err());
+    assert!(world.interface.floaties.is_empty());
+}
+
+/// DISPLAYSTATUSMESSAGE 0x006623E0 answers a status alone (`XOR EAX,EAX` at 0x00662495): nothing pushed, the stack
+/// below the arguments untouched.
+#[test]
+fn display_status_message_0x006623e0_pushes_nothing() {
+    let mut world = World::default();
+    let mut ops = vec![int(42)];
+    ops.extend(status_call(s("a"), int(1)));
+    assert_eq!(run_status(&mut world, ops).unwrap(), [Value::Int(42)]);
+    world.interface.hud_closed = true;
+    assert_eq!(run_status(&mut world, status_call(s("b"), int(1))).unwrap(), []);
+}
+
 /// area_core's POSTLOADEXIT (event 39) shows the area's name by DisplayStatusMessage (0x006623E0) while the loading mode has
 /// closed the HUD (`CloseHud` 0x00606CF0): `GUIFloatyLayer::DisplayStatusMessage` (0x0063C260) finds no floaty movie and the
 /// line is lost, never shown when the HUD comes back. With the HUD up, or only hidden, the line goes to the layer.
