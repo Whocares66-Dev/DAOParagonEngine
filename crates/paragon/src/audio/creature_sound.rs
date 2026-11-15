@@ -373,6 +373,9 @@ struct Voice {
     places: Option<(Vec3, Vec3)>,
     /// The countdown to the emitters' next reverb preset (+0xA04).
     reverb: paragon_core::audio::emitters::EmitterReverbCountdown,
+    /// The reverb preset name the body's emitter holds (its first member, which `SoundEmitter::SetReverbPresetName`
+    /// 0x005B76B0 writes at 0x005B7704 after handing it to the instances): empty until `update_sound_emitters` gives one.
+    body_reverb_preset: String,
     /// The walk/run parameter, 0 to 1.
     gait: f32,
     /// Where it last rustled in the vegetation and the distance for the next (`CCCreature` +0x9F0 and +0xA00).
@@ -388,7 +391,15 @@ impl Voice {
 }
 
 #[derive(Resource, Default)]
-struct Voices(HashMap<Entity, Voice>);
+pub(crate) struct Voices(HashMap<Entity, Voice>);
+
+impl Voices {
+    /// The reverb preset name a creature's body emitter holds (CCCreature +0x870), which a sound-set line's voice is given
+    /// (`CCCreature::PlaySoundSetVoice` 0x0069FE50, pushed at 0x0069FF3F): empty for a creature whose emitter has none.
+    pub(crate) fn body_reverb_preset(&self, creature: Entity) -> &str {
+        self.0.get(&creature).map_or("", |v| v.body_reverb_preset.as_str())
+    }
+}
 
 /// `CCCreature::StopAllSounds` (0x0069E590): the creature's emitters stop every sound they hold (`SoundEmitter::StopAllInstances`
 /// 0x005B95C0: `SoundEventInstance::Stop(instance, 0)` on each, the event's own fade-out), the movement slots' with the body's.
@@ -629,6 +640,8 @@ fn update_sound_emitters(
         for v in state.held_by_body().chain(state.weapon.iter().copied()) {
             mixer.set_reverb_preset_name(v, preset);
         }
+        // The emitter keeps the name (0x005B7704), which a sound-set line's voice takes from the body's (0x0069FF3F).
+        state.body_reverb_preset = preset.to_owned();
     }
 }
 

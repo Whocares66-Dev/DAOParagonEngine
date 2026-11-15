@@ -396,10 +396,11 @@ fn script_requests(
     install: Res<crate::world::level::Install>,
     voices: Res<crate::audio::Voices>,
     listener: Res<crate::audio::mixer::Listener>,
-    (mut speak, mut hush, mut cancel_fade): (
+    (mut speak, mut hush, mut cancel_fade, emitters): (
         MessageWriter<Speak>,
         MessageWriter<crate::audio::Hush>,
         MessageWriter<crate::audio::CancelFadeOut>,
+        Option<Res<crate::audio::creature_sound::Voices>>,
     ),
     creatures: Query<(Entity, &crate::scripting::ScriptObject, &GlobalTransform)>,
     #[cfg(feature = "gui")] stage: Query<(&crate::ui::picker_stage::PickerClone, &GlobalTransform)>,
@@ -511,21 +512,26 @@ fn script_requests(
                 // face's fade cut where its model has one (`HasVoice` 0x00A5C9D0, which the slot's stop answers: nothing of
                 // it, nothing stopped). Unforced, the voice is replaced only by a line that plays, as a `Speak` does.
                 let forced = force || entry == SOUND_SET_COMBAT_DEATH;
-                let Some(voice) = paragon_core::sound_set::play_sound_set_voice(&set, strref, forced, female, |p| {
-                    mixer.bank.event(p).is_some()
-                }) else {
-                    continue;
-                };
+                // The voice takes the reverb preset name the creature's body emitter holds (+0x870, pushed at 0x0069FF3F).
+                let emitter_reverb = emitters.as_ref().map_or("", |e| e.body_reverb_preset(entity));
+                let voice = paragon_core::sound_set::play_sound_set_voice(
+                    &set,
+                    strref,
+                    forced,
+                    female,
+                    |p| mixer.bank.event(p).is_some(),
+                    emitter_reverb,
+                );
                 if voice.stop_previous {
                     cancel_fade.write(crate::audio::CancelFadeOut(creature_voice));
                     hush.write(crate::audio::Hush(creature_voice));
                 }
                 // A new event of the ambient voice categories is refused while `sound_settings` row 1's limit play (0x005BDBC1;
-                // DAOLib AUDIO.md Q10). A voice the force stopped is not one of them.
+                // DAOLib AUDIO.md Q10). The count is the last frame's (the manager's +0x58, read at 0x005BA68E), so a voice
+                // the force stopped just now is still one of them.
                 let live = barking
                     .iter()
                     .filter(|s| matches!(s.0, crate::audio::VoiceSlot::Bark(_)))
-                    .filter(|s| !(forced && s.0 == creature_voice))
                     .count();
                 if mixer.ambient_vo_full(live) {
                     continue;
@@ -533,10 +539,10 @@ fn script_requests(
                 if let Some(clip) = voices.voice(&set, strref, female) {
                     info!("sound set: {creature} entry {entry}: {}", clip.name);
                     speak.write(Speak {
-                        slot: crate::audio::VoiceSlot::Bark(entity),
+                        slot: creature_voice,
                         clip,
                         speaker: Some(creature),
-                        reverb: String::new(),
+                        reverb: voice.reverb,
                     });
                     continue;
                 }
@@ -547,7 +553,20 @@ fn script_requests(
                 if let Some(path) = path {
                     info!("sound set: {creature} entry {entry}: event {path}");
                     let at = crate::audio::mixer::to_game(at.translation());
-                    crate::audio::creature_sound::play_event(&mut mixer, &listener, &path, at, true, &[], "sound set");
+                    let ids = crate::audio::creature_sound::start_event(
+                        &mut mixer,
+                        &listener,
+                        &path,
+                        at,
+                        true,
+                        false,
+                        false,
+                        &[],
+                        "sound set",
+                    );
+                    for id in ids {
+                        mixer.set_reverb_preset_name(id, &voice.reverb); // PlayVoice's SetReverbPresetName, 0x00A5DB7A
+                    }
                 } else {
                     debug!("sound set: object {creature} entry {entry}: no voice for {set} {strref}");
                 }

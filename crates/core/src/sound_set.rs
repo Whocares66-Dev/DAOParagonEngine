@@ -144,28 +144,36 @@ pub struct SoundSetVoice {
     /// The line's voice event, `BuildVoiceOverName`'s (CALL at 0x0069FED3).
     pub event: String,
     /// Whether the creature's voice is stopped, its face's fade cut, before the line plays (`StopVoice(false, true)` at
-    /// 0x0069FF12): a forced line's (0x0069FEFA), whether or not the line's event then sounds. An unforced line's voice
-    /// replaces the creature's only where it plays (`PlayVoice`'s keepPrevious, the 1 pushed at 0x0069FF40), and leaves
-    /// the face's fade.
+    /// 0x0069FF12): a forced line's (0x0069FEFA) where the model has a voice (`HasVoice`, 0x0069FF03: with none there is
+    /// nothing to stop), whether or not the line's event then sounds. An unforced line's voice replaces the creature's
+    /// only where it plays (`PlayVoice`'s keepPrevious, the 1 pushed at 0x0069FF40), and leaves the face's fade.
     pub stop_previous: bool,
+    /// The reverb preset the voice's event is given (`PlayVoice`'s last argument, pushed at 0x0069FF3F): the name the
+    /// creature's body emitter holds (+0x870, whose first member it is: `SoundEmitter::SetReverbPresetName` 0x005B76B0
+    /// stores it at 0x005B7704), empty where the emitter was never given one.
+    pub reverb: String,
 }
 
 /// `CCCreature::PlaySoundSetVoice` (0x0069FE50): line `strref` of the creature's sound set `set`, `force` the backend's
-/// (entry 18's included). Nothing for a creature with no set (its name's length +0x980 tested at 0x0069FE82).
+/// (entry 18's included), `emitter_reverb` the reverb preset name of the creature's body emitter (+0x870).
+///
+/// Left: the creature with no set (+0x980 tested at 0x0069FE82), which the only caller has already turned away
+/// (`ForScript_PlaySoundSet` tests the same length at 0x006B57BC); the creature with no model (0x0069FEF8), which the
+/// host skips before it asks; and the face not clocked by the voice (0x0069FF1C: `EclipseGame` +0x254, the frame rate
+/// the `capturemovie` option alone sets, is 0 in play, so `PlayVoice`'s faceSync is always true).
 pub fn play_sound_set_voice(
     set: &str,
     strref: u32,
     force: bool,
     leader_female: bool,
     event_exists: impl Fn(&str) -> bool,
-) -> Option<SoundSetVoice> {
-    if set.is_empty() {
-        return None;
-    }
-    Some(SoundSetVoice {
+    emitter_reverb: &str,
+) -> SoundSetVoice {
+    SoundSetVoice {
         event: crate::conversation::playing::build_voice_over_name(set, strref, leader_female, event_exists),
         stop_previous: force,
-    })
+        reverb: emitter_reverb.to_owned(),
+    }
 }
 
 #[cfg(test)]
@@ -369,30 +377,23 @@ mod tests {
         assert_eq!(r, before);
     }
 
-    /// 0x0069FE82: a creature with no sound set plays nothing, forced or not.
-    #[test]
-    fn play_sound_set_voice_0x0069fe50_no_set_plays_nothing() {
-        assert_eq!(play_sound_set_voice("", 7, false, false, |_| true), None);
-        assert_eq!(play_sound_set_voice("", 7, true, true, |_| true), None);
-    }
-
     /// 0x0069FED3 (`BuildVoiceOverName` 0x007F2B70): `_f` where the leader is a woman and that event exists, else `_m`.
     #[test]
     fn play_sound_set_voice_0x0069fe50_event_follows_the_leader_and_the_f_event() {
-        let v = play_sound_set_voice("ss_x", 12, false, true, |_| true).unwrap();
+        let v = play_sound_set_voice("ss_x", 12, false, true, |_| true, "");
         assert_eq!(v.event, "ss_x/VO/12_f");
-        let v = play_sound_set_voice("ss_x", 12, false, true, |p| p.ends_with("_m")).unwrap();
+        let v = play_sound_set_voice("ss_x", 12, false, true, |p| p.ends_with("_m"), "");
         assert_eq!(v.event, "ss_x/VO/12_m", "no _f event: _m");
-        let v = play_sound_set_voice("ss_x", 12, false, false, |_| true).unwrap();
+        let v = play_sound_set_voice("ss_x", 12, false, false, |_| true, "");
         assert_eq!(v.event, "ss_x/VO/12_m", "a man leads: _m");
-        let v = play_sound_set_voice("ss_x", 12, false, false, |_| false).unwrap();
+        let v = play_sound_set_voice("ss_x", 12, false, false, |_| false, "");
         assert_eq!(v.event, "ss_x/VO/12_m", "_m is not looked for");
     }
 
     /// 0x0069FEFA..0x0069FF12: a forced line stops the creature's voice, even where its own event is missing.
     #[test]
     fn play_sound_set_voice_0x0069fe50_forced_stops_the_voice() {
-        let v = play_sound_set_voice("ss_x", 3, true, false, |_| false).unwrap();
+        let v = play_sound_set_voice("ss_x", 3, true, false, |_| false, "");
         assert!(v.stop_previous);
         assert_eq!(v.event, "ss_x/VO/3_m");
     }
@@ -400,15 +401,52 @@ mod tests {
     /// 0x0069FF40: an unforced line does not stop the voice itself (PlayVoice keeps it unless the line plays).
     #[test]
     fn play_sound_set_voice_0x0069fe50_unforced_keeps_the_voice() {
-        let v = play_sound_set_voice("ss_x", 3, false, true, |_| true).unwrap();
+        let v = play_sound_set_voice("ss_x", 3, false, true, |_| true, "");
         assert!(!v.stop_previous);
     }
 
-    /// 0x0069FF54: the line is the creature's voice, played whenever the creature has a set: no distance or other gate.
+    /// 0x0069FF3F: the voice is given the reverb preset name the body emitter (+0x870) holds, none where it has none.
+    #[test]
+    fn play_sound_set_voice_0x0069fe50_takes_the_body_emitters_reverb() {
+        for force in [false, true] {
+            let v = play_sound_set_voice("ss_x", 3, force, false, |_| true, "cave");
+            assert_eq!(v.reverb, "cave");
+            let v = play_sound_set_voice("ss_x", 3, force, false, |_| true, "");
+            assert_eq!(v.reverb, "");
+        }
+    }
+
+    /// 0x0069FF54: the line is played as the creature's voice whatever the force or the events there are: the function
+    /// has no gate of its own, and the line's event is the same forced or not.
     #[test]
     fn play_sound_set_voice_0x0069fe50_plays_as_the_creatures_voice_ungated() {
         for force in [false, true] {
-            assert!(play_sound_set_voice("ss_y", 1, force, false, |_| false).is_some());
+            for exists in [false, true] {
+                let v = play_sound_set_voice("ss_y", 1, force, false, |_| exists, "hall");
+                assert_eq!(
+                    v,
+                    SoundSetVoice {
+                        event: "ss_y/VO/1_m".into(),
+                        stop_previous: force,
+                        reverb: "hall".into(),
+                    }
+                );
+            }
         }
+    }
+
+    /// `BuildVoiceOverName` (0x007F2B70) as 0x0069FED3 calls it: `EventExists` is asked of the `_f` event alone
+    /// (0x007F2C57), and only where a woman leads (0x007F2C2A).
+    #[test]
+    fn play_sound_set_voice_0x0069fe50_asks_only_for_the_f_event() {
+        let asked = std::cell::RefCell::new(Vec::new());
+        let exists = |p: &str| {
+            asked.borrow_mut().push(p.to_owned());
+            false
+        };
+        play_sound_set_voice("ss_x", 12, false, false, exists, "");
+        assert!(asked.borrow().is_empty(), "a man leads: nothing asked");
+        play_sound_set_voice("ss_x", 12, true, true, exists, "");
+        assert_eq!(*asked.borrow(), ["ss_x/VO/12_f"]);
     }
 }
