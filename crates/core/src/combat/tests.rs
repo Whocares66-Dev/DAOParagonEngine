@@ -741,6 +741,78 @@ fn chargen_clear_ability_list_removes_each_ability_of_the_vectors() {
     );
 }
 
+/// A creature with the party's per-member data and level 3 (property 15), so that ability 100 of [`AbilityRows`] (PrereqLevel
+/// 3, PrereqAttribute 1, PrereqAttValue 12) waits on its attribute 1 alone; that attribute's base set to `base`.
+fn attribute_prerequisite_creature(w: &mut World, base: f32) -> u32 {
+    let c = creature(w);
+    w.interface.quickbars.insert(c, Default::default());
+    call(w, c, SET_CREATURE_PROPERTY, &[O(c), I(15), F(3.0), I(BASE)]);
+    call(w, c, SET_CREATURE_PROPERTY, &[O(c), I(1), F(base), I(BASE)]);
+    c
+}
+
+/// `CCCreature::GetAttributeBase` (0x0071A230) answers the attribute's base (the mirror entry's +0x58, 0x0071A261), not its
+/// total: IsAbilityAvailable (0x0071BEF0) does not count a modifier. A base of 10 raised to a total of 15 stays short of 12; a
+/// base of 12 lowered to a total of 7 passes.
+#[test]
+fn get_attribute_base_0x0071a230_reads_the_base_not_the_total() {
+    use crate::world::properties::MODIFIER;
+    let mut w = World::default();
+    let c = attribute_prerequisite_creature(&mut w, 10.0);
+    call(&mut w, c, SET_CREATURE_PROPERTY, &[O(c), I(1), F(5.0), I(MODIFIER)]);
+    assert_eq!(
+        call(&mut w, c, GET_CREATURE_ATTRIBUTE, &[O(c), I(1), I(TOTAL)]),
+        [I(15)]
+    );
+    assert_eq!(
+        call_abi(&mut w, IS_ABILITY_AVAILABLE, &[O(c), I(100)]),
+        [I(0)],
+        "base 10, total 15"
+    );
+    call(&mut w, c, SET_CREATURE_PROPERTY, &[O(c), I(1), F(12.0), I(BASE)]);
+    call(&mut w, c, SET_CREATURE_PROPERTY, &[O(c), I(1), F(-5.0), I(MODIFIER)]);
+    assert_eq!(
+        call_abi(&mut w, IS_ABILITY_AVAILABLE, &[O(c), I(100)]),
+        [I(1)],
+        "base 12, total 7"
+    );
+}
+
+/// IsAbilityAvailable (0x0071BEF0) compares `GetAttributeBase` (0x0071A230) with PrereqAttValue: below it the ability is not
+/// available, at or above it the attribute test passes.
+#[test]
+fn get_attribute_base_0x0071a230_is_compared_with_the_prerequisite_value() {
+    for (base, available) in [(11.0, 0), (12.0, 1), (13.0, 1)] {
+        let mut w = World::default();
+        let c = attribute_prerequisite_creature(&mut w, base);
+        assert_eq!(
+            call_abi(&mut w, IS_ABILITY_AVAILABLE, &[O(c), I(100)]),
+            [I(available)],
+            "base {base}"
+        );
+    }
+}
+
+/// `GetAttributeBase` (0x0071A230) is indexed by the attribute PrereqAttribute names (1 for ability 100): another
+/// attribute's base, however high, does not pass it.
+#[test]
+fn get_attribute_base_0x0071a230_reads_the_attribute_the_prerequisite_names() {
+    let mut w = World::default();
+    let c = attribute_prerequisite_creature(&mut w, 0.0);
+    call(&mut w, c, SET_CREATURE_PROPERTY, &[O(c), I(2), F(20.0), I(BASE)]);
+    assert_eq!(
+        call_abi(&mut w, IS_ABILITY_AVAILABLE, &[O(c), I(100)]),
+        [I(0)],
+        "attribute 2 at 20"
+    );
+    call(&mut w, c, SET_CREATURE_PROPERTY, &[O(c), I(1), F(12.0), I(BASE)]);
+    assert_eq!(
+        call_abi(&mut w, IS_ABILITY_AVAILABLE, &[O(c), I(100)]),
+        [I(1)],
+        "attribute 1 at 12"
+    );
+}
+
 #[test]
 fn abilities_available_counted_removed_and_conditioned() {
     let mut w = World::default();
