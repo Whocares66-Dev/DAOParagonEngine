@@ -711,9 +711,20 @@ impl Functions<'_> {
                 // a creature alone: only -1 (back to the original row) or a row above 0, taken as
                 // its low 16 bits. bSetAsOriginal with a row makes it the original first; the same
                 // row as now changes nothing. The row is not checked against apr_base, and the
-                // racial type is not touched. The model rebuilt, the head morph cleared for a new
-                // row, and the exe's refusal of a row whose ModelType the creature's graphics
-                // object cannot take, are the host's.
+                // racial type is not touched. A row whose kind the creature's animation base cannot
+                // take is refused (`Data::model_takes_appearance`); a row taken goes through
+                // `SetAppearance`.
+                // Left: the third argument popped only where 3 are given (0x00674CE6: every shipped
+                // call has 3, script.ldf's default); a failed pop's -639 (0x00674CC2: `pop_*`'s Err
+                // aborts the script the same); a creature with no appearance record (0x00674D37:
+                // none in the script world); the copy's allocation and deletion (0x00674D62,
+                // 0x00674E74: the row is written directly); the head morph handle (+0x1E4) cleared
+                // for a new row (0x00674DB2, 0x00674E32: the host's model resource). And the
+                // creature that may not build its model (+0x7B4 clear, 0x00674E09), whose own
+                // appearance is only sized to the row (0x00674E2D) with no `SetAppearance`: the
+                // script world keeps no such byte (equipment.rs's `set_appearance`), so its row is
+                // taken here too, but through `set_appearance`; with the byte set and no animation
+                // base, the exe's `SetAppearance` answers at once (0x006C1452) and the row stays.
                 let o = m.pop_object()?;
                 let id = m.pop_int()?;
                 let as_original = m.pop_int()? != 0;
@@ -725,7 +736,7 @@ impl Functions<'_> {
                 // 0x00694DB0 with `GetModelKind` of the appearance it has read, `AnimBase::Create` 0x00A61770, which makes none
                 // for a kind of 0), and no later call makes another for a creature: the kind mask it gives (+0x10) is that of
                 // the first row, whatever the creature becomes after, and a creature whose first row has no kind has no base
-                // and no test (0x00674CF6: the base's virtual 0x60 answers none).
+                // and no test (0x00674DEB: the base's virtual 0x60, called at 0x00674DE7, answers none).
                 let Some(c) = self.world.get_mut(o).filter(|o| o.kind == ObjectType::Creature) else {
                     return Ok(()); // GetCreatureById 0x005D58C0 at 0x00674D20
                 };
