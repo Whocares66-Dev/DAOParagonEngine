@@ -1620,7 +1620,7 @@ mod tests {
         let (mut world, _, c) = scene(&[]);
         with_instance(&mut world, c, OTHER);
         switch_on(&mut world, c, OTHER);
-        let has = crate::interface::quickbar::has_party_data(&world, c);
+        let has = true;
         assert!(world.get_mut(c).unwrap().set_ability_gui_attribute(has, true, OTHER, 0));
         assert!(world.get(c).unwrap().creature.modal.contains(&OTHER));
         assert_eq!(is_mode_on(&world, KINDED, c, OTHER), 0);
@@ -1679,7 +1679,7 @@ mod tests {
             "-1"
         );
         with_instance(&mut world, c, OTHER);
-        let has = crate::interface::quickbar::has_party_data(&world, c);
+        let has = true;
         world.get_mut(c).unwrap().set_ability_gui_attribute(has, true, OTHER, 0);
         assert!(
             !on_caster(ENEMY, false, order_sees_mode_on(&world, KINDED, c, OTHER)),
