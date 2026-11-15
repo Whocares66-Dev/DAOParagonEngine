@@ -445,15 +445,28 @@ impl Functions<'_> {
         self.apply_item_properties(creature, item);
     }
 
-    /// Takes off what [`Self::add_stats`] put on.
+    /// Takes off what [`Self::add_stats`] put on, in the order of `CCCreature::OnItemUnequipped` (0x006C19F0): the effects the
+    /// item made on its wearer first (`CCItem::RemoveCreatedEffects` 0x00757B90, CALL at 0x006C1A3E), then its stats
+    /// (`CCCreatureStats::ApplyItemStats` 0x0071B3C0 with the scale -1, CALL at 0x006C1A5D).
     pub(super) fn remove_stats(&mut self, creature: u32, item: u32) {
-        self.remove_stat_modifiers(creature, item);
-        self.unapply_item_properties(creature, item);
+        self.unapply_item_properties(creature, item); // CALL 0x006C1A3E
+        self.remove_stat_modifiers(creature, item); // CALL 0x006C1A5D
     }
 
     /// EQUIP or UNEQUIP, delivered at once to the creature (`CCCreature::OnItemEquipped` 0x006C16E0, `OnItemUnequipped`
-    /// 0x006C19F0): object 0 the item, int 0 the slot, and for EQUIP alone int 1 bit 7 of the global inventory flags. First, as the creature's item-equipped and
-    /// -unequipped handlers do, its weapon condition and the passives on it (properties.rs).
+    /// 0x006C19F0): object 0 the item, int 0 the slot, and for EQUIP alone int 1 bit 7 of the global inventory flags.
+    /// First, as the creature's item-equipped and -unequipped handlers do, its weapon condition and the passives on it
+    /// (properties.rs).
+    ///
+    /// For UNEQUIP this is `OnItemUnequipped` from 0x006C1A62 on, in the exe's order: the item's own effects stopped
+    /// (0x006C1A6B); then, unless the creature is a corpse with loot to take (`HasLootableBodyBag` 0x006AB100, 0x006C1A6F),
+    /// the appearance's slot cleared (0x006C1A84), the weapon style and its trees (0x006C1A8B, 0x006C1A95), the model's
+    /// rebuild (`SetAppearance`, 0x006C1ABF) and the wielded weapons (0x006C1AC7); the passives for the weapon condition
+    /// (0x006C1AD5); then the event where the creature has type 12 enabled (0x006C1ADE) and the item is not made ammunition
+    /// (+0x5D0, 0x006C1AF2), with the slot its only int (0x006C1B59). What comes before, the wearer cleared (0x006C1A28: the
+    /// item is out of its slot, [`Self::wearer`]) and the effects and stats off, is the removal's ([`Self::remove_stats`]).
+    /// Left as for EQUIP: the attribute's slot +0x24 (0x006C1A37), `SetAppearance`'s weapon-slot byte (0x006C1A9A to
+    /// 0x006C1AB9), the party's byte +0x4AA for the hero (0x006C1BD2) and the event's allocation (0x006C1B01).
     ///
     /// For EQUIP this is `OnItemEquipped` from 0x006C17F2 on, in the exe's order: the appearance's slot (0x006C1801), the
     /// weapon style and its trees (0x006C1808, 0x006C1812), the model's rebuild (`SetAppearance`, 0x006C1841), the wielded

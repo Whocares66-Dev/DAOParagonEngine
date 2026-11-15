@@ -3174,6 +3174,110 @@ fn on_item_unequipped_0x006c19f0_clears_the_appearance_slot_unless_a_lootable_co
     assert_eq!(look(f.world), LONGSWORD as u16);
 }
 
+/// 0x006C1A28: the item's wearer (+0x4A8) is set to none, so an item taken off has no wearer.
+#[test]
+fn on_item_unequipped_0x006c19f0_leaves_the_item_no_wearer() {
+    let data = Tables::new();
+    let (mut w, c) = rigged(&data);
+    let sword = made(&mut w, LONGSWORD);
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    assert!(f.equip(c, sword, SLOT_MAIN, -1));
+    assert_eq!(f.wearer(sword), Some(c));
+    assert!(f.unequip(c, sword));
+    assert_eq!(f.wearer(sword), None);
+}
+
+/// 0x006C1A3E, 0x006C1A5D: the effects the item made on its wearer (`RemoveCreatedEffects`: creator the item, duration
+/// type 4) come off, then its stats (`ApplyItemStats` with scale -1); the wearer holds nothing of either item after.
+#[test]
+fn on_item_unequipped_0x006c19f0_takes_the_created_effects_and_the_stats_off() {
+    let data = Tables::new();
+    let (mut w, c) = rigged(&data);
+    let robe = call(
+        &mut w,
+        &data,
+        c,
+        CREATE_ITEM_ON_OBJECT,
+        &[r("wise_robe.uti"), O(c), I(1), s(""), I(0), I(1)],
+    );
+    let [O(robe)] = robe[..] else { panic!("{robe:?}") };
+    let shield = made(&mut w, KITE_SHIELD);
+    w.get_mut(shield).unwrap().item.as_mut().unwrap().material = 60;
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    let created = |w: &World, item: u32| w.get(c).unwrap().effects.iter().filter(|e| e.creator == item).count();
+    let defense = |w: &World| crate::combat::property(w.get(c).unwrap(), 10, crate::world::properties::MODIFIER);
+    assert!(f.equip(c, robe, SLOT_INVALID, -1));
+    let robed = defense(f.world);
+    assert!(f.equip(c, shield, SLOT_OFFHAND, -1));
+    assert_eq!((created(f.world, robe), defense(f.world)), (1, robed + 5.0));
+    assert!(f.unequip(c, shield));
+    assert_eq!((created(f.world, robe), defense(f.world)), (1, robed));
+    assert!(f.unequip(c, robe));
+    assert_eq!((created(f.world, robe), defense(f.world)), (0, 0.0));
+}
+
+/// `CALL EDX` at 0x006C1A6B (`SEffectsHolder::RemoveAllEffects` 0x007A1710 on the item's own holder): the item's effects are
+/// stopped but stay on its record, so the next equip plays them again.
+#[test]
+fn on_item_unequipped_0x006c19f0_keeps_the_items_own_effects_on_its_record() {
+    let data = Tables::new();
+    let (mut w, c) = rigged(&data);
+    let boots = made(&mut w, LIGHT_BOOTS);
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    assert!(f.equip(c, boots, 6, -1));
+    f.add_item_visual_effect(boots, 77);
+    let id = f.world.get(boots).unwrap().effects[0].id;
+    assert!(f.unequip(c, boots));
+    assert_eq!(f.world.get(boots).unwrap().effects.len(), 1);
+    assert_eq!(f.world.get(boots).unwrap().effects[0].id, id);
+    f.world.applied_visuals.clear();
+    assert!(f.equip(c, boots, 6, -1));
+    assert_eq!(f.world.applied_visuals, [(boots, id, 77)]);
+}
+
+/// 0x006C1AC7 (`RefreshWieldedWeapons` 0x006A6640 for the slot, inside the block `HasLootableBodyBag` skips at 0x006C1A76): a
+/// drawn main hand whose weapon is taken off is sheathed, the weapon trees asked moved; a dead creature with loot in its body
+/// bag keeps its hands as they were and is asked no trees.
+#[test]
+fn on_item_unequipped_0x006c19f0_refreshes_the_wielded_weapons_unless_a_lootable_corpse() {
+    use crate::world::properties::TreeOrder;
+    let data = Tables::new();
+    let (mut w, c) = rigged(&data);
+    let bag = w.add(ObjectType::Placeable, "bag", "bag", w.module(), Vec3::ZERO);
+    let sword = made(&mut w, LONGSWORD);
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    let draw = |w: &mut World| {
+        let o = w.get_mut(c).unwrap();
+        crate::equip_animation_event(o, 3);
+        o.creature.tree_orders.clear();
+    };
+    assert!(f.equip(c, sword, SLOT_MAIN, -1));
+    draw(f.world);
+    assert!(f.unequip(c, sword));
+    let o = f.world.get(c).unwrap();
+    assert!(!crate::hand_drawn(o, true));
+    assert!(
+        o.creature
+            .tree_orders
+            .contains(&TreeOrder::WeaponTrees { equip: false })
+    );
+    // Dead, with an item in its bag: the hand stays drawn and no tree is asked.
+    assert!(f.equip(c, sword, SLOT_MAIN, -1));
+    draw(f.world);
+    f.world.set_dead_for_test(c, true);
+    f.world.get_mut(c).unwrap().state.insert("body_bag", bag as i32);
+    let loot = made(f.world, LONGSWORD);
+    f.put_in(bag, loot);
+    assert!(f.unequip(c, sword));
+    let o = f.world.get(c).unwrap();
+    assert!(crate::hand_drawn(o, true));
+    assert!(o.creature.tree_orders.is_empty());
+}
+
 #[test]
 fn a_weapon_set_switch_moves_an_item_the_creature_cannot_equip_to_the_backpack() {
     // 0x007977D0 phase 2: `CCCreature::Equip` answering 0 (CALL 0x007979C5, the zero test) sends the item to the backpack

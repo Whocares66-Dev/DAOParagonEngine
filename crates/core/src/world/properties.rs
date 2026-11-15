@@ -2696,6 +2696,72 @@ mod tests {
         assert_eq!(modifier(&w, 9), 5.0);
     }
 
+    /// `CCCreature::OnItemUnequipped` (0x006C19F0) reapplies the passives for the weapon condition (`ReapplyPassivesForCondition`
+    /// 0x0071B970, CALL at 0x006C1AD5) after the block a lootable corpse skips (0x006C1A76 jumps to 0x006C1ACC, before the
+    /// call): the off hand's sword taken off ends the dual-weapon passive, for the living and for a dead creature with loot
+    /// in its body bag, whose appearance slot keeps the sword's look.
+    #[test]
+    fn on_item_unequipped_0x006c19f0_reapplies_the_passives_lootable_corpse_or_not() {
+        use crate::animation::character::{NO_BASE_ITEM, slot_of_inventory_slot};
+        use crate::vm::value::Value::{Int as I, Object as O, String as S};
+        let mut w = World::default();
+        let c = creature(&mut w);
+        let modifier = |w: &World, p| crate::combat::property(w.get(c).unwrap(), p, MODIFIER);
+        run(&mut w, ADD_ABILITY, vec![O(c), I(7000), I(0)]);
+        let make = |w: &mut World| {
+            let made = run(
+                w,
+                CREATE_ITEM_ON_OBJECT,
+                vec![
+                    crate::vm::value::Value::Resource(Arc::from("sword")),
+                    O(c),
+                    I(1),
+                    S(Arc::from("")),
+                    I(0),
+                    I(1),
+                ],
+            );
+            let [O(item)] = made[..] else { panic!("{made:?}") };
+            item
+        };
+        let (sword, second) = (make(&mut w), make(&mut w));
+        let bag = w.add(ObjectType::Placeable, "bag", "bag", w.module(), Vec3::ZERO);
+        let loot = w.add(ObjectType::Item, "i", "i", crate::vm::value::OBJECT_INVALID, Vec3::ZERO);
+        w.get_mut(loot).unwrap().item = Some(crate::ItemData::of(&crate::ItemTemplate {
+            base_item: 2,
+            stack: 1,
+            ..Default::default()
+        }));
+        let look = |w: &World| {
+            w.get(c)
+                .unwrap()
+                .creature
+                .slot_looks
+                .get_slot_base_item(slot_of_inventory_slot(1))
+        };
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&Passives);
+        assert!(f.equip(c, sword, 0, -1));
+        assert!(f.equip(c, second, 1, -1));
+        assert_eq!(modifier(f.world, 9), 5.0);
+        assert!(f.unequip(c, second));
+        assert_eq!(f.world.get(c).unwrap().creature.passive_condition, Some(1));
+        assert_eq!(modifier(f.world, 9), 0.0);
+        assert_eq!(look(f.world), NO_BASE_ITEM);
+        // Dead, with an item in its bag.
+        assert!(f.equip(c, second, 1, -1));
+        assert_eq!(modifier(f.world, 9), 5.0);
+        let worn = look(f.world);
+        assert_ne!(worn, NO_BASE_ITEM);
+        f.world.set_dead_for_test(c, true);
+        f.world.get_mut(c).unwrap().state.insert("body_bag", bag as i32);
+        f.put_in(bag, loot);
+        assert!(f.unequip(c, second));
+        assert_eq!(look(f.world), worn, "the skipped block");
+        assert_eq!(f.world.get(c).unwrap().creature.passive_condition, Some(1));
+        assert_eq!(modifier(f.world, 9), 0.0);
+    }
+
     /// A save's modifiers hold the unconditional passives and not the conditional ones (the save `0x0071BA40`); the
     /// restored equipment's on-equips put the conditional ones on for the hands (`0x006C16E0` → `0x0071B970`), and
     /// nothing is applied twice (#303: the hero dual-wielding with Dual-Weapon Finesse, attack and defense +5 short).
