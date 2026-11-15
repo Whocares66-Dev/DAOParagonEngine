@@ -1535,9 +1535,8 @@ mod tests {
             class: 0,
             budget: None,
         };
-        let walks = |a: Vec3, b: Vec3| {
-            crate::movement::walkgrid::WalkGrid::can_walk_straight(None, a.xy(), b.xy(), mover, true, true)
-        };
+        let walks =
+            |a: Vec3, b: Vec3| crate::movement::walkgrid::WalkGrid::can_walk_straight(None, a, b, mover, true, true);
         assert_eq!(
             fly_at(&w, c, &to, false, 1.0, &walks, &|_| true, &|_| None),
             Fly::Failed(-4)
@@ -1568,7 +1567,7 @@ mod tests {
             budget: None,
         };
         let fly_on = |grid: &WalkGrid| {
-            let walks = |a: Vec3, b: Vec3| WalkGrid::can_walk_straight(Some(grid), a.xy(), b.xy(), mover, true, true);
+            let walks = |a: Vec3, b: Vec3| WalkGrid::can_walk_straight(Some(grid), a, b, mover, true, true);
             fly_at(&w, c, &to, false, 1.0, &walks, &|_| true, &|_| None)
         };
         assert_eq!(clip_and_facing(fly_on(&grid)).0, FLY_TURN_CLIP);

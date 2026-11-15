@@ -392,7 +392,7 @@ impl paragon_core::Data for InstallData<'_> {
         mover: paragon_core::movement::walkgrid::Mover,
     ) -> Option<bool> {
         // `MovementPath::Direct(1, 1)` (0x00A626F0 over `CanWalkStraight` 0x00A46710): both flags set.
-        crate::movement::walk::current().map(|grid| grid.direct_flagged(from.xy(), to.xy(), mover, true, true))
+        crate::movement::walk::current().map(|grid| grid.direct_flagged(from, to, mover, true, true))
     }
 
     fn safe_search_beyond(

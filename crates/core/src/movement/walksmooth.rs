@@ -132,7 +132,8 @@ impl Smoother {
     }
 
     fn walks(&self, grid: &WalkGrid, a: Vec3, b: Vec3) -> bool {
-        grid.direct(a.xy(), b.xy(), self.mover)
+        // `Collapse` (0x00A4C2A0) passes the points with their heights, flags 0, 0.
+        grid.direct_flagged(a, b, self.mover, false, false)
     }
 
     /// The append of a leg (0x00A4C630 and the calls round it in 0x00A4D1F0): the first leg starts with the exact
@@ -774,15 +775,41 @@ mod tests {
         assert_eq!(s.points, pts(&[(2.0, 2.0), (end, 2.0)]));
     }
 
-    /// The re-spacing test is in x and y alone: ends far apart only in height are not re-spaced.
+    /// The re-spacing test is in x and y alone: ends far apart only in height are not re-spaced. (The straight walk
+    /// samples a climbing line past its end on the ground by its 3D length, 0x00A4BB80, so the climb is kept within the
+    /// open grid.)
     #[test]
     fn collapse_does_not_respace_ends_far_apart_only_in_height() {
         let g = open(30);
         let mut s = small_mover();
-        let (a, b) = (Vec3::new(2.0, 2.0, 0.0), Vec3::new(3.0, 2.0, 100.0));
-        s.points = vec![a, Vec3::new(2.5, 2.2, 50.0), b];
+        let (a, b) = (Vec3::new(2.0, 2.0, 0.0), Vec3::new(3.0, 2.0, 5.0));
+        assert!((b - a).length() > 2.0 * SMOOTH_SIZE);
+        s.points = vec![a, Vec3::new(2.5, 2.2, 2.5), b];
         assert_eq!(s.collapse(&g, 0, 2), 1);
         assert_eq!(s.points, vec![a, b]);
+    }
+
+    /// `Collapse` (0x00A4C2A0) asks `CanWalkStraight` (0x00A4BB80, flags 0, 0) of its ends with their heights: a 1 m line
+    /// climbing 3 m is sampled about 3.2 m along the ground, so a wall 1 m past its end blocks it and the bend is kept,
+    /// where the same line level is collapsed to its ends.
+    #[test]
+    fn collapse_asks_the_straight_walk_of_its_ends_with_their_heights() {
+        // A wall of kind 8 at x 4 to 4.5 on the line's row (y 2 to 2.5).
+        let mut g = open(30);
+        g.set_kind(4, 8, 8);
+        let mut s = small_mover();
+        let level = pts(&[(2.0, 2.0), (2.5, 2.2), (3.0, 2.0)]);
+        s.points = level.clone();
+        assert_eq!(s.collapse(&g, 0, 2), 1);
+        assert_eq!(s.points, vec![level[0], level[2]]);
+        let climbing = vec![
+            Vec3::new(2.0, 2.0, 0.0),
+            Vec3::new(2.5, 2.2, 1.5),
+            Vec3::new(3.0, 2.0, 3.0),
+        ];
+        s.points = climbing.clone();
+        assert_eq!(s.collapse(&g, 0, 2), 0);
+        assert_eq!(s.points, climbing);
     }
 
     /// 0x00A4C384 to 0x00A4C453: k = trunc(Distance2D / SMOOTH_SIZE) points from p0 to p1, each component

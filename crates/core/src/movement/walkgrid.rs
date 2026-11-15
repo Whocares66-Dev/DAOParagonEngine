@@ -702,8 +702,9 @@ impl WalkGrid {
     /// was blocked, the ring 0, 1, 2, 5, 8, 7, 6, 3 of the 3 by 3 (row major) is walked for 12 steps, and
     /// four directions in a row with a count of 0 fail (0x00A4BE5E to 0x00A4BEF3): walls on one side refuse
     /// the line, walls on both sides let it through.
+    /// The ends are on one height (z 0 both): [`WalkGrid::direct_flagged`] takes them with their heights.
     pub fn direct(&self, from: Vec2, to: Vec2, m: Mover) -> bool {
-        self.direct_flagged(from, to, m, false, false)
+        self.direct_flagged(from.extend(0.0), to.extend(0.0), m, false, false)
     }
 
     /// `Pathfinding::World::CanWalkStraight` (0x00A46710): the straight-walk test on the walk grid of the from location's
@@ -713,8 +714,8 @@ impl WalkGrid {
     /// and the answer is [`WalkGrid::direct_flagged`]'s (0x00A4BB80) with the two flags as passed.
     pub fn can_walk_straight(
         grid: Option<&WalkGrid>,
-        from: Vec2,
-        to: Vec2,
+        from: Vec3,
+        to: Vec3,
         m: Mover,
         flag_a: bool,
         ignore_counter: bool,
@@ -726,7 +727,12 @@ impl WalkGrid {
     /// creature's stamp pass (kind 6 for class 0 and kind 5 for any other, 0x00A4BD78 and 0x00A4BD91) and `ignore_counter`
     /// leaves the placeable counter unasked (0x00A4BD2C). `CanWalkStraightInArea` (0x00A46760) from the look-ahead approach
     /// passes both.
-    pub fn direct_flagged(&self, from: Vec2, to: Vec2, m: Mover, flag_a: bool, ignore_counter: bool) -> bool {
+    ///
+    /// The step in t is half a cell over the line's length in three dimensions (`Vector3::Magnitude`'s sum of the whole
+    /// difference, z too, 0x00A4BBDA-0x00A4BC08), while each sample moves half a cell along the line's unit on the ground
+    /// (z cleared before `Vector3::Normalized`, 0x00A4BC76): a line that climbs takes more samples than its ground length
+    /// holds, and they walk on past `to` by the difference.
+    pub fn direct_flagged(&self, from: Vec3, to: Vec3, m: Mover, flag_a: bool, ignore_counter: bool) -> bool {
         const RING: [usize; 8] = [0, 1, 2, 5, 8, 7, 6, 3];
         let wide = m.size > self.cell;
         let blocked = |r: i32, c: i32| {
@@ -741,8 +747,8 @@ impl WalkGrid {
         let mut previous: Option<(i32, i32)> = None;
         // The samples: the start, then the point moved each pass by half a cell along the unit of the line on the ground
         // (`Vector3::Normalized` 0x00451A30 at 0x00A4BC7C, scaled at 0x00A4BC90 to 0x00A4BCA7, added at 0x00A4BE15).
-        let stride = (to - from).normalized() * (self.cell * 0.5);
-        let mut at = from;
+        let stride = (to - from).xy().normalized() * (self.cell * 0.5);
+        let mut at = from.xy();
         let mut t = 0.0f32;
         while t <= 1.0 {
             let p = at;
@@ -3638,7 +3644,7 @@ pub(crate) mod tests {
         g.heights = Arc::new(Vec::new());
         assert!(!g.direct(a, b, NARROW));
         assert!(!g.direct(a, a, NARROW), "the first sample against itself");
-        assert!(!g.direct_flagged(a, b, NARROW, true, true));
+        assert!(!g.direct_flagged(a.extend(0.0), b.extend(0.0), NARROW, true, true));
     }
 
     /// `Pathfinder::CanWalkStraight` (0x00A4BB80): a rise of 0.5 m between neighbouring samples' cells is walked, a
@@ -5554,7 +5560,7 @@ pub(crate) mod tests {
             class: 0,
             budget: None,
         };
-        let look_ahead = |g: &WalkGrid| g.direct_flagged(a, b, class0, true, true);
+        let look_ahead = |g: &WalkGrid| g.direct_flagged(a.extend(0.0), b.extend(0.0), class0, true, true);
         g.set_kind(4, 4, 6);
         assert!(!g.direct(a, b, class0));
         assert!(look_ahead(&g), "a stamp does not block");
@@ -5582,7 +5588,14 @@ pub(crate) mod tests {
     fn can_walk_straight_0x00a46710_no_grid_answers_false() {
         let (a, b) = (Vec2::new(1.0, 1.0), Vec2::new(4.0, 1.0));
         for (flag_a, ignore_counter) in [(false, false), (true, true), (true, false), (false, true)] {
-            assert!(!WalkGrid::can_walk_straight(None, a, b, NARROW, flag_a, ignore_counter));
+            assert!(!WalkGrid::can_walk_straight(
+                None,
+                a.extend(0.0),
+                b.extend(0.0),
+                NARROW,
+                flag_a,
+                ignore_counter
+            ));
         }
     }
 
@@ -5591,8 +5604,22 @@ pub(crate) mod tests {
     fn can_walk_straight_0x00a46710_a_clear_line_answers_true() {
         let g = make(vec![0u8; 100], 10);
         let (a, b) = (g.centre(4, 1).xy(), g.centre(4, 8).xy());
-        assert!(WalkGrid::can_walk_straight(Some(&g), a, b, NARROW, false, false));
-        assert!(WalkGrid::can_walk_straight(Some(&g), a, b, NARROW, true, true));
+        assert!(WalkGrid::can_walk_straight(
+            Some(&g),
+            a.extend(0.0),
+            b.extend(0.0),
+            NARROW,
+            false,
+            false
+        ));
+        assert!(WalkGrid::can_walk_straight(
+            Some(&g),
+            a.extend(0.0),
+            b.extend(0.0),
+            NARROW,
+            true,
+            true
+        ));
     }
 
     /// `Pathfinding::World::CanWalkStraight` (0x00A46710): with a grid, a wall across the line answers false (0x00A4674E).
@@ -5601,8 +5628,22 @@ pub(crate) mod tests {
         let mut g = make(vec![0u8; 100], 10);
         let (a, b) = (g.centre(4, 1).xy(), g.centre(4, 8).xy());
         g.set_kind(4, 4, 7);
-        assert!(!WalkGrid::can_walk_straight(Some(&g), a, b, NARROW, false, false));
-        assert!(!WalkGrid::can_walk_straight(Some(&g), a, b, NARROW, true, true));
+        assert!(!WalkGrid::can_walk_straight(
+            Some(&g),
+            a.extend(0.0),
+            b.extend(0.0),
+            NARROW,
+            false,
+            false
+        ));
+        assert!(!WalkGrid::can_walk_straight(
+            Some(&g),
+            a.extend(0.0),
+            b.extend(0.0),
+            NARROW,
+            true,
+            true
+        ));
     }
 
     /// `Pathfinding::World::CanWalkStraight` (0x00A46710) passes both flags on unchanged (0x00A46732, 0x00A4673D): flag A
@@ -5612,12 +5653,40 @@ pub(crate) mod tests {
         let mut g = make(vec![0u8; 100], 10);
         let (a, b) = (g.centre(4, 1).xy(), g.centre(4, 8).xy());
         g.set_kind(4, 4, 6);
-        assert!(!WalkGrid::can_walk_straight(Some(&g), a, b, NARROW, false, true));
-        assert!(WalkGrid::can_walk_straight(Some(&g), a, b, NARROW, true, false));
+        assert!(!WalkGrid::can_walk_straight(
+            Some(&g),
+            a.extend(0.0),
+            b.extend(0.0),
+            NARROW,
+            false,
+            true
+        ));
+        assert!(WalkGrid::can_walk_straight(
+            Some(&g),
+            a.extend(0.0),
+            b.extend(0.0),
+            NARROW,
+            true,
+            false
+        ));
         g.set_kind(4, 4, 0);
         g.add_counter(4, 4);
-        assert!(!WalkGrid::can_walk_straight(Some(&g), a, b, NARROW, true, false));
-        assert!(WalkGrid::can_walk_straight(Some(&g), a, b, NARROW, false, true));
+        assert!(!WalkGrid::can_walk_straight(
+            Some(&g),
+            a.extend(0.0),
+            b.extend(0.0),
+            NARROW,
+            true,
+            false
+        ));
+        assert!(WalkGrid::can_walk_straight(
+            Some(&g),
+            a.extend(0.0),
+            b.extend(0.0),
+            NARROW,
+            false,
+            true
+        ));
     }
 
     /// `Pathfinding::World::CanWalkStraightInArea` (0x00A46760): with the area's grid, the answer is `CanWalkStraight`'s
@@ -5636,8 +5705,8 @@ pub(crate) mod tests {
             for m in [NARROW, class1] {
                 for (flag_a, flag_b) in flags {
                     assert_eq!(
-                        WalkGrid::can_walk_straight(Some(&g), a, b, m, flag_a, flag_b),
-                        g.direct_flagged(a, b, m, flag_a, flag_b),
+                        WalkGrid::can_walk_straight(Some(&g), a.extend(0.0), b.extend(0.0), m, flag_a, flag_b),
+                        g.direct_flagged(a.extend(0.0), b.extend(0.0), m, flag_a, flag_b),
                         "kind {kind}, counter {counter}, class {}, flags {flag_a} {flag_b}",
                         m.class
                     );
@@ -5656,11 +5725,11 @@ pub(crate) mod tests {
             let (a, b) = (g.centre(4, 1).xy(), g.centre(4, 8).xy());
             g.set_kind(4, 4, kind);
             assert!(
-                !WalkGrid::can_walk_straight(Some(&g), a, b, m, false, true),
+                !WalkGrid::can_walk_straight(Some(&g), a.extend(0.0), b.extend(0.0), m, false, true),
                 "kind {kind}"
             );
             assert!(
-                WalkGrid::can_walk_straight(Some(&g), a, b, m, true, true),
+                WalkGrid::can_walk_straight(Some(&g), a.extend(0.0), b.extend(0.0), m, true, true),
                 "kind {kind}"
             );
         }
@@ -5673,8 +5742,22 @@ pub(crate) mod tests {
         let mut g = make(vec![0u8; 100], 10);
         let (a, b) = (g.centre(4, 1).xy(), g.centre(4, 8).xy());
         g.add_counter(4, 4);
-        assert!(!WalkGrid::can_walk_straight(Some(&g), a, b, NARROW, true, false));
-        assert!(WalkGrid::can_walk_straight(Some(&g), a, b, NARROW, true, true));
+        assert!(!WalkGrid::can_walk_straight(
+            Some(&g),
+            a.extend(0.0),
+            b.extend(0.0),
+            NARROW,
+            true,
+            false
+        ));
+        assert!(WalkGrid::can_walk_straight(
+            Some(&g),
+            a.extend(0.0),
+            b.extend(0.0),
+            NARROW,
+            true,
+            true
+        ));
     }
 
     /// 0x00A46760 with both flags set: kind 7 and kinds 8 and up still block the line.
@@ -5685,7 +5768,7 @@ pub(crate) mod tests {
             let (a, b) = (g.centre(4, 1).xy(), g.centre(4, 8).xy());
             g.set_kind(4, 4, kind);
             assert!(
-                !WalkGrid::can_walk_straight(Some(&g), a, b, NARROW, true, true),
+                !WalkGrid::can_walk_straight(Some(&g), a.extend(0.0), b.extend(0.0), NARROW, true, true),
                 "kind {kind}"
             );
         }
@@ -5697,7 +5780,14 @@ pub(crate) mod tests {
     fn can_walk_straight_in_area_0x00a46760_with_no_grid_is_false_and_cuts_nothing() {
         let (a, b) = (Vec2::new(1.0, 1.0), Vec2::new(4.0, 1.0));
         for (flag_a, flag_b) in [(false, false), (true, true), (true, false), (false, true)] {
-            assert!(!WalkGrid::can_walk_straight(None, a, b, NARROW, flag_a, flag_b));
+            assert!(!WalkGrid::can_walk_straight(
+                None,
+                a.extend(0.0),
+                b.extend(0.0),
+                NARROW,
+                flag_a,
+                flag_b
+            ));
         }
         let original = vec![Vec3::ZERO, Vec3::new(1.0, 0.0, 0.0), Vec3::new(2.0, 0.0, 0.0)];
         let mut path = original.clone();
@@ -5707,7 +5797,7 @@ pub(crate) mod tests {
             Vec3::ZERO,
             Vec3::new(3.0, 0.0, 0.0),
             crate::approach::LOOK_AHEAD_BUDGET,
-            |p, q| WalkGrid::can_walk_straight(None, p.xy(), q.xy(), NARROW, true, true),
+            |p, q| WalkGrid::can_walk_straight(None, p, q, NARROW, true, true),
             || 0.0,
         );
         assert!(!cut);
@@ -5731,11 +5821,17 @@ pub(crate) mod tests {
         let (a, b) = (g.centre(5, 1).xy(), g.centre(5, 8).xy());
         let flags = [(false, false), (false, true), (true, false), (true, true)];
         for (flag_a, ignore) in flags {
-            assert!(g.direct_flagged(a, b, narrow0(), flag_a, ignore), "{flag_a} {ignore}");
+            assert!(
+                g.direct_flagged(a.extend(0.0), b.extend(0.0), narrow0(), flag_a, ignore),
+                "{flag_a} {ignore}"
+            );
         }
         g.set_kind(5, 4, 7);
         for (flag_a, ignore) in flags {
-            assert!(!g.direct_flagged(a, b, narrow0(), flag_a, ignore), "{flag_a} {ignore}");
+            assert!(
+                !g.direct_flagged(a.extend(0.0), b.extend(0.0), narrow0(), flag_a, ignore),
+                "{flag_a} {ignore}"
+            );
         }
     }
 
@@ -5754,8 +5850,8 @@ pub(crate) mod tests {
             class: 0,
             budget: None,
         };
-        assert!(g.direct_flagged(spot, near, narrow0(), false, true));
-        assert!(!g.direct_flagged(spot, near, wide, false, true));
+        assert!(g.direct_flagged(spot.extend(0.0), near.extend(0.0), narrow0(), false, true));
+        assert!(!g.direct_flagged(spot.extend(0.0), near.extend(0.0), wide, false, true));
     }
 
     /// `MovementPath::Direct`'s first flag (param_2, CanWalkStraight's flagA, 0x00A4BD78 and 0x00A4BD91): set, a creature
@@ -5767,8 +5863,14 @@ pub(crate) mod tests {
         let class1 = Mover { class: 1, ..narrow0() };
         for (kind, mover) in [(6, narrow0()), (5, class1)] {
             g.set_kind(5, 4, kind);
-            assert!(!g.direct_flagged(a, b, mover, false, false), "kind {kind}");
-            assert!(g.direct_flagged(a, b, mover, true, false), "kind {kind}");
+            assert!(
+                !g.direct_flagged(a.extend(0.0), b.extend(0.0), mover, false, false),
+                "kind {kind}"
+            );
+            assert!(
+                g.direct_flagged(a.extend(0.0), b.extend(0.0), mover, true, false),
+                "kind {kind}"
+            );
         }
     }
 
@@ -5779,8 +5881,8 @@ pub(crate) mod tests {
         let mut g = make(vec![0u8; 100], 10);
         let (a, b) = (g.centre(5, 1).xy(), g.centre(5, 8).xy());
         g.add_counter(5, 4);
-        assert!(!g.direct_flagged(a, b, narrow0(), false, false));
-        assert!(g.direct_flagged(a, b, narrow0(), false, true));
+        assert!(!g.direct_flagged(a.extend(0.0), b.extend(0.0), narrow0(), false, false));
+        assert!(g.direct_flagged(a.extend(0.0), b.extend(0.0), narrow0(), false, true));
     }
 
     /// ChooseAwayGoal's call (`Direct(0, 1)`, PUSH 1, PUSH 0 at 0x007A5788 and 0x007A58D4): a placeable's counter on the
@@ -5790,10 +5892,10 @@ pub(crate) mod tests {
         let mut g = make(vec![0u8; 100], 10);
         let (a, b) = (g.centre(5, 1).xy(), g.centre(5, 8).xy());
         g.add_counter(5, 4);
-        assert!(g.direct_flagged(a, b, narrow0(), false, true));
+        assert!(g.direct_flagged(a.extend(0.0), b.extend(0.0), narrow0(), false, true));
         g.remove_counter(5, 4);
         g.set_kind(5, 4, 6);
-        assert!(!g.direct_flagged(a, b, narrow0(), false, true));
+        assert!(!g.direct_flagged(a.extend(0.0), b.extend(0.0), narrow0(), false, true));
     }
 
     /// RequestPath's call (`Direct(0, 0)`, 0x0073ED8C-0x0073ED92, [`WalkGrid::direct`]): a creature stamp and the placeable
@@ -5819,7 +5921,147 @@ pub(crate) mod tests {
         let (a, b) = (g.centre(5, 1).xy(), g.centre(5, 8).xy());
         g.add_counter(5, 4);
         g.set_kind(5, 5, 6);
-        assert!(g.direct_flagged(a, b, narrow0(), true, true));
+        assert!(g.direct_flagged(a.extend(0.0), b.extend(0.0), narrow0(), true, true));
+    }
+
+    /// `CanWalkStraight` (0x00A4BB80) steps t by half a cell over the line's 3D length (z in the sum, 0x00A4BBDA-0x00A4BC08)
+    /// but moves each sample half a cell along the line's unit on the ground (z cleared, 0x00A4BC76): a line 2 m long on
+    /// the ground climbing 3 m is sampled about 3.6 m along the ground, so a wall 1 m past its end refuses it, and the
+    /// same line level does not reach the wall.
+    #[test]
+    fn can_walk_straight_0x00a4bb80_a_climbing_line_is_sampled_past_its_end_by_its_3d_length() {
+        let mut g = make(vec![0u8; 100], 10);
+        let (from, to) = (Vec2::new(0.75, 2.75), Vec2::new(2.75, 2.75));
+        g.set_kind(5, 7, 8);
+        assert!(g.direct_flagged(from.extend(0.0), to.extend(0.0), narrow0(), false, false));
+        assert!(!g.direct_flagged(from.extend(0.0), to.extend(3.0), narrow0(), false, false));
+        assert!(
+            !g.direct_flagged(from.extend(3.0), to.extend(0.0), narrow0(), false, false),
+            "a drop as a climb"
+        );
+    }
+
+    /// `CanWalkStraight` (0x00A4BB80) of ends one above the other: the length is the height (2 m, t steps by 1/8), and the
+    /// ground direction of no length is `Vector3::Normalized`'s (1, 0, 0) (0x00451A30), so the nine samples walk 2 m
+    /// along +x from the start; level, the same ends are one sample.
+    #[test]
+    fn can_walk_straight_0x00a4bb80_a_vertical_line_samples_along_plus_x() {
+        let mut g = make(vec![0u8; 100], 10);
+        let p = Vec2::new(1.75, 2.75);
+        g.set_kind(5, 6, 8);
+        assert!(!g.direct_flagged(p.extend(0.0), p.extend(2.0), narrow0(), false, false));
+        assert!(g.direct_flagged(p.extend(0.0), p.extend(0.0), narrow0(), false, false));
+        g.set_kind(5, 6, 0);
+        g.set_kind(5, 0, 8);
+        assert!(
+            g.direct_flagged(p.extend(0.0), p.extend(2.0), narrow0(), false, false),
+            "nothing toward -x"
+        );
+    }
+
+    /// `CanWalkStraight` (0x00A4BB80) of a line of no length: one sample, the start's cell (the step 0.25 / 0 is infinite,
+    /// t over 1 after it): its own cell blocked fails, a wall two cells off is never reached.
+    #[test]
+    fn can_walk_straight_0x00a4bb80_a_line_of_no_length_is_one_sample() {
+        let mut g = make(vec![0u8; 100], 10);
+        let p = g.centre(5, 5);
+        g.set_kind(5, 7, 8);
+        assert!(g.direct_flagged(p, p, narrow0(), false, false));
+        g.set_kind(5, 5, 8);
+        assert!(!g.direct_flagged(p, p, narrow0(), false, false));
+    }
+
+    /// `CanWalkStraight` (0x00A4BB80): kind 7 and kinds 8 and up block a cell for a mover of any class and size and with
+    /// either flag (0x00A4BD5B-0x00A4BD61).
+    #[test]
+    fn can_walk_straight_0x00a4bb80_walls_block_any_mover_with_any_flags() {
+        let movers = [
+            narrow0(),
+            Mover { class: 1, ..narrow0() },
+            Mover { size: 1.0, ..narrow0() },
+        ];
+        for kind in [7u8, 8, 9, 15] {
+            let mut g = make(vec![0u8; 100], 10);
+            let (a, b) = (g.centre(5, 1), g.centre(5, 8));
+            g.set_kind(5, 4, kind);
+            for m in movers {
+                for (flag_a, ignore) in [(false, false), (false, true), (true, false), (true, true)] {
+                    assert!(
+                        !g.direct_flagged(a, b, m, flag_a, ignore),
+                        "kind {kind}, class {}, size {}, flags {flag_a} {ignore}",
+                        m.class,
+                        m.size
+                    );
+                }
+            }
+        }
+    }
+
+    /// `CanWalkStraight` (0x00A4BB80, 0x00A4BD63-0x00A4BD91): kind 6 blocks a class 0 mover (+0xC0 zero) and kind 5 any
+    /// other, each only with flag A clear; the other class's stamp never blocks.
+    #[test]
+    fn can_walk_straight_0x00a4bb80_a_stamp_blocks_only_its_class_and_only_without_flag_a() {
+        let class1 = Mover { class: 1, ..narrow0() };
+        for kind in [5u8, 6] {
+            let mut g = make(vec![0u8; 100], 10);
+            let (a, b) = (g.centre(5, 1), g.centre(5, 8));
+            g.set_kind(5, 4, kind);
+            for m in [narrow0(), class1] {
+                for flag_a in [false, true] {
+                    let blocks = !flag_a && ((kind == 6 && m.class == 0) || (kind == 5 && m.class != 0));
+                    assert_eq!(
+                        g.direct_flagged(a, b, m, flag_a, true),
+                        !blocks,
+                        "kind {kind}, class {}, flag A {flag_a}",
+                        m.class
+                    );
+                }
+            }
+        }
+    }
+
+    /// `CanWalkStraight` (0x00A4BC3B-0x00A4BC44): a mover is wide only for a size strictly over the grid's cell; one the
+    /// cell's size, or of no size (NaN), is narrow and passes a pocket a wide one is refused by.
+    #[test]
+    fn can_walk_straight_0x00a4bb80_wide_is_a_size_strictly_over_the_cell() {
+        let mut g = make(vec![0u8; 100], 10);
+        let spot = g.centre(5, 5);
+        let near = spot + Vec3::new(0.1, 0.0, 0.0);
+        g.set_kind(4, 4, 7);
+        g.set_kind(5, 6, 7);
+        g.set_kind(6, 4, 7);
+        let sized = |size: f32| Mover { size, ..narrow0() };
+        assert!(g.direct_flagged(spot, near, sized(g.cell), false, true));
+        assert!(g.direct_flagged(spot, near, sized(f32::NAN), false, true));
+        assert!(!g.direct_flagged(spot, near, sized(f32::from_bits(g.cell.to_bits() + 1)), false, true));
+    }
+
+    /// `CanWalkStraight` (0x00A4BCD8-0x00A4BD10, 0x00A4BDAF): the nine counters are zeroed once for the whole line, so walls
+    /// on one side for its first half and on the other for its second fill both halves of the ring, and it passes; the
+    /// first half's wall alone is one side and refuses it.
+    #[test]
+    fn can_walk_straight_0x00a4bb80_counts_neighbours_over_the_whole_line() {
+        let mut g = make(vec![0u8; 100], 10);
+        let (a, b) = (g.centre(5, 1), g.centre(5, 8));
+        for c in 0..5 {
+            g.set_kind(4, c, 8);
+        }
+        assert!(!g.direct_flagged(a, b, narrow0(), false, false));
+        for c in 5..10 {
+            g.set_kind(6, c, 8);
+        }
+        assert!(g.direct_flagged(a, b, narrow0(), false, false));
+    }
+
+    /// `CanWalkStraight` (0x00A4BDF1-0x00A4BE01): a sample off the grid fails the line, `CellHeightDifference` answering
+    /// [`INFINITY_CELL_HEIGHT`] there, which is over [`STEP_HEIGHT`].
+    #[test]
+    fn can_walk_straight_0x00a4bb80_a_sample_off_the_grid_fails() {
+        let g = make(vec![0u8; 100], 10);
+        assert!(g.height_difference((5, 9), (5, 10)) > STEP_HEIGHT);
+        let (a, inside, beyond) = (g.centre(5, 5), g.centre(5, 8), g.centre(5, 12));
+        assert!(g.direct_flagged(a, inside, narrow0(), true, true));
+        assert!(!g.direct_flagged(a, beyond, narrow0(), true, true));
     }
 
     /// Fixture: the counter of a cell two traps counted.

@@ -319,7 +319,7 @@ pub fn walk<N>(approach: &mut Approach, mut cx: MoveCx<'_, N>, goal: Vec2, flag:
             cx.here.extend(cx.z),
             goal.extend(z),
             crate::approach::LOOK_AHEAD_BUDGET,
-            |a, b| grid.direct_flagged(a.xy(), b.xy(), mover, true, true),
+            |a, b| grid.direct_flagged(a, b, mover, true, true),
             grid.restarted_timer(),
         );
         if cut {

@@ -1262,7 +1262,7 @@ fn begin_flight<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, comma
         let walks = |from: Vec3, to: Vec3| {
             // `CanWalkStraight` (0x00A46710) with flags 1 and 1 (PUSH 1, PUSH 1 at 0x007A2D40): the creature stamps and the
             // placeable counter not minded. With no grid held the walk test fails.
-            WalkGrid::can_walk_straight(grid, from.xy(), to.xy(), mover, true, true)
+            WalkGrid::can_walk_straight(grid, from, to, mover, true, true)
         };
         let skip_walk_test = command.flags.first().copied().unwrap_or(false);
         let flight = super::fly_at(
@@ -1549,7 +1549,7 @@ fn begin_move_to_object<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N
                 &|p, strict| grid.is_free_with(p, space * 0.5, false, strict),
                 // `MovementPath::Direct(0, 1)` (0x00A626F0; PUSH 1, PUSH 0 at 0x007A5788 and 0x007A58D4): the creature stamps
                 // minded, the placeable counter not.
-                &|p| grid.direct_flagged(here.xy(), p, mover, false, true),
+                &|p| grid.direct_flagged(here, p.extend(here.z), mover, false, true),
                 // GroundHeight (0x00685430 at 0x007A595D), before the stamp is put back.
                 &|p| grid.ground(p),
             )
