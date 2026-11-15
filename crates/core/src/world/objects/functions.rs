@@ -5784,3 +5784,121 @@ mod get_max_health_tests {
         assert_eq!(w.get(c).unwrap().strings.get("name").map(String::as_str), Some("Rex"));
     }
 }
+
+#[cfg(test)]
+mod get_m2da_rows_tests {
+    use crate::script_commands::GET_M2DA_ROWS;
+    use crate::{Functions, Machine, Op, Script, Value, World};
+    use std::cell::RefCell;
+    use std::sync::Arc;
+
+    /// A host whose table 5 has 3 rows and whose table named "named" (number -1) has 8; no other. Each count asked is
+    /// written down: (table, file).
+    #[derive(Default)]
+    struct Rows {
+        asked: RefCell<Vec<(i32, String)>>,
+    }
+
+    impl crate::Data for Rows {
+        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+            None
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+        fn m2da_rows(&self, table: i32, file: &str) -> Option<i32> {
+            self.asked.borrow_mut().push((table, file.to_owned()));
+            match (table, file) {
+                (5, _) => Some(3),
+                (-1, "named") => Some(8),
+                _ => None,
+            }
+        }
+    }
+
+    fn text(s: &str) -> Value {
+        Value::String(Arc::from(s))
+    }
+
+    /// A script that pushes 9, then calls GetM2DARows with `args` (the first popped first) over `host`, or no tables: whether
+    /// it ran to its end, and the stack it leaves.
+    fn get_m2da_rows(host: Option<&Rows>, args: &[Value]) -> (bool, Vec<Value>) {
+        let mut ops = vec![Op::Const(Value::Int(9))];
+        ops.extend(args.iter().rev().cloned().map(Op::Const));
+        ops.push(Op::Action {
+            command: GET_M2DA_ROWS,
+            args: args.len() as u8,
+        });
+        ops.push(Op::Retn);
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut world = World::default();
+        let mut machine = Machine::default();
+        let mut f = Functions::new(&mut world);
+        if let Some(host) = host {
+            f.data = Some(host);
+        }
+        let answer = machine.run(&script, &mut f).is_ok();
+        (answer, machine.stack().to_vec())
+    }
+
+    /// GETM2DAROWS 0x006549D0 pops the table (0x00654A21), then for more than 1 argument the file name (0x00654A53,
+    /// `CMP argc,1 / JLE` at 0x00654A41); a call of 1 has the empty name. A failed pop is the command's error, nothing
+    /// pushed (0x00654A37).
+    #[test]
+    fn get_m2da_rows_0x006549d0_pops_the_file_name_only_for_more_than_one() {
+        let host = Rows::default();
+        let (answer, one) = get_m2da_rows(Some(&host), &[Value::Int(5)]);
+        assert!(answer);
+        assert_eq!(one, [Value::Int(9), Value::Int(3)]);
+        let (answer, two) = get_m2da_rows(Some(&host), &[Value::Int(5), text("file")]);
+        assert!(answer);
+        assert_eq!(two, [Value::Int(9), Value::Int(3)]);
+        assert_eq!(*host.asked.borrow(), [(5, String::new()), (5, "file".to_owned())]);
+        for bad in [[text("5"), text("named")], [Value::Int(-1), Value::Int(2)]] {
+            let (answer, stack) = get_m2da_rows(Some(&host), &bad);
+            assert!(!answer, "{bad:?}");
+            assert!(
+                !stack.contains(&Value::Int(8)) && !stack.contains(&Value::Int(3)),
+                "{stack:?}"
+            );
+        }
+    }
+
+    /// 0x00654A5C-0x00654A82: table -1 is found by the file name (FindTableByName 0x004E0590), any other number by its
+    /// number (FindTable 0x004DF580), the name then unused.
+    #[test]
+    fn get_m2da_rows_0x006549d0_finds_minus_one_by_name_and_others_by_number() {
+        let host = Rows::default();
+        let (_, named) = get_m2da_rows(Some(&host), &[Value::Int(-1), text("named")]);
+        assert_eq!(named, [Value::Int(9), Value::Int(8)]);
+        let (_, numbered) = get_m2da_rows(Some(&host), &[Value::Int(5), text("named")]);
+        assert_eq!(numbered, [Value::Int(9), Value::Int(3)]);
+    }
+
+    /// 0x00654A92, 0x00654A9D, 0x00654ABF: the table's row count is pushed, one int, the arguments gone and the value
+    /// beneath kept; the command succeeds.
+    #[test]
+    fn get_m2da_rows_0x006549d0_pushes_the_tables_row_count() {
+        let host = Rows::default();
+        let (answer, stack) = get_m2da_rows(Some(&host), &[Value::Int(-1), text("named")]);
+        assert!(answer);
+        assert_eq!(stack, [Value::Int(9), Value::Int(8)]);
+    }
+
+    /// 0x00654A0B, 0x00654A89: the answer starts at 0, so no table (by number or name, or no tables at all) pushes 0.
+    #[test]
+    fn get_m2da_rows_0x006549d0_pushes_zero_for_no_table() {
+        let host = Rows::default();
+        for args in [[Value::Int(6), text("")], [Value::Int(-1), text("other")]] {
+            let (answer, stack) = get_m2da_rows(Some(&host), &args);
+            assert!(answer);
+            assert_eq!(stack, [Value::Int(9), Value::Int(0)], "{args:?}");
+        }
+        let (answer, stack) = get_m2da_rows(None, &[Value::Int(5)]);
+        assert!(answer);
+        assert_eq!(stack, [Value::Int(9), Value::Int(0)]);
+    }
+}
