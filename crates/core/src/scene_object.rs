@@ -291,6 +291,43 @@ pub fn set_uniform_scale(held: &mut f32, scale: f32, model_box: ([f32; 4], [f32;
     Some((least, greatest))
 }
 
+/// `GraphicsStructures::Object::GetWorldBoundingBoxCorners` (0x00543010, slot 0xB0; the second base's `adjustor{4}`
+/// 0x0054F930 jumps to it): the eight corners of the object's cached box placed in the world. `orientation` is the
+/// object's turn (+0x11C), `position` its place (+0xFC), `scale` its uniform scale (+0x58, given on all three axes,
+/// 0x0054304E-0x00543065), and `least`/`greatest` the box it holds (+0x13C and +0x14C), read as they stand: nothing is
+/// computed or brought up to date here.
+///
+/// The matrix is `FromQuaternionTranslationScale` (0x004D3E30, called at 0x00543069) of the three, and each corner is
+/// (x, y, z, 1) through it (`MultiplyVector4` 0x004D3730), all four floats kept: no division by the w. The corners, by
+/// the index of the out-parameter each is written to, where X/Y/Z take the greatest and x/y/z the least:
+/// 0 (X, Y, Z), 1 (X, y, Z), 2 (x, y, Z), 3 (x, Y, Z), 4 (X, Y, z), 5 (X, y, z), 6 (x, y, z), 7 (x, Y, z).
+///
+/// Left as the compiler's: the order the exe writes them in (1, 2, 3, 4, 5, 7, 0, 6) and its copy of each corner into the
+/// out-parameter before the multiply (each read before any is written: its callers pass eight separate vectors), and the
+/// pointer compares that skip a copy onto itself.
+pub fn get_world_bounding_box_corners(
+    orientation: crate::math::Quat,
+    position: Vec3,
+    scale: f32,
+    least: Vec3,
+    greatest: Vec3,
+) -> [crate::light::Vec4; 8] {
+    let matrix =
+        crate::math::Mat4::from_quaternion_translation_scale(orientation, position, Vec3::new(scale, scale, scale));
+    let (lo, hi) = (least, greatest);
+    [
+        [hi.x, hi.y, hi.z],
+        [hi.x, lo.y, hi.z],
+        [lo.x, lo.y, hi.z],
+        [lo.x, hi.y, hi.z],
+        [hi.x, hi.y, lo.z],
+        [hi.x, lo.y, lo.z],
+        [lo.x, lo.y, lo.z],
+        [lo.x, hi.y, lo.z],
+    ]
+    .map(|[x, y, z]| matrix.multiply_vector4([x, y, z, 1.0]))
+}
+
 /// `GraphicsStructures::Object::SetTextureVariant` (0x005459E0): the object is given the name of its texture variant.
 /// `variant` is the name the object holds (the wide string at +0x158 from the `this` the function is given, which
 /// `Object::Object` 0x0054F990 makes empty, 0x0054FB9B), `mesh_nodes` the object's node list in order (+0x5C), true
@@ -491,6 +528,103 @@ pub fn has_same_node_counts<T: PartialEq>(own: &[T], other: &[T]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::math::Quat;
+
+    /// Fixture: a box's least corner.
+    const LEAST: Vec3 = Vec3::new(-1.0, -2.0, -3.0);
+    /// Fixture: a box's greatest corner.
+    const GREATEST: Vec3 = Vec3::new(4.0, 5.0, 6.0);
+
+    /// 0x00543010: by out-parameter, X/Y/Z the greatest and x/y/z the least: 0 (X,Y,Z), 1 (X,y,Z), 2 (x,y,Z), 3 (x,Y,Z),
+    /// 4 (X,Y,z), 5 (X,y,z), 6 (x,y,z), 7 (x,Y,z); unplaced, each is the box's own point with w 1.
+    #[test]
+    fn get_world_bounding_box_corners_0x00543010_gives_the_corners_in_its_order() {
+        let c = get_world_bounding_box_corners(Quat::IDENTITY, Vec3::ZERO, 1.0, LEAST, GREATEST);
+        assert_eq!(
+            c,
+            [
+                [4.0, 5.0, 6.0, 1.0],
+                [4.0, -2.0, 6.0, 1.0],
+                [-1.0, -2.0, 6.0, 1.0],
+                [-1.0, 5.0, 6.0, 1.0],
+                [4.0, 5.0, -3.0, 1.0],
+                [4.0, -2.0, -3.0, 1.0],
+                [-1.0, -2.0, -3.0, 1.0],
+                [-1.0, 5.0, -3.0, 1.0],
+            ]
+        );
+    }
+
+    /// 0x00543010: the place (+0xFC) is the matrix's translation, and moves every corner by itself.
+    #[test]
+    fn get_world_bounding_box_corners_0x00543010_moves_each_corner_by_the_place() {
+        let c = get_world_bounding_box_corners(Quat::IDENTITY, Vec3::new(10.0, 20.0, 30.0), 1.0, LEAST, GREATEST);
+        assert_eq!(c[0], [14.0, 25.0, 36.0, 1.0]);
+        assert_eq!(c[6], [9.0, 18.0, 27.0, 1.0]);
+        assert_eq!(c[1], [14.0, 18.0, 36.0, 1.0]);
+    }
+
+    /// 0x0054304E-0x00543065: the one scale (+0x58) on all three axes, applied before the place is added.
+    #[test]
+    fn get_world_bounding_box_corners_0x00543010_scales_all_three_axes_by_the_one_scale() {
+        let c = get_world_bounding_box_corners(Quat::IDENTITY, Vec3::new(1.0, 1.0, 1.0), 2.0, LEAST, GREATEST);
+        assert_eq!(c[0], [9.0, 11.0, 13.0, 1.0]);
+        assert_eq!(c[6], [-1.0, -3.0, -5.0, 1.0]);
+    }
+
+    /// 0x00543048: the turn rotates the scaled corner before the place: a quarter turn about z sends the box's +x onto +y.
+    #[test]
+    fn get_world_bounding_box_corners_0x00543010_turns_the_scaled_corner_then_places_it() {
+        let quarter = Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
+        let c = get_world_bounding_box_corners(
+            quarter,
+            Vec3::new(10.0, 0.0, 0.0),
+            2.0,
+            Vec3::new(0.0, 0.0, 0.0),
+            Vec3::new(1.0, 0.0, 0.0),
+        );
+        // Corner 0 (X, Y, Z) = (1, 0, 0): scaled to (2, 0, 0), turned to (0, 2, 0), placed at (10, 2, 0).
+        let want = [10.0, 2.0, 0.0, 1.0];
+        for (got, want) in c[0].iter().zip(want) {
+            assert!((got - want).abs() < 1e-5, "{:?}", c[0]);
+        }
+        // Corner 6, the least, is the origin: only the place.
+        for (got, want) in c[6].iter().zip([10.0, 0.0, 0.0, 1.0]) {
+            assert!((got - want).abs() < 1e-5, "{:?}", c[6]);
+        }
+    }
+
+    /// 0x004D3730 of (x, y, z, 1): all four floats kept, no division by w; the matrix of 0x004D3E30 has the last row
+    /// (0, 0, 0, 1), so w is 1 for any turn, place and scale.
+    #[test]
+    fn get_world_bounding_box_corners_0x00543010_keeps_w_undivided() {
+        let c = get_world_bounding_box_corners(
+            Quat::from_xyzw(0.0, 0.0, 1.0, 0.0),
+            Vec3::new(3.0, 3.0, 3.0),
+            5.0,
+            LEAST,
+            GREATEST,
+        );
+        assert!(c.iter().all(|corner| corner[3] == 1.0));
+        // A half turn about z, exact: (4, 5, 6) * 5 is (-20, -25, 30), placed (-17, -22, 33).
+        assert_eq!(c[0], [-17.0, -22.0, 33.0, 1.0]);
+    }
+
+    /// 0x004D3E30, called at 0x00543069, does not normalise the turn: a quaternion of length 2 scales the corners by 4.
+    #[test]
+    fn get_world_bounding_box_corners_0x00543010_takes_the_turn_as_given() {
+        let c = get_world_bounding_box_corners(Quat::from_xyzw(0.0, 0.0, 0.0, 2.0), Vec3::ZERO, 1.0, LEAST, GREATEST);
+        assert_eq!(c[0], [16.0, 20.0, 24.0, 1.0]);
+    }
+
+    /// 0x00543010 reads the cached box as it stands: the constructor's flat box (least equal to greatest) gives eight
+    /// equal corners.
+    #[test]
+    fn get_world_bounding_box_corners_0x00543010_of_a_flat_box_are_all_one_point() {
+        let at = Vec3::new(1.0, 2.0, 3.0);
+        let c = get_world_bounding_box_corners(Quat::IDENTITY, Vec3::new(7.0, 8.0, 9.0), 2.0, at, at);
+        assert!(c.iter().all(|corner| *corner == [9.0, 12.0, 15.0, 1.0]), "{c:?}");
+    }
 
     /// `GetFrameDelta` 0x005502D0 (inlined by `UpdateWeights` 0x00814340): the game clock's delta, 0 while the game is
     /// paused, unless the object's flag 0x2000 takes the real clock's, which goes on; whatever else the word holds; times the
