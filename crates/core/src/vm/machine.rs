@@ -1729,16 +1729,51 @@ mod tests {
         assert_eq!(m.return_integer(), None);
     }
 
-    #[test]
-    fn popping_cells_never_takes_more_than_the_stack_holds() {
-        // CVirtualMachine::StackPopCells (0x00A2F780): a count of none, or past the depth, fails and drops nothing.
+    fn three_cells() -> Machine {
         let mut m = Machine::default();
-        m.push(Value::Int(1));
-        m.push(Value::Int(2));
-        assert!(m.pop_cells(0).is_err() && m.pop_cells(-1).is_err() && m.pop_cells(3).is_err());
-        assert_eq!(m.stack().len(), 2);
+        for i in 1..=3 {
+            m.push(Value::Int(i));
+        }
+        m
+    }
+
+    /// StackPopCells (0x00A2F780): a count within the depth truncates to depth - count (0x00A2F79C), the cells below kept.
+    #[test]
+    fn stack_pop_cells_drops_that_many_from_the_top() {
+        let mut m = three_cells();
         m.pop_cells(2).unwrap();
+        assert_eq!(m.stack(), [Value::Int(1)]);
+        let mut m = three_cells();
+        m.pop_cells(1).unwrap();
+        assert_eq!(m.stack(), [Value::Int(1), Value::Int(2)]);
+    }
+
+    /// StackPopCells (0x00A2F780): count - 1 < depth (0x00A2F796) lets the whole depth go.
+    #[test]
+    fn stack_pop_cells_may_empty_the_stack() {
+        let mut m = three_cells();
+        m.pop_cells(3).unwrap();
         assert!(m.stack().is_empty());
+    }
+
+    /// StackPopCells (0x00A2F780): a count past the depth answers 0 (0x00A2F7AC), nothing dropped.
+    #[test]
+    fn stack_pop_cells_refuses_more_than_the_depth() {
+        let mut m = three_cells();
+        assert!(m.pop_cells(4).is_err());
+        assert_eq!(m.stack(), [Value::Int(1), Value::Int(2), Value::Int(3)]);
+        let mut m = Machine::default();
+        assert!(m.pop_cells(1).is_err());
+    }
+
+    /// StackPopCells (0x00A2F780): a count of 0 or below answers 0 (0x00A2F79A), nothing dropped.
+    #[test]
+    fn stack_pop_cells_refuses_a_count_not_above_zero() {
+        let mut m = three_cells();
+        assert!(m.pop_cells(0).is_err());
+        assert!(m.pop_cells(-1).is_err());
+        assert!(m.pop_cells(i32::MIN).is_err());
+        assert_eq!(m.stack(), [Value::Int(1), Value::Int(2), Value::Int(3)]);
     }
 
     /// A host with no commands that takes every delay, for the machine's settling after a run.
