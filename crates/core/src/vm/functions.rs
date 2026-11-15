@@ -3821,9 +3821,9 @@ mod script_command_tests {
     use crate::math::Vec3;
     use crate::script_commands::{
         ANGLE_TO_VECTOR, FEET_TO_METERS, FLOAT_TO_INT, GET_AUTO_LEVEL_UP, GET_COMMAND_TYPE, GET_FACING_FROM_LOCATION,
-        GET_LOCAL_COMMAND, GET_LOCAL_LOCATION, GET_LOCAL_OBJECT, INT_TO_FLOAT, POW, PRINT_TO_LOG_WINDOW, PROBE, RANDOM,
-        READ_INI_ENTRY, SEND_GAME_EVENT_RUN_DATABASE, SET_AUTO_LEVEL_UP, SET_LOCAL_FLOAT, SET_LOCAL_OBJECT,
-        SET_LOCAL_PLAYER, SET_LOCAL_STRING, STRING_TO_FLOAT, VECTOR_TO_STRING, YARDS_TO_METERS,
+        GET_LOCAL_COMMAND, GET_LOCAL_LOCATION, GET_LOCAL_OBJECT, INT_TO_FLOAT, INT_TO_STRING, POW, PRINT_TO_LOG_WINDOW,
+        PROBE, RANDOM, READ_INI_ENTRY, SEND_GAME_EVENT_RUN_DATABASE, SET_AUTO_LEVEL_UP, SET_LOCAL_FLOAT,
+        SET_LOCAL_OBJECT, SET_LOCAL_PLAYER, SET_LOCAL_STRING, STRING_TO_FLOAT, VECTOR_TO_STRING, YARDS_TO_METERS,
     };
     use crate::{Data, Functions, Machine, OBJECT_INVALID, Op, Script, Value, World};
     use std::sync::Arc;
@@ -4427,6 +4427,53 @@ mod script_command_tests {
         let (result, _, _) = run_action(FLOAT_TO_INT, vec![Value::Int(2)], 1);
         assert!(result.is_err());
         let (result, _, _) = run_action(FLOAT_TO_INT, vec![text("2.0")], 1);
+        assert!(result.is_err());
+    }
+
+    /// Runs IntToString on `i`, answering the stack it leaves.
+    fn int_to_string(i: i32) -> Vec<Value> {
+        let (result, stack, _) = run_action(INT_TO_STRING, vec![Value::Int(i)], 1);
+        result.unwrap();
+        stack
+    }
+
+    /// `ScriptCommand::INTTOSTRING` (0x0064F440): the int popped (StackPopInteger at 0x0064F48A) is written as plain decimal
+    /// digits (ForScript_IntToString 0x004C2B10) and pushed as one string (StackPushString at 0x0064F4C4); the cell below
+    /// is kept.
+    #[test]
+    fn inttostring_0x0064f440_pushes_the_plain_decimal_digits() {
+        assert_eq!(int_to_string(0), [text("0")]);
+        assert_eq!(int_to_string(42), [text("42")]);
+        assert_eq!(int_to_string(1000000), [text("1000000")]);
+        let (result, stack, _) = run_action(INT_TO_STRING, vec![Value::Float(1.0), Value::Int(9)], 1);
+        result.unwrap();
+        assert_eq!(stack, [Value::Float(1.0), text("9")]);
+    }
+
+    /// `ScriptCommand::INTTOSTRING` (0x0064F440): a negative int is '-' then its digits.
+    #[test]
+    fn inttostring_0x0064f440_writes_a_negative_with_a_minus() {
+        assert_eq!(int_to_string(-7), [text("-7")]);
+        assert_eq!(int_to_string(-120), [text("-120")]);
+    }
+
+    /// `ScriptCommand::INTTOSTRING` (0x0064F440): ForScript_IntToString's 31-character buffer (0x004C2B30) holds every int
+    /// whole, the extremes included.
+    #[test]
+    fn inttostring_0x0064f440_writes_the_extremes_whole() {
+        assert_eq!(int_to_string(i32::MIN), [text("-2147483648")]);
+        assert_eq!(int_to_string(i32::MAX), [text("2147483647")]);
+    }
+
+    /// `ScriptCommand::INTTOSTRING` (0x0064F440): a failed StackPopInteger (`JNZ` at 0x0064F491 not taken) returns -0x27F at
+    /// 0x0064F4A4 with nothing pushed: the script fails, on an empty stack or a top cell that is not an int.
+    #[test]
+    fn inttostring_0x0064f440_fails_when_no_int_is_on_top() {
+        let (result, _, _) = run_action(INT_TO_STRING, vec![], 1);
+        assert!(result.is_err());
+        let (result, _, _) = run_action(INT_TO_STRING, vec![Value::Float(3.0)], 1);
+        assert!(result.is_err());
+        let (result, _, _) = run_action(INT_TO_STRING, vec![text("3")], 1);
         assert!(result.is_err());
     }
 
