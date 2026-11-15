@@ -4,8 +4,7 @@ use super::queue::queue_index;
 use super::{
     ATTACK, COMMAND, CommandData, DEATHBLOW, EQUIP_ITEM, FLAG_DEACTIVATE, FLAG_RUN, FLY, INTERACT, JUMP_TO_LOCATION,
     JUMP_TO_OBJECT, LOCATION, Location, MOVE_TO_LOCATION, MOVE_TO_OBJECT, MOVE_TO_POINTS, PLAY_ANIMATION, SHEATHING,
-    START_CONVERSATION, SWITCH_WEAPON_SETS, UNEQUIP_ITEM, USE_ABILITY, USE_OBJECT, WAIT, facing_from, mirror_facing,
-    put,
+    START_CONVERSATION, SWITCH_WEAPON_SETS, UNEQUIP_ITEM, USE_ABILITY, USE_OBJECT, WAIT, mirror_facing, put,
 };
 use crate::math::Vec3;
 use crate::vm::commands::{
@@ -130,18 +129,18 @@ impl Functions<'_> {
                 })));
             }
             SET_FACING => {
-                // SetFacing (0x006551D0, posorient.md): bMirrorYAxis EXACTLY 1 takes a script facing (FromAngle, y
-                // mirrored), else the engine angle. An active creature turns over time (the facing apply 0x00655170
-                // through SetDesiredFacing 0x00A638B0, state 4); here it is at once, [I]: the host's walker takes the
-                // facing the moment the object is placed.
+                // SetFacing (0x006551D0, posorient.md): the direction `Vector3::FromAngle` (0x0065523B) of the float as
+                // given, unwrapped, its y negated (`FMUL -1.0` at 0x0065524E) when bMirrorYAxis is EXACTLY 1 (`CMP 1` at
+                // 0x00655243): a script facing; any other value takes the engine angle. An active creature turns over
+                // time (the facing apply 0x00655170 through SetDesiredFacing 0x00A638B0, state 4); here it is at once,
+                // [I]: the host's walker takes the facing the moment the object is placed.
                 let object = m.pop_object()?;
                 let facing = m.pop_float()?;
                 let mirror = m.pop_int()?;
-                let angle = if mirror == 1 {
-                    mirror_facing(facing)
-                } else {
-                    facing_from(facing)
-                };
+                let mut direction = Vec3::from_angle(facing); // `Vector3::FromAngle` 0x004EAE30
+                if mirror == 1 {
+                    direction.y = -direction.y;
+                }
                 // The apply (ScriptBackend::SetFacing 0x00655170, `apply_facing`) of the direction (-sin a, cos a, 0): an
                 // object not active stores it, an active placeable is given the angle to turn to (its slot 0x78,
                 // `CCPlaceable::SetFacingAngle` 0x0074BB10), turned by its update (`UpdateTurn` 0x0074CE50). The turn rate (+0x63C) is
@@ -149,7 +148,6 @@ impl Functions<'_> {
                 // 0x0074EC7C; `turn_rate`): with it 0 or less the update ends on the angle (0x0074CEF2), which this call with no time is; with
                 // more (Ballista 2's 20) it turns on each frame's update (`object_update`).
                 // Slot 0x6C of the holder at +0x70 is `IsActive` (0x00699FA0), the not-active branch above.
-                let direction = Vec3::from_angle(angle); // `Vector3::FromAngle` 0x004EAE30
                 crate::world::objects::shapes::apply_facing(self.world, self.data, object, direction); // SETFACING's call, 0x00655272
                 self.world.place(object);
             }

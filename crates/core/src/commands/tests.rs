@@ -3871,6 +3871,120 @@ fn getfacing_0x00655090_a_failed_pop_fails_the_command() {
     );
 }
 
+/// SetFacing(c, facing, mirror) on a creature not active, which stores the direction as it is (the apply 0x00655170's
+/// `SetOrientation` branch); its orientation after.
+fn set_facing_stored(facing: f32, mirror: i32) -> Vec3 {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    w.get_mut(c).unwrap().active = false;
+    assert!(
+        call(&mut w, c, SET_FACING, &[O(c), F(facing), I(mirror)]).is_empty(),
+        "nothing pushed"
+    );
+    w.get(c).unwrap().orientation
+}
+
+fn near3(a: Vec3, b: Vec3) -> bool {
+    (a.x - b.x).abs() < 1e-5 && (a.y - b.y).abs() < 1e-5 && (a.z - b.z).abs() < 1e-5
+}
+
+/// SetFacing (`ScriptCommand::SETFACING` 0x006551D0): bMirrorYAxis exactly 1 takes FromAngle (0x0065523B) with y negated
+/// (0x0065524E), the script facing: 0 south, 90 west, 180 north; GetFacing mirrored reads it back.
+#[test]
+fn setfacing_0x006551d0_mirror_one_negates_y() {
+    assert!(near3(set_facing_stored(0.0, 1), Vec3::new(0.0, -1.0, 0.0)));
+    assert!(near3(set_facing_stored(90.0, 1), Vec3::new(-1.0, 0.0, 0.0)));
+    assert!(near3(set_facing_stored(180.0, 1), Vec3::new(0.0, 1.0, 0.0)));
+    let mut w = World::default();
+    let c = creature(&mut w);
+    w.get_mut(c).unwrap().active = false;
+    call(&mut w, c, SET_FACING, &[O(c), F(30.0), I(1)]);
+    assert!(matches!(call(&mut w, c, GET_FACING, &[O(c), I(1)])[..], [F(f)] if (f - 30.0).abs() < 1e-3));
+}
+
+/// SetFacing (0x006551D0): any bMirrorYAxis but exactly 1 skips the negation (`JNZ` at 0x00655248): the engine angle,
+/// 0 north, 90 (-1, 0).
+#[test]
+fn setfacing_0x006551d0_other_mirror_values_take_the_engine_angle() {
+    for mirror in [0, 2, -1] {
+        assert!(
+            near3(set_facing_stored(0.0, mirror), Vec3::new(0.0, 1.0, 0.0)),
+            "mirror {mirror}"
+        );
+        assert!(
+            near3(set_facing_stored(90.0, mirror), Vec3::new(-1.0, 0.0, 0.0)),
+            "mirror {mirror}"
+        );
+    }
+}
+
+/// SetFacing (0x006551D0): the float goes to FromAngle (0x004EAE30) as given, unwrapped, and the direction is stored
+/// exactly: FromAngle's own vector, y negated for 1, z 0; 270 and -90 the same direction.
+#[test]
+fn setfacing_0x006551d0_stores_from_angle_of_the_float_as_given() {
+    for a in [0.0_f32, 30.0, -170.0, 270.0, 1000.0, -725.5] {
+        let from = Vec3::from_angle(a);
+        assert_eq!(set_facing_stored(a, 0), from, "{a}");
+        assert_eq!(set_facing_stored(a, 1), Vec3::new(from.x, -from.y, 0.0), "{a} mirrored");
+    }
+    assert!(near3(set_facing_stored(270.0, 1), set_facing_stored(-90.0, 1)));
+}
+
+/// SetFacing (0x006551D0): the direction goes to the facing apply (0x00655272): an active creature turns to it on the
+/// ground, so its engine angle is the direction's.
+#[test]
+fn setfacing_0x006551d0_hands_the_direction_to_the_apply() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    assert!(w.get(c).unwrap().is_active());
+    call(&mut w, c, SET_FACING, &[O(c), F(45.0), I(0)]);
+    assert!((w.get(c).unwrap().facing() - 45.0).abs() < 1e-3);
+    // Script 45 is (-sin 45, -cos 45): the engine angle 135.
+    call(&mut w, c, SET_FACING, &[O(c), F(45.0), I(1)]);
+    assert!((w.get(c).unwrap().facing() - 135.0).abs() < 1e-3);
+}
+
+/// SetFacing (0x006551D0): an id GetObjectById does not find (0x0065526A) changes nothing, and the command succeeds
+/// (0 at 0x0065527A), the script going on.
+#[test]
+fn setfacing_0x006551d0_an_id_not_found_changes_nothing() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    w.get_mut(c).unwrap().active = false;
+    let before = w.get(c).unwrap().orientation;
+    for id in [9999, OBJECT_INVALID] {
+        assert!(call(&mut w, c, SET_FACING, &[O(id), F(90.0), I(1)]).is_empty());
+    }
+    assert_eq!(w.get(c).unwrap().orientation, before);
+}
+
+/// SetFacing (0x006551D0): pops the object (0x006551E4), the float (0x00655203), then the int (0x00655225), pushing nothing;
+/// a cell of another type or an empty stack fails the command (-0x27F).
+#[test]
+fn setfacing_0x006551d0_a_failed_pop_fails_the_command() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    // Cells as pushed, the last on top.
+    for cells in [
+        vec![I(1), F(0.0), I(1)],
+        vec![I(1), O(c), O(c)],
+        vec![F(1.0), F(0.0), O(c)],
+        vec![],
+    ] {
+        let mut ops: Vec<crate::Op> = cells.iter().cloned().map(crate::Op::Const).collect();
+        ops.push(crate::Op::Action {
+            command: SET_FACING,
+            args: 3,
+        });
+        ops.push(crate::Op::Retn);
+        let script = std::sync::Arc::new(crate::Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        machine.caller = c;
+        assert!(machine.run(&script, &mut Functions::new(&mut w)).is_err(), "{cells:?}");
+        assert!(machine.stack().is_empty(), "{:?}", machine.stack());
+    }
+}
+
 /// The call GetCurrentScriptResource (308) with no arguments.
 fn get_current_script_resource() -> crate::Op {
     crate::Op::Action {
