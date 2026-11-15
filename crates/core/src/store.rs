@@ -362,12 +362,13 @@ pub fn handle_message_sell_item_message(
     Ok(())
 }
 
-/// `Store::HandleMessage_BuyItemMessage` (0x007ED340): the buyer buys `n` of an item, as [`sell_message`] walks the store's
+/// `Store::HandleMessage_BuyItemMessage` (0x007ED340): the buyer buys `n` of an item, as [`handle_message_sell_item_message`] walks, over the store's
 /// list: one `BuyItem` of `n` for a count of one or an item that stacks, else one of each item of the item's stacking group
 /// until `n` are bought; an item of the group that is infinite is bought one at a time, `n` less those bought already, the
 /// walk ending there. A refusal ends it (the exe's false; here the refusal). A missing creature or item is refused. The walk
 /// is over the store's list as it was at the start: the location's iterator (`ItemIteratorHandle` 0x007641D0) holds its own
-/// copy of the array (`ArrayItemIteratorImpl::Current` 0x00764250 reads its +0x8..+0xC), so the purchases do not move it.
+/// copy of the array (`ListItemLocation::CreateIterator` 0x007CA500 into `ArrayItemIteratorImpl`'s constructor 0x007644A0,
+/// which copy-constructs the vector at its +0x4), so the purchases do not move it.
 pub fn handle_message_buy_item_message(
     f: &mut Functions<'_>,
     store: u32,
@@ -1063,6 +1064,38 @@ mod tests {
         );
         assert_eq!(s.world.backpack(hero), items.as_slice());
         assert!(s.world.backpack(store).is_empty());
+    }
+
+    /// `Store::HandleMessage_BuyItemMessage` (0x007ED3AC, `JLE`): a count of one is not walked: the message's own item is
+    /// bought, whatever its place in its group.
+    #[test]
+    fn buy_item_message_buys_the_named_item_for_a_count_of_one() {
+        let mut s = scene(stock_of(&[("sword", 1, false), ("sword", 1, false)], |_| {}));
+        let (store, hero) = (s.store, s.hero);
+        let items = grouped(&mut s, &[7.0, 7.0]);
+        assert_eq!(
+            s.with(|f| handle_message_buy_item_message(f, store, hero, items[1], 1)),
+            Ok(())
+        );
+        assert_eq!(s.world.backpack(hero), [items[1]]);
+        assert_eq!(s.world.backpack(store), [items[0]]);
+    }
+
+    /// `Store::HandleMessage_BuyItemMessage` (0x007ED4C6 to 0x007ED4D2): a refusal among the purchases of an infinite item
+    /// ends them with false; those bought before it stay bought.
+    #[test]
+    fn buy_item_message_ends_an_infinite_items_purchases_at_a_refusal() {
+        let mut s = scene(stock_of(&[("potion", 1, true)], |_| {}));
+        let (store, hero) = (s.store, s.hero);
+        let potion = s.world_first(store);
+        s.world.get_mut(hero).unwrap().state.insert("money", 200);
+        assert_eq!(
+            s.with(|f| handle_message_buy_item_message(f, store, hero, potion, 3)),
+            Err(Refused::TooDear)
+        );
+        assert_eq!(s.held(hero), [("potion".to_owned(), 1)]);
+        assert_eq!(s.world.backpack(store), [potion]);
+        assert_eq!(s.purse(), 50);
     }
 
     /// `Store::BuyItem` (0x007ECF8F, `JG`): only a price above the purse refuses; one equal to it is paid, the purse left at 0.
