@@ -2261,6 +2261,67 @@ mod tests {
         assert_eq!((x.state["team"], x.state["team_original"]), (8, 3));
     }
 
+    /// GetTeamId (0x0065BCD0): the object's current team (+0x3C4, read at 0x0065BD0F) as it is held, any int.
+    #[test]
+    fn get_team_id_answers_the_team_held() {
+        let (mut w, area) = team_world();
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        w.get_mut(c).unwrap().state.insert("team", i32::MIN);
+        assert_eq!(call(&mut w, c, GET_TEAM_ID, &[O(c)]), [I(i32::MIN)]);
+        w.get_mut(c).unwrap().state.insert("team", 0);
+        assert_eq!(call(&mut w, c, GET_TEAM_ID, &[O(c)]), [I(0)]);
+    }
+
+    /// GetTeamId (0x0065BCD0): an object never given a team answers -1, its constructor's current team, a creature or
+    /// any other object.
+    #[test]
+    fn get_team_id_is_minus_one_for_an_object_never_given_a_team() {
+        let (mut w, area) = team_world();
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        assert_eq!(call(&mut w, c, GET_TEAM_ID, &[O(c)]), [I(-1)]);
+        assert_eq!(call(&mut w, c, GET_TEAM_ID, &[O(p)]), [I(-1)]);
+    }
+
+    /// GetTeamId (0x0065BCD0): an id `GetObjectById` (CALL 0x005D5BE0 at 0x0065BD06) does not find, an area, the module or
+    /// one naming nothing, keeps the -1 loaded at 0x0065BCF9 (`JZ` at 0x0065BD0D).
+    #[test]
+    fn get_team_id_is_minus_one_for_an_id_get_object_by_id_does_not_find() {
+        let (mut w, area) = team_world();
+        let hero = w.hero();
+        let gone = w.add(ObjectType::Creature, "gone", "gone", area, Vec3::ZERO);
+        w.get_mut(gone).unwrap().state.insert("team", 7);
+        w.destroy(gone);
+        let module = w.module();
+        for id in [area, module, gone] {
+            assert_eq!(call(&mut w, hero, GET_TEAM_ID, &[O(id)]), [I(-1)]);
+        }
+    }
+
+    /// GetTeamId (0x0065BCD0) reads the current team (+0x3C4), not the original (+0x3C8): after SetTeamID's changes it
+    /// answers the last team given.
+    #[test]
+    fn get_team_id_answers_the_current_team_not_the_original() {
+        let (mut w, area) = team_world();
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        w.get_mut(c).unwrap().state.insert("team", 3);
+        call(&mut w, c, SET_TEAM_ID, &[O(c), I(7)]);
+        call(&mut w, c, SET_TEAM_ID, &[O(c), I(8)]);
+        assert_eq!(call(&mut w, c, GET_TEAM_ID, &[O(c)]), [I(8)]);
+    }
+
+    /// GetTeamId (0x0065BCD0) pops the object and pushes one int (StackPushInteger at 0x0065BD1C), nothing else left on
+    /// the stack.
+    #[test]
+    fn get_team_id_pushes_one_int() {
+        let (mut w, area) = team_world();
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        call(&mut w, c, SET_TEAM_ID, &[O(c), I(5)]);
+        let stack = call(&mut w, c, GET_TEAM_ID, &[O(c)]);
+        assert_eq!(stack.len(), 1);
+        assert_eq!(stack[0], I(5));
+    }
+
     /// SetTeamID (0x0065BC30) with -1: `AddObjectToTeam` returns at once for team -1 (`CMP EBP, -1` at 0x006879AB), so
     /// the object is in no list, while -1 is stored as its team.
     #[test]
