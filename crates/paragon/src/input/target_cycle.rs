@@ -71,26 +71,24 @@ pub fn track_pending_target(
     }
 }
 
-/// The pending target as `GetTargetingStartObjectId` (0x0070C7D0) takes it: an object that is there, whose slot 0x19C
-/// (`CanGlow` for a creature, 0x006AD200: [`crate::render::glow::creature_can_glow`]; else `CCObject::CanGlow` 0x00695640, a
-/// placeable's +0x23C taken as its rooms in view, see [`paragon_core::use_rules::can_glow`]) answers true, and that is not dead (`CCObject::ForScript_IsDead`).
-fn live_pending(
+/// The pending target's slot 0x19C as `GetTargetingStartObjectId` (0x0070C7F3) asks it: `CanGlow` for a creature
+/// (0x006AD200: [`crate::render::glow::creature_can_glow`]); else `CCObject::CanGlow` 0x00695640, a placeable's +0x23C taken
+/// as its rooms in view, see [`paragon_core::use_rules::can_glow`].
+fn pending_can_glow(
     w: &paragon_core::World,
     install: &daolib_sys::Index,
     ground: Option<&crate::movement::ground::Ground>,
     rooms: &crate::world::rooms::RoomVisibility,
-    pending: &PendingTarget,
-) -> Option<u32> {
-    let id = pending.0?;
-    let o = w.get(id)?;
-    let selectable = match o.kind {
+    id: u32,
+    o: &paragon_core::Object,
+) -> bool {
+    match o.kind {
         paragon_core::ObjectType::Creature => crate::render::glow::creature_can_glow(w, install, id),
         paragon_core::ObjectType::Placeable => {
             paragon_core::use_rules::can_glow(o, crate::input::controls::placeable_in_view(w, ground, rooms, id))
         }
         _ => paragon_core::use_rules::can_glow(o, o.shown_in_room),
-    };
-    (selectable && !w.is_dead(id)).then_some(id)
+    }
 }
 
 /// `GameModeExplore::SelectTarget` (0x0070D030): the selected target (`g_selectedTarget`, 0x00C06794) becomes `id`. A change
@@ -228,13 +226,9 @@ pub fn perform_actions(
             // `ActivateAnalogTargetModeMessage` (0x0070D680) select that object (`SelectTarget`, 0x0070D68B).
             KeyMessage::Other("ActivateLinearTargetModeMessage" | "ActivateAnalogTargetModeMessage") => {
                 let w = &world.0;
-                let exists = |id: &u32| w.get(*id).is_some();
-                let controlled = Some(paragon_core::controlled(w)).filter(exists);
-                let start = paragon_core::get_targeting_start_object_id(
-                    live_pending(w, &install.0, ground.as_deref(), &rooms, &pending),
-                    selected.0.filter(exists),
-                    controlled,
-                );
+                let start = paragon_core::get_targeting_start_object_id(w, pending.0, selected.0, |id, o| {
+                    pending_can_glow(w, &install.0, ground.as_deref(), &rooms, id, o)
+                });
                 select_target(&mut selected, start, |id| Some(object_name(w.get(id)?)));
                 continue;
             }

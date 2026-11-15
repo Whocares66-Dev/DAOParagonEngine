@@ -105,14 +105,19 @@ pub fn step_sorted_target(candidates: &[Candidate], rule: TargetRule, current: O
 }
 
 /// `GameModeExplore::GetTargetingStartObjectId` (0x0070C7D0): the object a targeting mode starts from. The pending
-/// target (`+0xBC`) if it is still there, selectable (slot 0x19C) and alive; else the selected target; else, with none,
-/// the controlled creature; else none.
+/// target (`+0xBC`) if its object is there (`GetObjectById`, 0x0070C7DE), its slot 0x19C answers true (`can_glow`, which
+/// the host answers by the object's kind) and it is not dead (`CCObject::ForScript_IsDead` 0x00695300, [`crate::World::is_dead`]);
+/// else the selected target (`g_selectedTarget`), as it stands, whether its object is there or not (0x0070C80D .. 0x0070C815);
+/// else the controlled creature where its object is there (`GetControlledCreature` 0x00694990); else none (-1).
 pub fn get_targeting_start_object_id(
-    pending_alive_selectable: Option<u32>,
+    world: &crate::World,
+    pending: Option<u32>,
     selected: Option<u32>,
-    controlled: Option<u32>,
+    can_glow: impl FnOnce(u32, &crate::Object) -> bool,
 ) -> Option<u32> {
-    pending_alive_selectable.or(selected).or(controlled)
+    let live_pending = pending.filter(|&id| world.get(id).is_some_and(|o| can_glow(id, o)) && !world.is_dead(id));
+    let controlled = Some(crate::party::controlled(world)).filter(|&id| world.get(id).is_some());
+    live_pending.or(selected).or(controlled)
 }
 
 #[cfg(test)]
@@ -165,6 +170,129 @@ mod tests {
         assert_eq!(step_sorted_target(&cs, r, Some(2), -1), Some(2));
         assert_eq!(step_sorted_target(&cs, r, None, 1), Some(2));
         assert_eq!(step_sorted_target(&[], r, None, 1), None);
+    }
+
+    /// A world with the hero controlled and alive, and a living creature `pending` beside it.
+    fn targeting_world() -> (crate::World, u32, u32) {
+        use crate::world::ObjectType;
+        let mut w = crate::World::default();
+        let hero = w.hero();
+        w.party_state.selection = vec![hero];
+        w.set_dead_for_test(hero, false);
+        let pending = w.add(ObjectType::Creature, "p", "p", 0, Vec3::ZERO);
+        w.set_dead_for_test(pending, false);
+        (w, hero, pending)
+    }
+
+    /// 0x0070C7DE .. 0x0070C808: a pending target that is there, glows and is alive is the start, ahead of the selected
+    /// target and the controlled creature; its slot 0x19C is asked of it with its own id and object.
+    #[test]
+    fn get_targeting_start_object_id_0x0070c7d0_takes_a_live_glowing_pending_target_first() {
+        let (w, _, pending) = targeting_world();
+        let mut asked = None;
+        let start = get_targeting_start_object_id(&w, Some(pending), Some(77), |id, o| {
+            asked = Some((id, o.tag.clone()));
+            true
+        });
+        assert_eq!(start, Some(pending));
+        assert_eq!(asked, Some((pending, "p".to_string())));
+    }
+
+    /// 0x0070C7FB .. 0x0070C802 (`ForScript_IsDead` 0x00695300: health at or below 0): a dead pending target, glowing or
+    /// not, is passed over for the selected target.
+    #[test]
+    fn get_targeting_start_object_id_0x0070c7d0_passes_over_a_dead_pending_target() {
+        let (mut w, _, pending) = targeting_world();
+        w.set_dead_for_test(pending, true);
+        assert_eq!(
+            get_targeting_start_object_id(&w, Some(pending), Some(77), |_, _| true),
+            Some(77)
+        );
+    }
+
+    /// 0x0070C7F3 .. 0x0070C7F7: a living pending target whose slot 0x19C answers false is passed over.
+    #[test]
+    fn get_targeting_start_object_id_0x0070c7d0_passes_over_a_pending_target_that_cannot_glow() {
+        let (w, _, pending) = targeting_world();
+        assert_eq!(
+            get_targeting_start_object_id(&w, Some(pending), Some(77), |_, _| false),
+            Some(77)
+        );
+    }
+
+    /// 0x0070C7E5 .. 0x0070C7E7: no pending target (-1), or one whose object is gone, is passed over, and slot 0x19C is
+    /// not asked of it.
+    #[test]
+    fn get_targeting_start_object_id_0x0070c7d0_passes_over_a_missing_or_gone_pending_target() {
+        /// Fixture: an id no object has.
+        const GONE: u32 = 0x7FFF_0000;
+        let (w, _, _) = targeting_world();
+        let mut asked = false;
+        assert_eq!(
+            get_targeting_start_object_id(&w, Some(GONE), Some(77), |_, _| {
+                asked = true;
+                true
+            }),
+            Some(77)
+        );
+        assert!(!asked, "a gone object's slot 0x19C is not called");
+        assert_eq!(get_targeting_start_object_id(&w, None, Some(77), |_, _| true), Some(77));
+    }
+
+    /// 0x0070C80D .. 0x0070C815: the selected target is the start whenever it is not -1, its object there or not, alive
+    /// or dead, and ahead of the controlled creature.
+    #[test]
+    fn get_targeting_start_object_id_0x0070c7d0_returns_the_selected_target_unchecked() {
+        /// Fixture: an id no object has.
+        const GONE: u32 = 0x7FFF_0000;
+        let (mut w, hero, pending) = targeting_world();
+        assert_eq!(
+            get_targeting_start_object_id(&w, None, Some(GONE), |_, _| true),
+            Some(GONE)
+        );
+        w.set_dead_for_test(pending, true);
+        assert_eq!(
+            get_targeting_start_object_id(&w, None, Some(pending), |_, _| false),
+            Some(pending)
+        );
+        assert_ne!(
+            get_targeting_start_object_id(&w, None, Some(pending), |_, _| true),
+            Some(hero)
+        );
+    }
+
+    /// 0x0070C817 .. 0x0070C829: with no pending or selected target, the controlled creature is the start, dead or alive
+    /// and whatever its glow.
+    #[test]
+    fn get_targeting_start_object_id_0x0070c7d0_falls_back_to_the_controlled_creature() {
+        let (mut w, hero, _) = targeting_world();
+        assert_eq!(get_targeting_start_object_id(&w, None, None, |_, _| false), Some(hero));
+        w.set_dead_for_test(hero, true);
+        assert_eq!(get_targeting_start_object_id(&w, None, None, |_, _| false), Some(hero));
+    }
+
+    /// 0x0070C81E .. 0x0070C82E: with nobody controlled (or the controlled creature's object gone) and nothing pending or
+    /// selected, the start is none (-1).
+    #[test]
+    fn get_targeting_start_object_id_0x0070c7d0_is_none_with_nobody_controlled() {
+        let (mut w, _, pending) = targeting_world();
+        w.party_state.selection.clear();
+        assert_eq!(get_targeting_start_object_id(&w, None, None, |_, _| true), None);
+        w.set_dead_for_test(pending, true);
+        assert_eq!(
+            get_targeting_start_object_id(&w, Some(pending), None, |_, _| true),
+            None
+        );
+    }
+
+    /// The function only reads: the world's selection and the controlled creature are as they were.
+    #[test]
+    fn get_targeting_start_object_id_0x0070c7d0_changes_nothing() {
+        let (w, hero, pending) = targeting_world();
+        let before = w.party_state.selection.clone();
+        get_targeting_start_object_id(&w, Some(pending), Some(77), |_, _| true);
+        assert_eq!(w.party_state.selection, before);
+        assert_eq!(crate::party::controlled(&w), hero);
     }
 
     /// Far, off-screen or unselectable objects are never offered; a usable object is not a creature.
