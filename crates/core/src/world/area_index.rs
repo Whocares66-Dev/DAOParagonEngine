@@ -5,20 +5,29 @@
 use crate::math::Vec3;
 use std::collections::HashMap;
 
-/// The first index whose object's X is not below `x` (`CCArea::FindObjectIndexByX` 0x0067CD00: a binary search over the list at
-/// +0x690, an object missing from the world ends it with none). `None` when every object is below `x`, or the list is empty.
+/// The first index whose object's X is not below `x` (`CCArea::FindObjectIndexByX` 0x0067CD00): a binary search over the list
+/// at +0x690 between 0 and the last index, both inclusive, probing the middle `(lo + hi) / 2`. An object the probe finds missing
+/// from the world (`GetCCObjectById` 0x0067AE90 null, 0x0067CD70) ends it with none. An `x` at or below the probed X keeps
+/// that index as the upper end; an `x` above it, or one unordered with it (`TEST AH,0x41` / `JP` at 0x0067CD80), moves past
+/// it. `None` when the list is empty, or when every object is below `x` (the last one is compared, 0x0067CD34, and passed).
 pub fn find_index_by_x(ids: &[u32], x: f32, x_of: impl Fn(u32) -> Option<f32>) -> Option<usize> {
-    let (mut lo, mut hi) = (0usize, ids.len());
-    while lo < hi {
+    let last = ids.len().checked_sub(1)?; // an empty list: the upper end -1 is below 0, and lo != hi (0x0067CD92)
+    let (mut lo, mut hi) = (0usize, last);
+    loop {
+        if lo >= hi && lo != last {
+            return (lo == hi).then_some(lo); // 0x0067CD92
+        }
         let mid = (lo + hi) / 2;
         let ox = x_of(ids[mid])?;
-        if x > ox {
-            lo = mid + 1;
-        } else {
+        if x <= ox {
+            if mid == hi {
+                return Some(mid); // 0x0067CDB3
+            }
             hi = mid;
+        } else {
+            lo = mid + 1; // 0x0067CD8D
         }
     }
-    (lo < ids.len()).then_some(lo)
 }
 
 /// An object whose X changed put back in order (`CCArea::ResortObjectByX` 0x0067F660): it moves one step at a time toward its place,
@@ -452,6 +461,57 @@ mod tests {
 
     fn xs(table: &[(u32, f32)]) -> impl Fn(u32) -> Option<f32> + '_ {
         move |id| table.iter().find(|(i, _)| *i == id).map(|(_, x)| *x)
+    }
+
+    /// 0x0067CD7C..0x0067CD89: an X equal to `x` holds the upper end, so of several at `x` the first listed is found.
+    #[test]
+    fn find_object_index_by_x_0x0067cd00_finds_the_first_of_equal_x() {
+        let table = [(1, 0.0), (2, 2.0), (3, 2.0), (4, 2.0), (5, 3.0)];
+        let ids = [1, 2, 3, 4, 5];
+        assert_eq!(find_index_by_x(&ids, 2.0, xs(&table)), Some(1));
+        assert_eq!(find_index_by_x(&ids, 3.0, xs(&table)), Some(4));
+    }
+
+    /// An `x` below every X answers the start; one between two X answers the greater one's index.
+    #[test]
+    fn find_object_index_by_x_0x0067cd00_answers_the_first_not_below() {
+        let table = [(1, 0.0), (2, 1.0), (3, 2.0), (4, 3.0)];
+        let ids = [1, 2, 3, 4];
+        assert_eq!(find_index_by_x(&ids, -5.0, xs(&table)), Some(0));
+        assert_eq!(find_index_by_x(&ids, 1.5, xs(&table)), Some(2));
+        assert_eq!(find_index_by_x(&ids, 2.5, xs(&table)), Some(3));
+    }
+
+    /// 0x0067CD92: every X below `x` answers none, not the list's length.
+    #[test]
+    fn find_object_index_by_x_0x0067cd00_every_x_below_answers_none() {
+        let table = [(1, 0.0), (2, 1.0), (3, 2.0)];
+        assert_eq!(find_index_by_x(&[1, 2, 3], 2.5, xs(&table)), None);
+    }
+
+    /// An empty list (count 0, upper end -1) answers none.
+    #[test]
+    fn find_object_index_by_x_0x0067cd00_an_empty_list_answers_none() {
+        assert_eq!(find_index_by_x(&[], 0.0, xs(&[])), None);
+    }
+
+    /// `GetCCObjectById` null at 0x0067CD70: a missing object the search probes ends it with none, even where the answer
+    /// lies elsewhere; one it never probes changes nothing. The first probe is (0 + last) / 2.
+    #[test]
+    fn find_object_index_by_x_0x0067cd00_a_probed_missing_object_answers_none() {
+        let table = [(1, 0.0), (3, 2.0)];
+        assert_eq!(find_index_by_x(&[1, 2, 3], -1.0, xs(&table)), None);
+        // Of two, the first probe is index 0: the missing second is never reached.
+        assert_eq!(find_index_by_x(&[1, 2], -1.0, xs(&table)), Some(0));
+    }
+
+    /// 0x0067CD34: a one-object list compares its object: index 0 where its X is not below `x`, none where it is.
+    #[test]
+    fn find_object_index_by_x_0x0067cd00_compares_a_lone_object() {
+        let table = [(1, 1.0)];
+        assert_eq!(find_index_by_x(&[1], 1.0, xs(&table)), Some(0));
+        assert_eq!(find_index_by_x(&[1], 0.5, xs(&table)), Some(0));
+        assert_eq!(find_index_by_x(&[1], 1.5, xs(&table)), None);
     }
 
     // The X-sorted list is what spatial queries binary-search: resorting one moved object keeps it sorted.
