@@ -232,6 +232,23 @@ pub fn choose_line(
     (roll <= p).then_some(line)
 }
 
+/// The sound-set entry `ForScript_PlaySoundSet` forces: COMBAT DEATH, 18 (`CMP dword ptr [ESP + 0x8c], 0x12` at
+/// 0x006B5774, the force byte set at 0x006B578C).
+pub const SOUND_SET_COMBAT_DEATH: i32 = 18;
+
+/// `ScriptBackend::ForScript_PlaySoundSet` (0x006B5740) before its tables: entry [`SOUND_SET_COMBAT_DEATH`] is forced
+/// whatever `force` says (0x006B578C); an unforced line returns while the creature's model plays a voice (0x006B57B6),
+/// and any line where the creature's set (+0x96C) is empty (its length +0x980, 0x006B57BC), before any table is read or
+/// any draw made. Answers the force the line goes on with ([`choose_line`], then `PlaySoundSetVoice`'s, 0x006B5AB3), or
+/// `None` where it stops.
+pub fn for_script_play_sound_set_gate(entry: i32, force: bool, voice_playing: bool, set: &str) -> Option<bool> {
+    let forced = force || entry == SOUND_SET_COMBAT_DEATH;
+    if (!forced && voice_playing) || set.is_empty() {
+        return None;
+    }
+    Some(forced)
+}
+
 /// `SetSoundSet`'s test (0x006BD1EB) of what `LoadSoundSet` gave: the creature's flag (+0x969) is raised only for a property
 /// found and equal to 1; none found (no project, no such group property: 0x005B80F3 not taken) or any other value is not.
 pub fn disables_2da_probabilities(property: Option<i32>) -> bool {
@@ -900,6 +917,232 @@ mod tests {
         t.type_probability = Some(f32::NAN);
         assert_eq!(choose_line(&mut bags, &mut r, "ss_x", 1, &t), None);
         assert_eq!(r, before);
+    }
+
+    /// Plays `t` (an entry of one line, 100) many times, asserting each plays exactly when the roll the exe draws,
+    /// `(RandomBelow(100) + 1) / 100` (0x006B5A78..0x006B5A9B), is not above `p` (0x006B5AAA), one roll drawn each.
+    fn plays_exactly_at_or_below(t: &EntryTables, p: f32) {
+        let (mut bags, mut r) = (holding(&["ss_x"]), Randoms::default());
+        let (mut played, mut refused) = (0, 0);
+        for _ in 0..300 {
+            let mut model = r;
+            let roll = (model.random_below(100) + 1) as f32 / 100.0;
+            let got = choose_line(&mut bags, &mut r, "ss_x", 1, t);
+            assert_eq!(got, (roll <= p).then_some(100), "roll {roll} against {p}");
+            assert_eq!(r, model, "one roll drawn");
+            if got.is_some() {
+                played += 1;
+            } else {
+                refused += 1;
+            }
+        }
+        assert!(played > 0 && refused > 0, "both sides of the roll seen");
+    }
+
+    /// 0x006B5774 / 0x006B578C: entry 18 is forced whatever the caller's force; any other keeps the caller's.
+    #[test]
+    fn for_script_play_sound_set_0x006b5740_forces_combat_death() {
+        assert_eq!(
+            for_script_play_sound_set_gate(SOUND_SET_COMBAT_DEATH, false, false, "ss_x"),
+            Some(true)
+        );
+        assert_eq!(
+            for_script_play_sound_set_gate(SOUND_SET_COMBAT_DEATH, false, true, "ss_x"),
+            Some(true),
+            "forced, so the voice playing does not stop it"
+        );
+        assert_eq!(for_script_play_sound_set_gate(5, false, false, "ss_x"), Some(false));
+        assert_eq!(for_script_play_sound_set_gate(5, true, false, "ss_x"), Some(true));
+    }
+
+    /// 0x006B579F..0x006B57B6: an unforced line stops while the creature's voice plays; a forced one goes on.
+    #[test]
+    fn for_script_play_sound_set_0x006b5740_an_unforced_line_waits_for_the_voice() {
+        assert_eq!(for_script_play_sound_set_gate(5, false, true, "ss_x"), None);
+        assert_eq!(for_script_play_sound_set_gate(5, true, true, "ss_x"), Some(true));
+        assert_eq!(for_script_play_sound_set_gate(5, false, false, "ss_x"), Some(false));
+    }
+
+    /// 0x006B57BC: a creature with no set stops, forced or not.
+    #[test]
+    fn for_script_play_sound_set_0x006b5740_no_set_stops() {
+        for (entry, force) in [(5, false), (5, true), (SOUND_SET_COMBAT_DEATH, false)] {
+            assert_eq!(for_script_play_sound_set_gate(entry, force, false, ""), None);
+        }
+    }
+
+    /// 0x006B5860: a Count of 0 or below (a missing one reads 0) plays nothing and draws nothing, rows or no rows.
+    #[test]
+    fn for_script_play_sound_set_0x006b5740_no_count_plays_nothing() {
+        let (mut bags, mut r) = (holding(&["ss_x"]), Randoms::default());
+        bags.add_sound_set_entries("ss_x", 1, &[7, 8]);
+        let before = r;
+        let mut t = tables(2);
+        for count in [0, -1] {
+            t.count = count;
+            assert_eq!(choose_line(&mut bags, &mut r, "ss_x", 1, &t), None);
+        }
+        assert_eq!(choose_line(&mut bags, &mut r, "ss_x", 1, &tables(0)), None);
+        assert_eq!(r, before, "nothing drawn");
+        drain_expecting(&mut bags, &mut r, "ss_x", 1, &[7, 8]);
+    }
+
+    /// 0x006B58A1: row entry*100 with no StrID (or no sse_ table) plays nothing and draws nothing, a Count above 1 and
+    /// a bag ready included: the bag is not drawn.
+    #[test]
+    fn for_script_play_sound_set_0x006b5740_no_first_row_plays_nothing() {
+        let (mut bags, mut r) = (holding(&["ss_x"]), Randoms::default());
+        bags.add_sound_set_entries("ss_x", 1, &[7, 8]);
+        let before = r;
+        for count in [1, 3] {
+            let mut t = tables(count);
+            t.lines[0] = None;
+            assert_eq!(choose_line(&mut bags, &mut r, "ss_x", 1, &t), None);
+            t.lines.clear();
+            assert_eq!(choose_line(&mut bags, &mut r, "ss_x", 1, &t), None);
+        }
+        assert_eq!(r, before, "nothing drawn");
+        drain_expecting(&mut bags, &mut r, "ss_x", 1, &[7, 8]);
+    }
+
+    /// 0x006B58AC / 0x006B5982: a Count of 1 plays row entry*100's StrID without the bag; a StrID below 1 plays nothing
+    /// and draws no roll.
+    #[test]
+    fn for_script_play_sound_set_0x006b5740_one_line_plays_its_row_without_the_bag() {
+        let (mut bags, mut r) = (holding(&["ss_x"]), Randoms::default());
+        bags.add_sound_set_entries("ss_x", 1, &[7]);
+        assert_eq!(choose_line(&mut bags, &mut r, "ss_x", 1, &tables(1)), Some(100));
+        let mut t = tables(1);
+        for strid in [0, -3] {
+            t.lines[0] = Some(strid);
+            let before = r;
+            assert_eq!(choose_line(&mut bags, &mut r, "ss_x", 1, &t), None);
+            assert_eq!(r, before, "no roll");
+        }
+        drain_expecting(&mut bags, &mut r, "ss_x", 1, &[7]);
+    }
+
+    /// 0x006B58BB / 0x006B58C6: with a Count above 1 the bag's line plays, not the rows', and no refill is asked.
+    #[test]
+    fn for_script_play_sound_set_0x006b5740_several_lines_play_the_bags() {
+        let (mut bags, mut r) = (holding(&["ss_x"]), Randoms::default());
+        bags.add_sound_set_entries("ss_x", 1, &[7, 8]);
+        let mut model = r;
+        let mut left = vec![7, 8];
+        let first = left.remove(model.crt_rand() as usize % 2);
+        assert_eq!(choose_line(&mut bags, &mut r, "ss_x", 1, &tables(3)), Some(first));
+        assert_eq!(choose_line(&mut bags, &mut r, "ss_x", 1, &tables(3)), Some(left[0]));
+    }
+
+    /// 0x006B58F0..0x006B5987: the bag is refilled from the rows only where every one of the Count rows has a StrID;
+    /// a row missing leaves no bag and plays nothing. A bag's line below 1 is drawn again after the refill call, which
+    /// leaves a bag that is there as it is (0x005B8970).
+    #[test]
+    fn for_script_play_sound_set_0x006b5740_refills_only_from_every_row() {
+        let (mut bags, mut r) = (holding(&["ss_x"]), Randoms::default());
+        let mut t = tables(3);
+        t.lines[2] = None;
+        let before = r;
+        assert_eq!(choose_line(&mut bags, &mut r, "ss_x", 1, &t), None);
+        assert_eq!(r, before, "no bag made: nothing drawn");
+        let line = choose_line(&mut bags, &mut r, "ss_x", 1, &tables(3)).expect("every row: refilled");
+        assert!((100..103).contains(&line));
+
+        bags.add_sound_set_entries("ss_x", 2, &[0, 0]);
+        assert_eq!(
+            choose_line(&mut bags, &mut r, "ss_x", 2, &tables(3)),
+            None,
+            "0, then the kept bag's 0"
+        );
+        // The bag is empty now: dropped, refilled from the rows (none is the last played 0) and drawn.
+        let line = choose_line(&mut bags, &mut r, "ss_x", 2, &tables(3)).expect("refilled");
+        assert!((100..103).contains(&line));
+    }
+
+    /// 0x006B59A6 / 0x006B5A66: an override other than 0 is the probability, over the tables and the creature's flag;
+    /// at or below 0 it plays nothing and draws no roll.
+    #[test]
+    fn for_script_play_sound_set_0x006b5740_an_override_is_the_probability() {
+        let mut t = tables(1);
+        t.override_probability = 0.4;
+        t.type_probability = Some(1.0);
+        t.ignores_probabilities = true;
+        plays_exactly_at_or_below(&t, 0.4);
+        let (mut bags, mut r) = (holding(&["ss_x"]), Randoms::default());
+        let before = r;
+        for p in [-0.5, -1.0] {
+            t.override_probability = p;
+            assert_eq!(choose_line(&mut bags, &mut r, "ss_x", 1, &t), None);
+        }
+        assert_eq!(r, before, "no roll");
+    }
+
+    /// 0x006B59B7 / 0x006B5ACB: with an override of 0, the creature that ignores probabilities plays at 1 whatever the
+    /// tables say, a roll still drawn.
+    #[test]
+    fn for_script_play_sound_set_0x006b5740_the_flag_plays_at_one() {
+        let (mut bags, mut r) = (holding(&["ss_x"]), Randoms::default());
+        let mut t = tables(1);
+        t.override_probability = 0.0;
+        t.ignores_probabilities = true;
+        for type_probability in [None, Some(0.0), Some(-1.0)] {
+            t.type_probability = type_probability;
+            let mut model = r;
+            model.random_below(100);
+            assert_eq!(choose_line(&mut bags, &mut r, "ss_x", 1, &t), Some(100));
+            assert_eq!(r, model, "one roll drawn");
+        }
+    }
+
+    /// 0x006B59E8..0x006B5A5F: with an override of 0 and the flag clear, the probability is ss_types' (0 where missing:
+    /// nothing plays, no roll), times the modifier at row Count where BUseProbablityModifier is above 0 (a missing
+    /// modifier leaves it); a product at or below 0 plays nothing.
+    #[test]
+    fn for_script_play_sound_set_0x006b5740_the_tables_probability() {
+        let mut t = tables(1);
+        t.override_probability = 0.0;
+        t.type_probability = Some(0.5);
+        t.use_modifier = 0;
+        t.modifier = Some(0.0);
+        plays_exactly_at_or_below(&t, 0.5);
+        t.use_modifier = 1;
+        t.type_probability = Some(0.25);
+        t.modifier = Some(2.0);
+        plays_exactly_at_or_below(&t, 0.5);
+        t.modifier = None;
+        t.type_probability = Some(0.3);
+        plays_exactly_at_or_below(&t, 0.3);
+
+        let (mut bags, mut r) = (holding(&["ss_x"]), Randoms::default());
+        let before = r;
+        t.type_probability = None;
+        assert_eq!(choose_line(&mut bags, &mut r, "ss_x", 1, &t), None);
+        t.type_probability = Some(0.5);
+        t.modifier = Some(-1.0);
+        assert_eq!(choose_line(&mut bags, &mut r, "ss_x", 1, &t), None);
+        t.modifier = Some(0.0);
+        assert_eq!(choose_line(&mut bags, &mut r, "ss_x", 1, &t), None);
+        assert_eq!(r, before, "no roll");
+    }
+
+    /// 0x006B5A78..0x006B5AC4: the line plays when (RandomBelow(100) + 1) / 100 is not above the probability, one draw
+    /// of the shared generator; a probability of 1 always plays, one of 0.01 only on the lowest roll.
+    #[test]
+    fn for_script_play_sound_set_0x006b5740_the_roll() {
+        let mut t = tables(1);
+        t.override_probability = 0.37;
+        plays_exactly_at_or_below(&t, 0.37);
+        let (mut bags, mut r) = (holding(&["ss_x"]), Randoms::default());
+        t.override_probability = 0.01;
+        for _ in 0..300 {
+            let mut model = r;
+            let low = model.random_below(100) == 0;
+            assert_eq!(choose_line(&mut bags, &mut r, "ss_x", 1, &t).is_some(), low);
+        }
+        t.override_probability = 1.0;
+        for _ in 0..50 {
+            assert_eq!(choose_line(&mut bags, &mut r, "ss_x", 1, &t), Some(100));
+        }
     }
 
     /// 0x0069FED3 (`BuildVoiceOverName` 0x007F2B70): `_f` where the leader is a woman and that event exists, else `_m`.

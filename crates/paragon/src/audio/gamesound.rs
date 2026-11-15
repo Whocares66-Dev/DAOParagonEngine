@@ -189,11 +189,9 @@ fn sound_set_line(
     entry: i32,
     probability: f32,
 ) -> Option<(String, u32)> {
-    // The creature's own set (+0x96C: its template's, SetSoundSet's or a save's; paragon-core's creature.rs).
+    // The creature's own set (+0x96C: its template's, SetSoundSet's or a save's; paragon-core's creature.rs), not empty
+    // (`for_script_play_sound_set_gate`).
     let set = paragon_core::sound_set(world, creature).trim().to_ascii_lowercase();
-    if set.is_empty() {
-        return None;
-    }
     let count = install.table_number(&format!("sst_{set}.gda"), entry, "Count").ok()? as i32;
     let strid = |row: i32| {
         install
@@ -222,9 +220,6 @@ fn sound_set_line(
     let strref = paragon_core::sound_set::choose_line(bags, &mut world.random, &set, entry, &tables)?;
     Some((set, strref as u32))
 }
-
-/// The sound-set entry `ForScript_PlaySoundSet` forces: COMBAT DEATH, 18 (`CMP dword ptr [ESP + 0x8c], 0x12` at 0x006B5774, the force byte set at 0x006B578C).
-const SOUND_SET_COMBAT_DEATH: i32 = 18;
 
 /// The group of a sound set's project whose properties `SetSoundSet` reads, and the property (0x00B10670 is the name's
 /// string; DAOLib dev/AUDIO.md, "0x006BD0E0 in full").
@@ -516,16 +511,20 @@ fn script_requests(
                 // The object is the backend's own `this`, so the line is drawn whether or not it is in the scene or
                 // within earshot; what follows the draw (0x006B58BB bag draw, 0x006B5A78 roll) is playback alone.
                 let found = creatures.iter().find(|(_, o, _)| o.0 == creature);
-                // ForScript_PlaySoundSet (0x006B5740) returns before any table read or draw when the creature's voice is
-                // playing, unless forced: its argument or entry 18 (COMBAT DEATH, 0x006B578A). A forced line replaces the
-                // slot's voice, as a new one always does.
-                if let Some((entity, _, _)) = found {
+                // The creature's model's voice (0x006B579D, `IsVoicePlaying` 0x00A5C9E0): none tested where it has no
+                // model in the scene. A forced line replaces the slot's voice, as a new one always does.
+                let voice_playing = found.is_some_and(|(entity, _, _)| {
                     let creature_voice = crate::audio::VoiceSlot::Bark(entity);
-                    if !(force || entry == SOUND_SET_COMBAT_DEATH) && barking.iter().any(|s| s.0 == creature_voice) {
-                        // 0x006B57A7
-                        continue;
-                    }
-                }
+                    barking.iter().any(|s| s.0 == creature_voice)
+                });
+                let Some(forced) = paragon_core::sound_set::for_script_play_sound_set_gate(
+                    entry,
+                    force,
+                    voice_playing,
+                    paragon_core::sound_set(&world.0, creature),
+                ) else {
+                    continue;
+                };
                 // `BuildVoiceOverName` (0x007F2B70, called by `PlaySoundSetVoice` 0x0069FE50) asks the party leader's gender.
                 // PlaySoundSetVoice's CALL to BuildVoiceOverName, 0x0069FED3.
                 let female = paragon_core::conversation::playing::voice_female(&world.0);
@@ -549,7 +548,6 @@ fn script_requests(
                 // `PlaySoundSetVoice` (0x0069FE50), forced (entry 18's included): the creature's voice stopped with its
                 // face's fade cut where its model has one (`HasVoice` 0x00A5C9D0, which the slot's stop answers: nothing of
                 // it, nothing stopped). Unforced, the voice is replaced only by a line that plays, as a `Speak` does.
-                let forced = force || entry == SOUND_SET_COMBAT_DEATH;
                 // The voice takes the reverb preset name the creature's body emitter holds (+0x870, pushed at 0x0069FF3F).
                 let emitter_reverb = emitters.as_ref().map_or("", |e| e.body_reverb_preset(entity));
                 let voice = paragon_core::sound_set::play_sound_set_voice(
