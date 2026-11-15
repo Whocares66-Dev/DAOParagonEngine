@@ -569,12 +569,42 @@ fn set_position_0x0065563e_a_found_safe_spot_resets_the_creature_before_it_is_pl
     let mut w = World::default();
     let area = area_with(&mut w);
     let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::new(2.0, 2.0, 0.0));
+    let partner = w.add(ObjectType::Creature, "p", "p", area, Vec3::new(3.0, 2.0, 0.0));
+    // The two bound to each other, both rates running; the creature's link names its partner.
+    for (owner, other) in [(c, partner), (partner, c)] {
+        let record = w.sync_align_mut(owner).record_mut();
+        record.creature = Some(other);
+        record.rate = 1.0;
+    }
+    w.sync_align_mut(c).partner = Some(partner);
     set_position(&mut w, &Terrain { finds: false }, c, Vec3::new(9.0, 9.0, 0.0), true);
     assert_eq!(w.get(c).unwrap().position, Vec3::new(2.0, 2.0, 0.0));
     assert!(w.root_motion_resets.is_empty());
+    assert!(w.sync_rate_runs(c) && w.sync_rate_runs(partner));
     set_position(&mut w, &Terrain { finds: true }, c, Vec3::new(9.0, 9.0, 0.0), true);
     assert_eq!(w.get(c).unwrap().position, Vec3::new(1.0, 1.0, 7.0));
     assert_eq!(w.root_motion_resets, [c]);
+    assert!(!w.sync_rate_runs(c) && !w.sync_rate_runs(partner));
+}
+
+/// The plain form lets go of nothing: a creature's sync-align rate and its partner's run on after a plain move (0x00655698
+/// is reached without 0x00655656 or 0x0065565D).
+#[test]
+fn set_position_0x00655698_a_plain_move_keeps_the_sync_rates() {
+    let mut w = World::default();
+    let area = area_with(&mut w);
+    let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::new(2.0, 2.0, 0.0));
+    let partner = w.add(ObjectType::Creature, "p", "p", area, Vec3::new(3.0, 2.0, 0.0));
+    for (owner, other) in [(c, partner), (partner, c)] {
+        let record = w.sync_align_mut(owner).record_mut();
+        record.creature = Some(other);
+        record.rate = 1.0;
+    }
+    w.sync_align_mut(c).partner = Some(partner);
+    set_position(&mut w, &Terrain { finds: true }, c, Vec3::new(9.0, 9.0, 0.0), false);
+    assert_eq!(w.get(c).unwrap().position, Vec3::new(9.0, 9.0, 7.0));
+    assert!(w.sync_rate_runs(c) && w.sync_rate_runs(partner));
+    assert!(w.root_motion_resets.is_empty());
 }
 
 /// Ground at 7 m, a crate 2 m square about (5, 0) that a capsule inside overlaps, and a snap's search (reachable 0,
