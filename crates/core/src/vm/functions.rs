@@ -9537,9 +9537,19 @@ mod script_command_tests {
         use crate::ObjectType;
         use crate::Value::Object as O;
         use crate::script_commands::{
-            EVENT as EVENT_COMMAND, GET_EVENT_CREATOR, GET_EVENT_TARGET, GET_EVENT_TYPE, HANDLE_EVENT,
+            EVENT as EVENT_COMMAND, GET_CURRENT_EVENT, GET_EVENT_CREATOR, GET_EVENT_TARGET, GET_EVENT_TYPE,
+            HANDLE_EVENT, PRINT_OBJECT,
         };
         use crate::test_support::call;
+
+        /// The one script the delivery test runs, by its name.
+        struct One(&'static str, Arc<Script>);
+
+        impl crate::vm::events::Scripts for One {
+            fn load(&mut self, name: &str) -> Option<Arc<Script>> {
+                (name == self.0).then(|| self.1.clone())
+            }
+        }
 
         /// Event() leaves the target -1 (OBJECT_INVALID); one stored on the event comes back as it is, an id that is no
         /// object too (StackPushObject of +0x28, 0x00659052, never looked up).
@@ -9598,7 +9608,7 @@ mod script_command_tests {
             let mut w = World::default();
             let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
             let creature = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
-            let mut scripts = Table([("t_core".to_owned(), Arc::new(reader))].into_iter().collect());
+            let mut scripts = One("t_core", Arc::new(reader));
             let mut machine = Machine::default();
             machine.caller = creature;
             let mut functions = Functions::new(&mut w);
