@@ -1102,10 +1102,10 @@ impl Playing {
         let has_look_at: Vec<bool> = self.actors.iter().map(|a| a.entity.is_some()).collect();
         let mapped: Vec<bool> = self.actors.iter().map(|a| a.object.is_some() && !a.figure).collect();
         let pose_clip: Vec<Option<f32>> = self.actors.iter().map(|a| a.pose.map(|p| p.length)).collect();
-        let bound_at: Vec<Option<paragon_core::math::Vec3>> = self
+        let bound_at: Vec<Option<(paragon_core::math::Vec3, CoreQuat)>> = self
             .actors
             .iter()
-            .map(|a| a.bound_at.map(|b| b.translation.core()))
+            .map(|a| a.bound_at.map(|b| (b.translation.core(), b.rotation.core())))
             .collect();
         let host = StepHost {
             name: &self.name,

@@ -790,6 +790,52 @@ mod tests {
         );
     }
 
+    /// `ActionLinkToActor::Update` (0x007D3CF0): a row whose `AttachNode` cell is empty leaves the node's name empty
+    /// (0x007D3D83..0x007D3DAA), and an empty name takes the target's default node (virtual +0x68, 0x007D3DF3); the row
+    /// asked for is the link's NodeID.
+    #[test]
+    fn action_link_to_actor_update_0x007d3cf0_an_empty_attach_node_is_the_default_node() {
+        let target = 1u32;
+        let bone = 2u32;
+        let mut asked = None;
+        assert_eq!(
+            link_node(
+                &link_of(NODE_ID, false),
+                target,
+                [bone],
+                |_| None,
+                |_, _: &str| true,
+                |row| {
+                    asked = Some(row);
+                    String::new()
+                }
+            ),
+            Some(target)
+        );
+        assert_eq!(asked, Some(NODE_ID), "the row read is the link's NodeID");
+    }
+
+    /// `ActionLinkToActor::Update` (0x007D3CF0): NodeID -1 reads no table (0x007D3D29) and is the target's default node,
+    /// even for a crust link.
+    #[test]
+    fn action_link_to_actor_update_0x007d3cf0_node_minus_one_is_the_default_node() {
+        let target = 1u32;
+        let bone = 2u32;
+        for crust in [false, true] {
+            assert_eq!(
+                link_node(
+                    &link_of(DEFAULT_NODE, crust),
+                    target,
+                    [bone],
+                    |_| Some(DEFAULT_NODE),
+                    |_, _: &str| true,
+                    |_| panic!("no row is read for NodeID -1")
+                ),
+                Some(target)
+            );
+        }
+    }
+
     /// `Object::AttachToObjectNode` (0x0054D860): the dependency on the same node of the same target is kept (0x0054D950), and
     /// the model's emitters keep their motion frames (0x0054DA2C skips `UpdateMotionFrames`).
     #[test]

@@ -254,8 +254,8 @@ pub struct Ctx<'a> {
     pub mapped: &'a [bool],
     /// Each actor's pose clip's length, none with no pose clip.
     pub pose_clip: &'a [Option<f32>],
-    /// Where each actor's creature stood when it was bound, none for one not bound.
-    pub bound_at: &'a [Option<Vec3>],
+    /// Where and how each actor's creature stood when it was bound, none for one not bound.
+    pub bound_at: &'a [Option<(Vec3, Quat)>],
     pub host: &'a dyn Host,
 }
 
@@ -685,6 +685,21 @@ pub fn shake(ctx: &Ctx, a: usize, n: usize, t: f32, state: &mut ActorState, play
     }
 }
 
+/// Where an actor stands and how it is turned, as its model's place and orientation read them (`Actor::GetPosition`
+/// 0x007CDD30 under `GetStageLocalPosition` 0x007CF640, and `GetStageLocalOrientation` 0x007CF6F0): what a track or an action
+/// last set, else a bound creature's place and turn when it was bound, else where its origin drew a figure (the stage's
+/// place and turn of its origin).
+fn standing(ctx: &Ctx, a: usize, state: &ActorState) -> (Vec3, Quat) {
+    let (s, q) = ctx.stage;
+    let actor = &ctx.actors[a];
+    let bound = ctx.bound_at[a];
+    let drawn = (s + q.rotate(actor.origin_position), q * actor.origin_orientation);
+    (
+        state.position.or(bound.map(|b| b.0)).unwrap_or(drawn.0),
+        state.orientation.or(bound.map(|b| b.1)).unwrap_or(drawn.1),
+    )
+}
+
 /// An action's `Update` at a time, for what it does to its actor's state and the player's.
 pub fn update_action(ctx: &Ctx, a: usize, n: usize, t: f32, state: &mut ActorState, player: &mut PlayerState) {
     let actor = &ctx.actors[a];
@@ -708,10 +723,7 @@ pub fn update_action(ctx: &Ctx, a: usize, n: usize, t: f32, state: &mut ActorSta
         // (the place read by the CALL at 0x007D1294 and set back by the one at 0x007D12B2): one no track or place has set
         // yet is lifted from its own place, a bound creature's where it was bound, a figure's where its origin drew it.
         AUTO_ADJUST_HEIGHT => {
-            let standing = state
-                .position
-                .or(ctx.bound_at[a])
-                .unwrap_or(s + q.rotate(actor.origin_position));
+            let (standing, _) = standing(ctx, a, state);
             state.position = Some(standing + Vec3::Z * ctx.auto_lift);
             set_model_place(ctx, a, state); // AutoAdjustHeight's SetStagePlace CALL 0x007D12B2
         }
@@ -788,10 +800,12 @@ pub fn update_action(ctx: &Ctx, a: usize, n: usize, t: f32, state: &mut ActorSta
         // ActionLinkToActor::Update (0x007D3CF0): the model on the target's node, every live update until its length.
         LINK_TO_ACTOR => {
             if super::link_attached(x.start, x.stop, t - x.start) {
+                // The actor's place and turn as `GetStageLocalPosition` (0x007CF640) and `GetStageLocalOrientation`
+                // (0x007CF6F0) read them off its model: where it stands.
                 let offset = x.link_use_offset.then(|| {
-                    let world = state.position.unwrap_or(Vec3::ZERO);
+                    let (world, world_turn) = standing(ctx, a, state);
                     let local = super::get_stage_local_position(world, s, q);
-                    let turn = super::get_stage_local_orientation(state.orientation.unwrap_or(Quat::IDENTITY), q);
+                    let turn = super::get_stage_local_orientation(world_turn, q);
                     super::link_offset(local, turn, actor.origin_position, actor.origin_orientation)
                 });
                 state.link = Some(Link {
@@ -1003,12 +1017,161 @@ mod tests {
             has_look_at: &[false],
             mapped: &[true],
             pose_clip: &[None],
-            bound_at: &[Some(Vec3::new(4.0, 5.0, 6.0))],
+            bound_at: &[Some((Vec3::new(4.0, 5.0, 6.0), Quat::IDENTITY))],
             host: &host,
         };
         let (mut state, mut player) = (ActorState::default(), PlayerState::default());
         advance(&ctx, 0, 1.0, true, &[None], &mut state, &mut player);
         assert_eq!(state.position, Some(Vec3::new(4.0, 5.0, 6.25)));
+    }
+
+    /// Fixture: the id of a link's target actor.
+    const TARGET: i32 = 5;
+    /// Fixture: a link's `weaponparts.gda` row.
+    const ROW: i32 = 3;
+
+    fn link_action(use_offset: bool, start: f32, stop: f32) -> Action {
+        let mut x = action(ActionKind::LinkToActor, 60, start, stop);
+        x.actor = TARGET;
+        x.node = ROW;
+        x.link_use_offset = use_offset;
+        x
+    }
+
+    /// One actor's step at `t` on a stage, the actor bound where `bound` says.
+    fn run_on(actors: &[Actor], t: f32, stage: (Vec3, Quat), bound: Option<(Vec3, Quat)>) -> ActorState {
+        let host = Flat {
+            value: 2.0,
+            ground: None,
+        };
+        let ctx = Ctx {
+            actors,
+            stage,
+            henchman: None,
+            auto_lift: 0.0,
+            conversation: false,
+            incoming: Vec3::ZERO,
+            seeking: false,
+            fps: 30.0,
+            grid: None,
+            light_occlusion: false,
+            has_look_at: &[false],
+            mapped: &[bound.is_some()],
+            pose_clip: &[None],
+            bound_at: &[bound],
+            host: &host,
+        };
+        let (mut state, mut player) = (ActorState::default(), PlayerState::default());
+        advance(&ctx, 0, t, true, &[None], &mut state, &mut player);
+        state
+    }
+
+    fn near(a: Vec3, b: Vec3) -> bool {
+        (a - b).length() < 1e-4
+    }
+
+    fn same_turn(a: Quat, b: Quat) -> bool {
+        a.dot(b).abs() > 1.0 - 1e-4
+    }
+
+    /// `ActionLinkToActor::Update` (0x007D3CF0): each update inside the link's length attaches the model to the target's
+    /// node; the update at or past its length (`stop - start <= tLocal`, 0x007D4015) detaches it again, so nothing holds.
+    #[test]
+    fn action_link_to_actor_update_0x007d3cf0_holds_the_link_only_before_its_length() {
+        let actors = [actor(7, vec![link_action(false, 1.0, 3.0)])];
+        let at = |t| run_on(&actors, t, (Vec3::ZERO, Quat::IDENTITY), None).link;
+        let held = at(2.9).expect("inside its length the link holds");
+        assert_eq!((held.target, held.node, held.crust), (TARGET, ROW, false));
+        assert_eq!(at(1.0).map(|l| l.target), Some(TARGET), "from its first update");
+        assert_eq!(at(3.0), None, "the update at its length detaches it");
+        assert_eq!(at(0.5), None, "not before it starts");
+    }
+
+    /// 0x007D3D35: IsTargetCrust is carried to the node lookup, which then takes the target's crust hook of the id.
+    #[test]
+    fn action_link_to_actor_update_0x007d3cf0_carries_the_crust_flag() {
+        let mut x = link_action(false, 0.0, 2.0);
+        x.link_is_target_crust = true;
+        let actors = [actor(7, vec![x])];
+        let link = run_on(&actors, 1.0, (Vec3::ZERO, Quat::IDENTITY), None).link.unwrap();
+        assert!(link.crust);
+        assert_eq!(link.node, ROW);
+    }
+
+    /// 0x007D3FEF: without UseOffset the model is attached with no offset (virtual +0x28 given null, null), on its node.
+    #[test]
+    fn action_link_to_actor_update_0x007d3cf0_without_use_offset_gives_no_offset() {
+        let actors = [actor(
+            7,
+            vec![
+                action(ActionKind::MoveSpline, 10, 0.0, 2.0),
+                link_action(false, 0.0, 2.0),
+            ],
+        )];
+        let link = run_on(&actors, 1.0, (Vec3::new(3.0, 0.0, 0.0), Quat::IDENTITY), None)
+            .link
+            .unwrap();
+        assert_eq!(link.offset, None);
+    }
+
+    /// 0x007D3E20..0x007D3EE4: with UseOffset the offset is the actor's stage-local place less its origin's, turned back by
+    /// the origin's orientation, and its stage-local turn turned back the same way. A track's place there is the origin
+    /// plus the origin's turn of the curves, so the offset is the curves' values; the turn no track set is the one the
+    /// origin drew (stage x origin), so the offset's rotation is none.
+    #[test]
+    fn action_link_to_actor_update_0x007d3cf0_offset_is_the_place_from_the_origin() {
+        let quarter = Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
+        let mut a = actor(
+            7,
+            vec![
+                action(ActionKind::MoveSpline, 10, 0.0, 2.0),
+                link_action(true, 0.0, 2.0),
+            ],
+        );
+        a.origin_position = Vec3::new(1.0, 0.0, 0.0);
+        a.origin_orientation = quarter;
+        let stage = (Vec3::new(10.0, -4.0, 1.0), Quat::from_rotation_z(0.75));
+        let state = run_on(&[a], 1.0, stage, None);
+        let (p, o) = state.link.unwrap().offset.expect("UseOffset gives an offset");
+        assert!(near(p, Vec3::new(2.0, 2.0, 2.0)), "{p:?}");
+        assert!(same_turn(o, Quat::IDENTITY), "{o:?}");
+    }
+
+    /// GetStageLocalPosition (0x007CF640) and GetStageLocalOrientation (0x007CF6F0) read the actor where it stands: a figure
+    /// nothing has moved stands where its origin drew it, so its offset from the origin is none at all, whatever the stage.
+    #[test]
+    fn action_link_to_actor_update_0x007d3cf0_a_figure_unmoved_has_no_offset() {
+        let mut a = actor(7, vec![link_action(true, 0.0, 2.0)]);
+        a.origin_position = Vec3::new(1.0, 2.0, 0.0);
+        a.origin_orientation = Quat::from_rotation_z(0.5);
+        let stage = (Vec3::new(10.0, -4.0, 1.0), Quat::from_rotation_z(0.75));
+        let (p, o) = run_on(&[a], 1.0, stage, None).link.unwrap().offset.unwrap();
+        assert!(near(p, Vec3::ZERO), "{p:?}");
+        assert!(same_turn(o, Quat::IDENTITY), "{o:?}");
+    }
+
+    /// GetStageLocalPosition (0x007CF640) and GetStageLocalOrientation (0x007CF6F0) on a bound creature no track has moved:
+    /// its place and turn are where it stood when bound.
+    #[test]
+    fn action_link_to_actor_update_0x007d3cf0_a_bound_creature_offsets_from_where_it_stood() {
+        let quarter = Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
+        let actors = [actor(7, vec![link_action(true, 0.0, 2.0)])];
+        let bound = (Vec3::new(4.0, 5.0, 6.0), quarter);
+        let (p, o) = run_on(&actors, 1.0, (Vec3::ZERO, Quat::IDENTITY), Some(bound))
+            .link
+            .unwrap()
+            .offset
+            .unwrap();
+        assert!(near(p, bound.0), "{p:?}");
+        assert!(same_turn(o, quarter), "{o:?}");
+    }
+
+    /// 0x007D3D19: a target id that names no actor of the cut (`FindActorById` 0x007D0470 null) links nothing.
+    #[test]
+    fn action_link_to_actor_update_0x007d3cf0_a_target_not_in_the_cut_links_nothing() {
+        let ids = [7, TARGET];
+        assert_eq!(super::super::find_actor_by_id(&ids, TARGET), Some(1));
+        assert_eq!(super::super::find_actor_by_id(&ids, 9), None);
     }
 
     /// 0x007D11E8, 0x007D44C0, 0x007D1210 and the speak line's subtitle: the player's and the actor's plain marks.
