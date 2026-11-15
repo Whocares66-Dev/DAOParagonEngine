@@ -1688,6 +1688,10 @@ pub struct World {
     /// The dialogue mode's leave made, a second take having accepted a conversation (`Self::second_take`): the enter that
     /// follows is the mode's next and does not leave again.
     dialog_left: bool,
+    /// The dialogue mode being left (`GameModeDialog` +0x308: set as `Leave` 0x006910D0 begins, 0x006910FE, and cleared as it
+    /// ends, 0x006913BA), so over the hostiles' reactivation, the conversation's deletion and the walkers' release:
+    /// `GameModeDialog::IsParticipant` (0x0068CC30, [`World::is_participant`]) answers false for every object meanwhile.
+    dialog_leaving: bool,
     /// The LodManager's pass runs at the next update, not at the end of its third of a second: the exe sets its timer
     /// (`_g_lodManager_bandPassTimer`, 0x00C33B44) to -1 in `CCObject::SetActive(1)` (0x00698DD5), `CCParty::Add`
     /// (0x00637786), `AddNonPartyFollower` (0x00634378) and `GameMode::Enter` (0x00694B99). The host's pass clears it.
@@ -1983,6 +1987,7 @@ impl Default for World {
             keep_out: Default::default(),
             released_walkers: Vec::new(),
             dialog_left: false,
+            dialog_leaving: false,
             band_pass_due: false,
             stage_area: None,
             moving: Default::default(),
@@ -3315,10 +3320,12 @@ impl World {
         // Dialogue mode's leave (0x006910D0) lets the hostiles its enter deactivated go (ReactivateHostiles 0x0068F7A0), then
         // deletes the conversation (`leave`), the mode still 4.
         if old == GameMode::Dialog && !std::mem::take(&mut self.dialog_left) {
+            self.dialog_leaving = true; // 0x006910FE
             self.reactivate_hostiles();
             leave(self);
             // The leave then zeroes the box and has each walker it kept let go (0x006910D0, after the conversation's deletion).
             self.released_walkers = self.keep_out.leave();
+            self.dialog_leaving = false; // 0x006913BA
         }
         // A request from the base slot with the stack not empty once the old mode has left is replaced by a second take
         // (0x00641DB7, 0x00641DC6, 0x00641DF0).
@@ -3629,19 +3636,25 @@ impl World {
     }
 
     /// `CClientExoApp::IsObjectInDialogOrCutscene` (0x005D5600), which the band pass and `SetVisible` ask before they show or
-    /// hide an object: in dialogue mode `GameModeDialog::IsParticipant` (0x0068CC30), in a cutscene
-    /// `GameModeCutscene::HasActor` (`CutscenePlayer::IsObjectBound`), in any other mode false. `scene_bound` holds the
-    /// objects the mode answers for. `IsParticipant` answers false while the mode is being left (the mode's byte +0x308, set
-    /// as `Leave` 0x006910D0 begins and cleared as it ends: here the switch replaces the mode first, so the window is
-    /// closed by the mode itself); while a conversation is open its answer is the conversation's
-    /// (`Conversation::HasParticipant` 0x007F0930: false while the conversation is being deleted, +0x94,
-    /// `conversation_ending`), and only with none open the dialogue's own cutscene player's.
+    /// hide an object: in dialogue mode `GameModeDialog::IsParticipant` (0x0068CC30, [`Self::is_participant`]), in a cutscene
+    /// `GameModeCutscene::HasActor` (`CutscenePlayer::IsObjectBound`, the objects in `scene_bound`), in any other mode false.
     pub fn object_in_dialog_or_cutscene(&self, o: u32) -> bool {
         match self.interface.game_mode {
-            GameMode::Dialog if self.conversation_ending => false,
-            GameMode::Dialog | GameMode::Cutscene => self.scene_bound.contains(&o),
+            GameMode::Dialog => self.is_participant(o),
+            GameMode::Cutscene => self.scene_bound.contains(&o),
             _ => false,
         }
+    }
+
+    /// `GameModeDialog::IsParticipant` (0x0068CC30), which its callers ask only in dialogue mode: false while the mode is being
+    /// left (its +0x308, `dialog_leaving`, 0x0068CC32). Otherwise, while a conversation is open (+0x1C8), the conversation's
+    /// answer (`Conversation::HasParticipant` 0x007F0930): false while it is being deleted (+0x94, `conversation_ending`), else
+    /// whether its participant list holds the object, bound or not (`frozen`, the list's own: [`crate::conversation::participants`]).
+    /// With none open, whether the dialogue's own cutscene player (+0x208) has the object bound (`CutscenePlayer::IsObjectBound`
+    /// 0x007D05B0, at 0x0068CC56: the host's `scene_bound` in dialogue mode). The list is empty with no conversation, and a line
+    /// cut's actors are its participants, so the two answers are one union.
+    pub fn is_participant(&self, o: u32) -> bool {
+        !self.dialog_leaving && !self.conversation_ending && (self.frozen.contains(&o) || self.scene_bound.contains(&o))
     }
 
     /// Whether the game is paused.
@@ -10063,6 +10076,64 @@ mod saved_tests {
         let tilted = Quat::from_yaw_pitch_roll(40.0, 30.0, 0.0);
         assert!((Object::loaded_facing(tilted) - 40.0).abs() < 1e-3);
         assert_eq!(Object::loaded_facing(tilted), tilted.y_axis().to_angle());
+    }
+
+    /// `GameModeDialog::IsParticipant` (0x0068CC30) with a conversation open: `Conversation::HasParticipant` (0x007F0930), a
+    /// creature on its participant list named, one not on it not.
+    #[test]
+    fn is_participant_0x0068cc30_names_the_conversations_participants() {
+        let mut w = World::default();
+        let a = w.add(ObjectType::Creature, "a", "", w.module(), Vec3::ZERO);
+        let b = w.add(ObjectType::Creature, "b", "", w.module(), Vec3::ZERO);
+        w.switch_mode(GameMode::Dialog, true);
+        w.frozen.insert(a);
+        assert!(w.is_participant(a));
+        assert!(!w.is_participant(b));
+        assert!(w.object_in_dialog_or_cutscene(a));
+    }
+
+    /// `HasParticipant` (0x007F0930) answers false while the conversation is being deleted (+0x94): a listed creature is not
+    /// named then.
+    #[test]
+    fn is_participant_0x0068cc30_names_none_while_the_conversation_is_deleted() {
+        let mut w = World::default();
+        let a = w.add(ObjectType::Creature, "a", "", w.module(), Vec3::ZERO);
+        w.frozen.insert(a);
+        w.conversation_ending = true;
+        assert!(!w.is_participant(a));
+        w.conversation_ending = false;
+        assert!(w.is_participant(a));
+    }
+
+    /// 0x0068CC32: the mode's +0x308, set over all of `Leave` (0x006910D0, 0x006910FE to 0x006913BA): nothing is named while
+    /// the dialogue mode is being left, and the answer is back once it is.
+    #[test]
+    fn is_participant_0x0068cc30_names_none_while_the_mode_is_left() {
+        let mut w = World::default();
+        let a = w.add(ObjectType::Creature, "a", "", w.module(), Vec3::ZERO);
+        w.switch_mode(GameMode::Explore, true);
+        w.switch_mode(GameMode::Dialog, true);
+        w.frozen.insert(a);
+        w.scene_bound.insert(a);
+        assert!(w.is_participant(a));
+        let mut during = None;
+        w.leave_dialogue_with(|w| during = Some((w.is_participant(a), w.object_in_dialog_or_cutscene(a))));
+        assert_eq!(during, Some((false, false)));
+        assert!(w.is_participant(a));
+    }
+
+    /// 0x0068CC4A..0x0068CC56: with no conversation open, an object the dialogue's cutscene player has bound is named
+    /// (`CutscenePlayer::IsObjectBound` 0x007D05B0), one it has not is not.
+    #[test]
+    fn is_participant_0x0068cc30_names_the_dialogues_cut_actors_with_no_conversation() {
+        let mut w = World::default();
+        let a = w.add(ObjectType::Creature, "a", "", w.module(), Vec3::ZERO);
+        let b = w.add(ObjectType::Creature, "b", "", w.module(), Vec3::ZERO);
+        w.switch_mode(GameMode::Dialog, true);
+        w.scene_bound.insert(a);
+        assert!(w.is_participant(a));
+        assert!(!w.is_participant(b));
+        assert!(w.object_in_dialog_or_cutscene(a));
     }
 
     /// `CCModule::SetNamedSlot` (0x00602650): the entry holds the tag and the object's id (0x006026CC), so the object is

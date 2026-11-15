@@ -243,10 +243,10 @@ fn list_in(world: &mut World, creature: u32, region: u32, listed: bool) {
 }
 
 /// Whether an area of effect's ENTER is withheld from the creature (0x006A2960): in a conversation (the game mode's
-/// +0x5C is 4) for a creature 0x0068CC30 names, the running conversation's ones (DAOLib dev/PARTY.md: the creature update
-/// skips the same ones; here `World::frozen`). It is listed all the same.
+/// +0x5C is 4) for a creature `GameModeDialog::IsParticipant` (0x0068CC30, [`World::is_participant`]) names, the running
+/// conversation's ones (DAOLib dev/PARTY.md: the creature update skips the same ones). It is listed all the same.
 fn enter_withheld(world: &World, creature: u32) -> bool {
-    world.interface.game_mode == GameMode::Dialog && world.is_frozen(creature)
+    world.interface.game_mode == GameMode::Dialog && world.is_participant(creature)
 }
 
 /// ENTER or EXIT to an area of effect's or a trigger's own script (`CCObject` slot 96, 0x00698850; their +0x17C, the
@@ -3810,6 +3810,25 @@ mod tests {
         assert!(!listed(&w, idle, aoe));
         assert!(listed(&w, dead, aoe));
         assert_eq!(scanned(&mut w), [(EXIT, after)]);
+    }
+
+    /// `IsInConversation` (0x006A2960) asks `GameModeDialog::IsParticipant` (0x0068CC30), which answers false while the
+    /// dialogue mode is being left (+0x308, over `Leave` 0x006910D0): a scan inside the leave (a conversation's end action)
+    /// gives a participant its ENTER.
+    #[test]
+    fn scan_creatures_0x007e5950_enters_a_participant_while_the_dialogue_is_left() {
+        let (mut w, area) = scan_world();
+        let c = creature_at(&mut w, area, 0.5);
+        let aoe = sphere_at(&mut w, area, 0.0, 1.0);
+        w.switch_mode(GameMode::Explore, true);
+        w.switch_mode(GameMode::Dialog, true);
+        w.frozen.insert(c);
+        let mut got = Vec::new();
+        w.leave_dialogue_with(|w| {
+            scan_area_of_effect(w, aoe, None, None);
+            got = scanned(w);
+        });
+        assert_eq!(got, [(ENTER, c)]);
     }
 
     /// `FindObjectIndexByX` (0x0067CD00, the call at 0x007E5A34): the walk starts at the first object whose x is not below
