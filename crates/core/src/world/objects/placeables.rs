@@ -1367,8 +1367,10 @@ mod rules {
     /// dead is destroyed with no delay; one alive, or of a type that stays, is not.
     #[test]
     fn on_model_ready_0x00751fb0_destroys_a_dead_removed_when_dead_placeable_at_once() {
-        let mut w = World::default();
-        w.now = 12.0;
+        let mut w = World {
+            now: 12.0,
+            ..Default::default()
+        };
         let dead = ready_placeable(&mut w, 5, 0);
         w.get_mut(dead).unwrap().state.insert("health", 0);
         model_ready(&mut w, dead, false);
