@@ -244,7 +244,7 @@ pub fn footstep(data: &dyn Data, m: &Materials, surface: i32, text: &str) -> Opt
 }
 
 /// The footstep type whose steps each take a new instance (`CMP dword ptr [ESI + 0x950], 0x9378FA6A` at 0x006B6445 of
-/// `CCCreature::PlayAnimationEventSound`: the column hash of `Spider`, DAOLib dev/AUDIO.md "Q8").
+/// `CCCreature::PlayAnimationEventSound`: the column hash of `Spider`, `Crc32Wide` 0x004CA9A0 of the lowered name).
 const SPIDER_FOOTSTEP_TYPE: &str = "Spider";
 
 /// Whether a creature's foot downs each play a new instance on the body's emitter (0x006B64E7..0x006B65CF: made, resolved,
@@ -929,6 +929,14 @@ mod tests {
             !steps_take_new_instances(&set_sound_materials(&Cells::default(), &creature(None, 0, 0xFF))),
             "no cell is Unknown"
         );
+    }
+
+    /// 0x006B6445: the literal the footstep type's hash is compared with, 0x9378FA6A, is `Crc32Wide` (0x004CA9A0) of the
+    /// lowered `Spider`, the hash a column's name is kept as.
+    #[test]
+    fn the_hash_the_handler_compares_the_footstep_type_with_is_spiders() {
+        let lowered: Vec<u16> = SPIDER_FOOTSTEP_TYPE.to_ascii_lowercase().encode_utf16().collect();
+        assert_eq!(crate::world::pool::crc_32_wide(&lowered), 0x9378_FA6A);
     }
 
     /// `BuildFootDownSoundKey` (0x006AAAA0): the key's scuff flag is `|Scuff` found anywhere in the event's text, case
