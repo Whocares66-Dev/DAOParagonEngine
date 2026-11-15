@@ -443,8 +443,9 @@ impl AttackState {
         };
         // The turn (sub-action 39, `CSSubActionHandler::TurnToward` 0x007A51F0, [`turn_to_face`]), the same turn a use's
         // is: each run gives the movement controller the way to the target where it now is, so the turn follows a moving
-        // target, and the command waits while the angle is over a degree.
-        match turn_to_face(f, host, object, goal - here, &mut self.turning) {
+        // target, and the command waits while the angle is over a degree. The way is made unit first (0x007A6AB5).
+        let way = crate::turn_to_object_way(goal, here);
+        match turn_to_face(f, host, object, way, &mut self.turning) {
             TurnRun::Disabled => {
                 self.end(f, host, object, crate::TURN_DISABLED);
                 return None;

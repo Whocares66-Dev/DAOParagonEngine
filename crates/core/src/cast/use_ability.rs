@@ -802,7 +802,12 @@ impl Casting {
         // over it with the effects' bit 2 (0x007A5301), else the controller given the way to the target where it now is
         // each run (0x007A5345). A use that queued no turn has none to run.
         if let Some(goal) = goal {
-            let way = goal - host.here();
+            // TurnToObject makes its way unit (0x007A6AB5, [`crate::turn_to_object_way`]); a point's is as it is.
+            let way = if self.target == crate::OBJECT_INVALID {
+                goal - host.here()
+            } else {
+                crate::turn_to_object_way(goal, host.here())
+            };
             match turn_to_face(f, host, object, way, &mut self.turning) {
                 crate::TurnRun::Disabled => {
                     self.end(f, host, object, crate::TURN_DISABLED);

@@ -937,6 +937,14 @@ pub fn turn_goal(f: &Functions<'_>, owner: u32, target: u32) -> Option<Vec3> {
     }
 }
 
+/// The way `CSSubActionHandler::TurnToObject` (0x007A69E0) hands `TurnToward` (0x007A51F0, the call at 0x007A6AD2): from the
+/// owner at `here` to its [`turn_goal`] (`SUBPS` at 0x007A6AAC), made unit by `Vector3::Normalized` (0x00451A30, the call at
+/// 0x007A6AB5). So the way always has a length: a goal within 0.001 m of the owner is the way +x (`Normalized`'s answer for a
+/// vector of no length), which is turned toward, not done at once as `TurnToward`'s own test (0x007A521F) would leave it.
+pub fn turn_to_object_way(goal: Vec3, here: Vec3) -> Vec3 {
+    (goal - here).normalized()
+}
+
 /// The clips of `AttackPendingTurn`'s turn: 179 for a target on the right, 180 on the left.
 pub const PENDING_TURN_RIGHT: i32 = 0xB3;
 pub const PENDING_TURN_LEFT: i32 = 0xB4;
@@ -6536,6 +6544,135 @@ mod combat_tests {
         // The target moved round to the left: the same facing is now off by 90 degrees.
         assert_eq!(run(&mut w, me, 0.0, Vec3::new(-1.0, 0.0, 0.0)), TurnRun::Turning);
         assert_eq!(TURN_DISABLED, -8);
+    }
+
+    /// `turn_goal` of `owner` toward `target` over the plain tables.
+    fn goal_of(w: &mut World, owner: u32, target: u32) -> Option<Vec3> {
+        let mut f = Functions::new(w);
+        f.data = Some(&PLAIN);
+        crate::turn_goal(&f, owner, target)
+    }
+
+    /// A placeable at (5, 6, 7) whose crust hook 1 is at (1, 2, 3): its strike point is not its place.
+    fn hooked(w: &mut World, area: u32) -> u32 {
+        let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::new(5.0, 6.0, 7.0));
+        w.get_mut(p).unwrap().creature.crust_nodes = vec![(1, Vec3::new(1.0, 2.0, 3.0))];
+        p
+    }
+
+    /// `CSSubActionHandler::TurnToObject` (0x007A69E0): an owner that is no creature (slot +0x10 null, 0x007A6A01) has no goal,
+    /// the -1 at 0x007A6AE0.
+    #[test]
+    fn turn_to_object_0x007a69e0_an_owner_not_a_creature_has_no_goal() {
+        let (mut w, area) = world();
+        let chest = w.add(ObjectType::Placeable, "chest", "chest", area, Vec3::ZERO);
+        let target = armed(&mut w, area, 1, None);
+        assert_eq!(goal_of(&mut w, chest, target), None);
+    }
+
+    /// 0x007A6A16 (`CMP EAX, 0x1; JZ 0x007a6ae0`): a dead owner has no goal (-1).
+    #[test]
+    fn turn_to_object_0x007a69e0_a_dead_owner_has_no_goal() {
+        let (mut w, area) = world();
+        let owner = armed(&mut w, area, 1, Some(10));
+        let target = hooked(&mut w, area);
+        set_health(&mut w, owner, 0.0);
+        assert_eq!(goal_of(&mut w, owner, target), None);
+    }
+
+    /// 0x007A6A44 (`TEST EDI, EDI; JZ 0x007a6ae0`): a target that is no object has no goal (-1).
+    #[test]
+    fn turn_to_object_0x007a69e0_a_target_gone_has_no_goal() {
+        let (mut w, area) = world();
+        let owner = armed(&mut w, area, 1, Some(10));
+        assert_eq!(goal_of(&mut w, owner, OBJECT_INVALID), None);
+    }
+
+    /// 0x007A6A76 `JNZ 0x007a6a97`: an owner with a ranged weapon (a bow, or a staff) turns toward the target's position
+    /// (+0x120, 0x007A6A4A), not its strike point.
+    #[test]
+    fn turn_to_object_0x007a69e0_a_ranged_owner_turns_to_the_targets_position() {
+        let (mut w, area) = world();
+        let bow = armed(&mut w, area, 1, Some(10));
+        let staff = armed(&mut w, area, 1, Some(12));
+        let target = hooked(&mut w, area);
+        assert_eq!(goal_of(&mut w, bow, target), Some(Vec3::new(5.0, 6.0, 7.0)));
+        assert_eq!(goal_of(&mut w, staff, target), Some(Vec3::new(5.0, 6.0, 7.0)));
+    }
+
+    /// 0x007A6A78..0x007A6A8B: an owner with no ranged weapon (a sword, an empty hand, a bow held by a beast, which
+    /// `HasRangedWeapon` does not count) turns toward the target's strike point (slot +0x74): the placeable's crust hook.
+    #[test]
+    fn turn_to_object_0x007a69e0_a_melee_owner_turns_to_the_strike_point() {
+        let (mut w, area) = world();
+        let sword = armed(&mut w, area, 1, Some(13));
+        let empty = armed(&mut w, area, 1, None);
+        let beast = armed(&mut w, area, 2, Some(10));
+        let target = hooked(&mut w, area);
+        for owner in [sword, empty, beast] {
+            assert_eq!(
+                goal_of(&mut w, owner, target),
+                Some(Vec3::new(1.0, 2.0, 3.0)),
+                "{owner}"
+            );
+        }
+    }
+
+    /// 0x007A6AAC `SUBPS` then 0x007A6AB5 `Vector3::Normalized`: the way handed to `TurnToward` is the goal less the owner's
+    /// place, made unit, its z kept.
+    #[test]
+    fn turn_to_object_0x007a69e0_the_way_is_the_unit_way_from_the_owner() {
+        let way = crate::turn_to_object_way(Vec3::new(4.0, 6.0, 1.0), Vec3::new(1.0, 2.0, 1.0));
+        assert!((way - Vec3::new(0.6, 0.8, 0.0)).length() < 1e-6, "{way:?}");
+        let up = crate::turn_to_object_way(Vec3::new(1.0, 2.0, 3.0), Vec3::new(1.0, 2.0, 1.0));
+        assert!((up - Vec3::new(0.0, 0.0, 1.0)).length() < 1e-6, "{up:?}");
+    }
+
+    /// `Vector3::Normalized` (0x00451A30) answers +x for a way of squared length 1e-6 or less, so a goal on the owner (or within
+    /// 0.001 m of it) is the way +x and `TurnToward` turns toward it: not done at once, as its 1e-6 test (0x007A521F) leaves a
+    /// way of no length.
+    #[test]
+    fn turn_to_object_0x007a69e0_a_goal_on_the_owner_turns_toward_plus_x() {
+        let (mut w, area) = world();
+        let me = armed(&mut w, area, 1, None);
+        let here = Vec3::new(2.0, 3.0, 0.0);
+        assert_eq!(crate::turn_to_object_way(here, here), Vec3::X);
+        assert_eq!(
+            crate::turn_to_object_way(here + Vec3::new(0.0, 0.0005, 0.0), here),
+            Vec3::X
+        );
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&PLAIN);
+        let way = crate::turn_to_object_way(here, here);
+        // Facing +y: +x is a quarter turn off.
+        assert_eq!(turn_toward_run(&mut f, me, way, Vec3::Y.to_angle()), TurnRun::Turning);
+        assert_eq!(turn_toward_run(&mut f, me, way, Vec3::X.to_angle()), TurnRun::Done);
+        assert_eq!(
+            turn_toward_run(&mut f, me, here - here, Vec3::Y.to_angle()),
+            TurnRun::Done
+        );
+    }
+
+    /// 0x007A6AD2: the answer is `TurnToward`'s over the unit way to the goal: 1 facing it within a degree, 0 turning, -8
+    /// over a degree with the effects' bit 2.
+    #[test]
+    fn turn_to_object_0x007a69e0_answers_what_turn_toward_answers() {
+        let (mut w, area) = world();
+        let me = armed(&mut w, area, 1, None);
+        let held = armed(&mut w, area, 4, None);
+        // A placeable with no crust node: its strike point is its place.
+        let target = w.add(ObjectType::Placeable, "p", "p", area, Vec3::new(0.0, 5.0, 0.0));
+        let disabled = Tables { flags: 2 };
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&disabled);
+        let goal = crate::turn_goal(&f, me, target).unwrap();
+        let way = crate::turn_to_object_way(goal, Vec3::ZERO);
+        assert_eq!(turn_toward_run(&mut f, me, way, Vec3::Y.to_angle()), TurnRun::Done);
+        assert_eq!(turn_toward_run(&mut f, me, way, Vec3::X.to_angle()), TurnRun::Turning);
+        assert_eq!(
+            turn_toward_run(&mut f, held, way, Vec3::X.to_angle()),
+            TurnRun::Disabled
+        );
     }
 
     /// `CSSubActionHandler::Swing` (0x007A87C0) tests its attacker on every run, the waits after the first too: no creature
