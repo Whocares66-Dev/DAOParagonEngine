@@ -44,13 +44,18 @@ pub(crate) fn has_loot(world: &World, o: &crate::world::Object) -> bool {
             .any(|&i| world.get(i).and_then(|i| i.item.as_ref()).is_some_and(|i| i.droppable))
 }
 
-/// The name slot 0x130 (0x0074CFC0) copies to the bag: the creature's, the scripts' (SetName) else its template's.
-fn bag_name(f: &Functions<'_>, creature: u32) -> Option<String> {
-    let c = f.world.get(creature)?;
-    c.strings
-        .get("name")
-        .cloned()
-        .or_else(|| f.data.and_then(|d| d.creature_name(&c.resref)))
+/// The name LocString slot 0x130 (0x0074CFC0) copies to the bag, the creature's (+0xD4): its text (SetName's) and its strref
+/// (SetLocName's); with neither, its template's name, which the creature's LocString holds from its template.
+fn bag_name(f: &Functions<'_>, creature: u32) -> (Option<String>, Option<i32>) {
+    let Some(c) = f.world.get(creature) else {
+        return (None, None);
+    };
+    let text = c.strings.get("name").cloned();
+    let strref = c.state.get("name_strref").copied();
+    if text.is_none() && strref.is_none() {
+        return (f.data.and_then(|d| d.creature_name(&c.resref)), None);
+    }
+    (text, strref)
 }
 
 /// SpawnBodyBag, as `CCCreature::ForScript_SpawnBodyBag` (`0x006A91E0`, read here): first, whatever follows, a
@@ -113,12 +118,11 @@ pub(super) fn spawn_body_bag(f: &mut Functions<'_>, creature: u32, force: bool) 
         b.state.insert("body_bag_of", creature as i32);
         // The creature's appearance is not taken here: `CacheBodyBagAppearanceType` (0x0074CB30) takes it at the first ask of
         // the bag's use radius ([`crate::doors::cache_body_bag_appearance_type`]).
-        // Slot 0x130 (0x0074CFC0) copies the creature's name to the bag, so the loot panel is titled with it and keeps
-        // it after the corpse has decayed.
-        if let Some(name) = name {
-            b.strings.insert("name", name);
-        }
     }
+    // Slot 0x130 (0x0074CFC0) copies the creature's name to the bag, so the loot panel is titled with it and keeps
+    // it after the corpse has decayed.
+    let (text, strref) = name;
+    crate::world::objects::placeables::for_script_set_loc_name(world, bag, text, strref);
     // SpawnBodyBag's `CCPlaceable::SetIsBodyBag(1)` (0x006A933C): the bag is not drawn, the corpse is.
     crate::set_is_body_bag(world, bag, 1);
     if let Some(o) = world.get_mut(creature) {

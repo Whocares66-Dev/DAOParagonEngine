@@ -703,6 +703,23 @@ pub fn set_is_body_bag(world: &mut crate::world::World, o: u32, flag: i32) {
     }
 }
 
+/// `CCPlaceable::ForScript_SetLocName` (0x0074CFC0, the placeable's vtable slot 0x130): the placeable's name takes the
+/// LocString given whole, its text (`strings["name"]`, the wstring at +8, `std::wstring::operator=` 0x004C2AB0) and its
+/// strref (`state["name_strref"]`, the dword at +4), each replaced or cleared as the given one has it or not. The exe writes
+/// it twice, to the name attribute (+0xD4, its slot +0x54 at 0x0074CFD9) and to the placeable's own copy (+0x454's +0xC,
+/// 0x0074CFEA..0x0074D011), whose notify (slot +0x24, `Stub::ReturnThis` 0x0079AF30) does nothing: one name here.
+pub fn for_script_set_loc_name(world: &mut crate::world::World, o: u32, text: Option<String>, strref: Option<i32>) {
+    let Some(p) = world.get_mut(o) else { return };
+    match text {
+        Some(text) => p.strings.insert("name", text),
+        None => p.strings.remove("name"),
+    };
+    match strref {
+        Some(strref) => p.state.insert("name_strref", strref),
+        None => p.state.remove("name_strref"),
+    };
+}
+
 /// `CCPlaceable::GetModelTopHeight` (0x0074CC80, stored at +0x6C8 as the model loads): how far above its place a placeable's model
 /// reaches. The `placeable_types` float (hash 0x0DD1F4C1) if the host has the model and the row gives a non-zero one; else the
 /// highest z of the model's bounding box corners minus the placeable's z (+0x128); 0 with no model or no box.
@@ -860,6 +877,44 @@ mod rules {
     fn placeable(w: &mut World) -> u32 {
         let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
         w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO)
+    }
+
+    /// `CCPlaceable::ForScript_SetLocName` (0x0074CFC0): the placeable's name text is the LocString's (+8, 0x0074CFFC).
+    #[test]
+    fn for_script_set_loc_name_0x0074cfc0_sets_the_text() {
+        let mut w = World::default();
+        let p = placeable(&mut w);
+        for_script_set_loc_name(&mut w, p, Some("Corpse".into()), None);
+        assert_eq!(
+            w.get(p).unwrap().strings.get("name").map(String::as_str),
+            Some("Corpse")
+        );
+    }
+
+    /// 0x0074CFC0: the placeable's name strref is the LocString's (+4, 0x0074CFEF..0x0074CFF5).
+    #[test]
+    fn for_script_set_loc_name_0x0074cfc0_sets_the_strref() {
+        let mut w = World::default();
+        let p = placeable(&mut w);
+        for_script_set_loc_name(&mut w, p, None, Some(1234));
+        assert_eq!(w.get(p).unwrap().state.get("name_strref"), Some(&1234));
+    }
+
+    /// 0x0074CFC0: the name is replaced whole; what the given LocString lacks is gone, not kept from before.
+    #[test]
+    fn for_script_set_loc_name_0x0074cfc0_replaces_the_name_whole() {
+        let mut w = World::default();
+        let p = placeable(&mut w);
+        for_script_set_loc_name(&mut w, p, Some("Old".into()), Some(7));
+        for_script_set_loc_name(&mut w, p, None, Some(8));
+        let o = w.get(p).unwrap();
+        assert_eq!((o.strings.get("name"), o.state.get("name_strref")), (None, Some(&8)));
+        for_script_set_loc_name(&mut w, p, Some("New".into()), None);
+        let o = w.get(p).unwrap();
+        assert_eq!(
+            (o.strings.get("name").map(String::as_str), o.state.get("name_strref")),
+            (Some("New"), None)
+        );
     }
 
     /// `CCPlaceable::IsInventoryEmpty` (0x006A4500): an item location with no item is empty (a count of 0 gives 1 at

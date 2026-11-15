@@ -4310,6 +4310,37 @@ fn the_body_bag_carries_the_dead_creatures_name() {
     );
 }
 
+/// A creature SetLocName named (a strref, no text): slot 0x130 (0x0074CFC0) gives the bag that strref, the creature's LocString
+/// whole, not a name of its own.
+#[test]
+fn the_body_bag_takes_the_strref_set_loc_name_gave_its_creature() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    w.get_mut(c).unwrap().state.insert("name_strref", 1234);
+    item(&mut w, c, true);
+    w.set_dead_for_test(c, true);
+    let bag = spawn(&mut w, c, 0).unwrap();
+    let b = w.get(bag).unwrap();
+    assert_eq!((b.state.get("name_strref"), b.strings.get("name")), (Some(&1234), None));
+}
+
+/// A recorded bag taken again is renamed whole by slot 0x130 (0x0074CFC0): the creature's current name, the bag's old text gone.
+#[test]
+fn a_recorded_bag_takes_the_creatures_current_name() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    w.get_mut(c).unwrap().strings.insert("name", "Genlock".into());
+    item(&mut w, c, true);
+    w.set_dead_for_test(c, true);
+    let bag = spawn(&mut w, c, 0).unwrap();
+    let o = w.get_mut(c).unwrap();
+    o.strings.remove("name");
+    o.state.insert("name_strref", 77);
+    assert_eq!(spawn(&mut w, c, 0), Some(bag));
+    let b = w.get(bag).unwrap();
+    assert_eq!((b.state.get("name_strref"), b.strings.get("name")), (Some(&77), None));
+}
+
 /// SpawnBodyBag gives the bag its creature's orientation vector as it stands (`SetOrientation` 0x00694CE0 copies the four
 /// words at +0x130 whole, no normalising): a tilted vector of length 2 stays tilted and of length 2.
 #[test]
