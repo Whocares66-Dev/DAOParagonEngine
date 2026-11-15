@@ -3527,7 +3527,8 @@ mod codex_flag_tests {
         const PROBE_TYPE: i32 = 7;
 
         /// Plots by resref: "probe" (script "probe", file words with flag 3 set, flags 3, 127, 128 and 300), and one plot per
-        /// answering script ("ret0", "ret5", "retnone", "retfloat", "missing"), each script named as its plot, flag 256.
+        /// answering script ("ret0", "ret5", "retnone", "retfloat", "missing"), each script named as its plot, flag 256; and
+        /// "silent", with no script, file words with flag 3 set, flags 3 and 300.
         struct Probe;
 
         impl Data for Probe {
@@ -3550,6 +3551,7 @@ mod codex_flag_tests {
                 let (guid, entry_type, stored, flags) = match plot {
                     "probe" | PROBE_GUID => (PROBE_GUID, PROBE_TYPE, [1 << 3, 0, 0, 0], vec![3, 127, 128, 300]),
                     "ret0" | "ret5" | "retnone" | "retfloat" | "missing" => (plot, 1, [0; 4], vec![256]),
+                    "silent" => (plot, 1, [1 << 3, 0, 0, 0], vec![3, 300]),
                     _ => return None,
                 };
                 let resref = if guid == PROBE_GUID { "probe" } else { plot };
@@ -3557,7 +3559,7 @@ mod codex_flag_tests {
                     guid: guid.into(),
                     resref: resref.into(),
                     name: u32::MAX,
-                    script: resref.into(),
+                    script: if plot == "silent" { String::new() } else { resref.into() },
                     entry_type,
                     stored,
                     flags: flags.into_iter().map(flag).collect(),
@@ -3747,6 +3749,109 @@ mod codex_flag_tests {
             assert!(answer("retnone"));
             assert!(answer("retfloat"));
             assert!(answer("missing"));
+        }
+
+        /// `PlotManager::GetPlotFlag` (0x0075EA60): a stored flag (below 128, signed) is the kept bit, the script run first only with
+        /// runScript and a script; a defined flag is the script's answer, run always, false with no script; no plot is false.
+        mod get_plot_flag_0x0075ea60 {
+            use super::*;
+
+            /// What `plot_flag(plot, flag, owner, call_script)` answers, and what the scripts printed meanwhile.
+            fn read(plot: &str, flag: i32, call_script: bool) -> (bool, Vec<String>, u32) {
+                let (mut world, owner) = world();
+                let mut got = false;
+                let log = printed(&mut world, |f| got = f.plot_flag(plot, flag, owner, call_script));
+                (got, log, owner)
+            }
+
+            #[test]
+            fn a_plot_not_found_is_false_and_runs_nothing() {
+                assert!(!read("nowhere", 3, true).0);
+                let (got, log, _) = read("nowhere", 300, true);
+                assert!(!got);
+                assert!(log.is_empty(), "{log:?}");
+            }
+
+            /// An entry with resource index -1 (0x0075EAA8): its kept words read, no script; a defined flag false.
+            #[test]
+            fn a_plot_without_its_resource_reads_its_kept_words_and_runs_no_script() {
+                let (mut world, owner) = world();
+                world.set_plot_words("unloaded", [1 << 3, 0, 0, 0]);
+                let mut got = (false, true, true);
+                let log = printed(&mut world, |f| {
+                    got = (
+                        f.plot_flag("unloaded", 3, owner, true),
+                        f.plot_flag("unloaded", 4, owner, true),
+                        f.plot_flag("unloaded", 300, owner, true),
+                    );
+                });
+                assert_eq!(got, (true, false, false));
+                assert!(log.is_empty(), "{log:?}");
+            }
+
+            #[test]
+            fn a_stored_flag_is_its_kept_bit() {
+                assert!(read("probe", 3, false).0);
+                assert!(!read("probe", 4, false).0);
+                assert!(read(PROBE_GUID, 3, false).0);
+            }
+
+            /// The script runs with GET_PLOT, the flag, value 0 and old value 0 (0x0075ECD0), the owner as object 0; the
+            /// probe answers true (it returns nothing), yet the clear flag reads false and the set one true.
+            #[test]
+            fn a_stored_flag_with_run_script_runs_the_script_and_ignores_its_answer() {
+                let (got, log, owner) = read("probe", 4, true);
+                assert!(!got);
+                assert_eq!(log[0], GET_PLOT.to_string());
+                assert_eq!(log[5..8], ["4", "0", "0"]);
+                assert_eq!(log[10], owner.to_string());
+                let (got, log, _) = read("probe", 3, true);
+                assert!(got);
+                assert_eq!(log[5..8], ["3", "0", "0"], "the old value is 0 even for a set flag");
+            }
+
+            #[test]
+            fn a_stored_flag_without_run_script_runs_no_script() {
+                let (_, log, _) = read("probe", 3, false);
+                assert!(log.is_empty(), "{log:?}");
+            }
+
+            #[test]
+            fn a_stored_flag_of_a_plot_with_no_script_is_its_kept_bit() {
+                assert_eq!((read("silent", 3, true).0, read("silent", 4, true).0), (true, false));
+                assert!(read("silent", 3, true).1.is_empty());
+            }
+
+            #[test]
+            fn a_defined_flag_is_the_scripts_answer_run_whatever_run_script_says() {
+                assert!(!read("ret0", 256, false).0);
+                assert!(!read("ret0", 256, true).0);
+                assert!(read("ret5", 256, false).0);
+                let (_, log, owner) = read("probe", 300, false);
+                assert_eq!(log[0], GET_PLOT.to_string());
+                assert_eq!(log[5..8], ["300", "0", "0"]);
+                assert_eq!(log[10], owner.to_string());
+                // The first defined flag is the script's too.
+                assert!(!read("probe", FIRST_DEFINED, false).1.is_empty());
+            }
+
+            #[test]
+            fn a_defined_flag_of_a_plot_with_no_script_is_false_and_runs_nothing() {
+                let (got, log, _) = read("silent", 300, true);
+                assert!(!got);
+                assert!(log.is_empty(), "{log:?}");
+            }
+
+            /// The compare at 0x0075EB5A is signed: a negative flag is a stored one, its script only with runScript, false.
+            #[test]
+            fn a_negative_flag_is_a_stored_flag() {
+                let (got, log, _) = read("probe", -1, true);
+                assert!(!got);
+                assert_eq!(log[5..9], ["-1", "0", "0", "0"]);
+                let (got, log, _) = read("probe", -1, false);
+                assert!(!got);
+                assert!(log.is_empty(), "{log:?}");
+            }
         }
     }
 
