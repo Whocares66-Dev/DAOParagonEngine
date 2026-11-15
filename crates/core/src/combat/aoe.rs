@@ -2610,6 +2610,35 @@ mod tests {
         assert!(f0.contains(at(1.0, 0.0), at(1.5, 0.0)));
     }
 
+    /// `CornerFromLocal` (0x007E4730): each corner is the centre plus the local (x, y, 0) turned by the facing, the
+    /// rotation taking +y to (-sin a, cos a); SetLocation (0x007E60D0) lays (l/2, w/2), (l/2, -w/2), (-l/2, -w/2) and
+    /// (-l/2, w/2) in that order.
+    #[test]
+    fn corner_from_local_0x007e4730_is_the_centre_plus_the_turned_local_corner() {
+        let a = AoeData {
+            shape: b'R',
+            width: 2.0,
+            length: 4.0,
+            ..AoeData::default()
+        };
+        let laid = |facing| {
+            let mut a = a.clone();
+            a.place_corners(Vec3::new(10.0, 20.0, 5.0), facing);
+            a.corners
+        };
+        let near = |got: [Vec2; 4], want: [(f32, f32); 4]| {
+            for (g, w) in got.iter().zip(want) {
+                assert!((g.x - w.0).abs() < 1e-4 && (g.y - w.1).abs() < 1e-4, "{g:?} != {w:?}");
+            }
+        };
+        // Facing 0 looks along +y: the local x along +x, the local y along +y.
+        near(laid(0.0), [(12.0, 21.0), (12.0, 19.0), (8.0, 19.0), (8.0, 21.0)]);
+        // Facing 90 looks along -x: the local x along +y, the local y along -x.
+        near(laid(90.0), [(9.0, 22.0), (11.0, 22.0), (11.0, 18.0), (9.0, 18.0)]);
+        // Facing 180 looks along -y: both turned half round.
+        near(laid(180.0), [(8.0, 19.0), (8.0, 21.0), (12.0, 21.0), (12.0, 19.0)]);
+    }
+
     /// A sphere moved (slot 31's scan with the centre it left) enters and exits a creature it passed over, and enters
     /// one at its new centre.
     #[test]
