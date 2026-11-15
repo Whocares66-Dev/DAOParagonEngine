@@ -403,9 +403,15 @@ const CREATURE_ONLY: &[u16] = &[
     // SetCreatureGender (0x0065A470): the object's creature cast (slot 0x10, CALL at 0x0065A4F5) null for any other kind.
     SET_CREATURE_GENDER,
 ];
-/// The three find the object with GetCreatureById, which answers null for any other kind: 0, and nothing stored (the `JZ`
-/// at 0x0065DDB6 SetCombatState, 0x0065DE0C GetCombatState and 0x0065F464 GetCreatureTreasureCategory).
-const CREATURE_BY_ID_ONLY: &[u16] = &[SET_COMBAT_STATE, GET_COMBAT_STATE, GET_CREATURE_TREASURE_CATEGORY];
+/// These find the object with GetCreatureById, which answers null for any other kind: 0, and nothing stored (the `JZ`
+/// at 0x0065DDB6 SetCombatState, 0x0065DE0C GetCombatState, 0x0065F464 GetCreatureTreasureCategory and 0x0065CD54
+/// GetActiveWeaponSet).
+const CREATURE_BY_ID_ONLY: &[u16] = &[
+    SET_COMBAT_STATE,
+    GET_COMBAT_STATE,
+    GET_CREATURE_TREASURE_CATEGORY,
+    GET_ACTIVE_WEAPON_SET,
+];
 
 /// The flags of a `CCObject` (DAOLib dev/script_commands/objects.md): SetObjectAlwaysVisible,
 /// IsPlot, SetPlot, IsImmortal, Engine_SetImmortal, and SetReactionOverride's +0x3B8/+0x3BC. Their handlers find the object
@@ -1594,6 +1600,7 @@ mod tests {
     use crate::vm::commands::{
         ENGINE_SET_IMMORTAL,
         ENGINE_SET_MODAL_ABILITY_GUI,
+        GET_ACTIVE_WEAPON_SET,
         GET_CLASS_RANK,
         GET_CREATURE_CAN_BE_TRACKED,
         GET_CREATURE_RACIAL_TYPE,
@@ -1621,6 +1628,7 @@ mod tests {
         // SetTeamID's command id: `InitializeCommands` (0x00675210) registers its handler 0x0065BC30 with the PUSH at 0x00677B15, immediate at 0x00677B1A.
         SET_REACTION_OVERRIDE,
         SET_TEAM_ID,
+        SWITCH_WEAPON_SET,
     };
     use crate::vm::value::Value;
     use crate::vm::value::Value::{Int as I, Object as O};
@@ -2320,6 +2328,61 @@ mod tests {
         let stack = call(&mut w, c, GET_TEAM_ID, &[O(c)]);
         assert_eq!(stack.len(), 1);
         assert_eq!(stack[0], I(5));
+    }
+
+    /// GetActiveWeaponSet (0x0065CD20): a creature's equipment's active set (`ForScript_GetActiveWeaponSet` 0x00797410,
+    /// +0x10), the one SwitchWeaponSet made active last.
+    #[test]
+    fn get_active_weapon_set_answers_the_set_switched_to() {
+        let (mut w, area) = team_world();
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        call(&mut w, c, SWITCH_WEAPON_SET, &[O(c), I(1)]);
+        assert_eq!(call(&mut w, c, GET_ACTIVE_WEAPON_SET, &[O(c)]), [I(1)]);
+        call(&mut w, c, SWITCH_WEAPON_SET, &[O(c), I(0)]);
+        assert_eq!(call(&mut w, c, GET_ACTIVE_WEAPON_SET, &[O(c)]), [I(0)]);
+    }
+
+    /// GetActiveWeaponSet (0x0065CD20): a creature that never switched answers 0, the answer it starts with
+    /// (`XOR EDI, EDI` at 0x0065CD2D).
+    #[test]
+    fn get_active_weapon_set_is_zero_for_a_creature_never_switched() {
+        let (mut w, area) = team_world();
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        assert_eq!(call(&mut w, c, GET_ACTIVE_WEAPON_SET, &[O(c)]), [I(0)]);
+    }
+
+    /// GetActiveWeaponSet (0x0065CD20) finds its object with GetCreatureById (CALL 0x005D58C0), null for any other kind:
+    /// a placeable answers 0 (`JZ` at 0x0065CD54), even one switched to a set.
+    #[test]
+    fn get_active_weapon_set_is_zero_for_anything_not_a_creature() {
+        let (mut w, area) = team_world();
+        let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        let hero = w.hero();
+        call(&mut w, hero, SWITCH_WEAPON_SET, &[O(p), I(1)]);
+        assert_eq!(call(&mut w, hero, GET_ACTIVE_WEAPON_SET, &[O(p)]), [I(0)]);
+        assert_eq!(call(&mut w, hero, GET_ACTIVE_WEAPON_SET, &[O(area)]), [I(0)]);
+    }
+
+    /// GetActiveWeaponSet (0x0065CD20): an id naming nothing answers 0 (`JZ` at 0x0065CD54).
+    #[test]
+    fn get_active_weapon_set_is_zero_for_no_object() {
+        let (mut w, area) = team_world();
+        let hero = w.hero();
+        let gone = w.add(ObjectType::Creature, "gone", "gone", area, Vec3::ZERO);
+        call(&mut w, hero, SWITCH_WEAPON_SET, &[O(gone), I(1)]);
+        w.destroy(gone);
+        assert_eq!(call(&mut w, hero, GET_ACTIVE_WEAPON_SET, &[O(gone)]), [I(0)]);
+    }
+
+    /// GetActiveWeaponSet (0x0065CD20) pops the object and pushes one int (StackPushInteger at 0x0065CD80).
+    #[test]
+    fn get_active_weapon_set_pushes_one_int() {
+        let (mut w, area) = team_world();
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        call(&mut w, c, SWITCH_WEAPON_SET, &[O(c), I(1)]);
+        let stack = call(&mut w, c, GET_ACTIVE_WEAPON_SET, &[O(c)]);
+        assert_eq!(stack.len(), 1);
+        assert_eq!(stack[0], I(1));
     }
 
     /// SetTeamID (0x0065BC30) with -1: `AddObjectToTeam` returns at once for team -1 (`CMP EBP, -1` at 0x006879AB), so
