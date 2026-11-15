@@ -3410,8 +3410,8 @@ fn a_landed_blow_raises_the_on_hit_event_of_the_weapon_and_the_targets_chest() {
     }
     events.sort();
     let mut expected = vec![
-        (sword, EVENT_ITEM_ONHIT, c, d, vec![c, sword], vec![4001, 3, 0]),
-        (robe, EVENT_ITEM_ONHIT, d, d, vec![d, robe], vec![4001, 1, 0]),
+        (sword, EVENT_ITEM_ONHIT, c, d, vec![c, sword], vec![4001, 3]),
+        (robe, EVENT_ITEM_ONHIT, d, d, vec![d, robe], vec![4001, 1]),
     ];
     expected.sort();
     assert_eq!(events, expected);
@@ -3663,10 +3663,7 @@ fn a_landed_shot_raises_the_on_hit_events_of_the_ammunition_only() {
         .into_iter()
         .map(|(to, e)| (to, e.kind, e.creator, e.target, e.objects, e.ints))
         .collect();
-    assert_eq!(
-        events,
-        [(ammo, EVENT_ITEM_ONHIT, c, d, vec![c, ammo], vec![4001, 3, 0])]
-    );
+    assert_eq!(events, [(ammo, EVENT_ITEM_ONHIT, c, d, vec![c, ammo], vec![4001, 3])]);
     // With no ammunition, nothing.
     f.world.get_mut(c).unwrap().equipped.remove(&SLOT_RANGEDAMMO);
     landed_blow(&mut f, c, d, &shot(1), true);

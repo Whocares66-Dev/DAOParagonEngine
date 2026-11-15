@@ -301,7 +301,7 @@ impl Functions<'_> {
     /// to the ITEM, receiver and sender, queued now. `creator` is the attacker's id for a weapon (0x006A61D4; the id
     /// held at ebp is [I]) and the STRUCK creature's own for an armour proc (0x006A620C, its slot-4 chest item); the
     /// target field is `[record+4]`, the struck creature; object 0 the creator, object 1 the item, int 0 the id, int 1
-    /// the power, no int 2 in the engine (here 0). The script that runs is engineevents.gda's row 65, `rules_core`
+    /// the power (the two `SetInteger`s, 0x007580DA and 0x00758118: no int 2). The script that runs is engineevents.gda's row 65, `rules_core`
     /// (`CCObject::EventHandler` 0x00698A50 takes the event's engine script first; `events::event_script`).
     pub(crate) fn item_on_hit(&mut self, creator: u32, target: u32, item: u32) {
         for (id, power) in self.item_properties(item) {
@@ -312,7 +312,7 @@ impl Functions<'_> {
             e.creator = creator;
             e.target = target;
             e.objects = vec![creator, item];
-            e.ints = vec![id, power, 0];
+            e.ints = vec![id, power];
             let at = self.world.now;
             self.world.queue_to(
                 item,
@@ -897,6 +897,73 @@ mod tests {
         assert_eq!(i.props.powers, [1, 3]);
         assert_eq!(i.props.property_effects, [100, 102]);
         assert_eq!(i.property_vfx.effects, [200, 202]);
+    }
+
+    /// One queued event as (receiver, kind, creator, target, objects, ints).
+    type OnHit = (u32, i32, u32, u32, Vec<u32>, Vec<i32>);
+
+    /// The events one blow of an unworn item with the properties queues, the hero the creator and a new creature the one
+    /// struck: (the hero, the item, the events in the order queued).
+    fn on_hit_events(props: &[(i32, i32)]) -> (u32, u32, Vec<OnHit>) {
+        let mut w = World::default();
+        let (hero, item_id) = unworn(&mut w, props);
+        let area = w.get(hero).unwrap().area;
+        let target = w.add(ObjectType::Creature, "t", "t", area, Vec3::ZERO);
+        let data = Tables;
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&data);
+        f.world.take_due_for_test();
+        f.item_on_hit(hero, target, item_id);
+        let events = f
+            .world
+            .take_due_for_test()
+            .into_iter()
+            .map(|(to, e)| (to, e.kind, e.creator, e.target, e.objects, e.ints))
+            .collect();
+        (hero, item_id, events)
+    }
+
+    /// `CCItem::BuildOnHitEvents` 0x00757FC0: one EVENT_TYPE_ITEM_ONHIT for each entry whose IPType is 2 (the CMP at
+    /// 0x00758089); a passive entry (12) and one whose row the table lacks (99, IPType read as 0) build none.
+    #[test]
+    fn build_on_hit_events_0x00757fc0_builds_one_event_for_each_on_hit_entry() {
+        let (_, item, events) = on_hit_events(&[(12, 1), (10, 3), (99, 4), (13, 2)]);
+        let built: Vec<(u32, i32, i32)> = events.iter().map(|e| (e.0, e.1, e.5[0])).collect();
+        assert_eq!(built, [(item, EVENT_ITEM_ONHIT, 10), (item, EVENT_ITEM_ONHIT, 13)]);
+    }
+
+    /// The event's creator (+0x24, 0x007580CD) is the one passed in and its target (+0x28, 0x0075813E) the struck creature.
+    #[test]
+    fn build_on_hit_events_0x00757fc0_sets_the_creator_and_the_struck_target() {
+        let (hero, _, events) = on_hit_events(&[(10, 3)]);
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].2, hero);
+        assert_ne!(events[0].3, hero);
+        assert_ne!(events[0].3, crate::vm::value::OBJECT_INVALID);
+    }
+
+    /// Object 0 is the creator (0x007580D0), object 1 the item's own id (0x0075812E).
+    #[test]
+    fn build_on_hit_events_0x00757fc0_objects_are_the_creator_then_the_item() {
+        let (hero, item, events) = on_hit_events(&[(10, 3)]);
+        assert_eq!(events[0].4, [hero, item]);
+    }
+
+    /// Int 0 is the id (0x007580DA), int 1 the power at its index (+0x69C, 0x00758118), and there is no int 2.
+    #[test]
+    fn build_on_hit_events_0x00757fc0_ints_are_the_id_and_its_power_only() {
+        let (_, _, events) = on_hit_events(&[(12, 9), (11, 7)]);
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].5, [11, 7]);
+    }
+
+    /// An on-hit id listed twice builds an event for each entry, in list order, each with its own power (no dedup in the
+    /// loop 0x00758046 to 0x0075815B).
+    #[test]
+    fn build_on_hit_events_0x00757fc0_an_id_listed_twice_builds_two_events() {
+        let (_, _, events) = on_hit_events(&[(10, 3), (11, 1), (10, 5)]);
+        let ints: Vec<Vec<i32>> = events.into_iter().map(|e| e.5).collect();
+        assert_eq!(ints, [vec![10, 3], vec![11, 1], vec![10, 5]]);
     }
 
     /// `CCCreature::ForScript_AddItemProperty` 0x006AC9A0: `AddProperty` (0x006AC9B8) appends the entry with no effect or
