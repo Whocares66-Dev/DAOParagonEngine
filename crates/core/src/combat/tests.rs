@@ -5045,6 +5045,101 @@ fn get_tactic_condition_0x0066aea0_without_tactics_object_answers_zero() {
     );
 }
 
+/// A pool creature whose rows' ConditionIDs are 50, 51 and 52 in turn, restored as a save gives them.
+fn condition_object_rows(w: &mut World) -> u32 {
+    let c = creature(w);
+    w.get_mut(c).unwrap().state.insert("follower_state", 2);
+    let row = |o| Tactic {
+        condition_object: Some(o),
+        ..Tactic::default()
+    };
+    let data = TacticsData {
+        enabled: true,
+        entries: vec![row(50), row(51), row(52)],
+        ..TacticsData::default()
+    };
+    assert!(restore_tactics(w, c, data));
+    c
+}
+
+/// GetTacticConditionObject pops the object, then the index (0x0066AF42, 0x0066AF62), and pushes one object
+/// (0x0066AF9C).
+#[test]
+fn get_tactic_condition_object_0x0066af30_pops_object_then_index_and_pushes_one_object() {
+    let mut w = World::default();
+    let c = condition_object_rows(&mut w);
+    assert_eq!(call(&mut w, c, GET_TACTIC_CONDITION_OBJECT, &[O(c), I(2)]), [O(51)]);
+}
+
+/// 0x0066AF73: the index less 1 is the row EntryOf reads; each index from 1 answers its own row's ConditionID (+0x98).
+#[test]
+fn get_tactic_condition_object_0x0066af30_counts_rows_from_one() {
+    let mut w = World::default();
+    let c = condition_object_rows(&mut w);
+    let found: Vec<_> = (1..=3)
+        .map(|i| call(&mut w, c, GET_TACTIC_CONDITION_OBJECT, &[O(c), I(i)]))
+        .collect();
+    assert_eq!(found, [[O(50)], [O(51)], [O(52)]]);
+}
+
+/// A row SetTacticEntry wrote keeps the constructor's ConditionID 0 (0x007AD310): object 0, not OBJECT_INVALID.
+#[test]
+fn get_tactic_condition_object_0x0066af30_unset_row_answers_object_zero() {
+    let (mut w, c) = tactics_rows(2);
+    for i in 1..=2 {
+        assert_eq!(
+            call(&mut w, c, GET_TACTIC_CONDITION_OBJECT, &[O(c), I(i)]),
+            [O(0)],
+            "index {i}"
+        );
+    }
+}
+
+/// No row at the index (EntryOf null, 0x0066AF86): ESI's -1 (0x0066AF3F), OBJECT_INVALID, for 0, a negative index
+/// and one past the count alike (GetEntryAt's unsigned index).
+#[test]
+fn get_tactic_condition_object_0x0066af30_out_of_range_answers_object_invalid() {
+    let mut w = World::default();
+    let c = condition_object_rows(&mut w);
+    for i in [0, -1, i32::MIN, 4, i32::MAX] {
+        assert_eq!(
+            call(&mut w, c, GET_TACTIC_CONDITION_OBJECT, &[O(c), I(i)]),
+            [O(OBJECT_INVALID)],
+            "index {i}"
+        );
+    }
+}
+
+/// No tactics object (PartyTactics::Of 0x007AD0D0 null): OBJECT_INVALID for a creature outside the pool, whatever
+/// rows its data holds, for a placeable and for no object.
+#[test]
+fn get_tactic_condition_object_0x0066af30_without_tactics_object_answers_object_invalid() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let data = &mut w.get_mut(c).unwrap().creature;
+    data.num_tactics = 1;
+    data.tactics.insert(
+        1,
+        Tactic {
+            condition_object: Some(50),
+            ..Tactic::default()
+        },
+    );
+    assert_eq!(
+        call(&mut w, c, GET_TACTIC_CONDITION_OBJECT, &[O(c), I(1)]),
+        [O(OBJECT_INVALID)]
+    );
+    let p = w.add(ObjectType::Placeable, "p", "p", w.module(), Vec3::ZERO);
+    assert_eq!(
+        call(&mut w, c, GET_TACTIC_CONDITION_OBJECT, &[O(p), I(1)]),
+        [O(OBJECT_INVALID)]
+    );
+    assert_eq!(
+        call(&mut w, c, GET_TACTIC_CONDITION_OBJECT, &[O(OBJECT_INVALID), I(1)]),
+        [O(OBJECT_INVALID)]
+    );
+}
+
 /// GetEntryAt (0x007ADA40): an index below the count gives that row (0x007ADA82): every one of 1..=count through
 /// EntryOf, each its own row.
 #[test]
