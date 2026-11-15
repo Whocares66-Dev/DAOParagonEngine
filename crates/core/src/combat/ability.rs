@@ -4100,6 +4100,27 @@ mod abilities_tests {
         assert_eq!(reason(can_use(&mut w, c, ITEM, "POTION")), Err(None));
     }
 
+    /// The last test (0x0071D12C-0x0071D16C): a creature whose use-ability command is conjuring this ability is refused
+    /// with 0x60A03; conjuring another ability passes (0x0071D150). It comes after the cooldown, which refuses first and
+    /// writes nothing (0x0071D126), and an active modal ability never reaches it (0x0071CF9C).
+    #[test]
+    fn can_use_ability_0x0071ce90_conjuring_this_ability_is_the_last_refusal() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area);
+        let conjuring = |w: &mut World, ability: i32, conjured: i32| {
+            let mut f = Functions::new(w);
+            f.data = Some(&Rows);
+            can_use_ability(&mut f, c, ability, "", Some(conjured)).map_err(|r| r.reason)
+        };
+        assert_eq!(conjuring(&mut w, SPELL, SPELL), Err(Some(REASON_CASTING)));
+        assert_eq!(REASON_CASTING, 0x60A03);
+        assert_eq!(conjuring(&mut w, SPELL, COSTLY), Ok(None));
+        cool(&mut w, c, SPELL, "");
+        assert_eq!(conjuring(&mut w, SPELL, SPELL), Err(None));
+        w.get_mut(c).unwrap().creature.modal.push(SPELL);
+        assert_eq!(conjuring(&mut w, SPELL, SPELL), Ok(None));
+    }
+
     /// The builder's checks before CanUseAbility (0x00743F50): the caster there, alive and a creature (0x00743FA4, 0x00743FAC,
     /// 0x00743FBC, 0x00743FCD); the row's AbilityType, TargetType and Range read (0x0074401F, 0x0074403F, 0x0074405F); for an
     /// item ability (0x0074406E) object 1 or the item found by the tag (0x00744085, 0x007440BB), which must exist (0x0074413A);
