@@ -3098,6 +3098,18 @@ pub struct PlayVoice {
 /// (`SoundEventInstance::Resolve` 0x005BA530). Keeping, a voice that plays refuses the new one with nothing stopped
 /// (0x00A5DAC5); otherwise the old voice and the event's instances are stopped only once the new event resolved (0x00A5DB4B..
 /// 0x00A5DB64). Not keeping, they are stopped before the resolve (0x00A5DACC..0x00A5DADD), whether or not it then resolves.
+/// An empty event name is not asked whether the old voice plays (0x00A5DAAB), and never resolves: the same answer.
+///
+/// The reverb preset the caller gives (non-null, 0x00A5DB75) is the new instance's (`SetReverbPresetName` 0x005B69A0 at
+/// 0x00A5DB7A); with none it keeps the empty one it was made with, so the host hands the name, empty for none.
+///
+/// Left: the host keeps a voice by the slot that asked for it (the conversation, a bark, a creature), not by its model,
+/// so `previous_playing` and the old voice stopped are the slot's: a model's voice from another slot (a creature's cry
+/// as its ambient line begins, 0x006FE71B, or as it speaks in a conversation, 0x0068E916) neither refuses the line nor
+/// is stopped by it. The emitter made once and left where it was put for a model at the listener (0x00A5DB86,
+/// 0x00A5DBD7): the host places each voice anew ([`play_voice_emitter`]), the same while the paperdoll's listener
+/// stays where it is. The emitter's facing (0x00A5DBD2) aims a cone, and the mixer has none. The empty face names
+/// (0x00A5DC5B, 0x00A5DC69): each caller's are a line's `<strref>_m` or a sound set's name it has tested (0x0069FE82).
 pub fn play_voice(keep_previous: bool, previous_playing: bool, resolves: bool) -> PlayVoice {
     if keep_previous && previous_playing {
         return PlayVoice {
@@ -3109,12 +3121,6 @@ pub fn play_voice(keep_previous: bool, previous_playing: bool, resolves: bool) -
         stop_previous: !keep_previous || resolves,
         start: resolves,
     }
-}
-
-/// The reverb preset a voice `AnimBase::PlayVoice` (0x00A5DA60) made sends to: the one the caller gave, where it gave one
-/// (non-null, 0x00A5DB75: `SetReverbPresetName` 0x005B69A0 at 0x00A5DB7A, an empty name included), else the instance's own.
-pub fn play_voice_reverb<'a>(given: Option<&'a str>, own: &'a str) -> &'a str {
-    given.unwrap_or(own)
 }
 
 /// Who starts a voice `AnimBase::PlayVoice` (0x00A5DA60) made: its face, or the call itself.
@@ -3218,14 +3224,6 @@ mod voice_tests {
         assert!(stop_sound_matches("bank/VO/1_m", "bank/VO/1_m"));
         assert!(!stop_sound_matches("bank/VO/2_m", "bank/VO/1_m"));
         assert!(!stop_sound_matches("Bank/VO/1_m", "bank/VO/1_m"));
-    }
-
-    // 0x00A5DB75/0x00A5DB7A: a reverb preset given (an empty one too) is the new instance's; none leaves its own.
-    #[test]
-    fn play_voice_0x00a5da60_the_reverb_given_is_the_instances() {
-        assert_eq!(play_voice_reverb(Some("cave"), "hall"), "cave");
-        assert_eq!(play_voice_reverb(Some(""), "hall"), "");
-        assert_eq!(play_voice_reverb(None, "hall"), "hall");
     }
 
     // 0x00A5DBD7..0x00A5DC20: the emitter is at the listener for a model with the voice-at-listener byte, else at its own

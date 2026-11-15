@@ -2871,6 +2871,7 @@ fn update(
                 clip,
                 speaker,
                 reverb,
+                keep_previous: None,
             });
             continue;
         }
@@ -2886,6 +2887,7 @@ fn update(
                 clip,
                 speaker,
                 reverb,
+                keep_previous: None,
             });
         }
     }

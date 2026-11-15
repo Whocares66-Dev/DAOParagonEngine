@@ -1509,6 +1509,23 @@ mod tests {
         assert!(crate::audio::creature_sound::start_voice(&mut m, &l, "none/VO/1_m", Vec3::ZERO, "").is_none());
     }
 
+    // AnimBase::PlayVoice 0x00A5DB75/0x00A5DB7A: a reverb preset given is the new instance's (SetReverbPresetName 0x005B69A0
+    // stores the name, 0x005B69AC), an empty one included; with none given (null) nothing is set and it keeps its own.
+    #[test]
+    fn play_voice_0x00a5da60_the_reverb_given_is_the_instances() {
+        let mut m = test_mixer();
+        let (given, untouched) = (
+            test_voice(&mut m, "voconversation"),
+            test_voice(&mut m, "voconversation"),
+        );
+        let own = m.voices[&untouched].spec.reverb_preset.clone();
+        m.set_reverb_preset_name(given, "cave");
+        assert_eq!(m.voices[&given].spec.reverb_preset, "cave");
+        m.set_reverb_preset_name(given, "");
+        assert_eq!(m.voices[&given].spec.reverb_preset, "");
+        assert_eq!(m.voices[&untouched].spec.reverb_preset, own);
+    }
+
     /// An app that runs the mixer's frame over `m`, as the game does.
     fn driven(m: Mixer) -> App {
         let mut app = App::new();

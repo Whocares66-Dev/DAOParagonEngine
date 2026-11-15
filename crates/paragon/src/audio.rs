@@ -301,6 +301,10 @@ pub struct Speak {
     /// The reverb preset its event is given (`SoundEventInstance::SetReverbPresetName` 0x005B69A0), empty for none: a cut's line
     /// sets the one of its actor's place at its start (`ActionSpeakLine::Update`, CALL 0x007CF913).
     pub reverb: String,
+    /// `AnimBase::PlayVoice`'s keepPrevious (0x00A5DA60) where the voice is one it makes: a conversation's line clear
+    /// (0x0068E8EF), a sound set's and an ambient line's set (0x0069FF40, 0x006FE6F6). None for a cut's line, which
+    /// `ActionSpeakLine::Update` (0x007CF840) starts itself and which stops no other instance of its event.
+    pub keep_previous: Option<bool>,
 }
 
 /// The face player starts the voice parked for a slot (`SoundEventInstance::Start` from `Update` 0x00850FB0, on the face's first
@@ -435,6 +439,17 @@ pub(crate) fn speak(
         stop(s.slot, &mut voices, &mut commands, &mut mixer);
         parked.retain(|p| p.slot != s.slot);
         sounding.retain(|p| p.slot != s.slot);
+        // `PlayVoice` 0x00A5DA60 stops every instance of the line's event playing, whoever started it, in its own call
+        // (`ForScript_StopSound`, 0x00A5DADD or 0x00A5DB64), before the face or the call starts the new one. The slot's
+        // voice no longer plays: it was stopped just above.
+        if let (Some(keep_previous), Some(mixer), Some(path)) =
+            (s.keep_previous, mixer.as_mut(), voice_event_path(&s.clip.name))
+        {
+            let resolves = mixer.bank.event(&path).is_some();
+            if paragon_core::audio::play_voice(keep_previous, false, resolves).stop_previous {
+                mixer.stop_sound(&path);
+            }
+        }
         if s.speaker.is_some() {
             parked.push(s.clone());
         } else {

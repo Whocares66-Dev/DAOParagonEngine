@@ -535,15 +535,20 @@ fn script_requests(
                         clip,
                         speaker: Some(creature),
                         reverb: voice.reverb,
+                        keep_previous: Some(true), // the 1 pushed at 0x0069FF40
                     });
                     continue;
                 }
                 // A creature's set of cries (`ss_shambling_corpse`, the monsters'): the line is an event of its own,
                 // `<set>/VO/<strref>_m`, whose definition draws one of several waves (corpse_attack_01..05), not a
                 // wave of the line's name; played as the event at the creature (PlayVO's event path, 0x0069FE50).
-                // `PlayVoice` keeping the previous voice (the 1 pushed at 0x0069FF40), which plays no longer here: an unforced
-                // line was turned away while it played (0x006B57B6), a forced one stopped it above.
-                let order = paragon_core::audio::play_voice(true, false, mixer.bank.event(&voice.event).is_some());
+                // `PlayVoice` keeping the previous voice (the 1 pushed at 0x0069FF40), which a forced line stopped above
+                // (an unforced one was turned away while it played, 0x006B57B6).
+                let order = paragon_core::audio::play_voice(
+                    true,
+                    voice_playing && !voice.stop_previous,
+                    mixer.bank.event(&voice.event).is_some(),
+                );
                 if order.stop_previous {
                     hush.write(crate::audio::Hush(creature_voice));
                     mixer.stop_sound(&voice.event);

@@ -1526,6 +1526,7 @@ fn begin_bark(
             clip,
             speaker: Some(speaker),
             reverb: String::new(),
+            keep_previous: Some(true), // the 1 pushed at 0x006FE6F6
         });
     }
 }
@@ -1952,6 +1953,7 @@ fn voice_line(
                 clip,
                 speaker,
                 reverb: String::new(),
+                keep_previous: Some(false), // the 0 pushed at 0x0068E8EF
             });
         }
         None => {
@@ -2186,6 +2188,7 @@ fn bark_on(
                 clip,
                 speaker: Some(bark.entry.speaker),
                 reverb: String::new(),
+                keep_previous: Some(true), // the 1 pushed at 0x006FE6F6
             });
         }
         text.0 = if armed {
