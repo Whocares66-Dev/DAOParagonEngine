@@ -3667,6 +3667,32 @@ fn openfademap_0x00665010_asks_the_fade_map_with_a_module() {
     assert!(world.interface.fade_map_asked);
 }
 
+/// `ForScript_OpenFadeMap` (0x007000A0) sends one SetFullScreenGUIMessage("FadeMap") (Messages::Send at 0x00700112) and
+/// nothing else: no game mode is filed by it, the open container stays, no other screen is asked for.
+#[test]
+fn for_script_open_fade_map_0x007000a0_asks_nothing_but_the_fade_map() {
+    let mut world = World::default();
+    world.switch_mode(GameMode::Explore, true);
+    world.interface.open_container = Some(5);
+    run(
+        &mut world,
+        vec![
+            Op::Action {
+                command: OPEN_FADE_MAP,
+                args: 0,
+            },
+            Op::Retn,
+        ],
+    );
+    assert!(world.interface.fade_map_asked);
+    assert_eq!(world.interface.open_container, Some(5));
+    assert!(!world.interface.item_upgrade_asked);
+    assert_eq!(world.interface.store, None);
+    world.tick(world.now);
+    assert_eq!(world.interface.game_mode, GameMode::Explore);
+    assert!(world.interface.fade_map_asked, "kept until the host opens it");
+}
+
 /// Without a module `GetWorldMap` answers null (0x005D57ED..0x005D57FF) and the `JZ` at 0x0066501D skips
 /// `ForScript_OpenFadeMap`: no screen is asked for, and the command still returns 0, so the script goes on.
 #[test]
