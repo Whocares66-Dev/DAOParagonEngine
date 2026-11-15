@@ -844,8 +844,8 @@ mod tests {
         }
     }
 
-    /// 0x007E7B61..0x007E7C3B: a hit's offset is spawnhook less impacthook, turned back by the hook's turn; the position
-    /// and destination are not read.
+    /// 0x007E7B61..0x007E7C3B: a hit's offset is spawnhook less impacthook, turned back by the hook's turn; any result
+    /// but 5 or 3 jumps past the position less the destination (the JNZ at 0x007E7C00), so neither changes it.
     #[test]
     fn a_hits_offset_is_spawnhook_less_impacthook_in_the_hooks_frame() {
         let (at, _) = stick_in_target(
