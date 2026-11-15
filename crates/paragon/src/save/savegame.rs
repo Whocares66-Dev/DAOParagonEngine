@@ -323,6 +323,12 @@ pub(crate) fn restore_quickbars(world: &mut World, id: u32, c: &SavedCreature) {
 /// (the engine's restore of a saved object sends none: the events queued meanwhile are dropped).
 /// A pool member's backpack is the party's, restored with the party. The stats' load is `CCCreatureStats::LoadFromStruct`'s call of
 /// `CreatureProperties::Load` (CALL 0x0071EDE2), which is handed the flag `+0x7D4 == 1` (`CMP` and `SETZ` at 0x0071EDD0).
+///
+/// Left of `CCCreature::LoadFromStruct` (0x006BE980), for DAOLib's creature record (`dl_sv_creature`) does not carry them:
+/// the ghost and statue bytes (0x4053, 0x4056), CanChangeEquipment (0x404F), ShowAsAllyOnMap (0x4055), the treasure group
+/// (0x3F7E), the minimized skill and talent headers (0x4057, 0x4058) and the default sound set (0x4238); the template's
+/// stand. The importance (0x3F87, +0xCF8) is in the record and has no reader in Paragon. The heartbeat interval (0x405B)
+/// is read only outside a saved game's load (the load-mode bytes at 0x006BF4D3 and 0x006BF4DC).
 pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
     // Every field of the record is named here, so one added to it cannot be forgotten: it will not compile until it is
     // restored below or listed with its reason.
@@ -376,9 +382,9 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
         follower_state: _,   // restored by the caller before this, as SetFollowerState's (0x006BEAA1)
         name_strref: _,      // not restored: the name is the template's unless the save has a text
         importance: _,       // not restored: no reader of it yet
-        no_perm_death: _,    // not restored: no reader of it yet
+        no_perm_death: _,    // with the states below (0x006BF699)
         can_level_up: _,     // not restored: derived from the points (CanLevelUp 0x006ACBC0)
-        controllable: _,     // not restored: no reader of it yet
+        controllable,        // through ForScript_SetControllable below (0x006BEEA1)
         non_party,           // through AddNonPartyFollower below
         pool_name,           // the area's pool it joins (SetLocation 0x006B6E0B, CCArea::AddPooledObject)
         pool_available,      // the pool reference's available byte (0x405F)
@@ -437,6 +443,8 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
             ("can_be_tracked", c.trackable.into()),
             ("stealth", c.stealth),
             ("weapon_set", c.equipment_set),
+            // SavegameCreatureNoPermDeath (0x4060, +0xBD8, the store at 0x006BF699), which the decay reads.
+            ("no_perm_death", c.no_perm_death.into()),
         ] {
             o.state.insert(key, value);
         }
@@ -504,6 +512,9 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
         }
         o.effects = c.effects.iter().map(|e| effect_of(e, now)).collect();
     }
+    // SavegameCreatureControllable (0x404A) through `ForScript_SetControllable` (0x006A5F40), read whether the save has the
+    // field or not: one saved uncontrollable is deselected as a script's call leaves it.
+    paragon_core::for_script_set_controllable(f.world, id, *controllable); // CALL 0x006BEEA1
     // The save's load fills the list IsModalAbilityActive reads (SavegameCreatureModalAbilityList, through 0x0071DA90(id, 1, 1),
     // quiet: the caller's call at 0x0071DC47 still queues the mode's blend tree, its value 0; DAOLib dev/ABILITIES.md): the
     // upkeep effects restored with the creature do not run their apply script again, so without it a follower's mode is
@@ -2215,6 +2226,82 @@ mod tests {
         apply_creature(&mut Functions::new(&mut world), id, &saved);
         let o = world.get(id).unwrap();
         assert_eq!((o.state.get("race"), o.state.get("interactive")), (Some(&3), Some(&1)));
+    }
+
+    /// 0x006BEBA9 to 0x006BEBCF: with a death effect among the restored effects and health above 0, SetCurrentHealth(0)
+    /// runs: the creature comes back dead. Without one it lives.
+    #[test]
+    fn load_from_struct_0x006be980_a_death_effect_leaves_the_creature_dead() {
+        let (mut world, id, _) = creature_in_area();
+        apply_creature(&mut Functions::new(&mut world), id, &SavedCreature::default());
+        assert!(!world.creature_dead(id));
+        let saved = SavedCreature {
+            effects: vec![SavedEffect {
+                duration_type: paragon_core::DURATION_DEATH,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        apply_creature(&mut Functions::new(&mut world), id, &saved);
+        assert!(world.creature_dead(id));
+    }
+
+    /// 0x006BEC1B, 0x006BEC55 and 0x006BEC89: the saved sub-state, locked flag and follow-leader flag are the follower's.
+    #[test]
+    fn load_from_struct_0x006be980_the_follower_sub_state_locked_and_follow_come_back() {
+        let (mut world, id, _) = creature_in_area();
+        let saved = SavedCreature {
+            follower_substate: 4,
+            follower_locked: true,
+            follower_follow: true,
+            ..Default::default()
+        };
+        apply_creature(&mut Functions::new(&mut world), id, &saved);
+        let o = world.get(id).unwrap();
+        assert_eq!(
+            (
+                o.state.get("follower_substate"),
+                o.state.get("follower_locked"),
+                o.state.get("follow_party_leader")
+            ),
+            (Some(&4), Some(&1), Some(&1))
+        );
+    }
+
+    /// 0x006BEEA1: the saved Controllable byte goes through ForScript_SetControllable (0x006A5F40): the flag is stored as
+    /// saved, and the selected creature saved uncontrollable is deselected, control going to a living controllable member.
+    #[test]
+    fn load_from_struct_0x006be980_controllable_goes_through_set_controllable() {
+        let (mut world, id, area) = creature_in_area();
+        for (saved, state) in [(true, 1), (false, 0)] {
+            let saved = SavedCreature {
+                controllable: saved,
+                ..Default::default()
+            };
+            apply_creature(&mut Functions::new(&mut world), id, &saved);
+            assert_eq!(world.get(id).unwrap().state.get("controllable"), Some(&state));
+        }
+        let hero = world.hero();
+        let member = world.add(ObjectType::Creature, "m", "m", area, paragon_core::math::Vec3::ZERO);
+        paragon_core::set_follower_state(&mut world, member, 1);
+        paragon_core::set_selection(&mut world, hero, false);
+        assert_eq!(paragon_core::controlled(&world), hero);
+        apply_creature(&mut Functions::new(&mut world), hero, &SavedCreature::default());
+        assert_eq!(paragon_core::controlled(&world), member);
+    }
+
+    /// 0x006BF699: SavegameCreatureNoPermDeath (+0xBD8) comes back as saved.
+    #[test]
+    fn load_from_struct_0x006be980_no_perm_death_comes_back() {
+        for (saved, state) in [(true, 1), (false, 0)] {
+            let (mut world, id, _) = creature_in_area();
+            let saved = SavedCreature {
+                no_perm_death: saved,
+                ..Default::default()
+            };
+            apply_creature(&mut Functions::new(&mut world), id, &saved);
+            assert_eq!(world.get(id).unwrap().state.get("no_perm_death"), Some(&state));
+        }
     }
 
     /// A creature saved shapechanged (the bear's row 9, its own 3 as SavegameAppearanceOriginalType) comes back as the

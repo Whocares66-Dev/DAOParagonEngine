@@ -1811,6 +1811,31 @@ pub fn load_from_struct_active(saved_active: bool, follower_state: i32) -> bool 
     saved_active || matches!(follower_state, ACTIVE | LOCKED_ACTIVE)
 }
 
+/// `CCCreature::ForScript_SetControllable` (0x006A5F40), which the script command (0x00660FF0) and a save's load of a
+/// creature (`CCCreature::LoadFromStruct` 0x006BE980, the call at 0x006BEEA1 with SavegameCreatureControllable) both call:
+/// the creature's controllable byte (+0x7F9), and for one made uncontrollable the party's Deselect of it (0x006A5F65), then,
+/// where nobody is controlled after it (0x006A5F79), the first living controllable member of the active party selected
+/// (`SelectFirstControllable` 0x00636C00).
+pub fn for_script_set_controllable(world: &mut World, o: u32, controllable: bool) {
+    let Some(c) = world.get_mut(o) else { return };
+    c.state.insert("controllable", controllable.into());
+    if controllable {
+        return;
+    }
+    // CCParty::Deselect with the id whenever the party exists: it tests the selection itself.
+    deselect(world, o); // CALL 0x006A5F65
+    if controlled(world) == OBJECT_INVALID {
+        // SelectFirstControllable 0x00636C00: with none found the loop ends and returns at 0x00636C2B; the
+        // SetSelection(-1) tail (0x00636CAE) cannot be reached, so nothing is selected or reset.
+        if let Some(first) = members_in_order(world) // 0x00636C00, called at 0x006A5F80
+            .into_iter()
+            .find(|&p| selectable(world, p))
+        {
+            set_selection(world, first, true); // 0x00636CA6, SelectFirstControllable's SetSelection(id, 1, 1)
+        }
+    }
+}
+
 /// The notice AdjustFollowerApproval(bNotify) queues on the party (party+0x330, type 8, 0x006298F0; Party.md): the raw
 /// amount asked for, not the change made after the clamp. Each call is queued as it came, in order: the merging with the
 /// follower's alert is `Notifications::AddApprovalChange`'s (`Alerts::add_approval_change`), which the host applies to each.
@@ -2355,21 +2380,7 @@ impl Functions<'_> {
                 if !is_creature(self.world, o) {
                     return Ok(());
                 }
-                self.set_state(o, "controllable", controllable.into());
-                if !controllable {
-                    // CCParty::Deselect with the id whenever the party exists: it tests the selection itself.
-                    deselect(self.world, o); // CALL 0x006A5F6A
-                    if controlled(self.world) == OBJECT_INVALID {
-                        // SelectFirstControllable 0x00636C00: with none found the loop ends and returns at 0x00636C2B; the
-                        // SetSelection(-1) tail (0x00636CAE) cannot be reached, so nothing is selected or reset.
-                        if let Some(first) = members_in_order(self.world) // 0x00636C00, called at 0x006A5F80
-                            .into_iter()
-                            .find(|&p| selectable(self.world, p))
-                        {
-                            set_selection(self.world, first, true); // 0x00636CA6, SelectFirstControllable's SetSelection(id, 1, 1)
-                        }
-                    }
-                }
+                for_script_set_controllable(self.world, o, controllable);
             }
             // GetAutoLevelFollowers 0x00666300: handler (DAOLib dev/script_commands)
             GET_AUTO_LEVEL_FOLLOWERS => {
