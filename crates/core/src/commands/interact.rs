@@ -257,7 +257,7 @@ impl Interaction {
     /// Not ported: the null owner or sub-action data (-3, 0x007A6EC4), which sub-action 53's one queuer (`InteractStart`
     /// 0x00743690, [`begin`]) never gives; the creature's own copy of the asks (+0xC74..+0xC80, 0x007A6F5C) and its
     /// write-back to int 2 and flag 4, which are the command's ints and flags the host reads each step ([`asks`]); and the
-    /// controller off and manual placement set again on each restart (0x007A7130), which [`set_controller`] did when the
+    /// controller off and manual placement set again on each restart (0x007A7130), which [`controller_off`] did when the
     /// play began.
     pub fn step(&mut self, id: i32, pose: i32, loops: i32, play_exit: bool, finished: bool) -> Step {
         let id_changed = self.begun && id != self.id;
@@ -416,7 +416,7 @@ pub enum AfterWalk {
     Failed,
     /// The standing turn to this way (sub-action 42 or 39), the animation after it.
     Turn(Vec3),
-    /// Sub-action 53 begins: the controller off ([`set_controller`]).
+    /// Sub-action 53 begins: the controller off ([`controller_off`]).
     Play,
     /// The animation is under way already.
     Nothing,
@@ -457,22 +457,29 @@ pub fn begin(
     Ok((st, goal))
 }
 
-/// The movement controller off for sub-action 53 or on again for the end handler (0x007472E0): the interaction count
-/// (`SetControllerInteractionCount` 0x0069EBB0, +0x778) 0 or 1.
-pub fn set_controller(world: &mut crate::World, object: u32, on: bool) {
-    crate::movement::set_controller_interaction_count(world, object, i32::from(on)); // SetControllerInteractionCount 0x0069EBB0
+/// Sub-action 53's first run (0x007A6EA0) takes the creature's controller out of the way: the interaction count 0
+/// (`SetControllerInteractionCount(0)`, CALL 0x0069EBB0 at 0x007A7130) and the manual placement flag set (+0x420, the store
+/// at 0x007A7139, [`crate::movement::MANUAL_PLACEMENT`]). [`interact_end`] gives both back.
+pub fn controller_off(world: &mut crate::World, object: u32) {
+    crate::movement::set_controller_interaction_count(world, object, 0);
+    if let Some(o) = world.get_mut(object) {
+        o.state.insert(crate::movement::MANUAL_PLACEMENT, 1);
+    }
 }
 
 /// `Commands::InteractEnd` (0x007472E0), the interact command's end handler, run by every end of it whatever the status (a
 /// clear's, a failure's, a success's) before `EndShared` (0x00746900, at 0x0074731F): for an object that is a creature (its
 /// slot +0x10, 0x007472FD) the controller counted in again (`SetControllerInteractionCount(1)`, CALL 0x0069EBB0 at 0x00747309)
 /// and its manual placement ended (slot +0x178, `EndManualPlacement` 0x006BA870, at 0x00747318), which snaps it to the
-/// ground where sub-action 53 had set it. Nothing for an object that is no creature.
+/// ground where sub-action 53 had set it ([`controller_off`]). Nothing for an object that is no creature.
+///
+/// Left: the tests of a null object (0x007472EB) and a null command (0x007472F1). The one caller,
+/// `World::command_completed`, passes the object whose command ended and that command.
 pub fn interact_end(world: &mut crate::World, object: u32) {
     if world.get(object).is_none_or(|o| o.kind != crate::ObjectType::Creature) {
         return;
     }
-    set_controller(world, object, true);
+    crate::movement::set_controller_interaction_count(world, object, 1);
     world.end_manual_placement(object);
 }
 
@@ -1461,6 +1468,44 @@ mod tests {
         assert_eq!(s.get(MANUAL_PLACEMENT), Some(&1));
         assert!(w.placement_snaps.is_empty());
         assert!(w.has_queued(crate::commands::COMMAND_COMPLETE));
+    }
+
+    /// 0x0074731F: the shared end (`EndShared` 0x00746900) runs after the handler's own work for a creature too, whatever the
+    /// status: the command kept as the previous one and its COMMAND_COMPLETE sent.
+    #[test]
+    fn interact_end_0x007472e0_chains_to_the_shared_end_for_a_creature() {
+        for status in END_STATUSES {
+            let (mut w, area) = crate::test_support::world();
+            let c = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
+            let p = crate::test_support::creature(&mut w, area, 1, Vec3::X);
+            assert!(!w.has_queued(crate::commands::COMMAND_COMPLETE));
+            w.command_ended(c, &interact_command(p), status, false);
+            let previous = w.get(c).unwrap().previous.as_ref().map(|d| (d.kind, d.objects.clone()));
+            assert_eq!(previous, Some((crate::commands::INTERACT, vec![p])), "status {status}");
+            assert!(w.has_queued(crate::commands::COMMAND_COMPLETE), "status {status}");
+        }
+    }
+
+    /// What sub-action 53's first run takes (0x007A7130: the interaction count 0; 0x007A7139: +0x420 set) the end handler
+    /// gives back (0x00747309, 0x00747318): the count 1 again, the manual placement cleared with one snap asked.
+    #[test]
+    fn interact_end_0x007472e0_gives_back_what_sub_action_53_took() {
+        use crate::movement::{INTERACTION_COUNT, MANUAL_PLACEMENT};
+        for status in END_STATUSES {
+            let (mut w, area) = crate::test_support::world();
+            let c = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
+            let p = crate::test_support::creature(&mut w, area, 1, Vec3::X);
+            controller_off(&mut w, c);
+            let s = &w.get(c).unwrap().state;
+            assert_eq!(s.get(INTERACTION_COUNT), Some(&0));
+            assert_eq!(s.get(MANUAL_PLACEMENT), Some(&1));
+            assert!(w.placement_snaps.is_empty(), "no snap while the animation plays");
+            w.command_ended(c, &interact_command(p), status, false);
+            let s = &w.get(c).unwrap().state;
+            assert_eq!(s.get(INTERACTION_COUNT), Some(&1), "status {status}");
+            assert!(!s.contains_key(MANUAL_PLACEMENT), "status {status}");
+            assert_eq!(w.placement_snaps, [c], "status {status}");
+        }
     }
 }
 

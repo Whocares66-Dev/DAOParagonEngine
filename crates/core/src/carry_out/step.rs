@@ -135,8 +135,6 @@ pub trait CommandHost<N> {
     fn controller_off_at(&mut self, at: f32);
     /// The ended commands' shared end (`Commands::EndShared` 0x00746900) on the body.
     fn end_commands(&mut self, world: &mut World, object: u32);
-    /// `CCCreature::EndManualPlacement` (0x006BA870): the creature snapped to the ground.
-    fn end_manual_placement(&mut self);
     /// The creature drawn at `position` (SetPosition), turned to `facing` where it is given.
     fn place(&mut self, position: Vec3, facing: Option<Vec3>);
 
@@ -375,9 +373,9 @@ pub fn step_commands<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) 
 }
 
 /// An interact command (type 37) under way ([`Carrying::interact`]): ended by the scripts' clearing it, or by a failure of its
-/// walk, the end handler (0x007472E0) still runs (the controller on at the command's end, [`interact::interact_end`]; the
-/// creature on the ground); its animation is the host's
-/// to step; its walk or turn done, the next step. None where the step goes on.
+/// walk, the end handler (0x007472E0) has run at the command's end ([`interact::interact_end`]: the controller on, the manual
+/// placement ended with its snap to the ground); its animation is the host's to step; its walk or turn done, the next step.
+/// None where the step goes on.
 fn interaction<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) -> Option<Outcome> {
     let object = cx.object;
     let c = host.parts().0;
@@ -390,11 +388,6 @@ fn interaction<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) -> Opt
             .is_some_and(|c| c.kind == INTERACT && c.id == command);
     if !ours {
         host.parts().0.interact = None;
-        // The end handler's controller (0x007472E0) was the command's end's ([`interact::interact_end`]); its snap, of a creature
-        // whose sub-action 53 had begun, is the host's.
-        if playing {
-            host.end_manual_placement();
-        }
         let (c, w) = host.parts();
         c.moving = false;
         c.searching = None;
@@ -432,7 +425,7 @@ fn interaction<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) -> Opt
             w.running = false;
             w.turning = Some(a);
         }
-        AfterWalk::Play => interact::set_controller(cx.f.world, object, false),
+        AfterWalk::Play => interact::controller_off(cx.f.world, object),
         AfterWalk::Nothing => {}
     }
     if let Some(line) = line {
@@ -1223,7 +1216,7 @@ fn begin_interaction<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, 
                 step_search(cx, host);
             } else if playing {
                 // Sub-action 53's first run: the controller off (interaction count 0, +0x778; +0x420, manual placement).
-                interact::set_controller(cx.f.world, object, false);
+                interact::controller_off(cx.f.world, object);
             }
         }
     }

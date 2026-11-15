@@ -1,6 +1,6 @@
 //! The interact command (type 37) carried out on a creature's entity (GitHub #360 item 1): the sync animation of sub-action 53
-//! (0x007A6EA0) played, and the end handler's snap to the ground. What is pure, the start, the reposition, the turn, the
-//! placement and the phases, is `paragon_core::interact` (its `Interacting`), which core's command step runs.
+//! (0x007A6EA0) played. What is pure, the start, the reposition, the turn, the placement, the phases and the end handler
+//! (`interact_end`), is `paragon_core::interact` (its `Interacting`), which core's command step runs.
 //!
 //! The reading (GOG 1.05, two readings reconciled by paragon-agent-2): the start (`Commands::InteractStart` 0x00743690)
 //! walks the creature to the placeable's table-123 spot within 0.1 m and turns it to the row's facing, or approaches the
@@ -178,13 +178,4 @@ pub(super) fn tick(
     }
     body.performer.carrying.interact = Some(st);
     false
-}
-
-/// The end handler's snap (0x007472E0's `EndManualPlacement` 0x006BA870) as the animation ends: the creature, whose sub-action
-/// 53 had begun, put on the ground. Its controller is counted in again by the command's end in core
-/// (`paragon_core::interact::interact_end`).
-pub(super) fn finish(at: &mut Transform, ground: Option<&crate::movement::ground::Ground>) {
-    if let Some(g) = ground {
-        at.translation.z = g.height(at.translation.to_array());
-    }
 }

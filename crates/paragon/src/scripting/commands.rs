@@ -484,9 +484,10 @@ pub(crate) fn carry_out(
                 motions: &mut motions,
             }
             .carry_out(object, &mut body),
-            // An interact command's sync animation stepped (sub-action 53); its end handler (0x007472E0) once it ends.
+            // An interact command's sync animation stepped (sub-action 53); its end handler (0x007472E0) is the command's end's,
+            // in core (`paragon_core::interact::interact_end`).
             Outcome::Interact => {
-                if interact::tick(
+                interact::tick(
                     &mut world,
                     &install.0,
                     object,
@@ -494,9 +495,7 @@ pub(crate) fn carry_out(
                     now,
                     &mut trace_lines,
                     &mut motions,
-                ) {
-                    interact::finish(&mut at, ground.as_deref());
-                }
+                );
             }
         }
     }
@@ -789,13 +788,6 @@ impl CommandHost<AnimationNodeIndex> for CommandBody<'_, '_, '_> {
 
     fn end_commands(&mut self, world: &mut paragon_core::World, object: u32) {
         crate::movement::command_end::apply_ends_of(world, object, self.walker, self.motion.as_deref_mut());
-    }
-
-    fn end_manual_placement(&mut self) {
-        if let Some(g) = self.ground {
-            let height = g.height(self.at.translation.to_array());
-            self.at.translation.z = height;
-        }
     }
 
     fn place(&mut self, position: CoreVec3, facing: Option<CoreVec3>) {

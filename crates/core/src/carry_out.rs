@@ -2700,7 +2700,6 @@ mod tests {
         fn fly_played(&mut self, _: i32, _: f32, _: crate::sync::Placement) {}
         fn controller_off_at(&mut self, _: f32) {}
         fn end_commands(&mut self, _: &mut World, _: u32) {}
-        fn end_manual_placement(&mut self) {}
         fn place(&mut self, _: Vec3, _: Option<Vec3>) {}
         fn say(&mut self, _: String) {}
         fn log(&mut self, _: &str) {}
