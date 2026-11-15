@@ -123,20 +123,22 @@ pub fn first_side(initiator: bool, partner_is_creature: bool) -> bool {
     initiator || !partner_is_creature
 }
 
-/// The column of a phase's clip (0x007A4BC0, `pose%s%d`): `first` the plain family, else the Sync one. A pose outside 1..3
-/// has no column (the sub-action then answers -3).
+/// The column of a phase's clip (`CSSubActionHandler::GetInteractionAnimation` 0x007A4BC0): `first` the plain family, else
+/// the Sync one. The pose phase formats `pose%s%d` for whatever pose it is given (0x007A4CC2, no range check), so a pose the
+/// table has no column for reads no cell and gives 0, as does a phase past Exit (column hash 0, 0x007A4C2C).
 pub fn column(first: bool, phase: u8, pose: i32) -> Option<String> {
     Some(match (phase, first) {
         (ENTER, true) => "Enter".to_owned(),
         (ENTER, false) => "EnterSync".to_owned(),
-        (POSE, _) if (1..=3).contains(&pose) => format!("Pose{}{pose}", if first { "" } else { "Sync" }),
+        (POSE, _) => format!("Pose{}{pose}", if first { "" } else { "Sync" }),
         (EXIT, true) => "Exit".to_owned(),
         (EXIT, false) => "ExitSync".to_owned(),
         _ => return None,
     })
 }
 
-/// The animation id (a row of the animation tables) of a phase's clip, 0 where the table has none.
+/// The animation id (a row of the animation tables) of a phase's clip, 0 where the table has none: 0x007A4BC0's cell of the
+/// row and column (the table's slot +0x28, its out value set to 0 first).
 pub fn clip_of(data: &dyn Data, table: i32, first: bool, phase: u8, id: i32, pose: i32) -> i32 {
     column(first, phase, pose)
         .and_then(|c| data.m2da_int(table, &c, id, ""))
@@ -650,7 +652,6 @@ mod tests {
             names(false),
             ["EnterSync", "PoseSync1", "PoseSync2", "PoseSync3", "ExitSync"]
         );
-        assert_eq!((column(true, POSE, 0), column(true, POSE, 4)), (None, None));
         // The initiator, and anyone with a placeable partner, are the first side; a creature partner the other.
         assert!(first_side(true, true) && first_side(false, false) && first_side(true, false));
         assert!(!first_side(false, true));
@@ -664,6 +665,109 @@ mod tests {
         assert_eq!(clip_of(&Table, 123, true, POSE, 1, 2), 0);
         assert_eq!(clip_of(&Table, 124, false, ENTER, 1, 1), 920);
         assert_eq!(clips_of(&Table, 123, true, 1), [969, 912, 911]);
+    }
+
+    /// A table of every column 0x007A4BC0 may name, each cell its own value, row 5 only, in both sync tables.
+    struct Cells;
+    impl Data for Cells {
+        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+            if !(table == TABLE_SYNC_PLACEABLE || table == TABLE_SYNC_CREATURE) || row != 5 {
+                return None;
+            }
+            Some(match column {
+                "Enter" => 10,
+                "EnterSync" => 11,
+                "Pose0" => 20,
+                "Pose1" => 21,
+                "Pose2" => 22,
+                "Pose4" => 24,
+                "Pose-1" => 29,
+                "PoseSync0" => 30,
+                "PoseSync2" => 32,
+                "PoseSync7" => 37,
+                "Exit" => 40,
+                "ExitSync" => 41,
+                _ => return None,
+            })
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+    }
+
+    /// Phase 0: the flag set reads Enter (0x90674659), clear EnterSync (0x57BC1D1B), 0x007A4CF5..0x007A4D06.
+    #[test]
+    fn get_interaction_animation_enter_reads_enter_or_enter_sync() {
+        assert_eq!(clip_of(&Cells, TABLE_SYNC_PLACEABLE, true, ENTER, 5, 1), 10);
+        assert_eq!(clip_of(&Cells, TABLE_SYNC_CREATURE, false, ENTER, 5, 1), 11);
+    }
+
+    /// Phase 1: `pose%s%d` (0x007A4CC2), "sync" put in only with the flag clear (0x007A4C57..0x007A4C8D).
+    #[test]
+    fn get_interaction_animation_pose_reads_pose_n_or_pose_sync_n() {
+        assert_eq!(column(true, POSE, 2).as_deref(), Some("Pose2"));
+        assert_eq!(column(false, POSE, 2).as_deref(), Some("PoseSync2"));
+        assert_eq!(clip_of(&Cells, TABLE_SYNC_PLACEABLE, true, POSE, 5, 2), 22);
+        assert_eq!(clip_of(&Cells, TABLE_SYNC_CREATURE, false, POSE, 5, 2), 32);
+        // The plain side never reads the Sync column, nor the other the plain one.
+        assert_eq!(clip_of(&Cells, TABLE_SYNC_PLACEABLE, true, POSE, 5, 7), 0);
+        assert_eq!(clip_of(&Cells, TABLE_SYNC_CREATURE, false, POSE, 5, 1), 0);
+    }
+
+    /// The pose is formatted as given, with no range check: a table's column for it is read; with none, 0.
+    #[test]
+    fn get_interaction_animation_pose_has_no_range_check() {
+        assert_eq!(column(true, POSE, 0).as_deref(), Some("Pose0"));
+        assert_eq!(column(true, POSE, 4).as_deref(), Some("Pose4"));
+        assert_eq!(column(true, POSE, -1).as_deref(), Some("Pose-1"));
+        assert_eq!(clip_of(&Cells, TABLE_SYNC_PLACEABLE, true, POSE, 5, 0), 20);
+        assert_eq!(clip_of(&Cells, TABLE_SYNC_PLACEABLE, true, POSE, 5, 4), 24);
+        assert_eq!(clip_of(&Cells, TABLE_SYNC_PLACEABLE, true, POSE, 5, -1), 29);
+        assert_eq!(clip_of(&Cells, TABLE_SYNC_CREATURE, false, POSE, 5, 0), 30);
+        assert_eq!(clip_of(&Cells, TABLE_SYNC_PLACEABLE, true, POSE, 5, 3), 0);
+        assert_eq!(clip_of(&Cells, TABLE_SYNC_PLACEABLE, true, POSE, 5, 9), 0);
+    }
+
+    /// Phase 2: the flag set reads Exit, clear ExitSync (0x007A4C32..0x007A4C42).
+    #[test]
+    fn get_interaction_animation_exit_reads_exit_or_exit_sync() {
+        assert_eq!(clip_of(&Cells, TABLE_SYNC_PLACEABLE, true, EXIT, 5, 1), 40);
+        assert_eq!(clip_of(&Cells, TABLE_SYNC_CREATURE, false, EXIT, 5, 1), 41);
+    }
+
+    /// Any other phase keeps column hash 0 (0x007A4C1A, JNZ 0x007A4D0E), no column: 0.
+    #[test]
+    fn get_interaction_animation_other_phase_reads_nothing() {
+        for phase in [3, 4, 255] {
+            assert_eq!(column(true, phase, 1), None);
+            assert_eq!(column(false, phase, 1), None);
+            assert_eq!(clip_of(&Cells, TABLE_SYNC_PLACEABLE, true, phase, 5, 1), 0);
+        }
+    }
+
+    /// The result is the asked row's cell, its out value 0 first (0x007A4BFC): a row the table lacks gives 0.
+    #[test]
+    fn get_interaction_animation_is_the_rows_cell_or_zero() {
+        assert_eq!(clip_of(&Cells, TABLE_SYNC_PLACEABLE, true, EXIT, 5, 0), 40);
+        assert_eq!(clip_of(&Cells, TABLE_SYNC_PLACEABLE, true, EXIT, 6, 0), 0);
+        assert_eq!(clip_of(&Cells, TABLE_SYNC_PLACEABLE, true, ENTER, 0, 0), 0);
+    }
+
+    /// A table FindTable does not find gives 0 (0x007A4C0D JZ 0x007A4D25).
+    #[test]
+    fn get_interaction_animation_missing_table_gives_zero() {
+        assert_eq!(clip_of(&Cells, 999, true, ENTER, 5, 1), 0);
+        assert_eq!(clip_of(&Cells, 999, false, POSE, 5, 2), 0);
+    }
+
+    /// The caller readies the poses 1 to 3 (`clips_of`): a table's Pose0 or Pose4 is not among them.
+    #[test]
+    fn get_interaction_animation_clips_of_reads_the_three_poses() {
+        assert_eq!(clips_of(&Cells, TABLE_SYNC_PLACEABLE, true, 5), [10, 21, 22, 40]);
+        assert_eq!(clips_of(&Cells, TABLE_SYNC_CREATURE, false, 5), [11, 32, 41]);
     }
 
     /// Steps an interaction to its end, every phase finishing when asked, and lists what was played.
