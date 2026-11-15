@@ -637,7 +637,7 @@ impl Functions<'_> {
             let unsync = e.ints.get(1).copied().unwrap_or(0) == 0;
             e.animation = get_death_animation(self.data, row, unsync, false); // CALL 0x005CA740 at 0x007A134E
             if unsync {
-                put(&mut e.engine.ints, 3, 0, 1);
+                put(&mut e.engine.ints, super::death::ENGINE_INT_UNSYNC, 0, 1);
             }
         }
         let mut visual_made = true;

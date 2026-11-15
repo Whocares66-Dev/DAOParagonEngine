@@ -143,8 +143,8 @@ const CAST_COLUMN: &str = "CastAnim";
 /// negative one too, is the answer. With no tables at all (`g_rules` null, the early return at 0x005CA751) it is 0.
 ///
 /// The row is read as it is given. `Commands::DeathblowStart` asks for any row but 0 (`TEST EBP, EBP` / `JZ` at 0x007462FE and
-/// 0x00746308, as at its kill, 0x007461F7); Paragon's two gates there are `row > 0`, the same for every row the game has: a
-/// row is a script's type or a row of table 102, never below 0 (-1 is Paragon's own `DEATHBLOW_REFUSED`).
+/// 0x00746308, as at its kill, 0x007461F7), and so do Paragon's two gates there (`crate::deathblow_start`,
+/// [`Functions::deathblow_death`]); -1, Paragon's own `DEATHBLOW_REFUSED`, reaches neither.
 pub fn get_death_animation(data: Option<&dyn crate::world::game::Data>, row: i32, unsync: bool, cast: bool) -> i32 {
     let Some(data) = data else {
         return 0;
@@ -174,7 +174,7 @@ pub fn death_shown(world: &World, creature: u32) -> Option<(i32, bool)> {
         .iter()
         .find(|e| e.kind == TYPE_DEATH && !e.invalid)
         .map(|e| {
-            let unsync = e.engine.ints.get(3) == Some(&1) || e.ints.get(1).copied().unwrap_or(0) == 0;
+            let unsync = e.engine.ints.get(ENGINE_INT_UNSYNC) == Some(&1) || e.ints.get(1).copied().unwrap_or(0) == 0;
             (e.animation, !unsync)
         })
 }

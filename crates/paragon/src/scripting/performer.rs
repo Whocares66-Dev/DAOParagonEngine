@@ -553,7 +553,7 @@ pub(super) fn evade(
 /// the other creatures' way until the clip runs out (`World::deathblow_begun`, core's combat/deathblow.rs); the command's end,
 /// however it ends, gives them back and puts the attacker on a safe place (`Commands::DeathblowEnd` 0x00747360, run by core
 /// at the end; the place here, `Functions::deathblow_safe_places`). The attacker is bound to its victim, its cast placed
-/// (`Functions::deathblow_bind`: the large creatures' own spots, tables 118 to 122, or the stand-off from the victim), and the
+/// (`paragon_core::deathblow_bind`: the large creatures' own spots, tables 118 to 122, or the stand-off from the victim), and the
 /// cast's clip, where it has a gob track, slides it there (`start_motion`); the clips' attach-point events then walk its root
 /// (`creature/root_motion.rs`'s `apply_sync`).
 pub(super) fn deathblow(

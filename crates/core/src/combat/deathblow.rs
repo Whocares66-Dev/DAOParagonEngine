@@ -25,8 +25,8 @@
 //!   (pushes 0x00747403-0x0074743A), and where it finds one `CCObject::SetPosition(found, 0)` (0x00695540; a place equal to
 //!   the creature's own changes nothing, 0x0069555E). Last `Commands::EndShared` (0x00746900).
 //!
-//! The start's pair half is [`Functions::deathblow_bind`] (the attacker bound to its victim, its dwarf offset, its manual placement
-//! set and the cast's placement); the end's is here too: the manual placement given back (a ground snap, before the safe place) and the
+//! The start up to its cast is [`deathblow_start`]; its pair half is [`deathblow_bind`] (the attacker bound to its victim, its
+//! dwarf offset, its manual placement set and the cast's placement); the end's is here too: the manual placement given back (a ground snap, before the safe place) and the
 //! sync-align's rate reversed. `animation::sync_align` has the pair's rate and the root's walk.
 //! `SetPosition`'s own handler (vtable +0x7C, `CCCreature::OnPositionChanged` 0x006B5EF0) leaves the found place as it is (it writes
 //! the physics controller's place, the room, the obstacle and the light subset from it, and with the flag 0 refreshes the
@@ -132,7 +132,8 @@ pub struct DeathblowHost<'a> {
 /// What [`deathblow_start`] did.
 #[derive(Clone, Debug, PartialEq)]
 pub enum DeathblowStarted {
-    /// The attacker is no combat humanoid (`ForScript_IsHumanoid` 0x006A25A0, `JZ` at 0x00745EB6): nothing at all done.
+    /// The attacker is no creature (its slot 0x10 null, `JZ` at 0x00745EA7) or no combat humanoid (`ForScript_IsHumanoid`
+    /// 0x006A25A0, `JZ` at 0x00745EB6): nothing at all done.
     NotHumanoid,
     /// The main hand's class refused the blow (0x00745F3D), after the movement controller's state 0 (the host's) and the
     /// temporary trees taken off.
@@ -154,7 +155,8 @@ fn appearance_of(world: &World, id: u32, look: Option<i32>) -> Option<i32> {
 /// `Commands::DeathblowStart` (0x00745E10) of `attacker`'s blow at `target` (the command's object 0), the script's type `kind`
 /// (its int 0), up to the cast the host plays (`AddPlayAnimationSubAction` 0x007A5FC0) and what follows it
 /// ([`World::deathblow_begun`]):
-/// - an attacker that is no combat humanoid (0x00745EB6) starts nothing;
+/// - an attacker that is no creature (its slot 0x10 null, `JZ` at 0x00745EA7) or no combat humanoid (0x00745EB6) starts
+///   nothing;
 /// - its temporary trees are taken off (`RemoveTemporaryAnimationTrees` 0x006B5D00 at 0x00745EF9), then the row, the placement
 ///   and the victim chosen ([`crate::deathblow_choice`]); a refused one ends there;
 /// - the record's dwarf offset back to 1.0 where it has one (0x0074618F), victim or not;
@@ -169,8 +171,12 @@ pub fn deathblow_start(
     kind: i32,
     host: DeathblowHost<'_>,
 ) -> DeathblowStarted {
+    let creature = f
+        .world
+        .get(attacker)
+        .is_some_and(|o| o.kind == crate::world::ObjectType::Creature);
     let attacker_apr = appearance_of(f.world, attacker, host.attacker_look);
-    if !crate::combat::attack::combat_humanoid_look(f, attacker_apr.unwrap_or(0)) {
+    if !creature || !crate::combat::attack::combat_humanoid_look(f, attacker_apr.unwrap_or(0)) {
         return DeathblowStarted::NotHumanoid;
     }
     f.world.remove_temporary_animation_trees(attacker);
@@ -808,8 +814,17 @@ mod tests {
     /// Fixture: a main hand of a PiercingType neither 1 nor 2.
     const NO_CLASS: (i32, i32) = (3, 1);
 
-    /// apr_base rows `HUMAN` and `DWARF_APPEARANCE` combat humanoids, `BEAST` not; `OverrideTree` of `OGRE` and `PLAIN`; table 102's
-    /// CastAnim of `SPOT_ROW`.
+    /// Fixture: the `DwarfOffset` of `OGRE`'s row in the default table (0x76).
+    const DEFAULT_OFFSET: f32 = 1.5;
+    /// Fixture: a script's type at a large creature's second spot.
+    const SECOND_SPOT_ROW: i32 = 20;
+    /// The second spot's table (2 + 0x75, 0x00746375).
+    const SECOND_SPOT_TABLE: i32 = 2 + crate::sync::TABLE_LARGE_CREATURES_BASE;
+    /// Fixture: the `DwarfOffset` of `OGRE`'s row in the second spot's table.
+    const SPOT_OFFSET: f32 = 1.75;
+
+    /// The `DwarfOffset` of `OGRE`'s row in tables 0x76 and 0x77; apr_base rows `HUMAN` and `DWARF_APPEARANCE` combat humanoids,
+    /// `BEAST` not; `OverrideTree` of `OGRE` and `PLAIN`; table 102's CastAnim of `SPOT_ROW`.
     struct Kit;
 
     impl crate::world::game::Data for Kit {
@@ -817,8 +832,15 @@ mod tests {
             (table == crate::combat::attack::TABLE_SYNC_DEATH && column == "CastAnim" && row == SPOT_ROW)
                 .then_some(SPOT_CAST)
         }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
+        fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
+            if column != COLUMN_DWARF_OFFSET || row != OGRE {
+                return None;
+            }
+            match table {
+                crate::sync::TABLE_DEATHBLOW_DEFAULT => Some(DEFAULT_OFFSET),
+                SECOND_SPOT_TABLE => Some(SPOT_OFFSET),
+                _ => None,
+            }
         }
         fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
             if table != crate::tables::TABLE_APPEARANCE {
@@ -926,6 +948,57 @@ mod tests {
         let o = w.get(a).unwrap();
         assert_eq!(o.creature.temporary_trees, ["zero", "one"]);
         assert_eq!(o.creature.tree_orders.len(), 4);
+    }
+
+    /// `Commands::DeathblowStart` (0x00745E10): an attacker that is no creature (its slot 0x10 null, `JZ` at 0x00745EA7) starts
+    /// nothing, whatever its appearance row: no tree removed or asked, nobody dies or is bound.
+    #[test]
+    fn deathblow_start_0x00745e10_starts_nothing_for_an_attacker_that_is_no_creature() {
+        let mut w = World::default();
+        let a = w.add(ObjectType::Placeable, "chest", "chest", 0, Vec3::ZERO);
+        let o = w.get_mut(a).unwrap();
+        o.appearance = HUMAN;
+        o.current = Some(CommandData {
+            kind: DEATHBLOW,
+            ..CommandData::default()
+        });
+        o.creature.temporary_trees = vec!["old".into()];
+        let t = w.add(ObjectType::Creature, "target", "target", 0, Vec3::new(3.0, 0.0, 0.0));
+        w.get_mut(t).unwrap().appearance = OGRE;
+        assert_eq!(start(&mut w, a, t, SCRIPT_ROW, BLADE), DeathblowStarted::NotHumanoid);
+        let o = w.get(a).unwrap();
+        assert_eq!(o.creature.temporary_trees, ["old"]);
+        assert!(o.creature.tree_orders.is_empty());
+        assert!(deaths(&w, t).is_empty());
+        assert!(w.sync_align(a).is_none_or(|s| s.bound.is_none()));
+    }
+
+    /// `Commands::DeathblowStart` (0x00745E10): a script's type is the row itself, with no weapon test (`JNZ` at 0x00745F00
+    /// past 0x00745F3D); types 19 to 23 give placement type - 18 (0x00746180-0x0074618B), any other 0.
+    #[test]
+    fn deathblow_start_0x00745e10_takes_a_scripts_type_as_the_row_without_the_weapon_test() {
+        for (kind, placement) in [(SCRIPT_ROW, 0), (18, 0), (19, 1), (23, 5), (24, 0)] {
+            let mut w = World::default();
+            let (a, t) = pair(&mut w, HUMAN, PLAIN);
+            let (choice, ..) = begun(start(&mut w, a, t, kind, NO_CLASS));
+            assert_eq!(
+                (choice.row, choice.placement, choice.victim),
+                (kind, placement, Some(t)),
+                "kind {kind}"
+            );
+        }
+    }
+
+    /// `Commands::DeathblowStart` (0x00745E10): a target that is the attacker itself is no victim (`CMP ESI, EAX` at
+    /// 0x00745EDB): nobody dies, nothing is bound, and the cast is still played.
+    #[test]
+    fn deathblow_start_0x00745e10_has_no_victim_when_the_target_is_the_attacker() {
+        let mut w = World::default();
+        let (a, _) = pair(&mut w, HUMAN, PLAIN);
+        let (choice, cast, placed) = begun(start(&mut w, a, a, SPOT_ROW, BLADE));
+        assert_eq!((choice.victim, cast, placed), (None, SPOT_CAST, None));
+        assert!(deaths(&w, a).is_empty());
+        assert!(w.sync_align(a).is_none_or(|s| s.bound.is_none()));
     }
 
     /// `Commands::DeathblowStart` (0x00745E10): an automatic blow whose main hand's PiercingType is neither 1 nor 2 (0x00745F3D)
@@ -1074,6 +1147,32 @@ mod tests {
         begun(start(&mut w, a, t, SCRIPT_ROW, BLADE));
         assert_eq!(w.sync_align(a).unwrap().bound, Some(t));
         assert_eq!(w.get(a).unwrap().state[MANUAL_PLACEMENT], 1);
+    }
+
+    /// `Commands::DeathblowStart` (0x00745E10): with a victim, a dwarf attacker (appearance row 3) takes the `DwarfOffset` of the
+    /// victim's row (`SetDwarfOffsetFromTable` 0x007C1600 at 0x007463D4) from the request's table (the spot's, placement + 0x75),
+    /// or table 0x76 where the request names none (0x007463AB); a row with no offset, or an attacker that is no dwarf, keeps the
+    /// 1.0 the start set (0x0074618F).
+    #[test]
+    fn deathblow_start_0x00745e10_gives_a_dwarf_the_offset_of_the_victims_row() {
+        /// Fixture: the offset the record held before the blow.
+        const HELD: f32 = 2.0;
+        for (attacker_row, target_row, kind, offset) in [
+            (DWARF_APPEARANCE, OGRE, SCRIPT_ROW, DEFAULT_OFFSET),
+            (DWARF_APPEARANCE, OGRE, SECOND_SPOT_ROW, SPOT_OFFSET),
+            (DWARF_APPEARANCE, PLAIN, SCRIPT_ROW, 1.0),
+            (HUMAN, OGRE, SCRIPT_ROW, 1.0),
+        ] {
+            let mut w = World::default();
+            let (a, t) = pair(&mut w, attacker_row, target_row);
+            w.sync_align_mut(a).set_dwarf_offset(HELD);
+            begun(start(&mut w, a, t, kind, BLADE));
+            assert_eq!(
+                w.sync_align(a).unwrap().record().unwrap().dwarf_offset,
+                offset,
+                "attacker {attacker_row}, target {target_row}, kind {kind}"
+            );
+        }
     }
 
     /// `DeathblowParams` as `DeathblowStart` fills them (0x00746325-0x0074639D): with no spot, float 2 the negated sum of both
