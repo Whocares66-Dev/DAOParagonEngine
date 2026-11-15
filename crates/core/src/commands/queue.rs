@@ -62,8 +62,8 @@ fn starts_empty(world: &World, object: u32, c: &CommandData) -> bool {
 /// (`0073ce64 MOV EAX,[ESP+0x30] / SUB EAX,0x1 / JZ 0x0073ce85` soft, `SUB EAX,0x1 / JZ 0x0073ce7f` hard, `SUB EAX,0x1 / JNZ
 /// 0x0073ce90` the attack target's, any other nothing); script.ldf names the first three `COMMAND_ADDBEHAVIOR_*` (DONTCLEAR,
 /// SOFTCLEAR, HARDCLEAR). No row of commands.gda has the fourth (`Functions::apply_add_behaviour`).
-const ADD_APPEND: i32 = 0;
-const ADD_SOFT_CLEAR: i32 = 1;
+pub(crate) const ADD_APPEND: i32 = 0;
+pub(crate) const ADD_SOFT_CLEAR: i32 = 1;
 pub(crate) const ADD_HARD_CLEAR: i32 = ADD_SOFT_CLEAR + 1;
 // 0x0073CD10: `0073ce38 CMP dword ptr [ESP+0x30],0x3`, the creature's test of the fourth.
 const ADD_BY_TARGET: i32 = 3;
@@ -945,11 +945,8 @@ impl crate::world::game::Data for CommandsGda {
     }
 }
 
-/// `CCObject::QueueNewCommand` (0x0073D000) and `QueueCommand` (0x0073CD10): the command filed with a new id; a player's
-/// (`player_issued`, QueueNewCommand's fifth argument) raises PLAYER_COMMAND_ADDED first (0x0073CD57..0x0073CDD1, at once on the
-/// object's script: [`Functions::player_command_added`]); then the add behaviour's clear (`behaviour` -1: commands.gda's row
-/// through `f.data`, [`Functions::apply_add_behaviour`]); then the command in front (`0073ce90 CMP [ESP+0x2c],0x1 / JNZ`, the
-/// push front 0x0073CCD0) or at the back. False where there is no such object.
+/// `CCObject::QueueNewCommand` (0x0073D000): the command made new, with a new id (`player_issued` its fifth argument), and
+/// handed to [`queue_command`]. False where there is no such object.
 pub fn queue_new_command(
     f: &mut Functions<'_>,
     object: u32,
@@ -961,6 +958,24 @@ pub fn queue_new_command(
         return false;
     }
     command.id = f.world.next_command_id();
+    queue_command(f, object, command, behaviour, front)
+}
+
+/// `CCObject::QueueCommand` (0x0073CD10): the command filed as it is, its id kept. A player's (`player_issued`, its +0x10)
+/// raises PLAYER_COMMAND_ADDED first (0x0073CD57..0x0073CDD1, at once on the object's script:
+/// [`Functions::player_command_added`]); then the add behaviour's clear (`behaviour` -1: commands.gda's row through `f.data`,
+/// [`Functions::apply_add_behaviour`]); then the command in front (`0073ce90 CMP [ESP+0x2c],0x1 / JNZ`, the push front
+/// 0x0073CCD0) or at the back. True once queued (`MOV EAX, 0x1` at 0x0073CEF8); false where there is no such object.
+pub(crate) fn queue_command(
+    f: &mut Functions<'_>,
+    object: u32,
+    command: CommandData,
+    behaviour: i32,
+    front: bool,
+) -> bool {
+    if f.world.get(object).is_none() {
+        return false;
+    }
     if command.player_issued {
         f.player_command_added(object, command.kind);
     }

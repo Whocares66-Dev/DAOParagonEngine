@@ -251,7 +251,13 @@ impl Functions<'_> {
                 m.push(Value::Float(super::get_facing_from_location(&l)));
             }
             // The queue.
-            // AddCommand 0x0066E0E0: handler (DAOLib dev/script_commands)
+            // AddCommand 0x0066E0E0: handler (DAOLib dev/script_commands). All four pops come first (0x0066E10C..0x0066E172),
+            // then the object, `GetObjectById`'s (0x005D5BE0 at 0x0066E186, `World::object`): an id not found, or the
+            // module's, an area's or the party's, queues nothing, as the null command does (`JZ`s at 0x0066E191,
+            // 0x0066E195), the command released (0x0066E1C8, its drop here) and 0 pushed (EDI cleared at 0x0066E0EA). Else
+            // `QueueCommand` (0x0073CD10 at 0x0066E1AF, `queue::queue_command`) with the command as the script holds it, its
+            // id kept and a player's order raising PLAYER_COMMAND_ADDED again, and its 1 pushed.
+            // Left: the -0x27E of a push out of memory (0x0066E1D4): `Machine::push` cannot fail.
             ADD_COMMAND => {
                 let object = m.pop_object()?;
                 let mut c = self.pop_command(m)?;
@@ -263,22 +269,10 @@ impl Functions<'_> {
                 c.is_static = m.pop_int()? != 0;
                 // The behaviour is popped for more than 4 arguments, else -1 (0x0066E165): the call's default, vm/functions.rs.
                 let behaviour = m.pop_int()?; // CALL StackPopInteger at 0x0066E172
-                let added = self.world.get_mut(object).is_some() && c.kind != 0;
+                let added = self.world.object(object).is_some()
+                    && c.kind != 0
+                    && super::queue::queue_command(self, object, c, behaviour, front);
                 if added {
-                    // QueueCommand (0x0073CD10, read by lib-agent-2, 2026-10-18,
-                    // lib-agent-2-playanim.md): the add behaviour first, then the command added.
-                    self.apply_add_behaviour(object, &c, behaviour);
-                    let o = self.world.get_mut(object).expect("checked above");
-                    let ability = (c.kind == USE_ABILITY && o.kind == crate::world::ObjectType::Creature)
-                        .then(|| c.ints.first().copied().unwrap_or(0));
-                    if front {
-                        o.commands.push_front(c);
-                    } else {
-                        o.commands.push_back(c);
-                    }
-                    if let Some(ability) = ability {
-                        self.world.queued_abilities.push((object, ability));
-                    }
                     // QueueCommand's modal check runs at once, inside the add (0x0073CEF3).
                     self.run_queued_ability_checks();
                 }
@@ -1023,7 +1017,7 @@ pub(crate) fn arity(command: u16) -> Option<u8> {
 }
 
 /// AddCommand's bFront value that queues at the front: QueueCommand's `param_3 == 1` (0x0073CE93).
-const ADD_COMMAND_FRONT: i32 = 1;
+pub(super) const ADD_COMMAND_FRONT: i32 = 1;
 
 /// `CCCreature::RemoveFromArea` (slot 0xFC, 0x006B6E60) up to the equipped items' effects, which its callers take off in their
 /// own way (the script's `SetLocation` at once, the party's leaving by the host's request): the creature's barks ended

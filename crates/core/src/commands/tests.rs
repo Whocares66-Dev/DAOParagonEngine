@@ -6315,6 +6315,198 @@ fn get_command_queue_size_0x0066d1c0_is_0_for_the_module_an_area_or_the_party() 
     assert_eq!(call(&mut w, c, GET_COMMAND_QUEUE_SIZE, &[O(c)]), [I(2)]);
 }
 
+/// AddCommand (533) of `c` to `o`, run as `o`: bFront, bStatic, and the behaviour where one is given (5 arguments, else 4),
+/// with commands.gda's add behaviours where `tables`. The stack left.
+fn add_command_with(
+    w: &mut World,
+    o: u32,
+    c: &Value,
+    front: i32,
+    stat: i32,
+    behaviour: Option<i32>,
+    tables: bool,
+) -> Vec<Value> {
+    use crate::vm::machine::{Op, Script};
+    let mut ops: Vec<Op> = behaviour.map(|b| Op::Const(I(b))).into_iter().collect();
+    ops.extend([
+        Op::Const(I(stat)),
+        Op::Const(I(front)),
+        Op::Const(c.clone()),
+        Op::Const(O(o)),
+    ]);
+    ops.push(Op::Action {
+        command: ADD_COMMAND,
+        args: if behaviour.is_some() { 5 } else { 4 },
+    });
+    ops.push(Op::Retn);
+    let script = std::sync::Arc::new(Script::assemble("test", ops));
+    let mut m = Machine::default();
+    m.caller = o;
+    let mut f = if tables { gda(w) } else { Functions::new(w) };
+    m.run(&script, &mut f).unwrap();
+    m.stack().to_vec()
+}
+
+/// A Wait of `seconds` made by CommandWait.
+fn wait_for(w: &mut World, o: u32, seconds: f32) -> Value {
+    call(w, o, COMMAND_WAIT, &[F(seconds)]).remove(0)
+}
+
+/// AddCommand (0x0066E0E0): the second int popped (0x0066E157) is written over the command's static word (+0xC at
+/// 0x0066E19B): a Fly, static from its constructor, queued with 0 is not static, and a Wait queued with 1 is.
+#[test]
+fn add_command_0x0066e0e0_writes_bstatic_over_the_commands_static() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let here = call(&mut w, c, GET_LOCATION, &[O(c)]).remove(0);
+    let fly = call(&mut w, c, COMMAND_FLY, &[here]).remove(0);
+    assert!(command(&w, &fly).is_static);
+    add_command_with(&mut w, c, &fly, 0, 0, Some(super::queue::ADD_APPEND), false);
+    let wait = wait_for(&mut w, c, 1.0);
+    add_command_with(&mut w, c, &wait, 0, 1, Some(super::queue::ADD_APPEND), false);
+    let o = w.get(c).unwrap();
+    let got: Vec<(i32, bool)> = o.commands.iter().map(|q| (q.kind, q.is_static)).collect();
+    assert_eq!(got, [(FLY, false), (WAIT, true)]);
+}
+
+/// AddCommand (0x0066E0E0): with 4 arguments the behaviour is not popped (`CMP argc,4 / JLE` at 0x0066E165) and stays -1
+/// (0x0066E0F0), so QueueCommand reads commands.gda's add behaviour of the type: a Wait's 1, a soft clear of the queue.
+/// With a fifth, 0, the same add clears nothing.
+#[test]
+fn add_command_0x0066e0e0_takes_the_tables_behaviour_with_four_arguments() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    for _ in 0..2 {
+        w.add_command(c, of_kind(WAIT));
+    }
+    let wait = wait_for(&mut w, c, 1.0);
+    add_command_with(&mut w, c, &wait, 0, 0, Some(super::queue::ADD_APPEND), true);
+    assert_eq!(w.get(c).unwrap().commands.len(), 3, "0 given: nothing cleared");
+    let wait = wait_for(&mut w, c, 2.0);
+    add_command_with(&mut w, c, &wait, 0, 0, None, true);
+    let waits: Vec<f32> = w.get(c).unwrap().commands.iter().map(|q| q.floats[0]).collect();
+    assert_eq!(waits, [2.0], "-1: the table's soft clear, then the add");
+}
+
+/// AddCommand (0x0066E0E0) hands the behaviour given to QueueCommand (0x0073CD10) as it is: 0 clears nothing, 1 the
+/// queue (a soft clear), 2 the queue and the command under way (a hard clear, COMMAND_COMPLETE as cleared).
+#[test]
+fn add_command_0x0066e0e0_passes_the_behaviour_given_to_queue_command() {
+    let started = |w: &mut World| {
+        let c = creature(w);
+        let first = wait_for(w, c, 1.0);
+        add(w, c, &first);
+        w.start_next(c);
+        let second = wait_for(w, c, 2.0);
+        add(w, c, &second);
+        let _ = completions(w);
+        c
+    };
+    let mut w = World::default();
+    let c = started(&mut w);
+    let wait = wait_for(&mut w, c, 3.0);
+    add_command_with(&mut w, c, &wait, 0, 0, Some(super::queue::ADD_APPEND), false);
+    assert_eq!(w.get(c).unwrap().commands.len(), 2);
+    assert!(w.get(c).unwrap().current.is_some());
+
+    // The waits the creature holds, the one under way first.
+    let held = |w: &World, c: u32| {
+        let o = w.get(c).unwrap();
+        o.current
+            .iter()
+            .chain(&o.commands)
+            .map(|q| q.floats[0])
+            .collect::<Vec<f32>>()
+    };
+
+    let mut w = World::default();
+    let c = started(&mut w);
+    let wait = wait_for(&mut w, c, 3.0);
+    add_command_with(&mut w, c, &wait, 0, 0, Some(super::queue::ADD_SOFT_CLEAR), false);
+    let all = held(&w, c);
+    assert!(!all.contains(&2.0) && all.contains(&3.0), "{all:?}");
+
+    let mut w = World::default();
+    let c = started(&mut w);
+    let wait = wait_for(&mut w, c, 3.0);
+    add_command_with(&mut w, c, &wait, 0, 0, Some(super::queue::ADD_HARD_CLEAR), false);
+    assert_eq!(held(&w, c), [3.0]);
+    assert_eq!(completions(&mut w), [(WAIT, CLEARED)]);
+}
+
+/// AddCommand (0x0066E0E0): for a creature and a command, QueueCommand's 1 (0x0066E1B4) is pushed, alone.
+#[test]
+fn add_command_0x0066e0e0_pushes_one_when_queued() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let wait = wait_for(&mut w, c, 1.0);
+    let front = super::functions::ADD_COMMAND_FRONT;
+    assert_eq!(
+        add_command_with(&mut w, c, &wait, front, 0, Some(super::queue::ADD_APPEND), false),
+        [I(1)]
+    );
+    assert_eq!(w.get(c).unwrap().commands.len(), 1);
+}
+
+/// AddCommand (0x0066E0E0): the object is `GetObjectById`'s (0x005D5BE0 at 0x0066E186), which finds no module, area or
+/// party: for those, as for an id not there, nothing is queued and the 0 EDI was cleared to (0x0066E0EA) is pushed.
+#[test]
+fn add_command_0x0066e0e0_queues_nothing_for_what_get_object_by_id_does_not_find() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let area = w.get(c).unwrap().area;
+    for id in [area, w.module(), w.party(), 0x0012_3456, OBJECT_INVALID] {
+        let wait = wait_for(&mut w, c, 1.0);
+        assert_eq!(
+            add_command_with(&mut w, id, &wait, 0, 0, Some(super::queue::ADD_APPEND), false),
+            [I(0)],
+            "{id}"
+        );
+        if let Some(o) = w.get(id) {
+            assert!(o.commands.is_empty(), "{id}");
+        }
+    }
+}
+
+/// AddCommand (0x0066E0E0): a null command (GetCurrentCommand of an idle creature) is not queued (`JZ` at 0x0066E195),
+/// and 0 is pushed.
+#[test]
+fn add_command_0x0066e0e0_queues_no_null_command() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let none = call(&mut w, c, GET_CURRENT_COMMAND, &[O(c)]).remove(0);
+    assert_eq!(
+        add_command_with(&mut w, c, &none, 0, 0, Some(super::queue::ADD_APPEND), false),
+        [I(0)]
+    );
+    assert!(w.get(c).unwrap().commands.is_empty());
+}
+
+/// AddCommand (0x0066E0E0) queues the command the script holds through `QueueCommand` (0x0073CD10): its sequence number
+/// kept, so a copy of it finds it, and a player's order (+0x10) raising EVENT_TYPE_PLAYER_COMMAND_ADDED (0x0073CD57) to
+/// the object, int 0 its type.
+#[test]
+fn add_command_0x0066e0e0_queues_the_command_as_held_through_queue_command() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let mut order = of_kind(WAIT);
+    order.player_issued = true;
+    order.floats = vec![1.0];
+    order.id = 7;
+    w.get_mut(c).unwrap().current = Some(order);
+    let held = call(&mut w, c, GET_CURRENT_COMMAND, &[O(c)]).remove(0);
+    let id = command(&w, &held).id;
+    w.get_mut(c).unwrap().current = None;
+    let _ = w.take_due_for_test();
+    add_command_with(&mut w, c, &held, 0, 0, Some(super::queue::ADD_APPEND), false);
+    let o = w.get(c).unwrap();
+    assert_eq!(o.commands.iter().map(|q| q.id).collect::<Vec<_>>(), [id]);
+    let raised: Vec<(i32, Vec<i32>)> = std::iter::from_fn(|| w.next_due())
+        .map(|q| (q.event.kind, q.event.ints))
+        .collect();
+    assert_eq!(raised, [(PLAYER_COMMAND_ADDED, vec![WAIT])]);
+}
+
 /// GetCommandQueueSize (0x0066D1C0): one object popped (0x0066D1CF), one int pushed (0x0066D20A), and the value
 /// under the argument left as it was.
 #[test]
