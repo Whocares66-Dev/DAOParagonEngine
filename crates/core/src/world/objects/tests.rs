@@ -2751,6 +2751,97 @@ fn areas_are_not_objects_to_these() {
     assert_eq!(call(&mut world, c, 206, &[O(party)]), [I(0)]);
 }
 
+/// HasConversation (0x0065DB60): an object whose dialog resref is set answers 1
+/// (`ForScript_HasConversation` 0x00A29F60 non-zero, pushed as 1 at 0x0065DBB8).
+#[test]
+fn has_conversation_0x0065db60_an_object_with_a_dialog_answers_1() {
+    use crate::combat::tests::call;
+    use crate::vm::commands::HAS_CONVERSATION;
+    use Value::{Int as I, Object as O};
+    let mut world = World::default();
+    let area = area_with(&mut world);
+    let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+    let p = world.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+    crate::world::area::load_template_dialog(world.get_mut(c).unwrap(), "Some_Talk");
+    crate::world::area::load_template_dialog(world.get_mut(p).unwrap(), "statue_talk");
+    assert_eq!(call(&mut world, c, HAS_CONVERSATION, &[O(c)]), [I(1)]);
+    assert_eq!(call(&mut world, c, HAS_CONVERSATION, &[O(p)]), [I(1)]);
+}
+
+/// HasConversation (0x0065DB60): an object with no dialog, or an empty one, answers 0.
+#[test]
+fn has_conversation_0x0065db60_an_object_without_a_dialog_answers_0() {
+    use crate::combat::tests::call;
+    use crate::vm::commands::HAS_CONVERSATION;
+    use Value::{Int as I, Object as O};
+    let mut world = World::default();
+    let area = area_with(&mut world);
+    let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+    let p = world.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+    crate::world::area::load_template_dialog(world.get_mut(p).unwrap(), "");
+    assert_eq!(call(&mut world, c, HAS_CONVERSATION, &[O(c)]), [I(0)]);
+    assert_eq!(call(&mut world, c, HAS_CONVERSATION, &[O(p)]), [I(0)]);
+}
+
+/// HasConversation (0x0065DB60): an id `GetObjectById` (0x005D5BE0) does not find answers 0 (the `JZ` at 0x0065DB9C).
+#[test]
+fn has_conversation_0x0065db60_no_object_answers_0() {
+    use crate::combat::tests::call;
+    use crate::vm::commands::HAS_CONVERSATION;
+    use Value::{Int as I, Object as O};
+    let mut world = World::default();
+    let area = area_with(&mut world);
+    let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+    assert_eq!(call(&mut world, c, HAS_CONVERSATION, &[O(OBJECT_INVALID)]), [I(0)]);
+    assert_eq!(call(&mut world, c, HAS_CONVERSATION, &[O(c + 1000)]), [I(0)]);
+}
+
+/// HasConversation (0x0065DB60): an area, the module and the party are no `CCObject` to `GetObjectById` and answer 0,
+/// whatever flag they carry.
+#[test]
+fn has_conversation_0x0065db60_an_area_the_module_or_the_party_answers_0() {
+    use crate::combat::tests::call;
+    use crate::vm::commands::HAS_CONVERSATION;
+    use Value::{Int as I, Object as O};
+    let mut world = World::default();
+    let area = area_with(&mut world);
+    let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+    let (module, party) = (world.module(), world.party());
+    for o in [area, module, party] {
+        if let Some(x) = world.get_mut(o) {
+            x.state.insert("has_conversation", 1);
+        }
+        assert_eq!(call(&mut world, c, HAS_CONVERSATION, &[O(o)]), [I(0)]);
+    }
+}
+
+/// HasConversation (0x0065DB60) reads the object's current dialog (+0x3D8): an instance's empty Conversation over a
+/// template's (`CCObject::ReadFields` 0x0069AAD0, CopyLowered at 0x0069B21F) answers 0, a set one over none 1.
+#[test]
+fn has_conversation_0x0065db60_follows_the_instance_conversation() {
+    use crate::combat::tests::call;
+    use crate::vm::commands::HAS_CONVERSATION;
+    use crate::world::area::{InstanceReactions, load_template_dialog};
+    use Value::{Int as I, Object as O};
+    let mut world = World::default();
+    let area = area_with(&mut world);
+    let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+    let p = world.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+    load_template_dialog(world.get_mut(c).unwrap(), "template_dlg");
+    let empty = InstanceReactions {
+        conversation: Some(String::new()),
+        ..InstanceReactions::default()
+    };
+    world.read_instance_reactions(c, &empty);
+    assert_eq!(call(&mut world, c, HAS_CONVERSATION, &[O(c)]), [I(0)]);
+    let set = InstanceReactions {
+        conversation: Some("Instance_Dlg".into()),
+        ..InstanceReactions::default()
+    };
+    world.read_instance_reactions(p, &set);
+    assert_eq!(call(&mut world, c, HAS_CONVERSATION, &[O(p)]), [I(1)]);
+}
+
 /// GetMeleeRingPosition: a creature's ring centre while the index is below its ring count,
 /// else (0, 0, 0).
 #[test]
