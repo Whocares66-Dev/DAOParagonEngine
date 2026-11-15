@@ -3332,15 +3332,16 @@ pub fn spawn_level(
             let _phase = daolib_sys::profile::phase("room.models() (shim)");
             room.models()
         };
-        for placed in models {
+        for placed in &models {
             placed_count += 1;
             // As core's level::InLevel places it, then into Bevy's space: (x, y, z) is (x, z, -y).
             let p = quat(turn) * Vec3::from_array(placed.at) + Vec3::from_array(at);
             let p = Vec3::new(p.x, p.z, -p.y);
             (low, high) = (low.min(p), high.max(p));
-            let Some(model) = loader.model(&placed.file) else {
-                continue;
-            };
+        }
+        // The records that get a model object, in the list's order (0x005CEA80).
+        let made = paragon_core::level_files::load_rml(models, |p| p.file.as_str(), |p| loader.model(&p.file));
+        for (placed, model) in made {
             let placed_entity = commands
                 .spawn((
                     Name::new(placed.file.clone()),
@@ -3380,7 +3381,9 @@ pub fn spawn_level(
                 paragon_core::camera::set_env_model_cut_away_override(over, &mut cut_aways, &mut emitters_cut_away);
             }
             // The engine's .rml loop has no filter on the model's kind (0x005CEA80): any placed model whose
-            // hierarchy has emitters plays them (vfx.rs skips the rest).
+            // hierarchy has emitters plays them (vfx.rs skips the rest). Not ported: the loop's second list, the
+            // .rml's EnvScatterInstanceList (3365, read by World::ReadScatterObject 0x00A288E0 after the 3050 models),
+            // which is empty in all 3,526 shipped .rml (dev/exe_ledger.csv, 0x00A288E0).
             commands.entity(placed_entity).insert(crate::render::vfx::RoomEffect {
                 model: placed.file.clone(),
                 scale: placed.scale,
