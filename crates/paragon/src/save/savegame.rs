@@ -681,10 +681,6 @@ pub fn apply_placeable(f: &mut Functions<'_>, id: u32, p: &SavedPlaceable) {
         if let Some(creature) = p.lootable_object {
             o.state.insert("body_bag_of", creature as i32);
         }
-        // The flag (+0x600, 0x40D9) is kept as saved.
-        if p.body_bag {
-            o.state.insert(paragon_core::IS_BODY_BAG, 1);
-        }
         // Its corpse's appearance (+0x668, LootableCreatureAppearanceType): what names the model a decayed bag is drawn
         // and met by (`level::corpse_model_of`), kept by the save as the engine's is.
         if let Some(appearance) = p.lootable_appearance.filter(|&a| a != 0) {
@@ -697,6 +693,9 @@ pub fn apply_placeable(f: &mut Functions<'_>, id: u32, p: &SavedPlaceable) {
         }
         o.effects = p.effects.iter().map(|e| effect_of(e, now)).collect();
     }
+    // The body-bag flag (0x40D9) goes through `SetIsBodyBag` (CALL 0x0074BD70 at 0x0074FF15) whatever it is: a bag is
+    // hidden and anything else shown, at once, and the flag (+0x600) kept as saved.
+    paragon_core::set_is_body_bag(f.world, id, p.body_bag.into());
     paragon_core::restore_immortal(f.world, id, p.immortal.into());
     for item in &p.items {
         let saved = item_of(item, f.world.now);
@@ -2062,6 +2061,213 @@ mod tests {
             apply_creature(&mut Functions::new(&mut world), id, &saved);
             assert_eq!(world.get(id).unwrap().creature.items_scaled, scaled);
         }
+    }
+
+    /// A world with one active placeable in the module, the object a save's placeable record is restored onto.
+    fn placeable_in_world() -> (World, u32) {
+        let mut world = World::default();
+        let module = world.module();
+        let id = world.add(ObjectType::Placeable, "p", "p", module, paragon_core::math::Vec3::ZERO);
+        world.get_mut(id).unwrap().active = true;
+        (world, id)
+    }
+
+    /// The placeable `saved` is restored onto, with the record's Active set as the world's placeable is.
+    fn placeable_loaded(saved: SavedPlaceable) -> (World, u32) {
+        let (mut world, id) = placeable_in_world();
+        let saved = SavedPlaceable { active: true, ..saved };
+        apply_placeable(&mut Functions::new(&mut world), id, &saved);
+        (world, id)
+    }
+
+    fn state_of(world: &World, id: u32, key: &str) -> Option<i32> {
+        world.get(id).unwrap().state.get(key).copied()
+    }
+
+    /// `CCPlaceable::LoadFromStruct` (0x0074FE30): a set body-bag flag (0x40D9) goes through `SetIsBodyBag(1)` (0x0074FF15),
+    /// so the bag is flagged and hidden at once.
+    #[test]
+    fn load_from_struct_0x0074fe30_a_saved_body_bag_is_flagged_and_hidden() {
+        let (world, id) = placeable_loaded(SavedPlaceable {
+            body_bag: true,
+            ..Default::default()
+        });
+        assert_eq!(state_of(&world, id, paragon_core::IS_BODY_BAG), Some(1));
+        assert!(!paragon_core::drawn(&world, id));
+        assert_eq!(paragon_core::scene_alpha(&world, id), 0.0);
+    }
+
+    /// 0x0074FF0F `MOVZX EDX, AL` then the call with no test: a clear flag goes through `SetIsBodyBag(0)` too, the flag 0 and
+    /// the placeable shown at once, a bag hidden before the load included.
+    #[test]
+    fn load_from_struct_0x0074fe30_a_clear_body_bag_flag_shows_the_placeable() {
+        let (mut world, id) = placeable_in_world();
+        paragon_core::set_is_body_bag(&mut world, id, 1);
+        let saved = SavedPlaceable {
+            active: true,
+            body_bag: false,
+            ..Default::default()
+        };
+        apply_placeable(&mut Functions::new(&mut world), id, &saved);
+        assert_eq!(state_of(&world, id, paragon_core::IS_BODY_BAG), Some(0));
+        assert!(paragon_core::drawn(&world, id));
+        assert_eq!(paragon_core::scene_alpha(&world, id), 1.0);
+    }
+
+    /// 0x0074FE62: the saved state (0x3EE4) is stored as the current state (+0x658), not set through SetPlaceableState: no
+    /// transition is begun.
+    #[test]
+    fn load_from_struct_0x0074fe30_the_state_is_stored_without_a_transition() {
+        let (world, id) = placeable_loaded(SavedPlaceable {
+            state: 2,
+            ..Default::default()
+        });
+        assert_eq!(state_of(&world, id, paragon_core::PLACEABLE_STATE), Some(2));
+        assert_eq!(state_of(&world, id, paragon_core::PLACEABLE_TRANSITION), None);
+    }
+
+    /// SetMaxHealth (slot 0x12C) with 0x3F7C and SetCurrentHealth (slot 0x124) with 0x3F7B: the saved maximum and health.
+    #[test]
+    fn load_from_struct_0x0074fe30_the_saved_health_and_maximum_come_back() {
+        let (world, id) = placeable_loaded(SavedPlaceable {
+            health: 20.0,
+            max_health: 50.0,
+            ..Default::default()
+        });
+        assert_eq!(state_of(&world, id, "health"), Some(20));
+        assert_eq!(state_of(&world, id, "max_health"), Some(50));
+    }
+
+    /// SetObjectInteractive with 0x3EE6 (0x0074FEEB) comes after SetCurrentHealth: a saved health of 0 on an empty placeable
+    /// does not leave it not interactive where the save says it is useable, and a not-useable one stays so.
+    #[test]
+    fn load_from_struct_0x0074fe30_interactive_is_the_saved_useable_after_the_health() {
+        for useable in [true, false] {
+            let (world, id) = placeable_loaded(SavedPlaceable {
+                health: 0.0,
+                useable,
+                ..Default::default()
+            });
+            assert_eq!(
+                state_of(&world, id, "interactive"),
+                Some(useable.into()),
+                "useable {useable}"
+            );
+        }
+    }
+
+    /// The interactive byte (+0x42C) is taken before the item list's load (0x0075008B) and put back after it (0x007500AD):
+    /// a placeable saved as not usable stays so though its items are added.
+    #[test]
+    fn load_from_struct_0x0074fe30_the_items_leave_the_interactive_flag_as_saved() {
+        let (world, id) = placeable_loaded(SavedPlaceable {
+            useable: false,
+            items: vec![SavedItem {
+                template: "x".into(),
+                stack: 1,
+                ..Default::default()
+            }],
+            ..Default::default()
+        });
+        assert_eq!(world.get(id).unwrap().inventory.len(), 1);
+        assert_eq!(state_of(&world, id, "interactive"), Some(0));
+    }
+
+    /// 0x0074FF30: the lootable object (0x40DA, +0x664) is read whatever the body-bag flag: a placeable not flagged keeps it.
+    #[test]
+    fn load_from_struct_0x0074fe30_the_lootable_object_is_kept_without_the_flag() {
+        let (world, id) = placeable_loaded(SavedPlaceable {
+            body_bag: false,
+            lootable_object: Some(7),
+            ..Default::default()
+        });
+        assert_eq!(state_of(&world, id, "body_bag_of"), Some(7));
+    }
+
+    /// Rank (0x3F7D), PickLock (0x3F82) and TreasureCategory (0x3F7E) replace the template's.
+    #[test]
+    fn load_from_struct_0x0074fe30_rank_lock_and_treasure_are_the_saves() {
+        let (mut world, id) = placeable_in_world();
+        world.get_mut(id).unwrap().state.insert("pick_lock_level", 10);
+        let saved = SavedPlaceable {
+            active: true,
+            rank: 3,
+            pick_lock: 40,
+            treasure_group: 6,
+            ..Default::default()
+        };
+        apply_placeable(&mut Functions::new(&mut world), id, &saved);
+        assert_eq!(state_of(&world, id, "rank"), Some(3));
+        assert_eq!(state_of(&world, id, "pick_lock_level"), Some(40));
+        assert_eq!(state_of(&world, id, "treasure_category"), Some(6));
+    }
+
+    /// 0x0074FFCD: the lootable creature appearance (0x3F81, +0x668) is kept as saved.
+    #[test]
+    fn load_from_struct_0x0074fe30_the_lootable_appearance_is_kept() {
+        let (world, id) = placeable_loaded(SavedPlaceable {
+            lootable_appearance: Some(3),
+            ..Default::default()
+        });
+        assert_eq!(state_of(&world, id, paragon_core::doors::BODY_BAG_APPEARANCE), Some(3));
+    }
+
+    /// SetPlotGiver (slot 0x188) with 0x4047, non-zero as 1 (0x00750005 SETNZ).
+    #[test]
+    fn load_from_struct_0x0074fe30_the_plot_giver_flag_comes_back() {
+        for giver in [true, false] {
+            let (world, id) = placeable_loaded(SavedPlaceable {
+                plot_giver: giver,
+                ..Default::default()
+            });
+            assert_eq!(state_of(&world, id, "plot_giver"), Some(giver.into()));
+        }
+    }
+
+    /// 0x0075003B: the trap-detected flag (0x3F83, +0x5EC) is the saved byte.
+    #[test]
+    fn load_from_struct_0x0074fe30_the_trap_detected_flag_comes_back() {
+        let (world, id) = placeable_loaded(SavedPlaceable {
+            trap_detected: true,
+            ..Default::default()
+        });
+        assert_eq!(state_of(&world, id, "trap_detected"), Some(1));
+    }
+
+    /// HasField at 0x00750048 and 0x0075006D: the trap's detection (0x3F84) and disarm (0x3F85) difficulties are replaced
+    /// only where the record has them; otherwise the template's stay.
+    #[test]
+    fn load_from_struct_0x0074fe30_trap_difficulties_only_where_saved() {
+        let (mut world, id) = placeable_in_world();
+        let o = world.get_mut(id).unwrap();
+        o.state.insert("trap_detection_difficulty", 5);
+        o.state.insert("trap_disarm_difficulty", 6);
+        let saved = SavedPlaceable {
+            active: true,
+            detect_check: Some(9),
+            disarm_check: None,
+            ..Default::default()
+        };
+        apply_placeable(&mut Functions::new(&mut world), id, &saved);
+        assert_eq!(state_of(&world, id, "trap_detection_difficulty"), Some(9));
+        assert_eq!(state_of(&world, id, "trap_disarm_difficulty"), Some(6));
+    }
+
+    /// The item list (0x3F5F, the item location's load at 0x007500AB) puts the saved items in the placeable, in order.
+    #[test]
+    fn load_from_struct_0x0074fe30_the_saved_items_are_held() {
+        let item = |id: u32| SavedItem {
+            id,
+            template: "x".into(),
+            stack: 1,
+            ..Default::default()
+        };
+        let (world, id) = placeable_loaded(SavedPlaceable {
+            useable: true,
+            items: vec![item(500), item(501)],
+            ..Default::default()
+        });
+        assert_eq!(world.get(id).unwrap().inventory, vec![500, 501]);
     }
 
     /// A world with an area and one creature in it, the object a save's creature record is restored onto.
