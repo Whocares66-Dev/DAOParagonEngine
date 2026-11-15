@@ -469,4 +469,36 @@ mod tests {
         assert_eq!(Sampling::of(true, false), Sampling::Additive);
         assert_eq!(Sampling::of(true, true), Sampling::Additive);
     }
+
+    /// `WeightTween::WeightTween` (0x008150F0, FLDZ / FSTP to +4 at 0x008150F4): a node's entry starts at weight 0.
+    #[test]
+    fn weight_tween_0x008150f0_starts_at_weight_zero() {
+        assert_eq!(WeightTween::START, 0.0);
+        assert_eq!(WeightTween::at(WeightTween::START).weight(), 0.0);
+        assert_eq!(WeightTween::default().weight(), 0.0);
+    }
+
+    /// 0x008150F7: mode 0, at rest; `Update` moves the weight nowhere however much time is stepped.
+    #[test]
+    fn weight_tween_0x008150f0_is_at_rest() {
+        let mut tween = WeightTween::at(WeightTween::START);
+        for dt in [0.0, 0.1, 1.0, 10.0] {
+            assert_eq!(tween.update(dt), 0.0, "dt {dt}");
+        }
+        assert!(tween.is_out());
+    }
+
+    /// The new tween is the state `SetImmediate(0)` leaves, and a `SetLinear` (0x00815130) on it runs from 0 to its target at
+    /// the blend's rate.
+    #[test]
+    fn weight_tween_0x008150f0_is_set_immediate_zero_and_set_linear_runs_from_zero() {
+        let mut immediate = WeightTween::at(1.0);
+        immediate.set_immediate(0.0);
+        assert_eq!(WeightTween::at(WeightTween::START), immediate);
+        assert_eq!(WeightTween::default(), immediate);
+        let mut tween = WeightTween::at(WeightTween::START);
+        tween.set_linear_rate(1.0, 2.0);
+        assert!((tween.update(0.25) - 0.5).abs() < 1e-6);
+        assert!((tween.update(0.25) - 1.0).abs() < 1e-6);
+    }
 }
