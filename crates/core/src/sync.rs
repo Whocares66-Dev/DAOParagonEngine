@@ -1175,7 +1175,7 @@ mod tests {
         r.float2 = 0.0;
         let p = compute_clip_placement(&w, &Rows, actor, &r).unwrap();
         assert_eq!(p.position, Some(Vec3::new(0.0, FAR, 1.0)));
-        // Unasked, the ground is not read.
+        // The byte clear (`JZ` at 0x007A5E4C): `GetGroundHeight` is skipped and byte 1 stays clear.
         r.ground_height = false;
         assert_eq!(compute_clip_placement(&w, &Slope, actor, &r), None);
     }
