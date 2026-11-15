@@ -199,11 +199,26 @@ pub fn lootable_body_bag(
 }
 
 impl Functions<'_> {
+    /// `CCCreature::HandleEmptiedBodyBag` (0x006A93F0), on the creature of an emptied body bag: its innate type-2 effects
+    /// removed (`RemoveInnateType2Effects` 0x0069B830), made not interactive (`SetObjectInteractive(0)` 0x0069BA70), for a
+    /// coin bag its link to the bag (+0x790) set to -1, then, where it may decay (`CanCorpseDecay` 0x006A3AD0),
+    /// `SetDecayDelay(0)` (0x0069F360).
+    fn handle_emptied_body_bag(&mut self, creature: u32, coin_bag: bool) {
+        crate::combat::remove_innate_type_2_effects(self, creature);
+        if let Some(c) = self.world.get_mut(creature) {
+            c.state.insert("interactive", 0);
+            if coin_bag {
+                c.state.remove("body_bag");
+            }
+        }
+        if crate::combat::decay::decayable(self, creature) {
+            crate::combat::decay::set_decay_delay(self.world, creature, 0.0);
+        }
+    }
+
     /// The check after a removal from a placeable, which `Container.InventoryClosedMessage` runs too
     /// (0x0074E710): with the container not to be added to (+0x618) and its inventory empty, it is made not
-    /// interactive; a body bag's creature is handled (`CCCreature::HandleEmptiedBodyBag`, 0x006A93F0: made not
-    /// interactive, for a coin bag its link to the bag (+0x790) set to -1, then, where 0x006A3AD0 allows its decay,
-    /// `SetDecayDelay(0)`, 0x0069F360: COMBAT.md); a coin
+    /// interactive; a body bag's creature is handled (`handle_emptied_body_bag`, 0x006A93F0, CALL 0x0074E7C9); a coin
     /// bag (by its model's name) and a placeable with +0x614 are destroyed. An ordinary body bag stays.
     pub(crate) fn emptied(&mut self, container: u32) {
         let Some(o) = self.world.get(container).filter(|o| o.kind == ObjectType::Placeable) else {
@@ -231,18 +246,8 @@ impl Functions<'_> {
         if let Some(o) = self.world.get_mut(container) {
             o.state.insert("interactive", 0);
         }
-        if let Some(creature) = creature.filter(|&c| self.world.get(c).is_some())
-            && let Some(c) = self.world.get_mut(creature)
-        {
-            c.state.insert("interactive", 0);
-            if coin_bag {
-                c.state.remove("body_bag");
-            }
-        }
-        if let Some(creature) = creature.filter(|&c| self.world.get(c).is_some())
-            && crate::combat::decay::decayable(self, creature)
-        {
-            crate::combat::decay::set_decay_delay(self.world, creature, 0.0);
+        if let Some(creature) = creature.filter(|&c| self.world.get(c).is_some()) {
+            self.handle_emptied_body_bag(creature, coin_bag);
         }
         // The final empty check (0x0074E81E) runs after the destroy call on a container the exe still holds; the world's destroy
         // removes it at once, so the effects are removed first.
@@ -859,6 +864,86 @@ mod tests {
         s.give(other, "arrows", 3);
         s.with(|f| acquire_all_items(f, hero, other));
         assert!(s.world.get(other).is_some());
+    }
+
+    /// An empty, closed body bag linked to a fresh corpse, its bag (+0x790) recorded on the corpse; `coin` gives it the
+    /// coin bag's corpse model.
+    fn emptied_bag(s: &mut Scene, coin: bool) -> (u32, u32) {
+        let module = s.world.module();
+        let corpse = s.world.add(ObjectType::Creature, "dead", "dead", module, Vec3::ZERO);
+        let bag = s.world.add(ObjectType::Placeable, "bag", "bag", module, Vec3::ZERO);
+        let o = s.world.get_mut(bag).unwrap();
+        o.state.insert("body_bag_of", corpse as i32);
+        o.state.insert(CANNOT_ADD, 1);
+        let appearance = if coin { COIN_BAG_APPEARANCE } else { OTHER_APPEARANCE };
+        o.state.insert(crate::doors::BODY_BAG_APPEARANCE, appearance);
+        s.world.get_mut(corpse).unwrap().state.insert("body_bag", bag as i32);
+        (corpse, bag)
+    }
+
+    /// 0x006A93F3: `RemoveInnateType2Effects` on the creature: its valid innate type-2 effect goes, one of another type stays.
+    #[test]
+    fn an_emptied_body_bags_creature_loses_its_innate_type_2_effects() {
+        let mut s = scene();
+        let (corpse, bag) = emptied_bag(&mut s, false);
+        let innate = |id: i32, kind: i32| crate::effects::EffectData {
+            id,
+            kind,
+            duration_type: crate::effects::DURATION_INNATE,
+            ..Default::default()
+        };
+        s.world.get_mut(corpse).unwrap().effects = vec![
+            innate(1, crate::combat::INTERACTIVE_EFFECT_TYPE),
+            innate(2, crate::combat::INTERACTIVE_EFFECT_TYPE + 1),
+        ];
+        s.with(|f| f.emptied(bag));
+        let left: Vec<i32> = s.world.get(corpse).unwrap().effects.iter().map(|e| e.id).collect();
+        assert_eq!(left, [2]);
+    }
+
+    /// 0x006A93F8..0x006A93FC: `SetObjectInteractive(0)` on the creature.
+    #[test]
+    fn an_emptied_body_bags_creature_is_made_not_interactive() {
+        let mut s = scene();
+        let (corpse, bag) = emptied_bag(&mut s, false);
+        s.world.get_mut(corpse).unwrap().state.insert("interactive", 1);
+        s.with(|f| f.emptied(bag));
+        assert_eq!(s.world.get(corpse).unwrap().state["interactive"], 0);
+    }
+
+    /// 0x006A9401..0x006A9408: only for a coin bag is the creature's bag (+0x790) set to -1; an ordinary bag's link stays.
+    #[test]
+    fn only_a_coin_bags_creature_loses_its_link_to_the_bag() {
+        let mut s = scene();
+        let (corpse, bag) = emptied_bag(&mut s, true);
+        s.with(|f| f.emptied(bag));
+        assert!(!s.world.get(corpse).unwrap().state.contains_key("body_bag"));
+        let (corpse, bag) = emptied_bag(&mut s, false);
+        s.with(|f| f.emptied(bag));
+        assert_eq!(s.world.get(corpse).unwrap().state["body_bag"], bag as i32);
+    }
+
+    /// 0x006A9412..0x006A9421: where `CanCorpseDecay` allows it, `SetDecayDelay(0)`: the decay starts at once.
+    #[test]
+    fn an_emptied_body_bags_decayable_creature_starts_decaying() {
+        let mut s = scene();
+        let (corpse, bag) = emptied_bag(&mut s, false);
+        assert!(!s.world.get(corpse).unwrap().creature.decay.delay_set);
+        s.with(|f| f.emptied(bag));
+        assert!(s.world.get(corpse).unwrap().creature.decay.delay_set);
+    }
+
+    /// JZ 0x006A9426: a creature `CanCorpseDecay` refuses (a non-combatant) gets no decay delay.
+    #[test]
+    fn an_emptied_body_bags_creature_that_may_not_decay_gets_no_delay() {
+        let mut s = scene();
+        let (corpse, bag) = emptied_bag(&mut s, false);
+        s.world.get_mut(corpse).unwrap().state.insert("combatant", 1);
+        s.with(|f| f.emptied(bag));
+        let c = s.world.get(corpse).unwrap();
+        assert!(!c.creature.decay.delay_set);
+        // The rest of the handling still runs.
+        assert_eq!(c.state["interactive"], 0);
     }
 
     #[test]

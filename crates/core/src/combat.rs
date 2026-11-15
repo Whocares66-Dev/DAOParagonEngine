@@ -504,7 +504,7 @@ fn class_refusal(class: i32, mask: i32) -> Option<i32> {
 }
 
 /// The effect type `RemoveInnateType2Effects` (0x0069B830) removes on a revive (its matcher 0x00651810's value).
-const INTERACTIVE_EFFECT_TYPE: i32 = 2;
+pub(crate) const INTERACTIVE_EFFECT_TYPE: i32 = 2;
 
 /// `CCObject::RemoveInnateType2Effects` (0x0069B830): the object's valid innate effects of type 2 removed (matchers 0x00651810
 /// = 2, 0x00695400 = 5, 0x006953E0 = 0).
