@@ -2388,6 +2388,69 @@ mod tests {
         assert!(super::has_paralyze_effect(&w, c));
     }
 
+    /// `CCCreature::HasPoisonEffect` (0x006B90E0): true for a creature holding a valid effect of type 0x401 (pushed at
+    /// 0x006B9119), false for one holding no effect.
+    #[test]
+    fn has_poison_effect_0x006b90e0_answers_whether_a_poison_is_held() {
+        let mut w = World::default();
+        let held = creature_with_effects(&mut w, vec![effect_of(0x401)]);
+        let none = creature_with_effects(&mut w, vec![]);
+        assert!(super::has_poison_effect(&w, held));
+        assert!(!super::has_poison_effect(&w, none));
+    }
+
+    /// `CCCreature::HasPoisonEffect` (0x006B90E0) asks with the creator -1, the ability 0, the id -1 and the duration type 0,
+    /// each "any" (0x006B9111-0x006B9117): a poison of any creator, ability, id and duration type counts.
+    #[test]
+    fn has_poison_effect_0x006b90e0_takes_a_poison_of_any_creator_ability_id_or_duration() {
+        let mut w = World::default();
+        let poison = crate::effects::EffectData {
+            kind: 0x401,
+            creator: 41,
+            ability: 300,
+            id: 12,
+            duration_type: 2,
+            ..Default::default()
+        };
+        let c = creature_with_effects(&mut w, vec![poison]);
+        assert!(super::has_poison_effect(&w, c));
+    }
+
+    /// `CCCreature::HasPoisonEffect` (0x006B90E0) matches the type 0x401 alone: other types, the paralysis among them, are not
+    /// a poison.
+    #[test]
+    fn has_poison_effect_0x006b90e0_passes_over_other_types() {
+        use crate::effects::animation::EFFECT_PARALYZE;
+        let mut w = World::default();
+        let c = creature_with_effects(
+            &mut w,
+            vec![effect_of(EFFECT_PARALYZE), effect_of(0x400), effect_of(0x402)],
+        );
+        assert!(!super::has_poison_effect(&w, c));
+    }
+
+    /// `CCCreature::HasPoisonEffect` (0x006B90E0) collects through 0x00A64D10, which asks with includeInvalid 0: a poison listed
+    /// invalid is not held, though a valid one beside it is.
+    #[test]
+    fn has_poison_effect_0x006b90e0_passes_over_an_invalid_poison() {
+        let mut w = World::default();
+        let mut gone = effect_of(0x401);
+        gone.invalid = true;
+        let c = creature_with_effects(&mut w, vec![gone.clone()]);
+        assert!(!super::has_poison_effect(&w, c));
+        let both = creature_with_effects(&mut w, vec![gone, effect_of(0x401)]);
+        assert!(super::has_poison_effect(&w, both));
+    }
+
+    /// `CCCreature::HasPoisonEffect` (0x006B90E0) answers the count compared as at least 1 (`SETNC` at 0x006B9154): two poisons
+    /// held are true.
+    #[test]
+    fn has_poison_effect_0x006b90e0_is_true_for_more_than_one_poison() {
+        let mut w = World::default();
+        let c = creature_with_effects(&mut w, vec![effect_of(0x401), effect_of(0x401)]);
+        assert!(super::has_poison_effect(&w, c));
+    }
+
     /// The creature's class list as it stands.
     fn ranks_of(w: &World, c: u32) -> Vec<(i32, i32)> {
         w.get(c).unwrap().creature.class_ranks.clone()
