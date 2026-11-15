@@ -117,10 +117,15 @@ impl Functions<'_> {
                 // copied at 0x006550FD), its y negated (`FMUL -1.0` at 0x00655121) when bMirrorYAxis is EXACTLY 1 (the
                 // default, `CMP 1` at 0x006550F8), then `Vector3::ToAngle` (0x00655130): atan2(-x, y) of the vector as
                 // it is, from -180 to 180 with its signed zeros, so (0, -1) unmirrored reads -180, not 180. Any other
-                // value gives the engine angle itself. An id not found gives -1.0 (the float at 0x00AE2E00).
+                // value gives the engine angle itself. An id `GetObjectById` (0x005D5BE0 at 0x006550EF, `World::object`)
+                // does not answer, one not found or an area's, the module's or the party's, gives -1.0 (the float at
+                // 0x00AE2E00, stored first at 0x006550A9).
+                // Left: the int is popped only with more than 1 argument (`JLE` at 0x006550CE), the flag else 1; the
+                // compiler pushes defaults too and `arity` takes 2 alone. The -0x27E of a push out of memory
+                // (0x0065514F): `Machine::push` cannot fail.
                 let object = m.pop_object()?;
                 let mirror = m.pop_int()?;
-                m.push(Value::Float(self.world.get(object).map_or(-1.0, |o| {
+                m.push(Value::Float(self.world.object(object).map_or(-1.0, |o| {
                     let mut v = o.orientation;
                     if mirror == 1 {
                         v.y = -v.y;

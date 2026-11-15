@@ -3832,6 +3832,23 @@ fn getfacing_0x00655090_an_id_not_found_gives_minus_one() {
     }
 }
 
+/// GetFacing (0x00655090): the module, an area and the party are no `CCObject` (`GetObjectById` 0x005D5BE0 at
+/// 0x006550EF answers 0 by the slot +0x18 cast), so -1.0 whatever orientation they store.
+#[test]
+fn getfacing_0x00655090_an_area_the_module_or_the_party_gives_minus_one() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let area = w.get(c).unwrap().area;
+    for id in [area, w.module(), w.party()] {
+        if let Some(o) = w.get_mut(id) {
+            o.orientation = Vec3::new(-1.0, 1.0, 0.0);
+        }
+        for mirror in [1, 0] {
+            assert_eq!(call(&mut w, c, GET_FACING, &[O(id), I(mirror)]), [F(-1.0)], "{id}");
+        }
+    }
+}
+
 /// GetFacing (0x00655090): the object on top is popped first (0x006550AE), then the int (0x006550DB); a cell of another
 /// type or an empty stack fails the command (-0x27F), nothing pushed.
 #[test]
