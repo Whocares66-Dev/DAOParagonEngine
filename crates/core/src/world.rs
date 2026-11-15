@@ -4458,7 +4458,8 @@ impl World {
             .get(area)
             .is_some_and(|a| crate::vm::list_scripts::is_shared_stage(&a.tag));
         let list = self.current_list.clone().filter(|_| !stage);
-        // A new list's step starts at its first entry: the constructor 0x006FBE50 zeroes the cursor +0xC4 (0x006FBEA7).
+        // A new list's step starts at its first entry: the constructor 0x006FBE50 zeroes the cursor +0xC4 (0x006FBEA7), and
+        // `CSAreaList::ReadAreas` (0x006FBFF0) zeroes it again with the load cursor +0xC8 once the entries are read (0x006FC361).
         if self.list_scripts.entered(list) {
             self.area_cursor = 0;
         }

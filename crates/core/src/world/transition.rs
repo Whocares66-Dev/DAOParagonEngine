@@ -1361,6 +1361,19 @@ mod area_list_step_tests {
         assert_eq!(names, ["den100ar", "lot100ar_lothering"]);
     }
 
+    /// A file with no Area_List, or an empty one, gives the list no entries (0x006FC0AB, 0x006FC0C8): its step has none
+    /// to walk.
+    #[test]
+    fn read_areas_0x006fbff0_an_empty_area_list_gives_no_entries() {
+        let mut w = World::default();
+        w.list_order = crate::transition::ListOrder(crate::transition::read_areas("l", &[], |_| Some("a".to_owned())));
+        assert!(w.list_order.0.is_empty());
+        w.set_area_lists([("a".to_string(), "l".to_string())]);
+        let a = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        w.enter(a);
+        assert!(w.current_list_entries().is_empty());
+    }
+
     /// The list read anew holds only this read's entries (the resize to 0 at 0x006FC076), which its step walks.
     #[test]
     fn read_areas_0x006fbff0_replaces_the_entries_held_before() {
