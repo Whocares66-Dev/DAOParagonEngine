@@ -951,8 +951,9 @@ impl Functions<'_> {
     /// where the flag 0x400 delivers it at once (as the engine's `DeliverNow`, 0x0064AD80, does) and 0 where it is
     /// queued. The queued one goes through `AIMaster::AddEventDeltaTime(0, 0, owner, owner, 10)` (0x007631EC for ADDED),
     /// due now but delivered only by `AIMaster::Update`'s drain, so it waits while the world is held
-    /// ([`World::queue_delayed`](crate::world::World::queue_delayed)). REMOVED also has flag 0 = bit 5 of the global flags,
-    /// which the scripts do not read and nothing here keeps.
+    /// ([`World::queue_delayed`](crate::world::World::queue_delayed)). REMOVED also writes bit 5 of the global flags into
+    /// the event's flag 0 (`SetFlag(0, flags >> 5 & 1)`, 0x00763301..0x00763311); [`EventData`] has no flag list, so the
+    /// event made here does not carry it.
     pub(crate) fn inventory_event(&mut self, kind: i32, owner: u32, item: u32) {
         let flags = self.world.inventory_flags;
         if flags & NO_EVENTS != 0 || self.is_made(item) {
