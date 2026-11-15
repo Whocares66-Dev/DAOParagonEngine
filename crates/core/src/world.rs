@@ -3963,6 +3963,15 @@ impl World {
             // Off its AI level's list (`AIMaster::ClearAILevel` 0x0064B240, CALL 0x006BB20F, with the AI master app+0x1AC).
             crate::party::clear_ai_level(self, id);
         }
+        // An item's destructor (`CCItem::~CCItem` 0x00755F60) clears its AI level too (`AIMaster::ClearAILevel` 0x0064B240,
+        // CALL 0x0075607A): an item holds none (-1) unless a script gave it one (`ForScript_SetAILevel` 0x0064B480), and
+        // then it leaves that level's list as it is destroyed. Its other steps leave nothing here: the tag index entry it
+        // drops (0x00600270) is `tagged`'s filter over the objects there are, its `RemoveFromArea` (0x00697060, where its
+        // possessor has an area, `CCItem::GetArea` 0x00753030) takes it off lists the object's removal below ends, and its
+        // animation's release (0x00752B80) is the host's.
+        if self.objects.get(&id).is_some_and(|o| o.kind == ObjectType::Item) {
+            crate::party::clear_ai_level(self, id);
+        }
         // An object's destructor ends all its effects with the script events off (the effects holder's 0x007A16F0, called
         // from the object destructors at 0x0069A297 and 0x0068AADF: each valid effect through EndEffect 0x007A0A90): no
         // REMOVE_EFFECT is raised, but a native type's remove handler runs. The area of effect an EFFECT_TYPE_AOE effect
@@ -8745,6 +8754,154 @@ mod tests {
         let l = &world.get(c).unwrap().locals;
         assert!(l.is_changed(LocalKind::Int, "AMBIENT_ANIM_PATTERN"));
         assert!(l.is_changed(LocalKind::Int, "AMBIENT_SYSTEM_STATE"));
+    }
+
+    /// An item object with its item data, held by `owner` (OBJECT_INVALID for none).
+    fn cc_item(w: &mut World, tag: &str, owner: u32) -> u32 {
+        let id = w.add(ObjectType::Item, tag, "", OBJECT_INVALID, Vec3::ZERO);
+        let mut data = crate::items::ItemData::of(&crate::items::ItemTemplate::default());
+        data.owner = owner;
+        w.get_mut(id).unwrap().item = Some(data);
+        id
+    }
+
+    fn set_runes(w: &mut World, item: u32, runes: Vec<u32>) {
+        w.get_mut(item).unwrap().item.as_mut().unwrap().runes = runes;
+    }
+
+    /// `~CCItem` 0x00755F60: `AIMaster::ClearAILevel` (CALL 0x0075607A) takes an item a script gave a level off that
+    /// level's list, the others keeping their order.
+    #[test]
+    fn cc_item_destructor_0x00755f60_takes_the_item_off_its_ai_level_list() {
+        let mut w = World::default();
+        let ids: Vec<u32> = (0..3)
+            .map(|i| cc_item(&mut w, &format!("i{i}"), OBJECT_INVALID))
+            .collect();
+        for &id in &ids {
+            crate::party::set_ai_level(&mut w, id, 2);
+        }
+        assert_eq!(w.slice.list(2), ids.as_slice(), "fixture: listed");
+        w.destroy(ids[1]);
+        assert_eq!(w.slice.list(2), &[ids[0], ids[2]]);
+    }
+
+    /// `~CCItem` 0x00755F60: an item holding no level (-1) changes no list (`ClearAILevel` 0x0064B240 does nothing for a
+    /// level outside 0 to 4, 0x0064B24D).
+    #[test]
+    fn cc_item_destructor_0x00755f60_an_unlevelled_item_changes_no_list() {
+        let mut w = World::default();
+        let listed = cc_item(&mut w, "listed", OBJECT_INVALID);
+        crate::party::set_ai_level(&mut w, listed, 0);
+        let lists: Vec<Vec<u32>> = (0..5).map(|l| w.slice.list(l).to_vec()).collect();
+        let plain = cc_item(&mut w, "plain", OBJECT_INVALID);
+        w.destroy(plain);
+        let after: Vec<Vec<u32>> = (0..5).map(|l| w.slice.list(l).to_vec()).collect();
+        assert_eq!(after, lists);
+    }
+
+    /// `~CCItem` 0x00755F60: each rune in the item's slots (+0x4BC) is destroyed with it, in slot order (the loop
+    /// 0x00756016 to 0x00756059).
+    #[test]
+    fn cc_item_destructor_0x00755f60_destroys_its_runes_in_slot_order() {
+        let mut w = World::default();
+        let sword = cc_item(&mut w, "sword", OBJECT_INVALID);
+        let (a, b) = (
+            cc_item(&mut w, "a", OBJECT_INVALID),
+            cc_item(&mut w, "b", OBJECT_INVALID),
+        );
+        set_runes(&mut w, sword, vec![b, a]);
+        w.destroyed.clear();
+        w.destroy(sword);
+        assert!(w.get(a).is_none() && w.get(b).is_none());
+        let at = |id: u32| w.destroyed.iter().position(|&d| d == id).unwrap();
+        assert!(at(b) < at(a));
+    }
+
+    /// `~CCItem` 0x00755F60: a rune slot holding -1 is skipped (`CMP EAX,-1 / JZ` at 0x00756035), the runes after it still
+    /// destroyed.
+    #[test]
+    fn cc_item_destructor_0x00755f60_skips_an_empty_rune_slot() {
+        let mut w = World::default();
+        let sword = cc_item(&mut w, "sword", OBJECT_INVALID);
+        let rune = cc_item(&mut w, "rune", OBJECT_INVALID);
+        let other = cc_item(&mut w, "other", OBJECT_INVALID);
+        set_runes(&mut w, sword, vec![OBJECT_INVALID, rune]);
+        w.destroyed.clear();
+        w.destroy(sword);
+        assert!(w.get(rune).is_none());
+        assert!(w.get(other).is_some());
+        let mut gone = w.destroyed.clone();
+        gone.sort_unstable();
+        let mut want = vec![sword, rune];
+        want.sort_unstable();
+        assert_eq!(gone, want);
+    }
+
+    /// `~CCItem` 0x00755F60: a rune id naming no object is skipped (`GetItemById` null, `TEST EAX,EAX / JZ` at 0x00756046).
+    #[test]
+    fn cc_item_destructor_0x00755f60_skips_a_rune_id_naming_nothing() {
+        let mut w = World::default();
+        let sword = cc_item(&mut w, "sword", OBJECT_INVALID);
+        let gone = cc_item(&mut w, "gone", OBJECT_INVALID);
+        let rune = cc_item(&mut w, "rune", OBJECT_INVALID);
+        w.destroy(gone);
+        set_runes(&mut w, sword, vec![gone, rune]);
+        w.destroyed.clear();
+        assert!(w.destroy(sword).is_some());
+        assert!(w.get(rune).is_none());
+        assert!(!w.destroyed.contains(&gone));
+    }
+
+    /// `~CCItem` 0x00755F60: the item leaves the module's tag index (0x00600270, CALL 0x00755FEB): its tag finds nothing.
+    #[test]
+    fn cc_item_destructor_0x00755f60_the_item_is_no_longer_found_by_tag() {
+        let mut w = World::default();
+        let item = cc_item(&mut w, "lonely_tag", OBJECT_INVALID);
+        assert_eq!(w.by_tag("lonely_tag", 0), Some(item), "fixture: found");
+        w.destroy(item);
+        assert_eq!(w.by_tag("lonely_tag", 0), None);
+    }
+
+    /// `~CCItem` 0x00755F60: 0x00600270 removes the entry matching the item's id (0x00600332): the others of its tag stay
+    /// found, in their order.
+    #[test]
+    fn cc_item_destructor_0x00755f60_other_objects_of_its_tag_stay_found() {
+        let mut w = World::default();
+        let ids: Vec<u32> = (0..3).map(|_| cc_item(&mut w, "same", OBJECT_INVALID)).collect();
+        let before = w.tagged("same");
+        w.destroy(ids[1]);
+        let want: Vec<u32> = before.into_iter().filter(|&i| i != ids[1]).collect();
+        assert_eq!(w.tagged("same"), want);
+    }
+
+    /// `~CCItem` 0x00755F60 ends in `~CCObject` (0x0069A140, CALL 0x00756251): the item is gone and reported destroyed.
+    #[test]
+    fn cc_item_destructor_0x00755f60_the_item_is_gone_and_reported() {
+        let mut w = World::default();
+        let item = cc_item(&mut w, "x", OBJECT_INVALID);
+        w.destroyed.clear();
+        assert!(w.destroy(item).is_some());
+        assert!(w.get(item).is_none());
+        assert_eq!(w.destroyed, [item]);
+    }
+
+    /// `~CCItem` 0x00755F60: a held item destroyed leaves its holder (the possessor link +0x4E8 `CCItem::GetArea`
+    /// 0x00753030 reads): out of the inventory and out of its slot.
+    #[test]
+    fn cc_item_destructor_0x00755f60_a_held_item_leaves_its_holder() {
+        let mut w = World::default();
+        let c = w.add(ObjectType::Creature, "c", "c", OBJECT_INVALID, Vec3::ZERO);
+        let packed = cc_item(&mut w, "packed", c);
+        let worn = cc_item(&mut w, "worn", c);
+        let kept = cc_item(&mut w, "kept", c);
+        let o = w.get_mut(c).unwrap();
+        o.inventory = vec![packed, kept];
+        o.equipped.insert(crate::items::SLOT_MAIN, worn);
+        w.destroy(packed);
+        w.destroy(worn);
+        let o = w.get(c).unwrap();
+        assert_eq!(o.inventory, [kept]);
+        assert!(!o.equipped.values().any(|&i| i == worn));
     }
 }
 
