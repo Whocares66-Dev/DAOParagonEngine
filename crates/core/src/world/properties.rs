@@ -170,6 +170,20 @@ fn formula_resistance_mind(rows: &Rows, o: &Object) -> f32 {
     sum * 0.5
 }
 
+/// `DerivedFunctionality::Formula_ResistancePhysical` (0x0079D0F0): the physical resistance's engine share, from the totals
+/// of STR (1), CON (6) and DEX (2), each 0 where the creature holds no such property (the FLDZ at 0x0079D12A, 0x0079D162,
+/// 0x0079D19A, as `get` answers). The sum is the x87's, in the exe's order: (CON - 10) + (STR - 10), plus DEX less 10
+/// (0x0079D1A1-0x0079D1B8), rounded to a float once as it is stored (0x0079D1BA), then halved (0x0079D1C2) and stored
+/// again (0x0079D1C8). Not floored.
+fn formula_resistance_physical(rows: &Rows, o: &Object) -> f32 {
+    let total = |id| f64::from(get(rows, o, id, TOTAL));
+    let (strength, constitution, dexterity) = (total(1), total(6), total(2));
+    let sum = ((constitution - RESISTANCE_BASELINE)
+        + (strength - RESISTANCE_BASELINE)
+        + (dexterity - RESISTANCE_BASELINE)) as f32;
+    sum * 0.5
+}
+
 /// The engine's share of a total by EngineLink (the table at 0x00C0F604, read by `DerivedFunctionality::Evaluate` 0x0079C5B0,
 /// which answers 0 for an index of 12 or more, for a link with no function and while the formula is already running): from
 /// the attributes' totals, 1 STR, 2 DEX, 3 WIL, 4 MAG, 5 CUN, 6 CON. The links' functions: 1 `Formula_Attack` 0x0079CB30, 2
@@ -183,7 +197,6 @@ fn formula_resistance_mind(rows: &Rows, o: &Object) -> f32 {
 /// link, so none reads its own property.
 fn engine_share(rows: &Rows, o: &Object, link: i32) -> f32 {
     let a = |id| above_ten(rows, o, id);
-    let less_ten = |id| get(rows, o, id, TOTAL) - 10.0;
     match link {
         1 => a(1) * 0.5 + a(2) * 0.5, // attack
         2 => a(2),                    // defense
@@ -194,7 +207,7 @@ fn engine_share(rows: &Rows, o: &Object, link: i32) -> f32 {
         // The resistances: three attributes each less 10, summed and halved, not floored (0x0079D0B1-0x0079D0D4,
         // 0x0079D1A1-0x0079D1C2).
         8 => formula_resistance_mind(rows, o),
-        9 => (less_ten(1) + less_ten(6) + less_ten(2)) * 0.5,
+        9 => formula_resistance_physical(rows, o),
         _ => 0.0,
     }
 }
@@ -2273,6 +2286,110 @@ mod tests {
         restore_property(&mut w, c, 4, 12.0, 0.0, None);
         restore_property(&mut w, c, 3, 14.0, 0.0, None);
         restore_property(&mut w, c, 5, 16.0, 0.0, None);
+        assert_eq!(property_total(&w, c, TOTAL_PROPERTY), 8.0);
+    }
+
+    /// Fixture: `TOTAL_PROPERTY` linked to `Formula_ResistancePhysical` (EngineLink 9), down to -1000 so a negative share
+    /// shows, its base 0, and STR (1), CON (6) and DEX (2) at the totals given, each as a base with no modifier.
+    fn resistance_physical_world(strength: f32, constitution: f32, dexterity: f32) -> (World, u32) {
+        let (mut w, c) = total_world(Kind::Attribute, -1000.0, 1000.0, 9);
+        restore_property(&mut w, c, TOTAL_PROPERTY, 0.0, 0.0, None);
+        restore_property(&mut w, c, 1, strength, 0.0, None);
+        restore_property(&mut w, c, 6, constitution, 0.0, None);
+        restore_property(&mut w, c, 2, dexterity, 0.0, None);
+        (w, c)
+    }
+
+    /// `DerivedFunctionality::Formula_ResistancePhysical` (0x0079D0F0) reads each attribute's total through slot +0xc
+    /// (GetTotal, 0x0079D126, 0x0079D15E, 0x0079D196): STR 8 + 4 counts as 12, so the share is 1, and so do CON's and DEX's
+    /// modifiers.
+    #[test]
+    fn formula_resistance_physical_0x0079d0f0_reads_the_attributes_totals() {
+        let (mut w, c) = resistance_physical_world(8.0, 10.0, 10.0);
+        restore_property(&mut w, c, 1, 8.0, 4.0, None);
+        assert_eq!(property_total(&w, c, TOTAL_PROPERTY), 1.0);
+        restore_property(&mut w, c, 6, 6.0, 6.0, None);
+        assert_eq!(property_total(&w, c, TOTAL_PROPERTY), 2.0);
+        restore_property(&mut w, c, 2, 20.0, -8.0, None);
+        assert_eq!(property_total(&w, c, TOTAL_PROPERTY), 3.0);
+    }
+
+    /// `DerivedFunctionality::Formula_ResistancePhysical` (0x0079D0F0): ((CON - 10) + (STR - 10) + (DEX - 10)) * 0.5
+    /// (0x0079D1A1-0x0079D1C2): all at 10 share 0, each point above 10 in any one adds 0.5, STR 12, CON 14, DEX 16 share 6.
+    #[test]
+    fn formula_resistance_physical_0x0079d0f0_halves_the_three_attributes_less_ten() {
+        for (strength, constitution, dexterity, share) in [
+            (10.0, 10.0, 10.0, 0.0),
+            (12.0, 10.0, 10.0, 1.0),
+            (10.0, 12.0, 10.0, 1.0),
+            (10.0, 10.0, 12.0, 1.0),
+            (12.0, 14.0, 16.0, 6.0),
+        ] {
+            let (w, c) = resistance_physical_world(strength, constitution, dexterity);
+            assert_eq!(
+                property_total(&w, c, TOTAL_PROPERTY),
+                share,
+                "STR {strength} CON {constitution} DEX {dexterity}"
+            );
+        }
+    }
+
+    /// `DerivedFunctionality::Formula_ResistancePhysical` (0x0079D0F0) is neither floored nor kept above 0: all three at 4
+    /// share -9, and an odd sum keeps its half (STR 11 shares 0.5; STR 11, CON 9, DEX 9 shares -0.5).
+    #[test]
+    fn formula_resistance_physical_0x0079d0f0_is_not_floored_or_bounded_below() {
+        for (strength, constitution, dexterity, share) in
+            [(4.0, 4.0, 4.0, -9.0), (11.0, 10.0, 10.0, 0.5), (11.0, 9.0, 9.0, -0.5)]
+        {
+            let (w, c) = resistance_physical_world(strength, constitution, dexterity);
+            assert_eq!(
+                property_total(&w, c, TOTAL_PROPERTY),
+                share,
+                "STR {strength} CON {constitution} DEX {dexterity}"
+            );
+        }
+    }
+
+    /// `DerivedFunctionality::Formula_ResistancePhysical` (0x0079D0F0) on a creature holding no DEX (no slot 2 in its array,
+    /// 0x0079D16B-0x0079D184) reads DEX as 0 (FLDZ at 0x0079D19A), not 10: with STR and CON at 10 it shares -5.
+    #[test]
+    fn formula_resistance_physical_0x0079d0f0_reads_a_missing_attribute_as_zero() {
+        let mut table = rows();
+        table.remove(&2);
+        table.insert(
+            TOTAL_PROPERTY,
+            Row {
+                kind: Kind::Attribute,
+                min: -1000.0,
+                max: 1000.0,
+                link: 9,
+                regen: 0,
+                regen_combat: 0,
+            },
+        );
+        let mut w = World::default();
+        let c = creature(&mut w);
+        w.property_rows = Some(Arc::new(table));
+        restore_property(&mut w, c, 1, 10.0, 0.0, None);
+        restore_property(&mut w, c, 6, 10.0, 0.0, None);
+        restore_property(&mut w, c, 2, 31.0, 0.0, None);
+        restore_property(&mut w, c, TOTAL_PROPERTY, 20.0, 0.0, None);
+        assert_eq!(property_total(&w, c, TOTAL_PROPERTY), 15.0);
+    }
+
+    /// `DerivedFunctionality::Formula_ResistancePhysical` (0x0079D0F0) as EngineLink 9, through Evaluate (0x0079C5B0) into the
+    /// attribute's GetTotal (0x0079C760): its share is added to the property's base and modifier (6 + 3 + 2 = 11), and the
+    /// sum is then clamped to the row's Max (0x0079C2D0).
+    #[test]
+    fn formula_resistance_physical_0x0079d0f0_adds_to_the_linked_total_before_its_clamp() {
+        let (mut w, c) = resistance_physical_world(12.0, 14.0, 16.0);
+        restore_property(&mut w, c, TOTAL_PROPERTY, 3.0, 2.0, None);
+        assert_eq!(property_total(&w, c, TOTAL_PROPERTY), 11.0);
+        let (mut w, c) = total_world(Kind::Attribute, 0.0, 8.0, 9);
+        restore_property(&mut w, c, TOTAL_PROPERTY, 3.0, 2.0, None);
+        restore_property(&mut w, c, 1, 12.0, 0.0, None);
+        restore_property(&mut w, c, 6, 14.0, 0.0, None);
+        restore_property(&mut w, c, 2, 16.0, 0.0, None);
         assert_eq!(property_total(&w, c, TOTAL_PROPERTY), 8.0);
     }
 
