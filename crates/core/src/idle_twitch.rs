@@ -322,13 +322,45 @@ mod tests {
         assert_eq!(b - a, 4_999);
     }
 
-    /// An ability with a blend tree stops the twitch; one with none, or no active ability, does not (0x0071A530).
+    /// The BlendTree of ability 7 is "x.anb"; every other row's is empty (a test's own column).
+    fn tree_on_seven(a: i32) -> Option<String> {
+        Some(if a == 7 { "x.anb".to_string() } else { String::new() })
+    }
+
+    /// An active ability whose BlendTree is not empty makes it true (the length's test 0x0071A5C7, AL = 1 at 0x0071A5E4).
     #[test]
-    fn only_an_active_ability_with_a_blend_tree_stops_the_twitch() {
-        let tree = |a: i32| (a == 7).then(|| "x.anb".to_string()).or(Some(String::new()));
-        assert!(has_blend_tree_ability(&[3, 7], tree));
-        assert!(!has_blend_tree_ability(&[3, 4], tree));
-        assert!(!has_blend_tree_ability(&[], tree));
+    fn has_active_blend_tree_ability_is_true_for_an_ability_with_a_blend_tree() {
+        assert!(has_blend_tree_ability(&[7], tree_on_seven));
+    }
+
+    /// Every active ability with an empty BlendTree: the loop runs off the list's end, false (0x0071A5CE, 0x0071A5F9).
+    #[test]
+    fn has_active_blend_tree_ability_is_false_where_every_blend_tree_is_empty() {
+        assert!(!has_blend_tree_ability(&[3, 4, 5], tree_on_seven));
+    }
+
+    /// No active modal ability: false, without reading the table (0x0071A57D, 0x0071A58C).
+    #[test]
+    fn has_active_blend_tree_ability_is_false_with_no_active_ability() {
+        assert!(!has_blend_tree_ability(&[], |_| panic!("no ability is read")));
+    }
+
+    /// An ability abi_base has no cell for (GetString 0x00A2CC40 returns 0, the string stays empty) has no blend tree;
+    /// one after it that has a tree still counts.
+    #[test]
+    fn has_active_blend_tree_ability_counts_a_missing_row_as_no_blend_tree() {
+        let tree = |a: i32| if a == 9 { None } else { tree_on_seven(a) };
+        assert!(!has_blend_tree_ability(&[9], tree));
+        assert!(!has_blend_tree_ability(&[9, 3], tree));
+        assert!(has_blend_tree_ability(&[9, 7], tree));
+    }
+
+    /// The ability with the tree counts wherever it stands in the list: first, between, last (0x0071A575 to 0x0071A5D1).
+    #[test]
+    fn has_active_blend_tree_ability_finds_the_tree_anywhere_in_the_list() {
+        assert!(has_blend_tree_ability(&[7, 3, 4], tree_on_seven));
+        assert!(has_blend_tree_ability(&[3, 7, 4], tree_on_seven));
+        assert!(has_blend_tree_ability(&[3, 4, 7], tree_on_seven));
     }
 
     /// The twitch is one of the five rows, a one-shot that gives way to a clear and ends once its play-next step starts;
