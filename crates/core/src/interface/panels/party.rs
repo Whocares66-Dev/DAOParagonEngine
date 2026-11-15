@@ -104,18 +104,26 @@ pub fn message(message: &str, t: &mut Tree, world: &mut World, log: &mut Vec<Str
     true
 }
 
-/// `HandleMessage_ExitPartyPickerMessage` (0x00765960): the cover scene 0x22 shown (its byte cleared, OnShow 0x007281C0), the
-/// closing flag set and its wait begun (+0xD4 = 0); the mode finishes in the host's closing step. No test of the state: a second exit
-/// shows the scene again and begins the wait again.
+/// `HandleMessage_ExitPartyPickerMessage` (0x00765960): the cover scene 0x22 shown ([`gui_fade_to_black_loading_on_show`]), the
+/// closing flag set and its wait begun (+0xD4 = 0); the mode finishes in the host's closing step. No test of the state: a second
+/// exit begins the wait again, the cover already up and its byte as it was.
 pub fn handle_message_exit_party_picker_message(t: &mut Tree) {
-    if !t.up(Screen::FadeToBlackLoading) {
-        t.pushed.push(Screen::FadeToBlackLoading);
-    }
-    t.fade_complete = false;
+    gui_fade_to_black_loading_on_show(t);
     t.picker_phase = crate::mode_effects::PartyPickerPhase {
         closing: true,
         ..Default::default()
     };
+}
+
+/// The cover scene 0x22 shown (`ShowScene` 0x0060AEB0) and its `GUIFadeToBlackLoading::OnShow` 0x007281C0: its fade-complete
+/// byte (+0xC0) cleared as it comes up (0x007281C0), then the scene's own show (`GUIScene::OnShow` 0x00A55820). `ShowScene`
+/// shows a scene only where it is not up already (+0xBC, 0x0060AFA3): a cover already up is left, its byte as it was.
+pub fn gui_fade_to_black_loading_on_show(t: &mut Tree) {
+    if t.up(Screen::FadeToBlackLoading) {
+        return;
+    }
+    t.pushed.push(Screen::FadeToBlackLoading);
+    t.fade_complete = false;
 }
 
 /// The cover's message: `GUIFadeToBlackLoading.FadeComplete` (the movie's fscommand, load_fade.gfx's string; the message
@@ -170,7 +178,8 @@ mod tests {
     }
 
     /// `HandleMessage_ExitPartyPickerMessage` (0x00765960): the cover scene shown and its byte cleared, the closing begun;
-    /// a second exit begins the wait again and shows no second cover.
+    /// a second exit begins the wait again, but the cover is already up, so `ShowScene` 0x0060AEB0 skips its OnShow
+    /// (0x0060AFA3) and a byte already set stays set: no second cover, the close not held back.
     #[test]
     fn exit_party_picker_0x00765960_shows_the_cover_and_begins_the_close() {
         let mut t = Tree {
@@ -183,9 +192,50 @@ mod tests {
         assert!(t.picker_phase.closing && !t.picker_phase.opening);
         t.fade_complete = true;
         handle_message_exit_party_picker_message(&mut t);
-        assert!(!t.fade_complete, "the byte is cleared again");
+        assert!(t.fade_complete, "the cover is up: its OnShow is not run again");
+        assert!(t.picker_phase.closing);
         let covers = t.pushed.iter().filter(|s| **s == Screen::FadeToBlackLoading).count();
         assert_eq!(covers, 1);
+    }
+
+    /// 0x007281C0: the cover shown while it is not up clears its byte (+0xC0), set by an earlier FadeComplete.
+    #[test]
+    fn on_show_0x007281c0_clears_the_byte_as_the_cover_comes_up() {
+        let mut t = Tree {
+            fade_complete: true,
+            ..Default::default()
+        };
+        gui_fade_to_black_loading_on_show(&mut t);
+        assert!(t.up(Screen::FadeToBlackLoading));
+        assert!(!t.fade_complete);
+    }
+
+    /// 0x0060AFA3: `ShowScene` skips a scene already up (+0xBC), so the cover's OnShow is not run: its byte stays as it was,
+    /// set or not, and the cover is up once.
+    #[test]
+    fn a_cover_already_up_keeps_its_byte() {
+        for byte in [true, false] {
+            let mut t = Tree::default();
+            gui_fade_to_black_loading_on_show(&mut t);
+            t.fade_complete = byte;
+            gui_fade_to_black_loading_on_show(&mut t);
+            assert_eq!(t.fade_complete, byte);
+            let covers = t.pushed.iter().filter(|s| **s == Screen::FadeToBlackLoading).count();
+            assert_eq!(covers, 1);
+        }
+    }
+
+    /// `GameModePartyPicker::Enter` 0x0076CF40 shows the cover again after an earlier one was hidden (the opening's end,
+    /// 0x0076C720): it is not up, so its OnShow runs and the byte the last FadeComplete set is cleared before the wait.
+    #[test]
+    fn a_cover_shown_again_after_it_was_hidden_clears_its_byte() {
+        let mut t = Tree::default();
+        gui_fade_to_black_loading_on_show(&mut t);
+        assert!(fade_message("GUIFadeToBlackLoading.FadeComplete", &mut t));
+        t.pushed.retain(|s| *s != Screen::FadeToBlackLoading);
+        gui_fade_to_black_loading_on_show(&mut t);
+        assert!(t.up(Screen::FadeToBlackLoading));
+        assert!(!t.fade_complete);
     }
 
     /// `FadeCompleteMessage`'s handler (0x007281B0) sets the cover's byte; another of the cover's messages is not taken.

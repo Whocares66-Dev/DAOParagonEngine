@@ -63,10 +63,7 @@ pub(crate) fn open(
     // `GameModePartyPicker::Enter` (0x0076CF40): the cover scene 0x22 shown (`ShowScene`, slot 0x34, CALL at 0x0076D156) and the
     // mode opening (+0xA0 set); the entries are built when the update's wait for the cover ends ([`open_step`]).
     let mut t = tree.0.lock().unwrap();
-    if !t.up(Screen::FadeToBlackLoading) {
-        t.pushed.push(Screen::FadeToBlackLoading);
-    }
-    t.fade_complete = false;
+    paragon_core::panels::party::gui_fade_to_black_loading_on_show(&mut t);
     t.picker_phase = paragon_core::mode_effects::PartyPickerPhase::entered();
 }
 
