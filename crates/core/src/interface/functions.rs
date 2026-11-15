@@ -1711,4 +1711,58 @@ mod tests {
         assert!(result.is_err());
         assert!(!stack.iter().any(|v| matches!(v, Value::String(_))));
     }
+
+    /// PlayCutscene run over the cells `cells` (the last on top) with one argument: the run's result and the stack it leaves.
+    fn play_cutscene(cells: &[Value]) -> (Result<(), String>, Vec<Value>) {
+        use crate::script_commands::PLAY_CUTSCENE;
+        use crate::{Functions, Machine, Op, Script, World};
+        use std::sync::Arc;
+        let mut w = World::default();
+        let mut ops: Vec<Op> = cells.iter().cloned().map(Op::Const).collect();
+        ops.push(Op::Action {
+            command: PLAY_CUTSCENE,
+            args: 1,
+        });
+        ops.push(Op::Retn);
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        let result = machine
+            .run(&script, &mut Functions::new(&mut w))
+            .map_err(|e| e.to_string());
+        (result, machine.stack().to_vec())
+    }
+
+    /// `StackPopObject` (CALL 0x00A2F6D0 at 0x00651253) takes the one object off the top; the cell beneath it stays.
+    #[test]
+    fn play_cutscene_0x00651240_pops_its_one_object_only() {
+        let (result, stack) = play_cutscene(&[I(5), Value::Object(7)]);
+        assert!(result.is_ok());
+        assert_eq!(stack, [I(5)]);
+    }
+
+    /// The popped object is never used (only EAX, the pop's result, is read from 0x00651258): no cutscene, no GUI, nothing
+    /// pushed, the interface as it was.
+    #[test]
+    fn play_cutscene_0x00651240_changes_nothing() {
+        use crate::script_commands::PLAY_CUTSCENE;
+        let (mut w, _) = crate::test_support::world();
+        let hero = w.hero();
+        let before = format!("{:?}", w.interface);
+        assert_eq!(
+            crate::test_support::call(&mut w, hero, PLAY_CUTSCENE, &[Value::Object(hero)]),
+            []
+        );
+        assert_eq!(format!("{:?}", w.interface), before);
+    }
+
+    /// A failed pop (EAX 0) gives `NEG`/`SBB`/`AND`/`ADD` at 0x00651258-0x00651261 the value -0x27F (-639), so the script
+    /// fails; a pop that succeeds gives 0 and the script goes on.
+    #[test]
+    fn play_cutscene_0x00651240_fails_the_script_on_an_empty_stack() {
+        let (result, _) = play_cutscene(&[]);
+        assert!(result.is_err());
+        let (result, stack) = play_cutscene(&[Value::Object(7)]);
+        assert!(result.is_ok());
+        assert_eq!(stack, []);
+    }
 }
