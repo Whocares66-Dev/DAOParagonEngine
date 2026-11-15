@@ -4369,6 +4369,49 @@ fn get_object_0x00a5a2b0_answers_invalid_for_an_empty_list() {
     }
 }
 
+/// `ScriptCommand::GETCOMMANDOBJECT` (0x0066EF20): a null command (GetCurrentCommand of a creature with none under way)
+/// skips the read (`JZ` at 0x0066EF77) and pushes the -1 stored first (`OR ESI, -1` at 0x0066EF44), whatever the index.
+#[test]
+fn get_command_object_0x0066ef20_a_null_command_answers_invalid() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let null = call(&mut w, c, GET_CURRENT_COMMAND, &[O(c)]).remove(0);
+    for index in [0, 3, -1] {
+        assert_eq!(
+            call(
+                &mut w,
+                c,
+                crate::vm::commands::GET_COMMAND_OBJECT,
+                &[null.clone(), I(index)]
+            ),
+            [O(OBJECT_INVALID)],
+            "{index}"
+        );
+    }
+}
+
+/// `ScriptCommand::GETCOMMANDOBJECT` (0x0066EF20): the command is popped first (0x0066EF47), then the index
+/// (0x0066EF68); one object is pushed (0x0066EF8F) and the command the script holds is unchanged, only the handler's
+/// copy released (`CommandPool::ReleaseCommand` 0x0066E3A0 at 0x0066EFAC): a second read answers the same.
+#[test]
+fn get_command_object_0x0066ef20_pops_the_command_then_the_index_and_changes_nothing() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let data = CommandData {
+        objects: vec![5, 9],
+        ..CommandData::default()
+    };
+    let id = w.keep(EngineData::Command(data));
+    let v = Value::Engine(Engine { kind: COMMAND, id });
+    for _ in 0..2 {
+        assert_eq!(
+            call(&mut w, c, crate::vm::commands::GET_COMMAND_OBJECT, &[v.clone(), I(1)]),
+            [O(9)]
+        );
+    }
+    assert_eq!(command(&w, &v).objects, [5, 9]);
+}
+
 /// Keeps command data holding `floats` and answers its script value.
 fn float_data(w: &mut World, floats: &[f32]) -> Value {
     let data = CommandData {
