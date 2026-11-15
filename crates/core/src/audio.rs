@@ -619,15 +619,34 @@ pub fn set_theme(kept: Option<&str>, name: &str) -> SetTheme {
 mod music_tests {
     use super::*;
 
-    // MusicController::PlayTrack 0x005B70C0: no theme (0x005B70C8) refuses; a delay of 0 or less (0x005B70D9) is at once;
-    // above 0 it waits.
+    // MusicController::PlayTrack 0x005B70C8 → 0x005B7109: with no theme a track is refused, whatever its delay.
     #[test]
-    fn a_track_asked_for_is_refused_without_a_theme_at_once_without_a_delay_else_after_it() {
-        assert_eq!(play_track(false, 0.0), PlayTrack::Refused);
-        assert_eq!(play_track(false, 5.0), PlayTrack::Refused);
+    fn without_a_theme_a_track_is_refused_whatever_its_delay() {
+        for delay in [-1.0, 0.0, 0.5, 5.0, f32::NAN] {
+            assert_eq!(play_track(false, delay), PlayTrack::Refused);
+        }
+    }
+
+    // MusicController::PlayTrack 0x005B70D9 falls through to SetTrack (0x005B70E3): a delay of 0 or less plays at once.
+    #[test]
+    fn a_track_with_no_delay_plays_at_once() {
         assert_eq!(play_track(true, 0.0), PlayTrack::Now);
+        assert_eq!(play_track(true, -0.0), PlayTrack::Now);
         assert_eq!(play_track(true, -1.0), PlayTrack::Now);
+    }
+
+    // MusicController::PlayTrack 0x005B70D9 → 0x005B70EE: a delay above 0, however small, is stored for later.
+    #[test]
+    fn a_track_with_a_delay_waits_for_it() {
+        assert_eq!(play_track(true, f32::MIN_POSITIVE), PlayTrack::After);
         assert_eq!(play_track(true, 0.5), PlayTrack::After);
+        assert_eq!(play_track(true, 5.0), PlayTrack::After);
+    }
+
+    // MusicController::PlayTrack 0x005B70D1..0x005B70D9: FCOMP of 0 with a NaN is unordered, C0 set, so it is stored.
+    #[test]
+    fn a_track_with_a_nan_delay_is_stored_not_played() {
+        assert_eq!(play_track(true, f32::NAN), PlayTrack::After);
     }
 
     // SetTrack 0x005BFDF0: 0x005BFE0D nothing asked for (the pending name is empty), 0x005BFE1D the same track (compared as
