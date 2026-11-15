@@ -2629,10 +2629,13 @@ impl Functions<'_> {
             SET_FOLLOW_PARTY_LEADER => {
                 // SetFollowPartyLeader (0x00632A20, Party.md): non-zero is 1, written to the
                 // follower map's entry, none given to a creature without one. Following itself is
-                // the host's to play.
-                let o = m.pop_object()?;
-                let follow = m.pop_int()? != 0;
-                for_script_set_follow_party_leader(self.world, o, follow); // CALL 0x00632A20
+                // the host's to play. The handler writes only where the client has a party (`g_clientExoApp`+0xD0 then its
+                // +0x58, the JZs at 0x0065EC83 and 0x0065EC8A: `get_party`); with none, nothing.
+                let o = m.pop_object()?; // CALL 0x00A2F6D0 at 0x0065EC4E
+                let follow = m.pop_int()? != 0; // CALL 0x00A2F3C0 at 0x0065EC6C, SETNZ 0x0065EC94
+                if get_party(self.world).is_some() {
+                    for_script_set_follow_party_leader(self.world, o, follow); // CALL 0x00632A20 at 0x0065EC99
+                }
             }
             // GetFollowerApproval 0x00661190 (ForScript_GetFollowerApproval 0x006341C0: the approval record of that follower id in the party's list, its approval attribute; 0 for none)
             GET_FOLLOWER_APPROVAL => {
@@ -4651,16 +4654,91 @@ mod tests {
         assert_eq!(call(&mut w, hero, GET_FOLLOW_PARTY_LEADER, &[O(f)]), [I(1)]);
     }
 
-    /// Only +9 is written (0x00632A75): the entry's sub-state (+4) and locked byte (+8) stay as they were.
+    /// Only +9 is written (0x00632A75): the entry's sub-state (+4) and locked byte (+8), the follower state and the pool
+    /// stay as they were, through the function and the script command alike.
     #[test]
     fn for_script_set_follow_party_leader_0x00632a20_leaves_sub_state_and_locked() {
         let (mut w, hero, f) = hero_and_follower();
         call(&mut w, hero, SET_FOLLOWER_SUB_STATE, &[O(f), I(7)]);
         call(&mut w, hero, SET_FOLLOWER_LOCKED, &[O(f), I(1)]);
+        let before = (pool(&w), members(&w), follower_state(&w, f));
         for_script_set_follow_party_leader(&mut w, f, false);
         assert_eq!(call(&mut w, hero, GET_FOLLOWER_SUB_STATE, &[O(f)]), [I(7)]);
         assert_eq!(call(&mut w, hero, IS_FOLLOWER_LOCKED, &[O(f)]), [I(1)]);
         assert_eq!(call(&mut w, hero, GET_FOLLOW_PARTY_LEADER, &[O(f)]), [I(0)]);
+        call(&mut w, hero, SET_FOLLOW_PARTY_LEADER, &[O(f), I(1)]);
+        assert_eq!(call(&mut w, hero, GET_FOLLOWER_SUB_STATE, &[O(f)]), [I(7)]);
+        assert_eq!(call(&mut w, hero, IS_FOLLOWER_LOCKED, &[O(f)]), [I(1)]);
+        assert_eq!(call(&mut w, hero, GET_FOLLOW_PARTY_LEADER, &[O(f)]), [I(1)]);
+        assert_eq!((pool(&w), members(&w), follower_state(&w, f)), before);
+    }
+
+    /// SetFollowPartyLeader's handler (0x0065EC30) over the cells given (the first is the top): its result and the stack
+    /// left.
+    fn set_follow_party_leader(w: &mut World, hero: u32, cells: &[Value]) -> (Result<(), crate::Error>, Vec<Value>) {
+        let mut ops: Vec<crate::Op> = cells.iter().rev().cloned().map(crate::Op::Const).collect();
+        ops.push(crate::Op::Action {
+            command: SET_FOLLOW_PARTY_LEADER,
+            args: 2,
+        });
+        ops.push(crate::Op::Retn);
+        let script = std::sync::Arc::new(crate::Script::assemble("test", ops));
+        let mut machine = crate::Machine::default();
+        machine.caller = hero;
+        let result = machine.run(&script, &mut Functions::new(w));
+        (result, machine.stack().to_vec())
+    }
+
+    /// 0x0065EC30 pops the object (0x0065EC4E), then the int (0x0065EC6C); either failing fails the script (-0x27F at
+    /// 0x0065EC57) and nothing is written: no object on top, an int where the object goes, or no int beneath it.
+    #[test]
+    fn set_follow_party_leader_0x0065ec30_fails_the_script_without_its_arguments() {
+        let (mut w, hero, f) = hero_and_follower();
+        for cells in [
+            vec![],
+            vec![I(f as i32), I(0)],
+            vec![O(f)],
+            vec![O(f), Value::Float(0.0)],
+            vec![I(0), O(f)],
+        ] {
+            assert!(set_follow_party_leader(&mut w, hero, &cells).0.is_err(), "{cells:?}");
+            assert_eq!(
+                call(&mut w, hero, GET_FOLLOW_PARTY_LEADER, &[O(f)]),
+                [I(1)],
+                "{cells:?}"
+            );
+        }
+    }
+
+    /// 0x0065EC30 with no client party (the JZs at 0x0065EC83 and 0x0065EC8A skip 0x00632A20): nothing is written, the
+    /// pool member keeps its follow byte, cleared or set.
+    #[test]
+    fn set_follow_party_leader_0x0065ec30_writes_nothing_with_no_party() {
+        let (mut w, hero, f) = hero_and_follower();
+        call(&mut w, hero, SET_FOLLOW_PARTY_LEADER, &[O(f), I(0)]);
+        let party = w.party();
+        w.destroy(party);
+        assert_eq!(get_party(&w), None);
+        call(&mut w, hero, SET_FOLLOW_PARTY_LEADER, &[O(f), I(1)]);
+        assert_eq!(w.get(f).unwrap().state.get("follow_party_leader").copied(), Some(0));
+        call(&mut w, hero, SET_FOLLOW_PARTY_LEADER, &[O(hero), I(0)]);
+        assert_ne!(w.get(hero).unwrap().state.get("follow_party_leader").copied(), Some(0));
+    }
+
+    /// 0x0065EC30 answers 0 (`XOR EAX,EAX` at 0x0065EC9E) and pushes nothing, with a party and without one: its two
+    /// arguments are popped and the cell beneath them stays.
+    #[test]
+    fn set_follow_party_leader_0x0065ec30_pops_its_two_arguments_and_pushes_nothing() {
+        let (mut w, hero, f) = hero_and_follower();
+        let (result, stack) = set_follow_party_leader(&mut w, hero, &[O(f), I(0), I(5)]);
+        assert!(result.is_ok());
+        assert_eq!(stack, [I(5)]);
+        assert_eq!(call(&mut w, hero, GET_FOLLOW_PARTY_LEADER, &[O(f)]), [I(0)]);
+        let party = w.party();
+        w.destroy(party);
+        let (result, stack) = set_follow_party_leader(&mut w, hero, &[O(f), I(1), I(5)]);
+        assert!(result.is_ok());
+        assert_eq!(stack, [I(5)]);
     }
 
     /// A creature load (`CCCreature::LoadFromStruct` 0x006BE980) calls it (0x006BEC89) with the saved byte as a bool
