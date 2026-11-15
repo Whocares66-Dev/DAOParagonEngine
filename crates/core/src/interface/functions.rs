@@ -2324,4 +2324,49 @@ mod tests {
         assert!(result.is_ok());
         assert_eq!(stack, [I(5), I(0)]);
     }
+
+    /// `command` run with no arguments over the cells `cells` (the last on top) in the world `w`: the run's result and
+    /// the stack it leaves.
+    fn run_no_arguments_in(w: &mut crate::World, command: u16, cells: &[Value]) -> (Result<(), String>, Vec<Value>) {
+        use crate::{Functions, Machine, Op, Script};
+        use std::sync::Arc;
+        let mut ops: Vec<Op> = cells.iter().cloned().map(Op::Const).collect();
+        ops.push(Op::Action { command, args: 0 });
+        ops.push(Op::Retn);
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        let result = machine.run(&script, &mut Functions::new(w)).map_err(|e| e.to_string());
+        (result, machine.stack().to_vec())
+    }
+
+    /// GetAutoPauseCombatStatus (0x0065E520): ClientOptions +0xB8 read (CALL 0x00838210 at 0x0065E52C), zero-extended
+    /// (0x0065E537) and pushed as an int (CALL 0x00A2D650 at 0x0065E53B); nothing popped, the cell beneath untouched.
+    #[test]
+    fn get_auto_pause_combat_status_0x0065e520_pushes_the_option() {
+        use crate::script_commands::GET_AUTO_PAUSE_COMBAT_STATUS;
+        let mut w = crate::World::default();
+        w.interface.auto_pause_combat = true;
+        let (result, stack) = run_no_arguments_in(&mut w, GET_AUTO_PAUSE_COMBAT_STATUS, &[I(7)]);
+        assert!(result.is_ok());
+        assert_eq!(stack, [I(7), I(1)]);
+
+        let mut w = crate::World::default();
+        w.interface.auto_pause_combat = false;
+        let (result, stack) = run_no_arguments_in(&mut w, GET_AUTO_PAUSE_COMBAT_STATUS, &[I(7)]);
+        assert!(result.is_ok());
+        assert_eq!(stack, [I(7), I(0)]);
+    }
+
+    /// The option is read afresh at each call (0x0065E52C): a change between two calls shows in the second.
+    #[test]
+    fn get_auto_pause_combat_status_0x0065e520_follows_the_option() {
+        use crate::script_commands::GET_AUTO_PAUSE_COMBAT_STATUS;
+        let mut w = crate::World::default();
+        w.interface.auto_pause_combat = false;
+        assert_eq!(run_no_arguments_in(&mut w, GET_AUTO_PAUSE_COMBAT_STATUS, &[]).1, [I(0)]);
+        w.interface.auto_pause_combat = true;
+        assert_eq!(run_no_arguments_in(&mut w, GET_AUTO_PAUSE_COMBAT_STATUS, &[]).1, [I(1)]);
+        w.interface.auto_pause_combat = false;
+        assert_eq!(run_no_arguments_in(&mut w, GET_AUTO_PAUSE_COMBAT_STATUS, &[]).1, [I(0)]);
+    }
 }
