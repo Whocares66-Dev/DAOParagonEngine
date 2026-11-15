@@ -7312,6 +7312,88 @@ fn set_game_mode_0x006414a0_stack_requests_are_taken_first_in_first_out() {
     assert_eq!(order, [GameMode::Movie, GameMode::Pregame]);
 }
 
+/// A world in a conversation (which takes no request until it is over) with an empty stack.
+fn in_dialogue_with_an_empty_stack() -> World {
+    let mut w = World::default();
+    w.switch_mode(GameMode::Explore, true);
+    w.switch_mode(GameMode::Dialog, true);
+    w.interface.mode_requests.clear();
+    w
+}
+
+/// `InsertRequest` (0x00641220) on an empty stack (no storage, `JZ` at 0x0064122D): `push_back` (0x00641285) files the
+/// request, and it is the one the take hands over.
+#[test]
+fn insert_request_0x00641220_files_a_request_on_an_empty_stack() {
+    let mut w = in_dialogue_with_an_empty_stack();
+    w.interface.set_game_mode(GameMode::PartyPicker, false);
+    assert_eq!(
+        w.interface.mode_requests.iter().map(|r| r.mode).collect::<Vec<_>>(),
+        [GameMode::PartyPicker]
+    );
+    w.leave_dialogue();
+    assert_eq!(w.interface.game_mode, GameMode::PartyPicker);
+    assert!(w.interface.mode_requests.is_empty());
+}
+
+/// `InsertRequest(request, 0)` (0x00641220) puts a request in front of those waiting (`insert` at begin, 0x00641270), and
+/// the take reads the back: the first asked is the first taken, the later one left waiting.
+#[test]
+fn insert_request_0x00641220_the_first_asked_is_the_first_taken() {
+    for (first, second) in [
+        (GameMode::PartyPicker, GameMode::Gui),
+        (GameMode::Gui, GameMode::PartyPicker),
+    ] {
+        let mut w = in_dialogue_with_an_empty_stack();
+        w.interface.set_game_mode(first, false);
+        w.interface.set_game_mode(second, false);
+        w.leave_dialogue();
+        assert_eq!(w.interface.game_mode, first);
+        assert_eq!(
+            w.interface.mode_requests.iter().map(|r| r.mode).collect::<Vec<_>>(),
+            [second]
+        );
+    }
+}
+
+/// `InsertRequest` (0x00641220) only inserts: a request for a mode already waiting is filed beside it, none is replaced.
+#[test]
+fn insert_request_0x00641220_never_drops_a_waiting_request() {
+    let mut w = in_dialogue_with_an_empty_stack();
+    for n in 1..=3 {
+        w.interface.set_game_mode(GameMode::Gui, false);
+        assert_eq!(w.interface.mode_requests.len(), n);
+    }
+    w.interface.set_game_mode(GameMode::Gui, true);
+    assert_eq!(
+        w.interface.mode_requests.iter().map(|r| r.force).collect::<Vec<_>>(),
+        [false, false, false, true]
+    );
+}
+
+/// `InsertRequest` (0x00641220) files the request whole (its pointer handed to `insert`/`push_back`, 0x00641262,
+/// 0x0064127E): its force and its data are those it was asked with, and a cut's data reaches the take.
+#[test]
+fn insert_request_0x00641220_keeps_the_request_whole() {
+    let mut w = in_dialogue_with_an_empty_stack();
+    w.interface.set_game_mode(GameMode::Gui, true);
+    w.interface.set_game_mode(GameMode::PartyPicker, false);
+    assert_eq!(
+        w.interface
+            .mode_requests
+            .iter()
+            .map(|r| (r.mode, r.force))
+            .collect::<Vec<_>>(),
+        [(GameMode::Gui, true), (GameMode::PartyPicker, false)]
+    );
+    let mut w = in_dialogue_with_an_empty_stack();
+    w.load_cutscene("a_cut".into(), vec![("ALISTAIR".into(), 7)]);
+    w.leave_dialogue();
+    assert_eq!(w.interface.game_mode, GameMode::Cutscene);
+    assert_eq!(w.cutscene.as_deref(), Some("a_cut"));
+    assert_eq!(w.cutscene_replacements, [("ALISTAIR".to_owned(), 7)]);
+}
+
 /// ShowPopup (`ScriptCommand::SHOWPOPUP` 0x00663810) called with the five cells given, the message's on top (pushed last):
 /// the run's stack, or the error the command failed with.
 fn show_popup(world: &mut World, cells: [Op; 5]) -> Result<Vec<Value>, String> {
