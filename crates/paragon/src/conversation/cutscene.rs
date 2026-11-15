@@ -1462,38 +1462,30 @@ fn set_stage_by_tag(
     hero: Vec3,
     speaker: Option<Vec3>,
 ) -> Option<(Vec3, Quat)> {
-    // The empty tag fails first, StageAtCurrentLocation or not (0x007D2AED), and a missing speaker fails that branch
-    // without falling back to the tag (0x007D2B43).
-    if line.stage.is_empty() {
-        return None;
+    // The area's StageList as `ReadAreaFields` keeps it: each entry's facing is its orientation's `GetYAxis` (0x00682A70).
+    let entries: Vec<paragon_core::staging::StageEntry> = area
+        .map(|a| {
+            a.stages
+                .iter()
+                .map(|s| paragon_core::staging::StageEntry {
+                    tag: &s.tag,
+                    at: s.at.core(),
+                    facing: paragon_core::math::Quat::from_xyzw(s.turn.x, s.turn.y, s.turn.z, s.turn.w).y_axis(),
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let stage = paragon_core::staging::set_stage_by_tag(
+        &line.stage,
+        line.stage_at_speaker,
+        &entries,
+        hero.core(),
+        speaker.map(|s| s.core()),
+    );
+    if stage.is_none() && !line.stage.is_empty() && !line.stage_at_speaker {
+        warn!("line cut: no stage {} in the area", line.stage);
     }
-    if line.stage_at_speaker {
-        let speaker = speaker?;
-        // The leader less the speaker, normalised in 3D, (1,0,0) below a squared length of 1e-6 (0x007D2B6E), then
-        // ToAngle's atan2(-x, y) (0x007D2BD6).
-        let way = hero - speaker;
-        let way = if way.length_squared() < 1e-6 {
-            Vec3::X
-        } else {
-            way.normalize()
-        };
-        return Some((speaker, Quat::from_rotation_z((-way.x).atan2(way.y))));
-    }
-    let nearest = area.and_then(|a| {
-        let named: Vec<_> = a.stages.iter().filter(|s| s.tag == line.stage).collect();
-        let at: Vec<paragon_core::math::Vec3> = named.iter().map(|s| s.at.core()).collect();
-        paragon_core::staging::nearest_entry_xy(&at, hero.core()).map(|i| named[i])
-    });
-    match nearest {
-        Some(s) => {
-            let f = s.turn * Vec3::Y;
-            Some((s.at, Quat::from_rotation_z((-f.x).atan2(f.y))))
-        }
-        None => {
-            warn!("line cut: no stage {} in the area", line.stage);
-            None
-        }
-    }
+    stage.map(|(at, turn)| (at.glam(), Quat::from_xyzw(turn.x, turn.y, turn.z, turn.w)))
 }
 
 /// `CutscenePlayer::ApplyHenchmanActions` (0x007DF120, called from `BindObjectToActor` at 0x007E31CF when the henchman's actor is first

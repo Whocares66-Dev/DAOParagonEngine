@@ -386,9 +386,177 @@ pub fn nearest_entry_xy(entries: &[Vec3], leader: Vec3) -> Option<usize> {
     best
 }
 
+/// An area's StageList entry as `CCArea::ReadAreaFields` (0x00682A70) keeps it (`CCArea.StageEntry`, 0x50 bytes at +0x6A0):
+/// its XYZPosition at +0, its XYZWOrientation's `Quaternion::GetYAxis` at +0xC (the quaternion itself is not kept), its Tag
+/// at +0x18. The TemplateResRef with ".stg" appended at +0x34 is never empty, so its length (+0x48), which `SetStageByTag`
+/// tests (0x007D2B8C), is 0 only in `FindNearestNamedEntry`'s static no-entry.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct StageEntry<'a> {
+    pub tag: &'a str,
+    pub at: Vec3,
+    pub facing: Vec3,
+}
+
+/// `CutscenePlayer::SetStageByTag` (0x007D2AA0): the stage a line's cut is set on, its place and its turn about z, or `None`
+/// for the exe's false (nothing set, 0x007D2C7D). An empty stage name fails first, at the speaker's place or not (0x007D2AED).
+/// - At the speaker's place (+0x11D): the speaker's position, facing the way from it to the party leader (+0x1E8's creature,
+///   `SUBPS` at 0x007D2B60) made unit by `Vector3::Normalized` (0x00451A30, (1, 0, 0) at 1e-6 squared or under); a missing
+///   speaker fails (0x007D2B43) without falling back to the entries.
+/// - Else the entry of the exact name nearest the leader ([`nearest_entry_xy`], `CCArea::FindNearestNamedEntry` 0x0067CDD0),
+///   none failing (0x007D2B90): its position and its facing vector.
+///
+/// The turn is `Vector3::ToAngle`'s degrees of the facing (0x004EE570, atan2(-x, y), so only its ground bearing counts) times
+/// the double at 0x00AF14C0 rounded to a float (0x007D2BDB), `Quaternion::FromAxisAngle` about (0, 0, 1) (0x004CBC40).
+pub fn set_stage_by_tag(
+    stage: &str,
+    at_speaker: bool,
+    entries: &[StageEntry],
+    leader: Vec3,
+    speaker: Option<Vec3>,
+) -> Option<(Vec3, crate::math::Quat)> {
+    if stage.is_empty() {
+        return None;
+    }
+    let (at, facing) = if at_speaker {
+        let speaker = speaker?;
+        (speaker, (leader - speaker).normalized())
+    } else {
+        let named: Vec<&StageEntry> = entries.iter().filter(|e| e.tag == stage).collect();
+        let places: Vec<Vec3> = named.iter().map(|e| e.at).collect();
+        let e = named[nearest_entry_xy(&places, leader)?];
+        (e.at, e.facing)
+    };
+    let radians = crate::math::angle::degrees_to_radians(facing.to_angle());
+    Some((at, crate::math::Quat::from_axis_angle(Vec3::Z, radians)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    mod set_stage_by_tag_tests {
+        use super::super::*;
+        use crate::math::Quat;
+        use crate::math::angle::{DEGREES_PER_RADIAN, RADIANS_PER_DEGREE};
+
+        fn entry(tag: &str, at: Vec3, facing: Vec3) -> StageEntry<'_> {
+            StageEntry { tag, at, facing }
+        }
+
+        /// The turn the exe makes of a bearing atan2(-x, y) in radians: `ToAngle`'s float radians times the double at
+        /// 0x00AF0E50, a float; times the double at 0x00AF14C0, a float; `FromAxisAngle` about z of it.
+        fn exe_turn(minus_x: f32, y: f32) -> [f32; 4] {
+            let degrees = (f64::from(f64::from(minus_x).atan2(f64::from(y)) as f32) * DEGREES_PER_RADIAN) as f32;
+            let radians = (f64::from(degrees) * RADIANS_PER_DEGREE) as f32;
+            let (s, c) = (f64::from(radians) * 0.5).sin_cos();
+            [0.0, 0.0, s as f32, c as f32]
+        }
+
+        /// 0x007D2AE9: an empty name fails at the speaker's place and with an untagged entry alike.
+        #[test]
+        fn an_empty_stage_name_fails_either_way() {
+            let entries = [entry("", Vec3::X, Vec3::Y)];
+            assert_eq!(set_stage_by_tag("", true, &entries, Vec3::ZERO, Some(Vec3::X)), None);
+            assert_eq!(set_stage_by_tag("", false, &entries, Vec3::ZERO, Some(Vec3::X)), None);
+        }
+
+        /// 0x007D2B43: no speaker fails, the entry of the name notwithstanding.
+        #[test]
+        fn a_missing_speaker_fails_without_falling_back_to_the_entries() {
+            let entries = [entry("st", Vec3::X, Vec3::Y)];
+            assert_eq!(set_stage_by_tag("st", true, &entries, Vec3::ZERO, None), None);
+        }
+
+        /// 0x007D2B49: the stage stands at the speaker, not at an entry of the name.
+        #[test]
+        fn at_the_speaker_the_stage_stands_at_the_speaker() {
+            let entries = [entry("st", Vec3::new(9.0, 9.0, 9.0), Vec3::Y)];
+            let speaker = Vec3::new(1.0, 2.0, 3.0);
+            let (at, _) = set_stage_by_tag("st", true, &entries, Vec3::ZERO, Some(speaker)).unwrap();
+            assert_eq!(at, speaker);
+        }
+
+        /// 0x007D2B60: the way is leader less speaker; along +y it is no turn, along -x (2 m, made unit) a quarter turn.
+        #[test]
+        fn at_the_speaker_the_stage_faces_the_leader() {
+            let speaker = Vec3::new(1.0, 1.0, 0.0);
+            let (_, turn) = set_stage_by_tag("st", true, &[], Vec3::new(1.0, 4.0, 0.0), Some(speaker)).unwrap();
+            assert_eq!(turn.to_array(), [0.0, 0.0, 0.0, 1.0]);
+            let (_, turn) = set_stage_by_tag("st", true, &[], Vec3::new(-1.0, 1.0, 0.0), Some(speaker)).unwrap();
+            assert_eq!(turn.to_array(), exe_turn(1.0, 0.0));
+        }
+
+        /// `Vector3::Normalized` 0x00451A30: a way of 1e-6 squared or under is (1, 0, 0), ToAngle -90 degrees, even
+        /// where the leader is a hair along +y (which would be no turn).
+        #[test]
+        fn a_leader_on_the_speaker_faces_along_x() {
+            let speaker = Vec3::new(1.0, 1.0, 0.0);
+            for leader in [speaker, Vec3::new(1.0, 1.0005, 0.0)] {
+                let (_, turn) = set_stage_by_tag("st", true, &[], leader, Some(speaker)).unwrap();
+                assert_eq!(turn.to_array(), exe_turn(-1.0, 0.0), "{leader:?}");
+            }
+        }
+
+        /// `FindNearestNamedEntry` 0x0067CDD0: the exact tag, nearest the leader in xy with z left out, the first of equals.
+        #[test]
+        fn the_entry_is_the_named_one_nearest_the_leader_in_xy() {
+            let leader = Vec3::ZERO;
+            let entries = [
+                entry("other", Vec3::new(0.1, 0.0, 0.0), Vec3::Y),
+                entry("ST", Vec3::new(0.2, 0.0, 0.0), Vec3::Y),
+                entry("st", Vec3::new(3.0, 0.0, 0.0), Vec3::Y),
+                entry("st", Vec3::new(1.0, 0.0, 100.0), Vec3::Y),
+                entry("st", Vec3::new(2.0, 0.0, 0.0), Vec3::Y),
+            ];
+            let (at, _) = set_stage_by_tag("st", false, &entries, leader, None).unwrap();
+            assert_eq!(at, Vec3::new(1.0, 0.0, 100.0));
+            let ties = [
+                entry("st", Vec3::new(0.0, 2.0, 0.0), Vec3::Y),
+                entry("st", Vec3::new(2.0, 0.0, 0.0), Vec3::Y),
+            ];
+            let (at, _) = set_stage_by_tag("st", false, &ties, leader, None).unwrap();
+            assert_eq!(at, Vec3::new(0.0, 2.0, 0.0));
+        }
+
+        /// 0x007D2B8C: no entry of the name is false, with entries of other names or none.
+        #[test]
+        fn no_entry_of_the_name_fails() {
+            let entries = [entry("other", Vec3::X, Vec3::Y)];
+            assert_eq!(set_stage_by_tag("st", false, &entries, Vec3::ZERO, Some(Vec3::X)), None);
+            assert_eq!(set_stage_by_tag("st", false, &[], Vec3::ZERO, None), None);
+        }
+
+        /// 0x007D2B9B, 0x007D2BB2: the entry's place, and only its facing's ground bearing: a pitched `GetYAxis` is no turn.
+        #[test]
+        fn an_entry_stage_is_its_place_turned_by_its_facing_bearing() {
+            let at = Vec3::new(4.0, 5.0, 6.0);
+            let pitched = Quat::from_axis_angle(Vec3::X, 0.5).y_axis();
+            let (got, turn) = set_stage_by_tag("st", false, &[entry("st", at, pitched)], Vec3::ZERO, None).unwrap();
+            assert_eq!(got, at);
+            assert_eq!(turn.to_array(), [0.0, 0.0, 0.0, 1.0]);
+            let west = Vec3::new(-1.0, 0.0, 0.0);
+            let (_, turn) = set_stage_by_tag("st", false, &[entry("st", at, west)], Vec3::ZERO, None).unwrap();
+            assert_eq!(turn.to_array(), exe_turn(1.0, 0.0));
+        }
+
+        /// 0x007D2BD6 to 0x007D2BF5: ToAngle's float degrees, back to radians by the double at 0x00AF14C0 as a float,
+        /// `FromAxisAngle` about z: (0, 0, sin a/2, cos a/2), here for a bearing that is no round quarter.
+        #[test]
+        fn the_turn_is_from_axis_angle_of_the_exe_degrees() {
+            let facing = Vec3::new(-0.3, 0.7, 0.2);
+            let (_, turn) =
+                set_stage_by_tag("st", false, &[entry("st", Vec3::ZERO, facing)], Vec3::ZERO, None).unwrap();
+            assert_eq!(turn.to_array(), exe_turn(0.3, 0.7));
+        }
+
+        /// 0x007D2C02: success hands the place and turn on.
+        #[test]
+        fn success_is_some_place_and_turn() {
+            let at = Vec3::new(1.0, 0.0, 0.0);
+            let got = set_stage_by_tag("st", false, &[entry("st", at, Vec3::Y)], Vec3::ZERO, None);
+            assert!(matches!(got, Some((p, _)) if p == at));
+        }
+    }
 
     fn close(a: Vec3, b: Vec3) -> bool {
         let d = a - b;
