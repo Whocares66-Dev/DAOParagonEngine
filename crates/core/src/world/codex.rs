@@ -506,6 +506,76 @@ mod tests {
         );
     }
 
+    /// `CodexEntry::SetDescription` (0x006F2C50): an index at or past the end grows the list to exactly index + 1 (`JA` at
+    /// 0x006F2C85, resize at 0x006F2C8D); the slots below it hold no text.
+    #[test]
+    fn set_description_0x006f2c50_grows_the_list_to_hold_the_index() {
+        let mut e = CodexEntry::new("cod_a", 1);
+        e.set_description(3, 40, false);
+        assert_eq!(e.descriptions, [u32::MAX, u32::MAX, u32::MAX, 40]);
+        e.set_description(4, 50, false);
+        assert_eq!(e.descriptions.len(), 5);
+        assert_eq!(e.descriptions[4], 50);
+    }
+
+    /// `CodexEntry::SetDescription` (0x006F2C50): the text replaces what the index held (0x006F2CCB-0x006F2CFA); an index
+    /// inside the list neither grows nor shrinks it.
+    #[test]
+    fn set_description_0x006f2c50_replaces_the_text_at_an_index_inside_the_list() {
+        let mut e = CodexEntry::new("cod_a", 1);
+        e.set_description(2, 30, false);
+        e.set_description(1, 20, false);
+        e.set_description(1, 21, false);
+        assert_eq!(e.descriptions, [u32::MAX, 21, 30]);
+    }
+
+    /// `CodexEntry::SetDescription` (0x006F2C50): only the index given is written; the other descriptions stand.
+    #[test]
+    fn set_description_0x006f2c50_leaves_the_other_descriptions() {
+        let mut e = CodexEntry::new("cod_a", 1);
+        e.set_description(0, 10, false);
+        e.set_description(2, 30, false);
+        e.set_description(1, 20, true);
+        assert_eq!(e.descriptions, [10, 20, 30]);
+    }
+
+    /// `CodexEntry::SetDescription` (0x006F2C50): Locked (+0xC4) is cleared on every call (0x006F2D07), Updated asked or not.
+    #[test]
+    fn set_description_0x006f2c50_unlocks_the_entry_either_way() {
+        for mark in [false, true] {
+            let mut e = CodexEntry::new("cod_a", 1);
+            e.set_description(0, 10, mark);
+            assert!(!e.locked);
+        }
+    }
+
+    /// `CodexEntry::SetDescription` (0x006F2C50): with markUpdated Updated (+0xD4) is set (0x006F2D17); without it Updated is
+    /// left as it was, never cleared (`JZ` at 0x006F2D0A).
+    #[test]
+    fn set_description_0x006f2c50_sets_updated_only_when_asked_and_never_clears_it() {
+        let mut e = CodexEntry::new("cod_a", 1);
+        e.set_description(0, 10, false);
+        assert!(!e.updated);
+        e.set_description(1, 20, true);
+        assert!(e.updated);
+        e.set_description(2, 30, false);
+        assert!(e.updated);
+    }
+
+    /// `Journal::UpdateCodexEntry` (0x006F42D0) reaches `SetDescription` through the entry found: the flag is the index, the
+    /// text stored there, and an update not marked leaves an Updated entry Updated.
+    #[test]
+    fn set_description_0x006f2c50_through_update_codex_entry_keeps_updated() {
+        let mut c = codex();
+        c.add_codex_entry(1, "cod_a", 1);
+        c.update_entry("cod_a", 2, 7, true, false, false);
+        c.update_entry("cod_a", 0, 5, false, false, false);
+        let e = &c.groups[0].entries[0];
+        assert_eq!(e.descriptions, [5, u32::MAX, 7]);
+        assert!(e.updated && !e.locked);
+        assert_eq!(c.get_unread_codex_entry_names(), ["cod_a"]);
+    }
+
     /// `CodexEntry::CodexEntry` (0x006F2810): the resref (+0x58, 0x006F286F) is the one given, exactly, case kept.
     #[test]
     fn codex_entry_0x006f2810_keeps_the_resref_given() {
