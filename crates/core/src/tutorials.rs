@@ -117,8 +117,10 @@ pub struct TutorialControl {
     pub paused: bool,
     /// The client option `ShowTutorials` (on at first; the host sets it from its options).
     pub show: bool,
-    /// The training step the control waits on (+0x88, the attribute at +0x8C; 0 for none), the event type it waits for (+0x9C) and the one event
-    /// (+0xA0, by identity; None for any) that counts. 0 from the constructor (0x006939E0 at 0x00693A7A, 0x00693A97, 0x00693A9D); the
+    /// The training step the control waits on (the attribute at +0x8C, `Tutorials.TrainingStep`; 0 for none), the event type it
+    /// waits for (+0x9C) and the one event (+0xA0, by identity; None for any) that counts. 0 from the constructor (0x006939E0:
+    /// the attribute from a 0 at 0x00693A80/0x00693A84, then 0x00693A97, 0x00693A9D); the training mode beside them (+0x88, 0
+    /// at 0x00693A7A) is `Interface::training_mode`. The
     /// script command BeginTrainingStep stores them (`ForScript_BeginTrainingStep` 0x00693190: +0x9C at 0x00693198, +0xA0 at
     /// 0x006931A7, the step through the attribute's setter at 0x006931B8), and the copy (0x00693D10) carries them.
     pub waiting: Option<Waiting>,
@@ -159,10 +161,12 @@ pub fn refresh_popup(world: &mut World) {
 impl Default for TutorialControl {
     /// `TutorialControl::TutorialControl` (0x006939E0, made by `CCModule::CCModule` 0x00604410): the list empty (+0x58, from an
     /// empty vector, 0x00693A3A), `Enabled` off (+0x74, from a byte of 0, 0x00693A60), the pause not the control's (+0x84,
-    /// 0x00693A74), no training step (+0x88 and the attribute +0x8C from 0, 0x00693A7A/0x00693A80) and no event waited for
-    /// (+0x9C and +0xA0, 0x00693A97/0x00693A9D). Its token is `Tutorials` (`TokenManager::SetObject`, 0x00693BF0), with the
+    /// 0x00693A74), no training step (the attribute +0x8C made from a 0, 0x00693A80/0x00693A84) and no event waited for
+    /// (+0x9C and +0xA0, 0x00693A97/0x00693A9D). The training mode (+0x88, 0 at 0x00693A7A) is `Interface::training_mode`,
+    /// 0 from the interface's own default. Its token is `Tutorials` (`TokenManager::SetObject`, 0x00693BF0), with the
     /// members `TutorialList`, `Enabled` and `TrainingStep` (panels/tutorials.rs `get`). `show` is the client option, not the
-    /// control's.
+    /// control's. Left as the C++ object's own: the base constructor and the four vtables (0x00693A0D..0x00693A33), the
+    /// names' hashes (`Crc32Wide`; the tree matches the names) and the exception frame.
     fn default() -> Self {
         Self {
             entries: Vec::new(),
@@ -867,6 +871,28 @@ mod tests {
         assert_eq!(tree_of(&t).get("Tutorials.TrainingStep").as_deref(), Some("3"));
         t.waiting = None;
         assert_eq!(tree_of(&t).get("Tutorials.TrainingStep").as_deref(), Some("0"));
+    }
+
+    /// The attribute the constructor files as TrainingStep (+0x8C, 0x00693B95) is the one the script commands write:
+    /// BeginTrainingStep stores its step through the attribute's setter (0x006931B8), SetTrainingMode to the mode already
+    /// set leaves it (the jump at 0x00692F00), and a change of mode sets it back to 0 (0x00692F18).
+    #[test]
+    fn the_tokens_training_step_follows_the_script_commands() {
+        use crate::Value::Int as I;
+        use crate::script_commands::{BEGIN_TRAINING_STEP, SET_TRAINING_MODE};
+        use crate::test_support::call;
+        let (mut w, _) = crate::test_support::world();
+        let hero = w.hero();
+        let step = |w: &World| tree_of(&w.interface.tutorials).get("Tutorials.TrainingStep");
+        call(&mut w, hero, SET_TRAINING_MODE, &[I(3)]);
+        assert_eq!(w.interface.training_mode, 3);
+        assert_eq!(step(&w).as_deref(), Some("0"));
+        call(&mut w, hero, BEGIN_TRAINING_STEP, &[I(4), I(7)]);
+        assert_eq!(step(&w).as_deref(), Some("4"));
+        call(&mut w, hero, SET_TRAINING_MODE, &[I(3)]);
+        assert_eq!(step(&w).as_deref(), Some("4"), "the same mode resets nothing");
+        call(&mut w, hero, SET_TRAINING_MODE, &[I(0)]);
+        assert_eq!(step(&w).as_deref(), Some("0"));
     }
 
     /// Enabled (+0x74, 0x00693B36) reads the flag, 0 at first; TutorialList (+0x58, 0x00693AD5) reads the list.
