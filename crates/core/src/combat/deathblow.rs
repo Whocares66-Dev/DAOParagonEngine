@@ -520,6 +520,56 @@ mod tests {
         assert_eq!(w.placement_snaps, [a]);
     }
 
+    /// The cast's placement for a blow with a victim and no large creature's spot (0x007A6061): ComputeClipPlacement of the
+    /// request, its share the request's slide share, the attacker turned to its victim and stood off from it on the line between.
+    #[test]
+    fn a_blow_with_a_victim_has_its_cast_placed_by_the_request() {
+        let mut w = World::default();
+        let a = attacker(&mut w);
+        let t = w.add(ObjectType::Creature, "target", "target", 0, Vec3::new(10.0, 0.0, 0.0));
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&Unsafe);
+        let placed = deathblow_bind(&mut f, a, t, 0, None, None).expect("a placement");
+        assert_eq!(placed.percentage, crate::sync::DEATHBLOW_SLIDE_SHARE);
+        assert_eq!(placed.facing, Some(Vec3::new(10.0, 0.0, 0.0).to_angle()));
+        let at = placed.position.expect("moved");
+        assert_eq!(at.y, 0.0);
+        assert!(at.x < 10.0);
+    }
+
+    /// The placement's object 0 is the request's target (SetObject(0, *param_7) at 0x007A60BD): the cast is placed against
+    /// whichever victim the attacker is bound to, wherever it stands.
+    #[test]
+    fn the_casts_placement_is_against_the_bound_victim() {
+        let mut w = World::default();
+        let a = attacker(&mut w);
+        let near = w.add(ObjectType::Creature, "near", "near", 0, Vec3::new(10.0, 0.0, 0.0));
+        let t = w.add(ObjectType::Creature, "target", "target", 0, Vec3::new(0.0, 10.0, 0.0));
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&Unsafe);
+        let placed = deathblow_bind(&mut f, a, t, 0, None, None).expect("a placement");
+        assert_eq!(w.sync_align(a).unwrap().bound, Some(t));
+        assert_ne!(w.sync_align(a).unwrap().bound, Some(near));
+        assert_eq!(placed.facing, Some(Vec3::new(0.0, 10.0, 0.0).to_angle()));
+        let at = placed.position.expect("moved");
+        assert_eq!(at.x, 0.0);
+        assert!(at.y < 10.0);
+    }
+
+    /// The cast's flag 5 (0x007463E7) with int 6 unset: the count is down by one while it plays and back up by one once the clip
+    /// has run out, before and whether or not the command has ended.
+    #[test]
+    fn the_cast_takes_the_count_down_while_it_plays_and_gives_it_back() {
+        let mut w = World::default();
+        let a = attacker(&mut w);
+        w.get_mut(a).unwrap().state.insert(INTERACTION_COUNT, 2);
+        w.deathblow_begun(a, 0);
+        assert_eq!(w.get(a).unwrap().state[INTERACTION_COUNT], 1);
+        w.deathblow_cast_ended(a);
+        assert_eq!(w.get(a).unwrap().state[INTERACTION_COUNT], 2);
+        assert!(w.get(a).unwrap().current.is_some());
+    }
+
     /// Without the manual placement set the end clears nothing and asks for no snap (EndManualPlacement's test of +0x420).
     #[test]
     fn the_end_asks_no_snap_where_no_manual_placement_was_set() {
