@@ -343,11 +343,10 @@ pub struct TemplateScript {
     pub head_morph: String,
     /// Its PerceptionClass, a row of ranges.gda (m2da 134), where it has one.
     pub perception_class: Option<i32>,
-    /// A creature's abilities (`CCCreatureStats::LoadTemplateAbilityLists` 0x0071F1F0 loads the spells, talents and skills in that
-    /// order, the types kept apart, so the order among them is read nowhere; the perception class below is the tail of
-    /// `LoadFromTemplate` 0x0071F520): its TalentList's TalentNumbers, SpellList's SpellNumbers and
-    /// SkillList's SkillIDs, each of which the exe's template load gives it (0x0071ECD0, the list
-    /// and field by the ability's kind, 1 talent, 2 spell, 3 skill, each added by 0x0071EAC0).
+    /// A creature's abilities in the order the template gives them (core's `load_template_ability_lists`,
+    /// `CCCreatureStats::LoadTemplateAbilityLists` 0x0071F1F0: its SpellList's SpellNumbers, TalentList's TalentNumbers,
+    /// then SkillList's SkillIDs, each added by 0x0071EAC0; the perception class below is the tail of
+    /// `LoadFromTemplate` 0x0071F520).
     pub abilities: Vec<i32>,
     /// Its Appearance: a placeable's row of placeable_types (m2da 93), which names its state
     /// controller.
@@ -481,7 +480,10 @@ fn creature_script(file: &Creature) -> TemplateScript {
         perception_class: file.int(CreatureInt::PerceptionClass).map(|v| v as i32),
         appearance: None,
         // ReadFieldINT's 32 bits (0x00A37050), an entry of -1 given none (0x0071ECD0).
-        abilities: paragon_core::load_template_ability_list(file.abilities().into_iter().map(|v| v as i32)).collect(),
+        abilities: paragon_core::load_template_ability_lists(|kind| {
+            file.ability_list(kind).into_iter().map(|v| v as i32)
+        })
+        .collect(),
     }
 }
 

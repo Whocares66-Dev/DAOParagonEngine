@@ -110,7 +110,7 @@ pub use ai_slice::{MS_PER_SECOND, get_microseconds, secs_of_ms};
 pub use chanters::{ChanterBoard, ChanterEntry};
 pub use combat::abilities::{
     Abilities, NO_TEMPLATE_ABILITY, SKILL as SKILL_ABILITY, SPELL as SPELL_ABILITY, TALENT as TALENT_ABILITY,
-    load_template_ability_list,
+    load_template_ability_list, load_template_ability_lists,
 };
 pub use combat::ability::{
     ABILITY_CAST_IMPACT, ABILITY_CAST_START, ABILITY_CORE, ANIMATION_EVENT_ABILITY_IMPACT, AbilityRow, CURRENT_CLASS,

@@ -219,18 +219,16 @@ fn creature_templates_read_the_same_both_ways() {
         ] {
             diff.check(path, name, g.int(path).or_else(|| g.text(path).map(|_| 1)), None);
         }
-        let abilities: Vec<i64> = [
-            ("TalentList", "TalentNumber"),
-            ("SpellList", "SpellNumber"),
-            ("SkillList", "SkillID"),
-        ]
-        .into_iter()
-        .flat_map(|(list, field)| {
-            let g = &g;
-            (0..g.count(list)).filter_map(move |i| g.int(&format!("{list}[{i}]/{field}")))
-        })
-        .collect();
-        diff.check("abilities", name, abilities, t.abilities());
+        for (kind, list, field) in [
+            (1, "TalentList", "TalentNumber"),
+            (2, "SpellList", "SpellNumber"),
+            (3, "SkillList", "SkillID"),
+        ] {
+            let generic: Vec<i64> = (0..g.count(list))
+                .filter_map(|i| g.int(&format!("{list}[{i}]/{field}")))
+                .collect();
+            diff.check(list, name, generic, t.ability_list(kind));
+        }
     }
     diff.assert_none(".utc", checked);
 }

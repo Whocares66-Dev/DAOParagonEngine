@@ -6325,18 +6325,19 @@ impl Creature {
         template_vars(self.0, UTC_VAR_TABLE)
     }
 
-    /// Its TalentList's TalentNumbers, SpellList's SpellNumbers and SkillList's SkillIDs, in that order.
-    pub fn abilities(&self) -> Vec<i64> {
-        [
-            (UTC_TALENT_LIST, ENTRY_TALENT_NUMBER),
-            (UTC_SPELL_LIST, ENTRY_SPELL_NUMBER),
-            (UTC_SKILL_LIST, ENTRY_SKILL_ID),
-        ]
-        .into_iter()
-        .flat_map(|(list, field)| {
-            (0..template_count(self.0, list)).filter_map(move |i| entry_int(self.0, list, i, field))
-        })
-        .collect()
+    /// Its list of one kind of ability, by the kind's number as `LoadTemplateAbilityList` (0x0071ECD0) takes it: 1
+    /// TalentList's TalentNumbers, 2 SpellList's SpellNumbers, 3 SkillList's SkillIDs, in the list's order (an entry
+    /// without the field left out); any other kind none.
+    pub fn ability_list(&self, kind: i32) -> Vec<i64> {
+        let (list, field) = match kind {
+            1 => (UTC_TALENT_LIST, ENTRY_TALENT_NUMBER),
+            2 => (UTC_SPELL_LIST, ENTRY_SPELL_NUMBER),
+            3 => (UTC_SKILL_LIST, ENTRY_SKILL_ID),
+            _ => return Vec::new(),
+        };
+        (0..template_count(self.0, list))
+            .filter_map(|i| entry_int(self.0, list, i, field))
+            .collect()
     }
 }
 

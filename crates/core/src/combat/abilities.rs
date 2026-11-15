@@ -36,6 +36,19 @@ pub fn load_template_ability_list(numbers: impl IntoIterator<Item = i32>) -> imp
     numbers.into_iter().filter(|&n| n != NO_TEMPLATE_ABILITY)
 }
 
+/// `CCCreatureStats::LoadTemplateAbilityLists` (0x0071F1F0): a template's three lists loaded by
+/// [`load_template_ability_list`] in the exe's order, its spells (2), then its talents (1), then its skills (3); `list`
+/// gives a kind's numbers. Each ability goes to its own type's vector whichever list names it, so the order matters to
+/// a talent a SpellList names, which is given before the TalentList's.
+pub fn load_template_ability_lists<L: IntoIterator<Item = i32>>(
+    mut list: impl FnMut(i32) -> L,
+) -> impl Iterator<Item = i32> {
+    [SPELL, TALENT, SKILL]
+        .map(&mut list)
+        .into_iter()
+        .flat_map(load_template_ability_list)
+}
+
 /// The abilities a creature has, in the order given (see the module's head).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Abilities(Vec<i32>);
@@ -254,5 +267,78 @@ mod tests {
         let mut a: Abilities = [1000, 2000].into_iter().collect();
         a.extend(load_template_ability_list([100, 2000, NO_TEMPLATE_ABILITY, 200]));
         assert_eq!(a.iter().copied().collect::<Vec<_>>(), [1000, 2000, 100, 200]);
+    }
+
+    /// A template's three lists, each kind's by its number (the kind 0x0071ECD0 is passed).
+    fn lists(talents: Vec<i32>, spells: Vec<i32>, skills: Vec<i32>) -> impl FnMut(i32) -> Vec<i32> {
+        move |kind| match kind {
+            TALENT => talents.clone(),
+            SPELL => spells.clone(),
+            SKILL => skills.clone(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// 0x0071F1FB: the SpellList (2) is loaded first, before the TalentList (1, 0x0071F206).
+    #[test]
+    fn load_template_ability_lists_loads_the_spells_first() {
+        let given: Vec<i32> = load_template_ability_lists(lists(vec![100], vec![1000], vec![])).collect();
+        assert_eq!(given, [1000, 100]);
+    }
+
+    /// 0x0071F206 then 0x0071F211: the talents come after the spells and before the skills.
+    #[test]
+    fn load_template_ability_lists_loads_the_talents_between_spells_and_skills() {
+        let given: Vec<i32> = load_template_ability_lists(lists(vec![100, 101], vec![1000], vec![600])).collect();
+        assert_eq!(given, [1000, 100, 101, 600]);
+    }
+
+    /// 0x0071F211: the SkillList (3) is the last loaded.
+    #[test]
+    fn load_template_ability_lists_loads_the_skills_last() {
+        let given: Vec<i32> = load_template_ability_lists(lists(vec![100], vec![1000], vec![600, 601])).collect();
+        assert_eq!(given.last(), Some(&601));
+        assert_eq!(given, [1000, 100, 600, 601]);
+    }
+
+    /// Each list goes through 0x0071ECD0: its entries of -1 are passed over and the rest kept in the list's order.
+    #[test]
+    fn load_template_ability_lists_skips_no_ability_in_each_list() {
+        let given: Vec<i32> = load_template_ability_lists(lists(
+            vec![NO_TEMPLATE_ABILITY, 100],
+            vec![1001, NO_TEMPLATE_ABILITY, 1000],
+            vec![600, NO_TEMPLATE_ABILITY],
+        ))
+        .collect();
+        assert_eq!(given, [1001, 1000, 100, 600]);
+    }
+
+    /// The three calls are unconditional: a template without one list still loads the others.
+    #[test]
+    fn load_template_ability_lists_without_a_list_loads_the_others() {
+        let given: Vec<i32> = load_template_ability_lists(lists(vec![100], vec![], vec![600])).collect();
+        assert_eq!(given, [100, 600]);
+        assert_eq!(load_template_ability_lists(lists(vec![], vec![], vec![])).count(), 0);
+    }
+
+    /// Each kind is asked for once: spells, talents, skills (the three PUSHes 2, 1, 3).
+    #[test]
+    fn load_template_ability_lists_asks_each_kind_once_in_the_exes_order() {
+        let mut asked = Vec::new();
+        let _ = load_template_ability_lists(|kind| {
+            asked.push(kind);
+            Vec::<i32>::new()
+        })
+        .count();
+        assert_eq!(asked, [SPELL, TALENT, SKILL]);
+    }
+
+    /// A talent a SpellList names is added before the TalentList's, and one both lists name is held once, where the
+    /// spells gave it (AddAbility's find-or-append, 0x0076B540).
+    #[test]
+    fn load_template_ability_lists_into_abilities_keeps_the_spells_lists_place() {
+        let mut a = Abilities::default();
+        a.extend(load_template_ability_lists(lists(vec![100, 200], vec![200], vec![])));
+        assert_eq!(a.iter().copied().collect::<Vec<_>>(), [200, 100]);
     }
 }
