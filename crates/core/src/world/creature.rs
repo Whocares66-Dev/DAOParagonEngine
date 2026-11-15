@@ -4675,6 +4675,68 @@ mod tests {
         assert_eq!(ranks_of(&w, c), [(4, 3)]);
     }
 
+    /// `SetClassRank` (0x0065F490): the first int popped is the class and the second the rank (pushed to
+    /// `ForScript_SetClassRank` at 0x0065F4F5 and 0x0065F4F4), not the two swapped.
+    #[test]
+    fn setclassrank_0x0065f490_takes_the_class_then_the_rank() {
+        let mut w = World::default();
+        let c = creature_with_ranks(&mut w, &[]);
+        call(&mut w, c, SET_CLASS_RANK, &[O(c), I(2), I(7)]);
+        assert_eq!(ranks_of(&w, c), [(2, 7)]);
+    }
+
+    /// `SetClassRank` (0x0065F490 into 0x006B6120): a class the creature lacks is added at the end, one it has is given the new
+    /// rank where it stands.
+    #[test]
+    fn setclassrank_0x0065f490_adds_a_new_class_last_and_sets_a_held_one_in_place() {
+        let mut w = World::default();
+        let c = creature_with_ranks(&mut w, &[(1, 2), (3, 4)]);
+        call(&mut w, c, SET_CLASS_RANK, &[O(c), I(5), I(6)]);
+        assert_eq!(ranks_of(&w, c), [(1, 2), (3, 4), (5, 6)]);
+        call(&mut w, c, SET_CLASS_RANK, &[O(c), I(1), I(9)]);
+        assert_eq!(ranks_of(&w, c), [(1, 9), (3, 4), (5, 6)]);
+    }
+
+    /// `SetClassRank` (0x0065F490 into 0x006B6120): a rank of 0 takes the class's entry out, the others kept in order; 0 for a
+    /// class not held adds nothing.
+    #[test]
+    fn setclassrank_0x0065f490_a_rank_of_0_removes_the_class() {
+        let mut w = World::default();
+        let c = creature_with_ranks(&mut w, &[(1, 2), (3, 4), (5, 6)]);
+        call(&mut w, c, SET_CLASS_RANK, &[O(c), I(3), I(0)]);
+        assert_eq!(ranks_of(&w, c), [(1, 2), (5, 6)]);
+        call(&mut w, c, SET_CLASS_RANK, &[O(c), I(8), I(0)]);
+        assert_eq!(ranks_of(&w, c), [(1, 2), (5, 6)]);
+    }
+
+    /// `SetClassRank` (0x0065F490): `GetCreatureById` answers null for anything not a creature and for an id naming nothing,
+    /// and the `JZ` at 0x0065F4EA skips the call: no creature's list is touched.
+    #[test]
+    fn setclassrank_0x0065f490_writes_nothing_for_a_non_creature_or_no_object() {
+        let mut w = World::default();
+        let c = creature_with_ranks(&mut w, &[(1, 2)]);
+        let p = w.add(ObjectType::Placeable, "p", "p", w.module(), Vec3::ZERO);
+        call(&mut w, c, SET_CLASS_RANK, &[O(p), I(4), I(3)]);
+        assert!(ranks_of(&w, p).is_empty());
+        let gone = creature_with_ranks(&mut w, &[]);
+        w.destroy(gone);
+        for o in [gone, gone + 100, crate::OBJECT_INVALID] {
+            call(&mut w, c, SET_CLASS_RANK, &[O(o), I(4), I(3)]);
+        }
+        assert_eq!(ranks_of(&w, c), [(1, 2)]);
+        assert!(w.get(gone).is_none());
+    }
+
+    /// `SetClassRank` (0x0065F490) returns 0 at 0x0065F4FD with nothing pushed.
+    #[test]
+    fn setclassrank_0x0065f490_pushes_nothing() {
+        let mut w = World::default();
+        let c = creature_with_ranks(&mut w, &[]);
+        assert!(call(&mut w, c, SET_CLASS_RANK, &[O(c), I(2), I(3)]).is_empty());
+        let p = w.add(ObjectType::Placeable, "p", "p", w.module(), Vec3::ZERO);
+        assert!(call(&mut w, c, SET_CLASS_RANK, &[O(p), I(2), I(3)]).is_empty());
+    }
+
     #[test]
     fn stealth_tracking_and_rank_are_a_creatures_alone() {
         // The shared getter answers 0 and the setter does nothing for a placeable (Party.md,
