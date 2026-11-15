@@ -1145,7 +1145,7 @@ fn set_max_health_0x0065a330_does_nothing_to_an_object_that_is_no_creature_or_pl
         assert_eq!(call(&mut w, c, DEPRECATED_GET_MAX_HEALTH, &[O(o)]), [I(-1)], "{kind:?}");
         let o = w.get(o).unwrap();
         assert!(o.properties.is_empty(), "{kind:?}");
-        assert!(o.state.get(crate::world::objects::MAX_HEALTH).is_none(), "{kind:?}");
+        assert!(!o.state.contains_key(crate::world::objects::MAX_HEALTH), "{kind:?}");
     }
 }
 
