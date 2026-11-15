@@ -6432,6 +6432,49 @@ mod tests {
         }
     }
 
+    /// `CAIEvent::ReadFromSave` (0x0079C0C0) answers false for every id outside its switch's cases (the bounds check at
+    /// 0x0079C0E4 and the table's default both reach 0x0079C112 with ESI = 0): the ids between the cases, those below 6
+    /// (0, a missing 0x40FB field's default at 0x0079C0D8, included) and those above 0x1B are deleted, with or without a
+    /// struct.
+    #[test]
+    fn read_from_save_0x0079c0c0_deletes_every_id_outside_its_cases() {
+        let ids = (-3..=0x30).chain([i32::MIN, i32::MAX]);
+        for id in ids.filter(|id| !SAVED_PLAIN_EVENTS.contains(id) && !SAVED_DATA_EVENTS.contains(id)) {
+            let mut w = World::default();
+            w.set_clocks(3, 1000, 0.0);
+            let kept = w.load([
+                read_event(3, 2000, 1, 2, id, None),
+                read_event(3, 2000, 1, 2, id, Some(script_struct())),
+            ]);
+            assert_eq!(kept, 0, "id {id}");
+            assert_eq!(w.queue_len(), 0, "id {id}");
+            assert!(w.write_event_queue().is_empty());
+        }
+    }
+
+    /// `CAIEvent::ReadFromSave` (0x0079C0C0) reads a record by its id alone: a plain id goes to `ReadBaseFromSave`
+    /// (0x0079C0FA), which ignores the struct the record holds, so it is kept with no data; a data id goes to
+    /// `ReadFromSaveWithData` (0x0079C10B), which reads the struct field, there or not, so it is kept with its event.
+    #[test]
+    fn read_from_save_0x0079c0c0_the_id_alone_decides_how_a_record_is_read() {
+        let mut w = World::default();
+        w.set_clocks(3, 1000, 0.0);
+        let plain = SAVED_PLAIN_EVENTS[0];
+        let kept = w.load([
+            read_event(3, 2000, 1, 2, plain, Some(script_struct())),
+            read_event(3, 2000, 1, 2, SCRIPT_EVENT, None),
+            read_event(3, 2000, 1, 2, LOCATION_EVENT, Some(script_struct())),
+        ]);
+        assert_eq!(kept, 3);
+        let written: Vec<(i32, bool)> = w.write_event_queue().iter().map(|e| (e.id, e.data.is_some())).collect();
+        assert_eq!(written, [(plain, false), (SCRIPT_EVENT, true), (LOCATION_EVENT, true)]);
+        let pending = w.pending_events();
+        assert_eq!(pending[0].1.event.plain, Some(plain));
+        assert!(pending[0].1.script.is_none() && pending[0].1.event.floats.is_empty());
+        assert_eq!(pending[1].1.event.kind, 0);
+        assert_eq!(pending[2].1.event.kind, 81);
+    }
+
     /// Any other id is deleted (`ReadFromSave` answers false; slot 0 called at 0x0064ABCD): not queued, so the next save
     /// does not write it, and the records after it are still read.
     #[test]
