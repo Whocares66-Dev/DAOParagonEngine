@@ -392,9 +392,9 @@ pub(super) fn additive_animations(
     for (object, mut performer, mut player, mut set) in &mut creatures {
         for (_, row, force) in asked.iter().filter(|(o, ..)| *o == object.0) {
             let Some(data) = data.as_ref() else { continue };
-            // PLAYOVERLAYANIMATION (0x00659300) declines while the playing animation's State is 1 (0x006593A6).
+            // PLAYOVERLAYANIMATION (0x00659300) declines while the playing animation's State is 1 (0x00659387).
             // GetPlayingAnimation 0x006956B0, the recorded +0x13C.
-            if paragon_core::animation::rows::get_anim_state(data, set.row()) == 1 {
+            if !paragon_core::performing::script_command_play_overlay_animation(data, set.row()) {
                 continue;
             }
             if let Some(&(node, length)) = performer.clips.get(row) {

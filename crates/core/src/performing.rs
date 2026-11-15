@@ -385,6 +385,15 @@ pub fn play_overlay_animation(sampling: Sampling, force: bool, weighted: bool) -
     matches!(sampling, Sampling::Override | Sampling::Additive) && (force || !weighted)
 }
 
+/// `ScriptCommand::PLAYOVERLAYANIMATION` (0x00659300, PlayAdditiveAnimation), on an object found (`GetObjectById`
+/// 0x005D5BE0): whether the request goes on to `CCObject::PlayOverlayAnimation` (0x00696B50, [`play_overlay_animation`]).
+/// It is declined while the object's playing animation (`GetPlayingAnimation` 0x006956B0, `playing`: 0 for an object with
+/// no animation base) has the anim_base `State` 1 (`GetAnimState` 0x005CA710 compared at 0x00659387, `JZ` past the play):
+/// a creature lying dying, down or asleep takes no overlay. Any other State, a row without one (-1) too, goes on.
+pub fn script_command_play_overlay_animation(data: &dyn Data, playing: i32) -> bool {
+    crate::animation::rows::get_anim_state(data, playing) != crate::animation::rows::STATE_LYING
+}
+
 /// `CCObject::PlayOverlayAnimation` (0x00696B50) not forced declines a clip whose own layer has weight (0x00696B99: `GetWeightById(row)
 /// != 0.0`), whatever the other row does: `drawing` is the draw or sheathe clip under way (its row and the seconds it has run). The
 /// layer starts at weight 0 and rises, so a clip that has run any time has weight.
@@ -2262,6 +2271,58 @@ mod tests {
         fn m2da_string(&self, _table: i32, _column: &str, _row: i32, _file: &str) -> Option<String> {
             None
         }
+    }
+
+    /// anim_base `State` cells for PLAYOVERLAYANIMATION's test: row 0 and row 3 State 1, row 2 State 2, row 4 State 0, row 5 none.
+    struct StateRows;
+
+    impl Data for StateRows {
+        fn m2da_int(&self, table: i32, column: &str, row: i32, _file: &str) -> Option<i32> {
+            match (table, column, row) {
+                (TABLE_ANIMATIONS, "State", 0 | 3) => Some(1),
+                (TABLE_ANIMATIONS, "State", 2) => Some(2),
+                (TABLE_ANIMATIONS, "State", 4) => Some(0),
+                _ => None,
+            }
+        }
+        fn m2da_float(&self, _table: i32, _column: &str, _row: i32, _file: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _table: i32, _column: &str, _row: i32, _file: &str) -> Option<String> {
+            None
+        }
+    }
+
+    /// 0x00659387 (`CMP EAX,1 / JZ` past the play): a playing animation of State 1 declines the overlay.
+    #[test]
+    fn play_overlay_animation_0x00659300_declines_while_the_playing_row_is_state_1() {
+        assert!(!script_command_play_overlay_animation(&StateRows, 3));
+        assert_eq!(crate::animation::rows::STATE_LYING, 1);
+    }
+
+    /// Any other State goes on to 0x00696B50: 2, 0, and a row with none (GetAnimState's -1).
+    #[test]
+    fn play_overlay_animation_0x00659300_any_other_state_goes_on() {
+        for row in [2, 4, 5] {
+            assert!(script_command_play_overlay_animation(&StateRows, row), "row {row}");
+        }
+    }
+
+    /// No animation base: `GetPlayingAnimation` answers row 0 (0x006956C1), and row 0's State decides.
+    #[test]
+    fn play_overlay_animation_0x00659300_no_animation_base_reads_row_0() {
+        let playing = crate::animation::play::get_playing_animation(None);
+        assert_eq!(playing, 0);
+        assert!(!script_command_play_overlay_animation(&StateRows, playing));
+    }
+
+    /// The 5.0 blend (0x00AE7308, pushed at 0x0065939F): the weight rises to 1 over 1/5 s and holds.
+    #[test]
+    fn play_overlay_animation_0x00659300_rises_at_a_blend_of_5() {
+        assert!((OVERRIDE_RISE - 1.0 / 5.0).abs() < 1e-6);
+        assert!((layer_weight(0.1, false) - 0.5).abs() < 1e-6);
+        assert_eq!(layer_weight(0.2, false), OVERRIDE_WEIGHT);
+        assert_eq!(layer_weight(1.0, false), OVERRIDE_WEIGHT);
     }
 
     /// `AnimBase::SetCurrentAnimation` (0x00A5FCC0) leaves +0x140 (`GetNextAnimation` 0x00695700): a looping row its own row,

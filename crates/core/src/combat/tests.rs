@@ -4600,6 +4600,50 @@ fn play_overlay_animation_0x00659300_asks_the_host_with_the_force_flag() {
     assert_eq!(w.additive_animations, [(c, 103, true)]);
 }
 
+/// `GetObjectById` (0x005D5BE0) finds any object, not a creature alone: a placeable is asked too.
+#[test]
+fn play_overlay_animation_0x00659300_asks_any_object_found() {
+    use crate::script_commands::PLAY_ADDITIVE_ANIMATION;
+    use crate::test_support::{call, world};
+    use crate::vm::value::Value::{Int as I, Object as O};
+    let (mut w, area) = world();
+    let hero = w.hero();
+    let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+    call(&mut w, hero, PLAY_ADDITIVE_ANIMATION, &[O(p), I(7), I(0)]);
+    call(&mut w, hero, PLAY_ADDITIVE_ANIMATION, &[O(OBJECT_INVALID), I(7), I(0)]);
+    assert_eq!(w.additive_animations, [(p, 7, false)]);
+}
+
+/// The force int is a flag (`CMP [ESP+8],0 / SETNZ`, 0x0065938C-0x0065939C): 0 unforced, any other value forced.
+#[test]
+fn play_overlay_animation_0x00659300_force_is_any_nonzero_int() {
+    use crate::script_commands::PLAY_ADDITIVE_ANIMATION;
+    use crate::test_support::{call, creature, world};
+    use crate::vm::value::Value::{Int as I, Object as O};
+    let (mut w, area) = world();
+    let hero = w.hero();
+    let c = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
+    for force in [0, 1, 2, -1] {
+        call(&mut w, hero, PLAY_ADDITIVE_ANIMATION, &[O(c), I(103), I(force)]);
+    }
+    let forced: Vec<bool> = w.additive_animations.iter().map(|r| r.2).collect();
+    assert_eq!(forced, [false, true, true, true]);
+}
+
+/// The object, the row, then the force int popped (0x00659315, 0x0065933C, 0x00659358); nothing pushed (0x006593AB).
+#[test]
+fn play_overlay_animation_0x00659300_pops_three_in_order_and_pushes_nothing() {
+    use crate::script_commands::PLAY_ADDITIVE_ANIMATION;
+    use crate::test_support::{call, creature, world};
+    use crate::vm::value::Value::{Int as I, Object as O};
+    let (mut w, area) = world();
+    let hero = w.hero();
+    let c = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
+    assert!(call(&mut w, hero, PLAY_ADDITIVE_ANIMATION, &[O(c), I(55), I(0)]).is_empty());
+    assert!(call(&mut w, hero, PLAY_ADDITIVE_ANIMATION, &[O(0x7F00_0001), I(55), I(1)]).is_empty());
+    assert_eq!(w.additive_animations, [(c, 55, false)]);
+}
+
 /// Fixture: abi_base (table 1) and guitypes (table 0x6F) for `CCCreatureStats::CountAbilities` (0x0071A2F0). 1 a talent, 2 a
 /// spell, 4 an item ability, 5 of AbilityType 9 (kept in the talents' vector), all GUIType 5; 3 a skill of GUIType 6; 6 of
 /// AbilityType 0 and 7 with no row (in no vector); 8 a talent of GUIType 7, which has no guitypes row (so no GUI record).
