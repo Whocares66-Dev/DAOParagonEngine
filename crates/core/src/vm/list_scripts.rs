@@ -57,12 +57,15 @@ impl ListScripts {
     /// An area of no list of the campaign's makes none: the creation screen's `char_stage` is the module's shared stage
     /// (`SharedCharacterStage` at module +0x388, built by 0x007072E0: DAOLib dev/CHARGEN.md), not a `CSAreaList`, so
     /// nothing runs there before creation clears the hero's inventory (`Chargen_ClearInventory`), and the list stays.
-    pub(crate) fn entered(&mut self, list: Option<String>) {
-        let Some(list) = list else { return };
-        if self.made_for.as_deref() != Some(list.as_str()) {
-            self.made_for = Some(list);
-            self.state = State::Made;
+    /// Answers whether a new list was made.
+    pub(crate) fn entered(&mut self, list: Option<String>) -> bool {
+        let Some(list) = list else { return false };
+        if self.made_for.as_deref() == Some(list.as_str()) {
+            return false;
         }
+        self.made_for = Some(list);
+        self.state = State::Made;
+        true
     }
 
     /// An area's PRELOADEXIT (38 or 42) has been delivered: the load is at its step 5.

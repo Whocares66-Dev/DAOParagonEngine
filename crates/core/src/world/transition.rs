@@ -876,6 +876,68 @@ mod area_list_step_tests {
         assert!(!update_step(&mut Functions::new(&mut w)));
     }
 
+    /// 0x006FA71E-0x006FA726: a list of no entries counts 0, so every step takes 0x006FA746, answers 0 and keeps the
+    /// cursor at 0.
+    #[test]
+    fn csarealist_update_step_0x006fa746_a_list_of_no_entries_answers_false_with_the_cursor_at_0() {
+        let mut w = World::default();
+        list_of(&mut w, &["a"]);
+        w.current_list = Some("empty".into());
+        for _ in 0..2 {
+            assert!(!update_step(&mut Functions::new(&mut w)));
+            assert_eq!(w.area_cursor, 0);
+        }
+    }
+
+    /// Two lists: "l" of a and b, "m" of c and d, all built, each holding a due effect.
+    fn two_lists() -> (World, [u32; 4]) {
+        let mut w = World::default();
+        let areas = [("a", "l"), ("b", "l"), ("c", "m"), ("d", "m")];
+        w.list_order = crate::transition::ListOrder(
+            areas
+                .iter()
+                .map(|(a, l)| crate::transition::ListEntry::read(a, l, None))
+                .collect(),
+        );
+        w.set_area_lists(areas.iter().map(|(a, l)| (a.to_string(), l.to_string())));
+        let ids = areas.map(|(a, _)| w.add(ObjectType::Area, a, a, w.module(), Vec3::ZERO));
+        for id in ids {
+            due_effect(&mut w, id);
+        }
+        (w, ids)
+    }
+
+    /// A new `CSAreaList` starts its cursor at 0 (0x006FBE50 zeroes +0xC4 at 0x006FBEA7): the old list's cursor is not
+    /// carried over, so the first step of the new list updates its first entry.
+    #[test]
+    fn csarealist_update_step_a_new_list_starts_at_its_first_entry() {
+        let (mut w, [a, _, c, d]) = two_lists();
+        w.enter(a);
+        assert!(update_step(&mut Functions::new(&mut w)));
+        assert_eq!(w.area_cursor, 1);
+        w.enter(d);
+        assert_eq!(w.area_cursor, 0, "the new list's cursor");
+        assert!(update_step(&mut Functions::new(&mut w)));
+        assert!(
+            w.get(c).unwrap().effects.is_empty(),
+            "the new list's first entry is stepped first"
+        );
+        assert_eq!(w.get(d).unwrap().effects.len(), 1);
+    }
+
+    /// A door within the list makes no new `CSAreaList`: its cursor goes on where it was.
+    #[test]
+    fn csarealist_update_step_a_door_within_the_list_keeps_the_cursor() {
+        let (mut w, [a, b, ..]) = two_lists();
+        w.enter(a);
+        assert!(update_step(&mut Functions::new(&mut w)));
+        w.enter(b);
+        assert_eq!(w.area_cursor, 1);
+        assert!(update_step(&mut Functions::new(&mut w)));
+        assert!(w.get(b).unwrap().effects.is_empty());
+        assert!(!update_step(&mut Functions::new(&mut w)), "the pass is over");
+    }
+
     /// A campaign of two lists, "l" holding a, b and c in the tree's order and "m" holding d, the party in a, which alone is built.
     fn campaign() -> (World, u32) {
         let mut w = World::default();
