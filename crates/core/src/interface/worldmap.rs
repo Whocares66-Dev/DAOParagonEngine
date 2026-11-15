@@ -2340,6 +2340,123 @@ mod tests {
         }
     }
 
+    /// Runs `SetWorldMapLocationStatus` with `args` arguments over `cells`, given bottom first (the last is the one popped
+    /// first), and gives the stack the script leaves, or its error.
+    fn set_status(w: &mut World, cells: Vec<Value>, args: u8) -> Result<Vec<Value>, String> {
+        let mut ops: Vec<Op> = cells.into_iter().map(Op::Const).collect();
+        ops.push(Op::Action {
+            command: SET_WORLD_MAP_LOCATION_STATUS,
+            args,
+        });
+        ops.push(Op::Retn);
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut f = Functions::new(w);
+        let mut m = Machine::default();
+        m.run(&script, &mut f).map_err(|e| format!("{e:?}"))?;
+        Ok(m.stack().to_vec())
+    }
+
+    /// 0x0066DC90: the pin popped first (0x0066DC9E), the status second (0x0066DCBD), the flag third (0x0066DCDE), and
+    /// SetStatus (0x0066DD12) run on that pin with them: the pin takes the status, the flag suppresses its flash.
+    #[test]
+    fn set_world_map_location_status_0x0066dc90_pops_pin_status_then_flag() {
+        let (mut w, _, camp, lothering) = world();
+        let cells = vec![Value::Int(1), Value::Int(LOCATION_ACTIVE), Value::Object(lothering)];
+        assert!(set_status(&mut w, cells, 3).is_ok());
+        let p = &w.interface.world_map.pins[&lothering];
+        assert_eq!(
+            (p.status, p.previous, p.activated, p.flash),
+            (LOCATION_ACTIVE, LOCATION_NOT_ACTIVE, true, false)
+        );
+        assert_eq!(
+            w.interface.world_map.pins[&camp].status, LOCATION_ACTIVE,
+            "the other pin is untouched"
+        );
+    }
+
+    /// 0x0066DCD2: with 2 arguments no flag is popped and it is 0 (zeroed at 0x0066DCCB), so the first activation flashes;
+    /// the cell under the two arguments stays on the stack.
+    #[test]
+    fn set_world_map_location_status_0x0066dc90_two_arguments_flash() {
+        let (mut w, _, _, lothering) = world();
+        let cells = vec![Value::Int(1), Value::Int(LOCATION_ACTIVE), Value::Object(lothering)];
+        let stack = set_status(&mut w, cells, 2).unwrap();
+        assert_eq!(stack, [Value::Int(1)], "the flag's cell is not popped");
+        let p = &w.interface.world_map.pins[&lothering];
+        assert!(p.activated && p.flash);
+    }
+
+    /// 0x0066DCEF `SETNZ`: any non-zero flag suppresses the flash, a negative one too; 0 does not.
+    #[test]
+    fn set_world_map_location_status_0x0066dc90_any_non_zero_flag_suppresses() {
+        for (flag, flash) in [(0, true), (1, false), (7, false), (-1, false)] {
+            let (mut w, _, _, lothering) = world();
+            let cells = vec![Value::Int(flag), Value::Int(LOCATION_ACTIVE), Value::Object(lothering)];
+            assert!(set_status(&mut w, cells, 3).is_ok());
+            assert_eq!(w.interface.world_map.pins[&lothering].flash, flash, "{flag}");
+        }
+    }
+
+    /// 0x0066DCA7: a cell of the wrong kind for the object, the status or the flag fails the script (-639), and the
+    /// status is not set.
+    #[test]
+    fn set_world_map_location_status_0x0066dc90_fails_on_a_wrong_cell() {
+        let (mut w, _, _, lothering) = world();
+        for cells in [
+            vec![Value::Int(0), Value::Int(LOCATION_ACTIVE), Value::Int(5)],
+            vec![Value::Int(0), Value::Float(2.0), Value::Object(lothering)],
+            vec![Value::Float(0.0), Value::Int(LOCATION_ACTIVE), Value::Object(lothering)],
+        ] {
+            assert!(set_status(&mut w, cells.clone(), 3).is_err(), "{cells:?}");
+            assert_eq!(
+                w.interface.world_map.pins[&lothering].status, LOCATION_NOT_ACTIVE,
+                "{cells:?}"
+            );
+        }
+    }
+
+    /// 0x005D5A50 null (`JZ` at 0x0066DD04): an id that is no map location (a map, the module, no object) sets nothing, and
+    /// the command succeeds (0x0066DD17).
+    #[test]
+    fn set_world_map_location_status_0x0066dc90_does_nothing_for_an_id_that_is_no_pin() {
+        let (mut w, map, ..) = world();
+        let states = |w: &World| {
+            w.interface
+                .world_map
+                .pins
+                .values()
+                .map(|p| (p.status, p.previous, p.flash, p.activated))
+                .collect::<Vec<_>>()
+        };
+        let before = states(&w);
+        for id in [map, w.module(), 12345, OBJECT_INVALID] {
+            let cells = vec![Value::Int(0), Value::Int(3), Value::Object(id)];
+            assert!(set_status(&mut w, cells, 3).is_ok(), "{id}");
+            assert_eq!(states(&w), before, "{id}");
+        }
+    }
+
+    /// 0x0066DC90 asks for no module or world map: with the module gone the pin's status is set all the same.
+    #[test]
+    fn set_world_map_location_status_0x0066dc90_has_no_module_check() {
+        let (mut w, _, _, lothering) = world();
+        let module = w.module();
+        w.destroy(module);
+        let cells = vec![Value::Int(0), Value::Int(LOCATION_ACTIVE), Value::Object(lothering)];
+        assert!(set_status(&mut w, cells, 3).is_ok());
+        assert_eq!(w.interface.world_map.pins[&lothering].status, LOCATION_ACTIVE);
+    }
+
+    /// 0x0066DD1C: the command pushes nothing, for a pin or for an id that is none; the cell under its arguments stays.
+    #[test]
+    fn set_world_map_location_status_0x0066dc90_pushes_nothing() {
+        let (mut w, map, _, lothering) = world();
+        for id in [lothering, map] {
+            let cells = vec![Value::Int(9), Value::Int(0), Value::Int(3), Value::Object(id)];
+            assert_eq!(set_status(&mut w, cells, 3).unwrap(), [Value::Int(9)], "{id}");
+        }
+    }
+
     /// 0x00700DB0: the -1 path refreshes too (0x00700DF4): with the secondary cleared, the primary's player pin is still
     /// refreshed.
     #[test]
