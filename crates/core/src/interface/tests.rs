@@ -4320,6 +4320,83 @@ fn offline_achievements_take_a_negative_unlocked_at_as_a_target_of_minus_one() {
     assert!(world.interface.achievements.contains(&2));
 }
 
+/// An index not below the records' count, compared unsigned (`JNC` at 0x0047EB69), so a negative id too, has no record:
+/// FALSE (0x0047EBF8) and no count, no unlock.
+#[test]
+fn increment_achievement_count_by_id_without_a_record_changes_nothing() {
+    let table = OfflineAchievements::rows(&[(2, "ACH_B", Some(1))]);
+    let mut world = World::default();
+    for id in [3, 100, -1] {
+        assert_eq!(offline_increment(&mut world, &table, id, 5), [Value::Int(0)], "id {id}");
+    }
+    assert!(world.interface.achievement_counts.is_empty());
+    assert!(world.interface.achievements.is_empty());
+    assert!(world.interface.achievement_names.is_empty());
+}
+
+/// The amount is added to the count (0x0047EB8B); while the count is below the target (`JL` at 0x0047EBB5) it is kept as
+/// added, nothing unlocks and the answer is FALSE.
+#[test]
+fn increment_achievement_count_by_id_below_the_target_keeps_the_count() {
+    let table = OfflineAchievements::rows(&[(2, "ACH_B", Some(10))]);
+    let mut world = World::default();
+    assert_eq!(offline_increment(&mut world, &table, 2, 4), [Value::Int(0)]);
+    assert_eq!(offline_increment(&mut world, &table, 2, 5), [Value::Int(0)]);
+    assert_eq!(world.interface.achievement_counts[&2], 9);
+    assert!(world.interface.achievements.is_empty());
+}
+
+/// A count that passes the target is set to the target exactly (0x0047EBD2): the overshoot is not kept.
+#[test]
+fn increment_achievement_count_by_id_pins_the_count_at_the_target() {
+    let table = OfflineAchievements::rows(&[(2, "ACH_B", Some(3))]);
+    let mut world = World::default();
+    offline_increment(&mut world, &table, 2, 50);
+    assert_eq!(world.interface.achievement_counts[&2], 3);
+}
+
+/// A record locked before the call that reaches its target is unlocked (`UnlockAchievementByIndex`, CALL 0x0047DAC0 at
+/// 0x0047EBDF), by id and by name, and the answer is TRUE (0x0047EBE7).
+#[test]
+fn increment_achievement_count_by_id_unlocks_a_locked_record_on_reaching_its_target() {
+    let table = OfflineAchievements::rows(&[(2, "ACH_B", Some(3))]);
+    let mut world = World::default();
+    assert_eq!(offline_increment(&mut world, &table, 2, 3), [Value::Int(1)]);
+    assert!(world.interface.achievements.contains(&2));
+    assert!(world.interface.achievement_names.contains("ACH_B"));
+}
+
+/// A record already unlocked (+0x10C read at 0x0047EB79, `JNZ` at 0x0047EBD8) that reaches its target again answers FALSE,
+/// its count still pinned to the target and the record unlocked once.
+#[test]
+fn increment_achievement_count_by_id_on_an_unlocked_record_answers_false_and_pins() {
+    let table = OfflineAchievements::rows(&[(2, "ACH_B", Some(3))]);
+    let mut world = World::default();
+    assert_eq!(offline_increment(&mut world, &table, 2, 3), [Value::Int(1)]);
+    assert_eq!(offline_increment(&mut world, &table, 2, 7), [Value::Int(0)]);
+    assert_eq!(world.interface.achievement_counts[&2], 3);
+    assert_eq!(world.interface.achievements.len(), 1);
+    assert_eq!(world.interface.achievement_names.len(), 1);
+}
+
+/// A row whose `UnlockedAt` is empty, and an id in range with no row (the default record), have the target 1
+/// (`FIRST_ACHIEVEMENT_TARGET`): one increment of 1 reaches it, and the count is held there.
+#[test]
+fn increment_achievement_count_by_id_takes_a_target_of_1_without_unlocked_at() {
+    let first = super::functions::FIRST_ACHIEVEMENT_TARGET;
+    let table = OfflineAchievements::rows(&[(2, "ACH_B", None), (6, "ACH_F", Some(9))]);
+    let mut world = World::default();
+    assert_eq!(offline_increment(&mut world, &table, 2, first), [Value::Int(1)]);
+    assert_eq!(offline_increment(&mut world, &table, 4, first + 4), [Value::Int(1)]);
+    assert_eq!(world.interface.achievement_counts[&2], first);
+    assert_eq!(world.interface.achievement_counts[&4], first);
+    assert!(world.interface.achievements.contains(&2));
+    assert!(
+        !world.interface.achievements.contains(&4),
+        "the default record has no name"
+    );
+}
+
 /// A profile holds the achievements sorted (0x0048A030 writes, 0x00481D30 reads), and what it gives back replaces the sets rather
 /// than joining them.
 #[test]

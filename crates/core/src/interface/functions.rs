@@ -53,7 +53,7 @@ pub(super) const MAX_ACHIEVEMENTS: i32 = 400;
 pub(super) const NO_ACHIEVEMENT_TARGET: i32 = -1;
 /// The `UnlockedAt` the rows start from, kept where the table has no such cell (the local set at 0x00486E40, which the
 /// getter called at 0x00486F92 writes over).
-const FIRST_ACHIEVEMENT_TARGET: i32 = 1;
+pub(super) const FIRST_ACHIEVEMENT_TARGET: i32 = 1;
 
 /// `OnlineFeatures::InitializeOfflineAchievements` (0x00486B80): the `ID`s of the rows of achievements.gda the online
 /// layer makes its records of, in the table's order; none with no table (`GdaStore::FindTable`'s null, 0x00486BD7). Only
