@@ -113,12 +113,12 @@ pub fn save_file_stem(name: &str) -> String {
 /// dev/SAVES.md).
 pub fn slot_folder_of(file: &str) -> Option<String> {
     if let Some(n) = file.strip_prefix("slot_").and_then(|n| n.parse::<u32>().ok()) {
-        return Some(format!("Slot_{n}"));
+        return Some(format!("{}{n}", slot_prefix(0)));
     }
     for (prefix, folder) in [
-        ("autosave_", "AutoSave_"),
-        ("quicksave_", "QuickSave_"),
-        ("postcampaign_", "PostCampaign_"),
+        ("autosave_", slot_prefix(1)),
+        ("quicksave_", slot_prefix(2)),
+        ("postcampaign_", slot_prefix(3)),
     ] {
         if let Some(n) = file
             .strip_prefix(prefix)
@@ -135,10 +135,10 @@ pub fn slot_folder_of(file: &str) -> Option<String> {
 pub fn next_slot(names: impl IntoIterator<Item = String>) -> String {
     let highest = names
         .into_iter()
-        .filter_map(|name| name.strip_prefix("Slot_")?.parse::<u32>().ok())
+        .filter_map(|name| name.strip_prefix(slot_prefix(0))?.parse::<u32>().ok())
         .max()
         .unwrap_or(0);
-    format!("Slot_{}", highest + 1)
+    format!("{}{}", slot_prefix(0), highest + 1)
 }
 
 /// `SaveGame::MakeNewHeroFolderName` 0x00645A60: the hero's name cleaned ([`hero_folder`], 0x00645B15) is the folder's name
@@ -175,13 +175,26 @@ pub fn own_slot(stem: &str) -> (i32, i32) {
     (9000, 0)
 }
 
+/// `SaveGame::SlotPrefix` (0x00642C70): the start of a save kind's slot folder name, as `SaveGame::SlotFolder` (0x00643DD0)
+/// and the proxy's listing (0x006D0A50) use it: a manual save (0) `Slot_`, an autosave (1) `AutoSave_`, a quicksave (2)
+/// `QuickSave_`, a post-campaign save (3) `PostCampaign_`; any other kind none (the empty string 0x00ADEF14).
+pub const fn slot_prefix(kind: i32) -> &'static str {
+    match kind {
+        0 => "Slot_",
+        1 => "AutoSave_",
+        2 => "QuickSave_",
+        3 => "PostCampaign_",
+        _ => "",
+    }
+}
+
 /// The original's folders the proxy lists, by their name's prefix (0x006D1160 -> 0x006D0A50 for kinds 0 to 3; the prefixes
-/// `SaveGame::SlotPrefix` 0x00642C70 gives each kind): a profile's have a kind of 10 more than the engine's.
+/// [`slot_prefix`] gives each kind): a profile's have a kind of 10 more than the engine's.
 pub const FOLDER_KINDS: [(&str, i32); 4] = [
-    ("Slot_", 10),
-    ("AutoSave_", 11),
-    ("QuickSave_", 12),
-    ("PostCampaign_", 13),
+    (slot_prefix(0), 10),
+    (slot_prefix(1), 11),
+    (slot_prefix(2), 12),
+    (slot_prefix(3), 13),
 ];
 
 /// A folder's kind (as [`FOLDER_KINDS`]) and number by its name, none for another folder.
@@ -776,5 +789,54 @@ mod tests {
         let mut list = "SP;".to_owned();
         assert_eq!(get_module_override_list_with_current(&mut list, "SP"), "SP;SP;");
         assert_eq!(list, "SP;");
+    }
+
+    /// `SaveGame::SlotPrefix` (0x00642C70): a manual save's folders start `Slot_` (0x00B06824).
+    #[test]
+    fn slot_prefix_0x00642c70_manual_is_slot() {
+        assert_eq!(slot_prefix(crate::screens::SAVE_KIND_MANUAL), "Slot_");
+    }
+
+    /// 0x00642C70: an autosave's folders start `AutoSave_`.
+    #[test]
+    fn slot_prefix_0x00642c70_autosave() {
+        assert_eq!(slot_prefix(1), "AutoSave_");
+    }
+
+    /// 0x00642C70: a quicksave's folders start `QuickSave_`.
+    #[test]
+    fn slot_prefix_0x00642c70_quicksave() {
+        assert_eq!(slot_prefix(crate::screens::SAVE_KIND_QUICK), "QuickSave_");
+    }
+
+    /// 0x00642C70: a post-campaign save's folders start `PostCampaign_`.
+    #[test]
+    fn slot_prefix_0x00642c70_post_campaign() {
+        assert_eq!(slot_prefix(3), "PostCampaign_");
+    }
+
+    /// 0x00642C70: a kind past 3, or negative (the unsigned test at 0x00642C75), has the empty prefix (0x00ADEF14).
+    #[test]
+    fn slot_prefix_0x00642c70_other_kinds_are_empty() {
+        assert_eq!(slot_prefix(4), "");
+        assert_eq!(slot_prefix(-1), "");
+        assert_eq!(slot_prefix(i32::MAX), "");
+    }
+
+    /// 0x00642C70's callers: a slot's folder is the kind's prefix and its number (`SlotFolder` 0x00643DD0), and the
+    /// original's folders are listed by kind through the same prefixes (0x006D0A50).
+    #[test]
+    fn slot_prefix_0x00642c70_names_the_callers_folders() {
+        assert_eq!(slot_folder_of("slot_7").as_deref(), Some("Slot_7"));
+        assert_eq!(slot_folder_of("autosave_Hero_2").as_deref(), Some("AutoSave_2"));
+        assert_eq!(slot_folder_of("quicksave_Hero_1").as_deref(), Some("QuickSave_1"));
+        assert_eq!(slot_folder_of("postcampaign_Hero_3").as_deref(), Some("PostCampaign_3"));
+        assert_eq!(next_slot(["Slot_4".to_owned()]), "Slot_5");
+        for kind in 0..4 {
+            assert_eq!(
+                original_folder(&format!("{}9", slot_prefix(kind))),
+                Some((kind + 10, 9))
+            );
+        }
     }
 }

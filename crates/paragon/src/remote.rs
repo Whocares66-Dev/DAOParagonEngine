@@ -269,12 +269,14 @@ fn load(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
                 .and_then(Value::as_str)
                 .ok_or_else(|| bad("load wants a save, or a character, kind and number"))?;
             let number = param(&params, "number").and_then(Value::as_i64).unwrap_or(1);
-            let slot = match param(&params, "kind").and_then(Value::as_str).unwrap_or("manual") {
-                "auto" => format!("AutoSave_{number}"),
-                "quick" => format!("QuickSave_{number}"),
-                _ => format!("Slot_{number}"),
+            // The engine's save kinds (manual 0, auto 1, quick 2), named as their folders are (`SaveGame::SlotPrefix`).
+            let kind = match param(&params, "kind").and_then(Value::as_str).unwrap_or("manual") {
+                "auto" => 1,
+                "quick" => 2,
+                _ => 0,
             };
-            format!("{character}/{slot}")
+            let prefix = paragon_core::panels::saves::slot_prefix(kind);
+            format!("{character}/{prefix}{number}")
         }
     };
     let gate = LoadGate::open(world);
