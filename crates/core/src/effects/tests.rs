@@ -741,12 +741,10 @@ fn shimmer(c: u32, id: i32) -> EffectData {
 /// 0x007A0150 at 0x007A0BF1) at each age with the LootShimmer option off (0x007A0BD4), or in game mode 5, a cutscene, or 4, a
 /// conversation (0x007A0BD8, 0x007A0BDD); it stays listed and valid, and the host is handed the stop.
 #[test]
-fn age_effect_0x007a0b10_stops_a_type_2_visual_with_the_option_off_or_in_a_cutscene_or_conversation() {
-    for (shimmer_on, mode) in [
-        (false, crate::GameMode::Explore),
-        (true, crate::GameMode::Cutscene),
-        (true, crate::GameMode::Dialog),
-    ] {
+fn age_effect_0x007a0b10_stops_a_type_2_visual_with_the_option_off_or_in_a_conversation() {
+    // Mode 5 is not aged here: the world's pass that ages a holder does not run in a cutscene (`World::update_held`,
+    // `GameModeController::Update` 0x00641F90), whose enter stopped the visual already (0x007F2FF0).
+    for (shimmer_on, mode) in [(false, crate::GameMode::Explore), (true, crate::GameMode::Dialog)] {
         let mut w = World::default();
         let c = creature(&mut w, "");
         w.interface.loot_shimmer = shimmer_on;

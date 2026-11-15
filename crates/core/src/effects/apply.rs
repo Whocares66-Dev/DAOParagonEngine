@@ -263,7 +263,8 @@ fn make_type_2_visual(world: &mut World, holder: u32, e: &mut EffectData) -> Vis
 /// every valid one at each age of its holder (an invalid one is answered 1 at 0x007A0B28 before it): with the LootShimmer
 /// option off (`GetByte_0xC` of the client options +0x1D8, CALL at 0x007A0BCF) or in a cutscene or a conversation (`GetGameMode`
 /// 0x005D5E70 answering 5 or 4, 0x007A0BD8 and 0x007A0BDD) its visual is stopped (`RemoveVisualEffect` 0x007A0150, CALL at
-/// 0x007A0BF1), else made where it is not ([`make_type_2_visual`], whose answer the age does not read). So the shimmer a
+/// 0x007A0BF1), else made where it is not ([`make_type_2_visual`], whose answer the age drops: `JMP` at 0x007A0BEB to the `MOV EAX,1` at
+/// 0x007A0BF6). A cutscene's holders are not aged by the world's pass, which mode 5 does not run (`World::update_held`). So the shimmer a
 /// conversation's enter stopped (`ClearType2EffectVisualsInArea` 0x007F2FF0) comes back at the first age after it, and the
 /// option takes effect at the next.
 pub(super) fn age_type_2_visuals(world: &mut World, holder: u32) {
