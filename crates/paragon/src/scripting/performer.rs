@@ -14,7 +14,6 @@ use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use effects::Pose;
 use paragon_core::GameMode;
-use paragon_core::cast::MISSING_NODE_MS;
 use paragon_core::swing::{CombatAnimTable, SwingEvents};
 use paragon_core::{AnimationStep, CommandData, LOOPING, PLAY_ANIMATION, SUCCESSFUL, USE_ABILITY, World};
 use std::time::Duration;
@@ -2303,16 +2302,16 @@ pub(super) fn step_animation(
     let borrowed = body.performer.borrowed.as_deref();
     let trees = body.performer.clips.trees();
     // The clip played may be a Replacement's (core's lookup, for the picture), but the step is timed by the creature's own
-    // node (0x00A5F7A0 takes no Replacement): one its trees lack has the length -1 s (`MISSING_NODE_MS`), so the step is
+    // node (0x00A5F7A0 takes no Replacement): one its trees lack has the length -1 s (`ModelAnimationTree::GetClipLength` 0x00813E60), so the step is
     // untimed and the command ends at its next step, as vanilla's arcane horror's taunt 149 (talent_threaten, which its
     // trees lack) ends in 0.05 s (#213).
     let own = |a: i32| {
         borrowed.is_some_and(|tree| install.anim_clip_in_tree(tree, a).is_some())
             || trees.names().any(|tree| tree_has(install, tree, a))
     };
-    let length = |a: i32| match clips.get(&a) {
-        Some(&(_, seconds)) if own(a) => seconds,
-        _ => MISSING_NODE_MS as f32 / 1000.0,
+    let length = |a: i32| {
+        let entry_length = clips.get(&a).filter(|_| own(a)).map(|&(_, seconds)| seconds);
+        paragon_core::animation::trees::model_animation_tree_get_clip_length(entry_length)
     };
     // A blend as the play call makes it (paragon_core::Blend): the fade's time, the exit clip's a fifth of its length.
     let fade = |blend: paragon_core::Blend, row: Option<i32>| {

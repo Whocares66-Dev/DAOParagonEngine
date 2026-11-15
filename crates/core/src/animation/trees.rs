@@ -93,6 +93,24 @@ pub fn is_looping(node_flags: Option<u32>) -> Option<bool> {
     node_flags.map(|flags| flags & NODE_PLAYS_ONCE == 0)
 }
 
+/// The length `Animation::ModelAnimationTree::GetClipLength` (0x00813E60) answers for a node its tree lacks, in seconds:
+/// the float at 0x00AE2E00 it stores before it looks (0x00813E61), and returns untouched when `FindNode` answers -1
+/// (the JZ at 0x00813E82). Times 1000 it is [`crate::cast::MISSING_NODE_MS`].
+pub const NO_CLIP_LENGTH: f32 = -1.0;
+
+/// `Animation::ModelAnimationTree::GetClipLength` (0x00813E60): the length in seconds of the clip a tree plays for a
+/// node. `entry_length` is what the entry of the node `FindNode` (slot 0x70, 0x00813720) found answers for its clip
+/// (`Entry::GetClipLength` 0x00811CE0, the call at 0x00813EB1: the loaded clip's seconds), or none where the tree has
+/// no such node (-1, the JZ at 0x00813E82): then [`NO_CLIP_LENGTH`].
+///
+/// Not ported, for shipped play reaches none of them: a node index with no entry array (0x00813E89) or at or past its
+/// count (0x00813EA3), which ask the array's default entry instead (0x00C31A1C, 0x00813EC9; the index is
+/// `FindEntryIndex`'s, 0x00812320, over the same tree's entries, built one per node by `Entry::Entry` 0x0054E7E0), and
+/// a null entry address (0x00813EAF; the base was tested at 0x00813E87).
+pub fn model_animation_tree_get_clip_length(entry_length: Option<f32>) -> f32 {
+    entry_length.unwrap_or(NO_CLIP_LENGTH)
+}
+
 /// A name without the `.anb` that may end it.
 fn bare(name: &str) -> &str {
     match name.len().checked_sub(4) {
@@ -1058,6 +1076,37 @@ mod tests {
         );
         assert!(asked.borrow().is_empty());
         assert_eq!(MISSING, -1.0);
+    }
+
+    /// 0x00813E82: `FindNode` answers -1, and the -1.0 of 0x00AE2E00 stored at 0x00813E61 is returned untouched.
+    #[test]
+    fn model_animation_tree_get_clip_length_0x00813e60_no_node_is_minus_one() {
+        assert_eq!(model_animation_tree_get_clip_length(None), -1.0);
+        assert_eq!(model_animation_tree_get_clip_length(None), NO_CLIP_LENGTH);
+    }
+
+    /// 0x00813EB1..0x00813EB6: the found entry's answer (`Entry::GetClipLength` 0x00811CE0) is the answer, unchanged:
+    /// a length, zero, and the entry's own -1.0 where it holds no clip.
+    #[test]
+    fn model_animation_tree_get_clip_length_0x00813e60_a_found_node_answers_its_entrys_length() {
+        assert_eq!(model_animation_tree_get_clip_length(Some(2.267)), 2.267);
+        assert_eq!(model_animation_tree_get_clip_length(Some(0.0)), 0.0);
+        assert_eq!(model_animation_tree_get_clip_length(Some(-1.0)), -1.0);
+    }
+
+    /// `Object::GetClipLength` (0x00547210) goes on to its next tree while a tree answers -1.0 (0x0054728D), and
+    /// `GetNodeLengthByName` (0x00A5EE50) multiplies the answer by 1000 (0x00A5EEA0): a missing node is
+    /// `MISSING_NODE_MS`.
+    #[test]
+    fn model_animation_tree_get_clip_length_0x00813e60_missing_is_what_its_callers_read() {
+        let lengths = [None, Some(1.5), Some(3.0)];
+        let first = lengths
+            .iter()
+            .map(|&entry| model_animation_tree_get_clip_length(entry))
+            .find(|&seconds| seconds != NO_CLIP_LENGTH);
+        assert_eq!(first, Some(1.5));
+        let ms = model_animation_tree_get_clip_length(None) * crate::ai_slice::MS_PER_SECOND;
+        assert_eq!(ms as i32, crate::cast::MISSING_NODE_MS);
     }
 }
 
