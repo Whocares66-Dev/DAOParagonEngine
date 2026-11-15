@@ -1399,6 +1399,68 @@ mod tests {
         assert_eq!(property(&w, b, heroic, MODIFIER), 0.0);
     }
 
+    /// `CreatureProperties::AddCurrent` (0x0071A710) into `CreaturePropertyDepletable::AddCurrent` (0x0079C4A0): an own
+    /// depletable's current becomes its current plus the value (GetCurrent slot +0x24, FADD, SetCurrent slot +0x2C).
+    #[test]
+    fn add_current_0x0071a710_adds_to_an_own_depletables_current() {
+        let (mut w, _, _) = set_current_world();
+        let c = health_fifty(&mut w);
+        let health = crate::combat::HEALTH;
+        Functions::new(&mut w).set_property(c, health, CURRENT, 20.0);
+        Functions::new(&mut w).update_property(c, health, CURRENT, 15.0);
+        assert_eq!(property_current(&w, c, health), 35.0);
+        Functions::new(&mut w).update_property(c, health, CURRENT, -10.0);
+        assert_eq!(property_current(&w, c, health), 25.0);
+    }
+
+    /// `CreatureProperties::AddCurrent` (0x0071A710): the sum goes through SetCurrent (0x0079C8D0), so it is held within the
+    /// minimum and the total: at most the total, at least 0, or 1 for an immortal creature's Health.
+    #[test]
+    fn add_current_0x0071a710_clamps_the_sum_within_the_minimum_and_the_total() {
+        let (mut w, _, _) = set_current_world();
+        let c = health_fifty(&mut w);
+        let health = crate::combat::HEALTH;
+        Functions::new(&mut w).set_property(c, health, CURRENT, 40.0);
+        Functions::new(&mut w).update_property(c, health, CURRENT, 30.0);
+        assert_eq!(property_current(&w, c, health), 50.0);
+        crate::world::creature::set_immortal(&mut w, c, 1);
+        Functions::new(&mut w).update_property(c, health, CURRENT, -100.0);
+        assert_eq!(property_current(&w, c, health), 1.0);
+        crate::world::creature::set_immortal(&mut w, c, 0);
+        Functions::new(&mut w).update_property(c, health, CURRENT, -100.0);
+        assert_eq!(property_current(&w, c, health), 0.0);
+    }
+
+    /// `CreatureProperties::AddCurrent` (0x0071A710): an id its routed set holds no property for, own (0x0071A733,
+    /// 0x0071A73E), heroic (0x0071A76E, 0x0071A77B) or party (0x0071A7AD, 0x0071A7C9), is written nowhere and still reads
+    /// the miss.
+    #[test]
+    fn add_current_0x0071a710_writes_nothing_for_an_id_the_set_lacks() {
+        let (mut w, _, _) = set_current_world();
+        let c = creature(&mut w);
+        for id in [NO_ROW, HEROIC_FIRST + 40, NO_PARTY_ROW, MANA_STAMINA] {
+            Functions::new(&mut w).update_property(c, id, CURRENT, 7.0);
+            assert!(!w.get(c).unwrap().properties.contains_key(&(id, CURRENT)));
+            assert_eq!(property_current(&w, c, id), MISSING_PROPERTY);
+        }
+        assert!(w.party_properties.is_empty());
+    }
+
+    /// `CreatureProperties::AddCurrent` (0x0071A710): an id from 1000 to 1999 adds to the creature's own heroic property (index
+    /// id - 1000, 0x0071A766); another creature's current for it is left as it was.
+    #[test]
+    fn add_current_0x0071a710_adds_to_a_heroic_current_on_the_creature_alone() {
+        let (mut w, heroic, _) = set_current_world();
+        let (a, b) = (creature(&mut w), creature(&mut w));
+        for c in [a, b] {
+            Functions::new(&mut w).set_property(c, heroic, BASE, 60.0);
+            Functions::new(&mut w).set_property(c, heroic, CURRENT, 30.0);
+        }
+        Functions::new(&mut w).update_property(a, heroic, CURRENT, 12.0);
+        assert_eq!(property_current(&w, a, heroic), 42.0);
+        assert_eq!(property_current(&w, b, heroic), 30.0);
+    }
+
     /// `CreatureProperties::SetCurrent` (0x0066C960) on a simple or attribute property: no current is kept, so its current
     /// still reads `CreatureProperty::GetCurrent`'s -1 (0x00795940).
     #[test]
