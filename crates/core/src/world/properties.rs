@@ -5531,6 +5531,37 @@ mod tests {
         }
     }
 
+    /// Fixture: the simple property rows() holds (Min 0, Max 99).
+    const SIMPLE_PROPERTY: i32 = 15;
+
+    /// `CreaturePropertySimple::ReadFromSave` (0x0079D1E0): the base +0x4C is field 16300 (0x3FAC) as read (FSTP at
+    /// 0x0079D1F3), not clamped to the row's Min and Max: a saved 250 and a saved -5 are bases of 250 and -5 for a property
+    /// whose limits are 0 and 99; only the total read of it is clamped.
+    #[test]
+    fn read_from_save_0x0079d1e0_stores_the_saved_base_unclamped() {
+        let (mut w, _, c) = load_world();
+        load(&mut w, c, &[element(SIMPLE_PROPERTY, 250.0)], &[], &[]);
+        assert_eq!(property(&w, c, SIMPLE_PROPERTY, BASE), 250.0);
+        assert_eq!(property(&w, c, SIMPLE_PROPERTY, TOTAL), 99.0);
+        load(&mut w, c, &[element(SIMPLE_PROPERTY, -5.0)], &[], &[]);
+        assert_eq!(property(&w, c, SIMPLE_PROPERTY, BASE), -5.0);
+        assert_eq!(property(&w, c, SIMPLE_PROPERTY, TOTAL), 0.0);
+    }
+
+    /// `CreaturePropertySimple::ReadFromSave` (0x0079D1E0) stores the base alone, nothing derived: the attack property 9
+    /// (EngineLink 1) loaded with base 3 keeps base 3, and its total is worked out from it when read, 3 plus half of STR 14's
+    /// 4 above 10 = 5, following STR loaded after it.
+    #[test]
+    fn read_from_save_0x0079d1e0_stores_the_base_alone_and_the_total_follows_it() {
+        let (mut w, _, c) = load_world();
+        load(&mut w, c, &[element(9, 3.0), element(1, 14.0)], &[], &[]);
+        assert_eq!(property(&w, c, 9, BASE), 3.0);
+        assert_eq!(property(&w, c, 9, TOTAL), 5.0);
+        load(&mut w, c, &[element(1, 18.0)], &[], &[]);
+        assert_eq!(property(&w, c, 9, BASE), 3.0);
+        assert_eq!(property(&w, c, 9, TOTAL), 7.0);
+    }
+
     /// `CreatureProperties::Load` (0x00795E30): an own-list (0x3FDE) element whose index is within the own vector is read by
     /// its property's ReadFromSave (CALL 0x00795F23): its base, modifier and current as saved, nothing derived or clamped.
     #[test]
