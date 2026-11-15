@@ -805,6 +805,119 @@ fn set_command_int_changes_nothing_set_command_float_returns_it() {
     assert!(command(&w, &cleared).floats.is_empty());
 }
 
+/// CommandMoveToMultiLocations(places, bRun, nFirst, bLoop) at 0x00673280, its places at the given positions.
+fn multi_move(w: &mut World, positions: &[Vec3], run: i32, first: i32, looped: i32) -> CommandData {
+    let c = creature(w);
+    let area = w.get(c).map(|o| o.area).unwrap();
+    let places = positions
+        .iter()
+        .map(|p| {
+            Functions::new(w).keep_location(Location {
+                area,
+                position: *p,
+                facing: 90.0,
+                orientation: None,
+            })
+        })
+        .collect();
+    let v = call(
+        w,
+        c,
+        COMMAND_MOVE_TO_MULTI_LOCATIONS,
+        &[Value::Array(0x41, places), I(run), I(first), I(looped)],
+    )
+    .remove(0);
+    command(w, &v)
+}
+
+fn three_places() -> [Vec3; 3] {
+    [
+        Vec3::new(1.0, 2.0, 3.0),
+        Vec3::new(4.0, 5.0, 6.0),
+        Vec3::new(7.0, 8.0, 9.0),
+    ]
+}
+
+/// 0x0067338F `SetType(0x16)`: the command is a MoveToMultiLocations, pushed as a command structure (0x0067343B).
+#[test]
+fn command_move_to_multi_locations_0x00673280_makes_a_type_22_command() {
+    let mut w = World::default();
+    let c = multi_move(&mut w, &three_places(), 0, 0, 0);
+    assert_eq!(c.kind, MOVE_TO_POINTS);
+    assert_ne!(c.id, 0, "a new command is given its number");
+}
+
+/// The pops at 0x006732C1, 0x006732EF, 0x00673303, 0x0067331B: the array, the run, the first place, the loop.
+#[test]
+fn command_move_to_multi_locations_0x00673280_pops_array_run_first_loop() {
+    let mut w = World::default();
+    let c = multi_move(&mut w, &three_places(), 1, 2, 0);
+    assert!(c.flag(1));
+    assert!(!c.flag(crate::multi_move::LOOP_FLAG));
+    assert_eq!(c.ints[5], 2);
+    let c = multi_move(&mut w, &three_places(), 0, 1, 1);
+    assert!(!c.flag(1));
+    assert!(c.flag(crate::multi_move::LOOP_FLAG));
+    assert_eq!(c.ints[5], 1);
+}
+
+/// `SetInteger(4, size)` at 0x006733E0: int 4 is the number of places.
+#[test]
+fn command_move_to_multi_locations_0x00673280_int_4_is_the_count() {
+    let mut w = World::default();
+    assert_eq!(multi_move(&mut w, &three_places(), 0, 0, 0).ints[4], 3);
+    assert_eq!(multi_move(&mut w, &[], 0, 0, 0).ints[4], 0);
+}
+
+/// 0x006733E5..0x00673407: ints 5 and 6 the first place, lowered to count - 1 when at or past the count, never raised.
+#[test]
+fn command_move_to_multi_locations_0x00673280_first_place_lowered_never_raised() {
+    let mut w = World::default();
+    for (first, kept) in [(0, 0), (2, 2), (3, 2), (9, 2), (-1, -1), (-5, -5)] {
+        let c = multi_move(&mut w, &three_places(), 0, first, 0);
+        assert_eq!(c.ints[5..7], [kept, kept], "first {first}");
+    }
+    // No place at all: -1.
+    let c = multi_move(&mut w, &[], 0, 0, 0);
+    assert_eq!(c.ints[5..7], [-1, -1]);
+}
+
+/// `SetFlag(1, ..)` at 0x00673415 and `SetFlag(0xF, ..)` at 0x00673423.
+#[test]
+fn command_move_to_multi_locations_0x00673280_flag_1_run_flag_15_loop() {
+    let mut w = World::default();
+    let c = multi_move(&mut w, &three_places(), 1, 0, 1);
+    assert!(c.flag(1) && c.flag(crate::multi_move::LOOP_FLAG));
+    let c = multi_move(&mut w, &three_places(), 0, 0, 0);
+    assert!(!c.flag(1) && !c.flag(crate::multi_move::LOOP_FLAG));
+}
+
+/// `SetVector(i + 5, ..)` at 0x006733CF: place i keeps its position alone, as vector 5 + i; vectors 0 to 4 are untouched.
+#[test]
+fn command_move_to_multi_locations_0x00673280_place_i_is_vector_5_plus_i() {
+    let mut w = World::default();
+    let places = three_places();
+    let c = multi_move(&mut w, &places, 0, 0, 0);
+    let positions: Vec<Vec3> = c.locations.iter().map(|l| l.position).collect();
+    assert_eq!(positions, places);
+    let saved = c.to_saved();
+    assert_eq!(saved.data.vectors[..5], [Vec3::ZERO; 5]);
+    assert_eq!(saved.data.vectors[5..], places);
+    // Read back, the places are the positions; the facing given is not kept.
+    let back = CommandData::from_saved(&saved, 7, 0.0);
+    let back: Vec<(Vec3, f32)> = back.locations.iter().map(|l| (l.position, l.facing)).collect();
+    assert_eq!(back, places.map(|p| (p, 0.0)));
+}
+
+/// The constructor sets no float and no object (nothing between 0x00673383 and 0x0067342E does).
+#[test]
+fn command_move_to_multi_locations_0x00673280_sets_no_floats_or_objects() {
+    let mut w = World::default();
+    let c = multi_move(&mut w, &three_places(), 1, 1, 1);
+    assert!(c.floats.is_empty());
+    assert!(c.objects.is_empty());
+}
+
 #[test]
 fn constructors_as_the_exe_fills_them() {
     let mut w = World::default();
