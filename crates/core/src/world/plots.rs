@@ -847,6 +847,47 @@ pub fn sorted(plots: &BTreeMap<String, Arc<PlotData>>) -> Vec<Arc<PlotData>> {
     out
 }
 
+/// What `PlotManager::LoadPlotResources` (0x0075DB80) appends to a resource's name before comparing it with a plot's resref
+/// (`PUSH 0xb1ce50`, `std::wstring::append` at 0x0075DE9A).
+pub const PLOT_RESOURCE_EXTENSION: &str = ".plo";
+
+/// `PlotManager::LoadPlotResources` (0x0075DB80), the map's part for one plot of a resource: a GUID (field 0x32CF) the map does
+/// not hold yet is taken (the `hash_map::find` at 0x0075DE18 missing it, `JZ 0x0075decc` at 0x0075DE36); one it holds is taken
+/// again, its entry overwritten (`operator[]` 0x0075D950), only where the resource is named for the plot, its resref (field 3)
+/// and ".plo" compared with no case (`EqualsNoCase` 0x004C0A50, `JZ 0x0075e1ec` at 0x0075DEC1); any other copy is skipped.
+pub fn load_plot_resources_takes(
+    plots: &BTreeMap<String, Arc<PlotData>>,
+    resource: &str,
+    guid: &str,
+    resref: &str,
+) -> bool {
+    !plots.contains_key(guid) || resource.eq_ignore_ascii_case(&format!("{resref}{PLOT_RESOURCE_EXTENSION}"))
+}
+
+/// `PlotManager::LoadPlotResources` (0x0075DB80), the journal's part: each plot taken, in turn, of a codex type
+/// (`Plots::IsCodexType` 0x0075BCB0, `codex_types` plottypes' IsCodex rows) gets an entry in its entry type's group
+/// (`Journal::AddCodexEntry` 0x006F4150, CALL 0x0075E0FB: resref the plot's field 3, name its PlotName, `Plots::GetPlotName`
+/// 0x0075C430); each of the group type ([`PLOT_GROUP_TYPE`], `Plots::IsPlotGroupType` 0x0075BCA0) is a plot group
+/// (`Journal::AddPlotGroup` 0x006F1DF0, CALL 0x0075E1C4). The two tests are made one after the other (0x0075E066, 0x0075E134),
+/// neither skipping the other. After the last resource the group with no resref is added (`AddPlotGroup("", 0x557F7)`,
+/// 0x0075E281) and the codex entries are sorted (`Journal::SortCodexEntries` 0x006F5750, CALL 0x0075E2AF).
+pub fn load_plot_resources<'a>(
+    journal: &mut crate::world::Journal,
+    codex_types: &[i32],
+    plots: impl IntoIterator<Item = &'a Arc<PlotData>>,
+) {
+    for p in plots {
+        if codex_types.contains(&p.entry_type) {
+            journal.codex.add_codex_entry(p.entry_type, &p.resref, p.name);
+        }
+        if p.entry_type == PLOT_GROUP_TYPE {
+            journal.add_plot_group(&p.resref, p.name);
+        }
+    }
+    journal.add_plot_group("", crate::world::UNSORTED_QUESTS_NAME);
+    journal.codex.sort_codex_entries();
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -933,6 +974,174 @@ mod tests {
             let empty = manager(&[]);
             assert_eq!(found(&empty, "AAAA"), None);
             assert_eq!(found(&empty, ""), None);
+        }
+    }
+
+    /// `PlotManager::LoadPlotResources` (0x0075DB80): the plots' codex entries and plot groups, and the copy a GUID keeps.
+    mod load_plot_resources_0x0075db80 {
+        use super::*;
+        use crate::world::codex::Codex;
+        use crate::world::{Journal, UNSORTED_QUESTS_NAME};
+
+        /// A codex type of the tests' plottypes.
+        const CODEX: i32 = 5;
+        /// Another, with no codex group made for it.
+        const CODEX_NO_GROUP: i32 = 6;
+        /// A quest: neither a codex type nor the group type.
+        const QUEST: i32 = 1;
+
+        fn plot(resref: &str, entry_type: i32, name: u32) -> Arc<PlotData> {
+            Arc::new(PlotData {
+                guid: format!("guid_{resref}"),
+                resref: resref.into(),
+                name,
+                entry_type,
+                ..PlotData::default()
+            })
+        }
+
+        /// A journal whose codex has the group of [`CODEX`] (and of [`PLOT_GROUP_TYPE`] where `group_codex`).
+        fn journal(group_codex: bool) -> Journal {
+            let mut j = Journal::default();
+            j.codex = if group_codex {
+                Codex::with_groups([CODEX, PLOT_GROUP_TYPE])
+            } else {
+                Codex::with_groups([CODEX])
+            };
+            j
+        }
+
+        fn groups(j: &Journal) -> Vec<(&str, u32)> {
+            j.groups.iter().map(|g| (g.resref.as_str(), g.name)).collect()
+        }
+
+        fn entries(j: &Journal, group: i32) -> Vec<(&str, u32)> {
+            j.codex
+                .groups
+                .iter()
+                .find(|g| g.id == group)
+                .map(|g| g.entries.iter().map(|e| (e.resref.as_str(), e.name)).collect())
+                .unwrap_or_default()
+        }
+
+        /// `AddCodexEntry` (0x006F4150, CALL 0x0075E0FB): a codex plot's entry in its entry type's group, with its resref and
+        /// PlotName.
+        #[test]
+        fn a_codex_plot_gets_an_entry_in_its_types_group() {
+            let mut j = journal(false);
+            load_plot_resources(&mut j, &[CODEX], &[plot("cod_a", CODEX, 77)]);
+            assert_eq!(entries(&j, CODEX), [("cod_a", 77)]);
+        }
+
+        /// `AddPlotGroup` (0x006F1DF0, CALL 0x0075E1C4): a plot of type 14 is a group of its resref and PlotName.
+        #[test]
+        fn a_group_type_plot_becomes_a_plot_group() {
+            let mut j = journal(false);
+            load_plot_resources(&mut j, &[CODEX], &[plot("grp", PLOT_GROUP_TYPE, 88)]);
+            assert_eq!(groups(&j)[0], ("grp", 88));
+            assert!(entries(&j, CODEX).is_empty());
+        }
+
+        /// Both tests fail (0x0075E066, 0x0075E134): a quest adds no entry and no group, only the closing "" group is there.
+        #[test]
+        fn a_plot_of_neither_type_adds_nothing() {
+            let mut j = journal(false);
+            load_plot_resources(&mut j, &[CODEX], &[plot("quest", QUEST, 9)]);
+            assert_eq!(groups(&j), [("", UNSORTED_QUESTS_NAME)]);
+            assert!(j.codex.groups.iter().all(|g| g.entries.is_empty()));
+        }
+
+        /// The group test (0x0075E128) runs whatever the codex test answered: a type both a codex type and 14 gives both.
+        #[test]
+        fn a_plot_passing_both_tests_gets_an_entry_and_a_group() {
+            let mut j = journal(true);
+            load_plot_resources(&mut j, &[CODEX, PLOT_GROUP_TYPE], &[plot("both", PLOT_GROUP_TYPE, 5)]);
+            assert_eq!(entries(&j, PLOT_GROUP_TYPE), [("both", 5)]);
+            assert_eq!(groups(&j)[0], ("both", 5));
+        }
+
+        /// `AddCodexEntry` finds no group of the plot's type: no entry is made anywhere.
+        #[test]
+        fn a_codex_plot_with_no_group_adds_no_entry() {
+            let mut j = journal(false);
+            load_plot_resources(&mut j, &[CODEX, CODEX_NO_GROUP], &[plot("cod_x", CODEX_NO_GROUP, 1)]);
+            assert!(j.codex.groups.iter().all(|g| g.entries.is_empty()));
+        }
+
+        /// `AddPlotGroup("", 0x557F7)` at 0x0075E281, after the last plot: the "" group comes after every plot's group.
+        #[test]
+        fn the_unsorted_group_is_added_last() {
+            let mut j = journal(false);
+            let plots = [
+                plot("g1", PLOT_GROUP_TYPE, 1),
+                plot("q", QUEST, 2),
+                plot("g2", PLOT_GROUP_TYPE, 3),
+            ];
+            load_plot_resources(&mut j, &[CODEX], &plots);
+            assert_eq!(groups(&j), [("g1", 1), ("g2", 3), ("", UNSORTED_QUESTS_NAME)]);
+        }
+
+        /// No resource (0x0075DC99 to 0x0075E244): the "" group is still added.
+        #[test]
+        fn no_plots_still_adds_the_unsorted_group() {
+            let mut j = journal(false);
+            load_plot_resources(&mut j, &[CODEX], &[] as &[Arc<PlotData>]);
+            assert_eq!(groups(&j), [("", UNSORTED_QUESTS_NAME)]);
+        }
+
+        /// `AddPlotGroup` finds a group a save's GROU list made (ignoring case): it is named, not added again, and keeps its
+        /// saved Priority.
+        #[test]
+        fn a_saved_group_is_named_not_added_again() {
+            let mut j = journal(false);
+            j.read_plot_group_from_save("GRP", 3, true, true);
+            load_plot_resources(&mut j, &[CODEX], &[plot("grp", PLOT_GROUP_TYPE, 42)]);
+            assert_eq!(groups(&j), [("GRP", 42), ("", UNSORTED_QUESTS_NAME)]);
+            assert_eq!(j.groups[0].priority, 3);
+        }
+
+        /// `SortCodexEntries` (0x006F5750, CALL 0x0075E2AF) after the last plot: the entries are in resref order and numbered
+        /// from 1, whatever order the plots came in.
+        #[test]
+        fn the_codex_is_sorted_after_the_plots() {
+            let mut j = journal(false);
+            let plots = [
+                plot("cod_c", CODEX, 3),
+                plot("cod_a", CODEX, 1),
+                plot("cod_b", CODEX, 2),
+            ];
+            load_plot_resources(&mut j, &[CODEX], &plots);
+            assert_eq!(entries(&j, CODEX), [("cod_a", 1), ("cod_b", 2), ("cod_c", 3)]);
+            let index: Vec<_> = j.codex.groups[0].entries.iter().map(|e| e.index).collect();
+            assert_eq!(index, [1, 2, 3]);
+        }
+
+        /// The map's `find` misses a new GUID (`JZ 0x0075decc` at 0x0075DE36): it is taken, from any resource.
+        #[test]
+        fn a_new_guid_is_taken() {
+            let held = BTreeMap::new();
+            assert!(load_plot_resources_takes(&held, "other_name.plo", GUID, "plt_a"));
+        }
+
+        /// A GUID held already is taken again only from its resref and ".plo", no case (0x0075DE9A, 0x0075DEC1); another
+        /// resource's copy is skipped.
+        #[test]
+        fn a_held_guid_is_taken_again_only_from_its_own_resource() {
+            let mut held = BTreeMap::new();
+            held.insert(GUID.to_string(), plot("x", QUEST, 0));
+            assert!(load_plot_resources_takes(&held, "plt_a.plo", GUID, "plt_a"));
+            assert!(load_plot_resources_takes(&held, "PLT_A.PLO", GUID, "plt_a"));
+            assert!(!load_plot_resources_takes(&held, "plt_b.plo", GUID, "plt_a"));
+            assert!(!load_plot_resources_takes(&held, "plt_a", GUID, "plt_a"));
+            assert!(!load_plot_resources_takes(&held, "plt_a.plo.bak", GUID, "plt_a"));
+        }
+
+        /// The map entry's words are the file's 0x32D3 to 0x32D6 (0x0075E005 to 0x0075E015): a plot no flag was set on
+        /// reads them.
+        #[test]
+        fn a_plots_words_start_as_its_files() {
+            let w = World::default();
+            assert_eq!(w.plot_words("guid_fresh", [1, 2, 3, 4]), [1, 2, 3, 4]);
         }
     }
 

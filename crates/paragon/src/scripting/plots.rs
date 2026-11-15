@@ -42,9 +42,8 @@ fn read(install: &daolib_sys::Index) -> BTreeMap<String, Arc<PlotData>> {
                 continue;
             }
         };
-        // `PlotManager::LoadPlotResources` (0x0075DB80, 0x0075DEC1): a plot whose key the map holds already is taken again only
-        // by the resource named for it, its resref and ".plo" (no case); any other copy is skipped.
-        if plots.contains_key(&plot.guid) && !name.eq_ignore_ascii_case(&format!("{}.plo", plot.resref)) {
+        // `PlotManager::LoadPlotResources` (0x0075DB80): a copy of a plot already held is taken only by its own resource.
+        if !paragon_core::load_plot_resources_takes(&plots, name, &plot.guid, &plot.resref) {
             continue;
         }
         let data = Arc::new(PlotData {
@@ -132,27 +131,14 @@ pub(crate) fn fill_journal(world: &mut paragon_core::World, install: &daolib_sys
             .and_then(|c| c.number())
             .map(|n| n as i64)
     };
-    let mut codex = paragon_core::Codex::journal(rows.iter().map(|&row| {
+    world.journal.codex = paragon_core::Codex::journal(rows.iter().map(|&row| {
         (
             int(row, paragon_core::CODEX_GROUP_SET_COLUMN).map(|n| n as i32),
             int(row, paragon_core::CODEX_GROUP_NAME_COLUMN).map(|n| n as u32),
         )
     }));
     let types = codex_rows(install);
-    let journal = &mut world.journal;
-    for p in all(install) {
-        if types.contains(&p.entry_type) {
-            codex.add_codex_entry(p.entry_type, &p.resref, p.name);
-        } else if p.entry_type == paragon_core::PLOT_GROUP_TYPE {
-            // The plot struct's field 3, its resref, and its name (`Plots::GetPlotName` 0x0075C430), the call at 0x0075E1C4.
-            journal.add_plot_group(&p.resref, p.name);
-        }
-    }
-    // After the last resource, `AddPlotGroup("", LocString 0x557F7)` (0x0075E281): the group with no resref, the quests filed
-    // under none, so that a CompletePlotGroup of "" is a group too.
-    journal.add_plot_group("", paragon_core::UNSORTED_QUESTS_NAME);
-    codex.sort_codex_entries();
-    journal.codex = codex;
+    paragon_core::load_plot_resources(&mut world.journal, &types, all(install));
 }
 
 /// A load's codex (`PlotManager::Load` 0x0075E300): each codex plot's stored flags 0 to 127 replayed with their journal texts,
