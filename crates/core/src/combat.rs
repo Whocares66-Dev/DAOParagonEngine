@@ -690,7 +690,7 @@ impl Functions<'_> {
             // Unless a SimulateDeath effect is held, slot 0x78 (`SEffectsHolder_OnDeath` 0x006B3620): the look-at neutral and
             // the movement stopped (the host's), then `RefreshTriggerMembership` (0x006B367D): the dead creature is in no
             // region, its EXIT queued in the call.
-            if creature && !self.holds_simulate_death(o) {
+            if creature && !self.world.get(o).is_some_and(crate::effects::death::has_simulate_death) {
                 crate::effects::death::on_death(self.world, o);
             }
         } else {
@@ -731,18 +731,9 @@ impl Functions<'_> {
         }
         crate::combat::aoe::refresh_trigger_membership(self.world, o);
         remove_innate_type_2_effects(self, o);
-        if !self.holds_simulate_death(o) {
+        if !self.world.get(o).is_some_and(crate::effects::death::has_simulate_death) {
             crate::party::update_ai_level(self.world, o);
         }
-    }
-
-    /// `HasSimulateDeath` (0x0079FD80): a held effect of type 0x415 not removed.
-    fn holds_simulate_death(&self, o: u32) -> bool {
-        self.world.get(o).is_some_and(|x| {
-            x.effects
-                .iter()
-                .any(|e| e.kind == crate::effects::death::TYPE_SIMULATE_DEATH && !e.invalid)
-        })
     }
 
     /// `ClearPerceptionList` (0x006B8D20): the perception list (+0xC18) and the pending list (+0xC28) emptied.
