@@ -2607,6 +2607,22 @@ fn apply_item_stats_0x0071b3c0_takes_the_rows_in_order() {
     assert_eq!(applied[1], (10, 0.0));
 }
 
+/// `ForScript_SetItemMaterialType` (0x00756540) calls it at -1 with the old material (0x007565A3) and at 1 with the new
+/// (0x007565D8): the wearer's modifier ends at the new material's amount alone, and the unequip after takes all of it off.
+#[test]
+fn apply_item_stats_0x0071b3c0_a_material_change_swaps_the_old_amount_for_the_new() {
+    let mut data = Tables::new();
+    data.ints.insert((MATERIAL_TYPES, "material".into(), 70), 3);
+    data.floats.insert((MATERIAL_RULES, "armor".into(), 3), 2.0);
+    let mut w = World::default();
+    let (c, boots) = boots_worn_of(&mut w, &data, 60);
+    assert!((modifier_of(&w, c, 11).unwrap() - 0.9).abs() < 1e-6);
+    call(&mut w, &data, c, SET_ITEM_MATERIAL_TYPE, &[O(boots), I(70)]);
+    assert!((modifier_of(&w, c, 11).unwrap() - 1.5).abs() < 1e-6);
+    call(&mut w, &data, c, UNEQUIP_ITEM, &[O(c), O(boots)]);
+    assert!(modifier_of(&w, c, 11).unwrap().abs() < 1e-6);
+}
+
 /// The scaling boots' progression row in `Tables::new`'s ts_material.
 const BOOTS_PROGRESS: i32 = 45;
 /// The material the scaling boots are made of (`Tables::new`).

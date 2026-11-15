@@ -516,6 +516,10 @@ pub(crate) fn stat_of(data: &dyn Data, base_item: i32, material_type: i32, stat:
 /// has no Label), times materialrules at the row of materialtypes' Material for the item's material (0 where it cannot be
 /// read, and row 0 is asked too: no test of it, unlike `GetItemStat`'s) and the same column: a multiplier that cannot be
 /// read is 1 (stored before the read, 0x0071B555), and one at or below 0 is made 1 (`FCOMP`, `TEST AH,1` at 0x0071B573).
+///
+/// The rows are the table's own, by index (its count, slot +0x14 at 0x0071B474). The exe ends the call where any of the
+/// four tables is missing (0x0071B449..0x0071B467), which the install never is; a `Data` that answers no row count (not
+/// the install's) is asked for rows 0 to 12 instead, the shipped itemstatdefines' ids.
 fn stats_of(data: &dyn Data, base_item: i32, material_type: i32) -> Vec<(i32, f32)> {
     let ids: Vec<i32> = match data.m2da_rows(ITEM_STAT_DEFINES, "") {
         Some(n) => (0..n)
