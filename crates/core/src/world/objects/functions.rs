@@ -2948,14 +2948,15 @@ mod tests {
         assert_eq!(nearest_by_tag(&mut w, from, "t", -5), Value::Object(from));
     }
 
-    /// A reference `GetObjectById` (0x005D5BE0, `JZ` at 0x0066DBE1) does not answer, an area or the module, is searched from
-    /// nowhere: OBJECT_INVALID, the handler's -1 (0x0066DB51), though tagged objects stand in the area.
+    /// A reference `GetObjectById` (0x005D5BE0, `JZ` at 0x0066DBE1) does not answer, an area, the module, the party or no
+    /// object, is searched from nowhere: OBJECT_INVALID, the handler's -1 (0x0066DB51), though tagged objects stand in the
+    /// area.
     #[test]
     fn get_single_nearest_object_by_tag_0x0066db20_an_area_or_the_module_as_reference_answers_none() {
         let (mut w, area) = world();
         let _t = w.add(ObjectType::Placeable, "t", "t", area, Vec3::ZERO);
-        let module = w.module();
-        for from in [area, module, OBJECT_INVALID] {
+        let (module, party) = (w.module(), w.party());
+        for from in [area, module, party, OBJECT_INVALID] {
             assert_eq!(
                 nearest_by_tag(&mut w, from, "t", 1),
                 Value::Object(OBJECT_INVALID),
