@@ -346,6 +346,12 @@ impl CommandData {
     ///
     /// A wait keeps no float in the exe's layout (its time is int 0's milliseconds, `CommandWait` 0x0066FDB0), so a set
     /// never changes its time; Paragon's float 0 holds that time ([`Self::to_saved`]), so the set is not kept at all.
+    ///
+    /// Left: the float the exe keeps on a wait, and on an animation (kept here, but [`Self::to_saved`]'s layout gives an
+    /// animation no floats, so neither [`Self::get_float`] nor a save has it): the exe's `GetCommandFloat` would read
+    /// both back. The layout is [`Self::to_saved`]'s to correct, with the save's. An index below -1, which asks the
+    /// exe's vector for index + 1 as unsigned, up to four thousand million floats (`LEA EAX, [EDI + 0x1]` at
+    /// 0x00A5B84B), more than its process can hold: the floats are cleared here as for -1.
     pub fn set_float(&mut self, index: i32, value: f32) {
         if self.kind == WAIT {
             return;

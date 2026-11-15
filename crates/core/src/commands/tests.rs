@@ -1270,6 +1270,19 @@ fn set_command_float(w: &mut World, c: u32, v: &Value, value: f32, index: i32) -
     stack.remove(0)
 }
 
+/// All three arguments are popped (0x0066EE89, 0x0066EEA9, 0x0066EEBD) and one value pushed, a command
+/// (`StackPushEngineStructure(2, ..)` at 0x0066EEF0): nothing else is left on the stack.
+#[test]
+fn set_command_float_0x0066ee60_pops_its_three_arguments_and_pushes_one_command() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let v = move_with_floats(&mut w, c);
+    let stack = call(&mut w, c, SET_COMMAND_FLOAT, &[v, F(5.0), I(0)]);
+    assert_eq!(stack.len(), 1, "{stack:?}");
+    assert!(matches!(stack[0], Value::Engine(..)), "{stack:?}");
+    assert_eq!(command(&w, &stack[0]).kind, MOVE_TO_OBJECT);
+}
+
 /// An index inside the list replaces that float and keeps the others (`CDataArrays::SetFloat` 0x00A5B7D0 at 0x0066EEDE),
 /// and GetCommandFloat (0x0066EDB0) reads it back.
 #[test]
