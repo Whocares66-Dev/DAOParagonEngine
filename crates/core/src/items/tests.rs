@@ -5517,6 +5517,118 @@ fn find_location_for_0x00797ec0_answers_the_active_set() {
     assert!(f.world.get(c).unwrap().weapon_sets.is_empty());
 }
 
+/// Tables for `FindLocationFor` (0x00797EC0): `slot_tables`' base items, with 300 fitting the main hand, the off hand
+/// and RANGEDAMMO (EquippableSlots 7), and 301 the off hand and RANGEDAMMO (6).
+fn location_tables() -> Tables {
+    let mut data = slot_tables(None);
+    data.ints.insert((BITM_BASE, "equippableslots".into(), 300), 7);
+    data.ints.insert((BITM_BASE, "equippableslots".into(), 301), 6);
+    data
+}
+
+/// `Equipment::FindLocationFor` (0x00797EC0): slots are tried from 0 up (ESI from 0, 0x00797ECB); a one-hander with both
+/// hands free takes the main hand.
+#[test]
+fn find_location_for_0x00797ec0_the_first_fitting_slot_is_chosen() {
+    let data = location_tables();
+    let (mut w, c) = rigged(&data);
+    let light = made(&mut w, LIGHT_BASE);
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    assert_eq!(f.find_location_for(c, light), Some((SLOT_MAIN, 0)));
+}
+
+/// `Equipment::FindLocationFor` (0x00797EC0): an occupied slot whose item is removable (+0x630 clear, `JZ` at 0x00797EF1)
+/// is asked like an empty one, so it is chosen; the move then puts the old item into the pack.
+#[test]
+fn find_location_for_0x00797ec0_a_removable_occupant_does_not_block_its_slot() {
+    let data = location_tables();
+    let (mut w, c) = rigged(&data);
+    let old = made(&mut w, LIGHT_BASE);
+    let new = made(&mut w, LIGHT_BASE);
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    assert!(f.equip(c, old, SLOT_MAIN, -1));
+    assert_eq!(f.find_location_for(c, new), Some((SLOT_MAIN, 0)));
+    assert!(f.equip(c, new, SLOT_INVALID, -1));
+    assert_eq!(f.world.get(c).unwrap().equipped.get(&SLOT_MAIN), Some(&new));
+    assert!(f.world.backpack(c).contains(&old));
+}
+
+/// `Equipment::FindLocationFor` (0x00797EC0): a slot holding an irremovable item is passed over (`ADD ESI, 1` at
+/// 0x00797F23): an item for the off hand or RANGEDAMMO, its off hand held fast, goes to RANGEDAMMO.
+#[test]
+fn find_location_for_0x00797ec0_an_irremovable_occupant_is_passed_over() {
+    let data = location_tables();
+    let (mut w, c) = rigged(&data);
+    let item = made(&mut w, 301);
+    irremovable_in(&mut w, c, SLOT_OFFHAND);
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    assert_eq!(f.find_location_for(c, item), Some((SLOT_RANGEDAMMO, 0)));
+}
+
+/// `Equipment::FindLocationFor` (0x00797EC0): an irremovable two-hander in the main hand (`IsTwoHanded` 0x00A664C0 at
+/// 0x00797EFD) sends the search on to slot 2 (`MOV ESI, 1; ADD ESI, ESI`, 0x00797F06): the empty off hand is not tried.
+#[test]
+fn find_location_for_0x00797ec0_an_irremovable_two_hander_shuts_the_off_hand() {
+    let data = location_tables();
+    let (mut w, c) = rigged(&data);
+    let great = made(&mut w, TWO_HANDED_BASE);
+    w.get_mut(great).unwrap().item.as_mut().unwrap().irremovable = true;
+    w.get_mut(c).unwrap().equipped.insert(SLOT_MAIN, great);
+    let item = made(&mut w, 300);
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    assert_eq!(f.find_location_for(c, item), Some((SLOT_RANGEDAMMO, 0)));
+}
+
+/// `Equipment::FindLocationFor` (0x00797EC0): an irremovable one-hander in the main hand (`IsTwoHanded` false, `JZ` at
+/// 0x00797F04) skips the main hand alone: the off hand is tried next and taken.
+#[test]
+fn find_location_for_0x00797ec0_an_irremovable_one_hander_skips_only_the_main_hand() {
+    let data = location_tables();
+    let (mut w, c) = rigged(&data);
+    irremovable_in(&mut w, c, SLOT_MAIN);
+    let item = made(&mut w, 300);
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    assert_eq!(f.find_location_for(c, item), Some((SLOT_OFFHAND, 0)));
+}
+
+/// `Equipment::FindLocationFor` (0x00797EC0): a free slot is taken only where `CanEquipItemInSlot` (0x006AF630, CALL at
+/// 0x00797F1A) answers OK. An item the creature cannot use (damaged, `EQUIP_UNUSABLE`) finds no slot (255 and set -1,
+/// 0x00797F3B), and an equip that lets it choose is refused.
+#[test]
+fn find_location_for_0x00797ec0_a_slot_must_answer_ok() {
+    use crate::items::equipment::EQUIP_UNUSABLE;
+    let data = location_tables();
+    let (mut w, c) = rigged(&data);
+    let broken = made(&mut w, LIGHT_BASE);
+    mark_damaged(&mut w, broken);
+    assert_eq!(slot_reason(&mut w, &data, c, broken, SLOT_MAIN), EQUIP_UNUSABLE);
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    assert_eq!(f.find_location_for(c, broken), None);
+    assert!(!f.equip(c, broken, SLOT_INVALID, -1));
+    assert!(f.world.get(c).unwrap().equipped.is_empty());
+}
+
+/// `Equipment::FindLocationFor` (0x00797EC0): what a slot holds is read of the live slots, the active set's
+/// (`SlotItemLocation::ItemIn` 0x007F4EA0): an irremovable item in a stowed set's main hand does not block it.
+#[test]
+fn find_location_for_0x00797ec0_a_stowed_sets_item_does_not_block_a_slot() {
+    let data = location_tables();
+    let (mut w, c) = rigged(&data);
+    let stowed = made(&mut w, LIGHT_BASE);
+    w.get_mut(stowed).unwrap().item.as_mut().unwrap().irremovable = true;
+    w.get_mut(c).unwrap().weapon_sets.insert((1, SLOT_MAIN), stowed);
+    let item = made(&mut w, LIGHT_BASE);
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    assert_eq!(f.find_location_for(c, item), Some((SLOT_MAIN, 0)));
+}
+
 /// `CCCreature::OnItemRemoved` (0x006A2FA0): the holder's override of the base call that raises INVENTORY_REMOVED sets the
 /// item flag "no inventory events" for a creature that is not in the party, so an item leaving a stranger's pack tells nobody.
 #[test]
