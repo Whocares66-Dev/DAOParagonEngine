@@ -2011,4 +2011,83 @@ mod events_tests {
         assert_eq!(e.target, crate::OBJECT_INVALID);
         assert_eq!(e.ints, [9]);
     }
+
+    /// `EnablevEvent(object, bEnable, kind)` (123) as a script's ops.
+    fn enable(object: u32, on: i32, kind: i32) -> Vec<Op> {
+        vec![
+            Op::Const(I(kind)),
+            Op::Const(I(on)),
+            Op::Const(O(object)),
+            Op::Action {
+                command: ENABLEV_EVENT,
+                args: 3,
+            },
+        ]
+    }
+
+    /// `CCModule::SetEventEnabled` 0x00601610: bEnable 0 (the JNZ at 0x00601623 not taken) inserts the type in the
+    /// module's set at +0x178 (0x00600E40), so the module has it switched off.
+    #[test]
+    fn set_event_enabled_0x00601610_zero_switches_the_modules_type_off() {
+        let (mut w, _) = world();
+        let module = w.module();
+        assert!(!super::gated(&w, module, super::ENTER), "the set starts empty");
+        run(&mut w, &mut Table::default(), module, enable(module, 0, super::ENTER));
+        assert!(super::gated(&w, module, super::ENTER));
+    }
+
+    /// 0x00601623 `JNZ`: any bEnable not 0, not only TRUE, erases the type (0x006010C0), switching it on again.
+    #[test]
+    fn set_event_enabled_0x00601610_any_nonzero_switches_it_on_again() {
+        let (mut w, _) = world();
+        let module = w.module();
+        for on in [1, 2, -1] {
+            run(&mut w, &mut Table::default(), module, enable(module, 0, super::ENTER));
+            assert!(super::gated(&w, module, super::ENTER));
+            run(&mut w, &mut Table::default(), module, enable(module, on, super::ENTER));
+            assert!(!super::gated(&w, module, super::ENTER), "bEnable {on}");
+        }
+    }
+
+    /// The insert and erase are by the exact type: other types on the module keep their state.
+    #[test]
+    fn set_event_enabled_0x00601610_changes_only_the_given_type() {
+        let (mut w, _) = world();
+        let module = w.module();
+        let other = super::ENTER + 1;
+        run(&mut w, &mut Table::default(), module, enable(module, 0, other));
+        run(&mut w, &mut Table::default(), module, enable(module, 0, super::ENTER));
+        run(&mut w, &mut Table::default(), module, enable(module, 1, super::ENTER));
+        assert!(!super::gated(&w, module, super::ENTER));
+        assert!(super::gated(&w, module, other), "still off");
+        assert!(!super::gated(&w, module, super::ENTER - 1), "never touched");
+    }
+
+    /// A set: enabling a type never disabled does nothing, disabling twice is one entry, and one enable clears it.
+    #[test]
+    fn set_event_enabled_0x00601610_keeps_a_set() {
+        let (mut w, _) = world();
+        let module = w.module();
+        run(&mut w, &mut Table::default(), module, enable(module, 1, super::ENTER));
+        assert!(!super::gated(&w, module, super::ENTER));
+        assert!(w.get(module).unwrap().disabled_events.is_empty());
+        run(&mut w, &mut Table::default(), module, enable(module, 0, super::ENTER));
+        run(&mut w, &mut Table::default(), module, enable(module, 0, super::ENTER));
+        assert_eq!(w.get(module).unwrap().disabled_events.len(), 1);
+        run(&mut w, &mut Table::default(), module, enable(module, 1, super::ENTER));
+        assert!(!super::gated(&w, module, super::ENTER));
+    }
+
+    /// No range check on the type: a negative one and a script's own (1000 up) are switched off and on alike.
+    #[test]
+    fn set_event_enabled_0x00601610_takes_any_type() {
+        let (mut w, _) = world();
+        let module = w.module();
+        for kind in [-5, 1000, 0] {
+            run(&mut w, &mut Table::default(), module, enable(module, 0, kind));
+            assert!(super::gated(&w, module, kind), "type {kind} off");
+            run(&mut w, &mut Table::default(), module, enable(module, 1, kind));
+            assert!(!super::gated(&w, module, kind), "type {kind} on");
+        }
+    }
 }
