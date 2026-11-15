@@ -2755,6 +2755,111 @@ mod tests {
         assert!(!record(&w, c).made);
         assert!(record(&w, c).reservations.is_empty());
     }
+
+    /// `CCItem::SplitOff` (0x00759740) of `n` from `item`, through [`Functions::split_off`], with bitm_base given.
+    fn split(w: &mut World, item: u32, n: i32) -> Option<u32> {
+        let mut f = Functions::new(w);
+        f.data = Some(&Stacks);
+        f.split_off(item, n)
+    }
+
+    /// A `STACKING` item of `size` with its infinite flag (+0x650) set, in `holder`'s list.
+    fn infinite_stack(w: &mut World, holder: u32, size: i32) -> u32 {
+        let i = held_stack(w, holder, size);
+        w.get_mut(i).unwrap().item.as_mut().unwrap().props.infinite = true;
+        i
+    }
+
+    /// The infinite flag set (0x0075976D), the copy's size is n (`SetStackSize(n)` at 0x007597C2) with no test of n against
+    /// the stack: below it, at it and beyond it, and beyond the base item's StackSize.
+    #[test]
+    fn split_off_0x00759740_gives_an_infinite_item_one_copy_of_n_whatever_its_stack() {
+        for n in [1, 3, 5, 250] {
+            let (mut w, chest) = chest();
+            let source = infinite_stack(&mut w, chest, 5);
+            let c = split(&mut w, source, n).unwrap();
+            assert_ne!(c, source, "n {n}");
+            assert_eq!(size(&w, c), n, "n {n}");
+        }
+    }
+
+    /// The infinite path (0x00759776..0x007597CF) sets the copy's size only: the original keeps its stack.
+    #[test]
+    fn split_off_0x00759740_leaves_an_infinite_items_stack_as_it_was() {
+        for n in [2, 5, 250] {
+            let (mut w, chest) = chest();
+            let source = infinite_stack(&mut w, chest, 5);
+            split(&mut w, source, n).unwrap();
+            assert_eq!(size(&w, source), 5, "n {n}");
+            assert!(w.get(chest).unwrap().inventory.contains(&source), "n {n}");
+        }
+    }
+
+    /// A finite item with 0 < n < its stack: the original is set to its stack less n (0x0075982C..0x0075983E), the copy to
+    /// n (0x00759848..0x0075984B).
+    #[test]
+    fn split_off_0x00759740_splits_n_off_a_finite_stack() {
+        for n in [1, 4, 9] {
+            let (mut w, chest) = chest();
+            let source = held_stack(&mut w, chest, 10);
+            let c = split(&mut w, source, n).unwrap();
+            assert_ne!(c, source, "n {n}");
+            assert_eq!((size(&w, source), size(&w, c)), (10 - n, n), "n {n}");
+        }
+    }
+
+    /// A finite item with n <= 0 (`JLE` at 0x007597DA) or n at or above its stack (`JGE` at 0x007597EB) gives nothing
+    /// (0x0075985A) and is left as it was; no item is made.
+    #[test]
+    fn split_off_0x00759740_gives_nothing_for_a_count_outside_a_finite_stack() {
+        for n in [-1, 0, 10, 11] {
+            let (mut w, chest) = chest();
+            let source = held_stack(&mut w, chest, 10);
+            let before = w.get(chest).unwrap().inventory.clone();
+            assert_eq!(split(&mut w, source, n), None, "n {n}");
+            assert_eq!(size(&w, source), 10, "n {n}");
+            assert_eq!(w.get(chest).unwrap().inventory, before, "n {n}");
+        }
+    }
+
+    /// The copy is `CopyFrom(source, 0)` (0x007597AE, 0x00759825): an object of its own with none of the source's script
+    /// variables or runes, on both paths; the source keeps its own.
+    #[test]
+    fn split_off_0x00759740_copies_no_script_variables_or_runes() {
+        for infinite in [false, true] {
+            let (mut w, chest) = chest();
+            let source = held_stack(&mut w, chest, 10);
+            let rune = item(&mut w, NO_ITEM_ABILITY, "rune");
+            let o = w.get_mut(source).unwrap();
+            o.locals.ints.insert("x".into(), 1);
+            o.locals.ints.insert(crate::runes::RUNE_ENABLED.into(), 1);
+            let d = o.item.as_mut().unwrap();
+            d.runes = vec![rune];
+            d.props.infinite = infinite;
+            let c = split(&mut w, source, 3).unwrap();
+            assert_ne!(c, source);
+            assert!(w.get(c).unwrap().locals.ints.get("x").is_none(), "infinite {infinite}");
+            assert!(record(&w, c).runes.is_empty(), "infinite {infinite}");
+            assert_eq!(w.get(source).unwrap().locals.ints.get("x"), Some(&1));
+            assert_eq!(record(&w, source).runes, [rune]);
+        }
+    }
+
+    /// The copy keeps the source's item data through `CCItem_copy` and `CopyFrom` (0x00756DA0, 0x007589D0): its base item,
+    /// its trade state and its infinite flag, so the copy of an infinite item is itself infinite.
+    #[test]
+    fn split_off_0x00759740_copy_keeps_the_base_item_trade_state_and_infinite_flag() {
+        for infinite in [false, true] {
+            let (mut w, chest) = chest();
+            let source = held_stack(&mut w, chest, 10);
+            let d = w.get_mut(source).unwrap().item.as_mut().unwrap();
+            d.props.infinite = infinite;
+            d.trade = 2;
+            let c = split(&mut w, source, 3).unwrap();
+            let b = record(&w, c);
+            assert_eq!((b.base_item, b.trade, b.props.infinite), (STACKING, 2, infinite));
+        }
+    }
 }
 
 /// The party's OnItemRemoved (0x00631470), last of it: the item's ability taken from the pool's members
