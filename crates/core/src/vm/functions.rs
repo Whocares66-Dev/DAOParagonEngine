@@ -931,6 +931,11 @@ impl Host for Functions<'_> {
                 // 0x006574AD); a copy of the event stored. The table as GetLocalEvent finds it (0x00657446-0x00657489):
                 // an area's, the module's, else slot 0x18's, which the party, a world map and a pin do not answer (`JZ`
                 // at 0x00657476): nothing is written. The three pops come before the object is looked up (0x0065743B).
+                // Left: the null event, which the handler hands ForScript_SetLocalEvent unchecked (0x006574A7) and
+                // CScriptEvent_copy (0x0069CB10) reads through, a fault in the exe; here it stores the empty event. And
+                // a set over an event already held: CScriptEvent::operator= (0x00702650) copies the popped event's array
+                // pointers, not the arrays, and the handler then frees the popped event (0x006574CA), so the exe's
+                // stored event is left on freed memory; here the stored event is the value given.
                 let declared_first = self.data.is_some_and(|d| d.locals_declared_first());
                 if let Some(o) = self.world.get_mut(object).filter(|o| o.kind.has_script_state()) {
                     store(&mut o.locals.events, name, e, declared_first);
@@ -3226,6 +3231,37 @@ mod tests {
             assert!(machine.run(&script, &mut Functions::new(&mut world)).is_err());
         }
         assert!(world.get(c).unwrap().locals.events.is_empty());
+    }
+
+    /// SetLocalEvent (0x00657380): the name (0x006573F6) and the event (0x00657427) are popped before the object is
+    /// looked up (GetGameObjectById at 0x0065743B): one of the wrong type fails the script for an id that is no object.
+    #[test]
+    fn set_local_event_0x00657380_pops_before_the_object_is_looked_up() {
+        let mut world = World::default();
+        let id = world.keep(EngineData::Event(stored_event(7, 1)));
+        let event = Op::Const(Value::Engine(Engine { kind: EVENT, id }));
+        let command = SET_LOCAL_EVENT;
+        for ops in [
+            vec![
+                event,
+                Op::Const(I(1)),
+                Op::Const(O(OBJECT_INVALID)),
+                Op::Action { command, args: 3 },
+                Op::Retn,
+            ],
+            vec![
+                Op::Const(I(1)),
+                Op::Const(st("E")),
+                Op::Const(O(OBJECT_INVALID)),
+                Op::Action { command, args: 3 },
+                Op::Retn,
+            ],
+        ] {
+            let script = Arc::new(Script::assemble("test", ops));
+            let mut machine = Machine::default();
+            machine.caller = world.module();
+            assert!(machine.run(&script, &mut Functions::new(&mut world)).is_err());
+        }
     }
 
     /// SetLocalEvent (0x00657380): nothing pushed (`XOR EAX,EAX` at 0x006574DD, no push): the three arguments consumed,
