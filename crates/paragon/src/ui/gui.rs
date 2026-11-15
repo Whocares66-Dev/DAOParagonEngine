@@ -1361,12 +1361,16 @@ fn refresh_tree(
             race_name: race_names
                 .entry(o.state.get("race").copied().unwrap_or(0))
                 .or_insert_with_key(|race| {
-                    let name = install
-                        .0
-                        .worksheet_cell(paragon_core::views::RACES_TABLE, *race, "Name")
-                        .ok()
-                        .and_then(|c| c.number());
-                    paragon_core::views::race_name(name, |strref| talks.string(strref)) // CALL 0x006A7D74 (CCCreature::SetRacialType)
+                    let races = paragon_core::views::RACES_TABLE;
+                    let has_table = install.0.worksheet_columns(races).is_ok();
+                    let name = |table: i32, row: i32, column: u32| {
+                        let cell = install.0.worksheet_cell_hashed(table, row, column).ok()?;
+                        cell.number().map(|n| n as i32 as u32)
+                    };
+                    // CALL 0x006A7D74 (CCCreature::SetRacialType); without the table the stats' RaceName stays as it was
+                    // made, which is empty here.
+                    paragon_core::views::race_name(*race, has_table, name, |strref| talks.string(strref))
+                        .unwrap_or_default()
                 })
                 .clone(),
             gender: o.state.get("gender").copied().unwrap_or(1),
