@@ -519,6 +519,7 @@ mod tests {
     fn the_first_sphere_sets_the_empty_box() {
         assert!(EMPTY.min.x > EMPTY.max.x && EMPTY.min.y > EMPTY.max.y && EMPTY.min.z > EMPTY.max.z);
         assert_eq!(EMPTY.min, splat(1.0e33));
+        assert_eq!(EMPTY.max, splat(-1.0e33));
         let (hull, margin) = build_light_space_hull(&[Vec3::X, Vec3::Y, Vec3::Z], &slice_corners());
         let mut box_ = EMPTY;
         add_sphere(&mut box_, &hull, margin, Vec3::new(2.0, 0.0, 0.0), 1.0);
@@ -526,6 +527,35 @@ mod tests {
             (box_.min, box_.max),
             (Vec3::new(1.0, -1.0, -1.0), Vec3::new(3.0, 1.0, 1.0))
         );
+    }
+
+    /// 0x00453729: the frame's casters start from none (+0x67C = 0), whatever the last frame had. A frame whose objects
+    /// add no sphere (`MarkObjectInPartition` 0x00454BD0) leaves the box empty and the map without casters
+    /// (`FitProjection` 0x00453240 keeps this frame's count, 0x0045342B).
+    #[test]
+    fn a_frame_starts_with_no_casters_whatever_the_last_had() {
+        let axes = [Vec3::X, Vec3::Y, Vec3::Z];
+        let (hull, margin) = build_light_space_hull(&axes, &slice_corners());
+        let last = CasterBounds {
+            min: Vec3::new(1.0, -1.0, -1.0),
+            max: Vec3::new(3.0, 1.0, 1.0),
+            cast: true,
+        };
+        let mut box_ = EMPTY;
+        let hidden = PartitionNode {
+            casts: true,
+            hidden: true,
+        };
+        let sphere = Some((Vec3::new(2.0, 0.0, 0.0), 1.0));
+        let cast = mark_object_in_partition(&mut box_, &hull, margin, &axes, sphere, &[hidden]);
+        assert!(!cast);
+        assert_eq!(box_, EMPTY);
+        let now = CasterBounds {
+            min: box_.min,
+            max: box_.max,
+            cast,
+        };
+        assert!(!fit_projection(Some(&last), now).cast);
     }
 
     /// Fixture: a node that casts and is shown.
