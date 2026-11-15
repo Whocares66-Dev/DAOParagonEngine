@@ -3817,18 +3817,26 @@ mod is_object_hostile_tests {
         call(w, hero, SET_REACTION_OVERRIDE, &[Value::Object(c), Value::Int(v)]);
     }
 
-    /// 0x0064B966..0x0064B980: with no override, the groups' table, either way round; the same group is never hostile,
-    /// overrides or not (`CMP ESI, EDI` at 0x0064B948 sends it to the table, which holds no group hostile to itself).
+    /// 0x0064B966..0x0064B980: with no override, the groups' table, either way round.
     #[test]
     fn is_object_hostile_0x0065ba20_answers_the_groups_hostility() {
         let (mut w, area) = world();
         let a = creature(&mut w, area, 5, Vec3::ZERO);
         let b = creature(&mut w, area, 6, Vec3::ZERO);
-        let c = creature(&mut w, area, 5, Vec3::ZERO);
         assert_eq!(hostile(&mut w, a, b), [Value::Int(0)]);
+        assert_eq!(hostile(&mut w, b, a), [Value::Int(0)]);
         w.set_hostile(5, 6, true);
         assert_eq!(hostile(&mut w, a, b), [Value::Int(1)]);
         assert_eq!(hostile(&mut w, b, a), [Value::Int(1)]);
+    }
+
+    /// The same group is never hostile, overrides or not: `CMP ESI, EDI` at 0x0064B948 sends it to the table, which
+    /// holds no group hostile to itself.
+    #[test]
+    fn is_object_hostile_0x0065ba20_is_0_within_one_group_even_overridden() {
+        let (mut w, area) = world();
+        let a = creature(&mut w, area, 5, Vec3::ZERO);
+        let c = creature(&mut w, area, 5, Vec3::ZERO);
         assert_eq!(hostile(&mut w, a, c), [Value::Int(0)]);
         set_override(&mut w, a, 1);
         set_override(&mut w, c, 1);
