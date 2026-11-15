@@ -4409,6 +4409,100 @@ fn display_floaty_message_fields_are_not_swapped() {
     );
 }
 
+/// `ScriptCommand::DISPLAYFLOATYMESSAGE` (0x00662180): a call of 4 arguments pops no duration (`CMP argc,4 / JLE` at
+/// 0x00662258) and sends 0.0 (`FLDZ` 0x006621C0); the value under its arguments stays on the stack, and nothing is pushed.
+#[test]
+fn display_floaty_message_0x00662180_four_arguments_take_a_duration_of_zero() {
+    use crate::interface::FloatyRequest;
+    let mut world = World::default();
+    let hero = world.hero();
+    let (_, stack) = run(
+        &mut world,
+        vec![
+            Op::Const(Value::Float(9.0)),
+            int(7),
+            int(1),
+            s("Hit"),
+            Op::Const(Value::Object(hero)),
+            Op::Action {
+                command: DISPLAY_FLOATY_MESSAGE,
+                args: 4,
+            },
+            Op::Retn,
+        ],
+    );
+    assert_eq!(
+        stack,
+        [Value::Float(9.0)],
+        "the value below is not popped as the duration"
+    );
+    assert_eq!(
+        world.interface.floaties,
+        [FloatyRequest::Message {
+            object: hero,
+            text: "Hit".into(),
+            style: 1,
+            colour: 7,
+            duration: 0.0,
+        }]
+    );
+}
+
+/// 0x00662180 pushes nothing: a full call of 5 leaves only what lay under its arguments (the return at 0x006622EB is the
+/// command's, not the script's).
+#[test]
+fn display_floaty_message_0x00662180_pushes_nothing() {
+    let mut world = World::default();
+    let hero = world.hero();
+    let (_, stack) = run(
+        &mut world,
+        vec![
+            int(42),
+            Op::Const(Value::Float(2.0)),
+            int(3),
+            int(0),
+            s("x"),
+            Op::Const(Value::Object(hero)),
+            Op::Action {
+                command: DISPLAY_FLOATY_MESSAGE,
+                args: 5,
+            },
+            Op::Retn,
+        ],
+    );
+    assert_eq!(stack, [Value::Int(42)]);
+}
+
+/// 0x00662180: a pop that fails (the object 0x006621F4, the string 0x00662217, either int 0x00662242/0x00662256, the
+/// duration of a call of 5 0x00662274) fails the command with -639, and no message is sent.
+#[test]
+fn display_floaty_message_0x00662180_a_failed_pop_fails_the_command_and_sends_nothing() {
+    let mut world = World::default();
+    let hero = world.hero();
+    let good = floaty_args(hero, "x", 0, 1, 1.0);
+    for bad in 0..5 {
+        let mut args = good.clone();
+        // A cell of the wrong type in slot `bad`: an int where the object or the string is, a string elsewhere.
+        args[bad] = if bad <= 1 {
+            Value::Int(5)
+        } else {
+            Value::String(Arc::from("no"))
+        };
+        let mut ops: Vec<Op> = args.iter().rev().cloned().map(Op::Const).collect();
+        ops.push(Op::Action {
+            command: DISPLAY_FLOATY_MESSAGE,
+            args: 5,
+        });
+        ops.push(Op::Retn);
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        world.interface.floaties.clear();
+        let result = machine.run(&script, &mut Functions::new(&mut world));
+        assert!(result.is_err(), "slot {bad}");
+        assert!(world.interface.floaties.is_empty(), "slot {bad}");
+    }
+}
+
 /// Runs SendOnlineTelemetry(type, category, text) and answers the log, the stack left, and whether the interface is
 /// unchanged.
 fn send_telemetry(kind: i32, category: i32, text: &str) -> (Vec<String>, Vec<Value>, bool) {

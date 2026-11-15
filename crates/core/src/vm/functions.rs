@@ -11,6 +11,7 @@ use crate::vm::commands::{
     CHAR_GEN_CLEAR_ABILITY_LIST,
     DELAY_EVENT,
     DEPRECATED_EXECUTE_SCRIPT,
+    DISPLAY_FLOATY_MESSAGE,
     // The arguments a command takes, by its declaration in script.ldf: None for one not here.
     // ApplyEffectOnObject's command id: InitializeCommands registers its handler 0x0065CA20 with the PUSH at 0x00678962, whose
     // immediate (0x00678963) is the id.
@@ -480,6 +481,9 @@ impl Host for Functions<'_> {
             // WorldMapStartTravelling 696 (`ScriptCommand::WORLDMAPSTARTTRAVELLING` 0x00665060): the source pin is popped for
             // more than 2 arguments alone (`006650ff CMP argc,2 / JLE`), else it stays -1 (set at 0x00665104), no pin.
             WORLD_MAP_START_TRAVELLING if args <= 2 => Some(Value::Object(OBJECT_INVALID)),
+            // DisplayFloatyMessage 744 (`ScriptCommand::DISPLAYFLOATYMESSAGE` 0x00662180): the duration is popped for more
+            // than 4 arguments alone (`00662258 CMP argc,4 / JLE`), else it stays 0.0 (`FLDZ` 0x006621C0, stored at 0x006621C8).
+            DISPLAY_FLOATY_MESSAGE if args <= 4 => Some(Value::Float(0.0)),
             _ => None,
         };
         let args = if let Some(default) = default {

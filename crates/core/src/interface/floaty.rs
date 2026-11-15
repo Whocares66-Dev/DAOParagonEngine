@@ -3164,6 +3164,87 @@ mod tests {
         (h, ids)
     }
 
+    /// A host whose controlled creature (the hero) stands in an area with a layout at the origin, and a shown creature of
+    /// that area at the layout's point.
+    fn near_focus_host() -> (Host, u32) {
+        let mut h = Host::default();
+        let hero = h.w.hero();
+        let area = h.w.add(
+            ObjectType::Area,
+            "area",
+            "",
+            crate::vm::value::OBJECT_INVALID,
+            Vec3::ZERO,
+        );
+        h.w.get_mut(hero).unwrap().area = area;
+        h.w.layout_origin = Some(Vec3::ZERO);
+        let c = h.w.add(ObjectType::Creature, "c", "", area, Vec3::ZERO);
+        crate::party::set_visible(&mut h.w, c, true, 0.0, 0.0);
+        (h, c)
+    }
+
+    /// `ScriptCommand::DISPLAYFLOATYMESSAGE` (0x00662180) run by the hero's script, and the layer taking what it asked.
+    fn display_floaty_message(
+        h: &mut Host,
+        object: u32,
+        text: &str,
+        style: i32,
+        colour: i32,
+        duration: f32,
+    ) -> FloatyLayer {
+        use crate::vm::value::Value;
+        let hero = h.w.hero();
+        let args = [
+            Value::Object(object),
+            Value::String(std::sync::Arc::from(text)),
+            Value::Int(style),
+            Value::Int(colour),
+            Value::Float(duration),
+        ];
+        crate::combat::tests::call(&mut h.w, hero, crate::vm::commands::DISPLAY_FLOATY_MESSAGE, &args);
+        let requests = std::mem::take(&mut h.w.interface.floaties);
+        let mut layer = FloatyLayer::default();
+        layer.requests_taken(&*h, &Choices::default(), requests);
+        layer
+    }
+
+    /// 0x00662180: an object near the camera focus (0x007C4AE0 true) is sent the message built of the arguments as given
+    /// (0x0064F5D0 at 0x006622B9, `Messages::Send` at 0x006622C8), which a creature shows as a message floaty.
+    #[test]
+    fn display_floaty_message_0x00662180_an_object_near_the_focus_shows_the_message() {
+        let (mut h, c) = near_focus_host();
+        let layer = display_floaty_message(&mut h, c, "Hello", 0, 7, 3.0);
+        assert!(layer.find(c, Kind::Message).is_some());
+        assert_eq!(layer.batch.message_strings, ["Hello"]);
+        assert_eq!(layer.batch.message_styles, [0]);
+        assert_eq!(layer.batch.message_colours, [7]);
+        assert_eq!(layer.batch.message_durations, [3.0]);
+    }
+
+    /// 0x00662180: no object of the id (`GetObjectById` null, `JZ` at 0x0066228A) sends nothing, and the command does not
+    /// fail (0 at 0x006622EB: the script runs to its end).
+    #[test]
+    fn display_floaty_message_0x00662180_no_object_sends_nothing() {
+        let (mut h, _) = near_focus_host();
+        let layer = display_floaty_message(&mut h, 0x7FFF_0000, "Hello", 0, 7, 3.0);
+        assert!(layer.batch.message_ids.is_empty());
+        assert!(layer.floaties.is_empty());
+    }
+
+    /// 0x00662180: an object `IsObjectNearCameraFocus` (0x007C4AE0) refuses (`JZ` at 0x00662297), 50 m from the layout's
+    /// point in 2-D or not shown, is sent nothing.
+    #[test]
+    fn display_floaty_message_0x00662180_an_object_away_from_the_focus_is_sent_nothing() {
+        let (mut h, c) = near_focus_host();
+        h.w.get_mut(c).unwrap().position = Vec3::new(30.0, 40.0, 0.0);
+        let layer = display_floaty_message(&mut h, c, "Hello", 0, 7, 3.0);
+        assert!(layer.find(c, Kind::Message).is_none(), "50 m away");
+        h.w.get_mut(c).unwrap().position = Vec3::ZERO;
+        crate::party::set_visible(&mut h.w, c, false, 0.0, 0.0);
+        let layer = display_floaty_message(&mut h, c, "Hello", 0, 7, 3.0);
+        assert!(layer.find(c, Kind::Message).is_none(), "not shown");
+    }
+
     /// `CCParty::Remove` (0x006377E0) destroys the removed member's offscreen-indicator floaty (`RemoveFloaty` 0x0069E4C0 at
     /// 0x0063793D); the members left keep theirs.
     #[test]

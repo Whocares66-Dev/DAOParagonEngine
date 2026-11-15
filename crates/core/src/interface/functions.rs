@@ -1067,8 +1067,10 @@ impl Functions<'_> {
             }
             DISPLAY_FLOATY_MESSAGE => {
                 // DisplayFloatyMessage (oCreature, sMessage, nStyle, nColour, nDuration), 0x00662180: popped in that
-                // order, the duration only with five arguments (0.0 else, 0x006621E1; the compiler always pushes five). The
-                // object resolved, the 50 m range (0x007C4AE0) and the object's handler are the host's (`FloatyRequest`).
+                // order, the duration only with five arguments (0.0 else, 0x006621C8: `Functions::call` puts it under a shorter
+                // call; the compiler always pushes five). A failed pop fails the command (-639, 0x006621FF). The object resolved
+                // (0x00662281), the 50 m range (0x007C4AE0) and the object's handler are `FloatyLayer::requests_taken`'s
+                // (`FloatyRequest`).
                 let object = m.pop_object()?;
                 let text = m.pop_string()?;
                 let style = m.pop_int()?;
