@@ -93,11 +93,10 @@ pub fn get_height(
     match o.kind {
         crate::world::ObjectType::Creature => {
             let gender = o.state.get("gender").copied().unwrap_or(0);
-            crate::world::area::size_from_apr_base(
+            crate::world::area::height_from_apr_base(
                 |column| data.and_then(|d| d.m2da_float(crate::tables::TABLE_APPEARANCE, column, o.appearance, "")),
                 gender,
             )
-            .height
         }
         crate::world::ObjectType::Placeable if has_model => {
             // 0x0074CCC6 `PUSH 0x5d`: placeable_types.

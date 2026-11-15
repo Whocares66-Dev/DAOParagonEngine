@@ -110,10 +110,7 @@ fn height(world: &paragon_core::World, data: &InstallData, object: Option<u32>, 
     use paragon_core::Data;
     match object {
         Some(id) if world.get(id).is_some() => paragon_core::get_height(world, Some(data), id, true),
-        _ => {
-            paragon_core::area_rules::size_from_apr_base(|column| data.m2da_float(APPEARANCES, column, row, ""), 0)
-                .height
-        }
+        _ => paragon_core::area_rules::height_from_apr_base(|column| data.m2da_float(APPEARANCES, column, row, ""), 0),
     }
 }
 

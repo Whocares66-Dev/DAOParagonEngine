@@ -4512,10 +4512,10 @@ pub fn appearance_size(install: &Index, appearance: i32, gender: i32) -> f32 {
     size_from_apr_base(number, gender).size()
 }
 
-use paragon_core::area_rules::size_from_apr_base;
+use paragon_core::area_rules::{height_from_apr_base, size_from_apr_base};
 
 /// A creature's height as its appearance object keeps it (CAppearance +0x64, set by 0x007484E0 from 0x00748A40):
-/// `size_from_apr_base`'s height of its merged apr_ row.
+/// `height_from_apr_base` of its merged apr_ row.
 pub fn appearance_height(install: &Index, appearance: i32, gender: i32) -> f32 {
     let number = |column: &str| {
         install
@@ -4524,7 +4524,7 @@ pub fn appearance_height(install: &Index, appearance: i32, gender: i32) -> f32 {
             .and_then(|c| c.number())
             .map(|h| h as f32)
     };
-    size_from_apr_base(number, gender).height
+    height_from_apr_base(number, gender)
 }
 
 /// What a creature was drawn with.

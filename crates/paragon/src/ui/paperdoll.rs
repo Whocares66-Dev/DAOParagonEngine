@@ -413,7 +413,7 @@ fn paperdoll(
     let who = world.0.get(member);
     let gender = who.and_then(|o| o.state.get("gender").copied()).unwrap_or(0);
     let appearance = who.map_or(0, |o| o.appearance);
-    let apr_height = paragon_core::area_rules::size_from_apr_base(
+    let apr_height = paragon_core::area_rules::height_from_apr_base(
         |column| {
             install
                 .0
@@ -422,8 +422,7 @@ fn paperdoll(
                 .map(|h| h as f32)
         },
         gender,
-    )
-    .height;
+    );
     let shale = who.is_some_and(|o| o.tag.eq_ignore_ascii_case(SHALE_TAG));
     let framing = framing(apr_height, shale, appearance == TYPE_E);
     // The look point is half the subject up from the feet (`s_cameraHeightOffset` 0x00C38AF0 is 0 in the file); the camera is

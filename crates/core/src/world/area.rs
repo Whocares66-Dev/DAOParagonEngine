@@ -244,8 +244,15 @@ impl AprBaseSize {
 pub fn size_from_apr_base(cell: impl Fn(&str) -> Option<f32>, gender: i32) -> AprBaseSize {
     AprBaseSize {
         radius: cell("PerSpace").unwrap_or(PRESET_RADIUS),
-        height: cell(height_column(is_female(gender))).unwrap_or(PRESET_HEIGHT),
+        height: height_from_apr_base(cell, gender),
     }
+}
+
+/// The height `CAppearance::SizeFromAprBase` (0x00748A40) hands `SetHeight` (0x00748AC8), alone, for a reader of the
+/// appearance's +0x64 that has no use for its radius: the row's [`height_column`] of `gender` (0x00748A7C, the `GetFloat` at
+/// 0x00748AAA), a found cell whatever it holds, [`PRESET_HEIGHT`] (0x00748A5D) where `cell` finds none.
+pub fn height_from_apr_base(cell: impl Fn(&str) -> Option<f32>, gender: i32) -> f32 {
+    cell(height_column(is_female(gender))).unwrap_or(PRESET_HEIGHT)
 }
 
 /// A template's name as the files have it: a creature made from a pool is saved under the resource's name it was
@@ -811,6 +818,23 @@ mod tests {
         assert!((size.size() - (1.0f32 + 1.5 * 1.5).sqrt()).abs() < 1e-6);
         let preset = size_from_apr_base(row(&[]), 1);
         assert!((preset.size() - (1.2f32 * 1.2 + 1.8 * 1.8).sqrt()).abs() < 1e-6);
+    }
+
+    /// The height handed to `SetHeight` (0x00748AC8) is the gender's column over the 1.8 preset, the PerSpace cell having
+    /// no part in it: a reader of the height alone gets what the whole size holds.
+    #[test]
+    fn size_from_apr_base_0x00748a40_height_alone_matches_the_size() {
+        let full = row(&[("PerSpace", 0.4), ("Height", 1.75), ("Height_F", 1.55)]);
+        let no_space = row(&[("Height", 1.75), ("Height_F", 1.55)]);
+        for gender in [0, 1, FEMALE_GENDER, 3] {
+            let height = height_from_apr_base(&full, gender);
+            assert_eq!(height, size_from_apr_base(&full, gender).height, "{gender}");
+            assert_eq!(height, height_from_apr_base(&no_space, gender), "{gender}");
+        }
+        assert_eq!(height_from_apr_base(&full, FEMALE_GENDER), 1.55);
+        assert_eq!(height_from_apr_base(&full, 1), 1.75);
+        assert_eq!(height_from_apr_base(row(&[("PerSpace", 0.4)]), 1), PRESET_HEIGHT);
+        assert_eq!(height_from_apr_base(row(&[("Height", 0.0)]), 1), 0.0);
     }
 
     /// A creature the siege's pool made is saved under its resource's name, and must come back under its template's: with
