@@ -87,6 +87,33 @@ mod tests {
     }
 
     #[test]
+    fn the_default_hooks_table_is_the_ten_hooks_in_the_exes_order() {
+        // 0x0067985D..0x00679935: the +0x4 table, resized to 10, is 1, 8, 9, 4, 10, 14, 11, 15, 18, 21; a roll picks by % 10.
+        let expected = [1, 8, 9, 4, 10, 14, 11, 15, 18, 21];
+        for (roll, hook) in expected.iter().enumerate() {
+            assert_eq!(pick_target_hook(0, || roll as u32), *hook);
+            assert_eq!(pick_target_hook(1, || roll as u32 + 10), *hook);
+        }
+        assert_eq!(pick_target_hook(2, || 23), 4);
+    }
+
+    #[test]
+    fn result_3s_hooks_table_is_the_single_hook_5() {
+        // 0x0067993E..0x00679956: the +0xC table, resized to 1, holds only 5.
+        assert_eq!(pick_target_hook(3, || 0), 5);
+        assert_eq!(pick_target_hook(3, || 12345), 5);
+    }
+
+    #[test]
+    fn result_4s_hooks_table_is_5_then_6() {
+        // 0x0067995F..0x00679995: the +0x14 table, resized to 2, is 5 at index 0 and 6 at index 1.
+        assert_eq!(pick_target_hook(4, || 0), 5);
+        assert_eq!(pick_target_hook(4, || 1), 6);
+        assert_eq!(pick_target_hook(4, || 8), 5);
+        assert_eq!(pick_target_hook(4, || 9), 6);
+    }
+
+    #[test]
     fn only_the_arrows_stuck_in_a_target_go_with_it() {
         // 0x00679A00: stuck (+0x441) and that target (+0x4C0), not one loose beside it nor one stuck in another.
         let all = [
