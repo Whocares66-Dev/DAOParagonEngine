@@ -3433,6 +3433,8 @@ mod codex_flag_tests {
     /// completes its plot (`Journal::CompletePlot` at 0x00760101); one whose byte is 0 leaves it active.
     mod get_flag_ends_plot {
         use super::*;
+        use crate::vm::value::OBJECT_INVALID;
+        use crate::{Data, JournalEntry};
 
         /// A quest "quest" (type 1, no parent), its flags 0, 1 and 2 all with journal text, flag 1 alone ending the plot.
         struct Ending;
@@ -3499,7 +3501,26 @@ mod codex_flag_tests {
     /// script run as the controlled creature on the event it builds, its answer the script's integer return, not 0.
     mod run_plot_script {
         use super::*;
-        use crate::vm::commands::{GET_EVENT_CREATOR, GET_EVENT_OBJECT, OBJECT_TO_STRING};
+        use crate::Data;
+        use crate::math::Vec3;
+        use crate::vm::commands::{
+            GET_CURRENT_EVENT, GET_EVENT_CREATOR, GET_EVENT_INTEGER, GET_EVENT_OBJECT, GET_EVENT_STRING,
+            GET_EVENT_TYPE, INT_TO_STRING, OBJECT_TO_STRING, PRINT_STRING,
+        };
+        use crate::vm::events::Scripts;
+        use crate::vm::machine::{Op, Script};
+        use crate::vm::value::OBJECT_INVALID;
+        use crate::world::ObjectType;
+        use std::collections::HashMap;
+
+        /// The scripts by name.
+        struct Table(HashMap<String, Arc<Script>>);
+
+        impl Scripts for Table {
+            fn load(&mut self, name: &str) -> Option<Arc<Script>> {
+                self.0.get(name).cloned()
+            }
+        }
 
         const PROBE_GUID: &str = "0123456789ABCDEF0123456789ABCDEF";
         /// The probe plot's entry type.
@@ -3734,6 +3755,8 @@ mod codex_flag_tests {
     /// zero or no row not one (the 0 stored at 0x0075BCF6 stands).
     mod is_tutorial_type {
         use super::*;
+        use crate::Data;
+        use crate::vm::value::OBJECT_INVALID;
 
         /// IsTutorial 2: a tutorial type of a value other than 1.
         const TUTORIAL_TWO: i32 = 20;
@@ -3839,6 +3862,8 @@ mod codex_flag_tests {
     /// word n / 32 (`AND ECX,0x1f / SHL EDX,CL` and `SHR EAX,0x5`), OR'd in for TRUE (0x0075BC5E), AND'd out for FALSE (0x0075BC64).
     mod set_stored_flag {
         use super::*;
+        use crate::Data;
+        use crate::vm::value::OBJECT_INVALID;
 
         /// One plot, "words", of no script, defining every stored flag, its file's words those given.
         struct Words([u32; 4]);
