@@ -2203,6 +2203,98 @@ mod send_command_complete_tests {
     }
 }
 
+/// `CCCombatData::ClearTargetIfGone` (0x007C3490): a creature's attack target put back to none when it is gone or dead.
+#[cfg(test)]
+mod clear_target_if_gone_tests {
+    use crate::math::Vec3;
+    use crate::test_support::{creature, set_health, world};
+    use crate::world::{ObjectType, World};
+
+    /// An attacker and its target, both alive (health 5), in one area.
+    fn pair() -> (World, u32, u32) {
+        let (mut w, area) = world();
+        let a = creature(&mut w, area, 0, Vec3::ZERO);
+        let t = creature(&mut w, area, 1, Vec3::new(1.0, 0.0, 0.0));
+        set_health(&mut w, a, 5.0);
+        set_health(&mut w, t, 5.0);
+        w.get_mut(a).unwrap().creature.attack_target = Some(t);
+        (w, a, t)
+    }
+
+    fn target(w: &World, a: u32) -> Option<u32> {
+        w.get(a).unwrap().creature.attack_target
+    }
+
+    /// `GetObjectById` (0x005D5BE0) finds no object (`JZ` at 0x007C34A4): a target destroyed since is put back to none
+    /// (0x007C34B2).
+    #[test]
+    fn clear_target_if_gone_0x007c3490_clears_a_target_no_object_answers_to() {
+        let (mut w, a, t) = pair();
+        w.destroy(t);
+        w.clear_target_if_gone(a);
+        assert_eq!(target(&w, a), None);
+    }
+
+    /// `ForScript_IsDead` (0x00695300) answers 1, the health at or below 0 (0x007C34AD): the target is put back to none.
+    #[test]
+    fn clear_target_if_gone_0x007c3490_clears_a_dead_target() {
+        for health in [0.0, -3.0, 0.5] {
+            let (mut w, a, t) = pair();
+            set_health(&mut w, t, health);
+            w.clear_target_if_gone(a);
+            assert_eq!(target(&w, a), None, "health {health}");
+        }
+    }
+
+    /// A target found and alive (health above 0, truncated to at least 1) is kept (0x007C34B0 to 0x007C34B9).
+    #[test]
+    fn clear_target_if_gone_0x007c3490_keeps_a_living_target() {
+        for health in [1.0, 1.5, 50.0] {
+            let (mut w, a, t) = pair();
+            set_health(&mut w, t, health);
+            w.clear_target_if_gone(a);
+            assert_eq!(target(&w, a), Some(t), "health {health}");
+        }
+    }
+
+    /// Dead is the object's own slot 0x120 at or below 0 (0x00695302..0x0069530E), whatever its kind: a placeable target
+    /// of health 0 is cleared, one of health 10 kept.
+    #[test]
+    fn clear_target_if_gone_0x007c3490_reads_a_placeables_own_health() {
+        for (health, kept) in [(0, false), (10, true)] {
+            let (mut w, a, _) = pair();
+            let area = w.get(a).unwrap().area;
+            let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+            w.get_mut(p).unwrap().state.insert("health", health);
+            w.get_mut(a).unwrap().creature.attack_target = Some(p);
+            w.clear_target_if_gone(a);
+            assert_eq!(target(&w, a), kept.then_some(p), "health {health}");
+        }
+    }
+
+    /// No target (-1, no object) stays none: the write at 0x007C34B2 puts back what was there.
+    #[test]
+    fn clear_target_if_gone_0x007c3490_leaves_no_target_as_none() {
+        let (mut w, a, _) = pair();
+        w.get_mut(a).unwrap().creature.attack_target = None;
+        w.clear_target_if_gone(a);
+        assert_eq!(target(&w, a), None);
+    }
+
+    /// Only the creature asked about is checked: another creature's dead target stays until its own turn.
+    #[test]
+    fn clear_target_if_gone_0x007c3490_clears_only_its_own_creatures_target() {
+        let (mut w, a, t) = pair();
+        let area = w.get(a).unwrap().area;
+        let b = creature(&mut w, area, 0, Vec3::ZERO);
+        w.get_mut(b).unwrap().creature.attack_target = Some(t);
+        set_health(&mut w, t, 0.0);
+        w.clear_target_if_gone(a);
+        assert_eq!(target(&w, a), None);
+        assert_eq!(target(&w, b), Some(t));
+    }
+}
+
 /// `Commands::EndShared` (0x00746900): what every command's end does, its COMMAND_COMPLETE gated by the record's +8
 /// (`CommandData::silent`), and the creature's part.
 #[cfg(test)]
