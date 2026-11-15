@@ -1963,6 +1963,33 @@ fn set_party_picker_stage(world: &mut World, area: &str, table: &str) {
     Machine::default().run(&script, &mut functions).unwrap();
 }
 
+/// `CCModule::SetSharedCharAreaName` (0x00652370) stores the area name in the module (+0x350, `operator=` at
+/// 0x006523A3) exactly as given: case, spaces and dots kept, nothing checked.
+#[test]
+fn set_shared_char_area_name_0x00652370_stores_the_name_as_given() {
+    let mut world = World::default();
+    set_party_picker_stage(&mut world, " My_Stage.ARE ", "picker");
+    assert_eq!(world.interface.party_picker_area, " My_Stage.ARE ");
+}
+
+/// Each call overwrites the name (`operator=` at 0x006523A3, no test of the old one): the last stored wins.
+#[test]
+fn set_shared_char_area_name_0x00652370_keeps_the_last_name_stored() {
+    let mut world = World::default();
+    set_party_picker_stage(&mut world, "stage_a", "picker");
+    set_party_picker_stage(&mut world, "stage_b", "picker");
+    assert_eq!(world.interface.party_picker_area, "stage_b");
+}
+
+/// An empty name is assigned like any other (0x006523A3): the module's area name is cleared at the call.
+#[test]
+fn set_shared_char_area_name_0x00652370_stores_an_empty_name() {
+    let mut world = World::default();
+    set_party_picker_stage(&mut world, "stage_a", "picker");
+    set_party_picker_stage(&mut world, "", "picker");
+    assert_eq!(world.interface.party_picker_area, "");
+}
+
 /// `CCModule::GetPartyPicker` (0x0062EE20) answers the module's table name (+0x36C) as last stored: the default before
 /// any SetPartyPickerStage, then exactly the name `SetSharedChar2DAName` (0x006523D0) wrote, case and all, the last call
 /// winning.
