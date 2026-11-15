@@ -1334,7 +1334,7 @@ mod movement_sound_tests {
     }
 }
 
-// --- A clip's sounds (AnimBase::ReleaseClipAttachments 0x00A60260, 0x00A603C0) -------------------------------------------
+// --- A clip's sounds (AnimBase::KeepClipEventHandle 0x00A60260, ReleaseClipAttachments 0x00A603C0) -------------------------------------------
 
 /// A clip's name: its file's, without the extension.
 pub fn clip_name(file: &str) -> std::sync::Arc<str> {
@@ -1345,6 +1345,11 @@ pub fn clip_name(file: &str) -> std::sync::Arc<str> {
 /// AnimBase's +0x110, inserted at the end of the name's range by 0x00A5F570), unless the name's range already holds that
 /// handle (the walk from `_Lbound` to `_Ubound` comparing each entry's +0x28 with it, 0x00A60328), so the same sound is
 /// kept once per clip. A sound kept under another name is kept under this one too.
+///
+/// The exe's handle is the event the movement slot's instance holds (`SoundEventInstance::GetEvent`, written by
+/// `PlayMovementSoundInstance` 0x006AA940 where `Start` succeeded), so a slot that plays again the event it holds passes
+/// the handle it passed before. The app's handle is the voice a start made, new with each start: there the compare holds
+/// only for a voice handed over twice, and a slot's earlier voices stay under the name, already stopped, until the clip's release.
 ///
 /// Not ported: the null handle's early return (0x00A6028C): `PlayAnimationEventSound` (0x006B6290) passes the handle its
 /// movement slot's `PlayMovementSoundInstance` set, null where nothing started, and the app keeps only sounds that started.
@@ -1497,6 +1502,20 @@ mod clip_sound_tests {
             keep_clip_event_handle(&mut attached, &walk, h);
         }
         assert_eq!(release_clip_attachments(&mut attached, "mh_walk", 1.0), vec![3, 1, 2]);
+    }
+
+    /// 0x00A60260 after `ReleaseClipAttachments` (0x00A603C0, the erase at 0x00A6048F): the release empties the name's range,
+    /// so a handle the name held before it is kept anew (the range's emptiness at 0x00A602EC), at any clip length.
+    #[test]
+    fn keep_clip_event_handle_0x00a60260_keeps_a_handle_again_after_the_names_release() {
+        let walk = clip_name("mh_walk");
+        for length in [1.0, 0.0] {
+            let mut attached: Vec<(std::sync::Arc<str>, u32)> = Vec::new();
+            keep_clip_event_handle(&mut attached, &walk, 7);
+            release_clip_attachments(&mut attached, "mh_walk", length);
+            keep_clip_event_handle(&mut attached, &walk, 7);
+            assert_eq!(attached, vec![(walk.clone(), 7)], "length {length}");
+        }
     }
 
     /// 0x00A60260: keeping under one name leaves the other names' handles as they were.
