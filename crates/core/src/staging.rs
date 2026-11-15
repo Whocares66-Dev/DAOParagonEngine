@@ -15,6 +15,7 @@
 //! 0xB0 called as (1, 1.0, -1.0, 1) (`BeginConversation` 0x006913E0: 0x0069177E `fld [0x00ae2e00]`, 0x00691797 `fld1`,
 //! 0x0069179C `push 1`, 0x00691786 `mov edx, [eax+0xb0]`, 0x0069179E `call edx`), [`EntryStep::PlayPause`].
 
+use crate::combat::perception::distance_2d;
 use crate::math::Vec2;
 use crate::math::Vec3;
 /// A line's timer is its voice's (or cut's) length less this (`s_replyLeadSeconds`, 0x00C01810), none below 0
@@ -374,17 +375,23 @@ pub fn turn_left_at_bind(angle: f32, updates: &[f32]) -> f32 {
 
 /// The area's stage entry a line's cut stands on: of those with the line's name, the nearest to the party leader in xy, the z
 /// term zeroed (`CCArea::FindNearestNamedEntry` 0x0067CDD0, `fldz; fmul` at 0x0067CEB6). The leader is the party's +0x1E8
-/// (`SetStageByTag` 0x007D2AA0), not the hero. The first of equals.
+/// (`SetStageByTag` 0x007D2AA0), not the hero. The distance is the rounded one [`distance_2d`] measures (the squares summed
+/// on the x87 stack and stored as a float, 0x0067CEBC, `_CIsqrt` stored as a float, 0x0067CEC9), so two entries whose roots
+/// round alike are equals. An entry is taken only strictly nearer than the best so far (`test ah, 0x41` at 0x0067CEE1), the
+/// best starting at [`NO_ENTRY_YET`]: the first of equals, and none at that distance or past it.
 pub fn nearest_entry_xy(entries: &[Vec3], leader: Vec3) -> Option<usize> {
-    let far = |e: &Vec3| e.xy().distance_squared(leader.xy());
-    let mut best: Option<usize> = None;
+    let mut best = (None, NO_ENTRY_YET);
     for (i, e) in entries.iter().enumerate() {
-        if best.is_none_or(|b| far(e) < far(&entries[b])) {
-            best = Some(i);
+        let far = distance_2d(*e, leader);
+        if far < best.1 {
+            best = (Some(i), far);
         }
     }
-    best
+    best.0
 }
+
+/// The distance `FindNearestNamedEntry` starts its search from, the float at 0x00AF0D18 (0x0067CDDC): `f32::MAX`.
+const NO_ENTRY_YET: f32 = f32::MAX;
 
 /// An area's StageList entry as `CCArea::ReadAreaFields` (0x00682A70) keeps it (`CCArea.StageEntry`, 0x50 bytes at +0x6A0):
 /// its XYZPosition at +0, its XYZWOrientation's `Quaternion::GetYAxis` at +0xC (the quaternion itself is not kept), its Tag
@@ -556,6 +563,43 @@ mod tests {
             let got = set_stage_by_tag("st", false, &[entry("st", at, Vec3::Y)], Vec3::ZERO, None);
             assert!(matches!(got, Some((p, _)) if p == at));
         }
+
+        /// `FindNearestNamedEntry` 0x0067CF60: the entry handed back is the area's own, the nearest of the name among others
+        /// of other names; the stage takes that one's place and facing, not a neighbour's.
+        #[test]
+        fn the_stage_takes_the_chosen_entrys_own_place_and_facing() {
+            let west = Vec3::new(-1.0, 0.0, 0.0);
+            let entries = [
+                entry("other", Vec3::new(0.5, 0.0, 0.0), Vec3::Y),
+                entry("st", Vec3::new(5.0, 0.0, 0.0), Vec3::Y),
+                entry("other", Vec3::new(1.0, 0.0, 0.0), Vec3::Y),
+                entry("st", Vec3::new(0.0, 3.0, 7.0), west),
+            ];
+            let (at, turn) = set_stage_by_tag("st", false, &entries, Vec3::ZERO, None).unwrap();
+            assert_eq!(at, Vec3::new(0.0, 3.0, 7.0));
+            assert_eq!(turn.to_array(), exe_turn(1.0, 0.0));
+        }
+    }
+
+    /// 0x0067CEBC, 0x0067CEC9, 0x0067CEE1: the distance is the root of the float sum, rounded to a float, and only a strictly
+    /// smaller one replaces the best. The second entry's squared distance is 1 against the first's 1 + 2^-23, but both roots
+    /// round to 1, so the first is kept.
+    #[test]
+    fn entries_whose_rounded_distances_tie_keep_the_first() {
+        let y = 2f64.powf(-11.5) as f32;
+        let entries = [Vec3::new(1.0, y, 0.0), Vec3::new(1.0, 0.0, 0.0)];
+        assert_eq!(nearest_entry_xy(&entries, Vec3::ZERO), Some(0));
+        let reversed = [entries[1], entries[0]];
+        assert_eq!(nearest_entry_xy(&reversed, Vec3::ZERO), Some(0));
+    }
+
+    /// 0x0067CDDC: the best starts at the float at 0x00AF0D18; an entry that far (its rounded distance is no nearer) is
+    /// never taken, alone or before a nearer one.
+    #[test]
+    fn an_entry_no_nearer_than_the_start_is_never_taken() {
+        let far = Vec3::new(NO_ENTRY_YET, 0.0, 0.0);
+        assert_eq!(nearest_entry_xy(&[far], Vec3::ZERO), None);
+        assert_eq!(nearest_entry_xy(&[far, Vec3::X], Vec3::ZERO), Some(1));
     }
 
     fn close(a: Vec3, b: Vec3) -> bool {
