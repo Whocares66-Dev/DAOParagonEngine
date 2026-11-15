@@ -3416,6 +3416,10 @@ impl World {
     /// `ScriptBackend::ForScript_LogStoryEvent` (0x00643BF0): an element appended to the save record's story-so-far list
     /// (0x00643C2F) with the id, the play time's whole seconds (`ForScript_GetPlayTime` at 0x00643C92), the UTC time
     /// (`_time64` at 0x00643C77) and the text, as given; no dedup.
+    /// Not ported, as play cannot reach them: the exits for a save record with no story-so-far struct (`JZ` at 0x00643C02),
+    /// no list in it (0x00643C20) or no element after the append (0x00643C54), since the list here is a `Vec` that is
+    /// always there; and the play time left 0 with no client app or player (0x00643C86, 0x00643C90), which both callers
+    /// (`LOGSTORYEVENT` 0x00666DA0, the screenshot handler 0x00642050) run only in a loaded game.
     pub fn for_script_log_story_event(&mut self, id: i32, text: &str) {
         let logged_at = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
