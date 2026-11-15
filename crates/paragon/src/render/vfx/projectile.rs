@@ -179,4 +179,72 @@ mod tests {
         run(&mut ecs, STEP, 1);
         assert!(ecs.get_entity(arrow).is_err(), "gone at the fade's end");
     }
+
+    /// An arrived projectile whose stay is `timeout`, fading with AlphaFade.
+    fn arrived(ecs: &mut World, timeout: f32) -> Entity {
+        ecs.spawn(Landed {
+            timeout,
+            alpha_fade: true,
+            t: 0.0,
+            ceasing: None,
+        })
+        .id()
+    }
+
+    fn world() -> World {
+        let mut ecs = World::new();
+        ecs.insert_resource(Time::<()>::default());
+        ecs
+    }
+
+    /// `CProjectile::UpdateImpactTimer` (0x007E6C60) adds the frame's step to the timer (0x007E6C67..0x007E6C79);
+    /// a step of 0 leaves it where it was.
+    #[test]
+    fn update_impact_timer_adds_the_step_and_a_zero_step_leaves_the_timer() {
+        let mut ecs = world();
+        let arrow = arrived(&mut ecs, 1.0);
+        run(&mut ecs, STEP, 3);
+        assert_eq!(ecs.get::<Landed>(arrow).unwrap().t, 3.0 * STEP);
+        run(&mut ecs, 0.0, 50);
+        assert_eq!(ecs.get::<Landed>(arrow).unwrap().t, 3.0 * STEP);
+    }
+
+    /// Below ImpactTimeout the projectile stays and its cessation does not begin (the `JP` at 0x007E6C94).
+    #[test]
+    fn update_impact_timer_below_the_timeout_begins_no_cessation() {
+        let mut ecs = world();
+        let arrow = arrived(&mut ecs, 1.0);
+        run(&mut ecs, STEP, 15);
+        let l = ecs.get::<Landed>(arrow).unwrap();
+        assert_eq!(l.ceasing, None);
+        assert_eq!(l.t, 15.0 * STEP);
+    }
+
+    /// The timer reaching ImpactTimeout exactly begins the cessation (`FCOMPP`, `TEST AH, 0x41` at 0x007E6C8D: equal
+    /// counts), as does passing it.
+    #[test]
+    fn update_impact_timer_at_or_past_the_timeout_begins_the_cessation() {
+        let mut ecs = world();
+        let exact = arrived(&mut ecs, 1.0);
+        let past = arrived(&mut ecs, 1.0 - STEP / 2.0);
+        run(&mut ecs, STEP, 15);
+        assert_eq!(ecs.get::<Landed>(exact).unwrap().ceasing, None);
+        assert_eq!(ecs.get::<Landed>(past).unwrap().ceasing, None);
+        run(&mut ecs, STEP, 1);
+        assert_eq!(ecs.get::<Landed>(exact).unwrap().ceasing, Some(ALPHA_FADE));
+        assert_eq!(ecs.get::<Landed>(past).unwrap().ceasing, Some(ALPHA_FADE));
+    }
+
+    /// Steps of differing lengths add up: the stay ends on the frame whose running total first reaches ImpactTimeout.
+    #[test]
+    fn update_impact_timer_ends_the_stay_when_the_steps_sum_to_the_timeout() {
+        let mut ecs = world();
+        let arrow = arrived(&mut ecs, 0.25);
+        for step in [STEP, STEP / 2.0, STEP / 2.0, STEP, STEP / 2.0] {
+            run(&mut ecs, step, 1);
+            assert_eq!(ecs.get::<Landed>(arrow).unwrap().ceasing, None);
+        }
+        run(&mut ecs, STEP / 2.0, 1);
+        assert_eq!(ecs.get::<Landed>(arrow).unwrap().ceasing, Some(ALPHA_FADE));
+    }
 }
