@@ -2968,6 +2968,61 @@ mod tests {
         }
     }
 
+    /// `CCCreature::GetHealth` (0x006AB4B0): Health's (7) current through its slot +0x24 (0x006AB503), truncated toward zero
+    /// by `_ftol2_sse` (0x006AB511), not rounded.
+    #[test]
+    fn get_health_0x006ab4b0_is_healths_current_truncated() {
+        let (mut w, c) = is_dead_world();
+        for (current, expected) in [(25.9, 25), (25.0, 25), (0.4, 0), (49.5, 49)] {
+            set(&rows(), w.get_mut(c).unwrap(), crate::combat::HEALTH, CURRENT, current);
+            assert_eq!(w.health_of(c), expected, "current {current}");
+        }
+    }
+
+    /// `CCCreature::GetHealth` (0x006AB4B0): a creature whose Health current was never stored answers the current its
+    /// property holds from its row, max(Min, 0) within Max (0x00795C10): rows()'s Min 1, so alive.
+    #[test]
+    fn get_health_0x006ab4b0_of_a_current_never_set_is_the_rows_default() {
+        let mut w = World {
+            property_rows: Some(Arc::new(rows())),
+            ..Default::default()
+        };
+        let c = creature(&mut w);
+        assert_eq!(w.health_of(c), 1);
+        assert!(!w.is_dead(c));
+    }
+
+    /// `CCCreature::GetHealth` (0x006AB4B0): a set with no Health property (7 slots or fewer, 0x006AB4E7, or a null slot 7,
+    /// 0x006AB4F1) answers 0 (FLDZ at 0x006AB516), whatever was stored for it.
+    #[test]
+    fn get_health_0x006ab4b0_of_a_set_without_health_is_zero() {
+        let mut r = rows();
+        r.remove(&crate::combat::HEALTH);
+        let mut w = World {
+            property_rows: Some(Arc::new(r)),
+            ..Default::default()
+        };
+        let c = creature(&mut w);
+        let o = w.get_mut(c).unwrap();
+        o.properties.insert((crate::combat::HEALTH, BASE), 50.0);
+        o.properties.insert((crate::combat::HEALTH, CURRENT), 30.0);
+        assert_eq!(w.health_of(c), 0);
+    }
+
+    /// `CCCreature::GetHealth` (0x006AB4B0): `_ftol2_sse` (0x006AB511) truncates a negative current toward zero, so -0.5
+    /// answers 0 and -3.7 answers -3.
+    #[test]
+    fn get_health_0x006ab4b0_truncates_a_negative_current_toward_zero() {
+        let (mut w, c) = is_dead_world();
+        for (current, expected) in [(-0.5, 0), (-3.7, -3)] {
+            w.get_mut(c)
+                .unwrap()
+                .properties
+                .insert((crate::combat::HEALTH, CURRENT), current);
+            assert_eq!(w.health_of(c), expected, "current {current}");
+        }
+    }
+
     /// `CCObject::ForScript_IsDead` (0x00695300) on a waypoint: its slot +0x120 answers 1, so it is never dead.
     #[test]
     fn for_script_is_dead_0x00695300_of_a_waypoint_is_never_dead() {
