@@ -388,6 +388,97 @@ fn get_item_stat_fs_command_0x007152f0_answers_the_items_stat() {
     assert_eq!(crate::gui_fs_command_get_item_stat(&w, &data, "x 1"), None);
 }
 
+/// Creates the item `resref` in `c`'s backpack, as CreateItemOnObject does, and answers it.
+fn created(w: &mut World, data: &Tables, c: u32, resref: &str) -> u32 {
+    let made = call(
+        w,
+        data,
+        c,
+        CREATE_ITEM_ON_OBJECT,
+        &[r(resref), O(c), I(1), s(""), I(0), I(1)],
+    );
+    let [O(item)] = made[..] else { panic!("{made:?}") };
+    item
+}
+
+/// GetItemStat 0x00665670: the object is popped first (StackPopObject at 0x00665685), the stat second (StackPopInteger at
+/// 0x006656AC), and one float is pushed (StackPushFloat at 0x006656EC), whatever else is on the stack left.
+#[test]
+fn get_item_stat_0x00665670_pops_the_object_then_the_stat_and_pushes_one_float() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let boots = created(&mut w, &data, c, "boots.uti");
+    // The object on top, the stat under it, a third cell under both left as it was.
+    let (done, stack) = run_item_stat(&mut w, &data, c, &[I(42), I(1), O(boots)]);
+    assert!(done.is_ok(), "{done:?}");
+    assert_eq!(stack, [I(42), F(0.75 * 1.2)]);
+}
+
+/// Pushes `cells` in order (the last on top), runs GetItemStat with its two arguments, and answers how the run ended
+/// and the stack it left.
+fn run_item_stat(w: &mut World, data: &Tables, caller: u32, cells: &[Value]) -> (Result<(), String>, Vec<Value>) {
+    let mut ops: Vec<Op> = cells.iter().cloned().map(Op::Const).collect();
+    ops.push(Op::Action {
+        command: GET_ITEM_STAT,
+        args: 2,
+    });
+    ops.push(Op::Retn);
+    let script = Arc::new(Script::assemble("test", ops));
+    let mut machine = Machine::default();
+    machine.caller = caller;
+    let mut f = Functions::new(w);
+    f.data = Some(data);
+    let done = machine.run(&script, &mut f).map_err(|e| e.to_string());
+    (done, machine.stack().to_vec())
+}
+
+/// GetItemStat 0x00665670: for an item, `ForScript_GetItemStat` 0x00753CE0 (CALL at 0x006656D5) on it: itemstats at its
+/// base item's row in the column itemstatdefines' Label names, times its material's materialrules factor (a factor at or
+/// below 0 counts as 1); a stat its base item has no value for is 0.
+#[test]
+fn get_item_stat_0x00665670_answers_the_items_stat_with_its_material() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let boots = created(&mut w, &data, c, "boots.uti");
+    let sword = created(&mut w, &data, c, "sword.uti");
+    let shield = created(&mut w, &data, c, "shield.uti");
+    assert_eq!(
+        call(&mut w, &data, c, GET_ITEM_STAT, &[O(boots), I(1)]),
+        [F(0.75 * 1.2)]
+    );
+    assert_eq!(call(&mut w, &data, c, GET_ITEM_STAT, &[O(sword), I(2)]), [F(7.0 * 1.1)]);
+    // Leather's Defense factor is 0: the stat as it is.
+    assert_eq!(call(&mut w, &data, c, GET_ITEM_STAT, &[O(shield), I(3)]), [F(5.0)]);
+    assert_eq!(call(&mut w, &data, c, GET_ITEM_STAT, &[O(boots), I(3)]), [F(0.0)]);
+}
+
+/// GetItemStat 0x00665670: an object that is no item (GetItemById 0x005D5870 null, JZ at 0x006656CC) pushes the 0.0 stored
+/// at 0x006656C4: OBJECT_INVALID, a creature, an id no object has.
+#[test]
+fn get_item_stat_0x00665670_answers_zero_for_what_is_no_item() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let c = creature(&mut w);
+    for o in [OBJECT_INVALID, c, 0x7FFF_0000] {
+        assert_eq!(call(&mut w, &data, c, GET_ITEM_STAT, &[O(o), I(1)]), [F(0.0)], "{o:#x}");
+    }
+}
+
+/// GetItemStat 0x00665670: with no stat to pop (StackPopInteger failing, JZ at 0x006656B3) the command fails (-0x27F,
+/// 0x0066568E) and pushes no float.
+#[test]
+fn get_item_stat_0x00665670_fails_without_a_stat_and_pushes_nothing() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let boots = created(&mut w, &data, c, "boots.uti");
+    let (done, stack) = run_item_stat(&mut w, &data, c, &[O(boots)]);
+    assert!(done.is_err());
+    assert!(!stack.iter().any(|v| matches!(v, F(_))), "{stack:?}");
+}
+
 #[test]
 fn created_equipped_and_unequipped() {
     let data = Tables::new();
