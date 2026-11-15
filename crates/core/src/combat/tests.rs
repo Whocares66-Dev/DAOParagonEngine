@@ -6973,7 +6973,7 @@ fn set_ability_result_0x0065e050_not_a_creature_writes_nothing() {
     let (mut w, area) = world();
     let hero = w.hero();
     let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
-    w.get_mut(p).unwrap().current = Some(set_ability_result_use(10500, p, None, Vec3::ONE));
+    w.get_mut(p).unwrap().current = Some(set_ability_result_use(10500, p, None, Vec3::new(1.0, 1.0, 1.0)));
     assert!(call(&mut w, hero, SET_ABILITY_RESULT, &[O(p), I(4), I(2)]).is_empty());
     assert_eq!(w.get(p).unwrap().creature.cast, CastRecord::RESET);
 }
@@ -6990,7 +6990,7 @@ fn set_ability_result_0x0065e050_a_queued_command_is_not_under_way() {
     w.get_mut(c)
         .unwrap()
         .commands
-        .push_back(set_ability_result_use(10500, c, None, Vec3::ONE));
+        .push_back(set_ability_result_use(10500, c, None, Vec3::new(1.0, 1.0, 1.0)));
     assert!(call(&mut w, hero, SET_ABILITY_RESULT, &[O(c), I(4), I(2)]).is_empty());
     assert_eq!(w.get(c).unwrap().creature.cast, CastRecord::RESET);
 }
