@@ -3071,6 +3071,87 @@ mod tests {
         capture(world, None, &tree, &Default::default(), &|_, _| None).expect("capture")
     }
 
+    /// An item in no area with three properties, which `set` changes; its record as `CCItem::SaveToStruct` (0x00754020)
+    /// writes it.
+    fn item_written(set: impl FnOnce(&mut paragon_core::ItemData)) -> SavedItem {
+        let mut world = World::default();
+        let id = world.add(
+            ObjectType::Item,
+            "it",
+            "gen_im_it",
+            u32::MAX,
+            paragon_core::math::Vec3::ZERO,
+        );
+        let mut data = paragon_core::ItemData::of(&paragon_core::ItemTemplate {
+            stack: 1,
+            ..paragon_core::ItemTemplate::default()
+        });
+        data.props.properties = vec![10, 11, 12];
+        data.props.powers = vec![1, 2, 3];
+        data.props.property_effects = vec![-1, 70, -1];
+        set(&mut data);
+        world.get_mut(id).unwrap().item = Some(data);
+        item_of(&world, id, [0.0; 3]).expect("item")
+    }
+
+    /// `CCItem::SaveToStruct` (0x00754020): the object's own record comes first (CCObject::SaveToStruct 0x00697EE0, called at
+    /// 0x0075406C), so an item's changed script variable is in its record.
+    #[test]
+    fn save_to_struct_0x00754020_writes_the_objects_own_record() {
+        let mut world = World::default();
+        let id = world.add(
+            ObjectType::Item,
+            "it",
+            "gen_im_it",
+            u32::MAX,
+            paragon_core::math::Vec3::ZERO,
+        );
+        world.get_mut(id).unwrap().item = Some(paragon_core::ItemData::of(&paragon_core::ItemTemplate {
+            stack: 1,
+            ..paragon_core::ItemTemplate::default()
+        }));
+        world.get_mut(id).unwrap().locals.set_int("SET", 3);
+        let saved = item_of(&world, id, [0.0; 3]).expect("item");
+        assert_eq!(saved.vars.iter().map(|v| v.name.as_str()).collect::<Vec<_>>(), ["SET"]);
+    }
+
+    /// `CCItem::SaveToStruct` (0x00754020): ItemProperties, their powers, their effect ids and their visual ids are each
+    /// written with one entry per property (all four resized to the property count, 0x0075431B to 0x0075433E), in the list's
+    /// order (the loop 0x00754360 to 0x00754436); a property with no visual writes -1.
+    #[test]
+    fn save_to_struct_0x00754020_writes_the_property_lists_one_entry_per_property() {
+        let saved = item_written(|d| d.property_vfx.effects = vec![5]);
+        assert_eq!(saved.properties, [10, 11, 12]);
+        assert_eq!(saved.powers, [1, 2, 3]);
+        assert_eq!(saved.property_effects, [-1, 70, -1]);
+        assert_eq!(saved.property_vfx, [5, -1, -1]);
+    }
+
+    /// `CCItem::SaveToStruct` (0x00754020): the shown on-hit property (+0x6D8) and its power (+0x6DC) are written as 16233
+    /// (0x0075445E) and 16234 (0x00754481).
+    #[test]
+    fn save_to_struct_0x00754020_writes_the_shown_on_hit_visual_and_its_power() {
+        let saved = item_written(|d| {
+            d.property_vfx.current = 11;
+            d.property_vfx.power = 2;
+        });
+        assert_eq!((saved.current_vfx, saved.current_vfx_power), (Some(11), Some(2)));
+    }
+
+    /// `CCItem::SaveToStruct` (0x00754020): the heraldry field 16237 is the byte at +0x46C (MOV CL,byte ptr [EBP+0x46C] at
+    /// 0x007545A6, SetUInt8 at 0x007545BC): a heraldry past a byte writes its low byte.
+    #[test]
+    fn save_to_struct_0x00754020_writes_the_heraldry_low_byte() {
+        assert_eq!(item_written(|d| d.heraldry = 0x1_07).heraldry, Some(7));
+        assert_eq!(item_written(|d| d.heraldry = 9).heraldry, Some(9));
+    }
+
+    /// `CCItem::SaveToStruct` (0x00754020): the stack size (0x3EA) is the item's current stack (+0x5F0, 0x007540DA).
+    #[test]
+    fn save_to_struct_0x00754020_writes_the_current_stack() {
+        assert_eq!(item_written(|d| d.stack = 4).stack, 4);
+    }
+
     /// A world with the party in an area and one creature of it outside the party, which `set` changes; the creature's
     /// record as `CCCreature::SaveToStruct` (0x006B2470) writes it.
     fn written(set: impl FnOnce(&mut World, u32)) -> SavedCreature {

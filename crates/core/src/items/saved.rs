@@ -337,6 +337,50 @@ mod tests {
         assert_eq!(tag_of("alistair", "gen00fl_alistair"), "alistair");
     }
 
+    /// `CCItem::SaveToStruct` (0x00754020): with every rune slot -1 the scan (0x007541C2 to 0x007541E9) finds none and
+    /// the list is resized to 0 (0x007541EB): ItemSubitemsResRefs is written empty, not one blank per slot.
+    #[test]
+    fn save_to_struct_0x00754020_writes_no_subitems_where_every_slot_is_empty() {
+        let w = World::default();
+        assert!(saved_subitems(&w, &[OBJECT_INVALID, OBJECT_INVALID, OBJECT_INVALID]).is_empty());
+        assert!(saved_subitems(&w, &[]).is_empty());
+    }
+
+    /// `CCItem::SaveToStruct` (0x00754020): with any slot filled the list is one entry per slot (ResizeList(count) at
+    /// 0x007541FB), in slot order, each the rune's template (+0x1CC, 0x0075424A); an empty slot's entry is the blank
+    /// string, since GetItemById(-1) finds nothing (JZ at 0x00754248).
+    #[test]
+    fn save_to_struct_0x00754020_writes_one_subitem_per_slot_once_any_is_filled() {
+        let mut w = World::default();
+        let a = w.add(ObjectType::Item, "rune_a", "gen_im_rune_a", OBJECT_INVALID, Vec3::ZERO);
+        let b = w.add(ObjectType::Item, "rune_b", "gen_im_rune_b", OBJECT_INVALID, Vec3::ZERO);
+        assert_eq!(
+            saved_subitems(&w, &[OBJECT_INVALID, a, OBJECT_INVALID, b]),
+            ["", "gen_im_rune_a", "", "gen_im_rune_b"]
+        );
+    }
+
+    /// `CCItem::SaveToStruct` (0x00754020): a slot naming a rune that is gone writes the blank string (GetItemById
+    /// 0x005D5870 answers null, JZ at 0x00754248 skips the assignment), and the slot still counts as filled for the scan.
+    #[test]
+    fn save_to_struct_0x00754020_writes_a_blank_for_a_rune_that_is_gone() {
+        let w = World::default();
+        assert_eq!(
+            saved_subitems(&w, &[OBJECT_INVALID, 777]),
+            [String::new(), String::new()]
+        );
+    }
+
+    /// `CCItem::SaveToStruct` (0x00754020): ItemPropertyVFXID (1018) is resized to the property count with the others
+    /// (0x0075433E) and each entry read from +0x6CC (0x00754419), whose entries `SetPropertyVfxId` (0x007536C0) fills with -1:
+    /// a property that put no visual on writes -1, and the list is as long as the properties.
+    #[test]
+    fn save_to_struct_0x00754020_writes_one_visual_id_per_property_minus_one_for_none() {
+        assert_eq!(saved_property_vfx(&[], 3), [-1, -1, -1]);
+        assert_eq!(saved_property_vfx(&[41], 3), [41, -1, -1]);
+        assert_eq!(saved_property_vfx(&[41, 42], 2), [41, 42]);
+    }
+
     /// `CCParty::Load` (0x00637D50) reads the party's inventory with the global flag 2 set (0x00637F4A-0x00637F7A): a saved
     /// item goes into the party's pack and raises no INVENTORY_ADDED, to the party or anyone. The flag holds back the
     /// inventory events alone: the party's `OnItemAdded` still tells the pool of an item's ability.
