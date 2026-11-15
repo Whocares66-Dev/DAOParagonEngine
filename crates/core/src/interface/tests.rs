@@ -943,39 +943,66 @@ fn the_party_picker_is_asked_in_any_mode() {
     }
 }
 
-/// DoAutoSave pops nothing and leaves its request for the host, once (players.md); 0x006CB740 refuses it only around
-/// loading: an area transition queued, or the loading mode in state 2 (a saved game's load) or 3 (saving). Combat,
-/// a conversation, a cutscene, GM_DEAD and a transition's own loading (7) let it.
+/// DoAutoSave (`ScriptCommand::AUTOSAVE` 0x00660B20) with the given cells under it: the run's stack.
+fn do_auto_save(world: &mut World, under: Vec<Op>) -> Vec<Value> {
+    let mut ops = under;
+    ops.push(Op::Action {
+        command: DO_AUTO_SAVE,
+        args: 0,
+    });
+    ops.push(Op::Retn);
+    run(world, ops).1
+}
+
+/// 0x00660B20 pops nothing and pushes nothing (it answers 0, XOR EAX,EAX at 0x00660BBC): the cells under the call stay.
 #[test]
-fn do_auto_save_asks_the_host_once_and_only_away_from_a_load() {
+fn autosave_0x00660b20_pops_and_pushes_nothing() {
     let mut world = World::default();
-    let save = vec![
-        Op::Action {
-            command: DO_AUTO_SAVE,
-            args: 0,
-        },
-        Op::Retn,
-    ];
-    let (_, stack) = run(&mut world, save.clone());
-    assert!(stack.is_empty());
+    let stack = do_auto_save(&mut world, vec![int(4), s("x")]);
+    assert_eq!(stack, [Value::Int(4), Value::String(Arc::from("x"))]);
+}
+
+/// Each call sends one SaveGameMessage of kind 1 (0x00660B85) through Messages::Send (0x00660BA3): the host takes one
+/// autosave request per call, and none is left once taken.
+#[test]
+fn autosave_0x00660b20_asks_the_host_once_per_call() {
+    let mut world = World::default();
+    assert!(!crate::take_autosave(&mut world));
+    do_auto_save(&mut world, vec![]);
     assert!(crate::take_autosave(&mut world));
     assert!(!crate::take_autosave(&mut world));
+    do_auto_save(&mut world, vec![]);
+    assert!(crate::take_autosave(&mut world));
+}
+
+/// The proxy asks the mode controller at once (0x006CB740), which refuses no mode but loading's states 2 and 3: combat,
+/// a conversation, a cutscene, GM_DEAD and a transition's own loading (7) all let it.
+#[test]
+fn autosave_0x00660b20_is_taken_in_every_mode_away_from_a_load() {
+    let mut world = World::default();
     for mode in [GameMode::Combat, GameMode::Dead, GameMode::Dialog, GameMode::Cutscene] {
         world.switch_mode(mode, true);
-        let _ = run(&mut world, save.clone());
+        do_auto_save(&mut world, vec![]);
         assert!(crate::take_autosave(&mut world), "mode {mode:?}");
     }
     world.begin_loading(7);
-    let _ = run(&mut world, save.clone());
+    do_auto_save(&mut world, vec![]);
     assert!(crate::take_autosave(&mut world));
+}
+
+/// 0x006CB740 refuses the save with a switch to loading queued (an area transition asked for, not begun) and in the
+/// loading mode's state 2 (a saved game's load) or 3 (saving): no autosave is asked for.
+#[test]
+fn autosave_0x00660b20_is_refused_around_a_load() {
+    let mut world = World::default();
     for kind in [2, 3] {
         world.begin_loading(kind);
-        let _ = run(&mut world, save.clone());
+        do_auto_save(&mut world, vec![]);
         assert!(!crate::take_autosave(&mut world), "loading state {kind}");
     }
     world.switch_mode(GameMode::Explore, true);
     world.area_transition = Some(("a".into(), "w".into()));
-    let _ = run(&mut world, save);
+    do_auto_save(&mut world, vec![]);
     assert!(!crate::take_autosave(&mut world));
 }
 
