@@ -1395,6 +1395,64 @@ mod tests {
         assert_eq!(find("|PlayHit", "Left", 0), -1);
     }
 
+    /// FindSubString 0x00650550 under a marker int: the whole stack after it.
+    fn find_stack(s_: &str, sub: &str, start: i32) -> Vec<Value> {
+        run(vec![
+            Op::Const(Value::Int(9)),
+            Op::Const(Value::Int(start)),
+            s(sub),
+            s(s_),
+            Op::Action {
+                command: FIND_SUB_STRING,
+                args: 3,
+            },
+            Op::Retn,
+        ])
+    }
+
+    /// The string searched is popped first (0x006505A7), the one sought second (0x006505DF), the start third
+    /// (0x006505F9): swapped, "abc" would be sought in "ab" and not found.
+    #[test]
+    fn find_sub_string_0x00650550_pops_the_string_then_the_sought_then_the_start() {
+        assert_eq!(find_stack("abc", "ab", 0), [Value::Int(9), Value::Int(0)]);
+        assert_eq!(find_stack("xab", "ab", 1), [Value::Int(9), Value::Int(1)]);
+    }
+
+    /// One int is pushed (0x0065061C), found or not; the strings and the start are consumed and the marker stays.
+    #[test]
+    fn find_sub_string_0x00650550_pushes_only_the_index() {
+        assert_eq!(find_stack("abc", "c", 0), [Value::Int(9), Value::Int(2)]);
+        assert_eq!(find_stack("abc", "x", 0), [Value::Int(9), Value::Int(-1)]);
+        assert_eq!(find_stack("abc", "a", -1), [Value::Int(9), Value::Int(-1)]);
+    }
+
+    /// A failed pop of the string (0x006505B2), the one sought (0x006505E6) or the start (0x00650604) fails the command,
+    /// which pushes no int.
+    #[test]
+    fn find_sub_string_0x00650550_fails_on_a_failed_pop_and_pushes_nothing() {
+        for cells in [
+            vec![Op::Const(Value::Int(0)), s("b"), Op::Const(Value::Float(1.0))],
+            vec![Op::Const(Value::Int(0)), Op::Const(Value::Float(1.0)), s("abc")],
+            vec![Op::Const(Value::Float(0.0)), s("b"), s("abc")],
+            vec![s("b"), s("abc")],
+        ] {
+            let ints_in = cells.iter().filter(|op| matches!(op, Op::Const(Value::Int(_)))).count();
+            let mut ops = cells;
+            ops.push(Op::Action {
+                command: FIND_SUB_STRING,
+                args: 3,
+            });
+            ops.push(Op::Retn);
+            let mut world = World::default();
+            let script = Arc::new(Script::assemble("test", ops));
+            let mut machine = Machine::default();
+            assert!(machine.run(&script, &mut Functions::new(&mut world)).is_err());
+            let ints_out = machine.stack().iter().filter(|v| matches!(v, Value::Int(_))).count();
+            assert!(ints_out <= ints_in, "{:?}", machine.stack());
+            assert!(!machine.stack().contains(&Value::Int(1)), "{:?}", machine.stack());
+        }
+    }
+
     /// StringUpperCase run as a script runs it (COMMAND_STRINGUPPERCASE 0x0064FE30, its rule 0x004C38E0).
     fn upper(s_: &str) -> Value {
         match &run(vec![
