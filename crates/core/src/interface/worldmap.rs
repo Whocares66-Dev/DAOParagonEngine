@@ -3689,6 +3689,113 @@ mod tests {
         );
     }
 
+    /// A loaded map of resource name `name`, tag `tag` and parent `parent`, with one pin of tag `pin`.
+    fn loaded(name: &str, tag: &str, parent: &str, pin: &str) -> MapDef {
+        MapDef {
+            name: name.into(),
+            parent: parent.into(),
+            ..fixture_map(tag, vec![fixture_pin(pin, "area")])
+        }
+    }
+
+    /// The merged maps' tags, each with its pins' tags.
+    fn merged(maps: Vec<MapDef>) -> Vec<(String, Vec<String>)> {
+        merge_loaded_maps(maps)
+            .into_iter()
+            .map(|m| (m.tag, m.pins.into_iter().map(|p| p.tag).collect()))
+            .collect()
+    }
+
+    fn entry(tag: &str, pins: &[&str]) -> (String, Vec<String>) {
+        (tag.into(), pins.iter().map(|p| p.to_string()).collect())
+    }
+
+    /// `WorldMap::FindLoadedMapByName` 0x00700F50: the parent (with ".map" put after it) finds the map of that resource
+    /// name (+0x150), which takes the child's pins.
+    #[test]
+    fn find_loaded_map_by_name_0x00700f50_finds_the_map_of_the_resource_name() {
+        let got = merged(vec![
+            loaded("base.map", "wm_base", "", "p_base"),
+            loaded("add.map", "wm_add", "base", "p_add"),
+        ]);
+        assert_eq!(got, [entry("wm_base", &["p_base", "p_add"])]);
+    }
+
+    /// 0x004C0A50 (called at 0x00700F98): the name is compared without case.
+    #[test]
+    fn find_loaded_map_by_name_0x00700f50_ignores_case() {
+        let got = merged(vec![
+            loaded("base.map", "wm_base", "", "p_base"),
+            loaded("add.map", "wm_add", "BaSe", "p_add"),
+        ]);
+        assert_eq!(got, [entry("wm_base", &["p_base", "p_add"])]);
+    }
+
+    /// 0x004C0A57: names of different lengths never match; a prefix of a resource name, or one it is a prefix of, finds no map.
+    #[test]
+    fn find_loaded_map_by_name_0x00700f50_needs_the_whole_name() {
+        let got = merged(vec![
+            loaded("base.map2", "wm_long", "", "p_long"),
+            loaded("bas.map", "wm_short", "", "p_short"),
+            loaded("add.map", "wm_add", "base", "p_add"),
+        ]);
+        assert_eq!(
+            got,
+            [
+                entry("wm_long", &["p_long"]),
+                entry("wm_short", &["p_short"]),
+                entry("wm_add", &["p_add"]),
+            ]
+        );
+    }
+
+    /// 0x00700F9F: the loop stops at the first match; of two maps of one resource name the first takes the pins.
+    #[test]
+    fn find_loaded_map_by_name_0x00700f50_gives_the_first_of_two() {
+        let got = merged(vec![
+            loaded("base.map", "wm_one", "", "p_one"),
+            loaded("BASE.map", "wm_two", "", "p_two"),
+            loaded("add.map", "wm_add", "base", "p_add"),
+        ]);
+        assert_eq!(got, [entry("wm_one", &["p_one", "p_add"]), entry("wm_two", &["p_two"])]);
+    }
+
+    /// 0x00700FD3: no map of the name gives null, and the child stays a map of its own.
+    #[test]
+    fn find_loaded_map_by_name_0x00700f50_gives_none_for_a_name_not_loaded() {
+        let got = merged(vec![
+            loaded("base.map", "wm_base", "", "p_base"),
+            loaded("add.map", "wm_add", "missing", "p_add"),
+        ]);
+        assert_eq!(got, [entry("wm_base", &["p_base"]), entry("wm_add", &["p_add"])]);
+        assert!(merged(Vec::new()).is_empty());
+    }
+
+    /// 0x007015EC: MergeLoadedMaps takes a merged child out of the list before going on, so a later map whose parent is that
+    /// child does not find it (0x00700F50 searches the list as it stands) and stays a map of its own.
+    #[test]
+    fn find_loaded_map_by_name_0x00700f50_does_not_find_a_map_already_merged() {
+        let got = merged(vec![
+            loaded("base.map", "wm_base", "", "p_base"),
+            loaded("mid.map", "wm_mid", "base", "p_mid"),
+            loaded("leaf.map", "wm_leaf", "mid", "p_leaf"),
+        ]);
+        assert_eq!(
+            got,
+            [entry("wm_base", &["p_base", "p_mid"]), entry("wm_leaf", &["p_leaf"])]
+        );
+    }
+
+    /// 0x00700F91: the resource name (+0x150) is compared, not the tag: a parent that is a map's tag finds nothing.
+    #[test]
+    fn find_loaded_map_by_name_0x00700f50_compares_the_resource_name_not_the_tag() {
+        let got = merged(vec![
+            loaded("base_res.map", "wm_base", "", "p_base"),
+            loaded("add.map", "wm_add", "wm_base", "p_add"),
+        ]);
+        assert_eq!(got, [entry("wm_base", &["p_base"]), entry("wm_add", &["p_add"])]);
+    }
+
     /// `WorldMap::FindMapByName` 0x00700EB0: the map whose tag (+0xA8) is the name.
     #[test]
     fn find_map_by_name_0x00700eb0_gives_the_map_of_the_tag() {
