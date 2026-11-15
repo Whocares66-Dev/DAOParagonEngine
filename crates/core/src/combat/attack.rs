@@ -7448,4 +7448,70 @@ mod sight_tests {
             Vec3::new(2.0, 4.0, 6.0)
         );
     }
+
+    /// `CCPlaceable::GetStrikePoint` (0x0074D580): with no model (0x0074D5AF, 0x0074D5B9) the host has no nodes for the
+    /// placeable, and its position (+0x120..+0x128, copied at 0x0074D586..0x0074D5A4) is the point.
+    #[test]
+    fn get_strike_point_0x0074d580_without_a_model_is_the_position() {
+        let (mut w, area) = world();
+        let lever = w.add(ObjectType::Placeable, "lever", "lever", area, Vec3::new(3.0, -2.0, 0.5));
+        assert_eq!(placeable_strike_point(w.get(lever).unwrap()), Vec3::new(3.0, -2.0, 0.5));
+    }
+
+    /// `CCPlaceable::GetStrikePoint` (0x0074D580): a model with nodes but none for crust hook 1 (slot 0x7C with 1 at 0x0074D5C2
+    /// returns null, the `JZ` at 0x0074D5C6 taken) keeps the placeable's position.
+    #[test]
+    fn get_strike_point_0x0074d580_without_a_hook_one_node_is_the_position() {
+        let (mut w, area) = world();
+        let lever = w.add(ObjectType::Placeable, "lever", "lever", area, Vec3::new(3.0, -2.0, 0.5));
+        w.get_mut(lever).unwrap().creature.crust_nodes =
+            vec![(0, Vec3::new(9.0, 9.0, 9.0)), (2, Vec3::new(7.0, 7.0, 7.0))];
+        assert_eq!(placeable_strike_point(w.get(lever).unwrap()), Vec3::new(3.0, -2.0, 0.5));
+    }
+
+    /// `CCPlaceable::GetStrikePoint` (0x0074D580): a node for crust hook 1 puts the point at its world place (slot 0x10 of
+    /// (0,0,0,1), 0x0074D5C8..0x0074D5E8), written over the position by `NormalizedW` at 0x0074D5F1: it replaces the position, it
+    /// is not added to it.
+    #[test]
+    fn get_strike_point_0x0074d580_is_the_hook_one_node_in_place_of_the_position() {
+        let (mut w, area) = world();
+        let lever = w.add(ObjectType::Placeable, "lever", "lever", area, Vec3::new(3.0, -2.0, 0.5));
+        w.get_mut(lever).unwrap().creature.crust_nodes = vec![(1, Vec3::new(4.0, 1.0, 2.0))];
+        assert_eq!(placeable_strike_point(w.get(lever).unwrap()), Vec3::new(4.0, 1.0, 2.0));
+    }
+
+    /// `CCPlaceable::GetStrikePoint` (0x0074D580): `FindCrustHookNode(1)` (slot 0x7C at 0x0074D5C2) answers the first node of hook
+    /// 1 in the model's order; another hook's nodes, before or after it, and a later hook 1 node, are not taken.
+    #[test]
+    fn get_strike_point_0x0074d580_takes_the_first_hook_one_node() {
+        let (mut w, area) = world();
+        let lever = w.add(ObjectType::Placeable, "lever", "lever", area, Vec3::new(3.0, -2.0, 0.5));
+        w.get_mut(lever).unwrap().creature.crust_nodes = vec![
+            (4, Vec3::new(9.0, 9.0, 9.0)),
+            (1, Vec3::new(4.0, 1.0, 2.0)),
+            (1, Vec3::new(5.0, 5.0, 5.0)),
+            (0, Vec3::new(6.0, 6.0, 6.0)),
+        ];
+        assert_eq!(placeable_strike_point(w.get(lever).unwrap()), Vec3::new(4.0, 1.0, 2.0));
+    }
+
+    /// `CCPlaceable::GetStrikePoint` (0x0074D580) → `Vector4f::NormalizedW` (0x00452EF0, `NormalizeW` 0x004D4650): the node's
+    /// place is divided through by its w; a w of 0 (the 0.0 at 0x00B190A4) is taken as 1, leaving the point as it is.
+    #[test]
+    fn get_strike_point_0x0074d580_divides_the_node_by_its_w() {
+        let at = Vec3::new(1.0, 1.0, 1.0);
+        assert_eq!(
+            doors::aim_point(at, Some([2.0, 4.0, 6.0, 2.0])),
+            Vec3::new(1.0, 2.0, 3.0)
+        );
+        assert_eq!(
+            doors::aim_point(at, Some([2.0, 4.0, 6.0, 1.0])),
+            Vec3::new(2.0, 4.0, 6.0)
+        );
+        assert_eq!(
+            doors::aim_point(at, Some([2.0, 4.0, 6.0, 0.0])),
+            Vec3::new(2.0, 4.0, 6.0)
+        );
+        assert_eq!(doors::aim_point(at, None), at);
+    }
 }
