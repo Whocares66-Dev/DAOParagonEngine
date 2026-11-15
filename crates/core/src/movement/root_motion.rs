@@ -703,6 +703,32 @@ mod tests {
         assert!(place.x < 0.0 && place.y.abs() < 1e-4, "{place:?}");
     }
 
+    /// `RootMotion::Update` (0x00A65ED0, `FIDIV` at 0x00A65F4C): the eases' share is the frame's ms as given over the time left
+    /// after the step, not the rate-scaled step: at half rate, 50 ms with the time gone to 25 of 100 is two thirds of the way.
+    #[test]
+    fn root_motion_update_0x00a65ed0_eases_by_the_frames_ms_not_the_step() {
+        let target = Vec3::new(3.0, 0.0, 0.0);
+        let mut lunge: RootMotion<Straight> = RootMotion::lunge(Vec3::ZERO, Vec3::Y, target, 100, 0.5);
+        let place = lunge.update(50).expect("a step").place.expect("a place");
+        assert!(near(place, Vec3::new(2.0, 0.0, 0.0)), "{place:?}");
+    }
+
+    /// `RootMotion::Update` (0x00A65ED0): the place is eased (0x00A65F6B-0x00A65FFB) before the clip's pose is taken from it
+    /// (`GetRootTranslation` at 0x00A66151), so a frame's pose is the clip's translation from this frame's eased place.
+    #[test]
+    fn root_motion_update_0x00a65ed0_takes_the_pose_from_the_place_eased_this_frame() {
+        let target = Vec3::new(2.0, 0.0, 0.0);
+        let mut motion =
+            RootMotion::start(walking(), Vec3::ZERO, Vec3::Y, 1.0, 1.0, 1.0).placed(Some(target), None, 2 * FRAME_MS);
+        let pose = motion.update(FRAME_MS).expect("a step");
+        // The share is 33 / (66 - 33): the whole way, then the clip's 33 ms along +y.
+        let walked = ms_seconds(FRAME_MS);
+        assert!(
+            near(pose.place.expect("a place"), Vec3::new(2.0, walked, 0.0)),
+            "{pose:?}"
+        );
+    }
+
     /// Fixture: a held clip's row, and its `AnimName` as the Animations table gives it (padded, as `LoadAnimNames` trims).
     const TURN_ROW: i32 = 59;
     const TURN_NAME: &str = "turnr90";

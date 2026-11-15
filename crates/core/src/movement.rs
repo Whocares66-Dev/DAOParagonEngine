@@ -838,14 +838,27 @@ pub fn search_block(chosen: bool, repath: bool) -> SearchBlock {
     }
 }
 
-/// One update's lerp of a place toward its target (`RootMotion::Update` 0x00A65ED0): while the time is before the end, the
-/// share of what is left that this step's `ms` is of the time left, at most 1.
+/// The distance left under which `RootMotion::Update` (0x00A65ED0) leaves the place where it is: the float 1e-6 at
+/// 0x00B59720, compared with the magnitude at 0x00A65F92 (and with the turn left at 0x00A66072).
+pub const ROOT_EASE_EPSILON: f32 = 1e-6;
+
+/// One update's lerp of a place toward its target (`RootMotion::Update` 0x00A65ED0 with the place flag +0x68): while the
+/// time is before the end, the share of what is left that this step's `ms` is of the time left, at most 1 (0x00A65F4C-
+/// 0x00A65F67). The distance left is `Vector3::Magnitude` (0x00451990) of the target less the place; at or under
+/// [`ROOT_EASE_EPSILON`] (or NaN: `TEST AH, 5` / `JP` at 0x00A65FA1) the place stays, else it goes along the difference's
+/// `Vector3::Normalized` (0x00451A30) by the distance times the share (0x00A65FB5-0x00A65FFB). A difference whose squared
+/// length is 1e-6 or less normalizes to (1, 0, 0), so a place within a millimetre of its target is stepped along +x.
 pub fn lerp_toward(from: Vec3, target: Vec3, ms: i32, time_ms: i32, end_ms: i32) -> Vec3 {
     if time_ms >= end_ms {
         return from;
     }
     let share = (ms as f32 / (end_ms - time_ms) as f32).min(1.0);
-    from + (target - from) * share
+    let left = target - from;
+    let distance = left.length();
+    if distance.is_nan() || distance <= ROOT_EASE_EPSILON {
+        return from;
+    }
+    from + left.normalized() * (distance * share)
 }
 
 /// The same for the turn (`RootMotion::Update` 0x00A65ED0 with the yaw flag +0x69): the root motion's orientation `from`
@@ -2656,7 +2669,8 @@ mod tests {
         // A step of 17 ms with 341 ms left covers a twentieth of the way; the last step, all that is left.
         let p = lerp_toward(from, target, 17, 17, 341);
         assert!((p.x - 3.0 * 17.0 / 324.0).abs() < 1e-5, "{p:?}");
-        assert_eq!(lerp_toward(from, target, 400, 17, 341), target);
+        let last = lerp_toward(from, target, 400, 17, 341);
+        assert!(last.distance(target) < 1e-5, "a share capped at 1: {last:?}");
         // Past the end it holds.
         assert_eq!(
             lerp_toward(Vec3::new(1.0, 0.0, 0.0), target, 17, 341, 341),
@@ -2669,6 +2683,25 @@ mod tests {
             at = lerp_toward(at, target, 17, ms, 341);
         }
         assert!((at.x - target.x).abs() < 1e-4, "{at:?}");
+    }
+
+    /// `RootMotion::Update` (0x00A65ED0, 0x00A65F92-0x00A65FA4): a place at or within [`ROOT_EASE_EPSILON`] of its target is
+    /// left where it is, whatever the share.
+    #[test]
+    fn root_motion_update_0x00a65ed0_leaves_a_place_on_its_target() {
+        let from = Vec3::new(1.0, 2.0, 0.0);
+        let target = from + Vec3::new(ROOT_EASE_EPSILON / 2.0, 0.0, 0.0);
+        assert_eq!(lerp_toward(from, target, 100, 0, 100), from);
+    }
+
+    /// `RootMotion::Update` (0x00A65ED0, 0x00A65FB0): the place goes along `Vector3::Normalized` (0x00451A30) of what is left,
+    /// which is (1, 0, 0) for a squared length of 1e-6 or less: half a millimetre short along +y, the whole share steps it half
+    /// a millimetre along +x.
+    #[test]
+    fn root_motion_update_0x00a65ed0_steps_a_place_within_a_millimetre_along_x() {
+        let target = Vec3::new(0.0, 0.0005, 0.0);
+        let p = lerp_toward(Vec3::ZERO, target, 100, 0, 100);
+        assert!((p.x - 0.0005).abs() < 1e-8 && p.y == 0.0 && p.z == 0.0, "{p:?}");
     }
 
     #[test]
