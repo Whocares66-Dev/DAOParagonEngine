@@ -6465,6 +6465,166 @@ mod get_m2da_rows_tests {
         assert_eq!(stack, [Value::Int(7)]);
     }
 
+    /// A host of two plots, each found by its GUID or its resref exactly (`PlotManager::FindPlot` 0x0075E850): "GUIDX"
+    /// (plt_x) whose flag 1's journal text is strref 10, holding `text`, flag 2 with no text and flag 3 a strref the table
+    /// lacks; and "GUIDY" (plt_y) whose flag 1's text, strref 20, is "<summary>y</summary>".
+    struct Plots {
+        text: String,
+    }
+
+    impl Data for Plots {
+        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+            None
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+        fn string(&self, id: i32) -> Option<String> {
+            match id {
+                10 => Some(self.text.clone()),
+                20 => Some("<summary>y</summary>".into()),
+                _ => None,
+            }
+        }
+        fn plot(&self, plot: &str) -> Option<Arc<crate::PlotData>> {
+            let flag = |id: i32, journal: u32| crate::PlotFlagData {
+                id,
+                journal,
+                ..crate::PlotFlagData::default()
+            };
+            let (guid, resref, flags) = match plot {
+                "GUIDX" | "plt_x" => ("GUIDX", "plt_x", vec![flag(1, 10), flag(2, u32::MAX), flag(3, 99)]),
+                "GUIDY" | "plt_y" => ("GUIDY", "plt_y", vec![flag(1, 20)]),
+                _ => return None,
+            };
+            Some(Arc::new(crate::PlotData {
+                guid: guid.into(),
+                resref: resref.into(),
+                flags,
+                ..crate::PlotData::default()
+            }))
+        }
+    }
+
+    /// GetPlotSummary(`args`) run over `7` as a script calls it, the arguments pushed last first, flag 10's text `text`:
+    /// whether the run succeeded, and the stack it leaves.
+    fn get_plot_summary_run(text: &str, args: &[Value]) -> (bool, Vec<Value>) {
+        let (mut w, _) = world();
+        let host = Plots { text: text.into() };
+        let mut ops = vec![Op::Const(Value::Int(7))];
+        ops.extend(args.iter().rev().cloned().map(Op::Const));
+        ops.push(Op::Action {
+            command: crate::script_commands::GET_PLOT_SUMMARY,
+            args: 2,
+        });
+        ops.push(Op::Retn);
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        machine.caller = w.hero();
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&host);
+        let ok = machine.run(&script, &mut f).is_ok();
+        (ok, machine.stack().to_vec())
+    }
+
+    /// GetPlotSummary of plt_x's flag 1 whose text is `text`: the string it answers.
+    fn plot_summary_of(text: &str) -> String {
+        let (ok, stack) = get_plot_summary_run(text, &[Value::String(Arc::from("plt_x")), Value::Int(1)]);
+        assert!(ok);
+        match &stack[..] {
+            [Value::Int(7), Value::String(s)] => s.to_string(),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// 0x0066425F: substr from the open tag's end (open + 9, the size at 0x00C34B78) for close - (open + 9) units.
+    #[test]
+    fn get_plot_summary_0x006640b0_answers_the_text_between_the_tags() {
+        assert_eq!(plot_summary_of("Intro <summary>The gist.</summary> more"), "The gist.");
+    }
+
+    /// 0x00664246 and 0x0066424A: either tag missing pushes L"" (0x006642C3).
+    #[test]
+    fn get_plot_summary_0x006640b0_a_missing_tag_answers_empty() {
+        for text in ["no tags", "<summary>unclosed", "unopened</summary>", ""] {
+            assert_eq!(plot_summary_of(text), "", "{text:?}");
+        }
+    }
+
+    /// 0x00664256: a close tag before the open one wraps the unsigned count, which substr clamps: the rest after the open tag.
+    #[test]
+    fn get_plot_summary_0x006640b0_a_close_tag_first_answers_the_rest_after_the_open_tag() {
+        assert_eq!(plot_summary_of("a</summary> x <summary>abc"), "abc");
+    }
+
+    /// 0x00664256: the tags back to back give a count of 0.
+    #[test]
+    fn get_plot_summary_0x006640b0_adjacent_tags_answer_empty() {
+        assert_eq!(plot_summary_of("x<summary></summary>y"), "");
+    }
+
+    /// 0x0066422A and 0x0066423C: both finds start at 0, so the first pair is cut and a later one is not read.
+    #[test]
+    fn get_plot_summary_0x006640b0_the_first_tags_are_the_ones_cut() {
+        assert_eq!(plot_summary_of("<summary>one</summary><summary>two</summary>"), "one");
+        assert_eq!(plot_summary_of("<summary>a<summary>b</summary>"), "a<summary>b");
+    }
+
+    /// 0x0075F520 leaves the default LocString, and `LocString::GetText` (0x004D1EB0) gives "": no plot, no such flag, a flag
+    /// with no journal text, or a strref the table lacks answers "".
+    #[test]
+    fn get_plot_summary_0x006640b0_no_text_answers_empty() {
+        for (plot, flag) in [("plt_none", 1), ("plt_x", 4), ("plt_x", 2), ("plt_x", 3)] {
+            let (ok, stack) = get_plot_summary_run(
+                "<summary>s</summary>",
+                &[Value::String(Arc::from(plot)), Value::Int(flag)],
+            );
+            assert!(ok);
+            assert_eq!(stack, [Value::Int(7), Value::String(Arc::from(""))], "{plot} {flag}");
+        }
+    }
+
+    /// `FindPlot` (0x0075E850): the plot is found by its GUID or its resref, and the flag's text is that plot's own.
+    #[test]
+    fn get_plot_summary_0x006640b0_finds_the_plot_by_guid_or_resref() {
+        let text = "<summary>x</summary>";
+        for (plot, want) in [("GUIDX", "x"), ("plt_x", "x"), ("GUIDY", "y"), ("plt_y", "y")] {
+            let (ok, stack) = get_plot_summary_run(text, &[Value::String(Arc::from(plot)), Value::Int(1)]);
+            assert!(ok);
+            assert_eq!(stack, [Value::Int(7), Value::String(Arc::from(want))], "{plot}");
+        }
+    }
+
+    /// 0x00664100 then 0x00664132: the plot string is popped first, then the flag; one string pushed. An int on top fails the
+    /// string pop and the call (0xFFFFFD81 at 0x0066411D).
+    #[test]
+    fn get_plot_summary_0x006640b0_pops_the_plot_then_the_flag_and_pushes_one_string() {
+        let (ok, stack) = get_plot_summary_run(
+            "<summary>s</summary>",
+            &[Value::String(Arc::from("plt_x")), Value::Int(1)],
+        );
+        assert!(ok);
+        assert_eq!(stack, [Value::Int(7), Value::String(Arc::from("s"))]);
+        let (ok, _) = get_plot_summary_run(
+            "<summary>s</summary>",
+            &[Value::Int(1), Value::String(Arc::from("plt_x"))],
+        );
+        assert!(!ok);
+    }
+
+    /// `std::wstring::find` and `substr` (0x004C0F70, 0x004C3250) count UTF-16 units: text outside ASCII, before and inside
+    /// the tags, is cut at the tags all the same.
+    #[test]
+    fn get_plot_summary_0x006640b0_keeps_text_outside_ascii_whole() {
+        assert_eq!(
+            plot_summary_of("Ära 😀 <summary>Zwölf 😀 Ölfässer</summary> é"),
+            "Zwölf 😀 Ölfässer"
+        );
+    }
+
     /// 0x00663E9D then 0x00663EBC: the object is popped first, then the integer; either pop failing is the error
     /// 0xFFFFFD81 (0x00663EA6), so the arguments the other way round fail the call and set nothing.
     #[test]
