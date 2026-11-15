@@ -5423,8 +5423,8 @@ mod tests {
         assert_eq!(property_kind(&w, HEROIC_FIRST + 2), PROPERTY_TYPE_DEPLETABLE);
     }
 
-    /// 0x0066C7DB to 0x0066C800, `JC 0x0066C862` at 0x0066C806: a heroic id past the heroic set answers 0; the party set is
-    /// not read, however many party properties there are.
+    /// 0x0066C7DB to 0x0066C800, `JC 0x0066C862` at 0x0066C806: a heroic id past the heroic set answers 0, the id below
+    /// 2000 jumping to the return of 0 before the party branch at 0x0066C808, however many party properties there are.
     #[test]
     fn get_creature_property_type_0x0066c770_answers_0_past_the_heroic_set_without_reading_the_party_set() {
         let mut w = World::default();

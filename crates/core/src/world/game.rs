@@ -2118,7 +2118,7 @@ mod tests {
         let line = format!("[{SCRIPT_LOG_CHANNEL}] hello");
         for channel in [0, 1, 5, SCRIPT_LOG_CHANNEL, -1] {
             let (_, _, log) = log_trace(Value::Int(channel), text("hello"), Value::Object(OBJECT_INVALID));
-            assert_eq!(log, [line.clone()], "channel {channel}");
+            assert_eq!(log, std::slice::from_ref(&line), "channel {channel}");
         }
     }
 
