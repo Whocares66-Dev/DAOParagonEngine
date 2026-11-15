@@ -207,9 +207,9 @@ pub fn add_events(events: &[ClipEvent], clip: &mut AnimationClip) {
     }
 }
 
-/// Each event 38 handed to its object (`CCObject::OnAnimEventVFXInstant` 0x00696DE0, `Functions::anim_event_vfx_instant`): the
-/// model's level of detail is the one its band draws (`Lod::IsModelLevelAtMost2`); the effect goes to the world's instant
-/// visuals, which render/vfx plays.
+/// Each event 38 handed to its object (`CCObject::OnAnimEventVFXInstant` 0x00696DE0, `Functions::anim_event_vfx_instant`,
+/// which reads the model's level from the world, `World::model_levels`); the effect goes to the world's instant visuals,
+/// which render/vfx plays.
 fn vfx_instants(
     mut events: MessageReader<VfxInstant>,
     install: Option<Res<crate::world::level::Install>>,
@@ -224,9 +224,8 @@ fn vfx_instants(
         let Ok(object) = objects.get(event.entity).map(|o| o.0) else {
             continue;
         };
-        let lod = paragon_core::model_node::lod_of_band(paragon_core::band(&world.0, object));
         crate::scripting::install_data::with_install_data(&mut world.0, &install.0, |f| {
-            f.anim_event_vfx_instant(object, &event.text, lod <= 2)
+            f.anim_event_vfx_instant(object, &event.text)
         });
     }
 }

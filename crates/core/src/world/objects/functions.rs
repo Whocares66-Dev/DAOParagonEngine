@@ -166,16 +166,22 @@ pub(super) fn get_plot_summary(text: &str) -> &str {
     })
 }
 
+/// The last model level of detail `Lod::IsModelLevelAtMost2` (0x007C4990) lets through: `CMP EAX, 0x2` at 0x007C499F, `SETLE`
+/// at 0x007C49A2 (signed, so no model's -1 is in).
+pub const VFX_INSTANT_LAST_MODEL_LEVEL: i32 = 2;
+
 impl Functions<'_> {
     /// `CCObject::OnAnimEventVFXInstant` (0x00696DE0), the animation event 38 "VFXInstant" of a clip: the event's string is
     /// the visual effect's row (`ForScript_StringToInt`, 0x004C0950, `wcstol` with base 0); a row of 0, or a model whose
-    /// level of detail is above 2 (`Lod::IsModelLevelAtMost2` 0x007C4990, the model's level below 3: the host's, `model_level_at_most_2`), does nothing. Else an
-    /// instant type-4 effect (duration type 1, int 0 the row, duration 0) with the object as its creator is added to the
-    /// object's effects holder (`SEffectsHolder::AddEffect`, 0x007A1920): an instant visual is never kept, so it goes to the
-    /// host to play once (`World::instant_visuals`). The host calls this where its clip raises the event.
-    pub fn anim_event_vfx_instant(&mut self, object: u32, text: &str, model_level_at_most_2: bool) {
+    /// level of detail is above 2 (`Lod::IsModelLevelAtMost2` 0x007C4990: the object's slot 0x64 on its +0x70 interface,
+    /// `GetModelLodLevel` 0x00695DE0, [`World::get_model_lod_level`], at most [`VFX_INSTANT_LAST_MODEL_LEVEL`]; no model's
+    /// -1 passes), does nothing. Else an instant type-4 effect (duration type 1, int 0 the row, duration 0) with the object
+    /// as its creator is added to the object's effects holder (`SEffectsHolder::AddEffect` 0x007A1A20, the holder's
+    /// 0x007A1920): an instant visual is never kept, so it goes to the host to play once (`World::instant_visuals`). The
+    /// host calls this where its clip raises the event.
+    pub fn anim_event_vfx_instant(&mut self, object: u32, text: &str) {
         let row = crate::vm::strings::wcstol(text);
-        if row == 0 || !model_level_at_most_2 {
+        if row == 0 || self.world.get_model_lod_level(object) > VFX_INSTANT_LAST_MODEL_LEVEL {
             return;
         }
         // 0x00696E9D `SetCreatorFromObjectId` (0x0079F410): an area of effect stands for its own creator.
@@ -2424,9 +2430,87 @@ mod tests {
             creator: owner,
             ..AoeData::default()
         });
-        Functions::new(&mut w).anim_event_vfx_instant(aoe, "7", true);
+        Functions::new(&mut w).anim_event_vfx_instant(aoe, "7");
         assert_eq!(w.instant_visuals.len(), 1);
         assert_eq!(w.instant_visuals[0].1.creator, owner);
+    }
+
+    /// 0x004C0950 (`wcstol` base 0) and the JZ at 0x00696E39: the row is the string's number as wcstol reads it (hex
+    /// included); a row of 0, text not a number among them, adds nothing.
+    #[test]
+    fn on_anim_event_vfx_instant_0x00696de0_reads_the_row_as_wcstol_and_skips_0() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        for text in ["0", "", "none"] {
+            Functions::new(&mut w).anim_event_vfx_instant(c, text);
+        }
+        assert!(w.instant_visuals.is_empty());
+        Functions::new(&mut w).anim_event_vfx_instant(c, "0x10");
+        Functions::new(&mut w).anim_event_vfx_instant(c, "12abc");
+        let rows: Vec<&[i32]> = w.instant_visuals.iter().map(|(_, e)| e.ints.as_slice()).collect();
+        assert_eq!(rows, [&[16][..], &[12][..]]);
+    }
+
+    /// `Lod::IsModelLevelAtMost2` (0x007C4990, JZ at 0x00696E4A): a model drawn above level 2 gets nothing; level 2 passes.
+    #[test]
+    fn on_anim_event_vfx_instant_0x00696de0_skips_a_model_above_level_2() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        w.model_levels.insert(c, super::VFX_INSTANT_LAST_MODEL_LEVEL + 1);
+        Functions::new(&mut w).anim_event_vfx_instant(c, "5");
+        assert!(w.instant_visuals.is_empty());
+        w.model_levels.insert(c, super::VFX_INSTANT_LAST_MODEL_LEVEL);
+        Functions::new(&mut w).anim_event_vfx_instant(c, "5");
+        assert_eq!(w.instant_visuals.len(), 1);
+    }
+
+    /// `SETLE` at 0x007C49A2 is signed: an object with no model (`GetModelLodLevel`'s -1) passes and gets its effect.
+    #[test]
+    fn on_anim_event_vfx_instant_0x00696de0_passes_an_object_with_no_model() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        w.model_levels.remove(&c);
+        assert_eq!(w.get_model_lod_level(c), crate::world::NO_MODEL_LEVEL);
+        Functions::new(&mut w).anim_event_vfx_instant(c, "5");
+        assert_eq!(w.instant_visuals.len(), 1);
+    }
+
+    /// 0x00696E67, 0x00696E80, 0x00696E87, 0x00696E8F: a type-4 effect, duration type 1 (instant), duration 0, int 0 the row.
+    #[test]
+    fn on_anim_event_vfx_instant_0x00696de0_makes_an_instant_visual_effect_of_the_row() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        Functions::new(&mut w).anim_event_vfx_instant(c, "1514");
+        let (target, e) = &w.instant_visuals[0];
+        assert_eq!(*target, c);
+        assert_eq!(e.kind, crate::effects::TYPE_VISUAL_EFFECT);
+        assert_eq!(e.duration_type, crate::effects::DURATION_INSTANT);
+        assert_eq!(e.duration, 0.0);
+        assert_eq!(e.ints, [1514]);
+    }
+
+    /// 0x00696E9D: the creator is the object itself where it is no area of effect.
+    #[test]
+    fn on_anim_event_vfx_instant_0x00696de0_makes_the_object_its_creator() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        Functions::new(&mut w).anim_event_vfx_instant(c, "3");
+        assert_eq!(w.instant_visuals[0].1.creator, c);
+    }
+
+    /// `AddEffect` 0x007A1A20 on the object's own holder: the visual is played once on it and, instant, not kept after the
+    /// holder's next age (0x007A0B10).
+    #[test]
+    fn on_anim_event_vfx_instant_0x00696de0_adds_to_the_objects_holder_and_keeps_nothing() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        let other = creature(&mut w, area, 0, Vec3::ZERO);
+        Functions::new(&mut w).anim_event_vfx_instant(c, "3");
+        assert_eq!(w.instant_visuals.len(), 1);
+        assert_eq!(w.instant_visuals[0].0, c);
+        crate::effects::expire_effects(&mut Functions::new(&mut w));
+        assert!(w.get(c).unwrap().effects.is_empty());
+        assert!(w.get(other).unwrap().effects.is_empty());
     }
 
     // `CCObject::QueueJumpToLocation` (0x0073D080): a JumpToLocation built from its arguments, queued through

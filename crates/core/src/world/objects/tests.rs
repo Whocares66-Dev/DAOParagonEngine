@@ -5271,18 +5271,20 @@ fn ccobject_destructor_0x0069a140_removes_the_object_from_the_object_array() {
 }
 
 /// The animation event "VFXInstant" (`CCObject::OnAnimEventVFXInstant` 0x00696DE0) plays a visual effect once, the row in the
-/// event's string, and keeps none on the object; a row of 0 and a model of low detail (the host says) play nothing.
+/// event's string, and keeps none on the object; a row of 0 and a model drawn above level 2 play nothing.
 #[test]
 fn a_vfx_instant_event_plays_its_row_once_and_keeps_nothing() {
     let mut world = World::default();
     let area = area_with(&mut world);
     let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+    world.model_levels.insert(c, 3);
     {
         let mut f = Functions::new(&mut world);
-        f.anim_event_vfx_instant(c, "0", true);
-        f.anim_event_vfx_instant(c, "1514", false);
+        f.anim_event_vfx_instant(c, "0");
+        f.anim_event_vfx_instant(c, "1514");
         assert!(f.world.instant_visuals.is_empty());
-        f.anim_event_vfx_instant(c, "1514", true);
+        f.world.model_levels.insert(c, 0);
+        f.anim_event_vfx_instant(c, "1514");
     }
     assert_eq!(world.instant_visuals.len(), 1);
     let (target, e) = &world.instant_visuals[0];
