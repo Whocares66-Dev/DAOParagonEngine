@@ -8448,6 +8448,150 @@ mod get_m2da_rows_tests {
         assert_eq!(team_members(&mut w, 4, ObjectType::Creature), [b, c, a]);
     }
 
+    /// GETTEAM (0x0066E570) run by the hero over `cells` (the first on top) with `args` arguments: the script's answer and
+    /// the stack it leaves.
+    fn get_team(w: &mut World, cells: &[Value], args: u8) -> Result<Vec<Value>, String> {
+        let mut ops: Vec<Op> = cells.iter().rev().cloned().map(Op::Const).collect();
+        ops.push(Op::Action {
+            command: crate::script_commands::GET_TEAM,
+            args,
+        });
+        ops.push(Op::Retn);
+        let script = Arc::new(Script::assemble("get_team", ops));
+        let mut machine = Machine::default();
+        machine.caller = w.hero();
+        machine
+            .run(&script, &mut Functions::new(w))
+            .map_err(|e| e.to_string())?;
+        Ok(machine.stack().to_vec())
+    }
+
+    /// The array of `ids` as GETTEAM pushes it.
+    fn objects(ids: &[u32]) -> Value {
+        Value::Array(super::OBJECTS, ids.iter().map(|&o| Value::Object(o)).collect())
+    }
+
+    /// 0x0066E5C9-0x0066E5D6: with one argument only the team is popped, the type staying the creature's (6, 0x0066E5CE):
+    /// the cell beneath stays and a placeable of the team is not listed.
+    #[test]
+    fn get_team_0x0066e570_one_argument_pops_the_team_alone_and_lists_creatures() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        join_team(&mut w, p, 7);
+        join_team(&mut w, c, 7);
+        let got = get_team(&mut w, &[Value::Int(7), Value::Int(99)], 1).unwrap();
+        assert_eq!(got, [Value::Int(99), objects(&[c])]);
+    }
+
+    /// 0x0066E5EC-0x0066E610: a popped mask is its highest set bit's type, floor(log2) + 1; the lower bits are not read.
+    #[test]
+    fn get_team_0x0066e570_a_combined_mask_asks_for_its_highest_type() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        join_team(&mut w, c, 7);
+        join_team(&mut w, p, 7);
+        let (creature_bit, placeable_bit) = (ObjectType::Creature.bit(), ObjectType::Placeable.bit());
+        let (high, low) = if placeable_bit > creature_bit { (p, c) } else { (c, p) };
+        let both = creature_bit | placeable_bit;
+        assert_eq!(
+            get_team(&mut w, &[Value::Int(7), Value::Int(both)], 2).unwrap(),
+            [objects(&[high])]
+        );
+        let low_bit = creature_bit.min(placeable_bit);
+        assert_eq!(
+            get_team(&mut w, &[Value::Int(7), Value::Int(low_bit | 1)], 2).unwrap(),
+            [objects(&[low])]
+        );
+    }
+
+    /// 0x0066E5F0-0x0066E608: the log of 0 or of a negative mask truncates to INT_MIN, a type nothing has: empty.
+    #[test]
+    fn get_team_0x0066e570_a_mask_of_zero_or_less_lists_nothing() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        join_team(&mut w, c, 7);
+        for mask in [0, -1, i32::MIN] {
+            assert_eq!(
+                get_team(&mut w, &[Value::Int(7), Value::Int(mask)], 2).unwrap(),
+                [objects(&[])],
+                "{mask}"
+            );
+        }
+    }
+
+    /// 0x0066E618: team -1 is not looked up: the empty array, though an object never given a team holds -1.
+    #[test]
+    fn get_team_0x0066e570_team_minus_one_lists_nothing() {
+        let (mut w, area) = world();
+        let _never_joined = creature(&mut w, area, 0, Vec3::ZERO);
+        let creature_bit = ObjectType::Creature.bit();
+        assert_eq!(
+            get_team(&mut w, &[Value::Int(-1), Value::Int(creature_bit)], 2).unwrap(),
+            [objects(&[])]
+        );
+        assert_eq!(get_team(&mut w, &[Value::Int(-1)], 1).unwrap(), [objects(&[])]);
+    }
+
+    /// 0x0066E631: the area searched is the module's current one, the controlled creature's, not the caller's: moving the
+    /// controlled creature moves the list with it.
+    #[test]
+    fn get_team_0x0066e570_lists_the_current_areas_team() {
+        let (mut w, area) = world();
+        let other = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
+        let here = creature(&mut w, area, 0, Vec3::ZERO);
+        let there = creature(&mut w, other, 0, Vec3::ZERO);
+        join_team(&mut w, here, 7);
+        join_team(&mut w, there, 7);
+        let controlled = crate::party::controlled(&w);
+        assert_eq!(crate::party::selection::current_area(&w), Some(area));
+        assert_eq!(team_members(&mut w, 7, ObjectType::Creature), [here]);
+        w.get_mut(controlled).unwrap().area = other;
+        assert_eq!(crate::party::selection::current_area(&w), Some(other));
+        assert_eq!(team_members(&mut w, 7, ObjectType::Creature), [there]);
+    }
+
+    /// `CCArea::GetTeam` (0x0066E3D0, called at 0x0066E646) answers the join order, copied as it is (0x0066E66E).
+    #[test]
+    fn get_team_0x0066e570_keeps_the_join_order() {
+        let (mut w, area) = world();
+        let [a, b, c] = [0, 1, 2].map(|_| creature(&mut w, area, 0, Vec3::ZERO));
+        for o in [b, c, a] {
+            join_team(&mut w, o, 5);
+        }
+        assert_eq!(get_team(&mut w, &[Value::Int(5)], 1).unwrap(), [objects(&[b, c, a])]);
+    }
+
+    /// 0x0066E6A3, 0x0066E6BD: one object array is pushed on every path, the empty one where nothing is found.
+    #[test]
+    fn get_team_0x0066e570_pushes_one_object_array() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        join_team(&mut w, c, 7);
+        for cells in [
+            vec![Value::Int(7)],
+            vec![Value::Int(8)],
+            vec![Value::Int(-1)],
+            vec![Value::Int(7), Value::Int(0)],
+        ] {
+            let args = cells.len() as u8;
+            let got = get_team(&mut w, &cells, args).unwrap();
+            assert!(
+                matches!(got.as_slice(), [Value::Array(super::OBJECTS, _)]),
+                "{cells:?}: {got:?}"
+            );
+        }
+    }
+
+    /// 0x0066E5AF, 0x0066E5EA: a team or a type that is not an int fails the command (-639) and pushes nothing.
+    #[test]
+    fn get_team_0x0066e570_fails_without_ints() {
+        let (mut w, _) = world();
+        assert!(get_team(&mut w, &[Value::Float(7.0)], 1).is_err());
+        assert!(get_team(&mut w, &[Value::Int(7), Value::Float(32.0)], 2).is_err());
+    }
+
     /// `CCArea::AddObjectToTeam` (0x00687980): the map is the one for the object's type byte (+0x14, MOVZX at 0x006879B4,
     /// `GetTeamMapForType` 0x006863C0): a placeable joining team 4 is not added to the creatures' team 4.
     #[test]
