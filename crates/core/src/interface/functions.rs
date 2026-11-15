@@ -2398,6 +2398,124 @@ mod tests {
         assert_eq!(stack, [I(5)]);
     }
 
+    /// `command` run with `args` arguments over the cells `cells` (the last on top) in the world `w`: the run's result and
+    /// the stack it leaves.
+    fn run_in(w: &mut crate::World, command: u16, args: u8, cells: &[Value]) -> (Result<(), String>, Vec<Value>) {
+        use crate::{Functions, Machine, Op, Script};
+        use std::sync::Arc;
+        let mut ops: Vec<Op> = cells.iter().cloned().map(Op::Const).collect();
+        ops.push(Op::Action { command, args });
+        ops.push(Op::Retn);
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        let result = machine.run(&script, &mut Functions::new(w)).map_err(|e| e.to_string());
+        (result, machine.stack().to_vec())
+    }
+
+    /// A world whose hero (the controlled creature) stands in an area, and a waypoint there with a map note (+0x440) and
+    /// MapNoteEnabled (+0x444) as given.
+    fn pin_world(enabled: i32) -> (crate::World, u32) {
+        use crate::ObjectType;
+        use crate::math::Vec3;
+        let mut w = crate::World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let hero = w.hero();
+        w.get_mut(hero).unwrap().area = area;
+        let pin = w.add(ObjectType::Waypoint, "wp", "wp", area, Vec3::ZERO);
+        let o = w.get_mut(pin).unwrap();
+        o.state.insert("has_map_note", 1);
+        o.state.insert("map_note_enabled", enabled);
+        (w, pin)
+    }
+
+    /// SetMapPinState (0x0065ED90): StackPopObject (0x0065EDA6), then StackPopInteger (0x0065EDC4); either failing returns
+    /// -639 (0x0065EDAF) with the waypoint untouched.
+    #[test]
+    fn set_map_pin_state_0x0065ed90_fails_the_script_on_a_bad_pop() {
+        use crate::script_commands::SET_MAP_PIN_STATE;
+        let (mut w, pin) = pin_world(0);
+        for cells in [
+            vec![],
+            vec![I(1)],
+            vec![I(1), I(1)],
+            vec![Value::Object(pin)],
+            vec![Value::Float(1.0), Value::Object(pin)],
+            vec![Value::String("1".into()), Value::Object(pin)],
+        ] {
+            assert!(run_in(&mut w, SET_MAP_PIN_STATE, 2, &cells).0.is_err());
+            assert_eq!(w.get(pin).unwrap().state.get("map_note_enabled"), Some(&0));
+        }
+    }
+
+    /// `SETNZ CL` at 0x0065EDE6 into +0x444 (0x007C4934): any non-zero as 1, 0 as 0, so the note turns off as well as on.
+    #[test]
+    fn set_map_pin_state_0x0065ed90_stores_the_flag_as_a_bool() {
+        use crate::script_commands::{GET_MAP_PIN_STATE, SET_MAP_PIN_STATE};
+        let (mut w, pin) = pin_world(0);
+        for (flag, stored) in [(5, 1), (0, 0), (-1, 1), (1, 1), (0, 0)] {
+            assert!(
+                run_in(&mut w, SET_MAP_PIN_STATE, 2, &[I(flag), Value::Object(pin)])
+                    .0
+                    .is_ok()
+            );
+            assert_eq!(w.get(pin).unwrap().state.get("map_note_enabled"), Some(&stored));
+            assert_eq!(
+                run_in(&mut w, GET_MAP_PIN_STATE, 1, &[Value::Object(pin)]).1,
+                [I(stored)]
+            );
+        }
+    }
+
+    /// `UpdateMapNoteList` (CALL 0x007C4370 at 0x007C493A): a noted waypoint in the controlled area joins the list as it is
+    /// enabled and leaves it as it is disabled.
+    #[test]
+    fn set_map_pin_state_0x0065ed90_updates_the_map_note_list() {
+        use crate::panels::map::update_map_note_list;
+        use crate::script_commands::SET_MAP_PIN_STATE;
+        let (mut w, pin) = pin_world(0);
+        assert!(!update_map_note_list(&w, pin));
+        run_in(&mut w, SET_MAP_PIN_STATE, 2, &[I(1), Value::Object(pin)])
+            .0
+            .unwrap();
+        assert!(update_map_note_list(&w, pin));
+        run_in(&mut w, SET_MAP_PIN_STATE, 2, &[I(0), Value::Object(pin)])
+            .0
+            .unwrap();
+        assert!(!update_map_note_list(&w, pin));
+    }
+
+    /// GetWayPointById (0x005D5C60) null, `JZ` at 0x0065EDDF to the `XOR EAX,EAX` at 0x0065EDF1: anything not a waypoint,
+    /// or no object, is untouched and the command answers 0.
+    #[test]
+    fn set_map_pin_state_0x0065ed90_leaves_anything_not_a_waypoint() {
+        use crate::ObjectType;
+        use crate::math::Vec3;
+        use crate::script_commands::SET_MAP_PIN_STATE;
+        let mut w = crate::World::default();
+        let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
+        let p = w.add(ObjectType::Placeable, "p", "p", w.module(), Vec3::ZERO);
+        for o in [c, p, crate::OBJECT_INVALID] {
+            assert!(
+                run_in(&mut w, SET_MAP_PIN_STATE, 2, &[I(1), Value::Object(o)])
+                    .0
+                    .is_ok()
+            );
+        }
+        for o in [c, p] {
+            assert!(!w.get(o).unwrap().state.contains_key("map_note_enabled"));
+        }
+    }
+
+    /// `XOR EAX,EAX` at 0x0065EDF1: 0, nothing pushed, the cell beneath the two arguments untouched.
+    #[test]
+    fn set_map_pin_state_0x0065ed90_pops_its_two_arguments_alone() {
+        use crate::script_commands::SET_MAP_PIN_STATE;
+        let (mut w, pin) = pin_world(0);
+        let (result, stack) = run_in(&mut w, SET_MAP_PIN_STATE, 2, &[I(9), I(1), Value::Object(pin)]);
+        assert!(result.is_ok());
+        assert_eq!(stack, [I(9)]);
+    }
+
     /// The option is read afresh at each call (0x0065E52C): a change between two calls shows in the second.
     #[test]
     fn get_auto_pause_combat_status_0x0065e520_follows_the_option() {
