@@ -7327,30 +7327,49 @@ fn a_saved_items_heraldry_byte_is_restored_where_the_save_has_it() {
     assert_eq!(f.world.get(id).unwrap().item.as_ref().unwrap().heraldry, 3);
 }
 
-/// `CItem::GetInventorySize` (0x00A66570): bitm_base's InvSlotWidth and InvSlotHeight, -1 for what the row lacks.
-#[test]
-fn get_inventory_size_reads_the_base_items_width_and_height_with_minus_one_defaults() {
-    /// Fixture: a base item with a size, one with a width only, and one the table lacks.
-    const SIZED: i32 = 301;
-    /// Fixture: a base item whose row has a width and no height.
-    const WIDTH_ONLY: i32 = 302;
-    /// Fixture: a base item the table lacks.
-    const ABSENT: i32 = 303;
-    /// Fixture: a width.
-    const WIDTH: i32 = 2;
-    /// Fixture: a height.
-    const HEIGHT: i32 = 3;
+/// bitm_base (table 6) holding the given (row, column, value) cells, nothing else.
+fn inventory_sizes(cells: &[(i32, &str, i32)]) -> Tables {
     let mut data = Tables::new();
-    for (row, column, value) in [
-        (SIZED, "invslotwidth", WIDTH),
-        (SIZED, "invslotheight", HEIGHT),
-        (WIDTH_ONLY, "invslotwidth", WIDTH),
-    ] {
-        data.ints.insert((BITM_BASE, column.into(), row), value);
+    for (row, column, value) in cells {
+        data.ints.insert((BITM_BASE, column.to_string(), *row), *value);
     }
-    assert_eq!(get_inventory_size(&data, SIZED), [WIDTH, HEIGHT]);
-    assert_eq!(get_inventory_size(&data, WIDTH_ONLY), [WIDTH, -1]);
-    assert_eq!(get_inventory_size(&data, ABSENT), [-1, -1]);
+    data
+}
+
+/// `CItem::GetInventorySize` (0x00A66570): the width is bitm_base's InvSlotWidth (0xABC4B477, 0x00A66593) at the base item's
+/// row, not another row's.
+#[test]
+fn get_inventory_size_0x00a66570_width_is_the_rows_inv_slot_width() {
+    let data = inventory_sizes(&[
+        (301, "invslotwidth", 2),
+        (301, "invslotheight", 3),
+        (302, "invslotwidth", 1),
+    ]);
+    assert_eq!(get_inventory_size(&data, 301)[0], 2);
+    assert_eq!(get_inventory_size(&data, 302)[0], 1);
+}
+
+/// `CItem::GetInventorySize` (0x00A66570): the height is bitm_base's InvSlotHeight (0xDC0F6A8A, 0x00A665A5) at the base
+/// item's row, not the width nor another row's.
+#[test]
+fn get_inventory_size_0x00a66570_height_is_the_rows_inv_slot_height() {
+    let data = inventory_sizes(&[
+        (301, "invslotwidth", 2),
+        (301, "invslotheight", 3),
+        (302, "invslotheight", 1),
+    ]);
+    assert_eq!(get_inventory_size(&data, 301), [2, 3]);
+    assert_eq!(get_inventory_size(&data, 302)[1], 1);
+}
+
+/// `CItem::GetInventorySize` (0x00A66570): both start at -1 (0x00A66579, 0x00A66582) and `CRules::GetInt` (0x00A2CCC0)
+/// writes only a cell it finds, so each missing cell is -1 on its own and a row the table lacks is [-1, -1].
+#[test]
+fn get_inventory_size_0x00a66570_each_missing_cell_is_minus_one_independently() {
+    let data = inventory_sizes(&[(302, "invslotwidth", 2), (304, "invslotheight", 3)]);
+    assert_eq!(get_inventory_size(&data, 302), [2, -1]);
+    assert_eq!(get_inventory_size(&data, 304), [-1, 3]);
+    assert_eq!(get_inventory_size(&data, 303), [-1, -1]);
 }
 
 /// `CCItem::AddProperty` (0x00756800): after the property is stored, the item's holder is told through its slot 0x28 (the
