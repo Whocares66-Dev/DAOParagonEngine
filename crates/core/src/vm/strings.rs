@@ -528,6 +528,55 @@ mod tests {
         Op::Const(text(t))
     }
 
+    /// ObjectToString 0x0064F890 of one object cell: the string it pushes.
+    fn object_to_string(id: u32) -> Value {
+        let act = Op::Action {
+            command: OBJECT_TO_STRING,
+            args: 1,
+        };
+        run(vec![Op::Const(Value::Object(id)), act, Op::Retn]).pop().unwrap()
+    }
+
+    /// ObjectToString 0x0064F890 formats the raw id with "%d" (0x00AEA900) and does not look the object up: an id that
+    /// names no object in the world is formatted all the same.
+    #[test]
+    fn object_to_string_formats_the_raw_id_without_a_lookup() {
+        assert_eq!(object_to_string(12345), text("12345"));
+        assert_eq!(object_to_string(0x7F00_0001), text("2130706433"));
+    }
+
+    /// "%d" reads the id as signed: OBJECT_INVALID is "-1", and an id with its top bit set is negative.
+    #[test]
+    fn object_to_string_reads_the_id_as_a_signed_int() {
+        assert_eq!(object_to_string(OBJECT_INVALID), text("-1"));
+        assert_eq!(object_to_string(0x8000_0000), text("-2147483648"));
+        assert_eq!(object_to_string(0xFFFF_FFFE), text("-2"));
+    }
+
+    /// Plain decimal: no padding, sign or prefix for an id below 0x80000000.
+    #[test]
+    fn object_to_string_is_plain_decimal() {
+        assert_eq!(object_to_string(0), text("0"));
+        assert_eq!(object_to_string(7), text("7"));
+        assert_eq!(object_to_string(0x7FFF_FFFF), text("2147483647"));
+    }
+
+    /// A cell that is not an object fails StackPopObject 0x00A2F6D0, and the command with it (-639): no string is pushed.
+    #[test]
+    fn object_to_string_fails_without_an_object_and_pushes_nothing() {
+        for cell in [Value::Int(5), Value::Float(5.0)] {
+            let mut world = World::default();
+            let act = Op::Action {
+                command: OBJECT_TO_STRING,
+                args: 1,
+            };
+            let script = Arc::new(Script::assemble("test", vec![Op::Const(cell), act, Op::Retn]));
+            let mut machine = Machine::default();
+            assert!(machine.run(&script, &mut Functions::new(&mut world)).is_err());
+            assert!(!machine.stack().iter().any(|v| matches!(v, Value::String(_))));
+        }
+    }
+
     /// `atol` (0x008E53AC, `strtol` base 10), as `ListTacticItems` 0x00714770 reads its argument: blanks, a sign,
     /// decimal digits as far as they go, the rest ignored; no digits is 0. Base 10: no hex or octal prefix.
     #[test]
