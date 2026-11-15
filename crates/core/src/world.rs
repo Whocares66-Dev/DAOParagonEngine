@@ -5035,6 +5035,79 @@ mod id_pool_tests {
 mod tests {
     use super::*;
 
+    /// An object of `kind` at x made in no area, then put in `area` by `AddToObjectLists` (0x00682450).
+    fn joined(w: &mut World, kind: ObjectType, x: f32, area: u32) -> u32 {
+        let id = w.add(kind, "o", "o", OBJECT_INVALID, Vec3::new(x, 0.0, 0.0));
+        add_to_object_lists(w, id, area);
+        id
+    }
+
+    /// The area's x-sorted list (+0x690) of the ids given, in its order.
+    fn by_x(w: &World, area: u32, ids: &[u32]) -> Vec<u32> {
+        crate::world::creature::area_by_x(w, area)
+            .into_iter()
+            .filter(|id| ids.contains(id))
+            .collect()
+    }
+
+    /// FindObjectIndexByX (0x0067CD00) and InsertAt at 0x006824C4: an object added goes in before the first one whose x is
+    /// not below its own.
+    #[test]
+    fn add_to_object_lists_0x00682450_inserts_by_x() {
+        let (mut w, area) = crate::test_support::world();
+        let a = joined(&mut w, ObjectType::Placeable, 1.0, area);
+        let c = joined(&mut w, ObjectType::Placeable, 3.0, area);
+        let b = joined(&mut w, ObjectType::Placeable, 2.0, area);
+        assert_eq!(w.get(b).unwrap().area, area);
+        assert_eq!(by_x(&w, area, &[a, b, c]), [a, b, c]);
+    }
+
+    /// The lower bound of 0x0067CD00: of equal x, the one added last comes first.
+    #[test]
+    fn add_to_object_lists_0x00682450_puts_the_latest_first_among_equal_x() {
+        let (mut w, area) = crate::test_support::world();
+        let first = joined(&mut w, ObjectType::Placeable, 2.0, area);
+        let second = joined(&mut w, ObjectType::Creature, 2.0, area);
+        let third = joined(&mut w, ObjectType::Placeable, 2.0, area);
+        assert_eq!(by_x(&w, area, &[first, second, third]), [third, second, first]);
+    }
+
+    /// FindObjectIndexByX answering none, push_back at 0x006824DB: an x above every listed one goes at the end.
+    #[test]
+    fn add_to_object_lists_0x00682450_pushes_the_greatest_x_at_the_end() {
+        let (mut w, area) = crate::test_support::world();
+        let a = joined(&mut w, ObjectType::Placeable, 1.0, area);
+        let b = joined(&mut w, ObjectType::Placeable, 5.0, area);
+        let far = joined(&mut w, ObjectType::Placeable, 50.0, area);
+        assert_eq!(by_x(&w, area, &[a, b, far]), [a, b, far]);
+    }
+
+    /// AddToMobileObjectList (0x00682420, at 0x00682483): a creature goes at the end of the area's creature list, which
+    /// GetCreaturesInAOE walks, whatever its x.
+    #[test]
+    fn add_to_object_lists_0x00682450_appends_a_creature_to_the_areas_creatures() {
+        let (mut w, area) = crate::test_support::world();
+        let aoe = w.add(ObjectType::AreaOfEffect, "aoe", "aoe", area, Vec3::ZERO);
+        w.get_mut(aoe).unwrap().aoe = Some(crate::AoeData::default());
+        let early = joined(&mut w, ObjectType::Creature, 9.0, area);
+        let late = joined(&mut w, ObjectType::Creature, 1.0, area);
+        for c in [early, late] {
+            w.get_mut(c).unwrap().creature.regions.push(aoe);
+        }
+        assert_eq!(crate::combat::aoe::creatures_in(&w, aoe), [early, late]);
+    }
+
+    /// The switch at 0x00682470 falls through to 0x00682492 for every type: a placeable, a waypoint and a creature all join
+    /// the x-sorted list.
+    #[test]
+    fn add_to_object_lists_0x00682450_lists_every_type_by_x() {
+        let (mut w, area) = crate::test_support::world();
+        let wp = joined(&mut w, ObjectType::Waypoint, 3.0, area);
+        let p = joined(&mut w, ObjectType::Placeable, 1.0, area);
+        let c = joined(&mut w, ObjectType::Creature, 2.0, area);
+        assert_eq!(by_x(&w, area, &[wp, p, c]), [p, c, wp]);
+    }
+
     /// `CCParty::CCParty` 0x0063A8A6: a new party runs (+0x4A8 = 1).
     #[test]
     fn ccparty_0x0063a3c0_a_new_party_runs() {
