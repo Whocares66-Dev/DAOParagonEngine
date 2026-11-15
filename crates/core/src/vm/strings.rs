@@ -1245,6 +1245,77 @@ mod tests {
         assert_eq!(stack, [text("abcd")]);
     }
 
+    /// InsertString 0x006502B0 run as a script runs it, the position pushed first, then the string, the destination on
+    /// top, under a marker int: the whole stack after it.
+    fn insert_string_stack(dest: &str, t: &str, at: i32) -> Vec<Value> {
+        run(vec![
+            Op::Const(Value::Int(9)),
+            Op::Const(Value::Int(at)),
+            s(t),
+            s(dest),
+            Op::Action {
+                command: INSERT_STRING,
+                args: 3,
+            },
+            Op::Retn,
+        ])
+    }
+
+    /// One string is pushed, the destination after the insert (0x0065037E); the inserted string and the position are
+    /// consumed, and the marker below is left as it was.
+    #[test]
+    fn insert_string_0x006502b0_pushes_only_the_destination() {
+        assert_eq!(insert_string_stack("ae", "bcd", 1), [Value::Int(9), text("abcde")]);
+        assert_eq!(insert_string_stack("ab", "cd", 2), [Value::Int(9), text("abcd")]);
+    }
+
+    /// Past the end, or at a negative position (unsigned, JA at 0x004C25D7), the command still succeeds and pushes the
+    /// destination unchanged.
+    #[test]
+    fn insert_string_0x006502b0_past_the_end_succeeds_with_the_destination() {
+        assert_eq!(insert_string_stack("ab", "cd", 3), [Value::Int(9), text("ab")]);
+        assert_eq!(insert_string_stack("ab", "cd", -1), [Value::Int(9), text("ab")]);
+    }
+
+    /// InsertString over the given cells, expected to fail: the stack it left.
+    fn insert_string_failing(cells: Vec<Op>) -> Vec<Value> {
+        let mut ops = cells;
+        ops.push(Op::Action {
+            command: INSERT_STRING,
+            args: 3,
+        });
+        ops.push(Op::Retn);
+        let mut world = World::default();
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        assert!(machine.run(&script, &mut Functions::new(&mut world)).is_err());
+        machine.stack().to_vec()
+    }
+
+    /// A failed pop of the destination (0x0065030E), the string (0x0065034A) or the position (0x0065035E) fails the
+    /// command, which pushes no string.
+    #[test]
+    fn insert_string_0x006502b0_fails_on_a_failed_pop_and_pushes_nothing() {
+        for cells in [
+            // No destination string on top.
+            vec![Op::Const(Value::Int(1)), s("bc"), Op::Const(Value::Int(5))],
+            // No string under the destination.
+            vec![Op::Const(Value::Int(1)), Op::Const(Value::Int(5)), s("ad")],
+            // No position under the two strings.
+            vec![Op::Const(Value::Float(1.0)), s("bc"), s("ad")],
+            vec![s("bc"), s("ad")],
+        ] {
+            let strings_in = cells
+                .iter()
+                .filter(|op| matches!(op, Op::Const(Value::String(_))))
+                .count();
+            let stack = insert_string_failing(cells);
+            assert!(!stack.contains(&text("abcd")), "{stack:?}");
+            let strings_out = stack.iter().filter(|v| matches!(v, Value::String(_))).count();
+            assert!(strings_out <= strings_in, "{stack:?}");
+        }
+    }
+
     /// FindSubString run as a script runs it: the unit index `wstring::find` (0x004C0FB0, its search 0x004C03F0) answers.
     fn find(s_: &str, sub: &str, start: i32) -> i32 {
         match run(vec![
