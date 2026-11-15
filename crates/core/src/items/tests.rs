@@ -5244,6 +5244,82 @@ fn a_template_load_takes_the_templates_fields() {
     assert!(i.damaged && i.unique);
 }
 
+/// `CCItem::LoadTemplate` (0x00755820): no resource by the name (`Resources::Find` null, 0x00755909) answers false, so
+/// `CreateFromTemplate` (0x00757F22) makes no item and CreateItemOnObject answers none and adds nothing.
+#[test]
+fn load_template_0x00755820_a_missing_template_makes_no_item() {
+    let data = material_70();
+    let mut w = World::default();
+    let c = creature(&mut w);
+    {
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&data);
+        assert_eq!(f.make_item("missing"), None);
+    }
+    assert_eq!(
+        call(
+            &mut w,
+            &data,
+            c,
+            CREATE_ITEM_ON_OBJECT,
+            &[r("missing"), O(c), I(1), s(""), I(0), I(1)]
+        ),
+        [O(OBJECT_INVALID)]
+    );
+    assert!(w.backpack(c).is_empty());
+}
+
+/// 0x00755892-0x007558D1: a name with a three-letter extension is looked up as it is, one without has "." and the item
+/// type's extension appended: "plain" and "plain.uti" load the same template.
+#[test]
+fn load_template_0x00755820_finds_the_template_with_or_without_its_extension() {
+    let data = material_70();
+    let mut w = World::default();
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    for name in ["plain", "plain.uti"] {
+        let id = f.make_item(name).unwrap();
+        assert_eq!(f.world.get(id).unwrap().resref, "plain", "{name}");
+        assert_eq!(f.item(id).unwrap().material, 70, "{name}");
+    }
+}
+
+/// 0x00755985 / 0x00755A0C then 0x00755A45: the template found is read into the item (its ReadFields) and the load
+/// answers true: the item has the template's base item, material, cost and tag.
+#[test]
+fn load_template_0x00755820_reads_the_templates_fields_into_the_item() {
+    let data = material_70();
+    let mut w = World::default();
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    let id = f.make_item("plain").unwrap();
+    let i = f.item(id).unwrap();
+    assert_eq!((i.base_item, i.material, i.base_cost), (2, 70, 25));
+    assert_eq!(f.world.get(id).unwrap().tag, "plain");
+}
+
+/// The load is given no tag by its callers (0x00757F0F), and `CCObject::ReadFields` (0x0069AAD0) assigns only a Tag read
+/// non-empty over the empty tag the object was made with (0x00699670): a template with no Tag makes an untagged item,
+/// not one tagged with its resref.
+#[test]
+fn load_template_0x00755820_a_template_without_a_tag_leaves_the_item_untagged() {
+    let mut data = material_70();
+    data.items.insert(
+        "untagged".into(),
+        ItemTemplate {
+            tag: String::new(),
+            ..plain_template()
+        },
+    );
+    let mut w = World::default();
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    let id = f.make_item("untagged").unwrap();
+    let o = f.world.get(id).unwrap();
+    assert_eq!(o.tag, "");
+    assert_eq!(o.resref, "untagged");
+}
+
 // `CCCreature::LoadEquipItemList` (0x006BCC30): a template's Equip_ItemList equipped, each entry the slot refuses put in the
 // backpack, then with bReplaceInventory its ItemList loaded into the backpack.
 

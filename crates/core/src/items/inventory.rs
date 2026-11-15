@@ -98,10 +98,13 @@ impl Functions<'_> {
         let resref = resref.to_ascii_lowercase();
         let resref = resref.strip_suffix(".uti").unwrap_or(&resref);
         let t = self.data?.item_template(resref)?;
-        let tag = if t.tag.is_empty() { resref } else { &t.tag };
+        // `CCItem::LoadTemplate` (0x00755820) is called with no tag by both its callers (`CreateFromTemplate` 0x00757F0F,
+        // `MakeAmmunition` 0x006A0855), so the tag is the template's Tag alone: `CCObject::ReadFields` (0x0069AAD0) assigns
+        // only a Tag read non-empty, over the empty string the object was made with (`CCObject::CCObject` 0x00699670), so a
+        // template with no Tag makes an item with an empty one.
         let id = self
             .world
-            .add(ObjectType::Item, tag, resref, OBJECT_INVALID, Vec3::ZERO);
+            .add(ObjectType::Item, &t.tag, resref, OBJECT_INVALID, Vec3::ZERO);
         let o = self.world.get_mut(id)?;
         o.item = Some(ItemData::of(&t));
         o.script = t.script;
