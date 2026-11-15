@@ -6127,16 +6127,39 @@ fn set_game_completion_percentage_keeps_a_value_inside_0_to_100() {
     }
 }
 
-/// ForScript_SetGameCompletionPercentage (0x0073BF80): 0 or less and a NaN (the unordered compare, `TEST AH,0x41` at
-/// 0x0073BF8A) are stored as 0.
+/// ForScript_SetGameCompletionPercentage (0x0073BF80): 0 or less (`TEST AH,0x41` at 0x0073BF8A and 0x0073BFB2) is stored
+/// as the FLDZ's +0.0 (0x0073BF80): -0.0 too, so the record's percentage never reads "-0".
 #[test]
-fn set_game_completion_percentage_stores_0_for_0_or_less_and_nan() {
+fn set_game_completion_percentage_stores_positive_0_for_0_or_less() {
     let mut world = World::default();
-    for x in [-0.0, -5.0, f32::NEG_INFINITY, f32::NAN] {
+    for x in [0.0, -0.0, -5.0, f32::NEG_INFINITY] {
         world.interface.completion = 30.0;
         set_completion(&mut world, vec![float(x)]).0.unwrap();
-        assert_eq!(world.interface.completion, 0.0, "{x}");
-        assert!(!world.interface.completion.is_nan());
+        assert_eq!(world.interface.completion.to_bits(), 0.0f32.to_bits(), "{x}");
+        assert_eq!(world.interface.completion.to_string(), "0");
+    }
+}
+
+/// ForScript_SetGameCompletionPercentage (0x0073BF80): a NaN compares unordered (C0 and C3 set), so `TEST AH,0x41` at
+/// 0x0073BF8A takes it as not above 0 and +0.0 is stored.
+#[test]
+fn set_game_completion_percentage_stores_positive_0_for_nan() {
+    let mut world = World::default();
+    for x in [f32::NAN, -f32::NAN] {
+        world.interface.completion = 30.0;
+        set_completion(&mut world, vec![float(x)]).0.unwrap();
+        assert_eq!(world.interface.completion.to_bits(), 0.0f32.to_bits());
+    }
+}
+
+/// ForScript_SetGameCompletionPercentage (0x0073BF80): each call replaces the percentage (slot +0x54 at 0x0073BFE4),
+/// down as well as up.
+#[test]
+fn set_game_completion_percentage_replaces_the_value_before() {
+    let mut world = World::default();
+    for (x, stored) in [(80.0, 80.0), (20.0, 20.0), (150.0, 100.0), (-1.0, 0.0), (55.5, 55.5)] {
+        set_completion(&mut world, vec![float(x)]).0.unwrap();
+        assert_eq!(world.interface.completion, stored, "{x}");
     }
 }
 

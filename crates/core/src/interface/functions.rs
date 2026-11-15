@@ -556,10 +556,12 @@ impl Functions<'_> {
         }
         // SetGameCompletionPercentage 0x00663CD0.
         if command == SET_GAME_COMPLETION_PERCENTAGE {
-            // SetGameCompletionPercentage (the call at 0x00663D18 into 0x0073BF80, inventory.md): clamped to 0..100, NaN 0 (the compare
-            // is unordered, 0x0073BF8D).
+            // SetGameCompletionPercentage (the call at 0x00663D18 into ForScript_SetGameCompletionPercentage 0x0073BF80,
+            // inventory.md): clamped to 0..100. Anything not above 0 (`TEST AH,0x41` at 0x0073BF8A, true for a NaN's
+            // unordered compare and for -0.0) becomes the FLDZ's +0.0 (0x0073BF80), so no -0.0 is kept; 100 or more is
+            // the float 100.0 (0x00AE752C, `JP` at 0x0073BFAC).
             let p = m.pop_float()?;
-            self.world.interface.completion = if p.is_nan() { 0.0 } else { p.clamp(0.0, 100.0) };
+            self.world.interface.completion = if p > 0.0 { p.min(100.0) } else { 0.0 };
             return Ok(());
         }
         // CharGen_ClearAbilityList 0x0066A0D0.
