@@ -1847,8 +1847,8 @@ mod area_load_tests {
     }
 
     /// `CCArea::ReadCreatureList` (0x00683820, 0x00683B9A-0x00683BA1): a file's creature is made only where
-    /// `ImportanceFilterMatches` passes its Importance with the file's filter, and none is where the file is not read (the
-    /// minimum's local at -1, 0x00683AE5 `CMP dword ptr [ESP + 0x1c],-0x1`).
+    /// `ImportanceFilterMatches` passes its Importance with the file's filter, and none is where the function jumps past the
+    /// file's loop (the minimum's local at -1: 0x00683AE5 `CMP dword ptr [ESP + 0x1c],-0x1`, 0x00683AEA `JZ 0x00683c4b`).
     #[test]
     fn read_creature_list_0x00683820_makes_the_files_creatures_the_filter_passes() {
         let file = [("f0", Some(0)), ("f1", Some(1)), ("f2", Some(2)), ("f3", Some(-1))];
