@@ -3206,6 +3206,82 @@ impl crate::world::game::Data for Slides {
     }
 }
 
+/// Runs BeginSlideshow over `arg` with the `Slides` install, a 7 under it; the run's outcome and the stack left.
+fn begin_slideshow(world: &mut World, arg: Value) -> (Result<(), crate::vm::machine::Error>, Vec<Value>) {
+    let script = Arc::new(Script::assemble(
+        "test",
+        vec![
+            int(7),
+            Op::Const(arg),
+            Op::Action {
+                command: BEGIN_SLIDESHOW,
+                args: 1,
+            },
+            Op::Retn,
+        ],
+    ));
+    let mut machine = Machine::default();
+    let mut functions = Functions::new(world);
+    functions.data = Some(&Slides);
+    let outcome = machine.run(&script, &mut functions);
+    (outcome, machine.stack().to_vec())
+}
+
+/// BeginSlideshow (0x0065DC30): a cell that is no resource fails the command (-639 at 0x0065DC94), and no conversation is
+/// asked for.
+#[test]
+fn beginslideshow_0x0065dc30_fails_without_a_resource() {
+    let mut world = World::default();
+    let (outcome, _) = begin_slideshow(&mut world, Value::Int(3));
+    assert!(outcome.is_err());
+    assert_eq!(world.interface.slideshow, None);
+}
+
+/// BeginSlideshow (0x0065DC30): the name is cut before its first '.' (find at 0x0065DCB5, Left at 0x0065DCC4).
+#[test]
+fn beginslideshow_0x0065dc30_cuts_the_name_at_its_first_dot() {
+    let mut world = World::default();
+    let (outcome, _) = begin_slideshow(&mut world, Value::Resource(Arc::from("cir_slides.dlg.x")));
+    assert!(outcome.is_ok());
+    assert_eq!(world.interface.slideshow.as_deref(), Some("cir_slides"));
+}
+
+/// BeginSlideshow (0x0065DC30): a name with no '.' is kept whole (find answers npos, Left(npos) keeps it all).
+#[test]
+fn beginslideshow_0x0065dc30_keeps_a_name_without_a_dot_whole() {
+    let mut world = World::default();
+    let (outcome, _) = begin_slideshow(&mut world, Value::Resource(Arc::from("epi_slides")));
+    assert!(outcome.is_ok());
+    assert_eq!(world.interface.slideshow.as_deref(), Some("epi_slides"));
+}
+
+/// BeginSlideshow (0x0065DC30): a conversation that opens is asked for (Create, then SetGameMode(4, 1, data) at
+/// 0x0065DD0E); the command answers 0 and pushes nothing, the value under it left alone.
+#[test]
+fn beginslideshow_0x0065dc30_asks_for_a_conversation_that_opens_and_pushes_nothing() {
+    let mut world = World::default();
+    let (outcome, stack) = begin_slideshow(&mut world, Value::Resource(Arc::from("epi_slides.dlg")));
+    assert!(outcome.is_ok());
+    assert_eq!(stack, [Value::Int(7)]);
+    assert_eq!(world.interface.slideshow.as_deref(), Some("epi_slides"));
+}
+
+/// BeginSlideshow (0x0065DC30): a conversation that does not open (Create null, JZ at 0x0065DCFB) asks for nothing, and
+/// the command still succeeds; an earlier request is not touched.
+#[test]
+fn beginslideshow_0x0065dc30_asks_nothing_for_a_conversation_that_does_not_open() {
+    let mut world = World::default();
+    let (outcome, stack) = begin_slideshow(&mut world, Value::Resource(Arc::from("nothing_here.dlg")));
+    assert!(outcome.is_ok());
+    assert_eq!(stack, [Value::Int(7)]);
+    assert_eq!(world.interface.slideshow, None);
+    world.interface.slideshow = Some("cir_slides".into());
+    begin_slideshow(&mut world, Value::Resource(Arc::from("nothing_here")))
+        .0
+        .unwrap();
+    assert_eq!(world.interface.slideshow.as_deref(), Some("cir_slides"));
+}
+
 /// BeginSlideshow (0x0065DC30): the conversation is cut at its first dot, and one that does not open (`GameModeDialogData::Create`
 /// 0x0068CEE0 answering null at 0x0068CF81) asks for no mode.
 #[test]
