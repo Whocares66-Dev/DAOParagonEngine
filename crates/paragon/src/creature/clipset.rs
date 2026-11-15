@@ -691,6 +691,106 @@ mod tests {
         assert_eq!(set.next_animation(), Some(ROW_C), "a one-shot's TransitionTo");
     }
 
+    /// `AnimBase::SetCurrentAnimation` (0x00A5FCC0, the store at 0x00A5FD05): the row asked for becomes the current one, and a
+    /// movement clip's play is recorded as the movement tree's row 0.
+    #[test]
+    fn set_current_animation_0x00a5fcc0_makes_the_row_asked_the_current_one() {
+        let (a, b) = nodes();
+        let (mut set, mut player) = (ClipSet::new(), AnimationPlayer::default());
+        set.play(&mut player, ROW_B, a, Duration::ZERO);
+        assert_eq!(set.row(), ROW_B);
+        set.play_movement(&mut player, b, Duration::ZERO);
+        assert_eq!(set.row(), MOVEMENT_ANIMATION);
+        set.play(&mut player, ROW_C, a, Duration::ZERO);
+        assert_eq!(set.row(), ROW_C);
+    }
+
+    /// 0x00A5FCC0 (0x00A5FCED): the previous row becomes the one that was current before the call. A loop asked for again,
+    /// which `PlayCurrentAnimation` then does not replay, still has its row recorded as both current and previous.
+    #[test]
+    fn set_current_animation_0x00a5fcc0_keeps_the_row_before_as_previous_even_when_asked_again() {
+        let (a, b) = nodes();
+        let (mut set, mut player) = (ClipSet::new(), AnimationPlayer::default());
+        set.play(&mut player, ROW_B, b, Duration::ZERO);
+        set.play(&mut player, ROW_A, a, Duration::ZERO).repeat();
+        assert_eq!((set.row(), set.previous_row()), (ROW_A, ROW_B));
+        let plays = set.plays();
+        set.play(&mut player, ROW_A, a, Duration::ZERO);
+        assert_eq!((set.row(), set.previous_row()), (ROW_A, ROW_A));
+        assert_eq!(
+            set.plays(),
+            plays + 1,
+            "the row is set again though the loop is not replayed"
+        );
+    }
+
+    /// 0x00A5FCC0 (0x00A5FCD4): a looping row is its own next animation, also when it is asked for again, and whatever
+    /// next animation was found before.
+    #[test]
+    fn set_current_animation_0x00a5fcc0_a_loop_is_its_own_next() {
+        let (a, b) = nodes();
+        let (mut set, mut player) = (
+            ClipSet::with_table(std::sync::Arc::new(AnimRows)),
+            AnimationPlayer::default(),
+        );
+        set.play(&mut player, ROW_B, b, Duration::ZERO);
+        assert_eq!(set.next_animation(), Some(ROW_C));
+        set.play(&mut player, ROW_A, a, Duration::ZERO).repeat();
+        assert_eq!(set.next_animation(), Some(ROW_A));
+        set.play(&mut player, ROW_A, a, Duration::ZERO);
+        assert_eq!(set.next_animation(), Some(ROW_A));
+    }
+
+    /// Rows whose TransitionTo cell has a high word: [`ROW_B`]'s is `0x10000 + ROW_C`.
+    struct WideTransitionRows;
+
+    impl paragon_core::Data for WideTransitionRows {
+        fn m2da_int(&self, table: i32, column: &str, row: i32, _file: &str) -> Option<i32> {
+            match (table, column, row) {
+                (crate::scripting::performer::TABLE_ANIMATIONS, "TransitionTo", ROW_B) => Some(0x10000 + ROW_C),
+                _ => None,
+            }
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+    }
+
+    /// 0x00A5FCC0's `SetNextAnimationIfNotLooping` (0x00A5F480, at 0x00A5FD79): a one-shot's next animation is the low word of
+    /// its TransitionTo (`MOVZX` at 0x00A5F49F); a one-shot with TransitionTo 0 keeps the next found before.
+    #[test]
+    fn set_current_animation_0x00a5fcc0_a_one_shot_hands_to_its_transition_or_keeps_the_next() {
+        let (a, b) = nodes();
+        let (mut set, mut player) = (
+            ClipSet::with_table(std::sync::Arc::new(WideTransitionRows)),
+            AnimationPlayer::default(),
+        );
+        set.play(&mut player, ROW_B, b, Duration::ZERO);
+        assert_eq!(set.next_animation(), Some(ROW_C), "the low word only");
+        set.play(&mut player, ROW_A, a, Duration::ZERO);
+        assert_eq!(
+            set.next_animation(),
+            Some(ROW_C),
+            "no TransitionTo: the next found before"
+        );
+    }
+
+    /// 0x00A5FCC0 ends in `PlayCurrentAnimation` (0x00A5FD8D): the row's clip becomes the main one, and the clip before it is
+    /// faded out over the blend.
+    #[test]
+    fn set_current_animation_0x00a5fcc0_plays_the_row_after_recording_it() {
+        let (a, b) = nodes();
+        let (mut set, mut player) = (ClipSet::new(), AnimationPlayer::default());
+        set.play(&mut player, ROW_A, a, Duration::ZERO).repeat();
+        set.play(&mut player, ROW_B, b, Duration::from_secs(1));
+        assert_eq!((set.main(), set.row()), (Some(b), ROW_B));
+        assert!(player.animation(b).is_some_and(|x| !x.is_paused()));
+        assert!(set.is_releasing(a));
+    }
+
     /// A clip played over another fades the first out as the second comes in, the weights totalling 1, and the first
     /// is let go when it has no weight.
     #[test]
