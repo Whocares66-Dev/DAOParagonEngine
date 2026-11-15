@@ -4848,4 +4848,145 @@ mod tests {
         assert!(!ok, "no int second");
         assert_eq!(name_strref(&mut w, c), [I(-1)]);
     }
+
+    /// abi_base (table 1) `AbilityType` for the clear's tests: 100 a talent, 101 a spell, 102 a skill, 103 an item ability.
+    struct ClearRows;
+
+    impl crate::Data for ClearRows {
+        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+            use crate::combat::abilities::{ITEM, SKILL, SPELL, TALENT};
+            if table != 1 || column != "AbilityType" {
+                return None;
+            }
+            match row {
+                100 => Some(TALENT),
+                101 => Some(SPELL),
+                102 => Some(SKILL),
+                103 => Some(ITEM),
+                _ => None,
+            }
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+    }
+
+    /// CharGen_ClearAbilityList run by the hero over `cells` (after a 5 pushed below them) as an ACTION of `cells.len()`
+    /// arguments, with [`ClearRows`]: whether it succeeded, and the stack it left.
+    fn clear_ability_list_run(w: &mut crate::World, cells: &[Value]) -> (bool, Vec<Value>) {
+        use crate::script_commands::CHAR_GEN_CLEAR_ABILITY_LIST;
+        use crate::{Functions, Machine, Op, Script};
+        let mut ops = vec![Op::Const(I(5))];
+        ops.extend(cells.iter().rev().cloned().map(Op::Const));
+        ops.push(Op::Action {
+            command: CHAR_GEN_CLEAR_ABILITY_LIST,
+            args: cells.len() as u8,
+        });
+        ops.push(Op::Retn);
+        let script = std::sync::Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        machine.caller = w.hero();
+        let mut f = Functions::new(w);
+        f.data = Some(&ClearRows);
+        let ran = machine.run(&script, &mut f);
+        (ran.is_ok(), machine.stack().to_vec())
+    }
+
+    /// An object of `kind` holding abilities 100 to 103 (talent, spell, skill, item).
+    fn holder(w: &mut crate::World, area: u32, kind: crate::ObjectType) -> u32 {
+        let o = w.add(kind, "o", "o", area, crate::math::Vec3::ZERO);
+        for a in [100, 101, 102, 103] {
+            w.get_mut(o).unwrap().abilities.add_ability(a);
+        }
+        o
+    }
+
+    fn held(w: &crate::World, o: u32) -> Vec<i32> {
+        let mut v: Vec<i32> = w.get(o).unwrap().abilities.iter().copied().collect();
+        v.sort_unstable();
+        v
+    }
+
+    /// 0x0066A0D0 hands the kind (pushed at 0x0066A133) to `ForScript_CharGen_ClearAbilityList` (CALL 0x0071F160 at
+    /// 0x0066A141): kind 1 to 3 empties that vector alone (talents, spells, skills), the others kept.
+    #[test]
+    fn clear_ability_list_0x0066a0d0_kind_1_to_3_empties_that_vector() {
+        use crate::combat::abilities::{SKILL, SPELL, TALENT};
+        for (kind, left) in [
+            (TALENT, [101, 102, 103]),
+            (SPELL, [100, 102, 103]),
+            (SKILL, [100, 101, 103]),
+        ] {
+            let (mut w, area) = crate::test_support::world();
+            let c = holder(&mut w, area, crate::ObjectType::Creature);
+            let (ok, _) = clear_ability_list_run(&mut w, &[Value::Object(c), I(kind)]);
+            assert!(ok);
+            assert_eq!(held(&w, c), left, "kind {kind}");
+        }
+    }
+
+    /// The object alone (`CMP argc,1 / JLE` at 0x0066A106): no kind popped, kind 0 (0x0066A0FE), the talents', spells' and
+    /// skills' vectors emptied, the item ability kept; the cell below is not taken for a kind.
+    #[test]
+    fn clear_ability_list_0x0066a0d0_without_a_kind_clears_as_kind_0() {
+        let (mut w, area) = crate::test_support::world();
+        let c = holder(&mut w, area, crate::ObjectType::Creature);
+        let (ok, stack) = clear_ability_list_run(&mut w, &[Value::Object(c)]);
+        assert!(ok);
+        assert_eq!(stack, [I(5)], "the 5 below is not popped as the kind");
+        assert_eq!(held(&w, c), [103]);
+        let d = holder(&mut w, area, crate::ObjectType::Creature);
+        let (ok, _) = clear_ability_list_run(&mut w, &[Value::Object(d), I(0)]);
+        assert!(ok);
+        assert_eq!(held(&w, d), [103], "an explicit 0 the same");
+    }
+
+    /// `GetCreatureById` (0x005D58C0) null (`JZ` at 0x0066A12D): a placeable keeps its abilities, and an id with no object or
+    /// OBJECT_INVALID changes nothing; the command succeeds.
+    #[test]
+    fn clear_ability_list_0x0066a0d0_anything_not_a_creature_is_left_alone() {
+        let (mut w, area) = crate::test_support::world();
+        let p = holder(&mut w, area, crate::ObjectType::Placeable);
+        let c = holder(&mut w, area, crate::ObjectType::Creature);
+        for o in [p, crate::OBJECT_INVALID, 0x7FFF_0000] {
+            let (ok, stack) = clear_ability_list_run(&mut w, &[Value::Object(o), I(0)]);
+            assert!(ok, "{o:#x}");
+            assert_eq!(stack, [I(5)]);
+        }
+        assert_eq!(held(&w, p), [100, 101, 102, 103]);
+        assert_eq!(held(&w, c), [100, 101, 102, 103]);
+    }
+
+    /// A first cell that is no object (`JNZ` at 0x0066A0EC not taken) fails the command, -639 (0x0066A0EE); nothing removed.
+    #[test]
+    fn clear_ability_list_0x0066a0d0_a_first_cell_no_object_fails() {
+        let (mut w, area) = crate::test_support::world();
+        let c = holder(&mut w, area, crate::ObjectType::Creature);
+        let (ok, _) = clear_ability_list_run(&mut w, &[I(c as i32), I(0)]);
+        assert!(!ok);
+        assert_eq!(held(&w, c), [100, 101, 102, 103]);
+    }
+
+    /// With two arguments, a kind that is no int (`JZ 0x0066A0EE` at 0x0066A11A) fails the command with -639; nothing removed.
+    #[test]
+    fn clear_ability_list_0x0066a0d0_a_kind_no_int_fails() {
+        let (mut w, area) = crate::test_support::world();
+        let c = holder(&mut w, area, crate::ObjectType::Creature);
+        let (ok, _) = clear_ability_list_run(&mut w, &[Value::Object(c), Value::Float(1.0)]);
+        assert!(!ok);
+        assert_eq!(held(&w, c), [100, 101, 102, 103]);
+    }
+
+    /// `XOR EAX,EAX` at 0x0066A146: the command answers 0 and pushes nothing, the cell below its arguments left alone.
+    #[test]
+    fn clear_ability_list_0x0066a0d0_pushes_nothing() {
+        let (mut w, area) = crate::test_support::world();
+        let c = holder(&mut w, area, crate::ObjectType::Creature);
+        let (ok, stack) = clear_ability_list_run(&mut w, &[Value::Object(c), I(2)]);
+        assert!(ok);
+        assert_eq!(stack, [I(5)]);
+    }
 }
