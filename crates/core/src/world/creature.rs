@@ -1787,8 +1787,9 @@ mod tests {
     }
 
     /// abi_base (table 1) and guitypes (table 111) for `AddAbility`: 10 a talent and 11 a spell, both of GUIType 5, whose
-    /// BlendTree is "tree_a"; 12 of AbilityType 0; 13 an item's ability (type 4); 100051 to 100054 the Survival ranks,
-    /// skills. Any other ability has no row.
+    /// BlendTree is "tree_a", 11 named by string 777 with the icon "ico_11"; 12 of AbilityType 0; 13 an item's ability
+    /// (type 4); 14 a talent of GUIType [`super::GUI_TYPE_HIDDEN`]; 100051 to 100054 the Survival ranks, skills. Any other ability
+    /// has no row.
     struct AddRows;
 
     impl crate::world::game::Data for AddRows {
@@ -1801,8 +1802,11 @@ mod tests {
                 (11, "AbilityType") => Some(2),
                 (12, "AbilityType") => Some(0),
                 (13, "AbilityType") => Some(crate::combat::abilities::ITEM),
+                (14, "AbilityType") => Some(1),
                 (100_051..=100_054, "AbilityType") => Some(3),
                 (10 | 11, "GUIType") => Some(5),
+                (14, "GUIType") => Some(super::GUI_TYPE_HIDDEN),
+                (11, "NameStrRef") => Some(777),
                 _ => None,
             }
         }
@@ -1810,7 +1814,11 @@ mod tests {
             None
         }
         fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
-            (table == 111 && column == "BlendTree" && row == 5).then(|| "tree_a".to_owned())
+            match (table, column, row) {
+                (111, "BlendTree", 5) => Some("tree_a".to_owned()),
+                (1, "Icon", 11) => Some("ico_11".to_owned()),
+                _ => None,
+            }
         }
     }
 
@@ -1960,6 +1968,41 @@ mod tests {
                 "{banners:?}"
             );
         }
+    }
+
+    /// `Notifications::AddUberAbilityAlert` 0x006291C0: no banner for an ability whose GUI record's GUIType is 12 (the JZ
+    /// at 0x0062921D) or that has no record (0x00629209), the ability given all the same.
+    #[test]
+    fn add_uber_ability_alert_0x006291c0_none_for_a_hidden_or_missing_record() {
+        let mut w = World::default();
+        let hero = w.hero();
+        ability_command(&mut w, crate::vm::commands::ADD_ABILITY, &[O(hero), I(14), I(1)]).unwrap();
+        assert!(held(&w, hero).contains(&14));
+        assert!(crate::take_alert_requests(&mut w).is_empty());
+        ability_command(&mut w, crate::vm::commands::ADD_ABILITY, &[O(hero), I(99), I(1)]).unwrap();
+        assert!(crate::take_alert_requests(&mut w).is_empty());
+    }
+
+    /// `Notifications::AddUberAbilityAlert` 0x006291C0: a shown ability's banner carries the creature, the ability, the
+    /// record's name string (+0x1C8) and icon (+0xD0), and its AbilityType (+0x68) for the small alert after it.
+    #[test]
+    fn add_uber_ability_alert_0x006291c0_takes_the_records_name_and_icon() {
+        use crate::AlertRequest::UberAbility;
+        let mut w = World::default();
+        let hero = w.hero();
+        ability_command(&mut w, crate::vm::commands::ADD_ABILITY, &[O(hero), I(11), I(1)]).unwrap();
+        let banners = crate::take_alert_requests(&mut w);
+        assert_eq!(
+            banners,
+            [UberAbility {
+                creature: hero,
+                ability: 11,
+                kind: 2,
+                name: 777,
+                icon: "ico_11".to_owned(),
+                ability_type: 2,
+            }]
+        );
     }
 
     /// RemoveAbility (`RemoveAbility` 0x0071EF00 at 0x00669BA2, mode 3) takes a held ability away, HasAbility answering 0

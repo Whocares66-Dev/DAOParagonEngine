@@ -1152,6 +1152,86 @@ mod tests {
         assert_eq!(alerts.uber.len(), 2);
     }
 
+    /// `Notifications::AddUberAbilityAlert` 0x006291C0 (push_back at 0x00629316): a type 7 record appended behind the
+    /// banners queued, one per call, the same creature and ability twice making two.
+    #[test]
+    fn add_uber_ability_alert_0x006291c0_appends_one_banner_a_call() {
+        let mut alerts = Alerts::default();
+        alerts.uber_codex_alert("cod_a", "Ants");
+        alerts.add_uber_ability_alert(CREATURE, ABILITY, ABILITY_TYPE, None, "A", "i");
+        alerts.add_uber_ability_alert(CREATURE, ABILITY, ABILITY_TYPE, None, "A", "i");
+        let kinds: Vec<i32> = alerts.uber.iter().map(|a| a.kind).collect();
+        assert_eq!(kinds, [ALERT_CODEX, ALERT_ABILITY, ALERT_ABILITY]);
+    }
+
+    /// `Notifications::AddUberAbilityAlert` 0x006291C0: `ObjectID` (+0x68) is the creature (0x0062926B), `IntegerArg`
+    /// (+0x160) the ability (0x0062927D).
+    #[test]
+    fn add_uber_ability_alert_0x006291c0_holds_the_creature_and_the_ability() {
+        let mut alerts = Alerts::default();
+        alerts.add_uber_ability_alert(CREATURE, ABILITY, ABILITY_TYPE, None, "A", "i");
+        let a = &alerts.uber[0];
+        assert_eq!((a.object, a.amount), (CREATURE, ABILITY));
+        assert_eq!(
+            get(&[], &alerts, &["UberAlerts", "0", "ObjectID"]).as_deref(),
+            Some("3")
+        );
+        assert_eq!(
+            get(&[], &alerts, &["UberAlerts", "0", "IntegerArg"]).as_deref(),
+            Some("101")
+        );
+    }
+
+    /// `Notifications::AddUberAbilityAlert` 0x006291C0: `Portrait` (+0x78) is the creature's (+0x4C0) when it exists (the JZ
+    /// at 0x0062928E), else left empty as the new record has it.
+    #[test]
+    fn add_uber_ability_alert_0x006291c0_portrait_only_for_a_creature_found() {
+        let mut alerts = Alerts::default();
+        alerts.add_uber_ability_alert(CREATURE, ABILITY, ABILITY_TYPE, Some("po_hero"), "A", "i");
+        alerts.add_uber_ability_alert(CREATURE, ABILITY, ABILITY_TYPE, None, "A", "i");
+        assert_eq!(alerts.uber[0].portrait, "po_hero");
+        assert_eq!(alerts.uber[1].portrait, "");
+    }
+
+    /// `Notifications::AddUberAbilityAlert` 0x006291C0: `CustomText` (+0x100) is the name's text (0x006292E6) and
+    /// `CustomIcon` (+0x128) the icon (0x006292FB).
+    #[test]
+    fn add_uber_ability_alert_0x006291c0_text_is_the_name_and_icon_the_icon() {
+        let mut alerts = Alerts::default();
+        alerts.add_uber_ability_alert(CREATURE, ABILITY, ABILITY_TYPE, None, "Cleave", "ico_cleave");
+        let a = &alerts.uber[0];
+        assert_eq!(
+            (a.custom_text.as_str(), a.custom_icon.as_str()),
+            ("Cleave", "ico_cleave")
+        );
+    }
+
+    /// `Notifications::AddUberAbilityAlert` 0x006291C0: the rest is as `Alert::Alert` (0x00627DD0) makes it: new, no quest,
+    /// not completed, not WasUber.
+    #[test]
+    fn add_uber_ability_alert_0x006291c0_is_otherwise_a_fresh_record() {
+        let mut alerts = Alerts::default();
+        alerts.add_uber_ability_alert(CREATURE, ABILITY, ABILITY_TYPE, None, "A", "i");
+        let a = &alerts.uber[0];
+        assert!(a.new);
+        assert_eq!((a.quest_resref.as_str(), a.quest_name.as_str()), ("", ""));
+        assert!(!a.quest_completed);
+        assert!(!a.was_uber);
+    }
+
+    /// `Notifications::AddUberAbilityAlert` 0x006291C0: `UberAlerts` notified once a call (0x00629322); `Alerts` neither
+    /// changed nor notified; no mode to test, so nothing else to gate it.
+    #[test]
+    fn add_uber_ability_alert_0x006291c0_notifies_uber_alerts_only() {
+        let mut alerts = Alerts::default();
+        alerts.add_uber_ability_alert(CREATURE, ABILITY, ABILITY_TYPE, None, "A", "i");
+        assert_eq!(alerts.uber_notified, 1);
+        alerts.add_uber_ability_alert(CREATURE, ABILITY, ABILITY_TYPE, None, "A", "i");
+        assert_eq!(alerts.uber_notified, 2);
+        assert!(alerts.list.is_empty());
+        assert_eq!(alerts.notified, 0);
+    }
+
     /// `AddUberQuestAlert` 0x006290B1: each banner is appended behind those already queued.
     #[test]
     fn uber_quest_banners_queue_in_order() {
