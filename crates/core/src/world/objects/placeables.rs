@@ -3247,6 +3247,38 @@ mod placeable_rule_tests {
         assert_eq!(refresh(&mut w, p, Some(&Interactions), true).0, "");
     }
 
+    /// `CCPlaceable::LoadFromAreaInstance` (0x0074EFE0) with a save's struct: the template (0x0074F193), then the saved state
+    /// over it (`LoadFromStruct` 0x0074FE30 at 0x0074F1A3), then `FinishLoad` (0x0074F1D2), whose `RefreshActionLabels(true)`
+    /// (0x0075298B) labels the state as saved: a template's Destroy on a placeable the save keeps as plot has no label.
+    #[test]
+    fn load_from_area_instance_0x0074f1a3_a_saved_placeables_labels_are_its_saved_states() {
+        let mut w = World::default();
+        // The template's: Destroy offered, not plot.
+        let p = offering(&mut w, 4, 0);
+        // The save's, laid over it.
+        w.get_mut(p).unwrap().state.insert("plot", 1);
+        // FinishLoad's refresh.
+        assert_eq!(
+            refresh(&mut w, p, Some(&Interactions), true),
+            (String::new(), String::new())
+        );
+    }
+
+    /// `CCPlaceable::LoadFromAreaInstance` (0x0074EFE0): `FinishLoad` (0x0074F1D2) comes after the saved state (0x0074F1A3), not
+    /// before. A refresh made on the template's state alone would be left stale by the save's state laid on after it; only the
+    /// refresh after the state gives the labels the placeable keeps.
+    #[test]
+    fn load_from_area_instance_0x0074f1d2_finish_load_follows_the_saved_state() {
+        let mut w = World::default();
+        let p = offering(&mut w, 4, 0);
+        // A refresh before the save's state labels the template's Destroy...
+        assert_eq!(refresh(&mut w, p, Some(&Interactions), true).0, "s44");
+        w.get_mut(p).unwrap().state.insert("plot", 1);
+        // ...and nothing changes it until the refresh runs again.
+        assert_eq!(w.get(p).unwrap().strings["action_label"], "s44");
+        assert_eq!(refresh(&mut w, p, Some(&Interactions), true).0, "");
+    }
+
     /// A drawn placeable to make a body bag of.
     fn bag(w: &mut World) -> u32 {
         let area = w.module();

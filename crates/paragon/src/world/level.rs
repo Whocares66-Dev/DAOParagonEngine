@@ -7182,23 +7182,26 @@ fn make_area_contents(
         // template's values just set: EventScript, IsDestroyable, Plot, Immortal, EnabledEvents, the listeners, the reaction
         // block, GroupId, AILevel and Conversation, each only where the instance has it.
         world.0.read_instance_reactions(object, &placed.instance_reactions()); // call 0x007503C9
+        // One a save restored: `CCPlaceable::LoadFromAreaInstance` (0x0074EFE0) with the save's struct loads the template
+        // (slot +0x1C0 at 0x0074F193), then the saved state over it (`LoadFromStruct` 0x0074FE30, slot +0x88 at 0x0074F1A3),
+        // and only then `FinishLoad` (slot +0x1C4 at 0x0074F1D2): its action labels are those of the state as saved (a chest
+        // opened, a lock picked), not the template's.
+        if let Some(saved) = &placed.saved {
+            crate::scripting::install_data::with_install_data(&mut world.0, &install.0, |f| {
+                crate::save::savegame::apply_saved(f, object, saved) // CALL 0x0074F1A3
+            });
+        }
+        // `CCPlaceable::FinishLoad` (0x007528D0, slot +0x1C4 at 0x0074F1D2) ends with `RefreshActionLabels(true)` (0x0075298B).
+        crate::scripting::install_data::with_install_data(&mut world.0, &install.0, |f| {
+            f.refresh_action_labels(object, true) // CALL 0x0075298B in 0x007528D0
+        });
         // Its SPAWN (3), once, on the area's first visit (lib-agent-2: placed objects are added from the area's waiting list
-        // before the party is placed; one restored gets none). Added after its fields are read, as `CCArea::ReadPlaceableList`
-        // (0x00683380) adds it once its load is done: an instance whose EnabledEvents switches SPAWN off gets none.
+        // before the party is placed; one restored gets none). Added after its load (0x0074EFE0) is done, as
+        // `CCArea::ReadPlaceableList` (0x00683380) adds it: an instance whose EnabledEvents switches SPAWN off gets none.
         if placed.saved.is_none() {
             world.0.add_to_area(object);
         } else {
             world.0.mark_spawned(object);
-        }
-        // `CCPlaceable::FinishLoad` (0x007528D0) ends with `RefreshActionLabels(true)` (0x0075298B).
-        // CALL 0x0075298B in 0x007528D0.
-        crate::scripting::install_data::with_install_data(&mut world.0, &install.0, |f| {
-            f.refresh_action_labels(object, true) // CALL 0x0075298B in 0x007528D0
-        });
-        if let Some(saved) = &placed.saved {
-            crate::scripting::install_data::with_install_data(&mut world.0, &install.0, |f| {
-                crate::save::savegame::apply_saved(f, object, saved)
-            });
         }
         let (Some(d), Some(entity)) = (d.as_deref_mut(), entity) else {
             made.placeables += 1;

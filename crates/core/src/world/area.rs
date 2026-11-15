@@ -791,6 +791,98 @@ mod tests {
         assert!(!kinds_to(&mut w, p).contains(&SPAWN));
     }
 
+    /// `CCPlaceable::LoadFromAreaInstance` (0x0074EFE0): the template first (0x0074F0BE), then the instance's fields over it
+    /// (`ReadFields` 0x00750370 at 0x0074F0FA), each read with the current value as its default: a field the instance has
+    /// replaces the template's, one it lacks leaves it.
+    #[test]
+    fn load_from_area_instance_0x0074f0fa_the_instances_fields_go_over_the_templates() {
+        let mut w = World::default();
+        let p = w.add(ObjectType::Placeable, "p", "p", 0, Vec3::ZERO);
+        let o = w.get_mut(p).unwrap();
+        // The template's.
+        o.state
+            .extend([("team", -1), ("rank", 1), ("pick_lock_level", 30), ("interactive", 1)]);
+        // The instance's.
+        o.state.extend(instance_state(&InstanceValues {
+            team: Some(134),
+            useable: Some(false),
+            ..Default::default()
+        }));
+        assert_eq!(o.state.get("team"), Some(&134));
+        assert_eq!(o.state.get("interactive"), Some(&0));
+        assert_eq!(o.state.get("rank"), Some(&1));
+        assert_eq!(o.state.get("pick_lock_level"), Some(&30));
+    }
+
+    /// `CCPlaceable::LoadFromAreaInstance` (0x0074EFE0): an instance with no TemplateResRef loads no template (the `JZ` at
+    /// 0x0074F0A7), but its own fields are still read (0x0074F0FA) and the add still follows the load.
+    #[test]
+    fn load_from_area_instance_0x0074f0a7_an_instance_without_a_template_still_reads_its_fields() {
+        let mut w = World::default();
+        let p = w.add(ObjectType::Placeable, "p", "p", 0, Vec3::ZERO);
+        let fields = instance_state(&InstanceValues {
+            team: Some(134),
+            pick_lock: Some(20),
+            ..Default::default()
+        });
+        w.get_mut(p).unwrap().state.extend(fields);
+        w.read_instance_reactions(
+            p,
+            &InstanceReactions {
+                plot: Some(true),
+                ..Default::default()
+            },
+        );
+        w.add_to_area(p);
+        let o = w.get(p).unwrap();
+        assert_eq!(o.state.get("team"), Some(&134));
+        assert_eq!(o.state.get("pick_lock_level"), Some(&20));
+        assert_eq!(o.state.get("plot"), Some(&1));
+        assert!(kinds_to(&mut w, p).contains(&SPAWN));
+    }
+
+    /// `CCArea::ReadPlaceableList` (0x00683380) adds the placeable once `LoadFromAreaInstance` (0x0074EFE0) has returned: one a
+    /// save restored (its first-entry flag set by its load) is sent no SPAWN, one placed fresh is sent one.
+    #[test]
+    fn load_from_area_instance_0x0074efe0_the_add_follows_the_load_and_a_restored_one_gets_no_spawn() {
+        let mut w = World::default();
+        let fresh = w.add(ObjectType::Placeable, "p", "p", 0, Vec3::ZERO);
+        let restored = w.add(ObjectType::Placeable, "q", "q", 0, Vec3::ZERO);
+        w.read_instance_reactions(fresh, &InstanceReactions::default());
+        w.add_to_area(fresh);
+        w.mark_spawned(restored);
+        w.add_to_area(restored);
+        assert!(kinds_to(&mut w, fresh).contains(&SPAWN));
+        assert!(!kinds_to(&mut w, restored).contains(&SPAWN));
+    }
+
+    /// `CCPlaceable::LoadFromAreaInstance` (0x0074EFE0): the CCObject part of the placeable's reader (0x0069AAD0, from
+    /// `ReadFields` at 0x007503C9) reads the instance's EventScript and Plot over the template's before the add.
+    #[test]
+    fn load_from_area_instance_0x007503c9_the_instances_object_block_goes_over_the_templates() {
+        let mut w = World::default();
+        let p = w.add(ObjectType::Placeable, "p", "p", 0, Vec3::ZERO);
+        let o = w.get_mut(p).unwrap();
+        o.script = "template_core".into();
+        o.state.insert("plot", 0);
+        w.read_instance_reactions(
+            p,
+            &InstanceReactions {
+                event_script: Some("instance_core".into()),
+                plot: Some(true),
+                ..Default::default()
+            },
+        );
+        let o = w.get(p).unwrap();
+        assert_eq!(o.script, "instance_core");
+        assert_eq!(o.state.get("plot"), Some(&1));
+        // An instance without the block keeps the template's.
+        let q = w.add(ObjectType::Placeable, "q", "q", 0, Vec3::ZERO);
+        w.get_mut(q).unwrap().script = "template_core".into();
+        w.read_instance_reactions(q, &InstanceReactions::default());
+        assert_eq!(w.get(q).unwrap().script, "template_core");
+    }
+
     /// `CCWayPoint::Load` (0x007C4520) calls `CCObject::ReadFields`: a waypoint takes its instance's EventScript, Plot and
     /// EnabledEvents.
     #[test]
