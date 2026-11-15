@@ -364,7 +364,7 @@ pub fn resume_game_allowed(world: &World, mode: i32) -> bool {
 /// `SaveLoadProxy::HandleMessage_ResumeGameMessage` (0x006D15E0), the start menu's Resume, the death screen's Load last save
 /// and the quickload's `LoadGameMessage -1 2`: nothing behind [`resume_game_allowed`] (the gate at 0x006D1618, the mode at
 /// 0x006D1628); else the hero chosen and the saves listed into the proxy's own view (`ChooseHeroAndRefreshSaves` 0x006D15D0,
-/// [`SaveView::choose_hero_and_refresh_saves`] with `party_hero` and `refresh_saves`), and only where that list has a save
+/// [`crate::views::SaveView::choose_hero_and_refresh_saves`] with `party_hero` and `refresh_saves`), and only where that list has a save
 /// (+0x134, the JZs at 0x006D1641 and 0x006D164B) the path [`find_resume_path`] gives, which the caller loads
 /// (`CClientExoApp::LoadGameFromFile` 0x005DA7B0, the CALL at 0x006D1679). None where nothing is loaded.
 pub fn handle_message_resume_game_message(
