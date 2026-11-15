@@ -517,7 +517,14 @@ pub(crate) fn get(rows: &Rows, o: &Object, property: i32, kind: i32) -> f32 {
         CURRENT => NON_DEPLETABLE_CURRENT,
         // `CreaturePropertySimple::GetTotal` (0x0079C6D0, `DerivedFunctionality::Evaluate` 0x0079C5B0 plus the base +0x4C)
         // and the attribute's (0x0079C760, its modifier too), each through `Math::Clamp` with the Max +0x34 and Min +0x2C.
-        _ => math_clamp(base + modifier + engine_share(rows, o, r.link), r.max, r.min),
+        // The attribute's sum is the x87's: Evaluate's float share (kept as a double, 0x0079C77E) plus the base (slot 5,
+        // GetBase 0x00795A10, FADD at 0x0079C79B) plus the modifier +0x54 (0x0079C7A0), rounded to a float once as it is
+        // stored (0x0079C7A3). A simple one's single FADD rounds the same.
+        _ => {
+            let share = f64::from(engine_share(rows, o, r.link));
+            let total = (share + f64::from(base) + f64::from(modifier)) as f32;
+            math_clamp(total, r.max, r.min)
+        }
     }
 }
 
@@ -1928,6 +1935,127 @@ mod tests {
         Functions::new(&mut w).set_property(c, ATTRIBUTE, MODIFIER, 2000.0);
         assert_eq!(property(&w, c, ATTRIBUTE, MODIFIER), 2000.0);
         assert_eq!(property_total(&w, c, ATTRIBUTE), 1000.0);
+    }
+
+    /// Fixture: the property of `total_world`.
+    const TOTAL_PROPERTY: i32 = 51;
+
+    /// Fixture: rows() with `TOTAL_PROPERTY` of the given kind, limits and engine link, read into a world, and a creature
+    /// of it.
+    fn total_world(kind: Kind, min: f32, max: f32, link: i32) -> (World, u32) {
+        let mut rows = rows();
+        rows.insert(
+            TOTAL_PROPERTY,
+            Row {
+                kind,
+                min,
+                max,
+                link,
+                regen: 0,
+                regen_combat: 0,
+            },
+        );
+        let mut w = World::default();
+        let c = creature(&mut w);
+        w.property_rows = Some(Arc::new(rows));
+        (w, c)
+    }
+
+    /// `CreaturePropertyAttribute::GetTotal` (0x0079C760): the base (slot 5, `GetBase` 0x00795A10, +0x4C) plus the modifier
+    /// (FADD +0x54 at 0x0079C7A0).
+    #[test]
+    fn get_total_0x0079c760_adds_the_modifier_to_the_base() {
+        let (mut w, c) = total_world(Kind::Attribute, 0.0, 1000.0, 0);
+        restore_property(&mut w, c, TOTAL_PROPERTY, 10.0, 5.0, None);
+        assert_eq!(property_total(&w, c, TOTAL_PROPERTY), 15.0);
+    }
+
+    /// `CreaturePropertyAttribute::GetTotal` (0x0079C760) adds `DerivedFunctionality::Evaluate`'s share (0x0079C5B0, FADD at
+    /// 0x0079C79B): link 6 (`Formula_Health` 0x0079CEA0) gives CON 14's (14 - 10) * 5 = 20, so base 5 and modifier 3 total 28.
+    #[test]
+    fn get_total_0x0079c760_adds_the_engine_links_share() {
+        let (mut w, c) = total_world(Kind::Attribute, 0.0, 1000.0, 6);
+        restore_property(&mut w, c, 6, 14.0, 0.0, None);
+        restore_property(&mut w, c, TOTAL_PROPERTY, 5.0, 3.0, None);
+        assert_eq!(property_total(&w, c, TOTAL_PROPERTY), 28.0);
+    }
+
+    /// `DerivedFunctionality::Evaluate` (0x0079C5B0) answers 0 for a link of 12 or more (JGE at 0x0079C5C1) and a link
+    /// whose formula shares nothing (link 3, 0x0083A430): the total is base plus modifier alone.
+    #[test]
+    fn get_total_0x0079c760_adds_nothing_for_a_link_with_no_formula() {
+        for link in [3, 12, 40] {
+            let (mut w, c) = total_world(Kind::Attribute, 0.0, 1000.0, link);
+            for id in 1..=6 {
+                restore_property(&mut w, c, id, 30.0, 0.0, None);
+            }
+            restore_property(&mut w, c, TOTAL_PROPERTY, 5.0, 3.0, None);
+            assert_eq!(property_total(&w, c, TOTAL_PROPERTY), 8.0, "link {link}");
+        }
+    }
+
+    /// `Math::Clamp` (0x0079C2D0, CALL at 0x0079C7AE) with the Max (+0x34, 0x0079C770): a sum above it answers the Max.
+    #[test]
+    fn get_total_0x0079c760_holds_the_sum_at_the_max() {
+        let (mut w, c) = total_world(Kind::Attribute, 2.0, 9.0, 0);
+        restore_property(&mut w, c, TOTAL_PROPERTY, 8.0, 5.0, None);
+        assert_eq!(property_total(&w, c, TOTAL_PROPERTY), 9.0);
+        restore_property(&mut w, c, TOTAL_PROPERTY, 4.0, 5.0, None);
+        assert_eq!(property_total(&w, c, TOTAL_PROPERTY), 9.0);
+        restore_property(&mut w, c, TOTAL_PROPERTY, 4.0, 3.0, None);
+        assert_eq!(property_total(&w, c, TOTAL_PROPERTY), 7.0);
+    }
+
+    /// `Math::Clamp` (0x0079C2D0) with the Min (+0x2C, 0x0079C766): a sum below it answers the Min, a negative modifier
+    /// lowering the total down to it and no further.
+    #[test]
+    fn get_total_0x0079c760_holds_the_sum_at_the_min() {
+        let (mut w, c) = total_world(Kind::Attribute, 2.0, 9.0, 0);
+        restore_property(&mut w, c, TOTAL_PROPERTY, 1.0, -5.0, None);
+        assert_eq!(property_total(&w, c, TOTAL_PROPERTY), 2.0);
+        restore_property(&mut w, c, TOTAL_PROPERTY, 6.0, -4.0, None);
+        assert_eq!(property_total(&w, c, TOTAL_PROPERTY), 2.0);
+        restore_property(&mut w, c, TOTAL_PROPERTY, 6.0, -3.0, None);
+        assert_eq!(property_total(&w, c, TOTAL_PROPERTY), 3.0);
+    }
+
+    /// `Math::Clamp` (0x0079C2D0) with the Min above the Max answers the Max whatever the attribute's sum: the value raised
+    /// to the Min (0x0079C2DF) is never below the Max (0x0079C300).
+    #[test]
+    fn get_total_0x0079c760_answers_the_max_for_limits_the_wrong_way_round() {
+        let (mut w, c) = total_world(Kind::Attribute, 10.0, 5.0, 0);
+        for (base, modifier) in [(0.0, 0.0), (4.0, 3.0), (20.0, 5.0), (3.0, -10.0)] {
+            restore_property(&mut w, c, TOTAL_PROPERTY, base, modifier, None);
+            assert_eq!(
+                property_total(&w, c, TOTAL_PROPERTY),
+                5.0,
+                "base {base} modifier {modifier}"
+            );
+        }
+    }
+
+    /// `CreaturePropertyDepletable` inherits `CreaturePropertyAttribute::GetTotal` (0x0079C760): its total is base plus
+    /// modifier plus the share, through the same clamp, whatever its current holds.
+    #[test]
+    fn get_total_0x0079c760_is_a_depletables_total() {
+        let (mut w, c) = total_world(Kind::Depletable, 1.0, 30.0, 6);
+        restore_property(&mut w, c, 6, 14.0, 0.0, None);
+        restore_property(&mut w, c, TOTAL_PROPERTY, 5.0, 3.0, Some(2.0));
+        assert_eq!(property_total(&w, c, TOTAL_PROPERTY), 28.0);
+        restore_property(&mut w, c, TOTAL_PROPERTY, 5.0, 10.0, Some(2.0));
+        assert_eq!(property_total(&w, c, TOTAL_PROPERTY), 30.0);
+    }
+
+    /// `CreaturePropertyAttribute::GetTotal` (0x0079C760) sums on the x87: the share (kept as a double, 0x0079C77E) plus
+    /// the base (0x0079C79B) plus the modifier (0x0079C7A0), rounded to a float once (FSTP at 0x0079C7A3). With base 2^24,
+    /// modifier 1 and DEX 11's share of 1 (link 2, `Formula_Defense` 0x0079CC90), 2^24 + 2 is the total; a float sum of
+    /// base and modifier first would round 2^24 + 1 back to 2^24 and lose both ones.
+    #[test]
+    fn get_total_0x0079c760_rounds_the_sum_to_a_float_once() {
+        let (mut w, c) = total_world(Kind::Attribute, 0.0, f32::MAX, 2);
+        restore_property(&mut w, c, 2, 11.0, 0.0, None);
+        restore_property(&mut w, c, TOTAL_PROPERTY, 16_777_216.0, 1.0, None);
+        assert_eq!(property_total(&w, c, TOTAL_PROPERTY), 16_777_218.0);
     }
 
     /// Fixture: rows()'s attribute with no engine link, Min 0 and Max 1000.
