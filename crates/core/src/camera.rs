@@ -5069,6 +5069,85 @@ mod tests {
         assert_eq!(cam.height_ramp, None);
     }
 
+    /// `StepFocusEase` (0x0076FB6C-0x0076FB8A): the creature's place is copied into the ease's end before each step, so
+    /// the ease heads for where the creature is at that step, not where it was when the ease began.
+    #[test]
+    fn step_focus_ease_heads_for_the_creatures_place_at_each_step() {
+        let mut cam = Camera {
+            easing: Some((Vec3::ZERO, 0.0, 1.0)),
+            ..Camera::default()
+        };
+        cam.step_ease(Vec3::new(10.0, 0.0, 0.0), 0.5);
+        let at = cam.step_ease(Vec3::new(0.0, 0.0, 0.0), 0.25).expect("the ease runs");
+        assert_eq!(at, Vec3::ZERO);
+    }
+
+    /// `StepFocusEase` (0x0076FB8A): the ease is advanced by dt, the place the sine-eased mix of where it began and the
+    /// creature's.
+    #[test]
+    fn step_focus_ease_advances_the_ease_by_dt() {
+        let from = Vec3::new(2.0, 0.0, 0.0);
+        let mut cam = Camera {
+            easing: Some((from, 0.0, 2.0)),
+            ..Camera::default()
+        };
+        let at = cam.step_ease(Vec3::new(6.0, 4.0, 0.0), 1.0).expect("the ease runs");
+        assert!((at - Vec3::new(4.0, 2.0, 0.0)).length() < 1e-5, "{at:?}");
+        assert_eq!(cam.easing.map(|e| e.1), Some(1.0));
+    }
+
+    /// `StepFocusEase` (0x0076FB8F-0x0076FB92): the ramp's end is the camera's height at each step; a height that changes
+    /// during the ramp is what it heads for.
+    #[test]
+    fn step_focus_ease_ramps_toward_the_cameras_height_now() {
+        let mut cam = Camera {
+            height: 5.0,
+            height_ramp: Some((1.0, 0.0, 1.0)),
+            ..Camera::default()
+        };
+        cam.step_height_ramp(0.25);
+        cam.height = 3.0;
+        let half = cam.step_height_ramp(0.25);
+        assert!((half - 2.0).abs() < 1e-6, "{half}");
+    }
+
+    /// `StepFocusEase` (0x0076FBA5, `SineFade::Advance`): the ramp follows the sine curve, lands on the camera's height
+    /// at its length and stops; with none running the pivot's height is the camera's.
+    #[test]
+    fn step_focus_ease_ramp_follows_the_sine_and_lands_at_its_length() {
+        let mut cam = Camera {
+            height: 2.0,
+            height_ramp: Some((0.0, 0.0, 1.0)),
+            ..Camera::default()
+        };
+        let quarter = cam.step_height_ramp(0.25);
+        let want = 2.0 * (1.0 - std::f32::consts::FRAC_1_SQRT_2) / 2.0;
+        assert!((quarter - want).abs() < 1e-5, "{quarter}");
+        assert_eq!(cam.step_height_ramp(0.75), 2.0);
+        assert_eq!(cam.height_ramp, None);
+        cam.height = 4.0;
+        assert_eq!(cam.step_height_ramp(0.1), 4.0);
+    }
+
+    /// `StepFocusEase` steps two separate records (+0x130 and +0x190): stepping the ease leaves the ramp as it was, and
+    /// stepping the ramp leaves the ease.
+    #[test]
+    fn step_focus_ease_the_ease_and_the_ramp_are_independent() {
+        let mut cam = Camera {
+            height: 2.0,
+            easing: Some((Vec3::ZERO, 0.0, 1.0)),
+            height_ramp: Some((0.0, 0.0, 1.0)),
+            ..Camera::default()
+        };
+        cam.step_ease(Vec3::new(4.0, 0.0, 0.0), 0.5);
+        assert_eq!(cam.height_ramp, Some((0.0, 0.0, 1.0)));
+        let easing = cam.easing;
+        let eased_at = cam.eased_at;
+        cam.step_height_ramp(0.5);
+        assert_eq!(cam.easing, easing);
+        assert_eq!(cam.eased_at, eased_at);
+    }
+
     /// A scene that is solid or empty everywhere (what the tactical view's clearance asks).
     struct Solid(bool);
     impl Sweeps for Solid {
