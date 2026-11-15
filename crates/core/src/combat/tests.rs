@@ -3722,6 +3722,91 @@ fn threat_on_a_creature_alone_the_enemy_unchecked() {
     assert_eq!(call(&mut w, c, GET_THREAT_VALUE_BY_INDEX, &[O(c), I(-1)]), [F(0.0)]);
 }
 
+/// UpdateThreatTable (0x00659EE0) pops the creature (0x00659EF5), then the enemy (0x00659F1C), then the change
+/// (0x00659F36), and the creature's table takes the enemy with the change.
+#[test]
+fn update_threat_table_pops_the_creature_the_enemy_then_the_change() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let a = w.add(ObjectType::Creature, "a", "a", w.module(), Vec3::ZERO);
+    call(&mut w, c, UPDATE_THREAT_TABLE, &[O(c), O(a), F(5.0)]);
+    assert_eq!(w.get(c).unwrap().creature.threat, [(a, 5.0, 0.0)]);
+    assert!(w.get(a).unwrap().creature.threat.is_empty());
+}
+
+/// A failed pop (0x00659EFC, 0x00659F23, 0x00659F3D) answers -639 (0x00659EFE): the script fails and no table changes.
+#[test]
+fn update_threat_table_with_a_failed_pop_aborts_and_changes_nothing() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let a = w.add(ObjectType::Creature, "a", "a", w.module(), Vec3::ZERO);
+    for args in [
+        vec![O(c), O(a), I(5)],
+        vec![O(c), I(1), F(5.0)],
+        vec![I(1), O(a), F(5.0)],
+    ] {
+        let mut ops: Vec<Op> = args.iter().rev().cloned().map(Op::Const).collect();
+        ops.push(Op::Action {
+            command: UPDATE_THREAT_TABLE,
+            args: 3,
+        });
+        ops.push(Op::Retn);
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        machine.caller = c;
+        assert!(machine.run(&script, &mut Functions::new(&mut w)).is_err());
+        assert!(w.get(c).unwrap().creature.threat.is_empty());
+    }
+}
+
+/// ForScript_UpdateThreatTable (0x00741D80, called at 0x00659F68) on the creature's table: an existing entry raised by the
+/// change, a newcomer added, the most hated first.
+#[test]
+fn update_threat_table_raises_an_entry_and_sorts_the_table() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let a = w.add(ObjectType::Creature, "a", "a", w.module(), Vec3::ZERO);
+    let b = w.add(ObjectType::Creature, "b", "b", w.module(), Vec3::ZERO);
+    call(&mut w, c, UPDATE_THREAT_TABLE, &[O(c), O(a), F(5.0)]);
+    call(&mut w, c, UPDATE_THREAT_TABLE, &[O(c), O(b), F(3.0)]);
+    assert_eq!(w.get(c).unwrap().creature.threat, [(a, 5.0, 0.0), (b, 3.0, 0.0)]);
+    call(&mut w, c, UPDATE_THREAT_TABLE, &[O(c), O(b), F(4.0)]);
+    assert_eq!(w.get(c).unwrap().creature.threat, [(b, 7.0, 0.0), (a, 5.0, 0.0)]);
+}
+
+/// The enemy is handed on unchecked (0x00659F5E): OBJECT_INVALID is an entry like any other.
+#[test]
+fn update_threat_table_takes_an_invalid_enemy_as_an_entry() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    call(&mut w, c, UPDATE_THREAT_TABLE, &[O(c), O(OBJECT_INVALID), F(2.0)]);
+    assert_eq!(w.get(c).unwrap().creature.threat, [(OBJECT_INVALID, 2.0, 0.0)]);
+}
+
+/// `GetCreatureById` (0x005D58C0 at 0x00659F49) finds no creature for a placeable or no object: the update is skipped
+/// (0x00659F50) and the command still succeeds (0x00659F6D).
+#[test]
+fn update_threat_table_on_anything_not_a_creature_changes_nothing() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let p = w.add(ObjectType::Placeable, "p", "p", w.module(), Vec3::ZERO);
+    assert!(call(&mut w, c, UPDATE_THREAT_TABLE, &[O(p), O(c), F(2.0)]).is_empty());
+    assert!(w.get(p).unwrap().creature.threat.is_empty());
+    assert!(call(&mut w, c, UPDATE_THREAT_TABLE, &[O(OBJECT_INVALID), O(c), F(2.0)]).is_empty());
+    assert!(w.get(c).unwrap().creature.threat.is_empty());
+}
+
+/// The handler pushes nothing (it returns 0 at 0x00659F6D with no StackPush), whether or not the creature is found.
+#[test]
+fn update_threat_table_pushes_nothing() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let a = w.add(ObjectType::Creature, "a", "a", w.module(), Vec3::ZERO);
+    let p = w.add(ObjectType::Placeable, "p", "p", w.module(), Vec3::ZERO);
+    assert!(call(&mut w, c, UPDATE_THREAT_TABLE, &[O(c), O(a), F(1.0)]).is_empty());
+    assert!(call(&mut w, c, UPDATE_THREAT_TABLE, &[O(p), O(a), F(1.0)]).is_empty());
+}
+
 #[test]
 fn tactics_counted_from_one_presets_loaded() {
     let mut w = World::default();
