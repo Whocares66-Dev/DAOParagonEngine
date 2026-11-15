@@ -8801,3 +8801,47 @@ fn ccarea_unregister_event_listener_0x0067faf0_touches_only_its_type_on_its_area
     assert_eq!(w.listeners_of(area, 6), [a, b]);
     assert_eq!(w.listeners_of(other, 5), [a]);
 }
+
+/// CCArea::RegisterEventListener (0x00682930): the listener goes last in the area's record of the type (0x00682A30, or
+/// `vector::insert` at the end 0x006F1160), so the type's listeners are in the order they were registered.
+#[test]
+fn ccarea_register_event_listener_0x00682930_appends_in_registration_order() {
+    let mut w = World::default();
+    let (area, [a, b, c]) = area_and_listeners(&mut w);
+    register_listener(&mut w, a, area, c, 5);
+    register_listener(&mut w, a, area, a, 5);
+    register_listener(&mut w, a, area, b, 5);
+    assert_eq!(w.listeners_of(area, 5), [c, a, b]);
+}
+
+/// CCArea::RegisterEventListener (0x00682930): no check for a listener already there: one registered twice is held
+/// twice, the copies where they were appended; the area itself and an id not in the world are taken as well.
+#[test]
+fn ccarea_register_event_listener_0x00682930_keeps_duplicates_and_any_id() {
+    let mut w = World::default();
+    let (area, [a, b, _]) = area_and_listeners(&mut w);
+    register_listener(&mut w, a, area, a, 5);
+    register_listener(&mut w, a, area, b, 5);
+    register_listener(&mut w, a, area, a, 5);
+    register_listener(&mut w, a, area, area, 5);
+    register_listener(&mut w, a, area, 0xdead, 5);
+    assert_eq!(w.listeners_of(area, 5), [a, b, a, area, 0xdead]);
+}
+
+/// CCArea::RegisterEventListener (0x00682930): a type with no record (`FindEventListenerEntry` 0x0067C010 null) gets
+/// one, made for that type (0x0068299E), whatever the order the types come in (the record put before the first of a
+/// higher type, `JL` at 0x006829DD); each type's listeners are its own, and a registration for one leaves the others.
+#[test]
+fn ccarea_register_event_listener_0x00682930_keeps_one_record_per_type() {
+    let mut w = World::default();
+    let (area, [a, b, c]) = area_and_listeners(&mut w);
+    register_listener(&mut w, a, area, a, 9);
+    register_listener(&mut w, a, area, b, 2);
+    register_listener(&mut w, a, area, c, 5);
+    register_listener(&mut w, a, area, c, 9);
+    register_listener(&mut w, a, area, a, 2);
+    assert_eq!(w.listeners_of(area, 9), [a, c]);
+    assert_eq!(w.listeners_of(area, 2), [b, a]);
+    assert_eq!(w.listeners_of(area, 5), [c]);
+    assert!(w.listeners_of(area, 7).is_empty());
+}
