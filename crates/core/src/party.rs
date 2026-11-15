@@ -3411,6 +3411,68 @@ mod tests {
         assert_eq!(call(&mut w, hero, GET_FOLLOWER_SUB_STATE, &[O(hero)]), [I(2)]);
     }
 
+    /// GetFollowerSubState (0x006328E0) on a pool member, the hero among them: its entry's sub-state, the last set
+    /// (`MOV EAX,[EAX+4]` at 0x00632933).
+    #[test]
+    fn for_script_get_follower_sub_state_0x006328e0_answers_the_entrys_sub_state() {
+        let (mut w, hero, f) = hero_and_follower();
+        call(&mut w, hero, SET_FOLLOWER_SUB_STATE, &[O(f), I(6)]);
+        call(&mut w, hero, SET_FOLLOWER_SUB_STATE, &[O(f), I(-2)]);
+        assert_eq!(call(&mut w, hero, GET_FOLLOWER_SUB_STATE, &[O(f)]), [I(-2)]);
+        call(&mut w, hero, SET_FOLLOWER_SUB_STATE, &[O(hero), I(8)]);
+        assert_eq!(call(&mut w, hero, GET_FOLLOWER_SUB_STATE, &[O(hero)]), [I(8)]);
+    }
+
+    /// A pool member never given a sub-state answers 0: its entry is made with 0 (AddToPool 0x0063A020).
+    #[test]
+    fn for_script_get_follower_sub_state_0x006328e0_a_new_entry_answers_0() {
+        let (mut w, hero, f) = hero_and_follower();
+        assert_eq!(call(&mut w, hero, GET_FOLLOWER_SUB_STATE, &[O(f)]), [I(0)]);
+        assert_eq!(call(&mut w, hero, GET_FOLLOWER_SUB_STATE, &[O(hero)]), [I(0)]);
+    }
+
+    /// A creature never in the pool has no entry: 0 (the miss at 0x00632925, `MOV EAX,EBP` at 0x0063293F).
+    #[test]
+    fn for_script_get_follower_sub_state_0x006328e0_no_entry_answers_0() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let f = w.add(ObjectType::Creature, "f", "", w.module(), Vec3::ZERO);
+        // Even a value on the creature itself is not an entry's.
+        w.get_mut(f).unwrap().state.insert("follower_substate", 5);
+        assert_eq!(call(&mut w, hero, GET_FOLLOWER_SUB_STATE, &[O(f)]), [I(0)]);
+    }
+
+    /// A creature that left the pool (SetFollowerState INVALID: RemoveFromPartyPool 0x0063B8B0 erases its entry) answers 0,
+    /// whatever its sub-state was.
+    #[test]
+    fn for_script_get_follower_sub_state_0x006328e0_after_leaving_the_pool_answers_0() {
+        let (mut w, hero, f) = hero_and_follower();
+        call(&mut w, hero, SET_FOLLOWER_SUB_STATE, &[O(f), I(4)]);
+        call(&mut w, hero, SET_FOLLOWER_STATE, &[O(f), I(0)]);
+        assert!(!in_pool(&w, f));
+        assert_eq!(call(&mut w, hero, GET_FOLLOWER_SUB_STATE, &[O(f)]), [I(0)]);
+    }
+
+    /// An object that is not a creature, the invalid id and an id naming nothing: no entry, 0 (0x00632925).
+    #[test]
+    fn for_script_get_follower_sub_state_0x006328e0_a_non_creature_answers_0() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let thing = w.add(ObjectType::Placeable, "p", "", w.module(), Vec3::ZERO);
+        for o in [thing, OBJECT_INVALID, 9999] {
+            assert_eq!(call(&mut w, hero, GET_FOLLOWER_SUB_STATE, &[O(o)]), [I(0)]);
+        }
+    }
+
+    /// The script command pushes the one int (StackPushInteger 0x00A2D650 at 0x0065EA34), entry or none.
+    #[test]
+    fn for_script_get_follower_sub_state_0x006328e0_pushes_one_int() {
+        let (mut w, hero, f) = hero_and_follower();
+        call(&mut w, hero, SET_FOLLOWER_SUB_STATE, &[O(f), I(1)]);
+        assert_eq!(call(&mut w, hero, GET_FOLLOWER_SUB_STATE, &[O(f)]).len(), 1);
+        assert_eq!(call(&mut w, hero, GET_FOLLOWER_SUB_STATE, &[O(9999)]).len(), 1);
+    }
+
     /// Any int is stored as given: no clamp, no mapping (0x006328D1..0x006328D5).
     #[test]
     fn for_script_set_follower_sub_state_0x00632880_keeps_any_int() {
