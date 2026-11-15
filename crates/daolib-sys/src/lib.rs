@@ -7875,21 +7875,32 @@ mod texture_quality_tests {
 mod grid_clearance_tests {
     use super::{DEFAULT_CLEARANCE, get_clearance};
 
-    /// `Grid::GetClearance` (0x00A46830): the stored climb where the grid has columns and rows, 1.0 where it has none.
+    /// `Grid::GetClearance` (0x00A46830): with columns and rows both above 0 the stored +0x34 is answered as written,
+    /// 0.0 and values above 1.0 included (0x00A4685E).
     #[test]
-    fn the_clearance_is_one_for_a_grid_without_positive_dimensions() {
-        /// Fixture: a stored AreaGridClearance.
-        const STORED: f32 = 0.5;
-        /// Fixture: a grid's columns and rows.
-        const SIDE: i32 = 4;
-        /// Fixture: no columns or rows, and a negative count.
-        const NONE: i32 = 0;
-        const NEGATIVE: i32 = -1;
-        assert_eq!(get_clearance(SIDE, SIDE, STORED), STORED);
-        assert_eq!(get_clearance(SIDE, SIDE, NONE as f32), NONE as f32);
-        assert_eq!(get_clearance(NONE, SIDE, STORED), DEFAULT_CLEARANCE);
-        assert_eq!(get_clearance(SIDE, NONE, STORED), DEFAULT_CLEARANCE);
-        assert_eq!(get_clearance(NEGATIVE, SIDE, STORED), DEFAULT_CLEARANCE);
+    fn a_grid_with_columns_and_rows_answers_its_stored_clearance() {
+        assert_eq!(get_clearance(4, 4, 0.5), 0.5);
+        assert_eq!(get_clearance(1, 1, 0.0), 0.0);
+        assert_eq!(get_clearance(4, 2, 2.5), 2.5);
+    }
+
+    /// `Grid::GetClearance` (0x00A46830): columns of 0 or fewer (the signed `JLE` at 0x00A46856) answer the 1.0 of the
+    /// `FLD1`, whatever is stored.
+    #[test]
+    fn a_grid_without_positive_columns_answers_one() {
+        assert_eq!(get_clearance(0, 4, 0.5), DEFAULT_CLEARANCE);
+        assert_eq!(get_clearance(-1, 4, 0.5), DEFAULT_CLEARANCE);
+        assert_eq!(get_clearance(i32::MIN, 4, 2.5), DEFAULT_CLEARANCE);
+        assert_eq!(DEFAULT_CLEARANCE, 1.0);
+    }
+
+    /// `Grid::GetClearance` (0x00A46830): rows of 0 or fewer (the signed `JLE` at 0x00A4685C) answer the 1.0 of the
+    /// `FLD1`, whatever is stored.
+    #[test]
+    fn a_grid_without_positive_rows_answers_one() {
+        assert_eq!(get_clearance(4, 0, 0.5), DEFAULT_CLEARANCE);
+        assert_eq!(get_clearance(4, -1, 0.0), DEFAULT_CLEARANCE);
+        assert_eq!(get_clearance(0, 0, 2.5), DEFAULT_CLEARANCE);
     }
 }
 
