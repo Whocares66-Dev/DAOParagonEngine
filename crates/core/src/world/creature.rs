@@ -3245,19 +3245,49 @@ mod creature_tests {
         assert_eq!(found, [O(upper)]);
     }
 
-    /// CCCreature::IsWithinCameraRange 0x006A3E80: the camera test, then GetParty (0x006A2CC0) answering 0 returns false (JZ at
-    /// 0x006A3E99), then the party's sight byte +0xB80.
-    #[test]
-    fn is_within_camera_range_0x006a3e80_needs_the_camera_a_party_and_its_sight() {
-        let mut w = World::default();
-        let c = creature(&mut w);
-        assert!(!within_camera_range(&w, c, true), "not seen by the party");
+    /// A creature the party has seen (+0xB80 set), in a world with a party.
+    fn seen_creature(w: &mut World) -> u32 {
+        let c = creature(w);
         w.get_mut(c).unwrap().creature.seen_by_party = true;
-        assert!(within_camera_range(&w, c, true));
+        c
+    }
+
+    /// CCCreature::IsWithinCameraRange 0x006A3E80: `CCObject::IsWithinCameraRange` (0x00694DF0) false returns false
+    /// (0x006A3E8A, 0x006A3E8C), the party present and its sight set notwithstanding.
+    #[test]
+    fn is_within_camera_range_0x006a3e80_is_false_outside_the_object_range() {
+        let mut w = World::default();
+        let c = seen_creature(&mut w);
         assert!(!within_camera_range(&w, c, false));
+    }
+
+    /// CCCreature::IsWithinCameraRange 0x006A3E80: `GetParty` (0x006A2CC0) answering 0 returns false (JZ at 0x006A3E99),
+    /// whatever the camera and the sight byte say.
+    #[test]
+    fn is_within_camera_range_0x006a3e80_is_false_with_no_party() {
+        let mut w = World::default();
+        let c = seen_creature(&mut w);
         let party = w.party();
         w.destroy(party);
-        assert!(!within_camera_range(&w, c, true), "no party");
+        assert!(!within_camera_range(&w, c, true));
+    }
+
+    /// CCCreature::IsWithinCameraRange 0x006A3E80: in range with a party, the answer is the byte +0xB80 (0x006A3E9B): clear
+    /// gives false.
+    #[test]
+    fn is_within_camera_range_0x006a3e80_is_false_unseen_by_the_party() {
+        let mut w = World::default();
+        let c = creature(&mut w);
+        assert!(!w.get(c).unwrap().creature.seen_by_party);
+        assert!(!within_camera_range(&w, c, true));
+    }
+
+    /// CCCreature::IsWithinCameraRange 0x006A3E80: in range, a party present and +0xB80 set: true (SETNZ 0x006A3EA3).
+    #[test]
+    fn is_within_camera_range_0x006a3e80_is_true_in_range_with_a_party_that_saw_it() {
+        let mut w = World::default();
+        let c = seen_creature(&mut w);
+        assert!(within_camera_range(&w, c, true));
     }
 
     /// CCCreature::SetVisible 0x006AA890: only a change of the visible byte does anything (the return at the top), and a change stores
