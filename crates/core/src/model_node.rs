@@ -464,21 +464,38 @@ mod tests {
         }
     }
 
-    /// The row is walked in g_modelLodOrder's order (0x00A5D5F0-0x00A5D608), passing over each unavailable level and
-    /// always over level 1 (0x00A5CB10 at 0x00A5D5D5): band 3's row 3, 2, 1, 0 without 3 is 2, without 3 and 2 is 0; band
-    /// 2's row 2, 1, 0, 3 without 2 is 0; band 0's row without 0 is 2; band 1 is 0 with nothing else unavailable.
+    /// The row's first level not unavailable is taken (0x00A5D5F0-0x00A5D608): with nothing else unavailable, bands 0, 2
+    /// and 3, whose rows start with themselves, take themselves.
     #[test]
     fn lod_level_from_band_0x00a5d5d0_takes_the_rows_first_free_level() {
         assert_eq!(lod_level_from_band(Some(0), 0), Some(0));
-        assert_eq!(lod_level_from_band(Some(1), 0), Some(0));
         assert_eq!(lod_level_from_band(Some(2), 0), Some(2));
         assert_eq!(lod_level_from_band(Some(3), 0), Some(3));
+    }
+
+    /// Level 1 is always passed over (`OR EAX, 2` of 0x00A5CB10, called at 0x00A5D5D5), in the holder's levels or not:
+    /// band 1's row 1, 0, 2, 3 gives 0, and band 2's row 2, 1, 0, 3 without level 2 gives 0, not 1.
+    #[test]
+    fn lod_level_from_band_0x00a5d5d0_level_1_is_always_unavailable() {
+        assert_eq!(lod_level_from_band(Some(1), 0), Some(0));
+        assert_eq!(lod_level_from_band(Some(1), crate::LEVEL_1_UNAVAILABLE), Some(0));
+        assert_eq!(lod_level_from_band(Some(2), level_bit(2)), Some(0));
+    }
+
+    /// The holder's unavailable levels move the choice down the row in g_modelLodOrder's order: band 3's row 3, 2, 1, 0
+    /// without 3 is 2, without 3 and 2 is 0; band 0's row 0, 1, 2, 3 without 0 is 2; a holder with one level free takes
+    /// it in every band.
+    #[test]
+    fn lod_level_from_band_0x00a5d5d0_unavailable_levels_move_the_choice_down_the_row() {
         assert_eq!(lod_level_from_band(Some(3), level_bit(3)), Some(2));
         assert_eq!(lod_level_from_band(Some(3), level_bit(3) | level_bit(2)), Some(0));
-        assert_eq!(lod_level_from_band(Some(2), level_bit(2)), Some(0));
         assert_eq!(lod_level_from_band(Some(0), level_bit(0)), Some(2));
-        // Level 1 already in the mask changes nothing: it is unavailable either way.
-        assert_eq!(lod_level_from_band(Some(1), crate::LEVEL_1_UNAVAILABLE), Some(0));
+        for band in 0..4 {
+            assert_eq!(
+                lod_level_from_band(Some(band), crate::forced_unavailable_levels(3)),
+                Some(3)
+            );
+        }
     }
 
     /// No level of the row free: the loop runs out (0x00A5D601-0x00A5D606) and the band itself is the level, level 1 too.

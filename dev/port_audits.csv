@@ -356,7 +356,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x005651F0,GraphicsStructures::ObjectNodeCloth::CollectVertexRanges,changed,False,True,b4-1113-033855-28440,1.17,3.9
 0x00568C90,GraphicsStructures::ObjectAttachDependency::OnAttached,changed,True,False,b1-1113-094829-17176,1.2,3.0
 0x005696E0,GraphicsStructures::Morph::NodeInfo::ApplyMaterialParams,changed,True,False,b6-1113-021730-40724,4.82,9.0
-0x0056FA20,GraphicsStructures::Morph::Write,cannot,False,,b12-1115-110901-49640,0.91,1.2
+0x0056FA20,GraphicsStructures::Morph::Write,same,False,,by-hand-1114,0.0,0.0
 0x00579EB0,GraphicsStructures::GraphicsStructuresManager::CreateCrustObjectDirect,changed,True,False,b6-1113-091408-17176,4.63,12.3
 0x0057A260,GraphicsStructures::LoadMorph,cannot,False,False,b1-1113-014920-46964,0.84,1.3
 0x0057C340,GraphicsStructures::SpriteParticle::ApplyMovementSpread,changed,True,False,b4-1113-094026-17176,5.8,15.8
@@ -1203,6 +1203,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0066BD00,ScriptCommand::GETITEMVALUE,changed,False,,b8-1115-064712-49640,3.14,2.1
 0x0066BD70,ScriptCommand::ISITEMIRREMOVABLE,changed,False,,b8-1115-064712-49640,2.98,1.6
 0x0066BDE0,ScriptCommand::ISITEMINDESTRUCTIBLE,changed,False,,b6-1115-023442-46700,0.34,0.8
+0x0066C1F0,ScriptCommand::CANUSECONDITIONEDABILITY,changed,False,,b6-1115-113502-49640,0.62,1.6
 0x0066C2A0,ScriptCommand::GETMAXINVENTORYSIZE,changed,True,,b8-1115-064712-49640,1.86,3.4
 0x0066C340,ScriptCommand::SETMAXINVENTORYSIZE,changed,True,,b8-1115-064712-49640,1.87,2.8
 0x0066C400,ScriptCommand::REMOVEITEMFROMINVENTORY,changed,True,,b12-1114-232930-44076,1.87,3.1
@@ -1211,6 +1212,10 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0066C870,CreatureProperties::SetBase,changed,False,,b9-1114-154942-32464,0.58,1.7
 0x0066C960,CreatureProperties::SetCurrent,changed,True,,b9-1114-154942-32464,1.76,4.3
 0x0066CAC0,ScriptCommand::GETMELEERINGPOSITION,changed,True,,b11-1115-104613-49640,2.49,3.7
+0x0066CBA0,ScriptCommand::GETTHREATTABLESIZE,changed,True,,b6-1115-113502-49640,1.24,1.8
+0x0066CC30,ScriptCommand::GetCreatureManaOrStamina,changed,False,,b6-1115-113502-49640,0.53,1.1
+0x0066CD00,ScriptCommand::SetCreatureManaOrStamina,changed,True,,b6-1115-113502-49640,1.89,2.7
+0x0066CDC0,ScriptCommand::GetCreatureMaxManaOrStamina,changed,False,,b6-1115-113502-49640,0.46,0.9
 0x0066D1C0,ScriptCommand::GETCOMMANDQUEUESIZE,changed,True,,b12-1115-064306-49640,1.98,4.1
 0x0066D230,ScriptCommand::LOADCUTSCENE,changed,True,,b12-1115-071718-49640,1.92,6.7
 0x0066D6D0,ScriptCommand::GETPRCENABLED,cannot,False,,b12-1115-071718-49640,1.86,2.7
@@ -1917,7 +1922,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0070BD90,GameModeExplore::HandleMessage_CameraZoomOutMessage,changed,False,,b1-1115-092735-49640,0.32,1.8
 0x0070BE60,GameModeExplore::UpdatePlayerSteering,changed,True,,b10-1115-040749-33612,1.18,3.9
 0x0070E820,GameModeExplore::Enter,changed,True,,b1-1115-101455-49640,6.74,15.1
-0x00711480,GameModeExplore::Leave,cannot,False,,b1-1115-101455-49640,3.16,5.8
+0x00711480,GameModeExplore::Leave,changed,True,,by-hand-1114,0.0,0.0
 0x00713F00,GuiExternal::IgnoreItemRequirements,changed,True,,fork-fscommand,,
 0x00713FE0,GuiExternal::CanLevelUpFromCharacterSheet,changed,True,,fork-fscommand,,
 0x007140C0,GuiExternal::GetGender,changed,True,,fork-fscommand,,
@@ -2520,6 +2525,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0079D690,VfxManager::AttachToOwnerModel,changed,True,,b5-1115-033016-33612,1.66,3.7
 0x0079D810,VfxManager::StartHeldEffect,changed,True,False,b6-1113-094644-17176,3.48,10.8
 0x0079D9F0,VfxManager::FinishPlacement,changed,True,False,b1-1113-111653-18144,5.52,16.2
+0x0079DF10,VfxManager::DestroyEffect,changed,False,,b1-1115-113511-49640,0.62,2.7
 0x0079E3E0,VfxManager::StopEffect,changed,True,True,b6-1113-103024-30288,1.87,5.7
 0x0079E8A0,VfxManager::CreateEffect,changed,True,,b5-1115-033016-33612,2.53,4.9
 0x0079ECA0,VfxManager::ApplyRemoteMaterial,changed,False,True,b1-1113-094829-17176,1.13,5.5
@@ -3153,6 +3159,8 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00A5B890,CDataArrays::SetFlag,changed,True,True,b2-1112-192329-21452,1.0,2.9
 0x00A5B950,CDataArrays::SetObject,changed,True,True,b3-1112-225827-10424,4.13,5.1
 0x00A5BA10,CDataArrays::SetString,changed,True,False,b3-1112-232147-10424,1.75,3.9
+0x00A5CB10,AnimBase::UnavailableLevels,same,False,,b1-1115-113511-49640,0.26,1.1
+0x00A5D5D0,AnimBase::LodLevelFromBand,changed,True,,b1-1115-113511-49640,2.12,5.0
 0x00A5D730,AnimBase::SetTintColor,changed,True,,b4-1114-214119-44076,1.09,3.3
 0x00A5E940,AnimBase::IsAnimationLooping,changed,True,,b3-1115-083127-49640,4.48,9.1
 0x00A5F9C0,AnimBase::PlayCurrentAnimation,changed,False,,b9-1115-001113-44076,1.02,3.0

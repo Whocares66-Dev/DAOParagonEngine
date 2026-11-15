@@ -706,8 +706,8 @@ fn move_to_front(world: &mut World, leader: u32) {
 /// dev/script_commands/objects.md): any level but -1 pins the one set until a -1.
 pub(crate) const AI_LOCK: &str = "ai_level_lock";
 /// The state key of what the model holder stores at +0x150 (lib-agent-2's band reading, dev/PARTY.md): the level of
-/// detail the camera-distance band it was handed draws ([`set_band`]). Absent for none, else 0, 2 or 3 (1 is never
-/// stored: 0x00A5D5D0).
+/// detail the camera-distance band it was handed draws ([`set_band`]). Absent for none (-1), else 0, 2 or 3; 1 only as
+/// band 1 kept where no level of its row is free (0x00A5D5D0, 0x00A5D606).
 pub(crate) const AI_BAND: &str = "ai_band";
 
 /// What the band adds to the chooser's base (0x007C49B0, [C]): band 0 +2, band 2 +1, the others 0.

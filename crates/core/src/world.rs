@@ -672,7 +672,7 @@ pub const LOD_CLASS_LEFT: i32 = 1;
 /// complement).
 pub const MODEL_LEVELS: u8 = 0xF;
 /// Level 1's bit, which `AnimBase::UnavailableLevels` (0x00A5CB10) always sets in what it answers (`OR EAX, 2`), so the band's
-/// choice (0x00A5D5D0) never takes level 1 and `CCObject::GetUnavailableLevels` (0x00695240) answers it set.
+/// choice (0x00A5D5D0) never takes level 1 from a row (band 1 is kept only where no level is free, 0x00A5D606) and `CCObject::GetUnavailableLevels` (0x00695240) answers it set.
 pub const LEVEL_1_UNAVAILABLE: u8 = 2;
 /// The model level `CCObject::GetModelLodLevel` (0x00695DE0) answers an object with no model (`OR EAX, 0xffffffff` at
 /// 0x00695DE6), and the one `CCObject::CCObject` (0x006999A5) and `RestoreLodState` (0x006952EC) leave kept at +0x428.
