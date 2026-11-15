@@ -17,11 +17,11 @@ use crate::vm::commands::{
     GET_LOCAL_LOCATION, GET_LOCAL_PLAYER, GET_LOCAL_RESOURCE, GET_LOCATION, GET_NAME, GET_OBJECTS_IN_AREA,
     GET_OBJECTS_IN_SHAPE, GET_ORIENTATION, GET_PC_SPEAKER, GET_PLACEABLE_ACTION, GET_PLACEABLE_BASE_TYPE,
     GET_PLACEABLE_STATE, GET_PLOT_ACTION_STATE, GET_TEAM, GET_TRAP_DETECTION_DIFFICULTY, GET_VISUAL_EFFECT_LOCATION,
-    IS_IN_TRIGGER, IS_LOCATION_SAFE, IS_OBJECT_HOSTILE, IS_OBJECT_VALID, LOCATION as LOCATION_COMMAND,
-    SET_FACING_OBJECT, SET_FACING_POSITION, SET_LOCAL_ITEM_PROPERTY, SET_LOCAL_LOCATION, SET_LOCAL_PLAYER,
-    SET_LOCAL_RESOURCE, SET_LOCATION_AREA, SET_LOCATION_FACING, SET_LOCATION_ORIENTATION, SET_NAME, SET_OBJECT_ACTIVE,
-    SET_ORIENTATION, SET_PLACEABLE_ACTION_RESULT, SET_PLACEABLE_STATE, SET_PLOT_ACTION_STATE, SET_POSITION, SET_TAG,
-    SET_TEAM_ID, SET_TRAP_DETECTED, UT_GET_NEAREST_OBJECT_BY_TAG,
+    IS_LOCATION_SAFE, IS_OBJECT_HOSTILE, IS_OBJECT_VALID, LOCATION as LOCATION_COMMAND, SET_FACING_OBJECT,
+    SET_FACING_POSITION, SET_LOCAL_ITEM_PROPERTY, SET_LOCAL_LOCATION, SET_LOCAL_PLAYER, SET_LOCAL_RESOURCE,
+    SET_LOCATION_AREA, SET_LOCATION_FACING, SET_LOCATION_ORIENTATION, SET_NAME, SET_OBJECT_ACTIVE, SET_ORIENTATION,
+    SET_PLACEABLE_ACTION_RESULT, SET_PLACEABLE_STATE, SET_PLOT_ACTION_STATE, SET_POSITION, SET_TAG, SET_TEAM_ID,
+    SET_TRAP_DETECTED, UT_GET_NEAREST_OBJECT_BY_TAG,
 };
 use crate::vm::functions::{Functions, NO_PERM_DEATH_CLEAR};
 use crate::vm::machine::Machine;
@@ -4001,36 +4001,6 @@ fn create_object_without_a_controlled_creature_makes_nothing() {
     let made = Functions::new(&mut world).create_object(32, "hurlock", l, "", true, NO_PERM_DEATH_CLEAR);
     assert_eq!(made, crate::vm::value::OBJECT_INVALID);
     assert_eq!(world.ids().len(), before);
-}
-
-/// IsInTrigger (0x0066DA90) answers from the creature's trigger list (+0xBA8, which crossings keep): in after the entry, out
-/// after the exit; an object that is no creature is in none.
-#[test]
-fn is_in_trigger_reads_the_creatures_region_list() {
-    let mut world = World::default();
-    let area = area_with(&mut world);
-    let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
-    let trigger = world.add(ObjectType::Trigger, "t", "t", area, Vec3::ZERO);
-    let asked = |world: &mut World, who: u32| {
-        run(
-            world,
-            c,
-            vec![
-                object(trigger),
-                object(who),
-                Op::Action {
-                    command: IS_IN_TRIGGER,
-                    args: 2,
-                },
-            ],
-        )
-    };
-    assert_eq!(asked(&mut world, c), [Value::Int(0)]);
-    world.get_mut(c).unwrap().creature.regions.push(trigger);
-    assert_eq!(asked(&mut world, c), [Value::Int(1)]);
-    assert_eq!(asked(&mut world, trigger), [Value::Int(0)]);
-    world.get_mut(c).unwrap().creature.regions.clear();
-    assert_eq!(asked(&mut world, c), [Value::Int(0)]);
 }
 
 #[test]

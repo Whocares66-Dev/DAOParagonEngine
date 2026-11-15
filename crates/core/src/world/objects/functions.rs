@@ -7151,4 +7151,83 @@ mod get_m2da_rows_tests {
         assert_eq!(ring_position(&mut w, c, 5, None).len(), 3);
         assert_eq!(ring_position(&mut w, OBJECT_INVALID, 0, None).len(), 3);
     }
+
+    /// IsInTrigger (`ScriptCommand::INTRIGGER` 0x0066DA90) of `o` and `trigger`, the object then the trigger as the script gives
+    /// them (StackPopObject at 0x0066DA9D, then at 0x0066DABC): the stack it leaves.
+    fn in_trigger(w: &mut World, o: u32, trigger: u32) -> Vec<Value> {
+        let hero = w.hero();
+        crate::test_support::call(
+            w,
+            hero,
+            crate::script_commands::IS_IN_TRIGGER,
+            &[Value::Object(o), Value::Object(trigger)],
+        )
+    }
+
+    /// 0x0066DA9D then 0x0066DABC: the object is the cell on top, the trigger under it; asked the other way round, the
+    /// trigger is no creature and answers 0.
+    #[test]
+    fn is_in_trigger_0x0066da90_pops_the_object_then_the_trigger() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        let t = w.add(ObjectType::Trigger, "t", "t", area, Vec3::ZERO);
+        w.get_mut(c).unwrap().creature.regions.push(t);
+        assert_eq!(in_trigger(&mut w, c, t), [Value::Int(1)]);
+        assert_eq!(in_trigger(&mut w, t, c), [Value::Int(0)]);
+    }
+
+    /// `Core::VectorContains` (0x008663A0, at 0x0066DAEA) over the creature's +0xBA8 as it stands: 0 before the trigger is
+    /// listed, 1 while it is, 0 once it is taken out.
+    #[test]
+    fn is_in_trigger_0x0066da90_answers_the_creatures_trigger_list() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        let t = w.add(ObjectType::Trigger, "t", "t", area, Vec3::ZERO);
+        let other = w.add(ObjectType::Trigger, "u", "u", area, Vec3::ZERO);
+        assert_eq!(in_trigger(&mut w, c, t), [Value::Int(0)]);
+        w.get_mut(c).unwrap().creature.regions.extend([other, t]);
+        assert_eq!(in_trigger(&mut w, c, t), [Value::Int(1)]);
+        w.get_mut(c).unwrap().creature.regions.retain(|&r| r != t);
+        assert_eq!(in_trigger(&mut w, c, t), [Value::Int(0)]);
+        assert_eq!(in_trigger(&mut w, c, other), [Value::Int(1)]);
+    }
+
+    /// The id is not looked up (no `GetObjectById` of it): an area of effect listed answers 1 as a trigger does, an id of
+    /// nothing listed answers 1 too, and one not listed 0.
+    #[test]
+    fn is_in_trigger_0x0066da90_any_listed_id_is_in() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        let aoe = w.add(ObjectType::AreaOfEffect, "a", "a", area, Vec3::ZERO);
+        let gone = 0x7FFF_0000;
+        w.get_mut(c).unwrap().creature.regions.extend([aoe, gone]);
+        assert_eq!(in_trigger(&mut w, c, aoe), [Value::Int(1)]);
+        assert_eq!(in_trigger(&mut w, c, gone), [Value::Int(1)]);
+        assert_eq!(in_trigger(&mut w, c, 0x7FFF_0001), [Value::Int(0)]);
+    }
+
+    /// `GetCreatureById` (0x005D58C0) null, the `JZ` at 0x0066DAD9: a placeable, a trigger, an area, the module, the party
+    /// and an id of nothing answer 0, whatever they hold.
+    #[test]
+    fn is_in_trigger_0x0066da90_anything_not_a_creature_is_in_none() {
+        let (mut w, area) = world();
+        let t = w.add(ObjectType::Trigger, "t", "t", area, Vec3::ZERO);
+        let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        w.get_mut(p).unwrap().creature.regions.push(t);
+        for o in [p, t, area, w.module(), w.party(), 0x7FFF_0000] {
+            assert_eq!(in_trigger(&mut w, o, t), [Value::Int(0)], "{o}");
+        }
+    }
+
+    /// StackPushInteger (0x0066DAF9) on both paths: one int and nothing more, found or not.
+    #[test]
+    fn is_in_trigger_0x0066da90_pushes_one_int() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        let t = w.add(ObjectType::Trigger, "t", "t", area, Vec3::ZERO);
+        assert_eq!(in_trigger(&mut w, c, t).len(), 1);
+        w.get_mut(c).unwrap().creature.regions.push(t);
+        assert_eq!(in_trigger(&mut w, c, t).len(), 1);
+        assert_eq!(in_trigger(&mut w, OBJECT_INVALID, t).len(), 1);
+    }
 }
