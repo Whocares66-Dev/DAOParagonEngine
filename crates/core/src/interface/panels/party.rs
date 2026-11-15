@@ -343,7 +343,48 @@ mod tests {
             ));
             assert!(!t.up(Screen::FadeToBlackLoading), "no exit");
             assert_eq!(t.picker_phase.closing, closing);
+            assert_eq!(t.picker_phase.opening, opening);
+            assert!(world.take_due_for_test().is_empty(), "no party changes");
         }
+    }
+
+    fn submit(t: &mut Tree, world: &mut World) -> bool {
+        message("GameModeController.SubmitPartyChanges", t, world, &mut Vec::new())
+    }
+
+    /// 0x00767097 then 0x007670BC: Submit applies the changes (ApplyPartyChanges 0x00766C10, PARTYPICKER_CLOSED among them)
+    /// and then exits: the events are queued and the cover is up with the closing begun.
+    #[test]
+    fn submit_applies_the_changes_then_exits() {
+        let mut world = World::default();
+        let mut t = Tree {
+            picker: Some(PickerView::default()),
+            ..Default::default()
+        };
+        assert!(submit(&mut t, &mut world));
+        let events: Vec<i32> = world.take_due_for_test().iter().map(|(_, e)| e.kind).collect();
+        assert!(events.contains(&crate::screens::PARTYPICKER_CLOSED));
+        assert!(t.up(Screen::FadeToBlackLoading));
+        assert!(t.picker_phase.closing);
+        assert_eq!(t.picker_phase.waited, 0.0);
+    }
+
+    /// Submit's exit is Escape's (0x00765960): the closing it sets makes a second Submit ignored (0x00767095), so the
+    /// changes are applied once.
+    #[test]
+    fn a_second_submit_after_the_exit_applies_nothing() {
+        let mut world = World::default();
+        let mut t = Tree {
+            picker: Some(PickerView::default()),
+            ..Default::default()
+        };
+        assert!(submit(&mut t, &mut world));
+        let first = world.take_due_for_test().len();
+        assert!(first > 0);
+        assert!(submit(&mut t, &mut world));
+        assert!(world.take_due_for_test().is_empty());
+        let covers = t.pushed.iter().filter(|s| **s == Screen::FadeToBlackLoading).count();
+        assert_eq!(covers, 1);
     }
 
     /// The picker's own messages are taken only while its view is up; `ShowPartyPicker` always is, its handler (0x007183A0)
