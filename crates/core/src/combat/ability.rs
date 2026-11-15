@@ -82,6 +82,10 @@ pub struct AbilityRow {
     /// `ConjureAnim`, `Speed` or `ConjureVFX` could not be read: the builder (0x00743F50) then queues no sub-action 50
     /// (0x00744576, 0x00744596, 0x007445B6), its approach and turn left to run and the command to end after them.
     pub conjure_unread: bool,
+    /// Flag 7 of the approach to within its reach (sub-action 15; the builder 0x00743F50 at 0x00744387..0x00744406): the
+    /// row's own `Projectile` is not 0, 0 where it is not read, so the approach asks a line of sight. It is the row's as
+    /// read, whatever projectile the use then flies (`projectile` is the weapon's for an archer's shot).
+    pub approach_sight: bool,
 }
 
 impl AbilityRow {
@@ -103,7 +107,16 @@ impl AbilityRow {
             crust: int("Crust_ID").unwrap_or(0),
             flags: int("Flags").unwrap_or(0),
             conjure_unread: ["ConjureAnim", "Speed", "ConjureVFX"].iter().any(|c| int(c).is_none()),
+            approach_sight: int("Projectile").unwrap_or(0) != 0,
         })
+    }
+
+    /// Flag 13 of the approach to within its reach of an object (sub-action 15; the builder 0x00743F50 at
+    /// 0x00744433..0x00744440): `TargetType`'s body bit (`SHR EAX, 6; AND EAX, 1`), which lets the approach go on to a dead
+    /// target (`ApproachTargetValid` 0x007A59C0, its last argument). The approach of a `Range` 0 ability (sub-action 4) is
+    /// given no such flag.
+    pub fn approach_allows_dead(&self) -> bool {
+        self.range != 0 && self.target_type & TARGET_BODY != 0
     }
 
     /// The distance it is used from: ranges.gda's `PrimaryRange` of its `Range`, capped at 60 m;
@@ -4899,6 +4912,51 @@ mod abilities_tests {
                 "column {missing}"
             );
         }
+    }
+
+    /// The ranged approach's flag 7 (0x00744387..0x00744406): abi_base's own Projectile read over a 0 and compared with 0
+    /// (`SETNZ`), so a row with a projectile asks a sight and one with 0 or no such column does not.
+    #[test]
+    fn use_ability_start_0x00743f50_the_approachs_sight_flag_is_the_rows_projectile_not_0() {
+        struct Projectile(Option<i32>);
+        impl Data for Projectile {
+            fn m2da_int(&self, _: i32, column: &str, _: i32, _: &str) -> Option<i32> {
+                match column {
+                    "AbilityType" | "TargetType" | "Range" => Some(1),
+                    "Projectile" => self.0,
+                    _ => None,
+                }
+            }
+            fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+                None
+            }
+            fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+                None
+            }
+        }
+        let sight = |projectile: Option<i32>| AbilityRow::read(&Projectile(projectile), 1).unwrap().approach_sight;
+        assert!(sight(Some(7)));
+        assert!(sight(Some(-1)), "any value but 0");
+        assert!(!sight(Some(0)));
+        assert!(!sight(None), "not read: the 0 stored at 0x0074437F stands");
+    }
+
+    /// The ranged approach's flag 13 (0x00744433..0x00744440) is TargetType's bit 6 alone, and only sub-action 15 is given
+    /// it: a Range 0 ability's approach (sub-action 4) has no such flag, whatever its TargetType.
+    #[test]
+    fn use_ability_start_0x00743f50_the_approachs_dead_flag_is_the_target_types_bit_6() {
+        let allows = |range: i32, target_type: i32| {
+            AbilityRow {
+                range,
+                target_type,
+                ..Default::default()
+            }
+            .approach_allows_dead()
+        };
+        assert!(allows(1, super::TARGET_BODY));
+        assert!(allows(3, super::TARGET_BODY | super::TARGET_FRIENDLY));
+        assert!(!allows(1, 0xFF & !super::TARGET_BODY), "every bit but bit 6");
+        assert!(!allows(0, super::TARGET_BODY), "Range 0: sub-action 4");
     }
 
     /// The conjure's object that is not a creature fails -3 before anything (`CSSubActionHandler::Conjure` 0x007A66A0 at

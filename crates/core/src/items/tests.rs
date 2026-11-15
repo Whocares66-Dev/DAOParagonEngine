@@ -2500,6 +2500,7 @@ fn the_ammunition_slot_is_the_engines_and_gives_the_projectile() {
         crust: 0,
         flags,
         conjure_unread: false,
+        approach_sight: projectile != 0,
     };
     let mut f = Functions::new(&mut w);
     f.data = Some(&data);

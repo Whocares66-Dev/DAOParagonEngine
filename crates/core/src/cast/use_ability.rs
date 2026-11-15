@@ -486,14 +486,15 @@ impl Casting {
     }
 
     /// Where the use is aimed: the target's place, else the ground point; none for a target gone
-    /// or dead.
+    /// or dead, unless the builder let its approach go to a dead one ([`crate::AbilityRow::approach_allows_dead`], the
+    /// approach's flag 13: a use on a body, as a revival's).
     fn aim(&self, world: &World) -> Option<Vec3> {
         if self.target == crate::OBJECT_INVALID {
             return Some(self.point);
         }
         world
             .get(self.target)
-            .filter(|_| !world.creature_dead(self.target))
+            .filter(|_| self.row.approach_allows_dead() || !world.creature_dead(self.target))
             .map(|o| o.position)
     }
 
@@ -713,8 +714,9 @@ impl Casting {
             // dev/TURN_BASED.md:194): within the band of the target's place stored at the first run, and with a line of sight too,
             // else float 2 is cut a metre a run; given up (-6, no line of sight) where a cut would reach both spaces.
             let ray = crate::attack_sight_ray(f, object, self.target);
+            // The sight is asked by the approach's flag 7, the row's own Projectile (0x00744387), not by what the use flies.
             let sees =
-                self.row.projectile == 0 || self.target == crate::OBJECT_INVALID || host.shot_sight(ray, self.target);
+                !self.row.approach_sight || self.target == crate::OBJECT_INVALID || host.shot_sight(ray, self.target);
             let spaces = crate::ranged_spaces(f, object, self.target);
             // The least distance of an ability's approach is 0, so float 2 starts as the range. An approach that gives up for
             // want of a sight is an arrival too (sub-action 15 with flags 7 into the move update; DAOLib dev/ABILITIES.md, "An
@@ -1323,6 +1325,64 @@ mod tests {
             host.handed_back.is_none(),
             "the body is handed back at the end, not at the last sub-action"
         );
+    }
+
+    /// A use of a ranged ability approaching its target, out of its reach of half a metre (`dead` sets the target's
+    /// health to 0), run one frame: whether it goes on, and what it asked of its host.
+    fn ranged_approach(row: crate::AbilityRow, reach: f32, dead: bool, blind: bool) -> (bool, Vec<&'static str>) {
+        let mut world = World::default();
+        let (caster, target, mut state) = casting(&mut world, CastPhase::Approach);
+        crate::test_support::set_health(&mut world, caster, 10.0);
+        crate::test_support::set_health(&mut world, target, if dead { 0.0 } else { 10.0 });
+        state.row = row;
+        state.reach = Some(reach);
+        state.moves.approach = true;
+        let mut host = Recorded {
+            blind,
+            ..Recorded::default()
+        };
+        let mut f = Functions::new(&mut world);
+        let (left, _) = state.carry_out(&mut f, &mut host, caster);
+        (left.is_some(), host.asked)
+    }
+
+    /// `Commands::UseAbilityStart` (0x00743F50) sets the ranged approach's flag 13 from TargetType's bit 6 (`SHR EAX, 6; AND
+    /// EAX, 1`, 0x00744437..0x00744440), `ApproachTargetValid`'s (0x007A59C0) allow-dead: the approach to a body goes on
+    /// walking, where any other ranged ability's ends at a dead target.
+    #[test]
+    fn use_ability_start_0x00743f50_a_body_abilitys_ranged_approach_goes_on_to_a_dead_target() {
+        let row = |target_type: i32| crate::AbilityRow {
+            range: 1,
+            target_type,
+            ..Default::default()
+        };
+        let (goes_on, asked) = ranged_approach(row(crate::combat::ability::TARGET_BODY), 0.5, true, false);
+        assert!(goes_on, "the approach to a body is valid");
+        assert!(asked.contains(&"walk"));
+        let (goes_on, asked) = ranged_approach(row(crate::combat::ability::TARGET_HOSTILE), 0.5, true, false);
+        assert!(!goes_on, "no flag 13: a dead target ends the approach");
+        assert!(!asked.contains(&"walk"));
+        let (goes_on, _) = ranged_approach(row(crate::combat::ability::TARGET_HOSTILE), 0.5, false, false);
+        assert!(goes_on, "a living target is approached");
+    }
+
+    /// The ranged approach's flag 7 is the row's own Projectile not being 0 (0x00744387..0x00744406): within its reach
+    /// with no line of sight, an ability with one walks on for a sight, and one without is arrived, whatever projectile
+    /// the use then flies (an archer's shot flies its weapon's).
+    #[test]
+    fn use_ability_start_0x00743f50_the_ranged_approach_asks_a_sight_by_the_rows_own_projectile() {
+        let row = |approach_sight: bool, projectile: i32| crate::AbilityRow {
+            range: 1,
+            approach_sight,
+            projectile,
+            ..Default::default()
+        };
+        let (goes_on, asked) = ranged_approach(row(true, 0), 5.0, false, true);
+        assert!(goes_on && asked.contains(&"walk"), "no sight: it walks on");
+        let (_, asked) = ranged_approach(row(false, 9), 5.0, false, true);
+        assert!(!asked.contains(&"walk"), "flag 7 clear: arrived without a sight");
+        let (_, asked) = ranged_approach(row(true, 0), 5.0, false, false);
+        assert!(!asked.contains(&"walk"), "seen within its reach: arrived");
     }
 
     /// `Commands::UseAbilityEnd` (0x00746BA0), a use that did not end in success: the ability's `ConjureVFX` where it names
