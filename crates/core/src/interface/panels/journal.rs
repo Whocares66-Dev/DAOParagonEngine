@@ -256,20 +256,57 @@ mod tests {
         assert_eq!(plot_group(&journal, "a"), "");
     }
 
-    /// GetCodexGroup (0x006EE300): the first group holding the entry, else 0.
-    #[test]
-    fn a_codex_entrys_group_is_the_first_holding_it() {
-        let group = |group, resref: &str| CodexGroupView {
+    fn codex(group: i32, resrefs: &[&str]) -> CodexGroupView {
+        CodexGroupView {
             group,
             name: String::new(),
-            entries: vec![crate::views::CodexView {
-                resref: resref.into(),
-                ..Default::default()
-            }],
-        };
-        let codex = [group(3, "a"), group(5, "b"), group(7, "b")];
-        assert_eq!(codex_group(&codex, "b"), 5);
-        assert_eq!(codex_group(&codex, "z"), 0);
+            entries: resrefs
+                .iter()
+                .map(|r| crate::views::CodexView {
+                    resref: (*r).into(),
+                    ..Default::default()
+                })
+                .collect(),
+        }
+    }
+
+    /// GetCodexGroup (0x006EE300): the holding group's id (+0xB8, 0x006EE3A1), not its place in the list.
+    #[test]
+    fn a_codex_entrys_group_is_its_groups_id() {
+        let groups = [codex(40, &["a"]), codex(12, &["b"])];
+        assert_eq!(codex_group(&groups, "b"), 12);
+        assert_eq!(codex_group(&groups, "a"), 40);
+    }
+
+    /// GetCodexGroup (0x006EE300): the first group in list order holding the entry (0x006EE370 returns at the first hit).
+    #[test]
+    fn a_codex_entrys_group_is_the_first_holding_it() {
+        let groups = [codex(3, &["a"]), codex(9, &["b"]), codex(5, &["b"])];
+        assert_eq!(codex_group(&groups, "b"), 9);
+    }
+
+    /// GetCodexGroup (0x006EE300): FindEntry (0x006EC7D0) compares exactly (0x004C0DE0); an entry in no group is 0.
+    #[test]
+    fn a_codex_entry_not_matched_exactly_is_group_0() {
+        let groups = [codex(3, &["cod_bk_one"])];
+        assert_eq!(codex_group(&groups, "COD_BK_ONE"), 0);
+        assert_eq!(codex_group(&groups, "cod_bk"), 0);
+        assert_eq!(codex_group(&groups, "nowhere"), 0);
+        assert_eq!(codex_group(&groups, ""), 0);
+    }
+
+    /// GetCodexGroup (0x006EE300): no groups is 0 (0x006EE31D to 0x006EE3CC).
+    #[test]
+    fn an_empty_codex_is_group_0() {
+        assert_eq!(codex_group(&[], "a"), 0);
+    }
+
+    /// GetCodexGroup (0x006EE300): every entry of a group is searched (FindEntry's whole list), an empty group passed over.
+    #[test]
+    fn every_entry_of_every_group_is_searched() {
+        let groups = [codex(1, &[]), codex(2, &["x", "y"]), codex(3, &["p", "q", "r"])];
+        assert_eq!(codex_group(&groups, "y"), 2);
+        assert_eq!(codex_group(&groups, "r"), 3);
     }
 
     /// Show fills the groups from what they are of (0x00708280); close clears the notices and keeps the selection (0x00707CB0).
