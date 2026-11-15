@@ -7712,6 +7712,97 @@ mod tests {
         assert_eq!(f.weapon_condition(c), 1);
     }
 
+    /// A creature for `update_can_level_up`'s tests, outside the party, with the three points' bases as given.
+    fn with_points(w: &mut World, [attribute, skill, talent]: [f32; 3]) -> u32 {
+        use crate::interface::levelup::{ATTRIBUTE_POINTS, SKILL_POINTS, TALENT_POINTS};
+        let c = w.add(ObjectType::Creature, "c", "", w.module(), Vec3::ZERO);
+        let props = &mut w.get_mut(c).unwrap().properties;
+        props.insert((ATTRIBUTE_POINTS, BASE), attribute);
+        props.insert((SKILL_POINTS, BASE), skill);
+        props.insert((TALENT_POINTS, BASE), talent);
+        c
+    }
+
+    /// `CCCreature::UpdateCanLevelUp` (0x006ACA10): the flag is whether the totals of the attribute, skill and talent points
+    /// (34, 35, 36, through slot +0xC) add to more than 0: any one kind is enough, a sum of 0 (`TEST AH,0x41` at 0x006ACB2B)
+    /// or below leaves it off, points that cancel out included.
+    #[test]
+    fn update_can_level_up_0x006aca10_is_whether_the_points_add_to_more_than_zero() {
+        let mut w = World::default();
+        for (points, on) in [
+            ([1.0, 0.0, 0.0], true),
+            ([0.0, 1.0, 0.0], true),
+            ([0.0, 0.0, 1.0], true),
+            ([0.0, 0.0, 0.0], false),
+            ([2.0, -2.0, 0.0], false),
+            ([-1.0, 0.0, 0.0], false),
+            ([3.0, -1.0, -1.0], true),
+        ] {
+            let c = with_points(&mut w, points);
+            update_can_level_up(&mut w, c);
+            assert_eq!(w.interface.can_level_up.contains(&c), on, "{points:?}");
+        }
+    }
+
+    /// 0x006ACA68, 0x006ACAB4, 0x006ACB0C: a points property the creature does not have counts 0 (FLDZ), so the others alone
+    /// decide, and a creature with none of them cannot level up.
+    #[test]
+    fn update_can_level_up_0x006aca10_a_missing_property_counts_zero() {
+        use crate::interface::levelup::SKILL_POINTS;
+        let mut w = World::default();
+        let none = w.add(ObjectType::Creature, "n", "", w.module(), Vec3::ZERO);
+        update_can_level_up(&mut w, none);
+        assert!(!w.interface.can_level_up.contains(&none));
+        let skill = w.add(ObjectType::Creature, "s", "", w.module(), Vec3::ZERO);
+        w.get_mut(skill).unwrap().properties.insert((SKILL_POINTS, BASE), 1.0);
+        update_can_level_up(&mut w, skill);
+        assert!(w.interface.can_level_up.contains(&skill));
+    }
+
+    /// 0x006ACB4C..0x006ACBB5: a change sends `Notifications::SetLevelUp` the new flag for a party member (IsInParty
+    /// 0x00631830), 0 for anyone else, and the flag is stored for both, on and off.
+    #[test]
+    fn update_can_level_up_0x006aca10_a_change_tells_the_alerts_and_stores_the_flag() {
+        use crate::interface::levelup::ATTRIBUTE_POINTS;
+        let mut w = World::default();
+        let member = with_points(&mut w, [1.0, 0.0, 0.0]);
+        crate::party::set_follower_state(&mut w, member, crate::party::ACTIVE);
+        assert!(crate::party::in_party(&w, member), "fixture: a member");
+        let outsider = with_points(&mut w, [1.0, 0.0, 0.0]);
+        w.interface.level_up_notices.clear();
+        update_can_level_up(&mut w, member);
+        update_can_level_up(&mut w, outsider);
+        assert_eq!(w.interface.level_up_notices, [(member, true), (outsider, false)]);
+        assert!(w.interface.can_level_up.contains(&member));
+        assert!(
+            w.interface.can_level_up.contains(&outsider),
+            "stored though not in the party"
+        );
+        w.interface.level_up_notices.clear();
+        w.get_mut(member)
+            .unwrap()
+            .properties
+            .insert((ATTRIBUTE_POINTS, BASE), 0.0);
+        update_can_level_up(&mut w, member);
+        assert_eq!(w.interface.level_up_notices, [(member, false)]);
+        assert!(!w.interface.can_level_up.contains(&member));
+    }
+
+    /// `JZ` at 0x006ACB4A: a flag already right sends nothing and stores nothing, so a second call is silent.
+    #[test]
+    fn update_can_level_up_0x006aca10_no_change_sends_nothing() {
+        let mut w = World::default();
+        let up = with_points(&mut w, [1.0, 0.0, 0.0]);
+        let not = with_points(&mut w, [0.0, 0.0, 0.0]);
+        update_can_level_up(&mut w, up);
+        w.interface.level_up_notices.clear();
+        update_can_level_up(&mut w, up);
+        update_can_level_up(&mut w, not);
+        assert!(w.interface.level_up_notices.is_empty());
+        assert!(w.interface.can_level_up.contains(&up));
+        assert!(!w.interface.can_level_up.contains(&not));
+    }
+
     /// `GetWeaponStyleCondition` (0x0071A0C0): with no creature behind the stats (JZ at 0x0071A0D3) it is 0xFF, the
     /// creature's hands unread: a placeable or no object.
     #[test]
