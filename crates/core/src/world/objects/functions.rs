@@ -694,7 +694,8 @@ impl Functions<'_> {
             }
             GET_ORIENTATION_FROM_LOCATION => {
                 // GetOrientationFromLocation (0x0065B7B0, locations.md): the orientation vector, raw; a default location's
-                // is (0, 0, 0), a normalized one's keeps its z.
+                // is (0, 0, 0), a normalized one's keeps its z. A null location handle is not ported: the exe reads +0x10 of
+                // the null pointer the pop copies (0x0065B7F6) and faults; `pop_location` answers the default location's.
                 let l = self.pop_location(m)?;
                 m.push_vector(l.vector());
             }
