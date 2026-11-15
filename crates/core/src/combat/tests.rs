@@ -7200,6 +7200,111 @@ fn get_creature_max_mana_or_stamina_0x0066cdc0_answers_minus_1_for_anything_not_
     }
 }
 
+/// GetCreatureAttribute (0x0066D0A0) pops the object, the property, then the value type (0x0066CF6E, 0x0066CF8C,
+/// 0x0066CFA8 in the helper 0x0066CF60) and pushes one int (0x0066D0C7) over what was under its arguments.
+#[test]
+fn get_creature_attribute_0x0066d0a0_pops_object_property_type_and_pushes_one_int() {
+    let (mut w, c) = mana_world(true);
+    let ops = vec![
+        Op::Const(I(7)),
+        Op::Const(I(TOTAL)),
+        Op::Const(I(MANA_STAMINA)),
+        Op::Const(O(c)),
+        Op::Action {
+            command: GET_CREATURE_ATTRIBUTE,
+            args: 3,
+        },
+        Op::Retn,
+    ];
+    let script = Arc::new(Script::assemble("test", ops));
+    let mut machine = Machine::default();
+    machine.caller = c;
+    machine.run(&script, &mut Functions::new(&mut w)).unwrap();
+    assert_eq!(machine.stack(), [I(7), I(30)]);
+}
+
+/// The helper's jump table (0x0066CFEF): 1 the total (0x006435C0), 2 the base (0x006436B0), 3 the current (0x006437A0),
+/// 4 the modifier (0x00643890).
+#[test]
+fn get_creature_attribute_0x0066d0a0_answers_total_base_current_modifier_by_type() {
+    use crate::world::properties::MODIFIER;
+    let (mut w, c) = mana_world(true);
+    let x = w.get_mut(c).unwrap();
+    x.properties.insert((MANA_STAMINA, MODIFIER), 6.0);
+    x.properties.insert((MANA_STAMINA, CURRENT), 11.0);
+    let ask = |w: &mut World, kind: i32| call(w, c, GET_CREATURE_ATTRIBUTE, &[O(c), I(MANA_STAMINA), I(kind)]);
+    assert_eq!(ask(&mut w, TOTAL), [I(36)]);
+    assert_eq!(ask(&mut w, BASE), [I(30)]);
+    assert_eq!(ask(&mut w, CURRENT), [I(11)]);
+    assert_eq!(ask(&mut w, MODIFIER), [I(6)]);
+}
+
+/// The float is truncated toward zero (`_ftol2_sse` at 0x0066D0BB): 7.9 answers 7, -2.5 answers -2.
+#[test]
+fn get_creature_attribute_0x0066d0a0_truncates_toward_zero() {
+    use crate::world::properties::MODIFIER;
+    let (mut w, c) = mana_world(true);
+    let x = w.get_mut(c).unwrap();
+    x.properties.insert((MANA_STAMINA, CURRENT), 7.9);
+    x.properties.insert((MANA_STAMINA, MODIFIER), -2.5);
+    assert_eq!(
+        call(&mut w, c, GET_CREATURE_ATTRIBUTE, &[O(c), I(MANA_STAMINA), I(CURRENT)]),
+        [I(7)]
+    );
+    assert_eq!(
+        call(&mut w, c, GET_CREATURE_ATTRIBUTE, &[O(c), I(MANA_STAMINA), I(MODIFIER)]),
+        [I(-2)]
+    );
+}
+
+/// A value type outside 1 to 4 leaves the helper's -1.0 (0x00AE2E00, the JA at 0x0066CFE9): -1.
+#[test]
+fn get_creature_attribute_0x0066d0a0_answers_minus_1_for_a_type_outside_1_to_4() {
+    let (mut w, c) = mana_world(true);
+    for kind in [0, 5, -1, 100] {
+        assert_eq!(
+            call(&mut w, c, GET_CREATURE_ATTRIBUTE, &[O(c), I(MANA_STAMINA), I(kind)]),
+            [I(-1)],
+            "type {kind}"
+        );
+    }
+}
+
+/// Anything `GetCreatureById` (0x005D58C0) finds no creature for answers -1 (the JZ at 0x0066CFC3), a placeable holding
+/// property 8 too.
+#[test]
+fn get_creature_attribute_0x0066d0a0_answers_minus_1_for_anything_not_a_creature() {
+    let (mut w, c) = mana_world(true);
+    let area = w.get(c).unwrap().area;
+    let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+    let item = w.add(ObjectType::Item, "i", "i", area, Vec3::ZERO);
+    w.get_mut(p).unwrap().properties.insert((MANA_STAMINA, BASE), 30.0);
+    for o in [p, item, OBJECT_INVALID] {
+        for kind in [TOTAL, BASE, CURRENT] {
+            assert_eq!(
+                call(&mut w, c, GET_CREATURE_ATTRIBUTE, &[O(o), I(MANA_STAMINA), I(kind)]),
+                [I(-1)]
+            );
+        }
+    }
+}
+
+/// GetCreatureAttribute pushes the helper's value as an int; GetCreatureProperty (0x0066D0E0) pushes the same helper's
+/// float: a total of 12.75 is 12 here and 12.75 there.
+#[test]
+fn get_creature_attribute_0x0066d0a0_is_the_int_of_get_creature_property() {
+    let (mut w, c) = mana_world(true);
+    w.get_mut(c).unwrap().properties.insert((MANA_STAMINA, BASE), 12.75);
+    assert_eq!(
+        call(&mut w, c, GET_CREATURE_ATTRIBUTE, &[O(c), I(MANA_STAMINA), I(TOTAL)]),
+        [I(12)]
+    );
+    assert_eq!(
+        call(&mut w, c, GET_CREATURE_PROPERTY, &[O(c), I(MANA_STAMINA), I(TOTAL)]),
+        [F(12.75)]
+    );
+}
+
 /// SetCreatureMaxManaOrStamina (0x0066CE90) pops the object (0x0066CE9D), then the int (0x0066CEBC), and pushes nothing:
 /// a value under its two arguments is left alone on the stack.
 #[test]

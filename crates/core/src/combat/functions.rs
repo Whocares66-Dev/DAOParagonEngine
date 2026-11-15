@@ -147,11 +147,12 @@ impl Functions<'_> {
                     self.update_property_flagged(o, p, kind, delta, true);
                 }
             }
-            // GetCreatureAttribute 0x0066D0E0: handler (DAOLib dev/script_commands)
             GET_CREATURE_ATTRIBUTE => {
                 // GetCreatureAttribute (0x0066D0A0 over GetCreatureProperty's helper 0x0066CF60,
-                // stats.md): the value truncated; -1 for anything not a creature or a value type
-                // outside 1 to 4 (the helper's -1.0).
+                // stats.md): the value truncated (`_ftol2_sse` at 0x0066D0BB); -1 for anything not a
+                // creature (the `JZ` at 0x0066CFC3) or a value type outside 1 to 4 (0x0066CFE9): the
+                // helper's -1.0 (0x00AE2E00) left as it is. GetCreatureProperty (0x0066D0E0) is the
+                // same helper's float.
                 let o = m.pop_object()?;
                 let p = m.pop_int()?;
                 let kind = m.pop_int()?;
