@@ -320,26 +320,91 @@ pub fn order_received(f: &mut Functions<'_>, creature: u32, object: u32) {
     f.run_event_script(creature, received);
 }
 
-/// The head of `Orders::UseAbility` (0x007F6690) once the creature is alive: `Orders::OrderReceived` with the target (0x007F66F8),
-/// then, for an ability whose abi_base `ProcessWithEvent` (0x57119DC9) is not 0 (trap-making, herbalism and poison-making, all 101,
-/// EVENT_TYPE_USE_ABILITY_IMMEDIATE), that event delivered at once to the creature, int 0 the ability and object 0 the item
-/// (none here: an item's use is another order), `AIMaster::DeliverNow` (0x007F6772). True where it was, and no command is queued.
-pub fn ability_order_head(f: &mut Functions<'_>, ability: i32, creature: u32, target: u32) -> bool {
+/// What [`use_ability`] did with the order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AbilityOrder {
+    /// Nothing: no ability, no living creature, or an item the creature cannot use.
+    Nothing,
+    /// A mode the creature had on switched off (`CCCreature::SwitchModalAbilityOff` 0x006B9970).
+    ModeOff,
+    /// The ability's `ProcessWithEvent` event delivered at once (`AIMaster::DeliverNow` 0x0064AD80).
+    Event,
+    /// USE_ABILITY queued as the player's (`CCObject::QueuePlayerCommand` 0x0073D060).
+    Queued,
+}
+
+/// `Orders::UseAbility` (0x007F6690): the player's order for `creature` to use `ability`, from `item` (`OBJECT_INVALID` for
+/// none) on `target` (`OBJECT_INVALID` for none) or at `point`.
+///
+/// - Nothing for ability 0 (0x007F66BD), an id `GetCreatureById` does not answer (0x007F66D7), or a creature whose slot 0x1D0
+///   (`IsDead`) answers 1 (0x007F66EC).
+/// - `Orders::OrderReceived` with the target (0x007F66F8).
+/// - An ability in the stats' (+0x7C4) modal list (+0xF8, `VectorContains` 0x007F671A) is switched off
+///   (`SwitchModalAbilityOff` 0x006B9970) and nothing more is done.
+/// - An item `GetItemById` finds that the creature cannot use (`ForScript_CanUseItem` 0x006AE8B0) stops the order (0x007F674E).
+/// - An ability whose abi_base `ProcessWithEvent` (0x57119DC9) is found and not 0 (trap-making, herbalism and poison-making,
+///   all 101, EVENT_TYPE_USE_ABILITY_IMMEDIATE) has that event delivered at once to the creature by itself (`DeliverNow`
+///   0x007F67D1): int 0 the ability, object 0 the item, its type (+0x20) the column's value.
+/// - Else USE_ABILITY (25) with int 0 the ability, object 0 the target, object 1 the item and vector 0 the point
+///   (0x007F67FB..0x007F682E), queued as the player's at the back (`QueuePlayerCommand(25, .., 0)` 0x007F683A,
+///   [`crate::commands::queue::queue_player_command`]).
+pub fn use_ability(
+    f: &mut Functions<'_>,
+    ability: i32,
+    creature: u32,
+    item: u32,
+    target: u32,
+    point: Option<crate::math::Vec3>,
+) -> AbilityOrder {
+    if ability == 0 || !f.world.get(creature).is_some_and(|o| o.kind == ObjectType::Creature) {
+        return AbilityOrder::Nothing;
+    }
+    if f.world.creature_dead(creature) {
+        return AbilityOrder::Nothing;
+    }
     order_received(f, creature, target);
+    if f.world
+        .get(creature)
+        .is_some_and(|o| o.creature.modal.contains(&ability))
+    {
+        f.switch_modal_off(creature, ability);
+        return AbilityOrder::ModeOff;
+    }
+    let is_item = f.world.get(item).is_some_and(|o| o.kind == ObjectType::Item);
+    if is_item && !f.can_use_item(creature, item) {
+        return AbilityOrder::Nothing;
+    }
     let process = f
         .data
         .and_then(|d| d.m2da_int(ABILITIES_TABLE, "ProcessWithEvent", ability, ""))
         .unwrap_or(0);
-    if process == 0 {
-        return false;
+    if process != 0 {
+        let mut event = EventData::new(process);
+        event.creator = creature;
+        event.target = creature;
+        event.ints = vec![ability];
+        event.objects = vec![item];
+        f.run_event_script(creature, event);
+        return AbilityOrder::Event;
     }
-    let mut event = EventData::new(process);
-    event.creator = creature;
-    event.target = creature;
-    event.ints = vec![ability];
-    event.objects = vec![crate::vm::value::OBJECT_INVALID];
-    f.run_event_script(creature, event);
-    true
+    let area = f.world.get(creature).map_or(OBJECT_INVALID, |o| o.area);
+    let order = CommandData {
+        kind: crate::commands::USE_ABILITY,
+        ints: vec![ability],
+        floats: vec![-1.0],
+        objects: vec![target, item],
+        strings: vec![String::new()],
+        location: point.map(|position| crate::commands::Location {
+            area,
+            position,
+            ..crate::commands::Location::default()
+        }),
+        ..CommandData::default()
+    };
+    crate::commands::queue::queue_player_command(f, creature, order, false);
+    // QueueCommand's modal check, which the exe runs inside the queueing (0x0073CEF3).
+    f.run_queued_ability_checks();
+    AbilityOrder::Queued
 }
 
 /// abi_base, by its number among the m2da tables.
@@ -765,6 +830,235 @@ mod tests {
             (c.kind, c.ints, c.objects),
             (crate::commands::USE_OBJECT, vec![2], vec![chest])
         );
+    }
+
+    /// An ability whose abi_base `ProcessWithEvent` is [`IMMEDIATE`].
+    const CRAFT: i32 = 40;
+    /// A plain ability: no `ProcessWithEvent`, `Condition_Group` [`GROUP`].
+    const STRIKE: i32 = 41;
+    /// A mode of `Condition_Group` [`GROUP`].
+    const STANCE: i32 = 42;
+    /// The event type `CRAFT`'s row names.
+    const IMMEDIATE: i32 = 101;
+    const GROUP: i32 = 7;
+
+    /// commands.gda, and abi_base's `ProcessWithEvent` and `Condition_Group` for the abilities above.
+    struct Orders;
+
+    impl Data for Orders {
+        fn m2da_int(&self, table: i32, column: &str, row: i32, s: &str) -> Option<i32> {
+            match (table, column, row) {
+                (ABILITIES_TABLE, "ProcessWithEvent", CRAFT) => Some(IMMEDIATE),
+                (ABILITIES_TABLE, "ProcessWithEvent", _) => Some(0),
+                (ABILITIES_TABLE, "Condition_Group", STRIKE | STANCE) => Some(GROUP),
+                (ABILITIES_TABLE, _, _) => None,
+                _ => crate::commands::queue::CommandsGda.m2da_int(table, column, row, s),
+            }
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
+            (table == ABILITIES_TABLE && column == "BlendTree" && row == STANCE).then(|| TREE.to_owned())
+        }
+    }
+
+    /// `STANCE`'s abi_base `BlendTree`: its switch-off (0x006B9970), behind a queued command, takes it off at once, which
+    /// shows the switch-off ran.
+    const TREE: &str = "stance_tree";
+
+    fn trees_off(w: &World, c: u32) -> Vec<String> {
+        w.get(c)
+            .unwrap()
+            .creature
+            .blend_tree_changes
+            .iter()
+            .map(|t| t.tree.clone())
+            .collect()
+    }
+
+    /// A living hero (health above 0: slot 0x1D0 answers 0).
+    fn living() -> (World, u32) {
+        let (mut w, hero) = party_of_one();
+        w.set_dead_for_test(hero, false);
+        w.take_due_for_test();
+        (w, hero)
+    }
+
+    fn order(w: &mut World, ability: i32, creature: u32, item: u32, target: u32, point: Option<Vec3>) -> AbilityOrder {
+        let mut f = Functions::new(w);
+        f.data = Some(&Orders);
+        use_ability(&mut f, ability, creature, item, target, point)
+    }
+
+    fn due(w: &mut World) -> Vec<EventData> {
+        w.take_due_for_test().into_iter().map(|(_, e)| e).collect()
+    }
+
+    fn kinds(w: &World, c: u32) -> Vec<i32> {
+        w.get(c).unwrap().commands.iter().map(|c| c.kind).collect()
+    }
+
+    fn an_item(w: &mut World, damaged: bool) -> u32 {
+        let area = w.module();
+        let item = w.add(ObjectType::Item, "potion", "potion", area, Vec3::ZERO);
+        let mut data = crate::items::ItemData::of(&Default::default());
+        data.damaged = damaged;
+        data.stack = 1;
+        w.get_mut(item).unwrap().item = Some(data);
+        item
+    }
+
+    #[test]
+    fn use_ability_0x007f6690_does_nothing_for_ability_zero() {
+        // TEST EBX, EBX / JZ at 0x007F66BD: before the creature is looked up.
+        let (mut w, hero) = living();
+        let foe = creature(&mut w, "foe", 5);
+        assert_eq!(order(&mut w, 0, hero, OBJECT_INVALID, foe, None), AbilityOrder::Nothing);
+        assert!(due(&mut w).is_empty());
+        assert!(kinds(&w, hero).is_empty());
+    }
+
+    #[test]
+    fn use_ability_0x007f6690_does_nothing_for_no_creature_or_a_dead_one() {
+        // GetCreatureById null (0x007F66D7); slot 0x1D0 answering 1 (0x007F66EC): no ORDER_RECEIVED, no command.
+        let (mut w, hero) = living();
+        let area = w.module();
+        let chest = w.add(ObjectType::Placeable, "chest", "chest", area, Vec3::ZERO);
+        for who in [chest, 9999] {
+            assert_eq!(
+                order(&mut w, STRIKE, who, OBJECT_INVALID, hero, None),
+                AbilityOrder::Nothing
+            );
+            assert!(due(&mut w).is_empty());
+        }
+        w.set_dead_for_test(hero, true);
+        assert_eq!(
+            order(&mut w, STRIKE, hero, OBJECT_INVALID, hero, None),
+            AbilityOrder::Nothing
+        );
+        assert!(due(&mut w).is_empty());
+        assert!(kinds(&w, hero).is_empty());
+    }
+
+    #[test]
+    fn use_ability_0x007f6690_sends_order_received_with_the_target_first() {
+        // Orders::OrderReceived (0x007F66F8) ahead of the queueing's PLAYER_COMMAND_ADDED, and even where the item stops the order.
+        let (mut w, hero) = living();
+        let foe = creature(&mut w, "foe", 5);
+        order(&mut w, STRIKE, hero, OBJECT_INVALID, foe, None);
+        let events = due(&mut w);
+        assert_eq!(events[0].kind, ORDER_RECEIVED);
+        assert_eq!((events[0].creator, events[0].target), (hero, foe));
+        assert!(events.iter().any(|e| e.kind == crate::commands::PLAYER_COMMAND_ADDED));
+        let broken = an_item(&mut w, true);
+        order(&mut w, STRIKE, hero, broken, foe, None);
+        let events = due(&mut w);
+        assert_eq!(events.iter().map(|e| e.kind).collect::<Vec<_>>(), [ORDER_RECEIVED]);
+    }
+
+    #[test]
+    fn use_ability_0x007f6690_switches_a_mode_on_off_and_queues_nothing() {
+        // VectorContains over the stats' +0xF8 (0x007F671A) to SwitchModalAbilityOff (0x006B9970): the mode's tree taken off, no
+        // USE_ABILITY queued and the queue not cleared, and the item check not reached (a broken item does not stop it).
+        let (mut w, hero) = living();
+        w.get_mut(hero).unwrap().creature.modal.push(STANCE);
+        w.get_mut(hero).unwrap().commands.push_back(CommandData {
+            kind: crate::commands::WAIT,
+            ..CommandData::default()
+        });
+        let broken = an_item(&mut w, true);
+        assert_eq!(order(&mut w, STANCE, hero, broken, hero, None), AbilityOrder::ModeOff);
+        assert_eq!(trees_off(&w, hero), [TREE]);
+        let events = due(&mut w);
+        assert_eq!(events[0].kind, ORDER_RECEIVED);
+        assert!(!events.iter().any(|e| e.kind == crate::commands::PLAYER_COMMAND_ADDED));
+        assert_eq!(kinds(&w, hero), [crate::commands::WAIT]);
+    }
+
+    #[test]
+    fn use_ability_0x007f6690_stops_at_an_item_the_creature_cannot_use() {
+        // GetItemById found and ForScript_CanUseItem false (0x007F674E): no event, no command. An id that is no item skips the
+        // check (0x007F6742) and the order is queued with it as object 1.
+        let (mut w, hero) = living();
+        let broken = an_item(&mut w, true);
+        assert_eq!(order(&mut w, CRAFT, hero, broken, hero, None), AbilityOrder::Nothing);
+        assert!(!due(&mut w).iter().any(|e| e.kind == IMMEDIATE));
+        assert_eq!(order(&mut w, STRIKE, hero, broken, hero, None), AbilityOrder::Nothing);
+        assert!(kinds(&w, hero).is_empty());
+        let whole = an_item(&mut w, false);
+        assert_eq!(order(&mut w, STRIKE, hero, whole, hero, None), AbilityOrder::Queued);
+        assert_eq!(w.get(hero).unwrap().commands.back().unwrap().objects, [hero, whole]);
+        let area = w.module();
+        let chest = w.add(ObjectType::Placeable, "chest", "chest", area, Vec3::ZERO);
+        assert_eq!(order(&mut w, STRIKE, hero, chest, hero, None), AbilityOrder::Queued);
+        assert_eq!(w.get(hero).unwrap().commands.back().unwrap().objects, [hero, chest]);
+    }
+
+    #[test]
+    fn use_ability_0x007f6690_delivers_process_with_event_at_once_with_the_item() {
+        // CRules::GetInt(1, ability, 0x57119DC9) found and not 0: a CScriptEvent of that type (+0x20), int 0 the ability and
+        // object 0 the item, DeliverNow(creature, creature) (0x007F67D1); no command.
+        let (mut w, hero) = living();
+        let foe = creature(&mut w, "foe", 5);
+        let kit = an_item(&mut w, false);
+        assert_eq!(order(&mut w, CRAFT, hero, kit, foe, None), AbilityOrder::Event);
+        let events = due(&mut w);
+        let e = events.iter().find(|e| e.kind == IMMEDIATE).expect("the event");
+        assert_eq!((e.creator, e.target), (hero, hero));
+        assert_eq!(e.ints, [CRAFT]);
+        assert_eq!(e.objects, [kit]);
+        assert!(kinds(&w, hero).is_empty());
+        // No item: object 0 is the id as passed.
+        order(&mut w, CRAFT, hero, OBJECT_INVALID, foe, None);
+        let events = due(&mut w);
+        assert_eq!(
+            events.iter().find(|e| e.kind == IMMEDIATE).unwrap().objects,
+            [OBJECT_INVALID]
+        );
+    }
+
+    #[test]
+    fn use_ability_0x007f6690_queues_use_ability_with_target_item_and_point() {
+        // CDataArrays: int 0 the ability, object 0 the target, object 1 the item, vector 0 the point (0x007F67FB..0x007F682E),
+        // QueuePlayerCommand(25, .., 0) (0x007F683A).
+        let (mut w, hero) = living();
+        let point = Vec3::new(3.0, 4.0, 0.0);
+        assert_eq!(
+            order(&mut w, STRIKE, hero, OBJECT_INVALID, OBJECT_INVALID, Some(point)),
+            AbilityOrder::Queued
+        );
+        let c = w.get(hero).unwrap().commands.back().cloned().unwrap();
+        assert_eq!(c.kind, crate::commands::USE_ABILITY);
+        assert_eq!(c.ints, [STRIKE]);
+        assert_eq!(c.objects, [OBJECT_INVALID, OBJECT_INVALID]);
+        assert_eq!(c.location.map(|l| l.position), Some(point));
+        assert!(c.player_issued);
+    }
+
+    #[test]
+    fn use_ability_0x007f6690_queues_as_the_player_through_the_add_behaviour_and_modal_check() {
+        // QueuePlayerCommand marks it the player's and commands.gda's row 25 clears what was queued; QueueCommand's modal check
+        // (0x0073CEF3) switches off a mode of the ability's Condition_Group within the order.
+        let (mut w, hero) = living();
+        w.get_mut(hero).unwrap().commands.push_back(CommandData {
+            kind: crate::commands::WAIT,
+            ..CommandData::default()
+        });
+        w.get_mut(hero).unwrap().creature.modal.push(STANCE);
+        assert_eq!(
+            order(&mut w, STRIKE, hero, OBJECT_INVALID, hero, None),
+            AbilityOrder::Queued
+        );
+        assert_eq!(kinds(&w, hero), [crate::commands::USE_ABILITY]);
+        assert!(w.get(hero).unwrap().commands[0].player_issued);
+        assert!(
+            due(&mut w)
+                .iter()
+                .any(|e| e.kind == crate::commands::PLAYER_COMMAND_ADDED)
+        );
+        assert_eq!(trees_off(&w, hero), [TREE], "the mode of the same group switched off");
+        assert!(w.queued_abilities.is_empty(), "the check ran inside the order");
     }
 }
 

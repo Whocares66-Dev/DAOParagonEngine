@@ -477,7 +477,7 @@ fn perform_on_selected(
 }
 
 /// `GameModeExplore::UseAbility` (0x00711680): the order given (`Orders::UseAbility` 0x007F6690: hud.rs
-/// `order_ability`, or an item's use), on `target` or at `point`, and the aim ended.
+/// `order_ability`, the item with it), on `target` or at `point`, and the aim ended.
 fn use_ability(
     world: &mut ScriptWorld,
     install: &daolib_sys::Index,
@@ -490,24 +490,7 @@ fn use_ability(
     target: u32,
     point: Option<Vec3>,
 ) {
-    if item != OBJECT_INVALID && world.0.get(item).is_some() {
-        let on = (target != OBJECT_INVALID).then_some(target);
-        if let Err(e) = crate::scripting::spending::use_item(
-            world,
-            install,
-            cache,
-            talks,
-            caster,
-            item,
-            on,
-            Some(ability),
-            point.core(),
-        ) {
-            info!("item {item}: {e}");
-        }
-    } else {
-        crate::ui::hud::order_ability(world, install, cache, talks, ability, caster, target, point);
-    }
+    crate::ui::hud::order_ability(world, install, cache, talks, ability, caster, item, target, point);
     targeting.end();
 }
 

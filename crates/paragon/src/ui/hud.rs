@@ -461,10 +461,9 @@ fn quickbar_keys(
     );
 }
 
-/// The player's order for `caster` to use an ability (`Orders::UseAbility` 0x007F6690, from `GameModeExplore::UseAbility`
-/// 0x00711680; ORDER_RECEIVED and the `ProcessWithEvent` event are `paragon_core::ability_order_head`; its branch for a mode switched on is not here, as before): USE_ABILITY with int 0 the ability, object 0 the target (`OBJECT_INVALID` for a point) and vector 0 the
-/// point, queued as the player's (`QueuePlayerCommand` 0x0073D060, FLAG_PLAYER) after commands.gda's add behaviour (hard
-/// behind anything else, soft behind another ability).
+/// The player's order for `caster` to use an ability from `item` (`OBJECT_INVALID` for none) on `target` or at `point`
+/// (`Orders::UseAbility` 0x007F6690, from `GameModeExplore::UseAbility` 0x00711680): `paragon_core::use_ability` with the
+/// install's scripts and data.
 pub fn order_ability(
     world: &mut ScriptWorld,
     install: &daolib_sys::Index,
@@ -472,46 +471,14 @@ pub fn order_ability(
     talks: Option<&crate::conversation::dialogue::Talks>,
     ability: i32,
     caster: u32,
+    item: u32,
     target: u32,
     point: Option<Vec3>,
 ) {
-    // Nothing for a caster gone or dead (its slot 0x1D0, `CCCreature::IsDead` 0x006A3660, answering 1: no stats, or health below 1).
-    if world.0.get(caster).is_none() || world.0.creature_dead(caster) {
-        info!("ability {ability}: nobody to use it");
-        return;
-    }
-    // `Orders::OrderReceived` (0x007F66F8) and the `ProcessWithEvent` event of the three crafting skills (0x007F6772), no command.
-    if crate::scripting::with_functions(world, install, cache, talks, |f| {
-        paragon_core::ability_order_head(f, ability, caster, target)
-    }) {
-        return;
-    }
-    info!(
-        "use ability {ability} at {}",
-        world
-            .0
-            .get(target)
-            .map_or_else(|| format!("{point:?}"), |o| o.tag.clone())
-    );
-    // The player's order (Orders::UseAbility 0x007F6690 to QueuePlayerCommand 0x0073D060, which marks it the player's:
-    // FLAG_PLAYER) goes to the back of the queue after the add behaviour's clear (QueueCommand 0x0073CD10 with the
-    // override -1: commands.gda's row 25, AddBehavior 2, AddBehaviorSelf 1), which takes off the Wait the party's AI
-    // gives an idle controlled creature (AI_SetPartyAllowedToAttack); the AI holds off while the queue is not empty.
-    let area = world.0.get(caster).map_or(paragon_core::OBJECT_INVALID, |o| o.area);
-    let order = paragon_core::CommandData {
-        kind: paragon_core::USE_ABILITY,
-        ints: vec![ability],
-        floats: vec![-1.0],
-        objects: vec![target],
-        strings: vec![String::new()],
-        location: point.map(|position| paragon_core::Location {
-            area,
-            position: position.core(),
-            ..paragon_core::Location::default()
-        }),
-        ..paragon_core::CommandData::default()
-    };
-    crate::scripting::queue_player_order(world, install, cache, talks, caster, order);
+    let order = crate::scripting::with_functions(world, install, cache, talks, |f| {
+        paragon_core::use_ability(f, ability, caster, item, target, point.core())
+    });
+    info!("use ability {ability} of {caster} at {target} {point:?}: {order:?}");
 }
 
 fn update(
