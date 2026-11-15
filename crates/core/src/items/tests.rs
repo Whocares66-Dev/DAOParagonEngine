@@ -2269,6 +2269,115 @@ fn equipped_items_scaled_to_a_level() {
     assert_eq!(call(&mut w2, &plain, c2, GET_ITEM_MATERIAL_TYPE, &[O(b2)]), [I(60)]);
 }
 
+/// A creature (in its own area) wearing the scaling boots (progression 45, made of 60) in slot 6, from `Tables::new`.
+fn scaling_boots_worn(w: &mut World, data: &Tables) -> (u32, u32) {
+    let c = creature(w);
+    let made = call(
+        w,
+        data,
+        c,
+        CREATE_ITEM_ON_OBJECT,
+        &[r("scaling_boots"), O(c), I(1), s(""), I(0), I(1)],
+    );
+    let [O(boots)] = made[..] else { panic!() };
+    call(w, data, c, EQUIP_ITEM, &[O(c), O(boots), I(6), I(-1)]);
+    (c, boots)
+}
+
+/// Runs SCALE_EQUIPPED_ITEMS with the cells given, the first on top of the stack; answers the run's result and what it left.
+fn run_scale(
+    w: &mut World,
+    data: &Tables,
+    caller: u32,
+    args: &[Value],
+) -> (Result<(), crate::vm::machine::Error>, Vec<Value>) {
+    let mut ops: Vec<Op> = args.iter().rev().cloned().map(Op::Const).collect();
+    ops.push(Op::Action {
+        command: SCALE_EQUIPPED_ITEMS,
+        args: args.len() as u8,
+    });
+    ops.push(Op::Retn);
+    let script = Arc::new(Script::assemble("test", ops));
+    let mut machine = Machine::default();
+    machine.caller = caller;
+    let mut f = Functions::new(w);
+    f.data = Some(data);
+    let result = machine.run(&script, &mut f);
+    (result, machine.stack().to_vec())
+}
+
+/// SCALEEQUIPPEDITEMS (0x006664D0): the object is popped first (0x006664E6), then the level (0x00666504); the creature's boots
+/// take level 2's Material1, 82.
+#[test]
+fn scale_equipped_items_0x006664d0_pops_the_object_then_the_level() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let (c, boots) = scaling_boots_worn(&mut w, &data);
+    let (result, _) = run_scale(&mut w, &data, c, &[O(c), I(2)]);
+    assert!(result.is_ok());
+    assert_eq!(call(&mut w, &data, c, GET_ITEM_MATERIAL_TYPE, &[O(boots)]), [I(82)]);
+    assert!(w.get(c).unwrap().creature.items_scaled);
+}
+
+/// SCALEEQUIPPEDITEMS (0x006664D0): a top cell that is not an object fails the command (-639, 0x006664EF) before the level
+/// is popped; a level cell that is not an int fails it too (0x0066650B). Neither scales anything nor sets ItemsScaled.
+#[test]
+fn scale_equipped_items_0x006664d0_a_failed_pop_fails_with_nothing_scaled() {
+    let data = Tables::new();
+    for args in [[I(2), I(2)], [O(0), F(2.0)]] {
+        let mut w = World::default();
+        let (c, boots) = scaling_boots_worn(&mut w, &data);
+        let args = args.map(|v| if v == O(0) { O(c) } else { v });
+        let (result, _) = run_scale(&mut w, &data, c, &args);
+        assert!(result.is_err(), "{args:?}");
+        assert_eq!(call(&mut w, &data, c, GET_ITEM_MATERIAL_TYPE, &[O(boots)]), [I(60)]);
+        assert!(!w.get(c).unwrap().creature.items_scaled);
+    }
+}
+
+/// SCALEEQUIPPEDITEMS (0x006664D0): past the pops it returns 0 (0x00666546) and pushes nothing, scaled or not.
+#[test]
+fn scale_equipped_items_0x006664d0_returns_0_and_pushes_nothing() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let (c, _) = scaling_boots_worn(&mut w, &data);
+    for level in [2, 40] {
+        let (result, stack) = run_scale(&mut w, &data, c, &[O(c), I(level)]);
+        assert!(result.is_ok());
+        assert!(stack.is_empty(), "{stack:?}");
+    }
+}
+
+/// SCALEEQUIPPEDITEMS (0x006664D0): an id no object has (GetObjectById null, 0x00666522) does nothing and does not fail.
+#[test]
+fn scale_equipped_items_0x006664d0_no_object_does_nothing() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let (c, boots) = scaling_boots_worn(&mut w, &data);
+    let (result, stack) = run_scale(&mut w, &data, c, &[O(OBJECT_INVALID), I(2)]);
+    assert!(result.is_ok() && stack.is_empty());
+    assert_eq!(call(&mut w, &data, c, GET_ITEM_MATERIAL_TYPE, &[O(boots)]), [I(60)]);
+    assert!(!w.get(c).unwrap().creature.items_scaled);
+}
+
+/// SCALEEQUIPPEDITEMS (0x006664D0): an object that is not a creature (its creature cast, vtable +0x10, null at 0x0066652F)
+/// does nothing: neither a placeable nor the item itself is scaled, and the wearer's boots stay as they are.
+#[test]
+fn scale_equipped_items_0x006664d0_a_non_creature_does_nothing() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let (c, boots) = scaling_boots_worn(&mut w, &data);
+    let area = w.get(c).unwrap().area;
+    let chest = w.add(ObjectType::Placeable, "chest", "chest", area, Vec3::ZERO);
+    for target in [chest, boots] {
+        let (result, stack) = run_scale(&mut w, &data, c, &[O(target), I(2)]);
+        assert!(result.is_ok() && stack.is_empty());
+        assert!(!w.get(target).unwrap().creature.items_scaled);
+    }
+    assert_eq!(call(&mut w, &data, c, GET_ITEM_MATERIAL_TYPE, &[O(boots)]), [I(60)]);
+    assert!(!w.get(c).unwrap().creature.items_scaled);
+}
+
 /// `CCItem::GetShowMaterial` (0x00752C80): any ShowMaterial not 0 shows the material (`SETNZ` at 0x00752C88), 2 as well as 1;
 /// a base item with no ShowMaterial cell reads 0 (the default stored before the read, 0x00754830) and is not scaled.
 #[test]
