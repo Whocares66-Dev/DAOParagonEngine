@@ -800,6 +800,7 @@ const RECORD_ROWS: &[(i32, i32, i32, i32, i32)] = &[
     (9, 3, 7, 0, 0),
     (10, 2, 20, 0, 0),
     (11, 2, 20, 10, 6),
+    (12, 0, 20, 0, 0),
 ];
 
 impl crate::world::game::Data for RecordRows {
@@ -815,6 +816,10 @@ impl crate::world::game::Data for RecordRows {
             return None;
         }
         let &(_, use_type, gui, prereq, level) = RECORD_ROWS.iter().find(|r| r.0 == row)?;
+        // Row 12's UseType cell does not read.
+        if (column, row) == ("UseType", 12) {
+            return None;
+        }
         Some(match column {
             "AbilityType" => 2,
             "UseType" => use_type,
@@ -878,6 +883,13 @@ fn gui_ability_records_find_0x0062c730_holds_another_use_type_to_one() {
         );
     }
     assert_eq!(USE_TYPE_KEPT_IN_PLACE, 1);
+}
+
+/// `GuiAbilityRecords::Find` (0x0062C730): a row whose UseType cell does not read has no record (`JZ` at 0x0062C871 to
+/// the null return), so there is no record's UseType, not a 1 in its place.
+#[test]
+fn gui_ability_records_find_0x0062c730_use_type_that_does_not_read_no_record() {
+    assert_eq!(gui_ability_record_use_type(&RecordRows, 12), None);
 }
 
 /// `GuiAbilityRecords::Find` (0x0062C730): the record's +0x168 PrereqAbility (0x0062CB12) and +0x178 PrereqLevel
