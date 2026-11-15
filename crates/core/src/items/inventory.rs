@@ -486,6 +486,26 @@ impl Functions<'_> {
         rest.into_iter().chain(plot).collect()
     }
 
+    /// The items of a possessor's item location (its slot +0x18, `GetItemLocation`) in the order the location's iterator
+    /// (`ItemIteratorHandle` 0x007641D0, slot +0x5C) walks them, as `ItemLocation::MoveAllItems` (0x00762E90, the walk at
+    /// 0x00762F02..0x00762F4B) gathers them before any move. A creature's location is its Inventory (+0x7B0,
+    /// `CCCreature::GetItemLocation` 0x006BA800), the party's for a pool member, and the party's its Inventory too
+    /// (`CCParty::GetItemLocation` 0x0062EC90): `Inventory::CreateIterator` (0x00740530) yields the Backpack's items, then
+    /// the PlotItems', never the Money's copper. A placeable's or a store's (`Store::GetItemLocation` 0x007EB500) is its
+    /// one list, walked as it is. What is worn is the Equipment, another location, and is not listed.
+    pub(crate) fn location_items(&self, o: u32) -> Vec<u32> {
+        let pack = self.held(o, OPTION_BACKPACK);
+        if !self.world.is_inventory(o) {
+            return pack;
+        }
+        let mut listed = self.backpack_then_plot(pack);
+        listed.retain(|&i| {
+            self.item(i)
+                .is_none_or(|d| InventoryList::of(d) != InventoryList::Money)
+        });
+        listed
+    }
+
     /// The items with exactly this tag an object holds, for `CountItemsByTag` (0x006A2EA0 to `Backpack::CountByTag`,
     /// which compares the item's tag (+0xB8) with the string by `std::operator==` at 0x00761657: case-sensitive).
     ///

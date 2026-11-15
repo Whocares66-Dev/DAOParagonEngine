@@ -3319,6 +3319,75 @@ fn script_command_moveallitems_0x00666020_pushes_nothing() {
     assert!(call(&mut w, &data, from, MOVE_ALL_ITEMS, &[O(from), O(to)]).is_empty());
 }
 
+/// `ScriptBackend::ForScript_MoveAllItems` 0x00763570: a creature's and the party's item location is the Inventory
+/// (`CCCreature::GetItemLocation` 0x006BA800, `CCParty::GetItemLocation` 0x0062EC90), walked by
+/// `Inventory::CreateIterator` (0x00740530): the Backpack's items and the PlotItems' move, the Money's copper stays.
+#[test]
+fn for_script_move_all_items_0x00763570_moves_an_inventorys_plot_items_but_not_its_copper() {
+    let data = Tables::new();
+    for party_source in [false, true] {
+        let mut w = World::default();
+        let c = creature(&mut w);
+        let source = if party_source { w.party() } else { c };
+        let chest = w.add(ObjectType::Placeable, "chest", "chest", w.module(), Vec3::ZERO);
+        let plain = packed_item(&mut w, &data, source, 2, "a");
+        let plot = packed_item(&mut w, &data, source, 2, "b");
+        w.get_mut(plot).unwrap().item.as_mut().unwrap().plot = true;
+        let copper = packed_item(&mut w, &data, source, 2, "c");
+        w.get_mut(copper).unwrap().item.as_mut().unwrap().base_item = crate::items::loot::COPPER;
+        assert!(
+            w.backpack(source).contains(&copper),
+            "fixture: the source holds the copper"
+        );
+        call(&mut w, &data, c, MOVE_ALL_ITEMS, &[O(source), O(chest)]);
+        let moved = w.backpack(chest).to_vec();
+        assert!(
+            moved.contains(&plain) && moved.contains(&plot),
+            "party {party_source}: the Backpack's and the PlotItems' items move: {moved:?}"
+        );
+        assert!(!moved.contains(&copper), "party {party_source}: the copper does not");
+        assert_eq!(
+            w.backpack(source).to_vec(),
+            [copper],
+            "party {party_source}: only the copper stays"
+        );
+    }
+}
+
+/// `ScriptBackend::ForScript_MoveAllItems` 0x00763570: a placeable's item location is its one list, moved whole: a
+/// copper item it holds goes with the rest (only an Inventory's iterator, 0x00740530, leaves the Money out).
+#[test]
+fn for_script_move_all_items_0x00763570_moves_a_placeables_copper() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let (from, to, sword) = two_chests(&mut w, 5);
+    let copper = packed_item(&mut w, &data, from, 2, "c");
+    w.get_mut(copper).unwrap().item.as_mut().unwrap().base_item = crate::items::loot::COPPER;
+    call(&mut w, &data, from, MOVE_ALL_ITEMS, &[O(from), O(to)]);
+    let moved = w.backpack(to).to_vec();
+    assert!(moved.contains(&sword) && moved.contains(&copper), "{moved:?}");
+    assert!(w.backpack(from).is_empty());
+}
+
+/// `ItemLocation::MoveAllItems` 0x00762E90 under `ForScript_MoveAllItems` 0x00763570: the list is gathered first, then each
+/// item moved by itself (`MoveItemList` 0x00762D60): with room for one, the first goes and the second, refused, stays in
+/// the source; the first's move is not undone.
+#[test]
+fn for_script_move_all_items_0x00763570_moves_what_fits_and_leaves_the_rest() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let (from, to, sword) = two_chests(&mut w, 1);
+    let second = packed_item(&mut w, &data, from, 2, "b");
+    assert_eq!(
+        w.backpack(from).to_vec(),
+        [sword, second],
+        "fixture: the source's order"
+    );
+    call(&mut w, &data, from, MOVE_ALL_ITEMS, &[O(from), O(to)]);
+    assert_eq!(w.backpack(to).to_vec(), [sword]);
+    assert_eq!(w.backpack(from).to_vec(), [second]);
+}
+
 /// `CanAddChecked` (0x007611A0) answers true while the global inventory flags hold 0x100 (0x007611A0..0x007611AE), before
 /// the destination's own `CanAdd` is asked: a sword goes into a chest with no room under that flag alone.
 #[test]

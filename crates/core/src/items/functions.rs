@@ -677,14 +677,16 @@ impl Functions<'_> {
             }
             // MoveAllItems 0x00666020: handler (DAOLib dev/script_commands)
             MOVE_ALL_ITEMS => {
-                // MoveAllItems (0x00763570): the source's backpack only, the list at +0xBF0 (+0x678 for a
-                // placeable); what is equipped is a separate location (+0xBE0) and stays.
+                // `ScriptBackend::ForScript_MoveAllItems` (0x00763570), called on the target's possessor with the source's
+                // id: the source's item location (slot +0x18, CALL at 0x007635CF) moved into the target's (0x007635DF) by
+                // `ItemLocation::MoveAllItems` (0x00762E90 at 0x00763608): the Inventory's Backpack and PlotItems for a
+                // creature or the party, never its copper; what is equipped is a separate location and stays.
                 let from = m.pop_object()?;
                 let to = m.pop_object()?;
                 // The handler (0x00666020) moves nothing unless both are item possessors (GetItemPossessorById 0x005D5C20,
                 // the JZs at 0x0066608A and 0x0066608E): an area or an item, as source or target, is left as it is.
                 if from != to && self.possessor(from) && self.possessor(to) {
-                    for item in self.held(from, OPTION_BACKPACK) {
+                    for item in self.location_items(from) {
                         self.move_into(item, to);
                     }
                 }

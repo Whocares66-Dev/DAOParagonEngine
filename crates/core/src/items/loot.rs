@@ -68,8 +68,9 @@ pub fn acquire_all_items(f: &mut Functions<'_>, receiver: u32, container: u32) -
         loot.failed = true;
         return loot;
     }
-    // The list is copied first (0x00762E90), the moves made after.
-    let items = f.world.backpack(container).to_vec();
+    // The list is copied first (0x00762E90), the moves made after: the container's item location as its iterator walks it
+    // (a creature's Inventory without its copper).
+    let items = f.location_items(container);
     // Under the flags 0x424 (CCCreature::HandleMessage 0x006A1FD0, DAOLib dev/ITEMS.md "Taking loot"): 0x4 no "Items
     // received" alert.
     f.with_flags(CREATURE_TAKE, |f| {
