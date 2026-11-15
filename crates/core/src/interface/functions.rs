@@ -5307,7 +5307,8 @@ mod tests {
         assert_eq!(name_strref(&mut w, c), [I(-1)]);
     }
 
-    /// abi_base (table 1) `AbilityType` for the clear's tests: 100 a talent, 101 a spell, 102 a skill, 103 an item ability.
+    /// abi_base (table 1) `AbilityType` for the clear's tests: 100 a talent, 101 a spell, 102 a skill, 103 an item ability,
+    /// 104 of type 5 (no vector of its own).
     struct ClearRows;
 
     impl crate::Data for ClearRows {
@@ -5321,6 +5322,7 @@ mod tests {
                 101 => Some(SPELL),
                 102 => Some(SKILL),
                 103 => Some(ITEM),
+                104 => Some(5),
                 _ => None,
             }
         }
@@ -5436,6 +5438,58 @@ mod tests {
         let (ok, _) = clear_ability_list_run(&mut w, &[Value::Object(c), Value::Float(1.0)]);
         assert!(!ok);
         assert_eq!(held(&w, c), [100, 101, 102, 103]);
+    }
+
+    /// `ForScript_CharGen_ClearAbilityList` (0x0071F160): a kind of 4 or more, negative ones too (compared unsigned, `JNC`
+    /// at 0x0071F17C), leaves the loop's bounds at 0..0: nothing removed, the item abilities' kind 4 included.
+    #[test]
+    fn clear_ability_list_0x0071f160_a_kind_of_4_or_more_or_negative_clears_nothing() {
+        use crate::combat::abilities::ITEM;
+        for kind in [ITEM, 5, -1] {
+            let (mut w, area) = crate::test_support::world();
+            let c = holder(&mut w, area, crate::ObjectType::Creature);
+            let (ok, _) = clear_ability_list_run(&mut w, &[Value::Object(c), I(kind)]);
+            assert!(ok);
+            assert_eq!(held(&w, c), [100, 101, 102, 103], "kind {kind}");
+        }
+    }
+
+    /// 0x0071F160's vectors are `GetAbilityVector`'s (0x007199D0 through the thunk called at 0x0071F190): an ability whose
+    /// type is outside 1 to 4 is held in the talents' vector, so kind 1 and kind 0 remove it and kind 3 does not.
+    #[test]
+    fn clear_ability_list_0x0071f160_a_type_past_4_is_in_the_talents_vector() {
+        use crate::combat::abilities::{SKILL, TALENT};
+        for (kind, left) in [(TALENT, vec![101]), (0, vec![]), (SKILL, vec![101, 104])] {
+            let (mut w, area) = crate::test_support::world();
+            let c = crate::test_support::creature(&mut w, area, 0, crate::math::Vec3::ZERO);
+            for a in [104, 101] {
+                w.get_mut(c).unwrap().abilities.add_ability(a);
+            }
+            let (ok, _) = clear_ability_list_run(&mut w, &[Value::Object(c), I(kind)]);
+            assert!(ok);
+            assert_eq!(held(&w, c), left, "kind {kind}");
+        }
+    }
+
+    /// Each ability goes through `RemoveAbility` (CALL 0x0071EF00 at 0x0071F1D0, mode 1), which empties its slots on the
+    /// current quickbar (`RemoveQuickslotsFor` 0x0062BFA0); a kept ability's slot stays.
+    #[test]
+    fn clear_ability_list_0x0071f160_empties_the_removed_abilities_quickslots() {
+        use crate::interface::quickbar::QuickSlot;
+        let (mut w, area) = crate::test_support::world();
+        let c = holder(&mut w, area, crate::ObjectType::Creature);
+        let bar = w.interface.quickbars.entry(c).or_default();
+        bar.slots.insert((0, 0), QuickSlot::ability(100));
+        bar.slots.insert((0, 1), QuickSlot::ability(103));
+        let (ok, _) = clear_ability_list_run(&mut w, &[Value::Object(c), I(0)]);
+        assert!(ok);
+        let mut slots: Vec<_> = w.interface.quickbars[&c]
+            .slots
+            .iter()
+            .map(|(k, s)| (*k, s.ability))
+            .collect();
+        slots.sort_unstable();
+        assert_eq!(slots, [((0, 1), 103)]);
     }
 
     /// `XOR EAX,EAX` at 0x0066A146: the command answers 0 and pushes nothing, the cell below its arguments left alone.
