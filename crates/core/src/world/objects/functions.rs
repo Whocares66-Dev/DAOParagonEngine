@@ -8211,6 +8211,78 @@ mod get_m2da_rows_tests {
         join_team(&mut w, here, 7);
         assert_eq!(team_members(&mut w, 7, ObjectType::Creature), [here]);
     }
+
+    /// `CCArea::AddObjectToTeam` (0x00687980): team -1 returns at once (`CMP EBP, -1; JZ` at 0x006879AB): the object is
+    /// on no list, -1's or another team's.
+    #[test]
+    fn add_object_to_team_0x00687980_team_minus_one_is_kept_nowhere() {
+        let (mut w, area) = world();
+        let a = creature(&mut w, area, 0, Vec3::ZERO);
+        let b = creature(&mut w, area, 0, Vec3::ZERO);
+        join_team(&mut w, a, 7);
+        join_team(&mut w, b, -1);
+        assert!(team_members(&mut w, -1, ObjectType::Creature).is_empty());
+        assert_eq!(team_members(&mut w, 7, ObjectType::Creature), [a]);
+    }
+
+    /// `CCArea::AddObjectToTeam` (0x00687980): any other team gets the id pushed at the back of its list (`push_back` at
+    /// 0x00687A2A), so the list is in join order, not id order.
+    #[test]
+    fn add_object_to_team_0x00687980_pushes_at_the_back() {
+        let (mut w, area) = world();
+        let [a, b, c] = [0, 1, 2].map(|_| creature(&mut w, area, 0, Vec3::ZERO));
+        join_team(&mut w, b, 4);
+        join_team(&mut w, c, 4);
+        join_team(&mut w, a, 4);
+        assert_eq!(team_members(&mut w, 4, ObjectType::Creature), [b, c, a]);
+    }
+
+    /// `CCArea::AddObjectToTeam` (0x00687980): the map is the one for the object's type byte (+0x14, MOVZX at 0x006879B4,
+    /// `GetTeamMapForType` 0x006863C0): a placeable joining team 4 is not added to the creatures' team 4.
+    #[test]
+    fn add_object_to_team_0x00687980_uses_the_objects_type_map() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        join_team(&mut w, c, 4);
+        let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        join_team(&mut w, p, 4);
+        assert_eq!(team_members(&mut w, 4, ObjectType::Creature), [c]);
+        assert_eq!(team_members(&mut w, 4, ObjectType::Placeable), [p]);
+    }
+
+    /// `CCArea::AddObjectToTeam` (0x00687980): a team with no list yet gets a new empty vector (0x006879D2 to 0x00687A12)
+    /// before the push, so its first member is its only one, whatever other teams hold.
+    #[test]
+    fn add_object_to_team_0x00687980_a_new_team_starts_with_the_object_alone() {
+        let (mut w, area) = world();
+        let [a, b] = [0, 1].map(|_| creature(&mut w, area, 0, Vec3::ZERO));
+        join_team(&mut w, a, 4);
+        join_team(&mut w, b, 9);
+        assert_eq!(team_members(&mut w, 9, ObjectType::Creature), [b]);
+        assert_eq!(team_members(&mut w, 4, ObjectType::Creature), [a]);
+    }
+
+    /// `CCArea::AddObjectToTeam` (0x00687980) works on the area it is called on. `CCObject::SetLocation` (0x00696F90)
+    /// calls it on the new area (0x0069703B) after `RemoveFromArea` (0x00697060) has removed the object from the old
+    /// area's team (0x00697083): an object moved in joins this area's team behind the members already there.
+    #[test]
+    fn add_object_to_team_0x00687980_set_location_joins_the_new_areas_team_last() {
+        let (mut w, area) = world();
+        let other = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
+        let here = creature(&mut w, area, 0, Vec3::ZERO);
+        let mover = creature(&mut w, other, 0, Vec3::ZERO);
+        join_team(&mut w, mover, 4);
+        join_team(&mut w, here, 4);
+        assert_eq!(team_members(&mut w, 4, ObjectType::Creature), [here]);
+        crate::commands::functions::set_location(
+            &mut Functions::new(&mut w),
+            mover,
+            area,
+            Vec3::ZERO,
+            crate::commands::functions::SET_LOCATION_MODE_MOVE,
+        );
+        assert_eq!(team_members(&mut w, 4, ObjectType::Creature), [here, mover]);
+    }
 }
 
 #[cfg(test)]
