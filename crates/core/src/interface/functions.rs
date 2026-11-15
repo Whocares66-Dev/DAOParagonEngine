@@ -1765,6 +1765,79 @@ mod tests {
         (result, machine.stack().to_vec())
     }
 
+    /// EnableWeaponTrail (0x0065E420) over the cells given (the first is the top), its result and the stack it leaves.
+    fn enable_weapon_trail(w: &mut crate::World, cells: &[Value]) -> (Result<(), String>, Vec<Value>) {
+        use crate::script_commands::ENABLE_WEAPON_TRAIL;
+        use crate::{Functions, Machine, Op, Script};
+        use std::sync::Arc;
+        let mut ops: Vec<Op> = cells.iter().rev().cloned().map(Op::Const).collect();
+        ops.push(Op::Action {
+            command: ENABLE_WEAPON_TRAIL,
+            args: 2,
+        });
+        ops.push(Op::Retn);
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        let result = machine.run(&script, &mut Functions::new(w)).map_err(|e| e.to_string());
+        (result, machine.stack().to_vec())
+    }
+
+    /// StackPopObject (0x0065E43D) then StackPopInteger (0x0065E45C): either failing returns -639 (0x0065E446) and the script
+    /// fails, the creature's flag untouched.
+    #[test]
+    fn enable_weapon_trail_0x0065e420_fails_the_script_when_a_pop_fails() {
+        let (mut w, _) = crate::test_support::world();
+        let hero = w.hero();
+        assert!(enable_weapon_trail(&mut w, &[]).0.is_err());
+        assert!(enable_weapon_trail(&mut w, &[I(1), Value::Object(hero)]).0.is_err());
+        assert!(
+            enable_weapon_trail(&mut w, &[Value::Object(hero), Value::Float(1.0)])
+                .0
+                .is_err()
+        );
+        assert!(!w.get(hero).unwrap().creature.weapon_trail);
+    }
+
+    /// A creature (GetCreatureById 0x0065E46F) is given `nEnable != 0` (SETNZ at 0x0065E47D) through
+    /// ForScript_EnableWeaponTrail (0x0065E483): any non-zero on, 0 off.
+    #[test]
+    fn enable_weapon_trail_0x0065e420_gives_a_creature_the_flag_as_a_bool() {
+        let (mut w, _) = crate::test_support::world();
+        let hero = w.hero();
+        assert!(enable_weapon_trail(&mut w, &[Value::Object(hero), I(7)]).0.is_ok());
+        assert!(w.get(hero).unwrap().creature.weapon_trail);
+        assert!(enable_weapon_trail(&mut w, &[Value::Object(hero), I(0)]).0.is_ok());
+        assert!(!w.get(hero).unwrap().creature.weapon_trail);
+        assert!(enable_weapon_trail(&mut w, &[Value::Object(hero), I(-1)]).0.is_ok());
+        assert!(w.get(hero).unwrap().creature.weapon_trail);
+    }
+
+    /// An id that is no creature skips the call (JZ at 0x0065E476) and still answers 0 (0x0065E488): the script goes on.
+    #[test]
+    fn enable_weapon_trail_0x0065e420_does_nothing_for_no_creature() {
+        use crate::math::Vec3;
+        let (mut w, area) = crate::test_support::world();
+        let placeable = w.add(crate::ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        let (result, _) = enable_weapon_trail(&mut w, &[Value::Object(placeable), I(1)]);
+        assert!(result.is_ok());
+        assert!(!w.get(placeable).unwrap().creature.weapon_trail);
+        assert!(
+            enable_weapon_trail(&mut w, &[Value::Object(crate::OBJECT_INVALID), I(1)])
+                .0
+                .is_ok()
+        );
+    }
+
+    /// The two arguments popped and nothing pushed: the cell beneath them stays.
+    #[test]
+    fn enable_weapon_trail_0x0065e420_pops_its_two_arguments_alone() {
+        let (mut w, _) = crate::test_support::world();
+        let hero = w.hero();
+        let (result, stack) = enable_weapon_trail(&mut w, &[Value::Object(hero), I(1), I(5)]);
+        assert!(result.is_ok());
+        assert_eq!(stack, [I(5)]);
+    }
+
     /// PlayOrStopMusic (0x0065CFD0), PlayMusic's and StopMusic's handler: the name popped as a string (0x0065D01A), 0 answered
     /// (0x0065D051) and nothing pushed; the script goes on to the command after it.
     #[test]
