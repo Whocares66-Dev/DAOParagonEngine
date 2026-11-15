@@ -5104,8 +5104,8 @@ mod tests {
             assert_eq!(get(&mut w, area, 0, 0), [1, 2]);
         }
 
-        /// +0x254 through `GetAreaById` (0x0067409E): an object searches its own area alone; another area's holders are
-        /// not read.
+        /// +0x254 through `GetAreaById` (0x0067409E): an object searches its own area alone, its list (+0x690) and its own
+        /// holder (+0xCC); another area's objects and that area's own effects are left out.
         #[test]
         fn get_effects_by_creator_0x00673fb0_an_object_searches_its_own_area_alone() {
             let (mut w, area) = world();
