@@ -4242,6 +4242,73 @@ mod script_command_tests {
         assert_eq!(stack, [Value::Int(0)]);
     }
 
+    /// Runs `Random(n)` on `world`, answering the stack it leaves.
+    fn run_random(world: &mut World, n: i32) -> Vec<Value> {
+        let ops = vec![
+            Op::Const(Value::Int(n)),
+            Op::Action {
+                command: RANDOM,
+                args: 1,
+            },
+            Op::Retn,
+        ];
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        machine.run(&script, &mut Functions::new(world)).unwrap();
+        machine.stack().to_vec()
+    }
+
+    /// `ScriptCommand::RANDOM` (0x0064EAB0): n = 0 skips the generator (`JZ 0x0064eaf4` at 0x0064EAD6) and pushes the
+    /// zeroed ESI (0x0064EABD): the engine's next word is still the one it would have been.
+    #[test]
+    fn random_0x0064eab0_zero_answers_zero_and_draws_nothing() {
+        let mut world = World::default();
+        let mut twin = world.random;
+        assert_eq!(run_random(&mut world, 0), [Value::Int(0)]);
+        assert_eq!(world.random.next_word(), twin.next_word(), "no word was drawn");
+    }
+
+    /// `ScriptCommand::RANDOM` (0x0064EAB0): a positive n draws one word of the engine's RandomGenerator (Next 0x004E7050)
+    /// and pushes its remainder by n (`DIV ECX` at 0x0064EAEA, EDX kept), each call drawing the next word.
+    #[test]
+    fn random_0x0064eab0_positive_n_is_the_next_word_modulo_n() {
+        let mut world = World::default();
+        let mut twin = world.random;
+        for n in [1, 2, 6, 100, 7919, i32::MAX] {
+            let word = twin.next_word();
+            assert_eq!(
+                run_random(&mut world, n),
+                [Value::Int((word % n as u32) as i32)],
+                "Random({n})"
+            );
+        }
+        assert_eq!(world.random.next_word(), twin.next_word(), "one word drawn per call");
+    }
+
+    /// `ScriptCommand::RANDOM` (0x0064EAB0): i32::MIN is 0x80000000 to the unsigned `DIV` (0x0064EAEA), so the remainder is
+    /// the word's low 31 bits, then negated (0x0064EAF2): never positive.
+    #[test]
+    fn random_0x0064eab0_most_negative_n_negates_the_low_31_bits() {
+        let mut world = World::default();
+        let mut twin = world.random;
+        for _ in 0..8 {
+            let word = twin.next_word();
+            let expected = -((word & 0x7FFF_FFFF) as i32);
+            assert_eq!(run_random(&mut world, i32::MIN), [Value::Int(expected)]);
+        }
+    }
+
+    /// `ScriptCommand::RANDOM` (0x0064EAB0): one int popped (StackPopInteger at 0x0064EABF), one int pushed
+    /// (StackPushInteger at 0x0064EAFB); the cell below the argument is left as it was.
+    #[test]
+    fn random_0x0064eab0_pops_one_int_and_pushes_one() {
+        let (result, stack, _) = run_action(RANDOM, vec![text("below"), Value::Int(5)], 1);
+        result.unwrap();
+        assert_eq!(stack.len(), 2);
+        assert_eq!(stack[0], text("below"));
+        assert!(matches!(stack[1], Value::Int(0..=4)), "{:?}", stack[1]);
+    }
+
     fn float_of(command: u16, cells: Vec<Value>, count: u8) -> f32 {
         let (result, stack, _) = run_action(command, cells, count);
         result.unwrap();
