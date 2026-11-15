@@ -523,6 +523,9 @@ impl Host for Functions<'_> {
             // SIGNALEVENT 0x00657E40 (command 105): bProcessImmediate is popped for more than 2 arguments alone (`00657e84
             // CMP argc,2 / JLE 0x00657e9f`), else it stays 0, queued (zeroed at 0x00657E51).
             SIGNAL_EVENT if args <= 2 => Some(Value::Int(0)),
+            // DELAYEVENT 0x00657F30 (command 128): the script name is popped for 4 or more arguments alone (`00657faa CMP
+            // argc,4 / JL 0x00657fe8`), else it stays the empty string (constructed at 0x00657FA5): none given.
+            DELAY_EVENT if args < 4 => Some(Value::String(Arc::from(""))),
             _ => None,
         };
         let args = if let Some(default) = default {
@@ -1127,8 +1130,9 @@ impl Host for Functions<'_> {
                     crate::world::seconds_to_day_milliseconds(seconds),
                 );
                 // An object id that is not a live game object queues nothing and the event is freed (0x00657FFA:
-                // GetGameObjectById answers null, 0x00658076); the script name is not assigned either.
-                if self.world.get(object).is_some() {
+                // GetGameObjectById answers null, 0x00658076); the script name is not assigned either. The party is
+                // among them: the object array does not hold it (as IsObjectValid finds).
+                if self.world.get(object).is_some_and(|o| o.kind != ObjectType::Party) {
                     self.world.add_event_delta_time(object, days, ms, e, script); // DELAYEVENT's AddEventDeltaTime call, 0x0065806F
                 }
             }
@@ -2194,6 +2198,196 @@ mod tests {
         machine.caller = c;
         machine.run(&script, &mut Functions::new(&mut world)).unwrap();
         assert_eq!(machine.stack(), [F(1.5)]);
+    }
+
+    /// [`signal_scripts`] with "own" too: SetLocalInt(OBJECT_SELF, "OWN", 1), the script a DelayEvent may name.
+    fn delay_scripts() -> Table {
+        let own = Script::assemble(
+            "own",
+            vec![
+                Op::Const(I(1)),
+                s("OWN"),
+                Op::SelfObject,
+                Op::Action {
+                    command: SET_LOCAL_INT,
+                    args: 3,
+                },
+                Op::Retn,
+            ],
+        );
+        let mut scripts = signal_scripts();
+        scripts.0.insert("own".to_owned(), Arc::new(own));
+        scripts
+    }
+
+    /// Runs, as the module, `F(1.5)` pushed first, then `DelayEvent(seconds, receiver, Event(kind), script)` (with `script`
+    /// left off the call where it is `None`), then, with `read`, `GetLocalInt(receiver, "GOT")`; the stack it leaves.
+    fn run_delay(
+        world: &mut World,
+        scripts: &mut Table,
+        receiver: u32,
+        kind: i32,
+        seconds: f32,
+        script: Option<&str>,
+        read: bool,
+    ) -> Vec<Value> {
+        let mut ops = vec![Op::Const(F(1.5))];
+        if let Some(name) = script {
+            ops.push(s(name));
+        }
+        ops.extend([
+            Op::Const(I(kind)),
+            Op::Action {
+                command: EVENT_COMMAND,
+                args: 1,
+            },
+            Op::Const(O(receiver)),
+            Op::Const(F(seconds)),
+            Op::Action {
+                command: DELAY_EVENT,
+                args: if script.is_some() { 4 } else { 3 },
+            },
+        ]);
+        if read {
+            ops.extend([
+                s("GOT"),
+                Op::Const(O(receiver)),
+                Op::Action {
+                    command: GET_LOCAL_INT,
+                    args: 2,
+                },
+            ]);
+        }
+        ops.push(Op::Retn);
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        machine.caller = world.module();
+        let mut f = Functions::new(world);
+        f.scripts = Some(scripts);
+        machine.run(&script, &mut f).unwrap();
+        machine.stack().to_vec()
+    }
+
+    /// DelayEvent (0x00657F30): the script name is popped for 4 or more arguments alone (`CMP argc,4 / JL` at 0x00657FAA),
+    /// else it is empty: a call of 3 queues the event for the object's own script and leaves the cell under its arguments.
+    #[test]
+    fn delay_event_0x00657f30_takes_no_script_for_three_arguments() {
+        let mut world = World::default();
+        let mut scripts = delay_scripts();
+        let c = signal_receiver(&mut world);
+        assert_eq!(
+            run_delay(&mut world, &mut scripts, c, 5, 0.0, None, true),
+            [F(1.5), I(0)]
+        );
+        assert_eq!(world.waiting(), 1);
+        dispatch(&mut world, &mut scripts, None);
+        let l = &world.get(c).unwrap().locals;
+        assert_eq!(l.ints.get("GOT"), Some(&5));
+        assert!(l.ints.get("OWN").is_none());
+    }
+
+    /// DelayEvent (0x00657F30): AddEventDeltaTime (0x0065806F) even at 0 seconds: the event is not delivered inside the
+    /// call but at a drain once due, and a delay of 2 seconds is not due before them.
+    #[test]
+    fn delay_event_0x00657f30_queues_even_at_0_seconds() {
+        let mut world = World::default();
+        let mut scripts = delay_scripts();
+        let c = signal_receiver(&mut world);
+        assert_eq!(
+            run_delay(&mut world, &mut scripts, c, 5, 0.0, Some(""), true),
+            [F(1.5), I(0)]
+        );
+        assert_eq!(world.waiting(), 1);
+        dispatch(&mut world, &mut scripts, None);
+        assert_eq!(world.get(c).unwrap().locals.ints.get("GOT"), Some(&5));
+        run_delay(&mut world, &mut scripts, c, 6, 2.0, Some(""), false);
+        assert!(dispatch(&mut world, &mut scripts, None).ran.is_empty());
+        assert_eq!(world.get(c).unwrap().locals.ints.get("GOT"), Some(&5));
+        world.now += 2.0;
+        dispatch(&mut world, &mut scripts, None);
+        assert_eq!(world.get(c).unwrap().locals.ints.get("GOT"), Some(&6));
+        assert_eq!(world.waiting(), 0);
+    }
+
+    /// DelayEvent (0x00657F30): a non-empty script name is the event's own script (+0x2C, 0x00658023), run at delivery in
+    /// place of the object's where engineevents.gda names none; an empty one leaves the object's.
+    #[test]
+    fn delay_event_0x00657f30_runs_the_named_script_in_place_of_the_objects() {
+        let mut world = World::default();
+        let mut scripts = delay_scripts();
+        let c = signal_receiver(&mut world);
+        run_delay(&mut world, &mut scripts, c, 5, 0.0, Some("own"), false);
+        dispatch(&mut world, &mut scripts, None);
+        let l = &world.get(c).unwrap().locals;
+        assert_eq!(l.ints.get("OWN"), Some(&1));
+        assert!(l.ints.get("GOT").is_none());
+        run_delay(&mut world, &mut scripts, c, 5, 0.0, Some(""), false);
+        dispatch(&mut world, &mut scripts, None);
+        assert_eq!(world.get(c).unwrap().locals.ints.get("GOT"), Some(&5));
+    }
+
+    /// DelayEvent (0x00657F30): an id GetGameObjectById does not answer (`JZ` at 0x00657FFA), the party among them, queues
+    /// nothing and has the event freed (0x00658084).
+    #[test]
+    fn delay_event_0x00657f30_queues_nothing_for_an_id_not_found_or_the_party() {
+        let mut world = World::default();
+        let mut scripts = delay_scripts();
+        let party = world.party();
+        world.get_mut(party).unwrap().script = "recv".into();
+        for o in [0xDEAD, OBJECT_INVALID, party] {
+            run_delay(&mut world, &mut scripts, o, 5, 0.0, Some(""), false);
+            assert_eq!(world.waiting(), 0, "{o:x}");
+        }
+        assert!(dispatch(&mut world, &mut scripts, None).ran.is_empty());
+    }
+
+    /// DelayEvent (0x00657F30): a failed pop of the seconds, the object, the event or the script name (each to -639 at
+    /// 0x00657FDE) fails the script, nothing queued.
+    #[test]
+    fn delay_event_0x00657f30_fails_on_a_failed_pop() {
+        let mut world = World::default();
+        let c = signal_receiver(&mut world);
+        let command = DELAY_EVENT;
+        let event = [
+            Op::Const(I(5)),
+            Op::Action {
+                command: EVENT_COMMAND,
+                args: 1,
+            },
+        ];
+        // Each case: the four cells pushed last first (script, event, object, seconds), one of the wrong type.
+        let cases: Vec<Vec<Op>> = vec![
+            [vec![s("")], event.to_vec(), vec![Op::Const(O(c)), Op::Const(I(1))]].concat(),
+            [vec![s("")], event.to_vec(), vec![Op::Const(I(1)), Op::Const(F(0.0))]].concat(),
+            vec![s(""), Op::Const(I(5)), Op::Const(O(c)), Op::Const(F(0.0))],
+            [
+                vec![Op::Const(I(1))],
+                event.to_vec(),
+                vec![Op::Const(O(c)), Op::Const(F(0.0))],
+            ]
+            .concat(),
+        ];
+        for mut ops in cases {
+            ops.extend([Op::Action { command, args: 4 }, Op::Retn]);
+            let script = Arc::new(Script::assemble("test", ops));
+            let mut machine = Machine::default();
+            machine.caller = c;
+            assert!(machine.run(&script, &mut Functions::new(&mut world)).is_err());
+            assert_eq!(world.waiting(), 0);
+        }
+    }
+
+    /// DelayEvent (0x00657F30): nothing pushed (`XOR EAX,EAX` at 0x0065809F): the four arguments consumed, the cell under
+    /// them as it was.
+    #[test]
+    fn delay_event_0x00657f30_pushes_nothing() {
+        let mut world = World::default();
+        let mut scripts = delay_scripts();
+        let c = signal_receiver(&mut world);
+        assert_eq!(
+            run_delay(&mut world, &mut scripts, c, 5, 1.0, Some("own"), false),
+            [F(1.5)]
+        );
     }
 
     /// SignalEvent and DelayEvent name the receiver apart from the event: a copied event keeps its target field, and an
