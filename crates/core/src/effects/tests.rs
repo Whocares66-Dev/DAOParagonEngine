@@ -3933,6 +3933,62 @@ fn set_active_stops_the_visuals_of_a_deactivated_holder_and_resumes_them() {
     assert_eq!(world.applied_visuals, started);
 }
 
+/// A creature holding a temporary effect of 4 s (ability 7) applied at time 0: its end on the world clock, as the apply sets
+/// it (`now + duration`, apply.rs).
+fn timed_holder(world: &mut World) -> u32 {
+    let c = creature(world, "");
+    let mut timed = held(1014, DURATION_TEMPORARY, 7, c, 1);
+    timed.duration = 4.0;
+    timed.ends = Some(4.0);
+    world.get_mut(c).unwrap().effects = vec![timed];
+    c
+}
+
+/// `CGameEffect::AddElapsed` (0x0079F2A0, ADD at 0x0079F2A7): each age adds the time passed to the elapsed time, so 1 s
+/// into 4 the effect is held with 3 s left.
+#[test]
+fn add_elapsed_0x0079f2a0_the_time_passed_is_taken_from_the_time_left() {
+    let mut world = World::default();
+    let c = timed_holder(&mut world);
+    world.now = 1.0;
+    expire(&mut world);
+    let effects = &world.get(c).unwrap().effects;
+    assert_eq!(effects.len(), 1);
+    let icons = crate::interface::views::effect_icons(effects, world.now, |_| false);
+    assert_eq!(icons[0].remaining_ms, 3000);
+    assert!((icons[0].remaining_percent - 0.75).abs() < 1e-6);
+}
+
+/// `CGameEffect::AddElapsed` (0x0079F2A0, JGE at 0x0079F2AE, the duration stored at 0x0079F2B0): a step past the duration
+/// leaves the elapsed time at the duration, so the time left reads 0, never below.
+#[test]
+fn add_elapsed_0x0079f2a0_caps_the_elapsed_time_at_the_duration() {
+    let mut world = World::default();
+    let c = timed_holder(&mut world);
+    world.now = 10.0;
+    let icons = crate::interface::views::effect_icons(&world.get(c).unwrap().effects, world.now, |_| false);
+    assert_eq!(icons[0].remaining_ms, 0);
+    assert_eq!(icons[0].remaining_percent, 0.0);
+}
+
+/// `CGameEffect::AddElapsed` (0x0079F2A0, the sum stored at 0x0079F2B6 when equal): an elapsed time that reaches the duration
+/// exactly is the end `AgeEffect` (0x007A0B10) tests for, as is one capped there; just short of it the effect stays.
+#[test]
+fn add_elapsed_0x0079f2a0_an_effect_ends_when_the_elapsed_time_reaches_the_duration() {
+    let mut world = World::default();
+    let c = timed_holder(&mut world);
+    world.now = 3.5;
+    expire(&mut world);
+    assert_eq!(world.get(c).unwrap().effects.len(), 1);
+    world.now = 4.0;
+    expire(&mut world);
+    assert!(world.get(c).unwrap().effects.is_empty());
+    let past = timed_holder(&mut world);
+    world.now = 9.0;
+    expire(&mut world);
+    assert!(world.get(past).unwrap().effects.is_empty());
+}
+
 /// `ApplyEffect` is not the effect's add: a timed effect's end is not set again (the age counts its time), and the death
 /// handler's dying (sub-action 51's DEATH) is not queued again, while its crust is stopped again (0x007A12E0's walk).
 #[test]
