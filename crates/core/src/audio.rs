@@ -475,10 +475,10 @@ pub struct MusicStateOrder {
 }
 
 /// `SoundManager::SetMusicIntensity` (0x005B6E80): the order handed to the manager's music controller (+0x120), whose
-/// `MusicController::SetIntensity` (0x005B6CD0) stores the delay at +0x88 and the state at +0x8C and does no more. No
-/// theme is asked for (the controller's +0x58 is not read), nothing is compared with the order waiting and nothing is
-/// applied here: the order replaces the one before it, delay and state both, and the controller's update
-/// (`MusicController::Update` 0x005BB630) counts the delay down and sets the state.
+/// `MusicController::SetIntensity` (0x005B6CD0) is two stores and a return: the delay at +0x88 (0x005B6CD6) and the state at +0x8C (0x005B6CE0). The order so
+/// replaces the one before it, delay and state both, with a theme or without one; the theme (the controller's +0x58)
+/// is tested by the controller's update (`MusicController::Update` 0x005BB630, at 0x005BB65E), which counts the delay
+/// down and sets the state.
 ///
 /// Left: the manager without a controller (0x005B6E88) stores nothing, and no trigger reaches it, the controller being
 /// made by `SoundManager::Initialize` (stored at 0x005BD789) before any area's triggers exist. The byte handed back is
