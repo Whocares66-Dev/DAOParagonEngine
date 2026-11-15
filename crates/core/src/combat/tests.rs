@@ -5356,3 +5356,34 @@ fn get_restriction_group_0x0071a210_is_asked_only_for_the_group_bit() {
         );
     }
 }
+
+/// A held SimulateDeath skips only the hooks: `HasSimulateDeath(0)` is asked after every other step of the death (0x006BC54D,
+/// after `ClearPerceptionList` at 0x006BC516) and of the revive (0x006BC644, after the command clear at 0x006BC58C, the dead
+/// time at 0x006BC5A9 and the CREATURE_SPAWN_DEAD write at 0x006BC631), so those steps run with one held.
+#[test]
+fn on_health_changed_0x006bc4b0_a_simulate_death_skips_the_hooks_alone() {
+    use crate::effects::death::SPAWN_DEAD;
+    let (mut w, c) = health_handler_world();
+    simulating_death(&mut w, c);
+    write_health(&mut w, c, 0.0, false);
+    assert!(
+        w.get(c).unwrap().creature.perceived.is_empty(),
+        "the death's list clear"
+    );
+    assert!(w.death_notices.is_empty(), "no death hook");
+
+    let o = w.get_mut(c).unwrap();
+    o.creature.decay.dead_ms = 5000.0;
+    o.locals.set_int(SPAWN_DEAD, 1);
+    o.commands.push_back(crate::commands::CommandData::default());
+    write_health(&mut w, c, 20.0, false);
+    let o = w.get(c).unwrap();
+    assert!(o.commands.is_empty(), "the revive's command clear");
+    assert_eq!(o.creature.decay.dead_ms, 0.0, "the revive's dead time");
+    assert_eq!(
+        o.locals.ints.get(SPAWN_DEAD),
+        Some(&0),
+        "the revive's CREATURE_SPAWN_DEAD"
+    );
+    assert!(w.look_at_switches.is_empty(), "no revive hook");
+}
