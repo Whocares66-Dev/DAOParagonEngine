@@ -5218,3 +5218,113 @@ fn melee_ring_spot_0x0069a0e0_is_not_a_creatures_nor_a_placeables() {
         assert_eq!(melee_ring_spot(w.get(o).unwrap()), None, "{kind:?}");
     }
 }
+
+/// SetTrapDetected(oPlaceable, nValue) as a script calls it: the value pushed first, the object last, so the command pops
+/// the object, then the value.
+fn set_trap_detected(world: &mut World, me: u32, o: u32, value: i32) -> Vec<Value> {
+    run(
+        world,
+        me,
+        vec![
+            int(value),
+            object(o),
+            Op::Action {
+                command: SET_TRAP_DETECTED,
+                args: 2,
+            },
+            // What follows still runs: the command returns 0 (0x0065A79E).
+            int(7),
+        ],
+    )
+}
+
+/// SETTRAPDETECTED (0x0065A740) pops the object first (0x0065A756), then the integer (0x0065A774): the named placeable
+/// takes the named value, and no other placeable is touched.
+#[test]
+fn set_trap_detected_0x0065a740_pops_the_object_then_the_value() {
+    let mut world = World::default();
+    let area = area_with(&mut world);
+    let me = world.add(ObjectType::Creature, "me", "me", area, Vec3::ZERO);
+    let trap = world.add(ObjectType::Placeable, "t", "t", area, Vec3::ZERO);
+    let other = world.add(ObjectType::Placeable, "u", "u", area, Vec3::ZERO);
+    set_trap_detected(&mut world, me, trap, 1);
+    assert_eq!(world.get(trap).unwrap().state.get("trap_detected"), Some(&1));
+    assert!(!world.get(other).unwrap().state.contains_key("trap_detected"));
+}
+
+/// SETTRAPDETECTED (0x0065A740) hands the integer whole to `ForScript_SetTrapDetected` (0x0074FBD0 stores EDI at +0x5EC):
+/// 3 stays 3.
+#[test]
+fn set_trap_detected_0x0065a740_keeps_the_whole_int() {
+    let mut world = World::default();
+    let area = area_with(&mut world);
+    let me = world.add(ObjectType::Creature, "me", "me", area, Vec3::ZERO);
+    let trap = world.add(ObjectType::Placeable, "t", "t", area, Vec3::ZERO);
+    set_trap_detected(&mut world, me, trap, 3);
+    assert_eq!(world.get(trap).unwrap().state.get("trap_detected"), Some(&3));
+}
+
+/// SETTRAPDETECTED (0x0065A740) with 0 clears a detected trap's flag (0x0074FBE7 stores the 0).
+#[test]
+fn set_trap_detected_0x0065a740_with_0_clears_the_flag() {
+    let mut world = World::default();
+    let area = area_with(&mut world);
+    let me = world.add(ObjectType::Creature, "me", "me", area, Vec3::ZERO);
+    let trap = world.add(ObjectType::Placeable, "t", "t", area, Vec3::ZERO);
+    set_trap_detected(&mut world, me, trap, 1);
+    set_trap_detected(&mut world, me, trap, 0);
+    assert_eq!(
+        world
+            .get(trap)
+            .unwrap()
+            .state
+            .get("trap_detected")
+            .copied()
+            .unwrap_or(0),
+        0
+    );
+}
+
+/// SETTRAPDETECTED (0x0065A740): `GetPlaceableById` (0x005D5B40) answers null for a creature, a trigger or an id with no
+/// object (JZ 0x0065A78F), so nothing is set; the command still returns 0 (0x0065A79E), pushes nothing, and the script
+/// runs on.
+#[test]
+fn set_trap_detected_0x0065a740_leaves_anything_but_a_placeable_and_succeeds() {
+    let mut world = World::default();
+    let area = area_with(&mut world);
+    let me = world.add(ObjectType::Creature, "me", "me", area, Vec3::ZERO);
+    let creature = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+    let trigger = world.add(ObjectType::Trigger, "g", "g", area, Vec3::ZERO);
+    for o in [creature, trigger] {
+        assert_eq!(set_trap_detected(&mut world, me, o, 1), [Value::Int(7)]);
+        assert!(!world.get(o).unwrap().state.contains_key("trap_detected"));
+    }
+    let gone = trigger + 1000;
+    assert!(world.get(gone).is_none());
+    assert_eq!(set_trap_detected(&mut world, me, gone, 1), [Value::Int(7)]);
+    // A placeable's call leaves the stack as clean.
+    let trap = world.add(ObjectType::Placeable, "t", "t", area, Vec3::ZERO);
+    assert_eq!(set_trap_detected(&mut world, me, trap, 1), [Value::Int(7)]);
+}
+
+/// SETTRAPDETECTED (0x0065A740) passes force 0 (PUSH 0 at 0x0065A794), so `ForScript_SetTrapDetected` (0x0074FBD0) acts on
+/// a change alone (0x0074FBDF): the value the grid already applied counts nothing again, another value other than 0 is
+/// counted anew, and 0 lifts it.
+#[test]
+fn set_trap_detected_0x0065a740_acts_on_a_change_alone() {
+    use crate::world::doors::{TrapStep, trap_step};
+    let mut world = World::default();
+    let area = area_with(&mut world);
+    let me = world.add(ObjectType::Creature, "me", "me", area, Vec3::ZERO);
+    let trap = world.add(ObjectType::Placeable, "t", "t", area, Vec3::ZERO);
+    let flag = |w: &World| w.get(trap).unwrap().state.get("trap_detected").copied().unwrap_or(0);
+    set_trap_detected(&mut world, me, trap, 1);
+    assert_eq!(trap_step(flag(&world), 0, 5), TrapStep::Count);
+    // The grid has applied 1: the same value again does nothing.
+    set_trap_detected(&mut world, me, trap, 1);
+    assert_eq!(trap_step(flag(&world), 1, 5), TrapStep::Nothing);
+    set_trap_detected(&mut world, me, trap, 3);
+    assert_eq!(trap_step(flag(&world), 1, 5), TrapStep::Count);
+    set_trap_detected(&mut world, me, trap, 0);
+    assert_eq!(trap_step(flag(&world), 3, 5), TrapStep::Lift);
+}
