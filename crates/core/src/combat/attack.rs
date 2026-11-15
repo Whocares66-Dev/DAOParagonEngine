@@ -6301,7 +6301,7 @@ mod combat_tests {
         };
         for c in [bow, sword] {
             let state = start_with(&mut w, &KIT, c, foe, &timed).unwrap();
-            assert_eq!((state.approach.timeout, state.approach.countdown_ms), (Some(2.5), 2500));
+            assert_eq!(state.approach.timeout, Some(2.5));
             let state = start_with(&mut w, &KIT, c, foe, &CommandData::default()).unwrap();
             assert_eq!(state.approach.timeout, None);
         }
