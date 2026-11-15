@@ -704,6 +704,130 @@ mod tests {
         assert_eq!(world.get(c).unwrap().creature.blend_tree_changes, direct);
     }
 
+    /// The creature's script replaced by one of `ops`, then a return.
+    fn script_of(scripts: &mut Table, mut ops: Vec<Op>) {
+        ops.push(Op::Retn);
+        scripts
+            .0
+            .insert("form_core".to_owned(), Arc::new(Script::assemble("form_core", ops)));
+    }
+
+    /// A command that is not a mode's: a wait.
+    fn waiting() -> CommandData {
+        CommandData {
+            kind: crate::commands::WAIT,
+            floats: vec![1.0],
+            ..CommandData::default()
+        }
+    }
+
+    fn bear_off() -> Vec<BlendTreeChange> {
+        vec![BlendTreeChange {
+            tree: "bear_tree".into(),
+        }]
+    }
+
+    #[test]
+    fn switch_modal_ability_off_0x006b9970_leaves_the_modal_list_to_the_script() {
+        // Nothing in 0x006B9970 writes the stats' +0xF8 list: a script that does nothing leaves the mode on.
+        let (mut world, mut scripts, c) = scene(&[BEAR, OTHER]);
+        script_of(&mut scripts, Vec::new());
+        let (asked, log) = order_modal_off(&mut world, &mut scripts, Some(&Rows), c, BEAR);
+        assert!(asked && log.is_empty(), "{log:?}");
+        assert_eq!(modes(&world, c), [OTHER, BEAR]);
+    }
+
+    #[test]
+    fn switch_modal_ability_off_0x006b9970_changes_no_tree_for_an_ability_without_one() {
+        // An empty BlendTree (0x70F463FA) jumps past the tree step (0x006B9A6D), with or without a command.
+        let (mut world, mut scripts, c) = scene(&[OTHER]);
+        script_of(&mut scripts, Vec::new());
+        order_modal_off(&mut world, &mut scripts, Some(&Rows), c, OTHER);
+        let o = world.get(c).unwrap();
+        assert!(o.commands.is_empty() && o.current.is_none());
+        assert!(o.creature.blend_tree_changes.is_empty());
+        world.add_command(c, waiting());
+        order_modal_off(&mut world, &mut scripts, Some(&Rows), c, OTHER);
+        let o = world.get(c).unwrap();
+        assert_eq!(o.commands.len(), 1);
+        assert!(o.creature.blend_tree_changes.is_empty());
+    }
+
+    #[test]
+    fn switch_modal_ability_off_0x006b9970_queues_the_tree_off_for_a_creature_with_no_command() {
+        // GetCurrentCommandType 0 (an empty list): QueuePlayAnimation(block, front 1, static 1, 0) of row 0x89, kind 2 at block+8,
+        // the tree's name as string 0 (0x006B9A83 to 0x006B9AC4); nothing applied at once.
+        let (mut world, mut scripts, c) = scene(&[BEAR]);
+        script_of(&mut scripts, Vec::new());
+        order_modal_off(&mut world, &mut scripts, Some(&Rows), c, BEAR);
+        let o = world.get(c).unwrap();
+        assert!(o.creature.blend_tree_changes.is_empty());
+        assert!(o.current.is_none());
+        assert_eq!(o.commands.len(), 1);
+        let command = &o.commands[0];
+        assert_eq!(command.kind, crate::commands::PLAY_ANIMATION);
+        assert!(command.is_static);
+        assert_eq!(command.ints[0], ANIM_MODAL_EXIT);
+        assert_eq!(command.ints[TREE_KIND_INT], crate::animation::trees::REMOVE);
+        assert_eq!(command.strings, ["bear_tree"]);
+    }
+
+    #[test]
+    fn switch_modal_ability_off_0x006b9970_applies_the_tree_off_at_once_under_a_command() {
+        // A command at the head of the list, queued or begun (0x0073C600): ApplyAnimationTree(2, tree, 0) at once
+        // (0x006B9AF0), no command queued.
+        for begun in [false, true] {
+            let (mut world, mut scripts, c) = scene(&[BEAR]);
+            script_of(&mut scripts, Vec::new());
+            world.add_command(c, waiting());
+            if begun {
+                world.start_next(c);
+            }
+            order_modal_off(&mut world, &mut scripts, Some(&Rows), c, BEAR);
+            let o = world.get(c).unwrap();
+            assert_eq!(o.creature.blend_tree_changes, bear_off(), "{begun}");
+            assert!(
+                o.commands
+                    .iter()
+                    .chain(o.current.as_ref())
+                    .all(|k| k.kind == crate::commands::WAIT),
+                "{begun}"
+            );
+            assert_eq!(o.commands.len() + usize::from(o.current.is_some()), 1, "{begun}");
+        }
+    }
+
+    #[test]
+    fn switch_modal_ability_off_0x006b9970_reads_the_current_command_after_the_script_has_run() {
+        // The event runs (0x006B9A3C) before GetCurrentCommandType (0x006B9A75). A script that queues a command (the mode's own
+        // 0x89 from SetModalAbilityGUI) makes the tree come off at once...
+        let (mut world, mut scripts, c) = scene(&[BEAR]);
+        order_modal_off(&mut world, &mut scripts, Some(&Rows), c, BEAR);
+        assert_eq!(world.get(c).unwrap().creature.blend_tree_changes, bear_off());
+        // ...and one that clears the creature's commands (ClearAllCommands(OBJECT_SELF, 1)) makes it queued.
+        let (mut world, mut scripts, c) = scene(&[BEAR]);
+        script_of(
+            &mut scripts,
+            vec![
+                Op::Const(Value::Int(1)),
+                Op::SelfObject,
+                Op::Action {
+                    command: crate::vm::commands::CLEAR_ALL_COMMANDS,
+                    args: 2,
+                },
+                Op::MovSp(-4),
+            ],
+        );
+        world.add_command(c, waiting());
+        let (_, log) = order_modal_off(&mut world, &mut scripts, Some(&Rows), c, BEAR);
+        assert!(log.is_empty(), "{log:?}");
+        assert!(world.get(c).unwrap().creature.blend_tree_changes.is_empty());
+        assert_eq!(
+            asked_trees(&mut world, c),
+            [(crate::animation::trees::REMOVE, "bear_tree".to_owned())]
+        );
+    }
+
     /// The trees the PlayAnimation commands queued on `c` carry, as `(kind, name)`, the queue emptied.
     fn asked_trees(world: &mut World, c: u32) -> Vec<(i32, String)> {
         std::mem::take(&mut world.get_mut(c).unwrap().commands)
