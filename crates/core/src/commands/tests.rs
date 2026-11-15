@@ -497,6 +497,58 @@ fn queue_indices_are_their_low_16_bits() {
     assert_eq!(w.get(c).unwrap().commands[0].floats, [2.0]);
 }
 
+/// `CCObject::GetCommandByIndex` (0x0073C6D0) walks the queue at +0x2CC alone (`LEA EDI, [ESI + 0x2cc]`, 0x0073c6e5): index 0
+/// is the front of what waits, not the command under way (+0x2DC), which `StartNextCommand` took off the queue.
+#[test]
+fn get_command_by_index_0x0073c6d0_index_0_is_the_queue_front_not_the_current() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    for seconds in [1.0, 2.0] {
+        let wait = call(&mut w, c, COMMAND_WAIT, &[F(seconds)]).remove(0);
+        add(&mut w, c, &wait);
+    }
+    w.start_next(c);
+    let v = call(&mut w, c, GET_COMMAND_BY_INDEX, &[O(c), I(0)]).remove(0);
+    assert_eq!(command(&w, &v).floats, [2.0]);
+}
+
+/// GetCommandByIndex (0x0073C6D0): the n-th waiting command, counting from 0 at the front, stepping the list once per
+/// index (0x0073c70b `GetNext`, 0x0073c712 `ADD ESI, 0x1`), in the order the commands were queued.
+#[test]
+fn get_command_by_index_0x0073c6d0_counts_from_the_front_in_queue_order() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    for seconds in [1.0, 2.0, 3.0] {
+        let wait = call(&mut w, c, COMMAND_WAIT, &[F(seconds)]).remove(0);
+        add(&mut w, c, &wait);
+    }
+    for (i, seconds) in [1.0, 2.0, 3.0].into_iter().enumerate() {
+        let v = call(&mut w, c, GET_COMMAND_BY_INDEX, &[O(c), I(i as i32)]).remove(0);
+        let got = command(&w, &v);
+        assert_eq!((got.kind, got.floats.clone()), (WAIT, vec![seconds]), "index {i}");
+    }
+}
+
+/// GetCommandByIndex (0x0073C6D0): the list running out before the index (0x0073c717 falling through to 0x0073c719
+/// `XOR EAX, EAX`) gives a null command, at the length and past it, and for an empty queue at 0.
+#[test]
+fn get_command_by_index_0x0073c6d0_past_the_end_is_null() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let v = call(&mut w, c, GET_COMMAND_BY_INDEX, &[O(c), I(0)]).remove(0);
+    let got = command(&w, &v);
+    assert_eq!((got.kind, got.id), (0, 0));
+    for seconds in [1.0, 2.0] {
+        let wait = call(&mut w, c, COMMAND_WAIT, &[F(seconds)]).remove(0);
+        add(&mut w, c, &wait);
+    }
+    for i in [2, 3] {
+        let v = call(&mut w, c, GET_COMMAND_BY_INDEX, &[O(c), I(i)]).remove(0);
+        let got = command(&w, &v);
+        assert_eq!((got.kind, got.id), (0, 0), "index {i}");
+    }
+}
+
 #[test]
 fn set_command_int_changes_nothing_set_command_float_returns_it() {
     let mut w = World::default();
