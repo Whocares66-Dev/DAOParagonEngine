@@ -511,13 +511,20 @@ mod tests {
         assert_eq!(ids, [1, 99, 4, 3, 5], "left");
     }
 
-    /// VectorIndexOf -1 (0x0067F6AC): an id not in the list leaves it as it is; so does an object in its place or alone.
+    /// VectorIndexOf -1 (0x0067F6AC): an id not in the list leaves it as it is, whatever the x of the object it names.
     #[test]
-    fn resort_object_by_x_0x0067f660_leaves_an_unlisted_or_placed_object() {
+    fn resort_object_by_x_0x0067f660_leaves_the_list_for_an_unlisted_id() {
         let table = [(1, 0.0), (2, 9.0), (3, 2.0), (7, -5.0)];
         let mut ids = vec![1, 2, 3];
         resort_by_x(&mut ids, 7, xs(&table));
         assert_eq!(ids, [1, 2, 3]);
+    }
+
+    /// 0x0067F70C then 0x0067F842: an object between a previous x below its own and a next x above it stays; 0x0067F6DF then
+    /// 0x0067F812: so does one alone in the list.
+    #[test]
+    fn resort_object_by_x_0x0067f660_leaves_a_placed_or_lone_object() {
+        let table = [(1, 0.0), (2, 9.0), (3, 2.0)];
         let mut sorted = vec![1, 3, 2];
         resort_by_x(&mut sorted, 3, xs(&table));
         assert_eq!(sorted, [1, 3, 2]);
