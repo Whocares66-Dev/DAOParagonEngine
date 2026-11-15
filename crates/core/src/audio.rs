@@ -4107,6 +4107,97 @@ mod tests {
         assert!(!s.playing && s.active);
     }
 
+    // `CCSoundObject::SetActive` (0x007C2190): the value Active already holds (`CMP` / `JZ` at 0x007C219A) changes nothing,
+    // plays and stops nothing, whatever the other flags.
+    #[test]
+    fn set_active_0x007c2190_the_same_value_does_nothing() {
+        for active in [false, true] {
+            for playing in [false, true] {
+                let before = SoundObjectState {
+                    active,
+                    playing,
+                    in_world: true,
+                    has_instance: true,
+                };
+                let mut s = before;
+                assert_eq!(s.set_active(active), None);
+                assert_eq!(s, before);
+            }
+        }
+    }
+
+    // 0x007C219E: a changed value is stored, with or without an instance, before the play or the stop.
+    #[test]
+    fn set_active_0x007c2190_a_changed_value_is_stored() {
+        for has_instance in [false, true] {
+            let mut s = SoundObjectState {
+                has_instance,
+                ..Default::default()
+            };
+            s.set_active(true);
+            assert!(s.active, "{has_instance}");
+            s.set_active(false);
+            assert!(!s.active, "{has_instance}");
+        }
+    }
+
+    // 0x007C21A6: going to true calls ForScript_PlaySoundObject: the playing flag set where there is an instance.
+    #[test]
+    fn set_active_0x007c2190_going_on_plays_the_object() {
+        let mut s = SoundObjectState {
+            in_world: true,
+            has_instance: true,
+            ..Default::default()
+        };
+        assert_eq!(s.set_active(true), Some(ActiveOrder::Play));
+        assert!(s.active && s.playing);
+    }
+
+    // 0x007C21AE: going to false calls ForScript_StopSoundObject: the playing flag cleared where there is an instance.
+    #[test]
+    fn set_active_0x007c2190_going_off_stops_the_object() {
+        let mut s = SoundObjectState {
+            active: true,
+            playing: true,
+            in_world: true,
+            has_instance: true,
+        };
+        assert_eq!(s.set_active(false), Some(ActiveOrder::Stop));
+        assert!(!s.active && !s.playing);
+    }
+
+    // Without an instance (+0x440 null) the play and the stop leave the playing flag (0x007C1FF8, and PlaySoundObject's own
+    // test): Active changes, playing does not, and the order still goes to the host.
+    #[test]
+    fn set_active_0x007c2190_without_an_instance_leaves_the_playing_flag() {
+        let mut s = SoundObjectState::default();
+        assert_eq!(s.set_active(true), Some(ActiveOrder::Play));
+        assert!(s.active && !s.playing);
+        let mut s = SoundObjectState {
+            active: true,
+            playing: true,
+            ..Default::default()
+        };
+        assert_eq!(s.set_active(false), Some(ActiveOrder::Stop));
+        assert!(!s.active && s.playing);
+    }
+
+    // SetActive never writes the in-world flag (+0x4A2) nor the instance: only +0x4A0 and, through the two calls, +0x4A1.
+    #[test]
+    fn set_active_0x007c2190_leaves_in_world_and_the_instance() {
+        for (in_world, has_instance) in [(false, false), (false, true), (true, false), (true, true)] {
+            let mut s = SoundObjectState {
+                in_world,
+                has_instance,
+                ..Default::default()
+            };
+            s.set_active(true);
+            assert_eq!((s.in_world, s.has_instance), (in_world, has_instance));
+            s.set_active(false);
+            assert_eq!((s.in_world, s.has_instance), (in_world, has_instance));
+        }
+    }
+
     #[test]
     fn the_smallest_holding_reverb_region_gives_the_preset_else_the_areas() {
         let regions = [
