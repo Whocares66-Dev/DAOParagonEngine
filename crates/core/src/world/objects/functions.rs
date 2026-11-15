@@ -1141,7 +1141,16 @@ impl Functions<'_> {
             GET_LOCAL_RESOURCE => {
                 let o = m.pop_object()?;
                 let name = m.pop_string()?;
-                let r = self.world.get(o).and_then(|o| o.locals.resources.get(&*name)).cloned();
+                // The table is the module's (+0x260, type byte 4), an area's (+0x394, type 3) or a CCObject's (+0x2E0, its slot
+                // 0x18 non-null); the party, a world map and a pin have none (the `JZ` at 0x00657A69), nor has an id
+                // `GetGameObjectById` (0x00657A28) does not find: the empty resource is pushed (0x00657AC8). A name not in the
+                // table answers "" too (`ForScript_GetLocalResource` 0x00703370).
+                let r = self
+                    .world
+                    .get(o)
+                    .filter(|o| o.kind.has_script_state())
+                    .and_then(|o| o.locals.resources.get(&*name))
+                    .cloned();
                 m.push(Value::Resource(Arc::from(r.unwrap_or_default())));
             }
             // SetLocalResource 0x00657B40: handler (DAOLib dev/script_commands)
@@ -3740,5 +3749,144 @@ mod get_local_player_tests {
         put(&mut w, a, "P", player(9));
         assert_eq!(get_local_player(&mut w, b, "P"), player(0));
         assert_eq!(get_local_player(&mut w, area, "P"), player(0));
+    }
+}
+
+/// `ScriptCommand::GETLOCALRESOURCE` (0x00657980): the object's own variable table (the module's +0x260, an area's +0x394,
+/// a CCObject's +0x2E0) asked for a resource by name (`ForScript_GetLocalResource` 0x00703370); no table, or no object,
+/// the empty resource.
+#[cfg(test)]
+mod get_local_resource_tests {
+    use crate::math::Vec3;
+    use crate::script_commands::GET_LOCAL_RESOURCE;
+    use crate::test_support::{call, creature, world};
+    use crate::{Functions, Machine, OBJECT_INVALID, ObjectType, Op, Script, Value, World};
+    use std::sync::Arc;
+
+    fn resource(r: &str) -> Value {
+        Value::Resource(Arc::from(r))
+    }
+
+    /// What GetLocalResource(o, name) pushes.
+    fn get_local_resource(w: &mut World, o: u32, name: &str) -> Value {
+        let hero = w.hero();
+        let out = call(
+            w,
+            hero,
+            GET_LOCAL_RESOURCE,
+            &[Value::Object(o), Value::String(Arc::from(name))],
+        );
+        match &out[..] {
+            [v] => v.clone(),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    fn put(w: &mut World, o: u32, name: &str, r: &str) {
+        w.get_mut(o)
+            .unwrap()
+            .locals
+            .resources
+            .insert(name.to_owned(), r.to_owned());
+    }
+
+    /// 0x00657A62..0x00657A74 then 0x007033D9: a creature's and a placeable's stored resource comes back as it was kept.
+    #[test]
+    fn get_local_resource_reads_back_a_stored_resource() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        put(&mut w, c, "R", "bark.ncs");
+        put(&mut w, p, "R", "door.dlg");
+        assert_eq!(get_local_resource(&mut w, c, "R"), resource("bark.ncs"));
+        assert_eq!(get_local_resource(&mut w, p, "R"), resource("door.dlg"));
+    }
+
+    /// 0x00657A3A..0x00657A5A: the module (type byte 4) and an area (type byte 3) answer from their own tables.
+    #[test]
+    fn get_local_resource_reads_the_module_and_an_areas_own_tables() {
+        let (mut w, area) = world();
+        let module = w.module();
+        put(&mut w, module, "R", "m.ncs");
+        put(&mut w, area, "R", "a.ncs");
+        assert_eq!(get_local_resource(&mut w, module, "R"), resource("m.ncs"));
+        assert_eq!(get_local_resource(&mut w, area, "R"), resource("a.ncs"));
+    }
+
+    /// 0x007033D7: FindVariable(key, 0xC) finding nothing leaves the answer empty; a string local of the name is no
+    /// resource.
+    #[test]
+    fn get_local_resource_is_empty_for_a_name_not_set() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        put(&mut w, c, "R", "bark.ncs");
+        w.get_mut(c)
+            .unwrap()
+            .locals
+            .strings
+            .insert("S".to_owned(), "text".to_owned());
+        assert_eq!(get_local_resource(&mut w, c, "OTHER"), resource(""));
+        assert_eq!(get_local_resource(&mut w, c, "S"), resource(""));
+    }
+
+    /// 0x00657A69: the party, a world map and a pin answer slot 0x18 with null and have no table: the empty resource,
+    /// whatever Paragon holds under the name.
+    #[test]
+    fn get_local_resource_is_empty_for_the_party_a_map_or_a_pin() {
+        let (mut w, _) = world();
+        for kind in [ObjectType::Party, ObjectType::Map, ObjectType::MapPatch] {
+            let o = w.add(kind, "x", "x", OBJECT_INVALID, Vec3::ZERO);
+            put(&mut w, o, "R", "bark.ncs");
+            assert_eq!(get_local_resource(&mut w, o, "R"), resource(""), "{kind:?}");
+        }
+    }
+
+    /// 0x00657A31: an id `GetGameObjectById` (0x005D5840) does not find answers the empty resource.
+    #[test]
+    fn get_local_resource_is_empty_for_an_id_not_there() {
+        let (mut w, area) = world();
+        let gone = creature(&mut w, area, 0, Vec3::ZERO) + 1000;
+        assert_eq!(get_local_resource(&mut w, gone, "R"), resource(""));
+    }
+
+    /// 0x006579D8, 0x00657A14, 0x00657AD3: the object is popped first, then the name, and one resource is pushed, the
+    /// stack below left alone; with the name on top the object's pop fails and the call with it (0x006579FF).
+    #[test]
+    fn get_local_resource_pops_the_object_then_the_name_and_pushes_one_resource() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        put(&mut w, c, "R", "bark.ncs");
+        let run = |w: &mut World, top: Value, under: Value| {
+            let ops = vec![
+                Op::Const(Value::Int(5)),
+                Op::Const(under),
+                Op::Const(top),
+                Op::Action {
+                    command: GET_LOCAL_RESOURCE,
+                    args: 2,
+                },
+                Op::Retn,
+            ];
+            let script = Arc::new(Script::assemble("test", ops));
+            let mut machine = Machine::default();
+            machine.caller = w.hero();
+            let ran = machine.run(&script, &mut Functions::new(w));
+            ran.map(|_| machine.stack().to_vec())
+        };
+        let name = || Value::String(Arc::from("R"));
+        let stack = run(&mut w, Value::Object(c), name()).unwrap();
+        assert_eq!(stack, [Value::Int(5), resource("bark.ncs")]);
+        assert!(run(&mut w, name(), Value::Object(c)).is_err());
+    }
+
+    /// The lookup runs in the found object's own table: a resource kept on one object is not another's.
+    #[test]
+    fn get_local_resource_reads_only_the_objects_own_table() {
+        let (mut w, area) = world();
+        let a = creature(&mut w, area, 0, Vec3::ZERO);
+        let b = creature(&mut w, area, 0, Vec3::ZERO);
+        put(&mut w, a, "R", "bark.ncs");
+        assert_eq!(get_local_resource(&mut w, b, "R"), resource(""));
+        assert_eq!(get_local_resource(&mut w, area, "R"), resource(""));
     }
 }
