@@ -1496,7 +1496,8 @@ pub struct World {
     // what holds them is not tracked. Bounded by what the scripts make; to be collected later.
     engines: HashMap<u64, EngineData>,
     next_engine: u64,
-    next_command: u64,
+    /// The next command sequence number to give (`CommandPool::New` 0x007468C0; the handler's word +0x48).
+    next_command: u16,
     hero: u32,
     party: u32,
     /// The cutscene a script loaded (LoadCutscene), for the host to play and end.
@@ -1893,6 +1894,7 @@ impl Default for World {
             held_for: 0.0,
             engines: HashMap::new(),
             next_engine: 1,
+            // `CSCommandHandler::CSCommandHandler` (0x00746840) starts the word at 1 (0x0074689C), so the first command is 1.
             next_command: 1,
             hero: OBJECT_INVALID,
             party: OBJECT_INVALID,
@@ -2800,12 +2802,20 @@ impl World {
         id
     }
 
-    /// A new command's own id, its sequence number: `CommandPool::New` (0x007468C0, DAOLib
-    /// dev/script_commands/commands.md, "Shared facts") keeps it in a word (+0), running 1 to 65535 and then
-    /// wrapping to 1, never 0 (0 is the null command's).
+    /// A new command's own id, its sequence number (`Command::SetSequence` 0x00742080, the command's word +0):
+    /// `CommandPool::New` (0x007468C0). The handler's word (+0x48) is the next number to give. A non-zero one is
+    /// given and the word goes up by one, wrapping past 65535 to 0 (`ADD EAX, 0x1` and the word store at 0x007468D9).
+    /// A word of 0 (`JBE` at 0x007468D4) is set to 1 and 1 is given (0x007468EA), so the word stays 1 and the next
+    /// command gets 1 again. A command never gets 0, the null command's.
     pub(crate) fn next_command_id(&mut self) -> u64 {
-        self.next_command = self.next_command % u64::from(u16::MAX) + 1;
-        self.next_command
+        let sequence = self.next_command;
+        if sequence != 0 {
+            self.next_command = sequence.wrapping_add(1);
+            u64::from(sequence)
+        } else {
+            self.next_command = 1;
+            1
+        }
     }
 
     pub fn engine(&self, id: u64) -> Option<&EngineData> {
@@ -4844,17 +4854,47 @@ mod clock_tests {
         assert!(!w.update_held(c) && !w.update_held(other));
     }
 
+    /// `CommandPool::New` (0x007468C0): a command gets the counter, and the counter goes up by one (0x007468D6 to 0x007468E1).
     #[test]
-    fn command_sequence_numbers_wrap_to_1() {
-        // CommandPool::New (0x007468C0): a word running 1 to 65535, then 1 again, never 0.
+    fn command_pool_new_0x007468c0_gives_the_counter_and_raises_it() {
         let mut w = World {
-            next_command: 65534,
+            next_command: 40,
             ..World::default()
         };
-        assert_eq!(
-            [w.next_command_id(), w.next_command_id(), w.next_command_id()],
-            [65535, 1, 2]
-        );
+        assert_eq!([w.next_command_id(), w.next_command_id()], [40, 41]);
+        assert_eq!(w.next_command, 42);
+    }
+
+    /// `CSCommandHandler::CSCommandHandler` (0x00746840) starts the counter at 1 (0x0074689C), so a world's first command is 1
+    /// and its second 2 (`CommandPool::New` 0x007468C0).
+    #[test]
+    fn command_pool_new_0x007468c0_numbers_a_new_worlds_commands_from_1() {
+        let mut w = World::default();
+        assert_eq!([w.next_command_id(), w.next_command_id()], [1, 2]);
+    }
+
+    /// `CommandPool::New` (0x007468C0): the counter is a word, so giving 65535 leaves it at 0 (the 16-bit store at 0x007468DD).
+    #[test]
+    fn command_pool_new_0x007468c0_wraps_the_word_past_65535_to_0() {
+        let mut w = World {
+            next_command: u16::MAX,
+            ..World::default()
+        };
+        assert_eq!(w.next_command_id(), u64::from(u16::MAX));
+        assert_eq!(w.next_command, 0);
+    }
+
+    /// `CommandPool::New` (0x007468C0): a counter of 0 (`JBE` at 0x007468D4) is set to 1 and 1 is given (0x007468EA). The counter
+    /// stays 1, so after a wrap 1 is given twice, and never 0.
+    #[test]
+    fn command_pool_new_0x007468c0_gives_1_twice_after_a_wrap() {
+        let mut w = World {
+            next_command: u16::MAX,
+            ..World::default()
+        };
+        let given: Vec<u64> = (0..4).map(|_| w.next_command_id()).collect();
+        assert_eq!(given, [u64::from(u16::MAX), 1, 1, 2]);
+        assert!(!given.contains(&0));
     }
 
     /// Events due together: `AddEventLater` (0x0064A740) puts the new one before those of its time, `AddEventNow`
