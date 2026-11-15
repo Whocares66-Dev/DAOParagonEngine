@@ -5367,6 +5367,99 @@ mod tests {
         }
     }
 
+    /// A row of `kind` with no limits, link or regeneration.
+    fn row_of(kind: Kind) -> Row {
+        Row {
+            kind,
+            min: 0.0,
+            max: 100.0,
+            link: 0,
+            regen: 0,
+            regen_combat: 0,
+        }
+    }
+
+    /// `ForScript_GetCreaturePropertyType` (0x0066C770): an id below 1000 the creature's own set holds answers its property's
+    /// class, vtable slot 0 (0x0066C7AD): attribute 1, simple 2, depletable 3, derived 4.
+    #[test]
+    fn get_creature_property_type_0x0066c770_answers_an_own_propertys_class() {
+        let mut w = World::default();
+        let rows: Rows = [
+            (0, row_of(Kind::Attribute)),
+            (1, row_of(Kind::Simple)),
+            (2, row_of(Kind::Depletable)),
+            (3, row_of(Kind::Derived)),
+        ]
+        .into_iter()
+        .collect();
+        w.property_rows = Some(Arc::new(rows));
+        let kinds: Vec<i32> = (0..4).map(|id| property_kind(&w, id)).collect();
+        assert_eq!(
+            kinds,
+            [
+                PROPERTY_TYPE_ATTRIBUTE,
+                PROPERTY_TYPE_SIMPLE,
+                PROPERTY_TYPE_DEPLETABLE,
+                PROPERTY_TYPE_DERIVED
+            ]
+        );
+    }
+
+    /// 0x0066C792 then 0x0066C806: an id below 1000 past the creature's own set answers 0 (properties.gda's four rows here).
+    #[test]
+    fn get_creature_property_type_0x0066c770_answers_0_past_the_own_set() {
+        let (w, _) = heroic_defined(true);
+        assert_eq!(property_kind(&w, 3), PROPERTY_TYPE_ATTRIBUTE);
+        assert_eq!(property_kind(&w, 4), 0);
+        assert_eq!(property_kind(&w, HEROIC_FIRST - 1), 0);
+    }
+
+    /// 0x0066C7D3: an id from 1000 to 1999 reads the heroic set at index id - 1000 and answers its class (0x0066C7F8).
+    #[test]
+    fn get_creature_property_type_0x0066c770_answers_a_heroic_propertys_class_at_id_less_1000() {
+        let (w, _) = heroic_defined(true);
+        assert_eq!(property_kind(&w, HEROIC_FIRST), PROPERTY_TYPE_ATTRIBUTE);
+        assert_eq!(property_kind(&w, HEROIC_FIRST + 1), PROPERTY_TYPE_SIMPLE);
+        assert_eq!(property_kind(&w, HEROIC_FIRST + 2), PROPERTY_TYPE_DEPLETABLE);
+    }
+
+    /// 0x0066C7DB to 0x0066C800, `JC 0x0066C862` at 0x0066C806: a heroic id past the heroic set answers 0; the party set is
+    /// not read, however many party properties there are.
+    #[test]
+    fn get_creature_property_type_0x0066c770_answers_0_past_the_heroic_set_without_reading_the_party_set() {
+        let mut w = World::default();
+        let mut rows: Rows = [(HEROIC_FIRST, row_of(Kind::Attribute))].into_iter().collect();
+        rows.extend((0..10).map(|i| (PARTY_FIRST + i, row_of(Kind::Depletable))));
+        w.property_rows = Some(Arc::new(rows));
+        assert_eq!(property_kind(&w, HEROIC_FIRST), PROPERTY_TYPE_ATTRIBUTE);
+        for id in [HEROIC_FIRST + 1, HEROIC_FIRST + 3, PARTY_FIRST - 1] {
+            assert_eq!(property_kind(&w, id), 0, "{id}");
+        }
+        assert_eq!(property_kind(&w, PARTY_FIRST + 3), PROPERTY_TYPE_DEPLETABLE);
+    }
+
+    /// 0x0066C823: an id of 2000 or more reads `s_partyProperties` at index id - 2000 (0x0066C85A), 0 past it (0x0066C82B), and
+    /// the set is empty, every party id 0, until the hero is set up (`LoadHeroicDefinitions` 0x007966D0, 0x00796809).
+    #[test]
+    fn get_creature_property_type_0x0066c770_answers_a_party_propertys_class_once_the_hero_is_set_up() {
+        let (w, _) = heroic_defined(false);
+        assert_eq!(property_kind(&w, PARTY_FIRST), 0);
+        assert_eq!(property_kind(&w, PARTY_FIRST + 1), 0);
+        let (w, _) = heroic_defined(true);
+        assert_eq!(property_kind(&w, PARTY_FIRST), PROPERTY_TYPE_SIMPLE);
+        assert_eq!(property_kind(&w, PARTY_FIRST + 1), PROPERTY_TYPE_SIMPLE);
+        assert_eq!(property_kind(&w, PARTY_FIRST + 2), 0);
+    }
+
+    /// The unsigned compares (0x0066C77F, 0x0066C7BB): a negative id is past every set and answers 0.
+    #[test]
+    fn get_creature_property_type_0x0066c770_answers_0_for_a_negative_id() {
+        let (w, _) = heroic_defined(true);
+        for id in [-1, -HEROIC_FIRST, -PARTY_FIRST, i32::MIN] {
+            assert_eq!(property_kind(&w, id), 0, "{id}");
+        }
+    }
+
     /// `CreatureProperty::Create` (0x00796230): the class by the upper-cased Type string; DERIVED has its own, and a string it does
     /// not know makes a simple property (its last branch, 0x00796230).
     #[test]
