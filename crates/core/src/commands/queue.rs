@@ -3537,16 +3537,16 @@ mod command_handler_initialize_tests {
             }
         }
         assert_eq!(crate::combat::attack::TABLE_SYNC_DEATH, 102);
-        let columns = ["PiercingType", "Position", "Appearance", "WeaponWield", "Partsbased"];
+        static COLUMNS: [&str; 5] = ["PiercingType", "Position", "Appearance", "WeaponWield", "Partsbased"];
         let read = |d: &Deaths| {
             crate::swing::CombatAnimTable::read_table_row_columns(
                 d,
                 crate::combat::attack::TABLE_SYNC_DEATH,
                 1,
-                columns,
+                COLUMNS,
             )
         };
-        assert_eq!(read(&Deaths(&columns)), Some([3; 5]));
+        assert_eq!(read(&Deaths(&COLUMNS)), Some([3; 5]));
         assert_eq!(
             read(&Deaths(&["PiercingType", "Position", "Appearance", "WeaponWield"])),
             None,
