@@ -304,7 +304,9 @@ def ask(prompt, wt, env, model, log, session=None, schema=SCHEMA, effort=None, t
     and `tools` are a kind's own (drive.py); a port's are EFFORT and TOOLS. `turns` caps the call's turns. `mcp` names the
     project's MCP servers (.mcp.json) a kind's agent gets, read-only ones such as ghilana: safe mode, which drops every
     MCP server, is then off, so the project's CLAUDE.md is loaded too."""
-    effort = EFFORT if effort is None else effort
+    # A model may carry its own effort, "opus:xhigh": the judge's, when it is the porters' model at another effort.
+    model, _, own = model.partition(":")
+    effort = (own or EFFORT) if effort is None else effort
     t0 = time.time()
     with open(log[:-6] + ".prompt.md", "w", encoding="utf-8") as f:
         f.write(prompt)
@@ -898,6 +900,7 @@ def pair_path(k):
 # 6-to-9 change of 2026-11-14 restarted the run and redid six agent calls in flight). `--pairs` is the start value,
 # written there when the file is missing. A pair above the count finishes its batch and takes no other.
 PAIRS_FILE = os.path.join(os.path.dirname(GATE_QUEUE), "port-pairs.txt")
+JUDGE_FILE = os.path.join(os.path.dirname(GATE_QUEUE), "port-judge.txt")  # the judge's model[:effort], when set
 MAX_PAIRS = 16  # the pool's threads: the most pairs the file may ask for
 WAIT_LANDING = 60  # seconds the run waits, when every batch left is held, for a file's last batch to land or drop
 
@@ -1133,7 +1136,17 @@ def take(batches, held, files):
     return None
 
 
+def judge_now(given):
+    """The judge the run takes: JUDGE_FILE's model[:effort] when it holds one, else `given`. A file, so a keeper's
+    restart keeps it (Fable ran out on 2026-11-14 and the judge became Opus at xhigh)."""
+    try:
+        return open(JUDGE_FILE, encoding="utf-8").read().strip() or given
+    except OSError:
+        return given
+
+
 def cmd_run(a):
+    a.judge = judge_now(a.judge)
     sh("git", "-C", REPO, "-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential", "fetch", "-q", "origin", "master")
     # A pair with a saved state goes on with its own batch, from the commit that batch began at; the rest of the
     # functions (those with no record and in no saved batch) are batched afresh.

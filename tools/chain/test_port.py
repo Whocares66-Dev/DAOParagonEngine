@@ -546,6 +546,33 @@ NL = chr(10)
 TESTS_OF = "fn go() {}\n\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn there_before() {}\n}\n"
 
 
+class JudgeSetting(unittest.TestCase):
+    def test_a_model_carries_its_own_effort(self):
+        """The judge as "opus:xhigh": the porters' model at another effort (Fable ran out, 2026-11-14)."""
+        seen = []
+
+        def run(cmd, stdout=None, **kw):
+            seen.append(cmd)
+            stdout.write('{"type":"result","structured_output":{"verdict":"same"},"num_turns":1}\n')
+            return mock.Mock(returncode=0)
+
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(port, "STOP", []), mock.patch.object(port.subprocess, "run", run):
+            port.ask("p", d, {}, "opus:xhigh", os.path.join(d, "j.jsonl"))
+            port.ask("p", d, {}, "opus", os.path.join(d, "a.jsonl"))
+        self.assertEqual(seen[0][seen[0].index("--model") + 1], "opus")
+        self.assertEqual(seen[0][seen[0].index("--effort") + 1], "xhigh")
+        self.assertEqual(seen[1][seen[1].index("--effort") + 1], port.EFFORT)
+
+    def test_the_judge_file_overrides_the_default(self):
+        with tempfile.TemporaryDirectory() as d:
+            f = os.path.join(d, "judge.txt")
+            with mock.patch.object(port, "JUDGE_FILE", f):
+                self.assertEqual(port.judge_now("fable"), "fable")
+                with open(f, "w", encoding="utf-8") as h:
+                    h.write("opus:xhigh\n")
+                self.assertEqual(port.judge_now("fable"), "opus:xhigh")
+
+
 class NoStart(unittest.TestCase):
     def test_an_agent_that_never_starts_stops_the_run_not_its_function(self):
         """0xC0000142, an empty log and no result: the machine failing (1,244 functions were recorded cannot)."""
