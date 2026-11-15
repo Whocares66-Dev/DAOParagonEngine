@@ -4257,13 +4257,16 @@ mod tests {
         assert_eq!(call(&mut w, hero, IS_FOLLOWER_LOCKED, &[O(f)]), [I(0)]);
     }
 
-    /// Only +8 is written (0x006329A5): the entry's sub-state and follow-the-leader flag stay as they were.
+    /// Only +8 is written (0x006329A5): the entry's sub-state and follow-the-leader flag, the follower state and the pool
+    /// stay as they were.
     #[test]
     fn for_script_set_follower_locked_0x00632950_leaves_sub_state_and_follow() {
         let (mut w, hero, f) = hero_and_follower();
         call(&mut w, hero, SET_FOLLOWER_SUB_STATE, &[O(f), I(7)]);
         call(&mut w, hero, SET_FOLLOW_PARTY_LEADER, &[O(f), I(0)]);
+        let before = (pool(&w), members(&w), follower_state(&w, f));
         call(&mut w, hero, SET_FOLLOWER_LOCKED, &[O(f), I(1)]);
+        assert_eq!((pool(&w), members(&w), follower_state(&w, f)), before);
         assert_eq!(call(&mut w, hero, GET_FOLLOWER_SUB_STATE, &[O(f)]), [I(7)]);
         assert_eq!(call(&mut w, hero, GET_FOLLOW_PARTY_LEADER, &[O(f)]), [I(0)]);
         assert_eq!(call(&mut w, hero, IS_FOLLOWER_LOCKED, &[O(f)]), [I(1)]);
@@ -4407,6 +4410,69 @@ mod tests {
         machine.caller = hero;
         machine.run(&script, &mut Functions::new(&mut w)).unwrap();
         assert_eq!(machine.stack(), [I(5), I(1)]);
+    }
+
+    /// SetFollowerLocked's handler (0x0065EB40) over the cells given (the first is the top): its result and the stack left.
+    fn set_follower_locked(w: &mut World, hero: u32, cells: &[Value]) -> (Result<(), crate::Error>, Vec<Value>) {
+        let mut ops: Vec<crate::Op> = cells.iter().rev().cloned().map(crate::Op::Const).collect();
+        ops.push(crate::Op::Action {
+            command: SET_FOLLOWER_LOCKED,
+            args: 2,
+        });
+        ops.push(crate::Op::Retn);
+        let script = std::sync::Arc::new(crate::Script::assemble("test", ops));
+        let mut machine = crate::Machine::default();
+        machine.caller = hero;
+        let result = machine.run(&script, &mut Functions::new(w));
+        (result, machine.stack().to_vec())
+    }
+
+    /// 0x0065EB40 pops the object (0x0065EB5E), then the int (0x0065EB7C); either failing fails the script (-0x27F at
+    /// 0x0065EB67) and nothing is written: no object on top, an int where the object goes, or no int beneath it.
+    #[test]
+    fn set_follower_locked_0x0065eb40_fails_the_script_without_its_arguments() {
+        let (mut w, hero, f) = hero_and_follower();
+        for cells in [
+            vec![],
+            vec![I(f as i32), I(1)],
+            vec![O(f)],
+            vec![O(f), Value::Float(1.0)],
+            vec![I(1), O(f)],
+        ] {
+            assert!(set_follower_locked(&mut w, hero, &cells).0.is_err(), "{cells:?}");
+            assert_eq!(call(&mut w, hero, IS_FOLLOWER_LOCKED, &[O(f)]), [I(0)], "{cells:?}");
+        }
+    }
+
+    /// 0x0065EB40 with no client party (the JZs at 0x0065EB93 and 0x0065EB9A skip 0x00632950): nothing is written, the
+    /// pool member keeps its locked byte, set or clear.
+    #[test]
+    fn set_follower_locked_0x0065eb40_writes_nothing_with_no_party() {
+        let (mut w, hero, f) = hero_and_follower();
+        call(&mut w, hero, SET_FOLLOWER_LOCKED, &[O(f), I(1)]);
+        let party = w.party();
+        w.destroy(party);
+        assert_eq!(get_party(&w), None);
+        call(&mut w, hero, SET_FOLLOWER_LOCKED, &[O(f), I(0)]);
+        assert_eq!(w.get(f).unwrap().state.get("follower_locked").copied(), Some(1));
+        call(&mut w, hero, SET_FOLLOWER_LOCKED, &[O(hero), I(1)]);
+        assert_ne!(w.get(hero).unwrap().state.get("follower_locked").copied(), Some(1));
+    }
+
+    /// 0x0065EB40 answers 0 (`XOR EAX,EAX` at 0x0065EBAE) and pushes nothing, with a party and without one: its two
+    /// arguments are popped and the cell beneath them stays.
+    #[test]
+    fn set_follower_locked_0x0065eb40_pops_its_two_arguments_and_pushes_nothing() {
+        let (mut w, hero, f) = hero_and_follower();
+        let (result, stack) = set_follower_locked(&mut w, hero, &[O(f), I(1), I(5)]);
+        assert!(result.is_ok());
+        assert_eq!(stack, [I(5)]);
+        assert_eq!(call(&mut w, hero, IS_FOLLOWER_LOCKED, &[O(f)]), [I(1)]);
+        let party = w.party();
+        w.destroy(party);
+        let (result, stack) = set_follower_locked(&mut w, hero, &[O(f), I(0), I(5)]);
+        assert!(result.is_ok());
+        assert_eq!(stack, [I(5)]);
     }
 
     /// GetFollowPartyLeader (0x00632A80) on a pool member, the hero among them: its entry's follow byte (+9), the last
