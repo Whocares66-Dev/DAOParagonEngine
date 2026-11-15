@@ -11721,8 +11721,10 @@ mod explore_enter_tests {
     /// `GameMode::Enter` (0x00694AE0, called first at 0x0070E849) asks for the band pass.
     #[test]
     fn game_mode_explore_enter_0x0070e820_runs_game_mode_enter_which_asks_the_band_pass() {
-        let mut w = World::default();
-        w.band_pass_due = false;
+        let mut w = World {
+            band_pass_due: false,
+            ..Default::default()
+        };
         w.switch_mode(GameMode::Combat, false);
         assert!(w.band_pass_due);
     }

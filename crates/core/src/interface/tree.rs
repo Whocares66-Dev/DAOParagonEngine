@@ -1762,8 +1762,10 @@ mod tests {
     /// the controlled creature; the follower wins over a summon's redirect (the return at 0x0060C8AF comes first).
     #[test]
     fn select_default_character_0x0060c890_selects_and_takes_the_follower_asked_for() {
-        let mut tree = Tree::default();
-        tree.gui_follower = Some(4);
+        let mut tree = Tree {
+            gui_follower: Some(4),
+            ..Default::default()
+        };
         tree.select_default_character(Some(9));
         assert_eq!(tree.selected_char, Some(4));
         assert_eq!(tree.gui_follower, None);
