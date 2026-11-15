@@ -661,7 +661,7 @@ const EVADE_BLOCK_KIND: i32 = crate::animation::trees::APPLY_FIRST;
 /// speed the block's 1.0. The row queued, or none. `f` carries the game's tables, which the ranged weapon and the reach read.
 ///
 /// Left out: the answer in AL (0 for a null event or record or a record's result of 0, else 1), which the one caller
-/// (0x006AB040) does not read; and the record's own test for a miss (0x006AAE7C), made where the reaction is raised
+/// (0x006AB040) drops, going straight from its CALL (0x006AB0D2) to its epilogue; and the record's own test for a miss (0x006AAE7C), made where the reaction is raised
 /// (`crate::swing::carry_out`), with the hand the event names.
 pub fn play_miss_evade_reaction(
     f: &mut crate::Functions<'_>,
