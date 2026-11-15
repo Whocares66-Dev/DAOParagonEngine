@@ -1030,6 +1030,205 @@ mod tests {
         }
     }
 
+    /// `ScriptCommand::APPLYEFFECTATLOCATION` (0x0065C830): Engine_ApplyEffectAtLocation.
+    mod apply_effect_at_location {
+        use super::super::{DURATION_TEMPORARY, EFFECT, null_effect};
+        use crate::Value::{Engine as E, Float as F, Int as I, Object as O};
+        use crate::commands::Location;
+        use crate::math::Vec3;
+        use crate::script_commands::ENGINE_APPLY_EFFECT_AT_LOCATION;
+        use crate::test_support::{call, world};
+        use crate::vm::functions::Functions;
+        use crate::{EffectData, Engine, EngineData, OBJECT_INVALID, ObjectType, Value, World};
+
+        /// Fixture: an effect type with no engine handler of its own.
+        const KIND: i32 = 1000;
+
+        fn effect(w: &mut World) -> Value {
+            let id = w.keep(EngineData::Effect(EffectData {
+                kind: KIND,
+                ..EffectData::default()
+            }));
+            E(Engine { kind: EFFECT, id })
+        }
+
+        fn location(w: &mut World, area: u32, position: Vec3, orientation: Vec3) -> Value {
+            Functions::new(w).keep_location(Location {
+                area,
+                position,
+                facing: 0.0,
+                orientation: Some(orientation),
+            })
+        }
+
+        /// Calls the command with `effect` at a location in `area`, TEMPORARY for 1.5 seconds, ability 7; the stack after.
+        fn apply(w: &mut World, effect: Value, area: u32, creator: u32) -> Vec<Value> {
+            let l = location(w, area, Vec3::new(1.0, 2.0, 3.0), Vec3::new(0.0, 1.0, 0.0));
+            let hero = w.hero();
+            call(
+                w,
+                hero,
+                ENGINE_APPLY_EFFECT_AT_LOCATION,
+                &[I(DURATION_TEMPORARY), effect, l, F(1.5), O(creator), I(7)],
+            )
+        }
+
+        /// Every effect of type KIND held by any object or area of the world.
+        fn held(w: &World) -> Vec<(u32, EffectData)> {
+            w.ids()
+                .into_iter()
+                .flat_map(|id| {
+                    w.get(id)
+                        .unwrap()
+                        .effects
+                        .iter()
+                        .filter(|e| e.kind == KIND)
+                        .map(move |e| (id, e.clone()))
+                        .collect::<Vec<_>>()
+                })
+                .collect()
+        }
+
+        /// 0x0065C858-0x0065C8DA: duration type, effect, location, duration, creator, ability popped in that order;
+        /// nothing pushed.
+        #[test]
+        fn applyeffectatlocation_0x0065c830_pops_its_six_arguments_in_order_and_pushes_nothing() {
+            let (mut w, area) = world();
+            let e = effect(&mut w);
+            assert!(apply(&mut w, e, area, area).is_empty());
+            let on = held(&w);
+            assert_eq!(on.len(), 1);
+            let (holder, e) = &on[0];
+            assert_eq!(*holder, area);
+            assert_eq!(
+                (e.duration_type, e.duration, e.creator, e.ability),
+                (DURATION_TEMPORARY, 1.5, area, 7)
+            );
+        }
+
+        /// TEST ECX,ECX / JZ at 0x0065C8EB: a null effect, nothing applied anywhere.
+        #[test]
+        fn applyeffectatlocation_0x0065c830_does_nothing_for_a_null_effect() {
+            let (mut w, area) = world();
+            assert!(apply(&mut w, null_effect(), area, area).is_empty());
+            assert!(w.get(area).unwrap().effects.is_empty());
+            assert!(held(&w).is_empty());
+        }
+
+        /// GetAreaById (0x005D5960) null, `JZ` at 0x0065C912: a location whose area id is a placeable's or no object's
+        /// drops the effect.
+        #[test]
+        fn applyeffectatlocation_0x0065c830_drops_the_effect_where_the_location_names_no_area() {
+            let (mut w, area) = world();
+            let chest = w.add(ObjectType::Placeable, "chest", "chest", area, Vec3::ZERO);
+            for not_area in [chest, 9999, OBJECT_INVALID] {
+                let e = effect(&mut w);
+                apply(&mut w, e, not_area, OBJECT_INVALID);
+            }
+            assert!(held(&w).is_empty());
+        }
+
+        /// `CMP EAX,-1` at 0x0065C91C: OBJECT_INVALID as creator makes the area's own id (0x0065C924) the creator.
+        #[test]
+        fn applyeffectatlocation_0x0065c830_makes_the_area_the_creator_of_none() {
+            let (mut w, area) = world();
+            let e = effect(&mut w);
+            apply(&mut w, e, area, OBJECT_INVALID);
+            let on = held(&w);
+            assert_eq!(on.len(), 1);
+            assert_eq!((on[0].0, on[0].1.creator), (area, area));
+        }
+
+        /// IsObjectInArea (0x0065C7D0): the area itself is accepted as creator.
+        #[test]
+        fn applyeffectatlocation_0x0065c830_accepts_the_area_itself_as_creator() {
+            let (mut w, area) = world();
+            let e = effect(&mut w);
+            apply(&mut w, e, area, area);
+            let on = held(&w);
+            assert_eq!(on.len(), 1);
+            assert_eq!((on[0].0, on[0].1.creator), (area, area));
+        }
+
+        /// IsObjectInArea (0x0065C7D0): an object whose area is the location's is accepted as creator.
+        #[test]
+        fn applyeffectatlocation_0x0065c830_accepts_an_object_in_the_area_as_creator() {
+            let (mut w, area) = world();
+            let caster = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+            let e = effect(&mut w);
+            apply(&mut w, e, area, caster);
+            let on = held(&w);
+            assert_eq!(on.len(), 1);
+            assert_eq!((on[0].0, on[0].1.creator), (area, caster));
+        }
+
+        /// `JZ` at 0x0065C93A: a creator in another area, another area, the module or no object drops the effect.
+        #[test]
+        fn applyeffectatlocation_0x0065c830_drops_the_effect_for_a_creator_not_in_the_area() {
+            let (mut w, area) = world();
+            let elsewhere = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
+            let stranger = w.add(ObjectType::Creature, "s", "s", elsewhere, Vec3::ZERO);
+            let module = w.module();
+            for creator in [stranger, elsewhere, module, 9999] {
+                let e = effect(&mut w);
+                apply(&mut w, e, area, creator);
+            }
+            assert!(held(&w).is_empty());
+        }
+
+        /// Prepare (0x0065C760, called at 0x0065C95E) gets the duration type, duration, creator and ability popped.
+        #[test]
+        fn applyeffectatlocation_0x0065c830_prepares_the_effect_with_the_arguments() {
+            let (mut w, area) = world();
+            let caster = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+            let e = effect(&mut w);
+            let l = location(&mut w, area, Vec3::ZERO, Vec3::ZERO);
+            let hero = w.hero();
+            call(
+                &mut w,
+                hero,
+                ENGINE_APPLY_EFFECT_AT_LOCATION,
+                &[I(DURATION_TEMPORARY), e, l, F(2.25), O(caster), I(-3)],
+            );
+            let e = w.get(area).unwrap().effects.last().cloned().unwrap();
+            assert_eq!(
+                (e.duration_type, e.duration, e.creator, e.ability),
+                (DURATION_TEMPORARY, 2.25, caster, -3)
+            );
+        }
+
+        /// SetVector(0) at 0x0065C986 and SetVector(1) at 0x0065C9AF: the location's position and orientation.
+        #[test]
+        fn applyeffectatlocation_0x0065c830_sets_vectors_to_the_position_and_orientation() {
+            let (mut w, area) = world();
+            let e = effect(&mut w);
+            let l = location(&mut w, area, Vec3::new(4.0, 5.0, 6.0), Vec3::new(0.6, -0.8, 0.0));
+            let hero = w.hero();
+            call(
+                &mut w,
+                hero,
+                ENGINE_APPLY_EFFECT_AT_LOCATION,
+                &[I(DURATION_TEMPORARY), e, l, F(1.0), O(area), I(0)],
+            );
+            let e = w.get(area).unwrap().effects.last().cloned().unwrap();
+            assert_eq!(e.vectors, vec![Vec3::new(4.0, 5.0, 6.0), Vec3::new(0.6, -0.8, 0.0)]);
+        }
+
+        /// AddEffect on the area's holder (area+0xCC, 0x0065C9BF): listed on the area, not on the creator.
+        #[test]
+        fn applyeffectatlocation_0x0065c830_lists_the_effect_on_the_area_not_the_creator() {
+            let (mut w, area) = world();
+            let caster = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+            let e = effect(&mut w);
+            apply(&mut w, e, area, caster);
+            assert!(w.get(caster).unwrap().effects.iter().all(|e| e.kind != KIND));
+            assert_eq!(
+                w.get(area).unwrap().effects.iter().filter(|e| e.kind == KIND).count(),
+                1
+            );
+        }
+    }
+
     /// `ScriptCommand::GetEffectValue` (0x00651270): GetEffectInteger, Float, Object and String.
     mod get_effect_value {
         use super::super::{EFFECT, null_effect};
