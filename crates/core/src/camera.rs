@@ -2971,6 +2971,40 @@ mod tests {
         assert_eq!(game.grab, Some((GRAB_PIXEL, Vec2::ZERO)));
     }
 
+    /// `GetFocusOffset` (0x0076EBB0): the grab's offset (+0xF0) and the pan (+0x100) summed are the one offset of the focus
+    /// from the creature. `TacticalStep` with no focus kept puts the focus at the creature plus it, which the ease back
+    /// starts from; `ClearPan` then zeroes both parts, so the offset is none and the focus goes back on the creature.
+    #[test]
+    fn get_focus_offset_0x0076ebb0_puts_the_focus_at_the_creature_plus_the_offset() {
+        let at = Vec3::new(1.0, 2.0, 0.5);
+        let view = tactical_view(at);
+        let mut game = tactical_camera();
+        game.setting = 0.5;
+        game.focus = None;
+        game.pan = Vec2::new(3.0, 4.0);
+        game.grab = Some((GRAB_PIXEL, Vec2::new(3.0, 4.0)));
+        tactical_step(&mut game, &view, &alone(), None, FRAME);
+        assert_eq!(game.easing.unwrap().0, Vec3::new(4.0, 6.0, 0.5));
+        assert_eq!(game.pan, Vec2::ZERO);
+        assert_eq!(game.grab, Some((GRAB_PIXEL, Vec2::ZERO)));
+    }
+
+    /// `GetFocusOffset` (0x0076EBB0) stores only to the caller's out (0x0076EBCA): a step that reads the offset with a
+    /// member on the screen, nothing asked and the creature standing still leaves it as it was, frame after frame.
+    #[test]
+    fn get_focus_offset_0x0076ebb0_reading_the_offset_leaves_it() {
+        let view = tactical_view(Vec3::ZERO);
+        let mut game = tactical_camera();
+        let held = Vec2::new(0.0, 1.0);
+        game.pan = held;
+        game.focus = Some(held.extend(0.0));
+        game.target_was = Some(Vec2::ZERO);
+        for _ in 0..3 {
+            tactical_step(&mut game, &view, &alone(), None, FRAME);
+            assert_eq!(game.pan, held);
+        }
+    }
+
     /// `PullToParty` (0x0076FDD0): the nearest member is by x and y alone (0x0076FEAB), one 256 m or more off is never
     /// chosen over member 0 (0x0076FE46), and with no member the speed is left as it was (0x0076FE32).
     #[test]
