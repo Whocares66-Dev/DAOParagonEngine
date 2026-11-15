@@ -556,7 +556,9 @@ pub fn use_check(world: &World, target: u32, user: u32, sees: bool) -> Result<bo
 /// `AIMaster::AddEventDeltaTime(0, 0, user, target, 10)` (`007a7bc5 CALL 0x0064ace0`), its user the creator, int 0 1 where the user
 /// is on its front side (`007a7b3b CALL 0x008d8b60 (Dot3 of +0x130 and the normalised user - placeable) / FCOMP float ptr
 /// [0x00b190a4] (0.0) / TEST AH,0x1 / JNZ`, so 1 for a dot not below 0: the scripts' bVariation, a door swings away from its
-/// user). Its front is taken as its model's +y turned by its facing. The answer: 1, or -1.
+/// user). The dot is in 3-D: the placeable's orientation vector as stored (+0x130, tilted or not unit as it was loaded) with
+/// the user's place less the placeable's (`SUBPS` of +0x120 at 0x007A7B21) normalised by `Vector3::Normalized` (0x00451A30,
+/// (1, 0, 0) for no direction), so a NaN or a dot below 0 is 0. The answer: 1, or -1.
 pub fn use_object(
     world: &mut World,
     data: Option<&dyn crate::world::game::Data>,
@@ -579,11 +581,8 @@ pub fn use_object(
         return SUCCESSFUL;
     }
     let front = match (world.get(target), world.get(user)) {
-        (Some(p), Some(u)) => {
-            // The placeable's facing as a flat unit direction (`Vector3::FromAngle` 0x004EAE30) against the way to the user.
-            let ahead = Vec3::from_angle(p.facing()).xy();
-            ahead.dot((u.position - p.position).xy()) >= 0.0
-        }
+        // `Vector3::Dot3` (0x008D8B60) of +0x130 and the normalised way to the user (0x007A7B2A).
+        (Some(p), Some(u)) => p.orientation.dot((u.position - p.position).normalized()) >= 0.0,
         _ => true,
     };
     let mut e = EventData::new(USE);
@@ -1032,6 +1031,142 @@ mod tests {
         let item = w.add(ObjectType::Item, "loot", "loot", area, Vec3::ZERO);
         w.get_mut(door).unwrap().inventory.push(item);
         assert_eq!(use_check(&w, door, user, true), Ok(true));
+    }
+
+    /// The events of `kind` queued, drained.
+    fn queued(w: &mut World, kind: i32) -> Vec<EventData> {
+        w.take_due_for_test()
+            .into_iter()
+            .map(|(_, e)| e)
+            .filter(|e| e.kind == kind)
+            .collect()
+    }
+
+    /// `CSSubActionHandler::UseObject` (0x007A78F0): a target that names no object (`GetGameObjectById` null, `JZ 0x007a7be4`
+    /// at 0x007A794A) fails with -3, COMMAND_FAILED_INVALID_DATA.
+    #[test]
+    fn use_object_0x007a78f0_a_target_gone_fails_with_invalid_data() {
+        let (w, _, user) = door_and_user();
+        assert_eq!(use_check(&w, 9999, user, true), Err(USE_INVALID_DATA));
+        assert_eq!(
+            use_check(&w, 9999, user, false),
+            Err(USE_INVALID_DATA),
+            "before the sight is asked"
+        );
+    }
+
+    /// `CSSubActionHandler::UseObject` (0x007A78F0): a dead target fails with -3 (0x007A798F) unless it is a placeable whose
+    /// inventory is not empty (0x007A7994, `IsInventoryEmpty` 0x006A4500): a dead creature holding items is no placeable and
+    /// fails, a dead placeable with nothing in it fails, one with loot goes on.
+    #[test]
+    fn use_object_0x007a78f0_a_dead_target_fails_unless_a_placeable_holds_items() {
+        let (mut w, door, user) = door_and_user();
+        let area = w.module();
+        w.get_mut(door).unwrap().state.insert("health", 0);
+        assert_eq!(use_check(&w, door, user, true), Err(USE_INVALID_DATA));
+        let item = w.add(ObjectType::Item, "loot", "loot", area, Vec3::ZERO);
+        w.get_mut(door).unwrap().inventory.push(item);
+        assert_eq!(use_check(&w, door, user, true), Ok(true));
+        let corpse = w.add(ObjectType::Creature, "corpse", "corpse", area, Vec3::ZERO);
+        w.set_dead_for_test(corpse, true);
+        let held = w.add(ObjectType::Item, "held", "held", area, Vec3::ZERO);
+        w.get_mut(corpse).unwrap().inventory.push(held);
+        assert_eq!(use_check(&w, corpse, user, true), Err(USE_INVALID_DATA));
+    }
+
+    /// `CSSubActionHandler::UseObject` (0x007A78F0): a live target out of the user's line of sight (`Combat::LineOfSight`
+    /// 0x0067C750 false) fails with -1 (0x007A79C8), a placeable or not.
+    #[test]
+    fn use_object_0x007a78f0_a_target_out_of_sight_fails() {
+        let (w, door, user) = door_and_user();
+        assert_eq!(use_check(&w, door, user, false), Err(crate::FAILED));
+        let (mut w, _, user) = door_and_user();
+        let area = w.module();
+        let other = w.add(ObjectType::Creature, "other", "other", area, Vec3::ZERO);
+        w.set_dead_for_test(other, false);
+        assert_eq!(use_check(&w, other, user, false), Err(crate::FAILED));
+    }
+
+    /// `CSSubActionHandler::UseObject` (0x007A78F0): a live target in sight that is not a placeable (type byte +0x14 not 0xA,
+    /// 0x007A79E4) is done with no event: `Ok(false)`, the use not going on to the action.
+    #[test]
+    fn use_object_0x007a78f0_a_target_not_a_placeable_is_done_with_no_event() {
+        let (mut w, _, user) = door_and_user();
+        let area = w.module();
+        let other = w.add(ObjectType::Creature, "other", "other", area, Vec3::ZERO);
+        w.set_dead_for_test(other, false);
+        assert_eq!(use_check(&w, other, user, true), Ok(false));
+        assert!(w.take_due_for_test().is_empty());
+    }
+
+    /// `CSSubActionHandler::UseObject` (0x007A78F0): a creature using a placeable whose TrapFlag is 1 (+0x628) gets
+    /// EVENT_TYPE_TRAP_TRIGGERED queued, creator the user, where it is enabled, nothing where it is not, and no USE either
+    /// way, the use done (1). A user that is no creature (0x007A7A4C) uses the placeable as any.
+    #[test]
+    fn use_object_0x007a78f0_a_creature_springs_the_trap_and_sends_no_use() {
+        use crate::traps::{TRAP_FLAG, TRAP_TRIGGERED};
+        let (mut w, door, user) = door_and_user();
+        w.get_mut(door).unwrap().state.insert(TRAP_FLAG, 1);
+        assert_eq!(use_object(&mut w, Some(&Door), door, user, 5), SUCCESSFUL);
+        let due = w.take_due_for_test();
+        let sprung: Vec<_> = due.iter().filter(|(_, e)| e.kind == TRAP_TRIGGERED).collect();
+        assert_eq!(sprung.len(), 1);
+        assert_eq!((sprung[0].1.target, sprung[0].1.creator), (door, user));
+        assert!(!due.iter().any(|(_, e)| e.kind == USE));
+        w.get_mut(door).unwrap().disabled_events.insert(TRAP_TRIGGERED);
+        assert_eq!(use_object(&mut w, Some(&Door), door, user, 5), SUCCESSFUL);
+        assert!(
+            w.take_due_for_test().is_empty(),
+            "nothing where the trap's event is off"
+        );
+        let area = w.module();
+        let lever = w.add(ObjectType::Placeable, "lever", "lever", area, Vec3::ZERO);
+        assert_eq!(use_object(&mut w, Some(&Door), door, lever, 5), SUCCESSFUL);
+        assert_eq!(queued(&mut w, USE).len(), 1, "a user that is no creature uses it");
+    }
+
+    /// `CSSubActionHandler::UseObject` (0x007A78F0): EVENT_TYPE_USE is queued to the placeable (`AddEventDeltaTime(0, 0, user,
+    /// target, 10)` at 0x007A7BC5), its creator the user, where the placeable has it enabled (0x007A7AFC); where it is off
+    /// the use is done (1) with no event.
+    #[test]
+    fn use_object_0x007a78f0_queues_use_to_the_placeable_where_enabled() {
+        let (mut w, door, user) = door_and_user();
+        assert_eq!(use_object(&mut w, Some(&Door), door, user, 5), SUCCESSFUL);
+        let used = queued(&mut w, USE);
+        assert_eq!(used.len(), 1);
+        assert_eq!((used[0].target, used[0].creator), (door, user));
+        w.get_mut(door).unwrap().disabled_events.insert(USE);
+        assert_eq!(use_object(&mut w, Some(&Door), door, user, 5), SUCCESSFUL);
+        assert!(queued(&mut w, USE).is_empty());
+        assert_eq!(
+            w.get(door).unwrap().state.get(crate::PLACEABLE_ACTION),
+            Some(&5),
+            "the action still kept"
+        );
+    }
+
+    /// `CSSubActionHandler::UseObject` (0x007A78F0): USE's int 0 is 1 where `Vector3::Dot3` (0x008D8B60) of the placeable's
+    /// orientation (+0x130, as stored) and the normalised way to the user (`Vector3::Normalized` 0x00451A30) is not below 0,
+    /// else 0. The dot is in 3-D: a tilted orientation counts its z; a zero one gives 0, so 1; a user on the placeable's
+    /// place has no way to it, taken as +x.
+    #[test]
+    fn use_object_0x007a78f0_int_0_says_the_user_is_in_front_in_3d() {
+        let front = |orientation: Vec3, user_at: Vec3| {
+            let (mut w, door, user) = door_and_user();
+            w.get_mut(door).unwrap().orientation = orientation;
+            w.get_mut(user).unwrap().position = user_at;
+            assert_eq!(use_object(&mut w, Some(&Door), door, user, 5), SUCCESSFUL);
+            queued(&mut w, USE)[0].ints.clone()
+        };
+        // The door at (0, 1, 0) facing +y: a user beyond it is in front, one at the origin behind.
+        assert_eq!(front(Vec3::Y, Vec3::new(0.0, 3.0, 0.0)), [1]);
+        assert_eq!(front(Vec3::Y, Vec3::ZERO), [0]);
+        // Tilted up: the way (0, -1, 1) meets (0, 0.1, 1) at a positive dot, though behind on the ground.
+        assert_eq!(front(Vec3::new(0.0, 0.1, 1.0), Vec3::new(0.0, 0.0, 1.0)), [1]);
+        // No orientation: the dot is 0, not below it.
+        assert_eq!(front(Vec3::ZERO, Vec3::ZERO), [1]);
+        // On the door's place: the way is +x, behind an orientation along -x.
+        assert_eq!(front(Vec3::new(-1.0, 0.0, 0.0), Vec3::new(0.0, 1.0, 0.0)), [0]);
     }
 
     /// StartConversationStart (0x007452A0): an object with no interaction radius (0x00745368) is walked to within max(3,
