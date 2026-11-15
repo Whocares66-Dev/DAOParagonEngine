@@ -1980,19 +1980,16 @@ fn set_event_script_0x00658aa0_changes_nothing_on_the_party_a_map_or_a_pin() {
     let mut w = World::default();
     let c = creature(&mut w);
     let area = w.get(c).unwrap().area;
-    let party = w.party();
+    let party = w.add(ObjectType::Party, "", "", OBJECT_INVALID, Vec3::ZERO);
     let map = w.add(ObjectType::Map, "m", "m", area, Vec3::ZERO);
     let pin = w.add(ObjectType::MapPatch, "p", "p", area, Vec3::ZERO);
     for o in [party, map, pin] {
-        if let Some(o) = w.get_mut(o) {
-            o.script = "kept".into();
-        }
+        w.get_mut(o).unwrap().script = "kept".into();
     }
     for o in [party, map, pin] {
         assert_eq!(set_event_script(&mut w, c, o, "other.ncs"), []);
-        if let Some(object) = w.get(o) {
-            assert_eq!(object.script, "kept", "{:?}", object.kind);
-        }
+        let object = w.get(o).unwrap();
+        assert_eq!(object.script, "kept", "{:?}", object.kind);
     }
     let before = w.get(c).unwrap().script.clone();
     assert_eq!(set_event_script(&mut w, c, 0x0012_3456, "other.ncs"), []);
