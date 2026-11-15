@@ -923,4 +923,17 @@ mod tests {
         flag.enter();
         assert!(!flag.resets_face(), "a new conversation clears it");
     }
+
+    /// `GameModeDialog::Enter` (0x0068FE40) zeroes +0x2C9 (0x0068FE70): a flag the last conversation's Skip left set (one that
+    /// took the empty continue never clears it, 0x0068DDA3 not reached) does not reach the new conversation's first stop.
+    #[test]
+    fn game_mode_dialog_enter_clears_the_cancel_fade_flag_a_skip_left_set() {
+        let mut flag = CancelFade::default();
+        flag.skip();
+        assert!(flag.resets_face(), "left set as the conversation ends");
+        flag.enter();
+        assert!(!flag.resets_face());
+        flag.enter();
+        assert!(!flag.resets_face(), "an enter with the flag clear leaves it clear");
+    }
 }

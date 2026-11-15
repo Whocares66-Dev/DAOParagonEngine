@@ -811,6 +811,48 @@ mod tests {
         );
     }
 
+    /// `GameModeDialog::Enter` (0x0068FE40): the mode is entered before the start line is played (`GameMode::Enter` at
+    /// 0x0068FE76, `PlayStartLine` at 0x0068FE81), and a start line that does not play marks the mode finished at once (+0x2BC
+    /// at 0x0068FEB2) while the rest of the enter still runs (the area entries let go, 0x0068FECB). So the conversation ends
+    /// with no line shown: the mode is left at the take, and the owner and the player the start line admitted are let go.
+    #[test]
+    fn game_mode_dialog_enter_finishes_the_mode_when_the_start_line_does_not_play() {
+        use crate::GameMode;
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let owner = world.add(ObjectType::Creature, "o", "o", area, Vec3::ZERO);
+        let player = world.add(ObjectType::Creature, "p", "p", area, Vec3::ZERO);
+        world.switch_mode(GameMode::Explore, true);
+        world.enter_conversation();
+        assert_eq!(world.interface.game_mode, GameMode::Dialog, "entered before the line");
+        let mut playing = playing_of(owner, player);
+        admit(&mut world, &mut playing.participants, owner);
+        admit(&mut world, &mut playing.participants, player);
+        let mut scripts = Ran::default();
+        let mut run = Run {
+            world: &mut world,
+            scripts: &mut scripts,
+            text_empty: &text_empty,
+            owner,
+            passed: 0,
+        };
+        playing.close(&mut run, &C::default());
+        assert!(
+            !playing.begun,
+            "no line was shown, so the mode's conversation never began"
+        );
+        assert_ne!(
+            world.interface.game_mode,
+            GameMode::Dialog,
+            "finished, so left at the take"
+        );
+        assert!(world.frozen.is_empty(), "the participants are let go");
+        assert!(
+            world.take_area_entries_released(),
+            "the rest of the enter ran all the same"
+        );
+    }
+
     /// `GameModeDialog::Update` at a finished cut (0x0068DE8E to 0x0068DED1): the replies are offered, and a lone empty reply
     /// is taken by itself unless the offer shows "(Continue.)".
     #[test]
