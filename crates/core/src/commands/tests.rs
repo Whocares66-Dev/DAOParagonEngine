@@ -3477,6 +3477,55 @@ fn iscommandplayerissued_0x00651090_fails_on_a_cell_not_a_command() {
     }
 }
 
+/// PopEquipSlotAndWeaponSet (`ScriptCommand::PopEquipSlotAndWeaponSet` 0x00651150): the first int popped (the script's slot,
+/// 0x0065115B) is the slot, the second (0x00651174) the weapon set; CommandEquipItem keeps them as int 0 and int 1
+/// (SetInteger 0x0066F9A9, 0x0066F9B7), each as given.
+#[test]
+fn popequipslotandweaponset_0x00651150_pops_the_slot_then_the_set() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let item = w.add(ObjectType::Item, "i", "i", w.module(), Vec3::ZERO);
+    for (slot, set) in [(3, 1), (1, 0), (7, -1), (-4, 9)] {
+        let v = call(&mut w, c, COMMAND_EQUIP_ITEM, &[O(item), I(slot), I(set)]).remove(0);
+        let equip = command(&w, &v);
+        assert_eq!((equip.kind, equip.ints.as_slice()), (EQUIP_ITEM, &[slot, set][..]));
+        assert_eq!(equip.objects, [item]);
+    }
+}
+
+/// PopEquipSlotAndWeaponSet (0x00651150): a slot or a set that is not an int, or a stack run dry, answers false (0x00651164,
+/// 0x0065117B), and its callers, CommandEquipItem (0x0066F99A) and EquipItem (0x0065CE0D), fail with -0x27F, nothing pushed.
+#[test]
+fn popequipslotandweaponset_0x00651150_a_failed_pop_fails_the_caller() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let item = w.add(ObjectType::Item, "i", "i", w.module(), Vec3::ZERO);
+    // Each case is its cells, the deepest first, the handler and its argument count.
+    let cases: Vec<(Vec<Value>, u16, u8)> = vec![
+        // CommandEquipItem(item, slot, set): the slot not an int, the set not an int, the set missing.
+        (vec![I(0), F(1.0), O(item)], COMMAND_EQUIP_ITEM, 3),
+        (vec![F(0.0), I(1), O(item)], COMMAND_EQUIP_ITEM, 3),
+        (vec![I(1), O(item)], COMMAND_EQUIP_ITEM, 3),
+        // EquipItem(creature, item, slot, set): the same.
+        (vec![I(0), F(1.0), O(item), O(c)], crate::vm::commands::EQUIP_ITEM, 4),
+        (vec![F(0.0), I(1), O(item), O(c)], crate::vm::commands::EQUIP_ITEM, 4),
+        (vec![I(1), O(item), O(c)], crate::vm::commands::EQUIP_ITEM, 4),
+    ];
+    for (cells, handler, args) in cases {
+        let mut ops: Vec<crate::Op> = cells.iter().cloned().map(crate::Op::Const).collect();
+        ops.push(crate::Op::Action { command: handler, args });
+        ops.push(crate::Op::Retn);
+        let script = std::sync::Arc::new(crate::Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        machine.caller = c;
+        let result = machine.run(&script, &mut Functions::new(&mut w));
+        assert!(result.is_err(), "{handler} {cells:?}");
+        // A failed run puts the stack back to its start (RunLoadedScript 0x00A31DFA): no command or result pushed.
+        assert!(machine.stack().is_empty(), "nothing pushed: {:?}", machine.stack());
+    }
+    assert!(w.get(c).unwrap().equipped.is_empty(), "nothing equipped");
+}
+
 /// GetAreaFromLocation (0x00650F90): a top cell that is not a location (StackPopEngineStructure's type check, 0x00A2F67F),
 /// another engine structure among them, or an empty stack (0x00A2F665) fails the command (-0x27F, 0x00650FAE), nothing pushed.
 #[test]
