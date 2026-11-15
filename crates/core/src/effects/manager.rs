@@ -927,6 +927,54 @@ mod tests {
         }
     }
 
+    /// `RemoveMovementRate` (0x007A0690): the product from 1.0 over type 9 (0x007A06B1) and then type 11 (0x007A06C8), the
+    /// removed effect left out by its id (0x007A06A0), stored through slot 0x58. The rate is the other effects' factors
+    /// alone, of either type, whichever of the two types the removed effect has.
+    #[test]
+    fn remove_movement_rate_stores_the_product_of_the_others_from_1() {
+        for kind in [TYPE_MOVEMENT_RATE, TYPE_MOVEMENT_RATE_DEBUFF] {
+            let removed = effect(1, kind, false, 0.25);
+            let (mut w, c) = holding(vec![
+                removed.clone(),
+                effect(2, TYPE_MOVEMENT_RATE, false, 0.5),
+                effect(3, TYPE_MOVEMENT_RATE_DEBUFF, false, 0.75),
+            ]);
+            w.remove_native_numbers(c, &removed);
+            assert_eq!(
+                w.get(c).unwrap().creature.animation_speed,
+                Some(0.5 * 0.75),
+                "type {kind}"
+            );
+        }
+    }
+
+    /// With no other valid movement-rate effect left, the rate is the product's start, 1.0 (FLD1 at 0x007A06A3): an invalid
+    /// movement-rate effect and an alpha effect add no factor.
+    #[test]
+    fn remove_movement_rate_of_the_last_valid_one_stores_1() {
+        let removed = effect(1, TYPE_MOVEMENT_RATE, false, 0.25);
+        let (mut w, c) = holding(vec![
+            removed.clone(),
+            effect(2, TYPE_MOVEMENT_RATE_DEBUFF, true, 0.5),
+            effect(3, TYPE_ALPHA, false, 0.75),
+        ]);
+        w.remove_native_numbers(c, &removed);
+        assert_eq!(w.get(c).unwrap().creature.animation_speed, Some(1.0));
+    }
+
+    /// Slot 0x58 (CALL EDX at 0x007A06E0) is the creature's `SetAnimationSpeed`. A placeable has the base's empty slot
+    /// (0x00455850), so the removal leaves its object as it was.
+    #[test]
+    fn remove_movement_rate_on_a_placeable_stores_nothing() {
+        let mut w = World::default();
+        let p = w.add(ObjectType::Placeable, "p", "p", 0, Vec3::ZERO);
+        let removed = effect(1, TYPE_MOVEMENT_RATE, false, 0.5);
+        w.get_mut(p).unwrap().effects = vec![removed.clone(), effect(2, TYPE_MOVEMENT_RATE, false, 0.25)];
+        let before = format!("{:?}", w.get(p).unwrap());
+        w.remove_native_numbers(p, &removed);
+        assert_eq!(format!("{:?}", w.get(p).unwrap()), before);
+    }
+
     /// `GetEffectFloatProduct` (0x0079F910) filters with InvalidWordIs(0): an invalid effect of the type adds no factor, a
     /// valid one does.
     #[test]
