@@ -331,6 +331,14 @@ impl CommandData {
         self.to_saved().data.ints.get(index).copied().unwrap_or(0)
     }
 
+    /// Its float `index` as the exe's parameter block holds it (`CDataArrays::GetFloat` 0x00A5A250): the floats of
+    /// [`Self::to_saved`]'s layout, so a wait, whose time is whole milliseconds in int 0 there (`CommandWait` 0x0066FDB0),
+    /// and an animation keep none; 0.0 at or past the list's end, the index compared unsigned (`JNC` at 0x00A5A26C, `FLDZ`
+    /// at 0x00A5A279). `GetCommandFloat` (0x0066EDB0) reads it.
+    pub fn get_float(&self, index: usize) -> f32 {
+        self.to_saved().data.floats.get(index).copied().unwrap_or(0.0)
+    }
+
     /// Sets its integer `index` (`CDataArrays::SetInteger` 0x00A5B710), the integers before it kept or 0.
     pub fn set_int(&mut self, index: usize, value: i32) {
         put(&mut self.ints, index, 0, value);

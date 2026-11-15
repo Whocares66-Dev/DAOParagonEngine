@@ -366,12 +366,16 @@ impl Functions<'_> {
                 // a wait's int 0 its milliseconds. A null command skips the read and pushes 0 (ESI cleared at
                 // 0x0066EC82, `JZ` at 0x0066ECBE); so does an index past the list or negative. The handler's copy is
                 // released after the push (`CommandPool::ReleaseCommand` 0x0066E3A0 at 0x0066ECF3, the drop here).
-                // Left: the -0x27E of a push out of memory (0x0066ECE0): `Machine::push` cannot fail.
+                // GetCommandFloat (0x0066EDB0): the same, both pops first (0x0066EDD9, 0x0066EDF9), the float by
+                // `CDataArrays::GetFloat` (0x00A5A250 at 0x0066EE12, `CommandData::get_float`) over the exe's layout, where
+                // a wait keeps none; a null command skips the read (`JZ` at 0x0066EE08) and pushes the 0.0 stored first
+                // (0x0066EDBA), and the copy is released after the push (0x0066EE45).
+                // Left: the -0x27E of a push out of memory (0x0066ECE0, 0x0066EE32): `Machine::push` cannot fail.
                 let c = self.pop_command(m)?;
                 let index = usize::try_from(m.pop_int()?).unwrap_or(usize::MAX);
                 m.push(match command {
                     GET_COMMAND_INT => Value::Int(c.get_integer(index)),
-                    GET_COMMAND_FLOAT => Value::Float(c.floats.get(index).copied().unwrap_or(0.0)),
+                    GET_COMMAND_FLOAT => Value::Float(c.get_float(index)),
                     // A jump to a location's object 0 is its area (0x00670010, `CommandData::object`).
                     _ => Value::Object(c.object(index)),
                 });

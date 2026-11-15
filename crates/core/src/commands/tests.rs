@@ -4341,6 +4341,70 @@ fn get_float_0x00a5a250_answers_0_for_an_empty_list() {
     }
 }
 
+/// `ScriptCommand::GETCOMMANDFLOAT` (0x0066EDB0) reads the exe's layout (`CDataArrays::GetFloat` 0x00A5A250 at 0x0066EE12):
+/// a wait's time is whole milliseconds in int 0 (`CommandWait` 0x0066FDB0, `SetInteger(0, ..)` at 0x0066FE83) and it keeps
+/// no float, so GetCommandFloat of it answers 0.0 at every index while GetCommandInt answers the milliseconds.
+#[test]
+fn get_command_float_0x0066edb0_a_wait_keeps_no_float() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let wait = call(&mut w, c, COMMAND_WAIT, &[F(1.5)]).remove(0);
+    for index in [0, 1] {
+        assert_eq!(
+            call(
+                &mut w,
+                c,
+                crate::vm::commands::GET_COMMAND_FLOAT,
+                &[wait.clone(), I(index)]
+            ),
+            [F(0.0)],
+            "{index}"
+        );
+    }
+    assert_eq!(
+        call(&mut w, c, crate::vm::commands::GET_COMMAND_INT, &[wait, I(0)]),
+        [I(1500)]
+    );
+}
+
+/// A null command (GetCurrentCommand of a creature with none under way) skips the read (`JZ` at 0x0066EE08) and pushes
+/// the 0.0 stored first (0x0066EDBA), whatever the index.
+#[test]
+fn get_command_float_0x0066edb0_a_null_command_answers_0() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let null = call(&mut w, c, GET_CURRENT_COMMAND, &[O(c)]).remove(0);
+    for index in [0, 3, -1] {
+        assert_eq!(
+            call(
+                &mut w,
+                c,
+                crate::vm::commands::GET_COMMAND_FLOAT,
+                &[null.clone(), I(index)]
+            ),
+            [F(0.0)],
+            "{index}"
+        );
+    }
+}
+
+/// The command is popped first (0x0066EDD9), then the index (0x0066EDF9); one float is pushed (0x0066EE29) and the
+/// command the script holds is unchanged, only the handler's copy released (`CommandPool::ReleaseCommand` at 0x0066EE45):
+/// a second read answers the same.
+#[test]
+fn get_command_float_0x0066edb0_pops_the_command_then_the_index_and_changes_nothing() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let v = float_data(&mut w, &[4.0, 7.5]);
+    for _ in 0..2 {
+        assert_eq!(
+            call(&mut w, c, crate::vm::commands::GET_COMMAND_FLOAT, &[v.clone(), I(1)]),
+            [F(7.5)]
+        );
+    }
+    assert_eq!(command(&w, &v).floats, [4.0, 7.5]);
+}
+
 /// `CDataArrays::GetFlag` (0x00A5A280): a flag the array holds reads back as stored (0x00A5A2A4), one set to 1 as 1 and
 /// one left before it as 0.
 #[test]
