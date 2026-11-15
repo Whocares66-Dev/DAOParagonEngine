@@ -2576,14 +2576,16 @@ impl Functions<'_> {
             GET_FOLLOWER_SUB_STATE | IS_FOLLOWER_LOCKED => {
                 // GetFollowerSubState, IsFollowerLocked (0x006328E0, 0x006329B0, Party.md): the
                 // follower map's entry +4 and +8; 0 for a creature with no entry (not in the pool,
-                // or not a creature at all).
-                let o = m.pop_object()?;
+                // or not a creature at all). Both handlers ask only where the client has a party
+                // (`g_clientExoApp`+0xD0 then its +0x58, the JZs at 0x0065EA18 and 0x0065EA1F, 0x0065EB08 and
+                // 0x0065EB0F: `get_party`); with none, 0 is pushed (`XOR ESI,ESI` at 0x0065E9F5, 0x0065EAE5).
+                let o = m.pop_object()?; // CALL 0x00A2F6D0 at 0x0065E9F7, 0x0065EAE7
                 let key = if command == GET_FOLLOWER_SUB_STATE {
                     "follower_substate"
                 } else {
                     "follower_locked"
                 };
-                let v = if has_follower_entry(self.world, o) {
+                let v = if get_party(self.world).is_some() && has_follower_entry(self.world, o) {
                     self.state(o, key, 0)
                 } else {
                     0
@@ -4127,6 +4129,31 @@ mod tests {
         call(&mut w, hero, SET_FOLLOWER_SUB_STATE, &[O(f), I(1)]);
         assert_eq!(call(&mut w, hero, GET_FOLLOWER_SUB_STATE, &[O(f)]).len(), 1);
         assert_eq!(call(&mut w, hero, GET_FOLLOWER_SUB_STATE, &[O(9999)]).len(), 1);
+    }
+
+    /// GetFollowerSubState's handler (0x0065E9E0) with no client party (the JZs at 0x0065EA18 and 0x0065EA1F skip
+    /// 0x006328E0): the 0 set up front (`XOR ESI,ESI` at 0x0065E9F5) is pushed, though the pool member's sub-state was set.
+    #[test]
+    fn get_follower_sub_state_0x0065e9e0_answers_0_with_no_party() {
+        let (mut w, hero, f) = hero_and_follower();
+        call(&mut w, hero, SET_FOLLOWER_SUB_STATE, &[O(f), I(3)]);
+        assert_eq!(call(&mut w, hero, GET_FOLLOWER_SUB_STATE, &[O(f)]), [I(3)]);
+        let party = w.party();
+        w.destroy(party);
+        assert_eq!(get_party(&w), None);
+        assert_eq!(call(&mut w, hero, GET_FOLLOWER_SUB_STATE, &[O(f)]), [I(0)]);
+    }
+
+    /// 0x0065E9E0 only reads: asked twice it answers the same, and the entry, the follower state and the pool stay.
+    #[test]
+    fn get_follower_sub_state_0x0065e9e0_changes_nothing() {
+        let (mut w, hero, f) = hero_and_follower();
+        call(&mut w, hero, SET_FOLLOWER_SUB_STATE, &[O(f), I(-7)]);
+        let before = (pool(&w), members(&w), follower_state(&w, f));
+        for _ in 0..2 {
+            assert_eq!(call(&mut w, hero, GET_FOLLOWER_SUB_STATE, &[O(f)]), [I(-7)]);
+        }
+        assert_eq!((pool(&w), members(&w), follower_state(&w, f)), before);
     }
 
     /// SetFollowerLocked (0x00632950) on a pool member, the hero among them: the entry's locked byte (+8) is the flag, set
