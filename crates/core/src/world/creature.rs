@@ -1474,9 +1474,15 @@ pub(crate) fn raises_item_removed(world: &crate::world::World, holder: u32) -> b
 
 /// Whether a holder's adding an item tells the holder INVENTORY_ADDED (the possessor's slot 7, `CCCreature::OnItemAdded`
 /// 0x006A2EE0, its OR of 2 into the flags at 0x006A2F32, which `RaiseInventoryAddedEvent` 0x00763100 tests at 0x00763123):
-/// a creature outside the party is told nothing; any other holder is told.
+/// a creature's own possessor raises it only with a party (`GetParty` 0x006A2CC0, the JZ at 0x006A2F14) that has the
+/// creature active in it (`IsInParty` 0x00631830, the JZ at 0x006A2F32). A pool member's backpack is the party's, whose
+/// possessor is `CCParty` (`CCParty::OnItemAdded` 0x006313A0, not this one), so an add into a member at camp is told as
+/// any party add is; any other holder is told.
 pub(crate) fn raises_item_added(world: &crate::world::World, holder: u32) -> bool {
-    !world.get(holder).is_some_and(|h| h.kind == ObjectType::Creature) || crate::party::in_party(world, holder)
+    let possessor = world.pack_of(holder);
+    possessor != holder
+        || !world.get(holder).is_some_and(|h| h.kind == ObjectType::Creature)
+        || crate::party::is_active_party_member(world, holder)
 }
 
 /// `CCCreature::GetShownInRoom` (0x006A0E70, vtable +0x138; the safe-location discs ask it; `GETISVISIBLE` does not, it reads the byte +0x23C itself): the object's room
@@ -6172,6 +6178,100 @@ mod tests {
         w.destroy(party);
         let second = held_item(&mut w, chest);
         assert_eq!(told_of_removal(&mut w, second), [chest]);
+    }
+
+    /// An item of no base held by nothing, added to `to`; answers it and who was told INVENTORY_ADDED of it (queued: no 0x400).
+    fn told_of_add(w: &mut World, to: u32) -> (u32, Vec<u32>) {
+        let item = w.add(ObjectType::Item, "i", "i", crate::OBJECT_INVALID, Vec3::ZERO);
+        w.get_mut(item).unwrap().item = Some(crate::items::ItemData::of(&crate::items::ItemTemplate::default()));
+        crate::vm::functions::Functions::new(w).add_item(item, to);
+        let told = w
+            .pending_events()
+            .into_iter()
+            .filter(|(_, q)| q.event.kind == crate::items::EVENT_INVENTORY_ADDED && q.event.objects == [item])
+            .map(|(to, _)| to)
+            .collect();
+        (item, told)
+    }
+
+    /// `CCCreature::OnItemAdded` (0x006A2EE0): a creature active in the party (`IsInParty` 0x00631830 nonzero, the JZ at
+    /// 0x006A2F32 not taken) gets the base call (0x00763390) with the flags as they are, so the add is told.
+    #[test]
+    fn on_item_added_0x006a2ee0_tells_an_active_party_member() {
+        let mut w = World::default();
+        let hero = w.hero();
+        assert!(super::raises_item_added(&w, hero));
+        let (_, told) = told_of_add(&mut w, hero);
+        assert!(!told.is_empty());
+    }
+
+    /// `CCCreature::OnItemAdded` (0x006A2EE0): a creature with its own inventory, not in the party, has the base call run
+    /// under the flags | 0x2 (0x006A2F5B), which `RaiseInventoryAddedEvent` (0x00763100) tests at 0x00763123: told nothing.
+    #[test]
+    fn on_item_added_0x006a2ee0_tells_a_creature_outside_the_party_nothing() {
+        let mut w = World::default();
+        let stranger = w.add(ObjectType::Creature, "s", "s", w.module(), Vec3::ZERO);
+        assert!(!super::raises_item_added(&w, stranger));
+        let (_, told) = told_of_add(&mut w, stranger);
+        assert!(told.is_empty());
+    }
+
+    /// `CCCreature::OnItemAdded` (0x006A2EE0): with no party (`GetParty` 0x006A2CC0 answering 0, the JZ at 0x006A2F14) the
+    /// flag 0x2 is set too, so a creature is told nothing, unlike a removal (0x006A2FA0), which with no party tells.
+    #[test]
+    fn on_item_added_0x006a2ee0_with_no_party_tells_a_creature_nothing() {
+        let mut w = World::default();
+        let party = w.party();
+        w.destroy(party);
+        let stranger = w.add(ObjectType::Creature, "s", "s", w.module(), Vec3::ZERO);
+        let (_, told) = told_of_add(&mut w, stranger);
+        assert!(told.is_empty());
+        let item = held_item(&mut w, stranger);
+        assert_eq!(told_of_removal(&mut w, item), [stranger]);
+    }
+
+    /// `CCCreature::OnItemAdded` (0x006A2EE0) puts the flags back after the silenced call (0x006A2F7B): they are as before,
+    /// and a party member's add after it is still told.
+    #[test]
+    fn on_item_added_0x006a2ee0_restores_the_flags() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let stranger = w.add(ObjectType::Creature, "s", "s", w.module(), Vec3::ZERO);
+        let flags = w.inventory_flags;
+        let (_, told) = told_of_add(&mut w, stranger);
+        assert!(told.is_empty());
+        assert_eq!(w.inventory_flags, flags);
+        let (_, told) = told_of_add(&mut w, hero);
+        assert!(!told.is_empty());
+    }
+
+    /// `CCCreature::OnItemAdded` (0x006A2EE0) silences only the event: the item it is told of is already placed (the success
+    /// tail of `ItemLocation::Add` 0x00762240 calls it), so a stranger still holds what it was given.
+    #[test]
+    fn on_item_added_0x006a2ee0_a_silenced_add_still_places_the_item() {
+        let mut w = World::default();
+        let stranger = w.add(ObjectType::Creature, "s", "s", w.module(), Vec3::ZERO);
+        let (item, _) = told_of_add(&mut w, stranger);
+        assert!(w.backpack(stranger).contains(&item));
+    }
+
+    /// A pool member's backpack is the party's (`pack_of`), whose possessor is `CCParty` (`CCParty::OnItemAdded` 0x006313A0),
+    /// not the creature's 0x006A2EE0: an add into a member at camp (AVAILABLE, in the pool but not the active party) is told
+    /// to the party, as any add to the party's pack.
+    #[test]
+    fn on_item_added_0x006a2ee0_is_not_the_possessor_of_a_pool_member_at_camp() {
+        let mut w = World::default();
+        let party = w.party();
+        let member = w.add(ObjectType::Creature, "m", "m", w.module(), Vec3::ZERO);
+        w.get_mut(member)
+            .unwrap()
+            .state
+            .insert("follower_state", crate::party::AVAILABLE);
+        assert!(!crate::party::in_party(&w, member));
+        assert!(super::raises_item_added(&w, member));
+        let (item, told) = told_of_add(&mut w, member);
+        assert!(told.contains(&party), "{told:?}");
+        assert!(w.backpack(member).contains(&item));
     }
 
     /// `GetShownInRoom` (0x006A0E70) and `IsWithinCameraRange` (0x006A3E80).
