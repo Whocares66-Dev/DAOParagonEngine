@@ -341,6 +341,22 @@ fn place_direction(centre: Vec3, radius: f32, place: usize) -> Vec2 {
     (place_middle(centre, radius, place) - centre).normalized().xy()
 }
 
+/// `MeleeRing::PlaceFacesAway` (0x007CB700): whether `place`'s direction ([`place_direction`] 0x007CB6B0, with the ring's
+/// stored `radius`) points away from `point`: the point less the ring's `centre` (`SUBPS` 0x007CB72D) made unit by
+/// `Vector3::Normalized` (0x007CB736; (1, 0, 0) within a millimetre of the centre), and the two's dot product below 0. The
+/// products are summed on the x87 stack unrounded, z*z' and x*x' first, then y*y' (0x007CB73B to 0x007CB758), and the sum
+/// stored as a float (0x007CB75A), so it is kept in `f64` here: a negative sum stays negative where float products could
+/// round it to 0. The compare (`TEST AH, 0x5` then `JP` at 0x007CB76D) is true on less only; a NaN is false.
+fn place_faces_away(centre: Vec3, radius: f32, place: usize, point: Vec3) -> bool {
+    let [px, py, pz] = place_direction(centre, radius, place)
+        .extend(0.0)
+        .to_array()
+        .map(f64::from);
+    let [tx, ty, tz] = (point - centre).normalized().to_array().map(f64::from);
+    let dot = (pz * tz + px * tx + py * ty) as f32;
+    dot < 0.0
+}
+
 /// One ring's data from the appearance (ring 0, apr_base) or the meleering row (rings 1 to 9).
 #[derive(Clone, Copy, Debug)]
 struct RingData {
@@ -895,16 +911,10 @@ fn body_places(centre: Vec2, radius: f32, at: Vec2, width: f32, near: &[bool; PL
     // `PlaceOfPoint` (0x007CAF60) of the point the walk is given (on the radius, or left within a millimetre of the centre).
     let c = place_of_point(centre, point) as i32;
     let n = PLACES as i32;
-    // `PlaceFacesAway` (0x007CB700): the place's middle against `Vector3::Normalized` of the point less the centre, (1, 0)
-    // within a millimetre of it; turned away when the dot product is below 0.
-    let toward = Vec3::new(point.x - centre.x, point.y - centre.y, 0.0).normalized();
+    // `PlaceFacesAway` (0x007CB700) of the point at the ring's height, then `PlaceCoveredBy` (0x007CB790).
     let turned_away = |p: i32| {
         let p = wrap_place_index(p);
-        if place_direction(centre.extend(0.0), radius, p as usize)
-            .extend(0.0)
-            .dot(toward)
-            < 0.0
-        {
+        if place_faces_away(centre.extend(0.0), radius, p as usize, point.extend(0.0)) {
             return true;
         }
         !place_covered_by_circle(centre, radius, p as usize, point, width)
@@ -4476,6 +4486,101 @@ mod tests {
         let d = place_direction(Vec3::new(3.0, -4.0, 1.0), 2.0, PLACES - 1);
         assert!((d - on_bearing(355.5)).length() < 1e-5, "{d:?}");
         assert!(d.x < 0.0 && d.y > 0.99);
+    }
+
+    /// `PlaceFacesAway` (0x007CB700, `FCOMP` 0x007CB762 and `JP` 0x007CB76D): a place faces away from a point when its middle's
+    /// direction and the direction to the point make a negative dot product, more than 90 degrees apart. A point on the bearing
+    /// of place 0's middle (4.5): places 9 and 31, 81 degrees off, face it; places 11 and 29, 99 degrees off, and place 20
+    /// opposite face away.
+    #[test]
+    fn place_faces_away_when_its_middle_is_over_90_degrees_from_the_point() {
+        let centre = Vec3::new(3.0, -4.0, 1.0);
+        let point = centre + (on_bearing(4.5) * 3.0).extend(0.0);
+        for place in [0, 1, 9, 31, PLACES - 1] {
+            assert!(!place_faces_away(centre, 2.0, place, point), "place {place}");
+        }
+        for place in [11, 20, 29] {
+            assert!(place_faces_away(centre, 2.0, place, point), "place {place}");
+        }
+    }
+
+    /// 0x007CB76D: a dot product of exactly 0 sets C3 alone, the parity is even and the jump goes to the false return: a point
+    /// square to a place's middle direction is not faced away from. The point is twice the direction turned a quarter, which
+    /// `Vector3::Normalized` takes back to the turned direction exactly when its squared length rounds to 4.
+    #[test]
+    fn place_faces_away_is_false_at_a_dot_product_of_zero() {
+        let centre = Vec3::new(3.0, -4.0, 1.0);
+        let mut found = 0;
+        for place in 0..PLACES {
+            let d = place_direction(centre, 2.0, place);
+            let turned = Vec3::new(-d.y, d.x, 0.0);
+            let offset = turned * 2.0;
+            if offset.normalized() != turned {
+                continue;
+            }
+            let exact = f64::from(d.x) * f64::from(turned.x) + f64::from(d.y) * f64::from(turned.y);
+            assert_eq!(exact, 0.0);
+            assert!(!place_faces_away(centre, 2.0, place, centre + offset), "place {place}");
+            found += 1;
+        }
+        assert!(found > 0);
+    }
+
+    /// `Vector3::Normalized` (0x00451A30, CALL 0x007CB736): a point whose squared distance from the centre is at most
+    /// `NO_DIRECTION_SQUARED` lies along +x, wherever it really is. A point just west of the centre: the places of bearings
+    /// 4.5 to 175.5 (0 to 19, east of the ring) face it and 20 to 39 face away, the reverse of what its own bearing gives.
+    #[test]
+    fn place_faces_away_takes_a_point_on_the_centre_as_plus_x() {
+        let centre = Vec3::new(3.0, -4.0, 1.0);
+        let offset = Vec3::new(-0.0005, 0.0003, 0.0);
+        assert!(offset.length_squared() <= crate::math::NO_DIRECTION_SQUARED);
+        let point = centre + offset;
+        for place in 0..PLACES {
+            assert_eq!(
+                place_faces_away(centre, 2.0, place, point),
+                place >= PLACES / 2,
+                "place {place}"
+            );
+        }
+        // Just over the bound the point's own direction counts: west, so place 30 (274.5) faces it and place 10 faces away.
+        let far = centre + Vec3::new(-0.01, 0.0, 0.0);
+        assert!(!place_faces_away(centre, 2.0, 30, far) && place_faces_away(centre, 2.0, 10, far));
+    }
+
+    /// 0x007CB72D then both vectors made unit: only the point's bearing from the centre counts. The same bearing (50 degrees)
+    /// gives the same 40 answers for any centre, ring radius and distance of the point.
+    #[test]
+    fn place_faces_away_depends_on_the_bearing_alone() {
+        let answers = |centre: Vec3, radius: f32, distance: f32| -> Vec<bool> {
+            let point = centre + (on_bearing(50.0) * distance).extend(0.0);
+            (0..PLACES)
+                .map(|p| place_faces_away(centre, radius, p, point))
+                .collect()
+        };
+        let reference = answers(Vec3::ZERO, 2.0, 1.0);
+        assert_eq!(reference.iter().filter(|&&a| a).count(), PLACES / 2);
+        for centre in [Vec3::ZERO, Vec3::new(100.0, -50.0, 7.0)] {
+            for radius in [1.5, 4.0] {
+                for distance in [0.5, 2.0, 30.0] {
+                    assert_eq!(
+                        answers(centre, radius, distance),
+                        reference,
+                        "{centre:?} {radius} {distance}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// 0x007CB76D: an unordered compare sets C0 and C2, the parity is even and the jump goes to the false return: a NaN point
+    /// faces no place away.
+    #[test]
+    fn place_faces_away_is_false_for_a_nan_point() {
+        let centre = Vec3::new(3.0, -4.0, 1.0);
+        let point = Vec3::new(f32::NAN, 0.0, 1.0);
+        for place in 0..PLACES {
+            assert!(!place_faces_away(centre, 2.0, place, point), "place {place}");
+        }
     }
 
     /// `RefreshMeleeRing`'s slope pass (0x006AC7C7..0x006AC8BD) reads the cell height at the place's middle (0x007CB620, in the
