@@ -399,6 +399,8 @@ const CREATURE_ONLY: &[u16] = &[
     SET_CREATURE_RANK,
     SET_CAN_CHANGE_EQUIPMENT,
     SET_CREATURE_RACIAL_TYPE,
+    // SetCreatureGender (0x0065A470): the object's creature cast (slot 0x10, CALL at 0x0065A4F5) null for any other kind.
+    SET_CREATURE_GENDER,
 ];
 /// The three find the object with GetCreatureById, which answers null for any other kind: 0, and nothing stored (the `JZ`
 /// at 0x0065DDB6 SetCombatState, 0x0065DE0C GetCombatState and 0x0065F464 GetCreatureTreasureCategory).
@@ -904,23 +906,27 @@ impl Functions<'_> {
                 v
             };
             // SetCreatureGender (0x0065A470) and SetCreatureRacialType (0x0065A600) act only for a different value,
-            // and then rebuild the model through SetAppearance (0x006C1400); a new gender is a changed appearance to it.
-            let appearance = matches!(command, SET_CREATURE_GENDER | SET_CREATURE_RACIAL_TYPE)
-                && self.world.get(o).is_some_and(|x| {
-                    x.kind == ObjectType::Creature
-                        && x.state
-                            .get(key)
-                            .copied()
-                            .unwrap_or(i32::from(command == SET_CREATURE_GENDER))
-                            != v
-                });
-            // The gender stored is 1 where the number is not 1 to 3 (CAppearance::SetGender, 0x0065A554, called at 0x0065A52F), the change test above
-            // having compared the number as given (0x0065A50B).
-            let v = if command == SET_CREATURE_GENDER && !(1..=3).contains(&v) {
-                1
+            // and then rebuild the model through SetAppearance (0x006C1400).
+            let held = self.world.get(o).filter(|x| x.kind == ObjectType::Creature).map(|x| {
+                x.state
+                    .get(key)
+                    .copied()
+                    .unwrap_or(i32::from(command == SET_CREATURE_GENDER))
+            });
+            let appearance =
+                matches!(command, SET_CREATURE_GENDER | SET_CREATURE_RACIAL_TYPE) && held.is_some_and(|h| h != v);
+            // The gender stored is 1 where the number is not 1 to 3 (CAppearance::SetGender 0x00747B50, called at 0x0065A554 on
+            // the copy and again at 0x006A68CF by CCCreature::SetGender 0x006A68C0), the change test above having compared the
+            // number as given (0x0065A50B).
+            let v = if command == SET_CREATURE_GENDER {
+                crate::world::set_gender(v)
             } else {
                 v
             };
+            // SetAppearance's own compare (0x006C147F) is of the copy's gender, clamped, against the creature's: a number out of
+            // range for a creature of gender 1 rebuilds unchanged. A new race keeps row and gender and is not a change (CALL at
+            // 0x0065A67E, the creature's own appearance).
+            let appearance_changed = command == SET_CREATURE_GENDER && held != Some(v);
             // SetCombatState (0x006AE0A0) returns at once for the value it holds, and stores the script's int raw.
             if command == SET_COMBAT_STATE
                 && self
@@ -993,9 +999,10 @@ impl Functions<'_> {
                 crate::party::update_ai_level(self.world, o);
             }
             if appearance {
-                // A new gender is a changed appearance to SetAppearance (0x006C1400 compares the row and the gender, CALL
-                // at 0x0065A562); a new race keeps both and is not one (CALL at 0x0065A67E, the creature's own appearance).
-                crate::items::equipment::set_appearance(self, o, command == SET_CREATURE_GENDER);
+                crate::items::equipment::set_appearance(self, o, appearance_changed); // CALL 0x006C1400 at 0x0065A562
+                if command == SET_CREATURE_GENDER {
+                    set_gender(self.world, o); // CALL 0x006A68C0 at 0x0065A56E
+                }
             }
             return Ok(());
         }
@@ -1280,6 +1287,19 @@ pub(crate) fn arity(command: u16) -> Option<u8> {
         SET_CLASS_RANK => 3,                      // SetClassRank
         _ => return None,
     })
+}
+
+/// `CCCreature::SetGender` (0x006A68C0, from SetCreatureGender 0x0065A470 at 0x0065A56E), after the gender is stored on the
+/// creature's appearance (`CAppearance::SetGender` at 0x006A68CF, the "gender" state its caller wrote): where the creature is
+/// the party's leader (party +0x1E8 against the creature's id, 0x006A68F2), the talk tables are ordered by its gender
+/// (`CTlkTable::SetGender`, 0x006A6904 and 0x006A691A), female for 2, as `SetPartyLeader` orders them.
+pub(crate) fn set_gender(world: &mut crate::world::World, o: u32) {
+    if crate::party::leader(world) != o {
+        return; // JNZ at 0x006A68F5
+    }
+    let female =
+        world.get(o).and_then(|c| c.state.get("gender")).copied() == Some(crate::interface::portrait::GENDER_FEMALE); // CMP [ECX + 0x50], 2 at 0x006A68FD
+    world.party_state.talk_female = Some(female);
 }
 
 /// `CCCreature::SetIsStatue` (0x0069F4A0, from SetCreatureIsStatue 0x0066BE50): the statue byte (+0xC94, the state "statue") is
@@ -4346,6 +4366,102 @@ mod tests {
         assert_eq!(call(&mut w, hero, GET_CREATURE_GENDER, &[O(c)]), [I(GENDER_FEMALE)]);
         call(&mut w, hero, SET_CREATURE_GENDER, &[O(c), I(1)]);
         assert_eq!(call(&mut w, hero, GET_CREATURE_GENDER, &[O(c)]), [I(1)]);
+    }
+
+    /// `SetCreatureGender` (0x0065A470): the number equal to the held gender (raw compare, 0x0065A50B) does nothing: no
+    /// rebuild (no stuck projectiles let go, no LOD class filed) and the talk tables untouched, even for the leader.
+    #[test]
+    fn set_creature_gender_0x0065a470_the_held_gender_does_nothing() {
+        use crate::interface::portrait::GENDER_FEMALE;
+        use crate::test_support::{call, world};
+        use crate::vm::commands::SET_CREATURE_GENDER;
+        use crate::vm::value::Value::{Int as I, Object as O};
+        let (mut w, _) = world();
+        let hero = w.hero();
+        w.get_mut(hero).unwrap().state.insert("gender", GENDER_FEMALE);
+        w.get_mut(hero).unwrap().lod_class = crate::world::LOD_CLASS_PARTY;
+        call(&mut w, hero, SET_CREATURE_GENDER, &[O(hero), I(GENDER_FEMALE)]);
+        assert!(!w.unstuck.contains(&hero));
+        assert_eq!(w.get(hero).unwrap().lod_class, crate::world::LOD_CLASS_PARTY);
+        assert_eq!(w.party_state.talk_female, None);
+    }
+
+    /// `SetCreatureGender` (0x0065A470): a different number is stored clamped by `CAppearance::SetGender` (0x00747B50): 1 to 3
+    /// kept, 0 and 4 stored as 1.
+    #[test]
+    fn set_creature_gender_0x0065a470_stores_the_gender_clamped() {
+        use crate::test_support::{call, creature, world};
+        use crate::vm::commands::SET_CREATURE_GENDER;
+        use crate::vm::value::Value::{Int as I, Object as O};
+        let (mut w, area) = world();
+        let hero = w.hero();
+        let c = creature(&mut w, area, 0, Vec3::new(2.0, 0.0, 0.0));
+        for (given, stored) in [(3, 3), (4, 1), (2, 2), (0, 1)] {
+            call(&mut w, hero, SET_CREATURE_GENDER, &[O(c), I(given)]);
+            assert_eq!(w.get(c).unwrap().state.get("gender"), Some(&stored), "given {given}");
+        }
+    }
+
+    /// `SetCreatureGender` (0x0065A470): an object that is no creature (slot 0x10's cast null, JZ at 0x0065A4FB) has nothing
+    /// stored.
+    #[test]
+    fn set_creature_gender_0x0065a470_leaves_a_thing_not_a_creature() {
+        use crate::test_support::{call, world};
+        use crate::vm::commands::SET_CREATURE_GENDER;
+        use crate::vm::value::Value::{Int as I, Object as O};
+        let (mut w, area) = world();
+        let hero = w.hero();
+        let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        call(&mut w, hero, SET_CREATURE_GENDER, &[O(p), I(2)]);
+        assert_eq!(w.get(p).unwrap().state.get("gender"), None);
+        assert!(!w.unstuck.contains(&p));
+    }
+
+    /// `SetCreatureGender` (0x0065A470): a new gender rebuilds through `SetAppearance` (0x006C1400 at 0x0065A562) as a
+    /// changed appearance (the stuck projectiles go, 0x006C15AA); a number out of range for a gender-1 creature differs as
+    /// given (0x0065A50B) and is rebuilt, but the copy's gender is 1 again, so the rebuild is unchanged (0x006C147F): the LOD
+    /// class is filed and no projectile let go.
+    #[test]
+    fn set_creature_gender_0x0065a470_rebuilds_changed_only_for_another_clamped_gender() {
+        use crate::test_support::{call, creature, world};
+        use crate::vm::commands::SET_CREATURE_GENDER;
+        use crate::vm::value::Value::{Int as I, Object as O};
+        let (mut w, area) = world();
+        let hero = w.hero();
+        let c = creature(&mut w, area, 0, Vec3::new(2.0, 0.0, 0.0));
+        w.get_mut(c).unwrap().state.insert("gender", 1);
+        w.get_mut(c).unwrap().lod_class = crate::world::LOD_CLASS_PARTY;
+        call(&mut w, hero, SET_CREATURE_GENDER, &[O(c), I(9)]);
+        assert_eq!(w.get(c).unwrap().lod_class, crate::world::LOD_CLASS_LEFT, "rebuilt");
+        assert!(!w.unstuck.contains(&c), "unchanged: the copy's gender is 1");
+        call(&mut w, hero, SET_CREATURE_GENDER, &[O(c), I(2)]);
+        assert!(w.unstuck.contains(&c), "a new gender is a change");
+    }
+
+    /// `CCCreature::SetGender` (0x006A68C0, CALL at 0x0065A56E): the party's leader's new gender orders the talk tables,
+    /// female for 2 (0x006A68FD); a creature that is not the leader leaves them (JNZ at 0x006A68F5).
+    #[test]
+    fn set_gender_0x006a68c0_orders_the_talk_tables_for_the_leader_alone() {
+        use crate::interface::portrait::GENDER_FEMALE;
+        use crate::test_support::{call, creature, world};
+        use crate::vm::commands::SET_CREATURE_GENDER;
+        use crate::vm::value::Value::{Int as I, Object as O};
+        let (mut w, area) = world();
+        let hero = w.hero();
+        let c = creature(&mut w, area, 0, Vec3::new(2.0, 0.0, 0.0));
+        call(&mut w, hero, SET_CREATURE_GENDER, &[O(c), I(GENDER_FEMALE)]);
+        assert_eq!(w.party_state.talk_female, None, "not the leader");
+        call(&mut w, hero, SET_CREATURE_GENDER, &[O(hero), I(GENDER_FEMALE)]);
+        assert_eq!(w.party_state.talk_female, Some(true));
+        crate::party::set_leader(&mut w, c);
+        call(&mut w, hero, SET_CREATURE_GENDER, &[O(c), I(1)]);
+        assert_eq!(w.party_state.talk_female, Some(false));
+        call(&mut w, hero, SET_CREATURE_GENDER, &[O(hero), I(1)]);
+        assert_eq!(
+            w.party_state.talk_female,
+            Some(false),
+            "the hero is no longer the leader"
+        );
     }
 
     /// `CCCreature::SetLocation` (0x006B6BC0): a creature put into another area whose first-entry flag (+0xC54) is still 0 queues
