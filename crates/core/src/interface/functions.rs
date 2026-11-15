@@ -1765,6 +1765,71 @@ mod tests {
         (result, machine.stack().to_vec())
     }
 
+    /// SetGameMode (0x0065E4E0): StackPopInteger (0x0065E4EB) failing returns -639 (0x0065E4F4) before any mode is asked for.
+    #[test]
+    fn set_game_mode_0x0065e4e0_fails_the_script_without_an_int() {
+        use super::GameMode;
+        use crate::script_commands::SET_GAME_MODE;
+        let mut w = crate::World::default();
+        assert!(run_one_argument_in(&mut w, SET_GAME_MODE, &[]).0.is_err());
+        assert!(
+            run_one_argument_in(&mut w, SET_GAME_MODE, &[Value::Float(1.0)])
+                .0
+                .is_err()
+        );
+        assert!(
+            run_one_argument_in(&mut w, SET_GAME_MODE, &[Value::String("1".into())])
+                .0
+                .is_err()
+        );
+        assert!(!w.interface.base_pending);
+        assert!(w.interface.mode_requests.is_empty());
+        w.tick(1.0);
+        assert_eq!(w.interface.game_mode, GameMode::Explore);
+    }
+
+    /// `SetGameMode(mode, 0, 0)` (CALL 0x006414A0 at 0x0065E511): filed unforced, with no data, and nothing switched in the
+    /// call; the controller's next update takes it.
+    #[test]
+    fn set_game_mode_0x0065e4e0_files_the_mode_unforced() {
+        use super::GameMode;
+        use crate::script_commands::SET_GAME_MODE;
+        let mut w = crate::World::default();
+        assert!(
+            run_one_argument_in(&mut w, SET_GAME_MODE, &[I(GameMode::Combat as i32)])
+                .0
+                .is_ok()
+        );
+        assert_eq!(w.interface.game_mode, GameMode::Explore);
+        assert_eq!(
+            (w.interface.base_mode, w.interface.base_force, w.interface.base_pending),
+            (GameMode::Combat, false, true)
+        );
+        w.tick(1.0);
+        assert_eq!(w.interface.game_mode, GameMode::Combat);
+
+        let mut w = crate::World::default();
+        assert!(
+            run_one_argument_in(&mut w, SET_GAME_MODE, &[I(GameMode::PartyPicker as i32)])
+                .0
+                .is_ok()
+        );
+        assert_eq!(w.interface.game_mode, GameMode::Explore);
+        let request = w.interface.mode_requests.front().expect("the request filed");
+        assert_eq!((request.mode, request.force), (GameMode::PartyPicker, false));
+        assert!(request.cutscene.is_none() && request.conversation.is_none());
+    }
+
+    /// `XOR EAX,EAX` at 0x0065E516: 0, nothing pushed, the cell beneath the mode untouched.
+    #[test]
+    fn set_game_mode_0x0065e4e0_pops_the_mode_alone() {
+        use super::GameMode;
+        use crate::script_commands::SET_GAME_MODE;
+        let (result, stack) = run_one_argument(SET_GAME_MODE, &[I(5), I(GameMode::Combat as i32)]);
+        assert!(result.is_ok());
+        assert_eq!(stack, [I(5)]);
+    }
+
     /// EnableWeaponTrail (0x0065E420) over the cells given (the first is the top), its result and the stack it leaves.
     fn enable_weapon_trail(w: &mut crate::World, cells: &[Value]) -> (Result<(), String>, Vec<Value>) {
         use crate::script_commands::ENABLE_WEAPON_TRAIL;
