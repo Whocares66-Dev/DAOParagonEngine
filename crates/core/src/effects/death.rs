@@ -128,7 +128,7 @@ pub fn finish_death(functions: &mut Functions<'_>, creature: u32) {
 }
 
 /// anim_base's Die, the death's animation where its table has no cell or a 0 (`MOV EAX, 0xfa` at 0x005CA79A).
-const DIE_ANIMATION: i32 = 0xFA;
+pub(super) const DIE_ANIMATION: i32 = 0xFA;
 /// The column a death animation is read from without the cast byte: the dying creature's `React` (the hash 0x2855ABEC,
 /// `ADD ECX` at 0x005CA783).
 const REACT_COLUMN: &str = "React";

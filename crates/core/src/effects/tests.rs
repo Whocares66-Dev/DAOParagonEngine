@@ -3515,6 +3515,160 @@ fn the_death_stops_an_innate_visual_effect_and_keeps_it_listed() {
     assert_eq!(stopped, [(1, false, true), (2, true, false), (3, false, false)]);
 }
 
+/// A death effect (type 7) with `ints` added to `c` through `EffectsManager::AddEffect` (0x007A1920), so the native handler
+/// `ApplyDeathEffectHandler` (0x007A12E0) runs on it, with the death tables of [`DeathRows`]: what the scripts printed.
+fn apply_death(world: &mut World, c: u32, ints: Vec<i32>) -> Vec<String> {
+    let mut scripts = table();
+    let mut f = Functions::new(world);
+    f.scripts = Some(&mut scripts);
+    f.data = Some(&DeathRows);
+    let mut e = f.new_effect(TYPE_DEATH, c);
+    e.duration_type = DURATION_PERMANENT;
+    e.priority = 5;
+    e.ints = ints;
+    f.hold_effect(c, e);
+    std::mem::take(&mut f.log)
+}
+
+/// The listed death effect of `c`.
+fn death_of(world: &World, c: u32) -> &EffectData {
+    world
+        .get(c)
+        .unwrap()
+        .effects
+        .iter()
+        .find(|e| e.kind == TYPE_DEATH)
+        .unwrap()
+}
+
+/// An innate visual effect whose visual is made (its row in engine int 2, `ApplyVisualEffect` 0x007A00A0), so a stop has
+/// something to stop (`RemoveVisualEffect` 0x007A0162).
+fn made_visual(kind: i32, duration_type: i32, c: u32, id: i32) -> EffectData {
+    let mut e = held(kind, duration_type, 0, c, id);
+    e.engine.ints = vec![0, 0, 77];
+    e
+}
+
+/// `ApplyDeathEffectHandler` (0x007A12E0): the effect is made duration type 6 (0x007A131F) and priority 999 (0x007A1326),
+/// whatever it was given.
+#[test]
+fn the_death_handler_makes_the_effect_duration_6_and_priority_999() {
+    let mut world = World::default();
+    let c = creature(&mut world, "keeper");
+    apply_death(&mut world, c, vec![3, 1]);
+    let e = death_of(&world, c);
+    assert_eq!(
+        (e.duration_type, e.priority),
+        (DURATION_DEATH, super::animation::DEATH_PRIORITY)
+    );
+}
+
+/// `ApplyDeathEffectHandler` (0x007A12E0): its animation is `GetDeathAnimation(int 0, int 1 == 0, 0)` (0x007A132D-0x007A1358):
+/// React of table 102 for a sync death (int 1 not 0), of table 103 for an unsync one, Die where the row has no cell.
+#[test]
+fn the_death_handler_reads_its_animation_from_the_sync_or_unsync_table() {
+    for (ints, animation) in [
+        (vec![3, 1], 321),
+        (vec![3, 0], 261),
+        (vec![1, 2], 322),
+        (vec![5, 0], super::death::DIE_ANIMATION),
+    ] {
+        let mut world = World::default();
+        let c = creature(&mut world, "keeper");
+        apply_death(&mut world, c, ints.clone());
+        assert_eq!(death_of(&world, c).animation, animation, "ints {ints:?}");
+    }
+}
+
+/// `ApplyDeathEffectHandler` (0x007A12E0): an unsync death (int 1 is 0, a missing one reading 0: `GetInteger` 0x00A5A220)
+/// has its engine int 3 set to 1 (`SetInteger(3, 1)` on +0x54, 0x007A135D); a sync one has none written (JZ 0x007A1369).
+#[test]
+fn the_death_handler_marks_an_unsync_death_in_engine_int_3() {
+    for (ints, int3) in [(vec![3, 0], Some(1)), (vec![3], Some(1)), (vec![3, 1], None)] {
+        let mut world = World::default();
+        let c = creature(&mut world, "keeper");
+        apply_death(&mut world, c, ints.clone());
+        assert_eq!(death_of(&world, c).engine.ints.get(3).copied(), int3, "ints {ints:?}");
+    }
+}
+
+/// `ApplyDeathEffectHandler` (0x007A12E0): its APPLY_EFFECT (event 33) is raised on the holder's script (`RaiseApplyEffect`
+/// 0x0079FE90 at 0x007A1371), the script reading the death effect as current.
+#[test]
+fn the_death_handler_raises_apply_effect_on_the_holder() {
+    let mut world = World::default();
+    let c = creature(&mut world, "keeper");
+    let log = apply_death(&mut world, c, vec![3, 1]);
+    assert_eq!(log[..3], ["33", "7", "3"]);
+}
+
+/// `ApplyDeathEffectHandler` (0x007A12E0): a death its script leaves invalid (+0x48, JNZ at 0x007A137B) answers 1 at once:
+/// no innate visual is stopped and the holder's slot 0x1C is not reached, so no death command is queued.
+#[test]
+fn a_death_its_script_leaves_invalid_stops_nothing_and_queues_no_death() {
+    let mut world = World::default();
+    let c = creature(&mut world, "rejecter");
+    world.get_mut(c).unwrap().effects = vec![made_visual(TYPE_VISUAL_EFFECT, DURATION_INNATE, c, 101)];
+    apply_death(&mut world, c, vec![3, 1]);
+    let o = world.get(c).unwrap();
+    assert!(death_of(&world, c).invalid);
+    assert!(!o.effects[0].visual_stopped);
+    assert!(!o.commands.iter().any(|x| x.kind == EXECUTE_EFFECT));
+    assert!(world.dying.is_empty());
+}
+
+/// `ApplyDeathEffectHandler` (0x007A12E0): a death left valid stops the holder's innate visuals (DurationTypeIs 5, TypeIs 4,
+/// InvalidWordIs 0 at 0x007A137D-0x007A13D2; callback `RemoveEffectKeep` 0x007A0C50): each stays listed and valid.
+#[test]
+fn a_valid_death_stops_the_innate_visuals_and_keeps_them_listed() {
+    let mut world = World::default();
+    let c = creature(&mut world, "keeper");
+    world.get_mut(c).unwrap().effects = vec![
+        made_visual(TYPE_VISUAL_EFFECT, DURATION_INNATE, c, 101),
+        made_visual(TYPE_VISUAL_EFFECT, DURATION_INNATE, c, 102),
+    ];
+    apply_death(&mut world, c, vec![3, 1]);
+    let crust: Vec<_> = world.get(c).unwrap().effects[..2]
+        .iter()
+        .map(|e| (e.id, e.invalid, e.visual_stopped))
+        .collect();
+    assert_eq!(crust, [(101, false, true), (102, false, true)]);
+}
+
+/// `ApplyDeathEffectHandler` (0x007A12E0): the three matchers are ANDed (0x00A64770): a type 4 of another duration type, an
+/// innate effect of another type and an innate visual already invalid are left as they were.
+#[test]
+fn a_valid_death_stops_only_innate_valid_visual_effects() {
+    let mut world = World::default();
+    let c = creature(&mut world, "keeper");
+    let mut stale = made_visual(TYPE_VISUAL_EFFECT, DURATION_INNATE, c, 103);
+    stale.invalid = true;
+    world.get_mut(c).unwrap().effects = vec![
+        made_visual(TYPE_VISUAL_EFFECT, DURATION_PERMANENT, c, 101),
+        made_visual(1014, DURATION_INNATE, c, 102),
+        stale,
+    ];
+    apply_death(&mut world, c, vec![3, 1]);
+    let left: Vec<_> = world.get(c).unwrap().effects[..3]
+        .iter()
+        .map(|e| (e.id, e.invalid, e.visual_stopped))
+        .collect();
+    assert_eq!(left, [(101, false, false), (102, false, false), (103, true, false)]);
+}
+
+/// `ApplyDeathEffectHandler` (0x007A12E0): a death left valid has the holder's slot 0x1C run on it (0x007A13EC), queuing the
+/// death's ExecuteEffect (static) and the creature's dying; it answers 0, so the death is listed valid.
+#[test]
+fn a_valid_death_queues_the_death_command_and_is_listed_valid() {
+    let mut world = World::default();
+    let c = creature(&mut world, "keeper");
+    apply_death(&mut world, c, vec![3, 1]);
+    let o = world.get(c).unwrap();
+    assert!(!death_of(&world, c).invalid);
+    assert!(o.commands.iter().any(|x| x.kind == EXECUTE_EFFECT && x.is_static));
+    assert!(world.dying.iter().any(|d| d.creature == c));
+}
+
 /// A conversation's start stops the visuals of the area's type 2 effects and no others (`ClearType2EffectVisualsInArea`
 /// 0x007F2FF0, from dialogue mode's enter): the creature there keeps its type 4 crust.
 #[test]
