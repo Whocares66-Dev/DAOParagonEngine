@@ -872,6 +872,62 @@ mod tests {
         assert_eq!(ran.iter().filter(|o| **o < 100).count(), 1);
     }
 
+    /// `World_Update` (0x0064B010) cuts a level's overrun against its full table budget, not the budget the carry left it
+    /// (0x0064B1B5 `SUB EAX, [ECX]`, the table's entry): level 4 runs 100 over its 3000, so level 3 is left 1100 of its
+    /// 1200; it spends 1150, over what it was left but within its table's 1200, and adds nothing to the carry. Level 1 is
+    /// cut by the 100 alone: 92 of its 192, at 50 each the clock reads 0, 50, 100, so two run (not one, as a carry of 150
+    /// would leave).
+    #[test]
+    fn world_update_counts_a_levels_overrun_against_its_full_budget() {
+        let mut s = AiSlice::default();
+        let mut l = lists(1, 9);
+        l[4] = vec![100];
+        l[3] = vec![101];
+        let cost = |o: u32| match o {
+            100 => LEVEL_BUDGET_US[4] + 100,
+            101 => LEVEL_BUDGET_US[3] - 50,
+            _ => 50,
+        };
+        let ran = pass(&mut s, &l, cost, false);
+        assert_eq!(ran.iter().filter(|o| **o < 100).count(), 2, "{ran:?}");
+    }
+
+    /// `World_Update` (0x0064B010) walks the levels from the table's last entry down (0x0064B06B, the pointer moved back 4 and
+    /// the list back 0x14 a level, 0x0064B1BF-0x0064B1C4): every object of level 4 runs before any of 3, and so on to 0.
+    #[test]
+    fn world_update_walks_the_levels_from_4_down_to_0() {
+        let mut w = crate::world::World::default();
+        fake_clock(&mut w);
+        let by_level: Vec<u32> = (0..4).map(|l| creatures(&mut w, l, 1)[0]).collect();
+        let mut ran = Vec::new();
+        run_pass(&mut w, 16.0, false, &mut |_, id| ran.push(id));
+        let hero = w.hero();
+        assert_eq!(
+            ran,
+            vec![hero, by_level[3], by_level[2], by_level[1], by_level[0]],
+            "the hero is the controlled creature, at level 4"
+        );
+    }
+
+    /// `World_Update` (0x0064B010) passes by an object whose active byte (+0x2C5) is clear (0x0064B14E, no update) and goes
+    /// on with the level. It keeps its place: taken first from the cursor, it is the level's first object, so the walk
+    /// ends when the list comes round to it again (0x0064B141), each of the others run once.
+    #[test]
+    fn world_update_passes_an_inactive_object_by_and_goes_on() {
+        let mut w = crate::world::World::default();
+        fake_clock(&mut w);
+        let ids = creatures(&mut w, 2, 3);
+        w.get_mut(ids[1]).unwrap().active = false;
+        let mut ran = Vec::new();
+        run_pass(&mut w, 16.0, false, &mut |w, id| {
+            if id != w.hero() {
+                ran.push(id)
+            }
+        });
+        // The cursor steps from 0 before it reads: ids[1] is taken first (and passed by), then ids[2] and ids[0].
+        assert_eq!(ran, vec![ids[2], ids[0]]);
+    }
+
     #[test]
     fn loading_updates_each_once() {
         let mut s = AiSlice::default();

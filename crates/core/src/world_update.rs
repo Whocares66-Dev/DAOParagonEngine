@@ -358,6 +358,47 @@ mod tests {
         id
     }
 
+    /// Fixture: an area cursor off the start of the module's list, so a step of the list is seen (no list here: the step
+    /// past its end puts the cursor back to 0, 0x006FA77D).
+    const CURSOR_OFF_START: usize = 1;
+
+    /// `World_Update` (0x0064B010) tests the app's hold byte (+0x100) first and returns (`JNZ` 0x0064B027): with the world
+    /// held in a mode that runs the world, no object is updated and the module's area list does not step.
+    #[test]
+    fn world_update_0x0064b010_does_nothing_while_the_world_is_held() {
+        let mut w = World::default();
+        let c = creature(&mut w, "c", 1);
+        w.switch_mode(crate::interface::GameMode::Explore, true);
+        w.switch_mode(crate::interface::GameMode::Cutscene, true);
+        // The hold byte alone: the mode put back to one that runs the world, the cut's hold kept.
+        w.interface.game_mode = crate::interface::GameMode::Explore;
+        assert!(w.world_held(), "fixture: held");
+        w.area_cursor = CURSOR_OFF_START;
+        let mut stepped = Vec::new();
+        update_creatures(&mut Functions::new(&mut w), 16.0, false, &OpenHost, &mut |_, id| {
+            stepped.push(id)
+        });
+        assert!(stepped.is_empty(), "{stepped:?}");
+        assert!(w.update_skipped(c));
+        assert_eq!(w.area_cursor, CURSOR_OFF_START, "the area list did not step");
+    }
+
+    /// `World_Update` (0x0064B010) steps the module's area list once after the levels' walk (`JMP 0x005FE200` at
+    /// 0x0064B203): while the objects update, the list has not stepped; after them, it has.
+    #[test]
+    fn world_update_0x0064b010_steps_the_area_list_after_the_levels() {
+        let mut w = World::default();
+        let c = creature(&mut w, "c", 0);
+        w.area_cursor = CURSOR_OFF_START;
+        let mut during = Vec::new();
+        update_creatures(&mut Functions::new(&mut w), 16.0, false, &OpenHost, &mut |f, id| {
+            during.push((id, f.world.area_cursor))
+        });
+        assert!(during.contains(&(c, CURSOR_OFF_START)), "{during:?}");
+        assert!(during.iter().all(|(_, cursor)| *cursor == CURSOR_OFF_START));
+        assert_eq!(w.area_cursor, 0, "stepped once, past the end of no list");
+    }
+
     /// The order of the frame is each creature whole, level 4 to 0 (World_Update 0x0064B010): a creature's step runs before
     /// the next creature's update begins, so the next one's update sees what the step did. A's step kills C: C's own step
     /// never runs in the frame (the host's step skips the dead), and B's `ClearTargetIfGone` (0x007C3490, in B's statue
