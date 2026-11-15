@@ -1820,6 +1820,154 @@ mod tests {
         }
     }
 
+    /// `ScriptCommand::SetEffectProperty` (0x0065C360), the handler of the four effect setters.
+    mod set_effect_property {
+        use super::super::{EFFECT, null_effect};
+        use crate::Value::{Engine as E, Int as I, Object as O};
+        use crate::script_commands::{
+            GET_EFFECT_CREATOR, SET_EFFECT_ABILITY_ID, SET_EFFECT_ANIMATION, SET_EFFECT_CREATOR, SET_EFFECT_FLAGS,
+        };
+        use crate::test_support::{call, world};
+        use crate::{EffectData, Engine, EngineData, Value, World};
+
+        /// An effect each of whose fields holds its own value.
+        fn effect() -> EffectData {
+            EffectData {
+                kind: 11,
+                flags: 22,
+                animation: 33,
+                duration_type: 2,
+                creator: 55,
+                id: 66,
+                ability: 77,
+                ints: vec![1],
+                ..EffectData::default()
+            }
+        }
+
+        fn handle(w: &mut World, e: EffectData) -> Value {
+            let id = w.keep(EngineData::Effect(e));
+            E(Engine { kind: EFFECT, id })
+        }
+
+        fn read(w: &World, v: &Value) -> EffectData {
+            let E(Engine { kind: EFFECT, id }) = v else {
+                panic!("an effect handle wanted, {v:?} found")
+            };
+            match w.engine(*id) {
+                Some(EngineData::Effect(e)) => e.clone(),
+                _ => panic!("no effect kept for {id}"),
+            }
+        }
+
+        /// The setter run on `effect` with `value`: the whole stack it leaves.
+        fn set(w: &mut World, command: u16, effect: Value, value: Value) -> Vec<Value> {
+            let hero = w.hero();
+            call(w, hero, command, &[effect, value])
+        }
+
+        /// 0x0065C36F then 0x0065C3BB / 0x0065C39B: the effect popped, then the value (an object for SetEffectCreator, an
+        /// int for the rest); one effect pushed (0x0065C415).
+        #[test]
+        fn set_effect_property_0x0065c360_pops_effect_then_value_and_pushes_one_effect() {
+            let (mut w, _) = world();
+            for (command, value) in [
+                (SET_EFFECT_FLAGS, I(1)),
+                (SET_EFFECT_ANIMATION, I(2)),
+                (SET_EFFECT_CREATOR, O(3)),
+                (SET_EFFECT_ABILITY_ID, I(4)),
+            ] {
+                let e = handle(&mut w, effect());
+                let out = set(&mut w, command, e, value);
+                assert_eq!(out.len(), 1, "{command}");
+                assert!(matches!(out[0], E(Engine { kind: EFFECT, .. })), "{command}: {out:?}");
+            }
+        }
+
+        /// The jump table at 0x0065C3EC: flags +0x3C, animation +0x34, creator +0x40 (SetCreator 0x00A65250), ability +0x44;
+        /// every other field as it was.
+        #[test]
+        fn set_effect_property_0x0065c360_each_setter_writes_its_own_field() {
+            let (mut w, _) = world();
+            let cases: [(u16, Value, EffectData); 4] = [
+                (SET_EFFECT_FLAGS, I(101), EffectData { flags: 101, ..effect() }),
+                (
+                    SET_EFFECT_ANIMATION,
+                    I(102),
+                    EffectData {
+                        animation: 102,
+                        ..effect()
+                    },
+                ),
+                (
+                    SET_EFFECT_CREATOR,
+                    O(103),
+                    EffectData {
+                        creator: 103,
+                        ..effect()
+                    },
+                ),
+                (
+                    SET_EFFECT_ABILITY_ID,
+                    I(104),
+                    EffectData {
+                        ability: 104,
+                        ..effect()
+                    },
+                ),
+            ];
+            for (command, value, want) in cases {
+                let e = handle(&mut w, effect());
+                let out = set(&mut w, command, e, value);
+                assert_eq!(read(&w, &out[0]), want, "{command}");
+            }
+        }
+
+        /// StackPushEngineStructure (0x0065C415) pushes a copy: the handle given still reads its old creator, the one
+        /// pushed the new, through GetEffectCreator.
+        #[test]
+        fn set_effect_property_0x0065c360_pushes_a_copy() {
+            let (mut w, _) = world();
+            let e = handle(&mut w, effect());
+            let out = set(&mut w, SET_EFFECT_CREATOR, e.clone(), O(9)).remove(0);
+            let hero = w.hero();
+            assert_eq!(call(&mut w, hero, GET_EFFECT_CREATOR, &[e.clone()]), [O(55)]);
+            assert_eq!(call(&mut w, hero, GET_EFFECT_CREATOR, &[out]), [O(9)]);
+            assert_eq!(read(&w, &e), effect());
+        }
+
+        /// A null effect (`JZ` at 0x0065C3D8): the value popped all the same, nothing written, the null pushed back.
+        #[test]
+        fn set_effect_property_0x0065c360_a_null_effect_pushes_the_null_back() {
+            let (mut w, _) = world();
+            for (command, value) in [
+                (SET_EFFECT_FLAGS, I(1)),
+                (SET_EFFECT_ANIMATION, I(2)),
+                (SET_EFFECT_CREATOR, O(3)),
+                (SET_EFFECT_ABILITY_ID, I(4)),
+            ] {
+                assert_eq!(set(&mut w, command, null_effect(), value), [null_effect()], "{command}");
+            }
+        }
+
+        /// No test between the pop and the store: a negative ability or flags, and a creator naming no object, are kept.
+        #[test]
+        fn set_effect_property_0x0065c360_writes_any_value_unchecked() {
+            let (mut w, _) = world();
+            let unknown = 0x0012_3456;
+            assert!(w.get(unknown).is_none());
+            let e = handle(&mut w, effect());
+            let out = set(&mut w, SET_EFFECT_ABILITY_ID, e, I(-5)).remove(0);
+            assert_eq!(read(&w, &out).ability, -5);
+            let e = handle(&mut w, effect());
+            let out = set(&mut w, SET_EFFECT_FLAGS, e, I(-1)).remove(0);
+            assert_eq!(read(&w, &out).flags, -1);
+            let e = handle(&mut w, effect());
+            let out = set(&mut w, SET_EFFECT_CREATOR, e, O(unknown)).remove(0);
+            assert_eq!(read(&w, &out).creator, unknown);
+        }
+    }
+
     mod remove_effects_by_parameters {
         use crate::math::Vec3;
         /// The command's creator argument of -1 (`CMP EAX,-1` at 0x00673A5C) is the only one that adds no `CreatorIs`.
