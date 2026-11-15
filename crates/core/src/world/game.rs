@@ -1506,4 +1506,72 @@ mod tests {
         assert_eq!(get_m2da_columns(true, &[Value::Int(98)]).0, Ok(()));
         assert_eq!(get_m2da_columns(true, &[Value::Int(97)]).0, Ok(()));
     }
+
+    /// A script that pushes 7, then calls GetGameMode in `world`: the stack it leaves.
+    fn get_game_mode(world: &mut crate::world::World) -> Vec<Value> {
+        use crate::vm::machine::{Op, Script};
+        let script = Arc::new(Script::assemble(
+            "test",
+            vec![
+                Op::Const(Value::Int(7)),
+                Op::Action {
+                    command: GET_GAME_MODE,
+                    args: 0,
+                },
+                Op::Retn,
+            ],
+        ));
+        let mut machine = Machine::default();
+        machine.run(&script, &mut Functions::new(world)).unwrap();
+        machine.stack().to_vec()
+    }
+
+    /// 0x0065E4BD-0x0065E4BE: no argument is popped; one int is pushed over the cell beneath.
+    #[test]
+    fn get_game_mode_0x0065e490_pops_nothing_and_pushes_one_int() {
+        assert_eq!(arity(GET_GAME_MODE), Some(0));
+        let mut world = crate::world::World::default();
+        assert_eq!(
+            get_game_mode(&mut world),
+            [Value::Int(7), Value::Int(GameMode::Explore as i32)]
+        );
+    }
+
+    /// 0x00640060 reads the current mode's number (+0x5C): GM_EXPLORE in a new world, the mode switched to after.
+    #[test]
+    fn get_game_mode_0x0065e490_answers_the_current_mode() {
+        let mut world = crate::world::World::default();
+        assert_eq!(get_game_mode(&mut world)[1], Value::Int(GameMode::Explore as i32));
+        world.switch_mode(GameMode::Combat, false);
+        assert_eq!(world.interface.game_mode, GameMode::Combat);
+        assert_eq!(get_game_mode(&mut world)[1], Value::Int(GameMode::Combat as i32));
+    }
+
+    /// 0x0065E4A0-0x0065E4B1: in GM_FLYCAM the mode the last switch left (the controller's +0x88) is pushed, not 6.
+    #[test]
+    fn get_game_mode_0x0065e490_answers_the_mode_flycam_left() {
+        let mut world = crate::world::World::default();
+        world.switch_mode(GameMode::Combat, false);
+        world.switch_mode(GameMode::FlyCam, false);
+        assert_eq!(world.interface.game_mode, GameMode::FlyCam);
+        assert_eq!(get_game_mode(&mut world)[1], Value::Int(GameMode::Combat as i32));
+    }
+
+    /// 0x0065E4B1: the left mode is pushed as it is, with no second test, so FlyCam after FlyCam answers GM_FLYCAM.
+    #[test]
+    fn get_game_mode_0x0065e490_answers_flycam_after_flycam() {
+        let mut world = crate::world::World::default();
+        world.switch_mode(GameMode::FlyCam, false);
+        world.switch_mode(GameMode::FlyCam, true);
+        assert_eq!(world.interface.previous_game_mode, GameMode::FlyCam);
+        assert_eq!(get_game_mode(&mut world)[1], Value::Int(GameMode::FlyCam as i32));
+    }
+
+    /// 0x0064006B: with no current mode object the controller answers GM_INVALID (-1), which is pushed.
+    #[test]
+    fn get_game_mode_0x0065e490_answers_invalid_with_no_mode() {
+        let mut world = crate::world::World::default();
+        world.interface.game_mode = GameMode::Invalid;
+        assert_eq!(get_game_mode(&mut world)[1], Value::Int(-1));
+    }
 }
