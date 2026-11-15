@@ -2387,6 +2387,99 @@ mod journal_tests {
         assert!(!j.remove_plot("a"));
     }
 
+    /// The resrefs of a list, in order.
+    fn resrefs(list: &[JournalEntry]) -> Vec<&str> {
+        list.iter().map(|e| e.resref.as_str()).collect()
+    }
+
+    /// `Journal::RemovePlot` (0x006EF5E0) walks all three lists (006ef612..006ef65c) and takes the plot from each:
+    /// PlotList, CompletedPlots and the bare list alike, the find in one not ending the walk.
+    #[test]
+    fn remove_plot_0x006ef5e0_takes_it_from_all_three_lists() {
+        let mut j = Journal {
+            active: vec![entry("a", ""), entry("x", "")],
+            completed: vec![entry("a", "")],
+            bare: vec![entry("y", ""), entry("a", "")],
+            ..Default::default()
+        };
+        assert!(j.remove_plot("a"));
+        assert_eq!(resrefs(&j.active), ["x"]);
+        assert!(j.completed.is_empty());
+        assert_eq!(resrefs(&j.bare), ["y"]);
+        let mut j = Journal {
+            bare: vec![entry("a", "")],
+            ..Default::default()
+        };
+        assert!(j.remove_plot("a"), "a find in the bare list alone answers true");
+        assert!(j.bare.is_empty());
+    }
+
+    /// `Journal::RemovePlot` (0x006EF5E0): one index per list (FindEntryIndexByResRef 0x006EBA40, the first), so a second
+    /// entry of the resref in the same list stays.
+    #[test]
+    fn remove_plot_0x006ef5e0_takes_only_the_first_of_a_list() {
+        let mut j = Journal {
+            active: vec![entry("a", "first"), entry("a", "second")],
+            ..Default::default()
+        };
+        assert!(j.remove_plot("a"));
+        let groups: Vec<&str> = j.active.iter().map(|e| e.group.as_str()).collect();
+        assert_eq!(groups, ["second"]);
+    }
+
+    /// `Journal::RemovePlot` (0x006EF5E0): the resref is found exactly (0x006EBA40), so one in another case is not removed
+    /// and the answer is false.
+    #[test]
+    fn remove_plot_0x006ef5e0_matches_the_resref_exactly() {
+        let mut j = Journal {
+            active: vec![entry("Quest", "")],
+            completed: vec![entry("QUEST", "")],
+            ..Default::default()
+        };
+        assert!(!j.remove_plot("quest"));
+        assert_eq!(resrefs(&j.active), ["Quest"]);
+        assert_eq!(resrefs(&j.completed), ["QUEST"]);
+    }
+
+    /// `Journal::RemovePlot` (0x006EF5E0) removes by `Core::VectorRemoveValue` (0x004E9640, `std::remove` then erase): the
+    /// entries left keep their order.
+    #[test]
+    fn remove_plot_0x006ef5e0_keeps_the_order_of_the_rest() {
+        let mut j = Journal {
+            active: vec![entry("a", ""), entry("b", ""), entry("c", ""), entry("d", "")],
+            ..Default::default()
+        };
+        assert!(j.remove_plot("b"));
+        assert_eq!(resrefs(&j.active), ["a", "c", "d"]);
+    }
+
+    /// `Journal::RemovePlot` (0x006EF5E0): false (the byte at [ESP+0x13] left 0) when no list holds the resref, and every
+    /// list unchanged.
+    #[test]
+    fn remove_plot_0x006ef5e0_answers_false_and_changes_nothing_when_absent() {
+        let mut j = Journal {
+            active: vec![entry("a", "")],
+            completed: vec![entry("b", "")],
+            bare: vec![entry("c", "")],
+            ..Default::default()
+        };
+        let before = (j.active.clone(), j.completed.clone(), j.bare.clone());
+        assert!(!j.remove_plot("z"));
+        assert_eq!((j.active, j.completed, j.bare), before);
+    }
+
+    /// `Journal::RemovePlot` (0x006EF5E0) writes no active plot: removing the marked plot leaves the mark as it was.
+    #[test]
+    fn remove_plot_0x006ef5e0_leaves_the_marked_plot() {
+        let mut j = Journal {
+            active: vec![entry("a", ""), entry("b", "")],
+            ..Default::default()
+        };
+        j.set_active_plot("a");
+        assert!(j.remove_plot("a"));
+        assert_eq!(j.marked, "a");
+    }
+
     /// A part held back is filed into the journal when its quest is, and the first quest listed is the marked one
     /// (UpdateEntry's new-entry branch 0x006F5040, AddEntry 0x006F1CF0).
     #[test]
