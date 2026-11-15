@@ -726,42 +726,40 @@ impl Functions<'_> {
                 // for a kind of 0), and no later call makes another for a creature: the kind mask it gives (+0x10) is that of
                 // the first row, whatever the creature becomes after, and a creature whose first row has no kind has no base
                 // and no test (0x00674CF6: the base's virtual 0x60 answers none).
-                if let Some(c) = self.world.get_mut(o).filter(|o| o.kind == ObjectType::Creature) {
-                    c.creature.first_appearance.get_or_insert(c.appearance);
-                }
-                // The row the model would take: a loaded model whose kind bits do not overlap the new row's is left as it is
-                // (0x00674C80: SetAppearance only where `(model +0x10) & GetModelKind(copy)` is nonzero).
-                let target = if id == -1 {
-                    self.world.get(o).and_then(|c| c.creature.original_appearance)
-                } else {
-                    Some(row)
+                let Some(c) = self.world.get_mut(o).filter(|o| o.kind == ObjectType::Creature) else {
+                    return Ok(()); // GetCreatureById 0x005D58C0 at 0x00674D20
                 };
-                if let (Some(c), Some(target)) = (self.world.get(o).filter(|o| o.kind == ObjectType::Creature), target)
-                    && target != c.appearance
-                    && let Some(first) = c.creature.first_appearance
-                    && !self
-                        .data
-                        .and_then(|d| d.model_takes_appearance(first, target))
-                        .unwrap_or(true)
+                let first = *c.creature.first_appearance.get_or_insert(c.appearance);
+                // `SetOriginalType` (0x00747B40 at 0x00674D4E) comes first, before the row's compare and the model's test, so
+                // the original is kept even where the row is the same or the model refuses it.
+                let original = c.creature.original_appearance.get_or_insert(c.appearance);
+                if as_original && id > 0 {
+                    *original = row;
+                }
+                let original = *original;
+                // 0x00674D57: the popped value's low 16 bits against the row (+0x58); -1's 0xFFFF is no row, so -1 goes on
+                // even where the original is the row already.
+                if id > 0 && row == c.appearance {
+                    return Ok(());
+                }
+                let before = c.appearance;
+                // The copy's row (0x00674D9F for -1, the original +0x5A; 0x00674DA7 for a row).
+                let target = if id == -1 { original } else { row };
+                // A loaded model whose kind bits do not overlap the copy's (0x00674DF6 to 0x00674E04: `(base +0x10) &
+                // GetModelKind(copy)` zero) is left as it is, the creature's row too.
+                if !self
+                    .data
+                    .and_then(|d| d.model_takes_appearance(first, target))
+                    .unwrap_or(true)
                 {
                     return Ok(());
                 }
-                if let Some(c) = self.world.get_mut(o).filter(|o| o.kind == ObjectType::Creature) {
-                    let original = c.creature.original_appearance.get_or_insert(c.appearance);
-                    if as_original && id > 0 {
-                        *original = row;
-                    }
-                    let original = *original;
-                    if id > 0 && row == c.appearance {
-                        return Ok(());
-                    }
-                    let before = c.appearance;
-                    c.appearance = if id == -1 { original } else { row };
-                    let changed = c.appearance != before;
-                    // `SetAppearance` (CALL 0x006C1400 at 0x00674E1B, unforced): a changed row has the modal check, the
-                    // stuck projectiles' removal and the visuals stopped, then the model built again with the change.
-                    crate::items::equipment::set_appearance(self, o, changed); // CALL at 0x00674E1B
+                if let Some(c) = self.world.get_mut(o) {
+                    c.appearance = target;
                 }
+                // `SetAppearance` (CALL 0x006C1400 at 0x00674E1B, unforced): a changed row has the modal check, the
+                // stuck projectiles' removal and the visuals stopped, then the model built again with the change.
+                crate::items::equipment::set_appearance(self, o, target != before); // CALL at 0x00674E1B
             }
             // IsMoving 0x00666550: handler (DAOLib dev/script_commands)
             IS_MOVING => {

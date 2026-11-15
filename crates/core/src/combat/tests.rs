@@ -8281,3 +8281,223 @@ fn switch_weapon_set_0x0065ccc0_pushes_nothing() {
         );
     }
 }
+
+/// Fixture: apr_base rows by their ModelType for SetAppearanceType's kind test: a humanoid (mask 15 as a first model, kind 8),
+/// another humanoid, a bear (mask 1, kind 1) and a row of a kind no humanoid model takes (16).
+const APR_HUMANOID: i32 = 3;
+const APR_OTHER_HUMANOID: i32 = 4;
+const APR_BEAR: i32 = 50;
+const APR_UNFIT: i32 = 60;
+
+/// The animation base's kind mask (+0x10) by the first row against `GetModelKind` (0x007490D0) of the new one; a first row of
+/// no kind (0) has no base and no test (`AnimBase::Create` 0x00A61770).
+struct ModelKinds;
+
+impl crate::world::game::Data for ModelKinds {
+    fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+        None
+    }
+    fn model_takes_appearance(&self, first: i32, new: i32) -> Option<bool> {
+        let mask = |row| match row {
+            0 => 0,
+            APR_BEAR => 1,
+            _ => 15,
+        };
+        let kind = |row| match row {
+            APR_BEAR => 1,
+            APR_UNFIT => 16,
+            _ => 8,
+        };
+        (mask(first) != 0).then(|| kind(new) & mask(first) != 0)
+    }
+    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+        None
+    }
+    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+        None
+    }
+}
+
+/// SetAppearanceType(object, row, bSetAsOriginal) with the kinds above; what it left on the stack.
+fn set_appearance_type(w: &mut World, object: u32, row: i32, as_original: i32) -> Vec<Value> {
+    let ops = vec![
+        Op::Const(I(as_original)),
+        Op::Const(I(row)),
+        Op::Const(O(object)),
+        Op::Action {
+            command: SET_APPEARANCE_TYPE,
+            args: 3,
+        },
+        Op::Retn,
+    ];
+    let script = Arc::new(Script::assemble("test", ops));
+    let mut machine = Machine::default();
+    machine.caller = object;
+    let mut f = Functions::new(w);
+    f.data = Some(&ModelKinds);
+    machine.run(&script, &mut f).unwrap();
+    machine.stack().to_vec()
+}
+
+/// A creature first made with `row`.
+fn creature_of_row(w: &mut World, row: i32) -> u32 {
+    let c = creature(w);
+    w.get_mut(c).unwrap().appearance = row;
+    c
+}
+
+fn row_of(w: &World, c: u32) -> i32 {
+    w.get(c).unwrap().appearance
+}
+
+/// 0x00674D05 to 0x00674D0F: only -1 or a row above 0 goes on; 0 and -2 change neither the row nor, with bSetAsOriginal, the
+/// original.
+#[test]
+fn set_appearance_type_0x00674c80_ignores_a_row_of_zero_or_below_but_minus_one() {
+    let mut w = World::default();
+    let c = creature_of_row(&mut w, APR_HUMANOID);
+    set_appearance_type(&mut w, c, APR_OTHER_HUMANOID, 0);
+    for row in [0, -2] {
+        set_appearance_type(&mut w, c, row, 1);
+        assert_eq!(row_of(&w, c), APR_OTHER_HUMANOID, "{row}");
+    }
+    set_appearance_type(&mut w, c, -1, 0);
+    assert_eq!(row_of(&w, c), APR_HUMANOID);
+}
+
+/// GetCreatureById (0x005D58C0 at 0x00674D20): anything not a creature is left as it is, nothing pushed, the script going on.
+#[test]
+fn set_appearance_type_0x00674c80_skips_an_object_not_a_creature() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let area = w.get(c).unwrap().area;
+    let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+    w.get_mut(p).unwrap().appearance = 3;
+    assert!(set_appearance_type(&mut w, p, 5, 1).is_empty());
+    assert_eq!(row_of(&w, p), 3);
+    assert!(set_appearance_type(&mut w, OBJECT_INVALID, 5, 0).is_empty());
+    assert!(set_appearance_type(&mut w, c, APR_OTHER_HUMANOID, 0).is_empty());
+}
+
+/// SetOriginalType (0x00747B40 at 0x00674D4E): a row with bSetAsOriginal is the original a later -1 goes back to.
+#[test]
+fn set_appearance_type_0x00674c80_a_row_set_as_original_is_where_minus_one_returns() {
+    let mut w = World::default();
+    let c = creature_of_row(&mut w, APR_HUMANOID);
+    set_appearance_type(&mut w, c, APR_OTHER_HUMANOID, 1);
+    assert_eq!(row_of(&w, c), APR_OTHER_HUMANOID);
+    set_appearance_type(&mut w, c, APR_BEAR, 0);
+    set_appearance_type(&mut w, c, -1, 0);
+    assert_eq!(row_of(&w, c), APR_OTHER_HUMANOID);
+}
+
+/// SetOriginalType (0x00674D4E) comes before the row's compare (0x00674D57): the row the creature has, set as original,
+/// changes nothing else but becomes the original.
+#[test]
+fn set_appearance_type_0x00674c80_the_same_row_set_as_original_is_kept_as_original() {
+    let mut w = World::default();
+    let c = creature_of_row(&mut w, APR_HUMANOID);
+    set_appearance_type(&mut w, c, APR_OTHER_HUMANOID, 0);
+    set_appearance_type(&mut w, c, APR_OTHER_HUMANOID, 1);
+    assert_eq!(row_of(&w, c), APR_OTHER_HUMANOID);
+    set_appearance_type(&mut w, c, APR_BEAR, 0);
+    set_appearance_type(&mut w, c, -1, 0);
+    assert_eq!(row_of(&w, c), APR_OTHER_HUMANOID);
+}
+
+/// SetOriginalType (0x00674D4E) comes before the model's kind test (0x00674E02): a row the model refuses is not taken, but
+/// with bSetAsOriginal it is the original all the same.
+#[test]
+fn set_appearance_type_0x00674c80_a_refused_row_set_as_original_is_still_the_original() {
+    let mut w = World::default();
+    let c = creature_of_row(&mut w, APR_HUMANOID);
+    set_appearance_type(&mut w, c, APR_UNFIT, 1);
+    assert_eq!(row_of(&w, c), APR_HUMANOID);
+    assert_eq!(w.get(c).unwrap().creature.original_appearance, Some(APR_UNFIT));
+}
+
+/// 0x00674D57: the row the creature has already returns before SetAppearance (0x006C1400), whose LOD class 1 is not given.
+#[test]
+fn set_appearance_type_0x00674c80_the_row_it_has_changes_nothing() {
+    let mut w = World::default();
+    let c = creature_of_row(&mut w, APR_HUMANOID);
+    w.get_mut(c).unwrap().lod_class = crate::world::LOD_CLASS_PARTY;
+    set_appearance_type(&mut w, c, APR_HUMANOID, 0);
+    assert_eq!(row_of(&w, c), APR_HUMANOID);
+    assert_eq!(w.get(c).unwrap().lod_class, crate::world::LOD_CLASS_PARTY);
+}
+
+/// The compare (MOVZX/CMP word at 0x00674D57) and SizeFromAprBase (0x00748A40) take the low 16 bits: 65536 + r is row r, and
+/// 65536 + the row it has is the same row.
+#[test]
+fn set_appearance_type_0x00674c80_takes_the_low_16_bits_of_the_row() {
+    let mut w = World::default();
+    let c = creature_of_row(&mut w, APR_HUMANOID);
+    set_appearance_type(&mut w, c, 65536 + APR_OTHER_HUMANOID, 0);
+    assert_eq!(row_of(&w, c), APR_OTHER_HUMANOID);
+    w.get_mut(c).unwrap().lod_class = crate::world::LOD_CLASS_PARTY;
+    set_appearance_type(&mut w, c, 65536 + APR_OTHER_HUMANOID, 0);
+    assert_eq!(w.get(c).unwrap().lod_class, crate::world::LOD_CLASS_PARTY);
+}
+
+/// -1 (0x00674D9A): the copy takes the original row (+0x5A), the row the creature was made with where none was set.
+#[test]
+fn set_appearance_type_0x00674c80_minus_one_goes_back_to_the_original() {
+    let mut w = World::default();
+    let c = creature_of_row(&mut w, APR_HUMANOID);
+    set_appearance_type(&mut w, c, APR_BEAR, 0);
+    assert_eq!(row_of(&w, c), APR_BEAR);
+    set_appearance_type(&mut w, c, -1, 0);
+    assert_eq!(row_of(&w, c), APR_HUMANOID);
+}
+
+/// 0x00674DF6 to 0x00674E04: a row whose kind does not overlap the first model's mask is refused, the row kept.
+#[test]
+fn set_appearance_type_0x00674c80_a_row_the_first_model_cannot_take_is_refused() {
+    let mut w = World::default();
+    let c = creature_of_row(&mut w, APR_HUMANOID);
+    w.get_mut(c).unwrap().lod_class = crate::world::LOD_CLASS_PARTY;
+    set_appearance_type(&mut w, c, APR_UNFIT, 0);
+    assert_eq!(row_of(&w, c), APR_HUMANOID);
+    assert_eq!(
+        w.get(c).unwrap().lod_class,
+        crate::world::LOD_CLASS_PARTY,
+        "no SetAppearance"
+    );
+}
+
+/// The mask is the first model's (+0x10, the constructors alone write it): a humanoid that became a bear can take a
+/// humanoid's row again, which a bear's mask would refuse.
+#[test]
+fn set_appearance_type_0x00674c80_tests_against_the_first_models_kinds() {
+    let mut w = World::default();
+    let c = creature_of_row(&mut w, APR_HUMANOID);
+    set_appearance_type(&mut w, c, APR_BEAR, 0);
+    set_appearance_type(&mut w, c, APR_OTHER_HUMANOID, 0);
+    assert_eq!(row_of(&w, c), APR_OTHER_HUMANOID);
+}
+
+/// 0x00674DEB: a creature whose first row has no kind has no animation base, so no test: any row is taken.
+#[test]
+fn set_appearance_type_0x00674c80_a_creature_with_no_base_takes_any_row() {
+    let mut w = World::default();
+    let c = creature_of_row(&mut w, 0);
+    set_appearance_type(&mut w, c, APR_UNFIT, 0);
+    assert_eq!(row_of(&w, c), APR_UNFIT);
+}
+
+/// A row taken goes through SetAppearance (0x006C1400 at 0x00674E1B), which files the creature under LOD class 1; -1 with the
+/// original already the row is no 0xFFFF row (0x00674D57), so it reaches SetAppearance too, unchanged.
+#[test]
+fn set_appearance_type_0x00674c80_a_taken_row_and_minus_one_call_set_appearance() {
+    let mut w = World::default();
+    let c = creature_of_row(&mut w, APR_HUMANOID);
+    w.get_mut(c).unwrap().lod_class = crate::world::LOD_CLASS_PARTY;
+    set_appearance_type(&mut w, c, APR_OTHER_HUMANOID, 0);
+    assert_eq!(w.get(c).unwrap().lod_class, crate::world::LOD_CLASS_LEFT);
+    set_appearance_type(&mut w, c, -1, 0);
+    w.get_mut(c).unwrap().lod_class = crate::world::LOD_CLASS_PARTY;
+    set_appearance_type(&mut w, c, -1, 0);
+    assert_eq!(row_of(&w, c), APR_HUMANOID);
+    assert_eq!(w.get(c).unwrap().lod_class, crate::world::LOD_CLASS_LEFT);
+}
