@@ -970,11 +970,18 @@ mod tests {
         found.remove(0).2
     }
 
-    /// A projectile flying along +x whose second frame's sweep passes through `struck` (`SweepCollision` 0x007E8C10 raises
-    /// the impact with that hit list): (world, projectile, receiver, the events it raised).
+    /// A frame in which the sweep passes through nothing.
+    fn clear_frame(world: &mut World) {
+        frame(world, &mut |_, _, _| None, &mut |_, _, _, _| Vec::new());
+    }
+
+    /// A projectile flying along +x, launched and flown one clear step, whose next step's sweep passes through `struck`
+    /// (`SweepCollision` 0x007E8C10 raises the impact with that hit list): (world, projectile, receiver, the events it
+    /// raised).
     fn swept(struck: &[u32]) -> (World, u32, u32, Vec<(u32, f64, EventData)>) {
         let (mut world, id, receiver, _) = sweep_world(sweeping(false, true, 0.0), false);
-        launch(&mut world);
+        clear_frame(&mut world);
+        clear_frame(&mut world);
         frame(&mut world, &mut |_, _, _| None, &mut |_, _, _, _| struck.to_vec());
         let found = raised(&mut world, id);
         (world, id, receiver, found)
@@ -1036,21 +1043,27 @@ mod tests {
             (e.locations[0].area, e.locations[0].position),
             (area, Vec3::new(1.0, 2.0, 3.0))
         );
-        // A sweep's: where the step took it, not where it was made.
-        let (world, id, _, e) = swept_impact(&[40]);
-        let (at, _) = flown_projectile(&world, id);
-        assert_ne!(at, Vec3::ZERO);
-        assert_eq!(e.locations[0].position, at);
+        // A sweep's: where it is as the sweep raises it (`RaiseImpact` at 0x007E900D), before `UpdateFlying` moves it on
+        // (`SetPosition` 0x007E94BA): the place its step began, not where it was made or where the step ends.
+        let (mut world, id, _, _) = sweep_world(sweeping(false, true, 0.0), false);
+        clear_frame(&mut world);
+        clear_frame(&mut world);
+        let (before, _) = flown_projectile(&world, id);
+        assert_ne!(before, Vec3::ZERO);
+        frame(&mut world, &mut |_, _, _| None, &mut |_, _, _, _| vec![40]);
+        let (after, _) = flown_projectile(&world, id);
+        assert_ne!(after, before);
+        let found = raised(&mut world, id);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].2.locations[0].position, before);
     }
 
     /// 0x007E87C0: location 1 is the Y axis of the model's rotation (`GetModelRotation` 0x007E6D80, `GetYAxis`
     /// 0x004CBD30, at 0x007E889E): the way it flies, +x here.
     #[test]
     fn raise_attack_impact_0x007e87c0_location_1_is_the_flights_heading() {
-        let (world, id, _, e) = swept_impact(&[40]);
-        let (_, p) = flown_projectile(&world, id);
+        let (_, _, _, e) = swept_impact(&[40]);
         let heading = e.locations[1].orientation.expect("an orientation");
-        assert_eq!(heading, p.flying.heading());
         assert!((heading - Vec3::new(1.0, 0.0, 0.0)).length() < 1e-5, "{heading:?}");
     }
 
@@ -1105,7 +1118,7 @@ mod tests {
         assert!(raised(&mut world, id).is_empty());
         let (mut world, id, receiver, _) = sweep_world(sweeping(false, true, 0.0), false);
         world.destroy(receiver);
-        launch(&mut world);
+        clear_frame(&mut world);
         frame(&mut world, &mut |_, _, _| None, &mut |_, _, _, _| vec![40]);
         assert!(raised(&mut world, id).is_empty());
     }
