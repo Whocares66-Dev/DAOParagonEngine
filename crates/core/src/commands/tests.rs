@@ -549,6 +549,74 @@ fn get_command_by_index_0x0073c6d0_past_the_end_is_null() {
     }
 }
 
+/// The waits of these seconds queued on a fresh creature, in order.
+fn queued_waits(w: &mut World, seconds: &[f32]) -> u32 {
+    let c = creature(w);
+    for &s in seconds {
+        let wait = call(w, c, COMMAND_WAIT, &[F(s)]).remove(0);
+        add(w, c, &wait);
+    }
+    c
+}
+
+/// The seconds of the waits left in the creature's queue, front first.
+fn queue_seconds(w: &World, c: u32) -> Vec<f32> {
+    w.get(c).unwrap().commands.iter().map(|q| q.floats[0]).collect()
+}
+
+/// `CCObject::ForScript_RemoveCommandByIndex` (0x0073CA90) walks the queue at +0x2CC alone (`ADD ESI, 0x2cc`, 0x0073caa4):
+/// index 0 takes out the front of what waits, and the command under way (+0x2DC) stays.
+#[test]
+fn for_script_remove_command_by_index_0x0073ca90_index_0_is_the_queue_front_not_the_current() {
+    let mut w = World::default();
+    let c = queued_waits(&mut w, &[1.0, 2.0, 3.0]);
+    w.start_next(c);
+    call(&mut w, c, REMOVE_COMMAND_BY_INDEX, &[O(c), I(0)]);
+    assert_eq!(queue_seconds(&w, c), [3.0]);
+    assert_eq!(
+        w.get(c).unwrap().current.as_ref().map(|q| q.floats.clone()),
+        Some(vec![1.0])
+    );
+}
+
+/// RemoveCommandByIndex (0x0073CA90): only the n-th entry is erased (0x0073caf6), the ones before and after it keep their order.
+#[test]
+fn for_script_remove_command_by_index_0x0073ca90_erases_only_the_nth_keeping_order() {
+    let mut w = World::default();
+    let c = queued_waits(&mut w, &[1.0, 2.0, 3.0, 4.0]);
+    call(&mut w, c, REMOVE_COMMAND_BY_INDEX, &[O(c), I(2)]);
+    assert_eq!(queue_seconds(&w, c), [1.0, 2.0, 4.0]);
+    call(&mut w, c, REMOVE_COMMAND_BY_INDEX, &[O(c), I(1)]);
+    assert_eq!(queue_seconds(&w, c), [1.0, 4.0]);
+}
+
+/// RemoveCommandByIndex (0x0073CA90): the list running out before the index (0x0073cadf falling through to the return at
+/// 0x0073cae7) or an empty queue (0x0073cabc) removes nothing.
+#[test]
+fn for_script_remove_command_by_index_0x0073ca90_past_the_end_removes_nothing() {
+    let mut w = World::default();
+    let empty = queued_waits(&mut w, &[]);
+    call(&mut w, empty, REMOVE_COMMAND_BY_INDEX, &[O(empty), I(0)]);
+    assert!(w.get(empty).unwrap().commands.is_empty());
+    let c = queued_waits(&mut w, &[1.0, 2.0]);
+    for i in [2, 3] {
+        call(&mut w, c, REMOVE_COMMAND_BY_INDEX, &[O(c), I(i)]);
+        assert_eq!(queue_seconds(&w, c), [1.0, 2.0], "index {i}");
+    }
+}
+
+/// RemoveCommandByIndex (0x0073CA90): the command goes back to its pool (`CommandPool::Release` 0x0066DE30, which only
+/// frees its data through `Command::FreeData` 0x00742060), so no completion is raised for it.
+#[test]
+fn for_script_remove_command_by_index_0x0073ca90_ends_the_command_silently() {
+    let mut w = World::default();
+    let c = queued_waits(&mut w, &[1.0, 2.0]);
+    completions(&mut w);
+    call(&mut w, c, REMOVE_COMMAND_BY_INDEX, &[O(c), I(0)]);
+    assert_eq!(queue_seconds(&w, c), [2.0]);
+    assert!(completions(&mut w).is_empty());
+}
+
 #[test]
 fn set_command_int_changes_nothing_set_command_float_returns_it() {
     let mut w = World::default();
