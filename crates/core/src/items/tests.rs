@@ -4066,6 +4066,26 @@ fn equipment_on_item_added_0x00797d10_an_item_without_ammo_makes_none() {
     assert_eq!(in_slot(f.world, c, SLOT_RANGEDAMMO, 0), None);
 }
 
+/// `SlotItemIteratorImpl::Key` (0x007F4E70): the key of a stored item is its own slot (the map entry's, 0x00764440, into
+/// +8 at 0x007F4E8B), so a switch puts each item of the new set back where it was stored: of two longswords, the one
+/// stored in the off hand comes back to the off hand, not into the main hand, the first slot it fits.
+#[test]
+fn slot_item_iterator_key_0x007f4e70_a_stored_item_comes_back_to_its_own_slot() {
+    let data = Tables::new();
+    let (mut w, c) = rigged(&data);
+    // A longsword fits both hands (EquippableSlots 3): stored in the off hand, it must come back to the off hand.
+    let main = made(&mut w, LONGSWORD);
+    let off = made(&mut w, LONGSWORD);
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    assert!(f.equip(c, main, SLOT_MAIN, 1));
+    assert!(f.equip(c, off, SLOT_OFFHAND, 1));
+    f.switch_weapon_set(c, 1);
+    let o = f.world.get(c).unwrap();
+    assert_eq!(o.equipped.get(&SLOT_MAIN), Some(&main));
+    assert_eq!(o.equipped.get(&SLOT_OFFHAND), Some(&off));
+}
+
 /// Fixture: `Tables::new`'s base items: a longsword (main or off hand), a greatsword (EquippableSlots 1, two-handed), a kite
 /// shield (off hand) and light boots (slot 6).
 const LONGSWORD: i32 = 2;
