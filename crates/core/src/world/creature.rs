@@ -8284,6 +8284,92 @@ mod hands {
         (w, c)
     }
 
+    /// A creature as `CCCreature::InitMembers` (0x006B4070) makes it, its combat data fresh from `CCCombatData::CCCombatData`
+    /// (0x007C37A0): nothing set on it.
+    fn made() -> (World, u32) {
+        let mut w = World::default();
+        let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
+        (w, c)
+    }
+
+    /// `CCCombatData::CCCombatData` (0x007C37A0): the combat state +0 is 0 (0x007C37F9), so a new creature is not in combat.
+    #[test]
+    fn combat_data_0x007c37a0_starts_out_of_combat() {
+        let (mut w, c) = made();
+        assert!(!crate::approach::is_in_combat(&w, c));
+        assert_eq!(call(&mut w, c, crate::vm::commands::GET_COMBAT_STATE, &[O(c)]), [I(0)]);
+    }
+
+    /// `CCCombatData::CCCombatData` (0x007C37A0): the attack target +4 is -1 (0x007C37FB), none.
+    #[test]
+    fn combat_data_0x007c37a0_starts_with_no_attack_target() {
+        let (w, c) = made();
+        assert_eq!(w.get(c).unwrap().creature.attack_target, None);
+    }
+
+    /// `CCCombatData::CCCombatData` (0x007C37A0): both drawn bytes +8 and +9 are 0 (0x007C3802, 0x007C3805), so neither
+    /// hand is drawn and GetWeaponsUnsheathedStatus answers 0.
+    #[test]
+    fn combat_data_0x007c37a0_starts_with_both_hands_sheathed() {
+        let (mut w, c) = made();
+        let o = w.get(c).unwrap();
+        assert!(!hand_drawn(o, true) && !hand_drawn(o, false));
+        assert!(!weapons_drawn(o));
+        assert_eq!(call(&mut w, c, GET_WEAPONS_UNSHEATHED_STATUS, &[O(c)]), [I(0)]);
+    }
+
+    /// `CCCombatData::CCCombatData` (0x007C37A0): the template WeaponsDrawn byte +0xA is 0 (0x007C3808), so out of combat
+    /// a new creature's movement mode (`GetMovementMode` 0x00745250) is 2, sheathe.
+    #[test]
+    fn combat_data_0x007c37a0_starts_with_the_template_sheathed() {
+        let (w, c) = made();
+        assert_eq!(crate::drive::creature_movement_mode(&w, c), 2);
+    }
+
+    /// `CCCombatData::CCCombatData` (0x007C37A0): the weapon set record +0x1C is `s_weaponSetNone`, -1 (CombatTreeSetRecord's
+    /// constructor 0x006A4450, the store at 0x006A44A7): `WeaponsDrawn` (0x007C34C0) reads it as the none record, drawn by
+    /// the main hand alone, where WS or DW (1, 3) would need both.
+    #[test]
+    fn combat_data_0x007c37a0_starts_with_the_none_weapon_set_record() {
+        let (mut w, c) = made();
+        let o = w.get_mut(c).unwrap();
+        set_weapons_drawn(o, true, DrawnHand::Main);
+        assert!(weapons_drawn(o));
+        for both in [1, 3] {
+            let (mut w, c) = made();
+            let o = w.get_mut(c).unwrap();
+            set_weapon_set_record(o, both);
+            set_weapons_drawn(o, true, DrawnHand::Main);
+            assert!(!weapons_drawn(o), "{both}");
+        }
+    }
+
+    /// `CCCombatData::CCCombatData` (0x007C37A0): the weapon style +0x5C is 0, none (0x007C3811).
+    #[test]
+    fn combat_data_0x007c37a0_starts_with_no_weapon_style() {
+        let (mut w, c) = made();
+        assert_eq!(weapon_style(w.get(c).unwrap()), 0);
+        assert_eq!(call(&mut w, c, crate::vm::commands::GET_WEAPON_STYLE, &[O(c)]), [I(0)]);
+    }
+
+    /// `CCCombatData::CCCombatData` (0x007C37A0): the aim loop time +0x60 and the attack time +0x64 are 0 (0x007C380E,
+    /// 0x007C3814): no time the scripts asked for, so a swing plays its clip at its own length.
+    #[test]
+    fn combat_data_0x007c37a0_starts_with_no_attack_or_aim_time() {
+        let (w, c) = made();
+        let a = &w.get(c).unwrap().creature.attack;
+        assert_eq!((a.duration, a.aim_loop), (None, None));
+        let t = crate::combat::attack::swing_timing(a.duration, Some(1.0), 1.5);
+        assert_eq!(t.speed, 1.0);
+    }
+
+    /// `CCCombatData::CCCombatData` (0x007C37A0): the kept impact effects +0x68 start empty (the vector at 0x007C37EB).
+    #[test]
+    fn combat_data_0x007c37a0_keeps_no_impact_effects() {
+        let (w, c) = made();
+        assert!(w.get(c).unwrap().creature.attack.effects.is_empty());
+    }
+
     /// A sword and shield (WS) is drawn for the scripts only once both hands are: its draw clip raises the left hand's event
     /// (EquipL, 0.30 s) before the right's (EquipR, 0.63 s), and GetWeaponsUnsheathedStatus answers 1 after the second
     /// (`WeaponsDrawn` 0x007C34C0). A one-hander is drawn with the main hand alone.

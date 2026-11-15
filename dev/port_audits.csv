@@ -2190,6 +2190,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0079C390,CreatureProperty::SetLimitsFromRow,same,False,,by-hand-1114,0.0,0.0
 0x0079C490,CreaturePropertyDepletable::SetMinimumCurrent,changed,False,,b7-1115-065520-49640,0.25,0.8
 0x0079C4A0,CreaturePropertyDepletable::AddCurrent,changed,False,,b1-1115-044119-49640,0.24,1.2
+0x0079C4D0,CreaturePropertyDepletable::SetRegenerationParameter,changed,False,,b3-1115-073751-49640,0.37,1.9
 0x0079C5B0,DerivedFunctionality::Evaluate,same,False,,by-hand-1114,0.0,0.0
 0x0079C6B0,CreaturePropertySimple::SetBase,changed,False,,b1-1115-044119-49640,0.62,2.3
 0x0079C6D0,CreaturePropertySimple::GetTotal,changed,True,,b1-1115-044119-49640,1.43,3.6
@@ -2378,6 +2379,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x007C3600,CCCombatData::SetWeaponSetRecord,changed,True,,b5-1114-175528-32464,1.27,2.5
 0x007C3680,CCCombatData::RangedSightOffset,changed,False,,b8-1114-163553-32464,0.53,1.5
 0x007C36E0,CCCombatData::FindImpactEffect,changed,False,,b8-1114-163553-32464,0.41,1.3
+0x007C37A0,CCCombatData::CCCombatData,changed,False,,b3-1115-073751-49640,0.85,2.8
 0x007C3840,CCCombatData::StoreImpactEffect,changed,False,,b8-1114-163553-32464,0.29,1.5
 0x007C4370,CCWayPoint::UpdateMapNoteList,changed,True,,b11-1114-213817-44076,1.57,4.0
 0x007C4520,CCWayPoint::Load,changed,False,,b11-1114-214819-44076,0.92,2.2
