@@ -39,6 +39,9 @@ pub(super) const OBJECTS: u8 = 0x43;
 /// The type bytes of an item property's handle and a player's (ENGINE_STRUCTURE_4 and 5).
 pub(super) const ITEM_PROPERTY: u8 = 0x14;
 pub(super) const PLAYER: u8 = 0x15;
+/// The player handle GetLocalPlayer (0x00656EF0) pushes for an object with no variable table, or none found: the 32-bit
+/// -1 of `OR ESI, 0xffffffff` at 0x00656FE6.
+pub(super) const NO_TABLE_PLAYER: u64 = u32::MAX as u64;
 
 /// The radius of the movement path `ISLOCATIONSAFE` (0x0065AF40) builds, `MovementPath::SetRadius(0.5, -1)`: a literal, no
 /// creature's PerSpace (the script command has no object).
@@ -1197,13 +1200,31 @@ impl Functions<'_> {
             GET_LOCAL_PLAYER | GET_LOCAL_ITEM_PROPERTY => {
                 let o = m.pop_object()?;
                 let name = m.pop_string()?;
-                let locals = self.world.get(o).map(|o| &o.locals);
-                let (kept, kind) = if command == GET_LOCAL_PLAYER {
-                    (locals.and_then(|l| l.players.get(&*name)), PLAYER)
-                } else {
-                    (locals.and_then(|l| l.item_properties.get(&*name)), ITEM_PROPERTY)
-                };
-                m.push(kept.cloned().unwrap_or(Value::Engine(Engine { kind, id: 0 })));
+                if command == GET_LOCAL_PLAYER {
+                    // The table is the module's (+0x260, type byte 4), an area's (+0x394, type 3) or a CCObject's (+0x2E0,
+                    // its slot 0x18 non-null); with none (the party, a world map, a pin: the `JZ` at 0x00656FD5) or no
+                    // object found (0x00656FA1), the handle -1 is pushed as it is (0x00656FE6; type 5 is copied as given
+                    // by `CopyGameDefinedStructure` 0x00674AF0). A name not in the table answers 0 (0x007030BA).
+                    let v = match self.world.get(o).filter(|o| o.kind.has_script_state()) {
+                        None => Value::Engine(Engine {
+                            kind: PLAYER,
+                            id: NO_TABLE_PLAYER,
+                        }),
+                        Some(x) => x
+                            .locals
+                            .players
+                            .get(&*name)
+                            .cloned()
+                            .unwrap_or(Value::Engine(Engine { kind: PLAYER, id: 0 })),
+                    };
+                    m.push(v);
+                    return Ok(());
+                }
+                let kept = self.world.get(o).and_then(|o| o.locals.item_properties.get(&*name));
+                m.push(kept.cloned().unwrap_or(Value::Engine(Engine {
+                    kind: ITEM_PROPERTY,
+                    id: 0,
+                })));
             }
             // SetLocalPlayer 0x00657070: handler (DAOLib dev/script_commands)
             SET_LOCAL_PLAYER | SET_LOCAL_ITEM_PROPERTY => {
@@ -3584,5 +3605,140 @@ mod set_active_tests {
         w.set_active(c, false);
         w.set_active(c, true);
         assert_eq!(w.pictures.activity, [(c, false), (c, true)]);
+    }
+}
+
+/// `ScriptCommand::GETLOCALPLAYER` (0x00656EF0): the object's own variable table (the module's +0x260, an area's +0x394, a
+/// CCObject's +0x2E0) asked for a player by name (`ForScript_GetLocalPlayer` 0x007030A0); no table, or no object, the
+/// handle -1.
+#[cfg(test)]
+mod get_local_player_tests {
+    use super::{NO_TABLE_PLAYER, PLAYER};
+    use crate::math::Vec3;
+    use crate::script_commands::GET_LOCAL_PLAYER;
+    use crate::test_support::{call, creature, world};
+    use crate::vm::value::Engine;
+    use crate::{Functions, Machine, OBJECT_INVALID, ObjectType, Op, Script, Value, World};
+    use std::sync::Arc;
+
+    fn player(id: u64) -> Value {
+        Value::Engine(Engine { kind: PLAYER, id })
+    }
+
+    /// What GetLocalPlayer(o, name) pushes.
+    fn get_local_player(w: &mut World, o: u32, name: &str) -> Value {
+        let hero = w.hero();
+        let out = call(
+            w,
+            hero,
+            GET_LOCAL_PLAYER,
+            &[Value::Object(o), Value::String(Arc::from(name))],
+        );
+        match &out[..] {
+            [v] => v.clone(),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    fn put(w: &mut World, o: u32, name: &str, v: Value) {
+        w.get_mut(o).unwrap().locals.players.insert(name.to_owned(), v);
+    }
+
+    /// 0x00656FCE..0x00656FE0 then 0x007030B3: a CCObject's (a creature's, a placeable's) stored handle, its +0xC, comes
+    /// back as it was kept.
+    #[test]
+    fn get_local_player_reads_back_a_stored_handle() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        put(&mut w, c, "P", player(9));
+        put(&mut w, p, "P", player(12));
+        assert_eq!(get_local_player(&mut w, c, "P"), player(9));
+        assert_eq!(get_local_player(&mut w, p, "P"), player(12));
+    }
+
+    /// 0x00656FA6..0x00656FC6: the module (type byte 4) and an area (type byte 3) have tables of their own.
+    #[test]
+    fn get_local_player_reads_the_module_and_an_areas_own_tables() {
+        let (mut w, area) = world();
+        let module = w.module();
+        put(&mut w, module, "P", player(3));
+        put(&mut w, area, "P", player(4));
+        assert_eq!(get_local_player(&mut w, module, "P"), player(3));
+        assert_eq!(get_local_player(&mut w, area, "P"), player(4));
+    }
+
+    /// 0x007030BA: FindVariable(key, 6) finding nothing answers 0, the handle 0 pushed; an int of the same name is no
+    /// player variable.
+    #[test]
+    fn get_local_player_is_handle_0_for_a_name_not_set() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        put(&mut w, c, "P", player(9));
+        w.get_mut(c).unwrap().locals.ints.insert("N".to_owned(), 7);
+        assert_eq!(get_local_player(&mut w, c, "OTHER"), player(0));
+        assert_eq!(get_local_player(&mut w, c, "N"), player(0));
+    }
+
+    /// 0x00656FD5, 0x00656FE6: the party, a world map and a pin answer slot 0x18 with null and have no table: the handle
+    /// -1 (the 32-bit 0xFFFFFFFF), whatever Paragon holds under the name.
+    #[test]
+    fn get_local_player_is_minus_1_for_the_party_a_map_or_a_pin() {
+        let (mut w, _) = world();
+        assert_eq!(NO_TABLE_PLAYER, 0xFFFF_FFFF);
+        for kind in [ObjectType::Party, ObjectType::Map, ObjectType::MapPatch] {
+            let o = w.add(kind, "x", "x", OBJECT_INVALID, Vec3::ZERO);
+            put(&mut w, o, "P", player(9));
+            assert_eq!(get_local_player(&mut w, o, "P"), player(NO_TABLE_PLAYER), "{kind:?}");
+        }
+    }
+
+    /// 0x00656FA1: an id `GetGameObjectById` (0x005D5840) does not find gives the handle -1, not 0.
+    #[test]
+    fn get_local_player_is_minus_1_for_an_id_not_there() {
+        let (mut w, area) = world();
+        let gone = creature(&mut w, area, 0, Vec3::ZERO) + 1000;
+        assert_eq!(get_local_player(&mut w, gone, "P"), player(NO_TABLE_PLAYER));
+    }
+
+    /// 0x00656F3C, 0x00656F67, 0x00657020: the object is popped first, then the name, and one player is pushed, the
+    /// stack below left alone; with the name on top the object's pop fails and the call with it (0x00656F56).
+    #[test]
+    fn get_local_player_pops_the_object_then_the_name_and_pushes_one_player() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        put(&mut w, c, "P", player(9));
+        let run = |w: &mut World, top: Value, under: Value| {
+            let ops = vec![
+                Op::Const(Value::Int(5)),
+                Op::Const(under),
+                Op::Const(top),
+                Op::Action {
+                    command: GET_LOCAL_PLAYER,
+                    args: 2,
+                },
+                Op::Retn,
+            ];
+            let script = Arc::new(Script::assemble("test", ops));
+            let mut machine = Machine::default();
+            machine.caller = w.hero();
+            let ran = machine.run(&script, &mut Functions::new(w));
+            ran.map(|_| machine.stack().to_vec())
+        };
+        let name = || Value::String(Arc::from("P"));
+        let stack = run(&mut w, Value::Object(c), name()).unwrap();
+        assert_eq!(stack, [Value::Int(5), player(9)]);
+        assert!(run(&mut w, name(), Value::Object(c)).is_err());
+    }
+
+    /// The lookup runs in the found object's own table: a handle kept on one object is not another's.
+    #[test]
+    fn get_local_player_reads_only_the_objects_own_table() {
+        let (mut w, area) = world();
+        let a = creature(&mut w, area, 0, Vec3::ZERO);
+        let b = creature(&mut w, area, 0, Vec3::ZERO);
+        put(&mut w, a, "P", player(9));
+        assert_eq!(get_local_player(&mut w, b, "P"), player(0));
+        assert_eq!(get_local_player(&mut w, area, "P"), player(0));
     }
 }
