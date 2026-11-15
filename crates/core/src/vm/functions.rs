@@ -2614,8 +2614,8 @@ mod tests {
         assert_eq!(log, [format!("{module:x}"), "after".to_owned()]);
     }
 
-    /// RunScript (0x00A31E70) runs nothing for an empty name or one it cannot load, and its result is not read
-    /// (0x005FE874): the calling script goes on.
+    /// RunScript (0x00A31E70) runs nothing for an empty name (its `+0x14` length 0) or one `LoadScript` cannot load; the
+    /// call at 0x005FE86F is followed by the free flag's compare (0x005FE874), EAX overwritten, so the calling script goes on.
     #[test]
     fn module_run_event_script_with_no_script_goes_on() {
         let mut world = World::default();
