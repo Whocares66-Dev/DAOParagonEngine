@@ -58,7 +58,11 @@ pub(crate) fn sync(tree: Res<SharedTree>, mut world: ResMut<ScriptWorld>, instal
             ArmySlot {
                 id,
                 state: pa.states.get(&id).copied().unwrap_or(0),
-                health: pa.counts.get(&id).copied().unwrap_or(-1),
+                health: pa
+                    .counts
+                    .get(&id)
+                    .copied()
+                    .unwrap_or(paragon_core::ARMY_INFO_DEFAULT_COUNT),
                 updated: pa.updated.contains(&id),
                 cooldown_time: pa.cooldowns.get(&id).map_or(0.0, |c| c.remaining),
                 cooldown_percent: pa.cooldowns.get(&id).map_or(0.0, |c| c.percent),

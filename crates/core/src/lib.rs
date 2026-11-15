@@ -404,7 +404,7 @@ pub use world::objects::placeables::{
     placeable_update_turn, read_fields as placeable_read_fields, set_is_body_bag,
     update_ai_level as placeable_update_ai_level, use_points_of_model,
 };
-pub use world::objects::plot_actions::{USE_PLOT_ACTION, use_plot_action_event};
+pub use world::objects::plot_actions::{ARMY_INFO_DEFAULT_COUNT, USE_PLOT_ACTION, use_plot_action_event};
 pub use world::objects::shapes::in_cone_2d;
 pub use world::objects::{
     PLACEABLE_ACTION, PLACEABLE_STATE, PLACEABLE_STATE_BEFORE, PLACEABLE_TRANSITION, creature_get_height, get_height,
