@@ -3858,3 +3858,84 @@ fn on_mana_stamina_changed_0x006afb90_of_a_nan_current_raises_nothing() {
     Functions::new(&mut w).mana_changed(c, MANA_STAMINA, 10.0);
     assert!(depleted_creators(&mut w, c).is_empty());
 }
+
+/// The death-duration effects `o` holds.
+fn death_effects(w: &World, o: u32) -> usize {
+    w.get(o)
+        .unwrap()
+        .effects
+        .iter()
+        .filter(|e| e.duration_type == crate::effects::DURATION_DEATH)
+        .count()
+}
+
+/// `CCCreatureStats::NotifyPropertyChanged` (0x00719A00) returns at once with no creature behind the stats (stats+0x5C,
+/// `TEST ECX, ECX; JZ` at 0x00719A03): a placeable's property 8 falling from above 0 to 0 raises no MANA_STAM_DEPLETED,
+/// and its health written to 0 gets no death effect.
+#[test]
+fn notify_property_changed_0x00719a00_of_a_non_creature_notifies_nothing() {
+    use crate::world::properties::{BASE, CURRENT};
+    let (mut w, c) = mana_world(true);
+    let area = w.get(c).unwrap().area;
+    let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+    let props = &mut w.get_mut(p).unwrap().properties;
+    props.insert((MANA_STAMINA, BASE), 30.0);
+    props.insert((MANA_STAMINA, CURRENT), 0.0);
+    props.insert((HEALTH, BASE), 50.0);
+    props.insert((HEALTH, CURRENT), 50.0);
+    Functions::new(&mut w).mana_changed(p, MANA_STAMINA, 10.0);
+    assert!(depleted_creators(&mut w, p).is_empty());
+    Functions::new(&mut w).set_property(p, HEALTH, CURRENT, 0.0);
+    assert_eq!(death_effects(&w, p), 0);
+}
+
+/// `CCCreatureStats::NotifyPropertyChanged` (0x00719A00): property 7 goes to `OnHealthChanged` (0x006BC4B0) with the
+/// writer's flag (0x00719A25-0x00719A32). `SetCreatureProperty`'s flag 1 kills with a death effect; an update with flag 0
+/// takes the health to 0 without one.
+#[test]
+fn notify_property_changed_0x00719a00_hands_health_its_flag() {
+    use crate::world::properties::{BASE, CURRENT};
+    let mut w = World::default();
+    let c = creature(&mut w);
+    Functions::new(&mut w).set_property(c, HEALTH, BASE, 50.0);
+    Functions::new(&mut w).set_property(c, HEALTH, CURRENT, 50.0);
+    Functions::new(&mut w).update_property(c, HEALTH, CURRENT, -100.0);
+    assert!(w.creature_dead(c));
+    assert_eq!(death_effects(&w, c), 0);
+
+    let mut w = World::default();
+    let c = creature(&mut w);
+    Functions::new(&mut w).set_property(c, HEALTH, BASE, 50.0);
+    Functions::new(&mut w).set_property(c, HEALTH, CURRENT, 50.0);
+    Functions::new(&mut w).set_property(c, HEALTH, CURRENT, 0.0);
+    assert!(w.creature_dead(c));
+    assert_eq!(death_effects(&w, c), 1);
+}
+
+/// `CCCreatureStats::NotifyPropertyChanged` (0x00719A00): property 8 goes to `OnManaStaminaChanged` (0x006AFB90) with the old
+/// value (0x00719A10-0x00719A1D): an update taking a creature's current from above 0 to 0 raises MANA_STAM_DEPLETED once.
+#[test]
+fn notify_property_changed_0x00719a00_hands_mana_its_old_value() {
+    let (mut w, c) = mana_world(true);
+    set_mana(&mut w, c, 30.0);
+    assert!(depleted_creators(&mut w, c).is_empty());
+    Functions::new(&mut w).update_property(c, MANA_STAMINA, crate::world::properties::CURRENT, -30.0);
+    assert_eq!(depleted_creators(&mut w, c), [c]);
+}
+
+/// `CCCreatureStats::NotifyPropertyChanged` (0x00719A00): a property neither 7 nor 8 notifies nothing (`SUB EAX, 1; JNZ` at
+/// 0x00719A13): with the mana and health currents already at 0, a write of another property raises no MANA_STAM_DEPLETED
+/// and applies no death effect.
+#[test]
+fn notify_property_changed_0x00719a00_of_another_property_notifies_nothing() {
+    use crate::world::properties::{BASE, CURRENT};
+    let (mut w, c) = mana_world(true);
+    let props = &mut w.get_mut(c).unwrap().properties;
+    props.insert((MANA_STAMINA, CURRENT), 0.0);
+    props.insert((HEALTH, BASE), 50.0);
+    props.insert((HEALTH, CURRENT), 0.0);
+    Functions::new(&mut w).set_property(c, 1, BASE, 0.0);
+    Functions::new(&mut w).mana_changed(c, 1, 10.0);
+    assert!(depleted_creators(&mut w, c).is_empty());
+    assert_eq!(death_effects(&w, c), 0);
+}

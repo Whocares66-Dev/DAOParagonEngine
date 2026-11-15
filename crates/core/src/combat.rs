@@ -599,11 +599,16 @@ impl Functions<'_> {
     /// `CCCreature::OnManaStaminaChanged` (0x006AFB90, by `NotifyPropertyChanged` 0x00719A00 for property 8 only): the
     /// current was above 0 and is now at or below it, and the creature has EVENT_TYPE_MANA_STAM_DEPLETED (64, 0x40) enabled
     /// (`IsEventEnabled`): that event is queued through `AIMaster::AddEventDeltaTime` (0x0064ACE0), no delay, the creature its
-    /// creator and target. Nothing else; a total that falls through the engine link does not notify.
+    /// creator and target. Nothing else; a total that falls through the engine link does not notify. Only a creature's
+    /// stats notify: `NotifyPropertyChanged` returns at once with no creature behind them (stats+0x5C, `TEST ECX, ECX; JZ`
+    /// at 0x00719A03), so another object's property 8 raises nothing (the health's side is `creature_dead`'s own check).
     pub(crate) fn mana_changed(&mut self, o: u32, p: i32, old: f32) {
         use std::cmp::Ordering::Greater;
         // The old value strictly above 0 (FCOM, TEST AH,5 / JP at 0x006AFC21): a NaN compares unordered and goes no further.
         if p != MANA_STAMINA || old.partial_cmp(&0.0) != Some(Greater) {
+            return;
+        }
+        if !self.world.get(o).is_some_and(|x| x.kind == ObjectType::Creature) {
             return;
         }
         let Some(now) = self.property(o, MANA_STAMINA, crate::world::properties::CURRENT) else {
