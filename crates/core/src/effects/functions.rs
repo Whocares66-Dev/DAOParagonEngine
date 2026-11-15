@@ -720,11 +720,14 @@ impl Functions<'_> {
                 // copy (one id for all) to each member of the active party, the creator left out
                 // if asked; the pool outside the party gets none. No dead or area test.
                 let duration_type = m.pop_int()?;
-                let mut e = self.pop_effect(m)?;
+                let e = self.pop_effect_or_null(m)?;
                 let duration = m.pop_float()?;
                 let creator = m.pop_object()?;
                 let ability = m.pop_int()?;
                 let exclude_creator = m.pop_int()? != 0;
+                // A null effect (an `effect` variable never assigned): nothing prepared, nothing applied (`JZ` at
+                // 0x006722D4, past the members' walk).
+                let Some(mut e) = e else { return Ok(()) };
                 prepare(self.world, &mut e, duration_type, duration, creator, ability);
                 for member in crate::party::members(self.world) {
                     if self.world.get(member).is_some() && !(exclude_creator && member == creator) {
@@ -1453,6 +1456,157 @@ mod tests {
             let e = effect(&mut w, TYPE_MODIFY_PROPERTY, &[0, 5, 6], &[1.0, 2.0, 3.0]);
             call(&mut w, c, APPLY_EFFECT_MODIFY_PROPERTY, &[e]);
             assert_eq!((modifier(&w, c, 5), modifier(&w, c, 6)), (2.0, 3.0));
+        }
+    }
+
+    /// `ScriptCommand::APPLYEFFECTONPARTY` (0x00672200): Engine_ApplyEffectOnParty (nDurationType, eEffect, fDuration,
+    /// oCreator, nAbilityId, bExcludeCreator).
+    mod apply_effect_on_party {
+        use super::super::super::{DURATION_TEMPORARY, EFFECT, EffectData};
+        use super::super::null_effect;
+        use crate::Value::{Float as F, Int as I, Object as O};
+        use crate::math::Vec3;
+        use crate::party::{ACTIVE, AVAILABLE};
+        use crate::script_commands::{ENGINE_APPLY_EFFECT_ON_PARTY, SET_FOLLOWER_STATE};
+        use crate::test_support::call;
+        use crate::vm::value::Engine;
+        use crate::world::EngineData;
+        use crate::{ObjectType, Value, World};
+
+        /// Fixture: an effect type with no engine handler of its own.
+        const KIND: i32 = 1000;
+
+        fn handle(w: &mut World) -> Value {
+            let e = EffectData {
+                kind: KIND,
+                id: 77,
+                ..EffectData::default()
+            };
+            Value::Engine(Engine {
+                kind: EFFECT,
+                id: w.keep(EngineData::Effect(e)),
+            })
+        }
+
+        /// A world with the hero, one more active member and one in the pool alone.
+        fn party() -> (World, u32, u32, u32) {
+            let mut w = World::default();
+            let hero = w.hero();
+            let a = w.add(ObjectType::Creature, "a", "a", w.module(), Vec3::ZERO);
+            let pooled = w.add(ObjectType::Creature, "p", "p", w.module(), Vec3::ZERO);
+            call(&mut w, hero, SET_FOLLOWER_STATE, &[O(a), I(ACTIVE)]);
+            call(&mut w, hero, SET_FOLLOWER_STATE, &[O(pooled), I(AVAILABLE)]);
+            (w, hero, a, pooled)
+        }
+
+        fn held(w: &World, o: u32) -> Vec<EffectData> {
+            w.get(o)
+                .unwrap()
+                .effects
+                .iter()
+                .filter(|e| e.kind == KIND)
+                .cloned()
+                .collect()
+        }
+
+        fn apply(w: &mut World, caller: u32, effect: Value, creator: u32, exclude: i32) {
+            call(
+                w,
+                caller,
+                ENGINE_APPLY_EFFECT_ON_PARTY,
+                &[I(DURATION_TEMPORARY), effect, F(9.0), O(creator), I(7), I(exclude)],
+            );
+        }
+
+        /// Prepare (0x00672312) then AddEffect (0x006723C5): each active member holds a copy of the duration type,
+        /// duration, creator and ability given.
+        #[test]
+        fn applyeffectonparty_0x00672200_each_member_gets_a_prepared_copy() {
+            let (mut w, hero, a, _) = party();
+            let other = w.add(ObjectType::Creature, "o", "o", w.module(), Vec3::ZERO);
+            let e = handle(&mut w);
+            apply(&mut w, hero, e, other, 0);
+            for m in [hero, a] {
+                let on = held(&w, m);
+                assert_eq!(on.len(), 1);
+                assert_eq!(
+                    (on[0].duration_type, on[0].duration, on[0].creator, on[0].ability),
+                    (DURATION_TEMPORARY, 9.0, other, 7)
+                );
+            }
+        }
+
+        /// CGameEffect_copy (0x00A65130): one effect prepared and copied, so every member's copy keeps its id.
+        #[test]
+        fn applyeffectonparty_0x00672200_every_copy_has_the_same_id() {
+            let (mut w, hero, a, _) = party();
+            let e = handle(&mut w);
+            apply(&mut w, hero, e, hero, 0);
+            assert_eq!((held(&w, hero)[0].id, held(&w, a)[0].id), (77, 77));
+        }
+
+        /// 0x0067238C..0x00672394: with the exclude flag the member that is the creator gets nothing; without it, a copy.
+        #[test]
+        fn applyeffectonparty_0x00672200_the_creator_is_left_out_only_when_asked() {
+            let (mut w, hero, a, _) = party();
+            let e = handle(&mut w);
+            apply(&mut w, hero, e.clone(), hero, 1);
+            assert_eq!((held(&w, hero).len(), held(&w, a).len()), (0, 1));
+            apply(&mut w, hero, e, hero, 0);
+            assert_eq!((held(&w, hero).len(), held(&w, a).len()), (1, 2));
+        }
+
+        /// 0x0067238C compares the creator as popped: an area of effect given as creator, whose own creator is the hero,
+        /// does not leave the hero out, though the hero's copy names the hero as its creator (Prepare).
+        #[test]
+        fn applyeffectonparty_0x00672200_the_left_out_creator_is_compared_as_given() {
+            let (mut w, hero, a, _) = party();
+            let aoe = w.add(ObjectType::AreaOfEffect, "", "", w.module(), Vec3::ZERO);
+            w.get_mut(aoe).unwrap().aoe = Some(crate::AoeData {
+                creator: hero,
+                ..crate::AoeData::default()
+            });
+            let e = handle(&mut w);
+            apply(&mut w, hero, e, aoe, 1);
+            let on = held(&w, hero);
+            assert_eq!((on.len(), on[0].creator, held(&w, a).len()), (1, hero, 1));
+        }
+
+        /// The active list (+0x234) alone: a pool member outside the active party and a creature in no party get nothing.
+        #[test]
+        fn applyeffectonparty_0x00672200_only_the_active_party_is_walked() {
+            let (mut w, hero, _, pooled) = party();
+            let stranger = w.add(ObjectType::Creature, "s", "s", w.module(), Vec3::ZERO);
+            let e = handle(&mut w);
+            apply(&mut w, stranger, e, stranger, 0);
+            assert!(held(&w, pooled).is_empty() && held(&w, stranger).is_empty());
+            assert_eq!(held(&w, hero).len(), 1);
+        }
+
+        /// `JZ` at 0x006722D4: a null effect is neither prepared nor applied; no member holds anything new.
+        #[test]
+        fn applyeffectonparty_0x00672200_a_null_effect_applies_nothing() {
+            let (mut w, hero, a, _) = party();
+            let before = (w.get(hero).unwrap().effects.len(), w.get(a).unwrap().effects.len());
+            apply(&mut w, hero, null_effect(), hero, 0);
+            assert_eq!(
+                (w.get(hero).unwrap().effects.len(), w.get(a).unwrap().effects.len()),
+                before
+            );
+        }
+
+        /// GetObjectById (0x0067236E) is the only test on a member: one in another area than the caller's and the
+        /// creator's gets its copy.
+        #[test]
+        fn applyeffectonparty_0x00672200_a_member_elsewhere_still_gets_it() {
+            let (mut w, hero, a, _) = party();
+            let here = w.add(ObjectType::Area, "h", "h", w.module(), Vec3::ZERO);
+            let elsewhere = w.add(ObjectType::Area, "x", "x", w.module(), Vec3::ZERO);
+            w.get_mut(hero).unwrap().area = here;
+            w.get_mut(a).unwrap().area = elsewhere;
+            let e = handle(&mut w);
+            apply(&mut w, hero, e, hero, 1);
+            assert_eq!((held(&w, hero).len(), held(&w, a).len()), (0, 1));
         }
     }
 
