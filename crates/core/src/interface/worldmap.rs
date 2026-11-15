@@ -4000,6 +4000,51 @@ mod tests {
         assert_eq!((wm.maps[&a].player, wm.maps[&b].player), (pa.0, pb.0));
     }
 
+    /// 0x00700DB0: the id -1 (CMP at 0x00700DB4, OBJECT_INVALID) takes the branch that hands the setter 0 (0x00700DEE): the
+    /// secondary is cleared, the primary untouched, and the refresh (0x00700DF4) still moves the primary's player pin.
+    #[test]
+    fn set_world_map_secondary_0x00700db0_clears_on_minus_one_and_refreshes() {
+        let (mut w, _, (a, b), pa, pb) = two_maps_in("lot");
+        assert_eq!(OBJECT_INVALID as i32, -1);
+        assert!(set_secondary(&mut w, vec![Value::Object(OBJECT_INVALID)]).is_ok());
+        let wm = &w.interface.world_map;
+        assert_eq!((wm.primary, wm.secondary), (a, OBJECT_INVALID));
+        assert_eq!(wm.maps[&a].player, pa.1);
+        assert_eq!(wm.maps[&b].player, pb.0, "a map no longer secondary is not refreshed");
+    }
+
+    /// 0x00700DB0: an id that is no map gives null (0x005D5A00) and the refresh (0x00700DDC) still runs: the primary's
+    /// player pin moves.
+    #[test]
+    fn set_world_map_secondary_0x00700db0_refreshes_after_clearing_for_no_map() {
+        let (mut w, _, (a, b), pa, pb) = two_maps_in("lot");
+        assert!(set_secondary(&mut w, vec![Value::Object(pb.1)]).is_ok());
+        let wm = &w.interface.world_map;
+        assert_eq!((wm.primary, wm.secondary), (a, OBJECT_INVALID));
+        assert_eq!((wm.maps[&a].player, wm.maps[&b].player), (pa.1, pb.0));
+    }
+
+    /// 0x00700DB0 → 0x00700A90 (0x00700DDC): the refresh after the set moves both maps' player pins, the primary's too.
+    #[test]
+    fn set_world_map_secondary_0x00700db0_refreshes_the_primary_too() {
+        let (mut w, _, (a, b), pa, pb) = two_maps_in("lot");
+        w.interface.world_map.secondary = OBJECT_INVALID;
+        assert!(set_secondary(&mut w, vec![Value::Object(b)]).is_ok());
+        let wm = &w.interface.world_map;
+        assert_eq!((wm.primary, wm.secondary), (a, b));
+        assert_eq!((wm.maps[&a].player, wm.maps[&b].player), (pa.1, pb.1));
+    }
+
+    /// 0x00700DB0 → 0x00700A90: a map with no pin of the current area keeps the player pin it had.
+    #[test]
+    fn set_world_map_secondary_0x00700db0_keeps_the_pin_where_no_pin_is_the_area() {
+        let (mut w, _, (a, b), pa, pb) = two_maps_in("elsewhere");
+        assert!(set_secondary(&mut w, vec![Value::Object(b)]).is_ok());
+        let wm = &w.interface.world_map;
+        assert_eq!(wm.secondary, b);
+        assert_eq!((wm.maps[&a].player, wm.maps[&b].player), (pa.0, pb.0));
+    }
+
     /// 0x00700A90: with no current area (`CCModule::CurrentArea` 0x005FE470 null: no stage and no controlled creature,
     /// `JZ` at 0x00700AA7) neither map's player pin moves.
     #[test]
