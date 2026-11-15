@@ -4570,6 +4570,21 @@ mod tests {
         assert!(own_written(|w, c| restore_property(w, c, 15, 0.0, 3.0, None)).is_empty());
     }
 
+    /// `CreaturePropertySimple::SetBase` (0x0079C6B0) stores +0x4C, which `IsModified` (0x0079C430) compares with the
+    /// template load's copy +0x50: a base set off the default makes the property written, a base set back to it does not.
+    #[test]
+    fn set_base_0x0079c6b0_makes_a_base_off_its_default_written() {
+        /// Fixture: rows()'s simple property, Min 0 and Max 99, so its default is 0.
+        const SIMPLE: i32 = 15;
+        let set_base = |base: f32| move |w: &mut World, c: u32| Functions::new(w).set_property(c, SIMPLE, BASE, base);
+        assert_eq!(own_written(set_base(4.0)), [SIMPLE]);
+        assert!(own_written(set_base(0.0)).is_empty());
+        let (mut w, _, c) = write_world();
+        Functions::new(&mut w).set_property(c, SIMPLE, BASE, 4.0);
+        Functions::new(&mut w).set_property(c, SIMPLE, BASE, 0.0);
+        assert!(saved_own_properties(&w, w.get(c).unwrap()).is_empty());
+    }
+
     /// `CreaturePropertyAttribute::IsModified` (0x0079C460): an attribute is written for a base off its default or a
     /// modifier that is not 0 (+0x54 against +0x58).
     #[test]
