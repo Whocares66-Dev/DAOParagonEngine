@@ -374,16 +374,39 @@ mod tests {
         assert_eq!(update_selection_ring(RingInputs { active: false, ..on }), None);
     }
 
-    /// GameModeExplore::vfunction17 0x0070B540: the rings show in combat, in the tactical view, or while numbered input 0x3A
-    /// (`RadialPartySelectMode`) is held (`Input::IsDown` at 0x0070B573); otherwise not.
+    /// GameModeExplore::vfunction17 0x0070B540: with the mode's +0x5C equal to 1 the JZ at 0x0070B545 goes straight to
+    /// the true return (0x0070B580), whatever the camera's view or input 0x3A.
+    #[test]
+    fn game_mode_explore_slot_0x40_shows_the_rings_in_combat() {
+        for tactical in [false, true] {
+            for held in [false, true] {
+                assert!(explore_mode_shows_rings(true, tactical, held));
+            }
+        }
+    }
+
+    /// GameModeExplore::vfunction17 0x0070B540: outside combat, the camera controller's slot 0x3C (the tactical view)
+    /// answering true jumps to the true return at 0x0070B55E, whatever input 0x3A.
+    #[test]
+    fn game_mode_explore_slot_0x40_shows_the_rings_in_the_tactical_view() {
+        assert!(explore_mode_shows_rings(false, true, false));
+        assert!(explore_mode_shows_rings(false, true, true));
+    }
+
+    /// GameModeExplore::vfunction17 0x0070B540: outside combat and the tactical view, numbered input 0x3A
+    /// (`RadialPartySelectMode`) held (`Input::IsDown` at 0x0070B573, true at 0x0070B57A) shows the rings.
     #[test]
     fn game_mode_explore_slot_0x40_shows_the_rings_while_input_0x3a_is_held() {
-        assert!(!explore_mode_shows_rings(false, false, false));
-        assert!(explore_mode_shows_rings(true, false, false));
-        assert!(explore_mode_shows_rings(false, true, false));
         assert!(
             explore_mode_shows_rings(false, false, true),
             "0x0070B573: input 0x3A held"
         );
+    }
+
+    /// GameModeExplore::vfunction17 0x0070B540: outside combat, outside the tactical view and with input 0x3A up, it
+    /// answers false (0x0070B57C).
+    #[test]
+    fn game_mode_explore_slot_0x40_hides_the_rings_otherwise() {
+        assert!(!explore_mode_shows_rings(false, false, false));
     }
 }
