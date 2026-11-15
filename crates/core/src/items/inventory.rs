@@ -1684,6 +1684,148 @@ mod removal_tests {
 }
 
 #[cfg(test)]
+// `ListItemLocation::ReAddItem` (0x007CA770): an item of a list location taken out whole and added again under the flags 0x46.
+mod re_add_item_tests {
+    use super::*;
+    use crate::items::ItemTemplate;
+
+    /// Fixture: a material type.
+    const MATERIAL: i32 = 1;
+    /// Fixture: another material type.
+    const OTHER_MATERIAL: i32 = 2;
+    /// Fixture: a material type no other item has.
+    const LONE_MATERIAL: i32 = 3;
+
+    /// An item held by `holder`, last in its list, of the material given.
+    fn held_item(w: &mut World, holder: u32, material: i32) -> u32 {
+        let item = w.add(ObjectType::Item, "sword", "sword", OBJECT_INVALID, Vec3::ZERO);
+        let mut data = ItemData::of(&ItemTemplate::default());
+        data.material = material;
+        data.owner = holder;
+        w.get_mut(item).unwrap().item = Some(data);
+        w.get_mut(holder).unwrap().inventory.push(item);
+        item
+    }
+
+    /// A chest in its own area holding three items, the middle one of another material: (world, chest, [a, b, c]).
+    fn chest_of_three() -> (World, u32, [u32; 3]) {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let chest = w.add(ObjectType::Placeable, "chest", "chest", area, Vec3::ZERO);
+        let items = [MATERIAL, OTHER_MATERIAL, MATERIAL].map(|m| held_item(&mut w, chest, m));
+        (w, chest, items)
+    }
+
+    fn set_material(w: &mut World, item: u32, material: i32) {
+        w.get_mut(item).unwrap().item.as_mut().unwrap().material = material;
+    }
+
+    /// The INVENTORY_ADDED and INVENTORY_REMOVED events queued.
+    fn inventory_events(w: &World) -> Vec<i32> {
+        w.pending_events()
+            .into_iter()
+            .map(|(_, q)| q.event.kind)
+            .filter(|&k| k == EVENT_INVENTORY_ADDED || k == EVENT_INVENTORY_REMOVED)
+            .collect()
+    }
+
+    /// Taken out (0x007CA7CC) and added again (`Backpack::AddItem` 0x00761940 at 0x007CA7DF), the item is placed where
+    /// `FindLocationFor` (0x007CA5E0) says: just before the first entry it `CanMergeWith` (0x00755A70), at the end where none.
+    #[test]
+    fn re_add_item_0x007ca770_places_the_item_beside_the_first_it_merges_with_or_at_the_end() {
+        let (mut w, chest, [a, b, c]) = chest_of_three();
+        set_material(&mut w, b, MATERIAL);
+        re_add_item(&mut Functions::new(&mut w), b, chest);
+        assert_eq!(w.get(chest).unwrap().inventory, [b, a, c]);
+        set_material(&mut w, b, LONE_MATERIAL);
+        re_add_item(&mut Functions::new(&mut w), b, chest);
+        assert_eq!(w.get(chest).unwrap().inventory, [a, c, b]);
+    }
+
+    /// The remove's count is -1 (`PUSH -0x1` at 0x007CA7B7): the whole item goes out and comes back, never a split-off part of
+    /// it; it is the same object, held by the same holder, its stack whole.
+    #[test]
+    fn re_add_item_0x007ca770_moves_the_item_whole_and_keeps_it_in_its_holder() {
+        let (mut w, chest, [_, b, _]) = chest_of_three();
+        w.get_mut(b).unwrap().item.as_mut().unwrap().stack = 5;
+        let before = w.ids();
+        re_add_item(&mut Functions::new(&mut w), b, chest);
+        assert_eq!(w.ids(), before, "no copy made");
+        assert_eq!(w.get(chest).unwrap().inventory.len(), 3);
+        let data = w.get(b).unwrap().item.as_ref().unwrap();
+        assert_eq!((data.owner, data.stack), (chest, 5));
+    }
+
+    /// The flags or'd with 0x46 (0x007CA79F): no INVENTORY_REMOVED nor INVENTORY_ADDED (0x2), which the same take and add
+    /// raise without them.
+    #[test]
+    fn re_add_item_0x007ca770_raises_no_inventory_event() {
+        let (mut w, chest, [_, b, _]) = chest_of_three();
+        re_add_item(&mut Functions::new(&mut w), b, chest);
+        assert!(inventory_events(&w).is_empty());
+        // The same take and add without the flags raise both.
+        let mut f = Functions::new(&mut w);
+        f.take_item(b);
+        f.add_item(b, chest);
+        let mut raised = inventory_events(&w);
+        raised.sort_unstable();
+        let mut both = [EVENT_INVENTORY_REMOVED, EVENT_INVENTORY_ADDED];
+        both.sort_unstable();
+        assert_eq!(raised, both);
+    }
+
+    /// Into the party's inventory, the flags 0x46 hold 0x4 and 0x40: no "Items received" alert and no newly-acquired mark,
+    /// both of which the party's `OnItemAdded` (0x006313A0) gives a plain add.
+    #[test]
+    fn re_add_item_0x007ca770_gives_the_party_no_alert_and_no_new_mark() {
+        let mut w = World::default();
+        w.create_party();
+        let party = w.party();
+        let [_, b, _] = [MATERIAL, OTHER_MATERIAL, MATERIAL].map(|m| held_item(&mut w, party, m));
+        re_add_item(&mut Functions::new(&mut w), b, party);
+        assert!(!w.interface.items_alert);
+        assert!(!w.get(b).unwrap().item.as_ref().unwrap().newly_acquired);
+        assert!(w.get(party).unwrap().inventory.contains(&b));
+        // A plain take and add gives both.
+        let mut f = Functions::new(&mut w);
+        f.take_item(b);
+        f.add_item(b, party);
+        assert!(w.interface.items_alert);
+        assert!(w.get(b).unwrap().item.as_ref().unwrap().newly_acquired);
+    }
+
+    /// The flags are put back as they were (0x007CA7ED writes the value saved at 0x007CA79D), bits 0x46 included where they
+    /// were clear.
+    #[test]
+    fn re_add_item_0x007ca770_puts_the_flags_back() {
+        let (mut w, chest, [_, b, _]) = chest_of_three();
+        w.inventory_flags = DELIVER_NOW;
+        re_add_item(&mut Functions::new(&mut w), b, chest);
+        assert_eq!(w.inventory_flags, DELIVER_NOW);
+    }
+
+    /// The remove runs the holder's OnItemRemoved whatever the flags: a placeable's (`CCPlaceable::OnItemRemoved` 0x0074FC60)
+    /// has the party forget the item as stored (`ForgetStoredItem` 0x00636250, CALL at 0x0074FC9C), and the add notes nothing.
+    #[test]
+    fn re_add_item_0x007ca770_has_the_party_forget_a_chests_item_as_stored() {
+        let (mut w, chest, [a, b, _]) = chest_of_three();
+        let stored = crate::party::selection::StoredItem {
+            owner: chest,
+            slot: 0,
+            weapon_set: 0,
+        };
+        w.party_state.stored_items.insert(a, stored);
+        w.party_state.stored_items.insert(b, stored);
+        re_add_item(&mut Functions::new(&mut w), b, chest);
+        assert!(!w.party_state.stored_items.contains_key(&b));
+        assert!(
+            w.party_state.stored_items.contains_key(&a),
+            "only the item re-added is forgotten"
+        );
+    }
+}
+
+#[cfg(test)]
 // `ItemPossessor::RaiseInventoryAddedEvent` (0x00763100): the INVENTORY_ADDED an owner is told of an item added.
 mod added_event_tests {
     use super::*;
