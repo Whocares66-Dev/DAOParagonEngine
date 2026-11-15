@@ -196,7 +196,21 @@ pub(super) fn die(
                 transitions.play(&mut player, PAUSE_ROW, pause, BLEND).repeat();
             }
             // The death's clip played out: the clip set's Done rule hands it to the loop.
-            (Some(_), true) if !restarted.contains(&object.0) => {}
+            // Each later tick of the death (core `execute_effect_holds_dead`, 0x007AB33D..0x007AB3B8): Dead played looping at
+            // blend -2.0 where the rule asks. Dead already playing is let play on rather than started again each frame.
+            (Some(_), true) if !restarted.contains(&object.0) => {
+                let playing = transitions.row();
+                if playing != DEAD
+                    && paragon_core::execute_effect_holds_dead(&mut world.0, &data, object.0, playing)
+                    && let Some((dead, length)) = performer.clips.get(&DEAD).copied()
+                {
+                    let step_ms = (length * 1000.0) as i32;
+                    let ms =
+                        paragon_core::performing::blend_length(step_ms, paragon_core::performing::BLEND_CODE_FIFTH);
+                    let blend = std::time::Duration::from_millis(u64::try_from(ms).unwrap_or(0));
+                    transitions.play(&mut player, DEAD, dead, blend).repeat();
+                }
+            }
             (_, true) => {
                 commands.entity(entity).remove::<Casting>();
                 performer.carrying.until = None;

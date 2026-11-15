@@ -271,6 +271,39 @@ pub fn death_step(
     Some(step)
 }
 
+/// The animation state of a death row (`GetAnimState` 0x005CA710), which the hold below leaves playing (`CMP EAX, 0x1` at
+/// 0x007AB363).
+const DEATH_STATE: i32 = 1;
+
+/// Each tick of a death after its first (`CSSubActionHandler::ExecuteEffect` 0x007AAC10, its duration type 6 branch,
+/// 0x007AB33D..0x007AB3B8): whether the sub-action plays Dead ([`DEAD`], `(3, 1.0, -2.0, loop)` through slot 0xB0) over
+/// the creature's playing animation `playing` (its animation base's +0x13C, slot 0x60 at 0x007AB346). It does where `playing`
+/// loops (`IsAnimationLooping` 0x00695390, at 0x007AB351) in a state other than a death's (0x005CA710 at 0x007AB35B), and
+/// where `playing` is not Dead while the creature is not shown (its visible byte +0x1AC clear, 0x007AB38F); both may fire in
+/// one tick, which plays the one row. False for a creature with no valid death effect (the branch is the top effect's,
+/// duration type 6 at 0x007AB313).
+pub fn execute_effect_holds_dead(
+    world: &mut World,
+    data: &dyn crate::world::game::Data,
+    creature: u32,
+    playing: i32,
+) -> bool {
+    let Some(o) = world.get(creature) else { return false };
+    if !o
+        .effects
+        .iter()
+        .any(|e| e.duration_type == DURATION_DEATH && !e.invalid)
+    {
+        return false;
+    }
+    let shown = o.scene.shown();
+    let mut f = Functions::new(world);
+    f.data = Some(data);
+    let looping_out_of_death =
+        f.animation_loops(creature, playing) && crate::animation::rows::get_anim_state(data, playing) != DEATH_STATE;
+    looping_out_of_death || (playing != DEAD && !shown)
+}
+
 fn death_step_of(
     f: &Functions<'_>,
     data: &dyn crate::world::game::Data,
@@ -790,6 +823,90 @@ mod tests {
         let invalid: Vec<bool> = deaths.iter().map(|e| e.invalid).collect();
         assert_eq!(invalid, [false, true]);
         assert_eq!(w.dying.iter().filter(|d| d.creature == c).count(), 1);
+    }
+
+    /// Animation rows for the death's later ticks: Dead (3) looping in state 1; 20 looping in state 0; 21 looping in state 1;
+    /// 30 played once in state 0.
+    struct HoldRows;
+
+    impl crate::world::game::Data for HoldRows {
+        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+            match (table, column, row) {
+                (0, "Type", 3 | 20 | 21) => Some(1),
+                (0, "Type", 30) => Some(0),
+                (0, "State", 3 | 21) => Some(1),
+                (0, "State", 20 | 30) => Some(0),
+                _ => None,
+            }
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+    }
+
+    /// A living creature holding a valid death effect (duration type 6), shown or not.
+    fn dying(shown: bool) -> (World, u32) {
+        let (mut w, c) = spawned(0);
+        let o = w.get_mut(c).unwrap();
+        o.effects.push(EffectData {
+            kind: crate::effects::TYPE_DEATH,
+            duration_type: DURATION_DEATH,
+            ..EffectData::default()
+        });
+        if !shown {
+            o.scene = crate::party::Scene::gone();
+        }
+        (w, c)
+    }
+
+    /// `ExecuteEffect` (0x007AAC10) each tick of a death: a playing animation that loops (0x007AB351) in a state other than
+    /// 1 (0x007AB35B) has Dead played over it (0x007AB388).
+    #[test]
+    fn execute_effect_holds_dead_over_a_loop_outside_the_death_state() {
+        let (mut w, c) = dying(true);
+        assert!(super::execute_effect_holds_dead(&mut w, &HoldRows, c, 20));
+    }
+
+    /// `ExecuteEffect` (0x007AAC10): a looping animation of state 1 (JZ at 0x007AB366), a one-shot row and Dead itself are
+    /// left playing on a creature shown.
+    #[test]
+    fn execute_effect_leaves_a_loop_in_the_death_state_and_a_one_shot_on_a_shown_creature() {
+        let (mut w, c) = dying(true);
+        for playing in [21, 30, super::DEAD] {
+            assert!(
+                !super::execute_effect_holds_dead(&mut w, &HoldRows, c, playing),
+                "row {playing}"
+            );
+        }
+    }
+
+    /// `ExecuteEffect` (0x007AAC10): a creature whose visible byte (+0x1AC) is clear has Dead played over any row but Dead
+    /// (0x007AB38A-0x007AB3B8): a one-shot and a loop of state 1 too, Dead itself not.
+    #[test]
+    fn execute_effect_holds_dead_over_anything_but_dead_on_a_creature_not_shown() {
+        let (mut w, c) = dying(false);
+        for playing in [21, 30] {
+            assert!(
+                super::execute_effect_holds_dead(&mut w, &HoldRows, c, playing),
+                "row {playing}"
+            );
+        }
+        assert!(!super::execute_effect_holds_dead(&mut w, &HoldRows, c, super::DEAD));
+    }
+
+    /// `ExecuteEffect` (0x007AAC10): the hold is the duration-6 branch's (0x007AB313): a creature with no death effect, or
+    /// one whose death effect is invalid, gets none.
+    #[test]
+    fn execute_effect_holds_no_dead_without_a_valid_death_effect() {
+        let (mut w, c) = spawned(0);
+        w.get_mut(c).unwrap().scene = crate::party::Scene::gone();
+        assert!(!super::execute_effect_holds_dead(&mut w, &HoldRows, c, 20));
+        let (mut w, c) = dying(false);
+        w.get_mut(c).unwrap().effects[0].invalid = true;
+        assert!(!super::execute_effect_holds_dead(&mut w, &HoldRows, c, 20));
     }
 
     /// After `AddEffect` the holder's slot 0x78 is called (0x006BF816): the death hook runs twice, the apply's
