@@ -1292,8 +1292,8 @@ mod tests {
         assert_eq!((both[low], both[high]), (255, 255));
     }
 
-    /// The MAX blend 0x0072F110 sets: two stamps together are, pixel by pixel, the larger of each drawn alone, whichever cell
-    /// is visited first.
+    /// The MAX blend the stamps are drawn with: two stamps together are, pixel by pixel, the larger of each drawn alone,
+    /// whichever cell is visited first.
     #[test]
     fn two_stamps_are_the_larger_of_each_alone() {
         let brush: Vec<u8> = (0..64).map(|i| (i * 4) as u8).collect();
@@ -1312,6 +1312,50 @@ mod tests {
         for i in 0..MASK * MASK {
             assert_eq!(both[i * 4 + 3], a[i * 4 + 3].max(b[i * 4 + 3]), "pixel {i}");
         }
+    }
+
+    /// `BeginMaskRender` (0x0072F110) with clear true, as the refresh passes (0x007C9C80): the target is cleared to colour
+    /// (0, 0, 0, 0) (0x0072F168-0x0072F18E) before any stamp, so with nothing explored every byte of the mask is zero.
+    #[test]
+    fn begin_mask_render_0x0072f110_clears_the_mask_to_zero() {
+        let g = Grid::new(0.0, 0.0, 180.0, 180.0);
+        let mask = g.mask(&[255; 16], 4, 4);
+        assert_eq!(mask.len(), MASK * MASK * 4);
+        assert!(mask.iter().all(|b| *b == 0));
+    }
+
+    /// `BeginMaskRender` (0x0072F110) sets the viewport made by 0x0072F5D0, (0, 0, 256, 256) (0x0072F1A1): clip -1 to 1 spans
+    /// the whole mask, so a stamp at clip (0, 0) is centred on pixel (128, 128) and one at clip (0.5, 0.5) on (192, 64).
+    #[test]
+    fn begin_mask_render_0x0072f110_the_viewport_spans_the_whole_mask() {
+        // 360 m wide: the cell (30, 30) has its corner at (180, 180), clip (0, 0); the cell (45, 45) at (270, 270), clip (0.5, 0.5).
+        let at = |x: f32| {
+            let mut g = Grid::new(0.0, 0.0, 360.0, 360.0);
+            assert!(g.mark_position(x, x));
+            g.mask(&[255; 16], 4, 4)
+        };
+        let (middle, quarter) = (at(180.0), at(270.0));
+        assert_eq!(middle[(128 * MASK + 128) * 4 + 3], 255);
+        assert_eq!(quarter[(64 * MASK + 192) * 4 + 3], 255);
+        assert_eq!(middle[(64 * MASK + 192) * 4 + 3], 0);
+        assert_eq!(quarter[(128 * MASK + 128) * 4 + 3], 0);
+    }
+
+    /// `BeginMaskRender` (0x0072F110) with clear false, as 0x007C9840 passes to add one stamp, skips the clear (0x0072F166):
+    /// what was drawn stays, so one more explored cell only raises the mask, never lowers a pixel.
+    #[test]
+    fn begin_mask_render_0x0072f110_without_clear_keeps_what_was_drawn() {
+        let brush: Vec<u8> = (0..64).map(|i| (i * 4) as u8).collect();
+        let mut g = Grid::new(0.0, 0.0, 360.0, 360.0);
+        assert!(g.mark_position(180.0, 180.0));
+        let before = g.mask(&brush, 8, 8);
+        assert!(g.mark_position(270.0, 270.0));
+        let after = g.mask(&brush, 8, 8);
+        for i in 0..MASK * MASK {
+            assert!(after[i * 4 + 3] >= before[i * 4 + 3], "pixel {i}");
+        }
+        assert!((0..MASK * MASK).any(|i| before[i * 4 + 3] != 0 && after[i * 4 + 3] == before[i * 4 + 3]));
+        assert!((0..MASK * MASK).any(|i| after[i * 4 + 3] > before[i * 4 + 3]));
     }
 
     #[test]
