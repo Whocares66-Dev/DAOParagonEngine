@@ -436,12 +436,16 @@ impl Functions<'_> {
     /// control's `paragon/setposition`). Answers where it landed.
     pub fn put_with_snap(&mut self, object: u32, at: Vec3) -> Vec3 {
         let landed = self.snap_placement(object, at);
-        if let Some(o) = self.world.get_mut(object) {
-            o.position = landed;
-        }
+        let Some(was) = self
+            .world
+            .get_mut(object)
+            .map(|o| std::mem::replace(&mut o.position, landed))
+        else {
+            return landed;
+        };
         self.world.place(object);
         // The refresh of the regions OnPositionChanged ends with, inside the call.
-        crate::combat::aoe::position_set(self.world, object);
+        crate::combat::aoe::position_set(self.world, object, was);
         landed
     }
 
@@ -470,8 +474,8 @@ impl Functions<'_> {
             o.position = p;
         }
         self.world.place(object);
-        // The refresh of the regions OnPositionChanged ends with, inside the call.
-        crate::combat::aoe::position_set(self.world, object);
+        // The refresh of the regions OnPositionChanged ends with, inside the call (slot 31 is given the place left).
+        crate::combat::aoe::position_set(self.world, object, was);
     }
 
     /// Whether the creature has a physics controller, which is all the IsLocationSafe ray and the overlap test can hit

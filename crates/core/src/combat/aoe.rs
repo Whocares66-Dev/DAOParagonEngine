@@ -443,10 +443,22 @@ pub fn refresh_trigger_membership(world: &mut World, creature: u32) {
 /// kept elsewhere: the area's list by x (`ResortObjectByX` 0x0067F660, the CALL at 0x00697B0C, only where `CCObject::Area`
 /// finds one) is [`crate::world::creature::area_by_x`], built from the current positions; the model's place (`AnimBase::SetPosition`
 /// 0x00A5CD50) is the host's; the x and y attributes (+0x88, +0x98) are `Object::position` itself.
-pub(crate) fn position_set(world: &mut World, object: u32) {
+///
+/// `left` is the place the object was at before the move (`SetPosition` pushes it to slot 31, 0x00695540). For an area of
+/// effect, `CCAreaOfEffectObject::OnPositionChanged` (0x007E64A0) runs the base and then, where the object's area id
+/// (+0x254) is not -1 (the `JZ` at 0x007E64BA), its enter and exit scan (`ScanCreatures` 0x007E5950, CALL at 0x007E64C6)
+/// from its current centre (+0x120, pushed at 0x007E64C3) with the centre it left as the override: [`scan_area_of_effect`].
+/// The scan's own test for no area (`GetArea` null, 0x007E5977) covers the gate.
+pub(crate) fn position_set(world: &mut World, object: u32, left: Vec3) {
     move_linked_objects(world, object); // CALL 0x006969F0 at 0x00697AE3
-    if world.get(object).is_some_and(|o| o.kind == ObjectType::Creature) {
-        refresh_trigger_membership(world, object); // CALL 0x006B2F70 at 0x006B610A, the end of OnPositionChanged
+    match world.get(object).map(|o| (o.kind, o.position)) {
+        Some((ObjectType::Creature, _)) => {
+            refresh_trigger_membership(world, object); // CALL 0x006B2F70 at 0x006B610A, the end of OnPositionChanged
+        }
+        Some((ObjectType::AreaOfEffect, at)) => {
+            scan_area_of_effect(world, object, Some(at), Some(left)); // CALL 0x007E5950 at 0x007E64C6
+        }
+        _ => {}
     }
 }
 
@@ -2696,6 +2708,86 @@ mod tests {
         move_linked_objects(&mut w, owner);
         assert_eq!(w.get(aoe).unwrap().position, Vec3::ZERO);
         assert!(!listed(&w, near, aoe));
+    }
+
+    /// Whether the events dispatched printed `want` as one of them.
+    fn has_event(log: &[String], want: &[String]) -> bool {
+        log.chunks(want.len()).any(|e| e == want)
+    }
+
+    /// `CCAreaOfEffectObject::OnPositionChanged` (0x007E64A0), run by `SetPosition` (0x00695540) of an area of effect in
+    /// an area: its scan (`ScanCreatures` 0x007E5950, CALL at 0x007E64C6) runs inside the call, so a creature now inside
+    /// is a member and its ENTER is queued when SetPosition returns.
+    #[test]
+    fn on_position_changed_0x007e64a0_enters_a_creature_now_inside_at_once() {
+        let mut w = World::default();
+        let (_, near, aoe) = linked(&mut w, false);
+        Functions::new(&mut w).set_position(aoe, Vec3::new(10.0, 0.0, 0.0), false);
+        assert!(listed(&w, near, aoe), "a member straight after the call");
+        let log = crate::vm::events::dispatch(&mut w, &mut Table, Some(&Persistent)).log;
+        assert!(
+            has_event(&log, &printed(ENTER, OBJECT_INVALID, near, 0, aoe, true)),
+            "{log:?}"
+        );
+    }
+
+    /// `CCAreaOfEffectObject::OnPositionChanged` (0x007E64A0) scans from the current centre (+0x120, 0x007E64C3) with the
+    /// place it left as the override (pos, 0x007E64BC): a creature inside at the old place and not at the new one exits.
+    #[test]
+    fn on_position_changed_0x007e64a0_exits_a_creature_left_behind() {
+        let mut w = World::default();
+        let (owner, _, aoe) = linked(&mut w, false);
+        assert!(listed(&w, owner, aoe), "inside at the origin");
+        Functions::new(&mut w).set_position(aoe, Vec3::new(10.0, 0.0, 0.0), false);
+        assert!(!listed(&w, owner, aoe));
+        let log = crate::vm::events::dispatch(&mut w, &mut Table, Some(&Persistent)).log;
+        assert!(
+            has_event(&log, &printed(EXIT, OBJECT_INVALID, owner, 0, aoe, false)),
+            "{log:?}"
+        );
+    }
+
+    /// `CCAreaOfEffectObject::OnPositionChanged` (0x007E64A0) runs the base (0x00697AE0, CALL at 0x007E64AE) first, whose
+    /// `ResortObjectByX` (0x0067F660) puts the area of effect at its new x in the area's list before the scan walks it.
+    #[test]
+    fn on_position_changed_0x007e64a0_resorts_the_list_before_its_scan() {
+        let mut w = World::default();
+        let (owner, near, aoe) = linked(&mut w, false);
+        let area = w.get(aoe).unwrap().area;
+        Functions::new(&mut w).set_position(aoe, Vec3::new(12.0, 0.0, 0.0), false);
+        let order: Vec<u32> = crate::world::creature::area_by_x(&w, area)
+            .into_iter()
+            .filter(|&id| [owner, near, aoe].contains(&id))
+            .collect();
+        assert_eq!(order, [owner, near, aoe]);
+        assert!(listed(&w, near, aoe) && !listed(&w, owner, aoe));
+    }
+
+    /// `CCAreaOfEffectObject::OnPositionChanged` (0x007E64A0) scans only an area of effect whose area id (+0x254) is not -1
+    /// (`JZ` at 0x007E64BA): one in no area queues nothing and lists no one.
+    #[test]
+    fn on_position_changed_0x007e64a0_scans_nothing_in_no_area() {
+        let mut w = World::default();
+        let (_, near, aoe) = linked(&mut w, false);
+        w.get_mut(aoe).unwrap().area = OBJECT_INVALID;
+        let waiting = w.waiting();
+        Functions::new(&mut w).set_position(aoe, Vec3::new(10.0, 0.0, 0.0), false);
+        assert!(!listed(&w, near, aoe));
+        assert_eq!(w.waiting(), waiting, "no scan, no event");
+    }
+
+    /// `CCAreaOfEffectObject::OnPositionChanged` (0x007E64A0): a creature inside both at the place left and at the new one
+    /// stays a member, with no second ENTER and no EXIT.
+    #[test]
+    fn on_position_changed_0x007e64a0_keeps_a_creature_inside_both() {
+        let mut w = World::default();
+        let (_, near, aoe) = linked(&mut w, false);
+        Functions::new(&mut w).set_position(aoe, Vec3::new(10.0, 0.0, 0.0), false);
+        crate::vm::events::dispatch(&mut w, &mut Table, Some(&Persistent));
+        Functions::new(&mut w).set_position(aoe, Vec3::new(10.5, 0.0, 0.0), false);
+        assert!(listed(&w, near, aoe));
+        let log = crate::vm::events::dispatch(&mut w, &mut Table, Some(&Persistent)).log;
+        assert!(log.is_empty(), "{log:?}");
     }
 
     /// An area with a placeable at the origin owning a round area of effect (radius 3) there and a creature at (11, 0, 0),
