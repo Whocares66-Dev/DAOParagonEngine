@@ -360,8 +360,9 @@ impl Functions<'_> {
                 // The global inventory flags 0x10, or 0x14 with bSuppressNotification, around the adds (0x00673630,
                 // DAOLib dev/ITEMS.md): 0x4 keeps the party's "Items received" alert back (OnItemAdded 0x006313A0).
                 let bits = if suppress { NO_CAN_ADD | NO_ALERT } else { NO_CAN_ADD };
-                let first = self.with_flags(bits, |f| f.create_items(&resref, target, count, &tag, droppable));
-                m.push(Value::Object(first));
+                // The made list's back (`VectorBackOrDefault` 0x0066DF50 at 0x0067385E), or OBJECT_INVALID (EBX, 0x00673767).
+                let last = self.with_flags(bits, |f| f.create_items(&resref, target, count, &tag, droppable));
+                m.push(Value::Object(last)); // StackPushObject, 0x006738B9
             }
             LOAD_ITEMS_FROM_TEMPLATE => {
                 let creature = m.pop_object()?;
