@@ -1065,6 +1065,48 @@ mod room_mask_tests {
         assert_eq!(RoomMask::set_own(-1), (RoomMask::default(), RoomMask::default()));
     }
 
+    /// `RoomMask::FromIndex` 0x0067A48C-0x0067A4AC: an index in 0..128 is exactly its own bit of the 128.
+    #[test]
+    fn from_index_0x0067a440_sets_exactly_the_rooms_bit() {
+        for n in [0, 1, 31, 32, 63, 64, 100, 127] {
+            let mask = RoomMask::from_index(n);
+            assert_eq!(mask.0, 1u128 << n, "room {n}");
+            assert_eq!(mask.0.count_ones(), 1, "room {n}");
+        }
+    }
+
+    /// 0x0067A466/0x0067A4A6: 0..64 in the low half (words 0, 1), 64..128 in the high (words 2, 3).
+    #[test]
+    fn from_index_0x0067a440_splits_the_halves_at_64() {
+        assert_eq!(RoomMask::from_index(63).0 >> 64, 0);
+        assert_eq!(RoomMask::from_index(64).0 as u64, 0);
+        assert_eq!(RoomMask::from_index(64).0 >> 64, 1);
+        assert_eq!(RoomMask::from_index(63).0 & RoomMask::from_index(64).0, 0);
+    }
+
+    /// 0x0067A446/0x0067A45A: -1, no room, is the empty mask.
+    #[test]
+    fn from_index_0x0067a440_no_room_is_empty() {
+        assert_eq!(RoomMask::from_index(-1), RoomMask::default());
+    }
+
+    /// 0x0067A45C/0x0067A462: 128 and over is the empty mask.
+    #[test]
+    fn from_index_0x0067a440_past_128_is_empty() {
+        assert_eq!(RoomMask::from_index(128), RoomMask::default());
+        assert_eq!(RoomMask::from_index(200), RoomMask::default());
+        assert_eq!(RoomMask::from_index(i32::MAX), RoomMask::default());
+    }
+
+    /// Another negative index passes both tests, but `__allshl` (0x008EA0B0) gives 0 for a count of 64 or more: the layout
+    /// chunk's -3 is the empty mask too.
+    #[test]
+    fn from_index_0x0067a440_other_negatives_are_empty() {
+        assert_eq!(RoomMask::from_index(super::LAYOUT_CHUNK), RoomMask::default());
+        assert_eq!(RoomMask::from_index(-2), RoomMask::default());
+        assert_eq!(RoomMask::from_index(i32::MIN), RoomMask::default());
+    }
+
     /// `RoomMask::Intersects` 0x0067A3C0 ANDs both pairs of words: a shared room in either half of the 128 is an overlap.
     #[test]
     fn a_shared_room_in_either_half_intersects() {
