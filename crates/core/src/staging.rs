@@ -796,13 +796,31 @@ mod tests {
         assert!((dialogue_fov(2.0) - 20.0).abs() < 1e-6);
     }
 
-    /// 0x0068D270: the controlled creature, or the hero where the controlled one owns the conversation (or none is controlled).
+    /// `GetCameraPartner` 0x0068D28D: a controlled creature that is not the owner is the partner, not the hero.
     #[test]
-    fn the_partner_is_the_controlled_creature_or_the_hero() {
-        let invalid = u32::MAX;
-        assert_eq!(partner_is(5, 9, 1, invalid), 5);
-        assert_eq!(partner_is(9, 9, 1, invalid), 1);
+    fn the_partner_is_the_controlled_creature_when_it_does_not_own_the_conversation() {
+        assert_eq!(partner_is(5, 9, 1, crate::OBJECT_INVALID), 5);
+    }
+
+    /// `GetCameraPartner` 0x0068D287, 0x0068D293: the controlled creature owning the conversation gives way to the hero.
+    #[test]
+    fn the_partner_is_the_hero_when_the_controlled_creature_owns_the_conversation() {
+        assert_eq!(partner_is(9, 9, 1, crate::OBJECT_INVALID), 1);
+    }
+
+    /// `GetCameraPartner` 0x0068D27D: no controlled creature, the hero, with an owner or with none.
+    #[test]
+    fn the_partner_is_the_hero_with_no_controlled_creature() {
+        let invalid = crate::OBJECT_INVALID;
         assert_eq!(partner_is(invalid, 9, 1, invalid), 1);
+        assert_eq!(partner_is(invalid, invalid, 1, invalid), 1);
+    }
+
+    /// `GetCameraPartner` 0x0068D287: only the controlled id is matched against the owner; the hero owning the conversation
+    /// does not stop another controlled creature being the partner.
+    #[test]
+    fn a_controlled_creature_is_the_partner_when_the_hero_owns_the_conversation() {
+        assert_eq!(partner_is(5, 1, 1, crate::OBJECT_INVALID), 5);
     }
 
     /// `GetHeroCreature` 0x0068CFA0: with no hero creature made yet (the party's hero id invalid), the hero fallback is no
