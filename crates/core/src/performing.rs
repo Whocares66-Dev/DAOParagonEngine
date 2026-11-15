@@ -1347,8 +1347,9 @@ mod tests {
         assert_eq!(overlay_path_trees(true, true, false), None);
     }
 
-    /// 0x007A5018: `PlayOverlayAnimation`'s answer is not read; whether the clip played or was declined (its layer weighted,
-    /// or not an override clip), the trees are what the clip's presence alone gives.
+    /// 0x007A5018: after the `PlayOverlayAnimation` call the exe jumps to 0x007A5025 and calls `IsInCombat`, with no test of
+    /// `AL` between; whether the clip played or was declined (its layer weighted, or not an override clip), the trees are what
+    /// the clip's presence (`HasAnimation`, 0x007A5000) and the combat state alone give.
     #[test]
     fn set_weapon_state_overlay_declined_or_played_changes_nothing_after() {
         for sampling in [Sampling::Override, Sampling::Additive] {
@@ -1873,60 +1874,6 @@ mod tests {
 
     /// Forced, the `JNZ` at 0x00696B7E jumps past the `GetWeightById` call (0x00696B89) to the play: an override or additive
     /// clip with weight is played.
-    #[test]
-    fn play_overlay_animation_forced_plays_whatever_the_weight() {
-        assert!(play_overlay_animation(Sampling::Override, true, true));
-        assert!(play_overlay_animation(Sampling::Additive, true, true));
-    }
-
-    /// The flags are the clip's (`Sampling::of`, AnimationIsAdditive and AnimationIsOverride), whichever wins: a clip with
-    /// both is played as with either (0x00A5E8F9 answers 1 before 0x00A5E913 is asked).
-    #[test]
-    fn play_overlay_animation_takes_a_clip_with_both_flags() {
-        assert!(play_overlay_animation(Sampling::of(true, true), false, false));
-        assert!(!play_overlay_animation(Sampling::of(false, false), true, false));
-    }
-
-    /// `PlayOverlayAnimation` 0x00696B50: a clip its tree flags override (`GetAnimationState` 1, 0x00696B6A) is played.
-    #[test]
-    fn play_overlay_animation_plays_an_override_clip() {
-        assert!(play_overlay_animation(Sampling::Override, false, false));
-    }
-
-    /// 0x00696B74: a clip flagged additive (`GetAnimationState` 2) is played.
-    #[test]
-    fn play_overlay_animation_plays_an_additive_clip() {
-        assert!(play_overlay_animation(Sampling::Additive, false, false));
-    }
-
-    /// 0x00696B77: a normal clip (state 0) returns before the force byte is read: not played, forced or not, with weight or not.
-    #[test]
-    fn play_overlay_animation_never_plays_a_normal_clip_even_forced() {
-        for force in [false, true] {
-            for weighted in [false, true] {
-                assert!(!play_overlay_animation(Sampling::Normal, force, weighted));
-            }
-        }
-    }
-
-    /// 0x00696B8E: unforced, an override or additive clip whose row has weight (`GetWeightById` not 0.0) is declined.
-    #[test]
-    fn play_overlay_animation_unforced_declines_a_row_with_weight() {
-        assert!(!play_overlay_animation(Sampling::Override, false, true));
-        assert!(!play_overlay_animation(Sampling::Additive, false, true));
-    }
-
-    /// 0x00696B99: the `JP` passes only a weight equal to 0.0, so unforced the weight alone decides an override or additive
-    /// clip: the same clip is played without weight and declined with it.
-    #[test]
-    fn play_overlay_animation_unforced_turns_on_the_weight_alone() {
-        for sampling in [Sampling::Override, Sampling::Additive] {
-            assert!(play_overlay_animation(sampling, false, false));
-            assert!(!play_overlay_animation(sampling, false, true));
-        }
-    }
-
-    /// 0x00696B7E: forced, the weight is not read: an override or additive clip with weight is played.
     #[test]
     fn play_overlay_animation_forced_plays_whatever_the_weight() {
         assert!(play_overlay_animation(Sampling::Override, true, true));
