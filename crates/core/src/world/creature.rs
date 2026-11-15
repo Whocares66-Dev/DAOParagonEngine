@@ -1998,6 +1998,122 @@ mod tests {
         assert_eq!(super::sound_set(&w, c), "");
     }
 
+    /// A creature's default sound set (+0x988), `None` where nothing stored one.
+    fn default_set(w: &World, c: u32) -> Option<&str> {
+        w.get(c)
+            .unwrap()
+            .strings
+            .get(super::DEFAULT_SOUND_SET)
+            .map(String::as_str)
+    }
+
+    /// `ForScript_SetSoundSet` (0x006BD0E0): a name equal to the set (0x004C0DE0 at 0x006BD12D, exact) jumps to the end
+    /// (0x006BD134): the default is not stored, even with `default`, and nothing is loaded. A name that differs in case only is
+    /// another name.
+    #[test]
+    fn set_sound_set_with_the_set_it_has_changes_nothing() {
+        let mut w = World::default();
+        let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
+        super::set_sound_set(&mut w, c, "ss_a", false);
+        w.sound_set_loads.clear();
+        super::set_sound_set(&mut w, c, "ss_a", true);
+        assert_eq!(super::sound_set(&w, c), "ss_a");
+        assert_eq!(default_set(&w, c), None, "the default store is inside the branch");
+        assert!(w.sound_set_loads.is_empty());
+        super::set_sound_set(&mut w, c, "SS_A", false);
+        assert_eq!(super::sound_set(&w, c), "SS_A");
+        assert_eq!(w.sound_set_loads, [(c, "SS_A".to_owned())]);
+    }
+
+    /// 0x006BD155: a new name is the set; without `default` (0x006BD15A) the default (+0x988) stays as it was.
+    #[test]
+    fn set_sound_set_without_default_leaves_the_default() {
+        let mut w = World::default();
+        let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
+        super::set_sound_set(&mut w, c, "ss_own", true);
+        super::set_sound_set(&mut w, c, "ss_other", false);
+        assert_eq!(super::sound_set(&w, c), "ss_other");
+        assert_eq!(default_set(&w, c), Some("ss_own"));
+    }
+
+    /// 0x006BD16B: with `default`, the new name is the default (+0x988) too.
+    #[test]
+    fn set_sound_set_with_default_stores_the_default_too() {
+        let mut w = World::default();
+        let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
+        super::set_sound_set(&mut w, c, "ss_first", false);
+        super::set_sound_set(&mut w, c, "ss_second", true);
+        assert_eq!(super::sound_set(&w, c), "ss_second");
+        assert_eq!(default_set(&w, c), Some("ss_second"));
+    }
+
+    /// 0x006BD173: an empty name that differs from the set is stored (and as the default with `default`) and loads nothing.
+    #[test]
+    fn set_sound_set_empty_is_stored_and_loads_nothing() {
+        let mut w = World::default();
+        let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
+        super::set_sound_set(&mut w, c, "ss_a", true);
+        w.sound_set_loads.clear();
+        super::set_sound_set(&mut w, c, "", true);
+        assert_eq!(super::sound_set(&w, c), "");
+        assert_eq!(default_set(&w, c), Some(""));
+        assert!(w.sound_set_loads.is_empty());
+    }
+
+    /// 0x006BD182: the project is loaded after both stores (0x006BD155, 0x006BD16B), so the set and default are in place when
+    /// the load is asked, whatever it answers; each new set is loaded again, one replaced before any bark too.
+    #[test]
+    fn set_sound_set_loads_after_storing() {
+        let mut w = World::default();
+        let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
+        super::set_sound_set(&mut w, c, "ss_missing", true);
+        assert_eq!(w.sound_set_loads, [(c, "ss_missing".to_owned())]);
+        assert_eq!(
+            super::sound_set(&w, c),
+            "ss_missing",
+            "stored though no project answers"
+        );
+        assert_eq!(default_set(&w, c), Some("ss_missing"));
+        super::set_sound_set(&mut w, c, "ss_b", false);
+        super::set_sound_set(&mut w, c, "ss_missing", false);
+        assert_eq!(
+            w.sound_set_loads,
+            [
+                (c, "ss_missing".to_owned()),
+                (c, "ss_b".to_owned()),
+                (c, "ss_missing".to_owned())
+            ]
+        );
+    }
+
+    /// 0x006BD1ED: the project's Disable2DAProbabilities at 1 raises the flag (+0x969); nothing in the function lowers it, so a
+    /// later set, with `default` or without, or an empty one, leaves it raised.
+    #[test]
+    fn set_sound_set_never_lowers_the_disable_2da_probabilities_flag() {
+        let mut w = World::default();
+        let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
+        assert!(!super::ignores_2da_probabilities(&w, c));
+        super::set_sound_set(&mut w, c, "ss_a", false);
+        super::set_ignores_2da_probabilities(&mut w, c);
+        assert!(super::ignores_2da_probabilities(&w, c));
+        super::set_sound_set(&mut w, c, "ss_b", false);
+        super::set_sound_set(&mut w, c, "ss_c", true);
+        super::set_sound_set(&mut w, c, "", false);
+        assert!(super::ignores_2da_probabilities(&w, c));
+    }
+
+    /// The function is `CCCreature`'s: for another object, or none, nothing is stored nor loaded.
+    #[test]
+    fn set_sound_set_on_no_creature_does_nothing() {
+        let mut w = World::default();
+        let p = w.add(ObjectType::Placeable, "p", "p", w.module(), Vec3::ZERO);
+        super::set_sound_set(&mut w, p, "ss_a", true);
+        super::set_sound_set(&mut w, crate::OBJECT_INVALID, "ss_a", true);
+        assert!(w.sound_set_loads.is_empty());
+        assert_eq!(super::sound_set(&w, p), "");
+        assert!(w.get(p).unwrap().strings.get(super::DEFAULT_SOUND_SET).is_none());
+    }
+
     /// `BuildModel`'s sound set after a changed appearance (0x006BE021, 0x006BE063): the appearance back at its original row
     /// gives the default sound set again; another row takes apr_base's `Default_Sound_Set`, where the table has one.
     #[test]
