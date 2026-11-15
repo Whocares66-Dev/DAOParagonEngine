@@ -6,14 +6,15 @@ use crate::vm::commands::{
     DESTROY_OBJECT, EQUIP_ITEM, GET_BASE_ITEM_TYPE, GET_CREATURE_MONEY, GET_ITEM_ABILITY_ID, GET_ITEM_ATTACK_RATING,
     GET_ITEM_EQUIP_SLOT, GET_ITEM_HERALDRY, GET_ITEM_IN_EQUIP_SLOT, GET_ITEM_MATERIAL_PROGRESSION,
     GET_ITEM_MATERIAL_TYPE, GET_ITEM_POSSESSED_BY, GET_ITEM_PROPERTIES, GET_ITEM_PROPERTY_POWER, GET_ITEM_STACK_SIZE,
-    GET_ITEM_STAT, GET_ITEM_VALUE, GET_ITEM_VISUAL_EFFECTS_IDS, GET_ITEMS_IN_INVENTORY, GET_MAX_INVENTORY_SIZE,
-    GET_MAX_ITEM_STACK_SIZE, GET_WEAPON_ARMOR_PENETRATION, GET_WEAPON_ATTACK_RATING, GET_WEAPON_BASE_DAMAGE,
-    GET_WEAPON_STYLE, IS_ITEM_DROPPABLE, IS_ITEM_IRREMOVABLE, LOAD_ITEMS_FROM_TEMPLATE, MOVE_ALL_ITEMS, MOVE_ITEM,
-    REMOVE_ALL_ITEM_VISUAL_EFFECTS, REMOVE_ITEM, REMOVE_ITEM_PROPERTY, REMOVE_ITEM_SUB_ITEM, REMOVE_ITEM_VISUAL_EFFECT,
-    REMOVE_ITEMS_BY_TAG, RESTORE_FOLLOWER_INVENTORY, RESTORE_PARTY_INVENTORY, SCALE_EQUIPPED_ITEMS,
-    SET_APPEARANCE_TYPE, SET_CREATURE_GENDER, SET_CREATURE_MONEY, SET_CREATURE_RACIAL_TYPE, SET_FOLLOWER_STATE,
-    SET_ITEM_ABILITY_ID, SET_ITEM_HERALDRY, SET_ITEM_IRREMOVABLE, SET_ITEM_MATERIAL_TYPE, SET_ITEM_STACK_SIZE,
-    SET_MAX_INVENTORY_SIZE, STORE_FOLLOWER_INVENTORY, STORE_PARTY_INVENTORY, SWITCH_WEAPON_SET, UNEQUIP_ITEM,
+    GET_ITEM_STAT, GET_ITEM_SUB_ITEMS, GET_ITEM_VALUE, GET_ITEM_VISUAL_EFFECTS_IDS, GET_ITEMS_IN_INVENTORY,
+    GET_MAX_INVENTORY_SIZE, GET_MAX_ITEM_STACK_SIZE, GET_WEAPON_ARMOR_PENETRATION, GET_WEAPON_ATTACK_RATING,
+    GET_WEAPON_BASE_DAMAGE, GET_WEAPON_STYLE, IS_ITEM_DROPPABLE, IS_ITEM_IRREMOVABLE, LOAD_ITEMS_FROM_TEMPLATE,
+    MOVE_ALL_ITEMS, MOVE_ITEM, REMOVE_ALL_ITEM_VISUAL_EFFECTS, REMOVE_ITEM, REMOVE_ITEM_PROPERTY, REMOVE_ITEM_SUB_ITEM,
+    REMOVE_ITEM_VISUAL_EFFECT, REMOVE_ITEMS_BY_TAG, RESTORE_FOLLOWER_INVENTORY, RESTORE_PARTY_INVENTORY,
+    SCALE_EQUIPPED_ITEMS, SET_APPEARANCE_TYPE, SET_CREATURE_GENDER, SET_CREATURE_MONEY, SET_CREATURE_RACIAL_TYPE,
+    SET_FOLLOWER_STATE, SET_ITEM_ABILITY_ID, SET_ITEM_HERALDRY, SET_ITEM_IRREMOVABLE, SET_ITEM_MATERIAL_TYPE,
+    SET_ITEM_STACK_SIZE, SET_MAX_INVENTORY_SIZE, STORE_FOLLOWER_INVENTORY, STORE_PARTY_INVENTORY, SWITCH_WEAPON_SET,
+    UNEQUIP_ITEM,
 };
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -12336,4 +12337,72 @@ fn get_item_at_0x00797c00_get_item_in_equip_slot_asks_a_stowed_set_its_own_slots
     assert_eq!(f.item_in_equip_slot(c, SLOT_CHEST, 0), armour);
     assert_eq!(f.item_in_equip_slot(c, SLOT_CHEST, -1), armour);
     assert_eq!(f.item_in_equip_slot(c, SLOT_MAIN, 1), axe);
+}
+
+/// Sets `item`'s rune slots (the exe's +0x4BC) to `runes`.
+fn with_runes(w: &mut World, item: u32, runes: &[u32]) {
+    w.get_mut(item).unwrap().item.as_mut().unwrap().runes = runes.to_vec();
+}
+
+/// `ScriptCommand::GETITEMSUBITEMS` 0x00670BE0: for an item, an object[] (type 0x43, `ScriptArray::ScriptArray`
+/// 0x00A2E490 at 0x00A2E4B9) of the ids in its rune slots (+0x4BC, 0x00670C44), in slot order.
+#[test]
+fn get_item_sub_items_0x00670be0_lists_the_item_runes_in_slot_order() {
+    let data = Tables::new();
+    let (mut w, c, sword, arrows) = sword_and_arrows(&data, 40);
+    with_runes(&mut w, sword, &[arrows, c]);
+    assert_eq!(
+        call(&mut w, &data, c, GET_ITEM_SUB_ITEMS, &[O(sword)]),
+        [Value::Array(0x43, vec![O(arrows), O(c)])]
+    );
+    with_runes(&mut w, sword, &[]);
+    assert_eq!(
+        call(&mut w, &data, c, GET_ITEM_SUB_ITEMS, &[O(sword)]),
+        [Value::Array(0x43, vec![])]
+    );
+}
+
+/// `ScriptCommand::GETITEMSUBITEMS` 0x00670BE0: the vector is copied whole (0x00A2E4F7), so an empty slot stays in the
+/// array at its index as OBJECT_INVALID.
+#[test]
+fn get_item_sub_items_0x00670be0_keeps_an_empty_slot_as_object_invalid() {
+    let data = Tables::new();
+    let (mut w, c, sword, arrows) = sword_and_arrows(&data, 40);
+    with_runes(&mut w, sword, &[OBJECT_INVALID, arrows, OBJECT_INVALID]);
+    assert_eq!(
+        call(&mut w, &data, c, GET_ITEM_SUB_ITEMS, &[O(sword)]),
+        [Value::Array(
+            0x43,
+            vec![O(OBJECT_INVALID), O(arrows), O(OBJECT_INVALID)]
+        )]
+    );
+}
+
+/// `ScriptCommand::GETITEMSUBITEMS` 0x00670BE0: what `GetItemById` 0x005D5870 does not answer (JZ at 0x00670C42) gives
+/// an empty object[] (the empty vector at 0x00670CB1, wrapped as type 0x43).
+#[test]
+fn get_item_sub_items_0x00670be0_answers_an_empty_object_array_for_no_item() {
+    let data = Tables::new();
+    let (mut w, c, _, _) = sword_and_arrows(&data, 40);
+    let area = w.get(c).unwrap().area;
+    for o in [c, area, OBJECT_INVALID] {
+        assert_eq!(
+            call(&mut w, &data, c, GET_ITEM_SUB_ITEMS, &[O(o)]),
+            [Value::Array(0x43, vec![])]
+        );
+    }
+}
+
+/// `ScriptCommand::GETITEMSUBITEMS` 0x00670BE0: one object popped (0x00670C0F), one array pushed (0x00670C86); the value
+/// under the argument stays, and the item's runes are left as they were.
+#[test]
+fn get_item_sub_items_0x00670be0_pops_one_object_and_pushes_one_array() {
+    let data = Tables::new();
+    let (mut w, c, sword, arrows) = sword_and_arrows(&data, 40);
+    with_runes(&mut w, sword, &[arrows]);
+    assert_eq!(
+        call_over(&mut w, &data, c, GET_ITEM_SUB_ITEMS, Some(I(77)), &[O(sword)]),
+        [I(77), Value::Array(0x43, vec![O(arrows)])]
+    );
+    assert_eq!(w.get(sword).unwrap().item.as_ref().unwrap().runes, [arrows]);
 }
