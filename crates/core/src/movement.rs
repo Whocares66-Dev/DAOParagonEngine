@@ -746,20 +746,29 @@ pub fn set_desired_facing(
     }
 }
 
-/// `MovementController::CornerFactor` (0x00A63450, from `FollowPath` 0x00A64350; the name misleads: it reads the ground's
-/// slope): the share of a step a run out of combat takes, `d = -(ground normal).dot(facing) * 0.65` (0.65, double 0x00B596D8),
-/// none cut where `d` is not above 0 (level ground, or downhill), else `max(0, 1 - d)`. The normal is the creature's cached
-/// ground (`RefreshGroundCache` 0x006954C0, +0x1B0, which the controller's input holds at +0x20), the facing its forward vector
-/// (+0x130, the input's +0x10): running straight up a slope of 30 degrees takes 0.675 of the step.
-pub fn slope_factor(normal: Vec3, facing: Vec3) -> f32 {
-    let length = facing.length();
-    let dot = if length > 0.0 {
-        normal.x * facing.x / length + normal.y * facing.y / length + normal.z * facing.z / length
-    } else {
-        0.0
-    };
-    let d = -dot * 0.65;
-    if d > 0.0 { (1.0 - d).max(0.0) } else { 1.0 }
+/// How much of the slope against a run comes off its step: the double at 0x00B596D8 `SlopeFactor` multiplies by (0x00A6349E).
+pub const SLOPE_CUT: f64 = 0.65;
+
+/// The factor `MovementController::SlopeFactor` (0x00A63450) finds in state 2 out of combat (0x00A63472..0x00A634E7; the
+/// controller's own part is [`movement_controller::MovementController::slope_factor`]): `d = -(normal . heading) * 0.65`
+/// ([`SLOPE_CUT`]), none cut where `d` is not above 0 (level ground, downhill, a NaN: `TEST AH,0x41` at 0x00A634B4), else
+/// `1 - d`, and 0 where that is not above 0 (0x00A634C6). The heading is taken as given, not normalised: `FollowPath`
+/// (0x00A64350) passes the creature's forward vector (+0x130, the input's +0x10), `StepPosition` (0x00A63D50) the desired
+/// direction (+0x80). The normal is the creature's cached ground (`RefreshGroundCache` 0x006954C0, +0x1B0, the controller's
+/// +0xB0). Running straight up a slope of 30 degrees takes 0.675 of the step.
+pub fn slope_factor(normal: Vec3, heading: Vec3) -> f32 {
+    // y, then x, then z, in the FPU (0x00A63476..0x00A63492), stored as a float (0x00A63494); the products of floats are exact
+    // in f64.
+    let (n, h) = (normal, heading);
+    let dot =
+        (f64::from(n.y) * f64::from(h.y) + f64::from(n.x) * f64::from(h.x) + f64::from(n.z) * f64::from(h.z)) as f32;
+    // Negated and times the double, stored as a float (0x00A634A4).
+    let d = (-f64::from(dot) * SLOPE_CUT) as f32;
+    if d.partial_cmp(&0.0) != Some(Ordering::Greater) {
+        return 1.0;
+    }
+    let cut = 1.0 - d;
+    if cut > 0.0 { cut } else { 0.0 }
 }
 
 /// Whether two physics actors may collide (`Physics::PhysicsActorPairFiltering::onActorPairs`, 0x00821A40, the game's

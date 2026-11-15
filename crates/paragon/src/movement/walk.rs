@@ -1189,29 +1189,27 @@ fn walk(
                 transitions.as_deref_mut(),
             );
         }
-        // A run out of combat climbs slower: `MovementController::CornerFactor` 0x00A63450 (from `FollowPath` 0x00A64350, or
+        // A run out of combat climbs slower: `MovementController::SlopeFactor` 0x00A63450 (from `FollowPath` 0x00A64350, or
         // `StepPosition` 0x00A63D50) is the ground's slope under its facing, its step and the speed the animation is given times
-        // it. The factor is reset to 1 at each call and cut only in state 2 out of combat; a frame the controller does not step
-        // in leaves the last (`PushAnimInput` 0x00A63520 multiplies the speed by it whatever the state).
+        // it (core's `MovementController::slope_factor`: reset to 1 at each call and cut only in state 2 out of combat); a frame
+        // the controller does not step in leaves the last (`PushAnimInput` 0x00A63520 multiplies the speed by it whatever the
+        // state).
         let slope_kept = walker.slope;
-        if moving && walker.motion == Motion::Moving {
-            let factor = if walker.running && performer.is_none_or(|p| !p.in_combat()) {
-                let normal = ground
-                    .as_deref()
-                    .and_then(|g| g.ground_height(at.translation.to_array()))
-                    .map_or(Vec3::Z, |hit| Vec3::from_array(hit.normal));
-                // `FollowPath`'s heading is the creature's facing; `StepPosition`'s the desired direction it steps along.
-                let heading = drive.unwrap_or_else(|| walker.orientation.xy().glam());
-                slope_factor(normal, heading.extend(0.0))
-            } else {
-                1.0
-            };
-            walker.slope = Some(factor);
-        }
-        let slope = walker.slope.unwrap_or(1.0);
         // The speed the animation is given (`PushAnimInput` +0x134: the speed times the slope factor): the run blend, the
         // run-speed tests (the lean's gate, the start and stop clips') and the play rate all take it.
-        let anim_speed = walker.speed * slope;
+        let anim_speed = if moving && walker.motion == Motion::Moving {
+            let normal = ground
+                .as_deref()
+                .and_then(|g| g.ground_height(at.translation.to_array()))
+                .map_or(Vec3::Z, |hit| Vec3::from_array(hit.normal));
+            // `FollowPath`'s heading is the creature's facing; `StepPosition`'s the desired direction it steps along.
+            let heading = drive.unwrap_or_else(|| walker.orientation.xy().glam());
+            let speed = walker.speed;
+            walker.slope_factor(speed, normal.core(), heading.extend(0.0).core(), in_combat)
+        } else {
+            walker.speed * walker.slope.unwrap_or(1.0)
+        };
+        let slope = walker.slope.unwrap_or(1.0);
         // Whether its run weighs more than its walk (`OnAnimEvent`'s test, the motion class running: the blend above 0.5,
         // 0x00A6A7E0; the blend is Run = speed / Game_RunSpeed past the walk speed, 1 in combat, 0x00A69B50).
         let combat =
@@ -1225,7 +1223,7 @@ fn walk(
         let (next, reaches) = if moving && walker.motion == Motion::Moving {
             match drive {
                 // `StepPosition` (0x00A63D50): the position moves by `StepLength` (0x00A63100: speed x the frame's ms x 0.001)
-                // times `CornerFactor` (0x00A63450, `slope_factor`, called with the desired direction, +0x80, as its heading)
+                // times `SlopeFactor` (0x00A63450, `slope_factor`, called with the desired direction, +0x80, as its heading)
                 // along the desired direction; no waypoint is reached, and what the step meets (a wall, a creature) is the
                 // capsule controller's below.
                 Some(direction) => (step_position(here, direction, walker.speed * slope, dt), false),
@@ -1763,11 +1761,6 @@ fn route_to_walker(route: Res<Route>, mut walkers: Query<&mut Walker, With<crate
         walker.path = route.path.clone().core();
         walker.next = 1;
     }
-}
-
-/// `MovementController::CornerFactor` (0x00A63450), the rule in paragon_core::movement.
-pub(crate) fn slope_factor(normal: Vec3, facing: Vec3) -> f32 {
-    paragon_core::movement::slope_factor(normal.core(), facing.core())
 }
 
 /// `ModelAnimationTree::UpdateWeights` (0x00814340) of the movement tree: every frame, whether or not the controller ran (a

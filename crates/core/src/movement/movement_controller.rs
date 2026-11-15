@@ -236,6 +236,19 @@ impl<N> MovementController<N> {
         true
     }
 
+    /// `MovementController::SlopeFactor` (0x00A63450): the slope factor (+0xD8) set to 1 (0x00A63459), then, in state 2 (a
+    /// run: moving and running) with the combat flag (+0xF9, `combat_speed`, `SetCombatSpeed` 0x00A631D0) clear, to
+    /// [`super::slope_factor`] of the ground's `normal` and the `heading`; answers `step` times it, as a float (0x00A634DA).
+    pub fn slope_factor(&mut self, step: f32, normal: Vec3, heading: Vec3, combat_speed: bool) -> f32 {
+        let factor = if self.motion == Motion::Moving && self.running && !combat_speed {
+            super::slope_factor(normal, heading)
+        } else {
+            1.0
+        };
+        self.slope = Some(factor);
+        step * factor
+    }
+
     /// `MovementController::ClearMoveTarget` (0x00742D30): no move target (+0xD0 = -1, +0xF8 = 0), whether or not it had one;
     /// nothing else of the controller changes. The point it zeroes (+0xC0..+0xC8) is zero whatever sets the target
     /// (`SetMoveTarget` 0x007A3400 zeroes it too), and the aim byte (+0xF7) goes with the target.
@@ -2829,5 +2842,132 @@ mod is_moving_tests {
         w.hard_stop();
         assert_eq!(w.motion, Motion::Idle);
         assert!(w.is_moving(true, true));
+    }
+}
+
+#[cfg(test)]
+mod slope_factor_tests {
+    use super::*;
+    use crate::movement::SLOPE_CUT;
+
+    /// Ground sloping up toward +y at 30 degrees: its normal leans back, (0, -sin 30, cos 30).
+    const UP_30: Vec3 = Vec3::new(0.0, -0.5, 0.866_025_4);
+    const LEVEL: Vec3 = Vec3::new(0.0, 0.0, 1.0);
+    const NORTH: Vec3 = Vec3::new(0.0, 1.0, 0.0);
+
+    /// A controller in state 2: moving, running.
+    fn run() -> MovementController<()> {
+        MovementController {
+            motion: Motion::Moving,
+            running: true,
+            speed: 4.0,
+            ..Default::default()
+        }
+    }
+
+    /// The factor straight up `UP_30` with a unit heading: d = 0.5 x 0.65, stored as a float, and 1 - d.
+    fn up_30_factor() -> f32 {
+        1.0 - (0.5 * SLOPE_CUT) as f32
+    }
+
+    /// 0x00A6345F: only state 2 cuts. Idle, stopping, turning and a walk (state 1) take the whole step uphill, the factor 1.
+    #[test]
+    fn slope_factor_0x00a63450_outside_state_2_takes_the_whole_step() {
+        for (motion, running) in [
+            (Motion::Idle, true),
+            (Motion::Stopping, true),
+            (Motion::Turning, true),
+            (Motion::Moving, false),
+        ] {
+            let mut w = MovementController::<()> {
+                motion,
+                running,
+                ..Default::default()
+            };
+            assert_eq!(w.slope_factor(2.0, UP_30, NORTH, false), 2.0);
+            assert_eq!(w.slope, Some(1.0));
+        }
+    }
+
+    /// 0x00A6346C: with the combat flag (+0xF9) set a run uphill is not cut.
+    #[test]
+    fn slope_factor_0x00a63450_combat_flag_takes_the_whole_step() {
+        let mut w = run();
+        assert_eq!(w.slope_factor(2.0, UP_30, NORTH, true), 2.0);
+        assert_eq!(w.slope, Some(1.0));
+    }
+
+    /// 0x00A63459: the factor is set to 1 at each call: one cut before is not kept by a call that does not cut.
+    #[test]
+    fn slope_factor_0x00a63450_resets_the_factor_each_call() {
+        let mut w = run();
+        w.slope_factor(1.0, UP_30, NORTH, false);
+        assert_eq!(w.slope, Some(up_30_factor()));
+        assert_eq!(w.slope_factor(1.0, LEVEL, NORTH, false), 1.0);
+        assert_eq!(w.slope, Some(1.0));
+        w.slope = Some(0.5);
+        w.set_state(Motion::Stopping);
+        w.slope_factor(1.0, UP_30, NORTH, false);
+        assert_eq!(w.slope, Some(1.0));
+    }
+
+    /// 0x00A634B4: d not above 0 cuts nothing: level ground, downhill, across the slope.
+    #[test]
+    fn slope_factor_0x00a63450_level_downhill_and_across_take_the_whole_step() {
+        let mut w = run();
+        for (normal, heading) in [
+            (LEVEL, NORTH),
+            (UP_30, Vec3::new(0.0, -1.0, 0.0)),
+            (UP_30, Vec3::new(1.0, 0.0, 0.0)),
+        ] {
+            assert_eq!(w.slope_factor(3.0, normal, heading, false), 3.0);
+            assert_eq!(w.slope, Some(1.0));
+        }
+    }
+
+    /// 0x00A634B9..0x00A634CA: climbing, the factor is 1 - d: straight up 30 degrees, 1 - 0.325.
+    #[test]
+    fn slope_factor_0x00a63450_climbing_takes_one_less_d() {
+        let mut w = run();
+        let factor = up_30_factor();
+        assert_eq!(w.slope_factor(2.0, UP_30, NORTH, false), 2.0 * factor);
+        assert_eq!(w.slope, Some(factor));
+        assert!((factor - 0.675).abs() < 1e-6);
+    }
+
+    /// 0x00A634C6 to 0x00A634E5: 1 - d at or under 0 makes the factor 0, and the step 0.
+    #[test]
+    fn slope_factor_0x00a63450_d_of_one_or_more_stops_the_step() {
+        let mut w = run();
+        let wall = Vec3::new(0.0, -1.0, 0.0);
+        assert_eq!(w.slope_factor(2.0, wall, Vec3::new(0.0, 2.0, 0.0), false), 0.0);
+        assert_eq!(w.slope, Some(0.0));
+    }
+
+    /// 0x00A63476..0x00A63492: the heading is read as given, not normalised: twice as long, twice the d.
+    #[test]
+    fn slope_factor_0x00a63450_does_not_normalise_the_heading() {
+        let mut w = run();
+        let factor = 1.0 - SLOPE_CUT as f32;
+        assert_eq!(w.slope_factor(1.0, UP_30, Vec3::new(0.0, 2.0, 0.0), false), factor);
+        assert!(factor < up_30_factor());
+    }
+
+    /// 0x00A634B4: an unordered d (a NaN heading) cuts nothing.
+    #[test]
+    fn slope_factor_0x00a63450_nan_cuts_nothing() {
+        let mut w = run();
+        assert_eq!(w.slope_factor(2.0, UP_30, Vec3::new(f32::NAN, 1.0, 0.0), false), 2.0);
+        assert_eq!(w.slope, Some(1.0));
+    }
+
+    /// 0x00A634CA..0x00A634DA: the answer is the step times the factor kept at +0xD8, which `PushAnimInput` (0x00A63520)
+    /// then multiplies the speed by.
+    #[test]
+    fn slope_factor_0x00a63450_keeps_the_factor_for_the_anim_input() {
+        let mut w = run();
+        let factor = up_30_factor();
+        assert_eq!(w.slope_factor(0.5, UP_30, NORTH, false), 0.5 * factor);
+        assert_eq!(w.push_anim_input(true, 0.0, false).unwrap().speed, 4.0 * factor);
     }
 }
