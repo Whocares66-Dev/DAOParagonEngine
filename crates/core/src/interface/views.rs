@@ -443,6 +443,22 @@ impl SaveView {
         self.clear_saves();
     }
 
+    /// `SaveLoadProxy::SetMode` 0x006D1A50: `mode` is stored (0x006D1A65; the attribute's notice to its observers, slot +0x24
+    /// at 0x006D1A6E, is the movie's reading of `SaveLoad.Mode`), then by the mode read back
+    /// ([`crate::panels::saves::mode_effect`]): the load and save modes (0x006D1A7A, 0x006D1A86) choose the hero and list
+    /// the saves again, `choose_and_refresh` (`ChooseHero` 0x006CBF10 then `RefreshSaves` 0x006D1160, the calls at
+    /// 0x006D1A8A and 0x006D1A91); mode 0 clears the saves ([`SaveView::clear_saves`], 0x006D1AA8); another mode does
+    /// nothing more.
+    pub fn set_mode(&mut self, mode: i32, choose_and_refresh: impl FnOnce(&mut SaveView)) {
+        use crate::panels::saves::{ModeEffect, mode_effect};
+        self.mode = mode;
+        match mode_effect(self.mode) {
+            ModeEffect::Refresh => choose_and_refresh(self),
+            ModeEffect::Clear => self.clear_saves(),
+            ModeEffect::Nothing => {}
+        }
+    }
+
     /// `SaveLoadProxy::ClearSaves` 0x006CF4E0: the open slot (+0x6C) is set to [`SaveView::CLEARED_SLOT`] (0x006CF4EC) and
     /// the save list (+0x134) is emptied (`DestroyAll` 0x006CF534), whose notice (slot +0x24, 0x006CF541) is the movie's
     /// reading of `SaveLoad.SaveFileList`. The three slot attributes beside it (+0x7C, +0x8C, +0x9C, set at 0x006CF4F9,
@@ -1917,6 +1933,110 @@ mod tests {
             open_slot: 3,
             import_item_issues: true,
         }
+    }
+
+    /// `SaveLoadProxy::SetMode` 0x006D1A50 on `v`, counting the hero choice and refresh it is handed (0x006D1A8A, 0x006D1A91)
+    /// and the mode those see.
+    fn set_mode_counting(v: &mut SaveView, mode: i32) -> (u32, Option<i32>) {
+        let mut runs = 0;
+        let mut seen = None;
+        v.set_mode(mode, |s| {
+            runs += 1;
+            seen = Some(s.mode);
+        });
+        (runs, seen)
+    }
+
+    /// The mode given is stored (0x006D1A65), whatever its value, from either screen's mode.
+    #[test]
+    fn set_mode_0x006d1a50_stores_any_mode_given() {
+        use crate::panels::saves::{MODE_LOAD, MODE_NONE, MODE_SAVE};
+        for from in [MODE_SAVE, MODE_LOAD] {
+            for mode in [MODE_NONE, MODE_SAVE, MODE_LOAD, 3, -1, 7] {
+                let mut v = open_save_load(from);
+                set_mode_counting(&mut v, mode);
+                assert_eq!(v.mode, mode);
+            }
+        }
+    }
+
+    /// The load mode (`CMP EAX, 2` at 0x006D1A77) runs ChooseHero then RefreshSaves once and does not clear: the list and
+    /// open slot are what the refresh leaves.
+    #[test]
+    fn set_mode_0x006d1a50_load_mode_chooses_the_hero_and_refreshes() {
+        use crate::panels::saves::{MODE_LOAD, MODE_NONE};
+        let mut v = open_save_load(MODE_NONE);
+        assert_eq!(set_mode_counting(&mut v, MODE_LOAD).0, 1);
+        assert_eq!(v.files.len(), 2);
+        assert_eq!(v.open_slot, 3);
+    }
+
+    /// The save mode (`CMP EAX, 1` at 0x006D1A83) runs the same hero choice and refresh, once, without clearing.
+    #[test]
+    fn set_mode_0x006d1a50_save_mode_chooses_the_hero_and_refreshes() {
+        use crate::panels::saves::{MODE_LOAD, MODE_SAVE};
+        let mut v = open_save_load(MODE_LOAD);
+        assert_eq!(set_mode_counting(&mut v, MODE_SAVE).0, 1);
+        assert_eq!(v.files.len(), 2);
+        assert_eq!(v.open_slot, 3);
+    }
+
+    /// The handed hero choice and refresh are ChooseHero then RefreshSaves, in that order (0x006D1A8A before 0x006D1A91):
+    /// the hero the choice takes is the one the refresh lists.
+    #[test]
+    fn set_mode_0x006d1a50_chooses_the_hero_before_the_refresh() {
+        use crate::panels::saves::{MODE_LOAD, MODE_NONE};
+        let mut v = open_save_load(MODE_NONE);
+        v.set_mode(MODE_LOAD, |s| {
+            s.choose_hero(Some("Tabris".into()));
+            let hero = s.hero.clone();
+            s.files = vec![SaveEntry {
+                hero,
+                ..Default::default()
+            }];
+        });
+        assert_eq!(v.hero, "Tabris");
+        assert_eq!(v.files.len(), 1);
+        assert_eq!(v.files[0].hero, "Tabris");
+    }
+
+    /// Mode 0 (`TEST EAX, EAX` at 0x006D1AA2) clears the saves (ClearSaves 0x006D1AA8: open slot -1, list empty), runs no
+    /// hero choice or refresh, and keeps the hero and the hero list.
+    #[test]
+    fn set_mode_0x006d1a50_mode_0_clears_without_refreshing() {
+        use crate::panels::saves::{MODE_LOAD, MODE_NONE};
+        let mut v = open_save_load(MODE_LOAD);
+        assert_eq!(set_mode_counting(&mut v, MODE_NONE).0, 0);
+        assert!(v.files.is_empty());
+        assert_eq!(v.open_slot, SaveView::CLEARED_SLOT);
+        assert_eq!(v.hero, "Surana");
+        assert_eq!(v.heroes.len(), 2);
+        assert!(v.import_item_issues);
+    }
+
+    /// A mode neither 0, 1 nor 2 (0x006D1AA4 taken) only stores itself: no refresh, no clear, the list, open slot and hero
+    /// kept.
+    #[test]
+    fn set_mode_0x006d1a50_another_mode_only_stores_itself() {
+        use crate::panels::saves::MODE_SAVE;
+        for mode in [3, -1, 100] {
+            let mut v = open_save_load(MODE_SAVE);
+            assert_eq!(set_mode_counting(&mut v, mode).0, 0);
+            assert_eq!(v.mode, mode);
+            assert_eq!(v.files.len(), 2);
+            assert_eq!(v.open_slot, 3);
+            assert_eq!(v.hero, "Surana");
+        }
+    }
+
+    /// The mode is stored (0x006D1A65) before the refresh runs (0x006D1A91): RefreshSaves sees the new mode, not the old.
+    #[test]
+    fn set_mode_0x006d1a50_the_refresh_sees_the_new_mode() {
+        use crate::panels::saves::{MODE_LOAD, MODE_SAVE};
+        let mut v = open_save_load(MODE_SAVE);
+        assert_eq!(set_mode_counting(&mut v, MODE_LOAD), (1, Some(MODE_LOAD)));
+        let mut v = open_save_load(MODE_LOAD);
+        assert_eq!(set_mode_counting(&mut v, MODE_SAVE), (1, Some(MODE_SAVE)));
     }
 
     /// `GUISaveLoad::Close` 0x0072DFB0 calls `SaveLoadProxy::SetMode` with 0 (`PUSH 0x0` at 0x0072DFC0, stored at

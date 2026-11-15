@@ -407,13 +407,17 @@ fn refresh_saves(
     install: &daolib_sys::Index,
     talks: &Talks,
 ) {
-    let class_id = t
-        .members
+    let class_id = hero_class_id(t);
+    list_saves(&mut t.saves, class_id, world.0.play_time(), install, talks);
+}
+
+/// The party hero's class, which the New Save entry takes (0 where the hero is not a member).
+fn hero_class_id(t: &paragon_core::gui_tree::Tree) -> i32 {
+    t.members
         .iter()
         .find(|m| m.id == t.hero)
         .and_then(|m| m.attributes.get(&paragon_core::CURRENT_CLASS))
-        .map_or(0, |a| a.1 as i32);
-    list_saves(&mut t.saves, class_id, world.0.play_time(), install, talks);
+        .map_or(0, |a| a.1 as i32)
 }
 
 /// `SaveLoadProxy::HandleMessage_RefreshHeroesForImportMessage` (0x006D08A0): the hero list made again for the import
@@ -512,15 +516,16 @@ pub fn message(
         // `SaveLoadProxy::HandleMessage_SetSaveLoadModeMessage` 0x006D1C40 sets the mode (SetMode).
         "SaveLoad.SetSaveLoadMode" => {
             let mode = n.first().copied().unwrap_or(0);
-            tree.0.lock().unwrap().saves.mode = mode;
-            // SetMode: modes 1 and 2 choose the hero and list again, mode 0 empties the list, another does nothing.
-            match paragon_core::panels::saves::mode_effect(mode) {
-                paragon_core::panels::saves::ModeEffect::Refresh => {
-                    choose_hero_and_refresh_saves(tree, world, install, talks)
-                }
-                paragon_core::panels::saves::ModeEffect::Clear => tree.0.lock().unwrap().saves.clear_saves(),
-                paragon_core::panels::saves::ModeEffect::Nothing => {}
-            }
+            // SetMode (0x006D1A50, `SaveView::set_mode`): modes 1 and 2 choose the hero and list again, mode 0 empties
+            // the list, another does nothing.
+            let mut t = tree.0.lock().unwrap();
+            let t = &mut *t;
+            let playing = t.front_end != 0 && world.0.get(world.0.hero()).is_some();
+            let class_id = hero_class_id(t);
+            t.saves.set_mode(mode, |saves| {
+                saves.choose_hero(playing.then(|| hero_name(world))); // ChooseHero 0x006CBF10
+                list_saves(saves, class_id, world.0.play_time(), install, talks); // RefreshSaves 0x006D1160
+            });
         }
         "SaveLoad.RefreshHeroes" => refresh(tree, world, install, talks, Choose::Keep),
         "SaveLoad.RefreshHeroesForImport" => {
