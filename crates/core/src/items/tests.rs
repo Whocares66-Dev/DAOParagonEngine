@@ -3835,6 +3835,223 @@ fn equip_in_set(w: &mut World, data: &Tables, c: u32, item: u32, set: i32) -> bo
     f.equip(c, item, SLOT_MAIN, set)
 }
 
+/// The item a creature's main hand of `set` holds, taken off it by its holder's removal (`take_item`), which runs the
+/// equipment's remove callback (`Equipment::OnItemRemoved` 0x00797E20); the log of the removal.
+fn removed_from_main(w: &mut World, data: &Tables, c: u32, set: i32, flags: u32) -> Vec<String> {
+    let item = in_slot(w, c, SLOT_MAIN, set).unwrap();
+    let mut f = Functions::new(w);
+    f.data = Some(data);
+    f.with_flags(flags, |f| f.take_item(item));
+    f.log
+}
+
+/// `Equipment::OnItemRemoved` (0x00797E20): an item leaving a slot of the active set has the on-unequip run (the set compare
+/// at 0x00797E53, CALL 0x006C19F0 at 0x00797E67): UNEQUIP reaches the creature once.
+#[test]
+fn equipment_on_item_removed_0x00797e20_unequips_an_item_of_the_active_set() {
+    let data = Tables::new();
+    let (mut w, c) = rigged(&data);
+    let sword = made(&mut w, LONGSWORD);
+    assert!(equip_in_set(&mut w, &data, c, sword, 0));
+    assert_eq!(active_set(&w, c), 0);
+    let log = removed_from_main(&mut w, &data, c, 0, 0);
+    assert_eq!(sent(&log, EVENT_UNEQUIP, c), 1);
+    assert_eq!(in_slot(&w, c, SLOT_MAIN, 0), None);
+}
+
+/// `Equipment::OnItemRemoved` (0x00797E20): an item leaving a stowed set is no on-unequip (JNZ at 0x00797E55): no UNEQUIP.
+#[test]
+fn equipment_on_item_removed_0x00797e20_raises_no_unequip_for_a_stowed_set() {
+    let data = Tables::new();
+    let (mut w, c) = rigged(&data);
+    let sword = made(&mut w, LONGSWORD);
+    assert!(equip_in_set(&mut w, &data, c, sword, 1));
+    assert_eq!(active_set(&w, c), 0);
+    let log = removed_from_main(&mut w, &data, c, 1, 0);
+    assert_eq!(sent(&log, EVENT_UNEQUIP, c), 0);
+    assert_eq!(in_slot(&w, c, SLOT_MAIN, 1), None);
+}
+
+/// `Equipment::OnItemRemoved` (0x00797E20): a launcher (bitm_base `Ammo` not 0, 0x00797E91) leaving the active set has that
+/// set's made ammunition destroyed (`DestroyMadeAmmo` at 0x00797EA1).
+#[test]
+fn equipment_on_item_removed_0x00797e20_a_launcher_destroys_its_sets_made_ammunition() {
+    let data = Tables::new();
+    let (mut w, c) = rigged(&data);
+    let ammo = bow_in_set(&mut w, &data, c, 0);
+    removed_from_main(&mut w, &data, c, 0, 0);
+    assert_eq!(in_slot(&w, c, SLOT_RANGEDAMMO, 0), None);
+    assert!(w.get(ammo).is_none());
+}
+
+/// `Equipment::OnItemRemoved` (0x00797E20): the ammunition destroyed is the set the launcher left (EDI pushed at
+/// 0x00797EA0), a stowed one too: the active set's made ammunition stays.
+#[test]
+fn equipment_on_item_removed_0x00797e20_a_stowed_launcher_destroys_its_own_sets_ammunition_alone() {
+    let data = Tables::new();
+    let (mut w, c) = rigged(&data);
+    let active = bow_in_set(&mut w, &data, c, 0);
+    let waiting = bow_in_set(&mut w, &data, c, 1);
+    removed_from_main(&mut w, &data, c, 1, 0);
+    assert!(w.get(waiting).is_none());
+    assert_eq!(in_slot(&w, c, SLOT_RANGEDAMMO, 1), None);
+    assert_eq!(in_slot(&w, c, SLOT_RANGEDAMMO, 0), Some(active));
+}
+
+/// `Equipment::OnItemRemoved` (0x00797E20): an item whose `Ammo` is 0 (the read's 0 at 0x00797E74, the test at 0x00797E96)
+/// destroys nothing: the made ammunition in its set's RANGEDAMMO stays.
+#[test]
+fn equipment_on_item_removed_0x00797e20_an_item_with_no_ammo_destroys_no_ammunition() {
+    let data = Tables::new();
+    let (mut w, c) = rigged(&data);
+    let ammo = bow_in_set(&mut w, &data, c, 0);
+    // The bow's hand given to a sword as it stands, the made arrows left in RANGEDAMMO.
+    let bow = in_slot(&w, c, SLOT_MAIN, 0).unwrap();
+    let sword = made(&mut w, LONGSWORD);
+    w.get_mut(c).unwrap().equipped.insert(SLOT_MAIN, sword);
+    w.get_mut(sword).unwrap().item.as_mut().unwrap().owner = c;
+    w.get_mut(bow).unwrap().item.as_mut().unwrap().owner = OBJECT_INVALID;
+    removed_from_main(&mut w, &data, c, 0, 0);
+    assert_eq!(in_slot(&w, c, SLOT_RANGEDAMMO, 0), Some(ammo));
+    assert!(w.get(ammo).is_some());
+}
+
+/// `Equipment::OnItemRemoved` (0x00797E20): real ammunition in RANGEDAMMO stays when the launcher goes (`DestroyMadeAmmo`
+/// 0x006A5CD0 takes made ammunition alone).
+#[test]
+fn equipment_on_item_removed_0x00797e20_a_launcher_leaves_real_ammunition() {
+    let data = Tables::new();
+    let (mut w, c) = rigged(&data);
+    bow_in_set(&mut w, &data, c, 0);
+    let arrows = made(&mut w, DESTROY_ARROWS);
+    {
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&data);
+        assert!(f.equip(c, arrows, SLOT_RANGEDAMMO, 0));
+    }
+    removed_from_main(&mut w, &data, c, 0, 0);
+    assert_eq!(in_slot(&w, c, SLOT_RANGEDAMMO, 0), Some(arrows));
+    assert!(w.get(arrows).is_some());
+}
+
+/// The creature's script for the order test: prints its event's type, then the object in its active set's RANGEDAMMO.
+struct RangedAmmoWatch(Arc<Script>);
+
+impl crate::vm::events::Scripts for RangedAmmoWatch {
+    fn load(&mut self, name: &str) -> Option<Arc<Script>> {
+        (name == "creature_core").then(|| self.0.clone())
+    }
+}
+
+fn ranged_ammo_watch() -> RangedAmmoWatch {
+    use crate::vm::commands::{
+        GET_CURRENT_EVENT, GET_EVENT_TYPE, GET_ITEM_IN_EQUIP_SLOT, INT_TO_STRING, OBJECT_TO_STRING, PRINT_STRING,
+    };
+    let int = |i| Op::Const(Value::Int(i));
+    let action = |command, args| Op::Action { command, args };
+    let ops = vec![
+        int(0),
+        action(GET_CURRENT_EVENT, 0),
+        action(GET_EVENT_TYPE, 1),
+        action(INT_TO_STRING, 1),
+        action(PRINT_STRING, 2),
+        int(0),
+        int(-1),
+        Op::SelfObject,
+        int(SLOT_RANGEDAMMO),
+        action(GET_ITEM_IN_EQUIP_SLOT, 3),
+        action(OBJECT_TO_STRING, 1),
+        action(PRINT_STRING, 2),
+        Op::Retn,
+    ];
+    RangedAmmoWatch(Arc::new(Script::assemble("creature_core", ops)))
+}
+
+/// `Equipment::OnItemRemoved` (0x00797E20): the on-unequip (0x00797E67) runs before the made ammunition is destroyed
+/// (0x00797EA1), so the launcher's UNEQUIP handler still finds the made arrows in RANGEDAMMO; they are gone after.
+#[test]
+fn equipment_on_item_removed_0x00797e20_unequips_before_destroying_the_ammunition() {
+    let data = Tables::new();
+    let (mut w, c) = rigged(&data);
+    let ammo = bow_in_set(&mut w, &data, c, 0);
+    let bow = in_slot(&w, c, SLOT_MAIN, 0).unwrap();
+    let mut scripts = ranged_ammo_watch();
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    f.scripts = Some(&mut scripts);
+    f.take_item(bow);
+    let log = f.log.clone();
+    let at = log
+        .iter()
+        .position(|l| *l == EVENT_UNEQUIP.to_string())
+        .unwrap_or_else(|| panic!("{log:?}"));
+    assert_eq!(log[at + 1], ammo.to_string(), "{log:?}");
+    assert_eq!(log.iter().filter(|l| **l == EVENT_UNEQUIP.to_string()).count(), 1);
+    assert!(f.world.get(ammo).is_none());
+}
+
+/// `Equipment::OnItemRemoved` (0x00797E20) under the inventory flag 0x200 (a weapon-set switch's): `DestroyMadeAmmo`
+/// (0x006A5D0E) does nothing, so the launcher's made ammunition stays in its slot.
+#[test]
+fn equipment_on_item_removed_0x00797e20_keeps_the_ammunition_under_the_flag_0x200() {
+    let data = Tables::new();
+    let (mut w, c) = rigged(&data);
+    let ammo = bow_in_set(&mut w, &data, c, 0);
+    removed_from_main(&mut w, &data, c, 0, NO_AMMO);
+    assert_eq!(in_slot(&w, c, SLOT_RANGEDAMMO, 0), Some(ammo));
+    assert!(w.get(ammo).is_some());
+}
+
+/// `Equipment::OnItemRemoved` (0x00797E20): a record's set not below `GetSetCount` (0x00797E3F, the -1 an equip of the
+/// active set gives) is the active set: the bow equipped with -1 is unequipped and the active set's made ammunition
+/// destroyed.
+#[test]
+fn equipment_on_item_removed_0x00797e20_takes_a_set_past_the_count_as_the_active_one() {
+    let data = Tables::new();
+    let (mut w, c) = rigged(&data);
+    let bow = made(&mut w, DESTROY_BOW);
+    assert!(equip_in_set(&mut w, &data, c, bow, -1));
+    let ammo = in_slot(&w, c, SLOT_RANGEDAMMO, 0).unwrap();
+    let log = removed_from_main(&mut w, &data, c, 0, 0);
+    assert_eq!(sent(&log, EVENT_UNEQUIP, c), 1);
+    assert!(w.get(ammo).is_none());
+    assert_eq!(in_slot(&w, c, SLOT_RANGEDAMMO, 0), None);
+}
+
+/// A sword equipped over the bow (the move's displaced item, 0x006BCA5D) runs the bow's remove callback (0x00797E20): the
+/// bow goes to the backpack with its UNEQUIP, and its made ammunition is destroyed.
+#[test]
+fn equipment_on_item_removed_0x00797e20_runs_for_a_launcher_displaced_by_an_equip() {
+    let data = Tables::new();
+    let (mut w, c) = rigged(&data);
+    let ammo = bow_in_set(&mut w, &data, c, 0);
+    let bow = in_slot(&w, c, SLOT_MAIN, 0).unwrap();
+    let sword = made(&mut w, LONGSWORD);
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    f.log.clear();
+    assert!(f.equip(c, sword, SLOT_MAIN, 0));
+    assert_eq!(in_slot(f.world, c, SLOT_MAIN, 0), Some(sword));
+    assert!(f.world.get(c).unwrap().inventory.contains(&bow));
+    assert!(f.world.get(ammo).is_none());
+    assert_eq!(in_slot(f.world, c, SLOT_RANGEDAMMO, 0), None);
+}
+
+/// `UnequipItem` (`CCCreature::Unequip` 0x006B7690) of the bow moves it to the backpack, its remove callback (0x00797E20)
+/// destroying the made ammunition.
+#[test]
+fn equipment_on_item_removed_0x00797e20_runs_for_a_scripts_unequip_of_the_launcher() {
+    let data = Tables::new();
+    let (mut w, c) = rigged(&data);
+    let ammo = bow_in_set(&mut w, &data, c, 0);
+    let bow = in_slot(&w, c, SLOT_MAIN, 0).unwrap();
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    assert!(f.unequip(c, bow));
+    assert!(f.world.get(c).unwrap().inventory.contains(&bow));
+    assert!(f.world.get(ammo).is_none());
+}
+
 /// `Equipment::GetSetCount` (0x007977B0): a creature's equipment has two weapon sets (its set array's length,
 /// 0x007977BA..0x007977BF). A sword goes into each, each set keeps its own, and a switch to the last set (below the count,
 /// `SwitchToSet` 0x0079780C) makes it the active one.

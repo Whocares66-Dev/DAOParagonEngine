@@ -354,6 +354,28 @@ impl Functions<'_> {
         }
     }
 
+    /// `Equipment::OnItemRemoved` (0x00797E20), the equipment's remove callback, run for an item [`Self::detach`] took off a
+    /// creature: `slot` the slot it left in the active set, `set` the weapon set it left (none for an item not worn). Where it
+    /// left the active set (the record's set, or the active one for a set not below `GetSetCount`, against the attribute at
+    /// 0x00797E53), the rest of `OnItemUnequipped` (0x006C19F0, CALL at 0x00797E67; its stats already off,
+    /// [`Self::remove_stats`]), UNEQUIP and all; then, for a launcher (bitm_base `Ammo`, column 0xE6203B7E, not 0:
+    /// `CRules::GetInt` at 0x00797E91), the set's made ammunition destroyed (`DestroyMadeAmmo` 0x006A5CD0, CALL at 0x00797EA1),
+    /// after the UNEQUIP, so its handler still sees the ammunition in RANGEDAMMO.
+    ///
+    /// Not ported: the equipment with no owning creature (0x00797E29: Paragon's equipment is the creature's own maps); the
+    /// record's byte +0x30 that skips the on-unequip (0x00797E57), set by no removal Paragon makes (a part of a stack split off
+    /// is [`Self::split_off`]'s, which takes nothing out of the slot); the dirty byte (0x00797EA8: the exe's bookkeeping).
+    pub(super) fn equipment_on_item_removed(&mut self, creature: u32, item: u32, slot: Option<i32>, set: Option<i32>) {
+        if let Some(slot) = slot {
+            self.equip_event(EVENT_UNEQUIP, creature, item, slot); // CALL 0x006C19F0 at 0x00797E67
+        }
+        if let Some(set) = set
+            && self.base_column(item, "Ammo").unwrap_or(0) != 0
+        {
+            self.destroy_made_ammo(creature, set); // CALL 0x006A5CD0 at 0x00797EA1
+        }
+    }
+
     /// The weapon set an equipped item is in.
     pub(super) fn set_of(&self, creature: u32, item: u32) -> Option<i32> {
         let o = self.world.get(creature)?;
@@ -940,10 +962,8 @@ impl Functions<'_> {
         {
             return None;
         }
-        let (from, was) = self.detach(item);
-        if let Some(s) = was {
-            self.equip_event(EVENT_UNEQUIP, from, item, s);
-        }
+        let (from, was, was_set) = self.detach(item);
+        self.equipment_on_item_removed(from, item, was, was_set);
         // Out of the party's pack: its OnItemRemoved takes the item's ability from the members.
         super::inventory::forget_party_item_ability(self.world, from, item); // CALL 0x006314C4
         if no_slot {
@@ -1061,11 +1081,9 @@ impl Functions<'_> {
             self.remove_and_destroy(item);
             return;
         }
-        let (owner, slot) = self.detach(item);
+        let (owner, slot, set) = self.detach(item);
         self.put_in(owner, item);
-        if let Some(slot) = slot {
-            self.equip_event(EVENT_UNEQUIP, owner, item, slot);
-        }
+        self.equipment_on_item_removed(owner, item, slot, set);
     }
 
     /// Switches a creature's weapon set (`Equipment::SwitchToSet` `0x007977D0`, DAOLib dev/ITEMS.md, "Read for

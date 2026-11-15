@@ -6,9 +6,9 @@
 use super::equipment::{EQUIP_NO, EQUIP_OK, EQUIP_UNUSABLE};
 use super::loot::COPPER;
 use super::{
-    ADD_ITEM_TO, BITM_BASE, DELIVER_NOW, EVENT_INVENTORY_ADDED, EVENT_INVENTORY_REMOVED, EVENT_UNEQUIP,
-    ITEM_PROPERTIES, ItemData, MATERIAL_RULES, MATERIAL_TYPES, NO_ALERT, NO_CAN_ADD, NO_EVENTS, NO_MERGE, NO_NEW_MARK,
-    NO_WRAPPER_CHECK, OPTION_BACKPACK, OPTION_EQUIPPED, TemplateItem,
+    ADD_ITEM_TO, BITM_BASE, DELIVER_NOW, EVENT_INVENTORY_ADDED, EVENT_INVENTORY_REMOVED, ITEM_PROPERTIES, ItemData,
+    MATERIAL_RULES, MATERIAL_TYPES, NO_ALERT, NO_CAN_ADD, NO_EVENTS, NO_MERGE, NO_NEW_MARK, NO_WRAPPER_CHECK,
+    OPTION_BACKPACK, OPTION_EQUIPPED, TemplateItem,
 };
 use crate::interface::GameMode;
 use crate::math::Vec3;
@@ -195,9 +195,10 @@ impl Functions<'_> {
     }
 
     /// Takes an item off whoever holds it: out of its slot (what its stats added taken off) or
-    /// its inventory. Answers the holder and the slot it was equipped in (of the active set),
-    /// for the caller to raise UNEQUIP once the item is where it goes.
-    pub(crate) fn detach(&mut self, item: u32) -> (u32, Option<i32>) {
+    /// its inventory. Answers the holder, the slot it was equipped in (of the active set) and the
+    /// weapon set it was equipped in (any set), for the caller to run the equipment's remove
+    /// callback ([`Self::equipment_on_item_removed`]) once the item is where it goes.
+    pub(crate) fn detach(&mut self, item: u32) -> (u32, Option<i32>, Option<i32>) {
         let owner = self.item(item).map_or(OBJECT_INVALID, |i| i.owner);
         let set = self.set_of(owner, item);
         let mut slot = None;
@@ -215,13 +216,7 @@ impl Functions<'_> {
         if let Some(i) = self.item_mut(item) {
             i.owner = OBJECT_INVALID;
         }
-        // A launcher taken off destroys its set's made ammunition (`Equipment` slot 22, 0x00797E20).
-        if let Some(set) = set
-            && self.base_column(item, "Ammo").unwrap_or(0) != 0
-        {
-            self.destroy_made_ammo(owner, set);
-        }
-        (owner, slot)
+        (owner, slot, set)
     }
 
     /// An item taken off whoever holds it (`take_item`: UNEQUIP, INVENTORY_REMOVED) and destroyed (the item's
@@ -1158,10 +1153,8 @@ impl Functions<'_> {
         if self.item(item).is_none_or(|i| i.owner == OBJECT_INVALID) {
             return OBJECT_INVALID;
         }
-        let (from, slot) = self.detach(item);
-        if let Some(slot) = slot {
-            self.equip_event(EVENT_UNEQUIP, from, item, slot);
-        }
+        let (from, slot, set) = self.detach(item);
+        self.equipment_on_item_removed(from, item, slot, set);
         self.inventory_event(EVENT_INVENTORY_REMOVED, from, item);
         // The party's OnItemRemoved (0x00631470) raises the events first (CALL 0x006314A9) and only then takes the ability
         // from the members, so a REMOVED handler run at once still sees it.
