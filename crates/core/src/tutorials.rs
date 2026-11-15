@@ -668,6 +668,122 @@ mod tests {
         assert!(!world.interface.tutorials.paused);
     }
 
+    fn paused_with(titles: &[u32]) -> TutorialControl {
+        TutorialControl {
+            entries: titles.iter().map(|&t| page(t, "a")).collect(),
+            paused: true,
+            ..TutorialControl::default()
+        }
+    }
+
+    /// ConsumeTutorial 0x00693630 with byte +4 = 0: one pass, RemoveAt(0) (0x00693699); the rest keep their order.
+    #[test]
+    fn consume_head_takes_only_the_first_entry() {
+        let mut t = paused_with(&[1, 2, 3]);
+        let unpause = t.consume_in(Consume::of(0), GameMode::Explore);
+        assert_eq!(titles(&t), [2, 3]);
+        assert!(!unpause);
+    }
+
+    /// Byte +4 non-zero: the loop (0x00693707) runs until the list is empty (0x00693655 / 0x00693663).
+    #[test]
+    fn consume_all_empties_the_list() {
+        let mut t = paused_with(&[1, 2, 3, 4]);
+        t.consume_in(Consume::of(1), GameMode::Explore);
+        assert!(t.entries.is_empty());
+    }
+
+    /// An empty list jumps straight to the return (0x00693650..0x00693663): no flag cleared, no unpause.
+    #[test]
+    fn consume_on_an_empty_list_changes_nothing() {
+        for what in [Consume::Head, Consume::All] {
+            let mut t = paused_with(&[]);
+            assert!(!t.consume_in(what, GameMode::Explore));
+            assert!(t.paused, "the flag is cleared only after an entry is taken");
+            assert!(t.entries.is_empty());
+        }
+    }
+
+    /// The list emptied with +0x84 set: the flag is cleared (0x006936D5) and in mode 0 or 1 SetPaused(0) (0x006936FA).
+    #[test]
+    fn emptying_the_list_in_explore_or_combat_unpauses() {
+        for mode in [GameMode::Explore, GameMode::Combat] {
+            let mut t = paused_with(&[1]);
+            assert!(t.consume_in(Consume::Head, mode), "{mode:?}");
+            assert!(!t.paused);
+            let mut t = paused_with(&[1, 2]);
+            assert!(t.consume_in(Consume::All, mode), "{mode:?}");
+            assert!(!t.paused);
+        }
+    }
+
+    /// In another mode the flag is still cleared, but SetPaused is jumped past (0x006936E9 / 0x006936EE).
+    #[test]
+    fn emptying_the_list_in_another_mode_clears_the_flag_but_keeps_the_pause() {
+        for mode in [GameMode::Dialog, GameMode::Gui, GameMode::Cutscene] {
+            let mut t = paused_with(&[1, 2]);
+            assert!(!t.consume_in(Consume::All, mode), "{mode:?}");
+            assert!(!t.paused, "{mode:?}");
+            assert!(t.entries.is_empty());
+        }
+    }
+
+    /// A list left with entries jumps past the flag's clear (0x006936C6): the flag and the pause stay.
+    #[test]
+    fn a_consume_that_leaves_entries_keeps_the_pause() {
+        let mut t = paused_with(&[1, 2]);
+        assert!(!t.consume_in(Consume::Head, GameMode::Combat));
+        assert!(t.paused);
+        assert_eq!(titles(&t), [2]);
+    }
+
+    /// +0x84 clear (0x006936D3): an emptied list does not unpause a game the control did not pause.
+    #[test]
+    fn an_emptied_list_without_the_controls_pause_does_not_unpause() {
+        let mut t = paused_with(&[1, 2]);
+        t.paused = false;
+        assert!(!t.consume_in(Consume::All, GameMode::Explore));
+        assert!(!t.paused);
+        assert!(t.entries.is_empty());
+    }
+
+    /// The unpause is SetPaused(0, byPlayer 0) (0x006936FA): a training mode refuses it (0x005D6780), the game stays paused.
+    #[test]
+    fn a_training_mode_refuses_the_consumes_unpause() {
+        let mut world = World::default();
+        world.set_paused(true);
+        world.interface.training_mode = 2;
+        world.interface.tutorials.entries = vec![page(1, "a")];
+        world.interface.tutorials.paused = true;
+        assert!(world.interface.tutorials.consume_in(Consume::All, GameMode::Explore));
+        assert!(!world.set_paused(false));
+        assert!(world.paused());
+        // Outside a training mode the same unpause goes on.
+        world.interface.training_mode = 0;
+        assert!(world.set_paused(false));
+        assert!(!world.paused());
+    }
+
+    /// A consume touches only the list and the pause flag: nothing is marked seen, no codex entry, the rest of the control stays.
+    #[test]
+    fn a_consume_touches_only_the_list_and_the_pause_flag() {
+        let mut t = paused_with(&[1, 2]);
+        t.enabled = true;
+        t.show = false;
+        t.waiting = Some(Waiting {
+            step: 1,
+            kind: 5,
+            event: None,
+        });
+        let before = t.clone();
+        t.consume_in(Consume::All, GameMode::Explore);
+        assert_eq!(
+            (t.enabled, t.show, t.waiting),
+            (before.enabled, before.show, before.waiting)
+        );
+        assert!(!t.unpause, "the answer is the host's to file");
+    }
+
     /// Leaving explore into the GUI mode does nothing; into loading, nothing only if the controller call answers 3.
     #[test]
     fn leaving_explore_into_loading_asks_the_controller() {
