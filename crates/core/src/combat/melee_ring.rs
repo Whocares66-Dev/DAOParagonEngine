@@ -6761,7 +6761,8 @@ mod tests {
         assert!(!on.is_empty());
         assert_eq!(places(dir * 0.5), on);
         assert_eq!(places(dir * 0.01), on);
-        // Tested where it stood, 0.5 m out with a width of 0.35, it would cover fewer: the walk is given the moved point.
+        // Tested where it stood, 0.5 m out with a width of 0.35, it would cover other places: the walk is given the moved
+        // point.
         assert_ne!(
             body_places(
                 Vec2::new(0.0, 0.0),
@@ -6878,6 +6879,33 @@ mod tests {
         ring.mark_perceived_body(&cover_geom(), WHO, COVER_MID_0.extend(0.0), COVER_WIDTH);
         assert_eq!(guards_of(&ring, WHO), [2, PLACES - 3, PLACES - 2]);
         assert_eq!(ring.guard[3], OTHER);
+    }
+
+    /// 0x007CC8B5..0x007CC8F8: the distance is taken at the ring's height (`PointAtRingHeight` 0x007CAF30): a body half a
+    /// metre off the centre in plan and 10 m below it is inside the radius, so it is put on the radius (the three places
+    /// about its bearing, not the many a body 0.5 m out covers) and the distance stored is 0.5.
+    #[test]
+    fn mark_perceived_body_0x007cc870_measures_the_body_at_the_rings_height() {
+        let raised = plain_geom(Vec3::new(2.0, -1.0, 10.0), COVER_RADIUS);
+        let mut ring = Ring::default();
+        ring.mark_perceived_body(&raised, WHO, Vec3::new(2.0, -0.5, 0.0), COVER_WIDTH);
+        let mut on = Ring::default();
+        on.mark_perceived_body(&raised, WHO, Vec3::new(2.0, -1.0 + COVER_RADIUS, 10.0), COVER_WIDTH);
+        assert!(!bodies_of(&on, WHO).is_empty());
+        assert_eq!(bodies_of(&ring, WHO), bodies_of(&on, WHO));
+        assert_eq!(ring.body_distance[0], 0.5);
+    }
+
+    /// 0x007CCA91 (`LEA ECX, [ESP+0x54]`): the guard marks are centred on the place of the point as it stood. A body inside
+    /// the radius at the bearing of place 0's middle covers places 39, 0 and 1 from the radius, and guards 37, 38 and 2, 3,
+    /// as one standing on the circle does.
+    #[test]
+    fn mark_perceived_body_0x007cc870_guards_about_the_place_of_the_point_as_it_stood() {
+        let mut ring = Ring::default();
+        let inside = Vec2::new(COVER_MID_0.x * 0.25, COVER_MID_0.y * 0.25);
+        ring.mark_perceived_body(&cover_geom(), WHO, inside.extend(0.0), COVER_WIDTH);
+        assert_eq!(bodies_of(&ring, WHO), [0, 1, PLACES - 1]);
+        assert_eq!(guards_of(&ring, WHO), [2, 3, PLACES - 3, PLACES - 2]);
     }
 
     /// `Claim` (0x007CC2B0, 0x007CC4B5 to 0x007CC4C6) hands `MarkClaimMargin` (0x007CB870) the place below its run (c - m - 1),

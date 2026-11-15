@@ -637,8 +637,6 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x006952C0,CCObject::RestoreLodState,cannot,False,,b4-1114-120952-2456,0.0,0.0
 0x00695300,CCObject::ForScript_IsDead,changed,False,,b9-1114-154942-32464,0.38,1.1
 0x00695320,CCObject::PersonalSpaces,changed,True,False,b3-1114-113533-26000,2.01,3.6
-0x00695390,CCObject::IsAnimationLooping,same,False,,b2-1114-172348-32464,3.11,7.4
-0x006953C0,CCObject::IsNotDeathblowing,changed,True,,b2-1114-172348-32464,0.86,2.1
 0x006953D0,CCObject::GetInteractionRadius,changed,True,True,b2-1114-103741-26000,0.59,1.9
 0x006953E0,EffectMatcher::InvalidWordIs,changed,True,True,b1-1114-113204-26000,1.25,2.6
 0x00695400,EffectMatcher::DurationTypeIs,changed,True,True,b1-1114-113204-26000,0.73,1.6
@@ -654,7 +652,6 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00695C20,CCObject::SetVisibilityImmediate,changed,True,,b4-1114-154555-32464,1.8,3.6
 0x00695D10,CCObject::SetRoom,changed,False,,b3-1114-153924-32464,0.85,2.1
 0x00695E00,CCObject::SetModelLodLevel,changed,True,,b4-1114-154555-32464,2.41,4.0
-0x00695F20,CCObject::QueueExecuteEffect,changed,False,,b2-1114-172348-32464,0.74,2.2
 0x00695FE0,CCObject::ApplyCameraShake,cannot,False,,b5-1114-120839-2456,0.0,0.0
 0x00696060,CCCreature::SkipToStateLoop,changed,True,True,b5-1114-091713-38240,0.94,2.7
 0x006964D0,CCObject::ReplayEffectAnimation,changed,False,,b11-1114-172223-32464,0.62,1.7
@@ -684,7 +681,6 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00699EB0,CCObject::SetFacingAngle,changed,False,,b7-1114-141136-32464,0.44,0.9
 0x00699FA0,CCObject::IsActive,failed,False,True,b6-1114-115233-26000,1.23,1.5
 0x00699FD0,CCObject::ForScript_SetPlot,changed,True,True,b4-1114-114510-26000,0.94,1.9
-0x0069A000,CCObject::GetAnimation,same,False,,b2-1114-172348-32464,0.27,1.1
 0x0069A0D0,Stub::GetDword_0xE8,changed,True,True,b3-1112-215101-10424,1.12,2.5
 0x0069A130,CCObject::RunEventScript`adjustor{112}',changed,False,,b10-1114-163351-32464,0.28,0.9
 0x0069A140,CCObject::~CCObject,changed,False,,b7-1114-150831-32464,0.96,2.4
@@ -792,7 +788,6 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x006A4440,CCItem::IsDroppableByte,changed,True,True,b4-1114-114510-26000,0.72,2.0
 0x006A4500,CCPlaceable::IsInventoryEmpty,changed,True,True,b2-1114-103741-26000,0.74,2.1
 0x006A4EA0,CCCreature::GetStrikePoint,changed,False,,b8-1114-155006-32464,0.41,1.2
-0x006A51C0,CCCreature::GetSyncTreeName,same,False,,b2-1114-172348-32464,3.01,4.7
 0x006A53D0,CCCreature::ClearByte_0x250,changed,False,True,b5-1114-091713-38240,0.84,3.0
 0x006A53E0,CCCreature::UpdateAILevel,changed,True,,b4-1114-170858-32464,1.99,4.4
 0x006A5510,CCCreature::UpdateVegetationSound,changed,True,,b2-1114-142049-32464,1.99,4.8
@@ -882,16 +877,21 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x006B9170,CCCreature::SEffectsHolder_OnSyncEffectApplied,changed,True,False,b5-1114-091713-38240,6.65,9.0
 0x006B9330,CCCreature::SEffectsHolder_OnSyncEffectRemoved,changed,True,,b2-1114-162804-32464,7.73,15.4
 0x006B9ED0,CCCreature::CCCreature,changed,True,True,b3-1114-100225-26000,2.17,2.9
+0x006BA840,CCCreature::ShouldShowInteractiveEffect,changed,False,,b3-1114-173512-32464,0.44,1.2
 0x006BA870,CCCreature::EndManualPlacement,failed,False,True,b4-1114-115741-26000,1.27,2.7
 0x006BAFE0,CCCreature::~CCCreature,changed,True,,b7-1114-153159-32464,7.15,11.5
 0x006BB890,CCCreature::UpdateMovement,changed,True,True,b4-1114-091713-38240,2.78,6.4
 0x006BBCB0,CCCreature::RefreshPoolMemberState,changed,False,,b2-1114-144807-32464,0.9,2.4
 0x006BC050,CCCreature::HandleMessage_UnequipItemMessage,changed,True,True,b2-1112-221055-10424,6.25,6.6
 0x006BCC30,CCCreature::LoadEquipItemList,changed,True,False,b6-1114-091713-38240,7.35,9.3
+0x006BD0E0,CCCreature::ForScript_SetSoundSet,changed,False,,b3-1114-173512-32464,3.03,1.8
+0x006BD4D0,CCCreature::AIUpdate,changed,True,,b3-1114-173512-32464,4.29,7.5
 0x006BDC70,CCCreature::BuildModel,changed,True,False,b1-1114-105750-26000,9.25,13.5
+0x006BE480,CCCreature::HandleMessage_SetSoundSetMessage,changed,True,,b3-1114-173512-32464,2.69,4.8
 0x006BF710,CCCreature::ApplySpawnDead,changed,True,,b6-1114-171342-32464,3.52,6.2
 0x006BF8A0,CCCreature::GetKillerDeathAnimation,changed,False,True,b5-1114-101342-26000,1.15,2.8
 0x006C04C0,CCCreature::OnModelLoaded,changed,True,False,b3-1112-180823-48028,10.57,20.3
+0x006C13B0,CCCreature::OnModelLoadedCallback,same,False,,b3-1114-173512-32464,0.31,0.7
 0x006C16E0,CCCreature::OnItemEquipped,changed,True,,b5-1114-170700-32464,7.91,14.3
 0x006C19F0,CCCreature::OnItemUnequipped,changed,True,,b5-1114-170700-32464,4.86,7.8
 0x006C2390,CameraRig::StartShake,changed,False,True,b1-1112-195647-49168,4.8,5.0
@@ -1340,6 +1340,10 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x007CC1A0,MeleeRings::NearestUsableRing,changed,False,,b12-1114-171058-32464,2.94,2.7
 0x007CC2B0,MeleeRing::Claim,changed,True,,b12-1114-171058-32464,4.7,8.9
 0x007CC4F0,MeleeRing::GetBodiesInArc,changed,False,,b12-1114-171058-32464,0.99,1.8
+0x007CC5B0,MeleeRings::ClaimNearest,changed,False,,b12-1114-174228-32464,1.11,3.1
+0x007CC6E0,MeleeRings::GetBodiesInArc,changed,False,,b12-1114-174228-32464,0.3,0.9
+0x007CC730,MeleeRing::PlacesCoveredBy,changed,False,,b12-1114-174228-32464,0.7,2.2
+0x007CC870,MeleeRing::MarkPerceivedBody,changed,True,,b12-1114-174228-32464,2.81,5.7
 0x007CD350,Stub::ClearByte_0x84,changed,False,True,b1-1112-233108-10424,0.71,2.7
 0x007E67F0,CProjectile::PlaySurfaceHitSound,changed,False,,b8-1114-163553-32464,0.72,1.8
 0x007E6850,CProjectile::MarkForRemoval,changed,False,,b8-1114-163553-32464,0.56,1.5
@@ -1505,6 +1509,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00A46E60,Pathfinding::World::StampPlaceablePatch,changed,False,,b1-1114-141648-32464,3.56,1.5
 0x00A46FC0,Pathfinding::Grid::CircleClear,changed,True,False,b4-1112-151136-22880,11.16,38.5
 0x00A471E0,Pathfinding::Grid::TriangleClear,failed,True,True,b4-1112-151136-22880,7.86,11.3
+0x00A473A0,Pathfinding::World::GetCellHeight,changed,False,,b12-1114-174228-32464,0.92,2.1
 0x00A476B0,Pathfinding::Path::GetBarredPosition,changed,False,,b2-1114-135904-32464,0.32,1.0
 0x00A483A0,Pathfinding::Path::SetWaypointAndTruncate,changed,False,True,b1-1112-150928-31268,0.68,2.4
 0x00A48900,Pathfinding::AreaGridEntry::Load,same,False,,b1-1114-141648-32464,2.13,4.2
