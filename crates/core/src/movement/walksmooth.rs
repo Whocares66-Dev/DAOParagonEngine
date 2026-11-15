@@ -397,7 +397,9 @@ impl Smoother {
 
     /// The driver's choice (0x00A4E1B0) on a slice: true where it runs a leg, false where it ran a pass instead.
     /// `slice` is the call counter (P+0x24), `done` that the last leg has been made, `far` the far-goal byte (P+0x8C), which
-    /// skips the window and the corner and tail passes (0x00A4E2A7-0x00A4E2F0).
+    /// skips the window (0x00A4E303) and the corner and tail passes (0x00A4E332). A done path never runs a leg: with no
+    /// pass to make it answers false, the driver's 3 (0x00A4E375 to 0x00A4E390). A smoother not enabled is Paragon's own
+    /// (a search asked for unsmoothed): a leg each call until the path is done.
     pub fn step(&mut self, grid: &WalkGrid, slice: usize, done: bool, far: bool) -> bool {
         if !self.enabled {
             return !done;
@@ -2500,6 +2502,30 @@ mod tests {
         assert!(!s.step(&g, 1, true, true), "done: the 3");
         assert_eq!((s.iterations, s.settled), (0, 0), "no corner pass");
         assert_eq!(s.points, on_line(&spaced(8)));
+    }
+
+    /// With the far-goal byte clear, the corner pass settled (ShouldCollapseTail 0x00A4BA70 true) and a tail that is not
+    /// collapsible (TailCollapsible 0x00A4CEE0 false, 0x00A4E360), no pass is made: a path not done runs a leg and a
+    /// done one answers 3 (0x00A4E375 to 0x00A4E390), its points and window as they were.
+    #[test]
+    fn step_0x00a4e1b0_with_no_pass_to_make_a_path_not_done_runs_a_leg_and_a_done_one_answers_3() {
+        let g = open(40);
+        let line = quarter_line(10);
+        // The window's start at the last point, W.3C six past the follower: settled by the lead, short of the end.
+        let mut s = at_tail(line.clone(), 9, 9, CORNER_LEAD + 1);
+        assert!(!s.is_smoothing_done(false));
+        assert!(s.step(&g, 1, false, false), "not done: a leg");
+        assert_eq!(
+            (s.points.clone(), s.tail, s.settled),
+            (line.clone(), 9, CORNER_LEAD + 1)
+        );
+        let mut s = at_tail(line.clone(), 9, 9, CORNER_LEAD + 1);
+        assert!(!s.step(&g, 1, true, false), "done: the 3");
+        assert_eq!(
+            (s.points.clone(), s.tail, s.settled),
+            (line.clone(), 9, CORNER_LEAD + 1)
+        );
+        assert_eq!(s.iterations, 0, "no corner pass");
     }
 
     /// A done path that has not settled never runs a leg: each call makes a pass or answers 3, on even calls and odd,

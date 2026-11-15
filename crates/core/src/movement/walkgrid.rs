@@ -2569,10 +2569,15 @@ impl Driver {
     /// One call of the driver (0x00A4E1B0 and the leg 0x00A4D1F0), as the engine runs them (lib-agent-2's pf3 section 2):
     ///
     /// - The counter goes up first; a done path whose passes have settled answers 1 (`IsSmoothingDone` 0x00A4C4A0), a
-    ///   done one not yet settled takes a pass.
+    ///   done one not yet settled goes on like any other call and takes a pass, or answers 3 with none to make.
     /// - While the active byte is clear the setup runs ([`WalkGrid::super_setup`], [`WalkGrid::first_setup`], a call
-    ///   each, 4); both ends in one region of a block (or a grid with no coarse level) is the fine search alone, whose
-    ///   leg runs in the same call (7).
+    ///   each, 4), W.44 zeroed before it (0x00A4E287); both ends in one region of a block (or a grid with no coarse
+    ///   level) is the fine search alone, whose leg runs in the same call (7).
+    /// - Not ported, as the game cannot reach them: the inactive search's straight walk of the ends (0x00A4E21A,
+    ///   `CanWalkStraight` with flags 0, 0, answering 1 with the two ends) is the walk RequestPath has failed on the
+    ///   same ends in the same call before the driver runs (`MovementPath::Direct` 0x00A626F0 with 0, 0 at 0x0073ED92,
+    ///   [`WalkGrid::request`]); and the second test of the active byte (0x00A4E27E) repeats the first, nothing between
+    ///   them writing the byte.
     /// - On the [`REPLAN_CALL`]th call a long route's rest is planned ([`WalkGrid::replan`]), answering 4, 8 or 5.
     /// - Every pass answers 3 (`SmoothWindow` 0x00A4CE40, `CornerPass` 0x00A4D110, `CollapseTail` 0x00A4C5E0), and so does a
     ///   call of a done path with no pass to make.
@@ -2616,8 +2621,7 @@ impl Driver {
             }
         }
         if !self.active {
-            // The straight walk of the ends (0x00A4E21A, `CanWalkStraight` with flags 0, 0) is the one RequestPath has
-            // already failed on this call ([`WalkGrid::request`]). W.44 is zeroed before Setup (0x00A4E287).
+            // W.44 is zeroed before Setup (0x00A4E287); the straight walk before it is not ported (the fn's doc).
             self.smoother.forget_follower();
             if grid.index(self.start.0, self.start.1).is_none() || grid.index(self.goal.0, self.goal.1).is_none() {
                 return Slice::NoPath;
@@ -9173,6 +9177,44 @@ pub(crate) mod tests {
             "{:?}",
             whole[REPLAN_CALL - 1]
         );
+    }
+
+    /// Step (0x00A4E287) zeroes W.44 on each call that runs Setup, after the head has taken the follower's waypoint
+    /// into it (0x00A4E1E6): a follower index given on the setup's calls is forgotten, and the calls after them answer
+    /// as those of a search whose follower was at 0 all along.
+    #[test]
+    fn step_0x00a4e1b0_a_follower_taken_on_the_setups_calls_is_forgotten() {
+        let g = strip(8);
+        let (a, b) = (g.centre(1, 1).xy(), g.centre(1, 8 * 8 - 3).xy());
+        let answers = |during_setup: usize| {
+            let mut search = None;
+            let mut rng = Randoms::default();
+            (0..8)
+                .map(|call| {
+                    let follower = if call < 2 { during_setup } else { 0 };
+                    g.request(
+                        &mut search,
+                        a,
+                        b,
+                        Mover::default(),
+                        Some(follower),
+                        &|_| false,
+                        None,
+                        None,
+                        &mut rng,
+                    )
+                    .answer
+                })
+                .collect::<Vec<_>>()
+        };
+        let plain = answers(0);
+        assert_eq!(
+            (&plain[0], &plain[1]),
+            (&Answer::Searching, &Answer::Searching),
+            "the setup's calls"
+        );
+        assert!(matches!(plain[2], Answer::Path { done: false, .. }), "{:?}", plain[2]);
+        assert_eq!(answers(9), plain);
     }
 
     /// The strip's upper first-level blocks `from..=to` (block c of the upper row is block c), each at entrance 0.
