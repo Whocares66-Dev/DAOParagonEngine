@@ -15,16 +15,16 @@ use crate::vm::commands::{
     GET_CREATURE_PROPERTY_TYPE, GET_CREATURE_RACIAL_TYPE, GET_CREATURE_STAMINA, GET_HEALTH, GET_NUM_TACTICS,
     GET_PERCEIVED_CREATURE_LIST, GET_REMAINING_COOLDOWN, GET_TACTIC_COMMAND, GET_TACTIC_COMMAND_ITEM_TAG,
     GET_TACTIC_COMMAND_PARAM, GET_TACTIC_CONDITION, GET_TACTIC_CONDITION_OBJECT, GET_TACTIC_PRESET_ID,
-    GET_TACTIC_TARGET_OBJECT, GET_THREAT_ENEMY, GET_THREAT_TABLE_SIZE, GET_THREAT_VALUE_BY_INDEX,
-    GET_THREAT_VALUE_BY_OBJECT_ID, GET_WEAPON_ARMOR_PENETRATION, GET_WEAPON_ATTACK_RATING, GET_WEAPON_BASE_DAMAGE,
-    GET_WEAPON_STRENGTH_MODIFIER, GET_WEAPON_STYLE, HAS_ABILITY, HAS_DEATH_EFFECT, IS_ABILITY_AVAILABLE, IS_CONJURING,
-    IS_DEAD, IS_MOVING, IS_PARTY_PERCEIVING_HOSTILES, IS_PERCEIVING, IS_PERCEIVING_HOSTILES, IS_PLOT,
-    IS_TACTIC_ENABLED, PLAY_ADDITIVE_ANIMATION, PRINT_INTEGER, REMOVE_ABILITY, SET_ABILITY_RESULT, SET_APPEARANCE_TYPE,
-    SET_COMBAT_STATE, SET_COOLDOWN, SET_CREATURE_GENDER, SET_CREATURE_GORE_LEVEL, SET_CREATURE_MANA,
-    SET_CREATURE_MAX_MANA, SET_CREATURE_MAX_STAMINA, SET_CREATURE_PROPERTY, SET_CREATURE_RACIAL_TYPE,
-    SET_CREATURE_STAMINA, SET_DEAD, SET_FOLLOWER_STATE, SET_MAX_HEALTH, SET_NUM_TACTICS, SET_REACTION_OVERRIDE,
-    SET_TACTIC_ENTRY, SET_TACTIC_PRESET_ID, SPAWN_BODY_BAG, SWITCH_WEAPON_SET, TRIGGER_PERCEPTION,
-    UPDATE_CREATURE_PROPERTY, UPDATE_THREAT_TABLE,
+    GET_TACTIC_TARGET_OBJECT, GET_TACTIC_TARGET_TYPE, GET_THREAT_ENEMY, GET_THREAT_TABLE_SIZE,
+    GET_THREAT_VALUE_BY_INDEX, GET_THREAT_VALUE_BY_OBJECT_ID, GET_WEAPON_ARMOR_PENETRATION, GET_WEAPON_ATTACK_RATING,
+    GET_WEAPON_BASE_DAMAGE, GET_WEAPON_STRENGTH_MODIFIER, GET_WEAPON_STYLE, HAS_ABILITY, HAS_DEATH_EFFECT,
+    IS_ABILITY_AVAILABLE, IS_CONJURING, IS_DEAD, IS_MOVING, IS_PARTY_PERCEIVING_HOSTILES, IS_PERCEIVING,
+    IS_PERCEIVING_HOSTILES, IS_PLOT, IS_TACTIC_ENABLED, PLAY_ADDITIVE_ANIMATION, PRINT_INTEGER, REMOVE_ABILITY,
+    SET_ABILITY_RESULT, SET_APPEARANCE_TYPE, SET_COMBAT_STATE, SET_COOLDOWN, SET_CREATURE_GENDER,
+    SET_CREATURE_GORE_LEVEL, SET_CREATURE_MANA, SET_CREATURE_MAX_MANA, SET_CREATURE_MAX_STAMINA, SET_CREATURE_PROPERTY,
+    SET_CREATURE_RACIAL_TYPE, SET_CREATURE_STAMINA, SET_DEAD, SET_FOLLOWER_STATE, SET_MAX_HEALTH, SET_NUM_TACTICS,
+    SET_REACTION_OVERRIDE, SET_TACTIC_ENTRY, SET_TACTIC_PRESET_ID, SPAWN_BODY_BAG, SWITCH_WEAPON_SET,
+    TRIGGER_PERCEPTION, UPDATE_CREATURE_PROPERTY, UPDATE_THREAT_TABLE,
 };
 use std::sync::Arc;
 
@@ -5028,6 +5028,70 @@ fn is_tactic_enabled_ignores_the_party_ai_switch() {
     w.get_mut(c).unwrap().creature.party_ai_off = true;
     assert_eq!(call(&mut w, c, GET_NUM_TACTICS, &[O(c)]), [I(0)]);
     assert_eq!(tactic_enabled(&mut w, c, c, 1), [I(1)]);
+}
+
+/// GetTacticTargetType (0x0066AD80) of row `i` of `o`, asked by `c`.
+fn tactic_target_type(w: &mut World, c: u32, o: u32, i: i32) -> Vec<Value> {
+    call(w, c, GET_TACTIC_TARGET_TYPE, &[O(o), I(i)])
+}
+
+/// GetTacticTargetType (0x0066AD80) pops the object (0x0066AD91), then the index (0x0066ADB1), and pushes one int
+/// (0x0066ADE8): the row's target type (+0x68, 0x0066ADD7) as SetTacticEntry set it.
+#[test]
+fn get_tactic_target_type_pops_object_then_index_and_pushes_the_rows_target_type() {
+    let (mut w, c) = tactics_rows(1);
+    assert_eq!(tactic_target_type(&mut w, c, c, 1), [I(2)]);
+}
+
+/// GetTacticTargetType (0x0066AD80) reads +0x68 alone: a disabled row answers its target type too, and each index its own
+/// row's.
+#[test]
+fn get_tactic_target_type_answers_each_rows_own_whether_enabled_or_not() {
+    let (mut w, c) = tactics_rows(3);
+    call(&mut w, c, SET_TACTIC_ENTRY, &[O(c), I(2), I(0), I(6), I(3), I(4), I(5)]);
+    call(&mut w, c, SET_TACTIC_ENTRY, &[O(c), I(3), I(1), I(9), I(3), I(4), I(5)]);
+    let types: Vec<_> = (1..=3).map(|i| tactic_target_type(&mut w, c, c, i)).collect();
+    assert_eq!(types, [[I(2)], [I(6)], [I(9)]]);
+    assert_eq!(call(&mut w, c, IS_TACTIC_ENABLED, &[O(c), I(2)]), [I(0)]);
+}
+
+/// GetTacticTargetType (0x0066AD80) hands EntryOf (0x007ADCF0) the index less 1 (0x0066ADC2): rows count from 1, and 0, a
+/// negative index or one past the count finds no row (0x0066ADD5) and answers the 0 it starts with (0x0066AD8F).
+#[test]
+fn get_tactic_target_type_counts_from_1_and_answers_0_where_there_is_no_row() {
+    let (mut w, c) = tactics_rows(2);
+    assert_eq!(tactic_target_type(&mut w, c, c, 1), [I(2)]);
+    assert_eq!(tactic_target_type(&mut w, c, c, 2), [I(2)]);
+    for i in [0, -1, i32::MIN, 3, i32::MAX] {
+        assert_eq!(tactic_target_type(&mut w, c, c, i), [I(0)], "index {i}");
+    }
+}
+
+/// GetTacticTargetType (0x0066AD80): an object with no tactics object (`PartyTactics::Of` 0x007AD0D0 in EntryOf) answers
+/// 0: a creature out of the party pool even with a row, a placeable and no object. Put in the pool, it answers its row.
+#[test]
+fn get_tactic_target_type_answers_0_for_an_object_with_no_tactics() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let o = w.get_mut(c).unwrap();
+    o.creature.num_tactics = 1;
+    o.creature.tactics.insert(
+        1,
+        Tactic {
+            enabled: true,
+            target_type: 7,
+            condition: 3,
+            command: 4,
+            ..Tactic::default()
+        },
+    );
+    assert_eq!(tactic_target_type(&mut w, c, c, 1), [I(0)], "out of the pool");
+    let p = w.add(ObjectType::Placeable, "p", "p", w.module(), Vec3::ZERO);
+    for o in [p, OBJECT_INVALID] {
+        assert_eq!(tactic_target_type(&mut w, c, o, 1), [I(0)], "object {o}");
+    }
+    w.get_mut(c).unwrap().state.insert("follower_state", 2);
+    assert_eq!(tactic_target_type(&mut w, c, c, 1), [I(7)], "in the pool");
 }
 
 /// What the script commands read of the row EntryOf gives (or 0 for none): Enabled, Condition, Command,
