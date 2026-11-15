@@ -4487,6 +4487,101 @@ mod tests {
         assert_eq!(stack, [I(5), I(0)]);
     }
 
+    /// IsFollower (0x00660CF0) with a party pushes IsInParty's answer (0x00631830 at 0x00660D2E): 1 for a follower
+    /// set ACTIVE or LOCKED_ACTIVE.
+    #[test]
+    fn is_follower_0x00660cf0_pushes_1_for_an_active_member() {
+        let (mut w, hero, f) = hero_and_follower();
+        assert_eq!(call(&mut w, hero, IS_FOLLOWER, &[O(f)]), [I(1)]);
+        set_follower_state(&mut w, f, LOCKED_ACTIVE);
+        assert_eq!(call(&mut w, hero, IS_FOLLOWER, &[O(f)]), [I(1)]);
+    }
+
+    /// 0x00660CF0: the hero, never given a state, is ACTIVE from its making and so in the party.
+    #[test]
+    fn is_follower_0x00660cf0_pushes_1_for_the_hero() {
+        let mut w = World::default();
+        let hero = w.hero();
+        assert_eq!(call(&mut w, hero, IS_FOLLOWER, &[O(hero)]), [I(1)]);
+    }
+
+    /// 0x00660CF0: a creature outside the active party (never given a state, INVALID, AVAILABLE, UNAVAILABLE,
+    /// SUSPENDED) pushes 0.
+    #[test]
+    fn is_follower_0x00660cf0_pushes_0_for_a_creature_not_in_the_party() {
+        let (mut w, hero, f) = hero_and_follower();
+        let stranger = w.add(ObjectType::Creature, "stranger", "", w.module(), Vec3::ZERO);
+        assert_eq!(call(&mut w, hero, IS_FOLLOWER, &[O(stranger)]), [I(0)]);
+        for state in [0, AVAILABLE, UNAVAILABLE, SUSPENDED] {
+            set_follower_state(&mut w, f, state);
+            assert_eq!(call(&mut w, hero, IS_FOLLOWER, &[O(f)]), [I(0)], "{state}");
+        }
+    }
+
+    /// 0x00660CF0: a non-party follower (party +0x260) set ACTIVE is not on the active list IsInParty searches
+    /// (+0x234), so 0 is pushed.
+    #[test]
+    fn is_follower_0x00660cf0_pushes_0_for_a_non_party_follower() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let f = w.add(ObjectType::Creature, "npf", "", w.module(), Vec3::ZERO);
+        assert!(add_non_party_follower(&mut w, f));
+        set_follower_state(&mut w, f, ACTIVE);
+        assert!(is_non_party_follower(&w, f));
+        assert_eq!(call(&mut w, hero, IS_FOLLOWER, &[O(f)]), [I(0)]);
+    }
+
+    /// 0x00660CF0 with no client party (`g_clientExoApp`+0xD0's +0x58 null, the JZs at 0x00660D20 and 0x00660D27):
+    /// IsInParty is not asked and the 0 in ESI (0x00660CFD) is pushed, for the hero and an active follower alike.
+    #[test]
+    fn is_follower_0x00660cf0_pushes_0_with_no_party() {
+        let (mut w, hero, f) = hero_and_follower();
+        assert_eq!(call(&mut w, hero, IS_FOLLOWER, &[O(f)]), [I(1)]);
+        let party = w.party();
+        w.destroy(party);
+        assert_eq!(get_party(&w), None);
+        for o in [hero, f] {
+            assert_eq!(call(&mut w, hero, IS_FOLLOWER, &[O(o)]), [I(0)]);
+        }
+    }
+
+    /// 0x00660CF0: OBJECT_INVALID and an id that is no object push 0.
+    #[test]
+    fn is_follower_0x00660cf0_pushes_0_for_no_object() {
+        let (mut w, hero, _) = hero_and_follower();
+        for o in [OBJECT_INVALID, 9999] {
+            assert_eq!(call(&mut w, hero, IS_FOLLOWER, &[O(o)]), [I(0)]);
+        }
+    }
+
+    /// 0x00660CF0 pops one object (0x00660CFF) and pushes one int (0x00660D3C): the cell beneath is left under the
+    /// answer, with a party and without.
+    #[test]
+    fn is_follower_0x00660cf0_pops_one_object_and_pushes_one_int() {
+        let run = |w: &mut World, hero: u32, cells: &[Value]| {
+            let mut ops: Vec<crate::Op> = cells.iter().rev().cloned().map(crate::Op::Const).collect();
+            ops.push(crate::Op::Action {
+                command: IS_FOLLOWER,
+                args: 1,
+            });
+            ops.push(crate::Op::Retn);
+            let script = std::sync::Arc::new(crate::Script::assemble("test", ops));
+            let mut machine = crate::Machine::default();
+            machine.caller = hero;
+            let result = machine.run(&script, &mut Functions::new(w));
+            (result, machine.stack().to_vec())
+        };
+        let (mut w, hero, f) = hero_and_follower();
+        let (result, stack) = run(&mut w, hero, &[O(f), I(5)]);
+        assert!(result.is_ok());
+        assert_eq!(stack, [I(5), I(1)]);
+        let party = w.party();
+        w.destroy(party);
+        let (result, stack) = run(&mut w, hero, &[O(f), I(5)]);
+        assert!(result.is_ok());
+        assert_eq!(stack, [I(5), I(0)]);
+    }
+
     /// SetFollowerSubState (0x00632880) on a pool member: its entry's sub-state (+4) is the value, which GetFollowerSubState
     /// (0x006328E0) answers (`MOV [EAX+4],ECX` at 0x006328D5).
     #[test]

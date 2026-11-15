@@ -455,9 +455,11 @@ impl Functions<'_> {
             // IsFollower 0x00660CF0: handler (DAOLib dev/script_commands)
             IS_FOLLOWER => {
                 // A member of the player's party, the hero too (core_h's IsPartyMember is this):
-                // party.rs.
-                let o = m.pop_object()?;
-                m.push(Value::Int(crate::party::in_party(self.world, o).into()));
+                // party.rs. Asked only where the client has a party (`g_clientExoApp`+0xD0 then its +0x58, the JZs at
+                // 0x00660D20 and 0x00660D27); with none, 0 is pushed (`XOR ESI,ESI` at 0x00660CFD).
+                let o = m.pop_object()?; // CALL 0x00A2F6D0 at 0x00660CFF
+                let v = crate::party::get_party(self.world).is_some() && crate::party::in_party(self.world, o); // CALL 0x00631830 at 0x00660D2E
+                m.push(Value::Int(v.into())); // CALL 0x00A2D650 at 0x00660D3C
             }
             // GetFollowerState 0x0065E670 (ForScript_GetFollowerState 0x00632810: the party's follower map's entry, 0 for none)
             GET_FOLLOWER_STATE => {
