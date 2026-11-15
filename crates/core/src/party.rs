@@ -1952,6 +1952,58 @@ fn next_approval_seq(world: &World) -> i32 {
         .map_or(0, |m| m + 1)
 }
 
+/// `ScriptBackend::ForScript_SetFollowerApprovalEnabled` (0x00635960): the party's approval list (+0x300) is searched for
+/// the first record whose follower id (+0x58) is `follower` (`CMP` at 0x006359E8). Found, disabling deletes it (removed
+/// from the list, 0x00635A32, and destroyed, slot +0x10 at 0x00635A40: its approval and description go with it) and
+/// enabling leaves it; not found, enabling makes a new record (`PartyMemberApproval`, 0x00630580: approval 0, no
+/// description) with that id (slot +0x54 at 0x00635A60) at the list's end (0x00635A69) and disabling does nothing. The id
+/// need not be a creature's: one that is not keeps its record unplaced, as [`restore_approval`] keeps a load's. The list's
+/// closing call (slot +0x24 on +0x300, 0x00635A77) keeps no state Paragon has.
+pub fn for_script_set_follower_approval_enabled(world: &mut World, follower: u32, enabled: bool) {
+    let own = is_creature(world, follower)
+        && world
+            .get(follower)
+            .is_some_and(|c| c.state.get("approval_enabled").copied().unwrap_or(0) != 0);
+    let unplaced = world
+        .party_state
+        .approval_unplaced
+        .iter()
+        .position(|(_, r)| r.0 as u32 == follower);
+    if own || unplaced.is_some() {
+        if !enabled {
+            // The record deleted (0x00635A32, 0x00635A40).
+            if own {
+                if let Some(c) = world.get_mut(follower) {
+                    for key in ["approval_enabled", "approval_seq", "approval", "approval_description"] {
+                        c.state.remove(key);
+                    }
+                }
+            } else if let Some(at) = unplaced {
+                world.party_state.approval_unplaced.remove(at);
+            }
+        }
+        return; // 0x00635A29: enabled, the record is kept as it is
+    }
+    if !enabled {
+        return; // 0x006359FC
+    }
+    // A new record at the list's end (0x00630580, 0x00635A60, 0x00635A69).
+    let seq = next_approval_seq(world);
+    if is_creature(world, follower)
+        && let Some(c) = world.get_mut(follower)
+    {
+        c.state.insert("approval_enabled", 1);
+        c.state.insert("approval_seq", seq);
+        c.state.insert("approval", 0);
+        c.state.remove("approval_description");
+    } else {
+        world
+            .party_state
+            .approval_unplaced
+            .push((seq, (follower as i32, 0, None)));
+    }
+}
+
 /// An approval changed by `amount`, held within -100..100: the 32-bit sum, wrapping as the exe's `ADD` does, at or
 /// below -100 is -100, at or above 100 is 100 (`CMP EAX,-0x64` 0x0063122C, `CMP EAX,0x64` 0x0063123A).
 fn approval_after(approval: i32, amount: i32) -> i32 {
@@ -2005,18 +2057,7 @@ pub fn restore_approval(world: &mut World, records: &[(i32, i32, Option<u32>)]) 
             world.party_state.approval_unplaced.push((seq, record));
             continue;
         }
-        let had = world
-            .get(o)
-            .is_some_and(|c| c.state.get("approval_enabled").copied().unwrap_or(0) != 0);
-        if !had {
-            // SetFollowerApprovalEnabled(id, 1), 0x0063835C: a new record, approval 0.
-            let seq = next_approval_seq(world);
-            if let Some(c) = world.get_mut(o) {
-                c.state.insert("approval_enabled", 1);
-                c.state.insert("approval_seq", seq);
-                c.state.insert("approval", 0);
-            }
-        }
+        for_script_set_follower_approval_enabled(world, o, true); // CALL 0x00635960 at 0x0063835C
         modify_follower_approval(world, o, level); // CALL 0x006311A0 at 0x00638365
         if let Some(c) = world.get_mut(o) {
             match desc {
@@ -2544,17 +2585,8 @@ impl Functions<'_> {
                 // Enabled with no record makes one, approval 0 and no description; disabled with
                 // one deletes it, its approval and description lost (0x00635960, Party.md).
                 let o = m.pop_object()?;
-                let enabled = m.pop_int()? != 0;
-                let had = self.state(o, "approval_enabled", 0) != 0;
-                if enabled != had {
-                    let seq = next_approval_seq(self.world);
-                    self.set_state(o, "approval_enabled", enabled.into());
-                    self.set_state(o, "approval_seq", seq);
-                    self.set_state(o, "approval", 0);
-                    if let Some(c) = self.world.get_mut(o) {
-                        c.state.remove("approval_description");
-                    }
-                }
+                let enabled = m.pop_int()? != 0; // SETNZ 0x0066123C
+                for_script_set_follower_approval_enabled(self.world, o, enabled); // CALL 0x00635960 at 0x00661243
             }
             // SetFollowerApprovalDescription 0x00661250 (ForScript_SetFollowerApprovalDescription 0x00631290: the record of that follower id gets the description; none, nothing)
             SET_FOLLOWER_APPROVAL_DESCRIPTION => {
@@ -6469,6 +6501,138 @@ mod tests {
         let (mut w, hero, f) = approving(5);
         assert_eq!(approval_of(&mut w, hero, f).len(), 1);
         assert_eq!(approval_of(&mut w, hero, 9999).len(), 1);
+    }
+
+    /// Enabled with no record (0x006359FE..0x00635A69): a record is made, its approval 0.
+    #[test]
+    fn for_script_set_follower_approval_enabled_0x00635960_enabling_makes_a_record_at_0() {
+        let mut w = World::default();
+        let f = w.add(ObjectType::Creature, "f", "", w.module(), Vec3::ZERO);
+        assert!(approval_records(&w).is_empty());
+        for_script_set_follower_approval_enabled(&mut w, f, true);
+        assert_eq!(for_script_get_follower_approval(&w, f), 0);
+        assert_eq!(approval_records(&w), [(f as i32, 0, None)]);
+    }
+
+    /// The new record's Desc is PartyMemberApproval's empty LocString (0x00630604): a description the creature carried
+    /// before is not the record's.
+    #[test]
+    fn for_script_set_follower_approval_enabled_0x00635960_a_new_record_has_no_description() {
+        let mut w = World::default();
+        let f = w.add(ObjectType::Creature, "f", "", w.module(), Vec3::ZERO);
+        w.get_mut(f).unwrap().state.insert("approval_description", 55);
+        w.get_mut(f).unwrap().state.insert("approval", 30);
+        for_script_set_follower_approval_enabled(&mut w, f, true);
+        assert_eq!(approval_records(&w), [(f as i32, 0, None)]);
+    }
+
+    /// Enabled with a record (`JNZ` at 0x00635A29): the record stays as it was, approval and description kept.
+    #[test]
+    fn for_script_set_follower_approval_enabled_0x00635960_enabling_again_keeps_the_record() {
+        let (mut w, hero, f) = approving(-35);
+        call(&mut w, hero, SET_FOLLOWER_APPROVAL_DESCRIPTION, &[O(f), I(88)]);
+        for_script_set_follower_approval_enabled(&mut w, f, true);
+        call(&mut w, hero, SET_FOLLOWER_APPROVAL_ENABLED, &[O(f), I(1)]);
+        assert_eq!(approval_records(&w), [(f as i32, -35, Some(88))]);
+        assert_eq!(approval_of(&mut w, hero, f), [I(-35)]);
+    }
+
+    /// Disabled with a record (0x00635A32, 0x00635A40): the record is deleted; the approval answers 0 and no longer
+    /// moves, and a description finds no record.
+    #[test]
+    fn for_script_set_follower_approval_enabled_0x00635960_disabling_deletes_the_record() {
+        let (mut w, hero, f) = approving(60);
+        call(&mut w, hero, SET_FOLLOWER_APPROVAL_DESCRIPTION, &[O(f), I(9)]);
+        for_script_set_follower_approval_enabled(&mut w, f, false);
+        assert!(approval_records(&w).is_empty());
+        assert_eq!(for_script_get_follower_approval(&w, f), 0);
+        call(&mut w, hero, ADJUST_FOLLOWER_APPROVAL, &[O(f), I(20), I(0)]);
+        call(&mut w, hero, SET_FOLLOWER_APPROVAL_DESCRIPTION, &[O(f), I(10)]);
+        assert_eq!(approval_of(&mut w, hero, f), [I(0)]);
+        assert!(approval_records(&w).is_empty());
+    }
+
+    /// Disabled then enabled: a fresh record, approval 0 and no description, the deleted one's lost.
+    #[test]
+    fn for_script_set_follower_approval_enabled_0x00635960_reenabling_starts_afresh() {
+        let (mut w, hero, f) = approving(45);
+        call(&mut w, hero, SET_FOLLOWER_APPROVAL_DESCRIPTION, &[O(f), I(3)]);
+        call(&mut w, hero, SET_FOLLOWER_APPROVAL_ENABLED, &[O(f), I(0)]);
+        call(&mut w, hero, SET_FOLLOWER_APPROVAL_ENABLED, &[O(f), I(1)]);
+        assert_eq!(approval_records(&w), [(f as i32, 0, None)]);
+        assert_eq!(approval_of(&mut w, hero, f), [I(0)]);
+    }
+
+    /// Disabled with no record (`JZ` at 0x006359FC): nothing changes, the other records stay.
+    #[test]
+    fn for_script_set_follower_approval_enabled_0x00635960_disabling_without_a_record_changes_nothing() {
+        let (mut w, hero, f) = approving(15);
+        let g = w.add(ObjectType::Creature, "g", "", w.module(), Vec3::ZERO);
+        for_script_set_follower_approval_enabled(&mut w, g, false);
+        call(&mut w, hero, SET_FOLLOWER_APPROVAL_ENABLED, &[O(g), I(0)]);
+        for_script_set_follower_approval_enabled(&mut w, 9999, false);
+        assert_eq!(approval_records(&w), [(f as i32, 15, None)]);
+        assert_eq!(approval_of(&mut w, hero, g), [I(0)]);
+    }
+
+    /// A new record is pushed to the list's end (push_back 0x00635A69): after those there, a re-enabled one included.
+    #[test]
+    fn for_script_set_follower_approval_enabled_0x00635960_a_new_record_goes_last() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let a = w.add(ObjectType::Creature, "a", "", w.module(), Vec3::ZERO);
+        let b = w.add(ObjectType::Creature, "b", "", w.module(), Vec3::ZERO);
+        let c = w.add(ObjectType::Creature, "c", "", w.module(), Vec3::ZERO);
+        for o in [c, a, b] {
+            call(&mut w, hero, SET_FOLLOWER_APPROVAL_ENABLED, &[O(o), I(1)]);
+        }
+        let ids = |w: &World| approval_records(w).iter().map(|r| r.0 as u32).collect::<Vec<_>>();
+        assert_eq!(ids(&w), [c, a, b]);
+        call(&mut w, hero, SET_FOLLOWER_APPROVAL_ENABLED, &[O(c), I(0)]);
+        call(&mut w, hero, SET_FOLLOWER_APPROVAL_ENABLED, &[O(c), I(1)]);
+        assert_eq!(ids(&w), [a, b, c]);
+        // Enabling one with a record does not move it.
+        call(&mut w, hero, SET_FOLLOWER_APPROVAL_ENABLED, &[O(a), I(1)]);
+        assert_eq!(ids(&w), [a, b, c]);
+    }
+
+    /// The match is on the id alone (`CMP` at 0x006359E8): an id with no creature has a record made and deleted.
+    #[test]
+    fn for_script_set_follower_approval_enabled_0x00635960_any_id_has_a_record() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let f = w.add(ObjectType::Creature, "f", "", w.module(), Vec3::ZERO);
+        call(&mut w, hero, SET_FOLLOWER_APPROVAL_ENABLED, &[O(f), I(1)]);
+        call(&mut w, hero, SET_FOLLOWER_APPROVAL_ENABLED, &[O(9999), I(1)]);
+        assert_eq!(approval_records(&w), [(f as i32, 0, None), (9999, 0, None)]);
+        assert_eq!(approval_of(&mut w, hero, 9999), [I(0)]);
+        call(&mut w, hero, SET_FOLLOWER_APPROVAL_ENABLED, &[O(9999), I(0)]);
+        assert_eq!(approval_records(&w), [(f as i32, 0, None)]);
+    }
+
+    /// A record a load kept for an id no creature has is found (0x006359EC): enabling keeps its saved approval, and
+    /// disabling deletes it.
+    #[test]
+    fn for_script_set_follower_approval_enabled_0x00635960_finds_a_loaded_unplaced_record() {
+        let mut w = World::default();
+        let none = 9999;
+        restore_approval(&mut w, &[(none, -20, Some(4))]);
+        for_script_set_follower_approval_enabled(&mut w, none as u32, true);
+        assert_eq!(for_script_get_follower_approval(&w, none as u32), -20);
+        assert_eq!(approval_records(&w), [(none, -20, Some(4))]);
+        for_script_set_follower_approval_enabled(&mut w, none as u32, false);
+        assert!(approval_records(&w).is_empty());
+        assert_eq!(for_script_get_follower_approval(&w, none as u32), 0);
+    }
+
+    /// CCParty::Load's enable (0x0063835C) on a follower that already has a record makes no new one: the saved approval
+    /// is added to the one there (0x00638365).
+    #[test]
+    fn for_script_set_follower_approval_enabled_0x00635960_a_load_adds_to_an_existing_record() {
+        let (mut w, hero, f) = approving(10);
+        restore_approval(&mut w, &[(f as i32, 25, None)]);
+        assert_eq!(approval_of(&mut w, hero, f), [I(35)]);
+        assert_eq!(approval_records(&w), [(f as i32, 35, None)]);
     }
 
     /// The follower's record gets the strref as its description (the LocString copied into +0x78, 0x0063134B..0x00631382).
