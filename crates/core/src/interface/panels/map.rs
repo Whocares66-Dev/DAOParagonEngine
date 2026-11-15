@@ -66,6 +66,11 @@ pub fn plot_pin_area(world: &crate::World) -> Option<u32> {
 /// [`destination_tip`] against the active plot's name (`GetActivePlotName` 0x006EB4C0, the journal's marked quest), then
 /// every object with the tag in the tag index's order (`ForScript_GetObjectByTag` from 0 until -1, 0x006F23F5) that is in
 /// the controlled creature's area (+0x254, 0x006F2453) and active (+0x70 slot 0x6C, 0x006F2449), of whatever kind.
+///
+/// Not here: the mark the exe sets on every object of a tag before those two tests (slot 0x184 with 1, 0x006F243E,
+/// `CCObject::SetPlotDestination` 0x0069F1E0, the byte +0x259), since an object is a destination here by its tag being in the
+/// map (`Functions::plot_destinations`, world/plots.rs); and the old list's emptying (0x006F213B) and the list's change
+/// notice (0x006F254F), since the pins are a new list at each call.
 pub fn rebuild_plot_destinations(
     w: &World,
     plot_assist: bool,
@@ -1281,6 +1286,41 @@ mod tests {
             rebuild(&w, true),
             [(door, "t2".to_owned(), true), (way, "t4".to_owned(), false)]
         );
+    }
+
+    /// 0x006F23F5 to 0x006F24CC: every object with the tag is pinned, whatever its kind, in the tag index's order (the
+    /// newest registration of a tag first), one that fails a test skipped without ending the walk.
+    #[test]
+    fn rebuild_plot_destinations_pins_every_object_of_a_tag_in_the_index_order() {
+        let (mut w, area) = plot_world();
+        let first = w.add(ObjectType::Placeable, "mark", "mark", area, Vec3::ZERO);
+        let off = w.add(ObjectType::Creature, "mark", "mark", area, Vec3::ZERO);
+        let last = w.add(ObjectType::Waypoint, "mark", "mark", area, Vec3::ZERO);
+        w.get_mut(off).unwrap().active = false;
+        w.interface.plot_destinations = vec![("mark".into(), guids(&["quest"]))];
+        assert_eq!(
+            rebuild(&w, true),
+            [(last, "t2".to_owned(), true), (first, "t2".to_owned(), true)]
+        );
+    }
+
+    /// 0x006F213B: the list is emptied and built anew at each call, so a pin whose object went inactive or whose tag left
+    /// the map is gone at the next, and the active mark follows the journal's active plot.
+    #[test]
+    fn rebuild_plot_destinations_builds_the_list_anew_each_call() {
+        let (mut w, area) = plot_world();
+        let door = w.add(ObjectType::Placeable, "door", "door", area, Vec3::ZERO);
+        let chest = w.add(ObjectType::Placeable, "chest", "chest", area, Vec3::ZERO);
+        w.interface.plot_destinations = vec![("chest".into(), guids(&["quest"])), ("door".into(), guids(&["quest"]))];
+        assert_eq!(
+            rebuild(&w, true),
+            [(chest, "t2".to_owned(), true), (door, "t2".to_owned(), true)]
+        );
+        w.get_mut(chest).unwrap().active = false;
+        w.journal.marked = "other".to_owned();
+        assert_eq!(rebuild(&w, true), [(door, "t2".to_owned(), false)]);
+        w.interface.plot_destinations.clear();
+        assert!(rebuild(&w, true).is_empty());
     }
 }
 
