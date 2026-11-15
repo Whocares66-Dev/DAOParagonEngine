@@ -3293,6 +3293,24 @@ mod tests {
         assert_eq!(fade.value, 1.0);
     }
 
+    /// `GameModeController::Update` (0x00641F90) steps the roof fade by the frame's time (`SineFade::Advance` at 0x00641FFA)
+    /// and keeps the value reached (+0xD0 := +0xBC, 0x00642005): eased, halfway at half the length, at its end after it,
+    /// and stepped no further.
+    #[test]
+    fn game_mode_controller_update_0x00641f90_steps_the_roof_fade_by_the_frame() {
+        let mut fade = RoofFade::default();
+        fade.start(true, 1.0);
+        assert_eq!(fade.value, 1.0, "a fade with a length starts where it is");
+        fade.step(0.25);
+        assert!(fade.value < 1.0 && fade.value > 0.5);
+        fade.step(0.25);
+        assert!((fade.value - 0.5).abs() < 1e-6);
+        fade.step(0.5);
+        assert_eq!(fade.value, 0.0);
+        fade.step(1.0);
+        assert_eq!(fade.value, 0.0);
+    }
+
     /// A fade halfway to 0 over 1 s, the camera above.
     fn halfway_down() -> RoofFade {
         let mut fade = RoofFade::default();

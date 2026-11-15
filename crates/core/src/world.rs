@@ -8731,6 +8731,62 @@ mod tests {
         assert!(w.band_pass_due, "a mode entered asks the band pass");
     }
 
+    /// `GameModeController::Update` (0x00641F90) runs `SwitchMode` first (0x00641F9A): a request filed is switched to at the
+    /// next update, not before it.
+    #[test]
+    fn game_mode_controller_update_0x00641f90_takes_a_waiting_request_first() {
+        let mut w = World::default();
+        w.interface.set_game_mode(GameMode::PartyPicker, false);
+        assert_eq!(w.interface.game_mode, GameMode::Explore);
+        w.tick(1.0);
+        assert_eq!(w.interface.game_mode, GameMode::PartyPicker);
+        assert!(w.interface.mode_requests.is_empty());
+    }
+
+    /// `GameModeController::Update` (0x00641F90) runs the world's pass (0x00641FC0, 0x00641FD1) only where the mode's slot
+    /// 18 (+0x48, 0x00641FAB) answers true.
+    #[test]
+    fn game_mode_controller_update_0x00641f90_runs_the_world_only_where_the_mode_does() {
+        let mut w = World::default();
+        let c = w.add(ObjectType::Creature, "c", "", w.module(), Vec3::ZERO);
+        for (mode, runs) in [
+            (GameMode::Explore, true),
+            (GameMode::Combat, true),
+            (GameMode::Dialog, true),
+            (GameMode::Gui, true),
+            (GameMode::Dead, true),
+            (GameMode::Pregame, true),
+            (GameMode::FlyCam, true),
+            (GameMode::Cutscene, false),
+            (GameMode::Loading, false),
+            (GameMode::Movie, false),
+            (GameMode::CharGen, false),
+            (GameMode::PartyPicker, false),
+            (GameMode::Fixed, false),
+        ] {
+            assert_eq!(mode.runs_world(), runs, "{mode:?}");
+            w.interface.game_mode = mode;
+            assert_eq!(w.update_held(c), !runs, "{mode:?}");
+            assert_eq!(w.client_update_held(), !runs, "{mode:?}");
+        }
+    }
+
+    /// `GameModeController::Update` (0x00641F90) asks the mode after `SwitchMode` (0x00641F9F reads +0x74 again): the frame
+    /// whose take enters the party picker runs no world pass, and the frame whose take leaves it for explore runs one.
+    #[test]
+    fn game_mode_controller_update_0x00641f90_asks_the_mode_after_the_switch() {
+        let mut w = World::default();
+        let c = w.add(ObjectType::Creature, "c", "", w.module(), Vec3::ZERO);
+        assert!(!w.update_held(c));
+        w.interface.set_game_mode(GameMode::PartyPicker, false);
+        w.tick(1.0);
+        assert!(w.update_held(c), "entered this frame, no world pass");
+        w.interface.finish_party_picker();
+        w.tick(2.0);
+        assert_eq!(w.interface.game_mode, GameMode::Explore);
+        assert!(!w.update_held(c), "left this frame, the world pass runs");
+    }
+
     /// `SwitchMode` (0x00641D30) with no module (`GetModule` 0 at 0x00641EE7): the switch is made, no event 60 sent.
     #[test]
     fn switch_mode_0x00641d30_with_no_module_sends_no_event() {
