@@ -983,6 +983,12 @@ impl Host for Functions<'_> {
                     // GetEventObject (handler 0x00650990, its CALL of CDataArrays::GetObject at 0x006509CF): GetObject answers -1, not
                     // OBJECT_INVALID, for an index outside the list, and the handler pushes it as it is (0x006509DB).
                     GET_EVENT_OBJECT => Value::Object(e.objects.get(index).copied().unwrap_or(u32::MAX)),
+                    // GetEventString (handler 0x00650AB0, its CALL of CDataArrays::GetString 0x00A5A2E0 at 0x00650B3A): the
+                    // string GetString answers is copied (0x00650B44) and pushed (0x00650B54). Outside the list that is
+                    // GetString's own static empty string (`s_emptyString` 0x00C4C12C, freed at exit by 0x00AD93C0), not the
+                    // shared s_default (0x00C1D23C) SetEventString(-1) overwrites: always "". Left: the null event, which
+                    // the handler hands GetString unchecked (ECX from [ESP+4] at 0x00650B35), a fault in the exe; here
+                    // it reads as the empty event.
                     _ => text(e.strings.get(index).cloned().unwrap_or_default()),
                 });
             }
@@ -4285,6 +4291,130 @@ mod tests {
                 panic!("the event is gone")
             };
             assert_eq!(kept.objects, [me, 7]);
+            assert_eq!(kept.kind, 5);
+        }
+    }
+
+    /// `ScriptCommand::GETEVENTSTRING` (0x00650AB0): the event popped, then the index, and a copy of the string
+    /// `CDataArrays::GetString` (0x00A5A2E0) answers for it pushed.
+    mod get_event_string_0x00650ab0 {
+        use crate::Value::{self, Float as F, Int as I};
+        use crate::math::Vec3;
+        use crate::script_commands::{GET_EVENT_STRING, SET_EVENT_STRING};
+        use crate::test_support::{call, creature, world};
+        use crate::vm::events::EventData;
+        use crate::vm::value::Engine;
+        use crate::world::EngineData;
+        use crate::{Functions, Machine, Op, Script, World};
+        use std::sync::Arc;
+
+        fn s(t: &str) -> Value {
+            Value::String(Arc::from(t))
+        }
+
+        /// An event of kind 5 holding these strings, kept by the world, and its handle.
+        fn event_with(w: &mut World, strings: &[&str]) -> (u64, Value) {
+            let mut e = EventData::new(5);
+            e.strings = strings.iter().map(|t| t.to_string()).collect();
+            let id = w.keep(EngineData::Event(e));
+            (id, Value::Engine(Engine { kind: super::EVENT, id }))
+        }
+
+        /// The command run with these cells, the first on top, as a failing call leaves its answer.
+        fn run(w: &mut World, caller: u32, cells: &[Value]) -> Result<Vec<Value>, String> {
+            let mut ops: Vec<Op> = cells.iter().rev().cloned().map(Op::Const).collect();
+            ops.push(Op::Action {
+                command: GET_EVENT_STRING,
+                args: 2,
+            });
+            ops.push(Op::Retn);
+            let script = Arc::new(Script::assemble("test", ops));
+            let mut machine = Machine::default();
+            machine.caller = caller;
+            machine
+                .run(&script, &mut Functions::new(w))
+                .map_err(|e| format!("{e:?}"))?;
+            Ok(machine.stack().to_vec())
+        }
+
+        /// The event is popped (0x00650AFC), then the index (0x00650B28), and one string pushed (0x00650B54): a cell
+        /// under the two arguments stays, the answer on top of it.
+        #[test]
+        fn pops_the_event_then_the_index_and_pushes_one_string() {
+            let (mut w, area) = world();
+            let me = creature(&mut w, area, 0, Vec3::ZERO);
+            let (_, e) = event_with(&mut w, &["a", "b"]);
+            assert_eq!(run(&mut w, me, &[e, I(1), I(77)]), Ok(vec![I(77), s("b")]));
+        }
+
+        /// An index inside the list gives the string kept there (the CALL at 0x00650B3A, copied at 0x00650B44).
+        #[test]
+        fn gives_the_string_at_the_index() {
+            let (mut w, area) = world();
+            let me = creature(&mut w, area, 0, Vec3::ZERO);
+            let (_, e) = event_with(&mut w, &["first", "", "third"]);
+            assert_eq!(call(&mut w, me, GET_EVENT_STRING, &[e.clone(), I(0)]), [s("first")]);
+            assert_eq!(call(&mut w, me, GET_EVENT_STRING, &[e.clone(), I(1)]), [s("")]);
+            assert_eq!(call(&mut w, me, GET_EVENT_STRING, &[e, I(2)]), [s("third")]);
+        }
+
+        /// An index outside the list (past the end, negative, or an event with no strings) gives GetString's static
+        /// empty string (`s_emptyString` 0x00C4C12C).
+        #[test]
+        fn outside_the_list_gives_the_empty_string() {
+            let (mut w, area) = world();
+            let me = creature(&mut w, area, 0, Vec3::ZERO);
+            let (_, e) = event_with(&mut w, &["a", "b"]);
+            for index in [2, 100, -1, i32::MIN] {
+                assert_eq!(
+                    call(&mut w, me, GET_EVENT_STRING, &[e.clone(), I(index)]),
+                    [s("")],
+                    "{index}"
+                );
+            }
+            let (_, none) = event_with(&mut w, &[]);
+            assert_eq!(call(&mut w, me, GET_EVENT_STRING, &[none.clone(), I(0)]), [s("")]);
+            assert_eq!(call(&mut w, me, GET_EVENT_STRING, &[none, I(1)]), [s("")]);
+        }
+
+        /// SetEventString(-1) writes its string to the shared s_default (0x00C1D23C), not to GetString's own
+        /// s_emptyString (0x00C4C12C): a read outside the list is still empty afterwards.
+        #[test]
+        fn outside_the_list_stays_empty_after_set_event_string_minus_one() {
+            let (mut w, area) = world();
+            let me = creature(&mut w, area, 0, Vec3::ZERO);
+            let (_, e) = event_with(&mut w, &["a"]);
+            let set = call(&mut w, me, SET_EVENT_STRING, &[e.clone(), I(-1), s("spoil")]).remove(0);
+            assert_eq!(call(&mut w, me, GET_EVENT_STRING, &[set, I(0)]), [s("")]);
+            assert_eq!(call(&mut w, me, GET_EVENT_STRING, &[e, I(5)]), [s("")]);
+        }
+
+        /// A cell of the wrong type in the event's place (0xFFFFFD81 at 0x00650B16) or the index's (`JZ` at 0x00650B2F to
+        /// the same exit) fails the command.
+        #[test]
+        fn a_failed_pop_fails_the_command() {
+            let (mut w, area) = world();
+            let me = creature(&mut w, area, 0, Vec3::ZERO);
+            let (_, e) = event_with(&mut w, &["a"]);
+            assert_eq!(run(&mut w, me, &[e.clone(), I(0)]), Ok(vec![s("a")]));
+            assert!(run(&mut w, me, &[I(0), e.clone()]).is_err());
+            assert!(run(&mut w, me, &[I(0), I(0)]).is_err());
+            assert!(run(&mut w, me, &[e, F(0.0)]).is_err());
+        }
+
+        /// The event is only read (the handler frees its own copy at 0x00650B83): the script's event keeps its strings
+        /// and can be read again.
+        #[test]
+        fn the_event_is_left_as_it_was() {
+            let (mut w, area) = world();
+            let me = creature(&mut w, area, 0, Vec3::ZERO);
+            let (id, e) = event_with(&mut w, &["a", "b"]);
+            assert_eq!(call(&mut w, me, GET_EVENT_STRING, &[e.clone(), I(1)]), [s("b")]);
+            assert_eq!(call(&mut w, me, GET_EVENT_STRING, &[e, I(1)]), [s("b")]);
+            let Some(EngineData::Event(kept)) = w.engine(id) else {
+                panic!("the event is gone")
+            };
+            assert_eq!(kept.strings, ["a", "b"]);
             assert_eq!(kept.kind, 5);
         }
     }
