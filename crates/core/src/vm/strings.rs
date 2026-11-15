@@ -1143,6 +1143,55 @@ mod tests {
         );
     }
 
+    /// SplitString 0x00672EA0 of one string cell, under a marker int: the whole stack after it.
+    fn split_string_stack(t: &str) -> Vec<Value> {
+        let act = Op::Action {
+            command: EC_SPLIT_STRING,
+            args: 1,
+        };
+        run(vec![Op::Const(Value::Int(9)), s(t), act, Op::Retn])
+    }
+
+    /// The string's cell is replaced by one string array (ScriptArray::ScriptArray 0x00A2E5B0 stores 0x42 at
+    /// 0x00A2E5D9); what lay below is untouched.
+    #[test]
+    fn split_string_replaces_the_string_with_one_string_array() {
+        let stack = split_string_stack("x");
+        assert_eq!(stack.len(), 2, "{stack:?}");
+        assert_eq!(stack[0], Value::Int(9));
+        assert!(matches!(stack[1], Value::Array(STRINGS, _)), "{stack:?}");
+    }
+
+    /// The array is empty whatever the string: one piece, several, empty pieces, only commas, other delimiters.
+    #[test]
+    fn split_string_answers_an_empty_array_whatever_the_string() {
+        for t in ["abc", "a,b", ",,,", "a b;c", " , "] {
+            assert_eq!(
+                split_string_stack(t),
+                [Value::Int(9), Value::Array(STRINGS, Vec::new())],
+                "{t:?}"
+            );
+        }
+    }
+
+    /// A top cell that is not a string fails StackPopString 0x00A2F4C0, a resource's too, and the command with it
+    /// (-639 at 0x00672F22): no array is pushed.
+    #[test]
+    fn split_string_fails_without_a_string_and_pushes_no_array() {
+        for top in [Value::Int(1), Value::Float(1.0), Value::Resource("a,b".into())] {
+            let mut world = World::default();
+            let act = Op::Action {
+                command: EC_SPLIT_STRING,
+                args: 1,
+            };
+            let script = Arc::new(Script::assemble("test", vec![Op::Const(top), act, Op::Retn]));
+            let mut machine = Machine::default();
+            assert!(machine.run(&script, &mut Functions::new(&mut world)).is_err());
+            let stack = machine.stack();
+            assert!(!stack.iter().any(|v| matches!(v, Value::Array(..))), "{stack:?}");
+        }
+    }
+
     #[test]
     fn positions_and_counts_are_unsigned_units_and_never_fail() {
         // strings.md: a negative count is a huge one, so Left/Right/SubString give what is there and InsertString past
