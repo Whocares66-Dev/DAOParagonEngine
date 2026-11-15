@@ -26,7 +26,7 @@ use crate::vector::{ToCore, ToGlam};
 use bevy::prelude::*;
 use paragon_core::GameMode;
 use paragon_core::audio::event::Repeat;
-use paragon_core::audio::{PlayTrack, play_track};
+use paragon_core::audio::{MusicStateOrder, PlayTrack, play_track, set_music_intensity};
 use paragon_core::audio::{
     SetTheme, set_theme, set_track_clears_hand_back as clears_hand_back, set_track_is_repeat as is_repeat,
 };
@@ -93,7 +93,9 @@ pub struct Music {
     /// A track waiting for a delay of one game mode.
     pending: Option<(String, f32, bool)>,
     state: i32,
-    state_change: Option<(f32, i32)>,
+    /// The state asked for and the delay left to it (the controller's +0x8C and +0x88), stored by core's
+    /// `set_music_intensity`.
+    state_change: Option<MusicStateOrder>,
     regions: Vec<Region>,
     inside: HashSet<usize>,
     fading: Vec<VoiceId>,
@@ -184,7 +186,10 @@ fn commands(mut reader: MessageReader<MusicCommand>, mut music: ResMut<Music>, m
             }
             MusicCommand::State(n) => {
                 info!("music: state {n} asked");
-                music.state_change = Some((0.0, *n));
+                music.state_change = Some(MusicStateOrder {
+                    state: *n,
+                    delay_s: 0.0,
+                });
             }
             MusicCommand::RegionState { tag, state } => {
                 let music = &mut *music;
@@ -198,7 +203,7 @@ fn commands(mut reader: MessageReader<MusicCommand>, mut music: ResMut<Music>, m
                     // SetMusicVolumeStateByTag (0x00799350): the state becomes EnterState; with the byte set, the enter
                     // slot runs at once.
                     if let Some(o) = r.trigger.set_state(*state) {
-                        music.state_change = Some((o.delay_s, o.state));
+                        set_music_intensity(&mut music.state_change, o);
                     }
                 }
             }
@@ -238,8 +243,9 @@ pub(crate) fn inside(p: Vec2, outline: &[Vec2]) -> bool {
 /// The enter and leave are `CCTriggerAudioMusicVolume`'s slots +0x1E4 (0x00799380) and +0x1E8 (0x00799A80), core's
 /// `MusicVolumeTrigger`: a leave while the game is loading (mode 9) is not applied, and the region stays held. The leave
 /// is not asked again, so the exit state is lost and the byte stays set, which is what `SetMusicVolumeStateByTag`
-/// (0x00799350) tests to apply a state at once. `SetMusicIntensity` (0x005B6E80) is `MusicCommand::State`: the state and
-/// its delay stored on the theme (the last writer wins), nothing where no theme plays.
+/// (0x00799350) tests to apply a state at once. Each order a slot gives goes to `SoundManager::SetMusicIntensity`
+/// (0x005B6E80), core's `set_music_intensity`: the state and its delay stored on the controller, the last writer
+/// winning, with a theme or without one.
 fn regions(
     mut music: ResMut<Music>,
     listener: Res<Listener>,
@@ -284,7 +290,7 @@ fn regions(
                     "music: the selection left region {i}: state {} after {} s",
                     o.state, o.delay_s
                 );
-                music.state_change = Some((o.delay_s, o.state));
+                set_music_intensity(&mut music.state_change, o);
             }
         }
         before.clear();
@@ -293,13 +299,13 @@ fn regions(
     for &i in now.difference(&before) {
         if let Some(o) = music.regions[i].trigger.enter(true) {
             info!("music: entered region {i}: state {} after {} s", o.state, o.delay_s);
-            music.state_change = Some((o.delay_s, o.state));
+            set_music_intensity(&mut music.state_change, o);
         }
     }
     for &i in before.difference(&now) {
         if let Some(o) = music.regions[i].trigger.leave(true, mode) {
             info!("music: left region {i}: state {} after {} s", o.state, o.delay_s);
-            music.state_change = Some((o.delay_s, o.state));
+            set_music_intensity(&mut music.state_change, o);
         }
     }
     music.inside = now;
@@ -361,7 +367,11 @@ fn state_change(time: Res<Time>, world: Res<ScriptWorld>, mut music: ResMut<Musi
     if world.0.interface.game_mode == GameMode::Loading {
         return;
     }
-    let Some((mut left, value)) = music.state_change.take() else {
+    let Some(MusicStateOrder {
+        state: value,
+        delay_s: mut left,
+    }) = music.state_change.take()
+    else {
         return;
     };
     left -= time.delta_secs();
@@ -371,7 +381,10 @@ fn state_change(time: Res<Time>, world: Res<ScriptWorld>, mut music: ResMut<Musi
         }
         music.state = value;
     } else {
-        music.state_change = Some((left, value));
+        music.state_change = Some(MusicStateOrder {
+            state: value,
+            delay_s: left,
+        });
     }
 }
 

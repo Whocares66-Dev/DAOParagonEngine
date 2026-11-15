@@ -466,12 +466,26 @@ mod reverb_point_tests {
 
 // --- The music-volume trigger (CCTriggerAudioMusicVolume, Type 5) ----------------------------------------------------
 
-/// A music state to set after a delay (`SoundManager::SetMusicIntensity` 0x005B6E80, which stores both on the theme
-/// when there is one: +0x8C and +0x88; the theme's update counts the delay down unless the game is loading).
+/// A music state to set after a delay: the two arguments of `SoundManager::SetMusicIntensity` (0x005B6E80), which
+/// [`set_music_intensity`] stores.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MusicStateOrder {
     pub state: i32,
     pub delay_s: f32,
+}
+
+/// `SoundManager::SetMusicIntensity` (0x005B6E80): the order handed to the manager's music controller (+0x120), whose
+/// `MusicController::SetIntensity` (0x005B6CD0) stores the delay at +0x88 and the state at +0x8C and does no more. No
+/// theme is asked for (the controller's +0x58 is not read), nothing is compared with the order waiting and nothing is
+/// applied here: the order replaces the one before it, delay and state both, and the controller's update
+/// (`MusicController::Update` 0x005BB630) counts the delay down and sets the state.
+///
+/// Left: the manager without a controller (0x005B6E88) stores nothing, and no trigger reaches it, the controller being
+/// made by `SoundManager::Initialize` (stored at 0x005BD789) before any area's triggers exist. The byte handed back is
+/// 0 on both paths (0x005B6CD4, 0x005B6EA4) and neither caller reads it (0x007993B4, 0x00799AC4), so nothing is
+/// returned.
+pub fn set_music_intensity(pending: &mut Option<MusicStateOrder>, order: MusicStateOrder) {
+    *pending = Some(order);
 }
 
 /// The music-volume trigger (0x510 to 0x520): its states, its delays in seconds and the byte that the controlled
@@ -4191,6 +4205,66 @@ mod tests {
         assert_eq!(t.set_state(8), None);
         assert_eq!(t.enter(true), Some(MusicStateOrder { state: 8, delay_s: 0.5 }));
         assert_eq!((t.exit_state, t.enter_delay_s, t.exit_delay_s), (1, 0.5, 0.25));
+    }
+
+    // 0x005B6CD6 and 0x005B6CE0: the delay and the state asked are stored as they are (+0x88, +0x8C).
+    #[test]
+    fn a_music_intensity_asked_is_the_order_waiting() {
+        let mut pending = None;
+        set_music_intensity(&mut pending, MusicStateOrder { state: 4, delay_s: 2.5 });
+        assert_eq!(pending, Some(MusicStateOrder { state: 4, delay_s: 2.5 }));
+    }
+
+    // 0x005B6CD0 reads neither +0x88 nor +0x8C before writing them: the order waiting is replaced whole, whether the new
+    // delay is longer, shorter or the same and whether the state is the same.
+    #[test]
+    fn a_music_intensity_asked_replaces_the_order_waiting_whole() {
+        let mut pending = Some(MusicStateOrder { state: 4, delay_s: 0.5 });
+        set_music_intensity(&mut pending, MusicStateOrder { state: 1, delay_s: 3.0 });
+        assert_eq!(pending, Some(MusicStateOrder { state: 1, delay_s: 3.0 }));
+        set_music_intensity(
+            &mut pending,
+            MusicStateOrder {
+                state: 2,
+                delay_s: 0.25,
+            },
+        );
+        assert_eq!(
+            pending,
+            Some(MusicStateOrder {
+                state: 2,
+                delay_s: 0.25
+            })
+        );
+        set_music_intensity(&mut pending, MusicStateOrder { state: 2, delay_s: 3.0 });
+        assert_eq!(pending, Some(MusicStateOrder { state: 2, delay_s: 3.0 }));
+    }
+
+    // 0x005B6CD0 tests no delay: one of 0 is stored as 0 and still waits for the controller's update.
+    #[test]
+    fn a_music_intensity_with_no_delay_is_stored_and_not_applied() {
+        let mut pending = Some(MusicStateOrder { state: 4, delay_s: 2.0 });
+        set_music_intensity(&mut pending, MusicStateOrder { state: 0, delay_s: 0.0 });
+        assert_eq!(pending, Some(MusicStateOrder { state: 0, delay_s: 0.0 }));
+    }
+
+    // CCTriggerAudioMusicVolume's slots call SetMusicIntensity with their order (0x00799380, 0x00799A80): a leave
+    // straight after an enter leaves only the exit state waiting, after the exit delay alone.
+    #[test]
+    fn a_music_triggers_leave_after_its_enter_leaves_only_the_exit_order_waiting() {
+        let mut t = MusicVolumeTrigger::from_file(3, 1, 500, 250);
+        let mut pending = None;
+        let enter = t.enter(true).unwrap();
+        set_music_intensity(&mut pending, enter);
+        let leave = t.leave(true, GameMode::Explore).unwrap();
+        set_music_intensity(&mut pending, leave);
+        assert_eq!(
+            pending,
+            Some(MusicStateOrder {
+                state: 1,
+                delay_s: 0.25
+            })
+        );
     }
 
     // The listener's reverb is a stack by entry: the most recently entered region still occupied wins; the area's
