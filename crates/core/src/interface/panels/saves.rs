@@ -2,6 +2,7 @@
 //! lists' order. Moved from the app's ui/saves.rs (#392), which reads the folders and the talk table.
 
 use crate::views::SaveEntry;
+use std::path::{Path, PathBuf};
 
 /// The stem of an own save's file for a slot.
 pub fn stem(slot: i32) -> String {
@@ -288,6 +289,22 @@ pub fn save_game_write(players: &str, hero: &str, slot_folder: &str, name: &str)
     SaveGameWrite { das, met, picture }
 }
 
+/// A save's picture's file name in its slot folder (`SaveLoadProxy::ScreenshotPath`'s `L"screen.dds"`, 0x00B10BA0).
+pub const SCREENSHOT_FILE: &str = "screen.dds";
+
+/// `SaveLoadProxy::ScreenshotPath` (0x006CB7A0): a save's picture, [`SCREENSHOT_FILE`] in its slot folder (`SlotFolder`
+/// 0x00643DD0, then `\` 0x00ADE368). Where `must_open` (the save lists' callers, `GatherSaves` 0x006D0EC5 and `AddHero`
+/// 0x006CEAB1, pass 1; the save's own, `GameModeLoading::Worker` 0x006C6B29, 0) and the file does not open for reading (`FileAccess` with `GENERIC_READ`, `OPEN_EXISTING`,
+/// 0x006CB880: `opens` here), the path is the empty one (0x00ADEF14, 0x006CB897); a file that opens is kept whatever
+/// its size.
+pub fn screenshot_path(slot_folder: &Path, must_open: bool, opens: impl FnOnce(&Path) -> bool) -> PathBuf {
+    let path = slot_folder.join(SCREENSHOT_FILE);
+    if must_open && !opens(&path) {
+        return PathBuf::new();
+    }
+    path
+}
+
 /// An own save's slot and kind by its file's stem: `slot_<n>` a manual save (kind 0), `autosave_<character>_<n>` an
 /// autosave (kind 1, capture.rs's `autosave_name`), `quicksave_<character>_<n>` the quicksave (kind 2, `quicksave_name`);
 /// another a manual save past the slots.
@@ -522,6 +539,69 @@ pub fn import_enabled_after_refresh(enabled: bool, heroes_left: usize) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `SaveLoadProxy::ScreenshotPath` 0x006CB7FF to 0x006CB833: the slot's folder, `\`, then `screen.dds`.
+    #[test]
+    fn screenshot_path_0x006cb7a0_is_screen_dds_in_the_slot_folder() {
+        let folder = Path::new("chars").join("Hero").join("Saves").join("Slot_3");
+        let path = screenshot_path(&folder, false, |_| false);
+        assert_eq!(path, folder.join(SCREENSHOT_FILE));
+        assert_eq!(path.file_name().and_then(|f| f.to_str()), Some("screen.dds"));
+        assert_eq!(path.parent(), Some(folder.as_path()));
+    }
+
+    /// 0x006CB86A: with no check (the Worker's 0, 0x006C6B29) the disk is not looked at, the path given even with no file.
+    #[test]
+    fn screenshot_path_0x006cb7a0_unchecked_never_opens_the_file() {
+        let mut asked = false;
+        let path = screenshot_path(Path::new("Slot_1"), false, |_| {
+            asked = true;
+            false
+        });
+        assert!(!asked);
+        assert_eq!(path, Path::new("Slot_1").join(SCREENSHOT_FILE));
+    }
+
+    /// 0x006CB885 to 0x006CB89E: checked, a picture that does not open gives the empty path (0x00ADEF14).
+    #[test]
+    fn screenshot_path_0x006cb7a0_checked_and_unopened_is_empty() {
+        let mut opened = None;
+        let path = screenshot_path(Path::new("Slot_1"), true, |p| {
+            opened = Some(p.to_path_buf());
+            false
+        });
+        assert_eq!(path, PathBuf::new());
+        assert_eq!(path.as_os_str(), "");
+        assert_eq!(opened, Some(Path::new("Slot_1").join(SCREENSHOT_FILE)));
+    }
+
+    /// 0x006CB885: checked, only the open is tested, so an empty `screen.dds` that opens keeps its path.
+    #[test]
+    fn screenshot_path_0x006cb7a0_checked_keeps_an_empty_file_that_opens() {
+        let folder = std::env::temp_dir().join(format!("paragon_screenshot_path_{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join(SCREENSHOT_FILE), b"").unwrap();
+        let path = screenshot_path(&folder, true, |p| std::fs::File::open(p).is_ok());
+        let _ = std::fs::remove_dir_all(&folder);
+        assert_eq!(path, folder.join(SCREENSHOT_FILE));
+    }
+
+    /// `GatherSaves` 0x006D0EC5 (check 1): a slot folder with `screen.dds` lists its path, one without lists none.
+    #[test]
+    fn screenshot_path_0x006cb7a0_as_the_save_list_checks_it() {
+        let root = std::env::temp_dir().join(format!("paragon_screenshot_list_{}", std::process::id()));
+        let with = root.join("Slot_1");
+        let without = root.join("Slot_2");
+        std::fs::create_dir_all(&with).unwrap();
+        std::fs::create_dir_all(&without).unwrap();
+        std::fs::write(with.join(SCREENSHOT_FILE), b"DDS ").unwrap();
+        let opens = |p: &Path| std::fs::File::open(p).is_ok();
+        let listed = screenshot_path(&with, true, opens);
+        let missing = screenshot_path(&without, true, opens);
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(listed, with.join(SCREENSHOT_FILE));
+        assert_eq!(missing, PathBuf::new());
+    }
 
     /// `SaveGame::Write` (0x00646280): the save's file is `<slot folder>\<name cleaned>.das` (`\` 0x00ADE368, `.das`
     /// 0x00B06AD0), the name through RemoveInvalidCharacters(false, false, false) at 0x00646377.

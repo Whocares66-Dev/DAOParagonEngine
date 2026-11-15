@@ -157,7 +157,6 @@ fn original_saves(install: &daolib_sys::Index, hero: &str, talks: &Talks) -> Vec
                 .and_then(|b| daolib_sys::save::Meta::parse(&b).ok())
                 .unwrap_or_default();
             let modified = std::fs::metadata(&das).and_then(|m| m.modified()).map_or(0, unix_of);
-            let picture = folder.path().join("screen.dds");
             let kind = if own { kind - 10 } else { kind };
             let label = list_name(
                 talks,
@@ -181,11 +180,11 @@ fn original_saves(install: &daolib_sys::Index, hero: &str, talks: &Talks) -> Vec
                 story: meta.story,
                 class_id: meta.class,
                 level: meta.level,
-                screenshot: if std::fs::metadata(&picture).is_ok_and(|m| m.len() > 0) {
-                    picture.display().to_string()
-                } else {
-                    String::new()
-                },
+                screenshot: paragon_core::panels::saves::screenshot_path(&folder.path(), true, |p| {
+                    std::fs::File::open(p).is_ok()
+                })
+                .display()
+                .to_string(),
                 load: if own {
                     format!("own:{hero}/{name}")
                 } else {

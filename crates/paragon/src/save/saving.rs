@@ -250,7 +250,8 @@ fn write_das(world: &mut World, run: &Run) {
             #[cfg(feature = "gui")]
             {
                 let picture = run.picture.lock().unwrap().take();
-                crate::ui::saves::write_picture_to(&made.folder.join("screen.dds"), picture);
+                let path = paragon_core::panels::saves::screenshot_path(&made.folder, false, |_| true);
+                crate::ui::saves::write_picture_to(&path, picture);
             }
             #[cfg(not(feature = "gui"))]
             let _ = &run.picture;
