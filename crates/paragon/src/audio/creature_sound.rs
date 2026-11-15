@@ -368,7 +368,8 @@ struct Voice {
     /// The sounds `PlayOnEmitter` (0x005BC940) started on the creature's two emitters, the body's (CCCreature +0x870) and the
     /// weapon's (+0x8D0): every clip sound but the footsteps and the foley, which play in the slots above
     /// (`PlayAnimationEventSound` 0x006B6290: ids 14 and 17 go to `PlayMovementSoundInstance` 0x006AA940; ids 1, 3 to 7, 9,
-    /// 10 and 19 to the weapon's emitter, the rest to the body's). [`Voice::held_by_body`] is all the body's emitter holds.
+    /// 10 and 19 to the weapon's emitter, the rest to the body's). A spider's step is a new instance the body's holds
+    /// (0x006B6584). [`Voice::held_by_body`] is all the body's emitter holds.
     body: Vec<VoiceId>,
     weapon: Vec<VoiceId>,
     /// Where the two emitters are (+0x8A0 and +0x900), none before the first update has placed them.
@@ -765,11 +766,17 @@ fn clip_sounds(
             continue;
         }
         let ground = game_at(g);
-        let controlled = so.0 == w.hero();
+        // A spider's foot downs each take a new instance on the body's emitter, not a foot's slot (0x006B6445).
+        let new_step = ev.id == 14 && sound_tables::steps_take_new_instances(&m);
         // The footsteps and the foley play in the movement slots (`PlayMovementSoundInstance` 0x006AA940), whose `IsControlled`
         // (0x006A7D30) is the party's controlled creature.
-        let movement = matches!(ev.id, 14 | 17);
+        let movement = matches!(ev.id, 14 | 17) && !new_step;
         let party_controlled = so.0 == paragon_core::controlled(w);
+        // The parameter block the other sounds are started with by `PlayOnEmitter` (0x005BC940); a slot's start and a
+        // spider's step pass the cutscene scale (0x006AAA39, 0x006B6596) and leave the occlusion to the slot's own rule.
+        let emitter_start =
+            (!matches!(ev.id, 14 | 17)).then(|| paragon_core::audio::emitters::emitter_start(ev.id, party_controlled));
+        let cutscene_scale = emitter_start.is_none_or(|s| s.cutscene_scale);
         // `CCCreature::SwingIsMainHand` (0x0069E690), as `PlayAnimationEventSound` (0x006B6290) asks it of the event.
         let left = !paragon_core::swing_is_main_hand(&ev.text);
         let surface = sound_tables::surface_of(surface_byte(grid.as_deref(), ground));
@@ -794,14 +801,18 @@ fn clip_sounds(
         let mut play = |path: Option<String>, values: &[(&str, f32)], what: &str| match path {
             Some(p) => {
                 tried.set(true);
-                // 0x006B6290 passes the cutscene scale on (DAOLib dev/AUDIO.md, row 14's callers).
-                // A movement slot's instance is 3-D at the body's emitter whoever the creature is; for the controlled creature
-                // only its occlusion test is refused (`PlayMovementSoundInstance` 0x006AA940, +0xBD).
-                let attenuated = movement || !controlled;
-                let voices = start_event(&mut mixer, &listener, &p, at, attenuated, false, true, values, what);
-                if movement {
+                // Every clip sound is 3-D at its emitter, whoever the creature is; for the controlled creature a movement
+                // slot's instance (`PlayMovementSoundInstance` 0x006AA940, +0xBD) and a table's sound (the block's flag 8)
+                // only have their occlusion test refused.
+                let voices = start_event(&mut mixer, &listener, &p, at, true, false, cutscene_scale, values, what);
+                let refused = if movement {
+                    Some(party_controlled)
+                } else {
+                    emitter_start.map(|s| s.occlusion_refused)
+                };
+                if let Some(refused) = refused {
                     for &v in &voices {
-                        mixer.set_movement_instance_occludable(v, party_controlled);
+                        mixer.set_movement_instance_occludable(v, refused);
                     }
                 }
                 // A stealthed creature's footsteps and foley are quieter (`SetStealthEnabled` 0x006A2400 sets the
@@ -842,24 +853,27 @@ fn clip_sounds(
                 ) {
                     continue;
                 }
-                let foot = usize::from(left);
-                if !gap_passed(state.last_foot[foot], now, STEP_GAP_MS) {
-                    continue;
-                }
                 let path = sound_tables::footstep(&data, &m, surface, &ev.text);
                 let walk_run = state.gait;
-                started.borrow_mut().clear();
-                play(
-                    path,
-                    &paragon_core::audio::movement_sound_parameters(walk_run),
-                    "footstep",
-                );
-                // The foot down's sound plays in a movement slot (`PlayMovementSoundInstance` 0x006AA940, from `PlayAnimationEventSound`
-                // 0x006B6290), which no emitter holds.
-                emitted.borrow_mut().clear();
-                // The stamp is taken only when a sound started (`PlayMovementSoundInstance`'s answer, 0x006B6290).
-                if keep(&mut state.feet[foot], &mut state.attached) {
-                    state.last_foot[foot] = now;
+                let parameters = paragon_core::audio::movement_sound_parameters(walk_run);
+                if new_step {
+                    // The spider's step (0x006B64F2..0x006B65CF): the body's emitter holds it, nothing keeps it, no foot
+                    // is stamped.
+                    play(path, &parameters, "footstep");
+                } else {
+                    let foot = usize::from(left);
+                    if !gap_passed(state.last_foot[foot], now, STEP_GAP_MS) {
+                        continue;
+                    }
+                    started.borrow_mut().clear();
+                    play(path, &parameters, "footstep");
+                    // The foot down's sound plays in a movement slot (`PlayMovementSoundInstance` 0x006AA940, from
+                    // `PlayAnimationEventSound` 0x006B6290), which no emitter holds.
+                    emitted.borrow_mut().clear();
+                    // The stamp is taken only when a sound started (`PlayMovementSoundInstance`'s answer, 0x006B6290).
+                    if keep(&mut state.feet[foot], &mut state.attached) {
+                        state.last_foot[foot] = now;
+                    }
                 }
             }
             17 => {
@@ -1028,6 +1042,21 @@ fn projectile_sounds(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 0x006B62FB..0x006B6315: the first switch on `id - 1` builds a key for 1, 3 to 7, 9, 10, 14, 17, 18 and 19 and plays
+    /// 20 and 28 themselves; every other id is its default (0x006B6331), which plays nothing.
+    #[test]
+    fn only_the_events_the_handler_switches_on_make_a_sound() {
+        let event = |id: u32| daolib_sys::ClipEvent {
+            time: f64::from(id),
+            id,
+            text: "x".into(),
+            ..Default::default()
+        };
+        let sounds = ClipSounds::new("clip".into(), (0..64).map(event).collect());
+        let ids: Vec<u32> = sounds.crossed(0.0, 64.0).map(|e| e.id).collect();
+        assert_eq!(ids, [1, 3, 4, 5, 6, 7, 9, 10, 14, 17, 18, 19, 20, 28]);
+    }
 
     /// A clip whose time is set by its player (`SetAnimationTime` 0x007CE1B0's seek, 0x00813B00) raises the sound events its
     /// time passed, from the previous time on and short of the new one; a time that wrapped past the end takes the rest of

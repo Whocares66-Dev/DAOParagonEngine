@@ -243,6 +243,18 @@ pub fn footstep(data: &dyn Data, m: &Materials, surface: i32, text: &str) -> Opt
     }
 }
 
+/// The footstep type whose steps each take a new instance (`CMP dword ptr [ESI + 0x950], 0x9378FA6A` at 0x006B6445 of
+/// `CCCreature::PlayAnimationEventSound`: the column hash of `Spider`, DAOLib dev/AUDIO.md "Q8").
+const SPIDER_FOOTSTEP_TYPE: &str = "Spider";
+
+/// Whether a creature's foot downs each play a new instance on the body's emitter (0x006B64E7..0x006B65CF: made, resolved,
+/// given the walk/run parameter, attached to +0x870 and started with the cutscene scale), with no foot's slot, no gap and no
+/// clip keeping it: its footstep type is [`SPIDER_FOOTSTEP_TYPE`], compared as the column hash it is kept as (lowered by
+/// `SetSoundMaterials` 0x006A0910, so in any case). Every other creature's step takes its foot's slot.
+pub fn steps_take_new_instances(m: &Materials) -> bool {
+    m.footstep.eq_ignore_ascii_case(SPIDER_FOOTSTEP_TYPE)
+}
+
 /// A foley's event (clip event 17): the armour's row under the event's text.
 pub fn foley(data: &dyn Data, m: &Materials, text: &str) -> Option<String> {
     cell_text(data, "sound_movement_foley", m.armour, text.trim())
@@ -895,6 +907,28 @@ mod tests {
         assert_eq!(vegetation(&t, &m, 2).as_deref(), Some("veg/grass"));
         assert_eq!(placeable_sound(&t, 40, " ClosedToOpened").as_deref(), Some("door/open"));
         assert_eq!(footstep(&t, &m, 6, ""), None, "a surface the table has no row for");
+    }
+
+    /// 0x006B6445: the footstep type's column hash against `Spider`'s (0x9378FA6A); the label is hashed lowered, so any
+    /// case of it matches, and any other type takes its foot's slot.
+    #[test]
+    fn only_a_spider_footstep_type_takes_a_new_instance_each_step() {
+        let with_type = |label: &str| {
+            let t = Cells::default().text("apr_base", APPEARANCE, "Sound_Footstep_Type", label);
+            set_sound_materials(&t, &creature(None, 0, 0xFF))
+        };
+        assert!(steps_take_new_instances(&with_type(SPIDER_FOOTSTEP_TYPE)));
+        assert!(steps_take_new_instances(&with_type("spider")));
+        assert!(
+            steps_take_new_instances(&with_type(" SPIDER\t")),
+            "trimmed of spaces and tabs first"
+        );
+        assert!(!steps_take_new_instances(&with_type("Humanoid_Large")));
+        assert!(!steps_take_new_instances(&with_type("Spiders")));
+        assert!(
+            !steps_take_new_instances(&set_sound_materials(&Cells::default(), &creature(None, 0, 0xFF))),
+            "no cell is Unknown"
+        );
     }
 
     /// `BuildFootDownSoundKey` (0x006AAAA0): the key's scuff flag is `|Scuff` found anywhere in the event's text, case

@@ -43,6 +43,38 @@ pub fn plays_on_weapon_emitter(event: u32) -> bool {
     WEAPON_EMITTER_EVENTS.contains(&event)
 }
 
+/// The clip events whose text is itself the sound's event path (20 Playsound and 28, the first switch's shared case at
+/// 0x006B6786): played on the body's emitter (+0x870, 0x006B67A9) where the text is not empty (0x006B6793), no table read.
+const OWN_PATH_EVENTS: [u32; 2] = [20, 28];
+
+/// How `CCCreature::PlayAnimationEventSound` (0x006B6290) has `SoundManager::PlayOnEmitter` (0x005BC940) start a clip
+/// event's sound: the flags of the parameter block it hands it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EmitterStart {
+    /// Flag 4 (`TEST AL, 0x4` at 0x005BCA1C): `SoundEventInstance::Start`'s second argument, the cutscene scale.
+    pub cutscene_scale: bool,
+    /// Flag 8 (0x005BCA21) with the block's +0xD at 0: the instance's occludable byte (+0xBD) cleared after its resolve.
+    pub occlusion_refused: bool,
+}
+
+/// The block [`EmitterStart`] a clip event's sound is started with. An event whose text is its path ([`OWN_PATH_EVENTS`])
+/// has flag 4 alone (0x006B67B5, 0x006B67BD: +0 = 4, +0xC = 1), whoever the creature. Any other event's paths, from the
+/// sound tables, have flags 4 and 8 with +0xD at 0 for the controlled creature (`IsControlled` 0x006A7D30, at 0x006B64B0 and
+/// 0x006B66D2: +0 = 0xC, +0xC = 1, +0xD = 0), and no block at all for any other (0x006B64DC, 0x006B66FB push a null): no
+/// cutscene scale, and the occludable byte the constructor set (0x005BA2ED) and the resolve left.
+pub fn emitter_start(event: u32, controlled: bool) -> EmitterStart {
+    if OWN_PATH_EVENTS.contains(&event) {
+        return EmitterStart {
+            cutscene_scale: true,
+            occlusion_refused: false,
+        };
+    }
+    EmitterStart {
+        cutscene_scale: controlled,
+        occlusion_refused: controlled,
+    }
+}
+
 /// The countdown to the emitters' next reverb preset (+0xA04, 0 from `InitMembers` 0x006B4070, so the first update gives one).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct EmitterReverbCountdown(pub f32);
@@ -118,6 +150,51 @@ mod tests {
         }
         for id in [14, 17, 18, 20, 28] {
             assert!(!plays_on_weapon_emitter(id), "{id}");
+        }
+    }
+
+    // 0x006B6786..0x006B67C9: events 20 and 28 play their text on the body's emitter with the block {4, +0xC = 1}: the
+    // cutscene scale, and no flag 8, whoever the creature.
+    #[test]
+    fn a_clips_own_path_starts_with_the_cutscene_scale_whoever_the_creature() {
+        for id in OWN_PATH_EVENTS {
+            assert!(!plays_on_weapon_emitter(id), "{id}");
+            for controlled in [false, true] {
+                assert_eq!(
+                    emitter_start(id, controlled),
+                    EmitterStart {
+                        cutscene_scale: true,
+                        occlusion_refused: false
+                    },
+                    "{id} {controlled}"
+                );
+            }
+        }
+    }
+
+    // 0x006B64AE..0x006B64DC and 0x006B66D0..0x006B66FB: a table's sound takes the block {0xC, +0xC = 1, +0xD = 0} for
+    // the controlled creature (IsControlled 0x006A7D30) and a null block for any other: no cutscene scale, and the
+    // occludable byte left as made. Neither block changes the 3-D mode (PlayOnEmitter 0x005BC940 reads only the flags 1,
+    // 2, 4, 8 and 0x10), so the controlled creature's sounds are 3-D as well.
+    #[test]
+    fn a_tables_sound_takes_the_controlled_block_only_for_the_controlled_creature() {
+        for id in [1, 3, 4, 5, 6, 7, 9, 10, 18, 19] {
+            assert_eq!(
+                emitter_start(id, true),
+                EmitterStart {
+                    cutscene_scale: true,
+                    occlusion_refused: true
+                },
+                "{id}"
+            );
+            assert_eq!(
+                emitter_start(id, false),
+                EmitterStart {
+                    cutscene_scale: false,
+                    occlusion_refused: false
+                },
+                "{id}"
+            );
         }
     }
 
