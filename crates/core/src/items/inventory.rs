@@ -362,13 +362,15 @@ impl Functions<'_> {
     /// `CreateItemOnObject` (0x00673630): nothing unless `count` is above 0 and the target has an inventory (a creature,
     /// placeable or store); the items made ([`Self::items_from_template`]); each tagged if a tag is given and droppable as
     /// asked; each added as loot is (`add_item`), INVENTORY_ADDED queued for each placed one (copper onto the party becomes
-    /// money, no item). The first item's id, or none.
+    /// money, no item); then a placeable target made interactive. The last item's id, or none.
     pub(crate) fn create_items(&mut self, resref: &str, target: u32, count: i32, tag: &str, droppable: bool) -> u32 {
         if count <= 0 || !self.possessor(target) {
             return OBJECT_INVALID;
         }
         let items = self.items_from_template(resref, count);
-        let Some(&first) = items.first() else {
+        // `VectorBackOrDefault` (0x0066DF50, CALL at 0x0067385E): the id is the made list's back, the last item
+        // `CreateItemsFromTemplate` pushed (0x007595A0 pushes each in turn), not its first.
+        let Some(&last) = items.last() else {
             return OBJECT_INVALID;
         };
         for item in items {
@@ -391,8 +393,13 @@ impl Functions<'_> {
             // INVENTORY_ADDED is queued. The flag 0x10 skips `CanAdd`, so no capacity test.
             self.add_item(item, target);
         }
+        // The target's placeable cast (its slot 0x24, `CALL EAX` at 0x0067388C) not null: `SetObjectInteractive(1)`
+        // (0x0069BA70, CALL at 0x00673896), so a chest given items is offered for looting.
+        if self.is_placeable(target) {
+            self.set_interactive(target);
+        }
         // The id the handler reads after the add (0x0067385E): for copper a freed item's, [I] its old id.
-        first
+        last
     }
 
     /// `CCItem::CreateItemsFromTemplate(list, tag, count)` (0x007595A0): the first item made from the template (none, and

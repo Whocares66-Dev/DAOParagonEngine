@@ -975,7 +975,8 @@ fn stacks_hands_and_material() {
         &[r("arrows"), O(c), I(250), s("quiver"), I(0), I(1)],
     );
     let [O(arrows)] = arrows[..] else { panic!() };
-    assert_eq!(call(&mut w, &data, c, GET_ITEM_STACK_SIZE, &[O(arrows)]), [I(99)]);
+    // The id pushed is the last stack made (VectorBackOrDefault 0x0066DF50 at 0x0067385E), the 52.
+    assert_eq!(call(&mut w, &data, c, GET_ITEM_STACK_SIZE, &[O(arrows)]), [I(52)]);
     assert_eq!(
         call(&mut w, &data, c, COUNT_ITEMS_BY_TAG, &[O(c), s("quiver")]),
         [I(250)]
@@ -12405,4 +12406,218 @@ fn get_item_sub_items_0x00670be0_pops_one_object_and_pushes_one_array() {
         [I(77), Value::Array(0x43, vec![O(arrows)])]
     );
     assert_eq!(w.get(sword).unwrap().item.as_ref().unwrap().runes, [arrows]);
+}
+
+/// CreateItemOnObject `resref` on `to`: `count`, `tag`, bSuppressNotification and bDroppable as given; what it left.
+fn create_on(w: &mut World, data: &Tables, to: u32, resref: &str, count: i32, tag: &str, droppable: i32) -> Vec<Value> {
+    call(
+        w,
+        data,
+        to,
+        CREATE_ITEM_ON_OBJECT,
+        &[r(resref), O(to), I(count), s(tag), I(0), I(droppable)],
+    )
+}
+
+/// `ScriptCommand::CREATEITEMONOBJECT` 0x00673630: six arguments popped (resource 0x00673690, object 0x006736A4, count
+/// 0x006736C1, tag 0x006736EC, bSuppressNotification 0x00673739, bDroppable 0x0067375B), one object pushed (0x006738B9):
+/// the value under the arguments stays.
+#[test]
+fn create_item_on_object_0x00673630_pops_six_arguments_and_pushes_one_object() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let v = call_over(
+        &mut w,
+        &data,
+        c,
+        CREATE_ITEM_ON_OBJECT,
+        Some(I(77)),
+        &[r("sword"), O(c), I(1), s(""), I(0), I(1)],
+    );
+    let [I(77), O(sword)] = v[..] else { panic!("{v:?}") };
+    assert_eq!(w.backpack(c), [sword]);
+}
+
+/// `ScriptCommand::CREATEITEMONOBJECT` 0x00673630: a count of 0 or less (JLE at 0x00673777) makes nothing and pushes the -1
+/// EBX was loaded with (0x00673767).
+#[test]
+fn create_item_on_object_0x00673630_makes_nothing_for_a_count_of_0_or_less() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let c = creature(&mut w);
+    for count in [0, -1] {
+        assert_eq!(create_on(&mut w, &data, c, "sword", count, "", 1), [O(OBJECT_INVALID)]);
+    }
+    assert!(w.backpack(c).is_empty());
+}
+
+/// `ScriptCommand::CREATEITEMONOBJECT` 0x00673630: a target `GetItemPossessorById` 0x005D5C20 does not answer (JZ at
+/// 0x00673791): an area, an item, OBJECT_INVALID; nothing made, OBJECT_INVALID pushed.
+#[test]
+fn create_item_on_object_0x00673630_makes_nothing_on_what_is_no_item_possessor() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let [O(sword)] = create_on(&mut w, &data, c, "sword", 1, "", 1)[..] else {
+        panic!()
+    };
+    let area = w.get(c).unwrap().area;
+    for to in [area, sword, OBJECT_INVALID] {
+        assert_eq!(create_on(&mut w, &data, to, "sword", 1, "", 1), [O(OBJECT_INVALID)]);
+    }
+    assert_eq!(w.backpack(c), [sword]);
+    assert!(w.get(area).unwrap().inventory.is_empty());
+}
+
+/// `ScriptCommand::CREATEITEMONOBJECT` 0x00673630: a resource with no template (`CreateItemsFromTemplate` 0x007595A0 false,
+/// JZ at 0x006737DB) makes nothing, pushes OBJECT_INVALID and leaves the inventory flags as they were.
+#[test]
+fn create_item_on_object_0x00673630_makes_nothing_for_a_resource_with_no_template() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let chest = placeable(&mut w);
+    assert_eq!(create_on(&mut w, &data, c, "nosuchitem", 3, "", 1), [O(OBJECT_INVALID)]);
+    assert_eq!(
+        create_on(&mut w, &data, chest, "nosuchitem", 3, "", 1),
+        [O(OBJECT_INVALID)]
+    );
+    assert!(w.backpack(c).is_empty());
+    assert!(
+        !w.get(chest).unwrap().state.contains_key("interactive"),
+        "the chest not made interactive"
+    );
+    assert_eq!(w.inventory_flags, 0);
+}
+
+/// `ScriptCommand::CREATEITEMONOBJECT` 0x00673630: an item that does not stack is made `count` times
+/// (`CreateItemsFromTemplate` 0x007595A0, 0x007596C3..0x00759719), every one moved into the target.
+#[test]
+fn create_item_on_object_0x00673630_makes_count_items_that_do_not_stack() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let [O(last)] = create_on(&mut w, &data, c, "sword", 3, "", 1)[..] else {
+        panic!()
+    };
+    assert_eq!(w.backpack(c).len(), 3);
+    assert!(w.backpack(c).contains(&last));
+    assert_eq!(call(&mut w, &data, c, COUNT_ITEMS_BY_TAG, &[O(c), s("sword")]), [I(3)]);
+}
+
+/// `ScriptCommand::CREATEITEMONOBJECT` 0x00673630: an item that stacks is made as full stacks of its StackSize (99 for the
+/// arrows here), the last holding the rest (0x007595A0, 0x0075963A).
+#[test]
+fn create_item_on_object_0x00673630_splits_a_stacking_item_into_full_stacks() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let c = creature(&mut w);
+    create_on(&mut w, &data, c, "arrows", 150, "", 1);
+    let mut stacks: Vec<i32> = w
+        .backpack(c)
+        .iter()
+        .map(|&i| w.get(i).unwrap().item.as_ref().unwrap().stack)
+        .collect();
+    stacks.sort_unstable();
+    assert_eq!(stacks, [51, 99]);
+}
+
+/// `ScriptCommand::CREATEITEMONOBJECT` 0x00673630: the tag is `CreateFromTemplate`'s (0x007595A0), given to every item made.
+#[test]
+fn create_item_on_object_0x00673630_tags_every_item_made() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let c = creature(&mut w);
+    create_on(&mut w, &data, c, "sword", 2, "blade", 1);
+    let items = w.backpack(c).to_vec();
+    assert_eq!(items.len(), 2);
+    assert!(items.iter().all(|&i| &*w.get(i).unwrap().tag == "blade"));
+}
+
+/// `ScriptCommand::CREATEITEMONOBJECT` 0x00673630: every item made gets bDroppable != 0 (SETNZ BL at 0x00673801) in its
+/// +0x4B0 (0x0067380B), before the move.
+#[test]
+fn create_item_on_object_0x00673630_sets_every_item_droppable_as_asked() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let c = creature(&mut w);
+    create_on(&mut w, &data, c, "sword", 2, "kept", 0);
+    create_on(&mut w, &data, c, "sword", 2, "loose", 5);
+    for i in w.backpack(c).to_vec() {
+        let tag = w.get(i).unwrap().tag.to_string();
+        let want = I(i32::from(tag == "loose"));
+        assert_eq!(call(&mut w, &data, c, IS_ITEM_DROPPABLE, &[O(i)]), [want], "{tag}");
+    }
+}
+
+/// `ScriptCommand::CREATEITEMONOBJECT` 0x00673630: the object pushed is the made list's back (`VectorBackOrDefault`
+/// 0x0066DF50 at 0x0067385E): for 150 arrows the second stack, of 51, not the first of 99.
+#[test]
+fn create_item_on_object_0x00673630_pushes_the_last_item_made() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let [O(last)] = create_on(&mut w, &data, c, "arrows", 150, "", 1)[..] else {
+        panic!()
+    };
+    assert_eq!(call(&mut w, &data, c, GET_ITEM_STACK_SIZE, &[O(last)]), [I(51)]);
+}
+
+/// `ScriptCommand::CREATEITEMONOBJECT` 0x00673630: a target whose placeable cast (slot 0x24, `CALL EAX` at 0x0067388C) is
+/// not null is made interactive (`SetObjectInteractive(1)` 0x0069BA70 at 0x00673896); a creature is not.
+#[test]
+fn create_item_on_object_0x00673630_makes_a_placeable_target_interactive() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let chest = placeable(&mut w);
+    w.get_mut(chest).unwrap().state.insert("interactive", 0);
+    let [O(sword)] = create_on(&mut w, &data, chest, "sword", 1, "", 1)[..] else {
+        panic!()
+    };
+    assert_eq!(w.backpack(chest), [sword]);
+    assert_eq!(w.get(chest).unwrap().state["interactive"], 1);
+    create_on(&mut w, &data, c, "sword", 1, "", 1);
+    assert!(!w.get(c).unwrap().state.contains_key("interactive"));
+}
+
+/// `ScriptCommand::CREATEITEMONOBJECT` 0x00673630: g_inventoryFlags is saved (0x0067382F), OR'd with 0x10 or 0x14
+/// (0x00673833) and put back as it was (0x0067389B): a bit set before stays, neither 0x10 nor 0x4 is left set.
+#[test]
+fn create_item_on_object_0x00673630_restores_the_inventory_flags() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let c = creature(&mut w);
+    w.inventory_flags = NO_WRAPPER_CHECK;
+    for suppress in [0, 1] {
+        call(
+            &mut w,
+            &data,
+            c,
+            CREATE_ITEM_ON_OBJECT,
+            &[r("sword"), O(c), I(1), s(""), I(suppress), I(1)],
+        );
+        assert_eq!(w.inventory_flags, NO_WRAPPER_CHECK);
+    }
+    assert_eq!(w.backpack(c).len(), 2);
+}
+
+/// `ScriptCommand::CREATEITEMONOBJECT` 0x00673630: bSuppressNotification adds 0x4 (`NO_ALERT`) to the 0x10 (0x0067381F..
+/// 0x00673821): the party's "Items received" alert is kept back for it alone.
+#[test]
+fn create_item_on_object_0x00673630_suppresses_the_alert_with_the_flag_0x4() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let hero = w.hero();
+    for (suppress, alert) in [(1, false), (0, true)] {
+        call(
+            &mut w,
+            &data,
+            hero,
+            CREATE_ITEM_ON_OBJECT,
+            &[r("sword"), O(hero), I(1), s(""), I(suppress), I(1)],
+        );
+        assert_eq!(crate::party::take_items_alert(&mut w), alert, "suppress {suppress}");
+    }
 }
