@@ -3764,6 +3764,118 @@ mod set_location_orientation_tests {
     }
 }
 
+/// `ScriptCommand::ISHOSTILE` (0x0065BA20): two objects popped, `ForScript_IsObjectHostile(first, second)` (0x0064BB40: both
+/// as creatures, then `IsCreatureHostile` 0x0064B900) pushed as an int.
+#[cfg(test)]
+mod is_object_hostile_tests {
+    use crate::math::Vec3;
+    use crate::script_commands::{IS_OBJECT_HOSTILE, SET_REACTION_OVERRIDE};
+    use crate::test_support::{call, creature, world};
+    use crate::{Functions, Machine, OBJECT_INVALID, ObjectType, Op, Script, Value, World};
+    use std::sync::Arc;
+
+    fn hostile(w: &mut World, a: u32, b: u32) -> Vec<Value> {
+        let hero = w.hero();
+        call(w, hero, IS_OBJECT_HOSTILE, &[Value::Object(a), Value::Object(b)])
+    }
+
+    fn set_override(w: &mut World, c: u32, v: i32) {
+        let hero = w.hero();
+        call(w, hero, SET_REACTION_OVERRIDE, &[Value::Object(c), Value::Int(v)]);
+    }
+
+    /// 0x0064B966..0x0064B980: with no override, the groups' table, either way round; the same group is never hostile,
+    /// overrides or not (`CMP ESI, EDI` at 0x0064B948 sends it to the table, which holds no group hostile to itself).
+    #[test]
+    fn is_object_hostile_0x0065ba20_answers_the_groups_hostility() {
+        let (mut w, area) = world();
+        let a = creature(&mut w, area, 5, Vec3::ZERO);
+        let b = creature(&mut w, area, 6, Vec3::ZERO);
+        let c = creature(&mut w, area, 5, Vec3::ZERO);
+        assert_eq!(hostile(&mut w, a, b), [Value::Int(0)]);
+        w.set_hostile(5, 6, true);
+        assert_eq!(hostile(&mut w, a, b), [Value::Int(1)]);
+        assert_eq!(hostile(&mut w, b, a), [Value::Int(1)]);
+        assert_eq!(hostile(&mut w, a, c), [Value::Int(0)]);
+        set_override(&mut w, a, 1);
+        set_override(&mut w, c, 1);
+        assert_eq!(
+            hostile(&mut w, a, c),
+            [Value::Int(0)],
+            "one group: the table, not the override"
+        );
+    }
+
+    /// `GetCreatureById` (0x005D58C0) null on either side, tested at 0x0064B90C and 0x0064B914: 0 for no object, a
+    /// placeable, an area or the module, even against a creature of a hostile group.
+    #[test]
+    fn is_object_hostile_0x0065ba20_is_0_for_anything_not_a_creature() {
+        let (mut w, area) = world();
+        w.set_hostile(5, 6, true);
+        let a = creature(&mut w, area, 5, Vec3::ZERO);
+        let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        w.get_mut(p).unwrap().state.insert("group", 6);
+        let module = w.module();
+        for other in [p, area, module, OBJECT_INVALID, 0x7777] {
+            assert_eq!(hostile(&mut w, a, other), [Value::Int(0)], "{other:#x}");
+            assert_eq!(hostile(&mut w, other, a), [Value::Int(0)], "{other:#x}");
+        }
+    }
+
+    /// 0x0064B938..0x0064B95F: creatures of different groups, either with an override, answer 1 only where either's
+    /// override is 1; an override of 0 makes hostile groups 0, one of 1 makes friendly groups 1.
+    #[test]
+    fn is_object_hostile_0x0065ba20_lets_an_override_decide_between_groups() {
+        let (mut w, area) = world();
+        w.set_hostile(5, 6, true);
+        let a = creature(&mut w, area, 5, Vec3::ZERO);
+        let b = creature(&mut w, area, 6, Vec3::ZERO);
+        let friend = creature(&mut w, area, 7, Vec3::ZERO);
+        set_override(&mut w, b, 0);
+        assert_eq!(hostile(&mut w, a, b), [Value::Int(0)]);
+        assert_eq!(hostile(&mut w, b, a), [Value::Int(0)]);
+        set_override(&mut w, a, 1);
+        assert_eq!(hostile(&mut w, a, b), [Value::Int(1)], "either side's 1");
+        assert_eq!(hostile(&mut w, b, a), [Value::Int(1)]);
+        assert_eq!(
+            hostile(&mut w, a, friend),
+            [Value::Int(1)],
+            "1 against a friendly group"
+        );
+        assert_eq!(hostile(&mut w, friend, a), [Value::Int(1)]);
+    }
+
+    /// IsObjectHostile over the cells given (the first popped first), above an int 5; the stack left, none where it fails.
+    fn over(w: &mut World, cells: Vec<Value>) -> Option<Vec<Value>> {
+        let mut ops = vec![Op::Const(Value::Int(5))];
+        ops.extend(cells.into_iter().rev().map(Op::Const));
+        ops.push(Op::Action {
+            command: IS_OBJECT_HOSTILE,
+            args: 2,
+        });
+        ops.push(Op::Retn);
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        machine.caller = w.hero();
+        let ran = machine.run(&script, &mut Functions::new(w));
+        ran.ok().map(|()| machine.stack().to_vec())
+    }
+
+    /// 0x0065BA31 then 0x0065BA51: two objects popped and one int pushed above what was there; a value not an object in
+    /// either place fails the call (0x0065BA38, 0x0065BA58).
+    #[test]
+    fn is_object_hostile_0x0065ba20_pops_two_objects_and_pushes_an_int() {
+        let (mut w, area) = world();
+        w.set_hostile(5, 6, true);
+        let a = creature(&mut w, area, 5, Vec3::ZERO);
+        let b = creature(&mut w, area, 6, Vec3::ZERO);
+        let stack = over(&mut w, vec![Value::Object(a), Value::Object(b)]).unwrap();
+        assert_eq!(stack, [Value::Int(5), Value::Int(1)]);
+        assert!(over(&mut w, vec![Value::Int(1), Value::Object(b)]).is_none());
+        assert!(over(&mut w, vec![Value::Object(a), Value::Int(1)]).is_none());
+    }
+}
+
 /// `ScriptCommand::GETLOCALLOCATION` (0x00656BC0): the object's own variable table (the module's +0x260, an area's +0x394, a
 /// CCObject's +0x2E0) asked for a location by name (`ForScript_GetLocalLocation` 0x00702FE0); no table, the null location.
 #[cfg(test)]
