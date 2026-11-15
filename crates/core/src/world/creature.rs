@@ -621,12 +621,16 @@ impl Nearest {
 /// list stays sorted. Only where a moved object lands on exactly another's x does history decide (it stays on the side it
 /// came from); the join order stands for it here. Core has no area type (an area is an id the world's objects carry), so
 /// the list is built from the world here, beside the commands that read it; every walk of +0x690 takes this order.
+///
+/// A projectile carries an area's id and is on no area's list: `CProjectile::Start` (0x007E8700) writes its +0x254
+/// (0x007E8728) and puts its model in the area's scene (`AddModelToArea` 0x007E69B0), and does not call `CCArea::AddObject`
+/// (0x0068BF90), the one caller of `AddToObjectLists`, itself called by `CCObject::SetLocation` (0x00696F90) alone.
 pub fn area_by_x(world: &crate::World, area: u32) -> Vec<u32> {
     let mut sorted: Vec<(f32, u64, u32)> = world
         .ids()
         .into_iter()
         .filter_map(|id| world.get(id))
-        .filter(|o| o.area == area)
+        .filter(|o| o.area == area && o.kind != ObjectType::Projectile)
         .map(|o| (o.position.x, o.area_joined, o.id))
         .collect();
     sorted.sort_by(|a, b| a.0.total_cmp(&b.0).then(b.1.cmp(&a.1)).then(a.2.cmp(&b.2)));

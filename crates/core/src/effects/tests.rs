@@ -2231,9 +2231,9 @@ fn mark_for_removal_0x007e6850_a_marked_projectile_is_not_in_flight() {
     assert!(crate::drawn_projectile(world.get(good).unwrap(), None).is_some());
 }
 
-/// A projectile's model is drawn while it flies (+0x448 2: launched, not landed, not marked for removal), in no area (a
-/// script's, `FireProjectile` 0x00661C70 putting it in none) wherever the area shown is, and in its own area (a placeable's)
-/// only while that is shown.
+/// A projectile's model is drawn while it flies (+0x448 2: launched, not landed, not marked for removal), in its own area
+/// only while that is shown (its start puts the model in that area's scene, `AddModelToArea` 0x007E69B0); one in no area (a
+/// script's fired with no creature controlled in an area, a host with no areas) is drawn wherever the area shown is.
 #[test]
 fn a_projectile_is_drawn_while_it_flies_in_no_area_or_the_one_shown() {
     /// Fixture: a prj_base row (none is read: no tables at hand).
@@ -2310,6 +2310,22 @@ fn start_0x007e8700_leaves_the_projectile_in_no_area_where_the_controlled_creatu
     w.party_state.selection.clear();
     let none_controlled = Functions::new(&mut w).add_projectile(5, OBJECT_INVALID, Vec3::ZERO, |_| {});
     assert_eq!(w.get(none_controlled).unwrap().area, OBJECT_INVALID, "none controlled");
+}
+
+/// 0x007E8728 writes the area's id and nothing puts the projectile on the area's lists (`CCArea::AddObject` 0x0068BF90, the
+/// one caller of `AddToObjectLists` 0x00682450, is not called): the area's list by x holds the area's other objects and no
+/// projectile, one given the area or one that took the controlled creature's.
+#[test]
+fn start_0x007e8700_puts_the_projectile_on_no_areas_object_list() {
+    let (mut w, [_, b]) = start_world(Some(1));
+    let hero = w.hero();
+    let chest = w.add(ObjectType::Placeable, "chest", "chest", b, Vec3::new(1.0, 0.0, 0.0));
+    let mut f = Functions::new(&mut w);
+    let given = f.add_projectile(5, b, Vec3::new(0.5, 0.0, 0.0), |_| {});
+    let taken = f.add_projectile(5, OBJECT_INVALID, Vec3::new(2.0, 0.0, 0.0), |_| {});
+    assert_eq!(w.get(given).unwrap().area, b);
+    assert_eq!(w.get(taken).unwrap().area, b);
+    assert_eq!(crate::area_by_x(&w, b), [hero, chest]);
 }
 
 /// `CProjectile::ComputeStuckPosition` (0x007E6A80) draws the C runtime's `rand` (0x008E6A8E, the call at 0x007E6A90), once a

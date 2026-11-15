@@ -56,7 +56,17 @@ impl Functions<'_> {
     /// 0 at 0x007E8568), `set` writing what its maker writes, and added (`CProjectileManager::AddProjectile` 0x00679EA0) at
     /// `source`. Its area is the one `CProjectile::Start` (0x007E8700, from `StartProjectile` 0x00679B10 at its load's end) writes
     /// at +0x254 (0x007E8728): `area` where it is one, else the controlled creature's (`GetControlledCreatureArea` 0x005D6B30 at
-    /// 0x007E8717), else none, the constructor's.
+    /// 0x007E8717), else none, the constructor's. The start writes the id alone: the projectile joins no area's object list
+    /// ([`crate::area_by_x`]).
+    ///
+    /// Left of the start, with the reason. Its model's part is the host's: into the area's scene (`AddModelToArea` 0x007E69B0
+    /// at 0x007E8731, [`drawn_projectile`]), HideLaunch's fade to 0 (0x007E875E..0x007E8799), the weapon trails off
+    /// (0x007E879F) and the hold node (`AttachToHoldNode` 0x007E6F70 at 0x007E87A6). The slot +0x64 call (0x007E87B2) does
+    /// nothing kept. The phase +0x444 = 1 (0x007E8747) has no state here, a projectile being made and started at once; it
+    /// also writes over the 2 a failed model load left (`MarkForRemoval` 0x007E6850 from `LoadModel`, which runs before the
+    /// start on both of `AddProjectile`'s paths), unless `CProjectileManager::Update` (0x00679D20) saw the 2 first and took
+    /// the id off the active list, when `StartProjectile` deletes it unstarted. On the threaded path that is a race of the
+    /// load's two tasks against the frame, which the code does not order: `marked_for_removal` keeps the removal.
     pub(crate) fn add_projectile(
         &mut self,
         kind: i32,
@@ -158,8 +168,11 @@ impl Projectile {
 }
 
 /// The projectile of `o` whose model is drawn while the area `shown` is: one in flight ([`Projectile::in_flight`]: its model
-/// is the one `LoadModel` 0x007E7390 loads and the launch 0x007E80E0 plays), in no area (a script's, which the projectile
-/// manager's add 0x00679EA0 puts in none) or in the area shown (a placeable's, in its own). None for any other object.
+/// is the one `LoadModel` 0x007E7390 loads and the launch 0x007E80E0 plays), in the area shown: its start puts the model in
+/// the scene (+0x62C) of the area it takes (`CProjectile::AddModelToArea` 0x007E69B0, CALL at 0x007E8731: a placeable's own,
+/// else the controlled creature's, which is a script's). One in no area is drawn too, for a host with no areas: the exe puts
+/// that model in no scene (the `JZ` at 0x007E69D9), a case play does not reach, a script firing only while a creature is
+/// controlled in an area. None for any other object.
 pub fn drawn_projectile(o: &crate::world::Object, shown: Option<u32>) -> Option<&Projectile> {
     let shown = shown.unwrap_or(OBJECT_INVALID);
     o.projectile
