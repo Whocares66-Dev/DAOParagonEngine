@@ -5562,6 +5562,77 @@ mod tests {
         assert_eq!(property(&w, c, 9, TOTAL), 7.0);
     }
 
+    /// Fixture: an attribute rows() holds (Min 0, Max 1000, no engine link).
+    const ATTRIBUTE_PROPERTY: i32 = 3;
+
+    /// Fixture: a saved list element of an index, a base and a modifier.
+    fn attribute_element(index: i32, base: f32, modifier: f32) -> SavedProperty {
+        SavedProperty {
+            index,
+            base,
+            modifier,
+            ..Default::default()
+        }
+    }
+
+    /// `CreaturePropertyAttribute::ReadFromSave` (0x0079D200) reads the base first, through the simple property's
+    /// ReadFromSave (CALL 0x0079D209, field 16300): a saved base 14 with modifier 2 is a base of 14, the modifier apart.
+    #[test]
+    fn read_from_save_0x0079d200_reads_the_base_through_the_simple_read() {
+        let (mut w, _, c) = load_world();
+        load(&mut w, c, &[attribute_element(ATTRIBUTE_PROPERTY, 14.0, 2.0)], &[], &[]);
+        assert_eq!(property(&w, c, ATTRIBUTE_PROPERTY, BASE), 14.0);
+        assert_eq!(property(&w, c, ATTRIBUTE_PROPERTY, MODIFIER), 2.0);
+    }
+
+    /// `CreaturePropertyAttribute::ReadFromSave` (0x0079D200): the modifier +0x54 is field 16301 (0x3FAD) as read (FSTP at
+    /// 0x0079D21E), replacing the one held (7 before, -3 after, not 4) and not clamped (2000 kept past the Max 1000, only
+    /// the total clamped).
+    #[test]
+    fn read_from_save_0x0079d200_replaces_the_modifier_unclamped() {
+        let (mut w, _, c) = load_world();
+        restore_property(&mut w, c, ATTRIBUTE_PROPERTY, 10.0, 7.0, None);
+        load(
+            &mut w,
+            c,
+            &[attribute_element(ATTRIBUTE_PROPERTY, 10.0, -3.0)],
+            &[],
+            &[],
+        );
+        assert_eq!(property(&w, c, ATTRIBUTE_PROPERTY, MODIFIER), -3.0);
+        assert_eq!(property(&w, c, ATTRIBUTE_PROPERTY, TOTAL), 7.0);
+        load(
+            &mut w,
+            c,
+            &[attribute_element(ATTRIBUTE_PROPERTY, 10.0, 2000.0)],
+            &[],
+            &[],
+        );
+        assert_eq!(property(&w, c, ATTRIBUTE_PROPERTY, MODIFIER), 2000.0);
+        assert_eq!(property(&w, c, ATTRIBUTE_PROPERTY, TOTAL), 1000.0);
+    }
+
+    /// `CreaturePropertyAttribute::ReadFromSave` (0x0079D200) stores the base and modifier alone: the attack property 9
+    /// (EngineLink 1) loaded with base 3 and modifier 2, with STR 14, totals 3 + 2 + half of 4 = 7 when read; a modifier
+    /// of -50 keeps -50 and its total is clamped to the Min 0 only when read.
+    #[test]
+    fn read_from_save_0x0079d200_total_is_worked_from_the_loaded_base_and_modifier() {
+        let (mut w, _, c) = load_world();
+        load(
+            &mut w,
+            c,
+            &[attribute_element(9, 3.0, 2.0), attribute_element(1, 14.0, 0.0)],
+            &[],
+            &[],
+        );
+        assert_eq!(property(&w, c, 9, BASE), 3.0);
+        assert_eq!(property(&w, c, 9, MODIFIER), 2.0);
+        assert_eq!(property(&w, c, 9, TOTAL), 7.0);
+        load(&mut w, c, &[attribute_element(9, 3.0, -50.0)], &[], &[]);
+        assert_eq!(property(&w, c, 9, MODIFIER), -50.0);
+        assert_eq!(property(&w, c, 9, TOTAL), 0.0);
+    }
+
     /// `CreatureProperties::Load` (0x00795E30): an own-list (0x3FDE) element whose index is within the own vector is read by
     /// its property's ReadFromSave (CALL 0x00795F23): its base, modifier and current as saved, nothing derived or clamped.
     #[test]
