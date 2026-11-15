@@ -2110,6 +2110,36 @@ fn count_items_by_tag_0x006a2ea0_compares_the_tag_exactly() {
     assert_eq!(call(&mut w, &data, c, COUNT_ITEMS_BY_TAG, &[O(c), s("blade")]), [I(1)]);
 }
 
+/// `ScriptCommand::COUNTITEMSBYTAG` 0x00666210: an object that is no item possessor (`GetItemPossessorById` 0x005D5C20
+/// null, the JZ at 0x006662A0) answers the 0 ESI was given at 0x00666267, here an area, an item and OBJECT_INVALID; one
+/// int is pushed every time (StackPushInteger at 0x006662B9).
+#[test]
+fn script_command_countitemsbytag_0x00666210_answers_0_for_a_non_possessor_with_one_push() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let item = packed_item(&mut w, &data, c, 2, "blade");
+    let area = w.get(c).unwrap().area;
+    for o in [area, item, OBJECT_INVALID] {
+        assert_eq!(call(&mut w, &data, c, COUNT_ITEMS_BY_TAG, &[O(o), s("blade")]), [I(0)]);
+    }
+    assert_eq!(call(&mut w, &data, c, COUNT_ITEMS_BY_TAG, &[O(c), s("blade")]), [I(1)]);
+}
+
+/// `ScriptCommand::COUNTITEMSBYTAG` 0x00666210: only the items holding the tag are summed (0x00761657); others held
+/// beside them add nothing.
+#[test]
+fn script_command_countitemsbytag_0x00666210_leaves_out_items_of_another_tag() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let c = creature(&mut w);
+    packed_item(&mut w, &data, c, 2, "blade");
+    packed_item(&mut w, &data, c, 2, "blade");
+    packed_item(&mut w, &data, c, 2, "other");
+    assert_eq!(call(&mut w, &data, c, COUNT_ITEMS_BY_TAG, &[O(c), s("blade")]), [I(2)]);
+    assert_eq!(call(&mut w, &data, c, COUNT_ITEMS_BY_TAG, &[O(c), s("none")]), [I(0)]);
+}
+
 /// The Inventory is walked by its own iterator (`Inventory::CreateIterator` 0x00740530, slot +0x5C): the Backpack and the
 /// PlotItems, never the Money. A copper item with the tag is not counted; a plot item with it is.
 #[test]
