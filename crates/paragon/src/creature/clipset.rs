@@ -9,9 +9,11 @@
 //! (its TransitionTo, +0x140) at speed 1 and blend 3.0 (a third of a second, [`DONE_BLEND`]), unless the row's State is 1 or 2
 //! (the override rows: flinch, the equip overlays), which go to `FadeOutFinishedAnimation` (0x006AA8F0, 0x00694E90: weight 0
 //! at -1.0, the clip stopped, nothing played; for the unequip row 109 out of combat with weapons sheathed it also takes the
-//! combat trees off), and unless a deactivation is pending (+0x41D). In Bevy that is "the main clip is not repeating and
-//! `is_finished()`", clip time, so it follows the play rate; [`advance`] applies it to what a caller asked of
-//! [`ClipSet::then`]. A clip's play clears what was asked for the clip before it. A death row is State 1: the dead loop is
+//! combat trees off), and unless a deactivation is pending (+0x421), which is carried out in its place (slot 0x140 with 0); a
+//! current clip's end then clears the root motion's end time and flags. The rule is core's
+//! (`paragon_core::performing::on_anim_event_animation_done`), raised once at the main clip's end. In Bevy that is "the main
+//! clip is not repeating and `is_finished()`", clip time, so it follows the play rate; [`advance`] applies the hand on to what
+//! a caller asked of [`ClipSet::then`]. A clip's play clears what was asked for the clip before it. A death row is State 1: the dead loop is
 //! not Done's but the ExecuteEffect sub-action's (`(3, 1.0, -2.0, loop)` at 0x007AB368), so a death's hand to the loop at
 //! 1/3 s is inferred (#169).
 //!
@@ -97,6 +99,8 @@ pub struct ClipSet {
     shares: Vec<(AnimationNodeIndex, f32)>,
     /// The override rows' clips (the flinch, the equip overlays, the body overlay) and their weights this frame.
     overrides: Vec<(AnimationNodeIndex, f32)>,
+    /// The main clip's end has raised its Done (0x00696C50), once a play: a clip's AnimationDone event comes once, at its end.
+    done_raised: bool,
 }
 
 /// The animation table a clip set's plays read (`ClipSet::with_table`): the install's ([`InstallTable`]).
@@ -242,6 +246,7 @@ impl ClipSet {
             .or_insert_with(|| WeightTween::at(WeightTween::START))
             .set_linear(1.0, blend);
         self.next.clear();
+        self.done_raised = false;
         // A node played again keeps no repeat mode nor speed of its last play.
         let active = player.start(node);
         active.set_repeat(RepeatAnimation::Never).set_speed(1.0);
@@ -447,6 +452,31 @@ fn apply_overrides(set: &mut ClipSet, player: &mut AnimationPlayer, kinds: &Clip
     }
 }
 
+/// The main clip's end raised once (`CCObject::OnAnimEventAnimationDone` 0x00696C50, the rule core's
+/// `on_anim_event_animation_done`) for a script object: a deactivation pending is carried out there, nothing handed on,
+/// and a clip still current has its root motion's end time and flags cleared after. A movement clip is the movement
+/// tree's, whose current animation is 0 ([`MOVEMENT_ANIMATION`]) where the clip's own id is its name's row: never the
+/// current one, so its end does nothing.
+fn raise_done(
+    set: &ClipSet,
+    player: &AnimationPlayer,
+    kinds: &ClipKinds,
+    world: &mut paragon_core::World,
+    object: u32,
+) -> paragon_core::performing::AnimationDone {
+    use paragon_core::performing::AnimationDone;
+    let Some(main) = set.main else {
+        return AnimationDone::Handled;
+    };
+    if set.row == MOVEMENT_ANIMATION {
+        return AnimationDone::Handled; // not the current animation, 0x00696CB2
+    }
+    let looping = player
+        .animation(main)
+        .is_some_and(|a| a.repeat_mode() == RepeatAnimation::Forever);
+    paragon_core::performing::on_anim_event_animation_done(world, object, set.row, looping, kinds.of(main), set.row)
+}
+
 /// Fades advanced and the Done rule applied, before the players advance their clips. The kinds of a creature's clips are its
 /// performer's (the graph it plays); a player with none plays every clip as the normal tree's.
 pub fn advance(
@@ -454,12 +484,29 @@ pub fn advance(
         &mut ClipSet,
         &mut AnimationPlayer,
         Option<&crate::scripting::performer::Performer>,
+        Option<&crate::scripting::ScriptObject>,
+        Option<&mut crate::creature::root_motion::RootMotion>,
     )>,
+    mut world: Option<ResMut<crate::scripting::ScriptWorld>>,
     time: Res<Time>,
 ) {
     let plain = ClipKinds::default();
-    for (mut set, mut player, performer) in &mut sets {
+    for (mut set, mut player, performer, object, motion) in &mut sets {
         let kinds = performer.map_or(&plain, |p| &p.kinds);
+        // The main clip's end raises its Done once (0x00696C50).
+        let mut outcome = None;
+        if !set.done_raised
+            && set.done(&player)
+            && let (Some(object), Some(world)) = (object, world.as_mut())
+        {
+            set.done_raised = true;
+            let done = raise_done(&set, &player, kinds, &mut world.0, object.0);
+            if done == paragon_core::performing::AnimationDone::Deactivated {
+                // Deactivated in place of the next play (0x00696CC7): nothing is handed on.
+                set.next.clear();
+            }
+            outcome = Some(done);
+        }
         // The Done rule (0x00696C50): the main clip finished, its next played at 3.0.
         if !set.next.is_empty() && set.done(&player) {
             let mut queue = std::mem::take(&mut set.next);
@@ -469,6 +516,12 @@ pub fn advance(
                 active.repeat();
             }
             set.next = queue;
+        }
+        // After the play, the root motion's end time and flags (0x00696CF3 to 0x00696D0B).
+        if outcome.is_some_and(paragon_core::performing::AnimationDone::clears_root_motion)
+            && let Some(mut motion) = motion
+        {
+            motion.clear_root_motion_flags();
         }
         advance_weights(&mut set, &mut player, kinds, time.delta_secs());
         // The shares and the overrides are asked for every frame.
