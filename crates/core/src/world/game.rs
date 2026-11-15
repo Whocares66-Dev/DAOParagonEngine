@@ -1851,6 +1851,56 @@ mod tests {
         );
     }
 
+    /// A script that pushes 7, then calls GetHero in `world`: the stack it leaves.
+    fn get_hero(world: &mut crate::world::World) -> Vec<Value> {
+        use crate::vm::machine::{Op, Script};
+        let script = Arc::new(Script::assemble(
+            "test",
+            vec![
+                Op::Const(Value::Int(7)),
+                Op::Action {
+                    command: GET_HERO,
+                    args: 0,
+                },
+                Op::Retn,
+            ],
+        ));
+        let mut machine = Machine::default();
+        machine.run(&script, &mut Functions::new(world)).unwrap();
+        machine.stack().to_vec()
+    }
+
+    /// 0x00660AC3: no argument is popped; one object is pushed over the cell beneath.
+    #[test]
+    fn get_hero_0x00660aa0_pops_nothing_and_pushes_one_object() {
+        assert_eq!(arity(GET_HERO), Some(0));
+        let mut world = crate::world::World::default();
+        let hero = world.hero();
+        assert_ne!(hero, OBJECT_INVALID);
+        assert_eq!(get_hero(&mut world), [Value::Int(7), Value::Object(hero)]);
+    }
+
+    /// `CCParty::GetHero` 0x0062F390 reads the hero slot (+0x1F8), not the leader (+0x1E8): with a follower made the
+    /// leader, the hero is still the creature CreateHero made, the one IsHero answers TRUE for.
+    #[test]
+    fn get_hero_0x00660aa0_answers_the_hero_not_the_leader() {
+        let mut world = crate::world::World::default();
+        let hero = world.hero();
+        let follower = world.add(
+            ObjectType::Creature,
+            "alistair",
+            "gen00fl_alistair",
+            world.module(),
+            Vec3::ZERO,
+        );
+        crate::party::set_leader(&mut world, follower);
+        assert_eq!(crate::party::leader(&world), follower);
+        let stack = get_hero(&mut world);
+        assert_eq!(stack[1], Value::Object(hero));
+        assert!(world.is_hero(hero));
+        assert!(!world.is_hero(follower));
+    }
+
     /// 0x006603F7: an argument that is not a string fails the command, nothing pushed.
     #[test]
     fn get_plot_name_0x00660390_fails_without_a_string() {
