@@ -4707,6 +4707,55 @@ mod tests {
         assert!(!lock(-0.5, Some(1.0), true));
     }
 
+    /// `SetPitchLockForView` (0x0076EA90): each switch (0x0076FCB5) writes the lock from the flag just set through the
+    /// table 0x00B1D928 = {0, 1}, whatever the lock was: the tactical view locks the mouse's pitch and the close view frees
+    /// it, on the very frame the eased zoom crosses `CLOSE_VIEW_ZOOM` either way.
+    #[test]
+    fn set_pitch_lock_for_view_0x0076ea90_locks_the_tactical_view_and_frees_the_close_one() {
+        let frame = |zoom: f32, setting: f32, flag: bool, was_locked: bool| {
+            let mut cam = Camera {
+                zoom,
+                setting,
+                tactical_view: flag,
+                pitch_lock: was_locked,
+                pitch_kept: None,
+                ..Camera::default()
+            };
+            cam.zoom_frame(NO_INPUT, None, 1.0 / 60.0);
+            (cam.tactical_view, cam.pitch_lock)
+        };
+        // Held in either view: the lock is rewritten from the flag, not kept.
+        assert_eq!(frame(0.9, 0.9, false, true), (false, false));
+        assert_eq!(frame(-1.0, -1.0, true, false), (true, true));
+        // The frame the eased zoom crosses under 0.5 locks; the one it reaches 0.5 again frees.
+        assert_eq!(frame(CLOSE_VIEW_ZOOM - 0.01, 0.8, false, false), (true, true));
+        assert_eq!(frame(CLOSE_VIEW_ZOOM, 0.8, true, true), (false, false));
+    }
+
+    /// `UpdateViewSwitch` (0x0076FBF0) sets the lock (0x0076FCB5) before `UpdatePitch` (0x0076FCC2): in the band with a kept
+    /// close pitch `UpdatePitch`'s clear (0x0076F225) wins that frame, and once the kept pitch is gone at the far end the
+    /// next frame's switch locks the pitch again.
+    #[test]
+    fn set_pitch_lock_for_view_0x0076ea90_runs_before_update_pitch_clears_it() {
+        let mut cam = Camera {
+            zoom: -0.5,
+            setting: -0.5,
+            tactical_view: true,
+            pitch_lock: true,
+            pitch_kept: Some(60.0),
+            ..Camera::default()
+        };
+        cam.zoom_frame(NO_INPUT, None, 1.0 / 60.0);
+        assert!(cam.tactical_view);
+        assert!(!cam.pitch_lock);
+        cam.zoom = -1.0;
+        cam.setting = -1.0;
+        cam.zoom_speed = 0.0;
+        cam.zoom_frame(NO_INPUT, None, 1.0 / 60.0);
+        assert_eq!(cam.pitch_kept, None);
+        assert!(cam.pitch_lock);
+    }
+
     /// `UpdateViewSwitch` (0x0076FBF0): as the view goes out the controller keeps the rig's pitch (+0x98) in degrees, the
     /// rig's radians times the double at 0x00AF0E50 (0x0076FC44).
     #[test]
