@@ -8529,15 +8529,15 @@ fn load_from_struct_0x00758340_sizes_the_slots_by_the_material_before_the_runes(
     assert_ne!(runes[1], OBJECT_INVALID);
 }
 
-/// 0x00758340 takes droppable (0x3F60), stealable (0x3F67), damaged (0x3F61), irremovable (0x3F64), indestructible (0x3F65)
-/// and plot (0x3F68) from the save, each as true or false, over the template's.
+/// 0x00758340 takes droppable (0x3F60), stealable (0x3F67), damaged (0x3F61, `SetDamaged` at 0x00758455), irremovable
+/// (0x3F64), indestructible (0x3F65) and infinite (0x3F68, the +0x650 attribute's setter at 0x007587CF) from the save, each
+/// as true or false, over the template's.
 #[test]
 fn load_from_struct_0x00758340_takes_the_saved_flags() {
     let mut data = Tables::new();
     data.items.insert(
         "ring".into(),
         ItemTemplate {
-            plot: true,
             damaged: true,
             ..ItemTemplate::default()
         },
@@ -8554,7 +8554,10 @@ fn load_from_struct_0x00758340_takes_the_saved_flags() {
             damaged: on,
             irremovable: on,
             indestructible: on,
-            plot: on,
+            props: ItemProps {
+                infinite: on,
+                ..ItemProps::default()
+            },
             ..SavedItem::default()
         };
         let id = restore_item(f, c, &saved, Holding::Pack).unwrap();
@@ -8565,11 +8568,101 @@ fn load_from_struct_0x00758340_takes_the_saved_flags() {
             i.damaged,
             i.irremovable,
             i.indestructible,
-            i.plot,
+            i.props.infinite,
         ]
     };
     assert_eq!(flags(&mut f, true), [true; 6]);
     assert_eq!(flags(&mut f, false), [false; 6]);
+}
+
+/// 0x00758340 sets the saved ItemStackSize (0x3EA) as the item's stack, over the template's (the item's slot 0x1CC,
+/// `SetStackSize` 0x00752BA0, at 0x0075841D).
+#[test]
+fn load_from_struct_0x00758340_takes_the_saved_stack() {
+    let mut data = Tables::new();
+    data.items.insert(
+        "arrow".into(),
+        ItemTemplate {
+            stack: 3,
+            ..ItemTemplate::default()
+        },
+    );
+    let (mut w, c) = rigged(&data);
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    let saved = SavedItem {
+        resref: "arrow".into(),
+        stack: 34,
+        ..SavedItem::default()
+    };
+    let id = restore_item(&mut f, c, &saved, Holding::Pack).unwrap();
+    assert_eq!(f.world.get(id).unwrap().item.as_ref().unwrap().stack, 34);
+}
+
+/// 0x00758340 takes the saved ItemCraftingRecipeID (0x3FC, +0x670, at 0x0075867D) and ItemCost (0x3E9, +0x5A8, at
+/// 0x007586DA) over the template's: the cost is the saved one, not one counted again.
+#[test]
+fn load_from_struct_0x00758340_takes_the_saved_recipe_and_cost() {
+    let mut data = Tables::new();
+    data.items.insert(
+        "plan".into(),
+        ItemTemplate {
+            cost: 100,
+            crafting_recipe: 11,
+            ..ItemTemplate::default()
+        },
+    );
+    let (mut w, c) = rigged(&data);
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    let saved = SavedItem {
+        resref: "plan".into(),
+        stack: 1,
+        value: 1320,
+        props: ItemProps {
+            crafting_recipe: 4,
+            ..ItemProps::default()
+        },
+        ..SavedItem::default()
+    };
+    let id = restore_item(&mut f, c, &saved, Holding::Pack).unwrap();
+    let i = f.world.get(id).unwrap().item.as_ref().unwrap();
+    assert_eq!((i.props.crafting_recipe, i.value), (4, 1320));
+}
+
+/// 0x00758340 runs the base object's load first (`CCObject::LoadFromStruct` 0x00698ED0 at 0x0075838F: the tag, the plot
+/// byte 0x3F7A, the variables) and ends by registering the item with the module under its tag and id (`SetNamedSlot`
+/// 0x00602650 at 0x00758991): the item is the object of its saved id, under its saved tag.
+#[test]
+fn load_from_struct_0x00758340_loads_the_base_object_and_registers_the_item_under_its_tag() {
+    let mut data = Tables::new();
+    data.items.insert(
+        "ring".into(),
+        ItemTemplate {
+            tag: "ring_tag".into(),
+            ..ItemTemplate::default()
+        },
+    );
+    let (mut w, c) = rigged(&data);
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    let mut locals = crate::world::Locals::default();
+    locals.ints.insert("COUNTER".into(), 5);
+    let saved = SavedItem {
+        id: 0x00A0_0001,
+        resref: "ring".into(),
+        tag: "kept".into(),
+        stack: 1,
+        plot: true,
+        locals,
+        ..SavedItem::default()
+    };
+    let id = restore_item(&mut f, c, &saved, Holding::Pack).unwrap();
+    assert_eq!(id, saved.id);
+    let o = f.world.get(id).unwrap();
+    assert_eq!(&*o.tag, "kept");
+    assert_eq!(o.locals.ints.get("COUNTER"), Some(&5));
+    assert!(o.item.as_ref().unwrap().plot);
 }
 
 /// bitm_base (table 6) holding the given (row, column, value) cells, nothing else.
