@@ -1695,6 +1695,29 @@ mod tests {
         assert_eq!(link(&mut w, "x", "y"), [I(1)]);
     }
 
+    /// ShowCraftingGUI (0x00663AB0) sends its skill to `HandleMessage_ShowCraftingGUIMessage` (0x0060B300), which makes it
+    /// the crafting scene's Skill (0x0060B34D): the request holds it for the screen.
+    #[test]
+    fn show_crafting_gui_message_0x0060b300_takes_the_skill_as_the_scenes() {
+        let (mut w, _) = crate::test_support::world();
+        let hero = w.hero();
+        crate::test_support::call(&mut w, hero, crate::script_commands::SHOW_CRAFTING_GUI, &[I(5)]);
+        assert_eq!(w.interface.crafting, Some(5));
+    }
+
+    /// 0x0060B300 writes the scene's Skill each time (0x0060B34D): of two requests before the screen opens, the later
+    /// skill is the one it gets.
+    #[test]
+    fn show_crafting_gui_message_0x0060b300_keeps_the_last_skill_sent() {
+        let (mut w, _) = crate::test_support::world();
+        let hero = w.hero();
+        crate::test_support::call(&mut w, hero, crate::script_commands::SHOW_CRAFTING_GUI, &[I(5)]);
+        crate::test_support::call(&mut w, hero, crate::script_commands::SHOW_CRAFTING_GUI, &[I(9)]);
+        assert_eq!(w.interface.crafting, Some(9));
+        let skill = crate::crafting::handle_message_show_crafting_gui_message(&mut w.interface.crafting, None);
+        assert_eq!(skill, Some(9));
+    }
+
     #[test]
     fn set_zoom_level_0x00666790_stores_minus_one_for_nan() {
         let (mut w, _) = crate::test_support::world();

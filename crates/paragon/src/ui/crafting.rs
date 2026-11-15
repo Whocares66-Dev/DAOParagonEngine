@@ -142,10 +142,10 @@ pub(crate) fn open(
     }
     if t.screen == Screen::Crafting {
         *up = true;
-        if let Some(skill) = world.0.interface.crafting.take()
+        if world.0.interface.crafting.is_some()
             && let Some(view) = t.crafting.as_mut()
         {
-            view.skill = skill;
+            crafting::handle_message_show_crafting_gui_message(&mut world.0.interface.crafting, Some(&mut view.skill));
             t.written.remove("GUICrafting.Skill");
         }
         return;
@@ -156,13 +156,12 @@ pub(crate) fn open(
         info!("gui: crafting closed");
         return;
     }
-    let Some(skill) = world.0.interface.crafting else {
-        return;
-    };
-    if t.game_mode.is_dialog_or_cutscene() || t.popup || t.any_screen() {
+    if world.0.interface.crafting.is_none() || t.game_mode.is_dialog_or_cutscene() || t.popup || t.any_screen() {
         return;
     }
-    world.0.interface.crafting = None;
+    let Some(skill) = crafting::handle_message_show_crafting_gui_message(&mut world.0.interface.crafting, None) else {
+        return;
+    };
     let view = crate::scripting::with_functions(&mut world, &install.0, &mut cache, Some(&talks), |f| {
         build(f, &install.0, &talks, skill)
     });

@@ -199,6 +199,21 @@ pub fn craft_item(f: &mut Functions<'_>, recipe: i32, character: u32) -> bool {
     made
 }
 
+/// `DragonAgeGUISystem::HandleMessage_ShowCraftingGUIMessage` (0x0060B300): ShowCraftingGUI's skill (`request`, taken)
+/// becomes the crafting scene's Skill (+0xC0, slot +0x54, set first whatever the scene's state); where the scene is shown
+/// (+0xBC, `shown` its Skill) that is all, else the full-screen GUI `Crafting` is opened with it: the skill to open with,
+/// `None` where there is no request or the screen is up.
+pub fn handle_message_show_crafting_gui_message(request: &mut Option<i32>, shown: Option<&mut i32>) -> Option<i32> {
+    let skill = request.take()?;
+    match shown {
+        Some(scene_skill) => {
+            *scene_skill = skill;
+            None
+        }
+        None => Some(skill),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -367,6 +382,50 @@ mod tests {
         assert_eq!(f.backpack_count("elfroot"), 1);
         assert_eq!(f.backpack_count("flask"), 2);
         assert_eq!(f.backpack_count("trigger"), 1);
+    }
+
+    /// 0x0060B300: the skill is set on the scene (0x0060B34D) before the shown test (0x0060B34F), so a shown screen's
+    /// Skill becomes the new one.
+    #[test]
+    fn show_crafting_gui_message_0x0060b300_sets_a_shown_screens_skill() {
+        let mut request = Some(7);
+        let mut scene_skill = 3;
+        handle_message_show_crafting_gui_message(&mut request, Some(&mut scene_skill));
+        assert_eq!(scene_skill, 7);
+        assert_eq!(request, None, "the request is taken");
+    }
+
+    /// 0x0060B300: a scene not shown (+0xBC clear) opens the full-screen GUI `Crafting` (0x0060B358-0x0060B384) with the
+    /// skill as its Skill.
+    #[test]
+    fn show_crafting_gui_message_0x0060b300_opens_the_screen_when_not_shown() {
+        let mut request = Some(7);
+        assert_eq!(handle_message_show_crafting_gui_message(&mut request, None), Some(7));
+        assert_eq!(request, None);
+    }
+
+    /// 0x0060B300: a shown scene (`JNZ` at 0x0060B356) is not opened again: the answer is no open.
+    #[test]
+    fn show_crafting_gui_message_0x0060b300_does_not_reopen_a_shown_screen() {
+        let mut request = Some(7);
+        let mut scene_skill = 3;
+        assert_eq!(
+            handle_message_show_crafting_gui_message(&mut request, Some(&mut scene_skill)),
+            None
+        );
+    }
+
+    /// Without a request (no ShowCraftingGUI sent) nothing is opened and a shown Skill stays as it is.
+    #[test]
+    fn show_crafting_gui_message_0x0060b300_without_a_request_does_nothing() {
+        let mut request = None;
+        let mut scene_skill = 3;
+        assert_eq!(
+            handle_message_show_crafting_gui_message(&mut request, Some(&mut scene_skill)),
+            None
+        );
+        assert_eq!(scene_skill, 3);
+        assert_eq!(handle_message_show_crafting_gui_message(&mut request, None), None);
     }
 
     /// 0x0073FD60 over an empty list (begin == end) is false: with no known recipe nothing is made.
