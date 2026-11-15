@@ -3251,6 +3251,89 @@ fn geteventresource_0x00659090_leaves_the_event_unchanged() {
     assert_eq!(event(&w, &ev).resources, ["rules_core", "a.utc"]);
 }
 
+/// SetEventResource(ev, index, name) run by a script for `caller`: the one value pushed, an event.
+fn set_event_resource(w: &mut World, caller: u32, ev: &Value, index: i32, name: &str) -> Value {
+    let mut got = call(
+        w,
+        caller,
+        SET_EVENT_RESOURCE,
+        &[ev.clone(), I(index), Value::Resource(name.into())],
+    );
+    assert_eq!(got.len(), 1, "{got:?}");
+    got.remove(0)
+}
+
+/// SetEventResource (0x006591D0): the pops are the event (0x0065921C), the index (0x0065924B) and the resource
+/// (0x0065925F); the one value pushed (0x00659288) is the event with the name set.
+#[test]
+fn seteventresource_0x006591d0_pops_event_index_resource_and_pushes_the_event() {
+    let mut w = World::default();
+    let (c, ev) = event_with_resources(&mut w, &["a.utc"]);
+    let set = set_event_resource(&mut w, c, &ev, 0, "b.dlg");
+    assert_eq!(event(&w, &set).resources, ["b.dlg"]);
+    assert_eq!(event(&w, &set).kind, 1001);
+}
+
+/// SetEventResource (0x006591D0): an index below the count replaces that name alone (0x0069CF90, no resize).
+#[test]
+fn seteventresource_0x006591d0_replaces_the_name_at_an_index_in_range() {
+    let mut w = World::default();
+    let (c, ev) = event_with_resources(&mut w, &["a.utc", "b.dlg", "c.nss"]);
+    let set = set_event_resource(&mut w, c, &ev, 1, "x.utc");
+    assert_eq!(event(&w, &set).resources, ["a.utc", "x.utc", "c.nss"]);
+}
+
+/// SetEventResource (0x006591D0): an index at or past the count grows the list to index + 1 with empty names
+/// (`std::vector::resize` 0x0069CC70 in 0x0069CF90), and an event with none grows the same.
+#[test]
+fn seteventresource_0x006591d0_grows_the_list_with_empty_names() {
+    let mut w = World::default();
+    let (c, ev) = event_with_resources(&mut w, &["a.utc"]);
+    let set = set_event_resource(&mut w, c, &ev, 3, "x.utc");
+    assert_eq!(event(&w, &set).resources, ["a.utc", "", "", "x.utc"]);
+    let set = set_event_resource(&mut w, c, &ev, 1, "y.utc");
+    assert_eq!(event(&w, &set).resources, ["a.utc", "y.utc"]);
+    let (c, none) = event_with_resources(&mut w, &[]);
+    let set = set_event_resource(&mut w, c, &none, 2, "z.utc");
+    assert_eq!(event(&w, &set).resources, ["", "", "z.utc"]);
+}
+
+/// SetEventResource (0x006591D0): the name is stored as given, unchecked; GetEventResource then reads a name
+/// `IsValidResourceName` (0x004C55F0) refuses back as empty.
+#[test]
+fn seteventresource_0x006591d0_stores_the_name_unchecked() {
+    let mut w = World::default();
+    let (c, ev) = event_with_resources(&mut w, &[]);
+    let set = set_event_resource(&mut w, c, &ev, 0, "rules_core");
+    assert_eq!(event(&w, &set).resources, ["rules_core"]);
+    assert_eq!(
+        call(&mut w, c, GET_EVENT_RESOURCE, &[set, I(0)]),
+        [Value::Resource("".into())]
+    );
+}
+
+/// SetEventResource (0x006591D0): -1 is past the count as unsigned and the resize to index + 1 wraps to 0, so every
+/// resource of the event goes and the name is not kept.
+#[test]
+fn seteventresource_0x006591d0_index_minus_one_clears_the_resources() {
+    let mut w = World::default();
+    let (c, ev) = event_with_resources(&mut w, &["a.utc", "b.dlg"]);
+    let set = set_event_resource(&mut w, c, &ev, -1, "x.utc");
+    assert!(event(&w, &set).resources.is_empty());
+}
+
+/// SetEventResource (0x006591D0): the set is on the handler's popped copy, which is pushed; the event the script
+/// passed keeps its names.
+#[test]
+fn seteventresource_0x006591d0_leaves_the_passed_event_unchanged() {
+    let mut w = World::default();
+    let (c, ev) = event_with_resources(&mut w, &["a.utc"]);
+    let set = set_event_resource(&mut w, c, &ev, 0, "b.dlg");
+    set_event_resource(&mut w, c, &ev, -1, "c.dlg");
+    assert_eq!(event(&w, &ev).resources, ["a.utc"]);
+    assert_eq!(event(&w, &set).resources, ["b.dlg"]);
+}
+
 /// commands.gda's AddBehavior and AddBehaviorSelf as the game has them (table 94, the rows
 /// used here: Wait 1/1, Play Animation 1/1, Jump To Point 2/2, Interact 2/2, Use Ability 2/1), and the
 /// animation tables' rows a PlayAnimation reads: Lily's 650 "Crouch Pray Enter" (one-shot,
