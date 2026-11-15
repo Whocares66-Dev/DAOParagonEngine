@@ -2059,6 +2059,103 @@ mod tests {
         }
     }
 
+    /// `ScriptCommand::ANGLETOVECTOR` (0x0064F260) run on one float, with a string below it: the whole stack.
+    fn angle_to_vector_stack(degrees: f32) -> Vec<Value> {
+        run(vec![
+            s("below"),
+            Op::Const(Value::Float(degrees)),
+            Op::Action {
+                command: ANGLE_TO_VECTOR,
+                args: 1,
+            },
+            Op::Retn,
+        ])
+    }
+
+    /// `ScriptCommand::ANGLETOVECTOR` (0x0064F260) run on one float: the vector it pushes.
+    fn angle_to_vector(degrees: f32) -> [f32; 3] {
+        match angle_to_vector_stack(degrees).as_slice() {
+            [_, Value::Float(x), Value::Float(y), Value::Float(z)] => [*x, *y, *z],
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// (sin a', cos a', 0) of a' = -angle * k: 0 degrees is +Y, 90 is -X, 180 is -Y, -90 is +X (counter-clockwise from +Y).
+    #[test]
+    fn angle_to_vector_0x0064f260_turns_counter_clockwise_from_plus_y() {
+        let near = |[x, y, z]: [f32; 3], [ex, ey, ez]: [f32; 3]| {
+            (x - ex).abs() < 1e-6 && (y - ey).abs() < 1e-6 && (z - ez).abs() < 1e-6
+        };
+        assert_eq!(angle_to_vector(0.0), [-0.0, 1.0, 0.0]);
+        for (degrees, expected) in [
+            (90.0, [-1.0, 0.0, 0.0]),
+            (180.0, [0.0, -1.0, 0.0]),
+            (-90.0, [1.0, 0.0, 0.0]),
+            (270.0, [1.0, 0.0, 0.0]),
+            (
+                45.0,
+                [-std::f32::consts::FRAC_1_SQRT_2, std::f32::consts::FRAC_1_SQRT_2, 0.0],
+            ),
+        ] {
+            let v = angle_to_vector(degrees);
+            assert!(near(v, expected), "{degrees}: {v:?}");
+        }
+    }
+
+    /// The product -angle * `RADIANS_PER_DEGREE` (0x00AF14C0) is stored as a float (0x0064F2B4) before `FSINCOS`; the sine
+    /// and cosine are each stored as a float: bit for bit.
+    #[test]
+    fn angle_to_vector_0x0064f260_rounds_the_radians_to_a_float_before_fsincos() {
+        for degrees in [1.0f32, 10.0, 33.3, 91.7, 359.9, -12.5, 720.25] {
+            let a = f64::from((-f64::from(degrees) * RADIANS_PER_DEGREE) as f32);
+            let expected = [a.sin() as f32, a.cos() as f32, 0.0];
+            assert_eq!(
+                angle_to_vector(degrees).map(f32::to_bits),
+                expected.map(f32::to_bits),
+                "{degrees}"
+            );
+        }
+    }
+
+    /// The z is always 0.0 (`FLDZ` at 0x0064F2E5).
+    #[test]
+    fn angle_to_vector_0x0064f260_z_is_always_zero() {
+        for degrees in [0.0f32, 30.0, -45.0, 90.0, 1000.0, f32::NAN, f32::INFINITY] {
+            assert_eq!(angle_to_vector(degrees)[2].to_bits(), 0.0f32.to_bits(), "{degrees}");
+        }
+    }
+
+    /// One float popped, one vector (three float cells) pushed; the cell below is left as it was.
+    #[test]
+    fn angle_to_vector_0x0064f260_pushes_one_vector_and_leaves_the_cell_below() {
+        let stack = angle_to_vector_stack(0.0);
+        assert_eq!(stack.len(), 4, "{stack:?}");
+        assert_eq!(stack[0], text("below"));
+        assert_eq!(stack[2], Value::Float(1.0));
+        assert_eq!(stack[3], Value::Float(0.0));
+    }
+
+    /// A top that is not a float fails StackPopFloat (0x0064F283): the command fails (-0x27F at 0x0064F28C) and pushes
+    /// no vector.
+    #[test]
+    fn angle_to_vector_0x0064f260_of_a_cell_that_is_not_a_float_fails_and_pushes_nothing() {
+        for top in [Value::Int(90), text("90")] {
+            let ops = vec![
+                Op::Const(top),
+                Op::Action {
+                    command: ANGLE_TO_VECTOR,
+                    args: 1,
+                },
+                Op::Retn,
+            ];
+            let mut world = World::default();
+            let script = Arc::new(Script::assemble("test", ops));
+            let mut machine = Machine::default();
+            assert!(machine.run(&script, &mut Functions::new(&mut world)).is_err());
+            assert!(!machine.stack().iter().any(|v| matches!(v, Value::Float(_))));
+        }
+    }
+
     /// `ScriptCommand::FABS` (0x0064EBD0) run on one float: what it pushes.
     fn fabs(f: f32) -> f32 {
         match run(vec![
