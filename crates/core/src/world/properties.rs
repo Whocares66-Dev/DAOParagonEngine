@@ -428,6 +428,10 @@ pub(crate) fn set(rows: &Rows, o: &mut Object, property: i32, kind: i32, value: 
         // looked for in another (an own or heroic miss ends at 0x0071A698).
         TOTAL | BASE | CURRENT | MODIFIER if holds_no_property(rows, property) => return,
         TOTAL | BASE => _ = o.properties.insert((property, BASE), value),
+        // The property's slot +0x20 (the CALL at 0x0071A6F5). A simple property keeps no modifier: it is made 0x54 bytes
+        // (`CreatureProperty::Create` 0x00796339), ending where an attribute's modifier (+0x54, 0x00795A40) begins, and its
+        // GetModifier is `Stub::ReturnZeroFloat`; so nothing is stored for one, and a save writes none.
+        MODIFIER if row(rows, property).kind == Kind::Simple => return,
         MODIFIER => _ = o.properties.insert((property, MODIFIER), value),
         // The property's slot +0x2C: a depletable's SetCurrent (0x0079C8D0) stores the value within its minimum and its total.
         CURRENT if row(rows, property).kind == Kind::Depletable => {
@@ -1351,7 +1355,9 @@ mod tests {
         Functions::new(&mut w).set_property(c, ATTRIBUTE, MODIFIER, 5.0);
         assert_eq!(property(&w, c, ATTRIBUTE, MODIFIER), 5.0);
         assert_eq!(property_total(&w, c, ATTRIBUTE), 15.0);
+        // The value replaces the modifier and is stored as given; only the total is clamped on the read.
         Functions::new(&mut w).set_property(c, ATTRIBUTE, MODIFIER, 2000.0);
+        assert_eq!(property(&w, c, ATTRIBUTE, MODIFIER), 2000.0);
         assert_eq!(property_total(&w, c, ATTRIBUTE), 1000.0);
     }
 
@@ -1397,6 +1403,58 @@ mod tests {
         assert_eq!(property(&w, a, heroic, MODIFIER), 20.0);
         assert_eq!(property_total(&w, a, heroic), 80.0);
         assert_eq!(property(&w, b, heroic, MODIFIER), 0.0);
+    }
+
+    /// `CreatureProperties::SetModifier` (0x0071A620): an id of 2000 or more goes to `s_partyProperties` (0x00C3896C, index
+    /// id - 2000, 0x0071A69A-0x0071A6DC), not to the creature. Its properties are simple, which keep no modifier: the
+    /// party's base stays and its modifier still reads 0.
+    #[test]
+    fn set_modifier_0x0071a620_of_a_party_id_goes_to_the_party_set_and_keeps_none() {
+        let (mut w, _, party) = set_current_world();
+        let (a, b) = (creature(&mut w), creature(&mut w));
+        Functions::new(&mut w).set_property(a, party, BASE, 42.0);
+        Functions::new(&mut w).set_property(a, party, MODIFIER, 9.0);
+        assert!(!w.get(a).unwrap().properties.contains_key(&(party, MODIFIER)));
+        for c in [a, b] {
+            assert_eq!(property(&w, c, party, MODIFIER), 0.0);
+            assert_eq!(property(&w, c, party, BASE), 42.0);
+            assert_eq!(property_total(&w, c, party), 42.0);
+        }
+        assert_eq!(party_properties_saved(&w), [(party - PARTY_FIRST, 42.0)]);
+    }
+
+    /// `CreatureProperties::SetModifier` (0x0071A620) on a simple property: the class is made 0x54 bytes
+    /// (`CreatureProperty::Create` 0x00796339), with no modifier field (an attribute's is +0x54), so nothing is kept: the
+    /// modifier reads 0, the total is the base, and a heroic one's saved modifier is 0.
+    #[test]
+    fn set_modifier_0x0071a620_of_a_simple_property_keeps_no_modifier() {
+        let (mut w, heroic, _) = set_base_world();
+        let c = creature(&mut w);
+        /// Fixture: rows()'s simple property, Min 0 and Max 99.
+        const SIMPLE: i32 = 15;
+        for id in [SIMPLE, heroic] {
+            Functions::new(&mut w).set_property(c, id, BASE, 3.0);
+            Functions::new(&mut w).set_property(c, id, MODIFIER, 7.0);
+            assert_eq!(property(&w, c, id, MODIFIER), 0.0);
+            assert_eq!(property(&w, c, id, BASE), 3.0);
+            assert_eq!(property_total(&w, c, id), 3.0);
+        }
+        assert_eq!(
+            heroic_properties_saved(w.get(c).unwrap()),
+            [(heroic - HEROIC_FIRST, 3.0, 0.0)]
+        );
+    }
+
+    /// `CreatureProperties::SetModifier` (0x0071A620): the id is compared unsigned (JNC at 0x0071A630 and 0x0071A65E), so a
+    /// negative one falls in the party range far past its array (0x0071A6BD) and is written nowhere.
+    #[test]
+    fn set_modifier_0x0071a620_of_a_negative_id_writes_nothing() {
+        let (mut w, _, _) = set_current_world();
+        let c = creature(&mut w);
+        Functions::new(&mut w).set_property(c, -1, MODIFIER, 7.0);
+        assert!(!w.get(c).unwrap().properties.contains_key(&(-1, MODIFIER)));
+        assert_eq!(property(&w, c, -1, MODIFIER), MISSING_PROPERTY);
+        assert!(w.party_properties.is_empty());
     }
 
     /// `CreatureProperties::AddCurrent` (0x0071A710) into `CreaturePropertyDepletable::AddCurrent` (0x0079C4A0): an own
