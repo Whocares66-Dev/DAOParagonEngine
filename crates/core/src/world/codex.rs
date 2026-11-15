@@ -448,6 +448,77 @@ mod tests {
         assert!(c.get_unread_codex_entry_names().is_empty());
     }
 
+    /// `Journal::GetUnreadCodexEntryNames` (0x006F1EE0): an entry whose Updated (+0xD4, 0x006F1F67) is set has its name
+    /// appended (0x006F1F9C); one not Updated, locked or unlocked, is left out.
+    #[test]
+    fn get_unread_codex_entry_names_0x006f1ee0_lists_only_the_updated_entries() {
+        let mut c = codex();
+        c.add_codex_entry(1, "cod_locked", 1);
+        c.add_codex_entry(1, "cod_new", 2);
+        c.add_codex_entry(1, "cod_open", 3);
+        c.update_entry("cod_new", 0, 9, true, false, false);
+        c.update_entry("cod_open", 0, 9, false, false, false);
+        assert_eq!(c.get_unread_codex_entry_names(), ["cod_new"]);
+    }
+
+    /// `Journal::GetUnreadCodexEntryNames` (0x006F1EE0): groups in their order (0x006F1F07-0x006F1FC3), entries in theirs within
+    /// a group (0x006F1F42-0x006F1FAD); nothing is sorted by name.
+    #[test]
+    fn get_unread_codex_entry_names_0x006f1ee0_keeps_group_then_entry_order() {
+        let mut c = codex();
+        c.add_codex_entry(3, "cod_a", 1);
+        c.add_codex_entry(1, "cod_z", 2);
+        c.add_codex_entry(1, "cod_m", 3);
+        c.add_codex_entry(2, "cod_b", 4);
+        for resref in ["cod_a", "cod_z", "cod_m", "cod_b"] {
+            c.update_entry(resref, 0, 9, true, false, false);
+        }
+        assert_eq!(c.get_unread_codex_entry_names(), ["cod_z", "cod_m", "cod_b", "cod_a"]);
+    }
+
+    /// `Journal::GetUnreadCodexEntryNames` (0x006F1EE0): a group with no entries (`JBE` at 0x006F1F40) or none Updated adds
+    /// nothing and the later groups are still walked; no groups at all is an empty list.
+    #[test]
+    fn get_unread_codex_entry_names_0x006f1ee0_skips_empty_and_read_groups() {
+        assert!(Codex::default().get_unread_codex_entry_names().is_empty());
+        let mut c = codex();
+        c.add_codex_entry(2, "cod_read", 1);
+        c.add_codex_entry(3, "cod_last", 2);
+        c.update_entry("cod_read", 0, 9, false, false, false);
+        c.update_entry("cod_last", 0, 9, true, false, false);
+        assert_eq!(c.get_unread_codex_entry_names(), ["cod_last"]);
+    }
+
+    /// `Journal::GetUnreadCodexEntryNames` (0x006F1EE0): the name pushed is the entry's own (+0x58, 0x006F1F92), case kept, and
+    /// an entry of a repeated resref is appended each time it is Updated.
+    #[test]
+    fn get_unread_codex_entry_names_0x006f1ee0_copies_each_name_as_held() {
+        let mut c = codex();
+        c.groups[0].entries.push(CodexEntry::new("Cod_Mixed", 1));
+        c.groups[1].entries.push(CodexEntry::new("cod_twice", 2));
+        c.groups[2].entries.push(CodexEntry::new("cod_twice", 3));
+        for g in &mut c.groups {
+            g.entries[0].updated = true;
+        }
+        assert_eq!(
+            c.get_unread_codex_entry_names(),
+            ["Cod_Mixed", "cod_twice", "cod_twice"]
+        );
+    }
+
+    /// `Journal::GetUnreadCodexEntryNames` (0x006F1EE0) only reads: the entries', groups' and journal's Updated stand after it.
+    #[test]
+    fn get_unread_codex_entry_names_0x006f1ee0_changes_nothing() {
+        let mut c = codex();
+        c.add_codex_entry(1, "cod_a", 1);
+        c.add_codex_entry(2, "cod_b", 2);
+        c.update_entry("cod_a", 0, 9, true, false, false);
+        let before = c.clone();
+        let _ = c.get_unread_codex_entry_names();
+        assert_eq!(c, before);
+        assert_eq!(c.get_unread_codex_entry_names(), ["cod_a"]);
+    }
+
     /// An entry is locked until a flag gives it text, and only then can the player have anything unread in it
     /// (CodexEntry::CodexEntry 0x006F2810, SetDescription 0x006F2C50).
     #[test]
