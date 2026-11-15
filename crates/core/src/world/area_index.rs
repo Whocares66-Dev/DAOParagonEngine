@@ -735,6 +735,91 @@ mod tests {
         assert_eq!(pool.take_next(|_| false), Some(0x8000_0000));
     }
 
+    /// Applies a save's (pool number, cursor) entries to a fresh world's pools in order, as `WorldDatabase::ReadFromSave`
+    /// (0x004D5D00) walks its list, and answers the cursors.
+    fn read_from_save(entries: &[(u32, u32)]) -> [u32; 3] {
+        let mut ids = WorldIds::default();
+        for &(pool, cursor) in entries {
+            ids.load(pool, cursor);
+        }
+        ids.cursors()
+    }
+
+    /// 0x004D5D8F-0x004D5D91: pool number 0 loads the first pool (this+0x30), and the rest are left alone.
+    #[test]
+    fn world_database_read_from_save_0x004d5d00_pool_0_loads_the_first_pool() {
+        assert_eq!(read_from_save(&[(0, 500)]), [500, 0x3FFF_FFFF, 0x7FFF_FFFF]);
+    }
+
+    /// 0x004D5D7E-0x004D5D88: pool number 1 loads the second pool (this+0x34).
+    #[test]
+    fn world_database_read_from_save_0x004d5d00_pool_1_loads_the_second_pool() {
+        assert_eq!(read_from_save(&[(1, 0x4000_0010)]), [0, 0x4000_0010, 0x7FFF_FFFF]);
+    }
+
+    /// 0x004D5D9B-0x004D5DA0: pool number 2 loads the third pool (this+0x38).
+    #[test]
+    fn world_database_read_from_save_0x004d5d00_pool_2_loads_the_third_pool() {
+        assert_eq!(read_from_save(&[(2, 0x8000_0020)]), [0, 0x3FFF_FFFF, 0x8000_0020]);
+    }
+
+    /// 0x004D5D9E to 0x004D5DAD: any other pool number, the missing field's default 0xFFFFFFFF (0x004D5D40) among them, skips
+    /// the load, and the walk goes on to the next entry.
+    #[test]
+    fn world_database_read_from_save_0x004d5d00_another_pool_number_is_skipped() {
+        let fresh = WorldIds::default().cursors();
+        for pool in [3, 4, 0x7FFF_FFFF, u32::MAX] {
+            assert_eq!(read_from_save(&[(pool, 500)]), fresh, "pool {pool:#x}");
+        }
+        assert_eq!(
+            read_from_save(&[(u32::MAX, 500), (0, 600)]),
+            [600, 0x3FFF_FFFF, 0x7FFF_FFFF],
+            "the entry after a skipped one is still loaded"
+        );
+    }
+
+    /// 0x004D5DAD-0x004D5DB2: every entry is applied in file order, so all three pools are loaded and, where a pool comes
+    /// twice, the later entry is the one left.
+    #[test]
+    fn world_database_read_from_save_0x004d5d00_applies_every_entry_in_order() {
+        assert_eq!(
+            read_from_save(&[(2, 0x8000_0002), (0, 7), (1, 0x4000_0001)]),
+            [7, 0x4000_0001, 0x8000_0002]
+        );
+        assert_eq!(read_from_save(&[(0, 7), (0, 9)])[0], 9);
+        assert_eq!(
+            read_from_save(&[(0, 9), (0, 7)])[0],
+            7,
+            "a later lower cursor still replaces"
+        );
+    }
+
+    /// CALL 0x004D5CD0 at 0x004D5DA8: the chosen pool's own `IdPool::Load` range applies, so a cursor in another pool's range
+    /// is dropped and the chosen pool keeps its own.
+    #[test]
+    fn world_database_read_from_save_0x004d5d00_a_cursor_outside_the_chosen_pool_is_dropped() {
+        let fresh = WorldIds::default().cursors();
+        assert_eq!(read_from_save(&[(0, 0x4000_0000)]), fresh);
+        assert_eq!(read_from_save(&[(1, 500)]), fresh);
+        assert_eq!(read_from_save(&[(2, 0x7FFF_FFFE)]), fresh);
+        assert_eq!(
+            read_from_save(&[(2, 0xFFFF_FFFE)]),
+            fresh,
+            "the third pool's limit is not kept"
+        );
+        assert_eq!(
+            read_from_save(&[(0, 500), (0, 0x4000_0000)])[0],
+            500,
+            "an out-of-range entry leaves an earlier load in place"
+        );
+    }
+
+    /// JZ at 0x004D5D27 / JBE at 0x004D5D3E: a save with no list, or an empty one, leaves every pool's cursor as it was.
+    #[test]
+    fn world_database_read_from_save_0x004d5d00_no_entries_leave_the_pools() {
+        assert_eq!(read_from_save(&[]), WorldIds::default().cursors());
+    }
+
     /// `GetNearestObjectsToLocation` (0x00684DD0): the walk's offsets go 1, -1, -2, 2, 3 ... from the index where X falls (that
     /// index itself never visited); the object that trips a side's stop rule is still inserted, and the side's end then skips the
     /// offset the other side was owed (0x006850A0-0x006850CA), so more than `count` come back.
