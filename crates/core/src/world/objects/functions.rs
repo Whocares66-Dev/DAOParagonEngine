@@ -4379,6 +4379,31 @@ mod get_local_location_tests {
         assert_eq!(held(&w, &v), Some(Location::empty()));
     }
 
+    /// `ForScript_GetLocalLocation` (0x00702FE0) answers a new location (operator_new at 0x00703011) that the stored one is
+    /// copied into (0x00703021..0x00703049): a script moving the location it read (SetLocationPosition) leaves the local as
+    /// it was, and the next read gives the stored location again.
+    #[test]
+    fn get_local_location_0x00702fe0_answers_a_copy() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        put(&mut w, c, "SPOT", stored(area));
+        let read = get_local_location(&mut w, c, "SPOT");
+        let hero = w.hero();
+        let moved = call_counted(
+            &mut w,
+            hero,
+            SET_LOCATION_POSITION,
+            &[read.clone(), Value::Float(50.0), Value::Float(60.0), Value::Float(70.0)],
+            2,
+        );
+        let [moved] = &moved[..] else { panic!("{moved:?}") };
+        assert_eq!(held(&w, moved).map(|l| l.position), Some(Vec3::new(70.0, 60.0, 50.0)));
+        assert_eq!(held(&w, &read), Some(stored(area)), "the location read is unchanged");
+        assert_eq!(w.get(c).unwrap().locals.locations["SPOT"], stored(area));
+        let again = get_local_location(&mut w, c, "SPOT");
+        assert_eq!(held(&w, &again), Some(stored(area)));
+    }
+
     /// 0x00656CA5: the party, a world map and a pin answer slot 0x18 with null and have no table: the null location
     /// (StackPushEngineStructure(1, 0) at 0x00656CED), whatever Paragon holds under the name.
     #[test]
