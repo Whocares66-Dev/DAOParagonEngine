@@ -3514,6 +3514,9 @@ mod set_location_facing_tests {
         let v = call(&mut w, hero, GET_ORIENTATION_FROM_LOCATION, &[out[0].clone()]);
         let e = set_location_facing(given(area), 37.5).vector();
         assert_eq!(v, [Value::Float(e.x), Value::Float(e.y), Value::Float(e.z)]);
+        // GetFacingFromLocation (0x0065B630) mirrors the y back: the script facing given.
+        let facing = crate::commands::get_facing_from_location(&held(&w, &out[0]));
+        assert!((facing - 37.5).abs() < 1e-4, "{facing}");
     }
 
     /// SetLocationFacing over the cells given (the first popped first), above an int 5; the stack left, none where it fails.
