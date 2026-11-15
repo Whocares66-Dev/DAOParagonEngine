@@ -1233,6 +1233,54 @@ mod tests {
         assert!(w.take_due_events_for_test().iter().any(|e| e.kind == BEGIN_TRAVEL));
     }
 
+    /// 0x00640080: the GUI system has no handler for the message, so it goes on to the current mode (+0x74); in GameModeGUI
+    /// that mode's handler 0x007180E0 takes it and the travel begins, the destination and the clicked index set.
+    #[test]
+    fn handle_message_game_message_0x00640080_passes_what_the_gui_system_leaves_to_the_gui_mode() {
+        let (mut w, map, _, lothering) = world();
+        w.interface.world_map.primary = map;
+        let index = w.interface.world_map.maps[&map]
+            .pins
+            .iter()
+            .position(|p| *p == lothering)
+            .unwrap();
+        w.interface.game_mode = GameMode::Gui;
+        assert!(w.world_map_travel("camp", index));
+        assert_eq!(w.interface.world_map.travel.destination, lothering);
+        assert_eq!(w.interface.world_map.last_pin_clicked, index as u32);
+        let sent = w.take_due_events_for_test();
+        assert_eq!(sent.iter().filter(|e| e.kind == BEGIN_TRAVEL).count(), 1);
+    }
+
+    /// 0x00640080: with no current mode (JZ 0x006400A6) or a mode with no handler for the message, it is dropped: no travel,
+    /// no destination, no clicked index, and the sender is told nothing was done.
+    #[test]
+    fn handle_message_game_message_0x00640080_drops_the_message_with_no_mode_or_no_handler() {
+        let (mut w, map, _, lothering) = world();
+        w.interface.world_map.primary = map;
+        let index = w.interface.world_map.maps[&map]
+            .pins
+            .iter()
+            .position(|p| *p == lothering)
+            .unwrap();
+        for mode in [
+            GameMode::Invalid,
+            GameMode::Combat,
+            GameMode::Dead,
+            GameMode::Dialog,
+            GameMode::Cutscene,
+        ] {
+            w.interface.game_mode = mode;
+            assert!(!w.world_map_travel("camp", index), "{mode:?}");
+            assert!(
+                w.take_due_events_for_test().iter().all(|e| e.kind != BEGIN_TRAVEL),
+                "{mode:?}"
+            );
+            assert_eq!(w.interface.world_map.travel.destination, OBJECT_INVALID, "{mode:?}");
+            assert_eq!(w.interface.world_map.last_pin_clicked, 0, "{mode:?}");
+        }
+    }
+
     #[test]
     fn leaving_an_encounter_opens_the_map_to_travel_on() {
         let (mut w, ..) = world();
