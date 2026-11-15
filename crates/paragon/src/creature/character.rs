@@ -896,7 +896,8 @@ mod tests {
         assert!(made_head_morph(&name).is_none());
     }
 
-    /// 0x0074BAC5: `SetMorphName(L"")`. The hero's figure no longer takes its head morph from the head made before.
+    /// 0x0074BAC5: `SetMorphName(L"")`. The hero's figure no longer takes its head morph from the head made before: with
+    /// the save's field empty too and no race's preset to stand in (the hero here has no race), its morph name is empty.
     #[test]
     fn reset_head_empties_the_figures_morph_name() {
         let _held = MADE_HEAD_TESTS.lock().unwrap_or_else(|e| e.into_inner());
@@ -907,8 +908,7 @@ mod tests {
         reset_head();
         clear_player_char_morph();
         let after = hero_look(&world).expect("looks").head_morph;
-        assert_ne!(after, name);
-        assert!(!after.starts_with(COMPOSED_MORPH_STEM), "{after}");
+        assert_eq!(after, "");
     }
 
     /// 0x0074BADC to 0x0074BAE8: the head parts' three variations (+0x1A8, +0x1A9, +0x1AA) are 1 after the reset.
