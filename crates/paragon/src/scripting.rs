@@ -1097,7 +1097,7 @@ mod hero_template_tests {
         assert_eq!(h.appearance, DEFAULT_PLAYER_APPEARANCE);
         assert_eq!(h.state.get("gender").copied(), Some(DEFAULT_PLAYER_GENDER));
         assert_eq!(h.state.get("race").copied(), Some(DEFAULT_PLAYER_RACE));
-        let look = crate::creature::character::hero_look(&install, &world);
+        let look = crate::creature::character::hero_look(&world);
         let look = look.expect("the hero is drawn from its looks");
         assert_eq!(
             (look.appearance, look.gender),

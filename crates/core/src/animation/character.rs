@@ -7,7 +7,11 @@ pub const CUT_WORN: &str = "cut_worn";
 
 /// Whether a cut's actor's inventory byte keeps an inventory slot on (Actor::ClearUnmaskedSlots 0x007CD1C0): bit 1 MAIN, 2
 /// OFFHAND and RANGEDAMMO, 4 CHEST, 8 HEAD, 0x10 BOOTS, 0x20 GLOVES (CAppearance::SlotOfInventorySlot 0x007480D0 has the
-/// numbers); any other slot, the cloak's, stays.
+/// numbers); any other slot, the cloak's, stays. Each clear is `ClearInventorySlot` (0x007489C0) with no item (the `PUSH 0x0`
+/// at 0x007CD1D1 and each one after), so it never gives the creature's own body tint back (0x00748A12) and an item that
+/// painted the body in one of these slots would still paint it once off. That is left: no shipped item does (the templates
+/// with a `BodyTintMask` are the mabari's war paints, [`body_tint_with_items`], worn in the dog's own slot, which no bit
+/// here clears), so the tint the worn items give is the same before and after the clear.
 pub fn cut_keeps(inventory: i32, slot: i32) -> bool {
     let bit = match slot {
         0 => 0x01,
@@ -19,28 +23,6 @@ pub fn cut_keeps(inventory: i32, slot: i32) -> bool {
         _ => return true,
     };
     inventory & bit != 0
-}
-
-/// `EC::Cutscene::Actor::ClearUnmaskedSlots` (0x007CD1C0), run by `Actor::Bind` (0x007E36B0) on the appearance it binds the
-/// creature in: each inventory slot the actor's inventory byte (+0x4F0) does not keep ([`cut_keeps`]) is cleared
-/// (`ClearInventorySlot` 0x007489C0 for 0, 1 and 2, 4, 5, 6 and 7), the items in `worn` it takes off dropped. The appearance it
-/// clears already holds its worn items' body tint (`SetSlotFromItem` 0x00748DA0, [`body_tint_with_items`] over `own`, the
-/// creature's own tint and mask, in slot order), and every clear is given no item (the `PUSH 0x0` at 0x007CD1D1 and each one
-/// after), so the original tint is never restored (0x00748A12): an item that painted the body still paints it once it is taken
-/// off. The answer is the body tint and mask the cleared appearance draws. `slot` is an item's inventory slot, `tint` its
-/// (`BodyTint`, `BodyTintMask`) where its template has them.
-pub fn clear_unmasked_slots<T>(
-    inventory: i32,
-    own: (i32, i32),
-    worn: &mut Vec<T>,
-    slot: impl Fn(&T) -> i32,
-    tint: impl Fn(&T) -> Option<(i32, i32)>,
-) -> (i32, i32) {
-    let mut in_order: Vec<&T> = worn.iter().collect();
-    in_order.sort_by_key(|item| slot(item));
-    let drawn = body_tint_with_items(own, in_order.into_iter().filter_map(&tint));
-    worn.retain(|item| cut_keeps(inventory, slot(item)));
-    drawn
 }
 
 /// Whether a creature's worn items look otherwise under the worn-set `now` than under `was` (each a cut's inventory byte,
@@ -1246,101 +1228,59 @@ mod tests {
         assert!((0..10).all(|slot| cut_keeps(0, slot) == matches!(slot, 3 | 8 | 9)));
     }
 
-    /// An item worn in an inventory slot, with its (BodyTint, BodyTintMask) where it has them.
-    type Worn = (i32, Option<(i32, i32)>);
-
-    /// A creature's own body tint and mask, for the cut tests.
-    const OWN: (i32, i32) = (3, 2);
-
-    /// One plain item in every inventory slot 0 to 9.
-    fn every_slot() -> Vec<Worn> {
-        (0..10).map(|slot| (slot, None)).collect()
+    /// The inventory slots 0 to 19 a cut's inventory byte takes off, in order.
+    fn cleared_by(inventory: i32) -> Vec<i32> {
+        (0..20).filter(|slot| !cut_keeps(inventory, *slot)).collect()
     }
 
-    /// The inventory slots left on after `inventory`'s clear, in order.
-    fn kept_after(inventory: i32, mut worn: Vec<Worn>) -> Vec<i32> {
-        clear_unmasked_slots(inventory, OWN, &mut worn, |w| w.0, |w| w.1);
-        worn.into_iter().map(|w| w.0).collect()
-    }
-
-    /// 0x007CD1C8: bit 0x01 clear takes the main hand (0) off, set keeps it; no other slot follows it.
+    /// 0x007CD1C8: bit 0x01 clear takes the main hand (0) off and nothing else; set keeps it.
     #[test]
     fn clear_unmasked_slots_bit_one_is_the_main_hand() {
-        assert!(!kept_after(0x3E, every_slot()).contains(&0));
-        assert!(kept_after(0x01, every_slot()).contains(&0));
-        assert_eq!(kept_after(0x3E, every_slot()), vec![1, 2, 3, 4, 5, 6, 7, 8, 9]);
+        assert_eq!(cleared_by(0x3E), vec![0]);
+        assert!(cut_keeps(0x01, 0));
     }
 
     /// 0x007CD1DC: bit 0x02 governs the off hand (1) and the ranged ammunition (2) together.
     #[test]
     fn clear_unmasked_slots_bit_two_is_the_off_hand_and_the_ammunition() {
-        let cleared = kept_after(0x3D, every_slot());
-        assert!(!cleared.contains(&1) && !cleared.contains(&2));
-        assert_eq!(cleared, vec![0, 3, 4, 5, 6, 7, 8, 9]);
-        let kept = kept_after(0x02, every_slot());
-        assert!(kept.contains(&1) && kept.contains(&2));
+        assert_eq!(cleared_by(0x3D), vec![1, 2]);
+        assert!(cut_keeps(0x02, 1) && cut_keeps(0x02, 2));
     }
 
     /// 0x007CD1FB to 0x007CD23E: 0x04 the chest (4), 0x08 the head (5), 0x10 the boots (6), 0x20 the gloves (7), each alone.
     #[test]
     fn clear_unmasked_slots_each_armour_bit_governs_its_slot_alone() {
         for (bit, slot) in [(0x04, 4), (0x08, 5), (0x10, 6), (0x20, 7)] {
-            let without = kept_after(0x3F & !bit, every_slot());
-            let expected: Vec<i32> = (0..10).filter(|s| *s != slot).collect();
-            assert_eq!(without, expected, "bit {bit:#x}");
-            assert!(kept_after(bit, every_slot()).contains(&slot), "bit {bit:#x}");
+            assert_eq!(cleared_by(0x3F & !bit), vec![slot], "bit {bit:#x}");
+            assert!(cut_keeps(bit, slot), "bit {bit:#x}");
         }
     }
 
-    /// No test of the byte reaches inventory slot 3, the cloak (8) or any past them: they stay whatever it holds.
+    /// No test of the byte reaches inventory slot 3, the cloak (8) or any past it (the dog's 18 and 19 among them): they stay
+    /// whatever it holds.
     #[test]
     fn clear_unmasked_slots_never_clears_slot_three_the_cloak_or_beyond() {
         for inventory in [0, 0x15, 0x2A, 0x3F] {
-            let kept = kept_after(inventory, every_slot());
-            for slot in [3, 8, 9] {
-                assert!(kept.contains(&slot), "{inventory:#x}: {slot}");
+            for slot in [3, 8, 9, 15, 18, 19] {
+                assert!(cut_keeps(inventory, slot), "{inventory:#x}: {slot}");
             }
         }
     }
 
-    /// Only bits 0x01 to 0x20 are tested: bits above them change nothing.
+    /// Only bits 0x01 to 0x20 are tested: the bits above them change nothing.
     #[test]
     fn clear_unmasked_slots_ignores_the_bits_above_0x20() {
         for inventory in [0, 0x08, 0x37, 0x3F] {
-            assert_eq!(
-                kept_after(inventory | 0xC0, every_slot()),
-                kept_after(inventory, every_slot())
-            );
+            assert_eq!(cleared_by(inventory | 0xC0), cleared_by(inventory), "{inventory:#x}");
         }
     }
 
-    /// The clears pass no item (0x007CD1D1), so `ClearInventorySlot`'s restore (0x00748A12) never runs: the paint of an item
-    /// taken off stays on the body.
-    #[test]
-    fn clear_unmasked_slots_leaves_a_cleared_items_body_tint_on() {
-        let mut worn: Vec<Worn> = vec![(4, None), (5, Some((52, 7)))];
-        let drawn = clear_unmasked_slots(0x37, OWN, &mut worn, |w| w.0, |w| w.1);
-        assert_eq!(worn, vec![(4, None)], "the head is off");
-        assert_eq!(drawn, (52, 7), "its paint is not given back");
-    }
-
-    /// The tint the cleared appearance carries is its worn items' (SetSlotFromItem 0x00748DA0): the last masked one in slot
-    /// order, whatever order they are listed in; with none masked, the creature's own.
-    #[test]
-    fn clear_unmasked_slots_draws_the_worn_items_tint_in_slot_order() {
-        let mut worn: Vec<Worn> = vec![(7, Some((55, 11))), (0, None), (5, Some((52, 7)))];
-        assert_eq!(clear_unmasked_slots(0xFF, OWN, &mut worn, |w| w.0, |w| w.1), (55, 11));
-        let mut unmasked: Vec<Worn> = vec![(4, Some((9, 0))), (5, None)];
-        assert_eq!(clear_unmasked_slots(0, OWN, &mut unmasked, |w| w.0, |w| w.1), OWN);
-        assert!(unmasked.is_empty());
-    }
-
-    /// A byte of 0 leaves slots 3 and 8 (and past) alone; 0x3F, and so 0xFF, clears nothing.
+    /// A byte of 0 clears slots 0, 1, 2, 4, 5, 6 and 7 alone; 0x3F, and so 0xFF, clears nothing.
     #[test]
     fn clear_unmasked_slots_zero_clears_every_maskable_slot_and_all_bits_none() {
-        assert_eq!(kept_after(0, every_slot()), vec![3, 8, 9]);
-        assert_eq!(kept_after(0x3F, every_slot()), (0..10).collect::<Vec<_>>());
-        assert_eq!(kept_after(0xFF, every_slot()), (0..10).collect::<Vec<_>>());
+        assert_eq!(cleared_by(0), vec![0, 1, 2, 4, 5, 6, 7]);
+        assert!(cleared_by(0x3F).is_empty());
+        assert!(cleared_by(0xFF).is_empty());
     }
 
     /// A chest block tints the first of ArmorM1, RobeM1 and ClothesM1 the model has, and a named piece only its own mesh.

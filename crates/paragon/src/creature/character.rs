@@ -191,7 +191,13 @@ pub fn assemble_look(install: &Index, look: &Look) -> Result<CharacterParts, Str
 fn set_slot_from_item(install: &Index, look: &Look) -> Look {
     let mut slots: Vec<&LookItem> = look.equipment.iter().collect();
     slots.sort_by_key(|item| item.slot);
-    let tints = slots.into_iter().filter_map(|item| item_body_tint(install, item));
+    let tints = slots
+        .into_iter()
+        .filter(|item| !item.template.is_empty())
+        .filter_map(|item| {
+            let file = daolib_sys::Gff3::parse(&install.read(&format!("{}.uti", item.template)).ok()?).ok()?;
+            Some((file.int("BodyTint")? as i32, file.int("BodyTintMask")? as i32))
+        });
     let (body_tint, body_tint_mask) =
         paragon_core::animation::character::body_tint_with_items((look.body_tint, look.body_tint_mask), tints);
     Look {
@@ -201,15 +207,6 @@ fn set_slot_from_item(install: &Index, look: &Look) -> Look {
     }
 }
 
-/// A worn item's (`BodyTint`, `BodyTintMask`) from its template, none where it has no template or the template cannot be read.
-fn item_body_tint(install: &Index, item: &LookItem) -> Option<(i32, i32)> {
-    if item.template.is_empty() {
-        return None;
-    }
-    let file = daolib_sys::Gff3::parse(&install.read(&format!("{}.uti", item.template)).ok()?).ok()?;
-    Some((file.int("BodyTint")? as i32, file.int("BodyTintMask")? as i32))
-}
-
 /// The state of a creature a cut's actor has bound: that actor's CutsceneActorInventory (DAOLib dev/CUTSCENES.md, "The
 /// actors: binding and the end"), the slots it keeps on. A
 /// conversation's line cut takes off what its actor does not keep, most often the helmet alone (55, 0x37), for the rest of
@@ -217,25 +214,13 @@ fn item_body_tint(install: &Index, item: &LookItem) -> Option<(i32, i32)> {
 /// the bind's SnapshotAppearance 0x0069F3A0 copied) less those slots, each cut's actor from that same appearance, and it stays when a cut ends;
 /// the release (ReleaseLookAt 0x007F2800, in the conversation's end or a script's cut's) builds it from what it has equipped
 /// (RebuildAppearanceFromEquipment 0x006C1BF0). None for a creature not bound, which wears everything.
-use paragon_core::animation::character::CUT_WORN;
+use paragon_core::animation::character::{CUT_WORN, cut_keeps};
 
-/// What a creature wears of `look` as the cut that bound it has it (`CUT_WORN`): core's `clear_unmasked_slots` (0x007CD1C0).
-pub fn worn_in_cut(install: &Index, o: &paragon_core::Object, look: &mut Look) {
-    if let Some(&inventory) = o.state.get(CUT_WORN) {
-        clear_unmasked_slots(install, inventory, look);
+/// What a creature wears of `equipment` as the cut that bound it has it (`CUT_WORN`).
+pub fn worn_in_cut(o: &paragon_core::Object, equipment: &mut Vec<LookItem>) {
+    if let Some(inventory) = o.state.get(CUT_WORN) {
+        equipment.retain(|item| cut_keeps(*inventory, item.slot));
     }
-}
-
-/// `Actor::ClearUnmaskedSlots` (0x007CD1C0) on a look, by core's `clear_unmasked_slots`: the slots `inventory` does not keep
-/// taken off, the body tint their items gave left on.
-pub fn clear_unmasked_slots(install: &Index, inventory: i32, look: &mut Look) {
-    (look.body_tint, look.body_tint_mask) = paragon_core::animation::character::clear_unmasked_slots(
-        inventory,
-        (look.body_tint, look.body_tint_mask),
-        &mut look.equipment,
-        |item| item.slot,
-        |item| item_body_tint(install, item),
-    );
 }
 
 /// The hero's looks as the script world has them: its appearance (the race's, Chargen_SelectRace)
@@ -243,9 +228,9 @@ pub fn clear_unmasked_slots(install: &Index, inventory: i32, look: &mut Look) {
 /// race and gender's first preset in chargenmorphcfg.xml, `<race><gender>_cps_p01.mop`, composed;
 /// DAOLib dev/CHARGEN.md), and what it has equipped (each slot's item's template); none before a
 /// race is chosen.
-pub fn hero_look(install: &Index, world: &paragon_core::World) -> Option<Look> {
+pub fn hero_look(world: &paragon_core::World) -> Option<Look> {
     let hero = world.get(world.hero())?;
-    let mut look = (hero.appearance > 0).then(|| Look {
+    (hero.appearance > 0).then(|| Look {
         appearance: hero.appearance,
         gender: hero.state.get("gender").copied().unwrap_or(1),
         // The save's morph only in the hero's own appearance (core's `build_appearance_model_takes_player_morph`).
@@ -264,10 +249,12 @@ pub fn hero_look(install: &Index, world: &paragon_core::World) -> Option<Look> {
         tattoo_tint: 0,
         tattoo: 0,
         head_rows: [1, 1, 1, 0xFF, 0xFF, 0xFF],
-        equipment: worn_items(world, world.hero()),
-    })?;
-    worn_in_cut(install, hero, &mut look);
-    Some(look)
+        equipment: {
+            let mut equipment = worn_items(world, world.hero());
+            worn_in_cut(hero, &mut equipment);
+            equipment
+        },
+    })
 }
 
 /// A creature template's looks as core reads them (character::TemplateOf: its `Appearance Data`, the head's

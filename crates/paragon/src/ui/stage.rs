@@ -231,7 +231,7 @@ fn keep_figure(
         }
         return;
     }
-    let look = crate::creature::character::hero_look(&install.0, &world.0);
+    let look = crate::creature::character::hero_look(&world.0);
     if figures.iter().next().is_some_and(|(_, f)| f.look == look) {
         return;
     }

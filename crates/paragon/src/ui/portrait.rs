@@ -685,7 +685,7 @@ fn sitter_look(
     }
     let resref = world.get(member).map_or_else(String::new, |o| o.resref.clone());
     let look = if member == world.hero() {
-        crate::creature::character::hero_look(install, world)
+        crate::creature::character::hero_look(world)
     } else {
         crate::world::level::creature_look(install, world, member)
     }
