@@ -298,10 +298,6 @@ pub(super) fn apply_listed_effect(f: &mut Functions<'_>, holder: u32, id: i32, e
         return;
     }
     f.apply_effect(holder, &mut e, events, true);
-    // The upkeep sum the apply makes for an effect still valid after its event (0x007A1114).
-    if !e.invalid && e.kind == TYPE_UPKEEP {
-        f.upkeep_sum(holder, e.kind, None);
-    }
     if let Some(o) = f.world.get_mut(holder)
         && let Some(listed) = o.effects.iter_mut().find(|x| x.id == id)
     {
@@ -449,15 +445,14 @@ impl Functions<'_> {
         } else {
             self.apply_effect(target, &mut e, true, false)
         };
-        let (id, kind) = (e.id, e.kind);
+        let id = e.id;
         let Some(o) = self.world.get_mut(target) else { return };
         e.top_skipped = e.invalid; // `EffectList::AddEffect` (0x00A64900): no top for an invalid effect (0x00A6492B)
         o.effects.push(e);
         crate::creature_update::mark_effects_dirty(self.world, target); // the holder's slot 0x34 (0x0069EB30)
-        // What follows the add for an effect the apply kept: the host's visual and pose, and the upkeep sum.
+        // What follows the add for an effect the apply kept: the host's visual and pose (the upkeep sum is the apply's own).
         if kept {
             self.world.effect_poses.push((target, id, true));
-            self.upkeep_sum(target, kind, None);
         }
     }
 
@@ -465,8 +460,8 @@ impl Functions<'_> {
     /// answer 0 on a valid effect that is not INSTANT; an instant one is played and listed, then dropped by its first age).
     /// Its first test (0x007A0E58..0x007A0E85): an effect already invalid, or of type 0, is marked invalid and answers 3,
     /// applied in no part. Then a type whose row has effects.gda's `CameraFollow` (the column hash 0xB996F185, read with
-    /// `CRules::GetBool(0x88, …)` at 0x007A0EA4) has the effect's flag 3 set (`CDataArrays::SetFlag(3, 1)`, 0x007A0ED7); the
-    /// explore camera's follow of the holder (`SetObjectFollowed`) is the host's (camera/explore.rs).
+    /// `CRules::GetBool(0x88, …)` at 0x007A0EA4) has its holder put on the explore camera's follow list (`SetObjectFollowed`,
+    /// 0x007A0ED7) and the effect's flag 3 set (`CDataArrays::SetFlag(3, 1)`, 0x007A0EE3).
     ///
     /// `events` is the holder's events byte (+4): off, the APPLY_EFFECT is not raised (`RaiseApplyEffect` 0x0079FE90 tests it at
     /// 0x0079FEB2). `listed` is an effect already on the holder's list, applied again ([`apply_listed_effect`]): the manager
@@ -483,6 +478,9 @@ impl Functions<'_> {
             .and_then(|d| d.m2da_int(TABLE_EFFECTS, "CameraFollow", e.kind, ""))
             .is_some_and(|f| f != 0);
         if follows {
+            // The holder's id (slot 0x20) onto the explore camera's follow list (`SetObjectFollowed(id, true)`, CALL 0x007EED00 at
+            // 0x007A0ED7), then the flag that has the effect's removal take it off again (0x007A0EE3; `remove_effect_tail`).
+            self.world.interface.camera_followed.push(target);
             put(&mut e.marks, super::death::DEATH_RAISED_MARK, 0, 1);
         }
         if e.kind == TYPE_PARALYZE {
@@ -538,22 +536,31 @@ impl Functions<'_> {
         } else if scripted {
             if events && !self.raise_effect_event(EVENT_APPLY, target, e) {
                 e.invalid = true;
-                // The sum still counts the refused effect (no test of the invalid word after the script, 0x007A1114).
-                self.upkeep_sum(target, e.kind, Some(e));
             }
             // `EffectsHolder::RaiseApplyEffect` (0x0079FE90, called at 0x007A110F) ends in `StartEffectVisual` (CALL at 0x007A0078)
             // for every effect it is handed, straight after the event and whether or not the script left it invalid: an
             // invalid one has its engine int 2 written 0 there (0x0079FC55). A sync refusal never reaches it (the call is gated
             // on +0x48 at 0x007A1104).
             self.start_effect_visual(target, e);
+            // An upkeep effect (0x3F8, `CMP EBX, 0x3f8` at 0x007A1114) then has the float 0 of every upkeep effect the holder lists
+            // under another id summed with its own and handed to the holder's slot 0x80 (0x007A1120..0x007A11C9), with the events
+            // on or off and whether or not the script left it invalid: the word is not tested again after the raise.
+            self.upkeep_sum(target, e.kind, Some(e));
         } else if matches!(e.kind, TYPE_AOE | TYPE_PARALYZE) {
             // The handlers that call it themselves, run through the table at 0x007A0F18 before anything below: an area of
             // effect's (`ApplyAreaOfEffect` 0x007A0230, CALLs at 0x007A0348 and 0x007A0396) and a paralysis's (`ApplyParalyze`
             // 0x007A05B0, CALL at 0x007A05D7), whatever the effect's duration type.
             self.start_effect_visual(target, e);
         }
+        // A type with a handler in the manager's table has the apply answer that handler's result at once (CALL EDX at
+        // 0x007A0F18, then JMP 0x007A12C0): the clip's lengthening, the simulated death's hook, the holder's slot 0x1C and the
+        // sync animation's start below (0x007A11DC..0x007A12BC) are only for a type without one. The paralysis's and the
+        // death's handlers call slot 0x1C themselves (0x007A05E4, 0x007A13EC).
+        let handled = has_handler(e.kind);
         if e.invalid {
-            self.animate_effect(target, e, listed);
+            if !handled {
+                self.animate_effect(target, e, listed);
+            }
             return false;
         }
         if e.kind == TYPE_DEATH {
@@ -585,7 +592,7 @@ impl Functions<'_> {
             return false;
         }
         // An instant effect with an animation whose type the holder already holds is marked invalid (0x007A11F0..0x007A1203).
-        if !self.animate_effect(target, e, listed) {
+        if !handled && !self.animate_effect(target, e, listed) {
             e.invalid = true;
             return false;
         }
@@ -599,12 +606,14 @@ impl Functions<'_> {
         // the death handler's (0x007A12E0, at 0x007A13EC): the holder's slot 0x1C, which may queue ExecuteEffect. It comes
         // before the effect is listed: the manager's apply 0x007A0E30 has no list add; the add is the caller's
         // (`EffectsManager::AddEffect` 0x007A1920, after the apply returns), so the top effect it compares with is another.
-        self.execute_effect(target, e);
+        if !handled || matches!(e.kind, TYPE_PARALYZE | TYPE_DEATH) {
+            self.execute_effect(target, e);
+        }
         // Then `TryStartEffectAnimation` (CALL 0x0079F180 at 0x007A12A2) and, where it passes with the holder's events byte set
-        // (`CMP byte ptr [EDI + 0x4], 0x0` at 0x007A12AE), the holder's slot 0x70 (0x007A12BC). The death handler (0x007A12E0)
-        // ends at its own slot 0x1C call (0x007A13EC) and asks neither.
+        // (`CMP byte ptr [EDI + 0x4], 0x0` at 0x007A12AE), the holder's slot 0x70 (0x007A12BC). The handlers (the death's 0x007A12E0
+        // and the paralysis's 0x007A05B0 end at their own slot 0x1C call) ask neither.
         if events
-            && e.kind != TYPE_DEATH
+            && !handled
             && let Some(data) = self.data
             && super::animation::try_start_effect_animation(self.world, data, target, e)
         {
@@ -648,8 +657,8 @@ impl Functions<'_> {
 
     /// After an apply or removal of an upkeep effect (type 0x3F8) the engine sums float 0 of the holder's upkeep effects and
     /// hands the sum to holder slot 0x80, `AbilityUpkeepCost` (0x007A1114-0x007A11C9 on apply, 0x007A09B2-0x007A0A63 on
-    /// removal; DAOLib CB readings, 2026-11-02). `refused` is an applied effect the script refused: not listed, yet counted.
-    /// An effect whose id is the changed one's is not summed twice.
+    /// removal; DAOLib CB readings, 2026-11-02). `refused` is the effect being applied (0x007A1120: its own float 0 first),
+    /// listed or not and valid or not; a listed effect with its id is passed over (0x007A119C).
     /// The sum as the removal of effect `id` computes it (0x007A09B2: that one's id left out), the effect still listed.
     pub(super) fn upkeep_sum_without(&mut self, holder: u32, id: i32) {
         let Some(o) = self.world.get_mut(holder) else { return };

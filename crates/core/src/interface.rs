@@ -239,7 +239,8 @@ pub struct Interface {
     /// unpause (`crate::time_scale::AnimationPause`).
     pub animation_pause: crate::time_scale::AnimationPause,
     /// The explore camera's follow list (`CameraControllerBase` +0x30, `SetObjectFollowed` 0x007EED00: an id pushed on, every
-    /// entry of it taken off): the deathblows' at a placement (combat/deathblow.rs). An effect's CameraFollow is the camera's own.
+    /// entry of it taken off): the deathblows' at a placement (combat/deathblow.rs), and the holder of an effect whose row has
+    /// CameraFollow, put on by its apply (0x007A0ED7) and taken off by its removal (0x007A0947, effects/apply.rs).
     pub camera_followed: Vec<u32>,
     /// Party members flagged able to level up, and each one's auto level-up setting.
     pub can_level_up: HashSet<u32>,

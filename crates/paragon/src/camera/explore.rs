@@ -259,7 +259,6 @@ pub(crate) fn place(
     mut targets: MessageReader<CameraTarget>,
     mut resets: MessageWriter<CameraReset>,
     mut waiting: Local<Vec<CameraTarget>>,
-    mut follows: Local<HashMap<i32, bool>>,
     mut heights: Local<HashMap<(i32, i32), f32>>,
 ) {
     // What happened to the target waits for a creature to be followed; with the game's camera off, it does not matter.
@@ -275,23 +274,11 @@ pub(crate) fn place(
     let live = at.translation;
     // Its height (0x007EEA70): CCCreature::GetHeight 0x006A1A30 asked whether it is on the follow list (the controller's
     // list +0x34, SetObjectFollowed 0x007EED00). Off it, its appearance's; on it, or with no appearance, its `head` bone's
-    // height over its model, 1.75 with none. The list is a creature under an effect whose row has CameraFollow (ApplyEffect
-    // 0x007A0ED7, removal 0x007A0947; GRABBED alone in effects.gda; found here from the effects, which last as long as its
-    // entries do) or giving a deathblow at a placement (core's `camera_followed`: 0x00746440, 0x007473CA).
+    // height over its model, 1.75 with none. The list is core's `camera_followed`: a creature under an effect whose row has
+    // CameraFollow (ApplyEffect 0x007A0ED7, removal 0x007A0947; GRABBED alone in effects.gda) or giving a deathblow at a
+    // placement (0x00746440, 0x007473CA).
     let o = object.and_then(|o| world.0.get(o.0));
-    let followed = object.is_some_and(|o| world.0.interface.camera_followed.contains(&o.0))
-        || o.is_some_and(|o| {
-            o.effects.iter().any(|e| {
-                *follows.entry(e.kind).or_insert_with(|| {
-                    install
-                        .0
-                        .worksheet_cell(136, e.kind, "CameraFollow")
-                        .ok()
-                        .and_then(|c| c.number())
-                        .is_some_and(|f| f != 0.0)
-                })
-            })
-        });
+    let followed = object.is_some_and(|o| world.0.interface.camera_followed.contains(&o.0));
     // `paragon_core::creature_get_height` chooses; the appearance's height is read only where it is asked.
     let appearance = o.filter(|o| o.appearance > 0 && !followed).map(|o| {
         let (appearance, gender) = tree.map_or((o.appearance, 0), |t| (t.appearance, t.gender));

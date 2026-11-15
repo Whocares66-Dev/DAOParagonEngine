@@ -3581,6 +3581,241 @@ fn a_sync_effect_refused_for_distance_ends_its_partners_effect_of_the_ability() 
     assert!(world.get(spider).unwrap().effects.iter().all(|e| e.invalid));
 }
 
+/// `EffectsManager::AddEffect`'s apply of one effect, the handler scripts on and `data` given: what the scripts printed.
+fn hold_logged(
+    world: &mut World,
+    target: u32,
+    e: EffectData,
+    data: Option<&dyn crate::world::game::Data>,
+) -> Vec<String> {
+    let mut scripts = table();
+    let mut functions = Functions::new(world);
+    functions.scripts = Some(&mut scripts);
+    functions.data = data;
+    functions.hold_effect(target, e);
+    functions.log
+}
+
+/// `ApplyAllEffects` over a holder with the events byte given, the handler scripts on: what they printed.
+fn apply_all_logged(world: &mut World, holder: u32, events: bool) -> Vec<String> {
+    let mut scripts = table();
+    let mut functions = Functions::new(world);
+    functions.scripts = Some(&mut scripts);
+    super::apply_all_effects(&mut functions, holder, events);
+    functions.log
+}
+
+/// Whether an ExecuteEffect (the holder's slot 0x1C, `QueueExecuteEffect` 0x00695F20) is current or queued on the object.
+fn execute_effect_queued(world: &World, o: u32) -> bool {
+    let o = world.get(o).unwrap();
+    o.current
+        .iter()
+        .chain(o.commands.iter())
+        .any(|c| c.kind == EXECUTE_EFFECT)
+}
+
+/// effects.gda's CameraFollow, set on rows 1014 and 10.
+struct FollowRows;
+
+impl crate::world::game::Data for FollowRows {
+    fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+        (table == 136 && column == "CameraFollow" && matches!(row, 1014 | 10)).then_some(1)
+    }
+    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+        None
+    }
+    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+        None
+    }
+}
+
+/// `EffectsManager::ApplyEffect` (0x007A0E30) at 0x007A0E74..0x007A0E85: an effect of type 0 is marked invalid
+/// (`SetInvalidWord(1)` at 0x007A0E80) and answers 3. No APPLY_EFFECT is raised, and nothing is queued even under the death
+/// duration whose priority (999) would queue any other effect's ExecuteEffect.
+#[test]
+fn apply_effect_0x007a0e30_type_0_is_marked_invalid_and_applied_in_no_part() {
+    let mut world = World::default();
+    let c = creature(&mut world, "keeper");
+    let log = hold_logged(&mut world, c, held(0, DURATION_DEATH, 0, c, 1), None);
+    assert!(log.is_empty(), "{log:?}");
+    assert!(world.get(c).unwrap().effects[0].invalid);
+    assert!(!execute_effect_queued(&world, c));
+}
+
+/// 0x007A0E6F: an effect already invalid goes straight to the answer 3 (0x007A0E85): no APPLY_EFFECT, no ExecuteEffect.
+#[test]
+fn apply_effect_0x007a0e30_an_invalid_effect_is_applied_in_no_part() {
+    let mut world = World::default();
+    let c = creature(&mut world, "keeper");
+    let e = EffectData {
+        invalid: true,
+        ..held(1014, DURATION_DEATH, 0, c, 1)
+    };
+    let log = hold_logged(&mut world, c, e, None);
+    assert!(log.is_empty(), "{log:?}");
+    assert!(world.get(c).unwrap().effects[0].invalid);
+    assert!(!execute_effect_queued(&world, c));
+}
+
+/// A row with CameraFollow (`CRules::GetBool` at 0x007A0EAA) puts the holder's id on the explore camera's follow list
+/// (`SetObjectFollowed(id, true)` at 0x007A0ED7) and sets the effect's flag 3 (0x007A0EE3), before the handler dispatch, so a
+/// type with a handler (alpha, 10) does it too. The removal of the effect with flag 3 takes every entry of the holder off
+/// (0x007A0928).
+#[test]
+fn apply_effect_0x007a0e30_camera_follow_puts_the_holder_on_the_follow_list() {
+    let mut world = World::default();
+    let c = creature(&mut world, "keeper");
+    hold_logged(
+        &mut world,
+        c,
+        held(1014, DURATION_PERMANENT, 0, c, 1),
+        Some(&FollowRows),
+    );
+    assert_eq!(world.interface.camera_followed, [c]);
+    assert_eq!(world.get(c).unwrap().effects[0].marks.get(3), Some(&1));
+    hold_logged(&mut world, c, held(10, DURATION_PERMANENT, 0, c, 2), Some(&FollowRows));
+    assert_eq!(world.interface.camera_followed, [c, c]);
+    assert_eq!(world.get(c).unwrap().effects[1].marks.get(3), Some(&1));
+    Functions::new(&mut world).remove_effect(c, 1);
+    assert!(world.interface.camera_followed.is_empty());
+}
+
+/// A row without CameraFollow (the JZ at 0x007A0EB8): the holder is not followed and flag 3 stays clear.
+#[test]
+fn apply_effect_0x007a0e30_without_camera_follow_the_holder_is_not_followed() {
+    let mut world = World::default();
+    let c = creature(&mut world, "keeper");
+    hold_logged(
+        &mut world,
+        c,
+        held(1015, DURATION_PERMANENT, 0, c, 1),
+        Some(&FollowRows),
+    );
+    hold_logged(&mut world, c, held(1014, DURATION_PERMANENT, 0, c, 2), None);
+    assert!(world.interface.camera_followed.is_empty());
+    assert!(world.get(c).unwrap().effects.iter().all(|e| e.marks.get(3) != Some(&1)));
+}
+
+/// A type with a handler (1, 2, 4..11) answers the handler's result at once (CALL EDX at 0x007A0F18, JMP 0x007A12C0): an
+/// alpha effect under the death duration (priority 999) raises no APPLY_EFFECT and queues no ExecuteEffect, as it does not
+/// reach the slot 0x1C call at 0x007A129E; it still holds.
+#[test]
+fn apply_effect_0x007a0e30_a_handled_type_is_applied_by_its_handler_alone() {
+    let mut world = World::default();
+    let c = creature(&mut world, "keeper");
+    let log = hold_logged(&mut world, c, held(10, DURATION_DEATH, 0, c, 1), None);
+    assert!(log.is_empty(), "{log:?}");
+    assert!(!execute_effect_queued(&world, c));
+    assert!(!world.get(c).unwrap().effects[0].invalid);
+}
+
+/// Within the ability's Distance and a metre (3.0 m against 2.1 + 1.0, the compare at 0x007A1089), and not outranked, a sync
+/// effect is not refused: its APPLY_EFFECT is raised (0x007A110F) and it holds.
+#[test]
+fn apply_effect_0x007a0e30_a_sync_effect_within_distance_and_a_metre_is_applied() {
+    let mut world = World::default();
+    let spider = creature(&mut world, "keeper");
+    let hero = creature(&mut world, "keeper");
+    world.get_mut(hero).unwrap().position = Vec3::new(0.0, 3.0, 0.0);
+    let log = apply_sync(&mut world, spider, hero, 1042, hero, DURATION_PERMANENT);
+    assert_eq!(log.first(), Some(&EVENT_APPLY.to_string()), "{log:?}");
+    assert!(
+        world
+            .get(hero)
+            .unwrap()
+            .effects
+            .iter()
+            .any(|e| e.kind == 1042 && !e.invalid)
+    );
+}
+
+/// `RaiseApplyEffect` (0x007A110F) is called for a valid effect of a type without a handler whatever the events byte, and
+/// runs the script only while it is on (0x0079FEB2): applied again with the events off, no APPLY_EFFECT; with them on, one.
+#[test]
+fn apply_effect_0x007a0e30_raises_apply_effect_only_while_the_events_are_on() {
+    let mut world = World::default();
+    let c = creature(&mut world, "keeper");
+    let log = hold_logged(&mut world, c, held(1014, DURATION_PERMANENT, 0, c, 1), None);
+    assert_eq!(log.first(), Some(&EVENT_APPLY.to_string()));
+    assert!(apply_all_logged(&mut world, c, false).is_empty());
+    assert_eq!(
+        apply_all_logged(&mut world, c, true).first(),
+        Some(&EVENT_APPLY.to_string())
+    );
+    assert!(!world.get(c).unwrap().effects[0].invalid);
+}
+
+/// The upkeep sum after the raise (0x007A1114..0x007A11C9): the effect's own float 0 plus every listed upkeep effect's under
+/// another id, handed to the holder's slot 0x80. The script's refusal is not tested again first, so a refused effect counts;
+/// with the events off it is summed too, and an effect listed under its own id is not counted twice (0x007A119C).
+#[test]
+fn apply_effect_0x007a0e30_sums_the_upkeep_whether_refused_or_quiet() {
+    let upkeep = |c: u32, id: i32, cost: f32| EffectData {
+        floats: vec![cost],
+        ..held(TYPE_UPKEEP, DURATION_PERMANENT, 0, c, id)
+    };
+    let mut world = World::default();
+    let rejecter = creature(&mut world, "rejecter");
+    world
+        .get_mut(rejecter)
+        .unwrap()
+        .effects
+        .push(upkeep(rejecter, 2, -30.0));
+    hold_logged(&mut world, rejecter, upkeep(rejecter, 1, -20.0), None);
+    let o = world.get(rejecter).unwrap();
+    assert!(o.effects.iter().find(|e| e.id == 1).unwrap().invalid);
+    assert_eq!(o.creature.ability_upkeep_cost, -50.0);
+    let quiet = creature(&mut world, "keeper");
+    world.get_mut(quiet).unwrap().effects.push(upkeep(quiet, 3, -20.0));
+    apply_all_logged(&mut world, quiet, false);
+    assert_eq!(world.get(quiet).unwrap().creature.ability_upkeep_cost, -20.0);
+}
+
+/// A sync-refused upkeep effect never reaches the raise or the sum (both gated on +0x48 at 0x007A1103): the holder's upkeep
+/// cost is left as it was.
+#[test]
+fn apply_effect_0x007a0e30_a_sync_refused_upkeep_effect_leaves_the_upkeep_cost() {
+    let mut world = World::default();
+    let c = creature(&mut world, "keeper");
+    // The holder shows an effect stronger (50) than the sync upkeep effect's priority (10).
+    world.get_mut(c).unwrap().effects.push(EffectData {
+        priority: 50,
+        animation: 1,
+        ..held(1014, DURATION_PERMANENT, 0, c, 1)
+    });
+    world.get_mut(c).unwrap().creature.ability_upkeep_cost = 7.0;
+    let e = EffectData {
+        priority: 10,
+        animation: 5,
+        floats: vec![-20.0],
+        ..held(TYPE_UPKEEP, DURATION_PERMANENT, 90133, c, 2)
+    };
+    let log = hold_logged(&mut world, c, e, Some(&SyncRows));
+    assert!(log.iter().all(|l| l != &EVENT_APPLY.to_string()), "{log:?}");
+    let o = world.get(c).unwrap();
+    assert!(o.effects.iter().find(|e| e.id == 2).unwrap().invalid);
+    assert_eq!(o.creature.ability_upkeep_cost, 7.0);
+}
+
+/// A valid effect of a type without a handler goes to the holder's slot 0x1C (0x007A129E), which queues its ExecuteEffect;
+/// one its script left invalid answers 3 at 0x007A1264 and is not queued.
+#[test]
+fn apply_effect_0x007a0e30_queues_a_valid_effect_and_not_one_its_script_refused() {
+    let shown = |c: u32| EffectData {
+        priority: 50,
+        animation: 148,
+        ..held(1014, DURATION_PERMANENT, 0, c, 1)
+    };
+    let mut world = World::default();
+    let keeper = creature(&mut world, "keeper");
+    hold_logged(&mut world, keeper, shown(keeper), None);
+    assert!(execute_effect_queued(&world, keeper));
+    let rejecter = creature(&mut world, "rejecter");
+    hold_logged(&mut world, rejecter, shown(rejecter), None);
+    assert!(world.get(rejecter).unwrap().effects[0].invalid);
+    assert!(!execute_effect_queued(&world, rejecter));
+}
+
 /// A TEMPORARY effect's clip lengthens it unless the clip loops, which the clip node's own flag in the creature's tree says
 /// before the table's `Type` bit (`CCObject::IsAnimationLooping` 0x00695390).
 #[test]
