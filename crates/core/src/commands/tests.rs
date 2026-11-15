@@ -6683,6 +6683,28 @@ fn getlocation_0x0065b2a0_an_id_not_found_gives_the_default_location() {
     }
 }
 
+/// CScriptLocation (0x007ABD00) read through the script's own getters: the area -1 (0x007ABD15) is what GetAreaFromLocation
+/// answers, and the orientation's three zeros (0x007ABD0C..0x007ABD12) what GetOrientationFromLocation answers.
+#[test]
+fn cscriptlocation_0x007abd00_reads_back_area_invalid_and_a_zero_orientation() {
+    let mut w = World::default();
+    let c = placed(&mut w, Vec3::new(1.0, 2.0, 3.0), Vec3::new(0.0, 0.6, 0.8));
+    let l = call(&mut w, c, GET_LOCATION, &[O(OBJECT_INVALID)]).remove(0);
+    assert_eq!(
+        call(
+            &mut w,
+            c,
+            crate::vm::commands::GET_AREA_FROM_LOCATION,
+            std::slice::from_ref(&l)
+        ),
+        [O(OBJECT_INVALID)]
+    );
+    assert_eq!(
+        call(&mut w, c, crate::vm::commands::GET_ORIENTATION_FROM_LOCATION, &[l]),
+        [F(0.0), F(0.0), F(0.0)]
+    );
+}
+
 /// GetLocation (0x0065B2A0): one location pushed (StackPushEngineStructure at 0x0065B360) and nothing else; the object is
 /// not changed.
 #[test]
