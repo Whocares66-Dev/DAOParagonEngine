@@ -1764,7 +1764,8 @@ fn destroy_made_ammo_0x006a5cd0_leaves_real_ammunition() {
     assert_eq!(sent(&f.log, EVENT_UNEQUIP, c), 0);
 }
 
-/// `DestroyMadeAmmo` (0x006A5CD0): an empty RANGEDAMMO slot (0x006A5D63) does nothing; the other slots are not read.
+/// `DestroyMadeAmmo` (0x006A5CD0): with the set's RANGEDAMMO slot (slot 2, 0x006A5D1B) empty, `GetItemAt` answers 0 and the
+/// `JZ` at 0x006A5D63 ends the call: the sword in the main hand stays and no UNEQUIP is raised.
 #[test]
 fn destroy_made_ammo_0x006a5cd0_does_nothing_for_an_empty_slot() {
     let data = Tables::new();
@@ -1800,18 +1801,21 @@ fn destroy_made_ammo_0x006a5cd0_acts_on_the_given_set_alone() {
     assert_eq!(in_slot(f.world, c, SLOT_RANGEDAMMO, 0), None);
 }
 
-/// `DestroyMadeAmmo` (0x006A5CD0): the removal out of a worn slot (`ForScript_RemoveItem` 0x00762100) raises one UNEQUIP on
-/// the creature.
+/// `DestroyMadeAmmo` (0x006A5CD0): the removal out of a worn slot (`ForScript_RemoveItem` 0x00762100) runs the creature's
+/// on-unequip, which raises no UNEQUIP script event for made ammunition (`OnItemUnequipped` 0x006C19F0 tests the item's
+/// +0x5D0 and jumps past the event, `JNZ` at 0x006C1AF9); the ammunition is still out of its slot and destroyed.
 #[test]
-fn destroy_made_ammo_0x006a5cd0_raises_unequip_for_worn_made_ammunition() {
+fn destroy_made_ammo_0x006a5cd0_raises_no_unequip_event_for_made_ammunition() {
     let data = Tables::new();
     let (mut w, c) = rigged(&data);
-    bow_in_set(&mut w, &data, c, 0);
+    let ammo = bow_in_set(&mut w, &data, c, 0);
     let mut f = Functions::new(&mut w);
     f.data = Some(&data);
     f.log.clear();
     f.with_flags(NO_EVENTS | NO_NEW_MARK, |f| f.destroy_made_ammo(c, 0));
-    assert_eq!(sent(&f.log, EVENT_UNEQUIP, c), 1);
+    assert_eq!(sent(&f.log, EVENT_UNEQUIP, c), 0);
+    assert_eq!(in_slot(f.world, c, SLOT_RANGEDAMMO, 0), None);
+    assert!(f.world.get(ammo).is_none());
 }
 
 fn equip_in_set(w: &mut World, data: &Tables, c: u32, item: u32, set: i32) -> bool {

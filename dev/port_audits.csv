@@ -671,6 +671,8 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00698850,CCObject::RaiseEnterOrExitEvent,failed,False,True,b6-1114-115233-26000,1.98,4.6
 0x00698960,CCObject::RunEventScript,changed,False,,b9-1114-142257-32464,0.78,1.9
 0x00698A50,CCObject::EventHandler,changed,True,,b7-1114-141136-32464,4.52,8.5
+0x00698CD0,CCObject::SetActive,same,False,,b4-1114-162750-32464,6.41,13.2
+0x00698E50,CCObject::SetSceneControlled,same,False,,b4-1114-162750-32464,0.41,1.2
 0x00699EB0,CCObject::SetFacingAngle,changed,False,,b7-1114-141136-32464,0.44,0.9
 0x00699FA0,CCObject::IsActive,failed,False,True,b6-1114-115233-26000,1.23,1.5
 0x00699FD0,CCObject::ForScript_SetPlot,changed,True,True,b4-1114-114510-26000,0.94,1.9
@@ -680,6 +682,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0069A6E0,CCObject::QueueAnimationRequest,changed,True,True,b2-1114-101422-26000,0.71,2.1
 0x0069A740,CCObject::QueueAnimationRequest,changed,False,True,b2-1114-101422-26000,0.69,1.8
 0x0069A7A0,CCObject::ApplyShownInRoomFlag,same,False,,b3-1114-153924-32464,0.35,1.3
+0x0069A950,CCObject::SetVisible,changed,True,,b4-1114-162750-32464,2.77,5.4
 0x0069B270,CCObject::RegisterEventListener,changed,False,,b7-1114-150831-32464,0.26,0.8
 0x0069B3D0,CCObject::Play,changed,True,True,b2-1114-101422-26000,2.35,5.8
 0x0069B640,CCObject::SetShownInRoom,changed,False,,b7-1114-150831-32464,0.3,0.7
@@ -687,6 +690,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0069D200,CCPlayer::CreateParty,changed,True,True,b2-1114-112250-26000,0.97,2.4
 0x0069D2B0,CCPlayer::ResetPlayTime,changed,False,,b7-1114-150831-32464,0.29,1.2
 0x0069D2E0,CCPlayer::GetControlledCreature,changed,False,,b9-1114-142257-32464,0.56,1.3
+0x0069D540,CCPlayer::SetControlled,changed,True,,b4-1114-162750-32464,2.38,4.7
 0x0069D910,CCPlayer::CreateHero,changed,True,,b7-1114-150831-32464,3.96,6.8
 0x0069DA70,CCPlayer::RaiseEntryEvents,changed,True,False,b2-1114-113941-26000,3.53,5.0
 0x0069DBB0,CCPlayer::LoadFromSavegame,changed,True,True,b2-1114-113941-26000,3.36,6.4
@@ -713,6 +717,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0069F030,CAppearance::IsCombatHumanoid,changed,True,False,b1-1114-102520-26000,2.05,3.7
 0x0069F140,CCCreature::InPartyByte,changed,False,,b8-1114-133547-29620,0.43,0.7
 0x0069F150,CCCreature::UpdateApproachTimeout,changed,True,True,b5-1114-102643-26000,0.49,1.5
+0x0069F180,CCCreature::SetModelLodLevel,same,False,,b4-1114-162750-32464,0.52,1.0
 0x0069F200,CCCreature::RefreshInputEffectGroups,changed,True,,b2-1114-142049-32464,2.21,4.4
 0x0069F330,ClampReach60,failed,False,True,b5-1114-115842-26000,1.13,2.9
 0x0069F460,CCCreature::ForScript_EndHeartbeat,same,False,,b3-1114-153924-32464,0.37,1.4
@@ -1166,6 +1171,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x007ACDF0,PartyTacticEntry::RefreshItem,changed,True,True,b1-1112-152258-22880,2.05,4.4
 0x007AD070,PartyTactics::RefreshAllItems,changed,True,True,b1-1112-152258-22880,0.55,2.2
 0x007AD0D0,PartyTactics::Of,changed,True,True,b1-1112-152258-22880,0.93,3.5
+0x007AD100,PartyTactics::HandleMessage_DirtyPresetMessage,changed,False,,b2-1114-162804-32464,0.35,1.1
 0x007AD120,PartyTactics::HandleMessage_SetBehaviourMessage,changed,False,True,b1-1112-152258-22880,2.36,5.4
 0x007AD170,PartyTactics::HandleMessage_RefreshTacticsDataMessage,failed,False,True,b3-1112-152709-22880,7.27,6.1
 0x007AD310,PartyTacticEntry::PartyTacticEntry,changed,False,True,b3-1112-151136-22880,2.12,3.1
@@ -1185,6 +1191,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x007AFBF0,PartyTactics::Load,changed,True,,b8-1114-161014-32464,2.02,3.7
 0x007AFE80,PartyTactics::ListCommands,changed,False,,b11-1114-141436-32464,0.58,1.5
 0x007B0040,PartyTactics::IsCommandValid,changed,True,,b11-1114-141436-32464,2.15,4.3
+0x007B0170,PartyTactics::HandleMessage_ValidateActionMessage,changed,True,,b2-1114-162804-32464,1.72,3.8
 0x007B0A80,PartyTactics::ListTargets,changed,False,,b11-1114-141436-32464,0.71,1.5
 0x007B1120,PartyTactics::PartyTactics,changed,False,,b11-1114-145940-32464,0.59,1.4
 0x007B1880,CharGen::ReleaseRims,changed,False,False,b2-1112-172229-48472,1.34,4.5
@@ -1258,6 +1265,11 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x007CB870,MeleeRing::MarkClaimMargin,changed,True,,b12-1114-161617-32464,1.29,2.9
 0x007CB920,MeleeRing::MarkMargin,changed,True,,b12-1114-161617-32464,1.09,2.5
 0x007CB9E0,MeleeRing::WidthInPlaces,changed,True,,b12-1114-161617-32464,1.68,3.6
+0x007CBA90,MeleeRing::StandPoint,changed,True,,b12-1114-164326-32464,1.81,5.0
+0x007CBBF0,MeleeRing::ClearBody,changed,False,,b12-1114-164326-32464,2.02,1.5
+0x007CBC50,MeleeRings::ClearBody,changed,False,,b12-1114-164326-32464,1.77,1.1
+0x007CBCA0,MeleeRings::BuildEdgeDistanceKeys,changed,False,,b12-1114-164326-32464,1.73,3.0
+0x007CBDD0,MeleeRing::Clear,changed,True,,b12-1114-164326-32464,1.27,2.9
 0x007CD350,Stub::ClearByte_0x84,changed,False,True,b1-1112-233108-10424,0.71,2.7
 0x007E67F0,CProjectile::PlaySurfaceHitSound,changed,False,,b8-1114-163553-32464,0.72,1.8
 0x007E6850,CProjectile::MarkForRemoval,changed,False,,b8-1114-163553-32464,0.56,1.5
