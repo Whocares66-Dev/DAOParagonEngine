@@ -6085,6 +6085,47 @@ fn a_corpse_with_loot_in_its_bag_keeps_its_weapon_style_through_an_unequip() {
     assert_eq!(f.weapon_style(c), 0);
 }
 
+/// `Equipment::Load` (0x00797F70) sets the saved active set (0x3F5A, 0x00797FA6) before it loads the items (0x00797FB0): with
+/// set 1 active, set 1's sword is worn and works the style out, and set 0's is kept stowed in its set.
+#[test]
+fn equipment_load_0x00797f70_sets_the_active_set_before_the_items() {
+    let data = Tables::new();
+    let (mut w, c) = rigged(&data);
+    w.get_mut(c).unwrap().state.insert(crate::world::WEAPON_SET, 1);
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    let saved = SavedItem {
+        resref: "sword".into(),
+        stack: 1,
+        ..SavedItem::default()
+    };
+    let stowed = restore_item(
+        &mut f,
+        c,
+        &saved,
+        Holding::Slot {
+            slot: SLOT_MAIN,
+            set: 0,
+        },
+    )
+    .unwrap();
+    assert_eq!(f.weapon_style(c), 0);
+    let worn = restore_item(
+        &mut f,
+        c,
+        &saved,
+        Holding::Slot {
+            slot: SLOT_MAIN,
+            set: 1,
+        },
+    )
+    .unwrap();
+    assert_eq!(f.weapon_style(c), 1);
+    let o = f.world.get(c).unwrap();
+    assert_eq!(o.equipped.get(&SLOT_MAIN), Some(&worn));
+    assert_eq!(o.weapon_sets.get(&(0, SLOT_MAIN)), Some(&stowed));
+}
+
 #[test]
 fn a_load_works_the_style_out_as_the_on_equip_of_the_active_sets_items() {
     // 0x00797F70: the active set first, then the items; the style is not saved (ITEMS.md, a9c9692).
