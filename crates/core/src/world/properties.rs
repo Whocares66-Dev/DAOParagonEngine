@@ -4063,6 +4063,80 @@ mod tests {
         assert_eq!(heroic_properties_saved(w.get(a).unwrap()), [(1, 7.0, 0.0)]);
     }
 
+    /// `CreatureProperties::CloneDefaultProperties` (0x00796170): a new creature holds a clone of every default property (one
+    /// per row of properties.gda, CALL 0x007961C3), each of its row's kind.
+    #[test]
+    fn clone_default_properties_0x00796170_gives_a_new_creature_every_row() {
+        let mut w = World::default();
+        let c = creature(&mut w);
+        w.property_rows = Some(Arc::new(rows()));
+        let mut ids = property_ids(&w);
+        ids.sort_unstable();
+        assert_eq!(ids, [1, 2, 3, 4, 5, 6, 7, 9, 10, 14, 15, 28]);
+        assert_eq!(property_kind(&w, 1), PROPERTY_TYPE_ATTRIBUTE);
+        assert_eq!(property_kind(&w, crate::combat::HEALTH), PROPERTY_TYPE_DEPLETABLE);
+        assert_eq!(property_kind(&w, 15), PROPERTY_TYPE_SIMPLE);
+        // The clone keeps its row's limits: a base set past Max totals Max.
+        let mut f = Functions::new(&mut w);
+        f.set_property(c, 15, BASE, 150.0);
+        assert_eq!(f.property(c, 15, TOTAL), Some(99.0));
+    }
+
+    /// `CreatureProperties::CloneDefaultProperties` (0x00796170): a cloned property nothing has set holds its default,
+    /// max(Min, 0) within Max, in its base, its total and a depletable's current.
+    #[test]
+    fn clone_default_properties_0x00796170_reads_each_unset_property_at_its_default() {
+        let mut rows = rows();
+        let attribute = |min, max| Row {
+            kind: Kind::Attribute,
+            min,
+            max,
+            link: 0,
+            regen: 0,
+            regen_combat: 0,
+        };
+        rows.insert(20, attribute(5.0, 3.0));
+        rows.insert(21, attribute(-5.0, 10.0));
+        rows.insert(22, attribute(4.0, 10.0));
+        let mut w = World::default();
+        let c = creature(&mut w);
+        w.property_rows = Some(Arc::new(rows));
+        assert_eq!(property(&w, c, 20, BASE), 3.0);
+        assert_eq!(property(&w, c, 21, BASE), 0.0);
+        assert_eq!(property(&w, c, 22, BASE), 4.0);
+        assert_eq!(property(&w, c, 22, TOTAL), 4.0);
+        // Health: Min 1, so its base, total and current are 1.
+        for kind in [BASE, TOTAL, CURRENT] {
+            assert_eq!(property(&w, c, crate::combat::HEALTH, kind), 1.0, "{kind}");
+        }
+    }
+
+    /// `CreatureProperties::CloneDefaultProperties` (0x00796170): an id with no default property is never cloned into the
+    /// vector, so it reads as the missing-property 0.0 whatever its kind.
+    #[test]
+    fn clone_default_properties_0x00796170_clones_nothing_for_an_id_with_no_row() {
+        let mut w = World::default();
+        let c = creature(&mut w);
+        w.property_rows = Some(Arc::new(rows()));
+        assert!(!property_ids(&w).contains(&NO_ROW));
+        for kind in [BASE, TOTAL, CURRENT, MODIFIER] {
+            assert_eq!(property(&w, c, NO_ROW, kind), MISSING_PROPERTY, "{kind}");
+        }
+    }
+
+    /// `CreatureProperties::CloneDefaultProperties` (0x00796170): each creature's properties are its own clones, so a set
+    /// on one leaves another's at its default.
+    #[test]
+    fn clone_default_properties_0x00796170_gives_each_creature_its_own_copy() {
+        let mut w = World::default();
+        let (a, b) = (creature(&mut w), creature(&mut w));
+        w.property_rows = Some(Arc::new(rows()));
+        let mut f = Functions::new(&mut w);
+        f.set_property(a, 1, BASE, 12.0);
+        assert_eq!(f.property(a, 1, BASE), Some(12.0));
+        assert_eq!(f.property(b, 1, BASE), Some(0.0));
+    }
+
     /// `CreatureProperties::Load` (0x00795E30): an own-list (0x3FDE) element whose index is within the own vector is read by
     /// its property's ReadFromSave (CALL 0x00795F23): its base, modifier and current as saved.
     #[test]
