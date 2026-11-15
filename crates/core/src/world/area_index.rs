@@ -792,6 +792,42 @@ mod tests {
         assert_eq!(t.members(5, 2), &[1]);
     }
 
+    /// `CCArea::GetTeamMapForType` (0x006863C0, lookup by the type at 0x006863F2): each object type has its own map, so
+    /// the same team number of two types is two teams.
+    #[test]
+    fn get_team_map_for_type_0x006863c0_keeps_one_map_per_type() {
+        let mut t = TeamMaps::default();
+        t.add(5, 2, 1);
+        t.add(6, 2, 2);
+        assert_eq!(t.members(5, 2), &[1]);
+        assert_eq!(t.members(6, 2), &[2]);
+        assert!(t.members(7, 2).is_empty());
+    }
+
+    /// 0x006863FB-0x0068646A: a type with no map gets a new empty one; a team read from it is empty, and an add fills it.
+    #[test]
+    fn get_team_map_for_type_0x006863fb_makes_an_empty_map_for_a_new_type() {
+        let mut t = TeamMaps::default();
+        assert!(t.members(5, 2).is_empty());
+        t.add(5, 2, 1);
+        assert_eq!(t.members(5, 2), &[1]);
+    }
+
+    /// 0x006863FB `JNZ 0x00686471`: a type's map, once made, is the one returned after; members added stay and add up in
+    /// order, and a removal finds them there.
+    #[test]
+    fn get_team_map_for_type_0x006863fb_returns_the_same_map_again() {
+        let mut t = TeamMaps::default();
+        t.add(5, 2, 1);
+        t.add(5, 3, 4);
+        t.add(5, 2, 2);
+        assert_eq!(t.members(5, 2), &[1, 2]);
+        assert_eq!(t.members(5, 3), &[4]);
+        t.remove(5, 2, 1);
+        assert_eq!(t.members(5, 2), &[2]);
+        assert_eq!(t.members(5, 3), &[4]);
+    }
+
     // An id is never handed out twice while the pool has a free one, and a full pool says so.
     #[test]
     fn id_pool_skips_taken_after_wrap_and_reports_full() {
