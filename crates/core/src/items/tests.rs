@@ -10867,6 +10867,74 @@ fn event_handler_0x00753b10_takes_the_last_one_out_and_queues_its_destroy() {
     assert!(w.get(item).is_none());
 }
 
+/// The item's event 0x10 (`CCItem::EventHandler` 0x00753B10): a stack of 0 is below 2 too (`CMP EAX, 0x1` / `JLE` at
+/// 0x00753B40): no stack of -1, but the slot 0x198 with 0, out of its holder and its destroy queued.
+#[test]
+fn event_handler_0x00753b10_a_stack_of_0_is_taken_out_and_its_destroy_queued() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let item = made(&mut w, 2);
+    w.get_mut(item).unwrap().item.as_mut().unwrap().stack = 0;
+    {
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&data);
+        f.put_in(c, item);
+        f.consume_one(item);
+    }
+    assert!(!w.get(c).unwrap().inventory.contains(&item));
+    let x = w.get(item).expect("not destroyed before its event");
+    assert_eq!(x.item.as_ref().unwrap().stack, 0, "the stack is not set below 0");
+    assert!(x.destroy_pending);
+}
+
+/// The item's event 0xB (`CCItem::EventHandler` 0x00753B10): an item not destroyable (+0x2BC clear, the `JZ` at 0x00753B7C)
+/// is not taken from its holder, and the base handler (0x00698A50) does not destroy it: it stays held, no
+/// INVENTORY_REMOVED raised.
+#[test]
+fn event_handler_0x00753b10_destroy_of_an_item_not_destroyable_leaves_it_held() {
+    let data = Tables::new();
+    let (mut w, _) = rigged(&data);
+    let c = w.hero();
+    let item = made(&mut w, 2);
+    {
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&data);
+        f.put_in(c, item);
+    }
+    w.get_mut(item).unwrap().state.insert("destroyable", 0);
+    w.take_due_events_for_test();
+    crate::world::destroy::queue(&mut w, item, 0.0);
+    w.destroy_due();
+    assert!(w.get(c).unwrap().inventory.contains(&item), "still held");
+    assert_eq!(w.get(item).unwrap().item.as_ref().unwrap().owner, c);
+    let removed = w
+        .take_due_for_test()
+        .into_iter()
+        .filter(|(_, e)| e.kind == EVENT_INVENTORY_REMOVED)
+        .count();
+    assert_eq!(removed, 0);
+}
+
+/// The item's event 0xB (`CCItem::EventHandler` 0x00753B10): a destroyable item with no possessor (`GetItemPossessorById`
+/// null, the `JZ` at 0x00753B92) gets no removal, and the base handler (0x00698A50) destroys it.
+#[test]
+fn event_handler_0x00753b10_destroy_of_an_unheld_item_removes_nothing_and_destroys_it() {
+    let data = Tables::new();
+    let (mut w, _) = rigged(&data);
+    let item = made(&mut w, 2);
+    w.take_due_events_for_test();
+    crate::world::destroy::queue(&mut w, item, 0.0);
+    w.destroy_due();
+    assert!(w.get(item).is_none(), "destroyed");
+    let removed = w
+        .take_due_for_test()
+        .into_iter()
+        .filter(|(_, e)| e.kind == EVENT_INVENTORY_REMOVED)
+        .count();
+    assert_eq!(removed, 0, "no holder to tell");
+}
+
 /// `CCItem::ReadEntryFields` (0x00753710) calls the empty slot +0x64 last: the item is the `.uti`'s with the entry's fields
 /// over it, nothing more.
 #[test]
