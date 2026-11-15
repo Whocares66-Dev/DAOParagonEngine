@@ -1817,6 +1817,33 @@ mod tests {
         ));
         assert!(place_covered_by_circle(Vec2::ZERO, 10.0, 0, at_bearing(4.5), f32::NAN));
     }
+
+    /// `PointInTriangle` (0x004EB070, CALL 0x007CB84E) counts the triangle's edges as inside (a product of exactly 0 passes,
+    /// 0x004EB0A3): (0, 5) lies on the spoke to vertex 0, the edge places 39 and 0 share, and both cover it with a circle of
+    /// no width, and by the triangle alone where a NaN width lets no edge meet. Place 1 does not hold it.
+    #[test]
+    fn place_covered_by_circle_a_point_on_an_edge_is_in_the_triangle() {
+        let on_spoke = Vec2::new(0.0, 5.0);
+        assert_eq!(vertex_direction(0.0) * 10.0, Vec2::new(0.0, 10.0));
+        for width in [0.0, f32::NAN] {
+            assert!(place_covered_by_circle(Vec2::ZERO, 10.0, 0, on_spoke, width));
+            assert!(place_covered_by_circle(Vec2::ZERO, 10.0, PLACES - 1, on_spoke, width));
+            assert!(!place_covered_by_circle(Vec2::ZERO, 10.0, 1, on_spoke, f32::NAN));
+        }
+    }
+
+    /// `BuildPlaces` (0x007CB400) stores each vertex as the ring's radius times its unit direction, and 0x007CB7BC and
+    /// 0x007CB7DE add the centre: a point 15 out at place 0's middle bearing is inside the triangle of a ring of radius 20
+    /// and beyond the chord of one of radius 10, where a circle of no width reaches nothing.
+    #[test]
+    fn place_covered_by_circle_the_triangle_reaches_as_far_as_the_radius() {
+        let out = at_bearing(4.5) * 3.0;
+        assert!(place_covered_by_circle(Vec2::ZERO, 20.0, 0, out, 0.0));
+        assert!(!place_covered_by_circle(Vec2::ZERO, 10.0, 0, out, 0.0));
+        let centre = Vec2::new(100.0, -50.0);
+        assert!(place_covered_by_circle(centre, 20.0, 0, centre + out, 0.0));
+        assert!(!place_covered_by_circle(centre, 10.0, 0, centre + out, 0.0));
+    }
     use crate::commands::CommandData;
     use crate::world::ObjectType;
 
