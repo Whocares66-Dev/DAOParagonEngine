@@ -929,7 +929,7 @@ mod tests {
     use crate::math::Vec3;
     use crate::vm::commands::{
         OPEN_PRIMARY_WORLD_MAP, SET_WORLD_MAP_LOCATION_STATUS, SET_WORLD_MAP_PLAYER_LOCATION, SET_WORLD_MAP_PRIMARY,
-        WORLD_MAP_COMPLETE_RANDOM_ENCOUNTER, WORLD_MAP_START_TRAVELLING,
+        SET_WORLD_MAP_SECONDARY, WORLD_MAP_COMPLETE_RANDOM_ENCOUNTER, WORLD_MAP_START_TRAVELLING,
     };
     /// `WM_GUI_STATUS_USE`: the world map's GUI status 2, travel by clicking a pin.
     const WM_GUI_STATUS_USE: i32 = 2;
@@ -1831,6 +1831,118 @@ mod tests {
         let (mut w, map, ..) = world();
         let stack = set_primary(&mut w, vec![Value::Int(9), Value::Object(map)]).unwrap();
         assert_eq!(stack, [Value::Int(9)]);
+    }
+
+    /// Runs `SetWorldMapSecondary` over `cells`, given bottom first (the last is the one popped), and gives the stack the
+    /// script leaves, or its error.
+    fn set_secondary(w: &mut World, cells: Vec<Value>) -> Result<Vec<Value>, String> {
+        let mut ops: Vec<Op> = cells.into_iter().map(Op::Const).collect();
+        ops.push(Op::Action {
+            command: SET_WORLD_MAP_SECONDARY,
+            args: 1,
+        });
+        ops.push(Op::Retn);
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut f = Functions::new(w);
+        let mut m = Machine::default();
+        m.run(&script, &mut f).map_err(|e| format!("{e:?}"))?;
+        Ok(m.stack().to_vec())
+    }
+
+    /// 0x00664F90: a cell that is no object fails the script (-639 at 0x00664FA4) and the secondary map is not touched.
+    #[test]
+    fn set_world_map_secondary_0x00664f90_fails_on_a_cell_that_is_no_object() {
+        let (mut w, map, ..) = world();
+        w.interface.world_map.secondary = map;
+        for cell in [Value::Int(map as i32), Value::String("wm_wow".into())] {
+            assert!(set_secondary(&mut w, vec![cell.clone()]).is_err(), "{cell:?}");
+            assert_eq!(w.interface.world_map.secondary, map, "{cell:?}");
+        }
+    }
+
+    /// 0x00664F90: with no module GetWorldMap 0x005D57E0 gives null (JZ 0x00664FBA): the object is popped, the command
+    /// succeeds, and neither the secondary nor the player pins change.
+    #[test]
+    fn set_world_map_secondary_0x00664f90_does_nothing_without_a_module() {
+        let (mut w, map, camp, _, other, _) = two_maps();
+        w.interface.world_map.secondary = other;
+        w.interface.world_map.maps.get_mut(&map).unwrap().player = camp;
+        let module = w.module();
+        w.destroy(module);
+        let stack = set_secondary(&mut w, vec![Value::Object(map)]).expect("no module is no error");
+        assert!(stack.is_empty(), "the object is popped");
+        assert_eq!(w.interface.world_map.secondary, other);
+        assert_eq!(w.interface.world_map.maps[&map].player, camp);
+        assert!(set_secondary(&mut w, vec![Value::Object(OBJECT_INVALID)]).is_ok());
+        assert_eq!(w.interface.world_map.secondary, other);
+    }
+
+    /// 0x00664F90 → 0x00700DB0: with a module a map becomes the secondary (the setter at +0x54 of WorldMap +0x78); the
+    /// primary is not touched; success returns 0 with nothing pushed.
+    #[test]
+    fn set_world_map_secondary_0x00664f90_sets_a_map_as_the_secondary() {
+        let (mut w, map, _, _, other, _) = two_maps();
+        w.interface.world_map.primary = other;
+        let stack = set_secondary(&mut w, vec![Value::Int(9), Value::Object(map)]).unwrap();
+        assert_eq!(stack, [Value::Int(9)]);
+        assert_eq!(w.interface.world_map.secondary, map);
+        assert_eq!(w.interface.world_map.primary, other);
+        assert!(set_secondary(&mut w, vec![Value::Object(other)]).is_ok());
+        assert_eq!(w.interface.world_map.secondary, other);
+    }
+
+    /// 0x00700DB0: -1 sets null (0x00700DEE), and an id that is no map (a pin, the module) makes GetMapObjectById
+    /// 0x005D5A00 give null: the secondary is cleared, not kept.
+    #[test]
+    fn set_world_map_secondary_0x00664f90_clears_the_secondary_for_an_id_that_is_no_map() {
+        let (mut w, map, camp, ..) = world();
+        for id in [camp, w.module(), OBJECT_INVALID] {
+            w.interface.world_map.secondary = map;
+            assert!(set_secondary(&mut w, vec![Value::Object(id)]).is_ok(), "{id}");
+            assert_eq!(w.interface.world_map.secondary, OBJECT_INVALID, "{id}");
+        }
+    }
+
+    /// 0x00700DB0 → RefreshPlayerPins 0x00700A90 (0x00700DDC): on the new secondary, the pin whose area is the current
+    /// area's tag becomes the player's pin.
+    #[test]
+    fn set_world_map_secondary_0x00664f90_refreshes_the_player_pins() {
+        let (mut w, map, camp, lothering, other, _) = two_maps();
+        let area = w.add(
+            ObjectType::Area,
+            "lot100ar_lothering",
+            "lot100ar_lothering",
+            w.module(),
+            Vec3::ZERO,
+        );
+        let hero = w.hero();
+        w.get_mut(hero).unwrap().area = area;
+        w.interface.world_map.primary = other;
+        w.interface.world_map.maps.get_mut(&map).unwrap().player = camp;
+        assert!(set_secondary(&mut w, vec![Value::Object(map)]).is_ok());
+        assert_eq!(w.interface.world_map.maps[&map].player, lothering);
+    }
+
+    /// 0x00700DB0: the -1 path refreshes too (0x00700DF4): with the secondary cleared, the primary's player pin is still
+    /// refreshed.
+    #[test]
+    fn set_world_map_secondary_0x00664f90_refreshes_the_pins_when_cleared() {
+        let (mut w, map, camp, lothering) = world();
+        let area = w.add(
+            ObjectType::Area,
+            "lot100ar_lothering",
+            "lot100ar_lothering",
+            w.module(),
+            Vec3::ZERO,
+        );
+        let hero = w.hero();
+        w.get_mut(hero).unwrap().area = area;
+        w.interface.world_map.primary = map;
+        w.interface.world_map.secondary = map;
+        w.interface.world_map.maps.get_mut(&map).unwrap().player = camp;
+        assert!(set_secondary(&mut w, vec![Value::Object(OBJECT_INVALID)]).is_ok());
+        assert_eq!(w.interface.world_map.secondary, OBJECT_INVALID);
+        assert_eq!(w.interface.world_map.maps[&map].player, lothering);
     }
 
     /// Runs `SetWorldMapGuiStatus` over `cells`, given bottom first (the last is the one popped), and gives the stack the
