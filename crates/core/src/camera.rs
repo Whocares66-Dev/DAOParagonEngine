@@ -5065,8 +5065,10 @@ mod tests {
         assert!(fade.above);
         assert_eq!(fade.value, 0.4);
 
-        let mut fade = RoofFade::default();
-        fade.value = 0.4;
+        let mut fade = RoofFade {
+            value: 0.4,
+            ..RoofFade::default()
+        };
         fade.follow(false, false, 0.1);
         assert!(!fade.above);
         assert_eq!(fade.value, 0.4);
