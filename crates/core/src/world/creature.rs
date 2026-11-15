@@ -1564,11 +1564,15 @@ pub fn holder_emits(world: &crate::world::World, holder: Option<u32>) -> bool {
 /// (`CCObject::SetShownInRoom` 0x0069B640, which applies it to the effect visuals' emit bit, `ApplyShownInRoomFlag` 0x0069A7A0),
 /// and a creature turned on stores the throttle's wake-up value (+0xD00, 0x00AE2E00 = -1.0). Answers whether it was turned on, for
 /// the host to wake the throttle ([`crate::creature_throttle::UpdateThrottle::wake`]).
+///
+/// The same slot of a placeable is `CCPlaceable::SetShownInRoom` (0x0074BDC0): the byte is written (0x0074BDC4) and applied
+/// (`ApplyShownInRoomFlag`, CALL at 0x0074BDCA) with no test of the old value, which ends as the guarded write does, the apply
+/// only setting or clearing flags; it stores no wake-up value, so nothing but a creature answers turned on.
 pub fn set_shown_in_room(world: &mut crate::world::World, creature: u32, shown: bool) -> bool {
     match world.get_mut(creature) {
         Some(o) if o.shown_in_room != shown => {
             o.shown_in_room = shown;
-            shown
+            shown && o.kind == ObjectType::Creature
         }
         _ => false,
     }
@@ -9163,5 +9167,59 @@ mod shown_in_its_room_tests {
             assert_eq!(shown_in_its_room(&world, &rooms, creature), shown);
             assert_eq!(holder_emits(&world, Some(creature)), shown);
         }
+    }
+
+    /// `CCPlaceable::SetShownInRoom` (0x0074BDC0): the value given is stored in +0x23C (`MOV byte ptr [ECX + 0x23c], AL` at
+    /// 0x0074BDC4), on or off, whatever the byte held before.
+    #[test]
+    fn ccplaceable_set_shown_in_room_0x0074bdc0_stores_the_value_given() {
+        let (mut world, _, placeable) = creature_and_placeable();
+        for shown in [true, false, false, true, true, false] {
+            set_shown_in_room(&mut world, placeable, shown);
+            assert_eq!(world.get(placeable).unwrap().shown_in_room, shown, "set {shown}");
+        }
+    }
+
+    /// `CCPlaceable::SetShownInRoom` (0x0074BDC0): unlike `CCCreature::SetShownInRoom` (0x006A0EA0, the store to +0xD00 at
+    /// 0x006A0EC0), a placeable turned on stores no throttle wake-up value, so the caller is told of no wake. A creature
+    /// turned on is.
+    #[test]
+    fn ccplaceable_set_shown_in_room_0x0074bdc0_a_placeable_turned_on_wakes_nothing() {
+        let (mut world, creature, placeable) = creature_and_placeable();
+        assert!(!set_shown_in_room(&mut world, placeable, true));
+        assert!(world.get(placeable).unwrap().shown_in_room);
+        assert!(set_shown_in_room(&mut world, creature, true));
+    }
+
+    /// `CCPlaceable::SetShownInRoom` (0x0074BDC0) does not compare the old value: it writes and applies again, and the apply
+    /// (0x0069A7A0) only sets or clears flags, so the same value twice leaves the flag and the emitting as one setting does.
+    #[test]
+    fn ccplaceable_set_shown_in_room_0x0074bdc0_the_same_value_again_ends_the_same() {
+        let (mut world, _, placeable) = creature_and_placeable();
+        for shown in [true, false] {
+            set_shown_in_room(&mut world, placeable, shown);
+            set_shown_in_room(&mut world, placeable, shown);
+            assert_eq!(world.get(placeable).unwrap().shown_in_room, shown);
+            assert!(holder_emits(&world, Some(placeable)), "set {shown} twice");
+        }
+    }
+
+    /// `CCPlaceable::SetShownInRoom` (0x0074BDC0) applies the flag (CALL 0x0069A7A0 at 0x0074BDCA): a cut's suspension and
+    /// release (`SuspendForCutscene` 0x0067C980 with 1, `ResumeAfterCutscene` 0x0067CAD0) turn a placeable on through slot
+    /// +0x134, and its effects emit; the placeable is not filed for a throttle's wake.
+    #[test]
+    fn ccplaceable_set_shown_in_room_0x0074bdc0_a_cut_shows_a_placeable_and_its_effects_emit() {
+        let (mut world, _, placeable) = creature_and_placeable();
+        let area = world.get(placeable).unwrap().area;
+        world.shown_on.clear();
+        crate::suspend_for_cutscene(&mut world, area, true);
+        assert!(world.get(placeable).unwrap().shown_in_room);
+        assert!(holder_emits(&world, Some(placeable)));
+        assert!(!world.shown_on.contains(&placeable));
+        set_shown_in_room(&mut world, placeable, false);
+        crate::resume_after_cutscene(&mut world, area);
+        assert!(world.get(placeable).unwrap().shown_in_room);
+        assert!(holder_emits(&world, Some(placeable)));
+        assert!(!world.shown_on.contains(&placeable));
     }
 }
