@@ -1067,4 +1067,75 @@ mod tests {
             assert!(!stack.contains(&Value::Int(300)));
         }
     }
+
+    fn priced_store() -> Scene {
+        scene(stock_of(&[], |d| {
+            d.gold = 500;
+            d.max_buy_price = 300;
+        }))
+    }
+
+    #[test]
+    fn set_store_max_buy_price_writes_the_int_as_given_and_nothing_else() {
+        for v in [1000, 0, -1, -50] {
+            let mut s = priced_store();
+            let store = s.store;
+            let (result, _) = run(
+                &mut s.world,
+                SET_STORE_MAX_BUY_PRICE,
+                2,
+                &[Value::Int(v), Value::Object(store)],
+            );
+            assert!(result.is_ok());
+            let d = data(&s.world, store).unwrap();
+            assert_eq!((d.max_buy_price, d.gold, d.markup, d.markdown), (v, 500, 150, 25));
+        }
+    }
+
+    #[test]
+    fn set_store_max_buy_price_on_a_non_store_or_no_object_changes_nothing() {
+        let mut s = priced_store();
+        let hero = s.hero;
+        for o in [hero, OBJECT_INVALID, 987_654] {
+            let (result, stack) = run(
+                &mut s.world,
+                SET_STORE_MAX_BUY_PRICE,
+                2,
+                &[Value::Int(9), Value::Object(o)],
+            );
+            assert!(result.is_ok());
+            assert!(stack.is_empty(), "both arguments consumed");
+            assert_eq!(data(&s.world, s.store).unwrap().max_buy_price, 300);
+        }
+    }
+
+    #[test]
+    fn set_store_max_buy_price_with_a_failed_pop_fails_and_sets_nothing() {
+        let mut s = priced_store();
+        let store = s.store;
+        // The object pop fails (an int on top), and the int pop fails (nothing, or a string, under the store).
+        for cells in [
+            vec![Value::Int(9), Value::Int(9)],
+            vec![Value::Object(store)],
+            vec![Value::String("x".into()), Value::Object(store)],
+        ] {
+            let (result, _) = run(&mut s.world, SET_STORE_MAX_BUY_PRICE, 2, &cells);
+            assert!(result.is_err());
+            assert_eq!(data(&s.world, store).unwrap().max_buy_price, 300);
+        }
+    }
+
+    #[test]
+    fn set_store_max_buy_price_pushes_nothing() {
+        let mut s = priced_store();
+        let store = s.store;
+        let (result, stack) = run(
+            &mut s.world,
+            SET_STORE_MAX_BUY_PRICE,
+            2,
+            &[Value::Int(77), Value::Int(9), Value::Object(store)],
+        );
+        assert!(result.is_ok());
+        assert_eq!(stack, [Value::Int(77)]);
+    }
 }
