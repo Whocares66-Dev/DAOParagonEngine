@@ -4665,6 +4665,31 @@ mod get_local_location_tests {
         assert_eq!(held(&w, &v), Some(Location::empty()));
     }
 
+    /// `FindOrCreateVariable(key, 5, create)` (PUSH 0x5 at 0x00703EC1): only the location variable of the name is found
+    /// or written. An int, a string and a resource of the same name are other variables and keep their values; where the
+    /// templates declare the names, an int of the name does not make it a declared location.
+    #[test]
+    fn set_local_location_0x00703eb0_writes_the_location_variable_only() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        let x = w.get_mut(c).unwrap();
+        x.locals.ints.insert("SPOT".to_owned(), 7);
+        x.locals.strings.insert("SPOT".to_owned(), "text".to_owned());
+        x.locals.resources.insert("SPOT".to_owned(), "r".to_owned());
+        let l = handle(&mut w, stored(area));
+        set_local_location(&mut w, c, "SPOT", l.clone(), Some(&Declared));
+        assert!(
+            !w.get(c).unwrap().locals.locations.contains_key("SPOT"),
+            "no location declared"
+        );
+        set_local_location(&mut w, c, "SPOT", l, None);
+        let x = w.get(c).unwrap();
+        assert_eq!(x.locals.locations.get("SPOT"), Some(&stored(area)));
+        assert_eq!(x.locals.ints.get("SPOT"), Some(&7));
+        assert_eq!(x.locals.strings.get("SPOT").map(String::as_str), Some("text"));
+        assert_eq!(x.locals.resources.get("SPOT").map(String::as_str), Some("r"));
+    }
+
     /// 0x00656E56: the party, a world map and a pin have no table (slot 0x18 null): nothing is written, and GetLocalLocation
     /// on them stays the null location.
     #[test]
