@@ -4201,6 +4201,115 @@ fn set_effects_active_0x006a0f10_takes_off_and_applies_the_creatures_and_its_ite
     );
 }
 
+/// A creature wearing items in slots 1 and 4 (2 and 3 empty), each with a visual effect of its own (ids 1 and 2).
+fn wearing_two(world: &mut World) -> (u32, u32, u32) {
+    let c = creature(world, "");
+    let area = world.get(c).unwrap().area;
+    let a = world.add(ObjectType::Item, "a", "a", area, Vec3::ZERO);
+    let b = world.add(ObjectType::Item, "b", "b", area, Vec3::ZERO);
+    world.get_mut(c).unwrap().equipped.extend([(4, b), (1, a)]);
+    hold_visual(world, a, 1);
+    hold_visual(world, b, 2);
+    world.applied_visuals.clear();
+    (c, a, b)
+}
+
+/// `CCCreature::SetEquippedItemsEffectsActive` (0x006A00D0) with `active` true: each equipped item's holder gets slot 0x14 with 0
+/// (`ApplyAllEffects` 0x007A17D0, 0x006A0116), in slot order; the empty slots between are skipped (JZ at 0x006A0109).
+#[test]
+fn set_equipped_items_effects_active_true_applies_each_equipped_items_effects() {
+    let mut world = World::default();
+    let (c, a, b) = wearing_two(&mut world);
+    super::set_equipped_items_effects_active(&mut Functions::new(&mut world), c, false);
+    world.applied_visuals.clear();
+    super::set_equipped_items_effects_active(&mut Functions::new(&mut world), c, true);
+    assert!(!stopped(&world, a) && !stopped(&world, b));
+    assert_eq!(
+        world.applied_visuals,
+        [(a, 1, 77), (b, 2, 77)],
+        "slot 1's item, then slot 4's"
+    );
+}
+
+/// With `active` false each equipped item's holder gets slot 0x18 (`RemoveAllEffects` 0x007A1710, 0x006A014E): the handlers run
+/// (the visuals stop) and the effects stay held.
+#[test]
+fn set_equipped_items_effects_active_false_removes_and_keeps_each_items_effects() {
+    let mut world = World::default();
+    let (c, a, b) = wearing_two(&mut world);
+    super::set_equipped_items_effects_active(&mut Functions::new(&mut world), c, false);
+    assert!(stopped(&world, a) && stopped(&world, b), "the remove handlers ran");
+    for item in [a, b] {
+        assert_eq!(world.get(item).unwrap().effects.len(), 1, "the effect is kept");
+    }
+}
+
+/// Only the active set is walked: the equipment's count and items are its +0x24 location's (`Equipment::GetItemCount` 0x00797100,
+/// `Equipment::GetItemAt` 0x00797C00), so a weapon of a set not active keeps its effects running.
+#[test]
+fn set_equipped_items_effects_active_leaves_the_weapon_sets_not_active() {
+    let mut world = World::default();
+    let (c, _, _) = wearing_two(&mut world);
+    let area = world.get(c).unwrap().area;
+    let spare = world.add(ObjectType::Item, "s", "s", area, Vec3::ZERO);
+    world.get_mut(c).unwrap().weapon_sets.insert((1, 0), spare);
+    hold_visual(&mut world, spare, 3);
+    super::set_equipped_items_effects_active(&mut Functions::new(&mut world), c, false);
+    assert!(!stopped(&world, spare));
+    super::request_equipped_items_effects_active(&mut world, c, false);
+    assert!(!world.effects_requests.iter().any(|&(o, _)| o == spare));
+}
+
+/// The creature's own holder is not touched (no call through its +0x70, unlike `SetEffectsActive` 0x006A0F10).
+#[test]
+fn set_equipped_items_effects_active_leaves_the_creatures_own_effects() {
+    let mut world = World::default();
+    let (c, _, _) = wearing_two(&mut world);
+    hold_visual(&mut world, c, 4);
+    super::set_equipped_items_effects_active(&mut Functions::new(&mut world), c, false);
+    assert!(!stopped(&world, c));
+    super::request_equipped_items_effects_active(&mut world, c, false);
+    assert!(!world.effects_requests.iter().any(|&(o, _)| o == c));
+}
+
+/// A creature with nothing equipped: a count of 0 leaves at once (0x006A00F4, 0x006A0127).
+#[test]
+fn set_equipped_items_effects_active_with_nothing_equipped_does_nothing() {
+    let mut world = World::default();
+    let c = creature(&mut world, "");
+    hold_visual(&mut world, c, 1);
+    world.applied_visuals.clear();
+    for active in [false, true] {
+        super::set_equipped_items_effects_active(&mut Functions::new(&mut world), c, active);
+        super::request_equipped_items_effects_active(&mut world, c, active);
+    }
+    assert!(world.effects_requests.is_empty());
+    assert!(world.applied_visuals.is_empty());
+    assert!(!stopped(&world, c));
+}
+
+/// The host's form asks the same of each item, in slot order: `Remove` (slot 0x18) on a hide, `Apply` (slot 0x14) on a show, and
+/// done it does what the direct call does.
+#[test]
+fn request_equipped_items_effects_active_asks_each_items_holder_in_slot_order() {
+    let mut world = World::default();
+    let (c, a, b) = wearing_two(&mut world);
+    super::request_equipped_items_effects_active(&mut world, c, false);
+    assert_eq!(
+        world.effects_requests,
+        [(a, HolderEffects::Remove), (b, HolderEffects::Remove)]
+    );
+    drain(&mut world);
+    assert!(stopped(&world, a) && stopped(&world, b));
+    super::request_equipped_items_effects_active(&mut world, c, true);
+    assert_eq!(
+        world.effects_requests,
+        [(a, HolderEffects::Apply), (b, HolderEffects::Apply)]
+    );
+    drain(&mut world);
+    assert!(!stopped(&world, a) && !stopped(&world, b));
+}
+
 /// The requests are done in the order asked: a hide and a show asked together leave the effects shown.
 #[test]
 fn effect_requests_are_done_in_the_order_asked() {
