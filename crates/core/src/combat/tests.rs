@@ -3807,6 +3807,118 @@ fn update_threat_table_pushes_nothing() {
     assert!(call(&mut w, c, UPDATE_THREAT_TABLE, &[O(p), O(a), F(1.0)]).is_empty());
 }
 
+/// A creature with the table [(a, 5), (b, 4), (d, 3)], set as UpdateThreatTable leaves it, and the creatures a, b, d.
+fn three_threats(w: &mut World) -> (u32, u32, u32, u32) {
+    let c = creature(w);
+    let a = w.add(ObjectType::Creature, "a", "a", w.module(), Vec3::ZERO);
+    let b = w.add(ObjectType::Creature, "b", "b", w.module(), Vec3::ZERO);
+    let d = w.add(ObjectType::Creature, "d", "d", w.module(), Vec3::ZERO);
+    for (enemy, change) in [(a, 5.0), (b, 4.0), (d, 3.0)] {
+        call(w, c, UPDATE_THREAT_TABLE, &[O(c), O(enemy), F(change)]);
+    }
+    (c, a, b, d)
+}
+
+/// ClearEnemyThreat (0x00659F80) pops the creature (0x00659F95), then the enemy (0x00659FBC): the creature's table loses
+/// the enemy's entry, and the enemy's own table is not touched.
+#[test]
+fn clear_enemy_threat_pops_the_creature_then_the_enemy() {
+    let mut w = World::default();
+    let (c, a, b, d) = three_threats(&mut w);
+    call(&mut w, c, UPDATE_THREAT_TABLE, &[O(b), O(c), F(1.0)]);
+    call(&mut w, c, CLEAR_ENEMY_THREAT, &[O(c), O(b)]);
+    assert_eq!(w.get(c).unwrap().creature.threat, [(a, 5.0, 0.0), (d, 3.0, 0.0)]);
+    assert_eq!(w.get(b).unwrap().creature.threat, [(c, 1.0, 0.0)]);
+}
+
+/// A failed pop (0x00659F9C, 0x00659FC3) answers -639 (0x00659F9E): the script fails and the table is kept.
+#[test]
+fn clear_enemy_threat_with_a_failed_pop_aborts_and_changes_nothing() {
+    let mut w = World::default();
+    let (c, a, b, d) = three_threats(&mut w);
+    let before = w.get(c).unwrap().creature.threat.clone();
+    for args in [vec![O(c), I(1)], vec![I(1), O(a)]] {
+        let mut ops: Vec<Op> = args.iter().rev().cloned().map(Op::Const).collect();
+        ops.push(Op::Action {
+            command: CLEAR_ENEMY_THREAT,
+            args: 2,
+        });
+        ops.push(Op::Retn);
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        machine.caller = c;
+        assert!(machine.run(&script, &mut Functions::new(&mut w)).is_err());
+        assert_eq!(w.get(c).unwrap().creature.threat, before);
+    }
+    assert_eq!(before, [(a, 5.0, 0.0), (b, 4.0, 0.0), (d, 3.0, 0.0)]);
+}
+
+/// `ThreatTable::RemoveAt` (0x00741840) erases the one entry and keeps the rest in their order, with no sort after; the
+/// first entry erased leaves the second first.
+#[test]
+fn clear_enemy_threat_erases_the_entry_and_keeps_the_order() {
+    let mut w = World::default();
+    let (c, a, b, d) = three_threats(&mut w);
+    call(&mut w, c, CLEAR_ENEMY_THREAT, &[O(c), O(a)]);
+    assert_eq!(w.get(c).unwrap().creature.threat, [(b, 4.0, 0.0), (d, 3.0, 0.0)]);
+    assert_eq!(call(&mut w, c, GET_THREAT_ENEMY, &[O(c), I(0)]), [O(b)]);
+    assert_eq!(call(&mut w, c, GET_THREAT_VALUE_BY_OBJECT_ID, &[O(c), O(a)]), [F(0.0)]);
+}
+
+/// FindEntryIndex (0x00740D70) answers -1 for an enemy with no entry, and nothing is erased (0x00741910).
+#[test]
+fn clear_enemy_threat_of_an_enemy_with_no_entry_changes_nothing() {
+    let mut w = World::default();
+    let (c, a, b, d) = three_threats(&mut w);
+    let e = w.add(ObjectType::Creature, "e", "e", w.module(), Vec3::ZERO);
+    call(&mut w, c, CLEAR_ENEMY_THREAT, &[O(c), O(e)]);
+    call(&mut w, c, CLEAR_ENEMY_THREAT, &[O(c), O(OBJECT_INVALID)]);
+    assert_eq!(
+        w.get(c).unwrap().creature.threat,
+        [(a, 5.0, 0.0), (b, 4.0, 0.0), (d, 3.0, 0.0)]
+    );
+}
+
+/// An entry for OBJECT_INVALID, which UpdateThreatTable makes unchecked, is found and erased like any other.
+#[test]
+fn clear_enemy_threat_erases_an_invalid_enemys_entry() {
+    let mut w = World::default();
+    let (c, a, b, d) = three_threats(&mut w);
+    call(&mut w, c, UPDATE_THREAT_TABLE, &[O(c), O(OBJECT_INVALID), F(1.0)]);
+    call(&mut w, c, CLEAR_ENEMY_THREAT, &[O(c), O(OBJECT_INVALID)]);
+    assert_eq!(
+        w.get(c).unwrap().creature.threat,
+        [(a, 5.0, 0.0), (b, 4.0, 0.0), (d, 3.0, 0.0)]
+    );
+}
+
+/// `GetCreatureById` (0x005D58C0 at 0x00659FCF) finds no creature for a placeable or no object: nothing is erased
+/// (0x00659FD6) and the command still succeeds (0x00659FEB).
+#[test]
+fn clear_enemy_threat_on_anything_not_a_creature_changes_nothing() {
+    let mut w = World::default();
+    let (c, a, b, d) = three_threats(&mut w);
+    let p = w.add(ObjectType::Placeable, "p", "p", w.module(), Vec3::ZERO);
+    w.get_mut(p).unwrap().creature.threat = vec![(a, 1.0, 0.0)];
+    assert!(call(&mut w, c, CLEAR_ENEMY_THREAT, &[O(p), O(a)]).is_empty());
+    assert_eq!(w.get(p).unwrap().creature.threat, [(a, 1.0, 0.0)]);
+    assert!(call(&mut w, c, CLEAR_ENEMY_THREAT, &[O(OBJECT_INVALID), O(a)]).is_empty());
+    assert_eq!(
+        w.get(c).unwrap().creature.threat,
+        [(a, 5.0, 0.0), (b, 4.0, 0.0), (d, 3.0, 0.0)]
+    );
+}
+
+/// The handler pushes nothing (it returns 0 at 0x00659FEB with no StackPush), whether or not the creature is found.
+#[test]
+fn clear_enemy_threat_pushes_nothing() {
+    let mut w = World::default();
+    let (c, a, _, _) = three_threats(&mut w);
+    let p = w.add(ObjectType::Placeable, "p", "p", w.module(), Vec3::ZERO);
+    assert!(call(&mut w, c, CLEAR_ENEMY_THREAT, &[O(c), O(a)]).is_empty());
+    assert!(call(&mut w, c, CLEAR_ENEMY_THREAT, &[O(p), O(a)]).is_empty());
+}
+
 #[test]
 fn tactics_counted_from_one_presets_loaded() {
     let mut w = World::default();
