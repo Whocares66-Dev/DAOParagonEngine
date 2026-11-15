@@ -3762,10 +3762,8 @@ fn mana_world(with_mana: bool) -> (World, u32) {
     if with_mana {
         rows.insert(MANA_STAMINA, row(Kind::Depletable));
     }
-    let mut w = World {
-        property_rows: Some(Arc::new(rows)),
-        ..Default::default()
-    };
+    let mut w = World::default();
+    w.property_rows = Some(Arc::new(rows));
     let c = creature(&mut w);
     Functions::new(&mut w).set_property(c, MANA_STAMINA, crate::world::properties::BASE, 30.0);
     (w, c)
