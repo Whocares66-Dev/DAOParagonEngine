@@ -139,20 +139,42 @@ pub struct EntryRow {
 /// `GameModePartyPicker::ReadEntryRows` (0x00767830), for one entry: the row of the picker table (the module's, `GetPartyPicker`
 /// 0x0062EE20, found by name) whose Tag ([`ENTRY_TAG_COLUMN`]) is the entry creature's tag (+0xB8; empty where the entry's id
 /// is no creature, 0x00767990), compared as wide strings, so in its case (`std::operator==` 0x004C0DE0). The rows are walked
-/// by index from 0 (`tags`, each row's Tag string, none where the row has none) and the first equal one is taken; with none
-/// equal, row 0 (EBP left at 0, 0x00767987). The four columns are then read from that row by index (`int`, the table's
-/// slot +0x48 of row index and column hash, none where it fails). A read that fails writes nothing, so the entry takes the
-/// value the last read left in the one stack slot all four share (0x007679EF to 0x00767A4F).
+/// by index from 0 to the table's row count (slot +0x14; `tags`, each row's Tag string as slot +0x40 writes it, none where
+/// it writes nothing) and the first equal one is taken; with none equal, row 0 (EBP left at 0, 0x00767987). The string the
+/// rows are read into is one for the entry, made empty (0x0076795B): a row whose read writes nothing is compared as the
+/// string the row before it left. The four columns are then read from that row by index (`int`, the table's slot +0x48 of
+/// row index and column hash, none where it writes nothing). A read that writes nothing leaves the one stack slot all four
+/// share ([ESP+0x14], 0x007679EF to 0x00767A4F) as the read before it left it, and the entry takes that.
 ///
-/// Left: a failed first read. It leaves the value of the read before it, the previous entry's last column or, for the first
-/// entry, a slot nothing wrote; here it starts at 0. Every row of partypicker.gda has the four columns.
-pub fn read_entry_rows(
+/// The table is the one of the module's name (`table`, the world's `party_picker_table`), which `find` answers as its
+/// `tags` and `int` (`GdaStore::FindTableByName` 0x004E0590 at 0x007678D5). The exe does this for every entry of the
+/// picker's list (+0x8C, 0x34 each) in one call, and for none where no table has the name (0x007678DE): none here, and the
+/// caller, which asks for each entry it poses, leaves the entry as it is.
+///
+/// Left: a first read that writes nothing. The slot is not set before it, so it holds the previous entry's last column or,
+/// for the first entry, whatever the stack had; here it starts at 0. Every row of partypicker.gda has the four columns as
+/// ints, and no shipped module names another table (dev/ledger_notes.csv, 0x00767830).
+pub fn read_entry_rows<T, I>(
+    table: &str,
     tag: Option<&str>,
-    tags: impl IntoIterator<Item = Option<String>>,
-    int: impl Fn(usize, u32) -> Option<i32>,
-) -> EntryRow {
+    find: impl FnOnce(&str) -> Option<(T, I)>,
+) -> Option<EntryRow>
+where
+    T: IntoIterator<Item = Option<String>>,
+    I: Fn(usize, u32) -> Option<i32>,
+{
+    let (tags, int) = find(table)?;
     let tag = tag.unwrap_or("");
-    let row = tags.into_iter().position(|t| t.as_deref() == Some(tag)).unwrap_or(0);
+    let mut text = String::new();
+    let row = tags
+        .into_iter()
+        .position(|read| {
+            if let Some(read) = read {
+                text = read;
+            }
+            text == tag
+        })
+        .unwrap_or(0);
     let mut last = 0;
     let mut read = |column| {
         if let Some(v) = int(row, column) {
@@ -160,12 +182,12 @@ pub fn read_entry_rows(
         }
         last
     };
-    EntryRow {
+    Some(EntryRow {
         add_animation: read(ENTRY_ADD_ANIMATION_COLUMN),
         remove_animation: read(ENTRY_REMOVE_ANIMATION_COLUMN),
         add_sound: read(ENTRY_ADD_SOUND_COLUMN),
         remove_sound: read(ENTRY_REMOVE_SOUND_COLUMN),
-    }
+    })
 }
 
 /// A mark of the stage area (a waypoint of `SharedCharacterStage`'s object list): its tag (+0xB8), its place (+0x120) and its
@@ -1235,17 +1257,58 @@ mod tests {
     /// cell that is not there).
     type Rows = Vec<(Option<&'static str>, [Option<i32>; 4])>;
 
-    fn read(tag: Option<&str>, rows: &Rows) -> EntryRow {
+    /// The entry's values read from the table `name` of `tables`, none where none of them has the name.
+    fn read_named(table: &str, tag: Option<&str>, tables: &[(&str, &Rows)]) -> Option<EntryRow> {
         let columns = [
             ENTRY_ADD_ANIMATION_COLUMN,
             ENTRY_REMOVE_ANIMATION_COLUMN,
             ENTRY_ADD_SOUND_COLUMN,
             ENTRY_REMOVE_SOUND_COLUMN,
         ];
-        read_entry_rows(tag, rows.iter().map(|r| r.0.map(str::to_owned)), |row, column| {
-            let at = columns.iter().position(|&c| c == column)?;
-            rows.get(row)?.1[at]
+        read_entry_rows(table, tag, |name| {
+            let rows: &Rows = tables.iter().find(|t| t.0 == name)?.1;
+            let tags: Vec<Option<String>> = rows.iter().map(|r| r.0.map(str::to_owned)).collect();
+            Some((tags, move |row: usize, column: u32| {
+                let at = columns.iter().position(|&c| c == column)?;
+                rows.get(row)?.1[at]
+            }))
         })
+    }
+
+    fn read(tag: Option<&str>, rows: &Rows) -> EntryRow {
+        read_named("the_table", tag, &[("the_table", rows)]).unwrap()
+    }
+
+    /// 0x007678A0 and 0x007678D5: the table is the one the module names, `partypicker` (g_partyPickerName 0x00C35E1C, the
+    /// world's default) until a script names another, and found by that name.
+    #[test]
+    fn read_entry_rows_0x00767830_reads_the_table_the_module_names() {
+        let stock = picker_rows();
+        let other: Rows = vec![(Some("alistair"), [Some(21), Some(22), Some(23), Some(24)])];
+        let tables = [
+            (crate::world::area::DEFAULT_PARTY_PICKER_NAME, &stock),
+            ("my_table", &other),
+        ];
+        let mut world = World::default();
+        assert_eq!(
+            read_named(&world.interface.party_picker_table, Some("alistair"), &tables),
+            Some(entry([673, 675, 47, 54]))
+        );
+        world.interface.party_picker_table = "my_table".into();
+        assert_eq!(
+            read_named(&world.interface.party_picker_table, Some("alistair"), &tables),
+            Some(entry([21, 22, 23, 24]))
+        );
+    }
+
+    /// The JZ at 0x007678DE: no table of the module's name, and no entry is written, whatever its tag.
+    #[test]
+    fn read_entry_rows_0x00767830_writes_nothing_where_no_table_has_the_name() {
+        let stock = picker_rows();
+        let tables = [("partypicker", &stock)];
+        assert_eq!(read_named("no_such_table", Some("alistair"), &tables), None);
+        assert_eq!(read_named("no_such_table", None, &tables), None);
+        assert_eq!(read_named("", Some("player"), &tables), None);
     }
 
     fn entry(v: [i32; 4]) -> EntryRow {
@@ -1339,12 +1402,67 @@ mod tests {
         assert_eq!(read(Some("x"), &rows), entry([673, 673, 47, 47]));
     }
 
-    /// The table read is the module's (`GetPartyPicker` 0x0062EE20), `partypicker` until a script names another
-    /// (g_partyPickerName 0x00C35E1C); the app reads it by that name and writes nothing where no table has it (0x007678DE).
+    /// The rows' Tags are read into one string, made empty for the entry (0x0076795B): a row whose read writes nothing is
+    /// compared as the string the row before it left, so before any string is written it equals the empty tag of an entry
+    /// with no creature, and after one it equals nothing the walk has not already refused.
     #[test]
-    fn read_entry_rows_0x00767830_reads_the_modules_table_partypicker_by_default() {
-        let world = World::default();
-        assert_eq!(world.interface.party_picker_table, "partypicker");
+    fn read_entry_rows_0x00767830_a_row_without_a_tag_is_compared_as_the_string_before_it() {
+        let rows: Rows = vec![
+            (Some("player"), [Some(1), Some(2), Some(3), Some(4)]),
+            (None, [Some(5), Some(6), Some(7), Some(8)]),
+            (Some(""), [Some(9), Some(10), Some(11), Some(12)]),
+        ];
+        // "player" is still in the string at row 1: no match there for the empty tag, which row 2 has.
+        assert_eq!(read(None, &rows), entry([9, 10, 11, 12]));
+        // Nor does the stale "player" match again: the walk stopped at row 0.
+        assert_eq!(read(Some("player"), &rows), entry([1, 2, 3, 4]));
+        let rows: Rows = vec![
+            (Some("player"), [Some(1), Some(2), Some(3), Some(4)]),
+            (None, [Some(5), Some(6), Some(7), Some(8)]),
+        ];
+        assert_eq!(read(None, &rows), entry([1, 2, 3, 4]));
+        // Nothing written yet: the string is the empty one, the tag of an entry with no creature.
+        let rows: Rows = vec![
+            (None, [Some(1), Some(2), Some(3), Some(4)]),
+            (None, [Some(5), Some(6), Some(7), Some(8)]),
+        ];
+        assert_eq!(read(None, &rows), entry([1, 2, 3, 4]));
+        let rows: Rows = vec![
+            (Some("player"), [Some(1), Some(2), Some(3), Some(4)]),
+            (None, [Some(5), Some(6), Some(7), Some(8)]),
+        ];
+        assert_eq!(read(Some("dog"), &rows), entry([1, 2, 3, 4]));
+        let rows: Rows = vec![
+            (None, [Some(1), Some(2), Some(3), Some(4)]),
+            (None, [Some(5), Some(6), Some(7), Some(8)]),
+            (Some("dog"), [Some(9), Some(10), Some(11), Some(12)]),
+        ];
+        assert_eq!(read(Some("dog"), &rows), entry([9, 10, 11, 12]));
+    }
+
+    /// The loop 0x007678F0 to 0x00767A8A: every entry of the list is given its own row's values, each by its own creature's
+    /// tag, whatever the entries before it took.
+    #[test]
+    fn read_entry_rows_0x00767830_gives_each_entry_its_own_row() {
+        let rows = picker_rows();
+        let entries = [
+            Some("morrigan"),
+            Some("player"),
+            None,
+            Some("alistair"),
+            Some("morrigan"),
+        ];
+        let got: Vec<EntryRow> = entries.iter().map(|&tag| read(tag, &rows)).collect();
+        assert_eq!(
+            got,
+            [
+                entry([10, 11, 12, 13]),
+                entry([1, 1, 0, 0]),
+                entry([1, 1, 0, 0]),
+                entry([673, 675, 47, 54]),
+                entry([10, 11, 12, 13]),
+            ]
+        );
     }
 
     fn mark(tag: &str, x: f32) -> StageMark {

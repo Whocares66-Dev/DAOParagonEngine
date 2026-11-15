@@ -122,7 +122,8 @@ impl Plugin for PickerStagePlugin {
 }
 
 /// A row of the `partypicker` table (158) for a creature: the row whose Tag is the creature's tag, else the first row's (the
-/// player's). Its animations and sounds are put over by [`entry_row`] (`ReadEntryRows` 0x00767830, the module's table).
+/// player's). Its animations and sounds are not [`row`]'s to read: [`entry_row`] (`ReadEntryRows` 0x00767830, the module's
+/// table) reads them, and they are 0 until it has.
 #[derive(Clone, Debug, Default)]
 struct Row {
     /// BlendTree: the `pp_<name>.anb` holding animations 673 to 676 (none for the player's row).
@@ -144,20 +145,32 @@ struct Row {
 
 /// An entry's AddAnimation, RemoveAnimation, AddSound and RemoveSound as `ReadEntryRows` (0x00767830, core's
 /// `read_entry_rows`) reads them: from the module's picker table (`table`, found by name), its rows by index; none where
-/// there is no such table (0x007678DE: the entry is left as it is).
+/// there is no such table (0x007678DE: the entry is left as it is). A cell's number is the int the table's getter (slot
+/// +0x48) writes, and a cell that is no number a read that writes nothing.
 fn entry_row(
     install: &daolib_sys::Index,
     table: &str,
     tag: Option<&str>,
 ) -> Option<paragon_core::panels::party::EntryRow> {
-    let worksheet = crate::scripting::install_data::worksheet_named(install, table)?;
-    let ids = install.worksheet_rows(worksheet).unwrap_or_default();
-    let cell = |index: usize, column: u32| install.worksheet_cell_hashed(worksheet, *ids.get(index)?, column).ok();
-    let tags = (0..ids.len())
-        .map(|i| cell(i, paragon_core::panels::party::ENTRY_TAG_COLUMN).and_then(|c| c.text().map(str::to_owned)));
-    Some(paragon_core::panels::party::read_entry_rows(tag, tags, |i, column| {
-        cell(i, column).and_then(|c| c.number()).map(|n| n as i32)
-    }))
+    paragon_core::panels::party::read_entry_rows(table, tag, |name| {
+        let worksheet = crate::scripting::install_data::worksheet_named(install, name)?;
+        let ids = install.worksheet_rows(worksheet).unwrap_or_default();
+        let tags: Vec<Option<String>> = ids
+            .iter()
+            .map(|&id| {
+                install
+                    .worksheet_cell_hashed(worksheet, id, paragon_core::panels::party::ENTRY_TAG_COLUMN)
+                    .ok()
+                    .and_then(|c| c.text().map(str::to_owned))
+            })
+            .collect();
+        Some((tags, move |index: usize, column: u32| {
+            let cell = install
+                .worksheet_cell_hashed(worksheet, *ids.get(index)?, column)
+                .ok()?;
+            cell.number().map(|n| n as i32)
+        }))
+    })
 }
 
 fn row(install: &daolib_sys::Index, tag: &str) -> Row {
@@ -168,13 +181,10 @@ fn row(install: &daolib_sys::Index, tag: &str) -> Row {
             blend_tree: cell("BlendTree")
                 .and_then(|c| c.text().map(str::to_owned))
                 .unwrap_or_default(),
-            add_animation: number("AddAnimation").unwrap_or(0.0) as i32,
-            remove_animation: number("RemoveAnimation").unwrap_or(0.0) as i32,
-            add_sound: number("AddSound").unwrap_or(0.0) as i32,
-            remove_sound: number("RemoveSound").unwrap_or(0.0) as i32,
             id: number("ID").map_or(paragon_core::STAGE_NO_ROW_KEY, |n| n as i32),
             stature: number("Stature").map_or(1, |s| s as i64),
             vfx: number("VFX").unwrap_or(0.0) as i32,
+            ..Row::default()
         })
         .zip(cell("Tag").and_then(|c| c.text().map(str::to_owned)))
     };
@@ -188,8 +198,8 @@ fn row(install: &daolib_sys::Index, tag: &str) -> Row {
             return row;
         }
     }
-    // No row of the creature's: row 0's anim/sound/blend tree (0x00767830), but the entry's key stays unset (0x0076C170 reads
-    // the ID only from a matching row).
+    // No row of the creature's: row 0's blend tree, but the entry's key stays unset (0x0076C170 reads the ID only from a
+    // matching row).
     let none = Row {
         id: paragon_core::STAGE_NO_ROW_KEY,
         ..Row::default()
@@ -564,7 +574,8 @@ fn animate(
     for (figure, PickerClone(id), look, rest) in &figures {
         let Some(object) = world.0.get(*id) else { continue };
         let mut row = row(&install.0, &object.tag);
-        // The poses' animations and sounds: `ReadEntryRows` (0x00767830), the creature's tag as it is in the module's table.
+        // The poses' animations and sounds: `ReadEntryRows` (0x00767830), the creature's tag as it is (none where the id is
+        // no creature, `GetCreatureById` at 0x00767989) in the module's table.
         let tag = (object.kind == paragon_core::ObjectType::Creature).then_some(object.tag.as_str());
         if let Some(read) = entry_row(&install.0, &world.0.interface.party_picker_table, tag) {
             row.add_animation = read.add_animation;
