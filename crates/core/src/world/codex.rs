@@ -600,4 +600,50 @@ mod tests {
         let flags: Vec<_> = g.entries.iter().map(|e| e.updated).collect();
         assert_eq!(flags, [true, false, true]);
     }
+
+    /// Every entry's Updated is cleared, set or not, first to last (0x006EC94C in the loop to 0x006EC98B).
+    #[test]
+    fn clear_updated_clears_every_entry() {
+        let mut g = group_of(&[true, false, true, true], true);
+        g.clear_updated();
+        assert!(g.entries.iter().all(|e| !e.updated));
+    }
+
+    /// The group's own Updated is cleared, even set before (0x006EC99A).
+    #[test]
+    fn clear_updated_clears_the_group() {
+        let mut g = group_of(&[true], true);
+        g.clear_updated();
+        assert!(!g.updated);
+    }
+
+    /// An empty group skips the loop (0x006EC91D) and still has its own Updated cleared.
+    #[test]
+    fn clear_updated_clears_an_empty_group() {
+        let mut g = group_of(&[], true);
+        g.clear_updated();
+        assert!(!g.updated && g.entries.is_empty());
+    }
+
+    /// Only the Updated flags are written (0x006EC94C, 0x006EC99A): the rest of each entry stays as it was.
+    #[test]
+    fn clear_updated_writes_only_the_updated_flags() {
+        let mut g = group_of(&[true, false], true);
+        g.entries[0].set_description(1, 7, true);
+        g.entries[0].index = 3;
+        g.entries[1].name = 9;
+        let before = g.clone();
+        g.clear_updated();
+        for (e, b) in g.entries.iter().zip(&before.entries) {
+            assert_eq!(
+                CodexEntry {
+                    updated: b.updated,
+                    ..e.clone()
+                },
+                *b
+            );
+        }
+        assert_eq!(g.id, before.id);
+        assert_eq!(g.name, before.name);
+    }
 }
