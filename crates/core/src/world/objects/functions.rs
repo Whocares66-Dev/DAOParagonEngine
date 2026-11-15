@@ -615,8 +615,10 @@ impl Functions<'_> {
             // GetOrientation 0x00655290: handler (DAOLib dev/script_commands)
             GET_ORIENTATION => {
                 let o = m.pop_object()?;
-                // Its +0x130 as it is (not normalized, z kept); (0, 0, 0) for no object.
-                let v = self.world.get(o).map_or(Vec3::ZERO, |o| o.orientation);
+                // Its +0x130 as it is (not normalized, z kept, 0x00655307); (0, 0, 0) for no object, and for an area, the
+                // module or the party, which `GetGameObjectById` (0x005D5840) finds but whose slot 0x18 (AsCCObject, called at
+                // 0x006552E5) answers null (0x006552E9): `World::object`.
+                let v = self.world.object(o).map_or(Vec3::ZERO, |o| o.orientation);
                 m.push_vector(v);
             }
             SET_ORIENTATION => {
@@ -2161,6 +2163,38 @@ mod orientation_tests {
             "{:?}",
             orientation(&mut w, c)
         );
+    }
+
+    /// `GetOrientation` (0x00655290): an object's +0x130 pushed as stored (0x00655307), a short or tilted vector not
+    /// normalized.
+    #[test]
+    fn get_orientation_0x00655290_pushes_the_vector_as_stored() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        for v in [Vec3::new(0.0, 0.3, 0.4), Vec3::new(2.0, -1.0, 0.5)] {
+            w.get_mut(c).unwrap().orientation = v;
+            assert_eq!(orientation(&mut w, c), v);
+        }
+    }
+
+    /// `GetOrientation` (0x00655290): an id that finds nothing (0x006552DC) pushes the zeroed vector.
+    #[test]
+    fn get_orientation_0x00655290_of_no_object_is_zero() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        let got = call(&mut w, c, GET_ORIENTATION, &[Value::Object(crate::OBJECT_INVALID)]);
+        assert_eq!(got, [Value::Float(0.0), Value::Float(0.0), Value::Float(0.0)]);
+    }
+
+    /// `GetOrientation` (0x00655290): an area is found by `GetGameObjectById` but its slot 0x18 answers null (0x006552E9), so
+    /// its own vector is not read: (0, 0, 0).
+    #[test]
+    fn get_orientation_0x00655290_of_an_area_is_zero() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        w.get_mut(area).unwrap().orientation = Vec3::new(0.0, 1.0, 0.0);
+        let got = call(&mut w, c, GET_ORIENTATION, &[Value::Object(area)]);
+        assert_eq!(got, [Value::Float(0.0), Value::Float(0.0), Value::Float(0.0)]);
     }
 
     /// `ScriptBackend::SetFacing` (0x00655170) on an active object that is neither a creature nor a placeable (slot +0x10 null,
