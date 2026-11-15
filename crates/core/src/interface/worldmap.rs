@@ -1603,6 +1603,135 @@ mod tests {
         assert_eq!(start_travelling(&mut w, cells, 3).unwrap(), [Value::Int(7)]);
     }
 
+    /// Runs `SetWorldMapPlayerLocation` over `cells`, given bottom first (the last is the first popped: the map, then the
+    /// pin), and gives the stack the script leaves, or its error.
+    fn set_player_location(w: &mut World, cells: Vec<Value>) -> Result<Vec<Value>, String> {
+        let mut ops: Vec<Op> = cells.into_iter().map(Op::Const).collect();
+        ops.push(Op::Action {
+            command: SET_WORLD_MAP_PLAYER_LOCATION,
+            args: 2,
+        });
+        ops.push(Op::Retn);
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut f = Functions::new(w);
+        let mut m = Machine::default();
+        m.run(&script, &mut f).map_err(|e| format!("{e:?}"))?;
+        Ok(m.stack().to_vec())
+    }
+
+    /// `def`'s map and a second map with one pin of its own: (world, map, camp, lothering, other map, its pin).
+    fn two_maps() -> (World, u32, u32, u32, u32, u32) {
+        let mut maps = def();
+        let mut other = maps[0].clone();
+        other.name = "other.map".into();
+        other.tag = "wm_other".into();
+        other.pins = vec![PinDef {
+            tag: "wml_other_a".into(),
+            ..maps[0].pins[0].clone()
+        }];
+        other.trails = Vec::new();
+        maps.push(other);
+        let mut w = World::default();
+        w.add_world_maps(maps);
+        let ids = (
+            w.by_tag("wm_wow", 0).unwrap(),
+            w.by_tag("wml_wow_camp", 0).unwrap(),
+            w.by_tag("wml_wow_lothering", 0).unwrap(),
+            w.by_tag("wm_other", 0).unwrap(),
+            w.by_tag("wml_other_a", 0).unwrap(),
+        );
+        (w, ids.0, ids.1, ids.2, ids.3, ids.4)
+    }
+
+    /// 0x00664EF0: the map is popped first (0x00664EFD), the pin second (0x00664F1C); a cell that is no object at either
+    /// pop fails the script (-639 at 0x00664F06) and no player pin is set.
+    #[test]
+    fn set_world_map_player_location_0x00664ef0_fails_on_a_cell_that_is_no_object() {
+        let (mut w, map, _, lothering) = world();
+        let before = w.interface.world_map.maps[&map].player;
+        // The map's cell an int.
+        assert!(set_player_location(&mut w, vec![Value::Object(lothering), Value::Int(map as i32)]).is_err());
+        assert_eq!(w.interface.world_map.maps[&map].player, before);
+        // The pin's cell an int.
+        assert!(set_player_location(&mut w, vec![Value::Int(lothering as i32), Value::Object(map)]).is_err());
+        assert_eq!(w.interface.world_map.maps[&map].player, before);
+    }
+
+    /// 0x00664EF0 → SetPlayerLocationByPinId 0x007C68E0: a pin in the map's own pin list becomes its player pin; the order
+    /// is the map first popped, so the pin lies under it.
+    #[test]
+    fn set_world_map_player_location_0x00664ef0_sets_a_pin_of_the_maps_own() {
+        let (mut w, map, camp, lothering) = world();
+        assert!(set_player_location(&mut w, vec![Value::Object(lothering), Value::Object(map)]).is_ok());
+        assert_eq!(w.interface.world_map.maps[&map].player, lothering);
+        assert!(set_player_location(&mut w, vec![Value::Object(camp), Value::Object(map)]).is_ok());
+        assert_eq!(w.interface.world_map.maps[&map].player, camp);
+    }
+
+    /// 0x00664EF0: a first object that is no map (GetMapObjectById 0x005D5A00: type 0x13 or null; JZ 0x00664F36) sets
+    /// nothing, and the command succeeds; the pin given first and the map second is that case.
+    #[test]
+    fn set_world_map_player_location_0x00664ef0_does_nothing_when_the_first_is_no_map() {
+        let (mut w, map, camp, lothering) = world();
+        w.interface.world_map.maps.get_mut(&map).unwrap().player = camp;
+        for first in [lothering, OBJECT_INVALID, w.module()] {
+            assert!(set_player_location(&mut w, vec![Value::Object(lothering), Value::Object(first)]).is_ok());
+            assert_eq!(w.interface.world_map.maps[&map].player, camp, "{first}");
+        }
+        // Swapped: the map taken as the pin, the pin as the map.
+        assert!(set_player_location(&mut w, vec![Value::Object(map), Value::Object(lothering)]).is_ok());
+        assert_eq!(w.interface.world_map.maps[&map].player, camp);
+    }
+
+    /// 0x007C68E0: a pin that is no map location (JZ 0x007C68FF), or another map's pin (VectorContains false, JZ
+    /// 0x007C691A), leaves the map's player pin as it was; the command still succeeds.
+    #[test]
+    fn set_world_map_player_location_0x00664ef0_keeps_the_pin_for_one_not_in_the_map() {
+        let (mut w, map, camp, _, other, other_pin) = two_maps();
+        w.interface.world_map.maps.get_mut(&map).unwrap().player = camp;
+        for pin in [other_pin, other, OBJECT_INVALID, w.module()] {
+            assert!(set_player_location(&mut w, vec![Value::Object(pin), Value::Object(map)]).is_ok());
+            assert_eq!(w.interface.world_map.maps[&map].player, camp, "{pin}");
+        }
+        // The other map takes its own pin.
+        assert!(set_player_location(&mut w, vec![Value::Object(other_pin), Value::Object(other)]).is_ok());
+        assert_eq!(w.interface.world_map.maps[&other].player, other_pin);
+        assert_eq!(w.interface.world_map.maps[&map].player, camp);
+    }
+
+    /// 0x00664EF0: no module test and no refresh: a map that is neither primary nor secondary takes the pin, and with no
+    /// module the pin is set all the same.
+    #[test]
+    fn set_world_map_player_location_0x00664ef0_sets_any_map_with_no_module_test() {
+        let (mut w, map, camp, lothering, other, _) = two_maps();
+        w.interface.world_map.primary = other;
+        w.interface.world_map.secondary = OBJECT_INVALID;
+        w.interface.world_map.maps.get_mut(&map).unwrap().player = camp;
+        let module = w.module();
+        w.destroy(module);
+        assert!(set_player_location(&mut w, vec![Value::Object(lothering), Value::Object(map)]).is_ok());
+        assert_eq!(w.interface.world_map.maps[&map].player, lothering);
+    }
+
+    /// 0x00664EF0: success returns 0 (0x00664F44) with both objects popped and nothing pushed.
+    #[test]
+    fn set_world_map_player_location_0x00664ef0_pushes_nothing() {
+        let (mut w, map, _, lothering) = world();
+        let stack = set_player_location(
+            &mut w,
+            vec![Value::Int(9), Value::Object(lothering), Value::Object(map)],
+        )
+        .unwrap();
+        assert_eq!(stack, [Value::Int(9)]);
+        // A pair that sets nothing leaves the stack the same.
+        let stack = set_player_location(
+            &mut w,
+            vec![Value::Int(9), Value::Object(lothering), Value::Object(lothering)],
+        )
+        .unwrap();
+        assert_eq!(stack, [Value::Int(9)]);
+    }
+
     /// Runs `SetWorldMapGuiStatus` over `cells`, given bottom first (the last is the one popped), and gives the stack the
     /// script leaves, or its error.
     fn set_gui_status(w: &mut World, cells: Vec<Value>) -> Result<Vec<Value>, String> {
