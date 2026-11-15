@@ -402,6 +402,87 @@ mod tests {
         assert!(!overlap_sphere(&mut hits, none, Vec3::ZERO, 0.25, 2));
         assert!(hits.is_empty());
     }
+
+    /// `World::OverlapSphere` (0x00648C00) hands the scene's query (slot +0x30, 0x0082E980) the caller's own list,
+    /// centre, radius and mask unchanged (0x00648C09-0x00648C29): from 0x006C4130's 0.25 m about the eye under mask 2,
+    /// only a creature's body within reach is met, and only it is given the near target.
+    #[test]
+    fn the_query_takes_the_callers_list_centre_radius_and_mask_unchanged() {
+        let creature = body(daolib_sys::ShapeKind::Sphere, BODY_MASK);
+        let placeable = body(daolib_sys::ShapeKind::Sphere, 0x4);
+        let eye = Vec3::new(10.0, 0.0, 0.0);
+        // The sphere's surface 0.4 from its centre: 0.6 away is within 0.25 of it, 0.7 is not.
+        let touching = Affine3A::from_translation(eye + Vec3::new(0.6, 0.0, 0.0));
+        let beyond = Affine3A::from_translation(eye - Vec3::new(0.7, 0.0, 0.0));
+        let mut hits = Vec::new();
+        overlap_sphere(
+            &mut hits,
+            [
+                (1, &creature, touching),
+                (2, &placeable, touching),
+                (3, &creature, beyond),
+            ],
+            eye,
+            NEAR_RADIUS,
+            BODY_MASK,
+        );
+        assert_eq!(hits, [1]);
+        let mut near = NearFade::default();
+        near.set_near_fade_target(1.0, None);
+        for hit in hits {
+            near.set_near_fade_target(NEAR_ALPHA, Some(object(hit)));
+        }
+        assert!(near.is_faded_object(object(1)));
+        assert!(!near.is_faded_object(object(2)) && !near.is_faded_object(object(3)));
+        assert_eq!(near.alphas[&object(1)], (1.0, NEAR_ALPHA));
+    }
+
+    /// With no current scene (0x00648B30 returning 0) the call returns at once (JZ 0x00648C2B): nothing is queried and
+    /// the caller's list, built fresh by 0x006C4130, holds no hit, so after the reset to 1 every held object heads back
+    /// to 1 and none is added.
+    #[test]
+    fn with_no_scene_nothing_is_met_and_every_held_object_heads_back_to_one() {
+        let mut near = holding(&[(3, (0.5, NEAR_ALPHA)), (4, (NEAR_ALPHA, NEAR_ALPHA))]);
+        near.set_near_fade_target(1.0, None);
+        let hits: Vec<u32> = Vec::new();
+        for hit in hits {
+            near.set_near_fade_target(NEAR_ALPHA, Some(object(hit)));
+        }
+        assert_eq!(near.alphas.len(), 2);
+        assert_eq!(near.alphas[&object(3)], (0.5, 1.0));
+        assert_eq!(near.alphas[&object(4)], (NEAR_ALPHA, 1.0));
+    }
+
+    /// The wrapper returns nothing (RET 0x10, the query's bool dropped): the caller's targets come from the list alone,
+    /// once for each hit it holds, whatever the query answered.
+    #[test]
+    fn the_targets_come_from_the_list_and_not_from_the_querys_answer() {
+        let sphere = body(daolib_sys::ShapeKind::Sphere, BODY_MASK);
+        let at = Affine3A::IDENTITY;
+        let mut hits = Vec::new();
+        let met = overlap_sphere(
+            &mut hits,
+            [(6, &sphere, at), (6, &sphere, at)],
+            Vec3::ZERO,
+            NEAR_RADIUS,
+            BODY_MASK,
+        );
+        assert!(met);
+        assert_eq!(hits, [6, 6]);
+        let mut near = NearFade::default();
+        for hit in hits.drain(..) {
+            near.set_near_fade_target(NEAR_ALPHA, Some(object(hit)));
+        }
+        assert_eq!(near.alphas.len(), 1);
+        assert_eq!(near.alphas[&object(6)], (1.0, NEAR_ALPHA));
+        let away = Affine3A::from_translation(Vec3::new(0.0, 5.0, 0.0));
+        let met = overlap_sphere(&mut hits, [(7, &sphere, away)], Vec3::ZERO, NEAR_RADIUS, BODY_MASK);
+        assert!(!met && hits.is_empty());
+        for hit in hits {
+            near.set_near_fade_target(NEAR_ALPHA, Some(object(hit)));
+        }
+        assert!(!near.is_faded_object(object(7)));
+    }
 }
 
 #[cfg(test)]
