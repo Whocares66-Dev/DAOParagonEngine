@@ -1865,6 +1865,118 @@ fn an_autosave_is_taken_in_a_saved_games_load_steps() {
     assert!(crate::interface::may_autosave(&world));
 }
 
+/// `CanSaveOrLoad` (0x006CB740): a request for 9 on the controller's stack (`HasLoadingRequest` 0x00640360, the JNZ at
+/// 0x006CB75C) shuts the gate, from explore as from any mode.
+#[test]
+fn can_save_or_load_0x006cb740_is_shut_by_a_loading_request_on_the_stack() {
+    let mut world = World::default();
+    assert!(crate::interface::may_autosave(&world));
+    world.interface.set_game_mode(GameMode::Loading, false);
+    assert!(!crate::interface::may_autosave(&world));
+}
+
+/// `HasLoadingRequest` (0x00640360) walks the whole stack (the loop at 0x00640370 sets BL at 0x006403AC and goes on): a
+/// request for 9 behind another mode's still shuts the gate.
+#[test]
+fn can_save_or_load_0x006cb740_finds_a_loading_request_behind_others() {
+    let mut world = World::default();
+    world.interface.set_game_mode(GameMode::PartyPicker, false);
+    world.interface.set_game_mode(GameMode::Movie, false);
+    world.interface.set_game_mode(GameMode::Loading, false);
+    assert_eq!(
+        world.interface.mode_requests.front().map(|r| r.mode),
+        Some(GameMode::PartyPicker)
+    );
+    assert!(!crate::interface::may_autosave(&world));
+}
+
+/// An area transition asked for and not yet begun is the engine's queued request for 9: the gate is shut.
+#[test]
+fn can_save_or_load_0x006cb740_is_shut_by_an_area_transition_asked_for() {
+    let mut world = World::default();
+    world.area_transition = Some(("a".into(), "w".into()));
+    assert!(!crate::interface::may_autosave(&world));
+    world.area_transition = None;
+    assert!(crate::interface::may_autosave(&world));
+}
+
+/// With no request for 9 and the current mode not loading (`IsLoading` 0x00640070 false), the gate is open (MOV AL,1 at
+/// 0x006CB76A), whatever the mode.
+#[test]
+fn can_save_or_load_0x006cb740_is_open_in_every_mode_away_from_loading() {
+    for mode in [
+        GameMode::Explore,
+        GameMode::Combat,
+        GameMode::Dead,
+        GameMode::Dialog,
+        GameMode::Cutscene,
+        GameMode::Gui,
+        GameMode::PartyPicker,
+    ] {
+        let mut world = World::default();
+        world.interface.game_mode = mode;
+        assert!(crate::interface::may_autosave(&world), "mode {mode:?}");
+    }
+}
+
+/// In loading, the kind 2, a saved game's load, shuts the gate (`CMP AX,0x2` / JZ at 0x006CB782).
+#[test]
+fn can_save_or_load_0x006cb740_is_shut_in_a_saved_games_load() {
+    let mut world = World::default();
+    world.begin_loading(crate::LoadKind::GameLoad as i32);
+    assert!(!crate::interface::may_autosave(&world));
+}
+
+/// In loading, the kind 3, saving, shuts the gate (`CMP AX,0x3` / JNZ at 0x006CB788).
+#[test]
+fn can_save_or_load_0x006cb740_is_shut_while_saving() {
+    let mut world = World::default();
+    world.begin_loading(crate::LoadKind::Save as i32);
+    assert!(!crate::interface::may_autosave(&world));
+}
+
+/// In loading, every other kind leaves the gate open (MOV AL,1 at 0x006CB78C): the area list swap, the light loading, the
+/// area load steps, an area transition and a new game.
+#[test]
+fn can_save_or_load_0x006cb740_is_open_in_loading_of_any_other_kind() {
+    use crate::LoadKind;
+    for kind in [
+        LoadKind::AreaListSwap,
+        LoadKind::LightLoading,
+        LoadKind::AreaLoadSteps,
+        LoadKind::AreaTransition,
+        LoadKind::NewGame,
+    ] {
+        let mut world = World::default();
+        world.begin_loading(kind as i32);
+        assert_eq!(world.interface.game_mode, GameMode::Loading);
+        assert!(crate::interface::may_autosave(&world), "kind {kind:?}");
+    }
+}
+
+/// `HasLoadingRequest` is asked before `IsLoading` (0x006CB755, then 0x006CB760): in a loading kind that lets a save, a second
+/// request for 9 waiting on the stack still shuts the gate.
+#[test]
+fn can_save_or_load_0x006cb740_a_loading_request_shuts_it_in_an_open_loading_kind() {
+    let mut world = World::default();
+    world.begin_loading(crate::LoadKind::AreaTransition as i32);
+    assert!(crate::interface::may_autosave(&world));
+    world.interface.set_game_mode(GameMode::Loading, false);
+    assert!(!crate::interface::may_autosave(&world));
+}
+
+/// Only a request for 9 counts (`CMP dword ptr [EAX], 0x9` at 0x006403A7): a cutscene's, a movie's or the party picker's
+/// waiting on the stack leaves the gate open.
+#[test]
+fn can_save_or_load_0x006cb740_ignores_requests_for_other_modes() {
+    let mut world = World::default();
+    world.interface.set_game_mode(GameMode::PartyPicker, false);
+    world.interface.set_game_mode(GameMode::Movie, false);
+    world.load_cutscene("c".into(), vec![]);
+    assert_eq!(world.interface.mode_requests.len(), 3);
+    assert!(crate::interface::may_autosave(&world));
+}
+
 /// `GameModeController::TakeRequest` (0x00640C60) with the loading mode current: it takes a request only when slot 11 (`IsFinished`
 /// 0x006C51E0) or slot 12 (`IsInterruptible` 0x006C58C0, with the stack not empty) answers true; a load under way answers false to
 /// both, so a stack mode's request waits on the stack and a base mode's in the base slot until the load ends, and the stack is

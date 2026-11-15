@@ -723,9 +723,24 @@ impl Interface {
 /// the loading mode's state 2 (a saved game's load) or 3 (saving). Every other mode lets it, combat, a conversation, a
 /// cutscene and GM_DEAD included: the exe refuses none of them (the proxy's +0x5C, which GM_DEAD turns off, gates manual
 /// and quick saves only).
+///
+/// `SaveLoadProxy::CanSaveOrLoad` (0x006CB740): shut while `GameModeController::HasLoadingRequest` (0x00640360, the CALL
+/// at 0x006CB755) finds a request for 9 on the controller's stack (+0xA0, any entry: the loop at 0x00640370 does not stop
+/// at the first) or an area transition is asked for and not yet begun (the host's stand-in for that request); open
+/// away from loading (`IsLoading` 0x00640070, the current mode +0x78 is 9); in loading, shut where the loading mode's
+/// kind (its slot +0x34, called at 0x006CB77D) is 2 or 3 (`CMP AX` at 0x006CB782, 0x006CB788), open for any other.
 pub fn may_autosave(world: &crate::world::World) -> bool {
-    world.area_transition.is_none()
-        && !(world.interface.game_mode == GameMode::Loading && matches!(world.interface.loading_kind, 2 | 3))
+    let ui = &world.interface;
+    let has_loading_request =
+        world.area_transition.is_some() || ui.mode_requests.iter().any(|r| r.mode == GameMode::Loading); // CALL 0x00640360
+    if has_loading_request {
+        return false;
+    }
+    // IsLoading, CALL 0x00640070 at 0x006CB760.
+    // The kind, `GetLoadKind` 0x006C58D0 through slot +0x34; 2 and 3 refused (`CMP AX` at 0x006CB782, 0x006CB788).
+    use crate::interface::mode_effects::LoadKind;
+    let kind = LoadKind::from_i32(ui.loading_kind);
+    ui.game_mode != GameMode::Loading || !matches!(kind, Some(LoadKind::GameLoad | LoadKind::Save))
 }
 
 impl Default for Interface {
