@@ -5566,6 +5566,30 @@ mod tests {
         );
     }
 
+    /// `ApplyReverbInstance` 0x005C1B40: a path with `audio_cat` returns before `SetEventReverbInstance` (0x005C1B9A), so
+    /// the authored sends are kept even where the dry byte (+0xCC) is set or a group holds the event's preset.
+    #[test]
+    fn apply_reverb_instance_keeps_an_audio_cat_events_sends_over_dry_and_preset() {
+        let g = three_presets();
+        for (preset, dry) in [("", false), ("", true), ("b", false), ("b", true), ("nowhere", false)] {
+            assert_eq!(
+                reverb_send("audio_categories/ducking/OnDeath", preset, dry, &g),
+                ReverbSend::Authored,
+                "{preset} {dry}"
+            );
+        }
+    }
+
+    /// The test is `ECString::Find(L"audio_cat", 0)` (0x005C1B89): a case-sensitive search anywhere in the path.
+    #[test]
+    fn apply_reverb_instance_finds_audio_cat_anywhere_and_in_its_own_case_only() {
+        let g = three_presets();
+        assert_eq!(reverb_send("x/audio_cat/y", "", false, &g), ReverbSend::Authored);
+        assert_eq!(reverb_send("my_audio_cats/y", "", false, &g), ReverbSend::Authored);
+        assert_eq!(reverb_send("AUDIO_CAT/x", "", false, &g), ReverbSend::Instance(0));
+        assert_eq!(reverb_send("audio/cat/x", "", false, &g), ReverbSend::Instance(0));
+    }
+
     /// `FindReverbChannelGroupIndex` (0x005C18C0) takes the first group holding the name: a preset on groups 2 and 3 sends to
     /// instance 1 only.
     #[test]
