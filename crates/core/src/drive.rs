@@ -697,6 +697,34 @@ mod tests {
         assert!(world.party_state.follow.swapped);
     }
 
+    /// 0x00763C19..0x00763C42: with `DisableMovement` (57) down the axes are zero, whatever inputs 0 and 1 hold.
+    #[test]
+    fn analog_axes_are_zero_while_movement_is_disabled() {
+        assert_eq!(analog_axes(true, 0.5, -1.0), Vec3::ZERO);
+        assert_eq!(analog_axes(true, 3.0, 7.0), Vec3::ZERO);
+        assert_eq!(analog_axes(true, 0.0, 0.0), Vec3::ZERO);
+    }
+
+    /// 0x00763C58..0x00763C78: x is input 0's value, y input 1's, as given: not scaled, clamped or normalized.
+    #[test]
+    fn analog_axes_take_the_lateral_and_forward_values_as_given() {
+        assert_eq!(analog_axes(false, 0.5, -1.0), Vec3::new(0.5, -1.0, 0.0));
+        assert_eq!(analog_axes(false, 0.1, 0.2), Vec3::new(0.1, 0.2, 0.0));
+        assert_eq!(
+            analog_axes(false, 3.0, 4.0),
+            Vec3::new(3.0, 4.0, 0.0),
+            "not clamped or normalized"
+        );
+        assert_eq!(analog_axes(false, -2.0, 0.0), Vec3::new(-2.0, 0.0, 0.0));
+    }
+
+    /// 0x00763C29: z is 0, disabled or not.
+    #[test]
+    fn analog_axes_have_no_height() {
+        assert_eq!(analog_axes(false, 1.0, 1.0).z, 0.0);
+        assert_eq!(analog_axes(true, 1.0, 1.0).z, 0.0);
+    }
+
     /// The keys come first: the analog axes steer only while no key does, and never while movement is disabled
     /// (0x00763CD0, 0x00763C10).
     #[test]
