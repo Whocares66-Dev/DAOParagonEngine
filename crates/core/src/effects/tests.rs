@@ -3531,7 +3531,7 @@ fn apply_death(world: &mut World, c: u32, ints: Vec<i32>) -> Vec<String> {
 }
 
 /// The listed death effect of `c`.
-fn death_of(world: &World, c: u32) -> &EffectData {
+fn listed_death(world: &World, c: u32) -> &EffectData {
     world
         .get(c)
         .unwrap()
@@ -3556,7 +3556,7 @@ fn the_death_handler_makes_the_effect_duration_6_and_priority_999() {
     let mut world = World::default();
     let c = creature(&mut world, "keeper");
     apply_death(&mut world, c, vec![3, 1]);
-    let e = death_of(&world, c);
+    let e = listed_death(&world, c);
     assert_eq!(
         (e.duration_type, e.priority),
         (DURATION_DEATH, super::animation::DEATH_PRIORITY)
@@ -3576,7 +3576,7 @@ fn the_death_handler_reads_its_animation_from_the_sync_or_unsync_table() {
         let mut world = World::default();
         let c = creature(&mut world, "keeper");
         apply_death(&mut world, c, ints.clone());
-        assert_eq!(death_of(&world, c).animation, animation, "ints {ints:?}");
+        assert_eq!(listed_death(&world, c).animation, animation, "ints {ints:?}");
     }
 }
 
@@ -3588,7 +3588,11 @@ fn the_death_handler_marks_an_unsync_death_in_engine_int_3() {
         let mut world = World::default();
         let c = creature(&mut world, "keeper");
         apply_death(&mut world, c, ints.clone());
-        assert_eq!(death_of(&world, c).engine.ints.get(3).copied(), int3, "ints {ints:?}");
+        assert_eq!(
+            listed_death(&world, c).engine.ints.get(3).copied(),
+            int3,
+            "ints {ints:?}"
+        );
     }
 }
 
@@ -3611,7 +3615,7 @@ fn a_death_its_script_leaves_invalid_stops_nothing_and_queues_no_death() {
     world.get_mut(c).unwrap().effects = vec![made_visual(TYPE_VISUAL_EFFECT, DURATION_INNATE, c, 101)];
     apply_death(&mut world, c, vec![3, 1]);
     let o = world.get(c).unwrap();
-    assert!(death_of(&world, c).invalid);
+    assert!(listed_death(&world, c).invalid);
     assert!(!o.effects[0].visual_stopped);
     assert!(!o.commands.iter().any(|x| x.kind == EXECUTE_EFFECT));
     assert!(world.dying.is_empty());
@@ -3664,7 +3668,7 @@ fn a_valid_death_queues_the_death_command_and_is_listed_valid() {
     let c = creature(&mut world, "keeper");
     apply_death(&mut world, c, vec![3, 1]);
     let o = world.get(c).unwrap();
-    assert!(!death_of(&world, c).invalid);
+    assert!(!listed_death(&world, c).invalid);
     assert!(o.commands.iter().any(|x| x.kind == EXECUTE_EFFECT && x.is_static));
     assert!(world.dying.iter().any(|d| d.creature == c));
 }
