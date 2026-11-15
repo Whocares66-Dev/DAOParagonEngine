@@ -2512,7 +2512,17 @@ impl Functions<'_> {
 
             // Control and leadership.
             // GetMainControlled 0x00660AE0: handler (DAOLib dev/script_commands)
-            GET_MAIN_CONTROLLED => m.push(Value::Object(controlled(self.world))),
+            GET_MAIN_CONTROLLED => {
+                // GetControlled (0x00660AE0): `GetControlledCreatureId` (0x005D5CA0 at 0x00660AF9) only where the client has a
+                // party (`g_clientExoApp`+0xD0 then its +0x58, the JZs at 0x00660AF1 and 0x00660AF7: `get_party`); with none,
+                // the -1 set up front (`OR EAX,-1` at 0x00660AEC), OBJECT_INVALID.
+                let o = if get_party(self.world).is_some() {
+                    controlled(self.world)
+                } else {
+                    OBJECT_INVALID
+                };
+                m.push(Value::Object(o)); // CALL 0x00A2D980 at 0x00660B05
+            }
             SET_PRIMARY_CONTROLLED => {
                 // SetPrimaryControlled (0x00661050, DAOLib dev/script_commands/spells_combat.md):
                 // SetControllable(TRUE) on it, then, if it is alive, CCParty::SetSelection(id, 0, 1)
@@ -4723,6 +4733,73 @@ mod tests {
         assert_eq!(w.get(f).unwrap().state.get("follow_party_leader").copied(), Some(0));
         call(&mut w, hero, SET_FOLLOW_PARTY_LEADER, &[O(hero), I(0)]);
         assert_ne!(w.get(hero).unwrap().state.get("follow_party_leader").copied(), Some(0));
+    }
+
+    /// GetControlled (0x00660AE0) with a client party: the controlled creature (GetControlledCreatureId 0x005D5CA0 at
+    /// 0x00660AF9), the selection's first, the one selected last.
+    #[test]
+    fn get_controlled_0x00660ae0_answers_the_controlled_creature() {
+        let (mut w, hero, f) = hero_and_follower();
+        assert_eq!(call(&mut w, hero, GET_MAIN_CONTROLLED, &[]), [O(hero)]);
+        set_selection(&mut w, f, false);
+        assert_eq!(controlled(&w), f);
+        assert_eq!(call(&mut w, hero, GET_MAIN_CONTROLLED, &[]), [O(f)]);
+        set_selection(&mut w, hero, false);
+        assert_eq!(call(&mut w, hero, GET_MAIN_CONTROLLED, &[]), [O(hero)]);
+    }
+
+    /// 0x00660AE0 with a client party and nobody selected: the party's -1, OBJECT_INVALID.
+    #[test]
+    fn get_controlled_0x00660ae0_answers_invalid_with_none_controlled() {
+        let (mut w, hero, _) = hero_and_follower();
+        w.party_state.selection.clear();
+        assert!(get_party(&w).is_some());
+        assert_eq!(call(&mut w, hero, GET_MAIN_CONTROLLED, &[]), [O(OBJECT_INVALID)]);
+    }
+
+    /// 0x00660AE0 with no client party (the JZs at 0x00660AF1 and 0x00660AF7 skip 0x005D5CA0): the -1 set up front
+    /// (`OR EAX,-1` at 0x00660AEC), OBJECT_INVALID, though a creature is still selected.
+    #[test]
+    fn get_controlled_0x00660ae0_answers_invalid_with_no_party() {
+        let (mut w, hero, f) = hero_and_follower();
+        set_selection(&mut w, f, false);
+        let party = w.party();
+        w.destroy(party);
+        assert_eq!(get_party(&w), None);
+        assert_eq!(selection(&w), [f]);
+        assert_eq!(call(&mut w, hero, GET_MAIN_CONTROLLED, &[]), [O(OBJECT_INVALID)]);
+    }
+
+    /// 0x00660AE0 pops nothing and pushes one object (StackPushObject at 0x00660B05) over the cells beneath.
+    #[test]
+    fn get_controlled_0x00660ae0_pops_nothing_and_pushes_one_object() {
+        let (mut w, hero, _) = hero_and_follower();
+        let ops = vec![
+            crate::Op::Const(I(5)),
+            crate::Op::Const(I(6)),
+            crate::Op::Action {
+                command: GET_MAIN_CONTROLLED,
+                args: 0,
+            },
+            crate::Op::Retn,
+        ];
+        let script = std::sync::Arc::new(crate::Script::assemble("test", ops));
+        let mut machine = crate::Machine::default();
+        machine.caller = hero;
+        machine.run(&script, &mut Functions::new(&mut w)).unwrap();
+        assert_eq!(machine.stack(), [I(5), I(6), O(hero)]);
+    }
+
+    /// 0x00660AE0 only reads: asked twice it answers the same, and the selection, the leader and the active party stay.
+    #[test]
+    fn get_controlled_0x00660ae0_changes_nothing() {
+        let (mut w, hero, f) = hero_and_follower();
+        set_selection(&mut w, f, false);
+        let before = (selection(&w), leader(&w), members(&w));
+        for _ in 0..2 {
+            assert_eq!(call(&mut w, hero, GET_MAIN_CONTROLLED, &[]), [O(f)]);
+        }
+        assert_eq!((selection(&w), leader(&w), members(&w)), before);
     }
 
     /// 0x0065EC30 answers 0 (`XOR EAX,EAX` at 0x0065EC9E) and pushes nothing, with a party and without one: its two
