@@ -3587,18 +3587,24 @@ fn set_tactic_entry_refuses_a_condition_without_follower_ai() {
     assert_eq!(row(&w, c, 1).command, 0);
 }
 
-/// The base condition's 139 FollowerAI must be set (0x006617D2): base 5's 0 refuses; a negative base is not read
-/// (JL at 0x00661740), so its flag stays 0 though 139 has a row -1 with FollowerAI.
+/// The base condition's 139 FollowerAI must be set (0x006617D2): condition 40's base 5 has 0 and is refused;
+/// condition 10's base 1 has it and is taken.
 #[test]
-fn set_tactic_entry_refuses_a_base_condition_without_follower_ai_or_below_zero() {
+fn set_tactic_entry_refuses_a_base_condition_without_follower_ai() {
     let (mut w, c) = entry_rows();
-    for condition in [40, 41] {
-        set_tactic_entry(&mut w, &[O(c), I(1), I(1), I(3), I(condition), I(2), I(7)]);
-        assert_eq!(row(&w, c, 1).command, 0, "condition {condition}");
-    }
-    // Condition 10's base 1 has it: taken.
+    set_tactic_entry(&mut w, &[O(c), I(1), I(1), I(3), I(40), I(2), I(7)]);
+    assert_eq!(row(&w, c, 1).command, 0);
     set_tactic_entry(&mut w, &attack(c, 1, 1, 7));
     assert_eq!(row(&w, c, 1).command, 2);
+}
+
+/// A negative base is not read from 139 (JL at 0x00661740): condition 41's base -1 leaves the flag 0 and is refused,
+/// though 139 has a row -1 with FollowerAI.
+#[test]
+fn set_tactic_entry_refuses_a_negative_base_condition_unread() {
+    let (mut w, c) = entry_rows();
+    set_tactic_entry(&mut w, &[O(c), I(1), I(1), I(3), I(41), I(2), I(7)]);
+    assert_eq!(row(&w, c, 1).command, 0);
 }
 
 /// A target type whose 140 FollowerAI is 0 (row 5, Type 4 as Enemy's) is refused (0x006617BE).
