@@ -241,16 +241,14 @@ pub fn turning_camera(act: bool, free_look: bool, mouse_x: i32, camera_left: boo
 }
 
 /// `CCCreature::TurnToAngle` (0x006ADE40): the creature turned to the engine angle `angle` (degrees), the way given as
-/// `Vector3::FromAngle` (-sin a, cos a, 0; the `FSINCOS` at 0x006ADE71), which is [`crate::command_turn`] of the
-/// script facing. A turn it already has takes the new way instead of a second one being queued: where the command at the
+/// `Vector3::FromAngle` (-sin a, cos a, 0; the `FSINCOS` at 0x006ADE71). A turn it already has takes the new way instead
+/// of a second one being queued: where the command at the
 /// head of its list (+0x2DC) is not a turn (0x29, 0x006ADEA3), the first queued turn (the list +0x2CC, 0x006ADF35) has its
 /// vector 0 set (`SetVector(0)`, 0x006ADEFF). Where the head is a turn, the exe looks among its sub-actions for a 0x28
 /// (0x006ADED4); a turn runs a 0x2A (`TurnStart` 0x00742200), so none is found and nothing is turned. Else
-/// `QueueTurnCommand` (0x006A22D0): a turn queued (override -1, commands.gda's row 41, `QueueCommand` 0x0073CD10) only where
-/// the creature has no command (`GetCurrentCommandType` 0x0073C600 is 0).
+/// [`queue_turn_command`] (0x006A22D0, CALL 0x006ADF5F).
 pub fn turn_to_angle(f: &mut crate::Functions, o: u32, angle: f32) {
-    let command = crate::command_turn(crate::mirror_facing(angle));
-    let way = command.vectors[0];
+    let way = Vec3::from_angle(angle);
     let Some(object) = f.world.get_mut(o) else {
         return;
     };
@@ -266,9 +264,25 @@ pub fn turn_to_angle(f: &mut crate::Functions, o: u32, angle: f32) {
         }
         return;
     }
-    if crate::current_command_type(f.world, o) == 0 {
-        crate::queue_new_command(f, o, command, -1, false);
+    queue_turn_command(f, o, angle);
+}
+
+/// `CCCreature::QueueTurnCommand` (0x006A22D0): where the creature has no command (`GetCurrentCommandType` 0x0073C600 is
+/// 0, 0x006A2307), a turn (0x29, commands.gda's row 41, `SetType` at 0x006A23AA) queued at the back with override -1
+/// (`QueueCommand` 0x0073CD10, 0x006A23C0), not static (+0xC zeroed at 0x006A23B9). Its one datum is vector 0, the engine
+/// angle's way: `Vector3::FromAngle(angle)` worked inline (the negated angle times the double at 0x00AF14C0 rounded to a
+/// float, `FSINCOS` at 0x006A2330, so (-sin a, cos a, 0)). Whether it queued one is its answer.
+pub fn queue_turn_command(f: &mut crate::Functions, o: u32, angle: f32) -> bool {
+    if crate::current_command_type(f.world, o) != 0 {
+        return false;
     }
+    let command = CommandData {
+        kind: crate::TURN,
+        vectors: vec![Vec3::from_angle(angle)],
+        ..CommandData::default()
+    };
+    crate::queue_new_command(f, o, command, -1, false);
+    true
 }
 
 /// The latch of the player's camera turning (0x00763CD0, +0x3E), this frame: whether the creature is turned to the camera's
@@ -492,6 +506,86 @@ mod tests {
         assert!(!turns_to_camera(170.0, -170.0));
         assert!(turns_to_camera(-100.0, 100.0));
         assert!(turns_to_camera(0.0, -179.0));
+    }
+
+    /// 0x006A2307: a creature that already has a command is given no turn, and the answer is false.
+    #[test]
+    fn queue_turn_command_queues_nothing_for_a_busy_creature() {
+        let (mut w, c) = turn_world();
+        let wait = crate::CommandData {
+            kind: crate::WAIT,
+            ..Default::default()
+        };
+        w.get_mut(c).unwrap().commands.push_back(wait.clone());
+        let mut f = crate::Functions::new(&mut w);
+        assert!(!queue_turn_command(&mut f, c, 30.0));
+        let o = w.get(c).unwrap();
+        assert_eq!(o.commands.len(), 1);
+        assert_eq!(o.commands[0], wait);
+        assert!(o.current.is_none());
+    }
+
+    /// 0x006A23AA, 0x006A23C5: a creature with no command is given one turn (0x29), and the answer is true.
+    #[test]
+    fn queue_turn_command_queues_one_turn_for_an_idle_creature() {
+        let (mut w, c) = turn_world();
+        let mut f = crate::Functions::new(&mut w);
+        assert!(queue_turn_command(&mut f, c, 30.0));
+        let o = w.get(c).unwrap();
+        assert_eq!(o.commands.len(), 1);
+        assert_eq!(o.commands[0].kind, crate::TURN);
+        assert_eq!(crate::current_command_type(&w, c), crate::TURN);
+    }
+
+    /// 0x006A230D..0x006A238C: vector 0 is `FromAngle` of the engine angle worked inline: the negated angle times the
+    /// double at 0x00AF14C0 rounded to a float, its sine and cosine each rounded to a float, z 0. No other datum.
+    #[test]
+    fn queue_turn_command_aims_the_turn_at_the_angles_way() {
+        for angle in [0.0f32, 30.0, 90.0, -135.0, 180.0] {
+            let (mut w, c) = turn_world();
+            let mut f = crate::Functions::new(&mut w);
+            assert!(queue_turn_command(&mut f, c, angle));
+            let radians = (-f64::from(angle) * crate::math::angle::RADIANS_PER_DEGREE) as f32;
+            let (s, co) = f64::from(radians).sin_cos();
+            let way = Vec3::new(s as f32, co as f32, 0.0);
+            let turn = &w.get(c).unwrap().commands[0];
+            assert_eq!(turn.vectors, [way], "angle {angle}");
+            assert!(near(way, camera_way(angle)), "(-sin a, cos a, 0) at {angle}");
+            assert!(turn.ints.is_empty() && turn.floats.is_empty() && turn.objects.is_empty());
+            assert!(turn.location.is_none());
+        }
+        let (mut w, c) = turn_world();
+        let mut f = crate::Functions::new(&mut w);
+        queue_turn_command(&mut f, c, 0.0);
+        assert_eq!(w.get(c).unwrap().commands[0].vectors, [Vec3::Y]);
+    }
+
+    /// 0x006A23B9, 0x006A23C0: the turn is not static and not the player's, queued with override -1 as the only command.
+    #[test]
+    fn queue_turn_command_queues_a_plain_engine_turn() {
+        let (mut w, c) = turn_world();
+        let mut f = crate::Functions::new(&mut w);
+        queue_turn_command(&mut f, c, -45.0);
+        let o = w.get(c).unwrap();
+        assert_eq!(o.commands.len(), 1);
+        let turn = &o.commands[0];
+        assert!(!turn.is_static);
+        assert!(!turn.player_issued);
+        assert_ne!(turn.id, 0, "QueueCommand numbers it");
+    }
+
+    /// 0x006ADF5F: `TurnToAngle` hands its angle to `QueueTurnCommand`, so its queued turn is the same one, to the bit.
+    #[test]
+    fn turn_to_angle_queues_what_queue_turn_command_does() {
+        let (mut a, c) = turn_world();
+        turn_to_angle(&mut crate::Functions::new(&mut a), c, 30.0);
+        let (mut b, d) = turn_world();
+        queue_turn_command(&mut crate::Functions::new(&mut b), d, 30.0);
+        assert_eq!(
+            a.get(c).unwrap().commands[0].vectors,
+            b.get(d).unwrap().commands[0].vectors
+        );
+        assert_eq!(a.get(c).unwrap().commands[0].vectors, [Vec3::from_angle(30.0)]);
     }
 
     fn turn_world() -> (crate::World, u32) {
