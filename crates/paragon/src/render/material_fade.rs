@@ -1,5 +1,6 @@
 //! A mesh faded by a camera-side rule: its materials copied at the first fade, the opacity written on the copy, the
-//! original given back at 1 (the roofs' and the near fade's, camera/; the open doors', world/doors.rs).
+//! original given back at a model's 1 (the roofs' and the near fade's, camera/; the open doors', world/doors.rs). A roof
+//! keeps its copy: the cutoff never ends a fade (core's `apply_cutoff_to_mesh`).
 
 use crate::render::material::{DaoCharacter, DaoStatic};
 use crate::render::render_path::{PathMaterials, Vanilla};
@@ -36,12 +37,11 @@ pub(crate) const ENDED_MULTIPLIER: f32 = 1.0;
 
 impl FadeAssets<'_> {
     /// One mesh at `alpha`: its own copies made at the first fade, blended and under the render state `mode` (the caller's)
-    /// overrides. A cutoff's opacity is the original's times `alpha`, and at 1 its materials are given back (or, where
-    /// something else has since given it others, those set back to the original's opacity and blending). A model's is
-    /// [`apply_model_opacity`]'s: the opacity itself, and at its end the multiplier 1 and the pass's own state (the
-    /// original given back when that is what it has), on a mesh never faded too: `End` (0x004F3200) writes 1 through the
-    /// instance's parameter where it has one (`GetFloatParameter` 0x004F2FD0), and a multiplier other than 1 is one its
-    /// material gave it.
+    /// overrides, mml_fOpacityMultiplier the opacity itself (`SetOpacity` 0x004F43C0 writes it over the instance's own).
+    /// A cutoff's `alpha` is one core's `apply_cutoff_to_mesh` fades to, which never ends. A model's is
+    /// [`apply_model_opacity`]'s, and at its end the multiplier 1 and the pass's own state (the original given back when
+    /// that is what it has), on a mesh never faded too: `End` (0x004F3200) writes 1 through the instance's parameter where
+    /// it has one (`GetFloatParameter` 0x004F2FD0), and a multiplier other than 1 is one its material gave it.
     pub(crate) fn set(
         &mut self,
         commands: &mut Commands,
@@ -56,8 +56,8 @@ impl FadeAssets<'_> {
                 ModelOpacity::Faded(alpha) => Some(alpha),
                 ModelOpacity::Ended => None,
             },
-            // Below 1, or no number: the test is `!(alpha >= 1)`, which a NaN passes.
-            _ => matches!(alpha.partial_cmp(&1.0), Some(std::cmp::Ordering::Less) | None).then_some(alpha),
+            // The caller's rule has already chosen to fade (the cutoff's `apply_cutoff_to_mesh`).
+            _ => Some(alpha),
         };
         let Some(alpha) = alpha else {
             let Some(faded) = faded else {
@@ -155,14 +155,13 @@ impl FadeAssets<'_> {
     }
 }
 
-/// The mml_fOpacityMultiplier of a mesh whose original has `opacity`, faded to `alpha` (none: ended) by `mode`: a model's
-/// is the alpha itself, [`ENDED_MULTIPLIER`] at the end (`ApplyModelOpacity` 0x00A61280); a cutoff's the original's times
-/// the alpha, the original's at the end.
+/// The mml_fOpacityMultiplier of a mesh whose original has `opacity`, faded to `alpha` (none: ended) by `mode`: the alpha
+/// itself (`SetOpacity` 0x004F43C0, the model's and the cutoff's alike), [`ENDED_MULTIPLIER`] at a model's end
+/// (`ApplyModelOpacity` 0x00A61280); a fade that ended otherwise leaves the original's.
 fn multiplier(opacity: f32, alpha: Option<f32>, mode: FadeMode) -> f32 {
     match (alpha, mode) {
-        (Some(alpha), FadeMode::Model) => alpha,
+        (Some(alpha), _) => alpha,
         (None, FadeMode::Model) => ENDED_MULTIPLIER,
-        (Some(alpha), _) => opacity * alpha,
         (None, _) => opacity,
     }
 }
@@ -427,17 +426,46 @@ mod tests {
         assert_eq!(own(&world, &material), 1.0);
     }
 
-    /// The roof cutoff shares `set` but not the model's rule (`ApplyCutoffToMesh` 0x00466930 never calls End): its opacity
-    /// is the material's own times the alpha, and at 1 the material is given back.
+    /// `ApplyCutoffToMesh` 0x00466930 -> `SetOpacity` 0x004F43C0: a roof whose material's own multiplier is 0.5, cut off
+    /// to 0.25, is drawn at 0.25, not 0.125; the material it shares keeps its 0.5.
     #[test]
-    fn a_roof_cutoff_keeps_its_own_rule() {
+    fn a_roof_cut_off_is_drawn_at_the_cutoff_itself_not_times_its_own() {
         let mut world = world();
         let material = material(&mut world, 0.5);
         let part = mesh(&mut world, &material);
-        fade(&mut world, part, 0.5, FadeMode::Cutoff);
+        fade(&mut world, part, 0.25, FadeMode::Cutoff);
         assert_eq!(drawn(&world, part).0, 0.25);
-        fade(&mut world, part, 1.0, FadeMode::Cutoff);
-        assert_eq!(handle(&world, part), material);
-        assert_eq!(drawn(&world, part), (0.5, pass()));
+        assert_eq!(own(&world, &material), 0.5);
+    }
+
+    /// Mode 0 entered from idle (0x004669C5-0x004669F6): blend on, SRCALPHA over INVSRCALPHA; the depth test and write
+    /// as the pass has them.
+    #[test]
+    fn a_roof_cut_off_blends_over_its_pass_with_its_depth_left() {
+        let mut world = world();
+        let material = material(&mut world, 1.0);
+        let part = mesh(&mut world, &material);
+        fade(&mut world, part, 0.5, FadeMode::Cutoff);
+        let (_, state) = drawn(&world, part);
+        let blend = state.blend.expect("blended");
+        assert_eq!(blend.color.src_factor, BlendFactor::SrcAlpha);
+        assert_eq!(blend.color.dst_factor, BlendFactor::OneMinusSrcAlpha);
+        assert!(state.depth_test && state.depth_write);
+        assert_eq!(state, pass().faded(FadeMode::Cutoff));
+    }
+
+    /// Already in mode 0, `SetMaterialOpacity` succeeds (0x004669B8): the multiplier is the new cutoff on the same copy,
+    /// still blended.
+    #[test]
+    fn a_roof_cut_off_again_rewrites_the_opacity_on_its_own_copy() {
+        let mut world = world();
+        let material = material(&mut world, 1.0);
+        let part = mesh(&mut world, &material);
+        fade(&mut world, part, 0.75, FadeMode::Cutoff);
+        let first = handle(&world, part);
+        fade(&mut world, part, 0.25, FadeMode::Cutoff);
+        assert_eq!(handle(&world, part), first);
+        assert_eq!(drawn(&world, part), (0.25, pass().faded(FadeMode::Cutoff)));
+        assert_eq!(own(&world, &material), 1.0);
     }
 }

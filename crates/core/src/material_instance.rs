@@ -396,6 +396,41 @@ pub fn apply_model_opacity(opacity: f32) -> ModelOpacity {
     }
 }
 
+/// The cutoff from which `EclipseUmbraScene::ApplyCutoffToMesh` leaves a mesh as it is (the FLD1 at 0x0046696B).
+pub const CUTOFF_FULL: f32 = 1.0;
+
+/// The cutoff at or below which `EclipseUmbraScene::ApplyCutoffToMesh` hides the mesh (the FLDZ at 0x0046697B).
+pub const CUTOFF_HIDDEN: f32 = 0.0;
+
+/// What the roofs' cutoff does to a cut-away mesh.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum CutoffToMesh {
+    /// At 1 or more: nothing is done to its material, which keeps the last fade it was given (no `End` is called, and
+    /// the override stays on: `MaterialObjectInstance::Render` 0x004F58B4 applies it while its +0x1C is set, which only
+    /// `Reset` 0x004F44C0 and `End` 0x004F3200 clear, neither called on a cut-away mesh). The mesh is shown.
+    Kept,
+    /// At 0 or less: the mesh is hidden (the caller, 0x00467169, sets the node's flag 0x100 on the true returned) and its
+    /// material left as it is.
+    Hidden,
+    /// Between: mml_fOpacityMultiplier is the cutoff itself (`SetMaterialOpacity` 0x004F4900 -> `SetOpacity` 0x004F43C0
+    /// writes it over the instance's own), the pass blended under mode 0 (entered from idle, 0x004669C5-0x004669F6).
+    /// The mesh is shown.
+    Faded(f32),
+}
+
+/// `EclipseUmbraScene::ApplyCutoffToMesh` (0x00466930): a cut-away mesh given the scene's cutoff. The FCOMP at 0x0046696D
+/// passes only a cutoff below 1 (JNP at 0x00466975: 1 or more returns at once); below it, the FCOMP at 0x0046697D hides one
+/// at 0 or less (0x00466985) and fades the rest. The roofs' fade (`paragon_core::camera::RoofFade`) runs between 0 and 1.
+pub fn apply_cutoff_to_mesh(cutoff: f32) -> CutoffToMesh {
+    if cutoff >= CUTOFF_FULL {
+        CutoffToMesh::Kept
+    } else if cutoff <= CUTOFF_HIDDEN {
+        CutoffToMesh::Hidden
+    } else {
+        CutoffToMesh::Faded(cutoff)
+    }
+}
+
 /// Which of the game's static shaders a [`DaoStatic`] is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StaticVariant {
@@ -507,6 +542,28 @@ mod tests {
 
     /// The texture manager's missing name, as a test gives it.
     const MISSING: &str = "default_missing";
+
+    /// 0x0046696D-0x00466975: 1 or more returns at once, the mesh shown and its material untouched.
+    #[test]
+    fn a_cutoff_of_one_or_more_keeps_the_mesh_as_it_is() {
+        assert_eq!(apply_cutoff_to_mesh(CUTOFF_FULL), CutoffToMesh::Kept);
+        assert_eq!(apply_cutoff_to_mesh(2.0), CutoffToMesh::Kept);
+    }
+
+    /// 0x0046697D-0x004669A3: 0 or less hides the mesh and writes no opacity.
+    #[test]
+    fn a_cutoff_of_zero_or_less_hides_the_mesh() {
+        assert_eq!(apply_cutoff_to_mesh(CUTOFF_HIDDEN), CutoffToMesh::Hidden);
+        assert_eq!(apply_cutoff_to_mesh(-0.5), CutoffToMesh::Hidden);
+    }
+
+    /// 0x004669A6: between 0 and 1 the mesh is faded to the cutoff itself.
+    #[test]
+    fn a_cutoff_between_zero_and_one_fades_to_itself() {
+        assert_eq!(apply_cutoff_to_mesh(0.5), CutoffToMesh::Faded(0.5));
+        assert_eq!(apply_cutoff_to_mesh(0.999), CutoffToMesh::Faded(0.999));
+        assert_eq!(apply_cutoff_to_mesh(0.001), CutoffToMesh::Faded(0.001));
+    }
 
     fn request(name: &str, resource: &str, rendering: bool) -> TextureRequest {
         let mut requests = Vec::new();

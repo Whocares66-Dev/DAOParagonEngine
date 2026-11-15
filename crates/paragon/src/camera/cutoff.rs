@@ -37,6 +37,7 @@ use super::Scene;
 use crate::render::material_fade::{CameraFaded, FadeAssets, FadeMode};
 use crate::render::render_path::PathMaterials;
 use bevy::prelude::*;
+use paragon_core::material_instance::{CutoffToMesh, apply_cutoff_to_mesh};
 
 /// The cutoff heights by EnvAreaCutoffHeight (0x00B1D91C), the height otherwise (0x00B1D924), and the roofs' fade's
 /// length (0x00C0E040).
@@ -153,9 +154,13 @@ pub(super) fn fade_roofs(
         return;
     }
     fade.shown = shown;
+    // `ApplyCutoffToMesh` (0x00466930) on each: faded between 0 and 1, hidden at 0, left as it is at 1.
+    let cut = apply_cutoff_to_mesh(shown);
     for (entity, mut materials, faded, mut visibility) in &mut meshes {
-        assets.set(&mut commands, entity, &mut materials, faded, shown, FadeMode::Cutoff);
-        let wanted = if shown <= 0.0 {
+        if let CutoffToMesh::Faded(alpha) = cut {
+            assets.set(&mut commands, entity, &mut materials, faded, alpha, FadeMode::Cutoff);
+        }
+        let wanted = if cut == CutoffToMesh::Hidden {
             Visibility::Hidden
         } else {
             Visibility::Inherited
@@ -169,10 +174,12 @@ pub(super) fn fade_roofs(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::render::material::{DaoCharacter, DaoStatic};
+    use crate::render::material::{DaoCharacter, DaoStatic, DaoStaticParams};
     use crate::render::render_path::Vanilla;
+    use crate::render::state::Draw;
     use crate::vector::ToCore;
     use bevy::ecs::system::RunSystemOnce;
+    use bevy::render::render_resource::{CompareFunction, Face};
 
     /// Fixture: how far over its focus the camera is, more than any cutoff height.
     const OVER: f32 = 10.0;
@@ -221,20 +228,172 @@ mod tests {
         world.run_system_once(fade_roofs).unwrap();
     }
 
+    /// Fixture: a pass's own state, opaque and depth-written.
+    fn pass() -> Draw {
+        Draw {
+            depth_test: true,
+            depth_write: true,
+            depth_compare: CompareFunction::LessEqual,
+            cull: Some(Face::Back),
+            blend: None,
+            color_write_mask: 0xF,
+            depth_bias: 0,
+            slope_bias: 0,
+            alpha_test: None,
+        }
+    }
+
+    /// A cut-away mesh, shown, whose static material's own mml_fOpacityMultiplier is 1.
+    fn roof(world: &mut World) -> (Entity, Handle<DaoStatic>) {
+        let material = world.resource_mut::<Assets<DaoStatic>>().add(DaoStatic {
+            params: DaoStaticParams {
+                misc: Vec4::new(1.0, 1.0, 0.0, 0.0),
+                ..default()
+            },
+            instances: default(),
+            decal: default(),
+            lightmap: default(),
+            normal_map: default(),
+            specular_mask: default(),
+            emissive_mask: default(),
+            reflection: default(),
+            relief_map: default(),
+            state: pass(),
+        });
+        let roof = world
+            .spawn((
+                PathMaterials {
+                    vanilla: Vanilla::Static(material.clone()),
+                    instance: None,
+                },
+                Visibility::Inherited,
+                CutAway,
+            ))
+            .id();
+        (roof, material)
+    }
+
+    fn handle(world: &World, mesh: Entity) -> Handle<DaoStatic> {
+        match &world.get::<PathMaterials>(mesh).unwrap().vanilla {
+            Vanilla::Static(h) => h.clone(),
+            _ => panic!("a static mesh"),
+        }
+    }
+
+    /// The multiplier and the state the mesh is drawn with.
+    fn drawn(world: &World, mesh: Entity) -> (f32, Draw) {
+        let m = world.resource::<Assets<DaoStatic>>().get(&handle(world, mesh)).unwrap();
+        (m.params.misc.x, m.state)
+    }
+
+    /// The camera put `over` its focus, the view reset behind the leader or not: a reset takes the cutoff to 0 (above the
+    /// cutoff's height) or 1 at once.
+    fn view(world: &mut World, over: f32, reset: bool) {
+        world.resource_mut::<crate::camera::GameCamera>().placed = Some(Vec3::new(0.0, 0.0, over).core());
+        world.resource_mut::<Messages<crate::camera::CameraReset>>().clear();
+        if reset {
+            world.write_message(crate::camera::CameraReset);
+        }
+    }
+
+    /// The cutoff halfway down: a fade toward 0 over 1 s, stepped half of it, the camera kept above and not reset.
+    fn halfway(world: &mut World) {
+        let mut half = paragon_core::camera::RoofFade::default();
+        half.start(true, 1.0);
+        half.step(0.5);
+        half.above = true;
+        assert_eq!(half.value, 0.5);
+        world.insert_resource(RoofFade(half));
+        view(world, OVER, false);
+    }
+
     /// The visitor's test (0x00466F40) is the mesh's cut-away byte as 0x0055B460 returns it: a mesh whose byte is set is
-    /// given the scene's cutoff and hidden at 0; one whose byte is clear is passed by, whatever the cutoff.
+    /// given the scene's cutoff; one whose byte is clear is passed by, whatever the cutoff.
     #[test]
     fn a_mesh_is_given_the_cutoff_exactly_when_its_cut_away_byte_is_set() {
         let mut world = world();
-        let roof = mesh(&mut world);
-        world.entity_mut(roof).insert(CutAway);
+        let (roof, _) = roof(&mut world);
         let wall = mesh(&mut world);
+        halfway(&mut world);
+        fade(&mut world);
+        assert_eq!(world.resource::<RoofFade>().shown, 0.5);
+        assert!(world.get::<CameraFaded>(roof).is_some());
+        assert_eq!(drawn(&world, roof).0, 0.5);
+        assert!(world.get::<CameraFaded>(wall).is_none());
+        assert_eq!(world.get::<Visibility>(wall), Some(&Visibility::Inherited));
+    }
+
+    /// 0x004669A6-0x00466A18: between 0 and 1 the roof is drawn at the cutoff itself, blended, and shown.
+    #[test]
+    fn a_roof_between_zero_and_one_is_shown_faded_to_the_cutoff() {
+        let mut world = world();
+        let (roof, material) = roof(&mut world);
+        halfway(&mut world);
+        fade(&mut world);
+        assert_eq!(world.get::<Visibility>(roof), Some(&Visibility::Inherited));
+        assert_eq!(drawn(&world, roof), (0.5, pass().faded(FadeMode::Cutoff)));
+        let shared = world.resource::<Assets<DaoStatic>>().get(&material).unwrap();
+        assert_eq!(shared.params.misc.x, 1.0);
+    }
+
+    /// 0x00466987-0x004669A3: at 0 the roof is hidden and its material left as it was, never faded.
+    #[test]
+    fn a_roof_at_zero_is_hidden_with_its_material_untouched() {
+        let mut world = world();
+        let (roof, material) = roof(&mut world);
         fade(&mut world);
         assert_eq!(world.resource::<RoofFade>().shown, 0.0);
         assert_eq!(world.get::<Visibility>(roof), Some(&Visibility::Hidden));
+        assert!(world.get::<CameraFaded>(roof).is_none());
+        assert_eq!(handle(&world, roof), material);
+        assert_eq!(drawn(&world, roof), (1.0, pass()));
+    }
+
+    /// 0x0046696D-0x00466975: at 1 the roof is shown and nothing is done to its material, which keeps its last fade, still
+    /// blended (no End is called).
+    #[test]
+    fn a_roof_back_at_one_keeps_its_last_fade() {
+        let mut world = world();
+        let (roof, _) = roof(&mut world);
+        halfway(&mut world);
+        fade(&mut world);
+        view(&mut world, 0.0, true);
+        fade(&mut world);
+        assert_eq!(world.resource::<RoofFade>().shown, 1.0);
+        assert_eq!(world.get::<Visibility>(roof), Some(&Visibility::Inherited));
         assert!(world.get::<CameraFaded>(roof).is_some());
-        assert_eq!(world.get::<Visibility>(wall), Some(&Visibility::Inherited));
-        assert!(world.get::<CameraFaded>(wall).is_none());
+        assert_eq!(drawn(&world, roof), (0.5, pass().faded(FadeMode::Cutoff)));
+    }
+
+    /// A roof never faded keeps its own material at 1: a reset below the cutoff's height shows it as it was.
+    #[test]
+    fn a_roof_never_faded_keeps_its_own_material_at_one() {
+        let mut world = world();
+        let (roof, material) = roof(&mut world);
+        view(&mut world, 0.0, true);
+        fade(&mut world);
+        assert_eq!(world.resource::<RoofFade>().shown, 1.0);
+        assert!(world.get::<CameraFaded>(roof).is_none());
+        assert_eq!(handle(&world, roof), material);
+        assert_eq!(drawn(&world, roof), (1.0, pass()));
+    }
+
+    /// The hidden branch writes no opacity, so a roof faded to 0.5, hidden at 0 and shown at 1 at once (two resets) is
+    /// drawn at 0.5 again.
+    #[test]
+    fn a_roof_hidden_then_shown_at_once_keeps_the_opacity_it_had_before() {
+        let mut world = world();
+        let (roof, _) = roof(&mut world);
+        halfway(&mut world);
+        fade(&mut world);
+        view(&mut world, OVER, true);
+        fade(&mut world);
+        assert_eq!(world.get::<Visibility>(roof), Some(&Visibility::Hidden));
+        assert_eq!(drawn(&world, roof).0, 0.5);
+        view(&mut world, 0.0, true);
+        fade(&mut world);
+        assert_eq!(world.get::<Visibility>(roof), Some(&Visibility::Inherited));
+        assert_eq!(drawn(&world, roof), (0.5, pass().faded(FadeMode::Cutoff)));
     }
 
     /// 0x0055B460 writes nothing: the byte answers the same however often the cutoff asks, set or clear.
