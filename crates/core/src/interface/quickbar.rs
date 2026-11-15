@@ -1036,7 +1036,7 @@ mod tests {
                 .get(self.hero)
                 .unwrap()
                 .state
-                .get("weapon_set")
+                .get(crate::world::WEAPON_SET)
                 .copied()
                 .unwrap_or(0)
         }
