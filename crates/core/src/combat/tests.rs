@@ -1106,6 +1106,144 @@ fn set_max_health_0x0065a330_sets_a_creatures_current_health_within_its_total() 
     }
 }
 
+/// A creature for the `CCCreature::SetHealth` tests, its health's base given; and the rows (none: the built-in ones).
+fn creature_with_health_base(w: &mut World, base: f32) -> (u32, crate::world::properties::Rows) {
+    let c = creature(w);
+    call(
+        w,
+        c,
+        SET_CREATURE_PROPERTY,
+        &[O(c), I(HEALTH), F(base), I(crate::world::properties::BASE)],
+    );
+    (c, crate::world::properties::Rows::default())
+}
+
+/// The creature's health property's value of the kind given.
+fn health_value(w: &World, rows: &crate::world::properties::Rows, c: u32, kind: i32) -> f32 {
+    crate::world::properties::get(rows, w.get(c).unwrap(), HEALTH, kind)
+}
+
+/// `CCCreature::SetHealth` (0x006AB5B0): the value, made a float (FILD at 0x006AB5C2), is the health's current through its
+/// own SetCurrent (slot +0x2C, 0x006AB612): within the total it is stored as given, and GetHealth reads it back.
+#[test]
+fn set_health_0x006ab5b0_stores_the_value_as_the_current_health() {
+    let mut w = World::default();
+    let (c, rows) = creature_with_health_base(&mut w, 50.0);
+    for value in [30, 1, 50, 0, 17] {
+        super::set_health(&mut w, &rows, c, value);
+        assert_eq!(
+            health_value(&w, &rows, c, crate::world::properties::CURRENT),
+            value as f32,
+            "value {value}"
+        );
+        assert_eq!(w.health_of(c), value, "GetHealth, value {value}");
+    }
+}
+
+/// `CCCreature::SetHealth` (0x006AB5B0): the depletable's SetCurrent (0x0079C8D0) holds a value above the total to the total.
+#[test]
+fn set_health_0x006ab5b0_holds_a_value_above_the_total_to_the_total() {
+    let mut w = World::default();
+    let (c, rows) = creature_with_health_base(&mut w, 50.0);
+    for value in [51, 80, 32767] {
+        super::set_health(&mut w, &rows, c, value);
+        assert_eq!(
+            health_value(&w, &rows, c, crate::world::properties::CURRENT),
+            50.0,
+            "value {value}"
+        );
+    }
+}
+
+/// `CCCreature::SetHealth` (0x006AB5B0): a negative value is held to the minimum (+0x78), 0, by SetCurrent (0x0079C8D0).
+#[test]
+fn set_health_0x006ab5b0_holds_a_negative_value_to_zero() {
+    let mut w = World::default();
+    let (c, rows) = creature_with_health_base(&mut w, 50.0);
+    for value in [-1, -5, -32768] {
+        super::set_health(&mut w, &rows, c, 20);
+        super::set_health(&mut w, &rows, c, value);
+        assert_eq!(
+            health_value(&w, &rows, c, crate::world::properties::CURRENT),
+            0.0,
+            "value {value}"
+        );
+    }
+}
+
+/// `CCCreature::SetHealth` (0x006AB5B0) on an immortal creature: its health's minimum is 1 (`Engine_SetImmortal`), so
+/// SetCurrent (0x0079C8D0) holds 0 and below to 1, and a value above it is stored as given.
+#[test]
+fn set_health_0x006ab5b0_holds_an_immortal_creature_to_one() {
+    let mut w = World::default();
+    let (c, rows) = creature_with_health_base(&mut w, 50.0);
+    w.get_mut(c)
+        .unwrap()
+        .state
+        .insert(crate::world::creature::HEALTH_MINIMUM, 1);
+    for (value, current) in [(0, 1.0), (-10, 1.0), (1, 1.0), (12, 12.0)] {
+        super::set_health(&mut w, &rows, c, value);
+        assert_eq!(
+            health_value(&w, &rows, c, crate::world::properties::CURRENT),
+            current,
+            "value {value}"
+        );
+    }
+}
+
+/// `CCCreature::SetHealth` (0x006AB5B0) calls the property's slot +0x2C alone (0x006AB612): its base, modifier and total
+/// (the maximum) stay as they were, whatever the value.
+#[test]
+fn set_health_0x006ab5b0_leaves_the_base_modifier_and_total() {
+    let mut w = World::default();
+    let (c, rows) = creature_with_health_base(&mut w, 50.0);
+    call(
+        &mut w,
+        c,
+        SET_CREATURE_PROPERTY,
+        &[O(c), I(HEALTH), F(5.0), I(crate::world::properties::MODIFIER)],
+    );
+    let total = health_value(&w, &rows, c, crate::world::properties::TOTAL);
+    for value in [10, 0, 100, -3] {
+        super::set_health(&mut w, &rows, c, value);
+        assert_eq!(
+            health_value(&w, &rows, c, crate::world::properties::BASE),
+            50.0,
+            "base, value {value}"
+        );
+        assert_eq!(
+            health_value(&w, &rows, c, crate::world::properties::MODIFIER),
+            5.0,
+            "modifier, value {value}"
+        );
+        assert_eq!(
+            health_value(&w, &rows, c, crate::world::properties::TOTAL),
+            total,
+            "total, value {value}"
+        );
+    }
+}
+
+/// `CCCreature::SetHealth` (0x006AB5B0) raises no health change (no CCCreatureStats::SetCurrent, no NotifyPropertyChanged):
+/// health set to 0 applies no death effect, and set above 0 again on a creature holding one does not take it away.
+#[test]
+fn set_health_0x006ab5b0_raises_no_health_change_so_zero_is_no_death() {
+    let mut w = World::default();
+    let (c, rows) = creature_with_health_base(&mut w, 50.0);
+    super::set_health(&mut w, &rows, c, 20);
+    super::set_health(&mut w, &rows, c, 0);
+    assert_eq!(w.health_of(c), 0);
+    assert!(w.get(c).unwrap().effects.is_empty(), "no death effect");
+    let death = crate::effects::EffectData {
+        duration_type: 6,
+        ..Default::default()
+    };
+    w.get_mut(c).unwrap().effects.push(death);
+    super::set_health(&mut w, &rows, c, 30);
+    assert_eq!(w.health_of(c), 30);
+    assert_eq!(w.get(c).unwrap().effects.len(), 1, "no revive: the death effect stays");
+}
+
 /// `ScriptCommand::SETMAXHEALTH` (0x0065A330) on a placeable is `CCPlaceable::SetMaxHealth` (0x00750F70): one store of the
 /// maximum (+0x670), replaced by each call; the health (+0x66C) is not touched, a maximum below it included.
 #[test]
