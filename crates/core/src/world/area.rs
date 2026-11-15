@@ -1431,6 +1431,32 @@ mod tests {
         );
     }
 
+    /// `ForScript_SetLocalResource` (0x00704200) with the changed flag 0 (an area's own VarTable, 0x00688323): the text is
+    /// assigned over what the variable held (0x00704220), and the changed byte is left as it was (the `JZ` at 0x0070422A):
+    /// a declared resource stays unchanged, one a script set before stays changed.
+    #[test]
+    fn for_script_set_local_resource_0x00704200_changed_0_keeps_the_changed_byte() {
+        let mut l = Locals::default();
+        l.resources.declare("DECLARED".into(), "old.ncs".into());
+        l.resources.insert("SCRIPT_SET".into(), "old.dlg".into());
+        set_vars(
+            &mut l,
+            &[],
+            &[],
+            &[
+                ("DECLARED".into(), RESOURCE_TEXT, "new.ncs".into()),
+                ("SCRIPT_SET".into(), RESOURCE_TEXT, "new.dlg".into()),
+            ],
+            AREA_VARS_CHANGED,
+        );
+        assert_eq!(
+            (l.resources["DECLARED"].as_str(), l.resources["SCRIPT_SET"].as_str()),
+            ("new.ncs", "new.dlg")
+        );
+        assert!(!l.resources.is_changed("DECLARED"));
+        assert!(l.resources.is_changed("SCRIPT_SET"));
+    }
+
     /// The area object's variables are its file's, read with the changed flag 0 (0x00688323), and AREA_ID beside them:
     /// a fresh area's save writes no variable.
     #[test]
