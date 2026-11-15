@@ -6361,7 +6361,8 @@ fn a_later_leave_answers_the_walkers_of_an_earlier_conversation() {
 }
 
 /// `GameModeCharGen::IsInterruptible` (0x00719260, the CMP at 0x00719262): character creation takes a request filed on the
-/// stack while its finished byte is clear, and not once it is finished, which `IsFinished` (0x00719250) takes instead.
+/// stack while its finished byte is clear, and not once it is finished, which `IsFinished` (0x00719250) takes instead. The byte is
+/// set by `SetFinished` (0x00719290) and cleared by each enter (0x0071956A).
 #[test]
 fn game_mode_chargen_is_interruptible_lets_the_controller_take_a_request() {
     let mut world = World::default();
@@ -6375,6 +6376,22 @@ fn game_mode_chargen_is_interruptible_lets_the_controller_take_a_request() {
     );
     world.interface.mode_requests.clear();
     assert!(!world.interface.takes_request_now(), "interruptible but nothing waits");
+
+    // `SetFinished` (0x00719290) sets the byte: `SETZ` answers false from then on.
+    assert!(world.interface.chargen.is_interruptible());
+    assert!(world.interface.finish_chargen(true));
+    assert!(
+        !world.interface.chargen.is_interruptible(),
+        "finished: not interruptible"
+    );
+    // A finished mode takes nothing as interruptible; slot 11 alone takes it.
+    assert!(!GameMode::CharGen.take_request(false, world.interface.chargen.is_interruptible(), true));
+    // The enter clears the byte again (0x0071956A), so the mode is interruptible again.
+    world.switch_mode(GameMode::CharGen, true);
+    assert!(
+        world.interface.chargen.is_interruptible(),
+        "entered again: interruptible"
+    );
 }
 
 /// `GameModeCharGen::IsFinished` (0x00719250, `MOV AL, [ECX + 0x86]`) answers the mode's finished byte as it is: clear after the
