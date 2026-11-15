@@ -160,6 +160,12 @@ pub fn tactics_of(world: &World, o: u32) -> Option<TacticsData> {
 /// A saved game's load puts a party member's tactics back (`PartyTactics::Load`, 0x007AFBF0, from the creature's
 /// restore 0x006BE980 when SavegameTacticsHasTable is set): its rules replace the template's, not merged
 /// (DAOLib dev/SAVES.md). A creature outside the pool has no tactics object and is left alone: false.
+///
+/// The load is of an object as built (`fresh_tactics`), so what the exe leaves untouched is as the constructor made it.
+/// Not told apart, for `TacticsData` holds plain values and DAOLib's reader gives no word of a field's presence: a
+/// struct without Dirty (0x41C0, the jump at 0x007AFC5F) keeps the built Dirty, preset and custom slots, and an entries
+/// struct without its list (0x41B8, 0x007AF43E) keeps its rows unresized; here those read as zeros and an empty list.
+/// The game's own save writes every one of these fields.
 pub fn restore_tactics(world: &mut World, o: u32, t: TacticsData) -> bool {
     if !crate::party::in_pool(world, o) {
         return false;
@@ -939,6 +945,19 @@ mod tests {
         let custom = tactics_of(&w, c).unwrap().custom;
         let built = vec![Tactic::default(); TACTICS_AT_FIRST as usize];
         assert_eq!(custom, [vec![row(1)], built.clone(), built]);
+    }
+
+    /// A creature outside the party's pool has no tactics object for `CCCreature::LoadFromStruct` (0x006BE980) to call
+    /// the load on: nothing is loaded, and it has no tactics after.
+    #[test]
+    fn party_tactics_load_0x007afbf0_loads_nothing_into_a_creature_without_a_tactics_object() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        assert!(!restore_tactics(&mut w, c, saved(|_| {})));
+        assert_eq!(tactics_of(&w, c), None);
+        crate::party::restore_follower_state(&mut w, c, 2);
+        assert_eq!(tactics_of(&w, c), Some(new_object()));
     }
 
     /// A negative n is unsigned past the row count (0x007AF31F) and past the vector's maximum size: nothing is deleted,
