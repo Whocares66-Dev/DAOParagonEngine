@@ -585,4 +585,126 @@ mod tests {
             Some((crate::DURATION_TEMPORARY, 1.0))
         );
     }
+
+    /// A lasting duration type that is neither instant nor temporary (permanent, 3).
+    const PERMANENT: i32 = 3;
+
+    /// FitDurationToVisual (0x0079FA70): an instant effect whose visual is impact-only (`GetStopMode` 1) is left as it is
+    /// (`JNZ 0x0079fc05` at 0x0079FACD), whatever its duration.
+    #[test]
+    fn fit_duration_to_visual_0x0079fa70_leaves_an_impact_only_instant_effect() {
+        assert_eq!(fitted_duration([0.0, 1.0, 0.0, 0.5], INSTANT, 4.0), None);
+        assert_eq!(fitted_duration([2.0, 1.5, 0.0, 0.0], INSTANT, 0.0), None);
+    }
+
+    /// FitDurationToVisual (0x0079FA70): an instant effect with a duration clip is made temporary (+0x28 = 2 at 0x0079FBCB),
+    /// lasting its impact's and duration's clips (+0x2C at 0x0079FBD2); the cast's and the cessation's are not counted, nor
+    /// the duration it had.
+    #[test]
+    fn fit_duration_to_visual_0x0079fa70_makes_an_instant_effect_last_its_impact_and_duration_clips() {
+        assert_eq!(
+            fitted_duration([4.0, 1.0, 2.0, 8.0], INSTANT, 16.0),
+            Some((crate::DURATION_TEMPORARY, 3.0))
+        );
+        assert_eq!(
+            fitted_duration([0.0, 0.0, 2.5, 0.0], INSTANT, 0.0),
+            Some((crate::DURATION_TEMPORARY, 2.5)),
+            "a duration clip without an impact"
+        );
+    }
+
+    /// FitDurationToVisual (0x0079FA70): a permanent effect whose visual has a duration clip is left as it is (`JZ 0x0079fc05`
+    /// at 0x0079FADC).
+    #[test]
+    fn fit_duration_to_visual_0x0079fa70_leaves_a_lasting_effect_with_a_duration_clip() {
+        assert_eq!(fitted_duration([0.0, 1.0, 2.0, 0.5], PERMANENT, 0.0), None);
+        assert_eq!(fitted_duration([0.0, 0.0, 2.0, 0.0], PERMANENT, 7.0), None);
+    }
+
+    /// FitDurationToVisual (0x0079FA70): a permanent effect whose visual is impact-only is made temporary, lasting its impact
+    /// and duration clips (0x0079FBC0..0x0079FBD2), the cessation not taken off.
+    #[test]
+    fn fit_duration_to_visual_0x0079fa70_makes_an_impact_only_lasting_effect_temporary() {
+        assert_eq!(
+            fitted_duration([0.0, 1.5, 0.0, 0.5], PERMANENT, 0.0),
+            Some((crate::DURATION_TEMPORARY, 1.5))
+        );
+    }
+
+    /// FitDurationToVisual (0x0079FA70): a temporary effect whose visual has a duration clip keeps its type, its duration
+    /// less the cessation's clip (0x0079FBA0), never below 0 (`SETS; SUB 1; AND` at 0x0079FBA7..0x0079FBB1); its clips do
+    /// not cap it.
+    #[test]
+    fn fit_duration_to_visual_0x0079fa70_ends_a_temporary_effect_its_cessation_early() {
+        let seconds = [0.0, 1.0, 2.0, 0.5];
+        assert_eq!(
+            fitted_duration(seconds, crate::DURATION_TEMPORARY, 10.0),
+            Some((crate::DURATION_TEMPORARY, 9.5)),
+            "not capped at the clips' 3 s"
+        );
+        assert_eq!(
+            fitted_duration(seconds, crate::DURATION_TEMPORARY, 0.25),
+            Some((crate::DURATION_TEMPORARY, 0.0))
+        );
+        assert_eq!(
+            fitted_duration(seconds, crate::DURATION_TEMPORARY, 0.5),
+            Some((crate::DURATION_TEMPORARY, 0.0))
+        );
+    }
+
+    /// FitDurationToVisual (0x0079FA70): a temporary effect whose visual is impact-only keeps its type, its duration capped
+    /// at its impact and duration clips (`CMP EBX,EDI; JL` at 0x0079FB68) and then less the cessation's clip, never below 0
+    /// (`JNS` at 0x0079FB70, else 0 at 0x0079FB7B).
+    #[test]
+    fn fit_duration_to_visual_0x0079fa70_caps_an_impact_only_temporary_effect_at_its_clips() {
+        let seconds = [0.0, 1.0, 0.0, 0.25];
+        assert_eq!(
+            fitted_duration(seconds, crate::DURATION_TEMPORARY, 10.0),
+            Some((crate::DURATION_TEMPORARY, 0.75))
+        );
+        assert_eq!(
+            fitted_duration(seconds, crate::DURATION_TEMPORARY, 0.5),
+            Some((crate::DURATION_TEMPORARY, 0.25)),
+            "shorter than its clips: its own duration"
+        );
+        assert_eq!(
+            fitted_duration([0.0, 1.0, 0.0, 2.0], crate::DURATION_TEMPORARY, 10.0),
+            Some((crate::DURATION_TEMPORARY, 0.0))
+        );
+    }
+
+    /// FitDurationToVisual (0x0079FA70): a clip of negative length counts as 0 (`TEST EAX,EAX; JGE` at 0x0079FAFE, 0x0079FB20,
+    /// 0x0079FB4B), in the sum and in what is taken off.
+    #[test]
+    fn fit_duration_to_visual_0x0079fa70_counts_a_negative_clip_as_none() {
+        assert_eq!(
+            fitted_duration([0.0, -1.0, 2.0, 0.0], INSTANT, 0.0),
+            Some((crate::DURATION_TEMPORARY, 2.0))
+        );
+        assert_eq!(
+            fitted_duration([0.0, 1.0, 2.0, -0.5], crate::DURATION_TEMPORARY, 10.0),
+            Some((crate::DURATION_TEMPORARY, 10.0))
+        );
+    }
+
+    /// FitDurationToVisual (0x0079FA70) changes nothing when the flag AgeEffect passes is true (`JNZ 0x0079fbdc` at
+    /// 0x0079FAE7): that flag is `IsHeldOrNonVisualEffect` (0x0079F380), true for an effect of another type and for a held
+    /// visual effect, so the fit is made only for a visual effect not held.
+    #[test]
+    fn fit_duration_to_visual_0x0079fa70_is_made_only_for_a_visual_effect_not_held() {
+        let visual = crate::EffectData {
+            kind: crate::TYPE_VISUAL_EFFECT,
+            ..crate::EffectData::default()
+        };
+        assert!(!visual.is_held_or_non_visual_effect());
+        let mut held = visual.clone();
+        held.marks = vec![0; crate::HELD + 1];
+        held.marks[crate::HELD] = 1;
+        assert!(held.is_held_or_non_visual_effect());
+        let other = crate::EffectData {
+            kind: crate::TYPE_VISUAL_EFFECT + 1,
+            ..crate::EffectData::default()
+        };
+        assert!(other.is_held_or_non_visual_effect());
+    }
 }
