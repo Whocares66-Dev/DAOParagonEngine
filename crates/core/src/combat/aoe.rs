@@ -750,14 +750,18 @@ pub(crate) fn area_of_effect_effect_ended(world: &mut World, aoe: u32) {
     crate::world::destroy::queue(world, aoe, now); // slot 0x198 at 0x007A0580
 }
 
-/// What the enter and exit scan (0x007E5950) starts short of the least x by, beside the radius.
+/// What the enter and exit scan (0x007E5950) starts short of the least x by, beside the radius: the double at 0x00AE70F8
+/// (`FSUB` at 0x007E5A18).
 const SCAN_MARGIN: f32 = 0.5;
 
 /// The enter and exit scan (0x007E5950), run when an area of effect joins its area (0x007E63F9), moves (slot 31, +0x7C,
 /// 0x007E64A0, which `CCObject::SetPosition` 0x00695540 calls with the centre it left) and is attached again
-/// (0x007E5E46). It walks the area's objects by x
-/// from the least x of the centres less the radius and 0.5, and stops after an object, not inside, whose x is more
-/// than the radius past the greatest. Only an active (slot 0x6C, 0x00699FA0) creature (type byte 6) not dead
+/// (0x007E5E46). Nothing for one in no area (`GetArea` slot 0xA0 null, 0x007E5977). It walks the area's list by x
+/// (+0x690, [`crate::world::creature::area_by_x`]) from the first index whose x is not below the least x of the centres
+/// less the radius and 0.5 (`FindObjectIndexByX` 0x0067CD00, [`crate::area_index::find_index_by_x`]; where it finds none,
+/// every object below, the index stays the 0 it was set to at 0x007E59C7 and the whole list is walked), and stops after an
+/// object, not inside, whose x is more than the radius past the greatest (0x007E5CB3). An object not there, not active
+/// (slot 0x6C, 0x00699FA0) or dead is stepped past without that stop. Only an active creature (type byte 6) not dead
 /// (ForScript_IsDead, asked of every object: `World::is_dead`) counts: [`area_of_effect_membership`]. Its two arguments are `from`
 /// (param_2: for a move the sphere's current centre, the move's slot pushing its own +0x120) and `centre`, the override
 /// (param_3, tested against null at 0x007E597F: the centre it left; null for the others, and then the object's own +0x120, `MOVAPS XMM0,[ESI+0x120]` at 0x007E5986,
@@ -769,23 +773,25 @@ pub(crate) fn scan_area_of_effect(world: &mut World, aoe: u32, from: Option<Vec3
     else {
         return;
     };
+    if world.get(area).is_none_or(|a| a.kind != ObjectType::Area) {
+        return; // 0x007E5977
+    }
     let centre = centre.unwrap_or(own);
     let (low, high) = from.map_or((centre.x, centre.x), |f| (f.x.min(centre.x), f.x.max(centre.x)));
-    let mut walk: Vec<(f32, u32)> = world
-        .ids()
-        .into_iter()
-        .filter_map(|id| world.get(id).map(|o| (o, id)))
-        .filter(|(o, _)| o.area == area && o.kind.is_object() && o.position.x >= low - radius - SCAN_MARGIN)
-        .map(|(o, id)| (o.position.x, id))
-        .collect();
-    walk.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
-    for (x, id) in walk {
-        let Some(o) = world.get(id) else { continue };
+    let list = crate::world::creature::area_by_x(world, area);
+    let x_of = |id: u32| world.get(id).map(|o| o.position.x);
+    let start = crate::area_index::find_index_by_x(&list, low - radius - SCAN_MARGIN, x_of).unwrap_or(0);
+    for &id in &list[start.min(list.len())..] {
+        let Some(o) = world.get(id).filter(|o| o.kind.is_object()) else {
+            continue;
+        };
         if !o.is_active() || world.is_dead(id) {
             continue;
         }
-        let inside = o.kind == ObjectType::Creature && area_of_effect_membership(world, aoe, id, from, centre);
-        if !inside && x - high > radius {
+        let creature = o.kind == ObjectType::Creature;
+        let inside = creature && area_of_effect_membership(world, aoe, id, from, centre);
+        // 0x007E5C95: the object's x read again, after its events were queued.
+        if !inside && world.get(id).is_some_and(|o| o.position.x - high > radius) {
             return;
         }
     }
@@ -3323,6 +3329,258 @@ mod tests {
             (o.aoe.as_ref().unwrap().owner, o.aoe.as_ref().unwrap().linked, o.area),
             (owner, false, area)
         );
+    }
+
+    /// A world with one area: (world, area).
+    fn scan_world() -> (World, u32) {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        (w, area)
+    }
+
+    /// An object of `kind` put in `area` at `at` (joining its list now, `AddToObjectLists` 0x00682450), alive.
+    fn joined_at(w: &mut World, kind: ObjectType, area: u32, at: Vec3) -> u32 {
+        let id = w.add(kind, "o", "o", OBJECT_INVALID, at);
+        crate::world::add_to_object_lists(w, id, area);
+        w.set_dead_for_test(id, false);
+        id
+    }
+
+    fn creature_at(w: &mut World, area: u32, x: f32) -> u32 {
+        joined_at(w, ObjectType::Creature, area, Vec3::new(x, 0.0, 0.0))
+    }
+
+    /// A sphere area of effect of `radius` at (`x`, 0, 0) in `area`.
+    fn sphere_at(w: &mut World, area: u32, x: f32, radius: f32) -> u32 {
+        let aoe = w.add(ObjectType::AreaOfEffect, "e", "e", area, Vec3::new(x, 0.0, 0.0));
+        w.get_mut(aoe).unwrap().aoe = Some(AoeData {
+            shape: b'S',
+            radius,
+            ..AoeData::default()
+        });
+        aoe
+    }
+
+    /// A rectangle 2 by 2 of radius 5 at (`x`, 0, 0), facing 0, its corners laid.
+    fn rectangle_at(w: &mut World, area: u32, x: f32) -> u32 {
+        let at = Vec3::new(x, 0.0, 0.0);
+        let aoe = w.add(ObjectType::AreaOfEffect, "e", "e", area, at);
+        let mut a = AoeData {
+            shape: b'R',
+            radius: 5.0,
+            width: 2.0,
+            length: 2.0,
+            ..AoeData::default()
+        };
+        a.place_corners(at, 0.0);
+        w.get_mut(aoe).unwrap().aoe = Some(a);
+        aoe
+    }
+
+    fn list_on(w: &mut World, c: u32, aoe: u32) {
+        w.get_mut(c).unwrap().creature.regions.push(aoe);
+    }
+
+    /// The ENTER and EXIT events queued, in order: (kind, the creature sent it).
+    fn scanned(w: &mut World) -> Vec<(i32, u32)> {
+        queued(w)
+            .into_iter()
+            .filter(|(_, e)| e.kind == ENTER || e.kind == EXIT)
+            .map(|(_, e)| (e.kind, e.target))
+            .collect()
+    }
+
+    /// 0x007E5977: `GetArea` null returns at once, so an area of effect in no area enters nothing, even a creature at its
+    /// centre that is in no area either.
+    #[test]
+    fn scan_creatures_0x007e5950_in_no_area_scans_nothing() {
+        let (mut w, _) = scan_world();
+        let c = joined_at(&mut w, ObjectType::Creature, OBJECT_INVALID, Vec3::ZERO);
+        w.get_mut(c).unwrap().area = OBJECT_INVALID;
+        let aoe = sphere_at(&mut w, OBJECT_INVALID, 0.0, 1.0);
+        scan_area_of_effect(&mut w, aoe, None, None);
+        assert!(!listed(&w, c, aoe));
+        assert!(scanned(&mut w).is_empty());
+    }
+
+    /// 0x007E5CBE then 0x007E5D04: with no `from`, a sphere lists and enters a creature within its radius in 3D of its
+    /// centre (its own position, or the override given), not one past it.
+    #[test]
+    fn scan_creatures_0x007e5950_enters_a_creature_within_the_radius_of_the_centre() {
+        let (mut w, area) = scan_world();
+        let near = creature_at(&mut w, area, 0.5);
+        let far = creature_at(&mut w, area, 1.5);
+        let aoe = sphere_at(&mut w, area, 0.0, 1.0);
+        scan_area_of_effect(&mut w, aoe, None, None);
+        assert!(listed(&w, near, aoe) && !listed(&w, far, aoe));
+        assert_eq!(scanned(&mut w), [(ENTER, near)]);
+        // The override centre (param_3) stands in for its own position.
+        let (mut w, area) = scan_world();
+        let there = creature_at(&mut w, area, 5.0);
+        let aoe = sphere_at(&mut w, area, 0.0, 1.0);
+        scan_area_of_effect(&mut w, aoe, None, Some(Vec3::new(5.0, 0.0, 0.0)));
+        assert_eq!(scanned(&mut w), [(ENTER, there)]);
+    }
+
+    /// 0x007E5C49: a listed creature now outside is taken off its list and sent EXIT.
+    #[test]
+    fn scan_creatures_0x007e5950_exits_a_listed_creature_outside() {
+        let (mut w, area) = scan_world();
+        let c = creature_at(&mut w, area, 1.2);
+        let aoe = sphere_at(&mut w, area, 0.0, 1.0);
+        list_on(&mut w, c, aoe);
+        scan_area_of_effect(&mut w, aoe, None, None);
+        assert!(!listed(&w, c, aoe));
+        assert_eq!(scanned(&mut w), [(EXIT, c)]);
+    }
+
+    /// 0x007E5D09: one already listed and still inside is sent nothing and stays listed.
+    #[test]
+    fn scan_creatures_0x007e5950_leaves_a_listed_creature_inside_alone() {
+        let (mut w, area) = scan_world();
+        let c = creature_at(&mut w, area, 0.5);
+        let aoe = sphere_at(&mut w, area, 0.0, 1.0);
+        list_on(&mut w, c, aoe);
+        scan_area_of_effect(&mut w, aoe, None, None);
+        assert_eq!(regions(&w, c), [aoe]);
+        assert!(scanned(&mut w).is_empty());
+    }
+
+    /// `IsInConversation` (0x006A2960, at 0x007E5D28): a creature of the running conversation is listed with no ENTER.
+    #[test]
+    fn scan_creatures_0x007e5950_lists_a_creature_in_conversation_without_enter() {
+        let (mut w, area) = scan_world();
+        let c = creature_at(&mut w, area, 0.5);
+        let aoe = sphere_at(&mut w, area, 0.0, 1.0);
+        w.interface.game_mode = GameMode::Dialog;
+        w.frozen.insert(c);
+        scan_area_of_effect(&mut w, aoe, None, None);
+        assert!(listed(&w, c, aoe));
+        assert!(scanned(&mut w).is_empty());
+    }
+
+    /// 0x007E5B3B-0x007E5C88: a sphere moved from the origin to (10, 0, 0) measures inside against `from`, its current
+    /// centre. The creature it passed over, within the radius of the segment's nearest point but not of `from`, gets ENTER
+    /// then EXIT and ends unlisted. That ENTER is sent even in a conversation (no `IsInConversation` on that path); the
+    /// one at the new centre is listed, its ENTER withheld.
+    #[test]
+    fn scan_creatures_0x007e5950_a_move_enters_and_exits_what_it_passed() {
+        let (mut w, area) = scan_world();
+        let passed = creature_at(&mut w, area, 5.0);
+        let there = creature_at(&mut w, area, 10.0);
+        let aoe = sphere_at(&mut w, area, 10.0, 1.0);
+        w.interface.game_mode = GameMode::Dialog;
+        w.frozen.extend([passed, there]);
+        scan_area_of_effect(&mut w, aoe, Some(Vec3::new(10.0, 0.0, 0.0)), Some(Vec3::ZERO));
+        assert!(!listed(&w, passed, aoe) && listed(&w, there, aoe));
+        assert_eq!(scanned(&mut w), [(ENTER, passed), (EXIT, passed)]);
+    }
+
+    /// 0x007E5CE8: an area of effect that is not a sphere asks its own containment (slot 0x180, 0x007E4810) at its own
+    /// position, whatever centre is passed; a sphere given the same centre measures from it.
+    #[test]
+    fn scan_creatures_0x007e5950_a_non_sphere_tests_its_own_containment() {
+        let (mut w, area) = scan_world();
+        let c = creature_at(&mut w, area, 10.0);
+        let aoe = rectangle_at(&mut w, area, 10.0);
+        scan_area_of_effect(&mut w, aoe, None, Some(Vec3::ZERO));
+        assert_eq!(scanned(&mut w), [(ENTER, c)]);
+        let (mut w, area) = scan_world();
+        let c = creature_at(&mut w, area, 10.0);
+        let aoe = sphere_at(&mut w, area, 10.0, 5.0);
+        scan_area_of_effect(&mut w, aoe, None, Some(Vec3::ZERO));
+        assert!(!listed(&w, c, aoe));
+        assert!(scanned(&mut w).is_empty());
+    }
+
+    /// 0x007E5AB8 and 0x007E5AD4: a creature not active or dead is passed over, neither listed nor taken off, and its x
+    /// does not end the walk. The dead one past the stop distance is skipped and the listed one after it still gets
+    /// its EXIT.
+    #[test]
+    fn scan_creatures_0x007e5950_passes_over_the_dead_and_inactive() {
+        let (mut w, area) = scan_world();
+        let idle = creature_at(&mut w, area, 0.5);
+        w.get_mut(idle).unwrap().active = false;
+        let dead = creature_at(&mut w, area, 5.0);
+        w.set_dead_for_test(dead, true);
+        let after = creature_at(&mut w, area, 6.0);
+        let aoe = sphere_at(&mut w, area, 0.0, 1.0);
+        list_on(&mut w, dead, aoe);
+        list_on(&mut w, after, aoe);
+        scan_area_of_effect(&mut w, aoe, None, None);
+        assert!(!listed(&w, idle, aoe));
+        assert!(listed(&w, dead, aoe));
+        assert_eq!(scanned(&mut w), [(EXIT, after)]);
+    }
+
+    /// `FindObjectIndexByX` (0x0067CD00, the call at 0x007E5A34): the walk starts at the first object whose x is not below
+    /// the least centre's x less the radius and [`SCAN_MARGIN`]. A listed creature exactly there gets its EXIT; one below
+    /// it is never reached.
+    #[test]
+    fn scan_creatures_0x007e5950_starts_at_the_radius_and_margin_below_the_least_x() {
+        let (mut w, area) = scan_world();
+        let below = creature_at(&mut w, area, -2.0);
+        let edge = creature_at(&mut w, area, -(1.0 + SCAN_MARGIN));
+        let aoe = sphere_at(&mut w, area, 0.0, 1.0);
+        list_on(&mut w, below, aoe);
+        list_on(&mut w, edge, aoe);
+        scan_area_of_effect(&mut w, aoe, None, None);
+        assert!(listed(&w, below, aoe) && !listed(&w, edge, aoe));
+        assert_eq!(scanned(&mut w), [(EXIT, edge)]);
+    }
+
+    /// The area's list (+0x690) puts the later joiner before an equal x (0x0067CD00 at `AddToObjectLists` 0x006824AB), and
+    /// the scan walks it in that order: of two at one place, the one that joined last is entered first.
+    #[test]
+    fn scan_creatures_0x007e5950_walks_the_later_joiner_first_at_one_x() {
+        let (mut w, area) = scan_world();
+        let first = creature_at(&mut w, area, 0.5);
+        let second = creature_at(&mut w, area, 0.5);
+        let aoe = sphere_at(&mut w, area, 0.0, 1.0);
+        scan_area_of_effect(&mut w, aoe, None, None);
+        assert_eq!(scanned(&mut w), [(ENTER, second), (ENTER, first)]);
+    }
+
+    /// The area of effect is on its own area's list (+0x690) at its own x, which is never below the start x, so the search
+    /// always finds an index: a listed creature far below is not reached and keeps its listing.
+    #[test]
+    fn scan_creatures_0x007e5950_never_reaches_a_creature_far_below() {
+        let (mut w, area) = scan_world();
+        let far = creature_at(&mut w, area, 0.0);
+        let aoe = sphere_at(&mut w, area, 100.0, 1.0);
+        list_on(&mut w, far, aoe);
+        scan_area_of_effect(&mut w, aoe, None, None);
+        assert!(listed(&w, far, aoe));
+        assert!(scanned(&mut w).is_empty());
+    }
+
+    /// 0x007E5C9C-0x007E5CB3: the walk ends after an object, here a placeable, whose x is more than the radius past the
+    /// greatest centre's x. A listed creature after it keeps its listing and gets no EXIT.
+    #[test]
+    fn scan_creatures_0x007e5950_stops_past_the_radius_beyond_the_greatest_x() {
+        let (mut w, area) = scan_world();
+        joined_at(&mut w, ObjectType::Placeable, area, Vec3::new(5.0, 0.0, 0.0));
+        let after = creature_at(&mut w, area, 6.0);
+        let aoe = sphere_at(&mut w, area, 0.0, 1.0);
+        list_on(&mut w, after, aoe);
+        scan_area_of_effect(&mut w, aoe, None, None);
+        assert!(listed(&w, after, aoe));
+        assert!(scanned(&mut w).is_empty());
+    }
+
+    /// 0x007E5D04 to 0x007E5D57: a creature found inside goes to the next index with no stop test. A rectangle at x 10
+    /// scanned with the centre 0 holds one at its own x, far past the radius beyond 0; the listed one after it, outside the
+    /// rectangle, is still reached and sent EXIT.
+    #[test]
+    fn scan_creatures_0x007e5950_an_inside_creature_never_ends_the_walk() {
+        let (mut w, area) = scan_world();
+        let inside = creature_at(&mut w, area, 10.0);
+        let after = joined_at(&mut w, ObjectType::Creature, area, Vec3::new(10.5, 3.0, 0.0));
+        let aoe = rectangle_at(&mut w, area, 10.0);
+        list_on(&mut w, after, aoe);
+        scan_area_of_effect(&mut w, aoe, None, Some(Vec3::ZERO));
+        assert!(listed(&w, inside, aoe) && !listed(&w, after, aoe));
+        assert_eq!(scanned(&mut w), [(ENTER, inside), (EXIT, after)]);
     }
 
     /// Two areas, an owner creature at (4, 0, 0) in the first and an area of effect at the origin in the second, owned
