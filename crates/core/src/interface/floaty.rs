@@ -2845,6 +2845,92 @@ mod tests {
         assert!(layer.batch.create_ids.is_empty());
     }
 
+    /// A host with one shown creature of area 1, tagged "npc", made a plot giver (+0x25A) and, by its tag in the journal's
+    /// destinations, a plot destination (+0x259).
+    fn plot_host() -> (Host, u32) {
+        let (mut h, ids) = host(1);
+        let c = ids[0];
+        let o = h.w.get_mut(c).unwrap();
+        o.tag = "npc".into();
+        o.state.insert("plot_giver", 1);
+        h.w.interface.plot_destinations.push(("npc".into(), Vec::new()));
+        (h, c)
+    }
+
+    fn icon_now(h: &Host, c: u32, plot_assist: bool) -> &'static str {
+        plot_icon_of(h, h.w.get(c).unwrap(), c, plot_assist)
+    }
+
+    /// `CCObject::UpdatePlotMarker` (0x006979A0): an object whose visible byte (+0x1AC) is clear gets the empty icon (the CMP
+    /// at 0x006979E0), a destination and a giver though it is.
+    #[test]
+    fn update_plot_marker_0x006979a0_a_hidden_object_gets_no_icon() {
+        let (mut h, c) = plot_host();
+        assert_eq!(icon_now(&h, c, true), "PlotDestination");
+        crate::party::set_visible(&mut h.w, c, false, 0.0, 0.0);
+        assert_eq!(icon_now(&h, c, true), "");
+    }
+
+    /// 0x006979A0: with PlotAssist off (ClientOptions +0xA8, `JZ` at 0x00697A07) no object gets an icon.
+    #[test]
+    fn update_plot_marker_0x006979a0_plot_assist_off_gives_no_icon() {
+        let (h, c) = plot_host();
+        assert_eq!(icon_now(&h, c, false), "");
+    }
+
+    /// 0x006979A0: a party member (`CCParty::IsInParty` 0x00631830, `JNZ` at 0x00697A2C) gets the empty icon, a destination
+    /// and a giver though it is.
+    #[test]
+    fn update_plot_marker_0x006979a0_a_party_member_gets_no_icon() {
+        let (mut h, c) = plot_host();
+        h.members = vec![c];
+        assert_eq!(icon_now(&h, c, true), "");
+    }
+
+    /// 0x006979A0: the destination byte (+0x259) is tested first (0x00697A2E): a destination that is also a giver gets
+    /// `PlotDestination`.
+    #[test]
+    fn update_plot_marker_0x006979a0_a_destination_wins_over_a_giver() {
+        let (h, c) = plot_host();
+        assert_eq!(icon_now(&h, c, true), "PlotDestination");
+    }
+
+    /// 0x006979A0: a giver that is no destination gets `PlotGiver` (+0x25A, 0x00697A3D); an object that is neither gets
+    /// the empty icon (`JZ` at 0x00697A44).
+    #[test]
+    fn update_plot_marker_0x006979a0_a_giver_gets_plot_giver_and_neither_none() {
+        let (mut h, c) = plot_host();
+        h.w.interface.plot_destinations.clear();
+        assert_eq!(icon_now(&h, c, true), "PlotGiver");
+        h.w.get_mut(c).unwrap().state.insert("plot_giver", 0);
+        assert_eq!(icon_now(&h, c, true), "");
+    }
+
+    /// 0x006979A0 hands its icon to `ShowFloatyIcon` (0x0063FCF0, called at 0x00697A61) whatever it is, the empty string
+    /// too: an object given `PlotGiver` loses it when its marker is updated with PlotAssist off, both at the layer's show
+    /// and through the markers.
+    #[test]
+    fn update_plot_marker_0x006979a0_the_empty_icon_takes_the_old_one_away() {
+        let (mut h, c) = plot_host();
+        h.w.interface.plot_destinations.clear();
+        let mut layer = FloatyLayer::default();
+        layer.on_show(&h.w, Some(1), |o, id| plot_icon_of(&h, o, id, true));
+        assert_eq!(icons_of(&layer, c).len(), 1);
+        assert_eq!(layer.batch.icon_names, ["PlotGiver"]);
+        layer.on_show(&h.w, Some(1), |o, id| plot_icon_of(&h, o, id, false));
+        assert!(icons_of(&layer, c).is_empty(), "at the show");
+
+        let on = Choices {
+            plot_assist: true,
+            ..Choices::default()
+        };
+        let mut layer = FloatyLayer::default();
+        layer.markers(&h, false, None, &on);
+        assert_eq!(icons_of(&layer, c).len(), 1);
+        layer.markers(&h, false, None, &Choices::default());
+        assert!(icons_of(&layer, c).is_empty(), "through the markers");
+    }
+
     /// 0x0072522F-0x00725239: only the controlled creature's area's objects are given their markers: another area's keep
     /// their icons and are given none.
     #[test]
