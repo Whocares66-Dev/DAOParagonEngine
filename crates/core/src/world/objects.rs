@@ -38,7 +38,7 @@
 //! - `ForScript_SetGroupId` 0x00699FF0: state "group".
 //! - `GetObjectInteractive` 0x0069A020: state "interactive", default 1 (world/creature.rs STATES).
 //! - `GetStrikePoint` 0x0069A090: Object.position (base: the position), combat/melee_ring.rs striking_point's fallthrough.
-//! - `MeleeRingSpot` 0x0069A0E0: Object.position (base: the position, w from +0x130).
+//! - `MeleeRingSpot` 0x0069A0E0: [`melee_ring_spot`] (base: the position, +0x120..+0x12C), the use approach's spot (carry_out/step.rs).
 //! - `DispatchAnimationEvents` 0x0069A600: party.rs Scene / swing.rs (cited).
 //! - `GetPreviousCommand` 0x0073C5E0: Object.previous (commands/queue.rs).
 //! - `GetCommandByIndex` 0x0073C6D0: commands/functions.rs 536 over the queue.
@@ -104,6 +104,18 @@ pub fn get_height(
             placeables::model_top_height(table, None, o.position.z)
         }
         _ => 0.0,
+    }
+}
+
+/// `CCObject::MeleeRingSpot` (0x0069A0E0, slot 0x98): the base answer of where an asker stands at `target`, kept by every
+/// class but the creature (`CCCreature::MeleeRingSpot` 0x006A8EE0, [`crate::combat::melee_ring::melee_ring_spot`]) and the
+/// placeable (`CCPlaceable::MeleeRingSpot` 0x0074F240, the use spot): the object's own position, the 16 bytes at +0x120 copied
+/// whole (0x0069A0E9 `MOVAPS`), and always found (0x0069A0F3 `MOV AL, 0x1`), whoever asks and whatever the other arguments.
+/// None for a creature or a placeable, whose own slot answers.
+pub fn melee_ring_spot(target: &crate::world::Object) -> Option<crate::math::Vec3> {
+    match target.kind {
+        crate::world::ObjectType::Creature | crate::world::ObjectType::Placeable => None,
+        _ => Some(target.position),
     }
 }
 

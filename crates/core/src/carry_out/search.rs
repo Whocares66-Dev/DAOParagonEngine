@@ -311,8 +311,13 @@ pub(super) fn step_search<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost
                 return;
             }
             // The spot is a 3D point for slot 33 (0x0074D0A0): its floor the grid cell's height, as `MeleeRingSpot` gives a free spot
-            // (`CCArea::GetGridHeightAt` 0x0073DE20, 0x0074F240).
-            let floor = cx.grid.as_deref().map_or(0.0, |g| g.grid_height_at(spot));
+            // (`CCArea::GetGridHeightAt` 0x0073DE20, 0x0074F240); an object that is no placeable nor creature gives its own
+            // place, its height its own (`CCObject::MeleeRingSpot` 0x0069A0E0).
+            let base = cx.f.world.get(target).and_then(crate::world::objects::melee_ring_spot);
+            let floor = match base {
+                Some(base) => base.z,
+                None => cx.grid.as_deref().map_or(0.0, |g| g.grid_height_at(spot)),
+            };
             let (c, w) = host.parts();
             w.running = runs(flag, fighting, points[0], goal, &points);
             w.path = points;
@@ -433,6 +438,11 @@ fn failed<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, command: u6
         && cx.f.world.path_blockers.get(&object) == Some(&target)
         && let Some(g) = cx.grid.as_deref()
         && let Some(spot) = cx.f.world.get(target).and_then(|t| {
+            // The base slot 0x98 answers the object's own place whatever its 5th argument (`CCObject::MeleeRingSpot`
+            // 0x0069A0E0).
+            if let Some(base) = crate::world::objects::melee_ring_spot(t) {
+                return Some(base.xy());
+            }
             // The user's `GetHeight(1)` (0x006A1A30), its eye for the spot's sight test.
             let eye = cx.f.world.get(object).map_or(crate::DEFAULT_HEAD, crate::head_height);
             host.use_spot(g, t, here, personal_space, eye, true)

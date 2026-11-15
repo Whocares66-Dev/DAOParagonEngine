@@ -5177,3 +5177,44 @@ fn creature_get_height_0x006a1a30_no_head_is_one_seventy_five() {
     assert_eq!(creature_get_height(Some(1.55), true, None), crate::DEFAULT_HEAD);
     assert_eq!(creature_get_height(None, false, None), crate::DEFAULT_HEAD);
 }
+
+/// `CCObject::MeleeRingSpot` (0x0069A0E0): an object that is no creature nor placeable answers its own position, x, y and z
+/// (+0x120..+0x128, the `MOVAPS` at 0x0069A0E9), always found (0x0069A0F3 `MOV AL, 0x1`).
+#[test]
+fn melee_ring_spot_0x0069a0e0_answers_the_objects_own_position() {
+    let mut w = World::default();
+    let at = Vec3::new(3.0, -4.0, 1.5);
+    for kind in [
+        ObjectType::Item,
+        ObjectType::Waypoint,
+        ObjectType::Trigger,
+        ObjectType::Store,
+        ObjectType::Sound,
+        ObjectType::AreaOfEffect,
+    ] {
+        let o = w.add(kind, "o", "o", 0, at);
+        assert_eq!(melee_ring_spot(w.get(o).unwrap()), Some(at), "{kind:?}");
+    }
+}
+
+/// `CCObject::MeleeRingSpot` (0x0069A0E0) reads only the object (ECX and the out pointer): the spot is where the object is
+/// now, whoever asks.
+#[test]
+fn melee_ring_spot_0x0069a0e0_follows_the_object_where_it_is() {
+    let mut w = World::default();
+    let o = w.add(ObjectType::Item, "o", "o", 0, Vec3::new(1.0, 1.0, 0.0));
+    let moved = Vec3::new(-2.0, 5.0, 0.75);
+    w.get_mut(o).unwrap().position = moved;
+    assert_eq!(melee_ring_spot(w.get(o).unwrap()), Some(moved));
+}
+
+/// A creature (`CCCreature::MeleeRingSpot` 0x006A8EE0) and a placeable (`CCPlaceable::MeleeRingSpot` 0x0074F240) answer
+/// with their own slot 0x98, not the base's position.
+#[test]
+fn melee_ring_spot_0x0069a0e0_is_not_a_creatures_nor_a_placeables() {
+    let mut w = World::default();
+    for kind in [ObjectType::Creature, ObjectType::Placeable] {
+        let o = w.add(kind, "o", "o", 0, Vec3::new(2.0, 2.0, 0.0));
+        assert_eq!(melee_ring_spot(w.get(o).unwrap()), None, "{kind:?}");
+    }
+}

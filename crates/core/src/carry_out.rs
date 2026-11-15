@@ -2133,6 +2133,118 @@ mod tests {
         assert_eq!(sent(12), 1, "{log:?}");
         assert_eq!(sent(11), 1, "{log:?}");
     }
+
+    // `CCObject::MeleeRingSpot` (0x0069A0E0) as `ApproachMelee` (0x007AA560, sub-action 4 of `Commands::UseObjectStart`
+    // 0x00745920) asks it of a use's target that is no creature nor placeable.
+
+    /// An open walk grid of half-metre cells about the origin, its floor at height 0: 10 m by 10 m.
+    fn open_ground() -> WalkGrid {
+        WalkGrid::new(crate::movement::walkgrid::Grid {
+            columns: 20,
+            rows: 20,
+            cell_size: 0.5,
+            base: Vec2::new(-5.0, -5.0),
+            padding: 0.25,
+            cells: vec![0; 400],
+            heights: vec![0; 400],
+            ..Default::default()
+        })
+    }
+
+    /// The object's command step at `now` (seconds) over `grid`, its body `host`.
+    fn step_on(w: &mut World, host: &mut Bare, c: u32, now: f32, grid: &mut WalkGrid) -> Outcome {
+        let mut f = Functions::new(w);
+        let mut cx = StepCx {
+            f: &mut f,
+            ctx: crate::move_update::PathContext {
+                data: None,
+                scene: None,
+                focus: None,
+                safe_spot: &nowhere,
+            },
+            grid: Some(grid),
+            object: c,
+            now,
+            frame_ms: 50.0,
+            update_ms: 50.0,
+        };
+        step_commands(&mut cx, host)
+    }
+
+    /// A live creature at the origin (the [`Bare`] body's place) with a use of a new object of `kind` at `at` queued.
+    fn using(kind: ObjectType, at: Vec3) -> (World, u32, u32) {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        set_health(&mut w, c, 10.0);
+        let target = w.add(kind, "t", "t", area, at);
+        w.add_command(
+            c,
+            CommandData {
+                kind: crate::USE_OBJECT,
+                ints: vec![0],
+                objects: vec![target],
+                ..CommandData::default()
+            },
+        );
+        events(&mut w);
+        (w, c, target)
+    }
+
+    /// The use's walk steps over `grid` until its spot is set (the path found), at most 50 updates: the spot.
+    fn use_spot_walked(w: &mut World, c: u32, grid: &mut WalkGrid) -> Option<Vec3> {
+        let mut host = Bare::default();
+        for i in 0..50 {
+            step_on(w, &mut host, c, i as f32 * 0.05, grid);
+            if let Some(u) = host.carrying.using.as_ref() {
+                return Some(u.spot);
+            }
+            if w.finished(c) {
+                return None;
+            }
+        }
+        None
+    }
+
+    /// `CCObject::MeleeRingSpot` (0x0069A0E0): the use's walk goes to the item's own position, x, y and z (+0x120..+0x128),
+    /// its height the item's own and not the ground's under it (the walk grid's floor is 0 here), the asker's place apart.
+    #[test]
+    fn melee_ring_spot_0x0069a0e0_a_use_walks_to_the_items_own_position() {
+        let at = Vec3::new(3.0, 2.0, 1.5);
+        let (mut w, c, _) = using(ObjectType::Item, at);
+        let mut grid = open_ground();
+        assert_eq!(use_spot_walked(&mut w, c, &mut grid), Some(at));
+    }
+
+    /// `CCObject::MeleeRingSpot` (0x0069A0E0) answers 1 always (0x0069A0F3 `MOV AL, 0x1`): a use of an item over a walk grid
+    /// is never COMMAND_FAILED_NO_SPACE_IN_MELEE_RING, where a placeable's own spot (slot 0x98, `CCPlaceable::MeleeRingSpot`
+    /// 0x0074F240, none from this host) fails the use -5.
+    #[test]
+    fn melee_ring_spot_0x0069a0e0_a_use_of_an_item_always_finds_its_spot() {
+        // Within 1.0 of the item, slot 33 is in reach at the first run: done at once.
+        let (mut w, c, _) = using(ObjectType::Item, Vec3::new(0.6, 0.0, 0.0));
+        let mut grid = open_ground();
+        step_on(&mut w, &mut Bare::default(), c, 0.0, &mut grid);
+        assert!(w.finished(c));
+        w.advance_step();
+        assert_eq!(ends(&mut w, c), [(crate::USE_OBJECT, SUCCESSFUL)]);
+        // A placeable's spot is its own slot's, and none fails the use.
+        let (mut w, c, _) = using(ObjectType::Placeable, Vec3::new(0.6, 0.0, 0.0));
+        step_on(&mut w, &mut Bare::default(), c, 0.0, &mut grid);
+        w.advance_step();
+        assert_eq!(ends(&mut w, c), [(crate::USE_OBJECT, crate::swing::NO_SPACE)]);
+    }
+
+    /// `CCObject::MeleeRingSpot` (0x0069A0E0) is the base slot: a waypoint, a trigger and a store answer their own position as
+    /// an item does.
+    #[test]
+    fn melee_ring_spot_0x0069a0e0_every_other_object_walks_to_its_position() {
+        for kind in [ObjectType::Waypoint, ObjectType::Trigger, ObjectType::Store] {
+            let at = Vec3::new(-3.0, 2.5, 0.25);
+            let (mut w, c, _) = using(kind, at);
+            let mut grid = open_ground();
+            assert_eq!(use_spot_walked(&mut w, c, &mut grid), Some(at), "{kind:?}");
+        }
+    }
 }
 
 #[cfg(test)]

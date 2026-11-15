@@ -1427,12 +1427,17 @@ fn begin_use<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, command:
     // A body bag's use radius asks for the appearance it holds (`GetBodyBagPersonalSpace` 0x0074CC30, from `MeleeRingSpot`
     // 0x0074F305), which is cached at the first ask (`CacheBodyBagAppearanceType` 0x0074CB30).
     crate::doors::cache_body_bag_appearance_type(cx.f.world, target, None);
-    let spot = match cx.grid.as_deref() {
-        None => Some(there.xy()),
-        Some(g) => cx.f.world.get(target).and_then(|t| {
+    // The target's slot 0x98: an object that is no placeable nor creature answers its own place (`CCObject::MeleeRingSpot`
+    // 0x0069A0E0), its height its own; a placeable its use spot on the ground under it.
+    let base = cx.f.world.get(target).and_then(crate::world::objects::melee_ring_spot);
+    let spot = match (base, cx.grid.as_deref()) {
+        (Some(base), _) => Some(base),
+        (None, None) => Some(there.xy().extend(0.0)),
+        (None, Some(g)) => cx.f.world.get(target).and_then(|t| {
             // The user's `GetHeight(1)` (0x006A1A30), its eye for the spot's sight test.
             let eye = cx.f.world.get(object).map_or(crate::DEFAULT_HEAD, crate::head_height);
             host.use_spot(g, t, here, personal_space, eye, false)
+                .map(|s| s.extend(g.grid_height_at(s)))
         }),
     };
     let Some(spot) = spot else {
@@ -1440,10 +1445,9 @@ fn begin_use<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, command:
         cx.f.world.complete(object, crate::swing::NO_SPACE);
         return;
     };
-    let spot_floor = cx.grid.as_deref().map_or(0.0, |g| g.grid_height_at(spot));
     // ApproachMelee's first run answers 1 where slot 33 says the creature is in reach (`CALL EDX` of [vtable + 0x84] at
     // 0x007AA749, `MOV EAX, 0x1` at 0x007AA74F).
-    if approach::in_melee_reach(there, here, spot.extend(spot_floor)) {
+    if approach::in_melee_reach(there, here, spot) {
         if uses {
             use_placeable(cx, host, target);
         }
@@ -1456,7 +1460,7 @@ fn begin_use<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, command:
     // ([`step_search`]); a -9 there whose blocker is the target asks the spot again.
     host.parts().0.searching = Some(Searching {
         command: command.id,
-        goal: spot.extend(0.0),
+        goal: spot.xy().extend(0.0),
         range: (0.0, 0.0),
         calls: 0,
         then: Then::Use {
