@@ -1216,8 +1216,8 @@ mod tests {
         }
     }
 
-    /// 0x006C4ECA: `AddBehaviour(1, 0)`. The rotation blend takes the place of the position blend and of an earlier rotation
-    /// blend under key 0 (their masks meet), so one record stands.
+    /// 0x006C4ECA: `AddBehaviour(1, 0)`. The rotation blend takes the place of an earlier rotation blend under key 0 (mask 2
+    /// meets mask 2, 0x00B107D0), but not of the position blend (mask 1): it goes in before it and both stand.
     #[test]
     fn set_orientation_0x006c4ec0_puts_one_rotation_record_under_key_0() {
         let mut rig = Rig::default();
@@ -1225,10 +1225,10 @@ mod tests {
         assert!(rig.is_position_blending());
         rig.set_orientation(Quat::from_rotation_z(1.0), 2.0, true);
         rig.set_orientation(Quat::from_rotation_z(0.5), 3.0, true);
-        assert_eq!(rig.behaviours().len(), 1);
-        let b = rig.behaviours()[0];
-        assert_eq!((b.kind, b.key), (ROTATION_BLEND, POSITION_KEY));
+        let kinds: Vec<_> = rig.behaviours().iter().map(|b| (b.kind, b.key)).collect();
+        assert_eq!(kinds, [(ROTATION_BLEND, POSITION_KEY), (POSITION_BLEND, POSITION_KEY)]);
         assert_eq!(rotation(&rig).0, Quat::from_rotation_z(0.5));
+        assert!(rig.is_position_blending());
     }
 
     /// 0x006C4EFA..0x006C4F13 and 0x006C4F9E..0x006C4FBF: the end is the given orientation, the start the rig's own at the
