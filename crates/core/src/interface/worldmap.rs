@@ -2723,6 +2723,52 @@ mod tests {
         assert!(!w.take_due_events_for_test().iter().any(|e| e.kind == POST_TRANSITION));
     }
 
+    /// 0x006FFB20 answers +0x100 as it stands (read by step 2 at 0x006C8FD6): set, the load raises POSTTRANSITION; clear,
+    /// none, whatever else of the travel is set.
+    #[test]
+    fn is_travel_in_progress_0x006ffb20_answers_the_flag_as_it_stands() {
+        let (mut w, ..) = world();
+        w.interface.world_map.travel.state = 2;
+        w.interface.world_map.open = true;
+        w.interface.world_map.travelling = false;
+        w.world_map_area_load();
+        assert!(
+            !w.take_due_events_for_test().iter().any(|e| e.kind == POST_TRANSITION),
+            "clear: none"
+        );
+        w.interface.world_map.travelling = true;
+        w.interface.world_map.travel.state = 0;
+        w.interface.world_map.open = false;
+        w.world_map_area_load();
+        assert_eq!(
+            w.take_due_events_for_test()
+                .iter()
+                .filter(|e| e.kind == POST_TRANSITION)
+                .count(),
+            1,
+            "set: one"
+        );
+    }
+
+    /// 0x006FFB20 is a read alone: the flag stays set after it is asked, so each of a journey's loads raises POSTTRANSITION.
+    #[test]
+    fn is_travel_in_progress_0x006ffb20_asking_leaves_the_flag() {
+        let (mut w, ..) = world();
+        w.interface.world_map.travelling = true;
+        for load in 0..3 {
+            w.world_map_area_load();
+            assert!(w.interface.world_map.travelling, "load {load}");
+            assert_eq!(
+                w.take_due_events_for_test()
+                    .iter()
+                    .filter(|e| e.kind == POST_TRANSITION)
+                    .count(),
+                1,
+                "load {load}"
+            );
+        }
+    }
+
     #[test]
     fn the_load_holds_its_postloadexit_while_the_map_animates() {
         let (mut w, ..) = world();
