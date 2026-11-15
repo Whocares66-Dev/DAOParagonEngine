@@ -849,6 +849,56 @@ mod tests {
         assert_eq!(f.item_properties(item), [(12, 1)]);
     }
 
+    /// `CCCreature::ForScript_AddItemProperty` 0x006AC9A0: `AddProperty` (0x006AC9B8) appends the entry with no effect or
+    /// visual id (-1, -1); a property whose row makes neither keeps both at -1 after the apply.
+    #[test]
+    fn for_script_add_item_property_0x006ac9a0_appends_the_entry_with_no_ids() {
+        let mut w = World::default();
+        let (_, item) = worn(&mut w, &[(14, 2)]);
+        let data = Tables;
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&data);
+        assert!(f.add_item_property(item, 13, 4));
+        assert_eq!(f.item_properties(item), [(14, 2), (13, 4)]);
+        assert_eq!(f.item(item).unwrap().props.property_effects, [100, -1]);
+        assert_eq!(f.property_vfx_id(item, 1), -1);
+    }
+
+    /// Only the new last entry is applied (`ApplyProperty` 0x00759190 at count - 1, 0x006AC9F1): an earlier entry whose
+    /// effect is gone from the wearer does not get it back, and the new one's visual goes on the item.
+    #[test]
+    fn for_script_add_item_property_0x006ac9a0_applies_only_the_new_last_entry() {
+        let mut w = World::default();
+        let (hero, item) = worn(&mut w, &[(14, 2)]);
+        w.get_mut(hero).unwrap().effects.clear();
+        let data = Tables;
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&data);
+        assert!(f.add_item_property(item, 12, 1));
+        assert!(f.world.get(hero).unwrap().effects.is_empty());
+        assert_eq!(shown(f.world, item), [12]);
+        assert!(f.property_vfx_id(item, 1) > 0);
+        assert_eq!(f.item(item).unwrap().props.property_effects, [100, -1]);
+    }
+
+    /// The item is the outer item (`PUSH ESI` at 0x006AC9F5): the effect on the wearer is created by the item, kept while
+    /// it is worn (duration type 4), and its id is kept at the new entry.
+    #[test]
+    fn for_script_add_item_property_0x006ac9a0_makes_the_item_the_effects_creator() {
+        let mut w = World::default();
+        let (hero, item) = worn(&mut w, &[]);
+        let data = Tables;
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&data);
+        assert!(f.add_item_property(item, 14, 3));
+        let effects = &f.world.get(hero).unwrap().effects;
+        assert_eq!(effects.len(), 1);
+        assert_eq!(effects[0].creator, item);
+        assert_eq!(effects[0].duration_type, DURATION_EQUIPPED);
+        let id = effects[0].id;
+        assert_eq!(f.item(item).unwrap().props.property_effects, [id]);
+    }
+
     /// The script's `GetItemProperties(oItem, bIncludeSubItems)`: the command pops the object, then the flag (0x00674297,
     /// 0x006742C3), and pushes an int array of the ids.
     fn properties_of(f: &mut Functions<'_>, item: u32, sub_items: i32) -> Vec<i32> {
