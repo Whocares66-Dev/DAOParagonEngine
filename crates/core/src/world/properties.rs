@@ -422,9 +422,11 @@ fn clamp_current(rows: &Rows, o: &mut Object, property: i32) {
 /// and its total), MODIFIER the modifier; a depletable's current then within its new total.
 pub(crate) fn set(rows: &Rows, o: &mut Object, property: i32, kind: i32, value: f32) {
     match kind {
-        // CreatureProperties::SetBase (0x0066C870) and SetCurrent (0x0066C960): nothing for an id the set holds no property for
-        // (0x0066C893, 0x0066C8E6; 0x0066C983, 0x0066C9BE).
-        TOTAL | BASE | CURRENT if holds_no_property(rows, property) => return,
+        // CreatureProperties::SetBase (0x0066C870), SetCurrent (0x0066C960) and SetModifier (0x0071A620): nothing for an id the
+        // set holds no property for (0x0066C893, 0x0066C8E6; 0x0066C983, 0x0066C9BE; past the array or a null slot at
+        // 0x0071A643, 0x0071A64E, 0x0071A67E, 0x0071A68B, 0x0071A6BD, 0x0071A6D9). An id missing from its own range is not
+        // looked for in another (an own or heroic miss ends at 0x0071A698).
+        TOTAL | BASE | CURRENT | MODIFIER if holds_no_property(rows, property) => return,
         TOTAL | BASE => _ = o.properties.insert((property, BASE), value),
         MODIFIER => _ = o.properties.insert((property, MODIFIER), value),
         // The property's slot +0x2C: a depletable's SetCurrent (0x0079C8D0) stores the value within its minimum and its total.
@@ -1335,6 +1337,66 @@ mod tests {
             assert_eq!(property_current(&w, c, id), MISSING_PROPERTY);
         }
         assert!(w.party_properties.is_empty());
+    }
+
+    /// `CreatureProperties::SetModifier` (0x0071A620): an own attribute the set holds takes the value as its modifier (slot
+    /// +0x20, `CreaturePropertyAttribute::SetModifier` 0x00795A40 stores +0x54); its total reads base + modifier within Max.
+    #[test]
+    fn set_modifier_0x0071a620_sets_an_attributes_modifier() {
+        let (mut w, _, _) = set_current_world();
+        let c = creature(&mut w);
+        /// Fixture: rows()'s attribute with no engine link, Min 0 and Max 1000.
+        const ATTRIBUTE: i32 = 3;
+        Functions::new(&mut w).set_property(c, ATTRIBUTE, BASE, 10.0);
+        Functions::new(&mut w).set_property(c, ATTRIBUTE, MODIFIER, 5.0);
+        assert_eq!(property(&w, c, ATTRIBUTE, MODIFIER), 5.0);
+        assert_eq!(property_total(&w, c, ATTRIBUTE), 15.0);
+        Functions::new(&mut w).set_property(c, ATTRIBUTE, MODIFIER, 2000.0);
+        assert_eq!(property_total(&w, c, ATTRIBUTE), 1000.0);
+    }
+
+    /// `CreatureProperties::SetModifier` (0x0071A620) into `CreaturePropertyDepletable::SetModifier` (0x0079C890): the modifier
+    /// stored, then the current set again through slot +0x2C, so a modifier lowered under the current clamps it to the total.
+    #[test]
+    fn set_modifier_0x0071a620_of_a_depletable_keeps_the_current_within_the_new_total() {
+        let (mut w, _, _) = set_current_world();
+        let c = health_fifty(&mut w);
+        let health = crate::combat::HEALTH;
+        Functions::new(&mut w).set_property(c, health, MODIFIER, 30.0);
+        Functions::new(&mut w).set_property(c, health, CURRENT, 80.0);
+        assert_eq!(property_current(&w, c, health), 80.0);
+        Functions::new(&mut w).set_property(c, health, MODIFIER, 10.0);
+        assert_eq!(property(&w, c, health, MODIFIER), 10.0);
+        assert_eq!(property_total(&w, c, health), 60.0);
+        assert_eq!(property_current(&w, c, health), 60.0);
+    }
+
+    /// `CreatureProperties::SetModifier` (0x0071A620): an id its routed set holds no property for, own (0x0071A643,
+    /// 0x0071A64E), heroic (0x0071A67E, 0x0071A68B) or party (0x0071A6BD, 0x0071A6D9), is written nowhere and still reads
+    /// the miss.
+    #[test]
+    fn set_modifier_0x0071a620_writes_nothing_for_an_id_the_set_lacks() {
+        let (mut w, _, _) = set_current_world();
+        let c = creature(&mut w);
+        for id in [NO_ROW, HEROIC_FIRST + 40, NO_PARTY_ROW] {
+            Functions::new(&mut w).set_property(c, id, MODIFIER, 7.0);
+            assert!(!w.get(c).unwrap().properties.contains_key(&(id, MODIFIER)));
+            assert_eq!(property(&w, c, id, MODIFIER), MISSING_PROPERTY);
+        }
+        assert!(w.party_properties.is_empty());
+    }
+
+    /// `CreatureProperties::SetModifier` (0x0071A620): an id from 1000 to 1999 is the creature's own heroic property (index
+    /// id - 1000, 0x0071A676), its modifier read back under the same id; another creature's is left at 0.
+    #[test]
+    fn set_modifier_0x0071a620_sets_a_heroic_modifier_on_the_creature_alone() {
+        let (mut w, heroic, _) = set_current_world();
+        let (a, b) = (creature(&mut w), creature(&mut w));
+        Functions::new(&mut w).set_property(a, heroic, BASE, 60.0);
+        Functions::new(&mut w).set_property(a, heroic, MODIFIER, 20.0);
+        assert_eq!(property(&w, a, heroic, MODIFIER), 20.0);
+        assert_eq!(property_total(&w, a, heroic), 80.0);
+        assert_eq!(property(&w, b, heroic, MODIFIER), 0.0);
     }
 
     /// `CreatureProperties::SetCurrent` (0x0066C960) on a simple or attribute property: no current is kept, so its current
