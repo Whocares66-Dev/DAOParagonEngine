@@ -1188,4 +1188,33 @@ mod tests {
     fn is_rate_positive_is_false_for_a_nan_rate() {
         assert!(!with_rate(f32::NAN).is_rate_positive());
     }
+
+    /// `IsRateNegative` (0x0069F840): with no record (the null test, JZ at 0x0069F845) the answer is false.
+    #[test]
+    fn is_rate_negative_without_a_record_is_false() {
+        let s = SyncAlign::new(1);
+        assert!(s.record().is_none());
+        assert!(!s.is_rate_negative());
+    }
+
+    /// `IsRateNegative` (0x0069F840): the record's rate (+0xC) is compared with -1e-6 (0x00B0F380, FCOMP at 0x0069F84D,
+    /// TEST AH,0x41 at 0x0069F852): only a rate strictly below it is negative; -1e-6 itself, zero and a positive rate are not.
+    #[test]
+    fn is_rate_negative_only_strictly_below_the_epsilon() {
+        assert!(with_rate(-1.0).is_rate_negative());
+        assert!(with_rate(REVERSE_RATE).is_rate_negative());
+        assert!(with_rate(-EPS * 2.0).is_rate_negative());
+        assert!(!with_rate(-EPS).is_rate_negative());
+        assert!(!with_rate(-EPS / 2.0).is_rate_negative());
+        assert!(!with_rate(0.0).is_rate_negative());
+        assert!(!with_rate(EPS * 2.0).is_rate_negative());
+        assert!(!with_rate(1.0).is_rate_negative());
+    }
+
+    /// `IsRateNegative` (0x0069F840): a NaN rate compares unordered (C0, C2, C3 set), and the JNZ at 0x0069F855 takes the
+    /// false path.
+    #[test]
+    fn is_rate_negative_is_false_for_a_nan_rate() {
+        assert!(!with_rate(f32::NAN).is_rate_negative());
+    }
 }
