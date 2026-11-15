@@ -1137,17 +1137,130 @@ mod rules {
         assert_eq!((spot, face), (Vec3::ZERO, Vec3::ZERO));
     }
 
-    /// The interactive sparkle is for a usable container with something in it (0x0074E940).
+    /// A host whose placeable state rows offer Action0 = appearance / 100 + state and Action1 = appearance % 100.
+    struct Actions;
+    impl crate::world::game::Data for Actions {
+        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+            None
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+        fn placeable_state(&self, appearance: i32, state: i32) -> Option<[i32; 7]> {
+            Some([appearance / 100 + state, 0, 0, appearance % 100, 0, 0, 0])
+        }
+        fn placeable_state_count(&self, _: i32) -> Option<i32> {
+            Some(4)
+        }
+    }
+
+    /// A placeable in the [`Actions`] host offering Action0 `a0` and Action1 `a1` in state 0, holding `items` items.
+    fn offering(w: &mut World, a0: i32, a1: i32, items: usize) -> u32 {
+        let p = placeable(w);
+        let o = w.get_mut(p).unwrap();
+        o.appearance = a0 * 100 + a1;
+        o.inventory.extend((0..items).map(|i| 1000 + i as u32));
+        p
+    }
+
+    fn sparkles(w: &World, p: u32) -> bool {
+        placeable_should_show_interactive_effect(w, Some(&Actions), p)
+    }
+
+    /// 0x0074E946: with the interactive byte (+0x42C) clear the answer is false, whatever it holds and offers.
     #[test]
-    fn the_sparkle_needs_a_container_with_items() {
+    fn should_show_interactive_effect_0x0074e940_is_false_when_not_interactive() {
         let mut w = World::default();
-        let p = placeable(&mut w);
-        assert!(!placeable_should_show_interactive_effect(&w, None, p), "no items");
-        w.get_mut(p).unwrap().inventory.push(1);
+        for a0 in [3, 0xB] {
+            let p = offering(&mut w, a0, 0, 2);
+            assert!(sparkles(&w, p), "interactive by default");
+            w.get_mut(p).unwrap().state.insert("interactive", 0);
+            assert!(!sparkles(&w, p));
+            w.get_mut(p).unwrap().state.insert("interactive", 1);
+            assert!(sparkles(&w, p));
+        }
+    }
+
+    /// 0x0074E960: an item count of 0 answers false, for any action.
+    #[test]
+    fn should_show_interactive_effect_0x0074e940_is_false_with_no_items() {
+        let mut w = World::default();
+        for a0 in [0, 1, 3, 4, 0xB] {
+            let p = offering(&mut w, a0, 0, 0);
+            assert!(!sparkles(&w, p), "action {a0}");
+        }
+    }
+
+    /// 0x0074E97A: a primary action of 3 (Unlock) with items shows the effect, with one item or several.
+    #[test]
+    fn should_show_interactive_effect_0x0074e940_is_true_for_action_3_with_items() {
+        let mut w = World::default();
+        for n in 1..=3 {
+            let p = offering(&mut w, ACTION_UNLOCK, 0, n);
+            assert!(sparkles(&w, p), "{n} items");
+        }
+    }
+
+    /// 0x0074E975: a primary action of 0xB with items shows the effect.
+    #[test]
+    fn should_show_interactive_effect_0x0074e940_is_true_for_action_0xb_with_items() {
+        let mut w = World::default();
+        let p = offering(&mut w, 0xB, 0, 1);
+        assert!(sparkles(&w, p));
+    }
+
+    /// 0x0074E980: any other primary action, 0 among them (no state row, no rules), answers false.
+    #[test]
+    fn should_show_interactive_effect_0x0074e940_is_false_for_any_other_action() {
+        let mut w = World::default();
+        for a0 in [0, 1, 2, 4, 5, 10, 12, 0x103, 0x10B] {
+            let p = offering(&mut w, a0, 0, 1);
+            assert!(!sparkles(&w, p), "action {a0}");
+        }
+        let p = offering(&mut w, 3, 0, 1);
         assert!(
             !placeable_should_show_interactive_effect(&w, None, p),
-            "no action row: the host's table says none"
+            "no rules: GetAction answers 0"
         );
+    }
+
+    /// 0x0074E96C `PUSH 0`: only Action0 is asked; an Action1 of 3 or 0xB does not show it, nor hide a primary one.
+    #[test]
+    fn should_show_interactive_effect_0x0074e940_asks_only_the_primary_action() {
+        let mut w = World::default();
+        for a1 in [3, 0xB] {
+            let p = offering(&mut w, 1, a1, 1);
+            assert!(!sparkles(&w, p), "Action1 {a1}");
+            let p = offering(&mut w, 0xB, a1, 1);
+            assert!(sparkles(&w, p));
+        }
+    }
+
+    /// GetAction (0x0074C720) reads the current state's row: the answer follows the placeable's state.
+    #[test]
+    fn should_show_interactive_effect_0x0074e940_follows_the_current_state() {
+        let mut w = World::default();
+        // State 0 offers 1; state 2 offers 3; state 10 offers 0xB.
+        let p = offering(&mut w, 1, 0, 1);
+        assert!(!sparkles(&w, p));
+        w.get_mut(p).unwrap().state.insert(PLACEABLE_STATE, 2);
+        assert!(sparkles(&w, p));
+        w.get_mut(p).unwrap().state.insert(PLACEABLE_STATE, 10);
+        assert!(sparkles(&w, p));
+    }
+
+    /// Anything not a placeable answers false.
+    #[test]
+    fn should_show_interactive_effect_0x0074e940_is_false_for_a_non_placeable() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        w.get_mut(c).unwrap().appearance = 300;
+        w.get_mut(c).unwrap().inventory.push(1);
+        assert!(!sparkles(&w, c));
     }
 
     #[test]
