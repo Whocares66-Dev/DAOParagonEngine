@@ -1340,8 +1340,10 @@ fn tree_materials(
 
 #[cfg(test)]
 mod tests {
-    use super::{Baked, LodSlot, LodValues, TreeLevels, WIND_LEAF_ANGLES, leaf_mesh};
-    use crate::render::material::{ATTRIBUTE_TREE_LEAF, ATTRIBUTE_TREE_WIND};
+    use super::{Baked, LodSlot, LodValues, TreeLevels, WIND_LEAF_ANGLES, leaf_mesh, leaf_solid_mesh};
+    use crate::render::material::{
+        ATTRIBUTE_TREE_B, ATTRIBUTE_TREE_CENTRE, ATTRIBUTE_TREE_LEAF, ATTRIBUTE_TREE_N, ATTRIBUTE_TREE_WIND,
+    };
     use bevy::asset::RenderAssetUsages;
     use bevy::mesh::{Indices, MeshVertexAttribute, PrimitiveTopology, VertexAttributeValues};
     use bevy::prelude::*;
@@ -1355,6 +1357,9 @@ mod tests {
         card: u8,
         weights: [f32; 2],
         matrices: [u8; 2],
+        /// Its tangent and binormal at corner 0.
+        tangent: [f32; 3],
+        binormal: [f32; 3],
     }
 
     fn leaf(centre: [f32; 3], card: u8) -> TestLeaf {
@@ -1364,21 +1369,48 @@ mod tests {
             card,
             weights: [0.0, 0.0],
             matrices: [0, 0],
+            tangent: [0.0; 3],
+            binormal: [0.0; 3],
         }
     }
 
-    /// A leaf card as a test gives it: its two angles in degrees, its four uvs, and whether it is a leaf mesh.
+    /// A card's leaf mesh as a test gives it, in its own space.
+    struct TestMesh {
+        positions: Vec<[f32; 3]>,
+        normals: Vec<[f32; 3]>,
+        uv: Vec<[f32; 2]>,
+        indices: Vec<u32>,
+    }
+
+    /// A triangle of three vertices at the origin.
+    fn triangle() -> TestMesh {
+        TestMesh {
+            positions: vec![[0.0; 3]; 3],
+            normals: vec![[0.0; 3]; 3],
+            uv: vec![[0.0; 2]; 3],
+            indices: vec![0, 1, 2],
+        }
+    }
+
+    /// A leaf card as a test gives it: its two angles in degrees, its four uvs, and its leaf mesh if it is one.
     struct TestCard {
         degrees: [f32; 2],
         uv: [[f32; 2]; 4],
-        mesh: bool,
+        mesh: Option<TestMesh>,
     }
 
     fn card(mesh: bool) -> TestCard {
         TestCard {
             degrees: [0.0, 0.0],
             uv: [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]],
-            mesh,
+            mesh: mesh.then(triangle),
+        }
+    }
+
+    fn mesh_card(mesh: TestMesh) -> TestCard {
+        TestCard {
+            mesh: Some(mesh),
+            ..card(false)
         }
     }
 
@@ -1425,7 +1457,13 @@ mod tests {
             for l in leaves {
                 b.f32s(l.normals.as_flattened());
             }
-            b.f32s(&vec![0.0; leaves.len() * 7]); // binormals, tangents, dimming
+            for l in leaves {
+                b.f32s(&l.binormal);
+            }
+            for l in leaves {
+                b.f32s(&l.tangent);
+            }
+            b.f32s(&vec![0.0; leaves.len()]); // dimming
             for l in leaves {
                 b.f32s(&l.weights);
             }
@@ -1440,11 +1478,13 @@ mod tests {
             b.f32s(&[1.0, 1.0, 0.5, 0.5, c.degrees[0], c.degrees[1]]);
             b.f32s(c.uv.as_flattened());
             b.f32s(&[0.0; 12]);
-            if c.mesh {
-                b.u32(3);
-                b.f32s(&[0.0; 24]);
-                b.u32(3);
-                for i in 0..3 {
+            if let Some(m) = &c.mesh {
+                b.u32(m.positions.len() as u32);
+                b.f32s(m.positions.as_flattened());
+                b.f32s(m.normals.as_flattened());
+                b.f32s(m.uv.as_flattened());
+                b.u32(m.indices.len() as u32);
+                for &i in &m.indices {
                     b.u32(i);
                 }
             } else {
@@ -1613,6 +1653,175 @@ mod tests {
     fn the_leaf_scalars_are_the_rock_and_rustle() {
         let tree = baked(&[vec![leaf([0.0; 3], 0)]], [0.4, 1.5], &[card(false)]);
         assert_eq!(tree.leaf_scalars, [0.4, 1.5]);
+    }
+
+    /// A leaf whose frame at corner 0 is tangent y, binormal z, normal x (its corners 1..3 have other normals).
+    fn framed(centre: [f32; 3], card: u8) -> TestLeaf {
+        TestLeaf {
+            normals: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [0.0, -1.0, 0.0]],
+            tangent: [0.0, 1.0, 0.0],
+            binormal: [0.0, 0.0, 1.0],
+            ..leaf(centre, card)
+        }
+    }
+
+    /// A mesh of `n` vertices, vertex v at (v, 0, 0), as one triangle fan's list.
+    fn numbered(n: u32) -> TestMesh {
+        TestMesh {
+            positions: (0..n).map(|v| [v as f32, 0.0, 0.0]).collect(),
+            normals: vec![[0.0, 0.0, 1.0]; n as usize],
+            uv: (0..n).map(|v| [v as f32 * 0.25, 1.0 - v as f32 * 0.25]).collect(),
+            indices: (1..n - 1).flat_map(|v| [0, v, v + 1]).collect(),
+        }
+    }
+
+    /// 0x0052C983, 0x0052C98B: only a leaf whose card has a mesh (more than 2 indices) is a leaf mesh; card leaves
+    /// add nothing to it.
+    #[test]
+    fn only_mesh_card_leaves_are_drawn_as_meshes() {
+        let level = vec![
+            leaf([1.0, 0.0, 0.0], 0),
+            leaf([2.0, 0.0, 0.0], 1),
+            leaf([3.0, 0.0, 0.0], 0),
+        ];
+        let tree = baked(&[level], [0.0, 0.0], &[card(false), card(true)]);
+        let mesh = leaf_solid_mesh(&tree, 0).unwrap();
+        assert_eq!(f32x3(&mesh, ATTRIBUTE_TREE_CENTRE), vec![[2.0, 0.0, 0.0]; 3]);
+        assert_eq!(indices(&mesh), vec![0, 1, 2]);
+    }
+
+    /// 0x0052C9D0..0x0052CB99: a mesh leaf adds one vertex per mesh vertex, in the mesh's order, after the leaves before.
+    #[test]
+    fn mesh_leaves_vertices_follow_in_leaf_order() {
+        let mut first = leaf([0.0; 3], 0);
+        first.tangent = [1.0, 0.0, 0.0];
+        let mut second = leaf([10.0, 0.0, 0.0], 1);
+        second.tangent = [1.0, 0.0, 0.0];
+        let tree = baked(
+            &[vec![first, second]],
+            [0.0, 0.0],
+            &[mesh_card(numbered(4)), mesh_card(numbered(3))],
+        );
+        let positions = f32x3(&leaf_solid_mesh(&tree, 0).unwrap(), Mesh::ATTRIBUTE_POSITION);
+        let x: Vec<f32> = positions.iter().map(|p| p[0]).collect();
+        assert_eq!(x, vec![0.0, 1.0, 2.0, 3.0, 10.0, 11.0, 12.0]);
+    }
+
+    /// 0x0052C9FE..0x0052CABE: the mesh's vertex and normal are set in the leaf's corner-0 frame (rows of tangent,
+    /// binormal, normal), the vertex about the leaf's centre.
+    #[test]
+    fn positions_and_normals_are_set_in_the_leafs_frame_about_its_centre() {
+        let m = TestMesh {
+            positions: vec![[1.0, 2.0, 3.0], [0.0; 3], [0.0; 3]],
+            normals: vec![[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+            uv: vec![[0.0; 2]; 3],
+            indices: vec![0, 1, 2],
+        };
+        let tree = baked(&[vec![framed([10.0, 20.0, 30.0], 0)]], [0.0, 0.0], &[mesh_card(m)]);
+        let mesh = leaf_solid_mesh(&tree, 0).unwrap();
+        // x along the tangent (y), y along the binormal (z), z along the normal (x).
+        assert_eq!(
+            f32x3(&mesh, Mesh::ATTRIBUTE_POSITION),
+            vec![[13.0, 21.0, 32.0], [10.0, 20.0, 30.0], [10.0, 20.0, 30.0]]
+        );
+        assert_eq!(
+            f32x3(&mesh, Mesh::ATTRIBUTE_NORMAL),
+            vec![[0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]]
+        );
+    }
+
+    /// 0x0052CA01, 0x0052CA35, 0x0052CA7B (leaf * 0x30: corner 0), 0x0052CABE: every vertex carries its leaf's corner-0
+    /// tangent, binormal and normal, and its centre.
+    #[test]
+    fn every_vertex_carries_its_leafs_corner_0_frame_and_centre() {
+        let tree = baked(&[vec![framed([4.0, 5.0, 6.0], 0)]], [0.0, 0.0], &[card(true)]);
+        let mesh = leaf_solid_mesh(&tree, 0).unwrap();
+        assert_eq!(f32x4(&mesh, Mesh::ATTRIBUTE_TANGENT), vec![[0.0, 1.0, 0.0, 1.0]; 3]);
+        assert_eq!(f32x3(&mesh, ATTRIBUTE_TREE_B), vec![[0.0, 0.0, 1.0]; 3]);
+        assert_eq!(f32x3(&mesh, ATTRIBUTE_TREE_N), vec![[1.0, 0.0, 0.0]; 3]);
+        assert_eq!(f32x3(&mesh, ATTRIBUTE_TREE_CENTRE), vec![[4.0, 5.0, 6.0]; 3]);
+    }
+
+    /// 0x0052CAD1..0x0052CAE8: a vertex's texture coordinates are its mesh vertex's.
+    #[test]
+    fn each_mesh_vertex_takes_its_meshs_uv() {
+        let tree = baked(&[vec![leaf([0.0; 3], 0)]], [0.0, 0.0], &[mesh_card(numbered(3))]);
+        match leaf_solid_mesh(&tree, 0).unwrap().attribute(Mesh::ATTRIBUTE_UV_0) {
+            Some(VertexAttributeValues::Float32x2(uv)) => {
+                assert_eq!(*uv, vec![[0.0, 1.0], [0.25, 0.75], [0.5, 0.5]]);
+            }
+            other => panic!("not float2: {other:?}"),
+        }
+    }
+
+    /// 0x0052C9B5: the angle index is the leaf's number in its level, card leaves counted, modulo the leaf angles.
+    #[test]
+    fn the_mesh_angle_index_is_the_leaf_number_modulo_the_angles() {
+        let mut level: Vec<_> = (0..WIND_LEAF_ANGLES + 1).map(|_| leaf([0.0; 3], 0)).collect();
+        level.push(leaf([0.0; 3], 1));
+        level.push(leaf([0.0; 3], 1));
+        let tree = baked(&[level], [0.0, 0.0], &[card(false), card(true)]);
+        let turns = f32x4(&leaf_solid_mesh(&tree, 0).unwrap(), ATTRIBUTE_TREE_LEAF);
+        let angles: Vec<f32> = turns.iter().map(|t| t[2]).collect();
+        let (a, b) = (
+            ((WIND_LEAF_ANGLES + 1) % WIND_LEAF_ANGLES) as f32,
+            ((WIND_LEAF_ANGLES + 2) % WIND_LEAF_ANGLES) as f32,
+        );
+        assert_eq!(angles, vec![a, a, a, b, b, b]);
+    }
+
+    /// 0x0052CB18..0x0052CB70: a mesh vertex's wind is the leaf's (matrix 0, weight 0, matrix 1, weight 1).
+    #[test]
+    fn the_mesh_wind_is_matrix_weight_matrix_weight() {
+        let mut l = leaf([0.0; 3], 0);
+        l.weights = [0.25, 0.75];
+        l.matrices = [3, 5];
+        let tree = baked(&[vec![l]], [0.0, 0.0], &[card(true)]);
+        assert_eq!(
+            f32x4(&leaf_solid_mesh(&tree, 0).unwrap(), ATTRIBUTE_TREE_WIND),
+            vec![[3.0, 0.25, 5.0, 0.75]; 3]
+        );
+    }
+
+    /// 0x0052CBA3..0x0052CBF0: a leaf's mesh indices are offset by its first vertex, in leaf order, as one list.
+    #[test]
+    fn mesh_indices_are_offset_by_the_leafs_first_vertex() {
+        let level = vec![leaf([0.0; 3], 0), leaf([0.0; 3], 2), leaf([0.0; 3], 1)];
+        let tree = baked(
+            &[level],
+            [0.0, 0.0],
+            &[mesh_card(numbered(4)), mesh_card(numbered(3)), card(false)],
+        );
+        assert_eq!(
+            indices(&leaf_solid_mesh(&tree, 0).unwrap()),
+            vec![0, 1, 2, 0, 2, 3, 4, 5, 6]
+        );
+    }
+
+    /// 0x0052C940, 0x0052CC33: each leaf level of detail is filled from its own leaves.
+    #[test]
+    fn each_leaf_level_is_its_own_leaf_mesh() {
+        let tree = baked(
+            &[
+                vec![leaf([1.0, 0.0, 0.0], 0)],
+                vec![leaf([2.0, 0.0, 0.0], 0), leaf([3.0, 0.0, 0.0], 0)],
+            ],
+            [0.0, 0.0],
+            &[card(true)],
+        );
+        let centres = |l| f32x3(&leaf_solid_mesh(&tree, l).unwrap(), ATTRIBUTE_TREE_CENTRE);
+        assert_eq!(centres(0), vec![[1.0, 0.0, 0.0]; 3]);
+        assert_eq!(centres(1)[..3], [[2.0, 0.0, 0.0]; 3]);
+        assert_eq!(centres(1)[3..], [[3.0, 0.0, 0.0]; 3]);
+    }
+
+    /// 0x0052C8E9, 0x0052C95B: a level with no mesh leaves, or no leaves, or past the levels, has no leaf mesh.
+    #[test]
+    fn a_level_without_mesh_leaves_has_no_leaf_mesh() {
+        let tree = baked(&[vec![leaf([0.0; 3], 0)], vec![]], [0.0, 0.0], &[card(false)]);
+        assert!(leaf_solid_mesh(&tree, 0).is_none());
+        assert!(leaf_solid_mesh(&tree, 1).is_none());
+        assert!(leaf_solid_mesh(&tree, 2).is_none());
     }
 
     /// A tree's parts in the given slots, each with a material of its own at `variant.w` 1, under the cutoff `cutoff`.
