@@ -202,6 +202,10 @@ pub struct Ranged {
     pub stop_left: f32,
 }
 
+/// The milliseconds in a second of the approach countdown's arm: the double at 0x00AEBC00 (1000.0), the `FMUL` at 0x007AA312
+/// (`ApproachRanged`) and 0x007AA6A8 (`ApproachMelee`).
+const COUNTDOWN_MS_PER_SECOND: f64 = 1000.0;
+
 /// An approach under way.
 #[derive(Clone, Copy, Default)]
 pub struct Approach {
@@ -244,7 +248,9 @@ impl Approach {
     pub fn new(now: f32, timeout: Option<f32>) -> Self {
         // The arm: `ApproachMelee` 0x007AA560 at 0x007AA6A8 (`ApproachRanged` 0x007AA200 at 0x007AA312) multiplies float 5 by the
         // double [0x00AEBC00] (1000.0), `ftol`s it into +0xCEC and sets +0xCF0 to its being above 0, only where float 5 is above 0.
-        let countdown_ms = timeout.map_or(0, |t| (t * 1000.0) as i32);
+        // The product is the x87's of the float and the double, exact in an `f64` (a float's 24 bits times 1000's 10), and
+        // truncated: a float 5 of 0.7 (0.69999999) is 699 ms, where the float's own product would round up to 700.
+        let countdown_ms = timeout.map_or(0, |t| (f64::from(t) * COUNTDOWN_MS_PER_SECOND) as i32);
         Self {
             started: now,
             timeout,
@@ -904,6 +910,129 @@ mod tests {
         assert_eq!(approach.band_goal(), Some(Vec2::new(6.0, 0.0)));
         assert_eq!(approach.band.map(|b| b.float2), Some(9.0));
         assert!(approach.regoaled);
+    }
+
+    /// A run of a ranged approach along x with the floats as given and no stop clip.
+    fn ranged(here: f32, target: f32, most: f32, least: f32, sight: bool) -> Ranged {
+        Ranged {
+            here: Vec2::new(here, 0.0),
+            target: Vec2::new(target, 0.0),
+            most,
+            least,
+            sight,
+            spaces: 1.0,
+            stop_left: 0.0,
+        }
+    }
+
+    /// `ApproachRanged` (0x007AA200) arms the countdown at its first run as `ftol(float 5 x 1000.0)`, the float times the double
+    /// on the x87 (0x007AA312) and truncated, the flag its being above 0 (0x007AA31F): 0.7 (a float of 0.69999999) is 699.
+    #[test]
+    fn approach_ranged_arms_the_countdown_by_the_doubles_product_truncated() {
+        for (seconds, ms) in [(1.0, 1000), (0.25, 250), (0.7, 699), (2.5, 2500)] {
+            let a = Approach::new(0.0, approach_timeout(&command_with_float5(seconds)));
+            assert_eq!((a.countdown_ms, a.ticking), (ms, true), "{seconds}");
+        }
+        // Above 0 but under a millisecond: armed at 0, the flag clear.
+        let a = Approach::new(0.0, approach_timeout(&command_with_float5(0.0004)));
+        assert_eq!((a.countdown_ms, a.ticking), (0, false));
+    }
+
+    /// A float 5 of 0 or less, or a NaN, arms nothing (0x007AA310): no countdown runs and the approach never times out.
+    #[test]
+    fn approach_ranged_arms_no_countdown_for_a_float_5_not_above_0() {
+        for f5 in [0.0, -0.0, -2.0, f32::NAN] {
+            let mut a = Approach::new(0.0, approach_timeout(&command_with_float5(f5)));
+            assert_eq!((a.countdown_ms, a.ticking), (0, false), "{f5}");
+            a.tick_approach_timer(10_000);
+            assert!(!a.timed_out(), "{f5}");
+        }
+    }
+
+    /// The first run's float 2 is most - least after ClampRangeFloats (0x007A2270), 0 where that is below 0 (0x007AA3A7).
+    #[test]
+    fn approach_ranged_sets_float_2_to_the_clamped_most_less_least() {
+        let far_goal = || Vec2::new(-100.0, 0.0);
+        for ((most, least), float2) in [
+            ((10.0, 1.0), 9.0),
+            ((1.0, 3.0), 0.0),
+            ((-1.0, -2.0), 0.0),
+            ((4.0, -2.0), 4.0),
+        ] {
+            let mut a = Approach::default();
+            a.ranged_over(ranged(50.0, 0.0, most, least, true), far_goal);
+            assert_eq!(a.band.map(|b| b.float2), Some(float2), "{most} {least}");
+        }
+    }
+
+    /// The first run answers 1 at once, with no goal chosen, for a walker within the clamped band [least, most] (and its
+    /// 0.05 slack, WithinBand 0x007A3090) about the target, who sees it (0x007AA47B).
+    #[test]
+    fn approach_ranged_answers_at_once_in_the_targets_band_with_a_sight() {
+        for here in [1.0, 6.0, 10.0, 10.04] {
+            let mut a = Approach::default();
+            assert!(
+                a.ranged_over(ranged(here, 0.0, 10.0, 1.0, true), || unreachable!()),
+                "{here}"
+            );
+            assert!(a.band.is_none() && !a.regoaled, "{here}");
+        }
+        // The band is the clamped one: a most below the least is raised to it.
+        let mut a = Approach::default();
+        assert!(a.ranged_over(ranged(3.0, 0.0, 1.0, 3.0, true), || unreachable!()));
+    }
+
+    /// Outside the band (nearer than the least, or farther than the most) or with no sight, the first run records the target's
+    /// place (vector 3) and chooses the goal (SetApproachGoal 0x007A6CA0, flag 3).
+    #[test]
+    fn approach_ranged_chooses_the_goal_outside_the_band_or_without_a_sight() {
+        for (here, sight) in [(0.5, true), (11.0, true), (6.0, false)] {
+            let mut a = Approach::default();
+            let target = 2.0;
+            a.ranged_over(ranged(here + target, target, 10.0, 1.0, sight), || {
+                Vec2::new(-100.0, 0.0)
+            });
+            assert_eq!(a.band_goal(), Some(Vec2::new(-100.0, 0.0)), "{here} {sight}");
+            assert_eq!(a.seen, Vec2::new(target, 0.0), "{here} {sight}");
+            assert!(a.regoaled, "{here} {sight}");
+        }
+    }
+
+    /// A later run whose target moved from vector 3 (ApproachGoalMoved 0x007A50F0) records its new place and chooses the goal
+    /// again; float 2 is not written again.
+    #[test]
+    fn approach_ranged_regoals_a_moved_target_and_keeps_float_2() {
+        let mut a = Approach::default();
+        a.ranged_over(ranged(30.0, 0.0, 10.0, 1.0, true), || Vec2::new(1.0, 0.0));
+        a.regoaled = false;
+        a.ranged_over(ranged(30.0, 5.0, 4.0, 0.0, true), || Vec2::new(6.0, 0.0));
+        assert_eq!(a.band_goal(), Some(Vec2::new(6.0, 0.0)));
+        assert_eq!(a.seen, Vec2::new(5.0, 0.0));
+        assert_eq!(a.band.map(|b| b.float2), Some(9.0));
+        assert!(a.regoaled);
+    }
+
+    /// A later run whose target has not moved (far off, within the 1.55 m tolerance) keeps its goal and chooses none.
+    #[test]
+    fn approach_ranged_keeps_the_goal_of_a_target_that_has_not_moved() {
+        let mut a = Approach::default();
+        a.ranged_over(ranged(30.0, 0.0, 10.0, 1.0, true), || Vec2::new(1.0, 0.0));
+        a.regoaled = false;
+        a.ranged_over(ranged(30.0, 0.2, 10.0, 1.0, true), || unreachable!());
+        assert_eq!(a.band_goal(), Some(Vec2::new(1.0, 0.0)));
+        assert_eq!(a.seen, Vec2::ZERO);
+        assert!(!a.regoaled);
+    }
+
+    /// A later run answers -10 (0x007AA528) once the armed countdown is under 1 ms (`ApproachTimedOut` 0x007A2210).
+    #[test]
+    fn approach_ranged_times_out_once_the_countdown_runs_out() {
+        let mut a = Approach::new(0.0, approach_timeout(&command_with_float5(0.05)));
+        a.tick_approach_timer(49);
+        assert!(!a.timed_out());
+        a.tick_approach_timer(1);
+        assert!(a.timed_out());
+        assert_eq!(TIMEOUT, -10);
     }
 
     /// `SetApproachGoal` 0x007A6CA0: any float 4 but 0, negative too, asks `ChooseAwayGoal` (0x007A5450); 0 (either sign)
