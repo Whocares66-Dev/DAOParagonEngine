@@ -695,9 +695,12 @@ impl World {
             crate::animation::sync_align::reverse_if_positive(self, object);
             crate::animation::sync_align::stop_partner_rate(self, object);
         }
-        // Then, for any object: with a top effect (+0x158 through `SafePointer::Get` 0x004621C0, 0x007472A5..0x007472B6) that is
-        // a paralysis (`CMP [EAX + 0x24], 0x8` at 0x007472B8), the holder's slot 0x4C (0x007472C9), `SetAnimationPaused(0)`:
-        // the animation the paralysis paused resumes as the 32 ends.
+        // Then, with a top effect (+0x158 through `SafePointer::Get` 0x004621C0, 0x007472A5..0x007472B6) that is a paralysis
+        // (`CMP [EAX + 0x24], 0x8` at 0x007472B8), the holder's slot 0x4C (0x007472C9), `SetAnimationPaused(0)`: the animation
+        // the paralysis paused resumes as the 32 ends. Left: the exe makes the call for any object; for one that is no
+        // creature the slot is `CCObject::SetAnimationPaused` (0x00695380), the animation object's pause alone, which is the
+        // host's clips and has no state here, and nothing pauses it under a paralysis (the 32's sub-action 51, which
+        // pauses, is added for a creature alone: 0x00742B70).
         if done.kind == crate::commands::EXECUTE_EFFECT
             && self.get(object).is_some_and(|o| {
                 o.kind == crate::world::ObjectType::Creature
