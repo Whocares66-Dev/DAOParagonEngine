@@ -1053,6 +1053,49 @@ mod tests {
         assert!(w.decay.pending.is_empty());
     }
 
+    /// `CCPlaceable::LoadModel` (0x00752600, `SetSceneControlled(1)` at 0x00752679): an active placeable whose model has
+    /// loaded is on the band pass's list.
+    #[test]
+    fn placeable_load_model_puts_an_active_placeable_on_the_scene_list() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let p = w.add(ObjectType::Placeable, "box", "box", area, Vec3::ZERO);
+        w.get_mut(p).unwrap().active = true;
+        assert!(crate::party::scene_controlled_list(&w, |id| id == p).contains(&p));
+    }
+
+    /// A placeable is scene-controlled only by `LoadModel` (0x00752679): none before its model loads; and an inactive one is
+    /// off the list (`SetSceneControlled`'s `IsActive`, 0x00698E6A).
+    #[test]
+    fn placeable_load_model_a_placeable_without_a_model_or_inactive_is_off_the_scene_list() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let unloaded = w.add(ObjectType::Placeable, "box", "box", area, Vec3::ZERO);
+        let inactive = w.add(ObjectType::Placeable, "box2", "box2", area, Vec3::ZERO);
+        w.get_mut(unloaded).unwrap().active = true;
+        w.get_mut(inactive).unwrap().active = false;
+        let list = crate::party::scene_controlled_list(&w, |id| id == inactive);
+        assert!(!list.contains(&unloaded));
+        assert!(!list.contains(&inactive));
+    }
+
+    /// `InitBodyBagFromCreature` (0x007526F0) loads the model named from the creature passed (`GetBodyBagModelName`
+    /// 0x0074CB80, CALL 0x0075277B): the bag keeps that creature's appearance, by which the host draws it.
+    #[test]
+    fn placeable_load_model_gives_the_bag_its_corpses_model() {
+        /// Fixture: the corpse's appearance.
+        const CORPSE_LOOK: i32 = 12;
+        let mut w = World::default();
+        let c = corpse(&mut w, CORPSE_LOOK);
+        let bag = bagged(&mut w, c);
+        let mut f = Functions::new(&mut w);
+        init_body_bag_from_creature(&mut f, bag, c);
+        assert_eq!(
+            w.get(bag).unwrap().state.get(crate::doors::BODY_BAG_APPEARANCE),
+            Some(&CORPSE_LOOK)
+        );
+    }
+
     /// `UpdateCorpseDecay` (0x006BC670) has two callers: the client update (slot 0x160) for a shown corpse, which a
     /// conversation does not stop, and the creature's update for a hidden one, which it does (0x006BE771, the visible byte;
     /// 0x006BE51C, the participant's return).
