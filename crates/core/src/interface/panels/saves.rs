@@ -279,6 +279,21 @@ pub struct SaveGameWrite {
 /// fails; the two files written (`FileAccess::Write` 0x004C8AF0); the save made the last played (`SetLastPlayedGame`
 /// 0x006CB8D0 at 0x00646622, `capture::remember_played`); and the metadata's GFF freed (0x00646651), which a `Meta` made
 /// each save has none of.
+///
+/// Not ported, as play does not reach them:
+/// - The refusal of a `SaveGame` with no save GFF (+0x10, 0x006462D3) or no metadata GFF (+0x14, 0x006462DD): the
+///   record's maker gives it the first (`NewSaveGame` 0x005D4770) and the state before this one the second
+///   (`GameModeLoading::Worker` 0x006C6520 at 0x006C699E).
+/// - The refusal where a GFF is not made into bytes (0x0064631B, 0x00646330): `FUN_004DBF40` answers 1 alone (`MOV AL,
+///   0x1` at 0x004DBFF2, its one return).
+/// - The save's file copied to the path in the last argument where that is not empty (0x0064663C): it is the loading
+///   data's +0xD8 (`LEA EDX, [ESI + 0x10]` at 0x006C6ACB), the `SaveGameMessage`'s +0xC (0x006D1E03 through `BeginSave`
+///   0x005D7FC0 and 0x006C578F), which the constructor leaves empty (0x005D4152) and no sender fills: those in code
+///   assign it the empty string (0x005D5EF8, 0x00660B85, 0x00660BE0), and the two in text (`SaveGameMessage -1 2`,
+///   `SaveLoad.SaveGame <slot>`) stop at the ints `SaveGameMessage::Read` (0x005D4210) reads before it.
+///
+/// Not followed: a `.met` that does not open (0x006464BA) leaves the exe's `.das` made and empty. `write_slot` builds the
+/// slot beside the old one and drops it whole on a failure, so no half-written save is left.
 pub fn save_game_write(players: &str, hero: &str, slot_folder: &str, name: &str) -> SaveGameWrite {
     let das = format!("{slot_folder}\\{}.das", save_file_stem(name));
     let met = format!("{das}.met");
