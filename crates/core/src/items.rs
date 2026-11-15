@@ -741,7 +741,7 @@ mod items_tests {
         SET_QUICKSLOT_BAR, UNEQUIP_ITEM,
     };
 
-    use super::{EQUIP_EVENT_FLAG, EVENT_EQUIP};
+    use super::{EQUIP_EVENT_FLAG, EVENT_EQUIP, EVENT_INVENTORY_REMOVED};
     use crate::{
         Data, Functions, ItemData, ItemTemplate, Machine, OBJECT_INVALID, ObjectType, Op, QuickSlot, Script, Scripts,
         Value, World,
@@ -2200,25 +2200,162 @@ mod items_tests {
         assert_eq!(told(&mut r, stranger), 0, "a creature outside the party is not");
     }
 
-    /// `CCCreature::ConsumeAmmunition` (0x006A6740): an empty slot (0x006A678E), made ammunition (0x006A67A1) and an item with no `Projectile` (0x006A67D6)
-    /// are left alone, and ammunition is made only after a real one was spent and the slot is empty (0x006A6821), never over a
-    /// stack with items left.
-    #[test]
-    fn consume_ammunition_0x006a6740_makes_ammunition_only_after_a_spent_real_one() {
+    /// A rig whose arrows have a `Projectile` (column 0x15032BB nonzero), so a shot spends them.
+    fn shooting_rig() -> Rig {
         let mut r = Rig::new();
+        r.rows.ints.insert((6, "Projectile", ARROWS), 1);
+        r
+    }
+
+    /// Arrows of `stack` equipped into RANGEDAMMO (slot 2) of `c`'s active set.
+    fn arrows_worn(r: &mut Rig, c: u32, stack: i32) -> u32 {
+        let arrows = r.item(ARROWS);
+        r.w.get_mut(arrows).unwrap().item.as_mut().unwrap().stack = stack;
+        assert!(r.equip(c, arrows, 2));
+        arrows
+    }
+
+    fn stack_left(r: &Rig, item: u32) -> Option<i32> {
+        r.w.get(item).and_then(|o| o.item.as_ref()).map(|i| i.stack)
+    }
+
+    /// `CCCreature::ConsumeAmmunition` (0x006A6740): an empty RANGEDAMMO ends the call (0x006A678E): nothing is made,
+    /// even with a launcher in the main hand.
+    #[test]
+    fn consume_ammunition_0x006a6740_leaves_an_empty_slot_empty() {
+        let mut r = shooting_rig();
         let c = creature(&mut r.w, r.area, 0, Vec3::ZERO);
         let bow = r.item(BOW);
         assert!(r.equip(c, bow, 0));
         let made = r.slot(c, 2).unwrap();
-        r.with(|f| crate::shot_fired(f, c));
-        assert_eq!(r.slot(c, 2), Some(made), "made ammunition is not spent");
         assert!(r.unequip(c, made));
+        assert_eq!(r.slot(c, 2), None);
         r.with(|f| crate::shot_fired(f, c));
-        assert_eq!(r.slot(c, 2), None, "an empty slot is left empty");
+        assert_eq!(
+            r.slot(c, 2),
+            None,
+            "0x006A678E: no ammunition is made into an empty slot"
+        );
+    }
+
+    /// `CCCreature::ConsumeAmmunition` (0x006A6740): made ammunition (+0x5D0) is neither spent nor replaced (0x006A67A1).
+    #[test]
+    fn consume_ammunition_0x006a6740_does_not_spend_made_ammunition() {
+        let mut r = shooting_rig();
+        let c = creature(&mut r.w, r.area, 0, Vec3::ZERO);
+        let bow = r.item(BOW);
+        assert!(r.equip(c, bow, 0));
+        let made = r.slot(c, 2).unwrap();
+        let before = stack_left(&r, made);
+        r.with(|f| crate::shot_fired(f, c));
+        assert_eq!(r.slot(c, 2), Some(made));
+        assert_eq!(stack_left(&r, made), before);
+    }
+
+    /// `CCCreature::ConsumeAmmunition` (0x006A6740): ammunition whose base item has no `Projectile` is left as it is
+    /// (0x006A67D6), the last one included.
+    #[test]
+    fn consume_ammunition_0x006a6740_leaves_ammunition_with_no_projectile() {
+        let mut r = shooting_rig();
+        let c = creature(&mut r.w, r.area, 0, Vec3::ZERO);
         let bolts = r.item(BOLTS);
         assert!(r.equip(c, bolts, 2));
         r.with(|f| crate::shot_fired(f, c));
-        assert_eq!(r.slot(c, 2), Some(bolts), "no Projectile, no change");
+        assert_eq!(r.slot(c, 2), Some(bolts));
+        assert_eq!(stack_left(&r, bolts), Some(1));
+    }
+
+    /// `CCCreature::ConsumeAmmunition` (0x006A6740): one is taken from a larger stack (`ItemLocation::Remove` 0x007619E0
+    /// splits it off), the stack stays in its slot one smaller, and nothing is made over it (0x006A6821).
+    #[test]
+    fn consume_ammunition_0x006a6740_spends_one_from_a_stack() {
+        let mut r = shooting_rig();
+        let c = creature(&mut r.w, r.area, 0, Vec3::ZERO);
+        let bow = r.item(BOW);
+        assert!(r.equip(c, bow, 0));
+        let arrows = arrows_worn(&mut r, c, 5);
+        r.with(|f| crate::shot_fired(f, c));
+        assert_eq!(r.slot(c, 2), Some(arrows));
+        assert_eq!(stack_left(&r, arrows), Some(4));
+        r.with(|f| crate::shot_fired(f, c));
+        assert_eq!(stack_left(&r, arrows), Some(3), "one per shot");
+    }
+
+    /// `CCCreature::ConsumeAmmunition` (0x006A6740): the one taken off a stack is a copy (`CCItem::SplitOff` in 0x007619E0),
+    /// and INVENTORY_REMOVED names that copy, not the stack that stays worn.
+    #[test]
+    fn consume_ammunition_0x006a6740_tells_the_removal_of_the_split_copy() {
+        let mut r = shooting_rig();
+        let hero = r.w.hero();
+        let arrows = arrows_worn(&mut r, hero, 5);
+        events(&mut r.w);
+        r.with(|f| crate::shot_fired(f, hero));
+        let removed: Vec<u32> = events(&mut r.w)
+            .into_iter()
+            .filter(|e| e.1 == EVENT_INVENTORY_REMOVED)
+            .map(|e| e.2)
+            .collect();
+        assert!(!removed.is_empty(), "the split copy's removal is told");
+        assert!(!removed.contains(&arrows), "the worn stack is not the one removed");
+        assert!(removed.iter().all(|&i| r.w.get(i).is_none()), "the copy is deleted");
+    }
+
+    /// `CCCreature::ConsumeAmmunition` (0x006A6740): an infinite stack (+0x650) counts as 0x7FFFFFFF in
+    /// `ItemLocation::Remove` (0x007619E0), so the one taken is a copy and the stack keeps its size.
+    #[test]
+    fn consume_ammunition_0x006a6740_never_spends_an_infinite_stack() {
+        let mut r = shooting_rig();
+        let c = creature(&mut r.w, r.area, 0, Vec3::ZERO);
+        let arrows = arrows_worn(&mut r, c, 1);
+        r.w.get_mut(arrows).unwrap().item.as_mut().unwrap().props.infinite = true;
+        r.with(|f| crate::shot_fired(f, c));
+        r.with(|f| crate::shot_fired(f, c));
+        assert_eq!(r.slot(c, 2), Some(arrows));
+        assert_eq!(stack_left(&r, arrows), Some(1));
+    }
+
+    /// `CCCreature::ConsumeAmmunition` (0x006A6740): the last of a stack is taken out of RANGEDAMMO and deleted
+    /// (0x007619E0 whole, 0x006A680C); with nothing in the main hand nothing is made (0x006A6838).
+    #[test]
+    fn consume_ammunition_0x006a6740_destroys_the_last_one() {
+        let mut r = shooting_rig();
+        let c = creature(&mut r.w, r.area, 0, Vec3::ZERO);
+        let arrows = arrows_worn(&mut r, c, 1);
+        r.with(|f| crate::shot_fired(f, c));
+        assert!(r.w.get(arrows).is_none());
+        assert_eq!(r.slot(c, 2), None, "0x006A6838: no launcher, nothing made");
+    }
+
+    /// `CCCreature::ConsumeAmmunition` (0x006A6740): with RANGEDAMMO emptied, a main-hand launcher's `Ammo` (column
+    /// 0xE6203B7E) is made into the active set's slot (`MakeAmmunition` 0x006A0750 at 0x006A6882).
+    #[test]
+    fn consume_ammunition_0x006a6740_makes_the_launchers_ammunition_once_empty() {
+        let mut r = shooting_rig();
+        let c = creature(&mut r.w, r.area, 0, Vec3::ZERO);
+        let bow = r.item(BOW);
+        assert!(r.equip(c, bow, 0));
+        let arrows = arrows_worn(&mut r, c, 1);
+        r.with(|f| crate::shot_fired(f, c));
+        assert!(r.w.get(arrows).is_none());
+        let made = r.slot(c, 2).expect("ammunition made in the emptied slot");
+        assert!(r.made(made));
+        assert_eq!(r.w.get(made).unwrap().item.as_ref().unwrap().base_item, ARROWS);
+    }
+
+    /// `CCCreature::ConsumeAmmunition` (0x006A6740): a main-hand item whose `Ammo` is 0 makes nothing (0x006A6869).
+    #[test]
+    fn consume_ammunition_0x006a6740_makes_nothing_for_a_main_hand_with_no_ammo() {
+        let mut r = shooting_rig();
+        let c = creature(&mut r.w, r.area, 0, Vec3::ZERO);
+        let arrows = arrows_worn(&mut r, c, 1);
+        // A sword (Ammo 0) put straight into the main hand, as equipping it would unequip the arrows.
+        let sword = r.item(SWORD);
+        r.w.get_mut(sword).unwrap().item.as_mut().unwrap().owner = c;
+        r.w.get_mut(c).unwrap().equipped.insert(0, sword);
+        r.with(|f| crate::shot_fired(f, c));
+        assert!(r.w.get(arrows).is_none());
+        assert_eq!(r.slot(c, 2), None, "0x006A6869: Ammo 0, nothing made");
+        assert_eq!(r.slot(c, 0), Some(sword));
     }
 
     /// `CCCreature::HandleMessage_AcquireItemMessage` (0x006A70E0): the "Click" (GUI sound row 0x12, 0x006A7164) plays whenever the

@@ -292,7 +292,8 @@ impl Functions<'_> {
 
     /// A weapon shot's Projectile Fire (`0x006985A0` after `0x006AFA40`, weapon path only), `CCCreature::ConsumeAmmunition` (0x006A6740): only a real (not made, `+0x5D0` 0x006A6761)
     /// ammunition item in RANGEDAMMO with a `Projectile` (column `0x15032bb`, nonzero, 0x006A67D6) is touched: one is taken
-    /// (`ForScript_RemoveItem` count 1, the removed item deleted on success, 0x006A6810) and, only if RANGEDAMMO is then
+    /// (`ForScript_RemoveItem` count 1 as `remove_item`: a copy of one split off a larger or infinite stack, else the whole
+    /// item, the removed item deleted on success, 0x006A6810) and, only if RANGEDAMMO is then
     /// empty (0x006A6821) and the launcher in the main hand has an `Ammo` item, ammunition is made
     /// (`MakeAmmunition`). With the slot empty, holding made ammunition or an item with no `Projectile` nothing happens.
     pub(crate) fn shot_fired(&mut self, creature: u32) {
@@ -305,14 +306,10 @@ impl Functions<'_> {
         if self.is_made(ammo) || self.base_column(ammo, "Projectile").unwrap_or(0) == 0 {
             return;
         }
-        let left = self.item(ammo).map_or(0, |i| i.stack) - 1;
-        if left > 0 {
-            if let Some(i) = self.item_mut(ammo) {
-                i.stack = left;
-            }
-        } else {
-            self.remove_and_destroy(ammo);
-        }
+        // `ForScript_RemoveItem(ammo, 1)` (CALL 0x00762100 at 0x006A67E4) and the moved item deleted (0x006A680C): the
+        // holder's `ItemLocation::Remove` (0x007619E0) splits one off a larger stack, or one off an infinite stack (+0x650)
+        // leaving it whole, else takes the whole item, as `remove_item` does.
+        self.remove_item(ammo, 1);
         // The launcher in the main hand and its `Ammo` column (`0xe6203b7e`), as `default_ammo` reads them, only where the
         // slot is empty after the removal (`JNZ` 0x006A6821 leaves a stack with ammunition left alone) and displacing none.
         if in_slot(self.world, creature, SLOT_RANGEDAMMO, set).is_none()
