@@ -6907,6 +6907,38 @@ pub(crate) mod tests {
         assert_eq!(g.find_child_entrance((0, 0), 0), None);
     }
 
+    /// 0x00A4A120-0x00A4A13C: a block's entrances are tried from index 0 up, and the first with the super entrance for
+    /// its parent is the answer, whichever later ones have it too.
+    #[test]
+    fn find_child_entrance_0x00a4a080_takes_the_blocks_first_matching_entrance() {
+        let g = child_grid(4, 2, 2, &[&[5, 7, 6, 7, 7]]);
+        assert_eq!(g.find_child_entrance((0, 7), 0), Some((0, 1)));
+        assert_eq!(g.find_child_entrance((0, 6), 0), Some((0, 2)));
+    }
+
+    /// 0x00A4A14F-0x00A4A160: no entrance of the four children with the super entrance for its parent is -1, -1, here
+    /// none: the children empty, or with other parents, or the match under another super block (block 2, super block 1's).
+    #[test]
+    fn find_child_entrance_0x00a4a080_no_match_is_none() {
+        let g = child_grid(4, 2, 2, &[&[1], &[], &[0], &[], &[2, 3], &[]]);
+        assert_eq!(g.find_child_entrance((0, 0), 0), None);
+        assert_eq!(g.find_child_entrance((1, 0), 0), Some((2, 0)));
+        let empty = child_grid(4, 2, 2, &[]);
+        assert_eq!(empty.find_child_entrance((0, 0), 0), None);
+    }
+
+    /// 0x00A4A100-0x00A4A117: a candidate is the raw index base + offset. Under super block 1 of a 3-wide level (base 2)
+    /// they are 2, 5, 3 and 6: block 3 is the next row's first, and is tried; a block at or past columns * rows has no
+    /// entrances (`EntranceCount` 0x00A49CC0 answers -1) and is passed over.
+    #[test]
+    fn find_child_entrance_0x00a4a080_candidates_are_raw_indices_and_off_the_level_has_none() {
+        let two_rows = child_grid(3, 2, 2, &[&[], &[], &[], &[4]]);
+        assert_eq!(two_rows.find_child_entrance((1, 4), 0), Some((3, 0)));
+        let one_row = child_grid(3, 1, 2, &[&[], &[], &[4]]);
+        assert_eq!(one_row.find_child_entrance((1, 4), 0), Some((2, 0)));
+        assert_eq!(one_row.find_child_entrance((1, 0), 0), None);
+    }
+
     /// A 32 by 32 grid of two levels: the first `columns` by 2 blocks of `block_cells` cells, the second
     /// `second_columns` by 1 blocks of `second_cells`, each second-level block with the entrances at `places`
     /// ((column, row) each) and none in the others.
