@@ -81,7 +81,8 @@ use bevy::prelude::*;
 use bevy::shader::{ShaderDefVal, ShaderSettings};
 use paragon_core::shadow_maps::{ShadowMaps, ShadowReach};
 use paragon_core::shadow_partition::{
-    CasterBounds, EMPTY, SIDE, add_sphere, build_light_space_hull, fit_projection, focus_place, set_light_direction,
+    CasterBounds, EMPTY, PartitionNode, SIDE, build_light_space_hull, fit_projection, focus_place,
+    mark_object_in_partition, set_light_direction,
 };
 
 /// The vanilla path's near and far maps reach, in metres (kShadowMaps_SetPartitions, 0x004555E6),
@@ -401,40 +402,44 @@ fn fit(
     };
     let world_from_level = root.to_matrix();
     let level_from_world = root.affine().inverse();
-    // One sphere an object (MarkObjectInPartition 0x00454BD0): about its meshes' own spheres.
-    let mut parts: HashMap<Entity, Vec<(Vec3, f32)>> = HashMap::new();
+    // One sphere an object (MarkObjectInPartition 0x00454BD0, core's `mark_object_in_partition`): about its shown meshes'
+    // own spheres, with its casting meshes as its nodes (a mesh not shown is a hidden node).
+    let mut parts: HashMap<Entity, (Vec<(Vec3, f32)>, Vec<PartitionNode>)> = HashMap::new();
     for (mesh, global, aabb, shown) in &casters {
+        // The object is the creature or the hero above the mesh (or the mesh itself).
+        let object = if objects.contains(mesh) {
+            mesh
+        } else {
+            parents
+                .iter_ancestors(mesh)
+                .find(|&a| objects.contains(a))
+                .unwrap_or(mesh)
+        };
+        let (spheres, nodes) = parts.entry(object).or_default();
+        nodes.push(PartitionNode {
+            casts: true,
+            hidden: !shown.get(),
+        });
         if shown.get() {
             let centre = global.transform_point(Vec3::from(aabb.center));
             let radius = Vec3::from(aabb.half_extents).length() * global.scale().max_element();
-            // The object is the creature or the hero above the mesh (or the mesh itself).
-            let object = if objects.contains(mesh) {
-                mesh
-            } else {
-                parents
-                    .iter_ancestors(mesh)
-                    .find(|&a| objects.contains(a))
-                    .unwrap_or(mesh)
-            };
-            parts
-                .entry(object)
-                .or_default()
-                .push((level_from_world.transform_point3(centre), radius));
+            spheres.push((level_from_world.transform_point3(centre), radius));
         }
     }
-    let spheres: Vec<(Vec3, f32)> = parts
-        .values()
-        .map(|parts| {
+    let marked: Vec<(Option<(Vec3, f32)>, Vec<PartitionNode>)> = parts
+        .into_values()
+        .map(|(parts, nodes)| {
+            if parts.is_empty() {
+                return (None, nodes);
+            }
             let (min, max) = parts
                 .iter()
                 .fold((Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)), |(l, h), p| {
                     (l.min(p.0), h.max(p.0))
                 });
             let centre = 0.5 * (min + max);
-            (
-                centre,
-                parts.iter().map(|&(c, r)| c.distance(centre) + r).fold(0.0, f32::max),
-            )
+            let radius = parts.iter().map(|&(c, r)| c.distance(centre) + r).fold(0.0, f32::max);
+            (Some((centre, radius)), nodes)
         })
         .collect();
     for (sun, light, config, mut cascades) in &mut suns {
@@ -469,7 +474,6 @@ fn fit(
                     .map(|c| level_from_world.transform_point3(eye.transform_point(Vec3::from(c))));
                 // The slice's hull in the sun's frame (`ComputeLightSpaceBounds` 0x004534A0: the box of the slice's eight corners
                 // through the light's view), and the light camera about its centre (0x00452F90).
-                let to_sun = |p: Vec3| Vec3::new(axes[0].dot(p), axes[1].dot(p), axes[2].dot(p));
                 // `Partition::BeginFrame` (0x00453710): the hull and its margin (core's `build_light_space_hull`).
                 let (hull, margin) = build_light_space_hull(&sun_frame, &corners.map(ToCore::core));
                 let forward = level_from_world.transform_vector3(Vec3::from(eye.forward()));
@@ -487,13 +491,14 @@ fn fit(
                 );
                 let mut box_ = EMPTY;
                 let mut cast = false;
-                for &(centre, radius) in &spheres {
-                    let at = to_sun(centre);
-                    if !camera.meets_sphere(centre.core(), radius) {
+                for (sphere, nodes) in &marked {
+                    let sphere = *sphere;
+                    // The light's camera reports only what it meets (the stand-in for Umbra's query).
+                    if sphere.is_some_and(|(centre, radius)| !camera.meets_sphere(centre.core(), radius)) {
                         continue;
                     }
-                    add_sphere(&mut box_, &hull, margin, at.core(), radius);
-                    cast = true;
+                    let sphere = sphere.map(|(centre, radius)| (centre.core(), radius));
+                    cast |= mark_object_in_partition(&mut box_, &hull, margin, &sun_frame, sphere, nodes);
                 }
                 // A sphere wholly outside the hull in x or y leaves the box inverted: no caster (inferred).
                 cast &= box_.min.x <= box_.max.x && box_.min.y <= box_.max.y;

@@ -161,6 +161,39 @@ pub fn add_sphere(casters: &mut Bounds, hull: &Bounds, margin: f32, c: Vec3, r: 
     casters.max.y = casters.max.y.max(casters.min.y + LEAST_THICKNESS);
 }
 
+/// One of an object's nodes as `MarkObjectInPartition` (0x00454BD0) reads it: its casts-shadow slot (the node's slot
+/// 0x20, 0x00454C4F) and its hidden flag (0x400 at +0x24, 0x00454C5B).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PartitionNode {
+    pub casts: bool,
+    pub hidden: bool,
+}
+
+/// `Renderer::IPartitionUmbraCommander::MarkObjectInPartition` (0x00454BD0): an object the sun's camera reports goes into
+/// the casters' box as its one world bounding `sphere` (level frame; none when the object answers no sphere, 0x00454C12),
+/// and only when one of its `nodes` casts and is not hidden (the flag at [ESP+0x13], 0x00454D08). Its centre is taken
+/// through the light's view rows `axes` (0x00C1E830, w 1 and divided through by it: a rotation, so the dot products,
+/// 0x00454D3C and 0x00454D49), its radius as it is ([`add_sphere`], 0x00454D5E). Answers whether the sphere went in.
+pub fn mark_object_in_partition(
+    casters: &mut Bounds,
+    hull: &Bounds,
+    margin: f32,
+    axes: &[Vec3; 3],
+    sphere: Option<(Vec3, f32)>,
+    nodes: &[PartitionNode],
+) -> bool {
+    let Some((centre, radius)) = sphere else {
+        return false;
+    };
+    if !nodes.iter().any(|n| n.casts && !n.hidden) {
+        return false;
+    }
+    let [across, up, toward_sun] = *axes;
+    let at = Vec3::new(across.dot(centre), up.dot(centre), toward_sun.dot(centre));
+    add_sphere(casters, hull, margin, at, radius);
+    true
+}
+
 /// A map's bounds in the sun's frame as last kept (the partition's +0x640 and +0x650), and whether any figure was in
 /// them (+0x678).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -492,6 +525,145 @@ mod tests {
         assert_eq!(
             (box_.min, box_.max),
             (Vec3::new(1.0, -1.0, -1.0), Vec3::new(3.0, 1.0, 1.0))
+        );
+    }
+
+    /// Fixture: a node that casts and is shown.
+    const CASTING: PartitionNode = PartitionNode {
+        casts: true,
+        hidden: false,
+    };
+
+    /// Fixture: a wide hull about the origin, its margin, and the level's own axes as the sun's frame.
+    fn wide_slice() -> (Bounds, f32, [Vec3; 3]) {
+        let hull = Bounds {
+            min: splat(-50.0),
+            max: splat(50.0),
+        };
+        (hull, 0.0, [Vec3::X, Vec3::Y, Vec3::Z])
+    }
+
+    /// 0x00454C0E and 0x00454C12: an object that answers no world bounding sphere adds nothing, whatever its nodes.
+    #[test]
+    fn an_object_without_a_sphere_adds_nothing() {
+        let (hull, margin, axes) = wide_slice();
+        let mut box_ = EMPTY;
+        assert!(!mark_object_in_partition(
+            &mut box_,
+            &hull,
+            margin,
+            &axes,
+            None,
+            &[CASTING]
+        ));
+        assert_eq!(box_, EMPTY);
+    }
+
+    /// 0x00454C4F, 0x00454C5B and 0x00454D0D: with no node that both casts and lacks the hidden flag 0x400, the object's
+    /// sphere is not added.
+    #[test]
+    fn an_object_with_no_casting_shown_node_adds_nothing() {
+        let (hull, margin, axes) = wide_slice();
+        let sphere = Some((Vec3::new(1.0, 2.0, 3.0), 2.0));
+        let not_casting = PartitionNode {
+            casts: false,
+            hidden: false,
+        };
+        let hidden = PartitionNode {
+            casts: true,
+            hidden: true,
+        };
+        for nodes in [&[][..], &[not_casting], &[hidden], &[not_casting, hidden]] {
+            let mut box_ = EMPTY;
+            assert!(!mark_object_in_partition(
+                &mut box_, &hull, margin, &axes, sphere, nodes
+            ));
+            assert_eq!(box_, EMPTY, "{nodes:?}");
+        }
+    }
+
+    /// 0x00454C6E and 0x00454D5E: one casting, shown node among others is enough, and the sphere goes in once however many
+    /// there are: the box is that of the one sphere.
+    #[test]
+    fn an_object_with_a_casting_shown_node_adds_its_sphere_once() {
+        let (hull, margin, axes) = wide_slice();
+        let sphere = (Vec3::new(1.0, 2.0, 3.0), 2.0);
+        let hidden = PartitionNode {
+            casts: true,
+            hidden: true,
+        };
+        let mut once = EMPTY;
+        add_sphere(&mut once, &hull, margin, sphere.0, sphere.1);
+        for nodes in [&[hidden, CASTING][..], &[CASTING, CASTING, CASTING]] {
+            let mut box_ = EMPTY;
+            assert!(mark_object_in_partition(
+                &mut box_,
+                &hull,
+                margin,
+                &axes,
+                Some(sphere),
+                nodes
+            ));
+            assert_eq!(box_, once, "{nodes:?}");
+            assert_eq!(
+                (box_.min, box_.max),
+                (Vec3::new(-1.0, 0.0, 1.0), Vec3::new(3.0, 4.0, 5.0))
+            );
+        }
+    }
+
+    /// 0x00454D0F to 0x00454D49: the centre is (x, y, z, 1) through the light's view rows (0x00C1E830) and divided by w,
+    /// so its place in the sun's frame is its dot products with the three rows.
+    #[test]
+    fn the_centre_is_taken_through_the_light_view_rows() {
+        let hull = Bounds {
+            min: splat(-50.0),
+            max: splat(50.0),
+        };
+        let axes = set_light_direction(Vec3::new(1.0, 1.0, -2.0));
+        let centre = Vec3::new(4.0, -3.0, 2.0);
+        let mut box_ = EMPTY;
+        assert!(mark_object_in_partition(
+            &mut box_,
+            &hull,
+            0.0,
+            &axes,
+            Some((centre, 2.0)),
+            &[CASTING]
+        ));
+        let at = Vec3::new(axes[0].dot(centre), axes[1].dot(centre), axes[2].dot(centre));
+        assert!((box_.min - (at - splat(2.0))).length() < 1e-5, "{box_:?}");
+        assert!((box_.max - (at + splat(2.0))).length() < 1e-5, "{box_:?}");
+    }
+
+    /// 0x00454D4E and 0x00454D5E: the radius goes to `AddSphere` as it is, so the box is held in the hull and the sun side
+    /// only passes it by the margin.
+    #[test]
+    fn the_radius_goes_in_as_it_is_through_add_sphere() {
+        let (hull, margin) = build_light_space_hull(&[Vec3::X, Vec3::Y, Vec3::Z], &slice_corners());
+        let axes = [Vec3::X, Vec3::Y, Vec3::Z];
+        let mut box_ = EMPTY;
+        assert!(mark_object_in_partition(
+            &mut box_,
+            &hull,
+            margin,
+            &axes,
+            Some((Vec3::new(2.0, 0.0, 0.0), 0.5)),
+            &[CASTING]
+        ));
+        assert_eq!((box_.min.x, box_.max.x), (1.5, 2.5));
+        let mut big = EMPTY;
+        mark_object_in_partition(
+            &mut big,
+            &hull,
+            margin,
+            &axes,
+            Some((Vec3::new(2.0, 0.0, 0.0), 20.0)),
+            &[CASTING],
+        );
+        assert_eq!(
+            (big.min, big.max),
+            (Vec3::new(0.0, -2.0, -1.0), Vec3::new(4.0, 2.0, 1.0 + margin))
         );
     }
 
