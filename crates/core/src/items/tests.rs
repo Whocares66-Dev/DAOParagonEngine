@@ -3910,6 +3910,162 @@ fn a_weapon_set_switch_equips_each_new_item_before_the_set_turns() {
     assert_eq!(sent(&f.log, EVENT_UNEQUIP, c), 2);
 }
 
+/// `Equipment::OnItemAdded` (0x00797D10): an item added to the active set gets the creature's on-equip (`OnItemEquipped`
+/// 0x006C16E0, CALL at 0x00797D5A), whose EQUIP reaches the creature.
+#[test]
+fn equipment_on_item_added_0x00797d10_the_active_set_runs_the_on_equip() {
+    let data = Tables::new();
+    let (mut w, c) = rigged(&data);
+    let sword = made(&mut w, LONGSWORD);
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    f.log.clear();
+    assert!(f.equip(c, sword, SLOT_MAIN, active_set(f.world, c)));
+    assert_eq!(sent(&f.log, EVENT_EQUIP, c), 1);
+    assert_eq!(f.world.get(c).unwrap().equipped.get(&SLOT_MAIN), Some(&sword));
+}
+
+/// `Equipment::OnItemAdded` (0x00797D10): an item added to a set that is not the active one only has its place stored
+/// (item +0x4E8, 0x00797D78): no on-equip, so no EQUIP, and it waits in that set.
+#[test]
+fn equipment_on_item_added_0x00797d10_a_stowed_set_runs_no_on_equip() {
+    let data = Tables::new();
+    let (mut w, c) = rigged(&data);
+    let sword = made(&mut w, LONGSWORD);
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    assert_eq!(active_set(f.world, c), 0);
+    f.log.clear();
+    assert!(f.equip(c, sword, SLOT_MAIN, 1));
+    assert_eq!(sent(&f.log, EVENT_EQUIP, c), 0);
+    let o = f.world.get(c).unwrap();
+    assert_eq!(o.equipped.get(&SLOT_MAIN), None);
+    assert_eq!(o.weapon_sets.get(&(1, SLOT_MAIN)), Some(&sword));
+}
+
+/// `Equipment::OnItemAdded` (0x00797D10): a set not below the set count (`GetSetCount` 0x007977B0, `JC` at 0x00797D32) is
+/// the active set (0x00797D37), so the item gets the on-equip.
+#[test]
+fn equipment_on_item_added_0x00797d10_a_set_past_the_count_is_the_active_one() {
+    let data = Tables::new();
+    let (mut w, c) = rigged(&data);
+    let sword = made(&mut w, LONGSWORD);
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    f.log.clear();
+    assert!(f.equip(c, sword, SLOT_MAIN, 7));
+    assert_eq!(sent(&f.log, EVENT_EQUIP, c), 1);
+    assert_eq!(f.world.get(c).unwrap().equipped.get(&SLOT_MAIN), Some(&sword));
+}
+
+/// `Equipment::OnItemAdded` (0x00797D10): an added item whose bitm_base `Ammo` is not 0 (a shortbow's, arrows) with the
+/// set's RANGEDAMMO empty has ammunition of that base item made (`MakeAmmunition` 0x006A0750, CALL at 0x00797DF4) and
+/// put in RANGEDAMMO.
+#[test]
+fn equipment_on_item_added_0x00797d10_a_launcher_makes_its_ammunition() {
+    let data = Tables::new();
+    let (mut w, c) = rigged(&data);
+    let bow = made(&mut w, 19);
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    assert!(f.equip(c, bow, SLOT_MAIN, -1));
+    let ammo = in_slot(f.world, c, SLOT_RANGEDAMMO, 0).expect("arrows made for the bow");
+    assert!(f.is_made(ammo));
+    assert_eq!(f.item(ammo).unwrap().base_item, 27);
+}
+
+/// `Equipment::OnItemAdded` (0x00797D10): a RANGEDAMMO that already holds the launcher's ammunition base item (`CMP EDX,
+/// ECX; JZ` at 0x00797DE7) makes nothing: the real arrows stay and none are made.
+#[test]
+fn equipment_on_item_added_0x00797d10_ammunition_of_the_base_item_already_there_makes_none() {
+    let data = Tables::new();
+    let (mut w, c) = rigged(&data);
+    let arrows = made(&mut w, 27);
+    let bow = made(&mut w, 19);
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    assert!(f.equip(c, arrows, SLOT_RANGEDAMMO, -1));
+    assert!(f.equip(c, bow, SLOT_MAIN, -1));
+    assert_eq!(in_slot(f.world, c, SLOT_RANGEDAMMO, 0), Some(arrows));
+    assert!(!f.is_made(arrows));
+}
+
+/// `Equipment::OnItemAdded` (0x00797D10): another base item's ammunition in RANGEDAMMO (bolts under a shortbow) has arrows
+/// made; the made arrows' equip (`MakeAmmunition`'s `Equip` 0x006BC7F0) moves the bolts out to the pack.
+#[test]
+fn equipment_on_item_added_0x00797d10_another_base_items_ammunition_is_replaced() {
+    let data = Tables::new();
+    let (mut w, c) = rigged(&data);
+    let bolts = made(&mut w, 28);
+    let bow = made(&mut w, 19);
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    assert!(f.equip(c, bolts, SLOT_RANGEDAMMO, -1));
+    assert!(f.equip(c, bow, SLOT_MAIN, -1));
+    let ammo = in_slot(f.world, c, SLOT_RANGEDAMMO, 0).unwrap();
+    assert_ne!(ammo, bolts);
+    assert!(f.is_made(ammo));
+    assert_eq!(f.item(ammo).unwrap().base_item, 27);
+    assert!(f.world.backpack(c).contains(&bolts));
+}
+
+/// `Equipment::OnItemAdded` (0x00797D10) takes nothing off before `MakeAmmunition` (0x006A0750): where the made arrows are
+/// refused by the slot (their DefaultResource template is damaged, so `CanEquipItemInSlot` 0x006AF630 answers 2), the
+/// bolts already in RANGEDAMMO stay there.
+#[test]
+fn equipment_on_item_added_0x00797d10_refused_ammunition_leaves_the_old_in_place() {
+    let mut data = Tables::new();
+    data.strings
+        .insert((BITM_BASE, "defaultresource".into(), 27), "broken_arrows".into());
+    data.items.insert(
+        "broken_arrows".into(),
+        ItemTemplate {
+            base_item: 27,
+            stack: 1,
+            damaged: true,
+            ability: -1,
+            ..Default::default()
+        },
+    );
+    let (mut w, c) = rigged(&data);
+    let bolts = made(&mut w, 28);
+    let bow = made(&mut w, 19);
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    assert!(f.equip(c, bolts, SLOT_RANGEDAMMO, -1));
+    assert!(f.equip(c, bow, SLOT_MAIN, -1));
+    assert_eq!(in_slot(f.world, c, SLOT_RANGEDAMMO, 0), Some(bolts));
+    assert!(!f.world.backpack(c).contains(&bolts));
+}
+
+/// `Equipment::OnItemAdded` (0x00797D10): the launcher is the item added, and the set its own (`MakeAmmunition`'s set
+/// is the add's, 0x00797DEE): a shortbow put in a stowed set has arrows made in that set's RANGEDAMMO, none in the active
+/// set's.
+#[test]
+fn equipment_on_item_added_0x00797d10_a_stowed_launcher_makes_ammunition_in_its_own_set() {
+    let data = Tables::new();
+    let (mut w, c) = rigged(&data);
+    let bow = made(&mut w, 19);
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    assert!(f.equip(c, bow, SLOT_MAIN, 1));
+    let ammo = in_slot(f.world, c, SLOT_RANGEDAMMO, 1).expect("arrows made in the stowed set");
+    assert!(f.is_made(ammo));
+    assert_eq!(in_slot(f.world, c, SLOT_RANGEDAMMO, 0), None);
+}
+
+/// `Equipment::OnItemAdded` (0x00797D10): an item whose `Ammo` is 0 (a longsword) makes no ammunition (`JZ` at 0x00797DAA).
+#[test]
+fn equipment_on_item_added_0x00797d10_an_item_without_ammo_makes_none() {
+    let data = Tables::new();
+    let (mut w, c) = rigged(&data);
+    let sword = made(&mut w, LONGSWORD);
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    assert!(f.equip(c, sword, SLOT_MAIN, -1));
+    assert_eq!(in_slot(f.world, c, SLOT_RANGEDAMMO, 0), None);
+}
+
 /// Fixture: `Tables::new`'s base items: a longsword (main or off hand), a greatsword (EquippableSlots 1, two-handed), a kite
 /// shield (off hand) and light boots (slot 6).
 const LONGSWORD: i32 = 2;

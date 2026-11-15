@@ -958,9 +958,18 @@ impl Functions<'_> {
             self.add_stats(creature, item);
             self.equip_event(EVENT_EQUIP, creature, item, slot);
         }
-        // The add to the equipment makes ammunition for a launcher (Equipment slot 21, 0x00797D10).
-        if self.base_column(item, "Ammo").unwrap_or(0) != 0 {
-            self.default_ammo(creature, set);
+        // `Equipment::OnItemAdded` (0x00797D10) ends by asking the added item's bitm_base `Ammo` (0xE6203B7E, 0x00797DA1).
+        // If it is not 0 and the set's RANGEDAMMO is empty or holds another base item (`GetItemAt` 0x00761260 at
+        // 0x00797DD3), `MakeAmmunition(ammo, item, set)` (0x006A0750, CALL at 0x00797DF4) runs. The launcher is the item
+        // just added, whatever the main hand holds. Nothing is taken off first: the made ammunition's own equip moves
+        // whatever was there out, so ammunition the slot refuses leaves the old item in place.
+        let ammo = self.base_column(item, "Ammo").unwrap_or(0);
+        if ammo != 0
+            && in_slot(self.world, creature, SLOT_RANGEDAMMO, set)
+                .and_then(|a| self.item(a))
+                .is_none_or(|a| a.base_item != ammo)
+        {
+            self.make_ammunition(ammo, item, creature, set);
         }
         Some(slot)
     }
