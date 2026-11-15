@@ -540,13 +540,16 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
     // The party-wide properties: read for the player character only (the hero), after its follower state has built the set,
     // an index past the table's array skipped (DAOLib dev/PROPERTIES.md, dev/SAVES.md).
     // The gate is the creature's flag (+0x7D4 is 1: `IsHero` 0x00660A20, `CMP byte [EBP+0xC], 1` at 0x0079605C), not the party's hero.
-    if f.world.is_hero(id) {
-        for s in &c.heroic_party_stats {
-            paragon_core::restore_party_property(f.world, s.property, s.base);
-        }
-    }
-    // A creature whose save has no stats keeps its template's (core's `stats` none: the template's Combatant flag).
-    for s in c.stats.iter().filter(|_| c.has_stats) {
+    let party: Vec<(i32, f32)> = c.heroic_party_stats.iter().map(|s| (s.property, s.base)).collect();
+    paragon_core::restore_party_properties(f.world, id, &party);
+    // A creature whose save has no stats keeps its template's (core's `stats` none: the template's Combatant flag). The own
+    // list (0x3FDE): an element whose index is past the creature's own vector is skipped (`CreatureProperties::Load`
+    // 0x00795E30, the JNC at 0x00795EF4).
+    for s in c
+        .stats
+        .iter()
+        .filter(|s| c.has_stats && paragon_core::loads_own_property(f.world, s.property))
+    {
         paragon_core::restore_property(f.world, id, s.property, s.base, s.modifier, s.current);
         // Its regeneration properties (16304, 16303), stored as read, without a check.
         paragon_core::restore_regeneration(f.world, id, s.property, s.regen, s.combat_regen);
