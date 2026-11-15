@@ -1325,6 +1325,16 @@ impl WalkGrid {
             && self.height_difference(from, to) <= STEP_HEIGHT
     }
 
+    /// `Pathfinding::Grid::CanStepCoarse` (0x00A49BF0): a step the coarse level's flood takes, both cells (row, column).
+    /// Both kinds under 9 (0x00A49C05, 0x00A49C1A; off the grid is 9) and their height difference
+    /// (`CellHeightDifference` 0x00A49320) at most [`STEP_HEIGHT`] (the float at 0x00B59314; `TEST AH, 0x41` / `JP` at
+    /// 0x00A49C35 passes on less or equal and fails on greater or unordered, so a grid without heights allows none).
+    pub fn can_step_coarse(&self, from: (i32, i32), to: (i32, i32)) -> bool {
+        self.kind(from.0, from.1) < OFF_GRID
+            && self.kind(to.0, to.1) < OFF_GRID
+            && self.height_difference(from, to) <= STEP_HEIGHT
+    }
+
     /// The fine search's step rule: [`Self::can_step`] (0x00A455C0); a wide mover will not step onto a crowded cell
     /// (0x00A461A0); a diagonal is taken only if both its orthogonal neighbours were accepted (by this same test) and
     /// neither is of kind 7 (GetSuccessors 0x00A461A0, DAOLib dev/PATHFINDING.md).
@@ -1527,28 +1537,38 @@ impl WalkGrid {
     }
 
     /// Which of its block's regions a cell is in (0x00A4BA20): a block of no entrances has none, a block of one has
-    /// that one with no look at the cell, and in a block of several the region is the first entrance a flood from the
-    /// cell reaches inside the block (0x00A4B190): over the cells the coarse level passes (kinds under 9, a height step
-    /// of 0.5 m or less), a queue taking the neighbours below, above, left and right in that order, each popped cell
-    /// compared with the block's entrances in their order; an entrance counts when it has two edges or more, or one
-    /// whose far end has two or more. A cell the flood cannot take (kind 9 or more) or one cut off from every
-    /// counted entrance has none.
+    /// that one with no look at the cell, and in a block of several the region is [`Self::flood_find_region`]'s.
     pub(crate) fn region_of(&self, row: i32, column: i32) -> Option<usize> {
         let (block, level) = self.block_of(row, column)?;
-        let entrances = level.blocks.get(block as usize)?;
-        match entrances.len() {
-            0 => return None,
-            1 => return Some(0),
-            _ => {}
+        match level.blocks.get(block as usize)?.len() {
+            0 => None,
+            1 => Some(0),
+            _ => self.flood_find_region(row, column, block),
         }
-        if self.kind(row, column) >= 9 {
+    }
+
+    /// `Pathfinding::MapAbstraction::FloodFindRegion` (0x00A4B190): the first entrance of first-level block `block` a
+    /// flood from cell (`row`, `column`) reaches. None for a cell of kind 9 or more (`IsWalkableCell` 0x00A49C50 at
+    /// 0x00A4B1D2) and for one cut off from every counted entrance (0x00A4B9D4).
+    ///
+    /// The flood keeps to the block-sized square the cell is in, its corner the cell's row and column rounded down to
+    /// a multiple of the side (0x00A4B1FA-0x00A4B21B), not `block`'s corner. It is a queue: each popped cell is compared
+    /// with `block`'s entrances in their order (0x00A4B2ED-0x00A4B45A). An entrance there counts when it has two edges
+    /// or more (0x00A4B352), or exactly one whose far end has two or more (`Neighbours` 0x00A4AB80, 0x00A4B41D); the
+    /// first counted one is the answer. Then the cell's neighbours below, above, left and right, in that order
+    /// (0x00A4B460, 0x00A4B5C2, 0x00A4B71A, 0x00A4B86B), each inside the square, not yet queued, and reached by
+    /// [`Self::can_step_coarse`] (0x00A49BF0) from the popped cell, are queued and marked.
+    pub fn flood_find_region(&self, row: i32, column: i32, block: u32) -> Option<usize> {
+        let level = self.levels.first()?;
+        let entrances = level.blocks.get(block as usize)?;
+        if self.kind(row, column) >= OFF_GRID {
             return None;
         }
         let size = level.block_cells;
-        let (top, left) = (
-            (block as i32 / level.columns) * size,
-            (block as i32 % level.columns) * size,
-        );
+        if size <= 0 {
+            return None;
+        }
+        let (top, left) = (size * (row / size), size * (column / size));
         let counted = |k: usize| {
             let edges = entrances[k].edges.len();
             edges > 1
@@ -1574,12 +1594,7 @@ impl WalkGrid {
             }
             for (nr, nc) in [(r + 1, c), (r - 1, c), (r, c - 1), (r, c + 1)] {
                 let inside = nr >= top && nr < top + size && nc >= left && nc < left + size;
-                if inside
-                    && !seen[local(nr, nc)]
-                    && self.kind(r, c) < 9
-                    && self.kind(nr, nc) < 9
-                    && (self.height(nr, nc) - self.height(r, c)).abs() <= STEP_HEIGHT
-                {
+                if inside && !seen[local(nr, nc)] && self.can_step_coarse((r, c), (nr, nc)) {
                     seen[local(nr, nc)] = true;
                     queue.push_back((nr, nc));
                 }
@@ -7249,6 +7264,155 @@ pub(crate) mod tests {
         // The super node in the last column (1): its children, base 2, are blocks 2, 5, then 3 and 6 (the raw index
         // wraps onto the next row, and block 6 is off the grid, with none).
         assert_eq!(g.find_child_entrance((1, 0), 0), None);
+    }
+
+    /// An open 8 by 8 grid, its first level 2 by 2 blocks of 4 cells, block 0's entrances at `entrances` ((row, column)
+    /// and its edges each). Block 1's entrance 0 has two edges and block 2's one, so an edge to (1, 0) leads to an
+    /// entrance of several and one to (2, 0) to an entrance of one. `walls` are cells of kind 9.
+    fn flood_grid(entrances: &[((i32, i32), Vec<(u32, u8)>)], walls: &[(i32, i32)]) -> WalkGrid {
+        let mut bytes = vec![0u8; 64];
+        for &(r, c) in walls {
+            bytes[(r * 8 + c) as usize] = 9;
+        }
+        let mut g = make(bytes, 8);
+        let entrance = |(row, column): (i32, i32), edges: Vec<(u32, u8)>| Entrance {
+            column,
+            row,
+            edges,
+            parent: -1,
+        };
+        g.levels = Arc::new(vec![GridLevel {
+            block_cells: 4,
+            columns: 2,
+            rows: 2,
+            blocks: vec![
+                entrances
+                    .iter()
+                    .map(|(cell, edges)| entrance(*cell, edges.clone()))
+                    .collect(),
+                vec![entrance((1, 5), vec![(0, 0), (3, 0)])],
+                vec![entrance((5, 1), vec![(0, 0)])],
+                Vec::new(),
+            ],
+        }]);
+        g
+    }
+
+    /// Two edges: an entrance that counts.
+    fn many() -> Vec<(u32, u8)> {
+        vec![(1, 0), (1, 0)]
+    }
+
+    /// `FloodFindRegion` (0x00A4B1D2-0x00A4B1D9, `IsWalkableCell` 0x00A49C50): a start cell of kind 9 or more, or off
+    /// the grid (kind 9), has no region, even on a counted entrance's cell.
+    #[test]
+    fn flood_find_region_0x00a4b190_a_cell_of_kind_9_has_none() {
+        let g = flood_grid(&[((1, 1), many()), ((1, 2), many())], &[(1, 1)]);
+        assert_eq!(g.flood_find_region(1, 1, 0), None);
+        assert_eq!(g.flood_find_region(-1, 1, 0), None);
+        assert_eq!(g.flood_find_region(1, 2, 0), Some(1));
+    }
+
+    /// 0x00A4B247-0x00A4B26C: the start cell is queued first, so a counted entrance on it is the answer before any
+    /// nearer-listed one beside it.
+    #[test]
+    fn flood_find_region_0x00a4b190_the_start_cell_is_tried_first() {
+        let g = flood_grid(&[((1, 2), many()), ((1, 1), many())], &[]);
+        assert_eq!(g.flood_find_region(1, 1, 0), Some(1));
+    }
+
+    /// 0x00A4B34D-0x00A4B352: an entrance of more than one edge counts; one passed over leaves the flood going.
+    #[test]
+    fn flood_find_region_0x00a4b190_two_edges_count() {
+        let g = flood_grid(&[((0, 3), many())], &[]);
+        assert_eq!(g.flood_find_region(0, 0, 0), Some(0));
+    }
+
+    /// 0x00A4B358-0x00A4B41D: an entrance of one edge counts only where the entrance at its far end (`Neighbours`
+    /// 0x00A4AB80) has more than one; one of no edges never does.
+    #[test]
+    fn flood_find_region_0x00a4b190_one_edge_counts_by_its_far_end() {
+        let g = flood_grid(&[((0, 1), vec![(2, 0)]), ((0, 2), vec![(1, 0)])], &[]);
+        assert_eq!(g.flood_find_region(0, 0, 0), Some(1));
+        let g = flood_grid(&[((0, 1), Vec::new()), ((0, 3), many())], &[]);
+        assert_eq!(g.flood_find_region(0, 0, 0), Some(1));
+    }
+
+    /// 0x00A4B2ED-0x00A4B45A: on one cell the entrances are tried in order and the first that counts answers; one there
+    /// that does not count is passed over.
+    #[test]
+    fn flood_find_region_0x00a4b190_the_first_counted_entrance_on_a_cell() {
+        let g = flood_grid(&[((2, 2), vec![(2, 0)]), ((2, 2), many()), ((2, 2), many())], &[]);
+        assert_eq!(g.flood_find_region(2, 2, 0), Some(1));
+    }
+
+    /// 0x00A4B460, 0x00A4B5C2, 0x00A4B71A, 0x00A4B86B: breadth first, the neighbours below, above, left and right in that
+    /// order: below before above, above before left, left before right, and one step before two.
+    #[test]
+    fn flood_find_region_0x00a4b190_below_above_left_right_breadth_first() {
+        let from =
+            |a: (i32, i32), b: (i32, i32)| flood_grid(&[(a, many()), (b, many())], &[]).flood_find_region(1, 1, 0);
+        assert_eq!(from((0, 1), (2, 1)), Some(1));
+        assert_eq!(from((1, 0), (0, 1)), Some(1));
+        assert_eq!(from((1, 2), (1, 0)), Some(1));
+        assert_eq!(from((1, 3), (1, 2)), Some(1));
+    }
+
+    /// 0x00A4B1FA-0x00A4B21B and the bounds at 0x00A4B46E, 0x00A4B5C6, 0x00A4B721, 0x00A4B877: the flood keeps to the
+    /// square of the block's side the cell is in, its corner from the cell, not from the block asked for: block 0's
+    /// entrance on (1, 5), past its square, is never reached from (1, 1), and one on (5, 6) is reached from (5, 5).
+    #[test]
+    fn flood_find_region_0x00a4b190_keeps_to_the_cells_square() {
+        let g = flood_grid(&[((1, 5), many())], &[]);
+        assert_eq!(g.flood_find_region(1, 1, 0), None);
+        let g = flood_grid(&[((5, 6), many())], &[]);
+        assert_eq!(g.flood_find_region(5, 5, 0), Some(0));
+    }
+
+    /// `CanStepCoarse` (0x00A49BF0): kind 9 bars a step and kind 8 does not (0x00A49C05, 0x00A49C1A); a height step of
+    /// 0.5 m passes and more does not (0x00A49C2D-0x00A49C38); a grid without heights steps nowhere, its difference
+    /// infinite (`CellHeightDifference` 0x00A49320).
+    #[test]
+    fn flood_find_region_0x00a4b190_steps_as_can_step_coarse() {
+        let column = [(0, 1), (1, 1), (2, 1), (3, 1)];
+        let g = flood_grid(&[((0, 2), many())], &column);
+        assert_eq!(g.flood_find_region(0, 0, 0), None);
+        let mut g = flood_grid(&[((0, 2), many())], &[]);
+        let mut bytes = g.bytes.clone();
+        for (r, c) in column {
+            bytes[(r * 8 + c) as usize] = 8;
+        }
+        g.bytes = bytes;
+        assert_eq!(g.flood_find_region(0, 0, 0), Some(0));
+        let raised = |h: i16| {
+            let mut g = flood_grid(&[((0, 2), many())], &[]);
+            g.height_unit = 0.0625;
+            g.heights = Arc::new((0..64).map(|i| if i % 8 >= 1 { h } else { 0 }).collect());
+            g.flood_find_region(0, 0, 0)
+        };
+        assert_eq!(raised(8), Some(0));
+        assert_eq!(raised(9), None);
+        let mut g = flood_grid(&[((0, 1), many()), ((0, 0), Vec::new())], &[]);
+        g.heights = Arc::new(Vec::new());
+        assert_eq!(g.flood_find_region(0, 0, 0), None);
+        assert!(!g.can_step_coarse((0, 0), (0, 1)));
+    }
+
+    /// 0x00A4B5BA and the like: a cell is marked when queued and never queued again, so a flood over an open square
+    /// with no counted entrance ends, with none.
+    #[test]
+    fn flood_find_region_0x00a4b190_queues_each_cell_once() {
+        let g = flood_grid(&[((3, 3), Vec::new()), ((0, 3), vec![(2, 0)])], &[]);
+        assert_eq!(g.flood_find_region(0, 0, 0), None);
+    }
+
+    /// 0x00A4B9C0-0x00A4B9D4: the queue spent with no counted entrance reached is none (-1): the one counted entrance
+    /// walled off by kind 9.
+    #[test]
+    fn flood_find_region_0x00a4b190_none_reached_is_none() {
+        let g = flood_grid(&[((3, 3), many())], &[(2, 3), (3, 2)]);
+        assert_eq!(g.flood_find_region(0, 0, 0), None);
+        assert_eq!(g.flood_find_region(3, 3, 0), Some(0));
     }
 
     /// The block `BlockOfCell` (0x00A49C70) puts a cell in on an open grid of `rows` by `columns` whose first level has
