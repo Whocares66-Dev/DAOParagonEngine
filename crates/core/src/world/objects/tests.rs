@@ -4545,7 +4545,8 @@ fn an_empty_orientation_faces_minus_90() {
     );
 }
 
-/// Location(area, v, 0.0) is the script facing 0, south: the engine angle 180 kept; SetLocationFacing likewise.
+/// Location(area, v, 0.0) is the script facing 0, south: the engine angle 180 kept. SetLocationFacing (0x0065B6F0) keeps
+/// the direction (-sin a, -cos a, 0), which GetFacingFromLocation (0x0065B630) reads back as the script facing given.
 #[test]
 fn a_location_keeps_the_engine_angle_of_a_script_facing() {
     let mut world = World::default();
@@ -4559,7 +4560,8 @@ fn a_location_keeps_the_engine_angle_of_a_script_facing() {
         args: 2,
     });
     let got = run(&mut world, area, ops);
-    assert_eq!(location_of(&world, &got[0]).facing, 90.0);
+    let read = crate::commands::get_facing_from_location(&location_of(&world, &got[0]));
+    assert!((read - 90.0).abs() < 1e-4, "{read}");
 }
 
 /// DialogIsAmbient and GetConversationEntryParameter read the client app's +0x214 and +0x210 (0x0065DC00, 0x0065DBD0),

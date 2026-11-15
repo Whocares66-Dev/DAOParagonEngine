@@ -33,6 +33,19 @@ use crate::vm::value::{Engine, OBJECT_INVALID, Value};
 use crate::world::{EngineData, ObjectType, World};
 use std::sync::Arc;
 
+/// What `ScriptCommand::SETLOCATIONFACING` (0x0065B6F0) multiplies the direction's y by (`FMUL double ptr [0x00AF0E48]` at
+/// 0x0065B74E): the script facing's mirror of the engine's `Vector3::FromAngle`.
+pub const SET_LOCATION_FACING_Y_SCALE: f32 = -1.0;
+
+/// `ScriptCommand::SETLOCATIONFACING` (0x0065B6F0): the location with its orientation vector (+0x10) replaced by the script
+/// facing's direction, `Vector3::FromAngle(fFacing)` (CALL 0x004EAE30 at 0x0065B745, (-sin a, cos a, 0)) with its y times
+/// [`SET_LOCATION_FACING_Y_SCALE`] (0x0065B74E), so (-sin a, -cos a, 0): any z the orientation had is lost
+/// (`MOVAPS` at 0x0065B764). The position and the area are kept.
+pub fn set_location_facing(l: Location, facing: f32) -> Location {
+    let Vec3 { x, y, .. } = Vec3::from_angle(facing);
+    l.with_vector(Vec3::new(x, y * SET_LOCATION_FACING_Y_SCALE, 0.0))
+}
+
 /// The type byte of an object array.
 pub(super) const OBJECTS: u8 = 0x43;
 
@@ -741,11 +754,9 @@ impl Functions<'_> {
             }
             // SetLocationFacing 0x0065B6F0: handler (DAOLib dev/script_commands)
             SET_LOCATION_FACING => {
-                let mut l = self.pop_location(m)?;
-                // SetLocationFacing: the orientation from a script facing (locations.md), kept as the engine angle.
-                l.facing = crate::commands::mirror_facing(m.pop_float()?);
-                l.orientation = None; // (-sin a, -cos a, 0): z is lost
-                let v = self.keep_location(l);
+                let l = self.pop_location(m)?;
+                let v = set_location_facing(l, m.pop_float()?);
+                let v = self.keep_location(v);
                 m.push(v);
             }
             // SetLocationArea 0x00651000: handler (DAOLib dev/script_commands)
@@ -3399,6 +3410,131 @@ mod set_location_position_tests {
             Some(EngineData::Location(old)) => assert_eq!(*old, given(area)),
             _ => panic!("handle {id} holds no location"),
         }
+    }
+}
+
+/// `ScriptCommand::SETLOCATIONFACING` (0x0065B6F0): the location popped (0x0065B70F), then the float (0x0065B72F); the
+/// orientation (+0x10) made `Vector3::FromAngle(a)` with its y times -1 (0x0065B74E) and the location pushed back (0x0065B775).
+#[cfg(test)]
+mod set_location_facing_tests {
+    use super::{SET_LOCATION_FACING_Y_SCALE, set_location_facing};
+    use crate::commands::{LOCATION as LOCATION_KIND, Location};
+    use crate::math::Vec3;
+    use crate::script_commands::{GET_ORIENTATION_FROM_LOCATION, SET_LOCATION_FACING};
+    use crate::test_support::{call, world};
+    use crate::vm::value::Engine;
+    use crate::world::EngineData;
+    use crate::{Functions, Machine, OBJECT_INVALID, Op, Script, Value, World};
+    use std::sync::Arc;
+
+    fn given(area: u32) -> Location {
+        Location {
+            area,
+            position: Vec3::new(1.0, 2.0, 3.0),
+            facing: 30.0,
+            orientation: Some(Vec3::new(0.0, 0.6, 0.8)),
+        }
+    }
+
+    fn handle(w: &mut World, l: Location) -> Value {
+        Value::Engine(Engine {
+            kind: LOCATION_KIND,
+            id: w.keep(EngineData::Location(l)),
+        })
+    }
+
+    fn held(w: &World, v: &Value) -> Location {
+        match *v {
+            Value::Engine(Engine {
+                kind: LOCATION_KIND,
+                id,
+            }) => match w.engine(id) {
+                Some(EngineData::Location(l)) => *l,
+                _ => panic!("handle {id} holds no location"),
+            },
+            ref other => panic!("not a location: {other:?}"),
+        }
+    }
+
+    /// 0x0065B745 then 0x0065B74E: the orientation is `FromAngle(a)` (its x as it is) with its y times
+    /// [`SET_LOCATION_FACING_Y_SCALE`], (-sin a, -cos a, 0): script facing 0 is south, 90 west, 180 north, 270 east.
+    #[test]
+    fn set_location_facing_0x0065b6f0_is_from_angle_with_its_y_mirrored() {
+        for a in [0.0f32, 37.5, 90.0, 180.0, 270.0, -45.0, 400.0] {
+            let v = set_location_facing(given(7), a).vector();
+            let e = Vec3::from_angle(a);
+            assert_eq!(v.x, e.x, "{a}");
+            assert_eq!(v.y, e.y * SET_LOCATION_FACING_Y_SCALE, "{a}");
+        }
+        let near = |v: Vec3, x: f32, y: f32| (v.x - x).abs() < 1e-6 && (v.y - y).abs() < 1e-6;
+        assert!(near(set_location_facing(given(7), 0.0).vector(), 0.0, -1.0));
+        assert!(near(set_location_facing(given(7), 90.0).vector(), -1.0, 0.0));
+        assert!(near(set_location_facing(given(7), 180.0).vector(), 0.0, 1.0));
+        assert!(near(set_location_facing(given(7), 270.0).vector(), 1.0, 0.0));
+    }
+
+    /// FromAngle's z is 0 (0x004EAE76) and the 16 bytes at +0x10 are written whole (0x0065B764): a tilted orientation, and
+    /// the empty one of the default location, come back flat and unit.
+    #[test]
+    fn set_location_facing_0x0065b6f0_drops_the_orientations_z() {
+        for l in [given(7), Location::empty()] {
+            let v = set_location_facing(l, 37.5).vector();
+            assert_eq!(v.z, 0.0);
+            assert!((v.x * v.x + v.y * v.y - 1.0).abs() < 1e-6, "{v:?}");
+        }
+    }
+
+    /// Only +0x10 is written before the push: the position and the area are the location's as given.
+    #[test]
+    fn set_location_facing_0x0065b6f0_keeps_position_and_area() {
+        for l in [given(7), given(OBJECT_INVALID), Location::empty()] {
+            let got = set_location_facing(l, 120.0);
+            assert_eq!(got.position, l.position);
+            assert_eq!(got.area, l.area);
+        }
+    }
+
+    /// Through the script: GetOrientationFromLocation (0x0065B7B0, the vector raw) reads the vector the handler stored.
+    #[test]
+    fn set_location_facing_0x0065b6f0_is_read_back_by_get_orientation_from_location() {
+        let (mut w, area) = world();
+        let hero = w.hero();
+        let l = handle(&mut w, given(area));
+        let out = call(&mut w, hero, SET_LOCATION_FACING, &[l, Value::Float(37.5)]);
+        let v = call(&mut w, hero, GET_ORIENTATION_FROM_LOCATION, &[out[0].clone()]);
+        let e = set_location_facing(given(area), 37.5).vector();
+        assert_eq!(v, [Value::Float(e.x), Value::Float(e.y), Value::Float(e.z)]);
+    }
+
+    /// SetLocationFacing over the cells given (the first popped first), above an int 5; the stack left, none where it fails.
+    fn over(w: &mut World, cells: Vec<Value>) -> Option<Vec<Value>> {
+        let mut ops = vec![Op::Const(Value::Int(5))];
+        ops.extend(cells.into_iter().rev().map(Op::Const));
+        ops.push(Op::Action {
+            command: SET_LOCATION_FACING,
+            args: 2,
+        });
+        ops.push(Op::Retn);
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        machine.caller = w.hero();
+        let ran = machine.run(&script, &mut Functions::new(w));
+        ran.ok().map(|()| machine.stack().to_vec())
+    }
+
+    /// 0x0065B70F then 0x0065B72F: the location first, then the float, one location pushed and the stack below kept; the
+    /// float on top fails the location's pop (0x0065B716), an int where the float is fails its pop (0x0065B736).
+    #[test]
+    fn set_location_facing_0x0065b6f0_pops_the_location_then_the_float() {
+        let (mut w, area) = world();
+        let l = handle(&mut w, given(area));
+        let stack = over(&mut w, vec![l.clone(), Value::Float(90.0)]).unwrap();
+        match &stack[..] {
+            [Value::Int(5), got] => assert_eq!(held(&w, got), set_location_facing(given(area), 90.0)),
+            s => panic!("{s:?}"),
+        }
+        assert!(over(&mut w, vec![Value::Float(90.0), l.clone()]).is_none());
+        assert!(over(&mut w, vec![l, Value::Int(90)]).is_none());
     }
 }
 
