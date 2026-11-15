@@ -3893,7 +3893,8 @@ fn body_bag_of(w: &World, c: u32) -> Option<u32> {
 }
 
 /// 0x0065E3D1 `CMP argc,1 / JLE`: with one argument bForce is not popped and stays 0 (0x0065E3B5). The cell under the object
-/// is left on the stack, not read as bForce: a living creature gets no bag, a dead one with loot still gets one.
+/// stays on the stack and bForce is the 0 stored at 0x0065E3B5: a living creature gets no bag, a dead one with loot still
+/// gets one.
 #[test]
 fn spawn_body_bag_0x0065e3a0_with_one_argument_is_unforced() {
     let mut w = World::default();
