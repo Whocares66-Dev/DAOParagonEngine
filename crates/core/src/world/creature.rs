@@ -2260,6 +2260,56 @@ mod tests {
         assert_eq!(call(&mut w, c, GET_CLASS_RANK, &[O(c), I(MAGE)]), [I(RANK)]);
     }
 
+    /// A creature holding `ranks` as its class list (+0x544), as a save loads it.
+    fn creature_with_ranks(w: &mut World, ranks: &[(i32, i32)]) -> u32 {
+        let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
+        w.get_mut(c).unwrap().creature.class_ranks = ranks.to_vec();
+        c
+    }
+
+    /// `ForScript_GetClassRank` (0x006B1560) answers the rank (+0x68) of the entry whose class (+0x58) is the one asked for
+    /// (0x006B15BE, 0x006B15E3), wherever it stands in the list.
+    #[test]
+    fn get_class_rank_0x006b1560_answers_the_rank_of_the_class() {
+        let mut w = World::default();
+        let c = creature_with_ranks(&mut w, &[(4, 3), (5, 7), (6, 9)]);
+        assert_eq!(call(&mut w, c, GET_CLASS_RANK, &[O(c), I(4)]), [I(3)]);
+        assert_eq!(call(&mut w, c, GET_CLASS_RANK, &[O(c), I(5)]), [I(7)]);
+        assert_eq!(call(&mut w, c, GET_CLASS_RANK, &[O(c), I(6)]), [I(9)]);
+    }
+
+    /// `ForScript_GetClassRank` (0x006B1560) walks the list from its start and returns at the first match (0x006B15C2): of two
+    /// entries of one class, the first's rank.
+    #[test]
+    fn get_class_rank_0x006b1560_answers_the_first_entry_of_the_class() {
+        let mut w = World::default();
+        let c = creature_with_ranks(&mut w, &[(5, 2), (4, 3), (4, 8)]);
+        assert_eq!(call(&mut w, c, GET_CLASS_RANK, &[O(c), I(4)]), [I(3)]);
+    }
+
+    /// `ForScript_GetClassRank` (0x006B1560) answers 0 for a class no entry has (0x006B15D7), an empty list included
+    /// (`JBE` at 0x006B1595).
+    #[test]
+    fn get_class_rank_0x006b1560_answers_0_for_a_class_not_held() {
+        let mut w = World::default();
+        let c = creature_with_ranks(&mut w, &[(4, 3)]);
+        assert_eq!(call(&mut w, c, GET_CLASS_RANK, &[O(c), I(5)]), [I(0)]);
+        let empty = creature_with_ranks(&mut w, &[]);
+        assert_eq!(call(&mut w, empty, GET_CLASS_RANK, &[O(empty), I(4)]), [I(0)]);
+    }
+
+    /// `ForScript_GetClassRank` (0x006B1560) reads a copy of the list (0x006B1577) and writes nothing: the list keeps its
+    /// entries and order.
+    #[test]
+    fn get_class_rank_0x006b1560_leaves_the_list_as_it_was() {
+        let ranks = [(5, 2), (4, 3), (4, 8)];
+        let mut w = World::default();
+        let c = creature_with_ranks(&mut w, &ranks);
+        call(&mut w, c, GET_CLASS_RANK, &[O(c), I(4)]);
+        call(&mut w, c, GET_CLASS_RANK, &[O(c), I(9)]);
+        assert_eq!(w.get(c).unwrap().creature.class_ranks, ranks);
+    }
+
     #[test]
     fn stealth_tracking_and_rank_are_a_creatures_alone() {
         // The shared getter answers 0 and the setter does nothing for a placeable (Party.md,
