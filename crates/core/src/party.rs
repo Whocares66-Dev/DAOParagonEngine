@@ -1102,14 +1102,26 @@ pub fn set_visibility_target(world: &mut World, o: u32, shown: bool) {
 /// `CCObject::SetVisibilityImmediate` (0x00695C20): the state to the target at once, no fade, the alpha
 /// `GetFadeTargetAlpha`'s (CALL 0x00695C53): whole or none, but whole for a creature hidden while nobody is controlled, as
 /// [`set_visible`] has it in a mode that does not fade. The target is written with the state (+0x18D, 0x00695C42 and
-/// 0x00695C4A: [`Scene::shown`]), so the fade steps that follow hold the alpha where it was put. A show stores the whole
-/// alpha through `SetFade` (0x00695060, CALL at 0x00695C6E), which a creature's stored fade goes back to none for, as in
+/// 0x00695C4A: [`Scene::shown`]), so the fade steps that follow hold the alpha where it was put. The alpha is stored
+/// through `SetFade` (0x00695060, CALL at 0x00695C6E), the stored fade (+0x190) a corpse's end leaves at 0: where it is
+/// whole (a show, or the hide of a creature while nobody is controlled) a creature's stored fade goes back to none, as in
 /// [`set_visible`].
+///
+/// Left:
+/// - The visibility lock (+0x1C8, 0x00695C2C) that would stop all of it is never 1 ([`set_visibility_target`]).
+/// - A hide's `SetFade(0)` also overwrites the stored fade the corpse's decay shares; here the corpse's fade is kept apart
+///   from the visibility's alpha ([`scene_alpha`]) and a hide does not write it.
+/// - The fade flag (+0x1A4, 0x00695C5C) is read and handed back to `SetFade` unchanged; no such flag is modelled.
+/// - The exe's function neither unregisters the object nor takes its model out of the scene: `SetVisible` 0x0069A950 does
+///   both after its own immediate hide (0x0069AA2D-0x0069AA58), `CCPlaceable::SetIsBodyBag` 0x0074BD70 does neither, so a
+///   body bag hidden stays on `ClientAIMaster`'s list, drawn at nothing. Here the list is derived from the scene's state
+///   ([`Scene::relist`]), so the bag is off it.
 pub fn set_visibility_immediate(world: &mut World, o: u32, shown: bool) {
     let alpha = fade_target_of(world, o, shown); // CALL 0x00695C53
     let Some(c) = world.get_mut(o) else { return };
     c.scene.shown = shown;
-    if shown {
+    if alpha > 0.0 {
+        // `SetFade` with the whole alpha (0x00695C6E): the target is 1 or 0 (`FLD1`, `FLDZ` in 0x00695A60).
         c.creature.decay.fade = None;
     }
     c.scene.alpha = alpha;
@@ -5310,20 +5322,28 @@ mod tests {
         assert_eq!(scene_alpha(&w, OBJECT_INVALID), 1.0);
     }
 
-    /// `SetVisibilityImmediate` (0x00695C20) takes its alpha from `GetFadeTargetAlpha` (CALL 0x00695C53): a creature hidden
-    /// at once while nobody is controlled keeps the alpha 1; any other object hidden at once has 0.
+    /// `SetVisibilityImmediate` (0x00695C20) hands `SetFade` (0x00695060, CALL 0x00695C6E) the alpha `GetFadeTargetAlpha`
+    /// answered (CALL 0x00695C53), not its argument: a creature hidden while nobody is controlled is handed 1 (`FLD1` at
+    /// 0x00695A7D), so its corpse fade that ended at 0 is whole again; hidden while someone is controlled it is handed 0, and
+    /// the corpse's own fade is left as it was.
     #[test]
-    fn set_visibility_immediate_0x00695c20_takes_the_fade_targets_alpha() {
+    fn set_visibility_immediate_0x00695c20_the_stored_fade_follows_the_alpha() {
         let mut w = World::default();
-        let hero = w.hero();
-        let here = w.get(hero).unwrap().area;
-        let a = w.add(ObjectType::Creature, "a", "", here, Vec3::ZERO);
-        let p = w.add(ObjectType::Placeable, "p", "", here, Vec3::ZERO);
+        let here = w.get(w.hero()).unwrap().area;
+        let c = w.add(ObjectType::Creature, "c", "", here, Vec3::ZERO);
+        w.get_mut(c).unwrap().creature.decay.fade = Some(0.0);
+        assert!(w.get(controlled(&w)).is_some(), "fixture: someone controlled");
+        set_visibility_immediate(&mut w, c, false);
+        assert_eq!(scene_alpha(&w, c), 0.0);
+        assert_eq!(
+            crate::corpse_fade(&w, c),
+            Some(0.0),
+            "a hide at 0 writes no fade of the corpse's"
+        );
         w.party_state.selection.clear();
-        set_visibility_immediate(&mut w, a, false);
-        set_visibility_immediate(&mut w, p, false);
-        assert_eq!(w.get(a).unwrap().scene.alpha, 1.0, "a creature, nobody controlled");
-        assert_eq!(w.get(p).unwrap().scene.alpha, 0.0);
+        set_visibility_immediate(&mut w, c, false);
+        assert_eq!(scene_alpha(&w, c), 1.0, "a creature, nobody controlled");
+        assert_eq!(crate::corpse_fade(&w, c), None, "SetFade(1.0): drawn whole");
     }
 
     /// `CCPlayer::SetControlled` (0x0069D540) returns at once for a null creature (0x0069D554): a selection left with no
