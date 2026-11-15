@@ -383,23 +383,29 @@ pub const AREALOAD_SPECIAL: i32 = 0x28;
 /// the area's handler (`CCArea::EventHandler` 0x0067F180, CALL at 0x0067F275), which runs the area's script with no switched-off
 /// test (the area's part of `deliver_event`). Its creator is the player's controlled creature (`GetControlledCreature`
 /// 0x0069D2E0, its id stored at +0x24 by 0x0067F25F), left OBJECT_INVALID (the event's constructor's -1) where no object answers
-/// the controlled id (the `JZ` at 0x0067F255): not the hero where another member is controlled.
+/// the controlled id (the `JZ` at 0x0067F255): not the hero where another member is controlled. Only the type (+0x20) and
+/// the creator are written: the event's target field (+0x28) stays the constructor's -1 (0x0069BB06), the area being the
+/// object the event is handed to, not a field of it.
 ///
 /// Left: the exe hands the event to the area's script at once; here it is queued due now, after what the load queued
-/// before it (the area's ENTER, step 2's POSTTRANSITION), which the queue delivers first.
+/// before it (the area's ENTER, step 2's POSTTRANSITION), which the queue delivers first. When it runs against those is
+/// the load steps' sequencing (`GameModeLoading::AreaLoadSteps` 0x006C8EF0), not this function's. Its null-player test
+/// (0x0067F1EC) is never taken: that one caller passes the client's player, which the load always has.
 pub fn raise_area_load_special_event(world: &mut World, area: u32, saved: bool) {
-    let mut e = EventData::new(AREALOAD_SPECIAL + i32::from(saved));
-    e.target = area;
+    let mut e = EventData::new(AREALOAD_SPECIAL + i32::from(saved)); // MOV [ESI+0x20], ECX at 0x0067F252
     let controlled = crate::party::controlled(world);
     if world.get(controlled).is_some() {
         e.creator = controlled; // MOV [ESI+0x24], EAX at 0x0067F25F
     }
     let at = world.now;
-    world.queue(Queued {
-        at,
-        event: e,
-        script: None,
-    }); // CALL 0x0067F180 at 0x0067F275
+    world.queue_to(
+        area,
+        Queued {
+            at,
+            event: e,
+            script: None,
+        },
+    ); // CALL 0x0067F180 at 0x0067F275
 }
 
 /// script.ldf's `EVENT_TYPE_MODULE_LOAD`: `CCModule::Load` builds it with 0x14 (0x006055FE's block).
@@ -1010,6 +1016,20 @@ mod tests {
         w.party_state.selection.clear();
         raise_area_load_special_event(&mut w, area, true);
         assert_eq!(drained(&mut w), [(area, AREALOAD_SPECIAL + 1, crate::OBJECT_INVALID)]);
+    }
+
+    /// `CCArea::RaiseAreaLoadSpecialEvent` (0x0067F1C0) writes the event's type (+0x20, 0x0067F252) and creator (+0x24,
+    /// 0x0067F25F) alone: its target field (+0x28) stays the constructor's -1 (0x0069BB06), the area being the object it is
+    /// handed to (ECX at 0x0067F273).
+    #[test]
+    fn raise_area_load_special_event_0x0067f1c0_leaves_the_events_target_unset() {
+        let (mut w, hero, _, area) = area_with_two();
+        assert!(crate::set_selection_list(&mut w, &[hero], true));
+        raise_area_load_special_event(&mut w, area, false);
+        let (to, q) = w.next_due_to().unwrap();
+        assert_eq!(to, area);
+        assert_eq!(q.event.target, crate::OBJECT_INVALID);
+        assert!(w.next_due_to().is_none());
     }
 
     /// `CCArea::RaiseAreaLoadSpecialEvent` (0x0067F1C0) hands the event to `CCArea::EventHandler` with 10 (0x0067F275), whose
