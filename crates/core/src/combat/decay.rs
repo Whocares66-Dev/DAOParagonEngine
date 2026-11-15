@@ -142,8 +142,8 @@ pub(crate) fn decayable(f: &Functions<'_>, creature: u32) -> bool {
 /// `Decay(atEnd)` (0x006B98E0), once (+0x794): not with no bag before 15 s dead, nor for a corpse that may not
 /// decay, nor a pooled one (+0xB60). It queues the creature's `DestroyObject` (`atEnd` 0 ms, else 1500 ms ahead, so
 /// the body goes as the fade ends; the world's destroy path takes it) and moves the loot into the body bag. The
-/// bag stays (the creature's destroy leaves it, `World::destroy`). Of the bag's placing at the corpse (0x007526F0) only
-/// its model is played (`init_body_bag_from_creature`): the bag was made at the corpse's place. The step's last call,
+/// bag stays (the creature's destroy leaves it, `World::destroy`). The bag is then dressed as the corpse (0x007526F0,
+/// `init_body_bag_from_creature`): its model, the corpse's facing and the ground under it. The step's last call,
 /// `CCObject::AddInteractiveEffect` (0x0069B900, CALL 0x006B995B) on the bag, gives a bag that now holds loot its
 /// interactive shimmer, the innate type 2 effect (`Functions::add_interactive_effect`). The bag is the one recorded
 /// (+0x790), whose own link (+0x664) is this creature (`ForScript_SpawnBodyBag` 0x006A91E0 writes both, and a save keeps
@@ -179,8 +179,14 @@ fn step(f: &mut Functions<'_>, creature: u32, at_end: bool) {
 /// 0x0075273E). The bag's model is named with the creature passed (`GetBodyBagModelName` 0x0074CB80, CALL 0x00752764, which
 /// caches its appearance at +0x668), the bag stops being a body bag (`SetIsBodyBag(0)`, CALL 0x0075276D: shown at once) and the
 /// model is set (`CCPlaceable::LoadModel` 0x00752600, CALL 0x0075277B), which the host draws by that name
-/// (`level::corpse_model_of`). It takes the corpse's facing and its z is snapped to
-/// `GroundHeight` (0x00685430) at its position, where the host answers one (`Data::ground_height`).
+/// (`level::corpse_model_of`). Its model takes the corpse's model's orientation (`AnimBase::GetOrientation` 0x00A5CD00 into
+/// `SetOrientation` 0x00A5CCC0, 0x007527B4 to 0x007527C5), a creature's being level and turned to its facing, so the facing
+/// here. It is then moved (`CCObject::SetPosition(p, 0)` 0x00695540, CALL 0x00752815) to its own x and y with the z
+/// `GroundHeight` (0x00685430) gives there, where the host answers one (`Data::ground_height`).
+///
+/// Left: the model's add to the corpse's area's scene (slot 0x104, `AddToScene` 0x0074F7A0, CALL 0x0075279D) is the host's
+/// drawing, core keeps no scene; and a bag with no area gets no ground (JZ 0x007527D8), which the only caller
+/// (`DecayCorpse` 0x006B98E0) never passes: the bag is made in its creature's area (`spawn_body_bag`).
 fn init_body_bag_from_creature(f: &mut Functions<'_>, bag: u32, creature: u32) {
     let Some(facing) = f.world.get(creature).map(|o| o.facing()) else {
         return;
@@ -204,8 +210,7 @@ fn init_body_bag_from_creature(f: &mut Functions<'_>, bag: u32, creature: u32) {
     let ground = f.data.and_then(|d| d.ground_height(b.position));
     let Some(b) = f.world.get_mut(bag) else { return };
     b.set_facing(facing);
-    // `CCObject::SetPosition(p, 0)` (0x00695540, CALL 0x00752815): the place with its z on the ground, OnPositionChanged
-    // run as for any move (the region refresh among it); nothing where the bag lies there already.
+    // CALL 0x00752815, unforced: nothing where the bag lies on the ground already.
     if let Some(z) = ground {
         let mut p = b.position;
         p.z = z;
@@ -634,7 +639,8 @@ mod tests {
     const DECAYING_APPEARANCE: i32 = 3;
 
     /// `InitBodyBagFromCreature` (0x007526F0) runs the emptied-container check first (CALL 0x00752739): an empty bag that is
-    /// destroyed when empty goes, and is not dressed; a placeable that is not a body bag (+0x600, 0x00752733) is left alone.
+    /// destroyed when empty goes, and is not dressed; one whose destroy is pending (+0x2BD, 0x00752745) is not dressed
+    /// either; a placeable that is not a body bag (+0x600, 0x00752733) is left alone.
     #[test]
     fn init_body_bag_from_creature_destroys_an_emptied_bag_first() {
         let mut w = World::default();
@@ -642,6 +648,7 @@ mod tests {
         let area = w.get(c).unwrap().area;
         let bag = w.add(ObjectType::Placeable, "bag", "gen_ip_bodybag", area, Vec3::ZERO);
         let plain = w.add(ObjectType::Placeable, "box", "box", area, Vec3::ZERO);
+        let dying = w.add(ObjectType::Placeable, "bag", "gen_ip_bodybag", area, Vec3::ZERO);
         for p in [bag, plain] {
             let o = w.get_mut(p).unwrap();
             o.state.insert("body_bag_of", c as i32);
@@ -649,10 +656,18 @@ mod tests {
             o.state.insert(crate::items::loot::DESTROY_WHEN_EMPTY, 1);
         }
         crate::set_is_body_bag(&mut w, bag, 1);
+        crate::set_is_body_bag(&mut w, dying, 1);
+        crate::world::destroy::queue(&mut w, dying, 1.0);
         let mut f = Functions::new(&mut w);
         init_body_bag_from_creature(&mut f, bag, c);
         init_body_bag_from_creature(&mut f, plain, c);
+        init_body_bag_from_creature(&mut f, dying, c);
         assert!(w.get(bag).is_none(), "emptied and destroyed");
+        assert_eq!(
+            w.get(dying).unwrap().state.get(crate::IS_BODY_BAG),
+            Some(&1),
+            "a bag whose destroy is pending is not dressed"
+        );
         assert!(
             w.get(plain).is_some(),
             "no emptied check for a placeable that is no body bag"
@@ -1221,23 +1236,101 @@ mod tests {
         assert!(w.get(bag).is_some());
     }
 
-    /// `SetPosition(p, 0)` (0x00695540, CALL 0x00752815): the bag keeps its x and y, its z the ground's there; a bag
-    /// already on the ground stays where it is.
+    /// `SetPosition(p, 0)` (0x00695540, CALL 0x00752815) with `GroundHeight`'s z (CALL 0x00752803): the bag keeps its x and
+    /// y, its z the ground's there, and the move is one the host hears of.
     #[test]
     fn init_body_bag_from_creature_puts_the_bag_on_the_ground_under_it() {
         let mut w = World::default();
         let c = corpse(&mut w, 0);
-        let (high, low) = (bagged(&mut w, c), bagged(&mut w, c));
-        w.get_mut(high).unwrap().position = Vec3::new(6.0, 3.0, 20.0);
+        let high = bagged(&mut w, c);
         // The test's ground at x 6 is 1.0.
-        w.get_mut(low).unwrap().position = Vec3::new(6.0, 5.0, 1.0);
+        w.get_mut(high).unwrap().position = Vec3::new(6.0, 3.0, 20.0);
         let data = Behaviours;
         let mut f = Functions::new(&mut w);
         f.data = Some(&data);
         init_body_bag_from_creature(&mut f, high, c);
-        init_body_bag_from_creature(&mut f, low, c);
         assert_eq!(w.get(high).unwrap().position, Vec3::new(6.0, 3.0, 1.0));
+        assert!(w.placed.contains(&high));
+    }
+
+    /// The move is unforced (PUSH 0x0 at 0x00752808; `SetPosition` returns at 0x00695568 for an equal place): a bag on the
+    /// ground already is not moved and nothing follows a move.
+    #[test]
+    fn init_body_bag_from_creature_does_not_move_a_bag_already_on_the_ground() {
+        let mut w = World::default();
+        let c = corpse(&mut w, 0);
+        let low = bagged(&mut w, c);
+        // The test's ground at x 6 is 1.0.
+        w.get_mut(low).unwrap().position = Vec3::new(6.0, 5.0, 1.0);
+        w.placed.clear();
+        let data = Behaviours;
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&data);
+        init_body_bag_from_creature(&mut f, low, c);
         assert_eq!(w.get(low).unwrap().position, Vec3::new(6.0, 5.0, 1.0));
+        assert!(!w.placed.contains(&low), "no position change");
+        assert_eq!(
+            w.get(low).unwrap().state.get(crate::IS_BODY_BAG),
+            Some(&0),
+            "dressed all the same"
+        );
+    }
+
+    /// 0x00752733: a placeable whose body bag flag (+0x600) is 0 is left wholly as it is.
+    #[test]
+    fn init_body_bag_from_creature_leaves_a_placeable_that_is_no_body_bag() {
+        let mut w = World::default();
+        let c = corpse(&mut w, 12);
+        w.get_mut(c).unwrap().set_facing(1.25);
+        let area = w.get(c).unwrap().area;
+        let plain = w.add(ObjectType::Placeable, "box", "box", area, Vec3::new(6.0, 3.0, 20.0));
+        w.get_mut(plain).unwrap().state.insert("body_bag_of", c as i32);
+        let facing = w.get(plain).unwrap().facing();
+        w.placed.clear();
+        let data = Behaviours;
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&data);
+        init_body_bag_from_creature(&mut f, plain, c);
+        let p = w.get(plain).unwrap();
+        assert_eq!(p.position, Vec3::new(6.0, 3.0, 20.0));
+        assert_eq!(p.facing(), facing);
+        assert!(!p.state.contains_key(crate::doors::BODY_BAG_APPEARANCE));
+        assert!(!w.placed.contains(&plain));
+    }
+
+    /// 0x007527B4..0x007527C5: the bag's model takes the orientation of the creature's, so the bag faces as the corpse does.
+    #[test]
+    fn init_body_bag_from_creature_turns_the_bag_as_the_corpse_faces() {
+        let mut w = World::default();
+        let c = corpse(&mut w, 0);
+        let bag = bagged(&mut w, c);
+        w.get_mut(c).unwrap().set_facing(100.0);
+        w.get_mut(bag).unwrap().set_facing(10.0);
+        let mut f = Functions::new(&mut w);
+        init_body_bag_from_creature(&mut f, bag, c);
+        let facing = w.get(bag).unwrap().facing();
+        assert!((facing - 100.0).abs() < 1e-3, "{facing}");
+    }
+
+    /// A bag that holds loot passes the emptied check (0x0074E710 does nothing for a full inventory) and keeps its loot and
+    /// its link to the creature (+0x664) while it is dressed.
+    #[test]
+    fn init_body_bag_from_creature_keeps_the_loot_and_the_link_of_a_bag_that_holds_some() {
+        let mut w = World::default();
+        let c = corpse(&mut w, 0);
+        let bag = bagged(&mut w, c);
+        let area = w.get(c).unwrap().area;
+        let item = w.add(ObjectType::Item, "i", "i", area, Vec3::ZERO);
+        let b = w.get_mut(bag).unwrap();
+        b.inventory.push(item);
+        b.state.insert(crate::items::loot::CANNOT_ADD, 1);
+        b.state.insert(crate::items::loot::DESTROY_WHEN_EMPTY, 1);
+        let mut f = Functions::new(&mut w);
+        init_body_bag_from_creature(&mut f, bag, c);
+        let b = w.get(bag).unwrap();
+        assert_eq!(b.inventory, vec![item]);
+        assert_eq!(b.state.get("body_bag_of"), Some(&(c as i32)));
+        assert_eq!(b.state.get(crate::IS_BODY_BAG), Some(&0));
     }
 
     /// `UpdateCorpseDecay` (0x006BC670) has two callers: the client update (slot 0x160) for a shown corpse, which a
