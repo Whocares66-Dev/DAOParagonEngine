@@ -259,7 +259,7 @@ pub use interface::mode_effects::{LoadKind, LoadRequest, accepts_load_request};
 pub use interface::{FlyCam, ModeSlots, MovieMode, MovieStep, fixed_camera_pose};
 // CCArea's X-sorted object list, nearest objects, teams, door pairs and id pool (World triage): the app's wiring
 // calls them.
-pub use effects::{EFFECT_TYPE_AOE, held_pictures, visual_of};
+pub use effects::{EFFECT_TYPE_AOE, held_pictures, s_effects_holder_create_visual, visual_of};
 // A saved game's rules over plain records (#392): the app copies the shim's records into them and back.
 pub use combat::tactics::SAVED_NO_OBJECT;
 pub use commands::saved::{DataArrays, LiveSubactions, SavedCommand};

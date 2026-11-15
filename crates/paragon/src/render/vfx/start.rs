@@ -625,10 +625,12 @@ pub(crate) fn start_effects(
             // slot +0x108 (0x0069A950 out of explore and combat, 0x00695A90 at the fade's end) calls +0x8C again. The effect's
             // placing (0x00697830) makes no picture unless the owner's graphics object (+0x154) is placed (0x00694FC0) or its
             // slot +0x14 answers; its activation makes them (`Pictures::activity`). An owner with no area makes none
-            // (0x0069786C: `SEffectsHolder_CreateVisual`, slot 0xA0 null); 0x00697879 adds the area's +0x234 and the owner's
-            // graphics being placed, which `drawn` already is.
+            // (0x0069786C: `SEffectsHolder_CreateVisual`, slot 0xA0 null), nor one whose graphics are not placed (0x00697879).
             let located = object == area;
-            if !located && (!o.active || world.0.get(o.area).is_none()) {
+            let graphics_placed = drawn.contains_key(&object);
+            if !located
+                && (!o.active || !paragon_core::s_effects_holder_create_visual(&world.0, object, graphics_placed))
+            {
                 return;
             }
             if !have.insert((object, id)) {

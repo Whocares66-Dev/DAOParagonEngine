@@ -7045,3 +7045,48 @@ fn queue_effect_animation_0x006977c0_any_object_queues_it() {
     queue_effect_animation(&mut world, p, &animated(DURATION_TEMPORARY, 3));
     assert_eq!(execute_effects(&world, p), 1);
 }
+
+/// A creature in an area, holding a visual effect of row 7 (id 1).
+fn holder_of_a_visual() -> (World, u32) {
+    let mut world = World::default();
+    let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+    let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+    let mut e = held(crate::TYPE_VISUAL_EFFECT, DURATION_PERMANENT, 0, c, 1);
+    e.ints = vec![7];
+    world.get_mut(c).unwrap().effects.push(e);
+    (world, c)
+}
+
+/// `CCObject::SEffectsHolder_CreateVisual` (0x00697830): an object with no area (slot 0xA0 null, 0x0069786C) makes no
+/// picture of an effect it holds, though its graphics are placed.
+#[test]
+fn s_effects_holder_create_visual_0x00697830_an_object_with_no_area_makes_none() {
+    let (mut world, c) = holder_of_a_visual();
+    assert!(s_effects_holder_create_visual(&world, c, true));
+    world.get_mut(c).unwrap().area = OBJECT_INVALID;
+    assert!(!s_effects_holder_create_visual(&world, c, true));
+}
+
+/// 0x00697830: an object whose graphics are not placed (`HasAnimationModel` 0x00694FC0 false, slot +0x14 zero; 0x00697879)
+/// makes no picture; once they are placed it does, of each effect it holds (`held_pictures`).
+#[test]
+fn s_effects_holder_create_visual_0x00697830_waits_for_the_graphics() {
+    let (world, c) = holder_of_a_visual();
+    assert!(!s_effects_holder_create_visual(&world, c, false));
+    assert!(s_effects_holder_create_visual(&world, c, true));
+    assert_eq!(held_pictures(&world, c), [(1, 7)]);
+}
+
+/// 0x00697830: the picture is made on the object itself, its own id the owner (0x0069788B), so the object's removal
+/// (0x0079EC20) ends it and its area's does not; it is placed at no location (0x00697887).
+#[test]
+fn s_effects_holder_create_visual_0x00697830_makes_the_object_the_owner() {
+    use crate::visual_effect::{EffectObjects, ModelOf, model_object_id};
+    let (world, c) = holder_of_a_visual();
+    let area = world.get(c).unwrap().area;
+    assert!(s_effects_holder_create_visual(&world, c, true));
+    let e = EffectObjects::create(c, false, model_object_id(c, ModelOf::Own));
+    assert_eq!(e.owner, Some(c));
+    assert!(e.is_of(c));
+    assert!(!e.is_of(area));
+}

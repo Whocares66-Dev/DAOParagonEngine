@@ -702,6 +702,15 @@ pub fn held_pictures(world: &crate::World, object: u32) -> Vec<(i32, i64)> {
         .unwrap_or_default()
 }
 
+/// `CCObject::SEffectsHolder_CreateVisual` (0x00697830): whether an object's held effect makes its picture on the object.
+/// It needs an area the object is in (slot 0xA0, `GetArea`, tested at 0x0069786C) and the object's graphics placed
+/// (`HasAnimationModel` 0x00694FC0 on +0x154, or its slot +0x14; tested at 0x00697879). Then the row is placed on the
+/// object itself, its own id as the owner (0x0069788B) and with no location (VfxManager::Get with 0 places, 0x00697887).
+/// The area's +0x234 refusal holds only while a save is read (0x0068B36D), when Paragon asks for no pictures.
+pub fn s_effects_holder_create_visual(world: &crate::World, object: u32, graphics_placed: bool) -> bool {
+    graphics_placed && world.get(object).is_some_and(|o| world.get(o.area).is_some())
+}
+
 /// The scripts' EFFECT_TYPE_AOE: an area of effect.
 pub const EFFECT_TYPE_AOE: i32 = 5;
 
