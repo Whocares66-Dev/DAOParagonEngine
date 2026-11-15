@@ -298,7 +298,9 @@ impl Functions<'_> {
                     // tan 0x0064ECF0: the float is loaded onto the x87 (`FLD float` at 0x0064ED11), `_CItan` takes its
                     // tangent in double, and the result is rounded once to a float (`FSTP float` at 0x0064ED19).
                     TAN => d.tan() as f32,
-                    ACOS => f.acos(),
+                    // acos 0x0064ED50: the float is loaded onto the x87 (`FLD float` at 0x0064ED71), `_CIacos` takes its
+                    // arc cosine in double, and the result is rounded once to a float (`FSTP float` at 0x0064ED79).
+                    ACOS => d.acos() as f32,
                     ASIN => (f64::from((d * k) as f32)).asin() as f32,
                     ATAN => (f64::from((d * k) as f32)).atan() as f32,
                     LOG => {
@@ -1363,6 +1365,69 @@ mod tests {
     #[test]
     fn tan_0x0064ecf0_of_a_cell_that_is_not_a_float_fails_and_pushes_nothing() {
         let ops = vec![Op::Const(Value::Int(0)), Op::Action { command: TAN, args: 1 }, Op::Retn];
+        let mut world = World::default();
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        assert!(machine.run(&script, &mut Functions::new(&mut world)).is_err());
+        assert!(!machine.stack().iter().any(|v| matches!(v, Value::Float(_))));
+    }
+
+    /// `ScriptCommand::ACOS` (0x0064ED50) run on one float, with a string below it: the whole stack it leaves.
+    fn acos_stack(x: f32) -> Vec<Value> {
+        run(vec![
+            s("below"),
+            Op::Const(Value::Float(x)),
+            Op::Action { command: ACOS, args: 1 },
+            Op::Retn,
+        ])
+    }
+
+    /// `ScriptCommand::ACOS` (0x0064ED50) run on one float: what it pushes.
+    fn acos(x: f32) -> f32 {
+        match acos_stack(x).as_slice() {
+            [_, Value::Float(f)] => *f,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// Acos pops one float (StackPopFloat at 0x0064ED5D) and pushes one float (StackPushFloat at 0x0064ED8B): its arc
+    /// cosine in radians, with no degree conversion. The cell below the argument is left as it was.
+    #[test]
+    fn acos_0x0064ed50_pushes_the_arc_cosine_in_radians() {
+        assert_eq!(acos_stack(1.0), [text("below"), Value::Float(0.0)]);
+        assert_eq!(acos(0.0), std::f32::consts::FRAC_PI_2);
+        assert_eq!(acos(-1.0), std::f32::consts::PI);
+        assert!((acos(0.5) - std::f32::consts::FRAC_PI_3).abs() < 1e-6);
+    }
+
+    /// The float is loaded onto the x87 (`FLD float` at 0x0064ED71), `_CIacos` takes the arc cosine in double and the
+    /// result is rounded once to a float (`FSTP float` at 0x0064ED79).
+    #[test]
+    fn acos_0x0064ed50_is_the_double_arc_cosine_rounded_to_a_float() {
+        for x in [-0.999f32, -0.7, -0.3, 0.1, 0.25, 0.5, 0.707, 0.9, 0.999_9, 1.0] {
+            let expected = f64::from(x).acos() as f32;
+            assert_eq!(acos(x).to_bits(), expected.to_bits(), "acos({x})");
+        }
+    }
+
+    /// Outside [-1, 1] `_CIacos` (0x008E5ED0) has no answer: the float pushed is NaN, not clamped, and the command
+    /// does not fail.
+    #[test]
+    fn acos_0x0064ed50_outside_minus_one_to_one_is_nan() {
+        for x in [1.000_1f32, 2.0, -1.5, 100.0] {
+            assert!(acos(x).is_nan(), "acos({x})");
+        }
+    }
+
+    /// A top cell that is not a float fails StackPopFloat (0x0064ED5D): the command fails (-0x27F at 0x0064ED66) and
+    /// pushes nothing.
+    #[test]
+    fn acos_0x0064ed50_of_a_cell_that_is_not_a_float_fails_and_pushes_nothing() {
+        let ops = vec![
+            Op::Const(Value::Int(0)),
+            Op::Action { command: ACOS, args: 1 },
+            Op::Retn,
+        ];
         let mut world = World::default();
         let script = Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
