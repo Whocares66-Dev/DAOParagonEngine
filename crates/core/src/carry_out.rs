@@ -3745,6 +3745,125 @@ mod tests {
         assert!(!crate::performing::run_flag(&move_here(Vec3::X, 0, &[])));
     }
 
+    /// A MoveToMultiLocations command (type 22, `CommandMoveToMultiLocations` 0x00673280) through two places on open ground.
+    fn through_points() -> CommandData {
+        CommandData {
+            kind: crate::MOVE_TO_POINTS,
+            ints: vec![0, 0, 0, 0, 2, 0, 0],
+            locations: [2.0, 3.0]
+                .iter()
+                .map(|x| crate::Location {
+                    position: Vec3::new(*x, 0.0, 0.0),
+                    ..crate::Location::default()
+                })
+                .collect(),
+            flags: vec![false; 16],
+            ..CommandData::default()
+        }
+    }
+
+    /// The walk `MoveToPointsStart` (0x007457C0) began for `c` in a step at `now` over open ground.
+    fn points_started(w: &mut World, c: u32) -> Bare {
+        let mut host = Bare::default();
+        step_on(w, &mut host, c, 0.0, &mut open_ground());
+        host
+    }
+
+    /// `Commands::MoveToPointsStart` (0x007457C0): an object whose creature cast (slot +0x10) is null gets no sub-action (JZ at
+    /// 0x007457F7) and the start answers 1, so the command ends in success at the next step, nothing walked.
+    #[test]
+    fn move_to_points_start_0x007457c0_adds_nothing_for_an_object_not_a_creature() {
+        let (mut w, area) = world();
+        let p = w.add(crate::ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        w.add_command(p, through_points());
+        events(&mut w);
+        let host = points_started(&mut w, p);
+        assert!(host.carrying.points.is_none(), "no walk through the places");
+        assert!(!host.carrying.moving);
+        assert!(w.finished(p));
+        assert_eq!(w.get(p).unwrap().position, Vec3::ZERO);
+        assert!(ends(&mut w, p).is_empty(), "not ended in its own step");
+        w.advance_step();
+        assert_eq!(ends(&mut w, p), [(crate::MOVE_TO_POINTS, SUCCESSFUL)]);
+    }
+
+    /// `Commands::MoveToPointsStart` (0x007457C0): a creature's walk is sub-action 52 (`PUSH 0x34` at 0x00745846) on a copy of
+    /// the command's data, so the walk carries out that command, through its places.
+    #[test]
+    fn move_to_points_start_0x007457c0_walks_a_creature_through_the_commands_places() {
+        let (mut w, c) = mover(through_points());
+        let host = points_started(&mut w, c);
+        let id = w.get(c).unwrap().current.as_ref().map(|q| (q.kind, q.id));
+        let points = host.carrying.points.as_ref().expect("the walk under way");
+        assert_eq!(id, Some((crate::MOVE_TO_POINTS, points.command)));
+        assert_eq!(points.walk.places.len(), 2);
+        assert!(host.carrying.moving);
+        let saved = points
+            .saved(w.get(c).unwrap().current.as_ref().unwrap())
+            .expect("its sub-action");
+        assert_eq!(saved.kind, crate::commands::SUBACTION_MOVE_POINTS);
+    }
+
+    /// `Commands::MoveToPointsStart` (0x007457C0) stores `GetMovementMode(creature, 22)` (0x00745250) as the sub-action's int 2
+    /// (0x0074583A): 1 in combat (the state exactly 1), else 1 with the template's WeaponsDrawn, else 2.
+    #[test]
+    fn move_to_points_start_0x007457c0_int_2_is_the_movement_mode() {
+        let mode = |combat: Option<i32>, drawn: bool| {
+            let (mut w, c) = mover(through_points());
+            let o = w.get_mut(c).unwrap();
+            if let Some(s) = combat {
+                o.state.insert("combat_state", s);
+            }
+            if drawn {
+                o.state.insert(crate::world::creature::TEMPLATE_DRAWN, 1);
+            }
+            let host = points_started(&mut w, c);
+            let points = host.carrying.points.as_ref().expect("the walk under way");
+            let saved = points.saved(w.get(c).unwrap().current.as_ref().unwrap()).unwrap();
+            assert_eq!(saved.ints[2], points.mode);
+            points.mode
+        };
+        assert_eq!(mode(None, false), 2);
+        assert_eq!(mode(None, true), 1);
+        assert_eq!(mode(Some(1), false), 1);
+        assert_eq!(mode(Some(1), true), 1);
+        // A combat state other than exactly 1 is not `IsInCombat` (0x006A2580).
+        assert_eq!(mode(Some(2), false), 2);
+    }
+
+    /// `Commands::MoveToPointsStart` (0x007457C0) adds its sub-action with byte +4 0 (`PUSH 0x0` at 0x0074583F): the walk
+    /// gives way to a soft clear, ending as cleared.
+    #[test]
+    fn move_to_points_start_0x007457c0_makes_the_walk_give_way_to_a_soft_clear() {
+        let (mut w, c) = mover(through_points());
+        let host = points_started(&mut w, c);
+        let current = w.get(c).unwrap().current.clone().expect("under way");
+        assert!(
+            !host.carrying.points.as_ref().unwrap().saved(&current).unwrap().flag,
+            "byte +4 clear"
+        );
+        assert!(w.clear_current_command(c, false, false), "a soft clear ends it");
+        assert!(w.get(c).unwrap().current.is_none());
+        assert_eq!(
+            w.get(c).unwrap().previous.as_ref().map(|q| q.kind),
+            Some(crate::MOVE_TO_POINTS)
+        );
+    }
+
+    /// `Commands::MoveToPointsStart` (0x007457C0) answers 1 (`MOV EAX, 1` at 0x0074584F): its start ends nothing, the walk
+    /// left under way for its sub-action.
+    #[test]
+    fn move_to_points_start_0x007457c0_answers_one_and_ends_nothing_itself() {
+        let (mut w, c) = mover(through_points());
+        points_started(&mut w, c);
+        assert!(!w.finished(c));
+        assert!(ends(&mut w, c).is_empty());
+        assert_eq!(
+            w.get(c).unwrap().current.as_ref().map(|q| q.kind),
+            Some(crate::MOVE_TO_POINTS)
+        );
+    }
+
     /// Sub-action 42 after the walk (`PUSH 0x2A` at 0x00745764, vector 0 = the command's vector 1): the walk arrived, the
     /// creature turns to the location's orientation and the command is not ended with the walk; a location with no
     /// orientation turns not at all and the move ends in success on its arrival.

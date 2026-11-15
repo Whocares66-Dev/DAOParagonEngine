@@ -1372,6 +1372,16 @@ fn begin_points<N>(
     resumed_mode: Option<i32>,
 ) {
     let object = cx.object;
+    // 0x007457EF: a non-creature owner (slot 0x10's cast null, `JZ` at 0x007457F7) adds no sub-action and answers 1, so the
+    // command, with nothing to run, ends with success and nothing moves.
+    let is_creature =
+        cx.f.world
+            .get(object)
+            .is_some_and(|o| o.kind == crate::ObjectType::Creature);
+    if !is_creature {
+        cx.f.world.complete(object, SUCCESSFUL);
+        return;
+    }
     // Int 2, `GetMovementMode` (0x00745250) as the start asks it at 0x007457C0; a load's resume keeps the saved one.
     let mode = resumed_mode.unwrap_or_else(|| crate::drive::creature_movement_mode(cx.f.world, object));
     let Some(points) = Points::of(command, mode) else {
