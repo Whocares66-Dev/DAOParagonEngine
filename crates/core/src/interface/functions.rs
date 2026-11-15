@@ -1799,4 +1799,51 @@ mod tests {
         assert!(result.is_ok());
         assert_eq!(stack, []);
     }
+
+    /// `PUSH 0x1` at 0x00651AB6 into StackPushInteger (0x00651AB8): the answer is 1, PLATFORM_PC, whatever the world.
+    #[test]
+    fn get_platform_0x00651ab0_pushes_one() {
+        use crate::script_commands::GET_PLATFORM;
+        let (mut w, _) = crate::test_support::world();
+        let hero = w.hero();
+        assert_eq!(crate::test_support::call(&mut w, hero, GET_PLATFORM, &[]), [I(1)]);
+        let mut empty = crate::World::default();
+        assert_eq!(crate::test_support::call(&mut empty, 0, GET_PLATFORM, &[]), [I(1)]);
+    }
+
+    /// No pop is called between 0x00651AB0 and 0x00651ACB: a cell already on the stack stays under the pushed 1.
+    #[test]
+    fn get_platform_0x00651ab0_pops_nothing() {
+        use crate::script_commands::GET_PLATFORM;
+        let (mut w, _) = crate::test_support::world();
+        let hero = w.hero();
+        let left = crate::test_support::call_counted(&mut w, hero, GET_PLATFORM, &[I(5)], 0);
+        assert_eq!(left, [I(5), I(1)]);
+    }
+
+    /// A push that succeeds gives `NEG`/`SBB`/`AND`/`ADD` at 0x00651ABD-0x00651AC6 the value 0: the script goes on past
+    /// the call.
+    #[test]
+    fn get_platform_0x00651ab0_lets_the_script_go_on() {
+        use crate::script_commands::{GET_PLATFORM, SHOW_TUTORIAL};
+        use crate::{Functions, Machine, Op, Script, World};
+        use std::sync::Arc;
+        let mut w = World::default();
+        let ops = vec![
+            Op::Action {
+                command: GET_PLATFORM,
+                args: 0,
+            },
+            Op::Const(I(9)),
+            Op::Action {
+                command: SHOW_TUTORIAL,
+                args: 1,
+            },
+            Op::Retn,
+        ];
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        assert!(machine.run(&script, &mut Functions::new(&mut w)).is_ok());
+        assert_eq!(machine.stack(), [I(1)]);
+    }
 }
