@@ -1704,6 +1704,116 @@ fn make_ammunition_makes_nothing_under_the_switchs_flag() {
     assert!(!w.get(c).unwrap().equipped.contains_key(&SLOT_RANGEDAMMO));
 }
 
+/// Fixture: the shortbow's base item row, whose `Ammo` is the arrows'.
+const DESTROY_BOW: i32 = 19;
+/// Fixture: the arrows' base item row.
+const DESTROY_ARROWS: i32 = 27;
+
+/// A creature (its script set, so its UNEQUIP is logged) with a shortbow in `set`, which made its ammunition there.
+fn bow_in_set(w: &mut World, data: &Tables, c: u32, set: i32) -> u32 {
+    let bow = made(w, DESTROY_BOW);
+    assert!(equip_in_set(w, data, c, bow, set));
+    let ammo = in_slot(w, c, SLOT_RANGEDAMMO, set).unwrap();
+    assert!(w.get(ammo).unwrap().item.as_ref().unwrap().made);
+    ammo
+}
+
+/// `DestroyMadeAmmo` (0x006A5CD0) does nothing under the global flag 0x200 (0x006A5D0E): the made ammunition stays in its
+/// slot.
+#[test]
+fn destroy_made_ammo_0x006a5cd0_does_nothing_under_the_flag_0x200() {
+    let data = Tables::new();
+    let (mut w, c) = rigged(&data);
+    let ammo = bow_in_set(&mut w, &data, c, 0);
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    f.with_flags(NO_AMMO, |f| f.destroy_made_ammo(c, 0));
+    assert_eq!(in_slot(f.world, c, SLOT_RANGEDAMMO, 0), Some(ammo));
+    assert!(f.world.get(ammo).is_some());
+}
+
+/// `DestroyMadeAmmo` (0x006A5CD0): made ammunition in the set's RANGEDAMMO slot is taken out (`ForScript_RemoveItem`
+/// 0x006A5D7C) and destroyed (slot 0x198, 0x006A5DA4), never put in the backpack.
+#[test]
+fn destroy_made_ammo_0x006a5cd0_removes_and_destroys_the_made_ammunition() {
+    let data = Tables::new();
+    let (mut w, c) = rigged(&data);
+    let ammo = bow_in_set(&mut w, &data, c, 0);
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    f.with_flags(NO_EVENTS | NO_NEW_MARK, |f| f.destroy_made_ammo(c, 0));
+    assert_eq!(in_slot(f.world, c, SLOT_RANGEDAMMO, 0), None);
+    assert!(f.world.get(ammo).is_none());
+    assert!(!f.world.get(c).unwrap().inventory.contains(&ammo));
+}
+
+/// `DestroyMadeAmmo` (0x006A5CD0): ammunition that is not made (+0x5D0 clear, 0x006A5D72) stays in its slot.
+#[test]
+fn destroy_made_ammo_0x006a5cd0_leaves_real_ammunition() {
+    let data = Tables::new();
+    let (mut w, c) = rigged(&data);
+    bow_in_set(&mut w, &data, c, 0);
+    let arrows = made(&mut w, DESTROY_ARROWS);
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    assert!(f.equip(c, arrows, SLOT_RANGEDAMMO, 0));
+    f.log.clear();
+    f.with_flags(NO_EVENTS | NO_NEW_MARK, |f| f.destroy_made_ammo(c, 0));
+    assert_eq!(in_slot(f.world, c, SLOT_RANGEDAMMO, 0), Some(arrows));
+    assert!(f.world.get(arrows).is_some());
+    assert_eq!(sent(&f.log, EVENT_UNEQUIP, c), 0);
+}
+
+/// `DestroyMadeAmmo` (0x006A5CD0): an empty RANGEDAMMO slot (0x006A5D63) does nothing; the other slots are not read.
+#[test]
+fn destroy_made_ammo_0x006a5cd0_does_nothing_for_an_empty_slot() {
+    let data = Tables::new();
+    let (mut w, c) = rigged(&data);
+    let sword = made(&mut w, 2);
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    assert!(f.equip(c, sword, SLOT_MAIN, 0));
+    f.log.clear();
+    f.with_flags(NO_EVENTS | NO_NEW_MARK, |f| f.destroy_made_ammo(c, 0));
+    assert_eq!(in_slot(f.world, c, SLOT_MAIN, 0), Some(sword));
+    assert!(f.world.get(sword).is_some());
+    assert_eq!(sent(&f.log, EVENT_UNEQUIP, c), 0);
+}
+
+/// `DestroyMadeAmmo` (0x006A5CD0) reads the set it is given (0x006A5D14), active or not: the other set's made ammunition
+/// stays.
+#[test]
+fn destroy_made_ammo_0x006a5cd0_acts_on_the_given_set_alone() {
+    let data = Tables::new();
+    let (mut w, c) = rigged(&data);
+    let active = bow_in_set(&mut w, &data, c, 0);
+    let waiting = bow_in_set(&mut w, &data, c, 1);
+    assert_eq!(active_set(&w, c), 0);
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    f.with_flags(NO_EVENTS | NO_NEW_MARK, |f| f.destroy_made_ammo(c, 1));
+    assert!(f.world.get(waiting).is_none());
+    assert_eq!(in_slot(f.world, c, SLOT_RANGEDAMMO, 1), None);
+    assert_eq!(in_slot(f.world, c, SLOT_RANGEDAMMO, 0), Some(active));
+    f.with_flags(NO_EVENTS | NO_NEW_MARK, |f| f.destroy_made_ammo(c, 0));
+    assert!(f.world.get(active).is_none());
+    assert_eq!(in_slot(f.world, c, SLOT_RANGEDAMMO, 0), None);
+}
+
+/// `DestroyMadeAmmo` (0x006A5CD0): the removal out of a worn slot (`ForScript_RemoveItem` 0x00762100) raises one UNEQUIP on
+/// the creature.
+#[test]
+fn destroy_made_ammo_0x006a5cd0_raises_unequip_for_worn_made_ammunition() {
+    let data = Tables::new();
+    let (mut w, c) = rigged(&data);
+    bow_in_set(&mut w, &data, c, 0);
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    f.log.clear();
+    f.with_flags(NO_EVENTS | NO_NEW_MARK, |f| f.destroy_made_ammo(c, 0));
+    assert_eq!(sent(&f.log, EVENT_UNEQUIP, c), 1);
+}
+
 fn equip_in_set(w: &mut World, data: &Tables, c: u32, item: u32, set: i32) -> bool {
     let mut f = Functions::new(w);
     f.data = Some(data);
