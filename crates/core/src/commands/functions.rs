@@ -166,6 +166,8 @@ impl Functions<'_> {
             // cast by its slot +0x18 (0x00655455, 0x00655462) to a `CCObject`, which the module, an area and the party are
             // not (`World::object`), and that object's position (+0x120, 0x00655477); (0, 0, 0), stored first
             // (0x00655409), for any other id.
+            // Left: the -0x27E of a push out of memory (0x00655493): `Machine::push` cannot fail. The fourth lane the
+            // `MOVAPS` copies (+0x12C, 0x00655477): `StackPushVector` (0x00A2D6D0) pushes x, y and z alone.
             GET_POSITION => {
                 let object = m.pop_object()?;
                 m.push_vector(self.world.object(object).map_or(Vec3::ZERO, |o| o.position));
