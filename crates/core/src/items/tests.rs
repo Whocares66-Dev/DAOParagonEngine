@@ -3934,19 +3934,18 @@ fn equipment_on_item_removed_0x00797e20_a_launcher_leaves_real_ammunition() {
     assert!(w.get(arrows).is_some());
 }
 
-/// The creature's script for the order test: prints its event's type, then the object in its active set's RANGEDAMMO.
-struct RangedAmmoWatch(Arc<Script>);
+/// The creature's script for the order test: prints its event's type, then whether `ammo` is still an object
+/// (`IsObjectValid`; `GetItemInEquipSlot` answers none for made ammunition, so the slot cannot be asked).
+struct AmmoWatch(Arc<Script>);
 
-impl crate::vm::events::Scripts for RangedAmmoWatch {
+impl crate::vm::events::Scripts for AmmoWatch {
     fn load(&mut self, name: &str) -> Option<Arc<Script>> {
         (name == "creature_core").then(|| self.0.clone())
     }
 }
 
-fn ranged_ammo_watch() -> RangedAmmoWatch {
-    use crate::vm::commands::{
-        GET_CURRENT_EVENT, GET_EVENT_TYPE, GET_ITEM_IN_EQUIP_SLOT, INT_TO_STRING, OBJECT_TO_STRING, PRINT_STRING,
-    };
+fn ammo_watch(ammo: u32) -> AmmoWatch {
+    use crate::vm::commands::{GET_CURRENT_EVENT, GET_EVENT_TYPE, INT_TO_STRING, IS_OBJECT_VALID, PRINT_STRING};
     let int = |i| Op::Const(Value::Int(i));
     let action = |command, args| Op::Action { command, args };
     let ops = vec![
@@ -3956,26 +3955,24 @@ fn ranged_ammo_watch() -> RangedAmmoWatch {
         action(INT_TO_STRING, 1),
         action(PRINT_STRING, 2),
         int(0),
-        int(-1),
-        Op::SelfObject,
-        int(SLOT_RANGEDAMMO),
-        action(GET_ITEM_IN_EQUIP_SLOT, 3),
-        action(OBJECT_TO_STRING, 1),
+        Op::Const(Value::Object(ammo)),
+        action(IS_OBJECT_VALID, 1),
+        action(INT_TO_STRING, 1),
         action(PRINT_STRING, 2),
         Op::Retn,
     ];
-    RangedAmmoWatch(Arc::new(Script::assemble("creature_core", ops)))
+    AmmoWatch(Arc::new(Script::assemble("creature_core", ops)))
 }
 
 /// `Equipment::OnItemRemoved` (0x00797E20): the on-unequip (0x00797E67) runs before the made ammunition is destroyed
-/// (0x00797EA1), so the launcher's UNEQUIP handler still finds the made arrows in RANGEDAMMO; they are gone after.
+/// (0x00797EA1), so the launcher's UNEQUIP handler still finds the made arrows an object; they are gone after.
 #[test]
 fn equipment_on_item_removed_0x00797e20_unequips_before_destroying_the_ammunition() {
     let data = Tables::new();
     let (mut w, c) = rigged(&data);
     let ammo = bow_in_set(&mut w, &data, c, 0);
     let bow = in_slot(&w, c, SLOT_MAIN, 0).unwrap();
-    let mut scripts = ranged_ammo_watch();
+    let mut scripts = ammo_watch(ammo);
     let mut f = Functions::new(&mut w);
     f.data = Some(&data);
     f.scripts = Some(&mut scripts);
@@ -3985,7 +3982,7 @@ fn equipment_on_item_removed_0x00797e20_unequips_before_destroying_the_ammunitio
         .iter()
         .position(|l| *l == EVENT_UNEQUIP.to_string())
         .unwrap_or_else(|| panic!("{log:?}"));
-    assert_eq!(log[at + 1], ammo.to_string(), "{log:?}");
+    assert_eq!(log[at + 1], "1", "{log:?}");
     assert_eq!(log.iter().filter(|l| **l == EVENT_UNEQUIP.to_string()).count(), 1);
     assert!(f.world.get(ammo).is_none());
 }
