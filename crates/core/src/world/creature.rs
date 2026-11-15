@@ -1655,6 +1655,7 @@ mod tests {
         IS_MODAL_ABILITY_ACTIVE,
         IS_PLOT,
         RESET_REACTION,
+        SET_CAN_CHANGE_EQUIPMENT,
         SET_CLASS_RANK,
         SET_CREATURE_CAN_BE_TRACKED,
         SET_CREATURE_IS_STATUE,
@@ -5219,6 +5220,96 @@ mod tests {
             assert!(call(&mut w, c, SET_CREATURE_RANK, &[O(o), I(4)]).is_empty(), "{o}");
         }
         assert!(!w.get(c).unwrap().state.contains_key("rank"));
+    }
+
+    /// SetCanChangeEquipment (0x00665C80): a creature's `CanChangeEquipment` (+0x5F4) takes the int as a flag, any value other
+    /// than 0 as 1 (`SETNZ DL` at 0x00665CE0), through the attribute's setter (slot +0x54, CALL at 0x00665CE4).
+    #[test]
+    fn setcanchangeequipment_0x00665c80_stores_the_int_as_a_flag_on_a_creature() {
+        let mut w = World::default();
+        let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
+        for (v, flag) in [(0, 0), (1, 1), (5, 1), (-1, 1), (0, 0)] {
+            call(&mut w, c, SET_CAN_CHANGE_EQUIPMENT, &[O(c), I(v)]);
+            assert_eq!(w.get(c).unwrap().state["can_change_equipment"], flag, "{v}");
+        }
+    }
+
+    /// SetCanChangeEquipment (0x00665C80): each call writes the attribute again, so a 1 after a 0 turns changes back on.
+    #[test]
+    fn setcanchangeequipment_0x00665c80_a_later_call_overwrites_the_flag() {
+        let mut w = World::default();
+        let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
+        call(&mut w, c, SET_CAN_CHANGE_EQUIPMENT, &[O(c), I(0)]);
+        assert_eq!(w.get(c).unwrap().state["can_change_equipment"], 0);
+        call(&mut w, c, SET_CAN_CHANGE_EQUIPMENT, &[O(c), I(1)]);
+        assert_eq!(w.get(c).unwrap().state["can_change_equipment"], 1);
+    }
+
+    /// SetCanChangeEquipment (0x00665C80): `GetCreatureById` (0x005D58C0) answers null for anything not a creature, and the
+    /// `JZ` at 0x00665CCF writes nothing.
+    #[test]
+    fn setcanchangeequipment_0x00665c80_writes_nothing_on_a_non_creature() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        let mut others: Vec<u32> = [ObjectType::Placeable, ObjectType::Item, ObjectType::Trigger]
+            .into_iter()
+            .map(|k| w.add(k, "o", "o", area, Vec3::ZERO))
+            .collect();
+        others.extend([area, w.module()]);
+        for o in others {
+            call(&mut w, c, SET_CAN_CHANGE_EQUIPMENT, &[O(o), I(0)]);
+            assert!(!w.get(o).unwrap().state.contains_key("can_change_equipment"), "{o}");
+        }
+    }
+
+    /// SetCanChangeEquipment (0x00665C80): an id naming nothing writes nothing (`JZ` at 0x00665CCF) and succeeds (`XOR EAX,
+    /// EAX` at 0x00665CE6).
+    #[test]
+    fn setcanchangeequipment_0x00665c80_an_id_naming_nothing_is_no_error() {
+        let mut w = World::default();
+        let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
+        let gone = w.add(ObjectType::Creature, "g", "g", w.module(), Vec3::ZERO);
+        w.destroy(gone);
+        for o in [gone, gone + 100, crate::OBJECT_INVALID] {
+            assert!(
+                call(&mut w, c, SET_CAN_CHANGE_EQUIPMENT, &[O(o), I(0)]).is_empty(),
+                "{o}"
+            );
+        }
+        assert!(!w.get(c).unwrap().state.contains_key("can_change_equipment"));
+    }
+
+    /// SetCanChangeEquipment (0x00665C80) pops the object first (0x00665C8E) and the int after it (0x00665CB4), and pushes
+    /// nothing.
+    #[test]
+    fn setcanchangeequipment_0x00665c80_pops_object_then_int_and_pushes_nothing() {
+        let mut w = World::default();
+        let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
+        let d = w.add(ObjectType::Creature, "d", "d", w.module(), Vec3::ZERO);
+        assert!(call(&mut w, c, SET_CAN_CHANGE_EQUIPMENT, &[O(d), I(0)]).is_empty());
+        assert_eq!(w.get(d).unwrap().state["can_change_equipment"], 0);
+        assert!(!w.get(c).unwrap().state.contains_key("can_change_equipment"));
+    }
+
+    /// SetCanChangeEquipment (0x00665C80): the flag it stores (+0x5F4) is the one the quickbar lock's test reads (0x006AE93B):
+    /// a creature with a locked bar is kept from an item's ability after a 0, and free again after a value other than 0.
+    #[test]
+    fn setcanchangeequipment_0x00665c80_the_flag_is_the_one_the_quickbar_lock_reads() {
+        let mut w = World::default();
+        let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
+        w.interface.quickbars.insert(
+            c,
+            crate::Quickbar {
+                locked: true,
+                ..Default::default()
+            },
+        );
+        assert!(!crate::items::can_use::quickbar_locked_out(&w, c));
+        call(&mut w, c, SET_CAN_CHANGE_EQUIPMENT, &[O(c), I(0)]);
+        assert!(crate::items::can_use::quickbar_locked_out(&w, c));
+        call(&mut w, c, SET_CAN_CHANGE_EQUIPMENT, &[O(c), I(7)]);
+        assert!(!crate::items::can_use::quickbar_locked_out(&w, c));
     }
 
     /// SetCreatureRank (0x00664520) pops the object first (0x0066453D) and the int after it (0x0066455C), and pushes nothing.
