@@ -1243,6 +1243,180 @@ mod tests {
         assert_eq!((s.purse(), s.world.money(other)), (1022, 0));
     }
 
+    /// A store paying an item's value (mark-down 100) with the money given.
+    fn paying_store(gold: i32) -> Scene {
+        scene(stock_of(&[], |d| {
+            d.markdown = 100;
+            d.gold = gold;
+        }))
+    }
+
+    /// Swords (worth 7, not stacking) made in `who`'s backpack in order, each in the stacking group given.
+    fn swords(s: &mut Scene, who: u32, groups: &[f32]) -> Vec<u32> {
+        groups
+            .iter()
+            .map(|g| {
+                let sword = s.with(|f| f.create_items("sword", who, 1, "", true));
+                s.world
+                    .get_mut(sword)
+                    .unwrap()
+                    .item
+                    .as_mut()
+                    .unwrap()
+                    .props
+                    .stacking_group = *g;
+                sword
+            })
+            .collect()
+    }
+
+    /// `HandleMessage_SellItemMessage` (0x007EC79D): an item that is not there refuses the message.
+    #[test]
+    fn sell_item_message_needs_its_item() {
+        let mut s = paying_store(-1);
+        let (store, hero) = (s.store, s.hero);
+        swords(&mut s, hero, &[7.0]);
+        assert!(
+            s.with(|f| handle_message_sell_item_message(f, store, hero, 987_654, 1))
+                .is_err()
+        );
+        assert!(s.held(store).is_empty());
+        assert_eq!(s.purse(), 1000);
+    }
+
+    /// 0x007EC7A3 JLE: a count of 1 or less is one SellItem of the count as given; 0 sells the whole stack at one's price.
+    #[test]
+    fn sell_item_message_of_one_or_less_is_one_sale_of_the_count() {
+        let mut s = paying_store(-1);
+        let (store, hero) = (s.store, s.hero);
+        let arrows = s.with(|f| f.create_items("arrows", hero, 5, "", true));
+        assert!(
+            s.with(|f| handle_message_sell_item_message(f, store, hero, arrows, 0))
+                .is_ok()
+        );
+        assert_eq!(s.held(store), [("arrows".to_owned(), 5)]);
+        assert_eq!(s.purse(), 1011);
+        let sword = swords(&mut s, hero, &[7.0])[0];
+        assert!(
+            s.with(|f| handle_message_sell_item_message(f, store, hero, sword, 1))
+                .is_ok()
+        );
+        assert_eq!(s.purse(), 1018);
+        assert!(s.held(hero).is_empty());
+    }
+
+    /// 0x007EC7AF: a count of several of an item that stacks is one SellItem of the count: a part of the stack.
+    #[test]
+    fn sell_item_message_of_a_stacking_item_sells_part_of_its_stack() {
+        let mut s = paying_store(-1);
+        let (store, hero) = (s.store, s.hero);
+        let arrows = s.with(|f| f.create_items("arrows", hero, 10, "", true));
+        assert!(
+            s.with(|f| handle_message_sell_item_message(f, store, hero, arrows, 4))
+                .is_ok()
+        );
+        assert_eq!(s.held(store), [("arrows".to_owned(), 4)]);
+        assert_eq!(s.held(hero), [("arrows".to_owned(), 6)]);
+        assert_eq!(s.purse(), 1044);
+    }
+
+    /// 0x007EC8A8: the single sale's result is the message's.
+    #[test]
+    fn sell_item_message_of_one_sale_answers_its_refusal() {
+        let mut s = scene(stock_of(&[], |d| d.will_not_buy = vec![27]));
+        let (store, hero) = (s.store, s.hero);
+        let arrows = s.with(|f| f.create_items("arrows", hero, 3, "", true));
+        assert_eq!(
+            s.with(|f| handle_message_sell_item_message(f, store, hero, arrows, 3)),
+            Err(Refused::WillNotBuy)
+        );
+        assert_eq!(s.held(hero), [("arrows".to_owned(), 3)]);
+    }
+
+    /// 0x007EC7E1-0x007EC85B: several of an item that does not stack are the items of its group in the backpack, from its
+    /// start, one at a time, until the count; another group's are not sold, though the message named a later item.
+    #[test]
+    fn sell_item_message_walks_the_items_group_from_the_backpacks_start() {
+        let mut s = paying_store(-1);
+        let (store, hero) = (s.store, s.hero);
+        let made = swords(&mut s, hero, &[7.0, 9.0, 7.0, 7.0]);
+        assert!(
+            s.with(|f| handle_message_sell_item_message(f, store, hero, made[3], 2))
+                .is_ok()
+        );
+        assert_eq!(s.world.backpack(store), [made[0], made[2]]);
+        assert_eq!(s.world.backpack(hero), [made[1], made[3]]);
+        assert_eq!(s.purse(), 1014);
+    }
+
+    /// The walk's iterator copies the backpack's list (0x007644DE): items sold during it skip none of the group.
+    #[test]
+    fn sell_item_message_walk_skips_none_as_items_leave() {
+        let mut s = paying_store(-1);
+        let (store, hero) = (s.store, s.hero);
+        let made = swords(&mut s, hero, &[7.0, 7.0, 7.0, 7.0]);
+        assert!(
+            s.with(|f| handle_message_sell_item_message(f, store, hero, made[0], 4))
+                .is_ok()
+        );
+        assert!(s.held(hero).is_empty());
+        assert_eq!(s.world.backpack(store), made);
+    }
+
+    /// 0x007EC85D: a group with fewer items than the count is sold whole, and the message succeeds.
+    #[test]
+    fn sell_item_message_of_more_than_the_group_sells_it_all_and_succeeds() {
+        let mut s = paying_store(-1);
+        let (store, hero) = (s.store, s.hero);
+        let made = swords(&mut s, hero, &[7.0, 7.0]);
+        assert_eq!(
+            s.with(|f| handle_message_sell_item_message(f, store, hero, made[0], 5)),
+            Ok(())
+        );
+        assert_eq!(s.held(store).len(), 2);
+        assert_eq!(s.purse(), 1014);
+    }
+
+    /// 0x007EC840 JZ: the first refused sale ends the walk refused; what was sold before it stays sold.
+    #[test]
+    fn sell_item_message_walk_ends_at_the_first_refusal() {
+        // 10 copper pays for one sword of 7, not a second.
+        let mut s = paying_store(10);
+        let (store, hero) = (s.store, s.hero);
+        let made = swords(&mut s, hero, &[7.0, 7.0, 7.0]);
+        assert_eq!(
+            s.with(|f| handle_message_sell_item_message(f, store, hero, made[0], 3)),
+            Err(Refused::WillNotBuy)
+        );
+        assert_eq!(s.world.backpack(store), [made[0]]);
+        assert_eq!(s.world.backpack(hero), [made[1], made[2]]);
+        assert_eq!((s.gold(), s.purse()), (3, 1007));
+    }
+
+    /// 0x007EC838, 0x007EC8A0: every sale pays the message's creature; the walk is over the item's holder's backpack.
+    #[test]
+    fn sell_item_message_pays_its_creature_for_another_holders_items() {
+        let mut s = paying_store(-1);
+        let (store, hero) = (s.store, s.hero);
+        let area = s.world.get(hero).unwrap().area;
+        let other = s.world.add(ObjectType::Creature, "other", "other", area, Vec3::ZERO);
+        s.world.get_mut(other).unwrap().state.insert("money", 0);
+        let made = swords(&mut s, other, &[7.0, 7.0]);
+        assert!(
+            s.with(|f| handle_message_sell_item_message(f, store, hero, made[0], 2))
+                .is_ok()
+        );
+        assert_eq!((s.purse(), s.world.money(other)), (1014, 0));
+        assert!(s.world.backpack(other).is_empty());
+        // A single sale too.
+        let one = swords(&mut s, other, &[7.0])[0];
+        assert!(
+            s.with(|f| handle_message_sell_item_message(f, store, hero, one, 1))
+                .is_ok()
+        );
+        assert_eq!((s.purse(), s.world.money(other)), (1021, 0));
+    }
+
     /// `Store::ReadFields` (0x007EBE1B, 0x007EBE46): the template's MarkUp and MarkDown are the store's percentages.
     #[test]
     fn a_store_takes_its_templates_mark_up_and_mark_down() {
