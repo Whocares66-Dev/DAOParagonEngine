@@ -840,7 +840,15 @@ impl Functions<'_> {
                 // GetMeleeRingPosition (0x0066CAC0, objects.md): the centre of the creature's ring
                 // nRingIndex, (0, 0, 0) for anything not a creature or an index not below its
                 // ring count (compared unsigned, so a negative one too). The rings are melee_ring.rs's:
-                // ring 0 the creature's own, rings 1 to 9 where its appearance has meleering1 to 9 rows.
+                // ring 0 the creature's own, rings 1 to 9 where its appearance has meleering1 to 9 rows. The centre is
+                // the ring's stored one (its +0..+8, read at 0x0066CB54..0x0066CB61), as `UpdateMeleeRingCentre`
+                // (0x006A3060) last made it: `ring_geoms` places the rings from that anchor.
+                // Left: the (0, 0, 0) of a creature whose ring vector (+0xB48) is null (the `JZ` at 0x0066CB3C). Only
+                // `CreateMeleeRings` (0x006AC2A0) fills it, at the model's build (`BuildModel` 0x006BDC70,
+                // `OnModelLoaded` 0x006C04C0); core keeps no "model built" state and `ring_geoms` gives every creature
+                // its ring 0 where it stands, so a creature in play always has one.
+                // Left too: the return code (0x0066CB82) is the VM's plumbing; a failed pop is the `Err` of
+                // `pop_object`/`pop_int`, and `push_vector` cannot fail.
                 let o = m.pop_object()?;
                 let ring = m.pop_int()?;
                 let v = self
@@ -7119,6 +7127,19 @@ mod get_m2da_rows_tests {
             ring_position(&mut w, c, 0, Some(&host)),
             floats(Vec3::new(1.0, 2.0 + offset, 3.0))
         );
+    }
+
+    /// 0x0066CB54..0x0066CB61 read the ring's stored centre (its +0..+8), which only `UpdateMeleeRingCentre` (0x006A3060)
+    /// writes: a creature moved since keeps the centre last made, until it is made again.
+    #[test]
+    fn get_melee_ring_position_0x0066cac0_answers_the_centre_last_made() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::new(1.0, 2.0, 3.0));
+        crate::combat::melee_ring::update_melee_ring_centre(&mut w, c);
+        w.get_mut(c).unwrap().position = Vec3::new(7.0, 8.0, 9.0);
+        assert_eq!(ring_position(&mut w, c, 0, None), floats(Vec3::new(1.0, 2.0, 3.0)));
+        crate::combat::melee_ring::update_melee_ring_centre(&mut w, c);
+        assert_eq!(ring_position(&mut w, c, 0, None), floats(Vec3::new(7.0, 8.0, 9.0)));
     }
 
     /// The `JNC` at 0x0066CB4C: an index not below the ring count, compared unsigned, gives (0, 0, 0); -1 too.
