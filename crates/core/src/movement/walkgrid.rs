@@ -1835,6 +1835,29 @@ impl WalkGrid {
             })
     }
 
+    /// `Pathfinding::MapAbstraction::OverrideEntrancePlace` (0x00A4A840): the cell an entrance of first-level block
+    /// `block` stands at for a search once its place byte is overwritten with `cell` (row, column), as `EntranceCell`
+    /// (0x00A49E30) reads it back. The byte is (row % side) * side + column % side, each remainder signed (IDIV at
+    /// 0x00A4A8AD and 0x00A4A8BA) and the sum kept to its low byte (`IMUL byte` at 0x00A4A8B1, `ADD CL, DL` at
+    /// 0x00A4A8C1); read back as the block's corner (its column block % columns, its row block / columns, times the
+    /// side) plus the byte % side across and the byte / side down (0x00A49E9F-0x00A49ED4). So a cell in its block is its
+    /// own place, and one off it lands where its remainders fall in the block. The exe also pushes the entrance and its
+    /// old byte (+0x48) for `RestoreEntrancePlaces` (0x00A4A260) to put back; here no place is written, the override
+    /// lasting only as long as the search that is handed the cell. None on a grid with no coarse level.
+    pub fn override_entrance_place(&self, block: u32, cell: (i32, i32)) -> Option<(i32, i32)> {
+        let first = self.levels.first()?;
+        let side = first.block_cells;
+        if side <= 0 || first.columns <= 0 {
+            return None;
+        }
+        let byte = ((cell.0 % side) * side + cell.1 % side) as u8;
+        let block = block as i32;
+        Some((
+            block / first.columns * side + i32::from(byte) / side,
+            block % first.columns * side + i32::from(byte) % side,
+        ))
+    }
+
     /// A first-level node's own cell (0x00A49E30): its entrance's.
     fn node_cell(&self, node: (u32, u8)) -> (i32, i32) {
         let e = &self.levels[0].blocks[node.0 as usize][node.1 as usize];
@@ -1980,7 +2003,12 @@ impl WalkGrid {
             let middle = self.find_child_entrance(supers[supers.len() - 1 - supers.len() / ROUTE_HALVES], to.0)?;
             (middle, self.node_cell(from), self.node_cell(middle))
         } else {
-            (to, start, goal)
+            // Both ends' places overwritten by their cells (0x00A4A840).
+            (
+                to,
+                self.override_entrance_place(from.0, start)?,
+                self.override_entrance_place(to.0, goal)?,
+            )
         };
         self.first_level_route(from, to, from_cell, to_cell, mask.as_ref(), m)
     }
@@ -2014,7 +2042,9 @@ impl WalkGrid {
             None => Self::set_route_mask(supers),
         };
         let to = (gb, gr as u8);
-        if let Some(rest) = self.first_level_route(tail, to, self.node_cell(tail), goal, Some(&corridor), m) {
+        // The goal's place overwritten by its cell (0x00A4A840), the tail at its entrance's own.
+        let goal_place = self.override_entrance_place(gb, goal).unwrap_or(goal);
+        if let Some(rest) = self.first_level_route(tail, to, self.node_cell(tail), goal_place, Some(&corridor), m) {
             for node in rest {
                 if nodes.last() != Some(&node) {
                     nodes.push(node);
@@ -4797,6 +4827,105 @@ pub(crate) mod tests {
             panic!("a route through the three blocks");
         };
         assert_eq!(cells, vec![(2, 1), (1, 5), (2, 13)]);
+    }
+
+    /// `OverrideEntrancePlace` (0x00A4A8A6-0x00A4A8C6), read back by `EntranceCell` (0x00A49E9F-0x00A49ED4): a cell in
+    /// the entrance's block is its place exactly, whatever block of the level it is.
+    #[test]
+    fn override_entrance_place_0x00a4a840_a_cell_in_its_block_is_its_place() {
+        let g = three_blocks(&[(3, 6)], 0);
+        assert_eq!(g.override_entrance_place(0, (0, 0)), Some((0, 0)));
+        assert_eq!(g.override_entrance_place(1, (3, 7)), Some((3, 7)));
+        assert_eq!(g.override_entrance_place(4, (7, 8)), Some((7, 8)));
+        assert_eq!(g.override_entrance_place(8, (14, 14)), Some((14, 14)));
+    }
+
+    /// 0x00A4A8AD and 0x00A4A8BA take the row and the column mod the side; the place is rebuilt on the given block's
+    /// corner, so a cell off the block lands where its remainders fall in it.
+    #[test]
+    fn override_entrance_place_0x00a4a840_a_cell_off_its_block_lands_in_it() {
+        let g = three_blocks(&[(3, 6)], 0);
+        assert_eq!(g.override_entrance_place(1, (12, 2)), Some((2, 7)));
+        assert_eq!(g.override_entrance_place(4, (1, 1)), Some((6, 6)));
+        assert_eq!(g.override_entrance_place(0, (9, 13)), Some((4, 3)));
+    }
+
+    /// 0x00A4A8B1 (`IMUL byte`), 0x00A4A8C1 (`ADD CL, DL`) and the byte store at 0x00A4A8C6: the place is a byte, so
+    /// on blocks over 16 cells a side the sum wraps: (15, 3) in a block of 20 is 303, the byte 47, read back as row 2,
+    /// column 7.
+    #[test]
+    fn override_entrance_place_0x00a4a840_the_place_is_a_byte() {
+        let mut g = make(vec![0u8; 400], 20);
+        g.levels = Arc::new(vec![GridLevel {
+            block_cells: 20,
+            columns: 1,
+            rows: 1,
+            blocks: vec![Vec::new()],
+        }]);
+        assert_eq!(g.override_entrance_place(0, (15, 3)), Some((2, 7)));
+        assert_eq!(g.override_entrance_place(0, (12, 15)), Some((12, 15)));
+    }
+
+    /// A 15 by 15 open grid, its first level 3 by 3 blocks of 5 cells: block 0's one entrance at (2, 4) and block 2's
+    /// at (2, 10) each have an edge to both of block 1's entrances, `upper` and `lower`, which have edges to both.
+    fn two_ways(upper: (i32, i32), lower: (i32, i32)) -> WalkGrid {
+        let mut g = make(vec![0u8; 225], 15);
+        let entrance = |(row, column): (i32, i32), edges: Vec<(u32, u8)>| Entrance {
+            column,
+            row,
+            edges,
+            parent: -1,
+        };
+        let mut blocks: Vec<Vec<Entrance>> = vec![Vec::new(); 9];
+        blocks[0] = vec![entrance((2, 4), vec![(1, 0), (1, 1)])];
+        blocks[1] = vec![
+            entrance(upper, vec![(0, 0), (2, 0)]),
+            entrance(lower, vec![(0, 0), (2, 0)]),
+        ];
+        blocks[2] = vec![entrance((2, 10), vec![(1, 0), (1, 1)])];
+        g.levels = Arc::new(vec![GridLevel {
+            block_cells: 5,
+            columns: 3,
+            rows: 3,
+            blocks,
+        }]);
+        g
+    }
+
+    /// Setup (0x00A4D8E0) overwrites both ends' places with their cells (0x00A4A840) before the first level's search:
+    /// from their entrances' own cells, (2, 4) and (2, 10), both ways through block 1 cost the same; from the cells,
+    /// the start's or the goal's nearness to one way picks it.
+    #[test]
+    fn override_entrance_place_0x00a4a840_setup_searches_from_the_ends_cells() {
+        let g = two_ways((0, 5), (4, 5));
+        let middle = |start, goal| match g.coarse_route(start, goal) {
+            Coarse::Route(cells) => cells[1],
+            _ => panic!("a route through the three blocks"),
+        };
+        assert_eq!(middle((0, 1), (2, 13)), (0, 5));
+        assert_eq!(middle((4, 1), (2, 13)), (4, 5));
+        assert_eq!(middle((2, 1), (0, 13)), (0, 5));
+        assert_eq!(middle((2, 1), (4, 13)), (4, 5));
+    }
+
+    /// 0x00A4A85D-0x00A4A867: only the ends' entrances are overwritten; the nodes between stand at their own cells, so
+    /// moving block 1's lower entrance onto the straight line between the ends turns the route to it.
+    #[test]
+    fn override_entrance_place_0x00a4a840_the_nodes_between_keep_their_own_cells() {
+        assert_eq!(
+            match two_ways((0, 5), (4, 5)).coarse_route((1, 1), (2, 13)) {
+                Coarse::Route(cells) => cells[1],
+                _ => panic!("a route"),
+            },
+            (0, 5)
+        );
+        assert_eq!(
+            match two_ways((0, 5), (2, 5)).coarse_route((1, 1), (2, 13)) {
+                Coarse::Route(cells) => cells[1],
+                _ => panic!("a route"),
+            },
+            (2, 5)
+        );
     }
 
     /// RequestPath's time limit (#300): each A* call stops when its stopwatch runs out. Spent at once, the coarse level
