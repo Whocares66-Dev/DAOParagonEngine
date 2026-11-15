@@ -3132,20 +3132,25 @@ pub fn spawn_level(
         Err(e) => warn!("{}.arl: {e}", level.0),
     }
     *look = loader.look;
-    // The area's wind file's cloth block, which each cloth takes at its first update (render/cloth.rs).
+    // The area's world wind (core's `Wind::load_wind`, `ChunkManager::LoadWind` 0x005C8830): its file's cloth block,
+    // which each cloth takes at its first update (render/cloth.rs), replacing the earlier area's.
+    let wind_name = level_layout
+        .as_ref()
+        .map(|l| l.wind.to_ascii_lowercase())
+        .unwrap_or_default();
     commands.insert_resource(crate::render::cloth::LevelClothWind(
-        level_layout
-            .as_ref()
-            .map(|l| l.wind.to_ascii_lowercase())
-            .filter(|w| !w.is_empty())
-            .and_then(|w| {
-                install
-                    .0
-                    .read(&if w.ends_with(".wnd") { w } else { format!("{w}.wnd") })
-                    .ok()
-            })
-            .and_then(|bytes| daolib_sys::wind_cloth_read(&bytes))
-            .map(crate::render::cloth::wind_block),
+        paragon_core::speedtree_wind::Wind::load_wind(&wind_name, |w| {
+            install
+                .0
+                .read(&if w.ends_with(".wnd") {
+                    w.to_owned()
+                } else {
+                    format!("{w}.wnd")
+                })
+                .ok()
+                .and_then(|bytes| daolib_sys::wind_cloth_read(&bytes))
+        })
+        .map(crate::render::cloth::wind_block),
     ));
     commands.insert_resource(crate::render::frame::AreaFrameEffects(area_effects));
     commands.insert_resource(crate::camera::cutoff::Cutoff::of(level_layout.as_ref()));

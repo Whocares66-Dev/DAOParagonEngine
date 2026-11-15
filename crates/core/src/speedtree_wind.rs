@@ -141,6 +141,10 @@ const MAX_WIND_MATRICES: usize = 7;
 /// count (FSUB at 0x0052D081), so a fraction of exactly 1 picks the last instance.
 const FRACTION_BIAS: f64 = 1e-5;
 
+/// The instances of the area's world wind: `ChunkManager::LoadWind` 0x005C8830 asks `CSpeedTreeWind::Create`
+/// 0x00A57610 for 5 (PUSH 0x5 at 0x005C887E).
+pub const LOAD_WIND_INSTANCES: usize = 5;
+
 /// The double at 0x00AF7078: what `WindProxy::WindProxy` 0x0052E630 divides its `rand()` by (FDIV at 0x0052E66B), the
 /// C runtime's largest draw, so the fraction runs 0 to 1.
 const WIND_PROXY_RAND_SCALE: f64 = 32767.0;
@@ -550,6 +554,23 @@ impl Wind {
         (0..count)
             .map(|_| Self::at_rest(WindParameters::constructed()))
             .collect()
+    }
+
+    /// `EC::ChunkManager::LoadWind` 0x005C8830: the area's world wind, `load` run on the area's wind name (the wstring
+    /// at +0x2C, `EnvAreaGlobalwindResRef` read by `ReadGlobalWindName` 0x005CFD60). An empty name (its length, +0x40,
+    /// 0 at 0x005C8833) gives none: the `SpeedTreeWorld` is switched off (`EnableSpeedTreeWorld` 0x00537C80 with false,
+    /// 0x005C88CE) and nothing is loaded. Otherwise the wind is made, [`LOAD_WIND_INSTANCES`] of it ([`Wind::create`],
+    /// 0x005C8880), and the named .wnd loaded into it ([`Wind::load_wnd`], 0x005C8890): what `load` answers. A load
+    /// that fails (false at 0x005C8897) gives none too, the world switched off again (0x005C88B5); one that succeeds
+    /// is the world's wind (+0x53C, `SetWind` 0x005329C0 at 0x005C88A7). The answer replaces the area's earlier wind
+    /// whatever it is (the old one is taken off the world and released first, 0x005C8869 and 0x005C887B), so the
+    /// caller keeps only it. `load` is generic so the app can take, from the same file, what the world's wind gives
+    /// the cloth (`ClothWind::SampleWorldWind` 0x005865F0 finds no wind with no world, 0x0058661E).
+    pub fn load_wind<T>(name: &str, load: impl FnOnce(&str) -> Option<T>) -> Option<T> {
+        if name.is_empty() {
+            return None;
+        }
+        load(name)
     }
 
     /// `SpeedTreeWorld::GetWindByFraction` 0x0052D060: the instance of the world's wind (`winds`, the instances of the
@@ -2036,6 +2057,78 @@ mod tests {
         assert!(Wind::create(0).is_empty());
         assert_eq!(Wind::create(1).len(), 1);
         assert_eq!(Wind::create(5).len(), 5);
+    }
+
+    /// What `LoadWind` 0x005C8830 loads for a name: [`LOAD_WIND_INSTANCES`] created, the file loaded into them.
+    fn load_world_wind(name: &str, data: Option<Vec<u8>>, wnd: Wnd) -> Option<Vec<Wind>> {
+        Wind::load_wind(name, |_| {
+            let mut winds = Wind::create(LOAD_WIND_INSTANCES);
+            Wind::load_wnd(&mut winds, data.as_deref(), |_| wnd).then_some(winds)
+        })
+    }
+
+    /// 0x005C8833 to 0x005C883D, 0x005C88CE: an empty wind name gives no world wind, and nothing is loaded.
+    #[test]
+    fn load_wind_without_a_name_gives_no_wind_and_loads_nothing() {
+        let wind: Option<Vec<Wind>> = Wind::load_wind("", |_| panic!("load"));
+        assert!(wind.is_none());
+    }
+
+    /// 0x005C8890 to 0x005C88A7: a name gives the file's wind, loaded from that name.
+    #[test]
+    fn load_wind_with_a_name_gives_the_loaded_wind() {
+        let mut asked = None;
+        let wind = Wind::load_wind("lak200d_13380", |name| {
+            asked = Some(name.to_owned());
+            Some(7)
+        });
+        assert_eq!(wind, Some(7));
+        assert_eq!(asked.as_deref(), Some("lak200d_13380"));
+        let winds = load_world_wind("w", Some(wnd_file()), Wnd::default().with(WND_STRENGTH, &[0.5]))
+            .expect("the world's wind");
+        assert_eq!(winds[0].strength_and_direction().0, 0.5);
+    }
+
+    /// 0x005C8897 and 0x005C88B5: a file that is missing or not a GFF V4.0 .wnd gives no world wind.
+    #[test]
+    fn load_wind_whose_file_fails_gives_no_wind() {
+        assert!(Wind::load_wind("w", |_| None::<u32>).is_none());
+        assert!(load_world_wind("w", None, Wnd::default()).is_none());
+        let mut bad = wnd_file();
+        bad[0] = b'X';
+        assert!(load_world_wind("w", Some(bad), Wnd::default()).is_none());
+    }
+
+    /// 0x005C887E: the world's wind is five instances, each with the file's values.
+    #[test]
+    fn load_wind_makes_five_instances_each_loaded() {
+        assert_eq!(LOAD_WIND_INSTANCES, 5);
+        let wnd = Wnd::default()
+            .with(WND_STRENGTH, &[0.25])
+            .with(WND_DIRECTION, &[0.0, 2.0, 0.0])
+            .with(WND_RESPONSE, &[0.5]);
+        let winds = load_world_wind("w", Some(wnd_file()), wnd).expect("the world's wind");
+        assert_eq!(winds.len(), 5);
+        for wind in &winds {
+            assert_eq!(wind.strength_and_direction(), (0.25, Vec3::new(0.0, 1.0, 0.0)));
+            assert_eq!(wind.parameters().response, 0.5);
+        }
+    }
+
+    /// 0x005C8869 and 0x005C887B: a new area's load replaces the earlier wind; none of it is left, even when the new
+    /// area has no wind or its file fails.
+    #[test]
+    fn load_wind_replaces_the_earlier_areas_wind() {
+        let mut world = load_world_wind("a", Some(wnd_file()), Wnd::default().with(WND_STRENGTH, &[0.25]));
+        assert!(world.is_some());
+        world = load_world_wind("b", Some(wnd_file()), Wnd::default().with(WND_STRENGTH, &[0.75]));
+        assert_eq!(world.as_ref().expect("b's wind")[0].strength_and_direction().0, 0.75);
+        world = load_world_wind("c", None, Wnd::default());
+        assert!(world.is_none());
+        world = load_world_wind("a", Some(wnd_file()), Wnd::default());
+        assert!(world.is_some());
+        world = load_world_wind("", Some(wnd_file()), Wnd::default());
+        assert!(world.is_none());
     }
 
     /// `SetNumWindMatricesAndLeafAngles(1, 1)` at 0x00A57558 and `SetMatrixAndLeafAngleCounts(1, 1)` at 0x00A573D0:
