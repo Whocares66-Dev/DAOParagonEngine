@@ -321,14 +321,15 @@ mod tests {
         a
     }
 
-    /// `ArmyInfo::ReadFromSave` (0x006FD0B0) with no struct reads nothing (0x006FD0B8 `JZ 0x006fd146`): an action the save has
-    /// no struct for keeps its state, count and Updated flag while another is read.
+    /// The load (`ArmyControl::ReadFromSave` 0x006FDCF0) reads each action (0x006FDD94) and then calls SetPlotActionSet with
+    /// the saved set (0x006FDDE7): the list it builds shows the actions by the states just read.
     #[test]
-    fn read_from_save_0x006fd0b0_an_action_without_a_struct_is_left() {
-        let mut a = shown_action();
-        a.read_from_save(2, 3, 4, Some(false));
-        assert_eq!((a.get_plot_action_state(1), a.get_plot_action_count(1)), (1, 2));
-        assert!(a.updated.contains(&1));
+    fn read_from_save_0x006fd0b0_the_set_made_after_shows_the_read_states() {
+        let mut a = actions();
+        a.read_from_save(1, 0, 0, None);
+        a.read_from_save(2, 1, 0, None);
+        a.set_set(1);
+        assert_eq!(a.shown, [2, 0, 0, 0, 0]);
     }
 
     /// 0x006FD0F0: the saved state is stored as it is, 0 included.
