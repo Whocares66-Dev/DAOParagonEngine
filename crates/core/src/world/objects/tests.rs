@@ -4529,7 +4529,12 @@ fn an_empty_orientation_faces_minus_90() {
         args: 2,
     });
     let got = run(&mut world, area, ops);
-    assert_eq!(location_of(&world, &got[0]).facing, -90.0);
+    // The vector stored is (1, 0, 0) (0x0065B8C0); its angle is `Vector3::ToAngle`'s (0x004EE570), whose factor (the double
+    // at 0x00AF0E50) makes a quarter turn -90.00008, not -90 exactly.
+    let east = location_of(&world, &got[0]);
+    assert_eq!(east.vector(), Vec3::X);
+    assert_eq!(east.facing, Vec3::X.to_angle());
+    assert!((east.facing + 90.0).abs() < 1e-3, "{}", east.facing);
     let mut ops = vec![float(0.0), float(0.0), float(1.0)];
     ops.extend(location(area, 1.0, 1.0, 45.0));
     ops.push(Op::Action {
