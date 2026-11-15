@@ -170,7 +170,8 @@ pub struct Flying {
     /// A ballistic launch whose arc cannot reach the aim: marked for removal at the launch (0x007E6850), never flown.
     unreachable: bool,
     /// The world turn of the model its owner held it in, at the release ([`Self::held_in`]): `Launch` (0x007E80E0) takes it
-    /// for the model's in place of `GetLaunchRotation`'s.
+    /// for the model's in place of `GetLaunchRotation`'s, and it stays the model's ([`Self::rotation`]) until a miss's scatter
+    /// or an update that flies on turns the model again, which clears it.
     held: Option<Quat>,
 }
 
@@ -281,6 +282,13 @@ impl Flying {
     /// (0x007E81CD, 0x007E81D9): `GetLaunchRotation` (0x007E7F20) is not run, so the flight leaves along the turn's y axis
     /// and a ballistic arc is neither solved nor found out of reach. With no owner (a script's projectile) the launch
     /// takes the source and `GetLaunchRotation` instead (0x007E81E0 to 0x007E8217).
+    ///
+    /// Left: an owner whose model has no hold node (`GetCasterHoldNode` 0x007E6DA0 answers 0, which the branch at
+    /// 0x007E818F does not test: it tests the projectile's own model). The exe takes that model's place and turn all the
+    /// same, where `AttachToHoldNode` left it unattached: at its source (+0x4D0, 0x007E705D) with the turn it was made
+    /// with, neither of which this function writes or Paragon keeps. The hosts fly such a one from their stand-in place by
+    /// `GetLaunchRotation` (`crate::swing::ARROW_LAUNCH_HEIGHT`, a cast's start); a straight flight is turned to its aim by
+    /// its next update either way.
     pub fn held_in(mut self, turn: Quat) -> Self {
         self.held = Some(turn);
         self
@@ -309,9 +317,15 @@ impl Flying {
     /// The model's turn (`GetModelRotation` 0x007E6D80, the orientation the flight gives it): `Quaternion::FromYawPitchRoll`
     /// of the heading's `ToAngle` and `Elevation`, no roll, as each update that flies on sets it (0x007E95E0 to 0x007E95FA) and
     /// the launch sets it from the way to the aim (`GetLaunchRotation` 0x007E7F20) or a miss's scatter from the way to its
-    /// destination (`ScatterMissAim` 0x007E79BC), so its Y axis is [`Self::heading`]. None before the launch and any scatter,
-    /// when the model keeps the turn it was made with.
+    /// destination (`ScatterMissAim` 0x007E79BC), so its Y axis is [`Self::heading`]. One launched from its owner's hold with
+    /// no scatter has the held model's own turn, roll and all (`SetModelRotation` at 0x007E81D9, [`Self::held_in`]), until an
+    /// update that flies on turns it. None before the launch and any scatter, when the model keeps the turn it was made with.
     pub fn rotation(&self) -> Option<Quat> {
+        if self.launched
+            && let Some(held) = self.held
+        {
+            return Some(held);
+        }
         (self.heading != Vec3::ZERO)
             .then(|| Quat::from_yaw_pitch_roll(self.heading.to_angle(), self.heading.elevation(), 0.0))
     }
@@ -384,6 +398,8 @@ impl Flying {
             let turn = if self.unreachable {
                 None
             } else if self.heading != Vec3::ZERO {
+                // The scatter's turn was set over the hold's (0x007E79BC after 0x007E81D9).
+                self.held = None;
                 self.rotation()
             } else if let Some(held) = self.held {
                 Some(held)
@@ -429,6 +445,7 @@ impl Flying {
             // The model's turn is the yaw and pitch of the velocity made unit (`Vector3::Normalized`, the call at 0x007E95CE,
             // then `Elevation`, `ToAngle` and `FromYawPitchRoll`, 0x007E95E0 to 0x007E95FA).
             self.heading = self.velocity.normalized();
+            self.held = None;
         }
         (stop, arrived)
     }
@@ -3124,6 +3141,39 @@ mod tests {
             arrow.at
         );
         assert_eq!(arrow.heading(), Vec3::X);
+    }
+
+    /// The turn set at 0x007E81D9 is the held model's own quaternion, roll and all: `GetModelRotation` (0x007E6D80) answers
+    /// it after the launch, not a yaw and pitch made from the heading, until an update that flies on turns the model along
+    /// its velocity (0x007E95E0 to 0x007E95FA). Before the launch the flight has given the model no turn.
+    #[test]
+    fn launch_0x007e80e0_a_held_launch_keeps_the_models_own_turn_until_it_flies_on() {
+        let aim = Vec3::new(10.0, 0.0, 0.0);
+        let mut arrow = Flying::new(Vec3::ZERO).held_in(hold_turn());
+        assert_eq!(arrow.rotation(), None);
+        launch(&mut arrow, &ARROW, aim);
+        assert_eq!(arrow.rotation(), Some(hold_turn()));
+        arrow.update(&ARROW, 1.0 / 60.0, aim, 100.0, 1, 2, &mut || 0, &mut |_, _, _| {
+            panic!("swept")
+        });
+        assert_eq!(
+            arrow.rotation(),
+            Some(Quat::from_yaw_pitch_roll(Vec3::X.to_angle(), Vec3::X.elevation(), 0.0))
+        );
+    }
+
+    /// A miss's scatter sets the model's turn over the hold's (`SetModelRotation` 0x007E79BC, after 0x007E81D9): the turn
+    /// after the launch is the scatter's, whose y axis is the way to the miss's destination.
+    #[test]
+    fn launch_0x007e80e0_a_scattered_held_arrow_has_the_scatters_turn() {
+        let a = Vec3::new(20.0, 0.0, 0.0);
+        let mut random = crate::random::Randoms::default();
+        let mut arrow = Flying::new(Vec3::ZERO).held_in(hold_turn());
+        let dest = scatter_miss_aim(&mut random, &mut arrow, Some(&ARROW), a);
+        launch(&mut arrow, &ARROW, dest);
+        let turn = arrow.rotation().expect("turned by the scatter");
+        assert_ne!(turn, hold_turn());
+        assert_near(turn.y_axis(), dest.normalized(), 4.0);
     }
 
     /// The held model's world place (slot 0x34 at 0x007E819D): the hold node's place plus the node's turn of (0, 0,
