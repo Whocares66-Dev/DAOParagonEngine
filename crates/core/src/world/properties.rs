@@ -442,6 +442,27 @@ pub(crate) fn set(rows: &Rows, o: &mut Object, property: i32, kind: i32, value: 
     clamp_current(rows, o, property);
 }
 
+/// `CreatureProperties::ResetToDefaults` (0x00795C10): each property of the creature's own set (ids below 1000, the heroic
+/// and party-wide sets untouched), in index order, given its default (max(Min, 0) within Max, 0x00795C43-0x00795D27) by
+/// its SetBase (slot +0x10, 0x00795D5A) and then its SetCurrent (slot +0x2C, 0x00795D88): a depletable's current within
+/// its minimum and its new total, the modifiers kept. Index order matters: a depletable's total reads attributes of lower
+/// ids, reset before it. Without the table read, the properties the creature holds stand in for the rows.
+pub(crate) fn reset_to_defaults(rows: &Rows, o: &mut Object) {
+    let mut ids: Vec<i32> = if rows.is_empty() {
+        o.properties.keys().map(|&(p, _)| p).collect()
+    } else {
+        rows.keys().copied().collect()
+    };
+    ids.retain(|&p| p < HEROIC_FIRST);
+    ids.sort_unstable();
+    ids.dedup();
+    for p in ids {
+        let v = default(&row(rows, p));
+        set(rows, o, p, BASE, v);
+        set(rows, o, p, CURRENT, v);
+    }
+}
+
 /// What the object's slot +0x120 answers, the int under both GetHealth (`ScriptCommand` 233,
 /// 0x0065A1E0) and IsDead (237, 0x0065A3A0 into `CCObject::ForScript_IsDead` 0x00695300): read in
 /// the exe's disassembly. A creature's health current, truncated to an int (0.4 is 0); a
@@ -3196,6 +3217,129 @@ mod tests {
         );
         run(&mut w, ADD_ABILITY, vec![O(c), I(90200), I(0)]);
         assert_eq!((health(&w, CURRENT), health(&w, TOTAL)), (5.0, 30.0));
+    }
+
+    /// Fixture: an attribute whose Min (5) is above 0.
+    const RESET_MIN_ABOVE_ZERO: i32 = 1;
+    /// Fixture: an attribute whose Min (-10) is below 0.
+    const RESET_MIN_BELOW_ZERO: i32 = 2;
+    /// Fixture: an attribute whose Max (10) is below its Min (20).
+    const RESET_MAX_BELOW_MIN: i32 = 3;
+    /// Fixture: a depletable with Min 50 and no engine link.
+    const RESET_DEPLETABLE: i32 = 8;
+    /// Fixture: a heroic attribute of the creature's own heroic set.
+    const RESET_HEROIC: i32 = HEROIC_FIRST + 1;
+
+    /// Rows for `ResetToDefaults` (0x00795C10): attributes with Min above 0, below 0 and above Max, health (Min 1) and a
+    /// depletable of Min 50, both with no engine link, and a heroic attribute.
+    fn reset_rows() -> Rows {
+        let row = |kind, min, max| Row {
+            kind,
+            min,
+            max,
+            link: 0,
+            regen: 0,
+            regen_combat: 0,
+        };
+        Rows::from([
+            (RESET_MIN_ABOVE_ZERO, row(Kind::Attribute, 5.0, 100.0)),
+            (RESET_MIN_BELOW_ZERO, row(Kind::Attribute, -10.0, 100.0)),
+            (RESET_MAX_BELOW_MIN, row(Kind::Attribute, 20.0, 10.0)),
+            (crate::combat::HEALTH, row(Kind::Depletable, 1.0, 9999.0)),
+            (RESET_DEPLETABLE, row(Kind::Depletable, 50.0, 9999.0)),
+            (RESET_HEROIC, row(Kind::Attribute, 0.0, 100.0)),
+        ])
+    }
+
+    /// A creature over `reset_rows()`, with no modifiers, cleared by ClearCreatureProperties (0x0066BE50 into 0x00795C10)
+    /// after `seed` set its properties.
+    fn reset_creature(seed: impl FnOnce(&mut World, u32)) -> (World, u32) {
+        use crate::vm::value::Value::Object as O;
+        let mut w = World {
+            property_rows: Some(Arc::new(reset_rows())),
+            ..Default::default()
+        };
+        let c = creature(&mut w);
+        seed(&mut w, c);
+        run(&mut w, CLEAR_CREATURE_PROPERTIES, vec![O(c)]);
+        (w, c)
+    }
+
+    /// `CreatureProperties::ResetToDefaults` (0x00795C10, 0x00795C43-0x00795D27): each base becomes max(Min, 0) and then no
+    /// more than Max, by the property's SetBase (slot +0x10, 0x00795D5A).
+    #[test]
+    fn reset_to_defaults_0x00795c10_sets_each_base_to_max_of_min_and_zero_within_max() {
+        let (w, c) = reset_creature(|w, c| {
+            for p in [RESET_MIN_ABOVE_ZERO, RESET_MIN_BELOW_ZERO, RESET_MAX_BELOW_MIN] {
+                restore_property(w, c, p, 70.0, 0.0, None);
+            }
+        });
+        assert_eq!(property(&w, c, RESET_MIN_ABOVE_ZERO, BASE), 5.0);
+        assert_eq!(property(&w, c, RESET_MIN_BELOW_ZERO, BASE), 0.0);
+        assert_eq!(property(&w, c, RESET_MAX_BELOW_MIN, BASE), 10.0);
+    }
+
+    /// `CreatureProperties::ResetToDefaults` (0x00795C10): a depletable's current is set to its default (SetCurrent, slot
+    /// +0x2C at 0x00795D88), from above or below it.
+    #[test]
+    fn reset_to_defaults_0x00795c10_sets_a_depletables_current_to_its_default() {
+        let (w, c) = reset_creature(|w, c| {
+            restore_property(w, c, crate::combat::HEALTH, 200.0, 0.0, Some(150.0));
+            restore_property(w, c, RESET_DEPLETABLE, 200.0, 0.0, Some(10.0));
+        });
+        assert_eq!(property(&w, c, crate::combat::HEALTH, CURRENT), 1.0);
+        assert_eq!(property(&w, c, RESET_DEPLETABLE, BASE), 50.0);
+        assert_eq!(property(&w, c, RESET_DEPLETABLE, CURRENT), 50.0);
+    }
+
+    /// `CreatureProperties::ResetToDefaults` (0x00795C10): the current is set through the depletable's SetCurrent
+    /// (0x0079C8D0), within its minimum and its new total: a modifier taking the total below the default puts the current at
+    /// the total, not at the default.
+    #[test]
+    fn reset_to_defaults_0x00795c10_keeps_a_depletables_current_within_its_new_total() {
+        let (w, c) = reset_creature(|w, c| {
+            restore_property(w, c, RESET_DEPLETABLE, 200.0, -30.0, Some(150.0));
+        });
+        assert_eq!(property_total(&w, c, RESET_DEPLETABLE), 20.0, "the default 50 less 30");
+        assert_eq!(property(&w, c, RESET_DEPLETABLE, CURRENT), 20.0);
+    }
+
+    /// `CreatureProperties::ResetToDefaults` (0x00795C10) calls only SetBase and SetCurrent: each modifier is kept, and the
+    /// total is the default base plus it.
+    #[test]
+    fn reset_to_defaults_0x00795c10_keeps_the_modifiers() {
+        let (w, c) = reset_creature(|w, c| {
+            restore_property(w, c, RESET_MIN_ABOVE_ZERO, 70.0, 8.0, None);
+            restore_property(w, c, crate::combat::HEALTH, 200.0, 40.0, Some(150.0));
+        });
+        assert_eq!(property(&w, c, RESET_MIN_ABOVE_ZERO, MODIFIER), 8.0);
+        assert_eq!(property_total(&w, c, RESET_MIN_ABOVE_ZERO), 13.0);
+        assert_eq!(property(&w, c, crate::combat::HEALTH, MODIFIER), 40.0);
+        assert_eq!(property_total(&w, c, crate::combat::HEALTH), 41.0);
+        assert_eq!(property(&w, c, crate::combat::HEALTH, CURRENT), 1.0);
+    }
+
+    /// ClearCreatureProperties resets the stats' own set (+0x190, 0x0066BE50 into 0x00795C10) alone: a heroic property
+    /// (1000 and up) and a party-wide one (2000 and up) keep their values.
+    #[test]
+    fn reset_to_defaults_0x00795c10_leaves_the_heroic_and_party_properties() {
+        let party = PARTY_FIRST + 3;
+        let (w, c) = reset_creature(|w, c| {
+            w.get_mut(c).unwrap().properties.insert((RESET_HEROIC, BASE), 42.0);
+            w.party_properties.insert((party, BASE), 7.0);
+            restore_property(w, c, RESET_MIN_ABOVE_ZERO, 70.0, 0.0, None);
+        });
+        assert_eq!(w.get(c).unwrap().properties[&(RESET_HEROIC, BASE)], 42.0);
+        assert_eq!(w.party_properties[&(party, BASE)], 7.0);
+        assert_eq!(property(&w, c, RESET_MIN_ABOVE_ZERO, BASE), 5.0);
+    }
+
+    /// `CreatureProperties::ResetToDefaults` (0x00795C10): an attribute's SetCurrent stores nothing, so its current still
+    /// reads `CreatureProperty::GetCurrent`'s -1 (0x00795940).
+    #[test]
+    fn reset_to_defaults_0x00795c10_gives_a_non_depletable_no_current() {
+        let (w, c) = reset_creature(|w, c| restore_property(w, c, RESET_MIN_ABOVE_ZERO, 70.0, 0.0, None));
+        assert_eq!(property(&w, c, RESET_MIN_ABOVE_ZERO, CURRENT), NON_DEPLETABLE_CURRENT);
     }
 
     #[test]
