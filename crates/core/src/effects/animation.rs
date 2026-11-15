@@ -1063,6 +1063,78 @@ mod tests {
         assert_eq!(world.get(holder).unwrap().effects, before);
     }
 
+    /// What `ReplayEffectAnimation` (0x006964D0) plays on `c` with [`Rows`], the caller of `GetTopEffectAnimation` (0x0079F240).
+    fn replay(world: &mut World, c: u32, play_pause: bool) -> Option<i32> {
+        let mut f = Functions::new(world);
+        f.data = Some(&Rows);
+        f.replay_effect_animation(c, play_pause)
+    }
+
+    /// `EffectsHolder::GetTopEffectAnimation` (0x0079F240) answers the top effect's +0x34 as it is stored (`GetDword_0x34`
+    /// 0x00A53690): a paralysis on top has its stored animation answered, not the 0 that sub-action 51 plays for one.
+    #[test]
+    fn get_top_effect_animation_0x0079f240_answers_the_stored_animation() {
+        let mut world = World::default();
+        let c = world.add(ObjectType::Creature, "c", "", 0, Vec3::ZERO);
+        world.get_mut(c).unwrap().effects.push(EffectData {
+            priority: PARALYZE_PRIORITY,
+            ..effect(1, TYPE_PARALYZE, LOOP_ROW)
+        });
+        assert_eq!(
+            top_animation_effect(world.get(c).unwrap()).map(|e| e.animation),
+            Some(LOOP_ROW)
+        );
+        assert_eq!(replay(&mut world, c, false), Some(LOOP_ROW));
+    }
+
+    /// The animation `GetTopEffectAnimation` (0x0079F240) answers is the list top's (0x004621C0): the effect of the highest
+    /// animation priority, whatever its place, and of equals the latest listed.
+    #[test]
+    fn get_top_effect_animation_0x0079f240_reads_the_lists_top() {
+        /// Fixture: effects.gda's stun (Priority 1) and feign death (Priority 997) in [`Rows`].
+        const LOW: i32 = 1027;
+        const HIGH: i32 = 1041;
+        /// Fixture: two animations.
+        const FIRST: i32 = 250;
+        const SECOND: i32 = 251;
+        let mut world = World::default();
+        let c = world.add(ObjectType::Creature, "c", "", 0, Vec3::ZERO);
+        let o = world.get_mut(c).unwrap();
+        o.effects.push(effect(1, HIGH, FIRST));
+        o.effects.push(effect(2, LOW, SECOND));
+        assert_eq!(top_animation_effect(o).map(|e| e.animation), Some(FIRST));
+        o.effects.clear();
+        o.effects.push(effect(1, LOW, FIRST));
+        o.effects.push(effect(2, LOW, SECOND));
+        assert_eq!(top_animation_effect(o).map(|e| e.animation), Some(SECOND));
+    }
+
+    /// With no top effect (`SafePointer::Get` null, `JZ` at 0x0079F257) `GetTopEffectAnimation` (0x0079F240) answers 0: an effect
+    /// of priority 0 is no top, so `ReplayEffectAnimation` (0x006964D0) plays the pause where asked and else nothing, not the
+    /// effect's animation.
+    #[test]
+    fn get_top_effect_animation_0x0079f240_answers_0_without_a_top() {
+        /// Fixture: a kind with no row, so priority 0.
+        const NO_ROW: i32 = 5000;
+        let mut world = World::default();
+        let c = world.add(ObjectType::Creature, "c", "", 0, Vec3::ZERO);
+        world.get_mut(c).unwrap().effects.push(effect(1, NO_ROW, LOOP_ROW));
+        assert!(top_animation_effect(world.get(c).unwrap()).is_none());
+        assert_eq!(replay(&mut world, c, false), None);
+        assert_eq!(replay(&mut world, c, true), Some(crate::performing::PAUSE_ROW));
+    }
+
+    /// A holder with no effects at all (its list empty, the same 0 as slot +0x4 giving none, `JZ` at 0x0079F24C) answers 0:
+    /// `ReplayEffectAnimation` (0x006964D0) plays the pause where asked, else nothing.
+    #[test]
+    fn get_top_effect_animation_0x0079f240_answers_0_with_no_effects() {
+        let mut world = World::default();
+        let c = world.add(ObjectType::Creature, "c", "", 0, Vec3::ZERO);
+        assert!(top_animation_effect(world.get(c).unwrap()).is_none());
+        assert_eq!(replay(&mut world, c, false), None);
+        assert_eq!(replay(&mut world, c, true), Some(crate::performing::PAUSE_ROW));
+    }
+
     /// Fixture: the ability that makes an effect sync in [`TryStartRows`].
     const SYNC_ABILITY: i32 = 90036;
     /// Fixture: the new effect's animation priority.
