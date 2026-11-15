@@ -256,3 +256,67 @@ pub(crate) fn drive_leader(
         walker.clear_move_target();
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::movement::follow::Controlled;
+    use crate::world::level::Walker;
+    use paragon_core::movement::Motion;
+
+    /// Fixture: the explore camera on, no conversation, the world not held, the game not paused, no key down, and the
+    /// steering's system.
+    fn app() -> App {
+        let mut camera = crate::camera::GameCamera::default();
+        camera.on = true;
+        let mut app = App::new();
+        app.insert_resource(camera)
+            .insert_resource(crate::scripting::ScriptWorld(paragon_core::World::default()))
+            .insert_resource(crate::input::controls::MouseButtons {
+                act: MouseButton::Right,
+                select: MouseButton::Left,
+            })
+            .init_resource::<crate::conversation::dialogue::Dialogue>()
+            .init_resource::<crate::input::Inputs>()
+            .init_resource::<ButtonInput<MouseButton>>()
+            .init_resource::<AccumulatedMouseMotion>()
+            .init_resource::<Time>()
+            .init_resource::<Time<Virtual>>()
+            .add_systems(Update, drive_leader);
+        app
+    }
+
+    /// Fixture: a walker the keys are driving (+0xB24 set, the controller moving).
+    fn driven_walker() -> Walker {
+        let mut walker = Walker::default();
+        walker.driven = true;
+        walker.motion = Motion::Moving;
+        walker
+    }
+
+    /// `GameModeExplore::UpdatePlayerSteering` (0x0070BE60, the test at 0x0070BE65): with no controlled creature no steering
+    /// runs, so a creature the keys were driving, not controlled, is left moving.
+    #[test]
+    fn with_no_controlled_creature_no_steering_runs() {
+        let mut app = app();
+        let other = app.world_mut().spawn((Transform::default(), driven_walker())).id();
+        app.update();
+        let walker = app.world().get::<Walker>(other).unwrap();
+        assert_eq!(walker.motion, Motion::Moving);
+    }
+
+    /// 0x0070BE6E: `PlayerSteering::Update` (0x00764150) runs on the controlled creature's own steering: with no key down it
+    /// stops that creature's drive (`StopMoving` 0x00763810, state 3), and only that creature's.
+    #[test]
+    fn the_steering_updated_is_the_controlled_creatures() {
+        let mut app = app();
+        let controlled = app
+            .world_mut()
+            .spawn((Transform::default(), driven_walker(), Controlled))
+            .id();
+        let other = app.world_mut().spawn((Transform::default(), driven_walker())).id();
+        app.update();
+        assert_eq!(app.world().get::<Walker>(controlled).unwrap().motion, Motion::Stopping);
+        assert_eq!(app.world().get::<Walker>(other).unwrap().motion, Motion::Moving);
+    }
+}

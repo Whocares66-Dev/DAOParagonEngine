@@ -580,6 +580,20 @@ mod tests {
         assert!((left.to_angle() - 18.0).abs() < 1e-3);
     }
 
+    /// `GameModeExplore::UpdatePlayerSteering` (0x0070BE60, 0x0070BE69..0x0070BE74) hands its caller's frame time on unchanged:
+    /// the turn a frame eases is [`TURN_RATE`] times that time, twice as far for a frame twice as long.
+    #[test]
+    fn the_frame_time_given_is_the_turns_elapsed_time() {
+        for dt in [0.01, 0.02, 0.1] {
+            let eased = kept(Vec3::Y).limit_turn_rate(Vec3::X, dt);
+            assert!(
+                (eased.to_angle() + TURN_RATE * dt).abs() < 1e-3,
+                "{dt}: {}",
+                eased.to_angle()
+            );
+        }
+    }
+
     #[test]
     fn a_turn_of_a_hundred_degrees_or_more_snaps() {
         let new = Vec3::from_angle(100.0);
