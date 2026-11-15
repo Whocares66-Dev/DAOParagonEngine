@@ -716,9 +716,14 @@ impl Functions<'_> {
             // GetM2DAString 0x00653EF0, GetM2DAResource 0x00654150, GetM2DAFloat 0x006547C0: handler (DAOLib dev/script_commands)
             GET_M2DA_STRING | GET_M2DA_RESOURCE | GET_M2DA_FLOAT | GET_M2DA_INT => {
                 let table = m.pop_int()?;
-                let column = m.pop_string()?;
+                let popped = m.pop_string()?;
                 let row = m.pop_int()?;
                 let file = m.pop_string()?;
+                // The column is cut of spaces and tabs at its ends (`ECString::Trim` with 0x00ADEE0C: 0x0065404E in
+                // GetM2DAString, 0x006542AB, 0x0065461E, 0x006548F0) and lowered (`String::ToLowerAscii` 0x004C3970) into the
+                // CRC-32 the table's getter takes (0x004C1150); the host's column hash lowers it, the cut is here. A column
+                // of only spaces and tabs, or none, makes the exe's `substr` throw: it is handed on as it was.
+                let column = crate::ec_string::trim(&popped, &crate::ec_string::SPACE_AND_TAB).unwrap_or(&popped);
                 // No data tables (no rules loaded) is no table found: the command's own empty answer is pushed (0x0065424E,
                 // 0x00653FEE: the lookup is skipped, not the push).
                 let data = self.data;
@@ -1691,6 +1696,202 @@ mod tests {
                 _ => None,
             }
         }
+    }
+
+    /// A host whose table 5 holds "Ostagar" at row 2, column `Label`, and whose table named "named" (number -1) holds
+    /// "Lothering" there; nothing else. Each string lookup is written down as asked: (table, column, row, file).
+    #[derive(Default)]
+    struct OneCell {
+        asked: std::cell::RefCell<Vec<(i32, String, i32, String)>>,
+    }
+
+    impl Data for OneCell {
+        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+            None
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, table: i32, column: &str, row: i32, file: &str) -> Option<String> {
+            self.asked
+                .borrow_mut()
+                .push((table, column.to_owned(), row, file.to_owned()));
+            match (table, column, row, file) {
+                (5, "Label", 2, _) => Some("Ostagar".to_owned()),
+                (-1, "Label", 2, "named") => Some("Lothering".to_owned()),
+                _ => None,
+            }
+        }
+    }
+
+    /// A script that pushes 9, then calls GetM2DAString with `args` (the first popped first) over `host`, or no tables: the
+    /// stack it leaves.
+    fn get_m2da_string(host: Option<&OneCell>, args: &[Value]) -> Vec<Value> {
+        use crate::vm::machine::{Op, Script};
+        let mut ops = vec![Op::Const(Value::Int(9))];
+        ops.extend(args.iter().rev().cloned().map(Op::Const));
+        ops.push(Op::Action {
+            command: GET_M2DA_STRING,
+            args: args.len() as u8,
+        });
+        ops.push(Op::Retn);
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut world = crate::world::World::default();
+        let mut machine = Machine::default();
+        let mut f = Functions::new(&mut world);
+        if let Some(host) = host {
+            f.data = Some(host);
+        }
+        machine.run(&script, &mut f).unwrap();
+        machine.stack().to_vec()
+    }
+
+    /// GetM2DAString run straight on a stack holding `stack` over [`OneCell`]: the command's answer and the stack it leaves.
+    fn get_m2da_string_raw(stack: &[Value]) -> (Result<(), String>, Vec<Value>) {
+        let host = OneCell::default();
+        let mut world = crate::world::World::default();
+        let mut machine = Machine::default();
+        for v in stack {
+            machine.push(v.clone());
+        }
+        let mut f = Functions::new(&mut world);
+        f.data = Some(&host);
+        let answer = f.game_function(&mut machine, GET_M2DA_STRING);
+        (answer, machine.stack().to_vec())
+    }
+
+    /// GETM2DASTRING 0x00653EF0 pops the table (0x00653F74), the column (0x00653FC9), the row (0x00653FDD), then for more
+    /// than 3 arguments the file name (0x00653FFB); a call of 3 (`CMP argc,3 / JLE` at 0x00653FE6) has the empty name and
+    /// still answers, the cell beneath kept.
+    #[test]
+    fn get_m2da_string_0x00653ef0_pops_the_file_name_only_for_more_than_three() {
+        let host = OneCell::default();
+        let three = get_m2da_string(Some(&host), &[Value::Int(5), text("Label"), Value::Int(2)]);
+        assert_eq!(three, [Value::Int(9), text("Ostagar")]);
+        let four = get_m2da_string(
+            Some(&host),
+            &[Value::Int(5), text("Label"), Value::Int(2), text("file")],
+        );
+        assert_eq!(four, [Value::Int(9), text("Ostagar")]);
+        assert_eq!(
+            *host.asked.borrow(),
+            [
+                (5, "Label".to_owned(), 2, String::new()),
+                (5, "Label".to_owned(), 2, "file".to_owned())
+            ]
+        );
+    }
+
+    /// 0x00653F7B, 0x00653FD0, 0x00653FE4: a pop that fails (an empty stack, an argument of the wrong type) ends the command
+    /// with an error (-641, 0x00653FB1) and pushes nothing.
+    #[test]
+    fn get_m2da_string_0x00653ef0_fails_and_pushes_nothing_where_a_pop_fails() {
+        let (answer, stack) = get_m2da_string_raw(&[]);
+        assert!(answer.is_err());
+        assert!(stack.is_empty(), "{stack:?}");
+        // The stack holds the file first (popped last), the table last (popped first).
+        let (answer, stack) = get_m2da_string_raw(&[text(""), Value::Int(2), Value::Int(7), Value::Int(5)]);
+        assert!(answer.is_err(), "a column that is no string");
+        assert!(!stack.contains(&text("Ostagar")), "{stack:?}");
+        let (answer, stack) = get_m2da_string_raw(&[text(""), Value::Float(2.0), text("Label"), Value::Int(5)]);
+        assert!(answer.is_err(), "a row that is no int");
+        assert!(!stack.contains(&text("Ostagar")), "{stack:?}");
+        let (answer, stack) = get_m2da_string_raw(&[Value::Int(0), Value::Int(2), text("Label"), Value::Int(5)]);
+        assert!(answer.is_err(), "a file name that is no string");
+        assert!(!stack.contains(&text("Ostagar")), "{stack:?}");
+    }
+
+    /// 0x0065401B: a table number other than -1 is the table asked (FindTable 0x004DF580 at 0x00654021); the file name goes
+    /// with it to the host, whose `FindTable` reads the number alone.
+    #[test]
+    fn get_m2da_string_0x00653ef0_finds_a_numbered_table_by_its_number() {
+        let host = OneCell::default();
+        let stack = get_m2da_string(
+            Some(&host),
+            &[Value::Int(5), text("Label"), Value::Int(2), text("named")],
+        );
+        assert_eq!(stack, [Value::Int(9), text("Ostagar")]);
+        assert_eq!(host.asked.borrow()[0].0, 5);
+    }
+
+    /// 0x00654019-0x00654032: table -1 is found by the file name popped (FindTableByName 0x004E0590).
+    #[test]
+    fn get_m2da_string_0x00653ef0_finds_table_minus_one_by_the_file_name() {
+        let host = OneCell::default();
+        let stack = get_m2da_string(
+            Some(&host),
+            &[Value::Int(-1), text("Label"), Value::Int(2), text("named")],
+        );
+        assert_eq!(stack, [Value::Int(9), text("Lothering")]);
+        assert_eq!(*host.asked.borrow(), [(-1, "Label".to_owned(), 2, "named".to_owned())]);
+    }
+
+    /// 0x00654088: the answer is the found table's string cell at the row's ID and the column (its getter, slot +0x20).
+    #[test]
+    fn get_m2da_string_0x00653ef0_pushes_the_cell_at_the_row_and_column() {
+        let host = OneCell::default();
+        let (answer, stack) = get_m2da_string_raw(&[text(""), Value::Int(2), text("Label"), Value::Int(5)]);
+        assert_eq!(answer, Ok(()));
+        assert_eq!(stack, [text("Ostagar")]);
+        let other_row = get_m2da_string(Some(&host), &[Value::Int(5), text("Label"), Value::Int(3)]);
+        assert_eq!(other_row, [Value::Int(9), text("")]);
+    }
+
+    /// 0x0065404E: the column is cut of spaces and tabs at its ends (`ECString::Trim` with 0x00ADEE0C), only there.
+    #[test]
+    fn get_m2da_string_0x00653ef0_trims_spaces_and_tabs_off_the_column() {
+        let host = OneCell::default();
+        let stack = get_m2da_string(Some(&host), &[Value::Int(5), text(" \tLabel\t "), Value::Int(2)]);
+        assert_eq!(stack, [Value::Int(9), text("Ostagar")]);
+        let inner = get_m2da_string(Some(&host), &[Value::Int(5), text(" La bel "), Value::Int(2)]);
+        assert_eq!(inner, [Value::Int(9), text("")]);
+        let newline = get_m2da_string(Some(&host), &[Value::Int(5), text("\nLabel"), Value::Int(2)]);
+        assert_eq!(newline, [Value::Int(9), text("")]);
+        let asked: Vec<String> = host.asked.borrow().iter().map(|a| a.1.clone()).collect();
+        assert_eq!(asked, ["Label", "La bel", "\nLabel"]);
+    }
+
+    /// 0x00654062: the column is lowered (`String::ToLowerAscii` 0x004C3970) into the hash (0x004C1150) the getter takes;
+    /// the host's column hash (`dl_gda_column_hash`) does the lowering, so the command hands the column on in its case.
+    #[test]
+    fn get_m2da_string_0x00653ef0_hands_the_column_to_the_hosts_hash_in_its_case() {
+        let host = OneCell::default();
+        get_m2da_string(Some(&host), &[Value::Int(5), text(" LaBeL"), Value::Int(2)]);
+        assert_eq!(host.asked.borrow()[0].1, "LaBeL");
+    }
+
+    /// 0x0065400F: with no rules loaded the lookup is skipped, not the push: the empty string.
+    #[test]
+    fn get_m2da_string_0x00653ef0_pushes_empty_with_no_tables() {
+        let stack = get_m2da_string(None, &[Value::Int(5), text("Label"), Value::Int(2)]);
+        assert_eq!(stack, [Value::Int(9), text("")]);
+    }
+
+    /// 0x0065403B: no such table, and no such cell (the result constructed empty at 0x00653F44), push the empty string.
+    #[test]
+    fn get_m2da_string_0x00653ef0_pushes_empty_for_no_table_or_cell() {
+        let host = OneCell::default();
+        let no_table = get_m2da_string(Some(&host), &[Value::Int(6), text("Label"), Value::Int(2)]);
+        assert_eq!(no_table, [Value::Int(9), text("")]);
+        let no_named = get_m2da_string(
+            Some(&host),
+            &[Value::Int(-1), text("Label"), Value::Int(2), text("other")],
+        );
+        assert_eq!(no_named, [Value::Int(9), text("")]);
+        let no_column = get_m2da_string(Some(&host), &[Value::Int(5), text("Name"), Value::Int(2)]);
+        assert_eq!(no_column, [Value::Int(9), text("")]);
+    }
+
+    /// 0x006540B7, 0x00654123: one string is pushed and the command answers success (0), the four arguments gone.
+    #[test]
+    fn get_m2da_string_0x00653ef0_pushes_one_string_and_succeeds() {
+        let (answer, stack) =
+            get_m2da_string_raw(&[Value::Int(1), text(""), Value::Int(2), text("Label"), Value::Int(5)]);
+        assert_eq!(answer, Ok(()));
+        assert_eq!(stack, [Value::Int(1), text("Ostagar")]);
+        let (answer, stack) = get_m2da_string_raw(&[text(""), Value::Int(2), text("Label"), Value::Int(6)]);
+        assert_eq!(answer, Ok(()));
+        assert_eq!(stack, [text("")]);
     }
 
     /// GetM2DAColumns run straight on a stack holding `stack`, with [`SevenColumns`] for tables where `tables`: the
