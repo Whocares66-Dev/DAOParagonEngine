@@ -207,6 +207,18 @@ impl Functions<'_> {
                 let e = self.pop_effect_or_null(m)?;
                 let i = m.pop_int()?;
                 let value = m.pop()?;
+                // SetEffectEngineValue (ScriptCommand::SetEffectEngineValue 0x00660650) pops the value typed
+                // (`StackPopInteger`, `StackPopFloat`, `StackPopObject`, 0x006606C7's table) before it tests the effect
+                // (0x00660752), so a value of another type fails the command for a null effect too (0xFFFFFD81).
+                let typed = match command {
+                    SET_EFFECT_ENGINE_INTEGER => matches!(value, Value::Int(_)),
+                    SET_EFFECT_ENGINE_FLOAT => matches!(value, Value::Float(_)),
+                    SET_EFFECT_ENGINE_OBJECT => matches!(value, Value::Object(_)),
+                    _ => true,
+                };
+                if !typed {
+                    return Err(format!("SetEffectEngine ({command}) given {value:?}"));
+                }
                 let Some(mut e) = e else {
                     m.push(null_effect());
                     return Ok(());
@@ -863,6 +875,215 @@ pub(crate) fn arity(command: u16) -> Option<u8> {
 
 #[cfg(test)]
 mod tests {
+
+    /// `ScriptCommand::SetEffectEngineValue` (0x00660650): SetEffectEngineInteger, Vector, Float and Object.
+    mod set_effect_engine_value {
+        use super::super::{EFFECT, null_effect};
+        use crate::Value::{Engine as E, Float as F, Int as I, Object as O};
+        use crate::math::Vec3;
+        use crate::script_commands::{
+            SET_EFFECT_ENGINE_FLOAT, SET_EFFECT_ENGINE_INTEGER, SET_EFFECT_ENGINE_OBJECT, SET_EFFECT_ENGINE_VECTOR,
+        };
+        use crate::test_support::{call, call_counted};
+        use crate::vm::functions::Functions;
+        use crate::vm::machine::{Machine, Op, Script};
+        use crate::{EffectData, Engine, EngineData, OBJECT_INVALID, Value, World};
+        use std::sync::Arc;
+
+        fn handle(w: &mut World, e: EffectData) -> Value {
+            let id = w.keep(EngineData::Effect(e));
+            E(Engine { kind: EFFECT, id })
+        }
+
+        fn read(w: &World, v: &Value) -> EffectData {
+            match v {
+                E(Engine { kind: EFFECT, id }) => match w.engine(*id) {
+                    Some(EngineData::Effect(e)) => e.clone(),
+                    other => panic!("{other:?}"),
+                },
+                other => panic!("{other:?}"),
+            }
+        }
+
+        /// The command run on `cells` (top first), or the error that stopped the script.
+        fn run(w: &mut World, command: u16, cells: &[Value], args: u8) -> Result<Vec<Value>, ()> {
+            let mut ops: Vec<Op> = cells.iter().rev().cloned().map(Op::Const).collect();
+            ops.push(Op::Action { command, args });
+            ops.push(Op::Retn);
+            let script = Arc::new(Script::assemble("test", ops));
+            let mut machine = Machine::default();
+            machine.caller = w.module();
+            machine
+                .run(&script, &mut Functions::new(w))
+                .map(|_| machine.stack().to_vec())
+                .map_err(|_| ())
+        }
+
+        /// 0x0066066F, 0x00660683, 0x006606C7: the effect, then the index, then the value of the command's type; the
+        /// effect pushed back, alone.
+        #[test]
+        fn seteffectenginevalue_0x00660650_pops_effect_index_then_value() {
+            let mut w = World::default();
+            let me = w.module();
+            let e = handle(&mut w, EffectData::default());
+            let out = call(&mut w, me, SET_EFFECT_ENGINE_INTEGER, &[e, I(1), I(42)]);
+            assert_eq!(out.len(), 1);
+            assert_eq!(read(&w, &out[0]).engine.ints, [0, 42]);
+            let e = handle(&mut w, EffectData::default());
+            let out = call_counted(
+                &mut w,
+                me,
+                SET_EFFECT_ENGINE_VECTOR,
+                &[e, I(0), F(3.0), F(2.0), F(1.0)],
+                3,
+            );
+            assert_eq!(out.len(), 1);
+            assert_eq!(read(&w, &out[0]).engine.vectors, [Vec3::new(1.0, 2.0, 3.0)]);
+        }
+
+        /// SetInteger at 0x00660776 on effect+0x54: the engine's int list, the script's left as it was.
+        #[test]
+        fn seteffectenginevalue_0x00660650_sets_the_engine_integer() {
+            let mut w = World::default();
+            let me = w.module();
+            let e = handle(
+                &mut w,
+                EffectData {
+                    ints: vec![5],
+                    ..EffectData::default()
+                },
+            );
+            let out = call(&mut w, me, SET_EFFECT_ENGINE_INTEGER, &[e, I(0), I(9)]);
+            let d = read(&w, &out[0]);
+            assert_eq!((d.engine.ints.as_slice(), d.ints.as_slice()), (&[9][..], &[5][..]));
+        }
+
+        /// SetFloat at 0x0066078A on effect+0x54: the engine's float list, the script's left as it was.
+        #[test]
+        fn seteffectenginevalue_0x00660650_sets_the_engine_float() {
+            let mut w = World::default();
+            let me = w.module();
+            let e = handle(
+                &mut w,
+                EffectData {
+                    floats: vec![5.0],
+                    ..EffectData::default()
+                },
+            );
+            let out = call(&mut w, me, SET_EFFECT_ENGINE_FLOAT, &[e, I(0), F(2.5)]);
+            let d = read(&w, &out[0]);
+            assert_eq!(
+                (d.engine.floats.as_slice(), d.floats.as_slice()),
+                (&[2.5][..], &[5.0][..])
+            );
+        }
+
+        /// SetObject at 0x0066079B on effect+0x54: the engine's object list, the script's left as it was.
+        #[test]
+        fn seteffectenginevalue_0x00660650_sets_the_engine_object() {
+            let mut w = World::default();
+            let me = w.module();
+            let e = handle(
+                &mut w,
+                EffectData {
+                    objects: vec![7],
+                    ..EffectData::default()
+                },
+            );
+            let out = call(&mut w, me, SET_EFFECT_ENGINE_OBJECT, &[e, I(0), O(33)]);
+            let d = read(&w, &out[0]);
+            assert_eq!(
+                (d.engine.objects.as_slice(), d.objects.as_slice()),
+                (&[33][..], &[7][..])
+            );
+        }
+
+        /// SetVector at 0x006607AC on effect+0x54: the engine's vector list, the script's left as it was.
+        #[test]
+        fn seteffectenginevalue_0x00660650_sets_the_engine_vector() {
+            let mut w = World::default();
+            let me = w.module();
+            let e = handle(
+                &mut w,
+                EffectData {
+                    vectors: vec![Vec3::new(9.0, 9.0, 9.0)],
+                    ..EffectData::default()
+                },
+            );
+            let out = call_counted(
+                &mut w,
+                me,
+                SET_EFFECT_ENGINE_VECTOR,
+                &[e, I(0), F(6.0), F(5.0), F(4.0)],
+                3,
+            );
+            let d = read(&w, &out[0]);
+            assert_eq!(d.engine.vectors, [Vec3::new(4.0, 5.0, 6.0)]);
+            assert_eq!(d.vectors, [Vec3::new(9.0, 9.0, 9.0)]);
+        }
+
+        /// SetSize(index + 1) (0x00A5AA28): past the end the list grows, the slots between the zero, earlier entries kept.
+        #[test]
+        fn seteffectenginevalue_0x00660650_grows_the_list_to_the_index() {
+            let mut w = World::default();
+            let me = w.module();
+            let e = handle(&mut w, EffectData::default());
+            let e = call(&mut w, me, SET_EFFECT_ENGINE_INTEGER, &[e, I(0), I(4)]).remove(0);
+            let e = call(&mut w, me, SET_EFFECT_ENGINE_INTEGER, &[e, I(3), I(8)]).remove(0);
+            assert_eq!(read(&w, &e).engine.ints, [4, 0, 0, 8]);
+            let e = call(&mut w, me, SET_EFFECT_ENGINE_OBJECT, &[e, I(2), O(5)]).remove(0);
+            assert_eq!(read(&w, &e).engine.objects, [OBJECT_INVALID, OBJECT_INVALID, 5]);
+            let e = call(&mut w, me, SET_EFFECT_ENGINE_FLOAT, &[e, I(1), F(1.5)]).remove(0);
+            assert_eq!(read(&w, &e).engine.floats, [0.0, 1.5]);
+        }
+
+        /// `JZ` at 0x00660754: a null effect has its index and value popped, nothing written, and the null pushed back
+        /// (0x006607BE).
+        #[test]
+        fn seteffectenginevalue_0x00660650_pushes_a_null_effect_back_unchanged() {
+            let mut w = World::default();
+            let me = w.module();
+            for (command, value) in [
+                (SET_EFFECT_ENGINE_INTEGER, I(1)),
+                (SET_EFFECT_ENGINE_FLOAT, F(1.0)),
+                (SET_EFFECT_ENGINE_OBJECT, O(1)),
+            ] {
+                assert_eq!(
+                    call(&mut w, me, command, &[null_effect(), I(0), value]),
+                    [null_effect()]
+                );
+            }
+            let out = call_counted(
+                &mut w,
+                me,
+                SET_EFFECT_ENGINE_VECTOR,
+                &[null_effect(), I(0), F(1.0), F(2.0), F(3.0)],
+                3,
+            );
+            assert_eq!(out, [null_effect()]);
+        }
+
+        /// 0x006606E2 and the like: a value not of the command's type fails its pop and the command, a null effect's
+        /// too, for the pops come before the effect is tested (0x00660752).
+        #[test]
+        fn seteffectenginevalue_0x00660650_fails_on_a_value_of_another_type() {
+            let mut w = World::default();
+            for (command, wrong) in [
+                (SET_EFFECT_ENGINE_INTEGER, F(1.0)),
+                (SET_EFFECT_ENGINE_FLOAT, I(1)),
+                (SET_EFFECT_ENGINE_OBJECT, I(1)),
+            ] {
+                let e = handle(&mut w, EffectData::default());
+                assert!(run(&mut w, command, &[e, I(0), wrong.clone()], 3).is_err(), "{command}");
+                assert!(
+                    run(&mut w, command, &[null_effect(), I(0), wrong], 3).is_err(),
+                    "{command} null"
+                );
+            }
+            let e = handle(&mut w, EffectData::default());
+            assert!(run(&mut w, SET_EFFECT_ENGINE_VECTOR, &[e, I(0), I(1), I(2), I(3)], 3).is_err());
+        }
+    }
 
     /// `CGameEffect::Prepare` (0x0065C760), as the `Engine_Apply*` commands run it.
     mod prepare {
