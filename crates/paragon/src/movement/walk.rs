@@ -1580,7 +1580,13 @@ fn walk(
                             walker.move_shares.push((node, share));
                         }
                     } else if player.is_playing_animation(node) && !fading(node, transitions.as_deref()) {
-                        player.stop(node);
+                        // The loop stopped as `StopLeafClips` (0x00A69AA0) does, its sounds let go (`StopClipGroup` 0x00A60740).
+                        match transitions.as_deref_mut() {
+                            Some(clips) => clips.stop_clip_group(&mut player, &[node]),
+                            None => {
+                                player.stop(node);
+                            }
+                        }
                     }
                 }
             }
@@ -1601,7 +1607,13 @@ fn walk(
                         walker.move_shares.push((node, share));
                     }
                 } else if player.is_playing_animation(node) && !fading(node, transitions.as_deref()) {
-                    player.stop(node);
+                    // The loop stopped as `StopLeafClips` (0x00A69AA0) does, its sounds let go (`StopClipGroup` 0x00A60740).
+                    match transitions.as_deref_mut() {
+                        Some(clips) => clips.stop_clip_group(&mut player, &[node]),
+                        None => {
+                            player.stop(node);
+                        }
+                    }
                 }
             }
             if let Some(set) = walker.strafe {

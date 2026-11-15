@@ -285,6 +285,20 @@ impl ClipSet {
         self.released.push(node);
     }
 
+    /// `AnimBase::StopClipGroup` (0x00A60740), which `MovementAnimController::StopLeafClips` (0x00A69AA0, slot 0x70) calls on the
+    /// movement loops: the clips are stopped on their tree together (the model's slot 0x44, the call at 0x00A6078E: each node
+    /// leaves the player), then the sounds each one's events kept are let go in the group's order (`ReleaseClipAttachments`
+    /// 0x00A603C0, the loop at 0x00A607A1), as [`release_attachments`](Self::release_attachments) does. The tree is the first
+    /// clip's (`FindTreeNameForClip` 0x00A5E730, 0x00A6077C); a node is a clip on the creature's graph, so it always has one.
+    pub fn stop_clip_group(&mut self, player: &mut AnimationPlayer, clips: &[AnimationNodeIndex]) {
+        for &node in clips {
+            player.stop(node);
+        }
+        for &node in clips {
+            self.release_attachments(node);
+        }
+    }
+
     /// The clips let go since the last call, whose attached sounds are to be released (`AnimBase::ReleaseClipAttachments`
     /// 0x00A603C0: each kept event stopped, with the 400 ms fade of `StopEvent` 0x005BE650).
     pub fn take_released(&mut self) -> Vec<AnimationNodeIndex> {
@@ -812,6 +826,70 @@ mod tests {
         assert!(!set.is_releasing(a));
         set.play(&mut player, ROW_B, b, Duration::from_secs(1)).repeat();
         assert!(set.is_releasing(a) && !set.is_releasing(b));
+    }
+
+    /// A player playing the nodes 1, 2 and 3, with nothing released yet.
+    fn three_playing() -> (ClipSet, AnimationPlayer, [AnimationNodeIndex; 3]) {
+        let nodes = [1, 2, 3].map(AnimationNodeIndex::new);
+        let mut player = AnimationPlayer::default();
+        for node in nodes {
+            player.start(node).repeat();
+        }
+        (ClipSet::new(), player, nodes)
+    }
+
+    /// `StopClipGroup` (0x00A60740): the tree's stop (slot 0x44, 0x00A6078E) gets the whole group, so every clip of it leaves
+    /// the player.
+    #[test]
+    fn stop_clip_group_0x00a60740_stops_every_clip_of_the_group() {
+        let (mut set, mut player, [a, b, _]) = three_playing();
+        set.stop_clip_group(&mut player, &[a, b]);
+        assert!(!player.is_playing_animation(a));
+        assert!(!player.is_playing_animation(b));
+    }
+
+    /// `StopClipGroup` (0x00A60740, the loop at 0x00A607A1): `ReleaseClipAttachments` (0x00A603C0) once for each clip, in the
+    /// group's order.
+    #[test]
+    fn stop_clip_group_0x00a60740_releases_each_clip_once_in_the_groups_order() {
+        let (mut set, mut player, [a, b, c]) = three_playing();
+        set.stop_clip_group(&mut player, &[c, a, b]);
+        assert_eq!(set.take_released(), [c, a, b]);
+        assert!(set.take_released().is_empty(), "each released once");
+    }
+
+    /// `StopClipGroup` (0x00A60740): only the group is stopped and released; a clip outside it plays on and keeps its sounds.
+    #[test]
+    fn stop_clip_group_0x00a60740_leaves_a_clip_outside_the_group() {
+        let (mut set, mut player, [a, b, c]) = three_playing();
+        set.stop_clip_group(&mut player, &[a, b]);
+        assert!(player.is_playing_animation(c));
+        assert!(!set.take_released().contains(&c));
+    }
+
+    /// `StopClipGroup` (0x00A60740): the stop (0x00A6078E) comes before the release loop (0x00A607A1), so when the sounds are
+    /// let go every clip of the group is already stopped, the last as well as the first.
+    #[test]
+    fn stop_clip_group_0x00a60740_stops_the_group_before_releasing_it() {
+        let (mut set, mut player, [a, b, _]) = three_playing();
+        set.stop_clip_group(&mut player, &[a, b]);
+        let released = set.take_released();
+        assert_eq!(released, [a, b]);
+        assert!(released.iter().all(|&n| !player.is_playing_animation(n)));
+    }
+
+    /// `StopClipGroup` on a single loop (as walk.rs stops a movement loop) adds to what a play already let go
+    /// (`SetWeight` 0x00A605E0): both are released, the play's first.
+    #[test]
+    fn stop_clip_group_0x00a60740_adds_to_the_clips_a_play_let_go() {
+        let (a, b) = nodes();
+        let c = AnimationNodeIndex::new(3);
+        let (mut set, mut player) = (ClipSet::new(), AnimationPlayer::default());
+        set.play(&mut player, ROW_A, a, Duration::ZERO).repeat();
+        set.play(&mut player, ROW_B, b, Duration::from_secs(1)).repeat();
+        player.start(c).repeat();
+        set.stop_clip_group(&mut player, &[c]);
+        assert_eq!(set.take_released(), [a, c]);
     }
 
     /// `AnimBase::SetWeight` (0x00A605E0, the jump at 0x00A60665): a clip let go while it has weight lets go its sounds; one already
