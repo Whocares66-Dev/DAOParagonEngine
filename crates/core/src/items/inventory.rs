@@ -945,10 +945,14 @@ impl Functions<'_> {
         if flags & NO_EVENTS != 0 || self.is_made(item) {
             return;
         }
-        // `CCCreature::OnItemRemoved` (0x006A2FA0) and the possessor's slot 7 for an add (0x006A2EE0, its OR of 2 into the
-        // flags at 0x006A2F32, which `RaiseInventoryAddedEvent` 0x00763100 tests at 0x00763123) switch the event off for a
-        // creature outside the party, or when there is no party.
-        if !crate::world::creature::raises_item_removed(self.world, owner) {
+        // `CCCreature::OnItemRemoved` (0x006A2FA0) and the possessor's slot 7 for an add (0x006A2EE0) switch the event off
+        // for a creature outside the party.
+        let told = if kind == EVENT_INVENTORY_REMOVED {
+            crate::world::creature::raises_item_removed(self.world, owner)
+        } else {
+            crate::world::creature::raises_item_added(self.world, owner)
+        };
+        if !told {
             return;
         }
         let now = flags & DELIVER_NOW != 0;

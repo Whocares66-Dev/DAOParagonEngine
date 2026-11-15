@@ -1326,13 +1326,23 @@ pub const MINIMAP_ALLY: i32 = 4;
 /// [`get_minimap_flags`]' bit for the controlled creature (0x006A4270).
 pub const MINIMAP_CONTROLLED: i32 = 8;
 
-/// Whether a holder's adding or removing an item tells the holder INVENTORY_ADDED or INVENTORY_REMOVED (the add's slot 7,
-/// `CCCreature::OnItemAdded` 0x006A2EE0, does the same as the removal's). `CCCreature::OnItemRemoved` (0x006A2FA0, the
+/// Whether a holder's removing an item tells the holder INVENTORY_REMOVED. `CCCreature::OnItemRemoved` (0x006A2FA0, the
 /// holder's override of `ItemPossessor::OnItemRemoved` 0x007633C0, which `ItemLocation::Remove` 0x007619E0 calls on the owner
-/// and which raises the event, 0x00763240) sets the item flag 0x2 (no inventory events) for the base call when the party
-/// exists and the creature is not in it: a creature outside the active party, a companion left at camp too, is told nothing
-/// of what leaves its equipment or pack. Any other holder (the party's pack, a placeable, a store) raises it as before.
+/// and which raises the event, 0x00763240) sets the item flag 0x2 (no inventory events) for the base call only when the
+/// party exists (`GetParty` 0x006A2CC0, the JZ at 0x006A2FD4) and the creature is not in it (`IsInParty` 0x00631830, the JNZ
+/// at 0x006A2FF2): a creature outside the active party, a companion left at camp too, is told nothing of what leaves its
+/// equipment or pack, while with no party every creature is told. Any other holder (the party's pack, a placeable, a store)
+/// raises it as before.
 pub(crate) fn raises_item_removed(world: &crate::world::World, holder: u32) -> bool {
+    !world.get(holder).is_some_and(|h| h.kind == ObjectType::Creature)
+        || crate::party::get_party(world).is_none()
+        || crate::party::in_party(world, holder)
+}
+
+/// Whether a holder's adding an item tells the holder INVENTORY_ADDED (the possessor's slot 7, `CCCreature::OnItemAdded`
+/// 0x006A2EE0, its OR of 2 into the flags at 0x006A2F32, which `RaiseInventoryAddedEvent` 0x00763100 tests at 0x00763123):
+/// a creature outside the party is told nothing; any other holder is told.
+pub(crate) fn raises_item_added(world: &crate::world::World, holder: u32) -> bool {
     !world.get(holder).is_some_and(|h| h.kind == ObjectType::Creature) || crate::party::in_party(world, holder)
 }
 
@@ -2177,6 +2187,76 @@ mod tests {
         assert!(super::raises_item_removed(&w, hero));
         assert!(!super::raises_item_removed(&w, stranger));
         assert!(super::raises_item_removed(&w, chest));
+    }
+
+    /// An item of no base, held by `holder` in its own list (not the party's pack).
+    fn held_item(w: &mut World, holder: u32) -> u32 {
+        let item = w.add(ObjectType::Item, "i", "i", crate::OBJECT_INVALID, Vec3::ZERO);
+        let mut data = crate::items::ItemData::of(&crate::items::ItemTemplate::default());
+        data.owner = holder;
+        w.get_mut(item).unwrap().item = Some(data);
+        w.get_mut(holder).unwrap().inventory.push(item);
+        item
+    }
+
+    /// Removes `item` from its holder and answers who was told INVENTORY_REMOVED of it.
+    fn told_of_removal(w: &mut World, item: u32) -> Vec<u32> {
+        crate::vm::functions::Functions::new(w).take_item(item);
+        w.pending_events()
+            .into_iter()
+            .filter(|(_, q)| q.event.kind == crate::items::EVENT_INVENTORY_REMOVED && q.event.objects == [item])
+            .map(|(to, _)| to)
+            .collect()
+    }
+
+    /// `CCCreature::OnItemRemoved` (0x006A2FA0): a party member is told INVENTORY_REMOVED. The JNZ at 0x006A2FF2 skips the
+    /// flag, and the base call (0x007633C0) raises the event.
+    #[test]
+    fn a_party_member_is_told_of_an_item_leaving_it() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let item = held_item(&mut w, hero);
+        assert!(!told_of_removal(&mut w, item).is_empty());
+    }
+
+    /// `CCCreature::OnItemRemoved` (0x006A2FA0): with no party (`GetParty` 0x006A2CC0 answering 0, the JZ at 0x006A2FD4), a
+    /// creature outside any party is still told: the flag 0x2 is not set.
+    #[test]
+    fn with_no_party_a_creature_is_told_of_a_removal() {
+        let mut w = World::default();
+        let party = w.party();
+        w.destroy(party);
+        let stranger = w.add(ObjectType::Creature, "s", "s", w.module(), Vec3::ZERO);
+        let item = held_item(&mut w, stranger);
+        assert_eq!(told_of_removal(&mut w, item), [stranger]);
+    }
+
+    /// `CCCreature::OnItemRemoved` (0x006A2FA0): with a party, a creature outside it is told nothing. The flag 0x2 is ORed in
+    /// at 0x006A2FFB, and `RaiseInventoryRemovedEvent` (0x00763240) checks it at 0x00763263.
+    #[test]
+    fn with_a_party_a_creature_outside_it_is_told_nothing() {
+        let mut w = World::default();
+        let stranger = w.add(ObjectType::Creature, "s", "s", w.module(), Vec3::ZERO);
+        let item = held_item(&mut w, stranger);
+        assert!(told_of_removal(&mut w, item).is_empty());
+    }
+
+    /// `CCCreature::OnItemRemoved` (0x006A2FA0) puts the flags back (0x006A301B): after a silenced removal the flags are
+    /// as before, and a placeable's removal and a party member's are still raised.
+    #[test]
+    fn a_silenced_removal_leaves_the_flags_as_they_were() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let stranger = w.add(ObjectType::Creature, "s", "s", w.module(), Vec3::ZERO);
+        let chest = w.add(ObjectType::Placeable, "p", "p", w.module(), Vec3::ZERO);
+        let flags = w.inventory_flags;
+        let silenced = held_item(&mut w, stranger);
+        assert!(told_of_removal(&mut w, silenced).is_empty());
+        assert_eq!(w.inventory_flags, flags);
+        let stored = held_item(&mut w, chest);
+        assert_eq!(told_of_removal(&mut w, stored), [chest]);
+        let worn = held_item(&mut w, hero);
+        assert!(!told_of_removal(&mut w, worn).is_empty());
     }
 
     /// `GetShownInRoom` (0x006A0E70), `IsWithinCameraRange` (0x006A3E80) and `ShouldShowInteractiveEffect` (0x006BA840).
