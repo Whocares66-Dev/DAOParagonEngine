@@ -1255,7 +1255,14 @@ impl Functions<'_> {
                 let kind = m.pop_int()?;
                 // A count of 0 or less is 1 (0x006716AB), and the ids are cut to it (0x00671845).
                 let count = m.pop_int()?.max(1) as usize; // StackPopInteger called at 0x0067169A
-                let sorted = area_by_x(self.world, l.area);
+                // The location's area found by `GetGameObjectById` (CALL 0x005D5840 at 0x0067170E): an id that names no game
+                // object (an empty location's OBJECT_INVALID) searches nothing, and the empty array is pushed (`JZ` at
+                // 0x00671715 to 0x00671828), though objects may carry that id as their area.
+                let sorted = if self.world.get(l.area).is_some() {
+                    area_by_x(self.world, l.area)
+                } else {
+                    Vec::new()
+                };
                 let world = &*self.world;
                 let found = crate::area_index::nearest_objects(
                     &sorted,
@@ -1271,7 +1278,7 @@ impl Functions<'_> {
                     |id| world.get(id).map(|o| o.position.x),
                 );
                 let found: Vec<Value> = found.into_iter().take(count).map(Value::Object).collect();
-                m.push(Value::Array(crate::combat::OBJECTS, found)); // StackPushArray called at 0x00671900
+                m.push(Value::Array(crate::combat::OBJECTS, found)); // StackPushArray called at 0x006718C4
             }
             RESET_REACTION => {
                 // ResetReaction (0x0065BBE0, reaction.md): SetReactionOverride's (471, any object,
@@ -6248,6 +6255,12 @@ mod tests {
             nearest_ids(call(&mut w, me, GET_NEAREST_OBJECT_BY_GROUP, &args)),
             [O(mid), O(far)]
         );
+        // 435's own argument is a tag string (0x0067163C), in the same place.
+        let args = [O(me), Value::String("mid".into()), I(creature), I(5), I(0), I(0), I(0)];
+        assert_eq!(
+            nearest_ids(call(&mut w, me, GET_NEAREST_OBJECT_BY_TAG, &args)),
+            [O(mid)]
+        );
         // Include-self, the last popped: the source comes first, at distance 0.
         let args = [O(me), I(creature), I(2), I(0), I(0), I(1)];
         assert_eq!(
@@ -6302,6 +6315,45 @@ mod tests {
         let me = w.add(ObjectType::Creature, "me", "", w.module(), Vec3::ZERO);
         w.add(ObjectType::Creature, "other", "", w.module(), Vec3::new(1.0, 0.0, 0.0));
         let got = call(&mut w, me, GET_NEAREST_OBJECT, &[O(me), I(-1), I(5), I(0), I(0), I(0)]);
+        assert_eq!(got, [Value::Array(0x43, vec![])]);
+    }
+
+    /// 434 pops a location (0x006715DC), then the type mask and the count, and searches the location's area from the
+    /// location's position (`CCArea::GetNearestObjectsToLocation` 0x00684DD0 at 0x00671731): the creatures of that area by
+    /// their distance from x 1.6, not the placeable there nor a creature of another area; the count floors at 1 and cuts.
+    #[test]
+    fn get_nearest_objects_to_location_searches_the_locations_area_from_its_position() {
+        let (mut w, area, me, [near, mid, far]) = nearest_scene();
+        let at = Vec3::new(1.6, 0.0, 0.0);
+        w.add(ObjectType::Placeable, "p", "", area, at);
+        let elsewhere = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
+        w.add(ObjectType::Creature, "other", "", elsewhere, at);
+        let creature = ObjectType::Creature.bit() as i32;
+        let mut to_location = |count: i32| {
+            let l = place(&mut w, area, at);
+            nearest_ids(call(
+                &mut w,
+                me,
+                crate::vm::commands::GET_NEAREST_OBJECT_TO_LOCATION,
+                &[l, I(creature), I(count)],
+            ))
+        };
+        assert_eq!(to_location(5), [O(mid), O(near), O(far), O(me)]);
+        assert_eq!(to_location(2), [O(mid), O(near)]);
+        assert_eq!(to_location(0), [O(mid)]);
+    }
+
+    /// 434 finds the location's area by `GetGameObjectById` (0x0067170E): an id that names no game object searches nothing
+    /// (`JZ` at 0x00671715), and the empty array is pushed, though objects carry that id as their area.
+    #[test]
+    fn get_nearest_objects_to_location_in_no_area_is_empty() {
+        let mut w = World::default();
+        let nowhere = crate::vm::value::OBJECT_INVALID;
+        let me = w.add(ObjectType::Creature, "me", "", nowhere, Vec3::ZERO);
+        w.add(ObjectType::Creature, "other", "", nowhere, Vec3::new(1.0, 0.0, 0.0));
+        let l = place(&mut w, nowhere, Vec3::new(0.5, 0.0, 0.0));
+        let command = crate::vm::commands::GET_NEAREST_OBJECT_TO_LOCATION;
+        let got = call(&mut w, me, command, &[l, I(-1), I(5)]);
         assert_eq!(got, [Value::Array(0x43, vec![])]);
     }
 
