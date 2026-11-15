@@ -3268,6 +3268,140 @@ mod set_location_area_tests {
     }
 }
 
+/// `ScriptCommand::SETLOCATIONPOSITION` (0x0065B580): the location popped (0x0065B5AD), then the vector (0x0065B5CD);
+/// the vector copied over the location's position (0x0065B5DA..0x0065B5DF) and the location pushed back (0x0065B5EF).
+#[cfg(test)]
+mod set_location_position_tests {
+    use crate::commands::{LOCATION as LOCATION_KIND, Location};
+    use crate::math::Vec3;
+    use crate::script_commands::SET_LOCATION_POSITION;
+    use crate::test_support::{call_counted, world};
+    use crate::vm::value::Engine;
+    use crate::world::EngineData;
+    use crate::{Functions, Machine, OBJECT_INVALID, ObjectType, Op, Script, Value, World};
+    use std::sync::Arc;
+
+    fn given(area: u32) -> Location {
+        Location {
+            area,
+            position: Vec3::new(1.0, 2.0, 3.0),
+            facing: 30.0,
+            orientation: Some(Vec3::new(0.0, 0.6, 0.8)),
+        }
+    }
+
+    fn handle(w: &mut World, l: Location) -> Value {
+        Value::Engine(Engine {
+            kind: LOCATION_KIND,
+            id: w.keep(EngineData::Location(l)),
+        })
+    }
+
+    /// SetLocationPosition(l, v) run by the hero: the location it pushes.
+    fn set_location_position(w: &mut World, l: Location, v: Vec3) -> Location {
+        let hero = w.hero();
+        let l = handle(w, l);
+        // The vector's cells, z on top (`pop_vector` takes z, y, x in turn).
+        let cells = [l, Value::Float(v.z), Value::Float(v.y), Value::Float(v.x)];
+        let out = call_counted(w, hero, SET_LOCATION_POSITION, &cells, 2);
+        match &out[..] {
+            [
+                Value::Engine(Engine {
+                    kind: LOCATION_KIND,
+                    id,
+                }),
+            ] => match w.engine(*id) {
+                Some(EngineData::Location(l)) => *l,
+                _ => panic!("handle {id} holds no location"),
+            },
+            s => panic!("{s:?}"),
+        }
+    }
+
+    /// 0x0065B5DA..0x0065B5DF: the position is the vector as given, with no normalizing or snapping, whatever it was.
+    #[test]
+    fn set_location_position_0x0065b580_takes_the_vector_as_given() {
+        let (mut w, area) = world();
+        for v in [Vec3::new(10.5, -20.25, 7.0), Vec3::ZERO, Vec3::new(-1e6, 1e-6, -3.5)] {
+            let l = set_location_position(&mut w, given(area), v);
+            assert_eq!(l.position, v, "{v:?}");
+        }
+    }
+
+    /// The copy writes the position alone (offsets 0..0xC) before the push at 0x0065B5EF: the area, the facing and the
+    /// orientation come back as given, an area that is none or no object's too.
+    #[test]
+    fn set_location_position_0x0065b580_keeps_area_facing_and_orientation() {
+        let (mut w, area) = world();
+        let other = w.add(ObjectType::Area, "other", "other", OBJECT_INVALID, Vec3::ZERO);
+        for l in [given(area), given(other), given(OBJECT_INVALID), Location::empty()] {
+            let v = Vec3::new(4.0, 5.0, 6.0);
+            let got = set_location_position(&mut w, l, v);
+            assert_eq!(got, Location { position: v, ..l });
+        }
+    }
+
+    /// SetLocationPosition over the cells given (the first popped first), above an int 5; the stack left, none where the
+    /// call fails.
+    fn over(w: &mut World, cells: Vec<Value>) -> Option<Vec<Value>> {
+        let mut ops = vec![Op::Const(Value::Int(5))];
+        ops.extend(cells.into_iter().rev().map(Op::Const));
+        ops.push(Op::Action {
+            command: SET_LOCATION_POSITION,
+            args: 2,
+        });
+        ops.push(Op::Retn);
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        machine.caller = w.hero();
+        let ran = machine.run(&script, &mut Functions::new(w));
+        ran.ok().map(|()| machine.stack().to_vec())
+    }
+
+    /// 0x0065B5AD then 0x0065B5CD: the location is popped first, then the vector, and one location is pushed with the
+    /// stack below left alone; the vector on top fails the location's pop and the call with it (0x0065B5B4).
+    #[test]
+    fn set_location_position_0x0065b580_pops_the_location_then_the_vector() {
+        let (mut w, area) = world();
+        let l = handle(&mut w, given(area));
+        let f = |x: f32| Value::Float(x);
+        let stack = over(&mut w, vec![l.clone(), f(3.0), f(2.0), f(9.0)]).unwrap();
+        match &stack[..] {
+            [
+                Value::Int(5),
+                Value::Engine(Engine {
+                    kind: LOCATION_KIND,
+                    id,
+                }),
+            ] => match w.engine(*id) {
+                Some(EngineData::Location(got)) => assert_eq!(got.position, Vec3::new(9.0, 2.0, 3.0)),
+                _ => panic!("handle {id} holds no location"),
+            },
+            s => panic!("{s:?}"),
+        }
+        assert!(over(&mut w, vec![f(3.0), f(2.0), f(9.0), l.clone()]).is_none());
+        // 0x0065B5D4: a vector's pop that fails fails the call.
+        assert!(over(&mut w, vec![l, Value::Int(1), f(2.0), f(9.0)]).is_none());
+    }
+
+    /// The location pushed is a copy (0x0065B5EF pushes the popped copy): the handle given still holds the old position.
+    #[test]
+    fn set_location_position_0x0065b580_leaves_the_location_given_unchanged() {
+        let (mut w, area) = world();
+        let hero = w.hero();
+        let l = handle(&mut w, given(area));
+        let cells = [l.clone(), Value::Float(70.0), Value::Float(60.0), Value::Float(50.0)];
+        call_counted(&mut w, hero, SET_LOCATION_POSITION, &cells, 2);
+        let Value::Engine(Engine { id, .. }) = l else {
+            unreachable!()
+        };
+        match w.engine(id) {
+            Some(EngineData::Location(old)) => assert_eq!(*old, given(area)),
+            _ => panic!("handle {id} holds no location"),
+        }
+    }
+}
+
 /// `ScriptCommand::GETLOCALLOCATION` (0x00656BC0): the object's own variable table (the module's +0x260, an area's +0x394, a
 /// CCObject's +0x2E0) asked for a location by name (`ForScript_GetLocalLocation` 0x00702FE0); no table, the null location.
 #[cfg(test)]
