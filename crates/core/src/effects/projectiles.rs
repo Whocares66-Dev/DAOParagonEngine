@@ -360,6 +360,11 @@ pub fn fly_projectiles(
             ),
             _ => Vec::new(),
         };
+        // The sweep raises the impact itself (0x007E900D), before `UpdateFlying` moves the projectile (`SetPosition`
+        // 0x007E94BA) and turns its model (0x007E95E0): the event's place and direction are those the step began with.
+        if !passed.is_empty() {
+            raise_impact(world, id, &passed);
+        }
         if let Some(o) = world.get_mut(id) {
             o.position = flying.at;
             if let Some(p) = o.projectile.as_mut() {
@@ -367,11 +372,9 @@ pub fn fly_projectiles(
                 p.hook = hook;
                 p.last = now;
                 p.landed = stop.is_some() || arrived;
+                // The ids struck join the hit list after the impact (0x007E9012..0x007E9087).
                 p.hits.extend(&passed);
             }
-        }
-        if !passed.is_empty() {
-            raise_impact(world, id, &passed);
         }
     }
 }
@@ -1284,111 +1287,167 @@ mod tests {
         assert!(impacts(&mut world).is_empty());
     }
 
-    /// The segments a sweep of (0, 0, 0) to `to` with `width` asks the host for.
-    fn rays_asked(to: Vec3, width: f32) -> Vec<(Vec3, Vec3)> {
-        let world = World::default();
+    /// A world with an area, a receiver of the impact and a launched projectile at the origin, of no target or caster, with
+    /// DynamicCollisions alone, flying at `point` at `speed` m/s with a model `width` wide: (world, projectile, receiver).
+    fn aimed_world(point: Vec3, speed: f32, width: f32) -> (World, u32, u32) {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let receiver = world.add(ObjectType::Creature, "r", "", area, Vec3::new(0.0, 50.0, 0.0));
+        let flight = Flight {
+            initial: speed,
+            min: speed,
+            top: speed,
+            ..sweeping(false, true, width)
+        };
+        let id = Functions::new(&mut world).add_projectile(3, area, Vec3::ZERO, |p| {
+            p.flight = Some(flight);
+            p.point = point;
+            p.event_target = receiver;
+            p.launched = true;
+        });
+        (world, id, receiver)
+    }
+
+    /// The segments the first step of a flight from (0, 0, 0) toward `point` at `speed` m/s (0.1 s: `speed` / 10 long), its
+    /// model `width` wide, asks the host's `RaycastObjectIds` for.
+    fn rays_asked(point: Vec3, speed: f32, width: f32) -> Vec<(Vec3, Vec3)> {
+        let (mut world, _, _) = aimed_world(point, speed, width);
+        launch(&mut world);
         let mut asked = Vec::new();
-        raycast_object_ids(
-            &mut |_, a, b, _| {
-                asked.push((a, b));
-                Vec::new()
-            },
-            &world,
-            Vec3::ZERO,
-            to,
-            width,
-            &[],
-            OBJECT_INVALID,
-            OBJECT_INVALID,
-        );
+        frame(&mut world, &mut |_, _, _| None, &mut |_, a, b, _| {
+            asked.push((a, b));
+            Vec::new()
+        });
         asked
     }
 
     /// 0x007E8C10: a width above the double 0.1 (0x00AE7D70, compared with the f32 widened at 0x007E8D7C) casts two side
-    /// rays; 0.1f32 is just above the double, so it casts them too. A width under it, or 0, casts the one ray.
+    /// rays; 0.1f32 is just above the double, so it casts them too. A width under it, 0 or a NaN casts the one ray.
     #[test]
     fn sweep_collision_0x007e8c10_side_rays_only_for_a_width_above_the_double_tenth() {
-        let to = Vec3::new(1.0, 0.0, 0.0);
-        assert_eq!(rays_asked(to, 0.5).len(), 3);
-        assert_eq!(rays_asked(to, 0.1).len(), 3);
-        assert_eq!(rays_asked(to, 0.099).len(), 1);
-        assert_eq!(rays_asked(to, 0.0).len(), 1);
-        assert_eq!(rays_asked(to, f32::NAN).len(), 1);
+        let point = Vec3::new(20.0, 0.0, 0.0);
+        assert_eq!(rays_asked(point, 10.0, 0.5).len(), 3);
+        assert_eq!(rays_asked(point, 10.0, 0.1).len(), 3);
+        assert_eq!(rays_asked(point, 10.0, 0.099).len(), 1);
+        assert_eq!(rays_asked(point, 10.0, 0.0).len(), 1);
+        assert_eq!(rays_asked(point, 10.0, f32::NAN).len(), 1);
     }
 
     /// 0x007E8C10: the side shift is normalize(normalize(step) x UnitZ) x width (0x007E8DA5..0x007E8DFB), added first and
     /// then taken off, the same to both ends: level and across the step.
     #[test]
     fn sweep_collision_0x007e8c10_side_rays_are_shifted_level_across_the_step() {
-        let to = Vec3::new(3.0, 4.0, 2.0);
-        let asked = rays_asked(to, 0.5);
-        // (dy, -dx, 0) made unit: (0.8, -0.6, 0), times 0.5.
+        let asked = rays_asked(Vec3::new(30.0, 40.0, 20.0), 10.0, 0.5);
+        assert_eq!(asked.len(), 3);
+        let (from, to) = asked[0];
+        assert!(near(from, Vec3::ZERO), "{asked:?}");
+        // The step runs along (3, 4, 2): (dy, -dx, 0) made unit is (0.8, -0.6, 0), times 0.5.
         let side = Vec3::new(0.4, -0.3, 0.0);
         assert!(near(asked[1].0, side) && near(asked[1].1, to + side), "{asked:?}");
         assert!(near(asked[2].0, -side) && near(asked[2].1, to - side), "{asked:?}");
     }
 
     /// 0x007E8C10: a step with no direction (`Vector3::Normalized` 0x00451A30 answers (1, 0, 0) at a squared length of
-    /// 1e-6 or less), or one straight up, whose cross with UnitZ has none, is shifted along (1, 0, 0).
+    /// 1e-6 or less), or one straight up, whose cross with UnitZ has none, is shifted along that (1, 0, 0) fallback.
     #[test]
     fn sweep_collision_0x007e8c10_a_step_without_a_level_direction_is_shifted_along_x() {
         // A vertical step: the cross is 0, normalized to (1, 0, 0).
-        let up = Vec3::new(0.0, 0.0, 2.0);
-        let asked = rays_asked(up, 0.5);
+        let asked = rays_asked(Vec3::new(0.0, 0.0, 20.0), 10.0, 0.5);
+        assert_eq!(asked.len(), 3);
         assert!(near(asked[1].0, Vec3::new(0.5, 0.0, 0.0)), "{asked:?}");
-        // A step too short: normalized to (1, 0, 0), whose cross with UnitZ is (0, -1, 0).
-        let short = Vec3::new(0.0, 0.0005, 0.0);
-        let asked = rays_asked(short, 0.5);
+        assert!(near(asked[2].0, Vec3::new(-0.5, 0.0, 0.0)), "{asked:?}");
+        // A step of half a millimetre along y: normalized to (1, 0, 0), whose cross with UnitZ is (0, -1, 0).
+        let asked = rays_asked(Vec3::new(0.0, 20.0, 0.0), 0.005, 0.5);
+        assert_eq!(asked.len(), 3);
         assert!(near(asked[1].0, Vec3::new(0.0, -0.5, 0.0)), "{asked:?}");
+        assert!(near(asked[2].0, Vec3::new(0.0, 0.5, 0.0)), "{asked:?}");
     }
 
     /// 0x007E8C10: the three rays' ids go into one list (`RaycastObjectIds` 0x00648FC0 appends one only where it is not
     /// held), in the order found.
     #[test]
     fn sweep_collision_0x007e8c10_merges_the_rays_ids_without_repeats_in_order() {
-        let world = World::default();
-        let mut answers = vec![vec![5, 6], vec![6, 7], vec![8, 5]].into_iter();
-        let found = raycast_object_ids(
-            &mut |_, _, _, _| answers.next().unwrap(),
-            &world,
-            Vec3::ZERO,
-            Vec3::new(1.0, 0.0, 0.0),
-            0.5,
-            &[],
-            OBJECT_INVALID,
-            OBJECT_INVALID,
-        );
-        assert_eq!(found, [5, 6, 7, 8]);
+        let (mut world, _, receiver) = aimed_world(Vec3::new(20.0, 0.0, 0.0), 10.0, 0.5);
+        launch(&mut world);
+        let mut answers = vec![vec![905, 906], vec![906, 907], vec![908, 905]].into_iter();
+        frame(&mut world, &mut |_, _, _| None, &mut |_, _, _, _| {
+            answers.next().expect("three rays")
+        });
+        assert_eq!(impacts(&mut world), [(receiver, vec![receiver, 905, 906, 907, 908])]);
     }
 
     /// 0x007E8C10: the hit list's ids (0x007E8F90..0x007E8FD7), the target +0x4C0 (0x007E8FE4) and the caster +0x4BC
     /// (0x007E8FF4) are taken out of the ids found.
     #[test]
     fn sweep_collision_0x007e8c10_drops_the_struck_the_target_and_the_caster() {
-        let world = World::default();
-        let found = raycast_object_ids(
-            &mut |_, _, _, _| vec![1, 2, 3, 4, 5],
-            &world,
-            Vec3::ZERO,
-            Vec3::new(1.0, 0.0, 0.0),
-            0.0,
-            &[2],
-            4,
-            5,
-        );
-        assert_eq!(found, [1, 3]);
+        let (mut world, id, receiver, target) = sweep_world(sweeping(false, true, 0.0), true);
+        let caster = flown_projectile(&world, id).1.owner;
+        world
+            .get_mut(id)
+            .and_then(|o| o.projectile.as_mut())
+            .expect("a projectile")
+            .hits = vec![902];
+        launch(&mut world);
+        frame(&mut world, &mut |_, _, _| None, &mut |_, _, _, _| {
+            vec![901, 902, target, caster, 903]
+        });
+        assert_eq!(impacts(&mut world), [(receiver, vec![receiver, 901, 903])]);
     }
 
-    /// 0x007E8C10: ids left raise the impact with them as its hit list (`RaiseImpact` 0x007E89F0 at 0x007E900D); none left,
-    /// none raised.
+    /// 0x007E8C10: ids left raise the impact with them as its hit list (`RaiseImpact` 0x007E89F0 at 0x007E900D).
     #[test]
-    fn sweep_collision_0x007e8c10_raises_the_impact_with_the_ids_left_and_none_without() {
+    fn sweep_collision_0x007e8c10_raises_the_impact_with_the_ids_left() {
         let (mut world, _, receiver, target) = sweep_world(sweeping(false, true, 0.0), false);
         launch(&mut world);
-        frame(&mut world, &mut |_, _, _| None, &mut |_, _, _, _| vec![target]);
-        assert!(impacts(&mut world).is_empty(), "the target alone is no hit");
         frame(&mut world, &mut |_, _, _| None, &mut |_, _, _, _| vec![target, 31, 32]);
         assert_eq!(impacts(&mut world), [(receiver, vec![receiver, 31, 32])]);
+    }
+
+    /// 0x007E8C10: with no ids left (the empty test at 0x007E8FFD, `JNZ` 0x007E9004) no impact is raised.
+    #[test]
+    fn sweep_collision_0x007e8c10_raises_no_impact_with_no_ids_left() {
+        let (mut world, id, _, target) = sweep_world(sweeping(false, true, 0.0), false);
+        launch(&mut world);
+        frame(&mut world, &mut |_, _, _| None, &mut |_, _, _, _| Vec::new());
+        frame(&mut world, &mut |_, _, _| None, &mut |_, _, _, _| vec![target]);
+        assert!(impacts(&mut world).is_empty());
+        assert!(flown_projectile(&world, id).1.hits.is_empty());
+    }
+
+    /// 0x007E8C10: the impact is raised inside the sweep (0x007E900D), before `UpdateFlying` moves the projectile
+    /// (`SetPosition` 0x007E94BA) or turns its model (0x007E95E0): its place is the step's old position and its direction
+    /// the heading the step began with.
+    #[test]
+    fn sweep_collision_0x007e8c10_raises_the_impact_from_where_the_step_began() {
+        let (mut world, id, _) = aimed_world(Vec3::new(20.0, 0.0, 0.0), 10.0, 0.0);
+        launch(&mut world);
+        frame(&mut world, &mut |_, _, _| None, &mut |_, _, _, _| Vec::new());
+        // Re-aimed across its path: this step runs from (1, 0, 0) to (1, 1, 0).
+        world
+            .get_mut(id)
+            .and_then(|o| o.projectile.as_mut())
+            .expect("a projectile")
+            .point = Vec3::new(1.0, 20.0, 0.0);
+        frame(&mut world, &mut |_, _, _| None, &mut |_, _, _, _| vec![31]);
+        assert!(near(flown_projectile(&world, id).0, Vec3::new(1.0, 1.0, 0.0)));
+        let (_, q) = world.next_due_to().expect("the impact");
+        assert_eq!(q.event.kind, ATTACK_IMPACT);
+        let place = q.event.locations[0].position;
+        let direction = q.event.locations[1].orientation.expect("a direction");
+        assert!(near(place, Vec3::new(1.0, 0.0, 0.0)), "{place:?}");
+        assert!(near(direction, Vec3::new(1.0, 0.0, 0.0)), "{direction:?}");
+    }
+
+    /// 0x007E8C10: the dynamic part never stops the flight (it answers 0 at 0x007E9092 whatever was struck): the projectile
+    /// flies its whole step on.
+    #[test]
+    fn sweep_collision_0x007e8c10_objects_passed_do_not_stop_the_flight() {
+        let (mut world, id, _, _) = sweep_world(sweeping(false, true, 0.0), false);
+        launch(&mut world);
+        frame(&mut world, &mut |_, _, _| None, &mut |_, _, _, _| vec![31, 32]);
+        let (at, p) = flown_projectile(&world, id);
+        assert!(!p.landed);
+        assert!(near(at, Vec3::new(1.0, 0.0, 0.0)), "{at:?}");
     }
 
     /// 0x007E8C10: the ids left join the hit list (0x007E9012..0x007E9087), so an object is struck once over the flight: the
