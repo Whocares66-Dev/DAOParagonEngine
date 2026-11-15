@@ -414,6 +414,24 @@ pub fn send_module_events(world: &mut World, from_save: bool) -> EventData {
     stage
 }
 
+/// The shared character stage's default area name, `Load::s_defaultCharStageName` (0x00C35E00).
+pub const DEFAULT_CHAR_STAGE_NAME: &str = "char_stage";
+/// The party picker's default table name, `g_partyPickerName` (0x00C35E1C).
+pub const DEFAULT_PARTY_PICKER_NAME: &str = "partypicker";
+
+/// `CCModule::Load` (0x00605430) after its MODULE_GETCHARSTAGE has run (0x006057DF): where the module's stage area name
+/// (+0x350, whose length +0x364 is tested) is still empty, as no SetPartyPickerStage gave it one, the area and the party
+/// picker's table (+0x36C) both take their defaults (0x006057F3, 0x00605803). A table given with an empty area is
+/// overwritten too; an area given keeps its table as it is. The stage (`SharedCharacterStage` 0x007072E0, module +0x388) is
+/// then built on the area's name, which Paragon reads where the stage is entered.
+pub fn default_char_stage_names(world: &mut World) {
+    let ui = &mut world.interface;
+    if ui.party_picker_area.is_empty() {
+        ui.party_picker_area = DEFAULT_CHAR_STAGE_NAME.into();
+        ui.party_picker_table = DEFAULT_PARTY_PICKER_NAME.into();
+    }
+}
+
 /// Whether the module's own load events are due as an area is shown: once, with the first area, and not while the start menu holds
 /// the module unloaded (the engine's pregame mode: New Game's `LoadModule` sends them).
 pub fn module_events_due(sent: bool, held: bool) -> bool {
@@ -732,6 +750,96 @@ mod tests {
         assert_eq!(
             (stage.kind, stage.creator, stage.target),
             (MODULE_GETCHARSTAGE, module, module)
+        );
+    }
+
+    /// `CCModule::Load` (0x00605430): MODULE_LOAD is queued (0x00605653) before MODULE_START (0x0060574D), each delivered to the
+    /// module with the module as its creator and target.
+    #[test]
+    fn module_load_0x00605430_queues_load_then_start_to_the_module() {
+        let mut world = World::default();
+        let module = world.module();
+        send_module_events(&mut world, false);
+        let mut got = Vec::new();
+        while let Some((to, q)) = world.next_due_to() {
+            got.push((to, q.event.kind, q.event.creator, q.event.target));
+        }
+        assert_eq!(
+            got,
+            [
+                (module, MODULE_LOAD, module, module),
+                (module, MODULE_START, module, module)
+            ]
+        );
+    }
+
+    /// `CCModule::Load` (0x00605430): a saved game's load (ReadFromSave true, 0x006056A4) with MODULE_LOAD switched off
+    /// (0x006055FE) queues nothing, and GETCHARSTAGE is still answered for the module (0x00605752 is reached either way).
+    #[test]
+    fn module_load_0x00605430_with_every_event_off_still_runs_getcharstage() {
+        let mut world = World::default();
+        let module = world.module();
+        let m = world.get_mut(module).unwrap();
+        m.disabled_events.insert(MODULE_LOAD);
+        m.disabled_events.insert(MODULE_START);
+        let stage = send_module_events(&mut world, false);
+        assert!(!world.has_queued(MODULE_LOAD));
+        assert!(!world.has_queued(MODULE_START));
+        assert_eq!(
+            (stage.kind, stage.creator, stage.target),
+            (MODULE_GETCHARSTAGE, module, module)
+        );
+        let mut world = World::default();
+        world.get_mut(module).unwrap().disabled_events.insert(MODULE_LOAD);
+        let stage = send_module_events(&mut world, true);
+        assert!(world.next_due_to().is_none());
+        assert_eq!(stage.kind, MODULE_GETCHARSTAGE);
+    }
+
+    /// `CCModule::Load` (0x00605430): a stage area left empty after GETCHARSTAGE (+0x364 == 0, 0x006057DF) takes the default
+    /// area and table (0x006057F3, 0x00605803), the table overwritten even where one was given.
+    #[test]
+    fn module_load_0x00605430_an_empty_stage_area_takes_both_defaults() {
+        let mut world = World::default();
+        world.interface.party_picker_area = String::new();
+        world.interface.party_picker_table = "my_table".into();
+        default_char_stage_names(&mut world);
+        assert_eq!(
+            (
+                world.interface.party_picker_area.as_str(),
+                world.interface.party_picker_table.as_str()
+            ),
+            (DEFAULT_CHAR_STAGE_NAME, DEFAULT_PARTY_PICKER_NAME)
+        );
+        world.interface.party_picker_table = String::new();
+        world.interface.party_picker_area = String::new();
+        default_char_stage_names(&mut world);
+        assert_eq!(world.interface.party_picker_table, DEFAULT_PARTY_PICKER_NAME);
+    }
+
+    /// `CCModule::Load` (0x00605430): a stage area given (0x006057E6 jumps past the defaults) keeps its name and its table,
+    /// an empty table included.
+    #[test]
+    fn module_load_0x00605430_a_given_stage_area_keeps_its_names() {
+        let mut world = World::default();
+        world.interface.party_picker_area = "my_stage".into();
+        world.interface.party_picker_table = "my_table".into();
+        default_char_stage_names(&mut world);
+        assert_eq!(
+            (
+                world.interface.party_picker_area.as_str(),
+                world.interface.party_picker_table.as_str()
+            ),
+            ("my_stage", "my_table")
+        );
+        world.interface.party_picker_table = String::new();
+        default_char_stage_names(&mut world);
+        assert_eq!(
+            (
+                world.interface.party_picker_area.as_str(),
+                world.interface.party_picker_table.as_str()
+            ),
+            ("my_stage", "")
         );
     }
 

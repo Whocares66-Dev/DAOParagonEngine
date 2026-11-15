@@ -227,7 +227,8 @@ pub struct ModuleLoaded {
 
 /// The module's load, as `CCModule::Load` (0x00605430) raises it: MODULE_LOAD (20) and, for a new game, MODULE_START (19),
 /// queued to the module ([`paragon_core::area_rules::send_module_events`]), then MODULE_GETCHARSTAGE (63) run at once on the
-/// module's script, as `RunEventScripts` (0x005FEB00) does it.
+/// module's script, as `RunEventScripts` (0x005FEB00) does it; a stage area it left empty takes the defaults
+/// ([`paragon_core::area_rules::default_char_stage_names`]).
 pub fn send_module_events(
     world: &mut paragon_core::World,
     from_save: bool,
@@ -240,6 +241,7 @@ pub fn send_module_events(
     crate::scripting::with_world_functions(world, install, cache, talks, |f| {
         f.run_event_script(module, stage); // CALL 0x005FEB00 at 0x0060576E
     });
+    paragon_core::area_rules::default_char_stage_names(world); // 0x006057DF
 }
 
 /// The box of every placed model's origin, in Bevy's space, for the camera.
