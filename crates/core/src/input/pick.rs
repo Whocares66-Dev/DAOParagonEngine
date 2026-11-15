@@ -187,8 +187,8 @@ mod tests {
         }
     }
 
-    /// With no object's group, static geometry 0x20 or a trigger's 0x8 is the ground, kind 1, at the point met; its
-    /// owner is not read.
+    /// With no object's group, static geometry 0x20 or a trigger's 0x8 is the ground, kind 1, at the point met; that
+    /// branch writes the kind alone (0x00648BA1), so the hit's +0x28 makes no difference to it.
     #[test]
     fn classify_hit_0x00648b70_static_geometry_or_a_trigger_is_the_ground() {
         let at = [1.0, 2.0, 3.0];
