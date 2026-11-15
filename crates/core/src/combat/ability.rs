@@ -446,7 +446,8 @@ pub fn usable(f: &mut Functions<'_>, caster: u32, ability: i32) -> Result<(), i3
 
 /// The checks of one use as the command's builder makes them (`Commands::UseAbilityStart` 0x00743F50), with the item it
 /// carries (`tag`, the command's string 0, and `given`, its object 1), before anything is queued:
-/// - the caster there and alive;
+/// - the caster there, alive (`ForScript_IsDead` 0x00695300, 0x00743FBC) and a creature (its slot 0x10 answering one,
+///   0x00743FCD: a placeable told to use an ability queues nothing);
 /// - the row's `AbilityType`, `TargetType` and `Range` read (0x0074401F, 0x0074403F, 0x0074405F), none refusing;
 /// - for an item ability (0x0074406E), the item: object 1, else found by the tag ([`item_for_use`], 0x00744085, 0x007440BB),
 ///   which must exist (0x0074413A);
@@ -464,6 +465,12 @@ pub fn check_use_why(
 ) -> Result<(AbilityRow, u32), (i32, String)> {
     if f.world.get(caster).is_none() || f.world.creature_dead(caster) {
         return Err((FAILED, "the caster is gone or dead".into()));
+    }
+    if f.world
+        .get(caster)
+        .is_some_and(|o| o.kind != crate::world::ObjectType::Creature)
+    {
+        return Err((FAILED, "the caster is not a creature".into()));
     }
     let row = f
         .data
@@ -4636,6 +4643,230 @@ mod abilities_tests {
         assert_eq!(approach_kind(2, true), SUBACTION_APPROACH_POINT);
         assert_eq!(turn_kind(false), SUBACTION_TURN_OBJECT);
         assert_eq!(turn_kind(true), SUBACTION_TURN_POINT);
+    }
+
+    /// A caster whose slot 0x10 answers no creature (0x00743FCD) queues nothing: a placeable told to use an ability is
+    /// refused before its row is read, though it is not dead and the ability's checks would pass.
+    #[test]
+    fn use_ability_start_0x00743f50_a_caster_that_is_not_a_creature_queues_nothing() {
+        let (mut w, area) = world();
+        let placeable = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        let c = creature(&mut w, area);
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&Rows);
+        assert!(check_use_why(&mut f, c, SPELL, "", OBJECT_INVALID).is_ok());
+        assert!(check_use_why(&mut f, placeable, SPELL, "", OBJECT_INVALID).is_err());
+    }
+
+    /// A dead caster (`ForScript_IsDead` 0x00695300: health not above 0, answered 1 at 0x00743FBC) queues nothing.
+    #[test]
+    fn use_ability_start_0x00743f50_a_dead_caster_queues_nothing() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area);
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&Rows);
+        assert!(check_use_why(&mut f, c, SPELL, "", OBJECT_INVALID).is_ok());
+        crate::test_support::set_health(f.world, c, 0.0);
+        assert!(check_use_why(&mut f, c, SPELL, "", OBJECT_INVALID).is_err());
+    }
+
+    /// The row's AbilityType, TargetType and Range must each be read (0x0074401F, 0x0074403F, 0x0074405F): any one missing
+    /// queues nothing, and the other columns are not asked for here.
+    #[test]
+    fn use_ability_start_0x00743f50_an_ability_without_its_three_columns_queues_nothing() {
+        struct Columns(Vec<&'static str>);
+        impl Data for Columns {
+            fn m2da_int(&self, _: i32, column: &str, _: i32, _: &str) -> Option<i32> {
+                self.0.contains(&column).then_some(1)
+            }
+            fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+                None
+            }
+            fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+                None
+            }
+        }
+        let all = ["AbilityType", "TargetType", "Range"];
+        assert!(AbilityRow::read(&Columns(all.to_vec()), 1).is_some());
+        for missing in all {
+            let some = all.iter().copied().filter(|c| *c != missing).collect();
+            assert!(AbilityRow::read(&Columns(some), 1).is_none(), "{missing}");
+        }
+        let (mut w, area) = world();
+        let c = creature(&mut w, area);
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&Rows);
+        assert!(check_use_why(&mut f, c, 999, "", OBJECT_INVALID).is_err(), "no row");
+    }
+
+    /// An item ability whose item is not found queues nothing: none of the ability in the backpack (0x007440BB), or an
+    /// object 1 that is no item (`GetItemById` null, 0x0074413A).
+    #[test]
+    fn use_ability_start_0x00743f50_an_item_ability_without_its_item_queues_nothing() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area);
+        w.get_mut(c).unwrap().abilities.add_ability(ITEM);
+        let other = creature(&mut w, area);
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&Rows);
+        assert!(
+            check_use_why(&mut f, c, ITEM, "", OBJECT_INVALID).is_err(),
+            "none in the backpack"
+        );
+        assert!(
+            check_use_why(&mut f, c, ITEM, "", other).is_err(),
+            "object 1 a creature"
+        );
+        let potion = item(f.world, c, 1, ITEM, "gen_im_potion", None);
+        f.world.destroy(potion);
+        assert!(check_use_why(&mut f, c, ITEM, "", potion).is_err(), "object 1 gone");
+    }
+
+    /// CanUseAbility (0x0071CE90) is asked with the item's own tag (item + 0xB8, 0x0074414B) for an item ability, whatever
+    /// the command's tag, and with none for another type (0x0074415F); its refusal queues nothing (0x0074416D).
+    #[test]
+    fn use_ability_start_0x00743f50_asks_can_use_ability_with_the_items_tag() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area);
+        w.get_mut(c).unwrap().abilities.add_ability(ITEM);
+        let potion = item(&mut w, c, 1, ITEM, "gen_im_potion", None);
+        w.get_mut(c).unwrap().inventory.push(potion);
+        let check = |w: &mut World, ability: i32, tag: &str| {
+            let mut f = Functions::new(w);
+            f.data = Some(&Rows);
+            check_use_why(&mut f, c, ability, tag, OBJECT_INVALID).map(|(_, i)| i)
+        };
+        cool(&mut w, c, ITEM, "");
+        assert_eq!(
+            check(&mut w, ITEM, ""),
+            Ok(potion),
+            "the empty tag's cooldown is not the item's"
+        );
+        cool(&mut w, c, ITEM, "gen_im_potion");
+        assert!(check(&mut w, ITEM, "").is_err(), "the item's tag cooldown refuses");
+        // Another type: no tag, so a cooldown under the command's tag is not looked at, the empty tag's is.
+        cool(&mut w, c, SPELL, "x");
+        assert!(check(&mut w, SPELL, "x").is_ok());
+        cool(&mut w, c, SPELL, "");
+        assert!(check(&mut w, SPELL, "x").is_err());
+    }
+
+    /// A target that fails `IsValidAbilityTarget` (0x00742E00) for the ability's TargetType queues nothing (0x007441F2): the
+    /// ground (no target) is valid only for a TargetType with the ground bit (0x20).
+    #[test]
+    fn use_ability_start_0x00743f50_an_invalid_target_queues_nothing() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area);
+        assert!(target_valid(&w, c, OBJECT_INVALID, 0x24));
+        assert!(!target_valid(&w, c, OBJECT_INVALID, 0x4));
+    }
+
+    /// The caster's attack target (combat data +4) is written with the target, none for the ground, unless the caster
+    /// targets itself (0x007441F8, 0x00744204), which keeps the old one.
+    #[test]
+    fn use_ability_start_0x00743f50_writes_the_attack_target_unless_on_itself() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area);
+        let t = creature(&mut w, area);
+        let attack_target = |w: &World| w.get(c).unwrap().creature.attack_target;
+        w.ability_target_written(c, t);
+        assert_eq!(attack_target(&w), Some(t));
+        w.ability_target_written(c, c);
+        assert_eq!(attack_target(&w), Some(t), "a use on itself keeps it");
+        w.ability_target_written(c, OBJECT_INVALID);
+        assert_eq!(attack_target(&w), None, "the ground writes none");
+    }
+
+    /// A use on the caster itself queues no approach and no turn (0x0074424A), whatever its effects.
+    #[test]
+    fn use_ability_start_0x00743f50_a_use_on_itself_neither_approaches_nor_turns() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area);
+        let none = UseMoves {
+            approach: false,
+            turn: false,
+        };
+        assert_eq!(use_moves(&w, Some(&Rows), c, c), none);
+        w.get_mut(c).unwrap().appearance = 5;
+        assert_eq!(use_moves(&w, Some(&Rows), c, c), none);
+    }
+
+    /// The reach of an approach for a Range other than 0: ranges.gda's PrimaryRange of the row, 0 where it is not read
+    /// (the 0 stored at 0x00744338), capped at 60 by `ClampReach60` (0x0069F330: 60 for 60 or more and for NaN); Range 0
+    /// has none, its approach being to melee reach or the point.
+    #[test]
+    fn use_ability_start_0x00743f50_the_reach_is_the_primary_range_capped_at_60() {
+        struct Ranges;
+        impl Data for Ranges {
+            fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+                None
+            }
+            fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
+                match (table, column, row) {
+                    (134, "PrimaryRange", 2) => Some(5.0),
+                    (134, "PrimaryRange", 3) => Some(70.0),
+                    (134, "PrimaryRange", 4) => Some(f32::NAN),
+                    _ => None,
+                }
+            }
+            fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+                None
+            }
+        }
+        let reach = |range: i32| {
+            AbilityRow {
+                range,
+                ..Default::default()
+            }
+            .reach(&Ranges)
+        };
+        assert_eq!(reach(0), None);
+        assert_eq!(reach(2), Some(5.0));
+        assert_eq!(reach(3), Some(crate::MAX_RANGE));
+        assert_eq!(reach(4), Some(crate::MAX_RANGE));
+        assert_eq!(reach(5), Some(0.0));
+    }
+
+    /// The turn is queued unless the effects' bit 2 is set (`TEST AL, 2` at 0x00744483), the approach's bit 1 not stopping
+    /// it; toward the ground point (40) or the object (39) by the target -1 (0x0074449C).
+    #[test]
+    fn use_ability_start_0x00743f50_the_turn_follows_its_own_flag_and_the_ground() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area);
+        let t = creature(&mut w, area);
+        w.get_mut(c).unwrap().appearance = 5;
+        assert!(
+            use_moves(&w, Some(&Rows), c, t).turn,
+            "a creature that may not move still turns"
+        );
+        w.get_mut(c).unwrap().appearance = 6;
+        assert!(!use_moves(&w, Some(&Rows), c, t).turn);
+        assert_eq!(turn_kind(true), SUBACTION_TURN_POINT);
+        assert_eq!(turn_kind(false), SUBACTION_TURN_OBJECT);
+    }
+
+    /// The conjure clip's speed (0x007446AE..0x007446D1): 1, unless the start clip is longer than the conjure, the loop clip
+    /// has no length and the conjure is above 0, when it is the start's length over the conjure's.
+    #[test]
+    fn use_ability_start_0x00743f50_the_conjure_clip_speed() {
+        assert!((conjure_speed(1.2, None, 0.6) - 2.0).abs() < 1e-6);
+        assert!(
+            (conjure_speed(1.2, Some(0.0), 0.6) - 2.0).abs() < 1e-6,
+            "a loop clip of no length"
+        );
+        assert_eq!(conjure_speed(1.2, Some(0.5), 0.6), 1.0, "a loop clip with a length");
+        assert_eq!(conjure_speed(1.2, None, 1.2), 1.0, "not longer");
+        assert_eq!(conjure_speed(1.2, None, 0.0), 1.0, "no conjure");
+    }
+
+    /// Sub-action 50's int 2 is `4 << AbilityType` (0x007447F8..0x00744804): a spell's is the spells' disable bit, type 0's
+    /// the combat bit.
+    #[test]
+    fn use_ability_start_0x00743f50_the_use_carries_the_types_disable_mask() {
+        assert_eq!(crate::disabled_mask(2), crate::FLAG_DISABLE_SPELLS);
+        assert_eq!(crate::disabled_mask(0), crate::FLAG_DISABLE_COMBAT);
+        assert_eq!(crate::disabled_mask(1), 4 << 1);
+        assert_eq!(crate::disabled_mask(4), 4 << 4);
     }
 
     /// A row whose ConjureAnim, Speed or ConjureVFX cannot be read (0x00744576, 0x00744596, 0x007445B6) queues no sub-action 50
