@@ -732,6 +732,69 @@ mod tests {
         assert_eq!(alerts.uber.len(), 1);
     }
 
+    /// `Notifications::RemoveByType` 0x00628970: with no alert of the type (FindByType -1, the JZ at 0x00628983) nothing is
+    /// removed and nothing notified.
+    #[test]
+    fn remove_by_type_0x00628970_without_the_type_does_nothing() {
+        let mut alerts = Alerts::default();
+        alerts.list.push(AlertView::of(ALERT_MONEY));
+        alerts.list.push(AlertView::of(ALERT_CODEX));
+        let before = alerts.list.clone();
+        alerts.hide(ALERT_QUEST);
+        assert_eq!(alerts.list, before);
+        assert_eq!((alerts.notified, alerts.uber_notified), (0, 0));
+    }
+
+    /// `Notifications::RemoveByType` 0x00628970 (RemoveAt at 0x006289C6): only the first of the type goes; the later one of
+    /// the type and the others stay, in order.
+    #[test]
+    fn remove_by_type_0x00628970_takes_only_the_first_of_the_type() {
+        let mut alerts = Alerts::default();
+        alerts.list.push(AlertView::of(ALERT_MONEY));
+        alerts.list.push(AlertView {
+            quest_resref: "a".into(),
+            ..AlertView::of(ALERT_QUEST)
+        });
+        alerts.list.push(AlertView::of(ALERT_CODEX));
+        alerts.list.push(AlertView {
+            quest_resref: "b".into(),
+            ..AlertView::of(ALERT_QUEST)
+        });
+        alerts.hide(ALERT_QUEST);
+        let kinds: Vec<i32> = alerts.list.iter().map(|a| a.kind).collect();
+        assert_eq!(kinds, [ALERT_MONEY, ALERT_CODEX, ALERT_QUEST]);
+        assert_eq!(alerts.list[2].quest_resref, "b");
+    }
+
+    /// `Notifications::RemoveByType` 0x00628970: a removal notifies `Alerts` once (slot +0x24, 0x006289D2); `UberAlerts`
+    /// is neither touched nor notified.
+    #[test]
+    fn remove_by_type_0x00628970_notifies_alerts_once_and_leaves_the_banners() {
+        let mut alerts = Alerts::default();
+        alerts.list.push(AlertView::of(ALERT_QUEST));
+        alerts.uber_codex_alert("cod_a", "Ants");
+        let uber_before = alerts.uber_notified;
+        alerts.hide(ALERT_QUEST);
+        assert!(alerts.list.is_empty());
+        assert_eq!(alerts.notified, 1);
+        assert_eq!(alerts.uber_notified, uber_before);
+        assert_eq!(alerts.uber.len(), 1);
+    }
+
+    /// `Notifications::SetLevelUp` 0x00629770 calls `RemoveByType(4)` once its last creature is cleared: the level-up
+    /// alert goes, the list notified once, the other alerts left.
+    #[test]
+    fn remove_by_type_0x00628970_from_set_level_up_takes_the_level_up_alert() {
+        let mut alerts = Alerts::default();
+        alerts.list.push(AlertView::of(ALERT_MONEY));
+        alerts.set_level_up(7, true);
+        let notified = alerts.notified;
+        alerts.set_level_up(7, false);
+        assert_eq!(alerts.list.len(), 1);
+        assert_eq!(alerts.list[0].kind, ALERT_MONEY);
+        assert_eq!(alerts.notified, notified + 1);
+    }
+
     /// `AddJournalAlert` 0x00629CED: the fourth argument is written to `WasUber` (+0x170) on every call. `HideUberAlert`'s
     /// 1 is cleared again by `SetPlotFlag`'s 0 (0x007600A0).
     #[test]
