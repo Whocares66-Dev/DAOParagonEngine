@@ -83,7 +83,8 @@ pub struct AbilityRow {
     /// (0x00744576, 0x00744596, 0x007445B6), its approach and turn left to run and the command to end after them.
     pub conjure_unread: bool,
     /// Flag 7 of the approach to within its reach (sub-action 15; the builder 0x00743F50 at 0x00744387..0x00744406): the
-    /// row's own `Projectile` is not 0, 0 where it is not read, so the approach asks a line of sight. It is the row's as
+    /// row's own `Projectile` is not 0, over the 0 stored at 0x0074437F which `CRules::GetInt` leaves where the row has no
+    /// such cell, so the approach asks a line of sight. It is the row's as
     /// read, whatever projectile the use then flies (`projectile` is the weapon's for an archer's shot).
     pub approach_sight: bool,
 }
@@ -4804,7 +4805,7 @@ mod abilities_tests {
         assert_eq!(use_moves(&w, Some(&Rows), c, c), none);
     }
 
-    /// The reach of an approach for a Range other than 0: ranges.gda's PrimaryRange of the row, 0 where it is not read
+    /// The reach of an approach for a Range other than 0: ranges.gda's PrimaryRange of the row, 0 for a row with no such cell
     /// (the 0 stored at 0x00744338), capped at 60 by `ClampReach60` (0x0069F330: 60 for 60 or more and for NaN); Range 0
     /// has none, its approach being to melee reach or the point.
     #[test]
@@ -4938,7 +4939,7 @@ mod abilities_tests {
         assert!(sight(Some(7)));
         assert!(sight(Some(-1)), "any value but 0");
         assert!(!sight(Some(0)));
-        assert!(!sight(None), "not read: the 0 stored at 0x0074437F stands");
+        assert!(!sight(None), "no such cell: the 0 stored at 0x0074437F stands");
     }
 
     /// The ranged approach's flag 13 (0x00744433..0x00744440) is TargetType's bit 6 alone, and only sub-action 15 is given
