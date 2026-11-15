@@ -881,6 +881,51 @@ mod tests {
         assert_eq!(r.encode_utf16().count(), 4);
     }
 
+    /// StringLowerCase run as a script runs it (COMMAND_STRINGLOWERCASE 0x0064FF30, its rule 0x004C3A50).
+    fn lower(s_: &str) -> Value {
+        match &run(vec![
+            s(s_),
+            Op::Action {
+                command: STRING_LOWER_CASE,
+                args: 1,
+            },
+            Op::Retn,
+        ])[..]
+        {
+            [v] => v.clone(),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// Each of 'A'..'Z' (0x41..0x5A, the test at 0x004C3AA3) gains 0x20: its lower-case letter.
+    #[test]
+    fn lower_case_lowers_each_ascii_upper_case_letter() {
+        assert_eq!(lower("ABCDEFGHIJKLMNOPQRSTUVWXYZ"), text("abcdefghijklmnopqrstuvwxyz"));
+        assert_eq!(lower("AbC"), text("abc"));
+    }
+
+    /// Every unit outside 'A'..'Z' is copied as it is, the neighbours of the range ('@' and '[') too.
+    #[test]
+    fn lower_case_copies_every_other_ascii_unit() {
+        assert_eq!(lower("@[az09 _-!`~"), text("@[az09 _-!`~"));
+    }
+
+    /// No locale: a letter outside ASCII keeps its case, and a character outside the Basic Multilingual Plane is copied.
+    #[test]
+    fn lower_case_leaves_non_ascii_letters() {
+        assert_eq!(lower("\u{c9}\u{391}\u{1F600}A"), text("\u{c9}\u{391}\u{1F600}a"));
+    }
+
+    /// The result is the source's length: the empty string gives the empty string.
+    #[test]
+    fn lower_case_keeps_the_length() {
+        assert_eq!(lower(""), text(""));
+        let Value::String(r) = lower("A\u{1F600}B") else {
+            panic!()
+        };
+        assert_eq!(r.encode_utf16().count(), 4);
+    }
+
     #[test]
     fn case_changes_only_ascii_letters() {
         // 0x004C38E0: 'a' to 'z' only, whatever the locale.
