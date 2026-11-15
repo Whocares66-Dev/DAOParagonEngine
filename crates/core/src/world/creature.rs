@@ -5620,6 +5620,76 @@ mod tests {
         assert_eq!(w.combat_changes, [(c, 1)]);
     }
 
+    /// SetCombatState (0x0065DD60) hands the int to `CCCreature::SetCombatState` (CALL 0x006AE0A0 at 0x0065DDBF) as given:
+    /// GetCombatState answers it raw.
+    #[test]
+    fn set_combat_state_0x0065dd60_stores_the_int_raw() {
+        use crate::script_commands::{GET_COMBAT_STATE, SET_COMBAT_STATE};
+        let mut w = World::default();
+        let hero = w.hero();
+        let c = creature_elsewhere(&mut w);
+        for v in [5, -3, 1, 0] {
+            call(&mut w, hero, SET_COMBAT_STATE, &[O(c), I(v)]);
+            assert_eq!(call(&mut w, hero, GET_COMBAT_STATE, &[O(c)]), [I(v)]);
+        }
+    }
+
+    /// SetCombatState (0x0065DD60): GetCreatureById (CALL 0x005D58C0) answers null for a placeable or an area, and the `JZ`
+    /// at 0x0065DDB6 skips the call: nothing stored, no enter or leave, the AI level left as it is.
+    #[test]
+    fn set_combat_state_0x0065dd60_runs_nothing_for_a_non_creature() {
+        use crate::script_commands::SET_COMBAT_STATE;
+        let mut w = World::default();
+        let hero = w.hero();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        w.get_mut(p).unwrap().state.insert("ai_level", 3);
+        call(&mut w, hero, SET_COMBAT_STATE, &[O(p), I(1)]);
+        call(&mut w, hero, SET_COMBAT_STATE, &[O(area), I(1)]);
+        let x = w.get(p).unwrap();
+        assert!(!x.state.contains_key("combat_state"));
+        assert_eq!(x.state.get("ai_level"), Some(&3));
+        assert!(w.get(area).is_some_and(|a| !a.state.contains_key("combat_state")));
+        assert!(w.combat_changes.is_empty());
+    }
+
+    /// SetCombatState (0x0065DD60): an id naming nothing is no creature (`JZ` at 0x0065DDB6): nothing changes.
+    #[test]
+    fn set_combat_state_0x0065dd60_changes_nothing_for_no_object() {
+        use crate::script_commands::SET_COMBAT_STATE;
+        let mut w = World::default();
+        let hero = w.hero();
+        let gone = creature_elsewhere(&mut w);
+        w.destroy(gone);
+        assert!(call(&mut w, hero, SET_COMBAT_STATE, &[O(gone), I(1)]).is_empty());
+        assert!(w.combat_changes.is_empty());
+    }
+
+    /// SetCombatState (0x0065DD60) through `CCCreature::SetCombatState` (0x006AE0A0): each change runs the enter for a 1 and
+    /// the leave for any other value, in order; the value held runs neither (`JZ` at 0x006AE0B0).
+    #[test]
+    fn set_combat_state_0x0065dd60_enters_or_leaves_at_each_change() {
+        use crate::script_commands::SET_COMBAT_STATE;
+        let mut w = World::default();
+        let hero = w.hero();
+        let c = creature_elsewhere(&mut w);
+        for v in [1, 1, 2, 2, 0] {
+            call(&mut w, hero, SET_COMBAT_STATE, &[O(c), I(v)]);
+        }
+        assert_eq!(w.combat_changes, [(c, 1), (c, 2), (c, 0)]);
+    }
+
+    /// SetCombatState (0x0065DD60) pops the object, then the int, and pushes nothing (returns 0 at 0x0065DDC4).
+    #[test]
+    fn set_combat_state_0x0065dd60_pushes_nothing() {
+        use crate::script_commands::{GET_COMBAT_STATE, SET_COMBAT_STATE};
+        let mut w = World::default();
+        let hero = w.hero();
+        let c = creature_elsewhere(&mut w);
+        assert!(call(&mut w, hero, SET_COMBAT_STATE, &[O(c), I(1)]).is_empty());
+        assert_eq!(call(&mut w, hero, GET_COMBAT_STATE, &[O(c)]), [I(1)]);
+    }
+
     /// `GetCreatureTreasureCategory` (0x0065F430, command 315): a non-creature answers 0 (0x0065F464).
     #[test]
     fn get_creature_treasure_category_0x0065f430_answers_0_for_a_non_creature() {
