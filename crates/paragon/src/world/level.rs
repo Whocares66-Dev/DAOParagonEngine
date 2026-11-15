@@ -6684,28 +6684,32 @@ pub fn spawn_area(
             made_clips: Vec::new(),
         };
 
-        let made = make_area_contents(
-            &mut world,
-            &install,
-            &mut script_cache,
-            area,
-            area_object,
-            &creature_looks,
-            Some(&mut d),
-        );
-        info!(
-            "area {}: {} placeables and {} creatures placed, {} meshes",
-            area.tag, made.placeables, made.creatures, made.drawn
-        );
-        // The area's script triggers and their outlines, which a creature's regions are sought among (aoe.rs `regions_at`).
-        world.0.triggers = made.outlines.clone();
-        keep_area(&mut fixtures, &mut kept, area_object, area.clone(), made, Vec::new());
-        // The rest of the list: every area of it not built yet, its objects made and none drawn (`CSAreaList::LoadAreas`
-        // 0x006FABB0, the swap's step 9), their waiting objects added with their SPAWNs before the area's load events
-        // (step 0xB, `IsAnyObjectLoading` 0x006C6EE0 for every area of the list).
+        // The list's areas, each loaded in its entry's turn (`CSAreaList::LoadAreas` 0x006FABB0, the swap's step 9): the one
+        // shown drawn, the others' objects made and none drawn, their waiting objects added with their SPAWNs before the
+        // area's load events (step 0xB, `IsAnyObjectLoading` 0x006C6EE0 for every area of the list).
         let detail = world.0.interface.graphics_detail_level;
-        let to_build = paragon_core::transition::areas_to_build(&world.0); // CALL 0x006C8D5F
+        let to_build = paragon_core::transition::areas_to_build(&world.0, area_object); // CALL 0x006C8D5F
         for tag in to_build {
+            if paragon_core::transition::area_named(&world.0, &tag) == Some(area_object) {
+                let made = make_area_contents(
+                    &mut world,
+                    &install,
+                    &mut script_cache,
+                    area,
+                    area_object,
+                    &creature_looks,
+                    Some(&mut d),
+                );
+                info!(
+                    "area {}: {} placeables and {} creatures placed, {} meshes",
+                    area.tag, made.placeables, made.creatures, made.drawn
+                );
+                // The area's script triggers and their outlines, which a creature's regions are sought among (aoe.rs
+                // `regions_at`).
+                world.0.triggers = made.outlines.clone();
+                keep_area(&mut fixtures, &mut kept, area_object, area.clone(), made, Vec::new());
+                continue;
+            }
             let mut other = match crate::world::area::Area::read(&install.0, &tag) {
                 Ok(other) => other,
                 Err(e) => {
@@ -6836,13 +6840,14 @@ struct MadeObjects {
 }
 
 /// The area as an object of the script world (`CCArea::CCArea`, made by `CSAreaList::LoadAreas` 0x006FABB0 under the id the save
-/// tree's struct holds, else a new one): its file's whole VarTable (AREA_PARTY_CAMP, PARTY_PICKER_ENABLED, ...), then what the
-/// save tree kept of it over those.
+/// tree's struct holds, else the one its entry of the list holds, else a new one: core's `area_id_asked`): its file's whole
+/// VarTable (AREA_PARTY_CAMP, PARTY_PICKER_ENABLED, ...), then what the save tree kept of it over those.
 fn make_area_object(world: &mut paragon_core::World, area: &crate::world::area::Area) -> u32 {
     let now = world.now;
+    let asked = paragon_core::transition::area_id_asked(world, &area.tag, area.saved_id); // 0x006FAC4F, 0x006FACD1
     let id = paragon_core::area_rules::add_area_object(
         world,
-        area.saved_id,
+        asked,
         &area.tag,
         &area.script,
         area.declared_locals(),
