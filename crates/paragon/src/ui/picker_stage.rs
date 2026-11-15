@@ -116,8 +116,8 @@ impl Plugin for PickerStagePlugin {
     }
 }
 
-/// A row of the `partypicker` table (158) for a creature (0x00767830): the row whose Tag is the creature's tag, else the
-/// first row's (the player's: the loop leaves its index 0 where nothing matched).
+/// A row of the `partypicker` table (158) for a creature: the row whose Tag is the creature's tag, else the first row's (the
+/// player's). Its animations and sounds are put over by [`entry_row`] (`ReadEntryRows` 0x00767830, the module's table).
 #[derive(Clone, Debug, Default)]
 struct Row {
     /// BlendTree: the `pp_<name>.anb` holding animations 673 to 676 (none for the player's row).
@@ -135,6 +135,24 @@ struct Row {
     /// VFX: the entry's effect row (+0x2C; only Morrigan's 3042 and Wynne's 3043, the crust rows `fxc_mor_gui_c` and
     /// `fxc_wyn_gui_c`), 0 for none.
     vfx: i32,
+}
+
+/// An entry's AddAnimation, RemoveAnimation, AddSound and RemoveSound as `ReadEntryRows` (0x00767830, core's
+/// `read_entry_rows`) reads them: from the module's picker table (`table`, found by name), its rows by index; none where
+/// there is no such table (0x007678DE: the entry is left as it is).
+fn entry_row(
+    install: &daolib_sys::Index,
+    table: &str,
+    tag: Option<&str>,
+) -> Option<paragon_core::panels::party::EntryRow> {
+    let worksheet = crate::scripting::install_data::worksheet_named(install, table)?;
+    let ids = install.worksheet_rows(worksheet).unwrap_or_default();
+    let cell = |index: usize, column: u32| install.worksheet_cell_hashed(worksheet, *ids.get(index)?, column).ok();
+    let tags = (0..ids.len())
+        .map(|i| cell(i, paragon_core::panels::party::ENTRY_TAG_COLUMN).and_then(|c| c.text().map(str::to_owned)));
+    Some(paragon_core::panels::party::read_entry_rows(tag, tags, |i, column| {
+        cell(i, column).and_then(|c| c.number()).map(|n| n as i32)
+    }))
 }
 
 fn row(install: &daolib_sys::Index, tag: &str) -> Row {
@@ -563,7 +581,15 @@ fn animate(
             continue;
         };
         let Some(object) = world.0.get(*id) else { continue };
-        let row = row(&install.0, &object.tag);
+        let mut row = row(&install.0, &object.tag);
+        // The poses' animations and sounds: `ReadEntryRows` (0x00767830), the creature's tag as it is in the module's table.
+        let tag = (object.kind == paragon_core::ObjectType::Creature).then_some(object.tag.as_str());
+        if let Some(read) = entry_row(&install.0, &world.0.interface.party_picker_table, tag) {
+            row.add_animation = read.add_animation;
+            row.remove_animation = read.remove_animation;
+            row.add_sound = read.add_sound;
+            row.remove_sound = read.remove_sound;
+        }
         let mut handles = Vec::new();
         let mut rows = Vec::new();
         let mut events8: Vec<Vec<f32>> = Vec::new();

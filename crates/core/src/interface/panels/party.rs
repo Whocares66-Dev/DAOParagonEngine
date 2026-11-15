@@ -113,6 +113,59 @@ pub fn set_stage_camera(rig: &mut Rig, hero: Option<(Vec3, Vec3)>, aspect: Optio
     );
 }
 
+/// The picker table's Tag column, by its hash: the 0x88578372 pushed at 0x007679BA for the row's string (slot +0x40).
+pub const ENTRY_TAG_COLUMN: u32 = 0x8857_8372;
+/// The picker table's AddAnimation column (0xA1A48550, pushed at 0x007679F4), read into the entry's +0x14.
+pub const ENTRY_ADD_ANIMATION_COLUMN: u32 = 0xA1A4_8550;
+/// The RemoveAnimation column (0xFCA8F41D, pushed at 0x00767A0F), read into the entry's +0x18.
+pub const ENTRY_REMOVE_ANIMATION_COLUMN: u32 = 0xFCA8_F41D;
+/// The AddSound column (0x50853E6B, pushed at 0x00767A2A), read into the entry's +0x1C.
+pub const ENTRY_ADD_SOUND_COLUMN: u32 = 0x5085_3E6B;
+/// The RemoveSound column (0xFD7493A7, pushed at 0x00767A45), read into the entry's +0x20.
+pub const ENTRY_REMOVE_SOUND_COLUMN: u32 = 0xFD74_93A7;
+
+/// What `GameModePartyPicker::ReadEntryRows` (0x00767830) writes into a stage entry: its AddAnimation (+0x14),
+/// RemoveAnimation (+0x18), AddSound (+0x1C) and RemoveSound (+0x20).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct EntryRow {
+    pub add_animation: i32,
+    pub remove_animation: i32,
+    pub add_sound: i32,
+    pub remove_sound: i32,
+}
+
+/// `GameModePartyPicker::ReadEntryRows` (0x00767830), for one entry: the row of the picker table (the module's, `GetPartyPicker`
+/// 0x0062EE20, found by name) whose Tag ([`ENTRY_TAG_COLUMN`]) is the entry creature's tag (+0xB8; empty where the entry's id
+/// is no creature, 0x00767990), compared as wide strings, so in its case (`std::operator==` 0x004C0DE0). The rows are walked
+/// by index from 0 (`tags`, each row's Tag string, none where the row has none) and the first equal one is taken; with none
+/// equal, row 0 (EBP left at 0, 0x00767987). The four columns are then read from that row by index (`int`, the table's
+/// slot +0x48 of row index and column hash, none where it fails). A read that fails writes nothing, so the entry takes the
+/// value the last read left in the one stack slot all four share (0x007679EF to 0x00767A4F).
+///
+/// Left: a failed first read. It leaves the value of the read before it, the previous entry's last column or, for the first
+/// entry, a slot nothing wrote; here it starts at 0. Every row of partypicker.gda has the four columns.
+pub fn read_entry_rows(
+    tag: Option<&str>,
+    tags: impl IntoIterator<Item = Option<String>>,
+    int: impl Fn(usize, u32) -> Option<i32>,
+) -> EntryRow {
+    let tag = tag.unwrap_or("");
+    let row = tags.into_iter().position(|t| t.as_deref() == Some(tag)).unwrap_or(0);
+    let mut last = 0;
+    let mut read = |column| {
+        if let Some(v) = int(row, column) {
+            last = v;
+        }
+        last
+    };
+    EntryRow {
+        add_animation: read(ENTRY_ADD_ANIMATION_COLUMN),
+        remove_animation: read(ENTRY_REMOVE_ANIMATION_COLUMN),
+        add_sound: read(ENTRY_ADD_SOUND_COLUMN),
+        remove_sound: read(ENTRY_REMOVE_SOUND_COLUMN),
+    }
+}
+
 impl PickerView {
     /// A path below `PartyPicker`.
     pub fn get(&self, rest: &[&str]) -> Option<String> {
@@ -889,6 +942,122 @@ mod tests {
         assert_eq!(rig.place, first.place);
         assert_eq!(rig.fov, first.fov);
         assert!(close(forward(&rig), forward(&first)));
+    }
+
+    /// A picker table of the tests: each row's Tag and its AddAnimation, RemoveAnimation, AddSound and RemoveSound (none for a
+    /// cell that is not there).
+    type Rows = Vec<(Option<&'static str>, [Option<i32>; 4])>;
+
+    fn read(tag: Option<&str>, rows: &Rows) -> EntryRow {
+        let columns = [
+            ENTRY_ADD_ANIMATION_COLUMN,
+            ENTRY_REMOVE_ANIMATION_COLUMN,
+            ENTRY_ADD_SOUND_COLUMN,
+            ENTRY_REMOVE_SOUND_COLUMN,
+        ];
+        read_entry_rows(tag, rows.iter().map(|r| r.0.map(str::to_owned)), |row, column| {
+            let at = columns.iter().position(|&c| c == column)?;
+            rows.get(row)?.1[at]
+        })
+    }
+
+    fn entry(v: [i32; 4]) -> EntryRow {
+        EntryRow {
+            add_animation: v[0],
+            remove_animation: v[1],
+            add_sound: v[2],
+            remove_sound: v[3],
+        }
+    }
+
+    fn picker_rows() -> Rows {
+        vec![
+            (Some("player"), [Some(1), Some(1), Some(0), Some(0)]),
+            (Some("alistair"), [Some(673), Some(675), Some(47), Some(54)]),
+            (Some("morrigan"), [Some(10), Some(11), Some(12), Some(13)]),
+            (Some("alistair"), [Some(90), Some(91), Some(92), Some(93)]),
+        ]
+    }
+
+    /// 0x007679B0 to 0x007679E8: the rows walked by index, the first whose Tag is the creature's taken (the second
+    /// `alistair` row is never reached).
+    #[test]
+    fn read_entry_rows_0x00767830_takes_the_first_row_with_the_creatures_tag() {
+        let rows = picker_rows();
+        assert_eq!(read(Some("alistair"), &rows), entry([673, 675, 47, 54]));
+        assert_eq!(read(Some("morrigan"), &rows), entry([10, 11, 12, 13]));
+    }
+
+    /// `std::operator==` (0x004C0DE0 at 0x007679CD) compares the wide strings exactly: a tag differing only in case is no
+    /// match, and the entry falls to row 0.
+    #[test]
+    fn read_entry_rows_0x00767830_matches_the_tag_in_its_case() {
+        let rows = picker_rows();
+        assert_eq!(read(Some("Alistair"), &rows), entry([1, 1, 0, 0]));
+        assert_eq!(read(Some("MORRIGAN"), &rows), entry([1, 1, 0, 0]));
+    }
+
+    /// EBP zeroed at 0x00767987 and set only on a match (0x007679E8): no row with the tag, row 0's values.
+    #[test]
+    fn read_entry_rows_0x00767830_falls_to_row_0_where_no_tag_matches() {
+        let rows = picker_rows();
+        assert_eq!(read(Some("leliana"), &rows), entry([1, 1, 0, 0]));
+        // A row without a Tag string is no match either.
+        let rows: Rows = vec![
+            (Some("player"), [Some(5), Some(6), Some(7), Some(8)]),
+            (None, [Some(1), Some(2), Some(3), Some(4)]),
+        ];
+        assert_eq!(read(Some("dog"), &rows), entry([5, 6, 7, 8]));
+    }
+
+    /// No creature for the entry's id (the JZ at 0x00767990): the tag stays the empty string `L""` (0x00767971), which
+    /// matches a row whose Tag is empty, else row 0.
+    #[test]
+    fn read_entry_rows_0x00767830_matches_no_creature_with_the_empty_tag() {
+        let rows: Rows = vec![
+            (Some("player"), [Some(1), Some(1), Some(0), Some(0)]),
+            (Some(""), [Some(20), Some(21), Some(22), Some(23)]),
+        ];
+        assert_eq!(read(None, &rows), entry([20, 21, 22, 23]));
+        assert_eq!(read(None, &picker_rows()), entry([1, 1, 0, 0]));
+    }
+
+    /// 0x007679EF to 0x00767A57: each column into its own field, the hashes the exe pushes, AddAnimation +0x14,
+    /// RemoveAnimation +0x18, AddSound +0x1C, RemoveSound +0x20.
+    #[test]
+    fn read_entry_rows_0x00767830_reads_each_column_into_its_field() {
+        assert_eq!(
+            (
+                ENTRY_TAG_COLUMN,
+                ENTRY_ADD_ANIMATION_COLUMN,
+                ENTRY_REMOVE_ANIMATION_COLUMN,
+                ENTRY_ADD_SOUND_COLUMN,
+                ENTRY_REMOVE_SOUND_COLUMN
+            ),
+            (0x88578372, 0xA1A48550, 0xFCA8F41D, 0x50853E6B, 0xFD7493A7)
+        );
+        let rows: Rows = vec![(Some("x"), [Some(101), Some(202), Some(303), Some(404)])];
+        let got = read(Some("x"), &rows);
+        assert_eq!(
+            (got.add_animation, got.remove_animation, got.add_sound, got.remove_sound),
+            (101, 202, 303, 404)
+        );
+    }
+
+    /// The four reads share one slot ([ESP+0x14]): a failed read writes nothing, so its field takes the value the read before
+    /// it left.
+    #[test]
+    fn read_entry_rows_0x00767830_a_failed_read_keeps_the_last_value() {
+        let rows: Rows = vec![(Some("x"), [Some(673), None, Some(47), None])];
+        assert_eq!(read(Some("x"), &rows), entry([673, 673, 47, 47]));
+    }
+
+    /// The table read is the module's (`GetPartyPicker` 0x0062EE20), `partypicker` until a script names another
+    /// (g_partyPickerName 0x00C35E1C); the app reads it by that name and writes nothing where no table has it (0x007678DE).
+    #[test]
+    fn read_entry_rows_0x00767830_reads_the_modules_table_partypicker_by_default() {
+        let world = World::default();
+        assert_eq!(world.interface.party_picker_table, "partypicker");
     }
 
     /// What the frame has in force in the tests: the frame effects by name, and the colour curve, none for the default's.
