@@ -1079,12 +1079,13 @@ pub(super) fn use_abilities(
             None => _ = commands.entity(entity).remove::<Casting>(),
         }
         if let Some(mut p) = launched {
-            // Released from where the caster held it (0x007E80E0 reads the hold node's place).
-            if let Some(hold) =
+            // Released from where the caster held it, with the held model's turn (0x007E80E0 reads the model's world place and
+            // turn, the hold node's: `Flying::held_in`).
+            if let Some((hold, turn)) =
                 crate::render::vfx::hold_point(entity, p.crust, &children, &hooks, &names, &globals, to_level)
             {
                 p.start = hold.core();
-                p.flying = paragon_core::Flying::new(hold.core());
+                p.flying = paragon_core::Flying::new(hold.core()).held_in(turn.core());
             }
             projectile_sounds.write(crate::audio::creature_sound::ProjectileSound {
                 shooter: p.caster,

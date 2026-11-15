@@ -1878,12 +1878,15 @@ pub(super) fn places_to_world(
                     .get_or_insert((to_level.transform_point3(global.translation()), turn));
                 continue;
             }
-            let slot = match name {
-                NamedNode::Head => &mut places.head,
-                NamedNode::Prop01 => &mut places.prop01,
+            let at = to_level.transform_point3(global.translation());
+            match name {
+                NamedNode::Head => _ = places.head.get_or_insert(at),
+                NamedNode::Prop01 => {
+                    let (_, turn, _) = (to_level * global.affine()).to_scale_rotation_translation();
+                    places.prop01.get_or_insert((at, turn));
+                }
                 NamedNode::Root => continue,
-            };
-            slot.get_or_insert(to_level.transform_point3(global.translation()));
+            }
         }
     }
     let placed = std::mem::take(&mut world.0.placed);
@@ -1927,7 +1930,7 @@ pub(super) fn places_to_world(
         // Its node `head`'s height above the model's own z (the attack's sight ends, 0x0067C750 via slot 0x1B0).
         o.creature.head = head.map(|h| h.z - at.translation.z);
         // Its node Prop01, where a plain ranged attack's arrow is held (as `crate::render::vfx::hold_point` finds it, crust 0).
-        o.creature.prop01 = prop01.core();
+        o.creature.prop01 = prop01.map(|(at, turn)| (at.core(), turn.core()));
     }
 }
 
@@ -1975,7 +1978,8 @@ struct ModelPlaces {
     /// Each crust node: its id, its world place and its world rotation.
     crust: Vec<(i32, Vec3, Quat)>,
     head: Option<Vec3>,
-    prop01: Option<Vec3>,
+    /// The node Prop01: its world place and rotation, where a plain ranged attack's arrow is held and leaves from.
+    prop01: Option<(Vec3, Quat)>,
     /// The node named "root": its world place and rotation, for the sync-align (`UpdateRecord` 0x007C17C0).
     root: Option<(Vec3, Quat)>,
 }

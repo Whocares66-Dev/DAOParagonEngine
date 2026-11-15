@@ -145,7 +145,8 @@ pub const LONGEST_FLIGHT: f32 = 1000.0;
 
 /// A projectile in flight, the one model of every `CProjectile` (0x007E9170, DAOLib dev/EFFECTS.md, "Flight integration"):
 /// a bow's arrow, a spell's bolt, a trap's or a ballista's shot, a script's. The first update after the release launches it
-/// (0x007E80E0: the velocity is `InitialSpeed` x the way to the aim, nothing moves). Each later one sets the velocity, moves
+/// (0x007E80E0: the velocity is `InitialSpeed` x the way to the aim, or the held model's forward axis for one its owner held,
+/// [`Flying::held_in`]; nothing moves). Each later one sets the velocity, moves
 /// the position by it x dt (to the aim where that is nearer than the step), sweeps the step against the level and ends the
 /// flight on a hit, a step under a micron, or, for a straight flight, within 1 cm of its aim. A straight flight (`Simulation`
 /// 0) re-reads its aim each update and runs at the row's speed ([`Flight::step`]), a homing polyline; a ballistic one
@@ -168,6 +169,9 @@ pub struct Flying {
     launched: bool,
     /// A ballistic launch whose arc cannot reach the aim: marked for removal at the launch (0x007E6850), never flown.
     unreachable: bool,
+    /// The world turn of the model its owner held it in, at the release ([`Self::held_in`]): `Launch` (0x007E80E0) takes it
+    /// for the model's in place of `GetLaunchRotation`'s.
+    held: Option<Quat>,
 }
 
 /// Gravity as the double `ComputeLaunchAngle` multiplies the mass by (0xC0239EB860000000 at 0x00B23A80, -9.81 as a float
@@ -266,7 +270,28 @@ impl Flying {
             heading: Vec3::ZERO,
             launched: false,
             unreachable: false,
+            held: None,
         }
+    }
+
+    /// The same, released from a model its owner held, whose world turn is `turn` (the hold node's: `AttachToHoldNode`
+    /// 0x007E6F70 makes the model the node's child with no turn of its own). `CProjectile::Launch` (0x007E80E0) with an owner
+    /// found (+0x4BC, `GetObjectById` at 0x007E816F) and a model reads the model's world place and turn (its slots 0x34 and
+    /// 0x38, 0x007E819D and 0x007E81AB), detaches it from the hold node (slot 0xF8, 0x007E81B8) and sets both as its own
+    /// (0x007E81CD, 0x007E81D9): `GetLaunchRotation` (0x007E7F20) is not run, so the flight leaves along the turn's y axis
+    /// and a ballistic arc is neither solved nor found out of reach. With no owner (a script's projectile) the launch
+    /// takes the source and `GetLaunchRotation` instead (0x007E81E0 to 0x007E8217).
+    pub fn held_in(mut self, turn: Quat) -> Self {
+        self.held = Some(turn);
+        self
+    }
+
+    /// A projectile released from a hold node at `node` turned by `turn` (the node's world place and rotation), its model
+    /// put `offset` along the node's z (`AttachToHoldNode` 0x007E6F70, [`crate::effects::projectiles::attach_to_hold_node`]):
+    /// `Launch` (0x007E80E0) takes the model's world place (slot 0x34, 0x007E819D; `SetPosition` 0x007E81CD) and turn
+    /// ([`Self::held_in`]).
+    pub fn released_from(node: Vec3, turn: Quat, offset: f32) -> Self {
+        Self::new(node + turn.rotate(crate::effects::projectiles::attach_to_hold_node(offset))).held_in(turn)
     }
 
     /// The same, asking for the high arc where a ballistic launch has two (`FireProjectile`'s `bWideAngle`).
@@ -352,13 +377,16 @@ impl Flying {
         let toward = |from: Vec3| (aim - from).normalized();
         if !self.launched {
             self.launched = true;
-            // `Launch` (0x007E80E0) turns the model by `GetLaunchRotation` (0x007E7F20) and, for a miss, by `ScatterMissAim`'s
-            // turn after it (0x007E822A, [`scatter_miss_aim`], the heading it left): no arc is then flown. An arc out of
-            // reach of the usual aim marks it for removal either way (0x007E6850).
+            // `Launch` (0x007E80E0) turns the model by the held model's own world turn ([`Self::held_in`], 0x007E81D9) or, with
+            // none, by `GetLaunchRotation` (0x007E7F20, 0x007E8205), and, for a miss, by `ScatterMissAim`'s turn after it
+            // (0x007E822A, [`scatter_miss_aim`], the heading it left): no arc is then flown. An arc out of reach of the usual
+            // aim, which only `GetLaunchRotation` solves, marks it for removal either way (0x007E6850).
             let turn = if self.unreachable {
                 None
             } else if self.heading != Vec3::ZERO {
                 self.rotation()
+            } else if let Some(held) = self.held {
+                Some(held)
             } else {
                 self.launch_rotation(flight, aim)
             };
@@ -540,16 +568,17 @@ const RAND_MAX: f32 = 32767.0;
 /// and then the size `rand() / 32767` (the call at 0x007E78B7), both the C runtime's `rand` (0x008E6A8E), into
 /// [`miss_destination`], which it answers (+0x4E0, 0x007E7985). The model is turned along the way there,
 /// `FromYawPitchRoll(ToAngle, Elevation, 0)` (`SetModelRotation` 0x007E79BC, after the launch's own turn), and the launch
-/// takes its velocity from that turn ([`Flying::update`]). `GetLaunchRotation` (0x007E7F20) has run first toward `a`: a
-/// ballistic `flight` whose arc cannot reach it marks the arrow for removal (0x007E6850), and the draws are made all the
-/// same. The target the arrow ignores (+0x4C0) is cleared (0x007E79C1): the caller flies it at the destination with none.
+/// takes its velocity from that turn ([`Flying::update`]). For an arrow not held ([`Flying::held_in`]), `GetLaunchRotation`
+/// (0x007E7F20, 0x007E8205) has run first toward `a`: a ballistic `flight` whose arc cannot reach it marks the arrow for
+/// removal (0x007E6850), and the draws are made all the same; a held one took its model's turn instead (0x007E81D9) and
+/// solves no arc. The target the arrow ignores (+0x4C0) is cleared (0x007E79C1): the caller flies it at the destination with none.
 pub fn scatter_miss_aim(
     random: &mut crate::random::Randoms,
     arrow: &mut Flying,
     flight: Option<&Flight>,
     a: Vec3,
 ) -> Vec3 {
-    if flight.is_some_and(|flight| arrow.launch_rotation(flight, a).is_none()) {
+    if arrow.held.is_none() && flight.is_some_and(|flight| arrow.launch_rotation(flight, a).is_none()) {
         arrow.unreachable = true;
     }
     let angle = (random.crt_rand() % MISS_SCATTER_TURN) as f32;
@@ -2980,6 +3009,135 @@ mod tests {
         assert_eq!(ended, (None, true));
         assert!(far.lost());
         assert_eq!(far.at, Vec3::ZERO);
+    }
+
+    /// A hold node's world turn: a quarter turn about +x, so its y axis points up (+z) and its z axis along -y.
+    fn hold_turn() -> Quat {
+        Quat::from_axis_angle(Vec3::X, std::f32::consts::FRAC_PI_2)
+    }
+
+    /// The first update of `p` toward `aim`: the launch.
+    fn launch(p: &mut Flying, flight: &Flight, aim: Vec3) -> (Option<ArrowStop>, bool) {
+        p.update(flight, 0.1, aim, 0.0, 1, 2, &mut || 0, &mut |_, _, _| panic!("swept"))
+    }
+
+    /// `Launch` (0x007E80E0) with an owner and a model: the model's own world turn (slot 0x38 at 0x007E81AB, set at
+    /// 0x007E81D9), not `GetLaunchRotation`'s; the velocity is InitialSpeed x its y axis (0x007E82A6 to 0x007E82F3), away from
+    /// an aim along +x.
+    #[test]
+    fn launch_0x007e80e0_a_held_projectile_leaves_along_its_models_turn() {
+        let mut arrow = Flying::new(Vec3::ZERO).held_in(hold_turn());
+        assert_eq!(launch(&mut arrow, &ARROW, Vec3::new(10.0, 0.0, 0.0)), (None, false));
+        assert_near(arrow.velocity, Vec3::Z * ARROW.initial, ARROW.initial);
+        assert_near(arrow.heading(), Vec3::Z, 1.0);
+    }
+
+    /// A held ballistic projectile solves no arc (no `ComputeLaunchAngle` on the held path, 0x007E8178 to 0x007E81DE): an aim
+    /// past the arc's reach does not mark it for removal, and it leaves along its turn.
+    #[test]
+    fn launch_0x007e80e0_a_held_ballistic_projectile_is_not_lost_out_of_reach() {
+        let mut far = Flying::new(Vec3::ZERO).held_in(hold_turn());
+        assert_eq!(launch(&mut far, &trap(), Vec3::new(80.0, 0.0, 0.0)), (None, false));
+        assert!(!far.lost() && !far.unreachable());
+        assert_near(far.velocity, Vec3::Z * trap().initial, trap().initial);
+    }
+
+    /// With no owner (a script's: `GetObjectById` of -1 answers 0 at 0x007E816F), `GetLaunchRotation` (0x007E81FD): it leaves
+    /// toward its aim at InitialSpeed.
+    #[test]
+    fn launch_0x007e80e0_without_an_owner_leaves_toward_the_aim() {
+        let mut bolt = Flying::new(Vec3::ZERO);
+        assert_eq!(launch(&mut bolt, &ARROW, Vec3::new(0.0, 3.0, 4.0)), (None, false));
+        assert_near(
+            bolt.velocity,
+            Vec3::new(0.0, 0.6, 0.8) * ARROW.initial,
+            2.0 * ARROW.initial,
+        );
+    }
+
+    /// With no owner, a ballistic arc out of reach is found by `GetLaunchRotation` (ComputeLaunchAngle into MarkForRemoval
+    /// 0x007E6850): lost at the launch, never flown.
+    #[test]
+    fn launch_0x007e80e0_without_an_owner_an_arc_out_of_reach_is_lost() {
+        let mut far = Flying::new(Vec3::ZERO);
+        assert_eq!(launch(&mut far, &trap(), Vec3::new(80.0, 0.0, 0.0)), (None, true));
+        assert!(far.unreachable() && far.lost());
+        assert_eq!(far.velocity, Vec3::ZERO);
+    }
+
+    /// The launch moves nothing (no step in 0x007E80E0): held or not, the projectile is where it was released.
+    #[test]
+    fn launch_0x007e80e0_moves_nothing() {
+        let at = Vec3::new(1.0, 2.0, 3.0);
+        for mut p in [Flying::new(at), Flying::new(at).held_in(hold_turn())] {
+            launch(&mut p, &ARROW, Vec3::new(20.0, 2.0, 3.0));
+            assert_eq!((p.at, p.flown), (at, 0.0));
+            assert!(p.launched());
+        }
+    }
+
+    /// A miss's `ScatterMissAim` runs after the launch's own turn (0x007E822A): its turn is the one the velocity is taken
+    /// from, for a held arrow too.
+    #[test]
+    fn launch_0x007e80e0_a_miss_scatter_turns_a_held_arrow_after_its_hold() {
+        let (p, a) = (Vec3::ZERO, Vec3::new(20.0, 0.0, 0.0));
+        let mut random = crate::random::Randoms::default();
+        let mut arrow = Flying::new(p).held_in(hold_turn());
+        let dest = scatter_miss_aim(&mut random, &mut arrow, Some(&ARROW), a);
+        launch(&mut arrow, &ARROW, dest);
+        assert_near(
+            arrow.velocity,
+            (dest - p).normalized() * ARROW.initial,
+            4.0 * ARROW.initial,
+        );
+    }
+
+    /// No `GetLaunchRotation` runs on the held path, so a miss's scatter toward an aim past a ballistic arc's reach does not
+    /// mark a held arrow for removal (as it does an unheld one, 0x007E6850).
+    #[test]
+    fn launch_0x007e80e0_a_held_misss_scatter_solves_no_arc() {
+        let a = Vec3::new(80.0, 0.0, 0.0);
+        let mut random = crate::random::Randoms::default();
+        let mut held = Flying::new(Vec3::ZERO).held_in(hold_turn());
+        let dest = scatter_miss_aim(&mut random, &mut held, Some(&trap()), a);
+        assert!(!held.lost());
+        assert_eq!(launch(&mut held, &trap(), dest), (None, false));
+        let mut loose = Flying::new(Vec3::ZERO);
+        scatter_miss_aim(&mut random, &mut loose, Some(&trap()), a);
+        assert!(loose.lost());
+    }
+
+    /// +0x440 set at the launch (0x007E83C7): the next update flies (UpdateFlying 0x007E918A), along the way to the aim
+    /// for a straight row, held or not, and the velocity's speed is the launch's.
+    #[test]
+    fn launch_0x007e80e0_the_next_update_flies_and_does_not_launch_again() {
+        let aim = Vec3::new(10.0, 0.0, 0.0);
+        let mut arrow = Flying::new(Vec3::ZERO).held_in(hold_turn());
+        launch(&mut arrow, &ARROW, aim);
+        let (stop, arrived) = arrow.update(&ARROW, 1.0 / 60.0, aim, 100.0, 1, 2, &mut || 0, &mut |_, _, _| {
+            panic!("swept")
+        });
+        assert_eq!((stop, arrived), (None, false));
+        assert!(
+            (arrow.at.x - 1.0).abs() < 1e-4 && arrow.at.y.abs() < 1e-4 && arrow.at.z.abs() < 1e-4,
+            "{:?}",
+            arrow.at
+        );
+        assert_eq!(arrow.heading(), Vec3::X);
+    }
+
+    /// The held model's world place (slot 0x34 at 0x007E819D): the hold node's place plus the node's turn of (0, 0,
+    /// ProjectileOffset), where `AttachToHoldNode` (0x007E6F70) put it in the node's frame; it leaves with the node's turn.
+    #[test]
+    fn launch_0x007e80e0_a_held_arrow_leaves_from_its_models_place_in_the_node() {
+        let node = Vec3::new(1.0, 2.0, 3.0);
+        let mut arrow = Flying::released_from(node, hold_turn(), 0.5);
+        assert_near(arrow.at, Vec3::new(1.0, 1.5, 3.0), 4.0);
+        let at = arrow.at;
+        launch(&mut arrow, &ARROW, Vec3::new(10.0, 0.0, 0.0));
+        assert_eq!(arrow.at, at);
+        assert_near(arrow.heading(), Vec3::Z, 1.0);
+        assert_eq!(Flying::released_from(node, hold_turn(), 0.0).at, node);
     }
 
     /// `CProjectile::MarkForRemoval` (0x007E6850) is called only for an arc that cannot reach: a launch 10 m away is not

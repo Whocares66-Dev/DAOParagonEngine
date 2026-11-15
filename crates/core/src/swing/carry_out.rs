@@ -238,10 +238,12 @@ impl AttackState {
             if let Some(o) = f.world.get_mut(object) {
                 o.creature.loaded.launched();
             }
-            shot.arrow = f
-                .world
-                .get(object)
-                .map(|o| crate::Flying::new(o.creature.prop01.unwrap_or(o.position + Vec3::Z * ARROW_LAUNCH_HEIGHT)));
+            // `Launch` (0x007E80E0): the held model's world place, the hold node's with the model's place in it
+            // (`AttachToHoldNode` 0x007E6F70's (0, 0, offset)), and its world turn, the node's ([`crate::Flying::released_from`]).
+            shot.arrow = f.world.get(object).map(|o| match o.creature.prop01 {
+                Some((node, turn)) => crate::Flying::released_from(node, turn, shot.offset),
+                None => crate::Flying::new(o.position + Vec3::Z * ARROW_LAUNCH_HEIGHT),
+            });
             let mut impact = s.impacts.pop().unwrap_or(Impact {
                 at: now,
                 hand: None,

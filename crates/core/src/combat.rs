@@ -199,9 +199,10 @@ pub struct CreatureData {
     /// The model's own world rotation (the object's slot 0x10, which `GetModelEyePlacement` hands out as the eyes' orientation); none
     /// where the host gave none (no turn).
     pub model_turn: Option<Quat>,
-    /// Where its model's node `Prop01` (the right hand) is, in the game's space, as the host last posed it: where a plain
-    /// ranged attack's arrow is held and leaves from (0x007E80E0, DAOLib dev/COMBAT.md:149); none where it has no such node.
-    pub prop01: Option<Vec3>,
+    /// Where its model's node `Prop01` (the right hand) is and its world rotation (x, y, z, w), in the game's space, as the
+    /// host last posed it: where a plain ranged attack's arrow is held, and the place and turn it leaves with (0x007E80E0,
+    /// DAOLib dev/COMBAT.md:149, [`crate::Flying::held_in`]); none where it has no such node.
+    pub prop01: Option<(Vec3, Quat)>,
     /// How far its model's node `head` is above the model's own z, as the host last posed it (slot 0x1B0, 0x006A1A30 with 1;
     /// the attack's sight test raises each end by it, 0x0067C750); none with no model or no such node (then 1.75 m).
     pub head: Option<f32>,

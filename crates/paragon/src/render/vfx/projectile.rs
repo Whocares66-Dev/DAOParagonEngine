@@ -105,8 +105,9 @@ pub(crate) fn land_projectiles(
 }
 
 /// Where a caster holds a projectile before its release (0x007E6DA0): the first of its crust
-/// hooks of abi_base's Crust_ID, or with 0 its node `Prop01` (the right hand's); in the level's
-/// space. None where the caster has neither.
+/// hooks of abi_base's Crust_ID, or with 0 its node `Prop01` (the right hand's): its place and
+/// world rotation in the level's space, which the launch takes (0x007E80E0,
+/// `paragon_core::Flying::held_in`). None where the caster has neither.
 pub fn hold_point(
     caster: Entity,
     crust: i32,
@@ -115,7 +116,7 @@ pub fn hold_point(
     names: &Query<&Name>,
     globals: &Query<&GlobalTransform>,
     to_level: Affine3A,
-) -> Option<Vec3> {
+) -> Option<(Vec3, Quat)> {
     let node = children.iter_descendants(caster).find(|e| {
         if crust > 0 {
             hooks.get(*e).is_ok_and(|h| i32::from(h.0) == crust)
@@ -123,8 +124,9 @@ pub fn hold_point(
             names.get(*e).is_ok_and(|n| n.as_str().eq_ignore_ascii_case("Prop01"))
         }
     })?;
-    let at = globals.get(node).ok()?.translation();
-    Some(to_level.transform_point3(at))
+    let global = globals.get(node).ok()?;
+    let (_, turn, _) = (to_level * global.affine()).to_scale_rotation_translation();
+    Some((to_level.transform_point3(global.translation()), turn))
 }
 
 #[cfg(test)]
