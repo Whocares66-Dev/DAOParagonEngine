@@ -62,6 +62,23 @@ pub fn apply_facial_hair_color(file_colour: Option<[f32; 4]>) -> [f32; 4] {
     file_colour.unwrap_or(TINT_BLOCK_DEFAULT_COLOUR)
 }
 
+/// The tint-file labels behind the four tint block vectors `ApplyTattooTintParameters` (0x006AB170) reads, in the order it writes
+/// them: the block's +0x4C, +0x5C, +0x6C and +0x3C, which `TintFile::Load` (0x00749600) fills from 0x36B0, 0x36B1, 0x36B2 and
+/// 0x36B6 (0x00749709, 0x0074973C, 0x0074976F, 0x007497AA).
+pub const TATTOO_TINT_LABELS: [u32; 4] = [14000, 14001, 14002, 14006];
+
+/// `ApplyTattooTintParameters` (0x006AB170): the face part's `mml_vTattooParameters` takes the tint block's +0x4C, +0x5C, +0x6C
+/// and +0x3C as its elements 1, 2, 3 and 4, each copied whole (`VectorUA4f::VectorUA4f` 0x00933D70), and each only where the
+/// array already holds that element (0x006AB21B to 0x006AB269: the count against 1 to 4); a part without the parameter, or with
+/// it empty, is left as it is (0x006AB204, 0x006AB20B), and element 0, the channels' intensities, is never touched. `block` is
+/// the block's four vectors in that order (the file's [`TATTOO_TINT_LABELS`]; [`TINT_BLOCK_DEFAULT_COLOUR`] each where the slot
+/// names no file).
+pub fn apply_tattoo_tint_parameters(parameters: &mut [[f32; 4]], block: [[f32; 4]; 4]) {
+    for (element, colour) in parameters.iter_mut().skip(1).zip(block) {
+        *element = colour;
+    }
+}
+
 /// The mesh nodes a model's chest slot is drawn by, in the order the exe tries them: `<chest>` is the first of these the model has
 /// (`s_chestNodeNames`, three 28-byte names; ApplyMaterialOverrides 0x00A5DEC0, RemoveEquipmentPart, MML 0x006B7400).
 pub const CHEST_NODES: [&str; 3] = ["ArmorM1", "RobeM1", "ClothesM1"];
@@ -1113,5 +1130,101 @@ mod tests {
         for slot in [7, 8, NO_SLOT, 0x80] {
             assert_eq!(looks.get_slot_material_type(slot), NO_SLOT_MATERIAL);
         }
+    }
+
+    /// The material's own mml_vTattooParameters: element i is (i, i, i, i).
+    fn tattoo_parameters(count: usize) -> Vec<[f32; 4]> {
+        (0..count).map(|i| [i as f32; 4]).collect()
+    }
+
+    /// The block's +0x4C, +0x5C, +0x6C and +0x3C, each with distinct components.
+    const BLOCK: [[f32; 4]; 4] = [
+        [0.1, 0.2, 0.3, 0.4],
+        [0.5, 0.6, 0.7, 0.8],
+        [1.5, 2.5, 3.5, 4.5],
+        [5.0, 6.0, 7.0, 8.0],
+    ];
+
+    /// 0x006AB21B..0x006AB22F: element 1 takes the block's +0x4C whole, all four components.
+    #[test]
+    fn tattoo_element_one_takes_plus_4c_whole() {
+        let mut p = tattoo_parameters(2);
+        apply_tattoo_tint_parameters(&mut p, BLOCK);
+        assert_eq!(p[1], BLOCK[0]);
+    }
+
+    /// 0x006AB234..0x006AB248: element 2 takes +0x5C.
+    #[test]
+    fn tattoo_element_two_takes_plus_5c() {
+        let mut p = tattoo_parameters(3);
+        apply_tattoo_tint_parameters(&mut p, BLOCK);
+        assert_eq!(p[2], BLOCK[1]);
+    }
+
+    /// 0x006AB24D..0x006AB261: element 3 takes +0x6C.
+    #[test]
+    fn tattoo_element_three_takes_plus_6c() {
+        let mut p = tattoo_parameters(4);
+        apply_tattoo_tint_parameters(&mut p, BLOCK);
+        assert_eq!(p[3], BLOCK[2]);
+    }
+
+    /// 0x006AB266..0x006AB27A: element 4 takes +0x3C, the block's fourth vector here, not a fifth after +0x6C.
+    #[test]
+    fn tattoo_element_four_takes_plus_3c() {
+        let mut p = tattoo_parameters(5);
+        apply_tattoo_tint_parameters(&mut p, BLOCK);
+        assert_eq!(p, vec![[0.0; 4], BLOCK[0], BLOCK[1], BLOCK[2], BLOCK[3]]);
+    }
+
+    /// The count checks against 1 to 4: an array of 3 gets elements 1 and 2 only, and is not grown.
+    #[test]
+    fn a_short_tattoo_array_has_only_its_own_elements_written() {
+        let mut p = tattoo_parameters(3);
+        apply_tattoo_tint_parameters(&mut p, BLOCK);
+        assert_eq!(p, vec![[0.0; 4], BLOCK[0], BLOCK[1]]);
+        let mut one = vec![[9.0; 4]];
+        apply_tattoo_tint_parameters(&mut one, BLOCK);
+        assert_eq!(one, vec![[9.0; 4]], "an array of one has nothing written");
+    }
+
+    /// No At(0): element 0, the channels' intensities, keeps the material's value.
+    #[test]
+    fn tattoo_element_zero_keeps_its_intensities() {
+        let mut p = vec![[0.25, 0.5, 0.75, 1.0]; 5];
+        apply_tattoo_tint_parameters(&mut p, BLOCK);
+        assert_eq!(p[0], [0.25, 0.5, 0.75, 1.0]);
+    }
+
+    /// No index above 4 is written: a longer array keeps its elements from 5 on.
+    #[test]
+    fn tattoo_elements_past_four_are_kept() {
+        let mut p = tattoo_parameters(7);
+        apply_tattoo_tint_parameters(&mut p, BLOCK);
+        assert_eq!(p[1..5], BLOCK);
+        assert_eq!(p[5..], [[5.0; 4], [6.0; 4]]);
+    }
+
+    /// 0x006AB204 and 0x006AB20B: no array or an empty one is left as it is.
+    #[test]
+    fn an_empty_tattoo_array_is_left_alone() {
+        let mut p: Vec<[f32; 4]> = Vec::new();
+        apply_tattoo_tint_parameters(&mut p, BLOCK);
+        assert!(p.is_empty());
+    }
+
+    /// TintFile::Load (0x00749600) fills +0x4C, +0x5C, +0x6C and +0x3C from 0x36B0, 0x36B1, 0x36B2 and 0x36B6
+    /// (0x00749709, 0x0074973C, 0x0074976F, 0x007497AA): the order the tattoo's elements 1 to 4 take them in.
+    #[test]
+    fn the_tattoo_block_vectors_are_labels_14000_14001_14002_14006() {
+        assert_eq!(TATTOO_TINT_LABELS, [0x36B0, 0x36B1, 0x36B2, 0x36B6]);
+    }
+
+    /// A slot naming no file keeps TintBlock::TintBlock's (1,1,1,1) (0x00748280): the tattoo's colours are all white.
+    #[test]
+    fn an_unnamed_tattoo_slot_gives_white_colours() {
+        let mut p = tattoo_parameters(5);
+        apply_tattoo_tint_parameters(&mut p, [TINT_BLOCK_DEFAULT_COLOUR; 4]);
+        assert_eq!(p[1..], [[1.0; 4]; 4]);
     }
 }

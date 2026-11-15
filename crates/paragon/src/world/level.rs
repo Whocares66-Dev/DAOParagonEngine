@@ -3943,8 +3943,9 @@ struct Assembly {
     /// The morph's material parameters by mesh node name in lower case, in place of the .mao's.
     parameters: HashMap<String, MorphNodeParameters>,
     /// The face's tattoo colours, `mml_vTattooParameters`' vectors 1 to 4 (ApplyTattooTintParameters 0x006AB170 from the
-    /// head's tint block 6: its tint vectors 3, 4, 5 and 2; white where the slot is empty).
-    tattoo_colours: Option<[Vec4; 4]>,
+    /// head's tint block 6: its +0x4C, +0x5C, +0x6C and +0x3C, the file's labels 14000, 14001, 14002 and 14006; white where the
+    /// slot is empty; core's `apply_tattoo_tint_parameters`). `None` for a head without a morph.
+    tattoo_colours: Option<[[f32; 4]; 4]>,
     /// The facial hair colour by mesh node name in lower case (ApplyFacialHairColor 0x006A0FA0 at 0x006BDAF3 and
     /// 0x006BDB7C: FaceM1's from the head's tint file of slot 10, HairM1's from slot 11, each file's tint vector 2, white where
     /// the slot names no file; core's `apply_facial_hair_color`).
@@ -4260,15 +4261,15 @@ fn spawn_model_tree(
                             .and_then(|v| v.get(i))
                             .map_or(Vec4::ZERO, |v| Vec4::from_array(*v))
                     }),
-                    tattoo: std::array::from_fn(|i| {
-                        let own = vector("mml_vTattooParameters")
-                            .and_then(|v| v.get(i))
-                            .map_or(Vec4::ZERO, |v| Vec4::from_array(*v));
-                        match assembly.tattoo_colours {
-                            Some(colours) if i > 0 && node.name.eq_ignore_ascii_case("facem1") => colours[i - 1],
-                            _ => own,
+                    tattoo: {
+                        let mut parameters = vector("mml_vTattooParameters").map(<[_]>::to_vec).unwrap_or_default();
+                        if let Some(block) = assembly.tattoo_colours
+                            && node.name.eq_ignore_ascii_case("facem1")
+                        {
+                            paragon_core::animation::character::apply_tattoo_tint_parameters(&mut parameters, block);
                         }
-                    }),
+                        std::array::from_fn(|i| parameters.get(i).map_or(Vec4::ZERO, |v| Vec4::from_array(*v)))
+                    },
                 },
                 &own,
                 lighting,
@@ -4692,13 +4693,6 @@ impl crate::creature::figure::Holds for Weapons {
             .flat_map(|w| [w.holder, w.sheathed.0].into_iter().chain(w.drawn.map(|d| d.0)))
             .collect()
     }
-}
-
-/// `mml_vTattooParameters`' elements 1 to 4 from the head's tint block 6 (`ApplyTattooTintParameters` 0x006AB170): the block's +0x4C,
-/// +0x5C, +0x6C and +0x3C, the tint's vectors 3, 4, 5 and 2; a slot with no tint is `TintBlock::TintBlock`'s defaults (0x00748280),
-/// (1,1,1,1) in each.
-fn tattoo_colours(tint: Option<&[Vec4; 10]>) -> [Vec4; 4] {
-    tint.map_or([Vec4::ONE; 4], |t| [t[3], t[4], t[5], t[2]])
 }
 
 /// The appearance a creature was drawn with (apr_base's row; 0 for a model alone).
@@ -6236,9 +6230,13 @@ fn spawn_creature(
                         })
                     };
                     // The tattoo's tint block is block 6 itself (`ApplyTattooTintParameters` 0x006AB170 at 0x006BDB06, DAOLib dev/CHARACTERS.md,
-                    // "The tattoo's block"): its +0x4C, +0x5C, +0x6C and +0x3C, the tint's vectors 3, 4, 5 and 2, go into elements 1 to 4 of
-                    // `mml_vTattooParameters`.
-                    assembly.tattoo_colours = Some(tattoo_colours(slot_tint(6).as_ref()));
+                    // "The tattoo's block"): its +0x4C, +0x5C, +0x6C and +0x3C, the file's labels 14000, 14001, 14002 and 14006
+                    // (`TintFile::Load` 0x00749600), go into elements 1 to 4 of `mml_vTattooParameters`.
+                    let white = paragon_core::animation::character::TINT_BLOCK_DEFAULT_COLOUR;
+                    assembly.tattoo_colours = Some(slot_tint(6).map_or([white; 4], |t| {
+                        paragon_core::animation::character::TATTOO_TINT_LABELS
+                            .map(|label| convert::tint_label(&t, label).map_or(white, |v| v.to_array()))
+                    }));
                     // Each facial-hair mesh's colour (`ApplyFacialHairColor` 0x006A0FA0): its block's +0x4C, the file's label
                     // 14000 (the tint's vector 2 here), white where the slot names no file; set over the morph's own.
                     for (node, slot) in paragon_core::animation::character::FACIAL_HAIR_SLOTS {
@@ -8263,26 +8261,6 @@ mod texture_sampler_tests {
         assert_ne!(samplers["mml_tfresnelmask"], Sampler::LINEAR_WRAP);
         assert!(!samplers.contains_key("mml_treliefmap"));
         assert!(texture_samplers(None).is_empty());
-    }
-}
-
-#[cfg(test)]
-mod tattoo_tint_tests {
-    use super::tattoo_colours;
-    use bevy::prelude::Vec4;
-
-    #[test]
-    fn the_tattoo_takes_block_six_plus_4c_5c_6c_then_3c() {
-        let tint: [Vec4; 10] = std::array::from_fn(|i| Vec4::splat(i as f32));
-        assert_eq!(
-            tattoo_colours(Some(&tint)),
-            [Vec4::splat(3.0), Vec4::splat(4.0), Vec4::splat(5.0), Vec4::splat(2.0)]
-        );
-    }
-
-    #[test]
-    fn an_empty_tint_slot_is_the_blocks_defaults_all_white() {
-        assert_eq!(tattoo_colours(None), [Vec4::ONE; 4]);
     }
 }
 

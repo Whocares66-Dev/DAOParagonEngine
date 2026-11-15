@@ -87,8 +87,15 @@ pub fn tint(tnt: &[u8]) -> daolib_sys::Result<[Vec4; 10]> {
             Vec4::splat(fallback)
         }
     };
-    Ok([14008, 14009, 14000, 14003, 14001, 14004, 14002, 14005, 14006, 14007]
-        .map(|label| field(label, if label >= 14008 { 0.0 } else { 1.0 })))
+    Ok(TINT_LABELS.map(|label| field(label, if label >= 14008 { 0.0 } else { 1.0 })))
+}
+
+/// The tint file's label behind each of [`tint`]'s ten vectors, in its order.
+pub const TINT_LABELS: [u32; 10] = [14008, 14009, 14000, 14003, 14001, 14004, 14002, 14005, 14006, 14007];
+
+/// The vector of a tint read by [`tint`] that the file's `label` gave; `None` for a label not among [`TINT_LABELS`].
+pub fn tint_label(tint: &[Vec4; 10], label: u32) -> Option<Vec4> {
+    TINT_LABELS.iter().position(|&l| l == label).map(|i| tint[i])
 }
 
 /// A material's mml_vTintMaskColours from a morph's list: a list of eight (the lashes', the hair
@@ -265,6 +272,16 @@ pub fn cube_image(cube: &daolib_sys::Cube) -> Image {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The tattoo's labels 14000, 14001, 14002 and 14006 (TintFile::Load 0x00749600 into the block's +0x4C, +0x5C, +0x6C,
+    /// +0x3C) are vectors 2, 4, 6 and 8 of a read tint; a label outside the ten has none.
+    #[test]
+    fn tint_label_finds_the_tattoo_labels_vectors() {
+        let tint: [Vec4; 10] = std::array::from_fn(|i| Vec4::splat(i as f32));
+        let found = [14000, 14001, 14002, 14006].map(|l| tint_label(&tint, l));
+        assert_eq!(found, [2.0, 4.0, 6.0, 8.0].map(|i| Some(Vec4::splat(i))));
+        assert_eq!(tint_label(&tint, 13999), None);
+    }
 
     /// Face0.psh's tattoo: no intensity leaves the skin, a full green channel takes the second colour times the skin
     /// (`c30`), a half weight weighs the colour by a half and goes half way, and the share is capped at 1 where channels overlap.
