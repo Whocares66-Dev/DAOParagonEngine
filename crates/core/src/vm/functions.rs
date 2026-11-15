@@ -2484,6 +2484,173 @@ mod tests {
         assert!(world.get(c).unwrap().locals.floats.get("X").is_none());
     }
 
+    /// GetLocalString (0x00656590): the object popped first (0x006565E8), then the name (0x00656624); a creature's or a
+    /// placeable's own table (slot 0x18's +0x2E0, 0x00656684) gives the string stored under it (0x00702EF0's copy).
+    #[test]
+    fn get_local_string_0x00656590_answers_the_stored_string() {
+        use crate::combat::tests::call;
+        let mut world = World::default();
+        let a = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let c = world.add(ObjectType::Creature, "c", "", a, Vec3::ZERO);
+        let p = world.add(ObjectType::Placeable, "p", "", a, Vec3::ZERO);
+        world
+            .get_mut(c)
+            .unwrap()
+            .locals
+            .strings
+            .insert("S".to_owned(), "Alistair".to_owned());
+        world
+            .get_mut(p)
+            .unwrap()
+            .locals
+            .strings
+            .insert("S".to_owned(), "chest".to_owned());
+        assert_eq!(
+            call(&mut world, a, GET_LOCAL_STRING, &[O(c), st("S")]),
+            [st("Alistair")]
+        );
+        assert_eq!(call(&mut world, a, GET_LOCAL_STRING, &[O(p), st("S")]), [st("chest")]);
+    }
+
+    /// GetLocalString (0x00656590): an area (type byte 4, slot 8's +0x260 at 0x00656657) and the module (3, slot 0x1C's
+    /// +0x394 at 0x0065666A) answer from their own tables.
+    #[test]
+    fn get_local_string_0x00656590_reads_an_areas_and_the_modules_own_table() {
+        use crate::combat::tests::call;
+        let mut world = World::default();
+        let module = world.module();
+        let a = world.add(ObjectType::Area, "a", "a", module, Vec3::ZERO);
+        world
+            .get_mut(a)
+            .unwrap()
+            .locals
+            .strings
+            .insert("S".to_owned(), "area".to_owned());
+        world
+            .get_mut(module)
+            .unwrap()
+            .locals
+            .strings
+            .insert("S".to_owned(), "module".to_owned());
+        assert_eq!(call(&mut world, a, GET_LOCAL_STRING, &[O(a), st("S")]), [st("area")]);
+        assert_eq!(
+            call(&mut world, a, GET_LOCAL_STRING, &[O(module), st("S")]),
+            [st("module")]
+        );
+    }
+
+    /// GetLocalString (0x00656590): a name with no string variable gives the empty string (g_emptyString in 0x00702EF0),
+    /// the string table alone being read (FindVariable's type 3): an int, a float or an object of the name is not answered.
+    #[test]
+    fn get_local_string_0x00656590_answers_empty_for_a_name_not_a_string() {
+        use crate::combat::tests::call;
+        let mut world = World::default();
+        let a = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let c = world.add(ObjectType::Creature, "c", "", a, Vec3::ZERO);
+        let l = &mut world.get_mut(c).unwrap().locals;
+        l.strings.insert("S".to_owned(), "x".to_owned());
+        l.ints.insert("I".to_owned(), 3);
+        l.floats.insert("F".to_owned(), 1.5);
+        l.objects.insert("O".to_owned(), a);
+        for name in ["X", "", "I", "F", "O"] {
+            assert_eq!(
+                call(&mut world, a, GET_LOCAL_STRING, &[O(c), st(name)]),
+                [st("")],
+                "{name}"
+            );
+        }
+    }
+
+    /// GetLocalString (0x00656590): an id GetGameObjectById does not find (`JZ` at 0x00656641), or the party, a world map
+    /// or a pin, which have no table (slot 0x18 null, 0x00656679), push the string constructed empty at 0x006565D3,
+    /// whatever is stored under the name.
+    #[test]
+    fn get_local_string_0x00656590_answers_empty_with_no_table() {
+        use crate::combat::tests::call;
+        let mut world = World::default();
+        let module = world.module();
+        let party = world.party();
+        let map = world.add(ObjectType::Map, "m", "m", module, Vec3::ZERO);
+        let pin = world.add(ObjectType::MapPatch, "p", "p", module, Vec3::ZERO);
+        for o in [party, map, pin] {
+            world
+                .get_mut(o)
+                .unwrap()
+                .locals
+                .strings
+                .insert("S".to_owned(), "kept".to_owned());
+        }
+        for o in [party, map, pin, 0xDEAD, OBJECT_INVALID] {
+            assert_eq!(
+                call(&mut world, module, GET_LOCAL_STRING, &[O(o), st("S")]),
+                [st("")],
+                "{o:x}"
+            );
+        }
+    }
+
+    /// GetLocalString (0x00656590): a failed pop of the object (0x006565E8) or of the name (0x00656624) fails the script
+    /// (-639 at 0x0065660F).
+    #[test]
+    fn get_local_string_0x00656590_fails_on_a_failed_pop() {
+        let mut world = World::default();
+        let module = world.module();
+        let command = GET_LOCAL_STRING;
+        for ops in [
+            vec![
+                Op::Const(st("S")),
+                Op::Const(I(1)),
+                Op::Action { command, args: 2 },
+                Op::Retn,
+            ],
+            vec![
+                Op::Const(I(1)),
+                Op::Const(O(module)),
+                Op::Action { command, args: 2 },
+                Op::Retn,
+            ],
+            vec![Op::Const(O(module)), Op::Action { command, args: 2 }, Op::Retn],
+        ] {
+            let script = Arc::new(Script::assemble("test", ops));
+            let mut machine = Machine::default();
+            machine.caller = module;
+            assert!(machine.run(&script, &mut Functions::new(&mut world)).is_err());
+        }
+    }
+
+    /// GetLocalString (0x00656590): one string pushed (0x006566E3) in the two arguments' place, over what was there, on a
+    /// hit and a miss alike; a read makes no variable.
+    #[test]
+    fn get_local_string_0x00656590_pushes_one_string_and_creates_nothing() {
+        let mut world = World::default();
+        let a = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let c = world.add(ObjectType::Creature, "c", "", a, Vec3::ZERO);
+        world
+            .get_mut(c)
+            .unwrap()
+            .locals
+            .strings
+            .insert("S".to_owned(), "v".to_owned());
+        for (name, answer) in [("S", "v"), ("X", "")] {
+            let ops = vec![
+                Op::Const(I(7)),
+                Op::Const(st(name)),
+                Op::Const(O(c)),
+                Op::Action {
+                    command: GET_LOCAL_STRING,
+                    args: 2,
+                },
+                Op::Retn,
+            ];
+            let script = Arc::new(Script::assemble("test", ops));
+            let mut machine = Machine::default();
+            machine.caller = c;
+            machine.run(&script, &mut Functions::new(&mut world)).unwrap();
+            assert_eq!(machine.stack(), [I(7), st(answer)], "{name}");
+        }
+        assert!(world.get(c).unwrap().locals.strings.get("X").is_none());
+    }
+
     /// SetLocalInt (0x00656120) run on its own: the int, the name, then the object pushed (the object on top), with
     /// `below` under them; the run's result and the stack it leaves.
     fn set_local_int(
