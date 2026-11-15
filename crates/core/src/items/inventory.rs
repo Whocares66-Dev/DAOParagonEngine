@@ -231,6 +231,20 @@ impl Functions<'_> {
         self.world.destroy(item);
     }
 
+    /// `CCItem::ForScript_DestroyObject` (0x00752C90), an item's slot 0x198 asked with `delay` milliseconds, its destroy due
+    /// `at`: with no delay (the `JNZ` at 0x00752C9D) the item first leaves its holder (`ForScript_RemoveItem(item, -1)`,
+    /// CALL 0x00752CA7: UNEQUIP, INVENTORY_REMOVED; the move it answers is dropped by `~ItemMove` 0x007616C0, which frees
+    /// its own vector and string and destroys nothing), whether or not a destroy is already pending; then the base slot
+    /// (`CCObject::ForScript_DestroyObject` 0x00696A60, CALL 0x00752CBB) queues the event 0xB unless one is pending
+    /// ([`crate::world::destroy::queue`]). The item is destroyed only when that event is delivered, and only if destroyable
+    /// ([`crate::world::destroy::deliver`]).
+    pub(crate) fn for_script_destroy_object(&mut self, item: u32, delay: i32, at: f64) {
+        if delay == 0 {
+            self.take_item(item); // ForScript_RemoveItem(item, -1), CALL 0x00752CA7
+        }
+        crate::world::destroy::queue(self.world, item, at); // CALL 0x00696A60 at 0x00752CBB
+    }
+
     /// One entry of a template's item list made and added (the list loader 0x00761EC0 and its entry reader
     /// `CCItem::LoadFromListEntry` 0x00753800 / `ReadEntryFields` 0x00753710, which a creature's backpack
     /// and a placeable's inventory share): the item as made from its `.uti`, with the entry's StackSize, Droppable and
@@ -1104,7 +1118,8 @@ impl Functions<'_> {
     }
 
     /// The item's engine event 0x10 (`CCItem::EventHandler` 0x00753B10): one of its stack used up, or, where the stack is
-    /// below 2, the item itself taken from its holder and destroyed (the item's slot 0x198, as `remove_and_destroy`). Setting
+    /// below 2, the item's slot 0x198 with 0 (PUSH 0x0 at 0x00753B68, CALL EDX at 0x00753B6C, [`Self::for_script_destroy_object`]): out of its
+    /// holder at once, destroyed when its event 0xB is delivered. Setting
     /// the stack (the item's slot 0x1CC, 0x00752BA0) is the store alone: the hook the exe calls after it (CCItem slot 25,
     /// 0x005BDCF0, the same empty function a thread's exit uses) does nothing. Nothing in the exe posts the event; a save's is the only one
     /// ([`crate::World::stack_uses_due`]).
@@ -1113,7 +1128,8 @@ impl Functions<'_> {
             return;
         };
         if stack < 2 {
-            self.remove_and_destroy(item);
+            let now = self.world.now;
+            self.for_script_destroy_object(item, 0, now); // CALL EDX at 0x00753B6C
         } else if let Some(i) = self.item_mut(item) {
             i.stack = stack - 1;
         }

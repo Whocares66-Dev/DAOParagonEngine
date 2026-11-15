@@ -1107,8 +1107,10 @@ fn stack_sizes_ratings_and_abilities() {
     // A creature is no item: 0.
     assert_eq!(call(&mut w, &data, c, GET_ITEM_STACK_SIZE, &[O(c)]), [I(0)]);
     call(&mut w, &data, c, SET_ITEM_STACK_SIZE, &[O(arrows), I(-3)]);
-    assert!(w.get(arrows).is_none());
+    // Slot 0x198 with 0 (`CCItem::ForScript_DestroyObject` 0x00752C90): out of the pack now, gone with its event 0xB.
     assert!(!w.get(c).unwrap().inventory.contains(&arrows));
+    w.destroy_due();
+    assert!(w.get(arrows).is_none());
     // GetItemAttackRating: bitm_base's CombatRating.
     assert_eq!(call(&mut w, &data, c, GET_ITEM_ATTACK_RATING, &[O(sword)]), [F(2.0)]);
     assert_eq!(call(&mut w, &data, c, GET_ITEM_ATTACK_RATING, &[O(c)]), [F(0.0)]);
@@ -8450,7 +8452,13 @@ fn a_destroyed_held_item_is_removed_first_and_consume_takes_one_then_the_item() 
         f.consume_one(item);
         assert_eq!(f.item(item).unwrap().stack, 1);
         f.consume_one(item);
-        assert!(f.world.get(item).is_none(), "the last one destroys the item");
+        // Slot 0x198 with 0 (CALL EDX at 0x00753B6C, `CCItem::ForScript_DestroyObject` 0x00752C90): its destroy asked.
+        assert!(
+            f.world.get(item).unwrap().destroy_pending,
+            "the last one asks the item's destroy"
+        );
+        f.world.destroy_due();
+        assert!(f.world.get(item).is_none(), "its event 0xB destroys the item");
     }
     w.take_due_events_for_test();
     crate::world::destroy::queue(&mut w, second, 0.0);
@@ -10269,6 +10277,33 @@ fn no_op_0x005bdcf0_after_a_stack_is_used_leaves_it_one_lower_and_held() {
     f.consume_one(item);
     assert_eq!(f.item(item).unwrap(), &ItemData { stack: 2, ..before });
     assert!(f.world.get(c).unwrap().inventory.contains(&item));
+}
+
+/// The item's event 0x10 (`CCItem::EventHandler` 0x00753B10) with a stack below 2 (`JLE` at 0x00753B43) calls its slot 0x198
+/// with 0 (0x00753B68, CALL EDX at 0x00753B6C: `CCItem::ForScript_DestroyObject` 0x00752C90): the item leaves its holder at
+/// once (0x00752CA7) but stays until its event 0xB (0x00752CBB) is delivered.
+#[test]
+fn event_handler_0x00753b10_takes_the_last_one_out_and_queues_its_destroy() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let item = made(&mut w, 2);
+    {
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&data);
+        f.put_in(c, item);
+        f.consume_one(item);
+    }
+    assert!(
+        !w.get(c).unwrap().inventory.contains(&item),
+        "00752ca7: out of its holder"
+    );
+    let x = w.get(item).expect("not destroyed before its event");
+    assert!(x.destroy_pending);
+    assert_eq!(x.item.as_ref().unwrap().owner, OBJECT_INVALID);
+    assert_eq!(crate::world::destroy::due_at(&w, item), Some(w.now));
+    w.destroy_due();
+    assert!(w.get(item).is_none());
 }
 
 /// `CCItem::ReadEntryFields` (0x00753710) calls the empty slot +0x64 last: the item is the `.uti`'s with the entry's fields

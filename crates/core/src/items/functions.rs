@@ -183,8 +183,11 @@ impl Functions<'_> {
                                 i.stack = size;
                             }
                             if size <= 0 {
-                                // `0066a96d` calls ForScript_DestroyObject 0x00752C90.
-                                self.remove_and_destroy(item); // its CALL ForScript_RemoveItem at 0x00752CA7
+                                // `0066a96d` calls the item's slot 0x198 with 0 (PUSH 0x0 at 0x0066A969):
+                                // `CCItem::ForScript_DestroyObject` 0x00752C90, out of its holder now, destroyed by
+                                // its event 0xB.
+                                let now = self.world.now;
+                                self.for_script_destroy_object(item, 0, now); // CALL EDX at 0x0066A96D
                             }
                         }
                     }

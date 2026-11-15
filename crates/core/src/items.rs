@@ -3148,26 +3148,48 @@ mod items_tests {
         );
     }
 
-    /// `SetItemStackSize` (0x0066A8A0): a size of 0 or less, unlike the item's own, is stored as 0 and the item is then
-    /// taken from its holder and destroyed (0x0066A91E, slot 0x198 at 0x0066A96D). The test at 0x0066A95A reads the
-    /// clamped size, so -4 destroys as 0 does.
+    /// `SetItemStackSize` (0x0066A8A0): a size of 0 or less, unlike the item's own, is stored as 0 and the item's slot
+    /// 0x198 is called with 0 (PUSH 0x0 at 0x0066A969, CALL at 0x0066A96D: `CCItem::ForScript_DestroyObject` 0x00752C90):
+    /// out of its holder at once, its destroy event queued, and gone only when that event is delivered. The test at
+    /// 0x0066A95A reads the clamped size, so -4 destroys as 0 does.
     #[test]
     fn set_item_stack_size_0x0066a8a0_destroys_at_zero_or_less() {
         let mut r = Rig::new();
         let c = creature(&mut r.w, r.area, 0, Vec3::ZERO);
         let loose = r.item(ARROWS);
         r.call(c, SET_ITEM_STACK_SIZE, &[O(loose), I(0)]);
-        assert!(r.w.get(loose).is_none(), "0066a96d: 0 destroys it");
+        assert!(r.w.get(loose).unwrap().destroy_pending, "0066a96d: its destroy asked");
 
         let held = r.item(ARROWS);
         r.w.get_mut(held).unwrap().item.as_mut().unwrap().owner = c;
         r.w.get_mut(c).unwrap().inventory.push(held);
         r.call(c, SET_ITEM_STACK_SIZE, &[O(held), I(-4)]);
-        assert!(r.w.get(held).is_none(), "0066a95a: a clamped size of 0 destroys it");
+        let x = r.w.get(held).expect("still there until its event");
+        assert!(x.destroy_pending, "0066a95a: a clamped size of 0 asks its destroy");
+        assert_eq!(x.item.as_ref().unwrap().owner, OBJECT_INVALID);
         assert!(
             !r.w.get(c).unwrap().inventory.contains(&held),
-            "taken out of its holder"
+            "00752ca7: taken out of its holder at once"
         );
+        r.w.destroy_due();
+        assert!(r.w.get(loose).is_none(), "the event 0xB destroys it");
+        assert!(r.w.get(held).is_none(), "the event 0xB destroys it");
+    }
+
+    /// `SetItemStackSize` (0x0066A8A0) into `CCItem::ForScript_DestroyObject` (0x00752C90): an item not destroyable leaves its
+    /// holder at once (0x00752CA7) but its event 0xB destroys nothing (`CCObject::EventHandler` 0x00698A50 tests +0x2BC).
+    #[test]
+    fn set_item_stack_size_0x0066a8a0_takes_out_but_keeps_an_item_not_destroyable() {
+        let mut r = Rig::new();
+        let c = creature(&mut r.w, r.area, 0, Vec3::ZERO);
+        let held = r.item(ARROWS);
+        r.w.get_mut(held).unwrap().item.as_mut().unwrap().owner = c;
+        r.w.get_mut(c).unwrap().inventory.push(held);
+        r.w.get_mut(held).unwrap().state.insert("destroyable", 0);
+        r.call(c, SET_ITEM_STACK_SIZE, &[O(held), I(0)]);
+        assert!(!r.w.get(c).unwrap().inventory.contains(&held));
+        r.w.destroy_due();
+        assert!(r.w.get(held).is_some(), "not destroyable: kept");
     }
 
     /// `CCCreature::OnItemAdded` (0x006A2EE0, slot 7 of the possessor): an item added to a creature outside the party, or with

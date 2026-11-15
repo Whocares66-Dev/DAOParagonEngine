@@ -492,12 +492,14 @@ impl Functions<'_> {
                 // CCItem's slot (0x00752C90) takes the item out before the base slot tests the pending flag
                 // (0x00752C9D, then the CALL at 0x00752CBB into the `CMP` at 0x00696A60): an item whose delayed
                 // destroy is pending still leaves its holder on a later call with no delay.
-                if delay == 0 && x.kind == ObjectType::Item {
-                    self.take_item(o); // ForScript_RemoveItem(item, -1), CALL 0x00752CA7
-                }
+                let item = x.kind == ObjectType::Item;
                 // The pending flag's test and set are the base slot's (`destroy::queue`, 0x00696A60..0x00696A6F).
                 let at = self.world.now + f64::from(delay.max(0)) / 1000.0;
-                crate::world::destroy::queue(self.world, o, at); // slot 0x198, CALL EDX at 0x00659A37
+                if item {
+                    self.for_script_destroy_object(o, delay, at); // slot 0x198, CALL EDX at 0x00659A37
+                } else {
+                    crate::world::destroy::queue(self.world, o, at); // slot 0x198, CALL EDX at 0x00659A37
+                }
             }
             IS_DESTROYABLE => {
                 // IsDestroyable (0x00659A50): the flag +0x2BC, as SetDestroyable or the template
@@ -5134,6 +5136,26 @@ mod destroy_object_tests {
         assert!(!held(&w, chest, item));
         assert_eq!(destroys_queued(&w, item), 1);
         assert!((due_at(&w, item).unwrap() - 3.0).abs() < 1e-9);
+    }
+
+    /// `CCItem::ForScript_DestroyObject` 0x00752C90 destroys nothing itself: an item with no delay is out of its holder but
+    /// there until its event 0xB is delivered (0x00752CBB into 0x00696A9B), and that event destroys only a destroyable one
+    /// (`CCObject::EventHandler` 0x00698A50, +0x2BC): one not destroyable stays, out of its holder.
+    #[test]
+    fn destroy_object_destroys_an_item_only_by_its_event_and_only_if_destroyable() {
+        let (mut w, area) = world();
+        let (chest, item) = chest_with_item(&mut w, area);
+        let (kept_chest, kept) = chest_with_item(&mut w, area);
+        w.get_mut(kept).unwrap().state.insert("destroyable", 0);
+        destroy_object(&mut w, item, 0);
+        destroy_object(&mut w, kept, 0);
+        assert!(w.get(item).is_some(), "still there until its event");
+        w.destroy_due();
+        assert!(w.get(item).is_none());
+        assert!(!w.get(chest).unwrap().inventory.contains(&item));
+        let x = w.get(kept).expect("not destroyable: kept");
+        assert_eq!(x.item.as_ref().unwrap().owner, OBJECT_INVALID);
+        assert!(!w.get(kept_chest).unwrap().inventory.contains(&kept));
     }
 
     /// 0x00659A26: `GetObjectById` answers null for an area, the module and the party: no flag, no event.
