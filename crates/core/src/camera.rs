@@ -5524,6 +5524,152 @@ mod tests {
         assert!(!back.view_blocked);
     }
 
+    /// A camera out of the tactical view (eased zoom at the close end), focused, with the setting given.
+    fn close_zoom(setting: f32) -> Camera {
+        Camera {
+            zoom: 1.0,
+            setting,
+            focus: Some(Vec3::ZERO),
+            ..Camera::default()
+        }
+    }
+
+    fn notches(notches: f32) -> ZoomInput {
+        ZoomInput { notches, ..NO_INPUT }
+    }
+
+    /// The change one frame of `n` notches makes to the setting at [`NO_INPUT`]'s sensitivity.
+    fn change_of(n: f32) -> f32 {
+        n * NO_INPUT.sensitivity * ZOOM_STEP
+    }
+
+    /// `OnZoomChanged` (0x0076FAA0): in the tactical view (+0x90) with the scene's flag (+0x26) up, a setting under the
+    /// close view's zoom (0x00C0DFFC) is raised to it and the view is blocked (+0x9E = 1, 0x0076FADF); the base then clears
+    /// the flag.
+    #[test]
+    fn on_zoom_changed_0x0076faa0_a_flagged_tactical_view_raises_the_setting_and_blocks() {
+        let mut cam = Camera {
+            zoom_blocked: true,
+            ..tactical_zoom()
+        };
+        cam.zoom_frame(NO_INPUT, None, 1.0 / 60.0);
+        assert_eq!(cam.setting, CLOSE_VIEW_ZOOM);
+        assert!(cam.view_blocked);
+        assert!(!cam.zoom_blocked);
+    }
+
+    /// A setting already over the close view's zoom is kept as it is (the max at 0x0076FACF), and the view is blocked all
+    /// the same.
+    #[test]
+    fn on_zoom_changed_0x0076faa0_a_flagged_tactical_view_keeps_a_higher_setting() {
+        let mut cam = Camera {
+            setting: 0.8,
+            zoom_blocked: true,
+            ..tactical_zoom()
+        };
+        cam.zoom_frame(NO_INPUT, None, 1.0 / 60.0);
+        assert_eq!(cam.setting, 0.8);
+        assert!(cam.view_blocked);
+    }
+
+    /// In the tactical view with the scene's flag down (`JZ` 0x0076FAB9), neither the clearance test nor the block runs:
+    /// a notch out from the far end only clamps, and a notch in leaves a block standing (the clear of +0x9E is the other
+    /// branch's).
+    #[test]
+    fn on_zoom_changed_0x0076faa0_an_unflagged_tactical_view_changes_only_by_the_base() {
+        let scene = Spheres::new(true);
+        let mut out = tactical_zoom();
+        out.zoom_frame(notches(-1.0), Some(&scene), 1.0 / 60.0);
+        assert_eq!(out.setting, -1.0);
+        assert!(!out.view_blocked);
+        let mut back = Camera {
+            view_blocked: true,
+            ..tactical_zoom()
+        };
+        back.zoom_frame(notches(1.0), Some(&scene), 1.0 / 60.0);
+        assert_eq!(back.setting, -1.0 + change_of(1.0));
+        assert!(back.view_blocked);
+        assert!(scene.asked.borrow().is_empty());
+    }
+
+    /// Out of the tactical view, a change below zero whose tactical place is in the level (`IsTacticalViewClear(false)`
+    /// failing, 0x0076FB0D) stops the setting at the close view's zoom.
+    #[test]
+    fn on_zoom_changed_0x0076faa0_a_notch_out_where_the_tactical_view_is_blocked_stops_at_the_close_view() {
+        let mut cam = close_zoom(0.55);
+        cam.zoom_frame(notches(-1.0), Some(&Solid(true)), 1.0 / 60.0);
+        assert_eq!(cam.setting, CLOSE_VIEW_ZOOM);
+        assert!(!cam.view_blocked);
+    }
+
+    /// Where the test passes (`JNZ` 0x0076FB33 at 0x0076FB0D) the setting is where the change put it.
+    #[test]
+    fn on_zoom_changed_0x0076faa0_a_notch_out_where_the_tactical_view_is_clear_goes_through() {
+        let mut cam = close_zoom(0.55);
+        cam.zoom_frame(notches(-1.0), Some(&Solid(false)), 1.0 / 60.0);
+        assert_eq!(cam.setting, 0.55 + change_of(-1.0));
+        assert!(cam.setting < CLOSE_VIEW_ZOOM);
+    }
+
+    /// A change above zero out of the tactical view clears the block (+0x9E = 0, 0x0076FB44) without asking the scene, and
+    /// a setting under the close view's zoom is not raised.
+    #[test]
+    fn on_zoom_changed_0x0076faa0_a_notch_in_lifts_the_block_without_the_clearance_test() {
+        let scene = Spheres::new(true);
+        let mut cam = Camera {
+            view_blocked: true,
+            ..close_zoom(0.2)
+        };
+        cam.zoom_frame(notches(1.0), Some(&scene), 1.0 / 60.0);
+        assert!(!cam.view_blocked);
+        assert_eq!(cam.setting, 0.2 + change_of(1.0));
+        assert!(scene.asked.borrow().is_empty());
+    }
+
+    /// A change of exactly zero (the scene's flag letting it through) is neither below nor above zero (`TEST AH, 0x41` at
+    /// 0x0076FAFD and 0x0076FB3F): no clearance test, no raise, and the block stands.
+    #[test]
+    fn on_zoom_changed_0x0076faa0_a_zero_change_neither_tests_nor_lifts() {
+        let scene = Spheres::new(true);
+        let mut cam = Camera {
+            view_blocked: true,
+            zoom_blocked: true,
+            ..close_zoom(0.2)
+        };
+        cam.zoom_frame(NO_INPUT, Some(&scene), 1.0 / 60.0);
+        assert_eq!(cam.setting, 0.2);
+        assert!(cam.view_blocked);
+        assert!(!cam.zoom_blocked);
+        assert!(scene.asked.borrow().is_empty());
+    }
+
+    /// Every way through ends in the base's `OnZoomChanged` (0x007EE680, called at 0x0076FAED and 0x0076FB51): the setting
+    /// clamped to [-1, 1] and the scene's flag cleared.
+    #[test]
+    fn on_zoom_changed_0x0076faa0_every_path_ends_in_the_base_clamp() {
+        let mut flagged = Camera {
+            setting: 0.95,
+            zoom_blocked: true,
+            ..tactical_zoom()
+        };
+        flagged.zoom_frame(notches(1.0), None, 1.0 / 60.0);
+        assert_eq!(flagged.setting, 1.0);
+        assert!(!flagged.zoom_blocked);
+        let mut tactical = tactical_zoom();
+        tactical.zoom_frame(notches(-1.0), None, 1.0 / 60.0);
+        assert_eq!(tactical.setting, -1.0);
+        let mut close = Camera {
+            zoom_blocked: true,
+            ..close_zoom(0.95)
+        };
+        close.zoom_frame(notches(1.0), Some(&Solid(false)), 1.0 / 60.0);
+        assert_eq!(close.setting, 1.0);
+        assert!(!close.zoom_blocked);
+        let mut far = close_zoom(-0.95);
+        far.zoom_frame(notches(-1.0), Some(&Solid(false)), 1.0 / 60.0);
+        assert_eq!(far.setting, -1.0);
+    }
+
     /// The tactical scene mode (`UpdateTacticalCollision` 0x006C3180) flags the controller only when the camera's place is in
     /// the level and the level is not of rooms.
     #[test]
