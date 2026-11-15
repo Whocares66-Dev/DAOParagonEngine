@@ -1225,6 +1225,7 @@ mod cast_end_tests {
             },
             conjure: 0.0,
             conjure_effect: 0,
+            conjure_speed: 1.0,
             walked_off: false,
             turning: false,
             approach_begun: false,

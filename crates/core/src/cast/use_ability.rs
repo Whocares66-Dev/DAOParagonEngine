@@ -104,6 +104,9 @@ pub struct Casting {
     /// effect, 0 for none (the use's int 3, [`crate::add_conjure_effect`]).
     pub conjure: f32,
     pub conjure_effect: i32,
+    /// The conjure clip's speed, the step's float 0 ([`crate::conjure_speed`]): `CSSubActionHandler::Conjure` 0x007A66A0
+    /// plays its ConjureAnim at it (the creature's slot +0xB0, 0x007A676C).
+    pub conjure_speed: f32,
     /// The stance the use asks ([`crate::ability_stance`]), and whether its approach has yet had to move, the
     /// first run that must walk being the one that draws or sheathes over the legs (`CSSubActionHandler::ApproachRanged`
     /// 0x007AA200, past its within-band return).
@@ -400,15 +403,15 @@ impl Casting {
             .filter(|_| looping)
             .map(|r| host.animation_length(f.world, object, r));
         let command_time = command.floats.first().copied().unwrap_or(-1.0);
-        let (conjure, effect) = if row.conjure_anim > 0 {
+        let (conjure, effect, conjure_speed) = if row.conjure_anim > 0 {
             let seconds = crate::conjure_seconds(start, looped, loops, command_time);
             let speed = crate::conjure_speed(start, looped, seconds);
             let ms = crate::conjure_effect_ms(seconds, speed);
             let effect = crate::add_conjure_effect(f, object, row.conjure_vfx, ability, ms);
-            (seconds, effect)
+            (seconds, effect, speed)
         } else {
             // No ConjureAnim: the builder's conjure block is skipped whole, whatever the command's time.
-            (0.0, 0)
+            (0.0, 0, 1.0)
         };
         Some(Self {
             command: command.id,
@@ -426,6 +429,7 @@ impl Casting {
             moves,
             conjure,
             conjure_effect: effect,
+            conjure_speed,
             walked_off: false,
             turning: false,
             approach_begun: false,
@@ -850,8 +854,9 @@ impl Casting {
             host.overlay_stance(f.world, object, drawn);
         }
         if seconds > 0.0 {
+            // The ConjureAnim at the step's float 0, its speed (0x007A6742, the call at 0x007A676C).
             if start.is_some() {
-                host.play(self.row.conjure_anim, false, Blend::Usual);
+                host.play_at_speed(self.row.conjure_anim, self.conjure_speed);
             }
             let loop_from = self
                 .loop_anim
@@ -1221,6 +1226,7 @@ mod tests {
             },
             conjure: 0.0,
             conjure_effect: 0,
+            conjure_speed: 1.0,
             walked_off: false,
             turning: false,
             approach_begun: false,
@@ -1858,5 +1864,221 @@ mod tests {
             .properties
             .insert((PROPERTY_HEALTH, PROPERTY_VALUE_CURRENT), 42.0);
         assert_eq!(current_of(&world, caster, PROPERTY_HEALTH), Some(42.0));
+    }
+
+    /// The caster's own script: COMMAND_PENDING answered `SetCommandResult(OBJECT_SELF, COMMAND_RESULT_SUCCESS)` (716).
+    struct Pending;
+
+    /// Fixture: the name of the caster's script.
+    const CASTER_SCRIPT: &str = "caster_core";
+
+    impl crate::vm::events::Scripts for Pending {
+        fn load(&mut self, name: &str) -> Option<std::sync::Arc<crate::vm::machine::Script>> {
+            use crate::vm::machine::{Op, Script};
+            use crate::vm::value::Value;
+            (name == CASTER_SCRIPT).then(|| {
+                std::sync::Arc::new(Script::assemble(
+                    name,
+                    vec![
+                        Op::Const(Value::Int(crate::RESULT_SUCCESS)),
+                        Op::SelfObject,
+                        Op::Action {
+                            command: crate::vm::commands::SET_COMMAND_RESULT,
+                            args: 2,
+                        },
+                        Op::Retn,
+                    ],
+                ))
+            })
+        }
+    }
+
+    /// Fixture: a ConjureAnim row, its start clip 1.2 s long.
+    const CONJURE_ANIM: i32 = 40;
+    const CONJURE_CLIP: f32 = 1.2;
+
+    /// A use of a spell (AbilityType 2) whose approach and turn are done, its caster's script allowing it, its row's
+    /// ConjureAnim `conjure_anim`, its conjure `seconds` long at `speed`: the first run of its conjure (sub-action 7,
+    /// `CSSubActionHandler::Conjure` 0x007A66A0), after COMMAND_PENDING. What is left of the use, and its host.
+    fn first_conjure(
+        conjure_anim: i32,
+        seconds: f32,
+        speed: f32,
+        prepare: impl FnOnce(&mut World, u32, &mut Casting),
+    ) -> (Option<Casting>, Recorded, World, u32) {
+        let mut world = World::default();
+        let (caster, _, mut state) = casting(&mut world, CastPhase::Approach);
+        world.get_mut(caster).unwrap().script = CASTER_SCRIPT.into();
+        state.row.ability_type = 2;
+        state.row.conjure_anim = conjure_anim;
+        state.conjure = seconds;
+        state.conjure_speed = speed;
+        prepare(&mut world, caster, &mut state);
+        let mut host = Recorded {
+            now: 3.0,
+            clips: [(CONJURE_ANIM, CONJURE_CLIP)].into_iter().collect(),
+            ..Recorded::default()
+        };
+        let mut scripts = Pending;
+        let left = {
+            let mut f = Functions::new(&mut world);
+            f.scripts = Some(&mut scripts);
+            state.carry_out(&mut f, &mut host, caster).0
+        };
+        (left, host, world, caster)
+    }
+
+    /// Whether the host was told the use ended with `status` (the use's `end`).
+    fn ended_with(host: &Recorded, status: i32) -> bool {
+        host.lines
+            .iter()
+            .any(|l| l.ends_with(&format!("ends ability 1: {status}")))
+    }
+
+    /// With a ConjureAnim and a conjure of some milliseconds, the clip is played at the step's float 0, its speed
+    /// (`GetFloat(0)` at 0x007A6742, the creature's slot +0xB0 at 0x007A676C), and the conjure lasts its int 4
+    /// (0x007A678C): it goes on until its time is out.
+    #[test]
+    fn conjure_0x007a66a0_plays_the_conjure_anim_at_the_steps_speed() {
+        let (left, host, _, _) = first_conjure(CONJURE_ANIM, 0.5, 2.4, |_, _, _| {});
+        assert_eq!(host.speeds, [(CONJURE_ANIM, 2.4)]);
+        let left = left.expect("the conjure goes on");
+        let CastPhase::Conjure { from, until, .. } = left.phase else {
+            panic!("the use is not in its conjure");
+        };
+        assert_eq!((from, until), (3.0, 3.5));
+    }
+
+    /// The walk is dropped (`CCCreature::DropWalk`, 0x007A6728) before the conjure's clip is played (0x007A676C).
+    #[test]
+    fn conjure_0x007a66a0_drops_the_walk_before_its_clip() {
+        let (_, host, _, _) = first_conjure(CONJURE_ANIM, 0.5, 1.0, |_, _, _| {});
+        let at = |what: &str| host.asked.iter().position(|a| *a == what);
+        let (dropped, played) = (at("drop_walk"), at("play"));
+        assert!(dropped.is_some() && played.is_some());
+        assert!(dropped < played);
+    }
+
+    /// A conjure of 0 ms plays no clip (int 4 not above 0, 0x007A6739), and is done on the same run (RemainingMs of a
+    /// length 0 is 0, under 1: 0x007A67A2); its walk is still dropped and its weapons still set over the legs (0x007A6780).
+    #[test]
+    fn conjure_0x007a66a0_of_no_time_plays_no_clip_and_is_done_at_once() {
+        let (left, host, _, _) = first_conjure(CONJURE_ANIM, 0.0, 1.0, |_, _, s| s.stance = Some(true));
+        assert!(host.speeds.is_empty(), "no clip for a conjure of 0 ms");
+        assert!(host.asked.contains(&"drop_walk"));
+        assert!(host.asked.contains(&"overlay_stance"));
+        assert!(
+            left.is_none_or(|s| !matches!(s.phase, CastPhase::Conjure { .. })),
+            "the conjure is over in the run that began it"
+        );
+    }
+
+    /// With a ConjureAnim, the use's weapon state is set over the legs (`SetWeaponState(creature, int 6, 1)`, 0x007A6780).
+    #[test]
+    fn conjure_0x007a66a0_sets_the_weapon_state_over_the_legs() {
+        let (_, host, _, _) = first_conjure(CONJURE_ANIM, 0.5, 1.0, |_, _, s| s.stance = Some(false));
+        assert!(host.asked.contains(&"overlay_stance"));
+    }
+
+    /// With no ConjureAnim (int 5 is 0, 0x007A6709) the conjure is done at once with nothing started: no walk dropped, no
+    /// clip, no weapon state, whatever the conjure's time.
+    #[test]
+    fn conjure_0x007a66a0_with_no_conjure_anim_starts_nothing() {
+        let (left, host, _, _) = first_conjure(0, 0.0, 1.0, |_, _, s| s.stance = Some(true));
+        assert!(!host.asked.contains(&"drop_walk"));
+        assert!(!host.asked.contains(&"overlay_stance"));
+        assert!(host.speeds.is_empty());
+        assert!(left.is_none_or(|s| !matches!(s.phase, CastPhase::Conjure { .. })));
+    }
+
+    /// The use's held visual effect (int 3) is started on the first run with a ConjureAnim
+    /// (`SEffectsHolder::StartHeldVisualEffect`, 0x007A6721).
+    #[test]
+    fn conjure_0x007a66a0_starts_its_held_visual_effect() {
+        let mut id = 0;
+        let (_, _, world, caster) = first_conjure(CONJURE_ANIM, 0.5, 1.0, |w, caster, s| {
+            let mut f = Functions::new(w);
+            id = crate::add_conjure_effect(&mut f, caster, 12, 1, 1500);
+            s.conjure_effect = id;
+        });
+        assert_ne!(id, 0);
+        let e = world.get(caster).unwrap().effects.iter().find(|e| e.id == id).cloned();
+        assert!(e.is_some_and(|e| !e.held()), "started: no longer held");
+    }
+
+    /// A caster whose effects' flags meet `4 << AbilityType` fails −8 on the conjure's first run (0x007A66DA), before
+    /// the walk is dropped or anything is played.
+    #[test]
+    fn conjure_0x007a66a0_a_disabled_caster_fails_before_anything() {
+        let (left, host, _, _) = first_conjure(CONJURE_ANIM, 0.5, 1.0, |w, caster, _| {
+            w.get_mut(caster).unwrap().effects.push(crate::EffectData {
+                kind: 1000,
+                flags: crate::FLAG_DISABLE_SPELLS,
+                ..Default::default()
+            });
+        });
+        assert!(left.is_none());
+        assert!(ended_with(&host, crate::DISABLED));
+        assert!(!host.asked.contains(&"drop_walk"));
+        assert!(host.speeds.is_empty());
+    }
+
+    /// A spell's conjure under way from 0 to 2 s, its caster's flags `flags`, run at `now`.
+    fn later_conjure(flags: i32, now: f32) -> (Option<Casting>, Recorded) {
+        let mut world = World::default();
+        let phase = CastPhase::Conjure {
+            from: 0.0,
+            until: 2.0,
+            loop_from: None,
+        };
+        let (caster, _, mut state) = casting(&mut world, phase);
+        state.row.ability_type = 2;
+        state.row.conjure_anim = CONJURE_ANIM;
+        world.get_mut(caster).unwrap().effects.push(crate::EffectData {
+            kind: 1000,
+            flags,
+            ..Default::default()
+        });
+        let mut host = Recorded {
+            now,
+            clips: [(CONJURE_ANIM, CONJURE_CLIP)].into_iter().collect(),
+            ..Recorded::default()
+        };
+        let mut f = Functions::new(&mut world);
+        let left = state.carry_out(&mut f, &mut host, caster).0;
+        (left, host)
+    }
+
+    /// Every run of the conjure asks the disabling flags again (0x007A66DA, before the flag 0 test at 0x007A66F5): an
+    /// effect that disables the caster after its conjure began ends it −8; another type's bit does not.
+    #[test]
+    fn conjure_0x007a66a0_a_caster_disabled_mid_conjure_fails_minus_8() {
+        let (left, host) = later_conjure(crate::FLAG_DISABLE_SPELLS, 1.0);
+        assert!(left.is_none());
+        assert!(ended_with(&host, crate::DISABLED));
+        let (left, host) = later_conjure(crate::FLAG_DISABLE_TALENTS, 1.0);
+        assert!(left.is_some_and(|s| matches!(s.phase, CastPhase::Conjure { .. })));
+        assert!(!ended_with(&host, crate::DISABLED));
+    }
+
+    /// The conjure goes on (0) while time is left, and is done (1) once fewer than 1 ms are (`RemainingMs < 1`,
+    /// 0x007A67A2): at its end the use leaves its conjure.
+    #[test]
+    fn conjure_0x007a66a0_is_done_when_its_time_is_out() {
+        let (left, _) = later_conjure(0, 1.9);
+        assert!(left.is_some_and(|s| matches!(s.phase, CastPhase::Conjure { .. })));
+        let (left, _) = later_conjure(0, 2.0);
+        assert!(left.is_none_or(|s| !matches!(s.phase, CastPhase::Conjure { .. })));
+    }
+
+    /// The first run's work is done once (flag 0 set at 0x007A678F, tested at 0x007A66F5): a later run drops no walk,
+    /// plays no conjure clip and sets no weapon state again.
+    #[test]
+    fn conjure_0x007a66a0_a_later_run_starts_nothing_again() {
+        let (left, host) = later_conjure(0, 1.0);
+        assert!(left.is_some());
+        assert!(!host.asked.contains(&"drop_walk"));
+        assert!(!host.asked.contains(&"overlay_stance"));
+        assert!(host.speeds.is_empty() && !host.played.contains(&CONJURE_ANIM));
     }
 }
