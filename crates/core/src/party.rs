@@ -4176,6 +4176,35 @@ mod tests {
         assert_eq!(w.get(f).unwrap().state.get("follower_substate").copied(), Some(3));
     }
 
+    /// 0x0065EA50 with a client party hands the object popped first (0x0065EA6E) and the int popped second (0x0065EA8C)
+    /// to 0x00632880 (the CALL at 0x0065EAB5): the pool member's sub-state is the int as given, negative or large, the
+    /// last one set.
+    #[test]
+    fn set_follower_sub_state_0x0065ea50_sets_the_int_as_given_with_a_party() {
+        let (mut w, hero, f) = hero_and_follower();
+        assert!(get_party(&w).is_some());
+        for v in [7, -4, i32::MAX, 0] {
+            call(&mut w, hero, SET_FOLLOWER_SUB_STATE, &[O(f), I(v)]);
+            assert_eq!(call(&mut w, hero, GET_FOLLOWER_SUB_STATE, &[O(f)]), [I(v)]);
+        }
+        // Only the creature named is written: the hero's entry keeps its 0.
+        assert_eq!(call(&mut w, hero, GET_FOLLOWER_SUB_STATE, &[O(hero)]), [I(0)]);
+    }
+
+    /// 0x0065EA50 on a creature outside the pool: 0x00632880 finds no entry and makes none (0x006328C3), so nothing is
+    /// kept for it and it is not brought into the pool.
+    #[test]
+    fn set_follower_sub_state_0x0065ea50_gives_a_creature_outside_the_pool_no_entry() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let f = w.add(ObjectType::Creature, "f", "", w.module(), Vec3::ZERO);
+        let before = (pool(&w), members(&w), follower_state(&w, f));
+        assert!(call(&mut w, hero, SET_FOLLOWER_SUB_STATE, &[O(f), I(6)]).is_empty());
+        assert_eq!(w.get(f).unwrap().state.get("follower_substate"), None);
+        assert_eq!(call(&mut w, hero, GET_FOLLOWER_SUB_STATE, &[O(f)]), [I(0)]);
+        assert_eq!((pool(&w), members(&w), follower_state(&w, f)), before);
+    }
+
     /// 0x0065EA50 pushes nothing (`XOR EAX,EAX` at 0x0065EABA), with a party and without one, and leaves the follower
     /// state and the pool as they were.
     #[test]
