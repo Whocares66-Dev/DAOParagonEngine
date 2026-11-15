@@ -1122,6 +1122,37 @@ fn ignore_death_any_value_but_zero_spares_the_effect() {
     assert_eq!(left_after_death_removal(&mut w, c, Some(&IgnoreDeathValues)), [1, 2]);
 }
 
+/// An effects table whose `IgnoreDeath` is 0 for type 1020 and 1 for 1021.
+struct IgnoreDeathZeroOne;
+impl crate::world::game::Data for IgnoreDeathZeroOne {
+    fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+        match (table, column, row) {
+            (TABLE_EFFECTS, "IgnoreDeath", 1020) => Some(0),
+            (TABLE_EFFECTS, "IgnoreDeath", 1021) => Some(1),
+            _ => None,
+        }
+    }
+    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+        None
+    }
+    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+        None
+    }
+}
+
+/// `EffectMatcher::IgnoreDeathIs` (0x00651830): true exactly where IgnoreDeath equals the value asked (SETZ at 0x0065183F);
+/// with the 0 a death's removal asks, a cell of 0 matches and is removed, a cell of 1 does not and stays.
+#[test]
+fn ignore_death_is_0x00651830_matches_the_value_asked_exactly() {
+    let mut w = World::default();
+    let c = creature(&mut w, "");
+    w.get_mut(c).unwrap().effects = vec![
+        held(1020, DURATION_PERMANENT, 0, c, 1),
+        held(1021, DURATION_PERMANENT, 0, c, 2),
+    ];
+    assert_eq!(left_after_death_removal(&mut w, c, Some(&IgnoreDeathZeroOne)), [2]);
+}
+
 /// Without bDeath, RemoveAllEffects adds no IgnoreDeathIs matcher (`CMP [ESP+0x8],0` / JZ at 0x00673B66): an effect that
 /// ignores death is removed with the rest.
 #[test]
