@@ -2212,6 +2212,146 @@ mod tests {
         assert_eq!(w.money(member), 7);
     }
 
+    impl Rig {
+        /// SetQuickslot (748) run as a script with `args` in the script's order, `below` pushed first under them: whether
+        /// the run succeeded and the stack it leaves.
+        fn set_quickslot_command(
+            &mut self,
+            args: &[crate::Value],
+            below: &[crate::Value],
+        ) -> (bool, Vec<crate::Value>) {
+            let mut ops: Vec<Op> = below.iter().cloned().map(Op::Const).collect();
+            ops.extend(args.iter().rev().cloned().map(Op::Const));
+            ops.push(Op::Action {
+                command: SET_QUICKSLOT,
+                args: args.len() as u8,
+            });
+            ops.push(Op::Retn);
+            let script = Arc::new(Script::assemble("test", ops));
+            let mut machine = Machine::default();
+            let mut f = Functions::new(&mut self.w);
+            f.data = Some(&Rows);
+            f.scripts = Some(&mut self.scripts);
+            let ran = machine.run(&script, &mut f).is_ok();
+            (ran, machine.stack().to_vec())
+        }
+
+        /// An item of `ability` with `tag` and template `resref` in the hero's pack.
+        fn pack_item(&mut self, ability: i32, tag: &str, resref: &str) -> u32 {
+            let item = self.w.add(ObjectType::Item, tag, resref, OBJECT_INVALID, Vec3::ZERO);
+            let mut data = ItemData::of(&ItemTemplate {
+                stack: 1,
+                ..Default::default()
+            });
+            data.ability = ability;
+            data.owner = self.w.pack_of(self.hero);
+            self.w.get_mut(item).unwrap().item = Some(data);
+            let pack = self.w.pack_of(self.hero);
+            self.w.get_mut(pack).unwrap().inventory.push(item);
+            item
+        }
+    }
+
+    /// `ScriptCommand::SETQUICKSLOT` 0x0066B690 pops the object, the slot, the ability and the tag in that order
+    /// (0x0066B6E1..0x0066B737) and gives SetQuickslot the slot and the ability (0x0066B7B6..0x0066B7B7): the creature's
+    /// current bar's slot holds the ability.
+    #[test]
+    fn set_quickslot_0x0066b690_sets_the_creatures_slot_from_its_arguments() {
+        let mut r = Rig::new();
+        let hero = r.hero;
+        r.bar().current = 2;
+        let (run, stack) = r.set_quickslot_command(
+            &[O(hero), crate::Value::Int(6), crate::Value::Int(SPELL), S("".into())],
+            &[],
+        );
+        assert!(run, "the command runs");
+        assert!(stack.is_empty(), "nothing pushed (0x0066B7CF)");
+        let slots = &r.w.interface.quickbars[&hero].slots;
+        assert_eq!(slots.get(&(2, 6)).map(|s| s.ability), Some(SPELL));
+        assert_eq!(slots.len(), 1, "only the current bar's slot 6");
+    }
+
+    /// 0x0066B771: SetQuickslot is given an empty resref, so a tag's slot takes the template of the pack's item of that
+    /// ability and tag (0x0071F2C0), and with no such item it is not set (0x0071F2E5).
+    #[test]
+    fn set_quickslot_0x0066b690_passes_no_template_so_the_items_is_taken() {
+        let mut r = Rig::new();
+        let hero = r.hero;
+        let args = |slot: i32, tag: &str| {
+            [
+                O(hero),
+                crate::Value::Int(slot),
+                crate::Value::Int(POTION),
+                S(tag.into()),
+            ]
+        };
+        let (run, _) = r.set_quickslot_command(&args(4, "potion"), &[]);
+        assert!(run, "the command runs");
+        assert!(r.slot(4).is_none(), "no item of the tag: not set");
+        let item = r.pack_item(POTION, "potion", "gen_im_potion");
+        let (run, _) = r.set_quickslot_command(&args(4, "potion"), &[]);
+        assert!(run, "the command runs");
+        let s = r.slot(4).expect("set from the item");
+        assert_eq!(
+            (s.ability, s.tag.as_str(), s.template.as_str(), s.item),
+            (POTION, "potion", "gen_im_potion", item)
+        );
+    }
+
+    /// 0x0066B72A (`CMP argc,3 / JLE`): a call of three arguments pops no tag; the slot holds the ability with no item, and
+    /// the stack under the arguments is left as it was.
+    #[test]
+    fn set_quickslot_0x0066b690_three_arguments_give_an_empty_tag() {
+        let mut r = Rig::new();
+        let hero = r.hero;
+        r.pack_item(POTION, "potion", "gen_im_potion");
+        let below = [crate::Value::Int(99)];
+        let (run, stack) = r.set_quickslot_command(&[O(hero), crate::Value::Int(3), crate::Value::Int(POTION)], &below);
+        assert!(run, "the command runs");
+        assert_eq!(stack, below, "what was under the arguments stays");
+        let s = r.slot(3).expect("set with no tag");
+        assert_eq!(
+            (s.ability, s.tag.as_str(), s.template.as_str(), s.item),
+            (POTION, "", "", OBJECT_INVALID)
+        );
+    }
+
+    /// 0x0066B76B: an object that is no creature (`GetCreatureById` null) sets nothing.
+    #[test]
+    fn set_quickslot_0x0066b690_sets_nothing_for_a_non_creature() {
+        let mut r = Rig::new();
+        let area = r.w.get(r.hero).unwrap().area;
+        let chest = r.w.add(ObjectType::Placeable, "chest", "chest", area, Vec3::ZERO);
+        r.w.interface.quickbars.insert(chest, Quickbar::default());
+        let (run, stack) = r.set_quickslot_command(
+            &[O(chest), crate::Value::Int(1), crate::Value::Int(SPELL), S("".into())],
+            &[],
+        );
+        assert!(run, "the command runs");
+        assert!(stack.is_empty());
+        assert!(r.w.interface.quickbars[&chest].slots.is_empty());
+        assert!(r.w.interface.quickbars[&r.hero].slots.is_empty());
+    }
+
+    /// 0x0066B73E: a tag that is not a string fails its pop, and the command ends (-639, 0x0066B750) before any slot is
+    /// set.
+    #[test]
+    fn set_quickslot_0x0066b690_a_failed_pop_sets_nothing() {
+        let mut r = Rig::new();
+        let hero = r.hero;
+        let (run, _) = r.set_quickslot_command(
+            &[
+                O(hero),
+                crate::Value::Int(1),
+                crate::Value::Int(SPELL),
+                crate::Value::Int(5),
+            ],
+            &[],
+        );
+        assert!(!run, "the pop fails the run");
+        assert!(r.slot(1).is_none());
+    }
+
     /// A record of `ability` used from the item of `tag`, its template (resref +0x20) `template`.
     fn item_slot(ability: i32, tag: &str, template: &str) -> QuickSlot {
         let mut s = QuickSlot::ability(ability);

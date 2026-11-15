@@ -98,6 +98,7 @@ use crate::vm::commands::{
     SET_LOCAL_STRING,
     SET_PARTY_PLOT_FLAG,
     SET_PLOT_ACTION_COOLDOWN,
+    SET_QUICKSLOT,
     SET_WORLD_MAP_LOCATION_STATUS,
     SHOW_START_MENU,
     SIGNAL_EVENT,
@@ -468,6 +469,9 @@ impl Host for Functions<'_> {
             // SETCOOLDOWN 0x0066A150 (COMMAND_SETCOOLDOWN 194): the tag is popped for 4 or more arguments alone, else it is
             // the empty string (`CMP argc,4 / JL` at 0x0066A1E6).
             SET_COOLDOWN if args < 4 => Some(Value::String(Arc::from(""))),
+            // SETQUICKSLOT 0x0066B690 (COMMAND_SETQUICKSLOT 748): the item's tag is popped for more than 3 arguments alone,
+            // else it stays the empty string (`CMP argc,3 / JLE` at 0x0066B72A).
+            SET_QUICKSLOT if args <= 3 => Some(Value::String(Arc::from(""))),
             // GETREMAININGCOOLDOWN 0x0066A280 (COMMAND_GETREMAININGCOOLDOWN 195): the tag for 3 or more arguments alone
             // (`CMP argc,3 / JL` at 0x0066A2FC).
             GET_REMAINING_COOLDOWN if args < 3 => Some(Value::String(Arc::from(""))),
