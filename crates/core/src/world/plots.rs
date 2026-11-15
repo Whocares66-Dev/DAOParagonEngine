@@ -3194,13 +3194,13 @@ mod journal_tests {
     }
 
     /// `Journal::UpdateEntry` (0x006F5040): a parent named and in PlotGroups (0x006EBAC0, ignoring case) is the new entry's group
-    /// (+0x148, 006f51ed) and its parent (+0xE8) stays "", and the group found (`FindGroup` 0x006F13B0) takes an id
-    /// (`AssignIdIfUnset` at 0x006F5200).
+    /// (+0x148, 006f51ed) in place of the group given (set before it at 006f5185) and its parent (+0xE8) stays "", and the
+    /// group found (`FindGroup` 0x006F13B0) takes an id (`AssignIdIfUnset` at 0x006F5200).
     #[test]
     fn update_entry_0x006f5040_a_parent_in_plot_groups_is_the_group() {
         let mut w = World::default();
         w.journal.add_plot_group("Grp", 0);
-        let mut quest = entry("q", "");
+        let mut quest = entry("q", "given");
         quest.parent = "grp".into();
         Functions::new(&mut w).file_entry(quest);
         let e = &w.journal.active[0];
