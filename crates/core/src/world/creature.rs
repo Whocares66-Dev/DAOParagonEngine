@@ -4460,6 +4460,46 @@ mod tests {
         assert_eq!(w.get(c).unwrap().creature.class_ranks, ranks);
     }
 
+    /// `GetClassRank` (0x0065F510): the int popped after the object is the class (pushed to `ForScript_GetClassRank` at
+    /// 0x0065F55F), not a rank: asking for the number a rank holds answers 0.
+    #[test]
+    fn getclassrank_0x0065f510_the_int_is_the_class_asked() {
+        let mut w = World::default();
+        let c = creature_with_ranks(&mut w, &[(4, 9)]);
+        assert_eq!(call(&mut w, c, GET_CLASS_RANK, &[O(c), I(4)]), [I(9)]);
+        assert_eq!(call(&mut w, c, GET_CLASS_RANK, &[O(c), I(9)]), [I(0)]);
+    }
+
+    /// `GetClassRank` (0x0065F510): `GetCreatureById` answers null for anything not a creature and for an id naming nothing;
+    /// the `JZ` at 0x0065F559 pushes the 0 set at 0x0065F550.
+    #[test]
+    fn getclassrank_0x0065f510_answers_0_for_a_non_creature_or_no_object() {
+        let mut w = World::default();
+        let c = creature_with_ranks(&mut w, &[(4, 3)]);
+        let p = w.add(ObjectType::Placeable, "p", "p", w.module(), Vec3::ZERO);
+        call(&mut w, c, SET_CLASS_RANK, &[O(p), I(4), I(3)]);
+        assert_eq!(call(&mut w, c, GET_CLASS_RANK, &[O(p), I(4)]), [I(0)]);
+        let gone = creature_with_ranks(&mut w, &[(4, 3)]);
+        w.destroy(gone);
+        for o in [gone, gone + 100, crate::OBJECT_INVALID] {
+            assert_eq!(call(&mut w, c, GET_CLASS_RANK, &[O(o), I(4)]), [I(0)], "{o}");
+        }
+    }
+
+    /// `GetClassRank` (0x0065F510) reads the list `SetClassRank` (0x0065F490) writes: the rank set, a changed rank, and 0 once a
+    /// rank of 0 has taken the class out.
+    #[test]
+    fn getclassrank_0x0065f510_reads_what_setclassrank_wrote() {
+        let mut w = World::default();
+        let c = creature_with_ranks(&mut w, &[]);
+        call(&mut w, c, SET_CLASS_RANK, &[O(c), I(2), I(5)]);
+        assert_eq!(call(&mut w, c, GET_CLASS_RANK, &[O(c), I(2)]), [I(5)]);
+        call(&mut w, c, SET_CLASS_RANK, &[O(c), I(2), I(6)]);
+        assert_eq!(call(&mut w, c, GET_CLASS_RANK, &[O(c), I(2)]), [I(6)]);
+        call(&mut w, c, SET_CLASS_RANK, &[O(c), I(2), I(0)]);
+        assert_eq!(call(&mut w, c, GET_CLASS_RANK, &[O(c), I(2)]), [I(0)]);
+    }
+
     /// A creature holding `effects`.
     fn creature_with_effects(w: &mut World, effects: Vec<crate::effects::EffectData>) -> u32 {
         let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
