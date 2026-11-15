@@ -816,7 +816,7 @@ impl crate::world::game::Data for RecordRows {
             return None;
         }
         let &(_, use_type, gui, prereq, level) = RECORD_ROWS.iter().find(|r| r.0 == row)?;
-        // Row 12's UseType cell does not read.
+        // Row 12 has no UseType cell: the read answers false.
         if (column, row) == ("UseType", 12) {
             return None;
         }
@@ -885,8 +885,8 @@ fn gui_ability_records_find_0x0062c730_holds_another_use_type_to_one() {
     assert_eq!(USE_TYPE_KEPT_IN_PLACE, 1);
 }
 
-/// `GuiAbilityRecords::Find` (0x0062C730): a row whose UseType cell does not read has no record (`JZ` at 0x0062C871 to
-/// the null return), so there is no record's UseType, not a 1 in its place.
+/// `GuiAbilityRecords::Find` (0x0062C730): when `CRules::GetInt` answers false for a row's UseType (0x0062C86A), the `JZ`
+/// at 0x0062C871 returns null: there is no record and so no record's UseType, not a 1 in its place.
 #[test]
 fn gui_ability_records_find_0x0062c730_use_type_that_does_not_read_no_record() {
     assert_eq!(gui_ability_record_use_type(&RecordRows, 12), None);

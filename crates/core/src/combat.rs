@@ -1017,7 +1017,7 @@ pub fn gui_ability_record_use_type(d: &dyn crate::world::game::Data, ability: i3
     if !gui_ability_record_exists(d, ability) {
         return None;
     }
-    // A UseType that does not read makes no record (`JZ` at 0x0062C871).
+    // `CRules::GetInt` answering false for UseType makes no record (`JZ` at 0x0062C871).
     let use_type = d.m2da_int(1, "UseType", ability, "")?;
     Some(if RECORD_USE_TYPES.contains(&use_type) {
         use_type
