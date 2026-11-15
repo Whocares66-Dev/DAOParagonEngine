@@ -5463,6 +5463,59 @@ mod tests {
         assert_eq!(crate::combat::aoe::creatures_in(&w, aoe), [early, late]);
     }
 
+    /// An area of effect in `area` that lists each of `creatures` as inside: GetCreaturesInAOE then walks the area's
+    /// creature list (+0x680) in its order.
+    fn aoe_over(w: &mut World, area: u32, creatures: &[u32]) -> u32 {
+        let aoe = w.add(ObjectType::AreaOfEffect, "aoe", "aoe", area, Vec3::ZERO);
+        w.get_mut(aoe).unwrap().aoe = Some(crate::AoeData::default());
+        for &c in creatures {
+            w.get_mut(c).unwrap().creature.regions.push(aoe);
+        }
+        aoe
+    }
+
+    /// AddToMobileObjectList (0x00682420): an id already in the list is found (0x0068242E) and not pushed again (the JNZ
+    /// at 0x00682436): a creature put again in the area it is in keeps its place, ahead of one that joined after it.
+    #[test]
+    fn add_to_mobile_object_list_0x00682420_keeps_the_place_of_one_listed() {
+        let (mut w, area) = crate::test_support::world();
+        let early = joined(&mut w, ObjectType::Creature, 0.0, area);
+        let late = joined(&mut w, ObjectType::Creature, 0.0, area);
+        let place = w.get(early).unwrap().area_joined;
+        add_to_object_lists(&mut w, early, area);
+        assert_eq!(w.get(early).unwrap().area_joined, place);
+        let aoe = aoe_over(&mut w, area, &[early, late]);
+        assert_eq!(crate::combat::aoe::creatures_in(&w, aoe), [early, late]);
+    }
+
+    /// A creature taken off the area's lists as it leaves (`CCObject::RemoveFromArea` 0x00697060: its area -1 at 0x00697079,
+    /// `RemoveFromObjectLists` at 0x0068B07B) is absent again: put back, it is pushed at the end (0x0068243F), behind those
+    /// that stayed.
+    #[test]
+    fn add_to_mobile_object_list_0x00682420_one_that_left_joins_at_the_end() {
+        let (mut w, area) = crate::test_support::world();
+        let first = joined(&mut w, ObjectType::Creature, 0.0, area);
+        let second = joined(&mut w, ObjectType::Creature, 0.0, area);
+        w.get_mut(first).unwrap().area = OBJECT_INVALID;
+        add_to_object_lists(&mut w, first, area);
+        assert!(w.get(first).unwrap().area_joined > w.get(second).unwrap().area_joined);
+        let aoe = aoe_over(&mut w, area, &[first, second]);
+        assert_eq!(crate::combat::aoe::creatures_in(&w, aoe), [second, first]);
+    }
+
+    /// A creature coming from another area is absent from this one's list (the other area's `RemoveFromObjectLists`
+    /// leaves it in none here): it joins at the end, though its id is older.
+    #[test]
+    fn add_to_mobile_object_list_0x00682420_one_from_another_area_joins_at_the_end() {
+        let (mut w, area) = crate::test_support::world();
+        let elsewhere = w.add(ObjectType::Area, "b", "b", OBJECT_INVALID, Vec3::ZERO);
+        let mover = joined(&mut w, ObjectType::Creature, 0.0, elsewhere);
+        let here = joined(&mut w, ObjectType::Creature, 0.0, area);
+        add_to_object_lists(&mut w, mover, area);
+        let aoe = aoe_over(&mut w, area, &[mover, here]);
+        assert_eq!(crate::combat::aoe::creatures_in(&w, aoe), [here, mover]);
+    }
+
     /// The switch at 0x00682470 falls through to 0x00682492 for every type: a placeable, a waypoint and a creature all join
     /// the x-sorted list.
     #[test]
