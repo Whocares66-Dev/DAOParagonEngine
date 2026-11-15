@@ -156,8 +156,9 @@ impl crate::world::World {
     ///   hostility), so an instance's overridden byte of 0 takes it off and a nonzero one puts it on with GroupForceHsti (the
     ///   current hostility where the instance lacks it);
     /// - GroupId (+0x3C0, 0x0069B13C);
-    /// - AILevel, only where written: the object's slot 0x150 (`CCObject::SetAILevel` 0x00699FC0, CALL at 0x0069B18B), then
-    ///   the lock (+0x2B4 = 1 at 0x0069B18D) against later changes;
+    /// - AILevel, only where written: the object's slot 0x150 (`CCObject::SetAILevel` 0x00699FC0, CALL at 0x0069B18B), which
+    ///   stores the value as given in +0x2B0 and does not go through `AIMaster::SetAILevel`'s range check or level lists,
+    ///   then the lock (+0x2B4 = 1 at 0x0069B18D) against later changes;
     /// - Conversation, lowered (`CResRef::CopyLowered`, CALL 0x00A2A090 at 0x0069B21F): the object's dialog.
     ///
     /// TeamId and InteractRadius, read between them, are `instance_state`'s.
@@ -201,7 +202,7 @@ impl crate::world::World {
             o.state.insert("group", group as i32);
         }
         if let Some(level) = r.ai_level {
-            crate::party::store_ai_level(self, object, level); // CALL [EDX + 0x150] at 0x0069B18B
+            crate::party::ccobject_set_ai_level(self, object, level); // CALL [EDX + 0x150] at 0x0069B18B
             if let Some(o) = self.get_mut(object) {
                 o.state.insert(crate::party::AI_LOCK, 1);
             }
@@ -956,6 +957,62 @@ mod tests {
         w.read_instance_reactions(c, &InstanceReactions::default());
         assert_eq!(crate::ai_level(&w, c), before);
         assert!(!w.get(c).unwrap().state.contains_key(crate::party::AI_LOCK));
+    }
+
+    /// The instance's AILevel with nothing else written.
+    fn ai_level_only(level: i32) -> InstanceReactions {
+        InstanceReactions {
+            ai_level: Some(level),
+            ..Default::default()
+        }
+    }
+
+    /// `CCObject::SetAILevel` 0x00699FC0 (slot 0x150, CALL at 0x0069B18B): the level given replaces the one held.
+    #[test]
+    fn set_ai_level_0x00699fc0_stores_the_level_over_the_one_held() {
+        let (mut w, c) = listened();
+        w.get_mut(c).unwrap().state.insert("ai_level", 2);
+        w.read_instance_reactions(c, &ai_level_only(3));
+        assert_eq!(crate::ai_level(&w, c), 3);
+    }
+
+    /// 0x00699FC4: the value is stored as given, with none of `AIMaster::SetAILevel`'s 0..=4 guard (0x0064B40C): a level
+    /// past 4 and -1 are held as they are.
+    #[test]
+    fn set_ai_level_0x00699fc0_stores_any_value_with_no_range_check() {
+        let (mut w, c) = listened();
+        w.get_mut(c).unwrap().state.insert("ai_level", 2);
+        w.read_instance_reactions(c, &ai_level_only(7));
+        assert_eq!(crate::ai_level(&w, c), 7);
+        let (mut w, c) = listened();
+        w.get_mut(c).unwrap().state.insert("ai_level", 2);
+        w.read_instance_reactions(c, &ai_level_only(-1));
+        assert_eq!(crate::ai_level(&w, c), -1);
+    }
+
+    /// 0x00699FC0 reads no lock (+0x2B4): an object already locked still takes the level, and stays locked (0x0069B18D).
+    #[test]
+    fn set_ai_level_0x00699fc0_stores_through_a_lock() {
+        let (mut w, c) = listened();
+        {
+            let o = w.get_mut(c).unwrap();
+            o.state.insert("ai_level", 1);
+            o.state.insert(crate::party::AI_LOCK, 1);
+        }
+        w.read_instance_reactions(c, &ai_level_only(3));
+        assert_eq!(crate::ai_level(&w, c), 3);
+        assert_eq!(w.get(c).unwrap().state.get(crate::party::AI_LOCK), Some(&1));
+    }
+
+    /// 0x00699FC0 has no test of the level held (unlike ForScript_SetAILevel's at 0x0064B491): the same level is stored
+    /// again and the lock is still set after it.
+    #[test]
+    fn set_ai_level_0x00699fc0_the_level_held_is_stored_again() {
+        let (mut w, c) = listened();
+        w.get_mut(c).unwrap().state.insert("ai_level", 2);
+        w.read_instance_reactions(c, &ai_level_only(2));
+        assert_eq!(crate::ai_level(&w, c), 2);
+        assert_eq!(w.get(c).unwrap().state.get(crate::party::AI_LOCK), Some(&1));
     }
 
     /// The object's instance block with these EventListeners records, in the file's order.

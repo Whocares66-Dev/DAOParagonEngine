@@ -797,6 +797,16 @@ pub(crate) fn store_ai_level(world: &mut World, o: u32, level: i32) {
     world.slice.move_level(o, -1, level);
 }
 
+/// `CCObject::SetAILevel` (0x00699FC0, vtable slot 0x150, which every object class inherits): the level stored in +0x2B0
+/// as given, whatever its value, with no list touched and no lock read. `AIMaster::SetAILevel` ([`store_ai_level`]) and
+/// `ClearAILevel` ([`clear_ai_level`]) store through it after moving the lists; the instance read (`CCObject::ReadFields`,
+/// CALL at 0x0069B18B) calls it alone.
+pub(crate) fn ccobject_set_ai_level(world: &mut World, o: u32, level: i32) {
+    if let Some(c) = world.get_mut(o) {
+        c.state.insert("ai_level", level); // MOV [ECX + 0x2B0], EAX at 0x00699FC4
+    }
+}
+
 /// The AI level any object holds (`CCObject` +0x2B0): a creature's [`ai_level`]; a placeable, a trigger and an area of
 /// effect hold 0 from their making (`AIMaster::SetAILevel(this, 0)` in `CCPlaceable::InitFields` at 0x0074EF7A,
 /// `CCTrigger::CCTrigger` at 0x0079B20B, `CCAreaOfEffectObject::CCAreaOfEffectObject` at 0x007E6085) until a script sets
