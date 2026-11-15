@@ -599,42 +599,44 @@ pub(crate) fn group_hostility_changed(world: &mut World, a: i32, b: i32) {
         .map(|o| o.area)
         .filter(|&area| world.get(area).is_some_and(|o| o.kind == ObjectType::Area));
     let Some(area) = area else { return };
-    let mut queued = Vec::new();
-    let mut cached = Vec::new();
     for id in world.ids() {
-        let Some(o) = world
+        if !world
             .get(id)
-            .filter(|o| o.kind == ObjectType::Creature && o.area == area)
-        else {
+            .is_some_and(|o| o.kind == ObjectType::Creature && o.area == area)
+        {
             continue;
-        };
+        }
         let other = match group(world, id) {
             g if g == a => b,
             g if g == b => a,
             _ => continue,
         };
-        queued.extend(
-            o.creature
-                .perceived
-                .iter()
-                .filter(|&&p| group(world, p) == other)
-                .map(|&p| (id, p)),
-        );
-        // The same visit ends (0x006B8470, QueuePerceivedOfGroup) by writing the cached IsHostile when the other group is
-        // the party's: the creature's hostility to it, its override counted.
-        if other == crate::party::PARTY_GROUP {
-            cached.push((id, crate::combat::hostile_to_group(world, other, id)));
-        }
+        queue_perceived_of_group(world, id, other);
     }
-    // QueuePerceivedOfGroup pushes each id with std::vector::push_back (the CALL at 0x006B84CF) and no
-    // contains check, so an id already on +0xC28 is queued, and announced, again.
-    for (perceiver, other) in queued {
-        if let Some(c) = world.get_mut(perceiver).map(|o| &mut o.creature) {
-            c.pending.push(other);
-        }
+}
+
+/// `CCCreature::QueuePerceivedOfGroup` (0x006B8470): `creature` queues on its pending list (+0xC28) each it perceives that
+/// is still a creature (`GetCreatureById`, the JZ at 0x006B84AE) of group `of` (+0x3C0, 0x006B84B0). Its perceived set
+/// (+0xC18, a `std::set`) is walked in ascending id (0x006B848E, 0x006B84DB), and each is pushed with `push_back` and no
+/// contains check (0x006B84CF), so an id already on the list is queued, and announced, again. Then, when `of` is the
+/// party's group (party+0x1E4, 0x006B84F0), it writes its cached IsHostile (+0x4E8, 0x006B8531) as its hostility to that
+/// group, its override counted (`IsCreatureHostileToGroup` 0x0064B9E0, equal to 1 at 0x006B8510).
+pub(crate) fn queue_perceived_of_group(world: &mut World, creature: u32, of: i32) {
+    let Some(me) = world.get(creature) else { return };
+    let mut queued: Vec<u32> = me
+        .creature
+        .perceived
+        .iter()
+        .copied()
+        .filter(|&p| world.get(p).is_some_and(|o| o.kind == ObjectType::Creature) && group(world, p) == of)
+        .collect();
+    queued.sort_unstable();
+    for p in queued {
+        put_pending(world, creature, p);
     }
-    for (id, hostile) in cached {
-        if let Some(o) = world.get_mut(id) {
+    if of == crate::party::PARTY_GROUP {
+        let hostile = crate::combat::hostile_to_group(world, of, creature);
+        if let Some(o) = world.get_mut(creature) {
             o.state.insert(IS_HOSTILE, i32::from(hostile));
         }
     }
@@ -1737,6 +1739,75 @@ mod tests {
         group_hostility_changed(&mut w, 0, 2);
         assert!(pending(&w, thing).is_empty());
         assert_eq!(pending(&w, me), [other]);
+    }
+
+    /// `CCCreature::QueuePerceivedOfGroup` (0x006B8470) queues each it perceives of the group (+0x3C0, 0x006B84B0) and no
+    /// other: of `me`'s two, the one of group 2 is queued, the one of group 5 is not.
+    #[test]
+    fn queue_perceived_of_group_0x006b8470_queues_those_of_the_group() {
+        let (mut w, _, me, other, _) = perceiving(2);
+        queue_perceived_of_group(&mut w, me, 2);
+        assert_eq!(pending(&w, me), [other]);
+    }
+
+    /// `CCCreature::QueuePerceivedOfGroup` (0x006B8470) passes over a perceived id that is no creature (`GetCreatureById`
+    /// answers 0, the JZ at 0x006B84AE), though it holds the group.
+    #[test]
+    fn queue_perceived_of_group_0x006b8470_passes_over_what_is_no_creature() {
+        let (mut w, area, me, other, third) = perceiving(2);
+        let thing = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        w.get_mut(thing).unwrap().state.insert("group", 2);
+        w.get_mut(me).unwrap().creature.perceived = vec![thing, other, third];
+        queue_perceived_of_group(&mut w, me, 2);
+        assert_eq!(pending(&w, me), [other]);
+    }
+
+    /// `CCCreature::QueuePerceivedOfGroup` (0x006B8470) walks its perceived `std::set` in ascending id (0x006B848E,
+    /// 0x006B84DB): two of the group are queued in id order, whatever the order they were perceived in.
+    #[test]
+    fn queue_perceived_of_group_0x006b8470_queues_in_ascending_id() {
+        let (mut w, area, me, other, third) = perceiving(2);
+        let fourth = w.add(ObjectType::Creature, "f", "f", area, Vec3::new(0.0, 0.0, 5.0));
+        w.get_mut(fourth).unwrap().state.insert("group", 2);
+        assert!(other < fourth, "fixture: other's id is the lower");
+        w.get_mut(me).unwrap().creature.perceived = vec![fourth, third, other];
+        queue_perceived_of_group(&mut w, me, 2);
+        assert_eq!(pending(&w, me), [other, fourth]);
+    }
+
+    /// `CCCreature::QueuePerceivedOfGroup` (0x006B8470) pushes with `push_back` and no contains check (0x006B84CF): an id
+    /// already pending is queued again.
+    #[test]
+    fn queue_perceived_of_group_0x006b8470_queues_one_already_pending_again() {
+        let (mut w, _, me, other, _) = perceiving(2);
+        w.get_mut(me).unwrap().creature.pending = vec![other];
+        queue_perceived_of_group(&mut w, me, 2);
+        assert_eq!(pending(&w, me), [other, other]);
+    }
+
+    /// `CCCreature::QueuePerceivedOfGroup` (0x006B8470), for the party's group (party+0x1E4, 0x006B84F0), writes the cached
+    /// IsHostile as `IsCreatureHostileToGroup` (0x0064B9E0) answers it, the override counted; for another group it leaves
+    /// the cache as it is (JNZ 0x006B8533).
+    #[test]
+    fn queue_perceived_of_group_0x006b8470_caches_hostility_for_the_partys_group() {
+        let (mut w, _, me, other, _) = perceiving(2);
+        w.get_mut(other).unwrap().state.insert(IS_HOSTILE, 7);
+        queue_perceived_of_group(&mut w, other, 5);
+        assert_eq!(
+            w.get(other).unwrap().state.get(IS_HOSTILE),
+            Some(&7),
+            "not the party's group"
+        );
+        w.set_hostile(crate::party::PARTY_GROUP, 2, true);
+        queue_perceived_of_group(&mut w, other, crate::party::PARTY_GROUP);
+        assert_eq!(w.get(other).unwrap().state.get(IS_HOSTILE), Some(&1), "the matrix");
+        call(&mut w, me, SET_REACTION_OVERRIDE, &[O(other), I(0)]);
+        queue_perceived_of_group(&mut w, other, crate::party::PARTY_GROUP);
+        assert_eq!(
+            w.get(other).unwrap().state.get(IS_HOSTILE),
+            Some(&0),
+            "the override beats the matrix"
+        );
     }
 
     #[test]
