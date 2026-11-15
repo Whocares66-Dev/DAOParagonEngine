@@ -3780,6 +3780,122 @@ mod lod_tests {
         assert_eq!(band(&w, near_a), Some(2), "12 m is band 2");
     }
 
+    fn candidate(id: u32, distance: f32, class: usize) -> Candidate {
+        Candidate { id, distance, class }
+    }
+
+    /// LodManager::UpdateObjectBand 0x00618A90: an id that names no object (GetObjectById null, JZ at 0x00618AAC) is put in
+    /// no band and no queue. Were it queued, being nearer and of a lower class, it would take the one entry the budget lets
+    /// through.
+    #[test]
+    fn update_object_band_0x00618a90_skips_an_id_that_names_no_object() {
+        let (mut w, area) = world();
+        let real = creature(&mut w, area, 0, Vec3::ZERO);
+        let gone = 9999;
+        assert!(w.get(gone).is_none());
+        let list = [candidate(gone, 1.0, 1), candidate(real, 3.0, 2)];
+        let mut m = LodManager::default();
+        // A budget of 1 ms with a clock that moves 5 ms per reading lets one entry through.
+        let mut slow = ticking(5);
+        m.update(&mut w, 0.5, cx(false), |_| Some(list.to_vec()), 1, &mut slow);
+        assert_eq!(m.waiting(), [0, 0, 0], "nothing of the missing id was queued");
+        assert_eq!(band(&w, real), Some(0));
+        assert_eq!(band(&w, gone), None);
+    }
+
+    /// 0x00618ADD..0x00618AF6: beyond band 2's outer edge (its edge + 0.5, +0xD8: 29.5 m, a cutscene's 39.5 m) an object is
+    /// put in band 3 at once, a class 0 one in explore too; one on the edge is queued like any other.
+    #[test]
+    fn update_object_band_0x00618a90_beyond_band_twos_outer_edge_is_band_three_at_once() {
+        for (cutscene, edge) in [(false, 29.5), (true, 39.5)] {
+            let (mut w, area) = world();
+            let first = creature(&mut w, area, 0, Vec3::ZERO);
+            let on_edge = creature(&mut w, area, 0, Vec3::ZERO);
+            let beyond = creature(&mut w, area, 0, Vec3::ZERO);
+            let party = creature(&mut w, area, 0, Vec3::ZERO);
+            let list = [
+                candidate(first, 1.0, 2),
+                candidate(on_edge, edge, 2),
+                candidate(beyond, edge + 0.1, 2),
+                candidate(party, edge + 0.1, 0),
+            ];
+            let mut m = LodManager::default();
+            let mut slow = ticking(5);
+            let pass = PassContext {
+                cutscene,
+                ..cx(!cutscene)
+            };
+            m.update(&mut w, 0.5, pass, |_| Some(list.to_vec()), 1, &mut slow);
+            assert_eq!(band(&w, beyond), Some(3), "cutscene {cutscene}: past the edge, at once");
+            assert_eq!(
+                band(&w, party),
+                Some(3),
+                "cutscene {cutscene}: class 0 past the edge is band 3"
+            );
+            assert_eq!(
+                band(&w, first),
+                Some(0),
+                "cutscene {cutscene}: the one entry the budget lets through"
+            );
+            assert_eq!(
+                m.waiting(),
+                [0, 0, 1],
+                "cutscene {cutscene}: the object on the edge waits in its queue"
+            );
+            assert_eq!(band(&w, on_edge), None);
+        }
+    }
+
+    /// 0x00618B05..0x00618B27: a class 0 object within band 2's outer edge in explore (game mode 0) is band 0 at once, even
+    /// 20 m off; outside explore it is queued and classified by its distance like the rest.
+    #[test]
+    fn update_object_band_0x00618a90_class_zero_in_explore_is_band_zero_at_once() {
+        for (explore, expected) in [(true, 0), (false, 2)] {
+            let (mut w, area) = world();
+            let c = creature(&mut w, area, 0, Vec3::ZERO);
+            let mut m = LodManager::default();
+            let mut clock = ticking(0);
+            m.update(
+                &mut w,
+                0.5,
+                cx(explore),
+                |_| Some(vec![candidate(c, 20.0, 0)]),
+                0,
+                &mut clock,
+            );
+            assert_eq!(band(&w, c), Some(expected), "explore {explore}");
+        }
+    }
+
+    /// 0x00618B36..0x00618B42: any other object is queued under its own class with its distance (no band yet), class 1 and 2
+    /// in explore too; class 0 outside explore is queued under class 0.
+    #[test]
+    fn update_object_band_0x00618a90_queues_the_rest_by_class() {
+        let (mut w, area) = world();
+        let zero = creature(&mut w, area, 0, Vec3::ZERO);
+        let one = creature(&mut w, area, 0, Vec3::ZERO);
+        let two = creature(&mut w, area, 0, Vec3::ZERO);
+        let list = [candidate(two, 1.0, 2), candidate(one, 1.0, 1), candidate(zero, 1.0, 0)];
+        let mut m = LodManager::default();
+        let mut slow = ticking(5);
+        m.update(&mut w, 0.5, cx(false), |_| Some(list.to_vec()), 1, &mut slow);
+        assert_eq!(
+            m.waiting(),
+            [0, 1, 1],
+            "class 0's queue went first; classes 1 and 2 wait in their own"
+        );
+        assert_eq!((band(&w, one), band(&w, two)), (None, None));
+        // In explore class 1 and 2 are not band 0 at once: queued, then classified by their distance.
+        let (mut w, area) = world();
+        let one = creature(&mut w, area, 0, Vec3::ZERO);
+        let two = creature(&mut w, area, 0, Vec3::ZERO);
+        let mut m = LodManager::default();
+        let mut clock = ticking(0);
+        let list = [candidate(one, 20.0, 1), candidate(two, 20.0, 2)];
+        m.update(&mut w, 0.5, cx(true), |_| Some(list.to_vec()), 0, &mut clock);
+        assert_eq!((band(&w, one), band(&w, two)), (Some(2), Some(2)));
+    }
+
     /// ClassifyDistancesTimed 0x00618F80: the queues empty class 0 first, and a spent budget stops the queues after it too.
     #[test]
     fn lod_manager_classify_distances_timed_drains_class_0_before_the_others_and_stops_on_the_budget() {
