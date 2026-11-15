@@ -1531,9 +1531,9 @@ mod tests {
             }
         }
 
-        /// The caller's own current event (+0x2A8), not the script's: a run with no event of its own (as
-        /// Deprecated_ExecuteScript's) on an object inside an APPLY_EFFECT event reads that event's effect; another
-        /// object's event is not read.
+        /// `GetGameObjectById` on the command's +8 (0x006604DE), then that object's own event (+0x2A8 at 0x00660503): a
+        /// run with no event of its own (as Deprecated_ExecuteScript's) on an object inside an APPLY_EFFECT event gets that
+        /// event's effect, and a caller with no event of its own gets the null effect while another object is in one.
         #[test]
         fn getcurrenteffect_0x006604d0_reads_the_callers_own_event() {
             let (mut w, area) = world();

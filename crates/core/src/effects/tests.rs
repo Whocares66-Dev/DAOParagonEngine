@@ -1322,10 +1322,16 @@ fn a_visual_effect_on_any_object() {
     // Not on an area.
     call(&mut w, c, 635, &[O(c), O(area), I(77), I(3), F(0.0), I(0)]);
     assert!(effect_on(&w, area).is_empty());
-    // An innate one refused on a creature whose death effect is in place.
+    // An innate one on a creature whose death effect is in place is listed all the same: the command (0x0065D300) has no
+    // death test and AddEffect (0x007A1A20) lists what it is given; only the type-4 handler's picture is withheld.
     w.get_mut(c).unwrap().effects.push(held(7, 6, 0, c, 99));
     call(&mut w, c, 635, &[O(c), O(c), I(77), I(5), F(0.0), I(0)]);
-    assert_eq!(effect_on(&w, c).len(), 1);
+    let on = effect_on(&w, c);
+    assert_eq!(on.len(), 2);
+    assert_eq!(
+        (on[1].kind, on[1].duration_type, on[1].ints.as_slice()),
+        (4, 5, &[77][..])
+    );
 }
 
 struct Table(std::collections::HashMap<String, Arc<Script>>);
