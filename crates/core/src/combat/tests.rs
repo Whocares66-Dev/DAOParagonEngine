@@ -4951,13 +4951,22 @@ fn get_threat_value_by_index_out_of_range_answers_zero() {
     }
 }
 
-/// An empty table (no storage, 0x00740D1F) answers 0.0 at every index, 0 too.
+/// An empty table (no storage, 0x00740D1F; or a cleared one, its length 0 at 0x00740D3D) answers 0.0 at every index, 0 too.
 #[test]
 fn get_threat_value_by_index_of_an_empty_table_answers_zero() {
     let mut w = World::default();
     let c = creature(&mut w);
     for i in [0, 1, -1] {
         assert_eq!(call(&mut w, c, GET_THREAT_VALUE_BY_INDEX, &[O(c), I(i)]), [F(0.0)]);
+    }
+    let (d, _, _, _) = three_threats(&mut w);
+    call(&mut w, d, CLEAR_THREAT_TABLE, &[O(d)]);
+    for i in [0, 1, -1] {
+        assert_eq!(
+            call(&mut w, d, GET_THREAT_VALUE_BY_INDEX, &[O(d), I(i)]),
+            [F(0.0)],
+            "cleared, {i}"
+        );
     }
 }
 
