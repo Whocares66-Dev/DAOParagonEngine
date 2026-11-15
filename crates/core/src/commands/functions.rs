@@ -239,9 +239,9 @@ impl Functions<'_> {
             }
             GET_FACING_FROM_LOCATION => {
                 // GetFacingFromLocation (0x0065B630, locations.md): the facing read back from the
-                // orientation, so from -180 to 180 (a 270 given reads back as -90), not as given.
+                // orientation vector, so from -180 to 180 (a 270 given reads back as -90), not as given.
                 let l = self.pop_location(m)?;
-                m.push(Value::Float(mirror_facing(l.facing)));
+                m.push(Value::Float(super::get_facing_from_location(&l)));
             }
             // The queue.
             // AddCommand 0x0066E0E0: handler (DAOLib dev/script_commands)

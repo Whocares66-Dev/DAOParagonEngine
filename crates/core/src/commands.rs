@@ -270,6 +270,20 @@ pub fn mirror_facing(facing: f32) -> f32 {
     facing_from(180.0 - facing)
 }
 
+/// What `GetFacingFromLocation` (0x0065B630) multiplies the unit orientation's y by (`FMUL double ptr [0x00AF0E48]` at
+/// 0x0065B68C): the script facing's mirror of the engine's `Vector3::ToAngle`.
+pub const FACING_FROM_LOCATION_Y_SCALE: f32 = -1.0;
+
+/// `ScriptCommand::GETFACINGFROMLOCATION` (0x0065B630): the script facing of a location, read from its orientation vector
+/// (+0x10, [`Location::vector`]). The vector is made unit (`Vector3::Normalized` 0x00451A30: (1, 0, 0) for one of squared
+/// length 1e-6 or less, so the empty one reads -90), its y times [`FACING_FROM_LOCATION_Y_SCALE`], and its angle taken
+/// (`Vector3::ToAngle` 0x004EE570, atan2(-x, y) in degrees): from -180 to 180. A tilt does not change it, and (0, 1, 0)
+/// reads -180, its -x being -0.
+pub fn get_facing_from_location(l: &Location) -> f32 {
+    let v = l.vector().normalized();
+    Vec3::new(v.x, v.y * FACING_FROM_LOCATION_Y_SCALE, v.z).to_angle()
+}
+
 /// #34: a move's flag 1, run (as `flags` holds it; CommandMoveToLocation keeps its run in int 0
 /// too).
 pub const FLAG_RUN: usize = 1;

@@ -767,9 +767,10 @@ fn locations_as_the_exe_reads_them() {
     let bad = keep(&mut w, at(c, 0.0));
     assert_eq!(call(&mut w, c, IS_LOCATION_VALID, &[good]), [I(1)]);
     assert_eq!(call(&mut w, c, IS_LOCATION_VALID, &[bad]), [I(0)]);
-    // A facing reads back from -180 to 180.
+    // A facing reads back from -180 to 180, through the rounded vector (GetFacingFromLocation 0x0065B630).
     let turned = keep(&mut w, at(area, 270.0));
-    assert_eq!(call(&mut w, c, GET_FACING_FROM_LOCATION, &[turned]), [F(-90.0)]);
+    let back = call(&mut w, c, GET_FACING_FROM_LOCATION, &[turned]);
+    assert!(matches!(back[..], [F(f)] if (f + 90.0).abs() < 1e-3), "{back:?}");
     // SetLocation to a location whose area is not an area: placed, in the area it is in.
     let other = w.add(ObjectType::Creature, "o", "o", area, Vec3::new(5.0, 5.0, 0.0));
     let moved = keep(
@@ -1534,7 +1535,8 @@ fn script_facing_is_180_minus_the_engine_angle() {
         facing: 180.0,
         orientation: None,
     });
-    assert_eq!(call(&mut w, c, GET_FACING_FROM_LOCATION, &[l]), [F(0.0)]);
+    let back = call(&mut w, c, GET_FACING_FROM_LOCATION, &[l]);
+    assert!(matches!(back[..], [F(f)] if f.abs() < 1e-3), "{back:?}");
 }
 
 /// GetEventLocation and SetEventLocation keep a position alone, the area the creator's;
@@ -4464,4 +4466,119 @@ fn getlocation_0x0065b2a0_pushes_one_location_and_changes_nothing() {
     assert_eq!(pushed.len(), 1);
     assert!(matches!(pushed[0], Value::Engine(Engine { kind: LOCATION, .. })));
     assert_eq!(state(&w), before);
+}
+
+/// A location in no area whose orientation vector is `v`, kept as it is.
+fn oriented(v: Vec3) -> Location {
+    Location {
+        area: OBJECT_INVALID,
+        position: Vec3::ZERO,
+        facing: 0.0,
+        orientation: Some(v),
+    }
+}
+
+/// GetFacingFromLocation (0x0065B630) of `l`, through the script command.
+fn facing_from_location(w: &mut World, l: Location) -> f32 {
+    let c = creature(w);
+    let v = Functions::new(w).keep_location(l);
+    let out = call(w, c, GET_FACING_FROM_LOCATION, &[v]);
+    match out[..] {
+        [F(f)] => f,
+        _ => panic!("{out:?}"),
+    }
+}
+
+/// GetFacingFromLocation (0x0065B630): ToAngle (0x004EE570) of the unit orientation with its y times -1.0 (0x0065B68C), the
+/// script facing: a location made as Location (0x0065ACE0) makes it from a script facing reads that facing back, from -180 to
+/// 180 (270 reads -90).
+#[test]
+fn getfacingfromlocation_0x0065b630_reads_the_script_facing_from_the_vector() {
+    let mut w = World::default();
+    for (given, read) in [(30.0, 30.0), (-120.0, -120.0), (270.0, -90.0), (90.0, 90.0)] {
+        // Location keeps the script facing as the engine angle, its vector FromAngle of that.
+        let l = Location {
+            facing: mirror_facing(given),
+            orientation: None,
+            ..oriented(Vec3::ZERO)
+        };
+        let f = facing_from_location(&mut w, l);
+        assert!((f - read).abs() < 1e-3, "{given}: {f}");
+        // The vector's own reading, y flipped by the source's scale.
+        let unit = l.vector().normalized();
+        let flipped = Vec3::new(unit.x, unit.y * FACING_FROM_LOCATION_Y_SCALE, unit.z);
+        assert_eq!(f, flipped.to_angle(), "{given}");
+        assert_eq!(get_facing_from_location(&l), f);
+    }
+    // A raw vector: (-1, 0, 0) is the engine's +90, the script's 90 too; (0, -1, 0) is the script's 0.
+    assert_eq!(facing_from_location(&mut w, oriented(Vec3::new(-1.0, 0.0, 0.0))), 90.0);
+    assert_eq!(facing_from_location(&mut w, oriented(Vec3::new(0.0, -1.0, 0.0))), 0.0);
+}
+
+/// GetFacingFromLocation (0x0065B630): Vector3::Normalized (0x00451A30) makes an orientation of squared length 1e-6 or less
+/// (1, 0, 0), so the empty one of the default location (0x007ABD00) and a tiny one each way read -90.
+#[test]
+fn getfacingfromlocation_0x0065b630_an_empty_orientation_reads_minus_90() {
+    let mut w = World::default();
+    assert_eq!(facing_from_location(&mut w, Location::empty()), -90.0);
+    for tiny in [
+        Vec3::ZERO,
+        Vec3::new(0.0, 1e-4, 0.0),
+        Vec3::new(0.0, -1e-4, 0.0),
+        Vec3::new(0.0, 0.0, 1e-4),
+    ] {
+        assert_eq!(facing_from_location(&mut w, oriented(tiny)), -90.0, "{tiny:?}");
+    }
+    // Just past the threshold the vector is scaled, its own way read: +y reads -180, not -90.
+    assert_eq!(
+        facing_from_location(&mut w, oriented(Vec3::new(0.0, 0.01, 0.0))),
+        -180.0
+    );
+}
+
+/// GetFacingFromLocation (0x0065B630): the vector is made unit in three dimensions, so neither its length nor its z
+/// changes the reading.
+#[test]
+fn getfacingfromlocation_0x0065b630_ignores_the_length_and_the_tilt() {
+    let mut w = World::default();
+    let pairs = [
+        (Vec3::new(0.0, 0.6, 0.8), Vec3::new(0.0, 1.0, 0.0)),
+        (Vec3::new(2.0, 0.0, 0.0), Vec3::new(1.0, 0.0, 0.0)),
+        (Vec3::new(-3.0, -3.0, 5.0), Vec3::new(-1.0, -1.0, 0.0)),
+    ];
+    for (a, b) in pairs {
+        let (fa, fb) = (
+            facing_from_location(&mut w, oriented(a)),
+            facing_from_location(&mut w, oriented(b)),
+        );
+        assert!((fa - fb).abs() < 1e-4, "{a:?} {fa}, {b:?} {fb}");
+    }
+    assert_eq!(facing_from_location(&mut w, oriented(Vec3::new(2.0, 0.0, 0.0))), -90.0);
+    // (-1, -1) is the script's 45.
+    assert!((facing_from_location(&mut w, oriented(Vec3::new(-3.0, -3.0, 5.0))) - 45.0).abs() < 1e-3);
+}
+
+/// GetFacingFromLocation (0x0065B630): +y reads -180, not 180: the negated x is -0.0 and the flipped y -1, atan2(-0, -1) is
+/// -pi (ToAngle 0x004EE570). -y reads 0.
+#[test]
+fn getfacingfromlocation_0x0065b630_plus_y_reads_minus_180() {
+    let mut w = World::default();
+    let up = facing_from_location(&mut w, oriented(Vec3::new(0.0, 1.0, 0.0)));
+    assert_eq!(up, -180.0);
+    assert!(up.is_sign_negative());
+    assert_eq!(facing_from_location(&mut w, oriented(Vec3::new(0.0, -1.0, 0.0))), 0.0);
+}
+
+/// GetFacingFromLocation (0x0065B630): one float pushed (StackPushFloat at 0x0065B6B0), and the location it read is not
+/// changed: read twice, the same.
+#[test]
+fn getfacingfromlocation_0x0065b630_pushes_one_float_and_changes_nothing() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let l = oriented(Vec3::new(0.0, 0.6, 0.8));
+    let v = Functions::new(&mut w).keep_location(l);
+    let first = call(&mut w, c, GET_FACING_FROM_LOCATION, std::slice::from_ref(&v));
+    assert!(matches!(first[..], [F(_)]), "{first:?}");
+    assert_eq!(location(&w, &v), l);
+    assert_eq!(call(&mut w, c, GET_FACING_FROM_LOCATION, &[v]), first);
 }
