@@ -8187,6 +8187,77 @@ fn inventory_remove_by_tag_0x00740430_never_takes_the_money() {
     assert!(w.get(c).unwrap().inventory.contains(&copper), "and stays held");
 }
 
+/// `Inventory::RemoveByTag` 0x00740430: the Backpack filling a count that is not -1 (its success byte set, `JNZ` at
+/// 0x007404BE), the PlotItems are not asked: the backpack's match is destroyed and a plot item with the tag stays held.
+#[test]
+fn inventory_remove_by_tag_0x00740430_leaves_the_plot_items_when_the_backpack_fills_the_count() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let plain = packed_item(&mut w, &data, c, 2, "x");
+    let plot = packed_item(&mut w, &data, c, 2, "x");
+    w.get_mut(plot).unwrap().item.as_mut().unwrap().plot = true;
+    call(&mut w, &data, c, REMOVE_ITEMS_BY_TAG, &[O(c), s("x"), I(1)]);
+    assert!(gone(&w, plain), "the backpack's match destroyed");
+    assert!(!gone(&w, plot), "the plot item is not asked");
+    assert!(w.get(c).unwrap().inventory.contains(&plot), "and stays held");
+}
+
+/// `Inventory::RemoveByTag` 0x00740430: for a count of -1 the PlotItems are asked whatever the Backpack gave (`CMP EBX,-1` at
+/// 0x007404BB) and their items follow the Backpack's in the move (0x007404ED), which the command destroys: every match of
+/// both lists is gone.
+#[test]
+fn inventory_remove_by_tag_0x00740430_takes_the_plot_items_too_for_all() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let plain = packed_item(&mut w, &data, c, 2, "x");
+    let plot = packed_item(&mut w, &data, c, 2, "x");
+    w.get_mut(plot).unwrap().item.as_mut().unwrap().plot = true;
+    let other = packed_item(&mut w, &data, c, 2, "y");
+    call(&mut w, &data, c, REMOVE_ITEMS_BY_TAG, &[O(c), s("x"), I(-1)]);
+    assert!(gone(&w, plain), "the backpack's match destroyed");
+    assert!(gone(&w, plot), "the plot item destroyed after it");
+    assert!(w.get(c).unwrap().inventory.contains(&other), "another tag stays");
+}
+
+/// `Inventory::RemoveByTag` 0x00740430 under `ItemPossessor::TakeItemsByTag` 0x00763070 (the party's): the move is handed on
+/// as it is, so with the Backpack short the command (0x007621E0) destroys the Backpack's item and what the PlotItems gave
+/// for the whole count: with one backpack match and a plot stack of 5, a count of 3 destroys the match and 3 split off the
+/// plot stack, which keeps 2; nothing with the tag is left outside the pack.
+#[test]
+fn inventory_remove_by_tag_0x00740430_has_the_partys_whole_move_destroyed_when_short() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let party = w.party();
+    let plain = packed_item(&mut w, &data, party, 2, "x");
+    let plot = packed_item(&mut w, &data, party, 2, "x");
+    {
+        let d = w.get_mut(plot).unwrap().item.as_mut().unwrap();
+        d.plot = true;
+        d.stack = 5;
+    }
+    assert!(
+        w.get(party).unwrap().inventory.contains(&plain),
+        "fixture: the party holds it"
+    );
+    call(&mut w, &data, c, REMOVE_ITEMS_BY_TAG, &[O(party), s("x"), I(3)]);
+    assert!(gone(&w, plain), "the backpack's match destroyed");
+    assert_eq!(
+        w.get(plot).unwrap().item.as_ref().unwrap().stack,
+        2,
+        "3 split off the plot stack"
+    );
+    assert!(w.get(party).unwrap().inventory.contains(&plot), "the rest stays held");
+    let left: Vec<u32> = w
+        .ids()
+        .into_iter()
+        .filter(|&i| !gone(&w, i) && w.get(i).is_some_and(|o| &*o.tag == "x"))
+        .collect();
+    assert_eq!(left, [plot], "the split-off part is destroyed too");
+}
+
 /// `ScriptCommand::MOVEITEM` 0x00665EF0: g_inventoryFlags is OR'd with 0x10 around `ForScript_MoveItem` (0x00665FCF), so a
 /// target with no room still takes the item.
 #[test]

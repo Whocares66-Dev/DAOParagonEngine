@@ -409,12 +409,22 @@ impl Functions<'_> {
                     .sum();
                 let short = !all && in_backpack < n;
                 if short {
+                    // A creature drops the Inventory's move for its equipment's (0x006B350F): what the Inventory took is
+                    // out of the pack and destroyed by no one. The party, a placeable and a store hand the move on as it
+                    // is (`ItemPossessor::TakeItemsByTag` 0x00763070), and the command destroys every item in it.
+                    let dropped = self.world.get(o).is_some_and(|o| o.kind == ObjectType::Creature);
+                    let out = |f: &mut Self, item: u32| {
+                        if dropped {
+                            f.take_item(item); // `ItemLocation::Remove` 0x007619E0 from `RemoveByTag`, 0x00761B30
+                        } else {
+                            f.remove_and_destroy(item); // 0x007621E0 over the move's items
+                        }
+                    };
                     let taken: Vec<u32> = backpack.iter().copied().filter(|&i| !self.is_made(i)).collect();
                     for item in taken {
-                        self.take_item(item); // `ItemLocation::Remove` 0x007619E0 from `RemoveByTag`, 0x00761B30
+                        out(self, item);
                     }
-                    // The PlotItems' pass (0x007404D8) with the count as given: its move is dropped with the Backpack's
-                    // (0x006B350F), so what it takes is out of the pack and destroyed by no one.
+                    // The PlotItems' pass (0x007404D8) with the count as given, its items appended to the same move.
                     let mut left = n;
                     for item in plot {
                         if left <= 0 {
@@ -428,11 +438,11 @@ impl Functions<'_> {
                         let have = if infinite { i32::MAX } else { stack };
                         if left < have {
                             if let Some(copy) = self.split_off(item, left) {
-                                self.take_item(copy);
+                                out(self, copy);
                             }
                             left = 0;
                         } else {
-                            self.take_item(item);
+                            out(self, item);
                             left -= stack;
                         }
                     }
