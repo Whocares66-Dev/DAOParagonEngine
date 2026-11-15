@@ -2673,12 +2673,7 @@ mod tests {
         close_quest_group(&mut w, string("grp"), &[]);
         close_quest_group(&mut w, string("quest"), &[]);
         assert_eq!(completed(&w), ["a", "quest"]);
-        let events = w
-            .queue
-            .iter()
-            .filter(|q| q.1.event.kind == crate::world::plots::PLOT_COMPLETED)
-            .count();
-        assert_eq!(events, 0);
+        assert!(!w.has_queued(crate::world::plots::PLOT_COMPLETED));
     }
 
     /// `CloseQuestGroup` (0x00663F00) answers 0 (`XOR EAX,EAX` at 0x00663FB8) and pushes nothing: the script goes on.
