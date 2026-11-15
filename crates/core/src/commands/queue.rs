@@ -1490,17 +1490,15 @@ mod commands_tests {
     }
 
     /// ClearAllCommands (0x0065BDE0): hard is the int being exactly 1 (`CMP [ESP+8], 1; SETZ` at 0x0065BE3E), so 0 and -1 are
-    /// soft clears like 2: a command under way whose step does not give way keeps running, and nothing completes.
+    /// soft clears like 2: a command under way whose step does not give way (a script's PlayAnimation's, its sub-action's
+    /// byte +4 set, `PlayAnimationStart` 0x00744870) keeps running, and nothing completes.
     #[test]
     fn clearallcommands_0x0065bde0_is_soft_for_0_and_a_negative_int() {
+        let play = crate::commands::PLAY_ANIMATION;
         for soft in [0, -1, 2] {
-            let (mut w, c) = busy(EXECUTE_EFFECT, false);
+            let (mut w, c) = busy(play, false);
             assert_eq!(call(&mut w, c, CLEAR_ALL_COMMANDS, &[O(c), I(soft)]), [I(1)]);
-            assert_eq!(
-                w.get(c).unwrap().current.as_ref().map(|c| c.kind),
-                Some(EXECUTE_EFFECT),
-                "{soft}"
-            );
+            assert_eq!(w.get(c).unwrap().current.as_ref().map(|c| c.kind), Some(play), "{soft}");
             assert!(completions(&mut w, c).is_empty(), "{soft}");
         }
     }
