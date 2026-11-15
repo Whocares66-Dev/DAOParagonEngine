@@ -1105,7 +1105,7 @@ mod tests {
                 s.files = listed.iter().map(|l| save_listed(l)).collect();
             },
             || last.map(str::to_owned),
-            |p| opens.iter().any(|o| *o == p),
+            |p| opens.contains(&p),
         );
         (load, listed_for)
     }

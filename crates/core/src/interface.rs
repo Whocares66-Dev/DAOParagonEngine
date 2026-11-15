@@ -730,7 +730,7 @@ impl Interface {
 ///
 /// `SaveLoadProxy::CanSaveOrLoad` (0x006CB740): shut while `GameModeController::HasLoadingRequest` (0x00640360, the CALL
 /// at 0x006CB755) finds a request for 9 on the controller's stack (+0xA0, any entry: the loop at 0x00640370 does not stop
-/// at the first) or an area transition is asked for and not yet begun (the host's stand-in for that request); open
+/// at the first), an area transition asked for and not yet begun being such a request (`World::area_transition`); open
 /// away from loading (`IsLoading` 0x00640070, the current mode +0x78 is 9); in loading, shut where the loading mode's
 /// kind (its slot +0x34, called at 0x006CB77D) is 2 or 3 (`CMP AX` at 0x006CB782, 0x006CB788), open for any other.
 pub fn may_autosave(world: &crate::world::World) -> bool {
