@@ -2642,3 +2642,24 @@ mod area_tests {
         assert!(!area(u32::MAX).used());
     }
 }
+
+#[cfg(test)]
+mod slot_folder_tests {
+    use super::slot_folder;
+    use std::path::Path;
+
+    /// `SaveGame::SlotFolder` (0x00643DD0): `<characters>\<hero>\Saves\<slot>` (the format at 0x00B0684C).
+    #[test]
+    fn slot_folder_0x00643dd0_is_under_the_heros_saves() {
+        let folder = slot_folder(Path::new("chars"), "Hero", "Slot_4");
+        assert_eq!(folder, Path::new("chars").join("Hero").join("Saves").join("Slot_4"));
+    }
+
+    /// 0x00643DD0: the hero's folder name and the slot's go in as they are (`%ls`), nothing added or changed.
+    #[test]
+    fn slot_folder_0x00643dd0_keeps_the_names_as_given() {
+        let folder = slot_folder(Path::new("chars"), "Ana Maria2", "AutoSave_1");
+        let names: Vec<String> = folder.iter().map(|c| c.to_string_lossy().into_owned()).collect();
+        assert_eq!(names, ["chars", "Ana Maria2", "Saves", "AutoSave_1"]);
+    }
+}

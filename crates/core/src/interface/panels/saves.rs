@@ -397,14 +397,38 @@ mod tests {
         assert_eq!(post_campaign_name("Hero"), "postcampaign_Hero_1");
     }
 
-    /// `SaveGame::SlotFolder` 0x00643DD0: an own save's stem names the engine's slot folder by its kind, another stem none.
+    /// `SaveGame::SlotFolder` 0x00643DD0: a slot's folder is its kind's prefix ([`slot_prefix`]) and the slot's number in
+    /// decimal (`%ls%d`, 0x00B0684C), for each kind.
     #[test]
-    fn an_own_saves_stem_names_its_slot_folder() {
+    fn slot_folder_0x00643dd0_names_each_kinds_folder() {
         assert_eq!(slot_folder_of("slot_7").as_deref(), Some("Slot_7"));
         assert_eq!(slot_folder_of("autosave_A_B_2").as_deref(), Some("AutoSave_2"));
         assert_eq!(slot_folder_of("quicksave_Hero_1").as_deref(), Some("QuickSave_1"));
-        assert_eq!(slot_folder_of("postcampaign_Hero_1").as_deref(), Some("PostCampaign_1"));
+        assert_eq!(
+            slot_folder_of("postcampaign_Hero_12").as_deref(),
+            Some("PostCampaign_12")
+        );
+        assert_eq!(
+            slot_folder_of("slot_007").as_deref(),
+            Some("Slot_7"),
+            "the number as %d writes it"
+        );
+    }
+
+    /// 0x00643DD0: the hero's part of the stem is not in the folder's name; only the kind and the number are (an autosave's
+    /// character with underscores in it is passed over to the last `_`).
+    #[test]
+    fn slot_folder_0x00643dd0_takes_only_kind_and_number() {
+        assert_eq!(slot_folder_of("autosave_Ana_Maria_3").as_deref(), Some("AutoSave_3"));
+        assert_eq!(slot_folder_of("quicksave__5").as_deref(), Some("QuickSave_5"));
+    }
+
+    /// 0x00643DD0 is called with a slot's number and kind alone: a stem naming neither has no folder.
+    #[test]
+    fn slot_folder_0x00643dd0_a_stem_with_no_slot_has_none() {
         assert_eq!(slot_folder_of("other"), None);
+        assert_eq!(slot_folder_of("slot_x"), None);
+        assert_eq!(slot_folder_of("autosave_Hero"), None);
     }
 
     #[test]
