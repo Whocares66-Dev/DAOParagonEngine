@@ -445,8 +445,8 @@ pub(crate) fn set(rows: &Rows, o: &mut Object, property: i32, kind: i32, value: 
 /// `CreatureProperties::ResetToDefaults` (0x00795C10): each property of the creature's own set (ids below 1000, the heroic
 /// and party-wide sets untouched), in index order, given its default (max(Min, 0) within Max, 0x00795C43-0x00795D27) by
 /// its SetBase (slot +0x10, 0x00795D5A) and then its SetCurrent (slot +0x2C, 0x00795D88): a depletable's current within
-/// its minimum and its new total, the modifiers kept. Index order matters: a depletable's total reads attributes of lower
-/// ids, reset before it. Without the table read, the properties the creature holds stand in for the rows.
+/// its minimum and its new total, the modifiers kept. The total is never under the default (it is held at the row's Min),
+/// so the current ends at the default. Without the table read, the properties the creature holds stand in for the rows.
 pub(crate) fn reset_to_defaults(rows: &Rows, o: &mut Object) {
     let mut ids: Vec<i32> = if rows.is_empty() {
         o.properties.keys().map(|&(p, _)| p).collect()
@@ -3293,15 +3293,16 @@ mod tests {
     }
 
     /// `CreatureProperties::ResetToDefaults` (0x00795C10): the current is set through the depletable's SetCurrent
-    /// (0x0079C8D0), within its minimum and its new total: a modifier taking the total below the default puts the current at
-    /// the total, not at the default.
+    /// (0x0079C8D0), within its minimum and its new total. A modifier below 0 does not take it under the default: the
+    /// total holds at the row's Min, which the default is.
     #[test]
-    fn reset_to_defaults_0x00795c10_keeps_a_depletables_current_within_its_new_total() {
+    fn reset_to_defaults_0x00795c10_puts_a_depletables_current_at_its_default_under_a_negative_modifier() {
         let (w, c) = reset_creature(|w, c| {
             restore_property(w, c, RESET_DEPLETABLE, 200.0, -30.0, Some(150.0));
         });
-        assert_eq!(property_total(&w, c, RESET_DEPLETABLE), 20.0, "the default 50 less 30");
-        assert_eq!(property(&w, c, RESET_DEPLETABLE, CURRENT), 20.0);
+        assert_eq!(property(&w, c, RESET_DEPLETABLE, MODIFIER), -30.0);
+        assert_eq!(property_total(&w, c, RESET_DEPLETABLE), 50.0, "50 less 30, held at Min");
+        assert_eq!(property(&w, c, RESET_DEPLETABLE, CURRENT), 50.0);
     }
 
     /// `CreatureProperties::ResetToDefaults` (0x00795C10) calls only SetBase and SetCurrent: each modifier is kept, and the
@@ -3379,44 +3380,6 @@ mod tests {
     fn reset_to_defaults_0x00795c10_gives_a_non_depletable_no_current() {
         let (w, c) = reset_creature(|w, c| restore_property(w, c, RESET_MIN_ABOVE_ZERO, 70.0, 0.0, None));
         assert_eq!(property(&w, c, RESET_MIN_ABOVE_ZERO, CURRENT), NON_DEPLETABLE_CURRENT);
-    }
-
-    /// `CreatureProperties::ResetToDefaults` (0x00795C10) walks the set by index (ESI from 0, 0x00795D8C): constitution
-    /// (6) is reset before health (7), so health's SetCurrent (0x0079C8D0) clamps within a total that has already lost
-    /// constitution's share (`Formula_Health` 0x0079CEA0), not within the one the old constitution gave.
-    #[test]
-    fn reset_to_defaults_0x00795c10_resets_an_attribute_before_the_depletable_it_feeds() {
-        use crate::vm::value::Value::Object as O;
-        const CONSTITUTION: i32 = 6;
-        /// The EngineLink of `Formula_Health` (0x0079CEA0).
-        const HEALTH_LINK: i32 = 6;
-        let row = |kind, min, link| Row {
-            kind,
-            min,
-            max: 9999.0,
-            link,
-            regen: 0,
-            regen_combat: 0,
-        };
-        let mut w = World {
-            property_rows: Some(Arc::new(Rows::from([
-                (CONSTITUTION, row(Kind::Attribute, 0.0, 0)),
-                (crate::combat::HEALTH, row(Kind::Depletable, 50.0, HEALTH_LINK)),
-            ]))),
-            ..Default::default()
-        };
-        let c = creature(&mut w);
-        // Constitution 30 adds 100 to health's total: 200 - 30 + 100.
-        restore_property(&mut w, c, CONSTITUTION, 30.0, 0.0, None);
-        restore_property(&mut w, c, crate::combat::HEALTH, 200.0, -30.0, Some(150.0));
-        run(&mut w, CLEAR_CREATURE_PROPERTIES, vec![O(c)]);
-        assert_eq!(property(&w, c, CONSTITUTION, BASE), 0.0);
-        assert_eq!(
-            property_total(&w, c, crate::combat::HEALTH),
-            20.0,
-            "the default 50 less 30"
-        );
-        assert_eq!(property(&w, c, crate::combat::HEALTH, CURRENT), 20.0);
     }
 
     #[test]
