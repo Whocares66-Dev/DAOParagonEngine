@@ -1214,6 +1214,102 @@ fn load_items_from_template_0x0065d8a0_does_nothing_for_an_object_not_a_creature
     assert!(w.get(c).unwrap().equipped.is_empty() && w.get(c).unwrap().inventory.is_empty());
 }
 
+/// A chest in an area, holding `n` arrows made by CreateItemOnObject: the world, the chest, the arrows.
+fn chest_of_arrows(data: &Tables, n: i32) -> (World, u32, u32) {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let area = w.get(c).unwrap().area;
+    let chest = w.add(ObjectType::Placeable, "chest", "chest", area, Vec3::ZERO);
+    let made = call(
+        &mut w,
+        data,
+        c,
+        CREATE_ITEM_ON_OBJECT,
+        &[r("arrows"), O(chest), I(n), s(""), I(0), I(1)],
+    );
+    let [O(arrows)] = made[..] else { panic!("{made:?}") };
+    let _ = crate::test_support::events(&mut w);
+    (w, chest, arrows)
+}
+
+/// The item is gone: destroyed, or queued to be.
+fn gone(w: &World, item: u32) -> bool {
+    w.get(item).is_none_or(|o| o.destroy_pending)
+}
+
+/// `REMOVEITEMFROMINVENTORY` (0x0066C400): with one argument the count stays -1 (`CMP argc,2 / JL` at 0x0066C45D, 0x0066C455),
+/// so the whole item leaves its holder and is destroyed (0x00762100, slot 0x198 at 0x0066C4CC); the same for a count of
+/// the whole stack. Nothing is pushed.
+#[test]
+fn remove_item_from_inventory_0x0066c400_with_no_count_takes_and_destroys_the_whole_item() {
+    let data = Tables::new();
+    for args in [vec![], vec![I(5)], vec![I(-1)]] {
+        let (mut w, chest, arrows) = chest_of_arrows(&data, 5);
+        let mut cells = vec![O(arrows)];
+        cells.extend(args);
+        assert!(call(&mut w, &data, chest, REMOVE_ITEM, &cells).is_empty());
+        assert!(!w.get(chest).unwrap().inventory.contains(&arrows));
+        assert!(gone(&w, arrows));
+    }
+}
+
+/// A count above 0 and below the stack takes that many off as a copy, which is destroyed; the item stays with the rest
+/// (ForScript_RemoveItem 0x00762100 with the count popped at 0x0066C46A).
+#[test]
+fn remove_item_from_inventory_0x0066c400_a_count_below_the_stack_takes_that_many() {
+    let data = Tables::new();
+    let (mut w, chest, arrows) = chest_of_arrows(&data, 10);
+    call(&mut w, &data, chest, REMOVE_ITEM, &[O(arrows), I(3)]);
+    assert_eq!(w.get(chest).unwrap().inventory, [arrows]);
+    assert!(!gone(&w, arrows));
+    assert_eq!(call(&mut w, &data, chest, GET_ITEM_STACK_SIZE, &[O(arrows)]), [I(7)]);
+}
+
+/// Made ammunition (+0x5D0, `JNZ` at 0x0066C496) is neither taken nor destroyed.
+#[test]
+fn remove_item_from_inventory_0x0066c400_leaves_made_ammunition() {
+    let data = Tables::new();
+    let (mut w, chest, arrows) = chest_of_arrows(&data, 5);
+    w.get_mut(arrows).unwrap().item.as_mut().unwrap().made = true;
+    call(&mut w, &data, chest, REMOVE_ITEM, &[O(arrows)]);
+    assert_eq!(w.get(chest).unwrap().inventory, [arrows]);
+    assert!(!gone(&w, arrows));
+}
+
+/// An object that is not an item (`GetItemById` null, `JZ` at 0x0066C487) is left, the count popped all the same
+/// (0x0066C46A before the lookup at 0x0066C47E): nothing is left on the stack.
+#[test]
+fn remove_item_from_inventory_0x0066c400_does_nothing_for_an_object_not_an_item() {
+    let data = Tables::new();
+    let (mut w, chest, arrows) = chest_of_arrows(&data, 5);
+    for target in [chest, OBJECT_INVALID] {
+        assert!(call(&mut w, &data, chest, REMOVE_ITEM, &[O(target), I(2)]).is_empty());
+    }
+    assert!(!gone(&w, chest));
+    assert_eq!(w.get(chest).unwrap().inventory, [arrows]);
+    assert_eq!(call(&mut w, &data, chest, GET_ITEM_STACK_SIZE, &[O(arrows)]), [I(5)]);
+}
+
+/// The take tells the holder, INVENTORY_REMOVED with the item (ForScript_RemoveItem at 0x0066C4A3), before the item's
+/// destruction is queued (slot 0x198 at 0x0066C4CC).
+#[test]
+fn remove_item_from_inventory_0x0066c400_tells_the_holder_before_the_destroy() {
+    let data = Tables::new();
+    let (mut w, chest, arrows) = chest_of_arrows(&data, 5);
+    call(&mut w, &data, chest, REMOVE_ITEM, &[O(arrows)]);
+    let queued = w.pending_events();
+    let told = queued
+        .iter()
+        .position(|(to, q)| *to == chest && q.event.kind == EVENT_INVENTORY_REMOVED && q.event.objects == [arrows]);
+    assert!(told.is_some(), "the holder is told");
+    let destroy = queued
+        .iter()
+        .position(|(to, q)| *to == arrows && q.event.plain == Some(crate::world::destroy::DESTROY_EVENT));
+    if let Some(destroy) = destroy {
+        assert!(told < Some(destroy));
+    }
+}
+
 /// A creature's template item it cannot use is not worn but carried, a pool member's (the hero's, whose stats are set
 /// before its items) as a native's (`LoadEquipItemList` 0x006BCC30: `CanEquipItemInSlot` 0x006AF630 includes
 /// `CanUseItem` 0x006AE8B0, a damaged item failing it; a refusal of reason 2 goes to the backpack).

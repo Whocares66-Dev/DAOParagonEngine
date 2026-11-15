@@ -75,6 +75,7 @@ use crate::vm::commands::{
     RANDOM,
     // SendGameEventRunDatabase's command id, from script.ldf (handler ScriptCommand::SENDGAMEEVENTTORUNDB 0x0064E4E0; registered by the PUSH at 0x00675396, its immediate at 0x00675397).
     // SetAbilityResult's command id: the PUSH at 0x006781B1, immediate at 0x006781B2, registers handler 0x0065E050.
+    REMOVE_ITEM,
     REMOVE_ITEMS_BY_TAG,
     REQUEST_TARGET,
     SEND_GAME_EVENT_RUN_DATABASE,
@@ -425,6 +426,9 @@ impl Host for Functions<'_> {
             // RemoveItemsByTag 0x006660C0: the count is popped for 3 or more arguments alone, else it stays -1, all
             // (`CMP argc,3 / JL` at 0x00666161 skips the StackPopInteger).
             REMOVE_ITEMS_BY_TAG if args < 3 => Some(Value::Int(-1)),
+            // REMOVEITEMFROMINVENTORY 0x0066C400 (RemoveItem): the count is popped for 2 or more arguments alone, else it stays
+            // -1, the whole item (`CMP argc,2 / JL` at 0x0066C45D, the -1 set at 0x0066C455).
+            REMOVE_ITEM if args < 2 => Some(Value::Int(-1)),
             // GetM2DARows 11: the string is popped only for more than 1 argument (0x00654A46).
             GET_M2DA_ROWS if args < 2 => Some(Value::String(Arc::from(""))),
             // ApplyEffectOnObject (handler 0x0065CA20): `5 < argc` before the ability's pop (0x0065CAB5);
