@@ -507,6 +507,88 @@ mod tests {
         );
     }
 
+    /// `CCObject::SetMouseOver` (0x0069A110) with 1: +0x42F set and `UpdateGlow` run, a placeable able to glow and in view
+    /// with no other mark is lit at 1.
+    #[test]
+    fn ccobject_set_mouse_over_0x0069a110_on_lights_it() {
+        let mut world = World::default();
+        let p = placeable(&mut world, false);
+        let o = world.get(p).unwrap();
+        assert_eq!(update_glow(o, true, true, GlowMarks::default()), GlowLevel::None);
+        let on = GlowMarks {
+            mouse_over: true,
+            ..GlowMarks::default()
+        };
+        assert_eq!(update_glow(o, true, true, on), GlowLevel::Lit);
+    }
+
+    /// With 0, +0x42F cleared and `UpdateGlow` run (PUSH 0 at 0x0069666F): the placeable goes back to 0.
+    #[test]
+    fn ccobject_set_mouse_over_0x0069a110_off_puts_it_out() {
+        let mut world = World::default();
+        let p = placeable(&mut world, false);
+        let o = world.get(p).unwrap();
+        let on = GlowMarks {
+            mouse_over: true,
+            ..GlowMarks::default()
+        };
+        assert_eq!(update_glow(o, true, true, on), GlowLevel::Lit);
+        let off = GlowMarks {
+            mouse_over: false,
+            ..on
+        };
+        assert_eq!(update_glow(o, true, true, off), GlowLevel::None);
+    }
+
+    /// The mouse-over off leaves lit what the key, the drag box or an aimed area lights (`UpdateGlow` reads every mark).
+    #[test]
+    fn ccobject_set_mouse_over_0x0069a110_off_keeps_the_other_marks() {
+        let mut world = World::default();
+        let p = placeable(&mut world, false);
+        let o = world.get(p).unwrap();
+        let none = GlowMarks::default();
+        for other in [
+            GlowMarks { key: true, ..none },
+            GlowMarks {
+                drag_select: true,
+                ..none
+            },
+            GlowMarks {
+                aimed_area: true,
+                ..none
+            },
+        ] {
+            assert_eq!(update_glow(o, true, true, other), GlowLevel::Lit, "{other:?}");
+        }
+    }
+
+    /// The mouse-over neither way changes a detected trap's 2, nor lights an object that cannot glow or is out of view:
+    /// `UpdateGlow` asks 0x19C, 0x1A4 and the trap before +0x42F.
+    #[test]
+    fn ccobject_set_mouse_over_0x0069a110_does_not_pass_the_earlier_tests() {
+        let mut world = World::default();
+        let trapped = placeable(&mut world, true);
+        let plain = placeable(&mut world, false);
+        for mouse_over in [false, true] {
+            let marks = GlowMarks {
+                mouse_over,
+                ..GlowMarks::default()
+            };
+            assert_eq!(
+                update_glow(world.get(trapped).unwrap(), true, true, marks),
+                GlowLevel::Trapped
+            );
+            assert_eq!(
+                update_glow(world.get(plain).unwrap(), false, true, marks),
+                GlowLevel::None
+            );
+            assert_eq!(
+                update_glow(world.get(plain).unwrap(), true, false, marks),
+                GlowLevel::None
+            );
+        }
+    }
+
     /// A creature's slot 0x24 is `Stub::ReturnZero` (0x004137B0, `TEST EAX, EAX / JZ` at 0x0069660E): a trap state on it
     /// gives no 2, and the key lights it at 1.
     #[test]
