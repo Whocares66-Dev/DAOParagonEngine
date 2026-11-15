@@ -1095,6 +1095,92 @@ mod tests {
         assert_eq!(string_left("\u{1F600}a", 2), "\u{1F600}");
     }
 
+    /// StringLeft 0x00650170 run as a script runs it, the count pushed first and the string on top, under a marker int:
+    /// the whole stack after it.
+    fn string_left_stack(t: &str, n: i32) -> Vec<Value> {
+        run(vec![
+            Op::Const(Value::Int(9)),
+            Op::Const(Value::Int(n)),
+            s(t),
+            Op::Action {
+                command: STRING_LEFT,
+                args: 2,
+            },
+            Op::Retn,
+        ])
+    }
+
+    /// The string is popped first (0x006501C8), then the count (0x00650205), and one string is pushed (0x00650249): the
+    /// marker below is left as it was.
+    #[test]
+    fn string_left_0x00650170_pops_the_string_then_the_count_and_pushes_one_string() {
+        assert_eq!(string_left_stack("abc", 2), [Value::Int(9), text("ab")]);
+    }
+
+    /// Fewer units than the length: the first `count` UTF-16 units, a character outside the Basic Multilingual Plane
+    /// being two (ECString::Left 0x004C30F0, called at 0x0065021C).
+    #[test]
+    fn string_left_0x00650170_gives_the_first_count_units() {
+        assert_eq!(string_left_stack("abcd", 1), [Value::Int(9), text("a")]);
+        assert_eq!(string_left_stack("abcd", 3), [Value::Int(9), text("abc")]);
+        assert_eq!(string_left_stack("\u{1F600}ab", 3), [Value::Int(9), text("\u{1F600}a")]);
+    }
+
+    /// A count of 0 gives the empty string; a count at or past the length gives the whole string, without failing.
+    #[test]
+    fn string_left_0x00650170_clamps_the_count_to_the_length() {
+        assert_eq!(string_left_stack("abc", 0), [Value::Int(9), text("")]);
+        assert_eq!(string_left_stack("abc", 3), [Value::Int(9), text("abc")]);
+        assert_eq!(string_left_stack("abc", 100), [Value::Int(9), text("abc")]);
+        assert_eq!(string_left_stack("", 2), [Value::Int(9), text("")]);
+    }
+
+    /// The count is unsigned: a negative one is huge, so the whole string is given.
+    #[test]
+    fn string_left_0x00650170_of_a_negative_count_is_the_whole_string() {
+        assert_eq!(string_left_stack("abc", -1), [Value::Int(9), text("abc")]);
+        assert_eq!(string_left_stack("abc", i32::MIN), [Value::Int(9), text("abc")]);
+    }
+
+    /// StringLeft over the given cells: whether the run failed, and the stack it left.
+    fn string_left_failing(cells: Vec<Op>) -> Vec<Value> {
+        let mut ops = cells;
+        ops.push(Op::Action {
+            command: STRING_LEFT,
+            args: 2,
+        });
+        ops.push(Op::Retn);
+        let mut world = World::default();
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        assert!(machine.run(&script, &mut Functions::new(&mut world)).is_err());
+        machine.stack().to_vec()
+    }
+
+    /// A top cell that is not a string fails StackPopString (0x006501C8): the command fails (-0x27F at 0x006501F0) and
+    /// pushes no string.
+    #[test]
+    fn string_left_0x00650170_without_a_string_on_top_fails_and_pushes_nothing() {
+        for cells in [
+            vec![s("abc"), Op::Const(Value::Int(2))],
+            vec![Op::Const(Value::Int(2)), Op::Const(Value::Float(1.0))],
+            vec![],
+        ] {
+            let stack = string_left_failing(cells);
+            assert!(!stack.contains(&text("ab")), "{stack:?}");
+            assert!(!stack.contains(&text("")), "{stack:?}");
+        }
+    }
+
+    /// A string on top with no int under it fails StackPopInteger (0x00650205, JZ at 0x0065020C): nothing is pushed.
+    #[test]
+    fn string_left_0x00650170_without_a_count_fails_and_pushes_nothing() {
+        for cells in [vec![Op::Const(Value::Float(2.0)), s("abc")], vec![s("abc")]] {
+            let stack = string_left_failing(cells);
+            assert!(!stack.iter().any(|v| matches!(v, Value::String(_))), "{stack:?}");
+        }
+    }
+
     /// InsertString puts the whole of the string inside its destination before the unit at the position, keeping what
     /// follows (0x004C25E3 inserts from 0 for a count of -1: all of it).
     #[test]
