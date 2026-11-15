@@ -869,9 +869,9 @@ impl Functions<'_> {
         if command == SET_AI_LEVEL {
             let o = m.pop_object()?;
             let v = m.pop_int()?;
-            if self.world.get(o).is_some_and(fits) {
-                crate::party::set_ai_level(self.world, o, v);
-            }
+            // SETAILEVEL (0x00659E40) finds its object with `GetObjectById` (CALL 0x005D5BE0 at 0x00659E80): any class but an
+            // area, the module or the party, which `set_ai_level` tests.
+            crate::party::set_ai_level(self.world, o, v);
             return Ok(());
         }
         if let Some(&(_, _, key, default)) = STATES.iter().find(|s| s.0 == command) {

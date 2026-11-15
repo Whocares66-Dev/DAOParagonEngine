@@ -860,22 +860,26 @@ pub fn update_all_ai_levels(world: &mut World) {
     }
 }
 
-/// `SetAILevel` (command 222, `ScriptCommand::SETAILEVEL` 0x00659E40): -1 clears the lock (+0x2B4) and runs
-/// `UpdateAILevel` (slot 0x154) again. Any other value goes through `ForScript_SetAILevel` (0x0064B480) and the lock is
+/// `SetAILevel` (command 222, `ScriptCommand::SETAILEVEL` 0x00659E40), on the object `GetObjectById` finds (0x00659E80): -1
+/// clears the lock (+0x2B4, 0x00659E9E) and runs the object's own `UpdateAILevel` (slot 0x154, `CALL EDX` at 0x00659EA8:
+/// [`request_ai_level_update`], a creature's or a placeable's, nothing for another class). Any other value goes through `ForScript_SetAILevel` (0x0064B480) and the lock is
 /// then set whatever it answered: it does nothing while the lock is already set (a second pin is ignored), nothing for
 /// the level already held, and `AIMaster::SetAILevel` (0x0064B400) takes only 0..=4 (an unsigned compare: another
 /// value stores nothing, though the lock is set). The exe's five level lists are this stored level
 /// (`LevelList::AddUnique` 0x0064B2B0, `Remove` 0x0064B210, `ClearAILevel` 0x0064B240 are the store and its undo).
 pub fn set_ai_level(world: &mut World, o: u32, level: i32) {
+    if world.object(o).is_none() {
+        return; // JZ at 0x00659E89
+    }
     let Some(c) = world.get_mut(o) else { return };
     if level == -1 {
-        c.state.insert(AI_LOCK, 0);
-        update_ai_level(world, o);
+        c.state.insert(AI_LOCK, 0); // 0x00659E9E
+        request_ai_level_update(world, o); // slot 0x154, CALL EDX at 0x00659EA8
         return;
     }
-    for_script_set_ai_level(world, o, level);
+    for_script_set_ai_level(world, o, level); // CALL 0x0064B480 at 0x00659EC0
     if let Some(c) = world.get_mut(o) {
-        c.state.insert(AI_LOCK, 1);
+        c.state.insert(AI_LOCK, 1); // 0x00659EC5
     }
 }
 
@@ -3126,6 +3130,131 @@ mod tests {
         assert_eq!(held_ai_level(&w, c), 2, "pinned");
         call(&mut w, hero, SET_AI_LEVEL, &[O(c), I(-1)]);
         assert_eq!(w.get(c).unwrap().state.get(AI_LOCK), Some(&0));
+    }
+
+    /// SETAILEVEL (0x00659E40) with -1: the lock cleared (0x00659E9E) and the creature's UpdateAILevel run (slot 0x154 at
+    /// 0x00659EA8), so a pinned creature in the hero's area takes the level 1 the engine chooses.
+    #[test]
+    fn setailevel_0x00659e40_minus_1_unlocks_and_lets_a_creature_choose() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let here = w.get(hero).unwrap().area;
+        let c = w.add(ObjectType::Creature, "c", "", here, Vec3::ZERO);
+        call(&mut w, hero, SET_AI_LEVEL, &[O(c), I(4)]);
+        assert_eq!(held_ai_level(&w, c), 4);
+        call(&mut w, hero, SET_AI_LEVEL, &[O(c), I(-1)]);
+        assert_eq!(w.get(c).unwrap().state.get(AI_LOCK), Some(&0));
+        assert_eq!(held_ai_level(&w, c), 1);
+    }
+
+    /// -1 on a placeable runs its own UpdateAILevel (`CCPlaceable::UpdateAILevel` 0x0074D840, slot 0x154): pinned at 3, it
+    /// takes the 1 a placeable in the controlled creature's area is given.
+    #[test]
+    fn setailevel_0x00659e40_minus_1_lets_a_placeable_choose() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let here = w.get(hero).unwrap().area;
+        let plate = w.add(ObjectType::Placeable, "plate", "", here, Vec3::ZERO);
+        w.get_mut(plate).unwrap().state.insert("health", 1);
+        call(&mut w, hero, SET_AI_LEVEL, &[O(plate), I(3)]);
+        assert_eq!(held_ai_level(&w, plate), 3);
+        call(&mut w, hero, SET_AI_LEVEL, &[O(plate), I(-1)]);
+        assert_eq!(w.get(plate).unwrap().state.get(AI_LOCK), Some(&0));
+        assert_eq!(held_ai_level(&w, plate), 1);
+    }
+
+    /// -1 on an object whose slot 0x154 is `Stub::NoOp` (0x005BDCF0), an item: the lock is cleared and the level stays.
+    #[test]
+    fn setailevel_0x00659e40_minus_1_on_another_class_only_unlocks() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let here = w.get(hero).unwrap().area;
+        let item = w.add(ObjectType::Item, "i", "", here, Vec3::ZERO);
+        call(&mut w, hero, SET_AI_LEVEL, &[O(item), I(2)]);
+        assert_eq!(held_ai_level(&w, item), 2);
+        assert_eq!(w.get(item).unwrap().state.get(AI_LOCK), Some(&1));
+        call(&mut w, hero, SET_AI_LEVEL, &[O(item), I(-1)]);
+        assert_eq!(w.get(item).unwrap().state.get(AI_LOCK), Some(&0));
+        assert_eq!(held_ai_level(&w, item), 2);
+    }
+
+    /// Another value goes through ForScript_SetAILevel (CALL at 0x00659EC0): 0..=4 stored on an unlocked object.
+    #[test]
+    fn setailevel_0x00659e40_a_level_is_stored() {
+        let mut w = World::default();
+        let hero = w.hero();
+        for level in 0..=4 {
+            let c = unlevelled(&mut w, 1)[0];
+            call(&mut w, hero, SET_AI_LEVEL, &[O(c), I(level)]);
+            assert_eq!(held_ai_level(&w, c), level);
+            assert_eq!(w.slice.list(level as usize).last(), Some(&c));
+        }
+    }
+
+    /// 0x00659EC5: the lock is set after any value but -1, whatever was stored: past 4 stores nothing yet locks.
+    #[test]
+    fn setailevel_0x00659e40_any_other_value_locks() {
+        let mut w = World::default();
+        let hero = w.hero();
+        for level in [2, 5, 100, -2] {
+            let c = unlevelled(&mut w, 1)[0];
+            call(&mut w, hero, SET_AI_LEVEL, &[O(c), I(level)]);
+            assert_eq!(w.get(c).unwrap().state.get(AI_LOCK), Some(&1), "{level}");
+        }
+        let c = unlevelled(&mut w, 1)[0];
+        call(&mut w, hero, SET_AI_LEVEL, &[O(c), I(9)]);
+        assert_eq!(held_ai_level(&w, c), -1, "nothing stored");
+        call(&mut w, hero, SET_AI_LEVEL, &[O(c), I(2)]);
+        assert_eq!(held_ai_level(&w, c), -1, "the lock holds");
+    }
+
+    /// The first pin holds against a second and the engine's update (ForScript_SetAILevel's lock test, 0x0064B48B) until -1.
+    #[test]
+    fn setailevel_0x00659e40_the_first_pin_holds_until_minus_1() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let here = w.get(hero).unwrap().area;
+        let c = w.add(ObjectType::Creature, "c", "", here, Vec3::ZERO);
+        call(&mut w, hero, SET_AI_LEVEL, &[O(c), I(0)]);
+        call(&mut w, hero, SET_AI_LEVEL, &[O(c), I(3)]);
+        update_ai_level(&mut w, c);
+        assert_eq!(held_ai_level(&w, c), 0);
+        call(&mut w, hero, SET_AI_LEVEL, &[O(c), I(-1)]);
+        call(&mut w, hero, SET_AI_LEVEL, &[O(c), I(3)]);
+        assert_eq!(held_ai_level(&w, c), 3);
+    }
+
+    /// `GetObjectById` (CALL 0x005D5BE0 at 0x00659E80) finds no area, module or party, and nothing for an unknown id
+    /// (JZ 0x00659E89): no level and no lock is given.
+    #[test]
+    fn setailevel_0x00659e40_an_id_get_object_by_id_misses_changes_nothing() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let area = w.get(hero).unwrap().area;
+        let module = w.module();
+        let party = w.party();
+        for o in [area, module, party] {
+            if w.get(o).is_none() {
+                continue;
+            }
+            let before = held_ai_level(&w, o);
+            call(&mut w, hero, SET_AI_LEVEL, &[O(o), I(2)]);
+            assert_eq!(held_ai_level(&w, o), before, "{o}");
+            assert_eq!(w.get(o).unwrap().state.get(AI_LOCK), None, "{o}");
+        }
+        assert!(call(&mut w, hero, SET_AI_LEVEL, &[O(9999), I(2)]).is_empty());
+        assert!(w.get(9999).is_none());
+    }
+
+    /// The command pushes nothing (0x00659ECF returns with the stack as popped), found object or not, -1 or not.
+    #[test]
+    fn setailevel_0x00659e40_pushes_nothing() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let c = unlevelled(&mut w, 1)[0];
+        assert!(call(&mut w, hero, SET_AI_LEVEL, &[O(c), I(2)]).is_empty());
+        assert!(call(&mut w, hero, SET_AI_LEVEL, &[O(c), I(-1)]).is_empty());
+        assert!(call(&mut w, hero, SET_AI_LEVEL, &[O(OBJECT_INVALID), I(2)]).is_empty());
     }
 
     /// #240: the hero is a member by its follower state. UNAVAILABLE takes it out of the active party (Fort Drakon's
