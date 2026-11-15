@@ -3317,8 +3317,8 @@ mod command_handler_initialize_tests {
     use crate::animation::sync_align::REVERSE_RATE;
     use crate::combat::CastRecord;
     use crate::commands::{
-        COMMAND_COMPLETE, DEATHBLOW, DRIVE, EXECUTE_EFFECT, FLY, MOVE_TO_OBJECT, PLAY_ANIMATION, SUCCESSFUL,
-        USE_ABILITY, WAIT,
+        COMMAND_COMPLETE, DEATHBLOW, DRIVE, EQUIP_ITEM, EXECUTE_EFFECT, FLY, MOVE_TO_LOCATION, MOVE_TO_OBJECT,
+        MOVE_TO_POINTS, PLAY_ANIMATION, SUCCESSFUL, TURN, UNEQUIP_ITEM, USE_ABILITY, WAIT,
     };
     use crate::math::Vec3;
     use crate::movement::{INTERACTION_COUNT, set_controller_interaction_count};
@@ -3457,16 +3457,45 @@ mod command_handler_initialize_tests {
         assert_eq!(rate_after(WAIT), 1.0);
     }
 
-    /// Drive's end is MoveToObject's (`MoveToObjectEnd` 0x00746DD0 at +0x84, 0x00747597, as at +0x54, 0x00747580): an end
-    /// that is not a success drops the walk, a success does not, for both alike.
+    /// The move types' ends: MoveToLocation's (`MoveToLocationEnd` 0x00746D60 at +0x50, 0x00747558) and MoveToPoints'
+    /// (0x00746DC0 at +0x58, 0x0074756C, a jump to it); MoveToObject's (`MoveToObjectEnd` 0x00746DD0 at +0x54, 0x00747580)
+    /// and Drive's, the same (+0x84, 0x00747597): an end that is not a success drops the walk, a success does not. Turn's
+    /// (`TurnEnd` 0x00746E10 at +0xA4, 0x007475B1) drops it always.
     #[test]
-    fn initialize_0x00747480_a_drives_end_is_move_to_objects() {
-        for kind in [DRIVE, MOVE_TO_OBJECT] {
-            for (status, drops) in [(SUCCESSFUL, false), (FAILED, true)] {
+    fn initialize_0x00747480_the_move_types_end_through_their_move_ends() {
+        let drops = |kind: i32, status: i32| {
+            let (mut w, area) = world();
+            let c = creature(&mut w, area, 0, Vec3::ZERO);
+            w.command_ended(c, &of(kind), status, false);
+            w.walk_drops.contains(&c)
+        };
+        for kind in [MOVE_TO_LOCATION, MOVE_TO_POINTS, MOVE_TO_OBJECT, DRIVE] {
+            assert!(!drops(kind, SUCCESSFUL), "type {kind}");
+            assert!(drops(kind, FAILED), "type {kind}");
+        }
+        for status in [SUCCESSFUL, FAILED] {
+            assert!(drops(TURN, status), "status {status}");
+        }
+    }
+
+    /// EquipItem's and UnequipItem's end is `EquipItemEnd` (0x00746E70 at +0x74 and +0x78, 0x007475E8 and 0x007475FC), a
+    /// jump to EndShared: whatever the status, no walk dropped, the controller's count left, no use failed.
+    #[test]
+    fn initialize_0x00747480_an_equips_end_is_end_shared_alone() {
+        for kind in [EQUIP_ITEM, UNEQUIP_ITEM] {
+            for status in [SUCCESSFUL, FAILED] {
                 let (mut w, area) = world();
                 let c = creature(&mut w, area, 0, Vec3::ZERO);
+                set_controller_interaction_count(&mut w, c, 0);
                 w.command_ended(c, &of(kind), status, false);
-                assert_eq!(w.walk_drops.contains(&c), drops, "type {kind}, status {status}");
+                assert!(!w.walk_drops.contains(&c), "type {kind}, status {status}");
+                assert!(w.failed_uses.is_empty(), "type {kind}, status {status}");
+                assert_eq!(count_after(kind, status), Some(0), "type {kind}, status {status}");
+                assert_eq!(
+                    w.get(c).unwrap().previous.as_ref().map(|d| d.kind),
+                    Some(kind),
+                    "type {kind}, status {status}"
+                );
             }
         }
     }
