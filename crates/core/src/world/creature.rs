@@ -410,7 +410,8 @@ pub(crate) const HEALTH_MINIMUM: &str = "health_minimum";
 
 /// `IsImmortal` (219, main-vtable slot +0x168, objects.md): the immortal int as stored (+0x2C0)
 /// for an object not a creature, so 5 set gives 5; for a creature (0x006A3750) 1 when it is
-/// non-zero or the creature's command under way is a deathblow (COMMAND_TYPE_DEATHBLOW, 38), else
+/// non-zero or the command at the head of its list (`GetCurrentCommandType` 0x0073C600: the one under way or, with
+/// none begun, the next queued) is a deathblow (COMMAND_TYPE_DEATHBLOW, 38), else
 /// 0. No object, an area, the module or the party: 0.
 pub(crate) fn is_immortal(world: &crate::world::World, o: u32) -> i32 {
     let Some(x) = world.object(o) else { return 0 };
@@ -418,7 +419,7 @@ pub(crate) fn is_immortal(world: &crate::world::World, o: u32) -> i32 {
     if x.kind != ObjectType::Creature {
         return stored;
     }
-    let deathblow = x.current.as_ref().is_some_and(|c| c.kind == crate::commands::DEATHBLOW);
+    let deathblow = crate::commands::current_command_type(world, o) == crate::commands::DEATHBLOW;
     i32::from(stored != 0 || deathblow)
 }
 
@@ -1783,6 +1784,90 @@ mod tests {
         assert_eq!(call(&mut w, c, IS_PLOT, &[O(p)]), [I(1)]);
         call(&mut w, c, SET_OBJECT_ALWAYS_VISIBLE, &[O(p), I(9)]);
         assert_eq!(w.get(p).unwrap().state["always_visible"], 1);
+    }
+
+    /// A command of the given type, for a creature's list.
+    fn command(kind: i32) -> crate::commands::CommandData {
+        crate::commands::CommandData {
+            kind,
+            ..Default::default()
+        }
+    }
+
+    /// A creature in an area, its immortal int set to `immortal` by Engine_SetImmortal.
+    fn creature_immortal(w: &mut World, immortal: i32) -> u32 {
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        call(w, c, ENGINE_SET_IMMORTAL, &[O(c), I(immortal)]);
+        c
+    }
+
+    /// `CCCreature::IsImmortal` (0x006A3750): a non-zero immortal int (+0x2C0, 0x006A375E) makes a creature immortal,
+    /// answered 1 (0x006A376F), not the stored value, whatever its list holds: empty, another command under way or queued.
+    #[test]
+    fn is_immortal_a_creature_set_immortal_answers_one_whatever_its_commands() {
+        let mut w = World::default();
+        let c = creature_immortal(&mut w, 5);
+        assert_eq!(call(&mut w, c, IS_IMMORTAL, &[O(c)]), [I(1)]);
+        w.get_mut(c).unwrap().commands.push_back(command(crate::commands::WAIT));
+        assert_eq!(call(&mut w, c, IS_IMMORTAL, &[O(c)]), [I(1)]);
+        w.get_mut(c).unwrap().current = Some(command(crate::commands::ATTACK));
+        assert_eq!(call(&mut w, c, IS_IMMORTAL, &[O(c)]), [I(1)]);
+    }
+
+    /// `CCCreature::IsImmortal` (0x006A3750): a creature with immortal 0 whose command under way is a deathblow
+    /// (COMMAND_TYPE_DEATHBLOW, 0x006A3758) is immortal.
+    #[test]
+    fn is_immortal_a_creature_in_a_deathblow_is_immortal() {
+        let mut w = World::default();
+        let c = creature_immortal(&mut w, 0);
+        w.get_mut(c).unwrap().current = Some(command(crate::commands::DEATHBLOW));
+        assert_eq!(call(&mut w, c, IS_IMMORTAL, &[O(c)]), [I(1)]);
+    }
+
+    /// `CCCreature::IsImmortal` (0x006A3750) reads `GetCurrentCommandType` (0x0073C600), the head of the list (+0x2DC):
+    /// with no command begun, a deathblow queued next makes an immortal-0 creature immortal.
+    #[test]
+    fn is_immortal_a_deathblow_queued_next_counts() {
+        let mut w = World::default();
+        let c = creature_immortal(&mut w, 0);
+        w.get_mut(c)
+            .unwrap()
+            .commands
+            .push_back(command(crate::commands::DEATHBLOW));
+        w.get_mut(c).unwrap().commands.push_back(command(crate::commands::WAIT));
+        assert!(w.get(c).unwrap().current.is_none());
+        assert_eq!(call(&mut w, c, IS_IMMORTAL, &[O(c)]), [I(1)]);
+    }
+
+    /// `CCCreature::IsImmortal` (0x006A3750): immortal 0 and a head command that is no deathblow, or an empty list
+    /// (`GetCurrentCommandType` 0 at 0x0073C611), answer 0 (0x006A376C).
+    #[test]
+    fn is_immortal_a_mortal_creature_without_a_deathblow_answers_zero() {
+        let mut w = World::default();
+        let c = creature_immortal(&mut w, 0);
+        assert_eq!(call(&mut w, c, IS_IMMORTAL, &[O(c)]), [I(0)]);
+        w.get_mut(c).unwrap().commands.push_back(command(crate::commands::WAIT));
+        assert_eq!(call(&mut w, c, IS_IMMORTAL, &[O(c)]), [I(0)]);
+        w.get_mut(c).unwrap().current = Some(command(crate::commands::ATTACK));
+        assert_eq!(call(&mut w, c, IS_IMMORTAL, &[O(c)]), [I(0)]);
+    }
+
+    /// `CCCreature::IsImmortal` (0x006A3750): only the head of the list counts, so a deathblow queued behind a command
+    /// under way, or behind another queued one, leaves an immortal-0 creature mortal.
+    #[test]
+    fn is_immortal_a_deathblow_behind_the_head_does_not_count() {
+        let mut w = World::default();
+        let c = creature_immortal(&mut w, 0);
+        w.get_mut(c).unwrap().commands.push_back(command(crate::commands::WAIT));
+        w.get_mut(c)
+            .unwrap()
+            .commands
+            .push_back(command(crate::commands::DEATHBLOW));
+        assert_eq!(call(&mut w, c, IS_IMMORTAL, &[O(c)]), [I(0)]);
+        w.get_mut(c).unwrap().commands.pop_front();
+        w.get_mut(c).unwrap().current = Some(command(crate::commands::ATTACK));
+        assert_eq!(call(&mut w, c, IS_IMMORTAL, &[O(c)]), [I(0)]);
     }
 
     /// `CCObject::ForScript_SetPlot` (0x00699FD0): the flag goes into the object's plot byte (+0x2C4), which IsPlot
