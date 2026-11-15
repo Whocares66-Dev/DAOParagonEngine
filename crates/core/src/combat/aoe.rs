@@ -3583,6 +3583,54 @@ mod tests {
         assert_eq!(scanned(&mut w), [(ENTER, inside), (EXIT, after)]);
     }
 
+    /// 0x007E5FB0-0x007E5FC8 and 0x007E5FB6: a new area of effect has no shape and a radius, width and length of 0.
+    #[test]
+    fn cc_area_of_effect_object_0x007e5f10_starts_with_no_shape_or_size() {
+        let a = AoeData::default();
+        assert_eq!(a.shape, 0);
+        assert_eq!((a.radius, a.width, a.length), (0.0, 0.0, 0.0));
+    }
+
+    /// 0x007E605E: its creator (+0x4AC) is the invalid object.
+    #[test]
+    fn cc_area_of_effect_object_0x007e5f10_has_no_creator() {
+        assert_eq!(AoeData::default().creator, OBJECT_INVALID);
+    }
+
+    /// 0x007E606A and 0x007E6070: 0 milliseconds left, duration type 3 (PERMANENT), so the update never counts it down.
+    #[test]
+    fn cc_area_of_effect_object_0x007e5f10_is_permanent_with_no_time() {
+        let a = AoeData::default();
+        assert_eq!((a.duration_ms, a.duration_type), (0, PERMANENT));
+        assert_ne!(a.duration_type, crate::effects::DURATION_TEMPORARY);
+    }
+
+    /// 0x007E60A5, 0x007E609F and 0x007E60AF: effect -1, ability 0, flags 0.
+    #[test]
+    fn cc_area_of_effect_object_0x007e5f10_has_no_effect_ability_or_flags() {
+        let a = AoeData::default();
+        assert_eq!((a.effect, a.ability, a.flags), (-1, 0, 0));
+    }
+
+    /// 0x007E5F7D and 0x007E6099: not stationary (+0x4A4) and no placing at its owner pending (+0x4C4).
+    #[test]
+    fn cc_area_of_effect_object_0x007e5f10_is_neither_stationary_nor_pending() {
+        let a = AoeData::default();
+        assert!(!a.stationary && !a.linked);
+    }
+
+    /// 0x007E5F83: its first heartbeat (+0x4D8) is pending.
+    #[test]
+    fn cc_area_of_effect_object_0x007e5f10_has_its_first_heartbeat_pending() {
+        assert!(AoeData::default().heartbeat_pending);
+    }
+
+    /// 0x007E6064: its rectangle's corners (+0x4C8) start at zero.
+    #[test]
+    fn cc_area_of_effect_object_0x007e5f10_lays_no_corners() {
+        assert_eq!(AoeData::default().corners, [Vec2::ZERO; 4]);
+    }
+
     /// An owner creature at the origin of one area and a sphere of radius 3 there that it owns, with the plate's script:
     /// (world, area, owner, area of effect).
     fn owned_sphere() -> (World, u32, u32, u32) {
