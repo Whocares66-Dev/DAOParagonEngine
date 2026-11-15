@@ -6419,6 +6419,9 @@ mod camera_tests {
     /// lane flattened or swapped.
     #[test]
     fn get_focus_0x0076ec30_hands_on_all_three_lanes_as_stored() {
+        use crate::camera::{Camera, Sweeps};
+        /// Fixture: how near the focus read back is to the one stored, metres.
+        const EPSILON: f32 = 1e-4;
         /// Fixture: a focus with three different lanes.
         const FOCUS: Vec3 = Vec3::new(3.0, -7.0, 11.0);
         /// Records where the sphere was asked.
@@ -6453,6 +6456,7 @@ mod camera_tests {
     /// makes the pan of it), have read it.
     #[test]
     fn get_focus_0x0076ec30_leaves_the_focus_as_it_was() {
+        use crate::camera::Camera;
         /// Fixture: a focus with three different lanes, and the newly controlled creature's place.
         const FOCUS: Vec3 = Vec3::new(3.0, -7.0, 11.0);
         const LIVE: Vec3 = Vec3::new(1.0, 2.0, 5.0);
