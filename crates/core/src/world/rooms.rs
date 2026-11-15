@@ -1529,6 +1529,99 @@ mod tests {
         world.get_mut(id).unwrap().state.insert(ROOM_1, -1);
         assert!(door_of(world.get(id).unwrap(), blocks).is_none());
     }
+
+    /// A door placeable between `room_a` and `room_b` (RoomIDs), standing in `state`, made a door by `door_of` with state 2
+    /// the one that blocks sight.
+    fn registered(room_a: i32, room_b: i32, state: i32) -> Door {
+        let mut world = crate::World::default();
+        let id = world.add(ObjectType::Placeable, "d", "d", 0, Vec3::ZERO);
+        let o = world.get_mut(id).unwrap();
+        o.appearance = 90;
+        o.state.insert(ROOM_1, room_a);
+        o.state.insert(ROOM_2, room_b);
+        o.state.insert(crate::PLACEABLE_STATE, state);
+        door_of(world.get(id).unwrap(), |_, s| (s < 12).then_some(s == 2)).unwrap()
+    }
+
+    /// `CCArea::RegisterDoorBetweenRooms` 0x0068C19E-0x0068C1B2: the key is the lower room then the higher, so a door
+    /// given its rooms either way round is the same pair's, found from either side.
+    #[test]
+    fn register_door_between_rooms_0x0068c190_either_order_of_rooms_is_one_pair() {
+        let forward = registered(3, 7, 2);
+        let backward = registered(7, 3, 2);
+        assert_eq!(forward.pair, backward.pair);
+        for doors in [[forward], [backward]] {
+            assert!(pair_blocked(&doors, 3, 7));
+            assert!(pair_blocked(&doors, 7, 3));
+        }
+    }
+
+    /// 0x0068C1C9: the door is pushed onto the pair's doors, not put in place of them, so a second door between the
+    /// same rooms is kept beside the first and the pair blocks only while both block.
+    #[test]
+    fn register_door_between_rooms_0x0068c190_a_second_door_of_the_pair_is_kept_beside_the_first() {
+        let both_shut = [registered(3, 7, 2), registered(7, 3, 2)];
+        assert!(pair_blocked(&both_shut, 3, 7));
+        let second_open = [registered(3, 7, 2), registered(7, 3, 0)];
+        assert!(
+            !pair_blocked(&second_open, 3, 7),
+            "the open second door is registered too"
+        );
+        let first_open = [registered(3, 7, 0), registered(7, 3, 2)];
+        assert!(
+            !pair_blocked(&first_open, 7, 3),
+            "the later door does not replace the first"
+        );
+    }
+
+    /// 0x0068C1A0: a door between a room and no room (-1) is registered; the exe orders the pair unsigned, so -1 is the
+    /// higher room, and either side's lookup finds it.
+    #[test]
+    fn register_door_between_rooms_0x0068c190_a_door_to_no_room_is_found_from_either_side() {
+        for (a, b) in [(7, -1), (-1, 7)] {
+            let doors = [registered(a, b, 2)];
+            assert!(pair_blocked(&doors, 7, -1));
+            assert!(pair_blocked(&doors, -1, 7));
+            assert!(!pair_blocked(&doors, 7, 8));
+        }
+    }
+
+    /// 0x0068C1B7: the key is the whole pair, so a door touches only its own: it neither blocks a pair sharing one of
+    /// its rooms nor is opened by an open door of another pair.
+    #[test]
+    fn register_door_between_rooms_0x0068c190_a_door_touches_only_its_own_pair() {
+        let doors = [registered(3, 7, 2), registered(3, 8, 0), registered(7, 8, 0)];
+        assert!(
+            pair_blocked(&doors, 3, 7),
+            "open doors of (3, 8) and (7, 8) do not open (3, 7)"
+        );
+        assert!(!pair_blocked(&doors, 3, 8));
+        assert!(!pair_blocked(&doors, 8, 7));
+        let only = [registered(3, 7, 2)];
+        assert!(!pair_blocked(&only, 3, 8), "(3, 7)'s door is no door of (3, 8)");
+        assert!(!pair_blocked(&only, 4, 7));
+    }
+
+    /// 0x0068C1CE: registering a door sets +0x608, so the next update works the rooms in view out again for the same
+    /// party, now with the door shut between them.
+    #[test]
+    fn register_door_between_rooms_0x0068c190_sets_the_flag_and_the_rooms_are_worked_out_again() {
+        let mut vis = RoomVisibility::for_level(
+            "lvl".into(),
+            HashMap::from([(1, vec![2]), (2, vec![1])]),
+            HashMap::from([(1, vec![2]), (2, vec![1])]),
+            vec![],
+        );
+        assert_eq!(vis.rooms_seen(&[1], &[]), Some(vec![1, 2]));
+        vis.advance_fades(0.0);
+        assert!(!vis.dirty);
+        assert_eq!(vis.rooms_seen(&[1], &[]), None, "nothing changed: no run");
+        let doors = [registered(2, 1, 2)];
+        vis.note_doors(&doors);
+        assert!(vis.dirty, "+0x608 set by the registration");
+        assert_eq!(vis.rooms_seen(&[1], &doors), Some(vec![1]));
+        assert!(!vis.dirty);
+    }
 }
 
 /// A set of up to 128 rooms (`RoomMask`: four u32, bit `index` of the whole). An area holds rooms numbered from 0; an
