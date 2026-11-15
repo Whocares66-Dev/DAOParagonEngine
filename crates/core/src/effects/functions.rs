@@ -557,10 +557,12 @@ impl Functions<'_> {
             }
             // GetCurrentEffect 0x006604D0: handler (DAOLib dev/script_commands)
             GET_CURRENT_EFFECT => {
-                // GetCurrentEffect: the running APPLY_EFFECT or REMOVE_EFFECT event's effect 0;
-                // with no event, or in any other, the null effect (the `edi = 0` default pushed through structure 3;
-                // effect_access.md), which GetEffectType reads as -1 and IsEffectValid as 0.
-                let v = match self.current_effect().cloned() {
+                // GetCurrentEffect (ScriptCommand::GETCURRENTEFFECT 0x006604D0): a copy of the effect 0 of the calling
+                // object's own current event where that is an APPLY_EFFECT or REMOVE_EFFECT one ([`Self::current_effect`]),
+                // so a script run on the object by no event of its own (Deprecated_ExecuteScript) inside one reads it too;
+                // with no event, any other, or no such object, the null effect (the `edi = 0` default pushed through
+                // structure 3 at 0x00660561; effect_access.md), which GetEffectType reads as -1 and IsEffectValid as 0.
+                let v = match self.current_effect(m.caller).cloned() {
                     Some(e) => self.keep_effect(e),
                     None => null_effect(),
                 };
@@ -572,10 +574,17 @@ impl Functions<'_> {
                 // by the code that raised it once the event is done (`Running`). The exe writes
                 // the effect's own invalid word, so GetCurrentEffect's copy reads it after.
                 let valid = m.pop_int()? != 0;
-                let running = self.current_effect().is_some();
+                // The effect is found as GetCurrentEffect finds it (0x00660580's lookup is 0x006604D0's), on the caller's own
+                // current event, which is the one written.
+                let running = self.current_effect(m.caller).is_some();
                 if let (true, Some(v)) = (running, self.world.effect_events.valid.as_mut()) {
                     *v = valid;
-                    if let Some(e) = self.event.as_mut().and_then(|e| e.effects.first_mut()) {
+                    if let Some(e) = self
+                        .world
+                        .get_mut(m.caller)
+                        .and_then(|o| o.current_event.as_mut())
+                        .and_then(|e| e.effects.first_mut())
+                    {
                         e.invalid = !valid;
                     }
                 }
@@ -1397,6 +1406,181 @@ mod tests {
                 assert_eq!(on.len(), 1);
                 assert_eq!((on[0].duration_type, on[0].ints.clone()), (DURATION_INNATE, vec![3006]));
             }
+        }
+    }
+
+    /// `ScriptCommand::GETCURRENTEFFECT` (0x006604D0): GetCurrentEffect.
+    mod get_current_effect {
+        use super::super::{EFFECT, null_effect};
+        use crate::Value::{Engine as E, Int as I};
+        use crate::effects::apply::{EVENT_APPLY, EVENT_REMOVE};
+        use crate::math::Vec3;
+        use crate::script_commands::{
+            GET_CURRENT_EFFECT, GET_EFFECT_TYPE, IS_EFFECT_VALID, SET_IS_CURRENT_EFFECT_VALID,
+        };
+        use crate::test_support::{call, world};
+        use crate::vm::events::EventData;
+        use crate::{EffectData, Engine, EngineData, ObjectType, Value, World};
+
+        fn applied() -> EffectData {
+            EffectData {
+                kind: 1013,
+                id: 42,
+                ints: vec![3, 4],
+                ..EffectData::default()
+            }
+        }
+
+        /// `o`'s own current event: of `kind`, holding `effects`.
+        fn with_event(w: &mut World, o: u32, kind: i32, effects: Vec<EffectData>) {
+            let mut e = EventData::new(kind);
+            e.effects = effects;
+            w.get_mut(o).unwrap().current_event = Some(e);
+        }
+
+        /// GetCurrentEffect run by `caller`; the stack after.
+        fn current(w: &mut World, caller: u32) -> Vec<Value> {
+            call(w, caller, GET_CURRENT_EFFECT, &[])
+        }
+
+        fn read(w: &World, v: &Value) -> Option<EffectData> {
+            let E(Engine { kind: EFFECT, id }) = v else {
+                panic!("an effect wanted, {v:?} found")
+            };
+            match w.engine(*id) {
+                Some(EngineData::Effect(e)) => Some(e.clone()),
+                _ => None,
+            }
+        }
+
+        fn is_null(w: &mut World, caller: u32, v: Value) -> bool {
+            let ty = call(w, caller, GET_EFFECT_TYPE, std::slice::from_ref(&v));
+            let valid = call(w, caller, IS_EFFECT_VALID, std::slice::from_ref(&v));
+            v == null_effect() && ty == [I(-1)] && valid == [I(0)]
+        }
+
+        /// StackPushEngineStructure(3) at 0x00660561: nothing popped, one effect pushed.
+        #[test]
+        fn getcurrenteffect_0x006604d0_pops_nothing_and_pushes_one_effect() {
+            let (mut w, area) = world();
+            let me = w.add(ObjectType::Creature, "me", "me", area, Vec3::ZERO);
+            with_event(&mut w, me, EVENT_APPLY, vec![applied()]);
+            let out = current(&mut w, me);
+            assert_eq!(out.len(), 1);
+            assert!(matches!(out[0], E(Engine { kind: EFFECT, .. })));
+        }
+
+        /// 0x00660545, GetIntegerAt(0) at 0x00660551: in an APPLY_EFFECT event, a copy of its effect 0.
+        #[test]
+        fn getcurrenteffect_0x006604d0_gives_the_apply_events_effect_0() {
+            let (mut w, area) = world();
+            let me = w.add(ObjectType::Creature, "me", "me", area, Vec3::ZERO);
+            let second = EffectData {
+                kind: 7,
+                ..EffectData::default()
+            };
+            with_event(&mut w, me, EVENT_APPLY, vec![applied(), second]);
+            let out = current(&mut w, me);
+            let e = read(&w, &out[0]).expect("an effect, not the null one");
+            assert_eq!((e.kind, e.id, e.ints), (1013, 42, vec![3, 4]));
+        }
+
+        /// `CMP EAX,0x22` at 0x0066054A: a REMOVE_EFFECT event's effect 0 too.
+        #[test]
+        fn getcurrenteffect_0x006604d0_gives_the_remove_events_effect_0() {
+            let (mut w, area) = world();
+            let me = w.add(ObjectType::Creature, "me", "me", area, Vec3::ZERO);
+            with_event(&mut w, me, EVENT_REMOVE, vec![applied()]);
+            let out = current(&mut w, me);
+            assert_eq!(read(&w, &out[0]).map(|e| e.id), Some(42));
+        }
+
+        /// `JNZ` at 0x0066054D, `TEST ECX,ECX` at 0x0066053E: another event's type, or no event, the null effect.
+        #[test]
+        fn getcurrenteffect_0x006604d0_gives_null_in_another_event_or_none() {
+            let (mut w, area) = world();
+            let me = w.add(ObjectType::Creature, "me", "me", area, Vec3::ZERO);
+            let out = current(&mut w, me).remove(0);
+            assert!(is_null(&mut w, me, out));
+            for kind in [EVENT_APPLY - 1, EVENT_REMOVE + 1, 10] {
+                with_event(&mut w, me, kind, vec![applied()]);
+                let out = current(&mut w, me).remove(0);
+                assert!(is_null(&mut w, me, out), "event {kind}");
+            }
+        }
+
+        /// The caller's own current event (+0x2A8), not the script's: a run with no event of its own (as
+        /// Deprecated_ExecuteScript's) on an object inside an APPLY_EFFECT event reads that event's effect; another
+        /// object's event is not read.
+        #[test]
+        fn getcurrenteffect_0x006604d0_reads_the_callers_own_event() {
+            let (mut w, area) = world();
+            let me = w.add(ObjectType::Creature, "me", "me", area, Vec3::ZERO);
+            let other = w.add(ObjectType::Creature, "o", "o", area, Vec3::ZERO);
+            with_event(&mut w, other, EVENT_APPLY, vec![applied()]);
+            let out = current(&mut w, me).remove(0);
+            assert!(is_null(&mut w, me, out));
+            let out = current(&mut w, other);
+            assert_eq!(read(&w, &out[0]).map(|e| e.id), Some(42));
+        }
+
+        /// An area's event (+0x3C4) and the module's (+0x390) are read as an object's.
+        #[test]
+        fn getcurrenteffect_0x006604d0_reads_an_areas_and_the_modules_event() {
+            let (mut w, area) = world();
+            let module = w.module();
+            for o in [area, module] {
+                with_event(&mut w, o, EVENT_APPLY, vec![applied()]);
+                let out = current(&mut w, o);
+                assert_eq!(read(&w, &out[0]).map(|e| e.id), Some(42), "{o}");
+            }
+        }
+
+        /// `JZ` at 0x006604E7, and the party, a map or a pin (no slot 0x18 cast, type byte neither 4 nor 3): the null
+        /// effect, whatever event they are given.
+        #[test]
+        fn getcurrenteffect_0x006604d0_gives_null_for_no_object_or_one_with_no_event_slot() {
+            let (mut w, _) = world();
+            if w.get(w.party()).is_none() {
+                w.create_party();
+            }
+            let party = w.party();
+            let module = w.module();
+            let map = w.add(ObjectType::Map, "m", "m", module, Vec3::ZERO);
+            let pin = w.add(ObjectType::MapPatch, "p", "p", module, Vec3::ZERO);
+            for o in [party, map, pin] {
+                with_event(&mut w, o, EVENT_APPLY, vec![applied()]);
+                let out = current(&mut w, o).remove(0);
+                assert!(is_null(&mut w, o, out), "{o}");
+            }
+            let out = current(&mut w, 9999).remove(0);
+            assert!(is_null(&mut w, 9999, out));
+        }
+
+        /// GetIntegerAt (0x0069BDB0) answers 0 for an empty list: an effect event with no effect gives the null effect.
+        #[test]
+        fn getcurrenteffect_0x006604d0_gives_null_for_an_effect_event_with_no_effect() {
+            let (mut w, area) = world();
+            let me = w.add(ObjectType::Creature, "me", "me", area, Vec3::ZERO);
+            with_event(&mut w, me, EVENT_APPLY, Vec::new());
+            let out = current(&mut w, me).remove(0);
+            assert!(is_null(&mut w, me, out));
+        }
+
+        /// SetIsCurrentEffectValid (0x00660580) writes the effect GetCurrentEffect reads: after FALSE, its copy is invalid.
+        #[test]
+        fn getcurrenteffect_0x006604d0_reads_what_setiscurrenteffectvalid_wrote() {
+            let (mut w, area) = world();
+            let me = w.add(ObjectType::Creature, "me", "me", area, Vec3::ZERO);
+            with_event(&mut w, me, EVENT_APPLY, vec![applied()]);
+            w.effect_events.valid = Some(true);
+            let before = current(&mut w, me).remove(0);
+            assert_eq!(call(&mut w, me, IS_EFFECT_VALID, &[before]), [I(1)]);
+            call(&mut w, me, SET_IS_CURRENT_EFFECT_VALID, &[I(0)]);
+            let after = current(&mut w, me).remove(0);
+            assert!(read(&w, &after).is_some_and(|e| e.invalid));
+            assert_eq!(call(&mut w, me, IS_EFFECT_VALID, &[after]), [I(0)]);
+            assert_eq!(w.effect_events.valid, Some(false));
         }
     }
 

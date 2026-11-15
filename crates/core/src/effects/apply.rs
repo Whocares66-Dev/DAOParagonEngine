@@ -1048,10 +1048,16 @@ impl Functions<'_> {
         valid
     }
 
-    /// The effect of the event running, where it is an effect's (APPLY_EFFECT or REMOVE_EFFECT).
-    pub(super) fn current_effect(&self) -> Option<&EffectData> {
-        self.event
-            .as_ref()
+    /// The running object's current effect, as `ScriptCommand::GETCURRENTEFFECT` (0x006604D0) and
+    /// `SETISCURRENTEFFECTVALID` (0x00660580) find it: the caller's own current event (`GetGameObjectById` 0x005D5840 on
+    /// the command's +8; a `CCObject`'s +0x2A8, an area's +0x3C4, the module's +0x390; none for the party, a world map or a
+    /// pin, `ObjectType::has_script_state`), where it is an APPLY_EFFECT (0x21) or REMOVE_EFFECT (0x22) one (0x00660545), its
+    /// effect 0 (`CScriptEvent::GetIntegerAt(0)` 0x0069BDB0 on the event's effect list +0x4C, null for an empty one).
+    pub(super) fn current_effect(&self, caller: u32) -> Option<&EffectData> {
+        self.world
+            .get(caller)
+            .filter(|o| o.kind.has_script_state())
+            .and_then(|o| o.current_event.as_ref())
             .filter(|e| e.kind == EVENT_APPLY || e.kind == EVENT_REMOVE)
             .and_then(|e| e.effects.first())
     }
