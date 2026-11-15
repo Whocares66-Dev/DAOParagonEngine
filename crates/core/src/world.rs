@@ -11239,6 +11239,72 @@ mod saved_tests {
         assert_eq!(vars[4].1, SavedVar::Int(3));
     }
 
+    /// The one variable `name` of these locals as the save writes it.
+    fn written(l: &Locals, name: &str) -> Option<SavedVar> {
+        l.write_to_save().into_iter().find(|v| v.0 == name).map(|v| v.1)
+    }
+
+    /// `WriteValueField` (0x00702BC0), type 1 (0x00702BDE-0x00702BF3): an int's 32 bits as a signed int, unchanged.
+    #[test]
+    fn write_value_field_0x00702bc0_an_int_is_written_as_its_signed_value() {
+        let mut l = Locals::default();
+        l.set_int("NEG", -7);
+        l.set_int("MIN", i32::MIN);
+        assert_eq!(written(&l, "NEG"), Some(SavedVar::Int(-7)));
+        assert_eq!(written(&l, "MIN"), Some(SavedVar::Int(i32::MIN)));
+    }
+
+    /// `WriteValueField` (0x00702BC0), type 2 (0x00702BFB-0x00702C08): the float as it is held.
+    #[test]
+    fn write_value_field_0x00702bc0_a_float_is_written_as_its_value() {
+        let mut l = Locals::default();
+        l.floats.insert("F".into(), -0.25);
+        assert_eq!(written(&l, "F"), Some(SavedVar::Float(-0.25)));
+    }
+
+    /// `WriteValueField` (0x00702BC0), type 3 (0x00702C2D-0x00702C3A): a string's text.
+    #[test]
+    fn write_value_field_0x00702bc0_a_string_is_written_as_its_text() {
+        let mut l = Locals::default();
+        l.strings.insert("S".into(), "some text".into());
+        assert_eq!(written(&l, "S"), Some(SavedVar::Text("some text".into())));
+    }
+
+    /// `WriteValueField` (0x00702BC0), type 0xC: the jump table's slot of type 3, the string write, so a resource's name;
+    /// it keeps its resource kind, not becoming a string variable.
+    #[test]
+    fn write_value_field_0x00702bc0_a_resource_is_written_as_its_name_of_kind_resource() {
+        let mut l = Locals::default();
+        l.resources.insert("R".into(), "some_res".into());
+        assert_eq!(written(&l, "R"), Some(SavedVar::Resource("some_res".into())));
+    }
+
+    /// `WriteValueField` (0x00702BC0), type 4 (0x00702C10-0x00702C25): the object id as an unsigned 32-bit value, a high
+    /// one (the invalid object) included.
+    #[test]
+    fn write_value_field_0x00702bc0_an_object_is_written_as_its_unsigned_id() {
+        let mut l = Locals::default();
+        l.objects.insert("O".into(), 42);
+        l.objects.insert("NONE".into(), OBJECT_INVALID);
+        assert_eq!(written(&l, "O"), Some(SavedVar::Object(42)));
+        assert_eq!(written(&l, "NONE"), Some(SavedVar::Object(OBJECT_INVALID)));
+    }
+
+    /// `WriteValueField` (0x00702BC0): any type off the switch's five (0x00702BCE, the jump table's default 0x00702C3F)
+    /// writes no value: a location, event, effect, command, player or item-property local is not written.
+    #[test]
+    fn write_value_field_0x00702bc0_other_types_write_nothing() {
+        use crate::Value;
+        let mut l = Locals::default();
+        l.locations.insert("L".into(), Location::default());
+        l.events.insert("E".into(), EventData::new(1));
+        l.effects.insert("FX".into(), EffectData::default());
+        l.commands.insert("C".into(), CommandData::default());
+        l.players.insert("P".into(), Value::Int(1));
+        l.item_properties.insert("IP".into(), Value::Int(2));
+        assert!(l.write_to_save().is_empty());
+    }
+
     /// In the exe the engine's own writes go through the same table setters as a script's, so an engine-set value (here the
     /// ambient pattern `restore_ambient` files) has its changed byte set and is saved.
     #[test]
