@@ -4119,6 +4119,111 @@ mod tests {
         assert_eq!((o.area, o.position), (elsewhere, at));
         assert_eq!(o.orientation, way);
     }
+
+    /// The sync table with one row, ability 1's: its effects are sync.
+    struct SyncRows;
+
+    impl crate::world::game::Data for SyncRows {
+        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+            None
+        }
+        fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
+            (table == crate::sync::TABLE_SYNC_ABILITIES && column == "Percentage" && row == 1).then_some(0.5)
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+    }
+
+    /// 0x007A42AA-0x007A42AD: on a safe spot the creature's sync effects are ended (`EffectsHolder::RemoveSyncEffects` on its
+    /// holder +0x70); an effect that is not sync stays.
+    #[test]
+    fn jump_to_location_0x007a4100_a_landing_ends_the_creatures_sync_effects() {
+        let (mut w, c) = jumping_to_location(Vec3::new(3.0, 0.0, 0.0), Vec3::X, None);
+        let held = |id, ability| crate::effects::EffectData {
+            id,
+            kind: crate::sync::TYPE_GRABBED,
+            duration_type: crate::effects::DURATION_TEMPORARY,
+            ability,
+            animation: 148,
+            priority: 981,
+            ..crate::effects::EffectData::default()
+        };
+        w.get_mut(c).unwrap().effects = vec![held(1, 1), held(2, 2)];
+        let rows = SyncRows;
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&rows);
+        let mut cx = StepCx {
+            f: &mut f,
+            ctx: crate::move_update::PathContext {
+                data: None,
+                scene: None,
+                focus: None,
+                safe_spot: &nowhere,
+            },
+            grid: None,
+            object: c,
+            now: 0.0,
+            frame_ms: 50.0,
+            update_ms: 50.0,
+        };
+        step_commands(&mut cx, &mut Bare::default());
+        assert_eq!(jump_status(&mut w, c), [(JUMP_TO_LOCATION, SUCCESSFUL)]);
+        let kept: Vec<i32> = w.get(c).unwrap().effects.iter().map(|e| e.id).collect();
+        assert_eq!(kept, [2]);
+    }
+
+    /// 0x007A4303-0x007A434D: in its own area the creature's areas of effect are re-attached where it landed
+    /// (`CCCreature::ReattachAreasOfEffect` with the spot and the area's id): one it owns is set at its new place.
+    #[test]
+    fn jump_to_location_0x007a4100_a_landing_carries_the_creatures_areas_of_effect() {
+        let there = Vec3::new(3.0, 0.0, 0.0);
+        let (mut w, c) = jumping_to_location(there, Vec3::X, None);
+        w.get_mut(c).unwrap().active = true;
+        let area = w.get(c).unwrap().area;
+        let aoe = w.add(ObjectType::AreaOfEffect, "", "", area, Vec3::ZERO);
+        w.get_mut(aoe).unwrap().aoe = Some(crate::combat::aoe::AoeData {
+            shape: b'S',
+            radius: 3.0,
+            heartbeat_pending: false,
+            owner: c,
+            ..crate::combat::aoe::AoeData::default()
+        });
+        step(&mut w, &mut Bare::default(), c, 0.0);
+        assert_eq!(jump_status(&mut w, c), [(JUMP_TO_LOCATION, SUCCESSFUL)]);
+        assert_eq!(w.get(c).unwrap().position, there);
+        assert_eq!(w.get(aoe).unwrap().position, there);
+    }
+
+    /// 0x007A42F3, 0x007A4325-0x007A4337: a location in another area: the creature is added to that area at the spot through
+    /// slot 0xF8, not set in its own.
+    #[test]
+    fn jump_to_location_0x007a4100_a_location_in_another_area_moves_the_creature_there() {
+        let (mut w, _) = world();
+        let elsewhere = w.add(ObjectType::Area, "elsewhere", "elsewhere", w.module(), Vec3::ZERO);
+        let own = w.get(w.hero()).unwrap().area;
+        let c = creature(&mut w, own, 0, Vec3::ZERO);
+        set_health(&mut w, c, 10.0);
+        let at = Vec3::new(3.0, -2.0, 0.0);
+        w.add_command(
+            c,
+            CommandData {
+                kind: JUMP_TO_LOCATION,
+                location: Some(crate::Location {
+                    area: elsewhere,
+                    position: at,
+                    facing: 0.0,
+                    orientation: Some(Vec3::X),
+                }),
+                ..CommandData::default()
+            },
+        );
+        events(&mut w);
+        step(&mut w, &mut Bare::default(), c, 0.0);
+        let o = w.get(c).unwrap();
+        assert_eq!((o.area, o.position), (elsewhere, at));
+        assert_eq!(w.pause_plays, [c], "the pause is played before the move");
+    }
 }
 
 #[cfg(test)]

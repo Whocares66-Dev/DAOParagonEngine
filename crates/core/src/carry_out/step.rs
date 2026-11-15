@@ -1710,7 +1710,8 @@ fn begin_move<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, command
 /// answers 0 for no object; their reach is [`super::jump_reach`]; DAOLib dev/PATHFINDING.md, B): to GetSafeLocation's point
 /// about the target, reachable, on the ground; with none the command fails and the creature stays. Without a grid, the target
 /// as given. A jump to an object (`CSSubActionHandler::JumpToObject` 0x007A3C80) aims where [`crate::jump_spot`] puts it by
-/// the target's kind, turned as it says, in the target's area.
+/// the target's kind, turned as it says, in the target's area. A jump to a location (`CSSubActionHandler::JumpToLocation`
+/// 0x007A4100) first plays the pause, past its refusals and whether or not a safe spot is then found (0x007A41F5).
 fn jump<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, command: &CommandData, target: Vec3) {
     let object = cx.object;
     let kind = command.kind;
@@ -1801,9 +1802,7 @@ fn jump<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, command: &Com
     };
     // The safe spot found (GetSafeLocation answered 1: 0x007A3F40 in JumpToObject 0x007A3C80, 0x007A42A1 in JumpToLocation
     // 0x007A4100), the creature's sync effects end before it is placed (`EffectsHolder::RemoveSyncEffects` 0x007A0DC0, called at
-    // 0x007A3F48 and 0x007A42AD on its holder +0x70). `SyncAlign::SetRate(0)` and `StopPartnerRate` follow (CALLs 0x007C1690 at
-    // 0x007A42C0 and 0x007C1EA0 at 0x007A42C7); no creature holds a sync-align record in the world (combat/decay.rs), so there
-    // is no rate to stop.
+    // 0x007A3F48 and 0x007A42AD on its holder +0x70).
     cx.f.remove_sync_effects(object);
     // Then the creature lets go of its pair: `SyncAlign::SetRate(0)` (0x007A3F5B, 0x007A42C0) and `StopPartnerRate` (0x007A3F62,
     // 0x007A42C7), on the safe spot found (JumpToLocation's 0x007A42A4).
