@@ -6417,8 +6417,10 @@ mod tests {
     #[test]
     fn read_from_save_with_data_0x0079c000_queues_the_event_for_the_records_object_at_its_time() {
         for id in SAVED_DATA_EVENTS {
-            let mut w = World::default();
-            w.now = 10.0;
+            let mut w = World {
+                now: 10.0,
+                ..World::default()
+            };
             w.set_clocks(3, 1000, 0.0);
             assert_eq!(w.load([read_event(3, 2500, 7, 42, id, Some(script_struct()))]), 1);
             let pending = w.pending_events();
