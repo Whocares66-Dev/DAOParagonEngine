@@ -2365,7 +2365,7 @@ mod tests {
         assert!(world.melee.by_target.get(&target).unwrap()[0].near.iter().any(|n| *n));
         refresh_bodies(&mut Functions::new(&mut world), &walls);
         // The refresh's `MeleeRing::Clear` (0x007CBDD0): Paragon then keeps no entry, a ring as `BuildPlaces` made it.
-        assert!(world.melee.by_target.get(&target).is_none());
+        assert!(!world.melee.by_target.contains_key(&target));
     }
 
     /// `MeleeRings::ReleaseClaim` 0x007CC060 calls only 0x007CC000 (CALL at 0x007CC096), whose stores are the claim (+0x18),
@@ -2536,7 +2536,12 @@ mod tests {
             f.data = Some(&tables);
         }
         refresh_melee_ring(&mut f, target, &RingWalls::open());
-        world.melee.by_target.get(&target).unwrap()[0].clone()
+        // A target whose every ring the refresh emptied keeps no entry: its ring is as `BuildPlaces` made it.
+        world
+            .melee
+            .by_target
+            .get(&target)
+            .map_or_else(Ring::default, |r| r[0].clone())
     }
 
     /// `MeleeRing::Clear` (0x007CBDD0, 0x007CBDDD `JA`): a ring with a claimant keeps its claims, margins, guard marks and
