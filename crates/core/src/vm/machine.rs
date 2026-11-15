@@ -1071,6 +1071,126 @@ mod tests {
         assert_eq!(NESTED.get(), 0);
     }
 
+    /// The frame `delayed` saves: a local 5, resumed at the instruction that prints it.
+    fn delayed_five() -> SavedState {
+        let script = Arc::new(Script::assemble(
+            "delayed",
+            vec![
+                Op::Const(Value::Int(5)),
+                Op::StoreState {
+                    resume: 0x10,
+                    bp: 0,
+                    sp: 4,
+                },
+                Op::Jmp(21),
+                Op::CpTopSp { offset: -4, size: 4 },
+                Op::Action {
+                    command: PRINT_FLOAT,
+                    args: 1,
+                },
+                Op::Retn,
+                Op::Action {
+                    command: PRINT_OBJECT,
+                    args: 0,
+                },
+                Op::MovSp(-4),
+                Op::Retn,
+            ],
+        ));
+        let mut host = Recorder::default();
+        Machine::default().run(&script, &mut host).unwrap();
+        host.saved.pop().unwrap()
+    }
+
+    /// A host whose command runs its script again, one inside another, until `running` scripts are running; then it
+    /// resumes `saved` there, keeping what came of it and how many were running after.
+    struct ResumeAt {
+        nester: Arc<Script>,
+        wanted: u32,
+        running: u32,
+        saved: Option<SavedState>,
+        resumed: Recorder,
+        result: Option<Result<(), Error>>,
+        running_after: u32,
+    }
+
+    impl ResumeAt {
+        fn new(wanted: u32) -> Self {
+            Self {
+                nester: Arc::new(Script::assemble(
+                    "nester",
+                    vec![
+                        Op::Action {
+                            command: PRINT_VECTOR,
+                            args: 0,
+                        },
+                        Op::Retn,
+                    ],
+                )),
+                wanted,
+                running: 0,
+                saved: Some(delayed_five()),
+                resumed: Recorder::default(),
+                result: None,
+                running_after: 0,
+            }
+        }
+
+        fn go(mut self) -> Self {
+            let nester = self.nester.clone();
+            self.running = 1;
+            Machine::default().run(&nester, &mut self).unwrap();
+            self
+        }
+    }
+
+    impl Host for ResumeAt {
+        fn call(&mut self, _: &mut Machine, _: u16, _: u8) -> Result<(), String> {
+            if self.running < self.wanted {
+                self.running += 1;
+                let nester = self.nester.clone();
+                Machine::default().run(&nester, self).map_err(|e| e.what)?;
+                self.running -= 1;
+            } else if let Some(saved) = self.saved.take() {
+                self.result = Some(Machine::default().resume(saved, &mut self.resumed));
+                self.running_after = NESTED.get();
+            }
+            Ok(())
+        }
+    }
+
+    /// PushScript (0x00A2DE20): with nine running the state is taken, the tenth (the count's `JL 0xA`, 0x00A2DF82).
+    #[test]
+    fn push_script_takes_a_state_while_nine_scripts_run() {
+        let at = ResumeAt::new(MAX_NESTED - 1).go();
+        assert!(at.result.unwrap().is_ok());
+        assert_eq!(at.resumed.printed, ["5"]);
+        assert_eq!(at.running_after, MAX_NESTED - 1);
+    }
+
+    /// PushScript (0x00A2DE20): with ten running the state is refused (-0x279, 0x00A2DF8F), never run, and the count
+    /// taken back to ten (0x00A2DF88..0x00A2DF8B).
+    #[test]
+    fn push_script_refuses_a_state_while_ten_scripts_run() {
+        let at = ResumeAt::new(MAX_NESTED).go();
+        let error = at.result.unwrap().unwrap_err();
+        assert_eq!(error.script, "delayed");
+        assert!(at.resumed.printed.is_empty(), "the refused state never runs");
+        assert_eq!(at.running_after, MAX_NESTED);
+    }
+
+    /// PushScript (0x00A2DE20): the refused state's count is given back (0x00A2DF8B), so once the scripts have returned a
+    /// state is taken again and nothing is left counted.
+    #[test]
+    fn push_script_gives_back_a_refused_count() {
+        let _ = ResumeAt::new(MAX_NESTED).go();
+        assert_eq!(NESTED.get(), 0);
+        let mut host = Recorder::default();
+        Machine::default().resume(delayed_five(), &mut host).unwrap();
+        assert_eq!(host.printed, ["5"]);
+        assert_eq!(NESTED.get(), 0);
+    }
+
     fn run(ops: Vec<Op>) -> (Recorder, Result<(), Error>) {
         let script = Arc::new(Script::assemble("test", ops));
         let mut host = Recorder::default();
