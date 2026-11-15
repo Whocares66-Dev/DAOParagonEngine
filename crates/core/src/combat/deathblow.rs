@@ -360,6 +360,43 @@ mod tests {
         assert_eq!(choose(None, 0, Some(99), false).row, 0);
     }
 
+    /// The guard's command is `GetCurrentCommand`'s (0x0073C5F0, called at 0x00745F5B): the one `CSCommandHandler::Start` filed
+    /// in the record at +0x2DC (0x00742DCD), still there when its sub-actions are done and the step has not ended it. A static
+    /// command that only waits in the queue (+0x2CC) is not it: the target gets the looked-up row.
+    #[test]
+    fn get_current_command_0x0073c5f0_is_the_begun_command_finished_or_not_and_never_a_queued_one() {
+        use crate::commands::ATTACK;
+        let with = |begun: bool, finished: bool| {
+            let mut w = World::default();
+            let a = attacker(&mut w);
+            let t = w.add(ObjectType::Creature, "target", "target", 0, Vec3::new(1.0, 0.0, 0.0));
+            let step = w.step;
+            let o = w.get_mut(t).unwrap();
+            o.appearance = 1;
+            let command = CommandData {
+                id: 7,
+                kind: ATTACK,
+                is_static: true,
+                ..CommandData::default()
+            };
+            if begun {
+                o.current = Some(command);
+                if finished {
+                    o.finished = Some((7, step));
+                }
+            } else {
+                o.commands.push_back(command);
+            }
+            let mut f = Functions::new(&mut w);
+            f.data = Some(&Rows);
+            let c = crate::deathblow_choice(&f, a, t, 0, true, Some((1, 1)), None, None, &mut || 0);
+            (c.row, c.victim.is_some())
+        };
+        assert_eq!(with(true, false), (0, true));
+        assert_eq!(with(true, true), (0, true));
+        assert_eq!(with(false, false), (1, true));
+    }
+
     /// The class test (0x00745F11-0x00745F3D) takes the main-hand item's `GetPiercingType` (0x007532A0), 0 for a base item
     /// with no PiercingType cell: the blow is refused (0x00746456) even with the host's stand-in weapon, which is for an empty
     /// hand alone; an empty hand takes the stand-in's piercing.
@@ -388,36 +425,6 @@ mod tests {
             (crate::combat::attack::DEATHBLOW_REFUSED, None)
         );
         assert_eq!(held(false).row, 1);
-    }
-
-    /// The guard reads the target's command through `GetCurrentCommand` (0x0073C5F0 at 0x00745F5B), the head of its list: a
-    /// static command other than ExecuteEffect queued and not yet begun gives the plain death as one under way does; a queued
-    /// head that isn't static, or ExecuteEffect, gets the looked-up row.
-    #[test]
-    fn a_queued_static_head_gives_the_plain_death() {
-        use crate::commands::{ATTACK, EXECUTE_EFFECT};
-        let queued = |kind: i32, is_static: bool| {
-            let mut w = World::default();
-            let a = attacker(&mut w);
-            let t = w.add(ObjectType::Creature, "target", "target", 0, Vec3::new(1.0, 0.0, 0.0));
-            let o = w.get_mut(t).unwrap();
-            o.appearance = 1;
-            o.commands.push_back(CommandData {
-                kind,
-                is_static,
-                ..CommandData::default()
-            });
-            assert!(o.current.is_none());
-            let mut f = Functions::new(&mut w);
-            f.data = Some(&Rows);
-            crate::deathblow_choice(&f, a, t, 0, true, Some((1, 1)), None, None, &mut || 0)
-        };
-        let plain = queued(ATTACK, true);
-        assert_eq!((plain.row, plain.victim.is_some()), (0, true));
-        for (kind, is_static) in [(ATTACK, false), (EXECUTE_EFFECT, true)] {
-            let c = queued(kind, is_static);
-            assert_eq!((c.row, c.victim.is_some()), (1, true), "{kind} {is_static}");
-        }
     }
 
     /// Only a playing animation whose anim_base State (GetAnimState 0x005CA710) is 1 sends the automatic choice to the plain

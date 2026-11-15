@@ -399,8 +399,9 @@ fn equip_and_unequip_succeed_at_the_next_step() {
     assert_eq!(command(&w, &previous).kind, UNEQUIP_ITEM);
 }
 
-/// `CCObject::GetCurrentCommand` (0x0073C5F0) answers the head of the object's list (+0x2DC): the command under way, not the
-/// one queued behind it.
+/// `CCObject::GetCurrentCommand` (0x0073C5F0) answers the command under way, the pointer `CSCommandHandler::Start` wrote at +0 of
+/// the record at +0x2DC (0x00742DCD): the script function (its call at 0x0065BF28) returns it, its number and its arguments,
+/// not the one queued behind it.
 #[test]
 fn get_current_command_0x0073c5f0_answers_the_command_under_way() {
     let mut w = World::default();
@@ -411,38 +412,27 @@ fn get_current_command_0x0073c5f0_answers_the_command_under_way() {
     add(&mut w, c, &next);
     w.start_next(c);
     let begun = w.get(c).unwrap().current.clone().unwrap();
-    assert_eq!(current_command(w.get(c).unwrap()), Some(&begun));
     let v = call(&mut w, c, GET_CURRENT_COMMAND, &[O(c)]).remove(0);
-    assert_eq!(command(&w, &v).id, begun.id);
-    assert_eq!(command(&w, &v).floats, [1.0]);
+    let got = command(&w, &v);
+    assert_eq!((got.kind, got.id, got.floats.clone()), (WAIT, begun.id, vec![1.0]));
 }
 
-/// The list at +0x2DC holds a command not yet begun as well as one under way, so with none begun `GetCurrentCommand`
-/// (0x0073C5F0, the script handler's call at 0x0065BF28) answers the queued head, its type and its number.
+/// With no command begun the pointer is null whatever waits in the queue (+0x2CC, which `QueueCommand` 0x0073CD10 alone
+/// pushes to, 0x0073CEAE): the script function pushes a null command (type 0) for a queue of two as for an empty one.
 #[test]
-fn get_current_command_0x0073c5f0_answers_a_queued_head() {
+fn get_current_command_0x0073c5f0_is_null_with_none_begun_whatever_is_queued() {
     let mut w = World::default();
     let c = creature(&mut w);
+    let v = call(&mut w, c, GET_CURRENT_COMMAND, &[O(c)]).remove(0);
+    assert_eq!(command(&w, &v).kind, 0);
     let first = call(&mut w, c, COMMAND_WAIT, &[F(1.0)]).remove(0);
     let second = call(&mut w, c, COMMAND_WAIT, &[F(2.0)]).remove(0);
     add(&mut w, c, &first);
     add(&mut w, c, &second);
-    assert!(w.get(c).unwrap().current.is_none());
-    let head = w.get(c).unwrap().commands.front().cloned().unwrap();
-    assert_eq!(current_command(w.get(c).unwrap()), Some(&head));
+    assert_eq!(w.get(c).unwrap().commands.len(), 2);
     let v = call(&mut w, c, GET_CURRENT_COMMAND, &[O(c)]).remove(0);
     let got = command(&w, &v);
-    assert_eq!((got.kind, got.id, got.floats.clone()), (WAIT, head.id, vec![1.0]));
-}
-
-/// An empty list answers no command, and the script function a null one (type 0).
-#[test]
-fn get_current_command_0x0073c5f0_of_an_empty_list_is_none() {
-    let mut w = World::default();
-    let c = creature(&mut w);
-    assert_eq!(current_command(w.get(c).unwrap()), None);
-    let v = call(&mut w, c, GET_CURRENT_COMMAND, &[O(c)]).remove(0);
-    assert_eq!(command(&w, &v).kind, 0);
+    assert_eq!((got.kind, got.id), (0, 0));
 }
 
 #[test]
