@@ -4000,6 +4000,8 @@ mod tests {
         /// COMMAND_FAILED_INVALID_PATH, the move update's answer for a walker stood too long (0x007A9130).
         const INVALID_PATH: i32 = -4;
         let (mut w, c, _, mut host, mut grid, mut now) = use_walking();
+        // The standing count runs above AI level 1 only (0x007A97DA).
+        w.get_mut(c).unwrap().state.insert("ai_level", 3);
         while w.get(c).unwrap().current.is_some() {
             assert!(now < 10.0, "the standing count ends the walk");
             step_on(&mut w, &mut host, c, now, &mut grid);
