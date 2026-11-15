@@ -818,6 +818,69 @@ mod tests {
         }
     }
 
+    /// IntToHexString 0x0064FBC0 of one int cell, under a marker int: the whole stack after it.
+    fn int_to_hex_string_stack(i: i32) -> Vec<Value> {
+        let act = Op::Action {
+            command: INT_TO_HEX_STRING,
+            args: 1,
+        };
+        run(vec![Op::Const(Value::Int(9)), Op::Const(Value::Int(i)), act, Op::Retn])
+    }
+
+    fn int_to_hex_string(i: i32) -> Value {
+        int_to_hex_string_stack(i).pop().unwrap()
+    }
+
+    /// The int's cell is replaced by one string, "0x" and the hex ("0x%08x" at 0x00B07D88); what lay below is untouched.
+    #[test]
+    fn int_to_hex_string_replaces_the_int_with_0x_and_its_hex() {
+        assert_eq!(
+            int_to_hex_string_stack(0x1234_5678),
+            [Value::Int(9), text("0x12345678")]
+        );
+    }
+
+    /// %08x pads with zeros to eight digits.
+    #[test]
+    fn int_to_hex_string_pads_to_eight_digits() {
+        assert_eq!(int_to_hex_string(0), text("0x00000000"));
+        assert_eq!(int_to_hex_string(255), text("0x000000ff"));
+        assert_eq!(int_to_hex_string(0x10_0000), text("0x00100000"));
+    }
+
+    /// %x writes lowercase digits.
+    #[test]
+    fn int_to_hex_string_writes_lowercase_digits() {
+        assert_eq!(int_to_hex_string(0xAB_CDEF), text("0x00abcdef"));
+        assert_eq!(int_to_hex_string(0x7FFF_FFFF), text("0x7fffffff"));
+    }
+
+    /// %x reads the int as unsigned: a negative int is its 32 bits, no sign.
+    #[test]
+    fn int_to_hex_string_writes_a_negative_int_as_its_bits() {
+        assert_eq!(int_to_hex_string(-1), text("0xffffffff"));
+        assert_eq!(int_to_hex_string(i32::MIN), text("0x80000000"));
+        assert_eq!(int_to_hex_string(-256), text("0xffffff00"));
+    }
+
+    /// A top cell that is not an int fails StackPopInteger 0x00A2F3C0, and the command with it (-639 at 0x0064FC24): no
+    /// string is pushed.
+    #[test]
+    fn int_to_hex_string_fails_without_an_int_and_pushes_no_string() {
+        for top in [Value::Float(1.0), Value::Object(1)] {
+            let mut world = World::default();
+            let act = Op::Action {
+                command: INT_TO_HEX_STRING,
+                args: 1,
+            };
+            let script = Arc::new(Script::assemble("test", vec![Op::Const(top), act, Op::Retn]));
+            let mut machine = Machine::default();
+            assert!(machine.run(&script, &mut Functions::new(&mut world)).is_err());
+            let stack = machine.stack();
+            assert!(!stack.iter().any(|v| matches!(v, Value::String(_))), "{stack:?}");
+        }
+    }
+
     /// The conversions keep the exe's results (IntToChar 0x0064FCA0 writes the number, FloatToInt 0x0064F3F0 gives the x87
     /// indefinite out of range, ObjectToString 0x0064F890 the signed id, ToString 0x00668F30 a string's refusal).
     #[test]
