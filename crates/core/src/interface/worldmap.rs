@@ -1716,6 +1716,130 @@ mod tests {
         assert!(w.take_due_events_for_test().is_empty() && w.area_transition.is_none());
     }
 
+    /// 0x00700B90 sets +0x100 (0x00700BD9) on every message, before it reads the state: in states 0, 1 and 2 alike.
+    #[test]
+    fn world_map_pre_transition_0x00700b90_sets_travelling_in_every_state() {
+        for state in [0, TRAVEL_STATE_ENCOUNTER, TRAVEL_STATE_EVENT] {
+            let (mut w, ..) = world();
+            w.interface.world_map.travel.state = state;
+            assert!(!w.interface.world_map.travelling);
+            w.world_map_pre_transition();
+            assert!(w.interface.world_map.travelling, "{state}");
+        }
+    }
+
+    /// 0x00700B90 in state 1 with an area the module has: `ForScript_DoAreaTransition` (0x00600A40, CALL at 0x00700C3F) is
+    /// asked for the stored area and waypoint (+0xC8, +0xE4), the state stays 1, the map is not reopened and no event is
+    /// raised.
+    #[test]
+    fn world_map_pre_transition_0x00700b90_state_1_transitions_to_the_stored_area() {
+        let (mut w, ..) = world();
+        add_area(&mut w, "enc_area");
+        w.take_due_events_for_test();
+        let wm = &mut w.interface.world_map;
+        wm.travel.state = TRAVEL_STATE_ENCOUNTER;
+        wm.travel.area = "enc_area".into();
+        wm.travel.waypoint = "enc_wp".into();
+        wm.open = false;
+        w.world_map_pre_transition();
+        assert_eq!(w.area_transition, Some(("enc_area".to_owned(), "enc_wp".to_owned())));
+        assert_eq!(w.interface.world_map.travel.state, TRAVEL_STATE_ENCOUNTER);
+        assert!(!w.interface.world_map.open);
+        assert!(w.take_due_events_for_test().is_empty());
+    }
+
+    /// 0x00700B90 in state 1 with an area the module lacks (0x00600A40 answers false, 0x00700C46): the encounter is
+    /// completed (0x00700A60 at 0x00700C4A): state 2, the map up, no transition and no event 92 in this message.
+    #[test]
+    fn world_map_pre_transition_0x00700b90_state_1_unknown_area_completes_the_encounter() {
+        let (mut w, ..) = world();
+        w.take_due_events_for_test();
+        let wm = &mut w.interface.world_map;
+        wm.travel.state = TRAVEL_STATE_ENCOUNTER;
+        wm.travel.area = "nowhere".into();
+        wm.travel.waypoint = "wp".into();
+        wm.open = false;
+        w.world_map_pre_transition();
+        assert!(w.area_transition.is_none());
+        assert_eq!(w.interface.world_map.travel.state, TRAVEL_STATE_EVENT);
+        assert!(w.interface.world_map.open);
+        assert!(w.take_due_events_for_test().is_empty());
+    }
+
+    /// 0x00700B90 in state 1 with no module (`GetModule` null, `JZ` at 0x00700C2B): the encounter is completed, even for an
+    /// area that exists as an object.
+    #[test]
+    fn world_map_pre_transition_0x00700b90_state_1_without_a_module_completes_the_encounter() {
+        let (mut w, ..) = world();
+        add_area(&mut w, "enc_area");
+        w.interface.world_map.travel.state = TRAVEL_STATE_ENCOUNTER;
+        w.interface.world_map.travel.area = "enc_area".into();
+        let module = w.module();
+        w.destroy(module);
+        w.world_map_pre_transition();
+        assert!(w.area_transition.is_none());
+        assert_eq!(w.interface.world_map.travel.state, TRAVEL_STATE_EVENT);
+        assert!(w.interface.world_map.open);
+    }
+
+    /// 0x00700B90 in state 2 (0x00700C6F) raises event 92 to the module (0x00700830 at 0x00700C73) and asks no transition,
+    /// even with a stored area the module has.
+    #[test]
+    fn world_map_pre_transition_0x00700b90_state_2_raises_the_event_alone() {
+        let (mut w, ..) = world();
+        add_area(&mut w, "enc_area");
+        w.take_due_events_for_test();
+        w.interface.world_map.travel.state = TRAVEL_STATE_EVENT;
+        w.interface.world_map.travel.area = "enc_area".into();
+        w.world_map_pre_transition();
+        let module = w.module();
+        let sent = w.take_due_for_test();
+        assert_eq!(sent.len(), 1);
+        assert_eq!((sent[0].0, sent[0].1.kind), (module, PRE_TRANSITION));
+        assert!(w.area_transition.is_none());
+        assert_eq!(w.interface.world_map.travel.state, TRAVEL_STATE_EVENT);
+    }
+
+    /// 0x00700B90 in a state neither 1 nor 2 (`JNZ` at 0x00700C6F): nothing beyond +0x100.
+    #[test]
+    fn world_map_pre_transition_0x00700b90_another_state_does_nothing_more() {
+        for state in [0, 3] {
+            let (mut w, ..) = world();
+            add_area(&mut w, "enc_area");
+            w.take_due_events_for_test();
+            w.interface.world_map.travel.state = state;
+            w.interface.world_map.travel.area = "enc_area".into();
+            w.interface.world_map.open = false;
+            w.world_map_pre_transition();
+            assert!(w.area_transition.is_none(), "{state}");
+            assert_eq!(w.interface.world_map.travel.state, state);
+            assert!(!w.interface.world_map.open, "{state}");
+            assert!(w.take_due_events_for_test().is_empty(), "{state}");
+        }
+    }
+
+    /// 0x00700B90 answers 1 (`MOV AL, 1` at 0x00700C78) whatever the state and whatever came of it.
+    #[test]
+    fn world_map_pre_transition_0x00700b90_always_answers_handled() {
+        for state in [0, TRAVEL_STATE_ENCOUNTER, TRAVEL_STATE_EVENT, 3] {
+            let (mut w, ..) = world();
+            w.interface.world_map.travel.state = state;
+            assert!(w.world_map_pre_transition(), "{state}");
+        }
+    }
+
+    /// 0x00700B90 has no guard of its own: each message in state 2 raises its own event 92.
+    #[test]
+    fn world_map_pre_transition_0x00700b90_acts_on_each_message() {
+        let (mut w, ..) = world();
+        w.take_due_events_for_test();
+        w.interface.world_map.travel.state = TRAVEL_STATE_EVENT;
+        w.world_map_pre_transition();
+        w.world_map_pre_transition();
+        let sent = w.take_due_events_for_test();
+        assert_eq!(sent.iter().filter(|e| e.kind == PRE_TRANSITION).count(), 2);
+    }
+
     /// The world ready for `WorldMapStartTravelling`: the primary map set, the party at the camp, Redcliffe the destination.
     /// Gives the world, the map, the camp, Lothering and Redcliffe.
     fn ready_to_travel() -> (World, u32, u32, u32, u32) {
