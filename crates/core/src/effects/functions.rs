@@ -4805,4 +4805,234 @@ mod tests {
             assert_eq!(ids(&w, c), [1]);
         }
     }
+
+    mod get_effects_or_has_effects {
+        use crate::Value::{self, Int as I, Object as O};
+        use crate::math::Vec3;
+        use crate::script_commands::{GET_EFFECTS, GET_HAS_EFFECTS};
+        use crate::test_support::{call, creature, world};
+        use crate::vm::value::Engine;
+        use crate::world::EngineData;
+        use crate::{EffectData, OBJECT_INVALID, World};
+
+        /// `ScriptArray::ScriptArray` (0x00A2E689): the array's type word is the element type 3 (an effect) plus 0x50.
+        const EFFECT_ARRAY: u8 = 0x53;
+
+        fn with(id: i32, kind: i32, ability: i32, creator: u32, duration_type: i32) -> EffectData {
+            EffectData {
+                id,
+                kind,
+                ability,
+                creator,
+                duration_type,
+                ..EffectData::default()
+            }
+        }
+
+        /// GetEffects(object, type, ability, creator, duration type, id): the ids of the effects it gives back, in order.
+        fn get(
+            w: &mut World,
+            object: u32,
+            kind: i32,
+            ability: i32,
+            creator: u32,
+            duration_type: i32,
+            id: i32,
+        ) -> Vec<i32> {
+            let caller = w.module();
+            let stack = call(
+                w,
+                caller,
+                GET_EFFECTS,
+                &[O(object), I(kind), I(ability), O(creator), I(duration_type), I(id)],
+            );
+            match &stack[..] {
+                [Value::Array(t, held)] => {
+                    assert_eq!(*t, EFFECT_ARRAY);
+                    held.iter()
+                        .map(|v| match v {
+                            Value::Engine(Engine { id, .. }) => match w.engine(*id) {
+                                Some(EngineData::Effect(e)) => e.id,
+                                other => panic!("{other:?}"),
+                            },
+                            other => panic!("{other:?}"),
+                        })
+                        .collect()
+                }
+                other => panic!("{other:?}"),
+            }
+        }
+
+        /// GetHasEffects(object, type, ability): the int pushed.
+        fn has(w: &mut World, object: u32, kind: i32, ability: i32) -> Vec<Value> {
+            let caller = w.module();
+            call(w, caller, GET_HAS_EFFECTS, &[O(object), I(kind), I(ability)])
+        }
+
+        fn holder(effects: Vec<EffectData>) -> (World, u32) {
+            let (mut w, area) = world();
+            let c = creature(&mut w, area, 0, Vec3::ZERO);
+            w.get_mut(c).unwrap().effects = effects;
+            (w, c)
+        }
+
+        /// Pops 0x00673DA1 to 0x00673E57: object, type, ability, creator, duration type, id; each argument lands on its own
+        /// field (pushed into 0x00A64D10 and on to 0x00A64950 as type, creator, ability, id, duration type).
+        #[test]
+        fn get_effects_0x00673d70_pops_its_six_arguments_in_order() {
+            let d = 77;
+            let (mut w, c) = holder(vec![
+                with(1, 1013, 5, d, 3),
+                with(2, 1014, 5, d, 3),
+                with(3, 1013, 6, d, 3),
+                with(4, 1013, 5, 78, 3),
+                with(5, 1013, 5, d, 2),
+                with(6, 1013, 5, d, 3),
+            ]);
+            assert_eq!(get(&mut w, c, 1013, 5, d, 3, 6), [6]);
+            assert_eq!(get(&mut w, c, 1013, 5, d, 3, -1), [1, 6]);
+        }
+
+        /// GetHasEffects pops object, type, ability and pushes one int.
+        #[test]
+        fn get_has_effects_0x00673d70_pops_object_type_ability_and_pushes_an_int() {
+            let (mut w, c) = holder(vec![with(1, 1013, 5, OBJECT_INVALID, 3)]);
+            assert_eq!(has(&mut w, c, 1013, 5), [I(1)]);
+            assert_eq!(has(&mut w, c, 1013, 6), [I(0)]);
+            assert_eq!(has(&mut w, c, 1014, 5), [I(0)]);
+        }
+
+        /// 0x00673DEC-0x00673DF5: an ability of -1 is taken as 0, which matches any (0x00A649EA); -2 is matched exactly.
+        #[test]
+        fn get_effects_0x00673d70_ability_minus_one_and_zero_are_any_else_exact() {
+            let (mut w, c) = holder(vec![
+                with(1, 1013, 5, OBJECT_INVALID, 3),
+                with(2, 1013, -2, OBJECT_INVALID, 3),
+                with(3, 1013, -1, OBJECT_INVALID, 3),
+            ]);
+            assert_eq!(get(&mut w, c, 0, -1, OBJECT_INVALID, 0, -1), [1, 2, 3]);
+            assert_eq!(get(&mut w, c, 0, 0, OBJECT_INVALID, 0, -1), [1, 2, 3]);
+            assert_eq!(get(&mut w, c, 0, -2, OBJECT_INVALID, 0, -1), [2]);
+            assert_eq!(has(&mut w, c, 0, -1), [I(1)]);
+            let (mut w, c) = holder(vec![with(1, 1013, 5, OBJECT_INVALID, 3)]);
+            assert_eq!(has(&mut w, c, 0, -2), [I(0)]);
+        }
+
+        /// TEST EBP at 0x00A649B9: type 0 matches any type, another only its own.
+        #[test]
+        fn get_effects_0x00673d70_type_zero_is_any_else_exact() {
+            let (mut w, c) = holder(vec![
+                with(1, 1013, 0, OBJECT_INVALID, 3),
+                with(2, 1014, 0, OBJECT_INVALID, 3),
+            ]);
+            assert_eq!(get(&mut w, c, 0, 0, OBJECT_INVALID, 0, -1), [1, 2]);
+            assert_eq!(get(&mut w, c, 1014, 0, OBJECT_INVALID, 0, -1), [2]);
+        }
+
+        /// 0x00A649D1: a creator of -1 (OBJECT_INVALID) matches any creator, another only its own.
+        #[test]
+        fn get_effects_0x00673d70_creator_invalid_is_any_else_exact() {
+            let (mut w, c) = holder(vec![with(1, 1013, 0, 7, 3), with(2, 1013, 0, 8, 3)]);
+            assert_eq!(get(&mut w, c, 0, 0, OBJECT_INVALID, 0, -1), [1, 2]);
+            assert_eq!(get(&mut w, c, 0, 0, 8, 0, -1), [2]);
+        }
+
+        /// 0x00A64A02: an id of -1 matches any id, another only its own.
+        #[test]
+        fn get_effects_0x00673d70_id_minus_one_is_any_else_exact() {
+            let (mut w, c) = holder(vec![
+                with(1, 1013, 0, OBJECT_INVALID, 3),
+                with(2, 1013, 0, OBJECT_INVALID, 3),
+            ]);
+            assert_eq!(get(&mut w, c, 0, 0, OBJECT_INVALID, 0, -1), [1, 2]);
+            assert_eq!(get(&mut w, c, 0, 0, OBJECT_INVALID, 0, 1), [1]);
+        }
+
+        /// TEST EBX at 0x00A64A17: a duration type of 0 matches any, another only its own.
+        #[test]
+        fn get_effects_0x00673d70_duration_type_zero_is_any_else_exact() {
+            let (mut w, c) = holder(vec![
+                with(1, 1013, 0, OBJECT_INVALID, 2),
+                with(2, 1013, 0, OBJECT_INVALID, 3),
+            ]);
+            assert_eq!(get(&mut w, c, 0, 0, OBJECT_INVALID, 0, -1), [1, 2]);
+            assert_eq!(get(&mut w, c, 0, 0, OBJECT_INVALID, 3, -1), [2]);
+        }
+
+        /// includeInvalid 0 (PUSH 0 at 0x00A64D39): an effect marked invalid (+0x48) is left out of both answers, even asked
+        /// for by its id.
+        #[test]
+        fn get_effects_0x00673d70_skips_invalid_effects() {
+            let ended = EffectData {
+                invalid: true,
+                ..with(1, 1013, 0, OBJECT_INVALID, 3)
+            };
+            let (mut w, c) = holder(vec![ended, with(2, 1014, 0, OBJECT_INVALID, 3)]);
+            assert_eq!(get(&mut w, c, 0, 0, OBJECT_INVALID, 0, -1), [2]);
+            assert!(get(&mut w, c, 0, 0, OBJECT_INVALID, 0, 1).is_empty());
+            assert_eq!(has(&mut w, c, 1013, 0), [I(0)]);
+        }
+
+        /// The AND chain 0x00A649B7-0x00A64A29: one filter that fails leaves the effect out, whatever the others.
+        #[test]
+        fn get_effects_0x00673d70_all_filters_must_match() {
+            let (mut w, c) = holder(vec![
+                with(1, 1013, 5, 7, 3),
+                with(2, 1014, 5, 7, 3),
+                with(3, 1013, 5, 8, 3),
+                with(4, 1013, 5, 7, 2),
+            ]);
+            assert_eq!(get(&mut w, c, 1013, 5, 7, 3, -1), [1]);
+        }
+
+        /// The walk from index 0 up (0x00A64960): the list's order, and an array of type 0x53.
+        #[test]
+        fn get_effects_0x00673d70_keeps_the_holders_order() {
+            let (mut w, c) = holder(vec![
+                with(3, 1013, 0, OBJECT_INVALID, 3),
+                with(1, 1013, 0, OBJECT_INVALID, 3),
+                with(2, 1013, 0, OBJECT_INVALID, 3),
+            ]);
+            assert_eq!(get(&mut w, c, 0, 0, OBJECT_INVALID, 0, -1), [3, 1, 2]);
+        }
+
+        /// SBB/NEG at 0x00673F68: 1 for one match or more, 0 for none.
+        #[test]
+        fn get_has_effects_0x00673d70_is_one_for_any_match_zero_for_none() {
+            let (mut w, c) = holder(vec![
+                with(1, 1013, 0, OBJECT_INVALID, 3),
+                with(2, 1013, 0, OBJECT_INVALID, 3),
+            ]);
+            assert_eq!(has(&mut w, c, 1013, 0), [I(1)]);
+            assert_eq!(has(&mut w, c, 1015, 0), [I(0)]);
+            let (mut w, c) = holder(vec![]);
+            assert_eq!(has(&mut w, c, 0, 0), [I(0)]);
+        }
+
+        /// JZ at 0x00673E78: no such object, an empty array and 0, the command succeeding.
+        #[test]
+        fn get_effects_0x00673d70_no_target_gives_nothing() {
+            let (mut w, c) = holder(vec![with(1, 1013, 0, OBJECT_INVALID, 3)]);
+            for target in [9999, OBJECT_INVALID] {
+                assert!(get(&mut w, target, 0, 0, OBJECT_INVALID, 0, -1).is_empty());
+                assert_eq!(has(&mut w, target, 0, 0), [I(0)]);
+            }
+            assert_eq!(
+                get(&mut w, c, 0, 0, OBJECT_INVALID, 0, -1),
+                [1],
+                "the effects held elsewhere stay unread"
+            );
+        }
+
+        /// The target's own holder (slot 0x3C at 0x00673E81): another object's effects are not given.
+        #[test]
+        fn get_effects_0x00673d70_reads_only_the_targets_effects() {
+            let (mut w, c) = holder(vec![with(1, 1013, 0, OBJECT_INVALID, 3)]);
+            let area = w.get(c).unwrap().area;
+            let d = creature(&mut w, area, 0, Vec3::ZERO);
+            w.get_mut(d).unwrap().effects = vec![with(2, 1013, 0, OBJECT_INVALID, 3)];
+            assert_eq!(get(&mut w, c, 0, 0, OBJECT_INVALID, 0, -1), [1]);
+            assert_eq!(get(&mut w, d, 0, 0, OBJECT_INVALID, 0, -1), [2]);
+        }
+    }
 }
