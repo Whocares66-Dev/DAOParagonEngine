@@ -6727,6 +6727,59 @@ pub(crate) mod tests {
         assert_eq!(g.get_successors((0, 0), Some(&mask)), vec![(5, 0), (1, 0), (4, 0)]);
     }
 
+    /// The points of RequestPath's calls run to the end between two cells' middles ([`WalkGrid::find_route`]).
+    fn route_points(g: &WalkGrid, from: (i32, i32), to: (i32, i32)) -> Option<Vec<Vec3>> {
+        g.find_route(
+            g.centre(from.0, from.1).xy(),
+            g.centre(to.0, to.1).xy(),
+            Mover::default(),
+        )
+        .map(|t| t.points)
+    }
+
+    /// `RestoreEntrancePlaces` (0x00A4A339-0x00A4A36E): after a search the entrances whose places its ends overwrote
+    /// (0x00A4A840) are at their own again, so a later search between other cells finds what it finds on a grid no
+    /// search has run on.
+    #[test]
+    fn restore_entrance_places_0x00a4a260_a_later_search_sees_the_own_places() {
+        let (g, fresh) = (strip(8), strip(8));
+        assert!(route_points(&g, (1, 1), (1, 8 * 8 - 3)).is_some());
+        assert_eq!(route_points(&g, (2, 6), (2, 40)), route_points(&fresh, (2, 6), (2, 40)));
+    }
+
+    /// 0x00A4A2B2 and 0x00A4A399: newest first, so an entrance overwritten by search after search ends with its own
+    /// place: the same search again answers the same, and a different one after them answers as on a fresh grid.
+    #[test]
+    fn restore_entrance_places_0x00a4a260_overwritten_again_ends_with_its_own() {
+        let (g, fresh) = (strip(8), strip(8));
+        let first = route_points(&g, (1, 1), (1, 8 * 8 - 3));
+        assert_eq!(route_points(&g, (1, 1), (1, 8 * 8 - 3)), first);
+        assert_eq!(route_points(&g, (1, 2), (2, 30)), route_points(&fresh, (1, 2), (2, 30)));
+    }
+
+    /// 0x00A4A270-0x00A4A290: nothing overwritten is left; a search with no coarse plan (both ends in one block) leaves
+    /// every level as it was.
+    #[test]
+    fn restore_entrance_places_0x00a4a260_leaves_nothing_overwritten() {
+        let g = strip(8);
+        let before = format!("{:?}", g.levels);
+        assert!(route_points(&g, (1, 1), (2, 2)).is_some());
+        assert_eq!(format!("{:?}", g.levels), before);
+    }
+
+    /// 0x00A4A36E, its one store: only the overwritten places are put back; every entrance's cell, edges and parent
+    /// byte on both levels are what they were before the searches.
+    #[test]
+    fn restore_entrance_places_0x00a4a260_touches_only_the_places() {
+        let g = strip(8);
+        let before = format!("{:?}", g.levels);
+        route_points(&g, (1, 1), (1, 8 * 8 - 3));
+        route_points(&g, (5, 2), (1, 50));
+        assert_eq!(format!("{:?}", g.levels), before);
+        assert_eq!(g.parent_entrance(0, 0), Some(0));
+        assert_eq!(g.super_entrance_cell(0, 0), (1, 4));
+    }
+
     /// A grid of two levels: the first `columns` by `rows` blocks, block b's entrances with the parent bytes
     /// `parents[b]` (none past its end); the second `second_columns` wide, its blocks with no entrances.
     fn child_grid(columns: i32, rows: i32, second_columns: i32, parents: &[&[i32]]) -> WalkGrid {
