@@ -9935,3 +9935,79 @@ fn clear_threat_table_0x00673030_clears_only_the_popped_creature() {
     assert_eq!(call(&mut w, c, GET_THREAT_VALUE_BY_OBJECT_ID, &[O(c), O(a)]), [F(5.0)]);
     assert_eq!(call(&mut w, c, GET_THREAT_VALUE_BY_OBJECT_ID, &[O(b), O(c)]), [F(3.0)]);
 }
+
+/// GetAbilityList (0x00673080) pops the object (0x006730B8), then the type (0x006730ED), then the cooldown flag
+/// (0x00673109), and pushes one int array (0x00673203) over the cell beneath. The type and flag are handed on in that
+/// order (0x00673146-0x0067314F): type 1 with no filter lists both talents, type 0 with the filter only the one cooling.
+#[test]
+fn get_ability_list_0x00673080_pops_object_type_then_flag_and_pushes_one_array() {
+    let mut w = World::default();
+    let c = ability_holder(&mut w, &[10, 11, 20]);
+    cool(&mut w, c, 11, 5.0, "");
+    for (kind, cooling, found) in [(1, 0, vec![I(10), I(11)]), (0, 1, vec![I(11)])] {
+        let ops = vec![
+            Op::Const(I(7)),
+            Op::Const(I(cooling)),
+            Op::Const(I(kind)),
+            Op::Const(O(c)),
+            Op::Action {
+                command: GET_ABILITY_LIST,
+                args: 3,
+            },
+            Op::Retn,
+        ];
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        machine.caller = c;
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&AbilityTypes);
+        machine.run(&script, &mut f).unwrap();
+        assert_eq!(
+            machine.stack(),
+            [I(7), Value::Array(INTS, found)],
+            "type {kind}, filter {cooling}"
+        );
+    }
+}
+
+/// Anything `GetCreatureById` (0x005D58C0) finds no creature for answers the empty int array (the `JZ` at 0x00673139): a
+/// placeable holding abilities, no object, an id the world does not have.
+#[test]
+fn get_ability_list_0x00673080_is_empty_for_anything_not_a_creature() {
+    let mut w = World::default();
+    let c = ability_holder(&mut w, &[10]);
+    let area = w.get(c).unwrap().area;
+    let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+    w.get_mut(p).unwrap().abilities.extend([10, 20]);
+    w.interface.quickbars.insert(p, Default::default());
+    for o in [p, OBJECT_INVALID, 0x7777] {
+        assert_eq!(ability_list(&mut w, o, 0, 0), Vec::<i32>::new(), "object {o}");
+    }
+}
+
+/// A creature whose GetStats (0x0069FE20) answers none, its party data (stats+0x1B4) 0, answers the empty int array (the
+/// `JZ` at 0x00673144), any type and flag; given the data, the same creature lists its abilities.
+#[test]
+fn get_ability_list_0x00673080_is_empty_without_party_data() {
+    let mut w = World::default();
+    let c = ability_holder(&mut w, &[10, 20]);
+    cool(&mut w, c, 10, 5.0, "");
+    w.interface.quickbars.remove(&c);
+    for (kind, cooling) in [(0, 0), (1, 0), (0, 1)] {
+        assert_eq!(ability_list(&mut w, c, kind, cooling), Vec::<i32>::new());
+    }
+    w.interface.quickbars.insert(c, Default::default());
+    assert_eq!(ability_list(&mut w, c, 0, 0), [10, 20]);
+}
+
+/// The flag is handed on as popped and tested for non-zero (the callee's `param_4 != 0`): any non-zero value filters, as 1.
+#[test]
+fn get_ability_list_0x00673080_any_nonzero_flag_filters() {
+    let mut w = World::default();
+    let c = ability_holder(&mut w, &[10, 11]);
+    cool(&mut w, c, 11, 5.0, "");
+    for cooling in [1, 2, -1] {
+        assert_eq!(ability_list(&mut w, c, 1, cooling), [11], "flag {cooling}");
+    }
+    assert_eq!(ability_list(&mut w, c, 1, 0), [10, 11]);
+}
