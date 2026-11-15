@@ -795,6 +795,97 @@ mod tests {
         assert_eq!(alerts.notified, notified + 1);
     }
 
+    /// SetLevelUp 0x00629770: a set mark joins the vector only when the creature is not in it (VectorIndexOf at 0x0062978A).
+    #[test]
+    fn set_level_up_0x00629770_marks_a_creature_once() {
+        let mut alerts = Alerts::default();
+        alerts.set_level_up(5, true);
+        alerts.set_level_up(6, true);
+        alerts.set_level_up(5, true);
+        assert_eq!(alerts.level_up, [5, 6]);
+    }
+
+    /// SetLevelUp 0x00629770: with no type 4 alert, a new one (New true) naming the last creature is appended and the list
+    /// notified once (0x006297B8 to 0x00629802).
+    #[test]
+    fn set_level_up_0x00629770_makes_the_alert_when_none_is() {
+        let mut alerts = Alerts::default();
+        alerts.list.push(AlertView::of(ALERT_MONEY));
+        let notified = alerts.notified;
+        alerts.set_level_up(5, true);
+        assert_eq!(alerts.list.len(), 2);
+        let a = &alerts.list[1];
+        assert_eq!(a.kind, ALERT_LEVEL_UP);
+        assert!(a.new);
+        assert_eq!(a.object, 5);
+        assert_eq!(alerts.notified, notified + 1);
+    }
+
+    /// SetLevelUp 0x00629770: with a type 4 alert already there, a set mark leaves it as it is, unnotified (JNZ 0x006297AC).
+    #[test]
+    fn set_level_up_0x00629770_leaves_an_existing_alert_when_set() {
+        let mut alerts = Alerts::default();
+        alerts.set_level_up(5, true);
+        let notified = alerts.notified;
+        alerts.set_level_up(6, true);
+        assert_eq!(alerts.list.len(), 1);
+        assert_eq!(alerts.list[0].object, 5);
+        assert_eq!(alerts.notified, notified);
+        assert_eq!(alerts.level_up, [5, 6]);
+    }
+
+    /// SetLevelUp 0x00629770: a cleared mark goes by `VectorRemoveValue` (0x004E9640, `std::remove` then `erase`): every
+    /// copy of it, the rest in their order.
+    #[test]
+    fn set_level_up_0x00629770_clear_removes_every_copy_in_order() {
+        let mut alerts = Alerts::default();
+        alerts.level_up = vec![5, 6, 5, 7];
+        alerts.set_level_up(5, false);
+        assert_eq!(alerts.level_up, [6, 7]);
+    }
+
+    /// SetLevelUp 0x00629770: with marks left, the first type 4 alert takes the new last creature (0x00629828 to
+    /// 0x00629859); the list keeps its length.
+    #[test]
+    fn set_level_up_0x00629770_clear_shows_the_new_last() {
+        let mut alerts = Alerts::default();
+        alerts.set_level_up(5, true);
+        alerts.set_level_up(6, true);
+        alerts.set_level_up(7, true);
+        alerts.set_level_up(7, false);
+        assert_eq!(alerts.list.len(), 1);
+        assert_eq!(alerts.list[0].kind, ALERT_LEVEL_UP);
+        assert_eq!(alerts.list[0].object, 6);
+    }
+
+    /// SetLevelUp 0x00629770: with marks left and no type 4 alert, no alert is touched (JZ 0x00629832).
+    #[test]
+    fn set_level_up_0x00629770_clear_without_an_alert_changes_none() {
+        let mut alerts = Alerts::default();
+        alerts.level_up = vec![5, 6];
+        alerts.list.push(AlertView::of(ALERT_MONEY));
+        let notified = alerts.notified;
+        alerts.set_level_up(6, false);
+        assert_eq!(alerts.level_up, [5]);
+        assert_eq!(alerts.list.len(), 1);
+        assert_eq!(alerts.list[0].kind, ALERT_MONEY);
+        assert_eq!(alerts.list[0].object, u32::MAX);
+        assert_eq!(alerts.notified, notified);
+    }
+
+    /// SetLevelUp 0x00629770: clearing a creature never marked still rewrites the alert to the vector's last (the removal
+    /// at 0x00629814 is no test; 0x00629828 follows it).
+    #[test]
+    fn set_level_up_0x00629770_clear_of_an_unmarked_creature_shows_the_last() {
+        let mut alerts = Alerts::default();
+        alerts.set_level_up(5, true);
+        alerts.set_level_up(6, true);
+        assert_eq!(alerts.list[0].object, 5);
+        alerts.set_level_up(9, false);
+        assert_eq!(alerts.level_up, [5, 6]);
+        assert_eq!(alerts.list[0].object, 6);
+    }
+
     /// `AddJournalAlert` 0x00629CED: the fourth argument is written to `WasUber` (+0x170) on every call. `HideUberAlert`'s
     /// 1 is cleared again by `SetPlotFlag`'s 0 (0x007600A0).
     #[test]
