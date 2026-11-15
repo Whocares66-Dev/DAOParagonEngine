@@ -4851,13 +4851,22 @@ fn get_threat_enemy_out_of_range_answers_no_object() {
     }
 }
 
-/// An empty table (no storage, 0x00740CCC) answers -1 at every index, 0 too.
+/// An empty table (no storage, 0x00740CCC; or a cleared one, its length 0 at 0x00740CEA) answers -1 at every index, 0 too.
 #[test]
 fn get_threat_enemy_of_an_empty_table_answers_no_object() {
     let mut w = World::default();
     let c = creature(&mut w);
     for i in [0, 1, -1] {
         assert_eq!(call(&mut w, c, GET_THREAT_ENEMY, &[O(c), I(i)]), [O(OBJECT_INVALID)]);
+    }
+    let (d, _, _, _) = three_threats(&mut w);
+    call(&mut w, d, CLEAR_THREAT_TABLE, &[O(d)]);
+    for i in [0, 1, -1] {
+        assert_eq!(
+            call(&mut w, d, GET_THREAT_ENEMY, &[O(d), I(i)]),
+            [O(OBJECT_INVALID)],
+            "cleared, {i}"
+        );
     }
 }
 
