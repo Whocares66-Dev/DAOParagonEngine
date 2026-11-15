@@ -364,7 +364,9 @@ impl Functions<'_> {
                 // GetCommandInt (0x0066EC70): both pops first (0x0066EC8E, 0x0066ECAF), then the command's int by
                 // `CDataArrays::GetInteger` (0x00A5A220 at 0x0066ECC8, `CommandData::get_integer`) over the exe's layout:
                 // a wait's int 0 its milliseconds. A null command skips the read and pushes 0 (ESI cleared at
-                // 0x0066EC82, `JZ` at 0x0066ECBE); so does an index past the list or negative.
+                // 0x0066EC82, `JZ` at 0x0066ECBE); so does an index past the list or negative. The handler's copy is
+                // released after the push (`CommandPool::ReleaseCommand` 0x0066E3A0 at 0x0066ECF3, the drop here).
+                // Left: the -0x27E of a push out of memory (0x0066ECE0): `Machine::push` cannot fail.
                 let c = self.pop_command(m)?;
                 let index = usize::try_from(m.pop_int()?).unwrap_or(usize::MAX);
                 m.push(match command {

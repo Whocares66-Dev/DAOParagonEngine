@@ -323,6 +323,10 @@ impl CommandData {
     /// [`Self::to_saved`]'s layout, where a wait keeps its whole milliseconds in int 0 (`CommandWait` 0x0066FDB0), an
     /// attack its forced result in int 2 (0x0066E710), an animation its eight ints (0x0066FC20) and a move to a location
     /// none (0x0066F080); 0 past the list. `GetCommandInt` (0x0066EC70) reads it.
+    ///
+    /// Left: a move through points' int 1, which holds its first place for the host here (`multi_move`) and which
+    /// `CommandMoveToMultiLocations` (0x00673280) never sets (it sets ints 4, 5 and 6 alone): it reads that place, not
+    /// the exe's 0. The layout is [`Self::to_saved`]'s to correct, with the save's.
     pub fn get_integer(&self, index: usize) -> i32 {
         self.to_saved().data.ints.get(index).copied().unwrap_or(0)
     }
