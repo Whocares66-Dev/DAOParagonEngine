@@ -526,6 +526,11 @@ pub fn creatures_moved(world: &mut World) {
 /// is not to run (+0x4D8 = 0, 0x007E53F5); and its tag is its row's Label again (0x007E5442 through the setter
 /// 0x00696590, then listed in the module's tag index, 0x00602650), over the tag its object's fields gave it, so a tag a
 /// script set is not kept across a load. With no tables to read (`data` none) the tag stays as it is.
+///
+/// Not ported: the older format's branch (0x007E50BB..0x007E5248), taken only for an area with no saved struct whose
+/// `.are` has an `AreaEffectList` (0x0067E22A..0x0067E2DA). It reads `AreaEffectId`, `Shape`, `SpellLeve`, `Radius`,
+/// `Length`, `Width`, `LinkedToObject`, `CreatorId`, `LastEntered`, `LastLeft`, `Duration` and `DurationType`, and skips
+/// the tag block (0x007E540B). Paragon's `.are` reader keeps no such list, and no shipped `.are` is known to have one.
 pub fn read_fields(functions: &mut Functions<'_>, id: u32, mut saved: AoeData) {
     saved.set_shape();
     saved.heartbeat_pending = false;
