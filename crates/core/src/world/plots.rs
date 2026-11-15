@@ -945,9 +945,9 @@ mod tests {
     use super::*;
     use crate::math::Vec3;
     use crate::vm::commands::{
-        GET_CURRENT_EVENT, GET_EVENT_INTEGER, GET_EVENT_STRING, GET_EVENT_TYPE, GET_PARTY_PLOT_FLAG,
+        GET_CURRENT_EVENT, GET_EVENT_INTEGER, GET_EVENT_OBJECT, GET_EVENT_STRING, GET_EVENT_TYPE, GET_PARTY_PLOT_FLAG,
         GET_PLOT_ENTRY_NAME, GET_PLOT_FLAG_NAME, GET_PLOT_FLAG_REWARD_ID, GET_PLOT_GUID, GET_PLOT_RES_REF,
-        INT_TO_STRING, PRINT_STRING, SET_PARTY_PLOT_FLAG,
+        INT_TO_STRING, PRINT_OBJECT, PRINT_STRING, SET_PARTY_PLOT_FLAG,
     };
     use crate::vm::events::Scripts;
     use crate::vm::machine::{Op, Pair, Script};
@@ -2360,6 +2360,231 @@ mod tests {
         machine.caller = hero;
         machine.run(&script, &mut f).unwrap();
         assert!(!f.plot_flag("nope", 6, hero, false));
+    }
+
+    /// `ScriptCommand::GetPartyPlotFlag` (0x00660200) run by `caller` over OnePlot with `args` (oParty first), `below`
+    /// pushed under them: whether the script ran through, the stack after it, and the log.
+    fn get_party_plot_flag(
+        world: &mut World,
+        scripts: &mut Table,
+        caller: u32,
+        below: &[Value],
+        args: &[Value],
+    ) -> (bool, Vec<Value>, Vec<String>) {
+        let mut ops: Vec<Op> = below.iter().cloned().map(Op::Const).collect();
+        ops.extend(args.iter().rev().cloned().map(Op::Const));
+        ops.push(Op::Action {
+            command: GET_PARTY_PLOT_FLAG,
+            args: args.len() as u8,
+        });
+        ops.push(Op::Retn);
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut f = Functions::new(world);
+        f.data = Some(&OnePlot);
+        f.scripts = Some(scripts);
+        let mut machine = Machine::default();
+        machine.caller = caller;
+        let ran = machine.run(&script, &mut f).is_ok();
+        (ran, machine.stack().to_vec(), f.log)
+    }
+
+    fn plot_args(party: u32, plot: &str, flag: i32, call_script: Option<i32>) -> Vec<Value> {
+        let mut args = vec![Value::Object(party), Value::String(plot.into()), Value::Int(flag)];
+        args.extend(call_script.map(Value::Int));
+        args
+    }
+
+    /// 0x00660200: the object (0x00660255), the plot (0x00660280), the flag (0x006602BB) and nCallScript (0x006602D6) are
+    /// popped in that order, and one int is pushed (0x00660346); a value beneath is left under it.
+    #[test]
+    fn get_party_plot_flag_0x00660200_pops_four_in_order_and_pushes_one_int() {
+        let (mut world, mut scripts) = setup();
+        let (hero, party) = (world.hero(), world.party());
+        let (ran, stack, _) = get_party_plot_flag(
+            &mut world,
+            &mut scripts,
+            hero,
+            &[Value::Int(7)],
+            &plot_args(party, GUID, 3, Some(0)),
+        );
+        assert!(ran);
+        assert_eq!(stack, [Value::Int(7), Value::Int(1)]);
+    }
+
+    /// 0x00660200: nCallScript is popped only for more than 3 arguments (`CMP argc,3 / JLE` at 0x006602C4), else it is 0:
+    /// a stored flag read with 3 arguments runs no script, the value beneath untouched; with 4 and TRUE the script hears it.
+    #[test]
+    fn get_party_plot_flag_0x00660200_reads_call_script_as_0_with_three_arguments() {
+        let (mut world, mut scripts) = setup();
+        let (hero, party) = (world.hero(), world.party());
+        let (ran, stack, log) = get_party_plot_flag(
+            &mut world,
+            &mut scripts,
+            hero,
+            &[Value::Int(7)],
+            &plot_args(party, GUID, 3, None),
+        );
+        assert!(ran);
+        assert_eq!(stack, [Value::Int(7), Value::Int(1)]);
+        assert!(log.is_empty(), "{log:?}");
+        let (_, stack, log) = get_party_plot_flag(
+            &mut world,
+            &mut scripts,
+            hero,
+            &[Value::Int(7)],
+            &plot_args(party, GUID, 3, Some(1)),
+        );
+        assert_eq!(stack, [Value::Int(7), Value::Int(1)]);
+        assert_eq!(log, [GET_PLOT.to_string(), "3".into(), "0".into(), GUID.into()]);
+    }
+
+    /// 0x00660200: a pop of the wrong type fails the script (-639, 0x0066026F and 0x0066029A): no flag read, no script run.
+    #[test]
+    fn get_party_plot_flag_0x00660200_fails_the_script_on_a_failed_pop() {
+        let (mut world, mut scripts) = setup();
+        let hero = world.hero();
+        let args = [
+            Value::String("x".into()),
+            Value::String(GUID.into()),
+            Value::Int(256),
+            Value::Int(1),
+        ];
+        let (ran, _, log) = get_party_plot_flag(&mut world, &mut scripts, hero, &[], &args);
+        assert!(!ran);
+        assert!(log.is_empty(), "{log:?}");
+        let (hero, party) = (world.hero(), world.party());
+        let args = [Value::Object(party), Value::Int(5), Value::Int(256), Value::Int(1)];
+        let (ran, _, log) = get_party_plot_flag(&mut world, &mut scripts, hero, &[], &args);
+        assert!(!ran);
+        assert!(log.is_empty(), "{log:?}");
+    }
+
+    /// 0x00660200: with no client party (`CClientExoApp::GetParty` 0x005D57C0 and `CCCreature::GetParty` 0x006A2CC0 both
+    /// answering 0, the `JZ`s at 0x00660300 and 0x0066030B) FALSE is pushed and the plot is not read: a stored flag the file
+    /// sets answers 0, and no script runs.
+    #[test]
+    fn get_party_plot_flag_0x00660200_answers_false_with_no_party() {
+        let (mut world, mut scripts) = setup();
+        let (hero, party) = (world.hero(), world.party());
+        world.destroy(party);
+        assert_eq!(crate::party::get_party(&world), None);
+        for (flag, call) in [(3, 0), (3, 1), (256, 1)] {
+            let (ran, stack, log) = get_party_plot_flag(
+                &mut world,
+                &mut scripts,
+                hero,
+                &[],
+                &plot_args(party, GUID, flag, Some(call)),
+            );
+            assert!(ran);
+            assert_eq!(stack, [Value::Int(0)], "{flag}");
+            assert!(log.is_empty(), "{log:?}");
+        }
+    }
+
+    /// 0x00660200: oParty decides nothing: the party is the client's (+0x210 of `GetParty`'s answer, 0x0066030D), so the
+    /// party, the hero and no object answer alike.
+    #[test]
+    fn get_party_plot_flag_0x00660200_ignores_the_object_it_pops() {
+        let (mut world, mut scripts) = setup();
+        let (hero, party) = (world.hero(), world.party());
+        for o in [party, hero, OBJECT_INVALID] {
+            for (flag, answer) in [(3, 1), (4, 0), (256, 1), (257, 0)] {
+                let (_, stack, _) =
+                    get_party_plot_flag(&mut world, &mut scripts, hero, &[], &plot_args(o, GUID, flag, Some(0)));
+                assert_eq!(stack, [Value::Int(answer)], "{o} {flag}");
+            }
+        }
+    }
+
+    /// 0x00660200 over `PlotManager::GetPlotFlag` (0x0075EA60, called at 0x00660337), its answer pushed 0 or 1 (`MOVZX
+    /// ESI,AL` at 0x0066033C): a defined flag is the plot script's answer, run whatever nCallScript says; a stored flag is
+    /// the kept bit, the script run first only for a non-zero nCallScript (`SETNZ` at 0x00660326), its answer not taken.
+    #[test]
+    fn get_party_plot_flag_0x00660200_answers_the_plot_managers_flag() {
+        let (mut world, mut scripts) = setup();
+        let (hero, party) = (world.hero(), world.party());
+        let mut read = |flag, call| {
+            get_party_plot_flag(
+                &mut world,
+                &mut scripts,
+                hero,
+                &[],
+                &plot_args(party, GUID, flag, Some(call)),
+            )
+        };
+        let (_, stack, log) = read(256, 0);
+        assert_eq!(stack, [Value::Int(1)]);
+        assert_eq!(log, [GET_PLOT.to_string(), "256".into(), "0".into(), GUID.into()]);
+        let (_, stack, log) = read(257, 0);
+        assert_eq!(stack, [Value::Int(0)]);
+        assert_eq!(log.len(), 4);
+        let (_, stack, log) = read(4, 0);
+        assert_eq!(stack, [Value::Int(0)]);
+        assert!(log.is_empty(), "{log:?}");
+        let (_, stack, log) = read(4, 5);
+        assert_eq!(stack, [Value::Int(0)]);
+        assert_eq!(log, [GET_PLOT.to_string(), "4".into(), "0".into(), GUID.into()]);
+        let (_, stack, _) = read(3, 1);
+        assert_eq!(stack, [Value::Int(1)]);
+    }
+
+    /// 0x00660200: the plot script's GET_PLOT event has the running command's caller as its object 0, the owner (`MOV
+    /// EDX,[EDI+0x8]` at 0x00660323, pushed at 0x00660329), not oParty.
+    #[test]
+    fn get_party_plot_flag_0x00660200_gives_the_plot_script_the_caller_as_owner() {
+        let (mut world, _) = setup();
+        let owner = world.add(ObjectType::Creature, "who", "who", OBJECT_INVALID, Vec3::ZERO);
+        let party = world.party();
+        let int = |i| Op::Const(Value::Int(i));
+        let print_owner = Script::assemble(
+            "plot_test",
+            vec![
+                int(0),
+                int(0),
+                Op::Action {
+                    command: GET_CURRENT_EVENT,
+                    args: 0,
+                },
+                Op::Action {
+                    command: GET_EVENT_OBJECT,
+                    args: 2,
+                },
+                Op::Action {
+                    command: PRINT_OBJECT,
+                    args: 2,
+                },
+                Op::Retn,
+            ],
+        );
+        let mut scripts = Table([("plot_test".to_owned(), Arc::new(print_owner))].into_iter().collect());
+        let (_, _, log) = get_party_plot_flag(
+            &mut world,
+            &mut scripts,
+            owner,
+            &[],
+            &plot_args(party, GUID, 256, Some(0)),
+        );
+        assert_eq!(log, [format!("{owner:x}")]);
+    }
+
+    /// 0x00660200: a plot the party's plot manager does not know answers FALSE, a stored and a defined flag alike.
+    #[test]
+    fn get_party_plot_flag_0x00660200_answers_false_for_a_plot_not_known() {
+        let (mut world, mut scripts) = setup();
+        let (hero, party) = (world.hero(), world.party());
+        for flag in [3, 256] {
+            let (ran, stack, log) = get_party_plot_flag(
+                &mut world,
+                &mut scripts,
+                hero,
+                &[],
+                &plot_args(party, "nope", flag, Some(1)),
+            );
+            assert!(ran);
+            assert_eq!(stack, [Value::Int(0)], "{flag}");
+            assert!(log.is_empty(), "{log:?}");
+        }
     }
 
     #[test]

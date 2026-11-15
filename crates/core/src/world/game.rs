@@ -655,15 +655,20 @@ impl Functions<'_> {
             }
             // GetPartyPlotFlag 0x00660200: handler (DAOLib dev/script_commands)
             GET_PARTY_PLOT_FLAG => {
-                // GetPartyPlotFlag(oParty, strPlot, nFlag, nCallScript): there is one party.
-                // oParty is popped and not read (there is one party); the plot script's GET_PLOT event is given the command's
-                // caller as its owner (the load of the owner at 0x0066031D, `MOV EDX,[EDI+0x8]` at 0x00660323), as SetPartyPlotFlag's is.
+                // GetPartyPlotFlag(oParty, strPlot, nFlag, nCallScript): the object, the plot, the flag and nCallScript popped in
+                // that order (0x00660255, 0x00660280, 0x006602BB, 0x006602D6), a failed pop the script's -639. The plot is read
+                // from the client's party's plot manager (+0x210, 0x0066030D): `CClientExoApp::GetParty` (0x005D57C0), else
+                // oParty's own `CCCreature::GetParty` (0x006A2CC0), which reads the same client party, so oParty decides
+                // nothing. With no party nothing is read and FALSE is pushed (ESI zeroed at 0x00660233, the JZs at
+                // 0x00660300 and 0x0066030B). The plot script's GET_PLOT event is given the command's caller as its owner
+                // (`MOV EDX,[EDI+0x8]` at 0x00660323), as SetPartyPlotFlag's is.
                 m.pop_object()?;
                 let plot = m.pop_string()?;
                 let flag = m.pop_int()?;
                 let call_script = m.pop_int()? != 0;
-                let set = self.plot_flag(&plot, flag, m.caller, call_script);
-                m.push(Value::Int(set.into()));
+                let set =
+                    crate::party::get_party(self.world).is_some() && self.plot_flag(&plot, flag, m.caller, call_script); // CALL 0x0075EA60 at 0x00660337
+                m.push(Value::Int(set.into())); // CALL 0x00A2D650 at 0x00660346
             }
             SET_PARTY_PLOT_FLAG => {
                 // SetPartyPlotFlag (0x0065FB90, DAOLib dev/script_commands/plotman.md): oParty is
