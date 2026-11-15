@@ -5454,6 +5454,9 @@ fn set_game_mode_0x006414a0_turns_saving_off_for_a_no_saving_base_mode_at_once()
     assert_ne!(w.interface.game_mode, GameMode::Combat, "not taken yet");
     w.interface.set_game_mode(GameMode::Explore, false);
     assert!(!w.interface.saving_flag, "explore's request does not turn it back on");
+    w.interface.saving_flag = true;
+    w.interface.set_game_mode(GameMode::Dead, false);
+    assert!(!w.interface.saving_flag, "dead's byte is set too");
 }
 
 /// `SetGameMode(-1, ...)` (0x006414A0): straight to the base slot's store (`JZ` at 0x006414CF), its force word with it
