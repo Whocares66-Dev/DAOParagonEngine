@@ -247,4 +247,168 @@ mod tests {
         run(&mut ecs, STEP / 2.0, 1);
         assert_eq!(ecs.get::<Landed>(arrow).unwrap().ceasing, Some(ALPHA_FADE));
     }
+
+    /// A projectile whose cessation of `length` has begun, with AlphaFade or not, and an effect on its model at full
+    /// opacity, its own entity (so the projectile's removal leaves it to read).
+    fn ceasing(ecs: &mut World, length: f32, alpha_fade: bool) -> (Entity, Entity) {
+        let arrow = ecs
+            .spawn(Landed {
+                timeout: 0.0,
+                alpha_fade,
+                t: 0.0,
+                ceasing: Some(length),
+            })
+            .id();
+        let root = ecs.spawn_empty().id();
+        let effect = ecs
+            .spawn(VisualEffect {
+                asset: std::sync::Arc::new(crate::render::vfx::asset::EffectAsset {
+                    row: daolib_sys::EffectRow::default(),
+                    tint: None,
+                    effect: daolib_sys::Effect::default(),
+                    emitters: Vec::new(),
+                    phases: [None, None, None, None],
+                    materials: Vec::new(),
+                    splat_materials: Vec::new(),
+                    meshes: Vec::new(),
+                }),
+                phase: CESSATION,
+                presimulate: 0.0,
+                time: 0.0,
+                weight: 1.0,
+                leaving: None,
+                bound: Vec::new(),
+                followed: Vec::new(),
+                stop_after: None,
+                removed: false,
+                remote_attached: false,
+                remote_removed: false,
+                key: None,
+                held: false,
+                hold: false,
+                stopping: true,
+                nodes: Vec::new(),
+                extra_nodes: Vec::new(),
+                rest: Vec::new(),
+                root,
+                emitters: Vec::new(),
+                step: 0.0,
+                owner: arrow,
+                objects: Default::default(),
+                scale: 1.0,
+                opacity: 1.0,
+                cut_away: false,
+                lights: Vec::new(),
+                vfx_meshes: Vec::new(),
+                shapes: Vec::new(),
+                bones: Vec::new(),
+                anchor: None,
+                remote: None,
+            })
+            .id();
+        (arrow, effect)
+    }
+
+    fn opacity(ecs: &World, effect: Entity) -> f32 {
+        ecs.get::<VisualEffect>(effect).expect("the effect").opacity
+    }
+
+    /// `CProjectile::UpdateCessation` (0x007E6CB0) adds the frame's step to the cessation's timer (0x007E6CB7..
+    /// 0x007E6CC9); a step of 0 moves neither the timer, the fade nor the end.
+    #[test]
+    fn update_cessation_adds_the_step_and_a_zero_step_holds_it() {
+        let mut ecs = world();
+        let (arrow, effect) = ceasing(&mut ecs, 1.0, true);
+        run(&mut ecs, STEP, 13);
+        let alpha = opacity(&ecs, effect);
+        assert_eq!(ecs.get::<Landed>(arrow).unwrap().t, 13.0 * STEP);
+        run(&mut ecs, 0.0, 100);
+        assert_eq!(ecs.get::<Landed>(arrow).unwrap().t, 13.0 * STEP);
+        assert_eq!(opacity(&ecs, effect), alpha);
+    }
+
+    /// Without AlphaFade (the row's byte +0x3B 0, `JZ` at 0x007E6CD8) the model's alpha is never set, to the last frame.
+    #[test]
+    fn update_cessation_without_alpha_fade_sets_no_alpha() {
+        let mut ecs = world();
+        let (arrow, effect) = ceasing(&mut ecs, 1.0, false);
+        run(&mut ecs, STEP, 15);
+        assert_eq!(ecs.get::<Landed>(arrow).unwrap().alpha(), None);
+        assert_eq!(opacity(&ecs, effect), 1.0);
+        run(&mut ecs, STEP, 1);
+        assert!(ecs.get_entity(arrow).is_err());
+        assert_eq!(opacity(&ecs, effect), 1.0);
+    }
+
+    /// With AlphaFade no alpha is set while more than 0.75 s is left (the double at 0x00AF7EE8, `FCOMP`/`JP` at
+    /// 0x007E6CE6), and one is from exactly 0.75 s left.
+    #[test]
+    fn update_cessation_fades_from_the_last_three_quarters_of_a_second() {
+        let mut ecs = world();
+        let (arrow, effect) = ceasing(&mut ecs, 2.0, true);
+        run(&mut ecs, STEP, 19);
+        assert_eq!(ecs.get::<Landed>(arrow).unwrap().alpha(), None);
+        assert_eq!(opacity(&ecs, effect), 1.0);
+        run(&mut ecs, STEP, 1);
+        assert_eq!(2.0 - ecs.get::<Landed>(arrow).unwrap().t, ALPHA_FADE);
+        assert!(ecs.get::<Landed>(arrow).unwrap().alpha().is_some());
+    }
+
+    /// The alpha is (length - min(timer, length)) / length (0x007E6CF3..0x007E6D35): the time left over the whole
+    /// cessation, not over the 0.75 s, and 0 once the timer reaches or passes the length.
+    #[test]
+    fn update_cessation_alpha_is_the_time_left_over_the_whole_length() {
+        let at = |t: f32| {
+            Landed {
+                timeout: 0.0,
+                alpha_fade: true,
+                t,
+                ceasing: Some(2.0),
+            }
+            .alpha()
+        };
+        assert_eq!(at(1.25), Some(0.375));
+        assert_eq!(at(1.5), Some(0.25));
+        assert_eq!(at(2.0), Some(0.0));
+        assert_eq!(at(3.0), Some(0.0));
+    }
+
+    /// The alpha goes to the projectile's model (its slot +0x60's object, that one's slot +0x20, 0x007E6D1A..0x007E6D52):
+    /// every effect the projectile owns, none of another's.
+    #[test]
+    fn update_cessation_sets_the_alpha_on_the_projectiles_model() {
+        let mut ecs = world();
+        let (_, effect) = ceasing(&mut ecs, 2.0, true);
+        let (_, other) = ceasing(&mut ecs, 4.0, true);
+        run(&mut ecs, STEP, 20);
+        assert_eq!(opacity(&ecs, effect), 0.375);
+        assert_eq!(opacity(&ecs, other), 1.0);
+    }
+
+    /// Once the timer reaches the length, or passes it, the state becomes 2 (0x444, 0x007E6D54..0x007E6D69) and the
+    /// projectile is removed; before, it stays.
+    #[test]
+    fn update_cessation_ends_the_projectile_at_or_past_its_length() {
+        let mut ecs = world();
+        let (exact, _) = ceasing(&mut ecs, 1.0, false);
+        let (past, _) = ceasing(&mut ecs, 1.0 - STEP / 2.0, false);
+        run(&mut ecs, STEP, 15);
+        assert!(ecs.get_entity(exact).is_ok());
+        assert!(ecs.get_entity(past).is_ok());
+        run(&mut ecs, STEP, 1);
+        assert!(ecs.get_entity(exact).is_err());
+        assert!(ecs.get_entity(past).is_err());
+    }
+
+    /// The alpha is set before the end's test: on the frame an AlphaFade projectile's cessation ends its model is at 0.
+    #[test]
+    fn update_cessation_sets_alpha_zero_on_the_frame_it_ends() {
+        let mut ecs = world();
+        let (arrow, effect) = ceasing(&mut ecs, 1.0, true);
+        run(&mut ecs, STEP, 15);
+        assert_eq!(opacity(&ecs, effect), 1.0 / 16.0);
+        run(&mut ecs, STEP, 1);
+        assert!(ecs.get_entity(arrow).is_err());
+        assert_eq!(opacity(&ecs, effect), 0.0);
+    }
 }
