@@ -5339,6 +5339,38 @@ mod tests {
         );
     }
 
+    /// GetObjectByTag 0x006597E0 pops the tag first (StackPopString 0x00659831), then nNth (StackPopInteger 0x00659859); a
+    /// value of the wrong type at either fails the script (-639, 0x00659847).
+    #[test]
+    fn get_object_by_tag_0x006597e0_pops_the_tag_then_nth_each_typed() {
+        let (mut world, area) = area_world();
+        let o = world.add(ObjectType::Placeable, "urn", "", area, Vec3::ZERO);
+        let run = |world: &mut World, first: Value, second: Value| {
+            let script = Arc::new(Script::assemble(
+                "test",
+                vec![
+                    Op::Const(second),
+                    Op::Const(first),
+                    Op::Action {
+                        command: GET_OBJECT_BY_TAG,
+                        args: 2,
+                    },
+                    Op::Retn,
+                ],
+            ));
+            let mut machine = Machine::default();
+            machine.caller = area;
+            machine
+                .run(&script, &mut Functions::new(world))
+                .map(|_| machine.stack().to_vec())
+        };
+        let tag = || Value::String("urn".into());
+        assert_eq!(run(&mut world, tag(), Value::Int(0)).unwrap(), [Value::Object(o)]);
+        assert!(run(&mut world, Value::Int(0), tag()).is_err());
+        assert!(run(&mut world, tag(), Value::Float(0.0)).is_err());
+        assert!(run(&mut world, Value::Object(o), Value::Int(0)).is_err());
+    }
+
     /// GetObjectByTag's scope: the current area list's areas and their objects, the party pool
     /// wherever it is with what it holds, and the module; another list's objects not.
     #[test]
