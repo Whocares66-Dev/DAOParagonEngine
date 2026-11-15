@@ -840,6 +840,9 @@ impl Camera {
         if keep && self.pitch_kept.is_none() {
             self.pitch_kept = Some((f64::from(self.pitch) * DEGREES_PER_RADIAN) as f32);
         }
+        // `UpdatePitch` is the switch's own call (0x0076FCC2), before the base update's input: it reads the blocked flag
+        // (+0x9E) as the input's `OnZoomChanged` has not yet set it this frame.
+        let blocked = self.view_blocked;
         if let Some(pending) = self.zoom_pending {
             let (setting, still) = pending_zoom(self.setting, pending, dt);
             self.setting = setting;
@@ -854,7 +857,7 @@ impl Camera {
         // (`CameraRig::UpdateOrbit`, from `CameraRig::Update` 0x006C4C60 after the controller's).
         self.update_collision_mode();
         ease_zoom(&mut self.zoom, &mut self.zoom_speed, self.setting, dt);
-        self.update_pitch(was, dt);
+        self.update_pitch_blocked(was, blocked, dt);
     }
 
     /// The setting changed by `change`: `CameraControllerExplore::OnZoomChanged` (0x0076FAA0), then the base's (`ClampZoom`
@@ -1010,6 +1013,12 @@ impl Camera {
     /// that nothing writes; the 65505 that marks no kept pitch (0x0076F214), the `None` of [`Camera::pitch_kept`]; and
     /// the copies `SetPitch` and 0x0076F351 make for the orbit's behaviour, which reads the camera's own fields here.
     pub fn update_pitch(&mut self, was: f32, dt: f32) {
+        self.update_pitch_blocked(was, self.view_blocked, dt);
+    }
+
+    /// [`Camera::update_pitch`] with the blocked flag (+0x9E) as `UpdateViewSwitch` (0x0076FBF0) found it, ahead of the
+    /// frame's zoom input.
+    fn update_pitch_blocked(&mut self, was: f32, blocked: bool, dt: f32) {
         if was >= CLOSE_VIEW_ZOOM {
             return;
         }
@@ -1023,7 +1032,7 @@ impl Camera {
                 self.far_pitch = self.pitch;
             }
             None => {
-                let goal = if self.view_blocked { TACTICAL_PITCH } else { RESET_PITCH };
+                let goal = if blocked { TACTICAL_PITCH } else { RESET_PITCH };
                 let gap = (goal - self.close_pitch).abs();
                 self.close_pitch = if gap >= CLOSE_PITCH_EPSILON {
                     self.close_pitch + (gap / CLOSE_PITCH_EASE * dt).min(gap) * (goal - self.close_pitch).signum()
@@ -2821,6 +2830,119 @@ mod tests {
         assert_eq!(view_switch(0.2, 0.8, true), (0.8, true, false));
         assert_eq!(view_switch(0.49, 0.8, false), (0.8, true, false));
         assert_eq!(view_switch(0.5, 0.8, true), (0.8, false, false));
+    }
+
+    /// `UpdateViewSwitch` (0x0076FC13, 0x0076FC5C, 0x0076FCA1): the eased zoom at or over `CLOSE_VIEW_ZOOM` leaves the
+    /// setting as it is and clears the view flag, whatever the flag and the setting were.
+    #[test]
+    fn update_view_switch_at_or_over_the_line_leaves_the_setting_and_clears_the_flag() {
+        for (zc, setting, flag) in [(CLOSE_VIEW_ZOOM, -1.0, true), (0.7, 0.2, false), (1.0, -0.5, true)] {
+            assert_eq!(
+                view_switch(zc, setting, flag),
+                (setting, false, false),
+                "{zc} {setting} {flag}"
+            );
+        }
+    }
+
+    /// `UpdateViewSwitch` (0x0076FC50-0x0076FC8F): under the line, the setting under it too and the flag clear, the setting
+    /// snaps to the tactical end -1 (+0x64), the flag is set and the pitch is to be kept.
+    #[test]
+    fn update_view_switch_going_out_snaps_the_setting_to_the_tactical_end() {
+        for setting in [0.49, 0.0, -0.9] {
+            assert_eq!(view_switch(0.3, setting, false), (-1.0, true, true), "{setting}");
+        }
+    }
+
+    /// `UpdateViewSwitch` (0x0076FC2B-0x0076FC4A): on the snap the rig's pitch is kept as degrees by the double at
+    /// 0x00AF0E50 when none is kept (65505); a kept pitch is not overwritten.
+    #[test]
+    fn update_view_switch_keeps_the_pitch_in_degrees_only_once() {
+        let mut cam = Camera {
+            zoom: 0.4,
+            setting: 0.3,
+            tactical_view: false,
+            pitch: 1.0,
+            pitch_kept: None,
+            ..Camera::default()
+        };
+        cam.zoom_frame(NO_INPUT, None, 0.0);
+        assert_eq!(cam.setting, -1.0);
+        assert_eq!(cam.pitch_kept, Some((1.0 * DEGREES_PER_RADIAN) as f32));
+
+        let mut cam = Camera {
+            zoom: 0.4,
+            setting: 0.3,
+            tactical_view: false,
+            pitch: 1.0,
+            pitch_kept: Some(30.0),
+            ..Camera::default()
+        };
+        cam.zoom_frame(NO_INPUT, None, 0.0);
+        assert_eq!(cam.pitch_kept, Some(30.0));
+    }
+
+    /// `UpdateViewSwitch` (0x0076FC5E-0x0076FC8F): under the line with the flag set and the setting above -1, the setting
+    /// comes up to at least `CLOSE_VIEW_ZOOM`, a higher one kept; no pitch is kept.
+    #[test]
+    fn update_view_switch_coming_in_raises_the_setting_to_the_line() {
+        assert_eq!(view_switch(0.0, -0.5, true), (CLOSE_VIEW_ZOOM, true, false));
+        assert_eq!(view_switch(0.0, 0.2, true), (CLOSE_VIEW_ZOOM, true, false));
+        assert_eq!(view_switch(0.0, 0.9, true), (0.9, true, false));
+    }
+
+    /// `UpdateViewSwitch`: under the line with the flag set and the setting at -1, or the flag clear and the setting at or
+    /// over the line, the setting is left as it is and the flag set.
+    #[test]
+    fn update_view_switch_under_the_line_otherwise_leaves_the_setting() {
+        assert_eq!(view_switch(0.0, -1.0, true), (-1.0, true, false));
+        assert_eq!(view_switch(0.0, CLOSE_VIEW_ZOOM, false), (CLOSE_VIEW_ZOOM, true, false));
+        assert_eq!(view_switch(0.0, 0.8, false), (0.8, true, false));
+    }
+
+    /// `UpdateViewSwitch` (0x0076FC98-0x0076FCB5): the flag is whether the eased zoom is under the line, and
+    /// `SetPitchLockForView` copies it into the mouse's pitch lock.
+    #[test]
+    fn update_view_switch_locks_the_pitch_by_the_flag() {
+        let mut cam = Camera {
+            zoom: 0.9,
+            setting: 0.9,
+            tactical_view: true,
+            pitch_lock: true,
+            ..Camera::default()
+        };
+        cam.zoom_frame(NO_INPUT, None, 0.0);
+        assert_eq!((cam.tactical_view, cam.pitch_lock), (false, false));
+
+        let mut cam = Camera {
+            zoom: -1.0,
+            setting: -1.0,
+            tactical_view: true,
+            pitch_lock: false,
+            pitch_kept: None,
+            ..Camera::default()
+        };
+        cam.zoom_frame(NO_INPUT, None, 0.0);
+        assert_eq!((cam.tactical_view, cam.pitch_lock), (true, true));
+    }
+
+    /// `UpdateViewSwitch` calls `UpdatePitch` (0x0076FCC2) before the base update's zoom input: the frame whose input
+    /// blocks the tactical view (`OnZoomChanged` setting +0x9E) still eases the close pitch toward `RESET_PITCH`; the next
+    /// frame, reading the flag set, eases it toward `TACTICAL_PITCH`.
+    #[test]
+    fn update_view_switch_steps_the_pitch_before_the_input_blocks_the_view() {
+        let mut cam = Camera {
+            close_pitch: 60.0,
+            pitch_kept: None,
+            zoom_blocked: true,
+            ..tactical_zoom()
+        };
+        cam.zoom_frame(NO_INPUT, None, 1.0 / 60.0);
+        assert!(cam.view_blocked);
+        let first = cam.close_pitch;
+        assert!(first > 60.0 && first < RESET_PITCH, "{first}");
+        cam.zoom_frame(NO_INPUT, None, 1.0 / 60.0);
+        assert!(cam.close_pitch < first, "{}", cam.close_pitch);
     }
 
     /// The base update's pending zoom (0x007EEB70): the way is asked afresh each frame and it ends only past an end of the
