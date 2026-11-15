@@ -821,14 +821,20 @@ impl Functions<'_> {
     /// The weapon condition of a creature's hands (`0x0071A0C0`, lib-agent-2-scalepass.md), by
     /// bitm_base's Type of the main and the off hand: a ranged weapon (6) or a staff (5) in the
     /// main hand 16; a melee weapon (2) alone 4 where two-handed (EquippableSlots 1), else 1; with
-    /// a shield (3) 2; with a melee weapon 8, dual weapons; anything else 0xFF, none.
+    /// a shield (3) 2; with a melee weapon 8, dual weapons; anything else 0xFF, none. An empty hand's Type is 0
+    /// (`CCCreatureStats::GetWeaponStyleCondition` starts both at 0, EDI and EBP at 0x0071A0C8, and asks
+    /// `GetBaseItemType` 0x00752C70 only of an item found), so an off-hand item of Type 0 counts as no off hand. Only a
+    /// creature's stats ask: with no creature behind them (stats+0x5C, `JZ` at 0x0071A0D3) it is 0xFF.
     pub(crate) fn weapon_condition(&self, creature: u32) -> i32 {
-        match self.hands(creature) {
-            (Some((5 | 6, _)), _) => 16,
-            (Some((2, true)), None) => 4,
-            (Some((2, false)), None) => 1,
-            (Some((2, _)), Some((3, _))) => 2,
-            (Some((2, _)), Some((2, _))) => 8,
+        if !self.world.get(creature).is_some_and(|o| o.kind == ObjectType::Creature) {
+            return NO_CONDITION;
+        }
+        match crate::items::hand_types(self.world, self.data, creature) {
+            (5 | 6, _, _) => 16,
+            (2, 0, true) => 4,
+            (2, 0, false) => 1,
+            (2, 3, _) => 2,
+            (2, 2, _) => 8,
             _ => NO_CONDITION,
         }
     }
@@ -2999,6 +3005,132 @@ mod tests {
         /// Fixture: an attribute of the table (Type ATTRIBUTE).
         const ATTRIBUTE: i32 = 15;
         assert_eq!(crate::saved_current(&w, o, ATTRIBUTE), None);
+    }
+
+    /// bitm_base for the weapon condition: base item 1 a bow (Type 6), 2 a staff (5), 3 a one-handed sword (2,
+    /// EquippableSlots 3), 4 a two-handed sword (2, EquippableSlots 1), 5 a shield (3), 6 an item of Type 0, 7 one of Type 4.
+    struct Hands;
+
+    impl crate::world::game::Data for Hands {
+        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+            if table != crate::items::BITM_BASE {
+                return None;
+            }
+            match (column, row) {
+                ("Type", 1) => Some(6),
+                ("Type", 2) => Some(5),
+                ("Type", 3 | 4) => Some(2),
+                ("Type", 5) => Some(3),
+                ("Type", 6) => Some(0),
+                ("Type", 7) => Some(4),
+                ("EquippableSlots", 3) => Some(3),
+                ("EquippableSlots", 4) => Some(1),
+                ("EquippableSlots", 5) => Some(2),
+                _ => None,
+            }
+        }
+    }
+
+    /// An item of base item `base`.
+    fn hand_item(w: &mut World, base: i32) -> u32 {
+        let i = w.add(ObjectType::Item, "i", "i", w.module(), Vec3::ZERO);
+        w.get_mut(i).unwrap().item = Some(crate::items::ItemData::of(&crate::items::ItemTemplate {
+            base_item: base,
+            stack: 1,
+            ..Default::default()
+        }));
+        i
+    }
+
+    /// The weapon condition of a creature holding base items `main` and `off` (0 an empty hand) in its active set.
+    fn condition_of(main: i32, off: i32) -> i32 {
+        let mut w = World::default();
+        let c = creature(&mut w);
+        for (slot, base) in [(crate::items::SLOT_MAIN, main), (crate::items::SLOT_OFFHAND, off)] {
+            if base != 0 {
+                let i = hand_item(&mut w, base);
+                w.get_mut(c).unwrap().equipped.insert(slot, i);
+            }
+        }
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&Hands);
+        f.weapon_condition(c)
+    }
+
+    /// `GetWeaponStyleCondition` (0x0071A0C0): a main hand of Type 6 or 5 is 16 whatever the off hand holds
+    /// (0x0071A133-0x0071A13B).
+    #[test]
+    fn get_weapon_style_condition_0x0071a0c0_of_a_ranged_weapon_or_staff_is_16() {
+        for main in [1, 2] {
+            for off in [0, 3, 5, 7] {
+                assert_eq!(condition_of(main, off), 16, "main {main}, off {off}");
+            }
+        }
+    }
+
+    /// `GetWeaponStyleCondition` (0x0071A0C0): a melee main hand alone is 4 two-handed (`IsTwoHanded` 0x00A664C0), else 1
+    /// (0x0071A142-0x0071A15C).
+    #[test]
+    fn get_weapon_style_condition_0x0071a0c0_of_a_melee_weapon_alone_is_4_two_handed_else_1() {
+        assert_eq!(condition_of(4, 0), 4);
+        assert_eq!(condition_of(3, 0), 1);
+    }
+
+    /// `GetWeaponStyleCondition` (0x0071A0C0): both types start at 0 (0x0071A0C8, 0x0071A0CA), so an off-hand item of Type 0
+    /// is no off hand.
+    #[test]
+    fn get_weapon_style_condition_0x0071a0c0_counts_an_off_hand_of_type_0_as_empty() {
+        assert_eq!(condition_of(4, 6), 4);
+        assert_eq!(condition_of(3, 6), 1);
+    }
+
+    /// `GetWeaponStyleCondition` (0x0071A0C0): a melee main hand with a shield is 2 (0x0071A163), with a melee off hand 8
+    /// (0x0071A173), two-handed or not.
+    #[test]
+    fn get_weapon_style_condition_0x0071a0c0_of_a_shield_is_2_and_of_dual_weapons_8() {
+        assert_eq!(condition_of(3, 5), 2);
+        assert_eq!(condition_of(4, 5), 2);
+        assert_eq!(condition_of(3, 3), 8);
+        assert_eq!(condition_of(4, 4), 8);
+    }
+
+    /// `GetWeaponStyleCondition` (0x0071A0C0): everything else is 0xFF (0x0071A186): an empty main hand, a main hand of
+    /// another Type, a melee main hand with an off hand of another Type.
+    #[test]
+    fn get_weapon_style_condition_0x0071a0c0_of_anything_else_is_0xff() {
+        for (main, off) in [(0, 0), (0, 3), (0, 5), (5, 0), (7, 3), (6, 3), (3, 1), (3, 2), (3, 7)] {
+            assert_eq!(condition_of(main, off), NO_CONDITION, "main {main}, off {off}");
+        }
+    }
+
+    /// `GetWeaponStyleCondition` (0x0071A0C0) reads the hands through `GetHandItems` (0x006A2B40): the active set's slots 0
+    /// and 1. A bow in the inactive set does not count.
+    #[test]
+    fn get_weapon_style_condition_0x0071a0c0_reads_the_active_sets_hands() {
+        let mut w = World::default();
+        let c = creature(&mut w);
+        let sword = hand_item(&mut w, 3);
+        let bow = hand_item(&mut w, 1);
+        let o = w.get_mut(c).unwrap();
+        o.equipped.insert(crate::items::SLOT_MAIN, sword);
+        o.weapon_sets.insert((1, crate::items::SLOT_MAIN), bow);
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&Hands);
+        assert_eq!(f.weapon_condition(c), 1);
+    }
+
+    /// `GetWeaponStyleCondition` (0x0071A0C0): with no creature behind the stats (JZ at 0x0071A0D3) it is 0xFF, the
+    /// creature's hands unread: a placeable or no object.
+    #[test]
+    fn get_weapon_style_condition_0x0071a0c0_without_a_creature_is_0xff() {
+        let mut w = World::default();
+        let p = w.add(ObjectType::Placeable, "p", "p", w.module(), Vec3::ZERO);
+        let bow = hand_item(&mut w, 1);
+        w.get_mut(p).unwrap().equipped.insert(crate::items::SLOT_MAIN, bow);
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&Hands);
+        assert_eq!(f.weapon_condition(p), NO_CONDITION);
+        assert_eq!(f.weapon_condition(crate::vm::value::OBJECT_INVALID), NO_CONDITION);
     }
 }
 
