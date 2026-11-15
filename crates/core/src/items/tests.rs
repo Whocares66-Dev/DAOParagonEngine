@@ -3,16 +3,16 @@
 use crate::math::Vec3;
 use crate::vm::commands::{
     ADD_ITEM_PROPERTY, ADD_ITEM_SUB_ITEM, ADD_ITEM_VISUAL_EFFECT, COUNT_ITEMS_BY_TAG, CREATE_ITEM_ON_OBJECT,
-    DESTROY_OBJECT, EQUIP_ITEM, GET_CREATURE_MONEY, GET_ITEM_ABILITY_ID, GET_ITEM_ATTACK_RATING, GET_ITEM_EQUIP_SLOT,
-    GET_ITEM_HERALDRY, GET_ITEM_IN_EQUIP_SLOT, GET_ITEM_MATERIAL_TYPE, GET_ITEM_POSSESSED_BY, GET_ITEM_PROPERTIES,
-    GET_ITEM_PROPERTY_POWER, GET_ITEM_STACK_SIZE, GET_ITEM_STAT, GET_ITEM_VISUAL_EFFECTS_IDS, GET_ITEMS_IN_INVENTORY,
-    GET_MAX_INVENTORY_SIZE, GET_MAX_ITEM_STACK_SIZE, GET_WEAPON_ARMOR_PENETRATION, GET_WEAPON_ATTACK_RATING,
-    GET_WEAPON_BASE_DAMAGE, GET_WEAPON_STYLE, IS_ITEM_DROPPABLE, LOAD_ITEMS_FROM_TEMPLATE, MOVE_ALL_ITEMS, MOVE_ITEM,
-    REMOVE_ALL_ITEM_VISUAL_EFFECTS, REMOVE_ITEM, REMOVE_ITEM_PROPERTY, REMOVE_ITEM_SUB_ITEM, REMOVE_ITEM_VISUAL_EFFECT,
-    REMOVE_ITEMS_BY_TAG, RESTORE_FOLLOWER_INVENTORY, RESTORE_PARTY_INVENTORY, SCALE_EQUIPPED_ITEMS,
-    SET_APPEARANCE_TYPE, SET_CREATURE_GENDER, SET_CREATURE_MONEY, SET_CREATURE_RACIAL_TYPE, SET_FOLLOWER_STATE,
-    SET_ITEM_ABILITY_ID, SET_ITEM_HERALDRY, SET_ITEM_MATERIAL_TYPE, SET_ITEM_STACK_SIZE, SET_MAX_INVENTORY_SIZE,
-    STORE_FOLLOWER_INVENTORY, STORE_PARTY_INVENTORY, SWITCH_WEAPON_SET, UNEQUIP_ITEM,
+    DESTROY_OBJECT, EQUIP_ITEM, GET_BASE_ITEM_TYPE, GET_CREATURE_MONEY, GET_ITEM_ABILITY_ID, GET_ITEM_ATTACK_RATING,
+    GET_ITEM_EQUIP_SLOT, GET_ITEM_HERALDRY, GET_ITEM_IN_EQUIP_SLOT, GET_ITEM_MATERIAL_TYPE, GET_ITEM_POSSESSED_BY,
+    GET_ITEM_PROPERTIES, GET_ITEM_PROPERTY_POWER, GET_ITEM_STACK_SIZE, GET_ITEM_STAT, GET_ITEM_VISUAL_EFFECTS_IDS,
+    GET_ITEMS_IN_INVENTORY, GET_MAX_INVENTORY_SIZE, GET_MAX_ITEM_STACK_SIZE, GET_WEAPON_ARMOR_PENETRATION,
+    GET_WEAPON_ATTACK_RATING, GET_WEAPON_BASE_DAMAGE, GET_WEAPON_STYLE, IS_ITEM_DROPPABLE, LOAD_ITEMS_FROM_TEMPLATE,
+    MOVE_ALL_ITEMS, MOVE_ITEM, REMOVE_ALL_ITEM_VISUAL_EFFECTS, REMOVE_ITEM, REMOVE_ITEM_PROPERTY, REMOVE_ITEM_SUB_ITEM,
+    REMOVE_ITEM_VISUAL_EFFECT, REMOVE_ITEMS_BY_TAG, RESTORE_FOLLOWER_INVENTORY, RESTORE_PARTY_INVENTORY,
+    SCALE_EQUIPPED_ITEMS, SET_APPEARANCE_TYPE, SET_CREATURE_GENDER, SET_CREATURE_MONEY, SET_CREATURE_RACIAL_TYPE,
+    SET_FOLLOWER_STATE, SET_ITEM_ABILITY_ID, SET_ITEM_HERALDRY, SET_ITEM_MATERIAL_TYPE, SET_ITEM_STACK_SIZE,
+    SET_MAX_INVENTORY_SIZE, STORE_FOLLOWER_INVENTORY, STORE_PARTY_INVENTORY, SWITCH_WEAPON_SET, UNEQUIP_ITEM,
 };
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -9956,6 +9956,64 @@ fn get_item_possessed_by_0x0065cba0_walks_a_placeables_and_a_stores_list_as_it_i
         assert_eq!(find(&mut w, "coin"), [O(copper)], "{kind:?}");
         assert_eq!(find(&mut w, "X"), [O(OBJECT_INVALID)], "{kind:?}");
     }
+}
+
+/// GetBaseItemType (0x0065E2C0) pops the item alone (StackPopObject at 0x0065E2D7) and pushes one int: what lies under
+/// the item stays on the stack, under the base item.
+#[test]
+fn get_base_item_type_0x0065e2c0_pops_one_object_and_pushes_one_int() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let item = made(&mut w, 2);
+    let script = Arc::new(Script::assemble(
+        "test",
+        vec![
+            Op::Const(I(7)),
+            Op::Const(O(item)),
+            Op::Action {
+                command: GET_BASE_ITEM_TYPE,
+                args: 1,
+            },
+            Op::Retn,
+        ],
+    ));
+    let mut machine = Machine::default();
+    machine.caller = c;
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    machine.run(&script, &mut f).unwrap();
+    assert_eq!(machine.stack(), [I(7), I(2)]);
+}
+
+/// GetBaseItemType pushes the item's base item (the word at +0x464, MOVZX at 0x0065E2FE): the row its template gave it,
+/// whatever the row (one bitm_base lacks too).
+#[test]
+fn get_base_item_type_0x0065e2c0_pushes_the_items_base_item() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let c = creature(&mut w);
+    for base in [1, 2, 27, 310, 0] {
+        let item = made(&mut w, base);
+        assert_eq!(call(&mut w, &data, c, GET_BASE_ITEM_TYPE, &[O(item)]), [I(base)]);
+    }
+    // An item made from a template on the creature: its template's.
+    let boots = give(&mut w, &data, c, "boots.uti");
+    let want = w.get(boots).unwrap().item.as_ref().unwrap().base_item;
+    assert_eq!(call(&mut w, &data, c, GET_BASE_ITEM_TYPE, &[O(boots)]), [I(want)]);
+}
+
+/// An object that is no item (GetItemById 0x005D5870 null, JZ at 0x0065E2FC): 0 (ESI cleared at 0x0065E2D5), for a
+/// creature, a placeable and an id no object has.
+#[test]
+fn get_base_item_type_0x0065e2c0_pushes_0_for_an_object_that_is_no_item() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let p = placeable(&mut w);
+    assert_eq!(call(&mut w, &data, c, GET_BASE_ITEM_TYPE, &[O(c)]), [I(0)]);
+    assert_eq!(call(&mut w, &data, c, GET_BASE_ITEM_TYPE, &[O(p)]), [I(0)]);
+    assert_eq!(call(&mut w, &data, c, GET_BASE_ITEM_TYPE, &[O(OBJECT_INVALID)]), [I(0)]);
 }
 
 /// Fixture: the base item row GetItemAttackRating's tests give their item.
