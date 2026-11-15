@@ -4680,6 +4680,31 @@ fn applying_all_effects_leaves_an_invalid_effect_as_it_is() {
     assert_eq!(f.world.get(keeper).unwrap().effects, vec![stale]);
 }
 
+/// `EffectsManager::ApplyAllEffects` (0x007A1650) walks with an empty matcher (0x007A16A2) and `ApplyEffect` as the callback
+/// (PUSH 0x7A0E30 at 0x007A1699): every listed effect is applied once, in the list's order. With the events on, each scripted
+/// effect's APPLY_EFFECT is raised once, the list's first effect first whatever its id.
+#[test]
+fn apply_all_effects_0x007a1650_applies_every_listed_effect_once_in_order() {
+    let mut world = World::default();
+    let c = creature(&mut world, "keeper");
+    world.get_mut(c).unwrap().effects = vec![
+        held(1014, DURATION_PERMANENT, 0, c, 7),
+        held(1015, DURATION_PERMANENT, 0, c, 3),
+    ];
+    let log = apply_all_logged(&mut world, c, true);
+    // The handler prints five lines an event: the event's type, the effect's type, its integer 0, its id, the holder's has-effects.
+    let raised: Vec<[&str; 3]> = log
+        .chunks(5)
+        .map(|l| [l[0].as_str(), l[1].as_str(), l[3].as_str()])
+        .collect();
+    let apply = EVENT_APPLY.to_string();
+    assert_eq!(
+        raised,
+        [[apply.as_str(), "1014", "7"], [apply.as_str(), "1015", "3"]],
+        "{log:?}"
+    );
+}
+
 /// `EffectsManager::ApplyAllEffects` (0x007A1650): `ApplyEffect` answers 0 or 3 for a listed effect, never the drop (1), so
 /// the walk (0x0079F5D0) takes none off: a scripted effect, a native one (alpha) and a visual effect all stay listed, in order.
 #[test]
