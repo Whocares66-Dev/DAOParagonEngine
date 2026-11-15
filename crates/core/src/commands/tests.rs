@@ -3328,3 +3328,51 @@ fn command_jump_to_location_0x00670010_writes_nothing_else() {
     assert!((1..jump.flags.len()).all(|i| !jump.flag(i)));
     assert!(jump.to_saved().data.ints.is_empty());
 }
+
+/// Runs VECTOR (`ScriptCommand::VECTOR` 0x0064F0A0) over `cells` (the last on top) with its three arguments.
+fn run_vector(cells: Vec<Value>) -> (Result<(), String>, Vec<Value>) {
+    let mut w = World::default();
+    let mut ops: Vec<crate::Op> = cells.into_iter().map(crate::Op::Const).collect();
+    ops.push(crate::Op::Action {
+        command: crate::vm::commands::VECTOR,
+        args: 3,
+    });
+    ops.push(crate::Op::Retn);
+    let script = std::sync::Arc::new(crate::Script::assemble("test", ops));
+    let mut machine = Machine::default();
+    let result = machine
+        .run(&script, &mut Functions::new(&mut w))
+        .map_err(|e| e.to_string());
+    (result, machine.stack().to_vec())
+}
+
+/// VECTOR (0x0064F0A0): the first float popped (the script's first argument, 0x0064F0C0) is x, the second (0x0064F0DF) y,
+/// the third (0x0064F0F3) z, and (x, y, z) is pushed unchanged (StackPushVector 0x0064F106), x deepest, z on top.
+#[test]
+fn vector_0x0064f0a0_pushes_its_three_floats_as_x_y_z() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let got = call(&mut w, c, crate::vm::commands::VECTOR, &[F(1.5), F(-2.25), F(1e7)]);
+    assert_eq!(got, [F(1.5), F(-2.25), F(1e7)]);
+    // The cell below the three is left as it is.
+    let (result, stack) = run_vector(vec![I(9), F(3.0), F(2.0), F(1.0)]);
+    result.unwrap();
+    assert_eq!(stack, [I(9), F(1.0), F(2.0), F(3.0)]);
+}
+
+/// VECTOR (0x0064F0A0): a pop that fails, on a cell that is not a float or an empty stack, fails the command (-0x27F,
+/// 0x0064F0C9) and no vector is pushed.
+#[test]
+fn vector_0x0064f0a0_fails_on_a_pop_that_fails_and_pushes_nothing() {
+    for bad in 0..3 {
+        // x on top: cells[2] is x, cells[1] y, cells[0] z.
+        let mut cells = vec![F(3.0), F(2.0), F(1.0)];
+        cells[2 - bad] = I(7);
+        let (result, stack) = run_vector(cells);
+        assert!(result.is_err(), "argument {bad} not a float");
+        assert!(stack.len() < 3, "no vector pushed: {stack:?}");
+    }
+    let (result, stack) = run_vector(vec![F(2.0), F(1.0)]);
+    assert!(result.is_err(), "the stack runs dry at z");
+    assert!(stack.is_empty());
+}
