@@ -456,6 +456,7 @@ impl Plugin for GuiPlugin {
                     scene_events,
                     (book_scene, book_blur).chain(),
                     screen_pause,
+                    explore_select_default,
                     saving_scene,
                     quit_asked,
                     front_end,
@@ -5076,7 +5077,6 @@ fn screen_pause(
         // creature.
         {
             let mut t = tree.0.lock().unwrap();
-            let follower = t.gui_follower.take();
             // With none asked for, the controlled creature unless it is a summon (0x0060C906: `GetSummonEffectObject`).
             let controlled = paragon_core::controlled(&world.0);
             let redirect = world.0.get(controlled).and_then(|o| {
@@ -5087,7 +5087,7 @@ fn screen_pause(
                     world.0.interface.game_mode == GameMode::Gui,
                 )
             });
-            t.set_selected_char(follower.or(redirect));
+            t.select_default_character(redirect);
         }
         if !time.is_paused() {
             time.pause();
@@ -5108,6 +5108,17 @@ fn screen_pause(
         } else {
             *ours = false;
         }
+    }
+}
+
+/// `GameModeExplore::Enter` (0x0070E820, the combat mode's enter too) has the GUI system select its default character
+/// (0x0070E959, [`Tree::select_default_character`]): a follower the screens' arrows
+/// left selected goes back to the controlled creature. Not in the GUI mode, so no summon's redirect (0x0060C8FF).
+fn explore_select_default(tree: Res<SharedTree>, world: Res<ScriptWorld>, mut mode: Local<GameMode>) {
+    let now = world.0.interface.game_mode;
+    let left = std::mem::replace(&mut *mode, now);
+    if left != now && now.is_explore_or_combat() {
+        tree.0.lock().unwrap().select_default_character(None);
     }
 }
 
@@ -5751,6 +5762,30 @@ fn specialisation_open(w: &paragon_core::World, data: &crate::scripting::install
 mod tests {
     use super::*;
     use paragon_core::gui_tree::Hud;
+
+    /// `GameModeExplore::Enter` (0x0070E820) calls `SelectDefaultCharacter` (0x0060C890, at 0x0070E959): entering explore
+    /// from a screen, or combat from explore, puts the screens' creature back on the controlled one.
+    #[test]
+    fn game_mode_explore_enter_0x0070e820_selects_the_default_character() {
+        let mut app = App::new();
+        let mut world = paragon_core::World::default();
+        world.interface.game_mode = GameMode::Gui;
+        app.insert_resource(ScriptWorld(world))
+            .init_resource::<SharedTree>()
+            .add_systems(Update, explore_select_default);
+        app.update();
+        let tree = app.world().resource::<SharedTree>().clone();
+        tree.0.lock().unwrap().set_selected_char(Some(2));
+        app.update();
+        assert_eq!(tree.0.lock().unwrap().selected_char, Some(2), "still in the GUI mode");
+        app.world_mut().resource_mut::<ScriptWorld>().0.interface.game_mode = GameMode::Explore;
+        app.update();
+        assert_eq!(tree.0.lock().unwrap().selected_char, None);
+        tree.0.lock().unwrap().set_selected_char(Some(2));
+        app.world_mut().resource_mut::<ScriptWorld>().0.interface.game_mode = GameMode::Combat;
+        app.update();
+        assert_eq!(tree.0.lock().unwrap().selected_char, None);
+    }
 
     /// `GuiExternal::SendMessage` 0x0051C800 sends the message it builds inside the call (`Messages::Send` 0x004D20C0 at
     /// 0x0051C85D, before the RET): the send has run, once, with the message's text, when the call answers.

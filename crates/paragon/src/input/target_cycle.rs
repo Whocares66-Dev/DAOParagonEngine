@@ -276,6 +276,30 @@ pub fn perform_actions(
 mod tests {
     use super::*;
 
+    /// `GameModeExplore::Enter` (0x0070E820, 0x0070E92F: `MOV [ESI+0xBC], -1`) forgets the pending target, the combat mode's
+    /// enter too (it runs the explore mode's).
+    #[test]
+    fn game_mode_explore_enter_0x0070e820_forgets_the_pending_target() {
+        let mut app = App::new();
+        app.insert_resource(ScriptWorld(paragon_core::World::default()))
+            .insert_resource(PendingTarget(Some(5)))
+            .add_systems(Update, track_pending_target);
+        app.world_mut().resource_mut::<ScriptWorld>().0.interface.game_mode = paragon_core::GameMode::Dialog;
+        app.update();
+        assert_eq!(
+            app.world().resource::<PendingTarget>().0,
+            Some(5),
+            "not in explore: kept"
+        );
+        app.world_mut().resource_mut::<ScriptWorld>().0.interface.game_mode = paragon_core::GameMode::Explore;
+        app.update();
+        assert_eq!(app.world().resource::<PendingTarget>().0, None);
+        app.world_mut().resource_mut::<PendingTarget>().0 = Some(5);
+        app.world_mut().resource_mut::<ScriptWorld>().0.interface.game_mode = paragon_core::GameMode::Combat;
+        app.update();
+        assert_eq!(app.world().resource::<PendingTarget>().0, None);
+    }
+
     /// `World::ObjectScreenX` (0x007C4EB0) keeps the projection's own x for a place behind the camera (the in-front flag
     /// is never read, 0x007C4F1F): the shared projection answers it, where Bevy's viewport projection refused it.
     #[test]

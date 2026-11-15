@@ -20,7 +20,9 @@ use crate::scripting::ScriptWorld;
 use bevy::prelude::*;
 use paragon_core::GameMode;
 use paragon_core::input::contexts::ContextCommand;
-use paragon_core::input::contexts::{POST_CUTSCENE_FILTER_SECONDS, apply, mode_group, training_group};
+use paragon_core::input::contexts::{
+    POST_CUTSCENE_FILTER_SECONDS, apply, explore_enter_clears_cursor, mode_group, training_group,
+};
 use paragon_core::input::modes::Slot;
 use paragon_core::input::tables::Group;
 use paragon_core::mode_effects::{enter_clears_pull_in, loading_enter_retargets_camera};
@@ -65,6 +67,7 @@ pub fn game_mode(
     mut modes: ResMut<InputModes>,
     mut camera: MessageWriter<crate::camera::CameraTarget>,
     mut clip: ResMut<crate::camera::projection::SceneClip>,
+    mut orbit: ResMut<Orbit>,
 ) {
     let w = &world.0;
     let mode = w.interface.game_mode;
@@ -117,6 +120,11 @@ pub fn game_mode(
             }
             if context.filter_left > 0.0 {
                 modes.push(Group::PostCutsceneInputFilter); // CALL Push 0x00890D40 at 0x0070E9B4
+            }
+            // Entered from any other mode, the pre-move byte is cleared (0x0070E943). The look target it forgets there
+            // (0x0070E93E) is already gone: leaving explore or combat cleared it (creature/lookat.rs, `controlled_look`).
+            if explore_enter_clears_cursor(previous.unwrap_or(GameMode::Invalid)) {
+                orbit.disarm();
             }
         }
         // Explore's Enter pushes it while the mode is set (`Push` 0x00890D40 at 0x00692FBE).
@@ -270,4 +278,83 @@ pub fn cursor(
         orbit.disarm();
     }
     modes.activate(Slot::Cursor, group);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Fixture: a training session's number.
+    const SESSION: i32 = 3;
+
+    /// The mode's group system alone, the frame's delta 0, the world in `mode`.
+    fn app(mode: GameMode) -> App {
+        let mut app = App::new();
+        let mut world = paragon_core::World::default();
+        world.interface.game_mode = mode;
+        app.insert_resource(ScriptWorld(world))
+            .init_resource::<crate::conversation::dialogue::Dialogue>()
+            .init_resource::<Time>()
+            .init_resource::<ModeContext>()
+            .init_resource::<InputModes>()
+            .init_resource::<crate::camera::projection::SceneClip>()
+            .init_resource::<Orbit>()
+            .add_message::<crate::camera::CameraTarget>()
+            .add_systems(Update, game_mode);
+        app.update();
+        app
+    }
+
+    fn enter(app: &mut App, mode: GameMode) {
+        app.world_mut().resource_mut::<ScriptWorld>().0.interface.game_mode = mode;
+        app.update();
+    }
+
+    fn filtered(app: &App) -> bool {
+        app.world()
+            .resource::<InputModes>()
+            .is_pushed(Group::PostCutsceneInputFilter)
+    }
+
+    /// `GameModeExplore::Enter` after a conversation (4, 0x0070E96B) sets the timer and pushes the filter (0x0070E9B4).
+    #[test]
+    fn game_mode_explore_enter_0x0070e820_pushes_the_filter_after_a_dialogue() {
+        let mut app = app(GameMode::Dialog);
+        enter(&mut app, GameMode::Explore);
+        assert!(filtered(&app));
+    }
+
+    /// From a mode not 4 or 5 the filter is pushed only with the timer still above 0 (0x0070E983-0x0070E990): none left,
+    /// none pushed; left from an earlier entry (the timer runs only in explore's update), pushed again.
+    #[test]
+    fn game_mode_explore_enter_0x0070e820_pushes_the_filter_again_while_its_timer_is_left() {
+        let mut app = app(GameMode::Gui);
+        enter(&mut app, GameMode::Explore);
+        assert!(!filtered(&app), "no timer left");
+        enter(&mut app, GameMode::Cutscene);
+        enter(&mut app, GameMode::Explore);
+        enter(&mut app, GameMode::Gui);
+        assert!(!filtered(&app), "the leave pops it (0x00711640)");
+        enter(&mut app, GameMode::Explore);
+        assert!(filtered(&app), "the 2 s are still left");
+    }
+
+    /// The enter pushes `TrainingTutorialMode` while a training is under way (0x0070EA6D), the session begun in another mode.
+    #[test]
+    fn game_mode_explore_enter_0x0070e820_pushes_the_training_group() {
+        let mut app = app(GameMode::Gui);
+        app.world_mut().resource_mut::<ScriptWorld>().0.interface.training_mode = SESSION;
+        app.update();
+        assert!(
+            !app.world()
+                .resource::<InputModes>()
+                .is_pushed(Group::TrainingTutorialMode)
+        );
+        enter(&mut app, GameMode::Explore);
+        assert!(
+            app.world()
+                .resource::<InputModes>()
+                .is_pushed(Group::TrainingTutorialMode)
+        );
+    }
 }

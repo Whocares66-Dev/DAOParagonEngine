@@ -543,6 +543,15 @@ impl Tree {
         self.selected = self.members.iter().position(|m| m.id == id).unwrap_or(usize::MAX);
     }
 
+    /// `GUI::DragonAgeGUISystem::SelectDefaultCharacter` (0x0060C890), from the GUI mode's enter (0x007188A3) and the explore
+    /// mode's (0x0070E959, the combat mode's too): the follower asked for ([`Self::gui_follower`], +0x1F4) selected and taken
+    /// (0x0060C8A4), else the controlled creature or, where it is a summon in the GUI mode, `redirect`
+    /// ([`crate::summon_redirect`], 0x0060C906).
+    pub fn select_default_character(&mut self, redirect: Option<u32>) {
+        let follower = self.gui_follower.take();
+        self.set_selected_char(follower.or(redirect));
+    }
+
     /// The screens' share of `CCParty::OnSelectionChanged` (0x00637220): every change of the selection, whether or not it
     /// moves control, ends with `SetSelectedChar(GetControlledCreatureId())` (0x00637432-0x0063743A), so the screens'
     /// creature is the controlled one again and a follower the arrows or an alert picked is dropped. The `SelectedChar`
@@ -1736,6 +1745,38 @@ mod tests {
         tree.on_selection_changed(3);
         assert_eq!(tree.selected_char, None);
         assert_eq!(tree.last_controlled, 3);
+    }
+
+    /// `SelectDefaultCharacter` (0x0060C890), from the explore mode's enter (0x0070E959): with no follower asked for (+0x1F4
+    /// -1) the screens' creature goes back to the controlled one (`None`), a follower the arrows left selected dropped.
+    #[test]
+    fn select_default_character_0x0060c890_with_none_asked_for_selects_the_controlled_creature() {
+        let mut tree = Tree::default();
+        tree.on_selection_changed(1);
+        tree.set_selected_char(Some(2));
+        tree.select_default_character(None);
+        assert_eq!(tree.selected_char, None);
+    }
+
+    /// 0x0060C89F-0x0060C8A4: a follower asked for is selected and the request taken (+0x1F4 := -1), so the next call selects
+    /// the controlled creature; the follower wins over a summon's redirect (the return at 0x0060C8AF comes first).
+    #[test]
+    fn select_default_character_0x0060c890_selects_and_takes_the_follower_asked_for() {
+        let mut tree = Tree::default();
+        tree.gui_follower = Some(4);
+        tree.select_default_character(Some(9));
+        assert_eq!(tree.selected_char, Some(4));
+        assert_eq!(tree.gui_follower, None);
+        tree.select_default_character(None);
+        assert_eq!(tree.selected_char, None);
+    }
+
+    /// With no follower asked for, the summon's redirect (0x0060C910) is the screens' creature.
+    #[test]
+    fn select_default_character_0x0060c890_selects_the_redirect_with_no_follower() {
+        let mut tree = Tree::default();
+        tree.select_default_character(Some(9));
+        assert_eq!(tree.selected_char, Some(9));
     }
 
     /// The start menu counts `GameModePregame.CreditEntryNames` (GetNumMembers) and reads each entry's title (the list at
