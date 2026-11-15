@@ -8867,6 +8867,99 @@ fn ccarea_register_event_listener_0x00682930_appends_in_registration_order() {
     assert_eq!(w.listeners_of(area, 5), [c, a, b]);
 }
 
+/// UnregisterEventListener (0x00658F20): the pops are the target (0x00658F2E), then the listener (0x00658F4D), then the
+/// type (0x00658F60); the target's record of the type loses the listener, and nothing is pushed (0x00658FA7 returns 0).
+#[test]
+fn unregistereventlistener_0x00658f20_pops_target_listener_then_type() {
+    let mut w = World::default();
+    let (area, [a, b, _]) = area_and_listeners(&mut w);
+    register_listener(&mut w, a, area, b, 5);
+    register_listener(&mut w, a, b, area, 5);
+    unregister_listener(&mut w, a, area, b, 5);
+    assert!(w.listeners_of(area, 5).is_empty());
+    assert_eq!(w.listeners_of(b, 5), [area]);
+}
+
+/// UnregisterEventListener (0x00658F20): a `CCObject` target (slot +0x18, 0x00658F87) goes to
+/// `CCObject::UnregisterEventListener` (0x006983A0 at 0x00658FA2), which takes every copy of the listener off the
+/// creature's record of the type (0x004E9640), keeping the others in order.
+#[test]
+fn unregistereventlistener_0x00658f20_creature_target_loses_every_copy() {
+    let mut w = World::default();
+    let (_, [a, b, c]) = area_and_listeners(&mut w);
+    for l in [b, c, b] {
+        register_listener(&mut w, a, a, l, 5);
+    }
+    unregister_listener(&mut w, a, a, b, 5);
+    assert_eq!(w.listeners_of(a, 5), [c]);
+}
+
+/// UnregisterEventListener (0x00658F20): an area (type byte 4, 0x00658FB3) goes to `CCArea::UnregisterEventListener`
+/// (0x0067FAF0 at 0x00658FCC) and the module (type byte 3, 0x00658FDA) to `CCModule::UnregisterEventListener`
+/// (0x005FFD50 at 0x00658FF3), each its own record of the type changed.
+#[test]
+fn unregistereventlistener_0x00658f20_area_and_module_targets_lose_the_listener() {
+    let mut w = World::default();
+    let (area, [a, b, _]) = area_and_listeners(&mut w);
+    let module = w.module();
+    for target in [area, module] {
+        register_listener(&mut w, a, target, a, 5);
+        register_listener(&mut w, a, target, b, 5);
+    }
+    unregister_listener(&mut w, a, module, a, 5);
+    assert_eq!(w.listeners_of(module, 5), [b]);
+    assert_eq!(w.listeners_of(area, 5), [a, b]);
+    unregister_listener(&mut w, a, area, a, 5);
+    assert_eq!(w.listeners_of(area, 5), [b]);
+}
+
+/// UnregisterEventListener (0x00658F20): only the given type's record of the target changes; the same listener on
+/// another type of the creature, and other listeners of the type, stay (0x00697350 finds the type's record).
+#[test]
+fn unregistereventlistener_0x00658f20_touches_only_the_type() {
+    let mut w = World::default();
+    let (_, [a, b, c]) = area_and_listeners(&mut w);
+    register_listener(&mut w, a, a, b, 5);
+    register_listener(&mut w, a, a, c, 5);
+    register_listener(&mut w, a, a, b, 6);
+    unregister_listener(&mut w, a, a, b, 5);
+    assert_eq!(w.listeners_of(a, 5), [c]);
+    assert_eq!(w.listeners_of(a, 6), [b]);
+}
+
+/// UnregisterEventListener (0x00658F20): unlike RegisterEventListener there is no type filter; EVENT_TYPE_LISTENER,
+/// a type from 0x69 up and a negative type are all taken off (no compare before 0x00658FA2).
+#[test]
+fn unregistereventlistener_0x00658f20_has_no_type_filter() {
+    let mut w = World::default();
+    let (_, [a, b, _]) = area_and_listeners(&mut w);
+    let kinds = [crate::vm::events::LISTENER, 0x69, 1000, -1];
+    for k in kinds {
+        w.listen(a, b, k);
+    }
+    for k in kinds {
+        unregister_listener(&mut w, a, a, b, k);
+        assert!(w.listeners_of(a, k).is_empty(), "{k}");
+    }
+}
+
+/// UnregisterEventListener (0x00658F20): an id `GetGameObjectById` (0x005D5840) does not find (`JZ` at 0x00658F7E),
+/// or the party (neither a `CCObject`, an area nor the module, `JNZ` at 0x00658FDC), changes nothing: the script goes
+/// on, nothing is pushed, and other targets' records stay.
+#[test]
+fn unregistereventlistener_0x00658f20_unknown_or_party_target_changes_nothing() {
+    let mut w = World::default();
+    let (area, [a, b, _]) = area_and_listeners(&mut w);
+    let party = w.add(ObjectType::Party, "", "", OBJECT_INVALID, Vec3::ZERO);
+    register_listener(&mut w, a, area, b, 5);
+    register_listener(&mut w, a, party, b, 5);
+    unregister_listener(&mut w, a, party, b, 5);
+    unregister_listener(&mut w, a, 0x7FFF_0000, b, 5);
+    unregister_listener(&mut w, a, OBJECT_INVALID, b, 5);
+    assert!(w.listeners_of(party, 5).is_empty());
+    assert_eq!(w.listeners_of(area, 5), [b]);
+}
+
 /// CCArea::RegisterEventListener (0x00682930): no check for a listener already there: one registered twice is held
 /// twice, the copies where they were appended; the area itself and an id not in the world are taken as well.
 #[test]
