@@ -1213,6 +1213,142 @@ mod items_tests {
         assert!(r.made(bolt));
     }
 
+    /// `MoveItemTo` (0x00762990, 0x006BCA14) with the location {slot, set}: the item goes into the slot of the set asked for, the
+    /// active one's for -1, a stowed set's for another, and the call answers done.
+    #[test]
+    fn equip_0x006bc7f0_puts_the_item_in_the_slot_and_set_asked() {
+        let mut r = Rig::new();
+        let c = creature(&mut r.w, r.area, 0, Vec3::ZERO);
+        let sword = r.item(SWORD);
+        assert!(r.with(|f| f.equip(c, sword, 1, -1)));
+        assert_eq!(r.slot(c, 1), Some(sword));
+        let stowed = r.item(SWORD);
+        assert!(r.with(|f| f.equip(c, stowed, 0, 1)));
+        assert_eq!(r.w.get(c).unwrap().weapon_sets.get(&(1, 0)), Some(&stowed));
+        assert_eq!(r.slot(c, 0), None, "not the active set's");
+    }
+
+    /// Slot 255 (0x006BC982): `MoveItemToSlot` (0x00762C40) lets the item choose: a sword's first free EquippableSlots slot, the
+    /// main hand, then the off hand while the main hand is taken; both answered done.
+    #[test]
+    fn equip_0x006bc7f0_slot_255_lets_the_item_choose() {
+        let mut r = Rig::new();
+        let c = creature(&mut r.w, r.area, 0, Vec3::ZERO);
+        let first = r.item(SWORD);
+        assert!(r.equip(c, first, 255));
+        assert_eq!(r.slot(c, 0), Some(first));
+        let second = r.item(SWORD);
+        assert!(r.equip(c, second, 255));
+        assert_eq!(r.slot(c, 1), Some(second));
+        assert_eq!(r.slot(c, 0), Some(first));
+    }
+
+    /// 0x006BCA49: a slot that refuses the item is a move not done: the item stays where it was, the call answers 0, the
+    /// set's real ammunition is not taken off and no training event is sent.
+    #[test]
+    fn equip_0x006bc7f0_refused_runs_nothing_after_the_move() {
+        let mut r = Rig::new();
+        let hero = r.w.hero();
+        let arrows = r.item(ARROWS);
+        assert!(r.equip(hero, arrows, 2));
+        // The training step set only now, so the arrows' equip above is not what it hears.
+        r.training(1071, None);
+        let sword = r.item(SWORD);
+        assert!(!r.equip(hero, sword, 4), "a sword's EquippableSlots hold no slot 4");
+        assert!(!r.w.get(hero).unwrap().equipped.values().any(|&i| i == sword));
+        assert_eq!(r.w.get(sword).unwrap().item.as_ref().unwrap().owner, OBJECT_INVALID);
+        assert_eq!(r.slot(hero, 2), Some(arrows), "no melee clear");
+        assert_eq!(r.module_int("kind"), None, "no training event");
+    }
+
+    /// 0x006BCA5D: what the slot held is moved into the creature's backpack (`ItemMove::MoveItemsTo` 0x00762FB0) under the
+    /// flags |= 0x10 (0x006BCA68), so a full backpack takes it all the same.
+    #[test]
+    fn equip_0x006bc7f0_puts_what_the_slot_held_into_the_backpack_even_when_full() {
+        let mut r = Rig::new();
+        let c = creature(&mut r.w, r.area, 0, Vec3::ZERO);
+        let old = r.item(SWORD);
+        assert!(r.equip(c, old, 0));
+        fill_pack(&mut r, c);
+        let new = r.item(SWORD);
+        assert!(r.equip(c, new, 0));
+        assert_eq!(r.slot(c, 0), Some(new));
+        assert!(r.w.backpack(c).contains(&old), "into the full backpack");
+        assert_eq!(r.w.get(old).unwrap().item.as_ref().unwrap().owner, c);
+    }
+
+    /// 0x006BC925-0x006BC939: real arrows under a bow that shoots arrows keep the bow (its Ammo is their base item); the bow's
+    /// made arrows are destroyed (`DestroyMadeAmmo`, 0x006BC87F) and the real ones take slot 2. Under a sword, which shoots
+    /// nothing, the main hand and then the off hand are unequipped, both read first (0x006BC8B3, 0x006BC8EA).
+    #[test]
+    fn equip_0x006bc7f0_real_ammunition_keeps_its_launcher_and_takes_off_both_hands_otherwise() {
+        let mut r = Rig::new();
+        let c = creature(&mut r.w, r.area, 0, Vec3::ZERO);
+        let bow = r.item(BOW);
+        assert!(r.equip(c, bow, 0));
+        let made = r.slot(c, 2).unwrap();
+        let arrows = r.item(ARROWS);
+        assert!(r.equip(c, arrows, 2));
+        assert_eq!(r.slot(c, 0), Some(bow), "the bow shoots them");
+        assert!(r.w.get(made).is_none(), "its made arrows destroyed");
+        assert_eq!(r.slot(c, 2), Some(arrows));
+
+        let mut r = Rig::new();
+        let c = creature(&mut r.w, r.area, 0, Vec3::ZERO);
+        let sword = r.item(SWORD);
+        assert!(r.equip(c, sword, 0));
+        let shield = r.item(SHIELD);
+        assert!(r.equip(c, shield, 1));
+        let arrows = r.item(ARROWS);
+        assert!(r.equip(c, arrows, 2));
+        assert_eq!((r.slot(c, 0), r.slot(c, 1)), (None, None));
+        assert!(r.w.backpack(c).contains(&sword) && r.w.backpack(c).contains(&shield));
+        assert_eq!(r.slot(c, 2), Some(arrows));
+    }
+
+    /// 0x006BCBCD: done or refused, the creature's quickbar takes one `UpdateQuickbarUsable` step, its cursor moved on.
+    #[test]
+    fn equip_0x006bc7f0_steps_the_quickbar_done_or_not() {
+        let mut r = Rig::new();
+        let hero = r.w.hero();
+        crate::set_selection(&mut r.w, hero, false);
+        let mut bar = crate::Quickbar::default();
+        // Enough slots that no step in the test reaches the bar's end and wraps the cursor.
+        for n in 0..8 {
+            bar.slots.insert((0, n), QuickSlot::ability(POTION_ABILITY));
+        }
+        r.w.interface.quickbars.insert(hero, bar);
+        crate::rebuild_movie_quick_slots(&mut r.w, hero);
+        let cursor = |r: &Rig| r.w.interface.quickbar_cursor.get(&hero).copied().unwrap_or(0);
+        let sword = r.item(SWORD);
+        let before = cursor(&r);
+        assert!(r.with(|f| f.equip(hero, sword, 0, -1)));
+        assert_eq!(cursor(&r), before + 1, "a move done");
+        let other = r.item(SWORD);
+        let before = cursor(&r);
+        assert!(!r.with(|f| f.equip(hero, other, 4, -1)));
+        assert_eq!(cursor(&r), before + 1, "a move refused");
+    }
+
+    /// 0x006BC83B: the flags carry 0x52 for the call, so the item the slot held, put into the party's backpack, is not marked
+    /// newly acquired (0x40, `NO_NEW_MARK`); 0x006BCBF4: the flags are put back as they were.
+    #[test]
+    fn equip_0x006bc7f0_holds_the_flags_0x52_and_restores_them() {
+        let mut r = Rig::new();
+        let hero = r.w.hero();
+        let old = r.item(SWORD);
+        assert!(r.equip(hero, old, 0));
+        r.w.inventory_flags = super::NO_MERGE;
+        let new = r.item(SWORD);
+        assert!(r.equip(hero, new, 0));
+        assert!(r.w.backpack(hero).contains(&old));
+        assert!(
+            !r.w.get(old).unwrap().item.as_ref().unwrap().newly_acquired,
+            "no new mark"
+        );
+        assert_eq!(r.w.inventory_flags, super::NO_MERGE);
+    }
+
     /// `CCCreature::Unequip` (0x006B7690) sends the training event 1070 with the slot the item left (0x006B788D), after a
     /// move done by a member of the active party; a creature outside it (0x006B784B) sends nothing.
     #[test]
