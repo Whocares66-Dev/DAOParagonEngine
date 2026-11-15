@@ -161,19 +161,90 @@ mod tests {
         }
     }
 
-    /// GetPlotGroup (0x006EBC70): the quest's own group, else the nearest parent's, active before completed, exact case.
-    #[test]
-    fn a_quests_group_is_its_own_else_its_nearest_parents() {
-        let journal = crate::Journal {
-            active: vec![entry("own", "", "cir_plot_group"), entry("child", "middle", "")],
-            completed: vec![entry("middle", "top", ""), entry("top", "", "arl_plot_group")],
+    fn journal(active: Vec<crate::JournalEntry>, completed: Vec<crate::JournalEntry>) -> crate::Journal {
+        crate::Journal {
+            active,
+            completed,
             ..Default::default()
-        };
-        assert_eq!(plot_group(&journal, "own"), "cir_plot_group");
-        assert_eq!(plot_group(&journal, "child"), "arl_plot_group");
-        assert_eq!(plot_group(&journal, "CHILD"), "");
-        assert_eq!(plot_group(&journal, "nowhere"), "");
-        assert_eq!(plot_group(&journal, ""), "");
+        }
+    }
+
+    /// GetPlotGroup (0x006EBC70): an active plot with a group gives that group (0x006EBD10, 0x006EBD37).
+    #[test]
+    fn an_active_quests_group_is_its_own() {
+        let j = journal(
+            vec![entry("other", "", "x"), entry("own", "", "cir_plot_group")],
+            vec![],
+        );
+        assert_eq!(plot_group(&j, "own"), "cir_plot_group");
+    }
+
+    /// GetPlotGroup (0x006EBC70): a quest not active is looked up in the completed plots (0x006EBCBD).
+    #[test]
+    fn a_completed_quests_group_is_found() {
+        let j = journal(vec![entry("other", "", "x")], vec![entry("done", "", "arl_plot_group")]);
+        assert_eq!(plot_group(&j, "done"), "arl_plot_group");
+    }
+
+    /// GetPlotGroup (0x006EBC70): a resref in both lists is the active one's (0x006EBC99: completed only when not active).
+    #[test]
+    fn the_active_entry_wins_over_a_completed_one() {
+        let j = journal(
+            vec![entry("q", "", "active_group")],
+            vec![entry("q", "", "completed_group")],
+        );
+        assert_eq!(plot_group(&j, "q"), "active_group");
+    }
+
+    /// GetPlotGroup (0x006EBC70): the resref is matched exactly, case and all (0x004C0DE0); not found anywhere is empty.
+    #[test]
+    fn a_quest_not_matched_exactly_has_no_group() {
+        let j = journal(vec![entry("child", "", "g")], vec![entry("done", "", "h")]);
+        assert_eq!(plot_group(&j, "CHILD"), "");
+        assert_eq!(plot_group(&j, "Done"), "");
+        assert_eq!(plot_group(&j, "nowhere"), "");
+        assert_eq!(plot_group(&j, ""), "");
+    }
+
+    /// GetPlotGroup (0x006EBC70): no group but a parent gives the parent's, the parent looked up active then completed,
+    /// up any number of levels (0x006EBD32 back to 0x006EBC87).
+    #[test]
+    fn a_quest_without_a_group_takes_its_nearest_parents() {
+        let j = journal(
+            vec![entry("child", "middle", ""), entry("top", "", "active_top")],
+            vec![
+                entry("middle", "top", ""),
+                entry("top", "", "completed_top"),
+                entry("leaf", "middle", ""),
+            ],
+        );
+        assert_eq!(plot_group(&j, "child"), "active_top");
+        // A completed quest's parent is still looked up in the active plots first.
+        assert_eq!(plot_group(&j, "leaf"), "active_top");
+        // The nearest group up the chain is the one given, not the root's.
+        let j = journal(
+            vec![entry("child", "middle", ""), entry("middle", "top", "middle_group")],
+            vec![entry("top", "", "top_group")],
+        );
+        assert_eq!(plot_group(&j, "child"), "middle_group");
+    }
+
+    /// GetPlotGroup (0x006EBC70): neither group nor parent is the empty group (0x006EBD27); a parent found nowhere is empty
+    /// (0x006EBD4A).
+    #[test]
+    fn a_quest_with_neither_group_nor_parent_or_a_missing_parent_is_empty() {
+        let j = journal(vec![entry("bare", "", ""), entry("orphan", "gone", "")], vec![]);
+        assert_eq!(plot_group(&j, "bare"), "");
+        assert_eq!(plot_group(&j, "orphan"), "");
+    }
+
+    /// GetPlotGroup (0x006EBC70): only PlotList (+0x58) and CompletedPlots (+0x74) are searched, not the third list (+0x44).
+    #[test]
+    fn a_bare_entry_is_not_searched() {
+        let mut j = journal(vec![entry("child", "part", "")], vec![]);
+        j.bare = vec![entry("part", "", "bare_group"), entry("loose", "", "loose_group")];
+        assert_eq!(plot_group(&j, "loose"), "");
+        assert_eq!(plot_group(&j, "child"), "");
     }
 
     #[test]
