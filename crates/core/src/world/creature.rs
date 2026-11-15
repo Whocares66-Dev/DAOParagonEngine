@@ -2185,8 +2185,8 @@ mod tests {
         assert!(super::handle_message_set_sound_set_message(&mut w, c, ""));
         let p = w.add(ObjectType::Placeable, "p", "p", w.module(), Vec3::ZERO);
         assert!(!super::handle_message_set_sound_set_message(&mut w, p, "ss_a"));
-        assert!(w.get(p).unwrap().strings.get(super::DEFAULT_SOUND_SET).is_none());
-        assert!(w.get(p).unwrap().strings.get(super::SOUND_SET).is_none());
+        assert!(!w.get(p).unwrap().strings.contains_key(super::DEFAULT_SOUND_SET));
+        assert!(!w.get(p).unwrap().strings.contains_key(super::SOUND_SET));
         assert!(w.sound_set_loads.iter().all(|(who, _)| *who != p));
         assert!(!super::handle_message_set_sound_set_message(
             &mut w,
@@ -2204,7 +2204,7 @@ mod tests {
         super::set_sound_set(&mut w, crate::OBJECT_INVALID, "ss_a", true);
         assert!(w.sound_set_loads.is_empty());
         assert_eq!(super::sound_set(&w, p), "");
-        assert!(w.get(p).unwrap().strings.get(super::DEFAULT_SOUND_SET).is_none());
+        assert!(!w.get(p).unwrap().strings.contains_key(super::DEFAULT_SOUND_SET));
     }
 
     /// `BuildModel`'s sound set after a changed appearance (0x006BE021, 0x006BE063): the appearance back at its original row
