@@ -293,7 +293,8 @@ impl Functions<'_> {
     /// A weapon shot's Projectile Fire (`0x006985A0` after `0x006AFA40`, weapon path only), `CCCreature::ConsumeAmmunition` (0x006A6740): only a real (not made, `+0x5D0` 0x006A6761)
     /// ammunition item in RANGEDAMMO with a `Projectile` (column `0x15032bb`, nonzero, 0x006A67D6) is touched: one is taken
     /// (`ForScript_RemoveItem` count 1 as `remove_item`: a copy of one split off a larger or infinite stack, else the whole
-    /// item, the removed item deleted on success, 0x006A6810) and, only if RANGEDAMMO is then
+    /// item, the removed item deleted on success through its deleting destructor, 0x006A680C, which `World::destroy` is
+    /// here: Paragon has one destroy) and, only if RANGEDAMMO is then
     /// empty (0x006A6821) and the launcher in the main hand has an `Ammo` item, ammunition is made
     /// (`MakeAmmunition`). With the slot empty, holding made ammunition or an item with no `Projectile` nothing happens.
     pub(crate) fn shot_fired(&mut self, creature: u32) {

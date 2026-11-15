@@ -502,16 +502,20 @@ impl Functions<'_> {
     /// and the take 0x00762100: DAOLib dev/script_commands/inventory.md): 0 < n < its stack splits
     /// that many off as a copy (`split_off`, 0x00759740), which is taken (its holder's owner told: INVENTORY_REMOVED of the
     /// copy, as for a whole item, the common "taking" of inventory.md) and destroyed; any other n (-1, 0, -2, its stack or
-    /// more) takes the whole item, which leaves its holder (INVENTORY_REMOVED queued) and is destroyed. Nothing for an
+    /// more) takes the whole item, which leaves its holder (INVENTORY_REMOVED queued) and is destroyed. An infinite item
+    /// (+0x650) counts as a stack of 0x7FFFFFFF there (`ItemLocation::Remove` 0x00761A88), so any n above 0 is a copy of n
+    /// and the item stays as it is. Nothing for an
     /// item that is made ammunition (item +0x5D0, skipped by 0x00762100). Answers how many were removed.
     pub(crate) fn remove_item(&mut self, item: u32, n: i32) -> i32 {
-        let Some(stack) = self.item(item).map(|i| i.stack) else {
+        let Some((stack, infinite)) = self.item(item).map(|i| (i.stack, i.props.infinite)) else {
             return 0;
         };
         if self.is_made(item) {
             return 0;
         }
-        if n > 0 && n < stack {
+        // The size `ItemLocation::Remove` compares the count with (0x00761A70 to 0x00761A88).
+        let have = if infinite { i32::MAX } else { stack };
+        if n > 0 && n < have {
             if let Some(copy) = self.split_off(item, n) {
                 self.remove_and_destroy(copy);
             }
