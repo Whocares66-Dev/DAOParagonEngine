@@ -581,6 +581,92 @@ mod tests {
         assert_eq!(a.table, before.table);
     }
 
+    /// `SETPLOTACTIONSTATE` (0x00665980) run over `w` with `pushed` on the stack, the last pushed on top: whether the call
+    /// succeeded and the stack after.
+    fn run_set_plot_action_state(w: &mut crate::world::World, pushed: &[crate::Value]) -> (bool, Vec<crate::Value>) {
+        use crate::vm::machine::{Op, Script};
+        let mut ops: Vec<Op> = pushed.iter().cloned().map(Op::Const).collect();
+        ops.push(Op::Action {
+            command: crate::script_commands::SET_PLOT_ACTION_STATE,
+            args: 2,
+        });
+        ops.push(Op::Retn);
+        let script = std::sync::Arc::new(Script::assemble("state", ops));
+        let mut machine = crate::Machine::default();
+        let mut f = Functions::new(w);
+        let ok = machine.run(&script, &mut f).is_ok();
+        (ok, machine.stack().to_vec())
+    }
+
+    /// The first int popped (0x0066598E) is the action, the second (0x006659AC) its state, handed on as (id, state)
+    /// (0x006659D1-0x006659D3): the state is the action's after.
+    #[test]
+    fn set_plot_action_state_0x00665980_pops_the_id_then_the_state() {
+        use crate::Value::Int as I;
+        let (mut w, _, _) = army();
+        let (ok, _) = run_set_plot_action_state(&mut w, &[I(7), I(2)]);
+        assert!(ok);
+        assert_eq!(w.plot_actions.get_plot_action_state(2), 7);
+        assert_eq!(w.plot_actions.get_plot_action_state(7), 0);
+    }
+
+    /// An id the list lacks is stored nowhere (`FindArmyInfoById` null in 0x006FD150).
+    #[test]
+    fn set_plot_action_state_0x00665980_an_unknown_action_is_left_alone() {
+        use crate::Value::Int as I;
+        let (mut w, _, _) = army();
+        let before = w.plot_actions.clone();
+        let (ok, _) = run_set_plot_action_state(&mut w, &[I(1), I(9)]);
+        assert!(ok);
+        assert_eq!(w.plot_actions.get_plot_action_state(9), 0);
+        assert_eq!(w.plot_actions.states, before.states);
+        assert_eq!(w.plot_actions.shown, before.shown);
+    }
+
+    /// Nothing pushed (`XOR EAX, EAX` at 0x006659D8): only the two ints are taken, the value below kept.
+    #[test]
+    fn set_plot_action_state_0x00665980_pushes_nothing() {
+        use crate::Value::Int as I;
+        let (mut w, _, _) = army();
+        let (ok, stack) = run_set_plot_action_state(&mut w, &[I(9), I(1), I(2)]);
+        assert!(ok);
+        assert_eq!(stack, [I(9)]);
+    }
+
+    /// A non-int first (on top) fails the call (0xFFFFFD81 at 0x00665997) and sets nothing.
+    #[test]
+    fn set_plot_action_state_0x00665980_a_non_int_id_fails() {
+        use crate::Value::Int as I;
+        let (mut w, _, _) = army();
+        let (ok, _) = run_set_plot_action_state(&mut w, &[I(1), crate::Value::Float(2.0)]);
+        assert!(!ok);
+        assert_eq!(w.plot_actions.get_plot_action_state(2), 0);
+    }
+
+    /// A non-int state fails the call (the `JZ` at 0x006659B3) and the action's state is left.
+    #[test]
+    fn set_plot_action_state_0x00665980_a_non_int_state_fails() {
+        use crate::Value::Int as I;
+        let (mut w, _, _) = army();
+        let (ok, _) = run_set_plot_action_state(&mut w, &[crate::Value::Float(1.0), I(2)]);
+        assert!(!ok);
+        assert_eq!(w.plot_actions.get_plot_action_state(2), 0);
+        assert_eq!(w.plot_actions.shown, [1, 0, 0, 0, 0]);
+    }
+
+    /// Through ForScript_SetPlotActionState (0x006FD150): 0 to 1 takes the first empty slot and flags Updated; back to 0
+    /// empties the slot.
+    #[test]
+    fn set_plot_action_state_0x00665980_raises_and_hides_on_the_shown_list() {
+        use crate::Value::Int as I;
+        let (mut w, _, _) = army();
+        run_set_plot_action_state(&mut w, &[I(1), I(2)]);
+        assert_eq!(w.plot_actions.shown, [1, 2, 0, 0, 0]);
+        assert!(w.plot_actions.updated.contains(&2));
+        run_set_plot_action_state(&mut w, &[I(0), I(2)]);
+        assert_eq!(w.plot_actions.shown, [1, 0, 0, 0, 0]);
+    }
+
     /// A plotactiondefines of its own: each row's ID and ActionSet cell, `None` for a cell whose getter (the table's slot
     /// +0x48, 0x006FDAA6 and 0x006FDABC) answers false.
     struct Defines(Vec<(Option<i32>, Option<i32>)>);
