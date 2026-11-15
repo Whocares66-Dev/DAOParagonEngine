@@ -886,6 +886,34 @@ fn an_exhausted_pool_gives_nothing_and_a_freed_member_is_reused() {
     assert!(!f.world.get_pool_available(second));
 }
 
+/// `CCArea::CreateObject` (0x00687830, 0x006878DE to 0x006878E7): a slot whose creature no longer exists
+/// (`GetCreatureById` null) is passed over for the next slot's.
+#[test]
+fn create_object_0x006878e5_passes_over_a_slot_whose_creature_is_gone() {
+    let mut w = World::default();
+    let (area, first, second) = pooled(&mut w);
+    w.destroy(first);
+    let mut f = Functions::new(&mut w);
+    assert_eq!(
+        f.create_object(CREATURE_TYPE, "hurlock", here(area), "", true, NO_PERM_DEATH_CLEAR),
+        second
+    );
+}
+
+/// `CCArea::CreateObject` (0x00687830, 0x00687886 and 0x00687896): the pool map is keyed by the resref's text with its
+/// extension kept (`ResRef::ToString` 0x00A29EE0), so `hurlock.utc` is not the pool `hurlock`: the factory makes a new
+/// creature and the pool's members stay available.
+#[test]
+fn create_object_0x00687896_keys_the_pool_with_the_extension_kept() {
+    let mut w = World::default();
+    let (area, first, second) = pooled(&mut w);
+    let mut f = Functions::new(&mut w);
+    let made = f.create_object(CREATURE_TYPE, "hurlock.utc", here(area), "", true, NO_PERM_DEATH_CLEAR);
+    assert_ne!(made, OBJECT_INVALID);
+    assert!(made != first && made != second);
+    assert!(f.world.get_pool_available(first) && f.world.get_pool_available(second));
+}
+
 /// `SetActive(false)` frees a pooled creature unless its head is gone (the appearance's +0x5D).
 #[test]
 fn a_decapitated_pooled_creature_is_not_freed_by_being_deactivated() {
