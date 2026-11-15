@@ -442,8 +442,12 @@ impl<F: EffectFiles> FrameEffects<F> {
     }
 
     /// What a program requires, loaded into the first list once (0x004578D0 → 0x004574DF, re-sorted at 0x00457571), and on.
+    /// `ProcessFBEffectRequests` 0x004578D0 takes the queue from its last request to its first (the index counting down
+    /// from the count less one, 0x00457989, to 0, 0x00457A48), so the last `requires` an effect's file writes is loaded
+    /// and sorted in first; each one's own requirements are loaded before it (LoadFrameBufferEffects 0x004558F0 processes
+    /// the requests its file queued before MergeLoadedFBEffects 0x00457430 adds it at 0x004579FD).
     pub fn load_requirements(&mut self, program: &Program) {
-        for name in program.requires.clone() {
+        for name in program.requires.iter().rev().cloned() {
             if self.first.iter().any(|i| i.program.id.eq_ignore_ascii_case(&name)) {
                 continue;
             }
@@ -1855,6 +1859,100 @@ mod tests {
         assert_eq!(effects.last.len(), 2);
         assert_eq!(last_ids(&effects), ["da_dof", "da_dof"]);
         assert_eq!(effects.last[0].owner, Owner::Cut(1, 2));
+    }
+
+    /// An effect `id` of `layer` that requires `requires`, put in the library under its name as its file would give it.
+    fn put_requiring<F: EffectFiles>(effects: &mut FrameEffects<F>, id: &str, layer: i32, requires: &[&str]) {
+        let program = Program {
+            requires: requires.iter().map(|r| (*r).to_owned()).collect(),
+            ..Arc::unwrap_or_clone(named(id, layer, 0, false))
+        };
+        effects.library.insert(id.to_owned(), Some(Arc::new(program)));
+    }
+
+    fn first_ids(effects: &Effects) -> Vec<&str> {
+        effects.first.iter().map(|i| i.program.id.as_str()).collect()
+    }
+
+    /// ProcessFBEffectRequests 0x004578D0 takes its queue from the last request to the first (0x00457989 down to
+    /// 0x00457A48), each added and the list sorted: E requiring X then Y, all of one layer, adds Y, then X, then E,
+    /// which the game's sort leaves E, Y, X (in file order it would be E, X, Y).
+    #[test]
+    fn process_fb_effect_requests_0x004578d0_takes_the_requests_last_first() {
+        let mut effects = Effects::default();
+        put_requiring(&mut effects, "e", 5, &["x", "y"]);
+        put_requiring(&mut effects, "x", 5, &[]);
+        put_requiring(&mut effects, "y", 5, &[]);
+        effects.load_named_by_material("e");
+        assert_eq!(first_ids(&effects), ["e", "y", "x"]);
+    }
+
+    /// LoadFrameBufferEffects 0x004558F0 processes the requests a file queued before MergeLoadedFBEffects 0x00457430
+    /// adds its effect (0x004579FD): E requiring R requiring Q, all of one layer, adds Q, R, E, leaving E, Q, R.
+    #[test]
+    fn process_fb_effect_requests_0x004578d0_loads_a_requirements_own_first() {
+        let mut effects = Effects::default();
+        put_requiring(&mut effects, "e", 5, &["r"]);
+        put_requiring(&mut effects, "r", 5, &["q"]);
+        put_requiring(&mut effects, "q", 5, &[]);
+        effects.load_named_by_material("e");
+        assert_eq!(first_ids(&effects), ["e", "q", "r"]);
+    }
+
+    /// A request for an effect already loaded only links it (ApplyFBEffectRequestToLoaded 0x00457590; Merge's
+    /// FindFrameBufferEffect reuses the one found): two effects requiring one leave one instance of it.
+    #[test]
+    fn process_fb_effect_requests_0x004578d0_adds_a_loaded_effect_once() {
+        let mut effects = Effects::default();
+        put_requiring(&mut effects, "a", 1, &["shared"]);
+        put_requiring(&mut effects, "b", 2, &["shared"]);
+        put_requiring(&mut effects, "shared", 0, &[]);
+        effects.load_named_by_material("a");
+        effects.load_named_by_material("b");
+        assert_eq!(first_ids(&effects), ["shared", "a", "b"]);
+    }
+
+    /// The requesting effect is linked to the requested one (its requirements +0x70, 0x004575F0 and 0x00457506): the
+    /// requiring effect's requirements are the instances in the first list.
+    #[test]
+    fn process_fb_effect_requests_0x004578d0_links_the_requester_to_what_it_requires() {
+        let mut effects = Effects::default();
+        put_requiring(&mut effects, "e", 9, &["x", "y"]);
+        put_requiring(&mut effects, "x", 1, &[]);
+        put_requiring(&mut effects, "y", 2, &[]);
+        effects.load_named_by_material("e");
+        assert_eq!(first_ids(&effects), ["x", "y", "e"]);
+        assert_eq!(
+            effects.requirements((List::First, 2)),
+            [(List::First, 0), (List::First, 1)]
+        );
+    }
+
+    /// A host counting the files it is asked for, none of which gives an effect.
+    #[derive(Default)]
+    struct Counting {
+        reads: usize,
+    }
+
+    impl EffectFiles for Counting {
+        fn load_effect_file(&mut self, _name: &str, _shared_targets: &mut SharedTargets) -> Option<Arc<Program>> {
+            self.reads += 1;
+            None
+        }
+    }
+
+    /// A file's name is recorded before it is loaded (0x004579E3), and a recorded one is not loaded again (0x00456280):
+    /// a file that gave no effect is read once however often it is required, and adds nothing.
+    #[test]
+    fn process_fb_effect_requests_0x004578d0_reads_a_file_once() {
+        let mut effects = FrameEffects::<Counting>::default();
+        put_requiring(&mut effects, "a", 1, &["missing"]);
+        put_requiring(&mut effects, "b", 2, &["missing"]);
+        effects.load_named_by_material("a");
+        effects.load_named_by_material("b");
+        assert_eq!(effects.files.reads, 1);
+        let ids: Vec<&str> = effects.first.iter().map(|i| i.program.id.as_str()).collect();
+        assert_eq!(ids, ["a", "b"]);
     }
 
     /// A cut's action lives while given, each its own instance, enabled by its actor.
