@@ -15,7 +15,9 @@ const EVENT_DEATH: i32 = 4;
 /// without a SimulateDeath held, and a SimulateDeath with no death on top): the look-at back to neutral (`GetLookAt` 0x0069E9D0,
 /// `ResetToNeutralNoRestart` 0x006CAB40), the movement controller hard-stopped (0x00A63AF0) and the obstacle lifted unless
 /// DecayBehaviour is 2 (0x006B364A) are the host's, from `World::death_notices`; then, where the creature has an area (slot
-/// 0xA0, the JZ at 0x006B3671), `RefreshTriggerMembership` (CALL 0x006B367D) inside the call.
+/// 0xA0, the JZ at 0x006B3671), `RefreshTriggerMembership` (CALL 0x006B367D) inside the call; and last, area or none, the
+/// creature's slot 0x154 (the tail jump at 0x006B368E: `UpdateAILevel` 0x006A53E0), which chooses its AI level again: a
+/// creature now dead is listed one level under its base (0x007C49B0).
 pub(crate) fn on_death(world: &mut World, creature: u32) {
     if world.get(creature).is_none_or(|o| o.kind != ObjectType::Creature) {
         return;
@@ -23,6 +25,7 @@ pub(crate) fn on_death(world: &mut World, creature: u32) {
     world.death_notices.push(creature);
     // `refresh_trigger_membership` itself returns for a creature with no area (slot 0xA0).
     crate::combat::aoe::refresh_trigger_membership(world, creature); // CALL 0x006B367D
+    crate::party::update_ai_level(world, creature); // JMP EDX at 0x006B368E, slot 0x154
 }
 
 /// A death's animation begun by the host, `seconds` long: the death is finished
@@ -597,11 +600,12 @@ mod tests {
     use super::{
         DURATION_DEATH, DURATION_INNATE, DURATION_PERMANENT, SPAWN_DEAD, SPAWNED_DEAD_MARK, TYPE_SIMULATE_DEATH,
     };
-    use crate::combat::aoe::{ENTER, refresh_trigger_membership};
+    use crate::combat::aoe::{ENTER, EXIT, refresh_trigger_membership};
     use crate::effects::{DURATION_EQUIPPED, EffectData};
     use crate::math::{Vec2, Vec3};
     use crate::test_support::{creature, events, world};
     use crate::vm::functions::Functions;
+    use crate::vm::value::OBJECT_INVALID;
     use crate::{ObjectType, World};
 
     /// A living creature in the world's area with CREATURE_SPAWN_DEAD set to `value`.
@@ -786,5 +790,90 @@ mod tests {
         assert!(!spawn_dead(&mut w, p));
         assert!(w.get(p).unwrap().effects.is_empty());
         assert!(w.death_notices.is_empty());
+    }
+
+    /// A square trigger of side 2 about the origin in `area`, and a living creature standing in it, its region set
+    /// refreshed and its AI level chosen, the events so far drained.
+    fn standing_in_a_trigger() -> (World, u32, u32) {
+        let (mut w, area) = world();
+        let trigger = w.add(ObjectType::Trigger, "t", "t", area, Vec3::ZERO);
+        w.get_mut(trigger).unwrap().script = "plate".into();
+        w.triggers = vec![(
+            trigger,
+            vec![
+                Vec2::new(-1.0, -1.0),
+                Vec2::new(1.0, -1.0),
+                Vec2::new(1.0, 1.0),
+                Vec2::new(-1.0, 1.0),
+            ],
+        )];
+        let c = creature(&mut w, area, 0, Vec3::new(0.5, 0.0, 0.0));
+        w.set_dead_for_test(c, false);
+        refresh_trigger_membership(&mut w, c);
+        crate::party::update_ai_level(&mut w, c);
+        assert_eq!(w.get(c).unwrap().creature.regions, [trigger]);
+        events(&mut w);
+        (w, c, trigger)
+    }
+
+    /// The creature's health written to 0 by a notifying writer: the health handler's death, which runs slot 0x78.
+    fn kill(w: &mut World, c: u32) {
+        Functions::new(w).set_property(c, crate::combat::HEALTH, crate::combat::CURRENT, 0.0);
+        assert!(w.creature_dead(c));
+    }
+
+    /// The kinds of the events queued for `to`, in order.
+    fn kinds_for(w: &mut World, to: u32) -> Vec<i32> {
+        events(w).into_iter().filter(|e| e.0 == to).map(|e| e.1).collect()
+    }
+
+    /// The hook's host part (0x006B3629..0x006B365E: the look-at neutral, `HardStop`, the obstacle lifted unless
+    /// DecayBehaviour is 2) is asked for once a call, by the creature's notice.
+    #[test]
+    fn on_death_hands_the_host_one_notice() {
+        let (mut w, c, _) = standing_in_a_trigger();
+        kill(&mut w, c);
+        assert_eq!(w.death_notices, [c]);
+    }
+
+    /// With an area (slot 0xA0, JZ at 0x006B3671 not taken) `RefreshTriggerMembership` runs in the call (0x006B367D): the
+    /// dead creature stands in no region, its EXIT queued.
+    #[test]
+    fn on_death_takes_the_creature_out_of_its_trigger_regions() {
+        let (mut w, c, trigger) = standing_in_a_trigger();
+        kill(&mut w, c);
+        assert!(w.get(c).unwrap().creature.regions.is_empty());
+        assert_eq!(kinds_for(&mut w, trigger), [EXIT]);
+    }
+
+    /// With no area (JZ at 0x006B3671 taken) the refresh is skipped: the region set stands and no region event is queued.
+    #[test]
+    fn on_death_with_no_area_leaves_the_region_set() {
+        let (mut w, c, trigger) = standing_in_a_trigger();
+        w.get_mut(c).unwrap().area = OBJECT_INVALID;
+        kill(&mut w, c);
+        assert_eq!(w.get(c).unwrap().creature.regions, [trigger]);
+        assert!(kinds_for(&mut w, trigger).is_empty());
+    }
+
+    /// The hook's last act is slot 0x154 (`UpdateAILevel`, JMP EDX at 0x006B368E): a creature of the controlled
+    /// creature's area, at level 1 alive, is at 0 dead (0x007C49B0: the base less 1) when the death returns.
+    #[test]
+    fn on_death_chooses_the_ai_level_again() {
+        let (mut w, c, _) = standing_in_a_trigger();
+        assert_eq!(crate::party::ai_level(&w, c), 1);
+        kill(&mut w, c);
+        assert_eq!(crate::party::ai_level(&w, c), 0);
+    }
+
+    /// 0x006B3682 is reached from both sides of the area test: a creature with no area has its level chosen again too,
+    /// here -1 (in no area, it is in no list) from the 1 it held.
+    #[test]
+    fn on_death_with_no_area_still_chooses_the_ai_level() {
+        let (mut w, c, _) = standing_in_a_trigger();
+        w.get_mut(c).unwrap().area = OBJECT_INVALID;
+        assert_eq!(crate::party::ai_level(&w, c), 1);
+        kill(&mut w, c);
+        assert_eq!(crate::party::ai_level(&w, c), -1);
     }
 }
