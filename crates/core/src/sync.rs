@@ -199,8 +199,9 @@ pub struct ClipRequest {
     /// +0xC: its row.
     pub row: i32,
     /// +0x10: put the actor on the ground last (`CCArea::GetGroundHeight` 0x0073D520 of its area, slot 0xA0, at 0x007A5E62).
-    /// Zero in the sync effect's, the interaction's and the deathblow's records; set by `PlayClipOnce` (0x007A5E80) where its
-    /// sixth argument is, as `ExecuteEffect` (0x007AAC10) passes it for an effect's clip that does not loop (0x007AB76E).
+    /// Zero in the sync effect's, the interaction's and the deathblow's records; `PlayClipOnce` (0x007A5E80) stores its sixth
+    /// argument here (0x007A5F1C), which `ExecuteEffect` (0x007AAC10) passes as 1, with no partner, at 0x007AB76E and as 0 at
+    /// 0x007AB5F9.
     pub ground_height: bool,
     /// +0x14: the effect's float 2 (`EFFECT_FLOAT_KNOCKBACK_DISTANCE`); below 0 pulls the actor to that distance from the partner,
     /// above 0 moves it that far back along its facing.
@@ -1245,5 +1246,47 @@ mod tests {
         let at = p.position.unwrap();
         assert!(near(p.facing.unwrap(), degrees(1.0)), "away from the point: {p:?}");
         assert!(near(at.x, POINT_X - 1.0) && near(at.y, 0.0), "{at:?}");
+    }
+
+    /// 0x007A5A64..0x007A5A6C, 0x007A5A9F, 0x007A5AC3: both flags start clear, and a partner that is the actor itself or is no
+    /// object sets neither; nor does a float 2 within 1e-6 of 0 (0x007A5C8A, 0x007A5DAC).
+    #[test]
+    fn compute_clip_placement_places_nothing_where_nothing_is_asked() {
+        let mut w = World::default();
+        let actor = creature(&mut w, Vec3::ZERO, 0.0);
+        let mut r = ClipRequest::new(OBJECT_INVALID, false, 0, 0);
+        assert_eq!(compute_clip_placement(&w, &Rows, actor, &r), None);
+        r.float2 = -EPSILON;
+        assert_eq!(compute_clip_placement(&w, &Rows, actor, &r), None);
+        // Its own partner, with a pull that a partner would take.
+        r.partner = actor;
+        r.float2 = -1.0;
+        assert_eq!(compute_clip_placement(&w, &Rows, actor, &r), None);
+    }
+
+    /// 0x007A5C7C..0x007A5CE0: with a partner taken, a float 2 below -1e-6 puts the actor |float 2| from the partner on the line
+    /// from the place it has by then (the row's spot where the row gave one, 0x007A5C8C reading the record's +0x10) to the
+    /// partner; one of -1e-6 itself leaves it only turned.
+    #[test]
+    fn compute_clip_placement_pulls_to_the_partner_only_below_minus_epsilon() {
+        let mut w = World::default();
+        let actor = creature(&mut w, Vec3::ZERO, 0.0);
+        let other = creature(&mut w, Vec3::new(0.0, FAR, 0.0), 0.0);
+        // No row: from where the actor stands.
+        let mut r = ClipRequest::new(other, false, 0, 0);
+        r.float2 = -1.0;
+        let p = compute_clip_placement(&w, &Rows, actor, &r).unwrap();
+        let at = p.position.unwrap();
+        assert!(near(at.x, 0.0) && near(at.y, FAR - 1.0), "{at:?}");
+        assert!(near(p.facing.unwrap(), 0.0), "faces the partner, along +y: {p:?}");
+        r.float2 = -EPSILON;
+        let p = compute_clip_placement(&w, &Rows, actor, &r).unwrap();
+        assert!(p.position.is_none() && p.facing.is_some(), "{p:?}");
+        // A row (the fixture's 90133: 2.1 along the partner's +y, no angles) puts the actor past the partner first, so the
+        // pull leaves it 1 m past it, not 1 m short.
+        let mut r = ClipRequest::new(other, false, TABLE_SYNC_ABILITIES, 90133);
+        r.float2 = -1.0;
+        let at = compute_clip_placement(&w, &Rows, actor, &r).unwrap().position.unwrap();
+        assert!(near(at.x, 0.0) && near(at.y, FAR + 1.0), "{at:?}");
     }
 }
