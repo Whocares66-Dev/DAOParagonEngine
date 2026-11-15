@@ -1253,29 +1253,70 @@ fn popups_pickers_and_death_are_asked_of_the_host() {
     assert!(log.contains(&"gui: party picker".to_owned()));
 }
 
-/// SetZoomLevel (849, 0x00666790): clamp(z, 0, 1) x 2 - 1 for the camera's pending zoom.
+/// SETCAMERAZOOM (849, 0x00666790) run with `pushed` under the call: the stack after, or the command's error, and the
+/// pending zoom it left.
+fn set_camera_zoom(pushed: Vec<Op>) -> (Result<Vec<Value>, String>, Option<f32>) {
+    let mut world = World::default();
+    let mut ops = pushed;
+    ops.push(Op::Action {
+        command: SET_ZOOM_LEVEL,
+        args: 1,
+    });
+    ops.push(Op::Retn);
+    let outcome = run_status(&mut world, ops);
+    (outcome, world.interface.camera_zoom)
+}
+
+/// The pending zoom SETCAMERAZOOM stores for the float `z`.
+fn camera_zoom_of(z: f32) -> Option<f32> {
+    set_camera_zoom(vec![Op::Const(Value::Float(z))]).1
+}
+
+/// A float strictly between 0 and 1 is stored as z + z - 1.0 (0x006667E1..0x006667EC) in the controller's +0x50.
 #[test]
-fn set_zoom_level_asks_the_camera() {
-    let zoom = |z: f32| {
-        let mut world = World::default();
-        run(
-            &mut world,
-            vec![
-                Op::Const(Value::Float(z)),
-                Op::Action {
-                    command: SET_ZOOM_LEVEL,
-                    args: 1,
-                },
-                Op::Retn,
-            ],
-        );
-        world.interface.camera_zoom
-    };
-    assert_eq!(zoom(0.0), Some(-1.0));
-    assert_eq!(zoom(1.0), Some(1.0));
-    assert_eq!(zoom(0.75), Some(0.5));
-    assert_eq!(zoom(-3.0), Some(-1.0));
-    assert_eq!(zoom(3.0), Some(1.0));
+fn setcamerazoom_0x00666790_maps_the_open_interval_to_2z_minus_1() {
+    assert_eq!(camera_zoom_of(0.75), Some(0.5));
+    assert_eq!(camera_zoom_of(0.5), Some(0.0));
+    assert_eq!(camera_zoom_of(0.25), Some(-0.5));
+}
+
+/// A float at or below 0 takes the `TEST AH,0x41` jump at 0x006667CC and stores 0 + 0 - 1; the test is also true for an
+/// unordered compare, so a NaN stores -1 too.
+#[test]
+fn setcamerazoom_0x00666790_stores_minus_1_at_or_below_0_and_for_nan() {
+    assert_eq!(camera_zoom_of(0.0), Some(-1.0));
+    assert_eq!(camera_zoom_of(-0.0), Some(-1.0));
+    assert_eq!(camera_zoom_of(-3.0), Some(-1.0));
+    assert_eq!(camera_zoom_of(f32::NEG_INFINITY), Some(-1.0));
+    assert_eq!(camera_zoom_of(f32::NAN), Some(-1.0));
+}
+
+/// A float at or above 1 takes the jump at 0x006667DB and stores 1 + 1 - 1 = 1, exactly 1 included.
+#[test]
+fn setcamerazoom_0x00666790_stores_1_at_or_above_1() {
+    assert_eq!(camera_zoom_of(1.0), Some(1.0));
+    assert_eq!(camera_zoom_of(3.0), Some(1.0));
+    assert_eq!(camera_zoom_of(f32::INFINITY), Some(1.0));
+}
+
+/// A top cell that is no float, or an empty stack, fails StackPopFloat (0x00A2F410): -639 (0x006667A4), the script fails
+/// and no zoom is stored.
+#[test]
+fn setcamerazoom_0x00666790_a_failed_pop_fails_and_stores_nothing() {
+    for pushed in [vec![int(1)], vec![Op::Const(Value::String(Arc::from("0.5")))], vec![]] {
+        let (outcome, zoom) = set_camera_zoom(pushed);
+        assert!(outcome.is_err());
+        assert_eq!(zoom, None);
+    }
+}
+
+/// After its pop the command pushes nothing and answers 0 (0x00666806): the cell under the float stays alone and the
+/// script goes on.
+#[test]
+fn setcamerazoom_0x00666790_pushes_nothing() {
+    let (outcome, zoom) = set_camera_zoom(vec![int(9), Op::Const(Value::Float(0.75))]);
+    assert_eq!(outcome.unwrap(), [Value::Int(9)]);
+    assert_eq!(zoom, Some(0.5));
 }
 
 #[test]
