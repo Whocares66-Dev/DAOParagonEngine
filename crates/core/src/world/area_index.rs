@@ -1296,6 +1296,193 @@ mod tests {
         assert!(got.is_empty());
     }
 
+    /// Objects of kind 1, id `i` at `points[i]`, in id order (the X-sorted list where the points' X ascend).
+    fn kind_1_at(points: &[(f32, f32, f32)]) -> impl Fn(u32) -> Option<Spatial> + Copy + '_ {
+        move |id| {
+            points.get(id as usize).map(|&(x, y, z)| Spatial {
+                kind: 1,
+                pos: Vec3::new(x, y, z),
+            })
+        }
+    }
+
+    /// The X of id `i` at `points[i]`.
+    fn x_at(points: &[(f32, f32, f32)]) -> impl Fn(u32) -> Option<f32> + Copy + '_ {
+        move |id| points.get(id as usize).map(|p| p.0)
+    }
+
+    /// `GetNearestObjectsToLocation` (0x00684DD0, 0x00684E98 `JZ`): where `FindObjectIndexByX` finds no index (an empty list, or
+    /// every X below the location's) nothing comes back.
+    #[test]
+    fn get_nearest_objects_to_location_0x00684dd0_no_start_index_gives_nothing() {
+        let none: [(f32, f32, f32); 0] = [];
+        assert!(nearest_objects(&[], Vec3::new(0.0, 0.0, 0.0), 1, 5, kind_1_at(&none), x_at(&none)).is_empty());
+        let points = [(0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (2.0, 0.0, 0.0)];
+        let got = nearest_objects(
+            &[0, 1, 2],
+            Vec3::new(2.5, 0.0, 0.0),
+            1,
+            5,
+            kind_1_at(&points),
+            x_at(&points),
+        );
+        assert!(got.is_empty(), "every X is below 2.5");
+    }
+
+    /// `GetNearestObjectsToLocation` (0x00684DD0): offsets 1, -1, -2, 2, 3, -3 from the start index (EBX 1 at 0x00684EA0,
+    /// next at 0x0068508E-0x006850CA), shown by objects all at one distance, which are kept in the order they are visited.
+    #[test]
+    fn get_nearest_objects_to_location_0x00684dd0_visits_one_minus_one_minus_two_two_three() {
+        // All 5 from the origin; X ascends with the id. X 0 falls at index 3 (id 3), which is never visited.
+        let points = [
+            (-5.0, 0.0, 0.0),
+            (-4.0, 3.0, 0.0),
+            (-3.0, 4.0, 0.0),
+            (0.0, 5.0, 0.0),
+            (3.0, 4.0, 0.0),
+            (4.0, 3.0, 0.0),
+            (5.0, 0.0, 0.0),
+        ];
+        let sorted: Vec<u32> = (0..7).collect();
+        let got = nearest_objects(
+            &sorted,
+            Vec3::new(0.0, 0.0, 0.0),
+            1,
+            100,
+            kind_1_at(&points),
+            x_at(&points),
+        );
+        assert_eq!(got, [4, 2, 1, 5, 6, 0]);
+    }
+
+    /// `GetNearestObjectsToLocation` (0x00684DD0, 0x00684F67-0x00684F7A): an object is wanted where bit `kind - 1` of the mask is
+    /// set (the shift's count taken to 5 bits, so kind 0 is bit 31); one of another kind, or an id that names no object
+    /// (`GetGameObject` 0x00684F4A), is stepped past and trips no stop.
+    #[test]
+    fn get_nearest_objects_to_location_0x00684dd0_keeps_the_masks_kinds_and_steps_past_the_rest() {
+        let kinds = [3u8, 4, 0, 3];
+        let info = |id: u32| {
+            kinds.get(id as usize).map(|&kind| Spatial {
+                kind,
+                pos: Vec3::new(id as f32, 0.0, 0.0),
+            })
+        };
+        let x_of = |id: u32| Some(id as f32);
+        // Id 9 names no object; X -0.5 falls at index 0, which is never visited.
+        let sorted = [0, 1, 9, 2, 3];
+        let at = Vec3::new(-0.5, 0.0, 0.0);
+        assert_eq!(nearest_objects(&sorted, at, 1 << 2, 1, info, x_of), [3]);
+        assert_eq!(nearest_objects(&sorted, at, 1 << 3, 1, info, x_of), [1]);
+        assert_eq!(nearest_objects(&sorted, at, 1 << 31, 1, info, x_of), [2]);
+        assert!(nearest_objects(&sorted, at, 1 << 0, 1, info, x_of).is_empty());
+    }
+
+    /// `GetNearestObjectsToLocation` (0x00684DD0, the insert at 0x00685038-0x0068506E): nearest first by the squared distance in
+    /// X, Y and Z, not by X alone.
+    #[test]
+    fn get_nearest_objects_to_location_0x00684dd0_orders_by_three_axis_distance() {
+        // X 0 falls at index 1 (id 1, never visited). Id 2 is nearest in X but far in Z.
+        let points = [(-2.0, 0.0, 0.0), (0.0, 0.0, 0.0), (1.0, 0.0, 10.0), (3.0, 0.0, 0.0)];
+        let got = nearest_objects(
+            &[0, 1, 2, 3],
+            Vec3::new(0.0, 0.0, 0.0),
+            1,
+            100,
+            kind_1_at(&points),
+            x_at(&points),
+        );
+        assert_eq!(got, [0, 3, 2]);
+    }
+
+    /// `GetNearestObjectsToLocation` (0x00684DD0): running off the list's start ends the left side and goes on to the right
+    /// (0x00684ED2-0x00684EE3), off its end ends the right and goes on to the left (0x00684EF8-0x00684F0B), until both end.
+    #[test]
+    fn get_nearest_objects_to_location_0x00684dd0_walks_on_past_either_end() {
+        let points: Vec<(f32, f32, f32)> = (0..6).map(|i| (i as f32, 0.0, 0.0)).collect();
+        let sorted: Vec<u32> = (0..6).collect();
+        // X 0.5 falls at index 1: the left ends at once and the right is walked to its end.
+        let got = nearest_objects(
+            &sorted,
+            Vec3::new(0.5, 0.0, 0.0),
+            1,
+            100,
+            kind_1_at(&points),
+            x_at(&points),
+        );
+        assert_eq!(got, [0, 2, 3, 4, 5]);
+        // X 4.5 falls at index 5: the right ends at once and the left is walked to its start.
+        let got = nearest_objects(
+            &sorted,
+            Vec3::new(4.5, 0.0, 0.0),
+            1,
+            100,
+            kind_1_at(&points),
+            x_at(&points),
+        );
+        assert_eq!(got, [4, 3, 2, 1, 0]);
+    }
+
+    /// `GetNearestObjectsToLocation` (0x00684DD0, 0x00684FD7-0x00685027): with `count` held, an object whose X offset squared
+    /// equals the `count`th's squared distance does not stop its side (the compare is strict); once a side has stopped, the walk
+    /// only steps outward on the other, so the turn owed there is skipped (0x006850B0/0x006850B7 to 0x006850C5).
+    #[test]
+    fn get_nearest_objects_to_location_0x00684dd0_after_a_stop_steps_only_outward() {
+        // X 0 falls at index 2 (id 2). Offset 1 is id 3 (d 1); -1 is id 1 (X offset squared 1, equal: no stop); -2 is id 0
+        // (4 above 1: the left stops, still inserted); then the right's offset 2 (id 4) is skipped for 3, past the end.
+        let points = [
+            (-2.0, 0.0, 0.0),
+            (-1.0, 0.0, 0.0),
+            (0.5, 0.0, 0.0),
+            (1.0, 0.0, 0.0),
+            (3.0, 0.0, 0.0),
+        ];
+        let got = nearest_objects(
+            &[0, 1, 2, 3, 4],
+            Vec3::new(0.0, 0.0, 0.0),
+            1,
+            1,
+            kind_1_at(&points),
+            x_at(&points),
+        );
+        assert_eq!(got, [3, 1, 0]);
+    }
+
+    /// `GetNearestObjectsToLocation` (0x00684DD0, `VectorContains` at 0x00684F33): an id already in the result is not taken
+    /// again, whether the list holds it twice or the result began with it.
+    #[test]
+    fn get_nearest_objects_to_location_0x00684dd0_takes_an_id_once() {
+        let points = [(0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (2.0, 0.0, 0.0), (3.0, 0.0, 0.0)];
+        let got = nearest_objects(
+            &[0, 1, 2, 2, 3],
+            Vec3::new(0.5, 0.0, 0.0),
+            1,
+            100,
+            kind_1_at(&points),
+            x_at(&points),
+        );
+        assert_eq!(got, [0, 2, 3]);
+        let wanted = |id: u32| kind_1_at(&points)(id).map(|s| s.pos);
+        let got = walk_nearest(&[0, 1, 2, 3], 1, Vec3::new(0.5, 0.0, 0.0), 100, vec![(0.0, 2)], wanted);
+        let ids: Vec<u32> = got.into_iter().map(|(_, id)| id).collect();
+        assert_eq!(ids, [2, 0, 3]);
+    }
+
+    /// `GetNearestObjectsToLocation` (0x00684DD0): the object at the index where the location's X falls is never visited (the
+    /// offset starts at 1, 0x00684EA0, and never reaches 0), even one standing on the location.
+    #[test]
+    fn get_nearest_objects_to_location_0x00684dd0_never_returns_the_start_index() {
+        let points = [(0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (2.0, 0.0, 0.0)];
+        let got = nearest_objects(
+            &[0, 1, 2],
+            Vec3::new(1.0, 0.0, 0.0),
+            1,
+            100,
+            kind_1_at(&points),
+            x_at(&points),
+        );
+        assert_eq!(got, [2, 0]);
+    }
+
     /// Three pools with a cursor each inside its own range (`IdPool::Load` 0x004D5CD0 keeps one only there), by pool number.
     fn ids_with_cursors(cursors: [u32; 3]) -> WorldIds {
         let mut ids = WorldIds::default();
