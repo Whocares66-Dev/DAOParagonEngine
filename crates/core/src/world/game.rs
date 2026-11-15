@@ -437,9 +437,8 @@ impl Functions<'_> {
             }
             // GetName 0x0066BBA0: handler (DAOLib dev/script_commands)
             GET_NAME => {
-                // The object's name: as `SetName` gave it, else its tag until names are read
-                // from the talk table.
-                let o = m.pop_object()?;
+                let o = m.pop_object()?; // CALL StackPopObject at 0x0066BBF2
+                // The talk table's text of the name's strref, where it has one with text.
                 let text = |x: &crate::world::Object| {
                     let strref = x.state.get("name_strref").copied().filter(|&id| id >= 0);
                     strref.and_then(|id| self.data.and_then(|d| d.string(id)))
@@ -3388,14 +3387,19 @@ mod tests {
     }
 
     /// GetName (0x0066BBA0): an object found by `GetObjectById` (0x0066BC1D) answers its name attribute's text (+0xD4,
-    /// `LocString::GetText` at 0x0066BC33): the text SetName gave it.
+    /// `LocString::GetText` at 0x0066BC33): the text SetName gave it, also over a strref SetLocName gave before (the text is
+    /// there, so `GetText` 0x004D1EB0 does not look the strref up).
     #[test]
     fn get_name_0x0066bba0_answers_the_name_set_name_gave() {
-        use crate::script_commands::SET_NAME;
+        use crate::script_commands::{SET_LOC_NAME, SET_NAME};
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
         run_named(&mut w, SET_NAME, &[Value::Object(c), text("Rex")]);
         assert_eq!(get_name(&mut w, c), [text("Rex")]);
+        let d = creature(&mut w, area, 0, Vec3::ZERO);
+        run_named(&mut w, SET_LOC_NAME, &[Value::Object(d), Value::Int(42)]);
+        run_named(&mut w, SET_NAME, &[Value::Object(d), text("Rex")]);
+        assert_eq!(get_name(&mut w, d), [text("Rex")]);
     }
 
     /// GetName (0x0066BBA0): the name attribute given a strref by SetLocName answers the talk table's text of it.
