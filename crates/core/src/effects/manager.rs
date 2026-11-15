@@ -857,20 +857,17 @@ mod tests {
         }
     }
 
-    /// With no callback answering 1, BL stays clear and the slot 0x34 is not called (JZ 0x0079F68A): a walk whose filter
-    /// refuses every effect, and one whose callback keeps each effect (`RemoveEffectKeep`'s 3), leave the holder clean.
+    /// With no callback answering 1, BL stays clear and the walk does not call slot 0x34 (JZ 0x0079F68A): a walk whose filter
+    /// refuses every effect leaves the holder clean. (A keep walk answers 3 too, but `RemoveEffectKeep` calls slot 0x34
+    /// itself, CALL EDX at 0x007A0C70: `remove_effect_keep_0x007a0c50_marks_the_holders_effects_dirty`.)
     #[test]
     fn for_each_matching_effect_leaves_the_holder_clean_without_a_drop() {
-        for (filter, callback) in [
-            (EffectFilter::default().require(Test::Id(9)), Callback::RemoveAndDrop),
-            (EffectFilter::default(), Callback::RemoveKeep),
-        ] {
-            let (mut w, c) = holder_with(&[DURATION_TEMPORARY, DURATION_TEMPORARY]);
-            w.get_mut(c).unwrap().creature.timers.effects_dirty = false;
-            Functions::new(&mut w).for_each_matching_effect(c, &filter, callback, false);
-            assert!(!w.get(c).unwrap().creature.timers.effects_dirty, "{callback:?}");
-            assert_eq!(listed(&w, c), [(1, true), (2, true)], "{callback:?}");
-        }
+        let (mut w, c) = holder_with(&[DURATION_TEMPORARY, DURATION_TEMPORARY]);
+        w.get_mut(c).unwrap().creature.timers.effects_dirty = false;
+        let filter = EffectFilter::default().require(Test::Id(9));
+        Functions::new(&mut w).for_each_matching_effect(c, &filter, Callback::RemoveAndDrop, false);
+        assert!(!w.get(c).unwrap().creature.timers.effects_dirty);
+        assert_eq!(listed(&w, c), [(1, true), (2, true)]);
     }
 
     /// A holder with no effects gives an empty copy. The loop ends at once (0x0079F636/0x0079F643), so no callback runs, no

@@ -1042,6 +1042,9 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0066C870,CreatureProperties::SetBase,changed,False,,b9-1114-154942-32464,0.58,1.7
 0x0066C960,CreatureProperties::SetCurrent,changed,True,,b9-1114-154942-32464,1.76,4.3
 0x0066D1C0,ScriptCommand::GETCOMMANDQUEUESIZE,changed,True,,b12-1115-064306-49640,1.98,4.1
+0x0066D230,ScriptCommand::LOADCUTSCENE,changed,True,,b12-1115-071718-49640,1.92,6.7
+0x0066D6D0,ScriptCommand::GETPRCENABLED,cannot,False,,b12-1115-071718-49640,1.86,2.7
+0x0066D930,ScriptCommand::ISPRCAVAILABLE,changed,False,,b12-1115-071718-49640,0.69,1.2
 0x0066DD60,CCCreatureStats::HasActiveModalAbility,changed,True,True,b1-1114-113204-26000,0.92,2.0
 0x0066DD80,ScriptCommand::ISMODALABILITYACTIVE,changed,True,,b5-1115-053605-49640,1.04,2.2
 0x0066E0E0,ScriptCommand::ADDCOMMAND,changed,True,,b12-1115-064306-49640,3.36,6.4
@@ -1050,6 +1053,11 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0066E710,ScriptCommand::COMMANDATTACK,changed,False,,b8-1115-054702-49640,4.18,4.3
 0x0066E860,ScriptCommand::COMMANDDEATHBLOW,changed,True,,b12-1115-064306-49640,1.86,2.7
 0x0066E9D0,ScriptCommand::COMMANDTURN,changed,True,True,b1-1112-143457-41864,4.46,9.8
+0x0066EB20,ScriptCommand::REMOVECOMMAND,changed,True,,b11-1115-073407-49640,1.67,2.9
+0x0066EBA0,ScriptCommand::GETCOMMANDTYPE,changed,False,,b11-1115-073407-49640,0.46,1.1
+0x0066EC10,ScriptCommand::GETCOMMANDPRIORITY,changed,False,,b11-1115-073407-49640,0.41,0.9
+0x0066EC70,ScriptCommand::GETCOMMANDINT,changed,True,,b11-1115-073407-49640,2.86,4.5
+0x0066ED10,ScriptCommand::SETCOMMANDINT,changed,False,,b11-1115-073407-49640,0.51,0.9
 0x0066F080,ScriptCommand::COMMANDMOVETOLOCATION,changed,False,,b3-1114-211634-44076,1.03,2.6
 0x0066FC20,ScriptCommand::COMMANDPLAYANIMATION,same,False,,b12-1115-035652-33612,0.88,3.0
 0x0066FDB0,ScriptCommand::COMMANDWAIT,changed,True,,b3-1114-211634-44076,1.74,3.7
@@ -1109,6 +1117,8 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x006882C0,CCArea::ReadFromSave,cannot,False,,b4-1114-210318-44076,1.91,3.0
 0x0068CC30,GameModeDialog::IsParticipant,changed,True,,b11-1115-062743-49640,2.57,6.7
 0x00692E60,TutorialControl::SetEnabled,same,False,,by-hand-1114,0.0,0.0
+0x00692E90,ScriptBackend::ForScript_SetTrainingMode,changed,True,,b12-1115-071718-49640,4.58,8.9
+0x00693190,ScriptBackend::ForScript_BeginTrainingStep,changed,False,,b12-1115-071718-49640,0.76,1.7
 0x006931E0,TutorialControl::RefreshPopup,changed,True,True,b5-1112-163542-48472,2.18,7.9
 0x00693290,TutorialControl::SendEvent,same,False,,by-hand-1114,0.0,0.0
 0x00693630,TutorialControl::HandleMessage_ConsumeTutorialMessage,changed,False,,b8-1114-234115-44076,2.43,2.1
@@ -2252,8 +2262,10 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x007A0200,EffectsManager::RemoveVisualEffect,changed,True,,b10-1114-171815-32464,1.35,2.2
 0x007A0230,EffectsManager::ApplyAreaOfEffect,changed,True,,b8-1114-221535-44076,3.63,8.4
 0x007A0520,EffectsManager::RemoveAreaOfEffect,changed,True,,b8-1114-221535-44076,2.48,5.7
+0x007A05B0,EffectsManager::ApplyParalyze,changed,False,,b4-1115-072546-49640,0.71,2.3
 0x007A0610,EffectsManager::ApplyMovementRate,changed,False,,b6-1115-021529-46700,0.3,0.8
 0x007A0690,EffectsManager::RemoveMovementRate,changed,False,,b6-1115-021529-46700,0.23,0.8
+0x007A06F0,EffectsManager::ApplyAlpha,changed,False,,b4-1115-072546-49640,0.71,2.1
 0x007A0750,SEffectsHolder::StopAllEffectVisuals,changed,True,,b10-1114-171815-32464,3.29,5.5
 0x007A0840,EffectsManager::RaiseRemoveEffect,changed,True,,b10-1114-171815-32464,1.47,3.6
 0x007A08E0,EffectsManager::RemoveEffect,same,False,,b10-1114-171815-32464,3.69,7.3
@@ -2261,6 +2273,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x007A0AF0,EffectsManager::EndMatchingEffects,same,False,,b9-1114-212843-44076,0.2,0.9
 0x007A0B10,EffectsManager::AgeEffect,changed,True,,b1-1115-035903-33612,4.57,10.8
 0x007A0C20,EffectsManager::RemoveEffectAndDrop,changed,False,,b9-1114-212843-44076,0.45,1.7
+0x007A0C50,EffectsManager::RemoveEffectKeep,changed,True,,b4-1115-072546-49640,1.76,4.2
 0x007A0C90,EffectsHolder::RemoveMatchingEffects,changed,False,,b10-1114-175556-32464,0.52,1.6
 0x007A0DC0,EffectsHolder::RemoveSyncEffects,changed,True,True,b4-1114-105008-26000,2.71,4.0
 0x007A0E30,EffectsManager::ApplyEffect,changed,True,,b10-1114-175556-32464,5.07,9.7
@@ -2273,6 +2286,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x007A16F0,SEffectsHolder::RemoveAllEffectsAndDropQuiet,same,False,,by-hand-1114,0.0,0.0
 0x007A1710,SEffectsHolder::RemoveAllEffects,changed,False,,b11-1115-062743-49640,0.6,1.8
 0x007A1740,SEffectsHolder::RemoveEffectById,changed,True,,b8-1114-221535-44076,1.71,2.9
+0x007A17D0,SEffectsHolder::ApplyAllEffects,changed,False,,b4-1115-072546-49640,0.31,1.1
 0x007A1820,EffectsManager::InitHandlerTables,changed,True,,b10-1114-175556-32464,2.61,4.5
 0x007A1920,EffectsManager::AddEffect,changed,False,,b10-1114-175556-32464,0.41,1.1
 0x007A1A20,SEffectsHolder::AddEffect,changed,True,,b6-1114-171342-32464,1.5,2.7
@@ -2547,6 +2561,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x007ECF00,Store::BuyItem,changed,True,,b2-1115-055948-49640,3.66,7.0
 0x007ED340,Store::HandleMessage_BuyItemMessage,changed,True,,b2-1115-055948-49640,2.13,4.9
 0x007EDC60,CameraControllerBase::ReadInput,changed,True,False,b1-1112-204903-10424,15.01,28.5
+0x007EED00,CameraControllerBase::SetObjectFollowed,changed,False,,b4-1115-072546-49640,0.39,1.5
 0x007F46E0,PortraitRenderer::Render,changed,True,False,b6-1113-121204-18144,7.53,28.2
 0x007F4A50,AnimWeightRequests::Apply,changed,True,True,b1-1112-173210-48472,1.38,5.6
 0x007F4D10,AnimWeightRequests::SetRequest,changed,False,True,b5-1112-173450-48472,0.51,2.8
