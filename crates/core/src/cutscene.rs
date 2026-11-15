@@ -1719,7 +1719,7 @@ mod tests {
         let times = [0.0, 0.0, 0.0, 1.0];
         let s = solved_parameter(times, 0.3);
         assert!((s * s * s - 0.3).abs() <= 2.0 * SOLVE_PARAMETER_TOLERANCE, "s = {s}");
-        // Doubling the end value doubles the slope exactly: the same s, the values not read by the search.
+        // Doubling the end value doubles the slope exactly: the same s: the search (0x007CCDF0) loads only the time fields +0, +8, +0x10 and +0x18.
         let one = slope_at(&slope_bezier(times, [0.0, 0.0, 0.0, 1.0]), 0.3);
         let two = slope_at(&slope_bezier(times, [0.0, 0.0, 0.0, 2.0]), 0.3);
         assert_eq!(two, 2.0 * one);

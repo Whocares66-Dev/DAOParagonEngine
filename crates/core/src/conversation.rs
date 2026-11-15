@@ -287,8 +287,8 @@ pub fn resolve_object_tag(world: &World, tag: &str, owner: u32, include_inactive
 
 /// `Conversation::ResolveObjectTag` (0x007F2D80) with its `index` argument (the fourth, `[ESP + 0x58]` at 0x007F2F11), which
 /// a cut's player alone gives ([`crate::cutscene::player::resolve_tag`], 0x007CD0A0): for a tag of ten units or more
-/// beginning `HENCH` with no `:` after it, a non-zero `index` is the party member's place and the tag's digits are not read
-/// (`TEST EDI, EDI; JNZ` at 0x007F2F15); 0 reads them. No other branch looks at it.
+/// beginning `HENCH` with no `:` after it, a non-zero `index` is the party member's place (`TEST EDI, EDI; JNZ` at 0x007F2F15
+/// jumps past the substr and StringToInt of the tag's digits); 0 parses them. No other branch looks at it.
 pub fn resolve_object_tag_at(
     world: &World,
     tag: &str,
@@ -2005,8 +2005,8 @@ mod tests {
         );
     }
 
-    /// The resolver's index (0x007F2F11): non-zero, it is the member's place and the tag's digits are not read (0x007F2F15);
-    /// 0, as a conversation's line gives it, reads them. The `:` form and an ordinary tag do not look at it.
+    /// The resolver's index (0x007F2F11): non-zero, it is the member's place (0x007F2F15 jumps past the
+    /// digits' substr and StringToInt); 0, as a conversation's line gives it, parses them. The `:` form and an ordinary tag do not look at it.
     #[test]
     fn resolve_object_tag_0x007f2d80_takes_a_non_zero_index_over_the_tags_digits() {
         let (world, owner, follower, decoys) = starts_with_world(&["guard"]);

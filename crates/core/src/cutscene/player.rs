@@ -549,8 +549,8 @@ mod tests {
         );
     }
 
-    /// 0x007CD0B4 pushes the caller's index as the resolver's; a non-zero one names the member at it and the tag's digits are
-    /// not read (0x007F2F15 `TEST EDI, EDI; JNZ`). Past the party's end, none.
+    /// 0x007CD0B4 pushes the caller's index as the resolver's; a non-zero one names the member at it: `TEST EDI, EDI; JNZ` at
+    /// 0x007F2F15 jumps past the substr and StringToInt of the tag's digits. Past the party's end, none.
     #[test]
     fn resolve_tag_index_overrides_the_tags_digits() {
         let (world, _, first, second) = resolve_world();
