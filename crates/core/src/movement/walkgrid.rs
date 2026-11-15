@@ -4723,8 +4723,11 @@ pub(crate) mod tests {
         assert!(end.distance(blocked) <= GOAL_REACH);
         assert!(end.y > blocked.y, "back toward the start (larger y)");
         assert!(route.moved_start.is_none());
-        // Nothing free within 2 m: the goal is kept as it is (and, a kind 8 cell, nothing reaches it: the walk goes to
-        // the nearest cell that can be reached, the corner of the open patch toward it).
+        // Nothing free within 2 m: the goal is kept as it is (and, a kind 8 cell, nothing reaches it: each leg's path ends
+        // at the nearest cell that can be reached, the corner (2, 2) of the open patch toward it). RunLeg (0x00A4D1F0)
+        // adds no point for a leg's end short of the goal, and AppendCellPath (0x00A4C630) never appends the end cell, so
+        // the first leg adds the exact start alone and the second, from the start again, the start's cell: the path ends
+        // there, one cell before the corner.
         let mut walled = make(vec![8u8; 6400], 80);
         for r in 0..3 {
             for c in 0..3 {
@@ -4736,7 +4739,7 @@ pub(crate) mod tests {
         let route = walled
             .find_route(walled.centre(1, 1).xy(), goal, m)
             .expect("as near as it goes");
-        assert_eq!(walled.cell_of(route.points.last().unwrap().xy()), (2, 2));
+        assert_eq!(walled.cell_of(route.points.last().unwrap().xy()), (1, 1));
     }
 
     #[test]
@@ -4769,11 +4772,13 @@ pub(crate) mod tests {
             fan_search(&lost, at, Vec2::X, START_REACH, m, &mut Randoms::default()),
             None
         );
-        // The search finds nothing from a cell of 9; the last fallback, a straight line (here no wall stops it).
+        // The search finds nothing from a cell of 9: each leg's path is the start's cell alone, which is not empty, so
+        // RunLeg (0x00A4D1F0) counts two failures and gives up. The first leg adds the exact start (0x00A4D764);
+        // AppendCellPath has no cell to add on either leg, and an end short of the goal adds no point: a path of one point.
         assert!(lost.search(lost.cell_of(at), (20, 30), m).is_none());
         assert!(
             lost.find_route(at, lost.centre(20, 30).xy(), m)
-                .is_some_and(|r| r.moved_start.is_none() && r.points.len() == 2)
+                .is_some_and(|r| r.moved_start.is_none() && r.points.len() == 1 && r.points[0].xy() == at)
         );
     }
 
@@ -4789,7 +4794,9 @@ pub(crate) mod tests {
             .expect("round the wall");
         assert!(path.len() > 2);
         // A kind 7 cell is stepped onto only at a cost, a kind 8 not at all: a one-cell gap of 7 in a
-        // wall of 8 is crossed (a shut door), a wall of 8 is not (the walk ends at its foot).
+        // wall of 8 is crossed (a shut door), a wall of 8 is not: each leg's path ends at the wall's foot (column 4), and
+        // the walk one cell before it (column 3), as AppendCellPath (0x00A4C630) never appends a leg's end cell and
+        // RunLeg (0x00A4D1F0) adds no point for an end short of the goal.
         let mut door = make(vec![0u8; 100], 10);
         for r in 0..10 {
             door.set_kind(r, 5, 8);
@@ -4799,7 +4806,7 @@ pub(crate) mod tests {
         let foot = door
             .find_path(a, b, None, &mut Randoms::default())
             .expect("as near as it goes");
-        assert_eq!(door.cell_of(foot.last().unwrap().xy()).1, 4);
+        assert_eq!(door.cell_of(foot.last().unwrap().xy()).1, 3);
         door.set_kind(5, 5, 7);
         let cells = door.search((5, 1), (5, 8), Mover::default()).expect("through the door");
         assert!(cells.contains(&(5, 5)));
@@ -10528,14 +10535,6 @@ pub(crate) mod tests {
         assert_eq!(run(Some(f32::NAN)), whole, "a NaN limit never stops it");
     }
 
-    /// Fixture: a mover wide on the test grids' 0.5 m cell (0.6 x 1.0 over 0.5), the path's +0x8D.
-    fn wide_mover() -> Mover {
-        Mover {
-            size: 1.0,
-            ..Mover::default()
-        }
-    }
-
     /// Fixture: the crowding counter (bits 6 and 7) set on every cell of a column, which a wide mover's fine search
     /// will not step onto while its filter is on.
     fn crowd_column(g: &mut WalkGrid, column: i32) {
@@ -10553,7 +10552,7 @@ pub(crate) mod tests {
     fn run_leg_0x00a4d1f0_the_leg_after_a_failed_one_is_searched_with_the_penalties_off_from_the_start_again() {
         let mut flat = make(vec![0u8; 625], 25);
         crowd_column(&mut flat, 12);
-        let found = flat.search_route((2, 1), (2, 23), wide_mover()).expect("a search");
+        let found = flat.search_route((2, 1), (2, 23), wide_mover(&flat)).expect("a search");
         assert!(found.complete && found.barred.is_none(), "{:?}", found.cells);
         assert_eq!(found.cells.last(), Some(&(2, 23)));
         assert_eq!(
@@ -10575,7 +10574,7 @@ pub(crate) mod tests {
         let mut g = row_of_blocks();
         crowd_column(&mut g, 6);
         crowd_column(&mut g, 16);
-        let found = g.search_route((2, 1), (2, 23), wide_mover()).expect("a search");
+        let found = g.search_route((2, 1), (2, 23), wide_mover(&g)).expect("a search");
         assert!(found.complete && found.barred.is_none(), "{:?}", found.cells);
         assert_eq!(found.cells.last(), Some(&(2, 23)));
     }
