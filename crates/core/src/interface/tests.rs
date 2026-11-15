@@ -2402,9 +2402,6 @@ fn the_talk_table_answers_a_string_id() {
         fn string(&self, id: i32) -> Option<String> {
             (id == 42).then(|| "Ostagar".to_owned())
         }
-        fn string_of_gender(&self, id: i32, gender: i32) -> Option<String> {
-            (id == 42 && gender == 1).then(|| "Ostagar (f)".to_owned())
-        }
         fn m2da_columns(&self, table: i32) -> Option<i32> {
             (table == 98).then_some(7)
         }
@@ -2418,7 +2415,7 @@ fn the_talk_table_answers_a_string_id() {
                 command: GET_STRING_BY_STRING_ID,
                 args: 1,
             },
-            // GetTlkTableString(42, 1), (42, 0): the exe's table takes a gender of 0 or 1 alone (0x00654BFA); GetM2DAColumns(98).
+            // GetTlkTableString(42, 1), (42, 0): the gender is not read by the lookup (0x00654C1A); GetM2DAColumns(98).
             int(1),
             int(42),
             Op::Action {
@@ -2447,7 +2444,7 @@ fn the_talk_table_answers_a_string_id() {
         machine.stack(),
         [
             Value::String(Arc::from("Ostagar")),
-            Value::String(Arc::from("Ostagar (f)")),
+            Value::String(Arc::from("Ostagar")),
             Value::String(Arc::from("Ostagar")),
             Value::Int(7),
         ]

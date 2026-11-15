@@ -318,11 +318,6 @@ pub trait Data {
     fn m2da_columns(&self, _table: i32) -> Option<i32> {
         None
     }
-    /// A string of the talk table in a gender's variant (`GetTlkTableString`'s `GENDER_*`); none
-    /// where the talk table has no such variant, the string then being `string`'s.
-    fn string_of_gender(&self, _id: i32, _gender: i32) -> Option<String> {
-        None
-    }
     /// An item template (`<resref>.uti`) as an item is made from it (items.rs); none where there
     /// is no such template.
     fn item_template(&self, _resref: &str) -> Option<crate::items::ItemTemplate> {
@@ -717,19 +712,16 @@ impl Functions<'_> {
                 let columns = self.data.and_then(|d| d.m2da_columns(table));
                 m.push(Value::Int(columns.unwrap_or(0)));
             }
-            // GetTlkTableString: the gender's variant, else the string; empty where there is none.
-            // GetTlkTableString 0x00654B50: handler (DAOLib dev/script_commands)
+            // GetTlkTableString 0x00654B50: the talk table's string of the id, empty where there is none (the lookup's
+            // failure leaves the empty string the push reads, 0x00654C28).
             GET_TLK_TABLE_STRING => {
                 let id = m.pop_int()?;
-                // A gender other than 0 or 1 is 0: `JZ` at 0x00654BFA tests the first gender constant (0x00AF1110), the compare at
-                // 0x00654BFC the second (0x00AF1111), else the first is taken. The exe also stores it as the table's current gender
-                // (+0x1C, 0x00654C17), which no lookup reads (DAOLib dev/FILES.md "The gender reorders them": the argument "changed
-                // nothing"), so it is not kept.
-                let gender = m.pop_int()?;
-                let gender = if matches!(gender, 0 | 1) { gender } else { 0 };
-                let s = self
-                    .data
-                    .and_then(|d| d.string_of_gender(id, gender).or_else(|| d.string(id)));
+                // The gender is popped and answers nothing: the exe makes one other than 0 or 1 a 0 (0x00654BFA, 0x00654C05)
+                // and stores it as the table's current gender (+0x1C, 0x00654C17), but `CTlkTable::GetString` (0x004E4990) is
+                // handed the id alone (its third argument the constant 0, 0x00654C1A) and walks its tables in order without
+                // reading +0x1C; the hero's gender ordered those tables (`Talks::set_female`).
+                m.pop_int()?;
+                let s = self.data.and_then(|d| d.string(id));
                 m.push(Value::String(Arc::from(s.unwrap_or_default())));
             }
             _ => unreachable!("arity() lists only these"),
@@ -896,6 +888,127 @@ mod tests {
         assert_eq!(s.chars().count(), 30, "{s}");
         assert!(s.starts_with("9999999778196308"), "{s}");
         assert!(s.ends_with(".000000"), "{s}");
+    }
+
+    /// A talk table holding two strings: 42 "Ostagar" and 43 "Lothering"; no other id.
+    struct TwoStrings;
+
+    impl Data for TwoStrings {
+        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+            None
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+        fn string(&self, id: i32) -> Option<String> {
+            match id {
+                42 => Some("Ostagar".to_owned()),
+                43 => Some("Lothering".to_owned()),
+                _ => None,
+            }
+        }
+    }
+
+    /// A script that pushes 7, then `args` (the last pushed is the first popped), then calls GetTlkTableString with
+    /// [`TwoStrings`] as the talk table: whether the run ended without an error, and the stack it leaves.
+    fn tlk_table_string(args: Vec<Value>) -> (bool, Vec<Value>) {
+        use crate::vm::machine::{Op, Script};
+        let mut world = crate::world::World::default();
+        let mut ops = vec![Op::Const(Value::Int(7))];
+        ops.extend(args.into_iter().map(Op::Const));
+        ops.push(Op::Action {
+            command: GET_TLK_TABLE_STRING,
+            args: 2,
+        });
+        ops.push(Op::Retn);
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        let mut functions = Functions::new(&mut world);
+        functions.data = Some(&TwoStrings);
+        let run = machine.run(&script, &mut functions).is_ok();
+        (run, machine.stack().to_vec())
+    }
+
+    /// GetTlkTableString(id, gender) as a script calls it: the gender pushed first, the id last.
+    fn get_tlk_table_string(id: i32, gender: i32) -> (bool, Vec<Value>) {
+        tlk_table_string(vec![Value::Int(gender), Value::Int(id)])
+    }
+
+    /// 0x00654BA8 pops the id first (it is handed to `CTlkTable::GetString`, 0x00654C13), 0x00654BE4 the gender second;
+    /// both are taken off and one string is pushed, the cell beneath left where it was.
+    #[test]
+    fn get_tlk_table_string_0x00654b50_pops_the_id_then_the_gender_and_pushes_one_string() {
+        assert_eq!(arity(GET_TLK_TABLE_STRING), Some(2));
+        let (run, stack) = get_tlk_table_string(43, 0);
+        assert!(run);
+        assert_eq!(stack, [Value::Int(7), Value::String(Arc::from("Lothering"))]);
+        // The id is the cell on top: swapped, 0 is the id (no string) and 43 the gender.
+        let (run, stack) = tlk_table_string(vec![Value::Int(43), Value::Int(0)]);
+        assert!(run);
+        assert_eq!(stack, [Value::Int(7), Value::String(Arc::from(""))]);
+    }
+
+    /// 0x00654C23 then 0x00654C41: the talk table's string of the id is pushed as a string.
+    #[test]
+    fn get_tlk_table_string_0x00654b50_pushes_the_talk_tables_string_of_the_id() {
+        assert_eq!(get_tlk_table_string(42, 0).1[1], Value::String(Arc::from("Ostagar")));
+        assert_eq!(get_tlk_table_string(43, 1).1[1], Value::String(Arc::from("Lothering")));
+    }
+
+    /// 0x00654C1A: `CTlkTable::GetString` is handed the id alone (its third argument the constant 0), so gender 0, 1, or
+    /// one the exe turns into 0 (0x00654C07) all answer the same string.
+    #[test]
+    fn get_tlk_table_string_0x00654b50_answers_the_same_string_for_any_gender() {
+        for gender in [0, 1, 2, -1, i32::MAX] {
+            let (run, stack) = get_tlk_table_string(42, gender);
+            assert!(run, "gender {gender}");
+            assert_eq!(stack[1], Value::String(Arc::from("Ostagar")), "gender {gender}");
+        }
+    }
+
+    /// 0x00654B84: the string pushed starts empty, and a lookup that finds nothing (GetString's 0) leaves it so: an id no
+    /// table has, -1 among them, pushes "" and the command still succeeds (0x00654C85).
+    #[test]
+    fn get_tlk_table_string_0x00654b50_pushes_the_empty_string_for_an_id_no_table_has() {
+        for id in [0, 44, -1] {
+            let (run, stack) = get_tlk_table_string(id, 0);
+            assert!(run, "id {id}");
+            assert_eq!(stack, [Value::Int(7), Value::String(Arc::from(""))], "id {id}");
+        }
+        // No talk table at all: the same empty string.
+        let mut world = crate::world::World::default();
+        let script = Arc::new(crate::vm::machine::Script::assemble(
+            "test",
+            vec![
+                crate::vm::machine::Op::Const(Value::Int(0)),
+                crate::vm::machine::Op::Const(Value::Int(42)),
+                crate::vm::machine::Op::Action {
+                    command: GET_TLK_TABLE_STRING,
+                    args: 2,
+                },
+                crate::vm::machine::Op::Retn,
+            ],
+        ));
+        let mut machine = Machine::default();
+        machine.run(&script, &mut Functions::new(&mut world)).unwrap();
+        assert_eq!(machine.stack(), [Value::String(Arc::from(""))]);
+    }
+
+    /// 0x00654BAF and 0x00654BEB: a pop that fails (a cell that is no int, or no cell) fails the command (0xFFFFFD81)
+    /// with nothing pushed; the run fails and its stack goes back to where it began.
+    #[test]
+    fn get_tlk_table_string_0x00654b50_fails_without_a_push_where_a_pop_fails() {
+        // The id is no int: the first pop fails.
+        let (run, stack) = tlk_table_string(vec![Value::Int(0), Value::String(Arc::from("42"))]);
+        assert!(!run);
+        assert!(!stack.contains(&Value::String(Arc::from("Ostagar"))), "{stack:?}");
+        // The gender is no int: the second pop fails after the id's.
+        let (run, stack) = tlk_table_string(vec![Value::Float(0.0), Value::Int(42)]);
+        assert!(!run);
+        assert!(!stack.contains(&Value::String(Arc::from("Ostagar"))), "{stack:?}");
     }
 
     /// A script that pushes the int 7, then calls GetLowResTimer with no arguments, run on a world whose clock reads

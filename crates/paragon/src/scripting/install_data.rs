@@ -567,13 +567,6 @@ impl paragon_core::Data for InstallData<'_> {
         self.talks?.string(u32::try_from(id).ok()?)
     }
 
-    /// GetTlkTableString's gender: read by no lookup. The game answers from the one list of tables, the hero's
-    /// gender having ordered it (`Talks::set_female`; DAOLib dev/FILES.md "Talk tables": the argument "changed
-    /// nothing"), so there is no variant of its own and the caller falls back to `string`.
-    fn string_of_gender(&self, _id: i32, _gender: i32) -> Option<String> {
-        None
-    }
-
     fn hint_strref(&self, table: i32, row: i32) -> Option<u32> {
         let index = &self.install;
         index.worksheet_rows(table).ok()?.contains(&row).then_some(())?;
