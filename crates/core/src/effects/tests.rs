@@ -6582,6 +6582,101 @@ fn remove_item_vfx_0x006747f0_spares_a_protected_visual_effect() {
     }
 }
 
+/// REMOVEALLITEMVFXS (0x006748E0) pops the object alone (StackPopObject at 0x0067490F) and pushes nothing; a cell under it
+/// is left as it was.
+#[test]
+fn remove_all_item_vfxs_0x006748e0_pops_only_the_item() {
+    let mut world = World::default();
+    let item = item_holding_visuals(&mut world, &[FIRST_ID, SECOND_ID]);
+    let ops = vec![
+        Op::Const(I(42)),
+        Op::Const(O(item)),
+        Op::Action {
+            command: crate::vm::commands::REMOVE_ALL_ITEM_VISUAL_EFFECTS,
+            args: 1,
+        },
+        Op::Retn,
+    ];
+    assert_eq!(run(&mut world, item, ops), [I(42)]);
+    assert!(ids_on(&world, item).is_empty());
+}
+
+/// REMOVEALLITEMVFXS (0x006748E0): a failed pop (the `JNZ` at 0x00674916 not taken, 0x00674918) answers the error and
+/// removes nothing.
+#[test]
+fn remove_all_item_vfxs_0x006748e0_fails_without_its_object_and_removes_nothing() {
+    let mut world = World::default();
+    let item = item_holding_visuals(&mut world, &[FIRST_ID]);
+    let ops = vec![
+        Op::Const(I(FIRST_ID)),
+        Op::Action {
+            command: crate::vm::commands::REMOVE_ALL_ITEM_VISUAL_EFFECTS,
+            args: 1,
+        },
+        Op::Retn,
+    ];
+    let script = Arc::new(Script::assemble("test", ops));
+    let mut machine = Machine::default();
+    machine.caller = item;
+    assert!(machine.run(&script, &mut Functions::new(&mut world)).is_err());
+    assert_eq!(ids_on(&world, item), [FIRST_ID]);
+    assert!(world.pictures.stops.is_empty());
+}
+
+/// REMOVEALLITEMVFXS (0x006748E0): `GetItemById` (0x005D5870) answers null for what is no item (the `JZ` at 0x00674944): a
+/// creature's visual effects stay, and an id no object has is passed over.
+#[test]
+fn remove_all_item_vfxs_0x006748e0_removes_nothing_from_what_is_no_item() {
+    let mut world = World::default();
+    let c = creature(&mut world, "");
+    hold_visual(&mut world, c, FIRST_ID);
+    hold_visual(&mut world, c, SECOND_ID);
+    Functions::new(&mut world).remove_item_visual_effects(c, None);
+    Functions::new(&mut world).remove_item_visual_effects(0xDEAD, None);
+    assert_eq!(ids_on(&world, c), [FIRST_ID, SECOND_ID]);
+    assert!(world.pictures.stops.is_empty());
+}
+
+/// REMOVEALLITEMVFXS (0x006748E0): the filter is `TypeIs(4)` alone (`MakeEffectFilter` at 0x00674957): every visual effect
+/// goes, whatever its id; an effect of another type stays.
+#[test]
+fn remove_all_item_vfxs_0x006748e0_removes_every_visual_effect_and_no_other_type() {
+    let mut world = World::default();
+    let item = item_holding_visuals(&mut world, &[FIRST_ID, SECOND_ID, 7]);
+    let other = held(super::apply::TYPE_2, DURATION_PERMANENT, 0, item, 3);
+    Functions::new(&mut world).hold_effect(item, other);
+    Functions::new(&mut world).remove_item_visual_effects(item, None);
+    assert_eq!(ids_on(&world, item), [3]);
+}
+
+/// REMOVEALLITEMVFXS (0x006748E0): each matched effect goes through `EndEffect` (0x007A0A90, by `RemoveMatchingEffects`
+/// 0x007A0C90): off the item's list, its picture stopped (`RemoveVisualEffect` 0x007A0150).
+#[test]
+fn remove_all_item_vfxs_0x006748e0_ends_each_effect_and_stops_its_visual() {
+    let mut world = World::default();
+    let item = item_holding_visuals(&mut world, &[FIRST_ID, SECOND_ID]);
+    Functions::new(&mut world).remove_item_visual_effects(item, None);
+    assert!(ids_on(&world, item).is_empty());
+    let mut stops = world.pictures.stops.clone();
+    stops.sort();
+    assert_eq!(stops, [(item, FIRST_ID, true), (item, SECOND_ID, true)]);
+}
+
+/// REMOVEALLITEMVFXS (0x006748E0) passes includeProtected 0 (`PUSH 0x0` at 0x0067495C): `RemoveMatchingEffects`
+/// (0x007A0C90) spares the equipped, innate and death visual effects, and ends the permanent one beside them.
+#[test]
+fn remove_all_item_vfxs_0x006748e0_spares_the_protected_visual_effects() {
+    let mut world = World::default();
+    let item = item_holding_visuals(&mut world, &[FIRST_ID]);
+    for (id, duration) in [(4, DURATION_EQUIPPED), (5, DURATION_INNATE), (6, DURATION_DEATH)] {
+        let e = held(TYPE_VISUAL_EFFECT, duration, 0, item, id);
+        world.get_mut(item).unwrap().effects.push(e);
+    }
+    Functions::new(&mut world).remove_item_visual_effects(item, None);
+    assert_eq!(ids_on(&world, item), [4, 5, 6]);
+    assert!(world.get(item).unwrap().effects.iter().all(|e| !e.invalid));
+}
+
 /// With the keep byte clear the death's stop of the crust (`ApplyDeathEffectHandler` 0x007A12E0, the callback 0x007A0C50's type-4
 /// handler) is not immediate: the crust's cessation plays.
 #[test]
