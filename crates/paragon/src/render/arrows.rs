@@ -312,7 +312,7 @@ fn draw_arrows(
                         hooks,
                         kept,
                         at.core(),
-                        Vec3::from(hook_place).core(),
+                        hook_place.core(),
                     );
                     let local = Transform::from_translation(offset.glam()).with_rotation(turn.glam());
                     commands.entity(entity).insert((ChildOf(hook), local));
