@@ -2066,7 +2066,8 @@ fn set_event_location_0x006585f0_drops_the_area_and_orientation() {
     });
     let ev = vectorless_event(&mut w, c);
     let ev = call(&mut w, c, SET_EVENT_LOCATION, &[ev, I(0), l]).remove(0);
-    let got = location(&w, &call(&mut w, c, GET_EVENT_LOCATION, &[ev, I(0)]).remove(0));
+    let got = call(&mut w, c, GET_EVENT_LOCATION, &[ev, I(0)]).remove(0);
+    let got = location(&w, &got);
     assert_eq!(
         (got.position, got.area, got.orientation),
         (Vec3::new(1.0, 2.0, 3.0), area, Some(Vec3::ZERO))
