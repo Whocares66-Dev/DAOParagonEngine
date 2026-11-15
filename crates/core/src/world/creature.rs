@@ -2684,6 +2684,141 @@ mod tests {
         assert_eq!(w.health_of(c), 30);
     }
 
+    /// Runs Engine_SetImmortal with `args` as a script's ACTION does; whether the run failed.
+    fn set_immortal_fails(w: &mut World, caller: u32, args: &[Value]) -> bool {
+        use crate::vm::machine::{Machine, Op, Script};
+        let mut ops: Vec<Op> = args.iter().rev().cloned().map(Op::Const).collect();
+        ops.push(Op::Action {
+            command: ENGINE_SET_IMMORTAL,
+            args: args.len() as u8,
+        });
+        ops.push(Op::Retn);
+        let script = std::sync::Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        machine.caller = caller;
+        machine
+            .run(&script, &mut crate::vm::functions::Functions::new(w))
+            .is_err()
+    }
+
+    /// The immortal int an object holds, 0 where none was stored.
+    fn stored_immortal(w: &World, o: u32) -> i32 {
+        w.get(o).unwrap().state.get("immortal").copied().unwrap_or(0)
+    }
+
+    /// `ScriptCommand::SETIMMORTAL` (0x00659C50) pops the object first (0x00659C5D) and the int second (0x00659C7C), so the
+    /// value goes to the object named by the first argument, not to the caller running the script.
+    #[test]
+    fn setimmortal_0x00659c50_pops_the_object_then_the_int() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        call(&mut w, c, ENGINE_SET_IMMORTAL, &[O(p), I(5)]);
+        assert_eq!(stored_immortal(&w, p), 5);
+        assert_eq!(stored_immortal(&w, c), 0);
+        assert_eq!(call(&mut w, c, IS_IMMORTAL, &[O(c)]), [I(0)]);
+    }
+
+    /// `ScriptCommand::SETIMMORTAL` (0x00659C50): on a found object that is not a creature, slot +0x16C (0x00659CAF) stores the
+    /// int as given, so IsImmortal reads back exactly that value, not cut to 0 or 1.
+    #[test]
+    fn setimmortal_0x00659c50_an_object_stores_the_int_as_given() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        for kind in [ObjectType::Placeable, ObjectType::Item] {
+            let o = w.add(kind, "o", "o", area, Vec3::ZERO);
+            for v in [5, -3, 1] {
+                call(&mut w, c, ENGINE_SET_IMMORTAL, &[O(o), I(v)]);
+                assert_eq!(stored_immortal(&w, o), v, "{v}");
+                assert_eq!(call(&mut w, c, IS_IMMORTAL, &[O(o)]), [I(v)], "{v}");
+            }
+        }
+    }
+
+    /// `ScriptCommand::SETIMMORTAL` (0x00659C50) on a creature (slot +0x16C, 0x006AD130): a non-zero int makes it immortal
+    /// (IsImmortal 1) and its Health's minimum 1, so a set of its current to 0 stops at 1; zero clears both, and the same set
+    /// then takes it to 0.
+    #[test]
+    fn setimmortal_0x00659c50_a_creature_is_made_immortal_or_mortal() {
+        let mut w = World::default();
+        let c = health_thirty_of_fifty(&mut w);
+        call(&mut w, c, ENGINE_SET_IMMORTAL, &[O(c), I(3)]);
+        assert_eq!(call(&mut w, c, IS_IMMORTAL, &[O(c)]), [I(1)]);
+        assert_eq!(set_health_current(&mut w, c, 0.0), 1.0);
+        call(&mut w, c, ENGINE_SET_IMMORTAL, &[O(c), I(0)]);
+        assert_eq!(call(&mut w, c, IS_IMMORTAL, &[O(c)]), [I(0)]);
+        assert_eq!(set_health_current(&mut w, c, 0.0), 0.0);
+    }
+
+    /// `ScriptCommand::SETIMMORTAL` (0x00659C50): an id `GetObjectById` (0x005D5BE0) does not find skips the call (`JZ` at
+    /// 0x00659C99): the module, an area and the party keep no state, and an id naming nothing (destroyed, never made, the
+    /// invalid id) changes no other object.
+    #[test]
+    fn setimmortal_0x00659c50_an_id_not_found_stores_nothing() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        let party = w.add(ObjectType::Party, "party", "party", w.module(), Vec3::ZERO);
+        for o in [w.module(), area, party] {
+            call(&mut w, c, ENGINE_SET_IMMORTAL, &[O(o), I(1)]);
+            assert!(w.get(o).unwrap().state.is_empty(), "{o}");
+        }
+        let gone = w.add(ObjectType::Placeable, "g", "g", area, Vec3::ZERO);
+        w.destroy(gone);
+        for o in [gone, gone + 100, crate::OBJECT_INVALID] {
+            assert!(call(&mut w, c, ENGINE_SET_IMMORTAL, &[O(o), I(1)]).is_empty(), "{o}");
+        }
+        assert_eq!(stored_immortal(&w, c), 0);
+        assert_eq!(call(&mut w, c, IS_IMMORTAL, &[O(c)]), [I(0)]);
+    }
+
+    /// `ScriptCommand::SETIMMORTAL` (0x00659C50) returns 0 with nothing pushed (0x00659CB1), whether the object is found or
+    /// not: the stack is left empty.
+    #[test]
+    fn setimmortal_0x00659c50_pushes_nothing() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        for o in [c, p, area, crate::OBJECT_INVALID] {
+            assert!(call(&mut w, c, ENGINE_SET_IMMORTAL, &[O(o), I(1)]).is_empty(), "{o}");
+        }
+    }
+
+    /// `ScriptCommand::SETIMMORTAL` (0x00659C50): a failed pop of the object (0x00659C64) or of the int (0x00659C83) fails the
+    /// command (-639, 0x00659C66) before anything is found, so nothing is stored.
+    #[test]
+    fn setimmortal_0x00659c50_a_failed_pop_fails_and_stores_nothing() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        assert!(set_immortal_fails(&mut w, c, &[I(1), I(1)]));
+        assert!(set_immortal_fails(&mut w, c, &[O(p), Value::Float(1.0)]));
+        assert!(set_immortal_fails(&mut w, c, &[O(c), Value::Float(1.0)]));
+        assert_eq!(stored_immortal(&w, p), 0);
+        assert_eq!(stored_immortal(&w, c), 0);
+        assert_eq!(call(&mut w, c, IS_IMMORTAL, &[O(c)]), [I(0)]);
+    }
+
+    /// `ScriptCommand::SETIMMORTAL` (0x00659C50): each call stores over the last, so 5 then 0 leaves a placeable 0, and a
+    /// creature set 1 then 0 is mortal again.
+    #[test]
+    fn setimmortal_0x00659c50_a_later_call_replaces_the_earlier() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        call(&mut w, c, ENGINE_SET_IMMORTAL, &[O(p), I(5)]);
+        call(&mut w, c, ENGINE_SET_IMMORTAL, &[O(p), I(0)]);
+        assert_eq!(call(&mut w, c, IS_IMMORTAL, &[O(p)]), [I(0)]);
+        call(&mut w, c, ENGINE_SET_IMMORTAL, &[O(c), I(1)]);
+        call(&mut w, c, ENGINE_SET_IMMORTAL, &[O(c), I(0)]);
+        assert_eq!(call(&mut w, c, IS_IMMORTAL, &[O(c)]), [I(0)]);
+    }
+
     /// Health's minimum (+0x78) is 0 until `CCCreature::ForScript_Engine_SetImmortal` (0x006AD130) sets it: a creature never
     /// made immortal goes down to 0, not below, on a set of a negative current.
     #[test]
