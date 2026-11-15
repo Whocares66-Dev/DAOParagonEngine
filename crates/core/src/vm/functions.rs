@@ -410,19 +410,15 @@ const PLOT_ACTION_COOLDOWN_SCRIPT_ARGS: u8 = 5;
 /// 0066a5dc JLE`: more than 0, so 1).
 const SHOW_START_MENU_CREDITS_ARGS: u8 = 1;
 
-/// The size of the exe's handler table: `CVirtualMachineCommands::ExecuteCommand` (0x0064DD60) runs a command below it
-/// alone (`CMP EDX,0x35F / JGE` at 0x0064DD64).
-const COMMAND_COUNT: u16 = 0x35F;
-
 impl Host for Functions<'_> {
+    /// `CVirtualMachineCommands::ExecuteCommand` (0x0064DD60): the command's handler run with the call's argument count
+    /// (CALL EDX at 0x0064DD81), its answer the script's. The exe keeps the handlers as a table of pointers (this+0xC);
+    /// here the command picks its module's `match` arm. A number whose slot is empty (649, 650, 729) answers -642 before
+    /// anything is popped (`JZ` at 0x0064DD76): those arms' `Err`, in interface/functions.rs and combat/functions.rs.
+    /// Left: the table's bound (`CMP EDX,0x35F / JGE` at 0x0064DD64, the same -642). No shipped script calls a number
+    /// past 862, the last the exe registers (IsPackageLoaded) and past script.ldf's last, which the compiler emits
+    /// alone; such a number has no arity here and fails the script unpopped all the same.
     fn call(&mut self, m: &mut Machine, command: u16, args: u8) -> Result<(), String> {
-        // `CVirtualMachineCommands::ExecuteCommand` (0x0064DD60): a number past the table answers -642 (0x0064DD87) before
-        // anything is popped, and the script aborts.
-        if command >= COMMAND_COUNT {
-            return Err(format!(
-                "script function {command} has no implementation in the game (-642): the script aborts"
-            ));
-        }
         // The commands whose handlers pop their last argument only where the instruction carries it, else take it as the
         // default: GetPartyPlotFlag's nCallScript with more than 3 (0x00660200), SetPartyPlotFlag's with more than 4
         // (0x0065FB90), SetCanLevelUp's unused int with more than 1 (0x00662EA0), the 2DA file name of GetM2DAString
@@ -4663,7 +4659,7 @@ mod tests {
     }
 
     /// ExecuteCommand (0x0064DD6F-0x0064DD87): a number whose handler slot is empty (649, 650, 729) answers -642 before
-    /// anything is popped.
+    /// anything is popped, and a script that calls one fails.
     #[test]
     fn execute_command_0x0064dd60_empty_slot_answers_642_unpopped() {
         use crate::vm::commands::{GET_MAP_PATCH_STATE, SET_DEAD, SET_MAP_PATCH_STATE};
@@ -4676,23 +4672,17 @@ mod tests {
             assert!(error.contains("-642"), "{command}: {error}");
             assert_eq!(machine.stack(), [I(1), O(crate::OBJECT_INVALID)], "{command}");
         }
-    }
-
-    /// ExecuteCommand (`CMP EDX,0x35F / JGE` at 0x0064DD64): a number of 863 or more answers -642 before anything is popped,
-    /// and a script that calls one aborts.
-    #[test]
-    fn execute_command_0x0064dd60_past_the_table_answers_642_unpopped() {
-        let mut world = World::default();
-        for command in [863, 864, u16::MAX] {
-            let mut machine = Machine::default();
-            machine.push(I(5));
-            let error = Host::call(&mut Functions::new(&mut world), &mut machine, command, 1).unwrap_err();
-            assert!(error.contains("-642"), "{command}: {error}");
-            assert_eq!(machine.stack(), [I(5)], "{command}");
-        }
         let script = Arc::new(Script::assemble(
             "test",
-            vec![Op::Const(I(5)), Op::Action { command: 863, args: 1 }, Op::Retn],
+            vec![
+                Op::Const(I(1)),
+                Op::Const(O(crate::OBJECT_INVALID)),
+                Op::Action {
+                    command: SET_DEAD,
+                    args: 2,
+                },
+                Op::Retn,
+            ],
         ));
         let error = Machine::default()
             .run(&script, &mut Functions::new(&mut world))
