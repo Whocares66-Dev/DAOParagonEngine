@@ -1705,6 +1705,53 @@ mod tests {
         assert_eq!(w.interface.crafting, Some(5));
     }
 
+    /// ShowCraftingGUI (0x00663AB0): a skill of 0 sends no message (`JZ` at 0x00663B1C), so it files no request and an
+    /// earlier one stands.
+    #[test]
+    fn show_crafting_gui_0x00663ab0_sends_nothing_for_skill_zero() {
+        use crate::script_commands::SHOW_CRAFTING_GUI;
+        let (mut w, _) = crate::test_support::world();
+        let hero = w.hero();
+        crate::test_support::call(&mut w, hero, SHOW_CRAFTING_GUI, &[I(0)]);
+        assert_eq!(w.interface.crafting, None);
+        crate::test_support::call(&mut w, hero, SHOW_CRAFTING_GUI, &[I(3)]);
+        crate::test_support::call(&mut w, hero, SHOW_CRAFTING_GUI, &[I(0)]);
+        assert_eq!(w.interface.crafting, Some(3));
+    }
+
+    /// ShowCraftingGUI (0x00663AB0): StackPopInteger failing (a cell that is no int, or none) returns -639 (0x00663AFE),
+    /// failing the script, before any message is sent.
+    #[test]
+    fn show_crafting_gui_0x00663ab0_fails_the_script_without_an_int() {
+        use crate::script_commands::SHOW_CRAFTING_GUI;
+        let mut w = crate::World::default();
+        assert!(run_one_argument_in(&mut w, SHOW_CRAFTING_GUI, &[]).0.is_err());
+        assert!(
+            run_one_argument_in(&mut w, SHOW_CRAFTING_GUI, &[Value::Float(5.0)])
+                .0
+                .is_err()
+        );
+        assert!(
+            run_one_argument_in(&mut w, SHOW_CRAFTING_GUI, &[Value::String("5".into())])
+                .0
+                .is_err()
+        );
+        assert_eq!(w.interface.crafting, None);
+    }
+
+    /// ShowCraftingGUI (0x00663AB0) answers 0 (`XOR EAX, EAX` at 0x00663B66) and pushes nothing for the script.
+    #[test]
+    fn show_crafting_gui_0x00663ab0_succeeds_and_pushes_nothing() {
+        use crate::script_commands::SHOW_CRAFTING_GUI;
+        let mut w = crate::World::default();
+        let (result, stack) = run_one_argument_in(&mut w, SHOW_CRAFTING_GUI, &[I(4)]);
+        assert!(result.is_ok());
+        assert!(stack.is_empty());
+        let (result, stack) = run_one_argument_in(&mut w, SHOW_CRAFTING_GUI, &[I(0)]);
+        assert!(result.is_ok());
+        assert!(stack.is_empty());
+    }
+
     /// 0x0060B300 writes the scene's Skill each time (0x0060B34D): of two requests before the screen opens, the later
     /// skill is the one it gets.
     #[test]
