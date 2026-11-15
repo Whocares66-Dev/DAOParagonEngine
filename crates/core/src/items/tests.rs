@@ -2409,6 +2409,363 @@ fn get_show_material_0x00752c80_any_value_but_0_shows_and_a_missing_cell_does_no
     assert_eq!(scaled(Some(2)), [I(82)]);
     assert_eq!(scaled(None), [I(60)]);
 }
+
+/// The scaling boots' progression row in `Tables::new`'s ts_material.
+const BOOTS_PROGRESS: i32 = 45;
+/// The material the scaling boots are made of (`Tables::new`).
+const BOOTS_MADE_OF: i32 = 60;
+
+/// `Tables::new` with ts_material's row 45 giving column k (Material<k>) material type 100 + k.
+fn columned_tables() -> Tables {
+    let mut data = Tables::new();
+    for k in 1..=8 {
+        data.ints
+            .insert((TS_MATERIAL, format!("material{k}"), BOOTS_PROGRESS), 100 + k);
+    }
+    data
+}
+
+fn material_of(w: &mut World, data: &Tables, c: u32, item: u32) -> i32 {
+    let [I(m)] = call(w, data, c, GET_ITEM_MATERIAL_TYPE, &[O(item)])[..] else {
+        panic!()
+    };
+    m
+}
+
+fn scale(w: &mut World, data: &Tables, c: u32, level: i32) {
+    call(w, data, c, SCALE_EQUIPPED_ITEMS, &[O(c), I(level)]);
+}
+
+fn set_area_id(w: &mut World, c: u32, id: i32) {
+    let area = w.get(c).unwrap().area;
+    w.get_mut(area).unwrap().locals.ints.insert("AREA_ID".into(), id);
+}
+
+/// A scaling boots item made on the creature and moved from its backpack straight into a slot of its active set.
+fn boots_in_slot(w: &mut World, data: &Tables, c: u32, slot: i32) -> u32 {
+    let made = call(
+        w,
+        data,
+        c,
+        CREATE_ITEM_ON_OBJECT,
+        &[r("scaling_boots"), O(c), I(1), s(""), I(0), I(1)],
+    );
+    let [O(boots)] = made[..] else { panic!() };
+    let o = w.get_mut(c).unwrap();
+    o.inventory.retain(|i| *i != boots);
+    o.equipped.insert(slot, boots);
+    boots
+}
+
+/// 0x006A88F9..0x006A8904: ItemsScaled already set and a level of 0 does nothing, even where the area's TargetLevel would
+/// give the boots a new material.
+#[test]
+fn scale_equipped_items_0x006a88f0_scaled_and_level_0_does_nothing() {
+    let data = columned_tables();
+    let mut w = World::default();
+    let (c, boots) = scaling_boots_worn(&mut w, &data);
+    set_area_id(&mut w, c, 54);
+    w.get_mut(c).unwrap().creature.items_scaled = true;
+    scale(&mut w, &data, c, 0);
+    assert_eq!(material_of(&mut w, &data, c, boots), BOOTS_MADE_OF);
+}
+
+/// 0x006A8902: ItemsScaled already set does not stop a non-zero level, positive or negative.
+#[test]
+fn scale_equipped_items_0x006a88f0_scaled_still_takes_a_non_zero_level() {
+    let data = columned_tables();
+    let mut w = World::default();
+    let (c, boots) = scaling_boots_worn(&mut w, &data);
+    w.get_mut(c).unwrap().creature.items_scaled = true;
+    scale(&mut w, &data, c, 4);
+    assert_eq!(material_of(&mut w, &data, c, boots), 102);
+    // A negative level reads the area's TargetLevel (7: Material3).
+    set_area_id(&mut w, c, 54);
+    scale(&mut w, &data, c, -1);
+    assert_eq!(material_of(&mut w, &data, c, boots), 103);
+}
+
+/// 0x006A890A: a combatant (Combatant +0xBD4 not 0) is not scaled and its ItemsScaled stays unset.
+#[test]
+fn scale_equipped_items_0x006a88f0_a_combatant_is_left_and_not_marked() {
+    let data = columned_tables();
+    let mut w = World::default();
+    let (c, boots) = scaling_boots_worn(&mut w, &data);
+    w.get_mut(c).unwrap().state.insert("combatant", 1);
+    scale(&mut w, &data, c, 2);
+    assert_eq!(material_of(&mut w, &data, c, boots), BOOTS_MADE_OF);
+    assert!(!w.get(c).unwrap().creature.items_scaled);
+}
+
+/// 0x006A892D..0x006A8934: a party member (the hero) is not scaled and its ItemsScaled stays unset.
+#[test]
+fn scale_equipped_items_0x006a88f0_a_party_member_is_left_and_not_marked() {
+    let data = columned_tables();
+    let mut w = World::default();
+    let hero = w.hero();
+    assert!(crate::party::in_party(&w, hero));
+    let boots = boots_in_slot(&mut w, &data, hero, 6);
+    scale(&mut w, &data, hero, 2);
+    assert_eq!(material_of(&mut w, &data, hero, boots), BOOTS_MADE_OF);
+    assert!(!w.get(hero).unwrap().creature.items_scaled);
+}
+
+/// 0x006A8945: ItemsScaled is set before anything else, where the call then ends with no AREA_ID, with a column out of
+/// range, or with no items at all.
+#[test]
+fn scale_equipped_items_0x006a88f0_marks_scaled_even_where_nothing_changes() {
+    let data = columned_tables();
+    for level in [-1, 0, 24, 40, -3, 2] {
+        let mut w = World::default();
+        let c = creature(&mut w);
+        scale(&mut w, &data, c, level);
+        assert!(w.get(c).unwrap().creature.items_scaled, "level {level}");
+    }
+}
+
+/// 0x006A8950..0x006A8960: a level of 0 or less where the area has no AREA_ID ends the call, the table not read.
+#[test]
+fn scale_equipped_items_0x006a88f0_no_area_id_and_no_level_does_nothing() {
+    let mut data = columned_tables();
+    // Even a TargetLevel in row 0 is not read.
+    data.ints.insert((TABLE_AREA_DATA, "targetlevel".into(), 0), 4);
+    for level in [0, -1, -5] {
+        let mut w = World::default();
+        let (c, boots) = scaling_boots_worn(&mut w, &data);
+        scale(&mut w, &data, c, level);
+        assert_eq!(material_of(&mut w, &data, c, boots), BOOTS_MADE_OF, "level {level}");
+    }
+}
+
+/// 0x006A895E, 0x006A898F: a positive level is used as given, with or without an AREA_ID; the area's TargetLevel is not read.
+#[test]
+fn scale_equipped_items_0x006a88f0_a_positive_level_is_used_as_given() {
+    let data = columned_tables();
+    for area_id in [0, 54] {
+        let mut w = World::default();
+        let (c, boots) = scaling_boots_worn(&mut w, &data);
+        set_area_id(&mut w, c, area_id);
+        scale(&mut w, &data, c, 13);
+        assert_eq!(material_of(&mut w, &data, c, boots), 105, "AREA_ID {area_id}");
+    }
+}
+
+/// 0x006A8972..0x006A8988: a level of 0 or less takes areadata's TargetLevel in the area's AREA_ID row (54: 7, Material3).
+#[test]
+fn scale_equipped_items_0x006a88f0_no_level_takes_the_areas_target_level() {
+    let data = columned_tables();
+    for level in [0, -1, -30] {
+        let mut w = World::default();
+        let (c, boots) = scaling_boots_worn(&mut w, &data);
+        set_area_id(&mut w, c, 54);
+        scale(&mut w, &data, c, level);
+        assert_eq!(material_of(&mut w, &data, c, boots), 103, "level {level}");
+    }
+}
+
+/// 0x006A8968: a TargetLevel that cannot be read is -1, column 0 (-1 / 3 toward zero): Material1.
+#[test]
+fn scale_equipped_items_0x006a88f0_an_unread_target_level_is_minus_1() {
+    let data = columned_tables();
+    let mut w = World::default();
+    let (c, boots) = scaling_boots_worn(&mut w, &data);
+    set_area_id(&mut w, c, 99);
+    scale(&mut w, &data, c, 0);
+    assert_eq!(material_of(&mut w, &data, c, boots), 101);
+}
+
+/// 0x006A8993..0x006A89A1: the column is level / 3 toward zero, Material<column + 1>; -1 and -2 (from TargetLevel) are
+/// column 0.
+#[test]
+fn scale_equipped_items_0x006a88f0_the_column_is_level_over_3_toward_zero() {
+    for (target, want) in [
+        (-2, 101),
+        (-1, 101),
+        (0, 101),
+        (2, 101),
+        (3, 102),
+        (5, 102),
+        (6, 103),
+        (21, 108),
+        (23, 108),
+    ] {
+        let mut data = columned_tables();
+        data.ints.insert((TABLE_AREA_DATA, "targetlevel".into(), 54), target);
+        let mut w = World::default();
+        let (c, boots) = scaling_boots_worn(&mut w, &data);
+        set_area_id(&mut w, c, 54);
+        scale(&mut w, &data, c, 0);
+        assert_eq!(material_of(&mut w, &data, c, boots), want, "TargetLevel {target}");
+    }
+    for (level, want) in [
+        (1, 101),
+        (3, 102),
+        (8, 103),
+        (9, 104),
+        (12, 105),
+        (15, 106),
+        (18, 107),
+        (22, 108),
+    ] {
+        let data = columned_tables();
+        let mut w = World::default();
+        let (c, boots) = scaling_boots_worn(&mut w, &data);
+        scale(&mut w, &data, c, level);
+        assert_eq!(material_of(&mut w, &data, c, boots), want, "level {level}");
+    }
+}
+
+/// 0x006A89A3 (unsigned JA 7): a column past 7 (a level of 24 or more) or below 0 (-3 or less) ends the call.
+#[test]
+fn scale_equipped_items_0x006a88f0_a_column_outside_0_to_7_does_nothing() {
+    for target in [24, 30, -3, -4, -100] {
+        let mut data = columned_tables();
+        data.ints.insert((TABLE_AREA_DATA, "targetlevel".into(), 54), target);
+        let mut w = World::default();
+        let (c, boots) = scaling_boots_worn(&mut w, &data);
+        set_area_id(&mut w, c, 54);
+        scale(&mut w, &data, c, 0);
+        assert_eq!(
+            material_of(&mut w, &data, c, boots),
+            BOOTS_MADE_OF,
+            "TargetLevel {target}"
+        );
+        assert!(w.get(c).unwrap().creature.items_scaled);
+    }
+    for level in [24, 25, 1000, i32::MAX] {
+        let data = columned_tables();
+        let mut w = World::default();
+        let (c, boots) = scaling_boots_worn(&mut w, &data);
+        scale(&mut w, &data, c, level);
+        assert_eq!(material_of(&mut w, &data, c, boots), BOOTS_MADE_OF, "level {level}");
+    }
+}
+
+/// s_equipmentSlots (0xB0F880..0xB0F8B0): slots 0, 1, 2, 4, 5, 6, 7, 9, 10, 11, 12 and 13 of the active set are scaled;
+/// 3, 8 (the cloak) and 14 on are not, nor an item in the set that is not active.
+#[test]
+fn scale_equipped_items_0x006a88f0_scales_only_the_listed_slots_of_the_active_set() {
+    let data = columned_tables();
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let items: Vec<(i32, u32)> = (0..16)
+        .map(|slot| (slot, boots_in_slot(&mut w, &data, c, slot)))
+        .collect();
+    let other_set = boots_in_slot(&mut w, &data, c, 20);
+    let o = w.get_mut(c).unwrap();
+    o.equipped.remove(&20);
+    o.weapon_sets.insert((1, 0), other_set);
+    assert_eq!(active_set(&w, c), 0);
+    scale(&mut w, &data, c, 2);
+    for (slot, item) in items {
+        let want = if [0, 1, 2, 4, 5, 6, 7, 9, 10, 11, 12, 13].contains(&slot) {
+            101
+        } else {
+            BOOTS_MADE_OF
+        };
+        assert_eq!(material_of(&mut w, &data, c, item), want, "slot {slot}");
+    }
+    assert_eq!(material_of(&mut w, &data, c, other_set), BOOTS_MADE_OF);
+}
+
+/// 0x006A89CC: an empty slot is skipped and the loop goes on; an item only in the last slot (13) is still scaled.
+#[test]
+fn scale_equipped_items_0x006a88f0_an_empty_slot_is_skipped_not_an_end() {
+    let data = columned_tables();
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let last = boots_in_slot(&mut w, &data, c, 13);
+    scale(&mut w, &data, c, 2);
+    assert_eq!(material_of(&mut w, &data, c, last), 101);
+}
+
+/// `CCItem::GetShowMaterial` (0x00752C80, 0x006A89D9): an item whose base item's ShowMaterial is 0 is skipped, the rest
+/// still scaled.
+#[test]
+fn scale_equipped_items_0x006a88f0_an_item_not_showing_its_material_is_skipped() {
+    /// Fixture: the scaling boots' base item (light boots, `Tables::new`).
+    const BOOTS: i32 = 1;
+    let mut data = columned_tables();
+    data.ints.insert((BITM_BASE, "showmaterial".into(), BOOTS), 0);
+    let mut w = World::default();
+    let (c, boots) = scaling_boots_worn(&mut w, &data);
+    scale(&mut w, &data, c, 2);
+    assert_eq!(material_of(&mut w, &data, c, boots), BOOTS_MADE_OF);
+}
+
+/// 0x006A89E6: an item whose MaterialProgress is 0 is skipped, ts_material's row 0 not read.
+#[test]
+fn scale_equipped_items_0x006a88f0_an_item_with_no_progression_is_skipped() {
+    let mut data = columned_tables();
+    data.ints.insert((TS_MATERIAL, "material1".into(), 0), 82);
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let plain = boots_in_slot(&mut w, &data, c, 4);
+    let scaled = boots_in_slot(&mut w, &data, c, 6);
+    w.get_mut(plain).unwrap().item.as_mut().unwrap().material_progress = 0;
+    scale(&mut w, &data, c, 2);
+    assert_eq!(material_of(&mut w, &data, c, plain), BOOTS_MADE_OF);
+    assert_eq!(material_of(&mut w, &data, c, scaled), 101);
+}
+
+/// 0x006A89EA..0x006A8A1B: a qualifying item takes ts_material's Material<column + 1> in its MaterialProgress row; each
+/// item reads its own row.
+#[test]
+fn scale_equipped_items_0x006a88f0_each_item_takes_its_rows_cell() {
+    let mut data = columned_tables();
+    data.ints.insert((TS_MATERIAL, "material2".into(), 46), 90);
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let first = boots_in_slot(&mut w, &data, c, 4);
+    let second = boots_in_slot(&mut w, &data, c, 6);
+    w.get_mut(second).unwrap().item.as_mut().unwrap().material_progress = 46;
+    scale(&mut w, &data, c, 3);
+    assert_eq!(material_of(&mut w, &data, c, first), 102);
+    assert_eq!(material_of(&mut w, &data, c, second), 90);
+}
+
+/// 0x006A8A03, 0x006A8A16: a ts_material cell of 0, or one that cannot be read (default 0), leaves the item as it is.
+#[test]
+fn scale_equipped_items_0x006a88f0_a_0_or_unread_cell_leaves_the_item() {
+    let mut data = columned_tables();
+    data.ints.insert((TS_MATERIAL, "material1".into(), BOOTS_PROGRESS), 0);
+    data.ints.remove(&(TS_MATERIAL, "material4".into(), BOOTS_PROGRESS));
+    for level in [2, 10] {
+        let mut w = World::default();
+        let (c, boots) = scaling_boots_worn(&mut w, &data);
+        scale(&mut w, &data, c, level);
+        assert_eq!(material_of(&mut w, &data, c, boots), BOOTS_MADE_OF, "level {level}");
+    }
+}
+
+/// 0x006A8A1B: `SetItemMaterialType` (0x00756540) is called even where the cell is the item's own material: the wearer's
+/// appearance slot takes it again, and its stats are taken off and put back on (the armour not counted twice).
+#[test]
+fn scale_equipped_items_0x006a88f0_sets_the_material_even_where_it_is_the_same() {
+    let data = Tables::new();
+    // Material2 of row 45 is 60, the boots' own.
+    assert_eq!(
+        data.m2da_int(TS_MATERIAL, "Material2", BOOTS_PROGRESS, ""),
+        Some(BOOTS_MADE_OF)
+    );
+    let mut w = World::default();
+    let (c, boots) = scaling_boots_worn(&mut w, &data);
+    let before = armour(&w, c);
+    let boots_look = crate::animation::character::slot_of_inventory_slot(6);
+    w.get_mut(c)
+        .unwrap()
+        .creature
+        .slot_looks
+        .set_slot_material_type(boots_look, 999);
+    scale(&mut w, &data, c, 3);
+    assert_eq!(material_of(&mut w, &data, c, boots), BOOTS_MADE_OF);
+    assert_eq!(
+        w.get(c).unwrap().creature.slot_looks.get_slot_material_type(boots_look),
+        BOOTS_MADE_OF
+    );
+    assert!((armour(&w, c) - before).abs() < 1e-6);
+}
+
 fn willpower_effects(w: &World, c: u32) -> Vec<(i32, Vec<i32>, Vec<f32>)> {
     w.get(c)
         .unwrap()
