@@ -347,13 +347,19 @@ pub fn controlled_exits_area(
     dispatch(world, scripts, data)
 }
 
-/// Each creature of the party taken out of its area (slot 0xFC, `CCCreature::RemoveFromArea` 0x006B6E60, on both paths
-/// above): for one in an area (its slot 0xA0), `ForScript_ClearAllCommands(1, 0)` before the area's remove, so a
-/// transition's use, or any order under way, ends with the area left (#299: the use of the fort's stairs stood as the
-/// hero's command on the floor above). Whether anything was cleared.
+/// `GameModeLoading::RemovePartyFromArea` (0x006C8720): each creature of the party pool (party+0x244, walked in its order at
+/// 0x006C8794; the hero, always in it, and the members not in the active party too: `PlaceParty` 0x006C73C0 walks the same
+/// list on the other path) taken out of its area (slot 0xFC, `CCCreature::RemoveFromArea` 0x006B6E60, at 0x006C87CD): for
+/// one in an area (its slot 0xA0), `ForScript_ClearAllCommands(1, 0)` before the area's remove, so a transition's use, or
+/// any order under way, ends with the area left (#299: the use of the fort's stairs stood as the hero's command on the
+/// floor above). Nothing where the client has no party (`GetParty` 0x005D57C0, the JZ at 0x006C8752). Whether anything was
+/// cleared.
 fn party_leaves_area(world: &mut World) -> bool {
+    if crate::party::get_party(world).is_none() {
+        return false;
+    }
     let mut cleared = false;
-    for o in crate::party::members(world) {
+    for o in crate::party::pool(world) {
         // `CCCreature::RemoveFromArea` (0x006B6E60) up to the items' effects: the barks, the path, the commands, the areas of effect.
         cleared |= crate::commands::functions::remove_from_area(&mut crate::vm::functions::Functions::new(world), o); // slot 0xFC, from 0x006C8720
         // Then the equipped items' effects taken off, whether or not it was in an area (`SetEquippedItemsEffectsActive(false)`, the
@@ -877,6 +883,99 @@ mod tests {
         assert!(o.current.is_none(), "the use under way ended");
         assert_eq!(o.commands.len(), 1);
         assert!(o.commands[0].is_static, "a static command stays");
+    }
+
+    /// A creature in `area` with one order under way (a WAIT, not static), for the RemovePartyFromArea tests.
+    fn ordered(world: &mut World, tag: &str, area: u32) -> u32 {
+        let o = world.add(ObjectType::Creature, tag, tag, area, Vec3::ZERO);
+        world.get_mut(o).unwrap().current = Some(crate::commands::CommandData {
+            kind: crate::commands::WAIT,
+            ..crate::commands::CommandData::default()
+        });
+        o
+    }
+
+    /// `GameModeLoading::RemovePartyFromArea` (0x006C8720): with no party (`GetParty` 0x005D57C0 answering 0, the JZ at
+    /// 0x006C8752) no creature is taken out of its area: the hero's and a pool member's orders stay.
+    #[test]
+    fn remove_party_from_area_0x006c8720_does_nothing_with_no_party() {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", 0, Vec3::ZERO);
+        let hero = world.hero();
+        world.get_mut(hero).unwrap().area = area;
+        let f = ordered(&mut world, "f", area);
+        crate::party::set_follower_state(&mut world, f, crate::party::ACTIVE);
+        world.get_mut(hero).unwrap().current = Some(crate::commands::CommandData {
+            kind: crate::commands::WAIT,
+            ..crate::commands::CommandData::default()
+        });
+        let party = world.party();
+        world.destroy(party);
+        assert_eq!(crate::party::get_party(&world), None);
+        controlled_exits_area(&mut world, &mut table(), None);
+        assert!(world.get(hero).unwrap().current.is_some());
+        assert!(world.get(f).unwrap().current.is_some());
+    }
+
+    /// RemovePartyFromArea walks the party pool (party+0x244), not the active party: a follower AVAILABLE in the pool but not
+    /// in the party is taken out of its area (slot 0xFC at 0x006C87CD) as an active one is, its orders cleared hard.
+    #[test]
+    fn remove_party_from_area_0x006c8720_takes_every_pool_member_out_of_its_area() {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", 0, Vec3::ZERO);
+        let hero = world.hero();
+        world.get_mut(hero).unwrap().area = area;
+        let active = ordered(&mut world, "active", area);
+        let parked = ordered(&mut world, "parked", area);
+        crate::party::set_follower_state(&mut world, active, crate::party::ACTIVE);
+        crate::party::set_follower_state(&mut world, parked, crate::party::AVAILABLE);
+        assert!(crate::party::pool(&world).contains(&parked));
+        assert!(
+            !crate::party::members(&world).contains(&parked),
+            "in the pool, not the party"
+        );
+        let stranger = ordered(&mut world, "stranger", area);
+        controlled_exits_area(&mut world, &mut table(), None);
+        assert!(world.get(active).unwrap().current.is_none());
+        assert!(
+            world.get(parked).unwrap().current.is_none(),
+            "a pool member out of the party too"
+        );
+        assert!(
+            world.get(stranger).unwrap().current.is_some(),
+            "not in the pool: not walked"
+        );
+    }
+
+    /// A pool creature in no area goes through slot 0xFC too, but `CCCreature::RemoveFromArea` clears commands only where it has
+    /// an area (slot 0xA0, 0x006B6EA6): its order stays.
+    #[test]
+    fn remove_party_from_area_0x006c8720_leaves_the_orders_of_a_pool_member_in_no_area() {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", 0, Vec3::ZERO);
+        let hero = world.hero();
+        world.get_mut(hero).unwrap().area = area;
+        let away = ordered(&mut world, "away", crate::vm::value::OBJECT_INVALID);
+        crate::party::set_follower_state(&mut world, away, crate::party::AVAILABLE);
+        assert!(crate::party::pool(&world).contains(&away));
+        controlled_exits_area(&mut world, &mut table(), None);
+        assert!(world.get(away).unwrap().current.is_some());
+    }
+
+    /// A non-party follower (party+0x260) is never in the pool (`AddNonPartyFollower` 0x006342E0 refuses a pool member), so
+    /// RemovePartyFromArea does not walk it: it stays in its area with its orders.
+    #[test]
+    fn remove_party_from_area_0x006c8720_leaves_a_non_party_follower_its_orders() {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", 0, Vec3::ZERO);
+        let hero = world.hero();
+        world.get_mut(hero).unwrap().area = area;
+        let dog = ordered(&mut world, "dog", area);
+        assert!(crate::party::add_non_party_follower(&mut world, dog));
+        assert!(!crate::party::pool(&world).contains(&dog));
+        controlled_exits_area(&mut world, &mut table(), None);
+        assert!(world.get(dog).unwrap().current.is_some());
+        assert_eq!(world.get(dog).unwrap().area, area);
     }
 
     /// An area load's step 5 (0x006C9186, `GameModeLoading::AreaLoadSteps`): the pools a script opened in the loading mode get their
