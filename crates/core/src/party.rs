@@ -3625,6 +3625,74 @@ mod tests {
         assert_eq!(w.get(outside).unwrap().state.get("follower_locked"), None);
     }
 
+    /// IsFollowerLocked (0x006329B0) on a pool member, the hero among them: its entry's locked byte (+8), the last written
+    /// (`MOV AL,[EAX+8]` at 0x00632A01).
+    #[test]
+    fn for_script_is_follower_locked_0x006329b0_answers_the_entrys_locked_byte() {
+        let (mut w, hero, f) = hero_and_follower();
+        for o in [f, hero] {
+            for_script_set_follower_locked(&mut w, o, true);
+            assert_eq!(call(&mut w, hero, IS_FOLLOWER_LOCKED, &[O(o)]), [I(1)]);
+            for_script_set_follower_locked(&mut w, o, false);
+            assert_eq!(call(&mut w, hero, IS_FOLLOWER_LOCKED, &[O(o)]), [I(0)]);
+        }
+    }
+
+    /// A pool member never locked answers 0: its entry is made with the locked byte 0 (AddToPool 0x0063A020).
+    #[test]
+    fn for_script_is_follower_locked_0x006329b0_a_new_entry_answers_0() {
+        let (mut w, hero, f) = hero_and_follower();
+        assert_eq!(call(&mut w, hero, IS_FOLLOWER_LOCKED, &[O(f)]), [I(0)]);
+        assert_eq!(call(&mut w, hero, IS_FOLLOWER_LOCKED, &[O(hero)]), [I(0)]);
+    }
+
+    /// A creature with no entry answers 0 (the miss at 0x006329ED, `MOV AL,BL` at 0x00632A0D): one never in the pool, even
+    /// with a value on the creature itself, and one that was locked and then left the pool (its entry erased).
+    #[test]
+    fn for_script_is_follower_locked_0x006329b0_no_entry_answers_0() {
+        let (mut w, hero, f) = hero_and_follower();
+        let outside = w.add(ObjectType::Creature, "o", "", w.module(), Vec3::ZERO);
+        w.get_mut(outside).unwrap().state.insert("follower_locked", 1);
+        assert_eq!(call(&mut w, hero, IS_FOLLOWER_LOCKED, &[O(outside)]), [I(0)]);
+        call(&mut w, hero, SET_FOLLOWER_LOCKED, &[O(f), I(1)]);
+        call(&mut w, hero, SET_FOLLOWER_STATE, &[O(f), I(0)]);
+        assert!(!in_pool(&w, f));
+        assert_eq!(call(&mut w, hero, IS_FOLLOWER_LOCKED, &[O(f)]), [I(0)]);
+        // Rejoining makes a fresh entry, unlocked.
+        call(&mut w, hero, SET_FOLLOWER_STATE, &[O(f), I(AVAILABLE)]);
+        assert_eq!(call(&mut w, hero, IS_FOLLOWER_LOCKED, &[O(f)]), [I(0)]);
+    }
+
+    /// An object that is not a creature, the invalid id and an id naming nothing: no entry, 0, one int pushed.
+    #[test]
+    fn for_script_is_follower_locked_0x006329b0_a_non_creature_answers_0() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let thing = w.add(ObjectType::Placeable, "p", "", w.module(), Vec3::ZERO);
+        for o in [thing, OBJECT_INVALID, 9999] {
+            assert_eq!(call(&mut w, hero, IS_FOLLOWER_LOCKED, &[O(o)]), [I(0)]);
+        }
+    }
+
+    /// Asking reads only: the locked byte, sub-state (+4) and follow flag (+9) stay, and no entry is made for a creature
+    /// outside the pool.
+    #[test]
+    fn for_script_is_follower_locked_0x006329b0_is_a_pure_read() {
+        let (mut w, hero, f) = hero_and_follower();
+        call(&mut w, hero, SET_FOLLOWER_SUB_STATE, &[O(f), I(5)]);
+        call(&mut w, hero, SET_FOLLOW_PARTY_LEADER, &[O(f), I(0)]);
+        call(&mut w, hero, SET_FOLLOWER_LOCKED, &[O(f), I(1)]);
+        for _ in 0..2 {
+            assert_eq!(call(&mut w, hero, IS_FOLLOWER_LOCKED, &[O(f)]), [I(1)]);
+        }
+        assert_eq!(call(&mut w, hero, GET_FOLLOWER_SUB_STATE, &[O(f)]), [I(5)]);
+        assert_eq!(call(&mut w, hero, GET_FOLLOW_PARTY_LEADER, &[O(f)]), [I(0)]);
+        let outside = w.add(ObjectType::Creature, "o", "", w.module(), Vec3::ZERO);
+        call(&mut w, hero, IS_FOLLOWER_LOCKED, &[O(outside)]);
+        assert!(!w.get(outside).unwrap().state.contains_key("follower_locked"));
+        assert!(!in_pool(&w, outside));
+    }
+
     /// Any int is stored as given: no clamp, no mapping (0x006328D1..0x006328D5).
     #[test]
     fn for_script_set_follower_sub_state_0x00632880_keeps_any_int() {
