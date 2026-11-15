@@ -574,6 +574,49 @@ mod tests {
         assert!(!wears_otherwise([], None, helmet_off), "nothing worn");
     }
 
+    /// IsDifferentFrom (0x00747EF0) compares the appearance's seven slots alone: an inventory slot with none
+    /// (SlotOfInventorySlot 0x007480D0 answers NO_SLOT: 3, and past the cloak) never makes two looks differ, and the cloak (8),
+    /// which no cut's inventory byte takes off (ClearUnmaskedSlots 0x007CD1C0), is the same under any two.
+    #[test]
+    fn a_slot_the_appearance_lacks_or_the_cloak_never_differs() {
+        for slot in [3, 9, 10] {
+            assert_eq!(slot_of_inventory_slot(slot), NO_SLOT, "{slot}");
+        }
+        assert!(
+            !wears_otherwise([3, 8, 9, 10], None, Some(0)),
+            "a cut taking everything off"
+        );
+        assert!(!wears_otherwise([3, 8, 9, 10], Some(0x01), Some(0x3E)));
+    }
+
+    /// The offhand (1) and the ranged ammunition (2) share appearance slot 4 (SlotOfInventorySlot 0x007480D0) and the cut's bit
+    /// 0x02: either worn makes the looks differ where one byte keeps it and the other does not.
+    #[test]
+    fn the_offhand_and_the_ammunition_differ_on_one_bit() {
+        assert_eq!(slot_of_inventory_slot(1), slot_of_inventory_slot(2));
+        for slot in [1, 2] {
+            assert!(wears_otherwise([slot], None, Some(0xFF & !0x02)), "{slot}");
+            assert!(wears_otherwise([slot], Some(0x02), Some(0x01)), "{slot}");
+            assert!(!wears_otherwise([slot], Some(0x02), Some(0x03)), "{slot}");
+        }
+    }
+
+    /// Each of the main hand (bit 0x01), chest (0x04), head (0x08), boots (0x10) and gloves (0x20) is told apart by its own bit
+    /// (ClearUnmaskedSlots 0x007CD1C0): a worn slot differs where its bit differs between the two bytes, and not where another
+    /// slot's bit does.
+    #[test]
+    fn each_worn_slot_differs_on_its_own_bit() {
+        for (slot, bit) in [(0, 0x01), (4, 0x04), (5, 0x08), (6, 0x10), (7, 0x20)] {
+            assert!(wears_otherwise([slot], Some(bit), Some(0)), "{slot}");
+            assert!(wears_otherwise([slot], Some(0x3F & !bit), Some(0x3F)), "{slot}");
+            assert!(
+                !wears_otherwise([slot], Some(0x3F & !bit), Some(0)),
+                "{slot}: other bits only"
+            );
+            assert!(!wears_otherwise([slot], Some(bit), None), "{slot}: kept both ways");
+        }
+    }
+
     /// `ApplyFacialHairColor` (0x006A0FA0): the mesh's g_vFacialHairColour is its block's +0x4C, which `TintFile::Load`
     /// (0x00749600) fills with the file's label 14000, copied whole (0x006A103F), alpha included.
     #[test]
