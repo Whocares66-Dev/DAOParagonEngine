@@ -195,6 +195,19 @@ impl Ring {
         self.claimants.retain(|(h, _)| *h != attacker);
     }
 
+    /// `MeleeRing::MarkClaimMargin` (0x007CB870): `id` as the margin (+0x1C) of `MARGIN` places from `from` downward, then of
+    /// `MARGIN` from `to` upward (each loop 0 to `s_claimMarginPlaces`, 1 at 0x00C111CC, inclusive), each index through
+    /// `WrapPlaceIndex` (0x007CAFF0), written only where the margin is free (-1, 0x007CB89C and 0x007CB8EF).
+    fn mark_claim_margin(&mut self, from: i32, to: i32, id: u32) {
+        let places = (0..MARGIN).map(|k| from - k).chain((0..MARGIN).map(|k| to + k));
+        for p in places {
+            let p = wrap_place_index(p) as usize;
+            if self.margin[p] == OBJECT_INVALID {
+                self.margin[p] = id;
+            }
+        }
+    }
+
     /// Place `p` as [`place_free`] reads it: disabled from [`disabled_places`], its near-only mark and its four holders.
     fn place_free(&self, p: usize, disabled: &[bool; PLACES], attacker: u32, near_ok: bool) -> bool {
         let holders = [self.body[p], self.guard[p], self.margin[p], self.claim[p]];
@@ -826,15 +839,8 @@ fn claim_in_ring(
             for &p in &run {
                 ring.claim[p] = attacker;
             }
-            // `MeleeRing::MarkClaimMargin` `0x007CB870`: the margin on the free places beyond each end.
-            for k in 1..=MARGIN {
-                for side in [-m - k, m + k] {
-                    let p = wrap_place_index(c + side) as usize;
-                    if ring.margin[p] == OBJECT_INVALID {
-                        ring.margin[p] = attacker;
-                    }
-                }
-            }
+            // The margin from the place below the run and the place above it (0x007CC4B5 to 0x007CC4C6).
+            ring.mark_claim_margin(c - m - 1, c + m + 1, attacker);
             let first = run.iter().copied().min().unwrap_or(0);
             ring.claimants.retain(|(h, _)| *h != attacker);
             ring.claimants.push((attacker, first));
@@ -1579,6 +1585,63 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// The places of `ring` whose margin is `who`.
+    fn margin_of(ring: &Ring, who: u32) -> Vec<usize> {
+        (0..PLACES).filter(|&p| ring.margin[p] == who).collect()
+    }
+
+    /// `MarkClaimMargin` (0x007CB870) as `Claim` (0x007CC4B5 to 0x007CC4C6) calls it for the run 8 to 12 (c 10, m 2): from
+    /// 7 downward and from 13 upward, each loop 0 to `s_claimMarginPlaces` (1) inclusive, so 6, 7, 13 and 14 and no other.
+    #[test]
+    fn mark_claim_margin_marks_two_places_beyond_each_end() {
+        let mut ring = Ring::default();
+        ring.mark_claim_margin(7, 13, 5);
+        assert_eq!(margin_of(&ring, 5), [6, 7, 13, 14]);
+        assert_eq!(margin_of(&ring, OBJECT_INVALID).len(), PLACES - 2 * MARGIN as usize);
+    }
+
+    /// 0x007CB89C and 0x007CB8EF: the id goes only where the margin is -1; a place another holds keeps its holder.
+    #[test]
+    fn mark_claim_margin_keeps_another_ids_margin() {
+        let mut ring = Ring::default();
+        ring.margin[7] = 3;
+        ring.margin[14] = 3;
+        ring.mark_claim_margin(7, 13, 5);
+        assert_eq!(margin_of(&ring, 5), [6, 13]);
+        assert_eq!(margin_of(&ring, 3), [7, 14]);
+    }
+
+    /// `WrapPlaceIndex` (0x007CAFF0, CALL 0x007CB883 and 0x007CB8D6): below 0 is 39 and past 39 is 0. From 0 downward and from
+    /// 39 upward the two sides land on 0 and 39 both (each place marked once); from -1 and from 40, a run 0 to 39, on 39, 38,
+    /// 0 and 1.
+    #[test]
+    fn mark_claim_margin_wraps_round_the_ring() {
+        let mut ring = Ring::default();
+        ring.mark_claim_margin(0, PLACES as i32 - 1, 5);
+        assert_eq!(margin_of(&ring, 5), [0, PLACES - 1]);
+        let mut ring = Ring::default();
+        ring.mark_claim_margin(-1, PLACES as i32, 5);
+        assert_eq!(margin_of(&ring, 5), [0, 1, PLACES - 2, PLACES - 1]);
+    }
+
+    /// The only stores are at 0x007CB8B6 and 0x007CB909, to +0x1C: the places' claims, guard marks and bodies stay.
+    #[test]
+    fn mark_claim_margin_writes_the_margin_alone() {
+        let mut ring = Ring::default();
+        for p in [6, 7, 13, 14] {
+            ring.claim[p] = 2;
+            ring.guard[p] = 3;
+            ring.body[p] = 4;
+        }
+        ring.mark_claim_margin(7, 13, 5);
+        assert_eq!(margin_of(&ring, 5), [6, 7, 13, 14]);
+        for p in [6, 7, 13, 14] {
+            assert_eq!((ring.claim[p], ring.guard[p], ring.body[p]), (2, 3, 4), "place {p}");
+        }
+        assert!(ring.claim.iter().filter(|&&h| h != OBJECT_INVALID).count() == 4);
+        assert!(ring.body_distance.iter().all(|&d| d == NO_BODY));
     }
 
     /// Every compare of `SegmentMeetsCircle` (0x004EB240) is false on unordered, so a NaN width meets no edge; the triangle
