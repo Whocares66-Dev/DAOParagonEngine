@@ -4065,6 +4065,108 @@ mod tests {
         assert!(!is_non_party_follower(&w, dog));
     }
 
+    /// A world with `n` creatures AddNonPartyFollower (0x006342E0) put in the list +0x260, in that order.
+    fn non_party_followers(n: usize) -> (World, u32, Vec<u32>) {
+        let mut w = World::default();
+        let hero = w.hero();
+        let dogs: Vec<u32> = (0..n)
+            .map(|_| w.add(ObjectType::Creature, "dog", "", w.module(), Vec3::ZERO))
+            .collect();
+        for &d in &dogs {
+            assert_eq!(call(&mut w, hero, ADD_NON_PARTY_FOLLOWER, &[O(d)]), [I(1)]);
+        }
+        (w, hero, dogs)
+    }
+
+    /// RemoveNonPartyFollower (0x00631E00) takes the one id out of +0x260 (VectorRemoveValue 0x004E9640, CALL at 0x00631E3B);
+    /// the others stay, in their order.
+    #[test]
+    fn remove_non_party_follower_0x00631e00_keeps_the_others_in_order() {
+        let (mut w, hero, dogs) = non_party_followers(3);
+        call(&mut w, hero, REMOVE_NON_PARTY_FOLLOWER, &[O(dogs[1])]);
+        assert_eq!(w.party_state.non_party, [dogs[0], dogs[2]]);
+        assert!(is_non_party_follower(&w, dogs[0]));
+        assert!(!is_non_party_follower(&w, dogs[1]));
+        assert!(is_non_party_follower(&w, dogs[2]));
+    }
+
+    /// The removed creature's LOD class +0x240 becomes 1 (`MOV [ESI+0x240],1` at 0x00631E80).
+    #[test]
+    fn remove_non_party_follower_0x00631e00_gives_lod_class_1() {
+        let (mut w, hero, dogs) = non_party_followers(1);
+        assert_eq!(w.get(dogs[0]).unwrap().lod_class, crate::world::LOD_CLASS_PARTY);
+        call(&mut w, hero, REMOVE_NON_PARTY_FOLLOWER, &[O(dogs[0])]);
+        assert_eq!(w.get(dogs[0]).unwrap().lod_class, crate::world::LOD_CLASS_LEFT);
+    }
+
+    /// The removed creature's model has no unavailable levels (`SetUnavailableLevels(0)`, CALL 0x00695220 at 0x00631E79).
+    #[test]
+    fn remove_non_party_follower_0x00631e00_clears_the_unavailable_levels() {
+        let (mut w, hero, dogs) = non_party_followers(1);
+        w.get_mut(dogs[0]).unwrap().unavailable_levels = crate::forced_unavailable_levels(2);
+        call(&mut w, hero, REMOVE_NON_PARTY_FOLLOWER, &[O(dogs[0])]);
+        assert_eq!(w.get(dogs[0]).unwrap().unavailable_levels, 0);
+    }
+
+    /// The removed creature's AI level is chosen again (`UpdateAILevel`, slot +0x154 at 0x00631E60): a level that no longer
+    /// fits it (it went into combat with no update since) is replaced by the one chosen now.
+    #[test]
+    fn remove_non_party_follower_0x00631e00_chooses_the_ai_level_again() {
+        let (mut w, hero, dogs) = non_party_followers(1);
+        let dog = dogs[0];
+        w.get_mut(dog).unwrap().state.insert("combat_state", 1);
+        let held = ai_level(&w, dog);
+        call(&mut w, hero, REMOVE_NON_PARTY_FOLLOWER, &[O(dog)]);
+        let chosen = chosen_ai_level(&w, dog);
+        assert_ne!(held, chosen, "the test's level must be stale");
+        assert_eq!(ai_level(&w, dog), chosen);
+    }
+
+    /// The removed creature is not made inactive: nothing in 0x00631E56..0x00631E8A touches its active state.
+    #[test]
+    fn remove_non_party_follower_0x00631e00_leaves_the_creature_active() {
+        let (mut w, hero, dogs) = non_party_followers(1);
+        assert!(w.get(dogs[0]).unwrap().is_active());
+        call(&mut w, hero, REMOVE_NON_PARTY_FOLLOWER, &[O(dogs[0])]);
+        assert!(w.get(dogs[0]).unwrap().is_active());
+    }
+
+    /// A creature not in +0x260 (never added, or removed already) is left as it was (`TEST AL,AL / JNZ` at 0x00631E19, else
+    /// return 0): its class, levels and AI level stay, and the list is unchanged.
+    #[test]
+    fn remove_non_party_follower_0x00631e00_leaves_a_creature_not_in_the_list() {
+        let (mut w, hero, dogs) = non_party_followers(1);
+        let stranger = w.add(ObjectType::Creature, "stranger", "", w.module(), Vec3::ZERO);
+        let removed = dogs[0];
+        call(&mut w, hero, REMOVE_NON_PARTY_FOLLOWER, &[O(removed)]);
+        let other = w.add(ObjectType::Creature, "other", "", w.module(), Vec3::ZERO);
+        assert_eq!(call(&mut w, hero, ADD_NON_PARTY_FOLLOWER, &[O(other)]), [I(1)]);
+        for o in [stranger, removed] {
+            {
+                let c = w.get_mut(o).unwrap();
+                c.lod_class = crate::world::LOD_CLASS_PARTY;
+                c.unavailable_levels = crate::forced_unavailable_levels(2);
+                c.state.insert("combat_state", 1);
+            }
+            let held = ai_level(&w, o);
+            call(&mut w, hero, REMOVE_NON_PARTY_FOLLOWER, &[O(o)]);
+            let c = w.get(o).unwrap();
+            assert_eq!(c.lod_class, crate::world::LOD_CLASS_PARTY);
+            assert_eq!(c.unavailable_levels, crate::forced_unavailable_levels(2));
+            assert_eq!(ai_level(&w, o), held, "no UpdateAILevel");
+            assert_eq!(w.party_state.non_party, [other]);
+        }
+    }
+
+    /// The script command pushes nothing: its handler drops the answer (CALL 0x00631E00 at 0x0066141A, `XOR EAX,EAX` at
+    /// 0x0066141F), for a creature in the list and one not.
+    #[test]
+    fn remove_non_party_follower_0x00631e00_pushes_no_value() {
+        let (mut w, hero, dogs) = non_party_followers(1);
+        assert!(call(&mut w, hero, REMOVE_NON_PARTY_FOLLOWER, &[O(dogs[0])]).is_empty());
+        assert!(call(&mut w, hero, REMOVE_NON_PARTY_FOLLOWER, &[O(dogs[0])]).is_empty());
+    }
+
     /// 0x00631870 reads the list, not the follower state: a non-party follower given ACTIVE stays in +0x260 (`CCParty::Add`
     /// 0x00637560 refuses it the active list), so it is still one and not in the party.
     #[test]
