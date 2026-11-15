@@ -4752,12 +4752,15 @@ fn increment_achievement_count_by_id_takes_a_target_of_1_without_unlocked_at() {
 /// GetStat (0x00652050) with the cells as given, under its two arguments, over a world of its own: the run's result, the
 /// stack it leaves and the world after.
 fn get_stat_over_cells(cells: &[Value]) -> (bool, Vec<Value>, World) {
+    two_argument_command_over_cells(crate::vm::commands::GET_ONLINE_STATISTIC, cells)
+}
+
+/// A command of two arguments with the cells as given, over a world of its own: the run's result, the stack it leaves
+/// and the world after.
+fn two_argument_command_over_cells(command: u16, cells: &[Value]) -> (bool, Vec<Value>, World) {
     let mut world = World::default();
     let mut ops: Vec<Op> = cells.iter().cloned().map(Op::Const).collect();
-    ops.push(Op::Action {
-        command: crate::vm::commands::GET_ONLINE_STATISTIC,
-        args: 2,
-    });
+    ops.push(Op::Action { command, args: 2 });
     ops.push(Op::Retn);
     let mut machine = Machine::default();
     let ok = machine
@@ -4818,6 +4821,63 @@ fn get_stat_0x00652050_answers_0_whatever_it_is_asked() {
         assert_eq!(stack, [Value::Float(0.0)], "{stat} {n}");
         assert!(world.interface.achievement_counts.is_empty());
         assert!(world.interface.achievements.is_empty());
+    }
+}
+
+/// IsPRC (0x00652260) with the cells as given, under its two arguments.
+fn is_prc_over_cells(cells: &[Value]) -> (bool, Vec<Value>, World) {
+    two_argument_command_over_cells(crate::vm::commands::IS_PRC, cells)
+}
+
+/// The string is popped first (StackPopString at 0x006522B2), the int second (StackPopInteger at 0x006522DE), nothing
+/// more: the cell beneath the two stays, under the one answer.
+#[test]
+fn is_prc_0x00652260_pops_the_string_then_the_int_alone() {
+    let (ok, stack, _) = is_prc_over_cells(&[Value::Int(9), Value::Int(3), Value::String("dlc".into())]);
+    assert!(ok);
+    assert_eq!(stack, [Value::Int(9), Value::Int(0)]);
+}
+
+/// A first cell that is no string (an int, a resource) or an empty stack returns -0x27F (`JNZ` at 0x006522B9): the
+/// script fails and nothing is pushed.
+#[test]
+fn is_prc_0x00652260_fails_the_script_when_the_string_pop_fails() {
+    for cells in [
+        vec![],
+        vec![Value::String("dlc".into()), Value::Int(3)],
+        vec![Value::Int(3), Value::Resource("dlc".into())],
+    ] {
+        let (ok, stack, _) = is_prc_over_cells(&cells);
+        assert!(!ok, "cells {cells:?}");
+        assert!(stack.len() <= cells.len(), "cells {cells:?}: nothing pushed");
+    }
+}
+
+/// A second cell that is no int, or none at all, returns -0x27F (`JZ` at 0x006522E5): the script fails, nothing pushed.
+#[test]
+fn is_prc_0x00652260_fails_the_script_when_the_int_pop_fails() {
+    for cells in [
+        vec![Value::String("dlc".into())],
+        vec![Value::String("x".into()), Value::String("dlc".into())],
+        vec![Value::Float(3.0), Value::String("dlc".into())],
+    ] {
+        let (ok, stack, _) = is_prc_over_cells(&cells);
+        assert!(!ok, "cells {cells:?}");
+        assert!(!stack.contains(&Value::Int(0)), "cells {cells:?}");
+    }
+}
+
+/// Whatever the string and the int, the answer is the one int 0 (`PUSH 0x0` at 0x006522ED, StackPushInteger at
+/// 0x006522EF), and the interface is as it was.
+#[test]
+fn is_prc_0x00652260_answers_false_whatever_it_is_asked() {
+    for (name, n) in [("dlc", 0), ("", -1), ("pack_1", 1)] {
+        let (ok, stack, world) = is_prc_over_cells(&[Value::Int(n), Value::String(name.into())]);
+        assert!(ok);
+        assert_eq!(stack, [Value::Int(0)], "{name} {n}");
+        assert!(world.interface.achievement_counts.is_empty());
+        assert!(world.interface.achievements.is_empty());
+        assert!(world.interface.movie_calls.is_empty());
     }
 }
 
