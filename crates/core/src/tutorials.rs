@@ -647,17 +647,73 @@ mod tests {
         assert_eq!(world.interface.game_mode, GameMode::Combat);
     }
 
-    /// Entering the pregame mode is not a tutorial switch-off of its own: `SetEnabled` 0x00692E60 is called by explore's
-    /// enter and leave, the GUI mode's leave and the Escape menu's show (0x0072E130, which reads no mode), so combat left for
-    /// the start menu keeps the flag.
+    /// `GameModeCombat::Leave` (0x0076E630) runs explore's leave (the CALL 0x00711480 at 0x0076E69C) with the mode left for:
+    /// combat left for the start menu (8, neither 3 nor 9) turns the tutorials off (`SetEnabled(0)` at 0x0071150B).
     #[test]
-    fn combat_left_for_the_start_menu_keeps_the_tutorials_flag() {
+    fn combat_left_for_the_start_menu_turns_the_tutorials_off() {
         let mut world = World::default();
         world.switch_mode(GameMode::Combat, false);
         assert!(world.interface.tutorials.enabled);
         world.switch_mode(GameMode::Pregame, false);
         assert_eq!(world.interface.game_mode, GameMode::Pregame);
+        assert!(!world.interface.tutorials.enabled);
+    }
+
+    /// `GameModeGUI::Leave` (0x007188C0): `SetEnabled(0)` (0x0071898A) whatever the mode left for. Into a conversation or a
+    /// load the flag stays off; into explore or combat their enter (0x0070E820) turns it on again.
+    #[test]
+    fn gui_leave_0x007188c0_turns_the_tutorials_off_but_explore_or_combat_turns_them_on() {
+        for (next, force) in [(GameMode::Dialog, false), (GameMode::Loading, true)] {
+            let mut world = World::default();
+            world.switch_mode(GameMode::Combat, false);
+            world.switch_mode(GameMode::Explore, false);
+            world.enter_gui_mode(false);
+            assert!(world.interface.tutorials.enabled, "the GUI mode's enter keeps the flag");
+            world.switch_mode(next, force);
+            assert_eq!(world.interface.game_mode, next);
+            assert!(!world.interface.tutorials.enabled, "{next:?}");
+        }
+        for base in [GameMode::Explore, GameMode::Combat] {
+            let mut world = World::default();
+            world.switch_mode(GameMode::Combat, false);
+            world.switch_mode(base, false);
+            world.enter_gui_mode(false);
+            world.gui_main_menu_on_show();
+            assert!(!world.interface.tutorials.enabled);
+            world.leave_gui_mode();
+            assert_eq!(world.interface.game_mode, base);
+            assert!(world.interface.tutorials.enabled, "{base:?}");
+        }
+    }
+
+    /// `GameModeGUI::Leave` (0x007188C0, 0x007189A4): the game is unpaused (`SetPaused(0, 0)` at 0x007189B3) only where it
+    /// was not already paused at the mode's enter (+0x94); entered paused, the leave leaves the pause.
+    #[test]
+    fn gui_leave_0x007188c0_unpauses_only_what_its_enter_paused() {
+        let mut world = World::default();
+        world.switch_mode(GameMode::Explore, false);
+        world.enter_gui_mode(false);
+        assert!(world.leave_gui_mode(), "entered unpaused: the leave unpauses");
+        world.enter_gui_mode(true);
+        assert!(!world.leave_gui_mode(), "entered paused: the pause stays");
+        assert_eq!(world.interface.game_mode, GameMode::Explore);
+    }
+
+    /// `GameModeGUI::Leave` (0x007188C0) is the controller's call on any switch out of mode 3: a conversation taking the mode
+    /// makes the leave (the tutorials off), and the screens' later close finds the mode no longer 3 and makes no second one
+    /// (`World::leave_gui_mode` answers no unpause of its own and leaves the conversation's mode).
+    #[test]
+    fn gui_leave_0x007188c0_is_made_once_when_another_mode_takes_the_gui_mode() {
+        let mut world = World::default();
+        world.switch_mode(GameMode::Combat, false);
+        world.switch_mode(GameMode::Explore, false);
+        world.enter_gui_mode(false);
         assert!(world.interface.tutorials.enabled);
+        world.switch_mode(GameMode::Dialog, false);
+        assert!(!world.interface.tutorials.enabled);
+        assert!(!world.leave_gui_mode());
+        assert_eq!(world.interface.game_mode, GameMode::Dialog);
+        assert!(!world.interface.tutorials.enabled);
     }
 
     /// A full-screen screen stands for the GUI mode (#200): the world map's travel leaves it for the load, so the box is off

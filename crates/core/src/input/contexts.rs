@@ -175,6 +175,14 @@ mod tests {
         ContextCommand::parse("BlockGameMessagesByDefault", name).unwrap()
     }
 
+    /// `GameModeGUI::Leave` (0x007188C0): `InputModes::Deactivate` (0x00718916) of the group named "GameModeGUI" (0x00B133C0),
+    /// the group the mode's enter activated: the GUI mode's group is GameModeGUI, whether or not a level-up is under way.
+    #[test]
+    fn gui_leave_0x007188c0_deactivates_the_game_mode_gui_group() {
+        assert_eq!(mode_group(GameMode::Gui, false), Some(Group::GameModeGUI));
+        assert_eq!(mode_group(GameMode::Gui, true), Some(Group::GameModeGUI));
+    }
+
     /// `GameModeExplore::Enter` (0x0070E92D-0x0070E943): from any mode but explore (0) and combat (1) the look target and
     /// the pre-move byte are cleared.
     #[test]
