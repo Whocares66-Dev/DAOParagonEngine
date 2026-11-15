@@ -525,11 +525,14 @@ impl Functions<'_> {
     /// +0x78 still -1; here object 0 not yet an area of effect): its creator the effect's (0x007E4720), none where that
     /// is not a `CCObject`; its shape and tag from the effect's int 0 (0x007E4DA0); stationary at a location; the
     /// ability; the effect's string 0, where there is one, its script (0x00651A90); attached to the holder (0x007E64D0);
-    /// added to the area at the place (slot 62, 0x007E60D0), whose scan sends ENTER to those already inside (the join
-    /// lets ENTER through when the holder's +4 is set, its constructor's 1, 0x0079F460; read: only the holder's bulk
-    /// passes over its effects clear it (0x007A16F0, slot 7's 0x007A1710 and slot 6's 0x007A17D0, which sets it to its
-    /// argument), each putting 1 back after, so it is 1 for every apply here); then the
-    /// effect's id kept (+0x49C) and its object 0 the area of effect. One made already is only attached again.
+    /// added to the area at the place (slot 62, 0x007E60D0), whose scan lists those already inside and sends them ENTER
+    /// only when the holder's events byte (+4, `events`) is set: the area of effect's ENTER is switched to that byte for
+    /// the join and put back after (0x007A0435..0x007A047D). The byte is its constructor's 1 (0x0079F460) but for the
+    /// holder's bulk passes over its effects (0x007A16F0, slot 7's 0x007A1710 and slot 6's 0x007A17D0, which sets it to
+    /// its argument, 0 from every caller): an effect kept through a removal of them all (`remove_all_effects_keep`, its
+    /// object 0 put back to none) and applied again with them makes a new area of effect that sends no ENTER. Then the
+    /// effect's id kept (+0x49C) and its object 0 the area of effect. One made already is only attached again, in the
+    /// area of effect's own update (`Functions::attach_loaded`: only a load leaves one without an owner, 0x007A0360).
     ///
     /// The area is the holder itself where it is an area (slot 8), else the area of a holder that is a `CCObject` (slot
     /// 0x18, then its slot 0xA0); none for any other holder (the module) or an object in no area. `StartEffectVisual`
@@ -591,7 +594,12 @@ impl Functions<'_> {
             Some(o) => *o = id,
             None => e.objects.push(id),
         }
+        // The join's ENTERs pass only with the holder's events byte set: the type is switched to it for the join and put
+        // back after (0x007A0435..0x007A047D), a new area of effect having it on.
+        let enter_enabled = self.world.get(id).is_some_and(|o| !o.disabled_events.contains(&ENTER)); // 0x007A043D
+        self.world.set_event_enabled(id, ENTER, events);
         scan_area_of_effect(self.world, id, None, None);
+        self.world.set_event_enabled(id, ENTER, enter_enabled);
         0
     }
 
@@ -1867,6 +1875,98 @@ mod tests {
         assert_eq!(apply_handler(&mut w, area, &mut e), 3);
         assert_eq!(areas_of_effect(&w), 1);
         assert_eq!(e.objects, first);
+    }
+
+    /// `ApplyAreaOfEffect` (0x007A0230) on `holder`, the holder's events byte clear (a bulk apply, 0x007A17D0): its answer.
+    fn apply_handler_quiet(w: &mut World, holder: u32, e: &mut EffectData) -> i32 {
+        let mut f = Functions::new(w);
+        f.data = Some(&Persistent);
+        f.apply_area_of_effect(holder, e, false)
+    }
+
+    /// No area and the holder's events byte clear: `SETZ AL; LEA EAX,[EAX+EAX+1]` (0x007A04EC) answers 3, nothing made.
+    #[test]
+    fn apply_area_of_effect_0x007a0230_in_no_area_with_the_events_off_answers_3() {
+        let mut w = World::default();
+        let module = w.module();
+        let c = w.add(ObjectType::Creature, "c", "c", module, Vec3::ZERO);
+        let mut e = aoe_effect(1);
+        assert_eq!(apply_handler_quiet(&mut w, c, &mut e), 3);
+        assert!(e.objects.is_empty());
+        assert_eq!(areas_of_effect(&w), 0);
+    }
+
+    /// `SetEventEnabled(8, holder +4)` at 0x007A044B before the join: with the byte clear a creature already inside is
+    /// listed and sent no ENTER.
+    #[test]
+    fn apply_area_of_effect_0x007a0230_with_the_events_off_lists_one_inside_and_sends_no_enter() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let inside = w.add(ObjectType::Creature, "in", "in", area, Vec3::new(1.0, 0.0, 0.0));
+        w.set_dead_for_test(inside, false);
+        let mut e = aoe_effect(1);
+        e.vectors = vec![Vec3::ZERO, Vec3::ZERO];
+        assert_eq!(apply_handler_quiet(&mut w, area, &mut e), 0);
+        assert!(listed(&w, inside, e.objects[0]));
+        assert!(crossings(&mut w).is_empty());
+    }
+
+    /// `SetEventEnabled(8, was)` at 0x007A047D after the join: the ENTER of one made with the events off is on again.
+    #[test]
+    fn apply_area_of_effect_0x007a0230_puts_the_enter_setting_back_after_the_join() {
+        for events in [false, true] {
+            let mut w = World::default();
+            let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+            let mut e = aoe_effect(1);
+            let answer = if events {
+                apply_handler(&mut w, area, &mut e)
+            } else {
+                apply_handler_quiet(&mut w, area, &mut e)
+            };
+            assert_eq!(answer, 0);
+            assert!(
+                !w.get(e.objects[0]).unwrap().disabled_events.contains(&ENTER),
+                "events {events}"
+            );
+        }
+    }
+
+    /// One made already, the holder in an area: `StartEffectVisual` again (CALL at 0x007A0348), the answer 3.
+    #[test]
+    fn apply_area_of_effect_0x007a0230_starts_the_visual_again_for_one_made_already() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let mut e = aoe_effect(1);
+        assert_eq!(apply_handler(&mut w, area, &mut e), 0);
+        e.visual_stopped = true;
+        assert_eq!(apply_handler(&mut w, area, &mut e), 3);
+        assert!(!e.visual_stopped);
+    }
+
+    /// One made already, the holder now in no area (`JZ 0x007A0375` at 0x007A033B): no `StartEffectVisual`, the answer 3.
+    #[test]
+    fn apply_area_of_effect_0x007a0230_starts_no_visual_for_one_made_already_in_no_area() {
+        let mut w = World::default();
+        let module = w.module();
+        let area = w.add(ObjectType::Area, "a", "a", module, Vec3::ZERO);
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        let mut e = aoe_effect(1);
+        assert_eq!(apply_handler(&mut w, c, &mut e), 0);
+        w.get_mut(c).unwrap().area = module;
+        e.visual_stopped = true;
+        assert_eq!(apply_handler(&mut w, c, &mut e), 3);
+        assert!(e.visual_stopped);
+        assert_eq!(areas_of_effect(&w), 1);
+    }
+
+    /// A holder id no object has (`GetGameObjectById` null, `JZ` at 0x007A029F): the answer 1 (0x007A028E), nothing made.
+    #[test]
+    fn apply_area_of_effect_0x007a0230_answers_1_for_a_holder_not_there() {
+        let mut w = World::default();
+        let mut e = aoe_effect(1);
+        assert_eq!(apply_handler(&mut w, 0xBEEF, &mut e), 1);
+        assert!(e.objects.is_empty());
+        assert_eq!(areas_of_effect(&w), 0);
     }
 
     /// `RemoveAreaOfEffect` (0x007A0520) on `e`.
