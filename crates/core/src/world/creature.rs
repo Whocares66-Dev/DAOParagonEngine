@@ -5679,6 +5679,70 @@ mod tests {
         assert_eq!(w.combat_changes, [(c, 1), (c, 2), (c, 0)]);
     }
 
+    /// GetCombatState (0x0065DDD0): a creature's combat word (`[[+0xC60]]`, read at 0x0065DE14) as SetCombatState stored
+    /// it, raw.
+    #[test]
+    fn get_combat_state_0x0065ddd0_answers_the_state_stored_raw() {
+        use crate::script_commands::{GET_COMBAT_STATE, SET_COMBAT_STATE};
+        let mut w = World::default();
+        let hero = w.hero();
+        let c = creature_elsewhere(&mut w);
+        call(&mut w, hero, SET_COMBAT_STATE, &[O(c), I(-9)]);
+        assert_eq!(call(&mut w, hero, GET_COMBAT_STATE, &[O(c)]), [I(-9)]);
+        call(&mut w, hero, SET_COMBAT_STATE, &[O(c), I(2)]);
+        assert_eq!(call(&mut w, hero, GET_COMBAT_STATE, &[O(c)]), [I(2)]);
+    }
+
+    /// GetCombatState (0x0065DDD0): a creature never given a combat state answers 0.
+    #[test]
+    fn get_combat_state_0x0065ddd0_is_zero_for_a_creature_never_set() {
+        use crate::script_commands::GET_COMBAT_STATE;
+        let mut w = World::default();
+        let hero = w.hero();
+        let c = creature_elsewhere(&mut w);
+        assert_eq!(call(&mut w, hero, GET_COMBAT_STATE, &[O(c)]), [I(0)]);
+    }
+
+    /// GetCombatState (0x0065DDD0) finds its object with GetCreatureById (CALL 0x005D58C0): a placeable or an area answers
+    /// 0 (`JZ` at 0x0065DE0C keeps `XOR ESI, ESI` at 0x0065DDDD), whatever it holds.
+    #[test]
+    fn get_combat_state_0x0065ddd0_is_zero_for_a_non_creature() {
+        use crate::script_commands::GET_COMBAT_STATE;
+        let mut w = World::default();
+        let hero = w.hero();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        w.get_mut(p).unwrap().state.insert("combat_state", 1);
+        w.get_mut(area).unwrap().state.insert("combat_state", 1);
+        assert_eq!(call(&mut w, hero, GET_COMBAT_STATE, &[O(p)]), [I(0)]);
+        assert_eq!(call(&mut w, hero, GET_COMBAT_STATE, &[O(area)]), [I(0)]);
+    }
+
+    /// GetCombatState (0x0065DDD0): an id naming nothing answers 0 (`JZ` at 0x0065DE0C).
+    #[test]
+    fn get_combat_state_0x0065ddd0_is_zero_for_no_object() {
+        use crate::script_commands::{GET_COMBAT_STATE, SET_COMBAT_STATE};
+        let mut w = World::default();
+        let hero = w.hero();
+        let gone = creature_elsewhere(&mut w);
+        call(&mut w, hero, SET_COMBAT_STATE, &[O(gone), I(1)]);
+        w.destroy(gone);
+        assert_eq!(call(&mut w, hero, GET_COMBAT_STATE, &[O(gone)]), [I(0)]);
+    }
+
+    /// GetCombatState (0x0065DDD0) pops the object and pushes one int (StackPushInteger at 0x0065DE1D).
+    #[test]
+    fn get_combat_state_0x0065ddd0_pushes_one_int() {
+        use crate::script_commands::{GET_COMBAT_STATE, SET_COMBAT_STATE};
+        let mut w = World::default();
+        let hero = w.hero();
+        let c = creature_elsewhere(&mut w);
+        call(&mut w, hero, SET_COMBAT_STATE, &[O(c), I(1)]);
+        let stack = call(&mut w, hero, GET_COMBAT_STATE, &[O(c)]);
+        assert_eq!(stack.len(), 1);
+        assert_eq!(stack[0], I(1));
+    }
+
     /// SetCombatState (0x0065DD60) pops the object, then the int, and pushes nothing (returns 0 at 0x0065DDC4).
     #[test]
     fn set_combat_state_0x0065dd60_pushes_nothing() {
