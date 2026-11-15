@@ -1112,6 +1112,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x007A2270,CSSubActionHandler::ClampRangeFloats,changed,True,True,b5-1114-104351-26000,0.97,2.9
 0x007A23A0,MovementController::HasAlternatePath,changed,False,,b3-1114-141303-32464,0.2,0.8
 0x007A23C0,MovementController::SetDesiredDirection,changed,True,,b2-1114-124658-26884,1.04,2.1
+0x007A2AE0,CSSubActionHandler::MoveBlockedByHoldPosition,changed,True,,b5-1114-160808-32464,2.61,6.1
 0x007A2B60,CSSubActionHandler::Fly,changed,True,False,b3-1112-180823-48028,6.34,13.2
 0x007A3090,SubActions::WithinBand,changed,True,True,b5-1114-104351-26000,1.18,4.0
 0x007A3130,CSSubActionHandler::StoreProgress,changed,False,True,b5-1114-110306-26000,0.49,1.3
@@ -1467,11 +1468,14 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00A630C0,MovementController::ReleaseAnimController,changed,True,,b3-1114-133011-29620,1.01,2.8
 0x00A630E0,MovementController::IsMoving,changed,True,,b6-1114-144808-32464,6.45,13.1
 0x00A63100,MovementController::StepLength,changed,True,,b9-1114-132850-29620,1.5,4.2
+0x00A63120,MovementController::GetSpeed,cannot,False,,b5-1114-160808-32464,1.04,1.8
 0x00A631D0,MovementController::SetCombatSpeed,changed,True,True,b1-1114-112316-26000,2.08,3.6
 0x00A631F0,MovementController::OnAnimEvent,changed,True,,b3-1114-133011-29620,1.78,4.0
 0x00A63210,MovementController::AdoptAlternatePath,changed,False,,b3-1114-133011-29620,0.41,1.6
 0x00A63240,MovementController::CreateAlternatePath,changed,False,,b3-1114-133011-29620,0.25,0.9
+0x00A632C0,MovementController::SelectPrimaryPath,changed,False,,b5-1114-160808-32464,0.35,0.9
 0x00A632D0,MovementController::MovementController,same,False,,b9-1114-132850-29620,2.23,4.6
+0x00A63450,MovementController::SlopeFactor,changed,True,,b5-1114-160808-32464,2.42,6.1
 0x00A63520,MovementController::PushAnimInput,changed,True,,b2-1114-124658-26884,3.22,5.2
 0x00A635D0,MovementController::UpdateSpeed,changed,True,,b9-1114-132850-29620,1.62,4.5
 0x00A636B0,MovementController::StopClipTravelLeft,failed,True,True,b2-1112-150928-31268,4.38,6.2
@@ -1485,6 +1489,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00A63B20,MovementController::TurnTowardMovement,changed,False,,b2-1114-133310-29620,0.46,1.2
 0x00A63CE0,MovementController::UpdateAnimController,changed,True,,b3-1114-141303-32464,2.2,3.5
 0x00A63D10,MovementController::SetAppearanceType,changed,False,,b5-1114-124905-26884,0.29,1.0
+0x00A63D50,MovementController::StepPosition,changed,True,,b5-1114-160808-32464,2.93,6.3
 0x00A63E10,MovementController::AdvanceWaypoint,changed,False,,b9-1114-132850-29620,0.89,3.0
 0x00A63E80,MovementController::DistanceToEnd,changed,True,,b9-1114-132850-29620,1.17,2.8
 0x00A63F40,MovementController::AdvanceAlongPath,cannot,True,True,b1-1112-215330-10424,17.27,14.6
