@@ -346,6 +346,66 @@ mod tests {
         }
     }
 
+    /// `RandomFloat` (0x0064EB20) steps its state at 0x00C349AC by `state * 0x343FD + 0x269EC3`, wrapping (0x0064EB21 to
+    /// 0x0064EB31), from [`FLOAT_LAUNCH`], and each number is the new state's bits 16 to 30 times the double at 0x00AF7EB0,
+    /// rounded to a float (0x0064EB36 to 0x0064EB52): call after call, the exe's sequence exactly.
+    #[test]
+    fn random_float_0x0064eb20_steps_its_state_and_scales_bits_16_to_30() {
+        let mut r = Randoms::default();
+        let mut state = FLOAT_LAUNCH;
+        for _ in 0..1000 {
+            state = state.wrapping_mul(LCG_MULTIPLIER).wrapping_add(LCG_INCREMENT);
+            let draw = (state >> LCG_SHIFT) & LCG_MASK;
+            assert_eq!(r.unit(), (f64::from(draw) * UNIT_SCALE) as f32);
+        }
+    }
+
+    /// The number runs from 0 (a draw of 0) to 32767 times the double at 0x00AF7EB0 as a float (a draw of 0x7FFF), both
+    /// reached, and never past them.
+    #[test]
+    fn random_float_0x0064eb20_reaches_both_ends_of_its_range() {
+        let top = (32767.0 * UNIT_SCALE) as f32;
+        let mut r = Randoms::default();
+        let (mut low, mut high) = (false, false);
+        for _ in 0..2_000_000 {
+            let v = r.unit();
+            assert!((0.0..=top).contains(&v), "{v}");
+            low |= v == 0.0;
+            high |= v == top;
+            if low && high {
+                break;
+            }
+        }
+        assert!(low && high, "both ends reached");
+    }
+
+    /// `RandomFloat`'s state is its own (0x00C349AC, read and written only by 0x0064EB20): drawing every other stream leaves
+    /// its sequence where it was, and drawing it leaves theirs.
+    #[test]
+    fn random_float_0x0064eb20_shares_no_stream() {
+        let mut busy = Randoms::default();
+        busy.next_word();
+        busy.crt_rand();
+        busy.random_below(100);
+        busy.look_at_unit();
+        busy.symmetric(10);
+        busy.random_wait_ms();
+        busy.away_goal_below(10);
+        let mut quiet = Randoms::default();
+        for _ in 0..10 {
+            assert_eq!(busy.unit(), quiet.unit());
+        }
+        let mut drawn = Randoms::default();
+        for _ in 0..10 {
+            drawn.unit();
+        }
+        let mut fresh = Randoms::default();
+        assert_eq!(drawn.next_word(), fresh.next_word());
+        assert_eq!(drawn.crt_rand(), fresh.crt_rand());
+        assert_eq!(drawn.random_below(30_000), fresh.random_below(30_000));
+        assert_eq!(drawn.symmetric(16384), fresh.symmetric(16384));
+    }
+
     /// A load goes on from where the stream stood, not from a fixed seed: a state handed on carries the sequence (the exe
     /// reseeds neither stream), where a fresh default repeats it from the start.
     #[test]

@@ -752,7 +752,9 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0064DC00,GUI::ShowContainerGUIMessage::ForScript_OpenInventory,changed,True,True,b5-1112-204331-10424,1.34,1.8
 0x0064DD60,CVirtualMachineCommands::ExecuteCommand,changed,True,,b4-1115-061336-49640,2.76,3.6
 0x0064E960,ScriptCommand::GETLOWRESTIMER,changed,False,,b12-1115-013144-44076,1.2,1.8
+0x0064E990,ScriptCommand::CONSOLECOMMAND,changed,False,,b6-1115-103139-49640,0.58,1.2
 0x0064EAB0,ScriptCommand::RANDOM,changed,False,,b9-1115-033715-33612,0.44,1.2
+0x0064EB20,ScriptCommand::RANDOMFLOAT,changed,False,,b6-1115-103139-49640,0.62,1.9
 0x0064EB80,ScriptCommand::ABS,changed,False,,b10-1115-084254-49640,0.28,0.9
 0x0064EBD0,ScriptCommand::FABS,changed,False,,b10-1115-084254-49640,0.21,0.8
 0x0064EC30,ScriptCommand::COS,changed,True,,b2-1115-093430-49640,0.8,2.8
@@ -811,6 +813,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00652260,ScriptCommand::ISPRC,changed,False,,b4-1114-234517-44076,0.49,1.0
 0x00652370,CCModule::SetSharedCharAreaName,changed,False,,b4-1114-234517-44076,0.52,0.8
 0x006523D0,CCModule::SetSharedChar2DAName,changed,False,,b4-1114-234517-44076,0.46,0.6
+0x00652730,ScriptBackend::ForScript_SetLoadHint,changed,False,,b6-1115-103139-49640,0.41,1.5
 0x00653C30,ScriptCommand::GETDEBUGHELPERSENABLED,changed,False,,b8-1115-003055-44076,0.41,1.0
 0x00653C50,ScriptCommand::GETTIME,changed,False,,b8-1115-003055-44076,0.92,2.2
 0x00653DE0,ScriptCommand::EXECUTESCRIPT,changed,True,,b3-1115-054808-49640,3.02,4.4
@@ -2062,6 +2065,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00741730,ThreatTable::GetLastEntry,changed,True,True,b3-1114-091713-38240,0.72,10.5
 0x00741A60,ThreatTable::Sort,changed,False,True,b3-1114-091713-38240,0.83,4.0
 0x00741AC0,ThreatTable::UpdateAndSort,changed,True,,b3-1114-143547-32464,1.79,4.3
+0x00741D80,ScriptBackend::ForScript_UpdateThreatTable,changed,True,,b6-1115-103139-49640,2.1,4.1
 0x007420F0,Command::RespectsHoldPosition,changed,True,,b5-1114-152009-32464,0.75,2.1
 0x00742120,SubAction::SubAction,changed,True,True,b2-1114-110310-26000,0.71,2.1
 0x00742160,SubAction::GetProgress,changed,False,True,b5-1114-110306-26000,0.38,1.2

@@ -7755,6 +7755,36 @@ mod script_command_tests {
         assert!(world.get(hero).unwrap().locals.objects.is_changed("TARGET"));
     }
 
+    /// RANDOMFLOAT (0x0064EB20) pops nothing and pushes one float (CALL StackPushFloat at 0x0064EB5D), the world's
+    /// RandomFloat stream's next: a cell beneath stays, and two calls go on along the stream.
+    #[test]
+    fn random_float_0x0064eb20_pops_nothing_and_pushes_the_streams_next_float() {
+        use crate::script_commands::RANDOM_FLOAT;
+        let mut world = World::default();
+        let mut expected = world.random;
+        let stack = run_command(
+            &mut world,
+            OBJECT_INVALID,
+            vec![
+                Op::Const(I(7)),
+                Op::Action {
+                    command: RANDOM_FLOAT,
+                    args: 0,
+                },
+                Op::Action {
+                    command: RANDOM_FLOAT,
+                    args: 0,
+                },
+            ],
+        );
+        let (first, second) = (expected.unit(), expected.unit());
+        assert_eq!(stack, vec![I(7), F(first), F(second)]);
+        assert_eq!(
+            world.random, expected,
+            "the world's stream is left where the two draws put it"
+        );
+    }
+
     /// A script command run by `caller`: what it leaves on the stack.
     fn run_command(world: &mut World, caller: u32, ops: Vec<Op>) -> Vec<Value> {
         let mut ops = ops;
