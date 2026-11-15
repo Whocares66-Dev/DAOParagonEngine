@@ -573,6 +573,17 @@ class JudgeSetting(unittest.TestCase):
                 self.assertEqual(port.judge_now("fable"), "opus:xhigh")
 
 
+class Decided(unittest.TestCase):
+    def test_not_needed_and_replaced_are_skipped_left_is_not(self):
+        """The ledger's settled functions are neither listed nor run (the rule of 2026-11-07); one left for later is."""
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(os.path.join(d, "dev"))
+            with open(os.path.join(d, "dev", "ledger_notes.csv"), "w", encoding="utf-8") as h:
+                h.write('gog,decision,note\n0x00401000,not-needed,"a"\n0x00402000,replaced,"b"\n0x00403000,left,"c"\n')
+            with mock.patch.object(port, "REPO", d):
+                self.assertEqual(port.decided(), {0x401000, 0x402000})
+
+
 class NoStart(unittest.TestCase):
     def test_an_agent_that_never_starts_stops_the_run_not_its_function(self):
         """0xC0000142, an empty log and no result: the machine failing (1,244 functions were recorded cannot)."""

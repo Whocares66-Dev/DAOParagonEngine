@@ -177,6 +177,17 @@ into core: the app holds only what needs Bevy.
 ONE_READING = ("ported", "cited")
 
 
+DECIDED = ("not-needed", "replaced")
+
+
+def decided():
+    """The functions the ledger has decided are not ported (dev/ledger_notes.csv: not-needed, or replaced by Bevy or a Rust
+    design), as ints. Neither listed nor run: in the run of 2026-11-14, 279 of the audits went on such functions, with 1,015
+    more listed, readings of code already settled not to port (the rule of 2026-11-07, which chain.py kept and port.py lost)."""
+    rows = csv.DictReader(open(os.path.join(REPO, "dev", "ledger_notes.csv"), encoding="utf-8"))
+    return {int(r["gog"], 16) for r in rows if r["decision"] in DECIDED}
+
+
 def audited(addrs):
     """Those of `addrs` the ledger has as ported or cited: read once, one reading each."""
     want = {int(a, 16) for a in addrs}
@@ -1032,9 +1043,10 @@ def record(addr):
 
 def cmd_list(a):
     subs = set(a.subsystem.split(",")) if a.subsystem else None
-    rows = []
+    rows, skip = [], decided()
     for r in csv.DictReader(open(os.path.join(REPO, "dev", "exe_ledger.csv"), encoding="utf-8")):
-        if r["state"] in ("cited", "ported", "read", "unread") and (not subs or r["subsystem"] in subs) and not record(r["gog"]):
+        if (r["state"] in ("cited", "ported", "read", "unread") and (not subs or r["subsystem"] in subs)
+                and not record(r["gog"]) and int(r["gog"], 16) not in skip):
             f = pk.facts(r["gog"])
             if f:
                 rows.append((len(f.get("callers") or []), "0x%08X" % int(r["gog"], 16), r["subsystem"], r["state"], f.get("instructions"), r["name"]))
@@ -1161,7 +1173,8 @@ def cmd_run(a):
         return {home[x] for x in addrs} - {None}
 
     held = {f for st in begun.values() for f in st["functions"]}
-    todo = [x for x in ("0x%08X" % int(x, 16) for x in a.addr) if not record(x) and x not in held]
+    skip = decided()
+    todo = [x for x in ("0x%08X" % int(x, 16) for x in a.addr) if not record(x) and x not in held and int(x, 16) not in skip]
     files(todo)
     # Functions of one Rust file together (an agent keeps what it read), the files in the order the run was given them:
     # a file goes where its first function stands in the list. Sorted by path alone, the run's priority (AI first, the
