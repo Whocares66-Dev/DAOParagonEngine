@@ -472,6 +472,7 @@ fn raise_done(
     kinds: &ClipKinds,
     world: &mut paragon_core::World,
     object: u32,
+    install: Option<&daolib_sys::Index>,
 ) -> paragon_core::performing::AnimationDone {
     use paragon_core::performing::AnimationDone;
     let Some(main) = set.main else {
@@ -483,7 +484,15 @@ fn raise_done(
     let looping = player
         .animation(main)
         .is_some_and(|a| a.repeat_mode() == RepeatAnimation::Forever);
-    paragon_core::performing::on_anim_event_animation_done(world, object, set.row, looping, kinds.of(main), set.row)
+    // The event's row is its clip's name made an id (`AnimationEvent::GetAnimationId` 0x00694C40), against the row played
+    // (+0x13C). A set made without the install (the app's own tests) has no names: the row played stands in.
+    let event_row = install.map_or(set.row, |install| {
+        let data = crate::scripting::install_data::InstallData::new(install, None);
+        paragon_core::animation::rows::get_animation_id(&data, set.row, |name| {
+            crate::movement::transition::row_named(install, name)
+        })
+    });
+    paragon_core::performing::on_anim_event_animation_done(world, object, event_row, looping, kinds.of(main), set.row)
 }
 
 /// Fades advanced and the Done rule applied, before the players advance their clips. The kinds of a creature's clips are its
@@ -497,9 +506,11 @@ pub fn advance(
         Option<&mut crate::creature::root_motion::RootMotion>,
     )>,
     mut world: Option<ResMut<crate::scripting::ScriptWorld>>,
+    install: Option<Res<crate::world::level::Install>>,
     time: Res<Time>,
 ) {
     let plain = ClipKinds::default();
+    let install = install.as_ref().map(|i| &*i.0);
     for (mut set, mut player, performer, object, motion) in &mut sets {
         let kinds = performer.map_or(&plain, |p| &p.kinds);
         // The main clip's end raises its Done once (0x00696C50).
@@ -509,7 +520,7 @@ pub fn advance(
             && let (Some(object), Some(world)) = (object, world.as_mut())
         {
             set.done_raised = true;
-            let done = raise_done(&set, &player, kinds, &mut world.0, object.0);
+            let done = raise_done(&set, &player, kinds, &mut world.0, object.0, install);
             if done == paragon_core::performing::AnimationDone::Deactivated {
                 // Deactivated in place of the next play (0x00696CC7): nothing is handed on.
                 set.next.clear();

@@ -82,6 +82,14 @@ pub fn get_anim_id<R: IntoIterator<Item = (i32, Option<String>)>>(
     names.get(&name.to_ascii_lowercase()).copied().unwrap_or(0)
 }
 
+/// `AnimationEvent::GetAnimationId` (0x00694C40): the row an animation event of the clip played for `row` names: `GetAnimId`
+/// (0x005CB780, `anim_id`: [`get_anim_id`] over the table's names) of the event's clip name (+0x18), which is the name the play
+/// kept for its clip ([`name_or_empty`], `SetCurrentAnimation` 0x00A5FCC0). So the answer is the first row filed under that
+/// name, not the row played where a later row shares an earlier one's name, and 0 for a row with no name.
+pub fn get_animation_id(data: &dyn Data, row: i32, anim_id: impl FnOnce(&str) -> i32) -> i32 {
+    anim_id(&name_or_empty(data, row))
+}
+
 /// The row `CCObject::Play` (0x0069B3D0) shows for a row asked: the row itself where the creature has it (`HasAnimation`
 /// 0x00694E70), else, for a creature, its `Replacement` taken once (the row masked to 16 bits first) where the creature has
 /// that; nothing otherwise. The replacement's own replacement is not followed. `is_creature` is the object's vtable +0x10, called
@@ -355,6 +363,72 @@ mod tests {
         };
         assert_eq!(get_anim_id(&names, changed, "die"), 5);
         assert_eq!(loads.get(), 2);
+    }
+
+    /// An Animations table of its own for GetAnimationId: rows 10 and 20 share a name once trimmed and lowercased, row 30
+    /// has its own and row 40 none.
+    struct Shared;
+
+    impl Data for Shared {
+        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+            None
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
+            match (table, column, row) {
+                (TABLE_ANIMATIONS, "AnimName", 10) => Some("Pause".into()),
+                (TABLE_ANIMATIONS, "AnimName", 20) => Some(" pause\t".into()),
+                (TABLE_ANIMATIONS, "AnimName", 30) => Some("walk".into()),
+                _ => None,
+            }
+        }
+    }
+
+    /// The event's id as GetAnimationId (0x00694C40) makes it for the clip played for `row`: GetAnimId over Shared's rows.
+    fn event_id(row: i32) -> i32 {
+        let names = OnceLock::new();
+        let load = || Some([10, 20, 30, 40].map(|r| (r, Shared.m2da_string(TABLE_ANIMATIONS, "AnimName", r, ""))));
+        get_animation_id(&Shared, row, |name| get_anim_id(&names, load, name))
+    }
+
+    /// AnimationEvent::GetAnimationId 0x00694C40: GetAnimId 0x005CB780 of the event's clip name (+0x18), which for the clip
+    /// played for a row of its own name is that row.
+    #[test]
+    fn get_animation_id_0x00694c40_is_the_row_of_the_clips_name() {
+        assert_eq!(event_id(30), 30);
+        assert_eq!(event_id(10), 10);
+    }
+
+    /// The clip name is the row's AnimName as the play kept it; GetAnimId files a name under the first row of it (trimmed,
+    /// A to Z lowercased): a later row sharing it answers the earlier one, not itself.
+    #[test]
+    fn get_animation_id_0x00694c40_a_shared_name_answers_the_first_row() {
+        assert_eq!(event_id(20), 10);
+    }
+
+    /// A row with no AnimName has an empty clip name, which GetAnimId answers 0 for.
+    #[test]
+    fn get_animation_id_0x00694c40_a_row_with_no_name_is_zero() {
+        assert_eq!(event_id(40), 0);
+        assert_eq!(event_id(99), 0, "a row the table lacks");
+    }
+
+    /// OnAnimEventAnimationDone 0x00696C50 compares the event's id with the row played (+0x13C, 0x00696CB2): the end of a
+    /// row whose name an earlier row holds is not the current animation's, handled with nothing done; a row of its own name
+    /// plays its next.
+    #[test]
+    fn get_animation_id_0x00694c40_done_of_a_shared_name_row_does_nothing() {
+        use crate::animation::clip_set::Sampling;
+        use crate::performing::{AnimationDone, on_anim_event_animation_done};
+        let (mut w, area) = crate::test_support::world();
+        let c = crate::test_support::creature(&mut w, area, 0, crate::math::Vec3::ZERO);
+        let done = |w: &mut crate::World, played: i32| {
+            on_anim_event_animation_done(w, c, event_id(played), false, Sampling::Normal, played)
+        };
+        assert_eq!(done(&mut w, 20), AnimationDone::Handled);
+        assert_eq!(done(&mut w, 30), AnimationDone::PlayNext);
     }
 
     /// GetAnimId and GetAnimNameOrEmpty (0x005CB810) keep the same trim: a padded row's name, as GetAnimNameOrEmpty answers

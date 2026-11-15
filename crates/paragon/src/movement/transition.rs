@@ -161,7 +161,7 @@ pub fn add_events(install: &Index, file: &str, events: &[daolib_sys::ClipEvent],
 
 /// The anim_base row of an animation's name, read from the install (`GdaTables::GetAnimId` 0x005CB780, core's
 /// [`get_anim_id`](paragon_core::animation::rows::get_anim_id)), 0 for none.
-fn row_named(install: &Index, name: &str) -> i32 {
+pub(crate) fn row_named(install: &Index, name: &str) -> i32 {
     static ROWS: OnceLock<HashMap<String, i32>> = OnceLock::new();
     let load = || {
         let ids = install.table_rows("anim_base.gda").ok()?;
