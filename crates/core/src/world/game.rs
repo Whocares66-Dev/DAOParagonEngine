@@ -823,4 +823,80 @@ mod tests {
         assert_eq!(points.get(1), None);
         assert!(HumanSpaces.use_points(7).is_empty());
     }
+
+    /// ToString (TO_STRING) of a float, as a script gets it: the text `ForScript_FloatToString` 0x004C2B80 makes.
+    fn float_to_string(f: f32) -> String {
+        let mut world = crate::world::World::default();
+        let script = Arc::new(crate::vm::machine::Script::assemble(
+            "test",
+            vec![
+                crate::vm::machine::Op::Const(Value::Float(f)),
+                crate::vm::machine::Op::Action {
+                    command: TO_STRING,
+                    args: 1,
+                },
+                crate::vm::machine::Op::Retn,
+            ],
+        ));
+        let mut machine = Machine::default();
+        machine.run(&script, &mut Functions::new(&mut world)).unwrap();
+        match machine.stack() {
+            [Value::String(s)] => s.to_string(),
+            stack => panic!("ToString left {stack:?}"),
+        }
+    }
+
+    /// 0x004C2B80 formats the float, widened to a double, with "%f" (0x00AF02D4): no padding, a '-' only when
+    /// negative, the integer part, '.', and exactly six decimals rounded from the value.
+    #[test]
+    fn float_to_string_0x004c2b80_writes_percent_f_with_six_decimals() {
+        assert_eq!(float_to_string(1.5), "1.500000");
+        assert_eq!(float_to_string(-2.25), "-2.250000");
+        assert_eq!(float_to_string(0.0), "0.000000");
+        assert_eq!(float_to_string(3.0), "3.000000");
+        // 0.1 as a float is 0.100000001490116...: six decimals hide the error.
+        assert_eq!(float_to_string(0.1), "0.100000");
+        // 1234.5678 as a float is 1234.5677490234375: rounded at the sixth decimal.
+        assert_eq!(float_to_string(1234.5678), "1234.567749");
+        // Below half a millionth: all zeros, the sign kept.
+        assert_eq!(float_to_string(1e-7), "0.000000");
+        assert_eq!(float_to_string(-1e-7), "-0.000000");
+    }
+
+    /// 0x004C2B80's buffer count is 31 units (EDX = 0x1F at 0x004C2BA3): text of 31 units or more is cut to its first
+    /// 30, the CRT terminating it in the last slot (0x008E78D8), with no failure. The head is the value's digits.
+    #[test]
+    fn float_to_string_0x004c2b80_cuts_text_past_thirty_units_to_thirty() {
+        // 1e30 as a float is 1000000015047466219876688855040: 31 integer digits, then ".000000".
+        let s = float_to_string(1e30);
+        assert_eq!(s.chars().count(), 30, "{s}");
+        assert!(s.starts_with("10000000150474662"), "{s}");
+        assert!(!s.contains('.'), "{s}");
+        let s = float_to_string(-1e30);
+        assert_eq!(s.chars().count(), 30, "{s}");
+        assert!(s.starts_with("-10000000150474662"), "{s}");
+        // 1e23 as a float is 99999997781963083612160 (23 digits): with its '-' and ".000000" 31 units, the last decimal
+        // cut.
+        let s = float_to_string(-1e23);
+        assert_eq!(s.chars().count(), 30, "{s}");
+        assert!(s.starts_with("-9999999778196308"), "{s}");
+        assert!(s.ends_with(".00000"), "{s}");
+    }
+
+    /// 0x004C2B80: text of 30 units or fewer fits with its terminator (0x008E7891 to 0x008E78B9) and is given whole.
+    #[test]
+    fn float_to_string_0x004c2b80_keeps_text_of_thirty_units_or_fewer_whole() {
+        assert_eq!(float_to_string(12345678.0), "12345678.000000");
+        assert_eq!(float_to_string(-16777216.0), "-16777216.000000");
+        // 1e22 as a float is 9999999778196308361216 (22 digits): 29 units in all.
+        let s = float_to_string(1e22);
+        assert_eq!(s.chars().count(), 29, "{s}");
+        assert!(s.starts_with("9999999778196308"), "{s}");
+        assert!(s.ends_with(".000000"), "{s}");
+        // 1e23 as a float, 23 digits: exactly 30 units, kept whole.
+        let s = float_to_string(1e23);
+        assert_eq!(s.chars().count(), 30, "{s}");
+        assert!(s.starts_with("9999999778196308"), "{s}");
+        assert!(s.ends_with(".000000"), "{s}");
+    }
 }
