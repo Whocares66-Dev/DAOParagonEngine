@@ -10,7 +10,7 @@
 //!   button's icon, name and description from plotactiondefines by `ArmyId`.
 //! - Which actions are in the five slots, and in what order: `ScriptBackend::ForScript_SetPlotActionSet` 0x006FDB40 and
 //!   `ForScript_SetPlotActionState` 0x006FD150, kept by the script world's `PlotActions` (`set_set`, `set_state`). A saved
-//!   game's load (0x006FDCF0) calls SetPlotActionSet with the saved set (`stale`, built here once the table is read).
+//!   game's load (0x006FDCF0, `army_control_read_from_save`) calls SetPlotActionSet with the saved set.
 //! - `Health` is the action's count (ArmyInfo +0x7C, which SetPlotActionCount writes), -1 unless a script sets it, so the
 //!   movie shows no counter. `CooldownTime` and `CooldownPercent` are what the action's cooldown has left
 //!   (SetPlotActionCooldown, 0x006FCF40: +0xA0 and +0xB0, counted down by UpdateCooldowns 0x006FC7B0), 0 with none.
@@ -27,15 +27,12 @@ use bevy::prelude::*;
 
 use paragon_core::panels::army::{ArmySlot, ArmyView, empty};
 
-/// The bar's data from the script world each frame: the saved set's list built once the table is read, the movie's
-/// writes taken back, the view for the tokens.
+/// The bar's data from the script world each frame: the action table read where it is not yet, the movie's writes
+/// taken back, the view for the tokens.
 pub(crate) fn sync(tree: Res<SharedTree>, mut world: ResMut<ScriptWorld>, install: Res<crate::world::level::Install>) {
     let pa = &mut world.0.plot_actions;
     if pa.table.is_empty() {
         pa.load_army_infos_from_gda(&crate::scripting::install_data::InstallData::new(&install.0, None));
-    }
-    if pa.stale && !pa.table.is_empty() {
-        pa.set_set(pa.set);
     }
     let mut t = tree.0.lock().unwrap();
     // What the movie wrote: NewActionSet once its intro has played, an action's Updated at a rollover.

@@ -984,15 +984,16 @@ pub fn world_from_save(
     // A Paragon save from before the bar (no set saved) kept that build's default, false, not a script's choice: it
     // takes ArmyControl's constructor default instead (enabled, 0x006FD5C2).
     let set = save.campaign.plot_actions_set;
-    world.plot_actions.enabled = set.is_none() || save.campaign.plot_actions_enabled;
-    // The plot actions' load (0x006FDCF0, each action 0x006FD0B0): state, count and Updated, then Enabled, then
-    // SetPlotActionSet with the saved set, which makes the shown list (built once the action table is read, gui_army.rs).
-    // DAOLib's record carries Updated as a byte with no word of its presence: it is read as present.
-    for &[id, state, count, updated] in &save.campaign.plot_actions {
-        world.plot_actions.read_from_save(id, state, count, Some(updated != 0)); // 0x006FD0B0
-    }
-    world.plot_actions.set = set.unwrap_or(0);
-    world.plot_actions.stale = world.plot_actions.set != 0;
+    // The plot actions' load (`ArmyControl::ReadFromSave` 0x006FDCF0) over the action list the control was made with
+    // (`LoadArmyInfosFromGda` 0x006FDA30), so a saved action the list lacks is passed by and SetPlotActionSet builds the
+    // shown list at once. DAOLib's record carries Updated as a byte with no word of its presence: it is read as present.
+    let data = crate::scripting::install_data::InstallData::new(install, Some(talks));
+    world.plot_actions.load_army_infos_from_gda(&data);
+    world.plot_actions.army_control_read_from_save(
+        &save.campaign.plot_actions,
+        set.is_none() || save.campaign.plot_actions_enabled,
+        set.unwrap_or(0),
+    ); // CALL 0x005FF8B0 -> 0x006FDCF0
     // Which groups are hostile to which (`GroupHostility::Load` 0x0064C310).
     world.restore_hostility(&save.campaign.groups);
     let hero = world.hero();

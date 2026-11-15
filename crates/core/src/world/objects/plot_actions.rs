@@ -22,8 +22,6 @@ pub struct PlotActions {
     /// The engine's actions (ArmyInfo, one per plotactiondefines row with an ID and an ActionSet) in the table's row order:
     /// (id, ActionSet). Loaded from the data tables once.
     pub table: Vec<(i32, i32)>,
-    /// A saved set whose list is not yet built (the load calls SetPlotActionSet, 0x006FDCF0, needing the table).
-    pub stale: bool,
     /// The actions' cooldowns under way, by action id (`ArmyInfo` +0x9C, +0xA0, +0xB0 and +0xC0 to +0xE0).
     pub cooldowns: HashMap<i32, Cooldown>,
 }
@@ -55,7 +53,6 @@ impl Default for PlotActions {
             new_set: false,
             shown: Vec::new(),
             table: Vec::new(),
-            stale: false,
             cooldowns: HashMap::new(),
         }
     }
@@ -97,7 +94,6 @@ impl PlotActions {
     /// action list's order, padded to five slots.
     pub fn set_set(&mut self, set: i32) {
         self.set = set;
-        self.stale = false;
         self.shown.clear();
         if set == 0 {
             return;
@@ -181,6 +177,23 @@ impl PlotActions {
             }
             None => {}
         }
+    }
+
+    /// `ArmyControl::ReadFromSave` (0x006FDCF0): the control as the save's struct gives it, over the action list
+    /// [`Self::load_army_infos_from_gda`] made. Each saved action `[id, state, count, updated]` (the list 0x41CB, its id
+    /// 0x41CC) is read into the action of that id ([`Self::read_from_save`], CALL 0x006FDD94) where the list has one
+    /// ([`Self::find_army_info_by_id`], 0x006FCA50 through its thunk at 0x006FDD84, null skipped at 0x006FDD8B); one the list lacks is passed by. Then
+    /// Enabled is the saved byte (0x41C9, `SETNZ` at 0x006FDDC0 into +0x94 at 0x006FDDD6), and SetPlotActionSet is
+    /// called with the saved set (0x41CA, CALL 0x006FDDE7, [`Self::set_set`]), which builds the shown list from the
+    /// states just read.
+    pub fn army_control_read_from_save(&mut self, actions: &[[i32; 4]], enabled: bool, set: i32) {
+        for &[id, state, count, updated] in actions {
+            if self.find_army_info_by_id(id).is_some() {
+                self.read_from_save(id, state, count, Some(updated != 0));
+            }
+        }
+        self.enabled = enabled;
+        self.set_set(set);
     }
 
     /// SetPlotActionState (ForScript_SetPlotActionState 0x006FD150): the state is stored; from 0 or 2 to 1 the action is
@@ -1100,15 +1113,66 @@ mod tests {
         a
     }
 
-    /// The load (`ArmyControl::ReadFromSave` 0x006FDCF0) reads each action (0x006FDD94) and then calls SetPlotActionSet with
-    /// the saved set (0x006FDDE7): the list it builds shows the actions by the states just read.
+    /// 0x006FDD84-0x006FDD94: a saved action of the list gets its state, count and Updated.
     #[test]
-    fn read_from_save_0x006fd0b0_the_set_made_after_shows_the_read_states() {
+    fn army_control_read_from_save_0x006fdcf0_reads_an_action_of_the_list() {
         let mut a = actions();
-        a.read_from_save(1, 0, 0, None);
-        a.read_from_save(2, 1, 0, None);
-        a.set_set(1);
-        assert_eq!(a.shown, [2, 0, 0, 0, 0]);
+        a.army_control_read_from_save(&[[2, 2, 7, 1]], true, 0);
+        assert_eq!(a.get_plot_action_state(2), 2);
+        assert_eq!(a.get_plot_action_count(2), 7);
+        assert!(a.updated.contains(&2));
+    }
+
+    /// 0x006FDD8B: a saved action whose id the list lacks is passed by, nothing stored for it.
+    #[test]
+    fn army_control_read_from_save_0x006fdcf0_skips_an_id_the_list_lacks() {
+        let mut a = actions();
+        a.army_control_read_from_save(&[[9, 1, 3, 1]], true, 0);
+        assert!(!a.states.contains_key(&9));
+        assert!(!a.counts.contains_key(&9));
+        assert!(!a.updated.contains(&9));
+    }
+
+    /// 0x006FDD99-0x006FDD9E: every record is visited; one skipped does not end the loop.
+    #[test]
+    fn army_control_read_from_save_0x006fdcf0_reads_every_record_past_a_skipped_one() {
+        let mut a = actions();
+        a.army_control_read_from_save(&[[1, 1, 4, 0], [9, 1, 0, 0], [2, 2, 5, 0]], true, 0);
+        assert_eq!(a.get_plot_action_count(1), 4);
+        assert_eq!(a.get_plot_action_state(2), 2);
+        assert_eq!(a.get_plot_action_count(2), 5);
+    }
+
+    /// 0x006FDDC0-0x006FDDD6: Enabled is the saved byte, false over the constructor's true.
+    #[test]
+    fn army_control_read_from_save_0x006fdcf0_enabled_is_the_saved_byte() {
+        let mut a = actions();
+        assert!(a.enabled);
+        a.army_control_read_from_save(&[], false, 0);
+        assert!(!a.enabled);
+        a.army_control_read_from_save(&[], true, 0);
+        assert!(a.enabled);
+    }
+
+    /// 0x006FDDE7: SetPlotActionSet runs after the actions are read, so the list shows the saved set's actions by the
+    /// states just read, in table order, padded, NewActionSet raised.
+    #[test]
+    fn army_control_read_from_save_0x006fdcf0_the_set_shows_the_read_states() {
+        let mut a = with_states(&[]);
+        a.army_control_read_from_save(&[[3, 1, 0, 0], [1, 2, 0, 0], [2, 0, 0, 0], [5, 1, 0, 0]], true, 1);
+        assert_eq!(a.set, 1);
+        assert_eq!(a.shown, [1, 3, 0, 0, 0]);
+        assert_eq!(a.shown.len(), PLOT_ACTION_SLOTS);
+        assert!(a.new_set);
+    }
+
+    /// 0x006FDDE7 with a saved 0: the set is 0 and the list empty.
+    #[test]
+    fn army_control_read_from_save_0x006fdcf0_set_0_shows_nothing() {
+        let mut a = actions();
+        a.army_control_read_from_save(&[[1, 1, 0, 0]], true, 0);
+        assert_eq!(a.set, 0);
+        assert!(a.shown.is_empty());
     }
 
     /// 0x006FD0F0: the saved state is stored as it is, 0 included.
