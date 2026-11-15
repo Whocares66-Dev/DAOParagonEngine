@@ -3241,7 +3241,7 @@ mod tests {
         assert_eq!(told_of_removal(&mut w, second), [chest]);
     }
 
-    /// `GetShownInRoom` (0x006A0E70), `IsWithinCameraRange` (0x006A3E80) and `ShouldShowInteractiveEffect` (0x006BA840).
+    /// `GetShownInRoom` (0x006A0E70) and `IsWithinCameraRange` (0x006A3E80).
     #[test]
     fn what_a_creature_shows_and_when() {
         let mut w = World::default();
@@ -3263,17 +3263,82 @@ mod tests {
         w.get_mut(other).unwrap().creature.seen_by_party = true;
         assert!(super::within_camera_range(&w, other, true));
         assert!(!super::within_camera_range(&w, other, false));
-        // Only a dead creature with something to loot sparkles, while it is interactive.
-        assert!(!super::creature_should_show_interactive_effect(&w, other));
-        w.set_dead_for_test(other, true);
+    }
+
+    /// A creature, dead and with money to loot, interactive as a creature is by default.
+    fn lootable_corpse() -> (World, u32) {
+        let mut w = World::default();
+        let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
+        w.set_dead_for_test(c, true);
+        w.set_money(c, 5);
+        (w, c)
+    }
+
+    /// `ShouldShowInteractiveEffect` (0x006BA840): `HasLootableItems` true, slot 0x1D0 (`IsDead`) 1 and +0x42C set: true.
+    #[test]
+    fn a_dead_interactive_creature_with_loot_shows_the_interactive_effect() {
+        let (mut w, c) = lootable_corpse();
+        assert!(super::creature_should_show_interactive_effect(&w, c));
+        w.get_mut(c).unwrap().state.insert("interactive", 1);
+        assert!(super::creature_should_show_interactive_effect(&w, c));
+    }
+
+    /// 0x006BA85B: slot 0x1D0 (`IsDead` 0x006A3660) answering anything but 1 gives false, loot and interactive byte or not.
+    #[test]
+    fn a_living_creature_shows_no_interactive_effect() {
+        let (mut w, c) = lootable_corpse();
+        w.set_dead_for_test(c, false);
+        assert!(!super::creature_should_show_interactive_effect(&w, c));
+    }
+
+    /// 0x006BA864: the interactive byte (+0x42C) clear gives false, dead and with loot as it is.
+    #[test]
+    fn a_creature_not_interactive_shows_no_interactive_effect() {
+        let (mut w, c) = lootable_corpse();
+        w.get_mut(c).unwrap().state.insert("interactive", 0);
+        assert!(!super::creature_should_show_interactive_effect(&w, c));
+    }
+
+    /// 0x006BA84A: `HasLootableItems` (0x006A90D0) false gives false; money alone, a droppable item carried alone or one
+    /// worn alone is loot, an item not droppable is none.
+    #[test]
+    fn only_a_creature_with_loot_shows_the_interactive_effect() {
+        let (mut w, c) = lootable_corpse();
+        w.set_money(c, 0);
         assert!(
-            !super::creature_should_show_interactive_effect(&w, other),
+            !super::creature_should_show_interactive_effect(&w, c),
             "nothing to loot"
         );
-        w.set_money(other, 5);
-        assert!(super::creature_should_show_interactive_effect(&w, other));
-        w.get_mut(other).unwrap().state.insert("interactive", 0);
-        assert!(!super::creature_should_show_interactive_effect(&w, other));
+        let item = held_item(&mut w, c);
+        assert!(
+            !super::creature_should_show_interactive_effect(&w, c),
+            "an item not droppable is no loot"
+        );
+        w.get_mut(item).unwrap().item.as_mut().unwrap().droppable = true;
+        assert!(
+            super::creature_should_show_interactive_effect(&w, c),
+            "a droppable item carried"
+        );
+        let o = w.get_mut(c).unwrap();
+        o.inventory.retain(|&i| i != item);
+        o.equipped.insert(crate::items::SLOT_MAIN, item);
+        assert!(
+            super::creature_should_show_interactive_effect(&w, c),
+            "a droppable item worn"
+        );
+    }
+
+    /// The function is `CCCreature`'s: no other object (nor none) shows the creature's interactive effect.
+    #[test]
+    fn only_a_creature_shows_the_creatures_interactive_effect() {
+        let mut w = World::default();
+        let bag = w.add(ObjectType::Placeable, "p", "p", w.module(), Vec3::ZERO);
+        w.set_money(bag, 5);
+        assert!(!super::creature_should_show_interactive_effect(&w, bag));
+        assert!(!super::creature_should_show_interactive_effect(
+            &w,
+            crate::OBJECT_INVALID
+        ));
     }
 
     /// A creature, its weapon-set record 0 (one weapon, drawn with the main hand), with one queued command that is not static.
