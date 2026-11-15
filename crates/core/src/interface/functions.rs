@@ -1588,7 +1588,16 @@ mod tests {
     use crate::Value::Int as I;
     use crate::interface::GUI_HIGHLIGHTS;
     use crate::script_commands::{LINK_AREA_MINI_MAPS, SET_CHEAT_USED_FLAG, SET_ZOOM_LEVEL};
-    use crate::vm::commands::{BEGIN_TRAINING_STEP, HIGHLIGHT_GUI_ELEMENT};
+    use crate::vm::commands::{BEGIN_TRAINING_STEP, HIGHLIGHT_GUI_ELEMENT, SET_TRAINING_MODE};
+
+    /// Fixture: every slot highlighted, slot n with the argument n + 1.
+    fn highlight_every_slot(w: &mut crate::World, hero: u32) {
+        for slot in 0..GUI_HIGHLIGHTS {
+            let index = i32::try_from(slot).expect("a small index");
+            crate::test_support::call(w, hero, HIGHLIGHT_GUI_ELEMENT, &[I(index), I(index + 1)]);
+        }
+        assert!(w.interface.gui_highlights.iter().all(Option::is_some));
+    }
 
     fn link(w: &mut crate::World, a: &str, b: &str) -> Vec<Value> {
         let args = [Value::String(a.into()), Value::String(b.into())];
@@ -1737,6 +1746,57 @@ mod tests {
         assert_eq!(w.interface.gui_highlights, [None; GUI_HIGHLIGHTS]);
         crate::test_support::call(&mut w, hero, HIGHLIGHT_GUI_ELEMENT, &[I(9), I(3)]);
         assert_eq!(w.interface.gui_highlights[9], Some(3));
+    }
+
+    /// `SetAllGuiHighlights` (0x0060EAE0): the loop (0x0060EB10..0x0060EB20) runs to the array's count, so the last slot,
+    /// 0x1F, is cleared with the first.
+    #[test]
+    fn set_all_gui_highlights_0x0060eae0_clears_up_to_the_last_slot() {
+        let (mut w, _) = crate::test_support::world();
+        let hero = w.hero();
+        highlight_every_slot(&mut w, hero);
+        crate::test_support::call(&mut w, hero, BEGIN_TRAINING_STEP, &[I(1), I(2), I(0)]);
+        assert_eq!(w.interface.gui_highlights[0], None);
+        assert_eq!(w.interface.gui_highlights[GUI_HIGHLIGHTS - 1], None);
+    }
+
+    /// `ForScript_BeginTrainingStep` (0x00693190) calls `SetAllGuiHighlights(false)` (`PUSH 0x0` at 0x006931CA): every slot
+    /// off, whatever flag and argument it had.
+    #[test]
+    fn set_all_gui_highlights_0x0060eae0_turns_every_slot_off_under_begin_training_step() {
+        let (mut w, _) = crate::test_support::world();
+        let hero = w.hero();
+        highlight_every_slot(&mut w, hero);
+        crate::test_support::call(&mut w, hero, BEGIN_TRAINING_STEP, &[I(4), I(7), I(9)]);
+        assert_eq!(w.interface.gui_highlights, [None; GUI_HIGHLIGHTS]);
+    }
+
+    /// `ForScript_SetTrainingMode` (0x00692E90) ending a session calls `SetAllGuiHighlights(false)` (ESI 0 at 0x0069307A):
+    /// every slot off.
+    #[test]
+    fn set_all_gui_highlights_0x0060eae0_turns_every_slot_off_when_a_session_ends() {
+        let (mut w, _) = crate::test_support::world();
+        let hero = w.hero();
+        w.interface.tutorials.show = true;
+        crate::test_support::call(&mut w, hero, SET_TRAINING_MODE, &[I(3)]);
+        assert_eq!(w.interface.training_mode, 3);
+        highlight_every_slot(&mut w, hero);
+        crate::test_support::call(&mut w, hero, SET_TRAINING_MODE, &[I(0)]);
+        assert_eq!(w.interface.gui_highlights, [None; GUI_HIGHLIGHTS]);
+    }
+
+    /// `ForScript_SetTrainingMode` (0x00692E90): the same mode again returns before the ending's branch (0x00693064), so
+    /// `SetAllGuiHighlights` is not called and the highlights stay.
+    #[test]
+    fn set_all_gui_highlights_0x0060eae0_not_called_for_the_same_training_mode() {
+        let (mut w, _) = crate::test_support::world();
+        let hero = w.hero();
+        w.interface.tutorials.show = true;
+        crate::test_support::call(&mut w, hero, SET_TRAINING_MODE, &[I(3)]);
+        highlight_every_slot(&mut w, hero);
+        let before = w.interface.gui_highlights;
+        crate::test_support::call(&mut w, hero, SET_TRAINING_MODE, &[I(3)]);
+        assert_eq!(w.interface.gui_highlights, before);
     }
 
     /// `SetCheatUsedFlag` (0x00665890 over 0x00643570) takes no argument: a cell already on the stack stays there, nothing
