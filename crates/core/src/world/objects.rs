@@ -112,6 +112,10 @@ pub fn get_height(
 /// placeable (`CCPlaceable::MeleeRingSpot` 0x0074F240, the use spot): the object's own position, the 16 bytes at +0x120 copied
 /// whole (0x0069A0E9 `MOVAPS`), and always found (0x0069A0F3 `MOV AL, 0x1`), whoever asks and whatever the other arguments.
 /// None for a creature or a placeable, whose own slot answers.
+///
+/// Left: the fourth float of the copy (+0x12C, the position vector's padding), which no caller reads, Paragon's position
+/// being three floats; and the re-ask of `ApproachMelee` after a barred path (0x007AA81E, the 5th argument 1), which only a
+/// target that is the walker's path blocker gets, and that is a placeable (`CCCreature::PathBlocker` 0x006A7E10).
 pub fn melee_ring_spot(target: &crate::world::Object) -> Option<crate::math::Vec3> {
     match target.kind {
         crate::world::ObjectType::Creature | crate::world::ObjectType::Placeable => None,

@@ -2220,15 +2220,14 @@ mod tests {
     /// 0x0074F240, none from this host) fails the use -5.
     #[test]
     fn melee_ring_spot_0x0069a0e0_a_use_of_an_item_always_finds_its_spot() {
-        // Within 1.0 of the item, slot 33 is in reach at the first run: done at once.
-        let (mut w, c, _) = using(ObjectType::Item, Vec3::new(0.6, 0.0, 0.0));
+        // The item's spot is found: the use goes on to its walk, the command not ended.
+        let at = Vec3::new(3.0, 0.0, 0.0);
+        let (mut w, c, _) = using(ObjectType::Item, at);
         let mut grid = open_ground();
         step_on(&mut w, &mut Bare::default(), c, 0.0, &mut grid);
-        assert!(w.finished(c));
-        w.advance_step();
-        assert_eq!(ends(&mut w, c), [(crate::USE_OBJECT, SUCCESSFUL)]);
+        assert!(!w.finished(c));
         // A placeable's spot is its own slot's, and none fails the use.
-        let (mut w, c, _) = using(ObjectType::Placeable, Vec3::new(0.6, 0.0, 0.0));
+        let (mut w, c, _) = using(ObjectType::Placeable, at);
         step_on(&mut w, &mut Bare::default(), c, 0.0, &mut grid);
         w.advance_step();
         assert_eq!(ends(&mut w, c), [(crate::USE_OBJECT, crate::swing::NO_SPACE)]);

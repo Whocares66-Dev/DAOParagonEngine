@@ -438,11 +438,8 @@ fn failed<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, command: u6
         && cx.f.world.path_blockers.get(&object) == Some(&target)
         && let Some(g) = cx.grid.as_deref()
         && let Some(spot) = cx.f.world.get(target).and_then(|t| {
-            // The base slot 0x98 answers the object's own place whatever its 5th argument (`CCObject::MeleeRingSpot`
-            // 0x0069A0E0).
-            if let Some(base) = crate::world::objects::melee_ring_spot(t) {
-                return Some(base.xy());
-            }
+            // The blocker is a placeable (`CCCreature::PathBlocker` 0x006A7E10 answers no other object), so the spot asked
+            // again is the placeable's own: the base slot (`CCObject::MeleeRingSpot` 0x0069A0E0) is never asked here.
             // The user's `GetHeight(1)` (0x006A1A30), its eye for the spot's sight test.
             let eye = cx.f.world.get(object).map_or(crate::DEFAULT_HEAD, crate::head_height);
             host.use_spot(g, t, here, personal_space, eye, true)
