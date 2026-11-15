@@ -1809,7 +1809,7 @@ fn register_event_listener_0x00658db0_registers_on_an_area_and_the_module() {
 }
 
 /// RegisterEventListener (0x00658DB0): the party, a world map and a pin are neither a CCObject nor an area or the
-/// module (`JNZ` at 0x00658E81), and an id not found stops at the `JZ` at 0x00658E23: nothing is registered.
+/// module (`JNZ` at 0x00658E81): nothing is registered, and the command succeeds.
 #[test]
 fn register_event_listener_0x00658db0_registers_nothing_on_the_party_a_map_or_a_pin() {
     let mut w = World::default();
@@ -1818,10 +1818,20 @@ fn register_event_listener_0x00658db0_registers_nothing_on_the_party_a_map_or_a_
     let party = w.party();
     let map = w.add(ObjectType::Map, "m", "m", area, Vec3::ZERO);
     let pin = w.add(ObjectType::MapPatch, "p", "p", area, Vec3::ZERO);
-    for target in [party, map, pin, 0x0012_3456] {
+    for target in [party, map, pin] {
         assert_eq!(register(&mut w, c, target, c, 14), []);
         assert!(w.listeners_of(target, 14).is_empty(), "{target:#x}");
     }
+}
+
+/// RegisterEventListener (0x00658DB0): a target id `GetGameObjectById` (0x005D5840 at 0x00658E1A) does not find stops
+/// at the `JZ` at 0x00658E23: nothing is registered, and the command succeeds.
+#[test]
+fn register_event_listener_0x00658db0_registers_nothing_on_an_id_not_found() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    assert_eq!(register(&mut w, c, 0x0012_3456, c, 14), []);
+    assert!(w.listeners_of(0x0012_3456, 14).is_empty());
 }
 
 /// RegisterEventListener (0x00658DB0): the listener is not looked up (an id of no object is registered as given), and
