@@ -3674,6 +3674,98 @@ mod tests {
         );
     }
 
+    /// `Command::GetDisplayName` 0x00744A80: with DisplayInGUI unset on the type's row of table 0x5E (the JZ at 0x00744AED)
+    /// the name is empty though the row or the ability has a string or a Label; a type with no row is the same.
+    #[test]
+    fn get_display_name_0x00744a80_is_empty_without_display_in_gui() {
+        let sheet = Sheet::default()
+            .number(COMMANDS_TABLE, 4, "DisplayInGUI", 0.0)
+            .number(COMMANDS_TABLE, 4, "StrRef", 7.0)
+            .text(COMMANDS_TABLE, 5, "Label", "Rowless")
+            .number(COMMANDS_TABLE, crate::USE_ABILITY, "DisplayInGUI", 0.0)
+            .number(1, 30, "NameStrRef", 9.0)
+            .text(1, 31, "Label", "Lbl");
+        assert_eq!(sheet.strings(&command(4, vec![], vec![]), None).0, "");
+        assert_eq!(sheet.strings(&command(5, vec![], vec![]), None).0, "");
+        assert_eq!(
+            sheet.strings(&command(crate::USE_ABILITY, vec![30], vec![]), None).0,
+            ""
+        );
+        assert_eq!(
+            sheet.strings(&command(crate::USE_ABILITY, vec![31], vec![]), None).0,
+            ""
+        );
+    }
+
+    /// 0x00744B0E to 0x00744B38: an ability's use is named by the talk table's text of NameStrRef on the abi_base (table 1)
+    /// row its int 0 names, not by its commands.gda row's StrRef.
+    #[test]
+    fn get_display_name_0x00744a80_names_an_abilitys_use_by_its_name_str_ref() {
+        let sheet = Sheet::default()
+            .number(COMMANDS_TABLE, crate::USE_ABILITY, "DisplayInGUI", 1.0)
+            .number(COMMANDS_TABLE, crate::USE_ABILITY, "StrRef", 7.0)
+            .number(1, 30, "NameStrRef", 9.0)
+            .number(1, 31, "NameStrRef", 11.0);
+        assert_eq!(
+            sheet
+                .strings(&command(crate::USE_ABILITY, vec![30, 31], vec![]), None)
+                .0,
+            "string 9"
+        );
+        assert_eq!(
+            sheet.strings(&command(crate::USE_ABILITY, vec![31], vec![]), None).0,
+            "string 11"
+        );
+    }
+
+    /// 0x00744B42 to 0x00744BBC: an ability's use whose NameStrRef is 0 or missing (zeroed at 0x00744B03) is "?(", the
+    /// ability row's Label, ")"; never the commands.gda row's StrRef or Label.
+    #[test]
+    fn get_display_name_0x00744a80_an_abilitys_use_without_a_string_shows_its_label() {
+        let sheet = Sheet::default()
+            .number(COMMANDS_TABLE, crate::USE_ABILITY, "DisplayInGUI", 1.0)
+            .number(COMMANDS_TABLE, crate::USE_ABILITY, "StrRef", 7.0)
+            .text(COMMANDS_TABLE, crate::USE_ABILITY, "Label", "UseAbility")
+            .number(1, 30, "NameStrRef", 0.0)
+            .text(1, 30, "Label", "Zero")
+            .text(1, 31, "Label", "Missing");
+        assert_eq!(
+            sheet.strings(&command(crate::USE_ABILITY, vec![30], vec![]), None).0,
+            "?(Zero)"
+        );
+        assert_eq!(
+            sheet.strings(&command(crate::USE_ABILITY, vec![31], vec![]), None).0,
+            "?(Missing)"
+        );
+    }
+
+    /// 0x00744BFE to 0x00744C23 and 0x00744B38: another type with DisplayInGUI is named by the talk table's text of its own
+    /// commands.gda row's StrRef, whatever its ints name.
+    #[test]
+    fn get_display_name_0x00744a80_names_another_command_by_its_rows_str_ref() {
+        let sheet = Sheet::default()
+            .number(COMMANDS_TABLE, 4, "DisplayInGUI", 1.0)
+            .number(COMMANDS_TABLE, 4, "StrRef", 7.0)
+            .number(1, 30, "NameStrRef", 9.0);
+        assert_eq!(sheet.strings(&command(4, vec![30], vec![]), None).0, "string 7");
+    }
+
+    /// 0x00744C29 to 0x00744CC5: another type whose StrRef is 0 or missing (zeroed at 0x00744C14) is "?(", its row's Label,
+    /// ")"; with no Label, "?()".
+    #[test]
+    fn get_display_name_0x00744a80_another_command_without_a_string_shows_its_label() {
+        let sheet = Sheet::default()
+            .number(COMMANDS_TABLE, 4, "DisplayInGUI", 1.0)
+            .number(COMMANDS_TABLE, 4, "StrRef", 0.0)
+            .text(COMMANDS_TABLE, 4, "Label", "Zero")
+            .number(COMMANDS_TABLE, 5, "DisplayInGUI", 1.0)
+            .text(COMMANDS_TABLE, 5, "Label", "Missing")
+            .number(COMMANDS_TABLE, 6, "DisplayInGUI", 1.0);
+        assert_eq!(sheet.strings(&command(4, vec![], vec![]), None).0, "?(Zero)");
+        assert_eq!(sheet.strings(&command(5, vec![], vec![]), None).0, "?(Missing)");
+        assert_eq!(sheet.strings(&command(6, vec![], vec![]), None).0, "?()");
+    }
+
     /// A command's (name, icon) fixture: its type in each, as `GetDisplayName` and `GetIconName` would give.
     fn kind_strings(c: &crate::CommandData) -> (String, String) {
         (format!("name {}", c.kind), format!("icon {}", c.kind))
