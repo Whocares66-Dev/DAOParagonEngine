@@ -768,4 +768,84 @@ mod tests {
         assert_eq!(on_hero(f.world, hero), [100]);
         assert_eq!(f.item_properties(item), [(12, 1)]);
     }
+
+    /// The script's `RemoveItemProperty(oItem, nProperty)`: the command pops the object, then the id (0x0066538E,
+    /// 0x006653AC).
+    fn remove(f: &mut Functions<'_>, item: u32, id: i32) {
+        let mut m = Machine::default();
+        m.push(Value::Int(id));
+        m.push(Value::Object(item));
+        f.item_property_function(&mut m, REMOVE_ITEM_PROPERTY).unwrap();
+    }
+
+    /// `REMOVEITEMPROPERTY` 0x00665370 on an item with no wearer: `CCItem::RemoveProperty` (0x006653FF) takes the first
+    /// entry with the id out of the lists, its power with it, and the later ones move up.
+    #[test]
+    fn remove_item_property_0x00665370_takes_the_first_entry_off_an_unworn_item() {
+        let mut w = World::default();
+        let (_, item) = unworn(&mut w, &[(13, 1), (12, 2), (13, 3), (14, 4)]);
+        let data = Tables;
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&data);
+        remove(&mut f, item, 13);
+        assert_eq!(f.item_properties(item), [(12, 2), (13, 3), (14, 4)]);
+        remove(&mut f, item, 12);
+        assert_eq!(f.item_properties(item), [(13, 3), (14, 4)]);
+        assert_eq!(f.item(item).unwrap().props.property_effects, [102, 103]);
+    }
+
+    /// With no wearer (the JZ at 0x006653E0) neither `RemovePropertyEffects` nor `ApplyLastOnHitPropertyVfx` runs: the
+    /// visuals on the item stay, the shown on-hit one's too, and the on-hit property left is not shown in its place.
+    #[test]
+    fn remove_item_property_0x00665370_leaves_an_unworn_items_visuals() {
+        let mut w = World::default();
+        let (hero, item) = worn(&mut w, &[(12, 1), (10, 3), (11, 2)]);
+        let data = Tables;
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&data);
+        f.apply_passive_property_vfx(item, item, 0, 12);
+        f.apply_property_vfx(item, item, 1, 10, 3);
+        assert_eq!(shown(f.world, item), [12, 10]);
+        f.world.get_mut(hero).unwrap().equipped.clear();
+        remove(&mut f, item, 12);
+        remove(&mut f, item, 10);
+        assert_eq!(f.item_properties(item), [(11, 2)]);
+        assert_eq!(shown(f.world, item), [12, 10]);
+        assert_eq!(
+            on_hero(f.world, hero),
+            [100, 101, 102],
+            "no wearer, no effect taken off"
+        );
+    }
+
+    /// Through the command on a worn item: `ForScript_RemoveItemProperty` (0x006B35EA) takes the entry's effect off the
+    /// wearer and its visual off the item, and the other entries' effects stay.
+    #[test]
+    fn remove_item_property_0x00665370_on_a_worn_item_takes_its_effect_and_visual_off() {
+        let mut w = World::default();
+        let (hero, item) = worn(&mut w, &[(13, 1), (12, 2), (14, 3)]);
+        let data = Tables;
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&data);
+        f.apply_passive_property_vfx(item, item, 1, 12);
+        assert_eq!(shown(f.world, item), [12]);
+        remove(&mut f, item, 12);
+        assert_eq!(f.item_properties(item), [(13, 1), (14, 3)]);
+        assert_eq!(on_hero(f.world, hero), [100, 102]);
+        assert!(shown(f.world, item).is_empty());
+    }
+
+    /// An object that is not an item (`GetItemById` null, the JZ at 0x006653CA) changes nothing: the hero given in its
+    /// place keeps its effects, and the item it wears its properties.
+    #[test]
+    fn remove_item_property_0x00665370_on_an_object_that_is_not_an_item_changes_nothing() {
+        let mut w = World::default();
+        let (hero, item) = worn(&mut w, &[(12, 1)]);
+        let data = Tables;
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&data);
+        remove(&mut f, hero, 12);
+        assert_eq!(on_hero(f.world, hero), [100]);
+        assert_eq!(f.item_properties(item), [(12, 1)]);
+    }
 }
