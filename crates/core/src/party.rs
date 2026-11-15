@@ -629,13 +629,11 @@ pub fn join_new_game(world: &mut World) {
 
 /// A load's restore of the selected character (0x00638560, from 0x006C8276 after the party is
 /// placed): SetSelection(saved) unless it is -1, with no controllable or alive test; a saved -1
-/// leaves what the roster's joins selected. The leader is `SavegamePartyLeader`'s
-/// (0x00637ED3-0x00637EDD, SetPartyLeader). The only user is `World::default`, Paragon's stand-in for
-/// a load of a game whose party is the hero (a level or an area started directly, no chargen);
-/// saves are #20.
+/// leaves what the roster's joins selected. The leader is `SavegamePartyLeader`'s, given to
+/// `ForScript_SetPartyLeader` as a script's is (`CCParty::Load`, 0x00637ED3-0x00637EDD): an id naming no creature
+/// changes nothing, and the talk table follows the restored leader's gender.
 pub fn restore_selected(world: &mut World, saved: u32, leader: u32) {
-    // SetPartyLeader (0x00637EDD), which orders the active list by it.
-    set_leader(world, leader);
+    for_script_set_party_leader(world, leader); // CALL 0x00636180 at 0x00637EDD
     if saved != OBJECT_INVALID {
         set_selection(world, saved, false);
     }
@@ -656,19 +654,23 @@ pub fn members_in_order(world: &World) -> Vec<u32> {
     members(world)
 }
 
-/// `CCParty::SetPartyLeader` (0x00636180) for a creature found: it is the leader, and where it is in the active party and not
-/// first, it is taken out of the list and put at index 0 ([`move_to_front`]), once: the order stays as it is left, so the
-/// creature it displaced keeps the slot after it, and later joins and leaves act on that list. The talk table's gender is the
-/// caller's (0x006361D5). The selected-creature and bar rebuilds that follow (0x00636216) are the host's, from the list.
+/// The leader's part of `ForScript_SetPartyLeader` (0x00636180) for a creature found: it is the leader (0x006361AF), and
+/// where it is in the active party and not first, it is taken out of the list and put at index 0 ([`move_to_front`]), once:
+/// the order stays as it is left, so the creature it displaced keeps the slot after it, and later joins and leaves act on
+/// that list. The creature test and the talk table's gender (0x00636199, 0x006361D5) are [`for_script_set_party_leader`]'s,
+/// which the script command and a load go through.
 pub fn set_leader(world: &mut World, o: u32) {
     world.party_state.leader = o;
     move_to_front(world, o);
 }
 
-/// `ScriptBackend::ForScript_SetPartyLeader` (0x00636180): only an id naming a creature does anything
-/// (`GetCreatureById`, `JZ` at 0x00636199), in the active party or not. It is made the leader (slot +0x54 on +0x1E8,
-/// 0x006361AF) and moved to the head of the active list ([`set_leader`], 0x006361E7-0x0063622D), and the talk table is
-/// ordered by its gender, female for 2 (`CMP [EAX + 0x50], 2` at 0x006361B7, `CTlkTable::SetGender` 0x006361D5).
+/// `ScriptBackend::ForScript_SetPartyLeader` (0x00636180), the script command's (0x0066135A) and a load's (`CCParty::Load`,
+/// 0x00637EDD): only an id naming a creature does anything (`GetCreatureById`, `JZ` at 0x00636199), in the active party or
+/// not. It is made the leader (slot +0x54 on +0x1E8, 0x006361AF) and moved to the head of the active list ([`set_leader`],
+/// 0x006361E7-0x0063622D), and the talk table is ordered by its gender, female for 2 (`CMP [EAX + 0x50], 2` at 0x006361B7,
+/// `CTlkTable::SetGender` 0x006361D5). The rebuilds after a move (`RebuildSelectedCreatures` 0x00636234, `RebuildBar`
+/// 0x0063623B) refill caches Paragon does not keep ([`move_to_front`]); the range check and the empty-list default
+/// (0x00636205, 0x0063620F) cannot be met once `VectorContains` has found the id.
 pub fn for_script_set_party_leader(world: &mut World, o: u32) {
     if !is_creature(world, o) {
         return; // JZ at 0x00636199
@@ -3816,6 +3818,44 @@ mod tests {
         assert_eq!(leader(&w), a);
         assert_eq!(members_in_order(&w), [a, hero]);
         assert_eq!(w.party_state.talk_female, Some(true));
+    }
+
+    /// `CCParty::Load` calls it with the saved leader (0x00637EDD): the leader, its place at the head of the active list and
+    /// the talk gender are the function's, the gender set for a male leader too.
+    #[test]
+    fn for_script_set_party_leader_0x00636180_through_a_loads_restore() {
+        use crate::interface::portrait::GENDER_FEMALE;
+        let mut w = World::default();
+        let hero = w.hero();
+        let a = tagged_follower(&mut w, "a", ACTIVE);
+        w.get_mut(a).unwrap().state.insert("gender", GENDER_FEMALE);
+        restore_selected(&mut w, OBJECT_INVALID, a);
+        assert_eq!(leader(&w), a);
+        assert_eq!(members_in_order(&w), [a, hero]);
+        assert_eq!(w.party_state.talk_female, Some(true));
+        assert_eq!(controlled(&w), hero);
+        restore_selected(&mut w, OBJECT_INVALID, hero);
+        assert_eq!(leader(&w), hero);
+        assert_eq!(members_in_order(&w), [hero, a]);
+        assert_eq!(w.party_state.talk_female, Some(false));
+    }
+
+    /// `JZ` at 0x00636199, from the load's call (0x00637EDD): a saved leader naming no creature leaves the leader, the order
+    /// and the talk gender as they were.
+    #[test]
+    fn for_script_set_party_leader_0x00636180_a_load_of_no_creature_changes_nothing() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let a = tagged_follower(&mut w, "a", ACTIVE);
+        for_script_set_party_leader(&mut w, a);
+        let talk = w.party_state.talk_female;
+        let thing = w.add(ObjectType::Placeable, "p", "", w.module(), Vec3::ZERO);
+        for o in [thing, OBJECT_INVALID] {
+            restore_selected(&mut w, OBJECT_INVALID, o);
+            assert_eq!(w.party_state.leader, a, "{o}");
+            assert_eq!(members_in_order(&w), [a, hero], "{o}");
+            assert_eq!(w.party_state.talk_female, talk, "{o}");
+        }
     }
 
     /// 0x0063463A: the saved selection (0x3F8E) is the controlled creature, whoever the hero and the leader are.
