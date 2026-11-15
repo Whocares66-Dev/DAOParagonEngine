@@ -1871,6 +1871,92 @@ mod tests {
         assert!(matches!(**left, KdTree::Leaf(3, _, _)));
     }
 
+    fn ids(list: &[Member]) -> Vec<u32> {
+        list.iter().map(|m| m.0).collect()
+    }
+
+    /// `PartitionAt` 0x0067B580: walked in its own order, a member above the split goes right, one below it left
+    /// (FCOMP, TEST AH,0x41, JP at 0x0067B5CB).
+    #[test]
+    fn partition_at_sends_above_the_split_right_and_below_left() {
+        let list: Vec<Member> = vec![
+            (1, Vec3::new(1.0, 0.0, 0.0), true),
+            (2, Vec3::new(7.0, 0.0, 0.0), true),
+            (3, Vec3::new(2.0, 0.0, 0.0), true),
+            (4, Vec3::new(9.0, 0.0, 0.0), true),
+        ];
+        let (left, right) = partition_at(&list, 0, 5.0, 4);
+        assert_eq!(ids(&left), [1, 3]);
+        assert_eq!(ids(&right), [2, 4]);
+    }
+
+    /// `PartitionAt` 0x0067B580: a member equal to the split goes left (C3 set, PF clear, no jump at 0x0067B5D2).
+    #[test]
+    fn partition_at_sends_a_member_on_the_split_left() {
+        let list: Vec<Member> = vec![(1, Vec3::new(5.0, 0.0, 0.0), true), (2, Vec3::new(6.0, 0.0, 0.0), true)];
+        let (left, right) = partition_at(&list, 0, 5.0, 2);
+        assert_eq!(ids(&left), [1]);
+        assert_eq!(ids(&right), [2]);
+    }
+
+    /// `PartitionAt` 0x0067B580: once `limit` have gone left the walk stops (0x0067B5BD), and every member not yet walked
+    /// goes right as it stands, even one below the split (0x0067B61C to 0x0067B63A).
+    #[test]
+    fn partition_at_stops_at_the_limit_and_sends_the_rest_right() {
+        let list: Vec<Member> = vec![
+            (1, Vec3::new(1.0, 0.0, 0.0), true),
+            (2, Vec3::new(8.0, 0.0, 0.0), true),
+            (3, Vec3::new(2.0, 0.0, 0.0), true),
+            (4, Vec3::new(3.0, 0.0, 0.0), true),
+            (5, Vec3::new(9.0, 0.0, 0.0), true),
+        ];
+        let (left, right) = partition_at(&list, 0, 5.0, 2);
+        assert_eq!(ids(&left), [1, 3]);
+        assert_eq!(ids(&right), [2, 4, 5]);
+    }
+
+    /// `PartitionAt` 0x0067B580: each list is appended at its tail (0x0067B5DB, 0x0067B5F7), so the members keep their
+    /// input order within each, whatever their coordinates.
+    #[test]
+    fn partition_at_keeps_the_input_order_in_each_list() {
+        let list: Vec<Member> = vec![
+            (1, Vec3::new(4.0, 0.0, 0.0), true),
+            (2, Vec3::new(9.0, 0.0, 0.0), true),
+            (3, Vec3::new(0.0, 0.0, 0.0), true),
+            (4, Vec3::new(6.0, 0.0, 0.0), true),
+            (5, Vec3::new(2.0, 0.0, 0.0), true),
+        ];
+        let (left, right) = partition_at(&list, 0, 5.0, 5);
+        assert_eq!(ids(&left), [1, 3, 5]);
+        assert_eq!(ids(&right), [2, 4]);
+    }
+
+    /// `PartitionAt` 0x0067B580: axis 0 compares x (+0x120) and axis 1 compares y (+0x124) (JNZ at 0x0067B5A8).
+    #[test]
+    fn partition_at_compares_the_given_axis() {
+        let list: Vec<Member> = vec![(1, Vec3::new(1.0, 9.0, 0.0), true), (2, Vec3::new(9.0, 1.0, 0.0), true)];
+        let (left, right) = partition_at(&list, 0, 5.0, 2);
+        assert_eq!((ids(&left), ids(&right)), (vec![1], vec![2]));
+        let (left, right) = partition_at(&list, 1, 5.0, 2);
+        assert_eq!((ids(&left), ids(&right)), (vec![2], vec![1]));
+    }
+
+    /// `PartitionAt` 0x0067B580: the two lists hold every member exactly once, the right's count being the total less the
+    /// left's (0x0067B634 to 0x0067B63A), the limit stopping the walk or not.
+    #[test]
+    fn partition_at_keeps_every_member_once() {
+        let list: Vec<Member> = (0..6)
+            .map(|i| (i, Vec3::new((i * 3 % 7) as f32, 0.0, 0.0), true))
+            .collect();
+        for limit in 1..=6 {
+            let (left, right) = partition_at(&list, 0, 3.0, limit);
+            assert_eq!(left.len() + right.len(), list.len());
+            let mut all = [ids(&left), ids(&right)].concat();
+            all.sort_unstable();
+            assert_eq!(all, [0, 1, 2, 3, 4, 5]);
+        }
+    }
+
     /// `World_Update` (0x0064B010) rebuilds the controlled creature's area alone (`CCArea::RebuildCreatureTree` 0x00686C10, gated
     /// at 0x00686C31): a creature in another area gets no tree, and that area keeps the tree it was last built with.
     #[test]
