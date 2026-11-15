@@ -2620,11 +2620,12 @@ mod tests {
         assert!(!w.get(p).unwrap().creature.decapitated);
     }
 
-    /// The model's lookup (slot 0x70, 0x006A6C94) finds nodes in any letter case: a model whose nodes are in lower case has
-    /// them walked like the exe's names.
+    /// Every node is found by the model's own lookup (slot 0x70, 0x006A6C94, and 0x006A1146 for the helmet), handed the
+    /// name as the exe spells it: a model whose lookup matches in any letter case has its lower-case nodes walked, each
+    /// part to its end.
     #[test]
     fn update_head_part_visibility_0x006a6b90_finds_nodes_in_any_letter_case() {
-        let (model, _) = head_visibility(
+        let (model, asked) = head_visibility(
             &[
                 ("facem1", false),
                 ("facem2", false),
@@ -2637,5 +2638,13 @@ mod tests {
         assert!(hidden(&model, "facem2"));
         assert!(!hidden(&model, "neckm1"));
         assert!(hidden(&model, "helmetm1"));
+        let face: Vec<&str> = asked
+            .iter()
+            .map(String::as_str)
+            .filter(|n| n.starts_with("FaceM"))
+            .collect();
+        assert_eq!(face, ["FaceM1", "FaceM2", "FaceM3"]);
+        assert!(asked.iter().any(|n| n == "NeckM2"));
+        assert_eq!(asked.last().map(String::as_str), Some(HELMET_NODE));
     }
 }
