@@ -9154,6 +9154,13 @@ mod tests {
         w.switch_mode(GameMode::Combat, true);
         assert_eq!(w.interface.game_mode, GameMode::Combat);
         assert!(w.band_pass_due, "the same mode forced again is entered again");
+        // A switch to no mode enters none (0x00641E50), so asks none.
+        w.switch_mode(GameMode::Dialog, true);
+        w.interface.set_game_mode(GameMode::Invalid, false);
+        w.band_pass_due = false;
+        w.leave_dialogue();
+        assert_eq!(w.interface.game_mode, GameMode::Invalid);
+        assert!(!w.band_pass_due);
     }
 
     /// `GameMode::Enter` (0x00694AE0) seeds the idle cursor (+0x74 at 0x00694BE0, +0x78/+0x7C at 0x00694C02) once for each
