@@ -700,10 +700,19 @@ impl Ground {
     /// What a sound's ray meets (`SoundOcclusionCache::Query` 0x00A2C700: `World::CollectRayHits` 0x00648BD0 under mask
     /// 0x1024): every shape between the two points, nearest first, each with the script object its placeable belongs to
     /// (none for the level's). INFERRED (#169): single-sided faces, as [`Ground::cursor_hits`]'s ray (the same scene query).
+    ///
+    /// `CollectRayHits` forwards to the current scene's slot 0x18, `PhysicsScene::RaycastAllSegment` (0x0082E420), as
+    /// `RaycastObjectIds` does, and with no scene casts nothing (0x00648BD7). A segment too short for that function to
+    /// cast ([`segment_casts`]) therefore meets nothing. The query's flag of 1 (0x00A2C845, passed through at 0x00648BE2)
+    /// is the report's +0x30, which has `RaycastReportAll::onHit` (0x00828612) work out each hit's edge angle
+    /// ([`daolib_sys::Hit::edge_angle`]).
     pub fn sound_ray(&self, from: [f32; 3], to: [f32; 3]) -> Vec<(daolib_sys::Hit, Option<u32>)> {
         let Ok(c) = self.0.collision.read() else {
             return Vec::new();
         };
+        if !segment_casts(from, to) {
+            return Vec::new();
+        }
         let owners = self.0.owners.lock().ok();
         c.cast_all_front(from, to, 0x1024, SOUND_RAY_HITS)
             .into_iter()
@@ -985,11 +994,17 @@ fn raycast_all_segment(
     mask: u32,
     capacity: usize,
 ) -> Vec<daolib_sys::Hit> {
-    let [x, y, z]: [f32; 3] = std::array::from_fn(|i| to[i] - from[i]);
-    if z * z + x * x + y * y <= SEGMENT_MIN_SQUARED {
+    if !segment_casts(from, to) {
         return Vec::new();
     }
     c.cast_all(from, to, mask, capacity)
+}
+
+/// Whether `RaycastAllSegment` (0x0082E420) casts the segment at all: its squared length is above [`SEGMENT_MIN_SQUARED`]
+/// (0x0082E4BD-0x0082E4C4; an unordered compare, a NaN length, takes the JP and is cast).
+fn segment_casts(from: [f32; 3], to: [f32; 3]) -> bool {
+    let [x, y, z]: [f32; 3] = std::array::from_fn(|i| to[i] - from[i]);
+    !(z * z + x * x + y * y <= SEGMENT_MIN_SQUARED)
 }
 
 /// Each room's number and the rooms it sees and opens onto: the layout's room list (`<level>.arl`) gives each room's
@@ -2661,6 +2676,67 @@ mod tests {
             .expect("a prop");
         }
         g
+    }
+
+    /// Fixture: the sound query's mask (`SoundOcclusionCache::Query` pushes 0x1024 at 0x00A2C847).
+    const SOUND_QUERY_MASK: u32 = 0x1024;
+
+    /// `World::CollectRayHits` 0x00648BD0: with no current scene (0x00648BD7) nothing is cast and there are no hits. In
+    /// Paragon that means no ray scene at all, or an empty one.
+    #[test]
+    fn collect_ray_hits_with_no_scene_casts_nothing() {
+        assert!(ray_scene(None, None).is_none());
+        assert!(scene(&[]).sound_ray([-3.0, 0.0, 0.0], [3.0, 0.0, 0.0]).is_empty());
+    }
+
+    /// `World::CollectRayHits` 0x00648BD0 calls the scene's slot 0x18, `RaycastAllSegment` 0x0082E420, under the
+    /// query's mask. A placeable's box (whose group is in 0x1024) lying between the ends is met at its distance from
+    /// `from`, with its owner. One beyond `to` is not met, and a segment stopping short of the box meets nothing.
+    #[test]
+    fn collect_ray_hits_meets_what_lies_between_the_ends_under_the_mask() {
+        assert_ne!(SOUND_QUERY_MASK & PLACEABLES_GROUP, 0);
+        let g = boxes_at(&[(1, [0.0; 3]), (2, [5.0, 0.0, 0.0])]);
+        let met = g.sound_ray([-3.0, 0.0, 0.0], [3.0, 0.0, 0.0]);
+        assert_eq!(met.iter().map(|(_, o)| *o).collect::<Vec<_>>(), [Some(1)], "{met:?}");
+        assert!((met[0].0.distance - (3.0 - HALF_EXTENT)).abs() < 1e-3, "{met:?}");
+        assert!(
+            g.sound_ray([-3.0, 0.0, 0.0], [-1.0, 0.0, 0.0]).is_empty(),
+            "short of the box"
+        );
+        let both = g.sound_ray([-3.0, 0.0, 0.0], [8.0, 0.0, 0.0]);
+        assert_eq!(
+            both.iter().map(|(_, o)| *o).collect::<Vec<_>>(),
+            [Some(1), Some(2)],
+            "a longer segment reaches the second, the nearer first"
+        );
+    }
+
+    /// `RaycastAllSegment` 0x0082E420 under `CollectRayHits` 0x00648BD0: a segment whose squared length is 1e-6
+    /// (0x00B26DD8) or less is not cast (0x0082E4BD-0x0082E4C4), so a sound's ray that short meets nothing, even
+    /// across a box's face. One just longer meets the box.
+    #[test]
+    fn collect_ray_hits_casts_no_segment_of_squared_length_1e_6_or_less() {
+        let g = boxes_at(&[(OWNER, [0.0; 3])]);
+        let face = HALF_EXTENT;
+        // 0.0008 m across the face: squared 6.4e-7.
+        assert!(
+            g.sound_ray([face + 0.0004, 0.0, 0.0], [face - 0.0004, 0.0, 0.0])
+                .is_empty()
+        );
+        assert!(g.sound_ray([face, 0.0, 0.0], [face, 0.0, 0.0]).is_empty(), "no length");
+        // 0.002 m across it: squared 4e-6.
+        let met = g.sound_ray([face + 0.001, 0.0, 0.0], [face - 0.001, 0.0, 0.0]);
+        assert_eq!(met.iter().map(|(_, o)| *o).collect::<Vec<_>>(), [Some(OWNER)]);
+    }
+
+    /// `CollectRayHits` 0x00648BD0 passes the query's flag of 1 (0x00A2C845) on to the report's +0x30, so
+    /// `RaycastReportAll::onHit` (0x00828612) works out the edge angle of a box it meets: above 0 and at most 45.
+    #[test]
+    fn collect_ray_hits_gives_a_box_hit_its_edge_angle() {
+        let g = boxes_at(&[(OWNER, [0.0; 3])]);
+        let met = g.sound_ray([-3.0, 0.0, 0.0], [3.0, 0.0, 0.0]);
+        let angle = met.first().expect("the box").0.edge_angle;
+        assert!(angle > 0.0 && angle <= 45.0, "{angle}");
     }
 
     /// `RaycastAllSegment` 0x0082E420: a segment whose squared length is 1e-6 (0x00B26DD8) or less is not cast
