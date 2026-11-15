@@ -3689,6 +3689,55 @@ fn an_equip_asks_the_slot_unless_the_wrappers_are_bypassed() {
     assert!(f.with_flags(NO_WRAPPER_CHECK, |f| f.equip(c, heavy, SLOT_OFFHAND, -1)));
 }
 
+/// `Equipment::CanAdd` (0x007970D0): `CanEquipItemInSlot` answering `EQUIP_OK` for the record's slot (`[record+8]`,
+/// 0x007970DB) lets the equip through, the item in that slot.
+#[test]
+fn equipment_can_add_0x007970d0_an_ok_slot_takes_the_item() {
+    use crate::items::equipment::EQUIP_OK;
+    let data = slot_tables(None);
+    let (mut w, c) = rigged(&data);
+    let light = made(&mut w, LIGHT_BASE);
+    assert_eq!(slot_reason(&mut w, &data, c, light, SLOT_MAIN), EQUIP_OK);
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    assert!(f.equip(c, light, SLOT_MAIN, -1));
+    assert_eq!(f.world.get(c).unwrap().equipped.get(&SLOT_MAIN), Some(&light));
+}
+
+/// `Equipment::CanAdd` (0x007970D0): `EQUIP_UNUSABLE` (an item the creature cannot use) is not `EQUIP_OK`, so the equip
+/// is refused and the slot keeps what it held.
+#[test]
+fn equipment_can_add_0x007970d0_an_unusable_item_is_refused() {
+    use crate::items::equipment::EQUIP_UNUSABLE;
+    let data = slot_tables(None);
+    let (mut w, c) = rigged(&data);
+    let held = made(&mut w, LIGHT_BASE);
+    let broken = made(&mut w, LIGHT_BASE);
+    mark_damaged(&mut w, broken);
+    assert_eq!(slot_reason(&mut w, &data, c, broken, SLOT_MAIN), EQUIP_UNUSABLE);
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    assert!(f.equip(c, held, SLOT_MAIN, -1));
+    assert!(!f.equip(c, broken, SLOT_MAIN, -1));
+    assert_eq!(f.world.get(c).unwrap().equipped.get(&SLOT_MAIN), Some(&held));
+}
+
+/// `Equipment::CanAdd` (0x007970D0): `EQUIP_NO` (the slot holds an irremovable item) refuses the equip, and the
+/// irremovable item stays in the slot.
+#[test]
+fn equipment_can_add_0x007970d0_a_slot_answering_no_refuses_the_item() {
+    use crate::items::equipment::EQUIP_NO;
+    let data = slot_tables(None);
+    let (mut w, c) = rigged(&data);
+    let light = made(&mut w, LIGHT_BASE);
+    let stuck = irremovable_in(&mut w, c, SLOT_MAIN);
+    assert_eq!(slot_reason(&mut w, &data, c, light, SLOT_MAIN), EQUIP_NO);
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    assert!(!f.equip(c, light, SLOT_MAIN, -1));
+    assert_eq!(f.world.get(c).unwrap().equipped.get(&SLOT_MAIN), Some(&stuck));
+}
+
 fn made(w: &mut World, base: i32) -> u32 {
     let id = w.add(ObjectType::Item, "i", "i", OBJECT_INVALID, Vec3::ZERO);
     // No ability, as a template without one has (AbilityID -1).
