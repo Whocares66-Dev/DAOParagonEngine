@@ -882,12 +882,14 @@ pub fn set_ai_level(world: &mut World, o: u32, level: i32) {
 /// `ScriptBackend::ForScript_SetAILevel` (0x0064B480) alone, as `Orders::Talk` (0x007F64C0) calls it on its target: nothing while
 /// the lock (+0x2B4) is set or for the level held; -1 clears the level (`AIMaster::ClearAILevel` 0x0064B240: a level of 0..=4
 /// taken off its list, then slot 0x150 stores -1); 0..=4 stored (`AIMaster::SetAILevel` 0x0064B400); anything else nothing.
-/// The lock is left as it is (the script command sets it after).
+/// The lock is left as it is (the script command sets it after). The level held is the object's +0x2B0 ([`held_ai_level`]):
+/// a placeable, trigger or area of effect holds 0 from its making, so 0 asked of a new one keeps its place on list 0, and -1
+/// takes it off.
 pub(crate) fn for_script_set_ai_level(world: &mut World, o: u32, level: i32) {
-    let Some(c) = world.get_mut(o) else { return };
+    let Some(c) = world.get(o) else { return };
     // ForScript_SetAILevel 0x0064B480: 0x0064B484 `cmp [eax+0x2b4], 0; jnz ret0`, 0x0064B491 `cmp [eax+0x2b0], edx; jnz`.
     let locked = c.state.get(AI_LOCK).is_some_and(|l| *l != 0);
-    let held = c.state.get("ai_level").copied().unwrap_or(-1);
+    let held = held_ai_level(world, o); // +0x2B0, read at 0x0064B491
     if locked || held == level {
         return;
     }
@@ -3005,6 +3007,125 @@ mod tests {
         w.get_mut(c).unwrap().state.insert(AI_LOCK, 1);
         for_script_set_ai_level(&mut w, c, 3);
         assert_eq!(level(&w), -1, "the lock holds");
+    }
+
+    /// `JNZ` at 0x0064B48B: with the lock set, no level asked changes the one held or its list.
+    #[test]
+    fn for_script_set_ai_level_0x0064b480_the_lock_holds_every_level() {
+        let mut w = World::default();
+        let c = unlevelled(&mut w, 1)[0];
+        for_script_set_ai_level(&mut w, c, 2);
+        w.get_mut(c).unwrap().state.insert(AI_LOCK, 1);
+        for level in [0, 3, 4, -1] {
+            for_script_set_ai_level(&mut w, c, level);
+            assert_eq!(held_ai_level(&w, c), 2, "{level}");
+            assert_eq!(w.slice.list(2), &[c], "{level}");
+        }
+    }
+
+    /// `JNZ` at 0x0064B497: the level held asked again returns before `AIMaster::SetAILevel`, so the object keeps its
+    /// place in its list (SetAILevel itself would put it at the end).
+    #[test]
+    fn for_script_set_ai_level_0x0064b480_the_level_held_keeps_its_place() {
+        let mut w = World::default();
+        let ids = unlevelled(&mut w, 2);
+        let (a, b) = (ids[0], ids[1]);
+        for_script_set_ai_level(&mut w, a, 2);
+        for_script_set_ai_level(&mut w, b, 2);
+        assert_eq!(w.slice.list(2), &[a, b]);
+        for_script_set_ai_level(&mut w, a, 2);
+        assert_eq!(w.slice.list(2), &[a, b]);
+        assert_eq!(held_ai_level(&w, a), 2);
+    }
+
+    /// The level held is +0x2B0, 0 for a placeable from its making (0x0074EF7A): 0 asked of a new one is the level held,
+    /// and its place on list 0 is kept.
+    #[test]
+    fn for_script_set_ai_level_0x0064b480_a_new_placeable_already_holds_0() {
+        let mut w = World::default();
+        let here = w.get(w.hero()).unwrap().area;
+        let p = w.add(ObjectType::Placeable, "p", "", here, Vec3::ZERO);
+        let q = w.add(ObjectType::Placeable, "q", "", here, Vec3::ZERO);
+        crate::ai_slice::begin_frame(&mut w, 16.0, false);
+        let before = w.slice.list(0).to_vec();
+        assert!(before.contains(&p) && before.contains(&q));
+        for_script_set_ai_level(&mut w, p, 0);
+        assert_eq!(w.slice.list(0), before.as_slice());
+        assert_eq!(held_ai_level(&w, p), 0);
+    }
+
+    /// 0x0064B4A1, ClearAILevel (CALL 0x0064B4A7): -1 takes the object off its list and leaves it at -1.
+    #[test]
+    fn for_script_set_ai_level_0x0064b480_minus_1_clears_the_level() {
+        let mut w = World::default();
+        let ids = unlevelled(&mut w, 2);
+        let (a, b) = (ids[0], ids[1]);
+        for_script_set_ai_level(&mut w, a, 3);
+        for_script_set_ai_level(&mut w, b, 3);
+        for_script_set_ai_level(&mut w, a, -1);
+        assert_eq!(held_ai_level(&w, a), -1);
+        assert_eq!(w.slice.list(3), &[b]);
+    }
+
+    /// -1 asked of a new placeable is not the level it holds (0, from its making), so ClearAILevel takes it off list 0.
+    #[test]
+    fn for_script_set_ai_level_0x0064b480_minus_1_takes_a_new_placeable_off_level_0() {
+        let mut w = World::default();
+        let here = w.get(w.hero()).unwrap().area;
+        let p = w.add(ObjectType::Placeable, "p", "", here, Vec3::ZERO);
+        crate::ai_slice::begin_frame(&mut w, 16.0, false);
+        assert!(w.slice.list(0).contains(&p));
+        for_script_set_ai_level(&mut w, p, -1);
+        assert_eq!(held_ai_level(&w, p), -1);
+        assert!(!w.slice.list(0).contains(&p));
+    }
+
+    /// `JMP 0x0064B400`: a new level of 0..=4 is stored, the object leaving its old list for the end of the new one.
+    #[test]
+    fn for_script_set_ai_level_0x0064b480_a_new_level_moves_to_the_end_of_its_list() {
+        let mut w = World::default();
+        let ids = unlevelled(&mut w, 2);
+        let (a, b) = (ids[0], ids[1]);
+        for_script_set_ai_level(&mut w, a, 1);
+        for_script_set_ai_level(&mut w, b, 4);
+        for_script_set_ai_level(&mut w, a, 4);
+        assert_eq!(held_ai_level(&w, a), 4);
+        assert!(w.slice.list(1).is_empty());
+        assert_eq!(w.slice.list(4), &[b, a]);
+        for_script_set_ai_level(&mut w, a, 0);
+        assert_eq!(w.slice.list(0), &[a]);
+        assert_eq!(w.slice.list(4), &[b]);
+    }
+
+    /// `CMP EDX, 4; JA` at 0x0064B4AF is unsigned: past 4, and a negative other than -1, change nothing.
+    #[test]
+    fn for_script_set_ai_level_0x0064b480_past_4_or_another_negative_changes_nothing() {
+        let mut w = World::default();
+        let c = unlevelled(&mut w, 1)[0];
+        for_script_set_ai_level(&mut w, c, 3);
+        for level in [5, 100, -2, i32::MIN, i32::MAX] {
+            for_script_set_ai_level(&mut w, c, level);
+            assert_eq!(held_ai_level(&w, c), 3, "{level}");
+            assert_eq!(w.slice.list(3), &[c], "{level}");
+        }
+    }
+
+    /// The lock is not the function's: it leaves it unset. The script command SetAILevel (0x00659E40) sets it after the
+    /// call whatever the call did, so a level past 4 pins the one held, and -1 unsets it.
+    #[test]
+    fn for_script_set_ai_level_0x0064b480_leaves_the_lock_to_the_script_command() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let c = unlevelled(&mut w, 1)[0];
+        for_script_set_ai_level(&mut w, c, 2);
+        assert_eq!(w.get(c).unwrap().state.get(AI_LOCK).copied().unwrap_or(0), 0);
+        call(&mut w, hero, SET_AI_LEVEL, &[O(c), I(7)]);
+        assert_eq!(w.get(c).unwrap().state.get(AI_LOCK), Some(&1));
+        assert_eq!(held_ai_level(&w, c), 2);
+        call(&mut w, hero, SET_AI_LEVEL, &[O(c), I(3)]);
+        assert_eq!(held_ai_level(&w, c), 2, "pinned");
+        call(&mut w, hero, SET_AI_LEVEL, &[O(c), I(-1)]);
+        assert_eq!(w.get(c).unwrap().state.get(AI_LOCK), Some(&0));
     }
 
     /// #240: the hero is a member by its follower state. UNAVAILABLE takes it out of the active party (Fort Drakon's
