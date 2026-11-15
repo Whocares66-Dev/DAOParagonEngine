@@ -1009,22 +1009,10 @@ impl Functions<'_> {
 /// `SEffectsHolder::RemoveEffectById` (0x007A1740): `RemoveMatchingEffects` with `IdIs(id)` and includeProtected false (the
 /// `PUSH 0x0` at 0x007A179C before the CALL at 0x007A17AD), so the matchers that spare the protected durations are added
 /// (`EffectsHolder::RemoveMatchingEffects` 0x007A0C90): an effect of that id that is equipped, innate or the death's
-/// (durations 4, 5 and 6) stays, and so does the holder; any other is taken off as `Functions::remove_effect` takes it.
+/// (durations 4, 5 and 6) stays, and so does the holder; any other is ended by the walk's `EndEffect` (0x007A0A90), which passes
+/// over one already invalid (its REMOVE_EFFECT and native handler not run a second time).
 pub(crate) fn remove_effect_by_id(f: &mut Functions<'_>, holder: u32, id: i32) {
-    let protected = f.world.get(holder).is_some_and(|o| {
-        o.effects.iter().any(|e| {
-            e.id == id
-                && matches!(
-                    e.duration_type,
-                    crate::effects::DURATION_EQUIPPED
-                        | crate::effects::DURATION_INNATE
-                        | crate::effects::DURATION_DEATH
-                )
-        })
-    });
-    if !protected {
-        f.remove_effect(holder, id);
-    }
+    f.remove_matching_effects(holder, EffectFilter::default().require(Test::Id(id)), false);
 }
 
 #[cfg(test)]
@@ -1104,5 +1092,76 @@ mod tests {
                 .any(|e| e.kind == TYPE_DEATH && e.duration_type == DURATION_DEATH && !e.invalid)
         );
         assert!(w.dying.iter().any(|d| d.creature == a));
+    }
+
+    /// `RemoveEffectById` (0x007A1740) of `id` on `holder`: the log of the removal.
+    fn remove_by_id(w: &mut World, holder: u32, id: i32) -> Vec<String> {
+        let mut f = Functions::new(w);
+        super::remove_effect_by_id(&mut f, holder, id);
+        f.log
+    }
+
+    /// The listed effects: (id, invalid).
+    fn listed(w: &World, holder: u32) -> Vec<(i32, bool)> {
+        w.get(holder)
+            .unwrap()
+            .effects
+            .iter()
+            .map(|e| (e.id, e.invalid))
+            .collect()
+    }
+
+    /// `IdIs` (0x006517B0) with `EndEffect` (0x007A0A90): a timed effect of the id is ended and off the list.
+    #[test]
+    fn remove_effect_by_id_0x007a1740_ends_an_effect_of_the_id() {
+        let (mut w, a, _) = two();
+        let id = add(&mut w, a, SCRIPTED, crate::effects::DURATION_TEMPORARY);
+        remove_by_id(&mut w, a, id);
+        assert!(listed(&w, a).is_empty());
+    }
+
+    /// One matcher, the id: the holder's other effects stay listed and valid.
+    #[test]
+    fn remove_effect_by_id_0x007a1740_leaves_the_other_effects() {
+        let (mut w, a, _) = two();
+        let gone = add(&mut w, a, SCRIPTED, DURATION_PERMANENT);
+        let kept = add(&mut w, a, SCRIPTED, DURATION_PERMANENT);
+        remove_by_id(&mut w, a, gone);
+        assert_eq!(listed(&w, a), [(kept, false)]);
+    }
+
+    /// The walk's `EndEffect` with the holder's events on raises REMOVE_EFFECT (34): seen here by its refusal at the raise's
+    /// depth limit, which logs the event it did not run.
+    #[test]
+    fn remove_effect_by_id_0x007a1740_raises_remove_effect() {
+        let (mut w, a, _) = two();
+        let id = add(&mut w, a, SCRIPTED, DURATION_PERMANENT);
+        w.effect_events.depth = super::DEPTH;
+        let log = remove_by_id(&mut w, a, id);
+        let raised = format!("event {} raised", super::EVENT_REMOVE);
+        assert!(log.iter().any(|l| l.contains(&raised)), "{log:?}");
+    }
+
+    /// `EndEffect` passes over an effect already invalid (0x007A0A90): no REMOVE_EFFECT again, and it stays listed.
+    #[test]
+    fn remove_effect_by_id_0x007a1740_passes_over_an_invalid_effect() {
+        let (mut w, a, _) = two();
+        let id = add(&mut w, a, SCRIPTED, DURATION_PERMANENT);
+        w.get_mut(a).unwrap().effects[0].invalid = true;
+        w.effect_events.depth = super::DEPTH;
+        let log = remove_by_id(&mut w, a, id);
+        assert!(log.is_empty(), "{log:?}");
+        assert_eq!(listed(&w, a), [(id, true)]);
+    }
+
+    /// An id the holder holds no effect of: nothing matched, nothing changed.
+    #[test]
+    fn remove_effect_by_id_0x007a1740_changes_nothing_for_an_id_not_held() {
+        let (mut w, a, b) = two();
+        let id = add(&mut w, a, SCRIPTED, DURATION_PERMANENT);
+        let other = add(&mut w, b, SCRIPTED, DURATION_PERMANENT);
+        assert!(remove_by_id(&mut w, a, other).is_empty());
+        assert_eq!(listed(&w, a), [(id, false)]);
+        assert_eq!(listed(&w, b), [(other, false)]);
     }
 }

@@ -1972,6 +1972,24 @@ mod tests {
         assert!(w.get(aoe).is_none());
     }
 
+    /// `RemoveEffectById` (0x007A1740, the area of effect's destroy event's CALL at 0x007E4A91) on an EFFECT_TYPE_AOE effect: its
+    /// native remove handler (0x007A0520) runs, so the effect is off its holder and its area of effect gone with its next update.
+    #[test]
+    fn remove_effect_by_id_0x007a1740_ends_the_area_of_effect_of_its_effect() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let plate = w.add(ObjectType::Placeable, "pad", "pad", area, Vec3::ZERO);
+        w.get_mut(plate).unwrap().state.insert("health", 1);
+        apply_on(&mut w, plate, plate, 1, 2, 30.0);
+        let aoe = the_aoe(&w).unwrap();
+        let id = w.get(plate).unwrap().effects[0].id;
+        crate::effects::apply::remove_effect_by_id(&mut Functions::new(&mut w), plate, id);
+        assert!(w.get(plate).unwrap().effects.is_empty());
+        assert_eq!(w.get(aoe).unwrap().aoe.as_ref().unwrap().effect, -1);
+        frame(&mut w, 16);
+        assert!(w.get(aoe).is_none());
+    }
+
     /// The answer 0 where it is made (0x007A04E3): the effect stays valid on its holder's list.
     #[test]
     fn apply_area_of_effect_0x007a0230_leaves_the_effect_valid_where_it_makes_one() {
