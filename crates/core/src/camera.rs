@@ -2971,6 +2971,28 @@ mod tests {
         assert_eq!(game.grab, Some((GRAB_PIXEL, Vec2::ZERO)));
     }
 
+    /// `IsTacticalView` (0x0076EF10): the view flag (+0x90) set is tactical, clear is not.
+    #[test]
+    fn is_tactical_view_answers_the_view_flag() {
+        let mut game = tactical_camera();
+        game.tactical_view = true;
+        assert!(game.is_tactical_view());
+        game.tactical_view = false;
+        assert!(!game.is_tactical_view());
+    }
+
+    /// `IsTacticalView` (0x0076EF10) only reads the flag: asking again answers the same and leaves it.
+    #[test]
+    fn is_tactical_view_leaves_the_flag() {
+        for flag in [true, false] {
+            let mut game = tactical_camera();
+            game.tactical_view = flag;
+            assert_eq!(game.is_tactical_view(), flag);
+            assert_eq!(game.is_tactical_view(), flag);
+            assert_eq!(game.tactical_view, flag);
+        }
+    }
+
     /// `ClearPan` (0x0076EC00) only stores zeroes: with no grab running it zeroes the pan and starts none.
     #[test]
     fn clear_pan_without_a_grab_zeroes_the_pan_and_starts_no_grab() {
