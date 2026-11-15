@@ -1478,6 +1478,10 @@ pub struct RoofFade {
     /// The value kept while a conversation or a cutscene shows the roofs (+0xC0), given back as it ends
     /// ([`RoofFade::show_roofs_for_scene`]).
     saved: f32,
+    /// Whether the last frame was in a conversation or a cutscene, and a view's reset asked since the explore controller
+    /// last ran ([`RoofFade::update`]).
+    in_scene: bool,
+    reset_due: bool,
     pub shown: f32,
 }
 
@@ -1491,6 +1495,8 @@ impl Default for RoofFade {
             length: 0.0,
             time: 0.0,
             saved: 1.0,
+            in_scene: false,
+            reset_due: false,
             shown: 1.0,
         }
     }
@@ -1542,6 +1548,25 @@ impl RoofFade {
         self.length = 0.0;
         self.time = 0.0;
         self.value = to;
+    }
+
+    /// The frame's fade, by the game's mode. `ShowRoofsForScene` (0x006403F0) is called as a conversation or a cutscene
+    /// begins and as it ends, which the host sees as `scene_on` changing ([`Self::show_roofs_for_scene`]). While the scene
+    /// lasts the explore controller's test is not made: `UpdateRoofFade` (0x0076F5A0) is `CameraControllerExplore::Update`'s
+    /// (0x007714B0) and the reset's, and the dialog and cutscene modes' `UpdateCamera` is the base mode's (0x006942C0), the
+    /// rig's update with no controller's; so the value stays the one the scene set. Out of a scene the test is followed
+    /// ([`Self::follow`]: `above`, and `reset` for a view reset behind the leader). A reset asked while the scene lasts
+    /// reaches the fade at the controller's next update, as the one `GameModeCutscene::Leave` (0x00692450) asks for before
+    /// its `ShowRoofsForScene(true)` does.
+    pub fn update(&mut self, scene_on: bool, above: bool, reset: bool, dt: f32) {
+        if std::mem::replace(&mut self.in_scene, scene_on) != scene_on {
+            self.show_roofs_for_scene(!scene_on);
+        }
+        self.reset_due |= reset;
+        if !scene_on {
+            let reset = std::mem::take(&mut self.reset_due);
+            self.follow(above, reset, dt);
+        }
     }
 
     /// 0x005CC4D0: the step, eased by 0x005CBC90.
@@ -3314,6 +3339,39 @@ mod tests {
         assert_eq!(fade.value, 0.0);
         fade.follow(false, false, 0.1);
         assert!(fade.value > 0.0 && fade.value < 1.0);
+    }
+
+    /// The callers' side (0x006913E0, 0x00692980 begin; 0x006910D0, 0x00692450 end): the roofs are shown as the scene
+    /// begins, the explore controller's test (0x0076F5A0) is not made while it lasts (the dialog and cutscene modes'
+    /// `UpdateCamera` is 0x006942C0), and the kept value is back at once as it ends.
+    #[test]
+    fn show_roofs_for_scene_is_called_at_a_scenes_edges_and_no_test_is_made_inside() {
+        let mut fade = RoofFade::default();
+        fade.update(false, true, true, 0.0);
+        assert_eq!(fade.value, 0.0);
+        fade.update(true, true, false, 0.1);
+        assert_eq!(fade.value, 1.0);
+        fade.update(true, false, false, 0.1);
+        assert_eq!(fade.value, 1.0);
+        assert!(fade.above);
+        fade.update(true, false, false, 0.1);
+        assert_eq!(fade.value, 1.0);
+        fade.update(false, true, false, 0.1);
+        assert_eq!(fade.value, 0.0);
+    }
+
+    /// `GameModeCutscene::Leave` (0x00692450) asks for the view's reset before its `ShowRoofsForScene(true)`: the reset
+    /// reaches the fade at the explore controller's next update, which sets it by the test's answer at once (0x0076F5A0
+    /// with `immediate`), over the value given back.
+    #[test]
+    fn show_roofs_for_scene_is_followed_by_a_reset_asked_in_the_scene() {
+        let mut fade = RoofFade::default();
+        fade.update(true, true, false, 0.0);
+        fade.update(true, true, true, 0.1);
+        assert_eq!(fade.value, 1.0);
+        fade.update(false, true, false, 0.0);
+        assert_eq!(fade.value, 0.0);
+        assert!(fade.above);
     }
 
     /// `SineFade::Advance` (0x005CC4D0): a length of 0 or under, or NaN, never moves the fade.
