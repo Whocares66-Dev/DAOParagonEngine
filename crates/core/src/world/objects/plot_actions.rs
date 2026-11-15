@@ -779,6 +779,70 @@ mod tests {
         assert_eq!(a.set, before.set);
     }
 
+    /// 0x006FD06D: an action of the list takes the count as given, any int (no test between the lookup and the store),
+    /// and GetPlotActionCount answers it in place of the constructor's -1.
+    #[test]
+    fn set_plot_action_count_0x006fd050_stores_any_count_as_given() {
+        for count in [3, 0, -1, -7, i32::MAX, i32::MIN] {
+            let (mut w, _, _) = army();
+            assert_eq!(w.plot_actions.get_plot_action_count(2), ARMY_INFO_DEFAULT_COUNT);
+            w.plot_actions.set_plot_action_count(2, count);
+            assert_eq!(w.plot_actions.get_plot_action_count(2), count, "{count}");
+        }
+    }
+
+    /// 0x006FD05C: `FindArmyInfoById` null jumps to the return, nothing stored; the id still answers 0.
+    #[test]
+    fn set_plot_action_count_0x006fd050_an_id_the_list_lacks_stores_nothing() {
+        let (mut w, _, _) = army();
+        let before = w.plot_actions.counts.clone();
+        w.plot_actions.set_plot_action_count(9, 4);
+        w.plot_actions.set_plot_action_count(0, 4);
+        assert_eq!(w.plot_actions.counts, before);
+        assert_eq!(w.plot_actions.get_plot_action_count(9), 0);
+        assert_eq!(w.plot_actions.get_plot_action_count(0), 0);
+    }
+
+    /// Only the found action's +0x7C is written: the other actions' counts, the states, Updated, the shown list, the
+    /// set and the cooldowns are as they were.
+    #[test]
+    fn set_plot_action_count_0x006fd050_writes_only_that_actions_count() {
+        let (mut w, _, _) = army();
+        w.plot_actions.set_plot_action_count(3, 8);
+        let before = w.plot_actions.clone();
+        w.plot_actions.set_plot_action_count(1, 5);
+        let a = &w.plot_actions;
+        assert_eq!(a.get_plot_action_count(1), 5);
+        assert_eq!(a.get_plot_action_count(3), 8);
+        assert_eq!(a.get_plot_action_count(2), ARMY_INFO_DEFAULT_COUNT);
+        assert_eq!(a.states, before.states);
+        assert_eq!(a.updated, before.updated);
+        assert_eq!(a.shown, before.shown);
+        assert_eq!(a.set, before.set);
+        assert_eq!(a.new_set, before.new_set);
+        assert_eq!(a.cooldowns, before.cooldowns);
+    }
+
+    /// Each call overwrites the count: the last one set is read back.
+    #[test]
+    fn set_plot_action_count_0x006fd050_the_last_count_set_wins() {
+        let (mut w, _, _) = army();
+        w.plot_actions.set_plot_action_count(1, 4);
+        w.plot_actions.set_plot_action_count(1, -1);
+        w.plot_actions.set_plot_action_count(1, 2);
+        assert_eq!(w.plot_actions.get_plot_action_count(1), 2);
+    }
+
+    /// The count follows the action whatever its state: one of state 0, off the shown list, is found by
+    /// `FindArmyInfoById` (0x006FCA50 reads the id alone) and takes the count.
+    #[test]
+    fn set_plot_action_count_0x006fd050_an_action_of_state_0_takes_it() {
+        let (mut w, _, _) = army();
+        assert_eq!(w.plot_actions.get_plot_action_state(2), 0);
+        w.plot_actions.set_plot_action_count(2, 6);
+        assert_eq!(w.plot_actions.get_plot_action_count(2), 6);
+    }
+
     /// `GETPLOTACTIONCOUNT` (0x00665AB0) run over `w` with `pushed` on the stack, the last pushed on top, and `data` the
     /// host's tables: whether the call succeeded and the stack after.
     fn run_get_plot_action_count(
