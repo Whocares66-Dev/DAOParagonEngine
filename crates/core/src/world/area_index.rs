@@ -432,7 +432,19 @@ impl WorldIds {
     pub fn cursors(&self) -> [u32; 3] {
         self.pools.map(|p| p.cursor)
     }
+
+    /// The save's id pool list (`WorldDatabase::WriteToSave` 0x004D5AD0): the list (0x4074) sized to three entries, each a
+    /// pool's number (0x4075) and its cursor (0x4076) as `IdPool::Save` (0x004D5A20) writes them, in
+    /// [`SAVE_POOL_ORDER`].
+    pub fn write_to_save(&self) -> [(u32, u32); 3] {
+        SAVE_POOL_ORDER.map(|pool| (pool, self.pools[pool as usize].cursor))
+    }
 }
+
+/// The pool numbers in the order `WorldDatabase::WriteToSave` (0x004D5AD0) writes the list's entries: entry 0 is pool 1
+/// (the database's +0x34, `PUSH 0x1` at 0x004D5B1B), entry 1 is pool 0 (+0x30, `PUSH 0x0` at 0x004D5B40) and entry 2 is
+/// pool 2 (+0x38, `PUSH 0x2` at 0x004D5B73).
+pub const SAVE_POOL_ORDER: [u32; 3] = [1, 0, 2];
 
 #[cfg(test)]
 mod tests {
@@ -972,5 +984,76 @@ mod area_load_tests {
     fn load_from_struct_0x00698ed0_tags_an_untagged_saved_object_by_its_template() {
         assert_eq!(names("pre200cr_wolf", "").1, "pre200cr_wolf");
         assert_eq!(names("pre200cr_wolf", "pre200cr_wolf_t12").1, "pre200cr_wolf_t12");
+    }
+
+    /// Three pools with a cursor each inside its own range (`IdPool::Load` 0x004D5CD0 keeps one only there), by pool number.
+    fn ids_with_cursors(cursors: [u32; 3]) -> WorldIds {
+        let mut ids = WorldIds::default();
+        for (pool, cursor) in cursors.into_iter().enumerate() {
+            ids.load(pool as u32, cursor);
+        }
+        ids
+    }
+
+    /// `WorldDatabase::WriteToSave` (0x004D5AD0): `ResizeList(3)` (`PUSH 0x3` at 0x004D5AFD), so the list has three entries
+    /// however many ids the pools have handed out.
+    #[test]
+    fn world_database_write_to_save_0x004d5ad0_writes_three_entries() {
+        assert_eq!(WorldIds::default().write_to_save().len(), 3);
+        let mut ids = WorldIds::default();
+        for _ in 0..5 {
+            ids.take(None, |_| false);
+        }
+        assert_eq!(ids.write_to_save().len(), 3);
+    }
+
+    /// `WorldDatabase::WriteToSave` (0x004D5AD0): the entries' pool numbers are 1, 0, 2 (`PUSH 0x1` at 0x004D5B1B, `PUSH 0x0`
+    /// at 0x004D5B40, `PUSH 0x2` at 0x004D5B73).
+    #[test]
+    fn world_database_write_to_save_0x004d5ad0_orders_the_pools_1_0_2() {
+        let written = ids_with_cursors([700, 0x4000_0050, 0x8000_0009]).write_to_save();
+        assert_eq!(written.map(|(pool, _)| pool), [1, 0, 2]);
+        assert_eq!(SAVE_POOL_ORDER, [1, 0, 2]);
+    }
+
+    /// `WorldDatabase::WriteToSave` (0x004D5AD0): each entry's cursor is the pool's its number names (pool 1 is the database's
+    /// +0x34, pool 0 its +0x30, pool 2 its +0x38), as `IdPool::Save` (0x004D5A20) writes it from the pool's +8.
+    #[test]
+    fn world_database_write_to_save_0x004d5ad0_gives_each_entry_its_own_pools_cursor() {
+        let written = ids_with_cursors([700, 0x4000_0050, 0x8000_0009]).write_to_save();
+        assert_eq!(written, [(1, 0x4000_0050), (0, 700), (2, 0x8000_0009)]);
+        // An id handed out from the first pool moves only pool 0's entry.
+        let mut ids = ids_with_cursors([700, 0x4000_0050, 0x8000_0009]);
+        assert_eq!(ids.take(None, |_| false), Some(701));
+        assert_eq!(ids.write_to_save(), [(1, 0x4000_0050), (0, 701), (2, 0x8000_0009)]);
+        // An id asked for in the third pool's range moves only pool 2's entry.
+        assert_eq!(ids.take(Some(0x8000_0100), |_| false), Some(0x8000_0100));
+        assert_eq!(ids.write_to_save(), [(1, 0x4000_0050), (0, 701), (2, 0x8000_0100)]);
+    }
+
+    /// `WorldDatabase::WriteToSave` (0x004D5AD0) over the pools `CreateIdPools` (0x004D59A0) makes: each cursor one below its
+    /// pool's base (`IdPool::IdPool` 0x004D5920).
+    #[test]
+    fn world_database_write_to_save_0x004d5ad0_writes_a_fresh_databases_starting_cursors() {
+        assert_eq!(
+            WorldIds::default().write_to_save(),
+            [(1, 0x3FFF_FFFF), (0, 0), (2, 0x7FFF_FFFF)]
+        );
+    }
+
+    /// `WorldDatabase::WriteToSave` (0x004D5AD0) only reads the pools, and what it writes goes back through `ReadFromSave`
+    /// (0x004D5D00) into the same three cursors, the list's order notwithstanding.
+    #[test]
+    fn world_database_write_to_save_0x004d5ad0_leaves_the_pools_and_reads_back() {
+        let cursors = [700, 0x4000_0050, 0x8000_0009];
+        let ids = ids_with_cursors(cursors);
+        let written = ids.write_to_save();
+        assert_eq!(ids.cursors(), cursors);
+        assert_eq!(ids.write_to_save(), written);
+        let mut back = WorldIds::default();
+        for (pool, cursor) in written {
+            back.load(pool, cursor);
+        }
+        assert_eq!(back.cursors(), cursors);
     }
 }

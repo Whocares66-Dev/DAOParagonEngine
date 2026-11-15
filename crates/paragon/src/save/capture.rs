@@ -1074,6 +1074,9 @@ pub fn capture(
         world.play_time() as i32,
         next,
     );
+    // The id pool list, all three pools (`WorldDatabase::WriteToSave` 0x004D5AD0): a load puts each back. The `.das` writer
+    // (native `save_write.inc`) does not take it from the model: it keeps its original's list and raises pool 0's last id.
+    save.id_pools = world.world_database_write_to_save().to_vec();
     save.world_timer = world.world_timer();
     save.next_effect_id = paragon_core::effect_counter(world);
     // The version struct's cheat byte (16007), which SetCheatUsedFlag (0x00643570) sets on the game's save.

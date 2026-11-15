@@ -2381,6 +2381,12 @@ impl World {
         self.ids.cursors()
     }
 
+    /// The save's id pool list (`WorldDatabase::WriteToSave` 0x004D5AD0): three entries, each a pool's number and its
+    /// cursor, in the exe's order: pool 1, pool 0, pool 2.
+    pub fn world_database_write_to_save(&self) -> [(u32, u32); 3] {
+        self.ids.write_to_save()
+    }
+
     /// A save's id pool put back (`WorldDatabase::ReadFromSave` 0x004D5D00).
     pub fn load_id_pool(&mut self, pool: u32, cursor: u32) {
         self.ids.load(pool, cursor);
@@ -5082,6 +5088,30 @@ mod id_pool_tests {
         assert_eq!(w.id_cursors(), FIXTURE_CURSORS);
         w.load_id_pool(FIXTURE_NO_POOL, FIXTURE_CURSORS[0]);
         assert_eq!(w.id_cursors(), FIXTURE_CURSORS, "another pool number is ignored");
+    }
+
+    /// `WorldDatabase::WriteToSave` (0x004D5AD0) writes the world's three pools as pool 1, pool 0, pool 2, each with its own
+    /// cursor, and `ReadFromSave` (0x004D5D00) puts that list back into another world's pools.
+    #[test]
+    fn world_database_write_to_save_0x004d5ad0_writes_the_worlds_pools_for_a_load() {
+        let mut w = World::default();
+        for (pool, cursor) in FIXTURE_CURSORS.into_iter().enumerate() {
+            w.load_id_pool(pool as u32, cursor);
+        }
+        let written = w.world_database_write_to_save();
+        assert_eq!(
+            written,
+            [
+                (1, FIXTURE_CURSORS[1]),
+                (0, FIXTURE_CURSORS[0]),
+                (2, FIXTURE_CURSORS[2])
+            ]
+        );
+        let mut back = World::default();
+        for (pool, cursor) in written {
+            back.load_id_pool(pool, cursor);
+        }
+        assert_eq!(back.id_cursors(), FIXTURE_CURSORS);
     }
 
     /// `WorldDatabase::AddObject` (0x004D6760) returns the id it gave (MOV EAX, EDI at 0x004D6694) and the object is stored
