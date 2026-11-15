@@ -2643,7 +2643,8 @@ mod tests {
         listed(&mut w, "a", "grp");
         listed(&mut w, "GRP", "");
         listed(&mut w, "b", "GRP");
-        close_quest_group(&mut w, string("GRP"), &[]);
+        let (result, _) = close_quest_group(&mut w, string("GRP"), &[]);
+        assert!(result.is_ok());
         assert_eq!(active(&w), ["a", "GRP"]);
         assert_eq!(completed(&w), ["b"]);
     }
@@ -2670,8 +2671,9 @@ mod tests {
         w.journal.add_plot_group("grp", 0);
         listed(&mut w, "a", "grp");
         listed(&mut w, "quest", "");
-        close_quest_group(&mut w, string("grp"), &[]);
-        close_quest_group(&mut w, string("quest"), &[]);
+        let (group, _) = close_quest_group(&mut w, string("grp"), &[]);
+        let (plot, _) = close_quest_group(&mut w, string("quest"), &[]);
+        assert!(group.is_ok() && plot.is_ok());
         assert_eq!(completed(&w), ["a", "quest"]);
         assert!(!w.has_queued(crate::world::plots::PLOT_COMPLETED));
     }
