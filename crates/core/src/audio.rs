@@ -6887,6 +6887,28 @@ mod audio_tests {
         );
     }
 
+    /// GameModePartyPicker::Leave 0x0076BEC0: `SetCategoryPaused(.., false)` on `ambient` (0x0076C0B8) and `vfxamb_combat`
+    /// (0x0076C0F0), whatever mode the picker gives way to; leaving any other mode does not touch them.
+    #[test]
+    fn game_mode_party_picker_leave_0x0076bec0_unpauses_the_ambience_for_any_next_mode() {
+        use crate::audio::{PARTY_PICKER_CATEGORIES, party_picker_categories};
+        assert_eq!(PARTY_PICKER_CATEGORIES, ["ambient", "vfxamb_combat"]);
+        for next in [
+            GameMode::Explore,
+            GameMode::Combat,
+            GameMode::Gui,
+            GameMode::Dialog,
+            GameMode::Cutscene,
+            GameMode::Loading,
+        ] {
+            assert_eq!(
+                party_picker_categories(GameMode::PartyPicker, next),
+                Some((&PARTY_PICKER_CATEGORIES[..], false))
+            );
+            assert_eq!(party_picker_categories(next, GameMode::Explore), None);
+        }
+    }
+
     /// EventCategoryI::setPaused (fmod_event.dll 0x10008D10) on a channel group under its parent's (0x10008555): a pause reaches
     /// the three categories that have a parent, and no others; the child's own pause is its own.
     #[test]

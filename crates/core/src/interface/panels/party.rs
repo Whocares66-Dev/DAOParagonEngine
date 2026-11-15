@@ -164,6 +164,19 @@ pub fn make_stage_current<T: Clone>(up: bool, stage: Option<&T>, previous: &mut 
 mod tests {
     use super::*;
 
+    /// `GameModePartyPicker::Leave` (0x0076BEC0) calls `CCArea::RestorePreviousActive` (0x00707020, CALL at 0x0076C064): the
+    /// area kept when the stage was made current is current again and no longer kept; a second close changes nothing.
+    #[test]
+    fn game_mode_party_picker_leave_0x0076bec0_makes_the_area_played_current_again() {
+        let (mut previous, mut current) = (None, "camp");
+        make_stage_current(true, Some(&"stage"), &mut previous, &mut current);
+        assert_eq!((previous, current), (Some("camp"), "stage"));
+        make_stage_current(false, Some(&"stage"), &mut previous, &mut current);
+        assert_eq!((previous, current), (None, "camp"));
+        make_stage_current(false, Some(&"stage"), &mut previous, &mut current);
+        assert_eq!((previous, current), (None, "camp"));
+    }
+
     /// `GUIPartyPicker::OnShow` 0x0072B5B0 keeps the pause and lifts it; `Close` 0x0072B550 puts it back.
     #[test]
     fn the_pickers_scene_lifts_the_pause_and_gives_it_back() {

@@ -171,6 +171,32 @@ mod tests {
         modes
     }
 
+    /// `GameModePartyPicker::Leave` (0x0076BEC0): `InputModes::Deactivate` (0x0076C12D) of the group named
+    /// "GameModePartyPicker" (0x00B12F6C), the one its Enter activated (0x0076CF9C): once the mode has switched away, the
+    /// group in force is the next mode's, never the picker's.
+    #[test]
+    fn game_mode_party_picker_leave_0x0076bec0_drops_the_pickers_input_group() {
+        assert_eq!(
+            mode_group(GameMode::PartyPicker, false),
+            Some(Group::GameModePartyPicker)
+        );
+        assert_eq!(
+            mode_group(GameMode::PartyPicker, true),
+            Some(Group::GameModePartyPicker)
+        );
+        for next in [
+            GameMode::Explore,
+            GameMode::Combat,
+            GameMode::Gui,
+            GameMode::Dialog,
+            GameMode::Cutscene,
+        ] {
+            let group = mode_group(next, false);
+            assert!(group.is_some());
+            assert_ne!(group, Some(Group::GameModePartyPicker));
+        }
+    }
+
     fn block_by_default(name: &str) -> ContextCommand {
         ContextCommand::parse("BlockGameMessagesByDefault", name).unwrap()
     }
