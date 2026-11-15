@@ -3443,6 +3443,30 @@ fn for_script_move_all_items_0x00763570_moves_what_fits_and_leaves_the_rest() {
     assert_eq!(w.backpack(from).to_vec(), [second]);
 }
 
+/// `ScriptBackend::ForScript_MoveAllItems` 0x00763570: an Inventory's iterator (`Inventory::CreateIterator` 0x00740530)
+/// lists the Backpack's items (+0x8, 0x00740566) before the PlotItems' (+0x18, 0x00740582), and the moves are made in that
+/// order (`MoveItemList` 0x00762D60): into a chest with room for one, the plain item goes though the plot item was put in
+/// the pack first, and the plot item, refused, stays.
+#[test]
+fn for_script_move_all_items_0x00763570_moves_the_backpacks_items_before_the_plot_items() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let chest = w.add(ObjectType::Placeable, "chest", "chest", w.module(), Vec3::ZERO);
+    w.get_mut(chest).unwrap().state.insert(crate::world::MAX_SLOTS, 1);
+    let plot = packed_item(&mut w, &data, c, 2, "b");
+    w.get_mut(plot).unwrap().item.as_mut().unwrap().plot = true;
+    let plain = packed_item(&mut w, &data, c, 2, "a");
+    assert_eq!(
+        w.backpack(c).to_vec(),
+        [plot, plain],
+        "fixture: the plot item is held first"
+    );
+    call(&mut w, &data, c, MOVE_ALL_ITEMS, &[O(c), O(chest)]);
+    assert_eq!(w.backpack(chest).to_vec(), [plain]);
+    assert_eq!(w.backpack(c).to_vec(), [plot]);
+}
+
 /// `CanAddChecked` (0x007611A0) answers true while the global inventory flags hold 0x100 (0x007611A0..0x007611AE), before
 /// the destination's own `CanAdd` is asked: a sword goes into a chest with no room under that flag alone.
 #[test]

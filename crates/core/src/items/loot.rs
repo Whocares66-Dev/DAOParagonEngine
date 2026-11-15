@@ -1645,6 +1645,31 @@ mod tests {
         assert_eq!(loot, Loot::default());
     }
 
+    /// `ForScript_MoveAllItems` 0x00763570 moves the container's item location as its iterator walks it: a creature's is
+    /// its Inventory (`CCCreature::GetItemLocation` 0x006BA800), whose iterator (0x00740530) never lists the Money, so a
+    /// take of all from a creature leaves its copper with it. The copper was not in the list, so nothing was refused and
+    /// the move is no failure (`MoveItemList` 0x00762D60's byte stays 1).
+    #[test]
+    fn for_script_move_all_items_0x00763570_leaves_a_creatures_copper_when_all_is_taken() {
+        let mut s = scene();
+        let hero = s.hero;
+        let corpse = s
+            .world
+            .add(ObjectType::Creature, "corpse", "corpse", s.world.module(), Vec3::ZERO);
+        let sword = s.give(corpse, "sword", 1);
+        let copper = s.give(corpse, "gen_im_copper", 30);
+        assert_eq!(
+            s.world.get(corpse).unwrap().inventory,
+            [sword, copper],
+            "fixture: the creature holds both"
+        );
+        let (loot, _) = s.with(|f| acquire_all_items(f, hero, corpse));
+        assert_eq!(loot.moved, [sword]);
+        assert!(!loot.failed);
+        assert_eq!(s.world.get(corpse).unwrap().inventory, [copper]);
+        assert_eq!(s.world.get(hero).unwrap().inventory, [sword]);
+    }
+
     /// The take runs under the global flags or'd with 0x424 (0x006A2018): its 0x4 keeps back the party's "Items received"
     /// alert that a plain add into a pool member raises. The flags as they were are put back after (0x006A2118).
     #[test]
