@@ -799,6 +799,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x006A56B0,CCCreature::UpdateWeaponTrees,changed,False,True,b1-1114-102520-26000,2.07,4.2
 0x006A5C10,CCCreature::OnAnimEventDecapitateVFX,changed,False,,b6-1114-153311-32464,1.35,2.6
 0x006A5CD0,CCCreature::DestroyMadeAmmo,changed,False,,b5-1114-163709-32464,2.36,3.9
+0x006A5DE0,CCCreature::SnapToGround,changed,True,,b11-1114-174759-32464,1.61,3.7
 0x006A5F40,CCCreature::ForScript_SetControllable,failed,True,,b4-1114-170858-32464,2.51,5.2
 0x006A6080,CCCreature::RaiseAttackImpact,changed,False,,b8-1114-155006-32464,1.31,3.2
 0x006A6230,CCCreature::OnAnimEventAttackImpact,changed,False,,b8-1114-155006-32464,0.7,1.6
@@ -1126,6 +1127,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00755820,CCItem::LoadTemplate,changed,True,,b5-1114-170700-32464,3.04,4.8
 0x00755F60,CCItem::~CCItem,changed,True,,b7-1114-164754-32464,2.19,4.2
 0x007572D0,CCItem::ReadFields,changed,True,False,b2-1112-221055-10424,7.34,16.9
+0x0075C250,Plots::FindFlagStruct,changed,False,,b11-1114-174759-32464,0.43,1.2
 0x0075CE00,PlotManager::WriteToSave,changed,False,,b7-1114-164754-32464,0.61,1.6
 0x0075DB80,PlotManager::LoadPlotResources,changed,True,,b7-1114-164754-32464,3.58,6.7
 0x0075E850,PlotManager::FindPlot,changed,True,False,b4-1112-231042-10424,4.02,10.5

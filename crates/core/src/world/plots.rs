@@ -2176,6 +2176,63 @@ mod tests {
         assert!(f.log.is_empty(), "{:?}", f.log);
     }
 
+    /// `Plots::FindFlagStruct` (0x0075C250) over a plot's flag list, as [`PlotData::flag`] answers it.
+    mod find_flag_struct {
+        use super::*;
+
+        /// A plot listing the flags (id, reward) in that order.
+        fn listing(flags: &[(i32, i32)]) -> PlotData {
+            PlotData {
+                flags: flags
+                    .iter()
+                    .map(|&(id, reward)| PlotFlagData {
+                        id,
+                        reward,
+                        ..PlotFlagData::default()
+                    })
+                    .collect(),
+                ..PlotData::default()
+            }
+        }
+
+        /// The struct whose id (field 0x32C9, `ReadDword` at 0x0075C2D7) equals the flag asked for (`CMP EAX,EDI` at
+        /// 0x0075C2DC) is the one handed back (0x0075C2E5..0x0075C303), wherever it stands in the list.
+        #[test]
+        fn a_listed_flag_is_found_by_its_id() {
+            let p = listing(&[(3, 30), (7, 70), (4, 40)]);
+            assert_eq!(p.flag(7).map(|f| f.reward), Some(70));
+            assert_eq!(p.flag(4).map(|f| f.reward), Some(40));
+            assert_eq!(p.flag(3).map(|f| f.reward), Some(30));
+        }
+
+        /// A flag the list lacks, or a plot with no list, gets the zeroed struct (0x0075C30D..0x0075C31B, and the JZ at
+        /// 0x0075C29A for no list).
+        #[test]
+        fn an_unlisted_flag_is_not_found() {
+            assert!(listing(&[(3, 30), (7, 70)]).flag(5).is_none());
+            assert!(listing(&[]).flag(0).is_none());
+        }
+
+        /// The walk counts up from the list's first element (`XOR ESI,ESI` at 0x0075C292, `ADD ESI,1` at 0x0075C2E0) and
+        /// stops at the first match: of two structs with one id, the earlier is found.
+        #[test]
+        fn the_first_of_two_with_one_id_wins() {
+            let p = listing(&[(2, 20), (7, 71), (7, 72)]);
+            assert_eq!(p.flag(7).map(|f| f.reward), Some(71));
+        }
+
+        /// The id is compared whole, with no range of its own: a stored flag (under [`FIRST_DEFINED`]) and a defined one are
+        /// found alike, and a negative id only where the list holds it.
+        #[test]
+        fn stored_and_defined_ids_are_found_alike() {
+            let p = listing(&[(FIRST_DEFINED - 1, 1), (FIRST_DEFINED, 2), (-1, 3)]);
+            assert_eq!(p.flag(FIRST_DEFINED - 1).map(|f| f.reward), Some(1));
+            assert_eq!(p.flag(FIRST_DEFINED).map(|f| f.reward), Some(2));
+            assert_eq!(p.flag(-1).map(|f| f.reward), Some(3));
+            assert!(p.flag(-2).is_none());
+        }
+    }
+
     /// A plot whose flag 0 points the map at each tag.
     struct Assisting(Vec<&'static str>);
 
