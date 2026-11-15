@@ -4943,6 +4943,25 @@ pub(crate) mod tests {
         );
     }
 
+    /// 0x00A4A8CC records the old byte and `RestoreEntrancePlaces` (0x00A4A260) puts it back after the search
+    /// (0x00A4DCD7): the override lasts for the search alone. The levels are what they were once a route is planned,
+    /// and the same route comes out again.
+    #[test]
+    fn override_entrance_place_0x00a4a840_the_places_are_back_after_the_search() {
+        let g = two_ways((0, 5), (4, 5));
+        let before = format!("{:?}", g.levels);
+        let route = |start, goal| match g.coarse_route(start, goal) {
+            Coarse::Route(cells) => cells,
+            _ => panic!("a route through the three blocks"),
+        };
+        let first = route((0, 1), (2, 13));
+        assert_eq!(format!("{:?}", g.levels), before);
+        assert_eq!(g.override_entrance_place(0, (0, 1)), Some((0, 1)));
+        // A search from the other side is not held to the first one's cells.
+        assert_eq!(route((4, 1), (2, 13))[1], (4, 5));
+        assert_eq!(route((0, 1), (2, 13)), first);
+    }
+
     /// RequestPath's time limit (#300): each A* call stops when its stopwatch runs out. Spent at once, the coarse level
     /// has no route (the answer 5) and a fine leg falls short at the node it kept; with no limit both go to the goal.
     #[test]
