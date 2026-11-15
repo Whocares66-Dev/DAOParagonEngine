@@ -1211,6 +1211,36 @@ fn showdeathscreen_0x00660d60_a_failed_pop_fails_and_changes_nothing() {
     }
 }
 
+/// ForScript_ShowDeathScreen (0x0062EBA0) gives the party's CapturedOnDeath (party+0x1D0, its setter at slot +0x54) the
+/// flag it is passed: TRUE sets it from false.
+#[test]
+fn forscript_showdeathscreen_0x0062eba0_sets_captured_from_false() {
+    let mut world = World::default();
+    world.interface.captured_on_death = false;
+    show_death_screen(&mut world, vec![int(1)]).unwrap();
+    assert!(world.interface.captured_on_death);
+}
+
+/// The setter stores the flag, it does not OR into it: FALSE after TRUE clears it, and TRUE after FALSE sets it again.
+#[test]
+fn forscript_showdeathscreen_0x0062eba0_each_call_replaces_the_flag() {
+    let mut world = World::default();
+    show_death_screen(&mut world, vec![int(1)]).unwrap();
+    show_death_screen(&mut world, vec![int(0)]).unwrap();
+    assert!(!world.interface.captured_on_death);
+    show_death_screen(&mut world, vec![int(1)]).unwrap();
+    assert!(world.interface.captured_on_death);
+}
+
+/// The setter writes CapturedOnDeath alone: the death hint SetDeathHint left stays as it was.
+#[test]
+fn forscript_showdeathscreen_0x0062eba0_leaves_the_death_hint() {
+    let mut world = World::default();
+    world.interface.death_hint = Some(7);
+    show_death_screen(&mut world, vec![int(1)]).unwrap();
+    assert_eq!(world.interface.death_hint, Some(7));
+}
+
 /// A success answers 0 (0x00660DB6) and pushes nothing: the cells under the argument stay.
 #[test]
 fn showdeathscreen_0x00660d60_pushes_nothing() {
