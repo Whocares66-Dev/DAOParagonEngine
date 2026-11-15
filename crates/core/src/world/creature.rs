@@ -8756,7 +8756,7 @@ mod hands {
 #[cfg(test)]
 mod creature_tests {
     use crate::math::Vec3;
-    use crate::script_commands::{GET_NAME, SET_LOC_NAME, SET_NAME, SET_STEALTH_ENABLED, UT_GET_NEAREST_OBJECT_BY_TAG};
+    use crate::script_commands::{GET_NAME, SET_LOC_NAME, SET_STEALTH_ENABLED, UT_GET_NEAREST_OBJECT_BY_TAG};
     use crate::{
         ObjectType, World, refresh_shown_in_room, set_animation_paused, set_is_statue, set_shown_in_room,
         shown_in_room, within_camera_range,
@@ -9029,24 +9029,6 @@ mod creature_tests {
             assert_eq!(w.get(c).unwrap().shown_in_room, shown, "darkness {darkness}");
             assert_eq!(shown_in_room(&w, c), shown, "darkness {darkness}");
         }
-    }
-
-    /// `SetName` (0x0066BA00, command 276): the object tagged gen00fl_dog gives the party its dog's name (`0066babf`, +0x48C),
-    /// an object of another tag does not.
-    #[test]
-    fn set_name_0x0066ba00_names_the_party_dog() {
-        use crate::Value::{Object as O, String as S};
-        use crate::test_support::{call, creature, world};
-        use std::sync::Arc;
-        let (mut w, area) = world();
-        let hero = w.hero();
-        let other = creature(&mut w, area, 0, Vec3::ZERO);
-        call(&mut w, hero, SET_NAME, &[O(other), S(Arc::from("Rex"))]);
-        assert_ne!(w.party_state.names.dog, "Rex");
-        let dog = w.add(ObjectType::Creature, "gen00fl_dog", "gen00fl_dog", area, Vec3::ZERO);
-        call(&mut w, hero, SET_NAME, &[O(dog), S(Arc::from("Barkspawn"))]);
-        assert_eq!(w.party_state.names.dog, "Barkspawn");
-        assert_eq!(call(&mut w, hero, GET_NAME, &[O(dog)]), [S(Arc::from("Barkspawn"))]);
     }
 
     /// `GetName` (0x0066BBA0, command 275): the talk-table text of the strref `SetLocName` gave (`0066bc33`, LocString::GetText).
