@@ -1669,11 +1669,10 @@ pub struct World {
     /// The AIMaster's time slice: which creatures the world pass updates this frame and the time each is given
     /// ([`crate::ai_slice::begin_frame`]).
     pub slice: crate::ai_slice::SliceState,
-    /// The objects bound to the dialogue or cutscene running: what `CClientExoApp::IsObjectInDialogOrCutscene` (0x005D5600)
-    /// answers true for: a conversation's participants in a dialogue while one is open (`GameModeDialog::IsParticipant`),
-    /// the dialogue's own cutscene player's bound objects when none is, and a cutscene's bound objects in a cutscene
-    /// (`GameModeCutscene::HasActor`, `CutscenePlayer::IsObjectBound`). The host fills it; read through
-    /// [`World::object_in_dialog_or_cutscene`].
+    /// The objects the cutscene player running has bound (`CutscenePlayer::IsObjectBound` 0x007D05B0): in dialogue mode the
+    /// dialogue's own player's while no conversation is open (`GameModeDialog` +0x208, asked at 0x0068CC56; empty while one
+    /// is, whose participant list, `frozen`, answers alone), in a cutscene the cutscene's (`GameModeCutscene::HasActor`).
+    /// The host fills it; read through [`World::is_participant`] and [`World::object_in_dialog_or_cutscene`].
     pub scene_bound: std::collections::HashSet<u32>,
     /// The conversation being deleted (`Conversation` +0x94, set by `~Conversation` 0x007F0F50 as it begins, so while its end
     /// action runs and the participants are released; `HasParticipant` 0x007F0930 answers false then). The host sets it
@@ -3651,8 +3650,10 @@ impl World {
     /// answer (`Conversation::HasParticipant` 0x007F0930): false while it is being deleted (+0x94, `conversation_ending`), else
     /// whether its participant list holds the object, bound or not (`frozen`, the list's own: [`crate::conversation::participants`]).
     /// With none open, whether the dialogue's own cutscene player (+0x208) has the object bound (`CutscenePlayer::IsObjectBound`
-    /// 0x007D05B0, at 0x0068CC56: the host's `scene_bound` in dialogue mode). The list is empty with no conversation, and a line
-    /// cut's actors are its participants, so the two answers are one union.
+    /// 0x007D05B0, at 0x0068CC56: `scene_bound`, which the host keeps empty while a conversation is open). The list is empty
+    /// with no conversation, so of the two sets only the one the exe asks holds anything, and the answer is their union.
+    /// `CCCreature::Update`'s ask (0x006BE500) is [`Self::is_frozen`], the list without the two flags: no creature is
+    /// updated inside the leave or the deletion, both made within one switch.
     pub fn is_participant(&self, o: u32) -> bool {
         !self.dialog_leaving && !self.conversation_ending && (self.frozen.contains(&o) || self.scene_bound.contains(&o))
     }
@@ -10134,6 +10135,25 @@ mod saved_tests {
         assert!(w.is_participant(a));
         assert!(!w.is_participant(b));
         assert!(w.object_in_dialog_or_cutscene(a));
+    }
+
+    /// 0x0068CC45: with a conversation open the answer is its list's alone (`HasParticipant` 0x007F0930 over
+    /// `FindParticipant` 0x007EF400), so a participant is named from its `AddParticipant` (0x007F19E0) and no longer once its
+    /// record is erased (`RemoveMarked` 0x007F12E0), in the same frame.
+    #[test]
+    fn is_participant_0x0068cc30_follows_the_list_as_a_record_is_erased() {
+        use crate::conversation::participants::{Participants, admit, erase};
+        let mut w = World::default();
+        let a = w.add(ObjectType::Creature, "a", "", w.module(), Vec3::ZERO);
+        let b = w.add(ObjectType::Creature, "b", "", w.module(), Vec3::ZERO);
+        w.switch_mode(GameMode::Dialog, true);
+        let mut list = Participants::default();
+        admit(&mut w, &mut list, a);
+        admit(&mut w, &mut list, b);
+        assert!(w.is_participant(a) && w.is_participant(b));
+        erase(&mut w, &[a]);
+        assert!(!w.is_participant(a) && !w.object_in_dialog_or_cutscene(a));
+        assert!(w.is_participant(b));
     }
 
     /// `CCModule::SetNamedSlot` (0x00602650): the entry holds the tag and the object's id (0x006026CC), so the object is

@@ -1727,8 +1727,9 @@ pub(super) fn lod_bands(
             break 'frame;
         }
         // The objects `IsObjectInDialogOrCutscene` (0x005D5600) answers for, which the pass leaves as they are: in dialogue
-        // mode a conversation's participants, held in `frozen`, while one is open, else the player's bound objects; in a
-        // cutscene the player's bound objects (`GameModeDialog::IsParticipant` 0x0068CC30, `GameModeCutscene::HasActor`).
+        // mode with no conversation open the player's bound objects (with one open the answer is its participant list's alone,
+        // `World::frozen`, which `World::is_participant` reads itself, 0x0068CC30); in a cutscene the player's bound objects
+        // (`GameModeCutscene::HasActor`).
         let cut_bound = || {
             cut.as_ref()
                 .and_then(|c| c.playing.as_ref())
@@ -1736,7 +1737,7 @@ pub(super) fn lod_bands(
                 .unwrap_or_default()
         };
         world.0.scene_bound = match mode {
-            GameMode::Dialog if dialogue.as_ref().is_some_and(|d| d.is_playing()) => world.0.frozen.clone(),
+            GameMode::Dialog if dialogue.as_ref().is_some_and(|d| d.is_playing()) => Default::default(),
             GameMode::Dialog | GameMode::Cutscene => cut_bound().into_iter().collect(),
             _ => Default::default(),
         };
