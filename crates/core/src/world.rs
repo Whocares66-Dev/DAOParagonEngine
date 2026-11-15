@@ -9146,8 +9146,10 @@ mod tests {
     /// mode already current included.
     #[test]
     fn game_mode_enter_0x00694ae0_asks_the_band_pass_on_every_enter() {
-        let mut w = World::default();
-        w.band_pass_due = false;
+        let mut w = World {
+            band_pass_due: false,
+            ..World::default()
+        };
         w.switch_mode(GameMode::Combat, true);
         assert!(w.band_pass_due);
         w.band_pass_due = false;
