@@ -352,8 +352,10 @@ impl Functions<'_> {
                 let ability = m.pop_int()?;
                 let tag = m.pop_string()?;
                 let now = self.world.now;
+                // `GetCreatureById` (0x005D58C0, called at 0x0066A337): anything not a creature keeps the 0.0 (0x0066A32A).
                 let left = self
                     .creature_data(o)
+                    .filter(|_| self.is_creature(o))
                     .map_or(0.0, |c| super::for_script_get_remaining_cooldown(c, ability, &tag, now));
                 m.push(Value::Float(left as f32));
             }

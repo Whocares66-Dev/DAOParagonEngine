@@ -7690,6 +7690,77 @@ fn for_script_get_remaining_cooldown_0x0071ce60_is_the_script_command_s_answer()
     assert_eq!(call(&mut w, c, GET_REMAINING_COOLDOWN, &[O(c), I(10), s("")]), [F(0.0)]);
 }
 
+/// GetRemainingCooldown (0x0066A280) pops the object (0x0066A2C1), the ability (0x0066A2DD), then the tag (0x0066A309),
+/// and leaves one float alone on the stack (0x0066A36E).
+#[test]
+fn get_remaining_cooldown_0x0066a280_pops_object_ability_tag_and_pushes_one_float() {
+    let (mut w, c) = new_stats_creature();
+    w.now = 2.0;
+    w.get_mut(c).unwrap().creature = cooling_data(10, "ring");
+    let s = |t: &str| Value::String(Arc::from(t));
+    assert_eq!(
+        call(&mut w, c, GET_REMAINING_COOLDOWN, &[O(c), I(10), s("ring")]),
+        [F(3.0)]
+    );
+}
+
+/// With 2 arguments no tag is popped (`CMP argc,3 / JL` at 0x0066A2FC): the empty tag's entry answers.
+#[test]
+fn get_remaining_cooldown_0x0066a280_with_two_arguments_asks_the_empty_tag() {
+    let (mut w, c) = new_stats_creature();
+    w.now = 1.0;
+    w.get_mut(c).unwrap().creature = cooling_data(10, "");
+    assert_eq!(call(&mut w, c, GET_REMAINING_COOLDOWN, &[O(c), I(10)]), [F(4.0)]);
+    w.get_mut(c).unwrap().creature = cooling_data(10, "ring");
+    assert_eq!(call(&mut w, c, GET_REMAINING_COOLDOWN, &[O(c), I(10)]), [F(0.0)]);
+}
+
+/// A creature answers the backend's (0x0071CE60, called at 0x0066A357) remaining time, the tag without case.
+#[test]
+fn get_remaining_cooldown_0x0066a280_answers_the_creature_s_remaining_time() {
+    let (mut w, c) = new_stats_creature();
+    w.now = 1.0;
+    w.get_mut(c).unwrap().creature = cooling_data(10, "ring");
+    let s = |t: &str| Value::String(Arc::from(t));
+    assert_eq!(
+        call(&mut w, c, GET_REMAINING_COOLDOWN, &[O(c), I(10), s("Ring")]),
+        [F(4.0)]
+    );
+}
+
+/// No entry under the ability and tag answers 0.0 (0x0071CE85): another tag or another ability is not it.
+#[test]
+fn get_remaining_cooldown_0x0066a280_answers_0_without_the_entry() {
+    let (mut w, c) = new_stats_creature();
+    w.now = 1.0;
+    w.get_mut(c).unwrap().creature = cooling_data(10, "ring");
+    let s = |t: &str| Value::String(Arc::from(t));
+    assert_eq!(
+        call(&mut w, c, GET_REMAINING_COOLDOWN, &[O(c), I(10), s("amulet")]),
+        [F(0.0)]
+    );
+    assert_eq!(
+        call(&mut w, c, GET_REMAINING_COOLDOWN, &[O(c), I(11), s("ring")]),
+        [F(0.0)]
+    );
+}
+
+/// Anything not a creature (`GetCreatureById` null, `JZ` at 0x0066A33E), and no object, keeps the 0.0 (0x0066A32A): the
+/// backend is not asked, whatever the object holds.
+#[test]
+fn get_remaining_cooldown_0x0066a280_answers_0_for_a_non_creature() {
+    let (mut w, c) = new_stats_creature();
+    w.now = 1.0;
+    let p = w.add(ObjectType::Placeable, "p", "p", 0, Vec3::ZERO);
+    w.get_mut(p).unwrap().creature = cooling_data(10, "");
+    let s = |t: &str| Value::String(Arc::from(t));
+    assert_eq!(call(&mut w, c, GET_REMAINING_COOLDOWN, &[O(p), I(10), s("")]), [F(0.0)]);
+    assert_eq!(
+        call(&mut w, c, GET_REMAINING_COOLDOWN, &[O(OBJECT_INVALID), I(10), s("")]),
+        [F(0.0)]
+    );
+}
+
 /// `ScriptBackend::ForScript_IsObjectHostile` (0x0064BB40): both ids resolved by `GetCreatureById` (0x005D58C0, a
 /// creature only), then `IsCreatureHostile` (0x0064B900), as [`crate::combat::hostile_to`] answers it.
 mod for_script_is_object_hostile_tests {
