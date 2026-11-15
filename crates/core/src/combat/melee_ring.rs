@@ -3331,6 +3331,130 @@ mod tests {
         assert_eq!(centre, Vec3::new(50.0, 0.0, 0.0));
     }
 
+    /// Appearance row 7: ring 0 of `PerSpace` 0.5 disabled from `start` to `end`, and where `ring1`, ring 1 (`meleering1`, node
+    /// 40) of `Radius` 0.5, the same radius, disabled nowhere (0 to 0).
+    struct ArcTables {
+        start: f32,
+        end: f32,
+        ring1: bool,
+    }
+
+    impl crate::world::game::Data for ArcTables {
+        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+            (self.ring1 && (table, column, row) == (TABLE_MELEERING + 1, "CrustID", 7)).then_some(40)
+        }
+        fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
+            if row != 7 {
+                return None;
+            }
+            match (table, column) {
+                (TABLE_APPEARANCE, "PerSpace") => Some(0.5),
+                (TABLE_APPEARANCE, "MeleeRingDisabledStart") => Some(self.start),
+                (TABLE_APPEARANCE, "MeleeRingDisabledEnd") => Some(self.end),
+                (t, "Radius") if self.ring1 && t == TABLE_MELEERING + 1 => Some(0.5),
+                (t, "MeleeRingDisabledStart" | "MeleeRingDisabledEnd") if self.ring1 && t == TABLE_MELEERING + 1 => {
+                    Some(0.0)
+                }
+                _ => None,
+            }
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+        fn m2da_rows(&self, table: i32, _: &str) -> Option<i32> {
+            (self.ring1 && table == TABLE_MELEERING + 1).then_some(8)
+        }
+    }
+
+    /// The centre `NearestUsableRing` (0x007CC1A0) answers from `from` for a creature of [`ArcTables`] standing at `at`, its
+    /// ring 1 on `node`; and the creature's slot 29 point (`GetStrikePoint` 0x006A4EA0) from there.
+    fn usable_centre(tables: ArcTables, at: Vec3, node: Vec3, from: Vec3) -> (Option<Vec3>, Vec3) {
+        let mut world = World::default();
+        let t = creature(&mut world, at);
+        world.get_mut(t).unwrap().appearance = 7;
+        world.get_mut(t).unwrap().creature.crust_nodes = vec![(40, node)];
+        let mut f = Functions::new(&mut world);
+        f.data = Some(&tables);
+        (
+            nearest_usable_ring(&f, t, from).map(|(c, _)| c),
+            striking_point(&f, t, from),
+        )
+    }
+
+    /// 0x007CC25E..0x007CC269: ring 0, nearest by key (0.2 against about 8.4), is passed over when its disabled arc is a whole
+    /// turn (0 to 360, not below the 360.0 at 0x00AF2670), and the next by key, ring 1, answered; disabled 0 to 350 it is taken.
+    #[test]
+    fn nearest_usable_ring_0x007cc1a0_passes_over_a_ring_closed_all_round() {
+        let (origin, node, from) = (Vec3::ZERO, Vec3::new(10.0, 0.0, 0.0), Vec3::new(0.0, 2.0, 0.0));
+        let closed = ArcTables {
+            start: 0.0,
+            end: FULL_TURN,
+            ring1: true,
+        };
+        assert_eq!(usable_centre(closed, origin, node, from).0, Some(node));
+        let open = ArcTables {
+            start: 0.0,
+            end: 350.0,
+            ring1: true,
+        };
+        assert_eq!(usable_centre(open, origin, node, from).0, Some(origin));
+    }
+
+    /// `ArcLength` (0x007CAD64..0x007CAD75) from 0x007CC259: an arc whose end is below its start goes round, 350 to 340 is
+    /// (360 - 350) + 340 = 350, under a turn, so ring 0 is usable and, nearest, answered (not the plain 340 - 350 difference
+    /// read as closed or open by its sign).
+    #[test]
+    fn nearest_usable_ring_0x007cc1a0_measures_a_wrapped_arc_round_through_360() {
+        let (origin, node, from) = (Vec3::ZERO, Vec3::new(10.0, 0.0, 0.0), Vec3::new(0.0, 2.0, 0.0));
+        let wrapped = ArcTables {
+            start: 350.0,
+            end: 340.0,
+            ring1: true,
+        };
+        assert_eq!(usable_centre(wrapped, origin, node, from).0, Some(origin));
+    }
+
+    /// 0x007CC266 `TEST AH, 0x1`: an arc not a number compares unordered, which sets C0 as "below" does, so the ring is usable.
+    #[test]
+    fn nearest_usable_ring_0x007cc1a0_takes_a_ring_whose_arc_is_not_a_number() {
+        let (origin, node, from) = (Vec3::ZERO, Vec3::new(10.0, 0.0, 0.0), Vec3::new(0.0, 2.0, 0.0));
+        let nan = ArcTables {
+            start: f32::NAN,
+            end: FULL_TURN,
+            ring1: true,
+        };
+        assert_eq!(usable_centre(nan, origin, node, from).0, Some(origin));
+    }
+
+    /// Keys built in ring order (0x007CBCF2) and sorted keeping equal ones in it: two rings of one radius, both 2 m from the
+    /// point, answer ring 0, wherever it stands: the creature's own centre whether it is the one at 0 or the one at 4.
+    #[test]
+    fn nearest_usable_ring_0x007cc1a0_answers_the_lower_ring_of_equal_keys() {
+        let from = Vec3::new(2.0, 0.0, 0.0);
+        let (a, b) = (Vec3::ZERO, Vec3::new(4.0, 0.0, 0.0));
+        let open = || ArcTables {
+            start: 0.0,
+            end: 0.0,
+            ring1: true,
+        };
+        assert_eq!(usable_centre(open(), a, b, from).0, Some(a));
+        assert_eq!(usable_centre(open(), b, a, from).0, Some(b));
+    }
+
+    /// 0x007CC27D..0x007CC286: with every ring closed (here the only one, 0 to 360) the answer is null, and the creature's slot
+    /// 29 point (`GetStrikePoint` 0x006A4EA0) falls back to its own position, not the point asked from.
+    #[test]
+    fn nearest_usable_ring_0x007cc1a0_answers_none_with_no_usable_ring() {
+        let at = Vec3::new(3.0, 4.0, 0.0);
+        let from = Vec3::new(0.0, 0.0, 0.0);
+        let closed = ArcTables {
+            start: 0.0,
+            end: FULL_TURN,
+            ring1: false,
+        };
+        assert_eq!(usable_centre(closed, at, Vec3::ZERO, from), (None, at));
+    }
+
     /// Appearance row 7: ring 0 of `PerSpace` 0.5 (radius 1.8), ring 1 (`meleering1`, node 40) of `Radius` 3.0 (radius 4.3)
     /// and ring 2 (`meleering2`, node 41) of `Radius` 0.5 (radius 1.8), none disabled.
     struct EdgeTables;
