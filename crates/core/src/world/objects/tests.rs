@@ -4725,32 +4725,145 @@ mod pooled_creature {
     }
 
     /// `CCCreature::ResetPooledCreature` (0x006AB900, 0x006AB91E): a pooled creature still available (not taken) is left as
-    /// it is.
+    /// it is: its team, its health and no idle play.
     #[test]
     fn reset_pooled_creature_0x006ab91e_leaves_an_available_creature() {
+        use crate::world::properties::{BASE, CURRENT};
         let (mut w, _, id) = pooled_world();
         {
             let x = w.get_mut(id).unwrap();
             x.state.insert("team", 7);
             x.state.insert("team_original", 2);
+            x.properties.insert((crate::combat::HEALTH, BASE), 50.0);
+            x.properties.insert((crate::combat::HEALTH, CURRENT), 5.0);
         }
         let mut f = Functions::new(&mut w);
         f.reset_pooled_creature(id);
         assert_eq!(f.world.get(id).unwrap().state["team"], 7);
+        assert_eq!(f.property(id, crate::combat::HEALTH, CURRENT), Some(5.0));
         assert!(!f.world.idle_plays.contains(&id));
+    }
+
+    /// `CCCreature::ResetPooledCreature` (0x006AB900, 0x006AB962 to 0x006AB98A): a taken creature's health (property 7) is
+    /// set to its total (`SetCurrent(7, total, 1)`).
+    #[test]
+    fn reset_pooled_creature_0x006ab98a_sets_the_health_to_its_total() {
+        use crate::world::properties::{BASE, CURRENT};
+        let (mut w, _, id) = pooled_world();
+        {
+            let x = w.get_mut(id).unwrap();
+            x.properties.insert((crate::combat::HEALTH, BASE), 50.0);
+            x.properties.insert((crate::combat::HEALTH, CURRENT), 5.0);
+        }
+        w.set_pool_available(id, false);
+        let mut f = Functions::new(&mut w);
+        f.reset_pooled_creature(id);
+        assert_eq!(f.property(id, crate::combat::HEALTH, CURRENT), Some(50.0));
     }
 
     /// `CCCreature::ResetPooledCreature` (0x006AB900, 0x006AB9AD to 0x006AB9D5): a taken creature's property 8 is set to
     /// its total, as its health is.
     #[test]
     fn reset_pooled_creature_0x006ab9d5_sets_property_8_to_its_total() {
-        use crate::world::properties::{CURRENT, TOTAL};
+        use crate::world::properties::{BASE, CURRENT};
         let (mut w, _, id) = pooled_world();
-        w.get_mut(id).unwrap().properties.insert((8, TOTAL), 12.0);
+        {
+            let x = w.get_mut(id).unwrap();
+            x.properties.insert((8, BASE), 12.0);
+            x.properties.insert((8, CURRENT), 3.0);
+        }
         w.set_pool_available(id, false);
         let mut f = Functions::new(&mut w);
         f.reset_pooled_creature(id);
         assert_eq!(f.property(id, 8, CURRENT), Some(12.0));
+    }
+
+    /// `CCCreature::ResetPooledCreature` (0x006AB900, `FLDZ` at 0x006AB9C1): a property the creature lacks has the total 0,
+    /// and `SetCurrent(8, 0, 1)` then finds nothing to set (0x0066C983): nothing is stored for it, the health is still
+    /// set to its total, and the team and the idle play go on.
+    #[test]
+    fn reset_pooled_creature_0x006ab9c1_stores_nothing_for_a_property_it_lacks() {
+        use crate::world::properties::{BASE, CURRENT, Kind, Row};
+        let (mut w, _, id) = pooled_world();
+        // The table read, with a health row and none for property 8.
+        let health = Row {
+            kind: Kind::Depletable,
+            min: 0.0,
+            max: 1000.0,
+            link: 0,
+            regen: 0,
+            regen_combat: 0,
+        };
+        w.property_rows = Some(std::sync::Arc::new(
+            [(crate::combat::HEALTH, health)].into_iter().collect(),
+        ));
+        {
+            let x = w.get_mut(id).unwrap();
+            x.properties.insert((crate::combat::HEALTH, BASE), 50.0);
+            x.properties.insert((crate::combat::HEALTH, CURRENT), 5.0);
+            x.state.insert("team", 7);
+            x.state.insert("team_original", 2);
+        }
+        w.set_pool_available(id, false);
+        let mut f = Functions::new(&mut w);
+        f.reset_pooled_creature(id);
+        let x = f.world.get(id).unwrap();
+        assert!(x.properties.keys().all(|(p, _)| *p != 8));
+        assert_eq!(x.state["team"], 2);
+        assert_eq!(f.world.idle_plays, [id]);
+        assert_eq!(f.property(id, crate::combat::HEALTH, CURRENT), Some(50.0));
+    }
+
+    /// `CCCreature::ResetPooledCreature` (0x006AB900, 0x006ABA05): a taken creature in an area has its current team
+    /// (+0x3C4) set back to its original (+0x3C8), and joins that team's list anew (`AddObjectToTeam` at 0x006ABA0B).
+    #[test]
+    fn reset_pooled_creature_0x006aba05_puts_the_original_team_back_in_an_area() {
+        let (mut w, _, id) = pooled_world();
+        {
+            let x = w.get_mut(id).unwrap();
+            x.state.insert("team", 7);
+            x.state.insert("team_original", 2);
+            x.state.insert("team_seq", 4);
+        }
+        w.set_pool_available(id, false);
+        let mut f = Functions::new(&mut w);
+        f.reset_pooled_creature(id);
+        let x = f.world.get(id).unwrap();
+        assert_eq!(x.state["team"], 2);
+        assert!(x.state["team_seq"] > 4, "joined again, at the end");
+    }
+
+    /// `CCCreature::ResetPooledCreature` (0x006AB900, 0x006AB9EA): slot 0xA0 (`GetArea` 0x00695CD0) answers null where the
+    /// area id names an object that is not an area (its slot 8 is `Stub::ReturnZero` 0x004137B0), so the team and the
+    /// place in its list are kept, and the idle play is still run.
+    #[test]
+    fn reset_pooled_creature_0x006ab9ea_keeps_the_team_where_the_area_id_names_no_area() {
+        let (mut w, _, id) = pooled_world();
+        let hero = w.hero();
+        {
+            let x = w.get_mut(id).unwrap();
+            x.area = hero;
+            x.state.insert("team", 7);
+            x.state.insert("team_original", 2);
+            x.state.insert("team_seq", 4);
+        }
+        w.set_pool_available(id, false);
+        let mut f = Functions::new(&mut w);
+        f.reset_pooled_creature(id);
+        let x = f.world.get(id).unwrap();
+        assert_eq!((x.state["team"], x.state["team_seq"]), (7, 4));
+        assert_eq!(f.world.idle_plays, [id]);
+    }
+
+    /// `CCCreature::ResetPooledCreature` (0x006AB900, 0x006ABA30): one run on a taken creature calls slot 0xB0,
+    /// `Play(1, 1.0, -1.0, 1)`, once.
+    #[test]
+    fn reset_pooled_creature_0x006aba30_plays_the_idle_row_once() {
+        let (mut w, _, id) = pooled_world();
+        w.set_pool_available(id, false);
+        let mut f = Functions::new(&mut w);
+        f.reset_pooled_creature(id);
+        assert_eq!(f.world.idle_plays, [id]);
     }
 
     /// `CCCreature::ResetPooledCreature` (0x006AB900, 0x006AB9EA): a taken creature in no area keeps its current team (the
@@ -4763,11 +4876,13 @@ mod pooled_creature {
             x.area = crate::OBJECT_INVALID;
             x.state.insert("team", 7);
             x.state.insert("team_original", 2);
+            x.state.insert("team_seq", 4);
         }
         w.set_pool_available(id, false);
         let mut f = Functions::new(&mut w);
         f.reset_pooled_creature(id);
-        assert_eq!(f.world.get(id).unwrap().state["team"], 7);
+        let x = f.world.get(id).unwrap();
+        assert_eq!((x.state["team"], x.state["team_seq"]), (7, 4));
         assert!(f.world.idle_plays.contains(&id));
     }
 }
