@@ -2258,6 +2258,99 @@ mod tests {
         assert_eq!(get(&rows, o, TOTAL_PROPERTY, CURRENT), -4.0);
     }
 
+    /// `CreaturePropertyDepletable::AddModifier` (0x0079C8B0, FADD +0x54 at 0x0079C8B6, FSTP at 0x0079C8BD): the value is
+    /// added to the modifier held, not clamped, past the Max too; the total alone is clamped.
+    #[test]
+    fn add_modifier_0x0079c8b0_adds_to_the_modifier_unclamped() {
+        let (rows, mut w, c) = depletable_world(TOTAL_PROPERTY, 0.0, 30.0);
+        let o = w.get_mut(c).unwrap();
+        set(&rows, o, TOTAL_PROPERTY, BASE, 10.0);
+        update(&rows, o, TOTAL_PROPERTY, MODIFIER, 5.0);
+        update(&rows, o, TOTAL_PROPERTY, MODIFIER, 5.0);
+        assert_eq!(get(&rows, o, TOTAL_PROPERTY, MODIFIER), 10.0);
+        update(&rows, o, TOTAL_PROPERTY, MODIFIER, 40.0);
+        assert_eq!(get(&rows, o, TOTAL_PROPERTY, MODIFIER), 50.0);
+        assert_eq!(get(&rows, o, TOTAL_PROPERTY, TOTAL), 30.0);
+    }
+
+    /// `CreaturePropertyDepletable::AddModifier` (0x0079C8B0) on a modifier nothing set: +0x54 holds 0, so the first add
+    /// makes the modifier the value.
+    #[test]
+    fn add_modifier_0x0079c8b0_adds_to_zero_where_nothing_was_set() {
+        let (rows, mut w, c) = depletable_world(TOTAL_PROPERTY, 0.0, 100.0);
+        let o = w.get_mut(c).unwrap();
+        update(&rows, o, TOTAL_PROPERTY, MODIFIER, 6.0);
+        assert_eq!(get(&rows, o, TOTAL_PROPERTY, MODIFIER), 6.0);
+    }
+
+    /// `CreaturePropertyDepletable::AddModifier` (0x0079C8B0) writes +0x54 alone: the base stays, and the total is it plus
+    /// the new modifier.
+    #[test]
+    fn add_modifier_0x0079c8b0_keeps_the_base() {
+        let (rows, mut w, c) = depletable_world(TOTAL_PROPERTY, 0.0, 100.0);
+        let o = w.get_mut(c).unwrap();
+        set(&rows, o, TOTAL_PROPERTY, BASE, 10.0);
+        set(&rows, o, TOTAL_PROPERTY, MODIFIER, 2.0);
+        update(&rows, o, TOTAL_PROPERTY, MODIFIER, 5.0);
+        assert_eq!(get(&rows, o, TOTAL_PROPERTY, BASE), 10.0);
+        assert_eq!(get(&rows, o, TOTAL_PROPERTY, TOTAL), 17.0);
+    }
+
+    /// `CreaturePropertyDepletable::AddModifier` (0x0079C8B0) then sets the current again (slot +0x2C with +0x5C,
+    /// 0x0079C8C0 to 0x0079C8C6): a negative add lowering the total under the current pulls the current down to it.
+    #[test]
+    fn add_modifier_0x0079c8b0_pulls_the_current_down_to_a_lowered_total() {
+        let (rows, mut w, c) = depletable_world(TOTAL_PROPERTY, 0.0, 100.0);
+        let o = w.get_mut(c).unwrap();
+        set(&rows, o, TOTAL_PROPERTY, BASE, 20.0);
+        set(&rows, o, TOTAL_PROPERTY, MODIFIER, 10.0);
+        set(&rows, o, TOTAL_PROPERTY, CURRENT, 28.0);
+        update(&rows, o, TOTAL_PROPERTY, MODIFIER, -15.0);
+        assert_eq!(get(&rows, o, TOTAL_PROPERTY, CURRENT), 15.0);
+    }
+
+    /// `CreaturePropertyDepletable::SetCurrent` (0x0079C8D0), as AddModifier (0x0079C8B0) calls it, does not raise the
+    /// current: a raised total leaves it where it was.
+    #[test]
+    fn add_modifier_0x0079c8b0_leaves_the_current_under_a_raised_total() {
+        let (rows, mut w, c) = depletable_world(TOTAL_PROPERTY, 0.0, 100.0);
+        let o = w.get_mut(c).unwrap();
+        set(&rows, o, TOTAL_PROPERTY, BASE, 20.0);
+        set(&rows, o, TOTAL_PROPERTY, CURRENT, 12.0);
+        update(&rows, o, TOTAL_PROPERTY, MODIFIER, 30.0);
+        assert_eq!(get(&rows, o, TOTAL_PROPERTY, CURRENT), 12.0);
+    }
+
+    /// `CreaturePropertyDepletable::AddModifier` (0x0079C8B0) passes +0x5C, the template load's default where nothing set
+    /// the current, to SetCurrent: an immortal's health of default 0 (Min 0) is raised to the minimum +0x78 of 1, and a
+    /// mortal's stays 0.
+    #[test]
+    fn add_modifier_0x0079c8b0_clamps_a_current_nothing_stored() {
+        let health = crate::combat::HEALTH;
+        let (rows, mut w, c) = depletable_world(health, 0.0, 100.0);
+        let o = w.get_mut(c).unwrap();
+        update(&rows, o, health, MODIFIER, 40.0);
+        assert_eq!(get(&rows, o, health, CURRENT), 0.0);
+        let c = creature(&mut w);
+        let o = w.get_mut(c).unwrap();
+        o.state.insert(crate::world::creature::HEALTH_MINIMUM, 1);
+        update(&rows, o, health, MODIFIER, 40.0);
+        assert_eq!(get(&rows, o, health, CURRENT), 1.0);
+    }
+
+    /// `CreaturePropertyDepletable::SetCurrent` (0x0079C8D0) is `Math::Clamp` (0x0079C2D0) with the total as the Max over
+    /// +0x78 as the Min: an add taking the total to -4 (row Min -10) makes the current -4, not 0.
+    #[test]
+    fn add_modifier_0x0079c8b0_takes_a_total_below_the_minimum_as_the_current() {
+        let (rows, mut w, c) = depletable_world(TOTAL_PROPERTY, -10.0, 100.0);
+        let o = w.get_mut(c).unwrap();
+        set(&rows, o, TOTAL_PROPERTY, BASE, 6.0);
+        set(&rows, o, TOTAL_PROPERTY, CURRENT, 3.0);
+        update(&rows, o, TOTAL_PROPERTY, MODIFIER, -10.0);
+        assert_eq!(get(&rows, o, TOTAL_PROPERTY, TOTAL), -4.0);
+        assert_eq!(get(&rows, o, TOTAL_PROPERTY, CURRENT), -4.0);
+    }
+
     /// Fixture: rows()'s attribute with no engine link, Min 0 and Max 1000.
     const PLAIN_ATTRIBUTE: i32 = 3;
 
