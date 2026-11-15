@@ -1513,15 +1513,16 @@ fn apply_henchman_actions(cut: &mut Cutscene, henchman: usize) {
 /// Binds a cut's actors: a mapped one to the area's creature (made active and shown, the module
 /// told, its commands cleared, held from its update), any other that moves or plays to a figure of
 /// its own. Each mapped actor's bind is `CutscenePlayer::BindObject`'s (its call of `BindLookAt` at 0x007CF3B8).
-/// `mapped` is what LoadCutscene's pairs mapped each actor to as the cut loaded
-/// ([`rules::player::bind_object_id_to_actor_by_tag`]); `owner` the cut's `OWNER` entry, a line's cut's alone.
+/// `paired` is what LoadCutscene's pairs left on each actor as the cut loaded
+/// ([`rules::player::bind_object_id_to_actor_by_tag`]), none for a line's cut; `owner` the cut's `OWNER` entry, a line's
+/// cut's alone.
 #[allow(clippy::too_many_arguments)]
 fn bind(
     commands: &mut Commands,
     playing: &mut Playing,
     world: &mut ScriptWorld,
     scripts: &mut dyn paragon_core::conversation::Scripts,
-    mapped: &[Option<u32>],
+    paired: &[rules::player::Paired],
     owner: &[(String, u32)],
     creatures: &Query<(Entity, &ScriptObject, &Transform)>,
     mut participants: Option<&mut Participants>,
@@ -1532,10 +1533,9 @@ fn bind(
     for &i in &playing.bind_order {
         let actor = &playing.cut.actors[i];
         let acted = &mut playing.actors[i];
-        let object = mapped
-            .get(i)
-            .copied()
-            .flatten()
+        let pair = paired.get(i).copied().unwrap_or_default();
+        let object = pair
+            .object()
             .or_else(|| rules::player::bound_object(&world.0, &actor.mapping_tag, owner, &mut playing.henchmen));
         if let Some(object) = object
             && let Some((entity, _, at)) = creatures.iter().find(|(_, o, _)| o.0 == object)
@@ -1610,7 +1610,9 @@ fn bind(
         // An effect's model (fxm_, fxa_: the mercury, a transition's glow) is the effects' to draw
         // (#28), not a figure's.
         let effect = actor.model.to_ascii_lowercase().starts_with("fx");
-        if actor.master || !acts || effect || (null && actor.creature.is_empty()) {
+        // A pair that made the model the null one (`BindObjectToActor` 0x007E32F8) leaves nothing to draw: `Actor::Bind`
+        // makes the model its name gives before it looks at the template (0x007E3862 on).
+        if actor.master || !acts || effect || pair.null_model || (null && actor.creature.is_empty()) {
             continue;
         }
         let template = if actor.creature.is_empty() {
@@ -1938,9 +1940,9 @@ pub(crate) fn load(
     // LoadCutscene's pairs, each bound to the actor named by its tag (`BindObjectIdToActorByTag` 0x007E3390, the CALL at
     // 0x0066D4CC) once the player is built; a script's cut has no owner (-1, the constructors 0x007E26E0 and 0x007E2A70).
     let names: Vec<&str> = playing.cut.actors.iter().map(|a| a.name.as_str()).collect();
-    let mut mapped = vec![None; names.len()];
+    let mut paired = vec![rules::player::Paired::default(); names.len()];
     for (tag, object) in &replacements {
-        rules::player::bind_object_id_to_actor_by_tag(&world.0, &names, tag, *object, &mut mapped);
+        rules::player::bind_object_id_to_actor_by_tag(&world.0, &names, tag, *object, &mut paired);
     }
     let mut scripts = crate::conversation::dialogue::Installed {
         install: &install.0,
@@ -1952,7 +1954,7 @@ pub(crate) fn load(
         &mut playing,
         &mut world,
         &mut scripts,
-        &mapped,
+        &paired,
         &[],
         &creatures,
         None,
@@ -6091,9 +6093,9 @@ mod tests {
         };
         let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
         // LoadCutscene's pair for the actor named "guard".
-        let mut mapped = vec![None; playing.cut.actors.len()];
+        let mut paired = vec![rules::player::Paired::default(); playing.cut.actors.len()];
         let names: Vec<&str> = playing.cut.actors.iter().map(|a| a.name.as_str()).collect();
-        rules::player::bind_object_id_to_actor_by_tag(&world.0, &names, "guard", object, &mut mapped);
+        rules::player::bind_object_id_to_actor_by_tag(&world.0, &names, "guard", object, &mut paired);
         let entities: Vec<Option<Entity>> = ecs
             .run_system_once(
                 move |mut commands: Commands, creatures: Query<(Entity, &ScriptObject, &Transform)>| {
@@ -6102,7 +6104,7 @@ mod tests {
                         &mut playing,
                         &mut world,
                         &mut NoScripts,
-                        &mapped,
+                        &paired,
                         &[],
                         &creatures,
                         None,
