@@ -1725,6 +1725,68 @@ mod tests {
         assert_eq!(functions.log, ["gui: championship scoreboard"]);
     }
 
+    /// `ScriptCommand::SHOWTOURNAMENTSCOREBOARDGUI` 0x00663170 reads nothing from the script's stack (no StackPop call
+    /// in 0x00663170..0x00663202): the cells under the call are still there after it, and the command's arity is 0.
+    #[test]
+    fn show_tournament_scoreboard_gui_0x00663170_takes_no_argument() {
+        use crate::vm::commands::SHOW_TOURNAMENT_SCOREBOARD_GUI;
+        let (mut w, _) = crate::test_support::world();
+        let hero = w.hero();
+        let under = [I(5), Value::String("kept".into())];
+        let stack = crate::test_support::call_counted(&mut w, hero, SHOW_TOURNAMENT_SCOREBOARD_GUI, &under, 0);
+        assert_eq!(stack.len(), 2, "both cells under the call are left");
+        assert!(stack.contains(&I(5)));
+        assert!(stack.contains(&Value::String("kept".into())));
+        assert_eq!(super::arity(SHOW_TOURNAMENT_SCOREBOARD_GUI), Some(0));
+    }
+
+    /// `ScriptCommand::SHOWTOURNAMENTSCOREBOARDGUI` 0x00663170 answers 0 on its only path (`XOR EAX, EAX` at
+    /// 0x006631F1), pushing nothing: the script runs on to what follows, each time it is called.
+    #[test]
+    fn show_tournament_scoreboard_gui_0x00663170_returns_zero_and_the_script_goes_on() {
+        use crate::vm::commands::SHOW_TOURNAMENT_SCOREBOARD_GUI;
+        use crate::{Functions, Machine, Op, Script};
+        let (mut w, _) = crate::test_support::world();
+        let show = || Op::Action {
+            command: SHOW_TOURNAMENT_SCOREBOARD_GUI,
+            args: 0,
+        };
+        let ops = vec![show(), show(), Op::Const(I(9)), Op::Retn];
+        let script = std::sync::Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        machine.caller = w.hero();
+        let ran = machine.run(&script, &mut Functions::new(&mut w));
+        assert!(ran.is_ok(), "the command does not fail");
+        assert_eq!(
+            machine.stack().to_vec(),
+            [I(9)],
+            "only the instruction after the two calls left a value"
+        );
+    }
+
+    /// `ScriptCommand::SHOWTOURNAMENTSCOREBOARDGUI` 0x00663170 asks for the full-screen scene "TournamentScoreboard"
+    /// (the name at 0xB07FAC, sent at 0x006631CA); the install has no movie for it (dev/GUI_SCENES.md row 0x1A), so the
+    /// request is the log's line for the tournament scoreboard, once per call, and nothing else.
+    #[test]
+    fn show_tournament_scoreboard_gui_0x00663170_requests_the_tournament_scoreboard() {
+        use crate::vm::commands::SHOW_TOURNAMENT_SCOREBOARD_GUI;
+        use crate::{Functions, Machine, Op, Script};
+        let (mut w, _) = crate::test_support::world();
+        let ops = vec![
+            Op::Action {
+                command: SHOW_TOURNAMENT_SCOREBOARD_GUI,
+                args: 0,
+            },
+            Op::Retn,
+        ];
+        let script = std::sync::Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        machine.caller = w.hero();
+        let mut functions = Functions::new(&mut w);
+        machine.run(&script, &mut functions).unwrap();
+        assert_eq!(functions.log, ["gui: tournament scoreboard"]);
+    }
+
     /// `CCModule::ForScript_LinkAreaMiniMaps` 0x00602AF0: the pair, built from the two strings as given (0x00602B24), goes
     /// on the end of the module's list (0x00602B38): the script's first string first, case kept.
     #[test]
