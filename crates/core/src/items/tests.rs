@@ -5958,6 +5958,126 @@ fn script_command_removeitemsbytag_0x00761b30_takes_nothing_for_a_negative_count
     assert!(w.get(plot).is_none(), "-1 takes the PlotItems' too");
 }
 
+/// A sword tagged "x" made on `c`, into its backpack.
+fn tagged_sword(w: &mut World, data: &Tables, c: u32) -> u32 {
+    let v = call(
+        w,
+        data,
+        c,
+        CREATE_ITEM_ON_OBJECT,
+        &[r("sword"), O(c), I(1), s("x"), I(0), I(1)],
+    );
+    let [O(item)] = v[..] else { panic!() };
+    item
+}
+
+/// A sword tagged "x" made on `c` and worn in `slot`.
+fn worn_sword(w: &mut World, data: &Tables, c: u32, slot: i32) -> u32 {
+    let item = tagged_sword(w, data, c);
+    call(w, data, c, EQUIP_ITEM, &[O(c), O(item), I(slot), I(-1)]);
+    assert!(w.get(c).unwrap().equipped.values().any(|&i| i == item), "fixture: worn");
+    item
+}
+
+/// `CCCreature::TakeItemsByTag` 0x006B3410: the backpack's move holding `n` or more (`CMP / JGE` at 0x006B348B), it alone is
+/// returned (0x006B34F6) and destroyed: the backpack's matches up to `n`, the equipment never asked.
+#[test]
+fn take_items_by_tag_0x006b3410_returns_the_backpacks_move_when_it_fills_the_count() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let worn = worn_sword(&mut w, &data, c, 0);
+    let (a, b) = (tagged_sword(&mut w, &data, c), tagged_sword(&mut w, &data, c));
+    call(&mut w, &data, c, REMOVE_ITEMS_BY_TAG, &[O(c), s("x"), I(1)]);
+    let gone = [a, b].iter().filter(|&&i| w.get(i).is_none()).count();
+    assert_eq!(gone, 1, "one of the backpack's, up to the count");
+    assert!(w.get(worn).is_some(), "the equipment is not asked");
+    call(&mut w, &data, c, REMOVE_ITEMS_BY_TAG, &[O(c), s("x"), I(1)]);
+    assert!(w.get(a).is_none() && w.get(b).is_none());
+    assert!(
+        w.get(worn).is_some(),
+        "exactly the count in the backpack: still not asked"
+    );
+}
+
+/// 0x006B349A-0x006B34CF: the backpack's move short of `n`, its items are taken out of the backpack, but only the equipment's
+/// move is returned; the first is dropped at 0x006B350F, so what it took is out of the backpack and destroyed by no one.
+#[test]
+fn take_items_by_tag_0x006b3410_leaves_the_backpacks_items_undestroyed_when_short() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let worn = worn_sword(&mut w, &data, c, 0);
+    let packed = tagged_sword(&mut w, &data, c);
+    call(&mut w, &data, c, REMOVE_ITEMS_BY_TAG, &[O(c), s("x"), I(2)]);
+    assert!(
+        !w.get(c).unwrap().inventory.contains(&packed),
+        "taken out of the backpack"
+    );
+    assert!(w.get(packed).is_some(), "and destroyed by no one");
+    assert!(w.get(worn).is_none(), "the equipment's move is the one destroyed");
+}
+
+/// `SUB ESI,[ESP+0x50]` at 0x006B34A7: the equipment is asked for `n` less what the backpack gave, so with one in the
+/// backpack and two worn, a count of 2 takes one worn item and leaves the other.
+#[test]
+fn take_items_by_tag_0x006b3410_asks_the_equipment_for_what_is_left_of_the_count() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let main = worn_sword(&mut w, &data, c, 0);
+    let off = worn_sword(&mut w, &data, c, 1);
+    let packed = tagged_sword(&mut w, &data, c);
+    call(&mut w, &data, c, REMOVE_ITEMS_BY_TAG, &[O(c), s("x"), I(2)]);
+    let worn_left = [main, off].iter().filter(|&&i| w.get(i).is_some()).count();
+    assert_eq!(worn_left, 1, "the equipment asked for 2 - 1");
+    assert!(w.get(packed).is_some());
+    assert!(!w.get(c).unwrap().inventory.contains(&packed));
+}
+
+/// 0x006B348B: a count of -1 is never above the backpack's move, so only the backpack's matches go, all of them; a worn match
+/// stays.
+#[test]
+fn take_items_by_tag_0x006b3410_takes_the_backpack_alone_for_all() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let worn = worn_sword(&mut w, &data, c, 0);
+    let (a, b) = (tagged_sword(&mut w, &data, c), tagged_sword(&mut w, &data, c));
+    call(&mut w, &data, c, REMOVE_ITEMS_BY_TAG, &[O(c), s("x"), I(-1)]);
+    assert!(
+        w.get(a).is_none() && w.get(b).is_none(),
+        "every backpack match destroyed"
+    );
+    assert!(w.get(worn).is_some(), "the equipment is not asked");
+    // With nothing in the backpack, -1 still asks no equipment.
+    call(&mut w, &data, c, REMOVE_ITEMS_BY_TAG, &[O(c), s("x"), I(-1)]);
+    assert!(w.get(worn).is_some());
+}
+
+/// 0x006B348B: a count of 0, or a negative other than -1, takes nothing from the backpack, and the move's 0 is not below it:
+/// the equipment is not asked and nothing is removed, even with nothing in the backpack.
+#[test]
+fn take_items_by_tag_0x006b3410_removes_nothing_for_zero_or_a_negative_count() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let worn = worn_sword(&mut w, &data, c, 0);
+    for n in [0, -2] {
+        call(&mut w, &data, c, REMOVE_ITEMS_BY_TAG, &[O(c), s("x"), I(n)]);
+        assert!(w.get(worn).is_some(), "count {n}: the equipment is not asked");
+    }
+    let packed = tagged_sword(&mut w, &data, c);
+    for n in [0, -2] {
+        call(&mut w, &data, c, REMOVE_ITEMS_BY_TAG, &[O(c), s("x"), I(n)]);
+        assert!(
+            w.get(c).unwrap().inventory.contains(&packed),
+            "count {n}: the backpack keeps it"
+        );
+        assert!(w.get(worn).is_some());
+    }
+}
+
 /// `ScriptCommand::MOVEITEM` 0x00665EF0: g_inventoryFlags is OR'd with 0x10 around `ForScript_MoveItem` (0x00665FCF), so a
 /// target with no room still takes the item.
 #[test]
