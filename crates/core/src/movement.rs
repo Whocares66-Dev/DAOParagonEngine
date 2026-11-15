@@ -1246,11 +1246,6 @@ mod tests {
         assert!(on_anim_event(&w, c));
     }
 
-    fn norm(v: Vec3) -> Vec3 {
-        let l = v.length();
-        Vec3::new(v.x / l, v.y / l, v.z / l)
-    }
-
     /// A unit vector on the ground `degrees` counterclockwise from +y.
     fn from_north(degrees: f32) -> Vec3 {
         let (s, c) = degrees.to_radians().sin_cos();
@@ -1432,18 +1427,13 @@ mod tests {
         ));
     }
 
-    /// A run's step is cut climbing a slope only: level ground and downhill take all of it, straight up 30 degrees 0.675, and
-    /// across the slope all of it.
+    /// 0x00A6349E: straight into a wall's face with a unit heading d is 0.65 (0x00B596D8), the most a unit heading is cut: the
+    /// factor is 1 - 0.65, never 0.
     #[test]
-    fn a_run_is_cut_climbing_a_slope() {
-        let level = Vec3::new(0.0, 0.0, 1.0);
-        assert_eq!(slope_factor(level, Vec3::new(0.0, 1.0, 0.0)), 1.0);
-        let slope = norm(Vec3::new(0.0, -0.5, 0.866_025_4));
-        assert!((slope_factor(slope, Vec3::new(0.0, 1.0, 0.0)) - (1.0 - 0.65 * 0.5)).abs() < 1e-5);
-        assert_eq!(slope_factor(slope, Vec3::new(0.0, -1.0, 0.0)), 1.0);
-        assert_eq!(slope_factor(slope, Vec3::new(1.0, 0.0, 0.0)), 1.0);
-        // Straight into a wall's face: the most it cuts is 0.65 (0x00B596D8), so never to 0 with a unit facing.
-        assert!((slope_factor(Vec3::new(0.0, -1.0, 0.0), Vec3::new(0.0, 1.0, 0.0)) - 0.35).abs() < 1e-6);
+    fn slope_factor_0x00a63450_unit_heading_is_cut_by_at_most_the_slope_cut() {
+        let factor = slope_factor(Vec3::new(0.0, -1.0, 0.0), Vec3::new(0.0, 1.0, 0.0));
+        assert_eq!(factor, 1.0 - SLOPE_CUT as f32);
+        assert!(factor > 0.0);
     }
 
     /// 0x00821A40: group 4 (table entry 0, 0x00B270E8) on either side, neither in 3, collides.

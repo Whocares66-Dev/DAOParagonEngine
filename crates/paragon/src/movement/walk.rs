@@ -1195,21 +1195,23 @@ fn walk(
         // the controller does not step in leaves the last (`PushAnimInput` 0x00A63520 multiplies the speed by it whatever the
         // state).
         let slope_kept = walker.slope;
-        // The speed the animation is given (`PushAnimInput` +0x134: the speed times the slope factor): the run blend, the
-        // run-speed tests (the lean's gate, the start and stop clips') and the play rate all take it.
-        let anim_speed = if moving && walker.motion == Motion::Moving {
+        // `StepLength` (0x00A63100) of the speed `UpdateSpeed` has just set, and `SlopeFactor`'s answer for it: the step.
+        let length = step_length(walker.speed, ms);
+        let step = if moving && walker.motion == Motion::Moving {
             let normal = ground
                 .as_deref()
                 .and_then(|g| g.ground_height(at.translation.to_array()))
                 .map_or(Vec3::Z, |hit| Vec3::from_array(hit.normal));
             // `FollowPath`'s heading is the creature's facing; `StepPosition`'s the desired direction it steps along.
             let heading = drive.unwrap_or_else(|| walker.orientation.xy().glam());
-            let speed = walker.speed;
-            walker.slope_factor(speed, normal.core(), heading.extend(0.0).core(), in_combat)
+            walker.slope_factor(length, normal.core(), heading.extend(0.0).core(), in_combat)
         } else {
-            walker.speed * walker.slope.unwrap_or(1.0)
+            length
         };
         let slope = walker.slope.unwrap_or(1.0);
+        // The speed the animation is given (`PushAnimInput` +0x134: the speed times the slope factor): the run blend, the
+        // run-speed tests (the lean's gate, the start and stop clips') and the play rate all take it.
+        let anim_speed = walker.speed * slope;
         // Whether its run weighs more than its walk (`OnAnimEvent`'s test, the motion class running: the blend above 0.5,
         // 0x00A6A7E0; the blend is Run = speed / Game_RunSpeed past the walk speed, 1 in combat, 0x00A69B50).
         let combat =
@@ -1230,21 +1232,16 @@ fn walk(
                 Some(direction) => {
                     let z = at.translation.z;
                     let move_target = walker.move_target;
-                    let stepped = step_position(
-                        here.core(),
-                        direction.core(),
-                        step_length(walker.speed, ms) * slope,
-                        |position| {
-                            move_target.map(|target| {
-                                let from = position.extend(z);
-                                let f = paragon_core::Functions::new(&mut script.bypass_change_detection().0);
-                                paragon_core::strafe::direction_to_target(
-                                    from,
-                                    paragon_core::strafe::aim_point(&f, target, from),
-                                )
-                            })
-                        },
-                    );
+                    let stepped = step_position(here.core(), direction.core(), step, |position| {
+                        move_target.map(|target| {
+                            let from = position.extend(z);
+                            let f = paragon_core::Functions::new(&mut script.bypass_change_detection().0);
+                            paragon_core::strafe::direction_to_target(
+                                from,
+                                paragon_core::strafe::aim_point(&f, target, from),
+                            )
+                        })
+                    });
                     if let Some(facing) = stepped.desired_facing {
                         walker.desired_facing = facing.extend(0.0);
                     }
@@ -1277,7 +1274,7 @@ fn walk(
                         // The path's stop radius (`MovementPath` +0x90): no writer is known, the exe's object is not cleared
                         // (core's `aim_along_path`).
                         stop_radius: 0.0,
-                        step: step_length(walker.speed, ms),
+                        step: length,
                         slope,
                         previous: walker.move_dir,
                         fresh: fresh || walker.move_dir == paragon_core::math::Vec2::ZERO,
