@@ -2685,6 +2685,55 @@ mod tests {
         assert!((at.x - target.x).abs() < 1e-4, "{at:?}");
     }
 
+    /// `GetTransitionClipId` (0x00A69BA8, 0x00A69BAD): start/stop clips switched off, or the controller strafing, name no
+    /// clip, whatever the argument, the mode or the ids.
+    #[test]
+    fn get_transition_clip_id_0x00a69ba0_names_none_switched_off_or_strafing() {
+        for entering in [false, true] {
+            assert_eq!(get_transition_clip_id(false, false, entering, ANIM_MODE_STOP, 7, 4), 0);
+            assert_eq!(get_transition_clip_id(true, true, entering, ANIM_MODE_STOP, 7, 4), 0);
+            assert_eq!(get_transition_clip_id(false, true, entering, 2, 0, 4), 0);
+        }
+    }
+
+    /// `GetTransitionClipId` (0x00A69BB3 to 0x00A69BC2): `EnterStop`'s argument 1 takes the id anim event 0x19 named (+0x60),
+    /// even in mode 8 with a stop clip playing.
+    #[test]
+    fn get_transition_clip_id_0x00a69ba0_entering_takes_the_named_id() {
+        assert_eq!(get_transition_clip_id(true, false, true, ANIM_MODE_STOP, 7, 4), 4);
+        assert_eq!(get_transition_clip_id(true, false, true, 2, 7, 4), 4);
+        assert_eq!(get_transition_clip_id(true, false, true, ANIM_MODE_STOP, 0, 4), 4);
+    }
+
+    /// `GetTransitionClipId` (0x00A69BB5-0x00A69BC0): with the argument 0, mode 8 and a clip playing (+0x5C) name that clip,
+    /// even with no id named; another mode, or nothing playing, names the id named.
+    #[test]
+    fn get_transition_clip_id_0x00a69ba0_travel_queries_take_the_playing_stop_clip() {
+        assert_eq!(get_transition_clip_id(true, false, false, ANIM_MODE_STOP, 7, 4), 7);
+        assert_eq!(get_transition_clip_id(true, false, false, ANIM_MODE_STOP, 7, 0), 7);
+        assert_eq!(get_transition_clip_id(true, false, false, ANIM_MODE_STOP + 1, 7, 4), 4);
+        assert_eq!(get_transition_clip_id(true, false, false, ANIM_MODE_STOP, 0, 4), 4);
+        assert_eq!(get_transition_clip_id(true, false, false, ANIM_MODE_STOP, 0, 0), 0);
+    }
+
+    /// `GetTransitionClipId` (0x00A69BC5-0x00A69BCA): the pause's id is none, whether it was playing or named; only 1 is.
+    #[test]
+    fn get_transition_clip_id_0x00a69ba0_answers_the_pause_as_none() {
+        assert_eq!(
+            get_transition_clip_id(true, false, false, ANIM_MODE_STOP, PAUSE_CLIP_ID, 4),
+            0
+        );
+        assert_eq!(
+            get_transition_clip_id(true, false, true, ANIM_MODE_STOP, 7, PAUSE_CLIP_ID),
+            0
+        );
+        assert_eq!(get_transition_clip_id(true, false, false, 2, 7, PAUSE_CLIP_ID), 0);
+        assert_eq!(
+            get_transition_clip_id(true, false, true, 2, 0, PAUSE_CLIP_ID + 1),
+            PAUSE_CLIP_ID + 1
+        );
+    }
+
     /// `RootMotion::Update` (0x00A65ED0, 0x00A65F92-0x00A65FA4): a place at or within [`ROOT_EASE_EPSILON`] of its target is
     /// left where it is, whatever the share.
     #[test]
