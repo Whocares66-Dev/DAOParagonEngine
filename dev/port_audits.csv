@@ -1349,6 +1349,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x006BDC70,CCCreature::BuildModel,changed,True,False,b1-1114-105750-26000,9.25,13.5
 0x006BE330,CCCreature::HandleMessage_EquipItemMessage,changed,False,,b3-1114-215400-44076,0.67,1.7
 0x006BE480,CCCreature::HandleMessage_SetSoundSetMessage,changed,True,,b3-1114-173512-32464,2.69,4.8
+0x006BE4B0,CCCreature::Update,changed,False,,b11-1115-035103-33612,1.21,3.5
 0x006BE980,CCCreature::LoadFromStruct,changed,True,,b6-1114-205902-44076,6.85,10.4
 0x006BF710,CCCreature::ApplySpawnDead,changed,True,,b6-1114-171342-32464,3.52,6.2
 0x006BF8A0,CCCreature::GetKillerDeathAnimation,changed,False,True,b5-1114-101342-26000,1.15,2.8
@@ -1432,6 +1433,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x006F6350,Journal::Journal,changed,True,,b7-1114-162159-32464,3.55,5.7
 0x006F7290,Journal::ReadFromSave,changed,True,,b7-1114-162159-32464,4.21,5.9
 0x006FABB0,CSAreaList::LoadAreas,changed,True,,b2-1114-215159-44076,7.1,12.4
+0x006FC480,ArmyControl::HandleMessage_UsePlotActionMessage,changed,True,,b11-1115-035103-33612,1.4,4.3
 0x006FC7B0,ArmyControl::UpdateCooldowns,changed,True,,b11-1115-004414-44076,3.95,8.7
 0x006FCA50,ArmyControl::FindArmyInfoById,same,False,,by-hand-1114,0.0,0.0
 0x006FCF40,ScriptBackend::ForScript_SETPLOTACTIONCOOLDOWN,changed,False,,b11-1115-004414-44076,3.21,2.3
@@ -1733,6 +1735,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0074D250,CCPlaceable::HasLosMask,changed,False,,b8-1114-161014-32464,0.4,1.1
 0x0074D350,CCPlaceable::SetCollisionBlocking,changed,True,,b12-1114-180517-32464,1.89,5.3
 0x0074D600,CCPlaceable::SaveToStruct,cannot,False,,b8-1114-210644-44076,0.94,1.6
+0x0074DA40,CCPlaceable::Update,changed,True,,b11-1115-035103-33612,6.38,12.0
 0x0074DAA0,CCPlaceable::RaisePlaceableCollisionEvent,changed,False,,b8-1115-011315-44076,0.33,1.7
 0x0074DBA0,CCPlaceable::ApplyWalkPatch,same,False,,by-hand-1114,0.0,0.0
 0x0074DC40,CCPlaceable::Covers,changed,True,,b8-1114-210644-44076,3.35,6.6
@@ -1914,6 +1917,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00797D10,Equipment::OnItemAdded,changed,True,,b11-1114-222715-44076,3.19,6.8
 0x00797EC0,Equipment::FindLocationFor,changed,False,,b11-1114-222715-44076,0.58,1.7
 0x00798C60,Equipment::Equipment,changed,True,,b5-1114-175528-32464,1.36,2.3
+0x00798DB0,CCTrigger::Update,changed,False,,b11-1115-035103-33612,0.25,0.9
 0x00799350,CCTriggerAudioMusicVolume::SetEnterState,changed,True,True,b6-1112-211527-10424,2.54,3.2
 0x00799850,CCTrigger::RaiseEnterOrExitEvent,changed,False,,b8-1114-221535-44076,0.39,1.4
 0x00799AD0,CCTriggerAudioMusicVolume::ReadFields,changed,True,True,b6-1112-211527-10424,2.5,4.5

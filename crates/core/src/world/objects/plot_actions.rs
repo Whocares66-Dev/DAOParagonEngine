@@ -961,6 +961,19 @@ mod tests {
         assert!(handle_message_use_plot_action_message(&w, 0).is_none());
     }
 
+    /// The slot is read from the list `SetPlotActionState` (0x006FD150) keeps: an action turned off empties its slot in
+    /// place (0x006FD2BC), so a click there sends nothing and the next slot still sends its own action (0x006FC4DF).
+    #[test]
+    fn use_plot_action_message_0x006fc480_reads_the_slots_as_set_plot_action_state_left_them() {
+        let (mut w, _, _) = clicking();
+        w.plot_actions = three();
+        w.plot_actions.set_state(1, 1);
+        w.plot_actions.set_state(2, 1);
+        w.plot_actions.set_state(1, 0);
+        assert!(handle_message_use_plot_action_message(&w, 0).is_none());
+        assert_eq!(handle_message_use_plot_action_message(&w, 1).unwrap().1.ints, [2]);
+    }
+
     /// The events waiting (a world with no script runner has `DeliverNow`'s event queued, due now).
     fn queued(w: &crate::world::World) -> Vec<crate::vm::events::Queued> {
         w.pending_events().into_iter().map(|(_, q)| q.clone()).collect()
