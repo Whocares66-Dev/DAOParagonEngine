@@ -1518,6 +1518,65 @@ mod tests {
         }
     }
 
+    /// ResourceToString 0x00655E90 of the given top cell under a marker int: the whole stack after it.
+    fn resource_to_string_stack(top: Value) -> Vec<Value> {
+        run(vec![
+            Op::Const(Value::Int(9)),
+            Op::Const(top),
+            Op::Action {
+                command: RESOURCE_TO_STRING,
+                args: 1,
+            },
+            Op::Retn,
+        ])
+    }
+
+    /// The resource's text comes back as it is (operator= 0x00655F1E): no case change, the extension kept or absent
+    /// as it was, the empty resource the empty string.
+    #[test]
+    fn resource_to_string_0x00655e90_gives_the_text_unchanged() {
+        for r in ["gen_im_wep_swd", "Gen_IM_Wep.UTI", "abc.ncs", ""] {
+            assert_eq!(
+                resource_to_string_stack(Value::Resource(r.into())),
+                [Value::Int(9), text(r)],
+                "{r}"
+            );
+        }
+    }
+
+    /// One string is pushed in the resource's place (0x00655F2E); the cell below stays.
+    #[test]
+    fn resource_to_string_0x00655e90_pushes_one_string_in_the_resources_place() {
+        let stack = resource_to_string_stack(Value::Resource("x".into()));
+        assert_eq!(stack.len(), 2);
+        assert_eq!(stack[0], Value::Int(9));
+        assert!(matches!(stack[1], Value::String(_)));
+    }
+
+    /// A top cell not a resource, a string among them, fails StackPopResource (0x00655EEE): the command fails and pushes
+    /// no string.
+    #[test]
+    fn resource_to_string_0x00655e90_without_a_resource_fails_and_pushes_nothing() {
+        for cells in [vec![s("abc")], vec![Op::Const(Value::Int(1))], vec![]] {
+            let strings_in = cells
+                .iter()
+                .filter(|op| matches!(op, Op::Const(Value::String(_))))
+                .count();
+            let mut ops = cells;
+            ops.push(Op::Action {
+                command: RESOURCE_TO_STRING,
+                args: 1,
+            });
+            ops.push(Op::Retn);
+            let mut world = World::default();
+            let script = Arc::new(Script::assemble("test", ops));
+            let mut machine = Machine::default();
+            assert!(machine.run(&script, &mut Functions::new(&mut world)).is_err());
+            let strings_out = machine.stack().iter().filter(|v| matches!(v, Value::String(_))).count();
+            assert!(strings_out <= strings_in, "{:?}", machine.stack());
+        }
+    }
+
     /// FindSubString 0x00650550 under a marker int: the whole stack after it.
     fn find_stack(s_: &str, sub: &str, start: i32) -> Vec<Value> {
         run(vec![
