@@ -68,6 +68,34 @@ pub fn gui_fs_command_play_gui_sound(args: &str) -> (i32, &str) {
     }
 }
 
+/// The row of `sound_gui` `GUIManager::PlayGUISound` (0x00522C30) asks for where the row it was given has no sound in the
+/// column (`PUSH 0x0` at 0x00522D4E).
+pub const PLAY_GUI_SOUND_FALLBACK_ROW: i32 = 0;
+
+/// `GUI::GUIManager::PlayGUISound` (0x00522C30): the FMOD event path an interface sound of `sound_gui` (table 0x98,
+/// `GdaStore::FindTable` at 0x00522C8D) plays, by its row's ID and a column; none where nothing plays. A negative row plays
+/// nothing (`JL` at 0x00522C6A). The column is trimmed of spaces and tabs at both ends (`ECString::Trim` 0x004C3310 with
+/// 0x00ADEE0C, at 0x00522CB9), its A to Z lowered (`String::ToLowerAscii` 0x004C3970) and hashed (0x004C1150) into the
+/// column the table's string getter (its slot +0x20, `CALL EDX` at 0x00522CF0) is asked for; a column of only spaces and
+/// tabs, the empty one among them, makes the trim's `substr` throw: nothing plays. Where the cell is empty (its length 0,
+/// `CMP` at 0x00522D0E: the getter leaves the empty string for a row or cell the table lacks) the same column of
+/// [`PLAY_GUI_SOUND_FALLBACK_ROW`] is asked for (0x00522D15 to 0x00522D52), and nothing plays where that is empty too
+/// (0x00522D70). The text found is the path as the table holds it, not trimmed, which the backend's `ForScript_PlaySound`
+/// (0x005BC7F0, on `SoundManager::Get` 0x005B9020's manager at 0x00522D89) plays with no position and no settings (2-D).
+/// `cell`: the table's text at a row ID and a lowered column, none where it has no such row or cell.
+///
+/// Left: the table store's global and its +4 (0x00C1D090, tested at 0x00522C70 to 0x00522C82) and `FindTable` finding
+/// `sound_gui` are the install's, which always has it. The SEH frame, the security cookie and the strings' constructor and
+/// destructors (0x004C0D90, 0x004C0DB0) are the compiler's.
+pub fn play_gui_sound(row: i32, column: &str, cell: impl Fn(i32, &str) -> Option<String>) -> Option<String> {
+    if row < 0 {
+        return None;
+    }
+    let column = crate::ec_string::trim(column, &crate::ec_string::SPACE_AND_TAB)?.to_ascii_lowercase();
+    let found = |row: i32| cell(row, &column).filter(|path| !path.is_empty());
+    found(row).or_else(|| found(PLAY_GUI_SOUND_FALLBACK_ROW))
+}
+
 /// The character `StopGUISound`'s argument is cut at (`PUSH 0x20` at 0x0051BC90, `std::wstring::find` from 0).
 const STOP_GUI_SOUND_SEPARATOR: char = '\u{20}';
 
@@ -245,6 +273,147 @@ impl Functions<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::RefCell;
+
+    /// A `sound_gui` of the given cells (row ID, column as asked, text), with every ask it got recorded.
+    struct Table {
+        cells: Vec<(i32, &'static str, &'static str)>,
+        asked: RefCell<Vec<(i32, String)>>,
+    }
+
+    impl Table {
+        fn new(cells: &[(i32, &'static str, &'static str)]) -> Self {
+            Table {
+                cells: cells.to_vec(),
+                asked: RefCell::new(Vec::new()),
+            }
+        }
+
+        fn play(&self, row: i32, column: &str) -> Option<String> {
+            play_gui_sound(row, column, |row, column| {
+                self.asked.borrow_mut().push((row, column.to_owned()));
+                self.cells
+                    .iter()
+                    .find(|c| c.0 == row && c.1 == column)
+                    .map(|c| c.2.to_owned())
+            })
+        }
+
+        fn asked(&self) -> Vec<(i32, String)> {
+            self.asked.borrow().clone()
+        }
+    }
+
+    /// 0x00522C6A: a negative row plays nothing, and the table is not asked.
+    #[test]
+    fn play_gui_sound_0x00522c30_negative_row_plays_nothing() {
+        let t = Table::new(&[
+            (-1, "click", "gui/neg"),
+            (PLAY_GUI_SOUND_FALLBACK_ROW, "click", "gui/zero"),
+        ]);
+        assert_eq!(t.play(-1, "Click"), None);
+        assert_eq!(t.play(i32::MIN, "Click"), None);
+        assert!(t.asked().is_empty());
+    }
+
+    /// Row 0 and a positive row are looked up by ID; the cell found is the path.
+    #[test]
+    fn play_gui_sound_0x00522c30_plays_the_cell_of_the_row() {
+        let t = Table::new(&[(0, "click", "gui/zero"), (43, "click", "gui/party/select")]);
+        assert_eq!(t.play(43, "click").as_deref(), Some("gui/party/select"));
+        assert_eq!(t.play(0, "click").as_deref(), Some("gui/zero"));
+    }
+
+    /// 0x00522CB9: the column is trimmed of spaces and tabs at its ends only; inner ones stay.
+    #[test]
+    fn play_gui_sound_0x00522c30_trims_spaces_and_tabs_off_the_column() {
+        let t = Table::new(&[(5, "click", "gui/a"), (6, "click two", "gui/b")]);
+        assert_eq!(t.play(5, " \tclick\t ").as_deref(), Some("gui/a"));
+        assert_eq!(t.play(6, "\tclick two ").as_deref(), Some("gui/b"));
+        assert_eq!(t.asked()[0], (5, "click".to_owned()));
+        assert_eq!(t.asked()[1], (6, "click two".to_owned()));
+        // Other blanks are not in the set: a newline stays, and the cell is not found.
+        let t = Table::new(&[(5, "click", "gui/a")]);
+        assert_eq!(t.play(5, "click\n"), None);
+        assert_eq!(t.asked()[0], (5, "click\n".to_owned()));
+    }
+
+    /// 0x00522CCA: the column has its ASCII A to Z lowered before it is hashed, so any case finds the same column.
+    #[test]
+    fn play_gui_sound_0x00522c30_lowers_the_column() {
+        let t = Table::new(&[(5, "click", "gui/a")]);
+        assert_eq!(t.play(5, "Click").as_deref(), Some("gui/a"));
+        assert_eq!(t.play(5, "CLICK").as_deref(), Some("gui/a"));
+        assert_eq!(t.asked(), vec![(5, "click".to_owned()), (5, "click".to_owned())]);
+        // Only A to Z: a letter beyond ASCII keeps its case.
+        let t = Table::new(&[]);
+        t.play(5, "ÉCLICK");
+        assert_eq!(t.asked()[0].1, "Éclick");
+    }
+
+    /// 0x004C3310: a column of only spaces and tabs, the empty one too, makes the trim's `substr` throw: nothing plays, the
+    /// table is not asked.
+    #[test]
+    fn play_gui_sound_0x00522c30_blank_column_plays_nothing() {
+        let t = Table::new(&[(5, "", "gui/a"), (0, "", "gui/zero")]);
+        assert_eq!(t.play(5, ""), None);
+        assert_eq!(t.play(5, " \t "), None);
+        assert!(t.asked().is_empty());
+    }
+
+    /// 0x00522D0E to 0x00522D52: an empty cell, or a row or cell the table lacks, asks row 0's same column (trimmed and
+    /// lowered as the first ask was).
+    #[test]
+    fn play_gui_sound_0x00522c30_empty_cell_falls_back_to_row_0() {
+        let t = Table::new(&[(5, "click", ""), (PLAY_GUI_SOUND_FALLBACK_ROW, "click", "gui/zero")]);
+        assert_eq!(t.play(5, " Click ").as_deref(), Some("gui/zero"));
+        assert_eq!(
+            t.asked(),
+            vec![
+                (5, "click".to_owned()),
+                (PLAY_GUI_SOUND_FALLBACK_ROW, "click".to_owned())
+            ]
+        );
+        let t = Table::new(&[(PLAY_GUI_SOUND_FALLBACK_ROW, "click", "gui/zero")]);
+        assert_eq!(t.play(99, "Click").as_deref(), Some("gui/zero"));
+        // Another column of row 0 is not taken.
+        let t = Table::new(&[(PLAY_GUI_SOUND_FALLBACK_ROW, "open", "gui/open")]);
+        assert_eq!(t.play(99, "Click"), None);
+    }
+
+    /// 0x00522D75: where row 0's cell is empty too, nothing plays.
+    #[test]
+    fn play_gui_sound_0x00522c30_both_empty_plays_nothing() {
+        let t = Table::new(&[(5, "click", ""), (PLAY_GUI_SOUND_FALLBACK_ROW, "click", "")]);
+        assert_eq!(t.play(5, "Click"), None);
+        assert_eq!(t.asked().len(), 2);
+        let t = Table::new(&[]);
+        assert_eq!(t.play(0, "Click"), None);
+    }
+
+    /// 0x00522D13: a non-empty cell at the row is played; row 0 is not asked.
+    #[test]
+    fn play_gui_sound_0x00522c30_found_cell_does_not_ask_row_0() {
+        let t = Table::new(&[
+            (5, "click", "gui/a"),
+            (PLAY_GUI_SOUND_FALLBACK_ROW, "click", "gui/zero"),
+        ]);
+        assert_eq!(t.play(5, "Click").as_deref(), Some("gui/a"));
+        assert_eq!(t.asked(), vec![(5, "click".to_owned())]);
+    }
+
+    /// 0x00522D0E, 0x00522D82: the path is the cell as the table holds it, not trimmed nor lowered; only its length is
+    /// tested, so a cell of blanks is a path.
+    #[test]
+    fn play_gui_sound_0x00522c30_plays_the_cell_as_it_is() {
+        let t = Table::new(&[
+            (5, "click", " GUI/Click\t"),
+            (6, "click", " "),
+            (0, "click", "gui/zero"),
+        ]);
+        assert_eq!(t.play(5, "Click").as_deref(), Some(" GUI/Click\t"));
+        assert_eq!(t.play(6, "Click").as_deref(), Some(" "));
+    }
 
     /// `GuiFSCommand::PlayGUISound` 0x0051BB60 cuts at the first space (0x0051BBAE): the row before it, the column all of
     /// what follows (`substr(pos + 1)`, 0x0051BBE5), later spaces and all.

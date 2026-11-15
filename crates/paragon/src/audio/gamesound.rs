@@ -96,7 +96,7 @@ impl InterfaceSounds {
 }
 
 /// The interface's sounds (DAOLib dev/AUDIO.md, "The interface's sounds", lib-agent-2's reading of
-/// 0x00522C30): a negative row plays nothing; the cell of `sound_gui` at the row and the column
+/// 0x00522C30, core's `play_gui_sound`): a negative row plays nothing; the cell of `sound_gui` at the row and the column
 /// (the movies send `Click`), else row 0's (empty), is an FMOD event path played as it is, 2-D: by the backend's PlaySound
 /// (0x005BC7F0), so a looping event loops, until `StopGUISound` (0x00522DC0) finds the same cell and calls the backend's
 /// StopSound (0x005BA100; the fade map's background, FadeMap.as:155). The stop is the scripts' StopSound's.
@@ -128,21 +128,30 @@ fn interface_sounds(
                 continue;
             }
         };
-        if row < 0 {
-            continue;
-        }
-        let cell = |row: i32| match install.0.table_cell("sound_gui.gda", row, column) {
-            Ok(daolib_sys::Cell::Text(t)) if !t.trim().is_empty() => Some(t.trim().to_owned()),
-            _ => None,
-        };
-        let Some(path) = cell(row).or_else(|| cell(0)) else {
-            debug!("interface sound {row} {column}: none");
-            continue;
-        };
         if matches!(sound, InterfaceSound::Stop(..)) {
+            if row < 0 {
+                continue;
+            }
+            let cell = |row: i32| match install.0.table_cell("sound_gui.gda", row, column) {
+                Ok(daolib_sys::Cell::Text(t)) if !t.trim().is_empty() => Some(t.trim().to_owned()),
+                _ => None,
+            };
+            let Some(path) = cell(row).or_else(|| cell(0)) else {
+                debug!("interface sound {row} {column}: none");
+                continue;
+            };
             stop_started(&mut mixer, &started, &path);
             continue;
         }
+        // `GUIManager::PlayGUISound` (0x00522C30): core's `play_gui_sound` finds the path.
+        let cell = |row: i32, column: &str| match install.0.table_cell("sound_gui.gda", row, column) {
+            Ok(daolib_sys::Cell::Text(t)) => Some(t),
+            _ => None,
+        };
+        let Some(path) = paragon_core::play_gui_sound(row, column, cell) else {
+            debug!("interface sound {row} {column}: none");
+            continue;
+        };
         let voices = crate::audio::creature_sound::start_event(
             &mut mixer,
             &listener,

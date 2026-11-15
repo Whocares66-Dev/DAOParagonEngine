@@ -281,7 +281,7 @@ pub use interface::quickbar::{
 };
 pub use interface::sound::{
     MUSIC_VOLUME_TRIGGER, SOUND_ACTIVE, SOUND_PLAYING, SoundRequest, gui_fs_command_play_gui_sound,
-    gui_fs_command_play_sound, gui_fs_command_stop_gui_sound,
+    gui_fs_command_play_sound, gui_fs_command_stop_gui_sound, play_gui_sound,
 };
 pub use interface::target_cycle::{
     AreaObjectsIterator, Candidate, TARGET_RADIUS, TargetRule, get_targeting_start_object_id, step_sorted_target,
