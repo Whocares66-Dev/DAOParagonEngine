@@ -866,6 +866,67 @@ mod tests {
         assert_eq!(o.creature.animation_speed, None);
     }
 
+    /// `ApplyMovementRate` (0x007A0610): the rate starts from the applied effect's float 1 (GetFloat(1) at 0x007A062A). It is
+    /// then multiplied by float 1 of each type 9 effect (0x007A0648) and then each type 11 effect (0x007A0662) the holder
+    /// lists, and stored through slot 0x58. Other types add no factor.
+    #[test]
+    fn apply_movement_rate_multiplies_its_own_float_by_both_types_products() {
+        let (mut w, c) = holding(vec![
+            effect(1, TYPE_MOVEMENT_RATE, false, 0.5),
+            effect(2, TYPE_MOVEMENT_RATE_DEBUFF, false, 0.75),
+            effect(3, TYPE_ALPHA, false, 0.25),
+        ]);
+        for kind in [TYPE_MOVEMENT_RATE, TYPE_MOVEMENT_RATE_DEBUFF] {
+            w.apply_native_numbers(c, &effect(4, kind, false, 0.8));
+            assert_eq!(
+                w.get(c).unwrap().creature.animation_speed,
+                Some(0.8 * 0.5 * 0.75),
+                "type {kind}"
+            );
+        }
+    }
+
+    /// The applied effect's id (+0x20, pushed at 0x007A063E and 0x007A0658) is left out of both products, so a listed copy of
+    /// it adds no second factor. An invalid movement-rate effect adds none either (`GetEffectFloatProduct`'s InvalidWordIs(0)).
+    #[test]
+    fn apply_movement_rate_leaves_out_its_own_id_and_invalid_effects() {
+        let applied = effect(1, TYPE_MOVEMENT_RATE, false, 0.5);
+        let (mut w, c) = holding(vec![
+            applied.clone(),
+            effect(2, TYPE_MOVEMENT_RATE, true, 0.25),
+            effect(3, TYPE_MOVEMENT_RATE_DEBUFF, true, 0.25),
+        ]);
+        w.apply_native_numbers(c, &applied);
+        assert_eq!(w.get(c).unwrap().creature.animation_speed, Some(0.5));
+    }
+
+    /// Slot 0x58 (CALL EDX at 0x007A067A) is `CCCreature::SetAnimationSpeed` on a creature. Any other holder has the base's
+    /// empty slot (0x00455850), so a placeable stores nothing and its object is unchanged.
+    #[test]
+    fn apply_movement_rate_on_a_placeable_stores_nothing() {
+        let mut w = World::default();
+        let p = w.add(ObjectType::Placeable, "p", "p", 0, Vec3::ZERO);
+        let before = format!("{:?}", w.get(p).unwrap());
+        w.apply_native_numbers(p, &effect(1, TYPE_MOVEMENT_RATE, false, 0.5));
+        assert_eq!(format!("{:?}", w.get(p).unwrap()), before);
+    }
+
+    /// The handler answers 0 (XOR EAX, EAX at 0x007A067E), for either type and any rate, so the apply does not mark the
+    /// effect invalid.
+    #[test]
+    fn apply_movement_rate_answers_0() {
+        let (mut w, c) = holding(vec![]);
+        for kind in [TYPE_MOVEMENT_RATE, TYPE_MOVEMENT_RATE_DEBUFF] {
+            for rate in [0.0, 0.5, 2.0] {
+                assert_eq!(
+                    w.apply_native_numbers(c, &effect(1, kind, false, rate)),
+                    0,
+                    "type {kind} rate {rate}"
+                );
+            }
+        }
+    }
+
     /// `GetEffectFloatProduct` (0x0079F910) filters with InvalidWordIs(0): an invalid effect of the type adds no factor, a
     /// valid one does.
     #[test]
