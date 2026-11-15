@@ -940,11 +940,50 @@ mod area_list_step_tests {
         assert!(!update_step(&mut Functions::new(&mut w)), "the pass is over");
     }
 
-    /// 0x005FE200: with no current list nothing is stepped.
+    /// `CCModule::UpdateAreaList` (0x005FE200): with no current list (module +0x2CC null, JZ at 0x005FE20B) nothing is
+    /// stepped, even where the areas of a list are there with their effects due: none of them is updated, every call.
     #[test]
-    fn csarealist_update_step_with_no_list_steps_nothing() {
+    fn ccmodule_update_area_list_0x005fe200_with_no_list_steps_nothing() {
         let mut w = World::default();
-        assert!(!update_step(&mut Functions::new(&mut w)));
+        let a = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let b = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
+        list_of(&mut w, &["a", "b"]);
+        due_effect(&mut w, a);
+        due_effect(&mut w, b);
+        assert_eq!(w.current_list(), None);
+        for _ in 0..3 {
+            assert!(!update_step(&mut Functions::new(&mut w)));
+            assert_eq!(w.area_cursor, 0);
+        }
+        assert_eq!(w.get(a).unwrap().effects.len(), 1, "no area is updated");
+        assert_eq!(w.get(b).unwrap().effects.len(), 1, "no area is updated");
+    }
+
+    /// `CCModule::UpdateAreaList` (0x005FE200) steps the list once a call (CALL 0x006FA700 at 0x005FE20D): the call past the
+    /// last entry updates no area and answers false (the module's timer follows, 0x005FE216), and the call after it starts
+    /// the list again at its first entry.
+    #[test]
+    fn ccmodule_update_area_list_0x005fe200_after_the_pass_starts_again_at_the_first_entry() {
+        let (mut w, a, b) = two_areas();
+        assert!(update_step(&mut Functions::new(&mut w)));
+        assert!(update_step(&mut Functions::new(&mut w)));
+        due_effect(&mut w, a);
+        due_effect(&mut w, b);
+        assert!(!update_step(&mut Functions::new(&mut w)), "the pass is over");
+        assert_eq!(
+            w.get(a).unwrap().effects.len(),
+            1,
+            "the call past the last updates no area"
+        );
+        assert_eq!(
+            w.get(b).unwrap().effects.len(),
+            1,
+            "the call past the last updates no area"
+        );
+        assert!(update_step(&mut Functions::new(&mut w)));
+        assert!(w.get(a).unwrap().effects.is_empty(), "the first entry again");
+        assert_eq!(w.get(b).unwrap().effects.len(), 1);
+        assert_eq!(w.area_cursor, 1);
     }
 
     /// 0x006FA71E-0x006FA726: a list of no entries counts 0, so every step takes 0x006FA746, answers 0 and keeps the
