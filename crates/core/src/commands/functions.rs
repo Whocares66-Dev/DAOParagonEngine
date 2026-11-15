@@ -56,9 +56,12 @@ impl Functions<'_> {
     /// The script's SetLocation (`ScriptCommand::SETLOCATION` 0x0065B3B0): an object moved to an area other than its own,
     /// where the location's area is one (the CMP at 0x0065B419, `GetAreaById` at 0x0065B428), goes through its class's
     /// SetLocation, vtable +0xF8, with mode 0 (the PUSH 0 at 0x0065B446, CALL EDX at 0x0065B45B: [`set_location`]).
-    /// Every object then has its position set (`CCObject::SetPosition` force 0, CALL 0x0065B47E) and its orientation vector
-    /// (+0x130) where one is given, stored as it is (`SetOrientation`, CALL 0x0065B4A3). A move within the area it is in, or
-    /// to a location whose area is not one (OBJECT_INVALID, a creature's id), is the position and the orientation alone.
+    /// Every object then has its position set by `CCObject::SetPosition` with force 0 (CALL 0x0065B47E,
+    /// [`Self::set_position`]): nothing where it is at that place already, as the class's SetLocation leaves it unless a
+    /// snap moved it; else the place stored and its OnPositionChanged run (a creature's snap, its regions, its linked areas
+    /// of effect). Then its orientation vector (+0x130) where one is given, stored as it is (`SetOrientation`, CALL
+    /// 0x0065B4A3). A move within the area it is in, or to a location whose area is not one (OBJECT_INVALID, a creature's
+    /// id), is the position and the orientation alone.
     /// The object is `GetObjectById`'s (0x005D5BE0 at 0x0065B403, [`World::object`]): an id not found, or the module's, an
     /// area's or the party's, changes nothing (`JZ` at 0x0065B40C).
     pub fn set_location(&mut self, object: u32, area: u32, position: Vec3, orientation: Option<Vec3>) {
@@ -68,11 +71,9 @@ impl Functions<'_> {
         if current != area && self.world.get(area).is_some_and(|a| a.kind == ObjectType::Area) {
             set_location(self, object, area, position, SET_LOCATION_MODE_MOVE);
         }
-        if let Some(o) = self.world.get_mut(object) {
-            o.position = position;
-            if let Some(orientation) = orientation {
-                o.orientation = orientation;
-            }
+        self.set_position(object, position, false);
+        if let (Some(orientation), Some(o)) = (orientation, self.world.get_mut(object)) {
+            o.orientation = orientation;
         }
         self.world.place(object);
     }
@@ -222,7 +223,7 @@ impl Functions<'_> {
             }
             SET_LOCATION => {
                 // SetLocation (0x0065B3B0, locations.md): at once, not a command; none is queued or
-                // cleared, the place not checked for walkable ground. The area changes only to an
+                // cleared; the place is SetPosition's (a creature's snap for a move over 0.05 m). The area changes only to an
                 // area: a location whose area is not one (OBJECT_INVALID, a creature's id) still
                 // places the object, at its position and facing, in the area it is in. SPAWN is not
                 // SetLocation's: the add-to-area (0x006B6BC0) raises it before it calls SetLocation

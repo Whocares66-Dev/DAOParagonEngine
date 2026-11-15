@@ -5020,12 +5020,13 @@ fn setlocation_0x0065b3b0_stores_the_orientation_vector_as_it_is() {
 }
 
 /// SetLocation (0x0065B3B0) acts at once and is no command: nothing between 0x0065B3B0 and 0x0065B4C6 touches the queue,
-/// so a queued command stays queued and none is started.
+/// so within the object's area (the class's SetLocation not called, `JZ` at 0x0065B41F) a queued command stays queued and
+/// none is started; and it pushes nothing to the script.
 #[test]
 fn setlocation_0x0065b3b0_leaves_the_command_queue_as_it_was() {
     let mut w = World::default();
     let c = creature(&mut w);
-    let there = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
+    let here = w.get(c).unwrap().area;
     w.add_command(
         c,
         CommandData {
@@ -5034,12 +5035,77 @@ fn setlocation_0x0065b3b0_leaves_the_command_queue_as_it_was() {
             ..CommandData::default()
         },
     );
-    let l = oriented_location(&mut w, there, Vec3::new(0.0, 1.0, 0.0));
-    call(&mut w, c, SET_LOCATION, &[O(c), l]);
+    let l = oriented_location(&mut w, here, Vec3::new(0.0, 1.0, 0.0));
+    assert!(call(&mut w, c, SET_LOCATION, &[O(c), l]).is_empty());
     let o = w.get(c).unwrap();
     assert_eq!(o.commands.len(), 1);
     assert_eq!(o.commands[0].kind, WAIT);
     assert!(o.current.is_none());
+}
+
+/// SetLocation (0x0065B3B0) sets the position through `CCObject::SetPosition` with force 0 (PUSH 0 at 0x0065B463, CALL
+/// 0x0065B47E): a new place is stored and the creature's OnPositionChanged runs (0x006955A7), its trigger set refreshed
+/// inside the call; the place it holds already returns at once (`JZ` at 0x00695568), the set left as it was, though the
+/// orientation is still stored (CALL 0x0065B4A3).
+#[test]
+fn setlocation_0x0065b3b0_sets_the_position_unforced_running_the_position_handler_only_for_a_move() {
+    use crate::math::Vec2;
+    let inside = Vec3::new(0.5, 0.0, 0.0);
+    let outside = Vec3::new(5.0, 0.0, 0.0);
+    // A plate trigger over (-1..1, -1..1) and a living, active creature at `at`, its trigger set empty.
+    let plate = |at: Vec3| {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let hero = w.hero();
+        w.get_mut(hero).unwrap().area = area;
+        w.get_mut(hero).unwrap().active = false;
+        let trigger = w.add(ObjectType::Trigger, "t", "t", area, Vec3::ZERO);
+        w.get_mut(trigger).unwrap().script = "plate".into();
+        w.triggers = vec![(
+            trigger,
+            vec![
+                Vec2::new(-1.0, -1.0),
+                Vec2::new(1.0, -1.0),
+                Vec2::new(1.0, 1.0),
+                Vec2::new(-1.0, 1.0),
+            ],
+        )];
+        let c = w.add(ObjectType::Creature, "c", "c", area, at);
+        let o = w.get_mut(c).unwrap();
+        o.active = true;
+        o.properties
+            .insert((crate::combat::HEALTH, crate::world::properties::CURRENT), 10.0);
+        (w, area, trigger, c)
+    };
+    let kinds = |w: &mut World, trigger: u32| -> Vec<i32> {
+        std::iter::from_fn(|| w.next_due_to())
+            .filter(|(to, _)| *to == trigger)
+            .map(|(_, q)| q.event.kind)
+            .collect()
+    };
+    let to_inside = |w: &mut World, area: u32| {
+        Functions::new(w).keep_location(Location {
+            area,
+            position: inside,
+            facing: 0.0,
+            orientation: Some(Vec3::new(1.0, 0.0, 0.0)),
+        })
+    };
+    // A move onto the plate: stored, and the handler finds the trigger and queues its ENTER.
+    let (mut w, area, trigger, c) = plate(outside);
+    let l = to_inside(&mut w, area);
+    call(&mut w, c, SET_LOCATION, &[O(c), l]);
+    assert_eq!(w.get(c).unwrap().position, inside);
+    assert_eq!(w.get(c).unwrap().creature.regions, [trigger]);
+    assert_eq!(kinds(&mut w, trigger), [crate::combat::aoe::ENTER]);
+    // The place it stands at already: no handler, so its empty set is not refreshed; the orientation is stored all the same.
+    let (mut w, area, trigger, c) = plate(inside);
+    let l = to_inside(&mut w, area);
+    call(&mut w, c, SET_LOCATION, &[O(c), l]);
+    assert_eq!(w.get(c).unwrap().position, inside);
+    assert!(w.get(c).unwrap().creature.regions.is_empty());
+    assert!(kinds(&mut w, trigger).is_empty());
+    assert_eq!(w.get(c).unwrap().orientation, Vec3::new(1.0, 0.0, 0.0));
 }
 
 /// GetPositionFromLocation (0x0065B4D0): the location's position (+0x0..+0x8, read at 0x0065B516 to 0x0065B52E) pushed as
