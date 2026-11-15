@@ -1237,10 +1237,15 @@ impl Functions<'_> {
                     self.set_training_mode(mode)?; // CALL 0x00692E90 at 0x00663751
                 }
             }
-            // GetCanLevelUp 0x0066B8A0: handler (DAOLib dev/script_commands)
+            // GetCanLevelUp (0x0066B8A0): the creature's level-up byte (+0xB84, `UpdateCanLevelUp` 0x006ACA10's) as 0 or 1
+            // (`MOVZX` at 0x0066B8DE), 0 for an id `GetCreatureById` (0x005D58C0, the `JZ` at 0x0066B8D1) does not answer as a
+            // creature, one destroyed whose id the flag's set still holds too. A cell that is no object fails the command
+            // (`JNZ` at 0x0066B8B2 not taken).
             GET_CAN_LEVEL_UP => {
-                let o = m.pop_object()?;
-                m.push(Value::Int(ui.can_level_up.contains(&o).into()));
+                let o = m.pop_object()?; // StackPopObject, CALL 0x00A2F6D0 at 0x0066B8AB
+                let creature = self.world.get(o).is_some_and(|c| c.kind == ObjectType::Creature); // CALL 0x005D58C0 at 0x0066B8CA
+                let ui = &self.world.interface;
+                m.push(Value::Int((creature && ui.can_level_up.contains(&o)).into())); // StackPushInteger, CALL 0x00A2D650 at 0x0066B8E8
             }
             // GetAutoLevelUp 0x0066B980: handler (DAOLib dev/script_commands)
             GET_AUTO_LEVEL_UP => {
@@ -4988,5 +4993,115 @@ mod tests {
         let (ok, stack) = clear_ability_list_run(&mut w, &[Value::Object(c), I(2)]);
         assert!(ok);
         assert_eq!(stack, [I(5)]);
+    }
+
+    /// GetCanLevelUp run by the hero over `cell`, after a 5 pushed below it: whether it succeeded, and the stack it left.
+    fn get_can_level_up_run(w: &mut crate::World, cell: Value) -> (bool, Vec<Value>) {
+        use crate::script_commands::GET_CAN_LEVEL_UP;
+        use crate::{Functions, Machine, Op, Script};
+        let ops = vec![
+            Op::Const(I(5)),
+            Op::Const(cell),
+            Op::Action {
+                command: GET_CAN_LEVEL_UP,
+                args: 1,
+            },
+            Op::Retn,
+        ];
+        let script = std::sync::Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        machine.caller = w.hero();
+        let ran = machine.run(&script, &mut Functions::new(w));
+        (ran.is_ok(), machine.stack().to_vec())
+    }
+
+    /// A creature given `points` attribute points (property 34, base) and run through SetCanLevelUp, which works the flag
+    /// out (`UpdateCanLevelUp` 0x006ACA10).
+    fn leveller(w: &mut crate::World, area: u32, points: f32) -> u32 {
+        let c = crate::test_support::creature(w, area, 0, crate::math::Vec3::ZERO);
+        set_points(w, c, points);
+        c
+    }
+
+    fn set_points(w: &mut crate::World, c: u32, points: f32) {
+        use crate::script_commands::SET_CAN_LEVEL_UP;
+        w.get_mut(c)
+            .unwrap()
+            .properties
+            .insert((34, crate::world::properties::BASE), points);
+        let hero = w.hero();
+        crate::test_support::call(w, hero, SET_CAN_LEVEL_UP, &[Value::Object(c), I(1)]);
+    }
+
+    /// 0x0066B8D9..0x0066B8DE: the creature's +0xB84 byte, 0 or 1: set where its points add to more than 0, clear where none.
+    #[test]
+    fn get_can_level_up_0x0066b8a0_answers_the_creatures_flag() {
+        let (mut w, area) = crate::test_support::world();
+        let up = leveller(&mut w, area, 1.0);
+        let not = leveller(&mut w, area, 0.0);
+        assert_eq!(
+            get_can_level_up_run(&mut w, Value::Object(up)),
+            (true, vec![I(5), I(1)])
+        );
+        assert_eq!(
+            get_can_level_up_run(&mut w, Value::Object(not)),
+            (true, vec![I(5), I(0)])
+        );
+    }
+
+    /// The command reads the stored byte: points spent are seen only after the flag is worked out again (SetCanLevelUp).
+    #[test]
+    fn get_can_level_up_0x0066b8a0_reads_the_stored_flag_not_the_points() {
+        let (mut w, area) = crate::test_support::world();
+        let c = leveller(&mut w, area, 2.0);
+        w.get_mut(c)
+            .unwrap()
+            .properties
+            .insert((34, crate::world::properties::BASE), 0.0);
+        assert_eq!(
+            get_can_level_up_run(&mut w, Value::Object(c)).1,
+            [I(5), I(1)],
+            "not yet worked out"
+        );
+        set_points(&mut w, c, 0.0);
+        assert_eq!(get_can_level_up_run(&mut w, Value::Object(c)).1, [I(5), I(0)]);
+    }
+
+    /// `GetCreatureById` (0x005D58C0) null (`JZ` at 0x0066B8D1): 0 (ESI zeroed at 0x0066B8C8) for a placeable, an id with no
+    /// object, OBJECT_INVALID and a creature destroyed after its flag was set.
+    #[test]
+    fn get_can_level_up_0x0066b8a0_anything_not_a_creature_answers_zero() {
+        let (mut w, area) = crate::test_support::world();
+        let p = w.add(crate::ObjectType::Placeable, "p", "p", area, crate::math::Vec3::ZERO);
+        w.interface.can_level_up.insert(p);
+        let gone = leveller(&mut w, area, 1.0);
+        assert_eq!(get_can_level_up_run(&mut w, Value::Object(gone)).1, [I(5), I(1)]);
+        w.destroy(gone);
+        for o in [p, gone, crate::OBJECT_INVALID, 0x7FFF_0000] {
+            assert_eq!(
+                get_can_level_up_run(&mut w, Value::Object(o)),
+                (true, vec![I(5), I(0)]),
+                "{o:#x}"
+            );
+        }
+    }
+
+    /// A top cell that is no object (`StackPopObject` fails, `JNZ` at 0x0066B8B2 not taken) fails the command (0x0066B8B4).
+    #[test]
+    fn get_can_level_up_0x0066b8a0_a_cell_that_is_no_object_fails() {
+        let (mut w, _) = crate::test_support::world();
+        assert!(!get_can_level_up_run(&mut w, I(3)).0);
+        assert!(!get_can_level_up_run(&mut w, Value::String("x".into())).0);
+    }
+
+    /// One cell popped, one int pushed: the 5 below the argument is kept.
+    #[test]
+    fn get_can_level_up_0x0066b8a0_pops_one_and_pushes_one() {
+        let (mut w, area) = crate::test_support::world();
+        let c = leveller(&mut w, area, 1.0);
+        let (ok, stack) = get_can_level_up_run(&mut w, Value::Object(c));
+        assert!(ok);
+        assert_eq!(stack.len(), 2);
+        assert_eq!(stack[0], I(5));
     }
 }
