@@ -1558,7 +1558,7 @@ mod atmosphere_tests {
 mod tests {
     use crate::Value;
     use crate::Value::Int as I;
-    use crate::script_commands::SET_ZOOM_LEVEL;
+    use crate::script_commands::{SET_CHEAT_USED_FLAG, SET_ZOOM_LEVEL};
 
     #[test]
     fn set_zoom_level_0x00666790_stores_minus_one_for_nan() {
@@ -1606,5 +1606,36 @@ mod tests {
         let element = i32::try_from(LAST_SLOT).expect("a small index");
         crate::test_support::call(&mut w, hero, 848, &[I(element), I(4)]);
         assert_eq!(w.interface.gui_highlights[LAST_SLOT], Some(4));
+    }
+
+    /// `SetCheatUsedFlag` (0x00665890 over 0x00643570) takes no argument: a cell already on the stack stays there, nothing
+    /// is pushed (`RET 0x8` after `XOR EAX,EAX`, 0x006658A4), and the script goes on.
+    #[test]
+    fn set_cheat_used_flag_0x00643570_pops_and_pushes_nothing() {
+        let (mut w, _) = crate::test_support::world();
+        let hero = w.hero();
+        let left = crate::test_support::call_counted(&mut w, hero, SET_CHEAT_USED_FLAG, &[I(5)], 0);
+        assert_eq!(left, [I(5)]);
+    }
+
+    /// The version struct's cheat byte (0x3E87) is written 1 (`MOV byte ptr [ESP+0xb],0x1` at 0x006435B0, `SetUInt8` at
+    /// 0x006435B5): the game's cheat flag is set.
+    #[test]
+    fn set_cheat_used_flag_0x00643570_sets_the_flag() {
+        let (mut w, _) = crate::test_support::world();
+        let hero = w.hero();
+        assert!(!w.interface.cheat_used);
+        crate::test_support::call(&mut w, hero, SET_CHEAT_USED_FLAG, &[]);
+        assert!(w.interface.cheat_used);
+    }
+
+    /// The byte is only ever written 1, never read first: a second call leaves the flag set.
+    #[test]
+    fn set_cheat_used_flag_0x00643570_is_one_way() {
+        let (mut w, _) = crate::test_support::world();
+        let hero = w.hero();
+        crate::test_support::call(&mut w, hero, SET_CHEAT_USED_FLAG, &[]);
+        crate::test_support::call(&mut w, hero, SET_CHEAT_USED_FLAG, &[]);
+        assert!(w.interface.cheat_used);
     }
 }
