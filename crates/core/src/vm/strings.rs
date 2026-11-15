@@ -1840,6 +1840,112 @@ mod tests {
         }
     }
 
+    /// `ScriptCommand::GETVECTORMAGNITUDE` (0x0064F120) run on one vector, with a string below it: the whole stack.
+    fn vector_magnitude_stack(x: f32, y: f32, z: f32) -> Vec<Value> {
+        run(vec![
+            s("below"),
+            Op::Const(Value::Float(x)),
+            Op::Const(Value::Float(y)),
+            Op::Const(Value::Float(z)),
+            Op::Action {
+                command: GET_VECTOR_MAGNITUDE,
+                args: 1,
+            },
+            Op::Retn,
+        ])
+    }
+
+    /// `ScriptCommand::GETVECTORMAGNITUDE` (0x0064F120) run on one vector: the float it pushes.
+    fn vector_magnitude(x: f32, y: f32, z: f32) -> f32 {
+        match vector_magnitude_stack(x, y, z).as_slice() {
+            [_, Value::Float(f)] => *f,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// GetVectorMagnitude pushes the Euclidean length; the components' signs do not matter.
+    #[test]
+    fn get_vector_magnitude_0x0064f120_pushes_the_length() {
+        assert_eq!(vector_magnitude(3.0, 4.0, 0.0), 5.0);
+        assert_eq!(vector_magnitude(1.0, 2.0, 2.0), 3.0);
+        assert_eq!(vector_magnitude(0.0, 0.0, 0.0), 0.0);
+        assert_eq!(vector_magnitude(-3.0, 0.0, -4.0), 5.0);
+        assert_eq!(vector_magnitude(0.0, -7.0, 0.0), 7.0);
+    }
+
+    /// The squares are summed in double, x*x + y*y first (`FADDP` at 0x0064F16C) and z*z then (0x0064F170), the sum
+    /// stored as a float (0x0064F172), its root taken in double (`_CIsqrt` at 0x0064F17A) and stored as a float
+    /// (0x0064F17F): bit for bit.
+    #[test]
+    fn get_vector_magnitude_0x0064f120_rounds_the_squared_sum_then_the_root_to_floats() {
+        for [x, y, z] in [
+            [1.0f32, 1.0, 1.0],
+            [0.1, 0.2, 0.3],
+            [1.0e7, 1.0, 3.0],
+            [12.345, -6.789, 0.001],
+            [16_777_215.0, 16_777_213.0, 0.5],
+            [1.0e-3, 2.5e3, -7.0e-4],
+            [3.3e18, 1.1e18, 2.2e18],
+        ] {
+            let [dx, dy, dz] = [x, y, z].map(f64::from);
+            let squared = ((dx * dx + dy * dy) + dz * dz) as f32;
+            let expected = f64::from(squared).sqrt() as f32;
+            assert_eq!(
+                vector_magnitude(x, y, z).to_bits(),
+                expected.to_bits(),
+                "({x}, {y}, {z})"
+            );
+        }
+    }
+
+    /// The squared sum is stored as a float before the root (0x0064F172): past f32::MAX it is +infinity, though the
+    /// length would fit, and below the smallest float it is 0.
+    #[test]
+    fn get_vector_magnitude_0x0064f120_squared_sum_overflows_and_underflows_as_a_float() {
+        assert_eq!(vector_magnitude(1.0e20, 0.0, 0.0), f32::INFINITY);
+        assert_eq!(vector_magnitude(0.0, 0.0, -1.0e20), f32::INFINITY);
+        assert_eq!(vector_magnitude(1.0e-30, 0.0, 0.0), 0.0);
+        assert_eq!(vector_magnitude(1.0e-30, 1.0e-30, 1.0e-30), 0.0);
+    }
+
+    /// No guard: a NaN component pushes NaN, an infinite one +infinity.
+    #[test]
+    fn get_vector_magnitude_0x0064f120_of_a_nan_is_nan_and_of_an_infinity_is_infinity() {
+        assert!(vector_magnitude(f32::NAN, 0.0, 0.0).is_nan());
+        assert!(vector_magnitude(1.0, 2.0, f32::NAN).is_nan());
+        assert_eq!(vector_magnitude(0.0, f32::NEG_INFINITY, 0.0), f32::INFINITY);
+    }
+
+    /// One float cell replaces the vector's three; the cell below is left as it was.
+    #[test]
+    fn get_vector_magnitude_0x0064f120_pushes_one_float_and_leaves_the_cell_below() {
+        assert_eq!(
+            vector_magnitude_stack(3.0, 4.0, 0.0),
+            [text("below"), Value::Float(5.0)]
+        );
+    }
+
+    /// A top that is not a vector fails StackPopVector (0x0064F142): the command fails (-0x27F at 0x0064F14B) and pushes
+    /// nothing.
+    #[test]
+    fn get_vector_magnitude_0x0064f120_of_cells_that_are_not_a_vector_fails_and_pushes_nothing() {
+        for top in [Value::Int(0), text("3 4 0")] {
+            let ops = vec![
+                Op::Const(top),
+                Op::Action {
+                    command: GET_VECTOR_MAGNITUDE,
+                    args: 1,
+                },
+                Op::Retn,
+            ];
+            let mut world = World::default();
+            let script = Arc::new(Script::assemble("test", ops));
+            let mut machine = Machine::default();
+            assert!(machine.run(&script, &mut Functions::new(&mut world)).is_err());
+            assert!(!machine.stack().iter().any(|v| matches!(v, Value::Float(_))));
+        }
+    }
+
     /// `ScriptCommand::FABS` (0x0064EBD0) run on one float: what it pushes.
     fn fabs(f: f32) -> f32 {
         match run(vec![
