@@ -48,7 +48,7 @@ pub(crate) fn tell(
             t.death_hint = hint;
             t.saves.mode = 2;
         }
-        crate::ui::saves::refresh(&tree, &world, &install.0, &talks, crate::ui::saves::Choose::Hero); // SetMode's CALL 0x006D1A91
+        crate::ui::saves::choose_hero_and_refresh_saves(&tree, &world, &install.0, &talks); // CALL 0x006D15D0 at 0x0076E239
         let t = tree.0.lock().unwrap();
         info!(
             "death screen: up ({}captured), hint {:?}, {} saves",

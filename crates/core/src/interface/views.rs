@@ -470,6 +470,18 @@ impl SaveView {
         }
     }
 
+    /// `SaveLoadProxy::ChooseHero` (0x006CBF10), the first half of `ChooseHeroAndRefreshSaves` (0x006D15D0), on the hero list
+    /// as it stands (it is not made again): the list's first hero where there is one (0x006CBF35; an empty list leaves the
+    /// one chosen before), then `party_hero` over it, the party's hero's folder where the party and its hero object exist
+    /// (0x006CBFD9, 0x006CBFF2). The hero list is left as it is.
+    pub fn choose_hero(&mut self, party_hero: Option<String>) {
+        if let Some(hero) = party_hero {
+            self.hero = hero;
+        } else if let Some(first) = self.heroes.first() {
+            self.hero.clone_from(&first.folder);
+        }
+    }
+
     /// `SaveLoadProxy::ImportHeroFromSave` (0x006D1850, `ret 0x10`: the hero's and the save's places in the lists, whether
     /// only the looks are taken, whether the saves are listed again): creation's ImportHero and UpdateHeroAppearance.
     /// - The hero list's entry becomes the current hero, its name and its folder (CurrentHero +0xC8, CurrentHeroDir +0xE4,
@@ -1984,6 +1996,54 @@ mod tests {
         assert_eq!(v.open_slot, SaveView::CLEARED_SLOT);
         assert_eq!(v.hero, "Surana");
         assert_eq!(v.heroes.len(), 2);
+    }
+
+    /// `ChooseHeroAndRefreshSaves` 0x006D15D0 calls `ChooseHero` (0x006D15D3) and `RefreshSaves` (0x006D15DB), never
+    /// `RefreshHeroes` 0x006CFB60: the hero list is not made again nor changed, and its first hero as it stands is chosen.
+    #[test]
+    fn choose_hero_and_refresh_saves_0x006d15d0_keeps_the_hero_list_as_it_is() {
+        let mut v = open_save_load(crate::panels::saves::MODE_LOAD);
+        v.hero = "Cousland".into();
+        v.heroes = vec![new_hero("Tabris"), new_hero("Surana")];
+        v.choose_hero(None);
+        assert_eq!(v.hero, "Tabris");
+        let folders: Vec<&str> = v.heroes.iter().map(|h| h.folder.as_str()).collect();
+        assert_eq!(folders, ["Tabris", "Surana"]);
+    }
+
+    /// `ChooseHero` 0x006CBF10 out of play: the list's first hero becomes the current one (0x006CBF35).
+    #[test]
+    fn choose_hero_0x006cbf10_takes_the_lists_first_out_of_play() {
+        let mut v = open_save_load(crate::panels::saves::MODE_LOAD);
+        v.hero = "Tabris".into();
+        v.choose_hero(None);
+        assert_eq!(v.hero, "Surana");
+    }
+
+    /// `ChooseHero` 0x006CBF10 with an empty list and no game: the hero chosen before stays (the list's size test skips the
+    /// choice), unlike `ResetForPregame`, which empties it.
+    #[test]
+    fn choose_hero_0x006cbf10_an_empty_list_keeps_the_hero_chosen_before() {
+        let mut v = open_save_load(crate::panels::saves::MODE_LOAD);
+        v.heroes.clear();
+        v.choose_hero(None);
+        assert_eq!(v.hero, "Surana");
+        v.reset_for_pregame();
+        assert_eq!(v.hero, "");
+    }
+
+    /// `ChooseHero` 0x006CBF10 in play (0x006CBFD9, 0x006CBFF2): the party's hero is chosen over the list's first, whether
+    /// or not the list holds it, and an empty list does not stop it.
+    #[test]
+    fn choose_hero_0x006cbf10_the_party_hero_is_chosen_in_play() {
+        let mut v = open_save_load(crate::panels::saves::MODE_SAVE);
+        v.choose_hero(Some("Tabris".into()));
+        assert_eq!(v.hero, "Tabris");
+        v.choose_hero(Some("Aeducan".into()));
+        assert_eq!(v.hero, "Aeducan");
+        v.heroes.clear();
+        v.choose_hero(Some("Mahariel".into()));
+        assert_eq!(v.hero, "Mahariel");
     }
 
     /// Level and ClassID are int attributes built from a zeroed local (0x006CCFA7, 0x006CD028): both read 0.

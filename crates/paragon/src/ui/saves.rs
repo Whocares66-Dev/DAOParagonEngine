@@ -359,9 +359,6 @@ fn hero_raw_name(world: &ScriptWorld) -> String {
 pub enum Choose {
     /// The one chosen before stays (`RefreshHeroesMessage` 0x006D0890).
     Keep,
-    /// `SaveLoadProxy::ChooseHero` (0x006CBF10), as setting the mode does (0x006D1A50): the list's first hero where there is
-    /// one, then the party's hero over it where there is a game.
-    Hero,
     /// `SaveLoadProxy::ResetForPregame` (0x006D0720), as the start menu coming up does (`GameModePregame::Enter` 0x0064CB50):
     /// the choice emptied, then the list's first hero where there is one ([`paragon_core::views::SaveView::reset_for_pregame`]).
     ResetForPregame,
@@ -380,19 +377,36 @@ pub fn refresh(
     t.saves.heroes = heroes(install, talks, None); // RefreshHeroes(0), CALL 0x006D074B in ResetForPregame
     match choose {
         Choose::Keep => {}
-        Choose::Hero => {
-            // `SaveLoadProxy::ChooseHero` (0x006CBF10): the list's first hero where there is one (0x006CBF35; an empty list
-            // leaves the one chosen before), then the party's hero over it where the party and its hero object exist
-            // (0x006CBFD9, 0x006CBFF2).
-            let playing = t.front_end != 0 && world.0.get(world.0.hero()).is_some();
-            if playing {
-                t.saves.hero = hero_name(world);
-            } else if let Some(first) = t.saves.heroes.first().map(|h| h.folder.clone()) {
-                t.saves.hero = first;
-            }
-        }
         Choose::ResetForPregame => t.saves.reset_for_pregame(), // 0x006D077C
     }
+    refresh_saves(&mut t, world, install, talks);
+}
+
+/// `SaveLoadProxy::ChooseHeroAndRefreshSaves` (0x006D15D0): `ChooseHero` (0x006CBF10) then `RefreshSaves` (0x006D1160), on
+/// the hero list as it was last made: the list is not made again (no `RefreshHeroes`), so the first hero is the one the
+/// last refresh listed. SetMode (0x006D1A8A, 0x006D1A91), `LoadGameMessage` (0x006D1E60) and `GameModeDead::Enter`
+/// (0x0076E239) take this way.
+pub fn choose_hero_and_refresh_saves(
+    tree: &crate::ui::gui::SharedTree,
+    world: &ScriptWorld,
+    install: &daolib_sys::Index,
+    talks: &Talks,
+) {
+    let mut t = tree.0.lock().unwrap();
+    // The party and its hero object exist (0x006CBFD9, 0x006CBFF2): its folder name is chosen over the list's first.
+    let playing = t.front_end != 0 && world.0.get(world.0.hero()).is_some();
+    t.saves.choose_hero(playing.then(|| hero_name(world))); // ChooseHero 0x006CBF10
+    refresh_saves(&mut t, world, install, talks);
+}
+
+/// `SaveLoadProxy::RefreshSaves` (0x006D1160) on the tree: the chosen hero's saves listed again, the New Save entry's class
+/// the party hero's.
+fn refresh_saves(
+    t: &mut paragon_core::gui_tree::Tree,
+    world: &ScriptWorld,
+    install: &daolib_sys::Index,
+    talks: &Talks,
+) {
     let class_id = t
         .members
         .iter()
@@ -501,7 +515,9 @@ pub fn message(
             tree.0.lock().unwrap().saves.mode = mode;
             // SetMode: modes 1 and 2 choose the hero and list again, mode 0 empties the list, another does nothing.
             match paragon_core::panels::saves::mode_effect(mode) {
-                paragon_core::panels::saves::ModeEffect::Refresh => refresh(tree, world, install, talks, Choose::Hero),
+                paragon_core::panels::saves::ModeEffect::Refresh => {
+                    choose_hero_and_refresh_saves(tree, world, install, talks)
+                }
                 paragon_core::panels::saves::ModeEffect::Clear => tree.0.lock().unwrap().saves.clear_saves(),
                 paragon_core::panels::saves::ModeEffect::Nothing => {}
             }
@@ -528,7 +544,7 @@ pub fn message(
             let ask = paragon_core::screens::load_game_message(&world.0, mode, slot, kind);
             job.click |= ask.click;
             if ask.choose_hero {
-                refresh(tree, world, install, talks, Choose::Hero);
+                choose_hero_and_refresh_saves(tree, world, install, talks);
             }
             match ask.ask {
                 paragon_core::screens::LoadGameAsk::Nothing => return true,
