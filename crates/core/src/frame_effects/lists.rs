@@ -1928,6 +1928,42 @@ mod tests {
         );
     }
 
+    /// QueueFBEffectRequest 0x00457AA0 appends each request at the queue's back (0x00457B0C), and the queue is taken from
+    /// the back: E's requirements A, B, C, all of one layer, are added C, B, A, then E, leaving E, B, C, A.
+    #[test]
+    fn queue_fb_effect_request_0x00457aa0_appends_so_the_last_written_loads_first() {
+        let mut effects = Effects::default();
+        put_requiring(&mut effects, "e", 5, &["a", "b", "c"]);
+        for id in ["a", "b", "c"] {
+            put_requiring(&mut effects, id, 5, &[]);
+        }
+        effects.load_named_by_material("e");
+        assert_eq!(first_ids(&effects), ["e", "b", "c", "a"]);
+    }
+
+    /// A request only names its effect (0x00455C70); one no file gives adds nothing when processed, and the effect that
+    /// queued it is still added with its other requirements.
+    #[test]
+    fn queue_fb_effect_request_0x00457aa0_a_request_no_file_gives_adds_nothing() {
+        let mut effects = Effects::default();
+        put_requiring(&mut effects, "e", 2, &["missing", "x"]);
+        put_requiring(&mut effects, "x", 1, &[]);
+        effects.load_named_by_material("e");
+        assert_eq!(first_ids(&effects), ["x", "e"]);
+    }
+
+    /// The request carries its owner (+0x0, 0x00455C70): an area effect's requirement goes to the first list, and the
+    /// area effect's requirements name it there.
+    #[test]
+    fn queue_fb_effect_request_0x00457aa0_links_the_owner_to_its_requirement() {
+        let mut effects = Effects::default();
+        put_requiring(&mut effects, "owner", 3, &["required"]);
+        put_requiring(&mut effects, "required", 1, &[]);
+        effects.set_area([("owner", &[][..])], None);
+        assert_eq!(first_ids(&effects), ["required"]);
+        assert_eq!(effects.requirements((List::Area, 0)), [(List::First, 0)]);
+    }
+
     /// A host counting the files it is asked for, none of which gives an effect.
     #[derive(Default)]
     struct Counting {
