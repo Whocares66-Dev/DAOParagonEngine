@@ -3602,6 +3602,45 @@ mod tests {
         assert_eq!(left(&w, c, 11, ""), 1.0);
     }
 
+    /// `CCCreatureStats::TickCooldowns` 0x0071CA75-0x0071CA7F: the seconds given are passed on to the creature's manager as
+    /// they are, each entry losing exactly those.
+    #[test]
+    fn tick_cooldowns_0x0071ca70_ticks_by_exactly_the_seconds_given() {
+        let mut w = World::default();
+        let c = cooling_creature(&mut w, 4.0);
+        tick_frame(&mut w, c, 0.25);
+        assert_eq!(left(&w, c, 10, ""), 3.75);
+        tick_frame(&mut w, c, 1.5);
+        assert_eq!(left(&w, c, 10, ""), 2.25);
+    }
+
+    /// `CCCreatureStats::TickCooldowns` 0x0071CA7A: the manager ticked is this creature's own; another creature's cooldowns,
+    /// its update not run this frame, keep their remaining time.
+    #[test]
+    fn tick_cooldowns_0x0071ca70_ticks_only_the_creatures_own_manager() {
+        let mut w = World::default();
+        let c = cooling_creature(&mut w, 4.0);
+        let d = creature(&mut w);
+        w.get_mut(d).unwrap().abilities.add_ability(10);
+        crate::combat::set_cooldown(&mut w, d, 10, "", 4.0);
+        w.now += 1.0;
+        w.slice.set_client_pass([(c, Some(1.0)), (d, None)]);
+        super::tick_cooldowns(&mut w, 1.0);
+        assert_eq!(left(&w, c, 10, ""), 3.0);
+        assert_eq!(left(&w, d, 10, ""), 4.0);
+    }
+
+    /// `CCCreatureStats::Cooldowns` 0x0071CA24-0x0071CA53 through `TickCooldowns` 0x0071CA70: a creature with no manager yet
+    /// gets an empty one, so the tick changes nothing and it still has no cooldowns.
+    #[test]
+    fn tick_cooldowns_0x0071ca70_leaves_a_creature_without_cooldowns_without_any() {
+        let mut w = World::default();
+        let c = creature(&mut w);
+        tick_frame(&mut w, c, 1.0);
+        assert!(w.get(c).unwrap().creature.cooldowns.is_empty());
+        assert_eq!(left(&w, c, 10, ""), 0.0);
+    }
+
     /// `LoadHeroicDefinitions` 0x007966D0: a heroic row takes its Type and EngineLink (0x007967C2), and table 0x10E's party rows are
     /// read only once a hero is set up (0x00796811).
     #[test]
