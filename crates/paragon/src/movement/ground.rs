@@ -958,13 +958,8 @@ impl Ground {
             return true;
         };
         let passes = paragon_core::line_of_sight_passes(hit.bits0 & 0x4 != 0, self.owner_of(&hit), ignore);
-        let [x, y, z] = hit.point;
-        let [ex, ey, ez] = end;
-        paragon_core::line_of_sight_raised(
-            passes,
-            paragon_core::math::Vec3::new(x, y, z),
-            paragon_core::math::Vec3::new(ex, ey, ez),
-        )
+        let point = paragon_core::math::Vec3::from_array;
+        paragon_core::line_of_sight_raised(passes, point(hit.point), point(end))
     }
 
     /// Whether one creature sees another (0x0067C530): the ray between their eyes, each

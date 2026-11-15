@@ -1419,7 +1419,8 @@ pub const RAISED_END_REACH: f64 = 0.1;
 /// `CCArea::LineOfSightRaised` (0x0067C610): the sight `CCArea::LineOfSight` (0x0067C3F0) answers along the raised ray
 /// (`passes`), or seen anyway where the point that ray hit (`hit`) is strictly within [`RAISED_END_REACH`] of `end`, the
 /// unraised end (the distance stored as a float at 0x0067C6C4 and compared with the double; a NaN is not within, the `JP`
-/// at 0x0067C6D7). The result is the two ORed (0x0067C6DE, 0x0067C6EB).
+/// at 0x0067C6D7). The result is the two ORed (0x0067C6DE, 0x0067C6EB). `CCArea::LineOfSight` writes the hit only where it
+/// blocks (0x0067C4DD); the zero the point starts as (0x0067C619) is measured only where `passes` already decides.
 pub fn line_of_sight_raised(passes: bool, hit: Vec3, end: Vec3) -> bool {
     f64::from(hit.distance(end)) < RAISED_END_REACH || passes
 }
@@ -6834,6 +6835,24 @@ mod sight_tests {
             line_of_sight_raised(false, Vec3::new(1.05, 2.05, 3.05), end),
             "√0.0075 ≈ 0.087"
         );
+        let short = f32::from_bits((RAISED_END_REACH as f32).to_bits() - 1);
+        assert!(
+            line_of_sight_raised(false, Vec3::new(short, 0.0, 0.0), Vec3::ZERO),
+            "the float next below the reach"
+        );
+    }
+
+    /// The blocking answer of `CCArea::LineOfSight` (0x0067C3F0) is what the near-end test overrides (BL at 0x0067C6A1):
+    /// a door far from the end blocks unless it is the object ignored, and a door at the end is seen through either way.
+    #[test]
+    fn line_of_sight_raised_0x0067c610_overrides_only_a_block_of_line_of_sight() {
+        let end = Vec3::new(4.0, 0.0, 0.0);
+        let far = Vec3::new(2.0, 0.0, 1.8);
+        let door = Some((7, true));
+        assert!(!line_of_sight_raised(line_of_sight_passes(true, door, 9), far, end));
+        assert!(line_of_sight_raised(line_of_sight_passes(true, door, 7), far, end));
+        assert!(line_of_sight_raised(line_of_sight_passes(true, door, 9), end, end));
+        assert!(!line_of_sight_raised(line_of_sight_passes(false, None, 9), far, end));
     }
 
     /// The `JP` to 0x0067C6E8 for equal or greater: a blocking hit at `RAISED_END_REACH` or farther from the end blocks.
