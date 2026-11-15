@@ -4488,6 +4488,130 @@ mod tests {
         assert!(out);
     }
 
+    /// Fixture for `Actor::SetVisible` (0x007D4220): a world with one creature, and an actor's record mapped to it (when
+    /// `mapped`) with a model (when `model`), out of the scene as `out`.
+    fn visible_fixture(mapped: bool, model: bool, out: bool) -> (paragon_core::World, u32, Acted) {
+        let mut world = paragon_core::World::default();
+        let creature = world.add(paragon_core::ObjectType::Creature, "c", "c", 0, Vec3::ZERO.core());
+        let acted = Acted {
+            object: mapped.then_some(creature),
+            entity: model.then(|| bevy::prelude::World::new().spawn_empty().id()),
+            out_of_scene: out,
+            ..Default::default()
+        };
+        (world, creature, acted)
+    }
+
+    /// Fixture: a cut's actors, the first with id 1, the second with id 2 and `crust_parent`.
+    fn visible_actors(crust_parent: Option<i32>) -> Vec<CutsceneActor> {
+        vec![
+            CutsceneActor {
+                id: 1,
+                ..Default::default()
+            },
+            CutsceneActor {
+                id: 2,
+                crust_parent,
+                ..Default::default()
+            },
+        ]
+    }
+
+    /// `Actor::SetVisible` (0x007D4220): a crust parent's show takes the first branch too (0x007D42D1 to 0x007D4322): only
+    /// its model's flag, so a creature out of the scene stays out and its effects are not run.
+    #[test]
+    fn set_visible_0x007d4220_a_crust_parents_show_runs_no_effects() {
+        let (mut world, _, mut acted) = visible_fixture(true, true, true);
+        set_visible(&mut world, &visible_actors(Some(1)), 0, &mut acted, true);
+        assert!(world.effects_requests.is_empty());
+        assert!(acted.out_of_scene, "the scene's list is not touched");
+    }
+
+    /// `Actor::SetVisible` (0x007D4220): a model already in the scene's list asked to show, or already out of it asked to
+    /// hide, is left alone (the Contains test at 0x007D4358, the returns at 0x007D4368 and 0x007D4374).
+    #[test]
+    fn set_visible_0x007d4220_membership_as_asked_changes_nothing() {
+        for (out, visible) in [(false, true), (true, false)] {
+            let (mut world, _, mut acted) = visible_fixture(true, true, out);
+            set_visible(&mut world, &visible_actors(None), 0, &mut acted, visible);
+            assert!(world.effects_requests.is_empty(), "out {out}, visible {visible}");
+            assert_eq!(acted.out_of_scene, out);
+        }
+    }
+
+    /// `Actor::SetVisible` (0x007D4220): a mapped creature's model in the scene, hidden, is taken out (slot 8 at 0x007D43CC)
+    /// and the creature's effects are taken off (`SetEffectsActive(false)`, CALL at 0x007D43D6).
+    #[test]
+    fn set_visible_0x007d4220_a_hide_takes_the_creatures_effects_off() {
+        let (mut world, creature, mut acted) = visible_fixture(true, true, false);
+        set_visible(&mut world, &visible_actors(None), 0, &mut acted, false);
+        assert_eq!(
+            world.effects_requests,
+            [(creature, paragon_core::HolderEffects::Remove)]
+        );
+        assert!(acted.out_of_scene);
+    }
+
+    /// `Actor::SetVisible` (0x007D4220): a mapped creature's model out of the scene, shown, is put back (slot 4 at 0x007D43B0)
+    /// and the creature's effects are run (`SetEffectsActive(true)`, CALL at 0x007D43BA).
+    #[test]
+    fn set_visible_0x007d4220_a_show_runs_the_creatures_effects() {
+        let (mut world, creature, mut acted) = visible_fixture(true, true, true);
+        set_visible(&mut world, &visible_actors(None), 0, &mut acted, true);
+        assert_eq!(world.effects_requests, [(creature, paragon_core::HolderEffects::Apply)]);
+        assert!(!acted.out_of_scene);
+    }
+
+    /// `Actor::SetVisible` (0x007D4220): once hidden the model is out of the scene's list, so ChangeVisibility's next updates
+    /// asking the same (0x007D44C0, every live update) take the effects off only once; a show then runs them once.
+    #[test]
+    fn set_visible_0x007d4220_a_repeated_ask_is_a_no_op() {
+        let (mut world, creature, mut acted) = visible_fixture(true, true, false);
+        let actors = visible_actors(None);
+        for _ in 0..3 {
+            set_visible(&mut world, &actors, 0, &mut acted, false);
+        }
+        for _ in 0..3 {
+            set_visible(&mut world, &actors, 0, &mut acted, true);
+        }
+        use paragon_core::HolderEffects::{Apply, Remove};
+        assert_eq!(world.effects_requests, [(creature, Remove), (creature, Apply)]);
+    }
+
+    /// `Actor::SetVisible` (0x007D4220) through `CCCreature::SetEffectsActive` (0x006A0F10): the hide takes off the effects
+    /// of the creature's equipped items too, after the creature's own.
+    #[test]
+    fn set_visible_0x007d4220_a_hide_reaches_the_equipped_items() {
+        let (mut world, creature, mut acted) = visible_fixture(true, true, false);
+        let item = world.add(paragon_core::ObjectType::Item, "i", "i", 0, Vec3::ZERO.core());
+        world.get_mut(creature).unwrap().equipped.insert(3, item);
+        set_visible(&mut world, &visible_actors(None), 0, &mut acted, false);
+        use paragon_core::HolderEffects::Remove;
+        assert_eq!(world.effects_requests, [(creature, Remove), (item, Remove)]);
+    }
+
+    /// `Actor::SetVisible` (0x007D4220): an actor with no creature mapped (`GetMappedCreature` null, 0x007D4385) only has its
+    /// model added to or taken from the scene (0x007D43EF, 0x007D4401): no effects either way.
+    #[test]
+    fn set_visible_0x007d4220_no_creature_runs_no_effects() {
+        for visible in [false, true] {
+            let (mut world, _, mut acted) = visible_fixture(false, true, visible);
+            set_visible(&mut world, &visible_actors(None), 0, &mut acted, visible);
+            assert!(world.effects_requests.is_empty(), "visible {visible}");
+        }
+    }
+
+    /// `Actor::SetVisible` (0x007D4220): an actor with no model (`GetModelHandle` null, the leave at 0x007D4234) does nothing.
+    #[test]
+    fn set_visible_0x007d4220_no_model_does_nothing() {
+        for visible in [false, true] {
+            let (mut world, _, mut acted) = visible_fixture(true, false, visible);
+            set_visible(&mut world, &visible_actors(None), 0, &mut acted, visible);
+            assert!(world.effects_requests.is_empty(), "visible {visible}");
+            assert_eq!(acted.out_of_scene, visible);
+        }
+    }
+
     /// `Actor::Advance` (0x007DA1E0), `UpdateBetweenCategories` (0x007D8610) and `ActionHeadtracking::Update` (0x007D0D00): an
     /// actor with a look-at and a head tracking realigns with the offset at the cut's start (0x007D86E3, 0x007D86E9) and, with the
     /// action's RealignStart, at its first update (0x007D0D84); at the steps after, `Advance` has cleared the flags (0x007DA24E), so
