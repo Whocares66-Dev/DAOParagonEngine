@@ -5007,6 +5007,155 @@ mod tests {
         assert_eq!(rays, vec![(place, pivot)]);
     }
 
+    /// A scene whose spheres answer `sphere` (clear or not) and whose rays answer `ray`, recording what is asked.
+    struct Probe {
+        sphere: bool,
+        ray: bool,
+        spheres: std::cell::RefCell<Vec<(Vec3, f32, u32)>>,
+        rays: std::cell::RefCell<Vec<(Vec3, Vec3, u32)>>,
+    }
+    impl Probe {
+        fn new(sphere: bool, ray: bool) -> Self {
+            Probe {
+                sphere,
+                ray,
+                spheres: std::cell::RefCell::new(Vec::new()),
+                rays: std::cell::RefCell::new(Vec::new()),
+            }
+        }
+    }
+    impl Sweeps for Probe {
+        fn camera_sweep(&self, _: Vec3, _: Vec3, _: f32, _: u32) -> Option<Vec3> {
+            None
+        }
+        fn ray_clear(&self, from: Vec3, to: Vec3, mask: u32) -> bool {
+            self.rays.borrow_mut().push((from, to, mask));
+            self.ray
+        }
+        fn sphere_clear(&self, at: Vec3, radius: f32, mask: u32) -> bool {
+            self.spheres.borrow_mut().push((at, radius, mask));
+            self.sphere
+        }
+    }
+
+    /// `IsTacticalViewClear` (0x0076F38D): in a level of rooms (+0x9D) it answers clear before any test, narrow or wide.
+    #[test]
+    fn is_tactical_view_clear_0x0076f380_a_level_of_rooms_is_clear() {
+        let cam = Camera {
+            room_level: true,
+            ..tactical_zoom()
+        };
+        for wide in [false, true] {
+            let scene = Probe::new(false, false);
+            assert!(cam.tactical_view_clear(Some(&scene), wide), "wide {wide}");
+            assert!(scene.spheres.borrow().is_empty() && scene.rays.borrow().is_empty());
+        }
+    }
+
+    /// `IsTacticalViewClear` (0x0076F3AA, `GetOrbitPlace` 0x006C3270): the sphere is at the pivot plus the far radius at
+    /// the yaw and the far pitch, whatever the zoom and the mouse's pitch.
+    #[test]
+    fn is_tactical_view_clear_0x0076f380_tests_the_far_orbit_place() {
+        for zoom in [1.0, 0.0, -1.0] {
+            let cam = Camera {
+                zoom,
+                setting: zoom,
+                yaw: 0.7,
+                pitch: 0.3,
+                far_pitch: 1.1,
+                focus: Some(Vec3::new(2.0, -3.0, 1.0)),
+                ..Camera::default()
+            };
+            let scene = Probe::new(true, true);
+            cam.tactical_view_clear(Some(&scene), false);
+            let pivot = Vec3::new(2.0, -3.0, 1.0 + cam.get_pivot_offset());
+            let at = scene.spheres.borrow()[0].0;
+            assert!(
+                near(at, pivot + from_spherical(FAR_RADIUS, 0.7, 1.1)),
+                "zoom {zoom}: {at:?}"
+            );
+        }
+    }
+
+    /// `IsTacticalViewClear` with `wide` false: one sphere of 0.25 m under 0x1024 (`IsSphereClear` 0x006C28B0), the answer
+    /// its clearness, and no ray (0x0076F3D1).
+    #[test]
+    fn is_tactical_view_clear_0x0076f380_the_narrow_test_is_the_small_sphere_alone() {
+        for sphere in [true, false] {
+            let scene = Probe::new(sphere, false);
+            assert_eq!(tactical_zoom().tactical_view_clear(Some(&scene), false), sphere);
+            let spheres = scene.spheres.borrow();
+            assert_eq!(spheres.len(), 1);
+            assert_eq!((spheres[0].1, spheres[0].2), (PULL_RADIUS, PULL_MASK));
+            assert!(scene.rays.borrow().is_empty());
+        }
+        assert_eq!((PULL_RADIUS, PULL_MASK), (0.25, 0x1024));
+    }
+
+    /// `IsSphereClear` (0x006C28DB..0x006C28E7) with `wide`: the radius is s_wideRadiusScale (10) times 0.25, the mask
+    /// still 0x1024.
+    #[test]
+    fn is_tactical_view_clear_0x0076f380_the_wide_sphere_is_ten_times_as_big() {
+        let scene = Probe::new(true, true);
+        tactical_zoom().tactical_view_clear(Some(&scene), true);
+        let spheres = scene.spheres.borrow();
+        assert_eq!((spheres[0].1, spheres[0].2), (WIDE_SCALE * PULL_RADIUS, PULL_MASK));
+        assert_eq!(WIDE_SCALE * PULL_RADIUS, 2.5);
+    }
+
+    /// `IsTacticalViewClear` (0x0076F3C2): a sphere that meets something is not clear, and the wide ray is not cast.
+    #[test]
+    fn is_tactical_view_clear_0x0076f380_a_met_sphere_casts_no_ray() {
+        let scene = Probe::new(false, true);
+        assert!(!tactical_zoom().tactical_view_clear(Some(&scene), true));
+        assert!(scene.rays.borrow().is_empty());
+    }
+
+    /// `IsTacticalViewClear` (0x0076F3D3..0x0076F40B): with the wide sphere clear, the ray from the place to the focus plus
+    /// the pivot offset under 0x20 decides.
+    #[test]
+    fn is_tactical_view_clear_0x0076f380_the_wide_test_needs_the_ray_clear() {
+        let cam = Camera {
+            focus: Some(Vec3::new(4.0, 1.0, 2.0)),
+            ..tactical_zoom()
+        };
+        let pivot = Vec3::new(4.0, 1.0, 2.0 + cam.get_pivot_offset());
+        for ray in [true, false] {
+            let scene = Probe::new(true, ray);
+            assert_eq!(cam.tactical_view_clear(Some(&scene), true), ray);
+            let place = scene.spheres.borrow()[0].0;
+            assert_eq!(*scene.rays.borrow(), vec![(place, pivot, TACTICAL_RAY_MASK)]);
+        }
+        assert_eq!(TACTICAL_RAY_MASK, 0x20);
+    }
+
+    /// `IsSphereClear` (0x006C28CA): with no world it answers clear, narrow and wide.
+    #[test]
+    fn is_tactical_view_clear_0x0076f380_no_world_is_clear() {
+        for wide in [false, true] {
+            assert!(tactical_zoom().tactical_view_clear(None, wide), "wide {wide}");
+        }
+    }
+
+    /// `ReleaseBlockedTactical` (0x0076FBCC) asks the wide test: a clear sphere with the ray blocked keeps the view
+    /// blocked, and only both clear let it go.
+    #[test]
+    fn release_blocked_tactical_0x0076fbc0_asks_the_wide_test_with_its_ray() {
+        let blocked = || Camera {
+            view_blocked: true,
+            setting: CLOSE_VIEW_ZOOM,
+            ..tactical_zoom()
+        };
+        let mut cam = blocked();
+        cam.release_blocked_tactical(Some(&Probe::new(true, false)));
+        assert_eq!((cam.view_blocked, cam.setting), (true, CLOSE_VIEW_ZOOM));
+        let mut cam = blocked();
+        let scene = Probe::new(true, true);
+        cam.release_blocked_tactical(Some(&scene));
+        assert_eq!((cam.view_blocked, cam.setting), (false, -1.0));
+        assert_eq!(scene.spheres.borrow()[0].1, WIDE_SCALE * PULL_RADIUS);
+    }
+
     const NO_INPUT: ZoomInput = ZoomInput {
         notches: 0.0,
         sensitivity: 2.0,
