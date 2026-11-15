@@ -532,6 +532,70 @@ mod tests {
         assert!(run_again(&mut world, &mut scripts, &table).is_empty());
     }
 
+    /// Areas `a` and `b` of "list_one" and `c` of "list_two", the party in the new game's control.
+    fn two_lists() -> (World, [u32; 3]) {
+        let mut world = World::default();
+        let lists = ["list_one", "list_one", "list_two"];
+        let areas = lists.map(|list| {
+            let o = world.add(ObjectType::Area, list, list, 0, Vec3::ZERO);
+            world.get_mut(o).unwrap().list = list.into();
+            o
+        });
+        crate::party::join_new_game(&mut world);
+        (world, areas)
+    }
+
+    /// Enters `area` and brings its load to the area step: the names of the list scripts run there.
+    fn enter_and_step(world: &mut World, area: u32, scripts: &mut Scripted, table: &Table) -> Vec<String> {
+        world.enter(area);
+        world.list_scripts.preload_ran();
+        run_again(world, scripts, table).into_iter().map(|r| r.0).collect()
+    }
+
+    /// 0x006FBEB8: a new list's run flag (+0xDC) starts clear, so it runs its scripts after the list before ran its own.
+    #[test]
+    fn cs_area_list_0x006fbe50_a_new_list_starts_with_its_scripts_not_run() {
+        let (mut world, [a, _, c]) = two_lists();
+        let mut scripts = recording(&["s"]);
+        let table = table(&[(1, "any", "s")]);
+        assert_eq!(enter_and_step(&mut world, a, &mut scripts, &table), ["s"]);
+        assert_eq!(enter_and_step(&mut world, c, &mut scripts, &table), ["s"]);
+    }
+
+    /// 0x006FBEA7: a new list's step cursor (+0xC4) starts at 0, whatever the list before had reached.
+    #[test]
+    fn cs_area_list_0x006fbe50_a_new_list_starts_its_cursor_at_its_first_entry() {
+        let (mut world, [a, _, c]) = two_lists();
+        world.enter(a);
+        world.area_cursor = 3;
+        world.enter(c);
+        assert_eq!(world.area_cursor, 0);
+    }
+
+    /// 0x006FBEB3: a new list's script vector (+0xCC) starts empty: it runs only what is collected for it, none of the
+    /// list before's.
+    #[test]
+    fn cs_area_list_0x006fbe50_a_new_list_runs_none_of_the_previous_lists_scripts() {
+        let (mut world, [a, _, c]) = two_lists();
+        let mut scripts = recording(&["one", "two"]);
+        let table = table(&[(1, "list_one", "one"), (2, "list_two", "two")]);
+        assert_eq!(enter_and_step(&mut world, a, &mut scripts, &table), ["one"]);
+        assert_eq!(enter_and_step(&mut world, c, &mut scripts, &table), ["two"]);
+    }
+
+    /// `CCModule::CreateAreaList` (0x005FE170) makes a list only for a new one: another area of the same list keeps its
+    /// flag set and its cursor where it was.
+    #[test]
+    fn cs_area_list_0x006fbe50_another_area_of_the_same_list_makes_no_new_list() {
+        let (mut world, [a, b, _]) = two_lists();
+        let mut scripts = recording(&["s"]);
+        let table = table(&[(1, "any", "s")]);
+        assert_eq!(enter_and_step(&mut world, a, &mut scripts, &table), ["s"]);
+        world.area_cursor = 1;
+        assert!(enter_and_step(&mut world, b, &mut scripts, &table).is_empty());
+        assert_eq!(world.area_cursor, 1);
+    }
+
     /// A world of one list ("list_one", area `a`) and the shared stage (in a list of its own name), every area scripted
     /// with "area_script", the table's "any" row running `rec`; and a loader delivering an area's load events (40, 38,
     /// 39) and answering what ran.
