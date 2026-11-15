@@ -1841,6 +1841,132 @@ mod tests {
         assert_eq!(o.tag, "AOE_PRESSURE_PLATE_SQR_DWF");
     }
 
+    /// persistent.gda rows of `SetAreaEffectId`'s tests (0x007E4DA0), each row's every size cell given, whatever its
+    /// shape: 2 "R" 3 wide and 4 long; 3 "C" of radius 2; 4 "X"; 5 "c"; 6 "r". Each row's Label is "ROW_" and its number.
+    struct ShapeRows;
+
+    impl crate::world::game::Data for ShapeRows {
+        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+            None
+        }
+        fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
+            if table != TABLE_PERSISTENT || !(2..=6).contains(&row) {
+                return None;
+            }
+            match column {
+                "Width" => Some(3.0),
+                "Length" => Some(4.0),
+                "Radius" => Some(2.0),
+                _ => None,
+            }
+        }
+        fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
+            if table != TABLE_PERSISTENT {
+                return None;
+            }
+            let shape = match row {
+                2 => "R",
+                3 => "C",
+                4 => "X",
+                5 => "c",
+                6 => "r",
+                _ => return None,
+            };
+            match column {
+                "Shape" => Some(shape.into()),
+                "Label" => Some(format!("ROW_{row}")),
+                _ => None,
+            }
+        }
+    }
+
+    /// The area of effect `ApplyAreaOfEffect` makes in a new area from an effect of persistent.gda row `row` of
+    /// [`ShapeRows`]: (world, its id).
+    fn shaped_by_row(row: i32) -> (World, u32) {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let mut e = aoe_effect(row);
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&ShapeRows);
+        assert_eq!(f.apply_area_of_effect(area, &mut e, true), 0);
+        let id = e.objects[0];
+        (w, id)
+    }
+
+    fn aoe_of(w: &World, id: u32) -> &AoeData {
+        w.get(id).unwrap().aoe.as_ref().unwrap()
+    }
+
+    /// The row it is given is kept as its row (+0x4CC, 0x007E4DE5).
+    #[test]
+    fn set_area_effect_id_0x007e4da0_keeps_the_row() {
+        let (w, id) = shaped_by_row(3);
+        assert_eq!(aoe_of(&w, id).row, 3);
+    }
+
+    /// Shape "C": a sphere ('S') of the row's Radius; SetShape's 'S' branch writes no width or length.
+    #[test]
+    fn set_area_effect_id_0x007e4da0_c_is_a_sphere_of_the_rows_radius() {
+        let (w, id) = shaped_by_row(3);
+        let a = aoe_of(&w, id);
+        assert_eq!((a.shape, a.radius, a.width, a.length), (b'S', 2.0, 0.0, 0.0));
+    }
+
+    /// Shape "R": a rectangle ('R'), Width as its width (+0x46C) and Length as its length (+0x470), not swapped; its
+    /// radius the half diagonal, sqrt(1.5² + 2²) = 2.5, not the row's Radius.
+    #[test]
+    fn set_area_effect_id_0x007e4da0_r_is_a_rectangle_of_the_rows_width_and_length() {
+        let (w, id) = shaped_by_row(2);
+        let a = aoe_of(&w, id);
+        assert_eq!((a.shape, a.width, a.length, a.radius), (b'R', 3.0, 4.0, 2.5));
+    }
+
+    /// Any other Shape: SetShape is not called, the constructor's no shape and sizes 0 kept; a point at its very
+    /// centre is not inside.
+    #[test]
+    fn set_area_effect_id_0x007e4da0_another_shape_is_none() {
+        let (w, id) = shaped_by_row(4);
+        let a = aoe_of(&w, id);
+        assert_eq!((a.shape, a.radius, a.width, a.length), (0, 0.0, 0.0, 0.0));
+        let centre = w.get(id).unwrap().position;
+        assert!(!a.contains(centre, centre));
+    }
+
+    /// The Shape compare is case-sensitive: "c" and "r" are neither shape.
+    #[test]
+    fn set_area_effect_id_0x007e4da0_shape_compare_is_case_sensitive() {
+        for row in [5, 6] {
+            let (w, id) = shaped_by_row(row);
+            let a = aoe_of(&w, id);
+            assert_eq!((a.shape, a.radius, a.width, a.length), (0, 0.0, 0.0, 0.0), "row {row}");
+        }
+    }
+
+    /// Its tag the row's Label, with a shape and without one.
+    #[test]
+    fn set_area_effect_id_0x007e4da0_tags_it_with_the_rows_label() {
+        for row in [2, 3, 4] {
+            let (w, id) = shaped_by_row(row);
+            assert_eq!(w.get(id).unwrap().tag, format!("ROW_{row}"));
+        }
+    }
+
+    /// Listed in the module's tag index under its Label (0x00602650), inserted before an object already there with
+    /// that tag: found first by it.
+    #[test]
+    fn set_area_effect_id_0x007e4da0_lists_it_in_the_tag_index_under_its_label() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let older = w.add(ObjectType::Placeable, "ROW_2", "p", area, Vec3::ZERO);
+        let mut e = aoe_effect(2);
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&ShapeRows);
+        assert_eq!(f.apply_area_of_effect(area, &mut e, true), 0);
+        let id = e.objects[0];
+        assert_eq!(w.tagged("ROW_2"), vec![id, older]);
+        assert_eq!(w.by_tag("ROW_2", 0), Some(id));
+    }
+
     /// +0x4D4 the effect's ability (+0x44), +0x49C its id (+0x20).
     #[test]
     fn apply_area_of_effect_0x007a0230_keeps_the_effects_ability_and_id() {
