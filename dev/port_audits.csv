@@ -637,6 +637,8 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x006952C0,CCObject::RestoreLodState,cannot,False,,b4-1114-120952-2456,0.0,0.0
 0x00695300,CCObject::ForScript_IsDead,changed,False,,b9-1114-154942-32464,0.38,1.1
 0x00695320,CCObject::PersonalSpaces,changed,True,False,b3-1114-113533-26000,2.01,3.6
+0x00695390,CCObject::IsAnimationLooping,same,False,,b2-1114-172348-32464,3.11,7.4
+0x006953C0,CCObject::IsNotDeathblowing,changed,True,,b2-1114-172348-32464,0.86,2.1
 0x006953D0,CCObject::GetInteractionRadius,changed,True,True,b2-1114-103741-26000,0.59,1.9
 0x006953E0,EffectMatcher::InvalidWordIs,changed,True,True,b1-1114-113204-26000,1.25,2.6
 0x00695400,EffectMatcher::DurationTypeIs,changed,True,True,b1-1114-113204-26000,0.73,1.6
@@ -652,6 +654,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00695C20,CCObject::SetVisibilityImmediate,changed,True,,b4-1114-154555-32464,1.8,3.6
 0x00695D10,CCObject::SetRoom,changed,False,,b3-1114-153924-32464,0.85,2.1
 0x00695E00,CCObject::SetModelLodLevel,changed,True,,b4-1114-154555-32464,2.41,4.0
+0x00695F20,CCObject::QueueExecuteEffect,changed,False,,b2-1114-172348-32464,0.74,2.2
 0x00695FE0,CCObject::ApplyCameraShake,cannot,False,,b5-1114-120839-2456,0.0,0.0
 0x00696060,CCCreature::SkipToStateLoop,changed,True,True,b5-1114-091713-38240,0.94,2.7
 0x006964D0,CCObject::ReplayEffectAnimation,changed,False,,b11-1114-172223-32464,0.62,1.7
@@ -681,6 +684,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00699EB0,CCObject::SetFacingAngle,changed,False,,b7-1114-141136-32464,0.44,0.9
 0x00699FA0,CCObject::IsActive,failed,False,True,b6-1114-115233-26000,1.23,1.5
 0x00699FD0,CCObject::ForScript_SetPlot,changed,True,True,b4-1114-114510-26000,0.94,1.9
+0x0069A000,CCObject::GetAnimation,same,False,,b2-1114-172348-32464,0.27,1.1
 0x0069A0D0,Stub::GetDword_0xE8,changed,True,True,b3-1112-215101-10424,1.12,2.5
 0x0069A130,CCObject::RunEventScript`adjustor{112}',changed,False,,b10-1114-163351-32464,0.28,0.9
 0x0069A140,CCObject::~CCObject,changed,False,,b7-1114-150831-32464,0.96,2.4
@@ -788,6 +792,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x006A4440,CCItem::IsDroppableByte,changed,True,True,b4-1114-114510-26000,0.72,2.0
 0x006A4500,CCPlaceable::IsInventoryEmpty,changed,True,True,b2-1114-103741-26000,0.74,2.1
 0x006A4EA0,CCCreature::GetStrikePoint,changed,False,,b8-1114-155006-32464,0.41,1.2
+0x006A51C0,CCCreature::GetSyncTreeName,same,False,,b2-1114-172348-32464,3.01,4.7
 0x006A53D0,CCCreature::ClearByte_0x250,changed,False,True,b5-1114-091713-38240,0.84,3.0
 0x006A53E0,CCCreature::UpdateAILevel,changed,True,,b4-1114-170858-32464,1.99,4.4
 0x006A5510,CCCreature::UpdateVegetationSound,changed,True,,b2-1114-142049-32464,1.99,4.8
@@ -886,6 +891,8 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x006BF710,CCCreature::ApplySpawnDead,changed,True,,b6-1114-171342-32464,3.52,6.2
 0x006BF8A0,CCCreature::GetKillerDeathAnimation,changed,False,True,b5-1114-101342-26000,1.15,2.8
 0x006C04C0,CCCreature::OnModelLoaded,changed,True,False,b3-1112-180823-48028,10.57,20.3
+0x006C16E0,CCCreature::OnItemEquipped,changed,True,,b5-1114-170700-32464,7.91,14.3
+0x006C19F0,CCCreature::OnItemUnequipped,changed,True,,b5-1114-170700-32464,4.86,7.8
 0x006C2390,CameraRig::StartShake,changed,False,True,b1-1112-195647-49168,4.8,5.0
 0x006C23F0,CameraRigBehaviour::CameraRigBehaviour,changed,True,True,b3-1112-175739-48028,1.03,4.0
 0x006C29F0,CameraRig::HasBehaviour,changed,False,True,b3-1112-175739-48028,0.54,2.0
@@ -1112,9 +1119,11 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0074FBD0,CCPlaceable::ForScript_SetTrapDetected,changed,True,,b1-1114-125237-26884,1.84,4.3
 0x00751410,CCPlaceable::OnAnimEventProjectileLoad,changed,True,False,b2-1112-231527-10424,5.82,11.7
 0x00751FB0,CCPlaceable::OnModelReady,changed,True,,b7-1114-164754-32464,4.98,10.4
+0x00752C80,CCItem::GetShowMaterial,changed,False,,b5-1114-170700-32464,3.92,3.1
 0x00752E90,CCItem::InitDefaults,changed,False,,b6-1114-160014-32464,0.53,1.6
 0x007532A0,CCItem::GetPiercingType,changed,True,,b8-1114-161014-32464,1.58,3.4
 0x00753710,CCItem::ReadEntryFields,same,False,True,b3-1112-215101-10424,0.99,2.2
+0x00755820,CCItem::LoadTemplate,changed,True,,b5-1114-170700-32464,3.04,4.8
 0x00755F60,CCItem::~CCItem,changed,True,,b7-1114-164754-32464,2.19,4.2
 0x007572D0,CCItem::ReadFields,changed,True,False,b2-1112-221055-10424,7.34,16.9
 0x0075CE00,PlotManager::WriteToSave,changed,False,,b7-1114-164754-32464,0.61,1.6
@@ -1127,6 +1136,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00760980,PartyFollow::ShouldMove,changed,False,,b8-1114-142044-32464,1.23,3.0
 0x00760C60,PartyFollow::ResetCatchUp,changed,True,True,b3-1112-220545-10424,1.52,4.6
 0x00760DC0,PartyFollow::Update,changed,True,,b8-1114-142044-32464,5.88,10.3
+0x007611A0,ItemLocation::CanAddChecked,changed,False,,b5-1114-170700-32464,0.59,2.0
 0x007617F0,ItemMove::ItemMove,changed,False,,b2-1114-170728-32464,0.52,1.6
 0x00761D10,ItemLocation::SaveItemList,changed,False,,b3-1114-144947-32464,1.49,1.6
 0x00762100,ScriptBackend::ForScript_RemoveItem,changed,True,True,b2-1112-143457-41864,2.32,6.9
@@ -1183,6 +1193,11 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0079FE90,EffectsManager::RaiseApplyEffect,changed,False,,b10-1114-165224-32464,0.81,1.8
 0x007A00A0,EffectsManager::ApplyVisualEffect,changed,False,,b10-1114-165224-32464,0.49,1.4
 0x007A0150,EffectsManager::RemoveVisualEffect,changed,True,,b10-1114-165224-32464,6.5,11.3
+0x007A0200,EffectsManager::RemoveVisualEffect,changed,True,,b10-1114-171815-32464,1.35,2.2
+0x007A0750,SEffectsHolder::StopAllEffectVisuals,changed,True,,b10-1114-171815-32464,3.29,5.5
+0x007A0840,EffectsManager::RaiseRemoveEffect,changed,True,,b10-1114-171815-32464,1.47,3.6
+0x007A08E0,EffectsManager::RemoveEffect,same,False,,b10-1114-171815-32464,3.69,7.3
+0x007A0A90,EffectsManager::EndEffect,same,False,,b10-1114-171815-32464,2.46,4.7
 0x007A0DC0,EffectsHolder::RemoveSyncEffects,changed,True,True,b4-1114-105008-26000,2.71,4.0
 0x007A1410,EffectsManager::RemoveDeathEffectHandler,changed,True,True,b3-1112-193415-21452,3.17,6.0
 0x007A1500,EffectsManager::Update,same,False,,b6-1114-161551-32464,3.4,6.2

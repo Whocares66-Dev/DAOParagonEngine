@@ -5307,6 +5307,10 @@ fn remove_visual_effect_0x007a0150_leaves_an_effect_with_no_visual_made() {
     super::apply::remove_visual_effect(&mut world, c, SECOND_ID);
     super::apply::remove_visual_effect(&mut world, c, SECOND_ID);
     assert_eq!(world.pictures.stops, [(c, SECOND_ID, false)]);
+    // Neither path takes an effect off the list or writes its invalid word (+0x48).
+    let effects = &world.get(c).unwrap().effects;
+    assert_eq!(effects.len(), 2);
+    assert!(effects.iter().all(|e| !e.invalid));
 }
 
 /// `RemoveAllEffects` (0x007A1710) sets the keep byte (+5, 0x007A171F) round its walk, so the type-4 handler's removal is immediate
