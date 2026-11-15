@@ -2351,6 +2351,119 @@ mod tests {
         assert_eq!(get(&rows, o, TOTAL_PROPERTY, CURRENT), -4.0);
     }
 
+    /// Fixture: a creature of `depletable_world` with `TOTAL_PROPERTY`'s base at 20 (total 20, Max 100), and its rows.
+    fn current_of_twenty_world() -> (Rows, World, u32) {
+        let (rows, mut w, c) = depletable_world(TOTAL_PROPERTY, 0.0, 100.0);
+        set(&rows, w.get_mut(c).unwrap(), TOTAL_PROPERTY, BASE, 20.0);
+        (rows, w, c)
+    }
+
+    /// `CreaturePropertyDepletable::SetCurrent` (0x0079C8D0): a value between the minimum and the total is stored as given
+    /// (FSTP +0x5C at 0x0079C8F4).
+    #[test]
+    fn set_current_0x0079c8d0_stores_a_value_within_the_range() {
+        let (rows, mut w, c) = current_of_twenty_world();
+        let o = w.get_mut(c).unwrap();
+        for value in [0.0, 7.5, 20.0] {
+            set(&rows, o, TOTAL_PROPERTY, CURRENT, value);
+            assert_eq!(get(&rows, o, TOTAL_PROPERTY, CURRENT), value);
+        }
+    }
+
+    /// `CreaturePropertyDepletable::SetCurrent` (0x0079C8D0): `Math::Clamp` (0x0079C2D0) with the total (slot +0xC) as its
+    /// Max: a value above it is stored as the total.
+    #[test]
+    fn set_current_0x0079c8d0_holds_the_value_at_the_total() {
+        let (rows, mut w, c) = current_of_twenty_world();
+        let o = w.get_mut(c).unwrap();
+        set(&rows, o, TOTAL_PROPERTY, CURRENT, 35.0);
+        assert_eq!(get(&rows, o, TOTAL_PROPERTY, CURRENT), 20.0);
+    }
+
+    /// `CreaturePropertyDepletable::SetCurrent` (0x0079C8D0): +0x78 (0 for a mortal) is the clamp's Min, so a negative
+    /// value is stored as 0.
+    #[test]
+    fn set_current_0x0079c8d0_holds_the_value_at_the_minimum() {
+        let (rows, mut w, c) = current_of_twenty_world();
+        let o = w.get_mut(c).unwrap();
+        set(&rows, o, TOTAL_PROPERTY, CURRENT, -8.0);
+        assert_eq!(get(&rows, o, TOTAL_PROPERTY, CURRENT), 0.0);
+    }
+
+    /// `CreaturePropertyDepletable::SetCurrent` (0x0079C8D0) on an immortal's health: `Engine_SetImmortal` (0x006AD130) makes
+    /// +0x78 1, so a value of 0 or less is stored as 1; a mortal's 0 stays 0.
+    #[test]
+    fn set_current_0x0079c8d0_holds_an_immortals_health_at_one() {
+        let health = crate::combat::HEALTH;
+        let (rows, mut w, c) = depletable_world(health, 0.0, 100.0);
+        let o = w.get_mut(c).unwrap();
+        set(&rows, o, health, BASE, 50.0);
+        set(&rows, o, health, CURRENT, 0.0);
+        assert_eq!(get(&rows, o, health, CURRENT), 0.0);
+        o.state.insert(crate::world::creature::HEALTH_MINIMUM, 1);
+        for value in [0.0, -30.0] {
+            set(&rows, o, health, CURRENT, value);
+            assert_eq!(get(&rows, o, health, CURRENT), 1.0, "value {value}");
+        }
+    }
+
+    /// `Math::Clamp` (0x0079C2D0) with the total under the minimum answers the total (the Max): an immortal's health of total
+    /// 0 takes 0, not 1, and a total of -4 (row Min -10) takes -4, not 0.
+    #[test]
+    fn set_current_0x0079c8d0_takes_a_total_below_the_minimum() {
+        let health = crate::combat::HEALTH;
+        let (rows, mut w, c) = depletable_world(health, 0.0, 100.0);
+        let o = w.get_mut(c).unwrap();
+        o.state.insert(crate::world::creature::HEALTH_MINIMUM, 1);
+        set(&rows, o, health, BASE, 0.0);
+        set(&rows, o, health, CURRENT, 5.0);
+        assert_eq!(get(&rows, o, health, CURRENT), 0.0);
+        let (rows, mut w, c) = depletable_world(TOTAL_PROPERTY, -10.0, 100.0);
+        let o = w.get_mut(c).unwrap();
+        set(&rows, o, TOTAL_PROPERTY, BASE, -4.0);
+        set(&rows, o, TOTAL_PROPERTY, CURRENT, 3.0);
+        assert_eq!(get(&rows, o, TOTAL_PROPERTY, CURRENT), -4.0);
+    }
+
+    /// `Math::Clamp` (0x0079C2D0) on a NaN value: the unordered compare with the Min takes the Min (JP at 0x0079C2DF), which
+    /// is below the total, so the current is the minimum +0x78.
+    #[test]
+    fn set_current_0x0079c8d0_stores_the_minimum_for_a_nan() {
+        let (rows, mut w, c) = current_of_twenty_world();
+        let o = w.get_mut(c).unwrap();
+        set(&rows, o, TOTAL_PROPERTY, CURRENT, f32::NAN);
+        assert_eq!(get(&rows, o, TOTAL_PROPERTY, CURRENT), 0.0);
+    }
+
+    /// `CreaturePropertyDepletable::SetCurrent` (0x0079C8D0) caps the value at the whole `GetTotal` (0x0079C760): base 20
+    /// plus modifier 5 plus `Formula_Health`'s share of CON 14, (14 - 10) * 5 = 20, so 45; past the row's Max of 40, 40.
+    #[test]
+    fn set_current_0x0079c8d0_caps_at_the_total_with_modifier_and_share() {
+        let health = crate::combat::HEALTH;
+        for (max, current) in [(1000.0, 45.0), (40.0, 40.0)] {
+            let mut rows = rows();
+            rows.insert(
+                health,
+                Row {
+                    kind: Kind::Depletable,
+                    min: 0.0,
+                    max,
+                    link: 6,
+                    regen: 0,
+                    regen_combat: 0,
+                },
+            );
+            let mut w = World::default();
+            let c = creature(&mut w);
+            let o = w.get_mut(c).unwrap();
+            set(&rows, o, 6, BASE, 14.0);
+            set(&rows, o, health, BASE, 20.0);
+            set(&rows, o, health, MODIFIER, 5.0);
+            set(&rows, o, health, CURRENT, 100.0);
+            assert_eq!(get(&rows, o, health, CURRENT), current, "Max {max}");
+        }
+    }
+
     /// Fixture: rows()'s attribute with no engine link, Min 0 and Max 1000.
     const PLAIN_ATTRIBUTE: i32 = 3;
 
