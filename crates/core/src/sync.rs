@@ -416,16 +416,16 @@ pub fn dont_interpolate(e: &EffectData) -> bool {
 /// The dwarf offset of a sync effect's creator, as its clip begins: its record's dwarf offset set back to 1.0 where it has one
 /// (0x007A6E12 in the placed one-shot's record; 0x006B9279 in `OnSyncEffectApplied`'s unplaced branch) and
 /// `SetDwarfOffsetFromTable` asked of table 0x65, the effect's ability row and the partner's id (0x007A6E1F; 0x006B9291): the
-/// offset is set where the partner's appearance row is [`crate::combat::deathblow::DWARF_APPEARANCE`] and the row has a
-/// `DwarfOffset` above 1e-6.
+/// offset is set where the partner is a creature (`GetCreatureById` 0x005D58C0 at 0x007C160E: any other object answers null)
+/// whose appearance row is [`crate::combat::deathblow::DWARF_APPEARANCE`] and the row has a `DwarfOffset` above 1e-6.
 pub fn creator_dwarf_offset(world: &mut World, data: &dyn Data, holder: u32, e: &EffectData) {
     if let Some(r) = world.sync_aligns.get_mut(&holder).and_then(|s| s.record_mut_if_made()) {
         r.dwarf_offset = 1.0;
     }
     let other = partner(holder, e);
-    let kind_three = world
-        .get(other)
-        .is_some_and(|o| o.appearance == crate::combat::deathblow::DWARF_APPEARANCE);
+    let kind_three = world.get(other).is_some_and(|o| {
+        o.kind == crate::world::ObjectType::Creature && o.appearance == crate::combat::deathblow::DWARF_APPEARANCE
+    });
     let value = data
         .m2da_float(
             TABLE_SYNC_ABILITIES,
@@ -1177,6 +1177,58 @@ mod tests {
         // Unasked, the ground is not read.
         r.ground_height = false;
         assert_eq!(compute_clip_placement(&w, &Slope, actor, &r), None);
+    }
+
+    /// `SyncEffectPlacement` (0x007A6DBE) zeroes the record's ground byte: a pushed holder keeps its own z, whatever the ground.
+    #[test]
+    fn sync_effect_placement_asks_no_ground_height() {
+        let mut w = World::default();
+        let ogre = creature(&mut w, Vec3::ZERO, 0.0);
+        let hero = creature(&mut w, Vec3::new(0.0, FAR, 1.0), 0.0);
+        let mut e = effect(TYPE_GRABBED, ogre, 1, hero);
+        e.engine.floats = vec![0.0, 0.0, SPOT];
+        let at = placement(&w, &Slope, hero, &e).unwrap().position.unwrap();
+        assert!(near(at.y, FAR + SPOT) && at.z == 1.0, "{at:?}");
+    }
+
+    /// `SetDwarfOffsetFromTable` (0x007C1600, from 0x007A6E1F) finds the partner with `GetCreatureById` (0x005D58C0): a placeable
+    /// partner of appearance row 3 is no dwarf, so the maker's offset stays at the 1.0 its record was reset to.
+    #[test]
+    fn sync_effect_placement_takes_a_dwarf_offset_only_against_a_creature() {
+        /// The table's offset for every row.
+        const TABLE_OFFSET: f32 = 0.75;
+        /// An offset the holder already holds.
+        const HELD: f32 = 0.5;
+        struct DwarfRows;
+        impl Data for DwarfRows {
+            fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+                None
+            }
+            fn m2da_float(&self, table: i32, column: &str, _: i32, _: &str) -> Option<f32> {
+                (table == TABLE_SYNC_ABILITIES && column == crate::combat::deathblow::COLUMN_DWARF_OFFSET)
+                    .then_some(TABLE_OFFSET)
+            }
+            fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+                None
+            }
+        }
+        let mut w = World::default();
+        let ogre = creature(&mut w, Vec3::ZERO, 0.0);
+        let thing = w.add(
+            ObjectType::Placeable,
+            "p",
+            "p",
+            OBJECT_INVALID,
+            Vec3::new(1.0, 0.0, 0.0),
+        );
+        w.get_mut(thing).unwrap().appearance = crate::combat::deathblow::DWARF_APPEARANCE;
+        w.get_mut(ogre).unwrap().effects = vec![effect(TYPE_GRABBING, ogre, 1, thing)];
+        w.sync_align_mut(ogre).set_dwarf_offset(HELD);
+        sync_effect_record(&mut w, &DwarfRows, ogre, TYPE_GRABBING);
+        assert_eq!(
+            w.sync_align(ogre).and_then(|s| s.record()).map(|r| r.dwarf_offset),
+            Some(1.0)
+        );
     }
 
     /// 0x007A5ACB: a partner with the point to face skips the partner's step, so the partner neither turns nor pulls the actor.
