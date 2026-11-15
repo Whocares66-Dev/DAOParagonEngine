@@ -708,6 +708,32 @@ mod tests {
         );
     }
 
+    /// `RemoveProjectile` (0x00679B90): an id with no projectile (0x00679BC4 JZ) destroys nothing; the list is still taken.
+    #[test]
+    fn removing_a_shot_with_no_arrow_destroys_nothing() {
+        let mut app = App::new();
+        let mut world = crate::scripting::ScriptWorld(paragon_core::World::default());
+        world.0.removed_projectiles.push((1, 9));
+        app.insert_resource(world).add_systems(Update, remove_projectiles);
+        let held = app
+            .world_mut()
+            .spawn(Drawn {
+                flying: false,
+                landed: false,
+                ..arrow(None)
+            })
+            .id();
+        app.update();
+        assert!(app.world().get_entity(held).is_ok());
+        assert!(
+            app.world()
+                .resource::<crate::scripting::ScriptWorld>()
+                .0
+                .removed_projectiles
+                .is_empty()
+        );
+    }
+
     #[test]
     fn an_appearance_change_removes_the_arrows_stuck_in_that_creature_only() {
         let mut app = App::new();

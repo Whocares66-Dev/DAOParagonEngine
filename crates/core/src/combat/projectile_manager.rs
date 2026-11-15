@@ -138,4 +138,31 @@ mod tests {
         ];
         assert_eq!(remove_projectiles_stuck_in_target(&all, 9), [1]);
     }
+
+    #[test]
+    fn a_projectile_not_loading_is_destroyed_at_its_removal() {
+        // 0x00679BB0: not in the loading set (+0x2C), so on to the deleting destructor at 0x00679BD4.
+        assert!(remove_destroys_now(false));
+    }
+
+    #[test]
+    fn a_projectile_still_loading_is_not_destroyed_at_its_removal() {
+        // 0x00679BB0 JNZ: in the loading set, RemoveProjectile returns without destroying it.
+        assert!(!remove_destroys_now(true));
+    }
+
+    #[test]
+    fn a_projectile_removed_while_loading_never_starts() {
+        // 0x00679B9B takes the id out of the active list first, so StartProjectile (0x00679B10) finds it inactive at the end
+        // of its load and destroys it: no hook is chosen, not even a cast record's own, and no dice are rolled.
+        assert!(!remove_destroys_now(true));
+        assert_eq!(
+            start_hook(false, true, Some(5), || panic!("an inactive projectile rolls no hook")),
+            None
+        );
+        assert_eq!(
+            start_hook(false, true, None, || panic!("an inactive projectile rolls no hook")),
+            None
+        );
+    }
 }
