@@ -197,6 +197,21 @@ pub fn party_picker_entries(world: &World, tags: &[String]) -> Vec<PickerEntry> 
     entries
 }
 
+/// The colour `PartyPickerEntry::RefreshTint` (0x00765830) and `GameModePartyPicker::RedrawMouseOverTint` (0x007658E0, for an
+/// entry in state 3 or 5) tint an entry with: the three floats at 0x00C374B0, which nothing writes (black).
+pub const PICKER_TINT_COLOUR: [f32; 3] = [0.0; 3];
+
+/// `PartyPickerEntry::SetTint` (0x00765470): the entry's clone's model (its slot +0x60) is given the colour, unforced (slot
+/// +0x24 with 0: `AnimBaseWield::SetTintColor` 0x00A67010 hands it to the two wielded models, then `AnimBase::SetTintColor`
+/// 0x00A5D730 to the body), then the alpha `amount` (slot +0x28: `AnimBaseWield::SetColorAlpha` 0x00A67080 to the wielded
+/// models, then `AnimBase::SetColorAlpha` 0x00A5D780 to the body). So every mesh node of the body and the weapons
+/// (`ApplyTintColor` 0x005452C0) holds `rgb` and `amount`. `held` is a model's tint before; the four floats applied after are
+/// returned.
+pub fn set_tint(held: &mut crate::scene_object::ObjectTint, rgb: [f32; 3], amount: f32) -> [f32; 4] {
+    held.anim_base_set_tint_color(rgb);
+    held.set_tint_alpha(amount)
+}
+
 /// The sort key of a stage entry whose creature has no row in the `partypicker` table (`GameModePartyPicker::BuildEntries`
 /// 0x0076C170 starts the entry's key at 0x7FFFFFFF and the row's ID replaces it).
 pub const STAGE_NO_ROW_KEY: i32 = 0x7FFF_FFFF;
@@ -422,6 +437,105 @@ mod tests {
     use super::*;
     use crate::math::Vec3;
     use crate::world::ObjectType;
+
+    use crate::scene_object::ObjectTint;
+
+    /// `PartyPickerEntry::SetTint` (0x00765470): the model's colour (slot +0x24, 0x00765493) and then its alpha (slot +0x28,
+    /// 0x007654A4): the body's meshes hold (r, g, b, amount).
+    #[test]
+    fn set_tint_0x00765470_gives_the_body_the_colour_and_the_amount() {
+        let mut body = ObjectTint {
+            rgb: [0.5, 0.5, 0.5],
+            alpha: 0.25,
+        };
+        assert_eq!(set_tint(&mut body, [0.1, 0.2, 0.3], 0.85), [0.1, 0.2, 0.3, 0.85]);
+        assert_eq!(
+            body,
+            ObjectTint {
+                rgb: [0.1, 0.2, 0.3],
+                alpha: 0.85
+            }
+        );
+    }
+
+    /// 0x00765495 `FLD [ESP+0x14]`: the alpha is the fourth argument, `amount`, not `g` (as the decompile reads it).
+    #[test]
+    fn set_tint_0x00765470_the_alpha_is_the_amount_not_g() {
+        let mut body = ObjectTint {
+            rgb: [0.0; 3],
+            alpha: 0.0,
+        };
+        let applied = set_tint(&mut body, [0.1, 0.2, 0.3], 0.85);
+        assert_eq!(applied[3], 0.85);
+        assert_ne!(applied[3], 0.2);
+    }
+
+    /// `AnimBaseWield::SetTintColor` (0x00A67010) and `SetColorAlpha` (0x00A67080) hand the colour and the amount to both
+    /// wielded models (+0x230) before the body: each weapon, whatever it held, ends as the body does.
+    #[test]
+    fn set_tint_0x00765470_reaches_both_wielded_weapons() {
+        let mut body = ObjectTint {
+            rgb: [0.5; 3],
+            alpha: 1.0,
+        };
+        let mut weapons = [
+            ObjectTint {
+                rgb: [0.9, 0.1, 0.1],
+                alpha: 0.5,
+            },
+            ObjectTint {
+                rgb: [0.0; 3],
+                alpha: 0.0,
+            },
+        ];
+        let body_applied = set_tint(&mut body, PICKER_TINT_COLOUR, 0.85);
+        for weapon in &mut weapons {
+            assert_eq!(set_tint(weapon, PICKER_TINT_COLOUR, 0.85), body_applied);
+        }
+        assert!(weapons.iter().all(|w| *w == body));
+    }
+
+    /// The colour is given unforced (0 pushed at 0x0076548A): a colour held already is not handed on (0x00A5D74E), but the
+    /// alpha is set all the same, so a second call changing only the amount changes only the alpha.
+    #[test]
+    fn set_tint_0x00765470_a_held_colour_still_takes_the_new_amount() {
+        let mut body = ObjectTint {
+            rgb: PICKER_TINT_COLOUR,
+            alpha: 0.85,
+        };
+        assert_eq!(set_tint(&mut body, PICKER_TINT_COLOUR, 0.0), [0.0, 0.0, 0.0, 0.0]);
+        assert_eq!(body.rgb, PICKER_TINT_COLOUR);
+        assert_eq!(body.alpha, 0.0);
+    }
+
+    /// `Object::SetTintColor` (0x00546920) keeps the alpha and `SetTintAlpha` (0x00546970) the colour: a call leaves nothing
+    /// but the four floats given, and calling again with the same values changes nothing.
+    #[test]
+    fn set_tint_0x00765470_each_half_keeps_the_other() {
+        let mut body = ObjectTint {
+            rgb: [0.4, 0.4, 0.4],
+            alpha: 0.6,
+        };
+        set_tint(&mut body, [0.4, 0.4, 0.4], 0.1);
+        assert_eq!(
+            body,
+            ObjectTint {
+                rgb: [0.4, 0.4, 0.4],
+                alpha: 0.1
+            }
+        );
+        set_tint(&mut body, [0.7, 0.8, 0.9], 0.1);
+        assert_eq!(
+            body,
+            ObjectTint {
+                rgb: [0.7, 0.8, 0.9],
+                alpha: 0.1
+            }
+        );
+        let again = body;
+        set_tint(&mut body, [0.7, 0.8, 0.9], 0.1);
+        assert_eq!(body, again);
+    }
 
     fn party_of_three() -> (World, u32, u32, u32) {
         let mut w = World::default();

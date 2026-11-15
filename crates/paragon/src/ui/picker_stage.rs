@@ -362,6 +362,8 @@ fn reveal(
     mut seen: Query<&mut Visibility>,
     mut materials: Query<&mut MeshMaterial3d<crate::render::material::DaoCharacter>>,
     mut characters: ResMut<Assets<crate::render::material::DaoCharacter>>,
+    mut static_materials: Query<&mut MeshMaterial3d<crate::render::material::DaoStatic>>,
+    mut statics: ResMut<Assets<crate::render::material::DaoStatic>>,
     mut commands: Commands,
 ) {
     for (figure, source) in &figures {
@@ -392,6 +394,12 @@ fn reveal(
                 && let Some(material) = characters.get(&handle.0).cloned()
             {
                 handle.0 = characters.add(material);
+            }
+            // A weapon's static materials too: the entry's tint (`SetTint` 0x00765470) is the clone's, not the source's.
+            if let Ok(mut handle) = static_materials.get_mut(part)
+                && let Some(material) = statics.get(&handle.0).cloned()
+            {
+                handle.0 = statics.add(material);
             }
         }
         commands.entity(figure).insert(Revealed);
@@ -844,14 +852,26 @@ const UNAVAILABLE_TINT: f32 = 0.85;
 /// And the entry's tint (`PartyPickerEntry::RefreshTint` 0x00765830 to `SetTint` 0x00765470: the model's `SetTintColor` 0x00A5D730 and
 /// `SetColorAlpha` 0x00A5D780, `Object::SetTintColor` 0x00546920 and `SetTintAlpha` 0x00546970, `ApplyTintColor` 0x005452C0, each
 /// mesh node's `ObjectNodeMesh::SetTintColor` 0x0055A970): the material's mml_vTintColor, which the character shaders divide the
-/// colour by (rgb) and fade (alpha).
+/// colour by (rgb) and fade (alpha). The tint reaches the wielded models too (core's `set_tint`): a weapon's static
+/// materials take it as the body's character materials do.
 fn lighting(
     sets: Query<&crate::world::level::StageSet>,
     figures: Query<(Entity, Option<&PickerPose>), With<PickerClone>>,
     children: Query<&Children>,
     materials: Query<&MeshMaterial3d<crate::render::material::DaoCharacter>>,
     mut characters: ResMut<Assets<crate::render::material::DaoCharacter>>,
+    static_materials: Query<&MeshMaterial3d<crate::render::material::DaoStatic>>,
+    mut statics: ResMut<Assets<crate::render::material::DaoStatic>>,
 ) {
+    use paragon_core::scene_object::ObjectTint;
+    use paragon_core::{PICKER_TINT_COLOUR, set_tint};
+    let tinted = |held: Vec4, amount: f32| {
+        let mut tint = ObjectTint {
+            rgb: held.truncate().to_array(),
+            alpha: held.w,
+        };
+        Vec4::from_array(set_tint(&mut tint, PICKER_TINT_COLOUR, amount))
+    };
     let Ok(set) = sets.single() else { return };
     let mut lights = [(Vec3::ZERO, 0.0, Vec3::ZERO); 3];
     for (slot, light) in lights.iter_mut().zip(&set.fills) {
@@ -869,7 +889,7 @@ fn lighting(
             {
                 crate::ui::portrait::light(&mut material.params, &lights);
                 material.params.ambient = set.ambient.extend(material.params.ambient.w);
-                material.params.tint = Vec4::new(0.0, 0.0, 0.0, amount);
+                material.params.tint = tinted(material.params.tint, amount);
                 // The stage scene's fog, not the area's the figure was copied from: the constants a character's material
                 // is made with (level.rs), the colour and the intensity squared, one less the cap, the flag; none, the flag off.
                 match set.fog {
@@ -883,6 +903,16 @@ fn lighting(
                         material.params.fog.x = 0.0;
                         material.params.fog.y = 0.0;
                     }
+                }
+            }
+            if let Ok(handle) = static_materials.get(part)
+                && let Some(held) = statics.get(&handle.0).map(|m| m.params.tint)
+            {
+                let tint = tinted(held, amount);
+                if tint != held
+                    && let Some(mut material) = statics.get_mut(&handle.0)
+                {
+                    material.params.tint = tint;
                 }
             }
         }
