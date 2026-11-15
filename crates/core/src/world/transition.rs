@@ -1220,4 +1220,68 @@ mod area_list_step_tests {
         let b = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
         assert_eq!(crate::transition::areas_to_let_go(&w, "d"), [a, b]);
     }
+
+    /// Every area let go goes with its contents (`CCArea::DestroyContents` 0x00684760 at 0x006FBF92, then the area's delete
+    /// at 0x006FBF9F): once the swap's unload has run, neither the old list's areas nor their objects are in the world.
+    #[test]
+    fn cs_area_list_drop_0x006fbee0_destroys_each_area_with_its_contents() {
+        let (mut w, a) = campaign();
+        let b = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
+        let in_a = w.add(ObjectType::Placeable, "chest", "chest", a, Vec3::ZERO);
+        let in_b = w.add(ObjectType::Creature, "keeper", "keeper", b, Vec3::ZERO);
+        let areas = crate::transition::areas_to_let_go(&w, "d");
+        let mut gone: Vec<u32> = w
+            .ids()
+            .into_iter()
+            .filter(|id| w.get(*id).is_some_and(|o| areas.contains(&o.area)))
+            .collect();
+        gone.extend(&areas);
+        w.unload(&gone);
+        for id in [a, b, in_a, in_b] {
+            assert!(w.get(id).is_none(), "{id} is let go");
+        }
+        assert_eq!(w.by_tag("keeper", 0), None);
+    }
+
+    /// An entry whose id names no area is passed over (`GetAreaById` 0x005D5960 null, the JZ at 0x006FBF8E) and the rest
+    /// are still let go: c, listed but never built, is not among the areas, a and b are.
+    #[test]
+    fn cs_area_list_drop_0x006fbee0_skips_an_entry_naming_no_area() {
+        let (mut w, a) = campaign();
+        let b = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
+        assert_eq!(crate::transition::area_named(&w, "c"), None);
+        let areas = crate::transition::areas_to_let_go(&w, "d");
+        assert_eq!(areas, [a, b]);
+        assert!(
+            areas
+                .iter()
+                .all(|id| w.get(*id).is_some_and(|o| o.kind == ObjectType::Area))
+        );
+    }
+
+    /// The list is emptied (resize(0) at 0x006FBFB1, `_Tidy` at 0x006FBFC8): after the drop none of its areas is held as
+    /// built, so the list's next load builds every one of them again.
+    #[test]
+    fn cs_area_list_drop_0x006fbee0_leaves_none_of_the_list_built() {
+        let (mut w, a) = campaign();
+        let b = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
+        let areas = crate::transition::areas_to_let_go(&w, "d");
+        w.unload(&areas);
+        for tag in ["a", "b", "c"] {
+            assert_eq!(crate::transition::area_named(&w, tag), None, "{tag} is not built");
+        }
+        assert!(w.get(a).is_none() && w.get(b).is_none());
+    }
+
+    /// Only the dropped list's areas go: another list's area and the module are not among them.
+    #[test]
+    fn cs_area_list_drop_0x006fbee0_leaves_other_lists_and_the_module() {
+        let (mut w, a) = campaign();
+        let d = w.add(ObjectType::Area, "d", "d", w.module(), Vec3::ZERO);
+        let areas = crate::transition::areas_to_let_go(&w, "d");
+        assert_eq!(areas, [a]);
+        w.unload(&areas);
+        assert!(w.get(d).is_some(), "the other list's area stays");
+        assert!(w.get(w.module()).is_some(), "the module stays");
+    }
 }
