@@ -2266,6 +2266,99 @@ mod saved_tests {
         assert_eq!(written, [(5, Some(0)), (7, Some(2)), (10, Some(4)), (8, Some(9))]);
     }
 
+    /// `LoadQuickbars` 0x0062C3D0 (0x0062C420..0x0062C588): each of the five lists fills its own bar, and each list's index
+    /// counts its own elements only, whatever the order the bars' slots come in.
+    #[test]
+    fn load_quickbars_0x0062c3d0_fills_each_bar_from_its_own_list() {
+        let mut world = World::default();
+        let hero = world.hero();
+        let slot = |bar, ability| SavedQuickslot {
+            ability,
+            bar,
+            ..Default::default()
+        };
+        let saved = [slot(0, 1), slot(4, 2), slot(0, 3), slot(2, 4), slot(4, 5)];
+        load_quickbars(&mut world, hero, &saved, 0, false, 0);
+        let slots = &world.interface.quickbars[&hero].slots;
+        let mut got: Vec<_> = slots.iter().map(|(k, s)| (*k, s.ability)).collect();
+        got.sort_unstable();
+        assert_eq!(got, [((0, 0), 1), ((0, 1), 3), ((2, 0), 4), ((4, 0), 2), ((4, 1), 5)]);
+    }
+
+    /// `LoadQuickbars` 0x0062C3D0 (0x0062C507..0x0062C543): a saved number keys the slot whatever its place in the list.
+    #[test]
+    fn load_quickbars_0x0062c3d0_a_saved_number_keys_the_slot() {
+        let mut world = World::default();
+        let hero = world.hero();
+        let slot = |number, ability| SavedQuickslot {
+            ability,
+            number: Some(number),
+            bar: 0,
+            ..Default::default()
+        };
+        load_quickbars(&mut world, hero, &[slot(30, 1), slot(7, 2)], 0, false, 0);
+        let slots = &world.interface.quickbars[&hero].slots;
+        assert_eq!(slots.len(), 2);
+        assert_eq!(slots[&(0, 30)].ability, 1);
+        assert_eq!(slots[&(0, 7)].ability, 2);
+        assert!(!slots.contains_key(&(0, 0)) && !slots.contains_key(&(0, 1)));
+    }
+
+    /// `LoadQuickbars` 0x0062C3D0: a slot is a new record (`QuickslotEntry` 0x00629FD0: reason -1, marked changed) with the
+    /// ability, the tag as saved (0x0062C4DA, its case kept) and the template lower-cased (0x0062C502); and the load leaves
+    /// the bar to be rebuilt (+0x2C, 0x0062C554).
+    #[test]
+    fn load_quickbars_0x0062c3d0_makes_a_new_record_and_marks_the_bar_dirty() {
+        let mut world = World::default();
+        let hero = world.hero();
+        let saved = SavedQuickslot {
+            ability: 9,
+            item_tag: "My_Potion".into(),
+            template: "GEN_IM_Potion".into(),
+            number: Some(3),
+            bar: 0,
+        };
+        load_quickbars(&mut world, hero, &[saved], 0, false, 0);
+        let bar = &world.interface.quickbars[&hero];
+        let s = &bar.slots[&(0, 3)];
+        assert_eq!(
+            (s.ability, s.tag.as_str(), s.template.as_str()),
+            (9, "My_Potion", "gen_im_potion")
+        );
+        assert_eq!((s.reason, s.changed), (-1, true));
+        assert_eq!(s.item, OBJECT_INVALID, "no such item in the backpack");
+        assert!(bar.dirty);
+    }
+
+    /// `LoadQuickbars` 0x0062C3D0 (0x0062C5B9, `JGE`): the current bar is taken where below 5, a signed test, so a
+    /// negative one is taken too; 5 and above leave the bar shown as it was, 0 for a new creature.
+    #[test]
+    fn load_quickbars_0x0062c3d0_takes_a_current_bar_below_5() {
+        let mut world = World::default();
+        let hero = world.hero();
+        let current = |world: &mut World, n| {
+            load_quickbars(world, hero, &[], n, false, 0);
+            world.interface.quickbars[&hero].current
+        };
+        assert_eq!(current(&mut world, QUICKBARS - 1), QUICKBARS - 1);
+        assert_eq!(current(&mut world, QUICKBARS), 0);
+        assert_eq!(current(&mut world, 7), 0);
+        assert_eq!(current(&mut world, -1), -1);
+    }
+
+    /// `LoadQuickbars` 0x0062C3D0: the lock is set from its byte (0x0062C602) and the auto level-up kept as read, signed
+    /// (0x0062C64E), 0, 1 and 2 alike.
+    #[test]
+    fn load_quickbars_0x0062c3d0_sets_the_lock_and_the_auto_level_up() {
+        let mut world = World::default();
+        let hero = world.hero();
+        for (locked, auto) in [(true, 2), (false, 1), (true, 0)] {
+            load_quickbars(&mut world, hero, &[], 0, locked, auto);
+            assert_eq!(world.interface.quickbars[&hero].locked, locked);
+            assert_eq!(world.interface.auto_level_up[&hero], auto);
+        }
+    }
+
     /// `CCCreatureStats::SaveToStruct` writes the quickbars only for a creature with party data (+0x1B4 tested at
     /// 0x0071BCC7 before SaveQuickbars 0x0062B1E0): a creature that has none writes no slot.
     #[test]
