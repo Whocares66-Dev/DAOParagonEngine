@@ -44,7 +44,7 @@ use crate::commands::{
 };
 use crate::math::Vec2;
 use crate::math::Vec3;
-use crate::party::{controlled, members_in_order, pool};
+use crate::party::{controlled, for_script_get_follow_party_leader, members_in_order};
 use crate::vm::functions::Functions;
 use crate::world::{ObjectType, World};
 
@@ -499,18 +499,6 @@ pub fn set_catch_up(world: &mut World, leader: u32, follower: u32) {
     }
 }
 
-/// Whether a follower follows: its follow flag (SetFollowPartyLeader; a follower-map entry's,
-/// made 1, so one in the pool as set, else 1, a non-party follower's always).
-fn follows(world: &World, o: u32) -> bool {
-    if !pool(world).contains(&o) {
-        return true;
-    }
-    world
-        .get(o)
-        .and_then(|o| o.state.get("follow_party_leader"))
-        .is_none_or(|f| *f != 0)
-}
-
 /// The int a move keeps its start's delay in, milliseconds (the click's move's int 0, 0x006ADF70;
 /// here after CommandMoveToLocation's run and bDeactivateAtEnd): the host starts the walk then.
 pub const MOVE_DELAY: usize = 2;
@@ -749,7 +737,11 @@ pub fn follow_update(f: &mut Functions<'_>, ground: Option<Ground>) {
         let Some(slot) = slot_of(f.world, follower, leader) else {
             continue;
         };
-        if !follows(f.world, follower) || slot >= SLOTS || !should_move(f, follower, leader, slot) {
+        // Its follow flag (`ForScript_GetFollowPartyLeader` 0x00632A80): TRUE for one with no follower-map entry.
+        if !for_script_get_follow_party_leader(f.world, follower)
+            || slot >= SLOTS
+            || !should_move(f, follower, leader, slot)
+        {
             continue;
         }
         let Some(spot) = would_be(f.world, leader, slot, false, ground) else {
@@ -2725,6 +2717,37 @@ mod tests {
         );
         let expected = would_be(&w, hero, 0, true, None).unwrap();
         assert!(near(c.location.unwrap().position, expected));
+    }
+
+    /// `PartyFollow::Update` (0x00760DC0) asks `ForScript_GetFollowPartyLeader` (0x00632A80) of each member: the hero is in the
+    /// pool with an entry, so with another member controlled its cleared flag keeps it where it is, and set it follows.
+    #[test]
+    fn get_follow_party_leader_0x00632a80_the_follow_update_reads_the_heros_flag() {
+        let (mut w, f) = party(1, Vec3::ZERO);
+        let hero = w.hero();
+        w.get_mut(hero).unwrap().position = Vec3::new(0.0, -20.0, 0.0);
+        w.get_mut(f[0]).unwrap().creature.perceived.push(hero);
+        set_selection(&mut w, f[0], false);
+        assert_eq!(controlled(&w), f[0]);
+        crate::party::for_script_set_follow_party_leader(&mut w, hero, false);
+        follow_update(&mut commands(&mut w), None);
+        assert_eq!(goal(&w, hero), None);
+        crate::party::for_script_set_follow_party_leader(&mut w, hero, true);
+        follow_update(&mut commands(&mut w), None);
+        assert!(goal(&w, hero).is_some());
+    }
+
+    /// `PartyFollow::Update` (0x00760DC0): an active member whose flag a script cleared (SetFollowPartyLeader 0x00632A20)
+    /// is not sent to its slot; set again, it is.
+    #[test]
+    fn get_follow_party_leader_0x00632a80_the_follow_update_leaves_a_member_with_it_cleared() {
+        let (mut w, f) = party(1, Vec3::new(0.0, -20.0, 0.0));
+        crate::party::for_script_set_follow_party_leader(&mut w, f[0], false);
+        follow_update(&mut commands(&mut w), None);
+        assert_eq!(goal(&w, f[0]), None);
+        crate::party::for_script_set_follow_party_leader(&mut w, f[0], true);
+        follow_update(&mut commands(&mut w), None);
+        assert!(goal(&w, f[0]).is_some());
     }
 
     #[test]
