@@ -353,4 +353,21 @@ mod tests {
         assert_eq!(queued.event.objects, [hero]);
         assert!(queued.event.ints.is_empty() && queued.event.locations.is_empty());
     }
+
+    /// `RaisePlaceableCollisionEvent` (0x0074DAA0) queues event 77 (0x0074DB45) for the AI master's drain
+    /// (`AddEventDeltaTime` 0x0064ACE0 at 0x0074DB80, delta 0), not run at once, and tests no gate: an event switched off
+    /// on the placeable is queued all the same.
+    #[test]
+    fn raise_placeable_collision_event_0x0074daa0_queues_event_77_ungated() {
+        let (mut world, p, hero) = world();
+        world.get_mut(p).unwrap().disabled_events.insert(PLACEABLE_COLLISION);
+        raise_placeable_collision_event(&mut world, p, hero);
+        assert_eq!(world.waiting(), 1);
+        assert!(world.has_queued(PLACEABLE_COLLISION));
+        let queued = world
+            .take_last_queued(p, PLACEABLE_COLLISION)
+            .expect("queued to the placeable");
+        assert_eq!(queued.at, world.now, "delta 0");
+        assert!(queued.script.is_none());
+    }
 }

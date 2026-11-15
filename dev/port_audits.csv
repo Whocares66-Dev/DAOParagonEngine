@@ -675,7 +675,12 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00653C30,ScriptCommand::GETDEBUGHELPERSENABLED,changed,False,,b8-1115-003055-44076,0.41,1.0
 0x00653C50,ScriptCommand::GETTIME,changed,False,,b8-1115-003055-44076,0.92,2.2
 0x00654D40,ScriptCommand::GETCURRENTSCRIPTNAME,changed,False,,b10-1115-004305-44076,0.69,1.6
+0x00654D70,ScriptCommand::GETCURRENTSCRIPTRESOURCE,changed,False,,b11-1115-012137-44076,0.4,1.2
+0x00655090,ScriptCommand::GETFACING,changed,True,,b11-1115-012137-44076,2.6,5.3
+0x006551D0,ScriptCommand::SETFACING,changed,True,,b11-1115-012137-44076,1.85,3.2
+0x00655400,ScriptCommand::GETPOSITION,changed,True,,b11-1115-012137-44076,1.64,2.8
 0x00655A50,ScriptCommand::GETDISTANCEBETWEENOBJECTS,changed,True,,b8-1114-214331-44076,1.83,3.2
+0x00657500,ScriptCommand::GETLOCALCOMMAND,changed,False,,b11-1115-012137-44076,0.84,1.7
 0x006596A0,ScriptCommand::GETTAG,changed,True,True,b3-1112-225827-10424,5.99,5.5
 0x00659B10,ScriptCommand::ISPLOT,changed,False,,b8-1114-214331-44076,0.39,1.1
 0x00659B70,ScriptCommand::SETPLOT,changed,False,,b8-1114-214331-44076,0.49,1.1
@@ -738,6 +743,11 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x006657B0,ScriptCommand::ISPACKAGELOADED,changed,True,True,b3-1112-225827-10424,4.68,4.5
 0x00665C80,ScriptCommand::SETCANCHANGEEQUIPMENT,changed,False,,b6-1115-003315-44076,0.46,1.4
 0x006664D0,ScriptCommand::SCALEEQUIPPEDITEMS,changed,False,,b12-1114-213836-44076,0.51,1.8
+0x006665C0,ScriptCommand::SHOWASALLYONMAP,changed,True,,b4-1115-011044-44076,1.67,4.4
+0x006668D0,ScriptCommand::GETROAMLOCATION,changed,True,,b4-1115-011044-44076,1.5,3.1
+0x00666A10,ScriptCommand::SETROAMLOCATION,changed,True,,b4-1115-011044-44076,1.28,2.2
+0x00666AB0,ScriptCommand::SETROAMRADIUS,changed,True,,b4-1115-011044-44076,1.03,1.7
+0x00668A20,ScriptCommand::GetObjectProperty,same,False,,b4-1115-011044-44076,5.61,7.8
 0x006693E0,ScriptCommand::SETTAG,changed,True,,b6-1114-214048-44076,2.37,3.7
 0x00669550,ScriptCommand::CREATEOBJECT,changed,True,,b4-1114-222010-44076,2.92,4.8
 0x006699C0,ScriptCommand::UPDATECREATUREPROPERTY,changed,True,,b5-1114-213845-44076,1.95,3.0
@@ -2011,6 +2021,8 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x007E5F10,CCAreaOfEffectObject::CCAreaOfEffectObject,changed,False,,b2-1115-002919-44076,0.69,1.4
 0x007E60D0,CCAreaOfEffectObject::SetLocation,changed,True,,b2-1115-002919-44076,4.63,8.6
 0x007E6410,CCAreaOfEffectObject::RestoreState,changed,False,,b2-1115-002919-44076,0.6,1.0
+0x007E64A0,CCAreaOfEffectObject::OnPositionChanged,changed,True,,b10-1115-012702-44076,1.59,3.4
+0x007E64D0,CCAreaOfEffectObject::AttachToObject,changed,True,,b10-1115-012702-44076,3.08,6.4
 0x007E67F0,CProjectile::PlaySurfaceHitSound,changed,False,,b8-1114-163553-32464,0.72,1.8
 0x007E6850,CProjectile::MarkForRemoval,changed,False,,b8-1114-163553-32464,0.56,1.5
 0x007E6A10,CProjectile::IsInsideCasterSpace,changed,False,,b8-1114-165403-32464,0.49,1.7
