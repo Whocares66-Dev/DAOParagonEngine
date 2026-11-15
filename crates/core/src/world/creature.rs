@@ -80,6 +80,7 @@ use crate::vm::commands::{
     SET_ROAM_RADIUS,
     // SetStealthEnabled's command: script command 758 (`ClientScriptCommand::SETSTEALTHENABLED` 0x006D7840).
     SET_STEALTH_ENABLED,
+    SHOW_AS_ALLY_ON_MAP,
 };
 use crate::vm::functions::Functions;
 use crate::vm::machine::Machine;
@@ -149,7 +150,7 @@ const STATES: &[(u16, u16, &str, i32)] = &[
     // GetBackgroundDefaultsIndex (637) is computed in creature_function; its row here gives the arity.
     (GET_BACKGROUND_DEFAULTS_INDEX, 0, "background_defaults_index", 0),
     // ShowAsAllyOnMap (0x006665C0): the creature's +0xCB4, which the map lists a perceived creature by (map.rs).
-    (PRINT_INTEGER, 364, "show_as_ally_on_map", 0),
+    (PRINT_INTEGER, SHOW_AS_ALLY_ON_MAP, "show_as_ally_on_map", 0),
 ];
 
 /// The combat block's drawn byte of the main hand (`CCCombatData` +0x08, set by EquipR and UnequipR) and of the off hand
@@ -441,8 +442,10 @@ const CREATURE_ONLY: &[u16] = &[
 ];
 /// These find the object with GetCreatureById, which answers null for any other kind: 0, and nothing stored (the `JZ`
 /// at 0x0065DDB6 SetCombatState, 0x0065DE0C GetCombatState, 0x0065F464 GetCreatureTreasureCategory, 0x0065CD54
-/// GetActiveWeaponSet, 0x00661464 GetPackage, 0x006614C4 GetPackageAI and 0x0066467C GetCombatantType).
+/// GetActiveWeaponSet, 0x00661464 GetPackage, 0x006614C4 GetPackageAI, 0x0066467C GetCombatantType and 0x00666625
+/// ShowAsAllyOnMap).
 const CREATURE_BY_ID_ONLY: &[u16] = &[
+    SHOW_AS_ALLY_ON_MAP,
     SET_COMBAT_STATE,
     GET_COMBAT_STATE,
     GET_CREATURE_TREASURE_CATEGORY,
@@ -957,10 +960,15 @@ impl Functions<'_> {
             let o = m.pop_object()?;
             let v = m.pop_int()?;
             // SetCanChangeEquipment, SetObjectAlwaysVisible (0x00661C00) and SetPlot (0x00659B70)
-            // keep the int as a flag.
+            // keep the int as a flag; so does ShowAsAllyOnMap (0x006665C0), its `SETNZ` at 0x00666635 handed to the
+            // bool attribute's setter (+0xCB4, slot +0x54).
             let v = if matches!(
                 command,
-                SET_CAN_CHANGE_EQUIPMENT | SET_OBJECT_ALWAYS_VISIBLE | SET_PLOT | SET_CREATURE_IS_STATUE
+                SET_CAN_CHANGE_EQUIPMENT
+                    | SET_OBJECT_ALWAYS_VISIBLE
+                    | SET_PLOT
+                    | SET_CREATURE_IS_STATUE
+                    | SHOW_AS_ALLY_ON_MAP
             ) {
                 i32::from(v != 0)
             } else {
@@ -5368,6 +5376,106 @@ mod tests {
         assert!(crate::items::can_use::quickbar_locked_out(&w, c));
         call(&mut w, c, SET_CAN_CHANGE_EQUIPMENT, &[O(c), I(7)]);
         assert!(!crate::items::can_use::quickbar_locked_out(&w, c));
+    }
+
+    /// ShowAsAllyOnMap (0x006665C0) on `o` with `v`, run by the hero.
+    fn show_as_ally_on_map(w: &mut World, o: u32, v: i32) -> Vec<Value> {
+        let hero = w.hero();
+        call(w, hero, crate::vm::commands::SHOW_AS_ALLY_ON_MAP, &[O(o), I(v)])
+    }
+
+    /// ShowAsAllyOnMap (0x006665C0): a creature's +0xCB4 takes the int as a flag, any value other than 0 as 1 (`SETNZ DL` at
+    /// 0x00666635), through the attribute's setter (slot +0x54, CALL at 0x0066663F).
+    #[test]
+    fn showasallyonmap_0x006665c0_stores_the_int_as_a_flag_on_a_creature() {
+        let mut w = World::default();
+        let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
+        for (v, flag) in [(1, 1), (5, 1), (-1, 1)] {
+            show_as_ally_on_map(&mut w, c, v);
+            assert_eq!(w.get(c).unwrap().state["show_as_ally_on_map"], flag, "{v}");
+        }
+    }
+
+    /// ShowAsAllyOnMap (0x006665C0): each call writes the attribute again, so a 0 clears what an earlier call set.
+    #[test]
+    fn showasallyonmap_0x006665c0_a_zero_clears_the_flag() {
+        let mut w = World::default();
+        let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
+        show_as_ally_on_map(&mut w, c, 3);
+        assert_eq!(w.get(c).unwrap().state["show_as_ally_on_map"], 1);
+        show_as_ally_on_map(&mut w, c, 0);
+        assert_eq!(w.get(c).unwrap().state["show_as_ally_on_map"], 0);
+    }
+
+    /// ShowAsAllyOnMap (0x006665C0): the flag it sets is the one `GetMinimapFlags` (0x006A4270) reads as 4 (+0xCB4), and
+    /// cleared it gives none.
+    #[test]
+    fn showasallyonmap_0x006665c0_the_flag_is_minimap_flag_four() {
+        let (mut w, hero, other) = minimap_world();
+        show_as_ally_on_map(&mut w, other, 9);
+        assert_eq!(super::get_minimap_flags(&w, other, hero), super::MINIMAP_ALLY);
+        show_as_ally_on_map(&mut w, other, 0);
+        assert_eq!(super::get_minimap_flags(&w, other, hero), super::MINIMAP_NONE);
+    }
+
+    /// ShowAsAllyOnMap (0x006665C0): the flag lists a perceived creature that is not hostile on the map
+    /// (`CCParty::UpdateHostileIndicators` 0x00633E10), and a 0 takes it off again.
+    #[test]
+    fn showasallyonmap_0x006665c0_lists_a_perceived_friend_on_the_map() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let hero = w.hero();
+        let friend = w.add(ObjectType::Creature, "f", "f", area, Vec3::new(10.0, 0.0, 0.0));
+        w.get_mut(hero).unwrap().creature.perceived.push(friend);
+        assert_eq!(crate::interface::panels::map::map_creatures(&w, &[hero], hero), [hero]);
+        show_as_ally_on_map(&mut w, friend, 2);
+        assert_eq!(
+            crate::interface::panels::map::map_creatures(&w, &[hero], hero),
+            [friend, hero]
+        );
+        show_as_ally_on_map(&mut w, friend, 0);
+        assert_eq!(crate::interface::panels::map::map_creatures(&w, &[hero], hero), [hero]);
+    }
+
+    /// ShowAsAllyOnMap (0x006665C0): `GetCreatureById` (0x005D58C0) answers null for anything not a creature, and the `JZ` at
+    /// 0x00666625 writes nothing; an id naming nothing is no error either (`XOR EAX, EAX` at 0x00666641).
+    #[test]
+    fn showasallyonmap_0x006665c0_writes_nothing_on_a_non_creature() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let mut others: Vec<u32> = [ObjectType::Placeable, ObjectType::Item, ObjectType::Trigger]
+            .into_iter()
+            .map(|k| w.add(k, "o", "o", area, Vec3::ZERO))
+            .collect();
+        others.extend([area, w.module()]);
+        for o in others {
+            assert!(show_as_ally_on_map(&mut w, o, 1).is_empty(), "{o}");
+            assert!(!w.get(o).unwrap().state.contains_key("show_as_ally_on_map"), "{o}");
+        }
+        let gone = w.add(ObjectType::Creature, "g", "g", area, Vec3::ZERO);
+        w.destroy(gone);
+        for o in [gone, crate::OBJECT_INVALID] {
+            assert!(show_as_ally_on_map(&mut w, o, 1).is_empty(), "{o}");
+        }
+    }
+
+    /// ShowAsAllyOnMap (0x006665C0) pops the object (0x006665D5) and then the int (0x0066660E), pushes nothing, and leaves
+    /// what is under them; the flag goes on the object named, not the caller.
+    #[test]
+    fn showasallyonmap_0x006665c0_pops_object_then_int_and_pushes_nothing() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let d = w.add(ObjectType::Creature, "d", "d", w.module(), Vec3::ZERO);
+        let stack = crate::test_support::call_counted(
+            &mut w,
+            hero,
+            crate::vm::commands::SHOW_AS_ALLY_ON_MAP,
+            &[O(d), I(1), I(77)],
+            2,
+        );
+        assert_eq!(stack, [I(77)]);
+        assert_eq!(w.get(d).unwrap().state["show_as_ally_on_map"], 1);
+        assert!(!w.get(hero).unwrap().state.contains_key("show_as_ally_on_map"));
     }
 
     /// SetCreatureRank (0x00664520) pops the object first (0x0066453D) and the int after it (0x0066455C), and pushes nothing.
