@@ -1521,6 +1521,29 @@ fn set_cooldown_0x0071d630_does_not_set_an_ability_taken_away() {
     assert_eq!((cd.end, cd.duration), (5.0, 5.0));
 }
 
+/// `CooldownManager::Remove` 0x0071C7E0: an entry not cooling when its ability is taken away (`Contains` on +0x10 false,
+/// 0x0071C816) is destroyed (0x0071C81E, 0x0071C824): the ability given back has nothing left, and is set anew.
+#[test]
+fn remove_0x0071c7e0_leaves_nothing_of_an_entry_not_cooling() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let s = |t: &str| Value::String(Arc::from(t));
+    // Never cooled.
+    call(&mut w, c, ADD_ABILITY, &[O(c), I(10), I(0)]);
+    call(&mut w, c, REMOVE_ABILITY, &[O(c), I(10)]);
+    call(&mut w, c, ADD_ABILITY, &[O(c), I(10), I(0)]);
+    assert_eq!(call(&mut w, c, GET_REMAINING_COOLDOWN, &[O(c), I(10), s("")]), [F(0.0)]);
+    // Ran out before it was taken away.
+    call(&mut w, c, SET_COOLDOWN, &[O(c), I(10), F(3.0), s("")]);
+    w.now = 5.0;
+    call(&mut w, c, REMOVE_ABILITY, &[O(c), I(10)]);
+    call(&mut w, c, ADD_ABILITY, &[O(c), I(10), I(0)]);
+    assert_eq!(call(&mut w, c, GET_REMAINING_COOLDOWN, &[O(c), I(10), s("")]), [F(0.0)]);
+    call(&mut w, c, SET_COOLDOWN, &[O(c), I(10), F(8.0), s("")]);
+    let cd = cooldown(&w, c, 10, "").unwrap();
+    assert_eq!((cd.end, cd.duration), (13.0, 8.0));
+}
+
 /// `CooldownManager::SetCooldown` 0x0071D640: `Find` matches an item ability's instance by its tag without case
 /// (`EqualsNoCase`), and the cooldown is kept under that tag.
 #[test]
