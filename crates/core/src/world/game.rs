@@ -1011,6 +1011,51 @@ mod tests {
         assert!(!stack.contains(&Value::String(Arc::from("Ostagar"))), "{stack:?}");
     }
 
+    /// A script that pushes the int 7, then calls GetGameDifficulty with no arguments, run on a world whose client options
+    /// hold `difficulty`: whether the run ended without an error, and the stack it leaves.
+    fn game_difficulty(difficulty: i32) -> (bool, Vec<Value>) {
+        use crate::vm::machine::{Op, Script};
+        let mut world = crate::world::World::default();
+        world.interface.game_difficulty = difficulty;
+        let script = Arc::new(Script::assemble(
+            "test",
+            vec![
+                Op::Const(Value::Int(7)),
+                Op::Action {
+                    command: GET_GAME_DIFFICULTY,
+                    args: 0,
+                },
+                Op::Retn,
+            ],
+        ));
+        let mut machine = Machine::default();
+        let run = machine.run(&script, &mut Functions::new(&mut world)).is_ok();
+        (run, machine.stack().to_vec())
+    }
+
+    /// GetGameDifficulty 0x00654CB0 pops nothing and pushes one int (StackPushInteger at 0x00654CC5): the cell beneath
+    /// stays where it was.
+    #[test]
+    fn get_game_difficulty_0x00654cb0_pops_nothing_and_pushes_one_int() {
+        assert_eq!(arity(GET_GAME_DIFFICULTY), Some(0));
+        let (run, stack) = game_difficulty(2);
+        assert!(run);
+        assert_eq!(stack.len(), 2, "{stack:?}");
+        assert_eq!(stack[0], Value::Int(7));
+        assert!(matches!(stack[1], Value::Int(_)), "{stack:?}");
+    }
+
+    /// 0x00654CB9: the int is the client options' difficulty (ClientOptions +0x68) as it is held, no value clamped or
+    /// mapped, and the command succeeds after the push (0x00654CD3).
+    #[test]
+    fn get_game_difficulty_0x00654cb0_pushes_the_options_difficulty_unchanged() {
+        for difficulty in [0, 1, 2, 3, 7, -1] {
+            let (run, stack) = game_difficulty(difficulty);
+            assert!(run, "difficulty {difficulty}");
+            assert_eq!(stack[1], Value::Int(difficulty), "difficulty {difficulty}");
+        }
+    }
+
     /// A script that pushes the int 7, then calls GetLowResTimer with no arguments, run on a world whose clock reads
     /// `now` seconds: whether the run ended without an error, and the stack it leaves.
     fn low_res_timer(now: f64) -> (bool, Vec<Value>) {
