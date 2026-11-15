@@ -253,7 +253,12 @@ impl CreatureSelection {
         }
     }
 
-    /// Whether a saved creature is kept (a creature with no importance field always is).
+    /// Whether a saved creature is kept (a creature with no importance field always is: 0x00683A24 `CMP EAX,-0x1` on the
+    /// read's default, `JZ 0x00683a41` past the filter).
+    ///
+    /// Left: a field that holds -1 itself, which the exe cannot tell from a missing one. No save holds it: a creature's
+    /// importance is 0 from `CCCreature::CCCreature` (0x006B9ED0, the store at 0x006BA73D) or its file's 0 or 1, and
+    /// `CCCreature::SaveToStruct` (0x006B2470) writes that.
     pub fn keeps_saved(&self, importance: Option<i32>) -> bool {
         match (self.saved, importance) {
             (None, _) => false,
@@ -288,6 +293,9 @@ impl CreatureSelection {
 /// Whether a saved creature of `id` is made as its area loads (`CCArea::ReadCreatureList` 0x00683820: 0x006839FC
 /// `CALL 0x005d58c0`, GetCreatureById, then 0x00683A03 `JNZ 0x00683ad4` past the creature): not where the world already holds
 /// it (a party member, made before the areas).
+///
+/// Left: the function's second check, `CCParty::IsInPartyPool` at 0x00683AB7, which keeps a loaded creature of the party's
+/// pool off the area's list. A pool member is made with the party, before the areas, so this check has already passed it by.
 pub fn saved_creature_is_made(world: &crate::world::World, id: u32) -> bool {
     world.get(id).is_none()
 }
@@ -1836,6 +1844,29 @@ mod area_load_tests {
         let file = [("f1", Some(1)), ("f2", Some(0)), ("f3", Some(1)), ("f4", None)];
         let names: Vec<&str> = sel.choose(saved, file, |c| c.1).into_iter().map(|c| c.0).collect();
         assert_eq!(names, ["s1", "s3", "s4", "f1", "f3"]);
+    }
+
+    /// `CCArea::ReadCreatureList` (0x00683820, 0x00683B9A-0x00683BA1): a file's creature is made only where
+    /// `ImportanceFilterMatches` passes its Importance with the file's filter, and none is where the file is not read (the
+    /// minimum's local at -1, 0x00683AE5 `CMP dword ptr [ESP + 0x1c],-0x1`).
+    #[test]
+    fn read_creature_list_0x00683820_makes_the_files_creatures_the_filter_passes() {
+        let file = [("f0", Some(0)), ("f1", Some(1)), ("f2", Some(2)), ("f3", Some(-1))];
+        let made = |sel: CreatureSelection| -> Vec<&str> {
+            let none: [(&str, Option<i32>); 0] = [];
+            sel.choose(none, file, |c| c.1).into_iter().map(|c| c.0).collect()
+        };
+        assert_eq!(made(CreatureSelection::of(1, None)), ["f0"]);
+        assert_eq!(made(CreatureSelection::of(2, None)), ["f0", "f1"]);
+        assert_eq!(made(CreatureSelection::of(2, Some(Some(0)))), ["f1"]);
+        for unread in [
+            CreatureSelection::of(3, Some(None)),
+            CreatureSelection::of(3, Some(Some(-1))),
+            CreatureSelection::of(3, Some(Some(1))),
+            CreatureSelection::of(1, Some(Some(0))),
+        ] {
+            assert!(made(unread).is_empty(), "{unread:?}");
+        }
     }
 
     /// `CCObject::LoadFromStruct` (0x00698ED0, 0x00699366-0x0069939D): a saved object's tag is the save's, and where the save
