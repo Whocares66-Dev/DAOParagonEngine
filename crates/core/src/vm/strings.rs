@@ -961,6 +961,64 @@ mod tests {
         }
     }
 
+    /// CharToInt 0x006692A0 of one string cell, under a marker int: the whole stack after it.
+    fn char_to_int_stack(t: &str) -> Vec<Value> {
+        let act = Op::Action {
+            command: CHAR_TO_INT,
+            args: 1,
+        };
+        run(vec![Op::Const(Value::Int(9)), s(t), act, Op::Retn])
+    }
+
+    fn char_to_int(t: &str) -> i32 {
+        match char_to_int_stack(t).pop() {
+            Some(Value::Int(i)) => i,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// The string's cell is replaced by one int, the string's first UTF-16 unit; the units after it are not read.
+    #[test]
+    fn char_to_int_answers_the_first_unit() {
+        assert_eq!(char_to_int_stack("A"), [Value::Int(9), Value::Int(65)]);
+        assert_eq!(char_to_int("AB"), 65);
+        assert_eq!(char_to_int("a"), 97);
+        assert_eq!(char_to_int("0"), 48);
+    }
+
+    /// The unit is zero-extended (`MOVZX EAX, word ptr` at 0x0066931A): a unit at or above 0x8000 stays positive, and a
+    /// character beyond the BMP answers its high surrogate.
+    #[test]
+    fn char_to_int_zero_extends_the_unit() {
+        assert_eq!(char_to_int("\u{FFFF}"), 65535);
+        assert_eq!(char_to_int("\u{8000}x"), 0x8000);
+        assert_eq!(char_to_int("\u{E9}"), 0xE9);
+        assert_eq!(char_to_int("\u{1F600}"), 0xD83D);
+    }
+
+    /// The empty string answers 0: the unit read is the buffer's terminator.
+    #[test]
+    fn char_to_int_of_the_empty_string_is_zero() {
+        assert_eq!(char_to_int_stack(""), [Value::Int(9), Value::Int(0)]);
+    }
+
+    /// A top cell that is not a string fails StackPopString 0x00A2F4C0, and the command with it (-639 at 0x00669304):
+    /// no int is pushed in its place.
+    #[test]
+    fn char_to_int_fails_without_a_string() {
+        for top in [Value::Int(65), Value::Float(65.0), Value::Resource("A".into())] {
+            let mut world = World::default();
+            let act = Op::Action {
+                command: CHAR_TO_INT,
+                args: 1,
+            };
+            let script = Arc::new(Script::assemble("test", vec![Op::Const(top), act, Op::Retn]));
+            let mut machine = Machine::default();
+            assert!(machine.run(&script, &mut Functions::new(&mut world)).is_err());
+            assert!(machine.stack().len() <= 1, "{:?}", machine.stack());
+        }
+    }
+
     /// FeetToMeters 0x0064FD70 of one cell, under a marker int: the whole stack after it.
     fn feet_to_meters_stack(cell: Value) -> Vec<Value> {
         let act = Op::Action {
