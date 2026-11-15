@@ -748,9 +748,9 @@ pub trait Frame {
 
 /// `CCPlaceable::IsWithinCameraRange` (0x0074CA20)'s last test, after its two distances: outside a room-level area
 /// (`IsCurrentAreaRoomLevel`, 0x0074CA48) true; in one, false with no party (`GetParty`), else `CCParty::IsObjectInMemberRoom`
-/// (0x00637460): the placeable's room is among the rooms the active members stand in (`GatherMemberRooms` 0x00635FD0).
-/// Only the placeable's own room (+0x150) is tested; the exe's other test, through the rooms (+0x6A8, +0x6AC) of the object its
-/// slot 0x24 answers, is not ported.
+/// (0x00637460): the placeable's own room (+0x150), or either of its RoomIDs (+0x6A8, +0x6AC, through its slot 0x24
+/// `AsPlaceable`, which answers the placeable itself), is among the rooms the members stand in (`GatherMemberRooms`
+/// 0x00635FD0, none of -1, so a RoomID of -1 matches none).
 pub fn is_within_camera_range(f: &impl Frame, placeable: u32) -> bool {
     if !f.room_level() {
         return true;
@@ -758,8 +758,14 @@ pub fn is_within_camera_range(f: &impl Frame, placeable: u32) -> bool {
     if f.members().is_empty() {
         return false;
     }
-    let Some(mine) = f.room_of(placeable) else { return false };
-    f.members().iter().any(|&m| f.room_of(m) == Some(mine))
+    let rooms = crate::room_rules::gather_member_rooms(f.members(), |m| f.room_of(m));
+    let ids = f.world().get(placeable).map_or([None, None], |o| {
+        [crate::room_rules::ROOM_1, crate::room_rules::ROOM_2].map(|k| o.state.get(k).copied())
+    });
+    std::iter::once(f.room_of(placeable))
+        .chain(ids)
+        .flatten()
+        .any(|r| r != -1 && rooms.contains(&r))
 }
 
 /// Slot 0x1B0 with 0 (`CCCreature` 0x006A1A30): the appearance object's +0x64 (+0x7B0), its apr_base row's Height,
@@ -3518,25 +3524,113 @@ mod tests {
         assert!(layer.find(b, Kind::Offscreen).is_some());
     }
 
-    /// `CCPlaceable::IsWithinCameraRange` (0x0074CA20)'s last test: outside a level of rooms true (0x0074CA48); in one,
-    /// false with no party, else whether the placeable's room is one a member stands in (`IsObjectInMemberRoom` 0x00637460).
+    /// A host with a placeable and two creatures of area 1, shown: the placeable's id, then the creatures'.
+    fn placeable_host() -> (Host, u32, u32, u32) {
+        let (mut h, ids) = host(2);
+        let p = h.w.add(ObjectType::Placeable, "chest", "", 1, Vec3::ZERO);
+        crate::party::set_visible(&mut h.w, p, true, 0.0, 0.0);
+        (h, p, ids[0], ids[1])
+    }
+
+    /// 0x0074CA4F: outside a level of rooms the placeable is in range whatever the rooms and the party.
     #[test]
-    fn is_within_camera_range_0x0074ca20_asks_the_members_rooms_only_on_a_room_level() {
-        let (mut h, ids) = host(3);
-        let (placeable, near, far) = (ids[0], ids[1], ids[2]);
-        assert!(is_within_camera_range(&h, placeable), "no rooms: every placeable");
+    fn is_within_camera_range_0x0074ca20_outside_a_room_level_every_placeable() {
+        let (mut h, p, a, _) = placeable_host();
+        assert!(is_within_camera_range(&h, p), "no party, no rooms");
+        h.members = vec![a];
+        h.rooms = HashMap::from([(p, 4), (a, 7)]);
+        assert!(is_within_camera_range(&h, p), "the member in another room");
+    }
+
+    /// 0x0074CA5E: on a level of rooms, no party is not in range; nor is a party whose members stand in no room
+    /// (`GatherMemberRooms` 0x00635FD0 gathers none).
+    #[test]
+    fn is_within_camera_range_0x0074ca20_no_party_or_no_member_room_is_out() {
+        let (mut h, p, a, _) = placeable_host();
         h.room_level = true;
-        assert!(!is_within_camera_range(&h, placeable), "no party");
+        h.rooms = HashMap::from([(p, 4)]);
+        assert!(!is_within_camera_range(&h, p), "no party");
+        h.members = vec![a];
+        assert!(!is_within_camera_range(&h, p), "the member in no room");
+    }
+
+    /// `IsObjectInMemberRoom` (0x00637460, 0x006374D7): the placeable's own room (+0x150) among the members' is in range;
+    /// another room, or none, is not.
+    #[test]
+    fn is_within_camera_range_0x0074ca20_its_own_room_among_the_members() {
+        let (mut h, p, near, far) = placeable_host();
+        h.room_level = true;
         h.members = vec![far];
-        h.rooms = HashMap::from([(placeable, 4), (near, 4), (far, 7)]);
-        assert!(
-            !is_within_camera_range(&h, placeable),
-            "the member stands in another room"
-        );
+        h.rooms = HashMap::from([(p, 4), (near, 4), (far, 7)]);
+        assert!(!is_within_camera_range(&h, p), "the member in another room");
         h.members.push(near);
-        assert!(is_within_camera_range(&h, placeable));
-        h.rooms.remove(&placeable);
-        assert!(!is_within_camera_range(&h, placeable), "a placeable in no room");
+        assert!(is_within_camera_range(&h, p), "a second member in its room");
+        h.rooms.remove(&p);
+        assert!(!is_within_camera_range(&h, p), "a placeable in no room");
+    }
+
+    /// `IsObjectInMemberRoom` (0x006374DF-0x00637527): through slot 0x24 (`AsPlaceable`, the placeable itself) its
+    /// RoomID1 (+0x6A8) or RoomID2 (+0x6AC) among the members' rooms is in range, its own room none of theirs or none.
+    #[test]
+    fn is_within_camera_range_0x0074ca20_either_room_id_among_the_members() {
+        use crate::room_rules::{ROOM_1, ROOM_2};
+        let (mut h, p, a, _) = placeable_host();
+        h.room_level = true;
+        h.members = vec![a];
+        h.rooms = HashMap::from([(p, 4), (a, 7)]);
+        let set = |h: &mut Host, one: i32, two: i32| {
+            let o = h.w.get_mut(p).unwrap();
+            o.state.insert(ROOM_1, one);
+            o.state.insert(ROOM_2, two);
+        };
+        set(&mut h, 7, 3);
+        assert!(is_within_camera_range(&h, p), "RoomID1");
+        set(&mut h, 3, 7);
+        assert!(is_within_camera_range(&h, p), "RoomID2");
+        set(&mut h, 3, 5);
+        assert!(!is_within_camera_range(&h, p), "neither");
+        set(&mut h, 7, 3);
+        h.rooms.remove(&p);
+        assert!(is_within_camera_range(&h, p), "in no room, RoomID1 a member's");
+    }
+
+    /// `GatherMemberRooms` (0x00635FD0) holds no -1, so a RoomID of -1 matches none, though a member stands in no room.
+    #[test]
+    fn is_within_camera_range_0x0074ca20_a_room_id_of_minus_one_matches_none() {
+        use crate::room_rules::{ROOM_1, ROOM_2};
+        let (mut h, p, a, b) = placeable_host();
+        h.room_level = true;
+        h.members = vec![a, b];
+        h.rooms = HashMap::from([(a, 7)]);
+        let o = h.w.get_mut(p).unwrap();
+        o.state.insert(ROOM_1, -1);
+        o.state.insert(ROOM_2, -1);
+        assert!(!is_within_camera_range(&h, p));
+    }
+
+    /// A placeable at `x` metres from the camera, hovered, in the explore mode; whether its marker (0x0074CA80) is made.
+    fn placeable_marked_at(x: f32) -> bool {
+        let (mut h, p, _, _) = placeable_host();
+        h.w.get_mut(p).unwrap().position = Vec3::new(x, 0.0, 0.0);
+        h.w.switch_mode(GameMode::Explore, true);
+        let mut layer = FloatyLayer::default();
+        layer.markers(&h, false, Some(p), &Choices::default());
+        layer.find(p, Kind::Stats).is_some()
+    }
+
+    /// 0x0074CA3C-0x0074CA46 (`s_range` 0x00C0CBC0): a placeable is in range to 50 m from the camera, that distance
+    /// included, and not past it.
+    #[test]
+    fn is_within_camera_range_0x0074ca20_a_placeable_is_in_range_to_50_m() {
+        assert!(placeable_marked_at(0.0), "fixture: at the camera");
+        assert!(placeable_marked_at(PLACEABLE_RANGE), "at 50 m");
+        assert!(!placeable_marked_at(PLACEABLE_RANGE + 0.5), "past 50 m");
+    }
+
+    /// 0x0074CA23 (`CCObject::IsWithinCameraRange` 0x00694DF0, 60 m at 0x00B03BF8): past 60 m a placeable is not in range.
+    #[test]
+    fn is_within_camera_range_0x0074ca20_past_60_m_a_placeable_is_out() {
+        assert!(!placeable_marked_at(CAMERA_RANGE + 0.5));
     }
 
     /// `Floaty::Update` (0x00764820) raises the owner's place by its height and 0.1 m (0x00AE7D70); a creature's height is its
