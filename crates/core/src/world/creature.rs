@@ -3613,6 +3613,58 @@ mod tests {
         ));
     }
 
+    /// A creature with its main hand's and off hand's drawn bytes set as given.
+    fn creature_drawn(main: bool, off: bool) -> (World, u32) {
+        let mut w = World::default();
+        let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
+        let o = w.get_mut(c).unwrap();
+        super::set_weapons_drawn(o, main, super::DrawnHand::Main);
+        super::set_weapons_drawn(o, off, super::DrawnHand::Off);
+        (w, c)
+    }
+
+    /// `which` 0 (0x007C33F7) writes `drawn` to both bytes, +0x08 and +0x09, when drawing and when sheathing.
+    #[test]
+    fn set_weapons_drawn_both_sets_both_hands() {
+        let (mut w, c) = creature_drawn(false, true);
+        super::set_weapons_drawn(w.get_mut(c).unwrap(), true, super::DrawnHand::Both);
+        let o = w.get(c).unwrap();
+        assert!(super::hand_drawn(o, true) && super::hand_drawn(o, false));
+        let (mut w, c) = creature_drawn(true, false);
+        super::set_weapons_drawn(w.get_mut(c).unwrap(), false, super::DrawnHand::Both);
+        let o = w.get(c).unwrap();
+        assert!(!super::hand_drawn(o, true) && !super::hand_drawn(o, false));
+    }
+
+    /// `which` 1 (0x007C33ED) writes only the main hand's byte (+0x08); the off hand's keeps its value.
+    #[test]
+    fn set_weapons_drawn_main_sets_only_the_main_hand() {
+        for off in [false, true] {
+            let (mut w, c) = creature_drawn(!off, off);
+            super::set_weapons_drawn(w.get_mut(c).unwrap(), off, super::DrawnHand::Main);
+            let o = w.get(c).unwrap();
+            assert_eq!(super::hand_drawn(o, true), off);
+            assert_eq!(super::hand_drawn(o, false), off, "the off hand keeps its byte");
+            let (mut w, c) = creature_drawn(off, off);
+            super::set_weapons_drawn(w.get_mut(c).unwrap(), !off, super::DrawnHand::Main);
+            let o = w.get(c).unwrap();
+            assert_eq!(super::hand_drawn(o, true), !off);
+            assert_eq!(super::hand_drawn(o, false), off, "the off hand keeps its byte");
+        }
+    }
+
+    /// `which` 2 (0x007C33E3) writes only the off hand's byte (+0x09); the main hand's keeps its value.
+    #[test]
+    fn set_weapons_drawn_off_sets_only_the_off_hand() {
+        for main in [false, true] {
+            let (mut w, c) = creature_drawn(main, main);
+            super::set_weapons_drawn(w.get_mut(c).unwrap(), !main, super::DrawnHand::Off);
+            let o = w.get(c).unwrap();
+            assert_eq!(super::hand_drawn(o, false), !main);
+            assert_eq!(super::hand_drawn(o, true), main, "the main hand keeps its byte");
+        }
+    }
+
     /// A creature, its weapon-set record 0 (one weapon, drawn with the main hand), with one queued command that is not static.
     fn loaded_creature() -> (World, u32) {
         let mut w = World::default();
