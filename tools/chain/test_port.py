@@ -601,6 +601,23 @@ class Held(unittest.TestCase):
             self.assertEqual(port.record("0x00000003")["batch"], "earlier")
 
 
+class RetryFailed(unittest.TestCase):
+    def test_a_failed_function_is_listed_again_once(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(port, "RECORDS", d):
+            def write(addr, outcome):
+                os.makedirs(os.path.join(d, addr), exist_ok=True)
+                with open(os.path.join(d, addr, "record.json"), "w", encoding="utf-8") as h:
+                    json.dump({"address": addr, "batch": "b1", "outcome": outcome}, h)
+            write("0x00000001", "failed")
+            write("0x00000002", "changed")
+            port.retry_failed("b1", ["0x00000001", "0x00000002"])
+            self.assertIsNone(port.record("0x00000001"))
+            self.assertEqual(port.record("0x00000002")["outcome"], "changed")
+            write("0x00000001", "failed")  # failed again on its retry: kept
+            port.retry_failed("b1", ["0x00000001"])
+            self.assertEqual(port.record("0x00000001")["outcome"], "failed")
+
+
 class UsageLimit(unittest.TestCase):
     def test_an_allowed_rate_limit_event_is_not_a_limit(self):
         allowed = '{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","rateLimitType":"seven_day"}}'

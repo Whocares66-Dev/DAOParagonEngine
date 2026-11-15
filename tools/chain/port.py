@@ -1042,6 +1042,8 @@ def run_batch(addrs, k, model, judge, start):
         sh("git", "branch", "-f", "port/" + st["batch"], "HEAD", cwd=wa)
     if held:
         release_held(st["batch"], addrs)
+    else:
+        retry_failed(st["batch"], addrs)
     minutes = round((time.time() - st["began"]) / 60, 1)
     with open(os.path.join(RECORDS, st["batch"] + ".batch.json"), "w", encoding="utf-8") as f:
         json.dump({"batch": st["batch"], "functions": addrs, "commits": commits, "held": held, "minutes": minutes}, f, indent=1)
@@ -1099,6 +1101,17 @@ def release_held(batch, addrs):
         r = record(addr)
         if r and r.get("batch") == batch:
             set_aside(addr, "held")
+
+
+def retry_failed(batch, addrs):
+    """A function of `batch` that failed (its work reverted, so it is not audited) is listed again once: its record set
+    aside as record.failed.json. One that failed before keeps its failed record, for the keeper to read. Set aside by
+    hand seven times on 2026-11-14/15, each time a fresh attempt the right next step."""
+    for addr in addrs:
+        r = record(addr)
+        if r and r.get("batch") == batch and r.get("outcome") == "failed":
+            if not os.path.exists(os.path.join(RECORDS, addr, "record.failed.json")):
+                set_aside(addr, "failed")
 
 
 def set_aside(addr, why):
