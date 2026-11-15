@@ -3989,6 +3989,28 @@ mod tests {
         assert_eq!(shake.offset(), running);
     }
 
+    /// `CameraRig::GetShakeOffset` (0x006C23E0) reads the shake's +0x20, what `CameraRigShake::Update` last wrote there: each
+    /// update's offset in turn, and reads between updates see the same one.
+    #[test]
+    fn the_shake_offset_is_the_last_update_s() {
+        let mut shake = CameraShake::default();
+        assert!(shake.start([1.0, 2.0], [0.5, 0.25], 1.0));
+        shake.update(0.1);
+        assert_eq!(shake.offset(), Vec3::new(0.0, 0.25, 0.0));
+        shake.update(0.1);
+        let p = 0.1f32;
+        let at = shake.offset();
+        assert!((at.x - (1.0 * p).sin() * 0.5 * (1.0 - p)).abs() < 1e-6, "{at:?}");
+        assert!((at.y - (2.0 * p).cos() * 0.25 * (1.0 - p)).abs() < 1e-6, "{at:?}");
+        assert_eq!(shake.offset(), at);
+    }
+
+    /// `CameraRig::GetShakeOffset` (0x006C23E0) on a rig that never shook: the offset is zero.
+    #[test]
+    fn the_shake_offset_of_a_rig_never_shaken_is_zero() {
+        assert_eq!(CameraShake::default().offset(), Vec3::ZERO);
+    }
+
     /// `Rect::ContainsPointWithMargin` (0x0070A9B0, JL at 0x0070A9C4): x at left + marginX is inside, one short of it is not.
     #[test]
     fn a_point_on_the_low_x_bound_is_inside() {
