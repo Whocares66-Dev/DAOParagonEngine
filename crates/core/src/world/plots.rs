@@ -3372,6 +3372,70 @@ mod root_tests {
         assert_eq!(f.plot_name("sub"), 3);
         assert_eq!(f.plot_name("zzz"), u32::MAX);
     }
+
+    /// `PlotManager::GetRootPlotName` (0x0075EE60): the name of the topmost plot up the parent chain that is not a plot group,
+    /// the empty name (u32::MAX) where there is none.
+    mod get_root_plot_name_0x0075ee60 {
+        use super::*;
+
+        /// The root name and resref of `key` among `plots`, each found by its resref exactly as `FindPlot` finds it.
+        fn root(plots: &[PlotData], key: &str) -> (u32, String) {
+            let find = |n: &str| plots.iter().find(|p| p.resref == n).cloned().map(Arc::new);
+            root_plot_of(&find, key)
+        }
+
+        #[test]
+        fn a_plot_not_found_gives_the_empty_name() {
+            assert_eq!(root(&[p("quest", "", 1, 2)], "nowhere"), (u32::MAX, String::new()));
+        }
+
+        /// A plot `FindPlot` hands back with resource index -1 (0x0075EEF4) is one with no data here: the walk stops below it.
+        #[test]
+        fn a_plot_without_its_resource_stops_the_walk() {
+            let plots = [p("sub", "unloaded", 1, 3)];
+            assert_eq!(root(&plots, "sub"), (3, "sub".to_owned()));
+            assert_eq!(root(&plots, "unloaded"), (u32::MAX, String::new()));
+        }
+
+        #[test]
+        fn a_plot_with_no_parent_gives_its_own_name() {
+            assert_eq!(root(&[p("quest", "", 1, 2)], "quest"), (2, "quest".to_owned()));
+        }
+
+        #[test]
+        fn a_lone_plot_group_gives_no_name() {
+            assert_eq!(
+                root(&[p("group", "", PLOT_GROUP_TYPE, 1)], "group"),
+                (u32::MAX, String::new())
+            );
+        }
+
+        #[test]
+        fn the_topmost_plot_that_is_not_a_group_gives_the_name() {
+            let plots = [p("leaf", "mid", 1, 4), p("mid", "top", 1, 5), p("top", "", 3, 6)];
+            assert_eq!(root(&plots, "leaf"), (6, "top".to_owned()));
+            assert_eq!(root(&plots, "mid"), (6, "top".to_owned()));
+        }
+
+        /// The group's entry type skips the copy (0x0075EF97) but its parent is still walked (0x0075EFF0).
+        #[test]
+        fn a_group_above_a_plot_leaves_its_name_and_a_plot_above_the_group_takes_it() {
+            let plots = [p("quest", "group", 1, 2), p("group", "", PLOT_GROUP_TYPE, 1)];
+            assert_eq!(root(&plots, "quest"), (2, "quest".to_owned()));
+            let plots = [
+                p("quest", "group", 1, 2),
+                p("group", "act", PLOT_GROUP_TYPE, 1),
+                p("act", "", 1, 7),
+            ];
+            assert_eq!(root(&plots, "quest"), (7, "act".to_owned()));
+        }
+
+        #[test]
+        fn a_parent_not_found_ends_the_walk_with_the_answer_as_it_stands() {
+            let plots = [p("quest", "gone", 1, 2), p("sub", "quest", 1, 3)];
+            assert_eq!(root(&plots, "sub"), (2, "quest".to_owned()));
+        }
+    }
 }
 
 #[cfg(test)]
