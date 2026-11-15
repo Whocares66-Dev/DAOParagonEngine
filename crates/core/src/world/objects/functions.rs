@@ -650,10 +650,12 @@ impl Functions<'_> {
                 // GetAngleBetweenObjects 0x00655910: b = normalize(A - B) in 3D (0x00451A30), s = SignedAngleBetween(A's
                 // orientation, b) (0x004D4D10: acos of the clamped dot, negated when the xy cross is negative), the answer
                 // s + 180: the angle from A's facing to B, counterclockwise, 0 ahead (360 exactly ahead), 90 left, 180
-                // behind, 270 right; either object missing is 0.0.
+                // behind, 270 right; either object missing is 0.0. Both are found by `GetObjectById` (0x00655959,
+                // 0x0065596B), whose slot 0x18 answers null for an area, the module or the party: 0.0 for them too
+                // (the `JZ`s at 0x00655978 and 0x00655980), `World::object`.
                 let a = m.pop_object()?;
                 let b = m.pop_object()?;
-                let angle = match (self.world.get(a), self.world.get(b)) {
+                let angle = match (self.world.object(a), self.world.object(b)) {
                     (Some(a), Some(b)) => {
                         let d = (a.position - b.position).normalized();
                         // SignedAngleBetween 0x004D4D10 (core's `angle`, 0x004D4CC0 and AngleBetweenUnit 0x004D4B80), A's
@@ -2072,6 +2074,110 @@ mod orientation_tests {
             matches!(angle[..], [Value::Float(f)] if (f - 270.0).abs() < 1e-3),
             "{angle:?}"
         );
+    }
+
+    /// GetAngleBetweenObjects(A, B) as a script calls it, run by A.
+    fn angle_between(w: &mut crate::World, a: u32, b: u32) -> f32 {
+        match call(w, a, GET_ANGLE_BETWEEN_OBJECTS, &[Value::Object(a), Value::Object(b)])[..] {
+            [Value::Float(f)] => f,
+            ref other => panic!("{other:?}"),
+        }
+    }
+
+    /// A creature at `at` whose +0x130 is `facing`.
+    fn facer(w: &mut crate::World, area: u32, at: Vec3, facing: Vec3) -> u32 {
+        let c = creature(w, area, 0, at);
+        w.get_mut(c).unwrap().orientation = facing;
+        c
+    }
+
+    /// 0x00655910: the first object popped (local_48, 0x00655925) is A, whose position and +0x130 are read through ESI
+    /// (0x00655986..0x006559F2); the second is B. A facing +x with B ahead reads 360, while B facing +x with A behind it
+    /// reads 180.
+    #[test]
+    fn get_angle_between_objects_measures_from_the_first_objects_facing() {
+        let (mut w, area) = world();
+        let a = facer(&mut w, area, Vec3::ZERO, Vec3::X);
+        let b = facer(&mut w, area, Vec3::new(5.0, 0.0, 0.0), Vec3::X);
+        assert!((angle_between(&mut w, a, b) - 360.0).abs() < 1e-3);
+        assert!((angle_between(&mut w, b, a) - 180.0).abs() < 1e-3);
+    }
+
+    /// 0x00655970..0x00655980: the answer starts as 0.0 (`FLDZ`) and an id naming no object skips straight to the push.
+    #[test]
+    fn get_angle_between_objects_is_zero_for_a_missing_object() {
+        let (mut w, area) = world();
+        let a = facer(&mut w, area, Vec3::ZERO, Vec3::X);
+        let gone = a + 1000;
+        assert_eq!(angle_between(&mut w, a, gone), 0.0);
+        assert_eq!(angle_between(&mut w, gone, a), 0.0);
+        assert_eq!(angle_between(&mut w, crate::OBJECT_INVALID, a), 0.0);
+    }
+
+    /// `GetObjectById` (0x005D5BE0, called at 0x00655959 and 0x0065596B) answers null for an area, the module and the
+    /// party (slot 0x18), so either one, as A or B, reads 0.0.
+    #[test]
+    fn get_angle_between_objects_is_zero_for_an_area_the_module_or_the_party() {
+        let (mut w, area) = world();
+        let a = facer(&mut w, area, Vec3::new(5.0, 3.0, 0.0), Vec3::Y);
+        for not_an_object in [area, w.module(), w.party()] {
+            assert_eq!(angle_between(&mut w, a, not_an_object), 0.0, "{not_an_object} as B");
+            assert_eq!(angle_between(&mut w, not_an_object, a), 0.0, "{not_an_object} as A");
+        }
+    }
+
+    /// SignedAngleBetween(A's +0x130, normalize(A - B)) + 180 (0x00AF7ED8, `FADD` at 0x00655A10): with A facing +x, B ahead
+    /// 360, on its left (+y) 90, behind 180, on its right (-y) 270.
+    #[test]
+    fn get_angle_between_objects_turns_counterclockwise_from_the_facing() {
+        let (mut w, area) = world();
+        let a = facer(&mut w, area, Vec3::ZERO, Vec3::X);
+        for (at, want) in [
+            (Vec3::new(5.0, 0.0, 0.0), 360.0),
+            (Vec3::new(0.0, 5.0, 0.0), 90.0),
+            (Vec3::new(-5.0, 0.0, 0.0), 180.0),
+            (Vec3::new(0.0, -5.0, 0.0), 270.0),
+            (Vec3::new(3.0, 3.0, 0.0), 45.0),
+        ] {
+            let b = creature(&mut w, area, 0, at);
+            let got = angle_between(&mut w, a, b);
+            assert!((got - want).abs() < 1e-3, "{at:?}: {got}");
+        }
+    }
+
+    /// The direction is the 3D difference normalized (`SUBPS` at 0x006559DC, `Normalized` 0x00451A30): B ahead and 45 up
+    /// reads 315, not the 360 of B ahead on the ground.
+    #[test]
+    fn get_angle_between_objects_takes_the_height_difference_in() {
+        let (mut w, area) = world();
+        let a = facer(&mut w, area, Vec3::ZERO, Vec3::X);
+        let b = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 1.0));
+        let got = angle_between(&mut w, a, b);
+        assert!((got - 315.0).abs() < 1e-3, "{got}");
+    }
+
+    /// A's +0x130 goes to `SignedAngleBetween` (0x004D4D10) unnormalized: a short (0.5, 0, 0) with B behind reads
+    /// acos(0.5) + 180 = 240, where the unit +x reads 180.
+    #[test]
+    fn get_angle_between_objects_uses_a_short_orientation_as_it_is() {
+        let (mut w, area) = world();
+        let a = facer(&mut w, area, Vec3::ZERO, Vec3::new(0.5, 0.0, 0.0));
+        let b = creature(&mut w, area, 0, Vec3::new(-5.0, 0.0, 0.0));
+        let got = angle_between(&mut w, a, b);
+        assert!((got - 240.0).abs() < 1e-3, "{got}");
+    }
+
+    /// `Normalized` (0x00451A30) makes a difference of squared length 1e-6 or less (+1, 0, 0): A facing +y with B on its
+    /// spot, or 0.0005 m ahead of it, reads SignedAngleBetween(+y, +x) + 180 = 90, not the 360 of B ahead.
+    #[test]
+    fn get_angle_between_objects_takes_a_coincident_pair_as_east() {
+        let (mut w, area) = world();
+        let a = facer(&mut w, area, Vec3::ZERO, Vec3::Y);
+        for at in [Vec3::ZERO, Vec3::new(0.0, 0.0005, 0.0)] {
+            let b = creature(&mut w, area, 0, at);
+            let got = angle_between(&mut w, a, b);
+            assert!((got - 90.0).abs() < 1e-3, "{at:?}: {got}");
+        }
     }
 
     /// `SetOrientation` (0x00655340, its `CCObject::SetOrientation` at 0x006553EC): the vector normalized (0x00451A30) with its
