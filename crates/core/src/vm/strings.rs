@@ -323,11 +323,13 @@ impl Functions<'_> {
                 let e = m.pop_float()?;
                 // pow 0x0064EF00: a zero base to a negative exponent is 0.0, not infinity; the rest is the CRT's.
                 // The test is `FCOM` of the exponent against 0 and `TEST AH,1` (0x0064EF4D): C0 is set for a NaN as for less,
-                // so a NaN exponent answers 0.0 too.
+                // so a NaN exponent answers 0.0 too. A NaN base fails the zero test (`FUCOM`, `TEST AH,0x44 / JP` at
+                // 0x0064EF44) and goes to the CRT. `_CIpow` (0x0064EF60) raises the base, ST1 after the `FXCH`, to the exponent
+                // in double, and the result is rounded once to a float (`FSTP float` at 0x0064EF65).
                 m.push(Value::Float(if f == 0.0 && (e.is_nan() || e < 0.0) {
                     0.0
                 } else {
-                    f.powf(e)
+                    f64::from(f).powf(f64::from(e)) as f32
                 }));
             }
             // GetDistanceBetweenLocations 0x00655B70: the 3D distance when both areas' ids are equal, else -1.0.
@@ -499,8 +501,8 @@ pub(crate) fn arity(command: u16) -> Option<u8> {
 mod tests {
     use super::*;
     use crate::vm::commands::{
-        ANGLE_TO_VECTOR, EC_SPLIT_STRING, HEX_STRING_TO_INT, STRING_LOWER_CASE, STRING_TO_VECTOR, STRING_UPPER_CASE,
-        VECTOR_TO_ANGLE, VECTOR_TO_STRING,
+        ANGLE_TO_VECTOR, EC_SPLIT_STRING, HEX_STRING_TO_INT, POW, STRING_LOWER_CASE, STRING_TO_VECTOR,
+        STRING_UPPER_CASE, VECTOR_TO_ANGLE, VECTOR_TO_STRING,
     };
     use crate::vm::machine::{Op, Script};
     use crate::world::World;
@@ -818,5 +820,94 @@ mod tests {
         assert_eq!(wcstod_f32("-.5"), -0.5);
         assert_eq!(wcstod_f32("e5"), 0.0);
         assert_eq!(wcstod_f32("2e"), 2.0);
+    }
+
+    /// `Pow(base, exponent)` run as a script calls it: the exponent pushed first, so the base is popped first.
+    fn pow(base: f32, exponent: f32) -> f32 {
+        let stack = run(vec![
+            Op::Const(Value::Float(exponent)),
+            Op::Const(Value::Float(base)),
+            Op::Action { command: POW, args: 2 },
+            Op::Retn,
+        ]);
+        match stack.as_slice() {
+            [Value::Float(f)] => *f,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// `ScriptCommand::POW` (0x0064EF00): the first float popped (0x0064EF0E) is the base and the second (0x0064EF2D) the
+    /// exponent; after the `FXCH` at 0x0064EF5E `_CIpow` raises the first to the second.
+    #[test]
+    fn pow_0x0064ef00_raises_the_first_popped_to_the_second() {
+        assert_eq!(pow(3.0, 2.0), 9.0);
+        assert_eq!(pow(2.0, 3.0), 8.0);
+        assert_eq!(pow(2.0, -1.0), 0.5);
+    }
+
+    /// `ScriptCommand::POW` (0x0064EF00): a base equal to 0 (`FUCOM`, `JP` not taken at 0x0064EF4B) with an exponent below 0
+    /// (`FCOM ST2 / TEST AH,1`, 0x0064EF4D) keeps the `FLDZ` zero: +0.0, not infinity, for -0.0 too.
+    #[test]
+    fn pow_0x0064ef00_zero_base_to_a_negative_exponent_is_zero() {
+        assert_eq!(pow(0.0, -1.0).to_bits(), 0.0f32.to_bits());
+        assert_eq!(pow(-0.0, -3.0).to_bits(), 0.0f32.to_bits());
+        assert_eq!(pow(0.0, -0.5).to_bits(), 0.0f32.to_bits());
+    }
+
+    /// `ScriptCommand::POW` (0x0064EF00): `FCOM` sets C0 for an unordered compare (`TEST AH,1` at 0x0064EF51), so a zero base
+    /// with a NaN exponent answers 0.0 as for a negative one.
+    #[test]
+    fn pow_0x0064ef00_zero_base_to_a_nan_exponent_is_zero() {
+        assert_eq!(pow(0.0, f32::NAN).to_bits(), 0.0f32.to_bits());
+        assert_eq!(pow(-0.0, f32::NAN).to_bits(), 0.0f32.to_bits());
+    }
+
+    /// `ScriptCommand::POW` (0x0064EF00): a zero base with an exponent of 0 or more goes to `_CIpow` (`JZ 0x0064ef5c` at
+    /// 0x0064EF54): 0^0 is 1, 0^2 is 0.
+    #[test]
+    fn pow_0x0064ef00_zero_base_to_a_non_negative_exponent_is_the_crts() {
+        assert_eq!(pow(0.0, 0.0), 1.0);
+        assert_eq!(pow(0.0, 2.0), 0.0);
+        assert_eq!(pow(-0.0, 0.0), 1.0);
+    }
+
+    /// `ScriptCommand::POW` (0x0064EF00): a NaN base is not zero to the test (unordered sets C3 and C2, `TEST AH,0x44` even,
+    /// `JP` at 0x0064EF4B taken), so it goes to `_CIpow` whatever the exponent: NaN^0 is 1, NaN^-1 is NaN, never 0.0.
+    #[test]
+    fn pow_0x0064ef00_nan_base_goes_to_the_crt() {
+        assert_eq!(pow(f32::NAN, 0.0), 1.0);
+        assert!(pow(f32::NAN, -1.0).is_nan());
+        assert!(pow(f32::NAN, 2.0).is_nan());
+    }
+
+    /// `ScriptCommand::POW` (0x0064EF00): `_CIpow` (0x0064EF60) works in double and the answer is rounded once to a float
+    /// (`FSTP float ptr` at 0x0064EF65): the double power of the widened operands, as an f32.
+    #[test]
+    fn pow_0x0064ef00_is_the_double_power_rounded_to_a_float() {
+        for (base, exponent) in [
+            (1.1f32, 7.3f32),
+            (10.0, 0.37),
+            (0.731, -2.9),
+            (123.456, 1.5),
+            (2.0, 0.1),
+            (-2.0, 3.0),
+        ] {
+            let expected = f64::from(base).powf(f64::from(exponent)) as f32;
+            assert_eq!(pow(base, exponent).to_bits(), expected.to_bits(), "{base}^{exponent}");
+        }
+    }
+
+    /// `ScriptCommand::POW` (0x0064EF00): two floats popped (StackPopFloat at 0x0064EF0E and 0x0064EF2D) and one float pushed
+    /// (StackPushFloat at 0x0064EF7C); the cell below the arguments is left as it was.
+    #[test]
+    fn pow_0x0064ef00_pops_two_floats_and_pushes_one() {
+        let stack = run(vec![
+            s("below"),
+            Op::Const(Value::Float(2.0)),
+            Op::Const(Value::Float(5.0)),
+            Op::Action { command: POW, args: 2 },
+            Op::Retn,
+        ]);
+        assert_eq!(stack, [text("below"), Value::Float(25.0)]);
     }
 }
