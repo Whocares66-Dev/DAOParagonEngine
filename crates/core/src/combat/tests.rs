@@ -5241,7 +5241,8 @@ fn get_can_die_permanently_anything_not_a_creature_cannot() {
     }
 }
 
-/// Death is not read: a dead creature outside the pool with NoPermDeath 0 answers 1, as it does alive.
+/// The handler tests only NoPermDeath (+0xBD8, 0x006645E0) and the pool (0x0066460B), no health: a dead creature
+/// outside the pool with NoPermDeath 0 answers 1, as it does alive.
 #[test]
 fn get_can_die_permanently_does_not_ask_whether_the_creature_is_dead() {
     let mut w = World::default();
