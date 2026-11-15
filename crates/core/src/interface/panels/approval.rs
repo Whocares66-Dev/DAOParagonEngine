@@ -2004,4 +2004,62 @@ mod tests {
         }
         assert_eq!(alerts.list[2].kind, ALERT_ITEMS_RECEIVED);
     }
+
+    /// AddTacticsSlotAlert 0x00629870: with no type 6 alert, a new one (New true) goes at the end, after the others
+    /// (FindByType(6) == -1 at 0x0062987B, push_back 0x006298D6).
+    #[test]
+    fn tactics_slot_alert_0x00629870_appends_a_new_alert() {
+        let mut alerts = Alerts::default();
+        alerts.list.push(AlertView::of(ALERT_MONEY));
+        alerts.add_tactics_slot_alert(5, 2);
+        assert_eq!(alerts.list.len(), 2);
+        assert_eq!(alerts.list[0].kind, ALERT_MONEY);
+        assert_eq!(alerts.list[1].kind, ALERT_TACTICS_SLOT);
+        assert!(alerts.list[1].new);
+    }
+
+    /// 0x00629870: `ObjectID` (+0x68) is the follower, the first argument (0x006298B8); `IntegerArg` (+0x160) the number of
+    /// tactics, the second (0x006298A5).
+    #[test]
+    fn tactics_slot_alert_0x00629870_names_the_follower_and_the_count() {
+        let mut alerts = Alerts::default();
+        alerts.add_tactics_slot_alert(5, 2);
+        let read = |f: &str| get(&[], &alerts, &["Alerts", "0", f]);
+        assert_eq!(read("Type").as_deref(), Some("6"));
+        assert_eq!(read("ObjectID").as_deref(), Some("5"));
+        assert_eq!(read("IntegerArg").as_deref(), Some("2"));
+    }
+
+    /// 0x00629870: the alert made notifies `Alerts` once (0x006298E2); `UberAlerts` untouched.
+    #[test]
+    fn tactics_slot_alert_0x00629870_notifies_the_list_once() {
+        let mut alerts = Alerts::default();
+        let (notified, uber) = (alerts.notified, alerts.uber_notified);
+        alerts.add_tactics_slot_alert(5, 2);
+        assert_eq!(alerts.notified, notified + 1);
+        assert_eq!(alerts.uber_notified, uber);
+    }
+
+    /// 0x00629870: with a type 6 alert there, nothing: no alert, the old one's fields kept, no notice (JNZ 0x0062987E).
+    #[test]
+    fn tactics_slot_alert_0x00629870_leaves_an_existing_one() {
+        let mut alerts = Alerts::default();
+        alerts.add_tactics_slot_alert(5, 2);
+        let notified = alerts.notified;
+        alerts.add_tactics_slot_alert(6, 4);
+        assert_eq!(alerts.list.len(), 1);
+        assert_eq!((alerts.list[0].object, alerts.list[0].amount), (5, 2));
+        assert_eq!(alerts.notified, notified);
+    }
+
+    /// 0x00629870 reads no game mode: where `AddMoney` makes nothing in the loading mode, the tactics slot alert is still made.
+    #[test]
+    fn tactics_slot_alert_0x00629870_has_no_mode_test() {
+        let mut alerts = Alerts::default();
+        alerts.add_money(GameMode::Loading, 9);
+        assert!(alerts.list.is_empty());
+        alerts.add_tactics_slot_alert(5, 2);
+        assert_eq!(alerts.list.len(), 1);
+        assert_eq!(alerts.list[0].kind, ALERT_TACTICS_SLOT);
+    }
 }
