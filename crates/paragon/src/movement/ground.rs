@@ -32,8 +32,9 @@
 //!   with no room hit it answers the layout's slot 0x14 (0x005D1F7D), where the shim answers none.
 //! - **The area query's room test** (0x00685B50, lib-agent-2's reading): [`Ground::views`], a
 //!   newcomer in the perceiver's room or in one its room sees; a perceiver in no room sees no one.
-//! - **A placeable's shapes** from its model's `.phy` placed by its place and facing; a door's are
-//!   off while its state does not block (0x0074D350), the others always on.
+//! - **A placeable's shapes** from its model's `.phy` placed by its place and facing; a door's stay
+//!   and take one groups mask by its state (0x0074D350, [`paragon_core::set_collision_blocking`]: its own while it
+//!   blocks, else Items alone), the others keep each shape's own.
 //!
 //! The level's shapes are its `.opf`'s, or where it has none (the Wilds, ost100d, the add-ins'
 //! levels) the `.arl`'s EnvStatPhysData, the same collection in NXU's binary form, which core reads
