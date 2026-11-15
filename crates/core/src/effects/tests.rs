@@ -2210,6 +2210,27 @@ fn load_model_0x007e7390_marks_a_projectile_whose_model_fails_for_removal() {
     assert!(world.next_due().is_none(), "no impact");
 }
 
+/// `CProjectile::MarkForRemoval` (0x007E6850, +0x444 = 2): a marked projectile is not in flight and is not drawn, where one
+/// of a row whose model loads, fired the same way, is.
+#[test]
+fn mark_for_removal_0x007e6850_a_marked_projectile_is_not_in_flight() {
+    let mut world = World::default();
+    let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+    let me = world.add(ObjectType::Placeable, "catapult", "c", area, Vec3::ZERO);
+    let mut f = Functions::new(&mut world);
+    f.data = Some(&Projectiles);
+    let fire = |f: &mut Functions<'_>, row: i32| {
+        f.fire_projectile(row, Vec3::ZERO, Vec3::new(0.0, 1.0, 0.0), OBJECT_INVALID, 0, false, me)
+    };
+    let broken = fire(&mut f, BROKEN_ROW);
+    let good = fire(&mut f, 3);
+    let flying = |w: &World, id: u32| w.get(id).unwrap().projectile.as_ref().unwrap().in_flight();
+    assert!(!flying(&world, broken));
+    assert!(crate::drawn_projectile(world.get(broken).unwrap(), None).is_none());
+    assert!(flying(&world, good));
+    assert!(crate::drawn_projectile(world.get(good).unwrap(), None).is_some());
+}
+
 /// A projectile's model is drawn while it flies (+0x448 2: launched, not landed, not marked for removal), in no area (a
 /// script's, `FireProjectile` 0x00661C70 putting it in none) wherever the area shown is, and in its own area (a placeable's)
 /// only while that is shown.

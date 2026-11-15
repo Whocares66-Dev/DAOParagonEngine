@@ -2244,6 +2244,46 @@ mod tests {
         }
     }
 
+    /// `CProjectile::ComputeLaunchAngle` (0x007E7CF0) marks a ballistic launch whose arc cannot reach the aim for removal
+    /// (`MarkForRemoval` 0x007E6850): 80 m is past a 30 m/s, mass 2 arc's reach, so the flight ends at the launch with no
+    /// stop and the projectile is lost, never moved.
+    #[test]
+    fn mark_for_removal_0x007e6850_an_unreachable_launch_is_lost() {
+        let mut far = Flying::new(Vec3::ZERO);
+        let ended = far.update(
+            &trap(),
+            0.1,
+            Vec3::new(80.0, 0.0, 0.0),
+            0.0,
+            1,
+            2,
+            &mut || 0,
+            &mut |_, _, _| panic!("swept"),
+        );
+        assert_eq!(ended, (None, true));
+        assert!(far.lost());
+        assert_eq!(far.at, Vec3::ZERO);
+    }
+
+    /// `CProjectile::MarkForRemoval` (0x007E6850) is called only for an arc that cannot reach: a launch 10 m away is not
+    /// marked, its flight goes on and it is not lost.
+    #[test]
+    fn mark_for_removal_0x007e6850_a_reachable_launch_flies_on() {
+        let mut near = Flying::new(Vec3::ZERO);
+        let ended = near.update(
+            &trap(),
+            0.1,
+            Vec3::new(10.0, 0.0, 0.0),
+            0.0,
+            1,
+            2,
+            &mut || 0,
+            &mut |_, _, _| panic!("swept"),
+        );
+        assert_eq!(ended, (None, false));
+        assert!(!near.lost());
+    }
+
     /// An arrow of model length `length` launched from the origin toward `aim`, stopped by a wall at `point` on its next update
     /// with each `rand()` answering `roll`. Answers the stop, the arrow and how many rolls were drawn.
     fn stopped_at(length: f32, aim: Vec3, point: Vec3, roll: u32) -> (ArrowStop, Flying, u32) {
