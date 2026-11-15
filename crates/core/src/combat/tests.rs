@@ -5059,6 +5059,33 @@ fn get_threat_value_by_object_id_of_an_enemy_with_no_entry_answers_zero() {
     );
 }
 
+/// `ThreatTable::FindEntryIndex` (0x00740D70) walks the whole table and keeps the last match (0x00740DE5): of two entries
+/// for one enemy, the later's stored plus proximity is answered, wherever it sits.
+#[test]
+fn get_threat_value_by_object_id_0x00740fa0_answers_the_last_entry_of_an_enemy_listed_twice() {
+    let mut w = World::default();
+    let (c, a, b, _) = three_threats(&mut w);
+    w.get_mut(c).unwrap().creature.threat = vec![(a, 10.0, 1.0), (b, 4.0, 0.0), (a, 2.0, 0.5)];
+    assert_eq!(call(&mut w, c, GET_THREAT_VALUE_BY_OBJECT_ID, &[O(c), O(a)]), [F(2.5)]);
+    w.get_mut(c).unwrap().creature.threat = vec![(a, 2.0, 0.5), (b, 4.0, 0.0), (a, 10.0, 1.0)];
+    assert_eq!(call(&mut w, c, GET_THREAT_VALUE_BY_OBJECT_ID, &[O(c), O(a)]), [F(11.0)]);
+}
+
+/// The id is matched as it is (0x00740DE1), with no lookup of its object: an entry for an id the world no longer has is
+/// found and answered.
+#[test]
+fn get_threat_value_by_object_id_0x00740fa0_finds_the_entry_of_an_object_gone() {
+    let mut w = World::default();
+    let (c, a, _, _) = three_threats(&mut w);
+    let gone = 0x7777;
+    assert!(w.get(gone).is_none(), "fixture");
+    w.get_mut(c).unwrap().creature.threat = vec![(a, 5.0, 0.0), (gone, 3.0, 0.25)];
+    assert_eq!(
+        call(&mut w, c, GET_THREAT_VALUE_BY_OBJECT_ID, &[O(c), O(gone)]),
+        [F(3.25)]
+    );
+}
+
 /// UpdateThreatTable's entry for OBJECT_INVALID, made unchecked, is found like any other.
 #[test]
 fn get_threat_value_by_object_id_finds_an_invalid_enemys_entry() {

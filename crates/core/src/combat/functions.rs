@@ -205,9 +205,11 @@ impl Functions<'_> {
             GET_THREAT_VALUE_BY_OBJECT_ID => {
                 let o = m.pop_object()?;
                 let enemy = m.pop_object()?;
+                // `ThreatTable::FindEntryIndex` (0x00740D70, called at 0x00740FB0) walks the whole table and answers the
+                // last match: of two entries for one enemy, the later's value.
                 let v = self
                     .creature_data(o)
-                    .and_then(|c| c.threat.iter().find(|e| e.0 == enemy))
+                    .and_then(|c| c.threat.iter().rfind(|e| e.0 == enemy))
                     .map_or(0.0, threat_total);
                 m.push(Value::Float(v));
             }
