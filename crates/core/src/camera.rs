@@ -3857,6 +3857,57 @@ mod tests {
         );
     }
 
+    /// `ICameraInternal::ProjectToScreen` (0x00465BB0) tests only that clip z is not below 0 (0x00465C5A), with no upper
+    /// bound: a point however far past the far plane is still in front.
+    #[test]
+    fn project_to_screen_holds_a_point_past_the_far_plane_in_front() {
+        let (view, frame) = screen_view();
+        assert!(view.on_screen(&frame, Vec3::new(0.0, 1.0e6, 0.0), [0.0; 2]));
+    }
+
+    /// `ProjectToScreen`'s in-front test is against the camera's own near plane (the projection at +0x40): with a near
+    /// plane of 1, a point half a metre ahead is not in front and one at 1 is.
+    #[test]
+    fn project_to_screen_takes_the_cameras_own_near_plane() {
+        let (mut view, frame) = screen_view();
+        view.near = 1.0;
+        assert!(!view.on_screen(&frame, Vec3::new(0.0, 0.5, 0.0), [0.0; 2]));
+        assert!(view.on_screen(&frame, Vec3::new(0.0, 1.0, 0.0), [0.0; 2]));
+    }
+
+    /// `ProjectToScreen` puts x = (ndc.x * 0.5 + 0.5) * width (0x00465C8F-0x00465CA3): ndc x -1 is pixel 0, inside the
+    /// client, and ndc x 1 is the width, outside it; the middle is inside.
+    #[test]
+    fn project_to_screen_maps_ndc_x_minus_one_to_the_left_edge_and_one_to_the_width() {
+        let (view, frame) = screen_view();
+        let half = (view.fov / 2.0).tan();
+        let aspect = view.size[0] / view.size[1];
+        let at = |ndc: f32| Vec3::new(ndc * half * aspect, 1.0, 0.0);
+        assert!(view.on_screen(&frame, at(-1.0), [0.0; 2]), "ndc x -1: pixel 0");
+        assert!(view.on_screen(&frame, at(0.0), [0.0; 2]), "ndc x 0: the middle");
+        assert!(!view.on_screen(&frame, at(1.0), [0.0; 2]), "ndc x 1: pixel 800");
+        // Pixel 0 is short of any margin.
+        assert!(
+            !view.on_screen(&frame, at(-1.0), [1.0, 0.0]),
+            "ndc x -1 under a margin of 1"
+        );
+    }
+
+    /// `ProjectToScreen` puts y = (0.5 - ndc.y * 0.5) * height (0x00465CB6-0x00465CCB), y down: ndc y 1 (the top of the
+    /// view) is pixel 0, inside the client, and ndc y -1 (the bottom) is the height, outside it.
+    #[test]
+    fn project_to_screen_maps_ndc_y_one_to_the_top_and_minus_one_to_the_height() {
+        let (view, frame) = screen_view();
+        let half = (view.fov / 2.0).tan();
+        let at = |ndc: f32| Vec3::new(0.0, 1.0, ndc * half);
+        assert!(view.on_screen(&frame, at(1.0), [0.0; 2]), "ndc y 1: pixel 0");
+        assert!(!view.on_screen(&frame, at(-1.0), [0.0; 2]), "ndc y -1: pixel 400");
+        assert!(
+            !view.on_screen(&frame, at(1.0), [0.0, 1.0]),
+            "ndc y 1 under a margin of 1"
+        );
+    }
+
     /// `KeepInView` (0x00770BB0) gives the selected members a quarter of the width only when the move projects
     /// (`Vector3::ProjectOnto` 0x0076EA20, 0x00770C7A) onto the camera's right with a length above 0: a move along the
     /// forward alone leaves a member in the outer quarter of the width holding the view, one with any part along the right
