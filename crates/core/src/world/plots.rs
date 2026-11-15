@@ -538,9 +538,10 @@ impl Functions<'_> {
         self.world.journal.bare.push(entry);
     }
 
-    /// An entry's name as `LocString::operator==` (0x004D1EC0's callers) compares it: by string id where both have one whose
-    /// text is there, else by the text, a plot whose name has no text being named by its resref (`SetPlotFlag` sets the
-    /// LocString's text to it, 0x0075FE92..0x0075FEAC, which makes the compare one of texts).
+    /// An entry's name as `LocString::operator==` (0x004D1F00) compares it: by string id alone where the key's id is set and
+    /// neither is a literal text (+0x26 clear), else by the text, a plot whose name has no text being named by its resref
+    /// (`SetPlotFlag` sets the LocString's text to it, 0x0075FE92..0x0075FEAC, which makes the compare one of texts). The
+    /// byte +0x24 must be alike either way; the host keeps no such byte, every entry's being the same.
     fn entry_name(&self, e: &crate::world::JournalEntry) -> Result<u32, String> {
         match e.title.map(|t| (t, self.text_of(t))) {
             Some((id, text)) if !text.is_empty() => Ok(id),
@@ -558,7 +559,8 @@ impl Functions<'_> {
         }
     }
 
-    /// `Journal::FindEntryIndexByName` (0x006EB9B0) in a list, by [`Self::same_name`].
+    /// `Journal::FindEntryIndexByName` (0x006EB9B0): the index of the first entry in the list whose name (the LocString at
+    /// +0x80) is the key's by [`Self::same_name`], scanning from the front; none (the exe's -1) when no entry matches.
     fn find_by_name(&self, list: &[crate::world::JournalEntry], entry: &crate::world::JournalEntry) -> Option<usize> {
         list.iter().position(|e| self.same_name(e, entry))
     }
@@ -806,13 +808,6 @@ impl crate::world::Journal {
     /// `Journal::FindEntryIndexByResRef` (0x006EBA40): the first entry of the list whose resref is the one given, exactly.
     pub fn find_entry_index_by_resref(list: &[crate::world::JournalEntry], resref: &str) -> Option<usize> {
         list.iter().position(|e| e.resref == resref)
-    }
-
-    /// `Journal::FindEntryIndexByName` (0x006EB9B0): the first entry whose name text (the LocString at +0x80) is the one
-    /// given. `LocString::operator==` is the string ids being equal (both set, neither a literal text, +0x26 clear) with the
-    /// byte +0x24 alike, and the texts being equal otherwise (literal or unset ids, +0x24 alike); the host keeps ids alone.
-    pub fn find_entry_index_by_name(list: &[crate::world::JournalEntry], name: u32) -> Option<usize> {
-        list.iter().position(|e| e.title == Some(name))
     }
 
     /// `Journal::RemovePlot` (0x006EF5E0): the first entry of that resref taken out of each of the journal's three lists
@@ -2651,6 +2646,119 @@ mod journal_tests {
         j.set_active_plot("a");
         j.set_active_plot("");
         assert_eq!(j.marked, "");
+    }
+
+    /// A talk table for the name tests: ids 1 and 3 are both "Bandits", 2 is "Wolves", 8 is an empty string.
+    struct Names;
+    impl crate::world::game::Data for Names {
+        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+            None
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+        fn string(&self, id: i32) -> Option<String> {
+            match id {
+                1 | 3 => Some("Bandits".into()),
+                2 => Some("Wolves".into()),
+                8 => Some(String::new()),
+                _ => None,
+            }
+        }
+    }
+
+    /// An entry of this resref and name id, with this journal text.
+    fn named(resref: &str, title: Option<u32>, text: u32) -> JournalEntry {
+        JournalEntry {
+            resref: resref.into(),
+            title,
+            text: Some(text),
+            ..Default::default()
+        }
+    }
+
+    /// `key` filed through `Journal::UpdateEntry` (0x006F5040, by `read_from_save`'s active list) into a journal holding
+    /// `active` and `completed`; the journal afterwards.
+    fn update(active: Vec<JournalEntry>, completed: Vec<JournalEntry>, key: JournalEntry) -> Journal {
+        let mut w = World::default();
+        w.journal.active = active;
+        w.journal.completed = completed;
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&Names);
+        crate::world::plots::read_from_save(&mut f, vec![key], vec![], vec![], u32::MAX, "");
+        w.journal
+    }
+
+    /// The texts of the active list, in order.
+    fn texts(j: &Journal) -> Vec<Option<u32>> {
+        j.active.iter().map(|e| e.text).collect()
+    }
+
+    /// `Journal::FindEntryIndexByName` (0x006EB9B0) scans from the front and answers the first match (006eba2a MOV EAX,ESI):
+    /// of two listed entries of the key's name, only the first takes the text and is marked updated.
+    #[test]
+    fn find_entry_index_by_name_0x006eb9b0_answers_the_first_match() {
+        let j = update(
+            vec![named("a", Some(2), 0), named("b", Some(1), 0), named("c", Some(1), 0)],
+            vec![],
+            named("k", Some(1), 7),
+        );
+        assert_eq!(texts(&j), [Some(0), Some(7), Some(0)]);
+        let updated: Vec<bool> = j.active.iter().map(|e| e.updated).collect();
+        assert_eq!(updated, [false, true, false]);
+    }
+
+    /// No entry of the name, or an empty list, is -1 (006eb9d6 JBE, 006eba22 OR EAX,-1): UpdateEntry files the key anew.
+    #[test]
+    fn find_entry_index_by_name_0x006eb9b0_no_match_is_none() {
+        let j = update(vec![], vec![], named("k", Some(1), 7));
+        assert_eq!(texts(&j), [Some(7)]);
+        let j = update(vec![named("a", Some(2), 0)], vec![], named("k", Some(1), 7));
+        assert_eq!(texts(&j), [Some(0), Some(7)]);
+    }
+
+    /// `LocString::operator==` (0x004D1F00): with the key's id set and neither a literal text, the ids alone decide
+    /// (004d1f19 CMP EAX,[ECX+4] / JNZ false): ids 1 and 3 share the text "Bandits" and still differ.
+    #[test]
+    fn loc_string_eq_0x004d1f00_different_ids_of_one_text_differ() {
+        let j = update(vec![named("a", Some(3), 0)], vec![], named("a", Some(1), 7));
+        assert_eq!(texts(&j), [Some(0), Some(7)]);
+    }
+
+    /// `LocString::operator==` (0x004D1F00): a key with no id (-1, 004d1f08) or a literal text (+0x26) is compared by text
+    /// (004d1f2c..004d1f4a). A name without text is its resref, so the same resref matches and another does not; an id whose
+    /// string is empty is such a literal too.
+    #[test]
+    fn loc_string_eq_0x004d1f00_names_without_text_compare_their_resrefs() {
+        let j = update(vec![named("q", None, 0)], vec![], named("q", None, 7));
+        assert_eq!(texts(&j), [Some(7)]);
+        let j = update(vec![named("q", None, 0)], vec![], named("r", None, 7));
+        assert_eq!(texts(&j), [Some(0), Some(7)]);
+        let j = update(vec![named("q", Some(8), 0)], vec![], named("q", None, 7));
+        assert_eq!(texts(&j), [Some(7)]);
+    }
+
+    /// `LocString::operator==` (0x004D1F00): an entry named by id against a literal key is a compare of texts (the +0x26 test
+    /// at 004d1f13): the id's text "Bandits" matches a key whose literal text is "Bandits" and no other.
+    #[test]
+    fn loc_string_eq_0x004d1f00_an_id_against_a_literal_compares_texts() {
+        let j = update(vec![named("a", Some(1), 0)], vec![], named("Bandits", None, 7));
+        assert_eq!(texts(&j), [Some(7)]);
+        let j = update(vec![named("a", Some(1), 0)], vec![], named("Wolves", None, 7));
+        assert_eq!(texts(&j), [Some(0), Some(7)]);
+    }
+
+    /// `Journal::UpdateEntry` (0x006F5040) asks CompletedPlots first (`LEA EAX,[EBX+0x74]` then `CALL 0x006eb9b0`, JNZ
+    /// 0x006f5369 on a find): a key whose name is completed is not filed, and the completed entry keeps its text.
+    #[test]
+    fn update_entry_0x006f5040_leaves_a_completed_name_alone() {
+        let j = update(vec![], vec![named("a", Some(1), 0)], named("k", Some(1), 7));
+        assert!(j.active.is_empty());
+        assert_eq!(j.completed[0].text, Some(0));
+        assert!(!j.completed[0].updated);
     }
 }
 
