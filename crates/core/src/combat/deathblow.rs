@@ -360,6 +360,36 @@ mod tests {
         assert_eq!(choose(None, 0, Some(99), false).row, 0);
     }
 
+    /// The guard reads the target's command through `GetCurrentCommand` (0x0073C5F0 at 0x00745F5B), the head of its list: a
+    /// static command other than ExecuteEffect queued and not yet begun gives the plain death as one under way does; a queued
+    /// head that isn't static, or ExecuteEffect, gets the looked-up row.
+    #[test]
+    fn a_queued_static_head_gives_the_plain_death() {
+        use crate::commands::{ATTACK, EXECUTE_EFFECT};
+        let queued = |kind: i32, is_static: bool| {
+            let mut w = World::default();
+            let a = attacker(&mut w);
+            let t = w.add(ObjectType::Creature, "target", "target", 0, Vec3::new(1.0, 0.0, 0.0));
+            let o = w.get_mut(t).unwrap();
+            o.appearance = 1;
+            o.commands.push_back(CommandData {
+                kind,
+                is_static,
+                ..CommandData::default()
+            });
+            assert!(o.current.is_none());
+            let mut f = Functions::new(&mut w);
+            f.data = Some(&Rows);
+            crate::deathblow_choice(&f, a, t, 0, true, Some((1, 1)), None, None, &mut || 0)
+        };
+        let plain = queued(ATTACK, true);
+        assert_eq!((plain.row, plain.victim.is_some()), (0, true));
+        for (kind, is_static) in [(ATTACK, false), (EXECUTE_EFFECT, true)] {
+            let c = queued(kind, is_static);
+            assert_eq!((c.row, c.victim.is_some()), (1, true), "{kind} {is_static}");
+        }
+    }
+
     /// Only a playing animation whose anim_base State (GetAnimState 0x005CA710) is 1 sends the automatic choice to the plain
     /// death (0x00745F8F): a State of 2, a row with no State (-1), or no animation playing gets the looked-up row.
     #[test]

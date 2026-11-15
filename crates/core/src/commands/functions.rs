@@ -306,7 +306,8 @@ impl Functions<'_> {
                     None
                 };
                 let c = self.world.get(object).and_then(|o| match index {
-                    None => o.current.clone(),
+                    // `CCObject::GetCurrentCommand` (0x0073C5F0, at 0x0065BF28): the head of the list.
+                    None => super::current_command(o).cloned(),
                     Some(i) => o.commands.get(queue_index(i)).cloned(),
                 });
                 let v = self.keep_command(c.unwrap_or_default());

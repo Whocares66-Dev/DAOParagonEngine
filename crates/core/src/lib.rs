@@ -180,7 +180,7 @@ pub use commands::{
     SUBACTION_APPROACH_MELEE, SUBACTION_APPROACH_OBJECT, SUBACTION_APPROACH_POINT, SUBACTION_CAST, SUBACTION_CONJURE,
     SUBACTION_EXECUTE_EFFECT, SUBACTION_MOVE_POINTS, SUBACTION_PENDING, SUBACTION_SWING, SUBACTION_TURN_OBJECT,
     SUBACTION_TURN_POINT, SUBACTION_WAIT, SUCCESSFUL, SWITCH_WEAPON_SETS, Subaction, TURN, USE_ABILITY, USE_OBJECT,
-    WAIT, command_turn, current_command_type, mirror_facing,
+    WAIT, command_turn, current_command, current_command_type, mirror_facing,
 };
 #[cfg(test)]
 pub(crate) use creature_update::raise_update_events;

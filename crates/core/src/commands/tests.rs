@@ -399,6 +399,52 @@ fn equip_and_unequip_succeed_at_the_next_step() {
     assert_eq!(command(&w, &previous).kind, UNEQUIP_ITEM);
 }
 
+/// `CCObject::GetCurrentCommand` (0x0073C5F0) answers the head of the object's list (+0x2DC): the command under way, not the
+/// one queued behind it.
+#[test]
+fn get_current_command_0x0073c5f0_answers_the_command_under_way() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let wait = call(&mut w, c, COMMAND_WAIT, &[F(1.0)]).remove(0);
+    let next = call(&mut w, c, COMMAND_WAIT, &[F(2.0)]).remove(0);
+    add(&mut w, c, &wait);
+    add(&mut w, c, &next);
+    w.start_next(c);
+    let begun = w.get(c).unwrap().current.clone().unwrap();
+    assert_eq!(current_command(w.get(c).unwrap()), Some(&begun));
+    let v = call(&mut w, c, GET_CURRENT_COMMAND, &[O(c)]).remove(0);
+    assert_eq!(command(&w, &v).id, begun.id);
+    assert_eq!(command(&w, &v).floats, [1.0]);
+}
+
+/// The list at +0x2DC holds a command not yet begun as well as one under way, so with none begun `GetCurrentCommand`
+/// (0x0073C5F0, the script handler's call at 0x0065BF28) answers the queued head, its type and its number.
+#[test]
+fn get_current_command_0x0073c5f0_answers_a_queued_head() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let first = call(&mut w, c, COMMAND_WAIT, &[F(1.0)]).remove(0);
+    let second = call(&mut w, c, COMMAND_WAIT, &[F(2.0)]).remove(0);
+    add(&mut w, c, &first);
+    add(&mut w, c, &second);
+    assert!(w.get(c).unwrap().current.is_none());
+    let head = w.get(c).unwrap().commands.front().cloned().unwrap();
+    assert_eq!(current_command(w.get(c).unwrap()), Some(&head));
+    let v = call(&mut w, c, GET_CURRENT_COMMAND, &[O(c)]).remove(0);
+    let got = command(&w, &v);
+    assert_eq!((got.kind, got.id, got.floats.clone()), (WAIT, head.id, vec![1.0]));
+}
+
+/// An empty list answers no command, and the script function a null one (type 0).
+#[test]
+fn get_current_command_0x0073c5f0_of_an_empty_list_is_none() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    assert_eq!(current_command(w.get(c).unwrap()), None);
+    let v = call(&mut w, c, GET_CURRENT_COMMAND, &[O(c)]).remove(0);
+    assert_eq!(command(&w, &v).kind, 0);
+}
+
 #[test]
 fn removed_by_its_number_the_current_cleared_unless_static() {
     let mut w = World::default();
