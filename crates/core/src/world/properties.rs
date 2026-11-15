@@ -1695,6 +1695,45 @@ mod tests {
         c
     }
 
+    /// `CreaturePropertyDepletable::AddCurrent` (0x0079C4A0) sets the sum through SetCurrent (slot +0x2C, 0x0079C8D0, the
+    /// CALL EDX at 0x0079C4C0): a sum past the total is held at the total.
+    #[test]
+    fn add_current_0x0079c4a0_holds_a_sum_past_the_total_at_the_total() {
+        let (mut w, _, _) = set_current_world();
+        let c = health_fifty(&mut w);
+        let health = crate::combat::HEALTH;
+        Functions::new(&mut w).set_property(c, health, CURRENT, 40.0);
+        Functions::new(&mut w).update_property(c, health, CURRENT, 25.0);
+        assert_eq!(property_current(&w, c, health), 50.0);
+    }
+
+    /// `CreaturePropertyDepletable::AddCurrent` (0x0079C4A0) through SetCurrent (0x0079C8D0): a sum below the minimum (0
+    /// for a mortal creature) is held at the minimum.
+    #[test]
+    fn add_current_0x0079c4a0_holds_a_sum_below_the_minimum_at_the_minimum() {
+        let (mut w, _, _) = set_current_world();
+        let c = health_fifty(&mut w);
+        let health = crate::combat::HEALTH;
+        Functions::new(&mut w).set_property(c, health, CURRENT, 20.0);
+        Functions::new(&mut w).update_property(c, health, CURRENT, -30.0);
+        assert_eq!(property_current(&w, c, health), 0.0);
+    }
+
+    /// `CreaturePropertyDepletable::AddCurrent` (0x0079C4A0) adds to the stored current (slot +0x24, `Stub::GetFloat_0x5C`),
+    /// not the total: a current loaded above its total of 50 (80) less 10 is 70, then held at the total, 50.
+    #[test]
+    fn add_current_0x0079c4a0_adds_to_the_stored_current_not_the_total() {
+        let (mut w, _, _) = set_current_world();
+        let c = health_fifty(&mut w);
+        let health = crate::combat::HEALTH;
+        restore_property(&mut w, c, health, 50.0, 0.0, Some(80.0));
+        assert_eq!(property_current(&w, c, health), 80.0, "fixture: stored as read");
+        Functions::new(&mut w).update_property(c, health, CURRENT, -10.0);
+        assert_eq!(property_current(&w, c, health), 50.0);
+        Functions::new(&mut w).update_property(c, health, CURRENT, -10.0);
+        assert_eq!(property_current(&w, c, health), 40.0);
+    }
+
     /// `CreatureProperties::SetCurrent` (0x0066C960): an own depletable id the set holds has its current set through its slot
     /// +0x2C (`CreaturePropertyDepletable::SetCurrent` 0x0079C8D0), the value as given when within its minimum and total.
     #[test]
