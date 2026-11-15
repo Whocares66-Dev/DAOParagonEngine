@@ -2654,14 +2654,32 @@ mod placeable_rule_tests {
         );
     }
 
-    /// `IsUsableNow` (0x00750F90) is the interactive byte with the transition byte clear.
+    /// `IsUsableNow` (0x00750F90): an interactive placeable (+0x42C 1) with its transition byte (+0x6CC) clear is usable now.
+    #[test]
+    fn is_usable_now_0x00750f90_an_interactive_placeable_with_no_transition_is_usable() {
+        let (mut w, area) = world();
+        let p = placeable(&mut w, area, 1);
+        w.get_mut(p).unwrap().state.insert("interactive", 1);
+        w.get_mut(p).unwrap().state.insert(PLACEABLE_TRANSITION, 0);
+        assert!(is_usable_now(w.get(p).unwrap()));
+    }
+
+    /// 0x00750FA2: the AND with +0x42C 0 gives 0, the transition byte set or not.
+    #[test]
+    fn is_usable_now_0x00750f90_a_placeable_not_interactive_is_never_usable() {
+        let (mut w, area) = world();
+        let p = placeable(&mut w, area, 1);
+        w.get_mut(p).unwrap().state.insert("interactive", 0);
+        assert!(!is_usable_now(w.get(p).unwrap()), "transition clear");
+        w.get_mut(p).unwrap().state.insert(PLACEABLE_TRANSITION, 1);
+        assert!(!is_usable_now(w.get(p).unwrap()), "transition set");
+    }
+
+    /// 0x00750F9F: the transition byte set makes SETZ 0, so an interactive placeable mid-transition is not usable now.
     #[test]
     fn is_usable_now_0x00750f90_needs_the_transition_byte_clear() {
         let (mut w, area) = world();
         let p = placeable(&mut w, area, 1);
-        assert!(is_usable_now(w.get(p).unwrap()));
-        w.get_mut(p).unwrap().state.insert("interactive", 0);
-        assert!(!is_usable_now(w.get(p).unwrap()));
         w.get_mut(p).unwrap().state.insert("interactive", 1);
         w.get_mut(p).unwrap().state.insert(PLACEABLE_TRANSITION, 1);
         assert!(!is_usable_now(w.get(p).unwrap()));
