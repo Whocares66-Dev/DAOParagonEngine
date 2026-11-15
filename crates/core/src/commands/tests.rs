@@ -7,7 +7,7 @@ use super::*;
 use crate::combat::tests::call;
 use crate::math::Vec3;
 use crate::vm::commands::{
-    ADD_COMMAND, CLEAR_ALL_COMMANDS, COMMAND_EQUIP_ITEM, COMMAND_FLY, COMMAND_JUMP_TO_LOCATION,
+    ADD_COMMAND, CLEAR_ALL_COMMANDS, COMMAND_ATTACK, COMMAND_EQUIP_ITEM, COMMAND_FLY, COMMAND_JUMP_TO_LOCATION,
     COMMAND_MOVE_TO_MULTI_LOCATIONS, COMMAND_MOVE_TO_OBJECT, COMMAND_PLAY_ANIMATION, COMMAND_SHEATHE_WEAPONS,
     COMMAND_START_CONVERSATION, COMMAND_UNEQUIP_ITEM, COMMAND_UNSHEATHE_WEAPONS, COMMAND_WAIT, GET_COMMAND_BY_INDEX,
     GET_CURRENT_COMMAND, GET_EVENT_LOCATION, GET_EVENT_RESOURCE, GET_FACING, GET_FACING_FROM_LOCATION, GET_LOCATION,
@@ -5982,4 +5982,143 @@ fn creature_set_location_0x006b6bc0_a_snap_that_moves_it_refreshes_its_triggers(
     assert_eq!(w.get(c).unwrap().position, SAFE_SPOT);
     assert_eq!(w.get(c).unwrap().creature.regions, [trigger]);
     assert_eq!(w.map_icons.get(&c), Some(&Some((SAFE_SPOT.x, SAFE_SPOT.y))));
+}
+
+/// A script that pushes the int 7, then `cells` (the last pushed is the first popped), then calls CommandAttack with
+/// two arguments, OBJECT_SELF `caller`: whether the run ended without an error, and the stack it leaves.
+fn command_attack_run(w: &mut World, caller: u32, cells: Vec<Value>) -> (bool, Vec<Value>) {
+    use crate::vm::machine::{Op, Script};
+    let mut ops = vec![Op::Const(I(7))];
+    ops.extend(cells.into_iter().map(Op::Const));
+    ops.push(Op::Action {
+        command: COMMAND_ATTACK,
+        args: 2,
+    });
+    ops.push(Op::Retn);
+    let script = std::sync::Arc::new(Script::assemble("test", ops));
+    let mut machine = Machine::default();
+    machine.caller = caller;
+    let run = machine.run(&script, &mut Functions::new(w)).is_ok();
+    (run, machine.stack().to_vec())
+}
+
+/// CommandAttack(target, forced) as a script calls it: the command it pushes.
+fn command_attack(w: &mut World, caller: u32, target: u32, forced: i32) -> Value {
+    call(w, caller, COMMAND_ATTACK, &[O(target), I(forced)]).remove(0)
+}
+
+/// 0x0066E749 pops the object, 0x0066E782 the int, and 0x0066E80D pushes one command over the cell beneath.
+#[test]
+fn command_attack_0x0066e710_pops_the_target_then_the_int_and_pushes_one_command() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let t = w.add(ObjectType::Creature, "t", "t", w.module(), Vec3::ZERO);
+    let (run, stack) = command_attack_run(&mut w, c, vec![I(2), O(t)]);
+    assert!(run);
+    assert_eq!(stack.len(), 2, "{stack:?}");
+    assert_eq!(stack[0], I(7));
+    assert_eq!(command(&w, &stack[1]).objects, [t]);
+}
+
+/// `Command::SetType(1)` at 0x0066E7FC: the command is an attack, as GetCommandType answers it.
+#[test]
+fn command_attack_0x0066e710_makes_a_command_of_type_attack() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let t = w.add(ObjectType::Creature, "t", "t", w.module(), Vec3::ZERO);
+    let attack = command_attack(&mut w, c, t, 0);
+    assert_eq!(command(&w, &attack).kind, ATTACK);
+    assert_eq!(
+        call(&mut w, c, crate::vm::commands::GET_COMMAND_TYPE, &[attack]),
+        [I(ATTACK)]
+    );
+}
+
+/// `SetObject(0, target)` at 0x0066E7E5 and `SetInteger(2, forced)` at 0x0066E7F3: object 0 is the target, and the
+/// forced result is the one the attack under way reads (its nForcedResult).
+#[test]
+fn command_attack_0x0066e710_keeps_the_target_as_object_0_and_the_forced_result() {
+    use crate::combat::attack::RESULT_MISS;
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let t = w.add(ObjectType::Creature, "t", "t", w.module(), Vec3::ZERO);
+    let attack = command_attack(&mut w, c, t, RESULT_MISS);
+    assert_eq!(
+        call(
+            &mut w,
+            c,
+            crate::vm::commands::GET_COMMAND_OBJECT,
+            &[attack.clone(), I(0)]
+        ),
+        [O(t)]
+    );
+    let data = command(&w, &attack);
+    w.get_mut(c).unwrap().current = Some(data);
+    assert_eq!(crate::forced_result(&w, c), RESULT_MISS);
+}
+
+/// The exe's data layout, as a save keeps it: object 0 the target and int 2 the forced result (0x0066E7E5, 0x0066E7F3),
+/// which a save's command reads back as the same forced result.
+#[test]
+fn command_attack_0x0066e710_saves_the_forced_result_as_int_2() {
+    use crate::combat::attack::RESULT_MISS;
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let t = w.add(ObjectType::Creature, "t", "t", w.module(), Vec3::ZERO);
+    let v = command_attack(&mut w, c, t, RESULT_MISS);
+    let saved = command(&w, &v).to_saved();
+    assert_eq!(saved.data.ints.get(2), Some(&RESULT_MISS));
+    assert_eq!(saved.data.objects.first(), Some(&t));
+    let back = CommandData::from_saved(&saved, w.module(), 0.0);
+    w.get_mut(c).unwrap().current = Some(back);
+    assert_eq!(crate::forced_result(&w, c), RESULT_MISS);
+}
+
+/// No lookup between the pop (0x0066E749) and SetObject (0x0066E7E5): OBJECT_INVALID, or an id that is no object, is
+/// kept as given.
+#[test]
+fn command_attack_0x0066e710_keeps_any_target_unchecked() {
+    /// Fixture: an id no object has.
+    const NO_OBJECT: u32 = 0x7FFF_0001;
+    let mut w = World::default();
+    let c = creature(&mut w);
+    assert!(w.get(NO_OBJECT).is_none());
+    for target in [OBJECT_INVALID, NO_OBJECT] {
+        let attack = command(&w, &command_attack(&mut w, c, target, 0));
+        assert_eq!(attack.objects, [target]);
+        assert_eq!(attack.kind, ATTACK);
+    }
+}
+
+/// A pop that fails (the top cell no object, 0x0066E750; the next no int, 0x0066E789) ends the command with an error
+/// (0xFFFFFD81 at 0x0066E752), no command pushed.
+#[test]
+fn command_attack_0x0066e710_fails_without_a_push_where_a_pop_fails() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let t = w.add(ObjectType::Creature, "t", "t", w.module(), Vec3::ZERO);
+    for cells in [vec![I(0), I(5)], vec![F(1.0), O(t)]] {
+        let (run, stack) = command_attack_run(&mut w, c, cells);
+        assert!(!run);
+        assert!(
+            !stack
+                .iter()
+                .any(|v| matches!(v, Value::Engine(Engine { kind: COMMAND, .. }))),
+            "{stack:?}"
+        );
+    }
+}
+
+/// `CommandPool::New` (0x007468C0 at 0x0066E79E) makes a new command each call, with its own sequence number.
+#[test]
+fn command_attack_0x0066e710_makes_a_new_command_each_call() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let t = w.add(ObjectType::Creature, "t", "t", w.module(), Vec3::ZERO);
+    let a = command_attack(&mut w, c, t, 0);
+    let b = command_attack(&mut w, c, t, 0);
+    let (a, b) = (command(&w, &a), command(&w, &b));
+    assert_ne!(a.id, 0);
+    assert_ne!(b.id, 0);
+    assert_ne!(a.id, b.id);
 }
