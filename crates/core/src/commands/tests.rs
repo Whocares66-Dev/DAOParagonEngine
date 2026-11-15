@@ -3769,6 +3769,88 @@ fn getcurrentscriptname_0x00654d40_a_nested_script_reads_its_own_name() {
     );
 }
 
+/// The call GetCurrentScriptResource (308) with no arguments.
+fn get_current_script_resource() -> crate::Op {
+    crate::Op::Action {
+        command: crate::vm::commands::GET_CURRENT_SCRIPT_RESOURCE,
+        args: 0,
+    }
+}
+
+/// GetCurrentScriptResource (`ScriptCommand::GETCURRENTSCRIPTRESOURCE` 0x00654D70): one resource cell pushed
+/// (StackPushResource 0x00A2D890, tag 0x60), not a string, and the cell below it untouched: nothing popped.
+#[test]
+fn getcurrentscriptresource_0x00654d70_pushes_one_resource_and_pops_nothing() {
+    let mut w = World::default();
+    let ops = vec![crate::Op::Const(I(7)), get_current_script_resource(), crate::Op::Retn];
+    let script = std::sync::Arc::new(crate::Script::assemble("gen00pt_party", ops));
+    let mut machine = Machine::default();
+    machine.run(&script, &mut Functions::new(&mut w)).unwrap();
+    let stack = machine.stack();
+    assert_eq!(stack.len(), 2);
+    assert_eq!(stack[0], I(7));
+    assert!(
+        matches!(stack[1], Value::Resource(_)),
+        "a resource, not a string: {:?}",
+        stack[1]
+    );
+}
+
+/// GetCurrentScriptResource (0x00654D70): the running script's bare name with ".ncs" appended (std::operator+ with
+/// L".ncs", 0x00654DBE).
+#[test]
+fn getcurrentscriptresource_0x00654d70_is_the_running_name_with_ncs() {
+    let mut w = World::default();
+    let ops = vec![get_current_script_resource(), crate::Op::Retn];
+    let script = std::sync::Arc::new(crate::Script::assemble("gen00pt_party", ops));
+    let mut machine = Machine::default();
+    machine.run(&script, &mut Functions::new(&mut w)).unwrap();
+    assert_eq!(machine.stack(), [Value::Resource("gen00pt_party.ncs".into())]);
+}
+
+/// GetCurrentScriptResource (0x00654D70): the name is the frame's of the script running now (VM +0x64, 0x00654DA4), so a
+/// script run inside another reads its own, and the caller, once back, its own again.
+#[test]
+fn getcurrentscriptresource_0x00654d70_a_nested_script_reads_its_own() {
+    let inner = std::sync::Arc::new(crate::Script::assemble(
+        "inner",
+        vec![get_current_script_resource(), crate::Op::Retn],
+    ));
+    let outer = std::sync::Arc::new(crate::Script::assemble(
+        "outer",
+        vec![
+            get_current_script_resource(),
+            crate::Op::Action { command: NEST, args: 0 },
+            get_current_script_resource(),
+            crate::Op::Retn,
+        ],
+    ));
+    let mut w = World::default();
+    let mut host = Nesting {
+        functions: Functions::new(&mut w),
+        inner,
+        inner_stack: Vec::new(),
+    };
+    let mut machine = Machine::default();
+    machine.run(&outer, &mut host).unwrap();
+    assert_eq!(host.inner_stack, [Value::Resource("inner.ncs".into())]);
+    assert_eq!(
+        machine.stack(),
+        [Value::Resource("outer.ncs".into()), Value::Resource("outer.ncs".into())]
+    );
+}
+
+/// GetCurrentScriptResource (0x00654D70): the command succeeds (0 at 0x00654E14), so the script goes on past it.
+#[test]
+fn getcurrentscriptresource_0x00654d70_succeeds_and_the_script_goes_on() {
+    let mut w = World::default();
+    let ops = vec![get_current_script_resource(), crate::Op::Const(I(1)), crate::Op::Retn];
+    let script = std::sync::Arc::new(crate::Script::assemble("s", ops));
+    let mut machine = Machine::default();
+    machine.run(&script, &mut Functions::new(&mut w)).unwrap();
+    assert_eq!(machine.stack(), [Value::Resource("s.ncs".into()), I(1)]);
+}
+
 /// GetAreaFromLocation (0x00650F90): a top cell that is not a location (StackPopEngineStructure's type check, 0x00A2F67F),
 /// another engine structure among them, or an empty stack (0x00A2F665) fails the command (-0x27F, 0x00650FAE), nothing pushed.
 #[test]
