@@ -292,7 +292,7 @@ pub(crate) fn paper_default(install: &daolib_sys::Index) -> Pose {
 fn ask(
     tree: Res<crate::ui::gui::SharedTree>,
     install: Res<Install>,
-    world: Res<crate::scripting::ScriptWorld>,
+    mut world: ResMut<crate::scripting::ScriptWorld>,
     mut studio: ResMut<Studio>,
     mut names: ResMut<PortraitNames>,
     objects: Query<(Entity, &ScriptObject)>,
@@ -361,6 +361,11 @@ fn ask(
         && paragon_core::chargen::handle_message_update_portrait_message(&mut stage.reportrait, paper_up)
     {
         studio.asked.remove(&PAPERDOLL);
+    }
+    // `CCCreature::UpdatePortrait` (0x006AE2D0) asked of the core (a follower chosen in the party picker away from camp,
+    // `SelectEntry` 0x00766040): each creature's portrait is rendered again.
+    for id in std::mem::take(&mut world.0.interface.portraits_to_render) {
+        studio.asked.remove(&id);
     }
     // A portrait slider moved: the paper creature's portrait is rendered again (each SetPortrait* ends in
     // CCCreature::RenderPortrait; the Background's does not, 0x007FF450).

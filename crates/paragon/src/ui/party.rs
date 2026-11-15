@@ -163,7 +163,7 @@ const PICKER_TAG_COLUMN: usize = 2;
 /// stage is not made, #152); a left click the movie did not take chooses or unchooses it, as the scene's click does.
 pub(crate) fn pointer(
     tree: Res<SharedTree>,
-    world: Res<ScriptWorld>,
+    mut world: ResMut<ScriptWorld>,
     install: Res<Install>,
     talks: Res<crate::conversation::dialogue::Talks>,
     portraits: Res<crate::ui::portrait::PortraitNames>,
@@ -246,12 +246,12 @@ pub(crate) fn pointer(
     if clicked && let Some(o) = over {
         let status = t.picker_status;
         let picker = t.picker.as_mut().unwrap();
-        toggle(&world.0, picker, o, status);
+        toggle(&mut world.0, picker, o, status);
     }
 }
 
 /// A follower clicked (paragon-core's `picker_toggle`).
-fn toggle(w: &paragon_core::World, picker: &mut PickerView, o: u32, status: i32) {
+fn toggle(w: &mut paragon_core::World, picker: &mut PickerView, o: u32, status: i32) {
     if paragon_core::screens::picker_toggle(w, &mut picker.chosen, status, o) {
         info!("party picker: {o} toggled, chosen {:?}", picker.chosen);
     }

@@ -135,7 +135,7 @@ pub const PICKER_FREE: u32 = u32::MAX;
 /// `GameModePartyPicker::SelectEntry` (0x00766040) takes the first free slot of the four, when fewer than four are chosen
 /// (the count, +0xA2); `DeselectEntry` (0x007661B0) writes -1 in the entry's slot and leaves the others where they are
 /// ([`PICKER_FREE`]): the portraits do not close up.
-pub fn picker_toggle(world: &World, chosen: &mut Vec<u32>, status: i32, who: u32) -> bool {
+pub fn picker_toggle(world: &mut World, chosen: &mut Vec<u32>, status: i32, who: u32) -> bool {
     if status != PP_GUI_STATUS_USE || !togglable(world, who) {
         return false;
     }
@@ -145,19 +145,35 @@ pub fn picker_toggle(world: &World, chosen: &mut Vec<u32>, status: i32, who: u32
             chosen.pop();
         }
         true
-    } else if chosen.iter().filter(|&&c| c != PICKER_FREE).count() < PICKER_MOST {
-        match chosen.iter().position(|&c| c == PICKER_FREE) {
-            Some(at) => chosen[at] = who,
-            None => chosen.push(who),
-        }
-        true
     } else {
-        false
+        select_entry(world, chosen, who)
     }
 }
 
+/// `GameModePartyPicker::SelectEntry` (0x00766040): nothing where four are chosen already (the count +0xA2, `JGE` at
+/// 0x00766050); else the entry chosen (its +8 := 1, 0x0076605D), its creature's portrait rendered again unless the party
+/// is in camp (`CCParty::IsInCamp` 0x0062F250 at 0x00766071, `CCCreature::UpdatePortrait` 0x006AE2D0 at 0x0076608A:
+/// [`crate::Interface::portraits_to_render`]), and the first free slot of the four (the loop at 0x00766111, the first -1)
+/// given it (0x00766173, the entry's +0x24 at 0x0076618A); a chosen list shorter than four has its free slots past its end.
+/// Whether it was chosen. The pose (the clone's AddAnimation at blend -2.0, 0x007660B2), the AddSound at most once in
+/// 0.1 s (0x007660F2), the crust effect (`PlaceEffect` 0x00765F90) and the tint (`RefreshTint` 0x00765830) follow the entry's
+/// state on the host's stage.
+pub fn select_entry(world: &mut World, chosen: &mut Vec<u32>, who: u32) -> bool {
+    if chosen.iter().filter(|&&c| c != PICKER_FREE).count() >= PICKER_MOST {
+        return false;
+    }
+    if !crate::party::in_camp(world) {
+        world.interface.portraits_to_render.push(who); // CALL 0x006AE2D0 at 0x0076608A
+    }
+    match chosen.iter().position(|&c| c == PICKER_FREE) {
+        Some(at) => chosen[at] = who,
+        None => chosen.push(who),
+    }
+    true
+}
+
 /// A portrait's click (UnselectPartyMember `slot`): the one in that slot.
-pub fn picker_unselect_slot(world: &World, chosen: &mut Vec<u32>, status: i32, slot: usize) -> bool {
+pub fn picker_unselect_slot(world: &mut World, chosen: &mut Vec<u32>, status: i32, slot: usize) -> bool {
     match chosen.get(slot).copied() {
         Some(who) if who != PICKER_FREE => picker_toggle(world, chosen, status, who),
         _ => false,
@@ -171,7 +187,7 @@ pub const PICKER_CLICK: i32 = 0x40;
 /// Remove All (`HandleMessage_ClearPartyPickerMessage` 0x00767230): the unselect of slots 0 to 3 in turn; the hero and the
 /// locked stay, and the others' slots are left free. Answers how many slots deselected nothing, each of which plays
 /// [`PICKER_CLICK`] (the unselect handler's, called per slot at 0x00767284).
-pub fn picker_clear(world: &World, chosen: &mut Vec<u32>, status: i32) -> usize {
+pub fn picker_clear(world: &mut World, chosen: &mut Vec<u32>, status: i32) -> usize {
     (0..PICKER_MOST)
         .filter(|&slot| !picker_unselect_slot(world, chosen, status, slot))
         .count()
@@ -529,52 +545,151 @@ mod tests {
 
     #[test]
     fn a_click_toggles_states_1_and_2_only_while_the_status_is_use() {
-        let (w, hero, [alistair, morrigan, leliana, sten, jowan]) = scene();
+        let (mut w, hero, [alistair, morrigan, leliana, sten, jowan]) = scene();
         let (mut chosen, _) = picker_start(&w);
         for never in [alistair, hero, jowan] {
-            assert!(!picker_toggle(&w, &mut chosen, 2, never));
+            assert!(!picker_toggle(&mut w, &mut chosen, 2, never));
         }
         // Read only: nothing changes.
-        assert!(!picker_toggle(&w, &mut chosen, 1, morrigan));
-        assert!(picker_toggle(&w, &mut chosen, 2, morrigan));
+        assert!(!picker_toggle(&mut w, &mut chosen, 1, morrigan));
+        assert!(picker_toggle(&mut w, &mut chosen, 2, morrigan));
         // The click changed the picker's choice only, not the follower.
         assert_eq!(follower_state(&w, morrigan), ACTIVE);
-        assert!(picker_toggle(&w, &mut chosen, 2, leliana));
+        assert!(picker_toggle(&mut w, &mut chosen, 2, leliana));
         assert_eq!(follower_state(&w, leliana), AVAILABLE);
-        assert!(picker_toggle(&w, &mut chosen, 2, morrigan));
+        assert!(picker_toggle(&mut w, &mut chosen, 2, morrigan));
         // Four are the most.
         assert_eq!(chosen.len(), 4);
-        assert!(!picker_toggle(&w, &mut chosen, 2, sten));
+        assert!(!picker_toggle(&mut w, &mut chosen, 2, sten));
         // A portrait's click, and Remove All leaving the hero and the locked.
-        assert!(picker_unselect_slot(&w, &mut chosen, 2, 2));
-        picker_clear(&w, &mut chosen, 2);
+        assert!(picker_unselect_slot(&mut w, &mut chosen, 2, 2));
+        picker_clear(&mut w, &mut chosen, 2);
         assert_eq!(chosen, [hero, alistair]);
     }
 
     #[test]
     fn a_deselected_slot_stays_free_and_the_next_selected_takes_it() {
         // SelectEntry 0x00766040 takes the first free of four slots; DeselectEntry 0x007661B0 writes -1 and moves nothing.
-        let (w, hero, [alistair, morrigan, leliana, sten, _]) = scene();
+        let (mut w, hero, [alistair, morrigan, leliana, sten, _]) = scene();
         let (mut chosen, _) = picker_start(&w);
         assert_eq!(chosen, [hero, alistair, morrigan]);
-        assert!(picker_toggle(&w, &mut chosen, 2, morrigan));
-        assert!(picker_toggle(&w, &mut chosen, 2, leliana));
-        assert!(picker_toggle(&w, &mut chosen, 2, sten));
+        assert!(picker_toggle(&mut w, &mut chosen, 2, morrigan));
+        assert!(picker_toggle(&mut w, &mut chosen, 2, leliana));
+        assert!(picker_toggle(&mut w, &mut chosen, 2, sten));
         assert_eq!(chosen, [hero, alistair, leliana, sten]);
         // Leliana goes: her slot stays, and Morrigan, chosen again, takes it, not the end.
-        assert!(picker_unselect_slot(&w, &mut chosen, 2, 2));
+        assert!(picker_unselect_slot(&mut w, &mut chosen, 2, 2));
         assert_eq!(chosen, [hero, alistair, PICKER_FREE, sten]);
-        assert!(!picker_unselect_slot(&w, &mut chosen, 2, 2));
-        assert!(picker_toggle(&w, &mut chosen, 2, morrigan));
+        assert!(!picker_unselect_slot(&mut w, &mut chosen, 2, 2));
+        assert!(picker_toggle(&mut w, &mut chosen, 2, morrigan));
         assert_eq!(chosen, [hero, alistair, morrigan, sten]);
+    }
+
+    /// The party in camp: `who` controlled, in an area whose AREA_PARTY_CAMP is 1 (`CCParty::IsInCamp` 0x0062F250).
+    fn camp(w: &mut World, who: u32) {
+        let module = w.module();
+        let area = w.add(ObjectType::Area, "camp", "camp", module, Vec3::ZERO);
+        w.get_mut(who).unwrap().area = area;
+        crate::party::set_selection(w, who, false);
+        w.get_mut(area).unwrap().locals.ints.insert("AREA_PARTY_CAMP".into(), 1);
+        assert!(crate::party::in_camp(w));
+    }
+
+    /// The JGE at 0x00766050: with four chosen nothing is done, no slot and no portrait.
+    #[test]
+    fn select_entry_0x00766040_does_nothing_with_four_chosen() {
+        let (mut w, hero, [alistair, morrigan, leliana, sten, _]) = scene();
+        let mut chosen = vec![hero, alistair, morrigan, leliana];
+        assert!(!select_entry(&mut w, &mut chosen, sten));
+        assert_eq!(chosen, [hero, alistair, morrigan, leliana]);
+    }
+
+    /// 0x0076605D: with fewer than four chosen the entry is chosen.
+    #[test]
+    fn select_entry_0x00766040_chooses_with_fewer_than_four() {
+        let (mut w, hero, [alistair, _, leliana, _, _]) = scene();
+        let mut chosen = vec![hero, alistair];
+        assert!(select_entry(&mut w, &mut chosen, leliana));
+        assert!(chosen.contains(&leliana));
+    }
+
+    /// `UpdatePortrait` (0x006AE2D0 at 0x0076608A) away from camp: the creature's portrait rendered again, on every selection.
+    #[test]
+    fn select_entry_0x00766040_renders_the_portrait_again_away_from_camp() {
+        let (mut w, hero, [alistair, _, leliana, _, _]) = scene();
+        assert!(!crate::party::in_camp(&w));
+        let mut chosen = vec![hero, alistair];
+        assert!(select_entry(&mut w, &mut chosen, leliana));
+        assert_eq!(w.interface.portraits_to_render, [leliana]);
+        let mut again = vec![hero, alistair];
+        assert!(select_entry(&mut w, &mut again, leliana));
+        assert_eq!(w.interface.portraits_to_render, [leliana, leliana]);
+    }
+
+    /// The JNZ at 0x00766078: in camp no portrait is rendered, the entry chosen all the same.
+    #[test]
+    fn select_entry_0x00766040_renders_no_portrait_in_camp() {
+        let (mut w, hero, [alistair, morrigan, leliana, _, _]) = scene();
+        camp(&mut w, morrigan);
+        let mut chosen = vec![hero, alistair];
+        assert!(select_entry(&mut w, &mut chosen, leliana));
+        assert!(w.interface.portraits_to_render.is_empty());
+        assert!(chosen.contains(&leliana));
+    }
+
+    /// The loop at 0x00766111: the first free slot, even one before a taken slot; the others stay where they are.
+    #[test]
+    fn select_entry_0x00766040_takes_the_first_free_slot() {
+        let (mut w, hero, [alistair, _, leliana, sten, _]) = scene();
+        let mut chosen = vec![hero, PICKER_FREE, alistair, PICKER_FREE];
+        assert!(select_entry(&mut w, &mut chosen, leliana));
+        assert_eq!(chosen, [hero, leliana, alistair, PICKER_FREE]);
+        assert!(select_entry(&mut w, &mut chosen, sten));
+        assert_eq!(chosen, [hero, leliana, alistair, sten]);
+    }
+
+    /// No free slot among those so far: the next one after them.
+    #[test]
+    fn select_entry_0x00766040_takes_the_next_slot_with_none_free() {
+        let (mut w, hero, [alistair, _, leliana, _, _]) = scene();
+        let mut chosen = vec![hero, alistair];
+        assert!(select_entry(&mut w, &mut chosen, leliana));
+        assert_eq!(chosen, [hero, alistair, leliana]);
+    }
+
+    /// The count's gate (0x00766050) comes before `IsInCamp` (0x00766071): a refusal away from camp renders no portrait.
+    #[test]
+    fn select_entry_0x00766040_a_refusal_renders_no_portrait() {
+        let (mut w, hero, [alistair, morrigan, leliana, sten, _]) = scene();
+        assert!(!crate::party::in_camp(&w));
+        let mut chosen = vec![hero, alistair, morrigan, leliana];
+        assert!(!select_entry(&mut w, &mut chosen, sten));
+        assert!(w.interface.portraits_to_render.is_empty());
+    }
+
+    /// The click (`HandleMessage_SelectPartyMemberUnderCursorMessage` 0x00768AE0) on an unchosen follower is SelectEntry, with
+    /// its portrait; one on a chosen follower is DeselectEntry (0x007661B0), which renders none.
+    #[test]
+    fn a_picker_click_selects_through_select_entry_and_a_deselect_renders_no_portrait() {
+        let (mut w, hero, [alistair, morrigan, leliana, _, _]) = scene();
+        let (mut chosen, _) = picker_start(&w);
+        assert_eq!(chosen, [hero, alistair, morrigan]);
+        assert!(picker_toggle(&mut w, &mut chosen, PP_GUI_STATUS_USE, morrigan));
+        assert!(
+            w.interface.portraits_to_render.is_empty(),
+            "a deselect renders no portrait"
+        );
+        assert!(picker_toggle(&mut w, &mut chosen, PP_GUI_STATUS_USE, leliana));
+        assert_eq!(chosen, [hero, alistair, leliana]);
+        assert_eq!(w.interface.portraits_to_render, [leliana]);
     }
 
     #[test]
     fn accept_drops_then_adds_in_slot_order_then_closes() {
         let (mut w, hero, [alistair, morrigan, leliana, sten, _]) = scene();
         let (mut chosen, _) = picker_start(&w);
-        picker_toggle(&w, &mut chosen, 2, morrigan);
-        picker_toggle(&w, &mut chosen, 2, leliana);
+        picker_toggle(&mut w, &mut chosen, 2, morrigan);
+        picker_toggle(&mut w, &mut chosen, 2, leliana);
         assert_eq!(chosen, [hero, alistair, leliana]);
         let order: Vec<String> = ["alistair", "morrigan", "leliana", "sten", "jowan"]
             .iter()

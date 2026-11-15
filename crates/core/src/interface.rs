@@ -347,6 +347,10 @@ pub struct Interface {
     /// The `InvokeCallbackMessage`s the scripts sent into a movie (`DisplayPortraitMessage`: "Portraits",
     /// `SharedLibrary.Portrait.DisplayPortraitMessage`), in order, until the host hands them to the movie's player.
     pub movie_calls: Vec<Invoke>,
+    /// The creatures whose portrait `CCCreature::UpdatePortrait` (0x006AE2D0) renders again, which renders on every call
+    /// (`PortraitRenderer::Render(1, 1, 1)` at 0x006AE347, no test of a change), in order, until the host's portrait studio
+    /// takes them.
+    pub portraits_to_render: Vec<u32>,
     /// The store OpenStore last opened, for the host's store GUI (the full-screen GUI `Store`).
     pub store: Option<u32>,
     /// The crafting skill ShowCraftingGUI asked the crafting screen for (the scene's `Skill`, +0xC0), until the host
@@ -795,6 +799,7 @@ impl Default for Interface {
             sounds: Vec::new(),
             floaties: Vec::new(),
             movie_calls: Vec::new(),
+            portraits_to_render: Vec::new(),
             store: None,
             crafting: None,
             open_container: None,
