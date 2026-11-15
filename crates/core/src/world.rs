@@ -5533,6 +5533,64 @@ mod tests {
         assert!(w.listeners_of(3, 5).is_empty());
     }
 
+    /// `CCModule::FindEventListener` (0x005FE8A0): the module's record whose type equals the one asked (0x005FE8EE) is
+    /// found, so a listener registered on the module for the type is heard.
+    #[test]
+    fn find_event_listener_0x005fe8a0_finds_the_modules_listener_of_the_type() {
+        let mut w = World::default();
+        let module = w.module();
+        w.listen(module, 10, 5);
+        assert_eq!(w.listeners_of(module, 5), vec![10]);
+    }
+
+    /// `CCModule::FindEventListener` (0x005FE8A0): a type with no record runs the scan out and answers null (0x005FE8F7);
+    /// other types' listeners are not given for it.
+    #[test]
+    fn find_event_listener_0x005fe8a0_finds_nothing_for_a_type_nobody_listens_to() {
+        let mut w = World::default();
+        let module = w.module();
+        w.listen(module, 10, 6);
+        w.listen(module, 20, 4);
+        assert!(w.listeners_of(module, 5).is_empty());
+    }
+
+    /// `CCModule::FindEventListener` (0x005FE8A0): with no records at all (the list's null start, 0x005FE8B8) nothing is
+    /// found.
+    #[test]
+    fn find_event_listener_0x005fe8a0_finds_nothing_with_no_records() {
+        let w = World::default();
+        assert!(w.listeners_of(w.module(), 5).is_empty());
+    }
+
+    /// `CCModule::FindEventListener` (0x005FE8A0) answers the first record of the type (0x005FE8F0), the one
+    /// `CCModule::RegisterEventListener` (0x00601D00) appends to: the type's listeners together, in registration order,
+    /// whatever was registered for other types between them.
+    #[test]
+    fn find_event_listener_0x005fe8a0_keeps_the_types_listeners_in_registration_order() {
+        let mut w = World::default();
+        let module = w.module();
+        w.listen(module, 30, 5);
+        w.listen(module, 99, 7);
+        w.listen(module, 10, 5);
+        w.listen(module, 20, 5);
+        assert_eq!(w.listeners_of(module, 5), vec![30, 10, 20]);
+        assert_eq!(w.listeners_of(module, 7), vec![99]);
+    }
+
+    /// `CCModule::UnregisterEventListener` (0x005FFD50) removes from the record `FindEventListener` (0x005FE8A0) finds for
+    /// the type: that type's listener goes, the same listener on another type of the module stays.
+    #[test]
+    fn find_event_listener_0x005fe8a0_record_found_by_unregister() {
+        let mut w = World::default();
+        let module = w.module();
+        w.listen(module, 10, 5);
+        w.listen(module, 20, 5);
+        w.listen(module, 10, 6);
+        w.unlisten(module, 10, 5);
+        assert_eq!(w.listeners_of(module, 5), vec![20]);
+        assert_eq!(w.listeners_of(module, 6), vec![10]);
+    }
+
     /// `ClientAIMaster::Update` (0x0064A2D0) updates the projectile manager with the world timer's frame delta only when it
     /// is above 0 (`FCOM` against 0, `TEST AH, 0x41` / `JNZ` at 0x0064A4D2-0x0064A4DB): the delta itself is handed on, and a
     /// delta of 0, a negative one or a NaN gives no update.
