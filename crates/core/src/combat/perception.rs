@@ -3708,6 +3708,109 @@ mod tests {
         assert!(still_perceived_in_own_range(&w, me, foe, SEE, SEE));
     }
 
+    /// `IsStillPerceived` (0x006A8D60) answers 0 for a perceiver in no area (0x006A8D78) or in no room (0x006A8D83), the
+    /// other within its range and in sight.
+    #[test]
+    fn is_still_perceived_0x006a8d60_needs_the_perceivers_area_and_room() {
+        let (mut w, _, me, foe) = setup(0, Vec3::new(10.0, 0.0, 0.0));
+        assert!(still_perceived_in_own_range(&w, me, foe, SEE, SEE));
+        let no_room_of_mine: &dyn Fn(&World, u32, u32) -> bool = &|_, a, b| !(a == me && b == me);
+        assert!(!still_perceived_in_own_range(&w, me, foe, no_room_of_mine, SEE));
+        /// Fixture: an area id no object has.
+        const NO_AREA: u32 = 99_999;
+        for c in [me, foe] {
+            w.get_mut(c).unwrap().area = NO_AREA;
+        }
+        assert!(!still_perceived_in_own_range(&w, me, foe, SEE, SEE));
+    }
+
+    /// The other must exist (`GetCreatureById`, 0x006A8D9C) and be in the perceiver's area (+0x254, 0x006A8DAE).
+    #[test]
+    fn is_still_perceived_0x006a8d60_needs_the_other_in_the_perceivers_area() {
+        let (mut w, _, me, foe) = setup(0, Vec3::new(10.0, 0.0, 0.0));
+        /// Fixture: an id no object has.
+        const NOBODY: u32 = 99_999;
+        assert!(!still_perceived_in_own_range(&w, me, NOBODY, SEE, SEE));
+        let elsewhere = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
+        w.get_mut(foe).unwrap().area = elsewhere;
+        assert!(!still_perceived_in_own_range(&w, me, foe, SEE, SEE));
+    }
+
+    /// The perceiver's room must see the other's (`CRoom::SeesRoom` 0x00A285D0, 0x006A8DC4), with either argument: within
+    /// range and with a clear ray it is lost all the same.
+    #[test]
+    fn is_still_perceived_0x006a8d60_needs_the_others_room_seen() {
+        let (w, _, me, foe) = setup(0, Vec3::new(10.0, 0.0, 0.0));
+        let own_room_only: &dyn Fn(&World, u32, u32) -> bool = &|_, a, b| a == b;
+        assert!(!still_perceived_in_own_range(&w, me, foe, own_room_only, SEE));
+    }
+
+    /// A dead perceiver (slot 0x1D0, 0x006A8DD8) perceives no one still.
+    #[test]
+    fn is_still_perceived_0x006a8d60_a_dead_perceiver_perceives_no_one() {
+        let (mut w, _, me, foe) = setup(0, Vec3::new(10.0, 0.0, 0.0));
+        w.set_dead_for_test(me, true);
+        assert!(!still_perceived_in_own_range(&w, me, foe, SEE, SEE));
+    }
+
+    /// The other must be active (slot 0x6C, 0x006A8DEB) and alive (slot 0x1D0, 0x006A8DFF).
+    #[test]
+    fn is_still_perceived_0x006a8d60_needs_the_other_active_and_alive() {
+        let (mut w, _, me, foe) = setup(0, Vec3::new(10.0, 0.0, 0.0));
+        w.get_mut(foe).unwrap().active = false;
+        assert!(!still_perceived_in_own_range(&w, me, foe, SEE, SEE));
+        w.get_mut(foe).unwrap().active = true;
+        w.set_dead_for_test(foe, true);
+        assert!(!still_perceived_in_own_range(&w, me, foe, SEE, SEE));
+    }
+
+    /// With its third argument 1 the range is the fixed `KEEP_RANGE` (0x00ADEF18, 0x006A8E4C), whatever the perceiver's
+    /// own: one perceived at 40 m by a perceiver whose own range is 20 stays perceived.
+    #[test]
+    fn is_still_perceived_0x006a8d60_keeps_to_keep_range_past_the_own_range() {
+        let (mut w, _, me, foe) = setup(1, Vec3::new(10.0, 0.0, 0.0));
+        w.get_mut(me).unwrap().creature.perception_range = 20.0;
+        perceive(&mut w, SEE);
+        assert!(perceives(&w, me, foe));
+        events(&mut w);
+        w.get_mut(foe).unwrap().position = Vec3::new(40.0, 0.0, 0.0);
+        perceive(&mut w, SEE);
+        assert!(perceives(&w, me, foe));
+        assert!(events(&mut w).iter().all(|e| !(e.0 == me && e.1 == DISAPPEAR)));
+    }
+
+    /// `IsStealthedHostileTo` (0x006A44D0, 0x006A8E79): a stealthed hostile is not still perceived, a stealthed friend is.
+    #[test]
+    fn is_still_perceived_0x006a8d60_loses_a_stealthed_hostile_not_a_friend() {
+        let (mut w, _, me, foe) = setup(1, Vec3::new(10.0, 0.0, 0.0));
+        w.get_mut(foe).unwrap().state.insert("stealth", 1);
+        assert!(!still_perceived_in_own_range(&w, me, foe, SEE, SEE));
+        let (mut w, _, me, friend) = setup(0, Vec3::new(10.0, 0.0, 0.0));
+        w.get_mut(friend).unwrap().state.insert("stealth", 1);
+        assert!(still_perceived_in_own_range(&w, me, friend, SEE, SEE));
+    }
+
+    /// With its third argument 1 no line of sight is asked (0x006A8E8E): a hostile perceived stays so with every ray blocked.
+    #[test]
+    fn is_still_perceived_0x006a8d60_asks_no_ray_with_its_third_argument_1() {
+        let (mut w, _, me, foe) = setup(1, Vec3::new(10.0, 0.0, 0.0));
+        perceive(&mut w, SEE);
+        assert!(perceives(&w, me, foe));
+        events(&mut w);
+        perceive(&mut w, BLIND);
+        assert!(perceives(&w, me, foe));
+        assert!(events(&mut w).is_empty());
+    }
+
+    /// With its third argument 0 the ray between the eyes must be clear (`CCArea::LineOfSight` 0x0067C3F0 at 0x006A8ECB):
+    /// within range, in view, a blocked ray answers 0.
+    #[test]
+    fn is_still_perceived_0x006a8d60_needs_a_clear_ray_with_its_third_argument_0() {
+        let (w, _, me, foe) = setup(0, Vec3::new(10.0, 0.0, 0.0));
+        assert!(still_perceived_in_own_range(&w, me, foe, SEE, SEE));
+        assert!(!still_perceived_in_own_range(&w, me, foe, SEE, BLIND));
+    }
+
     /// Every room in view, every sight clear.
     fn see(_: &World, _: u32, _: u32) -> bool {
         true
