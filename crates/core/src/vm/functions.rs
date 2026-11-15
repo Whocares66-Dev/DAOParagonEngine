@@ -679,7 +679,7 @@ impl Host for Functions<'_> {
                 let width = m.pop_int()?;
                 let decimals = m.pop_int()?;
                 m.pop_int()?;
-                self.log.push(float_text(f, width, decimals));
+                self.log.push(float_to_string(f, width, decimals));
             }
             // PrintString 0x0064E0F0: two pops, nothing written by the exe (the log line here is Paragon's trace).
             PRINT_STRING => {
@@ -798,7 +798,7 @@ impl Host for Functions<'_> {
                 let f = m.pop_float()?;
                 let width = m.pop_int()?;
                 let decimals = m.pop_int()?;
-                m.push(text(float_text(f, width, decimals)));
+                m.push(text(float_to_string(f, width, decimals))); // 0x00669100
             }
             // GetLocalInt 0x00655FA0, GetLocalFloat 0x00656290, GetLocalString 0x00656590, GetLocalObject 0x006568D0: handler (DAOLib dev/script_commands)
             GET_LOCAL_INT | GET_LOCAL_FLOAT | GET_LOCAL_STRING | GET_LOCAL_OBJECT => {
@@ -1263,11 +1263,86 @@ impl<T> VarTable<T> for crate::world::Vars<T> {
     }
 }
 
-/// A float as `FloatToString` writes it: `nDecimals` places, right-aligned in `nWidth` (NWN's).
-fn float_text(f: f32, width: i32, decimals: i32) -> String {
-    let decimals = decimals.clamp(0, 9) as usize;
-    let width = width.clamp(0, 18) as usize;
-    format!("{f:>width$.decimals$}")
+/// FloatToString's widest field (`CMP ECX,0x12 / JG` at 0x006691B4, the 0x12 set at 0x006691C1).
+const FLOAT_TO_STRING_MAX_WIDTH: i32 = 18;
+
+/// FloatToString's most decimals (`CMP EAX,0x9 / JG` at 0x006691CE, the 9 set at 0x006691DB).
+const FLOAT_TO_STRING_MAX_DECIMALS: i32 = 9;
+
+/// The significant digits the static CRT's `%f` takes of a double before it rounds to the precision asked: `_fltout2`
+/// asks `$I10_OUTPUT` for 17 (the CRT `__cftof_l` 0x008EF123 that `_vswprintf_p` reaches through `ECString::Format`
+/// 0x004C3030); every digit past them prints as '0'.
+const CRT_SIGNIFICANT_DIGITS: usize = 17;
+
+/// `ScriptCommand::FLOATTOSTRING` (0x00669100): the width clamped to 0..=18 and the decimals to 0..=9 (0x006691B0-0x006691E0),
+/// put in the format `%{width}.{decimals:02}f` (0x00B0836C for a width under 10, 0x00B08384 else; `ECString::Format` at
+/// 0x00669201) and the float, widened to a double (0x0066921F), written by it (the second Format, 0x00669228).
+///
+/// That `%f` is the exe's static CRT's (`__cftof_l` 0x008EF123 over `_fltout2` and `__fptostr` 0x00903479), not Rust's:
+/// the value is cut to [`CRT_SIGNIFICANT_DIGITS`] significant digits, zeros after them, and rounded at the precision by
+/// the next digit alone, 5 or more away from zero, so a tie (0.5 with no decimals, 0.125 with two) rounds up where Rust
+/// rounds it to even. The sign is the double's sign bit, so a value that rounds to nothing keeps its '-'. Right-aligned in
+/// the width with spaces (no '-' or '0' flag: a width of 0 is "%0.0Nf", the zero flag with no width, which pads nothing).
+fn float_to_string(f: f32, width: i32, decimals: i32) -> String {
+    let decimals = decimals.clamp(0, FLOAT_TO_STRING_MAX_DECIMALS) as usize;
+    let width = width.clamp(0, FLOAT_TO_STRING_MAX_WIDTH) as usize;
+    let value = f64::from(f);
+    if !value.is_finite() {
+        // Left: the CRT's own forms for these ("1.#INF00", "1.#QNAN0" and their roundings); Rust's are written.
+        return format!("{f:>width$.decimals$}");
+    }
+    // `$I10_OUTPUT`: the significant digits and the decimal point's place (decpt: the digits before it).
+    let scientific = format!("{:.*e}", CRT_SIGNIFICANT_DIGITS - 1, value.abs());
+    let (mantissa, exponent) = scientific.split_once('e').expect("{:e} writes an exponent");
+    let mut digits: Vec<u8> = mantissa.bytes().filter(u8::is_ascii_digit).map(|d| d - b'0').collect();
+    let mut decpt = exponent.parse::<i64>().expect("{:e}'s exponent is an integer") + 1;
+    if digits.iter().all(|&d| d == 0) {
+        decpt = 0;
+    }
+    // `__fptostr`: the digits up to the precision's place, padded with zeros, rounded up by the next digit.
+    let kept = decpt + decimals as i64;
+    let digit = |digits: &[u8], i: i64| {
+        usize::try_from(i)
+            .ok()
+            .and_then(|i| digits.get(i).copied())
+            .unwrap_or(0)
+    };
+    let round_up = kept >= 0 && digit(&digits, kept) >= 5;
+    let mut out: Vec<u8> = (0..kept.max(0)).map(|i| digit(&digits, i)).collect();
+    if round_up {
+        let mut i = out.len();
+        loop {
+            if i == 0 {
+                out.insert(0, 1);
+                decpt += 1;
+                break;
+            }
+            i -= 1;
+            if out[i] == 9 {
+                out[i] = 0;
+            } else {
+                out[i] += 1;
+                break;
+            }
+        }
+    }
+    digits = out;
+    // `_cftof2`: the whole part ("0" for none), then the decimals, zeros before the first digit where decpt < 0.
+    let whole: String = if decpt <= 0 {
+        "0".into()
+    } else {
+        (0..decpt).map(|i| char::from(b'0' + digit(&digits, i))).collect()
+    };
+    let fraction: String = (decpt..decpt + decimals as i64)
+        .map(|i| char::from(b'0' + if i < 0 { 0 } else { digit(&digits, i) }))
+        .collect();
+    let sign = if value.is_sign_negative() { "-" } else { "" };
+    let number = if decimals > 0 {
+        format!("{sign}{whole}.{fraction}")
+    } else {
+        format!("{sign}{whole}")
+    };
+    format!("{number:>width$}")
 }
 
 /// The int a string starts with, as `StringToInt` reads it (`wcstol` with base 0, 0x004C0950: strings.rs).
@@ -7060,8 +7135,105 @@ mod tests {
     fn conversions() {
         assert_eq!(leading_int("  -42abc"), -42);
         assert_eq!(leading_int("x"), 0);
-        assert_eq!(float_text(1.5, 18, 2), "              1.50");
-        assert_eq!(float_text(0.25, 0, 3), "0.250");
+        assert_eq!(float_to_string(1.5, 18, 2), "              1.50");
+        assert_eq!(float_to_string(0.25, 0, 3), "0.250");
+    }
+
+    /// FloatToString run on a stack (the last cell on top) with three arguments: its answer and the stack it leaves.
+    fn float_to_string_command(stack: &[Value]) -> (Result<(), String>, Vec<Value>) {
+        let mut world = World::default();
+        let mut machine = Machine::default();
+        for v in stack {
+            machine.push(v.clone());
+        }
+        let answer = Host::call(
+            &mut Functions::new(&mut world),
+            &mut machine,
+            crate::vm::commands::FLOAT_TO_STRING,
+            3,
+        );
+        (answer, machine.stack().to_vec())
+    }
+
+    /// `ScriptCommand::FLOATTOSTRING` (0x00669100): the float, then the width, then the decimals popped (0x00669157,
+    /// 0x00669193, 0x006691A7), and one string pushed (0x0066923B).
+    #[test]
+    fn float_to_string_0x00669100_pops_float_width_decimals_and_pushes_the_text() {
+        let (answer, stack) = float_to_string_command(&[I(7), I(1), I(6), F(2.25)]);
+        assert!(answer.is_ok());
+        assert_eq!(stack, [I(7), Value::String(Arc::from("   2.3"))]);
+    }
+
+    /// 0x006691B4-0x006691C6: the width is held to 0..=18.
+    #[test]
+    fn float_to_string_0x00669100_clamps_the_width() {
+        let widest = FLOAT_TO_STRING_MAX_WIDTH as usize;
+        assert_eq!(float_to_string(1.0, 25, 0), format!("{:>widest$}", "1"));
+        assert_eq!(float_to_string(1.0, 25, 0).len(), widest);
+        assert_eq!(float_to_string(1.0, -5, 2), "1.00");
+    }
+
+    /// 0x006691CE-0x006691E0: the decimals are held to 0..=9; none writes no point.
+    #[test]
+    fn float_to_string_0x00669100_clamps_the_decimals() {
+        let most = FLOAT_TO_STRING_MAX_DECIMALS as usize;
+        assert_eq!(
+            float_to_string(0.5, 0, 12),
+            format!("0.{}", "5".to_owned() + &"0".repeat(most - 1))
+        );
+        assert_eq!(float_to_string(1.0, 0, -3), "1");
+    }
+
+    /// The `%Nf` field: right-aligned with spaces, a longer text written whole, a width of 0 padding nothing.
+    #[test]
+    fn float_to_string_0x00669100_right_aligns_in_the_width() {
+        assert_eq!(float_to_string(1.5, 6, 2), "  1.50");
+        assert_eq!(float_to_string(123.25, 2, 2), "123.25");
+        assert_eq!(float_to_string(1.5, 0, 1), "1.5");
+    }
+
+    /// The CRT's `__fptostr` (0x00903479) rounds by the next digit alone, 5 or more away from zero: a tie rounds up.
+    #[test]
+    fn float_to_string_0x00669100_rounds_a_tie_away_from_zero() {
+        assert_eq!(float_to_string(0.5, 0, 0), "1");
+        assert_eq!(float_to_string(2.5, 0, 0), "3");
+        assert_eq!(float_to_string(0.125, 0, 2), "0.13");
+        assert_eq!(float_to_string(-0.5, 0, 0), "-1");
+    }
+
+    /// `_fltout2` takes [`CRT_SIGNIFICANT_DIGITS`] digits of the double: 1e20 as a float is 100000002004087734272, written
+    /// with zeros past its 17th digit.
+    #[test]
+    fn float_to_string_0x00669100_writes_zeros_past_17_digits() {
+        assert_eq!(CRT_SIGNIFICANT_DIGITS, 17);
+        assert_eq!(float_to_string(1e20, 0, 0), "100000002004087730000");
+    }
+
+    /// The sign is the sign bit's: a negative value rounding to nothing keeps its '-'.
+    #[test]
+    fn float_to_string_0x00669100_keeps_the_sign_of_a_negative_rounding_to_nothing() {
+        assert_eq!(float_to_string(-0.001, 0, 2), "-0.00");
+    }
+
+    /// A carry through every digit kept adds a place, also from no digit kept at all.
+    #[test]
+    fn float_to_string_0x00669100_carries_into_a_new_place() {
+        assert_eq!(float_to_string(9.996, 0, 2), "10.00");
+        assert_eq!(float_to_string(0.006, 0, 2), "0.01");
+    }
+
+    /// 0x0066915E, 0x0066919A, 0x006691AE: a pop of the wrong type fails the command (-639), and no string is pushed.
+    #[test]
+    fn float_to_string_0x00669100_fails_on_a_wrong_type_and_pushes_nothing() {
+        for stack in [
+            vec![I(1), I(6), I(3)],
+            vec![I(1), F(6.0), F(2.0)],
+            vec![F(1.0), I(6), F(2.0)],
+        ] {
+            let (answer, left) = float_to_string_command(&stack);
+            assert!(answer.is_err(), "{stack:?}");
+            assert!(!left.iter().any(|v| matches!(v, Value::String(_))), "{stack:?}");
+        }
     }
 
     #[test]
