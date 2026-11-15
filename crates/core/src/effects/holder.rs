@@ -214,7 +214,8 @@ mod tests {
         w.get(c).unwrap().effects.iter().map(|e| e.id).collect()
     }
 
-    /// 0x007A0DEA: the filter's one matcher is `IsSync`; each sync effect the holder has is ended and leaves its list.
+    /// 0x007A0DEA: the filter's one matcher is `EffectMatcher::IsSync` 0x0079F2C0, true exactly where
+    /// `CGameEffect::IsSync` 0x00A653D0 is; each sync effect the holder has is ended and leaves its list.
     #[test]
     fn remove_sync_effects_0x007a0dc0_ends_every_sync_effect() {
         let kept = kept_after_remove_sync(vec![
@@ -224,7 +225,8 @@ mod tests {
         assert!(kept.is_empty());
     }
 
-    /// An effect `IsSync` refuses (no sync row for its ability) is not matched and stays.
+    /// An effect `EffectMatcher::IsSync` 0x0079F2C0 refuses (`CGameEffect::IsSync` false: no sync row for its ability)
+    /// is not matched and stays.
     #[test]
     fn remove_sync_effects_0x007a0dc0_keeps_an_effect_that_is_not_sync() {
         let kept = kept_after_remove_sync(vec![
