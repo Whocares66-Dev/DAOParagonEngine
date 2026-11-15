@@ -990,6 +990,107 @@ fn autosave_0x00660b20_is_taken_in_every_mode_away_from_a_load() {
     assert!(crate::take_autosave(&mut world));
 }
 
+/// DisplayPortraitMessage (`ScriptCommand::DISPLAYPORTRAITMESSAGE` 0x00661F40) over the given cells (pushed in order, so the
+/// last is popped first): the stack left, or the run's error.
+fn display_portrait_message(world: &mut World, pushed: Vec<Op>) -> Result<Vec<Value>, String> {
+    let mut ops = pushed;
+    ops.push(Op::Action {
+        command: crate::vm::commands::DISPLAY_PORTRAIT_MESSAGE,
+        args: 3,
+    });
+    ops.push(Op::Retn);
+    let script = Arc::new(Script::assemble("test", ops));
+    let mut machine = Machine::default();
+    let mut functions = Functions::new(world);
+    machine
+        .run(&script, &mut functions)
+        .map(|_| machine.stack().to_vec())
+        .map_err(|e| e.to_string())
+}
+
+/// The arguments as a script pushes them for `DisplayPortraitMessage(object, text, colour)`: the colour first, so the object
+/// is on top.
+fn portrait_args(object: u32, text: &str, colour: i32) -> Vec<Op> {
+    vec![int(colour), s(text), Op::Const(Value::Object(object))]
+}
+
+/// One InvokeCallbackMessage for the movie Portraits (0xB03814) and SharedLibrary.Portrait.DisplayPortraitMessage
+/// (0xB07EE8), sent at 0x006620EF.
+#[test]
+fn displayportraitmessage_0x00661f40_sends_one_call_to_the_portraits_movie() {
+    let mut world = World::default();
+    display_portrait_message(&mut world, portrait_args(7, "Hi", 3)).unwrap();
+    let calls = &world.interface.movie_calls;
+    assert_eq!(calls.len(), 1);
+    assert_eq!(
+        (
+            calls[0].movie.as_str(),
+            calls[0].object.as_str(),
+            calls[0].method.as_str()
+        ),
+        ("portraits", "SharedLibrary.Portrait", "DisplayPortraitMessage")
+    );
+}
+
+/// The argument is "<id> <colour> <text>": the id in decimal (0x00662052), the colour by FromLong (0x004C3700) with its
+/// sign, the text as given (0x00662099); an empty text keeps the trailing space.
+#[test]
+fn displayportraitmessage_0x00661f40_the_argument_is_id_colour_text() {
+    let mut world = World::default();
+    display_portrait_message(&mut world, portrait_args(42, "Some  text!", -5)).unwrap();
+    display_portrait_message(&mut world, portrait_args(3, "", 16777215)).unwrap();
+    let args: Vec<_> = world.interface.movie_calls.iter().map(|c| c.argument.clone()).collect();
+    assert_eq!(
+        args,
+        [Some("42 -5 Some  text!".to_owned()), Some("3 16777215 ".to_owned())]
+    );
+}
+
+/// Popped object (0x00661FAA), string (0x00661FD7), int (0x00662008): the top cell is the object, the next the text, the
+/// third the colour.
+#[test]
+fn displayportraitmessage_0x00661f40_pops_object_then_text_then_colour() {
+    let mut world = World::default();
+    display_portrait_message(&mut world, vec![int(9), s("text"), Op::Const(Value::Object(5))]).unwrap();
+    assert_eq!(world.interface.movie_calls[0].argument, Some("5 9 text".to_owned()));
+}
+
+/// Any pop that fails answers -639 (0x00661FC6, 0x00661FF3): the script fails and no call is sent.
+#[test]
+fn displayportraitmessage_0x00661f40_a_failed_pop_fails_and_sends_nothing() {
+    let cases = [
+        vec![int(1), s("t"), int(5)],                      // no object on top
+        vec![int(1), int(2), Op::Const(Value::Object(5))], // no string
+        vec![s("x"), s("t"), Op::Const(Value::Object(5))], // no int
+        vec![s("t"), Op::Const(Value::Object(5))],         // the colour missing
+    ];
+    for pushed in cases {
+        let mut world = World::default();
+        assert!(display_portrait_message(&mut world, pushed).is_err());
+        assert!(world.interface.movie_calls.is_empty());
+    }
+}
+
+/// The object is never looked up: an id naming no object, OBJECT_INVALID included, is sent as its number.
+#[test]
+fn displayportraitmessage_0x00661f40_sends_an_id_that_names_no_object() {
+    let mut world = World::default();
+    display_portrait_message(&mut world, portrait_args(OBJECT_INVALID, "x", 1)).unwrap();
+    assert_eq!(
+        world.interface.movie_calls[0].argument,
+        Some(format!("{OBJECT_INVALID} 1 x"))
+    );
+}
+
+/// A success answers 0 (0x00662151) and pushes nothing: the cells under the arguments stay.
+#[test]
+fn displayportraitmessage_0x00661f40_pushes_nothing() {
+    let mut world = World::default();
+    let mut pushed = vec![int(8)];
+    pushed.extend(portrait_args(1, "x", 2));
+    assert_eq!(display_portrait_message(&mut world, pushed).unwrap(), [Value::Int(8)]);
+}
+
 /// ShowDeathScreen (`ScriptCommand::SHOWDEATHSCREEN` 0x00660D60) over the given cells: the stack left, or the run's error.
 fn show_death_screen(world: &mut World, pushed: Vec<Op>) -> Result<Vec<Value>, String> {
     let mut ops = pushed;
