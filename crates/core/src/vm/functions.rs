@@ -711,7 +711,12 @@ impl Host for Functions<'_> {
                 machine.caller = target;
                 let result = machine.run(&script, &mut inner);
                 self.log.append(&mut inner.log);
-                result.map_err(|e| format!("in {e}"))?;
+                // EXECUTESCRIPT drops RunScript's answer (the CALL at 0x00653EA8, EAX unread before `XOR EAX,EAX` at
+                // 0x00653ECC): a script that aborts ends alone, and the caller goes on. Its error is logged, as an
+                // event script's is (`run_event_script`).
+                if let Err(e) = result {
+                    self.log.push(format!("Deprecated_ExecuteScript {name}: {e}"));
+                }
             }
             // Random 0x0064EAB0 (random.rs: n = 0 answers 0 with no draw, else the next word modulo n).
             RANDOM => {
@@ -3135,6 +3140,130 @@ mod tests {
         assert!(functions.log.is_empty());
         Machine::default().run(&script("bark.ncs"), &mut functions).unwrap();
         assert!(functions.log.is_empty());
+    }
+
+    /// `Deprecated_ExecuteScript(name, target)` (0x00653DE0) with these cells, the name's on top, then a print of "after".
+    fn execute_then_print(target: Value, name: Value) -> Arc<Script> {
+        Arc::new(Script::assemble(
+            "test",
+            vec![
+                Op::Const(target),
+                Op::Const(name),
+                Op::Action {
+                    command: DEPRECATED_EXECUTE_SCRIPT,
+                    args: 2,
+                },
+                Op::Const(Value::Int(0)),
+                s("after"),
+                Op::Action {
+                    command: PRINT_STRING,
+                    args: 2,
+                },
+                Op::Retn,
+            ],
+        ))
+    }
+
+    /// An empty name runs nothing (RunScript 0x00A31E70 leaves at once on the string's empty length, `JZ` at
+    /// 0x00A31EAD), even where a script would load under it, and the caller goes on.
+    #[test]
+    fn execute_script_0x00653de0_an_empty_name_runs_nothing() {
+        let mut world = World::default();
+        let dog = world.add(ObjectType::Creature, "dog", "dog", world.module(), Vec3::ZERO);
+        let mut scripts = table(&[""]);
+        let mut functions = Functions::new(&mut world);
+        functions.scripts = Some(&mut scripts);
+        let script = execute_then_print(Value::Object(dog), Value::String(Arc::from("")));
+        Machine::default().run(&script, &mut functions).unwrap();
+        assert_eq!(functions.log, ["after"]);
+    }
+
+    /// The handler drops RunScript's answer (0x00653EA8, then `XOR EAX,EAX` at 0x00653ECC): a nested script that aborts
+    /// ends alone, what it did before stays done, and the caller goes on.
+    #[test]
+    fn execute_script_0x00653de0_an_aborted_script_does_not_end_the_caller() {
+        let mut world = World::default();
+        let dog = world.add(ObjectType::Creature, "dog", "dog", world.module(), Vec3::ZERO);
+        // broken: prints "inner", then PrintString on an empty stack, a failed pop (-639) that aborts it.
+        let broken = Script::assemble(
+            "broken",
+            vec![
+                Op::Const(Value::Int(0)),
+                s("inner"),
+                Op::Action {
+                    command: PRINT_STRING,
+                    args: 2,
+                },
+                Op::Action {
+                    command: PRINT_STRING,
+                    args: 2,
+                },
+                Op::Const(Value::Int(0)),
+                s("not reached"),
+                Op::Action {
+                    command: PRINT_STRING,
+                    args: 2,
+                },
+                Op::Retn,
+            ],
+        );
+        let mut scripts = Table([("broken".to_owned(), Arc::new(broken))].into_iter().collect());
+        let mut functions = Functions::new(&mut world);
+        functions.scripts = Some(&mut scripts);
+        let script = execute_then_print(Value::Object(dog), Value::String(Arc::from("broken")));
+        Machine::default().run(&script, &mut functions).unwrap();
+        assert_eq!(functions.log.first().map(String::as_str), Some("inner"));
+        assert_eq!(functions.log.last().map(String::as_str), Some("after"));
+        assert!(!functions.log.iter().any(|l| l == "not reached"), "{:?}", functions.log);
+    }
+
+    /// The name is popped first (StackPopString 0x00653E2A), then the target (StackPopObject 0x00653E59): a cell of the
+    /// wrong type in either fails the command (-639, 0x00653E44) and nothing runs.
+    #[test]
+    fn execute_script_0x00653de0_a_failed_pop_fails_the_command() {
+        let mut world = World::default();
+        let dog = world.add(ObjectType::Creature, "dog", "dog", world.module(), Vec3::ZERO);
+        let mut scripts = table(&["bark"]);
+        let mut functions = Functions::new(&mut world);
+        functions.scripts = Some(&mut scripts);
+        // The object where the name should be, the name where the object should be.
+        let swapped = execute_then_print(Value::String(Arc::from("bark")), Value::Object(dog));
+        assert!(Machine::default().run(&swapped, &mut functions).is_err());
+        assert!(functions.log.is_empty(), "{:?}", functions.log);
+        let not_an_object = execute_then_print(Value::Int(0), Value::String(Arc::from("bark")));
+        assert!(Machine::default().run(&not_an_object, &mut functions).is_err());
+        assert!(functions.log.is_empty(), "{:?}", functions.log);
+    }
+
+    /// The command pushes nothing, and what the nested script leaves on its stack does not reach the caller's (RunScript
+    /// truncates back to its depth before the run, 0x00A3203F): the caller's cells under the arguments stay as they were.
+    #[test]
+    fn execute_script_0x00653de0_leaves_the_callers_stack_as_it_was() {
+        let mut world = World::default();
+        let dog = world.add(ObjectType::Creature, "dog", "dog", world.module(), Vec3::ZERO);
+        let litter = Script::assemble(
+            "litter",
+            vec![Op::Const(Value::Int(99)), Op::Const(Value::Int(98)), Op::Retn],
+        );
+        let mut scripts = Table([("litter".to_owned(), Arc::new(litter))].into_iter().collect());
+        let mut functions = Functions::new(&mut world);
+        functions.scripts = Some(&mut scripts);
+        let script = Arc::new(Script::assemble(
+            "test",
+            vec![
+                Op::Const(Value::Int(7)),
+                Op::Const(Value::Object(dog)),
+                s("litter"),
+                Op::Action {
+                    command: DEPRECATED_EXECUTE_SCRIPT,
+                    args: 2,
+                },
+                Op::Retn,
+            ],
+        ));
+        let mut machine = Machine::default();
+        machine.run(&script, &mut functions).unwrap();
+        assert_eq!(machine.stack(), [Value::Int(7)]);
     }
 
     /// SetEventInteger with -1 empties the list (the exe's unsigned resize); lower indices change
