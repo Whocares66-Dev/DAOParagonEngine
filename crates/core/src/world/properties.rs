@@ -2360,6 +2360,16 @@ mod tests {
         }
     }
 
+    /// `DerivedFunctionality::Formula_ResistancePhysical` (0x0079D0F0) keeps the sum on the x87 stack against the double 10.0
+    /// (0x0079D1A4-0x0079D1B8) and rounds it to a float once, at the store (0x0079D1BA): CON 2^-30 survives CON - 10, which a
+    /// float would round to -10, so STR 10, DEX 20 leave 2^-30 and share 2^-31, not 0.
+    #[test]
+    fn formula_resistance_physical_0x0079d0f0_rounds_the_sum_once_before_halving() {
+        let constitution = 2.0_f32.powi(-30);
+        let (w, c) = resistance_physical_world(10.0, constitution, 20.0);
+        assert_eq!(property_total(&w, c, TOTAL_PROPERTY), 2.0_f32.powi(-31));
+    }
+
     /// `DerivedFunctionality::Formula_ResistancePhysical` (0x0079D0F0) on a creature holding no DEX (no slot 2 in its array,
     /// 0x0079D16B-0x0079D184) reads DEX as 0 (FLDZ at 0x0079D19A), not 10: with STR and CON at 10 it shares -5.
     #[test]
