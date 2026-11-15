@@ -754,6 +754,123 @@ mod tests {
         assert!(bar.has_quickslot_for(7, "tag25"));
     }
 
+    /// A creature with party data whose current bar is `current`, holding `slots`.
+    fn bar_holding(current: i32, slots: &[((i32, i32), QuickSlot)]) -> (World, u32) {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        let bar = w.interface.quickbars.entry(c).or_default();
+        bar.current = current;
+        for (k, s) in slots {
+            bar.slots.insert(*k, s.clone());
+        }
+        (w, c)
+    }
+
+    /// The creature's slots left, sorted, as (key, ability, tag).
+    fn held(w: &World, c: u32) -> Vec<((i32, i32), i32, String)> {
+        let mut v: Vec<_> = w.interface.quickbars[&c]
+            .slots
+            .iter()
+            .map(|(k, s)| (*k, s.ability, s.tag.clone()))
+            .collect();
+        v.sort();
+        v
+    }
+
+    /// 0x0062BFAE: only the current bar's map (+0x14C + 20 x +0x1B0) is walked: slots of the ability on other bars stay.
+    #[test]
+    fn remove_quickslots_for_0x0062bfa0_clears_the_current_bar_only() {
+        let (mut w, c) = bar_holding(
+            2,
+            &[
+                ((0, 1), QuickSlot::ability(7)),
+                ((2, 1), QuickSlot::ability(7)),
+                ((3, 1), tagged(7, "p")),
+            ],
+        );
+        remove_quickslots_for(&mut w, c, 7, None);
+        assert_eq!(held(&w, c), [((0, 1), 7, String::new()), ((3, 1), 7, "p".to_string())]);
+    }
+
+    /// 0x0062C018: a slot is emptied only when its ability is the one given; another ability's slot stays, even of the tag.
+    #[test]
+    fn remove_quickslots_for_0x0062bfa0_keeps_other_abilities_slots() {
+        let (mut w, c) = bar_holding(
+            0,
+            &[
+                ((0, 0), tagged(7, "p")),
+                ((0, 1), tagged(8, "p")),
+                ((0, 2), QuickSlot::ability(8)),
+            ],
+        );
+        remove_quickslots_for(&mut w, c, 7, Some("p"));
+        assert_eq!(held(&w, c), [((0, 1), 8, "p".to_string()), ((0, 2), 8, String::new())]);
+    }
+
+    /// `std::operator==` 0x004C0DE0 (0x0062C02C): given a tag, only the ability's slots of exactly that tag go; one of another
+    /// tag, of the tag in another case, or of no item stays.
+    #[test]
+    fn remove_quickslots_for_0x0062bfa0_a_given_tag_must_equal_the_slots() {
+        let (mut w, c) = bar_holding(
+            0,
+            &[
+                ((0, 0), tagged(7, "p")),
+                ((0, 1), tagged(7, "q")),
+                ((0, 2), tagged(7, "P")),
+                ((0, 3), QuickSlot::ability(7)),
+            ],
+        );
+        remove_quickslots_for(&mut w, c, 7, Some("p"));
+        assert_eq!(
+            held(&w, c),
+            [
+                ((0, 1), 7, "q".to_string()),
+                ((0, 2), 7, "P".to_string()),
+                ((0, 3), 7, String::new())
+            ]
+        );
+    }
+
+    /// 0x0062C026: with no tag, every slot of the ability goes, an item's of any tag and one of no item alike.
+    #[test]
+    fn remove_quickslots_for_0x0062bfa0_no_tag_clears_every_slot_of_the_ability() {
+        let (mut w, c) = bar_holding(
+            0,
+            &[
+                ((0, 0), tagged(7, "p")),
+                ((0, 1), tagged(7, "q")),
+                ((0, 2), QuickSlot::ability(7)),
+                ((0, 3), QuickSlot::ability(9)),
+            ],
+        );
+        remove_quickslots_for(&mut w, c, 7, None);
+        assert_eq!(held(&w, c), [((0, 3), 9, String::new())]);
+    }
+
+    /// 0x0062C090..0x0062C0A2: after each erase the walk starts again from the bar's first slot, so every matching slot
+    /// goes, not just the first, whether the matches lie together, apart, or fill the bar.
+    #[test]
+    fn remove_quickslots_for_0x0062bfa0_clears_every_match_not_just_the_first() {
+        let mut slots: Vec<_> = (0..QUICKSLOTS).map(|s| ((0, s), QuickSlot::ability(7))).collect();
+        let (mut w, c) = bar_holding(0, &slots);
+        remove_quickslots_for(&mut w, c, 7, None);
+        assert!(held(&w, c).is_empty(), "a bar of nothing but matches is emptied");
+        for s in [1, 4, 9] {
+            slots[s as usize].1 = QuickSlot::ability(8);
+        }
+        let (mut w, c) = bar_holding(0, &slots);
+        remove_quickslots_for(&mut w, c, 7, None);
+        assert_eq!(
+            held(&w, c),
+            [
+                ((0, 1), 8, String::new()),
+                ((0, 4), 8, String::new()),
+                ((0, 9), 8, String::new())
+            ]
+        );
+    }
+
     /// `CCCreatureStats::EnsurePartyData` 0x0071CCD0: a creature joining the pool has party data made (0x0071CD0C: none yet),
     /// one that has it keeps what it holds; a creature outside the pool has none, so `IsAbilityAvailable` and
     /// `SetAutoLevelUp` see none; a thing that is no creature gets none.
