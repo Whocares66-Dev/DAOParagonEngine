@@ -3769,6 +3769,108 @@ fn getcurrentscriptname_0x00654d40_a_nested_script_reads_its_own_name() {
     );
 }
 
+/// GetFacing(c, mirror) of a creature whose orientation (+0x130) is `v`, the float it pushes.
+fn get_facing_of(v: Vec3, mirror: i32) -> f32 {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    w.get_mut(c).unwrap().orientation = v;
+    match call(&mut w, c, GET_FACING, &[O(c), I(mirror)])[..] {
+        [F(f)] => f,
+        ref other => panic!("{other:?}"),
+    }
+}
+
+/// GetFacing (`ScriptCommand::GETFACING` 0x00655090): with bMirrorYAxis exactly 1 the orientation's y is negated
+/// (0x0065511D) before ToAngle (0x00655130), atan2(-x, y): (-1, 1) reads 135, where the engine angle is 45.
+#[test]
+fn getfacing_0x00655090_mirror_one_negates_y_before_to_angle() {
+    let f = get_facing_of(Vec3::new(-1.0, 1.0, 0.0), 1);
+    assert!((f - 135.0).abs() < 1e-4, "{f}");
+    let f = get_facing_of(Vec3::new(1.0, 1.0, 0.0), 1);
+    assert!((f + 135.0).abs() < 1e-4, "{f}");
+}
+
+/// GetFacing (0x00655090): any bMirrorYAxis but exactly 1 skips the negation (`JNZ` at 0x0065511B): the engine angle.
+#[test]
+fn getfacing_0x00655090_other_mirror_values_give_the_engine_angle() {
+    for mirror in [0, 2, -1] {
+        let f = get_facing_of(Vec3::new(-1.0, 1.0, 0.0), mirror);
+        assert!((f - 45.0).abs() < 1e-4, "mirror {mirror}: {f}");
+    }
+}
+
+/// GetFacing (0x00655090): ToAngle of the vector itself, zero's sign kept: (0, -1) unmirrored and (0, 1) mirrored are
+/// atan2(-0, -1), -180, not 180; (-0, -1) unmirrored is atan2(+0, -1), +180.
+#[test]
+fn getfacing_0x00655090_keeps_the_sign_of_a_zero_x() {
+    let south = get_facing_of(Vec3::new(0.0, -1.0, 0.0), 0);
+    assert!((south + 180.0).abs() < 1e-4, "{south}");
+    let north_mirrored = get_facing_of(Vec3::new(0.0, 1.0, 0.0), 1);
+    assert!((north_mirrored + 180.0).abs() < 1e-4, "{north_mirrored}");
+    let negative_zero = get_facing_of(Vec3::new(-0.0, -1.0, 0.0), 0);
+    assert!((negative_zero - 180.0).abs() < 1e-4, "{negative_zero}");
+}
+
+/// GetFacing (0x00655090): ToAngle (0x004EE570) reads x and y alone, so a tilted or long orientation gives its bearing
+/// on the ground.
+#[test]
+fn getfacing_0x00655090_ignores_z_and_length() {
+    let f = get_facing_of(Vec3::new(-2.0, 2.0, 5.0), 0);
+    assert!((f - 45.0).abs() < 1e-4, "{f}");
+    let f = get_facing_of(Vec3::new(-2.0, 2.0, -5.0), 1);
+    assert!((f - 135.0).abs() < 1e-4, "{f}");
+}
+
+/// GetFacing (0x00655090): an id GetObjectById (0x005D5BE0) does not find pushes the -1.0 stored first (0x006550A9).
+#[test]
+fn getfacing_0x00655090_an_id_not_found_gives_minus_one() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    for mirror in [1, 0] {
+        assert_eq!(call(&mut w, c, GET_FACING, &[O(9999), I(mirror)]), [F(-1.0)]);
+        assert_eq!(call(&mut w, c, GET_FACING, &[O(OBJECT_INVALID), I(mirror)]), [F(-1.0)]);
+    }
+}
+
+/// GetFacing (0x00655090): the object on top is popped first (0x006550AE), then the int (0x006550DB); a cell of another
+/// type or an empty stack fails the command (-0x27F), nothing pushed.
+#[test]
+fn getfacing_0x00655090_a_failed_pop_fails_the_command() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    // Cells as pushed, the last on top.
+    for cells in [vec![O(c), I(1)], vec![F(1.0), O(c)], vec![O(c), O(c)], vec![]] {
+        let mut ops: Vec<crate::Op> = cells.iter().cloned().map(crate::Op::Const).collect();
+        ops.push(crate::Op::Action {
+            command: GET_FACING,
+            args: 2,
+        });
+        ops.push(crate::Op::Retn);
+        let script = std::sync::Arc::new(crate::Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        machine.caller = c;
+        let result = machine.run(&script, &mut Functions::new(&mut w));
+        assert!(result.is_err(), "{cells:?}");
+        assert!(machine.stack().is_empty(), "nothing pushed: {:?}", machine.stack());
+    }
+    // The order: int under the object.
+    w.get_mut(c).unwrap().orientation = Vec3::new(-1.0, 1.0, 0.0);
+    let mut ops: Vec<crate::Op> = [I(1), O(c)].into_iter().map(crate::Op::Const).collect();
+    ops.push(crate::Op::Action {
+        command: GET_FACING,
+        args: 2,
+    });
+    ops.push(crate::Op::Retn);
+    let script = std::sync::Arc::new(crate::Script::assemble("test", ops));
+    let mut machine = Machine::default();
+    machine.run(&script, &mut Functions::new(&mut w)).unwrap();
+    assert!(
+        matches!(machine.stack(), [F(f)] if (f - 135.0).abs() < 1e-4),
+        "{:?}",
+        machine.stack()
+    );
+}
+
 /// The call GetCurrentScriptResource (308) with no arguments.
 fn get_current_script_resource() -> crate::Op {
     crate::Op::Action {

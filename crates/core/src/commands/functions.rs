@@ -114,18 +114,19 @@ impl Functions<'_> {
         match command {
             // Locations and places.
             GET_FACING => {
-                // GetFacing (0x00655090, DAOLib dev/script_commands/posorient.md): with bMirrorYAxis EXACTLY 1 (the
-                // default) the orientation's y is mirrored before ToAngle, so the script facing is 180 minus the
-                // engine angle, from -180 to 180; any other value gives the engine angle itself. An id not found
-                // gives -1.0.
+                // GetFacing (0x00655090, DAOLib dev/script_commands/posorient.md): the object's orientation (+0x130,
+                // copied at 0x006550FD), its y negated (`FMUL -1.0` at 0x00655121) when bMirrorYAxis is EXACTLY 1 (the
+                // default, `CMP 1` at 0x006550F8), then `Vector3::ToAngle` (0x00655130): atan2(-x, y) of the vector as
+                // it is, from -180 to 180 with its signed zeros, so (0, -1) unmirrored reads -180, not 180. Any other
+                // value gives the engine angle itself. An id not found gives -1.0 (the float at 0x00AE2E00).
                 let object = m.pop_object()?;
                 let mirror = m.pop_int()?;
                 m.push(Value::Float(self.world.get(object).map_or(-1.0, |o| {
+                    let mut v = o.orientation;
                     if mirror == 1 {
-                        mirror_facing(o.facing())
-                    } else {
-                        facing_from(o.facing())
+                        v.y = -v.y;
                     }
+                    v.to_angle()
                 })));
             }
             SET_FACING => {
