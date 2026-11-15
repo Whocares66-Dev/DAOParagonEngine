@@ -226,7 +226,7 @@ fn shown_items(
         // The template's own BaseItem (0x00753402), the live item's only where no template is read.
         let base_item = file
             .as_ref()
-            .map(super::crafting::template_base_item)
+            .map(|g| super::crafting::template_base_item(g).unwrap_or(0))
             .or_else(|| live.and_then(|o| o.item.as_ref()).map(|i| i.base_item));
         let base = |column: &str| base_item.and_then(|b| install.worksheet_cell(6, b, column).ok());
         let name = file

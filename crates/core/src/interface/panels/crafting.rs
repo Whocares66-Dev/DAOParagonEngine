@@ -123,6 +123,67 @@ pub fn icon_name(icon: &str) -> &str {
     icon.rsplit_once('.').map_or(icon, |(name, _)| name)
 }
 
+/// The worksheet table of bitm_base, whose `DefaultIcon` `ReadDisplay` reads (the table id pushed at 0x00753473 for
+/// `CRules::GetString` 0x00A2CC40).
+pub const BITM_BASE_TABLE: i32 = 6;
+
+/// The fields of an item template (.uti) that `ItemTemplate::ReadDisplay` (0x007532E0) reads, each `None` where the
+/// template lacks it: Icon, BaseItem, the text of LocalizedName and of Description, AbilityID.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TemplateFields {
+    pub icon: Option<String>,
+    pub base_item: Option<i32>,
+    pub localized_name: Option<String>,
+    pub description: Option<String>,
+    pub ability_id: Option<i32>,
+}
+
+/// What `ReadDisplay` writes back to its caller: a name, an icon, a description and an ability.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ItemDisplay {
+    pub name: String,
+    pub icon: String,
+    pub description: String,
+    pub ability: i32,
+}
+
+/// A template's icon as `ReadDisplay` (0x007532E0) gives it: its Icon cut at the last '.' (0x00753411, 0x00753420)
+/// where present and not empty (0x007533FD, 0x00753404); else `default_icon` (bitm_base's DefaultIcon) of its own
+/// BaseItem, 0 where it has none (0x0075344A), empty where that gives nothing.
+pub fn template_icon(
+    icon: Option<&str>,
+    base_item: Option<i32>,
+    default_icon: impl FnOnce(i32) -> Option<String>,
+) -> String {
+    match icon.filter(|i| !i.is_empty()) {
+        Some(i) => icon_name(i).to_owned(),
+        None => default_icon(base_item.unwrap_or(0)).unwrap_or_default(),
+    }
+}
+
+/// `ItemTemplate::ReadDisplay` (0x007532E0): with no template loaded (0x0075338C) nothing is written. Else the icon is
+/// always written ([`template_icon`], 0x0075347F); the name, the description and the ability only where the template has
+/// LocalizedName (0x0075351B), Description (0x007535BE) and AbilityID (0x007535F0); the caller's values stay otherwise.
+pub fn read_display(
+    template: Option<&TemplateFields>,
+    default_icon: impl FnOnce(i32) -> Option<String>,
+    out: &mut ItemDisplay,
+) {
+    let Some(t) = template else {
+        return;
+    };
+    out.icon = template_icon(t.icon.as_deref(), t.base_item, default_icon);
+    if let Some(name) = &t.localized_name {
+        out.name = name.clone();
+    }
+    if let Some(description) = &t.description {
+        out.description = description.clone();
+    }
+    if let Some(ability) = t.ability_id {
+        out.ability = ability;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -269,5 +330,171 @@ mod tests {
         assert_eq!(icon_name("it_sword.tga"), "it_sword");
         assert_eq!(icon_name("it.sword.dds"), "it.sword");
         assert_eq!(icon_name("it_sword"), "it_sword");
+    }
+
+    fn fields() -> TemplateFields {
+        TemplateFields {
+            icon: Some("it_sword.dds".into()),
+            base_item: Some(3),
+            localized_name: Some("Longsword".into()),
+            description: Some("A blade.".into()),
+            ability_id: Some(7),
+        }
+    }
+
+    fn callers() -> ItemDisplay {
+        ItemDisplay {
+            name: "old name".into(),
+            icon: "old icon".into(),
+            description: "old text".into(),
+            ability: 9,
+        }
+    }
+
+    fn no_default(_: i32) -> Option<String> {
+        None
+    }
+
+    /// 0x0075338C: no template loaded, nothing written.
+    #[test]
+    fn read_display_writes_nothing_without_a_template() {
+        let mut out = callers();
+        read_display(None, |_| Some("bitm".into()), &mut out);
+        assert_eq!(out, callers());
+    }
+
+    /// 0x00753411, 0x00753420: a present Icon is cut before its last '.'.
+    #[test]
+    fn read_display_gives_the_icon_cut_at_its_last_dot() {
+        let mut out = callers();
+        let t = TemplateFields {
+            icon: Some("it.sword.tga".into()),
+            ..fields()
+        };
+        read_display(Some(&t), no_default, &mut out);
+        assert_eq!(out.icon, "it.sword");
+    }
+
+    /// Left of rfind's npos keeps the whole Icon.
+    #[test]
+    fn read_display_gives_an_icon_without_a_dot_whole() {
+        let mut out = callers();
+        let t = TemplateFields {
+            icon: Some("it_sword".into()),
+            ..fields()
+        };
+        read_display(Some(&t), no_default, &mut out);
+        assert_eq!(out.icon, "it_sword");
+    }
+
+    /// 0x007533FD, 0x00753404, 0x00753475: an absent or empty Icon gives bitm_base's DefaultIcon of the BaseItem.
+    #[test]
+    fn read_display_gives_bitm_bases_icon_for_an_absent_or_empty_icon() {
+        for icon in [None, Some(String::new())] {
+            let mut out = callers();
+            let t = TemplateFields { icon, ..fields() };
+            let mut asked = None;
+            read_display(
+                Some(&t),
+                |b| {
+                    asked = Some(b);
+                    Some("bitm_icon".into())
+                },
+                &mut out,
+            );
+            assert_eq!(out.icon, "bitm_icon");
+            assert_eq!(asked, Some(3));
+        }
+    }
+
+    /// A present Icon is used and bitm_base is not asked.
+    #[test]
+    fn read_display_asks_bitm_base_only_without_an_icon() {
+        let mut out = callers();
+        let mut asked = false;
+        read_display(
+            Some(&fields()),
+            |_| {
+                asked = true;
+                Some("bitm_icon".into())
+            },
+            &mut out,
+        );
+        assert_eq!(out.icon, "it_sword");
+        assert!(!asked);
+    }
+
+    /// 0x0075344A: ReadFieldINT's default 0 for a template without BaseItem.
+    #[test]
+    fn read_display_looks_up_base_item_zero_without_a_base_item() {
+        let t = TemplateFields {
+            icon: None,
+            base_item: None,
+            ..fields()
+        };
+        let mut asked = None;
+        read_display(
+            Some(&t),
+            |b| {
+                asked = Some(b);
+                None
+            },
+            &mut callers(),
+        );
+        assert_eq!(asked, Some(0));
+    }
+
+    /// 0x0075347F: the icon is written even when it comes out empty.
+    #[test]
+    fn read_display_always_writes_the_icon() {
+        let mut out = callers();
+        let t = TemplateFields { icon: None, ..fields() };
+        read_display(Some(&t), no_default, &mut out);
+        assert_eq!(out.icon, "");
+    }
+
+    /// 0x0075351B: LocalizedName's text, only where present.
+    #[test]
+    fn read_display_writes_the_name_only_where_present() {
+        let mut out = callers();
+        read_display(Some(&fields()), no_default, &mut out);
+        assert_eq!(out.name, "Longsword");
+        let mut out = callers();
+        let t = TemplateFields {
+            localized_name: None,
+            ..fields()
+        };
+        read_display(Some(&t), no_default, &mut out);
+        assert_eq!(out.name, "old name");
+    }
+
+    /// 0x007535BE: Description's text, only where present.
+    #[test]
+    fn read_display_writes_the_description_only_where_present() {
+        let mut out = callers();
+        read_display(Some(&fields()), no_default, &mut out);
+        assert_eq!(out.description, "A blade.");
+        let mut out = callers();
+        let t = TemplateFields {
+            description: None,
+            ..fields()
+        };
+        read_display(Some(&t), no_default, &mut out);
+        assert_eq!(out.description, "old text");
+    }
+
+    /// 0x007535F0: AbilityID, only where present.
+    #[test]
+    fn read_display_writes_the_ability_only_where_present() {
+        let mut out = callers();
+        read_display(Some(&fields()), no_default, &mut out);
+        assert_eq!(out.ability, 7);
+        let mut out = callers();
+        let t = TemplateFields {
+            ability_id: None,
+            ..fields()
+        };
+        read_display(Some(&t), no_default, &mut out);
+        assert_eq!(out.ability, 9);
     }
 }

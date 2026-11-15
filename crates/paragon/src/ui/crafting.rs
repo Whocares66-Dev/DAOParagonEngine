@@ -25,59 +25,52 @@ use bevy::prelude::*;
 use daolib_sys::{Item, ItemInt, ItemLoc, ItemText};
 use paragon_core::crafting;
 use paragon_core::gui_tree::Screen;
-use paragon_core::panels::crafting::icon_name;
+use paragon_core::panels::crafting::{BITM_BASE_TABLE, ItemDisplay, TemplateFields, read_display};
 
 use paragon_core::panels::crafting::{CraftingView, RecipeView};
 
-/// The worksheet table of bitm_base, whose `DefaultIcon` `ReadDisplay` reads (the table id pushed at 0x00753402's lookup, 0x00A2CC40).
-const BITM_BASE_TABLE: i32 = 6;
+/// bitm_base's DefaultIcon of a base item: the fallback icon of `ItemTemplate::ReadDisplay` (0x00753475, 0x00A2CC40).
+fn default_icon(install: &daolib_sys::Index, base: i32) -> Option<String> {
+    install
+        .worksheet_cell(BITM_BASE_TABLE, base, "DefaultIcon")
+        .ok()
+        .and_then(|c| c.text().map(str::to_owned))
+}
 
-/// An item template's icon as `ItemTemplate::ReadDisplay` (0x007532E0) shows it: its Icon cut at the last '.' (0x00753409, 0x00753411),
-/// whatever follows it; only an absent or empty one gives bitm_base's DefaultIcon of the template's own `BaseItem` (0x00753402),
-/// a live item or not. Shared by the crafting and tactics screens.
+/// An item template's icon as `ItemTemplate::ReadDisplay` (0x007532E0) shows it (paragon-core's `template_icon`), a
+/// live item or not. Shared by the crafting and tactics screens.
 pub(crate) fn template_icon(install: &daolib_sys::Index, g: &Item) -> String {
-    let base = template_base_item(g);
-    g.text(ItemText::Icon)
-        .filter(|i| !i.is_empty())
-        .map(|i| icon_name(&i).to_owned())
-        .or_else(|| {
-            install
-                .worksheet_cell(BITM_BASE_TABLE, base, "DefaultIcon")
-                .ok()
-                .and_then(|c| c.text().map(str::to_owned))
-        })
-        .unwrap_or_default()
+    let icon = g.text(ItemText::Icon);
+    paragon_core::panels::crafting::template_icon(icon.as_deref(), template_base_item(g), |b| default_icon(install, b))
 }
 
-/// A template's `BaseItem` (0x00A37050 read at 0x00753402), 0 where it has none.
-pub(crate) fn template_base_item(g: &Item) -> i32 {
-    g.int(ItemInt::BaseItem).unwrap_or(0) as i32
+/// A template's `BaseItem` (0x00A37050 read at 0x0075344A), `None` where it has none.
+pub(crate) fn template_base_item(g: &Item) -> Option<i32> {
+    g.int(ItemInt::BaseItem).map(|b| b as i32)
 }
 
-/// A template's name, icon (its Icon, else bitm_base's DefaultIcon), description and AbilityID, as 0x007532E0 reads them.
-fn template(
-    install: &daolib_sys::Index,
-    talks: &crate::conversation::dialogue::Talks,
-    resref: &str,
-) -> (String, String, String, i32) {
+/// `ReadDisplay` (0x007532E0, paragon-core's `read_display`) over the resref's .uti, the outputs starting empty and 0
+/// as the callers' do; the LocStrings' texts through the talk tables.
+fn template(install: &daolib_sys::Index, talks: &crate::conversation::dialogue::Talks, resref: &str) -> ItemDisplay {
     let resref = resref.to_ascii_lowercase();
     let resref = resref.strip_suffix(".uti").unwrap_or(&resref);
-    let Some(g) = install
+    let fields = install
         .read(&format!("{resref}.uti"))
         .ok()
         .and_then(|b| Item::parse(&b).ok())
-    else {
-        return Default::default();
-    };
-    let text = |field: ItemLoc| talks.text_of(|strings| g.loc_text(field, strings)).unwrap_or_default();
-    let icon = template_icon(install, &g);
-    (
-        text(ItemLoc::LocalizedName),
-        icon,
-        text(ItemLoc::Description),
-        // A template without an AbilityID leaves the recipe's own 0 (0x007535F5).
-        g.int(ItemInt::AbilityID).map_or(0, |a| a as i32),
-    )
+        .map(|g| {
+            let text = |field: ItemLoc| talks.text_of(|strings| g.loc_text(field, strings));
+            TemplateFields {
+                icon: g.text(ItemText::Icon),
+                base_item: template_base_item(&g),
+                localized_name: text(ItemLoc::LocalizedName),
+                description: text(ItemLoc::Description),
+                ability_id: g.int(ItemInt::AbilityID).map(|a| a as i32),
+            }
+        });
+    let mut out = ItemDisplay::default();
+    read_display(fields.as_ref(), |b| default_icon(install, b), &mut out);
+    out
 }
 
 /// The screen's `GUICrafting` from the world: the known recipes with a product, each one's ingredients counted in the
@@ -94,8 +87,12 @@ fn build(
     let recipes = crafting::listed(data, f.world)
         .into_iter()
         .map(|row| {
-            let (product_name, product_icon, product_description, product_ability) =
-                template(install, talks, &row.product);
+            let ItemDisplay {
+                name: product_name,
+                icon: product_icon,
+                description: product_description,
+                ability: product_ability,
+            } = template(install, talks, &row.product);
             let mut recipe = RecipeView {
                 id: row.id,
                 name: crafting::recipe_name(data, &row),
@@ -111,8 +108,8 @@ fn build(
             };
             for (tag, need) in &row.ingredients {
                 recipe.add_ingredient(tag, *need, |resref| {
-                    let (name, icon, _, _) = template(install, talks, resref);
-                    Some((name, icon))
+                    let d = template(install, talks, resref);
+                    Some((d.name, d.icon))
                 });
             }
             // CountIngredientsMessage (0x007262D0): each ingredient's Have is the backpack's count of it.
