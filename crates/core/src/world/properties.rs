@@ -1461,6 +1461,72 @@ mod tests {
         assert_eq!(property_current(&w, b, heroic), 30.0);
     }
 
+    /// `CreatureProperties::AddModifier` (0x0071A800) into `CreaturePropertyAttribute::AddModifier` (0x00795A30): an own
+    /// attribute's modifier gains the value (FADD into +0x54), adds accumulating and a negative one taking off; its total
+    /// follows.
+    #[test]
+    fn add_modifier_0x0071a800_adds_to_an_attributes_modifier() {
+        let (mut w, _, _) = set_current_world();
+        let c = creature(&mut w);
+        /// Fixture: rows()'s attribute with no engine link, Min 0 and Max 1000.
+        const ATTRIBUTE: i32 = 3;
+        Functions::new(&mut w).set_property(c, ATTRIBUTE, BASE, 10.0);
+        Functions::new(&mut w).update_property(c, ATTRIBUTE, MODIFIER, 5.0);
+        Functions::new(&mut w).update_property(c, ATTRIBUTE, MODIFIER, 3.0);
+        assert_eq!(property(&w, c, ATTRIBUTE, MODIFIER), 8.0);
+        assert_eq!(property_total(&w, c, ATTRIBUTE), 18.0);
+        Functions::new(&mut w).update_property(c, ATTRIBUTE, MODIFIER, -6.0);
+        assert_eq!(property(&w, c, ATTRIBUTE, MODIFIER), 2.0);
+        assert_eq!(property_total(&w, c, ATTRIBUTE), 12.0);
+    }
+
+    /// `CreatureProperties::AddModifier` (0x0071A800) into `CreaturePropertyDepletable::AddModifier` (0x0079C8B0): the modifier
+    /// added to, then the current set again through slot +0x2C, so a modifier taken off under the current clamps it.
+    #[test]
+    fn add_modifier_0x0071a800_of_a_depletable_keeps_the_current_within_the_new_total() {
+        let (mut w, _, _) = set_current_world();
+        let c = health_fifty(&mut w);
+        let health = crate::combat::HEALTH;
+        Functions::new(&mut w).update_property(c, health, MODIFIER, 30.0);
+        Functions::new(&mut w).set_property(c, health, CURRENT, 80.0);
+        assert_eq!(property_current(&w, c, health), 80.0);
+        Functions::new(&mut w).update_property(c, health, MODIFIER, -20.0);
+        assert_eq!(property(&w, c, health, MODIFIER), 10.0);
+        assert_eq!(property_total(&w, c, health), 60.0);
+        assert_eq!(property_current(&w, c, health), 60.0);
+    }
+
+    /// `CreatureProperties::AddModifier` (0x0071A800): an id its routed set holds no property for, own (0x0071A823,
+    /// 0x0071A82E), heroic (0x0071A85E, 0x0071A86B) or party (0x0071A89D, 0x0071A8B9), is written nowhere and still reads
+    /// the miss.
+    #[test]
+    fn add_modifier_0x0071a800_writes_nothing_for_an_id_the_set_lacks() {
+        let (mut w, _, _) = set_current_world();
+        let c = creature(&mut w);
+        for id in [NO_ROW, HEROIC_FIRST + 40, NO_PARTY_ROW] {
+            Functions::new(&mut w).update_property(c, id, MODIFIER, 7.0);
+            assert!(!w.get(c).unwrap().properties.contains_key(&(id, MODIFIER)));
+            assert_eq!(property(&w, c, id, MODIFIER), MISSING_PROPERTY);
+        }
+        assert!(w.party_properties.is_empty());
+    }
+
+    /// `CreatureProperties::AddModifier` (0x0071A800): an id from 1000 to 1999 adds to the creature's own heroic property
+    /// (index id - 1000, 0x0071A856); another creature's modifier for it is left as it was.
+    #[test]
+    fn add_modifier_0x0071a800_adds_to_a_heroic_modifier_on_the_creature_alone() {
+        let (mut w, heroic, _) = set_current_world();
+        let (a, b) = (creature(&mut w), creature(&mut w));
+        for c in [a, b] {
+            Functions::new(&mut w).set_property(c, heroic, BASE, 50.0);
+            Functions::new(&mut w).set_property(c, heroic, MODIFIER, 10.0);
+        }
+        Functions::new(&mut w).update_property(a, heroic, MODIFIER, 15.0);
+        assert_eq!(property(&w, a, heroic, MODIFIER), 25.0);
+        assert_eq!(property_total(&w, a, heroic), 75.0);
+        assert_eq!(property(&w, b, heroic, MODIFIER), 10.0);
+    }
+
     /// `CreatureProperties::SetCurrent` (0x0066C960) on a simple or attribute property: no current is kept, so its current
     /// still reads `CreatureProperty::GetCurrent`'s -1 (0x00795940).
     #[test]
