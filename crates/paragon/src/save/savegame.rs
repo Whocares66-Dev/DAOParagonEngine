@@ -573,6 +573,12 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
     }
     // Made ammunition is never saved: the equipment's adds make it again.
     paragon_core::make_ammo(f, id);
+    // `CAppearance::LoadFromStruct` (0x0074A890, reached at 0x006BF007 after the equipment's load at 0x006BEF69): the saved
+    // heraldry list (0x3FC6) over what the equips wrote.
+    if let Some(o) = f.world.get_mut(id) {
+        let heraldry: Vec<u8> = c.appearance.heraldry.iter().map(|&h| h as u8).collect(); // GetListElementByte: one byte
+        o.creature.slot_looks.load_from_struct(&heraldry);
+    }
     if !paragon_core::party_pool(f.world).contains(&id) && id != f.world.hero() {
         for item in c.backpack.iter().chain(&c.plot_items) {
             let saved = item_of(item, f.world.now);
@@ -2342,6 +2348,149 @@ mod tests {
         apply_creature(&mut Functions::new(&mut world), id, &saved);
         let o = world.get(id).unwrap();
         assert_eq!((o.appearance, o.creature.original_appearance), (9, Some(3)));
+    }
+
+    /// A creature made in an empty world and given `saved` by `apply_creature`.
+    fn appearance_loaded(saved: &SavedCreature) -> (World, u32) {
+        let mut world = World::default();
+        let id = world.add(
+            ObjectType::Creature,
+            "c",
+            "c",
+            paragon_core::OBJECT_INVALID,
+            paragon_core::math::Vec3::ZERO,
+        );
+        let mut f = Functions::new(&mut world);
+        apply_creature(&mut f, id, saved);
+        (world, id)
+    }
+
+    /// `CAppearance::LoadFromStruct` (0x0074A890): with the type in the save and no races table to read, the original type is
+    /// the type itself (`GetInt` leaves 0, `JNZ` at 0x0074A925 not taken).
+    #[test]
+    fn load_from_struct_0x0074a890_original_is_the_type_where_the_race_gives_0() {
+        let saved = SavedCreature {
+            appearance: daolib_sys::save::SavedAppearance {
+                kind: Some(9),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let (world, id) = appearance_loaded(&saved);
+        let o = world.get(id).unwrap();
+        assert_eq!(o.appearance, 9);
+        assert_eq!(o.creature.original_appearance, Some(9));
+    }
+
+    /// `CAppearance::LoadFromStruct` (0x0074A890): the gender goes through `SetGender` (0x0074A99A): 1 to 3 kept, any other 1.
+    #[test]
+    fn load_from_struct_0x0074a890_gender_goes_through_set_gender() {
+        for (saved_gender, kept) in [(1, 1), (2, 2), (3, 3), (0, 1), (4, 1)] {
+            let saved = SavedCreature {
+                appearance: daolib_sys::save::SavedAppearance {
+                    gender: Some(saved_gender),
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let (world, id) = appearance_loaded(&saved);
+            assert_eq!(
+                world.get(id).unwrap().state.get("gender").copied(),
+                Some(kept),
+                "{saved_gender}"
+            );
+        }
+    }
+
+    /// `CAppearance::LoadFromStruct` (0x0074A890): a save without the gender leaves the creature's as it was (`HasField`,
+    /// 0x0074A97D).
+    #[test]
+    fn load_from_struct_0x0074a890_no_gender_leaves_it() {
+        let (world, id) = appearance_loaded(&SavedCreature::default());
+        assert_eq!(world.get(id).unwrap().state.get("gender"), None);
+    }
+
+    /// `CAppearance::LoadFromStruct` (0x0074A890): the gore goes through `SetGore` (0x0074A9D1): kept within 0 and 1, NaN 1.
+    #[test]
+    fn load_from_struct_0x0074a890_gore_goes_through_set_gore() {
+        for (saved_gore, kept) in [(0.5, 0.5), (2.0, 1.0), (-1.0, 0.0), (f32::NAN, 1.0)] {
+            let saved = SavedCreature {
+                appearance: daolib_sys::save::SavedAppearance {
+                    gore: saved_gore,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let (world, id) = appearance_loaded(&saved);
+            assert_eq!(world.get(id).unwrap().gore, kept, "{saved_gore}");
+        }
+    }
+
+    /// `CAppearance::LoadFromStruct` (0x0074A890): the decapitated byte is kept as a bool (`SETNZ` at 0x0074AA00).
+    #[test]
+    fn load_from_struct_0x0074a890_keeps_the_decapitated_byte() {
+        for decapitated in [false, true] {
+            let saved = SavedCreature {
+                appearance: daolib_sys::save::SavedAppearance {
+                    decapitated,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let (world, id) = appearance_loaded(&saved);
+            assert_eq!(world.get(id).unwrap().creature.decapitated, decapitated);
+        }
+    }
+
+    /// `CAppearance::LoadFromStruct` (0x0074A890): the saved heraldry list gives each of the seven slots its byte, slot `i`
+    /// element `i` (0x0074AA50 to 0x0074AA74).
+    #[test]
+    fn load_from_struct_0x0074a890_restores_the_heraldry_list() {
+        let saved = SavedCreature {
+            appearance: daolib_sys::save::SavedAppearance {
+                heraldry: vec![1, 2, 3, 4, 5, 6, 7],
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let (world, id) = appearance_loaded(&saved);
+        assert_eq!(
+            world.get(id).unwrap().creature.slot_looks.saved_heraldry(),
+            [1, 2, 3, 4, 5, 6, 7]
+        );
+    }
+
+    /// The creature's load reaches `CAppearance::LoadFromStruct` (0x006BF007) after its equipment (0x006BEF69): the saved
+    /// heraldry list wins over the byte the chest's equip wrote in its appearance slot (inventory slot 4, appearance slot 0).
+    #[test]
+    fn load_from_struct_0x0074a890_heraldry_list_comes_after_the_equips() {
+        let chest = SavedItem {
+            template: "chest".into(),
+            position: [4.0, 0.0, 0.0],
+            heraldry: Some(9),
+            stack: 1,
+            ..Default::default()
+        };
+        let without_list = SavedCreature {
+            equipment: vec![chest.clone()],
+            ..Default::default()
+        };
+        let (world, id) = appearance_loaded(&without_list);
+        assert_eq!(
+            world.get(id).unwrap().creature.slot_looks.heraldry[0],
+            Some(9),
+            "the equip writes the slot"
+        );
+        let with_list = SavedCreature {
+            equipment: vec![chest],
+            appearance: daolib_sys::save::SavedAppearance {
+                heraldry: vec![1, 2, 3, 4, 5, 6, 7],
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let (world, id) = appearance_loaded(&with_list);
+        assert_eq!(world.get(id).unwrap().creature.slot_looks.heraldry[0], Some(1));
     }
 
     /// `CAppearance::LoadFromStruct` (0x0074A890): a save with the appearance type and no original type has the original derived from

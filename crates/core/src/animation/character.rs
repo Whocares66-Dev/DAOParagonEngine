@@ -179,6 +179,20 @@ impl SlotLooks {
         }
     }
 
+    /// `CAppearance::LoadFromStruct` (0x0074A890), its heraldry list (GFF4 0x3FC6, 0x0074AA06 to 0x0074AA74): with the list in
+    /// the save every slot is first given [`UNSET_HERALDRY`] (the stores at 0x0074AA19, 0x0074AA28 and 0x0074AA32), then each of
+    /// the seven slots its byte of the list through `SetSlotHeraldry` (0x00747D90), slot `i` the list's element `i`. An empty
+    /// `saved` is a save without the list: nothing is touched.
+    pub fn load_from_struct(&mut self, saved: &[u8]) {
+        if saved.is_empty() {
+            return;
+        }
+        self.heraldry = [Some(UNSET_HERALDRY); APPEARANCE_SLOTS];
+        for (slot, &byte) in (0..APPEARANCE_SLOTS as u8).zip(saved) {
+            self.set_slot_heraldry(slot, byte); // CALL 0x0074AA62
+        }
+    }
+
     /// `CAppearance::SetSlotMaterialType` (0x00747DD0): the material kept for a slot below 7.
     pub fn set_slot_material_type(&mut self, slot: u8, value: i32) {
         if let Some(m) = self.material.get_mut(usize::from(slot)) {
@@ -371,6 +385,37 @@ pub fn tint_slot(part: &str) -> Option<usize> {
 mod tests {
     use super::*;
     use crate::math::Vec3;
+
+    /// `CAppearance::LoadFromStruct` (0x0074A890): with the heraldry list in the save, slot `i` takes element `i` through
+    /// `SetSlotHeraldry` (0x0074AA62), over what was written there.
+    #[test]
+    fn load_from_struct_0x0074a890_gives_each_slot_its_list_byte() {
+        let mut looks = SlotLooks::default();
+        looks.set_slot_heraldry(2, 40);
+        looks.load_from_struct(&[10, 11, 12, 13, 14, 15, 16]);
+        assert_eq!(looks.heraldry, [10, 11, 12, 13, 14, 15, 16].map(Some));
+        assert_eq!(looks.saved_heraldry(), [10, 11, 12, 13, 14, 15, 16]);
+    }
+
+    /// `CAppearance::LoadFromStruct` (0x0074A890): a saved byte of [`UNSET_HERALDRY`] makes the slot read as one nothing wrote,
+    /// as the reset to 0xFF before the list (0x0074AA19 to 0x0074AA32) leaves it.
+    #[test]
+    fn load_from_struct_0x0074a890_unset_bytes_save_back_as_unset() {
+        let mut looks = SlotLooks::default();
+        looks.set_slot_heraldry(5, 3);
+        looks.load_from_struct(&[UNSET_HERALDRY; APPEARANCE_SLOTS]);
+        assert_eq!(looks.saved_heraldry(), [UNSET_HERALDRY; APPEARANCE_SLOTS]);
+    }
+
+    /// `CAppearance::LoadFromStruct` (0x0074A890): a save without the list (`HasField` false, 0x0074AA14) touches no slot.
+    #[test]
+    fn load_from_struct_0x0074a890_no_list_leaves_the_slots() {
+        let mut looks = SlotLooks::default();
+        looks.set_slot_heraldry(1, 8);
+        let before = looks;
+        looks.load_from_struct(&[]);
+        assert_eq!(looks, before);
+    }
 
     /// RebuildAppearanceFromEquipment (0x006C1BF0) sets the look again (SetAppearance 0x006C1400) only where IsDifferentFrom
     /// (0x00747EF0 at 0x006C1D52) finds it changed: a creature released from a cut that took its helmet off is drawn again
