@@ -1289,6 +1289,16 @@ mod tests {
 
     /// Runs SetTacticPresetID(c, preset) as c's script, c's own script the recorder; answers what was left on the stack.
     fn set_preset(w: &mut World, c: u32, preset: i32) -> Vec<Value> {
+        preset_command(w, c, SET_TACTIC_PRESET_ID, preset)
+    }
+
+    /// Runs AddTacticPresetID(c, preset) as c's script, c's own script the recorder; answers what was left on the stack.
+    fn add_preset(w: &mut World, c: u32, preset: i32) -> Vec<Value> {
+        preset_command(w, c, ADD_TACTIC_PRESET_ID, preset)
+    }
+
+    /// Runs `command(c, preset)` as c's script, c's own script the recorder; answers what was left on the stack.
+    fn preset_command(w: &mut World, c: u32, command: u16, preset: i32) -> Vec<Value> {
         w.get_mut(c).unwrap().script = "rec".into();
         let mut scripts = Table::default();
         scripts
@@ -1297,10 +1307,7 @@ mod tests {
         let ops = vec![
             Op::Const(I(preset)),
             Op::Const(O(c)),
-            Op::Action {
-                command: SET_TACTIC_PRESET_ID,
-                args: 2,
-            },
+            Op::Action { command, args: 2 },
             Op::Retn,
         ];
         let script = Arc::new(Script::assemble("caller", ops));
@@ -1473,6 +1480,102 @@ mod tests {
         let c = on_custom(&mut w);
         assert!(set_preset(&mut w, c, 7).is_empty());
         assert!(set_preset(&mut w, c, 9).is_empty());
+    }
+
+    fn presets(w: &World, c: u32) -> Vec<i32> {
+        tactics_of(w, c).unwrap().presets
+    }
+
+    /// IndexOf -1 (0x007AF535), then push_back (0x005E3880): a new id goes at the end, after those already there.
+    #[test]
+    fn add_tactic_preset_id_0x00651710_appends_a_new_id() {
+        let mut w = World::default();
+        let c = follower(&mut w);
+        assert!(presets(&w, c).is_empty());
+        for p in [5, 2, 9] {
+            add_preset(&mut w, c, p);
+        }
+        assert_eq!(presets(&w, c), [5, 2, 9]);
+    }
+
+    /// 0x007AF538 JNZ: an id the list holds is not pushed again, wherever it stands.
+    #[test]
+    fn add_tactic_preset_id_0x00651710_adds_an_id_once() {
+        let mut w = World::default();
+        let c = follower(&mut w);
+        for p in [5, 2, 5, 2, 9, 5] {
+            add_preset(&mut w, c, p);
+        }
+        assert_eq!(presets(&w, c), [5, 2, 9]);
+    }
+
+    /// The IndexOf (0x007AF530) is the only test: 0 and a negative id are ids too.
+    #[test]
+    fn add_tactic_preset_id_0x00651710_takes_any_integer() {
+        let mut w = World::default();
+        let c = follower(&mut w);
+        for p in [0, -3, i32::MAX] {
+            add_preset(&mut w, c, p);
+        }
+        assert_eq!(presets(&w, c), [0, -3, i32::MAX]);
+    }
+
+    /// 0x007AF4E0 writes only the +0x88 vector: rows, PresetType, PresetIndex and Dirty kept, no event.
+    #[test]
+    fn add_tactic_preset_id_0x00651710_changes_nothing_else() {
+        let mut w = World::default();
+        let c = on_custom(&mut w);
+        w.get_mut(c).unwrap().creature.tactic_dirty = true;
+        let before = tactics_of(&w, c).unwrap();
+        add_preset(&mut w, c, 11);
+        let after = tactics_of(&w, c).unwrap();
+        assert_eq!(after.presets, [4, 7, 11]);
+        assert_eq!(
+            TacticsData {
+                presets: before.presets.clone(),
+                ..after
+            },
+            before
+        );
+        assert_eq!(local(&w, c, "ran"), 0, "no event");
+    }
+
+    /// The added id is what SetTacticPresetID then accepts, and GetTacticPresetID answers.
+    #[test]
+    fn add_tactic_preset_id_0x00651710_makes_the_id_settable() {
+        let mut w = World::default();
+        let c = follower(&mut w);
+        set_preset(&mut w, c, 6);
+        assert_eq!(preset_id(&mut w, c), [I(0)], "not added: refused");
+        add_preset(&mut w, c, 6);
+        set_preset(&mut w, c, 6);
+        assert_eq!(preset_id(&mut w, c), [I(6)]);
+    }
+
+    /// PartyTactics::Of (0x007AD0D0) null (0x00651753 JZ): outside the pool, not a creature, or no object, nothing.
+    #[test]
+    fn add_tactic_preset_id_0x00651710_does_nothing_without_a_tactics_object() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        add_preset(&mut w, c, 7);
+        assert!(w.get(c).unwrap().creature.tactic_presets.is_empty());
+        assert_eq!(tactics_of(&w, c), None);
+        let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        add_preset(&mut w, p, 7);
+        assert!(w.get(p).unwrap().creature.tactic_presets.is_empty());
+        let f = follower(&mut w);
+        assert!(call(&mut w, f, ADD_TACTIC_PRESET_ID, &[O(OBJECT_INVALID), I(7)]).is_empty());
+        assert!(presets(&w, f).is_empty());
+    }
+
+    /// The object then the integer popped (0x0065171D, 0x0065173C), nothing pushed (0x00651761), added or not.
+    #[test]
+    fn add_tactic_preset_id_0x00651710_pops_two_and_pushes_nothing() {
+        let mut w = World::default();
+        let c = follower(&mut w);
+        assert!(add_preset(&mut w, c, 7).is_empty());
+        assert!(add_preset(&mut w, c, 7).is_empty());
     }
 }
 
