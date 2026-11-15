@@ -1714,6 +1714,69 @@ mod tests {
         assert_eq!(asked.get(), 0x171);
     }
 
+    /// A wait of `seconds` as CommandWait (0x0066FDB0) makes it.
+    fn wait_of(seconds: f32) -> CommandData {
+        CommandData {
+            kind: WAIT,
+            floats: vec![seconds],
+            ..CommandData::default()
+        }
+    }
+
+    /// `Commands::WaitStart` (0x00742950) answers 1 (0x007429BE): the wait started is the command under way, not ended at
+    /// its start, and it ends its seconds on from when it began.
+    #[test]
+    fn wait_start_0x00742950_starts_the_wait_under_way() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        w.add_command(c, wait_of(1.5));
+        let started = w.start_next(c).cloned().expect("the wait starts");
+        assert_eq!(started.kind, WAIT);
+        assert_eq!(w.get(c).unwrap().current.as_ref().map(|q| q.kind), Some(WAIT));
+        assert!(w.get(c).unwrap().previous.is_none(), "not ended at its start");
+        assert_eq!(wait_end(&started, 10.0), Some(11.5));
+    }
+
+    /// `Commands::WaitStart` (0x00742950): one sub-action of type 36 (`PUSH 0x24` at 0x007429AD) whose data is a copy of the
+    /// command's (0x00A5B4A0): int 0 the wait's whole milliseconds, as a save writes it.
+    #[test]
+    fn wait_start_0x00742950_adds_one_wait_sub_action_with_the_milliseconds() {
+        let subs = live_subactions(&wait_of(2.0), Some(12.0), None, None, 10.0, &saved).expect("a wait is kept");
+        assert_eq!(subs.len(), 1);
+        assert_eq!((subs[0].kind, subs[0].ints.clone()), (SUBACTION_WAIT, vec![2000]));
+    }
+
+    /// `Commands::WaitStart` (0x00742950) passes 0 as `AddSubAction`'s byte (stored at +4 by 0x0073D4FE): a wait under way
+    /// gives way to a soft clear (`ClearCurrentCommand` without the hard flag), ending as cleared.
+    #[test]
+    fn wait_start_0x00742950_makes_the_wait_give_way_to_a_soft_clear() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        w.add_command(c, wait_of(5.0));
+        assert!(w.start_next(c).is_some());
+        assert!(w.clear_current_command(c, false, false), "a soft clear ends it");
+        assert!(w.get(c).unwrap().current.is_none());
+        assert_eq!(w.get(c).unwrap().previous.as_ref().map(|q| q.kind), Some(WAIT));
+        let subs = live_subactions(&wait_of(5.0), Some(15.0), None, None, 10.0, &saved).expect("a wait is kept");
+        assert!(!subs[0].flag, "byte +4 clear");
+    }
+
+    /// `Commands::WaitStart` (0x00742950) adds the sub-action untimed (Length 0, `PUSH 0` stored at +0x14 by 0x0073D506), so
+    /// the runner (0x007A20C0) takes its length from data int 0: a save in progress keeps the whole wait as Length and the
+    /// time gone as TimeIndex, and an untimed one read back has all of its milliseconds left.
+    #[test]
+    fn wait_start_0x00742950_takes_the_length_from_the_milliseconds() {
+        let wait = wait_of(3.0);
+        let subs = live_subactions(&wait, Some(13.0), None, None, 11.0, &saved).expect("a wait is kept");
+        assert_eq!((subs[0].length_ms, subs[0].elapsed_ms), (3000, 1000));
+        let untimed = Subaction {
+            kind: SUBACTION_WAIT,
+            ints: vec![3000],
+            ..Subaction::default()
+        };
+        assert_eq!(resume_of(&wait, &[untimed]), Resume::Timed(3.0));
+    }
+
     // `CCObject::StepCommands` (0x0073D320): the head's end of a finished command (`end_finished_command`, run by
     // `World::advance_step`), then the next command begun or the one under way run ([`step_commands`]), a failure ended at once.
 
