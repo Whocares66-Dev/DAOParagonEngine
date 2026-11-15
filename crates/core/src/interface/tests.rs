@@ -2312,6 +2312,8 @@ fn start_chargen_import_flag_belongs_to_creation() {
     assert!(!w.interface.chargen_import_enabled);
 }
 
+use Value::{Int as I, Object as O};
+
 /// Scripts by name, for a run whose events are delivered at once.
 struct Named(Vec<(String, Arc<Script>)>);
 
