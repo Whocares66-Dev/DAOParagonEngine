@@ -4106,6 +4106,107 @@ mod codex_flag_tests {
         }
     }
 
+    /// `PlotManager::HasFlag` (0x0075F640), reached as `SetPlotFlag`'s tutorial chain reaches it (the call at 0x007601B2): a plot
+    /// found with its resource has a flag where `FindFlagStruct` finds it in its list; flag + 1 is set next only where it has it.
+    mod has_flag_0x0075f640 {
+        use super::*;
+        use crate::Data;
+        use crate::vm::value::OBJECT_INVALID;
+
+        /// A plottypes row with IsTutorial 1.
+        const TUTORIAL: i32 = 40;
+
+        /// Tutorial plots whose flag lists are, by resref: "chain" 0, 1, 2, 4; "gap" 0, 2; "shuffled" 2, 0, 1.
+        struct Tutorials;
+
+        impl Data for Tutorials {
+            fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+                (table == PLOT_TYPES && column == "IsTutorial" && row == TUTORIAL).then_some(1)
+            }
+            fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+                None
+            }
+            fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+                None
+            }
+            fn string(&self, _: i32) -> Option<String> {
+                Some("text".into())
+            }
+            fn plot(&self, plot: &str) -> Option<Arc<PlotData>> {
+                let ids: &[i32] = match plot {
+                    "chain" => &[0, 1, 2, 4],
+                    "gap" => &[0, 2],
+                    "shuffled" => &[2, 0, 1],
+                    _ => return None,
+                };
+                Some(Arc::new(PlotData {
+                    guid: plot.into(),
+                    resref: plot.into(),
+                    name: 7,
+                    entry_type: TUTORIAL,
+                    flags: ids
+                        .iter()
+                        .map(|&id| PlotFlagData {
+                            id,
+                            name: format!("F{id}"),
+                            journal: 9,
+                            ..PlotFlagData::default()
+                        })
+                        .collect(),
+                    ..PlotData::default()
+                }))
+            }
+        }
+
+        /// After setting flag 0 of `plot` TRUE: the tutorial pages added, and which of flags 0 to 4 read set.
+        fn chain(world: &mut World, plot: &str) -> (usize, Vec<bool>) {
+            let mut f = Functions::new(world);
+            f.data = Some(&Tutorials);
+            f.set_plot_flag(plot, 0, true, OBJECT_INVALID, false);
+            let set = (0..5)
+                .map(|flag| f.plot_flag(plot, flag, OBJECT_INVALID, false))
+                .collect();
+            (world.interface.tutorials.entries.len(), set)
+        }
+
+        #[test]
+        fn a_plot_not_found_has_no_flag() {
+            assert_eq!(chain(&mut World::default(), "nowhere"), (0, vec![false; 5]));
+        }
+
+        /// Words kept for a plot with no data (resource index -1, 0x0075F67E): no flag of it is had, so none is set.
+        #[test]
+        fn a_plot_without_its_resource_has_no_flag() {
+            let mut world = World::default();
+            world.set_plot_words("unloaded", [0; 4]);
+            assert_eq!(chain(&mut world, "unloaded"), (0, vec![false; 5]));
+        }
+
+        #[test]
+        fn a_flag_listed_anywhere_is_had() {
+            assert_eq!(
+                chain(&mut World::default(), "shuffled"),
+                (3, vec![true, true, true, false, false])
+            );
+        }
+
+        #[test]
+        fn a_flag_not_listed_is_not_had_though_the_next_id_is() {
+            assert_eq!(
+                chain(&mut World::default(), "gap"),
+                (1, vec![true, false, false, false, false])
+            );
+        }
+
+        #[test]
+        fn the_tutorial_chain_sets_flags_up_to_the_first_the_plot_lacks() {
+            assert_eq!(
+                chain(&mut World::default(), "chain"),
+                (3, vec![true, true, true, false, false])
+            );
+        }
+    }
+
     /// `Plots::SetStoredFlag` (0x0075BC40), reached as `PlotManager::SetPlotFlag` (0x0075F7E0) reaches it: flag n is bit n % 32 of
     /// word n / 32 (`AND ECX,0x1f / SHL EDX,CL` and `SHR EAX,0x5`), OR'd in for TRUE (0x0075BC5E), AND'd out for FALSE (0x0075BC64).
     mod set_stored_flag {
