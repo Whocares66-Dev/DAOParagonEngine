@@ -694,12 +694,16 @@ impl Functions<'_> {
                     o.commands.remove(index);
                 }
             }
-            // ClearCurrentCommand 0x0065BF50: handler (DAOLib dev/script_commands)
+            // ClearCurrentCommand 0x0065BF50: handler (DAOLib dev/script_commands). The object is `GetObjectById`'s
+            // (0x005D5BE0 at 0x0065BF77, `World::object`): an id not found, or the module's, an area's or the party's, is
+            // cleared of nothing (`JZ` at 0x0065BF7E). Nothing is pushed (0x0065BF8F returns 0).
             CLEAR_CURRENT_COMMAND => {
                 // `ClearCurrentCommand(-2, 0, 1, 0)` (0x0065BF8A): the command under way ends as cleared
                 // (COMMAND_FAILED_COMMAND_CLEARED) unless static (0x0073C759), whatever its step.
                 let object = m.pop_object()?;
-                self.world.clear_current_command(object, true, false);
+                if self.world.object(object).is_some() {
+                    self.world.clear_current_command(object, true, false);
+                }
             }
             // CommandEquipItem 0x00651150, CommandEquipItem 0x0066F8B0: handler (DAOLib dev/script_commands)
             COMMAND_EQUIP_ITEM | COMMAND_UNEQUIP_ITEM => {

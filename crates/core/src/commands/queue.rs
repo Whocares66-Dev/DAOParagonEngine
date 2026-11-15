@@ -1522,6 +1522,106 @@ mod commands_tests {
         assert!(completions(&mut w, c).is_empty(), "a static command under way stays");
     }
 
+    /// ClearCurrentCommand (0x0065BF50) calls `ClearCurrentCommand(-2, 0, 1, 0)` (0x0065BF8A): its a4 of 1 ends a command
+    /// under way that is not static whatever its step, a script's PlayAnimation's that does not give way included, as
+    /// cleared (COMMAND_COMPLETE with COMMAND_FAILED_COMMAND_CLEARED); nothing is under way after.
+    #[test]
+    fn clearcurrentcommand_0x0065bf50_ends_a_plain_command_as_cleared_whatever_its_step() {
+        let play = crate::commands::PLAY_ANIMATION;
+        let (mut w, c) = busy(play, false);
+        call(&mut w, c, CLEAR_CURRENT_COMMAND, &[O(c)]);
+        assert!(w.get(c).unwrap().current.is_none());
+        assert_eq!(completions(&mut w, c), [(play, CLEARED)]);
+    }
+
+    /// ClearCurrentCommand (0x0065BF50): its a5 of 0 (`PUSH 0x0` at 0x0065BF80) makes a static command under way no
+    /// candidate (0x0073C759): it keeps running and no COMMAND_COMPLETE is sent.
+    #[test]
+    fn clearcurrentcommand_0x0065bf50_keeps_a_static_command_running() {
+        let (mut w, c) = busy(WAIT, true);
+        call(&mut w, c, CLEAR_CURRENT_COMMAND, &[O(c)]);
+        assert!(
+            w.get(c)
+                .unwrap()
+                .current
+                .as_ref()
+                .is_some_and(|q| q.kind == WAIT && q.is_static)
+        );
+        assert!(completions(&mut w, c).is_empty());
+    }
+
+    /// ClearCurrentCommand (0x0065BF50) ends the command under way alone: the commands waiting behind it, a static one and
+    /// a plain one, stay queued in their order, with no COMMAND_COMPLETE of their own.
+    #[test]
+    fn clearcurrentcommand_0x0065bf50_leaves_the_queue_as_it_is() {
+        let (mut w, c) = busy(EXECUTE_EFFECT, false);
+        call(&mut w, c, CLEAR_CURRENT_COMMAND, &[O(c)]);
+        let o = w.get(c).unwrap();
+        assert!(o.current.is_none());
+        assert_eq!(
+            o.commands.iter().map(|q| (q.kind, q.is_static)).collect::<Vec<_>>(),
+            [(WAIT, true), (WAIT, false)]
+        );
+        assert_eq!(completions(&mut w, c), [(EXECUTE_EFFECT, CLEARED)]);
+    }
+
+    /// ClearCurrentCommand (0x0065BF50): the object is `GetObjectById`'s (0x005D5BE0 at 0x0065BF77), which answers none
+    /// for the module, an area or the party, and for an id not found; then nothing is cleared (`JZ` at 0x0065BF7E), even
+    /// a command such an object holds under way, and the call still succeeds.
+    #[test]
+    fn clearcurrentcommand_0x0065bf50_clears_nothing_for_the_module_an_area_and_the_party() {
+        let (mut w, area) = world();
+        for id in [w.module(), area, w.party()] {
+            if let Some(o) = w.get_mut(id) {
+                o.current = Some(CommandData {
+                    kind: WAIT,
+                    ..CommandData::default()
+                });
+            }
+            events(&mut w);
+            let before = w.get(id).map(|o| o.current.as_ref().map(|q| q.kind));
+            assert_eq!(call(&mut w, area, CLEAR_CURRENT_COMMAND, &[O(id)]), [], "{id}");
+            assert_eq!(w.get(id).map(|o| o.current.as_ref().map(|q| q.kind)), before, "{id}");
+            assert!(completions(&mut w, id).is_empty(), "{id}");
+        }
+        assert_eq!(
+            call(&mut w, area, CLEAR_CURRENT_COMMAND, &[O(crate::OBJECT_INVALID)]),
+            []
+        );
+    }
+
+    /// ClearCurrentCommand (0x0065BF50) pushes nothing (`XOR EAX, EAX` at 0x0065BF8F, no push): whether it cleared a
+    /// command, kept a static one, or found no object.
+    #[test]
+    fn clearcurrentcommand_0x0065bf50_pushes_nothing() {
+        let (mut w, c) = busy(WAIT, false);
+        assert_eq!(call(&mut w, c, CLEAR_CURRENT_COMMAND, &[O(c)]), []);
+        let (mut w, c) = busy(WAIT, true);
+        assert_eq!(call(&mut w, c, CLEAR_CURRENT_COMMAND, &[O(c)]), []);
+        assert_eq!(call(&mut w, c, CLEAR_CURRENT_COMMAND, &[O(crate::OBJECT_INVALID)]), []);
+    }
+
+    /// ClearCurrentCommand (0x0065BF50) on a creature with no command under way (`JZ` at 0x0073C73D): nothing ends, no
+    /// COMMAND_COMPLETE is sent, and a waiting command is neither begun nor taken out.
+    #[test]
+    fn clearcurrentcommand_0x0065bf50_does_nothing_with_none_under_way() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        w.add_command(
+            c,
+            CommandData {
+                kind: WAIT,
+                ..CommandData::default()
+            },
+        );
+        events(&mut w);
+        call(&mut w, c, CLEAR_CURRENT_COMMAND, &[O(c)]);
+        let o = w.get(c).unwrap();
+        assert!(o.current.is_none());
+        assert_eq!(o.commands.len(), 1);
+        assert!(completions(&mut w, c).is_empty());
+    }
+
     /// `SetCooldown` (0x0066A150, command 194) with 3 arguments pops no tag (`0066a1e6 CMP argc,4 / JL`), and
     /// `GetRemainingCooldown` (0x0066A280, command 195) with 2 pops none (`0066a2fc CMP argc,3 / JL`): the empty tag.
     #[test]
