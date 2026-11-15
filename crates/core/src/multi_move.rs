@@ -625,7 +625,8 @@ impl<N> Mover for MultiMoveWalker<'_, N> {
 }
 
 /// The first run's goals (flag 0 clear): each place made its approach goal (`PlainApproachGoal` 0x007A31C0 with floats 1 and
-/// 0, [`plain_goal`]) from where the creature stands; with no walk grid the places as they are.
+/// 0, [`plain_goal`]) from where the creature stands; with no walk grid the places as they are. `range` is floats 0 and 1 as
+/// the data holds them: the exe reads them (0x007A9CC6, 0x007A9CD3) before `ClampRangeFloats` (0x007A9D53) clamps them.
 pub fn first_goals(
     world: &mut World,
     ctx: &PathContext<'_>,
@@ -642,7 +643,6 @@ pub fn first_goals(
     f.data = ctx.data;
     let probe = f.safe_probe(object, false);
     let mover = mover_of(ctx.data, f.world, object);
-    let range = crate::approach::clamp_range(range.0, range.1);
     places
         .iter()
         .map(|&p| plain_goal(ctx, grid, &probe, mover, p, here, range))
@@ -985,25 +985,6 @@ mod tests {
     fn the_first_run_places_the_standing_count_at_the_creature() {
         let (_, s) = script(&[5.0, 10.0], false, 2.0);
         assert_eq!(s.placed, Some(x(2.0)));
-    }
-
-    /// The walker's own place-stall is the standing count's: after it the count compares with where the walk began, so a
-    /// creature that has not moved is not taken as stepping (`Stall::placed`, vector 2).
-    #[test]
-    fn the_first_runs_place_is_what_the_standing_count_compares_with() {
-        let mut stall = crate::Stall::default();
-        stall.restart();
-        stall.placed(Vec2::new(2.0, 0.0));
-        // Standing still each update at the AI level 2: the count fails within a few seconds of 100 ms updates.
-        let failed = (0..100).position(|_| stall.stood(Vec2::new(2.0, 0.0), 100.0, true, 2));
-        let mut fresh = crate::Stall::default();
-        fresh.restart();
-        let fresh_failed = (0..100).position(|_| fresh.stood(Vec2::new(2.0, 0.0), 100.0, true, 2));
-        assert_eq!(
-            failed.map(|n| n + 1),
-            fresh_failed,
-            "the placed count counts its first update"
-        );
     }
 
     /// The first run sets flags 3, 4 and 14, makes each place its approach goal and lets the alternate path go (0x007A9CA1,
@@ -2089,6 +2070,85 @@ mod walker_tests {
         };
         let answer = mover.update(walk, flags);
         (answer, walker)
+    }
+
+    /// The first run's goals take floats 0 and 1 as the data holds them, read (0x007A9CC6, 0x007A9CD3) before
+    /// `ClampRangeFloats` (0x007A9D53): a float 1 below 0 puts the goal on the far side of the place from the creature
+    /// (`PlainApproachGoal` 0x007A31C0: the place plus the unit vector to the creature times float 1), where no spot is safe.
+    #[test]
+    fn the_first_goals_take_the_floats_before_they_are_clamped() {
+        let mut world = World::default();
+        let grid = WalkGrid::new(crate::movement::walkgrid::Grid {
+            columns: 20,
+            rows: 20,
+            cell_size: 0.5,
+            padding: 0.25,
+            cells: vec![0; 400],
+            heights: vec![0; 400],
+            ..Default::default()
+        });
+        let ctx = PathContext {
+            data: None,
+            scene: None,
+            focus: None,
+            safe_spot: &nowhere,
+        };
+        let places = [Vec3::new(5.0, 0.0, 0.0)];
+        let goals = first_goals(
+            &mut world,
+            &ctx,
+            Some(&grid),
+            1,
+            Vec2::new(0.0, 0.0),
+            &places,
+            (1.0, -2.0),
+        );
+        assert_eq!(goals, vec![Vec3::new(7.0, 0.0, 0.0)]);
+        let goals = first_goals(
+            &mut world,
+            &ctx,
+            Some(&grid),
+            1,
+            Vec2::new(0.0, 0.0),
+            &places,
+            (1.0, 2.0),
+        );
+        assert_eq!(goals, vec![Vec3::new(3.0, 0.0, 0.0)]);
+    }
+
+    /// The first run sets vector 2 to the creature's place (0x007A9C9C), whatever an earlier walk left there: a creature that
+    /// then stands is counted from its first walk part (`MoveUpdate` 0x007A9130 compares each with vector 2), and fails after
+    /// more than 1,000 ms of 100 ms updates, the eleventh.
+    #[test]
+    fn the_first_run_makes_the_creatures_place_the_standing_counts_last() {
+        let here = Vec3::new(2.0, 0.0, 0.0);
+        let mut world = World::default();
+        let mut walker = MovementController::<()>::default();
+        let mut stall = crate::Stall::default();
+        stall.placed(Vec2::new(40.0, 0.0));
+        let mut slots = PathSlots::new(SlotPath::default());
+        let mut mover = MultiMoveWalker {
+            world: &mut world,
+            ctx: PathContext {
+                data: None,
+                scene: None,
+                focus: None,
+                safe_spot: &nowhere,
+            },
+            grid: None,
+            object: 1,
+            here,
+            walker: &mut walker,
+            stall: &mut stall,
+            slots: &mut slots,
+            ms: 100.0,
+            met: false,
+            reached: Vec::new(),
+        };
+        two_places().first_run(&mut mover, |p| p);
+        stall.restart();
+        let failed = (0..100).position(|_| stall.stood(here.xy(), 100.0, true, 2));
+        assert_eq!(failed, Some(10));
     }
 
     fn two_places() -> MultiMove {
