@@ -8139,13 +8139,45 @@ mod tests {
         assert_eq!(w.journal.groups[0].priority, 0);
     }
 
-    /// `PlotGroup::PlotGroup` (0x006EC420): a group is made open in both lists (0x006EC4A8, 0x006EC4BD), which a save then writes.
+    /// `PlotGroup::PlotGroup` (0x006EC420): the resref attribute (+0x58) is built from the first argument as given (0x006EC481),
+    /// its case kept.
     #[test]
-    fn plot_group_0x006ec420_starts_open_in_both_lists_and_unset() {
+    fn plot_group_0x006ec420_keeps_the_resref_as_given() {
+        assert_eq!(super::plot_group("Cir_Plot_Group", GROUP_NAME).resref, "Cir_Plot_Group");
+    }
+
+    /// `PlotGroup::PlotGroup` (0x006EC420): the Name attribute (+0x80) is built from the second argument (0x006EC498).
+    #[test]
+    fn plot_group_0x006ec420_takes_the_name_given() {
+        assert_eq!(super::plot_group(GROUP, GROUP_NAME).name, GROUP_NAME);
+        assert_eq!(super::plot_group(GROUP, NO_STRING).name, NO_STRING);
+    }
+
+    /// `PlotGroup::PlotGroup` (0x006EC420): ExpandedInCurrentQuests (+0xB4) is built with 1 (0x006EC4A8).
+    #[test]
+    fn plot_group_0x006ec420_starts_open_in_the_current_list() {
+        assert!(super::plot_group(GROUP, GROUP_NAME).open_in_current);
+    }
+
+    /// `PlotGroup::PlotGroup` (0x006EC420): ExpandedInCompletedQuests (+0xC4) is built with 1 (0x006EC4BD).
+    #[test]
+    fn plot_group_0x006ec420_starts_open_in_the_completed_list() {
+        assert!(super::plot_group(GROUP, GROUP_NAME).open_in_completed);
+    }
+
+    /// `PlotGroup::PlotGroup` (0x006EC420): the Priority (+0xD4) is built with 0xFFFF (0x006EC4D2), unset.
+    #[test]
+    fn plot_group_0x006ec420_starts_with_the_priority_unset() {
+        assert_eq!(super::plot_group(GROUP, GROUP_NAME).priority, crate::PLOT_GROUP_UNSET);
+    }
+
+    /// `Journal::AddPlotGroup` (0x006F1DF0) makes a new group with `PlotGroup::PlotGroup` (0x006EC420): open in both lists and
+    /// unset, which a save then writes.
+    #[test]
+    fn plot_group_0x006ec420_is_what_add_plot_group_makes() {
         let mut journal = crate::Journal::default();
-        let g = journal.add_plot_group(GROUP, GROUP_NAME);
-        assert!(g.open_in_current && g.open_in_completed);
-        assert_eq!(g.priority, crate::PLOT_GROUP_UNSET);
+        let g = journal.add_plot_group(GROUP, GROUP_NAME).clone();
+        assert_eq!(g, super::plot_group(GROUP, GROUP_NAME));
     }
 
     /// `Journal::ReadFromSave` (0x006F7290): the GROU list's priorities raise `g_plotGroupLastId` to the highest (0x006F7486; an unset
