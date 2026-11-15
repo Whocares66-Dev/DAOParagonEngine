@@ -450,10 +450,13 @@ fn fit(
             let Projection::Perspective(perspective) = projection else {
                 continue;
             };
-            let slices = [
-                (perspective.near, near_reach),
-                (near_reach, far_reach.min(perspective.far)),
-            ];
+            // `UpdateSplits` (0x00453740): the two slices (core's `update_splits_slices`).
+            let slices = paragon_core::shadow_maps::update_splits_slices(
+                perspective.near,
+                perspective.far,
+                near_reach,
+                far_reach,
+            );
             let mut map_cascades = Vec::with_capacity(slices.len());
             for (index, (near, far)) in slices.into_iter().enumerate() {
                 let corners = projection

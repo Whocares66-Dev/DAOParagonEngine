@@ -218,6 +218,17 @@ pub fn update_splits_widened(near: f32, far: f32, blend: f32) -> (f32, f32) {
     }
 }
 
+/// The part of `Renderer::ShadowMaps::UpdateSplits` (0x00453740) at 0x004537B9 to 0x0045383B: the two maps' slices of the
+/// view. The near map runs from the camera's near clip (`s_cameraNear` 0x00BF20A4, stored to +0xC0) to the near reach
+/// (+0xC4). The far map starts at the near reach (+0x790) and runs to the far reach, held to at least the near and then
+/// capped at the camera's far clip (`s_cameraFar` 0x00BF20A8; the compares at 0x004537E9 and 0x0045380A, stored to
+/// +0x794). `SetCamera` (0x00452960) sets both clips from the camera (its slots 0x94 and 0x40).
+pub fn update_splits_slices(camera_near: f32, camera_far: f32, near: f32, far: f32) -> [(f32, f32); 2] {
+    let held = if far <= near { near } else { far };
+    let far = if camera_far <= held { camera_far } else { held };
+    [(camera_near, near), (near, far)]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -437,6 +448,48 @@ mod reach_tests {
         reach.update(near);
         let (near, far) = update_splits_widened(near, reach.update(near), 1.0);
         assert_eq!((near, far), (20.0, 20.0));
+    }
+
+    /// `UpdateSplits` 0x004537B9 to 0x004537DF: the near map runs from the camera's near clip to the near reach, and the
+    /// far map starts at that same near reach.
+    #[test]
+    fn update_splits_0x00453740_the_near_map_runs_from_the_camera_near_and_the_far_map_from_the_near_reach() {
+        let (near, far) = CREATED_REACHES;
+        let [first, second] = update_splits_slices(0.5, 100.0, near, far);
+        assert_eq!(first, (0.5, near));
+        assert_eq!(second, (near, far));
+    }
+
+    /// `UpdateSplits` 0x00453804 to 0x00453826: the far map's far edge is capped at the camera's far clip, and a camera
+    /// far equal to it gives the same edge.
+    #[test]
+    fn update_splits_0x00453740_caps_the_far_map_at_the_camera_far() {
+        let (near, far) = CREATED_REACHES;
+        assert_eq!(update_splits_slices(0.5, 25.0, near, far)[1], (near, 25.0));
+        assert_eq!(update_splits_slices(0.5, far, near, far)[1], (near, far));
+        assert_eq!(update_splits_slices(0.5, 31.0, near, far)[1], (near, far));
+    }
+
+    /// `UpdateSplits` 0x004537E9: a far at or inside the near is held to the near before the camera's far is applied, so
+    /// the far map has no depth; a camera far inside the near still caps it.
+    #[test]
+    fn update_splits_0x00453740_holds_the_far_to_the_near_before_the_camera_cap() {
+        let near = CREATED_REACHES.0;
+        assert_eq!(update_splits_slices(0.5, 100.0, near, 5.0)[1], (near, near));
+        assert_eq!(update_splits_slices(0.5, 100.0, near, near)[1], (near, near));
+        assert_eq!(update_splits_slices(0.5, 8.0, near, 5.0)[1], (near, 8.0));
+    }
+
+    /// `UpdateSplits` in full: at the camera's float 1 the created reaches widen to 20 and 40, and the far map is then
+    /// capped at the camera's far clip.
+    #[test]
+    fn update_splits_0x00453740_widens_then_caps_at_the_camera_far() {
+        let near = CREATED_REACHES.0;
+        let mut reach = ShadowReach::default();
+        let (near, far) = update_splits_widened(near, reach.update(near), 1.0);
+        let [first, second] = update_splits_slices(0.5, 35.0, near, far);
+        assert_eq!(first, (0.5, 20.0));
+        assert_eq!(second, (20.0, 35.0));
     }
 
     /// 0x004556E0's tail: a level's far is stored, and ResetMatrices lets an override stand over it.
