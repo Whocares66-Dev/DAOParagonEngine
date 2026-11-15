@@ -787,8 +787,10 @@ mod tests {
         s.give(linked, "arrows", 3);
         s.with(|f| acquire_all_items(f, hero, linked));
         assert!(s.world.get(linked).is_none());
-        // A container that may be added to is not emptied.
+        // A container that may be added to (+0x618 cleared, as OpenInventory with bCanAddItems does; the constructor's is 1,
+        // `InitFields` 0x0074EC94) is not emptied.
         let open = s.world.add(ObjectType::Placeable, "open", "open", module, Vec3::ZERO);
+        s.world.get_mut(open).unwrap().state.insert(CANNOT_ADD, 0);
         s.give(open, "sword", 1);
         s.with(|f| acquire_all_items(f, hero, open));
         assert!(s.world.get(open).is_some_and(|o| !o.state.contains_key("interactive")));

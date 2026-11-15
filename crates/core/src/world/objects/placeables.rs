@@ -308,13 +308,19 @@ pub fn is_usable_now(o: &crate::world::Object) -> bool {
 }
 
 /// The constructor's defaults a placeable's state starts from (`CCPlaceable::InitFields` 0x0074EA90): AutoRemoveKey (+0x5E8) 1
-/// and PickLock (+0x5E0) 10, which its template or the scripts then replace. (InitFields also sets TrapDisarmable (+0x5F8),
-/// TrapDetectable (+0x62C), TrapOneShot (+0x630) and the bytes +0x610, +0x618, +0x61C to 1, TrapType (+0x64C) to 0xFF, TrapCreator
-/// (+0x660) and LootableObjectId (+0x664) to -1, the byte +0x640 to 5 and the darkness state +0x6E4 to 1: nothing here reads those yet.
-/// The constructor 0x00750CE0 adds only the attribute +0x444 true and +0x6D4 0, read against it 2026-11-06.)
+/// and PickLock (+0x5E0) 10, which its template or the scripts then replace, and the container's not-to-be-added-to flag
+/// (+0x618, [`crate::items::loot::CANNOT_ADD`]) 1 (0x0074EC94), which only `OpenInventory` clears (with its bCanAddItems): so a
+/// container emptied before it is ever opened so is made not interactive (`HandleEmptiedContainer` 0x0074E710). The save does
+/// not keep it (`SaveToStruct` 0x0074D600 writes no +0x618), so a loaded placeable starts from it again. (InitFields also sets
+/// TrapDisarmable (+0x5F8), TrapDetectable (+0x62C), TrapOneShot (+0x630) and the bytes +0x610, +0x61C to 1, TrapType (+0x64C)
+/// to 0xFF, TrapCreator (+0x660) to -1, the byte +0x640 to 5 and the darkness state +0x6E4 to 1: nothing here reads those yet.
+/// LootableObjectId (+0x664) -1 is an absent "body_bag_of", the rooms (+0x6A8, +0x6AC) -1 none, the health (+0x66C), turn rate
+/// (+0x63C) and treasure (+0x6BC, +0x6C0) 0 an absent state. The constructor 0x00750CE0 adds only the attribute +0x444 true and
+/// +0x6D4 0, read against it 2026-11-06.)
 pub(crate) fn init_fields(state: &mut std::collections::HashMap<&'static str, i32>) {
     state.insert("auto_remove_key", 1);
     state.insert("pick_lock_level", 10);
+    state.insert(crate::items::loot::CANNOT_ADD, 1);
 }
 
 /// A placeable's saved body-bag flag (+0x600, `SetIsBodyBag` 0x0074BD70; SaveToStruct 0x0074D600 writes it as field 0x40D9, non-zero as 1).
@@ -1135,6 +1141,77 @@ mod rules {
         assert_eq!(face, Vec3::new(0.0, -1.0, 0.0));
         let (spot, face) = jump_point_of_placeable(&w, None, p).unwrap();
         assert_eq!((spot, face), (Vec3::ZERO, Vec3::ZERO));
+    }
+
+    /// `CCPlaceable::InitFields` (0x0074EA90, 0x0074EC82): a new placeable's AutoRemoveKey (+0x5E8) is 1.
+    #[test]
+    fn init_fields_0x0074ea90_auto_remove_key_is_1() {
+        let mut w = World::default();
+        let p = placeable(&mut w);
+        assert_eq!(w.get(p).unwrap().state.get("auto_remove_key"), Some(&1));
+    }
+
+    /// 0x0074ECC8: the lock level (+0x5E0) is 10; 0x0074ECD2: no key is required (+0x5E4 0).
+    #[test]
+    fn init_fields_0x0074ea90_pick_lock_is_10_and_no_key_required() {
+        let mut w = World::default();
+        let p = placeable(&mut w);
+        let o = w.get(p).unwrap();
+        assert_eq!(o.state.get("pick_lock_level"), Some(&10));
+        assert_eq!(o.state.get("key_required").copied().unwrap_or(0), 0);
+    }
+
+    /// 0x0074EC94: +0x618 (cannot be added to) is 1, so a container emptied before any OpenInventory is made not interactive
+    /// (`HandleEmptiedContainer` 0x0074E710).
+    #[test]
+    fn init_fields_0x0074ea90_a_new_container_cannot_be_added_to_so_emptying_ends_its_use() {
+        let mut w = World::default();
+        let p = placeable(&mut w);
+        assert_eq!(w.get(p).unwrap().state.get(crate::items::loot::CANNOT_ADD), Some(&1));
+        Functions::new(&mut w).emptied(p);
+        assert_eq!(w.get(p).unwrap().state.get("interactive"), Some(&0));
+    }
+
+    /// 0x0074ECFC: destroy-when-empty (+0x614) is 0, so an emptied ordinary container stays in the world.
+    #[test]
+    fn init_fields_0x0074ea90_an_emptied_container_is_not_destroyed() {
+        let mut w = World::default();
+        let p = placeable(&mut w);
+        assert_eq!(
+            w.get(p)
+                .unwrap()
+                .state
+                .get(crate::items::loot::DESTROY_WHEN_EMPTY)
+                .copied()
+                .unwrap_or(0),
+            0
+        );
+        Functions::new(&mut w).emptied(p);
+        assert!(w.get(p).is_some());
+    }
+
+    /// 0x0074EED0: LootableObjectId (+0x664) is -1: no body-bag creature is linked, so emptying touches no creature.
+    #[test]
+    fn init_fields_0x0074ea90_links_no_body_bag_creature() {
+        let mut w = World::default();
+        let p = placeable(&mut w);
+        let area = w.get(p).unwrap().area;
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        assert!(!w.get(p).unwrap().state.contains_key("body_bag_of"));
+        Functions::new(&mut w).emptied(p);
+        assert!(!w.get(c).unwrap().state.contains_key("interactive"));
+    }
+
+    /// 0x0074EEC4: health (+0x66C) 0; 0x0074EEF0: the transition byte (+0x6CC) clear; the placeable state 0.
+    #[test]
+    fn init_fields_0x0074ea90_health_transition_and_state_start_at_zero() {
+        let mut w = World::default();
+        let p = placeable(&mut w);
+        assert_eq!(w.health_of(p), 0);
+        let o = w.get(p).unwrap();
+        assert_eq!(o.state.get(PLACEABLE_TRANSITION).copied().unwrap_or(0), 0);
+        assert_eq!(o.state.get(PLACEABLE_STATE).copied().unwrap_or(0), 0);
+        assert!(is_usable_now(o));
     }
 
     /// A host whose placeable state rows offer Action0 = appearance / 100 + state and Action1 = appearance % 100.

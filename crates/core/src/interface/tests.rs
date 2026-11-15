@@ -2344,6 +2344,26 @@ fn open_inventory(world: &mut World, object: u32, player: u32, can_add: i32) {
     );
 }
 
+/// The constructor's +0x618 is 1 (`CCPlaceable::InitFields` 0x0074EA90, 0x0074EC94); OpenInventory with bCanAddItems clears
+/// it, so the container emptied after stays usable, while one opened read-only is made not interactive (0x0074E710).
+#[test]
+fn init_fields_0x0074ea90_cannot_add_is_cleared_only_by_open_inventory_with_can_add() {
+    let mut world = World::default();
+    let hero = world.hero();
+    let chest = world.add(ObjectType::Placeable, "chest", "", OBJECT_INVALID, Vec3::ZERO);
+    let flag = |w: &World, o: u32| w.get(o).unwrap().state.get(crate::items::loot::CANNOT_ADD).copied();
+    assert_eq!(flag(&world, chest), Some(1));
+    open_inventory(&mut world, chest, hero, 1);
+    assert_eq!(flag(&world, chest), Some(0));
+    crate::vm::functions::Functions::new(&mut world).emptied(chest);
+    assert!(!world.get(chest).unwrap().state.contains_key("interactive"));
+    let other = world.add(ObjectType::Placeable, "other", "", OBJECT_INVALID, Vec3::ZERO);
+    open_inventory(&mut world, other, hero, 0);
+    assert_eq!(flag(&world, other), Some(1));
+    crate::vm::functions::Functions::new(&mut world).emptied(other);
+    assert_eq!(world.get(other).unwrap().state.get("interactive"), Some(&0));
+}
+
 #[test]
 fn open_inventory_keeps_a_container_opened_by_a_creature_as_read() {
     let mut world = World::default();
