@@ -3425,7 +3425,9 @@ mod tests {
         assert_eq!(get_name(&mut w, unnamed), [text("")]);
     }
 
-    /// GetName (0x0066BBA0): an area answers its +0x158 alone; a name string held on the area is not read.
+    /// GetName (0x0066BBA0): an area takes the branch at 0x0066BC58, whose one `LocString::GetText` (0x0066BC5E) is of the
+    /// area's +0x158; the +0xD4 name attribute is the object branch's (0x0066BC26), so a name string held on an area changes
+    /// nothing of its answer.
     #[test]
     fn get_name_0x0066bba0_an_area_reads_no_name_string() {
         use crate::{Locals, area_rules};
