@@ -805,6 +805,15 @@ mod tests {
         assert_eq!(partner_is(invalid, 9, 1, invalid), 1);
     }
 
+    /// `GetHeroCreature` 0x0068CFA0: with no hero creature made yet (the party's hero id invalid), the hero fallback is no
+    /// creature (`GetCreatureById` 0x005D58C0 null), whether none is controlled or the controlled one owns the conversation.
+    #[test]
+    fn with_no_hero_the_hero_fallback_is_no_creature() {
+        let invalid = crate::OBJECT_INVALID;
+        assert_eq!(partner_is(invalid, 9, invalid, invalid), invalid);
+        assert_eq!(partner_is(9, 9, invalid, invalid), invalid);
+    }
+
     /// 0x0068DDD0 and 0x0068DC10: a lone empty reply is taken by itself; Skip takes a first reply that is empty.
     #[test]
     fn a_lone_empty_reply_is_the_one_taken_by_itself() {
