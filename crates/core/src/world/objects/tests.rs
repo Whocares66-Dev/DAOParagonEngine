@@ -4892,14 +4892,19 @@ fn an_empty_orientation_faces_minus_90() {
     );
 }
 
-/// Location(area, v, 0.0) is the script facing 0, south: the engine angle 180 kept. SetLocationFacing (0x0065B6F0) keeps
-/// the direction (-sin a, -cos a, 0), which GetFacingFromLocation (0x0065B630) reads back as the script facing given.
+/// Location(area, v, 0.0) is the script facing 0, south: the exe keeps no angle, only the vector `FromAngle(0)` with its y
+/// negated (0x0065ADBA), (-0, -1, 0); its engine angle is that vector's `ToAngle` (0x004EE570), the exe's degree factor
+/// making it a hair over 180. SetLocationFacing (0x0065B6F0) keeps the direction (-sin a, -cos a, 0), which
+/// GetFacingFromLocation (0x0065B630) reads back as the script facing given.
 #[test]
 fn a_location_keeps_the_engine_angle_of_a_script_facing() {
     let mut world = World::default();
     let area = area_with(&mut world);
     let got = run(&mut world, area, location(area, 1.0, 1.0, 0.0));
-    assert_eq!(location_of(&world, &got[0]).facing, 180.0);
+    let l = location_of(&world, &got[0]);
+    assert_eq!(l.vector(), Vec3::new(-0.0, -1.0, 0.0));
+    assert_eq!(l.facing, Vec3::new(-0.0, -1.0, 0.0).to_angle());
+    assert!((l.facing - 180.0).abs() < 1e-3, "{}", l.facing);
     let mut ops = vec![float(90.0)];
     ops.extend(location(area, 1.0, 1.0, 0.0));
     ops.push(Op::Action {
