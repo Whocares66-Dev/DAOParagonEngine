@@ -4143,6 +4143,51 @@ fn equipment_on_item_added_0x00797d10_an_item_without_ammo_makes_none() {
     assert_eq!(in_slot(f.world, c, SLOT_RANGEDAMMO, 0), None);
 }
 
+/// `Equipment::OnItemAdded` (0x00797D10) is the one ammunition step of every equipment add, a load's too (`make_ammo`
+/// after the restore): a restored shortbow has arrows made, and where the slot refuses them (a damaged DefaultResource
+/// template) bolts restored in RANGEDAMMO stay there, nothing taken off first (0x00797DD3..0x00797DF4).
+#[test]
+fn equipment_on_item_added_0x00797d10_a_loads_adds_run_the_same_ammunition_step() {
+    let worn = |w: &mut World, c: u32, slot: i32, item: u32| {
+        w.get_mut(c).unwrap().equipped.insert(slot, item);
+        w.get_mut(item).unwrap().item.as_mut().unwrap().owner = c;
+    };
+    let data = Tables::new();
+    let (mut w, c) = rigged(&data);
+    let bow = made(&mut w, 19);
+    worn(&mut w, c, SLOT_MAIN, bow);
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    make_ammo(&mut f, c);
+    let ammo = in_slot(f.world, c, SLOT_RANGEDAMMO, 0).expect("arrows made for the restored bow");
+    assert!(f.is_made(ammo));
+    assert_eq!(f.item(ammo).unwrap().base_item, 27);
+
+    let mut data = Tables::new();
+    data.strings
+        .insert((BITM_BASE, "defaultresource".into(), 27), "broken_arrows".into());
+    data.items.insert(
+        "broken_arrows".into(),
+        ItemTemplate {
+            base_item: 27,
+            stack: 1,
+            damaged: true,
+            ability: -1,
+            ..Default::default()
+        },
+    );
+    let (mut w, c) = rigged(&data);
+    let bolts = made(&mut w, 28);
+    let bow = made(&mut w, 19);
+    worn(&mut w, c, SLOT_MAIN, bow);
+    worn(&mut w, c, SLOT_RANGEDAMMO, bolts);
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    make_ammo(&mut f, c);
+    assert_eq!(in_slot(f.world, c, SLOT_RANGEDAMMO, 0), Some(bolts));
+    assert!(!f.world.backpack(c).contains(&bolts));
+}
+
 /// `SlotItemIteratorImpl::Key` (0x007F4E70): the key of a stored item is its own slot (the map entry's, 0x00764440, into
 /// +8 at 0x007F4E8B), so a switch puts each item of the new set back where it was stored: of two longswords, the one
 /// stored in the off hand comes back to the off hand, not into the main hand, the first slot it fits.

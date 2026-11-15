@@ -196,31 +196,37 @@ impl Functions<'_> {
         }
     }
 
-    /// The engine's ammunition step (`0x006A6810`, DAOLib dev/COMBAT.md "Where it is made"): where a weapon set's
-    /// main hand has a non-zero `Ammo` and the set's RANGEDAMMO is empty or holds another base item, an item of that
-    /// base item marked made (`0x006A0750`, item +0x5D0) is equipped there. Run on every add to the equipment of a
-    /// launcher (`Equipment` slot 21, 0x00797D10), after a real ammunition item is taken off, after a shot, and after
-    /// a load (made ammunition is never saved). Not run on a weapon set's switch: each set keeps its own. Another
-    /// base item's ammunition already there is taken off first (a real one goes to the pack, a made one is destroyed).
+    /// The ammunition of a load: made ammunition is never saved, and Paragon's restore puts a saved item in its slot
+    /// without the equipment's add, so the add's ammunition step ([`Self::equipment_on_item_added_ammunition`]) is run
+    /// here for each item the set holds, in the slots' order. Not run on a weapon set's switch: each set keeps its own.
     pub(crate) fn default_ammo(&mut self, creature: u32, set: i32) {
-        if self.world.inventory_flags & NO_AMMO != 0 {
-            return;
-        }
         let set = resolve_set(self.world, creature, set);
-        let Some(main) = in_slot(self.world, creature, SLOT_MAIN, set) else {
-            return;
-        };
-        let want = self.base_column(main, "Ammo").unwrap_or(0);
-        if want == 0 {
-            return;
-        }
-        if let Some(ammo) = in_slot(self.world, creature, SLOT_RANGEDAMMO, set) {
-            if self.item(ammo).is_some_and(|i| i.base_item == want) {
-                return;
+        for slot in WEAPON_SLOTS {
+            if let Some(item) = in_slot(self.world, creature, slot, set) {
+                self.equipment_on_item_added_ammunition(creature, item, set);
             }
-            self.displace(ammo);
         }
-        self.make_ammunition(want, main, creature, set);
+    }
+
+    /// The end of `Equipment::OnItemAdded` (0x00797D10), run for every item added to a creature's equipment, in the
+    /// active set or a stowed one: the added item's bitm_base `Ammo` (0xE6203B7E, 0x00797DA1) is asked, and where it is
+    /// not 0 and the set's RANGEDAMMO is empty or holds another base item (`GetItemAt` 0x00761260 at 0x00797DD3, the
+    /// compare at 0x00797DE7), `MakeAmmunition(ammo, item, set)` (0x006A0750, CALL at 0x00797DF4) runs. The launcher is
+    /// the item just added, whatever the main hand holds. Nothing is taken off first: the made ammunition's own equip
+    /// moves whatever was there out, so ammunition the slot refuses leaves the old item in place.
+    ///
+    /// Not ported: the equipment with no owning creature (0x00797D1C: Paragon's equipment is the creature's own maps);
+    /// the on-equip skipped for an add that merged onto a stack (0x00797D4A: [`Self::equip_move`] never merges, it
+    /// displaces); the dirty byte (0x00797DFB: the exe's bookkeeping, no rule reads it).
+    fn equipment_on_item_added_ammunition(&mut self, creature: u32, item: u32, set: i32) {
+        let ammo = self.base_column(item, "Ammo").unwrap_or(0);
+        if ammo != 0
+            && in_slot(self.world, creature, SLOT_RANGEDAMMO, set)
+                .and_then(|a| self.item(a))
+                .is_none_or(|a| a.base_item != ammo)
+        {
+            self.make_ammunition(ammo, item, creature, set);
+        }
     }
 
     /// `CCCreature::MakeAmmunition(ammo base item, launcher, set)` (0x006A0750): nothing under the global flag 0x200
@@ -311,7 +317,7 @@ impl Functions<'_> {
         // holder's `ItemLocation::Remove` (0x007619E0) splits one off a larger stack, or one off an infinite stack (+0x650)
         // leaving it whole, else takes the whole item, as `remove_item` does.
         self.remove_item(ammo, 1);
-        // The launcher in the main hand and its `Ammo` column (`0xe6203b7e`), as `default_ammo` reads them, only where the
+        // The launcher in the main hand and its `Ammo` column (`0xe6203b7e`), only where the
         // slot is empty after the removal (`JNZ` 0x006A6821 leaves a stack with ammunition left alone) and displacing none.
         if in_slot(self.world, creature, SLOT_RANGEDAMMO, set).is_none()
             && let Some(main) = in_slot(self.world, creature, SLOT_MAIN, set)
@@ -958,19 +964,8 @@ impl Functions<'_> {
             self.add_stats(creature, item);
             self.equip_event(EVENT_EQUIP, creature, item, slot);
         }
-        // `Equipment::OnItemAdded` (0x00797D10) ends by asking the added item's bitm_base `Ammo` (0xE6203B7E, 0x00797DA1).
-        // If it is not 0 and the set's RANGEDAMMO is empty or holds another base item (`GetItemAt` 0x00761260 at
-        // 0x00797DD3), `MakeAmmunition(ammo, item, set)` (0x006A0750, CALL at 0x00797DF4) runs. The launcher is the item
-        // just added, whatever the main hand holds. Nothing is taken off first: the made ammunition's own equip moves
-        // whatever was there out, so ammunition the slot refuses leaves the old item in place.
-        let ammo = self.base_column(item, "Ammo").unwrap_or(0);
-        if ammo != 0
-            && in_slot(self.world, creature, SLOT_RANGEDAMMO, set)
-                .and_then(|a| self.item(a))
-                .is_none_or(|a| a.base_item != ammo)
-        {
-            self.make_ammunition(ammo, item, creature, set);
-        }
+        // The end of `Equipment::OnItemAdded` (0x00797D7E), for the active set and a stowed one alike.
+        self.equipment_on_item_added_ammunition(creature, item, set);
         Some(slot)
     }
 
@@ -1033,8 +1028,7 @@ impl Functions<'_> {
         })
     }
 
-    /// An item the move into a slot puts out (`ItemLocation::MoveItemTo`'s displaced list, 0x006BCA5D, and the default
-    /// ammunition's own clear): out of its slot into its wearer's backpack, its stats off and UNEQUIP at once; made
+    /// An item the move into a slot puts out (`ItemLocation::MoveItemTo`'s displaced list, 0x006BCA5D): out of its slot into its wearer's backpack, its stats off and UNEQUIP at once; made
     /// ammunition is destroyed. Not `CCCreature::Unequip`: no ammunition made, no tutorial event.
     fn displace(&mut self, item: u32) {
         if self.is_made(item) {

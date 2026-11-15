@@ -699,7 +699,7 @@ pub fn move_lone_off_hands(f: &mut Functions<'_>) {
 }
 
 /// Ammunition made again for a creature's weapon sets where a load restored its equipment (made ammunition is never
-/// saved): the step of every add to the equipment, for each set.
+/// saved): the ammunition step of every add to the equipment (`Equipment::OnItemAdded` 0x00797D10), for each set's items.
 pub fn make_ammo(f: &mut Functions<'_>, creature: u32) {
     for set in 0..2 {
         f.default_ammo(creature, set);
