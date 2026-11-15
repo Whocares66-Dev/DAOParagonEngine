@@ -593,3 +593,37 @@ fn script_requests(
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn queued(sounds: &InterfaceSounds) -> Vec<InterfaceSound> {
+        sounds.0.lock().unwrap().clone()
+    }
+
+    /// `GUI::GUIManager::PlaySound` 0x00522BF0 calls the backend's PlaySound (0x005BC7F0) on each call, and that makes a
+    /// new instance each time (0x005BC83A): two calls of the same path are two plays, neither taking the other's place.
+    #[test]
+    fn play_sound_0x00522bf0_plays_a_new_instance_each_call() {
+        let sounds = InterfaceSounds::default();
+        sounds.event("gui/click");
+        sounds.event("gui/click");
+        assert_eq!(
+            queued(&sounds),
+            vec![
+                InterfaceSound::Event("gui/click".to_owned()),
+                InterfaceSound::Event("gui/click".to_owned()),
+            ]
+        );
+    }
+
+    /// The position, flag and settings are 0 (0x00522BF4 to 0x00522BF8): the path, exactly as given, is all that is
+    /// handed on; no place for it, and no row or column read from it.
+    #[test]
+    fn play_sound_0x00522bf0_hands_on_only_the_path_as_given() {
+        let sounds = InterfaceSounds::default();
+        sounds.event(" 43 Click ");
+        assert_eq!(queued(&sounds), vec![InterfaceSound::Event(" 43 Click ".to_owned())]);
+    }
+}
