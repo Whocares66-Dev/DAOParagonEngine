@@ -592,8 +592,13 @@ pub fn model_top_height(table: Option<f32>, corner_z: Option<[f32; 8]>, z: f32) 
 /// 0x0074DE48) of +y onto the placeable's orientation vector (+0x130) as it is, in 3-D (`Quaternion::RotateVector` 0x004CB6D0), and
 /// moved to the placeable's place, then tested as a polygon in x and y (`Geometry::PointInPolygon2D`). So a placeable faced along
 /// a never-set (0, 0, 0) vector is turned as one faced along +x (FromTo's [`Vec3::normalized_or_x_axis`]), and a tilted one's patch
-/// is narrowed by the tilt. The corners' height is the patch's cell height (`Grid::CellHeight` 0x00A492D0), 0 for a patch with
-/// no heights, as the placeables' `.pwk` patches are read ([`crate::movement::walkgrid::WalkPatch`] holds none).
+/// is narrowed by the tilt.
+///
+/// Left: the corners' height. `CellPosition` gives each corner its cell's height (`Grid::CellHeight` 0x00A492D0 at 0x00A49BC9), 0
+/// for a grid with no heights (0x00A492DD); the exe reads a patch with the area grid's own loader (`CCPlaceable::LoadWalkPatches`
+/// 0x007500E0 -> `AreaGridEntry::AreaGridEntry` 0x00A48D90), so a `.pwk` that held heights would give them. The corners are
+/// taken at 0 here: the host's reader hands over no heights ([`crate::movement::walkgrid::WalkPatch`] holds none), and a
+/// height reaches x and y only through a tilted orientation, a turn about z leaving them as they are.
 pub fn patch_covers(corners: &[Vec2; 4], cell: f32, orientation: Vec3, at: Vec2, point: Vec2) -> bool {
     let h = cell * 0.5;
     let grow = [[-h, -h], [h, -h], [h, h], [-h, h]];
@@ -1327,6 +1332,10 @@ mod rules {
         assert!(
             covers_at(&w, row, FAR_END + Vec2::new(0.4, 0.0)),
             "inside the half-cell margin"
+        );
+        assert!(
+            !covers_at(&w, row, FAR_END + Vec2::new(0.6, 0.0)),
+            "past the half-cell margin"
         );
         assert!(!covers_at(&w, row, Vec2::new(5.25, 8.25)));
         assert!(!covers_at(&w, row, Vec2::new(-4.0, 0.25)), "back past the base");
