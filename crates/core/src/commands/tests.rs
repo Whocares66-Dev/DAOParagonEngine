@@ -8716,3 +8716,88 @@ fn command_use_ability_0x006701b0_sets_object_1_invalid() {
     let read = call(&mut w, c, crate::vm::commands::GET_COMMAND_OBJECT, &[set, I(1)]);
     assert_eq!(read, [O(OBJECT_INVALID)]);
 }
+
+/// RegisterEventListener(oTarget, oListener, nEventType) run by a script for `caller`.
+fn register_listener(w: &mut World, caller: u32, target: u32, listener: u32, kind: i32) {
+    let got = call(
+        w,
+        caller,
+        crate::vm::commands::REGISTER_EVENT_LISTENER,
+        &[O(target), O(listener), I(kind)],
+    );
+    assert!(got.is_empty(), "{got:?}");
+}
+
+/// UnregisterEventListener(oTarget, oListener, nEventType) run by a script for `caller`.
+fn unregister_listener(w: &mut World, caller: u32, target: u32, listener: u32, kind: i32) {
+    let got = call(
+        w,
+        caller,
+        crate::vm::commands::UNREGISTER_EVENT_LISTENER,
+        &[O(target), O(listener), I(kind)],
+    );
+    assert!(got.is_empty(), "{got:?}");
+}
+
+/// An area and three creatures in it.
+fn area_and_listeners(w: &mut World) -> (u32, [u32; 3]) {
+    let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+    let l = [0, 1, 2].map(|i| w.add(ObjectType::Creature, &format!("l{i}"), "l", area, Vec3::ZERO));
+    (area, l)
+}
+
+/// CCArea::UnregisterEventListener (0x0067FAF0): every copy of the listener is taken off the area's record of the type
+/// (`Core::VectorRemoveValue` 0x004E9640 at 0x0067FB0E, `std::remove` then `erase`), one registered twice included, and
+/// the others keep the order they were registered in.
+#[test]
+fn ccarea_unregister_event_listener_0x0067faf0_removes_every_copy_keeping_the_order() {
+    let mut w = World::default();
+    let (area, [a, b, c]) = area_and_listeners(&mut w);
+    for l in [a, b, a, c, b] {
+        register_listener(&mut w, a, area, l, 5);
+    }
+    assert_eq!(w.listeners_of(area, 5), [a, b, a, c, b]);
+    unregister_listener(&mut w, a, area, a, 5);
+    assert_eq!(w.listeners_of(area, 5), [b, c, b]);
+    unregister_listener(&mut w, a, area, b, 5);
+    assert_eq!(w.listeners_of(area, 5), [c]);
+    unregister_listener(&mut w, a, area, c, 5);
+    assert!(w.listeners_of(area, 5).is_empty());
+    // An emptied record is reused by the next registration, appended as before.
+    register_listener(&mut w, a, area, b, 5);
+    register_listener(&mut w, a, area, a, 5);
+    assert_eq!(w.listeners_of(area, 5), [b, a]);
+}
+
+/// CCArea::UnregisterEventListener (0x0067FAF0): an area with no record of the type (`FindEventListenerEntry`
+/// 0x0067C010 null, `JZ` at 0x0067FAFC), or whose record does not hold the listener, is left as it was; the script
+/// goes on and nothing is pushed.
+#[test]
+fn ccarea_unregister_event_listener_0x0067faf0_changes_nothing_without_record_or_listener() {
+    let mut w = World::default();
+    let (area, [a, b, c]) = area_and_listeners(&mut w);
+    unregister_listener(&mut w, a, area, a, 5);
+    assert!(w.listeners_of(area, 5).is_empty());
+    register_listener(&mut w, a, area, a, 5);
+    register_listener(&mut w, a, area, b, 5);
+    unregister_listener(&mut w, a, area, c, 5);
+    unregister_listener(&mut w, a, area, OBJECT_INVALID, 5);
+    assert_eq!(w.listeners_of(area, 5), [a, b]);
+}
+
+/// CCArea::UnregisterEventListener (0x0067FAF0): only the record of the given type on this area is changed: the
+/// listener's registrations for another type of the area, and for the same type on another area, stay.
+#[test]
+fn ccarea_unregister_event_listener_0x0067faf0_touches_only_its_type_on_its_area() {
+    let mut w = World::default();
+    let (area, [a, b, _]) = area_and_listeners(&mut w);
+    let other = w.add(ObjectType::Area, "o", "o", w.module(), Vec3::ZERO);
+    register_listener(&mut w, a, area, a, 5);
+    register_listener(&mut w, a, area, a, 6);
+    register_listener(&mut w, a, area, b, 6);
+    register_listener(&mut w, a, other, a, 5);
+    unregister_listener(&mut w, a, area, a, 5);
+    assert!(w.listeners_of(area, 5).is_empty());
+    assert_eq!(w.listeners_of(area, 6), [a, b]);
+    assert_eq!(w.listeners_of(other, 5), [a]);
+}
