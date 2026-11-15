@@ -1005,13 +1005,14 @@ mod tests {
 
         /// A journal whose codex has the group of [`CODEX`] (and of [`PLOT_GROUP_TYPE`] where `group_codex`).
         fn journal(group_codex: bool) -> Journal {
-            let mut j = Journal::default();
-            j.codex = if group_codex {
-                Codex::with_groups([CODEX, PLOT_GROUP_TYPE])
-            } else {
-                Codex::with_groups([CODEX])
-            };
-            j
+            Journal {
+                codex: if group_codex {
+                    Codex::with_groups([CODEX, PLOT_GROUP_TYPE])
+                } else {
+                    Codex::with_groups([CODEX])
+                },
+                ..Journal::default()
+            }
         }
 
         fn groups(j: &Journal) -> Vec<(&str, u32)> {
