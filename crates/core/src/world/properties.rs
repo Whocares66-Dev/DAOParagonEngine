@@ -510,7 +510,22 @@ pub(crate) fn get(rows: &Rows, o: &Object, property: i32, kind: i32) -> f32 {
         CURRENT if r.kind == Kind::Depletable => stored(CURRENT).unwrap_or_else(|| default(&r)),
         // CreatureProperty::GetCurrent (0x00795940, slot 0x24 called at 0x00643879): a simple, attribute or derived one.
         CURRENT => NON_DEPLETABLE_CURRENT,
-        _ => (base + modifier + engine_share(rows, o, r.link)).clamp(r.min, r.max),
+        // `CreaturePropertySimple::GetTotal` (0x0079C6D0, `DerivedFunctionality::Evaluate` 0x0079C5B0 plus the base +0x4C)
+        // and the attribute's (0x0079C760, its modifier too), each through `Math::Clamp` with the Max +0x34 and Min +0x2C.
+        _ => math_clamp(base + modifier + engine_share(rows, o, r.link), r.max, r.min),
+    }
+}
+
+/// `Math::Clamp` (0x0079C2D0): the value raised to the minimum where it is not above it (0x0079C2DF), then the maximum
+/// where that is not below it (0x0079C300, taken for an unordered compare too), else the value, or the minimum where the
+/// value is not above it (0x0079C30B). So limits the wrong way round answer the maximum, and a NaN value answers the
+/// minimum (or the maximum, where that is not above the minimum).
+fn math_clamp(value: f32, maximum: f32, minimum: f32) -> f32 {
+    let raised = if minimum < value { value } else { minimum };
+    if maximum > raised {
+        if value > minimum { value } else { minimum }
+    } else {
+        maximum
     }
 }
 
@@ -535,7 +550,8 @@ pub(crate) fn party_get(rows: &Rows, shared: &HashMap<(i32, i32), f32>, property
         BASE => base,
         MODIFIER => 0.0,
         CURRENT => NON_DEPLETABLE_CURRENT,
-        _ => base.clamp(r.min, r.max),
+        // `CreaturePropertySimple::GetTotal` (0x0079C6D0): the base through `Math::Clamp`.
+        _ => math_clamp(base, r.max, r.min),
     }
 }
 
@@ -1732,6 +1748,104 @@ mod tests {
         assert_eq!(property_current(&w, c, health), 50.0);
         Functions::new(&mut w).update_property(c, health, CURRENT, -10.0);
         assert_eq!(property_current(&w, c, health), 40.0);
+    }
+
+    /// Fixture: rows() with a simple property `SIMPLE_TOTAL` of the given limits and engine link, read into a world, and a
+    /// creature of it.
+    fn simple_total_world(min: f32, max: f32, link: i32) -> (World, u32) {
+        let mut rows = rows();
+        rows.insert(
+            SIMPLE_TOTAL,
+            Row {
+                kind: Kind::Simple,
+                min,
+                max,
+                link,
+                regen: 0,
+                regen_combat: 0,
+            },
+        );
+        let mut w = World::default();
+        let c = creature(&mut w);
+        w.property_rows = Some(Arc::new(rows));
+        (w, c)
+    }
+
+    /// Fixture: the simple property of `simple_total_world`.
+    const SIMPLE_TOTAL: i32 = 50;
+
+    /// `CreaturePropertySimple::GetTotal` (0x0079C6D0): `DerivedFunctionality::Evaluate` (0x0079C5B0, the engine link's
+    /// formula) plus the base (FADD +0x4C at 0x0079C6FE), no modifier: link 6 (`Formula_Health` 0x0079CEA0) gives CON 14's
+    /// (14 - 10) * 5 = 20, so base 5 totals 25 whatever modifier is stored.
+    #[test]
+    fn get_total_0x0079c6d0_adds_the_engine_links_share_to_the_base_alone() {
+        let (mut w, c) = simple_total_world(0.0, 1000.0, 6);
+        restore_property(&mut w, c, 6, 14.0, 0.0, None);
+        restore_property(&mut w, c, SIMPLE_TOTAL, 5.0, 10.0, None);
+        assert_eq!(property_total(&w, c, SIMPLE_TOTAL), 25.0);
+    }
+
+    /// `CreaturePropertySimple::GetTotal` (0x0079C6D0) through `Math::Clamp` (0x0079C2D0, CALL at 0x0079C70D) with the Max
+    /// (+0x34) and the Min (+0x2C): a sum between them as it is, past either the limit.
+    #[test]
+    fn get_total_0x0079c6d0_holds_the_sum_within_min_and_max() {
+        let (mut w, c) = simple_total_world(2.0, 9.0, 0);
+        let total = |w: &mut World, base| {
+            restore_property(w, c, SIMPLE_TOTAL, base, 0.0, None);
+            property_total(w, c, SIMPLE_TOTAL)
+        };
+        assert_eq!(total(&mut w, 5.0), 5.0);
+        assert_eq!(total(&mut w, 9.0), 9.0);
+        assert_eq!(total(&mut w, 50.0), 9.0);
+        assert_eq!(total(&mut w, 2.0), 2.0);
+        assert_eq!(total(&mut w, -50.0), 2.0);
+    }
+
+    /// `Math::Clamp` (0x0079C2D0) with the Min above the Max answers the Max whatever the value: the value raised to the
+    /// Min (0x0079C2DF) is never below the Max (0x0079C300).
+    #[test]
+    fn get_total_0x0079c6d0_answers_the_max_for_limits_the_wrong_way_round() {
+        let (mut w, c) = simple_total_world(10.0, 5.0, 0);
+        for base in [0.0, 7.0, 20.0] {
+            restore_property(&mut w, c, SIMPLE_TOTAL, base, 0.0, None);
+            assert_eq!(property_total(&w, c, SIMPLE_TOTAL), 5.0, "base {base}");
+        }
+    }
+
+    /// `Math::Clamp` (0x0079C2D0) on a NaN: the unordered compare with the Min takes the Min (JP at 0x0079C2DF), which is
+    /// below the Max, and the value not above the Min answers it (0x0079C30B).
+    #[test]
+    fn get_total_0x0079c6d0_answers_the_min_for_a_nan_sum() {
+        let (mut w, c) = simple_total_world(2.0, 9.0, 0);
+        restore_property(&mut w, c, SIMPLE_TOTAL, f32::NAN, 0.0, None);
+        assert_eq!(property_total(&w, c, SIMPLE_TOTAL), 2.0);
+    }
+
+    /// `CreaturePropertySimple::GetTotal` (0x0079C6D0) on a party-wide simple property (`s_partyProperties`, ids 2000 up):
+    /// its base through the same clamp.
+    #[test]
+    fn get_total_0x0079c6d0_clamps_a_party_wide_base() {
+        let mut rows = rows();
+        let party = PARTY_FIRST + 1;
+        rows.insert(
+            party,
+            Row {
+                kind: Kind::Simple,
+                min: 2.0,
+                max: 9.0,
+                link: 0,
+                regen: 0,
+                regen_combat: 0,
+            },
+        );
+        let mut w = World::default();
+        let c = creature(&mut w);
+        w.property_rows = Some(Arc::new(rows));
+        w.party_rows_loaded = true;
+        for (base, total) in [(5.0, 5.0), (50.0, 9.0), (-50.0, 2.0)] {
+            restore_party_property(&mut w, 1, base);
+            assert_eq!(property_total(&w, c, party), total, "base {base}");
+        }
     }
 
     /// `CreatureProperties::SetCurrent` (0x0066C960): an own depletable id the set holds has its current set through its slot
