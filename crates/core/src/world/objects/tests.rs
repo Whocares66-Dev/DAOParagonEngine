@@ -4637,6 +4637,70 @@ mod pooled_creature {
             "the end of the list"
         );
     }
+
+    /// `CCCreature::ResetPooledCreature` (0x006AB900, 0x006AB911): a creature with no pool reference (+0xB60 null) is left
+    /// as it is: its team, its health and no idle play.
+    #[test]
+    fn reset_pooled_creature_0x006ab911_leaves_a_creature_with_no_pool_reference() {
+        let (mut w, area, _) = pooled_world();
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        {
+            let x = w.get_mut(c).unwrap();
+            x.state.insert("team", 7);
+            x.state.insert("team_original", 2);
+        }
+        let mut f = Functions::new(&mut w);
+        f.reset_pooled_creature(c);
+        assert_eq!(f.world.get(c).unwrap().state["team"], 7);
+        assert!(!f.world.idle_plays.contains(&c));
+    }
+
+    /// `CCCreature::ResetPooledCreature` (0x006AB900, 0x006AB91E): a pooled creature still available (not taken) is left as
+    /// it is.
+    #[test]
+    fn reset_pooled_creature_0x006ab91e_leaves_an_available_creature() {
+        let (mut w, _, id) = pooled_world();
+        {
+            let x = w.get_mut(id).unwrap();
+            x.state.insert("team", 7);
+            x.state.insert("team_original", 2);
+        }
+        let mut f = Functions::new(&mut w);
+        f.reset_pooled_creature(id);
+        assert_eq!(f.world.get(id).unwrap().state["team"], 7);
+        assert!(!f.world.idle_plays.contains(&id));
+    }
+
+    /// `CCCreature::ResetPooledCreature` (0x006AB900, 0x006AB9AD to 0x006AB9D5): a taken creature's property 8 is set to
+    /// its total, as its health is.
+    #[test]
+    fn reset_pooled_creature_0x006ab9d5_sets_property_8_to_its_total() {
+        use crate::world::properties::{CURRENT, TOTAL};
+        let (mut w, _, id) = pooled_world();
+        w.get_mut(id).unwrap().properties.insert((8, TOTAL), 12.0);
+        w.set_pool_available(id, false);
+        let mut f = Functions::new(&mut w);
+        f.reset_pooled_creature(id);
+        assert_eq!(f.property(id, 8, CURRENT), Some(12.0));
+    }
+
+    /// `CCCreature::ResetPooledCreature` (0x006AB900, 0x006AB9EA): a taken creature in no area keeps its current team (the
+    /// copy of the original is inside the area's branch), and the idle play is still run (0x006ABA30).
+    #[test]
+    fn reset_pooled_creature_0x006ab9ea_keeps_the_team_of_a_creature_in_no_area() {
+        let (mut w, _, id) = pooled_world();
+        {
+            let x = w.get_mut(id).unwrap();
+            x.area = crate::OBJECT_INVALID;
+            x.state.insert("team", 7);
+            x.state.insert("team_original", 2);
+        }
+        w.set_pool_available(id, false);
+        let mut f = Functions::new(&mut w);
+        f.reset_pooled_creature(id);
+        assert_eq!(f.world.get(id).unwrap().state["team"], 7);
+        assert!(f.world.idle_plays.contains(&id));
+    }
 }
 
 /// `CCArea::CreatePoolCreatures` (0x00687570) walks the area's `StringMap` (`stdext::hash_map`, MSVC 8: its constructor 0x00849EA0 starts

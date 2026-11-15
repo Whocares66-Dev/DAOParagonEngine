@@ -237,8 +237,10 @@ impl Functions<'_> {
         // original is its current team, so the copy is then no change) and puts it back at the end of that team's list
         // (AddObjectToTeam), as `SetTeamId` renews the join's number.
         let in_area = self.world.get(id).is_some_and(|o| self.world.get(o.area).is_some());
+        // With no area (slot 0xA0 null, `JZ 0x006ABA10` at 0x006AB9EA) the team is left as it is: the copy of the original
+        // into the current team is made inside the area's branch.
         let team_seq = in_area.then(|| self.world.next_team_seq());
-        if let Some(o) = self.world.get_mut(id) {
+        if let Some(o) = self.world.get_mut(id).filter(|_| in_area) {
             if let Some(&original) = o.state.get("team_original") {
                 o.state.insert("team", original);
             }
