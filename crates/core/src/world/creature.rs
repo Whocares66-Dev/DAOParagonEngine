@@ -1570,8 +1570,9 @@ pub fn holder_emits(world: &crate::world::World, holder: Option<u32>) -> bool {
 /// only setting or clearing flags; it stores no wake-up value, so nothing but a creature answers turned on (the other kinds'
 /// slot is `CCObject::SetShownInRoom` itself, which stores none either). Not ported: the apply of a placeable's byte to its
 /// model and effects. The exe makes that byte again every update from the placeable's rooms
-/// (`CCPlaceable::UpdateRoomVisibility` 0x0074D8C0, its calls of this slot at 0x0074D9F7 and 0x0074DA10), which Paragon does
-/// not port, so the byte kept here is only what a cut last wrote and [`holder_emits`] and [`shown_in_its_room`] do not read it.
+/// (`CCPlaceable::UpdateRoomVisibility` 0x0074D8C0, its calls of this slot at 0x0074D9F7 and 0x0074DA10), which Paragon
+/// lacks, so the byte kept here is only what a cut last wrote; [`holder_emits`] and [`shown_in_its_room`] answer for a
+/// placeable without it (its effects emit always, its model is drawn by its rooms).
 pub fn set_shown_in_room(world: &mut crate::world::World, creature: u32, shown: bool) -> bool {
     match world.get_mut(creature) {
         Some(o) if o.shown_in_room != shown => {
