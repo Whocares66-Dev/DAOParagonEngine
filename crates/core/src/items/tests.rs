@@ -5295,6 +5295,78 @@ fn get_weapon_combat_rating_0x006a8680_a_base_item_without_the_cell_answers_0() 
     assert_eq!(combat_rating(&mut w, &data, c, 1), [F(0.0)]);
 }
 
+/// The test tables with bitm_base's BaseDamage of the longsword (base 2) and of the kite shield (base 6) set as given;
+/// `None` leaves that base item without the cell.
+fn damaging(sword: Option<i32>, shield: Option<i32>) -> Tables {
+    let mut data = Tables::new();
+    for (base, damage) in [(2, sword), (6, shield)] {
+        let key = (BITM_BASE, "basedamage".to_string(), base);
+        match damage {
+            Some(v) => _ = data.ints.insert(key, v),
+            None => _ = data.ints.remove(&key),
+        }
+    }
+    data
+}
+
+/// `CCCreature::GetWeaponBaseDamage` (0x006A86F0): hand 1 (CMP at 0x006A870A) answers the main hand's weapon, equipment
+/// slot 0 (`GetHandItems` 0x006A2B4E), not the off hand's.
+#[test]
+fn get_weapon_base_damage_0x006a86f0_hand_1_answers_the_main_hands_weapon() {
+    let data = damaging(Some(9), Some(3));
+    let (mut w, c, _) = sword_and_shield(&data);
+    assert_eq!(hand_base_damage(&mut w, &data, c, 1), [I(9)]);
+}
+
+/// `CCCreature::GetWeaponBaseDamage` (0x006A86F0): any hand but 1 (`JNZ` at 0x006A870F) answers the off hand's weapon,
+/// equipment slot 1 (0x006A2B65), never the main hand's.
+#[test]
+fn get_weapon_base_damage_0x006a86f0_any_other_hand_answers_the_off_hands_weapon() {
+    let data = damaging(Some(9), Some(3));
+    let (mut w, c, _) = sword_and_shield(&data);
+    for hand in [0, 2, -1, 100] {
+        assert_eq!(hand_base_damage(&mut w, &data, c, hand), [I(3)], "hand {hand}");
+    }
+}
+
+/// `CCCreature::GetWeaponBaseDamage` (0x006A86F0): the answer is bitm_base's BaseDamage int (table 6, hash 0x3F1A84F6) at the
+/// weapon's base item as the table holds it (0x006A872C-0x006A8759), an int: a new material, whose rules raise the
+/// item's damage stat (material 2's Damage 1.1), leaves it as it was.
+#[test]
+fn get_weapon_base_damage_0x006a86f0_answers_the_base_items_cell_as_is() {
+    let data = damaging(Some(11), None);
+    let (mut w, c, sword) = with_sword(&data);
+    equip_into(&mut w, &data, c, sword, SLOT_MAIN, -1);
+    assert_eq!(hand_base_damage(&mut w, &data, c, 1), [I(11)]);
+    call(&mut w, &data, c, SET_ITEM_MATERIAL_TYPE, &[O(sword), I(2)]);
+    assert_eq!(hand_base_damage(&mut w, &data, c, 1), [I(11)]);
+}
+
+/// `CCCreature::GetWeaponBaseDamage` (0x006A86F0): an empty hand has no item (`TEST EAX, EAX` at 0x006A8728) and answers
+/// the 0 the function starts with (0x006A86FD), for hand 1 and the others alike.
+#[test]
+fn get_weapon_base_damage_0x006a86f0_an_empty_hand_answers_0() {
+    let data = damaging(Some(9), Some(3));
+    let (mut w, c, _) = with_sword(&data);
+    for hand in [1, 0, 2, -1] {
+        assert_eq!(hand_base_damage(&mut w, &data, c, hand), [I(0)], "hand {hand}");
+    }
+}
+
+/// `CCCreature::GetWeaponBaseDamage` (0x006A86F0): a weapon whose base item has no BaseDamage cell fails `GetInt`
+/// (0x00A2CCC0, `TEST AL, AL` at 0x006A874D) and answers 0 (0x006A8751): the shield in the off hand, and the sword once its
+/// cell is gone.
+#[test]
+fn get_weapon_base_damage_0x006a86f0_a_base_item_without_the_cell_answers_0() {
+    let data = damaging(Some(9), None);
+    let (mut w, c, _) = sword_and_shield(&data);
+    assert_eq!(hand_base_damage(&mut w, &data, c, 0), [I(0)]);
+    assert_eq!(hand_base_damage(&mut w, &data, c, 1), [I(9)]);
+    let data = damaging(None, None);
+    let (mut w, c, _) = sword_and_shield(&data);
+    assert_eq!(hand_base_damage(&mut w, &data, c, 1), [I(0)]);
+}
+
 /// One of `template`, tagged `tag`, into `c`'s backpack (CreateItemOnObject).
 fn tagged(w: &mut World, data: &Tables, c: u32, template: &str, tag: &str) -> u32 {
     let v = call(
