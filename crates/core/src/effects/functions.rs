@@ -876,6 +876,136 @@ pub(crate) fn arity(command: u16) -> Option<u8> {
 #[cfg(test)]
 mod tests {
 
+    /// `ScriptCommand::SETPROJECTILEIMPACTEVENT` (0x00661E50): SetProjectileImpactEvent.
+    mod set_projectile_impact_event {
+        use crate::Value::{Int as I, Object as O};
+        use crate::math::Vec3;
+        use crate::script_commands::SET_PROJECTILE_IMPACT_EVENT;
+        use crate::test_support::{call, world};
+        use crate::vm::events::EventData;
+        use crate::vm::functions::Functions;
+        use crate::vm::machine::{Machine, Op, Script};
+        use crate::{OBJECT_INVALID, ObjectType, Value, World};
+        use std::sync::Arc;
+
+        fn projectile(w: &mut World, area: u32) -> u32 {
+            Functions::new(w).add_projectile(1, area, Vec3::ZERO, |_| {})
+        }
+
+        fn event(w: &mut World, e: EventData) -> Value {
+            Functions::new(w).event_value(e)
+        }
+
+        fn sample(kind: i32) -> EventData {
+            let mut e = EventData::new(kind);
+            e.creator = 11;
+            e.target = 12;
+            e.ints = vec![1, 2];
+            e.floats = vec![0.5];
+            e.objects = vec![13];
+            e.strings = vec!["s".into()];
+            e
+        }
+
+        fn impact(w: &World, p: u32) -> Option<EventData> {
+            w.get(p)
+                .and_then(|o| o.projectile.as_ref())
+                .and_then(|p| p.impact.clone())
+        }
+
+        /// 0x00661E87 then 0x00661EBD: the object, then the event; nothing pushed (0x00661F2B).
+        #[test]
+        fn setprojectileimpactevent_0x00661e50_pops_object_then_event_and_pushes_nothing() {
+            let (mut w, area) = world();
+            let p = projectile(&mut w, area);
+            let e = event(&mut w, sample(1066));
+            let hero = w.hero();
+            assert!(call(&mut w, hero, SET_PROJECTILE_IMPACT_EVENT, &[O(p), e]).is_empty());
+            assert_eq!(impact(&w, p).map(|e| e.kind), Some(1066));
+        }
+
+        /// CScriptEvent_copy (0x0069CB10) stored at +0x4F4 (0x00661F15): the event whole, its type, creator, target and
+        /// arguments.
+        #[test]
+        fn setprojectileimpactevent_0x00661e50_keeps_a_copy_of_the_event_on_the_projectile() {
+            let (mut w, area) = world();
+            let p = projectile(&mut w, area);
+            let e = event(&mut w, sample(1066));
+            let hero = w.hero();
+            call(&mut w, hero, SET_PROJECTILE_IMPACT_EVENT, &[O(p), e]);
+            assert_eq!(impact(&w, p), Some(sample(1066)));
+        }
+
+        /// 0x00661F15 overwrites +0x4F4: a second call's event in the first's place.
+        #[test]
+        fn setprojectileimpactevent_0x00661e50_a_second_call_replaces_the_first() {
+            let (mut w, area) = world();
+            let p = projectile(&mut w, area);
+            let hero = w.hero();
+            let first = event(&mut w, sample(1066));
+            call(&mut w, hero, SET_PROJECTILE_IMPACT_EVENT, &[O(p), first]);
+            let second = event(&mut w, sample(1067));
+            call(&mut w, hero, SET_PROJECTILE_IMPACT_EVENT, &[O(p), second]);
+            assert_eq!(impact(&w, p), Some(sample(1067)));
+        }
+
+        /// GetProjectileById (0x005D5AF0) answers only type 9: for a creature, a placeable, the area, the module or no
+        /// object nothing is stored (`JZ` at 0x00661EDA), and the command succeeds.
+        #[test]
+        fn setprojectileimpactevent_0x00661e50_stores_nothing_for_anything_not_a_projectile() {
+            let (mut w, area) = world();
+            let p = projectile(&mut w, area);
+            let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+            let chest = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+            let module = w.module();
+            let hero = w.hero();
+            for not_projectile in [c, chest, area, module, 9999, OBJECT_INVALID] {
+                let e = event(&mut w, sample(1066));
+                assert!(call(&mut w, hero, SET_PROJECTILE_IMPACT_EVENT, &[O(not_projectile), e]).is_empty());
+            }
+            assert_eq!(impact(&w, p), None);
+            assert!(w.ids().into_iter().all(|id| {
+                w.get(id)
+                    .and_then(|o| o.projectile.as_ref())
+                    .is_none_or(|p| p.impact.is_none())
+            }));
+        }
+
+        /// The copy (a new 0x50 block, 0x00661EE5-0x00661F04) is the projectile's own: the script's event changed after
+        /// leaves it as it was.
+        #[test]
+        fn setprojectileimpactevent_0x00661e50_the_projectiles_copy_is_its_own() {
+            let (mut w, area) = world();
+            let p = projectile(&mut w, area);
+            let hero = w.hero();
+            let e = event(&mut w, sample(1066));
+            call(&mut w, hero, SET_PROJECTILE_IMPACT_EVENT, &[O(p), e.clone()]);
+            // SetEventType on the script's event leaves the projectile's copy as it was.
+            let changed = call(&mut w, hero, crate::script_commands::SET_EVENT_TYPE, &[e, I(5)]);
+            assert_eq!(changed.len(), 1);
+            assert_eq!(impact(&w, p), Some(sample(1066)));
+        }
+
+        /// 0x00661E90: a first argument not an object fails its pop and the command.
+        #[test]
+        fn setprojectileimpactevent_0x00661e50_fails_when_the_first_argument_is_not_an_object() {
+            let (mut w, area) = world();
+            let p = projectile(&mut w, area);
+            let e = event(&mut w, sample(1066));
+            let mut ops: Vec<Op> = [e, I(i32::try_from(p).unwrap())].into_iter().map(Op::Const).collect();
+            ops.push(Op::Action {
+                command: SET_PROJECTILE_IMPACT_EVENT,
+                args: 2,
+            });
+            ops.push(Op::Retn);
+            let script = Arc::new(Script::assemble("test", ops));
+            let mut machine = Machine::default();
+            machine.caller = w.hero();
+            assert!(machine.run(&script, &mut Functions::new(&mut w)).is_err());
+            assert_eq!(impact(&w, p), None);
+        }
+    }
+
     /// `ScriptCommand::SetEffectEngineValue` (0x00660650): SetEffectEngineInteger, Vector, Float and Object.
     mod set_effect_engine_value {
         use super::super::{EFFECT, null_effect};
