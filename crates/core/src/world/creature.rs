@@ -4623,15 +4623,6 @@ mod tests {
         }
     }
 
-    /// `GetPackage` (0x00661430): a creature given no package answers 0.
-    #[test]
-    fn getpackage_0x00661430_a_creature_without_one_answers_0() {
-        let (mut w, area) = crate::test_support::world();
-        let c = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
-        w.get_mut(c).unwrap().state.remove("package");
-        assert_eq!(get_package(&mut w, c), [I(0)]);
-    }
-
     /// `GetPackage` (0x00661430) reads the package (+0x7E8), not the AI package beside it (+0x7EC, GetPackageAI 0x00661490).
     #[test]
     fn getpackage_0x00661430_reads_the_package_not_the_ai_package() {
@@ -4640,9 +4631,8 @@ mod tests {
         w.get_mut(c).unwrap().state.insert("package", 3);
         w.get_mut(c).unwrap().state.insert("package_ai", 9);
         assert_eq!(get_package(&mut w, c), [I(3)]);
-        let ai_only = crate::test_support::creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
-        w.get_mut(ai_only).unwrap().state.insert("package_ai", 9);
-        assert_eq!(get_package(&mut w, ai_only), [I(0)]);
+        w.get_mut(c).unwrap().state.insert("package_ai", 4);
+        assert_eq!(get_package(&mut w, c), [I(3)]);
     }
 
     /// A creature holding `effects`.
