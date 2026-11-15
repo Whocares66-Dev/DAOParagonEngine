@@ -1727,11 +1727,21 @@ mod tests {
     /// A script that pushes 9, then calls GetM2DAString with `args` (the first popped first) over `host`, or no tables: the
     /// stack it leaves.
     fn get_m2da_string(host: Option<&OneCell>, args: &[Value]) -> Vec<Value> {
+        get_m2da(GET_M2DA_STRING, host, args)
+    }
+
+    /// As [`get_m2da_string`], with GetM2DAResource.
+    fn get_m2da_resource(host: Option<&OneCell>, args: &[Value]) -> Vec<Value> {
+        get_m2da(GET_M2DA_RESOURCE, host, args)
+    }
+
+    /// A script that pushes 9, then calls the M2DA `command` with `args` over `host`, or no tables: the stack it leaves.
+    fn get_m2da(command: u16, host: Option<&OneCell>, args: &[Value]) -> Vec<Value> {
         use crate::vm::machine::{Op, Script};
         let mut ops = vec![Op::Const(Value::Int(9))];
         ops.extend(args.iter().rev().cloned().map(Op::Const));
         ops.push(Op::Action {
-            command: GET_M2DA_STRING,
+            command,
             args: args.len() as u8,
         });
         ops.push(Op::Retn);
@@ -1748,6 +1758,16 @@ mod tests {
 
     /// GetM2DAString run straight on a stack holding `stack` over [`OneCell`]: the command's answer and the stack it leaves.
     fn get_m2da_string_raw(stack: &[Value]) -> (Result<(), String>, Vec<Value>) {
+        get_m2da_raw(GET_M2DA_STRING, stack)
+    }
+
+    /// As [`get_m2da_string_raw`], with GetM2DAResource.
+    fn get_m2da_resource_raw(stack: &[Value]) -> (Result<(), String>, Vec<Value>) {
+        get_m2da_raw(GET_M2DA_RESOURCE, stack)
+    }
+
+    /// The M2DA `command` run straight on a stack holding `stack` over [`OneCell`]: its answer and the stack it leaves.
+    fn get_m2da_raw(command: u16, stack: &[Value]) -> (Result<(), String>, Vec<Value>) {
         let host = OneCell::default();
         let mut world = crate::world::World::default();
         let mut machine = Machine::default();
@@ -1756,8 +1776,138 @@ mod tests {
         }
         let mut f = Functions::new(&mut world);
         f.data = Some(&host);
-        let answer = f.game_function(&mut machine, GET_M2DA_STRING);
+        let answer = f.game_function(&mut machine, command);
         (answer, machine.stack().to_vec())
+    }
+
+    fn resource(t: &str) -> Value {
+        Value::Resource(Arc::from(t))
+    }
+
+    /// GETM2DARESOURCE 0x00654150 pops the table (0x006541D4), the column (0x00654229), the row (0x0065423D), then for more
+    /// than 3 arguments the file name (0x0065425B, `CMP argc,3 / JLE` at 0x00654246); a call of 3 has the empty name.
+    #[test]
+    fn get_m2da_resource_0x00654150_pops_the_file_name_only_for_more_than_three() {
+        let host = OneCell::default();
+        let three = get_m2da_resource(Some(&host), &[Value::Int(5), text("Label"), Value::Int(2)]);
+        assert_eq!(three, [Value::Int(9), resource("Ostagar")]);
+        let four = get_m2da_resource(
+            Some(&host),
+            &[Value::Int(5), text("Label"), Value::Int(2), text("file")],
+        );
+        assert_eq!(four, [Value::Int(9), resource("Ostagar")]);
+        assert_eq!(
+            *host.asked.borrow(),
+            [
+                (5, "Label".to_owned(), 2, String::new()),
+                (5, "Label".to_owned(), 2, "file".to_owned())
+            ]
+        );
+    }
+
+    /// 0x006541DB, 0x00654230, 0x00654244, 0x00654262: a failed pop ends the command with an error (-641, 0x00654211),
+    /// nothing pushed.
+    #[test]
+    fn get_m2da_resource_0x00654150_fails_and_pushes_nothing_where_a_pop_fails() {
+        let (answer, stack) = get_m2da_resource_raw(&[]);
+        assert!(answer.is_err());
+        assert!(stack.is_empty(), "{stack:?}");
+        for bad in [
+            [text(""), Value::Int(2), text("Label"), text("5")],
+            [text(""), Value::Int(2), Value::Int(7), Value::Int(5)],
+            [text(""), Value::Float(2.0), text("Label"), Value::Int(5)],
+            [Value::Int(0), Value::Int(2), text("Label"), Value::Int(5)],
+        ] {
+            let (answer, stack) = get_m2da_resource_raw(&bad);
+            assert!(answer.is_err(), "{bad:?}");
+            assert!(!stack.contains(&resource("Ostagar")), "{stack:?}");
+        }
+    }
+
+    /// 0x0065426E-0x0065427A: a table number other than -1 is the table asked (FindTable 0x004DF580).
+    #[test]
+    fn get_m2da_resource_0x00654150_finds_a_numbered_table_by_its_number() {
+        let host = OneCell::default();
+        let stack = get_m2da_resource(
+            Some(&host),
+            &[Value::Int(5), text("Label"), Value::Int(2), text("named")],
+        );
+        assert_eq!(stack, [Value::Int(9), resource("Ostagar")]);
+        assert_eq!(host.asked.borrow()[0].0, 5);
+    }
+
+    /// 0x00654281-0x0065428F: table -1 is found by the file name popped (FindTableByName 0x004E0590).
+    #[test]
+    fn get_m2da_resource_0x00654150_finds_table_minus_one_by_the_file_name() {
+        let host = OneCell::default();
+        let stack = get_m2da_resource(
+            Some(&host),
+            &[Value::Int(-1), text("Label"), Value::Int(2), text("named")],
+        );
+        assert_eq!(stack, [Value::Int(9), resource("Lothering")]);
+        assert_eq!(*host.asked.borrow(), [(-1, "Label".to_owned(), 2, "named".to_owned())]);
+    }
+
+    /// 0x006542AB: the column is cut of spaces and tabs at its ends only (`ECString::Trim` with 0x00ADEE0C).
+    #[test]
+    fn get_m2da_resource_0x00654150_trims_spaces_and_tabs_off_the_column() {
+        let host = OneCell::default();
+        let stack = get_m2da_resource(Some(&host), &[Value::Int(5), text("\t Label \t"), Value::Int(2)]);
+        assert_eq!(stack, [Value::Int(9), resource("Ostagar")]);
+        let inner = get_m2da_resource(Some(&host), &[Value::Int(5), text("La\tbel"), Value::Int(2)]);
+        assert_eq!(inner, [Value::Int(9), resource("")]);
+        let asked: Vec<String> = host.asked.borrow().iter().map(|a| a.1.clone()).collect();
+        assert_eq!(asked, ["Label", "La\tbel"]);
+    }
+
+    /// 0x006542BF-0x006542CE: the column is lowered into the hash the getter takes; the host's column hash
+    /// (`dl_gda_column_hash`) does the lowering, so the command hands the column on in its case.
+    #[test]
+    fn get_m2da_resource_0x00654150_hands_the_column_to_the_hosts_hash_in_its_case() {
+        let host = OneCell::default();
+        get_m2da_resource(Some(&host), &[Value::Int(5), text("LABEL "), Value::Int(2)]);
+        assert_eq!(host.asked.borrow()[0].1, "LABEL");
+    }
+
+    /// 0x00654309, 0x00654316: the cell's text, pushed as a resource (StackPushResource 0x00A2D890, cell type 0x60), not
+    /// a string, and unchanged.
+    #[test]
+    fn get_m2da_resource_0x00654150_pushes_the_cell_as_a_resource() {
+        let (answer, stack) = get_m2da_resource_raw(&[text(""), Value::Int(2), text("Label"), Value::Int(5)]);
+        assert_eq!(answer, Ok(()));
+        assert_eq!(stack, [resource("Ostagar")]);
+        assert_ne!(stack, [text("Ostagar")]);
+    }
+
+    /// 0x00654298: no such table, and no such row or cell (the result constructed empty at 0x006541A4), push the empty
+    /// resource.
+    #[test]
+    fn get_m2da_resource_0x00654150_pushes_empty_for_no_table_or_cell() {
+        let host = OneCell::default();
+        let no_table = get_m2da_resource(Some(&host), &[Value::Int(6), text("Label"), Value::Int(2)]);
+        assert_eq!(no_table, [Value::Int(9), resource("")]);
+        let no_named = get_m2da_resource(
+            Some(&host),
+            &[Value::Int(-1), text("Label"), Value::Int(2), text("other")],
+        );
+        assert_eq!(no_named, [Value::Int(9), resource("")]);
+        let no_row = get_m2da_resource(Some(&host), &[Value::Int(5), text("Label"), Value::Int(3)]);
+        assert_eq!(no_row, [Value::Int(9), resource("")]);
+        let no_column = get_m2da_resource(Some(&host), &[Value::Int(5), text("Name"), Value::Int(2)]);
+        assert_eq!(no_column, [Value::Int(9), resource("")]);
+    }
+
+    /// 0x00654316, 0x00654382: one resource is pushed and the command answers success (0), the four arguments gone and the
+    /// cell beneath kept.
+    #[test]
+    fn get_m2da_resource_0x00654150_pushes_one_resource_and_succeeds() {
+        let (answer, stack) =
+            get_m2da_resource_raw(&[Value::Int(1), text(""), Value::Int(2), text("Label"), Value::Int(5)]);
+        assert_eq!(answer, Ok(()));
+        assert_eq!(stack, [Value::Int(1), resource("Ostagar")]);
+        let (answer, stack) = get_m2da_resource_raw(&[text(""), Value::Int(2), text("Label"), Value::Int(6)]);
+        assert_eq!(answer, Ok(()));
+        assert_eq!(stack, [resource("")]);
     }
 
     /// GETM2DASTRING 0x00653EF0 pops the table (0x00653F74), the column (0x00653FC9), the row (0x00653FDD), then for more
