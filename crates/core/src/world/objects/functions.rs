@@ -1032,7 +1032,7 @@ impl Functions<'_> {
                 let ok = known;
                 if ok {
                     self.world.area_transition = Some((area.to_string(), waypoint.to_string()));
-                    // ArrivalPoint+0x7C from the command's +0x8 (0x0065F6A7).
+                    // ArrivalPoint+0x7C from the command's +0x8 (0x0065F6E2).
                     self.world.area_transition_caller = m.caller;
                 }
                 m.push(Value::Int(ok.into()));

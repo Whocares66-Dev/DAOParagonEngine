@@ -7570,7 +7570,7 @@ mod tests {
         }
 
         /// ScriptCommand::DOAREATRANSITION 0x0065F5F0: the module's areas are asked (0x0065F6F9, `ForScript_DoAreaTransition`); an
-        /// area the module has is requested with the calling object's id kept (0x0065F6A7, ArrivalPoint+0x7C), the answer 1; any other
+        /// area the module has is requested with the calling object's id kept (0x0065F6E2, ArrivalPoint+0x7C), the answer 1; any other
         /// tag answers 0 and requests nothing.
         #[test]
         fn do_area_transition_0x0065f5f0_asks_the_module_and_keeps_the_caller() {
