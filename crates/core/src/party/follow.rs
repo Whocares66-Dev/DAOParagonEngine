@@ -203,19 +203,59 @@ pub fn slot_of(world: &World, follower: u32, leader: u32) -> Option<usize> {
     usize::try_from(slot_raw(world, follower, leader)).ok()
 }
 
-/// GetFollowerWouldBeLocation's answer (0x00632640 to 0x00760810(..., arrival 0)): the walking
-/// slot about `leader` of the slot the exe counts for `o`, whoever it is (`slot_raw`), on free ground where the host has it
-/// (`ground`: the cleanup `SlotLocation` makes); a slot past 10 is a safe place within 4 m of the leader (GetSafeLocation
-/// 0x0073E370), here the leader's own. None for the leader itself: the exe answers false for `param_1 == param_2` (0x00632640's
-/// `param_1 != param_2` test, `CCParty::GetFollowerFormationPositionForControlled` 0x00632BB0 passing the controlled creature).
-pub fn get_follower_would_be_location(world: &World, o: u32, leader: u32, ground: Option<Ground>) -> Option<Vec3> {
+/// GetFollowerWouldBeLocation's answer (0x00632640 to 0x00760810(..., arrival 0)): [`would_be_location`] of the slot the exe
+/// counts for `o` behind `leader`, whoever it is (`slot_raw`). None for the leader itself: the exe answers false for
+/// `param_1 == param_2` (0x00632640's `param_1 != param_2` test, `CCParty::GetFollowerFormationPositionForControlled`
+/// 0x00632BB0 passing the controlled creature).
+pub fn get_follower_would_be_location(f: &Functions<'_>, o: u32, leader: u32, ground: Option<Ground>) -> Option<Vec3> {
     if o == leader {
         return None;
     }
-    let slot = slot_raw(world, o, leader);
+    let slot = slot_raw(f.world, o, leader); // CALL 0x00631D90 at 0x0063265A
+    would_be_location(f, o, leader, slot, false, ground) // CALL 0x00760810 at 0x00632691
+}
+
+/// How far about the leader `PartyFollow::WouldBeLocation` looks for a safe place for a slot past the formation's last,
+/// metres (the float 0x00ADEF1C, loaded at 0x00760911).
+const PAST_SLOTS_SAFE_REACH: f32 = 4.0;
+
+/// `PartyFollow::WouldBeLocation` (0x00760810): where `follower`'s slot `slot` (as `GetFollowerSlot` counts it, compared
+/// unsigned with 10 at 0x00760819, so a negative one is past it) puts it about `leader`.
+///
+/// A slot of the table: `PartyFollow::SlotLocation` (0x007605B0 at 0x007608E9) about the leader's place (+0x120), turned
+/// by its movement direction (+0xAB0), or by its orientation (+0x130) where that direction's length is under 0.99
+/// (0x007608A1, [`would_be`]); for a follower in an area (its slot 0xA0 at 0x007608D6) on free ground (`ground`), and for an
+/// arrival slot then [`arrival_reach`]. A slot past it: `CCArea::GetSafeLocation` (0x0073E370 at 0x0076092B) in the leader's
+/// area (its slot 0xA0 at 0x00760927) about the leader's place, out to 4 m, for the follower's mover (`Movement` 0x006A2570
+/// at 0x0076090C), reachable 1, snap 0, creatureCheck 1, from radius 0: the point it writes, else the leader's place, which
+/// `out` was given first (0x00760826-0x0076083D). None for no leader.
+pub fn would_be_location(
+    f: &Functions<'_>,
+    follower: u32,
+    leader: u32,
+    slot: i32,
+    arrival: bool,
+    ground: Option<Ground>,
+) -> Option<Vec3> {
+    let leader_at = f.world.get(leader)?.position;
+    let in_area = |o: u32| f.world.get(o).is_some_and(|o| f.world.get(o.area).is_some());
     match usize::try_from(slot) {
-        Ok(slot) if slot < SLOTS => would_be(world, leader, slot, false, ground),
-        _ => world.get(leader).map(|l| l.position),
+        Ok(slot) if slot < SLOTS => {
+            let ground = ground.filter(|_| in_area(follower)); // `movement` tested at 0x0076068E
+            let spot = would_be(f.world, leader, slot, arrival, ground)?;
+            Some(match area_grid(f, follower) {
+                Some(data) if arrival => arrival_reach(f, data, leader, follower, spot, leader_at),
+                _ => spot,
+            })
+        }
+        _ => {
+            let data = f.data.filter(|_| in_area(leader));
+            let probe = f.safe_probe(follower, true);
+            match data.and_then(|d| d.safe_search_beyond(leader_at, 0.0, PAST_SLOTS_SAFE_REACH, &probe)) {
+                Some(crate::SafeSearch::Found(p) | crate::SafeSearch::Stopped(p)) => Some(p),
+                _ => Some(leader_at),
+            }
+        }
     }
 }
 
@@ -715,7 +755,7 @@ const EVENT_INVENTORY_FULL: i32 = 85;
 pub fn follow_update(f: &mut Functions<'_>, ground: Option<Ground>) {
     let leader = controlled(f.world);
     let Some(l) = f.world.get(leader) else { return };
-    let (area, leader_at, leader_orientation) = (l.area, l.position, l.orientation);
+    let (area, leader_orientation) = (l.area, l.orientation);
     if f.world.creature_dead(leader) {
         return;
     }
@@ -744,7 +784,7 @@ pub fn follow_update(f: &mut Functions<'_>, ground: Option<Ground>) {
         {
             continue;
         }
-        let Some(spot) = would_be(f.world, leader, slot, false, ground) else {
+        let Some(spot) = would_be_location(f, follower, leader, slot as i32, false, ground) else {
             continue;
         };
         let here = f.world.get(follower).map_or(spot, |o| o.position);
@@ -782,14 +822,10 @@ pub fn follow_update(f: &mut Functions<'_>, ground: Option<Ground>) {
         // Far behind: its commands cleared, turned to the leader's orientation vector normalized in 3-D (0x00761111
         // `Vector3::Normalized`, `CCObject::SetOrientation` at 0x0076111C: a tilted leader's tilt kept), and a jump to its
         // slot of the arrival formation in the leader's area.
-        let Some(spot) = would_be(f.world, leader, slot, true, ground) else {
-            continue;
-        };
         // WouldBeLocation's SlotLocation with arrival 1 (0x00760810 to 0x007605B0): for a follower in an area, the walk test
         // to the leader's place (+0x120, 0x00760846) and the safe place about it where there is none.
-        let spot = match area_grid(f, follower) {
-            Some(data) => arrival_reach(f, data, leader, follower, spot, leader_at),
-            None => spot,
+        let Some(spot) = would_be_location(f, follower, leader, slot as i32, true, ground) else {
+            continue;
         };
         // The turn is kept on the object, not `place`d: the host would put the follower back where
         // it stood after carrying out the jump. (The host shows the jump, not the turn.)
@@ -1073,29 +1109,177 @@ mod tests {
         let (mut w, _) = party(1, Vec3::ZERO);
         let hero = w.hero();
         w.get_mut(hero).unwrap().position = Vec3::new(3.0, 4.0, 0.0);
-        assert_eq!(get_follower_would_be_location(&w, hero, hero, None), None);
+        assert_eq!(would_be_of(&mut w, hero, hero, None), None);
+    }
+
+    /// `get_follower_would_be_location` with a host-less `Functions` over `w`.
+    fn would_be_of(w: &mut World, o: u32, leader: u32, ground: Option<Ground>) -> Option<Vec3> {
+        get_follower_would_be_location(&Functions::new(w), o, leader, ground)
+    }
+
+    /// `would_be_location` over `w` with `grid` as the host.
+    fn would_be_with(
+        w: &mut World,
+        grid: &dyn crate::world::game::Data,
+        follower: u32,
+        slot: i32,
+        arrival: bool,
+        ground: Option<Ground>,
+    ) -> Option<Vec3> {
+        let leader = w.hero();
+        let mut f = Functions::new(w);
+        f.data = Some(grid);
+        would_be_location(&f, follower, leader, slot, arrival, ground)
+    }
+
+    /// 0x00760846-0x0076086C: a slot of the table is the walking offset added to the leader's place (+0x120), turned by the
+    /// leader's movement direction (+0xAB0) where that is a unit vector.
+    #[test]
+    fn would_be_location_0x00760810_turns_the_slot_by_the_leaders_movement_direction() {
+        let (mut w, f) = party(1, Vec3::ZERO);
+        let hero = w.hero();
+        w.get_mut(hero).unwrap().position = Vec3::new(10.0, 20.0, 1.0);
+        w.party_state.motion.insert(
+            hero,
+            Motion {
+                destination: Vec3::new(30.0, 20.0, 0.0),
+                direction: Vec2::new(1.0, 0.0),
+            },
+        );
+        let at = would_be_with(&mut w, &crate::commands::queue::CommandsGda, f[0], 0, false, None).unwrap();
+        // Walking along +x: right is -y.
+        let want = slot_offset_location(WALKING[0], Vec3::new(10.0, 20.0, 1.0), Vec3::new(1.0, 0.0, 0.0));
+        assert!(near(at, want), "{at:?} {want:?}");
+        let (x, y) = WALKING[0];
+        assert!(near(at, Vec3::new(10.0 + y, 20.0 - x, 1.0)), "{at:?}");
+    }
+
+    /// 0x007608A1: a movement direction shorter than 0.99 (the double 0x00B1CE68) gives way to the leader's orientation
+    /// (+0x130, copied at 0x007608AE).
+    #[test]
+    fn would_be_location_0x007608a1_a_short_direction_turns_the_slot_by_the_orientation() {
+        let (mut w, f) = party(1, Vec3::ZERO);
+        let hero = w.hero();
+        w.get_mut(hero).unwrap().orientation = Vec3::new(1.0, 0.0, 0.0);
+        w.party_state.motion.insert(
+            hero,
+            Motion {
+                destination: Vec3::new(0.0, 30.0, 0.0),
+                direction: Vec2::new(0.0, UNIT - 0.01),
+            },
+        );
+        let at = would_be_with(&mut w, &crate::commands::queue::CommandsGda, f[0], 0, false, None).unwrap();
+        let (x, y) = WALKING[0];
+        assert!(near(at, Vec3::new(y, -x, 0.0)), "{at:?}");
+        // A direction of length 0.99 turns it.
+        w.party_state.motion.get_mut(&hero).unwrap().direction = Vec2::new(0.0, UNIT);
+        let at = would_be_with(&mut w, &crate::commands::queue::CommandsGda, f[0], 0, false, None).unwrap();
+        let want = slot_offset_location(WALKING[0], Vec3::ZERO, Vec3::new(0.0, UNIT, 0.0));
+        assert!(near(at, want), "{at:?}");
+    }
+
+    /// `SlotLocation`'s `movement` (the follower's slot 0xA0, 0x007608D6, tested at 0x0076068E): the free ground is asked
+    /// for a follower in an area only; one in no area keeps the offset's spot.
+    #[test]
+    fn would_be_location_0x007608d6_the_free_ground_is_for_a_follower_in_an_area() {
+        let (mut w, f) = party(1, Vec3::ZERO);
+        let free = Vec3::new(7.0, -2.0, 0.0);
+        let ground = |_: Vec3, _: Vec3| Some(free);
+        let grid = crate::commands::queue::CommandsGda;
+        assert_eq!(would_be_with(&mut w, &grid, f[0], 0, false, Some(&ground)), Some(free));
+        w.get_mut(f[0]).unwrap().area = crate::OBJECT_INVALID;
+        let at = would_be_with(&mut w, &grid, f[0], 0, false, Some(&ground)).unwrap();
+        assert!(near(at, Vec3::new(WALKING[0].0, WALKING[0].1, 0.0)), "{at:?}");
+    }
+
+    /// The arrival flag (pushed at 0x007608CC): the arrival formation (0x00C0D2F0); for a follower in an area with no
+    /// straight walk to the leader, the safe place about it SlotLocation's GetSafeLocation writes (0x007607CD).
+    #[test]
+    fn would_be_location_0x007608e9_an_arrival_slot_takes_the_arrival_formation_and_its_reach() {
+        let (mut w, f) = party(1, Vec3::ZERO);
+        let straight = SlotGrid::new(None, true, crate::SafeSearch::Nothing);
+        let at = would_be_with(&mut w, &straight, f[0], 0, true, None).unwrap();
+        assert!(near(at, Vec3::new(ARRIVAL[0].0, ARRIVAL[0].1, 0.0)), "{at:?}");
+        // The arrival slot is tested for a straight walk to the leader's place; the walking slot is not.
+        assert_eq!(straight.walked.get().map(|(_, to)| to), Some(Vec3::ZERO));
+        straight.walked.set(None);
+        let _ = would_be_with(&mut w, &straight, f[0], 0, false, None);
+        assert_eq!(straight.walked.get(), None);
+        let safe = Vec3::new(0.0, 3.0, 0.0);
+        let blocked = SlotGrid::new(None, false, crate::SafeSearch::Found(safe));
+        assert_eq!(would_be_with(&mut w, &blocked, f[0], 0, true, None), Some(safe));
+        // A follower in no area: neither the walk test nor the safe place.
+        w.get_mut(f[0]).unwrap().area = crate::OBJECT_INVALID;
+        let at = would_be_with(&mut w, &blocked, f[0], 0, true, None).unwrap();
+        assert!(near(at, Vec3::new(ARRIVAL[0].0, ARRIVAL[0].1, 0.0)), "{at:?}");
+    }
+
+    /// 0x00760819 (`CMP slot, 0xa` / `JA`, unsigned): a slot past 10, or a negative one, is GetSafeLocation's point (0x0076092B)
+    /// about the leader's place out to 4 m (0x00ADEF1C) from radius 0, whether it found it or stopped.
+    #[test]
+    fn would_be_location_0x0076092b_a_slot_past_the_table_is_a_safe_place_within_4_m_of_the_leader() {
+        let (mut w, f) = party(1, Vec3::ZERO);
+        let hero = w.hero();
+        w.get_mut(hero).unwrap().position = Vec3::new(2.0, 5.0, 0.0);
+        let safe = Vec3::new(3.0, 6.0, 0.0);
+        for slot in [SLOTS as i32, -1] {
+            let grid = SlotGrid::new(None, true, crate::SafeSearch::Found(safe));
+            assert_eq!(would_be_with(&mut w, &grid, f[0], slot, false, None), Some(safe));
+            assert_eq!(
+                grid.asked.get(),
+                Some((Vec3::new(2.0, 5.0, 0.0), 0.0, PAST_SLOTS_SAFE_REACH))
+            );
+        }
+        let stopped = SlotGrid::new(None, true, crate::SafeSearch::Stopped(safe));
+        assert_eq!(
+            would_be_with(&mut w, &stopped, f[0], SLOTS as i32, true, None),
+            Some(safe)
+        );
+        // Slot 10 is still the table's.
+        let grid = SlotGrid::new(None, true, crate::SafeSearch::Found(safe));
+        let at = would_be_with(&mut w, &grid, f[0], SLOTS as i32 - 1, false, None).unwrap();
+        assert_ne!(at, safe);
+        assert_eq!(grid.asked.get(), None);
+    }
+
+    /// 0x00760826-0x0076083D: `out` holds the leader's place before the search, so a slot past the table whose search
+    /// writes nothing (or a host with no grid) is the leader's own place.
+    #[test]
+    fn would_be_location_0x00760826_a_search_that_writes_nothing_leaves_the_leaders_place() {
+        let (mut w, f) = party(1, Vec3::ZERO);
+        let hero = w.hero();
+        w.get_mut(hero).unwrap().position = Vec3::new(2.0, 5.0, 1.0);
+        let nothing = SlotGrid::new(None, true, crate::SafeSearch::Nothing);
+        assert_eq!(
+            would_be_with(&mut w, &nothing, f[0], SLOTS as i32, false, None),
+            Some(Vec3::new(2.0, 5.0, 1.0))
+        );
+        assert_eq!(
+            would_be_with(&mut w, &crate::commands::queue::CommandsGda, f[0], -1, false, None),
+            Some(Vec3::new(2.0, 5.0, 1.0))
+        );
     }
 
     /// 0x00632640: the slot is GetFollowerSlot's (0x00631D90): an active member's index less one, the head member taking the
     /// leader's; the place is that walking slot about the leader.
     #[test]
     fn get_follower_would_be_location_0x00632640_takes_the_follower_slot_about_the_leader() {
-        let (w, f) = party(2, Vec3::ZERO);
+        let (mut w, f) = party(2, Vec3::ZERO);
         let hero = w.hero();
         // The hero heads the party: f[0] slot 0, f[1] slot 1.
         assert_eq!(
-            get_follower_would_be_location(&w, f[0], hero, None),
+            would_be_of(&mut w, f[0], hero, None),
             would_be(&w, hero, 0, false, None)
         );
         assert_eq!(
-            get_follower_would_be_location(&w, f[1], hero, None),
+            would_be_of(&mut w, f[1], hero, None),
             would_be(&w, hero, 1, false, None)
         );
-        let spot = get_follower_would_be_location(&w, f[0], hero, None).unwrap();
+        let spot = would_be_of(&mut w, f[0], hero, None).unwrap();
         assert!(near(spot, Vec3::new(WALKING[0].0, WALKING[0].1, 0.0)), "{spot:?}");
         // The head member (the hero) about f[1], index 2 in the party: it takes f[1]'s slot, 2 - 1.
         assert_eq!(
-            get_follower_would_be_location(&w, hero, f[1], None),
+            would_be_of(&mut w, hero, f[1], None),
             would_be(&w, f[1], 1, false, None)
         );
     }
@@ -1106,9 +1290,9 @@ mod tests {
         let slot = (0..SLOTS)
             .find(|&s| WALKING[s] != ARRIVAL[s])
             .expect("the two tables differ");
-        let (w, f) = party(slot + 1, Vec3::ZERO);
+        let (mut w, f) = party(slot + 1, Vec3::ZERO);
         let hero = w.hero();
-        let spot = get_follower_would_be_location(&w, f[slot], hero, None).unwrap();
+        let spot = would_be_of(&mut w, f[slot], hero, None).unwrap();
         assert!(near(spot, would_be(&w, hero, slot, false, None).unwrap()), "{spot:?}");
         assert!(!near(spot, would_be(&w, hero, slot, true, None).unwrap()), "{spot:?}");
     }
@@ -1122,24 +1306,31 @@ mod tests {
         let dog = w.add(ObjectType::Creature, "dog", "", area, Vec3::ZERO);
         assert!(crate::party::add_non_party_follower(&mut w, dog));
         // The party is the hero and two: the dog's slot is 3 - 1 + 0.
-        assert_eq!(
-            get_follower_would_be_location(&w, dog, hero, None),
-            would_be(&w, hero, 2, false, None)
-        );
+        assert_eq!(would_be_of(&mut w, dog, hero, None), would_be(&w, hero, 2, false, None));
     }
 
-    /// 0x00632640 on a creature in neither list: slot -1, past the table by WouldBeLocation's unsigned compare (0x00760819),
-    /// the out-of-table place near the leader (here the leader's own), and still an answer.
+    /// 0x00632640 on a creature in neither list: slot -1, past the table by WouldBeLocation's unsigned compare (0x00760819):
+    /// GetSafeLocation's point within 4 m of the leader (0x0076092B), the leader's own place where it writes none, and
+    /// still an answer.
     #[test]
-    fn get_follower_would_be_location_0x00632640_a_stranger_is_placed_at_the_leader() {
+    fn get_follower_would_be_location_0x00632640_a_stranger_is_placed_safely_about_the_leader() {
         let (mut w, _) = party(1, Vec3::ZERO);
         let hero = w.hero();
         w.get_mut(hero).unwrap().position = Vec3::new(2.0, 5.0, 0.0);
         let area = w.get(hero).unwrap().area;
         let stranger = w.add(ObjectType::Creature, "s", "", area, Vec3::ZERO);
         assert_eq!(
-            get_follower_would_be_location(&w, stranger, hero, None),
+            would_be_of(&mut w, stranger, hero, None),
             Some(Vec3::new(2.0, 5.0, 0.0))
+        );
+        let safe = Vec3::new(4.0, 6.0, 0.0);
+        let grid = SlotGrid::new(None, true, crate::SafeSearch::Found(safe));
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&grid);
+        assert_eq!(get_follower_would_be_location(&f, stranger, hero, None), Some(safe));
+        assert_eq!(
+            grid.asked.get(),
+            Some((Vec3::new(2.0, 5.0, 0.0), 0.0, PAST_SLOTS_SAFE_REACH))
         );
     }
 
@@ -1147,14 +1338,11 @@ mod tests {
     /// 0x0063269F).
     #[test]
     fn get_follower_would_be_location_0x00632640_answers_the_free_ground_spot() {
-        let (w, f) = party(1, Vec3::ZERO);
+        let (mut w, f) = party(1, Vec3::ZERO);
         let hero = w.hero();
         let free = Vec3::new(7.0, -2.0, 0.0);
         let ground = |_: Vec3, _: Vec3| Some(free);
-        assert_eq!(
-            get_follower_would_be_location(&w, f[0], hero, Some(&ground)),
-            Some(free)
-        );
+        assert_eq!(would_be_of(&mut w, f[0], hero, Some(&ground)), Some(free));
     }
 
     /// The creature's party byte (+0xC95, `InPartyByte` 0x0069F140) set, as its update sets it for a party member.
@@ -1931,7 +2119,7 @@ mod tests {
         let (mut w, f) = party(1, Vec3::new(0.0, -5.0, 0.0));
         let hero = w.hero();
         set_selection(&mut w, f[0], false);
-        let want = get_follower_would_be_location(&w, hero, f[0], None).unwrap();
+        let want = would_be_of(&mut w, hero, f[0], None).unwrap();
         party_after_conversation(&mut w, None, &clear, &blocked);
         assert_eq!(w.get(f[0]).unwrap().position, Vec3::new(0.0, -5.0, 0.0));
         assert!(!w.placed.contains(&f[0]));
@@ -1956,10 +2144,7 @@ mod tests {
         let (mut w, f) = party(2, Vec3::new(0.0, -5.0, 0.0));
         let hero = w.hero();
         let area = w.get(f[0]).unwrap().area;
-        let want: Vec<Vec3> = f
-            .iter()
-            .map(|&o| get_follower_would_be_location(&w, o, hero, None).unwrap())
-            .collect();
+        let want: Vec<Vec3> = f.iter().map(|&o| would_be_of(&mut w, o, hero, None).unwrap()).collect();
         party_after_conversation(&mut w, None, &clear, &blocked);
         for (o, want) in f.iter().zip(want) {
             let o = w.get(*o).unwrap();
