@@ -8151,6 +8151,82 @@ mod script_command_tests {
         (result, machine.stack().to_vec(), log)
     }
 
+    /// `ScriptCommand::StringToInt` (0x0064F510) run on one string: the int it pushes.
+    fn string_to_int(s: &str) -> i32 {
+        let (result, stack, _) = run_action(STRING_TO_INT, vec![text(s)], 1);
+        result.unwrap();
+        match stack[..] {
+            [Value::Int(i)] => i,
+            ref other => panic!("{other:?}"),
+        }
+    }
+
+    /// A decimal string is read as its int, with its sign.
+    #[test]
+    fn string_to_int_0x0064f510_reads_a_decimal_int() {
+        assert_eq!(string_to_int("42"), 42);
+        assert_eq!(string_to_int("-17"), -17);
+        assert_eq!(string_to_int("+5"), 5);
+        assert_eq!(string_to_int("0"), 0);
+    }
+
+    /// `wcstol` (0x004C0950) skips leading blanks and stops at the first character that is no digit.
+    #[test]
+    fn string_to_int_0x0064f510_skips_blanks_and_ignores_what_follows_the_digits() {
+        assert_eq!(string_to_int("  12abc"), 12);
+        assert_eq!(string_to_int("\t\n-8"), -8);
+        assert_eq!(string_to_int("3.9"), 3);
+        assert_eq!(string_to_int("7 8"), 7);
+    }
+
+    /// Base 0 (`PUSH 0x0` at 0x004C0975): `0x`/`0X` reads hex, a leading 0 octal, so "09" stops at the 9.
+    #[test]
+    fn string_to_int_0x0064f510_takes_the_base_from_the_prefix() {
+        assert_eq!(string_to_int("0x1F"), 31);
+        assert_eq!(string_to_int("0XfF"), 255);
+        assert_eq!(string_to_int("-0x10"), -16);
+        assert_eq!(string_to_int("010"), 8);
+        assert_eq!(string_to_int("09"), 0);
+    }
+
+    /// No digits is 0, the empty string included; nothing reports the failure.
+    #[test]
+    fn string_to_int_0x0064f510_of_no_digits_is_zero() {
+        for s in ["", "abc", "-", "+", "x5", " ", "--5"] {
+            assert_eq!(string_to_int(s), 0, "{s:?}");
+        }
+    }
+
+    /// Past a 32-bit long the value is clamped to its end, never wrapped; i32::MIN itself is read exactly.
+    #[test]
+    fn string_to_int_0x0064f510_clamps_past_the_long_range() {
+        assert_eq!(string_to_int("2147483647"), i32::MAX);
+        assert_eq!(string_to_int("2147483648"), i32::MAX);
+        assert_eq!(string_to_int("99999999999999999999999"), i32::MAX);
+        assert_eq!(string_to_int("-2147483648"), i32::MIN);
+        assert_eq!(string_to_int("-2147483649"), i32::MIN);
+        assert_eq!(string_to_int("0xFFFFFFFF"), i32::MAX);
+    }
+
+    /// One string popped, one int pushed (StackPushInteger at 0x0064F587); the cell below is left as it was.
+    #[test]
+    fn string_to_int_0x0064f510_pushes_one_int_and_leaves_the_cell_below() {
+        let (result, stack, _) = run_action(STRING_TO_INT, vec![text("below"), text("12")], 1);
+        result.unwrap();
+        assert_eq!(stack, [text("below"), Value::Int(12)]);
+    }
+
+    /// A top that is not a string fails StackPopString (0x0064F55A): the command fails (-0x27F at 0x0064F574) and pushes
+    /// no int.
+    #[test]
+    fn string_to_int_0x0064f510_of_a_cell_that_is_not_a_string_fails_and_pushes_nothing() {
+        for top in [Value::Int(12), Value::Float(12.0)] {
+            let (result, stack, _) = run_action(STRING_TO_INT, vec![top.clone()], 1);
+            assert!(result.is_err(), "{top:?}");
+            assert_eq!(stack, [top], "the failed pop leaves the cell, and nothing is pushed");
+        }
+    }
+
     /// `ScriptCommand::PRINTTOLOGWINDOW` (0x0064E370): the second string is popped only with 2 arguments or more (`CMP argcount,2 /
     /// JL`, 0x0064E3D6), so a call of one leaves the cell below alone.
     #[test]
