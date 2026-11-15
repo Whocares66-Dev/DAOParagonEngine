@@ -2962,3 +2962,65 @@ fn sub_action_0x00742120_a_new_record_carries_no_data() {
     assert!(s.ints.is_empty() && s.flags.is_empty() && s.floats.is_empty() && s.objects.is_empty());
     assert!(s.strings.is_empty() && s.vectors.is_empty() && s.quaternions.is_empty());
 }
+
+/// A command of `kind` and nothing else.
+fn of_kind(kind: i32) -> CommandData {
+    CommandData {
+        kind,
+        ..CommandData::default()
+    }
+}
+
+/// `CCObject::GetCurrentCommandType` (0x0073C600): an empty list (+0x2DC's head null, 0x0073C60A) answers 0, a creature's as
+/// any object's.
+#[test]
+fn get_current_command_type_0x0073c600_answers_0_for_an_empty_list() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    assert_eq!(current_command_type(&w, c), 0);
+    let p = w.add(ObjectType::Placeable, "p", "p", w.module(), Vec3::ZERO);
+    assert_eq!(current_command_type(&w, p), 0);
+    // A command begun and done leaves the list empty again.
+    w.get_mut(c).unwrap().commands.push_back(of_kind(WAIT));
+    w.start_next(c);
+    w.get_mut(c).unwrap().current = None;
+    assert_eq!(current_command_type(&w, c), 0);
+}
+
+/// 0x0073C60C: the head's type (+2) is the command under way's, whatever waits behind it.
+#[test]
+fn get_current_command_type_0x0073c600_answers_the_command_under_way() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    w.get_mut(c).unwrap().commands.push_back(of_kind(WAIT));
+    w.get_mut(c).unwrap().commands.push_back(of_kind(ATTACK));
+    w.start_next(c);
+    assert_eq!(w.get(c).unwrap().current.as_ref().map(|k| k.kind), Some(WAIT));
+    assert_eq!(current_command_type(&w, c), WAIT);
+}
+
+/// 0x0073C606: the list holds the queued commands too, so with none begun its head is the first queued, not the last.
+#[test]
+fn get_current_command_type_0x0073c600_answers_the_first_queued_with_none_begun() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    w.get_mut(c).unwrap().commands.push_back(of_kind(MOVE_TO_LOCATION));
+    w.get_mut(c).unwrap().commands.push_back(of_kind(ATTACK));
+    assert!(w.get(c).unwrap().current.is_none());
+    assert_eq!(current_command_type(&w, c), MOVE_TO_LOCATION);
+}
+
+/// 0x0073C600..0x0073C613 read and write nothing: the commands are as they were after the answer.
+#[test]
+fn get_current_command_type_0x0073c600_changes_nothing() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    w.get_mut(c).unwrap().commands.push_back(of_kind(WAIT));
+    w.get_mut(c).unwrap().commands.push_back(of_kind(ATTACK));
+    let before: Vec<CommandData> = w.get(c).unwrap().commands.iter().cloned().collect();
+    assert_eq!(current_command_type(&w, c), WAIT);
+    assert_eq!(current_command_type(&w, c), WAIT);
+    let o = w.get(c).unwrap();
+    assert!(o.current.is_none());
+    assert_eq!(o.commands.iter().cloned().collect::<Vec<_>>(), before);
+}
