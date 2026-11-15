@@ -303,9 +303,12 @@ impl Functions<'_> {
                     ACOS => d.acos() as f32,
                     ASIN => (f64::from((d * k) as f32)).asin() as f32,
                     ATAN => (f64::from((d * k) as f32)).atan() as f32,
+                    // log 0x0064EE90: `FCOM` of the argument against 0 and `TEST AH,0x41` (0x0064EEC1) skip the log when
+                    // C0 or C3 is set, for less, equal or a NaN; `_CIlog` (0x008E33E0) takes the natural log in double and
+                    // the result is rounded once to a float (`FSTP float` at 0x0064EECB).
                     LOG => {
                         if positive {
-                            f.ln()
+                            d.ln() as f32
                         } else {
                             0.0
                         }
@@ -1571,6 +1574,96 @@ mod tests {
             assert!(machine.run(&script, &mut Functions::new(&mut world)).is_err());
             assert!(!machine.stack().iter().any(|v| matches!(v, Value::Float(_))));
         }
+    }
+
+    /// `ScriptCommand::LOG` (0x0064EE90) run on one float, with a string below it: the whole stack it leaves.
+    fn log_stack(x: f32) -> Vec<Value> {
+        run(vec![
+            s("below"),
+            Op::Const(Value::Float(x)),
+            Op::Action { command: LOG, args: 1 },
+            Op::Retn,
+        ])
+    }
+
+    /// `ScriptCommand::LOG` (0x0064EE90) run on one float: what it pushes.
+    fn log(x: f32) -> f32 {
+        match log_stack(x).as_slice() {
+            [_, Value::Float(f)] => *f,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// Log of a positive argument is the natural log (`_CIlog` at 0x0064EEC6), not base 10.
+    #[test]
+    fn log_0x0064ee90_pushes_the_natural_log_of_a_positive_argument() {
+        assert_eq!(log(1.0), 0.0);
+        assert!((log(std::f32::consts::E) - 1.0).abs() < 1e-6);
+        assert!((log(100.0) - 4.605_17).abs() < 1e-5);
+        assert!((log(0.5) + 0.693_147).abs() < 1e-6);
+    }
+
+    /// `_CIlog` takes the log of the float in double and the result is rounded once to a float (`FSTP float` at
+    /// 0x0064EECB): bit for bit, subnormals, the largest float and +infinity too.
+    #[test]
+    fn log_0x0064ee90_rounds_the_double_natural_log_once_to_a_float() {
+        for x in [
+            f32::from_bits(1),
+            f32::MIN_POSITIVE,
+            1.0e-10,
+            0.1,
+            0.3,
+            0.7,
+            2.0,
+            3.0,
+            7.25,
+            12.345,
+            1000.0,
+            123_456.79,
+            1.0e30,
+            f32::MAX,
+        ] {
+            let expected = f64::from(x).ln() as f32;
+            assert_eq!(log(x).to_bits(), expected.to_bits(), "log({x})");
+        }
+        assert_eq!(log(f32::INFINITY), f32::INFINITY);
+    }
+
+    /// `FCOM` against 0 and `TEST AH,0x41` (0x0064EEC1) skip the log for an argument less than or equal to 0: the 0.0 of
+    /// `FLDZ`/`FST` (0x0064EEB2) is pushed, not -infinity or NaN.
+    #[test]
+    fn log_0x0064ee90_of_zero_or_a_negative_argument_is_zero() {
+        for x in [0.0f32, -0.0, -1.0, -0.5, -1000.0, f32::NEG_INFINITY] {
+            assert_eq!(log(x).to_bits(), 0.0f32.to_bits(), "log({x})");
+        }
+    }
+
+    /// A NaN compares unordered, which sets C0 and C3: `TEST AH,0x41` skips the log and 0.0 is pushed.
+    #[test]
+    fn log_0x0064ee90_of_a_nan_is_zero() {
+        assert_eq!(log(f32::NAN).to_bits(), 0.0f32.to_bits());
+        assert_eq!(log(-f32::NAN).to_bits(), 0.0f32.to_bits());
+    }
+
+    /// A top cell that is not a float fails StackPopFloat (0x0064EE9E): the command fails (-0x27F at 0x0064EEA7) and
+    /// pushes nothing.
+    #[test]
+    fn log_0x0064ee90_of_a_cell_that_is_not_a_float_fails_and_pushes_nothing() {
+        for below in [Value::Int(1), text("x")] {
+            let ops = vec![Op::Const(below), Op::Action { command: LOG, args: 1 }, Op::Retn];
+            let mut world = World::default();
+            let script = Arc::new(Script::assemble("test", ops));
+            let mut machine = Machine::default();
+            assert!(machine.run(&script, &mut Functions::new(&mut world)).is_err());
+            assert!(!machine.stack().iter().any(|v| matches!(v, Value::Float(_))));
+        }
+    }
+
+    /// Log pops its one float and pushes one float: the cell below is left as it was, in either branch.
+    #[test]
+    fn log_0x0064ee90_pushes_one_float_and_leaves_the_cell_below() {
+        assert_eq!(log_stack(1.0), [text("below"), Value::Float(0.0)]);
+        assert_eq!(log_stack(-3.0), [text("below"), Value::Float(0.0)]);
     }
 
     /// `ScriptCommand::FABS` (0x0064EBD0) run on one float: what it pushes.
