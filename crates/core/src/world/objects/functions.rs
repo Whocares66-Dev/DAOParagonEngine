@@ -4660,3 +4660,121 @@ mod set_health_tests {
         assert_eq!(get_health(&mut w, p), [Value::Int(7)]);
     }
 }
+
+/// `ScriptCommand::GETMAXHEALTH` (0x0065A2C0), Deprecated_GetMaxHealth: the object found by `GetObjectById` (0x005D5BE0),
+/// its slot 0x128's int pushed; -1 (0x0065A2E8) where none is found.
+#[cfg(test)]
+mod get_max_health_tests {
+    use crate::combat::HEALTH;
+    use crate::math::Vec3;
+    use crate::script_commands::DEPRECATED_GET_MAX_HEALTH;
+    use crate::test_support::{call, creature, world};
+    use crate::world::objects::MAX_HEALTH;
+    use crate::world::properties::{BASE, CURRENT, Kind, MODIFIER, Row, Rows};
+    use crate::{Functions, Machine, OBJECT_INVALID, ObjectType, Op, Script, Value, World};
+    use std::sync::Arc;
+
+    fn get_max_health(w: &mut World, o: u32) -> Vec<Value> {
+        let hero = w.hero();
+        call(w, hero, DEPRECATED_GET_MAX_HEALTH, &[Value::Object(o)])
+    }
+
+    /// A world whose health is a depletable from 0 to 999.
+    fn health_world() -> (World, u32) {
+        let (mut w, area) = world();
+        let mut rows = Rows::new();
+        rows.insert(
+            HEALTH,
+            Row {
+                kind: Kind::Depletable,
+                min: 0.0,
+                max: 999.0,
+                link: 0,
+                regen: 0,
+                regen_combat: 0,
+            },
+        );
+        w.property_rows = Some(Arc::new(rows));
+        (w, area)
+    }
+
+    /// `CCCreature::GetMaxHealth` (0x006AB530): Health's total, base and modifier, truncated (0x008E34F0); not the current.
+    #[test]
+    fn get_max_health_is_a_creatures_health_total_truncated() {
+        let (mut w, area) = health_world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        let mut f = Functions::new(&mut w);
+        f.set_property(c, HEALTH, BASE, 40.7);
+        f.set_property(c, HEALTH, MODIFIER, 10.0);
+        f.set_property(c, HEALTH, CURRENT, 12.0);
+        assert_eq!(get_max_health(&mut w, c), [Value::Int(50)]);
+    }
+
+    /// `CCPlaceable::GetMaxHealth` (0x00750F60): its +0x670, not its current health (+0x66C).
+    #[test]
+    fn get_max_health_is_a_placeables_maximum() {
+        let (mut w, area) = world();
+        let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        let x = w.get_mut(p).unwrap();
+        x.state.insert(MAX_HEALTH, 30);
+        x.state.insert("health", 7);
+        assert_eq!(get_max_health(&mut w, p), [Value::Int(30)]);
+    }
+
+    /// Slot 0x128 of any other object, a waypoint or an item: -1.
+    #[test]
+    fn get_max_health_is_minus_1_for_a_waypoint_or_an_item() {
+        let (mut w, area) = world();
+        let wp = w.add(ObjectType::Waypoint, "w", "w", area, Vec3::ZERO);
+        let item = w.add(ObjectType::Item, "i", "i", area, Vec3::ZERO);
+        for o in [wp, item] {
+            assert_eq!(get_max_health(&mut w, o), [Value::Int(-1)], "{o}");
+        }
+    }
+
+    /// 0x0065A2F2: `GetObjectById` answers null for an area, the module and the party, and the -1 of 0x0065A2E8 is pushed.
+    #[test]
+    fn get_max_health_is_minus_1_for_an_area_the_module_and_the_party() {
+        let (mut w, area) = world();
+        let module = w.module();
+        let party = w.add(ObjectType::Party, "party", "party", OBJECT_INVALID, Vec3::ZERO);
+        for o in [area, module, party] {
+            assert_eq!(get_max_health(&mut w, o), [Value::Int(-1)], "{o}");
+        }
+    }
+
+    /// 0x0065A2F2: an id not found answers -1.
+    #[test]
+    fn get_max_health_is_minus_1_for_an_id_not_there() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        assert_eq!(get_max_health(&mut w, c + 1000), [Value::Int(-1)]);
+    }
+
+    /// 0x0065A2CB, 0x0065A309: one object popped and one int pushed, the stack below left alone; with an int on top the
+    /// object's pop fails and the call with it (0x0065A2D4).
+    #[test]
+    fn get_max_health_pops_one_object_and_pushes_one_int() {
+        let (mut w, area) = world();
+        let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        w.get_mut(p).unwrap().state.insert(MAX_HEALTH, 9);
+        let run = |w: &mut World, top: Value| {
+            let ops = vec![
+                Op::Const(Value::Int(5)),
+                Op::Const(top),
+                Op::Action {
+                    command: DEPRECATED_GET_MAX_HEALTH,
+                    args: 1,
+                },
+                Op::Retn,
+            ];
+            let script = Arc::new(Script::assemble("test", ops));
+            let mut machine = Machine::default();
+            machine.caller = w.hero();
+            let ran = machine.run(&script, &mut Functions::new(w));
+            ran.map(|_| machine.stack().to_vec())
+        };
+        assert_eq!(run(&mut w, Value::Object(p)).unwrap(), [Value::Int(5), Value::Int(9)]);
+        assert!(run(&mut w, Value::Int(3)).is_err());
+    }
+}
