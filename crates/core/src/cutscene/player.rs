@@ -364,6 +364,26 @@ pub fn attach_to_object_node<E: Copy + Eq + Hash>(
     (attachment, place)
 }
 
+/// `EC::Cutscene::Actor::ActionLinkToActor::Unlink` (0x007D1150), which Reset (0x007D35F0) and the destructor run: the model
+/// of each link held (`active`, as [`attach_to_object_node`] keeps them) whose link is no longer updated (`linked` false) is
+/// detached from the target's node it hangs on (slot 0xF8 at 0x007D11D2), its dependency gone: the answer is each such
+/// model with the parent it had before the link, which it goes back under (none, none). A link still updated is kept, and
+/// a model never linked has nothing to detach (no node, the test at 0x007D11C4).
+pub fn action_link_to_actor_unlink<E: Copy + Eq + Hash>(
+    active: &mut HashMap<E, (Option<E>, E)>,
+    linked: impl Fn(E) -> bool,
+) -> Vec<(E, Option<E>)> {
+    let mut unlinked = Vec::new();
+    active.retain(|&entity, &mut (parent, _)| {
+        if linked(entity) {
+            return true;
+        }
+        unlinked.push((entity, parent));
+        false
+    });
+    unlinked
+}
+
 /// `EC::Cutscene::Actor::ActionDrawWeapon::Reset` (0x007D1260): both hands' weapons back on their sheathed nodes, slot 3 by
 /// column 0x7083F7D4 and slot 4 by 0xA4C2C80B (`AttachSlot` 0x007CFDB0, [`super::weapon_node_column`] not drawn), as
 /// `(main drawn, off drawn)`. It is the action's slot +0x8, which `Actor::Reset` (0x007D8920, CALL at 0x007D8A91) runs on
@@ -907,5 +927,74 @@ mod tests {
         assert!(!resets(first, Some(offset)), "the same node with an offset: kept");
         assert!(resets(second, Some(offset)), "another node: new");
         assert!(!resets(second, None), "kept again");
+    }
+
+    /// `ActionLinkToActor::Unlink` (0x007D1150): a link no longer updated (reset, or past its length) has its model detached
+    /// from the target's node (slot 0xF8 at 0x007D11D2): its dependency is gone.
+    #[test]
+    fn action_link_to_actor_unlink_0x007d1150_detaches_the_model_from_its_node() {
+        let model = 1u32;
+        let node = 2u32;
+        let mut active = HashMap::new();
+        attach_to_object_node(&mut active, model, node, None, None);
+        assert_eq!(action_link_to_actor_unlink(&mut active, |_| false), vec![(model, None)]);
+        assert!(active.is_empty(), "no dependency is left on the node");
+    }
+
+    /// `ActionLinkToActor::Unlink` (0x007D1150): the detached model goes back under the parent it had before the link was made,
+    /// not the node it hung on, even after the link moved it to another node of the target.
+    #[test]
+    fn action_link_to_actor_unlink_0x007d1150_puts_the_model_back_under_its_parent() {
+        let model = 1u32;
+        let first = 2u32;
+        let second = 3u32;
+        let parent = 4u32;
+        let mut active = HashMap::new();
+        attach_to_object_node(&mut active, model, first, Some(parent), None);
+        attach_to_object_node(&mut active, model, second, Some(first), None);
+        assert_eq!(
+            action_link_to_actor_unlink(&mut active, |_| false),
+            vec![(model, Some(parent))]
+        );
+    }
+
+    /// `ActionLinkToActor::Unlink` (0x007D1150): a model that was never linked has no node to detach from (the test at
+    /// 0x007D11C4 skips slot 0xF8), so nothing is answered and the links held are left as they are.
+    #[test]
+    fn action_link_to_actor_unlink_0x007d1150_leaves_a_model_never_linked() {
+        let mut active: HashMap<u32, (Option<u32>, u32)> = HashMap::new();
+        assert!(action_link_to_actor_unlink(&mut active, |_| false).is_empty());
+        let linked = 1u32;
+        let node = 2u32;
+        attach_to_object_node(&mut active, linked, node, None, None);
+        assert!(action_link_to_actor_unlink(&mut active, |e| e == linked).is_empty());
+        assert_eq!(active.get(&linked), Some(&(None, node)));
+    }
+
+    /// `ActionLinkToActor::Update` (0x007D3CF0) and Unlink (0x007D1150): a link inside its length is updated and stays
+    /// attached, kept across updates (no motion-frame reset); at its length (0x007D4015) it is no longer updated and Unlink
+    /// detaches it.
+    #[test]
+    fn action_link_to_actor_unlink_0x007d1150_runs_only_once_the_link_is_no_longer_updated() {
+        let model = 1u32;
+        let node = 2u32;
+        let parent = 3u32;
+        let (start, stop) = (1.0, 3.0);
+        let mut active = HashMap::new();
+        let mut detached = Vec::new();
+        for t_local in [0.0, 1.0, 1.9, 2.0] {
+            let live = super::super::link_attached(start, stop, t_local);
+            if live {
+                let now = active.get(&model).map(|&(_, at)| at).or(Some(parent));
+                attach_to_object_node(&mut active, model, node, now, None);
+            }
+            detached.extend(action_link_to_actor_unlink(&mut active, |_| live));
+            assert_eq!(active.contains_key(&model), live, "at {t_local}");
+        }
+        assert_eq!(
+            detached,
+            vec![(model, Some(parent))],
+            "detached once, at the link's length"
+        );
     }
 }

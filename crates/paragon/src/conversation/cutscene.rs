@@ -89,7 +89,9 @@ use paragon_core::conversation::participants::{
     Participants, Released as LetGo, admit, bind_effects, erase, let_go, release_effects,
 };
 
-use paragon_core::cutscene::player::{Attachment, Started, attach_to_object_node, link_node};
+use paragon_core::cutscene::player::{
+    Attachment, Started, action_link_to_actor_unlink, attach_to_object_node, link_node,
+};
 use paragon_core::cutscene::{self as rules, ActionKind, DEFAULT_FPS, release_rows, step};
 use paragon_core::math::Quat as CoreQuat;
 /// The field of view of a camera with no CameraFOV, in degrees (a conversation's camera's, 0x0068D74E).
@@ -2295,16 +2297,12 @@ fn drive_links(
             }
         }
     }
-    active.retain(|&entity, &mut (prev, _)| {
-        if wanted.iter().any(|w| w.0 == entity) {
-            return true;
-        }
+    for (entity, prev) in action_link_to_actor_unlink(&mut active, |e| wanted.iter().any(|w| w.0 == e)) {
         match prev {
             Some(parent) => commands.entity(entity).try_insert(ChildOf(parent)),
             None => commands.entity(entity).try_remove::<ChildOf>(),
         };
-        false
-    });
+    }
     for (entity, node, offset) in wanted {
         let parent = parents.get(entity).ok().map(ChildOf::parent);
         let (attachment, place) = attach_to_object_node(&mut active, entity, node, parent, offset);
