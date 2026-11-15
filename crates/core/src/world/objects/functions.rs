@@ -1,6 +1,6 @@
 //! The script functions of objects, by their numbers in script.ldf.
 
-use super::shapes::{apply_facing, facing_along};
+use super::shapes::apply_facing;
 use super::{MAX_HEALTH, PLACEABLE_ACTION, PLACEABLE_STATE};
 use crate::commands::{CommandData, JUMP_TO_LOCATION, Location};
 use crate::effects::EFFECT;
@@ -44,6 +44,13 @@ pub const SET_LOCATION_FACING_Y_SCALE: f32 = -1.0;
 pub fn set_location_facing(l: Location, facing: f32) -> Location {
     let Vec3 { x, y, .. } = Vec3::from_angle(facing);
     l.with_vector(Vec3::new(x, y * SET_LOCATION_FACING_Y_SCALE, 0.0))
+}
+
+/// `ScriptCommand::SETLOCATIONORIENTATION` (0x0065B860): the location with its orientation vector (+0x10) replaced by the
+/// vector given, made unit by `Vector3::Normalized` (CALL 0x00451A30 at 0x0065B8C0) and stored whole (`MOVAPS` at 0x0065B8D1):
+/// a z is kept, the length is not, and one of squared length 1e-6 or less is (1, 0, 0). The position and the area are kept.
+pub fn set_location_orientation(l: Location, v: Vec3) -> Location {
+    l.with_vector(v.normalized())
 }
 
 /// The type byte of an object array.
@@ -767,25 +774,9 @@ impl Functions<'_> {
                 m.push(v);
             }
             SET_LOCATION_ORIENTATION => {
-                // SetLocationOrientation (0x0065B860, DAOLib dev/script_commands/locations.md): the
-                // vector stored normalized, and an empty or tiny one (|v|² ≤ 1e-6) as (1, 0, 0),
-                // a facing of -90. A location keeps a facing here, the facing along the vector on
-                // the ground (a vertical one -180, as the exe reads (0, 0, 1) back); a z is kept in
-                // `orientation` (the vector normalized), the length is not.
-                let mut l = self.pop_location(m)?;
-                let Vec3 { x, y, z } = m.pop_vector()?;
-                let length = (x * x + y * y + z * z).sqrt();
-                l.orientation = None;
-                l.facing = if x * x + y * y + z * z <= 1e-6 {
-                    -90.0
-                } else {
-                    // The vector normalized with its z kept, where it has one (locations.md).
-                    if z != 0.0 {
-                        l.orientation = Some(Vec3::new(x / length, y / length, z / length));
-                    }
-                    facing_along(x, y)
-                };
-                let v = self.keep_location(l);
+                let l = self.pop_location(m)?;
+                let v = set_location_orientation(l, m.pop_vector()?);
+                let v = self.keep_location(v);
                 m.push(v);
             }
             IS_LOCATION_SAFE => {
@@ -3635,6 +3626,141 @@ mod get_orientation_from_location_tests {
         assert_eq!(stack, want);
         assert!(over(&mut w, vec![Value::Float(1.0)]).is_none());
         assert!(over(&mut w, vec![Value::Object(area)]).is_none());
+    }
+}
+
+/// `ScriptCommand::SETLOCATIONORIENTATION` (0x0065B860): the location popped (0x0065B88D), then the vector (0x0065B8AD); the
+/// vector made unit (`Vector3::Normalized`, 0x0065B8C0) stored as the orientation (0x0065B8D1) and the location pushed back.
+#[cfg(test)]
+mod set_location_orientation_tests {
+    use super::set_location_orientation;
+    use crate::commands::{LOCATION as LOCATION_KIND, Location};
+    use crate::math::Vec3;
+    use crate::script_commands::{GET_ORIENTATION_FROM_LOCATION, SET_LOCATION_ORIENTATION};
+    use crate::test_support::{call, call_counted, world};
+    use crate::vm::value::Engine;
+    use crate::world::EngineData;
+    use crate::{Functions, Machine, OBJECT_INVALID, Op, Script, Value, World};
+    use std::sync::Arc;
+
+    fn given(area: u32) -> Location {
+        Location {
+            area,
+            position: Vec3::new(1.0, 2.0, 3.0),
+            facing: 30.0,
+            orientation: None,
+        }
+    }
+
+    fn handle(w: &mut World, l: Location) -> Value {
+        Value::Engine(Engine {
+            kind: LOCATION_KIND,
+            id: w.keep(EngineData::Location(l)),
+        })
+    }
+
+    fn held(w: &World, v: &Value) -> Location {
+        match *v {
+            Value::Engine(Engine {
+                kind: LOCATION_KIND,
+                id,
+            }) => match w.engine(id) {
+                Some(EngineData::Location(l)) => *l,
+                _ => panic!("handle {id} holds no location"),
+            },
+            ref other => panic!("not a location: {other:?}"),
+        }
+    }
+
+    /// 0x0065B8C0..0x0065B8D1: the orientation is `Vector3::Normalized` of the vector, bit for bit: a z kept, the length
+    /// not, a flat vector stored as its own unit vector.
+    #[test]
+    fn set_location_orientation_0x0065b860_stores_the_vector_normalized() {
+        for v in [
+            Vec3::new(0.0, 3.0, 4.0),
+            Vec3::new(2.0, -1.0, 0.0),
+            Vec3::new(-7.0, 0.5, 2.0),
+            Vec3::new(0.0, 0.0, 5.0),
+        ] {
+            let got = set_location_orientation(given(7), v).vector();
+            assert_eq!(got, v.normalized(), "{v:?}");
+            assert!((got.length_squared() - 1.0).abs() < 1e-6, "{v:?}");
+        }
+        let tilted = set_location_orientation(given(7), Vec3::new(0.0, 3.0, 4.0)).vector();
+        assert_eq!(tilted, Vec3::new(0.0, 0.6, 0.8));
+    }
+
+    /// Normalized's guard (0x00451A64): a squared length of 1e-6 or less, (0, 0, 0) too, is stored as (1, 0, 0); one just
+    /// above is scaled.
+    #[test]
+    fn set_location_orientation_0x0065b860_stores_a_tiny_vector_as_east() {
+        for v in [Vec3::ZERO, Vec3::new(0.0005, 0.0005, 0.0), Vec3::new(0.0, 0.0, -0.0009)] {
+            assert_eq!(set_location_orientation(given(7), v).vector(), Vec3::X, "{v:?}");
+        }
+        let above = Vec3::new(0.0, 0.002, 0.0);
+        assert_eq!(set_location_orientation(given(7), above).vector(), above.normalized());
+        assert_ne!(above.normalized(), Vec3::X);
+    }
+
+    /// Only +0x10 is written (0x0065B8D1) before the push: the position and the area are the location's as given.
+    #[test]
+    fn set_location_orientation_0x0065b860_keeps_position_and_area() {
+        for l in [given(7), given(OBJECT_INVALID), Location::empty()] {
+            let got = set_location_orientation(l, Vec3::new(1.0, 1.0, 1.0));
+            assert_eq!((got.position, got.area), (l.position, l.area));
+        }
+    }
+
+    /// Through the script: GetOrientationFromLocation (0x0065B7B0) reads back the unit vector stored.
+    #[test]
+    fn set_location_orientation_0x0065b860_is_read_back_by_get_orientation_from_location() {
+        let (mut w, area) = world();
+        let hero = w.hero();
+        let l = handle(&mut w, given(area));
+        let v = Vec3::new(-7.0, 0.5, 2.0);
+        // The vector's cells, z on top (`pop_vector` takes z, y, x in turn).
+        let cells = [l, Value::Float(v.z), Value::Float(v.y), Value::Float(v.x)];
+        let out = call_counted(&mut w, hero, SET_LOCATION_ORIENTATION, &cells, 2);
+        let read = call(&mut w, hero, GET_ORIENTATION_FROM_LOCATION, &[out[0].clone()]);
+        let e = v.normalized();
+        assert_eq!(read, [Value::Float(e.x), Value::Float(e.y), Value::Float(e.z)]);
+    }
+
+    /// SetLocationOrientation over the cells given (the first popped first), above an int 5; the stack left, none where it
+    /// fails.
+    fn over(w: &mut World, cells: Vec<Value>) -> Option<Vec<Value>> {
+        let mut ops = vec![Op::Const(Value::Int(5))];
+        ops.extend(cells.into_iter().rev().map(Op::Const));
+        ops.push(Op::Action {
+            command: SET_LOCATION_ORIENTATION,
+            args: 2,
+        });
+        ops.push(Op::Retn);
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        machine.caller = w.hero();
+        let ran = machine.run(&script, &mut Functions::new(w));
+        ran.ok().map(|()| machine.stack().to_vec())
+    }
+
+    /// 0x0065B88D then 0x0065B8AD: the location first, then the vector, one location pushed and the stack below kept; the
+    /// vector on top fails the location's pop (0x0065B894), an int in the vector fails its pop (0x0065B8B4).
+    #[test]
+    fn set_location_orientation_0x0065b860_pops_the_location_then_the_vector() {
+        let (mut w, area) = world();
+        let l = handle(&mut w, given(area));
+        let f = Value::Float;
+        let stack = over(&mut w, vec![l.clone(), f(0.0), f(4.0), f(3.0)]).unwrap();
+        match &stack[..] {
+            [Value::Int(5), got] => {
+                let got = held(&w, got);
+                assert_eq!(got.vector(), Vec3::new(3.0, 4.0, 0.0).normalized());
+                assert_eq!(got.position, given(area).position);
+            }
+            s => panic!("{s:?}"),
+        }
+        assert!(over(&mut w, vec![f(0.0), f(4.0), f(3.0), l.clone()]).is_none());
+        assert!(over(&mut w, vec![l, Value::Int(0), f(4.0), f(3.0)]).is_none());
     }
 }
 
