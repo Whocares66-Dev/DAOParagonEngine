@@ -2562,10 +2562,12 @@ impl Functions<'_> {
             // Followers.
             SET_FOLLOWER_STATE => {
                 // SetFollowerState (0x0065E6E0): only where the client has a party (`g_clientExoApp`+0xD0 then its +0x58,
-                // the JZs at 0x0065E767 and 0x0065E776: `get_party`); with none, nothing. Its online telemetry of a join
-                // or leave by the party picker's "player" row ('GAME', 'FJON'/'FLEV', `ForScript_SendOnlineTelemetry`
-                // 0x0047D4D0 at 0x0065E96A) returns at once with no online service (interface/functions.rs), so it is
-                // not kept.
+                // the JZs at 0x0065E767 and 0x0065E776: `get_party`); with none, nothing. Before the set it sends online
+                // telemetry ('GAME', with 'FJON' for a state not 0 on a creature outside the pool or 'FLEV' for 0 on one in
+                // it) for a creature whose tag is not "player" (the `!=` 0x004C0E50 at 0x0065E890) and is a row of the
+                // module's party picker table (column 0x88578372, 0x0065E8F9), the tag from its ninth character as the
+                // text. `ForScript_SendOnlineTelemetry` (0x0047D4D0 at 0x0065E96A) returns at once with no online service
+                // and changes no game state (interface/functions.rs), so it is not kept.
                 let o = m.pop_object()?; // CALL 0x00A2F6D0 at 0x0065E732
                 let state = m.pop_int()?; // CALL 0x00A2F3C0 at 0x0065E750
                 if get_party(self.world).is_some() {
