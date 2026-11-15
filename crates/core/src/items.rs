@@ -2480,6 +2480,76 @@ mod items_tests {
         assert!(!r.w.backpack(c).contains(&worn));
     }
 
+    fn ability(r: &Rig, item: u32) -> i32 {
+        r.w.get(item).unwrap().item.as_ref().unwrap().ability
+    }
+
+    /// `ForScript_SetItemAbilityId` (0x00752D80) stores the int as it is given (the +0x660 attribute's slot 0x54 at
+    /// 0x00752D97; the handler passes the popped int unchanged, 0x0065E388): GetItemAbilityId reads back that value, 0 and a
+    /// negative one included.
+    #[test]
+    fn set_item_ability_id_0x00752d80_stores_the_value_as_given() {
+        use crate::script_commands::GET_ITEM_ABILITY_ID;
+        let mut r = Rig::new();
+        let c = creature(&mut r.w, r.area, 0, Vec3::ZERO);
+        let sword = r.item(SWORD);
+        for value in [300, 0, -5] {
+            r.call(c, SET_ITEM_ABILITY_ID, &[O(sword), I(value), I(1)]);
+            assert_eq!(r.call(c, GET_ITEM_ABILITY_ID, &[O(sword)]), [I(value)]);
+        }
+    }
+
+    /// 0x00752DAE: the holder's slot 0x28, `ListItemLocation::ReAddItem` (0x007CA770) for a chest: the item goes out and back
+    /// in, just before the first entry it now merges with (`CanMergeWith` 0x00755A70 compares the ability), with no event.
+    #[test]
+    fn set_item_ability_id_0x00752d80_re_adds_the_item_beside_its_new_match() {
+        let mut r = Rig::new();
+        let chest = r.w.add(ObjectType::Placeable, "chest", "chest", r.area, Vec3::ZERO);
+        let [a, b, c] = [SWORD; 3].map(|base| {
+            let item = r.item(base);
+            r.w.get_mut(item).unwrap().item.as_mut().unwrap().owner = chest;
+            r.w.get_mut(chest).unwrap().inventory.push(item);
+            item
+        });
+        r.w.get_mut(c).unwrap().item.as_mut().unwrap().ability = 7;
+        events(&mut r.w);
+        r.call(chest, SET_ITEM_ABILITY_ID, &[O(a), I(7), I(0)]);
+        assert_eq!(ability(&r, a), 7);
+        assert_eq!(r.w.get(chest).unwrap().inventory, [b, a, c]);
+        assert!(events(&mut r.w).is_empty());
+    }
+
+    /// 0x00752DA0: an item with no holder (+0x4E8 null) takes the ability and nothing more; a worn one's holder is an
+    /// equipment slot, whose slot 0x28 is a bare `ret` (0x00455850): it keeps its slot.
+    #[test]
+    fn set_item_ability_id_0x00752d80_sets_an_unheld_or_worn_item_in_place() {
+        let mut r = Rig::new();
+        let c = creature(&mut r.w, r.area, 0, Vec3::ZERO);
+        let loose = r.item(SWORD);
+        events(&mut r.w);
+        r.call(c, SET_ITEM_ABILITY_ID, &[O(loose), I(4), I(0)]);
+        assert_eq!(ability(&r, loose), 4);
+        assert_eq!(r.w.get(loose).unwrap().item.as_ref().unwrap().owner, OBJECT_INVALID);
+        assert!(events(&mut r.w).is_empty());
+
+        let worn = r.item(SWORD);
+        assert!(r.equip(c, worn, 0));
+        r.call(c, SET_ITEM_ABILITY_ID, &[O(worn), I(4), I(0)]);
+        assert_eq!(ability(&r, worn), 4);
+        assert_eq!(r.slot(c, 0), Some(worn));
+        assert!(!r.w.backpack(c).contains(&worn));
+    }
+
+    /// SETITEMABILITYID (0x0065E330) pops the item (0x0065E34D) and nAbilityId (0x0065E36C) alone: nPower stays on the stack.
+    #[test]
+    fn set_item_ability_id_0x0065e330_leaves_npower_on_the_stack() {
+        let mut r = Rig::new();
+        let c = creature(&mut r.w, r.area, 0, Vec3::ZERO);
+        let sword = r.item(SWORD);
+        assert_eq!(r.call(c, SET_ITEM_ABILITY_ID, &[O(sword), I(3), I(8)]), [I(8)]);
+        assert_eq!(ability(&r, sword), 3);
+    }
+
     fn damaged(r: &Rig, item: u32) -> bool {
         r.w.get(item).unwrap().item.as_ref().unwrap().damaged
     }
