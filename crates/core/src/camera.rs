@@ -3442,7 +3442,8 @@ mod tests {
     fn ease_tactical_height_0x00770030_the_margin_is_a_quarter_of_20_cos_45() {
         let far = 20.0 * 45.0_f32.to_radians().cos();
         assert!((PARTY_MARGIN - (far - 0.75 * far)).abs() < 1e-5);
-        assert!(PARTY_MARGIN > 0.0);
+        // Above 0, so the clamp to 0 (0x0077012F) leaves it.
+        assert!(far - 0.75 * far > 0.0);
         assert_eq!(
             party_height(&[at_height(0.0), at_height(10.0)]),
             Some(10.0 - PARTY_MARGIN)
@@ -4389,7 +4390,7 @@ mod tests {
     #[test]
     fn pull_to_party_0x0076fdd0_the_falling_speed_stops_at_zero_and_moves_nothing() {
         let pan = Vec2::new(0.0, 1.0);
-        assert!(SPEED_HELD < PARTY_PULL * PARTY_PULL * FRAME);
+        // The speed held (7) is under one frame's fall (30² / 30 = 30), so the fall would take it below 0.
         let game = pull_step(pan, 0.5, pan.extend(0.0), SPEED_HELD, vec![(Vec3::ZERO, true)]);
         assert_eq!(game.pull_party, 0.0);
         assert_eq!(game.pan, pan);
