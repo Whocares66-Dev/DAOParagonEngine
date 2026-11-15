@@ -450,22 +450,19 @@ mod tests {
         }
     }
 
-    /// 0x00753F76 into 0x00A66B40: the answer for a wield slot names the appearance slot alone, as GetWeapon is asked; whether
-    /// that slot holds a weapon model is the caller's to find (none, GetWeapon's null at 0x00A66B57), so the off hand and
-    /// the ammunition ask for the same slot.
+    /// 0x00753EFF and 0x00753F45 beside `CAppearance::SlotOfInventorySlot` (0x007480D0): the slot GetWeapon is asked for
+    /// (0x00753F76) is the appearance slot the wield slot's weapon model was equipped into, so the off hand and the
+    /// ammunition ask for the same one.
     #[test]
-    fn get_model_object_asks_for_the_appearance_slot_not_a_weapon() {
-        let off = worn(&[(SLOT_OFFHAND, ITEM)]);
-        let ammo = worn(&[(SLOT_RANGEDAMMO, ITEM)]);
-        assert_eq!(
-            get_model_object(ITEM, Some(&off), WearerModel::Wields),
-            get_model_object(ITEM, Some(&ammo), WearerModel::Wields)
-        );
-        assert_eq!(
-            crate::animation::character::slot_of_inventory_slot(SLOT_RANGEDAMMO),
-            4,
-            "the appearance slot the ammunition's looks go in"
-        );
+    fn get_model_object_asks_for_the_appearance_slot_the_wield_slot_is_drawn_in() {
+        for slot in [SLOT_MAIN, SLOT_OFFHAND, SLOT_RANGEDAMMO] {
+            let equipped = worn(&[(slot, ITEM)]);
+            assert_eq!(
+                get_model_object(ITEM, Some(&equipped), WearerModel::Wields),
+                ItemModelObject::Weapon(crate::animation::character::slot_of_inventory_slot(slot)),
+                "slot {slot}"
+            );
+        }
     }
 
     /// An effect no game object placed is no object's: no removal matches it by id.
