@@ -4741,6 +4741,32 @@ mod tests {
         assert_eq!(is_controlled(&mut w, b), [I(0)]);
     }
 
+    /// `ForScript_IsControlled` (0x006316D0): with nobody selected the set's lookup (0x006316E2) finds nothing, and every
+    /// creature, the hero included, answers 0.
+    #[test]
+    fn iscontrolled_0x006316d0_answers_0_for_all_with_an_empty_selection() {
+        let (mut w, area) = crate::test_support::world();
+        let hero = w.hero();
+        let a = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
+        w.party_state.selection.clear();
+        assert_eq!(crate::controlled(&w), crate::OBJECT_INVALID);
+        assert_eq!(is_controlled(&mut w, a), [I(0)]);
+        assert_eq!(is_controlled(&mut w, hero), [I(0)]);
+    }
+
+    /// `ForScript_IsControlled` (0x006316D0): an object that is no creature is never in the selection, and answers 0 while a
+    /// creature is selected.
+    #[test]
+    fn iscontrolled_0x006316d0_answers_0_for_a_non_creature() {
+        let (mut w, area) = crate::test_support::world();
+        let a = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
+        crate::set_selection(&mut w, a, false);
+        let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        assert_eq!(is_controlled(&mut w, p), [I(0)]);
+        assert_eq!(is_controlled(&mut w, area), [I(0)]);
+        assert_eq!(is_controlled(&mut w, a), [I(1)]);
+    }
+
     /// `GetPackage` (0x00661430, command 317) of `o`, asked by the hero.
     fn get_package(w: &mut World, o: u32) -> Vec<Value> {
         let hero = w.hero();
