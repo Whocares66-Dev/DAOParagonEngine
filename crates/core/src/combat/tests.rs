@@ -5160,3 +5160,127 @@ fn on_health_changed_0x006bc4b0_runs_the_revive_hook_unless_a_simulate_death_is_
     assert!(!w.creature_dead(c));
     assert!(w.look_at_switches.is_empty(), "a SimulateDeath held: no revive hook");
 }
+
+/// apr_base's AppearanceRestrictionGroup (m2da 2) by row, 1 the group 0b0001, 2 the groups 0b0110, any other row 0; and
+/// abi_base (m2da 1): 200 and 201 conditioned on the appearance group alone (Conditions 0x100), their Condition_AppGroup
+/// 0b0010 and 0b1000.
+struct GroupRows;
+
+impl crate::world::game::Data for GroupRows {
+    fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+        match (table, column, row) {
+            (2, "AppearanceRestrictionGroup", 1) => Some(0b0001),
+            (2, "AppearanceRestrictionGroup", 2) => Some(0b0110),
+            (2, "AppearanceRestrictionGroup", _) => Some(0),
+            (1, "Conditions", 200 | 201) => Some(0x100),
+            (1, "Condition_AppGroup", 200) => Some(0b0010),
+            (1, "Condition_AppGroup", 201) => Some(0b1000),
+            (1, _, 200 | 201) => Some(0),
+            _ => None,
+        }
+    }
+    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+        None
+    }
+    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+        None
+    }
+}
+
+/// The appearance-group bit of `ForScript_CanUseConditionedAbility` (0x0071C310).
+const APPEARANCE_GROUP_CONDITION: i32 = 0x100;
+
+/// `use_conditions` of `ability` for `c`, asked the appearance group, with [`GroupRows`].
+fn group_conditions(w: &World, c: u32, ability: i32, asked: i32) -> (bool, Option<i32>) {
+    super::use_conditions(
+        w,
+        Some(&GroupRows),
+        &crate::world::properties::Rows::default(),
+        c,
+        ability,
+        asked,
+    )
+}
+
+/// `CCCreatureAppearance::GetRestrictionGroup` (0x0071A210) answers the AppearanceRestrictionGroup cell (+0x9C, 0x0071A21F)
+/// of the creature's current apr_base row: a change of appearance changes the group 0x0071C310 tests.
+#[test]
+fn get_restriction_group_0x0071a210_reads_the_current_appearance_row() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    w.get_mut(c).unwrap().appearance = 2;
+    assert_eq!(
+        group_conditions(&w, c, 200, APPEARANCE_GROUP_CONDITION),
+        (true, None),
+        "row 2"
+    );
+    w.get_mut(c).unwrap().appearance = 1;
+    assert_eq!(
+        group_conditions(&w, c, 200, APPEARANCE_GROUP_CONDITION),
+        (false, Some(REASON_APPEARANCE_GROUP)),
+        "row 1"
+    );
+    w.get_mut(c).unwrap().appearance = 2;
+    assert_eq!(
+        group_conditions(&w, c, 200, APPEARANCE_GROUP_CONDITION),
+        (true, None),
+        "row 2 again"
+    );
+}
+
+/// `ForScript_CanUseConditionedAbility` (0x0071C310) passes the group bit only when Condition_AppGroup & the group
+/// (`GetRestrictionGroup` 0x0071A210) is not 0 (0x0071C4BA), else refuses with the group's reason (0x5D8BE).
+#[test]
+fn get_restriction_group_0x0071a210_passes_only_a_shared_group_bit() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let refused = (false, Some(REASON_APPEARANCE_GROUP));
+    for (row, ability, answer) in [
+        (2, 200, (true, None)),
+        (2, 201, refused),
+        (1, 200, refused),
+        (1, 201, refused),
+        (3, 200, refused),
+    ] {
+        w.get_mut(c).unwrap().appearance = row;
+        assert_eq!(
+            group_conditions(&w, c, ability, APPEARANCE_GROUP_CONDITION),
+            answer,
+            "row {row}, ability {ability}"
+        );
+    }
+}
+
+/// The row is the appearance word at +0x58, zero-extended (`MOVZX` at 0x0071A210): SetAppearanceType keeps the row's low 16
+/// bits (0x00674C80), so 65536 + 2 is row 2 and its group.
+#[test]
+fn get_restriction_group_0x0071a210_reads_the_rows_low_sixteen_bits() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    w.get_mut(c).unwrap().appearance = 1;
+    call(&mut w, c, SET_APPEARANCE_TYPE, &[O(c), I(65536 + 2), I(0)]);
+    assert_eq!(w.get(c).unwrap().appearance, 2);
+    assert_eq!(group_conditions(&w, c, 200, APPEARANCE_GROUP_CONDITION), (true, None));
+}
+
+/// The group is read from the appearance alone: the creature's class and weapons change nothing, and with the group bit
+/// not asked (or no conditions asked) a creature of no group is not refused for it.
+#[test]
+fn get_restriction_group_0x0071a210_is_asked_only_for_the_group_bit() {
+    use crate::world::properties::BASE;
+    let mut w = World::default();
+    let c = creature(&mut w);
+    w.get_mut(c).unwrap().appearance = 3;
+    for asked in [0, 0x1, 0xE00] {
+        assert_eq!(group_conditions(&w, c, 200, asked), (true, None), "asked {asked:#x}");
+    }
+    w.get_mut(c).unwrap().appearance = 2;
+    for class in [1.0, 2.0, 3.0] {
+        w.get_mut(c).unwrap().properties.insert((27, BASE), class);
+        assert_eq!(
+            group_conditions(&w, c, 200, APPEARANCE_GROUP_CONDITION),
+            (true, None),
+            "class {class}"
+        );
+    }
+}
