@@ -230,6 +230,10 @@ pub struct AttackState {
     /// standing draw, `SetWeaponState(1, overlay 0)` 0x007A4F90), the turn and the swing waiting for it; `now` where nothing
     /// was drawn.
     pub prepared: Option<f32>,
+    /// What `AttackPrepare` (0x007A6150) queued after the draw, chosen as it ran: the side turn attack (sub-action 13 alone,
+    /// 0x007A644C) where set, else the turn to face and the swing or the shot (39, then 1 or 2). The facing and the target's
+    /// place are those of that run, not of the draw's end.
+    pub side_attack: bool,
     pub swing: Option<SwingState>,
     /// The approach `Commands::AttackStart` (0x00742FD0) chose, once (0x00743057): the ranged one's range (sub-action 15's
     /// float 0), none for the melee one (sub-action 4). `AttackPrepare` (0x007A6150) reads the same choice again from
@@ -269,6 +273,7 @@ pub fn attack_start(
         approach: crate::approach::Approach::new(now, crate::approach::approach_timeout(command)),
         turning: false,
         prepared: None,
+        side_attack: false,
         swing: None,
         ranged,
         spaces,

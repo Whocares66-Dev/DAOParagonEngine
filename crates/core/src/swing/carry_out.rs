@@ -423,13 +423,15 @@ impl AttackState {
                 ));
             }
             self.prepared = Some(step.map_or(now, |seconds| now + seconds));
+            // The side turn attack (`AttackPrepare` at 0x007A62C4, after the draw is asked for and the ranged choice, int 1, at
+            // 0x007A61FE): a melee attacker with `HasTurnAttacks` and its target 45 to 135 degrees off its facing now attacks
+            // with sub-action 13 alone, once the draw is over: no turn to face, no swing.
+            self.side_attack = ranged.is_none() && crate::turn_attack_wanted(f, object, target);
         }
         if self.prepared.is_some_and(|until| now < until) {
             return Some(self);
         }
-        // The side turn attack (`AttackPrepare` at 0x007A62C4): a melee attacker with `HasTurnAttacks` and its target 45 to
-        // 135 degrees off its facing attacks with sub-action 13 alone: no turn to face, no swing.
-        if ranged.is_none() && !self.turning && crate::turn_attack_wanted(f, object, target) {
+        if self.side_attack {
             return self.pending_turn(f, host, object);
         }
         // The turn's goal (TurnToObject, sub-action 39, 0x007A69E0, [`crate::turn_goal`]): the target's position for a
@@ -1086,6 +1088,195 @@ mod tests {
         assert!(swing.is_swing && swing.melee);
         assert!((swing.until - (1.0 + 1.6)).abs() < 1e-6, "{}", swing.until);
         assert_eq!(state.prepared, Some(1.0), "the draw is asked for once");
+    }
+
+    /// apr_base (2): row 47 has `HasTurnAttacks` set (the ogre's), every other row clear.
+    struct Ogre;
+
+    impl crate::Data for Ogre {
+        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+            (table == crate::tables::TABLE_APPEARANCE && column == "HasTurnAttacks").then_some(i32::from(row == 47))
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+    }
+
+    /// An attacker of `appearance` at [`HERE`] facing +y, in reach of its target a metre along +x (90 degrees off: a side
+    /// target), the approach over; its command result 1, as `COMMAND_PENDING` leaves it for the side turn attack.
+    fn in_reach(world: &mut World, appearance: i32) -> (u32, u32, AttackState) {
+        let (attacker, target, mut state) = attacking(world, 1);
+        let a = world.get_mut(attacker).unwrap();
+        a.appearance = appearance;
+        a.command_result = 1;
+        crate::test_support::set_health(world, target, 10.0);
+        state.turning = true;
+        (attacker, target, state)
+    }
+
+    /// A host with clips for both side turns and the swing, and a standing draw of `stance` seconds (none: nothing drawn).
+    fn reach_host(stance: Option<f32>) -> Recorded {
+        let mut host = Recorded {
+            stance,
+            grid: Some(open_ground()),
+            ..host()
+        };
+        for row in [crate::PENDING_TURN_RIGHT, crate::PENDING_TURN_LEFT, ATTACK_SWING] {
+            host.clips.insert(row, 2.0);
+        }
+        host
+    }
+
+    fn side_turned(host: &Recorded) -> bool {
+        host.played
+            .iter()
+            .any(|&r| r == crate::PENDING_TURN_RIGHT || r == crate::PENDING_TURN_LEFT)
+    }
+
+    /// `AttackPrepare` (0x007A6150) fails -7 (0x007A646F) for a target that is dead (`ForScript_IsDead`, health at or below 0,
+    /// 0x007A61DC) before the draw (0x007A61EA) or any sub-action: the command ends, the body stands, nothing turns or plays.
+    #[test]
+    fn attack_prepare_0x007a6150_fails_a_dead_target_before_drawing() {
+        let mut world = World::default();
+        let (attacker, target, state) = in_reach(&mut world, 47);
+        crate::test_support::set_health(&mut world, target, 0.0);
+        let mut host = reach_host(Some(1.0));
+        let mut f = Functions::new(&mut world);
+        f.data = Some(&Ogre);
+        assert!(state.carry_out(&mut f, &mut host, attacker).is_none());
+        assert_eq!(host.asked, ["stand_at_end"]);
+        assert!(host.played.is_empty());
+        assert!(
+            host.lines
+                .last()
+                .unwrap()
+                .ends_with(&format!(": {}", crate::TARGET_DESTROYED))
+        );
+    }
+
+    /// The standing draw is asked for first (`SetWeaponState(1, overlay 0)` at 0x007A61EA) and the side turn attack queued
+    /// behind it waits for it: nothing plays until the draw's clip is over.
+    #[test]
+    fn attack_prepare_0x007a6150_the_side_attack_waits_for_the_draw() {
+        let mut world = World::default();
+        let (attacker, _, state) = in_reach(&mut world, 47);
+        let mut host = reach_host(Some(1.0));
+        let mut f = Functions::new(&mut world);
+        f.data = Some(&Ogre);
+        let state = state
+            .carry_out(&mut f, &mut host, attacker)
+            .expect("the draw is waited for");
+        assert_eq!(state.prepared, Some(1.0));
+        assert!(host.played.is_empty());
+        host.now = 0.5;
+        let state = state
+            .carry_out(&mut f, &mut host, attacker)
+            .expect("the draw is waited for");
+        assert!(host.played.is_empty());
+        host.now = 1.0;
+        let state = state.carry_out(&mut f, &mut host, attacker);
+        assert!(state.is_some_and(|s| s.swing.is_some()), "{:?}", host.lines);
+        assert!(side_turned(&host));
+    }
+
+    /// A ranged attack (int 1 == 1, 0x007A61FE) turns to face and shoots (39, 2): never the side turn attack, even for an
+    /// appearance with `HasTurnAttacks` and a target 90 degrees off.
+    #[test]
+    fn attack_prepare_0x007a6150_a_ranged_attack_never_strikes_to_the_side() {
+        let mut world = World::default();
+        let (attacker, _, mut state) = in_reach(&mut world, 47);
+        state.ranged = Some(20.0);
+        let mut host = reach_host(None);
+        let mut f = Functions::new(&mut world);
+        f.data = Some(&Ogre);
+        let state = state.carry_out(&mut f, &mut host, attacker);
+        assert!(
+            state.is_some_and(|s| s.swing.is_none()),
+            "the turn goes on: {:?}",
+            host.lines
+        );
+        assert!(host.asked.contains(&"turn_toward"));
+        assert!(!side_turned(&host));
+    }
+
+    /// A melee attacker with `HasTurnAttacks` and its target 90 degrees off queues the side turn attack alone (13,
+    /// 0x007A644C): it plays the side clip (the target on its right, 179) with no turn to face and no swing clip.
+    #[test]
+    fn attack_prepare_0x007a6150_strikes_a_side_target_with_the_turn_attack_alone() {
+        let mut world = World::default();
+        let (attacker, _, state) = in_reach(&mut world, 47);
+        let mut host = reach_host(None);
+        let mut f = Functions::new(&mut world);
+        f.data = Some(&Ogre);
+        let state = state.carry_out(&mut f, &mut host, attacker);
+        assert!(state.is_some_and(|s| s.swing.is_some()), "{:?}", host.lines);
+        assert!(!host.asked.contains(&"turn_toward"));
+        assert_eq!(host.played, [crate::PENDING_TURN_RIGHT]);
+    }
+
+    /// Without `HasTurnAttacks`, or with the target ahead (under 45 degrees off), the attacker turns to face (39) before its
+    /// swing (1, 0x007A63E9): the turn is asked and no side clip plays.
+    #[test]
+    fn attack_prepare_0x007a6150_otherwise_turns_to_face_then_swings() {
+        for (appearance, at) in [(1, HERE + Vec3::X), (47, HERE + Vec3::Y)] {
+            let mut world = World::default();
+            let (attacker, target, state) = in_reach(&mut world, appearance);
+            world.get_mut(target).unwrap().position = at;
+            let mut host = reach_host(None);
+            // The host's body faces as the world's does, +y.
+            host.orientation = Some(Vec3::Y);
+            let mut f = Functions::new(&mut world);
+            f.data = Some(&Ogre);
+            let mut state = state.carry_out(&mut f, &mut host, attacker);
+            // The turn, then the swing within a degree.
+            for _ in 0..2 {
+                if state.as_ref().is_some_and(|s| s.swing.is_none()) {
+                    state = state.unwrap().carry_out(&mut f, &mut host, attacker);
+                }
+            }
+            assert!(
+                state.is_some_and(|s| s.swing.is_some()),
+                "{appearance}: {:?}",
+                host.lines
+            );
+            assert!(!side_turned(&host), "{appearance}");
+            assert!(host.played.contains(&ATTACK_SWING), "{appearance}");
+            if appearance == 1 {
+                assert!(host.asked.contains(&"turn_toward"), "a side target is turned to");
+            }
+        }
+    }
+
+    /// The choice is `AttackPrepare`'s own run's (the angle at 0x007A630F, the sub-actions queued then): a target that moves
+    /// while the draw plays changes neither the side attack chosen nor the turn and swing chosen.
+    #[test]
+    fn attack_prepare_0x007a6150_chooses_once_before_the_draw() {
+        for (start, moved, side) in [
+            (HERE + Vec3::X, HERE + Vec3::Y, true),
+            (HERE + Vec3::Y, HERE + Vec3::X, false),
+        ] {
+            let mut world = World::default();
+            let (attacker, target, state) = in_reach(&mut world, 47);
+            world.get_mut(target).unwrap().position = start;
+            let mut host = reach_host(Some(1.0));
+            host.orientation = Some(Vec3::Y);
+            let state = {
+                let mut f = Functions::new(&mut world);
+                f.data = Some(&Ogre);
+                state
+                    .carry_out(&mut f, &mut host, attacker)
+                    .expect("the draw is waited for")
+            };
+            world.get_mut(target).unwrap().position = moved;
+            host.now = 1.0;
+            let mut f = Functions::new(&mut world);
+            f.data = Some(&Ogre);
+            let _ = state.carry_out(&mut f, &mut host, attacker);
+            assert_eq!(side_turned(&host), side, "{start:?} then {moved:?}: {:?}", host.lines);
+        }
     }
 
     /// Drives an attack in reach, forcing a hit, through its draw and its turn to the swing, with `host`'s clips and pick;
