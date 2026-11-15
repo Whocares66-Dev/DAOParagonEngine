@@ -21,7 +21,7 @@ use crate::vector::ToCore;
 use crate::world::level::Install;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
-use paragon_core::audio::{Occluder, OcclusionState, TestInputs, Verdict, direct_occlusion};
+use paragon_core::audio::{Occluder, OcclusionState, TestInputs, Verdict, direct_occlusion, occluder_reach};
 use paragon_core::audio::{ROLL_MODULUS, occlusion_passes_gates as passes_gates, occlusion_ray_ends};
 
 pub struct OcclusionPlugin;
@@ -115,7 +115,7 @@ fn occlude(
                         ),
                         b if b & 0x1000 != 0 => Occluder::Tree { angle: hit.edge_angle },
                         b if b & 0x20 != 0 => Occluder::Static {
-                            reach: Vec3::from_array(hit.point).length(),
+                            reach: occluder_reach(Vec3::from_array(hit.point).core()),
                             angle: hit.edge_angle,
                             low: surface_factor(&install.0, &mut surfaces, hit.sound),
                         },

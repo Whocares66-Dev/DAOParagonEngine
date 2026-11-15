@@ -2399,8 +2399,9 @@ pub enum Occluder {
     Placeable(f32),
     /// A tree (mask bit 0x1000) with its hit's edge angle in degrees (record +0x30).
     Tree { angle: f32 },
-    /// The level's static geometry, with the length of the hit's position vector (`Query` takes the square root of the
-    /// squared position at hit +0x08..0x10, 0x00A2CA2E.., not of the offset from the ray's start: the exe's own distance).
+    /// The level's static geometry, with the length of the hit's position vector ([`occluder_reach`]: `Query` takes the
+    /// square root of the squared position at hit +0x08..0x10, not of the offset from the ray's start: the exe's own
+    /// distance).
     ///
     /// Its factor is the hit's edge angle over 45 (`RaycastReportAll::onHit` 0x00828400 writes it for a sphere, box and
     /// capsule; a box's is capped at 45), times the surface's `LowOcclusionFactor` x 0.01 (`sound_geometry_mat_types`
@@ -2410,9 +2411,21 @@ pub enum Occluder {
     Other,
 }
 
-/// The direct occlusion of the shapes a ray met, in the order met: `occ + (1 - occ) f` for each shape's factor f,
-/// stopping once it reaches 1. A static shape within half a metre of an earlier static one's reach is f = 1 (the exe's
-/// own test, whatever its intent); else its factor is its edge angle over 45, scaled by the surface's row.
+/// A static hit's reach as `SoundOcclusionCache::Query` (0x00A2C700) works it out: the hit's position (+0x08..0x10,
+/// copied at 0x00A2C964) squared and summed on the x87 stack (0x00A2C975..0x00A2C983) and stored as a float, then its
+/// square root (`_CIsqrt` 0x00A2C98D) stored as a float: one rounding for the sum, one for the root.
+pub fn occluder_reach(point: Vec3) -> f32 {
+    let (x, y, z) = (f64::from(point.x), f64::from(point.y), f64::from(point.z));
+    let squared = (x * x + y * y + z * z) as f32;
+    f64::from(squared).sqrt() as f32
+}
+
+/// The direct occlusion of the shapes a ray met (`SoundOcclusionCache::Query` 0x00A2C700's fold), in the order met:
+/// `occ + (1 - occ) f` for each shape's factor f, worked on the x87 stack and stored as a float each step (0x00A2CAAE..
+/// 0x00A2CABE), stopping once it is 1 or more (0x00A2CACF). A static shape within half a metre of an earlier static one's
+/// reach is f = 1 (the exe's own test, whatever its intent); else its factor is its edge angle over 45, times the surface's
+/// `LowOcclusionFactor` x 0.01 (the double at 0x00AE7FF0, 0x00A2CA9C) where its row is read. The answer is the fold
+/// where it is below 1 and 1 otherwise, a NaN included (0x00A2CAEF: `JP` takes both 1 or more and unordered to the 1).
 pub fn direct_occlusion(hits: &[Occluder]) -> f32 {
     let mut occlusion = 0.0f32;
     let mut reaches: Vec<f32> = Vec::new();
@@ -2426,17 +2439,19 @@ pub fn direct_occlusion(hits: &[Occluder]) -> f32 {
                 if near {
                     1.0
                 } else {
-                    low.map_or(angle / 45.0, |low| low * 0.01 * (angle / 45.0))
+                    let slope = angle / 45.0;
+                    low.map_or(slope, |low| (f64::from(low) * 0.01 * f64::from(slope)) as f32)
                 }
             }
             Occluder::Other => 0.0,
         };
-        occlusion += (1.0 - occlusion) * f;
+        let occ = f64::from(occlusion);
+        occlusion = ((1.0 - occ) * f64::from(f) + occ) as f32;
         if occlusion >= 1.0 {
-            return 1.0;
+            break;
         }
     }
-    occlusion
+    if occlusion < 1.0 { occlusion } else { 1.0 }
 }
 
 /// What `SoundManager::TestOcclusion` (0x005B7220) decided for a sound this frame.
@@ -2579,6 +2594,140 @@ pub fn occlusion_ray_ends(sound: Vec3, listener: Vec3) -> (Vec3, Vec3) {
 #[cfg(test)]
 mod occlusion_tests {
     use super::*;
+
+    fn wall(reach: f32, angle: f32, low: Option<f32>) -> Occluder {
+        Occluder::Static { reach, angle, low }
+    }
+
+    // 0x00A2C898: no shapes on the ray, the fold is never entered and the answer is the 0 it started from.
+    #[test]
+    fn query_0x00a2c700_with_no_shapes_is_zero() {
+        assert_eq!(direct_occlusion(&[]), 0.0);
+    }
+
+    // 0x00A2CAAE..0x00A2CABE: occ + (1 - occ) f for each shape in the order met, worked wide and stored as a float.
+    #[test]
+    fn query_0x00a2c700_folds_each_factor_into_what_is_left() {
+        assert_eq!(
+            direct_occlusion(&[Occluder::Placeable(0.5), Occluder::Placeable(0.5)]),
+            0.75
+        );
+        let (a, b) = (0.1f32, 0.3f32);
+        let wide = ((1.0 - f64::from(a)) * f64::from(b) + f64::from(a)) as f32;
+        assert_eq!(
+            direct_occlusion(&[Occluder::Placeable(a), Occluder::Placeable(b)]),
+            wide
+        );
+    }
+
+    // 0x00A2C913: a placeable's factor is its OcclusionFactor; one with no object gives 0 and leaves the fold alone.
+    #[test]
+    fn query_0x00a2c700_a_placeable_gives_its_occlusion_factor() {
+        assert_eq!(direct_occlusion(&[Occluder::Placeable(0.25)]), 0.25);
+        assert_eq!(
+            direct_occlusion(&[Occluder::Placeable(0.5), Occluder::Placeable(0.0)]),
+            0.5
+        );
+    }
+
+    // 0x00A2C92B: a tree's factor is its edge angle over 45.
+    #[test]
+    fn query_0x00a2c700_a_tree_gives_its_edge_angle_over_45() {
+        assert_eq!(direct_occlusion(&[Occluder::Tree { angle: 9.0 }]), 9.0 / 45.0);
+        assert_eq!(direct_occlusion(&[Occluder::Tree { angle: 22.5 }]), 0.5);
+    }
+
+    // 0x00A2CA5A..0x00A2CAA2: a static shape's angle over 45, times LowOcclusionFactor x 0.01 where the row is read.
+    #[test]
+    fn query_0x00a2c700_a_static_shape_is_its_angle_scaled_by_its_surface() {
+        assert_eq!(direct_occlusion(&[wall(10.0, 22.5, None)]), 0.5);
+        let slope = 30.0f32 / 45.0;
+        let scaled = (f64::from(40.0f32) * 0.01 * f64::from(slope)) as f32;
+        assert_eq!(direct_occlusion(&[wall(10.0, 30.0, Some(40.0))]), scaled);
+        assert_eq!(direct_occlusion(&[wall(10.0, 30.0, Some(0.0))]), 0.0);
+    }
+
+    // 0x00A2C9E2: a static reach strictly within 0.5 of an earlier one's is a factor of 1; at 0.5 or more it is scaled.
+    #[test]
+    fn query_0x00a2c700_a_static_shape_near_an_earlier_one_is_full() {
+        assert_eq!(direct_occlusion(&[wall(10.0, 0.0, None), wall(10.4, 0.0, None)]), 1.0);
+        assert_eq!(direct_occlusion(&[wall(10.0, 0.0, None), wall(9.6, 0.0, None)]), 1.0);
+        assert_eq!(direct_occlusion(&[wall(10.0, 0.0, None), wall(10.5, 0.0, None)]), 0.0);
+        // Any earlier static reach counts, not only the last.
+        assert_eq!(
+            direct_occlusion(&[wall(10.0, 0.0, None), wall(20.0, 0.0, None), wall(10.2, 0.0, None)]),
+            1.0
+        );
+        // A tree or a placeable between has no reach.
+        assert_eq!(
+            direct_occlusion(&[Occluder::Tree { angle: 0.0 }, wall(10.0, 0.0, None)]),
+            0.0
+        );
+    }
+
+    // 0x00A2C941..0x00A2C98D: a static reach is the length of the hit's position, summed once and rooted once.
+    #[test]
+    fn query_0x00a2c700_a_static_reach_is_the_length_of_the_hits_position() {
+        assert_eq!(occluder_reach(Vec3 { x: 3.0, y: 4.0, z: 0.0 }), 5.0);
+        assert_eq!(
+            occluder_reach(Vec3 {
+                x: 0.0,
+                y: -12.0,
+                z: 5.0
+            }),
+            13.0
+        );
+        let (x, y, z) = (1.1f32, 2.2f32, 3.3f32);
+        let sum = (f64::from(x) * f64::from(x) + f64::from(y) * f64::from(y) + f64::from(z) * f64::from(z)) as f32;
+        assert_eq!(occluder_reach(Vec3 { x, y, z }), f64::from(sum).sqrt() as f32);
+    }
+
+    // 0x00A2C93B: a shape of none of the three kinds is a factor of 0.
+    #[test]
+    fn query_0x00a2c700_another_shape_leaves_the_fold() {
+        assert_eq!(direct_occlusion(&[Occluder::Other]), 0.0);
+        assert_eq!(
+            direct_occlusion(&[Occluder::Placeable(0.5), Occluder::Other, Occluder::Other]),
+            0.5
+        );
+    }
+
+    // 0x00A2CACF and 0x00A2CAEF: the walk stops at the first shape that brings it to 1 or more, and the answer is 1.
+    #[test]
+    fn query_0x00a2c700_stops_at_one_and_never_passes_it() {
+        assert_eq!(
+            direct_occlusion(&[Occluder::Placeable(1.0), Occluder::Placeable(-5.0)]),
+            1.0,
+            "a later shape counts for nothing"
+        );
+        assert_eq!(direct_occlusion(&[Occluder::Placeable(2.0)]), 1.0);
+        assert_eq!(
+            direct_occlusion(&[Occluder::Placeable(0.5), Occluder::Tree { angle: 90.0 }]),
+            1.0
+        );
+    }
+
+    // 0x00A2CAF6: an unordered compare takes the JP to the 1, so a fold that is not a number answers 1.
+    #[test]
+    fn query_0x00a2c700_a_fold_that_is_not_a_number_is_one() {
+        assert_eq!(direct_occlusion(&[Occluder::Placeable(f32::NAN)]), 1.0);
+        assert_eq!(
+            direct_occlusion(&[Occluder::Placeable(f32::NAN), Occluder::Placeable(0.0)]),
+            1.0
+        );
+    }
+
+    // 0x00A2C852 with 0x005B7387: the ray runs from the sound's position to the listener's.
+    #[test]
+    fn query_0x00a2c700_casts_from_the_sound_to_the_listener() {
+        let sound = Vec3 { x: 1.0, y: 2.0, z: 3.0 };
+        let listener = Vec3 {
+            x: -4.0,
+            y: 5.0,
+            z: 0.5,
+        };
+        assert_eq!(occlusion_ray_ends(sound, listener), (sound, listener));
+    }
 
     #[test]
     fn shapes_fold_as_one_minus_the_product_of_what_is_left() {
