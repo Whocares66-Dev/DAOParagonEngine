@@ -2320,8 +2320,8 @@ mod orientation_tests {
         assert_eq!(got, [Value::Float(0.0), Value::Float(0.0), Value::Float(0.0)]);
     }
 
-    /// `GetOrientation` (0x00655290): an area is found by `GetGameObjectById` but its slot 0x18 answers null (0x006552E9), so
-    /// its own vector is not read: (0, 0, 0).
+    /// `GetOrientation` (0x00655290): an area is found by `GetGameObjectById` but its slot 0x18 answers null (0x006552E9), which
+    /// jumps past the copy of +0x130 (0x00655307) to the push (0x00655313) of the vector zeroed at 0x00655299: (0, 0, 0).
     #[test]
     fn get_orientation_0x00655290_of_an_area_is_zero() {
         let (mut w, area) = world();
