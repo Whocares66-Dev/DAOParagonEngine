@@ -1238,6 +1238,224 @@ mod tests {
         }
     }
 
+    /// `ScriptCommand::ApplyOrRemoveEffectModifyProperty` (0x0066B3C0): ApplyEffectModifyProperty and
+    /// RemoveEffectModifyProperty (eEffect), on OBJECT_SELF.
+    mod apply_or_remove_effect_modify_property {
+        use super::super::super::apply::ALL_ATTRIBUTES;
+        use super::super::super::{EFFECT, EffectData, TYPE_DAMAGE, TYPE_DECREASE_PROPERTY, TYPE_MODIFY_PROPERTY};
+        use super::super::null_effect;
+        use crate::combat::HEALTH;
+        use crate::math::Vec3;
+        use crate::script_commands::{APPLY_EFFECT_MODIFY_PROPERTY, REMOVE_EFFECT_MODIFY_PROPERTY};
+        use crate::test_support::call;
+        use crate::vm::value::Engine;
+        use crate::world::EngineData;
+        use crate::world::properties::{BASE, CURRENT, Kind, MODIFIER, Row, Rows, property};
+        use crate::{ObjectType, Value, World};
+        use std::sync::Arc;
+
+        /// A creature in an area with the hero.
+        fn creature(w: &mut World) -> u32 {
+            let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+            let hero = w.hero();
+            w.get_mut(hero).unwrap().area = area;
+            let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+            w.get_mut(c).unwrap().state.insert("group", 0);
+            c
+        }
+
+        fn effect(w: &mut World, kind: i32, ints: &[i32], floats: &[f32]) -> Value {
+            let e = EffectData {
+                kind,
+                ints: ints.to_vec(),
+                floats: floats.to_vec(),
+                ..EffectData::default()
+            };
+            Value::Engine(Engine {
+                kind: EFFECT,
+                id: w.keep(EngineData::Effect(e)),
+            })
+        }
+
+        fn modifier(w: &World, o: u32, p: i32) -> f32 {
+            property(w, o, p, MODIFIER)
+        }
+
+        /// AddModifier (0x0066B55E): float 0 added to int 0's modifier on OBJECT_SELF.
+        #[test]
+        fn applyorremoveeffectmodifyproperty_0x0066b3c0_applies_the_first_pair_to_self() {
+            let mut w = World::default();
+            let c = creature(&mut w);
+            let e = effect(&mut w, TYPE_MODIFY_PROPERTY, &[5], &[2.0]);
+            call(&mut w, c, APPLY_EFFECT_MODIFY_PROPERTY, &[e]);
+            assert_eq!(modifier(&w, c, 5), 2.0);
+        }
+
+        /// `CMP [ESP+0x28],0x357` at 0x0066B4BE, FCHS at 0x0066B4CC..0x0066B4E0: the remove adds each change negated, so
+        /// it takes back what the apply added, all three pairs.
+        #[test]
+        fn applyorremoveeffectmodifyproperty_0x0066b3c0_remove_adds_the_changes_negated() {
+            let mut w = World::default();
+            let c = creature(&mut w);
+            let e = effect(&mut w, TYPE_MODIFY_PROPERTY, &[5, 6, 9], &[2.0, 3.0, 4.0]);
+            call(&mut w, c, REMOVE_EFFECT_MODIFY_PROPERTY, std::slice::from_ref(&e));
+            assert_eq!(
+                [modifier(&w, c, 5), modifier(&w, c, 6), modifier(&w, c, 9)],
+                [-2.0, -3.0, -4.0]
+            );
+            call(&mut w, c, APPLY_EFFECT_MODIFY_PROPERTY, &[e]);
+            assert_eq!(
+                [modifier(&w, c, 5), modifier(&w, c, 6), modifier(&w, c, 9)],
+                [0.0, 0.0, 0.0]
+            );
+        }
+
+        /// 0x0066B3EE and 0x0066B3F7..0x0066B403: a null effect, or one of any type but 0x3F4 or 0x422, changes nothing.
+        #[test]
+        fn applyorremoveeffectmodifyproperty_0x0066b3c0_ignores_other_effects_and_the_null() {
+            let mut w = World::default();
+            let c = creature(&mut w);
+            for kind in [TYPE_DAMAGE, 0, 1013] {
+                let e = effect(&mut w, kind, &[5], &[2.0]);
+                assert!(call(&mut w, c, APPLY_EFFECT_MODIFY_PROPERTY, &[e]).is_empty());
+            }
+            call(&mut w, c, APPLY_EFFECT_MODIFY_PROPERTY, &[null_effect()]);
+            call(&mut w, c, REMOVE_EFFECT_MODIFY_PROPERTY, &[null_effect()]);
+            assert_eq!(modifier(&w, c, 5), 0.0);
+        }
+
+        /// `CMP EAX,0x422` at 0x0066B3FE: a decrease-property effect is applied as stored, its change not negated.
+        #[test]
+        fn applyorremoveeffectmodifyproperty_0x0066b3c0_takes_a_decrease_property_effect() {
+            let mut w = World::default();
+            let c = creature(&mut w);
+            let e = effect(&mut w, TYPE_DECREASE_PROPERTY, &[5], &[-3.0]);
+            call(&mut w, c, APPLY_EFFECT_MODIFY_PROPERTY, &[e]);
+            assert_eq!(modifier(&w, c, 5), -3.0);
+        }
+
+        /// The creature cast (slot 0x10 at 0x0066B448) and its stats (+0x7C4 at 0x0066B452): a placeable, an area or no
+        /// object as OBJECT_SELF changes nothing, and the creature it would be meant for is not touched either.
+        #[test]
+        fn applyorremoveeffectmodifyproperty_0x0066b3c0_only_a_creature_self_is_changed() {
+            let mut w = World::default();
+            let c = creature(&mut w);
+            let area = w.get(c).unwrap().area;
+            let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+            for caller in [p, area, 9999] {
+                let e = effect(&mut w, TYPE_MODIFY_PROPERTY, &[5], &[2.0]);
+                call(&mut w, caller, APPLY_EFFECT_MODIFY_PROPERTY, &[e]);
+            }
+            assert_eq!((modifier(&w, p, 5), modifier(&w, c, 5)), (0.0, 0.0));
+        }
+
+        /// `TEST EBX,EBX` at 0x0066B563 and `TEST EBP,EBP` at 0x0066B5E8: the second pair while int 1 is not 0 (a negative
+        /// one passes the test); the third only after the second, while int 2 is not 0.
+        #[test]
+        fn applyorremoveeffectmodifyproperty_0x0066b3c0_later_pairs_while_their_property_is_not_0() {
+            let mut w = World::default();
+            let c = creature(&mut w);
+            let e = effect(&mut w, TYPE_MODIFY_PROPERTY, &[5, 0, 9], &[1.0, 2.0, 4.0]);
+            call(&mut w, c, APPLY_EFFECT_MODIFY_PROPERTY, &[e]);
+            assert_eq!((modifier(&w, c, 5), modifier(&w, c, 9)), (1.0, 0.0));
+            let e = effect(&mut w, TYPE_MODIFY_PROPERTY, &[5, 6, 0], &[1.0, 2.0, 4.0]);
+            call(&mut w, c, APPLY_EFFECT_MODIFY_PROPERTY, &[e]);
+            assert_eq!((modifier(&w, c, 5), modifier(&w, c, 6)), (2.0, 2.0));
+            let e = effect(&mut w, TYPE_MODIFY_PROPERTY, &[5, -6, 9], &[1.0, 2.0, 4.0]);
+            call(&mut w, c, APPLY_EFFECT_MODIFY_PROPERTY, &[e]);
+            // A negative second property is not 0: its call is made and the third pair follows.
+            assert_eq!((modifier(&w, c, 5), modifier(&w, c, 9)), (3.0, 4.0));
+        }
+
+        /// 0x0066B4FA..0x0066B55B: -1000 adds the change to properties 1 to 6 alone, in any of the three slots.
+        #[test]
+        fn applyorremoveeffectmodifyproperty_0x0066b3c0_all_attributes_is_properties_1_to_6() {
+            let mut w = World::default();
+            let c = creature(&mut w);
+            let e = effect(
+                &mut w,
+                TYPE_MODIFY_PROPERTY,
+                &[ALL_ATTRIBUTES, 9, ALL_ATTRIBUTES],
+                &[1.0, 4.0, 2.0],
+            );
+            call(&mut w, c, APPLY_EFFECT_MODIFY_PROPERTY, &[e]);
+            let got: Vec<f32> = (0..=7).map(|p| modifier(&w, c, p)).collect();
+            assert_eq!(got, [0.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 0.0]);
+            assert_eq!(modifier(&w, c, 9), 4.0);
+            assert_eq!(modifier(&w, c, ALL_ATTRIBUTES), 0.0);
+        }
+
+        /// No validity test and no record of an earlier apply: the same effect twice adds twice, an invalid one too.
+        #[test]
+        fn applyorremoveeffectmodifyproperty_0x0066b3c0_twice_applied_is_twice_added() {
+            let mut w = World::default();
+            let c = creature(&mut w);
+            let e = effect(&mut w, TYPE_MODIFY_PROPERTY, &[5], &[2.0]);
+            call(&mut w, c, APPLY_EFFECT_MODIFY_PROPERTY, std::slice::from_ref(&e));
+            call(&mut w, c, APPLY_EFFECT_MODIFY_PROPERTY, &[e]);
+            assert_eq!(modifier(&w, c, 5), 4.0);
+            let invalid = EffectData {
+                kind: TYPE_MODIFY_PROPERTY,
+                invalid: true,
+                ints: vec![6],
+                floats: vec![1.0],
+                ..EffectData::default()
+            };
+            let v = Value::Engine(Engine {
+                kind: EFFECT,
+                id: w.keep(EngineData::Effect(invalid)),
+            });
+            call(&mut w, c, APPLY_EFFECT_MODIFY_PROPERTY, &[v]);
+            assert_eq!(modifier(&w, c, 6), 1.0);
+        }
+
+        /// `PUSH 0x1` at 0x0066B4F0: AddModifier's flag 1 reaches OnHealthChanged (0x006BC4B0), so a health modifier that
+        /// takes a creature that is not immortal from above 0 to 0 kills it with its death effect.
+        #[test]
+        fn applyorremoveeffectmodifyproperty_0x0066b3c0_a_killing_health_modifier_applies_the_death_effect() {
+            let row = |kind| Row {
+                kind,
+                min: 0.0,
+                max: 999.0,
+                link: 0,
+                regen: 0,
+                regen_combat: 0,
+            };
+            let mut rows = Rows::new();
+            rows.insert(HEALTH, row(Kind::Depletable));
+            let mut w = World::default();
+            w.property_rows = Some(Arc::new(rows));
+            let c = creature(&mut w);
+            {
+                let props = &mut w.get_mut(c).unwrap().properties;
+                props.insert((HEALTH, BASE), 50.0);
+                props.insert((HEALTH, CURRENT), 50.0);
+            }
+            let e = effect(&mut w, TYPE_MODIFY_PROPERTY, &[HEALTH], &[-50.0]);
+            call(&mut w, c, APPLY_EFFECT_MODIFY_PROPERTY, &[e]);
+            assert!(w.creature_dead(c));
+            let deaths = w
+                .get(c)
+                .unwrap()
+                .effects
+                .iter()
+                .filter(|e| e.duration_type == crate::effects::DURATION_DEATH)
+                .count();
+            assert_eq!(deaths, 1);
+        }
+
+        /// No test of int 0 before its call (0x0066B55E): a first property of 0 does not stop the second pair, which is
+        /// tested on int 1 alone (0x0066B563).
+        #[test]
+        fn applyorremoveeffectmodifyproperty_0x0066b3c0_a_first_property_of_0_does_not_stop_the_second() {
+            let mut w = World::default();
+            let c = creature(&mut w);
+            let e = effect(&mut w, TYPE_MODIFY_PROPERTY, &[0, 5, 6], &[1.0, 2.0, 3.0]);
+            call(&mut w, c, APPLY_EFFECT_MODIFY_PROPERTY, &[e]);
+            assert_eq!((modifier(&w, c, 5), modifier(&w, c, 6)), (2.0, 3.0));
+        }
+    }
+
     /// `ScriptCommand::EFFECTAREAOFEFFECT` (0x00662610): EffectAreaOfEffect (nId, rScript, nVfx).
     mod effect_area_of_effect {
         use super::super::super::{EffectData, TYPE_AOE};
