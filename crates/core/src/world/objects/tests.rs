@@ -6083,3 +6083,72 @@ fn get_placeable_auto_remove_key_0x0065f020_anything_not_a_placeable_answers_0()
         [Value::Int(0)]
     );
 }
+
+/// GetPlaceableKeyRequired(oPlaceable) run: what it left on the stack.
+fn get_placeable_key_required(world: &mut World, o: u32) -> Vec<Value> {
+    run(
+        world,
+        0,
+        vec![
+            object(o),
+            Op::Action {
+                command: crate::vm::commands::GET_PLACEABLE_KEY_REQUIRED,
+                args: 1,
+            },
+        ],
+    )
+}
+
+/// GetPlaceableKeyRequired (0x0065F080) pops one object and pushes one int (0x0065F08F, 0x0065F0C3): the placeable's
+/// dword at +0x5E4 as stored (0x0065F0B6), the whole int.
+#[test]
+fn get_placeable_key_required_0x0065f080_pops_an_object_and_pushes_the_field() {
+    let mut world = World::default();
+    let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+    let p = world.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+    world.get_mut(p).unwrap().state.insert("key_required", 7);
+    assert_eq!(get_placeable_key_required(&mut world, p), [Value::Int(7)]);
+}
+
+/// A template's KeyRequired of 1, read by `CCPlaceable::ReadFields` (0x00750370) into +0x5E4, is what is answered.
+#[test]
+fn get_placeable_key_required_0x0065f080_answers_the_templates_field() {
+    let mut world = World::default();
+    let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+    let p = world.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+    let fields = super::placeables::read_fields(&|label| match label {
+        "KeyRequired" => Some(1),
+        "Health" => Some(1),
+        _ => None,
+    });
+    let o = world.get_mut(p).unwrap();
+    for (key, value) in fields {
+        o.state.insert(key, value);
+    }
+    assert_eq!(get_placeable_key_required(&mut world, p), [Value::Int(1)]);
+}
+
+/// A new placeable answers the constructor's 0 (`CCPlaceable::InitFields` 0x0074EA90) when no template sets it.
+#[test]
+fn get_placeable_key_required_0x0065f080_a_new_placeable_answers_0() {
+    let mut world = World::default();
+    let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+    let p = world.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+    assert_eq!(get_placeable_key_required(&mut world, p), [Value::Int(0)]);
+}
+
+/// GetPlaceableById (0x005D5B40, the `JZ` at 0x0065F0B4 past ESI's 0 at 0x0065F08D): anything not a placeable answers 0,
+/// a creature or an area carrying the state too, as do the module and no object.
+#[test]
+fn get_placeable_key_required_0x0065f080_anything_not_a_placeable_answers_0() {
+    let mut world = World::default();
+    let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+    let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+    world.get_mut(c).unwrap().state.insert("key_required", 1);
+    assert_eq!(get_placeable_key_required(&mut world, c), [Value::Int(0)]);
+    world.get_mut(area).unwrap().state.insert("key_required", 1);
+    assert_eq!(get_placeable_key_required(&mut world, area), [Value::Int(0)]);
+    let module = world.module();
+    assert_eq!(get_placeable_key_required(&mut world, module), [Value::Int(0)]);
+    assert_eq!(get_placeable_key_required(&mut world, OBJECT_INVALID), [Value::Int(0)]);
+}
