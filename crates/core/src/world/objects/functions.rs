@@ -63,7 +63,9 @@ const FIELDS: &[(u16, u16, &str, i32)] = &[
     // GetPlaceableAction 0x0065EF60 (the word at +0x68C).
     (GET_PLACEABLE_ACTION, 0, PLACEABLE_ACTION, 0),
     // GetPlaceableTreasureRank 0x0065F220 (+0x6BC), GetPlaceableTreasureCategory 0x0065F280 (+0x6C0).
-    (GET_PLACEABLE_TREASURE_RANK, 0, "treasure_rank", 0),
+    // The rank is the state "rank": `CCPlaceable::ReadFields` (0x00750370) stores the field Rank at +0x6BC (0x0075099B), and the
+    // save keeps it under the same key.
+    (GET_PLACEABLE_TREASURE_RANK, 0, "rank", 0),
     (GET_PLACEABLE_TREASURE_CATEGORY, 0, "treasure_category", 0),
     // AutoRemoveKey and PickLock: every placeable has its constructor's values from its making (`placeables::init_fields`).
     // GetPlaceableAutoRemoveKey 0x0065F020 (+0x5E8), GetPlaceableKeyRequired 0x0065F080 (+0x5E4), GetPlaceablePickLockLevel

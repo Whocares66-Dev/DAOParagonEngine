@@ -377,8 +377,11 @@ pub fn template_script(install: &Index, template: &str) -> Option<TemplateScript
             })
         }
         "utp" => {
-            let file = install.read(template).and_then(|b| Placeable::parse(&b)).ok()?;
-            Some(placeable_script(&file))
+            let bytes = install.read(template).ok()?;
+            let file = Placeable::parse(&bytes).ok()?;
+            // The same file by its labels, for the fields core's `placeable_read_fields` asks by name.
+            let fields = daolib_sys::Gff3::parse(&bytes).ok()?;
+            Some(placeable_script(&file, &fields))
         }
         "utm" => {
             // A store's template carries a script and a VarTable and nothing else of what the script world takes.
@@ -464,32 +467,20 @@ fn creature_script(file: &Creature) -> TemplateScript {
 
 /// A placeable template's script, VarTable, state, key and conversation, through core's typed view
 /// (`templates::utp::Placeable`; the creature-only fields the generic access also asked of it, such as IsPlotGiver,
-/// Race and TalentList, are in no placeable template: crates/daolib-sys/tests/templates.rs).
-fn placeable_script(file: &Placeable) -> TemplateScript {
+/// Race and TalentList, are in no placeable template: crates/daolib-sys/tests/templates.rs). The whole-number fields
+/// `CCPlaceable::ReadFields` (0x00750370) itself reads are core's rule (`placeable_read_fields`), given the file's fields by
+/// their labels (`fields`); what `CCObject::ReadFields` (0x0069AAD0) reads before them is listed here.
+fn placeable_script(file: &Placeable, fields: &daolib_sys::Gff3) -> TemplateScript {
     let state = [
         ("group", PlaceableInt::GroupId),
         ("team", PlaceableInt::TeamId),
-        ("rank", PlaceableInt::Rank),
-        // The treasure scripts roll its loot by it (GetCreatureProperty 315).
-        ("treasure_category", PlaceableInt::TreasureCategory),
         ("plot", PlaceableInt::Plot),
-        // A placeable's health and its maximum (+0x66C, +0x670; `Placeable_HandleSpawned` raises the maximum of one
-        // with 1.1 or less from placeable_types): the template's, so that IsDead (health at or below 0) is not true of
-        // every placeable at spawn (inferred: the .utp's field names are the loader's).
-        ("health", PlaceableInt::Health),
-        ("max_health", PlaceableInt::MaxHealth),
-        // A placeable's lock (the getters 154, 155 and 157, which placeable_h's unlock reads): whether a use removes
-        // the key, whether only the key opens it, and the lock's difficulty.
-        ("auto_remove_key", PlaceableInt::AutoRemoveKey),
-        ("key_required", PlaceableInt::KeyRequired),
-        ("pick_lock_level", PlaceableInt::PickLock),
-        // Its Useable, the interactive flag (+0x42C), which the field reader takes from the .utp before the .are
-        // instance's over it (CCPlaceable::ReadFields 0x00750370; DAOLib dev/PLACEABLES.md): the instance's stands
-        // where it has one (`Placed::instance_state`), this where it has none and in a placeable CreateObject makes.
-        ("interactive", PlaceableInt::Useable),
     ]
     .into_iter()
     .filter_map(|(key, field)| file.int(field).map(|v| (key, v as i32)))
+    // Its lock, health, trap, treasure and Useable (the interactive flag, +0x42C): the template's, which the .are
+    // instance's then stand over where it has them (`Placed::instance_state`).
+    .chain(paragon_core::placeable_read_fields(&|label| fields.int(label)))
     .chain(
         file.strref(daolib_sys::PlaceableLoc::LocName)
             .map(|s| ("name_strref", s as i32)),

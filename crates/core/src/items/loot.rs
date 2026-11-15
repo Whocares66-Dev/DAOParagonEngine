@@ -33,7 +33,8 @@ const COPPER_ITEM: &str = "gen_im_copper";
 /// A placeable's state: it cannot be added to (the exe's +0x618, which `OpenInventory` sets to
 /// !bCanAddItems), what makes its emptying end its use (0x0074E710).
 pub(crate) const CANNOT_ADD: &str = "cannot_add_items";
-/// A placeable's state: destroyed when emptied (the exe's +0x614; who sets it was not found, so none does).
+/// A placeable's state: destroyed when emptied (the exe's +0x614: its template's DieWhenEmpty, `CCPlaceable::ReadFields`
+/// 0x00750370 at 0x00750813, `placeables::read_fields`).
 pub(crate) const DESTROY_WHEN_EMPTY: &str = "destroy_when_empty";
 /// The model of a coin bag, whose emptying destroys it (string 0x00B1BD68). The world keeps no placeable's
 /// model (`strings["model"]` is for the host to fill); a body bag's is its corpse model, read from the

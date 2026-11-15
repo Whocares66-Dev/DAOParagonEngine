@@ -389,7 +389,7 @@ pub use world::objects::placeables::{
 pub use world::objects::placeables::{
     IS_BODY_BAG, action_unless_plot, can_perform_placeable_action, jump_point_of_placeable, model_top_height,
     patch_covers, placeable_set_facing_angle, placeable_should_show_interactive_effect, placeable_update_turn,
-    set_is_body_bag, update_ai_level as placeable_update_ai_level,
+    read_fields as placeable_read_fields, set_is_body_bag, update_ai_level as placeable_update_ai_level,
 };
 pub use world::objects::plot_actions::{USE_PLOT_ACTION, use_plot_action_event};
 pub use world::objects::shapes::in_cone_2d;

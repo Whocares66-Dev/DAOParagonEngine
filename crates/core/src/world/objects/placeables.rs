@@ -323,6 +323,77 @@ pub(crate) fn init_fields(state: &mut std::collections::HashMap<&'static str, i3
     state.insert(crate::items::loot::CANNOT_ADD, 1);
 }
 
+/// `CCPlaceable::ReadFields` (0x00750370) over a placeable's template, the pass its making runs on the object as the
+/// constructor left it: the fields the function itself reads, as the state they set, in its order. `field` gives a field of the
+/// template's struct by its label, none where the struct has none: each is read with the object's current value as its default
+/// (`CResGFF::ReadFieldBYTE` 0x00A36E90, `ReadFieldSHORT` 0x00A36F70, `ReadFieldINT` 0x00A37050), so a field the template lacks
+/// sets nothing. A byte field keeps its low byte, Health and MaxHealth their low word signed (`MOVSX` at 0x00750485, 0x007504B9).
+///
+/// - AutoRemoveKey (+0x5E8), PickLock (+0x5E0), KeyRequired (+0x5E4), TrapDisarm (+0x648, the label at 0x00B1BED0), TrapDetection
+///   (+0x644, 0x00B1BEC0), TrapFlag (+0x628), Rank (+0x6BC, the label at 0x00B10754: the treasure rank, which
+///   GetPlaceableTreasureRank reads) and TreasureCategory (+0x6C0) are stored as read.
+/// - Health goes through `SetCurrentHealth` (0x0074E8E0, slot 0x124, at 0x00750491) whether the template has it or not, the
+///   constructor's 0 where it has none: below 1 the placeable, which holds no item yet (the template's are loaded at 0x00750973,
+///   after), is made not interactive. Useable is read after it with that byte as its default (0x007506D4), so a template's Useable
+///   stands over it, and so does the instance's, which every placed one has.
+/// - IsBodyBag is `SetIsBodyBag`'s flag (0x0074BD70, at 0x00750696).
+/// - Static (+0x620) of exactly 1 makes it plot (`ForScript_SetPlot(1)`, slot 0x164, at 0x00750748), over the Plot
+///   `CCObject::ReadFields` (0x0069AAD0) read before.
+/// - DieWhenEmpty (+0x614) is [`crate::items::loot::DESTROY_WHEN_EMPTY`], and one set also sets the not-to-be-added-to flag
+///   (+0x618, 0x0075081B).
+///
+/// The host reads what is not a whole number or needs its files: KeyName, LocPopupText, Appearance and the `placeable_types`
+/// cells by it (BaseType, [`turn_rate`], the state controller), the walk patches and the template's items. `CCObject`'s own
+/// fields (GroupId, TeamId, Plot and the rest) are its reader's.
+///
+/// Left:
+/// - The instance's pass (flag 2, 0x0074F0FA) is [`crate::world::area::instance_state`]: an instance has only the fields that
+///   lists (DAOLib dev/PLACEABLES.md, the survey of 238 `.are` files), and its Useable stands over what `SetCurrentHealth` does
+///   to the interactive byte in that pass.
+/// - `SetIsBodyBag`'s hiding of a placeable whose template says IsBodyBag ([`set_is_body_bag`]): the flag alone is kept, since
+///   the code read here does not settle what the making's `SetActive` then shows of it.
+/// - Static forced to 0 where +0x624 is 1 (0x0075072D): `InitFields` sets +0x624 to whether the object's id (+4) is -1
+///   (0x0074EF1D), and every object of the world has an id.
+/// - TrapDisarmable (+0x5F8), TrapDetectable (+0x62C), TrapOneShot (+0x630), TrapType (+0x64C), TrapCreator (+0x660), ArtMode
+///   (+0x4F2), Static's own word (+0x620) and GroundPile's (+0x5FC, set to 1 whatever is read, 0x0075083E): nothing ported
+///   reads them, so they are no state yet.
+/// - InitialState (+0x658), RoomID1 and RoomID2 (+0x6A8, +0x6AC) from a template: no `.utp` has an InitialState and every
+///   instance has all three (DAOLib dev/PLACEABLES.md), which the host sets from the instance. LootableObjectId (+0x664) is an
+///   object's id, which a save gives (`LoadFromStruct` 0x0074FE30) and a template cannot.
+pub fn read_fields(field: &dyn Fn(&str) -> Option<i64>) -> Vec<(&'static str, i32)> {
+    let byte = |label: &str| field(label).map(|v| i32::from(v as u8));
+    let short = |label: &str| field(label).map(|v| i32::from(v as i16));
+    let int = |label: &str| field(label).map(|v| v as i32);
+    let mut state: Vec<(&'static str, i32)> = Vec::new();
+    let mut put = |key: &'static str, value: Option<i32>| state.extend(value.map(|v| (key, v)));
+
+    put("auto_remove_key", byte("AutoRemoveKey"));
+    let health = short("Health");
+    if health.unwrap_or(0) < 1 {
+        put("interactive", Some(0)); // SetCurrentHealth's SetObjectInteractive(0), 0x0074E905
+    }
+    put("health", health);
+    put("max_health", short("MaxHealth"));
+    put("trap_disarm_difficulty", int("TrapDisarm"));
+    put("trap_detection_difficulty", int("TrapDetection"));
+    put(crate::traps::TRAP_FLAG, byte("TrapFlag"));
+    put(IS_BODY_BAG, byte("IsBodyBag"));
+    put("interactive", byte("Useable").map(|v| i32::from(v != 0))); // SETNZ at 0x007506FF
+    if byte("Static") == Some(1) {
+        put("plot", Some(1));
+    }
+    put("pick_lock_level", int("PickLock"));
+    put("key_required", byte("KeyRequired"));
+    let die_when_empty = byte("DieWhenEmpty");
+    put(crate::items::loot::DESTROY_WHEN_EMPTY, die_when_empty);
+    if die_when_empty.is_some_and(|v| v != 0) {
+        put(crate::items::loot::CANNOT_ADD, Some(1));
+    }
+    put("rank", int("Rank"));
+    put("treasure_category", int("TreasureCategory"));
+    state
+}
+
 /// A placeable's saved body-bag flag (+0x600, `SetIsBodyBag` 0x0074BD70; SaveToStruct 0x0074D600 writes it as field 0x40D9, non-zero as 1).
 pub const IS_BODY_BAG: &str = "is_body_bag";
 /// The angle a placeable is turning to (+0x6DC, `SetFacingAngle` 0x0074BB10), as the bits of the f32 (the state keeps ints).
@@ -984,6 +1055,138 @@ mod rules {
         fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
             None
         }
+    }
+
+    /// `read_fields` over a template with these fields by label.
+    fn read(fields: &[(&str, i64)]) -> Vec<(&'static str, i32)> {
+        read_fields(&|label| fields.iter().find(|f| f.0 == label).map(|f| f.1))
+    }
+
+    /// The last write of a state among a pass's, as the object keeps it.
+    fn last(state: &[(&'static str, i32)], key: &str) -> Option<i32> {
+        state.iter().rev().find(|s| s.0 == key).map(|s| s.1)
+    }
+
+    /// 0x00A36E90, 0x00A37050: each field is read with the current value as its default, so a template with none sets nothing
+    /// but what `SetCurrentHealth` does with the constructor's health 0 (0x00750491).
+    #[test]
+    fn read_fields_0x00750370_a_field_the_template_lacks_sets_nothing() {
+        assert_eq!(read(&[]), [("interactive", 0)]);
+        assert_eq!(read(&[("Health", 5), ("NotAField", 9)]), [("health", 5)]);
+    }
+
+    /// AutoRemoveKey (0x0075046A), KeyRequired (0x007507EF) and TrapFlag (0x0075061C) keep the field's low byte; PickLock
+    /// (0x007507CD), TrapDisarm (0x007505C7) and TrapDetection (0x007505E6) the whole int.
+    #[test]
+    fn read_fields_0x00750370_stores_the_lock_and_trap_bytes_and_ints() {
+        let state = read(&[
+            ("Health", 1),
+            ("AutoRemoveKey", 0),
+            ("KeyRequired", 0x101),
+            ("TrapFlag", 1),
+            ("PickLock", 10000),
+            ("TrapDisarm", -3),
+            ("TrapDetection", 70000),
+        ]);
+        assert_eq!(last(&state, "auto_remove_key"), Some(0));
+        assert_eq!(last(&state, "key_required"), Some(1));
+        assert_eq!(last(&state, crate::traps::TRAP_FLAG), Some(1));
+        assert_eq!(last(&state, "pick_lock_level"), Some(10000));
+        assert_eq!(last(&state, "trap_disarm_difficulty"), Some(-3));
+        assert_eq!(last(&state, "trap_detection_difficulty"), Some(70000));
+    }
+
+    /// Health and MaxHealth are signed 16-bit (MOVSX at 0x00750485 and 0x007504B9).
+    #[test]
+    fn read_fields_0x00750370_health_and_max_health_are_signed_words() {
+        let state = read(&[("Health", 0x1_0064), ("MaxHealth", 0xFFFF)]);
+        assert_eq!(last(&state, "health"), Some(100));
+        assert_eq!(last(&state, "max_health"), Some(-1));
+    }
+
+    /// `SetCurrentHealth` (0x0074E8E0) is called whatever the template has (0x00750491): below 1, the placeable holding no
+    /// item yet, it is made not interactive; at 1 or more it is not.
+    #[test]
+    fn read_fields_0x00750370_health_below_one_makes_it_not_interactive() {
+        assert_eq!(last(&read(&[("Health", 0)]), "interactive"), Some(0));
+        assert_eq!(last(&read(&[("Health", -4)]), "interactive"), Some(0));
+        assert_eq!(last(&read(&[("MaxHealth", 9)]), "interactive"), Some(0));
+        assert_eq!(last(&read(&[("Health", 1)]), "interactive"), None);
+    }
+
+    /// Useable is read after the health (0x007506F8) and sets the interactive byte to whether it is non-zero (SETNZ
+    /// 0x007506FF), over what the health did.
+    #[test]
+    fn read_fields_0x00750370_useable_stands_over_the_healths_not_interactive() {
+        assert_eq!(last(&read(&[("Health", 0), ("Useable", 1)]), "interactive"), Some(1));
+        assert_eq!(last(&read(&[("Health", 9), ("Useable", 0)]), "interactive"), Some(0));
+        assert_eq!(last(&read(&[("Health", 9), ("Useable", 7)]), "interactive"), Some(1));
+    }
+
+    /// IsBodyBag's byte goes to `SetIsBodyBag` (0x00750696), which keeps it (+0x600).
+    #[test]
+    fn read_fields_0x00750370_is_body_bag_is_the_flag() {
+        assert_eq!(last(&read(&[("IsBodyBag", 1)]), IS_BODY_BAG), Some(1));
+        assert_eq!(last(&read(&[("IsBodyBag", 0)]), IS_BODY_BAG), Some(0));
+        assert_eq!(last(&read(&[]), IS_BODY_BAG), None);
+    }
+
+    /// Static of exactly 1 calls `ForScript_SetPlot(1)` (CMP EAX, 1 at 0x00750731, the call at 0x00750748); any other leaves plot.
+    #[test]
+    fn read_fields_0x00750370_static_one_makes_it_plot() {
+        assert_eq!(last(&read(&[("Static", 1)]), "plot"), Some(1));
+        assert_eq!(last(&read(&[("Static", 0)]), "plot"), None);
+        assert_eq!(last(&read(&[("Static", 2)]), "plot"), None);
+    }
+
+    /// DieWhenEmpty is stored (+0x614, 0x00750813) and a non-zero one sets +0x618 to 1 (0x0075081B); a zero one leaves it.
+    #[test]
+    fn read_fields_0x00750370_die_when_empty_also_stops_adding() {
+        use crate::items::loot::{CANNOT_ADD, DESTROY_WHEN_EMPTY};
+        let set = read(&[("DieWhenEmpty", 1)]);
+        assert_eq!(last(&set, DESTROY_WHEN_EMPTY), Some(1));
+        assert_eq!(last(&set, CANNOT_ADD), Some(1));
+        let clear = read(&[("DieWhenEmpty", 0)]);
+        assert_eq!(last(&clear, DESTROY_WHEN_EMPTY), Some(0));
+        assert_eq!(last(&clear, CANNOT_ADD), None);
+    }
+
+    /// Rank is stored at +0x6BC (0x0075099B) and TreasureCategory at +0x6C0 (0x007509C1): the states the treasure getters and
+    /// the save read.
+    #[test]
+    fn read_fields_0x00750370_rank_and_treasure_category_are_stored() {
+        let state = read(&[("Rank", 3), ("TreasureCategory", 13)]);
+        assert_eq!(last(&state, "rank"), Some(3));
+        assert_eq!(last(&state, "treasure_category"), Some(13));
+    }
+
+    /// The writes come in the function's order: the health's not-interactive (0x00750491) before Useable's (0x00750705), and
+    /// Static's plot (0x00750748) is a write of its own for the caller to put after `CCObject::ReadFields`' Plot.
+    #[test]
+    fn read_fields_0x00750370_writes_in_the_functions_order() {
+        let state = read(&[("Useable", 1), ("Static", 1), ("Rank", 2), ("AutoRemoveKey", 1)]);
+        assert_eq!(
+            state,
+            [
+                ("auto_remove_key", 1),
+                ("interactive", 0),
+                ("interactive", 1),
+                ("plot", 1),
+                ("rank", 2)
+            ]
+        );
+    }
+
+    /// The TurnRate cell replaces the turn rate (+0x63C) only where the table has it (JZ at 0x007508B9): with none the
+    /// constructor's 0 stands and a turn ends at once; with one the placeable turns over time.
+    #[test]
+    fn read_fields_0x00750370_turn_rate_is_the_tables_cell_where_it_has_one() {
+        let (mut w, p) = turning(0.0, 90.0);
+        placeable_update_turn(&mut w, None, p, 0.1);
+        assert!(!still_turning(&w, p));
+        let (mut w, p) = turning(0.0, 90.0);
+        placeable_update_turn(&mut w, Some(&TurnRate(20.0)), p, 0.1);
+        assert!(still_turning(&w, p));
     }
 
     /// A placeable facing `from`, told to turn to `to`.
