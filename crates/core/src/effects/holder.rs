@@ -123,20 +123,58 @@ mod tests {
         assert!(!has_effect_of_type(&list, 9));
     }
 
-    /// A summoned creature names its summoner through its one summon link; none, or two, name no one (0x006BCE50).
+    /// A summon link holding the objects given.
+    fn link(id: i32, objects: Vec<u32>) -> EffectData {
+        EffectData {
+            objects,
+            ..effect(id, SUMMON_LINK, 3, false)
+        }
+    }
+
+    /// 0x006BCF18: with exactly one effect of type [`SUMMON_LINK`], its first object (`GetObject(0)`) answers; effects of
+    /// other types (`TypeIs` the one matcher) neither count nor answer, before or after it.
     #[test]
-    fn a_summoned_creature_names_its_summoner_by_its_one_link() {
-        let mut link = effect(1, SUMMON_LINK, 3, false);
-        link.objects = vec![42];
-        assert_eq!(summon_effect_object(&[link.clone(), effect(2, 4, 3, false)]), 42);
+    fn get_summon_effect_object_0x006bce50_answers_the_one_links_first_object() {
+        assert_eq!(
+            summon_effect_object(&[effect(2, 4, 3, false), link(1, vec![42, 7]), effect(3, 5, 3, false)]),
+            42
+        );
+    }
+
+    /// 0x006BCEF9: no effect of type [`SUMMON_LINK`] answers -1, EDI's value from 0x006BCE7D.
+    #[test]
+    fn get_summon_effect_object_0x006bce50_answers_invalid_without_a_link() {
         assert_eq!(
             summon_effect_object(&[effect(2, 4, 3, false)]),
             crate::vm::value::OBJECT_INVALID
         );
+        assert_eq!(summon_effect_object(&[]), crate::vm::value::OBJECT_INVALID);
+    }
+
+    /// 0x006BCF04 (`CMP EAX, 1`): two links answer -1, not either one's object.
+    #[test]
+    fn get_summon_effect_object_0x006bce50_answers_invalid_for_two_links() {
         assert_eq!(
-            summon_effect_object(&[link.clone(), link]),
+            summon_effect_object(&[link(1, vec![42]), link(2, vec![43])]),
             crate::vm::value::OBJECT_INVALID
         );
+    }
+
+    /// `CDataArrays::GetObject` 0x00A5A2B0 past the end (0x00A5A2D9): the one link with no object answers -1.
+    #[test]
+    fn get_summon_effect_object_0x006bce50_answers_invalid_for_a_link_without_objects() {
+        assert_eq!(
+            summon_effect_object(&[link(1, vec![])]),
+            crate::vm::value::OBJECT_INVALID
+        );
+    }
+
+    /// 0x006BCE80 (`IsSummonedCreature`, +0x604): a creature that is not summoned (its one link names itself, 0x006BBE89) is
+    /// not redirected to its link's object, whatever the link holds.
+    #[test]
+    fn get_summon_effect_object_0x006bce50_answers_nothing_for_a_creature_not_summoned() {
+        assert_eq!(summon_redirect(&[link(1, vec![42])], 42, true, true), None);
+        assert_eq!(summon_redirect(&[link(1, vec![42])], 7, true, true), Some(42));
     }
 
     /// `SelectDefaultCharacter` 0x0060C890 (0x0060C906): a summoned controlled creature's screens open on its summon link's object, in

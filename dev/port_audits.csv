@@ -1142,6 +1142,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x006B90E0,CCCreature::HasPoisonEffect,changed,False,,b3-1114-172233-32464,0.25,0.8
 0x006B9170,CCCreature::SEffectsHolder_OnSyncEffectApplied,changed,True,False,b5-1114-091713-38240,6.65,9.0
 0x006B9330,CCCreature::SEffectsHolder_OnSyncEffectRemoved,changed,True,,b2-1114-162804-32464,7.73,15.4
+0x006B9470,CCCreature::RefreshEffectList,changed,False,,b3-1115-002105-44076,0.45,1.8
 0x006B98E0,CCCreature::DecayCorpse,changed,True,,b8-1114-225203-44076,3.43,6.8
 0x006B9970,CCCreature::SwitchModalAbilityOff,changed,False,,b7-1114-174338-32464,0.94,2.5
 0x006B9ED0,CCCreature::CCCreature,changed,True,True,b3-1114-100225-26000,2.17,2.9
@@ -1155,6 +1156,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x006BC670,CCCreature::UpdateCorpseDecay,changed,False,,b8-1114-225203-44076,0.59,2.0
 0x006BC7F0,CCCreature::Equip,changed,False,,b3-1114-215400-44076,2.38,2.4
 0x006BCC30,CCCreature::LoadEquipItemList,changed,True,False,b6-1114-091713-38240,7.35,9.3
+0x006BCE50,CCCreature::GetSummonEffectObject,changed,False,,b3-1115-002105-44076,0.37,1.2
 0x006BCF50,CCCreature::UpdateAbilityEffectStatus,same,False,,b6-1114-174222-32464,3.36,6.5
 0x006BD0E0,CCCreature::ForScript_SetSoundSet,changed,False,,b3-1114-173512-32464,3.03,1.8
 0x006BD4D0,CCCreature::AIUpdate,changed,True,,b3-1114-173512-32464,4.29,7.5
@@ -1321,6 +1323,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0071A620,CreatureProperties::SetModifier,changed,True,,b9-1114-161734-32464,2.92,4.4
 0x0071A710,CreatureProperties::AddCurrent,changed,False,,b9-1114-161734-32464,0.87,1.8
 0x0071A800,CreatureProperties::AddModifier,changed,False,,b9-1114-161734-32464,0.7,1.3
+0x0071AB10,CCCreatureStats::RegisterCreatureAbilitiesAttributes,changed,False,,b3-1115-002105-44076,0.93,3.1
 0x0071AFB0,CCCreatureStats::GetBackground,same,False,,by-hand-1114,0.0,0.0
 0x0071B010,CCCreatureStats::GetClass,same,False,,by-hand-1114,0.0,0.0
 0x0071B070,CCCreatureStats::SetClass,changed,False,,b10-1114-152000-32464,1.63,2.1
@@ -1896,6 +1899,11 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x007CE6F0,EC::Cutscene::Actor::ActionSetFog::Update,changed,False,,b4-1114-224007-44076,0.45,2.0
 0x007CE9A0,EC::Cutscene::Actor::ActionAnimateFace::Update,changed,False,,b4-1114-224007-44076,1.16,4.1
 0x007CF2E0,CutscenePlayer::SeekToNextSkipMarker,changed,False,,b4-1114-224007-44076,0.34,1.4
+0x007D1210,EC::Cutscene::Actor::ActionDrawWeapon::Update,changed,False,,b4-1115-000617-44076,0.53,2.2
+0x007D1260,EC::Cutscene::Actor::ActionDrawWeapon::Reset,changed,True,,b4-1115-000617-44076,2.71,7.2
+0x007D1E10,Stage::GetPlaceDefaultCamera,changed,False,,b4-1115-000617-44076,0.3,1.2
+0x007D2760,EC::Cutscene::Curve::SlopeAt,changed,True,,b4-1115-000617-44076,1.86,5.1
+0x007D2AA0,CutscenePlayer::SetStageByTag,changed,True,,b4-1115-000617-44076,2.43,7.1
 0x007E4720,CCAreaOfEffectObject::SetCreatorId,same,False,,b7-1114-230532-44076,0.11,0.5
 0x007E4730,CCAreaOfEffectObject::CornerFromLocal,changed,False,,b7-1114-230532-44076,0.23,1.3
 0x007E4810,CCAreaOfEffectObject::ContainsPoint,changed,False,,b7-1114-230532-44076,0.37,1.6
@@ -2032,6 +2040,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0086ADF0,D3DDriver::D3DGraphicsDriver::SetDisplayMode,changed,True,,fork-497-fullscreen,,
 0x0086B510,D3DDriver::D3DGraphicsDriver::SetMaxAnisotropy,changed,True,False,b2-1113-145652-18144,0.88,3.8
 0x0086B520,D3DDriver::D3DGraphicsDriver::GetMaxAnisotropy,changed,True,False,b2-1113-145652-18144,0.56,2.6
+0x00894710,Eclipse::GroupedInputMappings::GetKeyText,changed,False,,b3-1115-002105-44076,0.41,1.2
 0x0094F280,,same,False,,fork-497-picker,,
 0x00952150,,same,False,,fork-497-picker,,
 0x00955F90,,same,False,,fork-497-picker,,
