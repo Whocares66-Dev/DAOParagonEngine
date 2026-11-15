@@ -1502,14 +1502,20 @@ impl RoofFade {
     }
 
     /// `GameModeController::SetRoofFade` (0x00640250): from the value now toward 0 (`above`) or 1 over `length`, the
-    /// elapsed time 0. A length not above 0, NaN included, lands on the end at once and runs nothing (the clip test
-    /// `TEST AH,0x5` / `JP` at 0x006402A4 sends the unordered compare the way of 0 and under).
+    /// elapsed time 0. A length above 0 leaves the value where it is and runs the fade; one of 0 or under lands on the
+    /// end at once and runs nothing (0x006402A4-0x006402D1).
+    ///
+    /// Left: a NaN length, which the exe's `TEST AH,0x5` / `JP` at 0x006402A4 sends the way of 0. Its one caller
+    /// (`UpdateRoofFade`, 0x0076F5A0) passes only 0 or the 0.2 s at 0x00C0E040 ([`ROOF_FADE`]). Left too: the
+    /// immediate flag at +0xD4 (0x006402C2, 0x006402DB), which only makes `SetCutoff` (0x004670C0) push an unchanged
+    /// value to the cut-away meshes again; and the running byte +0xCC (0x006402BB, 0x006402CB), which [`Self::step`]
+    /// reads off `length` and `time` instead.
     pub fn start(&mut self, above: bool, length: f32) {
         self.from = self.value;
         self.to = if above { 0.0 } else { 1.0 };
         self.length = length;
         self.time = 0.0;
-        if length.is_nan() || length <= 0.0 {
+        if length <= 0.0 {
             self.value = self.to;
         }
     }
@@ -3285,11 +3291,10 @@ mod tests {
         assert!((fade.value - 0.5).abs() < 1e-6, "{}", fade.value);
     }
 
-    /// `SetRoofFade`: a length of 0, a negative one or NaN lands the value on the end at once (0x006402CB-0x006402D1;
-    /// the NaN's unordered compare takes the same `JP` at 0x006402A7).
+    /// `SetRoofFade`: a length of 0 or a negative one lands the value on the end at once (0x006402CB-0x006402D1).
     #[test]
     fn set_roof_fade_without_a_length_lands_on_the_end_at_once() {
-        for length in [0.0, -1.0, f32::NAN] {
+        for length in [0.0, -1.0] {
             let mut fade = RoofFade::default();
             fade.start(true, length);
             assert_eq!(fade.value, 0.0, "on, length {length}");
