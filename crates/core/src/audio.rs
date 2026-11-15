@@ -5479,6 +5479,56 @@ mod tests {
         assert_eq!(l.regions(), [1]);
     }
 
+    /// `CCTriggerAudioReverb::OnEnter` (0x0079B3D0): a creature not controlled returns at once (JZ at 0x0079B3D8): no
+    /// preset, and the list as it was.
+    #[test]
+    fn on_enter_0x0079b3d0_ignores_a_creature_not_controlled() {
+        let mut l = reverb_in(&[1]);
+        assert_eq!(l.enter(2, "p2", false), None);
+        assert_eq!(l.regions(), [1]);
+    }
+
+    /// 0x0079B3DA: the controlled creature sets the trigger's own preset with the time -1 (0x00AE2E00), a cross-fade.
+    #[test]
+    fn on_enter_0x0079b3d0_sets_the_regions_preset_cross_fading() {
+        let mut l = ListenerReverb::default();
+        assert_eq!(
+            l.enter(4, "cave", true),
+            Some(ReverbOrder {
+                preset: "cave".into(),
+                time: -1.0
+            })
+        );
+    }
+
+    /// No priority and no look at the top: the region entered sets its preset over any already stood in.
+    #[test]
+    fn on_enter_0x0079b3d0_sets_its_preset_over_the_regions_already_in() {
+        let mut l = reverb_in(&[1, 2]);
+        assert_eq!(l.enter(3, "p3", true).unwrap().preset, "p3");
+        assert_eq!(l.regions(), [1, 2, 3]);
+    }
+
+    /// 0x0079B429: the id goes to the back of the list, so a leave of another region falls back to it first.
+    #[test]
+    fn on_enter_0x0079b3d0_appends_the_region_at_the_back() {
+        let mut l = reverb_in(&[1, 2]);
+        l.enter(3, "p3", true);
+        assert_eq!(l.regions(), [1, 2, 3]);
+        assert_eq!(l.leave(2, true, named, Some("area")).unwrap().preset, "p3");
+    }
+
+    /// `push_back` (0x00698C30) searches nothing: an id already in the list is appended again, and the leave
+    /// (`ListRemoveValue` 0x00745230) then takes every copy.
+    #[test]
+    fn on_enter_0x0079b3d0_appends_an_id_already_in_the_list_again() {
+        let mut l = reverb_in(&[1, 2]);
+        l.enter(1, "p1", true);
+        assert_eq!(l.regions(), [1, 2, 1]);
+        assert_eq!(l.leave(1, true, named, Some("area")).unwrap().preset, "p2");
+        assert_eq!(l.regions(), [2]);
+    }
+
     /// `~CCTriggerAudioReverb` (0x0079AF50): every copy of the destroyed region's id leaves the list (`ListRemoveValue`
     /// 0x00745230 at 0x0079AFCE), the others untouched.
     #[test]
