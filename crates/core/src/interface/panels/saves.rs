@@ -131,14 +131,22 @@ pub fn slot_folder_of(file: &str) -> Option<String> {
     None
 }
 
-/// The next free manual slot of a character's saves folder, `names` its folders': `Slot_<n>` for the n after the highest there.
+/// The end, past the last, of the manual slots `SaveLoadProxy::GatherSaves` (0x006D0A50) looks for a free one in (501,
+/// stored at 0x006D0AB3 for kind 0): the search starts at 1 and stops before it (`CMP ESI, [ESP + 0x18]; JL` at
+/// 0x006D0FC5), so slots 1 to 500.
+pub const MANUAL_SLOT_END: u32 = 0x1F5;
+
+/// The next free manual slot of a character's saves folder, `names` its folders' (`SaveLoadProxy::GatherSaves` 0x006D0A50
+/// for kind 0, into the proxy's +0x6C, which a new save's slot -1 takes, `HandleMessage_SaveGameMessage` 0x006D1C60):
+/// `Slot_<n>` for the lowest n from 1 that no `Slot_<n>` folder has (the set's `count` at 0x006D0FB9), short of
+/// [`MANUAL_SLOT_END`]; with every one taken, `Slot_0`, the 0 the caller sets before the call (0x006D120F).
 pub fn next_slot(names: impl IntoIterator<Item = String>) -> String {
-    let highest = names
+    let taken: std::collections::HashSet<u32> = names
         .into_iter()
         .filter_map(|name| name.strip_prefix(slot_prefix(0))?.parse::<u32>().ok())
-        .max()
-        .unwrap_or(0);
-    format!("{}{}", slot_prefix(0), highest + 1)
+        .collect();
+    let free = (1..MANUAL_SLOT_END).find(|n| !taken.contains(n)).unwrap_or(0);
+    format!("{}{free}", slot_prefix(0))
 }
 
 /// `SaveGame::MakeNewHeroFolderName` 0x00645A60: the hero's name cleaned ([`hero_folder`], 0x00645B15) is the folder's name
@@ -431,11 +439,68 @@ mod tests {
         assert_eq!(slot_folder_of("autosave_Hero"), None);
     }
 
+    fn slots(names: &[&str]) -> Vec<String> {
+        names.iter().map(|n| (*n).to_owned()).collect()
+    }
+
+    /// `SaveLoadProxy::GatherSaves` 0x006D0A50 (the set's `count` from 1, 0x006D0FB0..0x006D0FD7): a new manual save takes
+    /// the lowest slot no `Slot_<n>` folder has, a gap below a higher one first, not the one after the highest.
     #[test]
-    fn the_next_slot_follows_the_highest() {
-        let names = ["Slot_2", "Slot_10", "AutoSave_1"].map(String::from);
-        assert_eq!(next_slot(names), "Slot_11");
+    fn gather_saves_0x006d0a50_a_manual_save_takes_the_lowest_free_slot() {
+        assert_eq!(next_slot(slots(&["Slot_1", "Slot_3", "Slot_10"])), "Slot_2");
+        assert_eq!(next_slot(slots(&["Slot_2", "Slot_10"])), "Slot_1");
+        assert_eq!(next_slot(slots(&["Slot_3", "Slot_1", "Slot_2"])), "Slot_4");
+    }
+
+    /// 0x006D0A50: only the kind's folders are searched (the mask is `SlotPrefix(0)` and `*`, 0x006D0BCC): another kind's
+    /// folder or another name takes no manual slot.
+    #[test]
+    fn gather_saves_0x006d0a50_only_slot_folders_take_a_manual_slot() {
+        let names = slots(&["AutoSave_1", "QuickSave_1", "PostCampaign_1", "Other_1", "Slot_x"]);
+        assert_eq!(next_slot(names), format!("{}1", slot_prefix(0)));
+    }
+
+    /// 0x006D0A50: slot 0 is in the set from the start (0x006D0B13) and the search starts at 1, so a character with no
+    /// manual save takes slot 1, and a `Slot_0` folder changes nothing.
+    #[test]
+    fn gather_saves_0x006d0a50_no_manual_save_takes_slot_1() {
         assert_eq!(next_slot([]), "Slot_1");
+        assert_eq!(next_slot(slots(&["Slot_0"])), "Slot_1");
+    }
+
+    /// 0x006D0A50: the search stops before [`MANUAL_SLOT_END`] (0x006D0AB3): slot 500 is the last it gives, and with all
+    /// 500 taken the caller's 0 stays (0x006D120F).
+    #[test]
+    fn gather_saves_0x006d0a50_searches_manual_slots_1_to_500() {
+        let last = MANUAL_SLOT_END - 1;
+        let below: Vec<String> = (1..last).map(|n| format!("Slot_{n}")).collect();
+        assert_eq!(next_slot(below.clone()), format!("Slot_{last}"));
+        let mut all = below;
+        all.push(format!("Slot_{last}"));
+        all.push(format!("Slot_{}", MANUAL_SLOT_END + 1));
+        assert_eq!(next_slot(all), "Slot_0");
+    }
+
+    /// 0x006D0A50 for the quicksave and post-campaign kinds (limit 2, 0x006D0AC7): the one slot is 1, whose folder the
+    /// names give.
+    #[test]
+    fn gather_saves_0x006d0a50_quick_and_post_campaign_saves_take_slot_1() {
+        assert_eq!(slot_folder_of(&quicksave_name("Hero")).as_deref(), Some("QuickSave_1"));
+        assert_eq!(
+            slot_folder_of(&post_campaign_name("Hero")).as_deref(),
+            Some("PostCampaign_1")
+        );
+    }
+
+    /// 0x006D0A50 for the autosave kind (limit 5, 0x006D0ABD): the first free of 1 to 4, else the oldest autosave's slot
+    /// (the last of its kind in the newest-first list, 0x006D101E..0x006D10AB), whichever slot that is.
+    #[test]
+    fn gather_saves_0x006d0a50_an_autosave_takes_the_first_free_else_the_oldest() {
+        let at = |saved: &'static [(u32, u64)]| move |n: u32| saved.iter().find(|(s, _)| *s == n).map(|(_, t)| *t);
+        assert_eq!(autosave_slot_of(at(&[(1, 5), (3, 7)])), 2);
+        assert_eq!(autosave_slot_of(at(&[(1, 5), (2, 6), (3, 7)])), 4);
+        assert_eq!(autosave_slot_of(at(&[(1, 9), (2, 6), (3, 2), (4, 8)])), 3);
+        assert_eq!(autosave_slot_of(at(&[(1, 9), (2, 6), (3, 8), (4, 1)])), 4);
     }
 
     /// `SaveGame::MakeNewHeroFolderName` 0x00645A60: a name is free where its folder is not taken; else 1, 2, ... follow the cleaned
@@ -977,7 +1042,7 @@ mod tests {
         assert_eq!(slot_folder_of("autosave_Hero_2").as_deref(), Some("AutoSave_2"));
         assert_eq!(slot_folder_of("quicksave_Hero_1").as_deref(), Some("QuickSave_1"));
         assert_eq!(slot_folder_of("postcampaign_Hero_3").as_deref(), Some("PostCampaign_3"));
-        assert_eq!(next_slot(["Slot_4".to_owned()]), "Slot_5");
+        assert_eq!(next_slot(["Slot_1".to_owned()]), "Slot_2");
         for kind in 0..4 {
             assert_eq!(
                 original_folder(&format!("{}9", slot_prefix(kind))),

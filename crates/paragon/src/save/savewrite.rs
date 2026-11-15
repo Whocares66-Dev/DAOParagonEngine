@@ -738,13 +738,14 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// `GatherSaves` 0x006D0A50: the lowest manual slot from 1 no `Slot_` folder has; an autosave's folder takes none.
     #[test]
-    fn the_next_slot_follows_the_highest() {
+    fn the_next_slot_is_the_lowest_free() {
         let dir = std::env::temp_dir().join(format!("paragon-slots-{}", std::process::id()));
-        std::fs::create_dir_all(dir.join("Slot_2")).unwrap();
+        std::fs::create_dir_all(dir.join("Slot_1")).unwrap();
         std::fs::create_dir_all(dir.join("Slot_10")).unwrap();
-        std::fs::create_dir_all(dir.join("AutoSave_1")).unwrap();
-        assert_eq!(next_slot(&dir), "Slot_11");
+        std::fs::create_dir_all(dir.join("AutoSave_2")).unwrap();
+        assert_eq!(next_slot(&dir), "Slot_2");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
