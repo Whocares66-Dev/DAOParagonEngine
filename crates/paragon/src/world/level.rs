@@ -4775,7 +4775,7 @@ pub fn redraw_worn(
     >,
 ) {
     use crate::creature::character::{template_look, worn_items};
-    use paragon_core::animation::character::{CUT_WORN, cut_keeps};
+    use paragon_core::animation::character::{CUT_WORN, cut_keeps, wears_otherwise};
     if !world.is_changed() {
         return;
     }
@@ -4810,16 +4810,11 @@ pub fn redraw_worn(
         if o.appearance > 0 && o.appearance != look.appearance {
             continue;
         }
-        let kept = |inventory: Option<i32>, slot: i32| inventory.is_none_or(|i| cut_keeps(i, slot));
-        if !rearmed
-            && look
-                .equipment
-                .iter()
-                .all(|item| kept(now, item.slot) == kept(was, item.slot))
-        {
+        if !rearmed && !wears_otherwise(look.equipment.iter().map(|item| item.slot), now, was) {
             continue;
         }
-        look.equipment.retain(|item| kept(now, item.slot));
+        look.equipment
+            .retain(|item| now.is_none_or(|i| cut_keeps(i, item.slot)));
         info!(
             "{} wears otherwise (a cut, or other weapons in hand): drawn again",
             o.tag

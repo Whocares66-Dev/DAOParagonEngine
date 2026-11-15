@@ -371,6 +371,71 @@ mod tests {
         );
     }
 
+    /// RebuildAppearanceFromEquipment (0x006C1BF0, from ReleaseLookAt at 0x007F2881) does nothing for a creature whose bind
+    /// saved no appearance (+0x7B8 null, 0x006C1C31): a creature never bound keeps its state as it is.
+    #[test]
+    fn a_release_of_a_creature_with_no_saved_look_changes_nothing() {
+        let mut world = crate::World::default();
+        let c = world.add(crate::ObjectType::Creature, "c", "c", 0, Vec3::ZERO);
+        let before = world.get(c).unwrap().state.clone();
+        let_go(
+            &mut world,
+            &Released {
+                id: c,
+                froze: false,
+                ambient: -1,
+            },
+        );
+        assert_eq!(world.get(c).unwrap().state, before);
+    }
+
+    /// RebuildAppearanceFromEquipment (0x006C1BF0) clears every slot (ClearSlots 0x00748240) and fills each from an equipped
+    /// item (SetSlotFromItem 0x00748DA0): what the cut took off (its worn-set) no longer applies once released, whatever
+    /// slots the cut kept.
+    #[test]
+    fn a_release_wears_every_equipped_item_again() {
+        use crate::animation::character::{CUT_WORN, cut_keeps};
+        let mut world = crate::World::default();
+        let c = world.add(crate::ObjectType::Creature, "c", "c", 0, Vec3::ZERO);
+        let helmet = world.add(crate::ObjectType::Item, "h", "h", 0, Vec3::ZERO);
+        let o = world.get_mut(c).unwrap();
+        o.equipped.insert(5, helmet);
+        // A cut that keeps everything but the head.
+        o.state.insert(CUT_WORN, 0x37);
+        assert!(!cut_keeps(0x37, 5));
+        let_go(
+            &mut world,
+            &Released {
+                id: c,
+                froze: false,
+                ambient: -1,
+            },
+        );
+        let o = world.get(c).unwrap();
+        assert!(!o.state.contains_key(CUT_WORN), "no cut's worn-set filters the slots");
+        assert_eq!(o.equipped.get(&5), Some(&helmet), "the helmet is worn again");
+    }
+
+    /// RebuildAppearanceFromEquipment (0x006C1BF0) frees the bind's saved appearance and clears +0x7B8 (0x006C1DB6): a second
+    /// release finds none and does nothing.
+    #[test]
+    fn a_second_release_does_nothing() {
+        use crate::animation::character::CUT_WORN;
+        let mut world = crate::World::default();
+        let c = world.add(crate::ObjectType::Creature, "c", "c", 0, Vec3::ZERO);
+        world.get_mut(c).unwrap().state.insert(CUT_WORN, 1);
+        let r = Released {
+            id: c,
+            froze: false,
+            ambient: -1,
+        };
+        let_go(&mut world, &r);
+        let after = world.get(c).unwrap().state.clone();
+        let_go(&mut world, &r);
+        assert_eq!(world.get(c).unwrap().state, after);
+        assert!(!after.contains_key(CUT_WORN));
+    }
+
     /// A cut actor's ambient pattern reaches the participant's release (`UpdatePoseTransition` 0x007CE490 writes the record's
     /// +0x10; `ReleaseParticipant` 0x007F0790 restores it when above 0, then the record is -1 again): a creature the cut gave a
     /// pattern is ambient (ENABLED, that pattern) once released; one the cut gave none, or the add and the bind alone, is not

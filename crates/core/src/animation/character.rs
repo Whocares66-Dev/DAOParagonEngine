@@ -21,6 +21,16 @@ pub fn cut_keeps(inventory: i32, slot: i32) -> bool {
     inventory & bit != 0
 }
 
+/// Whether a creature's worn items look otherwise under the worn-set `now` than under `was` (each a cut's inventory byte,
+/// [`CUT_WORN`], `None` for none, which wears everything): some slot of `slots` is worn under one and not the other.
+/// `CAppearance::IsDifferentFrom` (0x00747EF0) as the release's `RebuildAppearanceFromEquipment` (0x006C1BF0 at 0x006C1D52)
+/// and the bind ask it: only a look that differs is set again (SetAppearance 0x006C1400), so a bareheaded creature in a cut that
+/// takes helmets off, or one released from it, is not drawn again.
+pub fn wears_otherwise(slots: impl IntoIterator<Item = i32>, now: Option<i32>, was: Option<i32>) -> bool {
+    let kept = |inventory: Option<i32>, slot: i32| inventory.is_none_or(|i| cut_keeps(i, slot));
+    slots.into_iter().any(|slot| kept(now, slot) != kept(was, slot))
+}
+
 /// An item's body tint over a creature's (`CAppearance::SetSlotFromItem` 0x00748DA0 at 0x00748E2C: the item's `BodyTintMask` field,
 /// +0x4B4, read at 0x00B1BB00, nonzero; then the appearance's BodyTint, +0x20, is the item's `BodyTint` (+0x4B8, through the appearance's BodyTint setter)
 /// and its mask, +0x10, the item's, through the mask's setter). The items are the worn ones in slot order, each of the appearance's slots
@@ -344,6 +354,22 @@ pub fn tint_slot(part: &str) -> Option<usize> {
 mod tests {
     use super::*;
     use crate::math::Vec3;
+
+    /// RebuildAppearanceFromEquipment (0x006C1BF0) sets the look again (SetAppearance 0x006C1400) only where IsDifferentFrom
+    /// (0x00747EF0 at 0x006C1D52) finds it changed: a creature released from a cut that took its helmet off is drawn again
+    /// only if it wears a helmet; a bareheaded one, or one the cut kept everything on, is not.
+    #[test]
+    fn a_release_redraws_only_a_look_that_changes() {
+        let helmet_off = Some(0x37);
+        let everything = Some(0xFF);
+        assert!(wears_otherwise([4, 5], None, helmet_off), "the helmet comes back");
+        assert!(!wears_otherwise([4, 6], None, helmet_off), "bareheaded: the same look");
+        assert!(
+            !wears_otherwise([0, 4, 5], None, everything),
+            "the cut took nothing off"
+        );
+        assert!(!wears_otherwise([], None, helmet_off), "nothing worn");
+    }
 
     /// The byte of the conversations' line cuts, 55 (0x37), takes the helmet alone off, and 255 nothing; a bit clear takes that
     /// slot off, and the cloak is no bit's (0x007CD1C0).
