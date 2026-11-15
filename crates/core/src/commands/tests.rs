@@ -4988,6 +4988,72 @@ fn setlocation_0x0065b3b0_leaves_the_command_queue_as_it_was() {
     assert!(o.current.is_none());
 }
 
+/// GetPositionFromLocation (0x0065B4D0): the location's position (+0x0..+0x8, read at 0x0065B516 to 0x0065B52E) pushed as
+/// it is (`StackPushVector` 0x0065B53F), fractions and negatives kept, nothing snapped or normalised.
+#[test]
+fn getpositionfromlocation_0x0065b4d0_pushes_the_position_as_stored() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let area = w.get(c).unwrap().area;
+    let l = Functions::new(&mut w).keep_location(Location {
+        area,
+        position: Vec3::new(-1.25, 7.5, 0.125),
+        facing: 0.0,
+        orientation: None,
+    });
+    assert_eq!(
+        call(&mut w, c, crate::vm::commands::GET_POSITION_FROM_LOCATION, &[l]),
+        [F(-1.25), F(7.5), F(0.125)]
+    );
+}
+
+/// GetPositionFromLocation (0x0065B4D0) reads no area (no `GetAreaById` or `GetObjectById` call in it): a location in
+/// OBJECT_INVALID or in a creature's id gives its position all the same.
+#[test]
+fn getpositionfromlocation_0x0065b4d0_ignores_the_locations_area() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    for area in [OBJECT_INVALID, c] {
+        let l = Functions::new(&mut w).keep_location(Location {
+            area,
+            position: Vec3::new(4.0, 5.0, 6.0),
+            facing: 0.0,
+            orientation: None,
+        });
+        assert_eq!(
+            call(&mut w, c, crate::vm::commands::GET_POSITION_FROM_LOCATION, &[l]),
+            [F(4.0), F(5.0), F(6.0)],
+            "{area}"
+        );
+    }
+}
+
+/// GetPositionFromLocation (0x0065B4D0) reads no orientation (+0x10 on is never loaded): locations at one place with other
+/// facings or vectors give the same position, and a default location (GetLocation of no object, 0x007ABD00) gives (0, 0, 0).
+#[test]
+fn getpositionfromlocation_0x0065b4d0_ignores_the_orientation() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let area = w.get(c).unwrap().area;
+    for (facing, orientation) in [(0.0, None), (135.0, None), (0.0, Some(Vec3::new(0.0, 0.6, 0.8)))] {
+        let l = Functions::new(&mut w).keep_location(Location {
+            area,
+            position: Vec3::new(1.0, 2.0, 3.0),
+            facing,
+            orientation,
+        });
+        assert_eq!(
+            call(&mut w, c, crate::vm::commands::GET_POSITION_FROM_LOCATION, &[l]),
+            [F(1.0), F(2.0), F(3.0)]
+        );
+    }
+    let nowhere = call(&mut w, c, GET_LOCATION, &[O(OBJECT_INVALID)]).remove(0);
+    assert_eq!(
+        call(&mut w, c, crate::vm::commands::GET_POSITION_FROM_LOCATION, &[nowhere]),
+        [F(0.0), F(0.0), F(0.0)]
+    );
+}
+
 /// GetLocation (0x0065B2A0): an id not found (GetObjectById 0x005D5BE0 answering 0, the JZ at 0x0065B337) leaves the default
 /// CScriptLocation (0x007ABD00): zero position and orientation, area OBJECT_INVALID; it is not valid, and its facing reads -90.
 #[test]
