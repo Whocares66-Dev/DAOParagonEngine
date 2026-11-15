@@ -469,6 +469,41 @@ mod tests {
         assert!(w.plot_actions.new_set);
     }
 
+    /// `SETPLOTACTIONSET` (0x006658E0): one integer popped (0x006658EB) and nothing pushed (0x0066591B), the stack below kept;
+    /// a non-integer on top fails the call (0xFFFFFD81 at 0x006658F4) and the set is left as it was.
+    #[test]
+    fn set_plot_action_set_0x006658e0_pops_one_int_and_pushes_nothing() {
+        use crate::Value::Int as I;
+        use crate::vm::machine::{Op, Script};
+        let run = |w: &mut crate::world::World, top: crate::Value| {
+            let ops = vec![
+                Op::Const(I(9)),
+                Op::Const(top),
+                Op::Action {
+                    command: crate::script_commands::SET_PLOT_ACTION_SET,
+                    args: 1,
+                },
+                Op::Retn,
+            ];
+            let script = std::sync::Arc::new(Script::assemble("set", ops));
+            let mut machine = crate::Machine::default();
+            let defines = Defines(vec![(Some(4), Some(2))]);
+            let mut f = Functions::new(w);
+            f.data = Some(&defines);
+            let ok = machine.run(&script, &mut f).is_ok();
+            (ok, machine.stack().to_vec())
+        };
+        let (mut w, _, _) = army();
+        w.plot_actions = PlotActions::default();
+        let (ok, stack) = run(&mut w, I(2));
+        assert!(ok);
+        assert_eq!(stack, [I(9)]);
+        assert_eq!(w.plot_actions.set, 2);
+        let (ok, _) = run(&mut w, crate::Value::Float(3.0));
+        assert!(!ok);
+        assert_eq!(w.plot_actions.set, 2);
+    }
+
     /// A plotactiondefines of its own: each row's ID and ActionSet cell, `None` for a cell whose getter (the table's slot
     /// +0x48, 0x006FDAA6 and 0x006FDABC) answers false.
     struct Defines(Vec<(Option<i32>, Option<i32>)>);
