@@ -2802,6 +2802,104 @@ mod placeable_rule_tests {
         assert_eq!(interactive(&w, p), None);
     }
 
+    /// placeable_interactions' Destroy row, the action `CCPlaceable::GetAction` tests (`0074c744 CMP AX,0x4`).
+    const DESTROY: i32 = 4;
+
+    /// A host whose appearance 1 has state 0 offering Action0 5 and Action1 6, state 1 offering Destroy in both, and state 2
+    /// offering Action0 Destroy and Action1 7; any other appearance has no state controller.
+    struct Actions;
+
+    impl Data for Actions {
+        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+            None
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+        fn placeable_state(&self, appearance: i32, state: i32) -> Option<[i32; 7]> {
+            if appearance != 1 {
+                return None;
+            }
+            match state {
+                0 => Some([5, 0, 0, 6, 0, 0, 0]),
+                1 => Some([DESTROY, 0, 0, DESTROY, 0, 0, 0]),
+                2 => Some([DESTROY, 0, 0, 7, 0, 0, 0]),
+                _ => None,
+            }
+        }
+    }
+
+    /// A placeable of appearance `appearance` in state `state`, plot or not.
+    fn acting(w: &mut World, area: u32, appearance: i32, state: i32, plot: bool) -> u32 {
+        let p = placeable(w, area, appearance);
+        let o = w.get_mut(p).unwrap();
+        o.state.insert(PLACEABLE_STATE, state);
+        if plot {
+            o.state.insert("plot", 1);
+        }
+        p
+    }
+
+    /// `CCPlaceable::GetAction` (0x0074C720): index 0 is the current state row's Action0 and index 1 its Action1
+    /// (`PlaceableStateTable::GetAction` 0x00A3BAE0, the row's +4 + index * 6), read from the state the placeable is in.
+    #[test]
+    fn get_action_0x0074c720_answers_action0_or_action1_of_the_current_state() {
+        let (mut w, area) = world();
+        let p = acting(&mut w, area, 1, 0, false);
+        assert_eq!(super::placeable_action(&w, Some(&Actions), p, 0), 5);
+        assert_eq!(super::placeable_action(&w, Some(&Actions), p, 1), 6);
+        w.get_mut(p).unwrap().state.insert(PLACEABLE_STATE, 2);
+        assert_eq!(super::placeable_action(&w, Some(&Actions), p, 1), 7);
+    }
+
+    /// `CCPlaceable::GetAction` (0x0074C720, `TEST ECX,ECX / JZ 0x0074c756` with EAX 0): no state controller (+0x654 null)
+    /// answers 0 for either index, as does a host with no tables.
+    #[test]
+    fn get_action_0x0074c720_is_zero_without_a_state_controller() {
+        let (mut w, area) = world();
+        let bare = acting(&mut w, area, 9, 0, false);
+        let tabled = acting(&mut w, area, 1, 0, false);
+        for index in [0, 1] {
+            assert_eq!(super::placeable_action(&w, Some(&Actions), bare, index), 0);
+            assert_eq!(super::placeable_action(&w, None, tabled, index), 0);
+        }
+    }
+
+    /// `CCPlaceable::GetAction` (0x0074C744..0x0074C753): a Destroy (4) answers 0 while the plot byte (+0x2C4) is set, at
+    /// either index.
+    #[test]
+    fn get_action_0x0074c720_answers_no_destroy_for_a_plot_placeable() {
+        let (mut w, area) = world();
+        let p = acting(&mut w, area, 1, 1, true);
+        assert_eq!(super::placeable_action(&w, Some(&Actions), p, 0), 0);
+        assert_eq!(super::placeable_action(&w, Some(&Actions), p, 1), 0);
+    }
+
+    /// `CCPlaceable::GetAction` (0x0074C751 `JZ 0x0074c756`): with the plot byte clear a Destroy is answered as it is.
+    #[test]
+    fn get_action_0x0074c720_answers_destroy_for_a_placeable_not_plot() {
+        let (mut w, area) = world();
+        let p = acting(&mut w, area, 1, 1, false);
+        assert_eq!(super::placeable_action(&w, Some(&Actions), p, 0), DESTROY);
+        assert_eq!(super::placeable_action(&w, Some(&Actions), p, 1), DESTROY);
+    }
+
+    /// `CCPlaceable::GetAction` (0x0074C748 `JNZ 0x0074c756`): a plot placeable answers any action but Destroy unchanged,
+    /// and in a row offering both, only the Destroy is cleared.
+    #[test]
+    fn get_action_0x0074c720_leaves_other_actions_of_a_plot_placeable() {
+        let (mut w, area) = world();
+        let p = acting(&mut w, area, 1, 0, true);
+        assert_eq!(super::placeable_action(&w, Some(&Actions), p, 0), 5);
+        assert_eq!(super::placeable_action(&w, Some(&Actions), p, 1), 6);
+        w.get_mut(p).unwrap().state.insert(PLACEABLE_STATE, 2);
+        assert_eq!(super::placeable_action(&w, Some(&Actions), p, 0), 0);
+        assert_eq!(super::placeable_action(&w, Some(&Actions), p, 1), 7);
+    }
+
     /// 0x0074FBAA: every applied change ends with `RefreshActionLabels(true)`: the new state's actions, with the enabled texts.
     #[test]
     fn for_script_set_placeable_state_0x0074f9d0_refreshes_the_labels_enabled() {
