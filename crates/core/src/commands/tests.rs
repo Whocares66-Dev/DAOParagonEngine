@@ -3024,3 +3024,112 @@ fn get_current_command_type_0x0073c600_changes_nothing() {
     assert!(o.current.is_none());
     assert_eq!(o.commands.iter().cloned().collect::<Vec<_>>(), before);
 }
+
+/// A location value kept in the world: at `position`, its orientation vector `toward` held as it is.
+fn move_place(w: &mut World, position: Vec3, toward: Vec3) -> Value {
+    let id = w.keep(EngineData::Location(
+        Location {
+            area: OBJECT_INVALID,
+            position,
+            ..Location::default()
+        }
+        .with_vector(toward),
+    ));
+    Value::Engine(Engine { kind: LOCATION, id })
+}
+
+/// CommandMoveToLocation (559) of `place`, bRunToLocation `run` and bDeactivateAtEnd `deactivate`.
+fn move_to_location(w: &mut World, place: Value, run: i32, deactivate: i32) -> CommandData {
+    let c = creature(w);
+    let v = call(
+        w,
+        c,
+        crate::vm::commands::COMMAND_MOVE_TO_LOCATION,
+        &[place, I(run), I(deactivate)],
+    )
+    .remove(0);
+    command(w, &v)
+}
+
+/// `CommandMoveToLocation` (0x0066F080): the command is a MoveToLocation, `Command::SetType(0x14)` at 0x0066F1DB.
+#[test]
+fn command_move_to_location_0x0066f080_makes_a_move_to_location() {
+    let mut w = World::default();
+    let place = move_place(&mut w, Vec3::new(1.0, 2.0, 3.0), Vec3::new(0.0, 1.0, 0.0));
+    assert_eq!(move_to_location(&mut w, place, 1, 0).kind, MOVE_TO_LOCATION);
+}
+
+/// `CommandMoveToLocation` (0x0066F080): flag 1 is bRunToLocation (`SetFlag(1, run)` at 0x0066F177).
+#[test]
+fn command_move_to_location_0x0066f080_flag_1_is_the_run() {
+    let mut w = World::default();
+    for run in [0, 1] {
+        let place = move_place(&mut w, Vec3::ZERO, Vec3::new(0.0, 1.0, 0.0));
+        assert_eq!(
+            move_to_location(&mut w, place, run, 0).flag(FLAG_RUN),
+            run == 1,
+            "run {run}"
+        );
+    }
+}
+
+/// `CommandMoveToLocation` (0x0066F080): flag 10 is bDeactivateAtEnd (`SetFlag(10, deactivate)` at 0x0066F185).
+#[test]
+fn command_move_to_location_0x0066f080_flag_10_is_the_deactivate() {
+    let mut w = World::default();
+    for deactivate in [0, 1] {
+        let place = move_place(&mut w, Vec3::ZERO, Vec3::new(0.0, 1.0, 0.0));
+        let c = move_to_location(&mut w, place, 0, deactivate);
+        assert_eq!(c.flag(FLAG_DEACTIVATE), deactivate == 1, "deactivate {deactivate}");
+    }
+}
+
+/// `CommandMoveToLocation` (0x0066F080): vector 0 is the location's position (`SetVector(0)` at 0x0066F1AB).
+#[test]
+fn command_move_to_location_0x0066f080_keeps_the_position() {
+    let mut w = World::default();
+    let place = move_place(&mut w, Vec3::new(4.0, -5.0, 6.5), Vec3::new(1.0, 0.0, 0.0));
+    let c = move_to_location(&mut w, place, 1, 0);
+    assert_eq!(c.location.map(|l| l.position), Some(Vec3::new(4.0, -5.0, 6.5)));
+}
+
+/// `CommandMoveToLocation` (0x0066F080): vector 1 is the location's orientation vector copied raw from its +0x10 to +0x18
+/// (`SetVector(1)` at 0x0066F1D2), not one rebuilt from a facing: a vector of length 2 with a z stays so, and the empty
+/// one stays (0, 0, 0).
+#[test]
+fn command_move_to_location_0x0066f080_keeps_the_orientation_vector_raw() {
+    let mut w = World::default();
+    for toward in [Vec3::new(0.0, 2.0, 1.0), Vec3::ZERO] {
+        let place = move_place(&mut w, Vec3::ZERO, toward);
+        let c = move_to_location(&mut w, place, 1, 0);
+        assert_eq!(c.location.map(|l| l.vector()), Some(toward), "{toward:?}");
+    }
+}
+
+/// `CommandMoveToLocation` (0x0066F080): the location is popped first, then the run (0x0066F0FB), then the deactivate
+/// (0x0066F115): a run with no deactivate and a deactivate with no run land in their own flags.
+#[test]
+fn command_move_to_location_0x0066f080_pops_the_run_before_the_deactivate() {
+    let mut w = World::default();
+    let place = move_place(&mut w, Vec3::ZERO, Vec3::new(0.0, 1.0, 0.0));
+    let c = move_to_location(&mut w, place, 1, 0);
+    assert!(c.flag(FLAG_RUN) && !c.flag(FLAG_DEACTIVATE));
+    let place = move_place(&mut w, Vec3::ZERO, Vec3::new(0.0, 1.0, 0.0));
+    let c = move_to_location(&mut w, place, 0, 1);
+    assert!(!c.flag(FLAG_RUN) && c.flag(FLAG_DEACTIVATE));
+}
+
+/// `CommandMoveToLocation` (0x0066F080): a fresh `CDataArrays` (0x0066F15B) with only flags 1 and 10 and vectors 0 and 1
+/// written: not static, no objects, floats or strings, and every other flag clear.
+#[test]
+fn command_move_to_location_0x0066f080_writes_nothing_else() {
+    let mut w = World::default();
+    let place = move_place(&mut w, Vec3::ZERO, Vec3::new(0.0, 1.0, 0.0));
+    let c = move_to_location(&mut w, place, 1, 1);
+    assert!(!c.is_static);
+    assert!(c.objects.is_empty() && c.floats.is_empty() && c.strings.is_empty());
+    let others: Vec<usize> = (0..c.flags.len())
+        .filter(|&i| c.flag(i) && i != FLAG_RUN && i != FLAG_DEACTIVATE)
+        .collect();
+    assert!(others.is_empty(), "{others:?}");
+}
