@@ -4738,6 +4738,99 @@ fn add_modifier_0x0071b2d0_of_a_non_creature_notifies_nothing() {
     assert!(depleted_creators(&mut w, p).is_empty());
 }
 
+/// `CCCreatureStats::AddToCurrent` 0x0071B370 with the caller's flag: 1 from `UpdateCreatureProperty` (0x00669A87).
+fn add_to_current(w: &mut World, o: u32, p: i32, value: f32, flag: bool) {
+    Functions::new(w).update_property_flagged(o, p, crate::world::properties::CURRENT, value, flag);
+}
+
+/// `CCCreatureStats::AddToCurrent` 0x0071B370 adds the value to the current (`CreatureProperties::AddCurrent` 0x0071A710 at
+/// 0x0071B396): two adds accumulate, the sum is kept within 0 and the total, and the base and modifier stay.
+#[test]
+fn add_to_current_0x0071b370_adds_to_the_current_within_the_total() {
+    use crate::world::properties::{BASE, MODIFIER};
+    let (mut w, c) = set_modifier_world();
+    add_to_current(&mut w, c, HEALTH, -15.0, true);
+    add_to_current(&mut w, c, HEALTH, -5.0, true);
+    assert_eq!(current(&mut w, c, HEALTH), 30.0);
+    add_to_current(&mut w, c, HEALTH, 100.0, true);
+    assert_eq!(current(&mut w, c, HEALTH), 50.0, "held at the total");
+    add_to_current(&mut w, c, MANA_STAMINA, -100.0, true);
+    assert_eq!(current(&mut w, c, MANA_STAMINA), 0.0, "held at 0");
+    let mut f = Functions::new(&mut w);
+    assert_eq!(f.property(c, HEALTH, BASE), Some(50.0));
+    assert_eq!(f.property(c, HEALTH, MODIFIER).unwrap_or(0.0), 0.0);
+}
+
+/// `CCCreatureStats::AddToCurrent` 0x0071B370 hands `NotifyPropertyChanged` (0x0071B3AB) the current read before the add
+/// (0x0071B382): health taken from 50 to 0 is a death, one death effect; a further add at 0 is no new death; an add back
+/// above 0 with the flag 1 revives, the death effect removed.
+#[test]
+fn add_to_current_0x0071b370_notifies_with_the_current_from_before() {
+    let (mut w, c) = set_modifier_world();
+    add_to_current(&mut w, c, HEALTH, -50.0, true);
+    assert!(w.creature_dead(c));
+    assert_eq!(death_effects(&w, c), 1);
+    add_to_current(&mut w, c, HEALTH, -10.0, true);
+    assert_eq!(death_effects(&w, c), 1, "dead before the add: no death again");
+    add_to_current(&mut w, c, HEALTH, 20.0, true);
+    assert_eq!(w.health_of(c), 20);
+    assert!(!w.creature_dead(c));
+    assert_eq!(death_effects(&w, c), 0, "revived with the flag 1");
+}
+
+/// The old current is the float `GetCurrent` read (FSTP at 0x0071B387): a creature at 0.5 is alive before the add and reads
+/// 0 after it, so even an add of 0 kills it.
+#[test]
+fn add_to_current_0x0071b370_compares_the_old_health_as_a_float() {
+    let (mut w, c) = set_modifier_world();
+    w.get_mut(c)
+        .unwrap()
+        .properties
+        .insert((HEALTH, crate::world::properties::CURRENT), 0.5);
+    add_to_current(&mut w, c, HEALTH, 0.0, true);
+    assert_eq!(death_effects(&w, c), 1);
+}
+
+/// `CCCreatureStats::AddToCurrent` 0x0071B370 hands its caller's flag to `NotifyPropertyChanged` (0x0071B3A3): with the flag
+/// 0, health taken to 0 leaves the creature dead but applies no death effect.
+#[test]
+fn add_to_current_0x0071b370_hands_on_its_callers_flag() {
+    let (mut w, c) = set_modifier_world();
+    add_to_current(&mut w, c, HEALTH, -50.0, false);
+    assert!(w.creature_dead(c));
+    assert_eq!(death_effects(&w, c), 0);
+}
+
+/// `CCCreatureStats::AddToCurrent` 0x0071B370: mana or stamina taken from above 0 to 0 notifies property 8 with the old
+/// current, raising MANA_STAM_DEPLETED once; an add that leaves it above 0 raises nothing.
+#[test]
+fn add_to_current_0x0071b370_that_takes_mana_to_zero_raises_depleted() {
+    let (mut w, c) = set_modifier_world();
+    add_to_current(&mut w, c, MANA_STAMINA, -10.0, false);
+    assert!(depleted_creators(&mut w, c).is_empty());
+    add_to_current(&mut w, c, MANA_STAMINA, -20.0, false);
+    assert_eq!(current(&mut w, c, MANA_STAMINA), 0.0);
+    assert_eq!(depleted_creators(&mut w, c), [c]);
+}
+
+/// `CCCreatureStats::AddToCurrent` 0x0071B370 on an attribute, which keeps no current: `AddCurrent` stores nothing, and the
+/// notification of that property (0x0071B3AB) touches neither health nor mana. A creature at 0.5 health is not killed.
+#[test]
+fn add_to_current_0x0071b370_of_a_property_without_a_current_stores_and_raises_nothing() {
+    use crate::world::properties::CURRENT;
+    let (mut w, c) = set_modifier_world();
+    w.get_mut(c).unwrap().properties.insert((HEALTH, CURRENT), 0.5);
+    add_to_current(&mut w, c, SET_MODIFIER_OTHER, 5.0, true);
+    assert!(
+        !w.get(c)
+            .unwrap()
+            .properties
+            .contains_key(&(SET_MODIFIER_OTHER, CURRENT))
+    );
+    assert_eq!(death_effects(&w, c), 0);
+    assert!(depleted_creators(&mut w, c).is_empty());
+}
+
 /// `UpdateCreatureProperty` (0x006699C0) calls `AddModifier` only for kind 4 and `AddToCurrent` only for kind 3; any other
 /// kind returns at 0x00669A57 without a write or a notification. A creature at 0.5 health is not killed by an update of its
 /// base, its total or a kind past 4, and nothing moves.
