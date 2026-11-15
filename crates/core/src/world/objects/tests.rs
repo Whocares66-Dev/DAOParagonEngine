@@ -5815,7 +5815,7 @@ fn get_placeable_popup_text_0x0065f2e0_leaves_the_placeable_as_it_was() {
     );
     let o = world.get(p).unwrap();
     assert_eq!(o.state.get("popup_strref").copied(), Some(77));
-    assert!(o.strings.get("popup_text").is_none());
+    assert!(!o.strings.contains_key("popup_text"));
     assert_eq!(
         get_placeable_popup_text(&mut world, Some(&PopupTalk), Value::Int(9), p),
         text
