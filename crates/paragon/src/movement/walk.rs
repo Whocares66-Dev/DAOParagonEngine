@@ -1368,12 +1368,15 @@ fn walk(
         // motion (used where the clip has no turn of its own).
         let aim = walker.move_target.filter(|_| strafe.is_some()).map(|target| {
             let f = paragon_core::Functions::new(&mut script.bypass_change_detection().0);
-            let from = at.translation.core();
+            // The frame's position, which the step has written its target to before the turn is called with the frame
+            // (`StepPosition` 0x00A63DD1 then 0x00A63DF4, `FollowPath` 0x00A64476 then 0x00A644C4); a frame with no step has
+            // the creature's.
+            let from = next.extend(at.translation.z).core();
             paragon_core::strafe::direction_to_target(from, paragon_core::strafe::aim_point(&f, target, from))
         });
         // `TurnTowardMovement` (0x00A63B20) with a move target faces `DirectionToTarget` (0x00A63770: the target's strike point
-        // from the creature), whichever way it steps; else the desired facing (+0x8C), which `FollowPath` set from the blended
-        // heading, the drive from its facing and the standing ask from the facing asked.
+        // from the frame's position), whichever way it steps; else the desired facing (+0x8C), which `FollowPath` set from the
+        // blended heading, the drive from its facing and the standing ask from the facing asked.
         let toward = walker.turn_target(aim);
         let held_now = root.is_some() || began;
         if let Some(target) = toward {

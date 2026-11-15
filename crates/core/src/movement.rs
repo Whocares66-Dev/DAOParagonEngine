@@ -1617,6 +1617,26 @@ mod tests {
         assert_eq!(controller.turn_target(None), Some(Vec3::new(0.0, 1.0, 0.0)));
     }
 
+    /// `TurnTowardMovement` is given the frame the step wrote (0x00A63DD1, pushed at 0x00A63DF4): with a move target it turns
+    /// toward the target from the position stepped to, not the one stepped from.
+    #[test]
+    fn step_position_0x00a63d50_turn_aims_at_the_target_from_the_position_stepped_to() {
+        let target = Vec3::new(1.0, 5.0, 0.0);
+        let here = Vec2::new(0.0, 0.0);
+        let stepped = step_position(here, Vec2::new(1.0, 0.0), 1.0, |from| {
+            Some(crate::strafe::direction_to_target(from.extend(0.0), target))
+        });
+        let controller = movement_controller::MovementController::<()> {
+            motion: Motion::Moving,
+            desired_facing: Vec3::new(1.0, 0.0, 0.0),
+            ..Default::default()
+        };
+        let aim = crate::strafe::direction_to_target(stepped.position.extend(0.0), target);
+        assert_eq!(aim, Vec3::new(0.0, 1.0, 0.0));
+        assert_ne!(aim, crate::strafe::direction_to_target(here.extend(0.0), target));
+        assert_eq!(controller.turn_target(Some(aim)), Some(Vec3::new(0.0, 1.0, 0.0)));
+    }
+
     /// The speed eases at 8 m/s a second (`UpdateSpeed`): from rest to a 3.5 m/s run in 0.44 s, covering 0.77 m, not 3.5 m/s
     /// at once; and it never passes the speed wanted, up or down.
     #[test]
