@@ -537,6 +537,10 @@ pub struct Camera {
     /// The rig's pitch, radians from straight above (`CameraRig::SetPitch` takes radians; the controller's own pitches are
     /// degrees and are turned by the double at 0x00AF14C0 as they are handed over).
     pub pitch: f32,
+    /// The rig's far pitch (+0x50), radians: the pitch last handed to `CameraRig::SetPitch` (0x006C2BC0), which writes it
+    /// with [`Camera::pitch`]; the mouse's tilt moves only the latter, so in the close view the two part. The tactical
+    /// view's test of [`Camera::get_orbit_place`] reads it (`OrbitFarOffset` 0x006C29D0).
+    pub far_pitch: f32,
     /// The controller's zoom setting (-1 tactical to 1 close, the +0x48), and the scene's zoom eased toward it: `zoom` is
     /// `CameraControllerBase::Zoom` (0x007EE7E0), the scene's 0..1 zoom mapped back onto the setting's range.
     pub zoom: f32,
@@ -687,6 +691,7 @@ impl Default for Camera {
             on: false,
             yaw: 0.0,
             pitch: degrees_to_radians(RESET_PITCH),
+            far_pitch: degrees_to_radians(RESET_PITCH),
             zoom: 1.0,
             setting: 1.0,
             zoom_speed: 0.0,
@@ -843,10 +848,17 @@ impl Camera {
         std::mem::take(&mut self.zoom_event)
     }
 
-    /// `IsTacticalViewClear` (0x0076F380) with `CameraRig::GetOrbitPlace` (0x006C3270) and `IsSphereClear` (0x006C28B0): the
-    /// camera at the far radius about the pivot, at the yaw and pitch it has, meets nothing under 0x1024 in a sphere of
-    /// 0.25 m, or of 2.5 m (`wide`, 10 times the radius) and with the ray from there to the pivot clear under 0x20 too. A
-    /// level of rooms is always clear, as is a world with no scene or no focus yet.
+    /// `CameraRig::GetOrbitPlace` (0x006C3270): the orbit's centre `pivot` (`GetOrbitCentre` 0x006C31A0) plus
+    /// `FromSphericalVector` (0x004D4A10) of the rig's far offset (`OrbitFarOffset` 0x006C29D0): the far radius (+0x4C,
+    /// [`FAR_RADIUS`]), the yaw (+0x18) and the far pitch (+0x50, [`Camera::far_pitch`], not the mouse's tilt).
+    pub fn get_orbit_place(&self, pivot: Vec3) -> Vec3 {
+        pivot + from_spherical(FAR_RADIUS, self.yaw, self.far_pitch)
+    }
+
+    /// `IsTacticalViewClear` (0x0076F380) with [`Camera::get_orbit_place`] and `IsSphereClear` (0x006C28B0): the camera at
+    /// the far radius about the pivot, at the yaw and the far pitch, meets nothing under 0x1024 in a sphere of 0.25 m, or of
+    /// 2.5 m (`wide`, 10 times the radius) and with the ray from there to the pivot clear under 0x20 too. A level of rooms
+    /// is always clear, as is a world with no scene or no focus yet.
     pub fn tactical_view_clear(&self, scene: Option<&dyn Sweeps>, wide: bool) -> bool {
         let (Some(scene), Some(focus)) = (scene, self.focus) else {
             return true;
@@ -855,7 +867,7 @@ impl Camera {
             return true;
         }
         let pivot = focus + Vec3::new(0.0, 0.0, self.get_pivot_offset());
-        let place = pivot + from_spherical(FAR_RADIUS, self.yaw, self.pitch);
+        let place = self.get_orbit_place(pivot);
         let radius = if wide { WIDE_SCALE * PULL_RADIUS } else { PULL_RADIUS };
         scene.sphere_clear(place, radius, PULL_MASK) && (!wide || scene.ray_clear(place, pivot, TACTICAL_RAY_MASK))
     }
@@ -912,6 +924,7 @@ impl Camera {
                 let t = ((CLOSE_VIEW_ZOOM - was) / (CLOSE_VIEW_ZOOM + 1.0)).clamp(0.0, 1.0);
                 // 0x0076F23F to 0x0076F261: the two pitches blended in degrees, then made radians for `SetPitch`.
                 self.pitch = degrees_to_radians((1.0 - t) * kept + TACTICAL_PITCH * t);
+                self.far_pitch = self.pitch;
             }
             None => {
                 let goal = if self.view_blocked { TACTICAL_PITCH } else { RESET_PITCH };
@@ -922,6 +935,8 @@ impl Camera {
                     goal
                 };
                 self.pitch_kept = None;
+                // `SetPitch(45)` itself is the rig's far pitch; the blend below is the orbit's mode 1 of it.
+                self.far_pitch = degrees_to_radians(TACTICAL_PITCH);
                 self.pitch = degrees_to_radians(TACTICAL_PITCH + (self.close_pitch - TACTICAL_PITCH) * self.scene());
             }
         }
@@ -1058,6 +1073,7 @@ impl Camera {
         let s = self.get_normalized_zoom();
         // `((1 - s) x s_tacticalPitchDegrees + close x s)` times the double at 0x00AF14C0, to `CameraRig::SetPitch`.
         self.pitch = degrees_to_radians((1.0 - s) * TACTICAL_PITCH + self.close_pitch * s);
+        self.far_pitch = self.pitch;
         self.clear_pan();
         self.target_was = None;
         self.focus = None;
@@ -3872,7 +3888,7 @@ mod tests {
     fn far_place(cam: &Camera) -> Vec3 {
         cam.focus.unwrap()
             + Vec3::new(0.0, 0.0, cam.get_pivot_offset())
-            + from_spherical(FAR_RADIUS, cam.yaw, cam.pitch)
+            + from_spherical(FAR_RADIUS, cam.yaw, cam.far_pitch)
     }
 
     /// `CameraRig::IsSphereClear` (0x006C28B0) not wide: one sphere of 0.25 m (0x00AFF3E8) at the place it is given, under
@@ -3882,7 +3898,7 @@ mod tests {
         let scene = Spheres::new(false);
         let cam = Camera {
             yaw: 0.5,
-            pitch: 0.8,
+            far_pitch: 0.8,
             ..tactical_zoom()
         };
         assert!(cam.tactical_view_clear(Some(&scene), false));
@@ -3897,7 +3913,7 @@ mod tests {
         let scene = Spheres::new(false);
         let cam = Camera {
             yaw: 0.5,
-            pitch: 0.8,
+            far_pitch: 0.8,
             ..tactical_zoom()
         };
         assert!(cam.tactical_view_clear(Some(&scene), true));
@@ -3958,10 +3974,156 @@ mod tests {
         let scene = Asked(std::cell::RefCell::new((Vec::new(), Vec::new())));
         assert!(cam.tactical_view_clear(Some(&scene), true));
         let centre = focus + Vec3::new(0.0, 0.0, cam.get_pivot_offset());
-        let place = centre + from_spherical(FAR_RADIUS, cam.yaw, cam.pitch);
+        let place = centre + from_spherical(FAR_RADIUS, cam.yaw, cam.far_pitch);
         let (spheres, rays) = scene.0.into_inner();
         assert_eq!(spheres, vec![place]);
         assert_eq!(rays, vec![(place, centre)]);
+    }
+
+    /// `CameraRig::GetOrbitPlace` (0x006C3270): the centre plus `OrbitFarOffset`'s (0x006C29D0) radius +0x4C, the far
+    /// radius, at any zoom, not the orbit's blended radius.
+    #[test]
+    fn get_orbit_place_0x006c3270_is_at_the_far_radius_whatever_the_zoom() {
+        let pivot = Vec3::new(1.0, 2.0, 3.0);
+        for zoom in [1.0, 0.0, -1.0] {
+            let cam = Camera {
+                zoom,
+                setting: zoom,
+                yaw: 0.3,
+                far_pitch: 1.0,
+                ..Camera::default()
+            };
+            let place = cam.get_orbit_place(pivot);
+            assert!((place.distance(pivot) - FAR_RADIUS).abs() < 1e-4);
+            assert!(near(place, pivot + from_spherical(FAR_RADIUS, 0.3, 1.0)));
+        }
+        assert_eq!(FAR_RADIUS, 20.0);
+    }
+
+    /// `OrbitFarOffset`'s yaw (+0x18, 0x006C29D9) through `FromSpherical` (0x004D4990): from +x toward +y, the far pitch
+    /// from straight above.
+    #[test]
+    fn get_orbit_place_0x006c3270_turns_by_the_yaw_from_x_toward_y() {
+        let flat = std::f32::consts::FRAC_PI_2;
+        let at = |yaw: f32| {
+            Camera {
+                yaw,
+                far_pitch: flat,
+                ..Camera::default()
+            }
+            .get_orbit_place(Vec3::ZERO)
+        };
+        assert!(near(at(0.0), Vec3::new(20.0, 0.0, 0.0)));
+        assert!(near(at(flat), Vec3::new(0.0, 20.0, 0.0)));
+        let above = Camera {
+            far_pitch: 0.0,
+            ..Camera::default()
+        };
+        assert!(near(above.get_orbit_place(Vec3::ZERO), Vec3::new(0.0, 0.0, 20.0)));
+    }
+
+    /// `OrbitFarOffset`'s pitch is the rig's +0x50 (0x006C29DF), which only `SetPitch` (0x006C2BC0) writes: the mouse's
+    /// tilt moves the orbit's pitch and leaves the far place where it was.
+    #[test]
+    fn get_orbit_place_0x006c3270_ignores_the_mouse_tilt() {
+        let mut cam = Camera::default();
+        let before = cam.get_orbit_place(Vec3::ZERO);
+        let (pitch, far) = (cam.pitch, cam.far_pitch);
+        for _ in 0..10 {
+            cam.orbit_frame(0.0, 5.0, 1.0 / 60.0);
+        }
+        assert_ne!(cam.pitch, pitch);
+        assert_eq!(cam.far_pitch, far);
+        assert_eq!(cam.get_orbit_place(Vec3::ZERO), before);
+    }
+
+    /// `UpdatePitch` (0x0076F1B0) with no kept pitch hands `SetPitch` 45 degrees: the far pitch is 45 even in the band,
+    /// where the orbit's mode 1 blends the pitch it shows toward the close pitch.
+    #[test]
+    fn get_orbit_place_0x006c3270_far_pitch_is_45_once_no_pitch_is_kept() {
+        let mut tactical = tactical_zoom();
+        tactical.update_pitch(-1.0, 1.0 / 60.0);
+        assert_eq!(tactical.far_pitch, degrees_to_radians(TACTICAL_PITCH));
+        let mut band = Camera {
+            zoom: 0.0,
+            setting: 0.0,
+            pitch_kept: None,
+            ..Camera::default()
+        };
+        band.update_pitch(0.0, 1.0 / 60.0);
+        assert_eq!(band.far_pitch, degrees_to_radians(TACTICAL_PITCH));
+        assert!((band.pitch - band.far_pitch).abs() > 0.1);
+        assert!(near(
+            band.get_orbit_place(Vec3::ZERO),
+            from_spherical(FAR_RADIUS, band.yaw, degrees_to_radians(TACTICAL_PITCH))
+        ));
+    }
+
+    /// `UpdatePitch` (0x0076F1B0) in the band with a close pitch kept hands `SetPitch` the blend of the kept pitch and 45
+    /// degrees, t = (0.5 - zoom) / 1.5: that blend is the far pitch.
+    #[test]
+    fn get_orbit_place_0x006c3270_far_pitch_is_the_kept_blend_in_the_band() {
+        let mut cam = Camera {
+            zoom: 0.0,
+            setting: 0.0,
+            pitch_kept: Some(70.0),
+            ..Camera::default()
+        };
+        cam.update_pitch(0.0, 1.0 / 60.0);
+        let t = (CLOSE_VIEW_ZOOM - 0.0) / (CLOSE_VIEW_ZOOM + 1.0);
+        let blend = degrees_to_radians((1.0 - t) * 70.0 + TACTICAL_PITCH * t);
+        assert!((cam.far_pitch - blend).abs() < 1e-6);
+        assert_eq!(cam.far_pitch, cam.pitch);
+    }
+
+    /// A reset behind a new creature (`SetPitchFromZoom` 0x0076F550 to `SetPitch`): the far pitch is lerp(45, the close
+    /// pitch, the setting's normalised zoom), whatever the mouse left.
+    #[test]
+    fn get_orbit_place_0x006c3270_far_pitch_after_a_reset_is_from_the_setting() {
+        let mut cam = Camera {
+            setting: 0.0,
+            far_pitch: 0.2,
+            pitch: 0.3,
+            ..Camera::default()
+        };
+        cam.target_entered(0.0, 1.8);
+        let want = degrees_to_radians(0.5 * TACTICAL_PITCH + 0.5 * RESET_PITCH);
+        assert!((cam.far_pitch - want).abs() < 1e-6);
+    }
+
+    /// `IsTacticalViewClear` (0x0076F380): its sphere (0x0076F3BB) and its wide ray (0x0076F404) are at `GetOrbitPlace`'s
+    /// place about the pivot, at the far pitch and not the orbit's pitch, the ray ending at the pivot.
+    #[test]
+    fn get_orbit_place_0x006c3270_is_where_the_tactical_test_looks() {
+        struct Asked(std::cell::RefCell<(Vec<Vec3>, Vec<(Vec3, Vec3)>)>);
+        impl Sweeps for Asked {
+            fn camera_sweep(&self, _: Vec3, _: Vec3, _: f32, _: u32) -> Option<Vec3> {
+                None
+            }
+            fn ray_clear(&self, from: Vec3, to: Vec3, _: u32) -> bool {
+                self.0.borrow_mut().1.push((from, to));
+                true
+            }
+            fn sphere_clear(&self, at: Vec3, _: f32, _: u32) -> bool {
+                self.0.borrow_mut().0.push(at);
+                true
+            }
+        }
+        let cam = Camera {
+            yaw: 1.2,
+            pitch: 0.4,
+            far_pitch: 0.9,
+            focus: Some(Vec3::new(5.0, 6.0, 0.0)),
+            ..tactical_zoom()
+        };
+        let scene = Asked(std::cell::RefCell::new((Vec::new(), Vec::new())));
+        assert!(cam.tactical_view_clear(Some(&scene), true));
+        let pivot = Vec3::new(5.0, 6.0, cam.get_pivot_offset());
+        let place = cam.get_orbit_place(pivot);
+        assert!(near(place, pivot + from_spherical(FAR_RADIUS, 1.2, 0.9)));
+        let (spheres, rays) = scene.0.into_inner();
+        assert_eq!(spheres, vec![place]);
+        assert_eq!(rays, vec![(place, pivot)]);
     }
 
     const NO_INPUT: ZoomInput = ZoomInput {
