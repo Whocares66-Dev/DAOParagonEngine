@@ -56,7 +56,7 @@ const SETTERS: &[u16] = &[
     SET_ITEM_HERALDRY,
 ];
 
-/// SetMaxInventorySize's bounds (0x007CA4F0).
+/// SetMaxInventorySize's most slots, `CMP ECX,0x7D` at 0x0066C3A0 (the least is 1, 0x0066C3AA).
 const MAX_INVENTORY: i32 = 125;
 
 impl Functions<'_> {
@@ -254,11 +254,18 @@ impl Functions<'_> {
             }
             // SetMaxInventorySize 0x0066C340: handler (DAOLib dev/script_commands)
             SET_MAX_INVENTORY_SIZE => {
-                // SetMaxInventorySize (0x007CA4F0): 1 to 125; OBJECT_INVALID the player, anything
-                // not a creature nothing. Nothing is dropped when the size falls below the count.
+                // SetMaxInventorySize (0x0066C340, the set `ListItemLocation::SetMaxInventorySize` 0x007CA4F0 at 0x0066C3E2):
+                // the size popped first, then the object; clamped to 1..125; the creature's backpack (Inventory +0xBF0,
+                // Backpack +0x8), the party's for a pool member; anything not a creature nothing. OBJECT_INVALID is the
+                // controlled creature (`GetControlledCreatureId` 0x005D5CA0 at 0x0066C394), not the hero: with none
+                // controlled nothing is set. Nothing is dropped when the size falls below the count.
                 let size = m.pop_int()?;
                 let o = m.pop_object()?;
-                let o = if o == OBJECT_INVALID { self.world.hero() } else { o };
+                let o = if o == OBJECT_INVALID {
+                    crate::party::controlled(self.world)
+                } else {
+                    o
+                };
                 if self.world.get(o).is_some_and(|o| o.kind == ObjectType::Creature) {
                     let pack = self.world.pack_of(o);
                     if let Some(p) = self.world.get_mut(pack) {

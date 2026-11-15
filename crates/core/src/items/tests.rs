@@ -1178,10 +1178,11 @@ fn removed_counted_found_and_moved() {
     assert!(w.get(chest).unwrap().inventory.contains(&sword));
     assert!(w.get(c).unwrap().inventory.is_empty());
     // SetMaxInventorySize: 1 to 125; a creature outside the pool sets its own backpack's, OBJECT_INVALID
-    // the party's (the hero's); not for a placeable.
+    // the controlled creature's (0x0066C394), here the hero's, the party's; not for a placeable.
     let hero = w.hero();
     call(&mut w, &data, c, SET_MAX_INVENTORY_SIZE, &[I(500), O(c)]);
     assert_eq!((w.max_slots(c), w.max_slots(hero)), (125, 96));
+    w.party_state.selection = vec![hero];
     call(&mut w, &data, c, SET_MAX_INVENTORY_SIZE, &[I(-4), O(OBJECT_INVALID)]);
     assert_eq!((w.max_slots(c), w.max_slots(hero)), (125, 1));
     call(&mut w, &data, c, SET_MAX_INVENTORY_SIZE, &[I(60), O(chest)]);
@@ -4557,6 +4558,118 @@ fn get_max_inventory_size_0x0066c2a0_pops_one_object_and_pushes_one_int() {
         [I(77), I(30)]
     );
     assert_eq!(w.max_slots(c), 30);
+}
+
+/// `ScriptCommand::SETMAXINVENTORYSIZE` 0x0066C340: a creature outside the pool has its own backpack's most slots set
+/// (`ListItemLocation::SetMaxInventorySize` 0x007CA4F0 at 0x0066C3E2), GetMaxInventorySize's answer; the hero's is left.
+#[test]
+fn set_max_inventory_size_0x0066c340_sets_a_creatures_own_backpack_size() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let (hero, c) = (w.hero(), creature(&mut w));
+    call(&mut w, &data, c, SET_MAX_INVENTORY_SIZE, &[I(30), O(c)]);
+    assert_eq!(call(&mut w, &data, c, GET_MAX_INVENTORY_SIZE, &[O(c)]), [I(30)]);
+    assert_eq!(w.max_slots(hero), DEFAULT_SLOTS);
+}
+
+/// `ScriptCommand::SETMAXINVENTORYSIZE` 0x0066C340: the size clamped to 1..125: 125 or more is 125 (JGE at 0x0066C3A3,
+/// 0x0066C3EF), 1 or less is 1 (JG at 0x0066C3A8, 0x0066C3AA); within, as given.
+#[test]
+fn set_max_inventory_size_0x0066c340_clamps_to_1_through_125() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let c = creature(&mut w);
+    for (asked, set) in [
+        (125, 125),
+        (126, 125),
+        (500, 125),
+        (124, 124),
+        (2, 2),
+        (1, 1),
+        (0, 1),
+        (-7, 1),
+    ] {
+        call(&mut w, &data, c, SET_MAX_INVENTORY_SIZE, &[I(asked), O(c)]);
+        assert_eq!(w.max_slots(c), set, "asked {asked}");
+    }
+}
+
+/// `ScriptCommand::SETMAXINVENTORYSIZE` 0x0066C340: a pool member's +0xBF0 is the party's Inventory: a size set through
+/// the follower is the hero's too.
+#[test]
+fn set_max_inventory_size_0x0066c340_a_pool_member_sets_the_partys_size() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let (hero, f) = (w.hero(), creature(&mut w));
+    call(&mut w, &data, hero, SET_FOLLOWER_STATE, &[O(f), I(1)]);
+    call(&mut w, &data, hero, SET_MAX_INVENTORY_SIZE, &[I(50), O(f)]);
+    assert_eq!(call(&mut w, &data, hero, GET_MAX_INVENTORY_SIZE, &[O(hero)]), [I(50)]);
+}
+
+/// `ScriptCommand::SETMAXINVENTORYSIZE` 0x0066C340: OBJECT_INVALID (CMP at 0x0066C389) is the controlled creature
+/// (`GetControlledCreatureId` 0x005D5CA0 at 0x0066C394), not the hero: a controlled creature outside the pool is set.
+#[test]
+fn set_max_inventory_size_0x0066c340_invalid_is_the_controlled_creature() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let (hero, c) = (w.hero(), creature(&mut w));
+    w.party_state.selection = vec![c];
+    call(&mut w, &data, hero, SET_MAX_INVENTORY_SIZE, &[I(30), O(OBJECT_INVALID)]);
+    assert_eq!((w.max_slots(c), w.max_slots(hero)), (30, DEFAULT_SLOTS));
+}
+
+/// `ScriptCommand::SETMAXINVENTORYSIZE` 0x0066C340: OBJECT_INVALID with none controlled is the -1 `GetControlledCreatureId`
+/// answers (0x005D5CAE), no creature (JZ at 0x0066C3BF): nothing is set, the hero's included.
+#[test]
+fn set_max_inventory_size_0x0066c340_invalid_with_none_controlled_sets_nothing() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let (hero, c) = (w.hero(), creature(&mut w));
+    w.party_state.selection.clear();
+    call(&mut w, &data, hero, SET_MAX_INVENTORY_SIZE, &[I(30), O(OBJECT_INVALID)]);
+    assert_eq!((w.max_slots(c), w.max_slots(hero)), (DEFAULT_SLOTS, DEFAULT_SLOTS));
+}
+
+/// `ScriptCommand::SETMAXINVENTORYSIZE` 0x0066C340: what `GetCreatureById` 0x005D58C0 does not answer (a placeable, an
+/// item, an area) is left as it was (JZ at 0x0066C3BF).
+#[test]
+fn set_max_inventory_size_0x0066c340_leaves_what_is_no_creature() {
+    let data = Tables::new();
+    let (mut w, c, sword, _) = sword_and_arrows(&data, 40);
+    let area = w.get(c).unwrap().area;
+    let chest = w.add(ObjectType::Placeable, "chest", "chest", area, Vec3::ZERO);
+    for o in [chest, sword, area] {
+        let before = w.max_slots(o);
+        call(&mut w, &data, c, SET_MAX_INVENTORY_SIZE, &[I(30), O(o)]);
+        assert_eq!(w.max_slots(o), before);
+    }
+    assert_eq!(w.max_slots(c), DEFAULT_SLOTS);
+}
+
+/// `ScriptCommand::SETMAXINVENTORYSIZE` 0x0066C340: the int popped first (0x0066C355), then the object (0x0066C37C), and
+/// nothing pushed: a value below the two is left as it was.
+#[test]
+fn set_max_inventory_size_0x0066c340_pops_the_size_then_the_object_and_pushes_nothing() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let c = creature(&mut w);
+    assert_eq!(
+        call(&mut w, &data, c, SET_MAX_INVENTORY_SIZE, &[I(30), O(c), I(77)]),
+        [I(77)]
+    );
+    assert_eq!(w.max_slots(c), 30);
+}
+
+/// `ScriptCommand::SETMAXINVENTORYSIZE` 0x0066C340: a size below the count drops nothing (0x007CA4F0 stores the attribute
+/// alone): the items held stay, and the size reads as set.
+#[test]
+fn set_max_inventory_size_0x0066c340_below_the_count_drops_nothing() {
+    let data = Tables::new();
+    let (mut w, c, sword, arrows) = sword_and_arrows(&data, 40);
+    call(&mut w, &data, c, SET_MAX_INVENTORY_SIZE, &[I(1), O(c)]);
+    assert_eq!(w.max_slots(c), 1);
+    let held = &w.get(c).unwrap().inventory;
+    assert!(held.contains(&sword) && held.contains(&arrows));
 }
 
 /// Scaling boots (made of 60) in `c`'s pack, with the rune slots given.
