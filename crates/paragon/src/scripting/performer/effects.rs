@@ -587,7 +587,34 @@ pub(in crate::scripting) fn effect_poses(
                     )
                 };
                 if let Some((node, length)) = made {
-                    transitions.play(&mut player, end, node, TRANSITION_BLEND);
+                    // The end clip is played once (`PlayClipOnce` 0x007A5E80 at 0x007AB77B: no partner, on the ground
+                    // under the holder), faded in by its record's share and timed by its step length (`PlayClipTimed`
+                    // 0x007A4D50: `AnimationStepLength` 0x006957A0 at 0x007A4D5F).
+                    let once = paragon_core::sync::play_clip_once(
+                        &world.0,
+                        &data,
+                        object.0,
+                        paragon_core::OBJECT_INVALID,
+                        false,
+                        true,
+                    );
+                    let lengths = paragon_core::performing::death_chain_lengths(&data, end, |r| {
+                        load_row(
+                            &install.0,
+                            &mut graphs,
+                            &mut clip_assets,
+                            graph,
+                            rest,
+                            tree,
+                            &mut performer,
+                            r,
+                        )
+                        .map(|c| c.1)
+                    });
+                    let step_seconds =
+                        clip_step_seconds(&install.0, &data, tree, &performer, &world.0, object.0, end, &lengths);
+                    let blend = if once.fades { TRANSITION_BLEND } else { Duration::ZERO };
+                    transitions.play(&mut player, end, node, blend);
                     start_motion(
                         &mut commands,
                         entity,
@@ -595,16 +622,16 @@ pub(in crate::scripting) fn effect_poses(
                         tree,
                         &performer,
                         end,
-                        length,
+                        step_seconds,
                         at.translation,
                         walker.orientation,
-                        None,
+                        once.placement,
                     );
                     performer.pose = Some(Pose {
                         kind,
                         row: end,
                         step_end: None,
-                        ending: Some(now + length),
+                        ending: Some(now + step_seconds),
                         clip: pose_clip(&install.0, tree, end, length, false, now),
                     });
                     debug!("{now:.2} s: object {} gets up: row {end} ({length:.2} s)", object.0);

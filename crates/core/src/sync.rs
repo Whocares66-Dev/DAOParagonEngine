@@ -183,6 +183,45 @@ pub fn play_effect_one_shot_placed(world: &World, data: &dyn Data, holder: u32, 
     })
 }
 
+/// The table and row of `PlayClipOnce`'s record (0x007A5E80: zero at +0x8 and +0xC, 0x007A5F05 and 0x007A5F09): no sync row, so a
+/// partner only turns the actor to it and the share is the default.
+const CLIP_ONCE_NO_TABLE: i32 = 0;
+
+/// `CSSubActionHandler::PlayClipOnce` (0x007A5E80): how sub-action 51 (`ExecuteEffect` 0x007AAC10) plays a clip once, its first tick
+/// (its flag 0 clear, then set: 0x007A5E9F..0x007A5EB1). Its record holds the partner (+0, its fourth argument), the role (+4, its
+/// fifth) and the ground-height byte (+0x10, its sixth) and nothing else: no table nor row, no float 2, no facing asked and a
+/// share of 0 (0x007A5EB6..0x007A5F28). `ComputeClipPlacement` (0x007A5A30 at 0x007A5F2C, [`compute_clip_placement`]) places the
+/// actor by it, and `PlayClipTimed` (0x007A4D50 at 0x007A5F43) plays the clip faded in by the record's share, which, with no sync
+/// row, is the default 0.25: always at blend 3.0. `ExecuteEffect`'s end clip (0x007AB77B) asks no partner and the ground
+/// height, which puts its holder on the ground under it; its INSTANT effect's clip (0x007AB605) the effect's creator as the
+/// partner, not as initiator, and no ground.
+///
+/// Not ported: the -3 for a sub-action with no data arrays (0x007A5E96), as its only caller has returned before for one
+/// (0x007AAC76); the record's byte +0x28 (slot 0xB0's last argument, its seventh, 0x007A5F3F), which both calls pass 0
+/// (0x007AB5F7, 0x007AB76C). The answer, 1 once the sub-action's step is out (`[+0x14] - [+0xC] <= 0`, 0x007A5F4B..0x007A5F53)
+/// and 0 before, is the host's timing of the clip's step length (`AnimationStepLength` 0x006957A0, which `PlayClipTimed` adds to
+/// the step's start).
+pub fn play_clip_once(
+    world: &World,
+    data: &dyn Data,
+    actor: u32,
+    partner: u32,
+    initiator: bool,
+    ground_height: bool,
+) -> PlacedPlay {
+    let request = ClipRequest {
+        ground_height,
+        ..ClipRequest::new(partner, initiator, CLIP_ONCE_NO_TABLE, 0)
+    };
+    let placement = compute_clip_placement(world, data, actor, &request);
+    // `ComputeClipPlacement` writes the share whatever it places (the default where no sync row gives one).
+    let share = placement.map_or(DEFAULT_PERCENTAGE, |p| p.percentage);
+    PlacedPlay {
+        placement,
+        fades: share_fades(share),
+    }
+}
+
 /// The request `ComputeClipPlacement` (0x007A5A30) is handed: the record of a clip's placement, which three callers fill. A sync
 /// effect's (`SyncEffectPlacement` 0x007A6DA0, [`placement`]), an interaction's (`PlayClipWithPlacement` 0x007A6C10, zeroed but for
 /// its partner, its role, its table and its row: [`clip_placement`]) and a deathblow's (`DeathblowParams`, the constructor
@@ -1178,6 +1217,117 @@ mod tests {
         // The byte clear (`JZ` at 0x007A5E4C): `GetGroundHeight` is skipped and byte 1 stays clear.
         r.ground_height = false;
         assert_eq!(compute_clip_placement(&w, &Slope, actor, &r), None);
+    }
+
+    /// `PlayClipOnce` 0x007A5F1C (its sixth argument, 1 at 0x007AB76E) with no partner (-1 at 0x007AB772): the end clip's holder
+    /// is put on the ground under its own x and y, not turned, at the default share.
+    #[test]
+    fn play_clip_once_puts_an_end_clips_holder_on_the_ground_under_it() {
+        let mut w = World::default();
+        let actor = creature(&mut w, Vec3::new(1.0, FAR, 1.0), 0.0);
+        let once = play_clip_once(&w, &Slope, actor, OBJECT_INVALID, false, true);
+        let p = once.placement.unwrap();
+        assert_eq!(p.position, Some(Vec3::new(1.0, FAR, FAR)));
+        assert_eq!(p.facing, None);
+        assert_eq!(p.percentage, DEFAULT_PERCENTAGE);
+    }
+
+    /// `PlayClipOnce` with no partner and the ground byte clear places nothing, and the clip still fades in: the share
+    /// `ComputeClipPlacement` writes is the default 0.25 (`PlayClipTimed` 0x007A4D83 then blends at 3.0).
+    #[test]
+    fn play_clip_once_with_nothing_asked_places_nothing_and_fades_in() {
+        let mut w = World::default();
+        let actor = creature(&mut w, Vec3::new(1.0, FAR, 1.0), 0.0);
+        let once = play_clip_once(&w, &Slope, actor, OBJECT_INVALID, false, false);
+        assert_eq!(once.placement, None);
+        assert!(once.fades);
+    }
+
+    /// `PlayClipOnce` with a partner (the INSTANT effect's call, 0x007AB605: object 1, not initiator, no ground): table and row
+    /// 0 (0x007A5F05, 0x007A5F09), so no sync row: the actor only turns to its partner, is not moved, at the default share.
+    #[test]
+    fn play_clip_once_with_a_partner_only_turns_to_it() {
+        let mut w = World::default();
+        let actor = creature(&mut w, Vec3::ZERO, 0.0);
+        let partner = creature(&mut w, Vec3::new(POINT_X, 0.0, 0.0), 0.0);
+        let once = play_clip_once(&w, &Rows, actor, partner, false, false);
+        let p = once.placement.unwrap();
+        assert_eq!(p.position, None);
+        assert!(
+            near(p.facing.unwrap(), Vec3::new(POINT_X, 0.0, 0.0).to_angle()),
+            "{p:?}"
+        );
+        assert_eq!(p.percentage, DEFAULT_PERCENTAGE);
+        assert!(once.fades);
+    }
+
+    /// `PlayClipOnce`'s record holds no float 2, float 0 nor point (0x007A5EB6..0x007A5F28): an effect the actor stands under
+    /// with a knockback distance and a facing asked neither moves nor turns it.
+    #[test]
+    fn play_clip_once_reads_no_effects_distance_or_facing() {
+        let mut w = World::default();
+        let actor = creature(&mut w, Vec3::new(0.0, FAR, 1.0), 0.0);
+        let mut e = effect(1014, actor, 1, OBJECT_INVALID);
+        e.engine.floats = vec![degrees(EIGHTH), 0.0, SPOT];
+        e.engine.ints = vec![0, FACE_FLOAT0];
+        w.get_mut(actor).unwrap().effects.push(e);
+        assert_eq!(
+            play_clip_once(&w, &Rows, actor, OBJECT_INVALID, false, false).placement,
+            None
+        );
+        let p = play_clip_once(&w, &Rows, actor, OBJECT_INVALID, false, true)
+            .placement
+            .unwrap();
+        assert_eq!((p.position, p.facing), (Some(Vec3::new(0.0, FAR, 1.0)), None));
+    }
+
+    /// Every `PlayClipOnce` fades in (`PlayClipTimed` 0x007A4D83 at blend 3.0, never -1.0): with no sync row its share is the
+    /// default, at least [`PLACED_FADE_SHARE`], with or without a partner, placed or not.
+    #[test]
+    fn play_clip_once_always_fades_in() {
+        let mut w = World::default();
+        let actor = creature(&mut w, Vec3::ZERO, 0.0);
+        let partner = creature(&mut w, Vec3::new(POINT_X, 0.0, 0.0), 0.0);
+        for (with, ground) in [
+            (OBJECT_INVALID, false),
+            (OBJECT_INVALID, true),
+            (partner, false),
+            (partner, true),
+        ] {
+            for initiator in [false, true] {
+                let once = play_clip_once(&w, &Slope, actor, with, initiator, ground);
+                assert!(once.fades, "{with} {initiator} {ground}");
+                if let Some(p) = once.placement {
+                    assert!(placed_clip_fades(&p));
+                }
+            }
+        }
+    }
+
+    /// `PlayClipTimed` (0x007A4D5F, from `PlayClipOnce` 0x007A5F43) times the clip once by `AnimationStepLength`
+    /// (0x006957A0): an end clip and what its TransitionTo leads on to up to the first loop, not its own length alone.
+    #[test]
+    fn play_clip_once_times_its_step_by_the_step_length_not_the_clip() {
+        let (getup, settle, pause) = (152, 153, 1);
+        let length = |r: i32| match r {
+            152 => 1000,
+            153 => 500,
+            1 => 2000,
+            _ => 0,
+        };
+        let rows = crate::animation::StepRows {
+            length_ms: &length,
+            has_node: &|r| r == getup || r == settle || r == pause,
+            loops: &|r| r == pause,
+            transition_to: &|r| match r {
+                152 => 153,
+                153 => 1,
+                _ => 0,
+            },
+            event_ms: &|_, _| None,
+            killer: None,
+        };
+        assert_eq!(crate::animation::animation_step_length(&rows, getup), 1500);
     }
 
     /// `SyncEffectPlacement` (0x007A6DBE) zeroes the record's ground byte: a pushed holder keeps its own z, whatever the ground.
