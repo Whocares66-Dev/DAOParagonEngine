@@ -5745,16 +5745,89 @@ mod tests {
         assert!((kept - RIG_PITCH).abs() < 1e-3, "{kept}");
     }
 
-    /// `SetPitchFromZoom` (0x0076F550): a reset takes its pitch from the setting, not from where the eased zoom has got to.
-    #[test]
-    fn a_reset_pitch_follows_the_setting() {
+    /// Fixture: the rig's pitch and far pitch after a reset behind a new creature (`ResetBehind` 0x00770FF0 calling
+    /// `SetPitchFromZoom` 0x0076F550), from a camera with the given eased zoom, setting and close pitch.
+    fn set_pitch_from_zoom_of(zoom: f32, setting: f32, close: f32) -> Camera {
         let mut cam = Camera {
-            zoom: 1.0,
-            setting: -1.0,
+            zoom,
+            setting,
+            close_pitch: close,
+            pitch: 2.5,
+            far_pitch: 2.0,
             ..Camera::default()
         };
         cam.target_entered(0.0, 1.75);
-        assert!((cam.pitch.to_degrees() - TACTICAL_PITCH).abs() < 1e-3);
+        cam
+    }
+
+    /// `SetPitchFromZoom` (0x0076F550, `GetNormalizedZoom` 0x007EE7D0 on +0x48): the weight is the setting's, not the
+    /// eased zoom's: the same setting gives the same pitch wherever the eased zoom has got to.
+    #[test]
+    fn set_pitch_from_zoom_0x0076f550_weighs_by_the_setting_not_the_eased_zoom() {
+        let a = set_pitch_from_zoom_of(1.0, -1.0, RESET_PITCH);
+        let b = set_pitch_from_zoom_of(-1.0, -1.0, RESET_PITCH);
+        assert_eq!(a.pitch, b.pitch);
+        assert_eq!(a.pitch, degrees_to_radians(TACTICAL_PITCH));
+        let c = set_pitch_from_zoom_of(-1.0, 1.0, RESET_PITCH);
+        assert_eq!(c.pitch, degrees_to_radians(RESET_PITCH));
+    }
+
+    /// `SetPitchFromZoom` (0x0076F567..0x0076F56B): at the tactical end of the setting the pitch is
+    /// `s_tacticalPitchDegrees`, whatever the close pitch.
+    #[test]
+    fn set_pitch_from_zoom_0x0076f550_tactical_setting_is_the_tactical_pitch() {
+        for close in [30.0, RESET_PITCH, 120.0] {
+            let cam = set_pitch_from_zoom_of(0.0, -1.0, close);
+            assert_eq!(cam.pitch, degrees_to_radians(TACTICAL_PITCH), "close {close}");
+        }
+    }
+
+    /// `SetPitchFromZoom` (0x0076F571..0x0076F577): at the close end of the setting the pitch is the controller's close
+    /// pitch (+0x94), whatever it is.
+    #[test]
+    fn set_pitch_from_zoom_0x0076f550_close_setting_is_the_close_pitch() {
+        for close in [30.0, 60.0, RESET_PITCH, 120.0] {
+            let cam = set_pitch_from_zoom_of(0.0, 1.0, close);
+            assert_eq!(cam.pitch, degrees_to_radians(close), "close {close}");
+        }
+    }
+
+    /// `SetPitchFromZoom` (0x0076F562..0x0076F579): between the ends the degrees are a straight blend,
+    /// (1 - s) x 45 + close x s: a setting of 0 (s = 0.5) and a close pitch of 85 give 65 degrees, -0.5 (s = 0.25) 55.
+    #[test]
+    fn set_pitch_from_zoom_0x0076f550_blends_straight_between_the_ends() {
+        let mid = set_pitch_from_zoom_of(0.0, 0.0, 85.0);
+        assert_eq!(mid.pitch, degrees_to_radians(65.0));
+        let quarter = set_pitch_from_zoom_of(0.0, -0.5, 85.0);
+        assert_eq!(quarter.pitch, degrees_to_radians(55.0));
+    }
+
+    /// `SetPitchFromZoom` (0x0076F583..0x0076F589): the degrees are turned by the double at 0x00AF14C0
+    /// (`RADIANS_PER_DEGREE`, not pi / 180) and rounded to a float.
+    #[test]
+    fn set_pitch_from_zoom_0x0076f550_turns_degrees_by_the_exe_double() {
+        let cam = set_pitch_from_zoom_of(0.0, 0.0, 85.0);
+        let want = (65.0_f64 * crate::math::angle::RADIANS_PER_DEGREE) as f32;
+        assert_eq!(cam.pitch, want);
+    }
+
+    /// `SetPitchFromZoom` to `CameraRig::SetPitch` (0x006C2BD7..0x006C2BDA): the rig's pitch (+0x20) and far pitch
+    /// (+0x50) both become the value, whatever either held.
+    #[test]
+    fn set_pitch_from_zoom_0x0076f550_sets_both_the_pitch_and_the_far_pitch() {
+        let cam = set_pitch_from_zoom_of(0.3, 0.5, 70.0);
+        let want = degrees_to_radians(0.25 * TACTICAL_PITCH + 0.75 * 70.0);
+        assert_eq!(cam.pitch, want);
+        assert_eq!(cam.far_pitch, want);
+    }
+
+    /// `SetPitchFromZoom` (0x0076F554..0x0076F571): the setting (+0x48) and the close pitch (+0x94) are only read.
+    #[test]
+    fn set_pitch_from_zoom_0x0076f550_leaves_the_setting_and_close_pitch() {
+        let cam = set_pitch_from_zoom_of(0.3, 0.5, 70.0);
+        assert_eq!(cam.setting, 0.5);
+        assert_eq!(cam.close_pitch, 70.0);
+        assert_eq!(cam.zoom, 0.3);
     }
 
     /// `ResetBehind` (0x00770FF0): the party's height snaps only in the tactical view (the flag test, 0x00771025); in
