@@ -2009,6 +2009,15 @@ mod tests {
     struct Rooms(bool);
 
     impl crate::world::game::Data for Rooms {
+        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+            None
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
         fn room_views(&self, _: &World, _: u32, _: u32) -> Option<bool> {
             Some(self.0)
         }
@@ -2072,8 +2081,10 @@ mod tests {
         assert!(perceives(&w, me, foe));
     }
 
-    /// 0x0065A7B0's IsActivePartyMember byte (0x0065A808) is not read by 0x006B32A0: an active party member perceives as
-    /// any creature does, with its APPEAR and 1.
+    /// 0x0065A7B0 pushes the IsActivePartyMember byte (0x0065A83A) as 0x006B32A0's second argument, [ESP+0x14] there,
+    /// which none of its instructions reads: CanPerceive is given [ESP+0x18], [ESP+0x1C] and [ESP+0x20] (the area, the
+    /// room, the position, 0x006B32CB-0x006B32D3) and the other (ESI). An active party member perceives as any creature
+    /// does, with its APPEAR and 1.
     #[test]
     fn trigger_perception_of_a_party_member_is_any_creature_s() {
         let (mut w, _, _, foe) = setup(1, Vec3::new(10.0, 0.0, 0.0));
