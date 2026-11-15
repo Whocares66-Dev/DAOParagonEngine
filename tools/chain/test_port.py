@@ -573,6 +573,19 @@ class JudgeSetting(unittest.TestCase):
                 self.assertEqual(port.judge_now("fable"), "opus:xhigh")
 
 
+class Held(unittest.TestCase):
+    def test_a_held_batchs_records_are_set_aside_and_an_earlier_runs_kept(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(port, "RECORDS", d):
+            for addr, batch in (("0x00000001", "b1"), ("0x00000002", "b1"), ("0x00000003", "earlier")):
+                os.makedirs(os.path.join(d, addr))
+                with open(os.path.join(d, addr, "record.json"), "w", encoding="utf-8") as h:
+                    json.dump({"address": addr, "batch": batch, "outcome": "changed"}, h)
+            port.release_held("b1", ["0x00000001", "0x00000002", "0x00000003"])
+            self.assertIsNone(port.record("0x00000001"))
+            self.assertIsNone(port.record("0x00000002"))
+            self.assertEqual(port.record("0x00000003")["batch"], "earlier")
+
+
 class UsageLimit(unittest.TestCase):
     def test_an_allowed_rate_limit_event_is_not_a_limit(self):
         allowed = '{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","rateLimitType":"seven_day"}}'

@@ -1032,6 +1032,8 @@ def run_batch(addrs, k, model, judge, start):
     commits = sh("git", "rev-list", "--reverse", st["base"] + "..HEAD", cwd=wa)[1].split()
     if commits:
         sh("git", "branch", "-f", "port/" + st["batch"], "HEAD", cwd=wa)
+    if held:
+        release_held(st["batch"], addrs)
     minutes = round((time.time() - st["began"]) / 60, 1)
     with open(os.path.join(RECORDS, st["batch"] + ".batch.json"), "w", encoding="utf-8") as f:
         json.dump({"batch": st["batch"], "functions": addrs, "commits": commits, "held": held, "minutes": minutes}, f, indent=1)
@@ -1079,6 +1081,16 @@ def train_outcome(runner, name):
 def held_commits(rec):
     """Every commit a function's record holds: its own and each agent's."""
     return set(rec.get("commits") or []) | {c for g in rec.get("agents") or [] for c in g.get("commits") or []}
+
+
+def release_held(batch, addrs):
+    """A held batch is never queued, so nothing it did lands: each of its functions' records (its own, not one an
+    earlier run wrote) is set aside, and the function is listed again. Left recorded, the work counted as done; on
+    2026-11-14 two batches resumed onto a moved master were held so, eleven functions with them."""
+    for addr in addrs:
+        r = record(addr)
+        if r and r.get("batch") == batch:
+            set_aside(addr, "held")
 
 
 def set_aside(addr, why):
