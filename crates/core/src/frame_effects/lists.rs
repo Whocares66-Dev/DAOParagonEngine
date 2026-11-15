@@ -1703,6 +1703,31 @@ mod tests {
         assert!(effects.last.is_empty());
     }
 
+    /// `GameModeDialog::Leave` 0x006910D0 takes the dialogue's own da_dof (+0x2CC) out of the screen's effects
+    /// (`VectorRemoveValue` at 0x00691158): once no line shows it, it is gone from the last list and a cut's own da_dof stays.
+    #[test]
+    fn game_mode_dialog_leave_0x006910d0_takes_the_dialogues_dof_out() {
+        let mut effects = Effects::default();
+        effects
+            .library
+            .insert("da_dof".to_owned(), Some(named("da_dof", 5, 0, false)));
+        let cut = CutEffect {
+            actor: 1,
+            action: 2,
+            effect: "da_dof".to_owned(),
+            enabled: true,
+            floats: Vec::new(),
+            vectors: Vec::new(),
+        };
+        effects.set_cut_effects(std::slice::from_ref(&cut));
+        effects.set_dialogue(Some(&[("focus".to_owned(), 2.0)]));
+        assert_eq!(effects.last.len(), 2);
+        assert_eq!(effects.last.iter().filter(|i| i.owner == Owner::Dialogue).count(), 1);
+        effects.set_dialogue(None);
+        assert_eq!(effects.last.len(), 1);
+        assert!(effects.last.iter().all(|i| i.owner != Owner::Dialogue));
+    }
+
     /// The area's list for `FB_SETEFFECTRESOURCE` (0x00651880): two floats and a vector on "da_Tint", and a second effect
     /// whose float shares a name.
     fn script_area() -> Effects {

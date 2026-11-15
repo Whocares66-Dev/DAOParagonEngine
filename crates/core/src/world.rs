@@ -10580,6 +10580,50 @@ mod tests {
         assert_eq!(o.inventory, [kept]);
         assert!(!o.equipped.values().any(|&i| i == worn));
     }
+
+    /// A world in explore whose controlled creature is in an area, and a living creature of group 1 (hostile to the party's)
+    /// in it, its hostility cached as its grouping writes it.
+    fn dialog_leave_scene() -> (World, u32) {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "area", "area", w.module(), Vec3::ZERO);
+        let hero = w.add(ObjectType::Creature, "hero", "hero", area, Vec3::new(500.0, 500.0, 0.0));
+        crate::party::select(&mut crate::vm::functions::Functions::new(&mut w), hero, false);
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        w.get_mut(c).unwrap().state.insert("group", 1);
+        crate::combat::perception::cache_hostility(&mut w, c);
+        w.set_dead_for_test(c, false);
+        w.switch_mode(GameMode::Explore, true);
+        (w, c)
+    }
+
+    /// `GameModeDialog::Leave` 0x006910D0: `ReactivateHostiles` (0x00691200) comes before the conversation's deletion
+    /// (`~Conversation` at 0x006912D0), so the end action finds the hostiles the dialogue deactivated active again.
+    #[test]
+    fn game_mode_dialog_leave_0x006910d0_reactivates_the_hostiles_before_the_end_action() {
+        let (mut w, c) = dialog_leave_scene();
+        w.switch_mode(GameMode::Dialog, true);
+        assert!(!w.get(c).unwrap().active, "the dialogue deactivated it");
+        let mut during = None;
+        w.leave_dialogue_with(|w| during = Some(w.get(c).unwrap().active));
+        assert_eq!(during, Some(true));
+        assert!(w.get(c).unwrap().active);
+    }
+
+    /// `GameModeDialog::Leave` 0x006910D0: the conversation is deleted (its end action run) inside the leave, once, with the
+    /// mode still dialogue (4): before the next mode's enter, which the controller's switch makes after the leave returns.
+    #[test]
+    fn game_mode_dialog_leave_0x006910d0_runs_the_end_action_once_in_dialogue_mode() {
+        let (mut w, _) = dialog_leave_scene();
+        w.switch_mode(GameMode::Dialog, true);
+        let mut modes = Vec::new();
+        w.leave_dialogue_with(|w| modes.push(w.interface.game_mode));
+        assert_eq!(modes, [GameMode::Dialog]);
+        assert_eq!(
+            w.interface.game_mode,
+            GameMode::Explore,
+            "the base mode entered after the leave"
+        );
+    }
 }
 
 /// The world's objects as a load and a save meet them: a placeable's saved roll, a creature's gore.

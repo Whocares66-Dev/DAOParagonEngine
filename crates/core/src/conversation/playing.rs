@@ -810,6 +810,18 @@ mod tests {
         assert_eq!(playing.queued, Some(0));
     }
 
+    /// `GameModeDialog::Leave` 0x006910D0 drops a queued reply (+0x254 set to -1 at 0x00691142): the slot is the conversation's
+    /// own, so the next conversation starts with no reply queued whatever the last one left in it.
+    #[test]
+    fn game_mode_dialog_leave_0x006910d0_leaves_no_reply_queued_for_the_next_conversation() {
+        let mut last = playing_of(9, 1);
+        last.replies = vec![3];
+        last.queued = Some(0);
+        drop(last);
+        let next = Playing::new(9, "", "c", 0, HashSet::new(), false);
+        assert_eq!(next.queued, None);
+    }
+
     /// `Conversation::BuildVoiceOverName` 0x007F2B70: the `_f` voice is asked for when the party leader's gender is 2
     /// (0x007F2C2A), whoever speaks; a leader that is not an object answers `_m` (0x007F2C1F).
     #[test]
