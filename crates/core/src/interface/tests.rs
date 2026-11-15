@@ -3286,6 +3286,25 @@ fn open_inventory_0x0065fa40_an_object_without_an_inventory_opens_nothing() {
     }
 }
 
+/// `CCObject::GetItemContainer` 0x00750EC0: the container is the object's own (`LEA EAX,[ECX+0x440]` at 0x00750EC4), so
+/// two placeables are two containers: each opens as itself, and the mark OpenInventory puts on one is not on the other.
+#[test]
+fn get_item_container_0x00750ec0_each_object_is_its_own_container() {
+    let mut world = World::default();
+    let hero = world.hero();
+    let a = world.add(ObjectType::Placeable, "chest", "", OBJECT_INVALID, Vec3::ZERO);
+    let b = world.add(ObjectType::Placeable, "chest", "", OBJECT_INVALID, Vec3::ZERO);
+    let mark = |w: &World, o: u32| w.get(o).unwrap().state.get(crate::items::loot::CANNOT_ADD).copied();
+    open_inventory(&mut world, a, hero, 1);
+    assert_eq!(world.interface.open_container, Some(a));
+    assert_eq!((mark(&world, a), mark(&world, b)), (Some(0), Some(1)));
+    open_inventory(&mut world, b, hero, 1);
+    assert_eq!(world.interface.open_container, Some(b));
+    open_inventory(&mut world, a, hero, 0);
+    assert_eq!(world.interface.open_container, Some(a));
+    assert_eq!((mark(&world, a), mark(&world, b)), (Some(1), Some(0)));
+}
+
 /// OPENINVENTORY 0x0065FA40: an id that is no object (GetObjectById null, the JZ at 0x0065FADB) opens nothing.
 #[test]
 fn open_inventory_0x0065fa40_no_object_opens_nothing() {
