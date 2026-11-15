@@ -945,6 +945,73 @@ mod tests {
         }
     }
 
+    /// FeetToMeters 0x0064FD70 of one cell, under a marker int: the whole stack after it.
+    fn feet_to_meters_stack(cell: Value) -> Vec<Value> {
+        let act = Op::Action {
+            command: FEET_TO_METERS,
+            args: 1,
+        };
+        run(vec![Op::Const(Value::Int(9)), Op::Const(cell), act, Op::Retn])
+    }
+
+    fn feet_to_meters(x: f32) -> f32 {
+        match feet_to_meters_stack(Value::Float(x)).pop() {
+            Some(Value::Float(m)) => m,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// The float's cell is replaced by one float, the feet in metres; what lay below is untouched.
+    #[test]
+    fn feet_to_meters_replaces_the_float_with_its_metres() {
+        let stack = feet_to_meters_stack(Value::Float(10.0));
+        assert_eq!(stack, [Value::Int(9), Value::Float((10.0f64 * 0.3048) as f32)]);
+        assert!((feet_to_meters(10.0) - 3.048).abs() < 1e-6);
+    }
+
+    /// The factor is the double 0.3048 (0x00B07D98): the float is widened, multiplied in double (`FMUL double ptr` at
+    /// 0x0064FD95) and rounded once (`FSTP float` at 0x0064FDA1), which is not always the float product with 0.3048f32.
+    #[test]
+    fn feet_to_meters_multiplies_by_the_double_and_rounds_once() {
+        let mut differs = false;
+        for i in 1..=1000 {
+            let x = i as f32 * 1.37;
+            let m = feet_to_meters(x);
+            assert_eq!(m.to_bits(), ((f64::from(x) * 0.3048) as f32).to_bits(), "{x}");
+            differs |= m != x * 0.3048f32;
+        }
+        assert!(differs, "some product rounds apart from the float one");
+    }
+
+    /// A plain multiply: zero and its sign kept, a negative stays negative, infinity infinite, NaN NaN.
+    #[test]
+    fn feet_to_meters_is_a_plain_multiply() {
+        assert_eq!(feet_to_meters(0.0).to_bits(), 0.0f32.to_bits());
+        assert_eq!(feet_to_meters(-0.0).to_bits(), (-0.0f32).to_bits());
+        assert_eq!(feet_to_meters(-10.0), (-10.0f64 * 0.3048) as f32);
+        assert_eq!(feet_to_meters(f32::INFINITY), f32::INFINITY);
+        assert_eq!(feet_to_meters(f32::NEG_INFINITY), f32::NEG_INFINITY);
+        assert!(feet_to_meters(f32::NAN).is_nan());
+    }
+
+    /// A top cell that is not a float fails StackPopFloat 0x00A2F410, and the command with it (-639 at 0x0064FD86):
+    /// nothing is pushed.
+    #[test]
+    fn feet_to_meters_fails_without_a_float_and_pushes_nothing() {
+        for top in [Value::Int(10), Value::Object(10)] {
+            let mut world = World::default();
+            let act = Op::Action {
+                command: FEET_TO_METERS,
+                args: 1,
+            };
+            let script = Arc::new(Script::assemble("test", vec![Op::Const(top), act, Op::Retn]));
+            let mut machine = Machine::default();
+            assert!(machine.run(&script, &mut Functions::new(&mut world)).is_err());
+            let stack = machine.stack();
+            assert!(!stack.iter().any(|v| matches!(v, Value::Float(_))), "{stack:?}");
+        }
+    }
+
     /// The conversions keep the exe's results (IntToChar 0x0064FCA0 writes the number, FloatToInt 0x0064F3F0 gives the x87
     /// indefinite out of range, ObjectToString 0x0064F890 the signed id, ToString 0x00668F30 a string's refusal).
     #[test]
