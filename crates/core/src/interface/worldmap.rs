@@ -1865,6 +1865,104 @@ mod tests {
         }
     }
 
+    /// `WorldMap::StartTravelling` (0x00700990) stores both strings as given (`wstring::operator=` into +0xC8 at 0x007009A0
+    /// and +0xE4 at 0x007009B0), whether empty or not: a later call replaces an earlier one's.
+    #[test]
+    fn start_travelling_0x00700990_stores_the_strings_over_the_earlier_ones() {
+        let (mut w, ..) = ready_to_travel();
+        let cells = vec![
+            Value::Object(OBJECT_INVALID),
+            Value::String("wp_a".into()),
+            Value::String("ran100ar".into()),
+        ];
+        assert!(start_travelling(&mut w, cells, 3).is_ok());
+        let cells = vec![
+            Value::Object(OBJECT_INVALID),
+            Value::String("".into()),
+            Value::String("".into()),
+        ];
+        assert!(start_travelling(&mut w, cells, 3).is_ok());
+        let travel = &w.interface.world_map.travel;
+        assert_eq!((travel.area.as_str(), travel.waypoint.as_str()), ("", ""));
+        assert_eq!(travel.state, TRAVEL_STATE_EVENT);
+    }
+
+    /// 0x00700990 builds the route to the destination it holds (+0xB8, read at 0x007009E4 for `BuildTravelPath` 0x007C7720),
+    /// not to a fixed pin: with Lothering the destination the route ends there.
+    #[test]
+    fn start_travelling_0x00700990_routes_to_the_stored_destination() {
+        let (mut w, map, camp, lothering, _) = ready_to_travel();
+        w.interface.world_map.travel.destination = lothering;
+        let cells = vec![
+            Value::Object(OBJECT_INVALID),
+            Value::String("".into()),
+            Value::String("".into()),
+        ];
+        assert!(start_travelling(&mut w, cells, 3).is_ok());
+        let wm = &w.interface.world_map;
+        let expected = route(&wm.maps[&map], &wm.pins, camp, lothering).expect("a trail joins them");
+        assert!(!expected.is_empty());
+        assert_ne!(expected, points(&CAMP_TO_REDCLIFFE));
+        assert_eq!(wm.maps[&map].after, expected);
+        assert!(wm.maps[&map].before.is_empty());
+    }
+
+    /// 0x00700990 passes its encounter flag (BL, 0x007009D1) to `BuildTravelPath` (0x007C7720): an encounter's route is the
+    /// whole route split in two, the encounter in its middle third (k = rand() % (n - 2(n/3)) + n/3 + 1 of the n points
+    /// before it).
+    #[test]
+    fn start_travelling_0x00700990_an_encounter_splits_the_route_in_its_middle_third() {
+        let (mut w, map, ..) = ready_to_travel();
+        let cells = vec![
+            Value::Object(OBJECT_INVALID),
+            Value::String("wp".into()),
+            Value::String("ran100ar".into()),
+        ];
+        assert!(start_travelling(&mut w, cells, 3).is_ok());
+        let m = &w.interface.world_map.maps[&map];
+        let whole: Vec<_> = m.before.iter().chain(m.after.iter()).copied().collect();
+        assert_eq!(whole, points(&CAMP_TO_REDCLIFFE));
+        // n = 5: a third is 1, so k is 2, 3 or 4.
+        assert!((2..=4).contains(&m.before.len()), "{}", m.before.len());
+    }
+
+    /// 0x00700990 sets the state (1 for an encounter at 0x00700A12, 2 at 0x00700A1A) and announces it (slot +0x24 at
+    /// 0x00700A27): the screen's driver takes it as a fresh state, `started` cleared, even where the state is unchanged.
+    #[test]
+    fn start_travelling_0x00700990_sets_and_announces_the_state() {
+        for (area, waypoint, state) in [("ran100ar", "wp", TRAVEL_STATE_ENCOUNTER), ("", "", TRAVEL_STATE_EVENT)] {
+            let (mut w, ..) = ready_to_travel();
+            w.interface.world_map.travel.state = state;
+            w.interface.world_map.travel.started = true;
+            let cells = vec![
+                Value::Object(OBJECT_INVALID),
+                Value::String(waypoint.into()),
+                Value::String(area.into()),
+            ];
+            assert!(start_travelling(&mut w, cells, 3).is_ok());
+            let travel = &w.interface.world_map.travel;
+            assert_eq!(travel.state, state, "{area:?}");
+            assert!(!travel.started, "{area:?}");
+        }
+    }
+
+    /// 0x00700990 ends with the primary world map up: `OpenPrimaryWorldMap` (0x006FFF40, CALL at 0x00700A49) where the
+    /// WorldMap scene is not open, nothing where it is (`JNZ` at 0x00700A45), so it stays up.
+    #[test]
+    fn start_travelling_0x00700990_leaves_the_map_up() {
+        for was_open in [false, true] {
+            let (mut w, ..) = ready_to_travel();
+            w.interface.world_map.open = was_open;
+            let cells = vec![
+                Value::Object(OBJECT_INVALID),
+                Value::String("".into()),
+                Value::String("".into()),
+            ];
+            assert!(start_travelling(&mut w, cells, 3).is_ok());
+            assert!(w.interface.world_map.open, "was open: {was_open}");
+        }
+    }
+
     /// 0x00665060: with no module GetWorldMap (0x005D57E0) gives null and StartTravelling is skipped (`JZ` at 0x00665141):
     /// the arguments are popped, the command succeeds (0x00665173) and nothing of the travel or the map changes.
     #[test]
