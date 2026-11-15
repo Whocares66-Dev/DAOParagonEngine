@@ -2014,14 +2014,8 @@ mod tests {
         }
     }
 
-    /// An INVENTORY_ADDED delivered at once (the flag 0x400) runs before the pool has the item's ability: the ability is
-    /// given only after the raises (CALL 0x00631460 after CALL 0x00631415).
-    #[test]
-    fn on_item_added_0x006313a0_an_event_delivered_at_once_runs_before_the_ability_is_given() {
-        let (mut w, _) = crate::test_support::world();
-        let controlled = crate::party::controlled(&w);
-        w.get_mut(controlled).unwrap().script = "rec".into();
-        let mut scripts = Recorder(Arc::new(Script::assemble(
+    fn recorder() -> Recorder {
+        Recorder(Arc::new(Script::assemble(
             "rec",
             vec![
                 Op::Const(Value::Int(0)),
@@ -2041,19 +2035,112 @@ mod tests {
                 },
                 Op::Retn,
             ],
-        )));
+        )))
+    }
+
+    /// The digits of each line logged.
+    fn digits(log: &[String]) -> Vec<String> {
+        log.iter()
+            .map(|l| l.chars().filter(char::is_ascii_digit).collect())
+            .collect()
+    }
+
+    /// An item of `ability` in the party's pack, its events, alert and mark spent.
+    fn packed(w: &mut World, ability: i32, tag: &str) -> u32 {
+        let i = item(w, ability, tag);
+        add(w, i, NO_EVENTS | NO_ALERT | NO_NEW_MARK);
+        let _ = crate::test_support::events(w);
+        i
+    }
+
+    /// The INVENTORY_REMOVED events queued: (to whom, object 0).
+    fn removed(w: &mut World) -> Vec<(u32, u32)> {
+        crate::test_support::events(w)
+            .into_iter()
+            .filter(|e| e.1 == EVENT_INVENTORY_REMOVED)
+            .map(|(to, _, o, _)| (to, o))
+            .collect()
+    }
+
+    /// `CCParty::OnItemRemoved` (0x00631470) leaves the item taken from the party's pack held by no one
+    /// (`ItemPossessor::OnItemRemoved`, CALL 0x00631479).
+    #[test]
+    fn on_item_removed_0x00631470_leaves_the_party_item_held_by_no_one() {
+        let (mut w, _) = crate::test_support::world();
+        let party = w.party();
+        let i = packed(&mut w, NO_ITEM_ABILITY, "a");
+        assert_eq!(Functions::new(&mut w).take_item(i), party);
+        assert_eq!(w.get(i).unwrap().item.as_ref().unwrap().owner, OBJECT_INVALID);
+        assert!(!w.backpack(party).contains(&i));
+    }
+
+    /// INVENTORY_REMOVED with the item goes to the party (CALL 0x00631479), then to the controlled creature
+    /// (`RaiseInventoryRemovedEvent`, CALL 0x006314A9).
+    #[test]
+    fn on_item_removed_0x00631470_tells_the_party_then_the_controlled_creature() {
+        let (mut w, _) = crate::test_support::world();
+        let (party, controlled) = (w.party(), crate::party::controlled(&w));
+        assert_ne!(controlled, OBJECT_INVALID);
+        let i = packed(&mut w, NO_ITEM_ABILITY, "a");
+        Functions::new(&mut w).take_item(i);
+        assert_eq!(removed(&mut w), [(party, i), (controlled, i)]);
+    }
+
+    /// An item of an ability that was its source takes the ability from the pool (`RemoveItemAbilityFromMembers`, CALL
+    /// 0x006314C4); one of 200000 takes nothing and tells no one of a loss (`JZ` at 0x006314BE).
+    #[test]
+    fn on_item_removed_0x00631470_takes_the_items_ability_unless_none() {
+        let (mut w, _) = crate::test_support::world();
+        let hero = w.hero();
+        let none = packed(&mut w, NO_ITEM_ABILITY, "a");
+        Functions::new(&mut w).take_item(none);
+        assert!(
+            !crate::test_support::events(&mut w)
+                .iter()
+                .any(|e| e.1 == ABILITY_ACQUIRED)
+        );
+        let potion = packed(&mut w, ABILITY, "b");
+        assert!(has(&w, hero, ABILITY));
+        Functions::new(&mut w).take_item(potion);
+        assert!(!has(&w, hero, ABILITY));
+    }
+
+    /// The ability is taken after the raises (CALL 0x006314C4 after CALL 0x006314A9): an INVENTORY_REMOVED delivered at
+    /// once (the flag 0x400) runs while the controlled creature still has it.
+    #[test]
+    fn on_item_removed_0x00631470_an_event_delivered_at_once_runs_before_the_ability_is_taken() {
+        let (mut w, _) = crate::test_support::world();
+        let controlled = crate::party::controlled(&w);
+        let potion = packed(&mut w, ABILITY, "a");
+        assert!(has(&w, controlled, ABILITY));
+        w.get_mut(controlled).unwrap().script = "rec".into();
+        let mut scripts = recorder();
+        let mut f = Functions::new(&mut w);
+        f.scripts = Some(&mut scripts);
+        f.with_flags(DELIVER_NOW, |f| f.take_item(potion));
+        let seen = digits(&f.log);
+        assert!(seen.iter().any(|d| d == "1"), "{:?}", f.log);
+        assert!(!seen.iter().any(|d| d == "0"), "{:?}", f.log);
+        drop(f);
+        assert!(!has(&w, controlled, ABILITY));
+    }
+
+    /// An INVENTORY_ADDED delivered at once (the flag 0x400) runs before the pool has the item's ability: the ability is
+    /// given only after the raises (CALL 0x00631460 after CALL 0x00631415).
+    #[test]
+    fn on_item_added_0x006313a0_an_event_delivered_at_once_runs_before_the_ability_is_given() {
+        let (mut w, _) = crate::test_support::world();
+        let controlled = crate::party::controlled(&w);
+        w.get_mut(controlled).unwrap().script = "rec".into();
+        let mut scripts = recorder();
         let potion = item(&mut w, ABILITY, "a");
         let party = w.party();
         let mut f = Functions::new(&mut w);
         f.scripts = Some(&mut scripts);
         assert!(f.with_flags(DELIVER_NOW, |f| f.move_into(potion, party)));
-        let digits: Vec<String> = f
-            .log
-            .iter()
-            .map(|l| l.chars().filter(char::is_ascii_digit).collect())
-            .collect();
-        assert!(digits.iter().any(|d| d == "0"), "{:?}", f.log);
-        assert!(!digits.iter().any(|d| d == "1"), "{:?}", f.log);
+        let seen = digits(&f.log);
+        assert!(seen.iter().any(|d| d == "0"), "{:?}", f.log);
+        assert!(!seen.iter().any(|d| d == "1"), "{:?}", f.log);
         drop(f);
         assert!(has(&w, controlled, ABILITY));
     }
