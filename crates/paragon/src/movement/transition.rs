@@ -159,14 +159,17 @@ pub fn add_events(install: &Index, file: &str, events: &[daolib_sys::ClipEvent],
     }
 }
 
-/// The anim_base row of an animation's name, read from the install (`GdaTables::GetAnimId` 0x005CB780, core's
-/// [`get_anim_id`](paragon_core::animation::rows::get_anim_id)), 0 for none.
+/// The Animations row of an animation's name, read from the install (`GdaTables::GetAnimId` 0x005CB780, core's
+/// [`get_anim_id`](paragon_core::animation::rows::get_anim_id)), 0 for none. The names are the merged Animations table's
+/// (`GdaStore::FindTable(0)` at 0x005CB539 of `LoadAnimNames` 0x005CB4F0: anim_base and every other part of the worksheet),
+/// its rows in the table's own order, by ID.
 pub(crate) fn row_named(install: &Index, name: &str) -> i32 {
+    use crate::scripting::performer::TABLE_ANIMATIONS;
     static ROWS: OnceLock<HashMap<String, i32>> = OnceLock::new();
     let load = || {
-        let ids = install.table_rows("anim_base.gda").ok()?;
+        let ids = install.worksheet_rows(TABLE_ANIMATIONS).ok()?;
         Some(ids.into_iter().map(|id| {
-            let name = match install.table_cell("anim_base.gda", id, "AnimName") {
+            let name = match install.worksheet_cell(TABLE_ANIMATIONS, id, "AnimName") {
                 Ok(daolib_sys::Cell::Text(t)) => Some(t),
                 _ => None,
             };

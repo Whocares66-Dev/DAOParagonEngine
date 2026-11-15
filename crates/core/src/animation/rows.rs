@@ -86,6 +86,12 @@ pub fn get_anim_id<R: IntoIterator<Item = (i32, Option<String>)>>(
 /// (0x005CB780, `anim_id`: [`get_anim_id`] over the table's names) of the event's clip name (+0x18), which is the name the play
 /// kept for its clip ([`name_or_empty`], `SetCurrentAnimation` 0x00A5FCC0). So the answer is the first row filed under that
 /// name, not the row played where a later row shares an earlier one's name, and 0 for a row with no name.
+///
+/// Left: of its callers only `OnAnimEventAnimationDone` (0x00696C50) is handed this id. The two `FadeOutFinishedAnimation`
+/// (0x00694E90, 0x006AA8F0) and `OnAnimEventBlendStart` (0x00696BD0) use it only to find the clip again by its name
+/// (`SetWeightById` 0x00A5C840, `StopAnimationById` 0x00A5D2E0), which the first row of a name shares: the host holds that
+/// clip by its node. `RaiseAbilityImpact` (0x006AF430) tests it against the current animation, which its own port
+/// (`animation_impact`, combat/ability.rs) leaves to the host raising only the shown clip's events.
 pub fn get_animation_id(data: &dyn Data, row: i32, anim_id: impl FnOnce(&str) -> i32) -> i32 {
     anim_id(&name_or_empty(data, row))
 }
