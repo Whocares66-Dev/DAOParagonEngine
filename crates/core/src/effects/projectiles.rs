@@ -827,6 +827,103 @@ mod tests {
         assert_eq!((p.owner, p.crust, p.launched), (OBJECT_INVALID, CRUST, true));
     }
 
+    /// A projectile of row `kind` made at `source` with its maker writing nothing, and the world it is in.
+    fn constructed(kind: i32, source: Vec3) -> (World, u32) {
+        let mut world = World::default();
+        let id = Functions::new(&mut world).add_projectile(kind, OBJECT_INVALID, source, |_| {});
+        (world, id)
+    }
+
+    fn constructed_projectile(world: &World, id: u32) -> &Projectile {
+        world.get(id).and_then(|o| o.projectile.as_ref()).expect("a projectile")
+    }
+
+    /// `CProjectile::CProjectile` (0x007E8410) builds a `CCObject` of type 9, a projectile (0x007E8440).
+    #[test]
+    fn c_projectile_0x007e8410_is_an_object_of_type_projectile() {
+        let (world, id) = constructed(3, Vec3::ZERO);
+        assert_eq!(world.get(id).expect("the object").kind, ObjectType::Projectile);
+    }
+
+    /// 0x007E8410: EDI is -1 (0x007E843A), stored to the owner +0x4BC, the target +0x4C0 and the event target +0x4C4
+    /// (0x007E8574..0x007E8580).
+    #[test]
+    fn c_projectile_0x007e8410_has_no_owner_target_or_event_target() {
+        let (world, id) = constructed(3, Vec3::ZERO);
+        let p = constructed_projectile(&world, id);
+        assert_eq!(
+            (p.owner, p.target, p.event_target),
+            (OBJECT_INVALID, OBJECT_INVALID, OBJECT_INVALID)
+        );
+    }
+
+    /// 0x007E8410: the crust hook +0x4A8, the crust +0x4AC and the base item +0x4B0 are EBX, 0 (0x007E8522..0x007E853A).
+    #[test]
+    fn c_projectile_0x007e8410_has_hook_crust_and_base_item_zero() {
+        let (world, id) = constructed(3, Vec3::ZERO);
+        let p = constructed_projectile(&world, id);
+        assert_eq!((p.hook, p.crust, p.base_item), (0, 0, 0));
+    }
+
+    /// 0x007E8410: the wide angle byte +0x4B9 is 0 (0x007E8550).
+    #[test]
+    fn c_projectile_0x007e8410_is_not_wide_angled() {
+        let (world, id) = constructed(3, Vec3::ZERO);
+        assert!(!constructed_projectile(&world, id).wide_angle);
+    }
+
+    /// 0x007E8410: the target point +0x4E0..+0x4E8 is 0.0 each (0x007E84C4..0x007E84D0).
+    #[test]
+    fn c_projectile_0x007e8410_aims_at_the_origin() {
+        let (world, id) = constructed(3, Vec3::new(4.0, 5.0, 6.0));
+        assert_eq!(constructed_projectile(&world, id).point, Vec3::ZERO);
+    }
+
+    /// 0x007E8410: the custom impact event +0x4F4 is 0 (0x007E855C): none.
+    #[test]
+    fn c_projectile_0x007e8410_has_no_custom_impact_event() {
+        let (world, id) = constructed(3, Vec3::ZERO);
+        assert_eq!(constructed_projectile(&world, id).impact, None);
+    }
+
+    /// 0x007E8410: the state +0x448 is 0 (0x007E8568), held, not launched; so it is not in flight.
+    #[test]
+    fn c_projectile_0x007e8410_is_not_launched() {
+        let (world, id) = constructed(3, Vec3::ZERO);
+        let p = constructed_projectile(&world, id);
+        assert!(!p.launched);
+        assert!(!p.in_flight());
+    }
+
+    /// 0x007E8410: the hit list's vector (+0x494, 0x007E849F) is built empty.
+    #[test]
+    fn c_projectile_0x007e8410_has_struck_nothing() {
+        let (world, id) = constructed(3, Vec3::ZERO);
+        assert!(constructed_projectile(&world, id).hits.is_empty());
+    }
+
+    /// 0x007E8410 zeroes the row +0x4A4 (0x007E8516) and the source +0x4D0 (0x007E84A6..0x007E84B9); its maker
+    /// (`CProjectile::New` 0x00679670, `AddProjectile` 0x00679EA0) writes both, so the projectile has the row and place given.
+    #[test]
+    fn c_projectile_0x007e8410_takes_its_makers_row_and_source() {
+        let source = Vec3::new(1.0, 2.0, 3.0);
+        let (world, id) = constructed(7, source);
+        assert_eq!(world.get(id).expect("the object").position, source);
+        assert_eq!(constructed_projectile(&world, id).kind, 7);
+    }
+
+    /// 0x007E8410: the maker's writes come after the constructor's, so a setter's values stand over its defaults.
+    #[test]
+    fn c_projectile_0x007e8410_defaults_are_written_over_by_its_maker() {
+        let mut world = World::default();
+        let id = Functions::new(&mut world).add_projectile(3, OBJECT_INVALID, Vec3::ZERO, |p| {
+            p.owner = 9;
+            p.crust = 2;
+        });
+        let p = constructed_projectile(&world, id);
+        assert_eq!((p.owner, p.crust, p.target), (9, 2, OBJECT_INVALID));
+    }
+
     /// 0x007E7B1D/0x007E7B28: without both nodes the arrow is put at the hook's origin, unturned, whatever the result.
     #[test]
     fn a_model_without_both_hooks_sticks_at_the_hooks_origin_unturned() {
