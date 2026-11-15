@@ -820,6 +820,83 @@ mod tests {
         assert_eq!(crate::party::ai_level(&world, other), fresh);
     }
 
+    /// `CCArea::RemoveObject` (0x0068B050): the controlled creature's removal queues EXIT (9, written at 0x0068B14C) due now,
+    /// the creature its creator (0x0068B16D) and the area its target (AddEventDeltaTime(0, 0, object, area, ..) at 0x0068B187).
+    #[test]
+    fn remove_object_0x0068b050_queues_exit_from_the_controlled_creature_due_now() {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", 0, Vec3::ZERO);
+        let hero = world.hero();
+        world.get_mut(hero).unwrap().area = area;
+        assert!(queue_exit_of_removed(&mut world, hero, area));
+        let queued = world.take_due_for_test();
+        let exit = queued.iter().find(|(_, e)| e.kind == EXIT).expect("EXIT queued");
+        assert_eq!((exit.0, exit.1.creator, exit.1.target), (area, hero, area));
+        assert_eq!(queued.iter().filter(|(_, e)| e.kind == EXIT).count(), 1);
+    }
+
+    /// RemoveObject: another object's removal, a creature not controlled or a placeable, queues no EXIT and leaves the area
+    /// current, its objects not asked their AI level (the id compared at 0x0068B115, JNZ to the return 0x0068B195).
+    #[test]
+    fn remove_object_0x0068b050_tells_the_area_nothing_for_another_object() {
+        /// Fixture: a level the update would not leave on the creature.
+        const STALE_LEVEL: i32 = 4;
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", 0, Vec3::ZERO);
+        let hero = world.hero();
+        world.get_mut(hero).unwrap().area = area;
+        let other = world.add(ObjectType::Creature, "o", "o", area, Vec3::ZERO);
+        let placeable = world.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        world.get_mut(other).unwrap().state.insert("ai_level", STALE_LEVEL);
+        assert!(!queue_exit_of_removed(&mut world, other, area));
+        assert!(!queue_exit_of_removed(&mut world, placeable, area));
+        assert!(!world.has_queued(EXIT));
+        assert_eq!(
+            crate::party::ai_level(&world, other),
+            STALE_LEVEL,
+            "SetCurrent(false) not reached"
+        );
+    }
+
+    /// RemoveObject: the controlled creature dead (slot 0x1D0 answering nonzero, JNZ at 0x0068B0DC) queues no EXIT and the area
+    /// is not made not current: its objects keep their AI level.
+    #[test]
+    fn remove_object_0x0068b050_a_dead_controlled_creature_tells_the_area_nothing() {
+        /// Fixture: a level the update would not leave on the creature.
+        const STALE_LEVEL: i32 = 4;
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", 0, Vec3::ZERO);
+        let hero = world.hero();
+        world.get_mut(hero).unwrap().area = area;
+        let other = world.add(ObjectType::Creature, "o", "o", area, Vec3::ZERO);
+        world.get_mut(other).unwrap().state.insert("ai_level", STALE_LEVEL);
+        world.set_dead_for_test(hero, true);
+        assert!(!queue_exit_of_removed(&mut world, hero, area));
+        assert!(!world.has_queued(EXIT));
+        assert_eq!(
+            crate::party::ai_level(&world, other),
+            STALE_LEVEL,
+            "SetCurrent(false) not reached"
+        );
+    }
+
+    /// RemoveObject takes the object off the area's lists before any test (`RemoveFromObjectLists` at 0x0068B07B): the
+    /// script's SetLocation of any creature into another area leaves it in the area it left no longer, EXIT or not.
+    #[test]
+    fn remove_object_0x0068b050_takes_any_object_out_of_the_area() {
+        let mut world = World::default();
+        let (a, b) = (
+            world.add(ObjectType::Area, "a", "a", 0, Vec3::ZERO),
+            world.add(ObjectType::Area, "b", "b", 0, Vec3::ZERO),
+        );
+        let hero = world.hero();
+        world.get_mut(hero).unwrap().area = a;
+        let other = world.add(ObjectType::Creature, "o", "o", a, Vec3::ZERO);
+        crate::vm::functions::Functions::new(&mut world).set_location(other, b, Vec3::ZERO, None);
+        assert_eq!(world.get(other).unwrap().area, b);
+        assert!(!world.has_queued(EXIT));
+    }
+
     /// The controlled creature leaving its area (0x0068B050) is the one removal that tells the area: EXIT (9) run on the
     /// area's script now, and not at all where the area has switched the type off.
     #[test]
