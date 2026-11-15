@@ -1063,74 +1063,139 @@ mod tests {
         assert_eq!(world.get(holder).unwrap().effects, before);
     }
 
-    /// `EffectsHolder::TryStartEffectAnimation` (0x0079F180): a sync effect starts unless the holder's top effect outranks it or the
-    /// holder is deathblowing (`IsNotDeathblowing` 0x006953C0); an effect that is not sync never starts.
-    #[test]
-    fn try_start_effect_animation_gates_a_sync_effects_start() {
-        /// Fixture: the ability of the sync effects.
-        const ABILITY: i32 = 90036;
-        /// Fixture: the new effect's priority, and the one above it.
-        const PRIORITY: i32 = 2;
-        /// Fixture: the new effect's id.
-        const NEW: i32 = 1;
-        /// Fixture: the id of a listed effect of the same priority.
-        const TOP_SAME: i32 = 2;
-        /// Fixture: the id of a listed effect of a higher priority.
-        const TOP_HIGHER: i32 = 3;
-        struct Sync;
-        impl crate::world::game::Data for Sync {
-            fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-                None
-            }
-            fn m2da_float(&self, _: i32, _: &str, row: i32, _: &str) -> Option<f32> {
-                (row == ABILITY).then_some(1.0)
-            }
-            fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-                None
-            }
+    /// Fixture: the ability that makes an effect sync in [`TryStartRows`].
+    const SYNC_ABILITY: i32 = 90036;
+    /// Fixture: the new effect's animation priority.
+    const SYNC_PRIORITY: i32 = 2;
+
+    /// Rows where [`SYNC_ABILITY`] is a sync ability (`CGameEffect::IsSync` 0x00A653D0, [`crate::sync::is_sync`]) and nothing else is.
+    struct TryStartRows;
+    impl crate::world::game::Data for TryStartRows {
+        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+            None
         }
-        let sync = |id: i32, priority: i32| EffectData {
-            ability: ABILITY,
+        fn m2da_float(&self, _: i32, _: &str, row: i32, _: &str) -> Option<f32> {
+            (row == SYNC_ABILITY).then_some(1.0)
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+    }
+
+    /// A sync effect of the given id and priority, with an animation.
+    fn sync_effect(id: i32, priority: i32) -> EffectData {
+        EffectData {
+            ability: SYNC_ABILITY,
             priority,
             ..effect(id, EFFECT_KNOCKDOWN, LOOP_ROW)
-        };
+        }
+    }
+
+    /// A creature holder in an area, no effects and no commands.
+    fn try_start_world() -> (World, u32) {
         let mut world = World::default();
         let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
         let holder = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
-        let new = sync(NEW, PRIORITY);
-        assert!(try_start_effect_animation(&world, &Sync, holder, &new));
-        // Not sync: no ability.
-        let plain = EffectData {
-            ability: 0,
-            ..new.clone()
-        };
-        assert!(!try_start_effect_animation(&world, &Sync, holder, &plain));
-        // A holder that is not in the world has no owner.
-        assert!(!try_start_effect_animation(&world, &Sync, u32::MAX - 1, &new));
-        // A top effect of the same priority does not refuse (strictly above), a higher one does.
-        world.get_mut(holder).unwrap().effects.push(sync(TOP_SAME, PRIORITY));
-        assert!(try_start_effect_animation(&world, &Sync, holder, &new));
+        (world, holder)
+    }
+
+    /// `EffectsHolder::TryStartEffectAnimation` (0x0079F180): a holder whose slot +4 gives no object answers false at once
+    /// (`JZ` at 0x0079F193); one that is no object of the world has none.
+    #[test]
+    fn try_start_effect_animation_0x0079f180_refuses_a_holder_with_no_object() {
+        let (world, holder) = try_start_world();
+        let new = sync_effect(1, SYNC_PRIORITY);
+        assert!(try_start_effect_animation(&world, &TryStartRows, holder, &new));
+        assert!(!try_start_effect_animation(&world, &TryStartRows, u32::MAX - 1, &new));
+        assert!(!try_start_effect_animation(&world, &TryStartRows, OBJECT_INVALID, &new));
+    }
+
+    /// `TryStartEffectAnimation` (0x0079F180) refuses where the holder's top effect has an animation priority strictly above the
+    /// new effect's (signed `CMP EBP, EAX; JG` at 0x0079F1B6); a top of the same priority does not refuse. A death-duration top
+    /// has priority 999 (`GetAnimationPriority` 0x00A65380, [`DEATH_PRIORITY`]) whatever it stores, and refuses.
+    #[test]
+    fn try_start_effect_animation_0x0079f180_refuses_under_a_top_strictly_above() {
+        let new = sync_effect(1, SYNC_PRIORITY);
+        let (mut world, holder) = try_start_world();
         world
             .get_mut(holder)
             .unwrap()
             .effects
-            .push(sync(TOP_HIGHER, PRIORITY + 1));
-        assert!(!try_start_effect_animation(&world, &Sync, holder, &new));
-        // The deathblow as the current command refuses.
-        world.get_mut(holder).unwrap().effects.clear();
-        world.get_mut(holder).unwrap().current = Some(CommandData {
-            kind: crate::commands::DEATHBLOW,
-            ..CommandData::default()
-        });
-        assert!(!try_start_effect_animation(&world, &Sync, holder, &new));
-        // A deathblow queued next, none begun, is the head of the list too (GetCurrentCommandType 0x0073C600).
-        world.get_mut(holder).unwrap().current = None;
+            .push(sync_effect(2, SYNC_PRIORITY));
+        assert!(
+            try_start_effect_animation(&world, &TryStartRows, holder, &new),
+            "equal: not above"
+        );
         world
             .get_mut(holder)
             .unwrap()
-            .commands
-            .push_back(command(crate::commands::DEATHBLOW));
-        assert!(!try_start_effect_animation(&world, &Sync, holder, &new));
+            .effects
+            .push(sync_effect(3, SYNC_PRIORITY + 1));
+        assert!(!try_start_effect_animation(&world, &TryStartRows, holder, &new));
+        let (mut world, holder) = try_start_world();
+        world.get_mut(holder).unwrap().effects.push(EffectData {
+            duration_type: DURATION_DEATH,
+            ..sync_effect(2, 0)
+        });
+        assert!(!try_start_effect_animation(&world, &TryStartRows, holder, &new));
+        // A new effect of the death top's own priority is not under one strictly above: it passes.
+        let higher = sync_effect(4, DEATH_PRIORITY);
+        assert!(try_start_effect_animation(&world, &TryStartRows, holder, &higher));
+    }
+
+    /// With no top effect (`SafePointer::Get` 0x004621C0 null, `JZ` at 0x0079F1A3) `TryStartEffectAnimation` (0x0079F180) skips
+    /// the priority test: the sync effect starts on an empty list. An effect of a type above the native ones with no animation
+    /// has priority 0 (0x00A65380) and is no top, so it refuses nothing whatever priority it stores.
+    #[test]
+    fn try_start_effect_animation_0x0079f180_skips_the_priority_test_without_a_top() {
+        let (mut world, holder) = try_start_world();
+        assert!(try_start_effect_animation(
+            &world,
+            &TryStartRows,
+            holder,
+            &sync_effect(1, SYNC_PRIORITY)
+        ));
+        world.get_mut(holder).unwrap().effects.push(EffectData {
+            ability: SYNC_ABILITY,
+            priority: SYNC_PRIORITY + 1,
+            ..effect(2, EFFECT_KNOCKDOWN, 0)
+        });
+        assert!(top_animation_effect(world.get(holder).unwrap()).is_none());
+        assert!(try_start_effect_animation(
+            &world,
+            &TryStartRows,
+            holder,
+            &sync_effect(3, SYNC_PRIORITY)
+        ));
+    }
+
+    /// An effect that is not sync (`CGameEffect::IsSync` 0x00A653D0 false, `JZ` at 0x0079F1C4) never starts from
+    /// `TryStartEffectAnimation` (0x0079F180), even on a holder with no top and no commands.
+    #[test]
+    fn try_start_effect_animation_0x0079f180_refuses_an_effect_not_sync() {
+        let (world, holder) = try_start_world();
+        let plain = EffectData {
+            ability: 0,
+            ..sync_effect(1, SYNC_PRIORITY)
+        };
+        assert!(!try_start_effect_animation(&world, &TryStartRows, holder, &plain));
+    }
+
+    /// Past its tests `TryStartEffectAnimation` (0x0079F180) answers the holder's slot 0x68 (tail `JMP EDX` at 0x0079F1D0),
+    /// `CCObject::IsNotDeathblowing` (0x006953C0): the deathblow at the head of the list refuses, whether under way or queued
+    /// next with none begun (`GetCurrentCommandType` 0x0073C600); one queued behind another command under way does not.
+    #[test]
+    fn try_start_effect_animation_0x0079f180_answers_is_not_deathblowing() {
+        use crate::commands::{DEATHBLOW, WAIT};
+        let new = sync_effect(1, SYNC_PRIORITY);
+        let (mut world, holder) = try_start_world();
+        world.get_mut(holder).unwrap().current = Some(command(DEATHBLOW));
+        assert!(!try_start_effect_animation(&world, &TryStartRows, holder, &new));
+        world.get_mut(holder).unwrap().current = None;
+        world.get_mut(holder).unwrap().commands.push_back(command(DEATHBLOW));
+        assert!(!try_start_effect_animation(&world, &TryStartRows, holder, &new));
+        world.get_mut(holder).unwrap().current = Some(command(WAIT));
+        assert!(try_start_effect_animation(&world, &TryStartRows, holder, &new));
     }
 
     /// A command of a type, nothing else set.
