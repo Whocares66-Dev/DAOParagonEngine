@@ -816,7 +816,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0064FDD0,ScriptCommand::YARDSTOMETERS,changed,False,,b12-1115-141401-7880,0.19,0.7
 0x0064FE30,ScriptCommand::STRINGUPPERCASE,changed,False,,b12-1115-141401-7880,0.47,1.2
 0x0064FF30,ScriptCommand::STRINGLOWERCASE,changed,False,,b12-1115-141401-7880,0.26,0.7
-0x00650030,ScriptCommand::STRINGRIGHT,cannot,False,,b12-1115-141401-7880,1.28,3.5
+0x00650030,ScriptCommand::STRINGRIGHT,same,False,,by-hand-1114,0.0,0.0
 0x00650170,ScriptCommand::STRINGLEFT,changed,False,,b12-1115-141401-7880,0.34,1.1
 0x00650680,ScriptCommand::GETSTRINGBYSTRID,changed,False,,b3-1114-222720-44076,0.92,1.7
 0x00650740,ScriptCommand::GETEVENTINTEGER,changed,False,,b10-1115-050206-49640,2.71,2.9
@@ -1993,6 +1993,8 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x006FABB0,CSAreaList::LoadAreas,changed,True,,b2-1114-215159-44076,7.1,12.4
 0x006FBA00,CSAreaList::CollectPRCScripts,changed,False,,b10-1115-141434-7880,0.38,1.3
 0x006FBE50,CSAreaList::CSAreaList,changed,False,,b10-1115-141434-7880,0.29,1.0
+0x006FBEE0,CSAreaList::~CSAreaList,changed,False,,b11-1115-142217-7880,0.44,1.3
+0x006FBFF0,CSAreaList::ReadAreas,changed,True,,b11-1115-142217-7880,1.96,4.1
 0x006FC450,ScriptBackend::ForScript_SetPlotActionsEnabled,changed,False,,b3-1115-112943-49640,0.91,1.4
 0x006FC480,ArmyControl::HandleMessage_UsePlotActionMessage,changed,True,,b11-1115-035103-33612,1.4,4.3
 0x006FC7B0,ArmyControl::UpdateCooldowns,changed,True,,b11-1115-004414-44076,3.95,8.7

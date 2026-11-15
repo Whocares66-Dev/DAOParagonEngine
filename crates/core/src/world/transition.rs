@@ -1365,8 +1365,10 @@ mod area_list_step_tests {
     /// to walk.
     #[test]
     fn read_areas_0x006fbff0_an_empty_area_list_gives_no_entries() {
-        let mut w = World::default();
-        w.list_order = crate::transition::ListOrder(crate::transition::read_areas("l", &[], |_| Some("a".to_owned())));
+        let mut w = World {
+            list_order: crate::transition::ListOrder(crate::transition::read_areas("l", &[], |_| Some("a".to_owned()))),
+            ..Default::default()
+        };
         assert!(w.list_order.0.is_empty());
         w.set_area_lists([("a".to_string(), "l".to_string())]);
         let a = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
@@ -1377,12 +1379,14 @@ mod area_list_step_tests {
     /// The list read anew holds only this read's entries (the resize to 0 at 0x006FC076), which its step walks.
     #[test]
     fn read_areas_0x006fbff0_replaces_the_entries_held_before() {
-        let mut w = World::default();
-        w.list_order = crate::transition::ListOrder(crate::transition::read_areas(
-            "l",
-            &[element(Some("old"), None)],
-            |_| None,
-        ));
+        let mut w = World {
+            list_order: crate::transition::ListOrder(crate::transition::read_areas(
+                "l",
+                &[element(Some("old"), None)],
+                |_| None,
+            )),
+            ..Default::default()
+        };
         w.list_order = crate::transition::ListOrder(crate::transition::read_areas(
             "l",
             &[element(Some("b"), None), element(Some("a"), None)],
