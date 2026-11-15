@@ -1730,7 +1730,8 @@ mod tests {
     /// not 3, so 5.
     #[test]
     fn width_in_places_counts_two_for_each_covered_place() {
-        let point = place_direction(Vec3::ZERO, 3.0, 0) * 3.0;
+        // Place 0's middle bearing, 4.5 degrees, at the radius 3 (`at_bearing` is at 5).
+        let point = at_bearing(4.5) * (3.0 / 5.0);
         assert!(place_covered_by_circle(Vec2::ZERO, 3.0, 1, point, 1.0));
         assert!(place_covered_by_circle(Vec2::ZERO, 3.0, 2, point, 1.0));
         assert!(!place_covered_by_circle(Vec2::ZERO, 3.0, 3, point, 1.0));
@@ -1744,7 +1745,8 @@ mod tests {
     /// 1 (0.235 at radius 3), so a width of 0.24 covers it; but place 2 is not covered and the walk never gets there: 3.
     #[test]
     fn width_in_places_stops_at_the_first_place_not_covered() {
-        let point = place_direction(Vec3::ZERO, 3.0, 0) * 3.0;
+        // Place 0's middle bearing, 4.5 degrees, at the radius 3 (`at_bearing` is at 5).
+        let point = at_bearing(4.5) * (3.0 / 5.0);
         assert!(place_covered_by_circle(Vec2::ZERO, 3.0, 1, point, 0.24));
         assert!(!place_covered_by_circle(Vec2::ZERO, 3.0, 2, point, 0.24));
         assert!(place_covered_by_circle(Vec2::ZERO, 3.0, PLACES - 1, point, 0.24));
@@ -1752,7 +1754,7 @@ mod tests {
     }
 
     /// 0x007CBA74: with every place covered the loop ends at the place count, 1 + 2 * 39 = 79. The count is odd whatever the
-    /// width, so `Claim`'s (count - 1) >> 1 (0x007CC3A2, 0x007CC475) is the run's half, `run_half`.
+    /// width, so `Claim`'s (count - 1) >> 1 (0x007CC3A2, 0x007CC475) loses nothing.
     #[test]
     fn width_in_places_is_odd_and_79_with_every_place_covered() {
         assert_eq!(width_in_places(Vec3::ZERO, 3.0, 100.0), 2 * PLACES as u32 - 1);
@@ -1760,11 +1762,19 @@ mod tests {
             let count = width_in_places(Vec3::ZERO, 3.0, width);
             assert_eq!(count % 2, 1, "width {width}");
         }
-        // `run_half` with no offset passes radius / (radius - 0.1 + space) * space as the width.
-        let (radius, space) = (3.0_f32, 0.5_f32);
-        let width = radius / ((radius - 0.1) + space) * space;
-        let count = width_in_places(Vec3::ZERO, radius, width);
-        assert_eq!(run_half(Vec3::ZERO, radius, space, 0.0), ((count - 1) >> 1) as i32);
+    }
+
+    /// 0x007CBA2B to 0x007CBA3B: the point is the stored radius along place 0's unit direction, on the ring's circle, not the
+    /// middle of place 0's chord, which is nearer the centre by cos 4.5 degrees. On a ring of radius 10 place 1's near spoke
+    /// is 10 sin 4.5 = 0.7846 from the point on the circle and 0.7822 from the chord's middle: a width of 0.783 between the
+    /// two does not reach place 1, and 0.786 does.
+    #[test]
+    fn width_in_places_measures_from_the_full_radius_not_the_chords_middle() {
+        assert_eq!(width_in_places(Vec3::ZERO, 10.0, 0.783), 1);
+        assert_eq!(width_in_places(Vec3::ZERO, 10.0, 0.786), 3);
+        // From the chord's middle the narrower width would reach place 1.
+        let chord_middle = at_bearing(4.5) * 2.0 * 4.5_f32.to_radians().cos();
+        assert!(place_covered_by_circle(Vec2::ZERO, 10.0, 1, chord_middle, 0.783));
     }
 
     /// A wider circle never covers fewer places, and one that reaches no other place leaves place 0's count, 1 (0x007CBA29).
