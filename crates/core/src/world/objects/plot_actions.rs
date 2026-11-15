@@ -1509,6 +1509,87 @@ mod tests {
         assert_eq!(c.script, "named");
     }
 
+    /// `ScriptCommand::SETPLOTACTIONCOOLDOWN` (0x00665B20): with five arguments it pops the id, the seconds, the event, the
+    /// target and the script (0x00665B5D-0x00665BD7), and pushes nothing (`XOR EAX,EAX` at 0x00665C53).
+    #[test]
+    fn set_plot_action_cooldown_0x00665b20_pops_five_and_pushes_nothing() {
+        use crate::Value::{Float as F, Int as I, Object as O, String as S};
+        let (mut w, hero, target) = army();
+        let left = crate::test_support::call(
+            &mut w,
+            hero,
+            crate::script_commands::SET_PLOT_ACTION_COOLDOWN,
+            &[I(1), F(5.0), I(7), O(target), S("named".into())],
+        );
+        assert!(left.is_empty());
+        let c = &w.plot_actions.cooldowns[&1];
+        assert_eq!(
+            (c.total, c.event, c.target, c.script.as_str()),
+            (5.0, 7, target, "named")
+        );
+    }
+
+    /// 0x00665BBD: with four arguments the script is not popped (`CMP argc,5 / JL`); it stays the empty string built at
+    /// 0x00665BB8, and the value under the four arguments is left on the stack.
+    #[test]
+    fn set_plot_action_cooldown_0x00665b20_four_arguments_leave_the_stack_below() {
+        use crate::Value::{Float as F, Int as I, Object as O, String as S};
+        let (mut w, hero, target) = army();
+        let left = crate::test_support::call_counted(
+            &mut w,
+            hero,
+            crate::script_commands::SET_PLOT_ACTION_COOLDOWN,
+            &[I(1), F(5.0), I(7), O(target), S("below".into())],
+            4,
+        );
+        assert_eq!(left, [S("below".into())]);
+        let c = &w.plot_actions.cooldowns[&1];
+        assert_eq!((c.total, c.event, c.target), (5.0, 7, target));
+        assert_eq!(c.script, "");
+    }
+
+    /// An empty fifth argument is popped and stored as the empty script, the same as a call of four.
+    #[test]
+    fn set_plot_action_cooldown_0x00665b20_an_empty_script_is_none() {
+        use crate::Value::{Float as F, Int as I, Object as O, String as S};
+        let (mut w, hero, target) = army();
+        let left = crate::test_support::call(
+            &mut w,
+            hero,
+            crate::script_commands::SET_PLOT_ACTION_COOLDOWN,
+            &[I(2), F(3.0), I(7), O(target), S("".into())],
+        );
+        assert!(left.is_empty());
+        assert_eq!(w.plot_actions.cooldowns[&2].script, "");
+    }
+
+    /// Each failed pop jumps to 0x00665BF1 (-639): a value of the wrong type fails the script and sets no cooldown.
+    #[test]
+    fn set_plot_action_cooldown_0x00665b20_a_wrong_type_fails_and_sets_nothing() {
+        use crate::Value::{Int as I, Object as O, String as S};
+        use crate::vm::machine::{Op, Script};
+        let (mut w, hero, target) = army();
+        // The seconds given as an int: StackPopFloat (0x00665B7B) fails.
+        let ops = vec![
+            Op::Const(S("named".into())),
+            Op::Const(O(target)),
+            Op::Const(I(7)),
+            Op::Const(I(5)),
+            Op::Const(I(1)),
+            Op::Action {
+                command: crate::script_commands::SET_PLOT_ACTION_COOLDOWN,
+                args: 5,
+            },
+            Op::Retn,
+        ];
+        let script = std::sync::Arc::new(Script::assemble("wrong", ops));
+        let mut machine = crate::Machine::default();
+        machine.caller = hero;
+        let result = machine.run(&script, &mut Functions::new(&mut w));
+        assert!(result.is_err());
+        assert!(w.plot_actions.cooldowns.is_empty());
+    }
+
     /// A world for `ArmyControl::UpdateCooldowns` (0x006FC7B0): a controlled hero, a target with the script "t", and the
     /// actions 1 and 2 of set 1 and 3 of set 2; 1 and 3 have state 1 and set 1 is shown, so the shown list is [1, 0, 0, 0, 0]
     /// (2, state 0, and 3, of set 2, are not on it).
