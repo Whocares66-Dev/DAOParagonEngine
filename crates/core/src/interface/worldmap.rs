@@ -3719,6 +3719,104 @@ mod tests {
         assert_eq!(w.interface.world_map.maps[&a].player, a_lot);
     }
 
+    /// Two maps, `wm_a` and `wm_b`, each with a camp pin and a pin of `lot`, set as primary and secondary, their player pins
+    /// the camps; the current area's tag `lot`. Gives the world, the area, the maps and their pins (camp, lot) in that order.
+    fn two_maps_in(lot: &str) -> (World, u32, (u32, u32), (u32, u32), (u32, u32)) {
+        let (mut w, area) = crate::test_support::world();
+        w.add_world_maps(vec![
+            fixture_map("wm_a", vec![fixture_pin("a_camp", "camp"), fixture_pin("a_lot", "lot")]),
+            fixture_map("wm_b", vec![fixture_pin("b_camp", "camp"), fixture_pin("b_lot", "lot")]),
+        ]);
+        let id = |w: &World, t: &str| w.by_tag(t, 0).unwrap();
+        let (a, b) = (id(&w, "wm_a"), id(&w, "wm_b"));
+        let pa = (id(&w, "a_camp"), id(&w, "a_lot"));
+        let pb = (id(&w, "b_camp"), id(&w, "b_lot"));
+        let wm = &mut w.interface.world_map;
+        wm.primary = a;
+        wm.secondary = b;
+        wm.maps.get_mut(&a).unwrap().player = pa.0;
+        wm.maps.get_mut(&b).unwrap().player = pb.0;
+        w.get_mut(area).unwrap().tag = lot.into();
+        (w, area, (a, b), pa, pb)
+    }
+
+    /// 0x00700A90: with no current area (`CCModule::CurrentArea` 0x005FE470 null: no stage and no controlled creature,
+    /// `JZ` at 0x00700AA7) neither map's player pin moves.
+    #[test]
+    fn refresh_player_pins_0x00700a90_does_nothing_with_no_current_area() {
+        let (mut w, _, (a, b), pa, pb) = two_maps_in("lot");
+        w.party_state.selection.clear();
+        w.refresh_player_pins();
+        let wm = &w.interface.world_map;
+        assert_eq!((wm.maps[&a].player, wm.maps[&b].player), (pa.0, pb.0));
+    }
+
+    /// 0x00700A90 runs `SetPlayerLocationByArea` (0x007C5D60) on the primary (CALL at 0x00700AC9) and on the secondary
+    /// (CALL at 0x00700AEF): each map's own pin of the current area becomes its player pin.
+    #[test]
+    fn refresh_player_pins_0x00700a90_moves_the_primary_and_the_secondary() {
+        let (mut w, _, (a, b), pa, pb) = two_maps_in("lot");
+        w.refresh_player_pins();
+        let wm = &w.interface.world_map;
+        assert_eq!(wm.maps[&a].player, pa.1);
+        assert_eq!(wm.maps[&b].player, pb.1);
+    }
+
+    /// 0x007C5D60 walks the map's pins in order and stops at the first whose area matches (`JNZ` at 0x007C5DD6): of two
+    /// pins of the area, the first listed is the player pin.
+    #[test]
+    fn refresh_player_pins_0x00700a90_takes_the_first_pin_of_the_area() {
+        let (mut w, area) = crate::test_support::world();
+        w.add_world_maps(vec![fixture_map(
+            "wm_a",
+            vec![
+                fixture_pin("a_camp", "camp"),
+                fixture_pin("a_first", "lot"),
+                fixture_pin("a_second", "lot"),
+            ],
+        )]);
+        let a = w.by_tag("wm_a", 0).unwrap();
+        let first = w.by_tag("a_first", 0).unwrap();
+        w.interface.world_map.primary = a;
+        w.get_mut(area).unwrap().tag = "lot".into();
+        w.refresh_player_pins();
+        assert_eq!(w.interface.world_map.maps[&a].player, first);
+    }
+
+    /// 0x007C5D60 with no pin of the area returns at 0x007C5DDF without a set: each map keeps the player pin it had.
+    #[test]
+    fn refresh_player_pins_0x00700a90_keeps_the_pin_where_no_pin_matches() {
+        let (mut w, _, (a, b), pa, pb) = two_maps_in("elsewhere");
+        w.refresh_player_pins();
+        let wm = &w.interface.world_map;
+        assert_eq!((wm.maps[&a].player, wm.maps[&b].player), (pa.0, pb.0));
+    }
+
+    /// 0x00700A90 tests each map apart (`JZ` at 0x00700ABD for the primary, 0x00700AE3 for the secondary): with no primary
+    /// the secondary is still refreshed, and with no secondary the primary is.
+    #[test]
+    fn refresh_player_pins_0x00700a90_skips_a_map_not_set() {
+        let (mut w, _, (_, b), _, pb) = two_maps_in("lot");
+        w.interface.world_map.primary = OBJECT_INVALID;
+        w.refresh_player_pins();
+        assert_eq!(w.interface.world_map.maps[&b].player, pb.1);
+        let (mut w, _, (a, _), pa, _) = two_maps_in("lot");
+        w.interface.world_map.secondary = OBJECT_INVALID;
+        w.refresh_player_pins();
+        assert_eq!(w.interface.world_map.maps[&a].player, pa.1);
+    }
+
+    /// 0x00700A90 asks `CCModule::CurrentArea` (0x005FE470), which answers the character stage while it is switched to
+    /// (+0x388 with its byte +0x45C, 0x005FE481) before the controlled creature's area.
+    #[test]
+    fn refresh_player_pins_0x00700a90_takes_the_stage_as_the_current_area() {
+        let (mut w, _, (a, _), pa, _) = two_maps_in("elsewhere");
+        let stage = w.add(ObjectType::Area, "lot", "lot", w.module(), Vec3::ZERO);
+        w.stage_area = Some(stage);
+        w.refresh_player_pins();
+        assert_eq!(w.interface.world_map.maps[&a].player, pa.1);
+    }
+
     #[test]
     fn map_object_load_from_resource_names_the_image_by_the_client_language() {
         assert_eq!(map_image_name("map_a", FIXTURE_LANGUAGE, |_| true), "map_a_fr-fr.dds");
