@@ -5412,6 +5412,86 @@ mod tests {
         assert!(l.regions().is_empty());
     }
 
+    fn reverb_in(regions: &[u32]) -> ListenerReverb {
+        let mut l = ListenerReverb::default();
+        for &r in regions {
+            l.enter(r, &format!("p{r}"), true);
+        }
+        l
+    }
+
+    fn named(id: u32) -> Option<String> {
+        Some(format!("p{id}"))
+    }
+
+    /// `CCTriggerAudioReverb::OnExit` (0x0079AB70): a creature not controlled returns at once (JZ at 0x0079ABA7): no
+    /// preset, and the list as it was.
+    #[test]
+    fn on_exit_0x0079ab70_ignores_a_creature_not_controlled() {
+        let mut l = reverb_in(&[1, 2]);
+        assert_eq!(l.leave(2, false, named, Some("area")), None);
+        assert_eq!(l.regions(), [1, 2]);
+    }
+
+    /// 0x0079ABDA: `ListRemoveValue` (0x00745230, `std::list::remove`) takes every copy of the id, wherever it stands.
+    #[test]
+    fn on_exit_0x0079ab70_removes_every_copy_of_the_region() {
+        let mut l = reverb_in(&[1, 2, 1, 3, 1]);
+        assert_eq!(l.leave(1, true, named, Some("area")).unwrap().preset, "p3");
+        assert_eq!(l.regions(), [2, 3]);
+    }
+
+    /// 0x0079ABEF: the top of the list (`ECStack::Top` 0x00469870, the head's previous node) is the newest region left,
+    /// and its preset is set with the time -1 (0x00AE2E00), not the one left nor the oldest.
+    #[test]
+    fn on_exit_0x0079ab70_sets_the_newest_remaining_regions_preset_cross_fading() {
+        let mut l = reverb_in(&[1, 2, 3]);
+        assert_eq!(
+            l.leave(2, true, named, Some("area")),
+            Some(ReverbOrder {
+                preset: "p3".into(),
+                time: -1.0
+            })
+        );
+        assert_eq!(l.regions(), [1, 3]);
+        assert_eq!(l.leave(3, true, named, Some("area")).unwrap().preset, "p1");
+    }
+
+    /// 0x0079AC75: with the list empty the area's own preset (`CCArea::ApplyReverbPreset` 0x0067A080) is set, time -1.
+    #[test]
+    fn on_exit_0x0079ab70_returns_to_the_areas_preset_when_no_region_is_left() {
+        let mut l = reverb_in(&[4]);
+        assert_eq!(
+            l.leave(4, true, named, Some("area")),
+            Some(ReverbOrder {
+                preset: "area".into(),
+                time: -1.0
+            })
+        );
+        assert!(l.regions().is_empty());
+    }
+
+    /// 0x0079AC19: a top region whose trigger is no longer found sets nothing, and the removal stands.
+    #[test]
+    fn on_exit_0x0079ab70_sets_nothing_when_the_top_regions_trigger_is_gone() {
+        let mut l = reverb_in(&[1, 2]);
+        assert_eq!(l.leave(2, true, |_| None, Some("area")), None);
+        assert_eq!(l.regions(), [1]);
+    }
+
+    /// 0x0079ABBB: a trigger with no area sets the empty name (0x0079AC7C), time -1.
+    #[test]
+    fn on_exit_0x0079ab70_with_no_area_sets_the_empty_name() {
+        let mut l = ListenerReverb::default();
+        assert_eq!(
+            l.leave(5, true, named, None),
+            Some(ReverbOrder {
+                preset: String::new(),
+                time: -1.0
+            })
+        );
+    }
+
     // SetReverb 0x005C35F0: the listener's preset is group 1's; a preset already on another group swaps that group to
     // group 1's old one, fading, so no two groups hold one preset.
     #[test]
