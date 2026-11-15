@@ -646,4 +646,46 @@ mod tests {
         assert_eq!(g.id, before.id);
         assert_eq!(g.name, before.name);
     }
+
+    /// A journal of these groups, each of the entry flags given, Updated where one of its entries is, and the journal Updated.
+    fn journal_of(groups: &[&[bool]]) -> Codex {
+        let groups: Vec<_> = groups
+            .iter()
+            .map(|flags| group_of(flags, flags.contains(&true)))
+            .collect();
+        Codex {
+            groups,
+            updated: true,
+            pending: Vec::new(),
+        }
+    }
+
+    /// Every group goes through ClearUpdated (0x006ED681): each entry of each group ends not Updated.
+    #[test]
+    fn mark_all_read_clears_every_entry_of_every_group() {
+        let mut c = journal_of(&[&[true, false], &[false, true, true]]);
+        c.handle_mark_all_codex_as_read_message();
+        assert!(c.groups.iter().flat_map(|g| &g.entries).all(|e| !e.updated));
+        assert!(c.get_unread_codex_entry_names().is_empty());
+    }
+
+    /// Each group's own Updated ends cleared, an empty group's too (ClearUpdated's 0x006EC99A for each group).
+    #[test]
+    fn mark_all_read_clears_every_group_empty_or_not() {
+        let mut c = journal_of(&[&[true], &[]]);
+        c.groups[1].updated = true;
+        c.handle_mark_all_codex_as_read_message();
+        assert!(c.groups.iter().all(|g| !g.updated));
+    }
+
+    /// The journal's Updated is written false directly (0x006ED6A1), with no groups too (0x006ED63D skips the loop).
+    #[test]
+    fn mark_all_read_clears_the_journal_with_or_without_groups() {
+        let mut c = journal_of(&[&[true]]);
+        c.handle_mark_all_codex_as_read_message();
+        assert!(!c.updated);
+        let mut empty = journal_of(&[]);
+        empty.handle_mark_all_codex_as_read_message();
+        assert!(!empty.updated);
+    }
 }
