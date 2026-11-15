@@ -896,6 +896,163 @@ mod tests {
         assert!(w.get(c).is_none());
     }
 
+    /// `UpdateCorpseDecay` (0x006BC670) on the creature, `seconds` after its last.
+    fn update_corpse_decay(w: &mut World, c: u32, seconds: f32) {
+        let data = Behaviours;
+        let mut f = Functions::new(w);
+        f.data = Some(&data);
+        decay_by(&mut f, c, seconds);
+    }
+
+    fn dead_ms(w: &World, c: u32) -> f64 {
+        w.get(c).unwrap().creature.decay.dead_ms
+    }
+
+    /// 0x006BC67F: a living creature's update changes nothing.
+    #[test]
+    fn update_corpse_decay_leaves_a_living_creature_as_it_is() {
+        let mut w = World::default();
+        let c = corpse(&mut w, 0);
+        w.get_mut(c).unwrap().creature.decay.dead_ms = 100.0;
+        w.set_dead_for_test(c, false);
+        update_corpse_decay(&mut w, c, 1.0);
+        assert_eq!(dead_ms(&w, c), 100.0);
+        assert!(w.decay.pending.is_empty());
+        assert_eq!(w.get(c).unwrap().creature.decay.fade, None);
+    }
+
+    /// 0x006BC691: DEATH not raised (`HasTopDeathEffect(true)` false): no time, no list.
+    #[test]
+    fn update_corpse_decay_counts_nothing_before_death_is_raised() {
+        let mut w = World::default();
+        let c = corpse(&mut w, 0);
+        w.get_mut(c).unwrap().effects[0].marks[3] = 0;
+        update_corpse_decay(&mut w, c, 1.0);
+        assert_eq!(dead_ms(&w, c), 0.0);
+        assert!(w.decay.pending.is_empty());
+    }
+
+    /// 0x006BC6A3 before 0x006BC6AA: the sync-align rate is stopped even for a corpse that may not decay.
+    #[test]
+    fn update_corpse_decay_stops_the_sync_align_rate_before_the_decay_test() {
+        let mut w = World::default();
+        let c = corpse(&mut w, 0);
+        let partner = corpse(&mut w, 0);
+        w.get_mut(c).unwrap().state.insert("combatant", 1);
+        let r = w.sync_align_mut(c).record_mut();
+        r.creature = Some(partner);
+        r.rate = 1.0;
+        update_corpse_decay(&mut w, c, 1.0);
+        let r = w.sync_aligns.get(&c).unwrap().record().unwrap();
+        assert_eq!((r.rate, r.creature), (0.0, None));
+        assert_eq!(dead_ms(&w, c), 0.0, "refused: no time");
+    }
+
+    /// 0x006BC6B1: a corpse `CanCorpseDecay` refuses counts no time and is put on no list.
+    #[test]
+    fn update_corpse_decay_counts_nothing_for_a_corpse_that_may_not_decay() {
+        let mut w = World::default();
+        let c = corpse(&mut w, 0);
+        w.get_mut(c).unwrap().state.insert("combatant", 1);
+        update_corpse_decay(&mut w, c, 1.0);
+        assert_eq!(dead_ms(&w, c), 0.0);
+        assert!(w.decay.pending.is_empty());
+    }
+
+    /// 0x006BC6E6: the update's milliseconds are added to the time since death.
+    #[test]
+    fn update_corpse_decay_adds_the_update_time() {
+        let mut w = World::default();
+        let c = corpse(&mut w, 0);
+        w.get_mut(c).unwrap().creature.decay.dead_ms = 100.0;
+        update_corpse_decay(&mut w, c, 0.25);
+        assert_eq!(dead_ms(&w, c), 350.0);
+    }
+
+    /// 0x006BC775: with the fade time or more left the corpse is on the pending list once, not fading.
+    #[test]
+    fn update_corpse_decay_puts_a_waiting_corpse_on_the_list_once() {
+        let mut w = World::default();
+        let c = corpse(&mut w, 0);
+        update_corpse_decay(&mut w, c, 1.0);
+        update_corpse_decay(&mut w, c, 1.0);
+        assert_eq!(w.decay.pending, [c]);
+        assert_eq!(w.get(c).unwrap().creature.decay.fade, None);
+        // Exactly the fade time left: still waiting (`JGE` 0x006BC71A).
+        w.get_mut(c).unwrap().creature.decay.dead_ms = TOTAL_MS - FADE_MS;
+        update_corpse_decay(&mut w, c, 0.0);
+        assert_eq!(w.decay.pending, [c]);
+        assert_eq!(w.get(c).unwrap().creature.decay.fade, None);
+    }
+
+    /// 0x006BC71C..0x006BC76B: under the fade time left, the fade is the time left over it and the corpse leaves the list.
+    #[test]
+    fn update_corpse_decay_fades_by_the_time_left_and_leaves_the_list() {
+        let mut w = World::default();
+        let c = corpse(&mut w, 0);
+        update_corpse_decay(&mut w, c, 1.0);
+        assert_eq!(w.decay.pending, [c], "fixture: pending");
+        w.get_mut(c).unwrap().creature.decay.dead_ms = TOTAL_MS - 1800.0;
+        update_corpse_decay(&mut w, c, 0.0);
+        let d = &w.get(c).unwrap().creature.decay;
+        assert_eq!(d.fade, Some((1800.0 / FADE_MS) as f32));
+        assert!(!d.stepped, "more than the step time left");
+        assert!(w.decay.pending.is_empty());
+    }
+
+    /// 0x006BC73B..0x006BC750: the step runs with the step time or less left (`JG`), once.
+    #[test]
+    fn update_corpse_decay_steps_at_the_step_time_left() {
+        let mut w = World::default();
+        let c = corpse(&mut w, 0);
+        w.get_mut(c).unwrap().creature.decay.dead_ms = TOTAL_MS - STEP_LEFT_MS - 1.0;
+        update_corpse_decay(&mut w, c, 0.0);
+        assert!(!w.get(c).unwrap().creature.decay.stepped);
+        assert_eq!(crate::world::destroy::due_at(&w, c), None);
+        w.get_mut(c).unwrap().creature.decay.dead_ms = TOTAL_MS - STEP_LEFT_MS;
+        update_corpse_decay(&mut w, c, 0.0);
+        assert!(w.get(c).unwrap().creature.decay.stepped);
+        assert_eq!(
+            crate::world::destroy::due_at(&w, c),
+            Some(w.now + STEP_LEFT_MS / f64::from(crate::MS_PER_SECOND))
+        );
+    }
+
+    /// 0x006BC795..0x006BC7DA: at the total the fade is 0, the step runs at once, a pooled creature is made inactive and
+    /// the corpse leaves the list.
+    #[test]
+    fn update_corpse_decay_ends_the_corpse_at_the_total() {
+        let mut w = World::default();
+        w.now = 5.0;
+        let (c, pooled) = (corpse(&mut w, 0), corpse(&mut w, 0));
+        w.get_mut(pooled).unwrap().creature.pool = Some(crate::world::pool::PoolRef {
+            name: "pool".into(),
+            available: false,
+        });
+        for id in [c, pooled] {
+            w.get_mut(id).unwrap().active = true;
+            update_corpse_decay(&mut w, id, 1.0);
+        }
+        assert_eq!(w.decay.pending, [c, pooled], "fixture: pending");
+        for id in [c, pooled] {
+            w.get_mut(id).unwrap().creature.decay.dead_ms = TOTAL_MS;
+            update_corpse_decay(&mut w, id, 0.0);
+        }
+        let d = &w.get(c).unwrap().creature.decay;
+        assert_eq!((d.fade, d.stepped), (Some(0.0), true));
+        assert_eq!(crate::world::destroy::due_at(&w, c), Some(5.0));
+        assert!(w.get(c).unwrap().active, "not pooled: left active");
+        let p = w.get(pooled).unwrap();
+        assert_eq!(p.creature.decay.fade, Some(0.0));
+        assert!(!p.active);
+        assert_eq!(
+            crate::world::destroy::due_at(&w, pooled),
+            None,
+            "a pooled one is not destroyed"
+        );
+        assert!(w.decay.pending.is_empty());
+    }
+
     /// `UpdateCorpseDecay` (0x006BC670) has two callers: the client update (slot 0x160) for a shown corpse, which a
     /// conversation does not stop, and the creature's update for a hidden one, which it does (0x006BE771, the visible byte;
     /// 0x006BE51C, the participant's return).
