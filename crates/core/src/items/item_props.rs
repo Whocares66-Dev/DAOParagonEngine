@@ -586,4 +586,45 @@ mod tests {
         assert_eq!(f.property_vfx_id(item, 1), kept);
         assert_eq!(f.property_vfx_id(item, 0), -1, "property 11 is given no visual");
     }
+
+    /// Item taken off (`RemoveCreatedEffects` 0x00757B90, its `ClearPropertyEffectIds` 0x00753BE0 at 0x00757C53): every
+    /// property's kept effect id (+0x6BC) is -1 (0x00753C1E).
+    #[test]
+    fn clear_property_effect_ids_forgets_every_effect_id() {
+        let mut w = World::default();
+        let (hero, item) = worn(&mut w, &[(12, 1), (13, 2), (10, 3)]);
+        let data = Tables;
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&data);
+        f.unapply_item_properties(hero, item);
+        assert_eq!(f.item(item).unwrap().props.property_effects, [-1, -1, -1]);
+    }
+
+    /// The same: every property's visual id (+0x6CC) is -1 (0x00753C40), the passive's and the shown on-hit one's.
+    #[test]
+    fn clear_property_effect_ids_forgets_every_visual_id() {
+        let mut w = World::default();
+        let (hero, item) = worn(&mut w, &[(12, 1), (13, 2), (10, 3)]);
+        let data = Tables;
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&data);
+        f.apply_passive_property_vfx(item, item, 0, 12);
+        f.apply_property_vfx(item, item, 2, 10, 3);
+        assert!(f.property_vfx_id(item, 0) > 0 && f.property_vfx_id(item, 2) > 0);
+        f.unapply_item_properties(hero, item);
+        assert_eq!(f.item(item).unwrap().property_vfx.effects, [-1, -1, -1]);
+    }
+
+    /// Only the two id lists are written: the properties and their powers (+0x680, +0x69C) stay.
+    #[test]
+    fn clear_property_effect_ids_keeps_the_properties_and_powers() {
+        let mut w = World::default();
+        let (hero, item) = worn(&mut w, &[(12, 1), (13, 2), (10, 3)]);
+        let data = Tables;
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&data);
+        f.apply_passive_property_vfx(item, item, 0, 12);
+        f.unapply_item_properties(hero, item);
+        assert_eq!(f.item_properties(item), [(12, 1), (13, 2), (10, 3)]);
+    }
 }
