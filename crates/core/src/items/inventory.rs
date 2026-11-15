@@ -6,9 +6,9 @@
 use super::equipment::{EQUIP_NO, EQUIP_OK, EQUIP_UNUSABLE};
 use super::loot::COPPER;
 use super::{
-    BITM_BASE, DELIVER_NOW, EVENT_INVENTORY_ADDED, EVENT_INVENTORY_REMOVED, EVENT_UNEQUIP, ITEM_PROPERTIES, ItemData,
-    MATERIAL_RULES, MATERIAL_TYPES, NO_ALERT, NO_CAN_ADD, NO_EVENTS, NO_MERGE, NO_NEW_MARK, NO_WRAPPER_CHECK,
-    OPTION_BACKPACK, OPTION_EQUIPPED, TemplateItem,
+    ADD_ITEM_TO, BITM_BASE, DELIVER_NOW, EVENT_INVENTORY_ADDED, EVENT_INVENTORY_REMOVED, EVENT_UNEQUIP,
+    ITEM_PROPERTIES, ItemData, MATERIAL_RULES, MATERIAL_TYPES, NO_ALERT, NO_CAN_ADD, NO_EVENTS, NO_MERGE, NO_NEW_MARK,
+    NO_WRAPPER_CHECK, OPTION_BACKPACK, OPTION_EQUIPPED, TemplateItem,
 };
 use crate::interface::GameMode;
 use crate::math::Vec3;
@@ -1028,10 +1028,29 @@ impl Functions<'_> {
     /// is read). Else it leaves its holder (`take_item`) and goes to `to` (`add_item`), merged onto a stack where one
     /// takes it, INVENTORY_ADDED to `to` after (the ADDED event at the end of the add, 0x00762558). The global flags
     /// say how: 0x2 no events, 0x400 delivered at once, 0x10 and 0x100 no limit, 0x4 no alert (`inventory_flags`).
+    ///
+    /// `ItemLocation::MoveItemToSlot` (0x00762C40) itself adds three things to `MoveItemTo`, none of them a rule here:
+    /// - no item answers the default ItemMove (the jump at 0x00762C95), the first test below;
+    /// - the place in the destination is the destination's own (`FindLocationForOrInvalid` 0x00761340, CALL 0x00762CBD),
+    ///   which `add_item` asks for;
+    /// - after the move, the destination owner's item possessor (`GetItemPossessorById` 0x005D5C20) is called at its
+    ///   slot +0x10 with the move (0x00762CFD). That slot is the empty `ret 4` (0x00455850) in the base's table
+    ///   (0x00B1C258) and in the creature's (0x00B10334), the placeable's (0x00B1BF30) and the store's (0x00B24184), so
+    ///   nothing follows a move. The party's table (0x00B05DBC) was not read at that slot; no function of `CCParty`
+    ///   stands for it.
+    ///
+    /// The move itself runs with the flags' bit 3 ([`ADD_ITEM_TO`]) set (0x00762CA2, put back at 0x00762D1C), which no
+    /// rule ported reads.
     pub(crate) fn move_into(&mut self, item: u32, to: u32) -> bool {
         if self.item(item).is_none() {
             return false;
         }
+        self.with_flags(ADD_ITEM_TO, |f| f.move_item_to(item, to))
+    }
+
+    /// `ItemLocation::MoveItemTo` (0x00762990) into `to`'s inventory, as [`Self::move_into`] calls it (CALL 0x00762CCA)
+    /// with an item that exists: whether the move was done.
+    fn move_item_to(&mut self, item: u32, to: u32) -> bool {
         // A destination that is not an object ends the move at the default ItemMove, nothing removed (the jump at 0x00762A20).
         if to == OBJECT_INVALID || self.world.get(to).is_none() {
             return false;

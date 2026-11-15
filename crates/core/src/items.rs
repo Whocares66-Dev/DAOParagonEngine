@@ -118,8 +118,8 @@ pub(crate) const NO_EVENTS: u32 = 0x2;
 pub(crate) const NO_MERGE: u32 = 0x1;
 pub(crate) const NO_ALERT: u32 = 0x4;
 pub(crate) const NO_CAN_ADD: u32 = 0x10;
-/// Bit 3 of the global item flags, which `ItemLocation::AddItemTo` (0x00762B90) sets around its add (`g_inventoryFlags | 8`); no rule
-/// ported reads it.
+/// Bit 3 of the global item flags, which `ItemLocation::AddItemTo` (0x00762B90) sets around its add (`g_inventoryFlags | 8`) and
+/// `ItemLocation::MoveItemToSlot` (0x00762C40) around its move (0x00762CA2); no rule ported reads it.
 pub(crate) const ADD_ITEM_TO: u32 = 0x8;
 
 /// `ItemLocation::AddItemTo` (0x00762B90): the item placed in `to`'s inventory with the global item flags |= 8 around the add

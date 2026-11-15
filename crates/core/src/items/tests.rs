@@ -1862,6 +1862,77 @@ fn move_item_to_0x00762990_removes_the_whole_stack_then_adds_it_and_tells_both_h
     assert_eq!(added, [to]);
 }
 
+/// `MoveItemToSlot` (0x00762C40): no item (the JZ at 0x00762C95) answers the default ItemMove, a move not done, before the
+/// global item flags are read or written (0x00762C9B is past the jump): nothing goes into the chest and the caller's flags
+/// are as they were.
+#[test]
+fn move_item_to_slot_0x00762c40_no_item_is_a_move_not_done_with_the_flags_untouched() {
+    let mut w = World::default();
+    let (from, to, sword) = two_chests(&mut w, 5);
+    w.take_due_for_test();
+    w.inventory_flags = NO_CAN_ADD;
+    let mut f = Functions::new(&mut w);
+    assert!(!f.move_into(OBJECT_INVALID, to));
+    assert_eq!(f.world.inventory_flags, NO_CAN_ADD);
+    assert!(f.world.get(to).unwrap().inventory.is_empty());
+    assert_eq!(f.world.get(from).unwrap().inventory, [sword]);
+}
+
+/// `MoveItemToSlot` (0x00762C40): the item goes to the place the destination finds for it (`FindLocationForOrInvalid`
+/// 0x00761340, CALL 0x00762CBD) through `MoveItemTo` (CALL 0x00762CCA): out of the chest it was in and into a chest that
+/// already holds an item, beside it, the move answered done.
+#[test]
+fn move_item_to_slot_0x00762c40_moves_the_item_into_the_destinations_inventory() {
+    let mut w = World::default();
+    let (from, to, sword) = two_chests(&mut w, 5);
+    // Another base item than the sword's: the two cannot stack.
+    let other = made(&mut w, 3);
+    let mut f = Functions::new(&mut w);
+    assert!(f.move_into(other, to));
+    assert!(f.move_into(sword, to));
+    assert!(f.world.get(from).unwrap().inventory.is_empty());
+    let held = &f.world.get(to).unwrap().inventory;
+    assert_eq!(held.len(), 2);
+    assert!(held.contains(&sword) && held.contains(&other));
+    assert_eq!(f.item(sword).unwrap().owner, to);
+}
+
+/// `MoveItemToSlot` (0x00762C40) answers `MoveItemTo`'s own result (the copy at 0x00762D06 of the record 0x00762990
+/// filled): not done for a destination that is no object or one that refuses the item, the item left where it was; done
+/// for an item already in the destination, nothing moved.
+#[test]
+fn move_item_to_slot_0x00762c40_answers_the_result_of_move_item_to() {
+    let mut w = World::default();
+    let (from, to, sword) = two_chests(&mut w, 0);
+    let mut f = Functions::new(&mut w);
+    assert!(!f.move_into(sword, OBJECT_INVALID));
+    assert!(!f.move_into(sword, to));
+    assert_eq!(f.world.get(from).unwrap().inventory, [sword]);
+    assert_eq!(f.item(sword).unwrap().owner, from);
+    assert!(f.move_into(sword, from));
+    assert_eq!(f.world.get(from).unwrap().inventory, [sword]);
+    assert!(f.world.get(to).unwrap().inventory.is_empty());
+}
+
+/// `MoveItemToSlot` (0x00762C40): the global item flags are saved (0x00762CA0), or'd with 8 for the move (0x00762CA2) and
+/// put back (0x00762D1C). The caller's bits hold during the move (0x10 lets the sword into a chest with no room) and are
+/// exactly the caller's after, bit 3 not left set, whether the move was done or refused.
+#[test]
+fn move_item_to_slot_0x00762c40_puts_the_callers_flags_back_after_the_move() {
+    let mut w = World::default();
+    let (from, to, sword) = two_chests(&mut w, 0);
+    let mut f = Functions::new(&mut w);
+    assert_eq!(f.world.inventory_flags, 0);
+    assert!(!f.move_into(sword, to));
+    assert_eq!(f.world.inventory_flags, 0);
+    f.world.inventory_flags = NO_CAN_ADD;
+    assert!(f.move_into(sword, to));
+    assert_eq!(f.world.inventory_flags, NO_CAN_ADD);
+    assert_eq!(f.world.inventory_flags & ADD_ITEM_TO, 0);
+    assert_eq!(f.world.get(to).unwrap().inventory, [sword]);
+    assert!(f.world.get(from).unwrap().inventory.is_empty());
+}
+
 /// MakeAmmunition (0x006A0750) makes nothing under the global flag 0x200 (0x006A0795), the flag a weapon-set switch holds:
 /// the launcher's slot 2 stays empty.
 #[test]
