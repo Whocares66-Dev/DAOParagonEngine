@@ -4709,6 +4709,218 @@ mod get_local_player_tests {
     }
 }
 
+/// `ScriptCommand::SETLOCALPLAYER` (0x00657070): the object, the name and a player (an engine structure of type 5) popped,
+/// then the player written in the object's own variable table (the module's +0x260, an area's +0x394, a CCObject's +0x2E0)
+/// by `ForScript_SetLocalPlayer` (0x00703F50) with create 0: a declared name alone.
+#[cfg(test)]
+mod set_local_player_tests {
+    use super::PLAYER;
+    use crate::math::Vec3;
+    use crate::script_commands::{GET_LOCAL_PLAYER, SET_LOCAL_PLAYER};
+    use crate::test_support::{call, creature, world};
+    use crate::vm::value::Engine;
+    use crate::{Functions, Machine, OBJECT_INVALID, ObjectType, Op, Script, Value, World};
+    use std::sync::Arc;
+
+    /// A host whose objects' locals are declared by their templates (`Data::locals_declared_first`).
+    struct Declared;
+
+    impl crate::Data for Declared {
+        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+            None
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+        fn locals_declared_first(&self) -> bool {
+            true
+        }
+    }
+
+    fn player(id: u64) -> Value {
+        Value::Engine(Engine { kind: PLAYER, id })
+    }
+
+    fn name(n: &str) -> Value {
+        Value::String(Arc::from(n))
+    }
+
+    /// SetLocalPlayer run by the hero with the value, the name and the object pushed (the object on top) above an int 5,
+    /// over the `Declared` host where `declared`; the run's result and the stack it leaves.
+    fn set_local_player(
+        w: &mut World,
+        declared: bool,
+        object: Value,
+        name: Value,
+        value: Value,
+    ) -> (Result<(), crate::vm::machine::Error>, Vec<Value>) {
+        let ops = vec![
+            Op::Const(Value::Int(5)),
+            Op::Const(value),
+            Op::Const(name),
+            Op::Const(object),
+            Op::Action {
+                command: SET_LOCAL_PLAYER,
+                args: 3,
+            },
+            Op::Retn,
+        ];
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        machine.caller = w.hero();
+        let mut f = Functions::new(w);
+        if declared {
+            f.data = Some(&Declared);
+        }
+        let result = machine.run(&script, &mut f);
+        (result, machine.stack().to_vec())
+    }
+
+    fn declare(w: &mut World, o: u32, n: &str) {
+        w.get_mut(o).unwrap().locals.players.insert(n.to_owned(), player(0));
+    }
+
+    /// 0x006571A9: a creature's and a placeable's declared name (their slot 0x18's +0x2E0, 0x00657171) takes the player,
+    /// which GetLocalPlayer (0x00656EF0) reads back; a second set overwrites it.
+    #[test]
+    fn set_local_player_0x00657070_stores_the_player_under_a_declared_name() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        let hero = w.hero();
+        for o in [c, p] {
+            declare(&mut w, o, "P");
+            set_local_player(&mut w, true, Value::Object(o), name("P"), player(9))
+                .0
+                .unwrap();
+            assert_eq!(
+                call(&mut w, hero, GET_LOCAL_PLAYER, &[Value::Object(o), name("P")]),
+                [player(9)]
+            );
+            set_local_player(&mut w, true, Value::Object(o), name("P"), player(12))
+                .0
+                .unwrap();
+            assert_eq!(w.get(o).unwrap().locals.players.get("P"), Some(&player(12)), "{o:x}");
+        }
+    }
+
+    /// 0x00657146 and 0x00657157: an area (type byte 4, slot 8's +0x260) and the module (3, slot 0x1C's +0x394) are
+    /// written in their own tables.
+    #[test]
+    fn set_local_player_0x00657070_writes_an_areas_and_the_modules_own_table() {
+        let (mut w, area) = world();
+        let module = w.module();
+        declare(&mut w, area, "P");
+        declare(&mut w, module, "P");
+        set_local_player(&mut w, true, Value::Object(area), name("P"), player(3))
+            .0
+            .unwrap();
+        set_local_player(&mut w, true, Value::Object(module), name("P"), player(4))
+            .0
+            .unwrap();
+        assert_eq!(w.get(area).unwrap().locals.players.get("P"), Some(&player(3)));
+        assert_eq!(w.get(module).unwrap().locals.players.get("P"), Some(&player(4)));
+    }
+
+    /// Create 0 (`PUSH 0x0` at 0x0065719F): with the locals declared first, a name the player table does not hold is not
+    /// made, one declared as an int alone neither, and a declared one is overwritten.
+    #[test]
+    fn set_local_player_0x00657070_creates_no_variable() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        declare(&mut w, c, "KNOWN");
+        w.get_mut(c).unwrap().locals.ints.insert("INT".to_owned(), 1);
+        for n in ["NEW", "INT"] {
+            set_local_player(&mut w, true, Value::Object(c), name(n), player(9))
+                .0
+                .unwrap();
+            assert!(!w.get(c).unwrap().locals.players.contains_key(n), "{n}");
+        }
+        set_local_player(&mut w, true, Value::Object(c), name("KNOWN"), player(9))
+            .0
+            .unwrap();
+        assert_eq!(w.get(c).unwrap().locals.players.get("KNOWN"), Some(&player(9)));
+    }
+
+    /// `JZ` at 0x00657134 and 0x00657166: an id `GetGameObjectById` does not find, or the party, a world map or a pin,
+    /// whose slot 0x18 answers null, write nothing, a declared name too, and the script goes on.
+    #[test]
+    fn set_local_player_0x00657070_writes_nothing_with_no_table() {
+        let (mut w, _) = world();
+        for kind in [ObjectType::Party, ObjectType::Map, ObjectType::MapPatch] {
+            let o = w.add(kind, "x", "x", OBJECT_INVALID, Vec3::ZERO);
+            declare(&mut w, o, "P");
+            let (r, _) = set_local_player(&mut w, true, Value::Object(o), name("P"), player(9));
+            assert!(r.is_ok(), "{kind:?}");
+            assert_eq!(w.get(o).unwrap().locals.players.get("P"), Some(&player(0)), "{kind:?}");
+        }
+        for o in [0xDEAD, OBJECT_INVALID] {
+            let (r, _) = set_local_player(&mut w, false, Value::Object(o), name("P"), player(9));
+            assert!(r.is_ok(), "{o:x}");
+        }
+        assert!(w.get(0xDEAD).is_none());
+    }
+
+    /// The player table alone: an int, a string and an object kept under the same name are left as they were.
+    #[test]
+    fn set_local_player_0x00657070_writes_the_player_table_alone() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        declare(&mut w, c, "V");
+        let l = &mut w.get_mut(c).unwrap().locals;
+        l.ints.insert("V".to_owned(), 3);
+        l.strings.insert("V".to_owned(), "s".to_owned());
+        l.objects.insert("V".to_owned(), area);
+        set_local_player(&mut w, true, Value::Object(c), name("V"), player(9))
+            .0
+            .unwrap();
+        let l = &w.get(c).unwrap().locals;
+        assert_eq!(l.players.get("V"), Some(&player(9)));
+        assert_eq!(l.ints.get("V"), Some(&3));
+        assert_eq!(l.strings.get("V").map(String::as_str), Some("s"));
+        assert_eq!(l.objects.get("V"), Some(&area));
+    }
+
+    /// A failed pop of the object (0x006570BB), the name (0x006570E6) or the player (StackPopEngineStructure(5) at
+    /// 0x00657117, whose type test at 0x00A2F67F refuses another engine type or a plain value) fails the script (-639 at
+    /// 0x006570D5 and 0x00657100) before the lookup: an object not found fails the same, and nothing is written.
+    #[test]
+    fn set_local_player_0x00657070_fails_on_a_failed_pop() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        declare(&mut w, c, "P");
+        let other = Value::Engine(Engine {
+            kind: crate::effects::EFFECT,
+            id: 1,
+        });
+        let cases = [
+            (Value::Int(1), name("P"), player(9), "object"),
+            (Value::Object(c), Value::Int(1), player(9), "name"),
+            (Value::Object(c), name("P"), Value::Int(9), "an int for the player"),
+            (Value::Object(c), name("P"), other, "another engine type"),
+            (Value::Object(0xDEAD), name("P"), Value::Int(9), "no object, an int"),
+        ];
+        for (object, n, value, what) in cases {
+            assert!(set_local_player(&mut w, true, object, n, value).0.is_err(), "{what}");
+        }
+        assert_eq!(w.get(c).unwrap().locals.players.get("P"), Some(&player(0)));
+    }
+
+    /// 0x006571CC: the handler pushes nothing; the int under its three arguments is left as it was.
+    #[test]
+    fn set_local_player_0x00657070_pushes_nothing() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        declare(&mut w, c, "P");
+        let (r, stack) = set_local_player(&mut w, true, Value::Object(c), name("P"), player(9));
+        assert!(r.is_ok());
+        assert_eq!(stack, [Value::Int(5)]);
+    }
+}
+
 /// `ScriptCommand::GETLOCALRESOURCE` (0x00657980): the object's own variable table (the module's +0x260, an area's +0x394,
 /// a CCObject's +0x2E0) asked for a resource by name (`ForScript_GetLocalResource` 0x00703370); no table, or no object,
 /// the empty resource.
