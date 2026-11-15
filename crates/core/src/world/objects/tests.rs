@@ -1980,7 +1980,7 @@ fn creature_destructor_0x006bafe0_leaves_a_bag_that_is_no_longer_a_body_bag() {
 }
 
 /// SetTag and GetObjectByTag (objects.md): an empty tag and an area refused, "player" kept by
-/// the hero alone; the tag compared exactly, cut at 64; the latest tagged first.
+/// a creature of CharType 1 alone (the hero's); the tag compared exactly, cut at 64; the latest tagged first.
 #[test]
 fn tags_by_the_modules_index() {
     use crate::combat::tests::call;
@@ -2015,6 +2015,121 @@ fn tags_by_the_modules_index() {
     let long = "x".repeat(64);
     let c = world.add(ObjectType::Placeable, &format!("{long}a"), "c", area, Vec3::ZERO);
     assert_eq!(call(&mut world, a, 211, &[tag(&format!("{long}b")), I(0)]), [O(c)]);
+}
+
+/// SETTAG (0x006693E0) by a script: `SetTag(o, tag)`.
+fn set_tag(world: &mut World, o: u32, tag: &str) {
+    crate::combat::tests::call(world, o, SET_TAG, &[Value::Object(o), Value::String(Arc::from(tag))]);
+}
+
+/// GetObjectByTag(tag, nth) by a script.
+fn by_tag(world: &mut World, tag: &str, nth: i32) -> Value {
+    let caller = world.hero();
+    let out = crate::combat::tests::call(
+        world,
+        caller,
+        crate::vm::commands::GET_OBJECT_BY_TAG,
+        &[Value::String(Arc::from(tag)), Value::Int(nth)],
+    );
+    out[0].clone()
+}
+
+/// The wstring assignment at 0x006965C6: the tag is taken exactly as given, and the object is found by it and no longer by
+/// its old tag.
+#[test]
+fn set_tag_0x006693e0_sets_the_tag_as_given() {
+    let mut world = World::default();
+    let area = area_with(&mut world);
+    let a = world.add(ObjectType::Creature, "guard", "a", area, Vec3::ZERO);
+    set_tag(&mut world, a, "Watcher_2 b");
+    assert_eq!(world.get(a).unwrap().tag, "Watcher_2 b");
+    assert_eq!(by_tag(&mut world, "Watcher_2 b", 0), Value::Object(a));
+    assert_eq!(by_tag(&mut world, "guard", 0), Value::Object(OBJECT_INVALID));
+}
+
+/// 0x00600270 (at 0x006694D6) takes the object out of the module's tag index and 0x00602650 (at 0x0066950B) inserts it at
+/// its tag's lower bound: it comes first among its tag, given its own tag again or another that others already hold.
+#[test]
+fn set_tag_0x006693e0_puts_the_object_first_among_its_tag() {
+    let mut world = World::default();
+    let area = area_with(&mut world);
+    let a = world.add(ObjectType::Creature, "guard", "a", area, Vec3::ZERO);
+    let b = world.add(ObjectType::Creature, "guard", "b", area, Vec3::ZERO);
+    let c = world.add(ObjectType::Placeable, "chest", "c", area, Vec3::ZERO);
+    assert_eq!(by_tag(&mut world, "guard", 0), Value::Object(b));
+    set_tag(&mut world, a, "guard");
+    assert_eq!(by_tag(&mut world, "guard", 0), Value::Object(a));
+    assert_eq!(by_tag(&mut world, "guard", 1), Value::Object(b));
+    set_tag(&mut world, c, "guard");
+    assert_eq!(by_tag(&mut world, "guard", 0), Value::Object(c));
+    assert_eq!(by_tag(&mut world, "guard", 1), Value::Object(a));
+}
+
+/// `JBE` at 0x006694A1 on the string's length: an empty tag does nothing, the old tag kept and the index's order too.
+#[test]
+fn set_tag_0x006693e0_an_empty_tag_does_nothing() {
+    let mut world = World::default();
+    let area = area_with(&mut world);
+    let a = world.add(ObjectType::Creature, "guard", "a", area, Vec3::ZERO);
+    let b = world.add(ObjectType::Creature, "guard", "b", area, Vec3::ZERO);
+    set_tag(&mut world, a, "");
+    assert_eq!(world.get(a).unwrap().tag, "guard");
+    assert_eq!(by_tag(&mut world, "guard", 0), Value::Object(b));
+}
+
+/// 0x006694A5 (no game object) and 0x006694B6 (slot +0x18 null): an id naming nothing, an area, the module or the party is
+/// left as it was.
+#[test]
+fn set_tag_0x006693e0_leaves_what_is_not_an_object() {
+    let mut world = World::default();
+    let area = area_with(&mut world);
+    let (module, party) = (world.module(), world.party());
+    for o in [area, module, party] {
+        let before = world.get(o).map(|x| x.tag.clone());
+        assert!(before.is_some(), "{o}");
+        set_tag(&mut world, o, "elsewhere");
+        assert_eq!(world.get(o).map(|x| x.tag.clone()), before, "{o}");
+    }
+    set_tag(&mut world, 0xDEAD, "elsewhere");
+    assert_eq!(by_tag(&mut world, "elsewhere", 0), Value::Object(OBJECT_INVALID));
+}
+
+/// `CCObject::SetTag` (0x00696590): "player" is taken only by a creature whose CharType (+0x7D4) is 1 (0x006965B0 to
+/// 0x006965BD), whether or not it is the world's hero; the world's hero with another CharType, or a placeable, keeps its
+/// old tag, and is put back in the index all the same (0x0066950B runs either way), first among that tag.
+#[test]
+fn set_tag_0x006693e0_player_only_for_a_creature_of_char_type_1() {
+    use crate::world::CHAR_TYPE;
+    let mut world = World::default();
+    let area = area_with(&mut world);
+    let star = world.add(ObjectType::Creature, "star", "s", area, Vec3::ZERO);
+    world.get_mut(star).unwrap().state.insert(CHAR_TYPE, 1);
+    set_tag(&mut world, star, "player");
+    assert_eq!(world.get(star).unwrap().tag, "player");
+
+    let hero = world.hero();
+    set_tag(&mut world, hero, "hero");
+    world.get_mut(hero).unwrap().state.insert(CHAR_TYPE, 0);
+    set_tag(&mut world, hero, "player");
+    assert_eq!(world.get(hero).unwrap().tag, "hero");
+
+    let a = world.add(ObjectType::Placeable, "chest", "a", area, Vec3::ZERO);
+    let b = world.add(ObjectType::Placeable, "chest", "b", area, Vec3::ZERO);
+    world.get_mut(a).unwrap().state.insert(CHAR_TYPE, 1);
+    set_tag(&mut world, a, "player");
+    assert_eq!(world.get(a).unwrap().tag, "chest");
+    assert_eq!(by_tag(&mut world, "chest", 0), Value::Object(a));
+    assert_eq!(by_tag(&mut world, "chest", 1), Value::Object(b));
+}
+
+/// The compare at 0x004C0E10 is exact, case and all: "Player" is not "player", and any object takes it.
+#[test]
+fn set_tag_0x006693e0_other_tags_go_to_anything() {
+    let mut world = World::default();
+    let area = area_with(&mut world);
+    let a = world.add(ObjectType::Placeable, "chest", "a", area, Vec3::ZERO);
+    set_tag(&mut world, a, "Player");
+    assert_eq!(world.get(a).unwrap().tag, "Player");
 }
 
 /// GetArea, GetNameStrref and HasConversation look the object up with GetObjectById: an area

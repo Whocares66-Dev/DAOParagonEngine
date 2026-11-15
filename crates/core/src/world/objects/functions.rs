@@ -522,10 +522,12 @@ impl Functions<'_> {
             }
             SET_TAG => {
                 // SetTag (0x006693E0, objects.md): the object out of the module's tag index and
-                // back in with the tag as given (World::retag, which registers it again). An empty tag does nothing, so a
-                // tag cannot be cleared; nor does an area, the module or the party. The tag
-                // "player" is kept by the hero alone: any other object keeps its old tag, put
-                // back in the index all the same.
+                // back in with the tag as given (World::retag, which registers it again). An empty tag does nothing
+                // (the string's length tested at 0x0066949A), so a tag cannot be cleared; nor does an area, the module
+                // or the party. The tag "player" is taken only by a creature whose CharType is 1 (`CCObject::SetTag`
+                // 0x00696590: its slot 0x10's creature, `CMP byte [EDI+0x7D4], 1` at 0x006965B6, `World::is_hero`),
+                // not by the world's hero as such: any other object keeps its old tag, put back in the index all the
+                // same.
                 let o = m.pop_object()?;
                 let tag = m.pop_string()?;
                 let Some(x) = self.world.object(o) else {
@@ -534,7 +536,7 @@ impl Functions<'_> {
                 if tag.is_empty() {
                     return Ok(());
                 }
-                let tag = if &*tag == "player" && o != self.world.hero() {
+                let tag = if &*tag == "player" && !self.world.is_hero(o) {
                     x.tag.clone()
                 } else {
                     tag.to_string()
