@@ -8231,3 +8231,129 @@ fn command_use_object_0x0066f770_makes_a_new_command_each_call() {
     let o = w.get(c).unwrap();
     assert!(o.commands.is_empty() && o.current.is_none());
 }
+
+/// CommandEquipItem or CommandUnequipItem (`command`) run for `c` with the cells `cells` (the top first) and the call's
+/// argument count `args`: the script's result and the stack `ScriptCommand::CommandEquipOrUnequipItem` (0x0066F8B0) leaves.
+fn equip_or_unequip_run(
+    w: &mut World,
+    c: u32,
+    command: u16,
+    cells: &[Value],
+    args: u8,
+) -> (Result<(), String>, Vec<Value>) {
+    use crate::vm::machine::{Op, Script};
+    let mut ops: Vec<Op> = cells.iter().rev().cloned().map(Op::Const).collect();
+    ops.push(Op::Action { command, args });
+    ops.push(Op::Retn);
+    let script = std::sync::Arc::new(Script::assemble("test", ops));
+    let mut machine = Machine::default();
+    machine.caller = c;
+    let result = machine.run(&script, &mut Functions::new(w)).map_err(|e| e.to_string());
+    (result, machine.stack().to_vec())
+}
+
+/// CommandEquipOrUnequipItem (0x0066F8B0): the item object is popped first by both (`StackPopObject` at 0x0066F8E4);
+/// none there ends the handler with -0x27F (0x0066F8ED) and pushes nothing: the script fails.
+#[test]
+fn command_equip_or_unequip_item_0x0066f8b0_fails_the_script_without_an_object() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    assert!(equip_or_unequip_run(&mut w, c, COMMAND_EQUIP_ITEM, &[], 3).0.is_err());
+    assert!(equip_or_unequip_run(&mut w, c, COMMAND_UNEQUIP_ITEM, &[], 1).0.is_err());
+    assert!(
+        equip_or_unequip_run(&mut w, c, COMMAND_UNEQUIP_ITEM, &[I(4)], 1)
+            .0
+            .is_err()
+    );
+}
+
+/// CommandEquipOrUnequipItem (0x0066F8B0): object 0 is the id as popped (`SetObject(0, ..)` at 0x0066F966) for both, looked
+/// up nowhere, so an id of no object, OBJECT_INVALID too, is stored.
+#[test]
+fn command_equip_or_unequip_item_0x0066f8b0_stores_the_item_unchecked() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let item = w.add(ObjectType::Item, "i", "i", w.module(), Vec3::ZERO);
+    for target in [item, 0xdead, OBJECT_INVALID] {
+        let equip = call(&mut w, c, COMMAND_EQUIP_ITEM, &[O(target), I(1), I(0)]).remove(0);
+        let unequip = call(&mut w, c, COMMAND_UNEQUIP_ITEM, &[O(target)]).remove(0);
+        assert_eq!(command(&w, &equip).objects, [target], "{target}");
+        assert_eq!(command(&w, &unequip).objects, [target], "{target}");
+    }
+}
+
+/// CommandEquipOrUnequipItem (0x0066F8B0): CommandEquipItem (562, the `CMP 0x232` at 0x0066F96B) is type 0x1D, EquipItem
+/// (0x0066F9BC), its ints the slot and set as popped; GetCommandInt (0x0066EC70) reads them back as ints 0 and 1.
+#[test]
+fn command_equip_or_unequip_item_0x0066f8b0_equip_is_type_0x1d_with_the_slot_and_set() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let item = w.add(ObjectType::Item, "i", "i", w.module(), Vec3::ZERO);
+    assert_eq!(COMMAND_EQUIP_ITEM, 0x232);
+    assert_eq!(EQUIP_ITEM, 0x1D);
+    let v = call(&mut w, c, COMMAND_EQUIP_ITEM, &[O(item), I(5), I(2)]).remove(0);
+    assert_eq!(command(&w, &v).kind, EQUIP_ITEM);
+    let get = crate::vm::commands::GET_COMMAND_INT;
+    assert_eq!(call(&mut w, c, get, &[v.clone(), I(0)]), [I(5)]);
+    assert_eq!(call(&mut w, c, get, &[v, I(1)]), [I(2)]);
+}
+
+/// CommandEquipOrUnequipItem (0x0066F8B0): CommandUnequipItem, any number but 0x232 (`JNZ` at 0x0066F973), pops nothing
+/// after the object, so the cell beneath stays; type 0x1E, UnequipItem (0x0066F9C0), with no ints.
+#[test]
+fn command_equip_or_unequip_item_0x0066f8b0_unequip_pops_only_the_object() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let item = w.add(ObjectType::Item, "i", "i", w.module(), Vec3::ZERO);
+    assert_eq!(UNEQUIP_ITEM, 0x1E);
+    let (result, stack) = equip_or_unequip_run(&mut w, c, COMMAND_UNEQUIP_ITEM, &[O(item), I(5), I(2)], 1);
+    assert!(result.is_ok(), "{result:?}");
+    assert_eq!(&stack[..2], [I(2), I(5)], "{stack:?}");
+    assert_eq!(stack.len(), 3, "{stack:?}");
+    let got = command(&w, &stack[2]);
+    assert_eq!(got.kind, UNEQUIP_ITEM);
+    assert!(got.ints.is_empty() && got.to_saved().data.ints.is_empty());
+}
+
+/// CommandEquipOrUnequipItem (0x0066F8B0): the handler sets object 0 and, for an equip, ints 0 and 1 alone: no floats,
+/// flags, strings or vectors, and neither static.
+#[test]
+fn command_equip_or_unequip_item_0x0066f8b0_carries_nothing_else() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let item = w.add(ObjectType::Item, "i", "i", w.module(), Vec3::ZERO);
+    let equip = call(&mut w, c, COMMAND_EQUIP_ITEM, &[O(item), I(1), I(0)]).remove(0);
+    let unequip = call(&mut w, c, COMMAND_UNEQUIP_ITEM, &[O(item)]).remove(0);
+    for v in [equip, unequip] {
+        let got = command(&w, &v);
+        let saved = got.to_saved().data;
+        assert!(saved.floats.is_empty() && saved.flags.is_empty(), "{got:?}");
+        assert!(saved.strings.is_empty() && saved.vectors.is_empty(), "{got:?}");
+        assert!(got.location.is_none() && got.locations.is_empty(), "{got:?}");
+        assert!(!got.is_static && !got.player_issued, "{got:?}");
+    }
+}
+
+/// CommandEquipOrUnequipItem (0x0066F8B0): each call a new command (`CommandPool::New` at 0x0066F923) with its own sequence
+/// number, pushed as a command (`StackPushEngineStructure(2, ..)` at 0x0066F9D5) and queued on nothing.
+#[test]
+fn command_equip_or_unequip_item_0x0066f8b0_makes_a_new_command_each_call() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let item = w.add(ObjectType::Item, "i", "i", w.module(), Vec3::ZERO);
+    let (_, equip) = equip_or_unequip_run(&mut w, c, COMMAND_EQUIP_ITEM, &[O(item), I(1), I(0)], 3);
+    let (_, unequip) = equip_or_unequip_run(&mut w, c, COMMAND_UNEQUIP_ITEM, &[O(item)], 1);
+    for stack in [&equip, &unequip] {
+        assert!(
+            matches!(stack[..], [Value::Engine(Engine { kind: COMMAND, .. })]),
+            "{stack:?}"
+        );
+    }
+    let (a, b) = (command(&w, &equip[0]), command(&w, &unequip[0]));
+    let again = call(&mut w, c, COMMAND_EQUIP_ITEM, &[O(item), I(1), I(0)]).remove(0);
+    let again = command(&w, &again);
+    assert!(a.id != 0 && b.id != 0);
+    assert!(a.id != b.id && a.id != again.id && b.id != again.id);
+    let o = w.get(c).unwrap();
+    assert!(o.commands.is_empty() && o.current.is_none());
+}
