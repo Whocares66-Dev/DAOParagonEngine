@@ -66,11 +66,17 @@ const ADD_BY_TARGET: i32 = 3;
 /// A script's PlayAnimation's (sub-action 37, its byte +4 set where the command's flag 7 is not,
 /// which no script sets: 0x00744870, lib-agent-2-playanim.md) does not. The start handlers 0x00742950 (wait), 0x00745630,
 /// 0x00746F00, 0x007457C0 and 0x00742FD0 (the moves) each set the sub-action's byte +4 = 0 (DAOLib dev/script_commands/
-/// commands.md), so a wait and a move give way. A Sheathing gives way while its wait runs (`Object::sheathing_wait`,
-/// 0x007429F0), not once its draw or sheathe has begun. Any other kind is left running, as before ([I]: not read; an attack's
-/// swing is not interruptible, its approach is, DAOLib dev/TURN_BASED.md, which the world does not tell apart).
+/// commands.md), so a wait and a move give way. An ExecuteEffect gives way too: its start (`Commands::ExecuteEffectStart`
+/// 0x00742B70) adds sub-action 51 with byte +4 0 (`PUSH 0x0` at 0x00742BEB, `AddSubAction` 0x0073D4D0 storing it at +4),
+/// and its handler (`CSSubActionHandler::ExecuteEffect` 0x007AAC10) writes no byte +4; a 32 is queued static
+/// (`CCObject::QueueExecuteEffect` 0x00695F20), which a soft clear does not reach (0x0073C759) whatever its byte. A Sheathing
+/// gives way while its wait runs (`Object::sheathing_wait`, 0x007429F0), not once its draw or sheathe has begun (`PUSH 0x1` at
+/// 0x00742A99). Left: the other starts each add their first sub-action with byte +4 0 too (`TurnStart` 0x00742254,
+/// `AttackStart` 0x007431E3, `UseAbilityStart` 0x00744468), save `SwitchWeaponSetsStart`'s (`PUSH 0x1` at 0x007435ED); their
+/// handlers' later sub-actions, which a soft clear reads at the front once added, are not modelled here, so those commands
+/// are kept running as before.
 fn interruptible(c: &CommandData) -> bool {
-    matches!(c.kind, WAIT | MOVE_TO_LOCATION | MOVE_TO_OBJECT | MOVE_TO_POINTS)
+    matches!(c.kind, WAIT | MOVE_TO_LOCATION | MOVE_TO_OBJECT | MOVE_TO_POINTS | EXECUTE_EFFECT)
         // The idle twitch's PlayAnimation sets flag 7, which makes the sub-action's byte +4 0 (UpdateIdleTwitch 0x006AB6E0).
         || (c.kind == PLAY_ANIMATION && c.flag(PLAY_INTERRUPTIBLE_FLAG))
 }
@@ -1292,15 +1298,19 @@ mod commands_tests {
 
     /// `ClearCurrentCommand` with nothing under way does nothing (0x0073C73D); a soft clear (ClearAllCommands(object, FALSE),
     /// a4 0) ends a command under way only where its front sub-action gives way, its byte +4 0 (0x0073C77A, 0x0073C77F: a wait,
-    /// a move), or where it has none left (0x0073C76D, a finished command); a command whose step does not give way (an
-    /// ExecuteEffect's) keeps running.
+    /// a move, an ExecuteEffect's sub-action 51: `PUSH 0x0` at 0x00742BEB), or where it has none left (0x0073C76D, a finished
+    /// command); a command whose step does not give way (a script's PlayAnimation's, byte +4 set: 0x00744870) keeps running.
     #[test]
     fn clear_current_command_a_soft_clear_ends_only_a_step_that_gives_way() {
         let (mut w, area) = world();
         let idle = creature(&mut w, area, 0, Vec3::ZERO);
         call(&mut w, idle, CLEAR_CURRENT_COMMAND, &[O(idle)]);
         assert!(completions(&mut w, idle).is_empty());
-        for (kind, ends) in [(WAIT, true), (EXECUTE_EFFECT, false)] {
+        for (kind, ends) in [
+            (WAIT, true),
+            (EXECUTE_EFFECT, true),
+            (crate::commands::PLAY_ANIMATION, false),
+        ] {
             let (mut w, c) = busy(kind, false);
             call(&mut w, c, CLEAR_ALL_COMMANDS, &[O(c), I(0)]);
             assert_eq!(w.get(c).unwrap().current.is_none(), ends, "{kind}");
@@ -1328,13 +1338,14 @@ mod commands_tests {
     }
 
     /// `ClearCurrentCommand` (0x0073C730) with a4 1 (0x0073C776) ends a command that is not static whatever its step, an
-    /// ExecuteEffect's that does not give way included: `Commands::End` (0x0073C7A0) with -2, its COMMAND_COMPLETE CLEARED.
+    /// PlayAnimation's that does not give way included: `Commands::End` (0x0073C7A0) with -2, its COMMAND_COMPLETE CLEARED.
     #[test]
     fn clear_current_command_0x0073c730_with_a4_ends_any_plain_command_as_cleared() {
-        let (mut w, c) = busy(EXECUTE_EFFECT, false);
+        let play = crate::commands::PLAY_ANIMATION;
+        let (mut w, c) = busy(play, false);
         assert!(w.clear_current_command(c, true, false));
         assert!(w.get(c).unwrap().current.is_none());
-        assert_eq!(completions(&mut w, c), [(EXECUTE_EFFECT, CLEARED)]);
+        assert_eq!(completions(&mut w, c), [(play, CLEARED)]);
     }
 
     /// `ClearCurrentCommand` (0x0073C730): a static command under way (+0xC 1) is no candidate without a5 (0x0073C754 to the
@@ -1373,11 +1384,27 @@ mod commands_tests {
         assert_eq!(completions(&mut w, c), [(WAIT, CLEARED)]);
     }
 
-    /// `ClearCurrentCommand` (0x0073C730) with a4 0: a command whose front sub-action's byte +4 is set (an ExecuteEffect's) does
-    /// not give way (`JNZ` at 0x0073C77F): it stays under way and no COMMAND_COMPLETE is sent.
+    /// `ClearCurrentCommand` (0x0073C730) with a4 0: a command whose front sub-action's byte +4 is set (a script's
+    /// PlayAnimation's, `PlayAnimationStart` 0x00744870 passing GetFlag(7) == 0) does not give way (`JNZ` at 0x0073C77F): it
+    /// stays under way and no COMMAND_COMPLETE is sent.
     #[test]
     fn clear_current_command_0x0073c730_soft_keeps_a_step_that_does_not_give_way() {
+        let play = crate::commands::PLAY_ANIMATION;
+        let (mut w, c) = busy(play, false);
+        assert!(!w.clear_current_command(c, false, false));
+        assert!(w.get(c).unwrap().current.as_ref().is_some_and(|q| q.kind == play));
+        assert!(completions(&mut w, c).is_empty());
+    }
+
+    /// `Commands::ExecuteEffectStart` (0x00742B70) adds sub-action 51 with byte +4 0 (`PUSH 0x0` at 0x00742BEB): a 32 that
+    /// is not static gives way to a soft clear (0x0073C77F) and ends as cleared; a static one is no candidate (0x0073C759).
+    #[test]
+    fn execute_effect_start_0x00742b70_its_sub_action_gives_way_to_a_soft_clear() {
         let (mut w, c) = busy(EXECUTE_EFFECT, false);
+        assert!(w.clear_current_command(c, false, false));
+        assert!(w.get(c).unwrap().current.is_none());
+        assert_eq!(completions(&mut w, c), [(EXECUTE_EFFECT, CLEARED)]);
+        let (mut w, c) = busy(EXECUTE_EFFECT, true);
         assert!(!w.clear_current_command(c, false, false));
         assert!(
             w.get(c)
@@ -1406,12 +1433,13 @@ mod commands_tests {
     /// way running; it answers 1 for any object that exists, whatever it cleared (0x0065BE50), and 0 for none (0x0065BE3C).
     #[test]
     fn clear_all_commands_is_hard_only_for_1_and_answers_whether_the_object_exists() {
-        let (mut w, c) = busy(EXECUTE_EFFECT, false);
+        let play = crate::commands::PLAY_ANIMATION;
+        let (mut w, c) = busy(play, false);
         assert_eq!(call(&mut w, c, CLEAR_ALL_COMMANDS, &[O(c), I(2)]), [I(1)]);
         assert!(w.get(c).unwrap().current.is_some());
         assert_eq!(call(&mut w, c, CLEAR_ALL_COMMANDS, &[O(c), I(1)]), [I(1)]);
         assert!(w.get(c).unwrap().current.is_none());
-        assert_eq!(completions(&mut w, c), [(EXECUTE_EFFECT, CLEARED)]);
+        assert_eq!(completions(&mut w, c), [(play, CLEARED)]);
         assert_eq!(
             call(&mut w, c, CLEAR_ALL_COMMANDS, &[O(c), I(1)]),
             [I(1)],
