@@ -8363,6 +8363,174 @@ fn a_saved_items_heraldry_byte_is_restored_where_the_save_has_it() {
     assert_eq!(f.world.get(id).unwrap().item.as_ref().unwrap().heraldry, 3);
 }
 
+/// `CCItem::LoadFromStruct` (0x00758340) passes the saved ItemAbilityID (0x3F3) to SetItemAbilityId as it is
+/// (0x00758489-0x00758491): 0 and a negative one replace the template's ability as a positive one does.
+#[test]
+fn load_from_struct_0x00758340_takes_the_saved_ability_as_it_is() {
+    let mut data = Tables::new();
+    data.items.insert(
+        "ring".into(),
+        ItemTemplate {
+            ability: 300,
+            ..ItemTemplate::default()
+        },
+    );
+    let (mut w, c) = rigged(&data);
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    for ability in [7, 0, -1] {
+        let saved = SavedItem {
+            resref: "ring".into(),
+            stack: 1,
+            ability,
+            ..SavedItem::default()
+        };
+        let id = restore_item(&mut f, c, &saved, Holding::Pack).unwrap();
+        assert_eq!(f.world.get(id).unwrap().item.as_ref().unwrap().ability, ability);
+    }
+}
+
+/// 0x00758340: the shown on-hit visual (0x3F69) and its power (0x3F6A) are read only where the save has them
+/// (0x007585E9-0x00758651); a save without them leaves what the template load gave.
+#[test]
+fn load_from_struct_0x00758340_leaves_the_shown_visual_where_the_save_lacks_it() {
+    let mut data = Tables::new();
+    let template = ItemTemplate {
+        properties: vec![(1002, 2)],
+        ..ItemTemplate::default()
+    };
+    data.items.insert("ring".into(), template.clone());
+    let (mut w, c) = rigged(&data);
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    let saved = SavedItem {
+        resref: "ring".into(),
+        stack: 1,
+        ..SavedItem::default()
+    };
+    let id = restore_item(&mut f, c, &saved, Holding::Pack).unwrap();
+    let i = f.world.get(id).unwrap().item.as_ref().unwrap();
+    let made = ItemData::of(&template);
+    assert_eq!(
+        (i.property_vfx.current, i.property_vfx.power),
+        (made.property_vfx.current, made.property_vfx.power)
+    );
+}
+
+/// 0x00758340: the saved rune list (0x3FB) grows the item's slots to its length, new slots -1 (0x00758877-0x00758880), and
+/// each named entry makes its rune from its template into its slot (0x007588E8, 0x0075892C); an empty entry leaves its
+/// slot empty.
+#[test]
+fn load_from_struct_0x00758340_makes_each_saved_rune_into_its_slot() {
+    let mut data = Tables::new();
+    data.items.insert("ring".into(), ItemTemplate::default());
+    data.items.insert(
+        "gem".into(),
+        ItemTemplate {
+            tag: "gem".into(),
+            ..ItemTemplate::default()
+        },
+    );
+    let (mut w, c) = rigged(&data);
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    let saved = SavedItem {
+        resref: "ring".into(),
+        stack: 1,
+        subitems: vec![String::new(), "gem".into()],
+        ..SavedItem::default()
+    };
+    let id = restore_item(&mut f, c, &saved, Holding::Pack).unwrap();
+    let runes = f.item(id).unwrap().runes.clone();
+    assert_eq!(runes.len(), 2);
+    assert_eq!(runes[0], OBJECT_INVALID);
+    assert_eq!(f.world.get(runes[1]).unwrap().resref, "gem");
+}
+
+/// 0x00758340 sets the saved MaterialType (0x3F66, SetItemMaterialType at 0x00758778, which sizes the rune slots) before it
+/// reads the runes (0x0075880C): a saved material with no slots does not take away the runes the list then puts in.
+#[test]
+fn load_from_struct_0x00758340_sizes_the_slots_by_the_material_before_the_runes() {
+    let mut data = Tables::new();
+    data.ints.insert((BITM_BASE, "runecount".into(), 2), 0);
+    data.ints.insert((MATERIAL_RULES, "runecount".into(), 2), 2);
+    let mut locals = crate::world::Locals::default();
+    locals.ints.insert(crate::runes::RUNE_ENABLED.into(), 1);
+    data.items.insert(
+        "blade".into(),
+        ItemTemplate {
+            base_item: 2,
+            material: 60,
+            locals,
+            ..ItemTemplate::default()
+        },
+    );
+    data.items.insert("gem".into(), ItemTemplate::default());
+    let (mut w, c) = rigged(&data);
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    let saved = |material, subitems: Vec<String>| SavedItem {
+        resref: "blade".into(),
+        stack: 1,
+        material,
+        subitems,
+        ..SavedItem::default()
+    };
+    // Material type 60 (Material 2): two slots; one rune named fills the first.
+    let id = restore_item(&mut f, c, &saved(60, vec!["gem".into()]), Holding::Pack).unwrap();
+    let runes = f.item(id).unwrap().runes.clone();
+    assert_eq!((runes.len(), runes[1]), (2, OBJECT_INVALID));
+    assert_ne!(runes[0], OBJECT_INVALID);
+    // Material type 82 (Material 0): no slots, then the list's two entries grow them back.
+    let id = restore_item(&mut f, c, &saved(82, vec![String::new(), "gem".into()]), Holding::Pack).unwrap();
+    let runes = f.item(id).unwrap().runes.clone();
+    assert_eq!((runes.len(), runes[0]), (2, OBJECT_INVALID));
+    assert_ne!(runes[1], OBJECT_INVALID);
+}
+
+/// 0x00758340 takes droppable (0x3F60), stealable (0x3F67), damaged (0x3F61), irremovable (0x3F64), indestructible (0x3F65)
+/// and plot (0x3F68) from the save, each as true or false, over the template's.
+#[test]
+fn load_from_struct_0x00758340_takes_the_saved_flags() {
+    let mut data = Tables::new();
+    data.items.insert(
+        "ring".into(),
+        ItemTemplate {
+            plot: true,
+            damaged: true,
+            ..ItemTemplate::default()
+        },
+    );
+    let (mut w, c) = rigged(&data);
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    let flags = |f: &mut Functions<'_>, on: bool| {
+        let saved = SavedItem {
+            resref: "ring".into(),
+            stack: 1,
+            droppable: on,
+            stealable: on,
+            damaged: on,
+            irremovable: on,
+            indestructible: on,
+            plot: on,
+            ..SavedItem::default()
+        };
+        let id = restore_item(f, c, &saved, Holding::Pack).unwrap();
+        let i = f.world.get(id).unwrap().item.as_ref().unwrap();
+        [
+            i.droppable,
+            i.stealable,
+            i.damaged,
+            i.irremovable,
+            i.indestructible,
+            i.plot,
+        ]
+    };
+    assert_eq!(flags(&mut f, true), [true; 6]);
+    assert_eq!(flags(&mut f, false), [false; 6]);
+}
+
 /// bitm_base (table 6) holding the given (row, column, value) cells, nothing else.
 fn inventory_sizes(cells: &[(i32, &str, i32)]) -> Tables {
     let mut data = Tables::new();

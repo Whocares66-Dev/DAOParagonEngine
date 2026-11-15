@@ -117,9 +117,9 @@ pub fn restore_item(f: &mut Functions<'_>, owner: u32, saved: &SavedItem, holdin
     if saved.material != 0 {
         data.material = saved.material;
     }
-    if saved.ability > 0 {
-        data.ability = saved.ability;
-    }
+    // ItemAbilityID (0x3F3) goes through SetItemAbilityId as it is, 0 and a negative one too (0x00758489-0x00758491): the
+    // writer 0x00754020 writes the field for every item (0x007540FA), so every save has it.
+    data.ability = saved.ability;
     data.value = saved.value;
     // The loader reads BaseCost over the template's only where the save has the field (`CCItem::LoadFromStruct` 0x00758340,
     // the read at 0x007586B0), even when its value is 0.
