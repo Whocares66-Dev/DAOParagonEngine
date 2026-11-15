@@ -4679,6 +4679,79 @@ fn the_conversation_globals_are_the_last_actions() {
     assert_eq!(call(&mut world, c, 443, &[]), [I(7)]);
 }
 
+/// `GETCONVERSATIONENTRYPARAMETER` (0x0065DBD0) pushes the client app's +0x210 as it holds it (0x0065DBD5): 0 before any
+/// conversation action or condition has run, then the last one's ScriptParameter, a negative one as it is.
+#[test]
+fn get_conversation_entry_parameter_0x0065dbd0_pushes_the_last_parameter_set() {
+    use crate::combat::tests::call;
+    use crate::vm::commands::GET_CONVERSATION_ENTRY_PARAMETER;
+    let mut world = World::default();
+    let area = area_with(&mut world);
+    let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+    assert_eq!(
+        call(&mut world, c, GET_CONVERSATION_ENTRY_PARAMETER, &[]),
+        [Value::Int(0)]
+    );
+    for parameter in [3, -2] {
+        world.conversation_globals.parameter = parameter;
+        assert_eq!(
+            call(&mut world, c, GET_CONVERSATION_ENTRY_PARAMETER, &[]),
+            [Value::Int(parameter)]
+        );
+    }
+}
+
+/// `GETCONVERSATIONENTRYPARAMETER` (0x0065DBD0) only reads the global: asked again, and with the conversation over, it
+/// answers the same, the value neither cleared nor restored.
+#[test]
+fn get_conversation_entry_parameter_0x0065dbd0_leaves_the_parameter_as_it_is() {
+    use crate::combat::tests::call;
+    use crate::vm::commands::GET_CONVERSATION_ENTRY_PARAMETER;
+    let mut world = World::default();
+    let area = area_with(&mut world);
+    let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+    world.switch_mode(GameMode::Dialog, true);
+    world.conversation_globals.parameter = 5;
+    assert_eq!(
+        call(&mut world, c, GET_CONVERSATION_ENTRY_PARAMETER, &[]),
+        [Value::Int(5)]
+    );
+    world.leave_dialogue();
+    assert_eq!(
+        call(&mut world, c, GET_CONVERSATION_ENTRY_PARAMETER, &[]),
+        [Value::Int(5)]
+    );
+    assert_eq!(world.conversation_globals.parameter, 5);
+}
+
+/// `GETCONVERSATIONENTRYPARAMETER` (0x0065DBD0) pops nothing (no StackPop in it): what lay on the stack stays under the
+/// one int pushed, and the caller, an object or none, does not change the answer.
+#[test]
+fn get_conversation_entry_parameter_0x0065dbd0_pops_nothing_whatever_the_caller() {
+    use crate::vm::commands::GET_CONVERSATION_ENTRY_PARAMETER;
+    let mut world = World::default();
+    let area = area_with(&mut world);
+    let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+    world.conversation_globals.parameter = 9;
+    let script = std::sync::Arc::new(Script::assemble(
+        "test",
+        vec![
+            Op::Const(Value::Int(1)),
+            Op::Action {
+                command: GET_CONVERSATION_ENTRY_PARAMETER,
+                args: 0,
+            },
+            Op::Retn,
+        ],
+    ));
+    for caller in [c, OBJECT_INVALID] {
+        let mut machine = Machine::default();
+        machine.caller = caller;
+        machine.run(&script, &mut Functions::new(&mut world)).unwrap();
+        assert_eq!(machine.stack(), [Value::Int(1), Value::Int(9)]);
+    }
+}
+
 /// Dialogue mode deactivates the creatures that were hostile when they were grouped, and activates what it listed on leaving
 /// (`DeactivateHostiles` 0x0068F6B0, `ReactivateHostiles` 0x0068F7A0), whether or not one died meanwhile: the test is the
 /// cached IsHostile `OnGroupChanged` (0x006B8250) wrote, so a hostility set in the matrix after the grouping changes
