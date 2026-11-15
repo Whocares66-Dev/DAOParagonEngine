@@ -106,7 +106,8 @@ pub(crate) struct MoveMarkers(paragon_core::move_marker::AreaSlots);
 /// +0x234; core's `World::take_area_entries_released`, at every enter, a cut following a cut too), the update then
 /// reserving again for whoever still has a move target.
 pub(crate) fn update_move_markers(mut world: ResMut<ScriptWorld>, mut markers: ResMut<MoveMarkers>) {
-    if world.0.take_area_entries_released() {
+    // The take is the host's own bookkeeping, not a change of the world's (`redraw_changed` and `redraw_worn` wait on one).
+    if world.bypass_change_detection().0.take_area_entries_released() {
         markers.0.remove_members_area_entries(&world.0);
     }
     for id in world.0.ids() {

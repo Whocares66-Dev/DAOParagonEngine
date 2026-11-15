@@ -696,6 +696,20 @@ mod tests {
         assert!(!tree(GameMode::Explore).screen_open("conversation"));
     }
 
+    /// `GameModeCutscene::Enter` (0x00692980) calls the GUI's slot 0x88 (0x00692BE7), `ShowScene(4)` (0x00610860): the
+    /// conversation scene, down in explore, is up once the cut's mode is entered.
+    #[test]
+    fn enter_0x00692980_shows_the_conversation_scene() {
+        let tree = |mode| Tree {
+            front_end: 2,
+            game_mode: mode,
+            hud: crate::views::hud_on_mode(mode, false, false, 0),
+            ..Tree::default()
+        };
+        assert!(!tree(GameMode::Explore).screen_open("conversation"));
+        assert!(tree(GameMode::Cutscene).screen_open("conversation"));
+    }
+
     #[test]
     fn the_twelve_panels_keep_the_hud() {
         let mut t = Tree::default();

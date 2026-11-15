@@ -3995,6 +3995,21 @@ mod tests {
         fade
     }
 
+    /// `GameModeCutscene::Enter` (0x00692980) calls `ShowRoofsForScene(false)` (the CALL at 0x006929F4): as the cut's mode
+    /// begins under a fade halfway down, the roofs are shown at once with no fade left to step, and the value the fade had
+    /// is the one given back as the scene ends.
+    #[test]
+    fn enter_0x00692980_shows_the_roofs_at_once_and_keeps_the_value_for_the_leave() {
+        let mut fade = halfway_down();
+        let kept = fade.value;
+        fade.update(true, true, false, 0.0);
+        assert_eq!(fade.value, 1.0);
+        fade.step(0.25);
+        assert_eq!(fade.value, 1.0, "no fade runs on");
+        fade.show_roofs_for_scene(true);
+        assert_eq!(fade.value, kept);
+    }
+
     /// `ShowRoofsForScene(false)` (0x00640415-0x0064044A): the value is kept and the roofs are shown at once.
     #[test]
     fn show_roofs_for_scene_shows_the_roofs_at_once_as_a_scene_begins() {

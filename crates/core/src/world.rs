@@ -3453,13 +3453,13 @@ impl World {
         if mode == GameMode::Dialog {
             self.deactivate_hostiles();
         }
-        // Dialogue's enter and the cutscene's (`GameModeCutscene::Enter` 0x00692980, step 9) have the area's type 2 effects'
-        // visuals stopped (`ClearType2EffectVisualsInArea` 0x007F2FF0).
-        // Both enters let the party's members' area slots go (`RemoveMembersAreaEntries` 0x006300B0; the cutscene's at
-        // 0x00692BFA, step 8), each time the mode is entered.
+        // Dialogue's enter and the cutscene's let the party's members' area slots go (`RemoveMembersAreaEntries` 0x006300B0:
+        // the CALLs at 0x0068FECB and 0x00692BFA), each time the mode is entered.
         if matches!(mode, GameMode::Dialog | GameMode::Cutscene) {
             self.area_entries_released = true;
         }
+        // Then both have the area's type 2 effects' visuals stopped (`ClearType2EffectVisualsInArea` 0x007F2FF0: the CALLs at
+        // 0x0068FED0 and 0x00692BFF).
         if matches!(mode, GameMode::Dialog | GameMode::Cutscene)
             && let Some(area) = crate::party::selection::current_area(self)
         {
