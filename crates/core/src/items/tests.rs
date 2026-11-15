@@ -5367,6 +5367,97 @@ fn get_weapon_base_damage_0x006a86f0_a_base_item_without_the_cell_answers_0() {
     assert_eq!(hand_base_damage(&mut w, &data, c, 1), [I(0)]);
 }
 
+/// The test tables with bitm_base's ArmourPenetration of the longsword (base 2) and of the kite shield (base 6) set as
+/// given; `None` leaves that base item without the cell.
+fn piercing(sword: Option<f32>, shield: Option<f32>) -> Tables {
+    let mut data = Tables::new();
+    for (base, penetration) in [(2, sword), (6, shield)] {
+        let key = (BITM_BASE, "armourpenetration".to_string(), base);
+        match penetration {
+            Some(v) => _ = data.floats.insert(key, v),
+            None => _ = data.floats.remove(&key),
+        }
+    }
+    data
+}
+
+/// GetWeaponArmorPenetration (`ScriptCommand::GetWeaponCombatStat` 0x0066A3B0 over
+/// `CCCreature::GetHandWeaponArmourPenetration` 0x006A87E0) of a hand, against `target`.
+fn armour_penetration(w: &mut World, data: &Tables, c: u32, target: u32, hand: i32) -> Vec<Value> {
+    call(w, data, c, GET_WEAPON_ARMOR_PENETRATION, &[O(c), O(target), I(hand)])
+}
+
+/// `CCCreature::GetHandWeaponArmourPenetration` (0x006A87E0): hand 1 (CMP at 0x006A87F8) answers the main hand's weapon,
+/// equipment slot 0 (`GetHandItems` 0x006A2B4E), not the off hand's.
+#[test]
+fn get_hand_weapon_armour_penetration_0x006a87e0_hand_1_answers_the_main_hands_weapon() {
+    let data = piercing(Some(1.5), Some(0.25));
+    let (mut w, c, _) = sword_and_shield(&data);
+    assert_eq!(armour_penetration(&mut w, &data, c, c, 1), [F(1.5)]);
+}
+
+/// `CCCreature::GetHandWeaponArmourPenetration` (0x006A87E0): any hand but 1 (`JNZ` at 0x006A87FD) answers the off hand's
+/// weapon, equipment slot 1 (0x006A2B65), never the main hand's.
+#[test]
+fn get_hand_weapon_armour_penetration_0x006a87e0_any_other_hand_answers_the_off_hands_weapon() {
+    let data = piercing(Some(1.5), Some(0.25));
+    let (mut w, c, _) = sword_and_shield(&data);
+    for hand in [0, 2, -1, 100] {
+        assert_eq!(armour_penetration(&mut w, &data, c, c, hand), [F(0.25)], "hand {hand}");
+    }
+}
+
+/// `CCCreature::GetHandWeaponArmourPenetration` (0x006A87E0): the answer is bitm_base's ArmourPenetration (table 6, hash
+/// 0x16731BCD) at the weapon's base item as the table holds it (0x006A881A-0x006A8849); a new material, which changes the
+/// item's stats, leaves it as it was.
+#[test]
+fn get_hand_weapon_armour_penetration_0x006a87e0_answers_the_base_items_cell_as_is() {
+    let data = piercing(Some(2.75), None);
+    let (mut w, c, sword) = with_sword(&data);
+    equip_into(&mut w, &data, c, sword, SLOT_MAIN, -1);
+    assert_eq!(armour_penetration(&mut w, &data, c, c, 1), [F(2.75)]);
+    call(&mut w, &data, c, SET_ITEM_MATERIAL_TYPE, &[O(sword), I(2)]);
+    assert_eq!(armour_penetration(&mut w, &data, c, c, 1), [F(2.75)]);
+}
+
+/// `CCCreature::GetHandWeaponArmourPenetration` (0x006A87E0): an empty hand has no item (`TEST EAX, EAX` at 0x006A8816) and
+/// answers the 0.0 the function starts with (FLDZ at 0x006A87E3), for hand 1 and the others alike.
+#[test]
+fn get_hand_weapon_armour_penetration_0x006a87e0_an_empty_hand_answers_0() {
+    let data = piercing(Some(1.5), Some(0.25));
+    let (mut w, c, _) = with_sword(&data);
+    for hand in [1, 0, 2, -1] {
+        assert_eq!(armour_penetration(&mut w, &data, c, c, hand), [F(0.0)], "hand {hand}");
+    }
+}
+
+/// `CCCreature::GetHandWeaponArmourPenetration` (0x006A87E0): the output is 0.0 before `GetFloat` (0x006A8821-0x006A8829), so
+/// a weapon whose base item has no ArmourPenetration cell answers 0.0: the shield in the off hand, the sword once its cell
+/// is gone.
+#[test]
+fn get_hand_weapon_armour_penetration_0x006a87e0_a_base_item_without_the_cell_answers_0() {
+    let data = piercing(Some(1.5), None);
+    let (mut w, c, _) = sword_and_shield(&data);
+    assert_eq!(armour_penetration(&mut w, &data, c, c, 0), [F(0.0)]);
+    assert_eq!(armour_penetration(&mut w, &data, c, c, 1), [F(1.5)]);
+    let data = piercing(None, None);
+    let (mut w, c, _) = sword_and_shield(&data);
+    assert_eq!(armour_penetration(&mut w, &data, c, c, 1), [F(0.0)]);
+}
+
+/// `CCCreature::GetHandWeaponArmourPenetration` (0x006A87E0) never reads its target: the attacker itself and another
+/// creature as the target answer the same, for each hand.
+#[test]
+fn get_hand_weapon_armour_penetration_0x006a87e0_the_target_does_not_matter() {
+    let data = piercing(Some(1.5), Some(0.25));
+    let (mut w, c, _) = sword_and_shield(&data);
+    let other = creature(&mut w);
+    for (hand, want) in [(1, 1.5), (0, 0.25)] {
+        assert_eq!(armour_penetration(&mut w, &data, c, c, hand), [F(want)]);
+        assert_eq!(armour_penetration(&mut w, &data, c, other, hand), [F(want)]);
+    }
+}
+
 /// One of `template`, tagged `tag`, into `c`'s backpack (CreateItemOnObject).
 fn tagged(w: &mut World, data: &Tables, c: u32, template: &str, tag: &str) -> u32 {
     let v = call(
