@@ -1011,6 +1011,111 @@ mod tests {
         assert!(!stack.contains(&Value::String(Arc::from("Ostagar"))), "{stack:?}");
     }
 
+    /// A script that pushes the int 7, then `cell`, then calls GetAppearanceType, run on `world`: whether the run ended
+    /// without an error, and the stack it leaves.
+    fn appearance_type_of(world: &mut crate::world::World, cell: Value) -> (bool, Vec<Value>) {
+        use crate::vm::machine::{Op, Script};
+        let script = Arc::new(Script::assemble(
+            "test",
+            vec![
+                Op::Const(Value::Int(7)),
+                Op::Const(cell),
+                Op::Action {
+                    command: GET_APPEARANCE_TYPE,
+                    args: 1,
+                },
+                Op::Retn,
+            ],
+        ));
+        let mut machine = Machine::default();
+        let run = machine.run(&script, &mut Functions::new(world)).is_ok();
+        (run, machine.stack().to_vec())
+    }
+
+    /// GetAppearanceType's answer for a new object of `kind` whose appearance row is `appearance`.
+    fn appearance_type(kind: ObjectType, appearance: i32) -> Value {
+        let mut world = crate::world::World::default();
+        let area = world.module();
+        let o = world.add(kind, "o", "o", area, Vec3::ZERO);
+        world.get_mut(o).unwrap().appearance = appearance;
+        let (run, stack) = appearance_type_of(&mut world, Value::Object(o));
+        assert!(run, "{kind:?}");
+        assert_eq!(stack.len(), 2, "{kind:?}: {stack:?}");
+        stack[1].clone()
+    }
+
+    /// GetAppearanceType 0x0065D6D0 pops one object (0x0065D6E0) and pushes one int (0x0065D74B): the cell beneath stays.
+    #[test]
+    fn get_appearance_type_0x0065d6d0_pops_one_object_and_pushes_one_int() {
+        assert_eq!(arity(GET_APPEARANCE_TYPE), Some(1));
+        let mut world = crate::world::World::default();
+        let area = world.module();
+        let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        world.get_mut(c).unwrap().appearance = 3;
+        let (run, stack) = appearance_type_of(&mut world, Value::Object(c));
+        assert!(run);
+        assert_eq!(stack, [Value::Int(7), Value::Int(3)]);
+    }
+
+    /// 0x0065D740: a creature's appearance row, read as 16 bits zero-extended (MOVZX of +0x58).
+    #[test]
+    fn get_appearance_type_0x0065d6d0_answers_a_creatures_row_in_sixteen_bits() {
+        assert_eq!(appearance_type(ObjectType::Creature, 0), Value::Int(0));
+        assert_eq!(appearance_type(ObjectType::Creature, 12), Value::Int(12));
+        assert_eq!(appearance_type(ObjectType::Creature, 0x8000), Value::Int(0x8000));
+        assert_eq!(appearance_type(ObjectType::Creature, 0xFFFF), Value::Int(0xFFFF));
+        assert_eq!(appearance_type(ObjectType::Creature, 0x1_0005), Value::Int(5));
+    }
+
+    /// 0x0065D722: a placeable's placeable_types row, read as 16 bits zero-extended (MOVZX of +0x4F0).
+    #[test]
+    fn get_appearance_type_0x0065d6d0_answers_a_placeables_row_in_sixteen_bits() {
+        assert_eq!(appearance_type(ObjectType::Placeable, 40), Value::Int(40));
+        assert_eq!(appearance_type(ObjectType::Placeable, 0xFFFF), Value::Int(0xFFFF));
+        assert_eq!(appearance_type(ObjectType::Placeable, 0x2_0007), Value::Int(7));
+    }
+
+    /// 0x0065D715: only a creature or a placeable writes the answer, which starts at -1 (0x0065D6DD): any other kind
+    /// answers -1 whatever row it holds.
+    #[test]
+    fn get_appearance_type_0x0065d6d0_answers_minus_one_for_any_other_kind() {
+        for kind in [
+            ObjectType::Item,
+            ObjectType::Waypoint,
+            ObjectType::Trigger,
+            ObjectType::Sound,
+        ] {
+            assert_eq!(appearance_type(kind, 12), Value::Int(-1), "{kind:?}");
+        }
+        let mut world = crate::world::World::default();
+        let module = world.module();
+        let (run, stack) = appearance_type_of(&mut world, Value::Object(module));
+        assert!(run);
+        assert_eq!(stack, [Value::Int(7), Value::Int(-1)]);
+    }
+
+    /// 0x0065D707: an id that is no object (OBJECT_INVALID, or one never made) pushes the starting -1, and succeeds.
+    #[test]
+    fn get_appearance_type_0x0065d6d0_answers_minus_one_for_an_id_that_is_no_object() {
+        let mut world = crate::world::World::default();
+        for id in [OBJECT_INVALID, 0x7FFF_FFF0] {
+            let (run, stack) = appearance_type_of(&mut world, Value::Object(id));
+            assert!(run, "{id:#x}");
+            assert_eq!(stack, [Value::Int(7), Value::Int(-1)], "{id:#x}");
+        }
+    }
+
+    /// 0x0065D6E7: a top cell that is no object fails StackPopObject and the command (0xFFFFFD81), with no int pushed.
+    #[test]
+    fn get_appearance_type_0x0065d6d0_fails_without_a_push_where_the_cell_is_no_object() {
+        let mut world = crate::world::World::default();
+        for cell in [Value::Int(3), Value::String(Arc::from("c"))] {
+            let (run, stack) = appearance_type_of(&mut world, cell.clone());
+            assert!(!run, "{cell:?}");
+            assert!(!stack.contains(&Value::Int(-1)), "{cell:?}: {stack:?}");
+        }
+    }
+
     /// A world holding a creature and a placeable, each with a gore of 0.25, and a script that pushes the int 7, then the
     /// cells `args(creature, placeable)` gives (the last pushed is the first popped), then calls SetCreatureGoreLevel:
     /// whether the run ended without an error, the stack it leaves, and the creature's and the placeable's gore after.
