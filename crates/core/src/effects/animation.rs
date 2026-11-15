@@ -1339,6 +1339,15 @@ mod tests {
         assert!(is_not_deathblowing(&world, queued));
     }
 
+    /// An empty list's type is 0 (`GetCurrentCommandType` 0x0073C600, `XOR EAX, EAX` at 0x0073C611), which is not the
+    /// deathblow's: an idle object is not deathblowing (`SETNZ` at 0x006953CB).
+    #[test]
+    fn is_not_deathblowing_0x006953c0_is_true_with_no_command() {
+        let mut world = World::default();
+        let c = idle(&mut world);
+        assert!(is_not_deathblowing(&world, c));
+    }
+
     /// A top effect of a scripted type with an animation, a priority, a duration type and a creator.
     fn shown_of_duration(duration_type: i32) -> EffectData {
         EffectData {
