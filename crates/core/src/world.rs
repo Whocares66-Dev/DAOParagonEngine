@@ -5529,6 +5529,29 @@ mod tests {
         assert!(saved.contains(&("rDialog".to_owned(), SavedVar::Resource("d.dlg".to_owned()))));
     }
 
+    /// `ScriptVariableKey::ScriptVariableKey_wstring` (0x004E8960): the key is made from the name's characters, whether the
+    /// wstring holds them in its own buffer (capacity under 8, 0x004E8964) or on the heap, so a variable set under a name
+    /// is found again by that name at any length, case and spelling kept, and by no other.
+    #[test]
+    fn script_variable_key_wstring_0x004e8960_a_name_of_any_length_finds_its_own_variable() {
+        let names = [
+            "N",
+            "SEVEN_7",
+            "EIGHT__8",
+            "A_MUCH_LONGER_VARIABLE_NAME_THAN_THE_BUFFER",
+        ];
+        let mut l = Locals::default();
+        for (i, name) in names.iter().enumerate() {
+            l.ints.insert((*name).to_owned(), i as i32 + 1);
+        }
+        for (i, name) in names.iter().enumerate() {
+            assert_eq!(l.ints.get(*name), Some(&(i as i32 + 1)), "{name}");
+        }
+        assert_eq!(l.ints.get("n"), None);
+        assert_eq!(l.ints.get("EIGHT__"), None);
+        assert_eq!(l.ints.get("EIGHT__8_"), None);
+    }
+
     /// `CCCreature::InitMembers` (0x006B4070): a creature just made is unseen by the party (+0xB80 = 0, 0x006B4163), not a
     /// plot giver (+0x25A = 0, 0x006B416A), not stealthed (+0x7F0 = 0, 0x006B4545), out of combat (`SetCombatState(0)`,
     /// 0x006B4597) with an empty perception list (+0xC18, 0x006B457F), no sub-action progress (+0xB64 = 0, 0x006B413D), its
