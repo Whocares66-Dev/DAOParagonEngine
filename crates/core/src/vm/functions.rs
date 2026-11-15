@@ -8615,4 +8615,110 @@ mod script_command_tests {
         assert_eq!(w.get(party).unwrap().locals.players.get("P"), Some(&before));
         assert!(!w.get(hero).unwrap().locals.players.contains_key("UNDECLARED"));
     }
+
+    /// `ScriptCommand::EVENT` (0x006580D0, command `EVENT`): a new CScriptEvent (0x0069BAC0) of the popped type, its
+    /// creator the script's object, pushed as an engine structure.
+    mod event_0x006580d0 {
+        use super::*;
+        use crate::script_commands::SET_EVENT_INTEGER;
+        use crate::test_support::call;
+
+        /// The event a pushed handle stands for.
+        fn held(w: &World, v: &Value) -> EventData {
+            match v {
+                Value::Engine(Engine { kind: EVENT, id }) => match w.engine(*id) {
+                    Some(EngineData::Event(e)) => e.clone(),
+                    other => panic!("no event held: {other:?}"),
+                },
+                v => panic!("an event wanted, {v:?} found"),
+            }
+        }
+
+        /// The type is the popped integer (StackPopInteger at 0x00658102, stored at +0x20, 0x0065814F).
+        #[test]
+        fn event_takes_the_popped_type() {
+            let mut w = World::default();
+            let hero = w.hero();
+            let out = call(&mut w, hero, EVENT_COMMAND, &[I(17)]);
+            assert_eq!(out.len(), 1);
+            assert_eq!(held(&w, &out[0]).kind, 17);
+        }
+
+        /// The creator is the running command's object, OBJECT_SELF (`[EDI+8]` to +0x24, 0x00658152/0x00658156), even
+        /// an id that is no object: it is not looked up.
+        #[test]
+        fn event_creator_is_the_scripts_object() {
+            let mut w = World::default();
+            let hero = w.hero();
+            let out = call(&mut w, hero, EVENT_COMMAND, &[I(1)]);
+            assert_eq!(held(&w, &out[0]).creator, hero);
+            assert_eq!(call(&mut w, hero, GET_EVENT_CREATOR, &[out[0].clone()]), [O(hero)]);
+            let out = call(&mut w, 0x12345, EVENT_COMMAND, &[I(1)]);
+            assert_eq!(held(&w, &out[0]).creator, 0x12345);
+        }
+
+        /// The target is the constructor's -1 (0x0069BB06), which the handler does not write.
+        #[test]
+        fn event_target_is_unset() {
+            let mut w = World::default();
+            let hero = w.hero();
+            let out = call(&mut w, hero, EVENT_COMMAND, &[I(1)]);
+            assert_eq!(held(&w, &out[0]).target, OBJECT_INVALID);
+            assert_eq!(
+                call(&mut w, hero, GET_EVENT_TARGET, &[out[0].clone()]),
+                [O(OBJECT_INVALID)]
+            );
+        }
+
+        /// The data lists are empty (CDataArrays::CDataArrays 0x00A59E10 zeroes them): an integer read past them is 0.
+        #[test]
+        fn event_lists_are_empty() {
+            let mut w = World::default();
+            let hero = w.hero();
+            let out = call(&mut w, hero, EVENT_COMMAND, &[I(1)]);
+            let e = held(&w, &out[0]);
+            assert!(e.ints.is_empty());
+            assert!(e.floats.is_empty());
+            assert!(e.objects.is_empty());
+            assert!(e.strings.is_empty());
+            assert!(e.locations.is_empty());
+            assert!(e.effects.is_empty());
+            assert_eq!(call(&mut w, hero, GET_EVENT_INTEGER, &[out[0].clone(), I(0)]), [I(0)]);
+        }
+
+        /// A value that is not an integer fails the pop, -639 (0x0065810B): the script fails, no event pushed.
+        #[test]
+        fn event_fails_on_a_non_integer() {
+            let mut w = World::default();
+            let hero = w.hero();
+            let script = Arc::new(Script::assemble(
+                "test",
+                vec![
+                    Op::Const(F(1.0)),
+                    Op::Action {
+                        command: EVENT_COMMAND,
+                        args: 1,
+                    },
+                    Op::Retn,
+                ],
+            ));
+            let mut machine = Machine::default();
+            machine.caller = hero;
+            assert!(machine.run(&script, &mut Functions::new(&mut w)).is_err());
+            assert!(!machine.stack().iter().any(|v| matches!(v, Value::Engine(_))));
+        }
+
+        /// Each call makes its own event (operator_new at 0x00658126): setting an integer on one leaves the other.
+        #[test]
+        fn event_each_call_is_its_own() {
+            let mut w = World::default();
+            let hero = w.hero();
+            let a = call(&mut w, hero, EVENT_COMMAND, &[I(3)])[0].clone();
+            let b = call(&mut w, hero, EVENT_COMMAND, &[I(3)])[0].clone();
+            let a = call(&mut w, hero, SET_EVENT_INTEGER, &[a, I(0), I(9)])[0].clone();
+            assert_eq!(call(&mut w, hero, GET_EVENT_INTEGER, &[a, I(0)]), [I(9)]);
+            assert_eq!(call(&mut w, hero, GET_EVENT_INTEGER, &[b.clone(), I(0)]), [I(0)]);
+            assert!(held(&w, &b).ints.is_empty());
+        }
+    }
 }
