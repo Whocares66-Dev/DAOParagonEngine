@@ -921,22 +921,15 @@ pub(super) fn abilities_frame(
             continue;
         }
         if arrived || stop.is_some() {
-            // It lands where it stopped, else at its aim: the impact's vector 0 is the projectile's own position
-            // (`QueueAbilityCastImpact` 0x007E71C0 from `RaiseImpact` 0x007E89F0, called by `Arrive` 0x007E90B0 at 0x007E961E),
-            // its target the cast record's (+4); what a stop hit (+0x4C0, 0x007E9170) only drives `StickInTarget`, and the
-            // attack record's result 5 (0x007E94A9) is an attack's alone (`RaiseAttackImpact`).
-            let point = stop.map_or(aim, |s| s.stuck.glam());
+            // The impact from where it is now (`QueueAbilityCastImpact` 0x007E71C0 from `RaiseImpact` 0x007E89F0, called by
+            // `Arrive` 0x007E90B0 at 0x007E961E with no hit list), to its caster (+0x4C4 left -1, so +0x4BC), from the record
+            // the launch took; what a stop hit (+0x4C0, 0x007E9170) only drives `StickInTarget`, and the attack record's
+            // result 5 (0x007E94A9) is an attack's alone (`RaiseAttackImpact`).
             let health = current_of(&abilities.world.0, p.target, 7);
-            paragon_core::cast_impact_with(
-                &mut abilities.world.0,
-                p.caster,
-                p.ability,
-                p.target,
-                p.item,
-                point.core(),
-                &[],
-                p.result,
-            );
+            let (caster, record, flying) = (p.caster, p.record, p.flying);
+            abilities.with(|f| {
+                paragon_core::queue_ability_cast_impact(f.world, f.data, caster, caster, &record, &flying, None);
+            });
             let line = format!(
                 "{now:.2} s: projectile of ability {} arrives at {}: ABILITY_CAST_IMPACT queued (at {:.1} m/s)",
                 p.ability,

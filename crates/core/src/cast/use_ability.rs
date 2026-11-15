@@ -198,9 +198,9 @@ pub struct Launched {
     pub ability: i32,
     /// The item of an item ability (a grenade): carried to the impact.
     pub item: u32,
-    /// The caster's cast record's result as the launch took it ([`crate::launch_record`], 0x006B6F60): the
-    /// arrival's int 1.
-    pub result: i32,
+    /// The caster's cast record as the launch took it ([`crate::launch_record`], 0x006B6F60; the projectile's +0x488),
+    /// the reset record where none was handed on: its arrival's impact reads it ([`crate::queue_ability_cast_impact`]).
+    pub record: crate::CastRecord,
     /// Its prj_base row.
     pub row: i32,
     /// The caster's hook it is held at (abi_base's Crust_ID; 0 the node Prop01).
@@ -1088,9 +1088,7 @@ impl Casting {
             // The record was handed on at the load (0x006B6F60, `Casting::load`, always due by the launch); the launch's
             // event reads it (0x006AFA97), not the use.
             crate::projectile_launched(f, object, self.loaded.as_ref()); // slot 55's call, 0x00694F3A
-            let result = self
-                .loaded
-                .map_or(crate::CastRecord::RESET.resistance, |r| r.resistance);
+            let record = self.loaded.unwrap_or(crate::CastRecord::RESET);
             let from = host.here();
             let distance = from.xy().distance(to.xy());
             let seconds = flight.seconds_to(distance);
@@ -1103,7 +1101,7 @@ impl Casting {
                 caster: object,
                 ability,
                 item: self.item,
-                result,
+                record,
                 row: self.row.projectile,
                 crust: self.row.crust,
                 start,

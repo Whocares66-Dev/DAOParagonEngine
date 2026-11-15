@@ -113,11 +113,11 @@ pub use combat::ability::{
     ABILITY_CAST_IMPACT, ABILITY_CAST_START, ABILITY_CORE, ANIMATION_EVENT_ABILITY_IMPACT, AbilityRow, CURRENT_CLASS,
     DISABLED, Flight, ITEM_TYPE, MAX_RANGE, NOT_A_CREATURE, PROJECTILE_LAUNCHED, PROJECTILES_TABLE, REASON_CASTING,
     REASON_DISABLED, REASON_NO_ITEM, REASON_NO_MANA, REASON_NO_STAMINA, RESULT_SUCCESS, Refusal, UseMoves,
-    ability_pending, ability_stance, animation_impact, approach_kind, can_use_ability, cast_impact, cast_impact_with,
-    cast_start, check_use_why, conjure_disabled, conjure_effect_ms, conjure_first_run, conjure_seconds, conjure_speed,
+    ability_pending, ability_stance, animation_impact, approach_kind, can_use_ability, cast_impact, cast_start,
+    check_use_why, conjure_disabled, conjure_effect_ms, conjure_first_run, conjure_seconds, conjure_speed,
     disabled_mask, effect_shown, find_instance, get_ability_gui_info, item_for_use, launch_record, projectile_launched,
-    queue_aim_fire_if_seen, reset_cast_record, target_valid, turn_kind, usable, use_item, use_moves, use_target,
-    uses_mana,
+    queue_ability_cast_impact, queue_aim_fire_if_seen, reset_cast_record, target_valid, turn_kind, usable, use_item,
+    use_moves, use_target, uses_mana,
 };
 pub use combat::aoe::{AoeData, creatures_moved, enter_regions, regions_at, update_area_of_effect};
 pub use combat::attack::{

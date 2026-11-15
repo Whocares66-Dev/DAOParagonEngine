@@ -999,13 +999,13 @@ pub fn projectile_launched(f: &mut Functions<'_>, caster: u32, record: Option<&C
 }
 
 /// The direct impact of a use with no cast animation (sub-action 8, `CSSubActionHandler::UseAbility` 0x007A7440 at
-/// 0x007A76AB..0x007A77F1), and a projectile's arrival (`0x007E71C0`, [`cast_impact_with`]): `EVENT_TYPE_ABILITY_CAST_IMPACT`
+/// 0x007A76AB..0x007A77F1): `EVENT_TYPE_ABILITY_CAST_IMPACT`
 /// to the caster with the script `ability_core`: creator and object 0 the caster, object 1 the item (none), object 2 the
 /// target and 3 and up any more hit; its target field the target. Ints as `ability_core` reads them: 0 the ability (also
 /// read as the legacy "resistance"), 1 the combat result (the cast record's +8, as `SetAbilityResult` set it), 2 and 3
-/// written as 0 (the scripts read `nHit` 0 and the main hand); location 0 the impact's place (the projectile's position, or
-/// the target's, or the point). A cast animation's impact is [`animation_impact`]; a projectile's arrival reads the record
-/// the launch took ([`launch_record`], [`cast_impact_with`]).
+/// written as 0 (the scripts read `nHit` 0 and the main hand); location 0 the impact's place (the target's, or the
+/// point). A cast animation's impact is [`animation_impact`]; a projectile's arrival is [`queue_ability_cast_impact`],
+/// from the record the launch took ([`launch_record`]).
 ///
 /// Sub-action 8 sends it one of two ways. An item ability (`AbilityType` 4, 0x007A7790) used by an active member of the
 /// party (`CCCreature::IsActivePartyMember` 0x006A2CE0, 0x007A779B) has it run at once, the caster's `EventHandler` called
@@ -1048,23 +1048,69 @@ pub fn cast_impact(
     crate::items::can_use::release_for_use(f.world, caster, item);
 }
 
-/// [`cast_impact`] with the combat result given: a projectile's arrival (`0x007E71C0`), whose record is the copy the
-/// launch took ([`launch_record`]), the caster's own reset since; always queued with no delay.
-pub fn cast_impact_with(
+/// `CProjectile::QueueAbilityCastImpact` (0x007E71C0): an ability projectile's impact, which `CProjectile::RaiseImpact`
+/// 0x007E89F0 raises for a projectile whose +0x4B8 is set (an ability's), to `receiver`, the object at +0x4C4. An ability's
+/// projectile leaves +0x4C4 at -1 (the launch 0x006B6F60 writes +0x4BC and +0x4B8, not it), so `RaiseImpact` makes it the
+/// caster (+0x4BC, 0x007E89FD). `record` is the cast record the launch handed the projectile ([`launch_record`]; the
+/// holder at +0x488, 0x007E68B0), the caster's own reset since. `EVENT_TYPE_ABILITY_CAST_IMPACT` (0x007E7221), queued to
+/// the receiver with no delay with the script `ability_core` (0x007E7313, `AIMaster::AddEventDeltaTime` 0x007E7370):
+/// - object 0 the receiver (+0x4C4, 0x007E7230); object 1 -1 (0x007E7240), then, where the receiver is a creature (its
+///   slot +0x10, 0x007E7253), the record's item (+0x3C) for an item ability and -1 for any other
+///   (`Abilities::SetItemObjectForAbility` 0x006A0DA0: abi_base `AbilityType` 4);
+/// - int 0 the record's ability (+0), int 1 its result (+8), and no more (0x007E726A-0x007E727E);
+/// - location 0 the projectile's own position (+0x120, 0x007E7283), location 1 its model's Y axis, the flight's direction
+///   (`GetModelRotation` 0x007E6D80, `Quaternion::GetYAxis` 0x004CBD30);
+/// - with no hit list (`hits` none, as `Arrive` 0x007E90B0 raises it) object 2 the record's target (+4, 0x007E72BC); with
+///   one (a sweep's, 0x007E8C10) objects 2 and up its ids in order, and none at all for an empty list (0x007E72CB-0x007E7311).
+///
+/// The exe's creator (+0x24, 0x007E722D) is the projectile's own id; Paragon's ability projectile (the app's) is no world
+/// object, so the caster stands in for it. The event's target is left unset (the constructor's -1, 0x0069BAC0), which the
+/// dispatcher makes the receiver.
+pub fn queue_ability_cast_impact(
     world: &mut World,
+    data: Option<&dyn Data>,
     caster: u32,
-    ability: i32,
-    target: u32,
-    item: u32,
-    point: Vec3,
-    more: &[u32],
-    result: i32,
+    receiver: u32,
+    record: &CastRecord,
+    flying: &crate::Flying,
+    hits: Option<&[u32]>,
 ) {
-    let e = impact_event(world, caster, ability, target, item, point, more, result);
-    queue_impact(world, caster, e);
+    let mut e = EventData::new(ABILITY_CAST_IMPACT);
+    e.creator = caster;
+    let receiver_is_creature = world
+        .get(receiver)
+        .is_some_and(|o| o.kind == crate::world::ObjectType::Creature);
+    let item_ability =
+        data.and_then(|d| d.m2da_int(TABLE_ABILITIES, "AbilityType", record.ability, "")) == Some(ITEM_TYPE);
+    let item = if receiver_is_creature && item_ability {
+        record.item
+    } else {
+        OBJECT_INVALID
+    };
+    e.objects = vec![receiver, item];
+    match hits {
+        None => e.objects.push(record.target),
+        Some(ids) => e.objects.extend_from_slice(ids),
+    }
+    e.ints = vec![record.ability, record.resistance];
+    let area = world.get(caster).map_or(OBJECT_INVALID, |o| o.area);
+    e.locations = vec![
+        Location {
+            area,
+            position: flying.at,
+            facing: 0.0,
+            orientation: None,
+        },
+        Location {
+            area,
+            orientation: Some(flying.heading()),
+            ..Default::default()
+        },
+    ];
+    queue_impact(world, receiver, e);
 }
 
-/// The CAST_IMPACT event [`cast_impact`] and [`cast_impact_with`] send.
+/// The CAST_IMPACT event [`cast_impact`] sends.
 fn impact_event(
     world: &World,
     caster: u32,
@@ -1090,7 +1136,7 @@ fn impact_event(
     e
 }
 
-/// The impact queued to the caster, due now, with `ability_core` for its script.
+/// The impact queued to `caster` (a projectile's, to its receiver), due now, with `ability_core` for its script.
 fn queue_impact(world: &mut World, caster: u32, event: EventData) {
     let at = world.now;
     world.queue_to(
@@ -1105,7 +1151,7 @@ fn queue_impact(world: &mut World, caster: u32, event: EventData) {
 
 /// An ability's projectile launched (`0x006B6F60` for a use-ability command, 0x006B729A..0x006B72B3): the caster's cast
 /// record handed on to the projectile (0x0069EBF0) and the caster's reset (0x00695420; spells_combat.md, "Readers"). The
-/// copy is what the arrival's impact reads ([`cast_impact_with`]).
+/// copy is what the arrival's impact reads ([`queue_ability_cast_impact`]).
 pub fn launch_record(world: &mut World, caster: u32) -> CastRecord {
     let Some(o) = world.get_mut(caster) else {
         return CastRecord::RESET;
@@ -2274,17 +2320,174 @@ mod tests {
             (ARCANE_BOLT, target, 3)
         );
         assert_eq!(world.get(caster).unwrap().creature.cast, CastRecord::RESET);
-        cast_impact_with(
+        queue_ability_cast_impact(
             &mut world,
+            None,
             caster,
-            ARCANE_BOLT,
-            target,
-            OBJECT_INVALID,
-            Vec3::ZERO,
-            &[],
-            taken.resistance,
+            caster,
+            &taken,
+            &crate::Flying::new(Vec3::ZERO),
+            None,
         );
-        assert_eq!(world.next_due_to().unwrap().1.event.ints, [ARCANE_BOLT, 3, 0, 0]);
+        let q = world.next_due_to().unwrap().1;
+        assert_eq!(q.event.ints, [ARCANE_BOLT, 3]);
+        assert_eq!(q.event.objects[2], target);
+    }
+
+    /// A projectile at `at` launched toward `aim` by its first update: its heading set, its place unmoved.
+    fn launched_toward(at: Vec3, aim: Vec3) -> crate::Flying {
+        let flight = Flight {
+            initial: 10.0,
+            acceleration: 0.0,
+            min: 10.0,
+            top: 10.0,
+            simulation: false,
+            mass: 0.0,
+            static_collisions: false,
+            dynamic_collisions: false,
+            length: 0.0,
+            width: 0.0,
+        };
+        let mut flying = crate::Flying::new(at);
+        flying.update(&flight, 0.1, aim, 0.0, 1, 2, &mut || 0, &mut |_, _, _| panic!("swept"));
+        flying
+    }
+
+    /// One projectile impact (0x007E71C0) queued: to whom and the event.
+    fn projectile_impact(
+        world: &mut World,
+        data: Option<&dyn Data>,
+        caster: u32,
+        receiver: u32,
+        record: &CastRecord,
+        hits: Option<&[u32]>,
+    ) -> (u32, Queued) {
+        let flying = launched_toward(Vec3::new(4.0, 5.0, 6.0), Vec3::new(14.0, 5.0, 6.0));
+        queue_ability_cast_impact(world, data, caster, receiver, record, &flying, hits);
+        world.next_due_to().unwrap()
+    }
+
+    /// 0x007E7221, 0x007E736C-0x007E7370: ABILITY_CAST_IMPACT queued to the receiver with no delay, due now; its target
+    /// field left at the constructor's -1 (0x0069BAC0), which the dispatcher makes the receiver.
+    #[test]
+    fn projectile_impact_is_queued_now_to_the_receiver() {
+        let (mut world, _, caster, target) = scene(RESULT_SUCCESS);
+        world.now = 5.0;
+        let (to, q) = projectile_impact(&mut world, None, caster, caster, &filled_record(target), None);
+        assert_eq!(to, caster);
+        assert_eq!(q.at, 5.0);
+        assert_eq!(q.event.kind, ABILITY_CAST_IMPACT);
+        assert_eq!(q.event.target, OBJECT_INVALID);
+    }
+
+    /// 0x007E7313-0x007E7331: the event's script is ability_core.
+    #[test]
+    fn projectile_impact_runs_ability_core() {
+        let (mut world, _, caster, target) = scene(RESULT_SUCCESS);
+        let (_, q) = projectile_impact(&mut world, None, caster, caster, &filled_record(target), None);
+        assert_eq!(q.script.as_deref(), Some(ABILITY_CORE));
+    }
+
+    /// 0x007E7230: object 0 is the receiver (+0x4C4), whoever it is; the event goes to it, not the caster.
+    #[test]
+    fn projectile_impact_object_0_is_the_receiver() {
+        let (mut world, _, caster, target) = scene(RESULT_SUCCESS);
+        let (to, q) = projectile_impact(&mut world, None, caster, target, &filled_record(target), None);
+        assert_eq!(to, target);
+        assert_eq!(q.event.objects[0], target);
+    }
+
+    /// 0x007E7240, 0x007E7253-0x007E7265 (`SetItemObjectForAbility` 0x006A0DA0): a creature receiver's object 1 is the
+    /// record's item for an ability of type 4, -1 for any other type or no row.
+    #[test]
+    fn projectile_impact_gives_the_item_only_for_an_item_ability() {
+        let (mut world, _, caster, target) = scene(RESULT_SUCCESS);
+        let record = filled_record(target);
+        let (_, item) = projectile_impact(&mut world, Some(&TypeRows(ITEM_TYPE)), caster, caster, &record, None);
+        assert_eq!(item.event.objects[1], record.item);
+        let (_, spell) = projectile_impact(&mut world, Some(&TypeRows(1)), caster, caster, &record, None);
+        assert_eq!(spell.event.objects[1], OBJECT_INVALID);
+        let (_, none) = projectile_impact(&mut world, None, caster, caster, &record, None);
+        assert_eq!(none.event.objects[1], OBJECT_INVALID);
+    }
+
+    /// JZ 0x007E726A: a receiver that is no creature (slot +0x10 null) skips `SetItemObjectForAbility`; object 1 stays -1
+    /// even for an item ability.
+    #[test]
+    fn projectile_impact_to_a_non_creature_has_no_item() {
+        let (mut world, _, caster, target) = scene(RESULT_SUCCESS);
+        let area = world.get(caster).unwrap().area;
+        let chest = world.add(ObjectType::Placeable, "chest", "chest", area, Vec3::ZERO);
+        let (to, q) = projectile_impact(
+            &mut world,
+            Some(&TypeRows(ITEM_TYPE)),
+            caster,
+            chest,
+            &filled_record(target),
+            None,
+        );
+        assert_eq!(to, chest);
+        assert_eq!(q.event.objects[1], OBJECT_INVALID);
+    }
+
+    /// 0x007E726A-0x007E727E: int 0 the record's ability, int 1 its result, and no other int.
+    #[test]
+    fn projectile_impact_ints_are_the_ability_and_the_result_only() {
+        let (mut world, _, caster, target) = scene(RESULT_SUCCESS);
+        let (_, q) = projectile_impact(&mut world, None, caster, caster, &filled_record(target), None);
+        assert_eq!(q.event.ints, [ARCANE_BOLT, 2]);
+    }
+
+    /// 0x007E7283-0x007E728E: location 0 is the projectile's own position (+0x120), not the record's vector or its aim.
+    #[test]
+    fn projectile_impact_location_0_is_the_projectiles_position() {
+        let (mut world, _, caster, target) = scene(RESULT_SUCCESS);
+        let (_, q) = projectile_impact(&mut world, None, caster, caster, &filled_record(target), None);
+        assert_eq!(q.event.locations[0].position, Vec3::new(4.0, 5.0, 6.0));
+    }
+
+    /// 0x007E7293-0x007E72B0: location 1 is the model rotation's Y axis (`GetModelRotation` 0x007E6D80,
+    /// `Quaternion::GetYAxis` 0x004CBD30), the flight's heading.
+    #[test]
+    fn projectile_impact_location_1_is_the_flights_heading() {
+        let (mut world, _, caster, target) = scene(RESULT_SUCCESS);
+        let flying = launched_toward(Vec3::new(4.0, 5.0, 6.0), Vec3::new(4.0, 15.0, 6.0));
+        assert_ne!(flying.heading(), Vec3::ZERO);
+        queue_ability_cast_impact(&mut world, None, caster, caster, &filled_record(target), &flying, None);
+        let (_, q) = world.next_due_to().unwrap();
+        assert_eq!(q.event.locations.len(), 2);
+        assert_eq!(q.event.locations[1].orientation, Some(flying.heading()));
+    }
+
+    /// 0x007E72BC-0x007E72C4: with no hit list object 2 is the record's target, and there is no more.
+    #[test]
+    fn projectile_impact_with_no_hit_list_names_the_records_target() {
+        let (mut world, _, caster, target) = scene(RESULT_SUCCESS);
+        let (_, q) = projectile_impact(&mut world, None, caster, caster, &filled_record(target), None);
+        assert_eq!(q.event.objects, [caster, OBJECT_INVALID, target]);
+    }
+
+    /// 0x007E72D8-0x007E7311: a hit list's ids are objects 2 and up in order; the record's target is not written.
+    #[test]
+    fn projectile_impact_with_a_hit_list_names_its_ids() {
+        let (mut world, _, caster, target) = scene(RESULT_SUCCESS);
+        let (_, q) = projectile_impact(
+            &mut world,
+            None,
+            caster,
+            caster,
+            &filled_record(target),
+            Some(&[30, 20][..]),
+        );
+        assert_eq!(q.event.objects, [caster, OBJECT_INVALID, 30, 20]);
+    }
+
+    /// JBE 0x007E7313: an empty hit list writes no object 2 at all.
+    #[test]
+    fn projectile_impact_with_an_empty_hit_list_has_no_object_2() {
+        let (mut world, _, caster, target) = scene(RESULT_SUCCESS);
+        let (_, q) = projectile_impact(&mut world, None, caster, caster, &filled_record(target), Some(&[][..]));
+        assert_eq!(q.event.objects, [caster, OBJECT_INVALID]);
     }
 
     /// A record with no field at its reset value.
