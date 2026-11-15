@@ -250,6 +250,47 @@ pub fn restore_item(f: &mut Functions<'_>, owner: u32, saved: &SavedItem, holdin
     Some(id)
 }
 
+/// What a save keeps of the party's `Inventory` (the struct `Inventory::Load` 0x00740790 reads).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct SavedInventory<'a> {
+    /// The purse (Money 16212, `Money::Load` 0x007CA0C0).
+    pub money: i32,
+    /// MaxItems, none where the record lacks it.
+    pub max_items: Option<i32>,
+    /// SavegameCraftingRecipeList (0x3F63, 16227), none where the save has not the field.
+    pub recipes: Option<&'a [i32]>,
+    /// The backpack's list (the location at Inventory +0x8).
+    pub backpack: &'a [SavedItem],
+    /// The plot items' list (the location at Inventory +0x18).
+    pub plot_items: &'a [SavedItem],
+}
+
+/// `Inventory::Load` (0x00740790): the party's inventory from its save. The backpack's list, then the plot items' (each
+/// location's load through slot 0x70, 0x007407CC and 0x007407DE: every item, in its list's order, into the party's pack),
+/// then the purse (slot 0x1C, 0x007407F0), then the recipes: where the save has the list (`HasField` 0x3F63 at 0x007407F9)
+/// the known ones are cleared (0x0074082C) and each saved id appended unless it is there already (`IndexOf` 0x0074086D,
+/// `push_back` 0x0074087E only on -1); without it they are left as they are.
+pub fn inventory_load(f: &mut Functions<'_>, party: u32, saved: &SavedInventory<'_>) {
+    for item in saved.backpack.iter().chain(saved.plot_items) {
+        restore_item(f, party, item, Holding::Pack);
+    }
+    if let Some(p) = f.world.get_mut(party) {
+        p.state.insert("money", saved.money);
+        // As the placeable's: set whenever the record holds it, 0 and below included (0x007CA9C6).
+        if let Some(slots) = saved.max_items {
+            p.state.insert("max_inventory", slots);
+        }
+    }
+    if let Some(recipes) = saved.recipes {
+        f.world.recipes.clear();
+        for &recipe in recipes {
+            if !f.world.recipes.contains(&recipe) {
+                f.world.recipes.push(recipe);
+            }
+        }
+    }
+}
+
 /// ItemSubitemsResRefs from an item's rune slots (the writer 0x00754020): none where every slot is empty, else each
 /// slot's rune's template, empty for an empty slot or a rune gone.
 pub fn saved_subitems(world: &World, runes: &[u32]) -> Vec<String> {
@@ -310,6 +351,126 @@ mod tests {
                 .iter()
                 .all(|(_, q)| q.event.kind != crate::items::EVENT_INVENTORY_ADDED)
         );
+    }
+
+    fn item(tag: &str) -> SavedItem {
+        SavedItem {
+            resref: "gen_im_potion".into(),
+            tag: tag.into(),
+            stack: 1,
+            ..SavedItem::default()
+        }
+    }
+
+    fn pack_tags(w: &World, party: u32) -> Vec<String> {
+        w.get(w.pack_of(party))
+            .unwrap()
+            .inventory
+            .iter()
+            .map(|&i| w.get(i).unwrap().tag.clone())
+            .collect()
+    }
+
+    /// `Inventory::Load` (0x00740790): the backpack's list is loaded first (0x007407CC), each item into the party's pack in
+    /// the list's order.
+    #[test]
+    fn inventory_load_0x00740790_restores_the_backpack_in_its_order() {
+        let mut w = World::default();
+        let party = w.party();
+        let backpack = [item("a"), item("b"), item("c")];
+        let saved = SavedInventory {
+            backpack: &backpack,
+            ..SavedInventory::default()
+        };
+        inventory_load(&mut Functions::new(&mut w), party, &saved);
+        assert_eq!(pack_tags(&w, party), ["a", "b", "c"]);
+    }
+
+    /// `Inventory::Load` (0x00740790): the plot items' list is loaded after the backpack's (0x007407DE), into the same pack.
+    #[test]
+    fn inventory_load_0x00740790_restores_the_plot_items_after_the_backpack() {
+        let mut w = World::default();
+        let party = w.party();
+        let (backpack, plot) = ([item("a"), item("b")], [item("p"), item("q")]);
+        let saved = SavedInventory {
+            backpack: &backpack,
+            plot_items: &plot,
+            ..SavedInventory::default()
+        };
+        inventory_load(&mut Functions::new(&mut w), party, &saved);
+        assert_eq!(pack_tags(&w, party), ["a", "b", "p", "q"]);
+    }
+
+    /// `Inventory::Load` (0x00740790): the purse is the saved money (`Money::Load` through slot 0x1C, 0x007407F0), and
+    /// MaxItems is set where the record holds it, 0 included.
+    #[test]
+    fn inventory_load_0x00740790_sets_the_purse_to_the_saved_money() {
+        let mut w = World::default();
+        let party = w.party();
+        let saved = SavedInventory {
+            money: 1234,
+            max_items: Some(0),
+            ..SavedInventory::default()
+        };
+        inventory_load(&mut Functions::new(&mut w), party, &saved);
+        let p = w.get(party).unwrap();
+        assert_eq!(p.state.get("money"), Some(&1234));
+        assert_eq!(p.state.get("max_inventory"), Some(&0));
+    }
+
+    /// `Inventory::Load` (0x00740790): with the recipe list (0x3F63) in the save, the known recipes are cleared
+    /// (0x0074082C) and the saved ids appended in order.
+    #[test]
+    fn inventory_load_0x00740790_replaces_the_known_recipes_with_the_saved_list() {
+        let mut w = World::default();
+        let party = w.party();
+        w.recipes = vec![9, 4];
+        let saved = SavedInventory {
+            recipes: Some(&[3, 5, 1]),
+            ..SavedInventory::default()
+        };
+        inventory_load(&mut Functions::new(&mut w), party, &saved);
+        assert_eq!(w.recipes, [3, 5, 1]);
+    }
+
+    /// `Inventory::Load` (0x00740790): an id already in the list is not appended again (`IndexOf` 0x0074086D, `push_back`
+    /// only on -1), so a repeated id keeps its first place.
+    #[test]
+    fn inventory_load_0x00740790_keeps_a_repeated_recipe_once_at_its_first_place() {
+        let mut w = World::default();
+        let party = w.party();
+        let saved = SavedInventory {
+            recipes: Some(&[3, 5, 3, 1, 5]),
+            ..SavedInventory::default()
+        };
+        inventory_load(&mut Functions::new(&mut w), party, &saved);
+        assert_eq!(w.recipes, [3, 5, 1]);
+    }
+
+    /// `Inventory::Load` (0x00740790): without the recipe list (`HasField` 0x3F63 false, the jump at 0x00740800) the known
+    /// recipes are not touched.
+    #[test]
+    fn inventory_load_0x00740790_leaves_the_recipes_without_the_list() {
+        let mut w = World::default();
+        let party = w.party();
+        w.recipes = vec![9, 4];
+        inventory_load(&mut Functions::new(&mut w), party, &SavedInventory::default());
+        assert_eq!(w.recipes, [9, 4]);
+    }
+
+    /// `Inventory::Load` (0x00740790): a present but empty list still clears the known recipes (the Clear at 0x0074082C
+    /// comes before the count is read, 0x00740835).
+    #[test]
+    fn inventory_load_0x00740790_an_empty_recipe_list_clears_the_known_ones() {
+        let mut w = World::default();
+        let party = w.party();
+        w.recipes = vec![9];
+        let saved = SavedInventory {
+            recipes: Some(&[]),
+            ..SavedInventory::default()
+        };
+        inventory_load(&mut Functions::new(&mut w), party, &saved);
+        assert!(w.recipes.is_empty());
     }
 
     /// `CCObject::SaveToStruct` (0x00697EE0): `wstring::compare` minds case, so a tag differing from the resref only in

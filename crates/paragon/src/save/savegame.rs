@@ -1111,28 +1111,22 @@ fn restore_plots(world: &mut World, party: &daolib_sys::save::SavedParty) {
 /// The party's inventory (`Inventory::Load` 0x00740790, the inventory's slot 0x70): the purse, the recipes, the backpack and
 /// the plot items.
 fn restore_inventory(f: &mut Functions<'_>, party: u32, saved: &daolib_sys::save::SavedParty) {
-    // The one backpack, the plot items and the purse (`Inventory::Load` 0x0073F7A0: the backpack's and the plot items'
-    // lists through `ListItemLocation::LoadItemList` 0x007CA990, MaxItems before each list, and the purse through
-    // `Money::Load` 0x007CA0C0, which reads Money 16212 and refreshes the denominations).
-    if let Some(p) = f.world.get_mut(party) {
-        p.state.insert("money", saved.money);
-        // As the placeable's: set whenever the record holds it, 0 and below included (0x007CA9C6).
-        if let Some(slots) = saved.max_items {
-            p.state.insert("max_inventory", slots);
-        }
-    }
-    // The recipes the party knows (SavegameCraftingRecipeList 0x3F63, the Inventory's list, read by Inventory::Load
-    // 0x00740790 with the backpack): the list cleared, then each id appended unless it is there already.
-    f.world.recipes.clear();
-    for &recipe in &saved.recipes {
-        if !f.world.recipes.contains(&recipe) {
-            f.world.recipes.push(recipe);
-        }
-    }
-    for item in saved.backpack.iter().chain(&saved.plot_items) {
-        let item = item_of(item, f.world.now);
-        paragon_core::restore_item(f, party, &item, Holding::Pack);
-    }
+    let now = f.world.now;
+    let backpack: Vec<_> = saved.backpack.iter().map(|i| item_of(i, now)).collect();
+    let plot_items: Vec<_> = saved.plot_items.iter().map(|i| item_of(i, now)).collect();
+    // DAOLib's record does not say whether the recipe list was there; each caller loads into a new party, whose list is
+    // empty (`World::create_party`), so a list read as present leaves what an absent one would.
+    paragon_core::inventory_load(
+        f,
+        party,
+        &paragon_core::SavedInventory {
+            money: saved.money,
+            max_items: saved.max_items,
+            recipes: Some(&saved.recipes),
+            backpack: &backpack,
+            plot_items: &plot_items,
+        },
+    );
 }
 
 /// A saved hero put in creation's place (`CCPlayer::CreateHeroFromChargen` 0x0069DF10, core's

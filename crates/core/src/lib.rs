@@ -295,7 +295,9 @@ pub use items::loot::{
     BACKPACK_MAX, Loot, acquire_all_items, acquire_item, close_container, container_acquire_item, create_items_in,
     fill_body_bag, lootable_body_bag,
 };
-pub use items::saved::{Holding, SavedItem, position_to_location, restore_item, tag_of};
+pub use items::saved::{
+    Holding, SavedInventory, SavedItem, inventory_load, position_to_location, restore_item, tag_of,
+};
 pub use items::saved::{saved_property_vfx, saved_subitems};
 pub use items::{
     GuiItemMove, ItemData, ItemProps, ItemTemplate, NO_ON_HIT_PROPERTY, PropertyVfx, SLOT_MAIN, SLOT_OFFHAND,
