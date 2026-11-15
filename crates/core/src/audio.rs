@@ -5479,6 +5479,46 @@ mod tests {
         assert_eq!(l.regions(), [1]);
     }
 
+    /// `~CCTriggerAudioReverb` (0x0079AF50): every copy of the destroyed region's id leaves the list (`ListRemoveValue`
+    /// 0x00745230 at 0x0079AFCE), the others untouched.
+    #[test]
+    fn destroy_0x0079af50_removes_every_copy_of_the_region_only() {
+        let mut l = reverb_in(&[3, 1, 3, 2, 3]);
+        l.destroy_reverb_region(3);
+        assert_eq!(l.regions(), [1, 2]);
+    }
+
+    /// 0x0079AF50 calls no `SetReverbPreset`: the destruction hands back no order, even of the top region, so the
+    /// listener's reverb stays as it was.
+    #[test]
+    fn destroy_0x0079af50_sets_no_preset() {
+        let destroy: fn(&mut ListenerReverb, u32) = ListenerReverb::destroy_reverb_region;
+        let mut l = reverb_in(&[1, 2]);
+        destroy(&mut l, 2);
+        assert_eq!(l.regions(), [1]);
+    }
+
+    /// After a destruction the rest keep their order: the next leave sets the newest one left, never the destroyed one.
+    #[test]
+    fn destroy_0x0079af50_keeps_the_others_order_for_the_next_leave() {
+        let mut l = reverb_in(&[1, 2, 3, 4]);
+        l.destroy_reverb_region(4);
+        assert_eq!(l.regions(), [1, 2, 3]);
+        assert_eq!(l.leave(2, true, named, Some("area")).unwrap().preset, "p3");
+        assert_eq!(l.leave(3, true, named, Some("area")).unwrap().preset, "p1");
+    }
+
+    /// An id not in the list changes nothing (`ListRemoveValue` finds none; an empty list returns at 0x00745234).
+    #[test]
+    fn destroy_0x0079af50_of_a_region_not_in_the_list_changes_nothing() {
+        let mut l = reverb_in(&[1, 2]);
+        l.destroy_reverb_region(9);
+        assert_eq!(l.regions(), [1, 2]);
+        let mut empty = ListenerReverb::default();
+        empty.destroy_reverb_region(9);
+        assert!(empty.regions().is_empty());
+    }
+
     /// 0x0079ABBB: a trigger with no area sets the empty name (0x0079AC7C), time -1.
     #[test]
     fn on_exit_0x0079ab70_with_no_area_sets_the_empty_name() {
