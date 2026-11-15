@@ -1902,7 +1902,7 @@ fn enable_event_0x00658cc0_switches_an_areas_and_the_modules_set() {
 }
 
 /// EnableEvent (0x00658CC0): the party, a world map and a pin are neither a CCObject nor an area or the module (`JNZ`
-/// at 0x00658D7C), so nothing is switched; an id not found (`JZ` at 0x00658D1E) changes nothing either.
+/// at 0x00658D7C), so nothing is switched and the command succeeds.
 #[test]
 fn enable_event_0x00658cc0_changes_nothing_on_the_party_a_map_or_a_pin() {
     let mut w = World::default();
@@ -1911,14 +1911,28 @@ fn enable_event_0x00658cc0_changes_nothing_on_the_party_a_map_or_a_pin() {
     let party = w.party();
     let map = w.add(ObjectType::Map, "m", "m", area, Vec3::ZERO);
     let pin = w.add(ObjectType::MapPatch, "p", "p", area, Vec3::ZERO);
-    for o in [party, map, pin, 0x0012_3456] {
+    for o in [party, map, pin] {
         assert_eq!(enable_event(&mut w, c, o, 0, 14), []);
         assert!(!crate::vm::events::gated(&w, o, 14), "{o:#x}");
+        assert!(w.get(o).unwrap().disabled_events.is_empty(), "{o:#x}");
     }
 }
 
+/// EnableEvent (0x00658CC0): an id `GetGameObjectById` (0x005D5840) does not find (`JZ` at 0x00658D1E) changes nothing,
+/// on it or on the caller, and the command succeeds.
+#[test]
+fn enable_event_0x00658cc0_changes_nothing_for_an_id_not_found() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let missing = 0x0012_3456;
+    assert!(w.get(missing).is_none());
+    assert_eq!(enable_event(&mut w, c, missing, 0, 14), []);
+    assert!(!crate::vm::events::gated(&w, missing, 14));
+    assert!(w.get(c).unwrap().disabled_events.is_empty());
+}
+
 /// EnableEvent (0x00658CC0): only the exact type on the object given is switched; another type and another object's
-/// set are untouched.
+/// set are untouched. The type is not range-checked: a negative one and a script's own (1000 up) are taken alike.
 #[test]
 fn enable_event_0x00658cc0_switches_that_type_on_that_object_alone() {
     let mut w = World::default();
@@ -1926,9 +1940,17 @@ fn enable_event_0x00658cc0_switches_that_type_on_that_object_alone() {
     let area = w.get(c).unwrap().area;
     let other = w.add(ObjectType::Placeable, "o", "o", area, Vec3::ZERO);
     enable_event(&mut w, c, c, 0, 14);
+    assert!(crate::vm::events::gated(&w, c, 14));
     assert!(!crate::vm::events::gated(&w, c, 13));
     assert!(!crate::vm::events::gated(&w, c, 15));
     assert!(w.get(other).unwrap().disabled_events.is_empty());
+    for kind in [-5, 1000] {
+        enable_event(&mut w, c, c, 0, kind);
+        assert!(crate::vm::events::gated(&w, c, kind), "type {kind} off");
+        assert!(crate::vm::events::gated(&w, c, 14), "14 stays off");
+        enable_event(&mut w, c, c, 1, kind);
+        assert!(!crate::vm::events::gated(&w, c, kind), "type {kind} on");
+    }
 }
 
 /// SetEventScript (0x00658AA0) on `object` with the resource `name`: what the call leaves on the stack.
