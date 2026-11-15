@@ -972,6 +972,127 @@ mod tests {
     /// objects.rs's array of objects (`object[]`).
     const OBJECTS: u8 = 0x43;
 
+    /// A world with an area, a creature in it, a trigger and an area of effect: (world, creature, trigger, area of effect).
+    fn regions_world() -> (World, u32, u32, u32) {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        let trigger = w.add(ObjectType::Trigger, "t", "t", area, Vec3::ZERO);
+        let aoe = w.add(ObjectType::AreaOfEffect, "e", "e", area, Vec3::ZERO);
+        w.get_mut(aoe).unwrap().aoe = Some(AoeData::default());
+        (w, c, trigger, aoe)
+    }
+
+    /// The ENTER and EXIT events queued, in order: (to whom, kind).
+    fn crossings(w: &mut World) -> Vec<(u32, i32)> {
+        crate::test_support::events(w)
+            .into_iter()
+            .filter(|e| e.1 == ENTER || e.1 == EXIT)
+            .map(|e| (e.0, e.1))
+            .collect()
+    }
+
+    fn regions(w: &World, c: u32) -> Vec<u32> {
+        w.get(c).unwrap().creature.regions.clone()
+    }
+
+    /// Slot +0x17C with 0 at 0x006AE1C2: a region left is sent EXIT, the creature its target, and the set is stored.
+    #[test]
+    fn update_trigger_set_0x006ae100_sends_exit_to_a_region_left() {
+        let (mut w, c, trigger, _) = regions_world();
+        w.get_mut(c).unwrap().creature.regions = vec![trigger];
+        enter_regions(&mut w, c, Vec::new());
+        let due: Vec<_> = std::iter::from_fn(|| w.next_due_to()).collect();
+        assert_eq!(due.len(), 1);
+        assert_eq!(
+            (due[0].0, due[0].1.event.kind, due[0].1.event.target),
+            (trigger, EXIT, c)
+        );
+        assert!(regions(&w, c).is_empty());
+    }
+
+    /// Slot +0x17C with 1 at 0x006AE276: a region entered is sent ENTER, and the creature is listed in it.
+    #[test]
+    fn update_trigger_set_0x006ae100_sends_enter_to_a_region_entered() {
+        let (mut w, c, trigger, aoe) = regions_world();
+        enter_regions(&mut w, c, vec![trigger, aoe]);
+        assert_eq!(crossings(&mut w), [(trigger, ENTER), (aoe, ENTER)]);
+        assert_eq!(regions(&w, c), [trigger, aoe]);
+        assert!(listed(&w, c, aoe));
+    }
+
+    /// The old list is walked first (0x006AE120-0x006AE1D0), the new set after (0x006AE1F0-0x006AE295): EXIT before ENTER.
+    #[test]
+    fn update_trigger_set_0x006ae100_raises_exits_before_enters() {
+        let (mut w, c, trigger, aoe) = regions_world();
+        w.get_mut(c).unwrap().creature.regions = vec![aoe];
+        enter_regions(&mut w, c, vec![trigger]);
+        assert_eq!(crossings(&mut w), [(aoe, EXIT), (trigger, ENTER)]);
+        assert_eq!(regions(&w, c), [trigger]);
+    }
+
+    /// VectorContains at 0x006AE165 and 0x006AE21A: a region both in the old list and the new set is sent nothing.
+    #[test]
+    fn update_trigger_set_0x006ae100_sends_nothing_to_a_region_kept() {
+        let (mut w, c, trigger, aoe) = regions_world();
+        w.get_mut(c).unwrap().creature.regions = vec![trigger];
+        enter_regions(&mut w, c, vec![trigger, aoe]);
+        assert_eq!(crossings(&mut w), [(aoe, ENTER)]);
+    }
+
+    /// 0x006AE240-0x006AE24D: in a conversation an area of effect's ENTER is withheld, a trigger's is not.
+    #[test]
+    fn update_trigger_set_0x006ae100_withholds_an_aoes_enter_in_a_conversation() {
+        let (mut w, c, trigger, aoe) = regions_world();
+        w.interface.game_mode = GameMode::Dialog;
+        w.frozen.insert(c);
+        enter_regions(&mut w, c, vec![trigger, aoe]);
+        assert_eq!(crossings(&mut w), [(trigger, ENTER)]);
+    }
+
+    /// Nothing raised answers 0 and `RefreshTriggerMembership` stores nothing (`cmp al, 1` at 0x006B302D): an ENTER withheld
+    /// alone leaves the regions as they were, and the next refresh after the conversation sends it.
+    #[test]
+    fn update_trigger_set_0x006ae100_stores_nothing_when_nothing_was_raised() {
+        let (mut w, c, _, aoe) = regions_world();
+        let mode = w.interface.game_mode;
+        w.interface.game_mode = GameMode::Dialog;
+        w.frozen.insert(c);
+        enter_regions(&mut w, c, vec![aoe]);
+        assert!(crossings(&mut w).is_empty());
+        assert!(regions(&w, c).is_empty());
+        w.interface.game_mode = mode;
+        w.frozen.remove(&c);
+        enter_regions(&mut w, c, vec![aoe]);
+        assert_eq!(crossings(&mut w), [(aoe, ENTER)]);
+        assert_eq!(regions(&w, c), [aoe]);
+    }
+
+    /// GetObjectById null (0x006AE19D, 0x006AE233): an id naming no object is sent nothing and raises nothing, so a gone
+    /// region left alone does not change the stored set.
+    #[test]
+    fn update_trigger_set_0x006ae100_skips_a_region_gone() {
+        let (mut w, c, _, _) = regions_world();
+        let gone = 0xDEAD;
+        w.get_mut(c).unwrap().creature.regions = vec![gone];
+        enter_regions(&mut w, c, Vec::new());
+        assert!(crossings(&mut w).is_empty());
+        assert_eq!(regions(&w, c), [gone]);
+        enter_regions(&mut w, c, vec![gone]);
+        assert!(crossings(&mut w).is_empty());
+    }
+
+    /// Slot +0x17C is called whatever the region does with the event: a region that has switched ENTER off queues none, yet the
+    /// set is stored.
+    #[test]
+    fn update_trigger_set_0x006ae100_counts_a_switched_off_region_as_raised() {
+        let (mut w, c, trigger, _) = regions_world();
+        w.get_mut(trigger).unwrap().disabled_events.insert(ENTER);
+        enter_regions(&mut w, c, vec![trigger]);
+        assert!(crossings(&mut w).is_empty());
+        assert_eq!(regions(&w, c), [trigger]);
+    }
+
     /// 0x004EED78: ends equal in x, y and z give `a` whatever `p` is, untouched: a -0 against a +0 is equal
     /// (Vector3::Equals 0x004D4EB0's FUCOMPP), so the -0 is kept.
     #[test]
