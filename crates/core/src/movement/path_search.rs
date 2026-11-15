@@ -859,4 +859,60 @@ mod tests {
         assert!(m.is_wide(get_cell_size(Some(&grid_of(0, 0, 2.0)))));
         assert!(!m.is_wide(get_cell_size(Some(&grid_of(10, 10, 2.0)))));
     }
+
+    /// `IsObtuseTurn` (0x00A4BAA0): the sides' squares 4 + 9 = 13 against the third's 25, obtuse.
+    #[test]
+    fn is_obtuse_turn_0x00a4baa0_answers_true_when_the_sides_squares_are_under_the_thirds() {
+        assert!(corner_is_obtuse((0, 0), (2, 0), (5, 2)));
+        assert!(corner_is_obtuse((0, 0), (1, 1), (3, 0)));
+    }
+
+    /// The sides' squares over the third's: an acute angle at `p2`, false.
+    #[test]
+    fn is_obtuse_turn_0x00a4baa0_answers_false_for_an_acute_angle() {
+        assert!(!corner_is_obtuse((0, 0), (4, 0), (1, 3)));
+        assert!(!corner_is_obtuse((0, 0), (3, 3), (0, 5)));
+    }
+
+    /// The compare is strict (SETL at 0x00A4BAF9): a right angle at `p2`, the sums equal, is not obtuse.
+    #[test]
+    fn is_obtuse_turn_0x00a4baa0_answers_false_for_a_right_angle() {
+        assert!(!corner_is_obtuse((0, 0), (3, 0), (3, 4)));
+        assert!(!corner_is_obtuse((0, 0), (2, 2), (4, 0)));
+    }
+
+    /// `p2` on `p1` or `p3` makes the sums equal, so false; three points on one cell too (0 < 0 is false).
+    #[test]
+    fn is_obtuse_turn_0x00a4baa0_answers_false_when_p2_coincides_with_an_end() {
+        assert!(!corner_is_obtuse((1, 1), (1, 1), (6, 4)));
+        assert!(!corner_is_obtuse((1, 1), (6, 4), (6, 4)));
+        assert!(!corner_is_obtuse((3, 3), (3, 3), (3, 3)));
+    }
+
+    /// Straight on through `p2` (strictly between the ends) is obtuse; turning back past `p2` toward `p1` is not.
+    #[test]
+    fn is_obtuse_turn_0x00a4baa0_takes_a_straight_run_for_obtuse_and_a_reversal_not() {
+        assert!(corner_is_obtuse((0, 0), (3, 0), (7, 0)));
+        assert!(corner_is_obtuse((0, 0), (2, 2), (5, 5)));
+        assert!(!corner_is_obtuse((0, 0), (5, 0), (2, 0)));
+        assert!(!corner_is_obtuse((0, 0), (5, 0), (-2, 0)));
+    }
+
+    /// Only squared differences enter: swapping `p1` and `p3`, or mirroring and shifting all three, keeps the answer.
+    #[test]
+    fn is_obtuse_turn_0x00a4baa0_is_symmetric_in_its_ends_and_blind_to_sign() {
+        let cases = [
+            ((0, 0), (2, 0), (5, 2)),
+            ((0, 0), (4, 0), (1, 3)),
+            ((0, 0), (3, 0), (3, 4)),
+        ];
+        for (p1, p2, p3) in cases {
+            let want = corner_is_obtuse(p1, p2, p3);
+            assert_eq!(corner_is_obtuse(p3, p2, p1), want);
+            let neg = |p: (i32, i32)| (-p.0, -p.1);
+            assert_eq!(corner_is_obtuse(neg(p1), neg(p2), neg(p3)), want);
+            let shift = |p: (i32, i32)| (p.0 - 40, p.1 - 17);
+            assert_eq!(corner_is_obtuse(shift(p1), shift(p2), shift(p3)), want);
+        }
+    }
 }

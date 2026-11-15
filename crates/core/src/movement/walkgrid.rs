@@ -8710,6 +8710,10 @@ pub(crate) mod tests {
         // A longer run: from column 0 to 9 along row 2 into block 1, 4 cells at the end before the end cell: half is 2.
         let long: Vec<(i32, i32)> = (0..=9).map(|c| (2, c)).collect();
         assert_eq!(g.corner_cut(&long, (12, 9)), 2);
+        // The same run of 4 turning down and on to (12, 12): sharp and obtuse (81 + 109 under 244), so 4 >> 1 >> 1 = 1.
+        assert!(corner_is_sharp((2, 0), (2, 9), (12, 12)));
+        assert!(corner_is_obtuse((2, 0), (2, 9), (12, 12)));
+        assert_eq!(g.corner_cut(&long, (12, 12)), 1);
     }
 
     #[test]
