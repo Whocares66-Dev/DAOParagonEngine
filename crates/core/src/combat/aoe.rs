@@ -3599,12 +3599,13 @@ mod tests {
         assert!(scanned(&mut w).is_empty());
     }
 
-    /// 0x007E5C9C-0x007E5CB3: the walk ends after an object, here a placeable, whose x is more than the radius past the
-    /// greatest centre's x. A listed creature after it keeps its listing and gets no EXIT.
+    /// 0x007E5C9C-0x007E5CB3: the walk ends after an object, here a waypoint (its slot +0x120 answers 1, so it is never
+    /// dead; a placeable with no health set is, and would be stepped past at 0x007E5AD4), whose x is more than the radius
+    /// past the greatest centre's x. A listed creature after it keeps its listing and gets no EXIT.
     #[test]
     fn scan_creatures_0x007e5950_stops_past_the_radius_beyond_the_greatest_x() {
         let (mut w, area) = scan_world();
-        joined_at(&mut w, ObjectType::Placeable, area, Vec3::new(5.0, 0.0, 0.0));
+        joined_at(&mut w, ObjectType::Waypoint, area, Vec3::new(5.0, 0.0, 0.0));
         let after = creature_at(&mut w, area, 6.0);
         let aoe = sphere_at(&mut w, area, 0.0, 1.0);
         list_on(&mut w, after, aoe);
@@ -3630,13 +3631,14 @@ mod tests {
         assert_eq!(scanned(&mut w), [(EXIT, after)]);
     }
 
-    /// 0x007E5ADE: only a creature (type byte 6) is listed or sent an event. A living placeable at the centre of the
-    /// sphere, with the area of effect on its +0xBA8 or not, is sent nothing and keeps what it had.
+    /// 0x007E5ADE: only a creature (type byte 6) is listed or sent an event. A waypoint (never dead: its slot +0x120
+    /// answers 1), at the centre of the sphere or outside with the area of effect on its list, is sent nothing and keeps
+    /// what it had.
     #[test]
     fn scan_creatures_0x007e5950_only_lists_creatures() {
         let (mut w, area) = scan_world();
-        let bare = joined_at(&mut w, ObjectType::Placeable, area, Vec3::ZERO);
-        let held = joined_at(&mut w, ObjectType::Placeable, area, Vec3::new(3.0, 0.0, 0.0));
+        let bare = joined_at(&mut w, ObjectType::Waypoint, area, Vec3::ZERO);
+        let held = joined_at(&mut w, ObjectType::Waypoint, area, Vec3::new(3.0, 0.0, 0.0));
         let aoe = sphere_at(&mut w, area, 0.0, 1.0);
         list_on(&mut w, held, aoe);
         scan_area_of_effect(&mut w, aoe, None, None);
