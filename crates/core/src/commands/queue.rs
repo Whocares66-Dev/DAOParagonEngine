@@ -2775,3 +2775,135 @@ mod end_shared_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod play_animation_end_tests {
+    use crate::animation::sync_align::REVERSE_RATE;
+    use crate::commands::{CLEARED, PLAY_ANIMATION, SUCCESSFUL, WAIT};
+    use crate::math::Vec3;
+    use crate::test_support::{creature, world};
+    use crate::world::{ObjectType, World};
+    use crate::{CommandData, FAILED};
+
+    /// The statuses an end can carry: an arrival, a failure, a clear.
+    const STATUSES: [i32; 3] = [SUCCESSFUL, FAILED, CLEARED];
+
+    fn play() -> CommandData {
+        CommandData {
+            kind: PLAY_ANIMATION,
+            ..CommandData::default()
+        }
+    }
+
+    /// A sync record bound and walking at a positive rate.
+    fn running_rate(w: &mut World, owner: u32, partner: u32) {
+        let r = w.sync_align_mut(owner).record_mut();
+        r.creature = Some(partner);
+        r.a = Some(1);
+        r.b = Some(2);
+        r.rate = 1.0;
+    }
+
+    fn rate(w: &World, owner: u32) -> f32 {
+        w.sync_aligns[&owner].record().unwrap().rate
+    }
+
+    /// 0x00746EC7: a creature's sync rate still running is turned to the reverse (`ReverseIfPositive` 0x007C1A30), whatever
+    /// the status.
+    #[test]
+    fn play_animation_end_0x00746e80_reverses_a_creatures_running_sync_rate() {
+        for status in STATUSES {
+            let (mut w, area) = world();
+            let c = creature(&mut w, area, 0, Vec3::ZERO);
+            let partner = creature(&mut w, area, 0, Vec3::ZERO);
+            running_rate(&mut w, c, partner);
+            w.command_ended(c, &play(), status, false);
+            assert_eq!(rate(&w, c), REVERSE_RATE, "status {status}");
+        }
+    }
+
+    /// 0x00746EA9: an object whose creature cast is null has no sync record touched.
+    #[test]
+    fn play_animation_end_0x00746e80_touches_no_sync_record_of_a_non_creature() {
+        let (mut w, area) = world();
+        let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        let partner = creature(&mut w, area, 0, Vec3::ZERO);
+        running_rate(&mut w, p, partner);
+        w.command_ended(p, &play(), SUCCESSFUL, false);
+        assert_eq!(rate(&w, p), 1.0);
+    }
+
+    /// 0x00746ED8: EndShared runs at every end, for a creature and for any other object: the command kept as the previous one.
+    #[test]
+    fn play_animation_end_0x00746e80_runs_the_shared_end_whatever_the_status() {
+        for status in STATUSES {
+            let (mut w, area) = world();
+            let c = creature(&mut w, area, 0, Vec3::ZERO);
+            let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+            for o in [c, p] {
+                w.command_ended(o, &play(), status, false);
+                let previous = w.get(o).unwrap().previous.as_ref().map(|d| d.kind);
+                assert_eq!(previous, Some(PLAY_ANIMATION), "status {status}, object {o}");
+                assert!(w.commands_ended.contains(&o), "status {status}, object {o}");
+            }
+        }
+    }
+
+    /// A creature with a plain and a static command waiting.
+    fn queued(w: &mut World, area: u32) -> u32 {
+        let c = creature(w, area, 0, Vec3::ZERO);
+        let o = w.get_mut(c).unwrap();
+        for is_static in [false, true] {
+            o.commands.push_back(CommandData {
+                kind: WAIT,
+                is_static,
+                ..CommandData::default()
+            });
+        }
+        c
+    }
+
+    /// 0x00746ED0/0x00746EEF: a deactivation pending (+0x421) is carried out after the shared end by slot 0x140 with 0: the
+    /// mark cleared, the object inactive, its non-static queue dropped; whatever the status.
+    #[test]
+    fn play_animation_end_0x00746e80_deactivates_an_object_marked_to() {
+        for status in STATUSES {
+            let (mut w, area) = world();
+            let c = queued(&mut w, area);
+            w.get_mut(c).unwrap().deactivating = true;
+            w.command_ended(c, &play(), status, false);
+            let o = w.get(c).unwrap();
+            assert!(!o.active && !o.deactivating, "status {status}");
+            assert_eq!(o.commands.len(), 1, "status {status}");
+            assert!(o.commands[0].is_static, "status {status}");
+        }
+    }
+
+    /// 0x00746EE1: with no deactivation pending the object stays active and its queue is untouched.
+    #[test]
+    fn play_animation_end_0x00746e80_leaves_an_unmarked_object_active() {
+        for status in STATUSES {
+            let (mut w, area) = world();
+            let c = queued(&mut w, area);
+            w.command_ended(c, &play(), status, false);
+            let o = w.get(c).unwrap();
+            assert!(o.active && !o.deactivating, "status {status}");
+            assert_eq!(o.commands.len(), 2, "status {status}");
+        }
+    }
+
+    /// The creature's slot 0x140 (`CCCreature::SetActive` 0x006B5D90): a member of the active party only has its mark cleared,
+    /// and stays active with its queue.
+    #[test]
+    fn play_animation_end_0x00746e80_only_clears_a_party_members_mark() {
+        let (mut w, area) = world();
+        let c = queued(&mut w, area);
+        let o = w.get_mut(c).unwrap();
+        o.state.insert("follower_state", crate::party::ACTIVE);
+        o.deactivating = true;
+        w.command_ended(c, &play(), SUCCESSFUL, false);
+        let o = w.get(c).unwrap();
+        assert!(o.active && !o.deactivating);
+        assert_eq!(o.commands.len(), 2);
+    }
+}
