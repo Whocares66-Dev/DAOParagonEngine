@@ -3821,7 +3821,7 @@ mod script_command_tests {
     use crate::math::Vec3;
     use crate::script_commands::{
         ANGLE_TO_VECTOR, FEET_TO_METERS, GET_AUTO_LEVEL_UP, GET_COMMAND_TYPE, GET_FACING_FROM_LOCATION,
-        GET_LOCAL_COMMAND, GET_LOCAL_LOCATION, GET_LOCAL_OBJECT, POW, PRINT_TO_LOG_WINDOW, PROBE, RANDOM,
+        GET_LOCAL_COMMAND, GET_LOCAL_LOCATION, GET_LOCAL_OBJECT, INT_TO_FLOAT, POW, PRINT_TO_LOG_WINDOW, PROBE, RANDOM,
         READ_INI_ENTRY, SEND_GAME_EVENT_RUN_DATABASE, SET_AUTO_LEVEL_UP, SET_LOCAL_FLOAT, SET_LOCAL_OBJECT,
         SET_LOCAL_PLAYER, SET_LOCAL_STRING, STRING_TO_FLOAT, VECTOR_TO_STRING, YARDS_TO_METERS,
     };
@@ -4326,6 +4326,47 @@ mod script_command_tests {
         assert_eq!(float_of(POW, vec![Value::Float(f32::NAN), Value::Float(0.0)], 2), 0.0);
         assert_eq!(float_of(POW, vec![Value::Float(-1.0), Value::Float(0.0)], 2), 0.0);
         assert_eq!(float_of(POW, vec![Value::Float(3.0), Value::Float(2.0)], 2), 8.0);
+    }
+
+    /// `ScriptCommand::INTTOFLOAT` (0x0064F3A0): the int popped (StackPopInteger at 0x0064F3AD) is pushed as the same
+    /// value in a float (FILD 0x0064F3C1, StackPushFloat at 0x0064F3D6); the cell below the argument is left as it was.
+    #[test]
+    fn inttofloat_0x0064f3a0_pushes_the_int_as_a_float() {
+        assert_eq!(float_of(INT_TO_FLOAT, vec![Value::Int(7)], 1), 7.0);
+        assert_eq!(float_of(INT_TO_FLOAT, vec![Value::Int(-3)], 1), -3.0);
+        let (result, stack, _) = run_action(INT_TO_FLOAT, vec![text("below"), Value::Int(12)], 1);
+        result.unwrap();
+        assert_eq!(stack, [text("below"), Value::Float(12.0)]);
+    }
+
+    /// `ScriptCommand::INTTOFLOAT` (0x0064F3A0): an int past a float's 24 bits is rounded to the nearest float, a tie to
+    /// the even one, by the `FSTP float ptr` at 0x0064F3CB.
+    #[test]
+    fn inttofloat_0x0064f3a0_rounds_a_wide_int_to_nearest_even() {
+        assert_eq!(float_of(INT_TO_FLOAT, vec![Value::Int(16_777_217)], 1), 16_777_216.0);
+        assert_eq!(float_of(INT_TO_FLOAT, vec![Value::Int(16_777_219)], 1), 16_777_220.0);
+        assert_eq!(float_of(INT_TO_FLOAT, vec![Value::Int(16_777_221)], 1), 16_777_220.0);
+        assert_eq!(float_of(INT_TO_FLOAT, vec![Value::Int(i32::MAX)], 1), 2_147_483_648.0);
+        assert_eq!(float_of(INT_TO_FLOAT, vec![Value::Int(i32::MIN)], 1), -2_147_483_648.0);
+    }
+
+    /// `ScriptCommand::INTTOFLOAT` (0x0064F3A0): FILD of 0 is +0.0, not -0.0.
+    #[test]
+    fn inttofloat_0x0064f3a0_zero_is_positive_zero() {
+        let f = float_of(INT_TO_FLOAT, vec![Value::Int(0)], 1);
+        assert_eq!(f.to_bits(), 0.0f32.to_bits());
+    }
+
+    /// `ScriptCommand::INTTOFLOAT` (0x0064F3A0): a failed StackPopInteger (`JNZ` at 0x0064F3B4 not taken) returns -0x27F
+    /// at 0x0064F3B6 with nothing pushed: the script fails, on an empty stack or a top cell that is not an int.
+    #[test]
+    fn inttofloat_0x0064f3a0_fails_when_no_int_is_on_top() {
+        let (result, _, _) = run_action(INT_TO_FLOAT, vec![], 1);
+        assert!(result.is_err());
+        let (result, _, _) = run_action(INT_TO_FLOAT, vec![Value::Float(2.0)], 1);
+        assert!(result.is_err());
+        let (result, _, _) = run_action(INT_TO_FLOAT, vec![text("2")], 1);
+        assert!(result.is_err());
     }
 
     /// `ScriptCommand::FEETTOMETERS` (0x0064FD70) and `YARDSTOMETERS` (0x0064FDD0) multiply in double (`FMUL qword ptr`) and round
