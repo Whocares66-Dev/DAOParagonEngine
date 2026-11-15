@@ -100,9 +100,13 @@ const NO_MARGIN: [f32; 2] = [0.0; 2];
 /// member's along the way the creature moved (0x00C0E02C).
 const HOSTILE_MARGIN: f32 = 0.33;
 const SELECTED_MARGIN: f32 = 0.25;
-/// `EaseFocusBackToTarget`: past this pan the focus is not eased, and the ease's length, max(0.3, 0.6 (1 - d / 60)) s
-/// (0x00C0E048, 0x00C0E044).
+/// `EaseFocusBackToTarget` (0x0076F470): past this distance from the creature (the double at 0x00B03BF8) the focus is
+/// not eased, and the ease's length is max(0.3, 0.6 (1 - d / 60)) s.
 const BACK_FAR: f32 = 60.0;
+/// `EaseFocusBackToTarget`'s `s_focusEaseSeconds` (0x00C0E044): the ease's length for a focus on the creature, seconds.
+const FOCUS_EASE_SECONDS: f32 = 0.6;
+/// `EaseFocusBackToTarget`'s `s_focusEaseMinSeconds` (0x00C0E048): the least length of the ease, seconds.
+const FOCUS_EASE_MIN_SECONDS: f32 = 0.3;
 /// `PullToParty`'s acceleration (0x00C0E038), m/s².
 const PARTY_PULL: f32 = 30.0;
 /// `PullToParty`'s least squared pan for a pull (the `1e-06` at 0x00B1D930, tested at 0x0076FE0D): under it the speed is zero.
@@ -1537,7 +1541,8 @@ pub fn tactical_step(game: &mut Camera, view: &View, watched: &Watched, scene: O
             let focus = game.focus.unwrap_or_else(|| (at + game.pan).extend(view.focus_z));
             let d = (focus - view.at).length();
             if d <= BACK_FAR {
-                game.easing = Some((focus, 0.0, (0.6 * (1.0 - d / BACK_FAR)).max(0.3)));
+                let seconds = (FOCUS_EASE_SECONDS * (1.0 - d / BACK_FAR)).max(FOCUS_EASE_MIN_SECONDS);
+                game.easing = Some((focus, 0.0, seconds));
             }
             game.clear_pan();
         }
@@ -3398,6 +3403,109 @@ mod tests {
         game.focus = None;
         tactical_step(&mut game, &view, &watched, None, FRAME);
         assert_eq!(game.easing.unwrap().0, Vec3::new(NEAR_FOCUS, 0.0, 0.0));
+    }
+
+    /// A tactical step with the setting toward the close view, a 1 m pan held with a grab, the focus at `focus` and the
+    /// creature at the origin: the camera after it.
+    fn eased_back(focus: Vec3) -> Camera {
+        let view = tactical_view(Vec3::ZERO);
+        let mut game = Camera {
+            setting: SETTING_CLOSER,
+            pan: Vec2::new(1.0, 0.0),
+            grab: Some((GRAB_PIXEL, Vec2::new(1.0, 0.0))),
+            focus: Some(focus),
+            ..tactical_camera()
+        };
+        tactical_step(&mut game, &view, &Watched::default(), None, FRAME);
+        game
+    }
+
+    /// The ease's length for a focus at `focus`.
+    fn ease_length(focus: Vec3) -> f32 {
+        eased_back(focus).easing.expect("an ease").2
+    }
+
+    /// `EaseFocusBackToTarget` (0x0076F49D..0x0076F4C1): the distance is the 3D one, all three lanes: a focus 3 m off in x
+    /// and 4 m up is 5 m away.
+    #[test]
+    fn ease_focus_back_to_target_0x0076f470_measures_the_3d_distance() {
+        let want = FOCUS_EASE_SECONDS * (1.0 - 5.0 / BACK_FAR);
+        assert!((ease_length(Vec3::new(3.0, 0.0, 4.0)) - want).abs() < EPSILON);
+    }
+
+    /// `EaseFocusBackToTarget` (0x0076F4E3): past 60 m no ease starts; at 60 m one does.
+    #[test]
+    fn ease_focus_back_to_target_0x0076f470_past_60_m_no_ease() {
+        assert!(eased_back(Vec3::new(0.0, 0.0, 60.5)).easing.is_none());
+        assert!(eased_back(Vec3::new(0.0, BACK_FAR, 0.0)).easing.is_some());
+        assert_eq!(BACK_FAR, 60.0);
+    }
+
+    /// `VectorEase::Start` (0x0076EE00) from `EaseFocusBackToTarget`: the ease starts at the focus as it stands, with no
+    /// time gone.
+    #[test]
+    fn ease_focus_back_to_target_0x0076f470_eases_from_the_focus() {
+        let focus = Vec3::new(2.0, -3.0, 1.0);
+        let (from, done, _) = eased_back(focus).easing.unwrap();
+        assert_eq!((from, done), (focus, 0.0));
+    }
+
+    /// `EaseFocusBackToTarget` (0x0076F4E5..0x0076F4EB): the length is (1 - d / 60) x 0.6 s, linear in the distance.
+    #[test]
+    fn ease_focus_back_to_target_0x0076f470_the_length_falls_with_the_distance() {
+        for (d, want) in [(0.0, 0.6), (12.0, 0.48), (24.0, 0.36)] {
+            let got = ease_length(Vec3::new(d, 0.0, 0.0));
+            assert!((got - want).abs() < EPSILON, "d {d}: {got}");
+        }
+        assert_eq!(FOCUS_EASE_SECONDS, 0.6);
+    }
+
+    /// `EaseFocusBackToTarget` (0x0076F4F1..0x0076F504): the length is never under 0.3 s, which it is from 30 m out.
+    #[test]
+    fn ease_focus_back_to_target_0x0076f470_the_length_is_at_least_the_floor() {
+        for d in [30.0, 45.0, 59.0, BACK_FAR] {
+            assert_eq!(ease_length(Vec3::new(d, 0.0, 0.0)), FOCUS_EASE_MIN_SECONDS, "d {d}");
+        }
+        assert_eq!(FOCUS_EASE_MIN_SECONDS, 0.3);
+    }
+
+    /// `EaseFocusBackToTarget` calls `ClearPan` (0x0076F521, 0x0076F535) whether it eases or not: the pan and the grab's
+    /// offset are zero, the grab's pixel kept.
+    #[test]
+    fn ease_focus_back_to_target_0x0076f470_clears_the_pan_either_way() {
+        for focus in [Vec3::new(10.0, 0.0, 0.0), Vec3::new(0.0, 0.0, PAST_CUT)] {
+            let game = eased_back(focus);
+            assert_eq!(game.pan, Vec2::ZERO, "focus {focus:?}");
+            assert_eq!(game.grab, Some((GRAB_PIXEL, Vec2::ZERO)), "focus {focus:?}");
+        }
+    }
+
+    /// `TacticalStep` (0x00771060) reaches `EaseFocusBackToTarget` only with the setting off the far end and a pan held,
+    /// and while the ease runs it does nothing more: a second step leaves the ease and a new pan alone.
+    #[test]
+    fn ease_focus_back_to_target_0x0076f470_runs_only_for_a_held_pan_off_the_far_end() {
+        let view = tactical_view(Vec3::ZERO);
+        let watched = Watched::default();
+        let mut far = Camera {
+            pan: Vec2::new(1.0, 0.0),
+            focus: Some(Vec3::new(1.0, 0.0, 0.0)),
+            ..tactical_camera()
+        };
+        tactical_step(&mut far, &view, &watched, None, FRAME);
+        assert!(far.easing.is_none());
+        let mut still = Camera {
+            setting: SETTING_CLOSER,
+            focus: Some(Vec3::new(1.0, 0.0, 0.0)),
+            ..tactical_camera()
+        };
+        tactical_step(&mut still, &view, &watched, None, FRAME);
+        assert!(still.easing.is_none());
+        let mut running = eased_back(Vec3::new(10.0, 0.0, 0.0));
+        let ease = running.easing;
+        running.pan = Vec2::new(2.0, 0.0);
+        tactical_step(&mut running, &view, &watched, None, FRAME);
+        assert_eq!(running.easing, ease);
+        assert_eq!(running.pan, Vec2::new(2.0, 0.0));
     }
 
     /// `ClearPan` (0x0076EC00) zeroes the pan and the drag offset only: the pan asked this frame is not its to drop, and a
