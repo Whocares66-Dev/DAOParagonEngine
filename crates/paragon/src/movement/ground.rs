@@ -2005,6 +2005,64 @@ mod tests {
         assert!(walks(5.0 - 2.0 * h, 5.0 + 2.0 * h), "at the whole radius");
     }
 
+    /// `CCArea::WalkLine` 0x00685920: z is cleared before the direction is made unit (0x00685957) and the offset's z is
+    /// r * 0.0 (0x006859A8): a line that climbs keeps its side lines radius / 2 aside in x and y, at the centre line's
+    /// heights, so a post there blocks it and one just beyond does not.
+    #[test]
+    fn walk_line_offsets_a_climbing_line_flat() {
+        let (from, to) = (Vec3::ZERO, Vec3::new(0.0, 20.0, 1.0));
+        let walks = |x: f32| post([x, 10.0]).walk_line(from, to, 1.0, 1.0);
+        assert!(!walks(0.5), "the left side line");
+        assert!(!walks(-0.5), "the right side line");
+        assert!(walks(0.55), "just beyond the half");
+        assert!(walks(-0.55));
+    }
+
+    /// 0x006859DD and 0x00685A1A: the centre, the left and the right lines are cast in turn, the first that fails
+    /// answering for the walk: a post on any one of them, or on two, fails it; with none it is clear.
+    #[test]
+    fn walk_line_fails_on_the_first_blocked_line() {
+        let (from, to) = (Vec3::ZERO, Vec3::new(0.0, 20.0, 0.0));
+        let posts = |xs: &[f32]| {
+            let g = scene(&[]);
+            for &x in xs {
+                let added = g.add_trees(&[daolib_sys::TreeActor {
+                    objects: Arc::new(vec![daolib_sys::TreeObject {
+                        kind: 2,
+                        position: [0.0, 0.0, 1.0],
+                        dimensions: [0.01, 0.01, 1.0],
+                        angles: [0.0; 3],
+                    }]),
+                    at: [x, 10.0, 0.0],
+                    yaw: 0.0,
+                    scale: 1.0,
+                }]);
+                assert_eq!(added, 1);
+            }
+            g.walk_line(from, to, 1.0, 1.0)
+        };
+        assert!(posts(&[]), "nothing on any line");
+        assert!(!posts(&[0.0]), "the centre");
+        assert!(!posts(&[-0.5]), "the left side alone: (-dy, dx) of +y is -x");
+        assert!(!posts(&[0.5]), "the right side alone");
+        assert!(!posts(&[-0.5, 0.5]), "both sides");
+        assert!(posts(&[-0.25, 0.25]), "between the lines");
+    }
+
+    /// 0x00451A30: ends the same in x and y make a direction of squared length 1e-6 or less, which Normalized answers
+    /// with (1, 0, 0); the side lines are then radius / 2 out along y and the walk is still cast. A box across the
+    /// vertical side line at y = radius / 2 fails it; the same box at x = radius / 2 does not.
+    #[test]
+    fn walk_line_with_no_flat_length_offsets_along_y() {
+        const RADIUS: f32 = 4.0;
+        const CLIMB: f32 = 10.0;
+        let (from, to) = (Vec3::new(0.0, 0.0, -2.0), Vec3::new(0.0, 0.0, 2.0));
+        let walks = |at: [f32; 3]| boxes_at(&[(OWNER, at)]).walk_line(from, to, RADIUS, CLIMB);
+        assert!(!walks([0.0, RADIUS / 2.0, 1.0]), "on the +y side line");
+        assert!(!walks([0.0, -RADIUS / 2.0, 1.0]), "on the -y side line");
+        assert!(walks([RADIUS / 2.0, 0.0, 1.0]), "where an x offset would be");
+    }
+
     /// A walk recorded in the game (Eluvian's `creature` position polled while an `order` move runs; a JSON list of
     /// [seconds, x, y, z]) walked again here over the same xy from the same first z, by the ray and by a capsule, and the
     /// z of each compared with the game's (#72). `PARAGON_TRACK` names the file, `PARAGON_TRACK_LEVEL` the level, and
