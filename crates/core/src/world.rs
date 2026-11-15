@@ -790,7 +790,7 @@ pub struct Object {
     /// How far from its edge a user stands to use it, metres: `CCObject` +0x3CC, `GetInteractionRadius` 0x006953D0 (the
     /// constructor's 0, `ReadFields` 0x0069AAD0 over the instance's or the template's `InteractRadius`, saved as
     /// `SavegameInteractionRadius` 16262). A placeable's approach adds it to the user's PersonalSpace
-    /// ([`crate::world::doors::no_patch_centre_reach`]).
+    /// ([`crate::movement::walkgrid::WalkGrid::melee_ring_spot`]).
     pub interaction_radius: f32,
     /// The abilities it has, in the order given (abilities.rs: the exe's per-type vectors).
     pub abilities: crate::combat::abilities::Abilities,

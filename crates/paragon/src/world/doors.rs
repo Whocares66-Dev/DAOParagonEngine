@@ -19,8 +19,7 @@ use crate::vector::{ToCore, ToGlam};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use paragon_core::doors::{
-    DoorFadeWrites, TrapStep, door_open, facing_direction, no_patch_centre_reach, no_patch_radius, no_patch_spot,
-    no_patch_spot_reach, patch_index, trap_step, walk_patch_stamp,
+    DoorFadeWrites, TrapStep, door_open, facing_direction, patch_index, trap_step, walk_patch_stamp,
 };
 use std::sync::Arc;
 
@@ -440,15 +439,12 @@ fn placeable_patches(
     }
 }
 
-/// Where `user` walks to to use a placeable: its melee-ring spot (`WalkGrid::use_spot`, 0x0074F240 over 0x0074DFB0,
-/// DAOLib dev/PLACEABLES.md (a)), from its patch for its state, its facing turned as the stamp is, the user's
-/// PersonalSpace, its InteractRadius and, for a door, its extra and its line of sight to each spot (the
-/// level's collision `ground`, `Ground::attack_sight`; none where the area has no collision). A placeable with no patch
-/// for its state has a circle of 4 times the user's PersonalSpace for the rectangle (read at 0x0074F240: the user
-/// within that radius stays, else the spot is on the line from the centre to the user at that radius), the one spot
-/// then tried (free, and seen for a door), then GetSafeLocation about the centre to 1.5 m + PersonalSpace +
-/// InteractRadius (the patch's half diagonal, which sets this reach, is 0 with no patch). None where no spot is
-/// found (`COMMAND_FAILED_NO_SPACE_IN_MELEE_RING`, -5).
+/// Where `user` walks to to use a placeable: its melee-ring spot (`WalkGrid::melee_ring_spot`, 0x0074F240 over 0x0074DFB0,
+/// DAOLib dev/PLACEABLES.md (a)), from its patch for its state, its facing, the user's PersonalSpace, its InteractRadius,
+/// its circle where the patch gives no spot (`paragon_core::doors::use_circle_radius`) and, for a door, its extra and its
+/// line of sight to each spot (the level's collision `ground`, `Ground::attack_sight`; none where the area has no
+/// collision); `probe` is the user's, for IsLocationSafe's ray over `ground`. None where no spot is found
+/// (`COMMAND_FAILED_NO_SPACE_IN_MELEE_RING`, -5).
 pub fn use_spot(
     install: &daolib_sys::Index,
     grid: &paragon_core::movement::walkgrid::WalkGrid,
@@ -458,6 +454,7 @@ pub fn use_spot(
     personal_space: f32,
     eye: f32,
     retry: bool,
+    probe: &paragon_core::SafeProbe,
 ) -> Option<Vec2> {
     // Its InteractRadius (`GetInteractionRadius` 0x006953D0, +0x3CC): the .are instance's where it has one (no .utp has the
     // field), else the constructor's 0.
@@ -466,17 +463,17 @@ pub fn use_spot(
     let door = install
         .table_number("placeable_types.gda", target.appearance, "BaseType")
         .is_ok_and(|b| b as i32 == 1);
+    let data = crate::scripting::install_data::InstallData::new(install, None);
     let ring = paragon_core::movement::walkgrid::UseRing {
         personal_space,
         interact,
         door,
         area_transition: paragon_core::has_los_mask(target),
         retry,
+        circle: paragon_core::doors::use_circle_radius(Some(&data), target, personal_space),
     };
-    let at = Vec2::new(target.position.x, target.position.y);
-    let facing = facing_direction(target.facing()).glam();
+    let facing = facing_direction(target.facing());
     let state = target.state.get(paragon_core::PLACEABLE_STATE).copied().unwrap_or(0);
-    let mover = paragon_core::movement::walkgrid::Mover::default();
     // Combat::LineOfSight (0x0067C750) from a spot to the placeable, the spot given as its start (0x0074F240 with the spot's
     // ground height, `GetGridHeightAt`; the walk grid's cell height): raised by the user's `GetHeight(1)` (`eye`, the head
     // node's height, 1.75 with none: 0x006A1A30, 0x006A1AF6, `paragon_core::head_height`) to the placeable's slot 29 point
@@ -494,60 +491,18 @@ pub fn use_spot(
         )
     };
     let patch = patches_of(install, target.appearance).and_then(|p| patch_index(state).and_then(|i| p.get(i).cloned()));
-    let user_at = user.truncate();
-    let spot = match patch {
-        Some(patch) => grid.use_spot(
-            &patch,
-            at.core(),
-            facing.core(),
-            user_at.core(),
-            user.z - target.position.z,
-            ring,
-            mover,
-            &sees,
-        ),
-        None => {
-            let spot = no_patch_spot(
-                at.core(),
-                user_at.core(),
-                match target.state.get("body_bag_of") {
-                    // A body bag with its creature (0x0074F2AB: +0x664 not -1): the creature's PerSpace by the appearance it cached
-                    // (`GetBodyBagPersonalSpace`, the call at 0x0074F305: 0.0 where the cell is not found).
-                    Some(_) => paragon_core::doors::body_bag_radius(
-                        paragon_core::doors::get_body_bag_personal_space(
-                            Some(&crate::scripting::install_data::InstallData::new(install, None)),
-                            target
-                                .state
-                                .get(paragon_core::doors::BODY_BAG_APPEARANCE)
-                                .copied()
-                                .unwrap_or(0),
-                        ),
-                        personal_space,
-                    ),
-                    None => no_patch_radius(personal_space),
-                },
-            );
-            (!retry && grid.is_free(spot, mover.stamp_radius()) && (!door || sees(spot)))
-                .then(|| {
-                    // The reachable flag's ray (0x0067CFA0, creatures excluded) from the spot.
-                    let ground = crate::movement::ground::sight();
-                    let scene = crate::movement::walkgrid::SceneOf(ground.as_ref());
-                    let reach = grid.reach_ray(Some(&scene), spot);
-                    grid.get_safe_location(spot, 0.0, no_patch_spot_reach(door), mover, Some(&reach))
-                })
-                .flatten()
-                .or_else(|| {
-                    grid.get_safe_location(
-                        at.core(),
-                        0.0,
-                        no_patch_centre_reach(personal_space, interact),
-                        mover,
-                        None,
-                    )
-                })
-        }
-    };
-    spot.glam()
+    let scene = crate::movement::walkgrid::SceneOf(ground);
+    grid.melee_ring_spot(
+        patch.as_ref(),
+        target.position,
+        facing,
+        user.core(),
+        ring,
+        &sees,
+        Some(&scene),
+        probe,
+    )
+    .glam()
 }
 
 /// `CCPlaceable::UpdateDoorCollision` (0x0074E850), the door's open alpha through slot 0x5C (`SetFadeScale`, the object's one fade
@@ -729,6 +684,7 @@ mod tests {
             0.35,
             paragon_core::DEFAULT_HEAD,
             false,
+            &paragon_core::SafeProbe::default(),
         )
         .expect("a spot");
         assert!(grid.is_free(spot.core(), Mover::default().stamp_radius()));
@@ -839,6 +795,7 @@ mod tests {
                 0.35,
                 paragon_core::DEFAULT_HEAD,
                 retry,
+                &paragon_core::SafeProbe::default(),
             )
             .expect("a spot")
         };
@@ -1308,6 +1265,7 @@ mod tests {
             0.35,
             paragon_core::DEFAULT_HEAD,
             false,
+            &paragon_core::SafeProbe::default(),
         )
         .expect("a spot");
         Some((grid, door.position.glam(), spot))

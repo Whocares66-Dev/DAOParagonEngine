@@ -114,6 +114,18 @@ const COARSE_DIAGONAL: f64 = std::f64::consts::SQRT_2;
 /// (RequestPath 0x0073EA80, the constant at 0x00AE1998).
 pub const GOAL_REACH: f32 = 2.0;
 
+/// What `CCPlaceable::GetPatchUseSpot` (0x0074DFB0) answers its caller, `MeleeRingSpot` (0x0074F240).
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum PatchUseSpot {
+    /// 0: no spot from the patch (none for the state, or a user inside the rectangle far from its centre); the caller makes
+    /// the circle about the placeable.
+    Ring,
+    /// -1: the user stays where it is (`out` the user).
+    Stay,
+    /// 1: the line spot (`out`), the near side (`d`) and the far side (`e`).
+    Spots([Vec2; 3]),
+}
+
 /// How far a melee ring's spot is searched for safe ground about it (`MeleeRingSpot` 0x0074F240 pushes the radius at its
 /// `GetSafeLocation` call, 0x0074F591): for a door the float at 0x00AE7538 (0x0074F54A takes it).
 const DOOR_SPOT_REACH: f32 = 1.5;
@@ -958,8 +970,9 @@ impl WalkGrid {
         out
     }
 
-    /// Where a user walks to to use a placeable: its melee-ring spot, CCPlaceable slot 38 (0x0074F240) over 0x0074DFB0
-    /// (DAOLib dev/PLACEABLES.md (a)), all read.
+    /// `CCPlaceable::GetPatchUseSpot` (0x0074DFB0, DAOLib dev/PLACEABLES.md (a)): the spots of a placeable's melee ring
+    /// from its patch, for [`WalkGrid::melee_ring_spot`], and the half diagonal squared it writes (`f`, (long side² +
+    /// short side²) / 4, written whatever it answers once the patch is there).
     ///
     /// The rectangle (0x0074DFB0) is the state's patch turned by the facing as the stamp is: from its first cell's
     /// point less 0.5 m to its last cell's point plus 0.5 m on each axis (`columns - 1` and `rows - 1` cells on, via
@@ -974,19 +987,7 @@ impl WalkGrid {
     /// transition: [`UseRing::area_transition`]). A user nearer the centre than the spot would be stays at the
     /// user. The two other spots are the centre moved along the facing, turned to the line's side, by InteractRadius +
     /// PersonalSpace + 0.5 + its alignment with the line (`|facing . line|`) and back the other way, no door extra.
-    ///
-    /// 0x0074F240 then takes the first of the line spot, the near side and the far side (only the far side with
-    /// [`UseRing::retry`]) that is free ([`WalkGrid::is_free`], the
-    /// engine's `MovementController::IsFree`) and, for a door, seen (`sees`, `Combat::LineOfSight` with the spot's
-    /// ground height: the host's `placeable_clear`); it asks GetSafeLocation about the spot found
-    /// (to 1.5 m for a door, 3.0 else; snap to the ground 1), and if none of the three is accepted
-    /// (or that finds nothing), GetSafeLocation about the centre, to the half diagonal of the patch (at least 1 m) plus
-    /// 0.5, PersonalSpace and InteractRadius, snap 0 (0x0074F5A3). Both calls in 0x0074F240 pass reachable = 0,
-    /// creatureCheck = 0 and minRadius = 0 (DAOLib dev/PLACEABLES.md, e9adb1d): no ray from the asked point. None where
-    /// that finds nothing too (`COMMAND_FAILED_NO_SPACE_IN_MELEE_RING`, -5). IsLocationSafe is IsFree here, as in
-    /// [`WalkGrid::get_safe_location`], the distances are in the plane (the engine's are in space), and the
-    /// radius argument of ForScript_GetSafeLocation is its largest.
-    pub fn use_spot(
+    fn get_patch_use_spot(
         &self,
         patch: &WalkPatch,
         at: Vec2,
@@ -994,10 +995,15 @@ impl WalkGrid {
         user: Vec2,
         dz: f32,
         ring: UseRing,
-        m: Mover,
-        sees: &dyn Fn(Vec2) -> bool,
-    ) -> Option<Vec2> {
+    ) -> (PatchUseSpot, f32) {
         const MARGIN: f32 = 0.5;
+        // The patch's long and short sides: the larger and smaller of its columns and rows times its cell
+        // (0x0074E338..0x0074E36B), and the half diagonal squared written through `f` (0x0074E36F).
+        let (long, short) = {
+            let (c, r) = (patch.columns as f32, patch.rows as f32);
+            (c.max(r) * patch.cell, c.min(r) * patch.cell)
+        };
+        let half_diagonal_squared = long * long * 0.25 + short * short * 0.25;
         let length = facing.length();
         let (cos, sin) = if length > 0.0 {
             (facing.y / length, -facing.x / length)
@@ -1026,19 +1032,15 @@ impl WalkGrid {
         let Some(edge) = hit else {
             // A user it meets no edge of is inside: it stays where it is (-1) when nearer the centre than the first
             // corner, in space (`DistanceSquared` 0x0045B080 at 0x0074E598 and 0x0074E5AB): the centre at the user's z
-            // (0x0074E301), the corner at the placeable's. Else the engine answers 0, a ring about the placeable 0x0074F240
-            // makes, not made here.
+            // (0x0074E301), the corner at the placeable's. Else it answers 0: the circle 0x0074F240 makes about the placeable.
             let centre = centre.extend(dz);
             let inside = local_user.extend(dz).distance_squared(centre) < lo.extend(0.0).distance_squared(centre);
-            return inside.then_some(user);
+            let answer = if inside { PatchUseSpot::Stay } else { PatchUseSpot::Ring };
+            return (answer, half_diagonal_squared);
         };
         // `Vector3::Normalized` (0x00451A30 at 0x0074E38C) of the edge point less the centre, both at the user's z
         // (0x0074E301, 0x0074E308): a way in the plane.
         let out = (edge - centre).extend(0.0).normalized();
-        let (long, short) = {
-            let (c, r) = (patch.columns as f32, patch.rows as f32);
-            (c.max(r) * patch.cell, c.min(r) * patch.cell)
-        };
         // `GetPatchUseSpot` 0x0074DFB0: 0x0074E39A the door, 0x0074E3AC `HasLosMask`'s answer; an area transition's the float 0.25
         // at 0x00AFF3E8 (0x0074E3DD), another door's the long side x the doubles 3.0 (0x00AF0C38) and 0.25 (0x00AE7FE8), at
         // most the float 2.5 (0x00B03B08, past the double at 0x00B1BD60).
@@ -1052,25 +1054,101 @@ impl WalkGrid {
         let push = extra + ring.personal_space + ring.interact;
         let line = edge + out.xy() * push;
         if line.distance_squared(centre) > local_user.distance_squared(centre) {
-            return Some(user);
+            return (PatchUseSpot::Stay, half_diagonal_squared);
         }
         // The facing is turned to the line's side (negated where its dot with the line is negative) before the two
         // spots are made, so the first is on the side the line comes from.
         let beyond = Vec2::new(0.0, ring.interact + ring.personal_space + out.y.abs() + MARGIN);
         let beyond = if out.y < 0.0 { -beyond } else { beyond };
-        let spots = [to_world(line), to_world(centre + beyond), to_world(centre - beyond)];
+        (
+            PatchUseSpot::Spots([to_world(line), to_world(centre + beyond), to_world(centre - beyond)]),
+            half_diagonal_squared,
+        )
+    }
+
+    /// `CCPlaceable::MeleeRingSpot` (0x0074F240, slot 0x98, DAOLib dev/PLACEABLES.md (a)): where a user at `user` walks to to
+    /// use a placeable at `at` (+0x120) facing `facing`, `patch` its state's walk patch.
+    ///
+    /// GetPatchUseSpot (0x0074DFB0, `get_patch_use_spot`) gives the spots: a user it leaves where it is (-1, a user inside
+    /// the rectangle near its centre, or nearer than the line spot) is the answer at once (0x0074F62B); its three spots
+    /// (1) are the line spot, the near side and the far side, the user's z theirs. Where it gives none (0, no patch or a
+    /// user inside the rectangle far from its centre) the one spot is on the circle of [`UseRing::circle`] about the
+    /// placeable (0x0074F2F9..0x0074F3B8): the user, at the placeable's z, within it (`DistanceSquared` 0x0045B080 against
+    /// the radius squared, `<=`), else the placeable moved toward the user by the radius (`Vector3::Normalized`
+    /// 0x00451A30); that circle's radius then stands for the PersonalSpace in the last reach.
+    ///
+    /// The first spot tried that is free (`MovementPath::IsFree` 0x00A62A90, the user's own stamp radius:
+    /// [`Mover::stamp_radius`] of its PersonalSpace) and, for a door, seen (`sees`, `Combat::LineOfSight` 0x0067C750 with the
+    /// spot at its grid height, 0x0074F430) is asked GetSafeLocation (0x0073E370 at 0x0074F591) within 1.5 m for a door, 3
+    /// m else, snap 1, reachable 0, no creature check, minimum radius 0: the answer where it finds one. `retry` (the 5th
+    /// argument) skips the line spot and the near side (0x0074F407, 0x0074F47D): only the far side is tried, and a
+    /// placeable with no three spots tries none. Else GetSafeLocation about the placeable's place, its own z, within
+    /// max(the half diagonal, 1) + 0.5 + that PersonalSpace (or circle) + InteractRadius (0x0074F5A3..0x0074F618), snap 0,
+    /// reachable 0: its answer, none being `COMMAND_FAILED_NO_SPACE_IN_MELEE_RING`. Each GetSafeLocation's candidate is
+    /// IsLocationSafe's (0x0073DE70, [`WalkGrid::is_location_safe_in`] over `scene` and the user's `probe`): the point
+    /// asked at its z (put on the ground where snapped), a ring point at its grid height.
+    pub fn melee_ring_spot(
+        &self,
+        patch: Option<&WalkPatch>,
+        at: Vec3,
+        facing: Vec2,
+        user: Vec3,
+        ring: UseRing,
+        sees: &dyn Fn(Vec2) -> bool,
+        scene: Option<&dyn Scene>,
+        probe: &SafeProbe,
+    ) -> Option<Vec2> {
+        let (answer, half_diagonal_squared) = match patch {
+            Some(patch) => self.get_patch_use_spot(patch, at.xy(), facing, user.xy(), user.z - at.z, ring),
+            // No patch: GetPatchUseSpot answers 0 before it writes the half diagonal (0x0074DFB0), which stays 0.
+            None => (PatchUseSpot::Ring, 0.0),
+        };
+        let (spots, z, space) = match answer {
+            PatchUseSpot::Stay => return Some(user.xy()),
+            PatchUseSpot::Spots(spots) => (spots.to_vec(), user.z, ring.personal_space),
+            PatchUseSpot::Ring => {
+                let user_on = user.xy().extend(at.z);
+                let r = ring.circle;
+                let spot = if f64::from(user_on.distance_squared(at)) <= f64::from(r) * f64::from(r) {
+                    user.xy()
+                } else {
+                    (at + (user_on - at).normalized() * r).xy()
+                };
+                (vec![spot], at.z, r)
+            }
+        };
+        let m = Mover {
+            size: ring.personal_space,
+            ..Mover::default()
+        };
+        // GetSafeLocation with reachable 0 about `p`, given at `z`: IsLocationSafe at the point (its z) and the rings'
+        // (their grid heights).
+        let safe_about = |p: Vec2, z: f32, reach: f32| {
+            let ray = |q: Vec2| {
+                let qz = if q == p { z } else { self.grid_height_at(q) };
+                self.is_location_safe_in(scene, q.extend(qz), probe)
+            };
+            self.get_safe_location_with(p, 0.0, reach, m.stamp_radius(), None, &ray)
+        };
         let accepted = spots
             .iter()
             .copied()
             .skip(if ring.retry { 2 } else { 0 })
             .find(|p| self.is_free(*p, m.stamp_radius()) && (!ring.door || sees(*p)));
-        let centre = to_world(centre);
         accepted
-            .and_then(|p| self.get_safe_location(p, 0.0, if ring.door { DOOR_SPOT_REACH } else { SPOT_REACH }, m, None))
+            .and_then(|p| {
+                // A door's spot was given its grid height for the sight test (0x0074F430); snap 1 puts it on the ground
+                // (`GetGroundHeight` 0x0073D520).
+                let z = if ring.door { self.grid_height_at(p) } else { z };
+                let z = scene.map_or(z, |s| s.ground_height(p.extend(z)));
+                safe_about(p, z, if ring.door { DOOR_SPOT_REACH } else { SPOT_REACH })
+            })
             .or_else(|| {
-                let half_diagonal = (long * long * 0.25 + short * short * 0.25).sqrt();
-                let reach = half_diagonal.max(1.0) + MARGIN + ring.personal_space + ring.interact;
-                self.get_safe_location(centre, 0.0, reach, m, None)
+                // `_CIsqrt` of the half diagonal squared (0x0074F5A7), at least 1 (0x0074F5B4), then 0.5 (0x00AE70F8), the
+                // PersonalSpace (or circle) and InteractRadius summed on the x87 stack (0x0074F5D4..0x0074F5E8).
+                let half_diagonal = half_diagonal_squared.sqrt().max(1.0);
+                let reach = (f64::from(half_diagonal) + 0.5 + f64::from(space) + f64::from(ring.interact)) as f32;
+                safe_about(at.xy(), at.z, reach)
             })
     }
 
@@ -5856,20 +5934,21 @@ pub(crate) mod tests {
             door: false,
             area_transition: false,
             retry: false,
+            circle: crate::world::doors::no_patch_radius(0.5),
         };
         // The facing +y leaves the patch unturned: its rectangle is (4.75, 4.75)-(5.75, 5.75), its centre (5.25, 5.25).
         let at = Vec2::new(5.0, 5.0);
         let user = Vec2::new(8.25, 5.25);
         let spot = g
-            .use_spot(
-                &one_cell_patch(),
-                at,
+            .melee_ring_spot(
+                Some(&one_cell_patch()),
+                at.extend(0.0),
                 Vec2::Y,
-                user,
-                0.0,
+                user.extend(0.0),
                 ring,
-                Mover::default(),
                 &|_| true,
+                None,
+                &SafeProbe::default(),
             )
             .expect("a free spot");
         // The east edge x = 5.75, then 0.5 on.
@@ -5900,10 +5979,11 @@ pub(crate) mod tests {
             door: false,
             area_transition: false,
             retry: false,
+            circle: crate::world::doors::no_patch_radius(0.5),
         }
     }
 
-    /// The use spot of a placeable at [`PLACE`] for a user, the default mover.
+    /// The use spot of a placeable at [`PLACE`] for a user `dz` above it, no scene and an empty probe.
     fn spot_of(
         g: &WalkGrid,
         patch: &WalkPatch,
@@ -5913,7 +5993,16 @@ pub(crate) mod tests {
         ring: UseRing,
         sees: &dyn Fn(Vec2) -> bool,
     ) -> Option<Vec2> {
-        g.use_spot(patch, PLACE, facing, user, dz, ring, Mover::default(), sees)
+        g.melee_ring_spot(
+            Some(patch),
+            PLACE.extend(0.0),
+            facing,
+            user.extend(dz),
+            ring,
+            sees,
+            None,
+            &SafeProbe::default(),
+        )
     }
 
     fn near(a: Option<Vec2>, b: Vec2) -> bool {
@@ -5993,15 +6082,15 @@ pub(crate) mod tests {
             columns: 8,
             ..one_cell_patch()
         };
-        let spot = g.use_spot(
-            &long,
-            Vec2::new(1.0, 5.0),
+        let spot = g.melee_ring_spot(
+            Some(&long),
+            Vec3::new(1.0, 5.0, 0.0),
             Vec2::Y,
-            Vec2::new(9.5, 5.25),
-            0.0,
+            Vec3::new(9.5, 5.25, 0.0),
             door(false),
-            Mover::default(),
             &|_| true,
+            None,
+            &SafeProbe::default(),
         );
         // East edge x = 1 + 4.25 = 5.25, then 0.5 + 2.5.
         assert!(near(spot, Vec2::new(8.25, 5.25)), "{spot:?}");
@@ -6053,6 +6142,236 @@ pub(crate) mod tests {
         };
         let far_side = spot_of(&g, &one_cell_patch(), Vec2::Y, user, 0.0, retry, &|_| true);
         assert!(near(far_side, centre + Vec2::Y * along), "{far_side:?}");
+    }
+
+    /// `MeleeRingSpot` (0x0074F240) for a placeable at [`PLACE`] facing +y, a user on its floor.
+    fn ring_spot(
+        g: &WalkGrid,
+        patch: Option<&WalkPatch>,
+        user: Vec2,
+        ring: UseRing,
+        sees: &dyn Fn(Vec2) -> bool,
+        probe: &SafeProbe,
+    ) -> Option<Vec2> {
+        g.melee_ring_spot(
+            patch,
+            PLACE.extend(0.0),
+            Vec2::Y,
+            user.extend(0.0),
+            ring,
+            sees,
+            None,
+            probe,
+        )
+    }
+
+    /// Fixture: a door that is an area transition (its extra 0.25), for [`plain_ring`]'s user.
+    fn door_ring() -> UseRing {
+        UseRing {
+            door: true,
+            area_transition: true,
+            ..plain_ring()
+        }
+    }
+
+    /// A user GetPatchUseSpot leaves where it is (-1) is the answer at once (0x0074F3BD, 0x0074F62B): no spot is tested, so
+    /// even on a grid of walls, with nothing seen, the answer is the user's place.
+    #[test]
+    fn melee_ring_spot_0x0074f240_a_user_the_patch_leaves_is_the_answer_untested() {
+        let g = make(vec![BLOCKED_KIND; 400], 20);
+        let asked = std::cell::Cell::new(0);
+        let sees = |_: Vec2| {
+            asked.set(asked.get() + 1);
+            false
+        };
+        let probe = SafeProbe::default();
+        // Inside the rectangle near its centre, and nearer the centre than the line spot (6.25, 5.25) would be.
+        for user in [Vec2::new(5.4, 5.3), Vec2::new(5.9, 5.25)] {
+            assert_eq!(
+                ring_spot(&g, Some(&one_cell_patch()), user, door_ring(), &sees, &probe),
+                Some(user)
+            );
+        }
+        assert_eq!(asked.get(), 0);
+    }
+
+    /// With no spot from the patch (0) the one spot is on the circle about the placeable (0x0074F31B..0x0074F3B8): the user
+    /// within the radius (its distance squared at most the radius squared, so one on the circle too), else the placeable
+    /// moved toward the user by the radius. Here 4 PersonalSpaces, 2 m.
+    #[test]
+    fn melee_ring_spot_0x0074f240_with_no_patch_takes_the_user_within_the_circle_else_its_rim() {
+        let g = make(vec![0u8; 400], 20);
+        let probe = SafeProbe::default();
+        let spot = |user: Vec2| ring_spot(&g, None, user, plain_ring(), &|_| true, &probe);
+        assert!(near(spot(Vec2::new(6.0, 5.0)), Vec2::new(6.0, 5.0)));
+        assert!(near(spot(Vec2::new(7.0, 5.0)), Vec2::new(7.0, 5.0)), "on the circle");
+        assert!(near(spot(Vec2::new(9.0, 5.0)), Vec2::new(7.0, 5.0)));
+        assert!(near(spot(Vec2::new(5.0, 2.0)), Vec2::new(5.0, 3.0)));
+    }
+
+    /// With three spots (1) they are tried line spot, near side, far side (0x0074F409, 0x0074F461, 0x0074F4D3): a door
+    /// that sees none is asked of each in that order.
+    #[test]
+    fn melee_ring_spot_0x0074f240_tries_the_line_spot_then_the_near_side_then_the_far_side() {
+        let g = make(vec![0u8; 400], 20);
+        let seen = std::cell::RefCell::new(Vec::new());
+        let sees = |p: Vec2| {
+            seen.borrow_mut().push(p);
+            false
+        };
+        ring_spot(
+            &g,
+            Some(&one_cell_patch()),
+            Vec2::new(8.25, 5.25),
+            door_ring(),
+            &sees,
+            &SafeProbe::default(),
+        );
+        let seen = seen.into_inner();
+        // The east edge 5.75 and 0.25 + 0.5 on; the centre (5.25, 5.25) and 1 m along +y and back.
+        let want = [Vec2::new(6.5, 5.25), Vec2::new(5.25, 6.25), Vec2::new(5.25, 4.25)];
+        assert_eq!(seen.len(), want.len(), "{seen:?}");
+        for (p, w) in seen.iter().zip(want) {
+            assert!(near(Some(*p), w), "{seen:?}");
+        }
+    }
+
+    /// A spot is accepted when it is free at the user's own movement radius (`MovementPath::IsFree` 0x00A62A90: the stamp
+    /// radius of its PersonalSpace, halved) and, for a door, seen (0x0074F444): a user of PersonalSpace 2 (IsFree's radius
+    /// 0.6) finds the line spot (8, 5.25) shut by a wall 0.56 m off, so the near side is the first asked to be seen; one
+    /// not seen is passed over for the far side.
+    #[test]
+    fn melee_ring_spot_0x0074f240_takes_a_spot_free_for_the_user_and_seen_by_a_door() {
+        let mut g = make(vec![0u8; 400], 20);
+        // The cell whose middle is (8.25, 5.75).
+        g.set_kind(11, 16, BLOCKED_KIND);
+        let ring = UseRing {
+            personal_space: 2.0,
+            circle: crate::world::doors::no_patch_radius(2.0),
+            ..door_ring()
+        };
+        let seen = std::cell::RefCell::new(Vec::new());
+        let sees = |p: Vec2| {
+            seen.borrow_mut().push(p);
+            seen.borrow().len() >= 2
+        };
+        let found = ring_spot(
+            &g,
+            Some(&one_cell_patch()),
+            Vec2::new(8.25, 5.25),
+            ring,
+            &sees,
+            &SafeProbe::default(),
+        );
+        let seen = seen.into_inner();
+        // The side spots 2 + 0.5 from the centre along the facing.
+        let (near_side, far_side) = (Vec2::new(5.25, 7.75), Vec2::new(5.25, 2.75));
+        assert_eq!(seen.len(), 2, "{seen:?}");
+        assert!(
+            near(Some(seen[0]), near_side) && near(Some(seen[1]), far_side),
+            "{seen:?}"
+        );
+        assert!(near(found, far_side), "{found:?}");
+    }
+
+    /// Retry (the 5th argument, 0x0074F407 and 0x0074F47D) skips the line spot and the near side; a placeable with no
+    /// patch has the circle's one spot alone, which is then not tried: the search about the placeable answers.
+    #[test]
+    fn melee_ring_spot_0x0074f240_retry_skips_a_patchless_placeables_one_spot() {
+        let g = make(vec![0u8; 400], 20);
+        let probe = SafeProbe::default();
+        let user = Vec2::new(9.0, 5.0);
+        let retry = UseRing {
+            retry: true,
+            ..plain_ring()
+        };
+        assert!(near(
+            ring_spot(&g, None, user, plain_ring(), &|_| true, &probe),
+            Vec2::new(7.0, 5.0)
+        ));
+        assert!(near(ring_spot(&g, None, user, retry, &|_| true, &probe), PLACE));
+    }
+
+    /// An accepted spot is asked GetSafeLocation within 3 m, a door's within 1.5 m (0x0074F54C, 0x0074F554 at 0x0074F591):
+    /// with IsLocationSafe's IsFree at 2.5 m and a wall of cell middles down x = 7.25, a point is safe at x 4.75 between
+    /// two rows' middles: 1.5 m from the line spot (6.25, 5.25), found on its ring's left side; a door's line spot
+    /// (6.5, 5.25) has none within 1.5 m, and the search about the placeable (5, 5) answers its first ring's left side.
+    #[test]
+    fn melee_ring_spot_0x0074f240_searches_about_an_accepted_spot_within_its_reach() {
+        let mut g = make(vec![0u8; 400], 20);
+        for row in 0..20 {
+            g.set_kind(row, 14, BLOCKED_KIND);
+        }
+        let probe = SafeProbe {
+            half: 5.0,
+            ..Default::default()
+        };
+        let user = Vec2::new(8.25, 5.25);
+        let plain = ring_spot(&g, Some(&one_cell_patch()), user, plain_ring(), &|_| true, &probe);
+        assert!(near(plain, Vec2::new(4.75, 4.0)), "{plain:?}");
+        let door = ring_spot(&g, Some(&one_cell_patch()), user, door_ring(), &|_| true, &probe);
+        assert!(near(door, Vec2::new(4.75, 5.0)), "{door:?}");
+    }
+
+    /// With no spot accepted, GetSafeLocation about the placeable's own place (+0x120, 0x0074F611), not the rectangle's
+    /// centre, within max(half diagonal, 1) + 0.5 + R + InteractRadius (0x0074F5A3..0x0074F5E8), R the circle's radius
+    /// where the spot came from the circle (0x0074F324): a placeable walled in to 2 m about it is reached on the ring at
+    /// 2.25 m, within 1 + 0.5 + 2 but past 1 + 0.5 + its user's PersonalSpace.
+    #[test]
+    fn melee_ring_spot_0x0074f240_falls_back_about_the_placeable_within_the_circles_reach() {
+        let g = make(vec![0u8; 400], 20);
+        let probe = SafeProbe::default();
+        let unseen = ring_spot(
+            &g,
+            Some(&one_cell_patch()),
+            Vec2::new(8.25, 5.25),
+            door_ring(),
+            &|_| false,
+            &probe,
+        );
+        assert_eq!(
+            unseen,
+            Some(PLACE),
+            "the placeable's place, not the centre (5.25, 5.25)"
+        );
+        let mut walled = make(vec![0u8; 400], 20);
+        for row in 6..=13 {
+            for column in 6..=13 {
+                walled.set_kind(row, column, BLOCKED_KIND);
+            }
+        }
+        let found =
+            ring_spot(&walled, None, Vec2::new(9.0, 5.0), plain_ring(), &|_| true, &probe).expect("the ring at 2.25 m");
+        let off = found - PLACE;
+        assert_eq!(off.x.abs().max(off.y.abs()), 2.25, "{found:?}");
+    }
+
+    /// Each GetSafeLocation candidate is IsLocationSafe's for the user (0x0073DE70 over the probe): a creature standing on
+    /// the line spot refuses it, and a ring point about it is taken instead.
+    #[test]
+    fn melee_ring_spot_0x0074f240_asks_is_location_safe_for_the_user() {
+        let g = make(vec![0u8; 400], 20);
+        let user = Vec2::new(8.25, 5.25);
+        let line = Vec2::new(6.25, 5.25);
+        let clear = SafeProbe {
+            half: 0.3,
+            ..Default::default()
+        };
+        let found = ring_spot(&g, Some(&one_cell_patch()), user, plain_ring(), &|_| true, &clear);
+        assert!(near(found, line), "{found:?}");
+        let crowded = SafeProbe {
+            discs: vec![crate::Disc {
+                id: 1,
+                centre: line,
+                radius: 0.3,
+            }],
+            ..clear
+        };
+        let found =
+            ring_spot(&g, Some(&one_cell_patch()), user, plain_ring(), &|_| true, &crowded).expect("a ring point");
+        assert!(found.distance(line) > 1e-3, "{found:?}");
+        let off = found - line;
+        assert!(off.x.abs().max(off.y.abs()) <= SPOT_REACH);
     }
 
     /// A detected trap counts its patch's cells into bits 4-5 and undetecting clears them (0x00A490B0, 0x00A49110); the

@@ -664,6 +664,7 @@ impl CommandHost<AnimationNodeIndex> for CommandBody<'_, '_, '_> {
         personal_space: f32,
         eye: f32,
         retry: bool,
+        probe: &paragon_core::SafeProbe,
     ) -> Option<paragon_core::math::Vec2> {
         let ground = crate::movement::ground::current();
         crate::world::doors::use_spot(
@@ -675,6 +676,7 @@ impl CommandHost<AnimationNodeIndex> for CommandBody<'_, '_, '_> {
             personal_space,
             eye,
             retry,
+            probe,
         )
         .map(|spot| spot.core())
     }

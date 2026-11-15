@@ -442,7 +442,9 @@ fn failed<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, command: u6
             // again is the placeable's own: the base slot (`CCObject::MeleeRingSpot` 0x0069A0E0) is never asked here.
             // The user's `GetHeight(1)` (0x006A1A30), its eye for the spot's sight test.
             let eye = cx.f.world.get(object).map_or(crate::DEFAULT_HEAD, crate::head_height);
-            host.use_spot(g, t, here, personal_space, eye, true)
+            // The user's IsLocationSafe probe for the spot's GetSafeLocation calls (creature check 0).
+            let probe = cx.f.safe_probe(object, false);
+            host.use_spot(g, t, here, personal_space, eye, true, &probe)
         })
     {
         host.parts().0.searching = Some(Searching {

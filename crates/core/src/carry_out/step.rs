@@ -94,7 +94,8 @@ pub trait CommandHost<N> {
     /// What is left of the stop clip's travel (`MovementController::StopClipTravelLeft` 0x00A636B0).
     fn stop_left(&self, world: &World, object: u32) -> f32;
     /// The placeable's use spot (`CCPlaceable::GetUseSpot` 0x0074F240) for a user at `user` of that personal space and eye
-    /// height; `retry` its 5th argument. None where its melee ring has no room.
+    /// height; `retry` its 5th argument; `probe` the user's, for IsLocationSafe's ray in its GetSafeLocation calls. None where
+    /// its melee ring has no room.
     fn use_spot(
         &self,
         grid: &WalkGrid,
@@ -103,6 +104,7 @@ pub trait CommandHost<N> {
         personal_space: f32,
         eye: f32,
         retry: bool,
+        probe: &SafeProbe,
     ) -> Option<Vec2>;
     /// `CCArea::GetSafeLocation` (0x0073E370) about `at` within `reach`, `reachable` its flag, for the jumps.
     fn jump_spot(&self, grid: &WalkGrid, at: Vec3, reach: f32, reachable: bool, probe: &SafeProbe) -> Option<Vec3>;
@@ -1505,13 +1507,15 @@ fn begin_use<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, command:
     // The target's slot 0x98: an object that is no placeable nor creature answers its own place (`CCObject::MeleeRingSpot`
     // 0x0069A0E0), its height its own; a placeable its use spot on the ground under it.
     let base = cx.f.world.get(target).and_then(crate::world::objects::melee_ring_spot);
+    // The user's IsLocationSafe probe for the spot's GetSafeLocation calls (creature check 0, 0x0074F56A and 0x0074F5F3).
+    let probe = cx.f.safe_probe(object, false);
     let spot = match (base, cx.grid.as_deref()) {
         (Some(base), _) => Some(base),
         (None, None) => Some(there.xy().extend(0.0)),
         (None, Some(g)) => cx.f.world.get(target).and_then(|t| {
             // The user's `GetHeight(1)` (0x006A1A30), its eye for the spot's sight test.
             let eye = cx.f.world.get(object).map_or(crate::DEFAULT_HEAD, crate::head_height);
-            host.use_spot(g, t, here, personal_space, eye, false)
+            host.use_spot(g, t, here, personal_space, eye, false, &probe)
                 .map(|s| s.extend(g.grid_height_at(s)))
         }),
     };

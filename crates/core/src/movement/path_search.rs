@@ -32,7 +32,7 @@ impl Default for Mover {
     }
 }
 
-/// What the melee-ring spot of a placeable depends on besides its patch ([`WalkGrid::use_spot`]): the user's
+/// What the melee-ring spot of a placeable depends on besides its patch ([`WalkGrid::melee_ring_spot`]): the user's
 /// PersonalSpace, the placeable template's InteractRadius, and whether it is a door (`placeable_types.BaseType` 1).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct UseRing {
@@ -49,6 +49,9 @@ pub struct UseRing {
     /// can reach. Where the placeable has no patch the line spot is the only spot and is skipped: the safe location
     /// about the placeable follows.
     pub retry: bool,
+    /// The radius of the circle about the placeable `MeleeRingSpot` (0x0074F240) makes its one spot on where the patch gives
+    /// none (0x0074F2F9..0x0074F324): 4 times the user's PersonalSpace, or a body bag's ([`crate::world::doors::use_circle_radius`]).
+    pub circle: f32,
 }
 
 impl Mover {

@@ -197,32 +197,22 @@ pub fn body_bag_radius(bag_space: f32, personal_space: f32) -> f32 {
     bag_space + 0.5 + USE_SPOT_EXTRA_RADIUS + personal_space
 }
 
-/// Where the one spot is tried for a placeable with no patch: the user's own place within that radius of the centre, else on the line
-/// from the centre to the user at that radius.
-pub fn no_patch_spot(at: Vec2, user: Vec2, radius: f32) -> Vec2 {
-    let (dx, dy) = (user.x - at.x, user.y - at.y);
-    if (dx * dx + dy * dy).sqrt() <= radius {
-        return user;
+/// The radius of the circle `MeleeRingSpot` (0x0074F240) makes about a placeable its patch gives no spot for
+/// (0x0074F2F9..0x0074F324, [`crate::movement::walkgrid::UseRing::circle`]): a body bag holding its creature (+0x664 not -1)
+/// has [`body_bag_radius`] of the creature's PerSpace by the appearance it cached (`GetBodyBagPersonalSpace` 0x0074CC30 at
+/// 0x0074F305), any other placeable [`no_patch_radius`].
+pub fn use_circle_radius(
+    data: Option<&dyn crate::world::game::Data>,
+    target: &crate::Object,
+    personal_space: f32,
+) -> f32 {
+    match target.state.get("body_bag_of") {
+        Some(_) => {
+            let appearance = target.state.get(BODY_BAG_APPEARANCE).copied().unwrap_or(0);
+            body_bag_radius(get_body_bag_personal_space(data, appearance), personal_space)
+        }
+        None => no_patch_radius(personal_space),
     }
-    // `Vec2::normalize_or_zero`.
-    let rcp = (dx * dx + dy * dy).sqrt().recip();
-    let (nx, ny) = if rcp.is_finite() && rcp > 0.0 {
-        (dx * rcp, dy * rcp)
-    } else {
-        (0.0, 0.0)
-    };
-    Vec2::new(at.x + nx * radius, at.y + ny * radius)
-}
-
-/// The reach of GetSafeLocation for that one spot: 1.5 m for a door, 3 m for another placeable.
-pub fn no_patch_spot_reach(door: bool) -> f32 {
-    if door { 1.5 } else { 3.0 }
-}
-
-/// The reach of the GetSafeLocation about the centre when that spot fails: 1.5 m + PersonalSpace + InteractRadius (the patch's half
-/// diagonal, which sets this reach, is 0 with no patch).
-pub fn no_patch_centre_reach(personal_space: f32, interact: f32) -> f32 {
-    1.5 + personal_space + interact
 }
 
 /// An open door's opacity, the model's alpha 0x0074E850 gives it (GOG 1.05; DAOLib dev/PLACEABLES.md): only for a
@@ -553,6 +543,24 @@ mod tests {
         assert!(body_bag_radius(0.3, 0.35) > no_patch_radius(0.35));
     }
 
+    /// `MeleeRingSpot`'s circle (0x0074F2F9..0x0074F324): a body bag holding its creature (+0x664 not -1) takes the creature's
+    /// PerSpace (`GetBodyBagPersonalSpace` 0x0074CC30: 0 where no table answers) + 0.5 + the slack + the user's PersonalSpace;
+    /// any other placeable 4 PersonalSpaces.
+    #[test]
+    fn use_circle_radius_0x0074f240_a_body_bags_circle_and_any_others() {
+        let mut world = crate::World::default();
+        let id = placeable(&mut world, true);
+        assert_eq!(
+            use_circle_radius(None, world.get(id).unwrap(), 0.5),
+            no_patch_radius(0.5)
+        );
+        world.get_mut(id).unwrap().state.insert("body_bag_of", 7);
+        assert_eq!(
+            use_circle_radius(None, world.get(id).unwrap(), 0.5),
+            body_bag_radius(0.0, 0.5)
+        );
+    }
+
     #[test]
     fn a_detected_trap_is_counted_once_and_lifted_when_undetected() {
         /// Fixture: a placeable's appearance, any above 0.
@@ -566,25 +574,6 @@ mod tests {
         assert_eq!(trap_step(0, 0, APPEARANCE), TrapStep::Nothing);
         // 0x0074FBDF compares the whole int: another value other than 0 is counted again.
         assert_eq!(trap_step(3, 1, APPEARANCE), TrapStep::Count);
-    }
-
-    #[test]
-    fn a_placeable_with_no_patch_tries_the_user_within_four_personal_spaces_else_the_line() {
-        let radius = no_patch_radius(0.5);
-        assert_eq!(radius, 2.0);
-        assert_eq!(
-            no_patch_spot(Vec2::new(0.0, 0.0), Vec2::new(1.0, 0.0), radius),
-            Vec2::new(1.0, 0.0)
-        );
-        assert_eq!(
-            no_patch_spot(Vec2::new(0.0, 0.0), Vec2::new(10.0, 0.0), radius),
-            Vec2::new(2.0, 0.0)
-        );
-        // On the centre itself: within the radius.
-        assert_eq!(
-            no_patch_spot(Vec2::new(3.0, 3.0), Vec2::new(3.0, 3.0), radius),
-            Vec2::new(3.0, 3.0)
-        );
     }
 
     #[test]

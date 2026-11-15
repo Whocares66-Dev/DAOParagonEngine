@@ -2257,7 +2257,16 @@ mod tests {
         fn stop_left(&self, _: &World, _: u32) -> f32 {
             0.0
         }
-        fn use_spot(&self, _: &WalkGrid, _: &crate::Object, _: Vec3, radius: f32, _: f32, _: bool) -> Option<Vec2> {
+        fn use_spot(
+            &self,
+            _: &WalkGrid,
+            _: &crate::Object,
+            _: Vec3,
+            radius: f32,
+            _: f32,
+            _: bool,
+            _: &crate::SafeProbe,
+        ) -> Option<Vec2> {
             self.asked_radius.set(Some(radius));
             self.spot
         }
