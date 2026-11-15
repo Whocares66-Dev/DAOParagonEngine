@@ -876,6 +876,83 @@ mod tests {
         assert!(instance_of(&world, late, POULTICE, "pot").is_none());
     }
 
+    /// A creature that is not yet in the pool, in a world of its own area.
+    fn newcomer(world: &mut World) -> u32 {
+        let area = world.add(ObjectType::Area, "b", "b", 2, Vec3::ZERO);
+        let late = world.add(ObjectType::Creature, "late", "late", area, Vec3::ZERO);
+        crate::party::restore_follower_state(world, late, crate::party::AVAILABLE);
+        late
+    }
+
+    /// `GuiAbilitiesAddIfNotOwner` (0x00719B30) on the hero's stats with the hero itself: the stats' creature (+0x5C)
+    /// is the one passed (0x00719B34), so nothing is added: an instance the hero holds whose ability is not in its
+    /// vector stays out of it, and no ABILITY_ACQUIRED is queued.
+    #[test]
+    fn gui_abilities_add_if_not_owner_0x00719b30_gives_the_owner_nothing() {
+        let (mut world, hero, ..) = party();
+        let it = item(&mut world, "pot", POULTICE);
+        world.party_state.item_abilities.insert(
+            hero,
+            vec![ItemInstance {
+                ability: POULTICE,
+                tag: "pot".into(),
+                item: it,
+            }],
+        );
+        assert!(!world.get(hero).unwrap().abilities.contains(&POULTICE));
+        on_join_pool(&mut world, hero);
+        assert!(!world.get(hero).unwrap().abilities.contains(&POULTICE));
+        assert!(acquired(&world, hero).is_empty());
+        assert_eq!(world.party_state.item_abilities[&hero].len(), 1);
+    }
+
+    /// `GuiAbilitiesAddIfNotOwner` (0x00719B30): with no party data on the hero's stats (+0x1B4 null, 0x00719B3F) there
+    /// are no instances to give, so the joiner gains no ability and is told of none.
+    #[test]
+    fn gui_abilities_add_if_not_owner_0x00719b30_gives_nothing_without_the_heros_party_data() {
+        let (mut world, hero, ..) = party();
+        assert!(!world.party_state.item_abilities.contains_key(&hero));
+        let late = newcomer(&mut world);
+        let before: Vec<i32> = world.get(late).unwrap().abilities.iter().copied().collect();
+        on_join_pool(&mut world, late);
+        let after: Vec<i32> = world.get(late).unwrap().abilities.iter().copied().collect();
+        assert_eq!(after, before);
+        assert!(acquired(&world, late).is_empty());
+        assert!(world.party_state.item_abilities.get(&late).is_none_or(|l| l.is_empty()));
+    }
+
+    /// `GuiAbilitiesAddIfNotOwner` (0x00719B30) for another creature jumps to `AddInstancesToStats` (0x0062A8A0) with
+    /// type 4: each of the hero's instances with a source item (+0xB8 not -1) is given by `AddAbility`, so the joiner
+    /// holds the ability, its instance has the hero's item, and it is told once (ABILITY_ACQUIRED: the joiner and the
+    /// item, 1 and the ability). An instance with no source item is not given.
+    #[test]
+    fn gui_abilities_add_if_not_owner_0x00719b30_gives_the_joiner_the_heros_sourced_instances() {
+        let (mut world, hero, ..) = party();
+        let it = item(&mut world, "pot", POULTICE);
+        on_item_added(&mut world, it);
+        world
+            .party_state
+            .item_abilities
+            .get_mut(&hero)
+            .unwrap()
+            .push(ItemInstance {
+                ability: OTHER,
+                tag: String::new(),
+                item: crate::vm::value::OBJECT_INVALID,
+            });
+        let late = newcomer(&mut world);
+        on_join_pool(&mut world, late);
+        let o = world.get(late).unwrap();
+        assert!(o.abilities.contains(&POULTICE));
+        assert!(
+            !o.abilities.contains(&OTHER),
+            "an instance with no source item is not given"
+        );
+        assert_eq!(instance_of(&world, late, POULTICE, "pot").map(|i| i.item), Some(it));
+        assert!(instance_of(&world, late, OTHER, "").is_none());
+        assert_eq!(acquired(&world, late), [(vec![late, it], vec![ACQUIRED, POULTICE])]);
+    }
+
     /// `UnregisterAttributes` (0x00719B70) deletes the leaver's party data (the `CreatureAbilities` destructor and delete at
     /// 0x00719E65 to 0x00719E6B, +0x1B4 set to 0 at 0x00719E79): its item-ability instances, its quick bars and its auto
     /// level-up go with it. Another pool member's stay.
