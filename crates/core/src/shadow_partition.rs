@@ -664,6 +664,20 @@ mod tests {
         let at = Vec3::new(axes[0].dot(centre), axes[1].dot(centre), axes[2].dot(centre));
         assert!((box_.min - (at - splat(2.0))).length() < 1e-5, "{box_:?}");
         assert!((box_.max - (at + splat(2.0))).length() < 1e-5, "{box_:?}");
+        // Rows that only swap the level's axes: the centre (1, 2, 3) lands at (2, 3, 1).
+        let mut swapped = EMPTY;
+        assert!(mark_object_in_partition(
+            &mut swapped,
+            &hull,
+            0.0,
+            &[Vec3::Y, Vec3::Z, Vec3::X],
+            Some((Vec3::new(1.0, 2.0, 3.0), 2.0)),
+            &[CASTING]
+        ));
+        assert_eq!(
+            (swapped.min, swapped.max),
+            (Vec3::new(0.0, 1.0, -1.0), Vec3::new(4.0, 5.0, 3.0))
+        );
     }
 
     /// 0x00454D4E and 0x00454D5E: the radius goes to `AddSphere` as it is, so the box is held in the hull and the sun side
