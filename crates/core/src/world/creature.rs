@@ -3083,6 +3083,145 @@ mod hands {
             Some(vec![1, 0])
         );
     }
+
+    /// A creature for `RecheckWeaponsDrawn` (0x006A8580): a dual-weapon record, both hands' bytes `drawn`, the template's
+    /// byte (+0xC60 +0x0A) `template`, no tree order or command left over.
+    fn rechecked(drawn: bool, template: bool) -> (World, u32) {
+        let (mut w, c) = creature(3);
+        let o = w.get_mut(c).unwrap();
+        set_weapons_drawn(o, drawn, DrawnHand::Both);
+        o.state.insert(TEMPLATE_DRAWN, i32::from(template));
+        o.creature.tree_orders.clear();
+        (w, c)
+    }
+
+    /// `RecheckWeaponsDrawn` (0x006A8580): `WeaponsDrawn` equal to the template's byte with force off returns 0 at once
+    /// (0x006A85B3-0x006A85BE), in either form: no command, no hand moved, no trees ordered.
+    #[test]
+    fn recheck_weapons_drawn_0x006a8580_does_nothing_where_drawn_is_the_templates() {
+        for state in [false, true] {
+            let (mut w, c) = rechecked(state, state);
+            assert_eq!(recheck_weapons_drawn(&mut w, c, false), Recheck::Same);
+            assert_eq!(recheck_instant(w.get_mut(c).unwrap(), false), Recheck::Same);
+            let o = w.get(c).unwrap();
+            assert!(o.commands.is_empty() && o.current.is_none(), "drawn {state}");
+            assert_eq!(bytes(&w, c), (state, state));
+            assert!(w.get(c).unwrap().creature.tree_orders.is_empty());
+        }
+    }
+
+    /// `RecheckWeaponsDrawn` (0x006A8580): force (`CMP [ESP+0x24], 0` at 0x006A85B7) acts though the drawn state already is
+    /// the template's: the queued form queues its Sheathing, the instant form raises the draws of a drawn template.
+    #[test]
+    fn recheck_weapons_drawn_0x006a8580_force_acts_on_an_equal_state() {
+        let (mut w, c) = rechecked(true, true);
+        assert_eq!(recheck_weapons_drawn(&mut w, c, true), Recheck::Queued);
+        assert_eq!(w.get(c).unwrap().commands.len(), 1);
+
+        let (mut w, c) = rechecked(true, true);
+        assert_eq!(recheck_instant(w.get_mut(c).unwrap(), true), Recheck::Drawn);
+        assert_eq!(w.get(c).unwrap().creature.tree_orders.len(), 2);
+
+        let (mut w, c) = rechecked(false, false);
+        assert_eq!(recheck_weapons_drawn(&mut w, c, true), Recheck::Queued);
+        assert_eq!(w.get(c).unwrap().commands.back().map(|q| q.ints[0]), Some(2));
+    }
+
+    /// `RecheckWeaponsDrawn(0, ..)` (0x006A8580) with a drawn template and sheathed hands: a Sheathing (39) queued at the back
+    /// with int 0 1, a draw (`MOV EBX, 1` at 0x006A8611, `SetInteger(0, EBX)` 0x006A864A); the answer 1.
+    #[test]
+    fn recheck_weapons_drawn_0x006a8580_queues_a_draw_for_a_drawn_template() {
+        let (mut w, c) = rechecked(false, true);
+        assert_eq!(recheck_weapons_drawn(&mut w, c, false), Recheck::Queued);
+        let q = w.get(c).unwrap().commands.back().cloned().unwrap();
+        assert_eq!((q.kind, q.ints[0]), (crate::commands::SHEATHING, 1));
+    }
+
+    /// `RecheckWeaponsDrawn(0, ..)` (0x006A8580) with a template that is not drawn and drawn hands: the Sheathing's int 0 is
+    /// 2, the toggle (`MOV EBX, 2` at 0x006A860A).
+    #[test]
+    fn recheck_weapons_drawn_0x006a8580_queues_the_toggle_for_a_sheathed_template() {
+        let (mut w, c) = rechecked(true, false);
+        assert_eq!(recheck_weapons_drawn(&mut w, c, false), Recheck::Queued);
+        let q = w.get(c).unwrap().commands.back().cloned().unwrap();
+        assert_eq!((q.kind, q.ints[0]), (crate::commands::SHEATHING, 2));
+    }
+
+    /// `RecheckWeaponsDrawn(0, ..)` (0x006A8580): `QueueNewCommand`'s last argument is 0 (0x006A864F-0x006A8657), so the
+    /// Sheathing sends no COMMAND_COMPLETE; it goes in at the back, behind a command already queued, and the queued form
+    /// moves no hand itself.
+    #[test]
+    fn recheck_weapons_drawn_0x006a8580_queues_a_silent_sheathing_at_the_back() {
+        let (mut w, c) = rechecked(false, true);
+        w.add_command(
+            c,
+            crate::commands::CommandData {
+                kind: crate::commands::WAIT,
+                ..Default::default()
+            },
+        );
+        let before = w.get(c).unwrap().commands.len();
+        assert_eq!(recheck_weapons_drawn(&mut w, c, false), Recheck::Queued);
+        let o = w.get(c).unwrap();
+        assert_eq!(o.commands.len(), before + 1);
+        let q = o.commands.back().unwrap();
+        assert_eq!((q.kind, q.silent), (crate::commands::SHEATHING, true));
+        assert_eq!(bytes(&w, c), (false, false));
+        assert!(w.get(c).unwrap().creature.tree_orders.is_empty());
+    }
+
+    /// `RecheckWeaponsDrawn(1, ..)` (0x006A8580) with a drawn template and sheathed hands: `SetCombatTrees(1)` (0x006A85EC, the
+    /// host's on [`Recheck::Drawn`]), then events 3 and 4 (0x006A85F5, 0x006A85FE) draw both hands, each ordering the weapon
+    /// trees; no command is queued.
+    #[test]
+    fn recheck_weapons_drawn_0x006a8580_instant_draws_both_hands_for_a_drawn_template() {
+        use crate::world::properties::TreeOrder::WeaponTrees;
+        let (mut w, c) = rechecked(false, true);
+        assert_eq!(recheck_instant(w.get_mut(c).unwrap(), false), Recheck::Drawn);
+        let o = w.get(c).unwrap();
+        assert_eq!(bytes(&w, c), (true, true));
+        assert!(weapons_drawn(o));
+        assert_eq!(
+            o.creature.tree_orders,
+            [WeaponTrees { equip: true }, WeaponTrees { equip: true }]
+        );
+        assert!(o.commands.is_empty() && o.current.is_none());
+    }
+
+    /// `RecheckWeaponsDrawn(1, ..)` (0x006A8580) with a template that is not drawn and drawn hands: nothing (`JNZ 0x006A8663`
+    /// at 0x006A85E6), the hands left drawn, yet the answer 1, not the equal state's 0.
+    #[test]
+    fn recheck_weapons_drawn_0x006a8580_instant_keeps_a_sheathed_templates_hands() {
+        let (mut w, c) = rechecked(true, false);
+        assert_eq!(recheck_instant(w.get_mut(c).unwrap(), false), Recheck::Kept);
+        assert_eq!(bytes(&w, c), (true, true));
+        let o = w.get(c).unwrap();
+        assert!(o.creature.tree_orders.is_empty() && o.commands.is_empty());
+    }
+
+    /// `RecheckWeaponsDrawn(1, 0)` (0x006A8580) twice on a drawn template: the first draws both hands, and the second finds
+    /// `WeaponsDrawn` (0x007C34C0) equal to the template's byte and returns 0 with nothing more ordered.
+    #[test]
+    fn recheck_weapons_drawn_0x006a8580_instant_again_after_the_draw_does_nothing() {
+        let (mut w, c) = rechecked(false, true);
+        assert_eq!(recheck_instant(w.get_mut(c).unwrap(), false), Recheck::Drawn);
+        w.get_mut(c).unwrap().creature.tree_orders.clear();
+        assert_eq!(recheck_instant(w.get_mut(c).unwrap(), false), Recheck::Same);
+        assert!(w.get(c).unwrap().creature.tree_orders.is_empty());
+        assert_eq!(bytes(&w, c), (true, true));
+    }
+
+    /// `RecheckWeaponsDrawn` (0x006A8580) compares with `WeaponsDrawn` (0x007C34C0), not with a hand's byte: a weapon and shield
+    /// (record 1) with the main hand alone drawn is not drawn, so a drawn template still queues the draw.
+    #[test]
+    fn recheck_weapons_drawn_0x006a8580_compares_weapons_drawn_not_one_hand() {
+        let (mut w, c) = creature(1);
+        let o = w.get_mut(c).unwrap();
+        set_weapons_drawn(o, true, DrawnHand::Main);
+        o.state.insert(TEMPLATE_DRAWN, 1);
+        assert_eq!(recheck_weapons_drawn(&mut w, c, false), Recheck::Queued);
+        assert_eq!(w.get(c).unwrap().commands.back().map(|q| q.ints[0]), Some(1));
+    }
 }
 
 /// Contracts of a creature's client update, through core's public API (DAOLib dev/EFFECTS.md, COMBAT.md; the exe's address in each
