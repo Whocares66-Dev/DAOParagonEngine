@@ -1267,7 +1267,6 @@ mod tests {
         };
         let asset = Arc::new(EffectAsset {
             row: daolib_sys::EffectRow::default(),
-            priority: 0,
             tint: None,
             emitters: crate::render::vfx::emitter::blueprints(&effect),
             effect,
@@ -1548,7 +1547,6 @@ mod tests {
         };
         let asset = Arc::new(EffectAsset {
             row,
-            priority: 0,
             tint: None,
             emitters: crate::render::vfx::emitter::blueprints(&effect),
             effect,

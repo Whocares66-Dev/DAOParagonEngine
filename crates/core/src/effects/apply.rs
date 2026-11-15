@@ -47,8 +47,8 @@ fn visual_started(e: &EffectData) -> bool {
 /// has it removed through the holder's slot 0x44 (`CCObject::RemoveVfx` 0x00695360, CALL at 0x007A0176) with the holder's keep byte
 /// (+5, 0x007A0169) as `immediate`, and its handle put back to -1 (0x007A017E: [`EffectData::visual_stopped`]); one with no visual
 /// made is left alone. The effect stays listed and valid. The answer is 1 either way, which the callers that keep the effect
-/// (`RemoveVisualEffectKeep` 0x007A0210) replace by 3. `SelectTopEffectVisual` (0x0079F7A0, CALL at 0x007A0185) is the host's
-/// (render/vfx/remote.rs).
+/// (`RemoveVisualEffectKeep` 0x007A0210) replace by 3. `SelectTopEffectVisual` (0x0079F7A0, CALL at 0x007A0185) is
+/// [`select_top_effect_visual`], which the host runs as it sees the visual taken off (render/vfx/remote.rs).
 pub(crate) fn remove_visual_effect(world: &mut World, holder: u32, id: i32) {
     let Some(e) = world
         .get_mut(holder)
@@ -59,6 +59,47 @@ pub(crate) fn remove_visual_effect(world: &mut World, holder: u32, id: i32) {
     };
     e.visual_stopped = true;
     stop_picture(world, holder, id);
+}
+
+/// `EffectsManager::SelectTopEffectVisual` (0x0079F7A0): the effect of the holder's list whose visual's remote material is laid
+/// on it (`VfxManager::ApplyRemoteMaterial` 0x0079ECA0 on its handle +0x74, the host's: render/vfx/remote.rs), or none.
+///
+/// Of the holder's valid effects with a visual row (`EffectMatcher::VfxIs` row 0 excluded, 0x0079F7E8; `InvalidWordIs` 0
+/// required, 0x0079F80B), the one whose row's Priority (`CCVisualEffect::GetRowPriority` 0x007E9CA0 of engine int 2,
+/// 0x0079F8A8) is highest and strictly above the baseline, the first of equals in list order (`JLE` at 0x0079F8BD). `applying`
+/// is the call's flag: set (the visual's start, `StartEffectVisual` 0x0079FC10 and `ApplyVisualEffect` 0x007A00A0), the
+/// baseline is `effect`'s own Priority (0x0079F86C), so it and its equals cannot win; clear (its visual's removal,
+/// `RemoveVisualEffect` 0x007A0150 and `FitDurationToVisual` 0x0079FA70), the baseline is 0 and `effect` is passed over by its id
+/// (`IdIs`, expected byte 1, 0x0079F82F). A top whose visual is not made (+0x74 -1, [`visual_started`]) is answered as none:
+/// the manager finds no visual of that handle (0x0079ECB4) and nothing is laid. A holder with no list (slot +8, 0x0079F7D8)
+/// answers none.
+pub fn select_top_effect_visual(
+    data: &dyn crate::Data,
+    world: &World,
+    holder: u32,
+    effect: Option<&EffectData>,
+    applying: bool,
+) -> Option<i32> {
+    let effects = &world.get(holder)?.effects;
+    let row = |e: &EffectData| e.engine.ints.get(ENGINE_INT_VFX).copied().unwrap_or(0);
+    let rowless = |e: &EffectData| row(e) == 0;
+    let mut filter = EffectFilter::default()
+        .exclude(Test::When(&rowless))
+        .require(Test::Invalid(false));
+    if let Some(e) = effect.filter(|_| !applying) {
+        filter = filter.exclude(Test::Id(e.id));
+    }
+    let priority = |e: &EffectData| crate::emitter::get_row_priority(data, row(e) as u32);
+    let mut best = effect.filter(|_| applying).map_or(0, priority);
+    let mut top = None;
+    for e in effects.iter().filter(|e| filter.matches_all(e)) {
+        let p = priority(e);
+        if p > best {
+            best = p;
+            top = Some(e);
+        }
+    }
+    top.filter(|e| visual_started(e)).map(|e| e.id)
 }
 
 /// The holder's slot 0x44 that [`remove_visual_effect`] calls, for an effect already taken off the list (its removal's

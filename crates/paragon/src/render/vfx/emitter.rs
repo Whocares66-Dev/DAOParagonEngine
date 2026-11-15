@@ -575,7 +575,6 @@ mod tests {
         let emitter = Emitter::default();
         let asset = crate::render::vfx::asset::EffectAsset {
             row: daolib_sys::EffectRow::default(),
-            priority: 0,
             tint: None,
             emitters: vec![Some(emitter.clone()), Some(emitter.clone())],
             effect: daolib_sys::Effect {

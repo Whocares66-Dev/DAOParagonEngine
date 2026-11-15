@@ -6397,3 +6397,224 @@ fn read_from_save_the_time_index_read_is_the_one_written_back() {
     };
     assert_eq!(e.saved_time_index(100.0), 4.0);
 }
+
+/// Fixture: vfx_base's Priority by row ID, read by its column hash (`CCVisualEffect::GetRowPriority` 0x007E9CA0).
+struct Priorities(Vec<(i32, i32)>);
+
+impl crate::world::game::Data for Priorities {
+    fn m2da_int_hashed(&self, table: i32, column: i32, row: i32) -> Option<i32> {
+        use crate::emitter::{PRIORITY_HASH, VISUAL_EFFECTS};
+        self.0
+            .iter()
+            .find(|&&(id, _)| table == VISUAL_EFFECTS && column as u32 == PRIORITY_HASH && id == row)
+            .map(|&(_, p)| p)
+    }
+}
+
+/// A visual effect of this id whose visual is made from `row` (its engine int 2, the one `VfxIs` and the Priority read).
+fn top_candidate(id: i32, row: i32) -> EffectData {
+    let mut e = held(TYPE_VISUAL_EFFECT, DURATION_PERMANENT, 0, OBJECT_INVALID, id);
+    e.engine.ints = vec![0, 0, row];
+    e
+}
+
+/// A creature listing these effects, in this order.
+fn listing(world: &mut World, effects: Vec<EffectData>) -> u32 {
+    let c = creature(world, "");
+    world.get_mut(c).unwrap().effects = effects;
+    c
+}
+
+/// The effect of `id` on the holder's list.
+fn listed_effect(world: &World, holder: u32, id: i32) -> EffectData {
+    world
+        .get(holder)
+        .unwrap()
+        .effects
+        .iter()
+        .find(|e| e.id == id)
+        .unwrap()
+        .clone()
+}
+
+/// 0x0079F7D8: a holder with no effect list (no such object) has nothing chosen.
+#[test]
+fn select_top_effect_visual_0x0079f7a0_a_holder_with_no_list_chooses_nothing() {
+    let world = World::default();
+    let data = Priorities(vec![(5, 10)]);
+    assert_eq!(select_top_effect_visual(&data, &world, 9_999, None, false), None);
+}
+
+/// 0x0079F7E8: `VfxIs` 0 with expected byte 1: an effect whose engine int 2 is 0 is no candidate, whatever row 0's Priority.
+#[test]
+fn select_top_effect_visual_0x0079f7a0_passes_over_an_effect_without_a_visual_row() {
+    let mut world = World::default();
+    let data = Priorities(vec![(0, 900), (5, 10)]);
+    let c = listing(
+        &mut world,
+        vec![top_candidate(FIRST_ID, 0), top_candidate(SECOND_ID, 5)],
+    );
+    assert_eq!(select_top_effect_visual(&data, &world, c, None, false), Some(SECOND_ID));
+}
+
+/// 0x0079F80B: `InvalidWordIs` 0 required: an invalid effect still listed is no candidate.
+#[test]
+fn select_top_effect_visual_0x0079f7a0_passes_over_an_invalid_effect() {
+    let mut world = World::default();
+    let data = Priorities(vec![(9, 900), (5, 10)]);
+    let mut invalid = top_candidate(FIRST_ID, 9);
+    invalid.invalid = true;
+    let c = listing(&mut world, vec![invalid, top_candidate(SECOND_ID, 5)]);
+    assert_eq!(select_top_effect_visual(&data, &world, c, None, false), Some(SECOND_ID));
+}
+
+/// 0x0079F82D..0x0079F84E: flag clear, the effect given is passed over by its id (`IdIs`, expected byte 1), the highest
+/// though it is; with no effect given it is chosen.
+#[test]
+fn select_top_effect_visual_0x0079f7a0_flag_clear_passes_over_the_effect_given() {
+    let mut world = World::default();
+    let data = Priorities(vec![(9, 900), (5, 10)]);
+    let c = listing(
+        &mut world,
+        vec![top_candidate(FIRST_ID, 9), top_candidate(SECOND_ID, 5)],
+    );
+    let given = listed_effect(&world, c, FIRST_ID);
+    assert_eq!(
+        select_top_effect_visual(&data, &world, c, Some(&given), false),
+        Some(SECOND_ID)
+    );
+    assert_eq!(select_top_effect_visual(&data, &world, c, None, false), Some(FIRST_ID));
+}
+
+/// 0x0079F86C..0x0079F883: flag set, the baseline is the given effect's own Priority: it and its equals and lowers are not
+/// chosen, a strictly higher one is.
+#[test]
+fn select_top_effect_visual_0x0079f7a0_flag_set_takes_the_effects_priority_as_baseline() {
+    let mut world = World::default();
+    let data = Priorities(vec![(5, 500), (4, 400), (6, 600)]);
+    let c = listing(
+        &mut world,
+        vec![
+            top_candidate(FIRST_ID, 5),
+            top_candidate(SECOND_ID, 5),
+            top_candidate(3, 4),
+        ],
+    );
+    let given = listed_effect(&world, c, FIRST_ID);
+    assert_eq!(select_top_effect_visual(&data, &world, c, Some(&given), true), None);
+    world.get_mut(c).unwrap().effects.push(top_candidate(4, 6));
+    assert_eq!(select_top_effect_visual(&data, &world, c, Some(&given), true), Some(4));
+    // Without the flag the same effects choose from 0, the given one passed over.
+    assert_eq!(select_top_effect_visual(&data, &world, c, Some(&given), false), Some(4));
+}
+
+/// 0x0079F7D4: flag clear or no effect, the baseline is 0: a Priority of 0 or below is never chosen.
+#[test]
+fn select_top_effect_visual_0x0079f7a0_a_priority_of_0_or_below_is_never_chosen() {
+    let mut world = World::default();
+    let data = Priorities(vec![(5, 0), (6, -3)]);
+    let c = listing(
+        &mut world,
+        vec![top_candidate(FIRST_ID, 5), top_candidate(SECOND_ID, 6)],
+    );
+    assert_eq!(select_top_effect_visual(&data, &world, c, None, false), None);
+    assert_eq!(select_top_effect_visual(&data, &world, c, None, true), None);
+    let given = listed_effect(&world, c, FIRST_ID);
+    assert_eq!(select_top_effect_visual(&data, &world, c, Some(&given), false), None);
+}
+
+/// 0x0079F8A8..0x0079F8B3: the Priority is vfx_base's of the row in engine int 2, not the script's int 0; a row the table
+/// lacks counts as 0.
+#[test]
+fn select_top_effect_visual_0x0079f7a0_ranks_by_the_priority_of_engine_int_2() {
+    let mut world = World::default();
+    let data = Priorities(vec![(5, 10), (6, 20), (9, 900)]);
+    let mut script_row_high = top_candidate(FIRST_ID, 5);
+    script_row_high.ints = vec![9];
+    let c = listing(
+        &mut world,
+        vec![script_row_high, top_candidate(SECOND_ID, 6), top_candidate(3, 77)],
+    );
+    assert_eq!(select_top_effect_visual(&data, &world, c, None, false), Some(SECOND_ID));
+    let lacking = listing(&mut world, vec![top_candidate(FIRST_ID, 77)]);
+    assert_eq!(select_top_effect_visual(&data, &world, lacking, None, false), None);
+}
+
+/// `JLE` at 0x0079F8BD: the highest is chosen, the first of equals in list order.
+#[test]
+fn select_top_effect_visual_0x0079f7a0_chooses_the_first_of_the_highest() {
+    let mut world = World::default();
+    let data = Priorities(vec![(5, 500), (4, 100)]);
+    let c = listing(
+        &mut world,
+        vec![
+            top_candidate(3, 4),
+            top_candidate(SECOND_ID, 5),
+            top_candidate(FIRST_ID, 5),
+        ],
+    );
+    assert_eq!(select_top_effect_visual(&data, &world, c, None, false), Some(SECOND_ID));
+}
+
+/// 0x0079F8D2 with 0x0079ECB4: the top whose visual is not made (+0x74 -1) lays nothing, and still keeps a lower one from
+/// being chosen.
+#[test]
+fn select_top_effect_visual_0x0079f7a0_a_top_without_its_visual_lays_nothing() {
+    let mut world = World::default();
+    let data = Priorities(vec![(9, 900), (5, 500)]);
+    let mut stopped = top_candidate(FIRST_ID, 9);
+    stopped.visual_stopped = true;
+    let c = listing(&mut world, vec![stopped, top_candidate(SECOND_ID, 5)]);
+    assert_eq!(select_top_effect_visual(&data, &world, c, None, false), None);
+}
+
+/// JZ at 0x0079F8D0: with no candidate above the baseline nothing is chosen, so nothing is laid.
+#[test]
+fn select_top_effect_visual_0x0079f7a0_no_candidate_chooses_nothing() {
+    let mut world = World::default();
+    let data = Priorities(vec![(5, 500)]);
+    let empty = listing(&mut world, Vec::new());
+    assert_eq!(select_top_effect_visual(&data, &world, empty, None, false), None);
+    let c = listing(&mut world, vec![top_candidate(FIRST_ID, 5)]);
+    let given = listed_effect(&world, c, FIRST_ID);
+    assert_eq!(select_top_effect_visual(&data, &world, c, Some(&given), false), None);
+    assert_eq!(select_top_effect_visual(&data, &world, c, Some(&given), true), None);
+}
+
+/// 0x0079F85F..0x0079F8EF: the choice reads the list and changes nothing on it.
+#[test]
+fn select_top_effect_visual_0x0079f7a0_leaves_the_list_as_it_was() {
+    let mut world = World::default();
+    let data = Priorities(vec![(5, 500), (6, 600)]);
+    let mut invalid = top_candidate(3, 6);
+    invalid.invalid = true;
+    let c = listing(
+        &mut world,
+        vec![top_candidate(FIRST_ID, 5), top_candidate(SECOND_ID, 6), invalid],
+    );
+    let before = world.get(c).unwrap().effects.clone();
+    let given = listed_effect(&world, c, SECOND_ID);
+    select_top_effect_visual(&data, &world, c, Some(&given), false);
+    select_top_effect_visual(&data, &world, c, Some(&given), true);
+    assert_eq!(world.get(c).unwrap().effects, before);
+}
+
+/// `RemoveVisualEffect` (0x007A0150) puts the handle to -1 (0x007A017E), then chooses with the flag clear (0x007A0185): the
+/// effect whose visual was taken off is passed over and the next highest with its visual is chosen; a later choice not
+/// passing over it is blocked by it, still listed with no visual.
+#[test]
+fn select_top_effect_visual_0x0079f7a0_after_remove_visual_effect_chooses_the_next() {
+    let mut world = World::default();
+    let data = Priorities(vec![(VISUAL_ROW, 900), (5, 500)]);
+    let c = creature(&mut world, "");
+    hold_visual(&mut world, c, FIRST_ID);
+    world.get_mut(c).unwrap().effects.push(top_candidate(SECOND_ID, 5));
+    assert_eq!(select_top_effect_visual(&data, &world, c, None, false), Some(FIRST_ID));
+    super::apply::remove_visual_effect(&mut world, c, FIRST_ID);
+    let removed = listed_effect(&world, c, FIRST_ID);
+    assert_eq!(
+        select_top_effect_visual(&data, &world, c, Some(&removed), false),
+        Some(SECOND_ID)
+    );
+    assert_eq!(select_top_effect_visual(&data, &world, c, None, false), None);
+}

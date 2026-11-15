@@ -559,7 +559,6 @@ mod tests {
     fn asset(phases: [Option<PhaseClip>; 4]) -> EffectAsset {
         EffectAsset {
             row: EffectRow::default(),
-            priority: 0,
             tint: None,
             effect: Effect::default(),
             emitters: Vec::new(),

@@ -8,7 +8,6 @@ use crate::render::vfx::playing::PHASES;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use daolib_sys::{Effect, EffectRow};
-use paragon_core::emitter::get_row_priority;
 use paragon_core::emitter::model_for_size;
 use paragon_core::emitter::tag;
 use std::sync::Arc;
@@ -18,8 +17,6 @@ use paragon_core::visual_effect::{Channel, PhaseClip};
 /// An effect read once: its row, its model's parts, its phases' clips, each emitter's material.
 pub struct EffectAsset {
     pub(crate) row: EffectRow,
-    /// vfx_base's Priority (`CCVisualEffect::GetRowPriority` 0x007E9CA0, its column hash 0x76E5BBCB; 0 when missing).
-    pub(crate) priority: i32,
     /// Its row's Tint, on its nodes with UseVariationTint (0x00546700).
     pub(crate) tint: Option<Vec4>,
     pub(crate) effect: Effect,
@@ -265,13 +262,8 @@ impl EffectLibrary {
             meshes.len(),
             phases.iter().map(Option::is_some).collect::<Vec<_>>()
         );
-        // A model played by its name has no row (id 0, [`EffectLibrary::model_effect`]'s row): no priority.
-        let priority = u32::try_from(id).ok().filter(|&id| id != 0).map_or(0, |id| {
-            get_row_priority(&crate::scripting::install_data::InstallData::new(install, None), id)
-        });
         Ok(EffectAsset {
             row,
-            priority,
             tint,
             emitters,
             effect,
