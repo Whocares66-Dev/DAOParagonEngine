@@ -393,11 +393,13 @@ impl EventProperties {
     }
 
     /// The value it gives 3D_MAXDISTANCE (index 18, 0x005BECCB): the maximum, or where the event's mode (index 16) has
-    /// the custom rolloff bit (0x005BECE3) the maximum over the event's maximum as it stands (`current_max`, read back at
-    /// 0x005BED05 and divided by with no test, 0x005BED0E), the curve being scaled rather than cut.
-    pub fn max_distance_property(&self, current_max: f32) -> f32 {
+    /// the custom rolloff bit (0x005BECE3) the maximum over the event's own (`event_max`, read at 0x005BED05 with
+    /// `this_instance` 0, the `PUSH EBX`, where every other read passes 1, and divided by with no test, 0x005BED0E), the
+    /// curve being scaled rather than cut. Paragon's mixer takes a voice's reach in metres (`voice::rolloff_reach`), so
+    /// the sound object's voice is given the scaled maximum itself, which is this ratio times the event's own.
+    pub fn max_distance_property(&self, event_max: f32) -> f32 {
         if self.custom_rolloff {
-            self.max_distance / current_max
+            self.max_distance / event_max
         } else {
             self.max_distance
         }

@@ -528,13 +528,7 @@ fn play_sounds(
                 })
                 .collect();
         }
-        let mult = o.sound.max_distance_mult;
-        let range = o.range();
-        let (min, max) = if mult > 0.0 {
-            (event.event().min_distance * mult, range)
-        } else {
-            (event.event().min_distance, range)
-        };
+        let max = o.range();
         for r in &mut o.runs {
             if let Some(v) = r.voice {
                 if mixer.alive(v) {
@@ -584,7 +578,8 @@ fn play_sounds(
             spec.fade_in = fade_in;
             spec.spatial = Some(Spatial {
                 at,
-                min,
+                // SetEventProperties (0x005BEC30) writes the block's minimum only where it is 0 or more.
+                min: props.min_distance_property(event.event().min_distance),
                 max,
                 envelope: r.part.distance_envelope().cloned(),
                 occludable: o.sound.occludable,
