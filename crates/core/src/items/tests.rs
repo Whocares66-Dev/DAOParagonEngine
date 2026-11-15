@@ -5209,6 +5209,92 @@ fn get_hand_items_0x006a2b40_hand_1_is_the_main_hand_and_any_other_the_off() {
     assert_eq!(hand_base_damage(&mut w, &data, c, 1), [I(0)]);
 }
 
+/// The test tables with bitm_base's CombatRating of the longsword (base 2) and of the kite shield (base 6) set as given;
+/// `None` leaves that base item without the cell.
+fn rated(sword: Option<f32>, shield: Option<f32>) -> Tables {
+    let mut data = Tables::new();
+    for (base, rating) in [(2, sword), (6, shield)] {
+        let key = (BITM_BASE, "combatrating".to_string(), base);
+        match rating {
+            Some(v) => _ = data.floats.insert(key, v),
+            None => _ = data.floats.remove(&key),
+        }
+    }
+    data
+}
+
+/// A creature with the longsword in its main hand and a kite shield in its off hand, both of the active set.
+fn sword_and_shield(data: &Tables) -> (World, u32, u32) {
+    let (mut w, c, sword) = with_sword(data);
+    let shield = tagged(&mut w, data, c, "shield", "shield");
+    equip_into(&mut w, data, c, sword, SLOT_MAIN, -1);
+    equip_into(&mut w, data, c, shield, SLOT_OFFHAND, -1);
+    (w, c, sword)
+}
+
+/// GetWeaponAttackRating (`ScriptCommand::GetWeaponCombatStat` 0x0066A3B0 over `CCCreature::GetWeaponCombatRating`
+/// 0x006A8680) of a hand.
+fn combat_rating(w: &mut World, data: &Tables, c: u32, hand: i32) -> Vec<Value> {
+    call(w, data, c, GET_WEAPON_ATTACK_RATING, &[O(c), I(hand)])
+}
+
+/// `CCCreature::GetWeaponCombatRating` (0x006A8680): hand 1 (CMP at 0x006A8698) answers the main hand's weapon, equipment
+/// slot 0 (`GetHandItems` 0x006A2B4E), not the off hand's.
+#[test]
+fn get_weapon_combat_rating_0x006a8680_hand_1_answers_the_main_hands_weapon() {
+    let data = rated(Some(2.5), Some(0.5));
+    let (mut w, c, _) = sword_and_shield(&data);
+    assert_eq!(combat_rating(&mut w, &data, c, 1), [F(2.5)]);
+}
+
+/// `CCCreature::GetWeaponCombatRating` (0x006A8680): any hand but 1 (`JNZ` at 0x006A869D) answers the off hand's weapon,
+/// equipment slot 1 (0x006A2B65), never the main hand's.
+#[test]
+fn get_weapon_combat_rating_0x006a8680_any_other_hand_answers_the_off_hands_weapon() {
+    let data = rated(Some(2.5), Some(0.5));
+    let (mut w, c, _) = sword_and_shield(&data);
+    for hand in [0, 2, -1, 100] {
+        assert_eq!(combat_rating(&mut w, &data, c, hand), [F(0.5)], "hand {hand}");
+    }
+}
+
+/// `CCCreature::GetWeaponCombatRating` (0x006A8680): the answer is bitm_base's CombatRating (table 6, hash 0xA2CE7725) at
+/// the weapon's base item as the table holds it (0x006A86BA-0x006A86D3); a new material, which changes the item's stats,
+/// leaves it as it was.
+#[test]
+fn get_weapon_combat_rating_0x006a8680_answers_the_base_items_cell_as_is() {
+    let data = rated(Some(3.25), None);
+    let (mut w, c, sword) = with_sword(&data);
+    equip_into(&mut w, &data, c, sword, SLOT_MAIN, -1);
+    assert_eq!(combat_rating(&mut w, &data, c, 1), [F(3.25)]);
+    call(&mut w, &data, c, SET_ITEM_MATERIAL_TYPE, &[O(sword), I(2)]);
+    assert_eq!(combat_rating(&mut w, &data, c, 1), [F(3.25)]);
+}
+
+/// `CCCreature::GetWeaponCombatRating` (0x006A8680): an empty hand has no item (`TEST EAX, EAX` at 0x006A86B6) and answers
+/// the 0.0 the function starts with (FLDZ at 0x006A8683), for hand 1 and the others alike.
+#[test]
+fn get_weapon_combat_rating_0x006a8680_an_empty_hand_answers_0() {
+    let data = rated(Some(2.5), Some(0.5));
+    let (mut w, c, _) = with_sword(&data);
+    for hand in [1, 0, 2, -1] {
+        assert_eq!(combat_rating(&mut w, &data, c, hand), [F(0.0)], "hand {hand}");
+    }
+}
+
+/// `CCCreature::GetWeaponCombatRating` (0x006A8680): a weapon whose base item has no CombatRating cell leaves `GetFloat`'s
+/// output (0x00A2CC80) at the 0.0 start: the shield in the off hand, and the sword once its cell is gone.
+#[test]
+fn get_weapon_combat_rating_0x006a8680_a_base_item_without_the_cell_answers_0() {
+    let data = rated(Some(2.5), None);
+    let (mut w, c, _) = sword_and_shield(&data);
+    assert_eq!(combat_rating(&mut w, &data, c, 0), [F(0.0)]);
+    assert_eq!(combat_rating(&mut w, &data, c, 1), [F(2.5)]);
+    let data = rated(None, None);
+    let (mut w, c, _) = sword_and_shield(&data);
+    assert_eq!(combat_rating(&mut w, &data, c, 1), [F(0.0)]);
+}
+
 /// One of `template`, tagged `tag`, into `c`'s backpack (CreateItemOnObject).
 fn tagged(w: &mut World, data: &Tables, c: u32, template: &str, tag: &str) -> u32 {
     let v = call(
