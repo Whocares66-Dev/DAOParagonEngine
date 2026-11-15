@@ -14,7 +14,7 @@
 //! mml_fOpacityMultiplier on the character materials, blended.
 
 use super::Scene;
-use crate::creature::body_shapes::{BODY_MASK, BodyShapes, body_shapes};
+use crate::creature::body_shapes::{BodyShapes, body_shapes};
 use crate::render::material_fade::{CameraFaded, FadeAssets, FadeMode};
 use crate::render::render_path::PathMaterials;
 use bevy::math::Affine3A;
@@ -23,40 +23,10 @@ use bevy::prelude::*;
 use paragon_core::camera::MANAGER_STEP;
 use std::sync::Arc;
 
-/// The near fade's sphere about the camera, its alpha and its speed a second (its mask is the bodies', body_shapes.rs).
-const NEAR_RADIUS: f32 = 0.25;
-const NEAR_ALPHA: f32 = 0.05;
-const NEAR_SPEED: f32 = 5.0;
-
-/// The objects the near fade holds: each creature's alpha and target, by its entity.
-#[derive(Resource, Default)]
-pub struct NearFade {
-    alphas: HashMap<Entity, (f32, f32)>,
-}
-
-impl NearFade {
-    /// `CameraRig::IsFadedObject` (0x006C37A0): whether the rig holds the object in its fade list (`this + 0xA8`, a map from
-    /// object id; an entry leaves it when its alpha is back at 1, as `fade_near` removes it). The cursor's pick passes over
-    /// such an object (`GameModeExplore::PickUnderCursor` 0x0070EAA0, the call at 0x0070EBF4).
-    pub fn is_faded_object(&self, entity: Entity) -> bool {
-        self.alphas.contains_key(&entity)
-    }
-
-    /// `CameraRig::SetNearFadeTarget` (0x006C3C80): the target the object's alpha moves toward, written in the rig's fade
-    /// list (`this + 0xA8`, by 0x005007F0, which adds the object when the list has not got it). With no object (the exe's
-    /// id of -1) every object the list holds is given the target, and none is added. An object added starts from the
-    /// alpha it has, 1 (the exe keeps the alpha on the object, +0x194; here it is beside the target).
-    pub fn set_near_fade_target(&mut self, target: f32, object: Option<Entity>) {
-        match object {
-            Some(entity) => self.alphas.entry(entity).or_insert((1.0, 1.0)).1 = target,
-            None => {
-                for held in self.alphas.values_mut() {
-                    held.1 = target;
-                }
-            }
-        }
-    }
-}
+/// The rig's fade list (`paragon_core::camera::near_fade::NearFade`, where its rules are: `CameraRig::IsFadedObject`
+/// 0x006C37A0, `SetNearFadeTarget` 0x006C3C80, `FadeNearbyObjects` 0x006C4130), with each creature's entity as its key.
+#[derive(Resource, Default, Deref, DerefMut)]
+pub struct NearFade(paragon_core::camera::near_fade::NearFade<Entity>);
 
 /// Whether a posed body overlaps the camera sphere (0x006C4130 over 0x0082E980), through CPU PhysX (#306).
 /// The body pose supplied by DAOLib uses the old SDK's local-y capsule convention.
@@ -116,7 +86,15 @@ pub fn overlap_sphere<'a, O>(
     !hits.is_empty()
 }
 
-/// 0x006C4130: the creatures within 0.25 m of the camera faded to 0.05, the rest back to 1, at 5 a second.
+/// `CameraRig::FadeNearbyObjects` (0x006C4130), the rule core's (`NearFade::fade_nearby_objects`): the creatures within
+/// 0.25 m of the camera faded to 0.05, the rest back to 1, at 5 a second. Here: the game mode, the rig's step (the
+/// frame's, capped at the manager's, as `CameraRig::Update` 0x006C4C60 passes it), the sphere's query over the posed
+/// bodies about the camera's eye (none while the camera is off or no level stands, as `World::OverlapSphere`
+/// 0x00648C00 meets nothing with no scene), and each alpha drawn on the creature's materials.
+///
+/// Left: a creature that is gone or whose corpse is fading (scripting/death.rs's `fade_corpses`, which takes its
+/// materials) is let go of before the pass and is not met by the sphere; in the exe the two share the object's one
+/// fade (core's doc).
 pub(super) fn fade_near(
     mut commands: Commands,
     time: Res<Time<Real>>,
@@ -135,78 +113,72 @@ pub(super) fn fade_near(
     mut meshes: Query<(&mut PathMaterials, Option<&CameraFaded>)>,
     mut assets: FadeAssets,
 ) {
-    near.set_near_fade_target(1.0, None);
-    let eye = game.eye_and_focus().map(|(eye, _)| eye);
-    if let Some(eye) = eye
-        && !scene.on()
-        && let Ok(root) = roots.single()
-    {
-        let to_level = root.affine().inverse();
-        let mut bodies = Vec::new();
-        for (figure, of, shapes) in &figures {
-            let entity = of.0;
-            if !objects.contains(entity) {
-                continue;
-            }
-            let Some(shapes) = shapes else {
-                // A figure with no parts is given none, so it is not looked at again.
-                let bound = body_shapes(&install.0, &mut read, figure, &children, &parts, &names).unwrap_or_default();
-                commands.entity(figure).try_insert(BodyShapes(bound));
-                continue;
-            };
-            for (node, local, shape) in &shapes.0 {
-                if let Ok(g) = globals.get(*node) {
-                    bodies.push((entity, shape, to_level * g.affine() * *local));
-                }
+    let world = &scene.world.0;
+    let decaying = |entity: Entity| {
+        objects
+            .get(entity)
+            .ok()
+            .is_none_or(|o| world.get(o.0).is_none() || paragon_core::corpse_fade(world, o.0).is_some())
+    };
+    // A corpse's own fade (scripting/death.rs's `fade_corpses`) takes its materials: the camera's lets go of them.
+    let gone: Vec<Entity> = near.alphas.keys().copied().filter(|&entity| decaying(entity)).collect();
+    for entity in gone {
+        for part in children.iter_descendants(entity) {
+            if meshes.get(part).is_ok_and(|(_, f)| f.is_some()) {
+                commands.entity(part).try_remove::<CameraFaded>();
             }
         }
-        let mut hits = Vec::new();
-        overlap_sphere(&mut hits, bodies, eye, NEAR_RADIUS, BODY_MASK);
-        for entity in hits {
-            near.set_near_fade_target(NEAR_ALPHA, Some(entity));
-        }
-    }
-    let step = NEAR_SPEED * time.delta_secs().min(MANAGER_STEP);
-    let mut done = Vec::new();
-    for (&entity, (alpha, target)) in near.alphas.iter_mut() {
-        // A corpse's own fade (scripting/death.rs's `fade_corpses`) takes its materials: the camera's lets go of them.
-        let decaying = objects.get(entity).ok().is_none_or(|o| {
-            scene.world.0.get(o.0).is_none() || paragon_core::corpse_fade(&scene.world.0, o.0).is_some()
-        });
-        if decaying {
-            for part in children.iter_descendants(entity) {
-                if meshes.get(part).is_ok_and(|(_, f)| f.is_some()) {
-                    commands.entity(part).try_remove::<CameraFaded>();
-                }
-            }
-            done.push(entity);
-            continue;
-        }
-        let was = *alpha;
-        *alpha = if *alpha < *target {
-            (*alpha + step).min(*target)
-        } else {
-            (*alpha - step).max(*target)
-        };
-        if *alpha != was || *alpha >= 1.0 {
-            for part in children.iter_descendants(entity) {
-                if let Ok((mut materials, faded)) = meshes.get_mut(part) {
-                    assets.set(&mut commands, part, &mut materials, faded, *alpha, FadeMode::Model);
-                }
-            }
-        }
-        if *alpha >= 1.0 {
-            done.push(entity);
-        }
-    }
-    for entity in done {
         near.alphas.remove(&entity);
     }
+    // A figure with no parts is given none, so it is not looked at again.
+    for (figure, _, shapes) in &figures {
+        if shapes.is_none() {
+            let bound = body_shapes(&install.0, &mut read, figure, &children, &parts, &names).unwrap_or_default();
+            commands.entity(figure).try_insert(BodyShapes(bound));
+        }
+    }
+    let eye = game.eye_and_focus().map(|(eye, _)| eye);
+    let dt = time.delta_secs().min(MANAGER_STEP);
+    near.fade_nearby_objects(
+        dt,
+        world.interface.game_mode,
+        |hits, radius, mask| {
+            let (Some(eye), Ok(root)) = (eye, roots.single()) else {
+                return;
+            };
+            let to_level = root.affine().inverse();
+            let mut bodies = Vec::new();
+            for (_, of, shapes) in &figures {
+                let entity = of.0;
+                let Some(shapes) = shapes else { continue };
+                if decaying(entity) {
+                    continue;
+                }
+                for (node, local, shape) in &shapes.0 {
+                    if let Ok(g) = globals.get(*node) {
+                        bodies.push((entity, shape, to_level * g.affine() * *local));
+                    }
+                }
+            }
+            overlap_sphere(hits, bodies, eye, radius, mask);
+        },
+        |entity, was, alpha| {
+            if alpha != was || alpha == 1.0 {
+                for part in children.iter_descendants(entity) {
+                    if let Ok((mut materials, faded)) = meshes.get_mut(part) {
+                        assets.set(&mut commands, part, &mut materials, faded, alpha, FadeMode::Model);
+                    }
+                }
+            }
+        },
+    );
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::creature::body_shapes::BODY_MASK;
+    use paragon_core::camera::near_fade::{NEAR_FADE_ALPHA as NEAR_ALPHA, NEAR_FADE_RADIUS as NEAR_RADIUS};
 
     fn object(index: u32) -> Entity {
         Entity::from_raw_u32(index).unwrap()
@@ -488,6 +460,8 @@ mod tests {
 #[cfg(test)]
 mod geometry_tests {
     use super::*;
+    use crate::creature::body_shapes::BODY_MASK;
+    use paragon_core::camera::near_fade::{NEAR_FADE_ALPHA as NEAR_ALPHA, NEAR_FADE_RADIUS as NEAR_RADIUS};
 
     /// Fixture: a creature's entity index.
     const CREATURE: u32 = 7;

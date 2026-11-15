@@ -266,7 +266,7 @@ pub(crate) struct Scene<'w> {
 }
 
 impl Scene<'_> {
-    /// Whether the game is in a mode the near fade skips or the roofs show in: a conversation or a cutscene.
+    /// Whether the game is in a mode the roofs show in: a conversation or a cutscene.
     pub(crate) fn on(&self) -> bool {
         self.cutscenes.playing.is_some() || self.dialogue.speaker(&self.world).is_some()
     }

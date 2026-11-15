@@ -15,6 +15,7 @@
 //! of view from 60 to 42.5 degrees.
 
 pub mod look_latch;
+pub mod near_fade;
 
 use crate::input::bindings::NO_CURSOR_POINT;
 use crate::math::angle::{DEGREES_PER_RADIAN, degrees_to_radians};
