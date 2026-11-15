@@ -4653,6 +4653,145 @@ mod reactivate_hostiles_tests {
     }
 }
 
+/// `GameModeDialog::DeactivateHostiles` (0x0068F6B0), from `BeginConversation` (0x006913E0): over `ClientAIMaster`'s id list,
+/// each creature alive, cached hostile and active is deactivated (slot 0x140 with 0) and put on the +0x1B8 list.
+#[cfg(test)]
+mod deactivate_hostiles_tests {
+    use crate::combat::perception::IS_HOSTILE;
+    use crate::math::Vec3;
+    use crate::{GameMode, ObjectType, World};
+
+    /// A world whose controlled creature is in an area, and the area.
+    fn scene() -> (World, u32) {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "area", "area", w.module(), Vec3::ZERO);
+        let hero = w.add(ObjectType::Creature, "hero", "hero", area, Vec3::new(500.0, 500.0, 0.0));
+        crate::party::select(&mut crate::vm::functions::Functions::new(&mut w), hero, false);
+        (w, area)
+    }
+
+    /// A living creature of `group` in `area`, its hostility cached as its grouping writes it (group 1 hostile to the
+    /// party's, group 2 not).
+    fn grouped(w: &mut World, area: u32, group: i32) -> u32 {
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        w.get_mut(c).unwrap().state.insert("group", group);
+        crate::combat::perception::cache_hostility(w, c);
+        w.set_dead_for_test(c, false);
+        c
+    }
+
+    fn active(w: &World, o: u32) -> bool {
+        w.get(o).unwrap().active
+    }
+
+    /// Alive (0x0068F734), cached hostile (0x0068F74C) and active (0x0068F75B): slot 0x140 with 0 (0x0068F769) and the id
+    /// pushed on +0x1B8 (0x0068F782).
+    #[test]
+    fn deactivate_hostiles_0x0068f6b0_deactivates_and_lists_a_living_active_hostile() {
+        let (mut w, area) = scene();
+        let c = grouped(&mut w, area, 1);
+        assert_ne!(w.get(c).unwrap().state.get(IS_HOSTILE).copied().unwrap_or(0), 0);
+        w.switch_mode(GameMode::Dialog, true);
+        assert!(!active(&w, c));
+        assert_eq!(w.dialog_deactivated, [c]);
+    }
+
+    /// The byte read is the cached IsHostile (+0x4E8, JZ at 0x0068F74C): a creature grouped friendly and then made hostile
+    /// in the matrix, its cache not refreshed, stays active and unlisted.
+    #[test]
+    fn deactivate_hostiles_0x0068f6b0_reads_the_cached_hostility_not_the_matrix() {
+        let (mut w, area) = scene();
+        let friend = grouped(&mut w, area, 2);
+        w.set_hostile(0, 2, true);
+        assert_eq!(w.get(friend).unwrap().state.get(IS_HOSTILE).copied().unwrap_or(0), 0);
+        w.deactivate_hostiles();
+        assert!(active(&w, friend));
+        assert!(w.dialog_deactivated.is_empty());
+    }
+
+    /// IsDead (slot 0x1D0) nonzero, the JNZ at 0x0068F734: a dead hostile is left active and unlisted.
+    #[test]
+    fn deactivate_hostiles_0x0068f6b0_skips_a_dead_hostile() {
+        let (mut w, area) = scene();
+        let dead = grouped(&mut w, area, 1);
+        w.set_dead_for_test(dead, true);
+        w.deactivate_hostiles();
+        assert!(active(&w, dead));
+        assert!(w.dialog_deactivated.is_empty());
+    }
+
+    /// `CCObject::IsActive` false (JZ at 0x0068F75B): a hostile already inactive, or active with a deactivation pending, is
+    /// not deactivated again nor listed; the pending mark stays.
+    #[test]
+    fn deactivate_hostiles_0x0068f6b0_skips_a_hostile_not_active() {
+        let (mut w, area) = scene();
+        let inactive = grouped(&mut w, area, 1);
+        let pending = grouped(&mut w, area, 1);
+        w.set_active(inactive, false);
+        w.get_mut(pending).unwrap().deactivating = true;
+        w.deactivate_hostiles();
+        assert!(w.dialog_deactivated.is_empty());
+        assert!(!active(&w, inactive));
+        let p = w.get(pending).unwrap();
+        assert!(p.active && p.deactivating);
+    }
+
+    /// Slot 0x10 null for what is not a creature (JZ at 0x0068F71B): a placeable carrying the hostile byte is left alone.
+    #[test]
+    fn deactivate_hostiles_0x0068f6b0_skips_an_object_not_a_creature() {
+        let (mut w, area) = scene();
+        let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        w.get_mut(p).unwrap().state.insert(IS_HOSTILE, 1);
+        let c = grouped(&mut w, area, 1);
+        w.deactivate_hostiles();
+        assert!(active(&w, p));
+        assert_eq!(w.dialog_deactivated, [c], "the walk goes on past it");
+    }
+
+    /// The push follows slot 0x140 whatever it did: a hostile party member, kept active by `SetActive`'s party exception, is
+    /// listed all the same.
+    #[test]
+    fn deactivate_hostiles_0x0068f6b0_lists_a_party_member_it_could_not_deactivate() {
+        let (mut w, area) = scene();
+        let ally = grouped(&mut w, area, 1);
+        w.get_mut(ally)
+            .unwrap()
+            .state
+            .insert("follower_state", crate::party::ACTIVE);
+        w.deactivate_hostiles();
+        assert!(active(&w, ally));
+        assert_eq!(w.dialog_deactivated, [ally]);
+    }
+
+    /// The walk is `ClientAIMaster`'s order (GetNext 0x0071C190), not the ids'; each push appends after what the list holds,
+    /// which is not emptied here.
+    #[test]
+    fn deactivate_hostiles_0x0068f6b0_lists_in_the_masters_order_after_what_is_held() {
+        let (mut w, area) = scene();
+        let a = grouped(&mut w, area, 1);
+        let b = grouped(&mut w, area, 1);
+        let c = grouped(&mut w, area, 1);
+        w.visible_order.retain(|&v| v != a);
+        w.visible_order.push(a);
+        w.deactivate_hostiles();
+        assert_eq!(w.dialog_deactivated, [b, c, a]);
+        let d = grouped(&mut w, area, 1);
+        w.deactivate_hostiles();
+        assert_eq!(w.dialog_deactivated, [b, c, a, d]);
+    }
+
+    /// Only `ClientAIMaster`'s list (app+0xC4) is walked: a hostile not on it stays active and unlisted.
+    #[test]
+    fn deactivate_hostiles_0x0068f6b0_walks_only_the_masters_list() {
+        let (mut w, area) = scene();
+        let off = grouped(&mut w, area, 1);
+        w.visible_order.retain(|&v| v != off);
+        w.deactivate_hostiles();
+        assert!(active(&w, off));
+        assert!(w.dialog_deactivated.is_empty());
+    }
+}
+
 /// `CCObject::SetActive` (0x00698CD0), through `World::set_active` (the class's slot 0x140: `CCCreature::SetActive` 0x006B5D90,
 /// `CCPlaceable::SetActive` 0x0074F200), for objects outside the active party.
 #[cfg(test)]
