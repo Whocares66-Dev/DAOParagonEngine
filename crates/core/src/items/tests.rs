@@ -8,12 +8,12 @@ use crate::vm::commands::{
     GET_ITEM_MATERIAL_TYPE, GET_ITEM_POSSESSED_BY, GET_ITEM_PROPERTIES, GET_ITEM_PROPERTY_POWER, GET_ITEM_STACK_SIZE,
     GET_ITEM_STAT, GET_ITEM_VALUE, GET_ITEM_VISUAL_EFFECTS_IDS, GET_ITEMS_IN_INVENTORY, GET_MAX_INVENTORY_SIZE,
     GET_MAX_ITEM_STACK_SIZE, GET_WEAPON_ARMOR_PENETRATION, GET_WEAPON_ATTACK_RATING, GET_WEAPON_BASE_DAMAGE,
-    GET_WEAPON_STYLE, IS_ITEM_DROPPABLE, LOAD_ITEMS_FROM_TEMPLATE, MOVE_ALL_ITEMS, MOVE_ITEM,
+    GET_WEAPON_STYLE, IS_ITEM_DROPPABLE, IS_ITEM_IRREMOVABLE, LOAD_ITEMS_FROM_TEMPLATE, MOVE_ALL_ITEMS, MOVE_ITEM,
     REMOVE_ALL_ITEM_VISUAL_EFFECTS, REMOVE_ITEM, REMOVE_ITEM_PROPERTY, REMOVE_ITEM_SUB_ITEM, REMOVE_ITEM_VISUAL_EFFECT,
     REMOVE_ITEMS_BY_TAG, RESTORE_FOLLOWER_INVENTORY, RESTORE_PARTY_INVENTORY, SCALE_EQUIPPED_ITEMS,
     SET_APPEARANCE_TYPE, SET_CREATURE_GENDER, SET_CREATURE_MONEY, SET_CREATURE_RACIAL_TYPE, SET_FOLLOWER_STATE,
-    SET_ITEM_ABILITY_ID, SET_ITEM_HERALDRY, SET_ITEM_MATERIAL_TYPE, SET_ITEM_STACK_SIZE, SET_MAX_INVENTORY_SIZE,
-    STORE_FOLLOWER_INVENTORY, STORE_PARTY_INVENTORY, SWITCH_WEAPON_SET, UNEQUIP_ITEM,
+    SET_ITEM_ABILITY_ID, SET_ITEM_HERALDRY, SET_ITEM_IRREMOVABLE, SET_ITEM_MATERIAL_TYPE, SET_ITEM_STACK_SIZE,
+    SET_MAX_INVENTORY_SIZE, STORE_FOLLOWER_INVENTORY, STORE_PARTY_INVENTORY, SWITCH_WEAPON_SET, UNEQUIP_ITEM,
 };
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -4405,6 +4405,58 @@ fn script_command_getitemvalue_0x0066bd00_pops_one_object_and_pushes_one_int() {
         [I(77), I(25)]
     );
     assert_eq!(w.get(sword).unwrap().item.as_ref().unwrap().value, 25);
+}
+
+/// `ScriptCommand::ISITEMIRREMOVABLE` 0x0066BD70: an item answers its irremovable flag (+0x630, read at 0x0066BDA6,
+/// MOVZX at 0x0066BDB1): 1 once SetItemIrremovable turns it on, 0 once it turns it off.
+#[test]
+fn script_command_isitemirremovable_0x0066bd70_answers_the_items_flag() {
+    let data = Tables::new();
+    let (mut w, c, sword, _) = sword_and_arrows(&data, 40);
+    assert_eq!(call(&mut w, &data, c, IS_ITEM_IRREMOVABLE, &[O(sword)]), [I(0)]);
+    call(&mut w, &data, c, SET_ITEM_IRREMOVABLE, &[O(sword), I(1)]);
+    assert_eq!(call(&mut w, &data, c, IS_ITEM_IRREMOVABLE, &[O(sword)]), [I(1)]);
+    call(&mut w, &data, c, SET_ITEM_IRREMOVABLE, &[O(sword), I(0)]);
+    assert_eq!(call(&mut w, &data, c, IS_ITEM_IRREMOVABLE, &[O(sword)]), [I(0)]);
+}
+
+/// `ScriptCommand::ISITEMIRREMOVABLE` 0x0066BD70: what `GetItemById` 0x005D5870 does not answer (a creature, an area,
+/// OBJECT_INVALID) gives the 0 ESI was set to at 0x0066BD7D (JZ at 0x0066BDA4).
+#[test]
+fn script_command_isitemirremovable_0x0066bd70_answers_0_for_what_is_no_item() {
+    let data = Tables::new();
+    let (mut w, c, _, _) = sword_and_arrows(&data, 40);
+    let area = w.get(c).unwrap().area;
+    for o in [c, area, OBJECT_INVALID] {
+        assert_eq!(call(&mut w, &data, c, IS_ITEM_IRREMOVABLE, &[O(o)]), [I(0)]);
+    }
+}
+
+/// `ScriptCommand::ISITEMIRREMOVABLE` 0x0066BD70 reads the byte SetItemIrremovable stores, which its `SETNZ` at
+/// 0x006654FD makes 0 or 1: a value of 5 or -1 reads back as 1.
+#[test]
+fn script_command_isitemirremovable_0x0066bd70_reads_any_nonzero_set_as_1() {
+    let data = Tables::new();
+    let (mut w, c, sword, _) = sword_and_arrows(&data, 40);
+    for v in [5, -1] {
+        call(&mut w, &data, c, SET_ITEM_IRREMOVABLE, &[O(sword), I(0)]);
+        call(&mut w, &data, c, SET_ITEM_IRREMOVABLE, &[O(sword), I(v)]);
+        assert_eq!(call(&mut w, &data, c, IS_ITEM_IRREMOVABLE, &[O(sword)]), [I(1)]);
+    }
+}
+
+/// `ScriptCommand::ISITEMIRREMOVABLE` 0x0066BD70: one object popped (0x0066BD7F), one int pushed (0x0066BDBB): a value
+/// below it is left as it was, and the flag is unchanged.
+#[test]
+fn script_command_isitemirremovable_0x0066bd70_pops_one_object_and_pushes_one_int() {
+    let data = Tables::new();
+    let (mut w, c, sword, _) = sword_and_arrows(&data, 40);
+    call(&mut w, &data, c, SET_ITEM_IRREMOVABLE, &[O(sword), I(1)]);
+    assert_eq!(
+        call(&mut w, &data, c, IS_ITEM_IRREMOVABLE, &[O(sword), I(77)]),
+        [I(77), I(1)]
+    );
+    assert!(w.get(sword).unwrap().item.as_ref().unwrap().irremovable);
 }
 
 /// Scaling boots (made of 60) in `c`'s pack, with the rune slots given.
