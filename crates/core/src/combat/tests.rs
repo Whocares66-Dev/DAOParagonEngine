@@ -3771,12 +3771,12 @@ fn mana_world(with_mana: bool) -> (World, u32) {
     (w, c)
 }
 
-/// The MANA_STAM_DEPLETED events queued for `c`, by their creators.
-fn depleted_creators(w: &World, c: u32) -> Vec<u32> {
-    w.queue
-        .iter()
-        .filter(|(to, q, ..)| *to == c && q.event.kind == MANA_STAM_DEPLETED)
-        .map(|(_, q, ..)| q.event.creator)
+/// The MANA_STAM_DEPLETED events queued for `c` since the last call, by their creators (the queue is taken).
+fn depleted_creators(w: &mut World, c: u32) -> Vec<u32> {
+    w.take_due_for_test()
+        .into_iter()
+        .filter(|(to, e)| *to == c && e.kind == MANA_STAM_DEPLETED)
+        .map(|(_, e)| e.creator)
         .collect()
 }
 
@@ -3792,9 +3792,9 @@ fn set_mana(w: &mut World, c: u32, current: f32) {
 fn on_mana_stamina_changed_0x006afb90_raises_depleted_when_the_current_falls_to_zero() {
     let (mut w, c) = mana_world(true);
     set_mana(&mut w, c, 30.0);
-    assert!(depleted_creators(&w, c).is_empty());
+    assert!(depleted_creators(&mut w, c).is_empty());
     set_mana(&mut w, c, 0.0);
-    assert_eq!(depleted_creators(&w, c), [c]);
+    assert_eq!(depleted_creators(&mut w, c), [c]);
 }
 
 /// `CCCreature::OnManaStaminaChanged` (0x006AFB90): the old value must be above 0 (FCOM / TEST AH,5 / JP at 0x006AFC21), so a
@@ -3805,7 +3805,7 @@ fn on_mana_stamina_changed_0x006afb90_from_zero_raises_nothing() {
     set_mana(&mut w, c, 0.0);
     set_mana(&mut w, c, 0.0);
     Functions::new(&mut w).mana_changed(c, MANA_STAMINA, -4.0);
-    assert!(depleted_creators(&w, c).is_empty());
+    assert!(depleted_creators(&mut w, c).is_empty());
 }
 
 /// `CCCreature::OnManaStaminaChanged` (0x006AFB90): a current left above 0 (FCOMP / TEST AH,1 / JNZ at 0x006AFC30) raises
@@ -3815,7 +3815,7 @@ fn on_mana_stamina_changed_0x006afb90_left_above_zero_raises_nothing() {
     let (mut w, c) = mana_world(true);
     set_mana(&mut w, c, 30.0);
     set_mana(&mut w, c, 0.5);
-    assert!(depleted_creators(&w, c).is_empty());
+    assert!(depleted_creators(&mut w, c).is_empty());
 }
 
 /// `CCCreature::OnManaStaminaChanged` (0x006AFB90): a creature with event 64 switched off (`IsEventEnabled` 0x00698490 not 1,
@@ -3826,7 +3826,7 @@ fn on_mana_stamina_changed_0x006afb90_of_a_creature_with_the_event_off_raises_no
     w.get_mut(c).unwrap().disabled_events.insert(MANA_STAM_DEPLETED);
     set_mana(&mut w, c, 30.0);
     set_mana(&mut w, c, 0.0);
-    assert!(depleted_creators(&w, c).is_empty());
+    assert!(depleted_creators(&mut w, c).is_empty());
 }
 
 /// `CCCreature::OnManaStaminaChanged` (0x006AFB90): a set with no property 8 (0x006AFBF1, 0x006AFBFB) reads its current as 0.0
@@ -3835,7 +3835,7 @@ fn on_mana_stamina_changed_0x006afb90_of_a_creature_with_the_event_off_raises_no
 fn on_mana_stamina_changed_0x006afb90_without_the_property_reads_zero_and_raises() {
     let (mut w, c) = mana_world(false);
     Functions::new(&mut w).mana_changed(c, MANA_STAMINA, 10.0);
-    assert_eq!(depleted_creators(&w, c), [c]);
+    assert_eq!(depleted_creators(&mut w, c), [c]);
 }
 
 /// `CCCreature::OnManaStaminaChanged` (0x006AFB90): an old value that is NaN compares unordered with 0 (C0, C2 and C3 set, the
@@ -3845,5 +3845,18 @@ fn on_mana_stamina_changed_0x006afb90_of_a_nan_old_value_raises_nothing() {
     let (mut w, c) = mana_world(true);
     set_mana(&mut w, c, 0.0);
     Functions::new(&mut w).mana_changed(c, MANA_STAMINA, f32::NAN);
-    assert!(depleted_creators(&w, c).is_empty());
+    assert!(depleted_creators(&mut w, c).is_empty());
+}
+
+/// `CCCreature::OnManaStaminaChanged` (0x006AFB90): a current that is NaN compares unordered with 0, which sets C0, so the
+/// JNZ at 0x006AFC39 is taken: it is not at or below 0 and nothing is raised.
+#[test]
+fn on_mana_stamina_changed_0x006afb90_of_a_nan_current_raises_nothing() {
+    let (mut w, c) = mana_world(true);
+    w.get_mut(c)
+        .unwrap()
+        .properties
+        .insert((MANA_STAMINA, crate::world::properties::CURRENT), f32::NAN);
+    Functions::new(&mut w).mana_changed(c, MANA_STAMINA, 10.0);
+    assert!(depleted_creators(&mut w, c).is_empty());
 }

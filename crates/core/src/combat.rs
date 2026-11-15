@@ -601,13 +601,18 @@ impl Functions<'_> {
     /// (`IsEventEnabled`): that event is queued through `AIMaster::AddEventDeltaTime` (0x0064ACE0), no delay, the creature its
     /// creator and target. Nothing else; a total that falls through the engine link does not notify.
     pub(crate) fn mana_changed(&mut self, o: u32, p: i32, old: f32) {
-        if p != MANA_STAMINA || old <= 0.0 {
+        use std::cmp::Ordering::Greater;
+        // The old value strictly above 0 (FCOM, TEST AH,5 / JP at 0x006AFC21): a NaN compares unordered and goes no further.
+        if p != MANA_STAMINA || old.partial_cmp(&0.0) != Some(Greater) {
             return;
         }
         let Some(now) = self.property(o, MANA_STAMINA, crate::world::properties::CURRENT) else {
             return;
         };
-        if now > 0.0 || crate::vm::events::gated(&*self.world, o, MANA_STAM_DEPLETED) {
+        // The current at or below 0 (FCOMP, TEST AH,1 / JNZ at 0x006AFC30): above it, or a NaN (unordered sets C0), is not.
+        if matches!(now.partial_cmp(&0.0), Some(Greater) | None)
+            || crate::vm::events::gated(&*self.world, o, MANA_STAM_DEPLETED)
+        {
             return;
         }
         crate::creature_update::raise(self.world, o, MANA_STAM_DEPLETED, Vec::new());
