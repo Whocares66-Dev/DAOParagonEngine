@@ -918,6 +918,78 @@ mod tests {
             assert_eq!(fade.from, fade.level, "room {room}");
         }
     }
+
+    /// SetSeen (0x005D2210) stores the state it is given at +0x100 (0x005D2214) each time: a room in view becomes seen
+    /// before once the party leaves it, and the room entered becomes in view.
+    #[test]
+    fn set_seen_0x005d2210_stores_the_seen_state() {
+        let mut vis = RoomVisibility::for_level(
+            "lvl".into(),
+            HashMap::from([(1, vec![]), (2, vec![]), (3, vec![])]),
+            HashMap::new(),
+            vec![],
+        );
+        vis.rooms_seen(&[1], &[]);
+        assert_eq!(
+            (vis.state[&1], vis.state[&2], vis.state[&3]),
+            (IN_VIEW, NEVER_SEEN, NEVER_SEEN)
+        );
+        vis.rooms_seen(&[2], &[]);
+        assert_eq!(
+            (vis.state[&1], vis.state[&2], vis.state[&3]),
+            (SEEN_BEFORE, IN_VIEW, NEVER_SEEN)
+        );
+    }
+
+    /// SetSeen (0x005D2210) jumps to StartDarknessFade (0x005D221E) with its own `seen` and `immediate`: the fade goes to
+    /// that state's darkness, at once on the loading run, then over [`FADE_SECONDS`] from the level reached.
+    #[test]
+    fn set_seen_0x005d2210_fades_toward_the_states_darkness_with_the_callers_immediate() {
+        let mut vis = RoomVisibility::for_level(
+            "lvl".into(),
+            HashMap::from([(1, vec![]), (2, vec![])]),
+            HashMap::new(),
+            vec![],
+        );
+        vis.rooms_seen(&[1], &[]);
+        assert_eq!((vis.dark[&1].level, vis.dark[&2].level), (0.0, DARK_HIDDEN));
+        vis.advance_fades(0.0);
+        vis.rooms_seen(&[2], &[]);
+        let (one, two) = (vis.dark[&1], vis.dark[&2]);
+        assert_eq!(
+            (one.from, one.to, one.elapsed, one.level),
+            (0.0, DARK_SEEN_BEFORE, 0.0, 0.0)
+        );
+        assert_eq!(
+            (two.from, two.to, two.elapsed, two.level),
+            (DARK_HIDDEN, 0.0, 0.0, DARK_HIDDEN)
+        );
+        vis.advance_fades(FADE_SECONDS);
+        assert_eq!((vis.dark_of(1), vis.dark_of(2)), (DARK_SEEN_BEFORE, 0.0));
+    }
+
+    /// SetSeen (0x005D2210) has no test of its own: called with the state a room already has, the state stays and the fade
+    /// starts again from the level reached, its elapsed back at 0.
+    #[test]
+    fn set_seen_0x005d2210_restarts_with_the_state_unchanged() {
+        let mut vis = RoomVisibility::for_level(
+            "lvl".into(),
+            HashMap::from([(1, vec![]), (2, vec![])]),
+            HashMap::new(),
+            vec![],
+        );
+        vis.rooms_seen(&[1], &[]);
+        vis.advance_fades(0.0);
+        vis.rooms_seen(&[2], &[]);
+        vis.advance_fades(FADE_SECONDS / 2.0);
+        let level = vis.dark_of(2);
+        assert!(level > 0.0 && level < DARK_HIDDEN);
+        vis.dirty = true;
+        vis.rooms_seen(&[2], &[]);
+        assert_eq!(vis.state[&2], IN_VIEW);
+        let fade = vis.dark[&2];
+        assert_eq!((fade.from, fade.to, fade.elapsed, fade.level), (level, 0.0, 0.0, level));
+    }
     use crate::world::ObjectType;
     use std::collections::HashMap;
 
