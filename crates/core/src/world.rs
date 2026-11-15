@@ -8217,6 +8217,65 @@ mod tests {
         assert_eq!(journal.groups[0].name, OTHER_GROUP_NAME);
     }
 
+    /// `Journal::AddPlotGroup` (0x006F1DF0): with no group of the resref (`FindGroup` null, 0x006F1E23), a new one is built
+    /// (0x006F1E4A), appended at the end (push_back 0x006F1E88) and returned (0x006F1E96).
+    #[test]
+    fn add_plot_group_0x006f1df0_appends_and_returns_a_new_group() {
+        let mut journal = crate::Journal::default();
+        journal.add_plot_group(GROUP, GROUP_NAME);
+        let g = journal.add_plot_group(OTHER_GROUP, OTHER_GROUP_NAME).clone();
+        assert_eq!(g, super::plot_group(OTHER_GROUP, OTHER_GROUP_NAME));
+        assert_eq!(journal.groups.len(), 2);
+        assert_eq!(journal.groups[1], g);
+    }
+
+    /// `Journal::AddPlotGroup` (0x006F1DF0): a group there is found ignoring case (`FindGroup` 0x006F13B0, `EqualsNoCase`), and
+    /// that group is returned (0x006F1EC3), no second one added.
+    #[test]
+    fn add_plot_group_0x006f1df0_returns_the_group_found_ignoring_case() {
+        let mut journal = crate::Journal::default();
+        journal.add_plot_group(GROUP, GROUP_NAME).priority = 3;
+        let g = journal.add_plot_group(&GROUP.to_ascii_uppercase(), GROUP_NAME);
+        assert_eq!(g.resref, GROUP);
+        assert_eq!(g.priority, 3);
+        assert_eq!(journal.groups.len(), 1);
+    }
+
+    /// `Journal::AddPlotGroup` (0x006F1DF0): a found group's Name is set (0x006F1EC1) even to the empty one a save's GROU list
+    /// passes.
+    #[test]
+    fn add_plot_group_0x006f1df0_sets_an_empty_name_on_a_group_there() {
+        let mut journal = crate::Journal::default();
+        journal.add_plot_group(GROUP, GROUP_NAME);
+        assert_eq!(journal.add_plot_group(GROUP, NO_STRING).name, NO_STRING);
+        assert_eq!(journal.groups[0].name, NO_STRING);
+    }
+
+    /// `Journal::AddPlotGroup` (0x006F1DF0): a found group only has its Name set (0x006F1EAD-0x006F1EC1); its Priority and open
+    /// flags stay as they were.
+    #[test]
+    fn add_plot_group_0x006f1df0_keeps_a_found_groups_priority_and_flags() {
+        let mut journal = crate::Journal::default();
+        journal.read_plot_group_from_save(GROUP, 4, false, false);
+        journal.add_plot_group(GROUP, GROUP_NAME);
+        let g = &journal.groups[0];
+        assert_eq!(g.name, GROUP_NAME);
+        assert_eq!(g.priority, 4);
+        assert!(!g.open_in_current && !g.open_in_completed);
+    }
+
+    /// `Journal::AddPlotGroup` (0x006F1DF0): `FindGroup` (0x006F13B0) walks the list from the first, so only the group of the
+    /// resref is renamed, the others untouched and the order kept.
+    #[test]
+    fn add_plot_group_0x006f1df0_renames_only_the_matching_group_in_place() {
+        let mut journal = crate::Journal::default();
+        journal.add_plot_group(GROUP, GROUP_NAME);
+        journal.add_plot_group(OTHER_GROUP, OTHER_GROUP_NAME);
+        journal.add_plot_group(OTHER_GROUP, GROUP_NAME);
+        let names: Vec<(&str, u32)> = journal.groups.iter().map(|g| (g.resref.as_str(), g.name)).collect();
+        assert_eq!(names, [(GROUP, GROUP_NAME), (OTHER_GROUP, GROUP_NAME)]);
+    }
+
     /// A game load (`GameModeLoading::UpdateGameLoad` 0x006C76F0): the module's load reads the GROU list first (`CCModule::Load` at
     /// 0x006C7B83, `Journal::ReadFromSave` 0x006F7290), each group added with an empty name (0x006F7398) and its saved values; the
     /// plot manager's load after it (`CCParty::Load` at 0x006C817E, `LoadPlotResources` 0x0075DB80) names the groups of its plots
