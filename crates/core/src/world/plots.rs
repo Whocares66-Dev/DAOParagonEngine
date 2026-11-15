@@ -97,6 +97,12 @@ pub struct PlotFlagData {
     pub ends_plot: bool,
     /// Its PlotAssistList (13019): the tags of the objects the map points to, with whether reaching one advances the plot.
     pub assists: Vec<(String, bool)>,
+    /// Its PlotFlagAreaLocationTag (field 0x32DA, 13018, `Plots::GetFlagAreaLocationTag` 0x0075C6C0): the tag of the area the
+    /// flag sends the player to, "" for none. The journal entry the flag files keeps it.
+    pub area_location_tag: String,
+    /// Its PlotFlagOfferID (field 0x32E0, 13024, `Plots::GetFlagOfferID` 0x0075C830), "" for none: the offer the journal entry
+    /// the flag files keeps.
+    pub offer_id: String,
 }
 
 impl PlotData {
@@ -249,7 +255,10 @@ impl Functions<'_> {
                 words = self.world.plot_words(&key, data.stored);
             }
             if value {
-                self.plot_destinations(&key, &assists);
+                // The GUID given the journal is the plot's own, as its file has it (`Plots::GetPlotGuid` 0x0075C390 at
+                // 0x0075FB00 and 0x0075FB31), not the lowercased key the words are kept under: the map's rebuild finds the
+                // plot by it again, exactly (`RebuildPlotDestinations` 0x006F20E0), and a save keeps it.
+                self.plot_destinations(&data.guid, &assists);
             }
             set_stored_flag(&mut words, flag, value);
             self.world.set_plot_words(&key, words);
@@ -422,14 +431,14 @@ impl Functions<'_> {
             // text (0x0075FFC1) and the tail ends (0x0075FFC6): no alert, and no completion even on an ending flag.
             if !listed(&self.world.journal, &data.parent) {
                 if text {
-                    self.add_entry(&data, f.journal);
+                    self.add_entry(&data, f);
                 }
                 return;
             }
         }
         // 5.3 (0x0075FFCB): with text, Journal::UpdateEntry (0x0076003D).
         if text {
-            self.update_entry(&data, f.journal);
+            self.update_entry(&data, f);
             // `Journal::IsInCompletedPlots` (0x006EBBF0, called at 0x00760067 with the resref IsInPlotList is given at
             // 0x0075FEF6) compares with `std::operator==` (0x004C0DE0, the test at 0x006EBC51): exact, case and all.
             let done = self.world.journal.completed.iter().any(|e| e.resref == resref);
@@ -509,15 +518,20 @@ impl Functions<'_> {
     }
 
     /// The entry a plot is given to `Journal::AddEntry` (0x006F1CF0: the parent always at +0xE8) or `Journal::UpdateEntry`
-    /// (0x006F5040) as: its resref, name, text and parent, no group (UpdateEntry's new-entry branch makes a parent that is a
-    /// plot group the group, [`Self::file_entry`]). It is marked updated: UpdateEntry's +0x170 is the ninth argument's byte,
+    /// (0x006F5040) as: its resref, name, the flag's text, its parent, and the flag's area location tag and offer
+    /// (`Plots::GetFlagAreaLocationTag` 0x0075C6C0 read at 0x0075FC8E, `Plots::GetFlagOfferID` 0x0075C830 at 0x0075FE71: the
+    /// wstrings at ESP+0x64 and ESP+0xB8, AddEntry's fifth and sixth arguments at 0x0075FF9A and 0x0075FF92, UpdateEntry's at
+    /// 0x0076000E and 0x00760006, kept at the entry's +0x110 and +0x180), no group (UpdateEntry's new-entry branch makes a parent
+    /// that is a plot group the group, [`Self::file_entry`]). It is marked updated: UpdateEntry's +0x170 is the ninth argument's byte,
     /// SetPlotFlag's 1 (`0075ffe8 MOV byte ptr [ESP+0x33],0x1`, pushed first at `0075fffb PUSH ECX`; the eighth, +0x138, its 0).
-    fn entry_of(&self, data: &PlotData, text: u32) -> crate::world::JournalEntry {
+    fn entry_of(&self, data: &PlotData, flag: &PlotFlagData) -> crate::world::JournalEntry {
         crate::world::JournalEntry {
             resref: data.resref.clone(),
             parent: data.parent.clone(),
             title: Some(data.name).filter(|n| *n != u32::MAX),
-            text: Some(text),
+            text: Some(flag.journal),
+            area: flag.area_location_tag.clone(),
+            offer_id: flag.offer_id.clone(),
             updated: true,
             ..Default::default()
         }
@@ -527,8 +541,8 @@ impl Functions<'_> {
     /// test of what is there. That list is bound to no attribute (the constructor 0x006F6350 binds PlotList, CompletedPlots and
     /// the rest, not this one), so the journal screen never shows it; `update_entry` files its entries into PlotList once their
     /// parent is there. The save writes it as field 0x408A (0x006ED770) and a load fills it with AddEntry again (0x006F7290).
-    fn add_entry(&mut self, data: &PlotData, text: u32) {
-        let mut entry = self.entry_of(data, text);
+    fn add_entry(&mut self, data: &PlotData, flag: &PlotFlagData) {
+        let mut entry = self.entry_of(data, flag);
         // AddEntry sets six attributes and never Updated (+0x170), which stays the constructor's false (0x006F1DC1).
         entry.updated = false;
         self.world.journal.bare.push(entry);
@@ -570,8 +584,8 @@ impl Functions<'_> {
     /// PUSH EDI / CALL 0x006eb9b0`): an entry of that name in CompletedPlots
     /// leaves it alone; one in PlotList takes the flag's text and is marked updated; else the entry is filed in PlotList
     /// (`file_entry`). So two plots that share a name share an entry, as in the game.
-    fn update_entry(&mut self, data: &PlotData, text: u32) {
-        let entry = self.entry_of(data, text);
+    fn update_entry(&mut self, data: &PlotData, flag: &PlotFlagData) {
+        let entry = self.entry_of(data, flag);
         self.update_or_file(entry);
     }
 
@@ -1284,7 +1298,7 @@ mod tests {
                     reward: 0,
                     journal,
                     ends_plot,
-                    assists: Vec::new(),
+                    ..PlotFlagData::default()
                 };
                 Some(Arc::new(PlotData {
                     guid: resref.to_ascii_uppercase(),
@@ -1645,7 +1659,7 @@ mod tests {
                             reward: if id == 256 { 9 } else { 0 },
                             journal: u32::MAX,
                             ends_plot: false,
-                            assists: Vec::new(),
+                            ..PlotFlagData::default()
                         })
                         .collect(),
                 })
@@ -1786,7 +1800,7 @@ mod tests {
                         reward: 0,
                         journal: 9,
                         ends_plot: false,
-                        assists: Vec::new(),
+                        ..PlotFlagData::default()
                     }],
                     ..PlotData::default()
                 }))
@@ -1851,7 +1865,7 @@ mod tests {
                     reward: 0,
                     journal,
                     ends_plot,
-                    assists: Vec::new(),
+                    ..PlotFlagData::default()
                 };
                 let (parent, flags) = match plot {
                     "lot_plot_group" => {
@@ -4370,30 +4384,150 @@ mod codex_flag_tests {
                 Some(format!("text {id}"))
             }
             fn plot(&self, plot: &str) -> Option<Arc<PlotData>> {
-                let (resref, guid, entry_type) = [
-                    ("quest", "QUEST0A", 1),
-                    ("story", "STORY0B", 2),
-                    ("tut", "TUT0C", TUTORIAL),
+                let (resref, guid, entry_type, parent) = [
+                    ("quest", "QUEST0A", 1, ""),
+                    ("story", "STORY0B", 2, ""),
+                    ("tut", "TUT0C", TUTORIAL, ""),
+                    ("part", "PART0D", 1, "away"),
+                    ("nameless", "NAME0E", 1, ""),
                 ]
                 .into_iter()
                 .find(|p| p.0 == plot || p.1 == plot)?;
                 Some(Arc::new(PlotData {
                     guid: guid.into(),
                     resref: resref.into(),
-                    name: 7,
+                    name: if resref == "nameless" { u32::MAX } else { 7 },
                     entry_type,
+                    parent: parent.into(),
                     priority: 5,
-                    flags: (0..2)
+                    flags: [0, 1, DEFINED]
+                        .into_iter()
                         .map(|id| PlotFlagData {
                             id,
                             name: format!("F{id}"),
                             journal: 20 + id as u32,
+                            assists: vec![("door".into(), id != 1)],
+                            area_location_tag: format!("area{id}"),
+                            offer_id: format!("offer{id}"),
                             ..PlotFlagData::default()
                         })
                         .collect(),
                     ..PlotData::default()
                 }))
             }
+        }
+
+        /// A defined flag each plot has, besides its stored flags 0 and 1.
+        const DEFINED: i32 = 200;
+
+        /// The plot destinations take the plot's own GUID as its file has it (`Plots::GetPlotGuid` 0x0075C390 at 0x0075FB00 and
+        /// 0x0075FB31), whatever key the caller found the plot by: an assist that advances the plot adds it under its tag, and
+        /// one that does not takes that same GUID off, a save's copy of it too.
+        #[test]
+        fn the_plot_destinations_take_the_plots_own_guid_with_its_case() {
+            let mut w = World::default();
+            set(&mut w, "quest", 0);
+            assert_eq!(
+                w.interface.plot_destinations,
+                [("door".to_owned(), vec!["QUEST0A".to_owned()])]
+            );
+            set(&mut w, "quest", 1);
+            assert!(w.interface.plot_destinations.is_empty());
+            // A destination a save loaded holds the GUID as the exe wrote it.
+            let mut w = World::default();
+            w.interface.plot_destinations = vec![("door".into(), vec!["QUEST0A".into(), "OTHER".into()])];
+            set(&mut w, "quest", 1);
+            assert_eq!(
+                w.interface.plot_destinations,
+                [("door".to_owned(), vec!["OTHER".to_owned()])]
+            );
+        }
+
+        /// A defined flag's old value is always 0 (`GetStoredFlag` of a flag past 127), so the gate at 0x0075FC78 lets its tail
+        /// run on every TRUE set; it is on the other side of the branch at 0x0075F94B from the destinations, and gives none.
+        #[test]
+        fn a_defined_flags_tail_runs_on_every_true_set_and_points_the_map_nowhere() {
+            let mut w = World::default();
+            set(&mut w, "quest", DEFINED);
+            assert_eq!(w.interface.quest_notices.len(), 1);
+            set(&mut w, "quest", DEFINED);
+            assert_eq!(w.interface.quest_notices.len(), 2);
+            assert_eq!(w.journal.active.len(), 1);
+            assert!(w.interface.plot_destinations.is_empty());
+        }
+
+        /// The entry `UpdateEntry` files (0x0076003D) carries the plot's resref and name, the flag's text, and the flag's area
+        /// location tag and offer id (0x0076000E, 0x00760006), Updated 1 and no group; a later flag gives the listed entry its
+        /// text alone (`Journal::UpdateEntry` 0x006F50D7).
+        #[test]
+        fn a_filed_entry_keeps_the_flags_area_tag_and_offer() {
+            let mut w = World::default();
+            set(&mut w, "quest", 0);
+            assert_eq!(
+                w.journal.active,
+                [crate::world::JournalEntry {
+                    resref: "quest".into(),
+                    title: Some(7),
+                    text: Some(20),
+                    updated: true,
+                    area: "area0".into(),
+                    offer_id: "offer0".into(),
+                    ..Default::default()
+                }]
+            );
+            set(&mut w, "quest", 1);
+            assert_eq!(w.journal.active.len(), 1);
+            let entry = &w.journal.active[0];
+            assert_eq!(
+                (entry.text, entry.area.as_str(), entry.offer_id.as_str()),
+                (Some(21), "area0", "offer0")
+            );
+        }
+
+        /// The entry `AddEntry` is given (0x0075FF92 to 0x0075FFC1) for a part whose parent is not listed: resref, name, the
+        /// flag's text, the parent, and the flag's area location tag and offer id; Updated stays false.
+        #[test]
+        fn a_bare_entry_keeps_the_flags_area_tag_and_offer() {
+            let mut w = World::default();
+            set(&mut w, "part", 1);
+            assert!(w.journal.active.is_empty());
+            assert_eq!(
+                w.journal.bare,
+                [crate::world::JournalEntry {
+                    resref: "part".into(),
+                    parent: "away".into(),
+                    title: Some(7),
+                    text: Some(21),
+                    area: "area1".into(),
+                    offer_id: "offer1".into(),
+                    ..Default::default()
+                }]
+            );
+        }
+
+        /// A plot whose PlotName has no text is named by its template resref in its alerts (0x0075FE92 to 0x0075FEAC).
+        #[test]
+        fn a_plot_whose_name_has_no_text_is_named_by_its_resref() {
+            let mut w = World::default();
+            set(&mut w, "nameless", 0);
+            assert_eq!(w.interface.quest_notices.len(), 1);
+            assert_eq!(w.interface.quest_notices[0].name, "nameless");
+            assert_eq!(w.interface.quest_notices[0].resref, "nameless");
+        }
+
+        /// A plot of an entry type other than 1 and 12 takes the codex path (0x0075FE23 to 0x0075FE28), and one whose type is
+        /// no codex type (`IsCodexType` 0x0075BCB0) files nothing there: no journal entry, no alert, no codex update.
+        #[test]
+        fn a_plot_of_neither_a_quest_nor_a_codex_type_files_nothing() {
+            let mut w = World::default();
+            set(&mut w, "story", 0);
+            assert!(w.journal.active.is_empty() && w.journal.bare.is_empty());
+            assert!(w.interface.quest_notices.is_empty() && w.interface.quest_banners.is_empty());
+            assert!(w.journal.codex.pending.is_empty());
+            // The flag is kept all the same.
+            let mut f = Functions::new(&mut w);
+            f.data = Some(&Capitals);
+            assert!(f.plot_flag("story", 0, OBJECT_INVALID, false));
         }
 
         fn set(world: &mut World, plot: &str, flag: i32) {

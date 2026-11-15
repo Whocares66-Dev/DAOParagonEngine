@@ -265,7 +265,8 @@ pub struct Interface {
     /// A script's request for a target (`RequestTarget`), for the host to begin the aim from: [`explore_targeting::ScriptTarget`].
     pub target_request: Option<explore_targeting::ScriptTarget>,
     /// The journal's plot destinations (`Journal+0x118`, exe 0x006F58E0): the tag of each object the map points to and the
-    /// GUIDs (lower case) of the plots naming it, in the order they were added. A plot flag's setting adds a tag of its
+    /// GUIDs (as the plots' files give them, `Plots::GetPlotGuid` 0x0075C390) of the plots naming it, in the order they were
+    /// added. A plot flag's setting adds a tag of its
     /// PlotAssistList (13019) or, for one that advances the plot, removes it (0x0075F7E0, 0x006F6130).
     pub plot_destinations: Vec<(String, Vec<String>)>,
     /// What the party has explored of each area, by its tag in lower case: the bits of the 6 m cells over the area's map

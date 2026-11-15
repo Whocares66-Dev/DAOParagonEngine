@@ -79,6 +79,8 @@ fn read(install: &daolib_sys::Index) -> Plots {
                     journal: f.journal,
                     ends_plot: f.ends_plot,
                     assists: f.assists.clone(),
+                    area_location_tag: f.area_location_tag.clone(),
+                    offer_id: f.offer_id.clone(),
                 })
                 .collect(),
         });
