@@ -4870,6 +4870,74 @@ mod tests {
         assert_eq!(held_by(&world, target, a, guard), guards);
     }
 
+    /// A target with two claimants on its ring 0: `a` due north (run 39, 0, 1) and `b` due east (run 9, 10, 11).
+    fn two_claimants(world: &mut World) -> (u32, u32, u32) {
+        let target = of_row(world, PLAIN_ROW, Vec3::ZERO);
+        let a = of_row(world, PLAIN_ROW, Vec3::new(0.0, 5.0, 0.0));
+        let b = of_row(world, PLAIN_ROW, Vec3::new(5.0, 0.0, 0.0));
+        ask(world, a, target, true).unwrap();
+        ask(world, b, target, true).unwrap();
+        (target, a, b)
+    }
+
+    /// `MeleeRing::ReleaseClaim` 0x007CC000 (0x007CC020, the store at 0x007CC039, the loop to the count at 0x007CC046): every
+    /// place whose claim (+0x18) is the id goes back to nobody, the whole run 39, 0, 1 across the ring's wrap.
+    #[test]
+    fn release_claim_0x007cc000_frees_every_claimed_place_of_the_id() {
+        let mut world = World::default();
+        let (target, a, _) = two_claimants(&mut world);
+        let claim = |r: &Ring| r.claim;
+        assert_eq!(held_by(&world, target, a, claim), [0, 1, 39]);
+        world.melee.release(a, Some(target));
+        assert!(held_by(&world, target, a, claim).is_empty());
+        for p in [0, 1, 39] {
+            assert!(
+                held_by(&world, target, OBJECT_INVALID, claim).contains(&p),
+                "place {p} nobody's"
+            );
+        }
+    }
+
+    /// 0x007CC023: a claim another id holds is not written: the one due east keeps its run 9, 10, 11 through the release of
+    /// the one due north, and no other place changes hands.
+    #[test]
+    fn release_claim_0x007cc000_leaves_another_attackers_claim() {
+        let mut world = World::default();
+        let (target, a, b) = two_claimants(&mut world);
+        let claim = |r: &Ring| r.claim;
+        world.melee.release(a, Some(target));
+        assert_eq!(held_by(&world, target, b, claim), [9, 10, 11]);
+        assert_eq!(held_by(&world, target, OBJECT_INVALID, claim).len(), PLACES - 3);
+    }
+
+    /// `ListRemoveValue` 0x00745230 on the claimant list (+0x30, CALL at 0x007CC056): the released id is no claimant any
+    /// more and the other stays; releasing that last one leaves the ring with no claimant.
+    #[test]
+    fn release_claim_0x007cc000_takes_the_id_off_the_claimants() {
+        let mut world = World::default();
+        let (target, a, b) = two_claimants(&mut world);
+        world.melee.release(a, Some(target));
+        let left: Vec<u32> = world.melee.holders(target, 0).iter().map(|(h, _)| *h).collect();
+        assert_eq!(left, [b]);
+        world.melee.release(b, Some(target));
+        assert!(world.melee.holders(target, 0).is_empty());
+    }
+
+    /// 0x007CC000 for an id that holds nothing: neither loop matches (0x007CC023, 0x007CB1D7) and `ListRemoveValue` finds
+    /// nothing, so the ring's claims, margins and claimants are as they were.
+    #[test]
+    fn release_claim_0x007cc000_of_an_id_holding_nothing_changes_nothing() {
+        let mut world = World::default();
+        let (target, a, b) = two_claimants(&mut world);
+        let stranger = of_row(&mut world, PLAIN_ROW, Vec3::new(-5.0, 0.0, 0.0));
+        let (claim, margin) = (|r: &Ring| r.claim, |r: &Ring| r.margin);
+        let snapshot =
+            |w: &World| [a, b, OBJECT_INVALID].map(|h| (held_by(w, target, h, claim), held_by(w, target, h, margin)));
+        let before = (snapshot(&world), world.melee.holders(target, 0));
+        world.melee.release(stranger, Some(target));
+        assert_eq!((snapshot(&world), world.melee.holders(target, 0)), before);
+    }
+
     /// A ring's data with the disabled arc `start` to `end` (degrees from the facing), as `MarkDisabledArc` reads +0x1C, +0x20.
     fn arc(start: f32, end: f32) -> RingData {
         RingData {
