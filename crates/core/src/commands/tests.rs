@@ -6529,3 +6529,76 @@ fn get_command_queue_size_0x0066d1c0_pops_one_object_and_pushes_one_int() {
     m.run(&script, &mut Functions::new(&mut w)).unwrap();
     assert_eq!(m.stack(), [I(7), I(0)]);
 }
+
+/// CommandStartConversation (579) to `target` with `dialog`, run as `caller`: the command pushed.
+fn start_conversation(w: &mut World, caller: u32, target: u32, dialog: &str) -> CommandData {
+    let v = call(
+        w,
+        caller,
+        COMMAND_START_CONVERSATION,
+        &[O(target), Value::Resource(dialog.into())],
+    )
+    .remove(0);
+    command(w, &v)
+}
+
+/// CommandStartConversation (0x0066E1F0): with a valid OBJECT_SELF (the handler's +4 is 1, `CMP` at 0x0066E2A3) the
+/// command is a START_CONVERSATION (0x12, `Command::SetType` at 0x0066E2F8).
+#[test]
+fn command_start_conversation_0x0066e1f0_is_a_start_conversation_for_a_valid_self() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let t = w.add(ObjectType::Creature, "t", "t", w.module(), Vec3::ZERO);
+    assert_eq!(start_conversation(&mut w, c, t, "d").kind, START_CONVERSATION);
+}
+
+/// CommandStartConversation (0x0066E1F0): object 0 is the target as popped (`SetObject(0)` at 0x0066E2E1), not looked
+/// up: an id that is no object is kept too.
+#[test]
+fn command_start_conversation_0x0066e1f0_keeps_the_target_as_object_0() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let t = w.add(ObjectType::Creature, "t", "t", w.module(), Vec3::ZERO);
+    assert_eq!(start_conversation(&mut w, c, t, "d").objects, [t]);
+    assert_eq!(start_conversation(&mut w, c, 0x0012_3456, "d").objects, [0x0012_3456]);
+}
+
+/// CommandStartConversation (0x0066E1F0): string 0 is the dialog resource popped (StackPopResource at 0x0066E274,
+/// `SetString(0)` at 0x0066E2EF), as given, an empty one too.
+#[test]
+fn command_start_conversation_0x0066e1f0_keeps_the_dialog_as_string_0() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let t = w.add(ObjectType::Creature, "t", "t", w.module(), Vec3::ZERO);
+    assert_eq!(start_conversation(&mut w, c, t, "den_talk").strings, ["den_talk"]);
+    assert_eq!(start_conversation(&mut w, c, t, "").strings, [""]);
+}
+
+/// CommandStartConversation (0x0066E1F0): with OBJECT_SELF not valid (`JNZ` at 0x0066E2AD) the command made is left as
+/// CommandPool::New gives it: no type, no target, no dialog.
+#[test]
+fn command_start_conversation_0x0066e1f0_is_empty_for_no_valid_self() {
+    let mut w = World::default();
+    let t = w.add(ObjectType::Creature, "t", "t", w.module(), Vec3::ZERO);
+    for caller in [0xdead, OBJECT_INVALID] {
+        let got = start_conversation(&mut w, caller, t, "d");
+        assert_eq!(got.kind, 0, "{caller}");
+        assert!(got.objects.is_empty() && got.strings.is_empty(), "{caller}");
+    }
+}
+
+/// CommandStartConversation (0x0066E1F0): each call makes its own command (CommandPool::New at 0x0066E29E) with its own
+/// sequence number, the second's arguments not the first's.
+#[test]
+fn command_start_conversation_0x0066e1f0_makes_a_new_command_each_call() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let t = w.add(ObjectType::Creature, "t", "t", w.module(), Vec3::ZERO);
+    let u = w.add(ObjectType::Creature, "u", "u", w.module(), Vec3::ZERO);
+    let a = start_conversation(&mut w, c, t, "a");
+    let b = start_conversation(&mut w, c, u, "b");
+    assert_ne!(a.id, 0);
+    assert_ne!(a.id, b.id);
+    assert_eq!((a.objects, a.strings), (vec![t], vec!["a".to_owned()]));
+    assert_eq!((b.objects, b.strings), (vec![u], vec!["b".to_owned()]));
+}
