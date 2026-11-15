@@ -4300,6 +4300,75 @@ mod script_command_tests {
         assert_eq!(get_event_integer(&mut world, e, I(0)), Ok(vec![I(1)]));
     }
 
+    /// Runs `GetEventFloat(event, index)` (0x00650860) with the two cells pushed as given, the event's on top: the run's
+    /// answer and what it leaves on the stack.
+    fn run_get_event_float(
+        world: &mut World,
+        event: Value,
+        index: Value,
+    ) -> Result<Vec<Value>, crate::vm::machine::Error> {
+        let script = Arc::new(Script::assemble(
+            "test",
+            vec![
+                Op::Const(index),
+                Op::Const(event),
+                Op::Action {
+                    command: GET_EVENT_FLOAT,
+                    args: 2,
+                },
+                Op::Retn,
+            ],
+        ));
+        let mut machine = Machine::default();
+        machine.run(&script, &mut Functions::new(world))?;
+        Ok(machine.stack().to_vec())
+    }
+
+    fn kept_float_event(world: &mut World, floats: Vec<f32>) -> Value {
+        let mut e = EventData::new(1);
+        e.floats = floats;
+        let id = world.keep(EngineData::Event(e));
+        Value::Engine(Engine { kind: EVENT, id })
+    }
+
+    /// 0x00650860: the event is popped first (0x0065086F), the index after (StackPopInteger at 0x0065088E); a cell of the
+    /// wrong type at either fails the command.
+    #[test]
+    fn get_event_float_0x00650860_pops_the_event_then_the_index() {
+        let mut world = World::default();
+        let e = kept_float_event(&mut world, vec![0.5, 2.5]);
+        assert_eq!(run_get_event_float(&mut world, e.clone(), I(1)), Ok(vec![F(2.5)]));
+        assert!(run_get_event_float(&mut world, I(1), e.clone()).is_err());
+        assert!(run_get_event_float(&mut world, e, F(1.0)).is_err());
+    }
+
+    /// 0x00650860: the event's float at the index, pushed as a float (GetFloat 0x00A5A250, StackPushFloat at 0x006508B6),
+    /// the ints at that index not read.
+    #[test]
+    fn get_event_float_0x00650860_answers_the_events_float_at_the_index() {
+        let mut world = World::default();
+        let mut ev = EventData::new(1);
+        ev.ints = vec![7, 8, 9];
+        ev.floats = vec![-1.25, 3.0, 0.75];
+        let id = world.keep(EngineData::Event(ev));
+        let e = Value::Engine(Engine { kind: EVENT, id });
+        assert_eq!(run_get_event_float(&mut world, e.clone(), I(0)), Ok(vec![F(-1.25)]));
+        assert_eq!(run_get_event_float(&mut world, e.clone(), I(1)), Ok(vec![F(3.0)]));
+        assert_eq!(run_get_event_float(&mut world, e, I(2)), Ok(vec![F(0.75)]));
+    }
+
+    /// 0x00650860 through GetFloat (0x00A5A250): an index past the end, a negative one (the unsigned `JNC` at 0x00A5A26C)
+    /// and any index of an event with no floats answer 0.0 (`FLDZ` at 0x00A5A279).
+    #[test]
+    fn get_event_float_0x00650860_answers_zero_outside_the_list() {
+        let mut world = World::default();
+        let e = kept_float_event(&mut world, vec![4.0]);
+        assert_eq!(run_get_event_float(&mut world, e.clone(), I(1)), Ok(vec![F(0.0)]));
+        assert_eq!(run_get_event_float(&mut world, e, I(-1)), Ok(vec![F(0.0)]));
+        let empty = kept_float_event(&mut world, Vec::new());
+        assert_eq!(run_get_event_float(&mut world, empty, I(0)), Ok(vec![F(0.0)]));
+    }
+
     /// `ForScript_GetLocalLocation` (0x00702FE0): a local location never set is the default `CScriptLocation` (0x007ABD00, called at
     /// 0x0070301B), whose empty orientation reads back as the facing -90 (GetFacingFromLocation 0x0065B630), not 0.
     #[test]
