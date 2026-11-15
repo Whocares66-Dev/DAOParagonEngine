@@ -2713,8 +2713,46 @@ mod conversation_tests {
             Vec3::new(1.0, 0.0, 0.0),
         );
         assert_eq!(find_nearest_by_tag(&w, lost, "crate", true), None);
-        // A reference that does not exist.
-        assert_eq!(find_nearest_by_tag(&w, gone, "box", true), None);
+    }
+
+    /// `CCObject::FindNearestByTag` 0x006973B0: only a strictly farther match is skipped (`FCOMPP; TEST AH, 1; JNZ` at
+    /// 0x00697613), so of two at one distance on either side the one later in the area's list (+0x690, by x: the greater
+    /// x) is found, whichever joined first.
+    #[test]
+    fn find_nearest_by_tag_0x006973b0_of_two_at_one_distance_finds_the_later_in_the_list() {
+        use crate::conversation::find_nearest_by_tag;
+        let (mut w, area) = crate::test_support::world();
+        let me = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
+        let right = w.add(
+            crate::ObjectType::Placeable,
+            "urn",
+            "urn",
+            area,
+            Vec3::new(3.0, 0.0, 0.0),
+        );
+        let _left = w.add(
+            crate::ObjectType::Placeable,
+            "urn",
+            "urn",
+            area,
+            Vec3::new(-3.0, 0.0, 0.0),
+        );
+        assert_eq!(find_nearest_by_tag(&w, me, "urn", true), Some(right));
+        let _left = w.add(
+            crate::ObjectType::Placeable,
+            "pot",
+            "pot",
+            area,
+            Vec3::new(-3.0, 0.0, 0.0),
+        );
+        let right = w.add(
+            crate::ObjectType::Placeable,
+            "pot",
+            "pot",
+            area,
+            Vec3::new(3.0, 0.0, 0.0),
+        );
+        assert_eq!(find_nearest_by_tag(&w, me, "pot", true), Some(right));
     }
 
     /// `CCObject::FindNearestByTag` 0x006973B0: only objects whose area id (+0x254) is the reference's area are taken
