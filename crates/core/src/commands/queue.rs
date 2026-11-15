@@ -1379,6 +1379,103 @@ mod commands_tests {
         assert_eq!(set(&mut w, 20, "belt"), [F(0.0)], "an item tag with no instance");
     }
 
+    /// `SetCooldown` (0x0066A150) pops the object (0x0066A191), the ability (0x0066A1AD), the seconds (0x0066A1C7) and
+    /// the tag (0x0066A1F3) in that order, and pushes nothing (`XOR EAX,EAX` at 0x0066A25D, no StackPush).
+    #[test]
+    fn set_cooldown_0x0066a150_pops_object_ability_seconds_tag_and_pushes_nothing() {
+        use crate::Value::{Float as F, Int as I, Object as O, String as S};
+        let (mut w, _) = world();
+        let hero = w.hero();
+        w.get_mut(hero).unwrap().abilities.add_ability(3);
+        assert_eq!(
+            call(&mut w, hero, SET_COOLDOWN, &[O(hero), I(3), F(7.5), S("".into())]),
+            []
+        );
+        assert_eq!(
+            call(&mut w, hero, GET_REMAINING_COOLDOWN, &[O(hero), I(3), S("".into())]),
+            [F(7.5)]
+        );
+    }
+
+    /// `SetCooldown` (0x0066A150): an object that is no creature (`GetCreatureById` 0x005D58C0 answers 0, `JZ` at
+    /// 0x0066A226) reaches no `CCCreatureStats::SetCooldown`, so it keeps no cooldown even with the ability on it.
+    #[test]
+    fn set_cooldown_0x0066a150_sets_nothing_on_an_object_that_is_no_creature() {
+        use crate::Value::{Float as F, Int as I, Object as O, String as S};
+        let (mut w, area) = world();
+        let hero = w.hero();
+        let p = w.add(crate::ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        w.get_mut(p).unwrap().abilities.add_ability(1);
+        assert_eq!(
+            call(&mut w, hero, SET_COOLDOWN, &[O(p), I(1), F(5.0), S("".into())]),
+            []
+        );
+        assert!(w.get(p).unwrap().creature.cooldowns.is_empty());
+    }
+
+    /// `SetCooldown` (0x0066A150) through `CooldownManager::SetCooldown` 0x0071D630: the tag is found without case
+    /// (`CooldownManager::Find` 0x0071C250), so an item ability's instance tagged "ring" is set by "RING".
+    #[test]
+    fn set_cooldown_0x0066a150_matches_the_tag_without_case() {
+        use crate::ItemInstance;
+        use crate::Value::{Float as F, Int as I, Object as O, String as S};
+        let (mut w, _) = world();
+        let hero = w.hero();
+        w.party_state.item_abilities.insert(
+            hero,
+            vec![ItemInstance {
+                ability: 20,
+                tag: "ring".into(),
+                item: 5,
+            }],
+        );
+        call(&mut w, hero, SET_COOLDOWN, &[O(hero), I(20), F(4.0), S("RING".into())]);
+        assert_eq!(
+            call(
+                &mut w,
+                hero,
+                GET_REMAINING_COOLDOWN,
+                &[O(hero), I(20), S("ring".into())]
+            ),
+            [F(4.0)]
+        );
+    }
+
+    /// `SetCooldown` (0x0066A150) through `CooldownManager::SetCooldown` 0x0071D630: a duration below 0 is set as 0, so
+    /// nothing remains.
+    #[test]
+    fn set_cooldown_0x0066a150_takes_a_negative_duration_as_0() {
+        use crate::Value::{Float as F, Int as I, Object as O, String as S};
+        let (mut w, _) = world();
+        let hero = w.hero();
+        w.get_mut(hero).unwrap().abilities.add_ability(1);
+        call(&mut w, hero, SET_COOLDOWN, &[O(hero), I(1), F(-3.0), S("".into())]);
+        let c = w.get(hero).unwrap().creature.cooldowns[&(1, String::new())];
+        assert_eq!(c.duration, 0.0);
+        assert_eq!(
+            call(&mut w, hero, GET_REMAINING_COOLDOWN, &[O(hero), I(1), S("".into())]),
+            [F(0.0)]
+        );
+    }
+
+    /// `SetCooldown` (0x0066A150) through `CooldownManager::SetCooldown` 0x0071D630: an entry still cooling is set anew
+    /// from now with the new duration (0x0071D6A9: not put on the cooling list twice), one entry.
+    #[test]
+    fn set_cooldown_0x0066a150_sets_a_cooling_entry_anew() {
+        use crate::Value::{Float as F, Int as I, Object as O, String as S};
+        let (mut w, _) = world();
+        let hero = w.hero();
+        w.get_mut(hero).unwrap().abilities.add_ability(1);
+        call(&mut w, hero, SET_COOLDOWN, &[O(hero), I(1), F(5.0), S("".into())]);
+        w.now += 2.0;
+        call(&mut w, hero, SET_COOLDOWN, &[O(hero), I(1), F(10.0), S("".into())]);
+        assert_eq!(
+            call(&mut w, hero, GET_REMAINING_COOLDOWN, &[O(hero), I(1), S("".into())]),
+            [F(10.0)]
+        );
+        assert_eq!(w.get(hero).unwrap().creature.cooldowns.len(), 1);
+    }
+
     /// `CCCreature::SetIsStatue` runs `ClearAllCommands(1, 1)` (PUSH 1 / PUSH 1 / CALL 0x0073C930 at 0x0069F4B3): with
     /// and_static, a static command under way is ended as cleared too.
     #[test]
