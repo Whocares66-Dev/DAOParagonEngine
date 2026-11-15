@@ -1552,12 +1552,20 @@ impl WalkGrid {
     /// 0x00A4B1D2) and for one cut off from every counted entrance (0x00A4B9D4).
     ///
     /// The flood keeps to the block-sized square the cell is in, its corner the cell's row and column rounded down to
-    /// a multiple of the side (0x00A4B1FA-0x00A4B21B), not `block`'s corner. It is a queue: each popped cell is compared
-    /// with `block`'s entrances in their order (0x00A4B2ED-0x00A4B45A). An entrance there counts when it has two edges
-    /// or more (0x00A4B352), or exactly one whose far end has two or more (`Neighbours` 0x00A4AB80, 0x00A4B41D); the
-    /// first counted one is the answer. Then the cell's neighbours below, above, left and right, in that order
-    /// (0x00A4B460, 0x00A4B5C2, 0x00A4B71A, 0x00A4B86B), each inside the square, not yet queued, and reached by
-    /// [`Self::can_step_coarse`] (0x00A49BF0) from the popped cell, are queued and marked.
+    /// a multiple of the side (0x00A4B1FA-0x00A4B21B), not `block`'s corner. It is a queue: each popped cell's place in
+    /// its square (its row there times the side plus its column there, 0x00A4B216-0x00A4B219) is compared with the place
+    /// of each of `block`'s entrances in its own block, in their order (the place byte at 0x00A4B329,
+    /// 0x00A4B2ED-0x00A4B45A); `RegionOfCell` (0x00A4BA20), the one caller, asks with the cell's own block, where the two
+    /// squares are one. An entrance there counts when it has two edges or more (0x00A4B352), or exactly one whose far
+    /// end has two or more (`Neighbours` 0x00A4AB80, 0x00A4B41D); the first counted one is the answer. Then the cell's
+    /// neighbours below, above, left and right, in that order (0x00A4B460, 0x00A4B5C2, 0x00A4B71A, 0x00A4B86B), each
+    /// inside the square, not yet queued, and reached by [`Self::can_step_coarse`] (0x00A49BF0) from the popped cell,
+    /// are queued and marked.
+    ///
+    /// Left: the exe's bounds checks on its queue, its marks and the place bytes (every CALL 0x008E11F2), which change
+    /// no answer; the edge counts, the exe's over its packed edge bytes and here over the edges DAOLib kept
+    /// (0x00A4B34D, see `Neighbours` 0x00A4AB80); the marks, the exe's own vector cleared on each call (0x00A4B1E4)
+    /// and here a fresh one.
     pub fn flood_find_region(&self, row: i32, column: i32, block: u32) -> Option<usize> {
         let level = self.levels.first()?;
         let entrances = level.blocks.get(block as usize)?;
@@ -1584,12 +1592,11 @@ impl WalkGrid {
         let mut seen = vec![false; (size * size) as usize];
         let mut queue = std::collections::VecDeque::new();
         let local = |r: i32, c: i32| ((r - top) * size + (c - left)) as usize;
+        let place = |e: &Entrance| ((e.row % size) * size + e.column % size) as usize;
         seen[local(row, column)] = true;
         queue.push_back((row, column));
         while let Some((r, c)) = queue.pop_front() {
-            if let Some(k) =
-                (0..entrances.len()).find(|&k| (entrances[k].row, entrances[k].column) == (r, c) && counted(k))
-            {
+            if let Some(k) = (0..entrances.len()).find(|&k| place(&entrances[k]) == local(r, c) && counted(k)) {
                 return Some(k);
             }
             for (nr, nc) in [(r + 1, c), (r - 1, c), (r, c - 1), (r, c + 1)] {
@@ -7378,14 +7385,36 @@ pub(crate) mod tests {
     }
 
     /// 0x00A4B1FA-0x00A4B21B and the bounds at 0x00A4B46E, 0x00A4B5C6, 0x00A4B721, 0x00A4B877: the flood keeps to the
-    /// square of the block's side the cell is in, its corner from the cell, not from the block asked for: block 0's
-    /// entrance on (1, 5), past its square, is never reached from (1, 1), and one on (5, 6) is reached from (5, 5).
+    /// square of the block's side the cell is in, its corner the cell's row and column rounded down to the side. An
+    /// entrance walled off inside the square is not reached by the open way round past the square's bottom row, its
+    /// right column, its top row or its left column (the last two from (5, 5), whose square starts at (4, 4)).
     #[test]
     fn flood_find_region_0x00a4b190_keeps_to_the_cells_square() {
-        let g = flood_grid(&[((1, 5), many())], &[]);
-        assert_eq!(g.flood_find_region(1, 1, 0), None);
-        let g = flood_grid(&[((5, 6), many())], &[]);
+        let g = flood_grid(&[((0, 3), many())], &[(0, 2), (1, 2), (2, 2)]);
+        assert_eq!(g.flood_find_region(0, 0, 0), Some(0));
+        let g = flood_grid(&[((0, 3), many())], &[(0, 2), (1, 2), (2, 2), (3, 2)]);
+        assert_eq!(g.flood_find_region(0, 0, 0), None);
+        let g = flood_grid(&[((3, 0), many())], &[(2, 0), (2, 1), (2, 2), (2, 3)]);
+        assert_eq!(g.flood_find_region(0, 0, 0), None);
+        let g = flood_grid(&[((0, 3), many())], &[(4, 6), (5, 6), (6, 6), (7, 6)]);
+        assert_eq!(g.flood_find_region(5, 5, 0), None);
+        let g = flood_grid(&[((3, 0), many())], &[(6, 4), (6, 5), (6, 6), (6, 7)]);
+        assert_eq!(g.flood_find_region(5, 5, 0), None);
+    }
+
+    /// 0x00A4B216-0x00A4B219 and 0x00A4B329-0x00A4B331: a popped cell is matched to an entrance by place, its row in
+    /// its square times the side plus its column there against the entrance's place in its block. So from (5, 5), in
+    /// another block's square, block 0's entrance on (1, 2) is met on (5, 6) and one on (1, 1) on the start cell itself;
+    /// with (5, 5) walled in, the entrance's own cell (1, 2) standing open is no way to it.
+    #[test]
+    fn flood_find_region_0x00a4b190_matches_an_entrance_by_its_place() {
+        let g = flood_grid(&[((1, 2), many())], &[]);
         assert_eq!(g.flood_find_region(5, 5, 0), Some(0));
+        assert_eq!(g.flood_find_region(1, 1, 0), Some(0));
+        let g = flood_grid(&[((1, 2), many()), ((1, 1), many())], &[]);
+        assert_eq!(g.flood_find_region(5, 5, 0), Some(1));
+        let g = flood_grid(&[((1, 2), many())], &[(4, 5), (6, 5), (5, 4), (5, 6)]);
+        assert_eq!(g.flood_find_region(5, 5, 0), None);
     }
 
     /// `CanStepCoarse` (0x00A49BF0): kind 9 bars a step and kind 8 does not (0x00A49C05, 0x00A49C1A); a height step of
