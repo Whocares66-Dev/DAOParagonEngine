@@ -1066,9 +1066,10 @@ mod tests {
         let c = creature(&mut w, area, 0, Vec3::ZERO);
         set_health(&mut w, c, 10.0);
         let t = w.add(ObjectType::Placeable, "t", "t", area, at);
-        // Alive: the talk's first step fails on a target with no health (`talk_waits`, 0x007A3700).
-        set_health(&mut w, t, 10.0);
+        // Alive: the talk's first step fails on a target with no health (`talk_waits`, 0x007A3700). A placeable's health is
+        // its own (`health_of`'s state "health"), not a creature property.
         let o = w.get_mut(t).unwrap();
+        o.state.insert("health", 10);
         o.interaction_radius = radius;
         o.orientation = orientation;
         w.add_command(c, talk_to(t));
@@ -1111,7 +1112,16 @@ mod tests {
     /// 3.5. No turn (sub-action 40) follows a follow.
     #[test]
     fn start_conversation_start_0x007452a0_follows_a_target_of_no_radius_within_its_reach() {
-        assert!(crate::APPEARANCE_RADIUS + 1.0 < TALK_REACH);
+        assert_eq!(
+            talk_approach(
+                0.0,
+                crate::APPEARANCE_RADIUS,
+                Vec3::ZERO,
+                Vec3::Y,
+                Vec3::new(9.0, 0.0, 0.0)
+            ),
+            TalkApproach::Follow { reach: TALK_REACH }
+        );
         assert_eq!(
             talk_approach(0.0, 2.5, Vec3::ZERO, Vec3::Y, Vec3::new(9.0, 0.0, 0.0)),
             TalkApproach::Follow { reach: 3.5 }
@@ -3386,10 +3396,10 @@ mod tests {
     #[test]
     fn fly_start_0x00742c30_gives_the_sub_action_the_commands_flag_0_and_orientation() {
         let to = Vec3::new(0.0, 3.0, 0.0);
+        // A failure ends the command in its own step (`World::complete`, 0x0073D3C3): none is left current.
         let (mut w, c) = flier(fly_to(to, Vec3::Y, false));
         step(&mut w, &mut Bare::default(), c, 0.0);
-        assert!(w.finished(c));
-        w.advance_step();
+        assert!(w.get(c).unwrap().current.is_none());
         assert_eq!(ends(&mut w, c), [(crate::commands::FLY, -4)]);
 
         let (mut w, c) = flier(fly_to(to, Vec3::Y, true));
@@ -3412,8 +3422,8 @@ mod tests {
         let far = Vec3::new(0.0, FLY_MAX_DISTANCE + 1.0, 0.0);
         let (mut w, c) = flier(fly_to(far, Vec3::Y, true));
         step(&mut w, &mut Bare::default(), c, 0.0);
-        assert!(w.finished(c));
-        w.advance_step();
+        // A failure ends the command in its own step (`World::complete`, 0x0073D3C3): none is left current.
+        assert!(w.get(c).unwrap().current.is_none());
         assert_eq!(ends(&mut w, c), [(crate::commands::FLY, -4)]);
     }
 
