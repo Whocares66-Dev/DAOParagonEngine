@@ -412,8 +412,11 @@ mod tests {
     #[test]
     fn apply_facial_hair_color_0x006a106f_the_block_replaces_the_morphs_own() {
         let morph_own = [0.0, 0.0, 0.0, 0.0];
+        let block = [0.7, 0.6, 0.5, 1.0];
+        assert_eq!(apply_facial_hair_color(Some(block)), block);
+        assert_ne!(apply_facial_hair_color(Some(block)), morph_own);
+        assert_eq!(apply_facial_hair_color(None), TINT_BLOCK_DEFAULT_COLOUR);
         assert_ne!(apply_facial_hair_color(None), morph_own);
-        assert_ne!(apply_facial_hair_color(Some([0.7; 4])), morph_own);
     }
 
     /// `CCCreature::ApplyHeadMorph` (0x006BD700) colours the face with block 10 (0x006BDAF3) and the hair with block 11
