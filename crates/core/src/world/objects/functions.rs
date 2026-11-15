@@ -1158,9 +1158,12 @@ impl Functions<'_> {
                 let o = m.pop_object()?;
                 let name = m.pop_string()?.to_string();
                 let r = m.stack_pop_resource()?.to_string(); // StackPopResource, 0x00657BE8
-                // ForScript_SetLocalResource (0x00704200): a declared name only.
+                // ForScript_SetLocalResource (0x00704200, called at 0x00657C77 with create 0 and the changed flag 1): a declared
+                // name only. The table is GetLocalResource's: the module's, an area's or a CCObject's; the party, a world map and
+                // a pin have none (slot 0x18 null, the `JZ` at 0x00657C37) and are left alone, as is an id `GetGameObjectById`
+                // (0x00657BFC) does not find.
                 let declared_first = self.data.is_some_and(|d| d.locals_declared_first());
-                if let Some(o) = self.world.get_mut(o) {
+                if let Some(o) = self.world.get_mut(o).filter(|o| o.kind.has_script_state()) {
                     crate::vm::functions::store(&mut o.locals.resources, name, r, declared_first);
                 }
             }
@@ -3888,5 +3891,188 @@ mod get_local_resource_tests {
         put(&mut w, a, "R", "bark.ncs");
         assert_eq!(get_local_resource(&mut w, b, "R"), resource(""));
         assert_eq!(get_local_resource(&mut w, area, "R"), resource(""));
+    }
+}
+
+/// `ScriptCommand::SETLOCALRESOURCE` (0x00657B40): the object, the name and the resource popped; the object's own variable
+/// table (the module's +0x260, an area's +0x394, a CCObject's +0x2E0) written by `ForScript_SetLocalResource` (0x00704200)
+/// with create 0 and the changed flag 1.
+#[cfg(test)]
+mod set_local_resource_tests {
+    use crate::math::Vec3;
+    use crate::script_commands::{GET_LOCAL_RESOURCE, SET_LOCAL_RESOURCE};
+    use crate::test_support::{call, creature, world};
+    use crate::{Functions, Machine, OBJECT_INVALID, ObjectType, Op, Script, Value, World};
+    use std::sync::Arc;
+
+    /// A host whose objects' locals are declared by their templates (`Data::locals_declared_first`).
+    struct Declared;
+
+    impl crate::Data for Declared {
+        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+            None
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+        fn locals_declared_first(&self) -> bool {
+            true
+        }
+    }
+
+    fn resource(r: &str) -> Value {
+        Value::Resource(Arc::from(r))
+    }
+
+    /// SetLocalResource(o, name, r) run by the hero over the `Declared` host, above an int 5; the stack it leaves.
+    fn set_local_resource(w: &mut World, o: u32, name: &str, r: &str) -> Vec<Value> {
+        let ops = vec![
+            Op::Const(Value::Int(5)),
+            Op::Const(resource(r)),
+            Op::Const(Value::String(Arc::from(name))),
+            Op::Const(Value::Object(o)),
+            Op::Action {
+                command: SET_LOCAL_RESOURCE,
+                args: 3,
+            },
+            Op::Retn,
+        ];
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        machine.caller = w.hero();
+        let mut f = Functions::new(w);
+        f.data = Some(&Declared);
+        machine.run(&script, &mut f).unwrap();
+        machine.stack().to_vec()
+    }
+
+    /// What GetLocalResource(o, name) pushes.
+    fn get_local_resource(w: &mut World, o: u32, name: &str) -> Value {
+        let hero = w.hero();
+        let out = call(
+            w,
+            hero,
+            GET_LOCAL_RESOURCE,
+            &[Value::Object(o), Value::String(Arc::from(name))],
+        );
+        match &out[..] {
+            [v] => v.clone(),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// The template's declaration of a resource variable.
+    fn declare(w: &mut World, o: u32, name: &str, r: &str) {
+        w.get_mut(o)
+            .unwrap()
+            .locals
+            .resources
+            .declare(name.to_owned(), r.to_owned());
+    }
+
+    fn held(w: &World, o: u32, name: &str) -> Option<String> {
+        w.get(o).unwrap().locals.resources.get(name).cloned()
+    }
+
+    /// 0x00657C30..0x00657C42 then 0x00704220: a creature's and a placeable's declared resource takes the new value, which
+    /// GetLocalResource reads back.
+    #[test]
+    fn set_local_resource_stores_a_ccobjects_declared_resource() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        declare(&mut w, c, "R", "old.ncs");
+        declare(&mut w, p, "R", "old.dlg");
+        set_local_resource(&mut w, c, "R", "bark.ncs");
+        set_local_resource(&mut w, p, "R", "door.dlg");
+        assert_eq!(get_local_resource(&mut w, c, "R"), resource("bark.ncs"));
+        assert_eq!(get_local_resource(&mut w, p, "R"), resource("door.dlg"));
+    }
+
+    /// 0x00657C0A..0x00657C28: the module (type byte 4) and an area (type byte 3) are written in their own tables.
+    #[test]
+    fn set_local_resource_writes_the_module_and_an_areas_own_tables() {
+        let (mut w, area) = world();
+        let module = w.module();
+        declare(&mut w, module, "R", "");
+        declare(&mut w, area, "R", "");
+        set_local_resource(&mut w, module, "R", "m.ncs");
+        set_local_resource(&mut w, area, "R", "a.ncs");
+        assert_eq!(held(&w, module, "R").as_deref(), Some("m.ncs"));
+        assert_eq!(held(&w, area, "R").as_deref(), Some("a.ncs"));
+    }
+
+    /// 0x00657C6A: create 0 into FindOrCreateVariable (0x00703BF0): a name the table does not declare is not made.
+    #[test]
+    fn set_local_resource_does_not_create_an_undeclared_name() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        declare(&mut w, c, "R", "old.ncs");
+        set_local_resource(&mut w, c, "OTHER", "bark.ncs");
+        assert_eq!(held(&w, c, "OTHER"), None);
+        assert_eq!(held(&w, c, "R").as_deref(), Some("old.ncs"));
+    }
+
+    /// 0x00657C37: the party, a world map and a pin answer slot 0x18 with null and have no table: nothing is written, a
+    /// declared name keeping its value.
+    #[test]
+    fn set_local_resource_leaves_the_party_a_map_or_a_pin_alone() {
+        let (mut w, _) = world();
+        for kind in [ObjectType::Party, ObjectType::Map, ObjectType::MapPatch] {
+            let o = w.add(kind, "x", "x", OBJECT_INVALID, Vec3::ZERO);
+            declare(&mut w, o, "R", "old.ncs");
+            set_local_resource(&mut w, o, "R", "bark.ncs");
+            assert_eq!(held(&w, o, "R").as_deref(), Some("old.ncs"), "{kind:?}");
+            assert!(!w.get(o).unwrap().locals.resources.is_changed("R"), "{kind:?}");
+        }
+    }
+
+    /// 0x00657C05: an id `GetGameObjectById` (0x005D5840) does not find changes nothing, and the call succeeds.
+    #[test]
+    fn set_local_resource_does_nothing_for_an_id_not_there() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        declare(&mut w, c, "R", "old.ncs");
+        assert_eq!(set_local_resource(&mut w, c + 1000, "R", "bark.ncs"), [Value::Int(5)]);
+        assert_eq!(held(&w, c, "R").as_deref(), Some("old.ncs"));
+    }
+
+    /// 0x00657B98, 0x00657BD4, 0x00657BE8: the object, the name and the resource popped, nothing pushed, the stack below left
+    /// alone; with the name on top the object's pop fails and the call with it (0x00657BBF).
+    #[test]
+    fn set_local_resource_pops_three_values_and_pushes_none() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        declare(&mut w, c, "R", "old.ncs");
+        assert_eq!(set_local_resource(&mut w, c, "R", "bark.ncs"), [Value::Int(5)]);
+        assert_eq!(held(&w, c, "R").as_deref(), Some("bark.ncs"));
+        let ops = vec![
+            Op::Const(resource("x.ncs")),
+            Op::Const(Value::Object(c)),
+            Op::Const(Value::String(Arc::from("R"))),
+            Op::Action {
+                command: SET_LOCAL_RESOURCE,
+                args: 3,
+            },
+            Op::Retn,
+        ];
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        machine.caller = w.hero();
+        assert!(machine.run(&script, &mut Functions::new(&mut w)).is_err());
+    }
+
+    /// 0x00657C68 and 0x0070422C: the stored variable's changed byte (+0x10) is set, so the save writes it.
+    #[test]
+    fn set_local_resource_marks_the_variable_changed() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        declare(&mut w, c, "R", "old.ncs");
+        assert!(!w.get(c).unwrap().locals.resources.is_changed("R"));
+        set_local_resource(&mut w, c, "R", "bark.ncs");
+        assert!(w.get(c).unwrap().locals.resources.is_changed("R"));
     }
 }
