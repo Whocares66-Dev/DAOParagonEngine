@@ -331,7 +331,21 @@ impl Data for Tables {
 
 /// Calls a script function with arguments, with the tables, and answers what it left.
 fn call(world: &mut World, data: &Tables, caller: u32, command: u16, args: &[Value]) -> Vec<Value> {
-    let mut ops: Vec<Op> = args.iter().rev().cloned().map(Op::Const).collect();
+    call_over(world, data, caller, command, None, args)
+}
+
+/// As [`call`], with `below` pushed first, under the arguments and not one of them: what the function leaves of the
+/// stack it did not take.
+fn call_over(
+    world: &mut World,
+    data: &Tables,
+    caller: u32,
+    command: u16,
+    below: Option<Value>,
+    args: &[Value],
+) -> Vec<Value> {
+    let mut ops: Vec<Op> = below.into_iter().map(Op::Const).collect();
+    ops.extend(args.iter().rev().cloned().map(Op::Const));
     ops.push(Op::Action {
         command,
         args: args.len() as u8,
@@ -4369,7 +4383,10 @@ fn get_item_stack_sizes_0x0066a810_pops_one_object_and_pushes_one_int() {
     let data = Tables::new();
     let (mut w, c, _, arrows) = sword_and_arrows(&data, 40);
     for (command, answer) in [(GET_MAX_ITEM_STACK_SIZE, 99), (GET_ITEM_STACK_SIZE, 40)] {
-        assert_eq!(call(&mut w, &data, c, command, &[O(arrows), I(77)]), [I(77), I(answer)]);
+        assert_eq!(
+            call_over(&mut w, &data, c, command, Some(I(77)), &[O(arrows)]),
+            [I(77), I(answer)]
+        );
     }
     assert_eq!(w.get(arrows).unwrap().item.as_ref().unwrap().stack, 40);
 }
@@ -4406,7 +4423,7 @@ fn script_command_getitemvalue_0x0066bd00_pops_one_object_and_pushes_one_int() {
     let (mut w, c, sword, _) = sword_and_arrows(&data, 40);
     w.get_mut(sword).unwrap().item.as_mut().unwrap().value = 25;
     assert_eq!(
-        call(&mut w, &data, c, GET_ITEM_VALUE, &[O(sword), I(77)]),
+        call_over(&mut w, &data, c, GET_ITEM_VALUE, Some(I(77)), &[O(sword)]),
         [I(77), I(25)]
     );
     assert_eq!(w.get(sword).unwrap().item.as_ref().unwrap().value, 25);
@@ -4458,7 +4475,7 @@ fn script_command_isitemirremovable_0x0066bd70_pops_one_object_and_pushes_one_in
     let (mut w, c, sword, _) = sword_and_arrows(&data, 40);
     call(&mut w, &data, c, SET_ITEM_IRREMOVABLE, &[O(sword), I(1)]);
     assert_eq!(
-        call(&mut w, &data, c, IS_ITEM_IRREMOVABLE, &[O(sword), I(77)]),
+        call_over(&mut w, &data, c, IS_ITEM_IRREMOVABLE, Some(I(77)), &[O(sword)]),
         [I(77), I(1)]
     );
     assert!(w.get(sword).unwrap().item.as_ref().unwrap().irremovable);
@@ -4554,7 +4571,7 @@ fn get_max_inventory_size_0x0066c2a0_pops_one_object_and_pushes_one_int() {
     let c = creature(&mut w);
     call(&mut w, &data, c, SET_MAX_INVENTORY_SIZE, &[I(30), O(c)]);
     assert_eq!(
-        call(&mut w, &data, c, GET_MAX_INVENTORY_SIZE, &[O(c), I(77)]),
+        call_over(&mut w, &data, c, GET_MAX_INVENTORY_SIZE, Some(I(77)), &[O(c)]),
         [I(77), I(30)]
     );
     assert_eq!(w.max_slots(c), 30);
@@ -4654,7 +4671,7 @@ fn set_max_inventory_size_0x0066c340_pops_the_size_then_the_object_and_pushes_no
     let mut w = World::default();
     let c = creature(&mut w);
     assert_eq!(
-        call(&mut w, &data, c, SET_MAX_INVENTORY_SIZE, &[I(30), O(c), I(77)]),
+        call_over(&mut w, &data, c, SET_MAX_INVENTORY_SIZE, Some(I(77)), &[I(30), O(c)]),
         [I(77)]
     );
     assert_eq!(w.max_slots(c), 30);
