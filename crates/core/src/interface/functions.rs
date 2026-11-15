@@ -1787,6 +1787,116 @@ mod tests {
         assert_eq!(functions.log, ["gui: tournament scoreboard"]);
     }
 
+    /// Runs `ops` then ShowPartyPickerGUI then `Retn` in `w`: whether the run succeeded, the stack left and the log.
+    fn show_party_picker_gui(w: &mut crate::World, ops: Vec<crate::Op>) -> (bool, Vec<Value>, Vec<String>) {
+        use crate::vm::commands::SHOW_PARTY_PICKER_GUI;
+        use crate::{Functions, Machine, Op, Script};
+        let mut ops = ops;
+        ops.push(Op::Action {
+            command: SHOW_PARTY_PICKER_GUI,
+            args: 0,
+        });
+        ops.push(Op::Retn);
+        let script = std::sync::Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        let mut functions = Functions::new(w);
+        let ran = machine.run(&script, &mut functions).is_ok();
+        let log = std::mem::take(&mut functions.log);
+        (ran, machine.stack().to_vec(), log)
+    }
+
+    /// `ScriptCommand::SHOWPARTYPICKERGUI` 0x006635E0 reads nothing from the script's stack (`RET 0x8` at 0x0066365A, no
+    /// StackPop call): the cells under the call stay, and the command's arity is 0.
+    #[test]
+    fn show_party_picker_gui_0x006635e0_takes_no_argument() {
+        use crate::Op;
+        use crate::vm::commands::SHOW_PARTY_PICKER_GUI;
+        let mut w = crate::World::default();
+        let under = vec![Op::Const(I(5)), Op::Const(Value::String("kept".into()))];
+        let (ran, stack, _) = show_party_picker_gui(&mut w, under);
+        assert!(ran, "the command does not fail");
+        assert_eq!(stack, [I(5), Value::String("kept".into())]);
+        assert_eq!(super::arity(SHOW_PARTY_PICKER_GUI), Some(0));
+    }
+
+    /// `ScriptCommand::SHOWPARTYPICKERGUI` 0x006635E0 answers 0 on its only path (`XOR EAX, EAX` at 0x00663649) and pushes
+    /// nothing: the script runs on to what follows.
+    #[test]
+    fn show_party_picker_gui_0x006635e0_returns_zero_and_the_script_goes_on() {
+        use crate::vm::commands::SHOW_PARTY_PICKER_GUI;
+        use crate::{Functions, Machine, Op, Script};
+        let mut w = crate::World::default();
+        let show = || Op::Action {
+            command: SHOW_PARTY_PICKER_GUI,
+            args: 0,
+        };
+        let ops = vec![show(), Op::Const(I(9)), Op::Retn];
+        let script = std::sync::Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        let ran = machine.run(&script, &mut Functions::new(&mut w));
+        assert!(ran.is_ok(), "the command does not fail");
+        assert_eq!(
+            machine.stack().to_vec(),
+            [I(9)],
+            "only the instruction after the call left a value"
+        );
+    }
+
+    /// `ScriptCommand::SHOWPARTYPICKERGUI` 0x006635E0: ShowPartyPickerMessage's handler (0x007183A0) calls
+    /// `SetGameMode(0xC, 0, 0)` (CALL 0x006414A0 at 0x007183B1): one request for the party picker on the controller's stack,
+    /// unforced and with no cutscene or conversation data.
+    #[test]
+    fn show_party_picker_gui_0x006635e0_files_the_party_picker_unforced() {
+        use super::GameMode;
+        let mut w = crate::World::default();
+        let (ran, _, log) = show_party_picker_gui(&mut w, Vec::new());
+        assert!(ran, "the command does not fail");
+        assert_eq!(w.interface.mode_requests.len(), 1);
+        let request = w.interface.mode_requests.front().unwrap();
+        assert_eq!((request.mode, request.force), (GameMode::PartyPicker, false));
+        assert!(request.cutscene.is_none() && request.conversation.is_none());
+        assert!(
+            !w.interface.base_pending,
+            "the picker is no base mode: the base slot is untouched"
+        );
+        assert_eq!(log, ["gui: party picker"]);
+    }
+
+    /// `ScriptCommand::SHOWPARTYPICKERGUI` 0x006635E0 tests nothing: the message always goes to the mode at index 0
+    /// (0x00663612..0x00663620) and 0x007183A0 has no branch, so the request is filed with the picker's GUI status at 0 (or
+    /// any value) and from combat as from explore.
+    #[test]
+    fn show_party_picker_gui_0x006635e0_asks_whatever_the_status_or_mode() {
+        use super::GameMode;
+        for (status, mode) in [(0, GameMode::Explore), (1, GameMode::Explore), (2, GameMode::Combat)] {
+            let mut w = crate::World::default();
+            w.switch_mode(mode, true);
+            w.interface.mode_requests.clear();
+            w.interface.party_picker = status;
+            let (ran, _, _) = show_party_picker_gui(&mut w, Vec::new());
+            assert!(ran, "the command does not fail");
+            assert_eq!(
+                w.interface.mode_requests.iter().map(|r| r.mode).collect::<Vec<_>>(),
+                [GameMode::PartyPicker],
+                "status {status}, mode {mode:?}"
+            );
+            assert_eq!(w.interface.party_picker, status, "the status is not touched");
+        }
+    }
+
+    /// `ScriptCommand::SHOWPARTYPICKERGUI` 0x006635E0 only files the request (`GameModeController::SetGameMode` 0x006414A0
+    /// switches nothing): the mode is unchanged after the call, and the controller's update takes it.
+    #[test]
+    fn show_party_picker_gui_0x006635e0_switches_nothing_in_the_call() {
+        use super::GameMode;
+        let mut w = crate::World::default();
+        let (ran, _, _) = show_party_picker_gui(&mut w, Vec::new());
+        assert!(ran, "the command does not fail");
+        assert_eq!(w.interface.game_mode, GameMode::Explore, "filed, not switched");
+        w.tick(w.now);
+        assert_eq!(w.interface.game_mode, GameMode::PartyPicker, "the update takes it");
+    }
+
     /// `CCModule::ForScript_LinkAreaMiniMaps` 0x00602AF0: the pair, built from the two strings as given (0x00602B24), goes
     /// on the end of the module's list (0x00602B38): the script's first string first, case kept.
     #[test]
