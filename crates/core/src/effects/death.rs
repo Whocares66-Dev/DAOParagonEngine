@@ -357,8 +357,9 @@ impl Functions<'_> {
     ///
     /// Throughout, the creature reads active (`CCCreature::ApplySpawnDead` 0x006BF710: +0x2C5 set to 1 and +0x421 to 0 at
     /// 0x006BF759, both put back as they were at 0x006BF877), so the trigger refresh of a death hook inside it finds the
-    /// regions of an inactive creature's place. The keep byte (+0x75) set round the -1 removals is not modelled (an ended
-    /// effect leaves the list at once here: manager.rs). The obstacle and physics controller dropped are the host's. The
+    /// regions of an inactive creature's place. The holder's byte +5 (the creature's +0x75) set round the -1 removals has
+    /// `EndEffect` (0x007A0A90) answer 1, so the walk takes each ended effect off the list at once: what an ended effect
+    /// does here always (manager.rs), so there is no byte to hold. The obstacle and physics controller dropped are the host's. The
     /// corpse decay the variable refuses (0x006A3AD0) is decay.rs's, which reads it. A save's load does not run it (#20).
     ///
     /// Answers whether the variable was set (not 0): `ApplySpawnDead` returns it (0x006BF710's `iVar7 != 0`), and a release
