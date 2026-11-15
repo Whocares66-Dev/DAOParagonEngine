@@ -2347,44 +2347,131 @@ mod tests {
         assert!(!run_flag(&command(crate::commands::INTERACT, false)));
     }
 
+    /// `MovementPath::IsLongPath` (0x00A62E00): 5 waypoints or more is long at once (0x00A62E34 `CMP ESI, 5; JL`), the ends,
+    /// the legs and the limit never read: five points 0.1 m apart ending on their goal, at a limit of 100 m.
     #[test]
-    fn is_long_path_0x00a62e00_is_five_points_or_the_stored_ends_or_the_squared_legs_past_the_limit() {
-        let long = |p: &[Vec3]| {
-            let (start, goal) = (
-                p.first().copied().unwrap_or_default(),
-                p.last().copied().unwrap_or_default(),
-            );
-            is_long_path(start, goal, p, 2.0)
-        };
-        assert!(!long(&line(&[(0.0, 0.0)])));
-        // Two points: the start more than 2 m from the goal.
-        assert!(long(&line(&[(0.0, 0.0), (2.1, 0.0)])));
-        assert!(!long(&line(&[(0.0, 0.0), (1.9, 0.0)])));
-        // Height does not count.
-        assert!(!long(&[Vec3::ZERO, Vec3::new(1.9, 0.0, 5.0)]));
-        // Five points, however short.
-        assert!(long(&line(&[
-            (0.0, 0.0),
-            (0.1, 0.0),
-            (0.2, 0.0),
-            (0.3, 0.0),
-            (0.4, 0.0)
-        ])));
-        // The goal near the start, the legs' squares summed past 4: 1.5^2 * 2 = 4.5.
-        assert!(long(&line(&[(0.0, 0.0), (1.5, 0.0), (0.0, 0.1)])));
-        // Their lengths summed are 2.4 m, past 2, but their squares 1.44 + 1.44 = 2.88, under 4: not long (sic).
-        assert!(!long(&line(&[(0.0, 0.0), (1.2, 0.0), (0.0, 0.0)])));
-        // The first test reads the stored start and goal (0x00A62E50), not the waypoints' ends: ends 2.1 m apart, legs'
-        // squares 1.44 + 0.81 = 2.25 under 4.
+    fn is_long_path_five_waypoints_or_more_is_long() {
+        let five = line(&[(0.0, 0.0), (0.1, 0.0), (0.2, 0.0), (0.3, 0.0), (0.4, 0.0)]);
+        assert!(is_long_path(Vec3::ZERO, Vec3::ZERO, &five, 100.0));
+        let mut six = five.clone();
+        six.push(Vec3::new(0.5, 0.0, 0.0));
+        assert!(is_long_path(Vec3::ZERO, Vec3::ZERO, &six, 100.0));
+        // Four is not enough on its own.
+        assert!(!is_long_path(Vec3::ZERO, Vec3::ZERO, &five[..4], 100.0));
+    }
+
+    /// 0x00A62E19 (no vector) and 0x00A62E44 (`CMP ESI, 2; JL`): under two waypoints is short, however far the stored goal.
+    #[test]
+    fn is_long_path_under_two_waypoints_is_short() {
+        let far = Vec3::new(50.0, 0.0, 0.0);
+        assert!(!is_long_path::<Vec3>(Vec3::ZERO, far, &[], 2.0));
+        assert!(!is_long_path(Vec3::ZERO, far, &line(&[(0.0, 0.0)]), 2.0));
+    }
+
+    /// 0x00A62E50-0x00A62E97: the stored start (+0x60) against the stored goal (+0x30) on the ground, not the waypoints' ends;
+    /// height does not count.
+    #[test]
+    fn is_long_path_stored_ends_past_the_limit_on_the_ground_is_long() {
+        let short_legs = line(&[(0.0, 0.0), (1.0, 0.0)]);
+        assert!(is_long_path(Vec3::ZERO, Vec3::new(2.5, 0.0, 0.0), &short_legs, 2.0));
+        assert!(is_long_path(Vec3::ZERO, Vec3::new(0.0, -2.5, 0.0), &short_legs, 2.0));
+        // Waypoints whose ends are 2.1 m apart, but the stored ends 0.5 m: the legs' squares 1.44 + 0.81 = 2.25 under 4.
         let bent = line(&[(0.0, 0.0), (1.2, 0.0), (2.1, 0.0)]);
-        assert!(long(&bent));
         assert!(!is_long_path(Vec3::ZERO, Vec3::new(0.5, 0.0, 0.0), &bent, 2.0));
-        assert!(is_long_path(
-            Vec3::ZERO,
-            Vec3::new(2.5, 0.0, 0.0),
-            &line(&[(0.0, 0.0), (1.0, 0.0)]),
+        // Height ignored: 1.9 m on the ground, 5 m up.
+        assert!(!is_long_path(Vec3::ZERO, Vec3::new(1.9, 0.0, 5.0), &short_legs, 2.0));
+        assert!(!is_long_path(
+            Vec3::new(0.0, 0.0, -9.0),
+            Vec3::new(1.9, 0.0, 9.0),
+            &short_legs,
             2.0
         ));
+    }
+
+    /// 0x00A62E90-0x00A62E97 (`FCOMPP; TEST AH, 5; JNP`): only strictly over the limit; the ends exactly 2 m apart are not long.
+    #[test]
+    fn is_long_path_ends_exactly_at_the_limit_are_short() {
+        let path = line(&[(0.0, 0.0), (1.0, 0.0)]);
+        assert!(!is_long_path(Vec3::ZERO, Vec3::new(2.0, 0.0, 0.0), &path, 2.0));
+        assert!(!is_long_path(Vec3::ZERO, Vec3::new(3.0, 4.0, 0.0), &path, 5.0));
+        assert!(is_long_path(Vec3::ZERO, Vec3::new(3.0, 4.1, 0.0), &path, 5.0));
+    }
+
+    /// 0x00A62EA8-0x00A62F16: the legs' squared ground lengths summed (sic, not their lengths), each added and tested in turn.
+    #[test]
+    fn is_long_path_sums_the_squares_of_the_legs() {
+        let (o, near) = (Vec3::ZERO, Vec3::new(0.1, 0.0, 0.0));
+        // 1.5^2 + 1.5^2 = 4.5 over 4.
+        assert!(is_long_path(o, near, &line(&[(0.0, 0.0), (1.5, 0.0), (0.0, 0.0)]), 2.0));
+        // Lengths 2.4 m, over 2, but squares 1.44 + 1.44 = 2.88 under 4: short.
+        assert!(!is_long_path(
+            o,
+            near,
+            &line(&[(0.0, 0.0), (1.2, 0.0), (0.0, 0.0)]),
+            2.0
+        ));
+        // Three legs of 1.2 m: 4.32 over 4, reached at the last leg.
+        assert!(is_long_path(
+            o,
+            near,
+            &line(&[(0.0, 0.0), (1.2, 0.0), (0.0, 0.0), (1.2, 0.0)]),
+            2.0
+        ));
+        // A leg's height ignored: a 1.9 m leg climbing 5 m, 3.61 under 4.
+        assert!(!is_long_path(o, near, &[Vec3::ZERO, Vec3::new(1.9, 0.0, 5.0)], 2.0));
+        // One leg past the limit alone: its square over 4.
+        assert!(is_long_path(o, near, &line(&[(0.0, 0.0), (0.0, 2.1)]), 2.0));
+    }
+
+    /// 0x00A62F25: neither the ends nor the summed legs over the squared limit is short.
+    #[test]
+    fn is_long_path_neither_over_is_short() {
+        let path = line(&[(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)]);
+        assert!(!is_long_path(Vec3::ZERO, Vec3::new(0.0, 1.0, 0.0), &path, 2.0));
+    }
+
+    /// 0x00A62E58 (`FMUL ST0`): the limit is squared before every compare, so its sign does not matter.
+    #[test]
+    fn is_long_path_limit_sign_does_not_matter() {
+        let path = line(&[(0.0, 0.0), (1.0, 0.0)]);
+        for goal in [Vec3::new(1.5, 0.0, 0.0), Vec3::new(2.5, 0.0, 0.0)] {
+            assert_eq!(
+                is_long_path(Vec3::ZERO, goal, &path, -2.0),
+                is_long_path(Vec3::ZERO, goal, &path, 2.0)
+            );
+        }
+        assert!(is_long_path(Vec3::ZERO, Vec3::new(2.5, 0.0, 0.0), &path, -2.0));
+        assert!(!is_long_path(Vec3::ZERO, Vec3::new(1.5, 0.0, 0.0), &path, -2.0));
+    }
+
+    /// 0x00A62E97 and 0x00A62F16: an unordered compare sets C0 and C2 both, so `JNP` is not taken: a NaN is never long.
+    #[test]
+    fn is_long_path_nan_is_never_long() {
+        let nan = Vec3::new(f32::NAN, 0.0, 0.0);
+        let path = line(&[(0.0, 0.0), (1.0, 0.0)]);
+        assert!(!is_long_path(Vec3::ZERO, nan, &path, 2.0));
+        assert!(!is_long_path(
+            Vec3::ZERO,
+            Vec3::new(0.5, 0.0, 0.0),
+            &[Vec3::ZERO, nan],
+            2.0
+        ));
+        assert!(!is_long_path(Vec3::ZERO, Vec3::new(9.0, 0.0, 0.0), &path, f32::NAN));
+    }
+
+    /// `CSSubActionHandler::MoveUpdate` (0x007A9130) asks with 2.0 m (`LONG_PATH_LIMIT`): a two-point walk with its goal 2 m
+    /// off does not run, 2.5 m off does, even with its flag set.
+    #[test]
+    fn is_long_path_move_update_asks_with_two_metres() {
+        let path = line(&[(0.0, 0.0), (1.0, 0.0)]);
+        assert!(!runs(
+            true,
+            false,
+            Vec3::ZERO,
+            Vec3::new(LONG_PATH_LIMIT, 0.0, 0.0),
+            &path
+        ));
+        assert!(runs(true, false, Vec3::ZERO, Vec3::new(2.5, 0.0, 0.0), &path));
     }
 
     #[test]
