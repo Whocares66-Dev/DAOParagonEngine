@@ -3441,6 +3441,240 @@ mod tests {
         assert_eq!(stack, [I(4)]);
     }
 
+    /// SetLocalObject (0x00656A50) run on its own: the value, the name, then the object pushed (the object on top), with
+    /// `below` under them and `data` as the host's; the run's result and the stack it leaves.
+    fn set_local_object_run(
+        world: &mut World,
+        data: Option<&dyn crate::world::game::Data>,
+        below: &[Value],
+        object: Value,
+        name: Value,
+        value: Value,
+    ) -> (Result<(), crate::vm::machine::Error>, Vec<Value>) {
+        let mut ops: Vec<Op> = below.iter().cloned().map(Op::Const).collect();
+        ops.extend([
+            Op::Const(value),
+            Op::Const(name),
+            Op::Const(object),
+            Op::Action {
+                command: SET_LOCAL_OBJECT,
+                args: 3,
+            },
+            Op::Retn,
+        ]);
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        machine.caller = world.module();
+        let mut f = Functions::new(world);
+        f.data = data;
+        let result = machine.run(&script, &mut f);
+        (result, machine.stack().to_vec())
+    }
+
+    /// SetLocalObject (0x00656A50): the object, the name, then the value popped; a creature's, placeable's or item's table
+    /// (slot 0x18's +0x2E0, 0x00656B4F) takes the id, which GetLocalObject (0x006568D0) gives back, and a second set
+    /// overwrites it.
+    #[test]
+    fn set_local_object_0x00656a50_stores_the_id_under_the_name() {
+        use crate::combat::tests::call;
+        let mut world = World::default();
+        let a = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let c = world.add(ObjectType::Creature, "c", "", a, Vec3::ZERO);
+        let p = world.add(ObjectType::Placeable, "p", "", a, Vec3::ZERO);
+        let i = world.add(ObjectType::Item, "i", "", a, Vec3::ZERO);
+        for o in [c, p, i] {
+            set_local_object_run(&mut world, None, &[], O(o), st("O"), O(a))
+                .0
+                .unwrap();
+            assert_eq!(call(&mut world, a, GET_LOCAL_OBJECT, &[O(o), st("O")]), [O(a)], "{o:x}");
+            set_local_object_run(&mut world, None, &[], O(o), st("O"), O(c))
+                .0
+                .unwrap();
+            assert_eq!(world.get(o).unwrap().locals.objects.get("O"), Some(&c), "{o:x}");
+        }
+    }
+
+    /// SetLocalObject (0x00656A50): the value is stored as popped (`MOV EDX,[ESP+0x8]` at 0x00656B75), never looked up:
+    /// OBJECT_INVALID, a destroyed object's id and a number that was never an object's are kept as they are.
+    #[test]
+    fn set_local_object_0x00656a50_stores_the_id_unchecked() {
+        let mut world = World::default();
+        let a = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let c = world.add(ObjectType::Creature, "c", "", a, Vec3::ZERO);
+        let gone = world.add(ObjectType::Creature, "g", "", a, Vec3::ZERO);
+        world.destroy(gone);
+        for (name, v) in [("INVALID", OBJECT_INVALID), ("GONE", gone), ("NONE", 0xDEAD)] {
+            set_local_object_run(&mut world, None, &[], O(c), st(name), O(v))
+                .0
+                .unwrap();
+            assert_eq!(world.get(c).unwrap().locals.objects.get(name), Some(&v), "{name}");
+        }
+    }
+
+    /// SetLocalObject (0x00656A50): the store's flag 1 (`PUSH 0x1` at 0x00656B79) sets the variable's changed byte, a
+    /// declared variable's too.
+    #[test]
+    fn set_local_object_0x00656a50_marks_the_variable_changed() {
+        use crate::world::LocalKind;
+        let mut world = World::default();
+        let a = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let c = world.add(ObjectType::Creature, "c", "", a, Vec3::ZERO);
+        world
+            .get_mut(c)
+            .unwrap()
+            .locals
+            .objects
+            .declare("D".to_owned(), OBJECT_INVALID);
+        assert!(!world.get(c).unwrap().locals.is_changed(LocalKind::Object, "D"));
+        set_local_object_run(&mut world, None, &[], O(c), st("D"), O(a))
+            .0
+            .unwrap();
+        assert!(world.get(c).unwrap().locals.is_changed(LocalKind::Object, "D"));
+    }
+
+    /// SetLocalObject (0x00656A50): an area (type byte 4, slot 8's +0x260 at 0x00656B24) and the module (3, slot 0x1C's
+    /// +0x394 at 0x00656B35) are written in their own tables.
+    #[test]
+    fn set_local_object_0x00656a50_writes_an_areas_and_the_modules_own_table() {
+        let mut world = World::default();
+        let module = world.module();
+        let a = world.add(ObjectType::Area, "a", "a", module, Vec3::ZERO);
+        set_local_object_run(&mut world, None, &[], O(a), st("O"), O(module))
+            .0
+            .unwrap();
+        set_local_object_run(&mut world, None, &[], O(module), st("O"), O(a))
+            .0
+            .unwrap();
+        assert_eq!(world.get(a).unwrap().locals.objects.get("O"), Some(&module));
+        assert_eq!(world.get(module).unwrap().locals.objects.get("O"), Some(&a));
+    }
+
+    /// SetLocalObject (0x00656A50): the object table alone (ForScript_SetLocalObject 0x00703E70); a name held as an int,
+    /// float or string keeps it.
+    #[test]
+    fn set_local_object_0x00656a50_writes_the_object_table_alone() {
+        let mut world = World::default();
+        let a = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let c = world.add(ObjectType::Creature, "c", "", a, Vec3::ZERO);
+        let l = &mut world.get_mut(c).unwrap().locals;
+        l.ints.insert("V".to_owned(), 3);
+        l.floats.insert("V".to_owned(), 1.5);
+        l.strings.insert("V".to_owned(), "s".to_owned());
+        set_local_object_run(&mut world, None, &[], O(c), st("V"), O(a))
+            .0
+            .unwrap();
+        let l = &world.get(c).unwrap().locals;
+        assert_eq!(l.objects.get("V"), Some(&a));
+        assert_eq!(l.ints.get("V"), Some(&3));
+        assert_eq!(l.floats.get("V"), Some(&1.5));
+        assert_eq!(l.strings.get("V").map(String::as_str), Some("s"));
+    }
+
+    /// SetLocalObject (0x00656A50): create 0 (`PUSH 0x0` at 0x00656B7B): with the locals declared first, a name the object
+    /// table does not hold is not made, and a declared one is overwritten.
+    #[test]
+    fn set_local_object_0x00656a50_creates_no_variable() {
+        struct Declared;
+        impl crate::world::game::Data for Declared {
+            fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+                None
+            }
+            fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+                None
+            }
+            fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+                None
+            }
+            fn locals_declared_first(&self) -> bool {
+                true
+            }
+        }
+        let mut world = World::default();
+        let a = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let c = world.add(ObjectType::Creature, "c", "", a, Vec3::ZERO);
+        let l = &mut world.get_mut(c).unwrap().locals;
+        l.objects.declare("KNOWN".to_owned(), OBJECT_INVALID);
+        // Declared as a string alone: the object table does not hold it.
+        l.strings.declare("STRING".to_owned(), String::new());
+        for name in ["NEW", "STRING"] {
+            set_local_object_run(&mut world, Some(&Declared), &[], O(c), st(name), O(a))
+                .0
+                .unwrap();
+            assert!(world.get(c).unwrap().locals.objects.get(name).is_none(), "{name}");
+        }
+        set_local_object_run(&mut world, Some(&Declared), &[], O(c), st("KNOWN"), O(a))
+            .0
+            .unwrap();
+        assert_eq!(world.get(c).unwrap().locals.objects.get("KNOWN"), Some(&a));
+    }
+
+    /// SetLocalObject (0x00656A50): an id GetGameObjectById does not find (`JZ` at 0x00656B12), or the party, a world map
+    /// or a pin, which have no table (`JZ` at 0x00656B44): nothing is written and the script goes on.
+    #[test]
+    fn set_local_object_0x00656a50_writes_nothing_with_no_table() {
+        let mut world = World::default();
+        let module = world.module();
+        let party = world.party();
+        let map = world.add(ObjectType::Map, "m", "m", module, Vec3::ZERO);
+        let pin = world.add(ObjectType::MapPatch, "p", "p", module, Vec3::ZERO);
+        for o in [party, map, pin] {
+            let (r, _) = set_local_object_run(&mut world, None, &[], O(o), st("O"), O(module));
+            assert!(r.is_ok(), "{o:x}");
+            assert!(world.get(o).unwrap().locals.objects.get("O").is_none(), "{o:x}");
+        }
+        for o in [0xDEAD, OBJECT_INVALID] {
+            let (r, _) = set_local_object_run(&mut world, None, &[], O(o), st("O"), O(module));
+            assert!(r.is_ok(), "{o:x}");
+        }
+        assert!(world.get(0xDEAD).is_none());
+    }
+
+    /// SetLocalObject (0x00656A50): a failed pop of the object (0x00656A9B), the name (0x00656AC6) or the value
+    /// (0x00656AF5) fails the script (-639 at 0x00656AB5 and 0x00656AE0); the value's comes before the lookup, so an
+    /// object not found fails the same.
+    #[test]
+    fn set_local_object_0x00656a50_fails_on_a_failed_pop() {
+        let mut world = World::default();
+        let a = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let c = world.add(ObjectType::Creature, "c", "", a, Vec3::ZERO);
+        assert!(
+            set_local_object_run(&mut world, None, &[], I(1), st("O"), O(a))
+                .0
+                .is_err(),
+            "object"
+        );
+        assert!(
+            set_local_object_run(&mut world, None, &[], O(c), I(1), O(a)).0.is_err(),
+            "name"
+        );
+        assert!(
+            set_local_object_run(&mut world, None, &[], O(c), st("O"), I(5))
+                .0
+                .is_err(),
+            "value"
+        );
+        assert!(
+            set_local_object_run(&mut world, None, &[], O(0xDEAD), st("O"), st("x"))
+                .0
+                .is_err(),
+            "value, no object"
+        );
+        let l = &world.get(c).unwrap().locals;
+        assert!(l.objects.get("O").is_none());
+        assert!(l.ints.get("O").is_none());
+    }
+
+    /// SetLocalObject (0x00656A50) pushes nothing (EAX 0 at 0x00656B9B): what was under its arguments is left as it was.
+    #[test]
+    fn set_local_object_0x00656a50_pushes_nothing() {
+        let mut world = World::default();
+        let a = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let c = world.add(ObjectType::Creature, "c", "", a, Vec3::ZERO);
+        let (r, stack) = set_local_object_run(&mut world, None, &[I(4)], O(c), st("O"), O(a));
+        assert!(r.is_ok());
+        assert_eq!(stack, [I(4)]);
+    }
+
     /// GetArea (223, 0x00655000): the object's own area dword (+0x254, 0x00655048), whoever asks and whatever its kind;
     /// a creature's too, the creature cast (0x00655055) mattering to command 0x20A alone.
     #[test]
