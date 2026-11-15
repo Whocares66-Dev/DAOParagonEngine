@@ -8518,6 +8518,48 @@ mod tests {
         assert!(w.interface.tutorials.paused);
     }
 
+    /// `GameModeController::OnPausedChanged` (0x006402F0) forwards to the current mode (slot +0x3C at 0x006402FC). Every
+    /// shipped mode inherits `GameMode::OnPausedChanged` (0x006946E0) or calls it (explore's 0x0070B950), so an unpause
+    /// clears the tutorial control's +0x84 in every mode.
+    #[test]
+    fn on_paused_changed_0x006402f0_clears_the_tutorial_pause_in_every_mode() {
+        use crate::interface::GameMode;
+        for mode in [
+            GameMode::Explore,
+            GameMode::Combat,
+            GameMode::Dead,
+            GameMode::Gui,
+            GameMode::Dialog,
+            GameMode::Cutscene,
+            GameMode::FlyCam,
+            GameMode::Fixed,
+            GameMode::Pregame,
+            GameMode::Loading,
+            GameMode::Movie,
+            GameMode::CharGen,
+            GameMode::PartyPicker,
+        ] {
+            let mut w = World::default();
+            w.interface.game_mode = mode;
+            w.set_paused(true);
+            w.interface.tutorials.paused = true;
+            assert!(w.set_paused(false), "{mode:?}");
+            assert!(!w.interface.tutorials.paused, "{mode:?}");
+        }
+    }
+
+    /// `CClientExoApp::SetPaused` drops a call that changes nothing (0x005D677A) before it reaches
+    /// `GameModeController::OnPausedChanged` (0x006402F0): asking a running game to go on leaves the tutorial control's
+    /// +0x84 as it was.
+    #[test]
+    fn on_paused_changed_0x006402f0_is_not_reached_without_a_change() {
+        let mut w = World::default();
+        assert!(!w.paused());
+        w.interface.tutorials.paused = true;
+        assert!(w.set_paused(false));
+        assert!(w.interface.tutorials.paused);
+    }
+
     /// `HostilityRow::Load` (0x0064BD20) takes the row's group from 0x4043 (0x0064BD53) and adds every group of the list
     /// 0x4044 to it (`AddHostileGroup` at 0x0064BD80): each is hostile to the row's group, either way round.
     #[test]
