@@ -506,7 +506,7 @@ impl Default for Journal {
     }
 }
 
-/// How many conversations the journal keeps (Journal's constructor 0x006F6350 stores 0x19 at +0x19C).
+/// How many conversations the journal keeps (Journal's constructor 0x006F6350 stores 0x19 at +0x1E8, 0x006F6577).
 const JOURNAL_CONVERSATIONS: usize = 25;
 
 /// A journal entry as `Journal::WriteToSave` (0x006ED770) writes it: the six fields every list writes (resref 0x407E, title
@@ -8385,6 +8385,27 @@ mod tests {
         journal.begin_conversation();
         let expected: Vec<Vec<[u32; 3]>> = vec![vec![], vec![[3, 4, 0]], vec![[1, 2, 0]]];
         assert_eq!(journal.conversations, expected);
+    }
+
+    /// `Journal::Journal` (0x006F6350): every list starts empty (0x006F63AE to 0x006F6552), no plot is active (+0xD8 made 0 at
+    /// 0x006F6465), no codex group without the table's rows, and the codex is not Updated (0x006F648A).
+    #[test]
+    fn journal_0x006f6350_starts_empty() {
+        let journal = crate::Journal::default();
+        assert!(journal.active.is_empty());
+        assert!(journal.completed.is_empty());
+        assert!(journal.bare.is_empty());
+        assert!(journal.groups.is_empty());
+        assert!(journal.conversations.is_empty());
+        assert!(journal.marked.is_empty());
+        assert!(journal.codex.groups.is_empty());
+        assert!(!journal.codex.updated);
+    }
+
+    /// `Journal::Journal` (0x006F6350) stores the conversations' cap 0x19 at +0x1E8 (0x006F6577).
+    #[test]
+    fn journal_0x006f6350_caps_conversations_at_25() {
+        assert_eq!(super::JOURNAL_CONVERSATIONS, 25);
     }
 
     /// `Journal::BeginConversationRecord` (0x006F4A40): past the cap (+0x1E8, 25 from 0x006F6350; `JBE` at 0x006F4AD9) the last

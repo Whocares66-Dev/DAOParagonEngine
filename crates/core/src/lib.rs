@@ -360,7 +360,10 @@ pub use world::{SavedVar, set_gender};
 pub use interface::mode_effects;
 
 pub use combat::{HEALTH, MANA_STAMINA};
-pub use world::codex::{CODEX_UPDATED_EVENT, Codex, CodexAlert, CodexUpdate};
+pub use world::codex::{
+    CODEX_GROUP_NAME_COLUMN, CODEX_GROUP_SET_COLUMN, CODEX_GROUP_TABLE, CODEX_UPDATED_EVENT, Codex, CodexAlert,
+    CodexUpdate,
+};
 pub use world::creature::{
     DEFAULT_SOUND_SET, DrawnHand, IGNORES_2DA_PROBABILITIES, MODEL_LEVEL_SWAPPED, MODEL_LOADED, Recheck, SOUND_SET,
     TEMPLATE_DRAWN, WEAPON_RECORD, equip_animation_event, hand_drawn, ignores_2da_probabilities, load_sound_set,

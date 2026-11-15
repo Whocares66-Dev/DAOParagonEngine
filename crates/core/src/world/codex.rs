@@ -16,6 +16,17 @@ use crate::vm::functions::Functions;
 /// resref, int 0 whether it was just unlocked, int 1 its name's strref and int 2 the text's.
 pub const CODEX_UPDATED_EVENT: i32 = 100;
 
+/// The plot types table (`GdaStore::FindTable(0x6C)` at 0x006F69EF) whose rows the journal's constructor makes codex groups of.
+pub const CODEX_GROUP_TABLE: i32 = 0x6C;
+
+/// The plot types column (hash 0xEB84EE4D, `PUSH` at 0x006F6A30; its name unread) whose non-zero cell makes a row a codex
+/// group (`CMP dword ptr [ESP + 0x1c], 0x0` at 0x006F6A54).
+pub const CODEX_GROUP_SET_COLUMN: u32 = 0xEB84_EE4D;
+
+/// The plot types column (hash 0xA4227C06, `PUSH` at 0x006F6A46; its name unread) holding a codex group's name's string id
+/// (the LocString made of it at 0x006F6A80).
+pub const CODEX_GROUP_NAME_COLUMN: u32 = 0xA422_7C06;
+
 /// A codex entry (0x100 bytes in the exe).
 #[derive(Clone, Debug, PartialEq)]
 pub struct CodexEntry {
@@ -63,8 +74,10 @@ impl CodexEntry {
 /// A codex group (a row of the codex groups table) and its entries.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct CodexGroup {
-    /// The group's id (+0xB8), the one `AddCodexEntry` is given.
+    /// The group's id (+0xB8, the `CodexGroup` attribute), the one `AddCodexEntry` is given.
     pub id: i32,
+    /// Its name's string id (the TlkString `Name` at +0x58, `CodexGroup::CodexGroup` 0x006F2D20).
+    pub name: u32,
     pub entries: Vec<CodexEntry>,
     /// `Updated` (+0x8C): some entry of it is.
     pub updated: bool,
@@ -193,9 +206,36 @@ impl Codex {
         self.updated = self.groups.iter().any(|g| g.updated);
     }
 
-    /// The groups the journal's constructor makes (`Journal::Journal` 0x006F6350): one empty group for each row of the plot
-    /// types table whose group column (hash 0xA4227C06, the name text's id: the column's name is unread) is set, its id the
-    /// row's index. The host gives the ids; `add_entry`'s group is a plot's entry type, which is that row's id.
+    /// `Journal::Journal` (0x006F6350), the codex's part: one empty group (`CodexGroup::CodexGroup` 0x006F2D20, not Updated)
+    /// for each row of the plot types table, by its index (0x006F6A26 to 0x006F6AD2), whose two cell reads (the table's
+    /// slot +0x48) both answer true (`AND BL, AL` at 0x006F6A50) and whose [`CODEX_GROUP_SET_COLUMN`] cell is not 0
+    /// (0x006F6A54); the group's name is the string id in its [`CODEX_GROUP_NAME_COLUMN`] cell (0x006F6A77) and its id the
+    /// row's index (`PUSH EBP` at 0x006F6A8A). `rows`: each row's two cells in index order, `None` where a read fails. The
+    /// journal's Updated starts false (0x006F648A). The constructor's other lists start empty and the conversations' cap is
+    /// 25 (`JOURNAL_CONVERSATIONS`, `Journal::default`).
+    ///
+    /// Left: no table (`JZ` at 0x006F69FA) is no groups, which an empty `rows` gives. The attributes' binding to their names,
+    /// the class's registration and its message handlers, and the token "Journal" are the SmartData plumbing.
+    pub fn journal(rows: impl IntoIterator<Item = (Option<i32>, Option<u32>)>) -> Self {
+        Codex {
+            groups: rows
+                .into_iter()
+                .zip(0..)
+                .filter_map(|((set, name), id)| match (set, name) {
+                    (Some(set), Some(name)) if set != 0 => Some(CodexGroup {
+                        id,
+                        name,
+                        ..Default::default()
+                    }),
+                    _ => None,
+                })
+                .collect(),
+            updated: false,
+            pending: Vec::new(),
+        }
+    }
+
+    /// Empty groups of the ids given, unnamed, as [`Codex::journal`] makes them: a codex for a test of the rules after it.
     pub fn with_groups(ids: impl IntoIterator<Item = i32>) -> Self {
         Codex {
             groups: ids
@@ -318,6 +358,61 @@ mod tests {
             ..Default::default()
         });
         c
+    }
+
+    /// `Journal::Journal` (0x006F6350): a row is a group only where both reads answer (`AND BL, AL` at 0x006F6A50) and the
+    /// set column's cell is not 0 (0x006F6A54); a row with a set cell but no name read, or a name but no set read, is none.
+    #[test]
+    fn journal_0x006f6350_makes_a_group_of_set_rows_whose_reads_both_answer() {
+        let c = Codex::journal([
+            (Some(1), Some(100)),
+            (Some(0), Some(101)),
+            (None, Some(102)),
+            (Some(1), None),
+            (Some(7), Some(104)),
+        ]);
+        let ids: Vec<i32> = c.groups.iter().map(|g| g.id).collect();
+        assert_eq!(ids, [0, 4]);
+    }
+
+    /// `Journal::Journal` (0x006F6350): a group's id is the row's index (`PUSH EBP` at 0x006F6A8A), its name the name column's
+    /// string id (0x006F6A80), with no entries and not Updated (`CodexGroup::CodexGroup` 0x006F2D20).
+    #[test]
+    fn journal_0x006f6350_names_a_group_by_its_row_and_ids_it_by_index() {
+        let c = Codex::journal([(Some(0), Some(9)), (None, None), (Some(1), Some(55))]);
+        assert_eq!(
+            c.groups,
+            [CodexGroup {
+                id: 2,
+                name: 55,
+                entries: Vec::new(),
+                updated: false,
+            }]
+        );
+        assert!(!c.updated);
+        assert!(c.pending.is_empty());
+    }
+
+    /// `Journal::Journal` (0x006F6350): the groups keep the rows' order (push_back at 0x006F6AC6); no table (`JZ` at 0x006F69FA)
+    /// is no group.
+    #[test]
+    fn journal_0x006f6350_keeps_the_rows_order_and_no_table_is_no_group() {
+        let c = Codex::journal([(Some(1), Some(30)), (Some(1), Some(10)), (Some(1), Some(20))]);
+        let names: Vec<u32> = c.groups.iter().map(|g| g.name).collect();
+        assert_eq!(names, [30, 10, 20]);
+        assert!(Codex::journal(std::iter::empty()).groups.is_empty());
+    }
+
+    /// The constructor's groups take `AddCodexEntry`'s entries by the row's index (0x006F6A8A, 0x006F4150): an entry of index 1
+    /// goes to the second row's group, one of a row made no group is dropped.
+    #[test]
+    fn journal_0x006f6350_groups_take_entries_by_row_index() {
+        let mut c = Codex::journal([(Some(0), Some(1)), (Some(1), Some(2))]);
+        c.add_codex_entry(1, "cod_a", 10);
+        c.add_codex_entry(0, "cod_b", 11);
+        assert_eq!(c.groups.len(), 1);
+        assert_eq!(c.groups[0].entries.len(), 1);
+        assert_eq!(c.groups[0].entries[0].resref, "cod_a");
     }
 
     /// An entry is locked until a flag gives it text, and only then can the player have anything unread in it

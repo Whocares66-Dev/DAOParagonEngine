@@ -115,29 +115,29 @@ pub fn set_plot_flag(
     });
 }
 
-/// The plottypes column (hash 0xA4227C06, its name unread) whose set rows the journal's constructor makes codex groups of
-/// (`Journal::Journal` 0x006F6350).
-const CODEX_GROUP_COLUMN: u32 = 0xA422_7C06;
-
 /// The journal's codex and plot groups as the plot manager's load makes them (`PlotManager::Load` 0x0075E300 through
-/// `LoadPlotResources` 0x0075DB80): a codex group for each plottypes row (108) with the group column set, its id the row; an
+/// `LoadPlotResources` 0x0075DB80): the codex groups of the journal's constructor (`Codex::journal`, 0x006F6350) from
+/// plottypes' rows in index order (a row's index is its place in `worksheet_rows`), each row's two cells read as ints; an
 /// entry for each plot of a codex type (`Plots::IsCodexType`, IsCodex) in its entry type's group, its resref the plot's and its
 /// name the PlotName; each plot of the group type (14) a plot group; then the codex sorted (`SortCodexEntries` 0x006F5750).
 /// The entries' order of arrival is [`all`]'s; the sort (`CodexEntryNameLess`, 0x006EE640) orders them by resref, which is
 /// unique to a plot's file, so the codex's order is the same whatever the plot map's.
 pub(crate) fn fill_journal(world: &mut paragon_core::World, install: &daolib_sys::Index) {
-    let rows = install.worksheet_rows(108).unwrap_or_default();
-    let set = |row: i32, cell: Option<f64>| cell.is_some_and(|n| n != 0.0).then_some(row);
-    let groups = rows.iter().filter_map(|&row| {
-        set(
-            row,
-            install
-                .worksheet_cell_hashed(108, row, CODEX_GROUP_COLUMN)
-                .ok()
-                .and_then(|c| c.number()),
+    let table = paragon_core::CODEX_GROUP_TABLE;
+    let rows = install.worksheet_rows(table).unwrap_or_default();
+    let int = |row: i32, column: u32| {
+        install
+            .worksheet_cell_hashed(table, row, column)
+            .ok()
+            .and_then(|c| c.number())
+            .map(|n| n as i64)
+    };
+    let mut codex = paragon_core::Codex::journal(rows.iter().map(|&row| {
+        (
+            int(row, paragon_core::CODEX_GROUP_SET_COLUMN).map(|n| n as i32),
+            int(row, paragon_core::CODEX_GROUP_NAME_COLUMN).map(|n| n as u32),
         )
-    });
-    let mut codex = paragon_core::Codex::with_groups(groups.collect::<Vec<_>>());
+    }));
     let types = codex_rows(install);
     let journal = &mut world.journal;
     for p in all(install) {
