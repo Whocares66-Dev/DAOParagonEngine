@@ -50,7 +50,7 @@ use paragon_core::movement::controller;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use daolib_sys::{Collision, Index};
-use paragon_core::{Shapes, shapes_of};
+use paragon_core::{Shapes, placeable_shapes};
 use std::sync::{Arc, Mutex, RwLock};
 
 use paragon_core::room_rules::room_from_hits as core_room_from_hits;
@@ -1090,11 +1090,18 @@ pub(crate) fn placeable_shapes(
         // pre100ip_tower_gate_closed, BaseType 5: the hero walks through it inactive, both from a save and after
         // SetObjectActive(FALSE) at run time, and stops at it active). Nothing on SetActive's path read so far
         // (0x0074F200, 0x00698CD0, 0x0069A950, 0x00696F50, 0x00695A90) touches the physics object, so how the shapes
-        // leave is inferred (#169); the 0.5 s fade is not kept.
-        let shapes = shapes_of(
-            o.active,
+        // leave is inferred (#169); the 0.5 s fade is not kept. A dead one of a type removed when dead has Items
+        // alone (`SetCurrentHealth` 0x0074E8E0's `SetCollisionBlocking(0)`, door or not).
+        let shapes = placeable_shapes(
+            o,
             is_door,
             crate::scripting::install_data::placeable_blocks(&install.0, o.appearance, state) == Some(true),
+            || {
+                install
+                    .0
+                    .table_number("placeable_types.gda", o.appearance, "RemoveWhenDead")
+                    .is_ok_and(|n| n != 0.0)
+            },
         );
         // Where its state's animation puts a kinematic shape (a door's leaf, a secret doorway's sliding wall) is
         // `kinematic_shapes`' to follow.
@@ -1263,6 +1270,7 @@ fn apply_shapes(c: &mut Collision, prop: u32, shapes: Shapes, model: Option<&(Ve
                 _ => 0,
             },
         ),
+        Shapes::Dead => paragon_core::set_collision_blocking(false, 0),
         Shapes::Off | Shapes::Own => 0,
     };
     c.set_prop_mask(prop, mask);
