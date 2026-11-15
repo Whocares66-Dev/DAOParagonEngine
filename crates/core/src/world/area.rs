@@ -384,6 +384,15 @@ pub const SOUNDS_REGION: i32 = 4;
 /// A music region (TRAM): its slot 115, `MOV EAX, 0x5` at 0x0046E640.
 pub const MUSIC_REGION: i32 = 5;
 
+/// Whether a trigger of `kind` ([`trigger_kind`]) joins its area's trigger list (+0x1C0), the one a creature's regions are
+/// sought among (`World::triggers`): `CCTrigger::SetLocation` (0x0079B6B0) pushes the trigger's id there (0x0079B716) only
+/// when its class's slots 0x1D4 and 0x1D8 both answer 0 (0x0079B6ED, 0x0079B6FD). The plain trigger, the transition, the
+/// trap and the music region inherit `Stub::ReturnZero` (0x004137B0) for both; the reverb and sounds regions answer
+/// otherwise and stay off it (DAOLib dev/AUDIO.md).
+pub fn on_area_trigger_list(kind: i32) -> bool {
+    kind != REVERB_REGION && kind != SOUNDS_REGION
+}
+
 /// A trigger's class as the save keeps it (SavegameAreaTriggerType 16112, which `CCTrigger::Create` 0x0067A690 makes it by) in
 /// the kinds an area's load knows: 3 a reverb region, 4 a reverb region with sounds, 5 a music region; the plain trigger, the
 /// transition and the trap (0, 1, 2), and a value past 5 (core's `Trigger::KindOf`: a plain one), are -1, one made from its
@@ -753,6 +762,104 @@ mod tests {
         let mut w = World::default();
         let t = trigger_with(&mut w, &InstanceReactions::default());
         assert!(kinds_to(&mut w, t).contains(&SPAWN));
+    }
+
+    /// `CCTrigger::SetLocation` (0x0079B6B0) pushes a trigger on its area's +0x1C0 (0x0079B716) only when its class's slots
+    /// 0x1D4 and 0x1D8 answer 0: the plain trigger, the transition and the trap (read as -1) and the music region do; the
+    /// reverb and sounds regions do not.
+    #[test]
+    fn set_location_0x0079b6b0_only_the_reverb_and_sounds_regions_stay_off_the_trigger_list() {
+        assert!(!on_area_trigger_list(REVERB_REGION));
+        assert!(!on_area_trigger_list(SOUNDS_REGION));
+        assert!(on_area_trigger_list(MUSIC_REGION));
+        for saved in [None, Some(0), Some(1), Some(2), Some(6)] {
+            assert!(on_area_trigger_list(trigger_kind(saved)), "{saved:?}");
+        }
+    }
+
+    /// `CCTrigger::SetLocation` (0x0079B6B0, 0x0079B71B-0x0079B78D): the first entry's SPAWN, its creator and target the
+    /// trigger itself, due at once.
+    #[test]
+    fn set_location_0x0079b6b0_the_first_entry_queues_spawn_from_and_to_the_trigger_now() {
+        let mut w = World::default();
+        let t = trigger_with(&mut w, &InstanceReactions::default());
+        let now = w.now;
+        let spawns: Vec<_> = std::iter::from_fn(|| w.next_due_to())
+            .filter(|(_, q)| q.event.kind == SPAWN)
+            .collect();
+        assert_eq!(spawns.len(), 1);
+        let (to, q) = &spawns[0];
+        assert_eq!((*to, q.event.target, q.event.creator), (t, t, t));
+        assert_eq!(q.at, now);
+    }
+
+    /// `CCTrigger::SetLocation` (0x0079B6B0): +0x500 is set at 0x0079B79F whether or not SPAWN was enabled (the `JNZ` at
+    /// 0x0079B731 skips only the event): a trigger whose SPAWN was off gets none later, its SPAWN switched on again.
+    #[test]
+    fn set_location_0x0079b6b0_a_disabled_spawn_still_sets_the_first_entry_flag() {
+        let mut w = World::default();
+        let t = trigger_with(
+            &mut w,
+            &InstanceReactions {
+                enabled_events: vec![SPAWN],
+                ..Default::default()
+            },
+        );
+        assert!(!kinds_to(&mut w, t).contains(&SPAWN));
+        w.get_mut(t).unwrap().disabled_events.clear();
+        let other = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
+        crate::commands::functions::set_location(
+            &mut crate::Functions::new(&mut w),
+            t,
+            other,
+            Vec3::ZERO,
+            crate::commands::functions::SET_LOCATION_MODE_MOVE,
+        );
+        assert!(!kinds_to(&mut w, t).contains(&SPAWN));
+    }
+
+    /// `CCTrigger::SetLocation` (0x0079B6B0): the flag +0x500 set (`TEST EAX, EAX; JNZ` at 0x0079B723), a trigger set into
+    /// another area is sent no second SPAWN.
+    #[test]
+    fn set_location_0x0079b6b0_a_second_entry_sends_no_spawn() {
+        let mut w = World::default();
+        let t = trigger_with(&mut w, &InstanceReactions::default());
+        assert!(kinds_to(&mut w, t).contains(&SPAWN));
+        let other = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
+        crate::commands::functions::set_location(
+            &mut crate::Functions::new(&mut w),
+            t,
+            other,
+            Vec3::ZERO,
+            crate::commands::functions::SET_LOCATION_MODE_MOVE,
+        );
+        assert!(!kinds_to(&mut w, t).contains(&SPAWN));
+    }
+
+    /// `CCTrigger::SetLocation` (0x0079B6B0): after its SPAWN the base `CCObject::SetLocation` (CALL 0x00696F90 at
+    /// 0x0079B7A9) puts the trigger in the area at the position given.
+    #[test]
+    fn set_location_0x0079b6b0_then_the_base_set_location_places_the_trigger() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let t = w.add(
+            ObjectType::Trigger,
+            "t",
+            "t",
+            crate::vm::value::OBJECT_INVALID,
+            Vec3::ZERO,
+        );
+        let at = Vec3::new(3.0, 4.0, 0.0);
+        crate::commands::functions::set_location(
+            &mut crate::Functions::new(&mut w),
+            t,
+            area,
+            at,
+            crate::commands::functions::SET_LOCATION_MODE_MOVE,
+        );
+        let o = w.get(t).unwrap();
+        assert_eq!((o.area, o.position), (area, at));
+        assert!(kinds_to(&mut w, t).contains(&SPAWN), "the first entry's SPAWN queued");
     }
 
     /// 0x0069AE13: a trigger instance's EventScript replaces its template's script.

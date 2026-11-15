@@ -7287,7 +7287,7 @@ fn make_area_contents(
                 crate::save::savegame::apply_saved(f, id, saved)
             });
         }
-        if (t.kind == 5 || t.kind < 0) && t.outline.len() >= 3 {
+        if paragon_core::area_rules::on_area_trigger_list(t.kind) && t.outline.len() >= 3 {
             made.outlines.push((id, t.outline.iter().map(|p| p.core()).collect()));
         }
         made.triggers.insert(id, t.shape());
