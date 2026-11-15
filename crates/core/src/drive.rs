@@ -63,17 +63,35 @@ pub fn wrap(angle: f32) -> f32 {
     crate::math::angle::wrap_degrees(angle, -crate::math::angle::HALF_TURN, crate::math::angle::HALF_TURN)
 }
 
-/// `CCCreature::SteerDrive` (0x006ADCF0). `creature_facing` is the creature's own, in engine degrees (its orientation +0x130).
-/// The party's formation changes its side when that is more than 90 degrees from the heading (`CCParty::FlipFormationSide`,
-/// rate-limited as [`crate::party::follow::flip_sides`] is); then the drive under way is refreshed in place, or a new one is
-/// queued at the back with the table's hard clear. A drive that has finished and waits to be ended holds no sub-action, so
-/// the steering of that frame is lost, as the exe's is.
+/// How far the creature's facing may be from the heading before the formation changes its side, degrees (the float at
+/// 0x00B00618, compared at 0x006ADD35; the same float as [`IDLE_TURN`]).
+pub const FLIP_SIDE_ANGLE: f32 = 90.0;
+
+/// `CCCreature::SteerDrive` (0x006ADCF0). `creature_facing` is the creature's own, in engine degrees (`ToAngle` of its
+/// orientation +0x130, 0x006ADD0F). It is wrapped into 0 to 360 (`Angle::Wrap(facing, 0, [0x00AF2670])`, 0x006ADD17: the range
+/// the steering's heading is in, [`steering::STEERING_WRAP_MIN`] and [`steering::STEERING_WRAP_MAX`]). Where its plain
+/// difference from the heading, not wrapped again, is more than [`FLIP_SIDE_ANGLE`] (so 350 and 10 are 340 apart), the
+/// party's formation changes its side (`CCParty::FlipFormationSide` 0x0062EB50, rate-limited as
+/// [`crate::party::follow::flip_sides`] is). Then the head of the command list (+0x2DC: the command under way, else the
+/// first queued) is asked. Where it is a drive (0x21, 0x006ADD64), the drive sub-action it holds (type 0x10 with its data,
+/// 0x006ADD94) is refreshed in place: floats 0 to 2 the heading, facing and yaw, flag 1 the run, flag 2 set (0x006ADDBD to
+/// 0x006ADE05). A drive that holds none (a queued one not yet begun, or one that has finished and waits to be ended) takes
+/// nothing, and the steering of that frame is lost, as the exe's is (0x006ADDB5). Where the head is not a drive, a new
+/// drive is queued at the back with the table's hard clear (`QueueDriveCommand` 0x006A21C0, 0x006ADE33).
 pub fn steer_drive(world: &mut World, object: u32, creature_facing: f32, steer: Steer) {
-    if (wrap(creature_facing) - steer.heading).abs() > 90.0 {
+    let facing = crate::math::angle::wrap_degrees(
+        creature_facing,
+        steering::STEERING_WRAP_MIN,
+        steering::STEERING_WRAP_MAX,
+    );
+    if (facing - steer.heading).abs() > FLIP_SIDE_ANGLE {
         crate::party::follow::flip_sides(world);
     }
     let finished = world.finished(object);
     let Some(o) = world.get_mut(object) else { return };
+    if o.current.is_none() && o.commands.front().is_some_and(|c| c.kind == DRIVE) {
+        return;
+    }
     if let Some(c) = o.current.as_mut().filter(|c| c.kind == DRIVE) {
         if !finished {
             c.floats = vec![steer.heading, steer.facing, steer.yaw];
@@ -339,9 +357,11 @@ mod tests {
         let mut world = World::default();
         let a = creature(&mut world);
         steer_drive(&mut world, a, 0.0, steer(10.0, false));
+        let queued = world.get(a).unwrap().commands[0].clone();
         steer_drive(&mut world, a, 0.0, steer(20.0, true));
-        // Still queued, not current: the second hard-cleared the first and took its place.
+        // Still queued, not begun: the head is a drive with no sub-action yet, so the second asks nothing (0x006ADDB5).
         assert_eq!(world.get(a).unwrap().commands.len(), 1);
+        assert_eq!(world.get(a).unwrap().commands[0], queued);
         assert!(world.get(a).unwrap().commands[0].player_issued, "a player's command");
         started(&mut world, a);
         steer_drive(&mut world, a, 0.0, steer(30.0, false));
@@ -352,6 +372,159 @@ mod tests {
         assert_eq!(c.kind, DRIVE);
         assert_eq!(c.floats[0], 40.0);
         assert!(c.flag(FLAG_RUN) && c.flag(FLAG_REFRESHED));
+    }
+
+    /// Whether `SteerDrive` flips the formation's side for this facing and heading, on a creature with no command, the flip's
+    /// rate limit long past.
+    fn flips(facing: f32, heading: f32) -> bool {
+        let mut world = World::default();
+        let a = creature(&mut world);
+        world.party_state.follow.since_flip = 10.0;
+        steer_drive(&mut world, a, facing, steer(heading, false));
+        world.party_state.follow.swapped
+    }
+
+    /// 0x006ADD0F..0x006ADD2B: the facing is wrapped into 0 to 360 (`Wrap(facing, 0, [0x00AF2670])`) and its plain difference
+    /// from the heading taken: a facing past a whole turn comes back into the range, 360 itself stays 360.
+    #[test]
+    fn steer_drive_wraps_the_facing_into_a_whole_turn_before_it_measures() {
+        assert!(!flips(370.0, 10.0), "370 is 10");
+        assert!(!flips(-350.0, 10.0), "-350 is 10");
+        assert!(!flips(-90.0, 270.0), "-90 is 270");
+        assert!(flips(360.0, 0.0), "360 stays 360, a whole turn from 0");
+        assert!(!flips(steering::STEERING_WRAP_MIN, 0.0));
+    }
+
+    /// 0x006ADD35..0x006ADD4F: more than 90 degrees flips the side, 90 itself does not, whatever the creature is doing.
+    #[test]
+    fn steer_drive_flips_the_side_past_ninety_degrees() {
+        assert!(!flips(0.0, FLIP_SIDE_ANGLE));
+        assert!(flips(0.0, FLIP_SIDE_ANGLE + 0.5));
+        assert!(flips(200.0, 100.0 - 0.5));
+        assert!(!flips(200.0, 110.0));
+        assert!(!flips(f32::NAN, 0.0), "an unordered compare does not flip");
+        // A drive under way being refreshed flips as well, before the commands are looked at.
+        let mut world = World::default();
+        let a = creature(&mut world);
+        steer_drive(&mut world, a, 0.0, steer(0.0, false));
+        started(&mut world, a);
+        world.party_state.follow.since_flip = 10.0;
+        steer_drive(&mut world, a, 0.0, steer(180.0, false));
+        assert!(world.party_state.follow.swapped);
+        assert_eq!(world.get(a).unwrap().current.as_ref().unwrap().floats[0], 180.0);
+    }
+
+    /// 0x006ADD17: the 0 to 360 frame, not -180 to 180: -170 (190) and 170 are 20 apart, 10 and 350 are 340.
+    #[test]
+    fn steer_drive_measures_in_the_steerings_frame() {
+        assert!(!flips(-170.0, 170.0));
+        assert!(flips(10.0, 350.0));
+        assert!(flips(350.0, 10.0));
+    }
+
+    /// 0x006ADDBD..0x006ADE05: a drive under way takes the heading, facing and yaw as floats 0 to 2, the run as flag 1 and
+    /// flag 2 set; nothing is queued, and the command is the same one.
+    #[test]
+    fn steer_drive_refreshes_the_drive_under_way_in_place() {
+        let mut world = World::default();
+        let a = creature(&mut world);
+        steer_drive(&mut world, a, 0.0, steer(0.0, true));
+        started(&mut world, a);
+        let id = world.get(a).unwrap().current.as_ref().unwrap().id;
+        world
+            .get_mut(a)
+            .unwrap()
+            .current
+            .as_mut()
+            .unwrap()
+            .set_flag(FLAG_REFRESHED, false);
+        let given = Steer {
+            heading: 30.0,
+            facing: 40.0,
+            yaw: 50.0,
+            run: false,
+        };
+        steer_drive(&mut world, a, 30.0, given);
+        let o = world.get(a).unwrap();
+        assert!(o.commands.is_empty());
+        let c = o.current.as_ref().unwrap();
+        assert_eq!(c.id, id);
+        assert_eq!(c.kind, DRIVE);
+        assert_eq!(c.floats, [30.0, 40.0, 50.0]);
+        assert!(!c.flag(FLAG_RUN), "the run is set to what is given, clear too");
+        assert!(c.flag(FLAG_REFRESHED));
+        assert!(c.flag(FLAG_STARTED), "flag 0 is not touched");
+    }
+
+    /// 0x006ADD87..0x006ADDB5: a drive at the head with no drive sub-action (queued and not begun, or finished and waiting
+    /// to be ended) takes nothing, and nothing is queued.
+    #[test]
+    fn steer_drive_leaves_a_drive_that_holds_no_sub_action() {
+        let mut world = World::default();
+        let a = creature(&mut world);
+        steer_drive(&mut world, a, 0.0, steer(10.0, false));
+        let before = world.get(a).unwrap().commands.clone();
+        steer_drive(&mut world, a, 0.0, steer(20.0, true));
+        let o = world.get(a).unwrap();
+        assert!(o.current.is_none());
+        assert_eq!(o.commands, before);
+
+        let mut world = World::default();
+        let a = creature(&mut world);
+        steer_drive(&mut world, a, 0.0, steer(10.0, false));
+        started(&mut world, a);
+        world.complete(a, SUCCESSFUL);
+        assert!(world.finished(a));
+        let before = world.get(a).unwrap().current.clone();
+        steer_drive(&mut world, a, 0.0, steer(20.0, true));
+        let o = world.get(a).unwrap();
+        assert_eq!(o.current, before);
+        assert!(o.commands.is_empty());
+    }
+
+    /// 0x006ADE33: with no command a drive is queued (`QueueDriveCommand`): type 0x21, floats (heading, facing, yaw), flag 0
+    /// clear, flag 1 the run, the player's.
+    #[test]
+    fn steer_drive_queues_a_drive_for_a_creature_with_no_command() {
+        let mut world = World::default();
+        let a = creature(&mut world);
+        let given = Steer {
+            heading: 30.0,
+            facing: 40.0,
+            yaw: 50.0,
+            run: true,
+        };
+        steer_drive(&mut world, a, 30.0, given);
+        let o = world.get(a).unwrap();
+        assert!(o.current.is_none());
+        assert_eq!(o.commands.len(), 1);
+        let c = &o.commands[0];
+        assert_eq!(c.kind, DRIVE);
+        assert_eq!(c.floats, [30.0, 40.0, 50.0]);
+        assert!(!c.flag(FLAG_STARTED));
+        assert!(c.flag(FLAG_RUN));
+        assert!(!c.flag(FLAG_REFRESHED));
+        assert!(c.player_issued);
+    }
+
+    /// 0x006ADD64..0x006ADE33: a head that is not a drive gets a new drive behind the table's hard clear
+    /// ([`ADD_BEHAVIOUR`]): what the creature was doing is cleared, and the drive is all that is left queued.
+    #[test]
+    fn steer_drive_hard_clears_a_head_that_is_not_a_drive() {
+        let mut world = World::default();
+        let a = creature(&mut world);
+        let wait = CommandData {
+            kind: crate::WAIT,
+            ..CommandData::default()
+        };
+        let o = world.get_mut(a).unwrap();
+        o.commands.push_back(wait.clone());
+        o.commands.push_back(wait);
+        steer_drive(&mut world, a, 0.0, steer(10.0, false));
+        let o = world.get(a).unwrap();
+        assert_eq!(o.commands.len(), 1);
+        assert_eq!(o.commands[0].kind, DRIVE);
+        assert_eq!(o.commands[0].floats[0], 10.0);
     }
 
     #[test]
