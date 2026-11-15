@@ -512,12 +512,19 @@ impl Functions<'_> {
             // GetLocalEffect 0x00657670: handler (DAOLib dev/script_commands)
             GET_LOCAL_EFFECT => {
                 // GetLocalEffect (`ScriptBackend::ForScript_GetLocalEffect` 0x00703210): the object popped, then the name.
-                // No such object (GetGameObjectById null, `JZ` at 0x00657721): the null effect pushed (EDI's 0 at
-                // 0x006576BC). Else a copy of the variable's effect (`CGameEffect_copy` 0x00A65130), or, with no variable of
-                // that name, a new `CGameEffect(0)` (0x00703287): type 0, id 0, its creator the constructor's -1.
+                // No such object (GetGameObjectById null, `JZ` at 0x00657721), or one with no variable table: the null
+                // effect pushed (EDI's 0 at 0x006576BC). Only three classes keep a table: an area by its type byte (4,
+                // +0x260 at 0x00657733), the module (3, +0x394 at 0x00657746) and a `CCObject` by its cast (slot +0x18,
+                // +0x2E0 at 0x00657760); the party, a world map or a pin has none (`JZ` at 0x00657755,
+                // `ObjectType::has_script_state`). Else a copy of the variable's effect (`CGameEffect_copy` 0x00A65130),
+                // or, with no variable of that name, a new `CGameEffect(0)` (0x00703287): type 0, id 0, its creator the
+                // constructor's -1 (0x00A652FD).
+                // Not ported: the VM's error codes for a failed pop or push (0x006576D8, 0x006577B7), which are `?` here;
+                // `operator new` answering null (0x007032A3), which Rust's allocation never does; the key built from the
+                // name (0x00657777) and the frees (0x006577CA, 0x004C0DB0), which the map and ownership do.
                 let object = m.pop_object()?;
                 let name = m.pop_string()?;
-                let Some(o) = self.world.get(object) else {
+                let Some(o) = self.world.get(object).filter(|o| o.kind.has_script_state()) else {
                     m.push(null_effect());
                     return Ok(());
                 };
@@ -1430,6 +1437,19 @@ mod tests {
             assert_eq!(ask(&mut w, IS_EFFECT_VALID, v.clone()), I(0));
             assert_eq!(ask(&mut w, GET_EFFECT_TYPE, v.clone()), I(-1));
             assert_eq!(ask(&mut w, GET_EFFECT_CREATOR, v), O(OBJECT_INVALID));
+        }
+
+        /// The party, a world map and a pin are neither an area nor the module and their slot +0x18 cast answers null (`JZ`
+        /// at 0x00657755): no variable table, so the null effect, whatever is held under the name.
+        #[test]
+        fn get_local_effect_0x00657670_an_object_with_no_table_pushes_the_null_effect() {
+            let (mut w, area) = world();
+            for kind in [ObjectType::Party, ObjectType::Map, ObjectType::MapPatch] {
+                let o = w.add(kind, "o", "o", area, Vec3::ZERO);
+                set_local(&mut w, o, "E", stored());
+                assert_eq!(get(&mut w, o, "E"), null_effect(), "{kind:?}: a held name");
+                assert_eq!(get(&mut w, o, "NONE"), null_effect(), "{kind:?}: no such name");
+            }
         }
 
         /// A stored effect variable: a copy of it (`CGameEffect_copy` 0x00A65130), type, id, creator and arrays as stored.
