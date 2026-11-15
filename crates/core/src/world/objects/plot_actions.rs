@@ -504,6 +504,83 @@ mod tests {
         assert_eq!(w.plot_actions.set, 2);
     }
 
+    /// `SETPLOTACTIONSENABLED` (0x00665930) run over `w` with 9 under `top`: whether the call succeeded and the stack after.
+    fn run_set_plot_actions_enabled(w: &mut crate::world::World, top: crate::Value) -> (bool, Vec<crate::Value>) {
+        use crate::vm::machine::{Op, Script};
+        let ops = vec![
+            Op::Const(crate::Value::Int(9)),
+            Op::Const(top),
+            Op::Action {
+                command: crate::script_commands::SET_PLOT_ACTIONS_ENABLED,
+                args: 1,
+            },
+            Op::Retn,
+        ];
+        let script = std::sync::Arc::new(Script::assemble("enabled", ops));
+        let mut machine = crate::Machine::default();
+        let mut f = Functions::new(w);
+        let ok = machine.run(&script, &mut f).is_ok();
+        (ok, machine.stack().to_vec())
+    }
+
+    /// 0x00665966 `SETNZ DL`, stored as the byte at 0x006FC462: any non-zero int is Enabled.
+    #[test]
+    fn set_plot_actions_enabled_0x00665930_any_non_zero_enables() {
+        for v in [1, -1, 7] {
+            let (mut w, _, _) = army();
+            w.plot_actions.enabled = false;
+            let (ok, _) = run_set_plot_actions_enabled(&mut w, crate::Value::Int(v));
+            assert!(ok);
+            assert!(w.plot_actions.enabled, "{v}");
+        }
+    }
+
+    /// 0 disables the control; a later non-zero call enables it again.
+    #[test]
+    fn set_plot_actions_enabled_0x00665930_zero_disables_and_back() {
+        let (mut w, _, _) = army();
+        assert!(w.plot_actions.enabled, "on until a script says otherwise");
+        run_set_plot_actions_enabled(&mut w, crate::Value::Int(0));
+        assert!(!w.plot_actions.enabled);
+        run_set_plot_actions_enabled(&mut w, crate::Value::Int(1));
+        assert!(w.plot_actions.enabled);
+    }
+
+    /// One integer popped (0x0066593B) and nothing pushed (`RET 0x8` at 0x00665972 with 0): the value below is kept.
+    #[test]
+    fn set_plot_actions_enabled_0x00665930_pops_one_int_and_pushes_nothing() {
+        let (mut w, _, _) = army();
+        let (ok, stack) = run_set_plot_actions_enabled(&mut w, crate::Value::Int(0));
+        assert!(ok);
+        assert_eq!(stack, [crate::Value::Int(9)]);
+    }
+
+    /// A non-integer on top fails the call (0xFFFFFD81 at 0x00665944) before anything is stored.
+    #[test]
+    fn set_plot_actions_enabled_0x00665930_non_int_fails_and_keeps_enabled() {
+        let (mut w, _, _) = army();
+        let (ok, _) = run_set_plot_actions_enabled(&mut w, crate::Value::Float(0.0));
+        assert!(!ok);
+        assert!(w.plot_actions.enabled);
+    }
+
+    /// ForScript_SetPlotActionsEnabled (0x006FC450) writes the one byte: the set, the list, states, counts, NewActionSet
+    /// and the action table are as they were, disabled or not.
+    #[test]
+    fn set_plot_actions_enabled_0x00665930_touches_only_enabled() {
+        let (mut w, _, _) = army();
+        w.plot_actions.set_plot_action_count(1, 3);
+        let before = w.plot_actions.clone();
+        run_set_plot_actions_enabled(&mut w, crate::Value::Int(0));
+        let a = &w.plot_actions;
+        assert_eq!(a.set, before.set);
+        assert_eq!(a.shown, before.shown);
+        assert_eq!(a.states, before.states);
+        assert_eq!(a.counts, before.counts);
+        assert_eq!(a.new_set, before.new_set);
+        assert_eq!(a.table, before.table);
+    }
+
     /// A plotactiondefines of its own: each row's ID and ActionSet cell, `None` for a cell whose getter (the table's slot
     /// +0x48, 0x006FDAA6 and 0x006FDABC) answers false.
     struct Defines(Vec<(Option<i32>, Option<i32>)>);
