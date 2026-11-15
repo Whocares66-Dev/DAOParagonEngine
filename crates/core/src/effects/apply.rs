@@ -451,6 +451,32 @@ impl Functions<'_> {
         }
     }
 
+    /// `CCObject::AddInteractiveEffect` (0x0069B900): for an object whose slot 0x94 answers that it shows the interactive
+    /// sparkle (`CCPlaceable::ShouldShowInteractiveEffect` 0x0074E940, `CCCreature::ShouldShowInteractiveEffect` 0x006BA840;
+    /// `CCObject`'s own is `ReturnFalse` 0x005C5E80, the `JZ` at 0x0069B936) and that holds no valid innate effect of type 2
+    /// yet (the matchers `TypeIs` 2, `DurationTypeIs` 5, `InvalidWordIs` 0; the empty test at 0x0069B9E9), a new effect of
+    /// type 2 (`CGameEffect(2)`, CALL 0x0069BA0D), innate (+0x28 = 5, 0x0069BA24), the object its own creator
+    /// (`SetCreatorFromObjectId` 0x0079F410), added to its holder (`SEffectsHolder::AddEffect` 0x007A1A20), whose apply
+    /// (`ApplyEffectType2` 0x007A01A0) starts the shimmer's visual. `RemoveInnateType2Effects` (0x0069B830) takes it off.
+    pub(crate) fn add_interactive_effect(&mut self, object: u32) {
+        let Some(o) = self.world.get(object) else { return };
+        let shows = match o.kind {
+            ObjectType::Placeable => crate::placeable_should_show_interactive_effect(self.world, self.data, object),
+            ObjectType::Creature => crate::creature_should_show_interactive_effect(self.world, object),
+            _ => false,
+        };
+        let held = o
+            .effects
+            .iter()
+            .any(|e| e.kind == TYPE_2 && e.duration_type == DURATION_INNATE && !e.invalid);
+        if !shows || held {
+            return;
+        }
+        let mut e = self.new_effect(TYPE_2, object);
+        e.duration_type = DURATION_INNATE;
+        self.hold_effect(object, e);
+    }
+
     /// The tail of the script command ApplyEffectOnObject (handler 0x0065CA20, 0x0065CAFB..0x0065CB07): the object's type
     /// gate, then the effect given to its holder ([`Self::hold_effect`], `EffectsManager::AddEffect` 0x007A1920). Not the
     /// exe's `EffectsManager::ApplyEffect` (0x007A0E30, [`Self::apply_effect`]), which hold_effect calls: that one runs the

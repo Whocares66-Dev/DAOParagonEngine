@@ -143,9 +143,11 @@ pub(crate) fn decayable(f: &Functions<'_>, creature: u32) -> bool {
 /// decay, nor a pooled one (+0xB60). It queues the creature's `DestroyObject` (`atEnd` 0 ms, else 1500 ms ahead, so
 /// the body goes as the fade ends; the world's destroy path takes it) and moves the loot into the body bag. The
 /// bag stays (the creature's destroy leaves it, `World::destroy`). Of the bag's placing at the corpse (0x007526F0) only
-/// its model is played (`init_body_bag_from_creature`): the bag was made at the corpse's place. The step's last call, `CCObject::AddInteractiveEffect`
-/// (0x0069B900) on the bag, is the bag's interactive shimmer, which Paragon derives each frame rather than adds
-/// (`crate::world::creature` `shows_creature_interactive_effect`).
+/// its model is played (`init_body_bag_from_creature`): the bag was made at the corpse's place. The step's last call,
+/// `CCObject::AddInteractiveEffect` (0x0069B900, CALL 0x006B995B) on the bag, gives a bag that now holds loot its
+/// interactive shimmer, the innate type 2 effect (`Functions::add_interactive_effect`). The bag is the one recorded
+/// (+0x790), whose own link (+0x664) is this creature (`ForScript_SpawnBodyBag` 0x006A91E0 writes both, and a save keeps
+/// both), so the loot moved (`fill_body_bag`, by the bag's link) is this creature's.
 fn step(f: &mut Functions<'_>, creature: u32, at_end: bool) {
     let Some(o) = f.world.get(creature) else { return };
     let bag = o.state.get("body_bag").map(|&b| b as u32);
@@ -167,6 +169,7 @@ fn step(f: &mut Functions<'_>, creature: u32, at_end: bool) {
     if let Some(bag) = bag {
         crate::items::loot::fill_body_bag(f, bag);
         init_body_bag_from_creature(f, bag, creature);
+        f.add_interactive_effect(bag); // CALL 0x006B995B
     }
 }
 
@@ -902,6 +905,84 @@ mod tests {
         assert_eq!(crate::world::destroy::due_at(&w, c), Some(w.now));
         w.destroy_due();
         assert!(w.get(c).is_none());
+    }
+
+    /// A host whose placeables offer Loot (3) as their primary action in every state, and whose creatures all decay.
+    struct Lootable;
+    impl crate::world::game::Data for Lootable {
+        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+            None
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+        fn decay_behaviour(&self, _: i32) -> Option<i32> {
+            Some(0)
+        }
+        fn placeable_state(&self, _: i32, _: i32) -> Option<[i32; 7]> {
+            Some([3, 0, 0, 0, 0, 0, 0])
+        }
+    }
+
+    /// The bag's valid innate type 2 effects (`AddInteractiveEffect`'s matchers, 0x0069B955..0x0069B9B1), by creator.
+    fn shimmers(w: &World, bag: u32) -> Vec<u32> {
+        w.get(bag)
+            .unwrap()
+            .effects
+            .iter()
+            .filter(|e| e.kind == 2 && e.duration_type == crate::effects::DURATION_INNATE && !e.invalid)
+            .map(|e| e.creator)
+            .collect()
+    }
+
+    /// 0x006B995B: `AddInteractiveEffect` on the bag last. A bag that shows the sparkle (interactive, holding items, its
+    /// primary action 3) gets one innate type 2 effect, itself the creator; an empty one none; one that holds it no second.
+    #[test]
+    fn decay_corpse_adds_the_bags_interactive_effect_once_when_it_shows_one() {
+        let mut w = World::default();
+        // The option's visual is the effect handler's own (0x007A01CD); the effect is added either way.
+        w.interface.loot_shimmer = false;
+        let step_with = |w: &mut World, c: u32| {
+            let data = Lootable;
+            let mut f = Functions::new(w);
+            f.data = Some(&data);
+            step(&mut f, c, false);
+        };
+        let hold = |w: &mut World, bag: u32| {
+            let area = w.get(bag).unwrap().area;
+            let item = w.add(ObjectType::Item, "i", "i", area, Vec3::ZERO);
+            w.get_mut(bag).unwrap().inventory.push(item);
+        };
+
+        let c = corpse(&mut w, 0);
+        let full = bagged(&mut w, c);
+        hold(&mut w, full);
+        step_with(&mut w, c);
+        assert!(stepped(&w, c));
+        assert_eq!(shimmers(&w, full), [full]);
+
+        let c = corpse(&mut w, 0);
+        let empty = bagged(&mut w, c);
+        step_with(&mut w, c);
+        assert!(stepped(&w, c));
+        assert_eq!(shimmers(&w, empty), [0u32; 0]);
+
+        let c = corpse(&mut w, 0);
+        let held = bagged(&mut w, c);
+        hold(&mut w, held);
+        w.get_mut(held).unwrap().effects.push(crate::effects::EffectData {
+            id: 900,
+            kind: 2,
+            duration_type: crate::effects::DURATION_INNATE,
+            creator: c,
+            ..Default::default()
+        });
+        step_with(&mut w, c);
+        assert!(stepped(&w, c));
+        assert_eq!(shimmers(&w, held), [c], "no second effect");
     }
 
     /// `UpdateCorpseDecay` (0x006BC670) on the creature, `seconds` after its last.
