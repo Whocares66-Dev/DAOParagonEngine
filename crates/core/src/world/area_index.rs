@@ -731,6 +731,97 @@ mod tests {
         assert_eq!(p.take_next(|_| true), None);
     }
 
+    /// A pool whose last ids, from `base`, are handed out unwrapped and checked by nothing: the cursor left at `limit - 1`.
+    fn pool_at_its_limit(base: u32, limit: u32) -> IdPool {
+        let mut p = IdPool::new(base, limit);
+        p.load(limit - 1);
+        assert!(!p.wrapped);
+        p
+    }
+
+    /// `WorldDatabase::TakeNextId` (0x004D5DC0), JZ at 0x004D5DEF: an unwrapped pool hands out its cursor plus one, in order
+    /// from the base, without asking the world: even an id the world holds is given.
+    #[test]
+    fn take_next_id_0x004d5dc0_an_unwrapped_pool_counts_up_unchecked() {
+        let mut p = IdPool::new(10, 20);
+        let given: Vec<_> = (0..3).map(|_| p.take_next(|_| true)).collect();
+        assert_eq!(given, [Some(10), Some(11), Some(12)]);
+        assert_eq!(p.cursor, 12);
+        assert!(!p.wrapped);
+    }
+
+    /// 0x004D5DDA-0x004D5DE8: the cursor plus one reaching the limit (JC, unsigned) wraps the pool for good, the cursor at
+    /// base-1, and base-1 itself is the first id tried, now looked up.
+    #[test]
+    fn take_next_id_0x004d5dc0_reaching_the_limit_wraps_to_base_minus_one() {
+        let mut p = pool_at_its_limit(10, 13);
+        assert_eq!(p.take_next(|_| false), Some(9));
+        assert!(p.wrapped);
+        assert_eq!(p.cursor, 9);
+        // The limit itself is never handed out before the wrap: 12 is the last unwrapped id.
+        let mut p = IdPool::new(10, 13);
+        let given: Vec<_> = (0..4).map(|_| p.take_next(|_| false)).collect();
+        assert_eq!(given, [Some(10), Some(11), Some(12), Some(9)]);
+        // Once wrapped, base-1 is looked up: held, the next free id is given instead.
+        let mut p = pool_at_its_limit(10, 13);
+        assert_eq!(p.take_next(|id| id == 9), Some(10));
+    }
+
+    /// 0x004D5E13 to 0x004D5E42: a wrapped pool hands out the cursor's id when the world has nothing under it, the cursor
+    /// left on it.
+    #[test]
+    fn take_next_id_0x004d5dc0_a_wrapped_pool_gives_a_free_cursor_id() {
+        let mut p = pool_at_its_limit(10, 13);
+        p.take_next(|_| false);
+        assert_eq!(p.take_next(|id| id == 11), Some(10));
+        assert_eq!(p.cursor, 10);
+        assert!(p.wrapped, "the pool stays wrapped");
+    }
+
+    /// 0x004D5E15-0x004D5E40: a wrapped pool whose cursor id is held tries each next id, keeping each as the cursor, and
+    /// gives the first free one.
+    #[test]
+    fn take_next_id_0x004d5dc0_a_wrapped_pool_skips_held_ids() {
+        let mut p = pool_at_its_limit(10, 20);
+        p.take_next(|_| false);
+        assert_eq!(p.take_next(|id| id == 10 || id == 11), Some(12));
+        assert_eq!(p.cursor, 12);
+        // The next id goes on from there.
+        assert_eq!(p.take_next(|_| false), Some(13));
+    }
+
+    /// CMP ESI,-1 / JC at 0x004D5E18: the search checks no limit, so it runs past the pool's limit, and goes back to base-1
+    /// only where the next id would be 0xFFFFFFFF, which is never handed out.
+    #[test]
+    fn take_next_id_0x004d5dc0_the_search_passes_the_limit_and_wraps_only_at_minus_one() {
+        let mut p = pool_at_its_limit(10, 13);
+        p.take_next(|_| false);
+        assert_eq!(p.take_next(|id| id <= 14), Some(15), "past the limit 13");
+        assert_eq!(p.cursor, 15);
+
+        let (base, limit) = (0xFFFF_FFF0, 0xFFFF_FFF2);
+        let mut p = pool_at_its_limit(base, limit);
+        assert_eq!(p.take_next(|_| false), Some(base - 1));
+        assert_eq!(p.take_next(|_| false), Some(base));
+        // From the base every id up to 0xFFFFFFFE is held: the search skips 0xFFFFFFFF for base-1.
+        assert_eq!(p.take_next(|id| id != base - 1), Some(base - 1));
+        assert_eq!(p.cursor, base - 1);
+    }
+
+    /// 0x004D5E2A-0x004D5E4E: back at the id the search began from, every id is held: none (the exe's -1), the cursor on
+    /// the last id tried.
+    #[test]
+    fn take_next_id_0x004d5dc0_a_full_circle_gives_none() {
+        let (base, limit) = (0xFFFF_FFF0, 0xFFFF_FFF2);
+        let mut p = pool_at_its_limit(base, limit);
+        assert_eq!(p.take_next(|_| true), None);
+        assert!(p.wrapped);
+        assert_eq!(
+            p.cursor, 0xFFFF_FFFE,
+            "the last id tried before 0xFFFFFFFF went back to base-1"
+        );
+    }
+
     // An id asked for is kept unless the world has it; then the pool's next takes its place. A save's cursor puts new ids after it.
     #[test]
     fn world_ids_grant_an_asked_id_else_the_next_free_and_resume_from_a_save() {
