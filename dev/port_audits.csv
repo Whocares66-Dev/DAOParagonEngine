@@ -710,12 +710,17 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0065F510,ScriptCommand::GETCLASSRANK,changed,False,,b11-1115-000204-44076,0.34,1.0
 0x00660C90,ScriptCommand::ISCONTROLLED,changed,False,,b11-1115-000204-44076,0.6,1.5
 0x00661430,ScriptCommand::GETPACKAGE,changed,True,,b11-1115-000204-44076,0.94,2.8
+0x00661490,ScriptCommand::GETPACKAGEAI,changed,True,,b6-1115-003315-44076,1.18,2.8
+0x00661C00,ScriptCommand::SETFORCEVISIBLE,changed,False,,b6-1115-003315-44076,1.7,1.9
 0x00662180,ScriptCommand::DISPLAYFLOATYMESSAGE,changed,True,,b2-1114-235000-44076,2.29,5.1
+0x00664520,ScriptCommand::SETCREATURERANK,changed,False,,b6-1115-003315-44076,0.32,1.2
+0x00664640,ScriptCommand::GETCOMBATANTTYPE,changed,True,,b6-1115-003315-44076,0.89,1.9
 0x00665030,ScriptCommand::REVEALCURRENTMAP,changed,True,True,b5-1112-204331-10424,3.34,5.1
 0x00665060,ScriptCommand::WORLDMAPSTARTTRAVELLING,changed,True,False,b2-1112-214109-10424,5.43,9.1
 0x00665290,ScriptCommand::ADDITEMPROPERTY,changed,False,,b2-1114-233159-44076,0.79,2.8
 0x00665370,ScriptCommand::REMOVEITEMPROPERTY,changed,False,,b2-1114-233159-44076,0.45,1.5
 0x006657B0,ScriptCommand::ISPACKAGELOADED,changed,True,True,b3-1112-225827-10424,4.68,4.5
+0x00665C80,ScriptCommand::SETCANCHANGEEQUIPMENT,changed,False,,b6-1115-003315-44076,0.46,1.4
 0x006664D0,ScriptCommand::SCALEEQUIPPEDITEMS,changed,False,,b12-1114-213836-44076,0.51,1.8
 0x006693E0,ScriptCommand::SETTAG,changed,True,,b6-1114-214048-44076,2.37,3.7
 0x00669550,ScriptCommand::CREATEOBJECT,changed,True,,b4-1114-222010-44076,2.92,4.8
@@ -1448,7 +1453,6 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0073EFE0,CCArea::GetAreasOfEffectAffecting,changed,False,,b8-1114-221535-44076,0.52,1.6
 0x0073F600,Inventory::CanAdd,same,False,,b12-1115-001929-44076,0.63,1.6
 0x0073FD60,ECBase::ECDynArray<?>::Contains,changed,False,True,b3-1112-192106-21452,0.6,2.0
-0x00740430,Inventory::RemoveByTag,failed,True,,b12-1115-001929-44076,4.05,7.5
 0x00740790,Inventory::Load,changed,True,,b11-1114-214819-44076,2.16,4.2
 0x007408B0,Inventory::LearnRecipe,same,False,,by-hand-1114,0.0,0.0
 0x00740950,Inventory::Add,changed,False,,b5-1114-235855-44076,0.46,1.4
@@ -1576,7 +1580,6 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00755430,CCItem::RecalculateCost,changed,True,,b2-1114-213157-44076,1.8,5.3
 0x007556D0,ScriptBackend::ForScript_GetItemPropertyPower,changed,False,,b2-1114-233159-44076,0.32,1.1
 0x00755820,CCItem::LoadTemplate,changed,True,,b5-1114-170700-32464,3.04,4.8
-0x00755A70,CCItem::CanMergeWith,failed,True,,b12-1115-001929-44076,0.72,2.9
 0x00755CB0,CCItem::CanStack,same,False,,by-hand-1114,0.0,0.0
 0x00755E50,CCItem::IgnoresRequirements,changed,True,,b8-1114-220224-44076,1.94,4.9
 0x00755F60,CCItem::~CCItem,changed,True,,b7-1114-164754-32464,2.19,4.2

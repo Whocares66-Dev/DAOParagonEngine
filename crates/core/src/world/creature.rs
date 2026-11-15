@@ -3801,7 +3801,7 @@ mod tests {
                 "{o}"
             );
         }
-        assert!(w.get(c).unwrap().state.get("always_visible").is_none());
+        assert!(!w.get(c).unwrap().state.contains_key("always_visible"));
     }
 
     /// SetObjectAlwaysVisible (0x00661C00) pops the object first (0x00661C16) and the int after it (0x00661C34), and pushes
@@ -3814,7 +3814,7 @@ mod tests {
         let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
         assert!(call(&mut w, c, SET_OBJECT_ALWAYS_VISIBLE, &[O(p), I(1)]).is_empty());
         assert_eq!(w.get(p).unwrap().state["always_visible"], 1);
-        assert!(w.get(c).unwrap().state.get("always_visible").is_none());
+        assert!(!w.get(c).unwrap().state.contains_key("always_visible"));
     }
 
     /// A command of the given type, for a creature's list.
