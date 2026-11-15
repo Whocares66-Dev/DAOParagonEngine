@@ -196,7 +196,8 @@ pub fn quickbar_locked_out(world: &crate::world::World, creature: u32) -> bool {
     !can_change && world.interface.quickbars.get(&creature).is_some_and(|b| b.locked)
 }
 
-/// Whether an item's ability counts for that lock.
+/// Whether an item has an ability for the party's item abilities (`party/item_abilities.rs`). Not the lock's test, which
+/// holds every value but [`NO_ITEM_ABILITY`] (0x006AE916).
 pub fn has_item_ability(ability: i32) -> bool {
     ability >= 0 && ability != NO_ITEM_ABILITY
 }
@@ -204,7 +205,12 @@ pub fn has_item_ability(ability: i32) -> bool {
 impl Functions<'_> {
     /// `CCCreature::ForScript_CanUseItem` (0x006AE8B0), its steps in order: no creature or no item, or a damaged item, fails; an
     /// item with an ability under a locked quickbar; the base item's requirements unless the item ignores them; each
-    /// restriction's script, which fails on a 0 (0x006AEB4C).
+    /// restriction's script, which fails on a 0 (0x006AEB4C); then the tail, [`slot_fits`] and [`stack_free_to`].
+    ///
+    /// Not ported: the restrictions skipped with no `itemprps` table (0x006AE99B, the install always has it); the
+    /// default element read for an index past the property list (0x006AE9F8, only if a restriction's script shortened
+    /// the list mid-loop: the count is fixed at 0x006AE9C3, and the list is copied here before the loop); the null
+    /// check of the event's allocation (0x006AEA8F, C++ storage).
     pub(crate) fn can_use_item(&mut self, creature: u32, item: u32) -> bool {
         if self.world.get(creature).is_none_or(|o| o.kind != ObjectType::Creature) {
             return false;
@@ -478,6 +484,15 @@ mod tests {
     fn get_requirement_0x00755270_missing_cells_read_zero() {
         assert_eq!(item_requirement(&Rows, 1, 0, 0, None), (0, 0.0));
         assert_eq!(item_requirement(&Rows, 1, 0, 1, None), (0, 0.0));
+    }
+
+    /// [`has_item_ability`], what the party's item abilities ask (`party/item_abilities.rs`): neither 200000 nor a negative
+    /// value is an ability.
+    #[test]
+    fn neither_no_ability_nor_a_negative_one_is_an_item_ability() {
+        assert!(!has_item_ability(NO_ITEM_ABILITY));
+        assert!(!has_item_ability(-1));
+        assert!(has_item_ability(11_106));
     }
 
     /// 0x00755333: the material rule's ReqProp1Mod is added to either requirement (never ReqProp2Mod); no rule adds nothing.
@@ -1298,17 +1313,13 @@ mod tests {
         assert!(!can_use(&mut world, &d, &mut Compiled::default(), hero, item));
     }
 
-    /// 0x006AEA16, 0x006AEB4C: a restriction fails only on a 0 its script leaves; 1 and 2 pass; a property of another type
-    /// runs no script.
+    /// 0x006AEA16, 0x006AEB4C: a restriction fails only on a 0 its script leaves; 1 and 2 pass.
     #[test]
     fn can_use_item_0x006ae8b0_a_restriction_fails_only_on_zero() {
         let mut d = sheets();
         d.ints.insert((ITEM_PROPERTIES, "IPType", 500), RESTRICTION);
         d.strings
             .insert((ITEM_PROPERTIES, "ConditionScript", 500), "cond_500".into());
-        d.ints.insert((ITEM_PROPERTIES, "IPType", 502), 1);
-        d.strings
-            .insert((ITEM_PROPERTIES, "ConditionScript", 502), "cond_502".into());
         for (value, expect) in [(0, false), (1, true), (2, true)] {
             let (mut world, creature, item) = usable_world();
             item_data(&mut world, item).props.properties = vec![500];
@@ -1319,16 +1330,101 @@ mod tests {
                 "SetCanUseItem {value}"
             );
         }
-        let (mut world, creature, item) = usable_world();
-        item_data(&mut world, item).props.properties = vec![502];
-        let mut scripts = Compiled::default().with("cond_502", set_can_use(creature, 0));
-        assert!(can_use(&mut world, &d, &mut scripts, creature, item));
         // A restriction whose script sets nothing fails: the flag was cleared (0x006AEA27).
         let (mut world, creature, item) = usable_world();
         item_data(&mut world, item).props.properties = vec![500];
         world.get_mut(creature).unwrap().state.insert(CAN_USE_ITEM, 1);
         let mut scripts = Compiled::default().with("cond_500", vec![]);
         assert!(!can_use(&mut world, &d, &mut scripts, creature, item));
+    }
+
+    /// 0x006AEA1B: a property whose IPType is not 3 runs no script and leaves the creature's flag as it was.
+    #[test]
+    fn can_use_item_0x006ae8b0_a_property_of_another_type_runs_nothing() {
+        let mut d = sheets();
+        d.ints.insert((ITEM_PROPERTIES, "IPType", 502), 1);
+        d.strings
+            .insert((ITEM_PROPERTIES, "ConditionScript", 502), "cond_502".into());
+        let (mut world, creature, item) = usable_world();
+        item_data(&mut world, item).props.properties = vec![502];
+        world.get_mut(creature).unwrap().state.insert(CAN_USE_ITEM, 5);
+        let mut scripts = Compiled::default().with("cond_502", set_can_use(creature, 0));
+        assert!(can_use(&mut world, &d, &mut scripts, creature, item));
+        assert_eq!(world.get(creature).unwrap().state.get(CAN_USE_ITEM), Some(&5));
+    }
+
+    /// 0x006AEAA5..0x006AEB39: the restriction's script runs on the creature with event 70, its creator the creature,
+    /// object 0 the item, object 1 the creature, int 0 the property.
+    #[test]
+    fn can_use_item_0x006ae8b0_a_restriction_runs_event_70_with_item_creature_and_property() {
+        use crate::Op;
+        use crate::Value::{Int, Object, String as Text};
+        use crate::script_commands::{
+            GET_CURRENT_EVENT, GET_EVENT_CREATOR, GET_EVENT_INTEGER, GET_EVENT_OBJECT, GET_EVENT_TYPE, SET_LOCAL_INT,
+            SET_LOCAL_OBJECT,
+        };
+        let mut d = sheets();
+        d.ints.insert((ITEM_PROPERTIES, "IPType", 500), RESTRICTION);
+        d.strings
+            .insert((ITEM_PROPERTIES, "ConditionScript", 500), "cond_500".into());
+        let (mut world, creature, item) = usable_world();
+        item_data(&mut world, item).props.properties = vec![500];
+        let event = || Op::Action {
+            command: GET_CURRENT_EVENT,
+            args: 0,
+        };
+        let keep = |command: u16, name: &str| {
+            vec![
+                Op::Const(Text(std::sync::Arc::from(name))),
+                Op::Const(Object(creature)),
+                Op::Action { command, args: 3 },
+            ]
+        };
+        let mut ops = vec![
+            event(),
+            Op::Action {
+                command: GET_EVENT_TYPE,
+                args: 1,
+            },
+        ];
+        ops.extend(keep(SET_LOCAL_INT, "kind"));
+        ops.extend([
+            event(),
+            Op::Action {
+                command: GET_EVENT_CREATOR,
+                args: 1,
+            },
+        ]);
+        ops.extend(keep(SET_LOCAL_OBJECT, "creator"));
+        for (index, name) in [(0, "object0"), (1, "object1")] {
+            ops.extend([
+                Op::Const(Int(index)),
+                event(),
+                Op::Action {
+                    command: GET_EVENT_OBJECT,
+                    args: 2,
+                },
+            ]);
+            ops.extend(keep(SET_LOCAL_OBJECT, name));
+        }
+        ops.extend([
+            Op::Const(Int(0)),
+            event(),
+            Op::Action {
+                command: GET_EVENT_INTEGER,
+                args: 2,
+            },
+        ]);
+        ops.extend(keep(SET_LOCAL_INT, "int0"));
+        ops.extend(set_can_use(creature, 1));
+        let mut scripts = Compiled::default().with("cond_500", ops);
+        assert!(can_use(&mut world, &d, &mut scripts, creature, item));
+        let locals = &world.get(creature).unwrap().locals;
+        assert_eq!(locals.ints.get("kind").copied(), Some(EVENT_RESTRICTION));
+        assert_eq!(locals.ints.get("int0").copied(), Some(500));
+        assert_eq!(locals.objects.get("creator").copied(), Some(creature));
+        assert_eq!(locals.objects.get("object0").copied(), Some(item));
+        assert_eq!(locals.objects.get("object1").copied(), Some(creature));
     }
 
     /// 0x006AEB82..0x006AEB97: with slots, one must be among the creature's available ones (0xFF by the layout); none skips it.
