@@ -3198,6 +3198,17 @@ fn command_wait_0x0066fdb0_writes_nothing_else() {
     assert!(c.location.is_none() && c.locations.is_empty());
 }
 
+/// `CommandWait` (0x0066FDB0): the saved int 0 (`SetInteger(0, ms)` at 0x0066FE83) read back is the same wait, its
+/// whole milliseconds unchanged by the save.
+#[test]
+fn command_wait_0x0066fdb0_is_the_same_wait_after_a_save() {
+    let mut w = World::default();
+    let c = command_wait(&mut w, 1.2345);
+    let back = CommandData::from_saved(&c.to_saved(), 0, 0.0);
+    assert_eq!((back.kind, &back.floats), (WAIT, &c.floats));
+    assert_eq!(back.to_saved().data.ints, [1234]);
+}
+
 /// CommandJumpToLocation (581) of a location in `area` at `position`, its orientation vector `toward` held as it is,
 /// called by `c`: the command's value.
 fn jump_to_location(w: &mut World, c: u32, area: u32, position: Vec3, toward: Vec3) -> Value {
