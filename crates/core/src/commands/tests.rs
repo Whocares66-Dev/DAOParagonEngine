@@ -4673,21 +4673,33 @@ fn turn_0x007a6ba0_a_vector_straight_up_turns_toward_minus_90() {
     );
 }
 
-/// `Turn` (0x007A6BA0) answers `TurnToward`'s (the tail call at 0x007A6BF4): done within `TURN_TOWARD_DONE` of the way,
-/// turning over it, and `TURN_DISABLED` (-8) over it for an owner whose effects' flags have bit 2, which within the degree
-/// is still done.
+/// `Turn` (0x007A6BA0) answers `TurnToward`'s own (the call at 0x007A6BF4, its EAX returned as it is): done within
+/// `TURN_TOWARD_DONE` of the way on either side, turning over it.
 #[test]
-fn turn_0x007a6ba0_answers_turn_towards_run() {
+fn turn_0x007a6ba0_answers_done_within_a_degree_and_turning_over_it() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let east = oriented(Vec3::X);
+    for side in [-1.0, 1.0] {
+        let within = -90.0 + side * crate::TURN_TOWARD_DONE * 0.5;
+        let over = -90.0 + side * crate::TURN_TOWARD_DONE * 2.0;
+        assert_eq!(turn_answer(&mut w, c, &east, within), crate::TurnRun::Done);
+        assert_eq!(turn_answer(&mut w, c, &east, over), crate::TurnRun::Turning);
+    }
+    assert_eq!(turn_answer(&mut w, c, &east, 90.0), crate::TurnRun::Turning);
+}
+
+/// `Turn` (0x007A6BA0) answers `TurnToward`'s -8 (0x007A5301) for an owner whose effects' flags have bit 2 and whose way is
+/// over the degree; within the degree the same owner is still done, the effects not asked.
+#[test]
+fn turn_0x007a6ba0_answers_minus_8_over_a_degree_with_movement_disabled() {
     let mut w = World::default();
     let c = creature(&mut w);
     let east = oriented(Vec3::X);
     let within = -90.0 + crate::TURN_TOWARD_DONE * 0.5;
     let over = -90.0 + crate::TURN_TOWARD_DONE * 2.0;
-    assert_eq!(turn_answer(&mut w, c, &east, within), crate::TurnRun::Done);
-    assert_eq!(turn_answer(&mut w, c, &east, over), crate::TurnRun::Turning);
-    // Bit 2 of the effects' flags: movement disabled.
     w.get_mut(c).unwrap().effects.push(crate::effects::EffectData {
-        flags: 2,
+        flags: crate::combat::attack::FLAG_TURN_DISABLED,
         ..Default::default()
     });
     assert_eq!(turn_answer(&mut w, c, &east, within), crate::TurnRun::Done);
