@@ -8209,6 +8209,10 @@ mod party_tests {
     use crate::math::Vec3;
     use crate::test_support::{call, creature, world};
 
+    use super::{AVAILABLE, add_non_party_follower, in_pool, set_follower_state};
+    use crate::ObjectType;
+    use crate::vm::value::OBJECT_INVALID;
+
     use crate::script_commands::{
         ADD_NON_PARTY_FOLLOWER, REMOVE_FROM_PARTY, REMOVE_NON_PARTY_FOLLOWER, SET_CONTROLLABLE, SET_LOCAL_INT,
         SET_PARTY_LEADER,
@@ -8580,11 +8584,108 @@ mod party_tests {
         let dog = creature(&mut w, area, 0, Vec3::new(3.0, 0.0, 0.0));
         assert!(w.get(dog).unwrap().is_active());
         assert_eq!(call(&mut w, hero, ADD_NON_PARTY_FOLLOWER, &[O(dog)]), [I(1)]);
+        assert_eq!(w.party_state.non_party, [dog]);
         assert_eq!(
-            w.party_state.non_party,
-            [dog],
-            "class 0 (0x00634352) is the list's membership"
+            w.get(dog).unwrap().lod_class,
+            crate::world::LOD_CLASS_PARTY,
+            "0x00634352"
         );
+        assert!(w.get(dog).unwrap().is_active());
+    }
+
+    /// 0x006342E0: creatures in neither list join the end of the non-party list in the order added (push_back 0x00634338),
+    /// each answering TRUE (0x00634387); nothing joins the pool.
+    #[test]
+    fn add_non_party_follower_0x006342e0_appends_to_the_list() {
+        let (mut w, area) = world();
+        let hero = w.hero();
+        let a = creature(&mut w, area, 0, Vec3::new(3.0, 0.0, 0.0));
+        let b = creature(&mut w, area, 0, Vec3::new(4.0, 0.0, 0.0));
+        assert!(add_non_party_follower(&mut w, b));
+        assert_eq!(call(&mut w, hero, ADD_NON_PARTY_FOLLOWER, &[O(a)]), [I(1)]);
+        assert_eq!(w.party_state.non_party, [b, a]);
+        assert!(!in_pool(&w, a) && !in_pool(&w, b));
+    }
+
+    /// 0x006342F8: no creature by that id (a placeable, the invalid id, nothing) answers FALSE, lists nothing and asks no band
+    /// pass.
+    #[test]
+    fn add_non_party_follower_0x006342e0_refuses_what_is_not_a_creature() {
+        let (mut w, area) = world();
+        let hero = w.hero();
+        let thing = w.add(ObjectType::Placeable, "p", "", area, Vec3::ZERO);
+        w.band_pass_due = false;
+        for o in [thing, OBJECT_INVALID, 9999] {
+            assert!(!add_non_party_follower(&mut w, o), "{o}");
+            assert_eq!(call(&mut w, hero, ADD_NON_PARTY_FOLLOWER, &[O(o)]), [I(0)], "{o}");
+        }
+        assert!(w.party_state.non_party.is_empty());
+        assert!(!w.band_pass_due);
+    }
+
+    /// 0x00634314: one already listed answers FALSE and is listed once.
+    #[test]
+    fn add_non_party_follower_0x006342e0_refuses_one_already_listed() {
+        let (mut w, area) = world();
+        let dog = creature(&mut w, area, 0, Vec3::new(3.0, 0.0, 0.0));
+        assert!(add_non_party_follower(&mut w, dog));
+        w.band_pass_due = false;
+        assert!(!add_non_party_follower(&mut w, dog));
+        assert_eq!(w.party_state.non_party, [dog]);
+        assert!(!w.band_pass_due);
+    }
+
+    /// 0x0063432F: a pool member answers FALSE, the hero (always in the pool) and a follower merely AVAILABLE among them; its
+    /// class and activity stay as they were.
+    #[test]
+    fn add_non_party_follower_0x006342e0_refuses_a_pool_member_and_the_hero() {
+        let (mut w, area) = world();
+        let hero = w.hero();
+        let f = creature(&mut w, area, 0, Vec3::new(3.0, 0.0, 0.0));
+        set_follower_state(&mut w, f, AVAILABLE);
+        w.get_mut(f).unwrap().active = false;
+        let class = w.get(f).unwrap().lod_class;
+        for o in [hero, f] {
+            assert!(!add_non_party_follower(&mut w, o), "{o}");
+        }
+        assert!(w.party_state.non_party.is_empty());
+        assert!(!w.get(f).unwrap().is_active());
+        assert_eq!(w.get(f).unwrap().lod_class, class);
+    }
+
+    /// 0x00634347, 0x00634352: the creature added has LOD class 0 and an AI level chosen at once.
+    #[test]
+    fn add_non_party_follower_0x006342e0_gives_class_0_and_updates_the_ai_level() {
+        let (mut w, area) = world();
+        let dog = creature(&mut w, area, 0, Vec3::new(3.0, 0.0, 0.0));
+        w.get_mut(dog).unwrap().lod_class = crate::world::LOD_CLASS_LEFT;
+        w.get_mut(dog).unwrap().state.remove("ai_level");
+        assert!(add_non_party_follower(&mut w, dog));
+        assert_eq!(w.get(dog).unwrap().lod_class, crate::world::LOD_CLASS_PARTY);
+        assert!(w.get(dog).unwrap().state.contains_key("ai_level"));
+    }
+
+    /// 0x0063435C..0x0063436E: an inactive creature added is made active; an active one stays so.
+    #[test]
+    fn add_non_party_follower_0x006342e0_activates_an_inactive_creature() {
+        let (mut w, area) = world();
+        let asleep = creature(&mut w, area, 0, Vec3::new(3.0, 0.0, 0.0));
+        let awake = creature(&mut w, area, 0, Vec3::new(4.0, 0.0, 0.0));
+        w.get_mut(asleep).unwrap().active = false;
+        assert!(add_non_party_follower(&mut w, asleep));
+        assert!(add_non_party_follower(&mut w, awake));
+        assert!(w.get(asleep).unwrap().is_active());
+        assert!(w.get(awake).unwrap().is_active());
+    }
+
+    /// 0x00634370..0x00634378: an add sets the band-pass timer to -1, so the pass runs at once.
+    #[test]
+    fn add_non_party_follower_0x006342e0_asks_the_band_pass_at_once() {
+        let (mut w, area) = world();
+        let dog = creature(&mut w, area, 0, Vec3::new(3.0, 0.0, 0.0));
+        w.band_pass_due = false;
+        assert!(add_non_party_follower(&mut w, dog));
+        assert!(w.band_pass_due);
     }
 
     /// `SetPartyLeader` (0x00636180, script command 625): the talk table's gender is set from the new leader, female when its gender
