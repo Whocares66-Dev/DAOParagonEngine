@@ -7001,6 +7001,72 @@ pub(crate) mod tests {
         assert_eq!(g.get_successors((8, 0), Some(&mask)), Vec::<(u32, u8)>::new());
     }
 
+    /// `Neighbours` (0x00A4AB8F) empties its output before it fills it: the neighbours of a node with none, asked after
+    /// those of a node with some, are none.
+    #[test]
+    fn neighbours_0x00a4ab80_answers_only_the_nodes_own() {
+        let g = successors_grid(vec![(1, 0), (4, 0)], [&[], &[0], &[], &[], &[0], &[], &[], &[]]);
+        assert_eq!(g.get_successors((0, 0), None), vec![(1, 0), (4, 0)]);
+        assert_eq!(g.get_successors((1, 0), None), Vec::<(u32, u8)>::new());
+        assert_eq!(g.get_successors((0, 0), None), vec![(1, 0), (4, 0)]);
+    }
+
+    /// 0x00A4AB9A (`JL`) and 0x00A4ABA9 (`JGE` columns * rows): a block below 0 (-1, as an unsigned index u32::MAX) or
+    /// at or past the level's 4 * 2 blocks has no neighbours; block 0 has its own.
+    #[test]
+    fn neighbours_0x00a4ab80_a_block_off_the_level_has_none() {
+        let g = successors_grid(vec![(1, 0)], [&[], &[0], &[], &[], &[], &[], &[], &[]]);
+        assert_eq!(g.get_successors((0, 0), None), vec![(1, 0)]);
+        assert_eq!(g.get_successors((8, 0), None), Vec::<(u32, u8)>::new());
+        assert_eq!(g.get_successors((9, 0), None), Vec::<(u32, u8)>::new());
+        assert_eq!(g.get_successors((u32::MAX, 0), None), Vec::<(u32, u8)>::new());
+    }
+
+    /// 0x00A4ABCA-0x00A4ABD6: an entrance at or past its block's count (the byte at +2 of the block's record) has no
+    /// neighbours: block 0 has two, so entrance 1 is on the level and 2 and 255 are not.
+    #[test]
+    fn neighbours_0x00a4ab80_an_entrance_past_its_blocks_count_has_none() {
+        let mut g = successors_grid(vec![(1, 0)], [&[0], &[0], &[], &[], &[], &[], &[], &[]]);
+        let mut levels = (*g.levels).clone();
+        levels[0].blocks[0][1].edges = vec![(4, 0)];
+        g.levels = Arc::new(levels);
+        assert_eq!(g.get_successors((0, 1), None), vec![(4, 0)]);
+        assert_eq!(g.get_successors((0, 2), None), Vec::<(u32, u8)>::new());
+        assert_eq!(g.get_successors((0, 255), None), Vec::<(u32, u8)>::new());
+    }
+
+    /// 0x00A4AD03-0x00A4AD12: one neighbour an edge, from EdgesBegin to EdgesEnd in their stored order, the same block
+    /// twice where two edges lead to it.
+    #[test]
+    fn neighbours_0x00a4ab80_one_neighbour_an_edge_in_order() {
+        let edges = vec![(5, 0), (1, 1), (4, 0), (1, 0)];
+        let g = successors_grid(edges.clone(), [&[], &[0, 0], &[], &[], &[0], &[0], &[], &[]]);
+        assert_eq!(g.get_successors((0, 0), None), edges);
+    }
+
+    /// The jump table at 0x00A4AC6F: the neighbour's block is the node's offset by the edge's direction, here from
+    /// block 0 of a 4-wide level the right (+1), the down (+columns) and the down-right (+columns + 1) ones, each kept
+    /// as the block it names.
+    #[test]
+    fn neighbours_0x00a4ab80_the_direction_names_the_neighbouring_block() {
+        let columns = 4;
+        let (right, down, down_right) = (1u32, columns, columns + 1);
+        let g = successors_grid(
+            vec![(right, 0), (down, 0), (down_right, 0)],
+            [&[], &[0], &[], &[], &[0], &[0], &[], &[]],
+        );
+        assert_eq!(g.get_successors((0, 0), None), vec![(1, 0), (4, 0), (5, 0)]);
+    }
+
+    /// 0x00A4AC54 (`AND CL, 0x1F`): the neighbour's entrance is the edge byte's low five bits, up to 31: an edge to
+    /// entrance 31 of a block of 32 is that entrance.
+    #[test]
+    fn neighbours_0x00a4ab80_the_entrance_is_five_bits_up_to_31() {
+        let parents = [0; 32];
+        let g = successors_grid(vec![(1, 31), (1, 0)], [&[], &parents, &[], &[], &[], &[], &[], &[]]);
+        assert_eq!(g.get_successors((0, 0), None), vec![(1, 31), (1, 0)]);
+    }
+
     /// `SetRouteMask` (0x00A464D0) with 0x00A45F20: the route's super nodes set the bit `entrance & 31` of their
     /// block's word, so a route through super entrance 33 lets in a neighbour whose parent entrance is 1.
     #[test]
