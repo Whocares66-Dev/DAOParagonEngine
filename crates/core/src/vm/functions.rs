@@ -1017,12 +1017,25 @@ impl Host for Functions<'_> {
                     _ => Value::Object(e.target),
                 });
             }
-            // SetEventCreator 0x00658310, SetEventType 0x006583F0: handler (DAOLib dev/script_commands)
-            SET_EVENT_CREATOR | SET_EVENT_TYPE => {
+            // SetEventCreator 0x00658310: the event popped, then the object (StackPopObject 0x00658343, either failure the
+            // script's -639); the creator (+0x24) written only on an event that is there (`JZ` at 0x0065834C), and the
+            // pointer pushed back as it is (0x00658361): the null event stays null, its creator still -1.
+            SET_EVENT_CREATOR => {
+                let event = self.pop_event_or_null(m)?;
+                let creator = m.pop_object()?;
+                let Some(mut e) = event else {
+                    m.push(Value::Engine(Engine { kind: EVENT, id: 0 }));
+                    return Ok(());
+                };
+                e.creator = creator;
+                let v = self.event_value(e);
+                m.push(v);
+            }
+            // SetEventType 0x006583F0: handler (DAOLib dev/script_commands)
+            SET_EVENT_TYPE => {
                 let mut e = self.pop_event(m)?;
                 let v = m.pop()?;
                 match (command, v) {
-                    (110, Value::Object(o)) => e.creator = o,
                     (112, Value::Int(k)) => e.kind = k,
                     (_, v) => return Err(format!("SetEvent ({command}) given {v:?}")),
                 }
@@ -8964,6 +8977,109 @@ mod script_command_tests {
             machine.caller = hero;
             assert!(machine.run(&script, &mut Functions::new(&mut w)).is_err());
             assert!(machine.stack().len() <= 1, "no answer pushed over the argument");
+        }
+    }
+
+    /// `ScriptCommand::SETEVENTCREATOR` (0x00658310, command `SET_EVENT_CREATOR`): the event's +0x24 set to the popped
+    /// object on a copy, pushed back; the null event pushed back null, unwritten.
+    mod set_event_creator_0x00658310 {
+        use super::*;
+        use crate::script_commands::{SET_EVENT_CREATOR, SET_EVENT_INTEGER};
+        use crate::test_support::call;
+
+        fn held(w: &World, v: &Value) -> EventData {
+            match v {
+                Value::Engine(Engine { kind: EVENT, id }) => match w.engine(*id) {
+                    Some(EngineData::Event(e)) => e.clone(),
+                    other => panic!("no event held: {other:?}"),
+                },
+                v => panic!("an event wanted, {v:?} found"),
+            }
+        }
+
+        fn null() -> Value {
+            Value::Engine(Engine { kind: EVENT, id: 0 })
+        }
+
+        /// The creator is the popped object as given (0x00658352), not looked up: an id that is no object is stored.
+        #[test]
+        fn set_event_creator_stores_the_object_as_given() {
+            let mut w = World::default();
+            let hero = w.hero();
+            let e = call(&mut w, hero, EVENT_COMMAND, &[I(1)])[0].clone();
+            let e = call(&mut w, hero, SET_EVENT_CREATOR, &[e, O(0x12345)])[0].clone();
+            assert_eq!(call(&mut w, hero, GET_EVENT_CREATOR, &[e.clone()]), [O(0x12345)]);
+            assert_eq!(held(&w, &e).creator, 0x12345);
+        }
+
+        /// Only the creator changes (the one write at 0x00658352): type, target and lists come back as they were.
+        #[test]
+        fn set_event_creator_changes_only_the_creator() {
+            let mut w = World::default();
+            let hero = w.hero();
+            let e = call(&mut w, hero, EVENT_COMMAND, &[I(6)])[0].clone();
+            let e = call(&mut w, hero, SET_EVENT_INTEGER, &[e, I(1), I(8)])[0].clone();
+            let before = held(&w, &e);
+            let after = call(&mut w, hero, SET_EVENT_CREATOR, &[e, O(0x777)])[0].clone();
+            let after = held(&w, &after);
+            assert_eq!(after.creator, 0x777);
+            assert_eq!(
+                EventData {
+                    creator: before.creator,
+                    ..after
+                },
+                before
+            );
+        }
+
+        /// The answer is a copy: the event given keeps its creator (the pop and push copy, 0x0065831F, 0x00658361).
+        #[test]
+        fn set_event_creator_leaves_the_given_event() {
+            let mut w = World::default();
+            let hero = w.hero();
+            let e = call(&mut w, hero, EVENT_COMMAND, &[I(1)])[0].clone();
+            call(&mut w, hero, SET_EVENT_CREATOR, &[e.clone(), O(0x777)]);
+            assert_eq!(call(&mut w, hero, GET_EVENT_CREATOR, &[e]), [O(hero)]);
+        }
+
+        /// The null event is not written (`JZ` at 0x0065834C) and is pushed back null: its creator reads -1, an integer -1.
+        #[test]
+        fn set_event_creator_leaves_the_null_event_null() {
+            let mut w = World::default();
+            let hero = w.hero();
+            let out = call(&mut w, hero, SET_EVENT_CREATOR, &[null(), O(hero)]);
+            assert_eq!(out, [null()]);
+            assert_eq!(
+                call(&mut w, hero, GET_EVENT_CREATOR, &[out[0].clone()]),
+                [O(OBJECT_INVALID)]
+            );
+            assert_eq!(call(&mut w, hero, GET_EVENT_INTEGER, &[out[0].clone(), I(0)]), [I(-1)]);
+        }
+
+        /// A first value that is not an event, or a second that is not an object, fails the script (-639 at 0x00658328).
+        #[test]
+        fn set_event_creator_fails_on_wrong_arguments() {
+            let mut w = World::default();
+            let hero = w.hero();
+            let e = call(&mut w, hero, EVENT_COMMAND, &[I(1)])[0].clone();
+            for (first, second) in [(I(1), O(hero)), (e, I(1))] {
+                let script = Arc::new(Script::assemble(
+                    "test",
+                    vec![
+                        Op::Const(second),
+                        Op::Const(first),
+                        Op::Action {
+                            command: SET_EVENT_CREATOR,
+                            args: 2,
+                        },
+                        Op::Retn,
+                    ],
+                ));
+                let mut machine = Machine::default();
+                machine.caller = hero;
+                assert!(machine.run(&script, &mut Functions::new(&mut w)).is_err());
+                assert!(machine.stack().len() <= 2, "no event pushed over the arguments");
+            }
         }
     }
 }
