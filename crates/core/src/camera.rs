@@ -3527,6 +3527,32 @@ mod tests {
         assert!(!place(true, &Solid(true)));
     }
 
+    /// `World::OverlapSphereNearest` (0x006493E0) takes the centre, radius and mask as its caller gives them (0x00649442-
+    /// 0x00649450): `UpdateTacticalCollision` (0x006C3180, through `IsSphereClear` 0x006C28B0) asks a 0.25 m sphere at the
+    /// orbit's place under 0x1024, once.
+    #[test]
+    fn overlap_sphere_nearest_is_asked_at_the_orbits_place() {
+        struct Spheres(std::cell::RefCell<Vec<(Vec3, f32, u32)>>);
+        impl Sweeps for Spheres {
+            fn camera_sweep(&self, _: Vec3, _: Vec3, _: f32, _: u32) -> Option<Vec3> {
+                None
+            }
+            fn ray_clear(&self, _: Vec3, _: Vec3, _: u32) -> bool {
+                true
+            }
+            fn sphere_clear(&self, at: Vec3, radius: f32, mask: u32) -> bool {
+                self.0.borrow_mut().push((at, radius, mask));
+                false
+            }
+        }
+        let scene = Spheres(std::cell::RefCell::new(Vec::new()));
+        let mut cam = tactical_zoom();
+        let raw = Vec3::new(1.0, 2.0, 20.0);
+        cam.pull_in(Some(&scene), raw, Vec3::ZERO, 1.0 / 60.0);
+        assert_eq!(*scene.0.borrow(), vec![(raw, PULL_RADIUS, PULL_MASK)]);
+        assert!(cam.zoom_blocked);
+    }
+
     /// `SetPitchLockForView` (0x0076EA90) and `UpdatePitch` (0x0076F1B0): the mouse's pitch is locked in the tactical view and
     /// free in the close view and while the band's pitch is the kept one's.
     #[test]
