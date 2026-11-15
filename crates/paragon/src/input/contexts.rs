@@ -23,7 +23,7 @@ use paragon_core::input::contexts::ContextCommand;
 use paragon_core::input::contexts::{POST_CUTSCENE_FILTER_SECONDS, apply, mode_group, training_group};
 use paragon_core::input::modes::Slot;
 use paragon_core::input::tables::Group;
-use paragon_core::mode_effects::loading_enter_retargets_camera;
+use paragon_core::mode_effects::{enter_clears_pull_in, loading_enter_retargets_camera};
 use std::sync::{Arc, Mutex};
 
 /// The movies' commands since the last frame, shared with the interface's hosts (gui.rs), which run apart.
@@ -79,20 +79,19 @@ pub fn game_mode(
         if previous.is_some_and(paragon_core::mode_effects::leave_resets_camera) {
             camera.write(crate::camera::CameraTarget::Entered);
         }
-        // `GameModeLoading::Enter` (0x006C5950): `CameraRig::SetCollisionMode(0, true)` (0x006C596D) clears the pull-in, and a load
-        // of kind 3 entered from a dialogue or a cutscene re-targets the camera at the controlled creature (0x006C59BB).
+        // The loading mode's, character creation's and the dialogue mode's enters turn the camera's collision off
+        // (`CameraRig::SetCollisionMode(0, true)` 0x006C2890, at 0x006C596D, 0x00719675 and 0x0068FEDB), which clears the pull-in.
+        if enter_clears_pull_in(mode) {
+            camera.write(crate::camera::CameraTarget::ClearPullIn);
+        }
+        // `GameModeLoading::Enter` (0x006C5950): a load of kind 3 entered from a dialogue or a cutscene re-targets the camera at
+        // the controlled creature (0x006C59BB).
         if mode == GameMode::Loading {
-            camera.write(crate::camera::CameraTarget::ClearPullIn); // CALL SetCollisionMode 0x006C2890 at 0x006C596D
             let (left, kind) = (previous.unwrap_or(GameMode::Explore), w.interface.loading_kind);
             let retarget = loading_enter_retargets_camera(left, kind); // CALL SetTarget 0x007EE840 at 0x006C59C3, CameraRig::Update 0x006C4C60 at 0x006C59F5
             if retarget {
                 camera.write(crate::camera::CameraTarget::Entered);
             }
-        }
-        // Character creation's Enter (0x00719540) turns the camera's collision off too (`CameraRig::SetCollisionMode(0, true)`, the
-        // CALL 0x006C2890 at 0x00719675), as the loading mode's does.
-        if mode == GameMode::CharGen {
-            camera.write(crate::camera::CameraTarget::ClearPullIn);
         }
         // The old mode's Leave: its group taken if still there (CharGen's takes only `GameModeCharGen`, the name at 0x00B12FF0
         // pushed at 0x007196B7 for the `Deactivate` at 0x007196E6, so a level-up's group stays until the next enter replaces it).

@@ -607,6 +607,14 @@ pub fn leave_resets_camera(mode: GameMode) -> bool {
     matches!(mode, GameMode::Movie | GameMode::Cutscene)
 }
 
+/// Whether entering the mode turns the camera's collision off with its clear flag (`CameraRig::SetCollisionMode(0, true)`
+/// 0x006C2890, which clears the pull-in, `ClearPullIn` 0x006C2350): the loading mode's enter (0x006C5950, the CALL at
+/// 0x006C596D), character creation's (0x00719540, at 0x00719675) and the dialogue mode's (`GameModeDialog::Enter` 0x0068FE40,
+/// at 0x0068FEDB, after the start line is played and whether or not it was).
+pub fn enter_clears_pull_in(mode: GameMode) -> bool {
+    matches!(mode, GameMode::Loading | GameMode::CharGen | GameMode::Dialog)
+}
+
 /// The load kind whose enter of the loading mode re-targets the camera (the mode's +0 compared with 3 at `GameModeLoading::Enter`
 /// 0x006C5991).
 const LOADING_KIND_RETARGETING: i32 = 3;
@@ -739,6 +747,22 @@ mod tests {
     #[test]
     fn count_newlines_without_a_pair_is_zero() {
         assert_eq!(count_newlines(&utf16("Dragon Age")), 0);
+    }
+
+    /// `CameraRig::SetCollisionMode(0, true)` (0x006C2890) is called by the loading mode's enter (0x006C596D), character
+    /// creation's (0x00719675) and dialogue mode's (`GameModeDialog::Enter` 0x0068FE40, at 0x0068FEDB, on both paths of
+    /// `PlayStartLine`'s answer): each clears the pull-in.
+    #[test]
+    fn game_mode_dialog_enter_clears_the_cameras_pull_in() {
+        assert!(enter_clears_pull_in(GameMode::Dialog));
+        assert!(enter_clears_pull_in(GameMode::Loading));
+        assert!(enter_clears_pull_in(GameMode::CharGen));
+    }
+
+    /// Explore's enter (0x0070E820) calls no `SetCollisionMode`: the pull-in is left as it is.
+    #[test]
+    fn explore_enter_leaves_the_pull_in() {
+        assert!(!enter_clears_pull_in(GameMode::Explore));
     }
 
     /// `GameModeLoading::Enter` (0x006C5950, 0x006C59BB): only a load of kind 3 entered from the dialogue or the cutscene re-targets

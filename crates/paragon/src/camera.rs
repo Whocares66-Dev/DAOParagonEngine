@@ -138,7 +138,8 @@ pub enum CameraTarget {
     Switched { from: Vec3 },
     /// `SnapToTarget`: the focus at the controlled creature at once, the pan zeroed (0x0076EC00).
     Snap,
-    /// `CameraRig::SetCollisionMode(0, true)` (0x006C2890) from the loading mode's enter (0x006C596D): the pull-in cleared.
+    /// `CameraRig::SetCollisionMode(0, true)` (0x006C2890) from a mode's enter (the loading mode's 0x006C596D, character
+    /// creation's, the dialogue mode's 0x0068FEDB; [`paragon_core::mode_effects::enter_clears_pull_in`]): the pull-in cleared.
     ClearPullIn,
 }
 
