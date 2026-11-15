@@ -19,8 +19,8 @@ pub const CODEX_UPDATED_EVENT: i32 = 100;
 /// The plot types table (`GdaStore::FindTable(0x6C)` at 0x006F69EF) whose rows the journal's constructor makes codex groups of.
 pub const CODEX_GROUP_TABLE: i32 = 0x6C;
 
-/// The plot types column (hash 0xEB84EE4D, `PUSH` at 0x006F6A30; its name unread) whose non-zero cell makes a row a codex
-/// group (`CMP dword ptr [ESP + 0x1c], 0x0` at 0x006F6A54).
+/// The plot types column (hash 0xEB84EE4D, `PUSH` at 0x006F6A30) whose non-zero cell makes a row a codex group (`CMP dword
+/// ptr [ESP + 0x1c], 0x0` at 0x006F6A54): the one `Plots::IsCodexType` reads by a row's ID (`PUSH` at 0x0075BCD8), IsCodex.
 pub const CODEX_GROUP_SET_COLUMN: u32 = 0xEB84_EE4D;
 
 /// The plot types column (hash 0xA4227C06, `PUSH` at 0x006F6A46; its name unread) holding a codex group's name's string id

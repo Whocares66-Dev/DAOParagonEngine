@@ -19,15 +19,13 @@
 use crate::conversation::dialogue::Talks;
 use crate::scripting::ScriptWorld;
 use crate::ui::gui::SharedTree;
-use crate::world::level::Install;
 use bevy::prelude::*;
 use paragon_core::gui_tree::{CodexGroupView, CodexView, GroupView, QuestView, Screen};
 
 /// The scene shown (`SetFullScreenGUI Journal`, every path to it): what it reads is made now, before the movie's first frame, and
 /// its show runs on it (0x00708280, the journal being the world's).
-pub(crate) fn on_show(tree: &SharedTree, world: &ScriptWorld, install: &daolib_sys::Index, talks: &Talks) {
-    let types = codex_types(install, talks);
-    let view = view_of(&world.0, talks, &types);
+pub(crate) fn on_show(tree: &SharedTree, world: &ScriptWorld, talks: &Talks) {
+    let view = view_of(&world.0, talks);
     let mut t = tree.0.lock().unwrap();
     t.journal_scene.on_show(&world.0.journal, &view.codex);
     t.journal = view;
@@ -46,26 +44,6 @@ fn quest(talks: &Talks, e: &paragon_core::JournalEntry) -> QuestView {
     }
 }
 
-/// The rows of plottypes that are codex groups (IsCodex): (row, the group's name).
-fn codex_types(install: &daolib_sys::Index, talks: &Talks) -> Vec<(i32, String)> {
-    install
-        .worksheet_rows(108)
-        .unwrap_or_default()
-        .into_iter()
-        .filter_map(|row| {
-            let number = |c: &str| install.worksheet_cell(108, row, c).ok()?.number();
-            (number("IsCodex")? != 0.0).then(|| {
-                (
-                    row,
-                    number("GUILabel")
-                        .and_then(|n| talks.string(n as u32))
-                        .unwrap_or_default(),
-                )
-            })
-        })
-        .collect()
-}
-
 /// The journal's close (0x00707CB0): the codex, quest and content id notices cleared and the selection kept.
 pub(crate) fn close(cx: &mut crate::ui::gui::Cx) {
     cx.tree.0.lock().unwrap().journal_scene.close();
@@ -75,18 +53,15 @@ pub(crate) fn close(cx: &mut crate::ui::gui::Cx) {
 pub fn journal_view(
     tree: Res<SharedTree>,
     world: Res<ScriptWorld>,
-    install: Res<Install>,
     talks: Res<Talks>,
     time: Res<Time<Real>>,
     mut next: Local<f32>,
-    mut types: Local<Option<Vec<(i32, String)>>>,
 ) {
     if !tree.0.lock().unwrap().up(Screen::Journal) || time.elapsed_secs() < *next {
         return;
     }
     *next = time.elapsed_secs() + 0.5;
-    let types = types.get_or_insert_with(|| codex_types(&install.0, &talks));
-    let view = view_of(&world.0, &talks, types);
+    let view = view_of(&world.0, &talks);
     let mut t = tree.0.lock().unwrap();
     if t.journal != view {
         t.journal = view;
@@ -94,7 +69,7 @@ pub fn journal_view(
 }
 
 /// What the screen reads of the journal, as the world has it now.
-fn view_of(w: &paragon_core::World, talks: &Talks, types: &[(i32, String)]) -> paragon_core::gui_tree::JournalView {
+fn view_of(w: &paragon_core::World, talks: &Talks) -> paragon_core::gui_tree::JournalView {
     let j = &w.journal;
     let plots_view: Vec<QuestView> = j.active.iter().map(|e| quest(talks, e)).collect();
     let completed: Vec<QuestView> = j.completed.iter().map(|e| quest(talks, e)).collect();
@@ -129,18 +104,15 @@ fn view_of(w: &paragon_core::World, talks: &Talks, types: &[(i32, String)]) -> p
             priority: -1,
         });
     }
-    // The codex as the journal keeps it (world/codex.rs), the groups' names their plottypes rows' GUILabel.
+    // The codex as the journal keeps it (world/codex.rs), each group's name the string its constructor was given
+    // (`Journal::Journal` 0x006F6A80, `CodexGroup::CodexGroup` 0x006F2D20) as the talk table has it, empty for none.
     let codex: Vec<CodexGroupView> = j
         .codex
         .groups
         .iter()
         .map(|g| CodexGroupView {
             group: g.id,
-            name: types
-                .iter()
-                .find(|(row, _)| *row == g.id)
-                .map(|(_, name)| name.clone())
-                .unwrap_or_default(),
+            name: talks.string(g.name).unwrap_or_default(),
             entries: g
                 .entries
                 .iter()

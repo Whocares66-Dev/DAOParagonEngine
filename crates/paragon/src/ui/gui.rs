@@ -4229,7 +4229,7 @@ fn screen_message(
                     }
                     // The journal's show fills its groups (0x00708280) before the movie reads them.
                     if screen == Screen::Journal {
-                        crate::ui::journal::on_show(shared, world, install, talks);
+                        crate::ui::journal::on_show(shared, world, talks);
                     }
                 }
                 None => debug!("gui: no screen {args} yet"),

@@ -8445,6 +8445,12 @@ mod tests {
     /// `Journal::Journal` (0x006F6350) stores the conversations' cap 0x19 at +0x1E8 (0x006F6577).
     #[test]
     fn journal_0x006f6350_caps_conversations_at_25() {
+        let mut journal = crate::Journal::default();
+        for i in 0..30 {
+            journal.begin_conversation();
+            journal.add_conversation_line(i, i);
+        }
+        assert_eq!(journal.conversations.len(), 25);
         assert_eq!(super::JOURNAL_CONVERSATIONS, 25);
     }
 
