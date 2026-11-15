@@ -2401,6 +2401,83 @@ mod tests {
         assert_eq!(held_by(&world, target, body, |r| r.body), old);
     }
 
+    /// A ring on which `a` claims place 4 (margin on 3) and `b` place 30 (margin on 31), both its claimants.
+    fn ring_of_two(a: u32, b: u32) -> Ring {
+        let mut ring = Ring::default();
+        ring.claim[4] = a;
+        ring.margin[3] = a;
+        ring.claim[30] = b;
+        ring.margin[31] = b;
+        ring.claimants = vec![(a, 4), (b, 30)];
+        ring
+    }
+
+    /// The loop 0x007CC074..0x007CC0A7 runs `MeleeRing::ReleaseClaim` (CALL 0x007CC096) on every ring of the container, the
+    /// last as the first: the id's claim (+0x18), margin (+0x1C) and place in the claimant list (+0x30) go from all three.
+    #[test]
+    fn melee_rings_release_claim_0x007cc060_releases_the_id_on_every_ring_of_the_container() {
+        let (target, a, b) = (1, 7, 8);
+        let mut world = World::default();
+        world.melee.by_target.insert(target, vec![ring_of_two(a, b); 3]);
+        world.melee.release(a, Some(target));
+        for (i, ring) in world.melee.by_target[&target].iter().enumerate() {
+            assert!(!ring.claim.contains(&a), "ring {i} claim");
+            assert!(!ring.margin.contains(&a), "ring {i} margin");
+            assert!(ring.claimants.iter().all(|(h, _)| *h != a), "ring {i} claimants");
+        }
+    }
+
+    /// The id pushed at 0x007CC095 is the only one released (0x007CC020 compares each claim with it): the other claimant
+    /// keeps its claim, margin and place in the list on every ring.
+    #[test]
+    fn melee_rings_release_claim_0x007cc060_leaves_another_claimant_on_every_ring() {
+        let (target, a, b) = (1, 7, 8);
+        let mut world = World::default();
+        world.melee.by_target.insert(target, vec![ring_of_two(a, b); 3]);
+        world.melee.release(a, Some(target));
+        for (i, ring) in world.melee.by_target[&target].iter().enumerate() {
+            assert_eq!(ring.claim[30], b, "ring {i}");
+            assert_eq!(ring.margin[31], b, "ring {i}");
+            assert_eq!(ring.claimants, [(b, 30)], "ring {i}");
+        }
+    }
+
+    /// The rings walked are the container's own (this, EDI at 0x007CC062: one target's +0xB44): the id's places on another
+    /// target's rings stay, claim, margin and claimant.
+    #[test]
+    fn melee_rings_release_claim_0x007cc060_leaves_the_ids_places_on_another_targets_rings() {
+        let (target, other, a, b) = (1, 2, 7, 8);
+        let mut world = World::default();
+        world.melee.by_target.insert(target, vec![ring_of_two(a, b)]);
+        world.melee.by_target.insert(other, vec![ring_of_two(a, b)]);
+        world.melee.release(a, Some(target));
+        assert!(held_by(&world, target, a, |r| r.claim).is_empty());
+        assert_eq!(held_by(&world, other, a, |r| r.claim), [4]);
+        assert_eq!(held_by(&world, other, a, |r| r.margin), [3]);
+        assert_eq!(world.melee.by_target[&other][0].claimants, [(a, 4), (b, 30)]);
+    }
+
+    /// A container with no ring (size 0 at 0x007CC066, JBE 0x007CC06D) is left as it is, and an id that holds nothing on
+    /// the rings changes none of them; a target with no container in Paragon gets none made.
+    #[test]
+    fn melee_rings_release_claim_0x007cc060_with_no_ring_or_nothing_held_changes_nothing() {
+        let (bare, target, absent, a, b, stranger) = (1, 2, 3, 7, 8, 9);
+        let mut world = World::default();
+        world.melee.by_target.insert(bare, Vec::new());
+        world.melee.by_target.insert(target, vec![ring_of_two(a, b); 2]);
+        world.melee.release(stranger, Some(bare));
+        world.melee.release(stranger, Some(target));
+        world.melee.release(stranger, Some(absent));
+        assert!(world.melee.by_target[&bare].is_empty());
+        assert!(!world.melee.by_target.contains_key(&absent));
+        let was = ring_of_two(a, b);
+        for (i, ring) in world.melee.by_target[&target].iter().enumerate() {
+            assert_eq!(ring.claim, was.claim, "ring {i}");
+            assert_eq!(ring.margin, was.margin, "ring {i}");
+            assert_eq!(ring.claimants, was.claimants, "ring {i}");
+        }
+    }
+
     /// Appearance row 9 with `MeleeRingUpdateAlways` set on ring 0, every other column missing.
     struct AlwaysTables;
 
