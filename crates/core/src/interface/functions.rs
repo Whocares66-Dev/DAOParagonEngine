@@ -4618,6 +4618,44 @@ mod tests {
         }
     }
 
+    /// GetGamePlotAssist (0x00666B10): the dword at ClientOptions +0xA8 (SmartData::Attribute::Get at 0x00666B1C) pushed
+    /// as it is (StackPushInteger at 0x00666B28): no clamp, no mapping.
+    #[test]
+    fn get_game_plot_assist_0x00666b10_pushes_the_option_as_it_is() {
+        use crate::vm::commands::GET_GAME_PLOT_ASSIST;
+        for level in [0, 1, 2, 7, -3] {
+            let mut w = crate::World::default();
+            w.interface.plot_assist = level;
+            let (result, stack) = run_no_arguments_in(&mut w, GET_GAME_PLOT_ASSIST, &[]);
+            assert!(result.is_ok());
+            assert_eq!(stack, [I(level)], "level {level}");
+        }
+    }
+
+    /// GetGamePlotAssist (0x00666B10) pops nothing: the cells beneath stay, one cell is added, and the script goes on (0
+    /// returned once the push succeeds, 0x00666B2D..0x00666B36).
+    #[test]
+    fn get_game_plot_assist_0x00666b10_pops_nothing_and_succeeds() {
+        use crate::vm::commands::GET_GAME_PLOT_ASSIST;
+        let mut w = crate::World::default();
+        w.interface.plot_assist = 2;
+        let cells = [I(7), Value::String("s".into())];
+        let (result, stack) = run_no_arguments_in(&mut w, GET_GAME_PLOT_ASSIST, &cells);
+        assert!(result.is_ok());
+        assert_eq!(stack, [I(7), Value::String("s".into()), I(2)]);
+    }
+
+    /// The option is read afresh at each call (0x00666B1C): a change between two calls shows in the second.
+    #[test]
+    fn get_game_plot_assist_0x00666b10_follows_the_option() {
+        use crate::vm::commands::GET_GAME_PLOT_ASSIST;
+        let mut w = crate::World::default();
+        w.interface.plot_assist = 0;
+        assert_eq!(run_no_arguments_in(&mut w, GET_GAME_PLOT_ASSIST, &[]).1, [I(0)]);
+        w.interface.plot_assist = 2;
+        assert_eq!(run_no_arguments_in(&mut w, GET_GAME_PLOT_ASSIST, &[]).1, [I(2)]);
+    }
+
     /// SetLocName run as a script runs it: whether the command succeeded, and the stack it left.
     fn set_loc_name_run(w: &mut crate::World, args: &[Value]) -> (bool, Vec<Value>) {
         use crate::script_commands::SET_LOC_NAME;
