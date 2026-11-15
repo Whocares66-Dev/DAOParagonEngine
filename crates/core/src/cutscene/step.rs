@@ -809,6 +809,10 @@ pub fn update_action(ctx: &Ctx, a: usize, n: usize, t: f32, state: &mut ActorSta
             if super::link_attached(x.start, x.stop, t - x.start) {
                 // The actor's place and turn as `GetStageLocalPosition` (0x007CF640) and `GetStageLocalOrientation`
                 // (0x007CF6F0) read them off its model: where it stands.
+                // Left: the engine reads the model itself (`GetPosition` 0x007CDD30, `GetOrientation` 0x007CDEA0), which
+                // the link's dependency has moved onto the node since the last update (0x00568DB0). A place or turn no
+                // track sets again before this update is then read off the node, not from where the actor stood; that
+                // needs the model's drawn pose a frame on, which the step does not hold.
                 let offset = x.link_use_offset.then(|| {
                     let (world, world_turn) = standing(ctx, a, state);
                     let local = super::get_stage_local_position(world, s, q);
@@ -1170,6 +1174,28 @@ mod tests {
             .offset
             .unwrap();
         assert!(near(p, bound.0), "{p:?}");
+        assert!(same_turn(o, quarter), "{o:?}");
+    }
+
+    /// 0x007D3E2C: a place a track set this update is the one read, over where a bound creature stood; its turn, which no
+    /// track set, is still the bound one.
+    #[test]
+    fn action_link_to_actor_update_0x007d3cf0_a_tracks_place_is_read_over_the_bound_one() {
+        let quarter = Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
+        let actors = [actor(
+            7,
+            vec![
+                action(ActionKind::MoveSpline, 10, 0.0, 2.0),
+                link_action(true, 0.0, 2.0),
+            ],
+        )];
+        let bound = (Vec3::new(4.0, 5.0, 6.0), quarter);
+        let (p, o) = run_on(&actors, 1.0, (Vec3::ZERO, Quat::IDENTITY), Some(bound))
+            .link
+            .unwrap()
+            .offset
+            .unwrap();
+        assert!(near(p, Vec3::new(2.0, 2.0, 2.0)), "{p:?}");
         assert!(same_turn(o, quarter), "{o:?}");
     }
 

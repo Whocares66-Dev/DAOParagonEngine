@@ -843,6 +843,62 @@ mod tests {
         }
     }
 
+    /// `ActionLinkToActor::Update` (0x007D3CF0): without IsTargetCrust the node is the target's node named by the row's
+    /// `AttachNode` (0x007D3D83..0x007D3DAA, found by name at 0x007D3DFE), not a crust hook of the same id.
+    #[test]
+    fn action_link_to_actor_update_0x007d3cf0_a_row_names_the_node() {
+        let (target, hooked, bone) = (1u32, 2u32, 3u32);
+        assert_eq!(
+            link_node(
+                &link_of(NODE_ID, false),
+                target,
+                [hooked, bone],
+                |e| (e == hooked).then_some(NODE_ID),
+                |e, n: &str| e == bone && n == "Prop01",
+                |row| if row == NODE_ID { "Prop01".into() } else { String::new() }
+            ),
+            Some(bone)
+        );
+    }
+
+    /// `ActionLinkToActor::Update` (0x007D3CF0): with IsTargetCrust the node is the target's crust hook of the id
+    /// (`CrustHookMap::FindSlot`, 0x007D3D35..0x007D3D7C), and no table row is read.
+    #[test]
+    fn action_link_to_actor_update_0x007d3cf0_a_crust_link_takes_the_hook_of_its_id() {
+        let (target, other, hooked) = (1u32, 2u32, 3u32);
+        assert_eq!(
+            link_node(
+                &link_of(NODE_ID, true),
+                target,
+                [other, hooked],
+                |e| Some(if e == hooked { NODE_ID } else { NODE_ID + 1 }),
+                |_, _: &str| true,
+                |_| panic!("a crust link reads no row")
+            ),
+            Some(hooked)
+        );
+    }
+
+    /// `ActionLinkToActor::Update` (0x007D3CF0): a target with no node of the name or the hook gives no node, and nothing is
+    /// attached or detached (0x007D3E0E).
+    #[test]
+    fn action_link_to_actor_update_0x007d3cf0_a_target_without_the_node_gives_none() {
+        let (target, bone) = (1u32, 2u32);
+        for crust in [false, true] {
+            assert_eq!(
+                link_node(
+                    &link_of(NODE_ID, crust),
+                    target,
+                    [bone],
+                    |_| None,
+                    |_, _: &str| false,
+                    |_| "Prop01".into()
+                ),
+                None
+            );
+        }
+    }
+
     /// `Object::AttachToObjectNode` (0x0054D860): the dependency on the same node of the same target is kept (0x0054D950), and
     /// the model's emitters keep their motion frames (0x0054DA2C skips `UpdateMotionFrames`).
     #[test]
