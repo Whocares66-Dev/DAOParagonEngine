@@ -4415,14 +4415,54 @@ mod tests {
         call(&mut w, hero, SET_CREATURE_GENDER, &[O(p), I(2)]);
         assert_eq!(w.get(p).unwrap().state.get("gender"), None);
         assert!(!w.unstuck.contains(&p));
+        // No object found (JZ at 0x0065A4E8): nothing either.
+        call(
+            &mut w,
+            hero,
+            SET_CREATURE_GENDER,
+            &[O(crate::vm::value::OBJECT_INVALID), I(2)],
+        );
+        assert!(w.unstuck.is_empty());
+        assert_eq!(w.party_state.talk_female, None);
+    }
+
+    /// `SetCreatureGender` (0x0065A470): the object is popped first (0x0065A4A0), the integer second (0x0065A4CD), and
+    /// nothing is pushed (the return at 0x0065A573).
+    #[test]
+    fn set_creature_gender_0x0065a470_pops_the_object_then_the_integer_and_pushes_nothing() {
+        use crate::test_support::{call, creature, world};
+        use crate::vm::commands::SET_CREATURE_GENDER;
+        use crate::vm::value::Value::{Int as I, Object as O};
+        let (mut w, area) = world();
+        let hero = w.hero();
+        let c = creature(&mut w, area, 0, Vec3::new(2.0, 0.0, 0.0));
+        assert!(call(&mut w, hero, SET_CREATURE_GENDER, &[O(c), I(2)]).is_empty());
+        assert_eq!(w.get(c).unwrap().state.get("gender"), Some(&2));
     }
 
     /// `SetCreatureGender` (0x0065A470): a new gender rebuilds through `SetAppearance` (0x006C1400 at 0x0065A562) as a
-    /// changed appearance (the stuck projectiles go, 0x006C15AA); a number out of range for a gender-1 creature differs as
-    /// given (0x0065A50B) and is rebuilt, but the copy's gender is 1 again, so the rebuild is unchanged (0x006C147F): the LOD
-    /// class is filed and no projectile let go.
+    /// changed appearance (the gender compare at 0x006C1472): the LOD class is filed (0x006C1551) and the stuck projectiles
+    /// go (0x006C15AA).
     #[test]
-    fn set_creature_gender_0x0065a470_rebuilds_changed_only_for_another_clamped_gender() {
+    fn set_creature_gender_0x0065a470_another_gender_rebuilds_changed() {
+        use crate::test_support::{call, creature, world};
+        use crate::vm::commands::SET_CREATURE_GENDER;
+        use crate::vm::value::Value::{Int as I, Object as O};
+        let (mut w, area) = world();
+        let hero = w.hero();
+        let c = creature(&mut w, area, 0, Vec3::new(2.0, 0.0, 0.0));
+        w.get_mut(c).unwrap().state.insert("gender", 1);
+        w.get_mut(c).unwrap().lod_class = crate::world::LOD_CLASS_PARTY;
+        call(&mut w, hero, SET_CREATURE_GENDER, &[O(c), I(2)]);
+        assert_eq!(w.get(c).unwrap().lod_class, crate::world::LOD_CLASS_LEFT, "rebuilt");
+        assert!(w.unstuck.contains(&c), "a new gender is a change");
+    }
+
+    /// `SetCreatureGender` (0x0065A470): a number out of range for a gender-1 creature differs as given (0x0065A50B) and is
+    /// rebuilt, but the copy's gender is 1 again, so the rebuild is unchanged (JZ at 0x006C147D): the LOD class is filed and no
+    /// projectile let go.
+    #[test]
+    fn set_creature_gender_0x0065a470_a_number_clamped_to_the_held_gender_rebuilds_unchanged() {
         use crate::test_support::{call, creature, world};
         use crate::vm::commands::SET_CREATURE_GENDER;
         use crate::vm::value::Value::{Int as I, Object as O};
@@ -4434,8 +4474,7 @@ mod tests {
         call(&mut w, hero, SET_CREATURE_GENDER, &[O(c), I(9)]);
         assert_eq!(w.get(c).unwrap().lod_class, crate::world::LOD_CLASS_LEFT, "rebuilt");
         assert!(!w.unstuck.contains(&c), "unchanged: the copy's gender is 1");
-        call(&mut w, hero, SET_CREATURE_GENDER, &[O(c), I(2)]);
-        assert!(w.unstuck.contains(&c), "a new gender is a change");
+        assert_eq!(w.get(c).unwrap().state.get("gender"), Some(&1));
     }
 
     /// `CCCreature::SetGender` (0x006A68C0, CALL at 0x0065A56E): the party's leader's new gender orders the talk tables,
