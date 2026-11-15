@@ -843,6 +843,64 @@ mod tests {
         assert_eq!(w.plot_actions.get_plot_action_count(2), 6);
     }
 
+    /// 0x006FD094: an action of the list answers its +0x7C as stored, any int.
+    #[test]
+    fn get_plot_action_count_0x006fd080_answers_the_stored_count() {
+        for count in [4, 0, -5, i32::MAX, i32::MIN] {
+            let (mut w, _, _) = army();
+            w.plot_actions.set_plot_action_count(1, count);
+            assert_eq!(w.plot_actions.get_plot_action_count(1), count, "{count}");
+        }
+    }
+
+    /// An action of the list no script gave a count answers the constructor's (0x006FCBD0) +0x7C.
+    #[test]
+    fn get_plot_action_count_0x006fd080_an_unset_action_answers_the_default() {
+        let (w, _, _) = army();
+        for id in [1, 2, 3] {
+            assert_eq!(
+                w.plot_actions.get_plot_action_count(id),
+                ARMY_INFO_DEFAULT_COUNT,
+                "{id}"
+            );
+        }
+    }
+
+    /// 0x006FD08F: `FindArmyInfoById` null returns the 0 of 0x006FD086, not the default -1, a count kept for the id or not.
+    #[test]
+    fn get_plot_action_count_0x006fd080_an_id_the_list_lacks_answers_0() {
+        let (mut w, _, _) = army();
+        assert_eq!(w.plot_actions.get_plot_action_count(9), 0);
+        assert_eq!(w.plot_actions.get_plot_action_count(0), 0);
+        w.plot_actions.counts.insert(9, 4);
+        assert_eq!(w.plot_actions.get_plot_action_count(9), 0);
+    }
+
+    /// A count a save gave (`ArmyInfo::ReadFromSave` 0x006FD0B0 into +0x7C) is answered.
+    #[test]
+    fn get_plot_action_count_0x006fd080_answers_a_saved_count() {
+        let (mut w, _, _) = army();
+        w.plot_actions.army_control_read_from_save(&[[2, 1, 7, 0]], true, 1);
+        assert_eq!(w.plot_actions.get_plot_action_count(2), 7);
+    }
+
+    /// The read changes nothing.
+    #[test]
+    fn get_plot_action_count_0x006fd080_only_reads() {
+        let (mut w, _, _) = army();
+        w.plot_actions.set_plot_action_count(1, 3);
+        let before = w.plot_actions.clone();
+        for id in [1, 2, 9] {
+            w.plot_actions.get_plot_action_count(id);
+        }
+        let a = &w.plot_actions;
+        assert_eq!(a.counts, before.counts);
+        assert_eq!(a.states, before.states);
+        assert_eq!(a.updated, before.updated);
+        assert_eq!(a.shown, before.shown);
+        assert_eq!(a.set, before.set);
+    }
+
     /// `GETPLOTACTIONCOUNT` (0x00665AB0) run over `w` with `pushed` on the stack, the last pushed on top, and `data` the
     /// host's tables: whether the call succeeded and the stack after.
     fn run_get_plot_action_count(
