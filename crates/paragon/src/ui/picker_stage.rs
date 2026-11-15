@@ -977,7 +977,7 @@ fn camera(
         stage.placed = true;
         // `SetStageCamera` (0x007672C0, core's `set_stage_camera`): the view's aspect is the window's.
         let aspect = window.single().ok().map(|w| w.width() / w.height().max(1.0));
-        paragon_core::panels::party::set_stage_camera(rig, Some((p.core(), f.core())), aspect);
+        paragon_core::panels::party::set_stage_camera(rig, (p.core(), f.core()), aspect);
     }
     // `CameraRig::Update`'s blends: a pan under way.
     rig.update_blends(time.delta_secs());
