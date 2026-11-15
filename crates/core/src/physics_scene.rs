@@ -14,9 +14,8 @@ pub const SEGMENT_MIN_SQUARED: f32 = 1e-6;
 pub fn raycast_all_segment_casts(from: [f32; 3], to: [f32; 3]) -> bool {
     let [x, y, z]: [f64; 3] = std::array::from_fn(|i| f64::from(to[i] - from[i]));
     let squared = (z * z + x * x + y * y) as f32;
-    #[allow(clippy::neg_cmp_op_on_partial_ord)] // the exe's compare sends a NaN on to the cast
-    let casts = !(squared <= SEGMENT_MIN_SQUARED);
-    casts
+    // The exe's compare sends a NaN on to the cast.
+    squared > SEGMENT_MIN_SQUARED || squared.is_nan()
 }
 
 #[cfg(test)]
