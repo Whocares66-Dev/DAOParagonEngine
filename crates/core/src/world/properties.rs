@@ -1021,8 +1021,10 @@ pub fn regenerate_one(f: &mut Functions<'_>, id: u32, seconds: f32) {
     let old_mana = get(&rows, o, crate::combat::MANA_STAMINA, CURRENT);
     while o.creature.regenerate_ms > every {
         o.creature.regenerate_ms -= every;
-        // Each step asks the health (property 7) first: a creature at 0 or below counts its time and gains nothing.
-        if get(&rows, o, crate::combat::HEALTH, CURRENT) <= 0.0 {
+        // Each step asks the health (property 7) first: a creature at 0 or below counts its time and gains nothing. Only a
+        // current strictly above 0 steps (`FLDZ; FCOMP; TEST AH, 0x5; JP` at 0x0071B1D2-0x0071B1DD): a NaN compares
+        // unordered, sets C0 and C2 both, and is skipped as 0 is.
+        if get(&rows, o, crate::combat::HEALTH, CURRENT).partial_cmp(&0.0) != Some(std::cmp::Ordering::Greater) {
             continue;
         }
         for (p, r) in rows.iter().filter(|(_, r)| r.kind == Kind::Depletable) {
@@ -3278,6 +3280,249 @@ mod tests {
         let (mut w, c) = regenerating(-5.0, 20.0);
         step(&mut w, c);
         assert_eq!(depleted(&mut w, c), 0);
+    }
+
+    /// Fixture: the attributes health (7) regenerates by, out of combat and in it.
+    const HEALTH_REGEN: i32 = 14;
+    const HEALTH_REGEN_COMBAT: i32 = 28;
+    /// Fixture: the attributes mana or stamina (8) regenerates by, out of combat and in it.
+    const MANA_REGEN: i32 = 15;
+    const MANA_REGEN_COMBAT: i32 = 29;
+
+    /// Fixture: properties.gda as `UpdateRegeneration` reads it: health and mana or stamina depletable from 0 to their
+    /// base, each regenerating by its own attributes.
+    fn update_regeneration_rows() -> Rows {
+        let attribute = Row {
+            kind: Kind::Attribute,
+            min: -100.0,
+            max: 1000.0,
+            link: 0,
+            regen: 0,
+            regen_combat: 0,
+        };
+        let depletable = |regen, regen_combat| Row {
+            kind: Kind::Depletable,
+            min: 0.0,
+            max: 1000.0,
+            link: 0,
+            regen,
+            regen_combat,
+        };
+        let mut rows: Rows = [HEALTH_REGEN, HEALTH_REGEN_COMBAT, MANA_REGEN, MANA_REGEN_COMBAT]
+            .into_iter()
+            .map(|id| (id, attribute))
+            .collect();
+        rows.insert(crate::combat::HEALTH, depletable(HEALTH_REGEN, HEALTH_REGEN_COMBAT));
+        rows.insert(MANA_STAMINA, depletable(MANA_REGEN, MANA_REGEN_COMBAT));
+        rows
+    }
+
+    /// A creature over `rows` with health and mana or stamina of 100 at `health` and `mana`, each attribute in `rates` its
+    /// base.
+    fn update_regeneration_creature(rows: &Rows, health: f32, mana: f32, rates: &[(i32, f32)]) -> (World, u32) {
+        let mut w = World {
+            property_rows: Some(Arc::new(rows.clone())),
+            ..Default::default()
+        };
+        let c = creature(&mut w);
+        let o = w.get_mut(c).unwrap();
+        for (p, current) in [(crate::combat::HEALTH, health), (MANA_STAMINA, mana)] {
+            set(rows, o, p, BASE, 100.0);
+            set(rows, o, p, CURRENT, current);
+        }
+        for &(p, rate) in rates {
+            set(rows, o, p, BASE, rate);
+        }
+        (w, c)
+    }
+
+    /// One update of the creature given `seconds`.
+    fn update_regeneration(w: &mut World, c: u32, seconds: f32) {
+        regenerate_one(&mut Functions::new(w), c, seconds);
+    }
+
+    fn health(w: &World, c: u32) -> f32 {
+        property_current(w, c, crate::combat::HEALTH)
+    }
+
+    fn mana(w: &World, c: u32) -> f32 {
+        property_current(w, c, MANA_STAMINA)
+    }
+
+    fn accumulated(w: &World, c: u32) -> f32 {
+        w.get(c).unwrap().creature.regenerate_ms
+    }
+
+    fn death_effects(w: &World, c: u32) -> usize {
+        w.get(c)
+            .unwrap()
+            .effects
+            .iter()
+            .filter(|e| e.duration_type == crate::effects::DURATION_DEATH)
+            .count()
+    }
+
+    /// 0x0071B0EB `ADD [EDI+0x58], EAX`: each update's milliseconds are added to the accumulator, and what a step leaves is
+    /// kept for the next update.
+    #[test]
+    fn update_regeneration_0x0071b0e0_accumulates_the_updates_milliseconds() {
+        let rows = update_regeneration_rows();
+        let (mut w, c) = update_regeneration_creature(&rows, 10.0, 50.0, &[(HEALTH_REGEN, 1.0)]);
+        update_regeneration(&mut w, c, 2.0);
+        assert_eq!(accumulated(&w, c), 2000.0);
+        assert_eq!(health(&w, c), 10.0);
+        update_regeneration(&mut w, c, 1.5);
+        assert_eq!(health(&w, c), 11.0, "3500 ms over two updates make a step");
+        assert_eq!(accumulated(&w, c), 500.0);
+        update_regeneration(&mut w, c, 2.75);
+        assert_eq!(health(&w, c), 12.0, "the 500 left over count towards the next step");
+        assert_eq!(accumulated(&w, c), 250.0);
+    }
+
+    /// The period is 3000 ms out of combat and 2000 ms in it (EBP 0xBB8 at 0x0071B101, 0x7D0 at 0x0071B0F5), in combat
+    /// being a combat state of 1.
+    #[test]
+    fn update_regeneration_0x0071b0e0_steps_each_3000_ms_out_of_combat_and_2000_in_it() {
+        let rows = update_regeneration_rows();
+        let rates = [(HEALTH_REGEN, 1.0), (HEALTH_REGEN_COMBAT, 1.0)];
+        let (mut w, c) = update_regeneration_creature(&rows, 10.0, 50.0, &rates);
+        update_regeneration(&mut w, c, 2.5);
+        assert_eq!(health(&w, c), 10.0, "2500 ms is not a step out of combat");
+        update_regeneration(&mut w, c, 1.0);
+        assert_eq!(health(&w, c), 11.0);
+        assert_eq!(accumulated(&w, c), 500.0);
+
+        let (mut w, c) = update_regeneration_creature(&rows, 10.0, 50.0, &rates);
+        w.get_mut(c).unwrap().state.insert("combat_state", 1);
+        update_regeneration(&mut w, c, 2.5);
+        assert_eq!(health(&w, c), 11.0, "2500 ms is a step in combat");
+        assert_eq!(accumulated(&w, c), 500.0);
+    }
+
+    /// 0x0071B17D `JLE` and 0x0071B1EE `JG`: a step runs only while the accumulator is strictly past the period; exactly
+    /// one period is not a step.
+    #[test]
+    fn update_regeneration_0x0071b0e0_steps_only_strictly_past_the_period() {
+        let rows = update_regeneration_rows();
+        let rates = [(HEALTH_REGEN, 1.0), (HEALTH_REGEN_COMBAT, 1.0)];
+        let (mut w, c) = update_regeneration_creature(&rows, 10.0, 50.0, &rates);
+        update_regeneration(&mut w, c, 3.0);
+        assert_eq!(health(&w, c), 10.0);
+        assert_eq!(accumulated(&w, c), 3000.0);
+        update_regeneration(&mut w, c, 0.25);
+        assert_eq!(health(&w, c), 11.0);
+        assert_eq!(accumulated(&w, c), 250.0);
+
+        let (mut w, c) = update_regeneration_creature(&rows, 10.0, 50.0, &rates);
+        w.get_mut(c).unwrap().state.insert("combat_state", 1);
+        update_regeneration(&mut w, c, 2.0);
+        assert_eq!(health(&w, c), 10.0, "exactly 2000 ms in combat is not a step");
+        assert_eq!(accumulated(&w, c), 2000.0);
+    }
+
+    /// 0x0071B186 `SUB [EDI+0x58], EBP`, back to 0x0071B186 by 0x0071B1F1: an update of several periods makes as many
+    /// steps, the rest kept.
+    #[test]
+    fn update_regeneration_0x0071b0e0_makes_a_step_for_each_whole_period() {
+        let rows = update_regeneration_rows();
+        let (mut w, c) = update_regeneration_creature(&rows, 10.0, 50.0, &[(HEALTH_REGEN, 1.0)]);
+        update_regeneration(&mut w, c, 9.5);
+        assert_eq!(health(&w, c), 13.0);
+        assert_eq!(accumulated(&w, c), 500.0);
+    }
+
+    /// 0x0071B1D2-0x0071B1DD (`FLDZ; FCOMP; TEST AH, 0x5; JP`): only a health current strictly above 0 lets a step
+    /// regenerate; at 0 or NaN the step's period is still taken off and nothing regenerates.
+    #[test]
+    fn update_regeneration_0x0071b0e0_regenerates_nothing_while_health_is_not_above_zero() {
+        let rows = update_regeneration_rows();
+        let rates = [(HEALTH_REGEN, 1.0), (MANA_REGEN, 1.0)];
+        let (mut w, c) = update_regeneration_creature(&rows, 0.0, 50.0, &rates);
+        update_regeneration(&mut w, c, 6.5);
+        assert_eq!(health(&w, c), 0.0);
+        assert_eq!(mana(&w, c), 50.0);
+        assert_eq!(accumulated(&w, c), 500.0, "the two steps' periods are taken off");
+
+        let (mut w, c) = update_regeneration_creature(&rows, 10.0, 50.0, &rates);
+        w.get_mut(c)
+            .unwrap()
+            .properties
+            .insert((crate::combat::HEALTH, CURRENT), f32::NAN);
+        update_regeneration(&mut w, c, 3.5);
+        assert_eq!(mana(&w, c), 50.0, "a NaN health compares unordered and skips the step");
+        assert_eq!(accumulated(&w, c), 500.0);
+    }
+
+    /// 0x0071B18C-0x0071B1A4: a creature with no health property (7) never regenerates, and its periods still pass.
+    #[test]
+    fn update_regeneration_0x0071b0e0_without_health_regenerates_nothing() {
+        let mut rows = update_regeneration_rows();
+        rows.remove(&crate::combat::HEALTH);
+        let (mut w, c) = update_regeneration_creature(&rows, 10.0, 50.0, &[(MANA_REGEN, 1.0)]);
+        update_regeneration(&mut w, c, 3.5);
+        assert_eq!(mana(&w, c), 50.0);
+        assert_eq!(accumulated(&w, c), 500.0);
+    }
+
+    /// The health is asked again at each step (0x0071B189, inside the loop): a negative regeneration that takes it to 0
+    /// stops the steps after, the mana or stamina included.
+    #[test]
+    fn update_regeneration_0x0071b0e0_asks_the_health_at_each_step() {
+        let rows = update_regeneration_rows();
+        let rates = [(HEALTH_REGEN, -6.0), (MANA_REGEN, 1.0)];
+        let (mut w, c) = update_regeneration_creature(&rows, 10.0, 50.0, &rates);
+        update_regeneration(&mut w, c, 9.5);
+        assert_eq!(health(&w, c), 0.0, "10, 4, then 0 at its floor");
+        assert_eq!(
+            mana(&w, c),
+            52.0,
+            "the third step finds health at 0 and regenerates nothing"
+        );
+        assert_eq!(accumulated(&w, c), 500.0);
+    }
+
+    /// RegenerateAll's argument (EBX, 0x0071B0FA / 0x0071B106, pushed at 0x0071B1DF): in combat each depletable steps by its
+    /// CombatEffect, out of it by its NonCombatEffect.
+    #[test]
+    fn update_regeneration_0x0071b0e0_regenerates_by_the_combat_or_non_combat_effect() {
+        let rows = update_regeneration_rows();
+        let rates = [
+            (HEALTH_REGEN, 1.0),
+            (HEALTH_REGEN_COMBAT, 5.0),
+            (MANA_REGEN, 2.0),
+            (MANA_REGEN_COMBAT, 7.0),
+        ];
+        let (mut w, c) = update_regeneration_creature(&rows, 10.0, 50.0, &rates);
+        update_regeneration(&mut w, c, 3.5);
+        assert_eq!((health(&w, c), mana(&w, c)), (11.0, 52.0));
+        w.get_mut(c).unwrap().state.insert("combat_state", 1);
+        update_regeneration(&mut w, c, 2.0);
+        assert_eq!((health(&w, c), mana(&w, c)), (16.0, 59.0));
+    }
+
+    /// 0x0071B201 `NotifyPropertyChanged(7, old, 1)` with the health from before the steps: a negative regeneration that
+    /// takes it from above 0 to 0 kills the creature (`OnHealthChanged` 0x006BC4B0, its death effect by the flag); an
+    /// update with no step changes nothing.
+    #[test]
+    fn update_regeneration_0x0071b0e0_notifies_the_health_after_its_steps() {
+        let rows = update_regeneration_rows();
+        let (mut w, c) = update_regeneration_creature(&rows, 4.0, 50.0, &[(HEALTH_REGEN, -5.0)]);
+        update_regeneration(&mut w, c, 3.0);
+        assert_eq!(death_effects(&w, c), 0);
+        update_regeneration(&mut w, c, 0.5);
+        assert_eq!(health(&w, c), 0.0);
+        assert_eq!(death_effects(&w, c), 1);
+    }
+
+    /// FLDZ at 0x0071B143: a creature with no health property tells the health handler an old value of 0, so with its
+    /// health still reading 0 nothing changes and no death effect is applied.
+    #[test]
+    fn update_regeneration_0x0071b0e0_counts_a_missing_health_as_zero() {
+        let mut rows = update_regeneration_rows();
+        rows.remove(&crate::combat::HEALTH);
+        let (mut w, c) = update_regeneration_creature(&rows, 10.0, 50.0, &[]);
+        update_regeneration(&mut w, c, 3.5);
+        assert_eq!(death_effects(&w, c), 0);
     }
 
     /// `CreaturePropertyDepletable::WriteToSave` (0x0079CA80): a depletable's current is written with no test (`PUSH 0x3fae` at
