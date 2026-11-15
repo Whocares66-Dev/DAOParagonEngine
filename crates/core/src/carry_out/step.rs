@@ -1488,8 +1488,8 @@ fn begin_move_to_object<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N
     );
     let away = command.floats.get(4).copied().unwrap_or(0.0);
     // ApproachTargetValid (0x007A59C0, the -7 exit of 0x007AA28B): a dead target, unless flag 13 allows it, or the creature
-    // itself with no away distance, is a target gone. (Tested at the start only; the engine tests it on every update of the
-    // approach.)
+    // itself with no away distance, is a target gone. Tested here at the start, and on every later run of the approach by
+    // [`follow`], as the engine does.
     let world = &*cx.f.world;
     if approach::target_gone(
         world.is_dead(target_id),
