@@ -344,6 +344,21 @@ class Rules(unittest.TestCase):
         self.assertEqual(calls, ["lint", "rules", "clippy", "tests"])
         self.assertIn("a lint flag", why)
 
+    def test_a_batch_that_touches_the_app_has_the_app_linted(self):
+        linted = []
+
+        def cargo(*args, cwd=None, env=None):
+            if args[0] == "clippy":
+                linted.append(args[args.index("-p") + 1])
+            return 0, ""
+
+        diff = "diff --git a/crates/paragon/src/creature/gore.rs b/crates/paragon/src/creature/gore.rs\n+a\n"
+        with tempfile.TemporaryDirectory() as d, mock.patch.multiple(
+                port, cargo=cargo, sh=lambda *a, cwd=None: (0, "" if "lint.py" in " ".join(a) or "rules.py" in " ".join(a) else diff),
+                run_tests=lambda wt, env, tests: []):
+            port.batch_check(d, {}, os.path.join(d, "log"), [], "base")
+        self.assertEqual(linted, ["paragon-core", "paragon"])
+
     def test_the_files_of_a_diff(self):
         self.assertEqual(port.files_of("diff --git a/crates/core/src/x.rs b/crates/core/src/x.rs\n+a\n"), ["crates/core/src/x.rs"])
 

@@ -552,6 +552,7 @@ def owners(wt, done, why):
 # after a change to the crate: run in every check from 00:05 to 01:42 on 2026-11-13, they took a batch's last checks
 # from about 3.6 minutes to 6 and more and the run from about 65 functions an hour to 45, so they stay the train's
 # until that folder is one binary. The bindings' suite reads the install and stays the batch's own tests.
+APP = "crates/paragon/"  # the app's folder: a batch that touches it has the app linted at its check
 CHECKED = {"crates/core/": ("paragon-core", ("--lib",), True),
            "crates/daolib-sys/": ("daolib-sys", ("--lib", "--tests"), False)}
 
@@ -614,6 +615,11 @@ def batch_check(wt, env, log, tests, since):
     batch began. None, or what fails: all of it answered together, so one round shows the agents everything."""
     touched = files_of(sh("git", "diff", since, "HEAD", cwd=wt)[1])
     packages = [p for folder, (p, _, _) in CHECKED.items() if p == "paragon-core" or any(f.startswith(folder) for f in touched)]
+    # The app is linted too where the batch touched it, as the train lints it: an app warning met first at the train cost
+    # a failed train, a bisect and the batch (two on 2026-11-14, a test module's order in creature/gore.rs one). Its
+    # tests stay the train's.
+    if any(f.startswith(APP) for f in touched):
+        packages.append("paragon")
     diff = sh("git", "diff", since, "HEAD", cwd=wt)[1]
     with open(log + ".diff", "w", encoding="utf-8") as f:
         f.write(diff)
