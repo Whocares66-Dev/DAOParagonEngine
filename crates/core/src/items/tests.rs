@@ -1804,6 +1804,54 @@ fn restore_follower_inventory_0x00639290_does_nothing_without_a_creature_and_a_p
     assert!(w.party_state.stored_items.contains_key(&worn));
 }
 
+/// The follower is popped first (to GetCreatureById at 0x00665EAF), the chest second (to GetPlaceableById at 0x00665EC1):
+/// the two given the other way round restore nothing.
+#[test]
+fn restore_follower_inventory_0x00665e50_pops_the_follower_then_the_chest() {
+    let data = Tables::new();
+    let (mut w, c, chest, worn, _) = restore_follower_fixture(&data);
+    call(&mut w, &data, c, RESTORE_FOLLOWER_INVENTORY, &[O(chest), O(c)]);
+    assert!(w.backpack(chest).contains(&worn));
+    assert!(w.get(c).unwrap().equipped.is_empty());
+    call(&mut w, &data, c, RESTORE_FOLLOWER_INVENTORY, &[O(c), O(chest)]);
+    assert_eq!(w.get(c).unwrap().equipped.get(&SLOT_MAIN), Some(&worn));
+}
+
+/// A store is no placeable (GetPlaceableById 0x005D5B40 answers 0, JZ at 0x00665ED0): an item noted with the follower
+/// that a store holds stays in it, its note kept.
+#[test]
+fn restore_follower_inventory_0x00665e50_restores_nothing_from_a_store() {
+    use crate::party::selection::StoredItem;
+    let data = Tables::new();
+    let (mut w, c) = rigged(&data);
+    let shop = w.add(ObjectType::Store, "shop", "shop", w.module(), Vec3::ZERO);
+    let sword = made(&mut w, 2);
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    f.put_in(shop, sword);
+    w.party_state.stored_items.insert(
+        sword,
+        StoredItem {
+            owner: c,
+            slot: SLOT_MAIN as u32,
+            weapon_set: 0,
+        },
+    );
+    call(&mut w, &data, c, RESTORE_FOLLOWER_INVENTORY, &[O(c), O(shop)]);
+    assert!(w.backpack(shop).contains(&sword));
+    assert!(w.get(c).unwrap().equipped.is_empty());
+    assert!(w.party_state.stored_items.contains_key(&sword));
+}
+
+/// The handler returns 0 with nothing pushed (XOR EAX,EAX at 0x00665EDC), whether it restored or not.
+#[test]
+fn restore_follower_inventory_0x00665e50_pushes_nothing() {
+    let data = Tables::new();
+    let (mut w, c, chest, _, _) = restore_follower_fixture(&data);
+    assert!(call(&mut w, &data, c, RESTORE_FOLLOWER_INVENTORY, &[O(chest), O(chest)]).is_empty());
+    assert!(call(&mut w, &data, c, RESTORE_FOLLOWER_INVENTORY, &[O(c), O(chest)]).is_empty());
+}
+
 /// Each item noted with the follower (CMP at 0x006393D4) goes back by MoveItemTo (0x00762990, CALL at 0x006394C8) to the
 /// note's slot and set (0x00639492..0x006394BE): the worn one to its live slot, the other set's to that set.
 #[test]
