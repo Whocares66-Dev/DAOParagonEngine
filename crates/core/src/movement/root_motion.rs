@@ -729,6 +729,106 @@ mod tests {
         );
     }
 
+    /// `RootMotion::Update` (0x00A65ED0, `ADD [ESI+0x3C], EAX` at 0x00A65F25, before the test of the clip and of +0x6A at
+    /// 0x00A65F28-0x00A65F35): a root motion that does not run still has the step added to its time, and answers false with
+    /// neither a place nor an orientation.
+    #[test]
+    fn root_motion_update_0x00a65ed0_adds_the_step_to_the_time_of_one_that_does_not_run() {
+        let mut lunge: RootMotion<Straight> = RootMotion::lunge(Vec3::ZERO, Vec3::Y, Vec3::X, 100, 1.0);
+        lunge.clear_flags();
+        let pose = lunge.update(40).expect("a step");
+        assert_eq!((pose.place, pose.orientation, pose.ended), (None, None, false));
+        assert_eq!(lunge.time_ms, 40);
+    }
+
+    /// `RootMotion::Update` (0x00A65ED0, `CMP ECX, EAX` / `JGE` at 0x00A65F3E): a time that reaches the end time (+0x64) with
+    /// this step eases nothing; the lunge answers the place where it was.
+    #[test]
+    fn root_motion_update_0x00a65ed0_eases_nothing_once_the_time_reaches_the_end() {
+        let start = Vec3::new(1.0, 1.0, 0.0);
+        let mut lunge: RootMotion<Straight> = RootMotion::lunge(start, Vec3::Y, Vec3::new(5.0, 1.0, 0.0), 100, 1.0);
+        let pose = lunge.update(100).expect("a step");
+        assert_eq!(pose.place, Some(start));
+    }
+
+    /// `RootMotion::Update` (0x00A65ED0, 0x00A65F75-0x00A65FFB): the place goes straight toward the target by the distance left
+    /// times the share: 20 ms with the time gone to 20 of 100 is a quarter of the way to (3, 4, 0); a share over 1 is 1
+    /// (0x00A65F65) and lands on the target.
+    #[test]
+    fn root_motion_update_0x00a65ed0_moves_the_place_the_share_of_the_way_to_its_target() {
+        let target = Vec3::new(3.0, 4.0, 0.0);
+        let mut lunge: RootMotion<Straight> = RootMotion::lunge(Vec3::ZERO, Vec3::Y, target, 100, 1.0);
+        let place = lunge.update(20).expect("a step").place.expect("a place");
+        assert!(near(place, Vec3::new(0.75, 1.0, 0.0)), "{place:?}");
+        // 70 ms with the time gone to 90: 70 / 10, held to 1.
+        let place = lunge.update(70).expect("a step").place.expect("a place");
+        assert!(near(place, target), "{place:?}");
+    }
+
+    /// `RootMotion::Update` (0x00A65ED0, `CMP [ESI+0x3C], EAX` / `JLE` at 0x00A660E0): a time equal to the clip's length is not
+    /// past it, so the clip is still held; one past it is held at the length (0x00A660ED) and the pose is the clip's end.
+    #[test]
+    fn root_motion_update_0x00a65ed0_holds_the_time_at_the_clips_length() {
+        let mut motion = RootMotion::start(walking(), Vec3::ZERO, Vec3::Y, 1.0, 1.0, 1.0);
+        let whole = length_ms(&walking());
+        let pose = motion.update(whole).expect("a step");
+        assert!(!pose.ended, "{pose:?}");
+        assert!(motion.is_root_motion_clip_held());
+        assert!(near(pose.place.expect("a place"), Vec3::new(0.0, 1.0, 0.0)), "{pose:?}");
+        let pose = motion.update(FRAME_MS).expect("a step");
+        assert!(pose.ended, "{pose:?}");
+        assert!(near(pose.place.expect("a place"), Vec3::new(0.0, 1.0, 0.0)), "{pose:?}");
+    }
+
+    /// `RootMotion::Update` (0x00A65ED0, `GetRootRotation` at 0x00A6616D given +0x10 after the ease at 0x00A66008-0x00A660CA):
+    /// the orientation answered is from the base as eased this frame: a placement's yaw of 90 with the whole share turns a
+    /// clip that does not turn to -x in its first frame.
+    #[test]
+    fn root_motion_update_0x00a65ed0_answers_the_orientation_of_the_base_eased_this_frame() {
+        let mut motion =
+            RootMotion::start(walking(), Vec3::ZERO, Vec3::Y, 1.0, 1.0, 1.0).placed(None, Some(90.0), 2 * FRAME_MS);
+        let pose = motion.update(FRAME_MS).expect("a step");
+        assert!(near(pose.orientation.expect("a turn"), -Vec3::X), "{pose:?}");
+    }
+
+    /// `RootMotion::Update` (0x00A65ED0, `Reset` 0x00A65CF0 called at 0x00A66178 after the two outputs are written): the update
+    /// whose time ran past the clip's length still answers its pose; the next one does not run and answers nothing.
+    #[test]
+    fn root_motion_update_0x00a65ed0_resets_after_the_pose_of_a_clip_run_out() {
+        let mut motion = RootMotion::start(walking(), Vec3::ZERO, Vec3::Y, 1.0, 1.0, 1.0);
+        let last = motion.update(length_ms(&walking()) + 1).expect("a step");
+        assert!(
+            last.ended && last.place.is_some() && last.orientation.is_some(),
+            "{last:?}"
+        );
+        assert!(!motion.runs());
+        let after = motion.update(FRAME_MS).expect("a step");
+        assert_eq!((after.place, after.orientation, after.ended), (None, None, false));
+    }
+
+    /// `RootMotion::Update` (0x00A65ED0, 0x00A6618A-0x00A661D0), with no clip and the no-clip flag: the place is answered only
+    /// with the place flag (+0x68), the orientation, the eased base's y axis (`GetYAxis` 0x004CBD30), only with the yaw flag
+    /// (+0x69), and neither with neither (the answer false).
+    #[test]
+    fn root_motion_update_0x00a65ed0_answers_with_no_clip_only_what_its_flags_ease() {
+        let target = Vec3::new(1.0, 0.0, 0.0);
+        let mut place_only: RootMotion<Straight> = RootMotion::lunge(Vec3::ZERO, Vec3::Y, target, 100, 1.0);
+        let pose = place_only.update(50).expect("a step");
+        assert!(near(pose.place.expect("a place"), target), "{pose:?}");
+        assert_eq!(pose.orientation, None);
+
+        let mut yaw_only: RootMotion<Straight> =
+            RootMotion::lunge(Vec3::ZERO, Vec3::Y, target, 100, 1.0).placed(None, Some(90.0), 100);
+        let pose = yaw_only.update(50).expect("a step");
+        assert_eq!(pose.place, None);
+        assert!(near(pose.orientation.expect("a turn"), -Vec3::X), "{pose:?}");
+
+        let mut neither: RootMotion<Straight> =
+            RootMotion::lunge(Vec3::ZERO, Vec3::Y, target, 100, 1.0).placed(None, None, 100);
+        let pose = neither.update(50).expect("a step");
+        assert_eq!((pose.place, pose.orientation), (None, None));
+    }
+
     /// Fixture: a held clip's row, and its `AnimName` as the Animations table gives it (padded, as `LoadAnimNames` trims).
     const TURN_ROW: i32 = 59;
     const TURN_NAME: &str = "turnr90";

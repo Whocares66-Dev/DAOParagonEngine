@@ -844,8 +844,9 @@ pub fn search_block(chosen: bool, repath: bool) -> SearchBlock {
     }
 }
 
-/// The distance left under which `RootMotion::Update` (0x00A65ED0) leaves the place where it is: the float 1e-6 at
-/// 0x00B59720, compared with the magnitude at 0x00A65F92 (and with the turn left at 0x00A66072).
+/// What is left at or under which `RootMotion::Update` (0x00A65ED0) eases no further: the float 1e-6 at 0x00B59720,
+/// compared with the distance left to the target place at 0x00A65F92 (metres) and with the turn left to the target yaw at
+/// 0x00A66072 (degrees).
 pub const ROOT_EASE_EPSILON: f32 = 1e-6;
 
 /// One update's lerp of a place toward its target (`RootMotion::Update` 0x00A65ED0 with the place flag +0x68): while the
@@ -870,7 +871,7 @@ pub fn lerp_toward(from: Vec3, target: Vec3, ms: i32, time_ms: i32, end_ms: i32)
 /// The same for the turn (`RootMotion::Update` 0x00A65ED0 with the yaw flag +0x69): the root motion's orientation `from`
 /// (+0x10) eased toward the target yaw `target` (+0x60, degrees) by the share. The turn left is `Quaternion::Yaw`
 /// (0x004EE310) of `FromYawPitchRoll(target)` times `from`'s conjugate (`Quaternion::Multiply` 0x004CB640, `Conjugate`), the
-/// shorter way; at or under 1e-6 degrees `from` stays, else it is made `FromYawPitchRoll` (0x004EE200) of `from`'s yaw plus
+/// shorter way; at or under [`ROOT_EASE_EPSILON`] degrees (0x00A66072) `from` stays, else it is made `FromYawPitchRoll` (0x004EE200) of `from`'s yaw plus
 /// that share of the turn left, its pitch and roll dropped.
 pub fn lerp_yaw(from: Quat, target: f32, ms: i32, time_ms: i32, end_ms: i32) -> Quat {
     if time_ms >= end_ms {
@@ -878,7 +879,7 @@ pub fn lerp_yaw(from: Quat, target: f32, ms: i32, time_ms: i32, end_ms: i32) -> 
     }
     let share = (ms as f32 / (end_ms - time_ms) as f32).min(1.0);
     let left = (Quat::from_yaw_pitch_roll(target, 0.0, 0.0) * from.conjugate()).yaw();
-    if left.abs() <= 1e-6 {
+    if left.abs() <= ROOT_EASE_EPSILON {
         return from;
     }
     Quat::from_yaw_pitch_roll(left * share + from.yaw(), 0.0, 0.0)
