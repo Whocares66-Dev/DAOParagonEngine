@@ -3584,6 +3584,96 @@ mod tests {
         assert_eq!(sheet.strings(&use_ability(31, vec![0]), None).0, "?(Lbl)");
     }
 
+    /// `Command::GetIconName` 0x00743B20: with DisplayInGUI unset on the type's row of table 0x5E (the JZ at 0x00743B87),
+    /// the icon is empty though the row and the ability have an Icon, for another command and for an ability's use, item
+    /// or none; a type with no row is the same.
+    #[test]
+    fn get_icon_name_0x00743b20_is_empty_without_display_in_gui() {
+        let sheet = Sheet::default()
+            .number(COMMANDS_TABLE, 4, "DisplayInGUI", 0.0)
+            .text(COMMANDS_TABLE, 4, "Icon", "row_icon")
+            .text(COMMANDS_TABLE, 5, "Icon", "rowless_icon")
+            .number(COMMANDS_TABLE, crate::USE_ABILITY, "DisplayInGUI", 0.0)
+            .text(1, 30, "Icon", "ability_icon");
+        assert_eq!(sheet.strings(&command(4, vec![], vec![]), None).1, "");
+        assert_eq!(sheet.strings(&command(5, vec![], vec![]), None).1, "");
+        assert_eq!(
+            sheet.strings(&command(crate::USE_ABILITY, vec![30], vec![0]), None).1,
+            ""
+        );
+        assert_eq!(
+            sheet
+                .strings(&command(crate::USE_ABILITY, vec![30], vec![0, 77]), Some("item_icon"))
+                .1,
+            ""
+        );
+    }
+
+    /// 0x00743BAE to 0x00743BD7: an ability's use asks for the item its object 1 names (`GetObject(1)`, `GetItemById`) and,
+    /// that item found, shows the item's icon (`CCItem::GetIconName` 0x00743990) in place of the ability's Icon.
+    #[test]
+    fn get_icon_name_0x00743b20_shows_the_item_named_by_object_1() {
+        let sheet = Sheet::default()
+            .number(COMMANDS_TABLE, crate::USE_ABILITY, "DisplayInGUI", 1.0)
+            .text(1, 30, "Icon", "ability_icon");
+        let mut asked = Vec::new();
+        let (_, icon) = command_strings(
+            &command(crate::USE_ABILITY, vec![30], vec![55, 77]),
+            &|t, r, k| sheet.find(t, r, k).and_then(|v| v.0),
+            &|t, r, k| sheet.find(t, r, k).and_then(|v| v.1.map(str::to_owned)),
+            &|_| None,
+            &mut |item| {
+                asked.push(item);
+                (item == 77).then(|| "item_icon".to_owned())
+            },
+        );
+        assert_eq!(icon, "item_icon");
+        assert_eq!(asked, vec![77]);
+    }
+
+    /// 0x00743BEB to 0x00743C19: an ability's use whose object 1 is no item found, or which has no object 1 (`GetObject`
+    /// gives -1), shows the Icon of abi_base (table 1) at the row its int 0 names.
+    #[test]
+    fn get_icon_name_0x00743b20_falls_back_to_the_abilitys_icon() {
+        let sheet = Sheet::default()
+            .number(COMMANDS_TABLE, crate::USE_ABILITY, "DisplayInGUI", 1.0)
+            .text(COMMANDS_TABLE, crate::USE_ABILITY, "Icon", "row_icon")
+            .text(1, 30, "Icon", "ability_icon")
+            .text(1, 31, "Icon", "other_icon");
+        assert_eq!(
+            sheet
+                .strings(&command(crate::USE_ABILITY, vec![30, 31], vec![0, 77]), None)
+                .1,
+            "ability_icon"
+        );
+        assert_eq!(
+            sheet
+                .strings(&command(crate::USE_ABILITY, vec![31], vec![0]), Some("item_icon"))
+                .1,
+            "other_icon"
+        );
+        assert_eq!(
+            sheet
+                .strings(&command(crate::USE_ABILITY, vec![30], vec![]), Some("item_icon"))
+                .1,
+            "ability_icon"
+        );
+    }
+
+    /// 0x00743C03 to 0x00743C19: another type with DisplayInGUI shows its own row's Icon of table 0x5E, never an item's nor
+    /// abi_base's.
+    #[test]
+    fn get_icon_name_0x00743b20_shows_another_commands_row_icon() {
+        let sheet = Sheet::default()
+            .number(COMMANDS_TABLE, 4, "DisplayInGUI", 1.0)
+            .text(COMMANDS_TABLE, 4, "Icon", "row_icon")
+            .text(1, 30, "Icon", "ability_icon");
+        assert_eq!(
+            sheet.strings(&command(4, vec![30], vec![0, 77]), Some("item_icon")).1,
+            "row_icon"
+        );
+    }
+
     /// A command's (name, icon) fixture: its type in each, as `GetDisplayName` and `GetIconName` would give.
     fn kind_strings(c: &crate::CommandData) -> (String, String) {
         (format!("name {}", c.kind), format!("icon {}", c.kind))
