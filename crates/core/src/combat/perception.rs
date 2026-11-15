@@ -1984,6 +1984,108 @@ mod tests {
         assert!(!perceives(&w, me, me));
     }
 
+    /// Runs TriggerPerception over `args` (the first on top) with `data` as the host's: the stack it leaves, or None
+    /// where the script aborted.
+    fn trigger_with<'a>(
+        w: &'a mut World,
+        data: Option<&'a dyn crate::world::game::Data>,
+        args: &[crate::vm::value::Value],
+    ) -> Option<Vec<crate::vm::value::Value>> {
+        let mut ops: Vec<Op> = args.iter().rev().cloned().map(Op::Const).collect();
+        ops.push(Op::Action {
+            command: TRIGGER_PERCEPTION,
+            args: args.len() as u8,
+        });
+        ops.push(Op::Retn);
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut machine = crate::vm::machine::Machine::default();
+        let mut f = crate::vm::functions::Functions::new(w);
+        f.data = data;
+        machine.run(&script, &mut f).ok()?;
+        Some(machine.stack().to_vec())
+    }
+
+    /// Rooms whose views answer `0`: whether the perceiver's room is found and sees the other's.
+    struct Rooms(bool);
+
+    impl crate::world::game::Data for Rooms {
+        fn room_views(&self, _: &World, _: u32, _: u32) -> Option<bool> {
+            Some(self.0)
+        }
+    }
+
+    /// `ScriptCommand::TRIGGERPERCEPTION` (0x0065A7B0) pops the perceiver (0x0065A7BD), then the other (0x0065A7DC), and
+    /// pushes one int: the foe given first perceives me, not I the foe.
+    #[test]
+    fn trigger_perception_pops_the_perceiver_then_the_other() {
+        let (mut w, _, me, foe) = setup(1, Vec3::new(10.0, 0.0, 0.0));
+        assert_eq!(call(&mut w, me, TRIGGER_PERCEPTION, &[O(foe), O(me)]), [I(1)]);
+        assert!(perceives(&w, foe, me));
+        assert!(!perceives(&w, me, foe));
+        assert_eq!(events(&mut w), [(foe, APPEAR, me, vec![1, 0, 0, 0])]);
+    }
+
+    /// 0x0065A7B0: a failed pop of either object returns -0x27F (0x0065A7C6): the script aborts, nothing perceived.
+    #[test]
+    fn trigger_perception_with_no_object_to_pop_aborts() {
+        let (mut w, _, me, foe) = setup(1, Vec3::new(10.0, 0.0, 0.0));
+        assert!(trigger_with(&mut w, None, &[I(5), O(foe)]).is_none());
+        assert!(trigger_with(&mut w, None, &[O(me), I(5)]).is_none());
+        assert!(!perceives(&w, me, foe));
+        assert!(events(&mut w).is_empty());
+    }
+
+    /// 0x0065A7B0: a perceiver GetCreatureById (0x005D58C0) finds no creature for answers 0 (0x0065A7FC), no event: a
+    /// placeable, no object.
+    #[test]
+    fn trigger_perception_of_a_perceiver_that_is_no_creature_is_0() {
+        let (mut w, area, _, foe) = setup(1, Vec3::new(10.0, 0.0, 0.0));
+        let chest = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        assert_eq!(call(&mut w, foe, TRIGGER_PERCEPTION, &[O(chest), O(foe)]), [I(0)]);
+        assert_eq!(
+            call(
+                &mut w,
+                foe,
+                TRIGGER_PERCEPTION,
+                &[O(crate::vm::value::OBJECT_INVALID), O(foe)]
+            ),
+            [I(0)]
+        );
+        assert!(events(&mut w).is_empty());
+    }
+
+    /// 0x0065A7B0: a perceiver whose room its area does not find (GetRoomById 0x0067B430 null, 0x0065A827), or whose
+    /// room does not see the other's, answers 0 with no event; with rooms that see, 1.
+    #[test]
+    fn trigger_perception_needs_the_perceiver_s_room() {
+        let (mut w, _, me, foe) = setup(1, Vec3::new(10.0, 0.0, 0.0));
+        assert_eq!(
+            trigger_with(&mut w, Some(&Rooms(false)), &[O(me), O(foe)]),
+            Some(vec![I(0)])
+        );
+        assert!(!perceives(&w, me, foe));
+        assert!(events(&mut w).is_empty());
+        assert_eq!(
+            trigger_with(&mut w, Some(&Rooms(true)), &[O(me), O(foe)]),
+            Some(vec![I(1)])
+        );
+        assert!(perceives(&w, me, foe));
+    }
+
+    /// 0x0065A7B0's IsActivePartyMember byte (0x0065A808) is not read by 0x006B32A0: an active party member perceives as
+    /// any creature does, with its APPEAR and 1.
+    #[test]
+    fn trigger_perception_of_a_party_member_is_any_creature_s() {
+        let (mut w, _, _, foe) = setup(1, Vec3::new(10.0, 0.0, 0.0));
+        let hero = w.hero();
+        w.get_mut(hero).unwrap().active = true;
+        w.get_mut(hero).unwrap().position = Vec3::ZERO;
+        w.get_mut(hero).unwrap().state.insert("group", 0);
+        assert_eq!(call(&mut w, hero, TRIGGER_PERCEPTION, &[O(hero), O(foe)]), [I(1)]);
+        assert!(perceives(&w, hero, foe));
+        assert_eq!(events(&mut w), [(hero, APPEAR, foe, vec![1, 0, 0, 0])]);
+    }
+
     /// `TriggerPerception` (0x006B32A0) asks no line of sight (`CanPerceive` 0x006A2BB0 has none): a hostile the update
     /// does not take with every ray blocked is taken by it, with its APPEAR and an answer of 1.
     #[test]
