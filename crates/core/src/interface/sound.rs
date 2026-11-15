@@ -273,7 +273,116 @@ impl Functions<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::vm::machine::{Op, Script};
+    use crate::vm::value::Value;
+    use crate::world::World;
     use std::cell::RefCell;
+    use std::sync::Arc;
+
+    /// A script of `ops` then `Retn` run on `world`: the stack after, or the script's error.
+    fn run_script(world: &mut World, mut ops: Vec<Op>) -> Result<Vec<Value>, String> {
+        ops.push(Op::Retn);
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        let result = machine.run(&script, &mut Functions::new(world));
+        result.map(|_| machine.stack().to_vec()).map_err(|e| e.to_string())
+    }
+
+    fn text(t: &str) -> Op {
+        Op::Const(Value::String(Arc::from(t)))
+    }
+
+    fn stop_sound() -> Op {
+        Op::Action {
+            command: STOP_SOUND,
+            args: 1,
+        }
+    }
+
+    /// STOPSOUND (0x00651190) pops its one string (0x006511DA) and asks the backend to stop that event (0x00651203).
+    #[test]
+    fn stopsound_0x00651190_pops_the_event_and_asks_its_stop() {
+        let mut world = World::default();
+        let stack = run_script(&mut world, vec![text("amb/fire"), stop_sound()]).unwrap();
+        assert!(stack.is_empty());
+        assert_eq!(
+            world.interface.sounds,
+            [SoundRequest::Stop {
+                event: "amb/fire".into()
+            }]
+        );
+    }
+
+    /// The string goes to the backend as it was popped: not trimmed, not lowered, the empty one too (0x006511FB).
+    #[test]
+    fn stopsound_0x00651190_hands_the_string_on_as_it_is() {
+        let mut world = World::default();
+        run_script(
+            &mut world,
+            vec![text(" AMB/Fire\t"), stop_sound(), text(""), stop_sound()],
+        )
+        .unwrap();
+        assert_eq!(
+            world.interface.sounds,
+            [
+                SoundRequest::Stop {
+                    event: " AMB/Fire\t".into()
+                },
+                SoundRequest::Stop { event: String::new() },
+            ]
+        );
+    }
+
+    /// A top cell that is not a string fails the pop (0x006511E5): nothing is stopped and the script fails (-0x27F).
+    #[test]
+    fn stopsound_0x00651190_fails_the_script_without_a_string() {
+        let mut world = World::default();
+        assert!(run_script(&mut world, vec![Op::Const(Value::Int(5)), stop_sound()]).is_err());
+        assert!(world.interface.sounds.is_empty());
+        let mut world = World::default();
+        assert!(run_script(&mut world, vec![Op::Const(Value::Float(1.0)), stop_sound()]).is_err());
+        assert!(world.interface.sounds.is_empty());
+    }
+
+    /// One stop per call, in the script's order, among its other sound requests (one call at 0x00651203 each).
+    #[test]
+    fn stopsound_0x00651190_asks_one_stop_per_call_in_order() {
+        let mut world = World::default();
+        run_script(
+            &mut world,
+            vec![
+                text("a"),
+                stop_sound(),
+                Op::Const(Value::Int(3)),
+                Op::Action {
+                    command: SET_MUSIC_INTENSITY,
+                    args: 1,
+                },
+                text("b"),
+                stop_sound(),
+                text("a"),
+                stop_sound(),
+            ],
+        )
+        .unwrap();
+        assert_eq!(
+            world.interface.sounds,
+            [
+                SoundRequest::Stop { event: "a".into() },
+                SoundRequest::MusicIntensity(3.0),
+                SoundRequest::Stop { event: "b".into() },
+                SoundRequest::Stop { event: "a".into() },
+            ]
+        );
+    }
+
+    /// The command answers 0 and pushes nothing (0x00651219): what lay under its argument is left as it was.
+    #[test]
+    fn stopsound_0x00651190_pushes_nothing() {
+        let mut world = World::default();
+        let stack = run_script(&mut world, vec![Op::Const(Value::Int(9)), text("a"), stop_sound()]).unwrap();
+        assert_eq!(stack, [Value::Int(9)]);
+    }
 
     /// A `sound_gui` of the given cells (row ID, column as asked, text), with every ask it got recorded.
     struct Table {
