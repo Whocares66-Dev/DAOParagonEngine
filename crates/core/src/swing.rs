@@ -1279,6 +1279,137 @@ mod tests {
         assert_eq!(failure(&world, target, None, Vec3::Y), Some(crate::TARGET_DESTROYED));
     }
 
+    /// A shooter at `at` and a living target at `target_at`, in one area.
+    fn aim_pair(at: Vec3, target_at: Vec3) -> (World, u32, u32) {
+        let (mut w, area) = crate::test_support::world();
+        let shooter = crate::test_support::creature(&mut w, area, 0, at);
+        let target = crate::test_support::creature(&mut w, area, 1, target_at);
+        crate::test_support::set_health(&mut w, target, 10.0);
+        (w, shooter, target)
+    }
+
+    /// A dead target (health at or below 0, `ForScript_IsDead` 0x00695300 at 0x007A24AD) fails with -7 (0x007A24B6) before
+    /// any line of sight is asked, whatever the facing; no point is aimed at in its place.
+    #[test]
+    fn aim_wait_0x007a2410_fails_a_dead_target_before_its_sight() {
+        let (mut w, shooter, target) = aim_pair(Vec3::ZERO, Vec3::new(0.0, 5.0, 0.0));
+        crate::test_support::set_health(&mut w, target, 0.0);
+        for facing in [Vec3::Y, -Vec3::Y] {
+            let got = aim_wait_failure(
+                &w,
+                shooter,
+                target,
+                Some(Vec3::new(0.0, 1.0, 0.0)),
+                facing,
+                || panic!("no sight of a dead target"),
+                |_| panic!("no point's sight"),
+            );
+            assert_eq!(got, Some(crate::TARGET_DESTROYED));
+        }
+        crate::test_support::set_health(&mut w, target, -3.0);
+        let got = aim_wait_failure(&w, shooter, target, None, Vec3::Y, || true, |_| true);
+        assert_eq!(got, Some(crate::TARGET_DESTROYED));
+    }
+
+    /// A living target not seen (`Combat::LineOfSight` 0x0067C750, at 0x007A24CD) fails with -1 (0x007A24D9) even straight
+    /// ahead; the point's sight is not asked of a target that exists.
+    #[test]
+    fn aim_wait_0x007a2410_fails_an_unseen_living_target_whatever_the_facing() {
+        let (w, shooter, target) = aim_pair(Vec3::ZERO, Vec3::new(0.0, 5.0, 0.0));
+        for facing in [Vec3::Y, -Vec3::Y, Vec3::X] {
+            let got = aim_wait_failure(
+                &w,
+                shooter,
+                target,
+                Some(Vec3::new(0.0, 1.0, 0.0)),
+                facing,
+                || false,
+                |_| panic!("no point's sight"),
+            );
+            assert_eq!(got, Some(crate::FAILED));
+        }
+    }
+
+    /// A seen living target goes on (0, 0x007A25AA) within the cone of the orientation vector, the way to it the target's
+    /// position less the shooter's (SUBPS at 0x007A24F3), not the target's position alone.
+    #[test]
+    fn aim_wait_0x007a2410_measures_the_way_from_the_shooter_to_a_seen_target() {
+        let (w, shooter, target) = aim_pair(Vec3::new(10.0, 0.0, 0.0), Vec3::new(10.0, 5.0, 0.0));
+        let run = |facing: Vec3| aim_wait_failure(&w, shooter, target, None, facing, || true, |_| panic!("no point"));
+        assert_eq!(run(Vec3::Y), None);
+        // From +x the target's own position is 27 degrees off, but the way to it is 90.
+        assert_eq!(run(Vec3::X), Some(crate::FAILED));
+        // The orientation vector as it stands, three components: straight up is a quarter turn off.
+        assert_eq!(run(Vec3::Z), Some(crate::FAILED));
+        assert_eq!(run(-Vec3::Y), Some(crate::FAILED));
+    }
+
+    /// The cone fails only past `AIM_CONE` (`FCOMP` with 0x00B2117C, `TEST AH, 0x41` / JZ at 0x007A25A2): an angle of exactly
+    /// 67.5 goes on, one a step over fails with -1.
+    #[test]
+    fn aim_wait_0x007a2410_goes_on_at_exactly_the_cone() {
+        let (w, shooter, target) = aim_pair(Vec3::ZERO, Vec3::new(0.0, 5.0, 0.0));
+        let angle = |o: Vec3| o.angle_between_unit_degrees(Vec3::Y.normalized());
+        let start = 67.0_f32.to_bits();
+        let facings: Vec<Vec3> = (0..400_000u32)
+            .map(|i| Vec3::from_angle(f32::from_bits(start + i)))
+            .collect();
+        let at = *facings
+            .iter()
+            .find(|&&o| angle(o) == AIM_CONE)
+            .expect("a facing exactly on the cone");
+        let over = *facings
+            .iter()
+            .find(|&&o| angle(o) > AIM_CONE)
+            .expect("a facing past the cone");
+        let run = |facing| aim_wait_failure(&w, shooter, target, None, facing, || true, |_| true);
+        assert_eq!(run(at), None);
+        assert_eq!(run(over), Some(crate::FAILED));
+        let gone = crate::OBJECT_INVALID;
+        let point = Some(Vec3::new(0.0, 5.0, 0.0));
+        assert_eq!(aim_wait_failure(&w, shooter, gone, point, at, || true, |_| true), None);
+        assert_eq!(
+            aim_wait_failure(&w, shooter, gone, point, over, || true, |_| true),
+            Some(crate::FAILED)
+        );
+    }
+
+    /// With no target object (JZ at 0x007A24A9) the aim is at the kept point: unseen (`LineOfSightToPoint` 0x0067C700 at
+    /// 0x007A252D) it fails with -1 (0x007A2537) even straight ahead; seen, the cone is measured to the point from the
+    /// shooter. The target's sight is never asked.
+    #[test]
+    fn aim_wait_0x007a2410_aims_at_the_point_where_no_target_is() {
+        let (w, shooter, _) = aim_pair(Vec3::new(10.0, 0.0, 0.0), Vec3::ZERO);
+        let gone = crate::OBJECT_INVALID;
+        let point = Some(Vec3::new(10.0, 5.0, 0.0));
+        let run = |facing: Vec3, sees: bool| {
+            aim_wait_failure(
+                &w,
+                shooter,
+                gone,
+                point,
+                facing,
+                || panic!("no target's sight"),
+                |_| sees,
+            )
+        };
+        assert_eq!(run(Vec3::Y, false), Some(crate::FAILED));
+        assert_eq!(run(Vec3::Y, true), None);
+        assert_eq!(run(Vec3::X, true), Some(crate::FAILED));
+        assert_eq!(run(-Vec3::Y, true), Some(crate::FAILED));
+    }
+
+    /// A target on the shooter's very spot has no way to it: `Vector3::Normalized` (0x00451A30) makes it (1, 0, 0), so the
+    /// aim goes on facing +x and fails a quarter turn from it.
+    #[test]
+    fn aim_wait_0x007a2410_takes_no_way_as_plus_x() {
+        let (w, shooter, target) = aim_pair(Vec3::new(3.0, 4.0, 0.0), Vec3::new(3.0, 4.0, 0.0));
+        let run = |facing| aim_wait_failure(&w, shooter, target, None, facing, || true, |_| true);
+        assert_eq!(run(Vec3::X), None);
+        assert_eq!(run(Vec3::Y), Some(crate::FAILED));
+        assert_eq!(run(-Vec3::X), Some(crate::FAILED));
+    }
+
     #[test]
     fn a_left_impact_belongs_to_the_off_hand() {
         let of = |e: &[(u32, f64, &str)]| SwingEvents::of(e.iter().copied());
