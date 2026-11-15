@@ -955,4 +955,80 @@ mod tests {
             assert!(!s.world.get(item).unwrap().item.as_ref().unwrap().droppable);
         }
     }
+
+    /// Runs one script command over the cells pushed in order (the last on top) and gives its result and the stack left.
+    fn run(w: &mut World, command: u16, args: u8, cells: &[Value]) -> (Result<(), String>, Vec<Value>) {
+        use crate::{Op, Script};
+        use std::sync::Arc;
+        let mut ops: Vec<Op> = cells.iter().cloned().map(Op::Const).collect();
+        ops.push(Op::Action { command, args });
+        ops.push(Op::Retn);
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        let result = machine.run(&script, &mut Functions::new(w)).map_err(|e| e.to_string());
+        (result, machine.stack().to_vec())
+    }
+
+    fn store_with_gold(gold: i32) -> Scene {
+        scene(stock_of(&[], |d| d.gold = gold))
+    }
+
+    #[test]
+    fn get_store_money_pushes_the_stores_money() {
+        let mut s = store_with_gold(500);
+        let store = s.store;
+        let (result, stack) = run(&mut s.world, GET_STORE_MONEY, 1, &[Value::Object(store)]);
+        assert!(result.is_ok());
+        assert_eq!(stack, [Value::Int(500)]);
+    }
+
+    #[test]
+    fn get_store_money_pushes_an_infinite_stores_minus_one_as_kept() {
+        let mut s = store_with_gold(-1);
+        let store = s.store;
+        let (_, stack) = run(&mut s.world, GET_STORE_MONEY, 1, &[Value::Object(store)]);
+        assert_eq!(stack, [Value::Int(-1)]);
+        // Money of 0 is pushed as 0, not taken for "no store".
+        let mut s = store_with_gold(0);
+        let store = s.store;
+        let (_, stack) = run(&mut s.world, GET_STORE_MONEY, 1, &[Value::Object(store)]);
+        assert_eq!(stack, [Value::Int(0)]);
+    }
+
+    #[test]
+    fn get_store_money_of_a_non_store_or_no_object_pushes_minus_one() {
+        let mut s = store_with_gold(500);
+        let hero = s.hero;
+        for o in [hero, OBJECT_INVALID, 987_654] {
+            let (result, stack) = run(&mut s.world, GET_STORE_MONEY, 1, &[Value::Object(o)]);
+            assert!(result.is_ok());
+            assert_eq!(stack, [Value::Int(-1)], "object {o}");
+        }
+    }
+
+    #[test]
+    fn get_store_money_with_no_object_to_pop_fails_and_pushes_nothing() {
+        let mut s = store_with_gold(500);
+        for cells in [vec![], vec![Value::Int(7)], vec![Value::String("store".into())]] {
+            let (result, stack) = run(&mut s.world, GET_STORE_MONEY, 1, &cells);
+            assert!(result.is_err());
+            assert!(stack.len() <= cells.len(), "nothing pushed");
+            assert!(!stack.contains(&Value::Int(500)));
+        }
+    }
+
+    #[test]
+    fn set_store_money_pushes_the_money_leaves_n_money_and_sets_nothing() {
+        let mut s = store_with_gold(500);
+        let store = s.store;
+        let (result, stack) = run(
+            &mut s.world,
+            SET_STORE_MONEY,
+            2,
+            &[Value::Int(42), Value::Object(store)],
+        );
+        assert!(result.is_ok());
+        assert_eq!(stack, [Value::Int(42), Value::Int(500)]);
+        assert_eq!(s.gold(), 500);
+    }
 }
