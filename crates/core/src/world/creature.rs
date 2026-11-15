@@ -1156,7 +1156,13 @@ impl Functions<'_> {
                 // MONSTER_AURA_FIRE, 90151, every frame).
                 let o = m.pop_object()?;
                 let ability = m.pop_int()?;
-                let on = self.world.get(o).is_some_and(|o| o.creature.modal.contains(&ability));
+                // The object found by `GetCreatureById` (CALL 0x005D58C0 at 0x0066DDD5): anything not a creature is none and
+                // the answer stays 0 (`JZ` at 0x0066DDDC); a creature's stats' modal list (+0xF8) is searched for the
+                // ability (`VectorContains` 0x008663A0 at 0x0066DDFC).
+                let on = self
+                    .world
+                    .get(o)
+                    .is_some_and(|o| o.kind == ObjectType::Creature && o.creature.modal.contains(&ability));
                 m.push(Value::Int(on.into()));
             }
             ADD_ABILITY => {
@@ -3990,6 +3996,35 @@ mod tests {
         assert_eq!(call(&mut w, c, IS_MODAL_ABILITY_ACTIVE, &[O(c), I(90152)]), [I(0)]);
         call(&mut w, c, ENGINE_SET_MODAL_ABILITY_GUI, &[O(c), I(90151), I(0)]);
         assert_eq!(call(&mut w, c, IS_MODAL_ABILITY_ACTIVE, &[O(c), I(90151)]), [I(0)]);
+    }
+
+    /// IsModalAbilityActive (0x0066DD80) pops the object first (0x0066DDA1), then the ability (0x0066DDC1): a creature whose
+    /// stats' list holds the ability answers 1, one whose list does not answers 0.
+    #[test]
+    fn is_modal_ability_active_pops_the_object_then_the_ability() {
+        let mut w = World::default();
+        let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
+        w.get_mut(c).unwrap().creature.modal = vec![7, 9];
+        assert_eq!(call(&mut w, c, IS_MODAL_ABILITY_ACTIVE, &[O(c), I(9)]), [I(1)]);
+        assert_eq!(call(&mut w, c, IS_MODAL_ABILITY_ACTIVE, &[O(c), I(8)]), [I(0)]);
+    }
+
+    /// The object is found by `GetCreatureById` (CALL 0x005D58C0 at 0x0066DDD5): an object not a creature answers 0
+    /// (`JZ` at 0x0066DDDC) whatever its list holds.
+    #[test]
+    fn is_modal_ability_active_is_0_for_an_object_not_a_creature() {
+        let mut w = World::default();
+        let p = w.add(ObjectType::Placeable, "p", "p", w.module(), Vec3::ZERO);
+        w.get_mut(p).unwrap().creature.modal = vec![9];
+        assert_eq!(call(&mut w, p, IS_MODAL_ABILITY_ACTIVE, &[O(p), I(9)]), [I(0)]);
+    }
+
+    /// An id naming no object answers 0, the answer the handler starts with (`XOR ESI, ESI` at 0x0066DD9F).
+    #[test]
+    fn is_modal_ability_active_is_0_for_no_object() {
+        let mut w = World::default();
+        let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
+        assert_eq!(call(&mut w, c, IS_MODAL_ABILITY_ACTIVE, &[O(c + 1000), I(9)]), [I(0)]);
     }
 
     /// IsImmortal, Engine_SetImmortal, IsPlot, SetPlot and SetObjectAlwaysVisible (DAOLib
