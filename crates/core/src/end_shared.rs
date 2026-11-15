@@ -44,8 +44,9 @@ pub fn end_movement(driven: bool) -> EndMovement {
 
 /// A creature's command ends on its movement controller: a turn's own end first (`Commands::TurnEnd` 0x00746E10,
 /// [`MovementController::turn_end`] where `turn_end`), then the shared end's stop unless the keys drive it ([`end_movement`]:
-/// [`MovementController::stop_movement`] and the move target dropped). The turn's state 0 clears the drive, so its shared end
-/// always stops, and finding the state 0 asks no stop clip.
+/// [`MovementController::stop_movement`] and the move target dropped). The turn's state 0 clears the drive where it changes the
+/// state (`SetState` 0x00A63800 does nothing for a state already 0), so the shared end after it stops, and finding the
+/// state 0 asks no stop clip.
 ///
 /// [`MovementController::turn_end`]: crate::movement::movement_controller::MovementController::turn_end
 /// [`MovementController::stop_movement`]: crate::movement::movement_controller::MovementController::stop_movement

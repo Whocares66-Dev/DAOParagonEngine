@@ -359,7 +359,9 @@ impl<N> MovementController<N> {
     /// is gone, and the anim controller, finding the state 0, settles to its idle (`UpdateNoMotion` 0x00A6BCC0). A clip
     /// already begun is not cut. It places no stamp (no `PlaceObstacle` call; `SetState` does no stamp work). Its callers
     /// read: a PlayAnimation's set-up (0x007A4636), `Conjure` (0x007A6728), and the move commands' end handlers (0x00746D7D,
-    /// 0x00746DED: a move that did not end in success; the turn's end, 0x00746E10; `World::walk_drops` says which).
+    /// 0x00746DED: a move that did not end in success; `World::walk_drops` says which). The turn's end (0x00746E10) is no
+    /// caller: it sets the state 0 itself ([`Self::turn_end`]) and leaves the path; a carrier letting a cleared turn go
+    /// takes this in place of a stop all the same, since that state 0 asks no stop clip either.
     pub fn drop_walk(&mut self) {
         self.clear_path();
         // `SetState(0)` (CALL from 0x006A2A20) zeroes the speed and clears the move target only where the state changes

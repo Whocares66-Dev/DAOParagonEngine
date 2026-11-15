@@ -24,7 +24,9 @@ pub(crate) const TABLE_COMMANDS: i32 = 94;
 /// object's creature cast, lib-agent-2's reading: its bDeactivateAtEnd never read).
 /// Whether a command's end drops the creature's walk (`CCCreature::DropWalk` 0x006A2A20, the path cleared and state 0): the move
 /// ends (`Commands::MoveToLocationEnd` 0x00746D60, `MoveToPointsEnd` 0x00746DC0, `MoveToObjectEnd` 0x00746DD0, also the
-/// drive's) when the status is not success (the command's +0x50, 1), and `TurnEnd` (0x00746E10) always.
+/// drive's) when the status is not success (the command's +0x50, 1). `TurnEnd` (0x00746E10) counts always: it calls no
+/// `DropWalk`, but its own `SetState(0)` (0x00746E52, `MovementController::turn_end` through `World::command_ends`) leaves no
+/// stop clip to ask, so the carrier letting a cleared turn go drops the walk and does not stop it.
 fn drops_walk(kind: i32, status: i32) -> bool {
     match kind {
         MOVE_TO_LOCATION | MOVE_TO_POINTS | MOVE_TO_OBJECT | DRIVE => status != SUCCESSFUL,
