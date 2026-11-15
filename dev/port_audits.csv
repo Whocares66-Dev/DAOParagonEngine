@@ -456,6 +456,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x005FF370,CCModule::FindTagIndex,changed,False,,b10-1115-070616-49640,0.56,2.2
 0x005FF450,CCModule::ForScript_GetObjectByTag,changed,False,,b10-1115-070616-49640,0.45,1.6
 0x005FFE90,CCModule::IsEventEnabled,changed,False,,b8-1115-001407-44076,0.35,1.0
+0x00600A40,CCModule::ForScript_DoAreaTransition,changed,False,,b3-1115-100544-49640,0.69,2.1
 0x00601610,CCModule::SetEventEnabled,changed,False,,b8-1115-001407-44076,0.55,1.4
 0x00601D00,CCModule::RegisterEventListener,changed,False,,b8-1115-001407-44076,0.39,1.1
 0x00602650,CCModule::SetNamedSlot,changed,False,,b11-1115-062743-49640,0.39,1.8
@@ -672,6 +673,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0063FAF0,GUI::GUIFloatyLayer::AddMessageFloaty,changed,True,True,b5-1113-115431-18144,0.85,3.6
 0x0063FB80,GUI::GUIFloatyLayer::SignalDamage,changed,True,True,b5-1113-115431-18144,0.94,3.2
 0x0063FCF0,GUI::GUIFloatyLayer::ShowFloatyIcon,changed,True,True,b5-1112-204331-10424,2.23,3.8
+0x00640080,GameModeController::HandleMessage_GameMessage,changed,False,,b3-1115-100544-49640,0.31,1.6
 0x00640250,GameModeController::SetRoofFade,changed,True,,b9-1115-062734-49640,1.29,4.1
 0x006402F0,GameModeController::OnPausedChanged,changed,False,,b10-1115-070616-49640,0.42,1.3
 0x00640310,CCObject::GetNameText,same,False,,by-hand-1114,0.0,0.0
@@ -1022,6 +1024,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00661F40,ScriptCommand::DISPLAYPORTRAITMESSAGE,changed,False,,b10-1115-014521-44076,0.8,1.5
 0x00662180,ScriptCommand::DISPLAYFLOATYMESSAGE,changed,True,,b2-1114-235000-44076,2.29,5.1
 0x006623E0,ScriptCommand::DISPLAYSTATUSMESSAGE,changed,False,,b1-1115-054906-49640,0.62,1.5
+0x006624C0,ScriptCommand::PLAYSOUNDSET,changed,False,,b10-1115-100835-49640,0.78,2.4
 0x00662DB0,ScriptCommand::SHOWFLOATYICON,changed,False,,b1-1115-054906-49640,0.72,1.4
 0x00662F00,ScriptCommand::GETMAXLEVEL,changed,False,,b10-1115-014521-44076,0.86,1.4
 0x00662F40,ScriptCommand::OPENCHANTERSGUI,changed,False,,b12-1115-100632-49640,0.7,2.3
@@ -1056,6 +1059,9 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00664A10,ScriptCommand::SETATMOSPHERE,changed,False,,b11-1115-052353-49640,0.68,1.3
 0x00664D60,ScriptCommand::SETATMOSPHERE_RGB,changed,True,,b11-1115-052353-49640,2.41,3.8
 0x00664E80,ScriptCommand::RESETATMOSPHERE,changed,False,,b11-1115-052353-49640,0.59,1.0
+0x00664EB0,ScriptCommand::SETWORLDMAPGUISTATUS,changed,True,,b3-1115-100544-49640,0.72,2.5
+0x00664EF0,ScriptCommand::SETWORLDMAPPLAYERLOCATION,changed,False,,b3-1115-100544-49640,0.37,1.6
+0x00664F50,ScriptCommand::SETWORLDMAPPRIMARY,changed,True,,b3-1115-100544-49640,1.01,2.9
 0x00665010,ScriptCommand::OPENFADEMAP,changed,False,,b11-1115-070202-49640,0.54,2.6
 0x00665030,ScriptCommand::REVEALCURRENTMAP,changed,True,True,b5-1112-204331-10424,3.34,5.1
 0x00665060,ScriptCommand::WORLDMAPSTARTTRAVELLING,changed,True,False,b2-1112-214109-10424,5.43,9.1
@@ -2579,6 +2585,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x007C1390,GUI::GUIPaperdoll::CommandApplyMorph::Execute,changed,True,False,b3-1113-124808-18144,6.02,19.8
 0x007C2090,CCSoundObject::SetActive,changed,False,True,b6-1112-211527-10424,2.37,3.4
 0x007C2150,CCSoundObject::AIUpdate,cannot,False,True,b6-1112-211527-10424,2.26,2.8
+0x007C2190,CCSoundObject::SetActive,changed,False,,b10-1115-100835-49640,0.42,1.3
 0x007C21C0,CCSoundObject::ReadFields,changed,False,True,b4-1113-002253-46964,2.03,9.8
 0x007C23D0,CCSoundObject::CreateEventInstance,cannot,True,True,b6-1112-211527-10424,2.89,7.0
 0x007C2750,CCSoundObjectPannable::CreateEventInstance,changed,False,True,b6-1112-213305-10424,1.3,4.0
@@ -2890,6 +2897,8 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00A2F4C0,CVirtualMachine::StackPopString,changed,False,True,b2-1112-143457-41864,0.7,2.6
 0x00A2F780,CVirtualMachine::StackPopCells,changed,False,,b10-1115-090020-49640,0.18,0.8
 0x00A2F840,CVirtualMachineStack::ReadArrayElement,changed,False,,b10-1115-090020-49640,0.55,1.4
+0x00A2FB90,CVirtualMachineStack::SaveStack,changed,True,,b6-1115-095454-49640,2.34,6.0
+0x00A2FD10,CVirtualMachine::StackPopCommand,changed,True,,b6-1115-095454-49640,3.57,9.2
 0x00A358F0,EC::WorldTimer::Update,changed,True,False,b1-1112-215330-10424,15.23,17.8
 0x00A35B90,EC::WorldTimer::AddTime,changed,False,False,b4-1112-194333-21452,2.21,4.6
 0x00A35C40,EC::WorldTimer::DayNumber,changed,False,True,b1-1112-233108-10424,0.65,2.5

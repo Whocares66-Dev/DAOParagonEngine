@@ -1463,11 +1463,11 @@ mod tests {
 
     /// The frame `STORE_STATE` saves (`SaveStack` 0x00A2FB90) after `setup`, with `resumed` as the action's code, and
     /// the machine and host it was saved with.
-    fn stored(setup: Vec<Op>, bp: i32, sp: i32, resumed: Vec<Op>) -> (Machine, Recorder, SavedState) {
+    fn saved_frame(setup: Vec<Op>, bp: i32, sp: i32, resumed: Vec<Op>) -> (Machine, Recorder, SavedState) {
         popped(setup, bp, sp, resumed, vec![])
     }
 
-    /// As [`stored`], with `between` run after the `STORE_STATE` and before the command pops the frame
+    /// As [`saved_frame`], with `between` run after the `STORE_STATE` and before the command pops the frame
     /// (`StackPopCommand` 0x00A2FD10).
     fn popped(setup: Vec<Op>, bp: i32, sp: i32, resumed: Vec<Op>, between: Vec<Op>) -> (Machine, Recorder, SavedState) {
         let skip: u32 = resumed.iter().map(Op::encoded_size).sum();
@@ -1510,7 +1510,7 @@ mod tests {
 
     #[test]
     fn save_stack_0x00a2fb90_keeps_the_globals_below_the_base_pointer_in_order() {
-        let (_, _, saved) = stored(two_globals_one_local(), 8, 0, vec![]);
+        let (_, _, saved) = saved_frame(two_globals_one_local(), 8, 0, vec![]);
         assert_eq!(saved.globals, ints(&[1, 2]));
         assert!(saved.locals.is_empty());
     }
@@ -1522,7 +1522,7 @@ mod tests {
             Op::Const(Value::Int(2)),
             Op::Const(Value::Int(3)),
         ];
-        let (_, _, saved) = stored(ops, 0, 8, vec![]);
+        let (_, _, saved) = saved_frame(ops, 0, 8, vec![]);
         assert!(saved.globals.is_empty());
         assert_eq!(saved.locals, ints(&[2, 3]));
     }
@@ -1539,7 +1539,7 @@ mod tests {
             Op::CpTopSp { offset: -4, size: 4 },
             print(),
         ];
-        let (mut machine, mut host, saved) = stored(two_globals_one_local(), 4, 4, resumed);
+        let (mut machine, mut host, saved) = saved_frame(two_globals_one_local(), 4, 4, resumed);
         assert_eq!(saved.globals, ints(&[2]));
         assert_eq!(saved.locals, ints(&[3]));
         machine.resume(saved, &mut host).unwrap();
@@ -1548,7 +1548,7 @@ mod tests {
 
     #[test]
     fn save_stack_0x00a2fb90_with_both_sizes_zero_keeps_the_whole_stack() {
-        let (_, _, saved) = stored(two_globals_one_local(), 0, 0, vec![]);
+        let (_, _, saved) = saved_frame(two_globals_one_local(), 0, 0, vec![]);
         assert_eq!(saved.globals, ints(&[1, 2]));
         assert_eq!(
             saved.locals,
@@ -1559,16 +1559,16 @@ mod tests {
 
     #[test]
     fn save_stack_0x00a2fb90_cuts_the_globals_to_those_below_the_base_pointer() {
-        let (_, _, saved) = stored(two_globals_one_local(), 16, 0, vec![]);
+        let (_, _, saved) = saved_frame(two_globals_one_local(), 16, 0, vec![]);
         assert_eq!(saved.globals, ints(&[1, 2]));
     }
 
     #[test]
     fn save_stack_0x00a2fb90_keeps_nothing_for_a_negative_size() {
-        let (_, _, saved) = stored(two_globals_one_local(), -4, 4, vec![]);
+        let (_, _, saved) = saved_frame(two_globals_one_local(), -4, 4, vec![]);
         assert!(saved.globals.is_empty());
         assert_eq!(saved.locals, ints(&[3]));
-        let (_, _, saved) = stored(two_globals_one_local(), 4, -4, vec![]);
+        let (_, _, saved) = saved_frame(two_globals_one_local(), 4, -4, vec![]);
         assert_eq!(saved.globals, ints(&[2]));
         assert!(saved.locals.is_empty());
     }
@@ -1579,7 +1579,7 @@ mod tests {
         let mut ops: Vec<Op> = (0..cells).map(|i| Op::Const(Value::Int(i))).collect();
         ops.push(Op::SaveBp);
         ops.extend((0..cells).map(|i| Op::Const(Value::Int(-i))));
-        let (_, _, saved) = stored(ops, cells * 4, cells * 4, vec![]);
+        let (_, _, saved) = saved_frame(ops, cells * 4, cells * 4, vec![]);
         assert_eq!(saved.globals.len(), SAVED_CELLS_MAX as usize);
         assert_eq!(saved.globals[0], Value::Int(1), "the cells nearest BP");
         assert_eq!(saved.locals.len(), SAVED_CELLS_MAX as usize);
@@ -1588,7 +1588,7 @@ mod tests {
 
     #[test]
     fn save_stack_0x00a2fb90_counts_a_size_in_whole_cells_rounding_down() {
-        let (_, _, saved) = stored(two_globals_one_local(), 7, 7, vec![]);
+        let (_, _, saved) = saved_frame(two_globals_one_local(), 7, 7, vec![]);
         assert_eq!(saved.globals, ints(&[2]));
         assert_eq!(saved.locals, ints(&[3]));
     }
@@ -1596,7 +1596,7 @@ mod tests {
     #[test]
     fn save_stack_0x00a2fb90_shifts_a_size_so_minus_one_byte_is_a_negative_count_not_zero() {
         // SAR 2 (0x00A2FBA9) makes -1 of -1, where a division would make 0 and both sizes 0 keep the whole stack.
-        let (_, _, saved) = stored(two_globals_one_local(), -1, -1, vec![]);
+        let (_, _, saved) = saved_frame(two_globals_one_local(), -1, -1, vec![]);
         assert!(saved.globals.is_empty());
         assert!(saved.locals.is_empty());
     }
@@ -1658,7 +1658,7 @@ mod tests {
                 sp: 8,
             },
         ];
-        let (_, _, saved) = stored(setup, 0, 4, vec![]);
+        let (_, _, saved) = saved_frame(setup, 0, 4, vec![]);
         assert_eq!(saved.locals, ints(&[2]));
     }
 
@@ -1678,7 +1678,7 @@ mod tests {
                 args: 1,
             },
         ];
-        let (mut machine, mut host, saved) = stored(setup, 0, 0, resumed);
+        let (mut machine, mut host, saved) = saved_frame(setup, 0, 0, resumed);
         assert_eq!(host.printed, ["1"], "the action's code is jumped over in the run");
         machine.resume(saved, &mut host).unwrap();
         assert_eq!(host.printed, ["1", "7"], "only the action's code runs on resume");
@@ -1686,7 +1686,7 @@ mod tests {
 
     #[test]
     fn stack_pop_command_0x00a2fd10_keeps_the_script_it_was_taken_in() {
-        let (_, _, saved) = stored(vec![], 0, 0, vec![]);
+        let (_, _, saved) = saved_frame(vec![], 0, 0, vec![]);
         assert_eq!(saved.script.name, "stored");
     }
 
