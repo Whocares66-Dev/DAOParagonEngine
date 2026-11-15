@@ -485,7 +485,14 @@ pub fn set_sound_set(world: &mut crate::world::World, creature: u32, name: &str,
 /// `CCCreature::HandleMessage_SetSoundSetMessage` (0x006BE480): the message's string (+4) given through `ForScript_SetSoundSet`
 /// without `default` (CALL 0x006BE48E, [`set_sound_set`]), then stored as the default (+0x988, 0x006BE49A) whatever that call
 /// did, so a name equal to the set, which the call leaves alone, still becomes the default. Handled (`MOV AL, 1`, 0x006BE4A0).
-/// The handler is the creature's: anything else does not handle it, and nothing is stored.
+/// The handler is the creature's (filed for `CCCreature` by 0x006BFC00): for a receiver of another class the registry finds
+/// none and the message is not handled (`MessageRegistry::Dispatch` 0x004D8330, `XOR AL, AL` at 0x004D8375), nothing stored.
+///
+/// Left: the app's GUI dispatch has no arm calling this. The message is made only by the movies' text route
+/// (`SetSoundSetMessage::Create` 0x00607D30 from `GuiExternal::BuildSendMessage` 0x00524E30), which sends it to the object
+/// the movie's path names; the voice page names the GUI system, whose own handler (0x0060B9C0,
+/// `chargen::handle_message_set_sound_set`) is the one Paragon runs. The exe's code names no movie that sends it to a
+/// creature's path, so none is routed here.
 pub fn handle_message_set_sound_set_message(world: &mut crate::world::World, creature: u32, name: &str) -> bool {
     if !world.get(creature).is_some_and(|x| x.kind == ObjectType::Creature) {
         return false;
@@ -2179,6 +2186,8 @@ mod tests {
         let p = w.add(ObjectType::Placeable, "p", "p", w.module(), Vec3::ZERO);
         assert!(!super::handle_message_set_sound_set_message(&mut w, p, "ss_a"));
         assert!(w.get(p).unwrap().strings.get(super::DEFAULT_SOUND_SET).is_none());
+        assert!(w.get(p).unwrap().strings.get(super::SOUND_SET).is_none());
+        assert!(w.sound_set_loads.iter().all(|(who, _)| *who != p));
         assert!(!super::handle_message_set_sound_set_message(
             &mut w,
             crate::OBJECT_INVALID,
