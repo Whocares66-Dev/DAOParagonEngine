@@ -1153,72 +1153,133 @@ mod search_tests {
         assert_eq!(g.creature_stamp(target), Some(&stamp));
     }
 
-    /// `PlainApproachGoal` (0x007A31C0): the place plus the way to the creature times the least; with no safe spot, that raw
-    /// point at the place's height; a creature on the place is put off along +x (0x007A31FE).
-    #[test]
-    fn plain_approach_goal_0x007a31c0_stands_off_toward_the_creature() {
-        let g = row_of_blocks();
-        let ctx = context(&nowhere);
-        let probe = SafeProbe::default();
-        let place = Vec3::new(5.0, 5.0, 2.0);
+    /// One ask of the safe-spot search: the point, the radius and the direction.
+    type Ask = (Vec3, f32, Option<Vec2>);
+
+    /// `plain_goal` over `row_of_blocks` with a search that records each ask and answers it by `answer`.
+    fn plain_goal_asking(
+        answer: &dyn Fn(Vec3, Option<Vec2>) -> Option<Vec3>,
+        place: Vec3,
+        creature: Vec2,
+        band: (f32, f32),
+    ) -> (Vec3, Vec<Ask>) {
+        let asks = std::cell::RefCell::new(Vec::new());
+        let search = |_: &WalkGrid, at: Vec3, radius: f32, toward: Option<Vec2>, _: &SafeProbe, _: Mover| {
+            asks.borrow_mut().push((at, radius, toward));
+            answer(at, toward)
+        };
         let goal = plain_goal(
-            &ctx,
-            &g,
-            &probe,
+            &context(&search),
+            &row_of_blocks(),
+            &SafeProbe::default(),
             Mover::default(),
             place,
-            Vec2::new(5.0, 1.0),
-            (3.0, 2.0),
+            creature,
+            band,
         );
-        assert_eq!(goal, Vec3::new(5.0, 3.0, 2.0));
-        let on = plain_goal(&ctx, &g, &probe, Mover::default(), place, place.xy(), (3.0, 2.0));
-        assert_eq!(on, Vec3::new(7.0, 5.0, 2.0));
+        (goal, asks.into_inner())
     }
 
-    /// The safe search's order: about the raw point first (no direction); failing, toward the creature where it stands nearer
-    /// than the least, away where farther than the most.
+    /// NearestFree's stand-in: one metre along the direction asked; GetSafeLocation's (no direction) finds nothing.
+    fn only_toward(at: Vec3, toward: Option<Vec2>) -> Option<Vec3> {
+        toward.map(|t| at + t.extend(0.0))
+    }
+
+    /// No spot anywhere.
+    fn none_found(_: Vec3, _: Option<Vec2>) -> Option<Vec3> {
+        None
+    }
+
+    /// `PlainApproachGoal` (0x007A31C0): the raw goal is the place plus the flat unit way to the creature times the distance
+    /// (the least), at the place's own z (the difference's z zeroed, 0x007A31F9).
     #[test]
-    fn plain_approach_goal_0x007a31c0_asks_the_nearest_free_by_the_side_the_creature_is_on() {
-        let g = row_of_blocks();
-        let probe = SafeProbe::default();
+    fn plain_approach_goal_stands_off_toward_the_creature_at_the_places_height() {
+        let place = Vec3::new(5.0, 5.0, 2.0);
+        let (south, _) = plain_goal_asking(&none_found, place, Vec2::new(5.0, 1.0), (3.0, 2.0));
+        assert_eq!(south, Vec3::new(5.0, 3.0, 2.0));
+        let (east, _) = plain_goal_asking(&none_found, place, Vec2::new(9.0, 5.0), (4.0, 1.5));
+        assert_eq!(east, Vec3::new(6.5, 5.0, 2.0));
+        let (diagonal, _) = plain_goal_asking(&none_found, place, Vec2::new(8.0, 9.0), (6.0, 5.0));
+        assert!(diagonal.xy().distance(Vec2::new(8.0, 9.0)) < 1e-5, "{diagonal:?}");
+        assert_eq!(diagonal.z, 2.0);
+    }
+
+    /// A creature on the place (flat squared distance at most 1e-6, `Vector3::Normalized` 0x00451A30) is put off along +x.
+    #[test]
+    fn plain_approach_goal_puts_a_creature_on_the_place_off_along_x() {
+        let place = Vec3::new(5.0, 5.0, 2.0);
+        let (on, _) = plain_goal_asking(&none_found, place, place.xy(), (3.0, 2.0));
+        assert_eq!(on, Vec3::new(7.0, 5.0, 2.0));
+        let hair = (crate::math::NO_DIRECTION_SQUARED / 4.0).sqrt();
+        let (near, _) = plain_goal_asking(&none_found, place, place.xy() + Vec2::new(0.0, hair), (3.0, 2.0));
+        assert_eq!(near, Vec3::new(7.0, 5.0, 2.0));
+    }
+
+    /// The search radius is minimum - distance (most - least), at least 0.5 (`PLAIN_GOAL_RADIUS`, 0x00AE70F8), every ask.
+    #[test]
+    fn plain_approach_goal_searches_within_the_band_at_least_half_a_metre() {
         let place = Vec3::ZERO;
-        let only_toward = |_: &WalkGrid, at: Vec3, _: f32, toward: Option<Vec2>, _: &SafeProbe, _: Mover| {
-            toward.map(|t| at + t.extend(0.0))
-        };
-        let ctx = context(&only_toward);
-        // Nearer than the least (1 against 2): toward the creature, +y.
-        let near = plain_goal(
-            &ctx,
-            &g,
-            &probe,
-            Mover::default(),
-            place,
-            Vec2::new(0.0, 1.0),
-            (3.0, 2.0),
+        let (_, wide) = plain_goal_asking(&none_found, place, Vec2::new(0.0, 10.0), (3.0, 1.0));
+        assert!(!wide.is_empty() && wide.iter().all(|a| a.1 == 2.0), "{wide:?}");
+        let (_, narrow) = plain_goal_asking(&none_found, place, Vec2::new(0.0, 10.0), (2.25, 2.0));
+        assert!(
+            !narrow.is_empty() && narrow.iter().all(|a| a.1 == PLAIN_GOAL_RADIUS),
+            "{narrow:?}"
         );
-        assert_eq!(near, Vec3::new(0.0, 3.0, 0.0));
-        // Farther than the most (5 against 3): away from it, -y.
-        let far = plain_goal(
-            &ctx,
-            &g,
-            &probe,
-            Mover::default(),
-            place,
-            Vec2::new(0.0, 5.0),
-            (3.0, 2.0),
+        let (_, inverted) = plain_goal_asking(&none_found, place, Vec2::new(0.0, 10.0), (1.0, 3.0));
+        assert!(
+            !inverted.is_empty() && inverted.iter().all(|a| a.1 == PLAIN_GOAL_RADIUS),
+            "{inverted:?}"
         );
-        assert_eq!(far, Vec3::new(0.0, 1.0, 0.0));
-        // Within the band: the raw point.
-        let within = plain_goal(
-            &ctx,
-            &g,
-            &probe,
-            Mover::default(),
-            place,
-            Vec2::new(0.0, 2.5),
-            (3.0, 2.0),
-        );
-        assert_eq!(within, Vec3::new(0.0, 2.0, 0.0));
+    }
+
+    /// First GetSafeLocation (0x0073E370) about the raw goal, no direction; a spot found is the goal and nothing more is asked.
+    #[test]
+    fn plain_approach_goal_takes_the_safe_spot_about_the_raw_goal() {
+        let spot = Vec3::new(1.0, 2.5, 0.25);
+        let found = move |_: Vec3, toward: Option<Vec2>| toward.is_none().then_some(spot);
+        let (goal, asks) = plain_goal_asking(&found, Vec3::ZERO, Vec2::new(0.0, 1.0), (3.0, 2.0));
+        assert_eq!(goal, spot);
+        assert_eq!(asks, [(Vec3::new(0.0, 2.0, 0.0), 1.0, None)]);
+    }
+
+    /// No safe spot and the creature strictly nearer than the distance: NearestFree (0x0073E7F0) from the raw goal toward the
+    /// creature, its spot the goal.
+    #[test]
+    fn plain_approach_goal_asks_toward_a_creature_nearer_than_the_least() {
+        let place = Vec3::new(0.0, 0.0, 1.0);
+        let (goal, asks) = plain_goal_asking(&only_toward, place, Vec2::new(0.0, 1.0), (3.0, 2.0));
+        assert_eq!(goal, Vec3::new(0.0, 3.0, 1.0));
+        let raw = Vec3::new(0.0, 2.0, 1.0);
+        assert_eq!(asks, [(raw, 1.0, None), (raw, 1.0, Some(Vec2::new(0.0, 1.0)))]);
+    }
+
+    /// No safe spot and the creature strictly farther than the minimum: NearestFree from the raw goal away from the creature.
+    #[test]
+    fn plain_approach_goal_asks_away_from_a_creature_farther_than_the_most() {
+        let place = Vec3::new(0.0, 0.0, 1.0);
+        let (goal, asks) = plain_goal_asking(&only_toward, place, Vec2::new(0.0, 5.0), (3.0, 2.0));
+        assert_eq!(goal, Vec3::new(0.0, 1.0, 1.0));
+        let raw = Vec3::new(0.0, 2.0, 1.0);
+        assert_eq!(asks, [(raw, 1.0, None), (raw, 1.0, Some(Vec2::new(0.0, -1.0)))]);
+    }
+
+    /// Within the band, its ends too (distance <= length <= minimum): no second search, the raw goal at the place's z; and a
+    /// second search that finds nothing leaves the raw goal as well.
+    #[test]
+    fn plain_approach_goal_keeps_the_raw_goal_within_the_band_or_when_nothing_is_found() {
+        let place = Vec3::new(0.0, 0.0, 1.0);
+        let raw = Vec3::new(0.0, 2.0, 1.0);
+        for length in [2.0, 2.5, 3.0] {
+            let (goal, asks) = plain_goal_asking(&only_toward, place, Vec2::new(0.0, length), (3.0, 2.0));
+            assert_eq!(goal, raw, "{length}");
+            assert_eq!(asks, [(raw, 1.0, None)], "{length}");
+        }
+        for length in [1.0, 5.0] {
+            let (goal, asks) = plain_goal_asking(&none_found, place, Vec2::new(0.0, length), (3.0, 2.0));
+            assert_eq!(goal, raw, "{length}");
+            assert_eq!(asks.len(), 2, "{length}");
+        }
     }
 
     /// `MoveUpdate` 0x007A9130 answers 0 at its head in state 4 (0x007A9190): the walker that waits for a creature in its way
