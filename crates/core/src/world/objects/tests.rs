@@ -672,6 +672,105 @@ fn create_object_from_template_0x00686320_restores_the_state() {
     assert!(f.world.get(id).unwrap().state.contains_key("ai_level"));
 }
 
+/// Ground at 7 m everywhere; a creature template `wolf.utc` and a placeable template `chest.utp`, nothing else.
+struct Factory;
+
+impl crate::world::game::Data for Factory {
+    fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+        None
+    }
+    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+        None
+    }
+    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+        None
+    }
+    fn ground_height(&self, _: Vec3) -> Option<f32> {
+        Some(7.0)
+    }
+    fn object_template(&self, resref: &str) -> Option<crate::world::game::ObjectTemplate> {
+        matches!(resref, "wolf.utc" | "chest.utp").then(Default::default)
+    }
+}
+
+/// `CCArea::CreateObjectFromTemplate` (0x006861F0, 0x0068627C and 0x006862FC): type 6 makes a creature from its utc.
+#[test]
+fn create_object_from_template_0x0068627c_makes_a_creature() {
+    let mut w = World::default();
+    let area = area_with(&mut w);
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&Factory);
+    let id = f.create_object(CREATURE_TYPE, "wolf", here(area), "", true, NO_PERM_DEATH_CLEAR);
+    assert_eq!(f.world.get(id).map(|o| o.kind), Some(ObjectType::Creature));
+}
+
+/// `CCArea::CreateObjectFromTemplate` (0x006861F0, 0x00686232 and 0x00686272): type 10 makes a placeable from its utp
+/// (`InitFromTemplate` 0x0074BB30); a name with only a creature template makes no placeable.
+#[test]
+fn create_object_from_template_0x00686232_makes_a_placeable_from_its_utp() {
+    let mut w = World::default();
+    let area = area_with(&mut w);
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&Factory);
+    let id = f.create_object(PLACEABLE_TYPE, "chest", here(area), "", true, NO_PERM_DEATH_CLEAR);
+    assert_eq!(f.world.get(id).map(|o| o.kind), Some(ObjectType::Placeable));
+    assert_eq!(
+        f.create_object(PLACEABLE_TYPE, "wolf", here(area), "", true, NO_PERM_DEATH_CLEAR),
+        OBJECT_INVALID
+    );
+}
+
+/// `CCArea::CreateObjectFromTemplate` (0x006861F0, 0x0068622C): a type other than 6 or 10 makes nothing and answers null.
+#[test]
+fn create_object_from_template_0x0068622c_makes_only_creatures_and_placeables() {
+    let mut w = World::default();
+    let area = area_with(&mut w);
+    let before = w.ids().len();
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&Factory);
+    for kind in [ObjectType::Item, ObjectType::Waypoint, ObjectType::Trigger] {
+        assert_eq!(
+            f.create_object(kind.bit(), "wolf", here(area), "", true, NO_PERM_DEATH_CLEAR),
+            OBJECT_INVALID
+        );
+    }
+    assert_eq!(f.world.ids().len(), before);
+}
+
+/// `CCArea::CreateObjectFromTemplate` (0x006861F0, 0x00686388): a template that does not load answers null and the
+/// object begun is destroyed, so the world holds nothing more.
+#[test]
+fn create_object_from_template_0x00686388_leaves_nothing_when_the_template_does_not_load() {
+    let mut w = World::default();
+    let area = area_with(&mut w);
+    let before = w.ids().len();
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&Factory);
+    assert_eq!(
+        f.create_object(CREATURE_TYPE, "nobody", here(area), "", true, NO_PERM_DEATH_CLEAR),
+        OBJECT_INVALID
+    );
+    assert_eq!(
+        f.create_object(PLACEABLE_TYPE, "nobody", here(area), "", true, NO_PERM_DEATH_CLEAR),
+        OBJECT_INVALID
+    );
+    assert_eq!(f.world.ids().len(), before);
+}
+
+/// `CCArea::CreateObjectFromTemplate` (0x006861F0, 0x00686322 to 0x00686370): the object is set at the position's x and
+/// y with the area's ground height (0x00685430) as its z, whatever z the position had.
+#[test]
+fn create_object_from_template_0x0068633d_takes_the_grounds_height() {
+    let mut w = World::default();
+    let area = area_with(&mut w);
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&Factory);
+    let mut l = here(area);
+    l.position = Vec3::new(3.0, 4.0, 100.0);
+    let id = f.create_object(PLACEABLE_TYPE, "chest", l, "", true, NO_PERM_DEATH_CLEAR);
+    assert_eq!(f.world.get(id).unwrap().position, Vec3::new(3.0, 4.0, 7.0));
+}
+
 /// `CreateObject` (0x00669550) keeps a non-zero `bNoPermDeath` as the pooled creature's +0xBD8, and a zero leaves it unset.
 #[test]
 fn a_pooled_creature_keeps_a_nonzero_no_perm_death() {
