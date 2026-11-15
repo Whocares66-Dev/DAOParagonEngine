@@ -1139,6 +1139,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00687A50,CCArea::RemoveObjectFromTeam,changed,True,,b7-1115-065520-49640,1.51,2.8
 0x006882C0,CCArea::ReadFromSave,cannot,False,,b4-1114-210318-44076,1.91,3.0
 0x0068CC30,GameModeDialog::IsParticipant,changed,True,,b11-1115-062743-49640,2.57,6.7
+0x0068CEE0,GameModeDialogData::Create,failed,False,,b6-1115-074313-49640,2.4,3.5
 0x00692E60,TutorialControl::SetEnabled,same,False,,by-hand-1114,0.0,0.0
 0x00692E90,ScriptBackend::ForScript_SetTrainingMode,changed,True,,b12-1115-071718-49640,4.58,8.9
 0x00693190,ScriptBackend::ForScript_BeginTrainingStep,changed,False,,b12-1115-071718-49640,0.76,1.7
@@ -1432,6 +1433,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x006A6FF0,CCCreature::UpdateCoarseSelectionActor,same,False,,by-hand-1114,0.0,0.0
 0x006A70E0,CCCreature::HandleMessage_AcquireItemMessage,changed,False,,b1-1114-210552-44076,0.84,1.9
 0x006A72E0,CCCreature::HandleMessage_DropItemMessage,changed,False,,b1-1114-210552-44076,1.22,2.6
+0x006A73E0,CCCreature::HandleMessage_DisplayFloatyMessage,changed,True,,b6-1115-074313-49640,1.8,3.9
 0x006A74B0,CCCreature::HandleMessage_SetQuickslotMessage,changed,True,,b6-1115-001317-44076,1.39,3.4
 0x006A7520,CCCreature::UpdateTerrainTilt,changed,True,False,b4-1112-174614-48028,8.16,24.5
 0x006A7AE0,CCCreature::UpdateBodyTilt,changed,True,False,b4-1114-101609-26000,3.47,5.4
@@ -1608,7 +1610,12 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x006C23F0,CameraRigBehaviour::CameraRigBehaviour,changed,True,True,b3-1112-175739-48028,1.03,4.0
 0x006C2440,CameraRigShake::Update,changed,False,,b6-1115-071318-49640,0.36,1.8
 0x006C28B0,CameraRig::IsSphereClear,changed,False,,b6-1115-071318-49640,0.46,1.6
+0x006C2930,CameraRig::FlagControllerBlocked,changed,False,,b12-1115-075508-49640,0.18,0.8
+0x006C2950,CameraRig::GetBehaviourCentre,changed,False,,b12-1115-075508-49640,0.37,1.7
 0x006C29F0,CameraRig::HasBehaviour,changed,False,True,b3-1112-175739-48028,0.54,2.0
+0x006C2C20,CameraRig::UpdateOrbit,changed,True,,b12-1115-075508-49640,4.62,9.9
+0x006C3010,CameraRig::UpdateLookAt,changed,False,,b12-1115-075508-49640,0.37,1.3
+0x006C3180,CameraRig::UpdateTacticalCollision,changed,False,,b12-1115-075508-49640,0.24,0.9
 0x006C3240,CameraRig::IsPositionBlending,changed,False,True,b3-1112-175739-48028,0.38,2.0
 0x006C32C0,CameraRig::ApplyPullInHit,changed,True,True,b1-1112-195647-49168,4.35,7.5
 0x006C3960,CameraRig::RemoveBehaviour,changed,False,True,b3-1112-175739-48028,0.67,2.3
@@ -1684,6 +1691,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x006FDA30,ArmyControl::LoadArmyInfosFromGda,changed,True,,b11-1115-004414-44076,2.55,4.9
 0x006FDB40,ScriptBackend::ForScript_SetPlotActionSet,changed,False,,b11-1115-004414-44076,1.31,1.9
 0x006FDCF0,ArmyControl::ReadFromSave,changed,True,,b8-1115-013117-44076,2.04,4.3
+0x007000A0,ScriptBackend::ForScript_OpenFadeMap,failed,False,,b6-1115-074313-49640,1.86,2.4
 0x00700E00,WorldMap::SwapMaps,changed,False,,b9-1114-210631-44076,0.62,1.3
 0x00701240,WorldMap::HandleMessage_WorldMapSwapMapsMessage,changed,False,,b11-1114-213817-44076,0.16,0.8
 0x00702E90,ScriptBackend::ForScript_GetLocalInt,changed,False,,b2-1114-213157-44076,0.43,1.2
@@ -1703,6 +1711,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00709C30,GUI::GUIPopupLayer::GUIPopupLayer,changed,True,True,b4-1112-213158-10424,4.38,6.2
 0x0070A9B0,Rect::ContainsPointWithMargin,changed,True,False,b1-1112-204903-10424,14.67,11.5
 0x0070B540,GameModeExplore::vfunction17,changed,False,,b6-1115-034521-33612,0.27,1.1
+0x0070BA30,GameModeExplore::BeginTargeting,changed,True,,b6-1115-074313-49640,2.13,5.7
 0x0070BE60,GameModeExplore::UpdatePlayerSteering,changed,True,,b10-1115-040749-33612,1.18,3.9
 0x00713F00,GuiExternal::IgnoreItemRequirements,changed,True,,fork-fscommand,,
 0x00713FE0,GuiExternal::CanLevelUpFromCharacterSheet,changed,True,,fork-fscommand,,
@@ -1745,6 +1754,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00717530,GUI::GUIBookback::RegisterMessageHandlers,changed,False,True,b6-1112-171641-48472,1.14,4.6
 0x00717560,GUI::GUIBookback::RegisterClass,changed,False,True,b6-1112-171641-48472,0.63,3.0
 0x007178B0,GUI::GUIBookback::GUIBookback,changed,False,True,b6-1112-221915-10424,1.34,3.9
+0x00717BA0,GameModeGUI::SetFinished,changed,True,,b6-1115-074313-49640,2.03,3.9
 0x00718210,GameModeGUI::HandleMessage_GiftItemMessage,changed,False,,b5-1115-040701-33612,0.46,1.5
 0x00719990,ScriptBackend::GetAbilityType,changed,True,,b1-1115-050543-49640,0.81,2.5
 0x007199D0,CCCreatureStats::GetAbilityVector,same,False,,by-hand-1114,0.0,0.0

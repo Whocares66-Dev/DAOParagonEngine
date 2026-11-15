@@ -2230,7 +2230,7 @@ mod tests {
         cam.orbit_frame(0.0, 1.0, 0.04);
         let (mut v, mut pitch, mut summed) = (2.0_f32, top, 0.0_f32);
         for h in substeps(0.04) {
-            v += (60.0 * -1.0 - 20.0 * v) * h;
+            v += (-60.0 - 20.0 * v) * h;
             pitch = (pitch + v * h).min(top);
             summed += v * h;
         }
