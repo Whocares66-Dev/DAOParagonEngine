@@ -50,7 +50,7 @@ pub fn impact_only(seconds: [f32; DONE]) -> bool {
 const INSTANT: i32 = 1;
 
 /// What FitDurationToVisual (0x0079FA70, once the effect has started; AgeEffect 0x007A0B10) makes of an effect's duration
-/// for its visual, for a visual effect (type 4) without its flag 5 (0x0079F380): instant with a duration clip, or
+/// for its visual, for an effect `EffectData::is_held_or_non_visual_effect` (0x0079F380) answers false of: instant with a duration clip, or
 /// lasting with an impact only, it becomes temporary, for the impact and duration clips; temporary, it ends the
 /// cessation's length early, an impact-only one no later than its clips. None: unchanged.
 pub fn fitted_duration(seconds: [f32; DONE], duration_type: i32, duration: f32) -> Option<(i32, f32)> {

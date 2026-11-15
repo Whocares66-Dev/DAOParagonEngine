@@ -305,6 +305,14 @@ impl EffectData {
     pub fn held(&self) -> bool {
         self.engine.ints.get(HELD).copied() == Some(1)
     }
+
+    /// `EffectsManager::IsHeldOrNonVisualEffect` (0x0079F380): false only for a visual effect (type, +0x24, of
+    /// [`TYPE_VISUAL_EFFECT`]: `CMP ESI,4` at 0x0079F398) whose engine flag [`HELD`] (`GetFlag(5)` of +0x54, CALL at
+    /// 0x0079F38D) is not 1 (`CMP EAX,1; SETZ` at 0x0079F392); a flag never set reads 0. `AgeEffect` (0x007A0B10) fits
+    /// the duration to the visual (`FitDurationToVisual` 0x0079FA70) only where this is false.
+    pub fn is_held_or_non_visual_effect(&self) -> bool {
+        self.kind != TYPE_VISUAL_EFFECT || self.marks.get(HELD).copied() == Some(1)
+    }
 }
 
 /// The engine float holding a visual's scale: `PUSH 0x3` at 0x0079F57E before `GetFloat` (0x0079F582).

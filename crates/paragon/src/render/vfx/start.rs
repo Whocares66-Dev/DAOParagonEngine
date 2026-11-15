@@ -855,7 +855,7 @@ pub(crate) fn start_effects(
             .0
             .get_mut(object)
             .and_then(|o| o.effects.iter_mut().find(|e| Some(e.id) == id))
-            .filter(|e| e.kind == paragon_core::TYPE_VISUAL_EFFECT && !e.visual_fitted && !e.marks.contains(&5))
+            .filter(|e| !e.is_held_or_non_visual_effect() && !e.visual_fitted)
         {
             e.visual_fitted = true;
             if let Some((kind, seconds)) = fitted_duration(&effect.asset, e.duration_type, e.duration) {

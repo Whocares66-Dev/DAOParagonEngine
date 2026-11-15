@@ -6627,3 +6627,78 @@ fn select_top_effect_visual_0x0079f7a0_after_remove_visual_effect_chooses_the_ne
     );
     assert_eq!(select_top_effect_visual(&data, &world, c, None, false), None);
 }
+
+/// Fixture: a visual effect whose engine flag [`HELD`] is `value`.
+fn visual_flagged(value: i32) -> EffectData {
+    let mut e = held(TYPE_VISUAL_EFFECT, DURATION_TEMPORARY, 0, 5, 1);
+    put(&mut e.marks, HELD, 0, value);
+    e
+}
+
+/// `IsHeldOrNonVisualEffect` (0x0079F380): a visual effect whose engine flag 5 is 1 is held (0x0079F3A0 to 0x0079F3A7).
+#[test]
+fn is_held_or_non_visual_effect_0x0079f380_a_visual_effect_with_flag_5_set_is_held() {
+    assert!(visual_flagged(1).is_held_or_non_visual_effect());
+}
+
+/// 0x0079F392 `CMP EAX,1; SETZ`: flag 5 of any value but 1 is not held, so the visual effect answers false (0x0079F3A2).
+#[test]
+fn is_held_or_non_visual_effect_0x0079f380_flag_5_other_than_one_is_not_held() {
+    for value in [0, 2, 5, -1] {
+        assert!(
+            !visual_flagged(value).is_held_or_non_visual_effect(),
+            "flag 5 of {value}"
+        );
+    }
+}
+
+/// `CDataArrays::GetFlag` (0x00A5A280) reads 0 for a list that is missing or ends before index 5 (0x00A5A2A9), so a visual
+/// effect whose flags never reached it answers false.
+#[test]
+fn is_held_or_non_visual_effect_0x0079f380_a_flag_never_set_reads_zero() {
+    let mut e = held(TYPE_VISUAL_EFFECT, DURATION_TEMPORARY, 0, 5, 1);
+    assert!(!e.is_held_or_non_visual_effect(), "no flags at all");
+    e.marks = vec![1; HELD];
+    assert!(!e.is_held_or_non_visual_effect(), "flags 0 to 4 set, 5 past the end");
+}
+
+/// 0x0079F39C: an effect of any type but 4 answers true, whatever its flag 5 holds.
+#[test]
+fn is_held_or_non_visual_effect_0x0079f380_any_other_type_answers_true() {
+    for kind in [TYPE_AOE, TYPE_PARALYZE, TYPE_SIMULATE_DEATH, 1013] {
+        for value in [0, 1] {
+            let mut e = visual_flagged(value);
+            e.kind = kind;
+            assert!(e.is_held_or_non_visual_effect(), "type {kind}, flag 5 of {value}");
+        }
+        let bare = held(kind, DURATION_TEMPORARY, 0, 5, 1);
+        assert!(bare.is_held_or_non_visual_effect(), "type {kind} with no flags");
+    }
+}
+
+/// 0x0079F38A `LEA ECX,[EAX+0x54]`: only the engine's flag 5 is read; the engine int 5 (what [`EffectData::held`] reads) and
+/// the script's ints do not make the effect held.
+#[test]
+fn is_held_or_non_visual_effect_0x0079f380_reads_the_engine_flag_not_the_engine_int() {
+    let mut e = visual_flagged(0);
+    put(&mut e.engine.ints, HELD, 0, 1);
+    e.ints = vec![0, 0, 0, 0, 0, 1];
+    assert!(e.held());
+    assert!(!e.is_held_or_non_visual_effect());
+}
+
+/// `UseAbilityStart` (0x00743F50) sets the conjure effect's engine flag 5 to 1 (0x00744775), so `AgeEffect` (0x007A0B10) does
+/// not fit its duration to its visual. Its visual started (`StartHeldVisualCallback` 0x0079F3B0 clears the int alone), it
+/// stays held for the fit.
+#[test]
+fn is_held_or_non_visual_effect_0x0079f380_a_conjure_effect_is_held_for_the_fit() {
+    let mut world = World::default();
+    let c = creature(&mut world, "");
+    let id = add_conjure_effect(&mut Functions::new(&mut world), c, 12, 0, 1500);
+    let o = world.get_mut(c).unwrap();
+    let e = o.effects.iter_mut().find(|e| e.id == id).expect("the conjure effect");
+    assert!(e.is_held_or_non_visual_effect());
+    put(&mut e.engine.ints, HELD, 0, 0);
+    assert!(!e.held());
+    assert!(e.is_held_or_non_visual_effect());
+}
