@@ -3880,6 +3880,154 @@ fn fb_set_effect_enabled_0x006519b0_answers_zero_and_pushes_nothing() {
     assert!(machine.stack().is_empty());
 }
 
+/// ShowFloatyIcon(oCreature, sIconName), pushed last argument first.
+fn floaty_icon_call(creature: Op, icon: Op) -> Vec<Op> {
+    vec![
+        icon,
+        creature,
+        Op::Action {
+            command: SHOW_FLOATY_ICON,
+            args: 2,
+        },
+        Op::Retn,
+    ]
+}
+
+/// SHOWFLOATYICON 0x00662DB0: a creature's icon asked of the layer with the name as given (ShowFloatyIcon 0x0063FCF0,
+/// called at 0x00662E64), case and spaces kept.
+#[test]
+fn show_floaty_icon_0x00662db0_asks_the_layer_for_a_creature_s_icon_as_named() {
+    use crate::interface::FloatyRequest;
+    let mut world = World::default();
+    let hero = world.hero();
+    let foe = world.add(ObjectType::Creature, "foe", "", OBJECT_INVALID, Vec3::ZERO);
+    run_status(
+        &mut world,
+        floaty_icon_call(Op::Const(Value::Object(foe)), s(" Plot Giver ")),
+    )
+    .unwrap();
+    run_status(
+        &mut world,
+        floaty_icon_call(Op::Const(Value::Object(hero)), s("Merchant")),
+    )
+    .unwrap();
+    assert_eq!(
+        world.interface.floaties,
+        [
+            FloatyRequest::Icon {
+                creature: foe,
+                icon: " Plot Giver ".into(),
+            },
+            FloatyRequest::Icon {
+                creature: hero,
+                icon: "Merchant".into(),
+            },
+        ]
+    );
+}
+
+/// SHOWFLOATYICON 0x00662DB0 pops the object first (0x00662E02) and the name second (0x00662E26): the arguments swapped
+/// fail at the object's pop.
+#[test]
+fn show_floaty_icon_0x00662db0_pops_the_object_then_the_name() {
+    let mut world = World::default();
+    let hero = world.hero();
+    assert!(
+        run_status(
+            &mut world,
+            floaty_icon_call(s("PlotGiver"), Op::Const(Value::Object(hero)))
+        )
+        .is_err()
+    );
+    assert!(world.interface.floaties.is_empty());
+    run_status(
+        &mut world,
+        floaty_icon_call(Op::Const(Value::Object(hero)), s("PlotGiver")),
+    )
+    .unwrap();
+    assert_eq!(world.interface.floaties.len(), 1);
+}
+
+/// SHOWFLOATYICON 0x00662DB0: an object that is not a creature (GetCreatureById null, the JZ at 0x00662E55) asks
+/// nothing: a placeable, a store, an unknown id, the invalid object.
+#[test]
+fn show_floaty_icon_0x00662db0_a_non_creature_asks_nothing() {
+    let mut world = World::default();
+    let chest = world.add(ObjectType::Placeable, "chest", "", OBJECT_INVALID, Vec3::ZERO);
+    let store = world.add(ObjectType::Store, "store", "", OBJECT_INVALID, Vec3::ZERO);
+    for o in [chest, store, 9999, OBJECT_INVALID] {
+        run_status(
+            &mut world,
+            floaty_icon_call(Op::Const(Value::Object(o)), s("PlotGiver")),
+        )
+        .unwrap();
+    }
+    assert!(world.interface.floaties.is_empty());
+}
+
+/// SHOWFLOATYICON 0x00662DB0 passes an empty name to the layer as any other (no test of the name before 0x00662E64): the
+/// layer's call is what removes the creature's icon.
+#[test]
+fn show_floaty_icon_0x00662db0_passes_an_empty_name_to_the_layer() {
+    use crate::interface::FloatyRequest;
+    let mut world = World::default();
+    let hero = world.hero();
+    run_status(&mut world, floaty_icon_call(Op::Const(Value::Object(hero)), s(""))).unwrap();
+    assert_eq!(
+        world.interface.floaties,
+        [FloatyRequest::Icon {
+            creature: hero,
+            icon: String::new(),
+        }]
+    );
+}
+
+/// SHOWFLOATYICON 0x00662DB0: a first cell that is no object fails the command (-639, 0x00662E18), nothing asked.
+#[test]
+fn show_floaty_icon_0x00662db0_a_first_cell_that_is_no_object_fails() {
+    let mut world = World::default();
+    assert!(run_status(&mut world, floaty_icon_call(int(1), s("PlotGiver"))).is_err());
+    assert!(
+        run_status(
+            &mut world,
+            floaty_icon_call(Op::Const(Value::Float(1.0)), s("PlotGiver"))
+        )
+        .is_err()
+    );
+    assert!(world.interface.floaties.is_empty());
+}
+
+/// SHOWFLOATYICON 0x00662DB0: a second cell that is no string fails the command (-639, 0x00662E3C), nothing asked even
+/// for a creature.
+#[test]
+fn show_floaty_icon_0x00662db0_a_second_cell_that_is_no_string_fails() {
+    let mut world = World::default();
+    let hero = world.hero();
+    assert!(run_status(&mut world, floaty_icon_call(Op::Const(Value::Object(hero)), int(3))).is_err());
+    assert!(
+        run_status(
+            &mut world,
+            floaty_icon_call(Op::Const(Value::Object(hero)), Op::Const(Value::Object(hero)))
+        )
+        .is_err()
+    );
+    assert!(world.interface.floaties.is_empty());
+}
+
+/// SHOWFLOATYICON 0x00662DB0 answers a status alone (`XOR EAX,EAX` at 0x00662E76): nothing pushed, the cells under its
+/// arguments untouched, whether it asks or not.
+#[test]
+fn show_floaty_icon_0x00662db0_pushes_nothing() {
+    let mut world = World::default();
+    let hero = world.hero();
+    let chest = world.add(ObjectType::Placeable, "chest", "", OBJECT_INVALID, Vec3::ZERO);
+    for o in [hero, chest] {
+        let mut ops = vec![int(42)];
+        ops.extend(floaty_icon_call(Op::Const(Value::Object(o)), s("PlotGiver")));
+        assert_eq!(run_status(&mut world, ops).unwrap(), [Value::Int(42)]);
+    }
+}
+
 /// #356: ShowFloatyIcon (0x00662DB0) asks the layer for a creature's icon only; DisplayStatusMessage (0x006623E0) for the
 /// status line; SignalDamage (0x00662310) for the arrow, damager first, only between two creatures.
 #[test]
