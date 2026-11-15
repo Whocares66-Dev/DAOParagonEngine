@@ -582,6 +582,11 @@ impl Functions<'_> {
     /// (+0x6B8 and +0x6C8 cleared and refilled for the properties' count, 0x00758EB3..0x00758FA3). The value the setter
     /// counts is overwritten by the source's (+0x5A8 at 0x00758DDC). Nothing of the made-ammunition flag (+0x5D0, the
     /// constructor's false), the wearer's applied stats or the reservations (+0x6EC, the constructor's empty) is copied.
+    /// The variation and the heraldry are the source's by the constructor (`CItem::CItem_copy` 0x00A66320), the material
+    /// progression (+0x50C), unique (+0x610) and the recipe (+0x670) by `CopyFrom`.
+    ///
+    /// Left: the on-hit property shown and its power (+0x6D8, +0x6DC) are written by neither the constructor nor
+    /// `CopyFrom`, so the exe's copy holds whatever its memory held; here they are the source's.
     pub(crate) fn copy_from(&mut self, source: u32) -> Option<u32> {
         let o = self.world.get(source)?;
         let mut data = o.item.clone()?;
@@ -2663,8 +2668,13 @@ mod tests {
         d.sub_group = 6;
         d.props.properties = vec![5, 6];
         d.props.powers = vec![2, 3];
+        // The material progression (+0x50C, 0x00758C82), unique (+0x610, 0x00758CEE) and the recipe (+0x670, 0x00758C07).
+        d.material_progress = 3;
+        d.unique = true;
+        d.props.crafting_recipe = 9;
         let c = copied_from(&mut w, source);
         let (a, b) = (record(&w, source), record(&w, c));
+        assert_eq!((b.material_progress, b.unique, b.props.crafting_recipe), (3, true, 9));
         assert_eq!(
             (b.plot, b.droppable, b.stealable, b.base_item, b.stack, b.material),
             (a.plot, a.droppable, a.stealable, a.base_item, a.stack, a.material)

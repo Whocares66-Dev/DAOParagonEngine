@@ -22,8 +22,8 @@
 //! - A part of a stack is a split-off copy of n (0x00759740, only called by `Backpack::Remove` 0x007619E0 through 0x00761AAE;
 //!   [`Functions::split_off`], stores.md "The split"): an item whose infinite flag (+0x650) is set gives ONE copy of size n,
 //!   not clamped to the StackSize and not chunked, the original untouched; any other splits only for 0 < n < its stack, else
-//!   the whole item is taken. The copy (0x007589D0) keeps everything but the wearer, the trade state and the infinite flag
-//!   included; the buy (0x007ECF00, flags |= 0x404) clears the flag and sets the state to `old != 2`. On failure the
+//!   the whole item is taken. The copy (0x007589D0, [`Functions::copy_from`]) keeps the item's attributes, the trade state and the
+//!   infinite flag included, but not the wearer, the script variables or the runes; the buy (0x007ECF00, flags |= 0x404) clears the flag and sets the state to `old != 2`. On failure the
 //!   copy of an infinite original is destroyed (vtable +0x198), any other has its state restored and goes back to the
 //!   store's location (+0x444). The buyer's purse is `+0xBF0` -> `+0x28` -> `+0x90`, the party's for a pool member.
 
