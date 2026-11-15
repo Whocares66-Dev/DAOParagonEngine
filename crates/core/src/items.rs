@@ -2730,6 +2730,67 @@ mod items_tests {
         assert_eq!(super::stat_of(&StatTables::default(), BASE, 0, 3), 0.0);
     }
 
+    /// `ForScript_GetItemStat` (0x00753CE0): a stat with a Label whose itemstats cell the base item lacks keeps the 0.0 start
+    /// (FLDZ at 0x00753CEF), whatever the material's factor.
+    #[test]
+    fn for_script_get_item_stat_0x00753ce0_without_an_item_stats_cell_answers_0() {
+        let tables = StatTables {
+            strings: vec![(super::ITEM_STAT_DEFINES, 3, "Label", "attack")],
+            ints: vec![(super::MATERIAL_TYPES, 2, "Material", 4)],
+            floats: vec![
+                (super::ITEM_STATS, BASE + 1, "attack", 12.0),
+                (super::MATERIAL_RULES, 4, "attack", 1.5),
+            ],
+        };
+        assert_eq!(super::stat_of(&tables, BASE, 2, 3), 0.0);
+    }
+
+    /// 0x00753D33: a material of 0 (materialtypes' Material 0, or no materialtypes row) skips materialrules, so its row 0 is
+    /// not read and the factor stays the FLD1 of 0x00753D22.
+    #[test]
+    fn for_script_get_item_stat_0x00753ce0_material_0_skips_materialrules_row_0() {
+        let tables = StatTables {
+            strings: vec![(super::ITEM_STAT_DEFINES, 3, "Label", "attack")],
+            ints: vec![(super::MATERIAL_TYPES, 2, "Material", 0)],
+            floats: vec![
+                (super::ITEM_STATS, BASE, "attack", 12.0),
+                (super::MATERIAL_RULES, 0, "attack", 3.0),
+            ],
+        };
+        assert_eq!(super::stat_of(&tables, BASE, 2, 3), 12.0);
+        assert_eq!(super::stat_of(&tables, BASE, 9, 3), 12.0);
+    }
+
+    /// 0x00753D5E-0x00753D6C: a materialrules factor at or below 0 is made 1; a positive one, below 1 too, multiplies.
+    #[test]
+    fn for_script_get_item_stat_0x00753ce0_a_non_positive_factor_is_1() {
+        for (factor, want) in [(0.0, 12.0), (-2.0, 12.0), (0.5, 6.0), (2.0, 24.0)] {
+            let tables = StatTables {
+                strings: vec![(super::ITEM_STAT_DEFINES, 3, "Label", "attack")],
+                ints: vec![(super::MATERIAL_TYPES, 2, "Material", 4)],
+                floats: vec![
+                    (super::ITEM_STATS, BASE, "attack", 12.0),
+                    (super::MATERIAL_RULES, 4, "attack", factor),
+                ],
+            };
+            assert_eq!(super::stat_of(&tables, BASE, 2, 3), want, "factor {factor}");
+        }
+    }
+
+    /// 0x00753D59: a materialrules cell the material's row lacks leaves the factor at its 1 (0x00753D22).
+    #[test]
+    fn for_script_get_item_stat_0x00753ce0_a_missing_factor_is_1() {
+        let tables = StatTables {
+            strings: vec![(super::ITEM_STAT_DEFINES, 3, "Label", "attack")],
+            ints: vec![(super::MATERIAL_TYPES, 2, "Material", 4)],
+            floats: vec![
+                (super::ITEM_STATS, BASE, "attack", 12.0),
+                (super::MATERIAL_RULES, 5, "attack", 3.0),
+            ],
+        };
+        assert_eq!(super::stat_of(&tables, BASE, 2, 3), 12.0);
+    }
+
     fn ability(r: &Rig, item: u32) -> i32 {
         r.w.get(item).unwrap().item.as_ref().unwrap().ability
     }
