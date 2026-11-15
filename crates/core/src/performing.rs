@@ -955,8 +955,9 @@ impl ChunkOrigin {
 pub const UNMEASURED_BAND_DISTANCE: f32 = 1000.0;
 
 /// The factor on a dead creature's band distance where it is not an active party member (the double 1.2 at 0x00AFEBC0,
-/// 0x00617229).
-pub const DEAD_BAND_FACTOR: f32 = 1.2;
+/// 0x00617229): a double, so the float distance is multiplied by 1.2 as a double has it and the product stored as a float
+/// (`FMUL double ptr`, `FSTP float ptr` 0x0061722F), which is not always the float product by the float 1.2.
+pub const DEAD_BAND_FACTOR: f64 = 1.2;
 
 /// `LodManager::BandDistance` 0x006170F0, an object's distance for the band pass from the pass's point `eye`
 /// ([`update_origin`]), `model` where its model is drawn (the model holder's slot 0x60 on +0x70 and `AnimBase::GetPosition`
@@ -968,6 +969,11 @@ pub const DEAD_BAND_FACTOR: f32 = 1.2;
 ///   [`DEAD_BAND_FACTOR`] where it is dead (slot 0x1D0) and not an active party member (`CCCreature::IsActivePartyMember`
 ///   0x006A2CE0, 0x0061721C: a follower left in the pool but not in the party gets it). A door's (`door`: a placeable,
 ///   slot 0x24, whose BaseType +0x638 is 1) is halved (0x00617240).
+///
+/// Not ported, as play does not reach them: the manager's own factor on the distance (+0x20, skipped where +0x29 is set,
+/// 0x00617176) is the 1.0 the constructor stores (`FLD1`, 0x00618D0D) and nothing writes it after; the force argument that
+/// skips the area tests (0x006170F9) is 0 from both ported callers (`RebuildBands` 0x00618E76, `UpdateObjectBand`
+/// 0x00618AB3; `BandOfObject` 0x006173C0, the third, is not ported); and the world always has its player (0x0061712D).
 pub fn band_distance(world: &World, id: u32, eye: Vec3, model: Option<Vec3>, size: f32, door: bool) -> f32 {
     let Some(o) = world.get(id) else {
         return UNMEASURED_BAND_DISTANCE;
@@ -982,7 +988,7 @@ pub fn band_distance(world: &World, id: u32, eye: Vec3, model: Option<Vec3>, siz
     if o.kind == crate::world::ObjectType::Creature {
         d *= size_factor(size);
         if world.creature_dead(id) && !crate::party::is_active_party_member(world, id) {
-            d *= DEAD_BAND_FACTOR;
+            d = (f64::from(d) * DEAD_BAND_FACTOR) as f32;
         }
     }
     if door {
@@ -4116,6 +4122,42 @@ mod lod_tests {
         assert_eq!(band_distance(&w, c, EYE, Some(MODEL), 3.8, false), 2.5, "ratio 2.02");
         assert_eq!(band_distance(&w, c, EYE, Some(MODEL), 0.0, false), 5.0);
         assert_eq!(band_distance(&w, c, EYE, Some(MODEL), 1e-7, false), 5.0);
+        // 0x006171F6: a ratio of exactly 2 is not over 2.
+        assert_eq!(
+            band_distance(&w, c, EYE, Some(MODEL), 2.0 * 1.8848, false),
+            5.0,
+            "ratio 2"
+        );
+    }
+
+    /// 0x00617229, 0x0061722F: the dead factor is the double 1.2 (0x00AFEBC0), the product stored as a float: 3 m gives the
+    /// float nearest 3.6, where the float product by the float 1.2 is one step above it.
+    #[test]
+    fn band_distance_0x006170f0_multiplies_the_dead_factor_as_a_double() {
+        use crate::performing::band_distance;
+        let (mut w, area) = world();
+        let other = creature(&mut w, area, 1, Vec3::ZERO);
+        crate::test_support::set_health(&mut w, other, 0.0);
+        let got = band_distance(&w, other, EYE, Some(Vec3::new(3.0, 0.0, 0.0)), 0.0, false);
+        assert_eq!(got, 3.6_f32);
+        assert_ne!(got, 3.0_f32 * 1.2_f32);
+    }
+
+    /// 0x006170F0 only reads (it stores to its own stack alone): asked again it answers the same, and the object's area,
+    /// position, LOD class and death are as they were.
+    #[test]
+    fn band_distance_0x006170f0_changes_nothing() {
+        use crate::performing::band_distance;
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 1, Vec3::new(9.0, 0.0, 0.0));
+        crate::test_support::set_health(&mut w, c, 0.0);
+        let before = (w.get(c).unwrap().position, w.get(c).unwrap().lod_class);
+        let first = band_distance(&w, c, EYE, Some(MODEL), 1.0, false);
+        assert_eq!(band_distance(&w, c, EYE, Some(MODEL), 1.0, false), first);
+        let o = w.get(c).unwrap();
+        assert_eq!((o.position, o.lod_class), before);
+        assert_eq!(o.area, area);
+        assert!(w.creature_dead(c));
     }
 
     /// 0x0061720A..0x00617229: a dead creature that is not an active party member (IsActivePartyMember 0x006A2CE0) is
@@ -4131,11 +4173,11 @@ mod lod_tests {
         crate::test_support::set_health(&mut w, hero, 0.0);
         assert_eq!(
             band_distance(&w, other, EYE, Some(MODEL), 0.0, false),
-            5.0 * DEAD_BAND_FACTOR
+            (5.0 * DEAD_BAND_FACTOR) as f32
         );
         assert_eq!(
             band_distance(&w, other, EYE, Some(MODEL), 1.0, false),
-            5.0 * 1.5 * DEAD_BAND_FACTOR
+            (5.0 * 1.5 * DEAD_BAND_FACTOR) as f32
         );
         assert_eq!(
             band_distance(&w, hero, EYE, Some(MODEL), 0.0, false),
