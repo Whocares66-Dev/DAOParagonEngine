@@ -802,9 +802,11 @@ impl Functions<'_> {
                 if command == GET_EVENT_LOCATION {
                     // GetEventLocation (0x00658470, events.md): the event keeps a position alone
                     // (its vector), (0, 0, 0) past the end; the area is its creator's where the
-                    // creator is now, 0 (not OBJECT_INVALID) for a creator that is not there; the
-                    // orientation (0, 0, 0, w) the empty one, which GetFacingFromLocation reads back as -90 (0x00658577).
-                    let area = self.world.get(e.creator).map_or(0, |o| o.area);
+                    // creator is now (its +0x254, 0x00658529), 0 (not OBJECT_INVALID, EDI cleared at 0x0065851E) for a
+                    // creator `GetObjectById` (0x005D5BE0 at 0x00658520, `World::object`) does not find: one not there, or
+                    // the module, an area or the party; the orientation (0, 0, 0, w) the empty one, which
+                    // GetFacingFromLocation reads back as -90 (0x00658577).
+                    let area = self.world.object(e.creator).map_or(0, |o| o.area);
                     let position = e.locations.get(i).map_or(Vec3::ZERO, |l| l.position);
                     let v = self.keep_location(Location {
                         area,

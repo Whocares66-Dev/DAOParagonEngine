@@ -1640,6 +1640,84 @@ fn set_vector_makes_the_array_on_the_first_set() {
     assert_eq!(location(&w, &got).position, Vec3::new(1.0, 2.0, 3.0));
 }
 
+/// GetEventLocation (0x00658470): the position is the event's vector at the index (`GetVector` 0x00A59F10 at 0x00658503,
+/// copied at 0x00658561), each index its own.
+#[test]
+fn get_event_location_0x00658470_reads_the_vector_at_the_index() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let ev = vectorless_event(&mut w, c);
+    let ev = set_event_vector(&mut w, c, ev, 0, Vec3::new(1.0, 2.0, 3.0));
+    let ev = set_event_vector(&mut w, c, ev, 1, Vec3::new(4.0, 5.0, 6.0));
+    let got = call(&mut w, c, GET_EVENT_LOCATION, &[ev.clone(), I(1)]).remove(0);
+    assert_eq!(location(&w, &got).position, Vec3::new(4.0, 5.0, 6.0));
+    let got = call(&mut w, c, GET_EVENT_LOCATION, &[ev, I(0)]).remove(0);
+    assert_eq!(location(&w, &got).position, Vec3::new(1.0, 2.0, 3.0));
+}
+
+/// GetEventLocation (0x00658470): with no vector array (`JZ` at 0x006584F5) or an index at or past the count (`JLE` at
+/// 0x00658500) the position is (0, 0, 0), stored first (0x006584DE), and a location is pushed all the same.
+#[test]
+fn get_event_location_0x00658470_answers_the_origin_past_the_vectors() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let area = w.get(c).unwrap().area;
+    let ev = vectorless_event(&mut w, c);
+    let got = call(&mut w, c, GET_EVENT_LOCATION, &[ev.clone(), I(0)]);
+    assert_eq!(got.len(), 1, "a location is pushed: {got:?}");
+    let l = location(&w, &got[0]);
+    assert_eq!((l.position, l.area), (Vec3::ZERO, area));
+    let ev = set_event_vector(&mut w, c, ev, 0, Vec3::new(1.0, 2.0, 3.0));
+    for index in [1, 2] {
+        let got = call(&mut w, c, GET_EVENT_LOCATION, &[ev.clone(), I(index)]).remove(0);
+        assert_eq!(location(&w, &got).position, Vec3::ZERO, "index {index}");
+    }
+}
+
+/// GetEventLocation (0x00658470): the area is the creator's stored area (+0x254, 0x00658529) at the time of the call, not
+/// the area of the location SetEventLocation was given.
+#[test]
+fn get_event_location_0x00658470_takes_the_creators_area_now() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let elsewhere = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
+    let ev = vectorless_event(&mut w, c);
+    let ev = set_event_vector(&mut w, c, ev, 0, Vec3::new(1.0, 2.0, 3.0));
+    w.get_mut(c).unwrap().area = elsewhere;
+    let got = call(&mut w, c, GET_EVENT_LOCATION, &[ev, I(0)]).remove(0);
+    assert_eq!(location(&w, &got).area, elsewhere);
+}
+
+/// GetEventLocation (0x00658470): a creator `GetObjectById` (0x005D5BE0 at 0x00658520) does not find, one not there or
+/// the module, an area or the party, gives area 0 (EDI cleared at 0x0065851E), not OBJECT_INVALID.
+#[test]
+fn get_event_location_0x00658470_gives_area_0_for_a_creator_not_an_object() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let area = w.get(c).unwrap().area;
+    for creator in [OBJECT_INVALID, 0x0012_3456, w.module(), area, w.party()] {
+        let ev = vectorless_event(&mut w, creator);
+        let got = call(&mut w, c, GET_EVENT_LOCATION, &[ev, I(0)]).remove(0);
+        assert_eq!(location(&w, &got).area, 0, "creator {creator:#x}");
+    }
+}
+
+/// GetEventLocation (0x00658470): the orientation is the empty one, (0, 0, 0) (0x00658577), so IsLocationValid
+/// (0x0065AE20) rejects an event location at the origin and takes one at a stored vector in the creator's area.
+#[test]
+fn get_event_location_0x00658470_keeps_the_empty_orientation() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let ev = vectorless_event(&mut w, c);
+    let got = call(&mut w, c, GET_EVENT_LOCATION, &[ev.clone(), I(0)]).remove(0);
+    assert_eq!(location(&w, &got).orientation, Some(Vec3::ZERO));
+    assert_eq!(call(&mut w, c, IS_LOCATION_VALID, &[got]), [I(0)]);
+    let ev = set_event_vector(&mut w, c, ev, 0, Vec3::new(1.0, 2.0, 3.0));
+    let got = call(&mut w, c, GET_EVENT_LOCATION, &[ev, I(0)]).remove(0);
+    assert_eq!(location(&w, &got).orientation, Some(Vec3::ZERO));
+    assert_eq!(call(&mut w, c, IS_LOCATION_VALID, &[got]), [I(1)]);
+}
+
 /// An index inside the array replaces the vector there alone, the size kept (0x00A5AA1F JC, the store at 0x00A5AA3C).
 #[test]
 fn set_vector_replaces_inside_the_array() {
