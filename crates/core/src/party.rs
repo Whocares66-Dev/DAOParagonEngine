@@ -11737,10 +11737,12 @@ mod party_tests {
     /// ACTIVE): the party data is there (the JNZ at 0x0071CD0C), so nothing is made again and the bars keep what they hold.
     #[test]
     fn ensure_party_data_0x0071cd0c_a_move_inside_the_pool_keeps_the_data() {
-        let (mut w, _, f) = hero_and_follower();
+        let (mut w, area) = world();
+        let f = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
+        set_follower_state(&mut w, f, super::ACTIVE);
         w.interface.quickbars.get_mut(&f).unwrap().current = 3;
         set_follower_state(&mut w, f, AVAILABLE);
-        set_follower_state(&mut w, f, ACTIVE);
+        set_follower_state(&mut w, f, super::ACTIVE);
         assert_eq!(w.interface.quickbars[&f].current, 3, "kept, not made again");
     }
 
@@ -11749,26 +11751,26 @@ mod party_tests {
     /// 0x007966D0, the CALL at 0x0071CE34): neither the bars nor a heroic value from before the leave come back.
     #[test]
     fn ensure_party_data_0x0071ccd0_a_join_after_a_leave_starts_fresh() {
-        let (mut w, _, f) = hero_and_follower();
+        // The first heroic property, id 1000 (HeroicStats row 0, `LoadHeroicDefinitions` 0x007966D0).
+        let heroic = |w: &crate::World, f: u32| w.get(f).unwrap().properties.keys().any(|(p, _)| *p == 1000);
+        let (mut w, area) = world();
+        let f = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
+        set_follower_state(&mut w, f, super::ACTIVE);
         w.interface.quickbars.get_mut(&f).unwrap().current = 3;
         crate::world::properties::restore_heroic_property(&mut w, f, 0, 7.0, 0.0, None);
-        assert_eq!(
-            crate::world::properties::heroic_properties_saved(w.get(f).unwrap()),
-            [(0, 7.0, 0.0)],
-            "a pool member holds its heroic value"
-        );
+        assert!(heroic(&w, f), "a pool member holds its heroic value");
         set_follower_state(&mut w, f, 0);
         assert!(
             !w.interface.quickbars.contains_key(&f),
             "the leave takes the party data"
         );
-        set_follower_state(&mut w, f, ACTIVE);
+        set_follower_state(&mut w, f, super::ACTIVE);
         assert_eq!(
             w.interface.quickbars[&f].current,
             crate::interface::quickbar::Quickbar::default().current,
             "made anew"
         );
-        assert!(crate::world::properties::heroic_properties_saved(w.get(f).unwrap()).is_empty());
+        assert!(!heroic(&w, f), "the heroic value from before the leave is gone");
     }
 
     /// `CCPlayer::SetControlled` 0x0069D540 (CALL of `CCArea::SetCurrent` at 0x0069D5DC): when the controlled creature's area

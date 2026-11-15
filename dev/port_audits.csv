@@ -78,6 +78,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0048A030,OnlineFeatures::LoadOrCreateProfile,changed,False,True,b6-1113-110440-18144,1.64,5.7
 0x004A62E0,ECBase::ECDynArray<unsigned int>::RemoveAt,changed,False,True,b1-1113-002858-46964,0.68,2.7
 0x004BFFF0,Clock::Microseconds,changed,True,True,b1-1112-173210-48472,0.82,3.6
+0x004C09D0,ScriptBackend::ForScript_StringToFloat,same,False,,b7-1115-034234-33612,1.07,2.9
 0x004C0A50,ECBase::ECString::EqualsNoCase,changed,True,True,b2-1112-214109-10424,1.97,3.4
 0x004C0AA0,ECBase::ECString::EqualsNoCase,changed,False,True,b3-1112-232147-10424,0.69,2.7
 0x004C0FB0,ECBase::ECString::Find,changed,False,True,b4-1112-183212-48028,1.5,3.5
@@ -1078,10 +1079,13 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0069F330,ClampReach60,failed,False,True,b5-1114-115842-26000,1.13,2.9
 0x0069F360,CCCreature::SetDecayDelay,same,False,,by-hand-1114,0.0,0.0
 0x0069F3A0,CCCreature::SnapshotAppearance,same,False,,by-hand-1114,0.0,0.0
+0x0069F440,ScriptBackend::ForScript_InitHeartbeat,changed,False,,b5-1115-040701-33612,0.25,1.6
 0x0069F460,CCCreature::ForScript_EndHeartbeat,same,False,,b3-1114-153924-32464,0.37,1.4
 0x0069F4A0,CCCreature::SetIsStatue,changed,True,,b3-1114-153924-32464,1.54,3.5
 0x0069F530,Combat::MergeAttackResults,failed,False,True,b3-1114-120109-26000,0.92,2.2
 0x0069F590,CCCreature::SetAnimationPaused,changed,True,,b7-1114-153159-32464,3.28,6.0
+0x0069F810,SyncAlign::IsRatePositive,changed,False,,b7-1115-034234-33612,0.24,1.1
+0x0069F840,SyncAlign::IsRateNegative,changed,False,,b7-1115-034234-33612,0.15,0.6
 0x0069F870,CreaturePool::CreaturePool(const std::wstring&),changed,True,True,b6-1112-232439-10424,0.68,5.0
 0x0069FCC0,CreaturePoolRef::Ensure,changed,False,True,b2-1112-231527-10424,0.53,2.2
 0x0069FE20,CCCreature::GetStats,same,False,,by-hand-1114,0.0,0.0
@@ -1236,6 +1240,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x006A9600,CCItem::GetReservationCount,changed,False,True,b2-1114-091713-38240,0.6,2.0
 0x006AA440,CCCreature::PlaceInPartyFormation,changed,True,False,b4-1114-105008-26000,5.48,11.7
 0x006AA4D0,CCCreature::UpdateSoundEmitters,changed,False,,b6-1115-030359-33612,0.87,2.4
+0x006AA7E0,CCCreature::Play,changed,True,,b7-1115-034234-33612,7.06,6.8
 0x006AA890,CCCreature::SetVisible,changed,True,,b3-1115-034355-33612,4.39,10.6
 0x006AA8F0,CCCreature::FadeOutFinishedAnimation,changed,False,,b2-1114-152635-32464,2.86,2.4
 0x006AA940,CCCreature::PlayMovementSoundInstance,changed,True,,b6-1115-030359-33612,3.13,7.2
@@ -1375,6 +1380,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x006C3D60,CameraRig::ReleaseAllBehaviours,changed,False,True,b3-1112-175739-48028,0.51,1.7
 0x006C4430,CameraRig::AddBehaviour,changed,False,True,b3-1112-180823-48028,1.33,3.3
 0x006C4A00,CameraRig::StartLookAt,changed,False,True,b3-1112-180823-48028,0.91,2.3
+0x006C8720,GameModeLoading::RemovePartyFromArea,changed,True,,b5-1115-040701-33612,1.35,4.2
 0x006CBA90,SaveLoadProxy::SetFlag_0x170,changed,True,True,b5-1112-163542-48472,1.5,6.8
 0x006CC090,HeroInfo::ReadMetaName,changed,True,False,b6-1112-213836-10424,3.44,8.6
 0x006CC440,HeroInfo::ReadMetaRace,cannot,False,False,b1-1113-123818-18144,1.21,2.9
@@ -1501,6 +1507,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00717530,GUI::GUIBookback::RegisterMessageHandlers,changed,False,True,b6-1112-171641-48472,1.14,4.6
 0x00717560,GUI::GUIBookback::RegisterClass,changed,False,True,b6-1112-171641-48472,0.63,3.0
 0x007178B0,GUI::GUIBookback::GUIBookback,changed,False,True,b6-1112-221915-10424,1.34,3.9
+0x00718210,GameModeGUI::HandleMessage_GiftItemMessage,changed,False,,b5-1115-040701-33612,0.46,1.5
 0x007199D0,CCCreatureStats::GetAbilityVector,same,False,,by-hand-1114,0.0,0.0
 0x00719A00,CCCreatureStats::NotifyPropertyChanged,changed,True,,b9-1114-161734-32464,1.75,3.6
 0x00719A40,CCCreatureStats::SetAbilityGuiAttribute,changed,False,,b7-1114-174338-32464,0.53,1.5
@@ -1548,6 +1555,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0071C7E0,CooldownManager::Remove,changed,False,,b3-1114-180340-32464,0.36,1.3
 0x0071C840,CooldownManager::Tick,changed,False,,b9-1114-172408-32464,4.51,3.0
 0x0071CA70,CCCreatureStats::TickCooldowns,changed,False,,b9-1114-172408-32464,4.2,1.6
+0x0071CCD0,CCCreatureStats::EnsureCreatureAbilities,changed,False,,b5-1115-040701-33612,2.2,4.3
 0x0071CE90,CCCreatureStats::CanUseAbility,changed,True,,b10-1114-154628-32464,3.18,6.3
 0x0071D1B0,CCCreatureStats::RefreshQuickslotUsable,changed,False,,b4-1115-004203-44076,2.93,4.1
 0x0071D4A0,CCCreatureStats::UpdateQuickbarUsable,same,False,,by-hand-1114,0.0,0.0
@@ -1735,6 +1743,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0074D250,CCPlaceable::HasLosMask,changed,False,,b8-1114-161014-32464,0.4,1.1
 0x0074D350,CCPlaceable::SetCollisionBlocking,changed,True,,b12-1114-180517-32464,1.89,5.3
 0x0074D600,CCPlaceable::SaveToStruct,cannot,False,,b8-1114-210644-44076,0.94,1.6
+0x0074D840,CCPlaceable::UpdateAILevel,changed,False,,b5-1115-040701-33612,0.64,1.9
 0x0074DA40,CCPlaceable::Update,changed,True,,b11-1115-035103-33612,6.38,12.0
 0x0074DAA0,CCPlaceable::RaisePlaceableCollisionEvent,changed,False,,b8-1115-011315-44076,0.33,1.7
 0x0074DBA0,CCPlaceable::ApplyWalkPatch,same,False,,by-hand-1114,0.0,0.0
@@ -2015,6 +2024,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x007A3810,CSSubActionHandler::HandleCreaturesInTheWay,changed,True,,b11-1114-143050-32464,2.55,5.3
 0x007A3A20,CSSubActionHandler::ReactToCreatureInTheWay,changed,False,,b11-1114-143050-32464,0.61,1.8
 0x007A3B90,CSSubActionHandler::KeepWalkerOutOfConversation,changed,False,,b2-1115-013810-44076,0.5,1.9
+0x007A3C80,CSSubActionHandler::JumpToObject,changed,True,,b7-1115-034234-33612,7.67,16.3
 0x007A4BC0,CSSubActionHandler::GetInteractionAnimation,changed,True,,b7-1115-011632-44076,1.39,4.0
 0x007A4D50,CSSubActionHandler::PlayClipTimed,same,False,,by-hand-1114,0.0,0.0
 0x007A4DD0,CSSubActionHandler::QueueAimFireIfSeen,changed,True,,b10-1114-233323-44076,3.4,8.5
