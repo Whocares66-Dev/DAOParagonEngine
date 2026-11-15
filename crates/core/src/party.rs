@@ -2686,10 +2686,14 @@ impl Functions<'_> {
             ADD_TO_PARTY => {
                 // AddToParty (oCreatureToAdd, oPlayer), registered by the exe and commented out of
                 // script.ldf; its second object is popped and never used. SetFollowerState(o,
-                // ACTIVE) (0x0065E560, DAOLib dev/PARTY.md).
-                let o = m.pop_object()?;
-                m.pop_object()?;
-                self.set_follower_state(o, ACTIVE);
+                // ACTIVE) (0x0065E560, DAOLib dev/PARTY.md), only where the client has a party
+                // (`g_clientExoApp`+0xD0 then its +0x58, the JZs at 0x0065E5A3 and 0x0065E5AA:
+                // `get_party`); with none, nothing.
+                let o = m.pop_object()?; // CALL 0x00A2F6D0 at 0x0065E56D
+                m.pop_object()?; // CALL 0x00A2F6D0 at 0x0065E58C
+                if get_party(self.world).is_some() {
+                    self.set_follower_state(o, ACTIVE); // CALL 0x0063B9A0 at 0x0065E5B2
+                }
             }
             REMOVE_FROM_PARTY => {
                 // RemoveFromParty (oCreature): SetFollowerState(oCreature, INVALID) (0x0065E5C0 to
@@ -7587,6 +7591,80 @@ mod tests {
         assert_eq!(members(&w), [hero]);
         assert_eq!(pool(&w), [hero]);
         assert_eq!(call(&mut w, hero, GET_FOLLOWER_STATE, &[O(alistair)]), [I(0)]);
+    }
+
+    /// AddToParty (0x0065E560) with the client's party: SetFollowerState(o, ACTIVE) (`PUSH 0x1` at 0x0065E5AF, CALL
+    /// 0x0063B9A0 at 0x0065E5B2): a creature outside the pool joins the pool and the active party, ACTIVE.
+    #[test]
+    fn add_to_party_0x0065e560_makes_a_newcomer_an_active_member() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let g = w.add(ObjectType::Creature, "g", "", w.module(), Vec3::ZERO);
+        call(&mut w, hero, ADD_TO_PARTY, &[O(g), O(hero)]);
+        assert_eq!(follower_state(&w, g), ACTIVE);
+        assert!(in_pool(&w, g));
+        assert!(in_party(&w, g));
+        assert_eq!(members(&w), [hero, g]);
+    }
+
+    /// 0x0065E560 on a pool member out of the active party (AVAILABLE): ACTIVE brings it back into the party.
+    #[test]
+    fn add_to_party_0x0065e560_brings_a_pooled_follower_into_the_party() {
+        let (mut w, hero, f) = hero_and_follower();
+        set_follower_state(&mut w, f, AVAILABLE);
+        assert!(!in_party(&w, f));
+        call(&mut w, hero, ADD_TO_PARTY, &[O(f), O(hero)]);
+        assert_eq!(follower_state(&w, f), ACTIVE);
+        assert_eq!(members(&w), [hero, f]);
+    }
+
+    /// 0x0065E560 acts on the first object popped (0x0065E56D into [ESP], passed at 0x0065E5AC); the second (0x0065E58C,
+    /// [ESP+4]) is never read: whatever it is, only the first joins, and the second is left as it was.
+    #[test]
+    fn add_to_party_0x0065e560_uses_the_first_object_only() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let g = w.add(ObjectType::Creature, "g", "", w.module(), Vec3::ZERO);
+        let h = w.add(ObjectType::Creature, "h", "", w.module(), Vec3::ZERO);
+        call(&mut w, hero, ADD_TO_PARTY, &[O(g), O(h)]);
+        assert!(in_party(&w, g));
+        assert!(!in_pool(&w, h));
+        assert_eq!(follower_state(&w, h), 0);
+        let k = w.add(ObjectType::Creature, "k", "", w.module(), Vec3::ZERO);
+        call(&mut w, hero, ADD_TO_PARTY, &[O(k), O(OBJECT_INVALID)]);
+        assert!(in_party(&w, k));
+        assert_eq!(members(&w), [hero, g, k]);
+    }
+
+    /// 0x0065E560 with no client party (the JZs at 0x0065E5A3 and 0x0065E5AA skip the call): nothing changes, the creature
+    /// stays outside the pool and the party.
+    #[test]
+    fn add_to_party_0x0065e560_does_nothing_with_no_party() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let g = w.add(ObjectType::Creature, "g", "", w.module(), Vec3::ZERO);
+        let party = w.party();
+        w.destroy(party);
+        assert_eq!(get_party(&w), None);
+        let pool_before = pool(&w);
+        call(&mut w, hero, ADD_TO_PARTY, &[O(g), O(hero)]);
+        assert_eq!(follower_state(&w, g), 0);
+        assert!(!in_pool(&w, g));
+        assert!(!in_party(&w, g));
+        assert_eq!(pool(&w), pool_before);
+    }
+
+    /// 0x0065E560 answers 0 (`XOR EAX,EAX` at 0x0065E5B7) and pushes nothing, with a party and without one.
+    #[test]
+    fn add_to_party_0x0065e560_pushes_no_value() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let g = w.add(ObjectType::Creature, "g", "", w.module(), Vec3::ZERO);
+        assert!(call(&mut w, hero, ADD_TO_PARTY, &[O(g), O(hero)]).is_empty());
+        let party = w.party();
+        w.destroy(party);
+        let k = w.add(ObjectType::Creature, "k", "", w.module(), Vec3::ZERO);
+        assert!(call(&mut w, hero, ADD_TO_PARTY, &[O(k), O(hero)]).is_empty());
     }
 
     #[test]
