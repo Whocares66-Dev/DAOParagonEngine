@@ -725,7 +725,7 @@ impl Functions<'_> {
                 // of only spaces and tabs, or none, makes the exe's `substr` throw: it is handed on as it was.
                 let column = crate::ec_string::trim(&popped, &crate::ec_string::SPACE_AND_TAB).unwrap_or(&popped);
                 // No data tables (no rules loaded) is no table found: the command's own empty answer is pushed (0x0065424E,
-                // 0x00653FEE: the lookup is skipped, not the push).
+                // GetM2DAString's `JZ` at 0x0065400F: the lookup is skipped, not the push).
                 let data = self.data;
                 m.push(match command {
                     GET_M2DA_INT => Value::Int(data.and_then(|d| d.m2da_int(table, &column, row, &file)).unwrap_or(0)),
@@ -2159,8 +2159,8 @@ mod tests {
         );
     }
 
-    /// 0x00653F7B, 0x00653FD0, 0x00653FE4: a pop that fails (an empty stack, an argument of the wrong type) ends the command
-    /// with an error (-641, 0x00653FB1) and pushes nothing.
+    /// 0x00653F7B, 0x00653FD0, 0x00653FE4, 0x00654002: a pop that fails (an empty stack, an argument of the wrong type) ends
+    /// the command with an error (-639, 0xFFFFFD81 at 0x00653FB1) and pushes nothing.
     #[test]
     fn get_m2da_string_0x00653ef0_fails_and_pushes_nothing_where_a_pop_fails() {
         let (answer, stack) = get_m2da_string_raw(&[]);
