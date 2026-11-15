@@ -1802,6 +1802,15 @@ pub fn restore_follower_state(world: &mut World, o: u32, state: i32) {
     note_joined(world, o);
 }
 
+/// `CCCreature::LoadFromStruct` (0x006BE980): whether a creature a save's load restores is active. The common read gives it
+/// its saved SavegameObjectActive first (`CCObject::LoadFromStruct` 0x00698ED0, the byte +0x2C5 at 0x006990B9), then the
+/// creature's read of SavegamePartyMembers (0x3F4B) writes that byte 1 for a follower saved ACTIVE or LOCKED_ACTIVE
+/// (0x006BEA63 `CMP BL,0x1`, 0x006BEA68 `CMP BL,0x7`, the store at 0x006BEA6D), whatever Active it was saved with: a
+/// member of the active party always comes back in play. Any other state, or none (0), leaves the saved flag.
+pub fn load_from_struct_active(saved_active: bool, follower_state: i32) -> bool {
+    saved_active || matches!(follower_state, ACTIVE | LOCKED_ACTIVE)
+}
+
 /// The notice AdjustFollowerApproval(bNotify) queues on the party (party+0x330, type 8, 0x006298F0; Party.md): the raw
 /// amount asked for, not the change made after the clamp. Each call is queued as it came, in order: the merging with the
 /// follower's alert is `Notifications::AddApprovalChange`'s (`Alerts::add_approval_change`), which the host applies to each.
@@ -8435,6 +8444,32 @@ mod party_tests {
                 "a pool member is refused (0x006342E0)"
             );
         }
+    }
+
+    /// `CCCreature::LoadFromStruct` 0x006BE980: a follower saved ACTIVE or LOCKED_ACTIVE is active whatever Active it was saved
+    /// with (0x006BEA63, 0x006BEA68, the store at 0x006BEA6D); any other state, or none, leaves the saved flag.
+    #[test]
+    fn load_from_struct_0x006be980_forces_an_active_followers_flag() {
+        use super::{ACTIVE, AVAILABLE, LOCKED_ACTIVE, SUSPENDED, UNAVAILABLE, load_from_struct_active};
+        for state in [ACTIVE, LOCKED_ACTIVE] {
+            assert!(load_from_struct_active(false, state), "state {state}");
+        }
+        for state in [0, AVAILABLE, UNAVAILABLE, SUSPENDED] {
+            assert!(!load_from_struct_active(false, state), "state {state}");
+            assert!(load_from_struct_active(true, state), "state {state}");
+        }
+    }
+
+    /// 0x006BEA74 `TEST BL,BL; JZ 0x006beaba`: a saved state of 0 makes no SetFollowerState call and the creature stays out of
+    /// the pool; a non-zero one puts it in.
+    #[test]
+    fn load_from_struct_0x006be980_only_a_non_zero_state_joins_the_pool() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::new(3.0, 0.0, 0.0));
+        restore_follower_state(&mut w, c, 0);
+        assert!(!super::in_pool(&w, c));
+        restore_follower_state(&mut w, c, super::AVAILABLE);
+        assert!(super::in_pool(&w, c));
     }
 
     /// `CCParty::SelectFirstControllable` 0x00636C00: with no living controllable member the loop ends at 0x00636C2B and

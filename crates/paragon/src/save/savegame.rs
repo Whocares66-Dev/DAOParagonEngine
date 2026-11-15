@@ -422,7 +422,8 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
     }
     let data = f.data;
     if let Some(o) = f.world.get_mut(id) {
-        o.set_loaded_active(c.active);
+        // Its saved Active, which a follower saved ACTIVE or LOCKED_ACTIVE overrides (0x006BEA6D).
+        o.set_loaded_active(paragon_core::load_from_struct_active(c.active, c.follower_state));
         o.position = paragon_core::math::Vec3::from_array(c.position);
         o.load_rotation(paragon_core::math::Quat::from_array(c.orientation));
         for (key, value) in [
@@ -1078,7 +1079,8 @@ fn restore_hero(f: &mut Functions<'_>, hero: u32, h: &SavedCreature) {
     }
     // Its active flag as saved, as any object's (`apply_creature`; the common object read 0x00698ED0, CCObject slot
     // 34, reads `SavegameObjectActive` 16201 for every kind, the hero's CRP1 too: DAOLib dev/SAVES.md): a hero the
-    // area put out of play, the city gates' reserve standing in for it (#297), stays out after a load.
+    // area put out of play, the city gates' reserve standing in for it (#297), stays out after a load, unless it was saved
+    // ACTIVE or LOCKED_ACTIVE, which the creature's read puts back in play (`load_from_struct_active`, 0x006BEA6D).
     apply_creature(f, hero, h);
     if let Some(o) = f.world.get_mut(hero) {
         o.script = if h.event_script.is_empty() {
@@ -2051,6 +2053,171 @@ mod tests {
             apply_creature(&mut Functions::new(&mut world), id, &saved);
             assert_eq!(world.get(id).unwrap().creature.items_scaled, scaled);
         }
+    }
+
+    /// A world with an area and one creature in it, the object a save's creature record is restored onto.
+    fn creature_in_area() -> (World, u32, u32) {
+        let mut world = World::default();
+        let module = world.module();
+        let area = world.add(ObjectType::Area, "area", "area", module, paragon_core::math::Vec3::ZERO);
+        let id = world.add(ObjectType::Creature, "c", "c", area, paragon_core::math::Vec3::ZERO);
+        (world, id, area)
+    }
+
+    /// `CCCreature::LoadFromStruct` (0x006BE980) runs the common object read first (CALL 0x00698ED0 at 0x006BE9FB): the
+    /// creature comes back where it was saved, with its saved Plot, team and variables.
+    #[test]
+    fn load_from_struct_0x006be980_reads_the_common_fields_first() {
+        let (mut world, id, _) = creature_in_area();
+        let saved = SavedCreature {
+            position: [1.0, 2.0, 3.0],
+            plot: true,
+            team: 5,
+            vars: vec![Var {
+                name: "SAVED".into(),
+                value: VarValue::Int(4),
+            }],
+            ..Default::default()
+        };
+        apply_creature(&mut Functions::new(&mut world), id, &saved);
+        let o = world.get(id).unwrap();
+        assert_eq!(o.position, paragon_core::math::Vec3::new(1.0, 2.0, 3.0));
+        assert_eq!((o.state.get("plot"), o.state.get("team")), (Some(&1), Some(&5)));
+        assert_eq!(o.locals.ints.get("SAVED"), Some(&4));
+    }
+
+    /// 0x006BEA6D: a creature saved ACTIVE (1) or LOCKED_ACTIVE (7) comes back active though saved inactive; saved
+    /// AVAILABLE (2), or with no state (0), it keeps the Active it was saved with.
+    #[test]
+    fn load_from_struct_0x006be980_an_active_follower_comes_back_active() {
+        for (state, active) in [(1, true), (7, true), (2, false), (0, false)] {
+            let (mut world, id, _) = creature_in_area();
+            let saved = SavedCreature {
+                active: false,
+                follower_state: state,
+                ..Default::default()
+            };
+            apply_creature(&mut Functions::new(&mut world), id, &saved);
+            assert_eq!(world.get(id).unwrap().active, active, "state {state}");
+        }
+        let (mut world, id, _) = creature_in_area();
+        let saved = SavedCreature {
+            active: true,
+            ..Default::default()
+        };
+        apply_creature(&mut Functions::new(&mut world), id, &saved);
+        assert!(world.get(id).unwrap().active, "a saved Active stays");
+    }
+
+    /// 0x006BEB09: a set non-party byte (0x3F97) makes the creature a non-party follower (AddNonPartyFollower).
+    #[test]
+    fn load_from_struct_0x006be980_a_non_party_byte_lists_the_creature() {
+        let (mut world, id, _) = creature_in_area();
+        let saved = SavedCreature {
+            active: true,
+            non_party: true,
+            ..Default::default()
+        };
+        apply_creature(&mut Functions::new(&mut world), id, &saved);
+        assert!(paragon_core::is_non_party_follower(&world, id));
+    }
+
+    /// 0x006BEEF3 to 0x006BEF54: each saved class and rank goes through SetClassRank in the list's order, so a later 0 takes
+    /// out the class an earlier entry gave.
+    #[test]
+    fn load_from_struct_0x006be980_class_ranks_go_through_set_class_rank_in_order() {
+        let (mut world, id, _) = creature_in_area();
+        let saved = SavedCreature {
+            class_ranks: vec![(1, 3), (2, 4), (1, 0)],
+            ..Default::default()
+        };
+        apply_creature(&mut Functions::new(&mut world), id, &saved);
+        assert_eq!(world.get(id).unwrap().creature.class_ranks, [(2, 4)]);
+    }
+
+    /// 0x006BF60E and 0x006BF644: a saved pool name makes the creature's pool reference, and the saved available byte sets it.
+    #[test]
+    fn load_from_struct_0x006be980_a_pool_name_makes_the_reference_and_its_byte_sets_it() {
+        let (mut world, id, _) = creature_in_area();
+        let saved = SavedCreature {
+            pool_name: "pool_a".into(),
+            pool_available: Some(false),
+            ..Default::default()
+        };
+        apply_creature(&mut Functions::new(&mut world), id, &saved);
+        let pool = world.get(id).unwrap().creature.pool.as_ref().expect("a pool reference");
+        assert_eq!(pool.name, "pool_a");
+        assert!(!world.get_pool_available(id));
+    }
+
+    /// 0x006BEDE5 and 0x006BF6D8: ItemsScaled (+0xCC4) and TimeSinceDeath (+0xC88) come back as saved.
+    #[test]
+    fn load_from_struct_0x006be980_items_scaled_and_time_since_death_come_back() {
+        let (mut world, id, _) = creature_in_area();
+        let saved = SavedCreature {
+            items_scaled: true,
+            time_since_death: 1500,
+            ..Default::default()
+        };
+        apply_creature(&mut Functions::new(&mut world), id, &saved);
+        let o = world.get(id).unwrap();
+        assert!(o.creature.items_scaled);
+        assert_eq!(o.creature.decay.dead_ms, 1500.0);
+    }
+
+    /// 0x006BF0A9: SavegamePlayerSoundSet goes through SetSoundSet without the default flag: the set is the saved one, and the
+    /// default stays the template's.
+    #[test]
+    fn load_from_struct_0x006be980_the_saved_sound_set_is_set_without_the_default() {
+        let (mut world, id, _) = creature_in_area();
+        paragon_core::load_sound_set(&mut world, id, "template_set");
+        let saved = SavedCreature {
+            sound_set: "saved_set".into(),
+            ..Default::default()
+        };
+        apply_creature(&mut Functions::new(&mut world), id, &saved);
+        assert_eq!(paragon_core::sound_set(&world, id), "saved_set");
+        assert_eq!(
+            world
+                .get(id)
+                .unwrap()
+                .strings
+                .get("default_sound_set")
+                .map(String::as_str),
+            Some("template_set")
+        );
+    }
+
+    /// 0x006BEB97 then 0x006BEB9E: the saved stats are loaded, then UpdateCanLevelUp runs over them: saved attribute points
+    /// (property 34) leave the creature able to level up.
+    #[test]
+    fn load_from_struct_0x006be980_the_stats_load_then_update_can_level_up() {
+        let (mut world, id, _) = creature_in_area();
+        let saved = SavedCreature {
+            has_stats: true,
+            stats: vec![daolib_sys::save::Stat {
+                property: 34,
+                base: 2.0,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        apply_creature(&mut Functions::new(&mut world), id, &saved);
+        assert!(world.interface.can_level_up.contains(&id));
+    }
+
+    /// 0x006BEE41 and 0x006BEE79: the saved racial type and Interactive are the creature's after the load.
+    #[test]
+    fn load_from_struct_0x006be980_race_and_interactive_come_back() {
+        let (mut world, id, _) = creature_in_area();
+        let saved = SavedCreature {
+            race: 3,
+            interactive: true,
+            ..Default::default()
+        };
+        apply_creature(&mut Functions::new(&mut world), id, &saved);
+        let o = world.get(id).unwrap();
+        assert_eq!((o.state.get("race"), o.state.get("interactive")), (Some(&3), Some(&1)));
     }
 
     /// A creature saved shapechanged (the bear's row 9, its own 3 as SavegameAppearanceOriginalType) comes back as the
