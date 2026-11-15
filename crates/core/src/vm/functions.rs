@@ -9328,6 +9328,16 @@ mod script_command_tests {
         }
     }
 
+    /// `ScriptCommand::YARDSTOMETERS` (0x0064FDD0): the factor at 0x00B07DA0 is 0.9114, not the true 0.9144 metres per
+    /// yard; the exe's error is kept.
+    #[test]
+    fn yardstometers_0x0064fdd0_uses_the_exes_factor_0_9114() {
+        assert_eq!(float_of(YARDS_TO_METERS, vec![Value::Float(1.0)], 1), 0.9114f64 as f32);
+        let hundred = float_of(YARDS_TO_METERS, vec![Value::Float(100.0)], 1);
+        assert_eq!(hundred, (100.0f64 * 0.9114) as f32);
+        assert_ne!(hundred, (100.0f64 * 0.9144) as f32);
+    }
+
     /// `ScriptCommand::ANGLETOVECTOR` (0x0064F260): the angle times the exe's pi/180 is stored to a float (0x0064F2B4) before it
     /// is sin/cos'd.
     #[test]
