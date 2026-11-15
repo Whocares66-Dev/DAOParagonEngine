@@ -2058,6 +2058,82 @@ mod tests {
         assert_eq!(alerts.uber.len(), 1);
     }
 
+    /// AddAbilityAlert 0x00629DC0: no record, or one of category 12 (the caller's `None`), and nothing: no alert, no notice
+    /// (JZ 0x00629DD5, JZ 0x00629DE5).
+    #[test]
+    fn ability_alert_0x00629dc0_without_a_record_does_nothing() {
+        let mut alerts = Alerts::default();
+        alerts.add_ability_alert(CREATURE, None, true);
+        assert!(alerts.list.is_empty());
+        assert_eq!(alerts.notified, 0);
+        alerts.add_ability_alert(CREATURE, Some(ABILITY_TYPE), false);
+        alerts.add_ability_alert(9, None, true);
+        let a = &alerts.list[0];
+        assert_eq!((a.object, a.amount, a.was_uber), (CREATURE, ABILITY_TYPE, false));
+        assert_eq!(alerts.notified, 1);
+    }
+
+    /// 0x00629DC0: with no type 7 alert, a new one (New true) goes after the others (GetOrCreateByType(7), 0x00629DEC).
+    #[test]
+    fn ability_alert_0x00629dc0_appends_when_none_is() {
+        let mut alerts = Alerts::default();
+        alerts.list.push(AlertView::of(ALERT_MONEY));
+        alerts.add_ability_alert(CREATURE, Some(ABILITY_TYPE), false);
+        assert_eq!(alerts.list.len(), 2);
+        assert_eq!(alerts.list[1].kind, ALERT_ABILITY);
+        assert!(alerts.list[1].new);
+    }
+
+    /// 0x00629DC0: an ability alert there is rewritten in place: none added, its `New` as the movie left it.
+    #[test]
+    fn ability_alert_0x00629dc0_rewrites_the_one_there() {
+        let mut alerts = Alerts::default();
+        alerts.list.push(AlertView {
+            new: false,
+            ..AlertView::of(ALERT_ABILITY)
+        });
+        alerts.add_ability_alert(CREATURE, Some(ABILITY_TYPE), true);
+        assert_eq!(alerts.list.len(), 1);
+        let a = &alerts.list[0];
+        assert!(!a.new);
+        assert_eq!((a.object, a.amount, a.was_uber), (CREATURE, ABILITY_TYPE, true));
+    }
+
+    /// 0x00629DC0: `IntegerArg` the record's +0x68 (0x00629E01), `ObjectID` the first argument (0x00629E13), `WasUber` the
+    /// third (0x00629E26).
+    #[test]
+    fn ability_alert_0x00629dc0_fields_come_from_the_record_the_creature_and_the_flag() {
+        let mut alerts = Alerts::default();
+        alerts.add_ability_alert(CREATURE, Some(ABILITY_TYPE), true);
+        let read = |f: &str| get(&[], &alerts, &["Alerts", "0", f]);
+        assert_eq!(read("Type").as_deref(), Some("7"));
+        assert_eq!(read("IntegerArg"), Some(ABILITY_TYPE.to_string()));
+        assert_eq!(read("ObjectID"), Some(CREATURE.to_string()));
+        assert_eq!(read("WasUber").as_deref(), Some("1"));
+    }
+
+    /// 0x00629DC0: each alert written notifies `Alerts` once (0x00629E3F); `UberAlerts` untouched.
+    #[test]
+    fn ability_alert_0x00629dc0_notifies_alerts_once_a_call() {
+        let mut alerts = Alerts::default();
+        alerts.add_ability_alert(CREATURE, Some(ABILITY_TYPE), false);
+        alerts.add_ability_alert(CREATURE, Some(ABILITY_TYPE), false);
+        assert_eq!(alerts.notified, 2);
+        assert_eq!(alerts.uber_notified, 0);
+    }
+
+    /// 0x00629DC0 reads no mode: a banner hidden in the loading mode leaves its ability alert, where a quest's makes none.
+    #[test]
+    fn ability_alert_0x00629dc0_has_no_mode_test() {
+        let mut alerts = Alerts::default();
+        alerts.uber_quest_alert("q", "Quest", 1);
+        alerts.add_uber_ability_alert(CREATURE, ABILITY, ABILITY_TYPE, None, "A", "i");
+        alerts.hide_uber_alert(GameMode::Loading, |_| false);
+        alerts.hide_uber_alert(GameMode::Loading, |_| false);
+        assert_eq!(alerts.list.len(), 1);
+        assert_eq!(alerts.list[0].kind, ALERT_ABILITY);
+    }
+
     /// AddTacticsSlotAlert 0x00629870: with no type 6 alert, a new one (New true) goes at the end, after the others
     /// (FindByType(6) == -1 at 0x0062987B, push_back 0x006298D6).
     #[test]
