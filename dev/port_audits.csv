@@ -3204,8 +3204,10 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00A3AFE0,CombatAnimTable::PickNonRepeating,changed,True,False,b5-1112-220644-10424,5.59,14.8
 0x00A3B0D0,CombatAnimTable::PickAnimation,changed,False,,b10-1114-233323-44076,0.76,2.2
 0x00A3B240,CombatAnimTable::Load,changed,True,,b10-1114-233323-44076,2.69,5.6
+0x00A3BA80,PlaceableStateTable::GetTransitionAnimation,changed,True,,b5-1115-143354-7880,1.88,3.9
 0x00A3BAC0,PlaceableStateTable::GetBlockVis,same,False,,by-hand-1114,0.0,0.0
 0x00A3BAE0,PlaceableStateTable::GetAction,same,False,,by-hand-1114,0.0,0.0
+0x00A3BB10,PlaceableStateTable::GetActionResult,changed,True,,b5-1115-143354-7880,2.34,3.4
 0x00A3C030,CutsceneShake_FillRandom,cannot,False,False,b6-1113-014840-46964,0.09,0.1
 0x00A3C0C0,CutsceneShake_CosineInterpolate,changed,True,False,b6-1113-014840-46964,0.83,3.5
 0x00A3C110,CutsceneShake_GaussianSmooth,cannot,False,False,b6-1113-014840-46964,0.52,2.1

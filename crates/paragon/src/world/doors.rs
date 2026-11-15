@@ -91,14 +91,16 @@ pub(crate) fn controller_of(install: &daolib_sys::Index, appearance: i32) -> Opt
     Some((text("StateController")?, text("BlendTree")?))
 }
 
-/// The animation of cell [from][to] of a state controller table: its state columns are named by
-/// its rows' labels, in row order (`PlaceableStateTable::GetTransitionAnimation` 0x00A3BA80; its "to" of 0xFFFF, the from state itself,
-/// is the idle [s][s]).
+/// The animation of cell [from][to] of a state controller table, core's
+/// [`paragon_core::doors::get_transition_animation`] (0x00A3BA80) over the table's rows: its state columns are named by
+/// its rows' labels, in row order.
 pub(crate) fn animation_of(install: &daolib_sys::Index, controller: &str, from: i32, to: i32) -> Option<i32> {
     let table = format!("{controller}.gda");
-    let column = install.table_cell(&table, to, "Label").ok()?.text()?.to_owned();
-    let id = install.table_cell(&table, from, &column).ok()?.number()? as i32;
-    (id > 0).then_some(id)
+    let count = i32::try_from(install.table_rows(&table).ok()?.len()).ok()?;
+    paragon_core::doors::get_transition_animation(count, from, to, |from, to| {
+        let column = install.table_cell(&table, to, "Label").ok()?.text()?.to_owned();
+        Some(install.table_cell(&table, from, &column).ok()?.number()? as i32)
+    })
 }
 
 /// A placeable's clip for an animation, as Bevy's against its nodes' rest; with `sounds`, its PlaceableSound events (a

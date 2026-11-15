@@ -53,6 +53,33 @@ pub fn stamps(door: bool, groups_mask: Option<u32>) -> bool {
     door || groups_mask.is_some_and(stamps_with)
 }
 
+/// The "to" state that asks for the from state's own cell, its idle (`CMP SI, 0xffff` at 0x00A3BA8A; `ForScript_SetPlaceableState`
+/// 0x0074F9D0 passes it at 0x0074FA1F for the new state's idle).
+const SAME_STATE: u16 = 0xFFFF;
+
+/// `PlaceableStateTable::GetTransitionAnimation` (0x00A3BA80): the animation of a state controller table's cell [from][to],
+/// `cell` reading it from a table of `count` rows. Both states are taken as their 16 bits (`ushort` arguments, the caller's
+/// `PUSH EBP` of the whole state), a "to" of 0xFFFF (so -1 too) being the from state itself (0x00A3BA91). Either state not
+/// below the count answers nothing (the `JGE`s at 0x00A3BA9C and 0x00A3BAA3), and an animation of 0 is none: the 0 the
+/// function returns there, which the caller tests (`TEST EDI, EDI` at 0x0074FA35, `TEST EBX, EBX` at 0x0074FA7F). Any other
+/// cell, a negative one too, is returned whole (`MOV EAX, [EDX + ESI*4]` at 0x00A3BAAE).
+pub fn get_transition_animation(
+    count: i32,
+    from: i32,
+    to: i32,
+    cell: impl FnOnce(i32, i32) -> Option<i32>,
+) -> Option<i32> {
+    let from = from as u16;
+    let to = match to as u16 {
+        SAME_STATE => from,
+        to => to,
+    };
+    if i32::from(from) >= count || i32::from(to) >= count {
+        return None;
+    }
+    cell(from.into(), to.into()).filter(|&id| id != 0)
+}
+
 /// A state's index into a placeable's patches, none for a negative state; the patch itself is none past the patch count.
 pub fn patch_index(state: i32) -> Option<usize> {
     usize::try_from(state).ok()
@@ -270,6 +297,69 @@ impl DoorFadeWrites {
 mod tests {
     use super::*;
     use crate::world::ObjectType;
+
+    /// A table of three states whose cell [from][to] is 10 * from + to + 1, with [2][2] 0 and [1][0] -5.
+    fn cell(from: i32, to: i32) -> Option<i32> {
+        match (from, to) {
+            (2, 2) => Some(0),
+            (1, 0) => Some(-5),
+            (0..3, 0..3) => Some(10 * from + to + 1),
+            _ => None,
+        }
+    }
+
+    /// 0x00A3BAAE: both states in the table give cell [from][to].
+    #[test]
+    fn get_transition_animation_0x00a3ba80_answers_the_cell_from_to() {
+        assert_eq!(get_transition_animation(3, 0, 1, cell), Some(2));
+        assert_eq!(get_transition_animation(3, 1, 2, cell), Some(13));
+        assert_eq!(get_transition_animation(3, 2, 0, cell), Some(21));
+        assert_eq!(get_transition_animation(3, 1, 1, cell), Some(12));
+    }
+
+    /// 0x00A3BA8A: a to of 0xFFFF, and so -1, is the from state itself, its idle [from][from].
+    #[test]
+    fn get_transition_animation_0x00a3ba80_a_to_of_0xffff_is_the_from_state() {
+        assert_eq!(get_transition_animation(3, 1, i32::from(SAME_STATE), cell), Some(12));
+        assert_eq!(get_transition_animation(3, 0, -1, cell), Some(1));
+        assert_eq!(get_transition_animation(3, 2, -1, cell), None);
+    }
+
+    /// 0x00A3BA9A: a from not below the row count answers nothing.
+    #[test]
+    fn get_transition_animation_0x00a3ba80_a_from_past_the_table_answers_nothing() {
+        assert_eq!(get_transition_animation(3, 3, 0, cell), None);
+        assert_eq!(get_transition_animation(2, 2, 0, cell), None);
+        assert_eq!(get_transition_animation(3, 2, 0, cell), Some(21));
+    }
+
+    /// 0x00A3BAA1: a to not below the row count answers nothing; the from given for a to of 0xFFFF is tested too.
+    #[test]
+    fn get_transition_animation_0x00a3ba80_a_to_past_the_table_answers_nothing() {
+        assert_eq!(get_transition_animation(3, 0, 3, cell), None);
+        assert_eq!(get_transition_animation(2, 0, 2, cell), None);
+        assert_eq!(get_transition_animation(2, 1, -1, cell), Some(12));
+        assert_eq!(get_transition_animation(1, 1, -1, cell), None);
+    }
+
+    /// The ushort arguments (MOVZX at 0x00A3BA97 and 0x00A3BA9E): a state's 16 bits, so 0x10001 is 1 and a from of -1 is
+    /// 0xFFFF, past the table.
+    #[test]
+    fn get_transition_animation_0x00a3ba80_takes_each_states_16_bits() {
+        assert_eq!(get_transition_animation(3, 0x1_0000, 0x1_0001, cell), Some(2));
+        assert_eq!(get_transition_animation(3, 0x1_0002, 0, cell), Some(21));
+        assert_eq!(get_transition_animation(3, -1, 0, cell), None);
+        assert_eq!(get_transition_animation(i32::MAX, -1, 0, |_, _| Some(7)), Some(7));
+    }
+
+    /// 0x00A3BAB5 and the caller's tests at 0x0074FA35 / 0x0074FA7F: a cell of 0 is no animation; a negative one is
+    /// answered whole.
+    #[test]
+    fn get_transition_animation_0x00a3ba80_a_cell_of_0_is_none_and_a_negative_one_is_kept() {
+        assert_eq!(get_transition_animation(3, 2, 2, cell), None);
+        assert_eq!(get_transition_animation(3, 2, -1, cell), None);
+        assert_eq!(get_transition_animation(3, 1, 0, cell), Some(-5));
+    }
 
     /// A placeable at 0 health whose type is removed when dead loses its patch (SetCurrentHealth 0x0074E8E0 over
     /// IsRemovedWhenDead); one whose type stays, one alive, and one alive keep it.
