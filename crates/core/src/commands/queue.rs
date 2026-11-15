@@ -44,6 +44,8 @@ fn starts_empty(world: &World, object: u32, c: &CommandData) -> bool {
         // The drive's start (`Commands::DriveStart` 0x00745870) adds sub-action 16 only through the object's creature cast.
         // A conversation's start (`Commands::StartConversationStart` 0x007452A0) casts the speaker (slot 0x10, 0x007452E6)
         // and, given none, jumps past every sub-action (0x00745309 `JZ 0x00745606`).
+        // A move through places' start (`Commands::MoveToPointsStart` 0x007457C0) adds sub-action 52 only through the object's
+        // creature cast (slot 0x10, `JZ` at 0x007457F7) and answers 1 either way.
         MOVE_TO_LOCATION
         | START_CONVERSATION
         | MOVE_TO_POINTS
