@@ -888,6 +888,72 @@ mod tests {
         assert_eq!((enter.0, enter.1.creator, enter.1.target), (a, hero, a));
     }
 
+    /// `CCArea::IsEventTypeEnabled` (0x006800F0): a type not in the area's disabled set counts 0 and answers enabled
+    /// (SETZ at 0x00680139), so AddObject queues ENTER to the area from the controlled creature.
+    #[test]
+    fn is_event_type_enabled_0x006800f0_a_type_not_disabled_is_enabled() {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", 0, Vec3::ZERO);
+        let hero = world.hero();
+        assert!(queue_enter_of_added(&mut world, hero, area));
+        let queued = world.take_due_for_test();
+        assert_eq!(
+            queued
+                .iter()
+                .map(|(to, e)| (*to, e.kind, e.creator, e.target))
+                .collect::<Vec<_>>(),
+            [(area, ENTER, hero, area)]
+        );
+    }
+
+    /// IsEventTypeEnabled: ENTER in the area's disabled set counts 1 and answers not enabled; AddObject queues no ENTER
+    /// (the jump at 0x0068C06F).
+    #[test]
+    fn is_event_type_enabled_0x006800f0_enter_disabled_queues_no_enter() {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", 0, Vec3::ZERO);
+        let hero = world.hero();
+        world.set_event_enabled(area, ENTER, false);
+        assert!(!queue_enter_of_added(&mut world, hero, area));
+        assert!(!world.has_queued(ENTER));
+    }
+
+    /// IsEventTypeEnabled(9) from RemoveObject (0x0068B11B): EXIT in the area's disabled set queues no EXIT for the
+    /// controlled creature's leaving; enabled again, it queues one from the creature.
+    #[test]
+    fn is_event_type_enabled_0x006800f0_exit_disabled_queues_no_exit() {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", 0, Vec3::ZERO);
+        let hero = world.hero();
+        world.get_mut(hero).unwrap().area = area;
+        world.set_event_enabled(area, EXIT, false);
+        queue_exit_of_removed(&mut world, hero, area);
+        assert!(!world.has_queued(EXIT));
+        world.set_event_enabled(area, EXIT, true);
+        assert!(queue_exit_of_removed(&mut world, hero, area));
+        let queued = world.take_due_for_test();
+        let exit = queued.iter().find(|(_, e)| e.kind == EXIT).expect("EXIT queued");
+        assert_eq!((exit.0, exit.1.creator, exit.1.target), (area, hero, area));
+    }
+
+    /// IsEventTypeEnabled looks up the one type asked (equal_range on it, 0x00680103): EXIT disabled leaves ENTER enabled,
+    /// and ENTER disabled leaves EXIT enabled.
+    #[test]
+    fn is_event_type_enabled_0x006800f0_answers_for_the_type_asked_alone() {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", 0, Vec3::ZERO);
+        let hero = world.hero();
+        world.get_mut(hero).unwrap().area = area;
+        world.set_event_enabled(area, EXIT, false);
+        assert!(queue_enter_of_added(&mut world, hero, area));
+        assert!(world.has_queued(ENTER));
+        world.take_due_for_test();
+        world.set_event_enabled(area, EXIT, true);
+        world.set_event_enabled(area, ENTER, false);
+        assert!(queue_exit_of_removed(&mut world, hero, area));
+        assert!(world.has_queued(EXIT));
+    }
+
     /// #299: a party creature taken out of its area has its commands cleared hard (0x006B6E60's ClearAllCommands(1, 0)):
     /// the use of a transition under way ends, the queue goes, a static command stays.
     #[test]
