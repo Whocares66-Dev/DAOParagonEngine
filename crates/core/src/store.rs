@@ -1163,12 +1163,13 @@ mod tests {
         let sword = s.world_first(store);
         // The sword is worth 7: at the mark-up of 150 the store asks trunc(1.5 * 7) = 10.
         assert_eq!(charges(&s.world, store, sword, 1), 10);
-        run(
+        let (result, _) = run(
             &mut s.world,
             SET_STORE_MARK_UP,
             2,
             &[Value::Int(200), Value::Object(store)],
         );
+        assert!(result.is_ok());
         assert_eq!(charges(&s.world, store, sword, 1), 14);
         assert_eq!(marks(&s.world, store), (200, 25));
     }

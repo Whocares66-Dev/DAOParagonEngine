@@ -709,6 +709,11 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0065A590,ScriptCommand::GETCREATURERACIALTYPE,changed,False,,b10-1114-221807-44076,0.42,1.5
 0x0065A600,ScriptCommand::SETCREATURERACIALTYPE,changed,False,,b10-1114-221807-44076,0.73,1.8
 0x0065A740,ScriptCommand::SETTRAPDETECTED,changed,False,,b5-1115-013124-44076,0.7,2.2
+0x0065A980,ScriptCommand::GetStoreMoney,changed,False,,b3-1115-015748-44076,0.37,1.2
+0x0065A9F0,ScriptCommand::STOREGETMAXBUYPRICE,changed,False,,b3-1115-015748-44076,0.14,0.6
+0x0065AA60,ScriptCommand::STORESETMAXBUYPRICE,changed,False,,b3-1115-015748-44076,0.16,0.7
+0x0065AAD0,ScriptCommand::STORESETMARKUP,changed,False,,b3-1115-015748-44076,0.94,2.7
+0x0065AB50,ScriptCommand::GetStoreMarkUpOrMarkDown,changed,False,,b3-1115-015748-44076,0.27,0.9
 0x0065B920,ScriptCommand::GETGROUPHOSTILITY,changed,False,,b10-1114-221807-44076,0.62,1.6
 0x0065B9A0,ScriptCommand::SETGROUPHOSTILITY,changed,False,,b11-1114-224756-44076,0.75,2.7
 0x0065BAA0,ScriptCommand::GETGROUPID,changed,True,,b11-1114-224756-44076,1.45,3.4
@@ -1874,6 +1879,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x007A3440,CSSubActionHandler::AttackPendingTurn,changed,True,False,b4-1112-184847-48028,8.86,11.2
 0x007A3810,CSSubActionHandler::HandleCreaturesInTheWay,changed,True,,b11-1114-143050-32464,2.55,5.3
 0x007A3A20,CSSubActionHandler::ReactToCreatureInTheWay,changed,False,,b11-1114-143050-32464,0.61,1.8
+0x007A3B90,CSSubActionHandler::KeepWalkerOutOfConversation,changed,False,,b2-1115-013810-44076,0.5,1.9
 0x007A4BC0,CSSubActionHandler::GetInteractionAnimation,changed,True,,b7-1115-011632-44076,1.39,4.0
 0x007A4D50,CSSubActionHandler::PlayClipTimed,same,False,,by-hand-1114,0.0,0.0
 0x007A4DD0,CSSubActionHandler::QueueAimFireIfSeen,changed,True,,b10-1114-233323-44076,3.4,8.5
@@ -2021,9 +2027,13 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x007CC6E0,MeleeRings::GetBodiesInArc,changed,False,,b12-1114-174228-32464,0.3,0.9
 0x007CC730,MeleeRing::PlacesCoveredBy,changed,False,,b12-1114-174228-32464,0.7,2.2
 0x007CC870,MeleeRing::MarkPerceivedBody,changed,True,,b12-1114-174228-32464,2.81,5.7
+0x007CCDF0,Bezier::SolveParameter,changed,True,,b2-1115-013810-44076,3.01,2.7
 0x007CCEF0,Bezier::ValueAt,changed,False,,b7-1114-211148-44076,0.37,1.4
+0x007CCF90,Bezier::DerivativeAt,changed,False,,b2-1115-013810-44076,0.29,1.2
+0x007CD010,CutscenePlayer::SetBlockingLoad,changed,False,,b2-1115-013810-44076,0.23,0.7
 0x007CD030,CutscenePlayer::SetStageAtCurrentLocation,cannot,False,,b7-1114-211148-44076,0.49,1.5
 0x007CD040,CutscenePlayer::SetStageSpeaker,changed,False,,b6-1114-220323-44076,0.24,1.4
+0x007CD0A0,CutscenePlayer::ResolveTag,changed,True,,b2-1115-013810-44076,4.35,8.7
 0x007CD0D0,CutscenePlayer::Start,changed,False,,b6-1114-220323-44076,0.72,2.6
 0x007CD1C0,EC::Cutscene::Actor::ClearUnmaskedSlots,changed,True,,b1-1114-225637-44076,3.68,8.1
 0x007CD290,CutscenePlayer::IsFinished,cannot,False,,b6-1114-220323-44076,2.1,4.0
