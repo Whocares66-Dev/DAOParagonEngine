@@ -2480,6 +2480,112 @@ mod items_tests {
         assert!(!r.w.backpack(c).contains(&worn));
     }
 
+    /// The hash a table's column is found by: the CRC-32 (`Crc32Wide` 0x004CA9A0) of its name with A to Z lowered
+    /// (`String::ToLowerAscii` 0x004C3970), as `CCItem::GetStatColumnHash` (0x007530A0) makes it of a label.
+    fn column_hash(name: &str) -> u32 {
+        let lowered: Vec<u16> = name.to_ascii_lowercase().encode_utf16().collect();
+        crate::world::pool::crc_32_wide(&lowered)
+    }
+
+    /// Tables whose cells are found by their column's hash, as the install's are (`dl_worksheet_cell` hashes the name it is
+    /// given): `(table, row, column, value)`.
+    #[derive(Default)]
+    struct StatTables {
+        strings: Vec<(i32, i32, &'static str, &'static str)>,
+        ints: Vec<(i32, i32, &'static str, i32)>,
+        floats: Vec<(i32, i32, &'static str, f32)>,
+    }
+
+    impl Data for StatTables {
+        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+            let h = column_hash(column);
+            self.ints
+                .iter()
+                .find(|c| c.0 == table && c.1 == row && column_hash(c.2) == h)
+                .map(|c| c.3)
+        }
+        fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
+            let h = column_hash(column);
+            self.floats
+                .iter()
+                .find(|c| c.0 == table && c.1 == row && column_hash(c.2) == h)
+                .map(|c| c.3)
+        }
+        fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
+            let h = column_hash(column);
+            self.strings
+                .iter()
+                .find(|c| c.0 == table && c.1 == row && column_hash(c.2) == h)
+                .map(|c| c.3.to_owned())
+        }
+    }
+
+    /// Fixture: a base item's row.
+    const BASE: i32 = 5;
+
+    /// `CCItem::GetStatColumnHash` (0x007530A0): the stat's column is the one its itemstatdefines row labels (the Label cell,
+    /// hash 0xB49CA166, at 0x0075310D), and GetItemStat reads the base item's itemstats cell in it, not a neighbour's.
+    #[test]
+    fn get_stat_column_hash_0x007530a0_names_the_column_the_label_gives() {
+        let tables = StatTables {
+            strings: vec![
+                (super::ITEM_STAT_DEFINES, 3, "Label", "attack"),
+                (super::ITEM_STAT_DEFINES, 4, "Label", "defense"),
+            ],
+            floats: vec![
+                (super::ITEM_STATS, BASE, "attack", 12.0),
+                (super::ITEM_STATS, BASE, "defense", 99.0),
+            ],
+            ..Default::default()
+        };
+        assert_eq!(super::stat_of(&tables, BASE, 0, 3), 12.0);
+        assert_eq!(super::stat_of(&tables, BASE, 0, 4), 99.0);
+        // The Label column the exe asks for is the column named "Label" hashed lowercased.
+        assert_eq!(column_hash("Label"), crate::interface::views::RACE_LABEL_HASH);
+    }
+
+    /// 0x00753118: the label is lowered (ASCII) before its CRC is taken, so a label in mixed case names the same column as
+    /// its lowercase spelling.
+    #[test]
+    fn get_stat_column_hash_0x007530a0_lowers_the_label_before_hashing() {
+        assert_eq!(column_hash("AttackBonus"), column_hash("attackbonus"));
+        let tables = StatTables {
+            strings: vec![(super::ITEM_STAT_DEFINES, 3, "Label", "AttackBonus")],
+            floats: vec![(super::ITEM_STATS, BASE, "attackbonus", 7.0)],
+            ..Default::default()
+        };
+        assert_eq!(super::stat_of(&tables, BASE, 0, 3), 7.0);
+    }
+
+    /// `ForScript_GetItemStat` (0x00753CE0) reads materialrules (0x9F) at the material's row in the same column hash: the
+    /// stat's own factor multiplies it, not another stat's.
+    #[test]
+    fn get_stat_column_hash_0x007530a0_is_the_material_rules_column_too() {
+        let tables = StatTables {
+            strings: vec![(super::ITEM_STAT_DEFINES, 3, "Label", "attack")],
+            ints: vec![(super::MATERIAL_TYPES, 2, "Material", 4)],
+            floats: vec![
+                (super::ITEM_STATS, BASE, "attack", 12.0),
+                (super::MATERIAL_RULES, 4, "attack", 1.5),
+                (super::MATERIAL_RULES, 4, "defense", 3.0),
+            ],
+        };
+        assert_eq!(super::stat_of(&tables, BASE, 2, 3), 18.0);
+    }
+
+    /// A stat itemstatdefines has no Label for gives the hash of an empty string, a column no table has (and a missing table
+    /// 0, 0x007530E0-0x007530E4): GetItemStat reads nothing and answers its 0.0 start (FLDZ at 0x00753CEF).
+    #[test]
+    fn get_stat_column_hash_0x007530a0_without_a_label_reads_nothing() {
+        let tables = StatTables {
+            strings: vec![(super::ITEM_STAT_DEFINES, 3, "Label", "attack")],
+            floats: vec![(super::ITEM_STATS, BASE, "attack", 12.0)],
+            ..Default::default()
+        };
+        assert_eq!(super::stat_of(&tables, BASE, 0, 8), 0.0);
+        assert_eq!(super::stat_of(&StatTables::default(), BASE, 0, 3), 0.0);
+    }
+
     fn ability(r: &Rig, item: u32) -> i32 {
         r.w.get(item).unwrap().item.as_ref().unwrap().ability
     }
