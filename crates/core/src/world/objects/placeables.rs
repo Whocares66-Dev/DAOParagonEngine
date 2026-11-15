@@ -3264,6 +3264,30 @@ mod placeable_rule_tests {
         );
     }
 
+    /// `CCPlaceable::LoadFromAreaInstance` (0x0074EFE0) with an .are instance: the template (0x0074F0BE), then the instance's
+    /// fields (`ReadFields` at 0x0074F0FA, whose CCObject part reads Plot), then `FinishLoad` (0x0074F1D2), whose
+    /// `RefreshActionLabels(true)` (0x0075298B) labels what the instance left: a template's Destroy on an instance that is
+    /// plot has no label, and one the instance leaves as its template has the template's.
+    #[test]
+    fn load_from_area_instance_0x0074f1d2_an_instances_labels_follow_its_own_fields() {
+        let mut w = World::default();
+        // The template's: Destroy offered, not plot.
+        let plot = offering(&mut w, 4, 0);
+        let plain = offering(&mut w, 4, 0);
+        // The instance's fields over it.
+        w.read_instance_reactions(
+            plot,
+            &crate::world::area::InstanceReactions {
+                plot: Some(true),
+                ..Default::default()
+            },
+        );
+        w.read_instance_reactions(plain, &crate::world::area::InstanceReactions::default());
+        // FinishLoad's refresh.
+        assert_eq!(refresh(&mut w, plot, Some(&Interactions), true).0, "");
+        assert_eq!(refresh(&mut w, plain, Some(&Interactions), true).0, "s44");
+    }
+
     /// `CCPlaceable::LoadFromAreaInstance` (0x0074EFE0): `FinishLoad` (0x0074F1D2) comes after the saved state (0x0074F1A3), not
     /// before. A refresh made on the template's state alone would be left stale by the save's state laid on after it; only the
     /// refresh after the state gives the labels the placeable keeps.

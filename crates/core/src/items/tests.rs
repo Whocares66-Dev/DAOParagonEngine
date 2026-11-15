@@ -9502,28 +9502,3 @@ fn set_item_heraldry_0x0065d7d0_pushes_nothing() {
     assert!(call(&mut w, &data, c, SET_ITEM_HERALDRY, &[O(item), I(1)]).is_empty());
     assert!(call(&mut w, &data, c, SET_ITEM_HERALDRY, &[O(OBJECT_INVALID), I(1)]).is_empty());
 }
-
-/// `CCPlaceable::LoadFromAreaInstance` (0x0074EFE0) loads a saved placeable's template with the global item flags |= 2
-/// ([`NO_EVENTS`], 0x0074F11C, put back at 0x0074F1B6): an item put in it then queues no INVENTORY_ADDED; outside the
-/// load the same add queues one to the placeable.
-#[test]
-fn load_from_area_instance_0x0074f11c_a_saved_placeables_load_sends_no_inventory_added() {
-    let mut w = World::default();
-    let area = w.module();
-    let chest = w.add(ObjectType::Placeable, "c", "c", area, Vec3::ZERO);
-    let loaded = made(&mut w, 2);
-    let later = made(&mut w, 2);
-    let mut f = Functions::new(&mut w);
-    assert!(f.with_flags(NO_EVENTS, |f| f.add_item(loaded, chest)));
-    assert!(f.add_item(later, chest));
-    assert!(f.world.get(chest).unwrap().inventory.contains(&loaded));
-    let added: Vec<(u32, u32)> = f
-        .world
-        .take_due_for_test()
-        .into_iter()
-        .filter(|(_, e)| e.kind == EVENT_INVENTORY_ADDED)
-        .filter_map(|(to, e)| e.objects.first().map(|&item| (to, item)))
-        .collect();
-    assert!(!added.iter().any(|&(_, item)| item == loaded));
-    assert!(added.contains(&(chest, later)));
-}

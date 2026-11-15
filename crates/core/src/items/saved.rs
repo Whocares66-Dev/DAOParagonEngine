@@ -359,6 +359,44 @@ mod tests {
         );
     }
 
+    /// `CCPlaceable::LoadFromAreaInstance` (0x0074EFE0) loads a save's placeable with the global item flags |= 2 (0x0074F11C,
+    /// put back at 0x0074F1B6) around its template and its `LoadFromStruct` (0x0074F1A3), which reads its item list: an item
+    /// the save put in it is there and queues no INVENTORY_ADDED; one added once the load is over queues one to the placeable.
+    #[test]
+    fn load_from_area_instance_0x0074f11c_a_saved_placeables_items_come_back_with_no_inventory_added() {
+        let mut w = World::default();
+        let area = w.module();
+        let chest = w.add(ObjectType::Placeable, "c", "c", area, Vec3::ZERO);
+        let later = w.add(ObjectType::Item, "i", "i", OBJECT_INVALID, Vec3::ZERO);
+        let mut data = ItemData::of(&ItemTemplate {
+            stack: 1,
+            ability: -1,
+            ..ItemTemplate::default()
+        });
+        // No ability (200000, the shipped items' none): an item ability would queue its own events.
+        data.ability = 200_000;
+        w.get_mut(later).unwrap().item = Some(data);
+        w.truncate_queue(0);
+        let saved = SavedItem {
+            resref: "gen_im_potion".into(),
+            stack: 1,
+            ..SavedItem::default()
+        };
+        let mut f = Functions::new(&mut w);
+        let loaded = restore_item(&mut f, chest, &saved, Holding::Pack).unwrap();
+        assert!(f.world.get(chest).unwrap().inventory.contains(&loaded));
+        let added = |w: &World| -> Vec<(u32, u32)> {
+            w.pending_events()
+                .iter()
+                .filter(|(_, q)| q.event.kind == crate::items::EVENT_INVENTORY_ADDED)
+                .filter_map(|(to, q)| q.event.objects.first().map(|&item| (*to, item)))
+                .collect()
+        };
+        assert!(added(f.world).is_empty());
+        assert!(f.add_item(later, chest));
+        assert_eq!(added(f.world), [(chest, later)]);
+    }
+
     fn item(tag: &str) -> SavedItem {
         SavedItem {
             resref: "gen_im_potion".into(),
