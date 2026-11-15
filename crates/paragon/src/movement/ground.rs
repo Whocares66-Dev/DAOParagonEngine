@@ -1704,6 +1704,55 @@ mod tests {
         assert!(g.views(&w, b, a));
     }
 
+    /// `BuildRoomMasks` (0x005C87F0) builds every room of the layout (0x00A28FC0 for each): each room's own mask is its
+    /// own bit, the bit of its index (`RoomMask::SetOwn`), and no other.
+    #[test]
+    fn build_room_masks_gives_every_room_its_own_bit() {
+        use paragon_core::RoomMask;
+        let g = scene_of(false, &[(1101, &[]), (1103, &[]), (1325, &[])]);
+        assert_eq!(g.own_of(1101), RoomMask::from_index(0));
+        assert_eq!(g.own_of(1103), RoomMask::from_index(1));
+        assert_eq!(g.own_of(1325), RoomMask::from_index(2));
+        assert_eq!(
+            g.seen_from(1325),
+            RoomMask::from_index(2),
+            "a room listing none sees only itself"
+        );
+    }
+
+    /// A room's visible mask is its own bit with the bit of each listed room the layout holds (0x00A29050); a listed
+    /// room the layout lacks adds nothing.
+    #[test]
+    fn build_room_masks_adds_the_listed_rooms_the_layout_holds() {
+        use paragon_core::RoomMask;
+        let g = scene_of(false, &[(1101, &[1325, 1200]), (1103, &[]), (1325, &[])]);
+        let expected = RoomMask(RoomMask::from_index(0).0 | RoomMask::from_index(2).0);
+        assert_eq!(g.seen_from(1101), expected);
+        assert!(!g.seen_from(1101).intersects(g.own_of(1103)), "1103 is not listed");
+    }
+
+    /// A slot with no room is skipped (0x005C881B): a room the layout does not hold has no masks, so it sees no room and
+    /// no room sees it.
+    #[test]
+    fn build_room_masks_skips_a_room_the_layout_lacks() {
+        use paragon_core::RoomMask;
+        let g = scene_of(false, &[(1101, &[1200]), (1103, &[])]);
+        assert_eq!(g.own_of(1200), RoomMask::default());
+        assert_eq!(g.seen_from(1200), RoomMask::default());
+        assert!(!g.seen_from(1101).intersects(g.own_of(1200)));
+        assert!(!g.seen_from(1200).intersects(g.own_of(1103)));
+    }
+
+    /// An empty room array builds no masks (0x005C87FF); with no rooms to test, the area query lets every pair through
+    /// (0x00685B50, as [`Ground::views`] does where the level lists no rooms).
+    #[test]
+    fn build_room_masks_builds_nothing_for_no_rooms() {
+        let (w, a, b) = two();
+        let g = scene_of(false, &[]);
+        assert!(g.views(&w, a, b));
+        assert!(g.views(&w, b, a));
+    }
+
     /// `Stub::ReturnTrue_4` 0x00722AE0 (`mov al, 1`) is a terrain chunk's slot 0x54, the room walk's test of its origin
     /// (0x00687EE8-0x00687EEE): a creature in one chunk walks to a creature in any other, though the two chunks list no
     /// room they see or connect to and every door between them blocks. The same two rooms indoors are refused.
