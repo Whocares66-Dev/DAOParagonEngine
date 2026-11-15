@@ -3395,6 +3395,21 @@ fn raise_remove_effect_0x007a0840_remove_all_effects_stops_a_scripted_visual_at_
     assert!(effects[0].visual_stopped && !effects[0].invalid);
 }
 
+/// `RemoveAllEffects` (0x007A1710) sets the events byte back to 1 (0x007A172C) and the keep byte to 0 (0x007A1730) after its
+/// walk: an effect removed from the holder afterwards raises REMOVE_EFFECT again, and its visual's stop is not immediate.
+#[test]
+fn remove_all_effects_0x007a1710_puts_the_events_on_and_the_keep_off_after_its_walk() {
+    let mut world = World::default();
+    let c = creature(&mut world, "keeper");
+    hold_started_visual(&mut world, c, SCRIPTED_TYPE, FIRST_ID);
+    Functions::new(&mut world).remove_all_effects_keep(c);
+    world.pictures.stops.clear();
+    hold_started_visual(&mut world, c, SCRIPTED_TYPE, SECOND_ID);
+    let log = remove_logged(&mut world, c, SECOND_ID);
+    assert_eq!(log.first(), Some(&EVENT_REMOVE.to_string()), "events on: {log:?}");
+    assert_eq!(world.pictures.stops, [(c, SECOND_ID, false)]);
+}
+
 /// An effect ended (`EndEffect` 0x007A0A90 -> `RemoveEffect` 0x007A08E0 -> `RaiseRemoveEffect`): the raise stops its visual and puts
 /// the handle back to -1, so the removal's own stop finds none: the host is handed one stop, after the event.
 #[test]

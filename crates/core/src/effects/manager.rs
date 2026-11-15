@@ -735,6 +735,17 @@ mod tests {
         assert_eq!(listed(&w, c), [(1, true), (2, true), (3, true), (4, true), (5, true)]);
     }
 
+    /// `RemoveAllEffects` (0x007A1710): `RemoveEffectKeep` answers 3 for every effect, so the walk drops none and the holder's
+    /// slot 0x34 (`MarkEffectsDirty`, only after an answer of 1 at 0x0079F688) is not called: its effects stay clean.
+    #[test]
+    fn remove_all_effects_0x007a1710_leaves_the_holder_clean() {
+        let (mut w, c) = holder_with(&[DURATION_TEMPORARY, DURATION_TEMPORARY]);
+        w.get_mut(c).unwrap().creature.timers.effects_dirty = false;
+        Functions::new(&mut w).remove_all_effects_keep(c);
+        assert!(!w.get(c).unwrap().creature.timers.effects_dirty);
+        assert_eq!(listed(&w, c), [(1, true), (2, true)]);
+    }
+
     /// The holder's slot 0x34 (CALL EDX at 0x007A0C3B, `MarkEffectsDirty` 0x0069EB30) runs, for an ended effect and for one
     /// already ended alike: the creature's effects are dirty.
     #[test]
