@@ -784,6 +784,78 @@ mod tests {
         assert!(stack_free_to(i.stack, &i.reservations, hero + 1));
     }
 
+    /// The hero's item, a stack of 10 with no place held; and three ids that are not the hero's.
+    fn heros_item() -> (crate::world::World, u32, u32, [u32; 3]) {
+        let mut world = crate::world::World::default();
+        let hero = world.hero();
+        let item = world.add(ObjectType::Item, "poultice", "", OBJECT_INVALID, Vec3::ZERO);
+        let mut data = crate::items::ItemData::of(&Default::default());
+        data.owner = hero;
+        data.stack = 10;
+        world.get_mut(item).unwrap().item = Some(data);
+        let others = [
+            hero.wrapping_add(1001),
+            hero.wrapping_add(1002),
+            hero.wrapping_add(1003),
+        ];
+        (world, hero, item, others)
+    }
+
+    fn set_places(world: &mut crate::world::World, item: u32, places: &[u32]) {
+        world.get_mut(item).unwrap().item.as_mut().unwrap().reservations = places.to_vec();
+    }
+
+    fn places(world: &crate::world::World, item: u32) -> Vec<u32> {
+        world.get(item).unwrap().item.as_ref().unwrap().reservations.clone()
+    }
+
+    /// `AddReservationIfAbsent` (0x007A83C0, 0x007A83DF): a creature not in the list is pushed onto its end.
+    #[test]
+    fn add_reservation_if_absent_0x007a83c0_adds_an_absent_creature_last() {
+        let (mut world, hero, item, [a, b, _]) = heros_item();
+        assert!(reserve_for_use(&mut world, hero, item));
+        assert_eq!(places(&world, item), [hero]);
+        set_places(&mut world, item, &[a, b]);
+        assert!(reserve_for_use(&mut world, hero, item));
+        assert_eq!(places(&world, item), [a, b, hero]);
+    }
+
+    /// `AddReservationIfAbsent` (0x007A83D6, JNZ past the push): a creature already in the list, first or in the middle, adds
+    /// nothing and moves nothing.
+    #[test]
+    fn add_reservation_if_absent_0x007a83c0_a_present_creature_changes_nothing() {
+        let (mut world, hero, item, [a, b, _]) = heros_item();
+        set_places(&mut world, item, &[hero, a]);
+        assert!(reserve_for_use(&mut world, hero, item));
+        assert_eq!(places(&world, item), [hero, a]);
+        set_places(&mut world, item, &[a, hero, b]);
+        assert!(reserve_for_use(&mut world, hero, item));
+        assert_eq!(places(&world, item), [a, hero, b]);
+    }
+
+    /// `AddReservationIfAbsent` (0x007A83C0): the other creatures' places are kept, in their order.
+    #[test]
+    fn add_reservation_if_absent_0x007a83c0_keeps_the_others_places() {
+        let (mut world, hero, item, [a, b, c]) = heros_item();
+        set_places(&mut world, item, &[c, a, b]);
+        assert!(reserve_for_use(&mut world, hero, item));
+        assert_eq!(places(&world, item), [c, a, b, hero]);
+    }
+
+    /// `UseAbilityPending` (0x007A8612..0x007A861B) with `AddReservationIfAbsent`: a creature already holding a place in a full
+    /// stack is let through and holds one place still; another creature is refused and added to nothing.
+    #[test]
+    fn add_reservation_if_absent_0x007a83c0_a_full_stack_adds_no_place() {
+        let (mut world, hero, item, [a, b, _]) = heros_item();
+        world.get_mut(item).unwrap().item.as_mut().unwrap().stack = 2;
+        set_places(&mut world, item, &[a, hero]);
+        assert!(reserve_for_use(&mut world, hero, item));
+        assert_eq!(places(&world, item), [a, hero]);
+        set_places(&mut world, item, &[a, b]);
+        assert!(!reserve_for_use(&mut world, hero, item));
+        assert_eq!(places(&world, item), [a, b]);
+    }
+
     /// An item whose +0x6EC list holds `places`, for `CCItem::ReleaseReservation` (0x006AEC10).
     fn reserved(places: &[u32]) -> (crate::world::World, u32) {
         let mut world = crate::world::World::default();
