@@ -1304,30 +1304,25 @@ mod tests {
         }
     }
 
-    /// `PlayClipTimed` (0x007A4D5F, from `PlayClipOnce` 0x007A5F43) times the clip once by `AnimationStepLength`
-    /// (0x006957A0): an end clip and what its TransitionTo leads on to up to the first loop, not its own length alone.
+    /// `PlayClipOnce` with a partner and the ground byte (+0x10, 0x007A5F1C): the actor turns to its partner (no sync row:
+    /// table 0 at 0x007A5F05) and is put on the ground under its own place (`ComputeClipPlacement` 0x007A5E62, after the
+    /// turn), whichever its role (+4, 0x007A5ED8), at the default share.
     #[test]
-    fn play_clip_once_times_its_step_by_the_step_length_not_the_clip() {
-        let (getup, settle, pause) = (152, 153, 1);
-        let length = |r: i32| match r {
-            152 => 1000,
-            153 => 500,
-            1 => 2000,
-            _ => 0,
-        };
-        let rows = crate::animation::StepRows {
-            length_ms: &length,
-            has_node: &|r| r == getup || r == settle || r == pause,
-            loops: &|r| r == pause,
-            transition_to: &|r| match r {
-                152 => 153,
-                153 => 1,
-                _ => 0,
-            },
-            event_ms: &|_, _| None,
-            killer: None,
-        };
-        assert_eq!(crate::animation::animation_step_length(&rows, getup), 1500);
+    fn play_clip_once_with_a_partner_and_the_ground_turns_and_grounds_the_actor() {
+        let mut w = World::default();
+        let actor = creature(&mut w, Vec3::new(1.0, FAR, 1.0), 0.0);
+        let partner = creature(&mut w, Vec3::new(1.0 + POINT_X, FAR, 1.0), 0.0);
+        for initiator in [false, true] {
+            let once = play_clip_once(&w, &Slope, actor, partner, initiator, true);
+            let p = once.placement.unwrap();
+            assert_eq!(p.position, Some(Vec3::new(1.0, FAR, FAR)));
+            assert!(
+                near(p.facing.unwrap(), Vec3::new(POINT_X, 0.0, 0.0).to_angle()),
+                "{p:?}"
+            );
+            assert_eq!(p.percentage, DEFAULT_PERCENTAGE);
+            assert!(once.fades);
+        }
     }
 
     /// `SyncEffectPlacement` (0x007A6DBE) zeroes the record's ground byte: a pushed holder keeps its own z, whatever the ground.
