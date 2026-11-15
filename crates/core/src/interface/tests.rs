@@ -3142,6 +3142,52 @@ fn item_upgrade_and_fade_map_are_asked_of_the_host() {
     assert_eq!(log, ["gui: item upgrade", "gui: fade map"]);
 }
 
+/// OpenItemUpgradeGUI (0x0065AC40) pops nothing and pushes nothing (the return 0 at 0x0065ACC1 is the command's status):
+/// a value the script had on the stack stays, alone.
+#[test]
+fn openitemupgradegui_0x0065ac40_pops_and_pushes_nothing() {
+    let mut world = World::default();
+    let (_, stack) = run(
+        &mut world,
+        vec![
+            int(7),
+            Op::Action {
+                command: OPEN_ITEM_UPGRADE_GUI,
+                args: 0,
+            },
+            Op::Retn,
+        ],
+    );
+    assert_eq!(stack, [Value::Int(7)]);
+    assert!(world.interface.item_upgrade_asked);
+}
+
+/// The SetFullScreenGUIMessage("ItemUpgrade") is sent with no test of anything (Messages::Send, CALL at 0x0065AC9A):
+/// even with no module, unlike OpenFadeMap, the screen is asked for.
+#[test]
+fn openitemupgradegui_0x0065ac40_asks_the_screen_unconditionally() {
+    let mut world = World::default();
+    let module = world.module();
+    world.destroy(module);
+    let (_, stack) = run(
+        &mut world,
+        vec![
+            Op::Action {
+                command: OPEN_ITEM_UPGRADE_GUI,
+                args: 0,
+            },
+            Op::Action {
+                command: OPEN_FADE_MAP,
+                args: 0,
+            },
+            Op::Retn,
+        ],
+    );
+    assert!(stack.is_empty());
+    assert!(world.interface.item_upgrade_asked);
+    assert!(!world.interface.fade_map_asked);
+}
+
 /// A host whose install has two conversations that open.
 struct Slides;
 
