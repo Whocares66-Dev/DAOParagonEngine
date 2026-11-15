@@ -26,7 +26,7 @@ pub struct Quickbar {
     /// publish has reached is the constructor's (0x0075A230): `IsError` 0, `Error` -1, as [`Self::error`] answers.
     pub errors: HashMap<(i32, String), i32>,
     /// The party data's dirty byte (+0x2C): set by the constructor (0x0062E4D0), a load (`LoadQuickbars` 0x0062C554),
-    /// `SetQuickslotBar` (0x00719B07) and `SetQuickslot` (0x0071F47C); [`rebuild_quickbar`] clears it.
+    /// `SetQuickslotBar` (0x00719B07) and `SetQuickslot` (0x0071F47C); [`rebuild_movie_quick_slots`] clears it.
     pub dirty: bool,
 }
 
@@ -141,6 +141,14 @@ pub fn quickslot_usable(
 /// ability's type, the item abilities' ([`crate::party::item_abilities::create_ability_instance`]), with no source item; a
 /// later slot of the same ability and tag finds it. So an item slot without a template and with no instance from the pack
 /// never gets one, and the reasons published for it (`PublishQuickslotReasons`) reach nothing.
+///
+/// Left: `CreateAbilityInstance` makes the instance in the list of any type (`GetInstanceList` 0x00629F90 at 0x0062DA3F), so
+/// a spell, talent or skill the creature does not have, in a slot with a resref, would get one too. Only an item's slot
+/// has a resref: the script's SetQuickslot passes none (0x0066B690) and `SetQuickslot` (0x0071F230) finds one only for a
+/// tag, a save holds the slot's own, and the movie's message gives a slot's `RefTemplate`, which only an item
+/// slot has. Those three lists are the creature's own abilities here, not instances, so none is made. Also left: the
+/// movie's `QuickSlots` entry n written with the instance or null (the virtual call at 0x0062E796); the tree reads each
+/// slot from the bar.
 pub fn rebuild_movie_quick_slots(f: &mut Functions<'_>, o: u32) {
     let Some(keys) = f
         .world
