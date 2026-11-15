@@ -7421,12 +7421,104 @@ mod tests {
             assert_eq!(set(&w), 0);
         }
 
-        /// `GetArraySize` (0x006608F0, command 708): a value that is not an array has size 0 (0x006609AD).
+        /// `GetArraySize` (0x006608F0, command 708): a value that is not an array has size 0 (ESI zeroed at 0x00660918,
+        /// the type chain's JNZ at 0x006609AD skipping `ScriptArray::Size`).
         #[test]
         fn get_array_size_0x006608f0_answers_0_for_a_non_array() {
             let (mut w, _) = world();
             let hero = w.hero();
             assert_eq!(call(&mut w, hero, GET_ARRAY_SIZE, &[I(3)]), [I(0)]);
+            assert_eq!(call(&mut w, hero, GET_ARRAY_SIZE, &[F(2.0)]), [I(0)]);
+            assert_eq!(call(&mut w, hero, GET_ARRAY_SIZE, &[s("abc")]), [I(0)]);
+            assert_eq!(call(&mut w, hero, GET_ARRAY_SIZE, &[O(hero)]), [I(0)]);
+        }
+
+        /// `GetArraySize` (0x006608F0): an int array (0x40, 0x00660964) answers its element count, `ScriptArray::Size`
+        /// (0x00A2DB80, called at 0x006609B7) pushed at 0x006609C5.
+        #[test]
+        fn get_array_size_0x006608f0_answers_an_int_arrays_count() {
+            let (mut w, _) = world();
+            let hero = w.hero();
+            let a = crate::Value::Array(0x40, vec![I(5), I(6), I(7)]);
+            assert_eq!(call(&mut w, hero, GET_ARRAY_SIZE, &[a]), [I(3)]);
+        }
+
+        /// `GetArraySize` (0x006608F0): every array group the chain 0x00660969 to 0x006609AD lets through answers its count:
+        /// float, string, object, resource (0x41 to 0x44) and an engine structure's (0x50 to 0x59).
+        #[test]
+        fn get_array_size_0x006608f0_answers_every_array_groups_count() {
+            let (mut w, _) = world();
+            let hero = w.hero();
+            let cases = [
+                crate::Value::Array(0x41, vec![F(1.0), F(2.0)]),
+                crate::Value::Array(0x42, vec![s("a"), s("b")]),
+                crate::Value::Array(0x43, vec![O(hero), O(OBJECT_INVALID)]),
+                crate::Value::Array(
+                    0x44,
+                    vec![
+                        crate::Value::Resource(Arc::from("r")),
+                        crate::Value::Resource(Arc::from("q")),
+                    ],
+                ),
+                crate::Value::Array(
+                    0x53,
+                    vec![
+                        crate::Value::Engine(crate::Engine { kind: 0x13, id: 1 }),
+                        crate::Value::Engine(crate::Engine { kind: 0x13, id: 2 }),
+                    ],
+                ),
+                crate::Value::Array(0x59, vec![crate::Value::Engine(crate::Engine { kind: 0x19, id: 1 }); 2]),
+            ];
+            for a in cases {
+                assert_eq!(call(&mut w, hero, GET_ARRAY_SIZE, &[a.clone()]), [I(2)], "{a:?}");
+            }
+        }
+
+        /// `GetArraySize` (0x006608F0): an empty array answers 0 (the null vector at 0x006609B3, `Size`'s null begin at
+        /// 0x00A2DBD1).
+        #[test]
+        fn get_array_size_0x006608f0_answers_0_for_an_empty_array() {
+            let (mut w, _) = world();
+            let hero = w.hero();
+            for tag in [0x40, 0x43, 0x50] {
+                assert_eq!(
+                    call(&mut w, hero, GET_ARRAY_SIZE, &[crate::Value::Array(tag, Vec::new())]),
+                    [I(0)]
+                );
+            }
+        }
+
+        /// `GetArraySize` (0x006608F0): an array tagged 0x45 to 0x4F is not let through by the chain at 0x00660964 to
+        /// 0x006609AD, so it answers 0. Such an array is reserved by `RSADD` (`Kind::of` takes 0x40 to 0x59) and empty.
+        #[test]
+        fn get_array_size_0x006608f0_answers_0_for_a_tag_between_the_groups() {
+            let (mut w, _) = world();
+            let hero = w.hero();
+            for tag in [0x45, 0x4A, 0x4F] {
+                let a = crate::Kind::of(tag).unwrap().default_value();
+                assert_eq!(call(&mut w, hero, GET_ARRAY_SIZE, &[a]), [I(0)]);
+            }
+        }
+
+        /// `GetArraySize` (0x006608F0): with nothing to pop the command fails (`StackPopValue` at 0x0066092E, -639 at
+        /// 0x00660948) and the script stops.
+        #[test]
+        fn get_array_size_0x006608f0_fails_with_nothing_to_pop() {
+            let (mut w, _) = world();
+            let hero = w.hero();
+            let script = Arc::new(Script::assemble(
+                "test",
+                vec![
+                    Op::Action {
+                        command: GET_ARRAY_SIZE,
+                        args: 1,
+                    },
+                    Op::Retn,
+                ],
+            ));
+            let mut machine = Machine::default();
+            machine.caller = hero;
+            assert!(machine.run(&script, &mut Functions::new(&mut w)).is_err());
         }
 
         /// `SetCreatureGender` (0x0065A470, command 264): the stored gender is 1 where the number is not 1 to 3 (0x0065A554).
