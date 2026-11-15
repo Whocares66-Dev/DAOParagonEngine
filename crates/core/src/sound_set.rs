@@ -48,7 +48,11 @@ impl SoundSetBags {
     ///
     /// Left: the empty name (0x005B9629), which `ForScript_SetSoundSet` turns away itself (0x006BD173); `music` while the
     /// manager's music is off (0x005B9650), no creature's set; and the precache (0x005B96F7), which this caller does not
-    /// ask (the 0 pushed at 0x006BD179).
+    /// ask (the 0 pushed at 0x006BD179). The manager with no project map (+0x94 null, 0x005BA228): it is made with the
+    /// manager. The callers that are not a creature's (a sound event's instance 0x005BA530 and 0x005BAF30,
+    /// `SyncProjects` 0x005BB040, a conversation's start 0x006913E0, a bark's 0x006FE4A0, a cutscene's 0x007D8140): the
+    /// host plays their events from the whole bank and loads no project for them, as [`Self::unload_project`] counts
+    /// only the creatures' holds.
     pub fn load_project(&mut self, name: &str, exists: bool) -> bool {
         if let Some(count) = self.projects.get_mut(name) {
             *count += 1;
@@ -758,6 +762,89 @@ mod tests {
         assert_eq!(bags.pick_random_sound_set_entry(&mut r, "ss_a", 1), None);
         assert!(!bags.unload_project("ss_a"));
         assert!(bags.unload_project("ss_b"));
+    }
+
+    /// 0x005B96C2 / 0x005B96E0 / 0x005B96FF: a project not held whose file loads is kept in the map and the call answers
+    /// true; it is held once (`SOLE_HOLDER`, 0x005BE066), so its entries get bags and one unload lets it go.
+    #[test]
+    fn load_project_0x005ba220_a_project_whose_file_loads_is_kept_with_one_holder() {
+        let (mut bags, mut r) = (SoundSetBags::default(), Randoms::default());
+        bags.add_sound_set_entries("ss_a", 1, &[1, 2]);
+        assert_eq!(bags.pick_random_sound_set_entry(&mut r, "ss_a", 1), None);
+        assert!(bags.load_project("ss_a", true));
+        bags.add_sound_set_entries("ss_a", 1, &[1, 2]);
+        drain_expecting(&mut bags, &mut r, "ss_a", 1, &[1, 2]);
+        assert!(bags.unload_project("ss_a"), "its one holder");
+        assert!(!bags.unload_project("ss_a"), "gone at that unload");
+    }
+
+    /// 0x005B96C6 / 0x005B96C8 / 0x005B96D4: a project not held whose file does not load is destroyed, never put in the
+    /// map, and the call answers false: its set gets no bag, an unload of it finds nothing, and the projects held are
+    /// as they were. A later load whose file loads keeps it.
+    #[test]
+    fn load_project_0x005ba220_a_project_whose_file_does_not_load_is_not_kept() {
+        let (mut bags, mut r) = (holding(&["ss_a"]), Randoms::default());
+        bags.add_sound_set_entries("ss_a", 1, &[4]);
+        assert!(!bags.load_project("ss_b", false));
+        assert!(!bags.load_project("ss_b", false));
+        let before = r;
+        bags.add_sound_set_entries("ss_b", 1, &[7, 8]);
+        assert_eq!(bags.pick_random_sound_set_entry(&mut r, "ss_b", 1), None);
+        assert_eq!(r, before, "no bag: nothing drawn");
+        assert!(!bags.unload_project("ss_b"));
+        assert_eq!(bags.pick_random_sound_set_entry(&mut r, "ss_a", 1), Some(4));
+        assert!(bags.load_project("ss_b", true));
+        assert!(
+            bags.unload_project("ss_b"),
+            "held once: the failed loads counted nothing"
+        );
+        assert!(!bags.unload_project("ss_b"));
+    }
+
+    /// 0x005B9689 / 0x005B968F: a project already held is held once more and the call answers true: three loads take
+    /// three unloads, the third letting the project go; another project's count is its own.
+    #[test]
+    fn load_project_0x005ba220_a_project_held_is_held_once_more() {
+        let mut bags = holding(&["ss_a", "ss_b"]);
+        assert!(bags.load_project("ss_a", true));
+        assert!(bags.load_project("ss_a", true));
+        assert!(bags.unload_project("ss_b"));
+        assert!(!bags.unload_project("ss_b"), "held once, whatever \"ss_a\"'s count");
+        for _ in 0..3 {
+            assert!(bags.unload_project("ss_a"));
+        }
+        assert!(!bags.unload_project("ss_a"));
+    }
+
+    /// 0x005B965F before 0x005B96AA: the map is asked before the bank makes a project, so a held name is held once more
+    /// and answers true where its file would not load now; let go, the same load answers false and keeps nothing.
+    #[test]
+    fn load_project_0x005ba220_a_held_project_is_held_once_more_whatever_its_file() {
+        let mut bags = holding(&["ss_a"]);
+        assert!(bags.load_project("ss_a", false));
+        assert!(bags.unload_project("ss_a"));
+        assert!(bags.unload_project("ss_a"), "the second load counted");
+        assert!(!bags.unload_project("ss_a"));
+        assert!(!bags.load_project("ss_a", false));
+        assert!(!bags.unload_project("ss_a"));
+    }
+
+    /// 0x005B9689: the load of a held project only raises its count; no project is made (0x005B96AA not reached), so
+    /// its entries' bags and last played lines are as they were.
+    #[test]
+    fn load_project_0x005ba220_a_held_project_loaded_again_keeps_its_bags_and_last_played_lines() {
+        let (mut bags, mut r) = (holding(&["ss_a"]), Randoms::default());
+        bags.add_sound_set_entries("ss_a", 1, &[7]);
+        assert_eq!(bags.pick_random_sound_set_entry(&mut r, "ss_a", 1), Some(7));
+        assert_eq!(bags.pick_random_sound_set_entry(&mut r, "ss_a", 1), None);
+        bags.add_sound_set_entries("ss_a", 2, &[1, 2, 3]);
+        assert!(bags.load_project("ss_a", true));
+        assert!(bags.load_project("ss_a", false));
+        // The line played last (7) is still left out of the refill, and the other entry's bag is whole.
+        bags.add_sound_set_entries("ss_a", 1, &[7, 8]);
+        drain_expecting(&mut bags, &mut r, "ss_a", 1, &[8]);
+        bags.add_sound_set_entries("ss_a", 2, &[9]);
+        drain_expecting(&mut bags, &mut r, "ss_a", 2, &[1, 2, 3]);
     }
 
     /// A line never plays twice in a row (a bag holds each line once, and a refill leaves out the line played last,
