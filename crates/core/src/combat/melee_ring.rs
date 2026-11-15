@@ -668,23 +668,24 @@ pub fn ring_facing(o: &crate::world::Object) -> f32 {
 /// The places each side of the one under a creature of width `space` and ring offset `offset` that
 /// its run takes: the m of the run's 1 + 2m (`0x007CB9E0`). The run is free as a whole in [`claim_in_ring`] (`MeleeRing::RunFree`
 /// `0x007CB010`: places c+k and c-k free for k up to half the run, with the place itself).
-fn run_half(radius: f32, space: f32, offset: f32) -> i32 {
+fn run_half(centre: Vec3, radius: f32, space: f32, offset: f32) -> i32 {
     // The width `MeleeRing::Claim` passes (0x007CC2B0): the ring's radius over the stand radius, times the personal space.
     let den = (radius - 0.1) + space + offset;
     let width = radius / den * space;
     // The run is 1 + 2m places (`uVar3 - 1 >> 1` of the claim's marking loop).
-    (width_in_places(radius, width) as i32 - RUN_CENTRE) / RUN_PER_COVERED
+    (width_in_places(centre, radius, width) as i32 - RUN_CENTRE) / RUN_PER_COVERED
 }
 
 /// `MeleeRing::WidthInPlaces` (0x007CB9E0): a run of places, 1 + 2 per further place whose triangle a circle of `width` about
-/// the ring's point on place 0 (the centre plus the radius times `PlaceDirection` 0x007CB6B0 of place 0: its middle) covers
-/// (`PlaceCoveredByCircle` 0x007CB790, called at 0x007CBA65, [`place_covered_by_circle`]), from place 1 up to the first that it does not (0x007CBA6C) or
-/// the last (0x007CBA77). The ring's centre is taken as the origin: the geometry is the same wherever it is.
-pub fn width_in_places(radius: f32, width: f32) -> u32 {
-    let point = place_direction(Vec3::ZERO, radius, 0) * radius;
+/// the ring's point on place 0 covers (`PlaceCoveredByCircle` 0x007CB790, called at 0x007CBA65, [`place_covered_by_circle`]),
+/// from place 1 up to the first that it does not (0x007CBA6C) or the last (0x007CBA77). The point is the ring's stored
+/// `radius` times `PlaceDirection` (0x007CB6B0) of place 0, each product rounded to a float (0x007CBA2B to 0x007CBA3B), added
+/// to the ring's `centre` (`ADDPS` 0x007CBA44): the ring where it stands, not at the origin.
+pub fn width_in_places(centre: Vec3, radius: f32, width: f32) -> u32 {
+    let point = place_direction(centre, radius, 0) * radius + centre.xy();
     let mut count = RUN_CENTRE as u32;
     for place in 1..PLACES {
-        if !place_covered_by_circle(Vec2::ZERO, radius, place, point, width) {
+        if !place_covered_by_circle(centre.xy(), radius, place, point, width) {
             return count;
         }
         count += RUN_PER_COVERED as u32;
@@ -803,7 +804,7 @@ fn claim_in_ring(
     let centre = g.centre.xy();
     // The stand radius and the run's width in places.
     let den = (g.radius - 0.1) + ar.space + ar.offset;
-    let m = run_half(g.radius, ar.space, ar.offset);
+    let m = run_half(g.centre, g.radius, ar.space, ar.offset);
     let (dx, dy) = (from.x - centre.x, from.y - centre.y);
     let dist = dx.hypot(dy);
     let c0 = place_of_point(centre, from.xy()) as i32;
@@ -1472,7 +1473,7 @@ mod tests {
     fn a_ring_always_has_the_tables_first_count_of_places() {
         for radius in [0.5, 1.55, 10.0] {
             assert_eq!(
-                width_in_places(radius, 1000.0),
+                width_in_places(Vec3::ZERO, radius, 1000.0),
                 2 * PLACES as u32 - 1,
                 "radius {radius}"
             );
@@ -1719,6 +1720,79 @@ mod tests {
             assert_eq!(ring.body_distance[p], 1.5);
         }
         assert_eq!(margin_of(&ring, OBJECT_INVALID).len(), PLACES - 4);
+    }
+
+    /// `WidthInPlaces` (0x007CB9E0): 1 for place 0, and 2 (0x007CBA71) for each place from 1 up that the circle about the
+    /// ring's point on place 0's middle covers (`PlaceCoveredByCircle` CALL 0x007CBA65). On a ring of radius 3 the near spokes
+    /// of places 1, 2 and 3 are 3 sin(9k - 4.5 degrees) from that point, 0.235, 0.70 and 1.15: a width of 1 covers 1 and 2,
+    /// not 3, so 5.
+    #[test]
+    fn width_in_places_counts_two_for_each_covered_place() {
+        let point = place_direction(Vec3::ZERO, 3.0, 0) * 3.0;
+        assert!(place_covered_by_circle(Vec2::ZERO, 3.0, 1, point, 1.0));
+        assert!(place_covered_by_circle(Vec2::ZERO, 3.0, 2, point, 1.0));
+        assert!(!place_covered_by_circle(Vec2::ZERO, 3.0, 3, point, 1.0));
+        assert_eq!(
+            width_in_places(Vec3::ZERO, 3.0, 1.0),
+            (RUN_CENTRE + 2 * RUN_PER_COVERED) as u32
+        );
+    }
+
+    /// 0x007CBA6C: the first place not covered ends the count. Place 39, next to place 0 the other way, is as near as place
+    /// 1 (0.235 at radius 3), so a width of 0.24 covers it; but place 2 is not covered and the walk never gets there: 3.
+    #[test]
+    fn width_in_places_stops_at_the_first_place_not_covered() {
+        let point = place_direction(Vec3::ZERO, 3.0, 0) * 3.0;
+        assert!(place_covered_by_circle(Vec2::ZERO, 3.0, 1, point, 0.24));
+        assert!(!place_covered_by_circle(Vec2::ZERO, 3.0, 2, point, 0.24));
+        assert!(place_covered_by_circle(Vec2::ZERO, 3.0, PLACES - 1, point, 0.24));
+        assert_eq!(width_in_places(Vec3::ZERO, 3.0, 0.24), 3);
+    }
+
+    /// 0x007CBA74: with every place covered the loop ends at the place count, 1 + 2 * 39 = 79. The count is odd whatever the
+    /// width, so `Claim`'s (count - 1) >> 1 (0x007CC3A2, 0x007CC475) is the run's half, `run_half`.
+    #[test]
+    fn width_in_places_is_odd_and_79_with_every_place_covered() {
+        assert_eq!(width_in_places(Vec3::ZERO, 3.0, 100.0), 2 * PLACES as u32 - 1);
+        for width in [0.0, 0.1, 0.3, 0.8, 1.5, 2.5, 4.0, 7.0, 100.0] {
+            let count = width_in_places(Vec3::ZERO, 3.0, width);
+            assert_eq!(count % 2, 1, "width {width}");
+        }
+        // `run_half` with no offset passes radius / (radius - 0.1 + space) * space as the width.
+        let (radius, space) = (3.0_f32, 0.5_f32);
+        let width = radius / ((radius - 0.1) + space) * space;
+        let count = width_in_places(Vec3::ZERO, radius, width);
+        assert_eq!(run_half(Vec3::ZERO, radius, space, 0.0), ((count - 1) >> 1) as i32);
+    }
+
+    /// A wider circle never covers fewer places, and one that reaches no other place leaves place 0's count, 1 (0x007CBA29).
+    #[test]
+    fn width_in_places_grows_with_the_width_from_1() {
+        assert_eq!(width_in_places(Vec3::ZERO, 3.0, 0.0), RUN_CENTRE as u32);
+        assert_eq!(width_in_places(Vec3::ZERO, 3.0, 0.2), RUN_CENTRE as u32);
+        let mut last = 0;
+        for i in 0..=60 {
+            let count = width_in_places(Vec3::ZERO, 3.0, i as f32 * 0.1);
+            assert!(count >= last, "width {}: {count} after {last}", i as f32 * 0.1);
+            last = count;
+        }
+        assert_eq!(last, 2 * PLACES as u32 - 1);
+    }
+
+    /// `ADDPS` 0x007CBA44: the point is the ring's own, the centre added; the triangles are at the centre too. A ring standing
+    /// anywhere, raised or not, counts as one at the origin does.
+    #[test]
+    fn width_in_places_counts_the_same_wherever_the_ring_stands() {
+        for width in [0.2, 0.5, 1.0, 2.0, 100.0] {
+            let at_origin = width_in_places(Vec3::ZERO, 3.0, width);
+            for centre in [Vec3::new(100.0, -50.0, 0.0), Vec3::new(-7.5, 3.25, 12.0)] {
+                assert_eq!(
+                    width_in_places(centre, 3.0, width),
+                    at_origin,
+                    "{centre:?} width {width}"
+                );
+            }
+        }
     }
 
     /// Every compare of `SegmentMeetsCircle` (0x004EB240) is false on unordered, so a NaN width meets no edge; the triangle
@@ -3348,7 +3422,7 @@ mod tests {
     fn run_h(space: f32) -> i32 {
         let radius = ring_radius(PLAIN_SPACE);
         let den = (radius - 0.1) + space;
-        ((width_in_places(radius, radius / den * space) - 1) >> 1) as i32
+        ((width_in_places(Vec3::ZERO, radius, radius / den * space) - 1) >> 1) as i32
     }
 
     /// `MeleeRing::RunFree` 0x007CB010: the count Claim passes is the run's width less one, 2h, and RunFree halves it
@@ -5343,11 +5417,11 @@ mod melee_ring_tests {
     /// degrees from that point: 0.235 m, 0.70 m, 1.15 m.
     #[test]
     fn melee_ring_width_in_places_counts_the_places_the_circle_reaches() {
-        assert_eq!(width_in_places(3.0, 0.2), 1);
-        assert_eq!(width_in_places(3.0, 0.24), 3);
-        assert_eq!(width_in_places(3.0, 1.0), 5);
+        assert_eq!(width_in_places(Vec3::ZERO, 3.0, 0.2), 1);
+        assert_eq!(width_in_places(Vec3::ZERO, 3.0, 0.24), 3);
+        assert_eq!(width_in_places(Vec3::ZERO, 3.0, 1.0), 5);
         // Every place of the 40 covered (0x007CBA77's end): 1 + 2 * 39.
-        assert_eq!(width_in_places(3.0, 100.0), 79);
+        assert_eq!(width_in_places(Vec3::ZERO, 3.0, 100.0), 79);
     }
 
     /// `MeleeRing::PlaceCoveredByCircle` (0x007CB790): a point inside the place's triangle is covered with no width; one outside it is
