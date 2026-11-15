@@ -2809,6 +2809,68 @@ mod tests {
         assert_eq!(set_local_event(&mut world, c, "E", stored_event(7, 1), None), [F(1.5)]);
     }
 
+    /// GetStringLength (0x00657CC0): the popped string's size field ([ESP+0x18], the wide string's length), pushed as an
+    /// int: UTF-16 code units, so a character past the BMP counts 2 and one in it 1, whatever its UTF-8 bytes.
+    #[test]
+    fn get_string_length_0x00657cc0_counts_utf16_units() {
+        use crate::combat::tests::call;
+        let mut world = World::default();
+        let module = world.module();
+        for (s, n) in [("abcd", 4), ("é", 1), ("日本", 2), ("😀", 2), ("a😀b", 4)] {
+            assert_eq!(call(&mut world, module, GET_STRING_LENGTH, &[st(s)]), [I(n)], "{s}");
+        }
+    }
+
+    /// GetStringLength (0x00657CC0): the empty string answers 0.
+    #[test]
+    fn get_string_length_0x00657cc0_answers_0_for_the_empty_string() {
+        use crate::combat::tests::call;
+        let mut world = World::default();
+        let module = world.module();
+        assert_eq!(call(&mut world, module, GET_STRING_LENGTH, &[st("")]), [I(0)]);
+    }
+
+    /// GetStringLength (0x00657CC0): a failed pop (StackPopString 0x00657D0A; -639 at 0x00657D24), a value not a string or
+    /// an empty stack, fails the script.
+    #[test]
+    fn get_string_length_0x00657cc0_fails_on_a_failed_pop() {
+        let mut world = World::default();
+        let module = world.module();
+        let command = GET_STRING_LENGTH;
+        for ops in [
+            vec![Op::Const(I(4)), Op::Action { command, args: 1 }, Op::Retn],
+            vec![Op::Const(O(module)), Op::Action { command, args: 1 }, Op::Retn],
+            vec![Op::Action { command, args: 1 }, Op::Retn],
+        ] {
+            let script = Arc::new(Script::assemble("test", ops));
+            let mut machine = Machine::default();
+            machine.caller = module;
+            assert!(machine.run(&script, &mut Functions::new(&mut world)).is_err());
+        }
+    }
+
+    /// GetStringLength (0x00657CC0): one int pushed (StackPushInteger 0x00657D36), the string consumed, the stack under it
+    /// as it was.
+    #[test]
+    fn get_string_length_0x00657cc0_pushes_one_int() {
+        let mut world = World::default();
+        let module = world.module();
+        let stack = run_ops(
+            &mut world,
+            module,
+            vec![
+                Op::Const(F(1.5)),
+                Op::Const(st("xyz")),
+                Op::Action {
+                    command: GET_STRING_LENGTH,
+                    args: 1,
+                },
+                Op::Retn,
+            ],
+        );
+        assert_eq!(stack, [F(1.5), I(3)]);
+    }
+
     /// GetLocalFloat (0x00656290): the object popped first, then the name; the float stored under it, as stored
     /// (ForScript_GetLocalFloat 0x00702EC0, the variable's +0xC).
     #[test]
