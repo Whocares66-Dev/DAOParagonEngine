@@ -1149,6 +1149,7 @@ fn refresh_tree(
             icon: icon.to_owned(),
             base_item: 29,
             stack: 1,
+            ability: paragon_core::NO_ITEM_ABILITY,
             ..Default::default()
         };
         tree.container = Some(paragon_core::gui_tree::ContainerView {
@@ -1173,6 +1174,7 @@ fn refresh_tree(
                 icon: "ico_amulet".into(),
                 base_item: 29,
                 stack: 1,
+                ability: paragon_core::NO_ITEM_ABILITY,
                 ..Default::default()
             })
             .collect()
@@ -1665,7 +1667,7 @@ struct TemplateTexts {
 }
 
 /// What a base item (bitm_base) gives the views: the name and icon an item without its own has, the equipment slots'
-/// mask, the store panel and the slots a rune fits.
+/// mask, the store panel, the slots a rune fits and its inventory size.
 #[derive(Clone, Default)]
 struct BaseTexts {
     name: Option<String>,
@@ -1673,6 +1675,8 @@ struct BaseTexts {
     slots: i32,
     panel: i32,
     rune_mask: i32,
+    /// `CItem::GetInventorySize` (0x00A66570), as `CCItem::RegisterDataTree` (0x007546F0) sets SizeX and SizeY from it.
+    size: [i32; 2],
 }
 
 /// What the views read from the archives and the tables, kept by template and by base item (each read once, not once a
@@ -1733,6 +1737,10 @@ impl ItemCache {
                 slots: number("EquippableSlots"),
                 panel: number("StorePanel"),
                 rune_mask: number("RuneSlots"),
+                size: paragon_core::get_inventory_size(
+                    &crate::scripting::install_data::InstallData::new(install, None),
+                    base_item,
+                ),
             }
         })
     }
@@ -1795,11 +1803,7 @@ fn item_view(
         sub_group: data.sub_group,
         material: data.material,
         material_progress: data.material_progress,
-        // `CItem::GetInventorySize` (0x00A66570), as `CCItem::RegisterDataTree` (0x007546F0) sets SizeX and SizeY from it.
-        size: paragon_core::get_inventory_size(
-            &crate::scripting::install_data::InstallData::new(install, None),
-            data.base_item,
-        ),
+        size: base.size,
         properties: data.props.properties.clone(),
         powers: data.props.powers.clone(),
         restrictions,

@@ -1812,6 +1812,27 @@ mod tests {
         assert_eq!(item.field(&["RuneSlots", "1"]).as_deref(), Some("40"));
     }
 
+    /// Description (+0x51C, 0x0075497B) and Icon (+0x570, set from the icon string +0x48C at 0x0075479F and registered at
+    /// 0x00754AB0) read the item's description and its icon's name.
+    #[test]
+    fn register_data_tree_0x007546f0_description_and_icon_are_the_items() {
+        let item = attribute_item();
+        assert_eq!(item.field(&["Description"]).as_deref(), Some("Sharp."));
+        assert_eq!(item.field(&["Icon"]).as_deref(), Some("icon_sword"));
+    }
+
+    /// The registrations end with RecipeID (0x0075523C): the base item's Type and ShowMaterial, cached at 0x007547FF and
+    /// 0x00754822 under no name, and any other name are no members, nor is anything below a scalar member.
+    #[test]
+    fn register_data_tree_0x007546f0_names_no_other_member() {
+        let item = attribute_item();
+        for name in ["Type", "ShowMaterial", "Plot", "sizex", "Size"] {
+            assert_eq!(item.field(&[name]), None, "{name}");
+        }
+        assert_eq!(item.field(&["SizeX", "0"]), None);
+        assert_eq!(item.field(&[]), None);
+    }
+
     fn number_at(values: &[Value], i: usize) -> f64 {
         match values[i] {
             Value::Number(n) => n,
