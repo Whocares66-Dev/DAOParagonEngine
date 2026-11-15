@@ -674,6 +674,23 @@ pub fn fly_arrows(f: &mut Functions<'_>, host: &mut dyn ArrowsHost, away: &mut V
     for a in away.iter_mut() {
         let target = a.target;
         let shot = &mut a.shot;
+        // `CProjectile::Update` (0x007E9630) first begins the cessation of an arrow flown over 1000 m (or one its miss's
+        // scatter marked for removal): it flies no more and raises no impact, its flight sound going with it.
+        if !shot.arrived
+            && shot.stuck.is_none()
+            && let Some(arrow) = shot.arrow.filter(|arrow| arrow.lost())
+        {
+            shot.arrived = true;
+            a.impact.done = true;
+            let sight = ArrowSight::Arrived {
+                target: None,
+                kept: false,
+                hook: shot.hook.unwrap_or(1),
+            };
+            host.seen(object, shot, arrow.at, arrow.at, arrow.at, sight);
+            host.arrived(object, target, shot.row, None);
+            continue;
+        }
         if !shot.arrived
             && shot.stuck.is_none()
             && let Some(mut arrow) = shot.arrow
@@ -736,9 +753,9 @@ pub fn fly_arrows(f: &mut Functions<'_>, host: &mut dyn ArrowsHost, away: &mut V
                 host.arrived(object, target, shot.row, None);
             }
             // A flight that ends raises its impact then (`Arrive`'s first call, 0x007E90B7), not at the time planned for it;
-            // one flown past its longest is removed with none (0x007E9630). A shot with no prj_base flight is never flown,
-            // so it has none to end.
-            if arrived && shot.miss.is_none() && shot.flight.is_some() && !arrow.lost() && !a.impact.done {
+            // a launch that found no arc (0x007E6850) raises none. A shot with no prj_base flight is never flown, so it has
+            // none to end.
+            if arrived && shot.miss.is_none() && shot.flight.is_some() && !arrow.unreachable() && !a.impact.done {
                 a.impact.at = a.impact.at.min(now);
             }
             if let Some(stop) = stop {
@@ -1748,5 +1765,52 @@ mod tests {
         assert_eq!(stuck_in, Some(target));
         let (stuck_in, _) = shown_in(0.0);
         assert_eq!(stuck_in, None);
+    }
+
+    /// `CProjectile::Update` (0x007E9630) begins the cessation of an arrow flown over 1000 m before it flies: it is let go
+    /// at that frame with no impact, its planned strike never made, and its flight's end told on no object.
+    #[test]
+    fn update_0x007e9630_an_arrow_flown_over_1000_m_ends_with_no_impact() {
+        let (mut w, _, shooter, target) = shooter_and_target(5.0);
+        let mut away = loosed(target, 1, 1.0, None);
+        if let Some(arrow) = away[0].shot.arrow.as_mut() {
+            arrow.flown = crate::combat::attack::LONGEST_FLIGHT + 1.0;
+        }
+        let mut host = Told::default();
+        let mut f = Functions::new(&mut w);
+        fly_arrows(&mut f, &mut host, &mut away, shooter, 1.0);
+        assert!(away.is_empty(), "let go");
+        assert_eq!(host.ended, [None], "no strike tells its target");
+        assert!(matches!(
+            host.sights[..],
+            [ArrowSight::Arrived {
+                target: None,
+                kept: false,
+                ..
+            }]
+        ));
+    }
+
+    /// The compare is strict (0x007E9641): an arrow flown exactly 1000 m is launched and flies its next step; that step
+    /// takes it over, and the update after it ends the arrow with no impact.
+    #[test]
+    fn update_0x007e9630_an_arrow_flown_exactly_1000_m_flies_on() {
+        let (mut w, _, shooter, target) = shooter_and_target(50.0);
+        let mut away = loosed(target, 1, PLANNED, None);
+        if let Some(arrow) = away[0].shot.arrow.as_mut() {
+            arrow.flown = crate::combat::attack::LONGEST_FLIGHT;
+        }
+        let mut host = Told::default();
+        for now in [1.0, 1.05] {
+            let mut f = Functions::new(&mut w);
+            fly_arrows(&mut f, &mut host, &mut away, shooter, now);
+        }
+        let arrow = away[0].shot.arrow.expect("still away");
+        assert!(arrow.at.x > 1.0, "{:?}", arrow.at);
+        assert!(host.ended.is_empty());
+        let mut f = Functions::new(&mut w);
+        fly_arrows(&mut f, &mut host, &mut away, shooter, 1.1);
+        assert!(away.is_empty());
+        assert_eq!(host.ended, [None]);
     }
 }

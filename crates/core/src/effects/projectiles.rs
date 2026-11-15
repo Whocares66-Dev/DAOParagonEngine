@@ -289,7 +289,8 @@ pub fn stick_in_target(
 /// re-read, its step swept by the host's `ray(from, to, mask)` (the level's, 0x007E8C10; a script projectile has no caster,
 /// so no space of one to skip: `CProjectile::New` 0x00679670 takes none, the constructor stores -1 at +0x4BC, 0x007E8574, and
 /// `FireProjectile` 0x00661C70 writes none), and its flight ended on a stop or an arrival, the projectile left where it is to
-/// land ([`land_projectiles`]). One flown past 1000 m is removed with no impact (0x007E9630). The host runs this before the
+/// land ([`land_projectiles`]). One flown over 1000 m is removed with no impact before it flies again (0x007E9630); the
+/// step that took it past is flown as any other. The host runs this before the
 /// world's events are taken, in each frame the projectile manager is updated ([`World::projectile_update_secs`]: not paused,
 /// and game time passed). `objects` is the host's `World::RaycastObjectIds`
 /// (0x00648FC0) for the dynamic part: the ids of the objects whose shapes the mask meets along a segment, given the world as it
@@ -304,7 +305,9 @@ pub fn fly_projectiles(
         let Some(p) = world.get(id).and_then(|o| o.projectile.clone()) else {
             continue;
         };
-        if p.marked_for_removal {
+        // `CProjectile::Update` (0x007E9630) first begins the cessation of one flown over 1000 m, whatever its state: it is
+        // removed with no flight and no impact.
+        if p.marked_for_removal || p.flying.lost() {
             world.destroy(id);
             continue;
         }
@@ -340,8 +343,8 @@ pub fn fly_projectiles(
                 &mut *ray,
             ),
         };
-        let lost = arrived && stop.is_none() && flying.lost();
-        if lost {
+        // A launch that found no arc marks it for removal (0x007E6850): it goes with no impact.
+        if arrived && stop.is_none() && flying.unreachable() {
             world.destroy(id);
             continue;
         }
@@ -542,6 +545,7 @@ const ATTACK_IMPACT: i32 = 29;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::combat::attack::LONGEST_FLIGHT;
     use crate::math::Quat;
     use std::f32::consts::FRAC_PI_2;
 
@@ -1569,5 +1573,142 @@ mod tests {
         );
         assert!(near(at, Vec3::new(0.0, -2.0, 0.0)), "{at:?}");
         assert!((at.length() - 2.0).abs() < 1e-5);
+    }
+
+    /// A straight flight of 10 m/s, swept against nothing.
+    const STRAIGHT: Flight = Flight {
+        initial: 10.0,
+        acceleration: 0.0,
+        min: 10.0,
+        top: 10.0,
+        simulation: false,
+        mass: 0.0,
+        static_collisions: false,
+        dynamic_collisions: false,
+        length: 0.0,
+        width: 0.0,
+    };
+
+    /// A script's projectile at the origin flying at `point`, its impact to the hero, `launched` or held; flown once at
+    /// 0.1 s (a launched one is launched by it, nothing moving).
+    fn fired(point: Vec3, launched: bool) -> (World, u32, u32) {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let hero = world.hero();
+        let id = world.add(ObjectType::Projectile, "", "", area, Vec3::ZERO);
+        world.get_mut(id).unwrap().projectile = Some(Projectile {
+            kind: 1,
+            point,
+            target: OBJECT_INVALID,
+            crust: 0,
+            hook: 0,
+            wide_angle: false,
+            event_target: hero,
+            owner: OBJECT_INVALID,
+            base_item: 0,
+            launched,
+            impact: None,
+            flight: Some(STRAIGHT),
+            flying: Flying::new(Vec3::ZERO),
+            hits: Vec::new(),
+            last: 0.0,
+            landed: false,
+            marked_for_removal: false,
+        });
+        fly(&mut world, 0.1);
+        (world, id, hero)
+    }
+
+    /// The projectiles flown to the game time `now`.
+    fn fly(world: &mut World, now: f64) {
+        world.now = now;
+        fly_projectiles(world, &mut |_, _, _| None, &mut |_, _, _, _| Vec::new());
+    }
+
+    fn set_flown(world: &mut World, id: u32, flown: f32) {
+        world.get_mut(id).unwrap().projectile.as_mut().unwrap().flying.flown = flown;
+    }
+
+    fn projectile(world: &World, id: u32) -> &Projectile {
+        world
+            .get(id)
+            .and_then(|o| o.projectile.as_ref())
+            .expect("the projectile")
+    }
+
+    /// The impact events queued to `to`, the landings taken first.
+    fn impacts_to(world: &mut World, to: u32) -> usize {
+        let mut n = 0;
+        while let Some((at, q)) = world.next_due_to() {
+            n += usize::from(at == to && q.event.kind == ATTACK_IMPACT);
+        }
+        n
+    }
+
+    /// `CProjectile::Update` (0x007E9630) tests the distance flown (+0x468) against 1000 m (the double at 0x00AEBC00) before
+    /// its state's update, and over it begins the cessation (`BeginCessation` 0x007E6B40, state 4): the projectile flies no
+    /// further and raises no impact.
+    #[test]
+    fn update_0x007e9630_ends_one_flown_over_1000_m_before_it_flies_with_no_impact() {
+        let (mut world, id, hero) = fired(Vec3::new(0.6, 0.0, 0.0), true);
+        set_flown(&mut world, id, LONGEST_FLIGHT + 0.5);
+        // The step would reach the point and land it: it is not flown.
+        fly(&mut world, 0.2);
+        assert!(world.get(id).is_none(), "removed");
+        assert_eq!(impacts_to(&mut world, hero), 0);
+    }
+
+    /// The compare is strict (`TEST AH,0x41 / JNZ` at 0x007E9641 skips on a tie): flown exactly 1000 m, it flies on, and
+    /// lands with its impact.
+    #[test]
+    fn update_0x007e9630_flown_exactly_1000_m_flies_on() {
+        let (mut world, id, _) = fired(Vec3::new(5.0, 0.0, 0.0), true);
+        set_flown(&mut world, id, LONGEST_FLIGHT);
+        fly(&mut world, 0.2);
+        let p = projectile(&world, id);
+        assert!(near(p.flying.at, Vec3::new(1.0, 0.0, 0.0)), "{:?}", p.flying.at);
+        assert!(!p.landed);
+        let (mut world, id, hero) = fired(Vec3::new(0.6, 0.0, 0.0), true);
+        set_flown(&mut world, id, LONGEST_FLIGHT);
+        fly(&mut world, 0.2);
+        assert!(projectile(&world, id).landed);
+        assert_eq!(impacts_to(&mut world, hero), 1);
+    }
+
+    /// `UpdateFlying` (0x007E9170) never tests the distance: the step that carries it past 1000 m is flown in full, and an
+    /// arrival on it lands the projectile with its impact; one that flies on is ended at the next update (0x007E9630).
+    #[test]
+    fn update_0x007e9630_the_step_past_1000_m_is_flown_and_may_land() {
+        let (mut world, id, hero) = fired(Vec3::new(0.6, 0.0, 0.0), true);
+        set_flown(&mut world, id, LONGEST_FLIGHT - 0.1);
+        fly(&mut world, 0.2);
+        let p = projectile(&world, id);
+        assert!(p.landed && p.flying.flown > LONGEST_FLIGHT, "{}", p.flying.flown);
+        assert_eq!(impacts_to(&mut world, hero), 1);
+
+        let (mut world, id, hero) = fired(Vec3::new(100.0, 0.0, 0.0), true);
+        set_flown(&mut world, id, LONGEST_FLIGHT - 0.5);
+        fly(&mut world, 0.2);
+        let p = projectile(&world, id);
+        assert!(!p.landed && p.flying.flown > LONGEST_FLIGHT);
+        assert!(near(p.flying.at, Vec3::new(1.0, 0.0, 0.0)), "{:?}", p.flying.at);
+        fly(&mut world, 0.3);
+        assert!(world.get(id).is_none(), "ended at the next update");
+        assert_eq!(impacts_to(&mut world, hero), 0);
+    }
+
+    /// Only state 2 is flown (the jump table at 0x007E9659: `UpdateFlying` for 2, nothing for the held state 1): a held
+    /// projectile is not launched, moved nor landed by the updates.
+    #[test]
+    fn update_0x007e9630_flies_only_a_launched_projectile() {
+        let (mut world, id, hero) = fired(Vec3::new(0.6, 0.0, 0.0), false);
+        for now in [0.2, 0.3, 0.4] {
+            fly(&mut world, now);
+        }
+        let p = projectile(&world, id);
+        assert!(!p.flying.launched() && !p.landed);
+        assert_eq!(p.flying.at, Vec3::ZERO);
+        assert_eq!(world.get(id).unwrap().position, Vec3::ZERO);
+        assert_eq!(impacts_to(&mut world, hero), 0);
     }
 }

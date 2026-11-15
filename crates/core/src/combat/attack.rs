@@ -149,7 +149,9 @@ pub const LONGEST_FLIGHT: f32 = 1000.0;
 /// the position by it x dt (to the aim where that is nearer than the step), sweeps the step against the level and ends the
 /// flight on a hit, a step under a micron, or, for a straight flight, within 1 cm of its aim. A straight flight (`Simulation`
 /// 0) re-reads its aim each update and runs at the row's speed ([`Flight::step`]), a homing polyline; a ballistic one
-/// (`Simulation` 1) flies the arc solved at its launch (`launch_angle`), gaining the fall; it ends clamped onto its aim, swept, or past 1000 m. The host supplies the aim and the ray.
+/// (`Simulation` 1) flies the arc solved at its launch (`launch_angle`), gaining the fall; it ends clamped onto its aim or
+/// swept. One flown over 1000 m the host removes before its next update ([`Flying::lost`], 0x007E9630). The host supplies
+/// the aim and the ray.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Flying {
     pub at: Vec3,
@@ -300,9 +302,20 @@ impl Flying {
         Vec3::ZERO.distance(self.velocity)
     }
 
-    /// Whether it is to be removed with no impact: flown past [`LONGEST_FLIGHT`] (0x007E9630), or a ballistic launch out of range.
+    /// Whether it is to be removed with no impact: a ballistic launch out of range ([`Self::unreachable`]), or flown over
+    /// [`LONGEST_FLIGHT`]. `CProjectile::Update` (0x007E9630) tests the distance at its start, before the state's update
+    /// (0x007E9633..0x007E9644: `FCOMP` with the double at 0x00AEBC00, `TEST AH,0x41 / JNZ` skipping on a tie, below or a
+    /// NaN), and begins the cessation (`BeginCessation` 0x007E6B40, state 4) in place of the flight: the host asks this
+    /// before an update, so the step that carries it past 1000 m is flown, swept and may arrive as any other.
     pub fn lost(&self) -> bool {
-        self.unreachable || self.flown >= LONGEST_FLIGHT
+        self.unreachable || self.flown > LONGEST_FLIGHT
+    }
+
+    /// Whether its launch found no arc to its aim and marked it for removal (`MarkForRemoval` 0x007E6850 from `Launch`
+    /// 0x007E80E0, or from [`scatter_miss_aim`]): the launch's update answers it arrived, and the host removes it with no
+    /// impact.
+    pub fn unreachable(&self) -> bool {
+        self.unreachable
     }
 
     /// One update of `dt` seconds toward `aim`: the launch on the first, then the velocity, the move and the sweep. `skip` is the
@@ -369,8 +382,8 @@ impl Flying {
             .static_collisions
             .then_some(if flight.simulation { 0.0 } else { skip });
         let (stop, moved) = self.travel(to, sweep, flight.length, shooter, target, roll, ray);
-        let arrived =
-            moved < SHORTEST_STEP || (!flight.simulation && self.at.distance(aim) < ARRIVED_WITHIN) || self.lost();
+        // The distance flown does not end it here: `CProjectile::Update` (0x007E9630) tests it before the next update.
+        let arrived = moved < SHORTEST_STEP || (!flight.simulation && self.at.distance(aim) < ARRIVED_WITHIN);
         if stop.is_none() && !arrived {
             // The model's turn is the yaw and pitch of the velocity made unit (`Vector3::Normalized`, the call at 0x007E95CE,
             // then `Elevation`, `ToAngle` and `FromYawPitchRoll`, 0x007E95E0 to 0x007E95FA).
@@ -2618,6 +2631,22 @@ mod tests {
         assert!(!arrow_stopped_by(Struck::Object(former), 1, former));
     }
 
+    /// `CProjectile::Update` (0x007E9630) ends a projectile only flown strictly over 1000 m (`TEST AH,0x41 / JNZ` at
+    /// 0x007E9641), and `UpdateFlying` (0x007E9170) never tests the distance: the step that takes it over does not end the
+    /// flight, and it is [`Flying::lost`] after it.
+    #[test]
+    fn update_0x007e9630_a_step_past_1000_m_does_not_end_the_flight() {
+        let aim = Vec3::new(100.0, 0.0, 0.0);
+        let mut arrow = launched(Vec3::ZERO, &ARROW, aim);
+        arrow.flown = LONGEST_FLIGHT;
+        assert!(!arrow.lost(), "a tie is not over");
+        arrow.flown = LONGEST_FLIGHT - 1.0;
+        let (stop, arrived) = arrow.update(&ARROW, 0.1, aim, 0.0, 1, 2, &mut || 0, &mut |_, _, _| None);
+        assert_eq!((stop, arrived), (None, false));
+        assert!(arrow.flown > LONGEST_FLIGHT && arrow.lost(), "{}", arrow.flown);
+        assert!(!arrow.unreachable());
+    }
+
     #[test]
     fn a_miss_flies_straight_past_the_target_and_is_removed_at_1000_m() {
         let p = Vec3::new(0.0, 0.0, 1.0);
@@ -2629,7 +2658,7 @@ mod tests {
         let along = (a.x - p.x) / (dest.x - p.x);
         let off = (p + (dest - p) * along).distance(a);
         assert!((off - 0.5).abs() < 0.01, "{off}");
-        // It flies on to the fixed point with no wall in the way: never stopped, arrived only at the 1000 m cap.
+        // It flies on to the fixed point with no wall in the way: never stopped, arrived only at that point, 1000 m out.
         let mut arrow = launched(p, &ARROW, dest);
         let mut stops = 0;
         let mut done = false;

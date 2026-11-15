@@ -904,6 +904,11 @@ pub(super) fn abilities_frame(
         // One frame of the flight, by the game clock's dt (a pause stops it): the aim re-read (the target's hook node, else
         // where it stands, else the point it was aimed at: `GetDestination` 0x007E7120), the velocity and the move, the step
         // swept against the level, and the arrival within a step of the aim (0x007E9170).
+        // Flown over 1000 m, `CProjectile::Update` (0x007E9630) begins its cessation before it flies: removed with no impact.
+        if p.flying.lost() {
+            commands.entity(entity).despawn();
+            continue;
+        }
         let dt = (now - p.last).max(0.0);
         p.last = now;
         let (aimed_at, kept) = (p.target, p.to);
@@ -926,8 +931,8 @@ pub(super) fn abilities_frame(
         if drawn_as_model && vx.hypot(vy) > 1e-3 {
             at.rotation = Quat::from_rotation_z(-vx.atan2(vy));
         }
-        if arrived && stop.is_none() && p.flying.lost() {
-            // Past 1000 m it is removed with no impact (0x007E9630).
+        if arrived && stop.is_none() && p.flying.unreachable() {
+            // A launch that found no arc marks it for removal (0x007E6850): it goes with no impact.
             commands.entity(entity).despawn();
             continue;
         }
