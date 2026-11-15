@@ -520,6 +520,9 @@ impl Host for Functions<'_> {
             // SHOWAREAUNLOCKEDNOTIFICATION 0x00663BD0 (command 723): the image is popped for more than 1 argument alone
             // (`00663c55 CMP argc,1 / JLE 0x00663c70`), else it stays the empty string (constructed at 0x00663C12).
             SHOW_AREA_UNLOCKED_NOTIFICATION if args <= 1 => Some(Value::String(Arc::from(""))),
+            // SIGNALEVENT 0x00657E40 (command 105): bProcessImmediate is popped for more than 2 arguments alone (`00657e84
+            // CMP argc,2 / JLE 0x00657e9f`), else it stays 0, queued (zeroed at 0x00657E51).
+            SIGNAL_EVENT if args <= 2 => Some(Value::Int(0)),
             _ => None,
         };
         let args = if let Some(default) = default {
@@ -942,6 +945,11 @@ impl Host for Functions<'_> {
                 let object = m.pop_object()?;
                 let e = self.pop_event(m)?;
                 let immediate = m.pop_int()? != 0;
+                // An id GetGameObjectById does not answer (`JZ` at 0x00657EB1), the party among them (the object array
+                // does not hold it, as IsObjectValid finds), has the event freed (0x00657F18): nothing run or queued.
+                if self.world.get(object).is_none_or(|o| o.kind == ObjectType::Party) {
+                    return Ok(());
+                }
                 if immediate {
                     self.run_event_script(object, e);
                 } else {
@@ -1959,6 +1967,233 @@ mod tests {
         let done = dispatch(&mut world, &mut scripts, None);
         assert_eq!(done.log, ["1001", "0"]);
         assert_eq!(world.waiting(), 0);
+    }
+
+    /// The receiver's script for the SignalEvent tests, "recv": SetLocalInt(OBJECT_SELF, "GOT", GetEventType(GetCurrentEvent())).
+    fn signal_scripts() -> Table {
+        let recv = Script::assemble(
+            "recv",
+            vec![
+                Op::Action {
+                    command: GET_CURRENT_EVENT,
+                    args: 0,
+                },
+                Op::Action {
+                    command: GET_EVENT_TYPE,
+                    args: 1,
+                },
+                s("GOT"),
+                Op::SelfObject,
+                Op::Action {
+                    command: SET_LOCAL_INT,
+                    args: 3,
+                },
+                Op::Retn,
+            ],
+        );
+        Table([("recv".to_owned(), Arc::new(recv))].into_iter().collect())
+    }
+
+    /// Runs, as the module, `F(1.5)` pushed first, then `SignalEvent(receiver, Event(kind), immediate)` (with `immediate`
+    /// left off the call where it is `None`), then `GetLocalInt(receiver, "GOT")`; the stack it leaves.
+    fn run_signal(
+        world: &mut World,
+        scripts: &mut Table,
+        receiver: u32,
+        kind: i32,
+        immediate: Option<i32>,
+    ) -> Vec<Value> {
+        let mut ops = vec![Op::Const(F(1.5))];
+        if let Some(i) = immediate {
+            ops.push(Op::Const(I(i)));
+        }
+        ops.extend([
+            Op::Const(I(kind)),
+            Op::Action {
+                command: EVENT_COMMAND,
+                args: 1,
+            },
+            Op::Const(O(receiver)),
+            Op::Action {
+                command: SIGNAL_EVENT,
+                args: if immediate.is_some() { 3 } else { 2 },
+            },
+            s("GOT"),
+            Op::Const(O(receiver)),
+            Op::Action {
+                command: GET_LOCAL_INT,
+                args: 2,
+            },
+            Op::Retn,
+        ]);
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        machine.caller = world.module();
+        let mut f = Functions::new(world);
+        f.scripts = Some(scripts);
+        machine.run(&script, &mut f).unwrap();
+        machine.stack().to_vec()
+    }
+
+    /// A creature in an area whose script is "recv".
+    fn signal_receiver(world: &mut World) -> u32 {
+        let a = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let c = world.add(ObjectType::Creature, "c", "", a, Vec3::ZERO);
+        world.get_mut(c).unwrap().script = "recv".into();
+        c
+    }
+
+    /// SignalEvent (0x00657E40): with bProcessImmediate the event is delivered at once (AIMaster::DeliverNow at
+    /// 0x00657EFC): the receiver's script has run when the calling script reads its local, and nothing is queued.
+    #[test]
+    fn signal_event_0x00657e40_delivers_at_once_when_immediate() {
+        let mut world = World::default();
+        let mut scripts = signal_scripts();
+        let c = signal_receiver(&mut world);
+        assert_eq!(run_signal(&mut world, &mut scripts, c, 5, Some(1)), [F(1.5), I(5)]);
+        assert_eq!(world.waiting(), 0);
+    }
+
+    /// SignalEvent (0x00657E40): without bProcessImmediate the event is queued with no delay (AddEventDeltaTime(0, 0) at
+    /// 0x00657EDE): the calling script goes on first, the receiver's script running at the next drain.
+    #[test]
+    fn signal_event_0x00657e40_queues_when_not_immediate() {
+        let mut world = World::default();
+        let mut scripts = signal_scripts();
+        let c = signal_receiver(&mut world);
+        assert_eq!(run_signal(&mut world, &mut scripts, c, 5, Some(0)), [F(1.5), I(0)]);
+        assert_eq!(world.waiting(), 1);
+        let done = dispatch(&mut world, &mut scripts, None);
+        assert!(done.ran.iter().all(|r| r.3.is_ok()), "{:?}", done.ran);
+        assert_eq!(world.waiting(), 0);
+        assert_eq!(world.get(c).unwrap().locals.ints.get("GOT"), Some(&5));
+    }
+
+    /// SignalEvent (0x00657E40): bProcessImmediate is popped for more than 2 arguments alone (`CMP argc,2 / JLE` at
+    /// 0x00657E84), else 0 (0x00657E51): a call of 2 queues the event and leaves the cell under its arguments.
+    #[test]
+    fn signal_event_0x00657e40_takes_bprocessimmediate_as_0_for_two_arguments() {
+        let mut world = World::default();
+        let mut scripts = signal_scripts();
+        let c = signal_receiver(&mut world);
+        assert_eq!(run_signal(&mut world, &mut scripts, c, 5, None), [F(1.5), I(0)]);
+        assert_eq!(world.waiting(), 1);
+        dispatch(&mut world, &mut scripts, None);
+        assert_eq!(world.get(c).unwrap().locals.ints.get("GOT"), Some(&5));
+    }
+
+    /// SignalEvent (0x00657E40): an id GetGameObjectById does not answer (`JZ` at 0x00657EB1), the party among them, has
+    /// the event freed (0x00657F18): nothing run, nothing queued, immediate or not.
+    #[test]
+    fn signal_event_0x00657e40_does_nothing_for_an_id_not_found_or_the_party() {
+        let mut world = World::default();
+        let mut scripts = signal_scripts();
+        let party = world.party();
+        world.get_mut(party).unwrap().script = "recv".into();
+        for o in [0xDEAD, OBJECT_INVALID, party] {
+            for immediate in [0, 1] {
+                run_signal(&mut world, &mut scripts, o, 5, Some(immediate));
+                assert_eq!(world.waiting(), 0, "{o:x} {immediate}");
+            }
+        }
+        assert!(dispatch(&mut world, &mut scripts, None).ran.is_empty());
+        assert!(world.get(party).unwrap().locals.ints.get("GOT").is_none());
+    }
+
+    /// SignalEvent (0x00657E40): a world map and a pin are found but have no event handler (AIMaster::ProcessEvent
+    /// 0x0064A8C0): the event is freed and no script runs, immediate or queued.
+    #[test]
+    fn signal_event_0x00657e40_runs_nothing_for_a_map_or_a_pin() {
+        let mut world = World::default();
+        let mut scripts = signal_scripts();
+        let module = world.module();
+        let map = world.add(ObjectType::Map, "m", "m", module, Vec3::ZERO);
+        let pin = world.add(ObjectType::MapPatch, "p", "p", module, Vec3::ZERO);
+        for o in [map, pin] {
+            world.get_mut(o).unwrap().script = "recv".into();
+            for immediate in [0, 1] {
+                run_signal(&mut world, &mut scripts, o, 5, Some(immediate));
+            }
+        }
+        let done = dispatch(&mut world, &mut scripts, None);
+        assert!(!done.ran.iter().any(|r| r.0 == "recv"), "{:?}", done.ran);
+        for o in [map, pin] {
+            assert!(world.get(o).unwrap().locals.ints.get("GOT").is_none(), "{o:x}");
+        }
+    }
+
+    /// SignalEvent (0x00657E40): a failed pop of the object (0x00657E60), the event (`JZ` at 0x00657E82) or the int
+    /// (`JZ` at 0x00657E9D) fails the script (-639), nothing queued.
+    #[test]
+    fn signal_event_0x00657e40_fails_on_a_failed_pop() {
+        let mut world = World::default();
+        let c = signal_receiver(&mut world);
+        let event = || {
+            [
+                Op::Const(I(5)),
+                Op::Action {
+                    command: EVENT_COMMAND,
+                    args: 1,
+                },
+            ]
+        };
+        let command = SIGNAL_EVENT;
+        let mut cases = Vec::new();
+        // The object an int.
+        let mut ops = vec![Op::Const(I(0))];
+        ops.extend(event());
+        ops.extend([Op::Const(I(1)), Op::Action { command, args: 3 }, Op::Retn]);
+        cases.push(ops);
+        // The event an int.
+        cases.push(vec![
+            Op::Const(I(0)),
+            Op::Const(I(5)),
+            Op::Const(O(c)),
+            Op::Action { command, args: 3 },
+            Op::Retn,
+        ]);
+        // bProcessImmediate a float.
+        let mut ops = vec![Op::Const(F(1.0))];
+        ops.extend(event());
+        ops.extend([Op::Const(O(c)), Op::Action { command, args: 3 }, Op::Retn]);
+        cases.push(ops);
+        for ops in cases {
+            let script = Arc::new(Script::assemble("test", ops));
+            let mut machine = Machine::default();
+            machine.caller = c;
+            assert!(machine.run(&script, &mut Functions::new(&mut world)).is_err());
+            assert_eq!(world.waiting(), 0);
+        }
+    }
+
+    /// SignalEvent (0x00657E40): nothing pushed (`XOR EAX,EAX` at 0x00657EE3 and 0x00657F01): the three arguments consumed,
+    /// the cell under them as it was.
+    #[test]
+    fn signal_event_0x00657e40_pushes_nothing() {
+        let mut world = World::default();
+        let c = signal_receiver(&mut world);
+        let script = Arc::new(Script::assemble(
+            "test",
+            vec![
+                Op::Const(F(1.5)),
+                Op::Const(I(0)),
+                Op::Const(I(5)),
+                Op::Action {
+                    command: EVENT_COMMAND,
+                    args: 1,
+                },
+                Op::Const(O(c)),
+                Op::Action {
+                    command: SIGNAL_EVENT,
+                    args: 3,
+                },
+                Op::Retn,
+            ],
+        ));
+        let mut machine = Machine::default();
+        machine.caller = c;
+        machine.run(&script, &mut Functions::new(&mut world)).unwrap();
+        assert_eq!(machine.stack(), [F(1.5)]);
     }
 
     /// SignalEvent and DelayEvent name the receiver apart from the event: a copied event keeps its target field, and an
