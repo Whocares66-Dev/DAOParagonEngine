@@ -365,16 +365,18 @@ fn place_direction(centre: Vec3, radius: f32, place: usize) -> Vec2 {
 /// `MeleeRing::PlaceFacesAway` (0x007CB700): whether `place`'s direction ([`place_direction`] 0x007CB6B0, with the ring's
 /// stored `radius`) points away from `point`: the point less the ring's `centre` (`SUBPS` 0x007CB72D) made unit by
 /// `Vector3::Normalized` (0x007CB736; (1, 0, 0) within a millimetre of the centre), and the two's dot product below 0. The
-/// products are summed on the x87 stack unrounded, z*z' and x*x' first, then y*y' (0x007CB73B to 0x007CB758), and the sum
-/// stored as a float (0x007CB75A), so it is kept in `f64` here: a negative sum stays negative where float products could
-/// round it to 0. The compare (`TEST AH, 0x5` then `JP` at 0x007CB76D) is true on less only; a NaN is false.
+/// products are summed on the x87 stack unrounded, y*y' and x*x' first (0x007CB73B to 0x007CB74E), then z*z' (0x007CB750
+/// to 0x007CB758; the decompile lists them in another order), and the sum stored as a float (0x007CB75A), so it is kept in
+/// `f64` here: a negative sum stays negative where float products could round it to 0. The place's direction has no z (its
+/// middle is at the centre's height, 0x007CB620), so its z product is a zero. The compare (`TEST AH, 0x5` then `JP` at
+/// 0x007CB76D) is true on less only; a NaN is false.
 fn place_faces_away(centre: Vec3, radius: f32, place: usize, point: Vec3) -> bool {
     let [px, py, pz] = place_direction(centre, radius, place)
         .extend(0.0)
         .to_array()
         .map(f64::from);
     let [tx, ty, tz] = (point - centre).normalized().to_array().map(f64::from);
-    let dot = (pz * tz + px * tx + py * ty) as f32;
+    let dot = ((py * ty + px * tx) + pz * tz) as f32;
     dot < 0.0
 }
 
@@ -4830,10 +4832,11 @@ mod tests {
 
     /// 0x007CB76D: a dot product of exactly 0 sets C3 alone, the parity is even and the jump goes to the false return: a point
     /// square to a place's middle direction is not faced away from. The point is twice the direction turned a quarter, which
-    /// `Vector3::Normalized` takes back to the turned direction exactly when its squared length rounds to 4.
+    /// `Vector3::Normalized` takes back to the turned direction exactly when its squared length rounds to 4. The ring is about
+    /// the origin, so the point less the centre (0x007CB72D) is the offset to the bit.
     #[test]
     fn place_faces_away_is_false_at_a_dot_product_of_zero() {
-        let centre = Vec3::new(3.0, -4.0, 1.0);
+        let centre = Vec3::ZERO;
         let mut found = 0;
         for place in 0..PLACES {
             let d = place_direction(centre, 2.0, place);
