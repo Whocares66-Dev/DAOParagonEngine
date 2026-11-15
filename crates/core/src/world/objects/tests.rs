@@ -384,6 +384,199 @@ fn only_a_safe_set_position_that_found_a_place_resets_the_root_motion() {
     assert_eq!(w.root_motion_resets, [c]);
 }
 
+/// SETPOSITION with the cells `under` pushed as they are (the last on top), with `data` as the host: the run's result and
+/// the stack it leaves.
+fn set_position_raw(world: &mut World, data: &Terrain, under: Vec<Op>) -> (Result<(), String>, Vec<Value>) {
+    let mut ops = under;
+    ops.push(Op::Action {
+        command: SET_POSITION,
+        args: 3,
+    });
+    ops.push(Op::Retn);
+    let script = Arc::new(Script::assemble("test", ops));
+    let mut machine = Machine::default();
+    let mut functions = Functions::new(world);
+    functions.data = Some(data);
+    let result = machine
+        .run(&script, &mut functions)
+        .map(|_| ())
+        .map_err(|e| e.to_string());
+    (result, machine.stack().to_vec())
+}
+
+/// StackPopObject (0x006554D5), StackPopVector (0x006554F7) and StackPopInteger (0x0065550B): any failing answers -639
+/// (0x006554DE), the script fails and nothing is moved.
+#[test]
+fn set_position_0x006554b0_fails_the_script_when_a_pop_fails() {
+    let mut w = World::default();
+    let area = area_with(&mut w);
+    let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+    let finds = Terrain { finds: true };
+    // No object on top.
+    let (r, _) = set_position_raw(&mut w, &finds, vec![int(0), float(1.0), float(2.0), float(3.0), int(5)]);
+    assert!(r.is_err());
+    // No vector under the object.
+    let (r, _) = set_position_raw(&mut w, &finds, vec![int(0), s("x"), object(c)]);
+    assert!(r.is_err());
+    // No int under the vector.
+    let (r, _) = set_position_raw(
+        &mut w,
+        &finds,
+        vec![s("x"), float(1.0), float(2.0), float(3.0), object(c)],
+    );
+    assert!(r.is_err());
+    assert_eq!(w.get(c).unwrap().position, Vec3::ZERO);
+}
+
+/// With every pop good the command answers 0 (0x00655684, 0x0065569F): the script goes on, nothing pushed, for a move,
+/// a safe search that found nothing and an id that is no object alike.
+#[test]
+fn set_position_0x006554b0_answers_0_after_good_pops() {
+    let mut w = World::default();
+    let area = area_with(&mut w);
+    let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+    for (data, o, safe) in [
+        (Terrain { finds: true }, c, 0),
+        (Terrain { finds: false }, c, 1),
+        (Terrain { finds: true }, 9999, 1),
+    ] {
+        let (r, stack) = set_position_raw(
+            &mut w,
+            &data,
+            vec![int(safe), float(1.0), float(2.0), float(3.0), object(o)],
+        );
+        assert_eq!(r, Ok(()));
+        assert!(stack.is_empty());
+    }
+}
+
+/// An area, the module or the party is found by GetGameObjectById (0x0065551F) but its AsCCObject (slot 0x18, 0x00655535)
+/// is null (0x00655539): it is not moved, safe or not; an id that is no object neither.
+#[test]
+fn set_position_0x00655539_moves_no_area_module_or_party() {
+    let mut w = World::default();
+    let area = area_with(&mut w);
+    let at = w.get(area).unwrap().position;
+    for safe in [false, true] {
+        set_position(&mut w, &Terrain { finds: true }, area, Vec3::new(4.0, 4.0, 4.0), safe);
+        assert_eq!(w.get(area).unwrap().position, at);
+    }
+    let module = w.module();
+    let at = w.get(module).unwrap().position;
+    set_position(
+        &mut w,
+        &Terrain { finds: true },
+        module,
+        Vec3::new(4.0, 4.0, 4.0),
+        false,
+    );
+    assert_eq!(w.get(module).unwrap().position, at);
+}
+
+/// The plain form, or any object not a creature (its type byte +0x14 not 6, 0x0065556E): SetPosition at the vector given
+/// (0x00655698), the safe search never asked; a placeable keeps the z given.
+#[test]
+fn set_position_0x0065568f_puts_a_non_creature_or_a_plain_move_where_asked() {
+    let mut w = World::default();
+    let area = area_with(&mut w);
+    let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+    let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+    // A search that found nothing would leave it: the placeable's move proves no search was taken.
+    set_position(&mut w, &Terrain { finds: false }, p, Vec3::new(3.0, 4.0, 2.0), true);
+    assert_eq!(w.get(p).unwrap().position, Vec3::new(3.0, 4.0, 2.0));
+    set_position(&mut w, &Terrain { finds: false }, c, Vec3::new(3.0, 4.0, 0.0), false);
+    assert_eq!(w.get(c).unwrap().position, Vec3::new(3.0, 4.0, 7.0));
+}
+
+/// The safe form for a creature in no area (`CCObject::Area` null, 0x0065558E): not moved, the search not taken, the
+/// root motion not reset; the plain form still moves it.
+#[test]
+fn set_position_0x0065558e_a_safe_move_of_a_creature_in_no_area_does_nothing() {
+    let mut w = World::default();
+    let _ = area_with(&mut w);
+    let c = w.add(ObjectType::Creature, "c", "c", OBJECT_INVALID, Vec3::new(2.0, 2.0, 0.0));
+    set_position(&mut w, &Terrain { finds: true }, c, Vec3::new(9.0, 9.0, 0.0), true);
+    assert_eq!(w.get(c).unwrap().position, Vec3::new(2.0, 2.0, 0.0));
+    assert!(w.root_motion_resets.is_empty());
+    set_position(&mut w, &Terrain { finds: true }, c, Vec3::new(9.0, 9.0, 1.0), false);
+    assert_eq!(w.get(c).unwrap().position.xy(), Vec2::new(9.0, 9.0));
+}
+
+/// A host that keeps where the safe search was asked and finds that very point.
+struct Asked(std::cell::RefCell<Vec<Vec3>>);
+
+impl crate::world::game::Data for Asked {
+    fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+        None
+    }
+    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+        None
+    }
+    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+        None
+    }
+    fn safe_location(&self, at: Vec3, reach: f32, _: &crate::SafeProbe) -> Option<Option<Vec3>> {
+        assert_eq!(reach, SAFE_POSITION_REACH);
+        self.0.borrow_mut().push(at);
+        Some(Some(at))
+    }
+}
+
+/// A party member (InPartyByte 0x0069F140) that is not controlled (0x006A7D30), asked onto the controlled creature's own
+/// spot (squared xy distance under 0.01, 0x006555E1), is searched for at its formation spot (0x006555F9); off the
+/// party byte, or a spot 0.1 m or more away, the search is asked at the spot given.
+#[test]
+fn set_position_0x006555f9_a_party_member_onto_the_controlled_spot_takes_its_formation_spot() {
+    let mut w = World::default();
+    let area = area_with(&mut w);
+    let hero = controlled_in(&mut w, area);
+    let leader = w.get(hero).unwrap().position;
+    let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+    let asked = Asked(Default::default());
+    let run = |w: &mut World, to: Vec3| {
+        let ops = vec![int(1), float(to.x), float(to.y), float(to.z), object(c)];
+        let mut ops = ops;
+        ops.push(Op::Action {
+            command: SET_POSITION,
+            args: 3,
+        });
+        ops.push(Op::Retn);
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut f = Functions::new(w);
+        f.data = Some(&asked);
+        Machine::default().run(&script, &mut f).unwrap();
+    };
+    // No party byte: asked where it was told.
+    run(&mut w, leader);
+    assert_eq!(asked.0.borrow().last().copied(), Some(leader));
+    w.get_mut(c).unwrap().creature.timers.party_byte = true;
+    // Two-dimensional: a z of its own does not keep it off the controlled spot.
+    let onto = Vec3::new(leader.x + 0.05, leader.y, leader.z + 3.0);
+    run(&mut w, onto);
+    let formation = asked.0.borrow().last().copied().unwrap();
+    assert!(formation.xy().distance_squared(leader.xy()) >= 0.01, "{formation:?}");
+    // 0.1 m off (a squared distance of 0.01, not under it): the spot given.
+    let off = Vec3::new(leader.x + 0.1, leader.y, leader.z);
+    run(&mut w, off);
+    assert_eq!(asked.0.borrow().last().copied(), Some(off));
+}
+
+/// The safe form's success (answer 1, 0x00655639) removes the sync effects (0x00655643), drops the sync-align rate to 0 and
+/// stops the partner's (0x00655656, 0x0065565D), resets the root motion (0x00655671), then SetPosition at the spot found
+/// (0x0065567F); a search that found nothing leaves the creature, its root motion and the spot as they were.
+#[test]
+fn set_position_0x0065563e_a_found_safe_spot_resets_the_creature_before_it_is_placed() {
+    let mut w = World::default();
+    let area = area_with(&mut w);
+    let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::new(2.0, 2.0, 0.0));
+    set_position(&mut w, &Terrain { finds: false }, c, Vec3::new(9.0, 9.0, 0.0), true);
+    assert_eq!(w.get(c).unwrap().position, Vec3::new(2.0, 2.0, 0.0));
+    assert!(w.root_motion_resets.is_empty());
+    set_position(&mut w, &Terrain { finds: true }, c, Vec3::new(9.0, 9.0, 0.0), true);
+    assert_eq!(w.get(c).unwrap().position, Vec3::new(1.0, 1.0, 7.0));
+    assert_eq!(w.root_motion_resets, [c]);
+}
+
 /// Ground at 7 m, a crate 2 m square about (5, 0) that a capsule inside overlaps, and a snap's search (reachable 0,
 /// 10 m) that finds the point just outside it, (6.5, 0).
 struct Crate;

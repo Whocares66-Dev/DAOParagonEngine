@@ -576,10 +576,16 @@ impl Functions<'_> {
                 let o = m.pop_object()?;
                 let mut p = m.pop_vector()?;
                 let safe = m.pop_int()? != 0;
-                let Some(kind) = self.world.get(o).map(|x| x.kind) else {
+                // An area, the module or the party is found by `GetGameObjectById` (0x0065551F) but its slot 0x18 (AsCCObject,
+                // 0x00655535) answers null (0x00655539): nothing, as for no object (`World::object`).
+                let Some(kind) = self.world.object(o).map(|x| x.kind) else {
                     return Ok(());
                 };
                 if kind == ObjectType::Creature {
+                    // The safe form of a creature in no area does nothing (`CCObject::Area` null, 0x0065558E).
+                    if safe && self.world.area(o).is_none() {
+                        return Ok(());
+                    }
                     if safe {
                         p = crate::party::follow::place_near_controlled_in_formation(self, o, p); // 0x006555F9
                     }
