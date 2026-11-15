@@ -1455,6 +1455,63 @@ mod tests {
         assert_eq!(preset_id(&mut w, c), [I(0)]);
     }
 
+    /// The search breaks at the first equal id (0x007ADBBD JZ): a list holding the id twice, as a save may, takes the
+    /// first position.
+    #[test]
+    fn set_tactic_preset_id_0x007adb40_takes_the_first_of_an_id_listed_twice() {
+        let mut w = World::default();
+        let c = follower(&mut w);
+        assert!(restore_tactics(
+            &mut w,
+            c,
+            TacticsData {
+                enabled: true,
+                preset_type: 1,
+                preset_index: 2,
+                entries: vec![filled_row()],
+                presets: vec![3, 7, 7],
+                ..TacticsData::default()
+            }
+        ));
+        set_preset(&mut w, c, 7);
+        let t = tactics_of(&w, c).unwrap();
+        assert_eq!((t.preset_type, t.preset_index), (2, 1));
+        assert_eq!(preset_id(&mut w, c), [I(7)]);
+    }
+
+    /// PartyTacticEntry::Reset (0x007ABEC0, called at 0x007ADC11) of a Use Item row: CommandItem -1 and the item's tag and
+    /// resref emptied, the objects kept.
+    #[test]
+    fn set_tactic_preset_id_0x007adb40_reset_clears_a_rows_item() {
+        let mut w = World::default();
+        let c = follower(&mut w);
+        let row = Tactic {
+            command: TACTIC_USE_ITEM,
+            command_item: 55,
+            item_tag: "potion".into(),
+            item_resref: "potion.uti".into(),
+            ..filled_row()
+        };
+        assert!(restore_tactics(
+            &mut w,
+            c,
+            TacticsData {
+                enabled: true,
+                preset_type: 1,
+                entries: vec![row],
+                presets: vec![4],
+                ..TacticsData::default()
+            }
+        ));
+        set_preset(&mut w, c, 4);
+        let e = &tactics_of(&w, c).unwrap().entries[0];
+        assert!(e.enabled);
+        assert_eq!((e.target_type, e.condition, e.command, e.param), (0, 0, 0, 0));
+        assert_eq!(e.command_item, OBJECT_INVALID);
+        assert!(e.item_tag.is_empty() && e.item_resref.is_empty());
+        assert_eq!((e.target_object, e.condition_object), (Some(40), Some(41)));
+    }
+
     /// PartyTactics::Of (0x007AD0D0) null (0x006516F3 JZ): outside the pool, not a creature, or no object, nothing.
     #[test]
     fn set_tactic_preset_id_0x006516b0_does_nothing_without_a_tactics_object() {
