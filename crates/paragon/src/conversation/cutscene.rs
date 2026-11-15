@@ -4074,6 +4074,63 @@ mod tests {
         assert_eq!(odd.value_at(0.5), -1.0);
     }
 
+    /// A Bezier segment (transition 0) from `(t0, values[0])` to `(t3, values[3])` with absolute controls at the given
+    /// times and the middle values.
+    fn bezier_segment(times: [f32; 4], values: [f32; 4]) -> CutsceneCurve {
+        let mut start = vertex(times[0], values[0], 0);
+        start.control1 = [times[1], values[1]];
+        start.control2 = [times[2], values[2]];
+        CutsceneCurve {
+            base: 0.0,
+            vertices: vec![start, vertex(times[3], values[3], 1)],
+        }
+    }
+
+    /// Bezier::ValueAt (0x007CCEF0): s is what SolveParameter (0x007CCDF0) finds for the time, not the time itself.
+    #[test]
+    fn a_bezier_is_valued_at_the_parameter_its_time_curve_reaches() {
+        // Time curve s³ (controls at 0, 0): the time 0.125 is reached at s = 0.5; values 0, 1/3, 2/3, 1 give s itself.
+        let curve = bezier_segment([0.0, 0.0, 0.0, 1.0], [0.0, 1.0 / 3.0, 2.0 / 3.0, 1.0]);
+        assert!((curve.value_at(0.125) - 0.5).abs() < 1e-3);
+        assert!((curve.value_at(0.125) - 0.125).abs() > 0.1);
+    }
+
+    /// Bezier::ValueAt (0x007CCEF0): u³V0 + 3u²sV1 + 3us²V2 + s³V3, the values taken in vertex, control 1, control 2, end order.
+    #[test]
+    fn a_bezier_value_is_the_bernstein_sum_of_its_four_values() {
+        let even = [0.0, 1.0 / 3.0, 2.0 / 3.0, 1.0];
+        let curve = bezier_segment(even, [1.0, 2.0, 4.0, 8.0]);
+        // s = 0.5: 0.125 + 0.375·2 + 0.375·4 + 0.125·8.
+        assert!((curve.value_at(0.5) - 3.375).abs() < 1e-3);
+        // s = 0.25: 0.421875 + 0.84375 + 0.5625 + 0.125.
+        assert!((curve.value_at(0.25) - 1.953125).abs() < 1e-3);
+        // Reversed values weigh the other way.
+        let reversed = bezier_segment(even, [8.0, 4.0, 2.0, 1.0]);
+        assert!((reversed.value_at(0.25) - 5.359375).abs() < 1e-3);
+        // Controls are absolute: the same segment moved to [2, 3] gives the same values at the same local times.
+        let moved = bezier_segment(even.map(|t| t + 2.0), [1.0, 2.0, 4.0, 8.0]);
+        assert!((moved.value_at(2.25) - 1.953125).abs() < 1e-3);
+    }
+
+    /// Bezier::ValueAt (0x007CCEF0): s = 0 is the start vertex's value, s = 1 the end's.
+    #[test]
+    fn a_bezier_runs_from_its_start_value_to_its_end_value() {
+        let curve = bezier_segment([0.0, 1.0 / 3.0, 2.0 / 3.0, 1.0], [1.0, 2.0, 4.0, 8.0]);
+        assert!((curve.value_at(0.0002) - 1.0).abs() < 1e-2);
+        assert!((curve.value_at(0.9998) - 8.0).abs() < 1e-2);
+    }
+
+    /// Bezier::ValueAt (0x007CCEF0): only the values enter the sum; the control times move only s.
+    #[test]
+    fn a_bezier_control_time_moves_only_the_parameter() {
+        // With the time curve s³ fixed, s = 0.5 at time 0.125 whatever the values: values 0, 0, 0, 1 give s³.
+        let cubic = bezier_segment([0.0, 0.0, 0.0, 1.0], [0.0, 0.0, 0.0, 1.0]);
+        assert!((cubic.value_at(0.125) - 0.125).abs() < 1e-3);
+        // The same values with even control times are valued at s = t: 0.5³.
+        let even = bezier_segment([0.0, 1.0 / 3.0, 2.0 / 3.0, 1.0], [0.0, 0.0, 0.0, 1.0]);
+        assert!((even.value_at(0.5) - 0.125).abs() < 1e-3);
+    }
+
     /// ChangeVisibility (0x007D44C0): the latest begun action's value stands, after its stop too.
     #[test]
     fn an_actor_is_as_visible_as_its_latest_change() {
