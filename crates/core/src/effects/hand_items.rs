@@ -293,23 +293,90 @@ mod tests {
         assert_ne!(effects[0].id, effects[1].id);
     }
 
-    /// `ReapplyGoreThreshold` (0x006B19B0): each hand item's effects removed (`CallVisualSlot6`, slot 0x18) and, the creature
-    /// active (+0x2C5), applied again (`CallVisualSlot5Null`, slot 0x14 with 0): the item's visual is made once more.
-    #[test]
-    fn the_weapon_rebuild_removes_and_applies_the_hand_items_effects_for_an_active_creature() {
-        let (mut w, creature, item) = setup();
+    /// A creature with an item in each hand slot (main hand, off hand, ranged ammunition), each wearing the ghost effect.
+    fn three_hand_items() -> (World, u32, [u32; 3]) {
+        let (mut w, creature, main) = setup();
+        let area = w.get(creature).unwrap().area;
+        let off = w.add(ObjectType::Item, "o", "o", area, Vec3::ZERO);
+        let ammo = w.add(ObjectType::Item, "a", "a", area, Vec3::ZERO);
+        let equipped = &mut w.get_mut(creature).unwrap().equipped;
+        equipped.insert(crate::items::SLOT_OFFHAND, off);
+        equipped.insert(crate::items::SLOT_RANGEDAMMO, ammo);
+        let items = [main, off, ammo];
         let mut f = Functions::new(&mut w);
-        f.apply_ghost_vfx_to_item(item);
+        for item in items {
+            f.apply_ghost_vfx_to_item(item);
+        }
+        (w, creature, items)
+    }
+
+    /// 0x006B1A07 (`ForEachHandSlotItem` with `CallVisualSlot6`, `RemoveAllEffects` 0x007A1710): each hand item's effects
+    /// are taken off, their visuals stopped, the effects kept on the item.
+    #[test]
+    fn reapply_gore_threshold_0x006b19b0_takes_off_each_hand_items_effects_and_keeps_them() {
+        let (mut w, creature, items) = three_hand_items();
+        w.get_mut(creature).unwrap().active = false;
+        let mut f = Functions::new(&mut w);
+        reapply_hand_item_effects(&mut f, creature);
+        for item in items {
+            assert_eq!(marks(f.world, item), vec![GHOST_ABILITY], "kept");
+            assert!(visual(f.world, item).visual_stopped);
+        }
+    }
+
+    /// 0x006B1B92, 0x006B1BA2 (`CallVisualSlot5Null`): an active creature's hand items have their effects applied again, the
+    /// visual of each made once more.
+    #[test]
+    fn reapply_gore_threshold_0x006b19b0_applies_an_active_creatures_hand_items_again() {
+        let (mut w, creature, items) = three_hand_items();
+        let mut f = Functions::new(&mut w);
         f.world.applied_visuals.clear();
         reapply_hand_item_effects(&mut f, creature);
-        assert!(!visual(f.world, item).visual_stopped);
-        assert_eq!(f.world.applied_visuals, [(item, visual(f.world, item).id, GHOST_VFX)]);
-        // An inactive creature's items are removed and not applied again.
+        let made: Vec<_> = items
+            .iter()
+            .map(|&item| (item, visual(f.world, item).id, GHOST_VFX))
+            .collect();
+        assert_eq!(f.world.applied_visuals, made);
+        assert!(items.iter().all(|&item| !visual(f.world, item).visual_stopped));
+    }
+
+    /// The JZ at 0x006B1B99: an inactive creature's hand items keep their effects stopped and none is made again.
+    #[test]
+    fn reapply_gore_threshold_0x006b19b0_leaves_an_inactive_creatures_hand_items_stopped() {
+        let (mut w, creature, items) = three_hand_items();
+        w.get_mut(creature).unwrap().active = false;
+        let mut f = Functions::new(&mut w);
         f.world.applied_visuals.clear();
-        f.world.get_mut(creature).unwrap().active = false;
         reapply_hand_item_effects(&mut f, creature);
-        assert!(visual(f.world, item).visual_stopped);
         assert!(f.world.applied_visuals.is_empty());
+        assert!(items.iter().all(|&item| visual(f.world, item).visual_stopped));
+    }
+
+    /// `ForEachHandSlotItem` (0x006A0ED0) walks the hand slots only: an item worn elsewhere and the creature's own effects are
+    /// neither taken off nor applied again.
+    #[test]
+    fn reapply_gore_threshold_0x006b19b0_touches_only_the_hand_items() {
+        let (mut w, creature, _) = three_hand_items();
+        let area = w.get(creature).unwrap().area;
+        let worn = w.add(ObjectType::Item, "c", "c", area, Vec3::ZERO);
+        w.get_mut(creature).unwrap().equipped.insert(5, worn);
+        let mut f = Functions::new(&mut w);
+        f.apply_ghost_vfx_to_item(worn);
+        f.apply_ghost_vfx_to_item(creature);
+        f.world.get_mut(creature).unwrap().active = false;
+        f.world.applied_visuals.clear();
+        reapply_hand_item_effects(&mut f, creature);
+        assert!(!visual(f.world, worn).visual_stopped);
+        let own = f.world.get(creature).unwrap().effects.iter();
+        assert!(own.filter(|e| e.ability == GHOST_ABILITY).all(|e| !e.visual_stopped));
+        f.world.get_mut(creature).unwrap().active = true;
+        reapply_hand_item_effects(&mut f, creature);
+        assert!(
+            f.world
+                .applied_visuals
+                .iter()
+                .all(|&(o, _, _)| o != worn && o != creature)
+        );
     }
 
     /// `BuildModel` (0x006BDC70): its effects part runs for a changed appearance only (its third argument, tested at 0x006BE004): an
