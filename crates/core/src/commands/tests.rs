@@ -9229,3 +9229,132 @@ fn ccarea_register_event_listener_0x00682930_keeps_one_record_per_type() {
     assert_eq!(w.listeners_of(area, 5), [c]);
     assert!(w.listeners_of(area, 7).is_empty());
 }
+
+/// IsLocationValid (0x0065AE20) of `l`, run by `c`.
+fn is_location_valid(w: &mut World, c: u32, l: Location) -> Vec<Value> {
+    let v = Functions::new(w).keep_location(l);
+    call(w, c, IS_LOCATION_VALID, &[v])
+}
+
+/// A location in `area` at `position` with the orientation vector `v`, kept as it is.
+fn located(area: u32, position: Vec3, v: Vec3) -> Location {
+    Location {
+        area,
+        position,
+        ..Location::default()
+    }
+    .with_vector(v)
+}
+
+/// IsLocationValid (0x0065AE20): an area's id (GetAreaById 0x005D5960 nonzero at 0x0065AE71) and a position off the
+/// origin answer 1, whatever the orientation.
+#[test]
+fn islocationvalid_0x0065ae20_an_area_and_a_position_off_the_origin_is_valid() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let area = w.get(c).unwrap().area;
+    for v in [Vec3::ZERO, Vec3::new(0.0, 1.0, 0.0)] {
+        assert_eq!(
+            is_location_valid(&mut w, c, located(area, Vec3::new(1.0, 2.0, 3.0), v)),
+            [I(1)]
+        );
+    }
+}
+
+/// IsLocationValid (0x0065AE20): an area id that names no area (GetAreaById null, ESI cleared at 0x0065AE7A) answers 0,
+/// whatever its position and orientation: OBJECT_INVALID, a creature's, a placeable's, an id not found.
+#[test]
+fn islocationvalid_0x0065ae20_an_area_id_that_is_no_area_is_invalid() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let area = w.get(c).unwrap().area;
+    let chest = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+    for not_area in [OBJECT_INVALID, c, chest, 0x7777] {
+        let l = located(not_area, Vec3::new(1.0, 2.0, 3.0), Vec3::new(0.0, 1.0, 0.0));
+        assert_eq!(is_location_valid(&mut w, c, l), [I(0)], "id {not_area}");
+    }
+}
+
+/// IsLocationValid (0x0065AE20): in an area, at (0, 0, 0) with an orientation of magnitude 0 (the FCOMs at
+/// 0x0065AEBF..0x0065AED5, Magnitude 0x00451990 against 0.0, ESI cleared at 0x0065AEFA) answers 0: the empty location too.
+#[test]
+fn islocationvalid_0x0065ae20_the_origin_with_an_empty_orientation_is_invalid() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let area = w.get(c).unwrap().area;
+    assert_eq!(
+        is_location_valid(&mut w, c, located(area, Vec3::ZERO, Vec3::ZERO)),
+        [I(0)]
+    );
+    let empty = Location {
+        area,
+        ..Location::empty()
+    };
+    assert_eq!(is_location_valid(&mut w, c, empty), [I(0)]);
+}
+
+/// IsLocationValid (0x0065AE20): in an area at (0, 0, 0), any orientation with a length answers 1 (`JP` at 0x0065AEF8):
+/// one made from a facing, held as the facing alone or as its vector, and one kept as it is.
+#[test]
+fn islocationvalid_0x0065ae20_the_origin_with_an_orientation_is_valid() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let area = w.get(c).unwrap().area;
+    for facing in [0.0, 90.0, -180.0] {
+        let held = Location {
+            area,
+            position: Vec3::ZERO,
+            facing,
+            orientation: None,
+        };
+        assert_eq!(is_location_valid(&mut w, c, held), [I(1)], "facing {facing}");
+        let made = located(area, Vec3::ZERO, Vec3::from_angle(facing));
+        assert_eq!(is_location_valid(&mut w, c, made), [I(1)], "facing {facing}");
+    }
+    let up = located(area, Vec3::ZERO, Vec3::new(0.0, 0.0, 1.0));
+    assert_eq!(is_location_valid(&mut w, c, up), [I(1)]);
+}
+
+/// IsLocationValid (0x0065AE20): with the zero orientation, a single nonzero component of the position is enough (each
+/// FCOM's `JP` at 0x0065AEC8, 0x0065AED3, 0x0065AEDE skips the rejection).
+#[test]
+fn islocationvalid_0x0065ae20_any_one_position_component_off_zero_is_valid() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let area = w.get(c).unwrap().area;
+    for p in [
+        Vec3::new(1.0, 0.0, 0.0),
+        Vec3::new(0.0, 1.0, 0.0),
+        Vec3::new(0.0, 0.0, 1.0),
+    ] {
+        assert_eq!(
+            is_location_valid(&mut w, c, located(area, p, Vec3::ZERO)),
+            [I(1)],
+            "{p:?}"
+        );
+    }
+}
+
+/// IsLocationValid (0x0065AE20): the FCOM with 0 takes -0.0 as equal, so a position of negative zeros with the zero
+/// orientation is the origin and answers 0.
+#[test]
+fn islocationvalid_0x0065ae20_a_negative_zero_position_is_the_origin() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let area = w.get(c).unwrap().area;
+    let l = located(area, Vec3::new(-0.0, -0.0, -0.0), Vec3::new(-0.0, 0.0, -0.0));
+    assert_eq!(is_location_valid(&mut w, c, l), [I(0)]);
+}
+
+/// IsLocationValid (0x0065AE20): `Vector3::Magnitude` (0x00451990) stores the squares' sum as a float, so an orientation
+/// whose squares underflow it has magnitude 0 and at the origin answers 0; one a little longer has a length and answers 1.
+#[test]
+fn islocationvalid_0x0065ae20_an_orientation_whose_squares_underflow_has_no_magnitude() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let area = w.get(c).unwrap().area;
+    let tiny = located(area, Vec3::ZERO, Vec3::new(1e-30, 0.0, 1e-30));
+    assert_eq!(is_location_valid(&mut w, c, tiny), [I(0)]);
+    let short = located(area, Vec3::ZERO, Vec3::new(1e-10, 0.0, 0.0));
+    assert_eq!(is_location_valid(&mut w, c, short), [I(1)]);
+}

@@ -212,12 +212,17 @@ impl Functions<'_> {
             }
             IS_LOCATION_VALID => {
                 // IsLocationValid (0x0065AE20, DAOLib dev/script_commands/locations.md): its area
-                // must be an area (GetAreaById), and a location at (0, 0, 0) with an empty
-                // orientation (magnitude exactly 0) is not valid either: only a location whose orientation is held empty
-                // (`Location::empty`, a default one, GetEventLocation's) has that, and a nonzero position or any facing
-                // does not.
+                // must be an area (`CClientExoApp::GetAreaById` 0x005D5960 at 0x0065AE71: an object of the area type),
+                // and a location whose position is (0, 0, 0) (the three `FCOM`s with 0 at 0x0065AEBF..0x0065AED5, -0
+                // equal, NaN not) and whose orientation vector (+0x10, `Location::vector`) has the magnitude 0
+                // (`Vector3::Magnitude` 0x00451990 at 0x0065AEE5, `Vec3::length`, against 0.0 at 0x00B190A4) is not
+                // valid either: an empty one (`Location::empty`, GetEventLocation's) and one so short its squares
+                // underflow the float; a facing's unit vector never is.
+                // Left: the null location (`JZ` at 0x0065AE5C, 0 pushed): `pop_location` always gives one. The -0x27E
+                // of a push out of memory (0x0065AF10): `Machine::push` cannot fail. The delete after the push
+                // (0x0065AF2C): memory management, the location a value here.
                 let l = self.pop_location(m)?;
-                let empty = l.position == Vec3::ZERO && l.orientation == Some(Vec3::ZERO);
+                let empty = l.position == Vec3::ZERO && l.vector().length() == 0.0;
                 let valid = !empty && self.world.get(l.area).is_some_and(|a| a.kind == ObjectType::Area);
                 m.push(Value::Int(valid.into()));
             }
