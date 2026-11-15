@@ -2598,9 +2598,14 @@ impl Functions<'_> {
                 // (0x00632880, 0x00632950, Party.md): written to the follower map's entry, with no
                 // event; a creature with no entry is given none. A locked follower's state is not
                 // to be changed by the player through the interface (its doc comment), which has
-                // no party picker yet; scripts may still change it.
-                let o = m.pop_object()?;
-                let v = m.pop_int()?;
+                // no party picker yet; scripts may still change it. Both handlers write only where the
+                // client has a party (`g_clientExoApp`+0xD0 then its +0x58, the JZs at 0x0065EAA3 and
+                // 0x0065EAAA, 0x0065EB93 and 0x0065EB9A: `get_party`); with none, nothing.
+                let o = m.pop_object()?; // CALL 0x00A2F6D0 at 0x0065EA6E, 0x0065EB5E
+                let v = m.pop_int()?; // CALL 0x00A2F3C0 at 0x0065EA8C, 0x0065EB7C
+                if get_party(self.world).is_none() {
+                    return Ok(());
+                }
                 if command == SET_FOLLOWER_SUB_STATE {
                     for_script_set_follower_sub_state(self.world, o, v); // CALL 0x00632880 at 0x0065EAB5
                 } else {
@@ -4154,6 +4159,32 @@ mod tests {
             assert_eq!(call(&mut w, hero, GET_FOLLOWER_SUB_STATE, &[O(f)]), [I(-7)]);
         }
         assert_eq!((pool(&w), members(&w), follower_state(&w, f)), before);
+    }
+
+    /// SetFollowerSubState's handler (0x0065EA50) with no client party (the JZs at 0x0065EAA3 and 0x0065EAAA skip
+    /// 0x00632880): nothing is written, the pool member's entry keeps its sub-state.
+    #[test]
+    fn set_follower_sub_state_0x0065ea50_writes_nothing_with_no_party() {
+        let (mut w, hero, f) = hero_and_follower();
+        call(&mut w, hero, SET_FOLLOWER_SUB_STATE, &[O(f), I(3)]);
+        let party = w.party();
+        w.destroy(party);
+        assert_eq!(get_party(&w), None);
+        call(&mut w, hero, SET_FOLLOWER_SUB_STATE, &[O(f), I(9)]);
+        assert_eq!(w.get(f).unwrap().state.get("follower_substate").copied(), Some(3));
+    }
+
+    /// 0x0065EA50 pushes nothing (`XOR EAX,EAX` at 0x0065EABA), with a party and without one, and leaves the follower
+    /// state and the pool as they were.
+    #[test]
+    fn set_follower_sub_state_0x0065ea50_pushes_no_value_and_keeps_the_state() {
+        let (mut w, hero, f) = hero_and_follower();
+        let before = (pool(&w), members(&w), follower_state(&w, f));
+        assert!(call(&mut w, hero, SET_FOLLOWER_SUB_STATE, &[O(f), I(4)]).is_empty());
+        assert_eq!((pool(&w), members(&w), follower_state(&w, f)), before);
+        let party = w.party();
+        w.destroy(party);
+        assert!(call(&mut w, hero, SET_FOLLOWER_SUB_STATE, &[O(f), I(5)]).is_empty());
     }
 
     /// SetFollowerLocked (0x00632950) on a pool member, the hero among them: the entry's locked byte (+8) is the flag, set
