@@ -374,6 +374,34 @@ pub fn enter_area(world: &mut World, area_object: u32) {
     world.enter(area_object);
 }
 
+/// script.ldf's `EVENT_TYPE_AREALOAD_SPECIAL`: `CCArea::RaiseAreaLoadSpecialEvent`'s `ADD ECX, 0x28` (0x0067F24D), one more after a
+/// saved game's load (AREALOADSAVE_SPECIAL).
+pub const AREALOAD_SPECIAL: i32 = 0x28;
+
+/// `CCArea::RaiseAreaLoadSpecialEvent` (0x0067F1C0), the area load's step 3: the area's AREALOAD_SPECIAL, 40, or
+/// AREALOADSAVE_SPECIAL, 41, after a saved game's load (`SETNZ` on the saved flag and `ADD ECX, 0x28` at 0x0067F246), handed to
+/// the area's handler (`CCArea::EventHandler` 0x0067F180, CALL at 0x0067F275), which runs the area's script with no switched-off
+/// test (the area's part of `deliver_event`). Its creator is the player's controlled creature (`GetControlledCreature`
+/// 0x0069D2E0, its id stored at +0x24 by 0x0067F25F), left OBJECT_INVALID (the event's constructor's -1) where no object answers
+/// the controlled id (the `JZ` at 0x0067F255): not the hero where another member is controlled.
+///
+/// Left: the exe hands the event to the area's script at once; here it is queued due now, after what the load queued
+/// before it (the area's ENTER, step 2's POSTTRANSITION), which the queue delivers first.
+pub fn raise_area_load_special_event(world: &mut World, area: u32, saved: bool) {
+    let mut e = EventData::new(AREALOAD_SPECIAL + i32::from(saved));
+    e.target = area;
+    let controlled = crate::party::controlled(world);
+    if world.get(controlled).is_some() {
+        e.creator = controlled; // MOV [ESI+0x24], EAX at 0x0067F25F
+    }
+    let at = world.now;
+    world.queue(Queued {
+        at,
+        event: e,
+        script: None,
+    }); // CALL 0x0067F180 at 0x0067F275
+}
+
 /// script.ldf's `EVENT_TYPE_MODULE_LOAD`: `CCModule::Load` builds it with 0x14 (0x006055FE's block).
 pub const MODULE_LOAD: i32 = 20;
 /// script.ldf's `EVENT_TYPE_MODULE_START`: `CCModule::Load` builds it with 0x13 (0x006056F8's block).
@@ -750,6 +778,96 @@ mod tests {
         assert_eq!(
             (stage.kind, stage.creator, stage.target),
             (MODULE_GETCHARSTAGE, module, module)
+        );
+    }
+
+    /// An area of the module with the hero in it and one more creature of the party, `a`: (hero, a, area).
+    fn area_with_two() -> (World, u32, u32, u32) {
+        let mut w = World::default();
+        let hero = w.hero();
+        let area = w.add(ObjectType::Area, "x", "x", w.module(), Vec3::ZERO);
+        crate::world::add_to_object_lists(&mut w, hero, area);
+        let a = w.add(ObjectType::Creature, "a", "", area, Vec3::ZERO);
+        (w, hero, a, area)
+    }
+
+    /// Every event the queue hands on: (delivered to, kind, creator).
+    fn drained(w: &mut World) -> Vec<(u32, i32, u32)> {
+        std::iter::from_fn(|| w.next_due_to())
+            .map(|(to, q)| (to, q.event.kind, q.event.creator))
+            .collect()
+    }
+
+    /// `CCArea::RaiseAreaLoadSpecialEvent` (0x0067F1C0): a load that is no save's raises AREALOAD_SPECIAL, 0x28 plus the
+    /// saved flag's `SETNZ` of 0 (0x0067F246-0x0067F24D), to the area.
+    #[test]
+    fn raise_area_load_special_event_0x0067f1c0_is_40_after_a_fresh_load() {
+        let (mut w, hero, _, area) = area_with_two();
+        assert!(crate::set_selection_list(&mut w, &[hero], true));
+        raise_area_load_special_event(&mut w, area, false);
+        assert_eq!(drained(&mut w), [(area, AREALOAD_SPECIAL, hero)]);
+        assert_eq!(AREALOAD_SPECIAL, 40);
+    }
+
+    /// `CCArea::RaiseAreaLoadSpecialEvent` (0x0067F1C0): after a saved game's load the flag adds one, AREALOADSAVE_SPECIAL 41.
+    #[test]
+    fn raise_area_load_special_event_0x0067f1c0_is_41_after_a_saves_load() {
+        let (mut w, hero, _, area) = area_with_two();
+        assert!(crate::set_selection_list(&mut w, &[hero], true));
+        raise_area_load_special_event(&mut w, area, true);
+        assert_eq!(drained(&mut w), [(area, AREALOAD_SPECIAL + 1, hero)]);
+    }
+
+    /// `CCArea::RaiseAreaLoadSpecialEvent` (0x0067F1C0): the creator is the controlled creature (`GetControlledCreature`
+    /// 0x0069D2E0, its id stored at +0x24 at 0x0067F25F), the member controlled and not the hero.
+    #[test]
+    fn raise_area_load_special_event_0x0067f1c0_its_creator_is_the_controlled_creature() {
+        let (mut w, hero, a, area) = area_with_two();
+        assert!(crate::set_selection_list(&mut w, &[a, hero], true));
+        raise_area_load_special_event(&mut w, area, false);
+        assert_eq!(drained(&mut w), [(area, AREALOAD_SPECIAL, a)]);
+    }
+
+    /// `CCArea::RaiseAreaLoadSpecialEvent` (0x0067F1C0): where no object answers the controlled id (the `JZ` at 0x0067F255),
+    /// the creator stays the constructor's -1 (0x0069BB03), OBJECT_INVALID; with none selected too. The event is raised
+    /// either way.
+    #[test]
+    fn raise_area_load_special_event_0x0067f1c0_with_no_controlled_object_its_creator_is_invalid() {
+        let (mut w, _, _, area) = area_with_two();
+        w.party_state.selection.clear();
+        w.party_state.selection.push(0x7fff_0000);
+        raise_area_load_special_event(&mut w, area, false);
+        assert_eq!(drained(&mut w), [(area, AREALOAD_SPECIAL, crate::OBJECT_INVALID)]);
+        w.party_state.selection.clear();
+        raise_area_load_special_event(&mut w, area, true);
+        assert_eq!(drained(&mut w), [(area, AREALOAD_SPECIAL + 1, crate::OBJECT_INVALID)]);
+    }
+
+    /// `CCArea::RaiseAreaLoadSpecialEvent` (0x0067F1C0) hands the event to `CCArea::EventHandler` with 10 (0x0067F275), whose
+    /// branch runs the area's script (`RunAreaEventScript` 0x0067D6D0) asking no switched-off set: the area's script runs
+    /// with the type switched off on it, and nothing else runs.
+    #[test]
+    fn raise_area_load_special_event_0x0067f1c0_runs_the_areas_script_though_switched_off() {
+        struct Table(std::collections::HashMap<String, std::sync::Arc<crate::Script>>);
+        impl crate::Scripts for Table {
+            fn load(&mut self, name: &str) -> Option<std::sync::Arc<crate::Script>> {
+                self.0.get(name).cloned()
+            }
+        }
+        let (mut w, hero, a, area) = area_with_two();
+        assert!(crate::set_selection_list(&mut w, &[hero], true));
+        let a_script = w.get_mut(area).unwrap();
+        a_script.script = "rec".into();
+        a_script.disabled_events.insert(AREALOAD_SPECIAL);
+        w.get_mut(a).unwrap().script = "rec".into();
+        w.get_mut(hero).unwrap().script = "rec".into();
+        let rec = std::sync::Arc::new(crate::Script::assemble("rec", vec![crate::Op::Retn]));
+        let mut table = Table([("rec".to_owned(), rec)].into_iter().collect());
+        raise_area_load_special_event(&mut w, area, false);
+        let done = crate::dispatch(&mut w, &mut table, None);
+        assert_eq!(
+            done.ran.iter().map(|r| (r.1, r.2)).collect::<Vec<_>>(),
+            [(area, AREALOAD_SPECIAL)]
         );
     }
 

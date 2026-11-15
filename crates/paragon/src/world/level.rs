@@ -6744,7 +6744,7 @@ pub fn spawn_area(
     // Each is its type plus the saved flag (the loading state's byte +0x68): SPECIAL's `ADD ECX, 0x28` (0x0067F24D), and the
     // load steps' `LEA ECX, [ECX*0x4 + 0x26]` (0x006C90CA) and `[ECX*0x4 + 0x27]` (0x006C92D9).
     let saved = i32::from(module_loaded.from_save);
-    let special = AREALOAD_SPECIAL + saved;
+    let special = paragon_core::area_rules::AREALOAD_SPECIAL + saved;
     let preload = AREALOAD_PRELOADEXIT + SAVED_LOAD_STEP * saved;
     let postload = AREALOAD_POSTLOADEXIT + SAVED_LOAD_STEP * saved;
     // The module's ENTER is the game load's (`CCPlayer::LoadFromSavegame` 0x0069DBB0, with the module's events above), not
@@ -6766,8 +6766,13 @@ pub fn spawn_area(
         // Step 2 of the area-load machine (0x007008D0 from 0x006C8EF0), before step 3's SPECIAL: on every load of a travel,
         // the encounter's area and the destination's, EVENT_TYPE_WORLDMAP_POSTTRANSITION (103) to the module (arrays.md,
         // "A journey as the engine runs it"). A load of a save has another loading screen, not the world map.
-        if kind == special && !module_loaded.from_save {
-            world.0.world_map_area_load();
+        if kind == special {
+            if !module_loaded.from_save {
+                world.0.world_map_area_load();
+            }
+            // Step 3: the area's SPECIAL, its creator the controlled creature (CALL 0x0067F1C0 at 0x006C9030).
+            paragon_core::area_rules::raise_area_load_special_event(&mut world.0, target, module_loaded.from_save);
+            continue;
         }
         // CCArea::AddObject (0x0068BF90) queues the area's ENTER only where the area has it enabled (`IsEventTypeEnabled`
         // 0x006800F0, tested at 0x0068C06F, the jump to SetCurrent past the queueing).
@@ -6781,7 +6786,7 @@ pub fn spawn_area(
         }
         let mut e = paragon_core::EventData::new(kind);
         e.target = target;
-        // The hero: the area scripts read the load events' creator as the player
+        // PRELOADEXIT's and POSTLOADEXIT's, the hero: the area scripts read the load events' creator as the player
         // (bhm000ar_generic_area's `oPC = GetEventCreator(ev)`), though the probe's logs showed 0. ENTER's is the
         // controlled creature, as CCArea::AddObject 0x0068BF90 queues it for that one alone (CCPlayer::GetControlledCreature 0x0069D2E0, the field
         // GetControlledCreatureId 0x005D5CA0 does; paragon-agent-2's reading with #292); at a first load it is the hero.
@@ -6801,9 +6806,6 @@ pub fn spawn_area(
     module_loaded.from_save = false;
 }
 
-/// script.ldf's `EVENT_TYPE_AREALOAD_SPECIAL`: `CCArea::RaiseAreaLoadSpecialEvent`'s `ADD ECX, 0x28` (0x0067F24D), one more after a
-/// saved game's load (AREALOADSAVE_SPECIAL).
-const AREALOAD_SPECIAL: i32 = 0x28;
 /// script.ldf's `EVENT_TYPE_AREALOAD_PRELOADEXIT`: the area-load steps' `LEA ECX, [ECX*0x4 + 0x26]` (0x006C90CA).
 const AREALOAD_PRELOADEXIT: i32 = 0x26;
 /// script.ldf's `EVENT_TYPE_AREALOAD_POSTLOADEXIT`: the area-load steps' `LEA ECX, [ECX*0x4 + 0x27]` (0x006C92D9).
