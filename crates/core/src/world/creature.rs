@@ -2816,6 +2816,61 @@ mod tests {
         assert_eq!(call(&mut w, c, IS_PLOT, &[O(p)]), [I(1)]);
     }
 
+    /// IsPlot (0x00659B10, 0x00659B43): the plot byte as it stands, whoever set it: a template's Plot loaded into the state
+    /// answers 1 without SetPlot, and an object with none answers 0.
+    #[test]
+    fn is_plot_0x00659b10_reads_the_objects_plot_byte() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        let loaded = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        w.get_mut(loaded).unwrap().state.insert("plot", 1);
+        let plain = w.add(ObjectType::Placeable, "q", "q", area, Vec3::ZERO);
+        assert_eq!(call(&mut w, c, IS_PLOT, &[O(loaded)]), [I(1)]);
+        assert_eq!(call(&mut w, c, IS_PLOT, &[O(plain)]), [I(0)]);
+    }
+
+    /// IsPlot (0x00659B10): a creature's plot byte is read as any object's, 1 set and 0 not, and only its own.
+    #[test]
+    fn is_plot_0x00659b10_reads_a_creatures_byte_too() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        let other = w.add(ObjectType::Creature, "d", "d", area, Vec3::ZERO);
+        assert_eq!(call(&mut w, c, IS_PLOT, &[O(c)]), [I(0)]);
+        call(&mut w, c, SET_PLOT, &[O(c), I(1)]);
+        assert_eq!(call(&mut w, c, IS_PLOT, &[O(c)]), [I(1)]);
+        assert_eq!(call(&mut w, c, IS_PLOT, &[O(other)]), [I(0)], "another creature's byte");
+    }
+
+    /// IsPlot (0x00659B38, 0x00659B41): an id naming no object pushes 0: one never made, one destroyed, the invalid id.
+    #[test]
+    fn is_plot_0x00659b10_is_0_for_an_id_naming_nothing() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        let gone = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        call(&mut w, c, SET_PLOT, &[O(gone), I(1)]);
+        w.destroy(gone);
+        for o in [gone, gone + 100, crate::OBJECT_INVALID] {
+            assert_eq!(call(&mut w, c, IS_PLOT, &[O(o)]), [I(0)], "{o}");
+        }
+    }
+
+    /// IsPlot finds its object with `GetObjectById` (0x005D5BE0, CALL at 0x00659B3A), null for the module, an area and the
+    /// party: each pushes 0 even with a plot flag in its state.
+    #[test]
+    fn is_plot_0x00659b10_is_0_for_the_module_an_area_or_the_party() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        let party = w.add(ObjectType::Party, "party", "party", w.module(), Vec3::ZERO);
+        for o in [w.module(), area, party] {
+            w.get_mut(o).unwrap().state.insert("plot", 1);
+            assert_eq!(call(&mut w, c, IS_PLOT, &[O(o)]), [I(0)], "{o}");
+        }
+    }
+
     /// A save's immortal flag is put back without Health's minimum (seen in the original): a health set to 0 stays 0,
     /// where after `Engine_SetImmortal(1)` it stops at 1.
     #[test]
