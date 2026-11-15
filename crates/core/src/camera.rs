@@ -1610,6 +1610,11 @@ impl View {
 /// - `PullToParty` (0x0076FDD0): with a pan, when no member is on the screen its speed grows 30 m/s² (0x00C0E038), else
 ///   falls 900 m/s² to nothing; while it runs the pan moves toward the member nearest the focus (chosen by x and y, the
 ///   way 3D: the pan's height, [`Camera::pan_rise`], moves with it). A pan under 1e-6 squared in 3D zeroes the speed.
+///   The pan it tests and moves is +0x100 alone, without a grab's drag (+0xF0): the pan the grab holds while one is on.
+///   Left: the w lane the `ADDPS` at 0x00770015 also adds into +0x10C, which nothing reads (the focus is x, y and z);
+///   the empty element 0x00C37A84 for an index past the list's end (0x0076FE83, 0x0076FF02), the indices all being under
+///   the size of a list found not empty at 0x0076FE40; and a drag still unfolded after its grab ended out of the party's
+///   sight (`KeepInView` 0x00770BE6 folds it only in sight), which `Camera::pan` folds at once.
 /// - only while a member is on the screen (`PartyInView` 0x00770230): `PlayerPan` (0x007703F0) when the player pans, which
 ///   holds the view against the creature's move and keeps the result when the moved camera still shows a member, or drops
 ///   the frame's pan and starts a grab again at the cursor; otherwise `KeepInView` (0x00770BB0, [`View::keeps_still`]).
@@ -1649,8 +1654,12 @@ pub fn tactical_step(game: &mut Camera, view: &View, watched: &Watched, scene: O
         return;
     }
     let visible = view.party_in_view(last, None, &watched.members, &watched.spaces);
-    // The pan's length in 3D (0x0076FDD9..0x0076FE03), its height with it.
-    if game.pan.length_squared() + game.pan_rise * game.pan_rise < PAN_MIN_SQ {
+    // The pan's own lanes (+0x100..+0x108, 0x0076FDD9..0x0076FE03), without a grab's drag (+0xF0): while a grab is on
+    // that is the pan the grab holds, the drag being what `Camera::pan` has over it. Its squared length is in 3D, the
+    // height with it, summed on the x87 stack and stored as a float (0x0076FE05).
+    let own = game.grab.map_or(game.pan, |(_, held)| held);
+    let (x, y, z) = (f64::from(own.x), f64::from(own.y), f64::from(game.pan_rise));
+    if ((z * z + (x * x + y * y)) as f32) < PAN_MIN_SQ {
         game.pull_party = 0.0;
     } else if !watched.members.is_empty() {
         // `PullToParty` (0x0076FDD0): with no member to pull toward it returns before the speed is touched (0x0076FE32,
@@ -1677,9 +1686,13 @@ pub fn tactical_step(game: &mut Camera, view: &View, watched: &Watched, scene: O
         if game.pull_party > 0.0 {
             // The way is normalised in 3D (`Vector3::Normalized`, the CALL at 0x0076FFB0): (1, 0, 0) for one too short.
             let way = (nearest.0 - focus).normalized();
-            game.pan.x += way.x * game.pull_party * dt;
-            game.pan.y += way.y * game.pull_party * dt;
+            let by = Vec2::new(way.x * game.pull_party * dt, way.y * game.pull_party * dt);
+            game.pan += by;
             game.pan_rise += way.z * game.pull_party * dt;
+            // The move is the pan's own (+0x100, 0x00770018), so a grab's held pan takes it too and its drag stays.
+            if let Some(grab) = &mut game.grab {
+                grab.1 += by;
+            }
         }
     }
     if visible {
@@ -4205,6 +4218,7 @@ mod tests {
         assert!(tiny.length_squared() < PAN_MIN_SQ);
         let game = pull_step(tiny, 0.0, OFF_SCREEN.extend(0.0), SPEED_HELD, vec![(Vec3::ZERO, true)]);
         assert_eq!(game.pull_party, 0.0);
+        assert_eq!(game.pan, tiny);
         assert_eq!(game.pan_rise, 0.0);
         let still = pull_step(
             Vec2::ZERO,
@@ -4261,6 +4275,11 @@ mod tests {
         assert_eq!(game.pull_party, 0.0);
         assert_eq!(game.pan, pan);
         assert_eq!(game.pan_rise, 0.5);
+        // A speed the fall does not use up is left with the rest.
+        let fast = 40.0;
+        let rest = pull_step(pan, 0.5, pan.extend(0.0), fast, vec![(Vec3::ZERO, true)]);
+        assert_eq!(rest.pull_party, fast - PARTY_PULL * PARTY_PULL * FRAME);
+        assert!(rest.pull_party > 0.0);
     }
 
     /// `PullToParty` (0x0076FF97..0x00770018): the pan and its height move by (way x speed) x dt, the way the 3D direction
@@ -4282,6 +4301,52 @@ mod tests {
         );
         assert_eq!(game.pan_rise, way.z * speed * FRAME);
         assert!(game.pan_rise < 0.0);
+    }
+
+    /// A tactical step during a grab that holds the pan `held` (+0x100), the focus offset (the held pan and the drag) at
+    /// `OFF_SCREEN`, where the last focus is; the party is one member at the origin, out of sight.
+    fn pull_step_in_a_grab(held: Vec2) -> Camera {
+        let view = tactical_view(Vec3::ZERO);
+        let watched = Watched {
+            spaces: vec![MEMBER_SPACE],
+            members: vec![(Vec3::ZERO, true)],
+            hostile_targets: vec![],
+        };
+        let mut game = Camera {
+            pan: OFF_SCREEN,
+            grab: Some((GRAB_PIXEL, held)),
+            focus: Some(OFF_SCREEN.extend(0.0)),
+            pull_party: SPEED_HELD,
+            ..tactical_camera()
+        };
+        tactical_step(&mut game, &view, &watched, None, FRAME);
+        game
+    }
+
+    /// `PullToParty` (0x0076FDD9..0x0076FE1C): the pan tested is +0x100 alone, not the drag (+0xF0) with it. In a grab
+    /// that holds no pan the speed is zeroed and nothing moves, though the focus offset is 60 m; one that holds a pan
+    /// pulls.
+    #[test]
+    fn pull_to_party_0x0076fdd0_tests_the_pan_without_a_grabs_drag() {
+        let none = pull_step_in_a_grab(Vec2::ZERO);
+        assert_eq!(none.pull_party, 0.0);
+        assert_eq!(none.pan, OFF_SCREEN);
+        assert_eq!(none.grab, Some((GRAB_PIXEL, Vec2::ZERO)));
+        let some = pull_step_in_a_grab(PAN_HELD);
+        assert_eq!(some.pull_party, SPEED_HELD + PARTY_PULL * FRAME);
+    }
+
+    /// `PullToParty` (0x0076FFBF, 0x00770018): the move is added to +0x100, the drag (+0xF0) untouched, so the pan a grab
+    /// holds moves by what the focus offset moves by.
+    #[test]
+    fn pull_to_party_0x0076fdd0_moves_the_pan_a_grab_holds_and_leaves_its_drag() {
+        let game = pull_step_in_a_grab(PAN_HELD);
+        let speed = SPEED_HELD + PARTY_PULL * FRAME;
+        let way = (Vec3::ZERO - OFF_SCREEN.extend(0.0)).normalized();
+        let by = Vec2::new(way.x * speed * FRAME, way.y * speed * FRAME);
+        assert!(by.y < 0.0);
+        assert_eq!(game.pan, OFF_SCREEN + by);
+        assert_eq!(game.grab, Some((GRAB_PIXEL, PAN_HELD + by)));
     }
 
     /// `UpdateFocus` (0x00771250) on the pull's height: the focus offset's height is added to the creature's, then blended
