@@ -3960,8 +3960,8 @@ struct Assembly {
     /// name: tint masks and tint blocks' colours, each set on the node's material instance as it is spawned
     /// ([`setup_head_parts_on_node`]).
     head_setup: paragon_core::animation::character::HeadPartsSetup,
-    /// A head without a morph: a mesh the setup wrote no colours on keeps its material's own (`Loader::object_tint`),
-    /// which the face's, eyes' and hair's stand-in materials are made from.
+    /// A head without a morph: a head part's mesh the setup wrote no colours on keeps its material's own
+    /// `mml_vTintMaskColours` (`Loader::object_tint`), as no call of 0x006BFCD0 sets them on it.
     morphless_head: bool,
     /// The face's tattoo colours, `mml_vTattooParameters`' vectors 1 to 4 (ApplyTattooTintParameters 0x006AB170 from the
     /// head's tint block 6: its +0x4C, +0x5C, +0x6C and +0x3C, the file's labels 14000, 14001, 14002 and 14006; white where the

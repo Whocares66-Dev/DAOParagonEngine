@@ -1699,7 +1699,7 @@ mod tests {
     #[test]
     fn model_kind_of_row_0x007490d0_does_not_read_the_cell_for_row_0() {
         assert_eq!(
-            model_kind_of_row(0, || panic!("row 0's cell is not read")),
+            model_kind_of_row(0, || panic!("row 0 answers at 0x00749117, before the table")),
             MODEL_KIND_S
         );
         assert_eq!(model_kind_of_row(3, || Some("Hybrid".to_owned())), MODEL_KIND_H);
