@@ -1074,6 +1074,105 @@ mod tests {
         assert_eq!(w.interface.alert_requests.len(), alerts);
     }
 
+    /// SetNumTactics (0x0066D600) pops the object, n, then bSendNotification (0x0066D60E, 0x0066D62D, 0x0066D64E) and
+    /// pushes nothing: the cell beneath is all that is left.
+    #[test]
+    fn set_num_tactics_0x0066d600_pops_object_n_flag_and_pushes_nothing() {
+        let mut w = World::default();
+        let c = follower(&mut w);
+        let ops = vec![
+            Op::Const(I(7)),
+            Op::Const(I(0)),
+            Op::Const(I(6)),
+            Op::Const(O(c)),
+            Op::Action {
+                command: SET_NUM_TACTICS,
+                args: 3,
+            },
+            Op::Retn,
+        ];
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        machine.caller = c;
+        machine.run(&script, &mut Functions::new(&mut w)).unwrap();
+        assert_eq!(machine.stack(), [I(7)]);
+        assert_eq!(tactics_of(&w, c).unwrap().entries.len(), 6);
+    }
+
+    /// bSendNotification set and n above the old count (read before the resize, 0x0066D673; the JLE at 0x0066D699): one
+    /// tactics-slot alert for the creature with n - old (AddTacticsSlotAlert 0x00629870 at 0x0066D6B9).
+    #[test]
+    fn set_num_tactics_0x0066d600_alerts_the_slots_gained() {
+        let mut w = World::default();
+        let c = with_rows(&mut w, &[row(5), row(6)]);
+        w.interface.alert_requests.clear();
+        call(&mut w, c, SET_NUM_TACTICS, &[O(c), I(5), I(1)]);
+        assert_eq!(
+            w.interface.alert_requests,
+            vec![crate::AlertRequest::TacticsSlots { creature: c, gained: 3 }]
+        );
+    }
+
+    /// No alert with bSendNotification 0 (the JZ at 0x0066D6A0), nor for a count kept or lowered (the JLE at
+    /// 0x0066D699); the resize happens all the same.
+    #[test]
+    fn set_num_tactics_0x0066d600_does_not_alert_without_the_flag_or_a_gain() {
+        let mut w = World::default();
+        let c = with_rows(&mut w, &[row(5), row(6), row(7)]);
+        w.interface.alert_requests.clear();
+        call(&mut w, c, SET_NUM_TACTICS, &[O(c), I(6), I(0)]);
+        assert_eq!(tactics_of(&w, c).unwrap().entries.len(), 6);
+        call(&mut w, c, SET_NUM_TACTICS, &[O(c), I(6), I(1)]);
+        call(&mut w, c, SET_NUM_TACTICS, &[O(c), I(2), I(1)]);
+        assert_eq!(tactics_of(&w, c).unwrap().entries, vec![row(5), row(6)]);
+        assert!(w.interface.alert_requests.is_empty());
+    }
+
+    /// The handler reads no party AI switch: a member with its party AI off (Enabled clear) is resized, and alerted, all
+    /// the same.
+    #[test]
+    fn set_num_tactics_0x0066d600_resizes_with_the_party_ai_off() {
+        let mut w = World::default();
+        let c = follower(&mut w);
+        assert!(restore_tactics(
+            &mut w,
+            c,
+            TacticsData {
+                enabled: false,
+                entries: vec![row(5)],
+                ..TacticsData::default()
+            }
+        ));
+        w.interface.alert_requests.clear();
+        call(&mut w, c, SET_NUM_TACTICS, &[O(c), I(3), I(1)]);
+        let t = tactics_of(&w, c).unwrap();
+        assert!(!t.enabled);
+        assert_eq!(t.entries, vec![row(5), Tactic::default(), Tactic::default()]);
+        assert_eq!(
+            w.interface.alert_requests,
+            vec![crate::AlertRequest::TacticsSlots { creature: c, gained: 2 }]
+        );
+    }
+
+    /// No tactics object (PartyTactics::Of 0x007AD0D0 null, the JZ at 0x0066D669): a creature outside the pool, a placeable
+    /// and an invalid id are left as they are, no alert is queued, and the script goes on.
+    #[test]
+    fn set_num_tactics_0x0066d600_leaves_anything_without_tactics() {
+        let mut w = World::default();
+        let c = follower(&mut w);
+        let area = w.get(c).unwrap().area;
+        let outsider = w.add(ObjectType::Creature, "o", "o", area, Vec3::ZERO);
+        w.get_mut(outsider).unwrap().creature.num_tactics = 2;
+        let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        w.interface.alert_requests.clear();
+        for o in [outsider, p, OBJECT_INVALID] {
+            assert!(call(&mut w, c, SET_NUM_TACTICS, &[O(o), I(9), I(1)]).is_empty());
+        }
+        assert_eq!(w.get(outsider).unwrap().creature.num_tactics, 2);
+        assert_eq!(tactics_of(&w, outsider), None);
+        assert!(w.interface.alert_requests.is_empty());
+    }
+
     /// A creature of `group` in `area`, for `CCCreature::IsPerceivingHostiles` (0x006AC230).
     fn of_group(w: &mut World, area: u32, group: i32) -> u32 {
         let o = w.add(ObjectType::Creature, "g", "g", area, Vec3::ZERO);
