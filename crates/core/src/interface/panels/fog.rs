@@ -1543,6 +1543,48 @@ mod tests {
         assert!(kept.load(&[0; 9]));
     }
 
+    /// `MapExploredGrid::SetBits` (0x007C9620): bytes as many as the grid's own (+0x14, 0x007C9624) are copied over its bits
+    /// (0x007C9633), so every cell is as the save has it.
+    #[test]
+    fn set_bits_0x007c9620_takes_bytes_of_the_grids_size() {
+        // 60 by 30 m: 10 by 5 cells, 7 bytes.
+        let mut g = Grid::new(0.0, 0.0, 60.0, 30.0);
+        let saved = [0x01, 0x02, 0, 0, 0, 0, 0x04];
+        assert!(g.load(&saved));
+        assert_eq!(g.bytes(), &saved);
+        // Index 0 is (0, 0) and index 9 (byte 1, bit 1) is (9, 0); byte 6's bit 2, index 50, is past the last row but kept.
+        assert!(g.is_set((0, 0)) && g.is_set((9, 0)));
+        assert_eq!(g.count(), 3);
+    }
+
+    /// `MapExploredGrid::SetBits` (0x007C9620) is a memcpy (0x007C9633), not an OR: a cell set before the load and clear in
+    /// the save is clear afterwards.
+    #[test]
+    fn set_bits_0x007c9620_replaces_what_was_set() {
+        let mut g = Grid::new(0.0, 0.0, 60.0, 30.0);
+        // (6, 6) is the cell (1, 1).
+        assert!(g.mark_position(6.0, 6.0));
+        assert!(g.is_set((1, 1)));
+        assert!(g.load(&[0x01, 0, 0, 0, 0, 0, 0]));
+        assert!(!g.is_set((1, 1)));
+        assert_eq!(g.bytes(), &[0x01, 0, 0, 0, 0, 0, 0]);
+        assert!(g.load(&[0; 7]));
+        assert!(!g.any());
+    }
+
+    /// `MapExploredGrid::SetBits` (0x007C9620): bytes of any other count, fewer, more or none, leave the grid as it was (the
+    /// JNZ at 0x007C9627 past the copy).
+    #[test]
+    fn set_bits_0x007c9620_another_size_changes_nothing() {
+        let mut g = Grid::new(0.0, 0.0, 60.0, 30.0);
+        assert!(g.mark_position(6.0, 6.0));
+        let before = g.bytes().to_vec();
+        for wrong in [&[][..], &[0xFF; 6][..], &[0xFF; 8][..]] {
+            assert!(!g.load(wrong));
+            assert_eq!(g.bytes(), &before[..], "{} bytes", wrong.len());
+        }
+    }
+
     /// `MapExploredGrid::Init` (0x007C9580) sets the last cell marked to (-1, -1) (0x007C9594, 0x007C959B), no cell of the
     /// grid: the first place marked always sets its cell, even the cell (0, 0).
     #[test]
