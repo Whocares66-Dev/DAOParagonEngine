@@ -2888,6 +2888,109 @@ fn apply_item_stats_0x0071b3c0_a_material_change_swaps_the_old_amount_for_the_ne
     assert!(modifier_of(&w, c, 11).unwrap().abs() < 1e-6);
 }
 
+/// `ForScript_SetItemMaterialType` (0x00756540) sets the item's MaterialType (+0x4FC, its setter slot 0x54 at 0x007565BE)
+/// whoever holds it: an item no one holds, one in a chest and one in a creature's backpack alike.
+#[test]
+fn set_item_material_type_0x00756540_sets_the_material_whoever_holds_the_item() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let loose = made(&mut w, 2);
+    let chest = w.add(ObjectType::Placeable, "chest", "chest", w.module(), Vec3::ZERO);
+    let in_chest = made(&mut w, 2);
+    w.get_mut(in_chest).unwrap().item.as_mut().unwrap().owner = chest;
+    w.get_mut(chest).unwrap().inventory.push(in_chest);
+    let carried = made(&mut w, 2);
+    w.get_mut(carried).unwrap().item.as_mut().unwrap().owner = c;
+    w.get_mut(c).unwrap().inventory.push(carried);
+    for (item, material) in [(loose, 7), (in_chest, 8), (carried, 9)] {
+        call(&mut w, &data, c, SET_ITEM_MATERIAL_TYPE, &[O(item), I(material)]);
+        assert_eq!(material_of(&mut w, &data, c, item), material);
+    }
+}
+
+/// `ApplyItemStats` runs only for a wearer (`TEST ESI, ESI` at 0x00756587 and 0x007565C0): boots carried in the backpack
+/// change no creature's armour when their material changes.
+#[test]
+fn set_item_material_type_0x00756540_an_unworn_item_changes_no_stats() {
+    let mut data = Tables::new();
+    data.ints.insert((MATERIAL_TYPES, "material".into(), 70), 3);
+    data.floats.insert((MATERIAL_RULES, "armor".into(), 3), 2.0);
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let made = call(
+        &mut w,
+        &data,
+        c,
+        CREATE_ITEM_ON_OBJECT,
+        &[r("boots"), O(c), I(1), s(""), I(0), I(1)],
+    );
+    let [O(boots)] = made[..] else { panic!() };
+    let before = modifier_of(&w, c, 11).unwrap_or(0.0);
+    call(&mut w, &data, c, SET_ITEM_MATERIAL_TYPE, &[O(boots), I(70)]);
+    assert_eq!(material_of(&mut w, &data, c, boots), 70);
+    assert!((modifier_of(&w, c, 11).unwrap_or(0.0) - before).abs() < 1e-6);
+}
+
+/// A worn item in an appearance slot (the main hand, inventory slot 0, appearance slot 3) has `RecheckWeaponsDrawn(1, 1)`
+/// run after the appearance is set (0x00756634): forced, a template that is drawn raises its draws at once.
+#[test]
+fn set_item_material_type_0x00756540_rechecks_the_weapons_drawn_for_an_appearance_slot() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let (c, sword) = built(&mut w, &data);
+    w.get_mut(c).unwrap().state.insert(crate::TEMPLATE_DRAWN, 1);
+    assert!(!crate::hand_drawn(w.get(c).unwrap(), true));
+    call(&mut w, &data, c, SET_ITEM_MATERIAL_TYPE, &[O(sword), I(2)]);
+    assert!(crate::hand_drawn(w.get(c).unwrap(), true));
+}
+
+/// An inventory slot `SlotOfInventorySlot` (0x007480D0) maps to no appearance slot (3) fails the `JNC` at 0x0075660A: no
+/// appearance slot takes the material, and the weapons drawn are not rechecked.
+#[test]
+fn set_item_material_type_0x00756540_a_slot_with_no_appearance_slot_leaves_the_appearance() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let (c, _) = built(&mut w, &data);
+    let worn = made(&mut w, 2);
+    w.get_mut(worn).unwrap().item.as_mut().unwrap().owner = c;
+    w.get_mut(c).unwrap().equipped.insert(3, worn);
+    w.get_mut(c).unwrap().state.insert(crate::TEMPLATE_DRAWN, 1);
+    let looks = w.get(c).unwrap().creature.slot_looks;
+    call(&mut w, &data, c, SET_ITEM_MATERIAL_TYPE, &[O(worn), I(5)]);
+    assert_eq!(material_of(&mut w, &data, c, worn), 5);
+    assert_eq!(w.get(c).unwrap().creature.slot_looks, looks);
+    assert!(!crate::hand_drawn(w.get(c).unwrap(), true));
+}
+
+/// The rune slots are resized to `GetRuneSlotCount` (0x00753D90) for the new material (0x007566B3): slots added are empty
+/// (-1, the `PUSH -0x1` at 0x007566A1); where the count is the one the item has (`JZ` at 0x0075664E) the slots and the rune
+/// in them stay.
+#[test]
+fn set_item_material_type_0x00756540_grows_the_rune_slots_empty_and_keeps_an_unchanged_count() {
+    let mut data = Tables::new();
+    data.ints.insert((BITM_BASE, "runecount".into(), 2), 0);
+    data.ints.insert((MATERIAL_TYPES, "material".into(), 60), 5);
+    data.ints.insert((MATERIAL_RULES, "runecount".into(), 5), 2);
+    let mut w = World::default();
+    let sword = made(&mut w, 2);
+    let rune = made(&mut w, 102);
+    w.get_mut(sword)
+        .unwrap()
+        .locals
+        .ints
+        .insert(crate::runes::RUNE_ENABLED.into(), 1);
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    assert!(f.item(sword).unwrap().runes.is_empty());
+    f.set_material(sword, 60);
+    assert_eq!(f.item(sword).unwrap().runes, [OBJECT_INVALID; 2]);
+    f.item_mut(sword).unwrap().runes[0] = rune;
+    f.set_material(sword, 60);
+    assert_eq!(f.item(sword).unwrap().runes, [rune, OBJECT_INVALID]);
+    assert!(f.world.get(rune).is_some());
+}
+
 /// The scaling boots' progression row in `Tables::new`'s ts_material.
 const BOOTS_PROGRESS: i32 = 45;
 /// The material the scaling boots are made of (`Tables::new`).
