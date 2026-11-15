@@ -21,7 +21,8 @@
 //!     view (+0x6E4 == 1). Drawn (0x0074BD00) at 1 in (70, 70, 170)/255 (0x00C0CBCC), at 2 in (130, 40, 40)/255
 //!     (0x00C0CBD8).
 //!   - A creature: 0x19C (0x006AD200) is 0x00695640, then for a corpse its lootable body bag, else true when
-//!     0x006A7D30, +0x4E8 (hostile), +0x4F8, the game mode not combat (0x005D5E70) or its combat word (+0xC60) not 0;
+//!     0x006A7D30, +0x4E8 (hostile), +0x4F8 (in the party), the game mode not combat (0x005D5E70) or its combat word
+//!     (+0xC60) not 0 (core's `use_rules::creature_can_glow`);
 //!     0x1A4 true. Drawn (0x006A1B80) at 1 in (130, 40, 40)/255 when +0x4E8 (0x00C0220C), else (120, 100, 50)/255
 //!     (0x00C02218); there is no 2.
 //!   - Anything else: never.
@@ -34,8 +35,7 @@
 //! Here: the vanilla path's Static and Character materials of the object's meshes, the tint's rgb set and its alpha (the
 //! room's darkness or the fade) kept. Slot 0x19C's `CCObject::CanGlow` is the core's
 //! (`paragon_core::use_rules::can_glow`), a creature's +0x23C its own flag and a placeable's its rooms in view.
-//! INFERRED (#169): +0x4F8 as clear, +0x4E8 as hostile to the controlled creature, the combat word as the
-//! creature's `combat_state`. The aimed ability's area (+0x42E) is
+//! INFERRED (#169): the drawn colour's +0x4E8 as hostile to the controlled creature. The aimed ability's area (+0x42E) is
 //! aim.rs's (#340). Not ported: the families with no tint here (trees, water).
 
 use crate::input::controls::UnderCursor;
@@ -152,23 +152,11 @@ pub(crate) fn interactive(o: &paragon_core::Object) -> bool {
     o.active && o.state.get("interactive").copied().unwrap_or(1) != 0
 }
 
-/// A creature's slot 0x19C (`CCCreature::CanGlow` 0x006AD200, read as above): `CCObject::CanGlow` (0x00695640) of its own
-/// shown-in-room flag, and a corpse with a lootable body bag, else hostile, or the mode not combat, or its combat word set.
-/// The floaty layer's name plates ask it too (floaty.rs, 0x006A52C0).
+/// A creature's slot 0x19C (`CCCreature::CanGlow` 0x006AD200, [`paragon_core::use_rules::creature_can_glow`]) with the
+/// install's state controllers for its body bag. The floaty layer's name plates ask it too (floaty.rs, 0x006A52C0).
 pub(crate) fn creature_can_glow(w: &paragon_core::World, install: &daolib_sys::Index, id: u32) -> bool {
-    let Some(o) = w.get(id) else { return false };
-    paragon_core::use_rules::can_glow(o, o.shown_in_room)
-        && if w.creature_dead(id) {
-            crate::scripting::install_data::lootable_body_bag(w, install, id).is_some()
-        } else {
-            // `CCCreature::IsControlled` (CALL 0x006A7D30 in `CanGlow`, after the lootable body bag's branch): the creature's id is the
-            // controlled creature's (-1 when none, never a creature's), which glows it whatever its combat state.
-            id == paragon_core::controlled(w)
-                || paragon_core::hostile_to(w, paragon_core::controlled(w), id)
-                // Combat is 0x005D5E70's 1.
-                || w.interface.game_mode != GameMode::Combat
-                || o.state.get("combat_state").copied().unwrap_or(0) != 0
-        }
+    let data = crate::scripting::install_data::InstallData::new(install, None);
+    paragon_core::use_rules::creature_can_glow(w, Some(&data), id)
 }
 
 /// `UpdateGlow` (0x006965E0) of an object, as the colour its slot 0x1B8 gives: black for none.

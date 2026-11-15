@@ -100,6 +100,35 @@ pub fn can_glow(o: &Object, shown_in_room: bool) -> bool {
     shown_in_room && o.is_active() && interactive(o)
 }
 
+/// `CCCreature::CanGlow` (0x006AD200), a creature's slot 0x19C: [`can_glow`] (0x00695640) of its own shown-in-room byte
+/// (+0x23C, [`Object::shown_in_room`]) first, false where that is. Then a dead one (slot 0x1D0, `CCCreature::IsDead`
+/// 0x006A3660, answering 1 at 0x006AD21A) glows when it has a lootable body bag (the tail jump to
+/// `CCCreature::HasLootableBodyBag` 0x006AB100, [`crate::lootable_body_bag`]). A living one glows when it is the controlled
+/// creature (`IsControlled` 0x006A7D30), its cached IsHostile byte is set (+0x4E8,
+/// [`crate::interface::explore_actions::is_hostile`]), it is in the party (+0x4F8, [`crate::party::in_party`]), the game mode
+/// (`CClientExoApp::GetGameMode` 0x005D5E70) is not combat (the CMP with 1 at 0x006AD27E), or its combat word (`[[+0xC60]]`,
+/// the state `combat_state`) is not 0: in combat a creature out of the fight, not hostile and not of the party, does not.
+/// The two bytes are read a second time at 0x006AD25F and 0x006AD26A, a set one there answering false; the first reads
+/// having found both clear, nothing between them writes either, so that answer is never given.
+pub fn creature_can_glow(
+    world: &crate::world::World,
+    data: Option<&dyn crate::world::game::Data>,
+    creature: u32,
+) -> bool {
+    let Some(o) = world.get(creature) else { return false };
+    if !can_glow(o, o.shown_in_room) {
+        return false;
+    }
+    if world.creature_dead(creature) {
+        return crate::lootable_body_bag(world, data, creature).is_some();
+    }
+    creature == crate::party::controlled(world)
+        || crate::interface::explore_actions::is_hostile(world, creature)
+        || crate::party::in_party(world, creature)
+        || world.interface.game_mode != crate::GameMode::Combat
+        || o.state.get("combat_state").copied().unwrap_or(0) != 0
+}
+
 /// The level `CCObject::UpdateGlow` (0x006965E0) hands the object's slot 0x1B8, which draws it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GlowLevel {
@@ -259,6 +288,148 @@ mod tests {
     use super::*;
     use crate::math::Vec3;
     use crate::world::{ObjectType, World};
+
+    /// A living creature shown in its room, active and interactive, in combat mode: not controlled, not hostile, not in
+    /// the party, its combat word 0, so `CCCreature::CanGlow` (0x006AD200) answers false for it until one of them changes.
+    fn glow_world() -> (World, u32) {
+        let mut w = World::default();
+        let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
+        w.set_dead_for_test(c, false);
+        w.get_mut(c).unwrap().shown_in_room = true;
+        w.interface.game_mode = crate::GameMode::Combat;
+        (w, c)
+    }
+
+    /// A body bag's state controller: every state offers Action0 (`CCPlaceable::GetAction` 0x0074C720 non-zero).
+    struct BagTables;
+
+    impl crate::world::game::Data for BagTables {
+        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+            None
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+        fn placeable_state(&self, _: i32, _: i32) -> Option<[i32; 7]> {
+            Some([3, 0, 0, 0, 0, 0, 0])
+        }
+    }
+
+    /// Every reason a living creature glows at once: controlled, hostile (+0x4E8), in the party (+0x4F8), the combat
+    /// word set, outside combat mode.
+    fn every_reason(w: &mut World, c: u32) {
+        crate::party::set_selection(w, c, false);
+        let o = w.get_mut(c).unwrap();
+        o.state.insert(crate::combat::perception::IS_HOSTILE, 1);
+        o.state.insert("follower_state", crate::party::ACTIVE);
+        o.state.insert("combat_state", 1);
+        w.interface.game_mode = crate::GameMode::Explore;
+    }
+
+    /// 0x006AD203-0x006AD20D: `CCObject::CanGlow` (0x00695640) false answers false at once, whatever else holds: not shown
+    /// in its room (+0x23C), not active, or not interactive (+0x42C).
+    #[test]
+    fn creature_can_glow_0x006ad200_needs_the_object_can_glow() {
+        let (mut w, c) = glow_world();
+        every_reason(&mut w, c);
+        assert!(creature_can_glow(&w, None, c));
+        w.get_mut(c).unwrap().shown_in_room = false;
+        assert!(!creature_can_glow(&w, None, c), "not shown in its room");
+        w.get_mut(c).unwrap().shown_in_room = true;
+        w.get_mut(c).unwrap().active = false;
+        assert!(!creature_can_glow(&w, None, c), "not active");
+        w.get_mut(c).unwrap().active = true;
+        w.get_mut(c).unwrap().state.insert("interactive", 0);
+        assert!(!creature_can_glow(&w, None, c), "not interactive");
+    }
+
+    /// 0x006AD21A-0x006AD222: a dead creature (slot 0x1D0 answering 1) answers `HasLootableBodyBag` (0x006AB100) alone:
+    /// controlled, hostile, in the party, its combat word set and outside combat, it does not glow with no bag to loot, and
+    /// glows with one.
+    #[test]
+    fn creature_can_glow_0x006ad200_a_corpse_glows_by_its_lootable_body_bag_alone() {
+        let (mut w, c) = glow_world();
+        every_reason(&mut w, c);
+        w.set_dead_for_test(c, true);
+        assert!(!creature_can_glow(&w, Some(&BagTables), c), "no bag");
+        let bag = w.add(ObjectType::Placeable, "bag", "bag", w.module(), Vec3::ZERO);
+        let item = w.add(ObjectType::Item, "i", "i", w.module(), Vec3::ZERO);
+        w.get_mut(bag).unwrap().inventory.push(item);
+        w.get_mut(c).unwrap().state.insert("body_bag", bag as i32);
+        assert!(creature_can_glow(&w, Some(&BagTables), c), "a bag holding an item");
+        // The state tables give the bag's action: with none, the bag offers no use and the corpse does not glow.
+        assert!(!creature_can_glow(&w, None, c), "no state controller");
+        w.get_mut(bag).unwrap().inventory.clear();
+        assert!(!creature_can_glow(&w, Some(&BagTables), c), "an empty bag");
+    }
+
+    /// 0x006AD227-0x006AD233: the controlled creature (`IsControlled` 0x006A7D30) glows in combat mode with nothing else.
+    #[test]
+    fn creature_can_glow_0x006ad200_the_controlled_creature_glows_in_combat() {
+        let (mut w, c) = glow_world();
+        assert!(!creature_can_glow(&w, None, c));
+        crate::party::set_selection(&mut w, c, false);
+        assert_eq!(crate::party::controlled(&w), c);
+        assert!(creature_can_glow(&w, None, c));
+    }
+
+    /// 0x006AD235-0x006AD24A: the cached IsHostile byte (+0x4E8) set glows it in combat mode with its combat word 0.
+    #[test]
+    fn creature_can_glow_0x006ad200_a_hostile_creature_glows_in_combat() {
+        let (mut w, c) = glow_world();
+        assert!(!creature_can_glow(&w, None, c));
+        w.get_mut(c)
+            .unwrap()
+            .state
+            .insert(crate::combat::perception::IS_HOSTILE, 1);
+        assert!(creature_can_glow(&w, None, c));
+    }
+
+    /// 0x006AD24C-0x006AD25B: in the party (+0x4F8, `CCParty::IsInParty`) glows it in combat mode with its combat word 0.
+    #[test]
+    fn creature_can_glow_0x006ad200_a_party_member_glows_in_combat() {
+        let (mut w, c) = glow_world();
+        assert!(!creature_can_glow(&w, None, c));
+        w.get_mut(c)
+            .unwrap()
+            .state
+            .insert("follower_state", crate::party::ACTIVE);
+        assert!(creature_can_glow(&w, None, c));
+    }
+
+    /// 0x006AD273-0x006AD281: any game mode but combat (`GetGameMode` 0x005D5E70 not 1) glows a living creature that passes
+    /// `CCObject::CanGlow`, its -1 with no mode too.
+    #[test]
+    fn creature_can_glow_0x006ad200_any_mode_but_combat_glows() {
+        let (mut w, c) = glow_world();
+        assert!(!creature_can_glow(&w, None, c));
+        for mode in [
+            crate::GameMode::Invalid,
+            crate::GameMode::Explore,
+            crate::GameMode::Dead,
+            crate::GameMode::Gui,
+            crate::GameMode::Dialog,
+            crate::GameMode::Cutscene,
+        ] {
+            w.interface.game_mode = mode;
+            assert!(creature_can_glow(&w, None, c), "{mode:?}");
+        }
+    }
+
+    /// 0x006AD283-0x006AD294: in combat mode, a creature neither controlled, hostile nor in the party glows exactly when its
+    /// combat word (`[[+0xC60]]`) is not 0: any value, not only 1.
+    #[test]
+    fn creature_can_glow_0x006ad200_in_combat_the_combat_word_decides() {
+        let (mut w, c) = glow_world();
+        assert!(!creature_can_glow(&w, None, c));
+        for (word, glows) in [(0, false), (1, true), (2, true), (-1, true)] {
+            w.get_mut(c).unwrap().state.insert("combat_state", word);
+            assert_eq!(creature_can_glow(&w, None, c), glows, "{word}");
+        }
+    }
 
     #[test]
     fn contains_point_counts_the_edges_above_the_point() {
