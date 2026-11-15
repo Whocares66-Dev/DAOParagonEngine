@@ -8956,6 +8956,52 @@ mod script_command_tests {
         assert!(result.is_err(), "a wrong-typed second pop fails (-639)");
     }
 
+    /// `ClientScriptCommand::PRINTTOLOGWINDOW` (0x006D4230): with one argument the text alone is popped (StackPopString at
+    /// 0x006D4280), the `JL` at 0x006D42A2 skips the second pop, and the command succeeds (0 at 0x006D434C), the cell below
+    /// left on the stack.
+    #[test]
+    fn printtologwindow_0x006d4230_one_argument_pops_the_text_alone() {
+        let (result, stack, log) = run_action(PRINT_TO_LOG_WINDOW, vec![Value::Int(7), text("hello")], 1);
+        result.unwrap();
+        assert_eq!(stack, [Value::Int(7)]);
+        assert_eq!(log, ["hello"]);
+    }
+
+    /// `ClientScriptCommand::PRINTTOLOGWINDOW` (0x006D4230): with two arguments (`CMP nArgs,2 / JL`, 0x006D4292-0x006D42A2)
+    /// the prefix is popped after the text (0x006D42AF), both consumed, and the command succeeds.
+    #[test]
+    fn printtologwindow_0x006d4230_two_arguments_pop_text_then_prefix() {
+        let (result, stack, log) = run_action(
+            PRINT_TO_LOG_WINDOW,
+            vec![Value::Int(3), text("prefix"), text("hello")],
+            2,
+        );
+        result.unwrap();
+        assert_eq!(stack, [Value::Int(3)], "two cells popped, the third left");
+        assert_eq!(log, ["hello"], "the text is the top cell, the prefix the one under it");
+    }
+
+    /// `ClientScriptCommand::PRINTTOLOGWINDOW` (0x006D4230): a first pop that fails (`JZ` at 0x006D4287) is the script's -639
+    /// (0x006D42DC); nothing is printed.
+    #[test]
+    fn printtologwindow_0x006d4230_a_failed_text_pop_fails_the_command() {
+        let (result, _, log) = run_action(PRINT_TO_LOG_WINDOW, vec![text("prefix"), Value::Int(7)], 2);
+        assert!(result.is_err());
+        assert!(log.is_empty());
+        let (result, _, log) = run_action(PRINT_TO_LOG_WINDOW, vec![Value::Int(7)], 1);
+        assert!(result.is_err());
+        assert!(log.is_empty());
+    }
+
+    /// `ClientScriptCommand::PRINTTOLOGWINDOW` (0x006D4230): with two arguments a second pop that fails (the `JNZ` at
+    /// 0x006D42B6 not taken) is the script's -639 (0x006D42C8 to 0x006D42DC); nothing is printed.
+    #[test]
+    fn printtologwindow_0x006d4230_a_failed_prefix_pop_fails_the_command() {
+        let (result, _, log) = run_action(PRINT_TO_LOG_WINDOW, vec![Value::Int(1), text("hello")], 2);
+        assert!(result.is_err());
+        assert!(log.is_empty());
+    }
+
     /// `ScriptCommand::SENDGAMEEVENTTORUNDB` (0x0064E4E0): an int, two objects, two ints and two strings, and a third string only
     /// with 8 arguments (`CMP argcount,8 / JL`, 0x0064E64D); each pop's type is checked (0x0064E6E9: a failure is -639).
     #[test]
