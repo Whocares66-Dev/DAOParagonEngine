@@ -7959,6 +7959,23 @@ fn set_object_property_0x0066be50_look_at_enabled_is_a_flag() {
     assert_eq!(world.look_at_asked, [(c, true), (c, false)]);
 }
 
+/// Case 0x325 is the creature cast's (slot 0x10 at 0x0066BEB8, `JZ` at 0x0066BEC2): on a placeable or an item it falls through
+/// to cases that do not take it, `CCCreature::SetLookAtEnabled` (0x0069EA50) is not reached, and the script goes on.
+#[test]
+fn set_object_property_0x0066be50_look_at_enabled_asks_nothing_of_another_object() {
+    use crate::vm::commands::SET_LOOK_AT_ENABLED;
+    let mut world = World::default();
+    let c = physics_creature(&mut world);
+    let p = world.add(ObjectType::Placeable, "p", "p", world.module(), Vec3::ZERO);
+    let i = world.add(ObjectType::Item, "i", "i", world.module(), Vec3::ZERO);
+    for o in [p, i, OBJECT_INVALID] {
+        for on in [1, 0] {
+            assert!(crate::test_support::call(&mut world, c, SET_LOOK_AT_ENABLED, &[O(o), I(on)]).is_empty());
+        }
+    }
+    assert!(world.look_at_asked.is_empty());
+}
+
 /// Case 0x148 into `CCCreatureStats::SetQuickslotBar` (0x00719AE0): a bar below 5 (signed, so a negative one too) other than
 /// the current becomes current and marks the bars dirty; 5 or more is refused; a creature with no party data is ignored.
 #[test]

@@ -637,10 +637,13 @@ impl Functions<'_> {
             // only on a miss with create set, 0x00703C08), so 839 never creates PHYSICS_DISABLED: it writes it only
             // where the creature already has it (the template loader 0x00704240 and the engine's 0x007BC4DB and
             // 0x007F457A create it), and builds or removes the controller either way.
-            // The controller is the creature's state (`has_controller`), so the destroy (0x0069EDC0 at 0x0066C088) is the
-            // variable's write; the build (`CreatePhysicsController(-1, -1)`, CALL 0x006B1ED0 at 0x0066C06D) is asked only
-            // of a creature that had none before the write (`CMP [ESI+0x770], 0` at 0x0066C052), its snap where its gates
-            // now let it build one.
+            // The controller is computed from the creature's state (`has_controller`), so for a creature that has the
+            // variable the destroy (0x0069EDC0 at 0x0066C088) is the variable's write; the build
+            // (`CreatePhysicsController(-1, -1)`, CALL 0x006B1ED0 at 0x0066C06D) is asked only of a creature that had none
+            // before the write (`CMP [ESI+0x770], 0` at 0x0066C052), its snap where its gates now let it build one.
+            // Left: the destroy for a creature with no PHYSICS_DISABLED to write. The exe frees its capsule (+0x770) all
+            // the same, until the next build; `has_controller` keeps no capsule of its own to free and goes on answering
+            // from the gates, so such a creature is only taken out of the controllers' interaction (the count's 0, below).
             let o = m.pop_object()?;
             let enable = m.pop_int()? != 0;
             if !self.world.get(o).is_some_and(|c| c.kind == ObjectType::Creature) {
@@ -671,9 +674,13 @@ impl Functions<'_> {
         }
         if command == SET_LOOK_AT_ENABLED {
             // SetLookAtEnabled(oCreature, bEnabled) (case 0x325 of 0x0066BE50, into `CCCreature::SetLookAtEnabled` 0x0069EA50): the look-at applies it, on its next update (the byte +0x76C).
+            // A case of the creature cast alone (slot 0x10 at 0x0066BEB8, `JZ` at 0x0066BEC2): any other object falls
+            // through to cases that do not take 0x325, and nothing is asked. The flag is any non-zero (`SETNZ` at 0x0066BFDF).
             let o = m.pop_object()?;
             let enabled = m.pop_int()? != 0;
-            self.world.look_at_asked.push((o, enabled));
+            if self.world.get(o).is_some_and(|c| c.kind == ObjectType::Creature) {
+                self.world.look_at_asked.push((o, enabled)); // CALL 0x0069EA50 at 0x0066BFE3
+            }
             return Ok(());
         }
         if command == SET_LOAD_HINT {
