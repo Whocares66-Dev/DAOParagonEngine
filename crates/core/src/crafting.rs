@@ -682,6 +682,128 @@ mod tests {
         assert!(!r.have_all(), "1 Flask of 2");
     }
 
+    /// `Tables` with recipe 1's Count3 (its trigger) 0.
+    struct NoTrigger;
+
+    impl Data for NoTrigger {
+        fn m2da_int(&self, table: i32, column: &str, row: i32, file: &str) -> Option<i32> {
+            if table == TABLE_RECIPES && column == "Count3" {
+                return Some(0);
+            }
+            Tables.m2da_int(table, column, row, file)
+        }
+        fn m2da_float(&self, table: i32, column: &str, row: i32, file: &str) -> Option<f32> {
+            Tables.m2da_float(table, column, row, file)
+        }
+        fn m2da_string(&self, table: i32, column: &str, row: i32, file: &str) -> Option<String> {
+            Tables.m2da_string(table, column, row, file)
+        }
+        fn item_template(&self, resref: &str) -> Option<ItemTemplate> {
+            Tables.item_template(resref)
+        }
+    }
+
+    /// 0x0073FF81-0x0073FFA9: one ingredient short (no trigger) and nothing is made, nothing taken, even of those that were
+    /// there.
+    #[test]
+    fn craft_recipe_0x0073fe00_with_an_ingredient_short_takes_nothing() {
+        let (mut world, hero) = stocked(vec![1]);
+        let mut f = Functions::new(&mut world);
+        f.data = Some(&Tables);
+        give(&mut f, "elfroot", 1);
+        give(&mut f, "flask", 2);
+        assert!(!craft_item(&mut f, 1, hero));
+        assert_eq!(f.backpack_count("elfroot"), 1);
+        assert_eq!(f.backpack_count("flask"), 2);
+        assert_eq!(f.backpack_count("poultice"), 0);
+    }
+
+    /// JLE at 0x0073FF86 and 0x0074008D: an ingredient of count 0 is neither asked for nor taken.
+    #[test]
+    fn craft_recipe_0x0073fe00_neither_checks_nor_takes_a_count_of_zero() {
+        let (mut world, hero) = stocked(vec![1]);
+        let mut f = Functions::new(&mut world);
+        f.data = Some(&NoTrigger);
+        give(&mut f, "elfroot", 1);
+        give(&mut f, "flask", 2);
+        assert!(craft_item(&mut f, 1, hero), "no trigger needed");
+        give(&mut f, "elfroot", 1);
+        give(&mut f, "flask", 2);
+        give(&mut f, "trigger", 1);
+        assert!(craft_item(&mut f, 1, hero));
+        assert_eq!(f.backpack_count("trigger"), 1, "the trigger is not taken");
+    }
+
+    /// 0x0074002F: a product whose template does not load (recipe 2, no ItemCreated) makes nothing and takes nothing.
+    #[test]
+    fn craft_recipe_0x0073fe00_with_no_product_template_takes_nothing() {
+        let (mut world, hero) = stocked(vec![2]);
+        let mut f = Functions::new(&mut world);
+        f.data = Some(&Tables);
+        stock(&mut f);
+        assert!(!craft_item(&mut f, 2, hero));
+        assert_eq!(f.backpack_count("elfroot"), 1);
+        assert_eq!(f.backpack_count("flask"), 2);
+    }
+
+    /// 0x007400BF-0x007400D9: a stack bigger than the count loses only the count and keeps the rest.
+    #[test]
+    fn craft_recipe_0x0073fe00_takes_only_the_count_from_a_bigger_stack() {
+        let (mut world, hero) = stocked(vec![1]);
+        let mut f = Functions::new(&mut world);
+        f.data = Some(&Tables);
+        give(&mut f, "elfroot", 5);
+        give(&mut f, "flask", 3);
+        give(&mut f, "trigger", 1);
+        assert!(craft_item(&mut f, 1, hero));
+        assert_eq!(f.backpack_count("elfroot"), 4);
+        assert_eq!(f.backpack_count("flask"), 1);
+    }
+
+    /// 0x007400EA-0x007400F7: an item that does not stack goes whole and counts 1: of two triggers one is left.
+    #[test]
+    fn craft_recipe_0x0073fe00_takes_a_non_stacking_item_whole_as_one() {
+        let (mut world, hero) = stocked(vec![1]);
+        let mut f = Functions::new(&mut world);
+        f.data = Some(&Tables);
+        stock(&mut f);
+        give(&mut f, "trigger", 1);
+        assert!(craft_item(&mut f, 1, hero));
+        assert_eq!(f.backpack_count("trigger"), 1);
+    }
+
+    /// 0x00740093-0x00740128: the first item of the tag is taken, then the next, until the count is met: a stack of 1
+    /// then one of 5 for 2 flasks leaves the 5 at 4.
+    #[test]
+    fn craft_recipe_0x0073fe00_takes_from_the_first_items_until_the_count_is_met() {
+        let (mut world, hero) = stocked(vec![1]);
+        let mut f = Functions::new(&mut world);
+        f.data = Some(&Tables);
+        give(&mut f, "elfroot", 1);
+        let first = give(&mut f, "flask", 1);
+        let second = give(&mut f, "flask", 5);
+        give(&mut f, "trigger", 1);
+        assert!(craft_item(&mut f, 1, hero));
+        let party = f.world.party();
+        assert!(
+            !f.world.get(party).unwrap().inventory.contains(&first),
+            "the first stack is taken whole"
+        );
+        assert_eq!(f.item(second).map(|d| d.stack), Some(4));
+    }
+
+    /// 0x0074014F, 0x0074018F: the product is added to the party's backpack and the craft answers that it made one.
+    #[test]
+    fn craft_recipe_0x0073fe00_adds_the_product_to_the_backpack() {
+        let (mut world, hero) = stocked(vec![1]);
+        let mut f = Functions::new(&mut world);
+        f.data = Some(&Tables);
+        stock(&mut f);
+        assert_eq!(f.backpack_count("poultice"), 0);
+        assert!(craft_item(&mut f, 1, hero));
+        assert_eq!(f.backpack_count("poultice"), 1);
+    }
+
     /// The module's script in the CraftItem tests.
     const MODULE_SCRIPT: &str = "module_core";
 
