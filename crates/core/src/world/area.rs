@@ -79,10 +79,12 @@ pub struct CreatureTemplateBytes {
 /// `SETNZ AL`, 0x006C0A68) through `CCObject::SetObjectInteractive` (0x0069BA70, the call at 0x006C0A70), the state
 /// `interactive`. A field the template lacks gives no state.
 ///
-/// Not read here, as no template of the install carries them (DAOLib dev/COMBAT.md, "Templates and monsters": of 7,235
-/// readable .utc files only `aluviandarkstar.utc` has StealthMode, and it is 0, the creature's own value; none has
-/// StealthRadius or Trackable): StealthMode (0x006C0B08, `SetStealthEnabled` 0x006A2400), StealthRadius (0x006C0B2F, +0x7F4)
-/// and the template's Trackable (0x006C0AB5, +0xB94; an `.are` instance's is `instance_state`'s).
+/// The exe reads three more fields the same way, each with the creature's own value as its default: StealthMode, a byte
+/// given to `SetStealthEnabled` (0x006A2400, the read at 0x006C0B08 and the call at 0x006C0B13); StealthRadius, a float
+/// stored at +0x7F4 (0x006C0B2F, 0x006C0B36); and Trackable, an int stored at +0xB94 (0x006C0AB5, 0x006C0AC0). They have
+/// no state here because no template of the install changes them (DAOLib dev/COMBAT.md, "Templates and monsters": of
+/// 7,235 readable .utc files only `aluviandarkstar.utc` has StealthMode, and it is 0, the creature's own value; none has
+/// StealthRadius or Trackable). An `.are` instance's Trackable is `instance_state`'s.
 pub fn creature_template_state(f: &CreatureTemplateBytes) -> Vec<(&'static str, i32)> {
     [
         ("no_perm_death", f.no_perm_death.map(i32::from)),
