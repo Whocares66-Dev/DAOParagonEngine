@@ -6,18 +6,29 @@
 //! constrained climbing; other creatures met while their interaction is on, walk.rs `obstacles`), and moved each frame by
 //! 0x006B6880 ([`displacement`], then the controller's move); 0x006B2220 reads its place back into the creature.
 //!
+//! `CreateController` only copies the caller's descriptor into PhysX's: the place widened to doubles, the up axis (2, z),
+//! the slope limit, skin and step ([`SLOPE_LIMIT`], [`SKIN`], [`STEP_OFFSET`]), the capsule's radius and height, with
+//! the descriptor's own constrained climbing (1 at 0x00821DCA) left as made. Paragon's native side makes the capsule so
+//! (native/physx_queries.cpp `Controller`: z up, constrained) and takes the three values with each move (ground.rs
+//! `controller_step`). Not ported: the box controller (kind 1, 0x00821BC9) and the null for any other kind (0x00821BAE),
+//! since the one caller, 0x006B1ED0, passes a capsule descriptor (vtable 0x00B0F418 at 0x006B20A5); the scene's lock, the
+//! hit report and the wrapper object, which are the exe's threads and object model.
+//!
 //! The move itself is the exe's PhysX 2.8 `NxController::move`, whose counterpart is PhysX 5's `PxController::move`
 //! (native/physx_queries.cpp, the app's movement/ground.rs `controller_step`; dev/PHYSX.md). Where the game's PhysX
 //! behaves otherwise than PhysX 5 is recorded in DAOLib dev/PATHFINDING.md, "The controller's descriptor and its move".
 
 use crate::math::Vec2;
 use crate::math::Vec3;
-/// The step a capsule climbs (the step offset, 0x006B1ED0's descriptor).
+/// The step a capsule climbs: the float 0.5 at 0x00B0F28C, which 0x006B1ED0 stores at its descriptor's +0x2C
+/// (0x006B20FB) and `CreateController` 0x00821B40 copies to the NxCapsuleControllerDesc's step offset (0x00821E56).
 pub const STEP_OFFSET: f32 = 0.5;
-/// How far short of what it meets the capsule stops (the contact offset, the descriptor's skin width).
+/// How far short of what it meets the capsule stops (PhysX 5's contact offset): the float 0.1 at 0x00B0F290, which
+/// 0x006B1ED0 stores at its descriptor's +0x28 (0x006B20EA) and `CreateController` copies to the skin width (0x00821E66).
 pub const SKIN: f32 = 0.1;
 /// The slope limit as the cosine of the steepest ground stood on: cos 60 degrees plus a millionth, the float 0.5000017
-/// (0x006B1ED0); ground whose normal's z is under it is too steep.
+/// (0x006B1ED0, its descriptor's +0x24 at 0x006B20DE, copied by `CreateController` at 0x00821E45); ground whose
+/// normal's z is under it is too steep.
 pub const SLOPE_LIMIT: f32 = 0.500_001_7;
 /// The least distance 0x006B6880 asks for.
 pub const MIN_DIST: f32 = 0.001;
@@ -132,7 +143,10 @@ mod tests {
 
     /// `CreatePhysicsController` (0x006B1ED0) fills the descriptor with the slope limit cos(the double at 0x00AF70A8, 60
     /// degrees as 1.0471967458724976) stored as a float (0x006B203D) plus the double 1e-6 at 0x00AE09B0, a float's 1e-6
-    /// widened, stored as a float (0x006B204B); the skin width 0.1 (0x00B0F28C) and the step offset 0.5 (0x00B0F2A4).
+    /// widened, stored as a float (0x006B204B) at +0x24; the skin width 0.1 (the float at 0x00B0F290, +0x28 at
+    /// 0x006B20EA) and the step offset 0.5 (the float at 0x00B0F28C, +0x2C at 0x006B20FB). `CreateController`
+    /// (0x00821B40) copies the three unchanged into PhysX's descriptor (0x00821E45, 0x00821E66, 0x00821E56). The float
+    /// 1e-6 at 0x00B0F2A4 is the radius and height the capsule is made with (0x006B2118, 0x006B211F), not the step.
     #[test]
     fn the_descriptor_has_the_slope_limit_of_sixty_degrees_and_a_millionth_the_skin_and_the_step() {
         let cos = 1.047_196_745_872_497_6_f64.cos() as f32;
