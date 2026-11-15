@@ -100,7 +100,7 @@ pub const NO_CHAR_TYPE: i32 = 0;
 /// What the exe asks of a holder's effects as a whole ([`World::effects_requests`]): `SEffectsHolder::ApplyAllEffects` (0x007A17D0,
 /// holder slot 0x14, the events off), `SEffectsHolder::RemoveAllEffects` (0x007A1710, slot 0x18, the effects kept) or
 /// `CCObject::ResumeEffects` (0x006978F0), the apply and what follows it, or `EffectsHolder::RemoveSyncEffects` (0x007A0DC0,
-/// `CCObject::SetActive` 0x00698CD0's deactivation, CALL at 0x00698E3A).
+/// `CCObject::SetActive` 0x00698CD0's deactivation, CALL at 0x00698E3A, from a caller without the effects' tables).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HolderEffects {
     Apply,
@@ -5024,8 +5024,9 @@ impl Pictures {
     }
 }
 
-/// An object's activity set while the game runs (`CCObject::SetActive` 0x00698CD0): written, and a change handed to the host's
-/// pictures ([`Pictures::activity`]). Whether it changed.
+/// An object's activity set while the game runs: the byte's write of `CCObject::SetActive` (0x00698CD0; `CMP` at 0x00698CFC,
+/// `MOV` at 0x00698D02), and a change handed to the host's pictures ([`Pictures::activity`]). Whether it changed. The whole
+/// function is [`World::set_active`].
 pub fn set_object_active(world: &mut World, id: u32, active: bool) -> bool {
     let Some(o) = world.objects.get_mut(&id) else {
         return false;

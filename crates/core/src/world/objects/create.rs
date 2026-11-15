@@ -196,7 +196,7 @@ impl Functions<'_> {
             o.position = l.position;
             o.orientation = l.vector();
         }
-        self.world.set_active(id, active);
+        self.set_active(id, active);
         if active && !was_active && self.world.interface.game_mode != GameMode::Loading {
             let landed = self.snap_placement_forced(id, l.position);
             if let Some(o) = self.world.get_mut(id) {

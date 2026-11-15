@@ -142,7 +142,7 @@ impl Functions<'_> {
         self.collect_node_points(o); // 0x0075207D
         if let Some(active) = self.world.get(o).map(|p| p.is_active()) {
             // 0x00752096: the whole `SetActive`, not the byte alone.
-            self.world.set_active(o, active);
+            self.set_active(o, active);
         }
     }
 

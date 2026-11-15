@@ -311,7 +311,7 @@ fn decay_by(f: &mut Functions<'_>, id: u32, seconds: f32) {
         // A pooled creature is deactivated (slot 0x140(0), `SetActive`), which makes it available again for
         // `CreateObject` ([`World::set_active`]), dead as it is until it is taken.
         if f.world.get(id).is_some_and(|o| o.creature.pool.is_some()) {
-            f.world.set_active(id, false);
+            f.set_active(id, false);
         }
         f.world.decay.pending.retain(|&p| p != id);
         return;

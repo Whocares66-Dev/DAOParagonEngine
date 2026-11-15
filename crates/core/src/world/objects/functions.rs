@@ -161,6 +161,16 @@ impl Functions<'_> {
         self.apply_effect_on_object(object, e);
     }
 
+    /// The object's `SetActive` (slot 0x140) from where the effects' tables are at hand: [`World::set_active`], its
+    /// deactivating tail's `EffectsHolder::RemoveSyncEffects` (CALL 0x007A0DC0 at 0x00698E3A in `CCObject::SetActive`
+    /// 0x00698CD0) run inside the call, between the visuals' stop and the clear of the commands.
+    ///
+    /// [`World::set_active`]: crate::world::World::set_active
+    pub(crate) fn set_active(&mut self, o: u32, active: bool) {
+        let data = self.data;
+        self.world.set_active_with(data, o, active);
+    }
+
     /// An object array's ids.
     fn pop_objects(m: &mut Machine) -> Result<Vec<u32>, String> {
         match m.pop()? {
@@ -355,14 +365,7 @@ impl Functions<'_> {
                         // A creature in the active party is not deactivated: CCCreature's SetActive(false) (0x006B5D90) only
                         // clears its +0x421 when IsFollower (0x00631830) holds it (0x006B5D9C-0x006B5DC6, DAOLib
                         // dev/PARTY.md), so it stays active with its commands.
-                        self.world.set_active(o, false); // slot 0x140(0), called at 0x006619BB
-                        // The deactivation's `RemoveSyncEffects` (`CCObject::SetActive`, CALL 0x007A0DC0 at 0x00698E3A) is run
-                        // here, inside the command, as the exe's is: the tables are at hand.
-                        let asked = (o, crate::world::HolderEffects::RemoveSync);
-                        if let Some(at) = self.world.effects_requests.iter().position(|r| *r == asked) {
-                            self.world.effects_requests.remove(at);
-                            self.remove_sync_effects(o);
-                        }
+                        self.set_active(o, false); // slot 0x140(0), called at 0x006619BB
                     }
                 }
                 // The visual effect, for either path where an animation was given and no effect animation outranks it
@@ -1315,7 +1318,29 @@ impl World {
     /// ExecuteEffect among them: a death not yet finished raises no DEATH of the engine's. Activating a creature that is
     /// active with a deactivation pending only takes the pending mark away (0x006B5DD2 +0x2C5 and 0x006B5DDB +0x421 both set, +0x421
     /// cleared and the call returns): its scene, commands and the rest are left as they are.
+    ///
+    /// The deactivating tail's `EffectsHolder::RemoveSyncEffects` (CALL 0x007A0DC0 at 0x00698E3A) needs the effects' tables to
+    /// say what is sync: a caller without them has it asked of the holder ([`HolderEffects::RemoveSync`], which the host runs
+    /// with the tables, after the clear of the commands and not before it); one with them calls
+    /// [`Functions::set_active`], which runs it where the exe does.
+    ///
+    /// Left:
+    /// - `Journal::RebuildPlotDestinations` and `RebuildPlotGivers` on a change of a plot destination's (+0x259) or a plot
+    ///   giver's (+0x25A) byte (0x00698D1A-0x00698D4B) rebuild lists Paragon does not keep: the pins are made from the
+    ///   objects' activity when they are read (interface/panels/map.rs).
+    /// - `ObjectTimer::Update` on a change (0x00698E17): the timer of an inactive object is held at the frame's clock
+    ///   ([`crate::ai_slice::begin_frame`]), which reads the same after the reactivation.
+    /// - The scene-controlled list's `VectorIndexOf`, `push_back` and `VectorRemoveValue` (0x00698DB6, 0x00698DCA,
+    ///   0x00698E01): the list is derived from the objects' activity ([`crate::party::scene_controlled_list`]).
+    ///
+    /// [`HolderEffects::RemoveSync`]: crate::world::HolderEffects::RemoveSync
+    /// [`Functions::set_active`]: crate::vm::functions::Functions::set_active
     pub(crate) fn set_active(&mut self, o: u32, active: bool) {
+        self.set_active_with(None, o, active);
+    }
+
+    /// [`World::set_active`] with the effects' tables where the caller has them (`data`).
+    pub(crate) fn set_active_with(&mut self, data: Option<&dyn crate::world::game::Data>, o: u32, active: bool) {
         if active && let Some(x) = self.get_mut(o).filter(|x| x.active && x.deactivating) {
             x.deactivating = false;
             return;
@@ -1341,9 +1366,15 @@ impl World {
             // ring row 0, which the host's ring follows from the object's activity: render/vfx/rings.rs), whose holder part is
             // `StopAllEffectVisuals` (0x007A0750); it comes before `ClearAllCommands`.
             crate::effects::stop_all_effect_visuals(self, o);
-            // `EffectsHolder::RemoveSyncEffects` (CALL 0x007A0DC0 at 0x00698E3A, on the holder +0x70), between the two: asked of
-            // the holder, which the effects' tables decide ([`HolderEffects::RemoveSync`]).
-            self.effects_requests.push((o, crate::world::HolderEffects::RemoveSync));
+            // `EffectsHolder::RemoveSyncEffects` (CALL 0x007A0DC0 at 0x00698E3A, on the holder +0x70), between the two: run
+            // here with the tables, else asked of the holder for the host to run with them.
+            if data.is_some() {
+                let mut f = crate::vm::functions::Functions::new(self);
+                f.data = data;
+                f.remove_sync_effects(o);
+            } else {
+                self.effects_requests.push((o, crate::world::HolderEffects::RemoveSync));
+            }
             self.clear_all_commands_with(o, true, true);
         }
         if !kept && self.get(o).is_some_and(|x| x.kind == ObjectType::Creature) {
@@ -3468,6 +3499,64 @@ mod set_active_tests {
         assert!(!w.effects_requests.contains(&(c, HolderEffects::Resume)));
         let kept: Vec<bool> = w.get(c).unwrap().commands.iter().map(|q| q.is_static).collect();
         assert_eq!(kept, [true]);
+    }
+
+    /// The ability whose sync row has a Percentage above 0: its effects are sync (`CGameEffect::IsSync` 0x00A653D0).
+    const SYNC_ABILITY: i32 = 1;
+    /// An ability with no sync row.
+    const PLAIN_ABILITY: i32 = 2;
+
+    /// The sync table with one row, [`SYNC_ABILITY`]'s.
+    struct SyncRows;
+
+    impl crate::world::game::Data for SyncRows {
+        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+            None
+        }
+        fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
+            (table == crate::sync::TABLE_SYNC_ABILITIES && column == "Percentage" && row == SYNC_ABILITY).then_some(0.5)
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+    }
+
+    /// A temporary grab of an ability, with an animation and a priority: sync where the ability has a sync row.
+    fn grab(id: i32, ability: i32) -> crate::effects::EffectData {
+        crate::effects::EffectData {
+            id,
+            kind: crate::sync::TYPE_GRABBED,
+            duration_type: crate::effects::DURATION_TEMPORARY,
+            ability,
+            animation: 148,
+            priority: 981,
+            ..crate::effects::EffectData::default()
+        }
+    }
+
+    /// `EffectsHolder::RemoveSyncEffects` (CALL 0x007A0DC0 at 0x00698E3A) runs inside the call: with the effects' tables at
+    /// hand a deactivation that changes the byte has ended the holder's sync effects when it returns, an effect that is not
+    /// sync kept, and nothing is left asked of the holder; an activation and a deactivation that changes nothing end none.
+    #[test]
+    fn set_active_0x00698cd0_a_change_to_inactive_ends_the_sync_effects_inside_the_call() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        w.get_mut(c).unwrap().effects = vec![grab(1, SYNC_ABILITY), grab(2, PLAIN_ABILITY)];
+        let held = |w: &World| w.get(c).unwrap().effects.iter().map(|e| e.id).collect::<Vec<_>>();
+        let rows = SyncRows;
+        let set = |w: &mut World, active: bool| {
+            let mut f = crate::vm::functions::Functions::new(w);
+            f.data = Some(&rows);
+            f.set_active(c, active);
+        };
+        set(&mut w, true);
+        assert_eq!(held(&w), [1, 2], "an activation ends none");
+        set(&mut w, false);
+        assert_eq!(held(&w), [2]);
+        assert!(!sync_asked(&w, c));
+        w.get_mut(c).unwrap().effects.push(grab(3, SYNC_ABILITY));
+        set(&mut w, false);
+        assert_eq!(held(&w), [2, 3], "already inactive: no tail");
     }
 
     /// The JZ at 0x00698E0B: a deactivation of an object already inactive runs no tail: no sync-effect removal, no clear.
