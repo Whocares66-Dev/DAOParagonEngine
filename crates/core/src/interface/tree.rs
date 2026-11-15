@@ -829,9 +829,11 @@ impl Tree {
                 ["Mode"] => Some(self.saves.mode.to_string()),
                 ["OpenSlot"] => Some(self.saves.open_slot.to_string()),
                 // CurrentHero (+0xBC) and CurrentHeroDir (+0xE4), the attributes `SaveLoadProxy::SaveLoadProxy` (0x006D2230)
-                // registers by those names: both read the chosen hero's folder, which the list here is keyed by, and both are
-                // set together (`ResetForPregame` 0x006D0720, `ImportHeroFromSave` 0x006D1850).
-                ["CurrentHero"] | ["CurrentHeroDir"] => Some(self.saves.hero.clone()),
+                // registers by those names, set together (`ResetForPregame` 0x006D0720, `ImportHeroFromSave` 0x006D1850):
+                // the chosen hero's Name (HeroInfo +0x70, 0x006D0824) and its folder (HeroInfo +0x98, 0x006D086F), which the
+                // list here is keyed by.
+                ["CurrentHero"] => Some(self.saves.current_hero().to_owned()),
+                ["CurrentHeroDir"] => Some(self.saves.hero.clone()),
                 ["SavingEnabled"] => Some(u8::from(self.saving_enabled).to_string()),
                 ["ImportItemIssues"] => Some(u8::from(self.saves.import_item_issues).to_string()),
                 // The lists' notices: their string forms (the screens rebuild when they change).
@@ -3154,6 +3156,21 @@ mod tests {
         t.saves.hero = FOLDER.into();
         assert_eq!(t.get("SaveLoad.CurrentHero").as_deref(), Some(FOLDER));
         assert_eq!(t.get("SaveLoad.CurrentHeroDir").as_deref(), Some(FOLDER));
+    }
+
+    /// `ResetForPregame` (0x006D0720): the movie's `SaveLoad.CurrentHero` reads the first hero's Name (HeroInfo +0x70,
+    /// 0x006D0824) and `SaveLoad.CurrentHeroDir` its folder (+0x98, 0x006D086F).
+    #[test]
+    fn reset_for_pregame_0x006d0720_current_hero_reads_the_name_and_dir_the_folder() {
+        let mut t = tree();
+        t.saves.heroes = vec![crate::views::HeroEntry {
+            name: "Lyna: the Dalish".into(),
+            folder: "Lyna_ the Dalish".into(),
+            ..Default::default()
+        }];
+        t.saves.reset_for_pregame();
+        assert_eq!(t.get("SaveLoad.CurrentHero").as_deref(), Some("Lyna: the Dalish"));
+        assert_eq!(t.get("SaveLoad.CurrentHeroDir").as_deref(), Some("Lyna_ the Dalish"));
     }
 
     /// `SaveLoadProxy::SetFlag_0x170` (0x006CBA90): ImportItemIssues, the attribute the constructor (0x006D2230) registers

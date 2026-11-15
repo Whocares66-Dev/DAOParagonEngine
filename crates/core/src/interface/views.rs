@@ -488,12 +488,24 @@ impl SaveView {
     /// (+0xBC) and CurrentHeroDir (+0xE4) are both emptied first (`Attribute<ECString>::Set` through slot 0x54, 0x006D077C
     /// and 0x006D07BA), then the list's first hero becomes the current one, its name and its folder (0x006D086F). An empty
     /// list (0x006D07DB, 0x006D07E9 taken) leaves the choice empty, not the one chosen before as `ChooseHero` would.
-    /// `hero` holds the folder the list is keyed by, which both attributes read here.
+    /// `hero` holds the folder the list is keyed by (HeroInfo +0x98, set into CurrentHeroDir at 0x006D086F); CurrentHero
+    /// takes the entry's Name (HeroInfo +0x70's string, assigned at 0x006D0824), which [`SaveView::current_hero`] answers.
     pub fn reset_for_pregame(&mut self) {
         self.hero.clear();
         if let Some(first) = self.heroes.first() {
             self.hero.clone_from(&first.folder);
         }
+    }
+
+    /// `SaveLoad.CurrentHero` (`SaveLoadProxy` +0xBC): the Name of the listed hero whose folder is the one chosen, as
+    /// `ResetForPregame` (0x006D0720) and `ChooseHero` (0x006CBF10) copy the first entry's Name attribute (HeroInfo +0x70,
+    /// its string at +0x7C, `wstring::operator=` at 0x006D0824) beside its folder (+0x98 into CurrentHeroDir at
+    /// 0x006D086F); the folder itself where no listed hero has it.
+    pub fn current_hero(&self) -> &str {
+        self.heroes
+            .iter()
+            .find(|h| h.folder == self.hero)
+            .map_or(&self.hero, |h| &h.name)
     }
 
     /// `SaveLoadProxy::ChooseHero` (0x006CBF10), the first call of `ChooseHeroAndRefreshSaves` (0x006D15D0), on the hero list
@@ -2457,6 +2469,73 @@ mod tests {
         assert_eq!(v.hero, "Surana");
         v.reset_for_pregame();
         assert_eq!(v.hero, "");
+    }
+
+    /// A listed hero of `name` (HeroInfo +0x70) kept in `folder` (+0x98).
+    fn listed(name: &str, folder: &str) -> HeroEntry {
+        HeroEntry {
+            name: name.into(),
+            folder: folder.into(),
+            ..Default::default()
+        }
+    }
+
+    /// `ResetForPregame` (0x006D0720) with no hero listed: CurrentHero and CurrentHeroDir are both set empty (0x006D077C,
+    /// 0x006D07BA) and the list's tests (0x006D07DB, 0x006D07E9) skip the rest: the hero chosen before is gone.
+    #[test]
+    fn reset_for_pregame_0x006d0720_an_empty_list_leaves_both_empty() {
+        let mut v = SaveView {
+            hero: "Cousland".into(),
+            ..Default::default()
+        };
+        v.reset_for_pregame();
+        assert_eq!(v.hero, "", "CurrentHeroDir");
+        assert_eq!(v.current_hero(), "", "CurrentHero");
+    }
+
+    /// `ResetForPregame` (0x006D0720): CurrentHeroDir takes the first entry's folder (+0x98, 0x006D086F) and CurrentHero its
+    /// Name (+0x70's string, 0x006D0824), which differ for a name a folder cannot hold.
+    #[test]
+    fn reset_for_pregame_0x006d0720_takes_the_first_heros_name_and_folder() {
+        let mut v = SaveView {
+            heroes: vec![
+                listed("Lyna: the Dalish", "Lyna_ the Dalish"),
+                listed("Surana", "Surana"),
+            ],
+            ..Default::default()
+        };
+        v.reset_for_pregame();
+        assert_eq!(v.hero, "Lyna_ the Dalish");
+        assert_eq!(v.current_hero(), "Lyna: the Dalish");
+    }
+
+    /// `ResetForPregame` (0x006D0720) reads only the list's first entry (`MOV EAX, [ESI + 0x4]` at 0x006D0808, then
+    /// 0x006D0854): a hero chosen before that is listed further down is not kept.
+    #[test]
+    fn reset_for_pregame_0x006d0720_takes_the_first_not_the_one_chosen_before() {
+        let mut v = SaveView {
+            hero: "Tabris".into(),
+            heroes: vec![listed("Aeducan", "Aeducan"), listed("Tabris", "Tabris")],
+            ..Default::default()
+        };
+        v.reset_for_pregame();
+        assert_eq!(v.hero, "Aeducan");
+        assert_eq!(v.current_hero(), "Aeducan");
+    }
+
+    /// `ResetForPregame` (0x006D0720) runs `RefreshHeroes(0)` (0x006D074B) before it chooses: the choice is the first of the
+    /// list as it then stands, not of the one before it was made again.
+    #[test]
+    fn reset_for_pregame_0x006d0720_chooses_from_the_list_made_again() {
+        let mut v = SaveView {
+            heroes: vec![listed("Aeducan", "Aeducan")],
+            ..Default::default()
+        };
+        v.reset_for_pregame();
+        v.heroes = vec![listed("Mahariel", "Mahariel_"), listed("Aeducan", "Aeducan")];
+        v.reset_for_pregame();
+        assert_eq!(v.hero, "Mahariel_");
+        assert_eq!(v.current_hero(), "Mahariel");
     }
 
     /// `ChooseHero` 0x006CBF10 in play (0x006CBFD9, 0x006CBFF2): the party's hero is chosen over the list's first, whether
