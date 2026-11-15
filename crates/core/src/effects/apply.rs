@@ -239,9 +239,67 @@ pub fn set_effects_active(world: &mut World, creature: u32, run: bool) {
     }
 }
 
-/// The manager's type 2, whose apply (`ApplyEffectType2` 0x007A01A0) writes this in the effect's engine int 0.
-const TYPE_2: i32 = 2;
-const TYPE_2_ENGINE_INT: i32 = 0x47B;
+/// The manager's type 2, the interactive shimmer ([`Functions::add_interactive_effect`]).
+pub(super) const TYPE_2: i32 = 2;
+/// The visual effects row of a type 2 effect: its apply (`ApplyEffectType2` 0x007A01A0) writes it in the effect's own int 0
+/// (`PUSH 0x47b` at 0x007A01AC, `MOV ECX,ESI` at 0x007A01B3: the effect's arrays, not the engine's at +0x54), which
+/// `ApplyVisualEffect` (0x007A00A0) reads as the row it makes (`GetInteger(0)` at 0x007A00EA).
+pub(crate) const TYPE_2_ROW: i32 = 0x47B;
+
+/// `ApplyVisualEffect` (0x007A00A0) on a type 2 effect, its visual handed to the host where it is made (the holder's slot 0x3C,
+/// CALL EDX at 0x007A0102): from its apply (`ApplyEffectType2` 0x007A01A0, CALL at 0x007A01D7) and each age
+/// ([`age_type_2_visuals`], CALL at 0x007A0BE6).
+fn make_type_2_visual(world: &mut World, holder: u32, e: &mut EffectData) -> VisualApplied {
+    let applied = apply_visual_effect(world, holder, e);
+    if applied == VisualApplied::Answered(true) {
+        world
+            .applied_visuals
+            .push((holder, e.id, e.ints.first().copied().unwrap_or(0)));
+    }
+    applied
+}
+
+/// `EffectsManager::AgeEffect` (0x007A0B10), its step for a type 2 effect (`CMP [ESI+0x24],EBX`, EBX 2, at 0x007A0BB1), run on
+/// every valid one at each age of its holder (an invalid one is answered 1 at 0x007A0B28 before it): with the LootShimmer
+/// option off (`GetByte_0xC` of the client options +0x1D8, CALL at 0x007A0BCF) or in a cutscene or a conversation (`GetGameMode`
+/// 0x005D5E70 answering 5 or 4, 0x007A0BD8 and 0x007A0BDD) its visual is stopped (`RemoveVisualEffect` 0x007A0150, CALL at
+/// 0x007A0BF1), else made where it is not ([`make_type_2_visual`], whose answer the age does not read). So the shimmer a
+/// conversation's enter stopped (`ClearType2EffectVisualsInArea` 0x007F2FF0) comes back at the first age after it, and the
+/// option takes effect at the next.
+pub(super) fn age_type_2_visuals(world: &mut World, holder: u32) {
+    let hidden = !world.interface.loot_shimmer
+        || matches!(
+            world.interface.game_mode,
+            crate::GameMode::Cutscene | crate::GameMode::Dialog
+        );
+    let ids: Vec<i32> = world.get(holder).map_or_else(Vec::new, |o| {
+        o.effects
+            .iter()
+            .filter(|e| e.kind == TYPE_2 && !e.invalid)
+            .map(|e| e.id)
+            .collect()
+    });
+    for id in ids {
+        if hidden {
+            remove_visual_effect(world, holder, id);
+            continue;
+        }
+        let Some(mut e) = world
+            .get(holder)
+            .and_then(|o| o.effects.iter().find(|e| e.id == id))
+            .cloned()
+        else {
+            continue;
+        };
+        make_type_2_visual(world, holder, &mut e);
+        if let Some(listed) = world
+            .get_mut(holder)
+            .and_then(|o| o.effects.iter_mut().find(|x| x.id == id))
+        {
+            *listed = e;
+        }
+    }
+}
 
 /// `SEffectsHolder::HasTopDeathEffect(requireFlag3)` (0x0079F4A0): the holder's top effect (its slot 17's list, +0x158),
 /// chosen over every effect listed, invalid ones too, is there (0x0079F4B4), of the death duration (0x0079F4BA, +0x28 == 6)
@@ -653,13 +711,13 @@ impl Functions<'_> {
         // `EffectsManager::AddEffect` 0x007A1920 marks the effect invalid on a 1 and lists it all the same): a screen shake
         // answers 1 unless it is temporary (`ApplyCameraShake` 0x0079F300); the other handlers answer 0. The handlers that
         // change a holder's numbers (movement rate, alpha: 0x007A0610, 0x007A06F0) or hand the host a shake (manager.rs) run
-        // here, before the effect is listed; type 2's (0x007A01A0) sets engine int 0 and starts its visual as type 4's does.
+        // here, before the effect is listed; type 2's (0x007A01A0) sets its int 0 and starts its visual as type 4's does.
         if e.kind == TYPE_2 {
-            put(&mut e.engine.ints, 0, 0, TYPE_2_ENGINE_INT);
+            put(&mut e.ints, 0, 0, TYPE_2_ROW); // CDataArrays::SetInteger(0, 0x47B) on the effect, CALL at 0x007A01B5
             // The LootShimmer option's byte, zero at 0x007A01CD: the handler answers 0 and starts no visual.
             // Else it answers `ApplyVisualEffect`'s (0x007A01A0 returns its result): a refusal, 1, marks the effect invalid.
             // CALL 0x007A00A0 at 0x007A01D7 in `ApplyEffectType2`.
-            if self.world.interface.loot_shimmer && apply_visual_effect(self.world, target, e) == VisualApplied::Refused
+            if self.world.interface.loot_shimmer && make_type_2_visual(self.world, target, e) == VisualApplied::Refused
             {
                 e.invalid = true;
                 return false;

@@ -63,8 +63,8 @@
 //! - While it lasts the area is suspended (world/rooms.rs, render/vfx/emitter.rs: 0x0067C980), its LOD origin is the cut's own
 //!   ([`Playing::lod_position`]), and a follower's animations are cut down by table 289 (0x007E33C0). Its mode's Enter also
 //!   clears type-2 effects' visuals in the area (0x007F2FF0, core's `World::switch_mode`): type 2 is the engine's own
-//!   interactive shimmer (`CCObject::AddInteractiveEffect` 0x0069B900 adds it, innate), which Paragon draws from a derived
-//!   state (core `shows_creature_interactive_effect`), not as an effect.
+//!   interactive shimmer (`CCObject::AddInteractiveEffect` 0x0069B900 adds it, innate), whose visual each age of its holder
+//!   makes again once the mode is neither (`AgeEffect` 0x007A0B10, core's `age_type_2_visuals`).
 //!
 //! - A clip's events are its sounds alone, and only a mapped creature's: each update of a live animation action sets its
 //!   clips' times, firing the events they passed, and dispatches the sounds among them to the creature (0x007DB400 into

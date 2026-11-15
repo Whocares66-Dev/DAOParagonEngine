@@ -578,7 +578,7 @@ pub(crate) fn update_timer_and_effects(functions: &mut Functions<'_>, area: u32)
 }
 
 /// `EffectsManager::Update`'s walk of one holder's list: the invalid and the started instant ones dropped, the timed ones
-/// whose time is up ended.
+/// whose time is up ended, and each valid type 2 effect's visual stopped or made again ([`apply::age_type_2_visuals`]).
 fn age_listed(functions: &mut Functions<'_>, holder: u32) {
     let now = functions.world.now;
     let Some(o) = functions.world.get_mut(holder) else {
@@ -620,6 +620,7 @@ fn age_listed(functions: &mut Functions<'_>, holder: u32) {
     for id in due {
         functions.remove_effect(holder, id);
     }
+    apply::age_type_2_visuals(functions.world, holder); // AgeEffect's type 2 step, 0x007A0BB1
 }
 
 /// A dying creature's death after its effects' ageing: brought down to health 0 ([`Functions::drop_dying_health`]) where

@@ -1569,7 +1569,9 @@ mod commands_tests {
     }
 
     /// `EffectsManager::ApplyEffectType2` (0x007A01A0, 0x007A01CD): the type 2 effect's visual starts only with the LootShimmer
-    /// option on; engine int 0 is written either way.
+    /// option on; its own int 0 is written the row 0x47B either way (`MOV ECX,ESI` at 0x007A01B3: the effect's arrays, not the
+    /// engine's), whatever the script gave there, and the visual made copies it into engine int 2 (0x007A00EA..0x007A00F5)
+    /// and is handed to the host.
     #[test]
     fn apply_effect_type_2_0x007a01a0_starts_its_visual_only_with_loot_shimmer_on() {
         use crate::Value::{Engine as E, Float, Int, Object};
@@ -1599,11 +1601,16 @@ mod commands_tests {
                 .find(|e| e.kind == 2)
                 .unwrap()
                 .clone();
-            assert_eq!(e.engine.ints.first(), Some(&0x47B));
-            e.engine.ints.get(2).copied().unwrap_or(0)
+            assert_eq!(e.ints.first(), Some(&TYPE_2_ROW));
+            let handed = std::mem::take(&mut w.applied_visuals);
+            (
+                e.engine.ints.get(2).copied().unwrap_or(0),
+                handed == [(c, e.id, TYPE_2_ROW)],
+            )
         };
-        assert_eq!(shown(&mut w, false), 0);
-        assert_eq!(shown(&mut w, true), 77);
+        use crate::effects::apply::TYPE_2_ROW;
+        assert_eq!(shown(&mut w, false), (0, false));
+        assert_eq!(shown(&mut w, true), (TYPE_2_ROW, true));
     }
 
     /// `CSSubActionHandler::RemoveTemporaryTrees` (0x007A2110): a creature owner is done (1, 0x007A21DD) with its tree change; any

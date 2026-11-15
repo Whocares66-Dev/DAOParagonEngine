@@ -663,6 +663,132 @@ fn effect_matcher_vfx_is_0x00742d10_reads_the_engine_int_2_not_the_script_int_0(
     assert_eq!(effect_on(&w, c).iter().map(|e| e.id).collect::<Vec<_>>(), [1]);
 }
 
+/// The ids a holder lists.
+fn listed_ids(w: &World, o: u32) -> Vec<i32> {
+    w.get(o).unwrap().effects.iter().map(|e| e.id).collect()
+}
+
+/// `EffectsManager::AgeEffect` (0x007A0B10): an effect listed invalid (+0x48 == 1, 0x007A0B28) is answered 1 and taken off the
+/// list silently: no REMOVE_EFFECT reaches the holder's script.
+#[test]
+fn age_effect_0x007a0b10_drops_an_invalid_effect_without_its_remove_effect() {
+    let mut w = World::default();
+    let c = creature(&mut w, "keeper");
+    let mut gone = held(TYPE_DAMAGE, DURATION_PERMANENT, 0, c, 1);
+    gone.invalid = true;
+    w.get_mut(c).unwrap().effects = vec![gone, held(TYPE_DAMAGE, DURATION_PERMANENT, 0, c, 2)];
+    let log = expire(&mut w);
+    assert_eq!(listed_ids(&w, c), [2]);
+    assert!(log.is_empty(), "no event: {log:?}");
+}
+
+/// `AgeEffect` (0x007A0B10): an INSTANT effect (+0x28 == 1) is started by its first age (+0x50 set, 0x007A0B71) and so
+/// answered 1 (0x007A0C02..0x007A0C0B): gone after its holder's first age.
+#[test]
+fn age_effect_0x007a0b10_drops_an_instant_effect_at_its_first_age() {
+    let mut w = World::default();
+    let c = creature(&mut w, "");
+    w.get_mut(c).unwrap().effects = vec![held(TYPE_DAMAGE, DURATION_INSTANT, 0, c, 1)];
+    expire(&mut w);
+    assert!(listed_ids(&w, c).is_empty());
+}
+
+/// `AgeEffect` (0x007A0B10) answers 3 (0x007A0C0D) for a valid effect that is not a started instant: a permanent, an innate
+/// and a temporary one whose time is not up all stay listed, valid.
+#[test]
+fn age_effect_0x007a0b10_keeps_a_valid_effect_that_is_not_instant() {
+    let mut w = World::default();
+    let c = creature(&mut w, "");
+    let mut running = held(TYPE_DAMAGE, DURATION_TEMPORARY, 0, c, 3);
+    running.ends = Some(w.now + 10.0);
+    w.get_mut(c).unwrap().effects = vec![
+        held(TYPE_DAMAGE, DURATION_PERMANENT, 0, c, 1),
+        held(TYPE_DAMAGE, DURATION_INNATE, 0, c, 2),
+        running,
+    ];
+    expire(&mut w);
+    assert_eq!(listed_ids(&w, c), [1, 2, 3]);
+    assert!(w.get(c).unwrap().effects.iter().all(|e| !e.invalid));
+}
+
+/// `AgeEffect` (0x007A0B10): a temporary effect whose elapsed time has reached its duration (+0x2C - +0x30 <= 0, `JG` at
+/// 0x007A0BA6) is ended by `EndEffect` (CALL 0x007A0A90 at 0x007A0BAC), its REMOVE_EFFECT raised on the holder; one whose time
+/// is not up stays.
+#[test]
+fn age_effect_0x007a0b10_ends_a_temporary_effect_once_its_time_is_up() {
+    let mut w = World::default();
+    let c = creature(&mut w, "keeper");
+    let mut due = held(TYPE_DAMAGE, DURATION_TEMPORARY, 0, c, 1);
+    due.ends = Some(w.now);
+    let mut running = held(TYPE_DAMAGE, DURATION_TEMPORARY, 0, c, 2);
+    running.ends = Some(w.now + 1.0);
+    w.get_mut(c).unwrap().effects = vec![due, running];
+    let log = expire(&mut w);
+    assert_eq!(listed_ids(&w, c), [2]);
+    assert_eq!(log.first().map(String::as_str), Some(EVENT_REMOVE.to_string().as_str()));
+    assert_eq!(log.get(1).map(String::as_str), Some(TYPE_DAMAGE.to_string().as_str()));
+}
+
+/// A type 2 effect (the loot shimmer) with its visual made: its own int 0 and engine int 2 the row.
+fn shimmer(c: u32, id: i32) -> EffectData {
+    let mut e = held(super::apply::TYPE_2, DURATION_INNATE, 0, c, id);
+    e.ints = vec![super::apply::TYPE_2_ROW];
+    e.engine.ints = vec![0, 0, super::apply::TYPE_2_ROW];
+    e
+}
+
+/// `AgeEffect` (0x007A0B10): a type 2 effect (+0x24 == 2, 0x007A0BB1) has its visual stopped (`RemoveVisualEffect`, CALL
+/// 0x007A0150 at 0x007A0BF1) at each age with the LootShimmer option off (0x007A0BD4), or in game mode 5, a cutscene, or 4, a
+/// conversation (0x007A0BD8, 0x007A0BDD); it stays listed and valid, and the host is handed the stop.
+#[test]
+fn age_effect_0x007a0b10_stops_a_type_2_visual_with_the_option_off_or_in_a_cutscene_or_conversation() {
+    for (shimmer_on, mode) in [
+        (false, crate::GameMode::Explore),
+        (true, crate::GameMode::Cutscene),
+        (true, crate::GameMode::Dialog),
+    ] {
+        let mut w = World::default();
+        let c = creature(&mut w, "");
+        w.interface.loot_shimmer = shimmer_on;
+        w.interface.game_mode = mode;
+        w.get_mut(c).unwrap().effects = vec![shimmer(c, 1)];
+        expire(&mut w);
+        let e = &w.get(c).unwrap().effects[0];
+        assert!(e.visual_stopped && !e.invalid, "option {shimmer_on}, {mode:?}");
+        assert_eq!(w.pictures.stops, [(c, 1, false)], "option {shimmer_on}, {mode:?}");
+        assert!(w.applied_visuals.is_empty());
+    }
+}
+
+/// `AgeEffect` (0x007A0B10): with the LootShimmer option on and the mode neither a cutscene nor a conversation, a type 2
+/// effect whose visual is not made has it made (`ApplyVisualEffect`, CALL 0x007A00A0 at 0x007A0BE6: its int 0 into engine int 2,
+/// the visual handed to the host); one made already is left as it is (the answer 3, 0x007A00B4), so the next age hands
+/// nothing more. A visual of another type stopped stays stopped: the step is type 2's alone.
+#[test]
+fn age_effect_0x007a0b10_makes_a_stopped_type_2_visual_again_and_only_type_2() {
+    use super::apply::TYPE_2_ROW;
+    let mut w = World::default();
+    let c = creature(&mut w, "");
+    w.interface.loot_shimmer = true;
+    w.interface.game_mode = crate::GameMode::Explore;
+    let mut stopped = shimmer(c, 1);
+    stopped.visual_stopped = true;
+    let mut other = held(TYPE_VISUAL_EFFECT, DURATION_PERMANENT, 0, c, 2);
+    other.ints = vec![77];
+    other.engine.ints = vec![0, 0, 77];
+    other.visual_stopped = true;
+    w.get_mut(c).unwrap().effects = vec![stopped, other];
+    expire(&mut w);
+    let effects = &w.get(c).unwrap().effects;
+    assert!(!effects[0].visual_stopped);
+    assert_eq!(effects[0].engine.ints.get(2), Some(&TYPE_2_ROW));
+    assert!(effects[1].visual_stopped, "a type 4 is not touched");
+    assert_eq!(std::mem::take(&mut w.applied_visuals), [(c, 1, TYPE_2_ROW)]);
+    expire(&mut w);
+    assert!(w.applied_visuals.is_empty(), "made already: nothing more");
+    assert!(w.pictures.stops.is_empty());
+}
+
 /// 0x00A64950 walks the list from its first entry to its last, appending each match once, in the list's order.
 #[test]
 fn collect_matching_effects_keeps_the_list_order() {
