@@ -950,6 +950,13 @@ impl Host for Functions<'_> {
                 // (0x00657E40 passes the id to 0x0064ACE0 alone), so an event copied from another keeps its target, as
                 // a trap's ENTER does for the creature that stepped in; delivery fills a target of -1 with the receiver
                 // (0x006985F0, `events::dispatch`).
+                // Left: the game pointer's test (`[g_clientExoApp+0x1AC]`, `JZ` at 0x00657EC1): a script runs inside a
+                // loaded module alone, and the world always holds one. The queue entry's caller, the running script's
+                // object (`[ESI+8]` at 0x00657ED3, 0x00657EF5): the queue keeps none apart from the event's creator
+                // (`World::write_event_queue`). The null event, handed on unchecked (0x00657ECA, 0x00657EEC) and run by
+                // nothing (`CCObject::RunEventScript` 0x00698960 tests its data): the null handle here is also the one
+                // an undefined event variable holds, read as the empty event (`pop_event`). The freed event's
+                // destructor (0x00657F18): its drop here.
                 let object = m.pop_object()?;
                 let e = self.pop_event(m)?;
                 let immediate = m.pop_int()? != 0;
