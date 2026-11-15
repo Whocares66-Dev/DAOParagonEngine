@@ -675,13 +675,20 @@ pub fn ring_facing(o: &crate::world::Object) -> f32 {
     o.orientation.signed_angle_between(Vec3::Y).rem_euclid(360.0)
 }
 
-/// The places each side of the one under a creature of width `space` and ring offset `offset` that
-/// its run takes: the m of the run's 1 + 2m (`0x007CB9E0`). The run is free as a whole in [`claim_in_ring`] (`MeleeRing::RunFree`
-/// `0x007CB010`: places c+k and c-k free for k up to half the run, with the place itself).
-fn run_half(centre: Vec3, radius: f32, space: f32, offset: f32) -> i32 {
-    // The width `MeleeRing::Claim` passes (0x007CC2B0): the ring's radius over the stand radius, times the personal space.
-    let den = (radius - 0.1) + space + offset;
-    let width = radius / den * space;
+/// The stand radius `MeleeRing::Claim` (0x007CC2B0) works from: the ring's stored radius less 0.1 (`FSUB double [0x00AE7D70]`
+/// at 0x007CC2FE, the double [`RADIUS_PAD`] widens to), plus the attacker's personal space, plus its ring offset, summed on the
+/// x87 stack and stored as a float once (0x007CC313).
+fn stand_radius(radius: f32, space: f32, offset: f32) -> f32 {
+    ((f64::from(radius) - f64::from(RADIUS_PAD)) + f64::from(space) + f64::from(offset)) as f32
+}
+
+/// The places each side of the one under a creature of width `space` that its run takes on a ring whose stand radius is
+/// `den` ([`stand_radius`]): the m of the run's 1 + 2m (`0x007CB9E0`). The run is free as a whole in [`claim_in_ring`]
+/// (`MeleeRing::RunFree` `0x007CB010`: places c+k and c-k free for k up to half the run, with the place itself).
+fn run_half(centre: Vec3, radius: f32, space: f32, den: f32) -> i32 {
+    // The width `MeleeRing::Claim` passes (0x007CC317..0x007CC320): the ring's radius over the stored stand radius, times the
+    // personal space, unrounded on the x87 stack and stored as a float.
+    let width = (f64::from(radius) / f64::from(den) * f64::from(space)) as f32;
     // The run is 1 + 2m places (`uVar3 - 1 >> 1` of the claim's marking loop).
     (width_in_places(centre, radius, width) as i32 - RUN_CENTRE) / RUN_PER_COVERED
 }
@@ -813,10 +820,11 @@ fn claim_in_ring(
     let disabled = disabled_places(&g.data, face);
     let centre = g.centre.xy();
     // The stand radius and the run's width in places.
-    let den = (g.radius - 0.1) + ar.space + ar.offset;
-    let m = run_half(g.centre, g.radius, ar.space, ar.offset);
-    let (dx, dy) = (from.x - centre.x, from.y - centre.y);
-    let dist = dx.hypot(dy);
+    let den = stand_radius(g.radius, ar.space, ar.offset);
+    let m = run_half(g.centre, g.radius, ar.space, den);
+    // The attacker at the ring's height (`PointAtRingHeight` 0x007CAF30) less the centre (`SUBPS` 0x007CC346), its squares
+    // summed and stored as a float, the root stored as a float (0x007CC34E..0x007CC388): the distance in plan.
+    let dist = from.xy().distance(centre);
     let c0 = place_of_point(centre, from.xy()) as i32;
     let n_places = PLACES as i32;
     for n in 0..n_places {
@@ -3919,8 +3927,111 @@ mod tests {
     /// (0x007CC3A2) as RunFree's count, halved (0x007CB019).
     fn run_h(space: f32) -> i32 {
         let radius = ring_radius(PLAIN_SPACE);
-        let den = (radius - 0.1) + space;
-        ((width_in_places(Vec3::ZERO, radius, radius / den * space) - 1) >> 1) as i32
+        run_half(Vec3::ZERO, radius, space, stand_radius(radius, space, 0.0))
+    }
+
+    /// `MeleeRing::Claim` 0x007CC2FB..0x007CC313: the stand radius is (radius - 0.1) + space + offset summed on the x87 stack and
+    /// stored as a float once. At 2^24 a float's step is 1 below and 2 above: summed wide, 2^24 - 0.1 + 0.6 + 0.6 is 2^24 + 1.1,
+    /// which rounds to 2^24 + 2; rounded at each sum as floats it would stay 2^24.
+    #[test]
+    fn claim_0x007cc2b0_stand_radius_is_summed_wide_and_rounded_once() {
+        let big = 16_777_216.0_f32;
+        assert_eq!(stand_radius(big, 0.6, 0.6), big + 2.0);
+        assert_eq!(((big - RADIUS_PAD) + 0.6) + 0.6, big, "the float sums lose it");
+        // An everyday ring: radius 1.65 + 0.35 - 0.1 + offset.
+        let r = ring_radius(PLAIN_SPACE);
+        let want = ((f64::from(r) - f64::from(RADIUS_PAD)) + f64::from(PLAIN_SPACE) + 0.25_f64) as f32;
+        assert_eq!(stand_radius(r, PLAIN_SPACE, 0.25), want);
+    }
+
+    /// 0x007CC2E2 `TEST AH, 0x1`: an arc not a number compares unordered, which sets C0 as "below 360" does, so the claim goes
+    /// on and takes a place; a full turn answers false at once.
+    #[test]
+    fn claim_0x007cc2b0_a_ring_whose_arc_is_not_a_number_still_claims() {
+        let ar = arc(0.0, 0.0);
+        let try_claim = |data: RingData| {
+            let g = Geom {
+                centre: Vec3::ZERO,
+                radius: ring_radius(0.5),
+                data,
+            };
+            let mut ring = Ring::default();
+            claim_in_ring(&mut ring, &g, 0.0, 9, Vec3::new(0.0, 5.0, 0.0), &ar, true, &|_| {
+                Some(0.0)
+            })
+        };
+        assert!(try_claim(arc(f32::NAN, 0.0)).is_some());
+        assert!(try_claim(arc(0.0, f32::NAN)).is_some());
+        assert!(try_claim(arc(0.0, FULL_TURN)).is_none());
+    }
+
+    /// 0x007CC3B3..0x007CC3C8, the sign flipped at 0x007CC446: after the place under the attacker come c - 1, c + 1, c - 2, ...
+    /// so with the attacker's own place closed the one below it is taken, not the one above (place 0's below is 39, wrapped).
+    #[test]
+    fn claim_0x007cc2b0_tries_the_place_below_before_the_place_above() {
+        assert_eq!(run_place_from(RUN_TINY_ROW, 4.5, Some(0)), PLACES as u32 - 1);
+        assert_eq!(run_place_from(RUN_TINY_ROW, 13.5, Some(1)), 0);
+        assert_eq!(run_place_from(RUN_TINY_ROW, 184.5, Some(20)), 19);
+    }
+
+    /// 0x007CC439..0x007CC440: a place whose run is free but where `StandPoint` (0x007CBA90) fits no point is passed over and
+    /// the search goes on: with no point fitting over place 0, the attacker under it is given place 39, and claims it.
+    #[test]
+    fn claim_0x007cc2b0_a_place_with_no_fitting_point_is_passed_over() {
+        let mut world = World::default();
+        let target = run_target(&mut world);
+        let a = of_row(&mut world, RUN_TINY_ROW, toward(Vec2::ZERO, 4.5, 5.0).extend(0.0));
+        let tables = ClosedPlace(None);
+        let mut f = Functions::new(&mut world);
+        f.data = Some(&tables);
+        let fits = |p: Vec2| (place_of_point(Vec2::ZERO, p) != 0).then_some(0.0);
+        let got = melee_ring_spot(&mut f, a, target, true, &fits).unwrap();
+        assert_eq!(place_of_point(Vec2::ZERO, got), PLACES as u32 - 1);
+        assert_eq!(held_by(&world, target, a, |r| r.claim), [PLACES - 1]);
+    }
+
+    /// 0x007CC483..0x007CC4D2: a claim writes the attacker over its run c - h..c + h (here 39, 0, 1 about place 0), its margin
+    /// from c - h - 1 down and c + h + 1 up (`MarkClaimMargin` 0x007CB870: 37, 38, 2, 3), and puts it on the claimant list.
+    #[test]
+    fn claim_0x007cc2b0_marks_the_run_the_margin_and_the_claimant() {
+        let mut world = World::default();
+        let target = of_row(&mut world, PLAIN_ROW, Vec3::ZERO);
+        let a = of_row(&mut world, PLAIN_ROW, Vec3::new(0.0, 5.0, 0.0));
+        ask(&mut world, a, target, true).unwrap();
+        assert_eq!(held_by(&world, target, a, |r| r.claim), [0, 1, 39]);
+        assert_eq!(held_by(&world, target, a, |r| r.margin), [2, 3, 37, 38]);
+        let claimants: Vec<u32> = world.melee.holders(target, 0).iter().map(|(h, _)| *h).collect();
+        assert_eq!(claimants, [a]);
+    }
+
+    /// 0x007CC453..0x007CC459: with every place held by another's body no place has a free run, the answer is false and the
+    /// ring is left as it was: no claim, no margin, no claimant.
+    #[test]
+    fn claim_0x007cc2b0_no_free_run_answers_false_and_marks_nothing() {
+        let g = Geom {
+            centre: Vec3::ZERO,
+            radius: ring_radius(0.5),
+            data: arc(0.0, 0.0),
+        };
+        let mut ring = Ring {
+            body: [7; PLACES],
+            body_distance: [1.5; PLACES],
+            ..Ring::default()
+        };
+        let got = claim_in_ring(
+            &mut ring,
+            &g,
+            0.0,
+            9,
+            Vec3::new(0.0, 5.0, 0.0),
+            &arc(0.0, 0.0),
+            true,
+            &|_| Some(0.0),
+        );
+        assert!(got.is_none());
+        assert!(ring.claim.iter().all(|&h| h == OBJECT_INVALID));
+        assert!(ring.margin.iter().all(|&h| h == OBJECT_INVALID));
+        assert!(ring.claimants.is_empty());
     }
 
     /// `MeleeRing::RunFree` 0x007CB010: the count Claim passes is the run's width less one, 2h, and RunFree halves it
