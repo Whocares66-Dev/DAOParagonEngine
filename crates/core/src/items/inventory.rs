@@ -140,7 +140,7 @@ impl Functions<'_> {
                 .map(|(&id, &power)| (data.m2da_int(ITEM_PROPERTIES, "BaseCost", id, "").unwrap_or(0), power))
                 .collect()
         });
-        let ammunition = data.m2da_int(BITM_BASE, "Type", i.base_item, "") == Some(7);
+        let ammunition = data.m2da_int(BITM_BASE, "Type", i.base_item, "") == Some(super::equipment::TYPE_AMMO);
         let runes = i
             .runes
             .iter()
@@ -643,10 +643,14 @@ fn cost_of(base_cost: i32, multiplier: f64, costs: Option<&[(i32, i32)]>, ammuni
         value = value.saturating_add(base.saturating_mul(power));
     }
     if ammunition && value > 0 {
-        value = ((f64::from(value) * 0.33) as i32).max(1);
+        value = ((f64::from(value) * AMMUNITION_COST_SCALE) as i32).max(1);
     }
     value
 }
+
+/// The share of its counted cost an ammunition item (bitm_base `Type` 7) keeps: the double at 0x00B1C4D8, read by the
+/// `FMUL`s at 0x00755609 and 0x00755628 of `CCItem::RecalculateCost` (0x00755430).
+const AMMUNITION_COST_SCALE: f64 = 0.33;
 
 /// The power read for an index past the end of an item's power list: the arrays' default element,
 /// `ECDynArray<Attribute<int>>::s_default` at 0x00C1D204 (read at 0x00755C0B, 0x00755C3F and 0x00755C5F), zero in the image.
@@ -1215,6 +1219,247 @@ mod cost_tests {
         assert_eq!(cost_of(0, 1.0, Some(&[]), true), 0);
         // Lists of different lengths: the cost and the material alone.
         assert_eq!(cost_of(10, 2.0, None, true), 20);
+    }
+}
+
+#[cfg(test)]
+mod recalculate_cost_tests {
+    use super::*;
+    use crate::items::ItemTemplate;
+    use crate::items::equipment::TYPE_AMMO;
+    use std::collections::HashMap;
+
+    /// Fixture: a base item of bitm_base Type 7, ammunition.
+    const ARROWS: i32 = 27;
+    /// Fixture: a base item of a melee weapon's Type.
+    const SWORD: i32 = 2;
+    /// Fixture: a material type.
+    const MATERIAL: i32 = 60;
+    /// Fixture: a property id with a BaseCost.
+    const PROP_A: i32 = 4;
+    /// Fixture: a property id without one.
+    const PROP_B: i32 = 9;
+
+    #[derive(Default)]
+    struct Tables {
+        ints: HashMap<(i32, &'static str, i32), i32>,
+        floats: HashMap<(i32, &'static str, i32), f32>,
+    }
+
+    impl Data for Tables {
+        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+            self.ints
+                .iter()
+                .find(|((t, c, r), _)| *t == table && c.eq_ignore_ascii_case(column) && *r == row)
+                .map(|(_, v)| *v)
+        }
+        fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
+            self.floats
+                .iter()
+                .find(|((t, c, r), _)| *t == table && c.eq_ignore_ascii_case(column) && *r == row)
+                .map(|(_, v)| *v)
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+    }
+
+    impl Tables {
+        /// bitm_base Types for the arrows (ammunition) and the sword (a melee weapon, 2); itemprps BaseCost 20 for
+        /// PROP_A and none for PROP_B.
+        fn new() -> Self {
+            let mut t = Tables::default();
+            t.ints.insert((BITM_BASE, "Type", ARROWS), TYPE_AMMO);
+            t.ints.insert((BITM_BASE, "Type", SWORD), 2);
+            t.ints.insert((ITEM_PROPERTIES, "BaseCost", PROP_A), 20);
+            t
+        }
+    }
+
+    struct Spec<'a> {
+        base: i32,
+        cost: i32,
+        properties: &'a [i32],
+        powers: &'a [i32],
+        runes: &'a [u32],
+    }
+
+    impl Default for Spec<'_> {
+        fn default() -> Self {
+            Spec {
+                base: SWORD,
+                cost: 0,
+                properties: &[],
+                powers: &[],
+                runes: &[],
+            }
+        }
+    }
+
+    fn add_item(w: &mut World, s: &Spec<'_>) -> u32 {
+        let id = w.add(ObjectType::Item, "i", "i", OBJECT_INVALID, Vec3::ZERO);
+        let mut data = ItemData::of(&ItemTemplate::default());
+        data.base_item = s.base;
+        data.base_cost = s.cost;
+        data.material = MATERIAL;
+        data.props.properties = s.properties.to_vec();
+        data.props.powers = s.powers.to_vec();
+        data.runes = s.runes.to_vec();
+        w.get_mut(id).unwrap().item = Some(data);
+        id
+    }
+
+    /// The item's Cost after `recalculate_cost`.
+    fn cost(w: &mut World, data: &Tables, item: u32) -> i32 {
+        let mut f = Functions::new(w);
+        f.data = Some(data);
+        f.recalculate_cost(item);
+        f.item(item).unwrap().value
+    }
+
+    fn cost_of_spec(data: &Tables, s: &Spec<'_>) -> i32 {
+        let mut w = World::default();
+        let item = add_item(&mut w, s);
+        cost(&mut w, data, item)
+    }
+
+    /// The base cost times the materialrules CostMultiplier of the row materialtypes' Material names, truncated
+    /// (0x007554AC-0x007554D1).
+    #[test]
+    fn a_cost_is_the_base_cost_times_the_materials_multiplier_truncated() {
+        let mut data = Tables::new();
+        data.ints.insert((MATERIAL_TYPES, "Material", MATERIAL), 5);
+        data.floats.insert((MATERIAL_RULES, "CostMultiplier", 5), 2.5);
+        data.floats.insert((MATERIAL_RULES, "CostMultiplier", 1), 7.0);
+        let s = Spec {
+            cost: 101,
+            ..Spec::default()
+        };
+        assert_eq!(cost_of_spec(&data, &s), 252);
+    }
+
+    /// No Material for the material: materialrules row 1 (0x00755443); no CostMultiplier: 1.0 (0x00755433).
+    #[test]
+    fn a_missing_material_reads_row_1_and_a_missing_multiplier_reads_1() {
+        let mut data = Tables::new();
+        data.floats.insert((MATERIAL_RULES, "CostMultiplier", 1), 3.0);
+        let s = Spec {
+            cost: 10,
+            ..Spec::default()
+        };
+        assert_eq!(cost_of_spec(&data, &s), 30);
+        let data = Tables::new();
+        assert_eq!(cost_of_spec(&data, &s), 10);
+    }
+
+    /// With as many powers as properties, each property's itemprps BaseCost times its power is added; one with no
+    /// BaseCost adds nothing (0x0075552C-0x007555D5).
+    #[test]
+    fn each_propertys_base_cost_times_its_power_is_added() {
+        let data = Tables::new();
+        let s = Spec {
+            cost: 10,
+            properties: &[PROP_A, PROP_B, PROP_A],
+            powers: &[3, 5, 2],
+            ..Spec::default()
+        };
+        assert_eq!(cost_of_spec(&data, &s), 10 + 20 * 3 + 20 * 2);
+    }
+
+    /// Lists of different lengths: no property is counted and ammunition is not cut (0x00755526 to 0x00755644).
+    #[test]
+    fn lists_of_different_lengths_skip_the_properties_and_the_ammunition_cut() {
+        let data = Tables::new();
+        let s = Spec {
+            base: ARROWS,
+            cost: 100,
+            properties: &[PROP_A],
+            powers: &[],
+            ..Spec::default()
+        };
+        assert_eq!(cost_of_spec(&data, &s), 100);
+    }
+
+    /// Ammunition with a positive sum keeps 0.33 of it, truncated, at least 1 (0x007555E3-0x00755642).
+    #[test]
+    fn ammunition_keeps_a_third_of_a_positive_sum_at_least_1() {
+        let data = Tables::new();
+        let arrows = |cost, properties: &'static [i32], powers: &'static [i32]| Spec {
+            base: ARROWS,
+            cost,
+            properties,
+            powers,
+            ..Spec::default()
+        };
+        assert_eq!(cost_of_spec(&data, &arrows(100, &[], &[])), 33);
+        assert_eq!(cost_of_spec(&data, &arrows(80, &[PROP_A], &[1])), 33);
+        assert_eq!(cost_of_spec(&data, &arrows(2, &[], &[])), 1);
+    }
+
+    /// An ammunition sum of 0 or less is kept as it is (`JLE` at 0x007555F8).
+    #[test]
+    fn ammunition_with_no_positive_sum_is_not_cut() {
+        let data = Tables::new();
+        for cost in [0, -9] {
+            let s = Spec {
+                base: ARROWS,
+                cost,
+                ..Spec::default()
+            };
+            assert_eq!(cost_of_spec(&data, &s), cost);
+        }
+    }
+
+    /// An item not of Type 7 keeps its whole sum (`JNZ` at 0x007555ED).
+    #[test]
+    fn an_item_not_ammunition_is_not_cut() {
+        let data = Tables::new();
+        let s = Spec {
+            cost: 100,
+            ..Spec::default()
+        };
+        assert_eq!(cost_of_spec(&data, &s), 100);
+    }
+
+    /// Each rune in a slot adds its own Cost; an empty slot (-1) and a rune that no longer exists add nothing
+    /// (0x0075568F, 0x007556A2).
+    #[test]
+    fn each_existing_runes_cost_is_added() {
+        let data = Tables::new();
+        let mut w = World::default();
+        let rune = add_item(&mut w, &Spec::default());
+        w.get_mut(rune).unwrap().item.as_mut().unwrap().value = 7;
+        let gone = add_item(&mut w, &Spec::default());
+        w.get_mut(gone).unwrap().item.as_mut().unwrap().value = 1000;
+        w.destroy(gone);
+        let item = add_item(
+            &mut w,
+            &Spec {
+                cost: 10,
+                runes: &[OBJECT_INVALID, rune, gone],
+                ..Spec::default()
+            },
+        );
+        assert_eq!(cost(&mut w, &data, item), 17);
+    }
+
+    /// The runes are added after the ammunition cut, so they are not cut (0x00755644 after 0x00755642).
+    #[test]
+    fn a_runes_cost_is_added_after_the_ammunition_cut() {
+        let data = Tables::new();
+        let mut w = World::default();
+        let rune = add_item(&mut w, &Spec::default());
+        w.get_mut(rune).unwrap().item.as_mut().unwrap().value = 50;
+        let item = add_item(
+            &mut w,
+            &Spec {
+                base: ARROWS,
+                cost: 100,
+                runes: &[rune],
+                ..Spec::default()
+            },
+        );
+        assert_eq!(cost(&mut w, &data, item), 33 + 50);
     }
 }
 

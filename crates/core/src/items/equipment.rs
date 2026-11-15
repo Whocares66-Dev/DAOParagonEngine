@@ -33,7 +33,7 @@ use crate::world::properties::MODIFIER;
 const TYPE_MELEE: i32 = 2;
 const TYPE_SHIELD: i32 = 3;
 const TYPE_STAFF: i32 = 5;
-const TYPE_AMMO: i32 = 7;
+pub(crate) const TYPE_AMMO: i32 = 7;
 
 /// script.ldf's `EVENT_TYPE_TRAINING_UNEQUIP` (0x42E) and `EVENT_TYPE_TRAINING_EQUIP` (0x42F): the training events
 /// `CCCreature::Unequip` (0x006B788D) and `CCCreature::Equip` (0x006BCBA4) send with the slot.
