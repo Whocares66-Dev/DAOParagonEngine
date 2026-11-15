@@ -2138,6 +2138,61 @@ mod tests {
         assert_eq!((arrow.rotation(), arrow.heading()), (None, Vec3::ZERO));
     }
 
+    /// `GetLaunchRotation` (0x007E7F20): the yaw is `ToAngle` of the unit way to the aim (0x007E7FA4), so the launch faces it
+    /// across the ground.
+    #[test]
+    fn get_launch_rotation_0x007e7f20_yaws_toward_the_aim() {
+        for flight in [ARROW, trap()] {
+            let aim = Vec3::new(-6.0, 8.0, 0.0);
+            let arrow = launched(Vec3::ZERO, &flight, aim);
+            let got = arrow.heading().to_angle();
+            assert!((got - aim.to_angle()).abs() < 1e-3, "{got} {}", aim.to_angle());
+        }
+    }
+
+    /// A row without `Simulation` (+0x3A clear, 0x007E7F73) is pitched by the way's `Elevation` (0x007E7F7A): it leaves along
+    /// the way to the aim, climbing with it.
+    #[test]
+    fn get_launch_rotation_0x007e7f20_a_straight_row_pitches_by_the_ways_elevation() {
+        let arrow = launched(Vec3::ZERO, &ARROW, Vec3::new(3.0, 0.0, 4.0));
+        assert_near(arrow.heading(), Vec3::new(0.6, 0.0, 0.8), 2.0);
+    }
+
+    /// A `Simulation` row is pitched by `ComputeLaunchAngle` (0x007E7F86): a level aim is launched up its arc, the low one,
+    /// or the high one with the wide flag.
+    #[test]
+    fn get_launch_rotation_0x007e7f20_a_simulation_row_pitches_by_its_arc() {
+        let aim = Vec3::new(30.0, 0.0, 0.0);
+        for wide in [false, true] {
+            let mut arrow = Flying::new(Vec3::ZERO).with_wide_angle(wide);
+            arrow.update(&trap(), 0.1, aim, 0.0, 1, 2, &mut || 0, &mut |_, _, _| panic!("swept"));
+            let want = launch_angle(30.0, 2.0, 30.0, 0.0, wide).unwrap();
+            let got = arrow.heading().elevation();
+            assert!(want > 1.0 && (got - want).abs() < 1e-2, "{wide}: {got} {want}");
+        }
+    }
+
+    /// No roll (the 0 at 0x007E7F92): the launch turn's X axis is level, for a climbing arc too.
+    #[test]
+    fn get_launch_rotation_0x007e7f20_has_no_roll() {
+        for flight in [ARROW, trap()] {
+            let arrow = launched(Vec3::ZERO, &flight, Vec3::new(10.0, 10.0, 2.0));
+            let turn = arrow.rotation().expect("launched");
+            assert!(turn.x_axis().z.abs() < LAUNCH_SLACK, "{:?}", turn.x_axis());
+        }
+    }
+
+    /// Straight above, the yaw is 0 and the launch goes up; on the projectile itself, `Normalized`'s (1, 0, 0) (0x007E7F56):
+    /// level along +x.
+    #[test]
+    fn get_launch_rotation_0x007e7f20_above_is_up_and_on_itself_is_along_x() {
+        let up = launched(Vec3::ZERO, &ARROW, Vec3::new(0.0, 0.0, 5.0));
+        assert_near(up.heading(), Vec3::Z, 2.0);
+        let at = Vec3::new(1.0, 2.0, 3.0);
+        let still = launched(at, &ARROW, at);
+        assert_near(still.heading(), Vec3::new(1.0, 0.0, 0.0), 2.0);
+    }
+
     #[test]
     fn an_arrow_is_blocked_by_a_wall_but_a_miss_stays() {
         let mut arrow = launched(Vec3::ZERO, &ARROW, Vec3::new(10.0, 0.0, 0.0));
