@@ -211,6 +211,64 @@ mod tests {
         assert!(!casts_into_sun_maps(CasterSource::Model, false));
     }
 
+    /// 0x00452ABD: the way is made unit before anything else, so its length does not matter.
+    #[test]
+    fn the_way_is_made_unit_first() {
+        let going = Vec3::new(0.1, 0.2, 1.0);
+        let [_, _, toward] = set_light_direction(going);
+        assert!((-toward - going.normalized()).length() < 1e-6, "{toward:?}");
+        let [b, a, t] = set_light_direction(going * 7.0);
+        let [b1, a1, t1] = set_light_direction(going);
+        assert!((b - b1).length() < 1e-6 && (a - a1).length() < 1e-6 && (t - t1).length() < 1e-6);
+    }
+
+    /// 0x00452AF0: a way whose arc cosine of z is within [`STEEPEST`] is kept as it is, made unit only.
+    #[test]
+    fn a_way_within_the_limit_is_kept() {
+        let going = Vec3::new(0.2, -0.3, 1.0).normalized();
+        assert!(going.z.acos() < STEEPEST);
+        let [_, _, toward] = set_light_direction(going);
+        assert!((-toward - going).length() < 1e-6, "{toward:?}");
+        // Just inside the limit on the other side of x.
+        let just = Vec3::new((STEEPEST - 0.01).sin(), 0.0, (STEEPEST - 0.01).cos());
+        let [_, _, toward] = set_light_direction(just);
+        assert!((-toward - just.normalized()).length() < 1e-6, "{toward:?}");
+    }
+
+    /// 0x00452B58 to 0x00452B86: the second row is (1, 0, 0) x d made unit, (0, -d.z, d.y) normalised.
+    #[test]
+    fn the_second_row_is_x_cross_the_way() {
+        let [_, a, toward] = set_light_direction(Vec3::new(0.3, -0.2, 0.9));
+        let d = -toward;
+        let expected = Vec3::new(0.0, -d.z, d.y).normalized();
+        assert!((a - expected).length() < 1e-6, "{a:?} against {expected:?}");
+    }
+
+    /// 0x00452B8B to 0x00452BE0: the first row is d x the second, made unit.
+    #[test]
+    fn the_first_row_is_the_way_cross_the_second() {
+        let [b, a, toward] = set_light_direction(Vec3::new(-0.4, 0.5, -0.7));
+        let d = -toward;
+        let expected = d.cross(a).normalized();
+        assert!((b - expected).length() < 1e-6, "{b:?} against {expected:?}");
+    }
+
+    /// 0x00452BED to 0x00452C50: the rows are b, a and -d, each unit and each at right angles to the others.
+    #[test]
+    fn the_rows_are_orthonormal() {
+        for going in [
+            Vec3::new(0.3, -0.2, -0.9),
+            Vec3::new(0.1, 0.1, 1.0),
+            Vec3::new(-2.0, 3.0, -1.0),
+        ] {
+            let [b, a, toward] = set_light_direction(going);
+            for r in [b, a, toward] {
+                assert!((r.length() - 1.0).abs() < 1e-5, "{r:?}");
+            }
+            assert!(b.dot(a).abs() < 1e-5 && b.dot(toward).abs() < 1e-5 && a.dot(toward).abs() < 1e-5);
+        }
+    }
+
     #[test]
     fn a_low_sun_is_held_steeper() {
         // A sun 10 degrees above the horizon, going east: held to z = -cos 0.6 before normalising.
