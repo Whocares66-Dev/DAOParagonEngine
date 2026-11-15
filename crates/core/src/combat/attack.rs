@@ -6294,9 +6294,7 @@ mod tests {
 mod combat_tests {
     use super::{Hand, LEFT_SWING, Swing, attack_impact, impact_hand, swing_is_main_hand};
     use crate::math::Vec3;
-    use crate::script_commands::{
-        ADD_TACTIC_PRESET_ID, ENGINE_APPLY_EFFECT_ON_OBJECT, GET_CREATURE_PROPERTY, SET_TACTIC_PRESET_ID,
-    };
+    use crate::script_commands::{ADD_TACTIC_PRESET_ID, ENGINE_APPLY_EFFECT_ON_OBJECT, SET_TACTIC_PRESET_ID};
     use crate::test_support::{call, creature, set_health, world};
     use crate::{
         APPEARANCE_RADIUS, CommandData, Data, FAILED, Functions, ItemData, ItemTemplate, OBJECT_INVALID, ObjectType,
@@ -7056,31 +7054,6 @@ mod combat_tests {
         /// Fixture: an id no object has.
         const NO_CREATURE: u32 = 9999;
         assert!(melee_ring_spot(&mut Functions::new(&mut w), NO_CREATURE, target, true, &|_| Some(0.0)).is_none());
-    }
-
-    /// `ForScript_GetCreatureProperty` (0x0066CF60 under script command 738): the answer starts at -1.0 and is written only for a
-    /// creature (0x0066CFC3) and a kind of 1 to 4 (0x0066CFE9). A placeable, no object, or another kind answers -1.0.
-    #[test]
-    fn get_creature_property_0x0066cf60_answers_minus_one_unless_a_creature_and_a_kind_of_1_to_4() {
-        use crate::Value::{Float, Int, Object};
-        let (mut w, area) = world();
-        let hero = w.hero();
-        let c = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
-        set_health(&mut w, c, 25.0);
-        let placeable = w.add(crate::ObjectType::Placeable, "p", "p", area, Vec3::new(2.0, 0.0, 0.0));
-        let ask = |w: &mut World, o: u32, kind: i32| {
-            call(
-                w,
-                hero,
-                GET_CREATURE_PROPERTY,
-                &[Object(o), Int(crate::HEALTH), Int(kind)],
-            )
-        };
-        assert_eq!(ask(&mut w, c, 3), [Float(25.0)], "CURRENT of a creature");
-        assert_eq!(ask(&mut w, placeable, 3), [Float(-1.0)]);
-        assert_eq!(ask(&mut w, crate::OBJECT_INVALID, 3), [Float(-1.0)]);
-        assert_eq!(ask(&mut w, c, 0), [Float(-1.0)]);
-        assert_eq!(ask(&mut w, c, 5), [Float(-1.0)]);
     }
 
     /// `ForScript_ApplyEffectOnObject` (0x0065CA20): only an object whose type byte is 6 (a creature), 10 (a placeable), 12 (an area of

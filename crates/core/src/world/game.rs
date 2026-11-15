@@ -802,6 +802,96 @@ pub(crate) fn arity(command: u16) -> Option<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::{call, creature, set_health, world};
+    use crate::world::World;
+    use crate::world::properties::{BASE, CURRENT, MODIFIER, PARTY_FIRST, TOTAL};
+
+    /// A creature with property 1 (an attribute) at base 10 and modifier 3, and its health's current at 25.
+    fn creature_with_properties() -> (World, u32, u32) {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
+        let o = w.get_mut(c).unwrap();
+        o.properties.insert((1, BASE), 10.0);
+        o.properties.insert((1, MODIFIER), 3.0);
+        set_health(&mut w, c, 25.0);
+        (w, area, c)
+    }
+
+    fn get_property(w: &mut World, o: u32, property: i32, kind: i32) -> Vec<Value> {
+        let hero = w.hero();
+        call(
+            w,
+            hero,
+            GET_CREATURE_PROPERTY,
+            &[Value::Object(o), Value::Int(property), Value::Int(kind)],
+        )
+    }
+
+    /// `ScriptBackend::GetCreatureProperty` (0x0066CF60): the object is popped first (0x0066CF6E), then the property
+    /// (0x0066CF8C), then the value kind (0x0066CFA8): property 1's base, not property 2's total.
+    #[test]
+    fn get_creature_property_0x0066cf60_pops_the_object_then_the_property_then_the_kind() {
+        let (mut w, _, c) = creature_with_properties();
+        assert_eq!(get_property(&mut w, c, 1, BASE), [Value::Float(10.0)]);
+    }
+
+    /// 0x0066CF60: kind 1 answers `CreatureProperties::GetTotal` (0x006435C0, the case at 0x0066CFF6): base and modifier.
+    #[test]
+    fn get_creature_property_0x0066cf60_kind_1_answers_the_total() {
+        let (mut w, _, c) = creature_with_properties();
+        assert_eq!(get_property(&mut w, c, 1, TOTAL), [Value::Float(13.0)]);
+    }
+
+    /// 0x0066CF60: kind 2 answers `CreatureProperties::GetBase` (0x006436B0, the case at 0x0066D01C).
+    #[test]
+    fn get_creature_property_0x0066cf60_kind_2_answers_the_base() {
+        let (mut w, _, c) = creature_with_properties();
+        assert_eq!(get_property(&mut w, c, 1, BASE), [Value::Float(10.0)]);
+    }
+
+    /// 0x0066CF60: kind 3 answers `CreatureProperties::GetCurrent` (0x006437A0, the case at 0x0066D042).
+    #[test]
+    fn get_creature_property_0x0066cf60_kind_3_answers_the_current() {
+        let (mut w, _, c) = creature_with_properties();
+        assert_eq!(get_property(&mut w, c, crate::HEALTH, CURRENT), [Value::Float(25.0)]);
+    }
+
+    /// 0x0066CF60: kind 4 answers `CreatureProperties::GetModifier` (0x00643890, the case at 0x0066D068).
+    #[test]
+    fn get_creature_property_0x0066cf60_kind_4_answers_the_modifier() {
+        let (mut w, _, c) = creature_with_properties();
+        assert_eq!(get_property(&mut w, c, 1, MODIFIER), [Value::Float(3.0)]);
+    }
+
+    /// 0x0066CF60: the getters' party split (an id of 2000 and up, GetTotal's `CMP EDI,0x7d0` at 0x00643606) reads the one
+    /// party-wide set, whichever creature is asked.
+    #[test]
+    fn get_creature_property_0x0066cf60_reads_a_party_id_from_the_party_set() {
+        let (mut w, _, c) = creature_with_properties();
+        w.party_properties.insert((PARTY_FIRST, BASE), 5.0);
+        assert_eq!(get_property(&mut w, c, PARTY_FIRST, TOTAL), [Value::Float(5.0)]);
+    }
+
+    /// 0x0066CF60: anything `GetCreatureById` (0x005D58C0) finds no creature for, a placeable or no object, skips every
+    /// write (the `JZ` at 0x0066CFC3), and the answer stays -1.0.
+    #[test]
+    fn get_creature_property_0x0066cf60_answers_minus_one_for_anything_not_a_creature() {
+        let (mut w, area, _) = creature_with_properties();
+        let placeable = w.add(ObjectType::Placeable, "p", "p", area, Vec3::new(2.0, 0.0, 0.0));
+        w.get_mut(placeable).unwrap().properties.insert((1, BASE), 10.0);
+        assert_eq!(get_property(&mut w, placeable, 1, BASE), [Value::Float(-1.0)]);
+        assert_eq!(get_property(&mut w, OBJECT_INVALID, 1, BASE), [Value::Float(-1.0)]);
+    }
+
+    /// 0x0066CF60: a kind outside 1 to 4 falls past the jump table's bound (`ADD EAX,-1; CMP EAX,3; JA` at 0x0066CFE3 to
+    /// 0x0066CFE9), and the answer stays -1.0.
+    #[test]
+    fn get_creature_property_0x0066cf60_answers_minus_one_for_a_kind_outside_1_to_4() {
+        let (mut w, _, c) = creature_with_properties();
+        for kind in [0, 5, -1] {
+            assert_eq!(get_property(&mut w, c, 1, kind), [Value::Float(-1.0)], "kind {kind}");
+        }
+    }
 
     /// A host whose placeable type 7's model lists two use-point nodes, `UserPoint01` then `UserPoint02`; no other type has any.
     struct TwoUsePoints;
