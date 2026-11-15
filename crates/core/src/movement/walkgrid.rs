@@ -2545,7 +2545,6 @@ struct Driver {
     at: (i32, i32),
     index: usize,
     failed: u32,
-    first_leg: bool,
 }
 
 impl Driver {
@@ -2564,7 +2563,6 @@ impl Driver {
             at: start,
             index: 0,
             failed: 0,
-            first_leg: true,
         }
     }
 
@@ -2730,10 +2728,10 @@ impl Driver {
         if reached && self.index + 1 < n && !far {
             cut = grid.corner_cut(&path, grid.node_cell(self.nodes[self.index + 1]));
         }
+        // The first leg is the one that finds the path with no point (`Path::GetPointCount` 0, 0x00A4D75B to 0x00A4D762).
+        let was_first = self.smoother.points.is_empty();
         // The cells AppendCellPath appends, each at `CellPosition` (0x00A49B70).
-        let appended = append_cell_path(&path, cut, self.first_leg);
-        let was_first = self.first_leg;
-        self.first_leg = false;
+        let appended = append_cell_path(&path, cut, was_first);
         // P+0x28: the cell the commit stops at (0x00A4D758). With no route nodes the next leg starts from the walk's own
         // start again (0x00A4D2E0 reads P+0x50), not from where the failed one stopped.
         let stopped = path[path.len() - 1 - cut];
@@ -10392,5 +10390,92 @@ pub(crate) mod tests {
         );
         assert_eq!(run(Some(0.5)), None, "out at the first look");
         assert_eq!(run(Some(f32::NAN)), whole, "a NaN limit never stops it");
+    }
+
+    /// Fixture: a mover wide on the test grids' 0.5 m cell (0.6 x 1.0 over 0.5), the path's +0x8D.
+    fn wide_mover() -> Mover {
+        Mover {
+            size: 1.0,
+            ..Mover::default()
+        }
+    }
+
+    /// Fixture: the crowding counter (bits 6 and 7) set on every cell of a column, which a wide mover's fine search
+    /// will not step onto while its filter is on.
+    fn crowd_column(g: &mut WalkGrid, column: i32) {
+        for r in 0..g.rows {
+            let i = g.index(r, column).expect("on the grid");
+            g.bytes[i] |= 0x40;
+        }
+    }
+
+    /// The first leg of a wide mover is searched with the wide filter on (env+4, 0x00A4D40C) and falls short at a
+    /// crowded column; the leg after a failed one has the penalties off instead (env+8, 0x00A4D3F9), the filter with
+    /// them, and goes through. With no route nodes that second leg starts from the walk's start again (0x00A4D2E0), so
+    /// the start's cell is walked twice. A narrow mover's first leg reaches.
+    #[test]
+    fn run_leg_0x00a4d1f0_the_leg_after_a_failed_one_is_searched_with_the_penalties_off_from_the_start_again() {
+        let mut flat = make(vec![0u8; 625], 25);
+        crowd_column(&mut flat, 12);
+        let found = flat.search_route((2, 1), (2, 23), wide_mover()).expect("a search");
+        assert!(found.complete && found.barred.is_none(), "{:?}", found.cells);
+        assert_eq!(found.cells.last(), Some(&(2, 23)));
+        assert_eq!(
+            found.cells.iter().filter(|&&c| c == (2, 1)).count(),
+            2,
+            "{:?}",
+            found.cells
+        );
+        let narrow = flat.search_route((2, 1), (2, 23), Mover::default()).expect("a search");
+        assert!(narrow.complete);
+        assert_eq!(narrow.cells.iter().filter(|&&c| c == (2, 1)).count(), 1);
+    }
+
+    /// A leg that reaches its end zeroes the failure count (0x00A4D857). A wide mover's legs fall short at the crowded
+    /// columns 6 and 16, each followed by a leg with the penalties off that reaches; the two failures are not in a row,
+    /// so the search does not give up and the last leg ends it at the goal.
+    #[test]
+    fn run_leg_0x00a4d1f0_a_leg_that_reaches_its_end_resets_the_failure_count() {
+        let mut g = row_of_blocks();
+        crowd_column(&mut g, 6);
+        crowd_column(&mut g, 16);
+        let found = g.search_route((2, 1), (2, 23), wide_mover()).expect("a search");
+        assert!(found.complete && found.barred.is_none(), "{:?}", found.cells);
+        assert_eq!(found.cells.last(), Some(&(2, 23)));
+    }
+
+    /// The points as the legs add them, unsmoothed: the exact start (0x00A4D764), then the first leg's cells without the
+    /// start's own (AppendCellPath with 1, 0x00A4D789), each later leg's from its start cell on (0x00A4D7DB), every
+    /// cell at its CellPosition, one king's step from the last; the goal's cell is never among them, and the exact goal
+    /// ends the path (0x00A4D86C).
+    #[test]
+    fn run_leg_0x00a4d1f0_the_legs_points_are_the_exact_start_then_each_cells_position_without_the_ends_cells() {
+        let mut g = row_of_blocks();
+        for r in 0..25 {
+            g.set_kind(r, 8, KIND_WALL);
+        }
+        g.set_kind(20, 8, 1);
+        let (a, b) = (
+            g.centre(2, 1).xy() + Vec2::new(0.1, 0.05),
+            g.centre(2, 23).xy() - Vec2::new(0.05, 0.1),
+        );
+        let route = g
+            .find_route_with(a, b, Mover::default(), false, None, &mut Randoms::default())
+            .expect("a route");
+        let points: Vec<Vec2> = route.points.iter().map(|p| p.xy()).collect();
+        assert!(route.barred.is_none() && points.len() > 2, "{points:?}");
+        assert_eq!(points.first(), Some(&a));
+        assert_eq!(points.last(), Some(&b));
+        let cells: Vec<(i32, i32)> = points[1..points.len() - 1].iter().map(|&p| g.cell_of(p)).collect();
+        for (&p, &(r, c)) in points[1..].iter().zip(&cells) {
+            assert_eq!(p, g.cell_position(r, c).xy());
+        }
+        assert!(!cells.contains(&(2, 1)) && !cells.contains(&(2, 23)), "{cells:?}");
+        let mut chain = vec![(2, 1)];
+        chain.extend(&cells);
+        chain.push((2, 23));
+        for w in chain.windows(2) {
+            assert!(adjacent(w[0], w[1]), "{chain:?}");
+        }
     }
 }
