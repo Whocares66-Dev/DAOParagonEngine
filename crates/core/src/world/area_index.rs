@@ -629,6 +629,64 @@ mod tests {
         );
     }
 
+    /// A pool's range read back through `IdPool::Load` (0x004D5CD0), which keeps a cursor only from the base up to below the
+    /// limit: whether each of `lowest`, `lowest - 1`, `highest` and `highest + 1` is kept.
+    fn range_kept(pool: u32, lowest: u32, highest: u32) -> [bool; 4] {
+        [lowest, lowest - 1, highest, highest + 1].map(|cursor| {
+            let mut ids = WorldIds::default();
+            ids.load(pool, cursor);
+            ids.cursors()[pool as usize] == cursor
+        })
+    }
+
+    /// 0x004D59B1: the first pool runs from 1 to 0x3FFFFFFF, so a fresh world's first id is 1, and an id asked for in that
+    /// range is the first pool's.
+    #[test]
+    fn create_id_pools_0x004d59a0_first_pool_is_1_to_0x3fffffff() {
+        assert_eq!(range_kept(0, 1, 0x3FFF_FFFE), [true, false, true, false]);
+        let mut ids = WorldIds::default();
+        assert_eq!(ids.take(None, |_| false), Some(1));
+        assert_eq!(ids.pool_of(1), 0);
+        assert_eq!(ids.pool_of(0x3FFF_FFFF), 0);
+        assert_eq!(ids.pool_of(0x4000_0000), 1);
+    }
+
+    /// 0x004D59D4: the second pool runs from 0x40000000 to 0x7FFFFFFF.
+    #[test]
+    fn create_id_pools_0x004d59a0_second_pool_is_0x40000000_to_0x7fffffff() {
+        assert_eq!(range_kept(1, 0x4000_0000, 0x7FFF_FFFE), [true, false, true, false]);
+        let mut ids = WorldIds::default();
+        assert_eq!(ids.take(Some(0x4000_0000), |_| false), Some(0x4000_0000));
+        assert_eq!(
+            ids.cursors(),
+            [0, 0x4000_0000, 0x7FFF_FFFF],
+            "the id asked for moved the second pool's cursor"
+        );
+    }
+
+    /// 0x004D59FA: the third pool runs from 0x80000000 to 0xFFFFFFFE (the -2 pushed), never reaching OBJECT_INVALID's 0xFFFFFFFF.
+    #[test]
+    fn create_id_pools_0x004d59a0_third_pool_is_0x80000000_to_0xfffffffe() {
+        assert_eq!(range_kept(2, 0x8000_0000, 0xFFFF_FFFD), [true, false, true, false]);
+        let ids = WorldIds::default();
+        assert_eq!(ids.pool_of(0x8000_0000), 2);
+        assert_eq!(ids.pool_of(0xFFFF_FFFE), 2);
+        assert_ne!(ids.pool_of(crate::vm::value::OBJECT_INVALID), 2);
+    }
+
+    /// `IdPool::IdPool` (0x004D5920): each pool starts unwrapped with its cursor one below its base, so the first id it hands
+    /// out is its base.
+    #[test]
+    fn create_id_pools_0x004d59a0_each_pool_starts_one_below_its_base() {
+        let ids = WorldIds::default();
+        assert_eq!(ids.cursors(), [0, 0x3FFF_FFFF, 0x7FFF_FFFF]);
+        let mut pool = IdPool::new(0x4000_0000, 0x7FFF_FFFF);
+        assert!(!pool.wrapped);
+        assert_eq!(pool.take_next(|_| false), Some(0x4000_0000));
+        let mut pool = IdPool::new(0x8000_0000, 0xFFFF_FFFE);
+        assert_eq!(pool.take_next(|_| false), Some(0x8000_0000));
+    }
+
     /// `GetNearestObjectsToLocation` (0x00684DD0): the walk's offsets go 1, -1, -2, 2, 3 ... from the index where X falls (that
     /// index itself never visited); the object that trips a side's stop rule is still inserted, and the side's end then skips the
     /// offset the other side was owed (0x006850A0-0x006850CA), so more than `count` come back.
