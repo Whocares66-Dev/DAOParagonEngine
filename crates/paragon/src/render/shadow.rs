@@ -285,7 +285,8 @@ fn classify(
 pub struct Reach(pub ShadowReach);
 
 /// One `ShadowMaps::Update` (0x00453900) of the far reach: `UpdateSplits` (0x00453740) gives the far map its far from the far
-/// reach squared, then `ResetMatrices` (0x00452CB0) lets a cut's range override it. A level changed while the game runs stores its
+/// reach squared, then `ResetMatrices` (0x00452CB0) lets a cut's range override it. With the maps off only the first frame
+/// runs `ResetMatrices` (core's `ShadowReach::update_frame`). A level changed while the game runs stores its
 /// far first (`SetDetailLevel` 0x004556E0). The far is held to the camera's far in `fit`, where the maps are set to the figures.
 /// Both reaches move out by the camera's float +0x138 ([`SplitBlend`], which `CClientExoApp::FrameUpdate` 0x005D7560 has set
 /// for the frame before the scene is drawn) where it is above 0.4 (0x00453778 on: core's `update_splits_widened`).
@@ -302,7 +303,11 @@ fn far_reach(
         reach.0.set_detail_far(reaches.1);
     }
     let (level_near, _) = reaches;
-    let (near, far) = paragon_core::shadow_maps::update_splits_widened(level_near, reach.0.update(level_near), blend.0);
+    // `Update` (0x00453900): the maps off run no splits (core's `update_frame`).
+    let Some(far) = reach.0.update_frame(level_near, quality.0.enabled()) else {
+        return;
+    };
+    let (near, far) = paragon_core::shadow_maps::update_splits_widened(level_near, far, blend.0);
     for (sun, mut cascades) in &mut suns {
         if sun.shadow_maps_enabled && level_near > 0.0 && cascades.bounds[..] != [near, far] {
             cascades.bounds = vec![near, far];

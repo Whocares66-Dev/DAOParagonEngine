@@ -142,6 +142,10 @@ pub const FAR_REACH_SQUARED_CREATED: f32 = CREATED_REACHES.1 * CREATED_REACHES.1
 pub struct ShadowReach {
     range_override_squared: f32,
     far_reach_squared: f32,
+    /// Bit 4 of `s_flags` (0x00C1E7E4): the maps were updated for a frame since they were last off. `Create` (0x00455580) sets it
+    /// as it makes the maps (`OR 5` at 0x00455655), `Update` (0x00453900) on each frame it runs (0x00453945) and clears it at
+    /// the first frame the maps are off (0x00453A99).
+    drawn: bool,
 }
 
 impl Default for ShadowReach {
@@ -149,6 +153,7 @@ impl Default for ShadowReach {
         Self {
             range_override_squared: RANGE_OVERRIDE_UNSET,
             far_reach_squared: FAR_REACH_SQUARED_CREATED,
+            drawn: true,
         }
     }
 }
@@ -190,9 +195,25 @@ impl ShadowReach {
     /// to the near reach: a far no more than it is the near, the compare at its end) answers the far reach the frame's far map goes
     /// to, then `ResetMatrices` (0x00453A45) takes the override into the far reach squared, so an override shows from the next frame.
     pub fn update(&mut self, near: f32) -> f32 {
+        self.drawn = true;
         let far = self.far_reach_squared.sqrt();
         self.reset_matrices();
         if far <= near { near } else { far }
+    }
+
+    /// `Renderer::ShadowMaps::Update` (0x00453900) for a frame: with the maps on (bit 2 of `s_flags`, the test at 0x0045393D)
+    /// it is [`Self::update`] and answers the far map's reach. With them off it answers none. The first such frame after
+    /// drawn ones runs `ResetMatrices` (0x00453A94) and clears the drawn bit (0x00453A99), so a cut's override is taken
+    /// into the far reach then. Later frames that are off do nothing (the test at 0x00453A90).
+    pub fn update_frame(&mut self, near: f32, enabled: bool) -> Option<f32> {
+        if enabled {
+            return Some(self.update(near));
+        }
+        if self.drawn {
+            self.reset_matrices();
+            self.drawn = false;
+        }
+        None
     }
 }
 
@@ -490,6 +511,79 @@ mod reach_tests {
         let [first, second] = update_splits_slices(0.5, 35.0, near, far);
         assert_eq!(first, (0.5, 20.0));
         assert_eq!(second, (20.0, 35.0));
+    }
+
+    /// `Update` 0x00453900 with the maps on (0x0045393D): the frame's far is UpdateSplits' (0x00453A3D), the square root of the
+    /// far reach squared and held to the near.
+    #[test]
+    fn update_0x00453900_with_the_maps_on_answers_the_far_reach() {
+        let near = CREATED_REACHES.0;
+        let mut reach = ShadowReach::default();
+        assert_eq!(reach.update_frame(near, true), Some(CREATED_REACHES.1));
+        let mut inside = ShadowReach::default();
+        inside.begin_cut(INSIDE_NEAR);
+        inside.update_frame(near, true);
+        assert_eq!(inside.update_frame(near, true), Some(near));
+    }
+
+    /// `Update` 0x00453A45: ResetMatrices runs after UpdateSplits, so an override shows from the next frame on.
+    #[test]
+    fn update_0x00453900_takes_the_override_after_the_splits() {
+        let near = CREATED_REACHES.0;
+        let mut reach = ShadowReach::default();
+        reach.begin_cut(RANGE + near);
+        assert_eq!(reach.update_frame(near, true), Some(CREATED_REACHES.1));
+        let far = reach.update_frame(near, true).unwrap();
+        assert!((far - (RANGE + near)).abs() < SLACK);
+    }
+
+    /// `Update` 0x0045393F: with the maps off there are no splits and no reach.
+    #[test]
+    fn update_0x00453900_with_the_maps_off_answers_no_reach() {
+        let near = CREATED_REACHES.0;
+        let mut reach = ShadowReach::default();
+        assert_eq!(reach.update_frame(near, false), None);
+        reach.update_frame(near, true);
+        assert_eq!(reach.update_frame(near, false), None);
+    }
+
+    /// `Update` 0x00453A90 to 0x00453A99: the first off frame after the maps were made (Create's `OR 5`, 0x00455655) runs
+    /// ResetMatrices, so an override set before it is the far reach of the next frame the maps are on.
+    #[test]
+    fn update_0x00453900_the_first_frame_off_takes_the_override() {
+        let near = CREATED_REACHES.0;
+        let mut reach = ShadowReach::default();
+        reach.begin_cut(RANGE + near);
+        assert_eq!(reach.update_frame(near, false), None);
+        let far = reach.update_frame(near, true).unwrap();
+        assert!((far - (RANGE + near)).abs() < SLACK);
+    }
+
+    /// `Update` 0x00453A90: once bit 4 is clear an off frame runs nothing, so an override set then waits; the first frame
+    /// back on still reads the old far and takes the override after its splits.
+    #[test]
+    fn update_0x00453900_later_frames_off_run_nothing() {
+        let near = CREATED_REACHES.0;
+        let mut reach = ShadowReach::default();
+        reach.update_frame(near, false);
+        reach.begin_cut(RANGE + near);
+        assert_eq!(reach.update_frame(near, false), None);
+        assert_eq!(reach.update_frame(near, true), Some(CREATED_REACHES.1));
+        let far = reach.update_frame(near, true).unwrap();
+        assert!((far - (RANGE + near)).abs() < SLACK);
+    }
+
+    /// `Update` 0x00453945: a frame with the maps on sets bit 4 again, so the next off frame resets once more.
+    #[test]
+    fn update_0x00453900_a_frame_on_lets_the_next_frame_off_reset() {
+        let near = CREATED_REACHES.0;
+        let mut reach = ShadowReach::default();
+        reach.update_frame(near, false);
+        reach.update_frame(near, true);
+        reach.begin_cut(RANGE + near);
+        reach.update_frame(near, false);
+        let far = reach.update_frame(near, true).unwrap();
+        assert!((far - (RANGE + near)).abs() < SLACK);
     }
 
     /// 0x004556E0's tail: a level's far is stored, and ResetMatrices lets an override stand over it.
