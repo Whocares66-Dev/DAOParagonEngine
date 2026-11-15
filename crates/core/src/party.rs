@@ -5743,6 +5743,71 @@ mod tests {
         call(w, hero, GET_FOLLOWER_APPROVAL, &[O(f)])
     }
 
+    /// The follower's record gets the strref as its description (the LocString copied into +0x78, 0x0063134B..0x00631382).
+    #[test]
+    fn set_follower_approval_description_0x00631290_writes_the_records_description() {
+        let (mut w, hero, f) = approving(0);
+        call(&mut w, hero, SET_FOLLOWER_APPROVAL_DESCRIPTION, &[O(f), I(1234)]);
+        assert_eq!(approval_records(&w), [(f as i32, 0, Some(1234))]);
+    }
+
+    /// A second call replaces the description: the last strref given is kept.
+    #[test]
+    fn set_follower_approval_description_0x00631290_replaces_an_earlier_one() {
+        let (mut w, hero, f) = approving(0);
+        call(&mut w, hero, SET_FOLLOWER_APPROVAL_DESCRIPTION, &[O(f), I(1234)]);
+        call(&mut w, hero, SET_FOLLOWER_APPROVAL_DESCRIPTION, &[O(f), I(77)]);
+        assert_eq!(approval_records(&w), [(f as i32, 0, Some(77))]);
+    }
+
+    /// With no record for the id (never enabled, or disabled since), nothing is written and no record is made
+    /// (0x00631312..0x00631329).
+    #[test]
+    fn set_follower_approval_description_0x00631290_does_nothing_without_a_record() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let f = w.add(ObjectType::Creature, "f", "", w.module(), Vec3::ZERO);
+        call(&mut w, hero, SET_FOLLOWER_APPROVAL_DESCRIPTION, &[O(f), I(1234)]);
+        assert!(approval_records(&w).is_empty());
+        call(&mut w, hero, SET_FOLLOWER_APPROVAL_ENABLED, &[O(f), I(1)]);
+        call(&mut w, hero, SET_FOLLOWER_APPROVAL_ENABLED, &[O(f), I(0)]);
+        call(&mut w, hero, SET_FOLLOWER_APPROVAL_DESCRIPTION, &[O(f), I(1234)]);
+        assert!(approval_records(&w).is_empty());
+        // Enabled again, the record has no description from the calls made without one.
+        call(&mut w, hero, SET_FOLLOWER_APPROVAL_ENABLED, &[O(f), I(1)]);
+        assert_eq!(approval_records(&w), [(f as i32, 0, None)]);
+    }
+
+    /// Only the description changes: the record's approval and its place in the list stay.
+    #[test]
+    fn set_follower_approval_description_0x00631290_keeps_approval_and_order() {
+        let (mut w, hero, f) = approving(-40);
+        let g = w.add(ObjectType::Creature, "g", "", w.module(), Vec3::ZERO);
+        call(&mut w, hero, SET_FOLLOWER_APPROVAL_ENABLED, &[O(g), I(1)]);
+        call(&mut w, hero, ADJUST_FOLLOWER_APPROVAL, &[O(g), I(25), I(0)]);
+        call(&mut w, hero, SET_FOLLOWER_APPROVAL_DESCRIPTION, &[O(g), I(5)]);
+        call(&mut w, hero, SET_FOLLOWER_APPROVAL_DESCRIPTION, &[O(f), I(6)]);
+        assert_eq!(approval_of(&mut w, hero, f), [I(-40)]);
+        assert_eq!(approval_of(&mut w, hero, g), [I(25)]);
+        assert_eq!(
+            approval_records(&w),
+            [(f as i32, -40, Some(6)), (g as i32, 25, Some(5))]
+        );
+    }
+
+    /// Only the named follower's record changes (the walk stops at the id equal to the one given, 0x0063130C).
+    #[test]
+    fn set_follower_approval_description_0x00631290_leaves_other_records() {
+        let (mut w, hero, f) = approving(0);
+        let g = w.add(ObjectType::Creature, "g", "", w.module(), Vec3::ZERO);
+        call(&mut w, hero, SET_FOLLOWER_APPROVAL_ENABLED, &[O(g), I(1)]);
+        call(&mut w, hero, SET_FOLLOWER_APPROVAL_DESCRIPTION, &[O(f), I(3)]);
+        call(&mut w, hero, SET_FOLLOWER_APPROVAL_DESCRIPTION, &[O(g), I(9)]);
+        assert_eq!(approval_records(&w), [(f as i32, 0, Some(3)), (g as i32, 0, Some(9))]);
+        call(&mut w, hero, SET_FOLLOWER_APPROVAL_DESCRIPTION, &[O(g), I(11)]);
+        assert_eq!(approval_records(&w), [(f as i32, 0, Some(3)), (g as i32, 0, Some(11))]);
+    }
+
     /// ModifyFollowerApproval (0x006311A0) adds the amount to the record's approval (`ADD EAX,EDI` at 0x0063122A).
     #[test]
     fn modify_follower_approval_0x006311a0_adds_the_amount() {
