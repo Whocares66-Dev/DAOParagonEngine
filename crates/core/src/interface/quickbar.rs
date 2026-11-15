@@ -709,6 +709,29 @@ pub fn save_quickbars(world: &crate::world::World, id: u32) -> Vec<SavedQuickslo
         .collect()
 }
 
+/// What `CreatureAbilities::SaveQuickbars` (0x0062B1E0) writes on the creature's struct beside its bars' lists.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SavedQuickbarState {
+    /// The bar shown (0x3FBD, +0x1B0; 0x0062B407).
+    pub current: i32,
+    /// The lock (0x3FBE; 0x0062B434).
+    pub locked: bool,
+    /// The auto level-up (0x3FC9, +0x30, written as a signed byte; 0x0062B461).
+    pub auto_level_up: i32,
+}
+
+/// The bar shown, the lock and the auto level-up as `CreatureAbilities::SaveQuickbars` (0x0062B1E0, 0x0062B3F3..0x0062B476)
+/// writes them; none for a creature without party data, which writes no quick bar (`SaveToStruct` tests +0x1B4 at
+/// 0x0071BCC7).
+pub fn save_quickbars_state(world: &crate::world::World, id: u32) -> Option<SavedQuickbarState> {
+    let bar = world.interface.quickbars.get(&id)?;
+    Some(SavedQuickbarState {
+        current: bar.current,
+        locked: bar.locked,
+        auto_level_up: world.interface.auto_level_up.get(&id).copied().unwrap_or(0),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2689,6 +2712,32 @@ mod saved_tests {
         );
         assert!(!world.interface.quickbars.contains_key(&c));
         assert!(save_quickbars(&world, c).is_empty());
+        assert_eq!(save_quickbars_state(&world, c), None);
+    }
+
+    /// `SaveQuickbars` 0x0062B1E0: the struct gets the bar shown (0x3FBD, +0x1B0; 0x0062B407), the lock (0x3FBE,
+    /// 0x0062B434) and the auto level-up (0x3FC9, +0x30; 0x0062B461), as the creature holds them, whatever its slots.
+    #[test]
+    fn save_quickbars_0x0062b1e0_writes_the_current_bar_the_lock_and_the_auto_level_up() {
+        let mut world = World::default();
+        let hero = world.hero();
+        for (current, locked, auto_level_up) in [(3, true, 2), (0, false, 1), (4, true, 0)] {
+            load_quickbars(&mut world, hero, &[], current, locked, auto_level_up);
+            assert_eq!(
+                save_quickbars_state(&world, hero),
+                Some(SavedQuickbarState {
+                    current,
+                    locked,
+                    auto_level_up
+                })
+            );
+        }
+        // A bar switched after the load is the one written.
+        world.interface.quickbars.get_mut(&hero).unwrap().current = 1;
+        assert_eq!(save_quickbars_state(&world, hero).map(|s| s.current), Some(1));
+        // Party data with no auto level-up set writes 0.
+        world.interface.auto_level_up.remove(&hero);
+        assert_eq!(save_quickbars_state(&world, hero).map(|s| s.auto_level_up), Some(0));
     }
 
     /// `SaveQuickbars` 0x0062B1E0 (0x0062B220..0x0062B3ED): each bar's slots go to its own list, bar 0 to 4, each list in

@@ -253,6 +253,8 @@ fn creature_of(world: &World, id: u32, hero: bool, live: Live<'_>) -> Option<Sav
     abilities.sort_unstable();
     // In the order switched on, as the exe keeps and saves them.
     let modal: Vec<i32> = o.creature.modal.clone();
+    // The bar shown, the lock and the auto level-up, the writer 0x0062B1E0's, with party data only.
+    let quickbar = paragon_core::save_quickbars_state(world, id);
     Some(SavedCreature {
         plot_giver: state("plot_giver").unwrap_or(0) != 0,
         id,
@@ -328,10 +330,10 @@ fn creature_of(world: &World, id: u32, hero: bool, live: Live<'_>) -> Option<Sav
             Vec::new()
         },
         quickslots: quickslots_of(world, id),
-        has_quickbar: world.interface.quickbars.contains_key(&id),
-        current_quickbar: world.interface.quickbars.get(&id).map_or(0, |b| b.current),
-        quickbar_locked: world.interface.quickbars.get(&id).is_some_and(|b| b.locked),
-        auto_level_up: world.interface.auto_level_up.get(&id).copied().unwrap_or(0),
+        has_quickbar: quickbar.is_some(),
+        current_quickbar: quickbar.map_or(0, |q| q.current),
+        quickbar_locked: quickbar.is_some_and(|q| q.locked),
+        auto_level_up: quickbar.map_or(0, |q| q.auto_level_up),
         module_names: String::new(),
         module_overrides: String::new(),
         appearance: SavedAppearance {

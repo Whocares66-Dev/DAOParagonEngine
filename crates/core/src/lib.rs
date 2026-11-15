@@ -276,7 +276,9 @@ pub use interface::quickbar::{
     handle_message_switch_weapon_set_message, quickslot_usable, rebuild_movie_quick_slots, set_quickslot,
     update_quickbar_usable, update_quickbars, update_quickbars_in_client_update,
 };
-pub use interface::quickbar::{SavedQuickslot, load_quickbars, save_quickbars};
+pub use interface::quickbar::{
+    SavedQuickbarState, SavedQuickslot, load_quickbars, save_quickbars, save_quickbars_state,
+};
 pub use interface::sound::{
     MUSIC_VOLUME_TRIGGER, SOUND_ACTIVE, SOUND_PLAYING, SoundRequest, gui_fs_command_play_gui_sound,
     gui_fs_command_play_sound, gui_fs_command_stop_gui_sound,
