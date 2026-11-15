@@ -449,6 +449,24 @@ pub fn voice_female(world: &World) -> bool {
         .is_some_and(|l| l.state.get("gender") == Some(&VOICE_FEMALE_GENDER))
 }
 
+/// `Conversation::BuildVoiceOverName` (0x007F2B70): the voice event of a line of a bank, `<bank>/VO/<strref>` (the format at
+/// 0x007F2BEF) with `_f` where the party leader is a woman ([`voice_female`]) and the bank has that event
+/// (`SoundManager::EventExists`, 0x007F2C5E), else `_m`, which is not looked for.
+pub fn build_voice_over_name(
+    bank: &str,
+    strref: u32,
+    leader_female: bool,
+    event_exists: impl Fn(&str) -> bool,
+) -> String {
+    let base = format!("{bank}/VO/{strref}");
+    let female = format!("{base}_f");
+    if leader_female && event_exists(&female) {
+        female
+    } else {
+        format!("{base}_m")
+    }
+}
+
 /// Whether the hero is female (gender 2), who hears a line's female voice where there is one.
 pub fn hero_female(world: &World) -> bool {
     world

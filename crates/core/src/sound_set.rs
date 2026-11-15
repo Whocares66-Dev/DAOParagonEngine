@@ -137,6 +137,37 @@ pub fn disables_2da_probabilities(property: Option<i32>) -> bool {
     property == Some(1)
 }
 
+/// What `CCCreature::PlaySoundSetVoice` (0x0069FE50) plays a sound-set line as: the creature's voice, its model's
+/// `PlayVoice` (0x0069FF54) of the line's event, with no distance tested.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SoundSetVoice {
+    /// The line's voice event, `BuildVoiceOverName`'s (CALL at 0x0069FED3).
+    pub event: String,
+    /// Whether the creature's voice is stopped, its face's fade cut, before the line plays (`StopVoice(false, true)` at
+    /// 0x0069FF12): a forced line's (0x0069FEFA), whether or not the line's event then sounds. An unforced line's voice
+    /// replaces the creature's only where it plays (`PlayVoice`'s keepPrevious, the 1 pushed at 0x0069FF40), and leaves
+    /// the face's fade.
+    pub stop_previous: bool,
+}
+
+/// `CCCreature::PlaySoundSetVoice` (0x0069FE50): line `strref` of the creature's sound set `set`, `force` the backend's
+/// (entry 18's included). Nothing for a creature with no set (its name's length +0x980 tested at 0x0069FE82).
+pub fn play_sound_set_voice(
+    set: &str,
+    strref: u32,
+    force: bool,
+    leader_female: bool,
+    event_exists: impl Fn(&str) -> bool,
+) -> Option<SoundSetVoice> {
+    if set.is_empty() {
+        return None;
+    }
+    Some(SoundSetVoice {
+        event: crate::conversation::playing::build_voice_over_name(set, strref, leader_female, event_exists),
+        stop_previous: force,
+    })
+}
+
 #[cfg(test)]
 mod load_tests {
     use super::*;
@@ -336,5 +367,48 @@ mod tests {
         t.type_probability = Some(f32::NAN);
         assert_eq!(choose_line(&mut bags, &mut r, "ss_x", 1, &t), None);
         assert_eq!(r, before);
+    }
+
+    /// 0x0069FE82: a creature with no sound set plays nothing, forced or not.
+    #[test]
+    fn play_sound_set_voice_0x0069fe50_no_set_plays_nothing() {
+        assert_eq!(play_sound_set_voice("", 7, false, false, |_| true), None);
+        assert_eq!(play_sound_set_voice("", 7, true, true, |_| true), None);
+    }
+
+    /// 0x0069FED3 (`BuildVoiceOverName` 0x007F2B70): `_f` where the leader is a woman and that event exists, else `_m`.
+    #[test]
+    fn play_sound_set_voice_0x0069fe50_event_follows_the_leader_and_the_f_event() {
+        let v = play_sound_set_voice("ss_x", 12, false, true, |_| true).unwrap();
+        assert_eq!(v.event, "ss_x/VO/12_f");
+        let v = play_sound_set_voice("ss_x", 12, false, true, |p| p.ends_with("_m")).unwrap();
+        assert_eq!(v.event, "ss_x/VO/12_m", "no _f event: _m");
+        let v = play_sound_set_voice("ss_x", 12, false, false, |_| true).unwrap();
+        assert_eq!(v.event, "ss_x/VO/12_m", "a man leads: _m");
+        let v = play_sound_set_voice("ss_x", 12, false, false, |_| false).unwrap();
+        assert_eq!(v.event, "ss_x/VO/12_m", "_m is not looked for");
+    }
+
+    /// 0x0069FEFA..0x0069FF12: a forced line stops the creature's voice, even where its own event is missing.
+    #[test]
+    fn play_sound_set_voice_0x0069fe50_forced_stops_the_voice() {
+        let v = play_sound_set_voice("ss_x", 3, true, false, |_| false).unwrap();
+        assert!(v.stop_previous);
+        assert_eq!(v.event, "ss_x/VO/3_m");
+    }
+
+    /// 0x0069FF40: an unforced line does not stop the voice itself (PlayVoice keeps it unless the line plays).
+    #[test]
+    fn play_sound_set_voice_0x0069fe50_unforced_keeps_the_voice() {
+        let v = play_sound_set_voice("ss_x", 3, false, true, |_| true).unwrap();
+        assert!(!v.stop_previous);
+    }
+
+    /// 0x0069FF54: the line is the creature's voice, played whenever the creature has a set: no distance or other gate.
+    #[test]
+    fn play_sound_set_voice_0x0069fe50_plays_as_the_creatures_voice_ungated() {
+        for force in [false, true] {
+            assert!(play_sound_set_voice("ss_y", 1, force, false, |_| false).is_some());
+        }
     }
 }

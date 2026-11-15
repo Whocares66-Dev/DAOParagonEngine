@@ -396,7 +396,11 @@ fn script_requests(
     install: Res<crate::world::level::Install>,
     voices: Res<crate::audio::Voices>,
     listener: Res<crate::audio::mixer::Listener>,
-    mut speak: MessageWriter<Speak>,
+    (mut speak, mut hush, mut cancel_fade): (
+        MessageWriter<Speak>,
+        MessageWriter<crate::audio::Hush>,
+        MessageWriter<crate::audio::CancelFadeOut>,
+    ),
     creatures: Query<(Entity, &crate::scripting::ScriptObject, &GlobalTransform)>,
     #[cfg(feature = "gui")] stage: Query<(&crate::ui::picker_stage::PickerClone, &GlobalTransform)>,
     barking: Query<&crate::audio::Speaking>,
@@ -502,11 +506,26 @@ fn script_requests(
                 // creature's).
                 #[cfg(feature = "gui")]
                 let at = stage.iter().find(|(c, _)| c.0 == creature).map_or(*at, |(_, g)| *g);
+                let creature_voice = crate::audio::VoiceSlot::Bark(entity);
+                // `PlaySoundSetVoice` (0x0069FE50), forced (entry 18's included): the creature's voice stopped with its
+                // face's fade cut where its model has one (`HasVoice` 0x00A5C9D0, which the slot's stop answers: nothing of
+                // it, nothing stopped). Unforced, the voice is replaced only by a line that plays, as a `Speak` does.
+                let forced = force || entry == SOUND_SET_COMBAT_DEATH;
+                let Some(voice) = paragon_core::sound_set::play_sound_set_voice(&set, strref, forced, female, |p| {
+                    mixer.bank.event(p).is_some()
+                }) else {
+                    continue;
+                };
+                if voice.stop_previous {
+                    cancel_fade.write(crate::audio::CancelFadeOut(creature_voice));
+                    hush.write(crate::audio::Hush(creature_voice));
+                }
                 // A new event of the ambient voice categories is refused while `sound_settings` row 1's limit play (0x005BDBC1;
-                // DAOLib AUDIO.md Q10).
+                // DAOLib AUDIO.md Q10). A voice the force stopped is not one of them.
                 let live = barking
                     .iter()
                     .filter(|s| matches!(s.0, crate::audio::VoiceSlot::Bark(_)))
+                    .filter(|s| !(forced && s.0 == creature_voice))
                     .count();
                 if mixer.ambient_vo_full(live) {
                     continue;
@@ -524,10 +543,7 @@ fn script_requests(
                 // A creature's set of cries (`ss_shambling_corpse`, the monsters'): the line is an event of its own,
                 // `<set>/VO/<strref>_m`, whose definition draws one of several waves (corpse_attack_01..05), not a
                 // wave of the line's name; played as the event at the creature (PlayVO's event path, 0x0069FE50).
-                let path = [format!("{set}/VO/{strref}_f"), format!("{set}/VO/{strref}_m")]
-                    .into_iter()
-                    .skip(usize::from(!female))
-                    .find(|p| mixer.bank.event(p).is_some());
+                let path = Some(voice.event).filter(|p| mixer.bank.event(p).is_some());
                 if let Some(path) = path {
                     info!("sound set: {creature} entry {entry}: event {path}");
                     let at = crate::audio::mixer::to_game(at.translation());
