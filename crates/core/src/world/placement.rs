@@ -162,14 +162,19 @@ fn contact_allows(contact: &Contact, start: Vec2, creature: &Disc, radius: f32) 
 }
 
 /// How near in x and in y a segment's ends are for `CCArea::IsSegmentClearOfCreatures` (0x0073D780) to take it as of no
-/// length.
-const NO_LENGTH: f32 = 1e-6;
+/// length: the double 1e-6 at 0x00AE09B0, each end within it of the other, the bound included (0x0073D7A7-0x0073D7E5).
+const NO_LENGTH: f64 = 1e-6;
+
+/// What `CCArea::IsSegmentClearOfCreatures` (0x0073D780) adds to the mover's radius: the double 0.01 at 0x00AE7FF0
+/// (0x0073D819), the sum stored as a float (0x0073D82A).
+const MOVER_MARGIN: f64 = 0.01;
 
 /// `CCArea::IsSegmentClearOfCreatures` (0x0073D780): whether the xy segment `from` to `to`, walked by a mover of
-/// `mover_radius` + 0.01 (0xAE7FF0), meets no creature of `discs` that blocks. A segment of no length is clear. Each disc is
-/// the circle of its radius plus the mover's; the contact test ([`Contact`]) lets a met creature through. Answers the first
-/// blocker's id, as the exe's out argument has it. The list is the caller's candidates after the exe's filters (the mover,
-/// the dead, those not shown or not active: [`Functions::safe_probe`]); the exe's x-sorted +-6 m window is only a cull.
+/// `mover_radius` + [`MOVER_MARGIN`], meets no creature of `discs` that blocks. A segment of no length is clear. A
+/// creature is met where the segment comes within its radius plus the mover's ([`segment_meets_disc`]); the contact test
+/// ([`Contact`]) lets a met creature through. Answers the first blocker's id, as the exe's out argument has it. The list is
+/// the caller's candidates after the exe's filters (the mover, the dead, those not shown or not active:
+/// [`Functions::safe_probe`]); the exe's x-sorted +-6 m window is only a cull.
 pub fn segment_clear_of_creatures(
     from: Vec2,
     to: Vec2,
@@ -177,23 +182,61 @@ pub fn segment_clear_of_creatures(
     discs: &[Disc],
     contact: &Contact,
 ) -> Result<(), u32> {
-    if (from.x - to.x).abs() < NO_LENGTH && (from.y - to.y).abs() < NO_LENGTH {
+    let near = |a: f32, b: f32| (f64::from(a) - f64::from(b)).abs() <= NO_LENGTH;
+    if near(from.x, to.x) && near(from.y, to.y) {
         return Ok(());
     }
-    let mover = mover_radius + 0.01;
+    let mover = (f64::from(mover_radius) + MOVER_MARGIN) as f32;
     for d in discs {
         let reach = d.radius + mover;
-        let distance = segment_distance(
-            Vec3::new(from.x, from.y, 0.0),
-            Vec3::new(to.x, to.y, 0.0),
-            Vec3::new(d.centre.x, d.centre.y, 0.0),
-            Vec3::new(d.centre.x, d.centre.y, 0.0),
-        );
-        if distance <= reach && !contact_allows(contact, from, d, reach) {
+        if segment_meets_disc(from, to, d.centre, reach) && !contact_allows(contact, from, d, reach) {
             return Err(d.id);
         }
     }
     Ok(())
+}
+
+/// The geometry of `CCArea::IsSegmentClearOfCreatures` (0x0073D780) for one creature: whether the segment `from` to `to`
+/// comes within `reach` of `centre`.
+///
+/// - A centre farther from `from` than `reach` plus the segment's length is not met (0x0073DB17-0x0073DB37).
+/// - A vertical segment (the ends' x equal, 0x0073DB3D): below its lower end the distance to that end, above its upper
+///   end (or level with it) the distance to that end, and between them the x within `reach` of the segment's
+///   (0x0073DC46-0x0073DC6E); each bound included.
+/// - Any other: the line's distance from the centre, strictly under `reach` (0x0073DCF4), and the chord the circle cuts
+///   from the line overlapping the segment's x range (0x0073DD57-0x0073DDCD). A line only touching the circle is not met.
+fn segment_meets_disc(from: Vec2, to: Vec2, centre: Vec2, reach: f32) -> bool {
+    let length = from.distance(to);
+    if !(from.distance(centre) <= reach + length) {
+        return false;
+    }
+    let (x_min, x_max) = if from.x <= to.x { (from.x, to.x) } else { (to.x, from.x) };
+    let (y_min, y_max) = if from.y <= to.y { (from.y, to.y) } else { (to.y, from.y) };
+    let run = to.x - from.x;
+    if run == 0.0 {
+        if !(y_min < centre.y) {
+            return Vec2::new(x_min, y_min).distance(centre) <= reach;
+        }
+        if !(y_max > centre.y) {
+            return Vec2::new(x_max, y_max).distance(centre) <= reach;
+        }
+        return x_min - reach <= centre.x && centre.x <= reach + x_max;
+    }
+    let slope = (to.y - from.y) / run;
+    let intercept = from.y - slope * from.x;
+    // The cosine of the line's angle with x: 1 / sqrt(1 + slope^2) (0x0073D90D-0x0073D92A).
+    let cos = (1.0 / (1.0 + slope * slope)).sqrt();
+    let line_y = intercept + slope * centre.x;
+    let off = cos * (centre.y - line_y).abs();
+    if !(off < reach) {
+        return false;
+    }
+    let side = if centre.y < line_y { -1.0 } else { 1.0 };
+    // The foot of the perpendicular in x, and the chord's half extent in x.
+    let foot = cos * side * off * slope + centre.x;
+    let half = (reach * reach - off * off).sqrt() * cos;
+    let (low, high) = (foot - half, half + foot);
+    (x_min <= low || x_min <= high) && (low <= x_max || high <= x_max)
 }
 
 /// What `CCArea::GetSafeLocation` (0x0073E370) answered and wrote to its `out`, for the one caller that uses both (the script
@@ -899,7 +942,123 @@ mod tests {
 
     /// The radius 0x0073D780 passes 0x0073D570: the creature's radius plus the mover's plus 0.01, summed as the exe does.
     fn contact_reach(creature: f32, mover: f32) -> f32 {
-        creature + (mover + 0.01)
+        creature + (f64::from(mover) + MOVER_MARGIN) as f32
+    }
+
+    const ORIGIN: Vec2 = Vec2::new(0.0, 0.0);
+
+    fn at(id: u32, x: f32, y: f32) -> Disc {
+        Disc {
+            id,
+            centre: Vec2::new(x, y),
+            radius: 0.3,
+        }
+    }
+
+    /// Whether the segment is clear of the one creature, with no contact mode.
+    fn clear_of(from: Vec2, to: Vec2, disc: Disc) -> bool {
+        segment_clear_of_creatures(from, to, 0.3, &[disc], &Contact::default()).is_ok()
+    }
+
+    /// 0x0073D780 (0x0073D7A7-0x0073D7EF): ends within [`NO_LENGTH`] of each other in x and in y make a clear segment,
+    /// even on a creature; ends farther apart are tested.
+    #[test]
+    fn is_segment_clear_of_creatures_takes_ends_within_the_epsilon_as_no_segment() {
+        let on = at(1, 0.0, 0.0);
+        assert!(clear_of(ORIGIN, Vec2::new(0.0, 1e-6), on));
+        assert!(clear_of(ORIGIN, Vec2::new(5e-7, 5e-7), on));
+        assert!(!clear_of(ORIGIN, Vec2::new(0.0, 2e-6), on));
+    }
+
+    /// 0x0073D780 (0x0073D819, 0x0073DAB7): the reach is the creature's radius plus the mover's plus [`MOVER_MARGIN`].
+    #[test]
+    fn is_segment_clear_of_creatures_reaches_the_two_radii_and_the_margin() {
+        let reach = contact_reach(0.3, 0.3);
+        let to = Vec2::new(4.0, 0.0);
+        assert!(!clear_of(ORIGIN, to, at(1, 2.0, reach - 0.001)));
+        assert!(clear_of(ORIGIN, to, at(1, 2.0, reach + 0.001)));
+        // Not the radii alone: 0.6 + 0.005 off is met.
+        assert!(!clear_of(ORIGIN, to, at(1, 2.0, 0.605)));
+    }
+
+    /// 0x0073D780 (0x0073DCF4): a segment not vertical meets a creature only where its line passes strictly closer than
+    /// the reach; exactly the reach off is not met.
+    #[test]
+    fn is_segment_clear_of_creatures_lets_a_line_touching_the_reach_pass() {
+        let reach = contact_reach(0.3, 0.3);
+        assert!(clear_of(ORIGIN, Vec2::new(4.0, 0.0), at(1, 2.0, reach)));
+        assert!(clear_of(ORIGIN, Vec2::new(4.0, 0.0), at(1, 2.0, -reach)));
+        // A diagonal: the centre 0.5 / sqrt 2 off the line is met, one 4 / sqrt 2 off is not.
+        assert!(!clear_of(ORIGIN, Vec2::new(4.0, 4.0), at(1, 2.0, 2.5)));
+        assert!(clear_of(ORIGIN, Vec2::new(4.0, 4.0), at(1, 4.0, 0.0)));
+    }
+
+    /// 0x0073D780 (0x0073DC46-0x0073DC6E): a vertical segment meets a creature between its ends whose x is within the
+    /// reach, the bound included.
+    #[test]
+    fn is_segment_clear_of_creatures_meets_a_creature_at_the_reach_beside_a_vertical_segment() {
+        let reach = contact_reach(0.3, 0.3);
+        let to = Vec2::new(0.0, 4.0);
+        assert!(!clear_of(ORIGIN, to, at(1, reach, 2.0)));
+        assert!(!clear_of(ORIGIN, to, at(1, -reach, 2.0)));
+        assert!(clear_of(ORIGIN, to, at(1, reach + 0.001, 2.0)));
+    }
+
+    /// 0x0073D780 (0x0073DB4E-0x0073DC00, 0x0073DD57-0x0073DDCD): past either end a creature is met only within its reach
+    /// of that end, on a vertical segment and on any other.
+    #[test]
+    fn is_segment_clear_of_creatures_meets_past_an_end_only_within_the_reach() {
+        let vertical = Vec2::new(0.0, 4.0);
+        assert!(!clear_of(ORIGIN, vertical, at(1, 0.0, 4.5)));
+        assert!(clear_of(ORIGIN, vertical, at(1, 0.0, 4.7)));
+        assert!(!clear_of(ORIGIN, vertical, at(1, 0.0, -0.5)));
+        assert!(clear_of(ORIGIN, vertical, at(1, 0.0, -0.7)));
+        // Reversed ends: the same.
+        assert!(!clear_of(vertical, ORIGIN, at(1, 0.0, 4.5)));
+        assert!(clear_of(vertical, ORIGIN, at(1, 0.0, 4.7)));
+        let level = Vec2::new(4.0, 0.0);
+        assert!(!clear_of(ORIGIN, level, at(1, 4.5, 0.0)));
+        assert!(clear_of(ORIGIN, level, at(1, 4.7, 0.0)));
+        assert!(!clear_of(ORIGIN, level, at(1, -0.5, 0.0)));
+        assert!(clear_of(ORIGIN, level, at(1, -0.7, 0.0)));
+        assert!(!clear_of(level, ORIGIN, at(1, 4.5, 0.0)));
+    }
+
+    /// 0x0073D780: a creature farther than its reach from the segment leaves it clear.
+    #[test]
+    fn is_segment_clear_of_creatures_is_clear_of_creatures_out_of_reach() {
+        let discs = [at(1, 2.0, 1.0), at(2, 9.0, 0.0), at(3, 2.0, -3.0)];
+        assert_eq!(
+            segment_clear_of_creatures(ORIGIN, Vec2::new(4.0, 0.0), 0.3, &discs, &Contact::default()),
+            Ok(())
+        );
+    }
+
+    /// 0x0073D780 (0x0073DC3B, 0x0073DCA9): a met creature blocks, the first met answered at once.
+    #[test]
+    fn is_segment_clear_of_creatures_answers_the_first_creature_met() {
+        let discs = [at(1, 2.0, 2.0), at(2, 3.0, 0.1), at(3, 1.0, 0.0)];
+        assert_eq!(
+            segment_clear_of_creatures(ORIGIN, Vec2::new(4.0, 0.0), 0.3, &discs, &Contact::default()),
+            Err(2)
+        );
+    }
+
+    /// 0x0073D780 (0x0073DC41, 0x0073DCAF): a met creature `CreatureContactTest` (0x0073D570) lets through is passed over
+    /// and the next tested, with the reach the segment used as the test's radius.
+    #[test]
+    fn is_segment_clear_of_creatures_passes_over_a_creature_the_contact_test_lets_through() {
+        let reach = contact_reach(0.3, 0.3);
+        let discs = [at(1, reach, 0.0), at(2, 3.0, 0.0)];
+        assert_eq!(
+            segment_clear_of_creatures(ORIGIN, Vec2::new(4.0, 0.0), 0.3, &discs, &LIMITED),
+            Err(2)
+        );
+        let only = [at(1, reach, 0.0)];
+        assert_eq!(
+            segment_clear_of_creatures(ORIGIN, Vec2::new(4.0, 0.0), 0.3, &only, &LIMITED),
+            Ok(())
+        );
     }
 
     fn line_disc(id: u32, x: f32, radius: f32) -> Disc {
