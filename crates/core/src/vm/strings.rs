@@ -1435,6 +1435,80 @@ mod tests {
         assert!(!machine.stack().iter().any(|v| matches!(v, Value::Float(_))));
     }
 
+    /// `ScriptCommand::ASIN` (0x0064EDB0) run on one float, with a string below it: the whole stack it leaves.
+    fn asin_stack(x: f32) -> Vec<Value> {
+        run(vec![
+            s("below"),
+            Op::Const(Value::Float(x)),
+            Op::Action { command: ASIN, args: 1 },
+            Op::Retn,
+        ])
+    }
+
+    /// `ScriptCommand::ASIN` (0x0064EDB0) run on one float: what it pushes.
+    fn asin(x: f32) -> f32 {
+        match asin_stack(x).as_slice() {
+            [_, Value::Float(f)] => *f,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// Asin pops one float (StackPopFloat at 0x0064EDBD) and pushes one float (StackPushFloat at 0x0064EDF9): the arc
+    /// sine, in radians, of the argument read as degrees (script.ldf says radians). The cell below is left as it was.
+    #[test]
+    fn asin_0x0064edb0_pushes_the_arc_sine_of_the_argument_as_degrees() {
+        assert_eq!(asin_stack(0.0), [text("below"), Value::Float(0.0)]);
+        // 1.0 is one degree, about 0.0174533 radians, whose arc sine is about 0.0174542: not pi/2.
+        assert!((asin(1.0) - 0.017_454_2).abs() < 1e-6);
+        // 30 degrees is about 0.5236 radians, whose arc sine is about 0.5512.
+        assert!((asin(30.0) - 0.551_2).abs() < 1e-3);
+    }
+
+    /// The argument times the double at 0x00AF14C0 ([`RADIANS_PER_DEGREE`], `FMUL double` at 0x0064EDD4) is rounded to a
+    /// float (`FSTP float` at 0x0064EDDA); `_CIasin` takes the arc sine of that in double, and the result is rounded once
+    /// more to a float (`FSTP float` at 0x0064EDE7).
+    #[test]
+    fn asin_0x0064edb0_rounds_the_radians_then_the_double_arc_sine_to_floats() {
+        for x in [0.1f32, 0.5, 1.0, 7.5, 12.345, 30.0, 45.0, -20.0, 55.0, 57.0] {
+            let radians = (f64::from(x) * RADIANS_PER_DEGREE) as f32;
+            let expected = f64::from(radians).asin() as f32;
+            assert_eq!(asin(x).to_bits(), expected.to_bits(), "asin({x})");
+        }
+    }
+
+    /// Arc sine is odd, and so is the product with the factor: Asin(-x) is -Asin(x), bit for bit.
+    #[test]
+    fn asin_0x0064edb0_of_a_negated_argument_is_negated() {
+        for x in [0.3f32, 1.0, 10.0, 45.0, 57.0] {
+            assert_eq!(asin(-x).to_bits(), (-asin(x)).to_bits(), "asin(-{x})");
+        }
+    }
+
+    /// Past about 57.3 (degrees) the radians leave [-1, 1]: `_CIasin` (0x008E8AC0) has no answer and the float pushed
+    /// is NaN, not clamped, and the command does not fail.
+    #[test]
+    fn asin_0x0064edb0_past_one_radian_is_nan() {
+        for x in [58.0f32, 90.0, -60.0, 1000.0] {
+            assert!(asin(x).is_nan(), "asin({x})");
+        }
+    }
+
+    /// A top cell that is not a float fails StackPopFloat (0x0064EDBD): the command fails (-0x27F at 0x0064EDC6) and
+    /// pushes nothing.
+    #[test]
+    fn asin_0x0064edb0_of_a_cell_that_is_not_a_float_fails_and_pushes_nothing() {
+        let ops = vec![
+            Op::Const(Value::Int(0)),
+            Op::Action { command: ASIN, args: 1 },
+            Op::Retn,
+        ];
+        let mut world = World::default();
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        assert!(machine.run(&script, &mut Functions::new(&mut world)).is_err());
+        assert!(!machine.stack().iter().any(|v| matches!(v, Value::Float(_))));
+    }
+
     /// `ScriptCommand::FABS` (0x0064EBD0) run on one float: what it pushes.
     fn fabs(f: f32) -> f32 {
         match run(vec![
