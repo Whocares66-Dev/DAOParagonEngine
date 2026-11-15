@@ -4477,6 +4477,216 @@ mod tests {
         assert_eq!(told, [friend]);
     }
 
+    /// Fixture: the milliseconds one update of the UpdatePerception tests is given.
+    const UPDATE_MS: f32 = 100.0;
+    /// Fixture: a countdown still running after one update, in milliseconds.
+    const RUNNING: f32 = 500.0;
+    /// Fixture: a place past the 60 m kept range, where a perceived creature is lost.
+    const FAR: Vec3 = Vec3::new(70.0, 0.0, 0.0);
+
+    /// A perceiver outside the party (`me`, group 0, at (0, 1, 0)) beside the leading hero, in a world whose next
+    /// perception frame is [`UPDATE_MS`] after the last.
+    fn perceiver_world() -> (World, u32, u32) {
+        let (mut w, area, _) = newcomer_leader(Survival::default());
+        let me = newcomer(&mut w, area, 0, Vec3::new(0.0, 1.0, 0.0));
+        w.now += f64::from(UPDATE_MS) / 1000.0;
+        (w, area, me)
+    }
+
+    /// The events `id` was sent, as (kind, object, ints).
+    fn sent_to(w: &mut World, id: u32) -> Vec<(i32, u32, Vec<i32>)> {
+        crate::test_support::events(w)
+            .into_iter()
+            .filter(|e| e.0 == id)
+            .map(|e| (e.1, e.2, e.3))
+            .collect()
+    }
+
+    /// `CCCreature::UpdatePerception` (0x006B89B0) does nothing for a dead perceiver (slot 0x1D0, 0x006B89F8), one in no area
+    /// (0x006B8A0B) or one in no room (+0x41C, 0x006B8A1D): its countdown, pending list and perceived set stand, and it is
+    /// sent nothing, though the one it perceives stands past the kept range.
+    #[test]
+    fn update_perception_0x006b89b0_a_dead_roomless_or_arealess_perceiver_does_nothing() {
+        let no_room = |_: &World, a: u32, _: u32| a == u32::MAX;
+        for case in ["dead", "no area", "no room"] {
+            let (mut w, area, me) = perceiver_world();
+            let friend = newcomer(&mut w, area, 0, FAR);
+            let c = &mut w.get_mut(me).unwrap().creature;
+            c.perceived = vec![friend];
+            c.pending = vec![friend];
+            c.stealth_countdown_ms = RUNNING;
+            match case {
+                "dead" => crate::test_support::set_health(&mut w, me, 0.0),
+                "no area" => w.get_mut(me).unwrap().area = crate::vm::value::OBJECT_INVALID,
+                _ => {}
+            }
+            let view: &dyn Fn(&World, u32, u32) -> bool = if case == "no room" { &no_room } else { SEE };
+            let Some(frame) = begin_perception(&mut w, view, &rooms) else {
+                panic!("no frame")
+            };
+            perceive_one(&mut w, &frame, me, Some(&TestGlobals), view, &rooms, SEE);
+            let c = &w.get(me).unwrap().creature;
+            assert_eq!(c.perceived, [friend], "{case}");
+            assert_eq!(c.pending, [friend], "{case}");
+            assert_eq!(c.stealth_countdown_ms, RUNNING, "{case}");
+            assert!(sent_to(&mut w, me).is_empty(), "{case}");
+        }
+    }
+
+    /// `CCCreature::UpdatePerception` (0x006B89B0) takes the update's milliseconds off the countdown only while it is above
+    /// 0 (0x006B8A3D-0x006B8A48), and it has run out (+0xC3C) at 0 or below (0x006B8A55): with a stealthed hostile in sight
+    /// (so it is not zeroed), one still running after the update raises no APPEAR, one run out does, and one already below
+    /// 0 is not taken further down.
+    #[test]
+    fn update_perception_0x006b89b0_counts_the_countdown_down_while_above_zero() {
+        for (start, left, told) in [
+            (RUNNING, RUNNING - UPDATE_MS, false),
+            (UPDATE_MS / 2.0, -UPDATE_MS / 2.0, true),
+            (-UPDATE_MS, -UPDATE_MS, true),
+        ] {
+            let (mut w, area, me) = perceiver_world();
+            let foe = newcomer(&mut w, area, 1, Vec3::new(5.0, 1.0, 0.0));
+            w.get_mut(foe).unwrap().state.insert("stealth", 1);
+            w.get_mut(me).unwrap().creature.stealth_countdown_ms = start;
+            scan(&mut w, me, SEE);
+            let countdown = w.get(me).unwrap().creature.stealth_countdown_ms;
+            assert!((countdown - left).abs() < 0.01, "from {start}: {countdown}");
+            let appeared = sent_to(&mut w, me).iter().any(|e| e.0 == APPEAR && e.1 == foe);
+            assert_eq!(appeared, told, "from {start}");
+        }
+    }
+
+    /// `CCCreature::UpdatePerception` (0x006B89B0) announces each pending id that is still a creature with
+    /// `SendPerceptionAppear(o, 1, 0)` (0x006B8AAF, 0x006B8AB8), passes over one that is not, and empties the list
+    /// (0x006B8AC6).
+    #[test]
+    fn update_perception_0x006b89b0_announces_the_pending_creatures_and_empties_the_list() {
+        let (mut w, area, me) = perceiver_world();
+        let friend = newcomer(&mut w, area, 0, Vec3::new(3.0, 1.0, 0.0));
+        let thing = w.add(ObjectType::Placeable, "p", "p", area, Vec3::new(2.0, 1.0, 0.0));
+        let c = &mut w.get_mut(me).unwrap().creature;
+        c.perceived = vec![friend];
+        c.pending = vec![thing, friend];
+        scan(&mut w, me, SEE);
+        let sent = sent_to(&mut w, me);
+        assert!(sent.contains(&(APPEAR, friend, vec![0, 0, 1, 0])), "{sent:?}");
+        assert!(!sent.iter().any(|e| e.1 == thing), "{sent:?}");
+        assert!(w.get(me).unwrap().creature.pending.is_empty());
+    }
+
+    /// `CCCreature::UpdatePerception` (0x006B89B0) takes out of the perceived set only those IsStillPerceived lets go
+    /// (0x006B8C48): of two, the one past the kept range goes, the near one stays.
+    #[test]
+    fn update_perception_0x006b89b0_takes_out_only_the_lost() {
+        let (mut w, area, me) = perceiver_world();
+        let near = newcomer(&mut w, area, 0, Vec3::new(3.0, 1.0, 0.0));
+        let far = newcomer(&mut w, area, 0, FAR);
+        w.get_mut(me).unwrap().creature.perceived = vec![near, far];
+        scan(&mut w, me, SEE);
+        let set = &w.get(me).unwrap().creature.perceived;
+        assert!(set.contains(&near) && !set.contains(&far));
+    }
+
+    /// `CCCreature::UpdatePerception` (0x006B89B0): DISAPPEAR's int 0 is the perceiver's IsHostileTo of the lost one
+    /// (0x006B8BCA): 1 for a hostile, 0 for a friend. A lost active party member is told even when it is a non-combatant
+    /// (Combatant 1), as the suppression asks that it be no active party member (0x006B8B53).
+    #[test]
+    fn update_perception_0x006b89b0_disappear_carries_the_hostility_and_spares_a_party_member() {
+        let (mut w, area, me) = perceiver_world();
+        let foe = newcomer(&mut w, area, 1, FAR);
+        let friend = newcomer(&mut w, area, 0, Vec3::new(0.0, 80.0, 0.0));
+        w.get_mut(me).unwrap().creature.perceived = vec![foe, friend];
+        scan(&mut w, me, SEE);
+        let sent = sent_to(&mut w, me);
+        assert!(sent.contains(&(DISAPPEAR, foe, vec![1])), "{sent:?}");
+        assert!(sent.contains(&(DISAPPEAR, friend, vec![0])), "{sent:?}");
+        let (mut w, _, me) = perceiver_world();
+        let m = member(&mut w, 1.0, &[]);
+        w.get_mut(m).unwrap().position = FAR;
+        w.get_mut(m).unwrap().state.insert("combatant", 1);
+        crate::test_support::set_health(&mut w, m, 10.0);
+        w.get_mut(me).unwrap().creature.perceived = vec![m];
+        scan(&mut w, me, SEE);
+        let sent = sent_to(&mut w, me);
+        assert!(sent.iter().any(|e| e.0 == DISAPPEAR && e.1 == m), "{sent:?}");
+    }
+
+    /// `CCCreature::UpdatePerception` (0x006B89B0) force-arms the countdown for one lost to stealth alone
+    /// (`ResetStealthCheckCountdown(id, true)`, 0x006B8C07): a countdown still running is armed afresh to the interval.
+    #[test]
+    fn update_perception_0x006b89b0_force_arms_a_running_countdown_for_one_lost_to_stealth() {
+        let (mut w, me, foe) = member_and_foe(Vec3::new(5.0, 0.0, 0.0));
+        w.now += f64::from(UPDATE_MS) / 1000.0;
+        w.get_mut(me).unwrap().creature.perceived = vec![foe];
+        w.get_mut(me).unwrap().creature.stealth_countdown_ms = RUNNING;
+        w.get_mut(foe).unwrap().state.insert("stealth", 1);
+        scan(&mut w, me, SEE);
+        assert!(!perceives(&w, me, foe));
+        assert_eq!(
+            w.get(me).unwrap().creature.stealth_countdown_ms,
+            TEST_STEALTH_INTERVAL_MS
+        );
+    }
+
+    /// `CCCreature::UpdatePerception` (0x006B89B0) clears the lost one's seen-by-party byte (+0xB80, 0x006B8C2F) only when
+    /// the perceiver is the controlled creature (0x006B8C16): another perceiver's loss leaves it.
+    #[test]
+    fn update_perception_0x006b89b0_only_the_controlled_creatures_loss_clears_seen_by_party() {
+        for controlled in [false, true] {
+            let (mut w, area, me) = perceiver_world();
+            let foe = newcomer(&mut w, area, 1, FAR);
+            w.get_mut(foe).unwrap().creature.seen_by_party = true;
+            w.get_mut(me).unwrap().creature.perceived = vec![foe];
+            if controlled {
+                w.party_state.selection = vec![me];
+            }
+            assert_eq!(crate::party::controlled(&w) == me, controlled, "fixture");
+            scan(&mut w, me, SEE);
+            assert!(!perceives(&w, me, foe));
+            assert_eq!(
+                w.get(foe).unwrap().creature.seen_by_party,
+                !controlled,
+                "controlled {controlled}"
+            );
+        }
+    }
+
+    /// `CCCreature::UpdatePerception` (0x006B89B0) runs the newcomer scan after the lost loop (0x006B8CE7): in one update a
+    /// lost one's DISAPPEAR comes before a newcomer's APPEAR, and the newcomer is perceived.
+    #[test]
+    fn update_perception_0x006b89b0_takes_newcomers_after_the_lost() {
+        let (mut w, area, me) = perceiver_world();
+        let far = newcomer(&mut w, area, 0, FAR);
+        let near = newcomer(&mut w, area, 0, Vec3::new(3.0, 1.0, 0.0));
+        w.get_mut(me).unwrap().creature.perceived = vec![far];
+        scan(&mut w, me, SEE);
+        let order: Vec<(i32, u32)> = sent_to(&mut w, me)
+            .into_iter()
+            .filter(|e| e.1 == far || e.1 == near)
+            .map(|e| (e.0, e.1))
+            .collect();
+        assert_eq!(order, [(DISAPPEAR, far), (APPEAR, near)]);
+        assert!(perceives(&w, me, near));
+    }
+
+    /// `CCCreature::UpdatePerception` (0x006B89B0) zeroes the countdown (0x006B8CFE) only when neither the lost loop
+    /// (0x006B8C10) nor the newcomer scan (0x006B8CF0) met a stealthed hostile: one lost to stealth and not met again (out of
+    /// sight) keeps it running; one lost to distance alone, stealth or no, does not.
+    #[test]
+    fn update_perception_0x006b89b0_zeroes_the_countdown_when_no_stealthed_hostile_was_met() {
+        for (at, kept) in [(Vec3::new(5.0, 1.0, 0.0), true), (FAR, false)] {
+            let (mut w, area, me) = perceiver_world();
+            let foe = newcomer(&mut w, area, 1, at);
+            w.get_mut(foe).unwrap().state.insert("stealth", 1);
+            w.get_mut(me).unwrap().creature.perceived = vec![foe];
+            w.get_mut(me).unwrap().creature.stealth_countdown_ms = RUNNING;
+            scan(&mut w, me, BLIND);
+            assert!(!perceives(&w, me, foe));
+            let countdown = w.get(me).unwrap().creature.stealth_countdown_ms;
+            assert_eq!(countdown > 0.0, kept, "lost at {at:?}: {countdown}");
+        }
+    }
+
     /// `CCCreature::QueuePerceivedOfGroup` 0x006B8470: the pending list takes an id by `push_back` (0x006B84CF) with no check for
     /// one already there, so two changes of the groups' hostility before the creature's update announce it twice.
     #[test]
