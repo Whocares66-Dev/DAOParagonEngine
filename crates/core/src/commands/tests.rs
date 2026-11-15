@@ -1131,6 +1131,11 @@ fn remove_from_area_0x006b6e60_switches_off_the_equipped_items_effects() {
             duration_type: 3,
             creator: item,
             ints: vec![77],
+            // Its visual made (`ApplyVisualEffect` 0x007A00A0 wrote the row into engine int 2): +0x74 not -1.
+            engine: crate::effects::EngineArguments {
+                ints: vec![0, 0, 77],
+                ..Default::default()
+            },
             ..Default::default()
         });
         crate::commands::functions::set_location(
@@ -1140,7 +1145,12 @@ fn remove_from_area_0x006b6e60_switches_off_the_equipped_items_effects() {
             Vec3::ZERO,
             SET_LOCATION_MODE_MOVE,
         );
-        assert_eq!(w.pictures.stops, [(item, 1)], "switched off, in an area: {in_area}");
+        // `RemoveAllEffects` (0x007A1710) sets the keep byte, so the stop is immediate (`RemoveVisualEffect` 0x007A0169).
+        assert_eq!(
+            w.pictures.stops,
+            [(item, 1, true)],
+            "switched off, in an area: {in_area}"
+        );
         let effects = &w.get(item).unwrap().effects;
         assert_eq!(effects.len(), 1, "kept, in an area: {in_area}");
         assert!(!effects[0].visual_stopped, "switched on again, in an area: {in_area}");

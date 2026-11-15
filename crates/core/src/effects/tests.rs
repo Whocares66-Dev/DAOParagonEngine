@@ -2778,7 +2778,10 @@ fn the_death_stops_an_innate_visual_effect_and_keeps_it_listed() {
     let mut stale = held(TYPE_VISUAL_EFFECT, DURATION_INNATE, 0, c, 2);
     stale.invalid = true;
     let temporary = held(TYPE_VISUAL_EFFECT, DURATION_TEMPORARY, 0, c, 3);
-    world.get_mut(c).unwrap().effects = vec![held(TYPE_VISUAL_EFFECT, DURATION_INNATE, 0, c, 1), stale, temporary];
+    // Its visual made (the row in engine int 2, `ApplyVisualEffect` 0x007A00A0): `RemoveVisualEffect` stops only a made one (0x007A0162).
+    let mut crust = held(TYPE_VISUAL_EFFECT, DURATION_INNATE, 0, c, 1);
+    crust.engine.ints = vec![0, 0, 77];
+    world.get_mut(c).unwrap().effects = vec![crust, stale, temporary];
     Functions::new(&mut world).apply_death_natively(c, killer);
     let stopped: Vec<_> = world
         .get(c)
@@ -4393,6 +4396,8 @@ fn applying_again_keeps_the_end_time_and_queues_no_second_dying() {
     let death = held(TYPE_DEATH, DURATION_DEATH, 0, c, 2);
     let mut crust = held(TYPE_VISUAL_EFFECT, DURATION_INNATE, 0, c, 3);
     crust.ints = vec![77];
+    // Its visual made (the row in engine int 2, `ApplyVisualEffect` 0x007A00A0), so the death's walk has one to stop (0x007A0162).
+    crust.engine.ints = vec![0, 0, 77];
     world.get_mut(c).unwrap().effects = vec![timed, death, crust];
     world.now = 3.0;
     super::apply::apply_all_effects(&mut Functions::new(&mut world), c, false);
@@ -5159,7 +5164,116 @@ fn remove_effect_0x007a08e0_hands_the_host_the_pictures_stop() {
     assert_eq!(world.applied_visuals, [(c, 1, VISUAL_ROW)]);
     assert!(world.pictures.stops.is_empty());
     Functions::new(&mut world).remove_effect(c, 1);
-    assert_eq!(world.pictures.stops, [(c, 1)]);
+    assert_eq!(world.pictures.stops, [(c, 1, false)]);
+}
+
+/// `RemoveVisualEffect` (0x007A0150): a visual made (+0x74 not -1) has its picture removed (slot 0x44, 0x007A0176) and its handle put
+/// back to -1 (0x007A017E): stopped, the effect listed and valid; with the keep byte clear the removal is not immediate.
+#[test]
+fn remove_visual_effect_0x007a0150_stops_a_made_visual_and_keeps_the_effect() {
+    let mut world = World::default();
+    let c = creature(&mut world, "");
+    hold_visual(&mut world, c, FIRST_ID);
+    super::apply::remove_visual_effect(&mut world, c, FIRST_ID);
+    assert_eq!(world.pictures.stops, [(c, FIRST_ID, false)]);
+    let o = world.get(c).unwrap();
+    assert_eq!(o.effects.len(), 1);
+    assert!(o.effects[0].visual_stopped && !o.effects[0].invalid);
+}
+
+/// No visual made (+0x74 -1, JZ at 0x007A0162): nothing removed, nothing handed to the host; a second call on a stopped one is
+/// the same.
+#[test]
+fn remove_visual_effect_0x007a0150_leaves_an_effect_with_no_visual_made() {
+    let mut world = World::default();
+    let c = creature(&mut world, "");
+    let mut unmade = held(TYPE_VISUAL_EFFECT, DURATION_PERMANENT, 0, c, FIRST_ID);
+    unmade.ints = vec![VISUAL_ROW];
+    world.get_mut(c).unwrap().effects.push(unmade);
+    super::apply::remove_visual_effect(&mut world, c, FIRST_ID);
+    assert!(world.pictures.stops.is_empty());
+    assert!(!world.get(c).unwrap().effects[0].visual_stopped);
+    hold_visual(&mut world, c, SECOND_ID);
+    super::apply::remove_visual_effect(&mut world, c, SECOND_ID);
+    super::apply::remove_visual_effect(&mut world, c, SECOND_ID);
+    assert_eq!(world.pictures.stops, [(c, SECOND_ID, false)]);
+}
+
+/// `RemoveAllEffects` (0x007A1710) sets the keep byte (+5, 0x007A171F) round its walk, so the type-4 handler's removal is immediate
+/// (0x007A0169: the picture destroyed, no cessation); the byte is 0 after (0x007A1730), so a later stop plays its cessation.
+#[test]
+fn remove_visual_effect_0x007a0150_is_immediate_under_remove_all_effects_and_not_after() {
+    let mut world = World::default();
+    let c = creature(&mut world, "");
+    hold_visual(&mut world, c, FIRST_ID);
+    Functions::new(&mut world).remove_all_effects_keep(c);
+    assert_eq!(world.pictures.stops, [(c, FIRST_ID, true)]);
+    world.pictures.stops.clear();
+    super::apply::apply_all_effects(&mut Functions::new(&mut world), c, false);
+    super::apply::stop_all_effect_visuals(&mut world, c);
+    assert_eq!(world.pictures.stops, [(c, FIRST_ID, false)]);
+}
+
+/// A cutscene actor's hide (`SetEffectsActive(false)` 0x006A0F10, slot 0x18 = `RemoveAllEffects`) destroys its and its items'
+/// pictures at once.
+#[test]
+fn remove_visual_effect_0x007a0150_a_cutscene_hide_destroys_the_pictures_at_once() {
+    let mut world = World::default();
+    let (c, a, b) = wearing_two(&mut world);
+    hold_visual(&mut world, c, 4);
+    super::set_effects_active(&mut world, c, false);
+    drain(&mut world);
+    assert_eq!(world.pictures.stops, [(c, 4, true), (a, 1, true), (b, 2, true)]);
+}
+
+/// RemoveItemVisualEffect and RemoveAllItemVisualEffects (0x006747F0, 0x006748E0) set the item's keep byte (+0x75) round their
+/// walk (0x006748B1, 0x00674953): the item's pictures go at once. The byte is 0 after (0x006748BE), so a script's later removal of
+/// another of its effects plays the cessation.
+#[test]
+fn remove_visual_effect_0x007a0150_is_immediate_for_the_item_visual_removals() {
+    let mut world = World::default();
+    let c = creature(&mut world, "");
+    let area = world.get(c).unwrap().area;
+    let item = world.add(ObjectType::Item, "i", "i", area, Vec3::ZERO);
+    world.get_mut(item).unwrap().item = Some(crate::items::ItemData::of(&crate::items::ItemTemplate::default()));
+    for id in [FIRST_ID, SECOND_ID, 3] {
+        hold_visual(&mut world, item, id);
+    }
+    Functions::new(&mut world).remove_item_visual_effects(item, Some(FIRST_ID));
+    assert_eq!(world.pictures.stops, [(item, FIRST_ID, true)]);
+    world.pictures.stops.clear();
+    Functions::new(&mut world).remove_effect(item, SECOND_ID);
+    assert_eq!(world.pictures.stops, [(item, SECOND_ID, false)]);
+    world.pictures.stops.clear();
+    Functions::new(&mut world).remove_item_visual_effects(item, None);
+    assert_eq!(world.pictures.stops, [(item, 3, true)]);
+}
+
+/// With the keep byte clear the death's stop of the crust (`ApplyDeathEffectHandler` 0x007A12E0, the callback 0x007A0C50's type-4
+/// handler) is not immediate: the crust's cessation plays.
+#[test]
+fn remove_visual_effect_0x007a0150_the_deaths_stop_of_the_crust_plays_its_cessation() {
+    let mut world = World::default();
+    let killer = creature(&mut world, "");
+    let c = creature(&mut world, "");
+    let mut crust = held(TYPE_VISUAL_EFFECT, DURATION_INNATE, 0, c, FIRST_ID);
+    crust.ints = vec![VISUAL_ROW];
+    Functions::new(&mut world).hold_effect(c, crust);
+    Functions::new(&mut world).apply_death_natively(c, killer);
+    assert_eq!(world.pictures.stops, [(c, FIRST_ID, false)]);
+}
+
+/// The effect stays listed and valid (the handle alone reset, 0x007A017E): the next apply makes its visual again (0x007A00A0).
+#[test]
+fn remove_visual_effect_0x007a0150_a_stopped_visual_is_made_again_by_the_next_apply() {
+    let mut world = World::default();
+    let c = creature(&mut world, "");
+    hold_visual(&mut world, c, FIRST_ID);
+    super::apply::remove_visual_effect(&mut world, c, FIRST_ID);
+    world.applied_visuals.clear();
+    super::apply::apply_all_effects(&mut Functions::new(&mut world), c, false);
+    assert_eq!(world.applied_visuals, [(c, FIRST_ID, 77)]);
+    assert!(!world.get(c).unwrap().effects[0].visual_stopped);
 }
 
 /// `SEffectsHolder::StopAllEffectVisuals` (0x007A0750): a picture stopped while its effect stays listed is handed to the host
@@ -5172,9 +5286,9 @@ fn stop_all_effect_visuals_0x007a0750_hands_each_stop_once() {
     vfx.ints = vec![VISUAL_ROW];
     Functions::new(&mut world).hold_effect(c, vfx);
     super::apply::stop_all_effect_visuals(&mut world, c);
-    assert_eq!(world.pictures.stops, [(c, 1)]);
+    assert_eq!(world.pictures.stops, [(c, 1, false)]);
     super::apply::stop_all_effect_visuals(&mut world, c);
-    assert_eq!(world.pictures.stops, [(c, 1)]);
+    assert_eq!(world.pictures.stops, [(c, 1, false)]);
 }
 
 /// `CCObject::RemoveVisualEffects` (0x006978C0, the deactivation's slot 0x8C): `StopAllEffectVisuals` (0x007A0750, CALL at
@@ -5191,7 +5305,7 @@ fn remove_visual_effects_0x006978c0_stops_each_valid_visual_once_and_keeps_the_e
     }
     world.get_mut(c).unwrap().effects[1].invalid = true;
     world.set_active(c, false);
-    assert_eq!(world.pictures.stops, [(c, FIRST_ID)]);
+    assert_eq!(world.pictures.stops, [(c, FIRST_ID, false)]);
     let effects = &world.get(c).unwrap().effects;
     assert_eq!(effects.len(), 2);
     assert!(effects[0].visual_stopped && !effects[0].invalid);
@@ -5223,10 +5337,10 @@ fn remove_visual_effects_0x006978c0_runs_once_per_deactivation() {
     vfx.ints = vec![VISUAL_ROW];
     Functions::new(&mut world).hold_effect(c, vfx);
     world.set_active(c, false);
-    assert_eq!(world.pictures.stops, [(c, FIRST_ID)]);
+    assert_eq!(world.pictures.stops, [(c, FIRST_ID, false)]);
     assert_eq!(world.pictures.activity, [(c, false)]);
     world.set_active(c, false);
-    assert_eq!(world.pictures.stops, [(c, FIRST_ID)]);
+    assert_eq!(world.pictures.stops, [(c, FIRST_ID, false)]);
     assert_eq!(world.pictures.activity, [(c, false)]);
 }
 

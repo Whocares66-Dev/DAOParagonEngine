@@ -347,6 +347,10 @@ pub(crate) struct Running {
     /// The effects whose REMOVE_EFFECT is running (holder, id): a handler removing its own effect
     /// again raises nothing more.
     removing: Vec<(u32, i32)>,
+    /// The holders whose keep byte (+5) is set: `SEffectsHolder::RemoveAllEffects` (0x007A1710) sets it round its walk
+    /// (0x007A171F, cleared at 0x007A1730), and RemoveItemVisualEffect and RemoveAllItemVisualEffects (0x006748B1, 0x00674953:
+    /// the item's +0x75) round theirs. `RemoveVisualEffect` (0x007A0150) hands it to the visual's removal as `immediate`.
+    keeping: Vec<u32>,
     depth: u32,
     /// The last effect id given (`EffectData::id`).
     last_id: i32,
@@ -576,7 +580,7 @@ fn age_listed(functions: &mut Functions<'_>, holder: u32) {
     }
     let dropped = o.effects.len() != listed;
     for id in pictured {
-        functions.world.pictures.stop(holder, id); // CALL 0x007A0BF1
+        apply::stop_picture(functions.world, holder, id); // CALL 0x007A0BF1
     }
     let Some(o) = functions.world.get(holder) else {
         return;

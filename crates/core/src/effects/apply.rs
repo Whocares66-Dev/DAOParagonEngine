@@ -38,6 +38,40 @@ fn visual_started(e: &EffectData) -> bool {
     !e.visual_stopped && e.engine.ints.get(ENGINE_INT_VFX).copied().unwrap_or(0) > 0
 }
 
+/// `EffectsManager::RemoveVisualEffect` (0x007A0150): an effect whose visual is made (+0x74 not -1, 0x007A0162; [`visual_started`])
+/// has it removed through the holder's slot 0x44 (`CCObject::RemoveVfx` 0x00695360, CALL at 0x007A0176) with the holder's keep byte
+/// (+5, 0x007A0169) as `immediate`, and its handle put back to -1 (0x007A017E: [`EffectData::visual_stopped`]); one with no visual
+/// made is left alone. The effect stays listed and valid. The answer is 1 either way, which the callers that keep the effect
+/// (`RemoveVisualEffectKeep` 0x007A0210) replace by 3. `SelectTopEffectVisual` (0x0079F7A0, CALL at 0x007A0185) is the host's
+/// (render/vfx/remote.rs).
+pub(crate) fn remove_visual_effect(world: &mut World, holder: u32, id: i32) {
+    let Some(e) = world
+        .get_mut(holder)
+        .and_then(|o| o.effects.iter_mut().find(|e| e.id == id))
+        .filter(|e| visual_started(e))
+    else {
+        return;
+    };
+    e.visual_stopped = true;
+    stop_picture(world, holder, id);
+}
+
+/// The holder's slot 0x44 that [`remove_visual_effect`] calls, for an effect already taken off the list (its removal's
+/// `RemoveVisualEffect` 0x007A0150, run before the list's removal in the exe): the picture stopped, immediate where the holder's
+/// keep byte (+5) is set.
+pub(crate) fn stop_picture(world: &mut World, holder: u32, id: i32) {
+    let immediate = world.effect_events.keeping.contains(&holder);
+    world.pictures.stop(holder, id, immediate);
+}
+
+/// Runs `walk` with the holder's keep byte (+5) set to 1, then 0 (not what it was): `SEffectsHolder::RemoveAllEffects` (0x007A171F,
+/// 0x007A1730) and the item visual removals (0x006748B1 and 0x006748BE, 0x00674953 and 0x00674978).
+pub(super) fn keeping(f: &mut Functions<'_>, holder: u32, walk: impl FnOnce(&mut Functions<'_>)) {
+    f.world.effect_events.keeping.push(holder);
+    walk(f);
+    f.world.effect_events.keeping.retain(|&h| h != holder);
+}
+
 /// `SEffectsHolder::StopAllEffectVisuals` (0x007A0750, the part of `CCObject::RemoveVisualEffects` 0x006978C0 that is the holder's, CALL
 /// at 0x006978C6): over the holder's effects not marked invalid (the matcher `InvalidWordIs` 0), `RemoveVisualEffectKeep`
 /// (0x007A0200: `RemoveVisualEffect` 0x007A0150, then the answer 3, so the effect stays listed and valid), which kills a visual
@@ -45,18 +79,15 @@ fn visual_started(e: &EffectData) -> bool {
 /// other types (`StartEffectVisual` 0x0079FC10) are drawn by the host only for an active object (render/vfx/start.rs), and
 /// `ResumeEffects` (0x006978F0) starts them with the object's activation.
 pub(crate) fn stop_all_effect_visuals(world: &mut World, holder: u32) {
-    let Some(o) = world.get_mut(holder) else { return };
-    let mut stopped = Vec::new();
-    for e in o
+    let Some(o) = world.get(holder) else { return };
+    let ids: Vec<i32> = o
         .effects
-        .iter_mut()
-        .filter(|e| !e.invalid && VISUAL_HANDLER_TYPES.contains(&e.kind) && visual_started(e))
-    {
-        e.visual_stopped = true;
-        stopped.push(e.id);
-    }
-    for id in stopped {
-        world.pictures.stop(holder, id); // RemoveVisualEffect 0x007A0150, CALL 0x007A021A
+        .iter()
+        .filter(|e| !e.invalid && VISUAL_HANDLER_TYPES.contains(&e.kind))
+        .map(|e| e.id)
+        .collect();
+    for id in ids {
+        remove_visual_effect(world, holder, id); // RemoveVisualEffect 0x007A0150, CALL 0x007A021A
     }
 }
 
@@ -686,7 +717,7 @@ impl Functions<'_> {
             }
         }
         if had_picture(&e) {
-            self.world.pictures.stop(holder, id); // the removal's stop of the picture (EndEffect's RemoveEffect, CALL 0x007A0AB4)
+            stop_picture(self.world, holder, id); // the removal's stop of the picture (EndEffect's RemoveEffect, CALL 0x007A0AB4)
         }
         crate::creature_update::mark_effects_dirty(self.world, holder); // the holder's slot 0x34 (0x0069EB30)
         self.world.effect_poses.push((holder, id, false));
@@ -812,7 +843,9 @@ impl Functions<'_> {
     /// item's one list (+0x158, made in `CCObject::CCObject`), so an effect stored while unequipped goes too. Not an item: nothing.
     pub(crate) fn remove_item_visual_effects(&mut self, item: u32, id: Option<i32>) {
         if self.world.get(item).is_some_and(|o| o.item.is_some()) {
-            self.remove_effects_where(item, |e| e.kind == TYPE_VISUAL_EFFECT && id.is_none_or(|id| e.id == id));
+            keeping(self, item, |f| {
+                f.remove_effects_where(item, |e| e.kind == TYPE_VISUAL_EFFECT && id.is_none_or(|id| e.id == id));
+            });
         }
     }
 

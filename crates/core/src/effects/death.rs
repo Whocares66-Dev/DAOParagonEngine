@@ -321,20 +321,16 @@ pub(super) const SPAWNED_DEAD_MARK: usize = 4;
 /// 06c6d5b): here it is marked stopped (`EffectData::visual_stopped`), the host plays its cessation, and the death effect's
 /// removal starts it again.
 pub(super) fn stop_innate_visuals(world: &mut World, holder: u32) {
-    let Some(o) = world.get_mut(holder) else { return };
-    let mut stopped = Vec::new();
-    for e in o
+    let Some(o) = world.get(holder) else { return };
+    let ids: Vec<i32> = o
         .effects
-        .iter_mut()
+        .iter()
         .filter(|e| e.kind == TYPE_VISUAL_EFFECT && e.duration_type == DURATION_INNATE && !e.invalid)
-    {
-        if !e.visual_stopped {
-            stopped.push(e.id);
-        }
-        e.visual_stopped = true;
-    }
-    for id in stopped {
-        world.pictures.stop(holder, id); // the callback 0x007A0C50's type-4 handler, RemoveVisualEffect 0x007A0150 (CALL 0x007A0C5F)
+        .map(|e| e.id)
+        .collect();
+    for id in ids {
+        // The callback 0x007A0C50's type-4 handler, RemoveVisualEffect 0x007A0150 (CALL 0x007A0C5F).
+        super::apply::remove_visual_effect(world, holder, id);
     }
 }
 

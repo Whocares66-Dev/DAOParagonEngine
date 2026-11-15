@@ -134,7 +134,7 @@ impl Functions<'_> {
                 let pictured = super::apply::had_picture(&o.effects[p]);
                 super::animation::remove_effect(o, p); // CALL 0x0079F67C (`EffectList::RemoveEffect`)
                 if pictured {
-                    self.world.pictures.stop(holder, id); // the walk's removal stops its picture (RemoveEffect, CALL 0x007A0C5F)
+                    super::apply::stop_picture(self.world, holder, id); // the walk's removal stops its picture (RemoveEffect, CALL 0x007A0C5F)
                 }
                 crate::creature_update::mark_effects_dirty(self.world, holder); // the holder's slot 0x34 (0x0069EB30)
             }
@@ -155,8 +155,8 @@ impl Functions<'_> {
                 if !invalid {
                     self.end_effect(holder, id, events);
                 }
-                // `EndEffect` answers 1 only for a holder whose keep byte (+5) is set, which no walk of ours sets: the
-                // effect is out of the list already (`remove_effect` above), so there is nothing for the walk to drop.
+                // `EndEffect` answers 1 (drop) only for a holder whose keep byte (+5) is set (0x007A0AC7; the item visual
+                // removals set it): the effect is out of the list already (`end_effect`), so there is nothing for the walk to drop.
                 Walked::Keep
             }
             Callback::RemoveAndDrop => {
@@ -208,17 +208,8 @@ impl Functions<'_> {
         self.world.remove_native_numbers(holder, &e);
         // The remove handlers of types 2 and 4 (`RemoveVisualEffect` 0x007A0150, the table's entries 2 and 4 at 0x007A1820): the visual made is stopped and its handle
         // (+0x74) put back to -1, while the effect stays listed and valid.
-        if super::apply::VISUAL_HANDLER_TYPES.contains(&e.kind)
-            && let Some(listed) = self
-                .world
-                .get_mut(holder)
-                .and_then(|o| o.effects.iter_mut().find(|x| x.id == id))
-        {
-            let was = !listed.visual_stopped;
-            listed.visual_stopped = true;
-            if was {
-                self.world.pictures.stop(holder, id); // RemoveVisualEffect 0x007A0150 (CALL 0x007A021A)
-            }
+        if super::apply::VISUAL_HANDLER_TYPES.contains(&e.kind) {
+            super::apply::remove_visual_effect(self.world, holder, id); // RemoveVisualEffect 0x007A0150 (CALL 0x007A021A)
         }
         if e.kind == super::TYPE_UPKEEP {
             self.upkeep_sum_without(holder, id);
@@ -263,8 +254,11 @@ impl Functions<'_> {
     /// an area of effect's owner is: combat/aoe.rs). Not an end: no effect is marked invalid.
     /// Its callers' calls: a creature's or item's effects hidden (`CCCreature::SetEffectsActive` 0x006A0F10, a cutscene actor's hide;
     /// `SetEquippedItemsEffectsActive` 0x006A00D0) through [`super::apply_requested_effects`], and a hand item's before its weapon model is rebuilt (`CallVisualSlot6`, `reapply_hand_item_effects`).
+    /// With the keep byte set, a visual it stops goes at once, its cessation not played (`RemoveVisualEffect` 0x007A0150).
     pub(crate) fn remove_all_effects_keep(&mut self, holder: u32) {
-        self.for_each_matching_effect(holder, &EffectFilter::default(), Callback::RemoveKeep, false);
+        super::apply::keeping(self, holder, |f| {
+            f.for_each_matching_effect(holder, &EffectFilter::default(), Callback::RemoveKeep, false);
+        });
     }
 }
 

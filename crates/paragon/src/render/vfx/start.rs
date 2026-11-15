@@ -90,7 +90,7 @@ pub(crate) struct PictureEvents<'w, 's> {
     rewielded: Query<'w, 's, Entity, Changed<crate::world::level::Weapons>>,
     shown: Res<'w, crate::world::level::ShownArea>,
     shown_area: Local<'s, Option<u32>>,
-    carried: Local<'s, Vec<(u32, i32)>>,
+    carried: Local<'s, Vec<((u32, i32), bool)>>,
 }
 
 /// The area slots of the creatures' move orders (core `move_marker`, `UpdatePartyAreaSlot` 0x006AE780): each held one is
@@ -490,7 +490,7 @@ pub(crate) fn start_effects(
     // The area shown: the one whose scene draws, its located effects with it.
     let area = seen.shown.0.unwrap_or(paragon_core::OBJECT_INVALID);
     let applied: Vec<(u32, i32, i32)> = std::mem::take(&mut world.0.applied_visuals);
-    let stops: Vec<(u32, i32)> = std::mem::take(&mut world.0.pictures.stops);
+    let stops: Vec<(u32, i32, bool)> = std::mem::take(&mut world.0.pictures.stops);
     let actives: Vec<(u32, bool)> = std::mem::take(&mut world.0.pictures.activity);
     let removals: Vec<(u32, bool)> = std::mem::take(&mut world.0.vfx_removals);
     let asked: Vec<_> = std::mem::take(&mut world.0.instant_visuals);
@@ -552,8 +552,12 @@ pub(crate) fn start_effects(
         .filter_map(|&(id, gracefully)| drawn.get(&id).map(|&owner| (owner, gracefully)))
         .collect();
     let deactivated: std::collections::HashSet<u32> = actives.iter().filter(|a| !a.1).map(|a| a.0).collect();
-    let mut stop_keys: std::collections::HashSet<(u32, i32)> =
-        stops.iter().copied().chain(seen.carried.drain(..)).collect();
+    // Each stop by its effect, with whether it is immediate (the holder's keep byte, 0x007A0169: destroyed, no cessation).
+    let mut stop_keys: HashMap<(u32, i32), bool> = stops
+        .iter()
+        .map(|&(holder, id, immediate)| ((holder, id), immediate))
+        .chain(seen.carried.drain(..))
+        .collect();
     let held_markers: Vec<(i32, paragon_core::math::Vec3)> = physics
         .markers
         .0
@@ -590,7 +594,12 @@ pub(crate) fn start_effects(
             continue;
         }
         let marker_released = markers_moved && key.0 == area && key.1 < 0 && !held_markers.iter().any(|m| m.0 == key.1);
-        if stop_keys.remove(&key) || marker_released {
+        let stopped = stop_keys.remove(&key);
+        if stopped == Some(true) {
+            end(&mut commands, entity); // `VfxManager::StopEffect` (0x0079E3E0) with `immediate`: `DestroyEffect` at once
+            continue;
+        }
+        if stopped.is_some() || marker_released {
             if !effect.stopping {
                 effect.removed = true;
                 stop(&mut commands, entity, &mut effect); // 0x007A0150 / ReleaseAreaSlot 0x006A0D40
@@ -663,7 +672,7 @@ pub(crate) fn start_effects(
     seen.carried.extend(
         stop_keys
             .into_iter()
-            .filter(|key| starts.iter().any(|s| (s.0, s.1) == (key.0, Some(key.1)))),
+            .filter(|(key, _)| starts.iter().any(|s| (s.0, s.1) == (key.0, Some(key.1)))),
     );
     let instants: Vec<(u32, i64, Option<(paragon_core::math::Vec3, f32)>, VisualLook)> = asked
         .into_iter()
