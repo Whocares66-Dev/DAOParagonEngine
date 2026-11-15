@@ -289,7 +289,9 @@ impl Functions<'_> {
                 let (k, positive) = (RADIANS_PER_DEGREE, f > 0.0);
                 m.push(Value::Float(match command {
                     FABS => f.abs(),
-                    COS => f.cos(),
+                    // cos 0x0064EC30: the float is loaded onto the x87 (`FLD float` at 0x0064EC51), `_CIcos` takes its
+                    // cosine in double, and the result is rounded once to a float (`FSTP float` at 0x0064EC59).
+                    COS => d.cos() as f32,
                     SIN => f.sin(),
                     TAN => f.tan(),
                     ACOS => f.acos(),
@@ -1185,6 +1187,65 @@ mod tests {
         assert!(machine.run(&script, &mut Functions::new(&mut world)).is_err());
         assert!(!machine.stack().contains(&Value::Int(3)));
         assert!(!machine.stack().contains(&Value::Float(3.0)));
+    }
+
+    /// `ScriptCommand::COS` (0x0064EC30) run on one float, with a string below it: the whole stack it leaves.
+    fn cos_stack(x: f32) -> Vec<Value> {
+        run(vec![
+            s("below"),
+            Op::Const(Value::Float(x)),
+            Op::Action { command: COS, args: 1 },
+            Op::Retn,
+        ])
+    }
+
+    /// `ScriptCommand::COS` (0x0064EC30) run on one float: what it pushes.
+    fn cos(x: f32) -> f32 {
+        match cos_stack(x).as_slice() {
+            [_, Value::Float(f)] => *f,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// Cos pops one float (StackPopFloat at 0x0064EC3D) and pushes one float (StackPushFloat at 0x0064EC6B): its cosine
+    /// in radians, with no degree conversion. The cell below the argument is left as it was.
+    #[test]
+    fn cos_0x0064ec30_pushes_the_cosine_in_radians() {
+        assert_eq!(cos_stack(0.0), [text("below"), Value::Float(1.0)]);
+        assert_eq!(cos(std::f32::consts::PI), -1.0);
+        assert!(cos(std::f32::consts::FRAC_PI_2).abs() < 1e-6);
+        // 90 taken as degrees would be 0; as radians it is cos(90) = -0.448...
+        assert!((cos(90.0) + 0.448_073_6).abs() < 1e-6);
+    }
+
+    /// The float is loaded onto the x87 (`FLD float` at 0x0064EC51), `_CIcos` takes the cosine in double and the
+    /// result is rounded once to a float (`FSTP float` at 0x0064EC59).
+    #[test]
+    fn cos_0x0064ec30_is_the_double_cosine_rounded_to_a_float() {
+        for x in [0.1f32, 0.5, 1.0, 1.234_567, 2.5, 3.0, 10.0, 100.0, -7.77, 1234.5] {
+            let expected = f64::from(x).cos() as f32;
+            assert_eq!(cos(x).to_bits(), expected.to_bits(), "cos({x})");
+        }
+    }
+
+    /// Cosine is even: Cos(-x) is Cos(x), bit for bit.
+    #[test]
+    fn cos_0x0064ec30_of_a_negated_argument_is_the_same() {
+        for x in [0.3f32, 1.0, 2.0, 4.5, 60.0] {
+            assert_eq!(cos(-x).to_bits(), cos(x).to_bits(), "cos(-{x})");
+        }
+    }
+
+    /// A top cell that is not a float fails StackPopFloat (0x0064EC3D): the command fails (-0x27F at 0x0064EC46) and
+    /// pushes nothing.
+    #[test]
+    fn cos_0x0064ec30_of_a_cell_that_is_not_a_float_fails_and_pushes_nothing() {
+        let ops = vec![Op::Const(Value::Int(0)), Op::Action { command: COS, args: 1 }, Op::Retn];
+        let mut world = World::default();
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        assert!(machine.run(&script, &mut Functions::new(&mut world)).is_err());
+        assert!(!machine.stack().iter().any(|v| matches!(v, Value::Float(_))));
     }
 
     /// `ScriptCommand::FABS` (0x0064EBD0) run on one float: what it pushes.
