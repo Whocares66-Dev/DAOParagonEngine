@@ -3151,8 +3151,8 @@ mod get_local_location_tests {
         assert_eq!(held(&w, &v), Some(stored(area)));
     }
 
-    /// SetLocalLocation over the three values given, `top` popped first, above an int 5; the stack left, or the call's failure.
-    fn set_local_location_over(w: &mut World, top: Value, middle: Value, bottom: Value) -> Result<Vec<Value>, String> {
+    /// SetLocalLocation over the three values given, `top` popped first, above an int 5; the stack left, none where the call fails.
+    fn set_local_location_over(w: &mut World, top: Value, middle: Value, bottom: Value) -> Option<Vec<Value>> {
         let ops = vec![
             Op::Const(Value::Int(5)),
             Op::Const(bottom),
@@ -3168,7 +3168,7 @@ mod get_local_location_tests {
         let mut machine = Machine::default();
         machine.caller = w.hero();
         let ran = machine.run(&script, &mut Functions::new(w));
-        ran.map(|_| machine.stack().to_vec())
+        ran.ok().map(|()| machine.stack().to_vec())
     }
 
     /// 0x00656DAB, 0x00656DD6, 0x00656E07, 0x00656EC5: the object is popped first, then the name, then the location; nothing
@@ -3193,9 +3193,9 @@ mod get_local_location_tests {
         let l = handle(&mut w, stored(area));
         let name = || Value::String(Arc::from("SPOT"));
         let o = Value::Object(c);
-        assert!(set_local_location_over(&mut w, name(), o.clone(), l.clone()).is_err());
-        assert!(set_local_location_over(&mut w, o.clone(), l, name()).is_err());
-        assert!(set_local_location_over(&mut w, o, name(), Value::Int(1)).is_err());
+        assert!(set_local_location_over(&mut w, name(), o.clone(), l.clone()).is_none());
+        assert!(set_local_location_over(&mut w, o.clone(), l, name()).is_none());
+        assert!(set_local_location_over(&mut w, o, name(), Value::Int(1)).is_none());
         assert!(w.get(c).unwrap().locals.locations.is_empty());
     }
 
